@@ -1,0 +1,481 @@
+{
+  "offers": [
+    {
+      "owner": "__system",
+      "slot": 0,
+      "offer_type": 1,
+      "obj_id": 556,
+      "quantity": 1000000,
+      "price": 4,
+      "completed_count": 0,
+      "completed_gold": 0,
+      "status": 10,
+      "created_at": 1786249976.2003348
+    },
+    {
+      "owner": "__system",
+      "slot": 1,
+      "offer_type": 1,
+      "obj_id": 555,
+      "quantity": 1000000,
+      "price": 4,
+      "completed_count": 0,
+      "completed_gold": 0,
+      "status": 10,
+      "created_at": 1786249976.2003512
+    },
+    {
+      "owner": "__system",
+      "slot": 2,
+      "offer_type": 1,
+      "obj_id": 557,
+      "quantity": 1000000,
+      "price": 4,
+      "completed_count": 0,
+      "completed_gold": 0,
+      "status": 10,
+      "created_at": 1786249976.200358
+    },
+    {
+      "owner": "__system",
+      "slot": 3,
+      "offer_type": 1,
+      "obj_id": 554,
+      "quantity": 1000000,
+      "price": 4,
+      "completed_count": 0,
+      "completed_gold": 0,
+      "status": 10,
+      "created_at": 1786249976.2003615
+    },
+    {
+      "owner": "__system",
+      "slot": 4,
+      "offer_type": 1,
+      "obj_id": 558,
+      "quantity": 250000,
+      "price": 3,
+      "completed_count": 0,
+      "completed_gold": 0,
+      "status": 10,
+      "created_at": 1786249976.2003644
+    },
+    {
+      "owner": "__system",
+      "slot": 5,
+      "offer_type": 1,
+      "obj_id": 559,
+      "quantity": 250000,
+      "price": 3,
+      "completed_count": 0,
+      "completed_gold": 0,
+      "status": 10,
+      "created_at": 1786249976.2003677
+    },
+    {
+      "owner": "__system",
+      "slot": 6,
+      "offer_type": 1,
+      "obj_id": 562,
+      "quantity": 100000,
+      "price": 90,
+      "completed_count": 0,
+      "completed_gold": 0,
+      "status": 10,
+      "created_at": 1786249976.2003708
+    },
+    {
+      "owner": "__system",
+      "slot": 7,
+      "offer_type": 1,
+      "obj_id": 561,
+      "quantity": 20000,
+      "price": 180,
+      "completed_count": 0,
+      "completed_gold": 0,
+      "status": 10,
+      "created_at": 1786249976.2003736
+    },
+    {
+      "owner": "__system",
+      "slot": 8,
+      "offer_type": 1,
+      "obj_id": 560,
+      "quantity": 100000,
+      "price": 180,
+      "completed_count": 0,
+      "completed_gold": 0,
+      "status": 10,
+      "created_at": 1786249976.2003767
+    },
+    {
+      "owner": "__system",
+      "slot": 9,
+      "offer_type": 1,
+      "obj_id": 565,
+      "quantity": 100000,
+      "price": 400,
+      "completed_count": 0,
+      "completed_gold": 0,
+      "status": 10,
+      "created_at": 1786249976.2003806
+    },
+    {
+      "owner": "__system",
+      "slot": 10,
+      "offer_type": 1,
+      "obj_id": 566,
+      "quantity": 10000,
+      "price": 300,
+      "completed_count": 0,
+      "completed_gold": 0,
+      "status": 10,
+      "created_at": 1786249976.2003846
+    },
+    {
+      "owner": "__system",
+      "slot": 11,
+      "offer_type": 1,
+      "obj_id": 563,
+      "quantity": 20000,
+      "price": 240,
+      "completed_count": 0,
+      "completed_gold": 0,
+      "status": 10,
+      "created_at": 1786249976.2003891
+    },
+    {
+      "owner": "__system",
+      "slot": 12,
+      "offer_type": 1,
+      "obj_id": 9075,
+      "quantity": 10000,
+      "price": 50,
+      "completed_count": 0,
+      "completed_gold": 0,
+      "status": 10,
+      "created_at": 1786249976.200393
+    },
+    {
+      "owner": "__system",
+      "slot": 13,
+      "offer_type": 1,
+      "obj_id": 882,
+      "quantity": 100000,
+      "price": 1,
+      "completed_count": 0,
+      "completed_gold": 0,
+      "status": 10,
+      "created_at": 1786249976.2003973
+    },
+    {
+      "owner": "__system",
+      "slot": 14,
+      "offer_type": 1,
+      "obj_id": 884,
+      "quantity": 90000,
+      "price": 3,
+      "completed_count": 0,
+      "completed_gold": 0,
+      "status": 10,
+      "created_at": 1786249976.2004008
+    },
+    {
+      "owner": "__system",
+      "slot": 15,
+      "offer_type": 1,
+      "obj_id": 886,
+      "quantity": 80000,
+      "price": 12,
+      "completed_count": 0,
+      "completed_gold": 0,
+      "status": 10,
+      "created_at": 1786249976.200405
+    },
+    {
+      "owner": "__system",
+      "slot": 16,
+      "offer_type": 1,
+      "obj_id": 888,
+      "quantity": 70000,
+      "price": 32,
+      "completed_count": 0,
+      "completed_gold": 0,
+      "status": 10,
+      "created_at": 1786249976.2004092
+    },
+    {
+      "owner": "__system",
+      "slot": 17,
+      "offer_type": 1,
+      "obj_id": 890,
+      "quantity": 60000,
+      "price": 80,
+      "completed_count": 0,
+      "completed_gold": 0,
+      "status": 10,
+      "created_at": 1786249976.2004132
+    },
+    {
+      "owner": "__system",
+      "slot": 18,
+      "offer_type": 1,
+      "obj_id": 892,
+      "quantity": 50000,
+      "price": 400,
+      "completed_count": 0,
+      "completed_gold": 0,
+      "status": 10,
+      "created_at": 1786249976.2004175
+    },
+    {
+      "owner": "__system",
+      "slot": 19,
+      "offer_type": 1,
+      "obj_id": 877,
+      "quantity": 50000,
+      "price": 1,
+      "completed_count": 0,
+      "completed_gold": 0,
+      "status": 10,
+      "created_at": 1786249976.200423
+    },
+    {
+      "owner": "__system",
+      "slot": 20,
+      "offer_type": 1,
+      "obj_id": 9140,
+      "quantity": 45000,
+      "price": 2,
+      "completed_count": 0,
+      "completed_gold": 0,
+      "status": 10,
+      "created_at": 1786249976.2004275
+    },
+    {
+      "owner": "__system",
+      "slot": 21,
+      "offer_type": 1,
+      "obj_id": 9141,
+      "quantity": 40000,
+      "price": 8,
+      "completed_count": 0,
+      "completed_gold": 0,
+      "status": 10,
+      "created_at": 1786249976.200432
+    },
+    {
+      "owner": "__system",
+      "slot": 22,
+      "offer_type": 1,
+      "obj_id": 9142,
+      "quantity": 30000,
+      "price": 20,
+      "completed_count": 0,
+      "completed_gold": 0,
+      "status": 10,
+      "created_at": 1786249976.2004373
+    },
+    {
+      "owner": "__system",
+      "slot": 23,
+      "offer_type": 1,
+      "obj_id": 9143,
+      "quantity": 20000,
+      "price": 58,
+      "completed_count": 0,
+      "completed_gold": 0,
+      "status": 10,
+      "created_at": 1786249976.2004418
+    },
+    {
+      "owner": "__system",
+      "slot": 24,
+      "offer_type": 1,
+      "obj_id": 9144,
+      "quantity": 10000,
+      "price": 300,
+      "completed_count": 0,
+      "completed_gold": 0,
+      "status": 10,
+      "created_at": 1786249976.2004466
+    },
+    {
+      "owner": "__system",
+      "slot": 25,
+      "offer_type": 1,
+      "obj_id": 8882,
+      "quantity": 25000,
+      "price": 3,
+      "completed_count": 0,
+      "completed_gold": 0,
+      "status": 10,
+      "created_at": 1786249976.2004519
+    },
+    {
+      "owner": "__system",
+      "slot": 26,
+      "offer_type": 1,
+      "obj_id": 2347,
+      "quantity": 1000,
+      "price": 1,
+      "completed_count": 0,
+      "completed_gold": 0,
+      "status": 10,
+      "created_at": 1786249976.2004569
+    },
+    {
+      "owner": "__system",
+      "slot": 27,
+      "offer_type": 1,
+      "obj_id": 946,
+      "quantity": 1000,
+      "price": 6,
+      "completed_count": 0,
+      "completed_gold": 0,
+      "status": 10,
+      "created_at": 1786249976.200462
+    },
+    {
+      "owner": "__system",
+      "slot": 28,
+      "offer_type": 1,
+      "obj_id": 1755,
+      "quantity": 1000,
+      "price": 1,
+      "completed_count": 0,
+      "completed_gold": 0,
+      "status": 10,
+      "created_at": 1786249976.2004673
+    },
+    {
+      "owner": "__system",
+      "slot": 29,
+      "offer_type": 1,
+      "obj_id": 590,
+      "quantity": 1000,
+      "price": 1,
+      "completed_count": 0,
+      "completed_gold": 0,
+      "status": 10,
+      "created_at": 1786249976.2004728
+    },
+    {
+      "owner": "__system",
+      "slot": 30,
+      "offer_type": 1,
+      "obj_id": 303,
+      "quantity": 1000,
+      "price": 5,
+      "completed_count": 0,
+      "completed_gold": 0,
+      "status": 10,
+      "created_at": 1786249976.2004786
+    },
+    {
+      "owner": "__system",
+      "slot": 31,
+      "offer_type": 1,
+      "obj_id": 305,
+      "quantity": 1000,
+      "price": 20,
+      "completed_count": 0,
+      "completed_gold": 0,
+      "status": 10,
+      "created_at": 1786249976.2004836
+    },
+    {
+      "owner": "__system",
+      "slot": 32,
+      "offer_type": 1,
+      "obj_id": 307,
+      "quantity": 1000,
+      "price": 5,
+      "completed_count": 0,
+      "completed_gold": 0,
+      "status": 10,
+      "created_at": 1786249976.2004917
+    },
+    {
+      "owner": "__system",
+      "slot": 33,
+      "offer_type": 1,
+      "obj_id": 309,
+      "quantity": 1000,
+      "price": 5,
+      "completed_count": 0,
+      "completed_gold": 0,
+      "status": 10,
+      "created_at": 1786249976.2004974
+    },
+    {
+      "owner": "__system",
+      "slot": 34,
+      "offer_type": 1,
+      "obj_id": 301,
+      "quantity": 1000,
+      "price": 20,
+      "completed_count": 0,
+      "completed_gold": 0,
+      "status": 10,
+      "created_at": 1786249976.2005026
+    },
+    {
+      "owner": "__system",
+      "slot": 35,
+      "offer_type": 1,
+      "obj_id": 311,
+      "quantity": 1000,
+      "price": 5,
+      "completed_count": 0,
+      "completed_gold": 0,
+      "status": 10,
+      "created_at": 1786249976.2005074
+    },
+    {
+      "owner": "__system",
+      "slot": 36,
+      "offer_type": 1,
+      "obj_id": 952,
+      "quantity": 1000,
+      "price": 3,
+      "completed_count": 0,
+      "completed_gold": 0,
+      "status": 10,
+      "created_at": 1786249976.2005134
+    },
+    {
+      "owner": "hello",
+      "slot": 0,
+      "offer_type": 1,
+      "obj_id": 2577,
+      "quantity": 596,
+      "price": 200,
+      "completed_count": 10,
+      "completed_gold": 2000,
+      "status": 10,
+      "created_at": 1786250031.6646411
+    }
+  ],
+  "collections": {
+    "hello": {
+      "0": [
+        null,
+        [
+          995,
+          2000
+        ]
+      ]
+    }
+  },
+  "history": {
+    "crazy man": [
+      {
+        "obj_id": 2577,
+        "quantity": 10,
+        "price": 2000,
+        "type": 0
+      }
+    ]
+  }
+}

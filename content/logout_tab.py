@@ -1,0 +1,64 @@
+"""
+content/logout_tab.py — logout button + world switcher.
+
+Phase 4 of the event-bus migration. Ported verbatim from
+tab_content._install_logout().
+
+OpenRune equivalent: content/interfaces/logout-tab/ (LogoutTabScript).
+
+LOGOUT (opcode 57, no payload) tells the client to return to the
+login screen; the server then tears the session down. World switcher
+opens worldswitcher (69) into the sidemodal as a Modal — OpenRune
+ifOpenSide.
+"""
+
+import logging
+
+from engine.events.event_bus import PluginScript
+from api.script.script_dsl import on_if_button_id
+from api.player_output.ui_api import _send_now
+from api.config.refs import components, interfaces
+from api.player_output.ui_api import if_open_side, if_close_sub
+
+logger = logging.getLogger("rsprox.tabs")
+
+IFACE_WORLDSWITCHER = interfaces.worldswitcher
+
+
+class LogoutTabPlugin(PluginScript):
+    def startup(self, bus, server):
+        loader = getattr(server, "dumps_loader", None)
+        if loader is None:
+            logger.warning("logout_tab: no dumps_loader — disabled")
+            return
+        sidemodal = components.toplevel_osrs_stretch_sidemodal
+
+        def do_logout(session, op, sub=-1, **_):
+            from net.protocol_defs_r239 import ServerProt
+            _send_now(session, ServerProt.LOGOUT, b"", "LOGOUT")
+            session.logged_in = False   # read loop tears the session down
+            logger.info(f"[{session.username}] logout requested")
+
+        comp = components.logout_logout
+        if comp:
+            on_if_button_id(bus, comp[0], comp[1], do_logout)
+
+        # The world switcher panel has its own small logout button too.
+        comp = components.worldswitcher_logout
+        if comp:
+            on_if_button_id(bus, comp[0], comp[1], do_logout)
+
+        comp = components.logout_world_switcher
+        if comp and sidemodal:
+            def world_switcher(session, op, sub=-1, **_):
+                if_open_side(session, IFACE_WORLDSWITCHER)
+                logger.info(f"[{session.username}] world switcher opened")
+            on_if_button_id(bus, comp[0], comp[1], world_switcher)
+
+        # World switcher X — a custom close button (sends IF_BUTTON,
+        # not the steelborder if_close/CLOSE_MODAL path).
+        comp = components.worldswitcher_close
+        if comp and sidemodal:
+            def close_world_switcher(session, op, sub=-1, **_):
+                if_close_sub(session, sidemodal, "worldswitcher")
+            on_if_button_id(bus, comp[0], comp[1], close_world_switcher)

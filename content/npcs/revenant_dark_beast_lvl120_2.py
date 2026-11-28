@@ -1,0 +1,23 @@
+# content/npcs — generated 2026-07-18 by npc_content_generator v5.1
+
+"""Revenant dark beast."""
+template = "ranged"
+npc_ids = [15183]
+ammo = "bronze_arrow"          # inferred: generic seed        VERIFY
+max_hit = 23                    # wiki
+attack_rate = 5                # cache param_14
+attack_style = 'crush, ranged, magic'        # wiki
+respawn = 27                   # wiki
+aggressive = True             # wiki
+attributes = ['undead', 'revenant']                # wiki
+elemental_weakness = ("wind", 30)   # wiki
+stats = {}                     # no wiki data
+bonuses = {"dlight": 158, "dstandard": 158, "dheavy": 118}   # wiki (cache params win at runtime until file-first refactor)
+slayer = {"xp": 157.0, "category": 'Revenants, Ghosts'}   # wiki
+xp_bonus = 12.5   # wiki
+
+# anims — scraper db (cache seq match + rsmod toml overrides); source: db
+attack_anim = 2731    # dark_beast_update_attack
+block_anim = 2732     # dark_beast_update_defend
+death_anim = 2733     # dark_beast_update_death
+death_anim_ticks = 7

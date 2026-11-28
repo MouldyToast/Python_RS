@@ -1,0 +1,127 @@
+"""
+ranged_ammo.py — ranged ammo validation + consumption (rsmod
+api/combat/combat-manager: RangedAmmoManager.kt, with the
+compatibility rules from combat-commons RangedAmmunition).
+
+Extracted from combat_pvn.py (combat decomposition, Extraction 5):
+check_ammo + consume_ammo (underscore dropped — public API), plus the
+category constants and _obj_category helper only they use.
+
+Callers: combat_pvn.swing_ranged (the normal swing) and
+content/combat/spec_attacks (the ranged spec paths run the same
+attemptAmmoUsage gate as a normal swing).
+"""
+
+__all__ = [
+    "check_ammo",
+    "consume_ammo",
+]
+
+import random
+
+from api.combat.combat_commons import AMMO_BREAK_SIDES
+from api.combat.combat_weapon.combat_equipment import INV_WORN
+from api.player_output.output import _msg
+from engine.game.ground_obj import get_ground_objs
+
+# ── Ammo compatibility ─────────────────────────────────────────────
+# rsmod RangedAmmunition.attemptAmmoUsage. Category/param ids from
+# rsmod/.data/symbols (osrs-dumps leaves category.sym and param.sym
+# unnamed). Without this a bow fires bolts, a ballista fires arrows,
+# and the dark bow spec picks its smoke variant because bolts are not
+# in DRAGON_ARROW_IDS.
+CAT_CROSSBOW = 37
+CAT_ARROWS = 62
+CAT_CROSSBOW_BOLT = 63
+CAT_BOW = 64
+CAT_BALLISTA = 567
+CAT_JAVELIN = 601
+CAT_DRAGON_ARROW = 701
+
+PARAM_LEVELREQUIRE = 23
+
+
+def _obj_category(equipment, obj_id):
+    """Numeric category for an obj, or -1.
+
+    entity_defs.category returns raw['category'] straight out of
+    dump.obj, i.e. the symbol string "category_64" — not an int. Parse
+    the suffix. Tolerates an int (in case the decoder path is used
+    instead) and a missing value.
+    """
+    d = equipment.defs.objs.get(obj_id)
+    if d is None:
+        return -1
+    c = getattr(d, "category", None)
+    if isinstance(c, int):
+        return c
+    if isinstance(c, str) and c.startswith("category_"):
+        try:
+            return int(c[len("category_"):])
+        except ValueError:
+            return -1
+    return -1
+
+
+def check_ammo(equipment, session, weapon_id, ammo):
+    """True if `weapon_id` accepts `ammo`, messaging the player if not.
+
+    Validation and messaging only — no ammo is consumed. `ammo` is the
+    worn tuple (obj_id, count) or None.
+    """
+    wcat = _obj_category(equipment, weapon_id)
+    if wcat not in (CAT_CROSSBOW, CAT_BOW, CAT_BALLISTA):
+        return True             # thrown / blowpipe / chargebow — no gate
+
+    if ammo is None:
+        _msg(session, "There are no javelins in your quiver."
+             if wcat == CAT_BALLISTA
+             else "There is no ammo left in your quiver.")
+        return False
+
+    ammo_id = ammo[0]
+    acat = _obj_category(equipment, ammo_id)
+
+    if wcat == CAT_BALLISTA:
+        # rsmod validateJavelins: category only, no level check.
+        if acat != CAT_JAVELIN:
+            _msg(session, "You can't use that ammo with your ballista.")
+            return False
+        return True
+
+    if wcat == CAT_CROSSBOW:
+        if acat != CAT_CROSSBOW_BOLT:
+            _msg(session, "You can't use that ammo with your crossbow.")
+            return False
+        weapon_word, ammo_word = "crossbow", "bolts"
+    else:
+        # Dragon arrows sit in their own category, but any bow taking
+        # regular arrows accepts them subject to levelrequire — which is
+        # what stops a magic shortbow firing them.
+        if acat not in (CAT_ARROWS, CAT_DRAGON_ARROW):
+            _msg(session, "You can't use that ammo with your bow.")
+            return False
+        weapon_word, ammo_word = "bow", "arrows"
+
+    if (equipment.param(ammo_id, PARAM_LEVELREQUIRE, 0)
+            > equipment.param(weapon_id, PARAM_LEVELREQUIRE, 0)):
+        _msg(session, f"Your {weapon_word} isn't powerful enough for "
+                      f"those {ammo_word}.")
+        return False
+    return True
+
+
+def consume_ammo(session, npc, wearpos):
+    """rsmod RangedAmmunition.detractAmmo + useAmmo drop roll: one
+    ammo off the worn stack (slot cleared at 0, no appearance
+    rebuild needed for the quiver), then randomBoolean(5) drops it
+    at the target's tile (immediately, not at arrival —
+    documented timing simplification; no conserve sources exist)."""
+    from api.player_output.output import _send_inv
+    item = session.worn[wearpos]
+    obj_id, count = item[0], item[1]
+    session.worn[wearpos] = (obj_id, count - 1) if count > 1 else None
+    _send_inv(session, INV_WORN, session.worn)
+    if random.randint(0, AMMO_BREAK_SIDES - 1) == 0:
+        get_ground_objs().spawn_and_send(session, obj_id, 1,
+                                         npc.cur_x, npc.cur_z)

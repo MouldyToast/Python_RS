@@ -1,0 +1,298 @@
+# api/bosses/spec/effect.py — port of OpenRune api/bosses/spec/Effect.kt
+# (verified against 2026-07-14 shallow clone)
+"""Effect — the full declarative effect taxonomy, interpreted by the runtime
+(sitting 4). Pure data; zero engine imports.
+
+Full-port-costs-nothing rule: every OpenRune variant is ported, including
+those whose interpreter support is pending (TileAoE, Debris, Summon — the
+interpreter stubs WARN, per the design doc's non-goals).
+
+Adaptations from Kotlin:
+- Nested `Effect.X` classes become top-level classes in this module
+  (`from api.bosses.spec.effect import Anim, Hit, Projectile`).
+- `Hit(target, damage, type, delay)` reorders to `Hit(damage, type,
+  target=CurrentTarget, delay=0)` — same field set, positional order matching
+  the doc's authoring form `Hit(Roll(0, 25), "melee")`. HitType accepts the
+  enum or its string value; strings are coerced at construction.
+- `Debris.count: IntRange` becomes an inclusive `(min, max)` int tuple.
+- `Summon.mode: NpcMode` becomes an unresolved name string (RSCM-layer rule:
+  resolution is the loader/runtime's job).
+- Kotlin `data object NoOp` becomes a module-level singleton instance.
+"""
+
+from __future__ import annotations
+
+import enum
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any, Mapping, Optional, Tuple, Union
+from typing import Sequence as SequenceT
+
+from api.bosses.spec.damage_expr import DamageExpr
+from api.bosses.spec.target_expr import CurrentTarget, Self, Single, TargetExpr
+
+if TYPE_CHECKING:  # annotation-only; avoids runtime import cycles
+    from api.bosses.spec.boss_spec import ProjectileConfig, TelegraphSpec
+    from api.bosses.spec.condition import Condition
+    from api.bosses.spec.selector import Selector
+
+
+class HitType(enum.Enum):
+    """Kotlin: enum class HitType. String values allow spec authors to write
+    `Hit(Roll(0, 25), "melee")` — coerced by the carrying dataclass."""
+
+    MELEE = "melee"
+    RANGED = "ranged"
+    MAGIC = "magic"
+    DRAGONFIRE = "dragonfire"
+    DRAGONFIRE_METAL = "dragonfire_metal"
+    WYVERN_ICE = "wyvern_ice"
+    TYPELESS = "typeless"
+
+
+def _coerce_hit_type(obj: object, attr: str = "type") -> None:
+    value = getattr(obj, attr)
+    if isinstance(value, str):
+        object.__setattr__(obj, attr, HitType(value))
+
+
+@dataclass(frozen=True)
+class StatDrainEntry:
+    """Kotlin: StatDrainEntry(stat, amount, chance=1, outOf=1).
+    `stat` is an unresolved RSCM name, e.g. "stat.attack"."""
+
+    stat: str
+    amount: int
+    chance: int = 1
+    out_of: int = 1  # Kotlin: outOf
+
+
+class Effect:
+    """Sealed-interface analog. All effects subclass this."""
+
+    __slots__ = ()
+
+
+# --- simple effects ----------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Anim(Effect):
+    seq: str  # "seq.*"
+    delay: int = 0
+
+
+@dataclass(frozen=True)
+class Say(Effect):
+    text: str
+
+
+@dataclass(frozen=True)
+class Sound(Effect):
+    synth: str  # "synth.*"
+    radius: int = 10
+    delay: int = 0  # client-cycles (same unit as Anim.delay / Spotanim.delay)
+
+
+@dataclass(frozen=True)
+class Spotanim(Effect):
+    spot: str  # "spotanim.*"
+    height: int = 0
+    delay: int = 0
+    target: Optional[str] = None  # None = NPC (default), "player" = target player
+    slot: int = 0  # client spotanim slot (0-255); different slots render simultaneously
+
+
+@dataclass(frozen=True)
+class MapSpotanim(Effect):
+    spot: str
+    at: TargetExpr
+    height: int = 0
+    delay: int = 0
+
+
+@dataclass(frozen=True)
+class Broadcast(Effect):
+    text: str
+    radius: int = 15
+
+
+@dataclass(frozen=True)
+class Delay(Effect):
+    ticks: int
+
+
+@dataclass(frozen=True)
+class _NoOp(Effect):
+    def __repr__(self) -> str:
+        return "NoOp"
+
+
+NoOp: Effect = _NoOp()  # Kotlin: data object NoOp
+
+
+# --- damage-dealing effects ---------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Hit(Effect):
+    """Kotlin: Hit(target=CurrentTarget, damage, type, delay=0).
+    Python positional order is (damage, type) per the doc's authoring form."""
+
+    damage: DamageExpr
+    type: Union[HitType, str]
+    target: TargetExpr = CurrentTarget
+    delay: int = 0
+
+    def __post_init__(self) -> None:
+        _coerce_hit_type(self)
+
+
+@dataclass(frozen=True)
+class Projectile(Effect):
+    spotanim: str  # "spotanim.*" — the travel graphic
+    travel: Optional[str] = None  # "projanim.*" — flight-math preset name
+    config: Optional["ProjectileConfig"] = None
+    target: TargetExpr = CurrentTarget
+    launch: Optional[str] = None  # "spotanim.*"
+    impact: Optional[str] = None  # "spotanim.*"
+    hit: Optional[Hit] = None
+    hit_sound: Optional[str] = None  # "synth.*" — played at projectile
+    #   arrival when the hit deals damage. rsprox-py adaptation (sitting
+    #   4): OpenRune's arrival sounds ride the cache spotanim data; our
+    #   engine sends synths explicitly, so the legacy caster path's
+    #   per-spell hit synth needs a spec slot. Defaults None — OpenRune
+    #   specs port unchanged.
+
+
+@dataclass(frozen=True)
+class TileAoE(Effect):
+    """Kotlin field order (center, radius, telegraph=null, damage, type);
+    Python moves the defaulted `telegraph` after the required fields."""
+
+    center: TargetExpr
+    radius: int
+    damage: DamageExpr
+    type: Union[HitType, str]
+    telegraph: Optional["TelegraphSpec"] = None
+
+    def __post_init__(self) -> None:
+        _coerce_hit_type(self)
+
+
+@dataclass(frozen=True)
+class Debris(Effect):
+    """A telegraphed, dodgeable area attack (e.g. Scurrius' falling rocks):
+    a `telegraph` spotanim is shown on a set of tiles, then after `windup`
+    ticks any player standing on one of those tiles takes `damage`. Tiles are
+    every player within `target_radius` of the boss (so each is targeted)
+    plus random scatter within `scatter_radius` of the boss, up to a total
+    drawn from `count` (inclusive (min, max) tuple)."""
+
+    telegraph: str  # "spotanim.*"
+    damage: DamageExpr
+    type: Union[HitType, str] = HitType.TYPELESS
+    impact: Optional[str] = None
+    windup: int = 3
+    target_radius: int = 15  # Kotlin: targetRadius
+    scatter_radius: int = 5  # Kotlin: scatterRadius
+    count: Tuple[int, int] = (1, 1)  # Kotlin: IntRange = 1..1
+    center: TargetExpr = Self
+
+    def __post_init__(self) -> None:
+        _coerce_hit_type(self)
+
+
+@dataclass(frozen=True)
+class Summon(Effect):
+    npc: str  # "npc.*"
+    count: int = 1
+    radius: int = 3
+    centered_on: TargetExpr = Self  # Kotlin: centeredOn
+    mode: Optional[str] = None  # Kotlin: NpcMode? — unresolved name string
+
+
+@dataclass(frozen=True)
+class Transmog(Effect):
+    to: str  # "npc.*"
+    duration_ticks: int  # Kotlin: durationTicks
+
+
+# --- status effects -----------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Poison(Effect):
+    damage: int
+    chance: int = 1
+    out_of: int = 1  # Kotlin: outOf
+
+
+@dataclass(frozen=True)
+class Freeze(Effect):
+    ticks: int
+    chance: int = 1
+    out_of: int = 1  # Kotlin: outOf
+
+
+@dataclass(frozen=True)
+class StatDrain(Effect):
+    entries: SequenceT[StatDrainEntry]
+
+    def __post_init__(self) -> None:
+        if not self.entries:
+            raise ValueError("StatDrain requires at least one entry.")
+
+
+# --- control-flow effects -------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Run(Effect):
+    ability: str
+
+
+@dataclass(frozen=True)
+class TransitionTo(Effect):
+    phase: str
+
+
+@dataclass(frozen=True)
+class External(Effect):
+    handler: str
+    params: Any = None
+
+
+@dataclass(frozen=True)
+class Sequence(Effect):
+    effects: SequenceT[Effect]
+
+
+@dataclass(frozen=True)
+class Parallel(Effect):
+    effects: SequenceT[Effect]
+
+
+@dataclass(frozen=True)
+class Choose(Effect):
+    selector: "Selector"
+    branches: Mapping[str, Effect]
+
+
+@dataclass(frozen=True)
+class Repeat(Effect):
+    times: int
+    effect: Effect
+    gap: int = 0
+
+
+@dataclass(frozen=True)
+class Whenever(Effect):
+    condition: "Condition"
+    then: Effect
+    otherwise: Effect = NoOp
+
+
+@dataclass(frozen=True)
+class OnEach(Effect):
+    targets: TargetExpr
+    effect: Effect

@@ -1,0 +1,29 @@
+# content/npcs — generated 2026-07-18 by npc_content_generator v5.1
+
+"""Agrith-Na-Na."""
+# classification: low confidence  VERIFY
+template = "melee"
+npc_ids = [4880]
+max_hit = 16                    # wiki
+attack_rate = 4                # wiki attack_speed
+attack_style = 'crush, magic'        # wiki
+aggressive = True             # wiki
+attributes = []                # wiki
+elemental_weakness = None      # wiki
+stats = {"attack": 83, "strength": 150, "defence": 82, "hitpoints": 200, "magic": 100, "ranged": 100}   # wiki
+bonuses = {"attbns": 100, "strbns": 0, "amagic": 0, "mbns": 0, "arange": 0, "rngbns": 0, "dstab": 100, "dslash": 100, "dcrush": 60, "dmagic": 100, "dlight": 100, "dstandard": 100, "dheavy": 60}   # wiki (cache params win at runtime until file-first refactor)
+xp_bonus = 12.5   # wiki
+examine = 'Big, scary, angry and a good source of energy.'   # wiki
+
+# anims — scraper db (cache seq match + rsmod toml overrides); source: db
+attack_anim = 3501    # agrith_nana_attack
+block_anim = 3500     # agrith_nana_block
+death_anim = 3503     # agrith_nana_death
+death_anim_ticks = 7
+extra_anims = {'agrith_nana_ranged_attack': 3502}   # db — review for spec use
+
+drops = {
+    "always": [
+        {"obj": "obj.banana"},   # cache param_46 (= wiki)
+    ],
+}

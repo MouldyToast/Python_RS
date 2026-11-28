@@ -1,0 +1,273 @@
+# cache-only classifier vs wiki attack_style — review queue
+# (final template selection already follows the wiki for these; this
+#  file audits the cache fallback heuristic)
+# npc_id	sym	name	cache_cls	confidence	wiki_attack_style
+2	slayer_abberant_spectre_1	Aberrant spectre	melee	low	magic
+3	slayer_abberant_spectre_2	Aberrant spectre	melee	low	magic
+4	slayer_abberant_spectre_3	Aberrant spectre	melee	low	magic
+5	slayer_abberant_spectre_4	Aberrant spectre	melee	low	magic
+6	slayer_aberrantspectre_1_strongholdcave	Aberrant spectre	melee	low	magic
+7	slayer_aberrantspectre_2_strongholdcave	Aberrant spectre	melee	low	magic
+397	hos_town_guard_01	Guard	melee	high	ranged
+398	hos_town_guard_02	Guard	melee	high	ranged
+492	slayer_kraken	Cave kraken	melee	low	magic
+852	peng_icelord_warrior01	Icelord	melee	low	ranged
+970	horror_dagganoth_jr	Dagannoth	melee	low	ranged
+971	horror_dagganoth_jr_darker	Dagannoth	melee	low	ranged
+972	horror_dagganoth_jr_lighter	Dagannoth	melee	low	ranged
+992	dttd_sigmund_ranged	Sigmund	ranged	high	crush
+993	dttd_sigmund_magic	Sigmund	spell_caster	high	crush
+994	dttd_sigmund_ranged_vs_zanik	Sigmund	ranged	high	crush
+1025	necromancer	Necromancer	spell_caster	high	crush, curse
+1076	soulbane_final_tolna2	Tolna	melee	low	ranged
+1605	kolhuman	Kolodion	melee	low	magic
+1606	kologre	Kolodion	melee	low	magic
+1607	kolspider	Kolodion	melee	low	magic
+1608	kolethereal	Kolodion	melee	low	magic
+1609	koldemon	Kolodion	melee	low	magic
+1672	barrows_ahrim	Ahrim the Blighted	melee	high	magic
+1724	pest_defiler_1a	Defiler	melee	low	ranged
+1725	pest_defiler_1b	Defiler	melee	low	ranged
+1726	pest_defiler_2a	Defiler	melee	low	ranged
+1727	pest_defiler_2b	Defiler	melee	low	ranged
+1728	pest_defiler_3a	Defiler	melee	low	ranged
+1729	pest_defiler_3b	Defiler	melee	low	ranged
+1730	pest_defiler_4a	Defiler	melee	low	ranged
+1731	pest_defiler_4b	Defiler	melee	low	ranged
+1732	pest_defiler_5a	Defiler	melee	low	ranged
+1733	pest_defiler_5b	Defiler	melee	low	ranged
+1870	chickenquest_evil_chicken	Evil Chicken	melee	low	magic
+1876	fris_trollf	Ice troll female	melee	high	ranged
+2189	tzhaar_fightpit_swarm_1a	Tz-Kih	spell_caster	high	stab
+2190	tzhaar_fightpit_swarm_1b	Tz-Kih	spell_caster	high	stab
+2191	tzhaar_fightpit_swarm_2a	Tz-Kek	spell_caster	high	crush
+2192	tzhaar_fightpit_swarm_2b	Tz-Kek	spell_caster	high	crush
+2207	godwars_saradomin_lion	Growler	melee	high	magic
+2208	godwars_saradomin_centaur	Bree	melee	high	ranged
+2209	godwars_ancient_saradomin_wizard	Saradomin priest	melee	high	magic
+2217	godwars_sergeant_goblin2	Sergeant Steelwill	melee	high	magic
+2259	dungeon_dagganoth_lighter	Dagannoth	melee	low	ranged
+2634	mmsnailround_swamp	Myre Blamish Snail	melee	high	ranged
+2645	mmsnailround_red+black	Blood Blamish Snail	melee	high	ranged
+2646	mmsnailround_yellow	Ochre Blamish Snail	melee	high	ranged
+2647	mmsnailround_blue	Bruise Blamish Snail	melee	high	ranged
+2648	mmsnailround_orange	Bark Blamish Snail	melee	high	ranged
+2649	mmsnailpoint_swamp	Myre Blamish Snail	melee	high	ranged
+2650	mmsnailpoint_red+black	Blood Blamish Snail	melee	high	ranged
+2651	mmsnailpoint_yellow	Ochre Blamish Snail	melee	high	ranged
+2652	mmsnailpoint_blue	Bruise Blamish Snail	melee	high	ranged
+2954	trail_hard	Zamorak wizard	melee	low	magic
+3068	fai_barbarian_14	Barbarian	melee	high	ranged
+3123	tzhaar_fightcave_swarm_4a	Yt-MejKot	spell_caster	high	crush
+3124	tzhaar_fightcave_swarm_4b	Yt-MejKot	spell_caster	high	crush
+3128	tzhaar_fightcave_swarm_boss_cleric	Yt-HurKot	spell_caster	high	crush
+3132	godwars_ancient_black_demon	Balfrug Kreeyath	melee	low	magic
+3163	godwars_armadyl_bodyguard_skree	Wingman Skree	melee	high	magic
+3166	godwars_spiritual_armadyl_warrior	Spiritual warrior	melee	low	ranged
+3169	godwars_armadyl_male_armor01_blue	Aviansie	melee	low	ranged
+3170	godwars_armadyl_male_armor01_green	Aviansie	melee	low	ranged
+3171	godwars_armadyl_male_armor01_red	Aviansie	melee	low	ranged
+3172	godwars_armadyl_male_armor02_blue	Aviansie	melee	low	ranged
+3173	godwars_armadyl_male_armor02_green	Aviansie	melee	low	ranged
+3174	godwars_armadyl_male_armor02_red	Aviansie	melee	low	ranged
+3175	godwars_armadyl_male_armor03_green	Aviansie	melee	low	ranged
+3176	godwars_armadyl_male_armor03_red	Aviansie	melee	low	ranged
+3177	godwars_armadyl_female_armor01_blue	Aviansie	melee	low	ranged
+3178	godwars_armadyl_female_armor01_green	Aviansie	melee	low	ranged
+3179	godwars_armadyl_female_armor01_red	Aviansie	melee	low	ranged
+3180	godwars_armadyl_female_armor02_blue	Aviansie	melee	low	ranged
+3181	godwars_armadyl_female_armor02_green	Aviansie	melee	low	ranged
+3182	godwars_armadyl_female_armor02_red	Aviansie	melee	low	ranged
+3183	godwars_armadyl_female_armor03_blue	Aviansie	melee	low	ranged
+3272	fai_falador_guard4	Guard	melee	high	ranged
+3273	fai_falador_guard5	Guard	melee	high	ranged
+3274	fai_falador_guard6	Guard	melee	high	ranged
+3301	ardougne_archer	Archer	melee	high	ranged
+3353	champions_goblin	Goblin Champion	melee	low	magic
+3354	champions_hobgoblin	Hobgoblin Champion	melee	low	ranged
+3358	champions_skeleton	Skeleton Champion	melee	low	ranged
+3448	ikov_firewarrior	Fire Warrior of Lesarkus	melee	low	magic
+4196	ics_little_apmeken	Apparition	melee	low	magic
+4198	ics_little_crondis	Apparition	melee	low	magic
+4319	swan_skeleton_training	Skeleton Mage	melee	low	magic
+5144	slice_sigmund_ranged	Sigmund	ranged	high	crush
+5145	slice_sigmund_magic	Sigmund	spell_caster	high	crush
+5628	templetrek_giantsnail_1	Giant snail	melee	low	ranged
+5629	templetrek_giantsnail_2	Giant snail	melee	low	ranged
+5630	templetrek_giantsnail_3	Giant snail	melee	low	ranged
+5825	fris_trollf_lowxp	Frenzied ice troll female	melee	high	ranged
+5830	fris_trollf_pc	Ice troll female	melee	high	ranged
+5942	dungeon_dagganoth_lighter_deeper	Dagannoth	melee	low	ranged
+5971	battlefield_terrorbird_mountedspear	Mounted terrorbird gnome	ranged	high	stab
+5972	battlefield_terrorbird_mountedspear2	Mounted terrorbird gnome	ranged	high	stab
+5973	battlefield_terrorbird_mountedspear3	Mounted terrorbird gnome	ranged	high	stab
+6056	ranging_guild_guard	Guard	melee	high	ranged
+6118	nzone_elvarg_hard	Elvarg (hard)	melee	high	slash, magic, dragonfire
+6306	nzone_chickenquest_evil_chicken_hard	Evil Chicken (hard)	melee	low	magic
+6307	nzone_hundred_culinaromancer_final_hard	Culinaromancer (hard)	melee	low	magic
+6308	nzone_hundred_minion1_hard	Agrith-Na-Na (hard)	melee	low	magic
+6318	nzone_nezikchened_hard	Nezikchened (hard)	melee	low	magic
+6331	nzone_trollromance_arrg_hard	Arrg (hard)	melee	high	ranged
+6349	nzone_elvarg_normal	Elvarg	melee	high	slash, magic, dragonfire
+6367	nzone_chickenquest_evil_chicken_normal	Evil Chicken	melee	low	magic
+6368	nzone_hundred_culinaromancer_final_normal	Culinaromancer	melee	low	magic
+6369	nzone_hundred_minion1_normal	Agrith-Na-Na	melee	low	magic
+6379	nzone_nezikchened_normal	Nezikchened	melee	low	magic
+6392	nzone_trollromance_arrg_normal	Arrg	melee	high	ranged
+6575	deadman_guard_seers_vis	Guard	melee	low	ranged
+6576	deadman_guard_catherby_vis	Guard	melee	low	ranged
+6587	elite_npc_1	Armadylean guard	melee	low	ranged
+6725	fairy2_golemguardian_1	Rock Golem	melee	low	ranged
+6726	fairy2_golemguardian_2	Rock Golem	melee	low	ranged
+6727	fairy2_golemguardian_3	Rock Golem	melee	low	ranged
+6728	fairy2_golemguardian_4	Rock Golem	melee	low	ranged
+6729	fairy2_golemguardian_5	Rock Golem	melee	low	ranged
+6730	fairy2_golemguardian_6	Rock Golem	melee	low	ranged
+6739	evil_chicken	Evil Chicken	melee	low	magic
+7033	arceuus_reanimated_dagannoth	Reanimated dagannoth	melee	low	ranged
+7279	kourend_spectre	Deviant spectre	melee	low	magic
+7402	superior_abberant_spectre	Abhorrent spectre	melee	low	magic
+7403	superior_kourend_spectre	Repugnant spectre	melee	low	magic
+7530	raids_vespula_flying	Vespula	melee	low	ranged <br/> typeless
+7531	raids_vespula_enraged	Vespula	melee	low	ranged <br/> typeless
+7532	raids_vespula_walking	Vespula	melee	low	ranged <br/> typeless
+7701	inferno_jad_healer	Yt-HurKot	spell_caster	high	crush
+7705	inferno_jad_healer_finalwave	Yt-HurKot	spell_caster	high	crush
+7804	fossil_tarmonster	Tar Monster	melee	low	typeless ranged
+7817	fossil_mine_lavabeast	Lava beast	melee	low	ranged
+7948	nzone_corsaircurse_navigator_hard	Corsair Traitor (hard)	melee	low	magic
+7949	nzone_corsaircurse_navigator_normal	Corsair Traitor	melee	low	magic
+7964	corscurs_navigator_combat	Ithoi the Navigator	melee	low	magic
+8033	elvarg_alive	Elvarg	melee	low	slash, magic, dragonfire
+8095	galvek_fire	Galvek	spell_caster	high	slash, ranged, magic, dragonfire
+8096	galvek_water	Galvek	spell_caster	high	slash, ranged, magic, dragonfire
+8097	galvek_wind	Galvek	spell_caster	high	slash, ranged, magic, dragonfire
+8098	galvek_earth	Galvek	spell_caster	high	slash, ranged, magic, dragonfire
+8248	myq4_ranis_vampyre_combat_enrage	Ranis Drakan	spell_caster	high	slash
+8340	tob_xarpus_combat	Xarpus	melee	low	typeless ranged, poison
+8342	tob_nylocas_incoming_melee	Nylocas Ischyros	spell_caster	high	stab
+8345	tob_nylocas_big_incoming_melee	Nylocas Ischyros	spell_caster	high	stab
+8348	tob_nylocas_fighting_melee	Nylocas Ischyros	spell_caster	high	stab
+8351	tob_nylocas_big_fighting_melee	Nylocas Ischyros	spell_caster	high	stab
+8612	drake	Drake	ranged	high	ranged, ranged melee, dragonfire
+8953	sote_upass_iorwerth_warrior_1	Iorwerth Archer	melee	low	ranged
+8954	sote_upass_iorwerth_warrior_2	Iorwerth Archer	melee	low	ranged
+9033	crystal_dragon	Crystalline Dragon	melee	high	magic
+9047	crystal_dragon_hm	Corrupted Dragon	melee	high	magic
+9573	myq5_vanstrom_bloodveld	Acidic Bloodveld	melee	low	magic
+10624	jad_challenge_healer	Yt-HurKot	spell_caster	high	crush
+10768	tob_xarpus_combat_story	Xarpus	melee	low	typeless ranged, poison
+10772	tob_xarpus_combat_hard	Xarpus	melee	low	typeless ranged, poison
+10774	tob_nylocas_incoming_melee_story	Nylocas Ischyros	spell_caster	high	stab
+10777	tob_nylocas_big_incoming_melee_story	Nylocas Ischyros	spell_caster	high	stab
+10780	tob_nylocas_fighting_melee_story	Nylocas Ischyros	spell_caster	high	stab
+10783	tob_nylocas_big_fighting_melee_story	Nylocas Ischyros	spell_caster	high	stab
+10791	tob_nylocas_incoming_melee_hard	Nylocas Ischyros	spell_caster	high	stab
+10794	tob_nylocas_big_incoming_melee_hard	Nylocas Ischyros	spell_caster	high	stab
+10797	tob_nylocas_fighting_melee_hard	Nylocas Ischyros	spell_caster	high	stab
+10800	tob_nylocas_big_fighting_melee_hard	Nylocas Ischyros	spell_caster	high	stab
+10804	nylocas_miniboss_melee_hard	Nylocas Prinkipas	spell_caster	high	stab
+10986	akd_barbarian_3	Barbarian	melee	high	ranged
+11199	deadman_guard_gnome_range_vis	Gnome guard	melee	low	ranged
+11200	deadman_guard_ardougne_range_vis	Guard	melee	low	ranged
+11201	deadman_guard_yanille_range_vis	Guard	melee	low	ranged
+11202	deadman_guard_falador_range_vis	Guard	melee	low	ranged
+11203	deadman_guard_varrock_range_vis	Guard	melee	low	ranged
+11204	deadman_guard_lumbridge_range_vis	Guard	melee	low	ranged
+11205	deadman_guard_portphas_range_vis	Ghost guard	melee	low	ranged
+11206	deadman_guard_sophanem_range_vis	Guard	melee	low	ranged
+11207	deadman_guard_ja_range_vis	Guard	melee	low	ranged
+11208	deadman_guard_voidknight_range_vis	Guard	melee	low	ranged
+11209	deadman_guard_rellekka_range_vis	Guard	melee	low	ranged
+11210	deadman_guard_zeah_range_vis	Guard	melee	low	ranged
+11211	deadman_guard_prif_range_vis	Prifddinas guard	melee	low	ranged
+11293	nex_prison_blood_reaver	Blood Reaver	melee	low	magic
+11294	nex_prison_blood_reaver_boss	Blood Reaver	melee	low	magic
+11493	bcs_menaphite_akh_combat_charging	Menaphite Akh	spell_caster	high	slash
+11709	toa_path_apmeken_baboon_melee_1	Baboon Brawler	spell_caster	high	crush
+11710	toa_path_apmeken_baboon_ranged_1	Baboon Thrower	spell_caster	high	ranged
+11712	toa_path_apmeken_baboon_melee_2	Baboon Brawler	spell_caster	high	crush
+11713	toa_path_apmeken_baboon_ranged_2	Baboon Thrower	spell_caster	high	ranged
+11718	toa_path_apmeken_baboon_thrall	Baboon Thrall	spell_caster	high	crush
+11724	toa_kephri_guardian_melee	Soldier Scarab	spell_caster	high	slash
+11725	toa_kephri_guardian_ranged	Spitting Scarab	spell_caster	high	ranged
+11727	toa_kephri_scarab_rangekite	Agile Scarab	spell_caster	high	ranged
+11947	fai_falador_guard4_f	Guard	melee	high	ranged
+12074	muspah_melee_quest	Strange Creature	spell_caster	high	stab
+12078	muspah_melee	Phantom Muspah	spell_caster	high	stab
+12125	osb10_toa_kephri_cutscene	Kephri	melee	low	magic
+12362	dt2_scar_maze_melee_demon	Scarred lesser demon	spell_caster	high	crush
+12364	dt2_scar_maze_ranged_demon	Scarred lesser demon	spell_caster	high	ranged
+12365	dt2_scar_maze_ranged_demon_normal	Lesser demon	spell_caster	high	ranged
+12369	dt2_scar_maze_2_blood_cell_red	Crimson sanguisphera	melee	low	magic
+12370	dt2_scar_maze_2_blood_cell_white	Radiant sanguisphera	melee	low	magic
+12441	deadman_breach_dks_range	Dagannoth Supreme	melee	low	ranged
+12443	deadman_breach_godwars_armadyl	Kree'arra	ranged	high	magic
+12444	deadman_breach_godwars_bandos	General Graardor	ranged	high	crush
+12445	deadman_breach_godwars_saradomin	Commander Zilyana	spell_caster	high	crush
+12453	deadman_breach_superior_pyrefiend	Flaming pyrelord	melee	low	magic
+12457	deadman_breach_superior_kourend_jelly	Vitreous warped Jelly	melee	low	magic
+12461	deadman_guard_warguild_range_vis	Guard	melee	low	ranged
+12573	league_superior_abberant_spectre	Bloodthirsty spectre	melee	low	magic
+12574	league_superior_kourend_spectre	Bloodthirsty Repugnant spectre	melee	low	magic
+12596	rt_fire_queen	Branda the Fire Queen	spell_caster	high	crush
+12736	dov_armoured_zombie_varrock_ranged_2	Armoured zombie	ranged	high	crush
+12737	dov_armoured_zombie_varrock_ranged_3	Armoured zombie	ranged	high	crush
+12760	dov_armoured_zombie_varrock_ranged_1_huntplayer	Armoured zombie	ranged	high	crush
+12762	dov_armoured_zombie_varrock_ranged_3_huntplayer	Armoured zombie	ranged	high	crush
+13031	varlamore_wyrm_dark01	Wyrmling	spell_caster	high	slash
+13032	varlamore_wyrm_light01	Wyrmling	spell_caster	high	slash
+13528	wgs_balance_elemental	Balance Elemental	spell_caster	high	ranged
+13529	wgs_balance_elemental_dying	Balance Elemental	spell_caster	high	crush
+13657	deadman_breach_cerberus	Cerberus	spell_caster	high	stab
+13659	deadman_breach_smoke_devil	Thermonuclear smoke devil	melee	low	ranged
+13664	deadman_breach_ranging_ro	Ranging Ro	spell_caster	high	ranged
+13671	araxxor_minion_mirrorback	Mirrorback Araxyte	ranged	high	melee
+14147	rt_ice_king	Eldric the Ice King	spell_caster	high	crush
+14313	vmq4_metzli_boss	Augur Metzli	spell_caster	high	ranged
+14520	superior_custodian	Ancient Custodian	spell_caster	high	crush
+14702	juvenile_custodian_stalker	Juvenile custodian stalker	spell_caster	high	crush, bleed
+14706	soc_quest_juvenile	Strange creature	spell_caster	high	crush, bleed
+15170	sailing_charting_drink_crate_possible_albumen_effect	Angry tortugan	spell_caster	high	stab
+15175	sailing_charting_drink_crate_monkfish_stout_effect	Drink troll queen	melee	low	magic
+15206	sailing_pygmy_kraken	Pygmy kraken	melee	low	magic
+15208	sailing_spined_kraken	Spined kraken	melee	low	magic
+15210	sailing_armoured_kraken	Armoured kraken	melee	low	magic
+15212	sailing_vampyre_kraken	Vampyre kraken	melee	low	magic
+15237	deadman_breach_lucien	Zemouregal	melee	low	magic
+15547	deadman_breach_evil_chicken	Big Evil Chicken	melee	low	magic
+15548	deadman_breach_scurrius	Scurrius	spell_caster	high	slash
+15549	deadman_breach_muspah	Phantom Muspah	spell_caster	high	stab
+15551	deadman_breach_warden_tumeken_range	Tumeken's Warden	spell_caster	high	ranged
+15554	deadman_breach_sol_heredit	Sol Heredit	ranged	high	melee
+15555	deadman_breach_yama	Yama	spell_caster	high	slash
+15564	deadman_chest_zemouregal	Zemouregal	melee	low	magic
+15681	sailing_npc_boat_combat_crew_trr_5	Mute Jack	spell_caster	high	crush
+15695	deadman_all_stars_mission_scurrius	Scurrius	spell_caster	high	slash
+15765	venator	Venator	ranged	high	stab
+15766	venator_2	Venator	ranged	high	stab
+15767	venator_3	Venator	ranged	high	stab
+15768	venator_4	Venator	ranged	high	stab
+15769	venator_5	Venator	ranged	high	stab
+15976	myq6_theatre_nylocas_melee	Nylocas Ischyros	spell_caster	high	stab
+15979	myq6_theatre_nylocas_big_melee	Nylocas Ischyros	spell_caster	high	stab
+16136	myq6_vyrewatch_elite	Vyrewatch Sentinel	spell_caster	high	slash
+16137	myq6_vyrewatch_elite_2	Vyrewatch Sentinel	spell_caster	high	slash
+16143	myq6_defending_ivan_bloodveld	Acidic Bloodveld	melee	low	magic
+16144	myq6_defending_ivan_vyrewatch_elite_1	Vyrewatch Sentinel	spell_caster	high	slash
+16145	myq6_defending_ivan_vyrewatch_elite_2	Vyrewatch Sentinel	spell_caster	high	slash
+16146	myq6_defending_ivan_vyrewatch_elite_3	Vyrewatch Sentinel	spell_caster	high	slash
+16147	myq6_defending_ivan_vyrewatch_elite_4	Vyrewatch Sentinel	spell_caster	high	slash
+16204	myq6_lowerniel_final_combat	Lowerniel Drakan	spell_caster	high	stab
+16209	myq6_lowerniel_combat_3	Lowerniel Drakan	spell_caster	high	stab
+16210	myq6_lowerniel_combat_2	Lowerniel Drakan	spell_caster	high	stab
+16211	myq6_lowerniel_combat_1	Lowerniel Drakan	spell_caster	high	stab
+16212	safalaan_wyrd	Wyrd	spell_caster	high	crush
+16213	castle_drakan_venator	Venator	ranged	high	stab
+16214	castle_drakan_venator_2	Venator	ranged	high	stab
+16215	castle_drakan_venator_3	Venator	ranged	high	stab
+16216	castle_drakan_venator_4	Venator	ranged	high	stab
+16217	castle_drakan_venator_5	Venator	ranged	high	stab
+16227	sangvesti_drakan_pursuing	Lowerniel Drakan	spell_caster	high	stab
+16234	sotfa_forest_nylocas_incoming_melee	Nylocas Ischyros	spell_caster	high	stab
+16236	sotfa_forest_nylocas_fighting_melee	Nylocas Ischyros	spell_caster	high	stab

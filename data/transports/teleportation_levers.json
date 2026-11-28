@@ -1,0 +1,146 @@
+{
+ "_meta": {
+  "source": "Skretzo/shortest-path teleportation_levers.tsv (BSD-2-Clause), extracted 2026-07-16",
+  "note": "All lever teleports (KBD 1816/1817, Ardougne/Edgeville wilderness levers).",
+  "keys": 7,
+  "entries": 7,
+  "kinds": {
+   "table": 7
+  }
+ },
+ "connections": {
+  "1814|Pull": {
+   "name": "Lever",
+   "entries": [
+    {
+     "origin": [
+      2561,
+      3311,
+      0
+     ],
+     "dest": [
+      3154,
+      3924,
+      0
+     ],
+     "duration": 5
+    }
+   ],
+   "kind": "table"
+  },
+  "1815|Pull": {
+   "name": "Lever",
+   "entries": [
+    {
+     "origin": [
+      3153,
+      3923,
+      0
+     ],
+     "dest": [
+      2562,
+      3311,
+      0
+     ],
+     "duration": 5
+    }
+   ],
+   "kind": "table"
+  },
+  "1816|Pull": {
+   "name": "Lever",
+   "entries": [
+    {
+     "origin": [
+      3067,
+      10253,
+      0
+     ],
+     "dest": [
+      2271,
+      4680,
+      0
+     ],
+     "duration": 5
+    }
+   ],
+   "kind": "table"
+  },
+  "1817|Pull": {
+   "name": "Lever",
+   "entries": [
+    {
+     "origin": [
+      2271,
+      4680,
+      0
+     ],
+     "dest": [
+      3067,
+      10254,
+      0
+     ],
+     "duration": 5
+    }
+   ],
+   "kind": "table"
+  },
+  "5959|Pull": {
+   "name": "Lever",
+   "entries": [
+    {
+     "origin": [
+      3090,
+      3956,
+      0
+     ],
+     "dest": [
+      2539,
+      4712,
+      0
+     ],
+     "duration": 5
+    }
+   ],
+   "kind": "table"
+  },
+  "5960|Pull": {
+   "name": "Lever",
+   "entries": [
+    {
+     "origin": [
+      2539,
+      4712,
+      0
+     ],
+     "dest": [
+      3090,
+      3956,
+      0
+     ],
+     "duration": 5
+    }
+   ],
+   "kind": "table"
+  },
+  "26761|Pull": {
+   "name": "Lever",
+   "entries": [
+    {
+     "origin": [
+      3090,
+      3475,
+      0
+     ],
+     "dest": [
+      3154,
+      3924,
+      0
+     ],
+     "duration": 5
+    }
+   ],
+   "kind": "table"
+  }
+ }
+}
