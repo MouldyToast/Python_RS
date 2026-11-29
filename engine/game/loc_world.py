@@ -19,6 +19,7 @@ engine/process/player_zone_update_processor.py (Pattern 2).
 
 import logging
 from net.protocol_defs_r239 import JagBuf, ServerProt
+from net.protocol_defs_r243 import ServerProt as ServerProt243
 from engine.routefinder.loc_collision import toggle_loc
 from engine.game.zone_updates import ZoneUpdateQueue
 # Canonical packet-send body (batch 1, move #3) — engine ->
@@ -168,18 +169,6 @@ def _build_loc_del(abs_x, abs_z, shape, angle):
     return buf.to_bytes()
 
 
-def _build_loc_add(loc_id, abs_x, abs_z, shape, angle):
-    """LOC_ADD_CHANGE_V2 payload.
-    Wire: p1Alt1(0) + p1Alt3(31) + p1Alt1(locProps) + p1Alt2(coord) + p2Alt3(id)."""
-    buf = JagBuf(capacity=6)
-    buf.p1_alt1(0)    # opCount
-    buf.p1_alt3(31)   # opFlags — all 5 shown
-    buf.p1_alt1(_pack_loc_properties(shape, angle))
-    buf.p1_alt2(_pack_coord_in_zone(abs_x, abs_z))
-    buf.p2_alt3(loc_id)
-    return buf.to_bytes()
-
-
 def _build_loc_add_ops(loc_id, abs_x, abs_z, shape, angle,
                        op_flags=31, ops=None):
     """LOC_ADD_CHANGE_V2 with custom opFlags and ops map.
@@ -212,13 +201,53 @@ def _build_loc_add_ops(loc_id, abs_x, abs_z, shape, angle,
     return buf.to_bytes()
 
 
+def build_loc_add_change(loc_id, x, z, shape, angle, op_flags=31, ops=None,
+                         *, revision=239):
+    """Return the RSProx location packet and its wire payload."""
+    if revision != 243:
+        return (ServerProt.LOC_ADD_CHANGE_V2,
+                _build_loc_add_ops(loc_id, x, z, shape, angle, op_flags, ops))
+
+    if not 0 <= loc_id <= 0xFFFFFF:
+        raise ValueError(f"Location ID out of range: {loc_id}")
+
+    buf = JagBuf(capacity=32)
+    coord = _pack_coord_in_zone(x, z)
+    properties = _pack_loc_properties(shape, angle)
+    overrides = ops or {}
+    if loc_id <= 0xFFFF:
+        # LocAddChangeV2Decoder
+        buf.p1_alt3(op_flags)
+        buf.p1_alt1(len(overrides))
+        for index, text in overrides.items():
+            buf.p1_alt1(index - 1)
+            buf.pjstr(text)
+        buf.p2_alt1(loc_id)
+        buf.p1(coord)
+        buf.p1(properties)
+        return ServerProt243.LOC_ADD_CHANGE_V2, buf.to_bytes()
+
+    # LocAddChangeV3Decoder
+    buf.p1_alt1(properties)
+    buf.p1_alt3(coord)
+    buf.p1_alt2(len(overrides))
+    for index, text in overrides.items():
+        buf.p1_alt3(index - 1)
+        buf.pjstr(text)
+    buf.p1_alt2(op_flags)
+    buf.p3(loc_id)
+    return ServerProt243.LOC_ADD_CHANGE_V3, buf.to_bytes()
+
+
 def send_loc_add_ops_to(session, loc_id, x, z, level, shape, angle,
                         op_flags=31, ops=None):
-    """Send LOC_ADD_CHANGE_V2 with custom ops to ONE session."""
+    """Send LOC_ADD_CHANGE_V2 or LOC_ADD_CHANGE_V3 with custom ops."""
+    revision = getattr(session.packet_writer, "revision", 239)
+    prot, payload = build_loc_add_change(loc_id, x, z, shape, angle, op_flags,
+                                         ops, revision=revision)
     _send(session, ServerProt.UPDATE_ZONE_PARTIAL_FOLLOWS,
           _build_zone_header(session, x, z, level), f"ZONE_HDR({x},{z})")
-    _send(session, ServerProt.LOC_ADD_CHANGE_V2,
-          _build_loc_add_ops(loc_id, x, z, shape, angle, op_flags, ops),
+    _send(session, prot, payload,
           f"LOC_ADD_OPS({loc_id}@{x},{z} flags={op_flags} ops={ops})")
 
 
@@ -322,7 +351,7 @@ def _send_zone_loc_del(session, x, z, level, shape, angle):
 
 
 def _send_zone_loc_add(session, loc_id, x, z, level, shape, angle):
-    """Queue a LOC_ADD_CHANGE_V2 zone event for end-of-tick flush.
+    """Queue a location add/change for end-of-tick flush.
     See _send_zone_loc_del for the Pattern 2 rationale."""
     _zone_queue.queue_loc_add(loc_id=loc_id, x=x, z=z, level=level,
                               shape=shape, angle=angle)
@@ -372,13 +401,13 @@ def _send_zone_reset_to(session, x, z, level):
 
 
 def _send_loc_add_to(session, loc_id, x, z, level, shape, angle):
-    """Send a LOC_ADD_CHANGE_V2 (with zone header) to ONE session,
-    unconditionally. Caller does the build-area check."""
+    """Send a location update with its zone header to one observer."""
+    revision = getattr(session.packet_writer, "revision", 239)
+    prot, payload = build_loc_add_change(loc_id, x, z, shape, angle,
+                                         revision=revision)
     _send(session, ServerProt.UPDATE_ZONE_PARTIAL_FOLLOWS,
           _build_zone_header(session, x, z, level), f"ZONE_HDR({x},{z})")
-    _send(session, ServerProt.LOC_ADD_CHANGE_V2,
-          _build_loc_add(loc_id, x, z, shape, angle),
-          f"LOC_ADD({loc_id}@{x},{z} s={shape} a={angle})")
+    _send(session, prot, payload, f"LOC_ADD({loc_id}@{x},{z} s={shape} a={angle})")
 
 
 def _send_synth_sound(session, synth_id):
