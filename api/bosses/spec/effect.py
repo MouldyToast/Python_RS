@@ -23,9 +23,12 @@ Adaptations from Kotlin:
 from __future__ import annotations
 
 import enum
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Mapping, Optional, Tuple, Union
 from typing import Sequence as SequenceT
+from engine.game.npc_world import Npc
+from game_server import PlayerSession
 
 from api.bosses.spec.damage_expr import DamageExpr
 from api.bosses.spec.target_expr import CurrentTarget, Self, Single, TargetExpr
@@ -70,6 +73,13 @@ class Effect:
     """Sealed-interface analog. All effects subclass this."""
 
     __slots__ = ()
+
+
+@dataclass(frozen=True)
+class Scripted(Effect):
+    """An encounter-specific effect executed by the Python boss runtime."""
+
+    run: Callable
 
 
 # --- simple effects ----------------------------------------------------------
@@ -146,11 +156,13 @@ class Hit(Effect):
     def __post_init__(self) -> None:
         _coerce_hit_type(self)
 
+# start height, end height, delay, angle, base duration, progress, step multiplier
+ProjectileTravel = tuple[int, int, int, int, int, int, int]
 
 @dataclass(frozen=True)
 class Projectile(Effect):
     spotanim: str  # "spotanim.*" — the travel graphic
-    travel: Optional[str] = None  # "projanim.*" — flight-math preset name
+    travel: str | int | ProjectileTravel | None = None
     config: Optional["ProjectileConfig"] = None
     target: TargetExpr = CurrentTarget
     launch: Optional[str] = None  # "spotanim.*"
@@ -162,6 +174,16 @@ class Projectile(Effect):
     #   engine sends synths explicitly, so the legacy caster path's
     #   per-spell hit synth needs a spec slot. Defaults None — OpenRune
     #   specs port unchanged.
+    # Optional resolver called with (source NPC, target session).
+    source_tile: Callable[[Npc, PlayerSession], tuple[int, int]] | None = None
+
+    def __post_init__(self) -> None:
+        if isinstance(self.travel, tuple):
+            if len(self.travel) != 7 or any(
+                type(value) is not int for value in self.travel
+            ):
+                raise ValueError("Projectile.travel must contain seven integers")
+
 
 
 @dataclass(frozen=True)
@@ -296,3 +318,6 @@ class Whenever(Effect):
 class OnEach(Effect):
     targets: TargetExpr
     effect: Effect
+
+
+
