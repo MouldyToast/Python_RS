@@ -1360,7 +1360,7 @@ def build_tick_packets(writer, player_info_state, coord_x, coord_z, level=0,
     we_pending = getattr(player_info_state, '_we_pending', None)
     if we_pending is not None:
         we_info_payload = we_pending[0]
-        packets.extend(writer.send_raw(ServerProt.WORLDENTITY_INFO_V7,
+        packets.extend(writer.send_raw(tick_prot.WORLDENTITY_INFO_V7,
                         we_info_payload, context=f"{tick_context}:WORLDENTITY_INFO"))
 
     # 3. SET_NPC_UPDATE_ORIGIN — player position relative to the build area.
@@ -1429,7 +1429,7 @@ def build_tick_packets(writer, player_info_state, coord_x, coord_z, level=0,
                             context=f"{tick_context}:NPC_ORIGIN_ENTITY"))
 
             # 5c. REBUILD_WORLDENTITY — zone data (NOW in entity context)
-            packets.extend(writer.send_raw(ServerProt.REBUILD_WORLDENTITY_V4,
+            packets.extend(writer.send_raw(tick_prot.REBUILD_WORLDENTITY_V4,
                             we_rebuild_payload,
                             context=f"{tick_context}:REBUILD_WORLDENTITY"))
 
@@ -1486,7 +1486,7 @@ def build_tick_packets(writer, player_info_state, coord_x, coord_z, level=0,
                 tick_prot.SET_NPC_UPDATE_ORIGIN, bytes([0x00, 0x00]),
                 context=f"{tick_context}:NPC_ORIGIN_OBS"))
             packets.extend(writer.send_raw(
-                ServerProt.REBUILD_WORLDENTITY_V4, sec_rebuild,
+                tick_prot.REBUILD_WORLDENTITY_V4, sec_rebuild,
                 context=f"{tick_context}:REBUILD_WORLDENTITY_OBS"))
             ni_obs = (sec_npc if sec_npc is not None
                       else encode_npc_info_empty())
