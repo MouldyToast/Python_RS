@@ -1,8 +1,6 @@
 """
 combat_equipment.py — item/weapon definition classes (WeaponFx,
 EquipmentDefs), weapon category stances, and equipment UI constants.
-
-Extracted from combat.py Phase 2a.  Imports: logging, pathlib, dataclasses.
 """
 
 __all__ = [
