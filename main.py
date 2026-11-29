@@ -18,9 +18,11 @@ from config import DATA_DIR
 from config import RUNELITE_HOME
 
 from config import (
-    RSPROX_HOME, create_directories, RSA_KEY_FILE,
+    RSPROX_HOME, create_directories, RSA_KEY_FILE, JavConfig,
 )
 from net.crypto import load_or_generate_rsa_key, get_modulus_hex
+from net.http_server import HttpServer
+from net.world_list import WorldList
 
 logger = logging.getLogger("rsprox.main")
 
@@ -75,9 +77,30 @@ async def start_server(cache_dir: str, revision: int = 239):
 
     return game_server
 
-def run_server(cache_dir: str, revision: int = 239):
+def create_proxy_http_server(config_path: Path, revision: int) -> HttpServer:
+    host = "127.0.0.1"
+    port = 43595
+    config = JavConfig.from_file(config_path)
+    if config.get_revision() != revision or config.get_param(17) is None:
+        raise ValueError("jav_config must match --revision and contain param=17")
+    config = (
+        config.replace_codebase(f"http://{host}/")
+        .replace_param(17, f"http://{host}:{port}/worldlist.ws")
+        .replace_param(12, "1")
+    )
+    worlds = WorldList.create_private_server(server_host=host, world_name="Python_RS")
+
+    class WorldListProvider:
+        def get(self):
+            return worlds
+
+    return HttpServer(config, WorldListProvider(), host, port, localize_worlds=False)
+
+
+def run_server(cache_dir: str, revision: int = 239, jav_config_path: Path | None = None):
     """Start the game server and wait for rsprox to connect clients."""
     setup_logging()
+    http = create_proxy_http_server(jav_config_path, revision) if jav_config_path else None
     create_directories()
 
     if cache_dir is None:
@@ -112,6 +135,8 @@ def run_server(cache_dir: str, revision: int = 239):
     try:
         game_server = loop.run_until_complete(start_server(cache_dir, revision))
         if game_server:
+            if http:
+                loop.run_until_complete(http.start())
             logger.info("Press Ctrl+C to stop.")
             loop.run_forever()
     except KeyboardInterrupt:
@@ -123,6 +148,8 @@ def run_server(cache_dir: str, revision: int = 239):
                 for session in list(game_server._players.values()):
                     if getattr(session, "fully_ready", False):
                         svc.save(session)
+        if http:
+            loop.run_until_complete(http.stop())
         loop.close()
 
 
@@ -133,11 +160,13 @@ def main():
     parser = argparse.ArgumentParser(description="RSProx-Py: OSRS Game Server")
     parser.add_argument("--cache", type=str, default=None,
                         help="Path to OSRS cache directory")
-    parser.add_argument("--revision", type=int, default=239,
-                        help="Game revision (default: 239)")
+    parser.add_argument("--revision", type=int, default=243,
+                        help="Game revision (default: 243)")
+    parser.add_argument("--jav-config", type=Path,
+                        help="Serve a local jav_config and world list for the RSProx target")
     args = parser.parse_args()
 
-    run_server(args.cache, args.revision)
+    run_server(args.cache, args.revision, args.jav_config)
 
 
 if __name__ == "__main__":
