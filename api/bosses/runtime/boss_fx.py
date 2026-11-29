@@ -107,13 +107,18 @@ def npc_bounds_distance(npc, px, pz):
     return max(abs(px - nx), abs(pz - nz))
 
 
-def send_npc_projectile(session, npc, travel_spot, cfg):
-    """Send the NPC -> player projectile exactly as the legacy path does
-    (index encodings included) and return end_time in client cycles."""
-    dist = npc_bounds_distance(npc, session.cur_x, session.cur_z)
+def send_npc_projectile(session, npc, travel_spot, cfg, *, source_tile=None):
+    """Send a projectile and return its flight end cycle."""
+    if source_tile is None:
+        src_index, src_x, src_z = npc.index + 1, npc.cur_x, npc.cur_z
+        dist = npc_bounds_distance(npc, session.cur_x, session.cur_z)
+    else:
+        src_index = 0
+        src_x, src_z = source_tile
+        dist = max(abs(session.cur_x - src_x), abs(session.cur_z - src_z))
     end_time = proj_end_time(cfg, dist)
     _send_proj_anim(session, travel_spot, cfg, end_time,
-                    npc.index + 1, npc.cur_x, npc.cur_z,
+                    src_index, src_x, src_z,
                     -(session.player_index + 1),
                     session.cur_x, session.cur_z, npc.level)
     return end_time
