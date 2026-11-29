@@ -27,6 +27,7 @@ import struct
 import logging
 import math as _math
 
+from net.protocol_defs_r243 import server_prot_for_revision
 from net.protocol_defs_r239 import (
     JagBuf, ServerProt,
     PROTOCOL_CAPACITY, WAS_STATIONARY, IS_STATIONARY,
@@ -1191,6 +1192,117 @@ class PlayerInfoState:
         return ab.to_bytes()
 
 
+class PlayerInfoState243(PlayerInfoState):
+    """Revision 243 desktop extended info (RSProx PlayerInfoClient)."""
+
+    _EXT_SHORT = 0x2
+    _EXT_MEDIUM = 0x400
+    _EXT_APPEARANCE = 0x1
+    _EXT_MOVE_SPEED = 0x4000
+    _EXT_TEMP_SPEED = 0x1000
+    _EXT_CHAT = 0x2000
+    _EXT_SEQUENCE = 0x20
+    _EXT_HITMARKS = 0x10000
+    _EXT_HEADBARS = 0x20000
+    _EXT_FACE = 0x80
+    _EXT_EXACT_MOVE = 0x8000
+    _EXT_BLOCK_ORDER = (
+        _EXT_APPEARANCE, _EXT_CHAT, _EXT_MOVE_SPEED, _EXT_HEADBARS,
+        _EXT_HITMARKS, _EXT_TEMP_SPEED, _EXT_EXACT_MOVE, _EXT_FACE, _EXT_SEQUENCE,
+    )
+
+    def _enc_appearance(self):
+        appearance = self._cached_appearance
+        buf = JagBuf(capacity=len(appearance) + 2)
+        buf.p1(len(appearance))
+        buf.pdata_alt2(appearance[::-1])
+        return buf.to_bytes()
+
+    @staticmethod
+    def _enc_move_speed(speed):
+        return bytes(((128 - speed) & 0xFF,))
+
+    def _enc_temp_speed(self):
+        return bytes(((self.pending_temp_move_speed + 128) & 0xFF,))
+
+    def _enc_sequence(self):
+        sequence, delay = self.pending_seq
+        return struct.pack(">HB", sequence & 0xFFFF, (-delay) & 0xFF)
+
+    @staticmethod
+    def _enc_face(face_target):
+        old = PlayerInfoState._enc_face(face_target)
+        return bytes(((-old[0]) & 0xFF,)) + old[1:]
+
+    @staticmethod
+    def _enc_face_angle(angle, instant=True):
+        old = PlayerInfoState._enc_face_angle(angle, instant)
+        return bytes(((-old[0]) & 0xFF,)) + old[1:]
+
+    def _enc_headbar(self):
+        bar_type, fill = self.pending_headbar
+        buf = JagBuf(capacity=8)
+        buf.p1_alt3(1)
+        buf.p_smart_1or2(bar_type)
+        buf.p_smart_1or2(0)
+        buf.p_smart_1or2(0)
+        buf.p1(fill & 0xFF)
+        return buf.to_bytes()
+
+    def _enc_chat(self):
+        text, colour, effect, pattern = self.pending_chat
+        buf = JagBuf(capacity=96)
+        buf.p2_alt1(((colour & 0xFF) << 8) | (effect & 0xFF))
+        buf.p1_alt3(0)
+        buf.p1_alt2(0)
+        huffman = self.huffman.encode(text)
+        buf.p1_alt3(len(huffman))
+        buf.pdata_alt2(huffman[::-1])
+        if 13 <= colour <= 20:
+            length = colour - 12
+            buf.pdata(bytes(pattern or ())[:length].ljust(length, b"\x00"))
+        return buf.to_bytes()
+
+    def _enc_exact_move(self):
+        dx1, dz1, dx2, dz2, delay1, delay2, direction = self.pending_exact_move
+        buf = JagBuf(capacity=10)
+        buf.p1(dx1)
+        buf.p1_alt3(dz1)
+        buf.p1(dx2)
+        buf.p1_alt3(dz2)
+        buf.p2(delay1)
+        buf.p2_alt3(delay2)
+        buf.p2_alt3(direction & 0x7FF)
+        return buf.to_bytes()
+
+    def _write_local_extended_info(self, buf):
+        blocks = {}
+        if self.needs_appearance:
+            self._cached_appearance = self._build_appearance()
+            blocks[self._EXT_APPEARANCE] = self._enc_appearance()
+        if self.pending_chat is not None and self.huffman is not None:
+            blocks[self._EXT_CHAT] = self._enc_chat()
+        if self.pending_move_speed >= 0:
+            blocks[self._EXT_MOVE_SPEED] = self._enc_move_speed(self.pending_move_speed)
+        if self.pending_headbar is not None:
+            blocks[self._EXT_HEADBARS] = self._enc_headbar()
+        if self.pending_hitsplats:
+            blocks[self._EXT_HITMARKS] = self._enc_hitmarks()
+        if self.pending_temp_move_speed >= 0:
+            blocks[self._EXT_TEMP_SPEED] = self._enc_temp_speed()
+        if self.pending_exact_move is not None:
+            blocks[self._EXT_EXACT_MOVE] = self._enc_exact_move()
+        if self.pending_face_entity is not None:
+            blocks[self._EXT_FACE] = self._enc_face(self.pending_face_entity)
+        elif self.pending_face_angle is not None:
+            blocks[self._EXT_FACE] = self._enc_face_angle(self.pending_face_angle, instant=False)
+        if self.pending_seq is not None:
+            blocks[self._EXT_SEQUENCE] = self._enc_sequence()
+        flags, payload = self._assemble_ext(blocks)
+        self._write_flag_bytes(buf, flags)
+        buf.pdata(payload)
+
+
 # ===================================================================
 #  TICK PACKETS — SET_ACTIVE_WORLD + SET_NPC_UPDATE_ORIGIN +
 #                 PLAYER_INFO + NPC_INFO + SERVER_TICK_END
@@ -1213,6 +1325,10 @@ def build_tick_packets(writer, player_info_state, coord_x, coord_z, level=0,
     recentre (sailing SL4). Encodes REBUILD_NORMAL_V2 in the
     capture slot: after this tick's root SET_ACTIVE_WORLD,
     before SET_NPC_UPDATE_ORIGIN."""
+    revision = getattr(writer, "revision", 239)
+    tick_prot = server_prot_for_revision(revision)
+    small_npc_prot = tick_prot.NPC_INFO_SMALL_V6 if revision == 243 else tick_prot.NPC_INFO_SMALL_V5
+    large_npc_prot = tick_prot.NPC_INFO_LARGE_V6 if revision == 243 else tick_prot.NPC_INFO_LARGE_V5
     packets = bytearray()
     logger.info(
         f"[{tick_context}] build_tick_packets start "
@@ -1223,7 +1339,7 @@ def build_tick_packets(writer, player_info_state, coord_x, coord_z, level=0,
     saw_payload = bytearray(3)
     struct.pack_into(">H", saw_payload, 0, 0)
     saw_payload[2] = level & 0xFF
-    packets.extend(writer.send_raw(ServerProt.SET_ACTIVE_WORLD_V2, saw_payload,
+    packets.extend(writer.send_raw(tick_prot.SET_ACTIVE_WORLD_V2, saw_payload,
                                     context=f"{tick_context}:SET_ACTIVE_WORLD"))
 
     # 1b. REBUILD_NORMAL_V2 (sailing SL4) — mid-sail root recentre.
@@ -1235,8 +1351,8 @@ def build_tick_packets(writer, player_info_state, coord_x, coord_z, level=0,
     #     passes that as build_center_x/z.
     if root_rebuild is not None:
         packets.extend(writer.send_raw(
-            ServerProt.REBUILD_NORMAL_V2,
-            encode_rebuild_normal_v2(root_rebuild[0], root_rebuild[1]),
+            tick_prot.REBUILD_NORMAL_V2,
+            encode_rebuild_normal_v2(*root_rebuild, revision=revision),
             context=f"{tick_context}:REBUILD_NORMAL_MIDSAIL"))
 
     # 2. WORLDENTITY_INFO — if a world entity was added this tick (boarding).
@@ -1257,7 +1373,7 @@ def build_tick_packets(writer, player_info_state, coord_x, coord_z, level=0,
     origin_x = coord_x - build_x
     origin_z = coord_z - build_z
     nuo_payload = bytes([origin_x & 0xFF, origin_z & 0xFF])
-    packets.extend(writer.send_raw(ServerProt.SET_NPC_UPDATE_ORIGIN, nuo_payload,
+    packets.extend(writer.send_raw(tick_prot.SET_NPC_UPDATE_ORIGIN, nuo_payload,
                                     context=f"{tick_context}:NPC_UPDATE_ORIGIN"))
 
     # 2b. Per-tick WORLDENTITY_INFO (sailing SL1) — capture order on
@@ -1272,14 +1388,14 @@ def build_tick_packets(writer, player_info_state, coord_x, coord_z, level=0,
 
     # 3. PLAYER_INFO
     pi_payload = player_info_state.encode_tick()
-    packets.extend(writer.send_raw(ServerProt.PLAYER_INFO, pi_payload,
+    packets.extend(writer.send_raw(tick_prot.PLAYER_INFO, pi_payload,
                                     context=f"{tick_context}:PLAYER_INFO"))
 
     # 4. NPC_INFO (small or large V5, payload from npc_info.py)
     if npc_info is not None:
         ni_payload, ni_prot = npc_info
     else:
-        ni_payload, ni_prot = encode_npc_info_empty(), ServerProt.NPC_INFO_SMALL_V5
+        ni_payload, ni_prot = encode_npc_info_empty(), small_npc_prot
     packets.extend(writer.send_raw(ni_prot, ni_payload,
                                     context=f"{tick_context}:NPC_INFO"))
 
@@ -1297,7 +1413,7 @@ def build_tick_packets(writer, player_info_state, coord_x, coord_z, level=0,
             saw_entity = bytearray(3)
             struct.pack_into(">H", saw_entity, 0, we_index)
             saw_entity[2] = 1  # level (boat deck is plane 1)
-            packets.extend(writer.send_raw(ServerProt.SET_ACTIVE_WORLD_V2,
+            packets.extend(writer.send_raw(tick_prot.SET_ACTIVE_WORLD_V2,
                             saw_entity, context=f"{tick_context}:SET_ACTIVE_WORLD_ENTITY"))
 
             # 5b. SET_NPC_UPDATE_ORIGIN — wire bytes (0x00, 0x00). The
@@ -1308,7 +1424,7 @@ def build_tick_packets(writer, player_info_state, coord_x, coord_z, level=0,
             #     would crash the transcriber (16383+255 > 16384). Decode:
             #     base = fresh world's (0,0) + origin → NPC add deltas are
             #     entity-local coords.
-            packets.extend(writer.send_raw(ServerProt.SET_NPC_UPDATE_ORIGIN,
+            packets.extend(writer.send_raw(tick_prot.SET_NPC_UPDATE_ORIGIN,
                             bytes([0x00, 0x00]),
                             context=f"{tick_context}:NPC_ORIGIN_ENTITY"))
 
@@ -1322,7 +1438,7 @@ def build_tick_packets(writer, player_info_state, coord_x, coord_z, level=0,
             #     exactly here, after REBUILD, before the zone updates.
             ni_entity = (we_npc_payload if we_npc_payload is not None
                          else encode_npc_info_empty())
-            packets.extend(writer.send_raw(ServerProt.NPC_INFO_LARGE_V5,
+            packets.extend(writer.send_raw(large_npc_prot,
                             ni_entity,
                             context=f"{tick_context}:NPC_INFO_ENTITY"))
 
@@ -1336,7 +1452,7 @@ def build_tick_packets(writer, player_info_state, coord_x, coord_z, level=0,
 
             # 5e. Switch back to root world before TICK_END — zone resets
             #     after TICK_END are processed in the active world context.
-            packets.extend(writer.send_raw(ServerProt.SET_ACTIVE_WORLD_V2,
+            packets.extend(writer.send_raw(tick_prot.SET_ACTIVE_WORLD_V2,
                             saw_payload,  # reuse root world payload from step 1
                             context=f"{tick_context}:SET_ACTIVE_WORLD_ROOT"))
 
@@ -1363,11 +1479,11 @@ def build_tick_packets(writer, player_info_state, coord_x, coord_z, level=0,
             struct.pack_into(">H", saw_sec, 0, sec_index)
             saw_sec[2] = 1  # boat deck plane
             packets.extend(writer.send_raw(
-                ServerProt.SET_ACTIVE_WORLD_V2, saw_sec,
+                tick_prot.SET_ACTIVE_WORLD_V2, saw_sec,
                 context=f"{tick_context}:SET_ACTIVE_WORLD_OBS"))
             cur_entity = sec_index
             packets.extend(writer.send_raw(
-                ServerProt.SET_NPC_UPDATE_ORIGIN, bytes([0x00, 0x00]),
+                tick_prot.SET_NPC_UPDATE_ORIGIN, bytes([0x00, 0x00]),
                 context=f"{tick_context}:NPC_ORIGIN_OBS"))
             packets.extend(writer.send_raw(
                 ServerProt.REBUILD_WORLDENTITY_V4, sec_rebuild,
@@ -1375,7 +1491,7 @@ def build_tick_packets(writer, player_info_state, coord_x, coord_z, level=0,
             ni_obs = (sec_npc if sec_npc is not None
                       else encode_npc_info_empty())
             packets.extend(writer.send_raw(
-                ServerProt.NPC_INFO_LARGE_V5, ni_obs,
+                large_npc_prot, ni_obs,
                 context=f"{tick_context}:NPC_INFO_OBS"))
             for we_prot, we_payload, we_ctx in sec_zone_packets:
                 packets.extend(writer.send_raw(we_prot, we_payload,
@@ -1386,7 +1502,7 @@ def build_tick_packets(writer, player_info_state, coord_x, coord_z, level=0,
                 struct.pack_into(">H", saw_ev, 0, ev_index)
                 saw_ev[2] = 1
                 packets.extend(writer.send_raw(
-                    ServerProt.SET_ACTIVE_WORLD_V2, saw_ev,
+                    tick_prot.SET_ACTIVE_WORLD_V2, saw_ev,
                     context=f"{tick_context}:SET_ACTIVE_WORLD_OBS"))
                 cur_entity = ev_index
             for we_prot, we_payload, we_ctx in ev_packets:
@@ -1394,12 +1510,12 @@ def build_tick_packets(writer, player_info_state, coord_x, coord_z, level=0,
                                 context=f"{tick_context}:{we_ctx}"))
         player_info_state._we_sections = []
         player_info_state._we_events = []
-        packets.extend(writer.send_raw(ServerProt.SET_ACTIVE_WORLD_V2,
+        packets.extend(writer.send_raw(tick_prot.SET_ACTIVE_WORLD_V2,
                         saw_payload,
                         context=f"{tick_context}:SET_ACTIVE_WORLD_ROOT"))
 
     # 6. SERVER_TICK_END
-    packets.extend(writer.send_raw(ServerProt.SERVER_TICK_END, b"",
+    packets.extend(writer.send_raw(tick_prot.SERVER_TICK_END, b"",
                                     context=f"{tick_context}:TICK_END"))
 
     return bytes(packets)
