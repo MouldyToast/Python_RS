@@ -1,5 +1,5 @@
 """
-content/consumables.py — food & potions (eating and drinking).
+content/consumables.py - food & potions (eating and drinking).
 
 Ported from Near Reality (Zenyte):
   content/consumables/Edible.java      eat flow (consume/applyEffects)
@@ -25,7 +25,7 @@ convention):
                     when action-delayed or recently in combat
                     (st.last_combat + COMBAT_ACTIVECOMBAT_DELAY).
                     NR does NOT push it for potions; the wiki says sips
-                    delay the next attack too — POTION_PUSHES_ACTION_
+                    delay the next attack too - POTION_PUSHES_ACTION_
                     DELAY toggles the divergence (default: NR behavior).
 
 Stat model integration: this is the module that introduces the
@@ -42,9 +42,8 @@ Adaptation notes (engine differences, per module convention):
   - ForceTalk ("Yum!", "Ow! I nearly broke a tooth!") -> mes() chatbox
     fallback; no SAY extended-info setter exists yet (player_info.py
     lists the SAY mask but nothing writes it).
-  - Venom does not exist (player_poison.py:41 inert stubs) — venom
-    cures degrade to cure_poison(), venom immunity timers are stored
-    for when the system lands.  Disease (Relicym's) is a logged no-op.
+  - Antipoison weakens venom to poison. Anti-venom clears the toxin
+    and grants immunity. Disease (Relicym's) is a logged no-op.
   - Antifire needs no new system: dragonfire_protection.py already
     reads varbits 3981/6101; the potions set them (refresh counts,
     Zenyte ticks/30 and ticks/20) and the tick hook counts them down.
@@ -55,7 +54,7 @@ Adaptation notes (engine differences, per module convention):
   - Liquid adrenaline stores session.adrenaline_until; halving the
     spec cost is a one-line follow-up in the spec-cost deduction site.
   - NMZ / ToA / wilderness gates are registerable predicates (GATES);
-    unregistered gates deny with the official message — faithful for
+    unregistered gates deny with the official message - faithful for
     NMZ (no such area), placeholder for ToA until its module registers.
   - Poison immunity needs the one-line try_poison gate from
     consumables_patch_v1.md.
@@ -81,6 +80,7 @@ from api.combat.combat_commons import (
 )
 from api.mechanics.toxins.player_poison import (
     HITMARK_POISON, _set_severity, _severity, cure_poison, is_poisoned,
+    weaken_venom,
 )
 from engine.game.inv import INV_WORN, _get_inv, get_inv, inv_add, inv_send
 from net.protocol_defs_r239 import ServerProt
@@ -125,7 +125,7 @@ DEFAULT_DRINK_EMPTY = "You have finished your potion."
 CONSUME_VERBS = {"eat", "drink", "apply", "crush", "crack"}
 
 # ---------------------------------------------------------------------------
-# area gates — registerable predicates.  None = area system absent:
+# area gates - registerable predicates.  None = area system absent:
 # deny with the official line (faithful for NMZ, placeholder for ToA
 # until content/toa_* registers one, wilderness until multiway exposes
 # a check here).
@@ -166,13 +166,13 @@ def _gate_ok(session, gate):
 
 
 # ---------------------------------------------------------------------------
-# stat access — the boost/drain split.  session.stats[stat][0] is the
+# stat access - the boost/drain split.  session.stats[stat][0] is the
 # visible level; base = level implied by centi-xp; HP rides on
 # session.hp / session.max_hp.
 # ---------------------------------------------------------------------------
 
 def _base_level(session, stat):
-    """prayer_plugin._base_level pattern — xp-implied level."""
+    """prayer_plugin._base_level pattern - xp-implied level."""
     cx = session.stats[stat][1]
     lvl = 1
     while lvl < 99 and cx // 100 >= xp_for_level(lvl + 1):
@@ -209,7 +209,7 @@ def _set_cur(session, stat, level):
 
 
 def _carrying(session, *obj_ids):
-    """Zenyte player.carryingItem — inventory or worn."""
+    """Zenyte player.carryingItem - inventory or worn."""
     wanted = set(obj_ids)
     for inv_id in (None, INV_WORN):
         inv = _get_inv(session) if inv_id is None \
@@ -255,7 +255,7 @@ def _apply_boosts(session, boosts):
 
 
 def _heal(session, amount):
-    """player.heal — cap at max, never reduce an overheal."""
+    """player.heal - cap at max, never reduce an overheal."""
     if amount <= 0 or session.hp >= session.max_hp:
         return
     _set_cur(session, STAT_HITPOINTS,
@@ -263,7 +263,7 @@ def _heal(session, amount):
 
 
 def _self_hit(session, damage, hitmark=HITMARK_REGULAR_DAMAGE):
-    """Rock cake / zamorak brew self-damage — the player_poison
+    """Rock cake / zamorak brew self-damage - the player_poison
     _poison_hit landing block with a selectable splat."""
     st = session.combat
     damage = min(damage, session.hp)
@@ -282,7 +282,7 @@ def _self_hit(session, damage, hitmark=HITMARK_REGULAR_DAMAGE):
 
 
 # ---------------------------------------------------------------------------
-# run energy — Zenyte 0..100 scale on session.run_energy, wire p2
+# run energy - Zenyte 0..100 scale on session.run_energy, wire p2
 # 0..10000 (rsprot UpdateRunEnergyEncoder, @Consistent).
 # ---------------------------------------------------------------------------
 
@@ -307,7 +307,7 @@ def _set_run_energy(session, value):
 
 
 # ---------------------------------------------------------------------------
-# heal_fn / end_fn registries — the anglerfish-class overrides
+# heal_fn / end_fn registries - the anglerfish-class overrides
 # ---------------------------------------------------------------------------
 
 def _angler_boost(base):
@@ -332,7 +332,7 @@ def _heal_anglerfish(session, fdef, tick):
 
 
 def _heal_overheal_flat(session, fdef, tick):
-    """HONEY_LOCUST — heal that may overheal to base + heal."""
+    """HONEY_LOCUST - heal that may overheal to base + heal."""
     heal = fdef.heal
     cap = session.max_hp + heal
     cur = session.hp
@@ -342,7 +342,7 @@ def _heal_overheal_flat(session, fdef, tick):
 
 
 def _heal_silk_dressing(session, fdef, tick):
-    """SILK_DRESSING — 100-tick heal-over-time (Zenyte TickVariable
+    """SILK_DRESSING - 100-tick heal-over-time (Zenyte TickVariable
     SILK_DRESSING; +1 hp/tick approximation, flagged in defs)."""
     session.silk_until = tick + 100
 
@@ -378,7 +378,7 @@ END_FNS = {
 
 
 # ---------------------------------------------------------------------------
-# effects registry — Food/Potion onConsumption bodies.  Signature:
+# effects registry - Food/Potion onConsumption bodies.  Signature:
 # fn(session, server, tick).  Run BEFORE heal and boosts, matching
 # Zenyte applyEffects ordering.
 # ---------------------------------------------------------------------------
@@ -393,7 +393,7 @@ def _fx_yuck(session, server, tick):
 
 
 def _fx_kebab(session, server, tick):
-    """Food.java KEBAB — the 1-100 outcome table."""
+    """Food.java KEBAB - the 1-100 outcome table."""
     roll = random.randint(1, 100)
     if roll <= 66:
         mes(session, "It heals some health.")
@@ -431,7 +431,7 @@ def _fx_poison_karambwan(session, server, tick):
 
 def _fx_spider_stick(session, server, tick):
     """SPIDER_ON_STICK returns the skewer stick (stackable, so added
-    rather than left in the slot — Zenyte comment)."""
+    rather than left in the slot - Zenyte comment)."""
     inv = _get_inv(session)
     inv_add(inv, server, 6305, 1)
     inv_send(session, inv)
@@ -458,19 +458,20 @@ def _fx_zamorak_damage(session, server, tick):
 
 def _fx_antipoison(immunity_ticks):
     def fx(session, server, tick):
-        cure_poison(session)
+        if not weaken_venom(session, tick):
+            cure_poison(session)
         session.poison_immune_until = tick + immunity_ticks
     return fx
 
 
 def _fx_antidote_pp(session, server, tick):
-    cure_poison(session)                # venom cure -> poison cure (stub)
+    cure_poison(session)
     session.poison_immune_until = tick + 1200
 
 
 def _fx_anti_venom(poison_ticks, venom_ticks):
     def fx(session, server, tick):
-        cure_poison(session)            # resetVenom stub — no venom yet
+        cure_poison(session)
         session.poison_immune_until = tick + poison_ticks
         session.venom_immune_until = tick + venom_ticks
     return fx
@@ -482,7 +483,7 @@ def _fx_sanfew(session, server, tick):
 
 
 def _fx_relicym(session, server, tick):
-    # Zenyte weakenDisease — no disease system exists; logged no-op.
+    # Zenyte weakenDisease - no disease system exists; logged no-op.
     logger.debug(f"[{session.username}] relicym's balm: disease system "
                  f"absent, no effect")
 
@@ -512,8 +513,7 @@ def _fx_guthix_rest(session, server, tick):
     if session.hp < session.max_hp + 5:
         mes(session, "The tea boosts your hitpoints.")
     add_run_energy(session, 5)
-    # venom branch collapses to the poison branch (no venom system)
-    if is_poisoned(session):
+    if not weaken_venom(session, tick) and is_poisoned(session):
         sev = _severity(session) - 1
         if sev <= 0:
             cure_poison(session)
@@ -523,7 +523,7 @@ def _fx_guthix_rest(session, server, tick):
 
 def _fx_toa_tears(session, server, tick):
     """TOA_TEARS prayer top-up (base/4 + 10, capped at base).  The
-    adjacent-player share is skipped — single-player server."""
+    adjacent-player share is skipped - single-player server."""
     cur = _get_cur(session, PRAY)
     base = _get_base(session, PRAY)
     _set_cur(session, PRAY, min(base, cur + base // 4 + 10))
@@ -542,7 +542,7 @@ def _fx_toa_ambrosia(session, server, tick):
 
 
 def _apply_salt(session):
-    """ConsumableEffects.applySalt — overload-style (.16, 11) on the
+    """ConsumableEffects.applySalt - overload-style (.16, 11) on the
     five combat skills."""
     for stat in (ATT, STR, DEF, MAG, RNG):
         cur = _get_cur(session, stat)
@@ -557,7 +557,7 @@ def _fx_toa_salt(session, server, tick):
 
 
 def _fx_toa_scarab(session, server, tick):
-    # timer only — the scarab's prayer mechanics are a ToA follow-up
+    # timer only - the scarab's prayer mechanics are a ToA follow-up
     session.scarab_until = tick + 36
 
 
@@ -632,7 +632,7 @@ class ConsumablesPlugin(PluginScript):
         # Register on the op index the CACHE carries the verb on, not a
         # hardcoded op1.  20 objs put Eat on iop3/iop4 (Dwellberries,
         # White pearl, the Servery set, the Tithe fruits, Watermelon)
-        # and a handler on op1 there can never fire — the client only
+        # and a handler on op1 there can never fire - the client only
         # sends the ops the obj actually has.  entity_defs is loaded at
         # game_server.py:639, plugins at :982, so defs are ready here.
         objs = server.entity_defs.objs
@@ -708,7 +708,7 @@ class ConsumablesPlugin(PluginScript):
 
     @staticmethod
     def _push_action_delay(session, tick, delay):
-        """Edible.applyEffects — extend the next swing while delayed or
+        """Edible.applyEffects - extend the next swing while delayed or
         recently in combat."""
         st = session.combat
         if st.action_delay > tick or \
@@ -753,7 +753,7 @@ class ConsumablesPlugin(PluginScript):
             or fdef.start == DEFAULT else fdef.start
         if start:
             mes(session, start % name if "%s" in start else start)
-        # end message BEFORE effects — Zenyte consume() ordering
+        # end message BEFORE effects - Zenyte consume() ordering
         if fdef.end_fn:
             end = END_FNS[fdef.end_fn](session, fdef)
         elif fdef.end == DEFAULT:
@@ -764,7 +764,7 @@ class ConsumablesPlugin(PluginScript):
             mes(session, end)
 
         # leftover in the same slot, else consume one (purple sweets
-        # stack — decrement, don't clear)
+        # stack - decrement, don't clear)
         if fdef.leftover is not None:
             inv[slot] = (fdef.leftover, 1)
         else:
