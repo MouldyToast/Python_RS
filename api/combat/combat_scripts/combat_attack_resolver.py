@@ -1,29 +1,6 @@
 """
 combat_attack_resolver.py — attack-kind resolution + weapon
-type/style tables + combat varbit accessors (Phase 4e of magic port).
-
-Mirrors three OpenRune pieces:
-  - api/combat/combat-weapon AttackTypes.kt + AttackStyles.kt: weapon
-    category -> per-stance AttackType/AttackStyle, loaded from the
-    server-only enums weapon_attack_types / weapon_attack_styles
-    (embedded below — same generated-data approach as magic_rune_data).
-    Packed encodings from types/Internals.kt (3 bits per stance) and
-    styles/Internals.kt (4 bits per stance).
-  - api/combat/combat-scripts PlayerCommons.kt: resolve_combat_attack
-    (Spell / Staff / Ranged / Melee branch) + resolve_autocast_spell
-    (validates autocast against spellbook + runes, clears on failure)
-    + attack range helpers.
-  - api/combat/combat-scripts PlayerProperties.kt: the varbit/varp
-    accessors (spellbook, autocast_enabled, autocast_spell,
-    defensive_casting, combat_stance).
-
-Adaptation notes:
-  - Weapons are worn-slot tuples (id, count) | None throughout,
-    matching CombatAttack field conventions from magic_types.
-  - resolve_autocast_spell takes autocast_weapons=None until the
-    Phase 5 AutocastWeapons service lands; staff/spell compatibility
-    validation is skipped when absent (spellbook + rune checks still
-    apply).
+type/style tables + combat varbit accessors
 """
 
 __all__ = [
