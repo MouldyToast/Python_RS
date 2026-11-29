@@ -1,18 +1,6 @@
 """
 sym_resolve.py — name/id resolution over osrs-dumps symbols + config
 dumps.
-
-Extracted from api/cheat/commands.py (S6 of the structure-first plan —
-wave-4 trigger; same-folder shuffle with dumps_loader). [OR: api/parsers]
-
-Verbatim move of _sym / _resolve_id / _display_names and their caches.
-CommandError is imported function-locally to avoid a cycle (commands.py
-imports this module).
-
-Batch 1 (move #8) added load_sym_names — the shared symbols/*.sym ->
-{name: id} parser that combat.py._load_sym and tab_content._load_seq_ids
-both were — plus the _load_seq_ids convenience wrapper kept under its
-old name for content/emotes.py and content/bot.py.
 """
 
 __all__ = ["_display_names", "_load_seq_ids", "_resolve_id", "_sym",
@@ -27,21 +15,45 @@ logger = logging.getLogger("rsprox.parsers")
 _SYM_CACHE = {}
 
 def _sym(server, filename):
-    """{name: id} + {id: name} from osrs-dumps/symbols/<filename>."""
-    if filename in _SYM_CACHE:
-        return _SYM_CACHE[filename]
-    by_name, by_id = {}, {}
+    """Return name-to-ID and ID-to-name maps from the active dumps."""
     loader = getattr(server, "dumps_loader", None)
-    if loader is not None:
-        path = Path(loader.path) / "symbols" / filename
-        if path.exists():
-            for line in path.read_text(encoding="utf-8",
-                                       errors="replace").splitlines():
+    if loader is None:
+        return {}, {}
+
+    root = Path(loader.path)
+    cache_key = (root.resolve(), filename)
+    if cache_key in _SYM_CACHE:
+        return _SYM_CACHE[cache_key]
+
+    by_name, by_id = {}, {}
+    spot_dump = root / "config" / "dump.spot"
+    if filename == "spotanim.sym" and spot_dump.is_file():
+        import re
+
+        text = spot_dump.read_text(encoding="utf-8", errors="replace")
+        for match in re.finditer(
+            r"^//[ \t]+(\d+)[ \t]*\n\[([^\]\n]+)\][ \t]*$",
+            text,
+            re.MULTILINE,
+        ):
+            spot_id = int(match[1])
+            name = match[2]
+            by_name[name] = spot_id
+            by_id[spot_id] = name
+    else:
+        path = root / "symbols" / filename
+        if path.is_file():
+            for line in path.read_text(
+                encoding="utf-8", errors="replace"
+            ).splitlines():
                 parts = line.strip().split("\t")
                 if len(parts) >= 2 and parts[0].isdigit():
-                    by_name[parts[1]] = int(parts[0])
-                    by_id[int(parts[0])] = parts[1]
-    _SYM_CACHE[filename] = (by_name, by_id)
+                    symbol_id = int(parts[0])
+                    name = parts[1]
+                    by_name[name] = symbol_id
+                    by_id[symbol_id] = name
+
+    _SYM_CACHE[cache_key] = (by_name, by_id)
     return by_name, by_id
 
 
@@ -149,5 +161,3 @@ def _load_seq_ids(loader):
     if not out:
         logger.warning("parsers: seq.sym empty/missing — emote anims disabled")
     return out
-
-
