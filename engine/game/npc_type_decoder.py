@@ -1,30 +1,5 @@
 """
-npc_type_decoder.py — Binary NPC type decoder for OSRS rev-239 cache.
-
-Reads JS5 archive 2 (CONFIG), group 9 (NPC) and decodes the full
-opcode stream for every NPC type, storing all fields on NpcTypeData.
-
-The CLIENT cache does NOT contain server-side fields (opcodes 200-216:
-wanderRange, moveRestrict, etc.) — those live in a separate server
-config (OpenRune packs them into archive 58).  The decoder handles
-them defensively in case a modded cache includes them.
-
-Rev-239 deviations from rsmod NpcTypeDecoder:
-  - Opcode 1 (models u16 list) replaced by opcode 61 (u32 list)
-  - Opcode 60 (head u16 list) replaced by opcode 62 (u32 list)
-  - Flag opcodes 111, 130, 145, 147 (no-data) on ~75 NPCs
-
-Usage:
-    from npc_type_decoder import NpcTypeData, decode_all_npcs
-
-    cache = CacheStore(cache_dir=Path("..."))
-    npc_types = decode_all_npcs(cache)
-
-    t = npc_types[394]          # Rod Fishing spot
-    t.stationary                # True
-    t.ready_anim                # 7634
-    t.desc                      # "..."
-    t.multi_npc                 # None (no transform)
+npc_type_decoder.py — Binary NPC type decoder for OSRS rev-243 cache.
 """
 from __future__ import annotations
 
@@ -106,6 +81,9 @@ class NpcTypeData:
     magic: int = 1
     # params
     params: dict = field(default_factory=dict)    # {int_key: int_or_str, ...}
+    sub_ops: dict[tuple[int, int], str] = field(default_factory=dict)
+    conditional_ops: dict[int, list[tuple[int, int, int, int, str]]] = field(default_factory=dict)
+    conditional_sub_ops: dict[tuple[int, int], list[tuple[int, int, int, int, str]]] = field(default_factory=dict)
     # server-side (NOT in client cache, but stored if a modded cache has them)
     move_restrict: int = -1      # 0=Normal..5=NoMove..6=PassThru, -1=absent
     default_mode: int = -1       # 0=None,1=Wander,2=Patrol, -1=absent
@@ -402,6 +380,24 @@ def decode_npc(npc_id: int, data: bytes) -> NpcTypeData:
                 else:
                     val = struct.unpack_from(">i", data, pos)[0]; pos += 4
                 t.params[key] = val
+
+        # NPC entity ops use their own layouts (RuneLite NpcLoader / EntityOpsLoader).
+        elif op == 251:
+            index, sub_id = struct.unpack_from(">BB", data, pos)
+            text, pos = _read_string(data, pos + 2)
+            t.sub_ops[index, sub_id] = text
+
+        elif op == 252 or op == 253:
+            index = data[pos]
+            pos += 1
+            if op == 253:
+                sub_id, pos = _read_u16(data, pos)
+                rules = t.conditional_sub_ops.setdefault((index, sub_id), [])
+            else:
+                rules = t.conditional_ops.setdefault(index, [])
+            varp, varbit, minimum, maximum = struct.unpack_from(">HHii", data, pos)
+            text, pos = _read_string(data, pos + 12)
+            rules.append((varp, varbit, minimum, maximum, text))
 
         else:
             logger.warning(
