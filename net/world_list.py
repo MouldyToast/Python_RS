@@ -104,6 +104,9 @@ class WorldList:
         Encode the world list with localhost addresses replacing real hosts.
         This is what gets served to the client so it connects to the proxy.
         """
+        return self.encode(localize=True)
+
+    def encode(self, *, localize: bool = False) -> bytes:
         buf = PacketBuffer()
         # Reserve space for payload size
         size_pos = 0
@@ -112,7 +115,7 @@ class WorldList:
         for w in self.worlds:
             buf.p2(w.id)
             buf.p4u(w.properties)
-            buf.pjstr(w.localhost_address)  # remapped!
+            buf.pjstr(w.localhost_address if localize else w.host)
             buf.pjstr(w.activity)
             buf.p1(w.location)
             buf.p2(w.population & 0xFFFF)
