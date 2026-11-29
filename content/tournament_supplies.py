@@ -1,35 +1,11 @@
 """
 content/tournament_supplies.py — the Tournament Supplies catalogue,
 using interface 100 (the native panel whose onload IS cs2 962).
-
-ORDERING
-    The client processes a whole packet batch, THEN runs interface
-    onload scripts.  Everything sent in the same tick as IF_OPENSUB
-    lands BEFORE the onload runs.  The if_set_events grant is therefore
-    DEFERRED by one tick via the player_tick bus event: open_supplies()
-    sends the open and queues; _configure() grants ops once the onload
-    has created the children.
-
-INTERFACE 100
-    100:0 universe is width=480 height=320 abs_centre with no `infinite`
-    minus-wrapper, no size-check timer and no if_setonresize anywhere in
-    the dump.  Fixed 480x320 is live behaviour.  Its onload IS cs2 962,
-    so only the grant is deferred.
-
-SUB -> OBJ MAPPING
-    Children are created at the enum key, so sub == enum_1124 key and
-    the server replays the same walk (settings_all.py precedent).
-    Search does not disturb it: [proc,tournament_supplies_drawlist]
-    only hides and repositions, never renumbers.  619 entries, keys
-    0..618 contiguous, all resolving against dump.obj once the quotes
-    dump.enum puts around syms containing '+' are stripped.  Sub 619 is
-    the trailing "No matching items found." text child, which has no
-    ops.  enum_1735 is dead (~wildwars_world is `return(false)`);
-    enum_1906 appends only on beta worlds and is gated behind
-    INCLUDE_BETA_EXTRA.
 """
 
 import logging
+
+from engine.game.obj_type_decoder import decode_enum
 
 from engine.events.event_bus import PluginScript
 from engine.game.inv import (Inv, _get_inv, get_inv, inv_add, inv_send,
@@ -102,45 +78,25 @@ LIST_COMP = (100, 4)     # the component cs2 962 creates children into
 
 # ── sub -> obj table ───────────────────────────────────────────────
 
-_TABLE = None
-
-
-def _resolve(server, sym):
-    """namedobj sym -> obj id.  Strips the quotes dump.enum puts around
-    syms containing '+' (val=67,"antivenom+4")."""
-    defn = server.entity_defs.objs_by_sym.get(sym.strip().strip('"'))
-    return defn.id if defn is not None else None
-
-
 def _walk(server, enum_id, out):
-    """One entry per contiguous key, as the client's
-    `while ($obj ! null)` does.  A sym we fail to resolve still consumes
-    an index — the CLIENT owns the numbering, so a hole on our side must
-    stay a hole rather than shift everything after it."""
-    vals = server.dumps_loader.enums.get(enum_id, {}).get("values", {})
+    """Append the same contiguous entries the client creates."""
+    entries = decode_enum(server.cache, enum_id)
     key = 0
-    while True:
-        sym = vals.get(key)
-        if sym is None:
-            return
-        out.append(_resolve(server, sym))
+    while (obj_id := entries.get(key, -1)) >= 0:
+        out.append(obj_id)
         key += 1
 
 
 def _table(server):
-    global _TABLE
-    if _TABLE is not None:
-        return _TABLE
-    table = []
-    _walk(server, ENUM_ITEMS, table)
-    if INCLUDE_BETA_EXTRA:
-        _walk(server, ENUM_BETA_EXTRA, table)
-    _TABLE = table
-    holes = sum(1 for o in table if o is None)
-    logger.info(f"tournament supplies: {len(table)} subs "
-                f"(0..{len(table) - 1 if table else -1}), "
-                f"{holes} unresolved")
-    return _TABLE
+    table = getattr(server, "_tournament_supplies_items", None)
+    if table is None:
+        table = []
+        _walk(server, ENUM_ITEMS, table)
+        if INCLUDE_BETA_EXTRA:
+            _walk(server, ENUM_BETA_EXTRA, table)
+        server._tournament_supplies_items = table
+        logger.info("tournament supplies: %s entries from cache", len(table))
+    return table
 
 
 # ── open (two phase) ───────────────────────────────────────────────
