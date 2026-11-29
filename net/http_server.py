@@ -30,11 +30,14 @@ class HttpServer:
         world_list_provider,
         host: str = "127.0.0.1",
         port: int = 43600,
+        *,
+        localize_worlds: bool = True,
     ):
         self.jav_config = jav_config
         self.world_list_provider = world_list_provider
         self.host = host
         self.port = port
+        self.localize_worlds = localize_worlds
         self._server: Optional[asyncio.AbstractServer] = None
 
     async def start(self):
@@ -81,10 +84,11 @@ class HttpServer:
 
             elif path == "/worldlist.ws":
                 wl = self.world_list_provider.get()
-                body = wl.encode_localized()
+                body = wl.encode(localize=self.localize_worlds)
                 logger.info(f"  → serving worldlist.ws ({len(body)}B, {len(wl.worlds)} worlds)")
                 for w in wl.worlds:
-                    logger.info(f"     world {w.id}: host={w.localhost_address} activity={w.activity}")
+                    host = w.localhost_address if self.localize_worlds else w.host
+                    logger.info(f"     world {w.id}: host={host} activity={w.activity}")
                 await self._send_response(writer, 200, body, "application/octet-stream")
 
             elif path == "/worlds.js" or path == "/rl-api/worlds.js":
