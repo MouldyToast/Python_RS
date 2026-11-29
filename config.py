@@ -31,7 +31,12 @@ DATA_DIR = Path(os.environ.get("DATA_DIR", "")) if os.environ.get("DATA_DIR") \
 ALL_DIRS = [RSPROX_HOME, LOGS_DIR, SAVES_DIR, DATA_DIR]
 
 # Hardcoded constants matching the Kotlin version
-CURRENT_REVISION = 239
+CURRENT_REVISION = 243
+
+
+def require_current_revision(revision: int) -> None:
+    if revision != CURRENT_REVISION:
+        raise ValueError(f"Only game revision {CURRENT_REVISION} is supported (got {revision})")
 HTTP_SERVER_PORT = 43600
 
 # ── XP rates ───────────────────────────────────────────────────────
