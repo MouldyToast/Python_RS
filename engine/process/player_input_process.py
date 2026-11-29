@@ -23,7 +23,7 @@ import asyncio
 import logging
 
 from net.protocol_defs_r239 import ServerProt, ClientProt
-from net.protocol_defs_r243 import ClientProt as ClientProt243, normalize_client_packet
+from net.protocol_defs_r243 import normalize_client_packet
 from api.player_output.output import _build_message_game, _flush_varps
 from api.player_output.interfaces import (
     pack_combined, unpack_combined,
@@ -120,18 +120,14 @@ class PlayerInputProcess:
 
     def _handle_client_packet(self, session, opcode, payload):
         """Handle a single decoded client packet."""
-        if getattr(self.game, "revision", 239) == 243:
-            if opcode == ClientProt243.OPLOC1_V3[0]:
-                self.interactions.handle(session, opcode, payload, revision=243)
-                return
-            packet = normalize_client_packet(opcode, payload)
-            if packet is None:
-                logger.debug("Unported revision 243 client packet %s", opcode)
-                return
-            opcode, payload = packet
         if self.interactions.handles(opcode):
             self.interactions.handle(session, opcode, payload)
             return
+        packet = normalize_client_packet(opcode, payload)
+        if packet is None:
+            logger.debug("Unported revision 243 client packet %s", opcode)
+            return
+        opcode, payload = packet
         if opcode == ClientProt.MAP_BUILD_COMPLETE[0]:
             logger.debug(f"[{session.username}] Map build complete")
             # Map-load handshake for content that gates on the client
@@ -483,13 +479,11 @@ class PlayerInputProcess:
                     f"(type={msg_type} colour={colour} effect={effect})")
 
     def _handle_client_cheat(self, session, payload):
-        """CLIENT_CHEAT (opcode 34, VAR_BYTE) — a '::command' console entry.
-
-        Wire: gjstr(command) — the text after '::', null-terminated.
-        All command logic lives in commands.py (registry + dispatcher);
-        add new commands there with the @command decorator.
-        """
-        cmd = payload.split(b"\x00", 1)[0].decode("latin-1", "replace").strip()
+        """CLIENT_CHEAT carries a command and an optional 243 autocomplete flag."""
+        command, _, flags = payload.partition(b"\x00")
+        if flags[:1] == b"\x01":
+            return
+        cmd = command.decode("latin-1", "replace").strip()
         logger.info(f"[{session.username}] ::{cmd}")
         from api.cheat.commands import dispatch
         dispatch(session, self.game or self, cmd)
