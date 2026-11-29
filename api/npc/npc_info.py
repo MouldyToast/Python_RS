@@ -1,8 +1,7 @@
 """
-npc_info.py — NPC_INFO_SMALL_V5 / NPC_INFO_LARGE_V5 payload encoder.
+NPC info payloads for revision 239 (V5) and revision 243 (V6).
 
-Every format detail below is transcribed from rsprot osrs-239 source
-(NOT from memory):
+The following V5 layout comes from RSProt osrs-239:
 
   NpcInfo.kt compute():
       [bit access]
@@ -56,6 +55,7 @@ mirrors exactly that list; it must never be reordered independently.
 import logging
 
 from net.protocol_defs_r239 import JagBuf, ServerProt
+from net.protocol_defs_r243 import ServerProt as ServerProt243
 from engine.game.npc_world import MOVE_WALK
 
 logger = logging.getLogger("rsprox.npcinfo")
@@ -72,6 +72,18 @@ EXT_HEADBARS = 0x1_000_000      # health bar — 4th flag byte (needs INT)
 EXT_FACING = 0x8                # face pathing entity — 1st flag byte
 EXT_OPS = 0x1_000               # visible ops bitmask — 2nd flag byte
 
+# Revision 243 flags and block order from RSProx's NpcInfoClient.
+V6_EXT_OPS = 0x800
+V6_EXT_SAY = 0x80
+V6_EXT_FACING = 0x8
+V6_EXT_SEQUENCE = 0x2
+V6_EXT_HITMARKS = 0x10000
+V6_EXT_HEADBARS = 0x1000000
+V6_EXTENDED_SHORT = 0x4
+V6_EXTENDED_MEDIUM = 0x2000
+V6_EXTENDED_INT = 0x200000
+V6_TYPE_WIDTHS = (12, 14, 17, 24)
+
 MAX_HIGH_RES = 250          # client updatedNpcSlot cap; count field is 8 bits
 RENDER_DISTANCE = 30
 
@@ -79,9 +91,10 @@ RENDER_DISTANCE = 30
 class NpcInfoState:
     """Per-player NPC tracking state. Create one per session at login."""
 
-    def __init__(self, render_distance=RENDER_DISTANCE):
+    def __init__(self, render_distance=RENDER_DISTANCE, *, revision=239):
         self.high_res = []          # [npc_index] in client slot order
         self.render_distance = render_distance
+        self.revision = revision
 
     def reset(self):
         """After REBUILD teleports etc. — next packet re-adds everything."""
@@ -91,8 +104,7 @@ class NpcInfoState:
     def encode_tick(self, player_x, player_z, player_level, npc_world):
         """Build this player's NPC info payload for the current tick.
 
-        Returns (payload_bytes, server_prot) where server_prot is
-        NPC_INFO_SMALL_V5 or NPC_INFO_LARGE_V5.
+        Returns the payload and the small or large packet for this revision.
         """
         rd = self.render_distance
         in_range = npc_world.npcs_in_range(player_x, player_z,
@@ -157,16 +169,12 @@ class NpcInfoState:
         # --- low resolution adds ----------------------------------------
         for npc in adds:
             ext = npc.has_extended_info()
-            buf.p_bits(16, npc.index)
-            buf.p_bits(1, 0)                      # no spawn cycle
-            buf.p_bits(1, 1 if ext else 0)
-            buf.p_bits(delta_bits, (npc.cur_x - player_x) & delta_mask)
-            buf.p_bits(3, npc.last_direction)   # true facing on first-add
-                                                # (last walk step, or spawn
-                                                # default south)
-            buf.p_bits(delta_bits, (npc.cur_z - player_z) & delta_mask)
-            buf.p_bits(1, 1)                      # jump on spawn
-            buf.p_bits(14, npc.type_id & 0x3FFF)
+            _write_add(
+                buf, npc.index, npc.type_id,
+                (npc.cur_x - player_x) & delta_mask,
+                (npc.cur_z - player_z) & delta_mask,
+                npc.last_direction, True, ext, delta_bits, self.revision,
+            )
             self.high_res.append(npc.index)
             if ext:
                 ext_queue.append(npc)
@@ -176,12 +184,46 @@ class NpcInfoState:
         buf.finish_bit_access()
 
         # --- extended info byte blocks ----------------------------------
-        for npc in ext_queue:
-            self._p_extended(buf, npc)
-
-        prot = (ServerProt.NPC_INFO_LARGE_V5 if large
-                else ServerProt.NPC_INFO_SMALL_V5)
+        if self.revision == 243:
+            for npc in ext_queue:
+                self._p_extended_v6(buf, npc)
+            prot = ServerProt243.NPC_INFO_LARGE_V6 if large else ServerProt243.NPC_INFO_SMALL_V6
+        else:
+            for npc in ext_queue:
+                self._p_extended(buf, npc)
+            prot = ServerProt.NPC_INFO_LARGE_V5 if large else ServerProt.NPC_INFO_SMALL_V5
         return buf.to_bytes(), prot
+
+    @staticmethod
+    def _p_extended_v6(buf, npc):
+        ops = npc.visible_ops is not None
+        say = npc.say_text is not None
+        facing = npc.face_index is not None
+        sequence = npc.anim_id is not None
+        hits = bool(npc.hitsplats)
+        headbar = npc.headbar is not None
+        flag = (
+            V6_EXT_OPS * ops | V6_EXT_SAY * say | V6_EXT_FACING * facing
+            | V6_EXT_SEQUENCE * sequence | V6_EXT_HITMARKS * hits
+            | V6_EXT_HEADBARS * headbar
+        )
+        _write_extended_flags(buf, flag, V6_EXTENDED_SHORT, V6_EXTENDED_MEDIUM, V6_EXTENDED_INT)
+        if ops:
+            buf.p1_alt1(npc.visible_ops & 0x1F)
+        if say:
+            buf.pjstr(npc.say_text)
+        if facing:
+            _write_facing(buf, npc.face_index)
+        if sequence:
+            buf.p2_alt3(npc.anim_id & 0xFFFF)
+            buf.p1(npc.anim_delay & 0xFF)
+        if hits:
+            buf.p1(len(npc.hitsplats) & 0xFF)
+            _write_hits(buf, npc.hitsplats)
+        if headbar:
+            buf.p1(1)
+            _write_static_headbar(buf, npc.headbar)
+            buf.p1(npc.headbar[1] & 0xFF)
 
     # ------------------------------------------------------------------
     @staticmethod
@@ -199,20 +241,7 @@ class NpcInfoState:
             flag |= EXT_SAY
         if npc.face_index is not None:
             flag |= EXT_FACING
-        if flag & ~0xFF:
-            flag |= EXT_EXTENDED_SHORT
-        if flag & ~0xFFFF:
-            flag |= EXT_EXTENDED_MEDIUM
-        if flag & ~0xFFFFFF:
-            flag |= EXT_EXTENDED_INT
-
-        buf.p1(flag & 0xFF)
-        if flag & EXT_EXTENDED_SHORT:
-            buf.p1((flag >> 8) & 0xFF)
-        if flag & EXT_EXTENDED_MEDIUM:
-            buf.p1((flag >> 16) & 0xFF)
-        if flag & EXT_EXTENDED_INT:
-            buf.p1((flag >> 24) & 0xFF)
+        _write_extended_flags(buf, flag, EXT_EXTENDED_SHORT, EXT_EXTENDED_MEDIUM, EXT_EXTENDED_INT)
 
         # writer order (rev-239 NpcAvatarExtendedInfoDesktopWriter):
         # OPS → HITMARKS → HEADBARS → SEQUENCE → SAY → FACING
@@ -225,42 +254,89 @@ class NpcInfoState:
             # + pSmart1or2(limit). limit = max hitmarks renderable at
             # once (rsprot HitMark default 4). type 0x7FFF = skip.
             buf.p1_alt1(len(npc.hitsplats) & 0xFF)
-            for h_type, h_value, h_delay in npc.hitsplats:
-                buf.p_smart_1or2(h_type)
-                buf.p_smart_1or2(h_value)
-                buf.p_smart_1or2(h_delay)
-                buf.p_smart_1or2(4)
+            _write_hits(buf, npc.hitsplats)
         if flag & EXT_HEADBARS:
             # NpcHeadbarEncoder: p1Alt2(count); per bar pSmart1or2(type)
             # + pSmart1or2(endTime); if endTime != 0x7FFF: pSmart1or2(
             # startTime) + p1Alt1(startFill); if endTime > 0: p1Alt3(
             # endFill). Static bar: endTime = 0 → NO endFill byte.
-            bar_type, fill = npc.headbar
             buf.p1_alt2(1)
-            buf.p_smart_1or2(bar_type)
-            buf.p_smart_1or2(0)          # endTime 0 = static bar
-            buf.p_smart_1or2(0)          # startTime 0 = show now
-            buf.p1_alt1(fill & 0xFF)     # 0..30 segments (hp*30//maxhp)
+            _write_static_headbar(buf, npc.headbar)
+            buf.p1_alt1(npc.headbar[1] & 0xFF)
         if flag & EXT_SEQUENCE:
             buf.p2(npc.anim_id & 0xFFFF)
             buf.p1_alt2(npc.anim_delay & 0xFF)
         if flag & EXT_SAY:
             buf.pjstr(npc.say_text)
         if flag & EXT_FACING:
-            # NpcFaceEncoder: p1Alt1(flag) where flag = walkMode |
-            # kind<<3 | instant<<6 (Face.kt). kind Entity(0) body:
-            # pSmart1or2(entityType) + pSmart2or4null(index) +
-            # pSmart1or2(fallbackAngle); kind Reset(3): no body.
-            # Our NPCs only ever face the PLAYER -> entityType
-            # Player = 2. FACING is written LAST (rev-239
-            # NpcAvatarExtendedInfoDesktopWriter block order).
-            if npc.face_index < 0:
-                buf.p1_alt1(3 << 3)             # kind Reset(3)
-            else:
-                buf.p1_alt1(0)                  # Entity(0), walkMode 0
-                buf.p_smart_1or2(2)             # EntityType.Player = 2
-                buf.p_smart_2or4_null(npc.face_index)
-                buf.p_smart_1or2(0)             # fallback angle
+            _write_facing(buf, npc.face_index)
+
+
+def _write_add(buf, index, type_id, dx, dz, direction, jump, extended, delta_bits, revision):
+    buf.p_bits(16, index)
+    if revision == 243:
+        if not 0 <= type_id < (1 << 24):
+            raise ValueError(f"NPC type ID out of range: {type_id}")
+        for code, width in enumerate(V6_TYPE_WIDTHS):
+            if type_id < (1 << width):
+                break
+        buf.p_bits(2, code)
+        buf.p_bits(width, type_id)
+        buf.p_bits(1, int(jump))
+        buf.p_bits(1, int(extended))
+        buf.p_bits(3, direction)
+        buf.p_bits(delta_bits, dx)
+        buf.p_bits(1, 0)  # no spawn clock
+        buf.p_bits(delta_bits, dz)
+    else:
+        buf.p_bits(1, 0)  # no spawn cycle
+        buf.p_bits(1, int(extended))
+        buf.p_bits(delta_bits, dx)
+        buf.p_bits(3, direction)
+        buf.p_bits(delta_bits, dz)
+        buf.p_bits(1, int(jump))
+        buf.p_bits(14, type_id & 0x3FFF)
+
+
+def _write_extended_flags(buf, flag, short_flag, medium_flag, int_flag):
+    if flag & ~0xFF:
+        flag |= short_flag
+    if flag & ~0xFFFF:
+        flag |= medium_flag
+    if flag & ~0xFFFFFF:
+        flag |= int_flag
+
+    buf.p1(flag & 0xFF)
+    if flag & short_flag:
+        buf.p1((flag >> 8) & 0xFF)
+    if flag & medium_flag:
+        buf.p1((flag >> 16) & 0xFF)
+    if flag & int_flag:
+        buf.p1((flag >> 24) & 0xFF)
+
+
+def _write_hits(buf, hits):
+    for hit_type, value, delay in hits:
+        buf.p_smart_1or2(hit_type)
+        buf.p_smart_1or2(value)
+        buf.p_smart_1or2(delay)
+        buf.p_smart_1or2(4)  # maximum concurrent hitmarks
+
+
+def _write_static_headbar(buf, headbar):
+    buf.p_smart_1or2(headbar[0])
+    buf.p_smart_1or2(0)  # static bar
+    buf.p_smart_1or2(0)  # show immediately
+
+
+def _write_facing(buf, face_index):
+    if face_index < 0:
+        buf.p1_alt1(3 << 3)  # reset facing
+    else:
+        buf.p1_alt1(0)  # face an entity, cancel on walk
+        buf.p_smart_1or2(2)  # player
+        buf.p_smart_2or4_null(face_index)
+        buf.p_smart_1or2(0)  # fallback angle
 
 
 def encode_npc_info_for(session, npc_world,
@@ -286,7 +362,10 @@ def encode_npc_info_for(session, npc_world,
         buf.init_bit_access()
         buf.p_bits(8, 0)
         buf.finish_bit_access()
-        return buf.to_bytes(), ServerProt.NPC_INFO_SMALL_V5
+        writer = getattr(session, "packet_writer", None)
+        revision = getattr(writer, "revision", 239)
+        prot = ServerProt243.NPC_INFO_SMALL_V6 if revision == 243 else ServerProt.NPC_INFO_SMALL_V5
+        return buf.to_bytes(), prot
     return state.encode_tick(
         at_x if at_x is not None else session.cur_x,
         at_z if at_z is not None else session.cur_z,
@@ -295,7 +374,7 @@ def encode_npc_info_for(session, npc_world,
 
 
 def encode_npc_info_we_add(npc_index, type_id, local_x, local_z,
-                           direction=6, jump=True):
+                           direction=6, jump=True, *, revision=239):
     """NPC_INFO_LARGE_V5 payload adding ONE npc in a WORLD ENTITY
     context section (client-only add — no server-side NPC).
 
@@ -318,13 +397,7 @@ def encode_npc_info_we_add(npc_index, type_id, local_x, local_z,
     buf = JagBuf(capacity=16)
     buf.init_bit_access()
     buf.p_bits(8, 0)                     # high-res count: none tracked
-    buf.p_bits(16, npc_index)
-    buf.p_bits(1, 0)                     # no spawn cycle
-    buf.p_bits(1, 0)                     # no extended info
-    buf.p_bits(8, local_x & 0xFF)        # deltaX from base (0,0)
-    buf.p_bits(3, direction)
-    buf.p_bits(8, local_z & 0xFF)        # deltaZ from base (0,0)
-    buf.p_bits(1, 1 if jump else 0)
-    buf.p_bits(14, type_id & 0x3FFF)
+    _write_add(buf, npc_index, type_id, local_x & 0xFF, local_z & 0xFF,
+               direction, jump, False, 8, revision)
     buf.finish_bit_access()
     return buf.to_bytes()
