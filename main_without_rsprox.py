@@ -2,9 +2,7 @@
 RSProx-Py: Offline OSRS game server.
 
 Usage:
-cache-oldschool-live-en-b239-2026-06-30-11-15-04-openrs2#2615
-https://archive.openrs2.org/caches/runescape/2615/disk.zip
-    python main.py --cache ~/.runelite-offline/cache --revision 239
+    python main.py --cache ~/.runelite-offline/cache --revision 243
 """
 
 import os
@@ -19,7 +17,7 @@ import time
 from pathlib import Path
 
 from config import DATA_DIR
-from config import RUNELITE_HOME
+from config import CURRENT_REVISION, RUNELITE_HOME, require_current_revision
 
 from config import (
     RSPROX_HOME, create_directories, RSA_KEY_FILE,
@@ -155,13 +153,14 @@ def _launch_runelite_offline(jav_config_url: str):
         logger.error(f"Failed to launch RuneLite: {e}")
 
 
-async def start_offline_services(cache_dir: str, revision: int = 239):
+async def start_offline_services(cache_dir: str, revision: int = CURRENT_REVISION):
     """
     Start the game server in offline mode.
     Uses GameServer instead of ProxyServer, serves everything locally.
     """
     global _http_server
 
+    require_current_revision(revision)
     from game_server import OsrsServer
 
     # 1. RSA key
@@ -199,10 +198,13 @@ async def start_offline_services(cache_dir: str, revision: int = 239):
             logger.error("Place jav_config_cached.ws in the project directory")
             return False
 
+    if jav_config.get_revision() != revision:
+        logger.error("The offline launcher requires a revision %s jav_config", revision)
+        return False
+
     # Rewrite URLs to point at our local servers
     jav_config = jav_config.replace_codebase(f"http://{http_host}:{http_port}/")
     jav_config = jav_config.replace_param(17, f"http://{http_host}:{http_port}/worldlist.ws")
-    jav_config = jav_config.replace_param(25, str(revision))
 
     # Rewrite auth/account URLs so the client doesn't phone home to Jagex.
     # param=11 = auth.jagex.com, param=20 = social.auth.jagex.com,
@@ -306,7 +308,8 @@ def _is_server_running(port: int = 43594) -> bool:
         return False
 
 
-def run_offline(cache_dir: str, revision: int = 239):
+def run_offline(cache_dir: str, revision: int = CURRENT_REVISION):
+    require_current_revision(revision)
     """Run in offline game server mode."""
     setup_logging()
     create_directories()
@@ -380,7 +383,7 @@ def run_offline(cache_dir: str, revision: int = 239):
 def main():
     parser = argparse.ArgumentParser(description="RSProx-Py: Offline OSRS Game Server")
     parser.add_argument("--cache", type=str, default=None, help="Path to OSRS cache directory (default: ~/.runelite-offline/cache)")
-    parser.add_argument("--revision", type=int, default=239, help="Game revision (default: 239)")
+    parser.add_argument("--revision", type=int, choices=(CURRENT_REVISION,), default=CURRENT_REVISION, help="Game revision")
     args = parser.parse_args()
 
     run_offline(args.cache, args.revision)
