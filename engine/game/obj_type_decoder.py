@@ -1,37 +1,5 @@
 """
-obj_type_decoder.py — Binary OBJ type decoder for OSRS rev-239 cache.
-
-Reads JS5 archive 2 (CONFIG), group 10 (OBJ) and decodes the full
-opcode stream for every item type, storing all fields on ObjTypeData.
-
-Rev-239 deviations from rsmod ObjTypeDecoder:
-  - All model-ID opcodes shifted to 44-54 and widened to u32:
-      44  model        (was 1,  u16)
-      45  manwear+off  (was 23, u16+u8)
-      46  manwear2     (was 24, u16)
-      47  manwear3     (was 78, u16)
-      48  womanwear+off(was 25, u16+u8)
-      49  womanwear2   (was 26, u16)
-      50  womanwear3   (was 79, u16)
-      51  manhead      (was 90, u16)
-      52  manhead2     (was 92, u16)
-      53  womanhead    (was 91, u16)
-      54  womanhead2   (was 93, u16)
-  - Opcode 15 = tradeable=false (replaces opcode 206)
-  - Opcode 160 = flag (no data), present on ~36 items
-
-Verified: decodes all 33,736 obj entries from rev-239 cache with 0 errors.
-
-Usage:
-    from engine.game.obj_type_decoder import ObjTypeData, decode_all_objs
-
-    cache = CacheStore(cache_dir=Path("..."))
-    obj_types = decode_all_objs(cache)
-
-    t = obj_types[26241]          # Virtus mask
-    t.name                        # "Virtus mask"
-    t.wearpos1                    # 0 (hat)
-    t.params.get(299)             # 20
+obj_type_decoder.py — Binary OBJ type decoder for OSRS rev-243 cache.
 """
 from __future__ import annotations
 
@@ -83,6 +51,8 @@ class ObjTypeData:
     params: dict = field(default_factory=dict)  # {int_key: int_or_str}
     # sym name — populated after load by marrying with entity_defs
     sym_name: str = ""
+    bronzeman: bool = False
+    holding_whitelist: tuple[int, ...] = ()
 
 
 # ---------------------------------------------------------------------------
@@ -257,6 +227,14 @@ def decode_obj(obj_id: int, data: bytes) -> ObjTypeData:
         elif op == 160:
             pass                                # unknown flag, ~36 items
 
+        elif op == 161:                         # holdingWhitelist
+            count, pos = _read_u16(data, pos)
+            if count:
+                t.holding_whitelist = struct.unpack_from(f">{count}H", data, pos)
+                pos += count * 2
+            else:
+                t.holding_whitelist = ()
+
         # --- Server-side / extended opcodes ---
         elif op == 200:                         # objvar
             c = data[pos]; pos += 1
@@ -292,6 +270,9 @@ def decode_obj(obj_id: int, data: bytes) -> ObjTypeData:
                 else:
                     val = struct.unpack_from(">i", data, pos)[0]; pos += 4
                 t.params[key] = val
+
+        elif op == 251:                         # bronzeman flag (no payload)
+            t.bronzeman = True
 
         else:
             logger.warning(
