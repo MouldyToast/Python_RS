@@ -367,34 +367,38 @@ def _play_npc_anim(st, npc, seq_id, prio, delay=0):
 # Wire builders moved verbatim from game_server.py (S3 rider G2)
 # ===========================================================================
 
-def _build_if_opensub(sub_if_id, dest_if_id, dest_child_id, if_type=1):
+def _build_if_opensub(sub_if_id, dest_if_id, dest_child_id, if_type=1, *, revision=239):
     """Build IF_OPENSUB payload - delegates to interfaces.build_if_open_sub."""
-    return build_if_open_sub(sub_if_id, dest_if_id, dest_child_id, if_type)
+    return build_if_open_sub(sub_if_id, dest_if_id, dest_child_id, if_type, revision=revision)
 
 
-def _build_update_stat(stat_id, current_level, xp, invisible_boost=0):
-    """Build UPDATE_STAT_V2 payload (rev 239 wire format).
-
-    Wire: p1(invisBoost) + p1(currLvl) + p1Alt1(statId) + p4Alt2(xp)
-    """
+def _build_update_stat(stat_id, current_level, xp, invisible_boost=0, *, revision=239):
+    """Build UPDATE_STAT_V2 for the selected game revision."""
     buf = _JagBuf(capacity=7)
-    buf.p1(invisible_boost)
-    buf.p1(current_level)
-    buf.p1_alt1(stat_id)
-    buf.p4_alt2(xp)
+    if revision == 243:
+        buf.p1_alt3(stat_id)
+        buf.p4(xp)
+        buf.p1_alt3(invisible_boost)
+        buf.p1_alt2(current_level)
+    else:
+        buf.p1(invisible_boost)
+        buf.p1(current_level)
+        buf.p1_alt1(stat_id)
+        buf.p4_alt2(xp)
     return buf.to_bytes()
 
 
-def _build_set_player_op(slot, op_text, priority=False):
-    """Build SET_PLAYER_OP payload (rev 239 wire format).
-
-    Wire: p1(priority) + p1Alt1(slot) + pjstr(op)
-    op=None sends "null" string.
-    """
+def _build_set_player_op(slot, op_text, priority=False, *, revision=239):
+    """Build SET_PLAYER_OP for the selected game revision."""
     buf = _JagBuf(capacity=64)
-    buf.p1(1 if priority else 0)
-    buf.p1_alt1(slot)
-    buf.pjstr(op_text if op_text else "null")
+    if revision == 243:
+        buf.p1_alt3(slot)
+        buf.pjstr(op_text if op_text else "null")
+        buf.p1_alt3(1 if priority else 0)
+    else:
+        buf.p1(1 if priority else 0)
+        buf.p1_alt1(slot)
+        buf.pjstr(op_text if op_text else "null")
     return buf.to_bytes()
 
 
