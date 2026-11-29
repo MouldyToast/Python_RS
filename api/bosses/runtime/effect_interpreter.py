@@ -73,7 +73,7 @@ from api.bosses.spec.damage_expr import (
     Accuracy, DamageExpr, Fixed, Max, Min, PercentOfTargetHp, Roll,
 )
 from api.bosses.spec.effect import (
-    Anim, Delay, Freeze, Hit, HitType, NoOp, Poison, Projectile, Sequence,
+    Anim, Delay, Freeze, Hit, HitType, NoOp, Poison, Projectile, Scripted, Sequence,
     Sound, Spotanim, StatDrain,
 )
 from api.bosses.spec.boss_spec import ProjectileConfig
@@ -176,6 +176,8 @@ class EffectInterpreter:
         if isinstance(effect, Sequence):
             for e in effect.effects:
                 self.run(e)
+        elif isinstance(effect, Scripted):
+            effect.run(self)
         elif isinstance(effect, Anim):
             _play_npc_anim(self.st, self.npc, self._rid(effect.seq),
                            ANIM_PRIO_ATTACK,
@@ -251,7 +253,9 @@ class EffectInterpreter:
             logger.warning(
                 "bosses: Delay before Projectile shifts FX but not the "
                 f"projectile start cycle (spec from {self.entry.source})")
-        if proj.travel is not None:
+        if isinstance(proj.travel, tuple):
+            cfg = proj.travel
+        elif proj.travel is not None:
             cfg = self._rid(proj.travel)
         else:
             c = proj.config or ProjectileConfig()
@@ -260,8 +264,10 @@ class EffectInterpreter:
         if proj.launch is not None:
             _send_npc_spotanim(session, npc.index, self._rid(proj.launch),
                                height=SPOT_CAST_HEIGHT, delay=self._cdelay)
-        end_time = send_npc_projectile(session, npc,
-                                       self._rid(proj.spotanim), cfg)
+        source_tile = proj.source_tile(npc, session) if proj.source_tile else None
+        end_time = send_npc_projectile(
+            session, npc, self._rid(proj.spotanim), cfg, source_tile=source_tile,
+        )
         if proj.hit is None:
             return
         hit = proj.hit
