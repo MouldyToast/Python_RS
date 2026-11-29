@@ -1,5 +1,5 @@
 """
-drop_roll.py — NPC drop table registry + roll engine (Sitting B of
+drop_roll.py - NPC drop table registry + roll engine (Sitting B of
 drops_master_plan_v1 §5-6).
 
 Install as: api/npc/drop_roll.py
@@ -14,21 +14,21 @@ Data flow:
                                               │
   combat_pvn._start_death ──► roll_drops(npc_id, rng) ─► [(obj_id, n)]
                      (falls back to the param_46 path when the npc has
-                      no registered table — unchanged legacy behavior)
+                      no registered table - unchanged legacy behavior)
 
 Roll mechanics (OpenRune verbatim, master plan §6):
   weighted:  roll = rng.randrange(total or sum_of_weights); walk
              cumulative weights; land past the last entry = nothing
              (the wiki's implicit-nothing gap).
   chance:    rng.randrange(den) < num  (pre_roll / separate_rolls /
-             tertiary — each entry independent).
+             tertiary - each entry independent).
   shared:    a main entry {"shared": name} rolls SHARED[name] with the
              same weighted mechanic; gem nests megaRare, rareDrop nests
              gem + megaRare (max depth 3 by data, not recursion).
 
 Deferred hooks (master plan §8) carried inert and IGNORED here:
   "condition" (wilderness / underground / overworld), "clue" tier
-  transform, "rolls", "noted" (informational — the file already names
+  transform, "rolls", "noted" (informational - the file already names
   the cert obj), "brimstone_key_roll" flags, "dropversion_only".
 
 Count grammar (parsed once at registration):
@@ -49,11 +49,11 @@ __all__ = [
     "roll_drops",
 ]
 
-# {npc_id: resolved drops dict} — populated by register_drops at
+# {npc_id: resolved drops dict} - populated by register_drops at
 # startup (npc_content_loader duty c). Empty = no file drops anywhere.
 DROP_TABLES: dict = {}
 
-# {name: resolved shared table} — the 8-table OpenRune vocabulary from
+# {name: resolved shared table} - the 8-table OpenRune vocabulary from
 # content/drops/shared_tables.py, obj names resolved once.
 SHARED: dict = {}
 
@@ -69,7 +69,7 @@ def _parse_count(v, where, errors):
     if isinstance(v, int):
         return ("fixed", v)
     if isinstance(v, str):
-        if v.isdigit():                 # "2" — shared-count pos2 form
+        if v.isdigit():                 # "2" - shared-count pos2 form
             return ("fixed", int(v))
         if ".." in v:
             lo, _, hi = v.partition("..")
@@ -85,7 +85,7 @@ def _parse_count(v, where, errors):
 
 def _resolve_obj(name, obj_ids, where, errors):
     """'obj.big_bones' → id via obj.sym. None on failure (error
-    recorded — startup ERROR discipline, same as spec RSCM)."""
+    recorded - startup ERROR discipline, same as spec RSCM)."""
     if not isinstance(name, str) or not name.startswith("obj."):
         errors.append(f"{where}: obj must be an 'obj.*' name, "
                       f"got {name!r}")
@@ -128,7 +128,7 @@ def _resolve_weighted_entries(entries, obj_ids, where, errors,
         if "shared" in row:
             name = row["shared"]
             if name not in shared_names:
-                errors.append(f"{w}: unknown shared table {name!r} — "
+                errors.append(f"{w}: unknown shared table {name!r} - "
                               f"vocabulary is {sorted(shared_names)}")
                 continue
             ref = {"shared": name, "weight": weight}
@@ -150,7 +150,7 @@ def _resolve_table(drops, obj_ids, where, errors, shared_names):
     known = {"always", "pre_roll", "main", "tertiary"} | _FLAG_KEYS
     for k in drops:
         if k not in known:
-            errors.append(f"{where}: unknown drops key {k!r} — "
+            errors.append(f"{where}: unknown drops key {k!r} - "
                           f"vocabulary is {sorted(known)}")
     out = {}
     if drops.get("always"):
@@ -178,7 +178,11 @@ def _resolve_table(drops, obj_ids, where, errors, shared_names):
         elif wsum > total:
             errors.append(f"{where}.main: weights sum {wsum} > total "
                           f"{total}")
-        rmain = {"total": total, "entries": entries}
+        rolls = main.get("rolls", 1)
+        if not isinstance(rolls, int) or rolls < 1:
+            errors.append(f"{where}.main: bad roll count {rolls!r}")
+            rolls = 1
+        rmain = {"total": total, "entries": entries, "rolls": rolls}
         if main.get("separate_rolls"):
             rmain["separate_rolls"] = _resolve_chance_rows(
                 main["separate_rolls"], obj_ids,
@@ -209,7 +213,7 @@ def _resolve_shared(tables, obj_ids, errors):
 def register_drops(server, jobs, errors):
     """Loader duty (c): resolve and register per-NPC drop tables.
 
-    jobs — [(modname, drops_dict, npc_ids)] collected from the
+    jobs - [(modname, drops_dict, npc_ids)] collected from the
     content/npcs walk. Appends to the loader's `errors` (startup ERROR
     discipline: unresolvable names abort startup, never a silent
     skip). Later files win id collisions with a warning (same rule as
@@ -218,7 +222,7 @@ def register_drops(server, jobs, errors):
     from api.parsers.sym_resolve import _sym
     obj_ids, _ = _sym(server, "obj.sym")
     if not obj_ids:
-        errors.append("drop_roll: obj.sym unavailable — cannot "
+        errors.append("drop_roll: obj.sym unavailable - cannot "
                       "resolve drop tables")
         return 0
 
@@ -241,7 +245,7 @@ def register_drops(server, jobs, errors):
             continue
         if not drops:                   # hand-emptied = "no drops";
             logger.warning(f"drop_roll: {short} carries an empty "
-                           f"drops dict — skipped")
+                           f"drops dict - skipped")
             continue
         table = _resolve_table(drops, obj_ids, f"{short}.drops",
                                errors, shared_names=set(SHARED))
@@ -299,7 +303,7 @@ def _roll_chances(rows, rng, out):
 def roll_drops(npc_id, rng=random):
     """Roll the registered table for one kill.
 
-    Returns [(obj_id, count)] — empty list when the npc has no
+    Returns [(obj_id, count)] - empty list when the npc has no
     registered table (caller falls back to the param_46 path) or when
     every roll came up nothing. Phase order per master plan §6."""
     table = DROP_TABLES.get(npc_id)
@@ -311,7 +315,8 @@ def roll_drops(npc_id, rng=random):
     _roll_chances(table.get("pre_roll", ()), rng, out)
     main = table.get("main")
     if main:
-        _roll_weighted(main, rng, out)
+        for _ in range(main.get("rolls", 1)):
+            _roll_weighted(main, rng, out)
         _roll_chances(main.get("separate_rolls", ()), rng, out)
     _roll_chances(table.get("tertiary", ()), rng, out)
     return out
@@ -391,7 +396,7 @@ if __name__ == "__main__":
     if main:
         print(f"main total {main['total']}:")
         # duplicate-obj rows (five coins entries at different counts)
-        # share one counter — aggregate their weights before checking.
+        # share one counter - aggregate their weights before checking.
         # Shared refs cascade (herb/gem/rareDrop → items): fold each
         # shared table's per-item probability in recursively so the
         # expectation is exact, not just the direct-entry weight.
@@ -429,5 +434,5 @@ if __name__ == "__main__":
     if fails:
         print("FAILURES:", fails)
         sys.exit(1)
-    print("distribution OK — all frequencies within 3 sigma, "
+    print("distribution OK - all frequencies within 3 sigma, "
           "always-drops on every kill")
