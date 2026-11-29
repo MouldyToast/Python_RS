@@ -1,79 +1,9 @@
 """
-content/item_picker.py — searchable item spawner (::itemui).
+content/item_picker.py — searchable item spawner (::item).
 
 Hosted in the shop interface so it reads as native: steelborder with a
 title bar, 8-column item grid, working scrollbar, correct stack numbers
 and "<col=ff9040>name</col>" menu headers.
-
-HOST: interface 300 (shopmain)
-    300:0  universe   488x300 abs        <- fixed, like every real shop
-    300:1  frame      minus/minus        <- steelborder + title draw here
-    300:2  quantityx  height=43          <- quantity button row
-    300:16 items      width=123 minus    -> 365 wide, height 212
-    300:18 scrollbar  16x212
-
-    Chosen over bankmain and over a blank modal because it is the only
-    stock interface that supplies ALL THREE of frame, title and a
-    working scrollbar for an inv-backed grid, with no cache edit.
-
-    On the fixed 488x300: that is what a shop looks like in game. A
-    growable host was available (bankmain) but its scrollbar cannot be
-    driven — ~scrollbar_vertical and if_setscrollsize are CS2-only, and
-    the one clientscript that reaches them hardcodes shopmain's
-    scrollbar in the same breath:
-
-        [proc,shop_main_update]:56
-            if_setscrollsize(0, $int6, $component);
-            ~scrollbar_resize(shopmain:scrollbar, $component, ...);
-            if_sethide(false, shopmain:scrollbar);
-
-    $component is a parameter, but the two scrollbar calls are not, so
-    scrolling only works when the grid IS shopmain:items.  Fixed size
-    with a scrollbar beats growable without one.
-
-    Interface 300 has no `onload` and nothing in this server subscribes
-    to its keys, so no hide list beyond two cosmetic components, no CS2
-    hooks to audit, no repaint triggers, and a normal on_if_button_id.
-
-TWO WIDGETS, IN ORDER
-    1. [clientscript,shop_main_init] (cs2 1074)
-           (inv, string title, obj highlight, int highlight_qty, boolean)
-       Draws ~steelborder(shopmain:frame, $string, 0), creates one child
-       per inv slot, calls ~scrollbar_vertical to build the dragger, and
-       ~shop_main_update to set the scroll size from the last occupied
-       slot.  This is what makes it look and scroll like a real shop.
-
-       $obj is a highlight target that gains an extra op and a size
-       bump; NULL_OBJ disables it.
-
-    2. [clientscript,interface_inv_init] (cs2 149)
-           (component, inv, cols, rows, drag, dragscroll, op1..op5)
-       Rebuilds the same children with SERVER-SUPPLIED OP LABELS, via
-       [proc,interface_inv_draw_slot_big]'s cc_setop(1, $string0) ..
-       cc_setop(9, $string8).  The server has no op-text prot, and this
-       is the way around that.  Op 10 is always "Examine".
-
-       Running it second keeps step 1's scroll size — that is a property
-       of the component, not of its children — while replacing "Buy 1"
-       with "Spawn".  It also reads if_getscrollheight() when set, so
-       rows lay out across the scrollable area rather than being
-       squeezed into the visible 212px.
-
-    Set RELABEL_OPS = False to stop after step 1: ops revert to the
-    shop's own "Buy 1 / Buy 5 / Buy 10", and SUB_OFFSET must become 1
-    because shop_main_update uses cc_find($component, slot + 1) while
-    interface_inv_update_big uses cc_create(..., slot).
-
-SCRATCH INV
-    inv 620 (collection_transmit, size 500) — a transmit buffer nothing
-    else here writes.  The client caches inv contents by id and both
-    widgets read whatever we last sent, so constructing an Inv and
-    sending it is the whole registration.
-
-    ROWS is computed from the result count rather than fixed:
-    interface_inv_update_big spaces rows with
-    (height - 32 * rows) / (rows - 1), which goes negative when rows
-    exceed the area, so the row count has to match the content.
 """
 
 import logging
@@ -147,18 +77,30 @@ def _search(server, query):
     are left out so every slot is something spawnable."""
     q = query.lower().strip()
     hits = []
-    for obj_id, defn in server.entity_defs.objs.items():
-        name = defn.raw.get("name")
+    defs = server.entity_defs.objs
+    obj_types = getattr(server, "obj_types", {})
+    for obj_id in defs.keys() | obj_types.keys():
+        defn = defs.get(obj_id)
+        raw = defn.raw if defn is not None else {}
+        obj_type = obj_types.get(obj_id)
+        if ((defn and (defn.sym_name or "").strip("[]").startswith("placeholder_"))
+                or (obj_type and obj_type.placeholdertemplate >= 0)):
+            continue
+
+        name = raw.get("name")
         if not name:
-            # noted (cert) items inherit name from their base item
-            link = defn.raw.get("certlink")
-            if link:
-                base = server.entity_defs.objs_by_sym.get(link)
+            # Cache-backed notes inherit their display name from the base item.
+            if obj_type and obj_type.certlink >= 0:
+                base_type = obj_types.get(obj_type.certlink)
+                if base_type:
+                    name = base_type.name
+            if not name and raw.get("certlink"):
+                base = server.entity_defs.objs_by_sym.get(raw["certlink"])
                 if base:
                     name = base.raw.get("name")
+            if not name and obj_type:
+                name = obj_type.name
         if not name or name.lower() == "null":
-            continue
-        if (defn.sym_name or "").strip("[]").startswith("placeholder_"):
             continue
         low = name.lower()
         if q in low:
