@@ -1,5 +1,5 @@
 """
-api/instances/instance_manager.py — central instance coordinator.
+api/instances/instance_manager.py - central instance coordinator.
 
 Port of OpenRune's InstanceManager.kt (Layer 3) + the internal
 InstanceTiming.kt / InstanceKillTimer.kt helpers (Layer 7), adapted to
@@ -22,7 +22,7 @@ rsprox-py:
 Events published on server.bus (unbound):
   instance_started / instance_ended / instance_player_join /
   instance_player_leave / instance_time_tick
-  (OpenRune InstanceEvents.kt — kwargs mirror their fields.)
+  (OpenRune InstanceEvents.kt - kwargs mirror their fields.)
 """
 import logging
 
@@ -127,7 +127,7 @@ def _default_give_coins(player, amount):
                 inv[i] = (COINS_OBJ, amount)
                 break
         else:
-            logger.warning(f"coin refund lost — {player.username} "
+            logger.warning(f"coin refund lost - {player.username} "
                            f"inventory full ({amount} coins)")
             return False
     _send_inv(player, INV_INVENTORY, inv)
@@ -159,7 +159,7 @@ class InstanceManager:
         self.npc_spawn_one = None
         # Proactive aggression: npc_force_aggro(player_session, npc)
         # engages a spawned NPC on the player immediately (Fight
-        # Caves behavior — the engine has no ambient aggro scan)
+        # Caves behavior - the engine has no ambient aggro scan)
         self.npc_force_aggro = None
 
         self._next_id = 1
@@ -171,7 +171,7 @@ class InstanceManager:
         self.spawned_npcs = {}          # inst_id -> [Npc]
         self.npc_instance_index = {}    # npc.index -> inst_id
         self.kill_bests = {}            # (username, key) -> ticks
-        self._scheduled = []            # [(due_tick, fn)] — schedule()
+        self._scheduled = []            # [(due_tick, fn)] - schedule()
 
     # ------------------------------------------------------------------
     # Creation
@@ -191,7 +191,7 @@ class InstanceManager:
         # corrupt the shared template for future create() calls.
         import copy
         spec = copy.copy(_template)
-        # Fee (Wave 5) — OpenRune order: charge, then resolve/allocate,
+        # Fee (Wave 5) - OpenRune order: charge, then resolve/allocate,
         # refund if the region can't be created.
         if spec.fee > 0 and not self._take_fee(owner, spec.fee):
             return ("failed", f"You need {spec.fee:,} coins to create "
@@ -304,6 +304,15 @@ class InstanceManager:
         self.spawned_npcs.setdefault(inst_id, []).append(npc)
         self.npc_instance_index[npc.index] = inst_id
 
+    def remove_instance_npc(self, session, npc):
+        """Permanently remove a tracked NPC from its instance."""
+        if self.instance_for_npc(npc) != session.id:
+            return
+        self.spawned_npcs[session.id].remove(npc)
+        self.npc_instance_index.pop(npc.index)
+        if self.npc_despawner is not None:
+            self.npc_despawner(npc)
+
     def register_session_npc(self, player, npc):
         """Attach an NPC spawned on a player's behalf to their instance;
         starts the boss kill timer if it qualifies."""
@@ -326,7 +335,7 @@ class InstanceManager:
     def join(self, player, session, current_tick, code=None, force_access=False):
         """Validate access and return ("joined", session, enter_coord)
         or ("failed", reason).  Caller telejumps then calls
-        finalize_entry() — supporting enter cinematics."""
+        finalize_entry() - supporting enter cinematics."""
         player_id = self._pid(player)
         if not force_access and not self._can_join(player_id, session, code):
             return ("failed", "You do not have access to that instance.")
@@ -408,30 +417,30 @@ class InstanceManager:
         after calling this.  Session state (occupants, damage, timers,
         controller raid state) persists untouched.
         """
-        # 1 — allocate the new region (raises on failure)
+        # 1 - allocate the new region (raises on failure)
         new_region = self._regions_backend.allocate(
             new_region_ids, src_level=src_level, src_levels=src_levels)
 
-        # 2 — despawn old NPCs
+        # 2 - despawn old NPCs
         self._despawn_session_npcs(session)
 
-        # 3 — free old region + clean up indexes
+        # 3 - free old region + clean up indexes
         old_region = self.regions.pop(session.id, None)
         if old_region is not None:
             self.region_to_instance.pop(old_region.uid, None)
             self._regions_backend.free(old_region)
 
-        # 4 — store new region
+        # 4 - store new region
         self.regions[session.id] = new_region
         self.region_to_instance[new_region.uid] = session.id
 
-        # 5 — patch session handle + spec
+        # 5 - patch session handle + spec
         session.region = new_region
         session.spec.enter_coord = new_enter_coord
         session.spec.region_ids = list(new_region_ids)
         session.spec.src_level = src_level
 
-        # 6 — telejump all occupants to the new enter coord
+        # 6 - telejump all occupants to the new enter coord
         ix, iz = new_region.to_instance(*new_enter_coord)
         for player in self._players_in(session):
             self._telejump(player, ix, iz, 0)
@@ -642,7 +651,7 @@ class InstanceManager:
         if session.access == "private":
             return player_id == session.owner
         if session.access == "friends":
-            # No friends-list system yet — treat as open (Wave 5).
+            # No friends-list system yet - treat as open (Wave 5).
             return True
         if session.access == "code":
             return code is not None and code == session.access_code
@@ -726,7 +735,7 @@ class InstanceManager:
         improved = best is None or elapsed_ticks < best
         if improved:
             self.kill_bests[(pid, key)] = elapsed_ticks
-            self._mes(player, f"<col=008000>Kill time: {duration} — a new "
+            self._mes(player, f"<col=008000>Kill time: {duration} - a new "
                               f"personal best!</col>")
         else:
             self._mes(player, f"Kill time: {duration}. Your personal best "
@@ -782,7 +791,7 @@ class InstanceManager:
     def record_damage(self, npc, player, damage):
         """OpenRune InstanceNpcDamageContributor: log player→NPC damage
         against the NPC's instance session for kill-time (and future
-        loot) attribution.  No-op for non-instance NPCs — a single dict
+        loot) attribution.  No-op for non-instance NPCs - a single dict
         miss per hit."""
         inst_id = self.npc_instance_index.get(npc.index)
         if inst_id is None:
@@ -794,7 +803,7 @@ class InstanceManager:
 
     def schedule(self, delay_ticks, fn):
         """One-shot tick-delayed action, drained in tick_reclaim.
-        Stand-in for rsmod's coroutine delay() — used by the fade
+        Stand-in for rsmod's coroutine delay() - used by the fade
         transitions (minimap reset, overlay close)."""
         self._scheduled.append((self._tick() + delay_ticks, fn))
 
@@ -829,7 +838,7 @@ class InstanceManager:
 
 
 # ----------------------------------------------------------------------
-# Module-level singleton — created by GameServer.__init__, read by
+# Module-level singleton - created by GameServer.__init__, read by
 # InstanceScript content and the GameCycle tick hook (same pattern as
 # instance_region.init_region_manager).
 # ----------------------------------------------------------------------
@@ -848,7 +857,7 @@ def get_instance_manager():
 
 def in_multiway(session):
     """True when the player stands in a multiway instance (rsmod
-    inMultiCombat).  Consulted by the combat single-combat gates —
+    inMultiCombat).  Consulted by the combat single-combat gates -
     non-instance areas remain single-combat."""
     mgr = _manager
     if mgr is None:
