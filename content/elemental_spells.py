@@ -1,5 +1,5 @@
 """
-content/elemental_spells.py — the 20 standard-book elemental combat
+content/elemental_spells.py - the 20 standard-book elemental combat
 spells (Phase 5a of magic port).
 
 Mirrors OpenRune content/skills/magic/spell-attacks/standard/
@@ -11,7 +11,7 @@ registry-dispatched casts.
 Per-spell fx data (launch/travel/impact spotanims, cast/hit synths)
 and the per-tier cast anims + max-hit breakpoints come from the
 existing combat_magic tables (ELEMENTAL_SPELLS / CAST_ANIM_BY_TIER /
-tier_max_hit) — those ids are the resolved values of the exact sym
+tier_max_hit) - those ids are the resolved values of the exact sym
 names ElementalSpells.kt uses (e.g. spotanim.windstrike_casting,
 synth.windstrike_cast_and_fire, seq.human_caststrike_staff), verified
 against osrs-dumps graphic.sym/synth.sym/seq.sym, and the tier
@@ -27,7 +27,7 @@ Attack choreography (ElementalSpellAttack.cast, ported 1:1):
                -> hit fx (impact height 124) + combat xp + magic hit
   -> continue combat iff autocasting (R6 return value).
 
-The per-swing attack delay (rate 5) is NOT set here — combat_pvn.
+The per-swing attack delay (rate 5) is NOT set here - combat_pvn.
 attack_magic_spell sets it before dispatch, mirroring OpenRune
 PvNCombat.attackMagicSpell.
 """
@@ -50,7 +50,7 @@ from api.combat.attack_registry import SpellAttack
 logger = logging.getLogger("rsprox.combat")
 
 # OpenRune category.staff (gamevals category.rscm; every staff obj in
-# dump.obj carries category=category_1 — battlestaves, mystic, SotD,
+# dump.obj carries category=category_1 - battlestaves, mystic, SotD,
 # powered staves included)
 _CATEGORY_STAFF = "category_1"
 
@@ -78,6 +78,14 @@ class ElementalSpellAttack(SpellAttack):
     def attack(self, session, target, attack, tick=0):
         return self._cast(session, target, attack, tick)
 
+    def _roll_damage(self, session, target, attack, cast_result):
+        manager = self.manager
+        if manager.roll_splash(session, target, attack, cast_result):
+            return None
+        base_max_hit = self.get_max_hit(session.stats[STAT_MAGIC][0])
+        return manager.roll_max_hit(session, target, attack,
+                                    cast_result, base_max_hit)
+
     def _cast(self, session, target, attack, tick):
         manager = self.manager
         st = session.combat
@@ -97,7 +105,8 @@ class ElementalSpellAttack(SpellAttack):
             session, target, self.travel)
         spell_obj = attack.spell.obj
 
-        if manager.roll_splash(session, target, attack, cast_result):
+        damage = self._roll_damage(session, target, attack, cast_result)
+        if damage is None:
             manager.play_splash_fx(session, target, client_delay,
                                    self.cast_sound,
                                    sound_radius=_CAST_SOUND_RADIUS)
@@ -105,9 +114,6 @@ class ElementalSpellAttack(SpellAttack):
                                      client_delay, hit_delay, tick=tick)
             return manager.continue_combat_if_autocast(session)
 
-        base_max_hit = self.get_max_hit(session.stats[STAT_MAGIC][0])
-        damage = manager.roll_max_hit(session, target, attack,
-                                      cast_result, base_max_hit)
         manager.play_hit_fx(session, target, client_delay,
                             cast_sound=self.cast_sound,
                             hit_spot=self.impact,
@@ -137,7 +143,7 @@ class ElementalSpellsPlugin(PluginScript):
         manager = getattr(server, "spell_attack_manager", None)
         if registry is None or repo is None or manager is None:
             logger.warning("elemental_spells: attack layer unavailable "
-                           "(registry=%s repo=%s manager=%s) — skipping",
+                           "(registry=%s repo=%s manager=%s) - skipping",
                            registry is not None, repo is not None,
                            manager is not None)
             return
