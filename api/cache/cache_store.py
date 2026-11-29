@@ -29,6 +29,15 @@ CACHE_HEADER_SIZE = 8
 CACHE_DATA_PER_BLOCK = 512
 
 
+def container_size(data: bytes) -> int:
+    """Read the JS5 container length, excluding any disk version trailer."""
+    if len(data) < 5:
+        return len(data)
+    compressed_size = struct.unpack_from(">I", data, 1)[0]
+    header_size = 5 if data[0] == 0 else 9
+    return header_size + compressed_size
+
+
 @dataclass
 class CacheStore:
     """
@@ -167,22 +176,6 @@ class CacheStore:
         """Read the master index (archive 255, group 255)."""
         return self.read_group(255, 255)
 
-    def _container_size(self, data: bytes) -> int:
-        """
-        Compute the container size from a cache entry's raw bytes.
-        Container = [compression:u1][compressed_size:u4][...data...]
-        For compression=0: total = 5 + compressed_size
-        For compression>0: total = 9 + compressed_size (includes decompressed_size:u4)
-        """
-        if len(data) < 5:
-            return len(data)
-        compression = data[0]
-        compressed_size = struct.unpack_from(">I", data, 1)[0]
-        if compression == 0:
-            return 5 + compressed_size
-        else:
-            return 9 + compressed_size
-
     def _extract_index_version(self, data: bytes) -> int:
         """
         Decompress a reference table and read the Js5Index version.
@@ -248,7 +241,7 @@ class CacheStore:
                 continue
 
             # Diagnostic: compare full CRC vs container-only CRC
-            container_end = self._container_size(ref_data)
+            container_end = container_size(ref_data)
             crc_full = zlib.crc32(ref_data) & 0xFFFFFFFF
             crc_container = zlib.crc32(ref_data[:container_end]) & 0xFFFFFFFF
             has_trailer = len(ref_data) != container_end
