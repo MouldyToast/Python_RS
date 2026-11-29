@@ -1,13 +1,13 @@
 """
-npc_world.py — world NPC registry: spawn loading, wander movement,
+npc_world.py - world NPC registry: spawn loading, wander movement,
 per-tick state used by npc_info.py and interaction_dispatcher.py.
 
 Spawn source: cache maps archive (5), mapsquare group (mx<<8)|mz, FILE 2.
 Binary format (verified against rsmod MapNpcListDecoder.kt +
 MapNpcDefinition.kt):
 
-    g2(count)                — number of spawns in the square
-    count × g4(packed)       — big-endian packed int32 per spawn
+    g2(count)                - number of spawns in the square
+    count × g4(packed)       - big-endian packed int32 per spawn
 
     packed bits  0-15 : npc type id      (dump.npc id)
                 16-21 : local Z (0-63)
@@ -21,7 +21,7 @@ the protocol terminator so it's never assigned.
 Movement (rsmod NpcMovementProcessor / wander mode, simplified): each
 tick, an idle NPC has a small chance to take one walk step to a random
 adjacent tile, constrained to its spawn wander radius and validated
-against the shared CollisionFlagMap via step_validator.can_travel — the
+against the shared CollisionFlagMap via step_validator.can_travel - the
 same collision the player pathfinder uses. The step is recorded as
 (moved_dir, WALK) for npc_info to encode that tick.
 
@@ -58,7 +58,7 @@ _ANGLE_TO_DIR = {
 MOVE_NONE = 0
 MOVE_WALK = 1
 
-# rsmod NpcTypeBuilder.DEFAULT_REGEN_RATE = 100 ticks (line 246) — every
+# rsmod NpcTypeBuilder.DEFAULT_REGEN_RATE = 100 ticks (line 246) - every
 # NPC uses the default; no npcs.toml overrides exist for regen_rate.
 NPC_REGEN_RATE = 100
 
@@ -97,7 +97,7 @@ class Npc:
     spawn_z: int
     level: int
     wander_radius: int = 5
-    movement_locked: bool = False   # stationary boss — no chase, no step-away
+    movement_locked: bool = False   # stationary boss - no chase, no step-away
     no_face_target: bool = False    # True = combat never face-locks this NPC
                                     # onto a player (stationary bosses like
                                     # Zebak that must face a fixed direction)
@@ -119,18 +119,19 @@ class Npc:
         # None = no block this tick, -1 = reset the face-lock,
         # >= 0 = PLAYER index to face-lock onto (cleared each tick;
         # the lock itself persists client-side until reset)
-    # combat (combat.py) — hp lazily initialized on first engagement
+    # combat (combat.py) - hp lazily initialized on first engagement
     hp: int = 0                 # current hitpoints (0 = uninitialized)
     max_hp: int = 0             # NpcCombatDef.hitpoints once engaged
     dead: bool = False          # playing death anim / awaiting respawn
+    drops_loot: bool = True
     hitsplats: list = field(default_factory=list)
-        # one-shot [(hitmark_type, value, delay), ...] — encoded by the
+        # one-shot [(hitmark_type, value, delay), ...] - encoded by the
         # npc_info HITMARKS block, cleared by clear_tick_state
     headbar: object = None      # one-shot (headbar_type, fill 0..30)
     last_targeted_tick: int = -1000
-        # world tick when a player last targeted this NPC — freezes
+        # world tick when a player last targeted this NPC - freezes
         # wander while in combat (combat.py re-marks it every tick)
-    # NvP retaliation (Session B) — all owned by combat.py:
+    # NvP retaliation (Session B) - all owned by combat.py:
     target_index: int = None    # player index this NPC is attacking
     action_delay: int = 0       # absolute tick of the next allowed swing
                                 # (rsmod Npc.actionDelay vs mapClock)
@@ -138,24 +139,24 @@ class Npc:
                                 # player toward its spawn leash boundary
     blocked_ticks: int = 0      # consecutive escape ticks without a
                                 # step (rsmod cyclesWithoutMovement)
-    regen_clock: int = 0        # rsmod Npc.regenClock — counts DOWN to 0;
+    regen_clock: int = 0        # rsmod Npc.regenClock - counts DOWN to 0;
                                 # starts at 0 so the first regen fires on
                                 # the first process (NpcRegenProcessor.kt)
     under_player: bool = False  # True on the tick the NPC first detects
                                 # overlap; step away on the NEXT tick.
-    # R3 — combat tracking vars (OpenRune NpcProperties.kt varn delegates)
-    last_combat: int = 0            # varn.lastcombat — tick when player last
+    # R3 - combat tracking vars (OpenRune NpcProperties.kt varn delegates)
+    last_combat: int = 0            # varn.lastcombat - tick when player last
                                     # hit this NPC (queueCombatRetaliate)
-    aggressive_player: int = -1     # varn.aggressive_player — player index
+    aggressive_player: int = -1     # varn.aggressive_player - player index
                                     # who last hit this NPC
-    attacking_player: int = -1      # varn.attacking_player — player index
+    attacking_player: int = -1      # varn.attacking_player - player index
                                     # this NPC is currently swinging at
-    last_attack: int = 0            # varn.lastattack — tick when this NPC
+    last_attack: int = 0            # varn.lastattack - tick when this NPC
                                     # last swung at a player
-    # R4 — retaliate queue (moved from CombatState to NPC entity)
+    # R4 - retaliate queue (moved from CombatState to NPC entity)
     # Each entry: (player_index, fire_tick). OpenRune: Npc.queue("queue.com_retaliate_player", delay)
     retaliate_queue: list = field(default_factory=list)
-    # Per-instance mutable stat levels — lazily initialized on first
+    # Per-instance mutable stat levels - lazily initialized on first
     # drain from the immutable NpcCombatDefs base values. None means
     # "use base stats". Reset to None on respawn.
     # Keys: "attack", "strength", "defence", "magic", "ranged"
@@ -169,7 +170,7 @@ class Npc:
     freeze_immune_until: int = 0
     last_direction: int = DEFAULT_ADD_DIRECTION
                                     # 3-bit NPC dir opcode of the last walk
-                                    # step (6 = south, the client default —
+                                    # step (6 = south, the client default -
                                     # rsprot NpcAvatar direction table).
                                     # PERSISTS across ticks (not touched by
                                     # clear_tick_state) so the NPC_INFO
@@ -230,7 +231,7 @@ def drain_npc_level(npc, defs, stat, amount):
     A stat outside _STAT_FIELDS is a no-op returning 0. NPCs carry no
     prayer level here (dump.npc exposes attack/strength/defence/
     hitpoints/magic/ranged only), so the BGS drain order can list
-    "prayer" in its real OSRS position — correctly contributing
+    "prayer" in its real OSRS position - correctly contributing
     nothing against an NPC, and already literally right when the PvP
     path lands. Without this guard the "prayer" step would raise
     AttributeError on getattr(defs, "prayer")."""
@@ -262,7 +263,7 @@ def is_npc_frozen(npc, tick):
 def is_npc_freeze_immune(npc, tick):
     """True during the implicit post-freeze window (frozen_until +
     NPC_FREEZE_IMMUNITY_TICKS) or under explicit scripted immunity
-    (freeze_immune_until — set by unfreeze_npc or boss scripts;
+    (freeze_immune_until - set by unfreeze_npc or boss scripts;
     e.g. an instance script can pin it high to make a boss
     unfreezable)."""
     if npc.frozen_until > 0 and \
@@ -273,7 +274,7 @@ def is_npc_freeze_immune(npc, tick):
 
 def freeze_npc(npc, ticks, tick):
     """Freeze the NPC for `ticks`. Returns False (no-op) if already
-    frozen or immune — the OSRS re-hold rule: a held target can't be
+    frozen or immune - the OSRS re-hold rule: a held target can't be
     held again until the current hold expires AND the immunity window
     passes. Movement is blocked by the guards in _process_wander and
     combat_nvp (_npc_chase_step / _npc_escape_step / _npc_step_away);
@@ -420,7 +421,7 @@ class NpcWorld:
         return self.npcs.get(index)
 
     # ------------------------------------------------------------------
-    # Death / respawn (combat.py) — the Npc object and its world index
+    # Death / respawn (combat.py) - the Npc object and its world index
     # persist across the cycle. While absent from self.npcs, NPC_INFO
     # naturally encodes a removal for observers; on respawn the NPC
     # re-enters as a fresh low-res add at its spawn tile.
@@ -433,11 +434,13 @@ class NpcWorld:
         self._respawn_queue.append((npc, self.tick + respawn_ticks))
 
     def delete(self, npc):
-        """Permanently remove an NPC — no respawn.  Also purges any
+        """Permanently remove an NPC - no respawn.  Also purges any
         pending respawn-queue entry (an instance NPC that died is
         sitting in the queue; deleting the instance must not let it
         respawn into freed coordinate space).  Used by instance
         teardown (Wave 3+)."""
+        from api.bosses.runtime.encounter_registry import encounter_registry
+        encounter_registry.remove(npc.index)
         self._zone_index.get(
             self._zone_key(npc.cur_x, npc.cur_z, npc.level), set()
         ).discard(npc.index)
@@ -485,7 +488,7 @@ class NpcWorld:
         self._zone_move(npc, old_x, old_z)
 
     # ------------------------------------------------------------------
-    # Tick processing — call ONCE per global tick, before any player
+    # Tick processing - call ONCE per global tick, before any player
     # encodes NPC_INFO.
     #
     # OpenRune split (GameCycle.kt): process_tick ≈ npcMain (AI only);
@@ -498,7 +501,7 @@ class NpcWorld:
     # calls it alongside player clear_pending).
     # ------------------------------------------------------------------
     def process_tick(self, tick):
-        """npcMain — AI only: respawns, regen, wander. Does NOT clear
+        """npcMain - AI only: respawns, regen, wander. Does NOT clear
         tick state; encode-facing fields set here (and by player combat
         in Phase 1) survive until post_tick()."""
         self.tick = tick
@@ -508,7 +511,7 @@ class NpcWorld:
             self._process_wander(npc)
 
     def post_tick(self):
-        """NpcPostTickProcess — clear per-tick encode state (moved,
+        """NpcPostTickProcess - clear per-tick encode state (moved,
         move_dir, say/anim/hitsplats/headbar/face) after ALL players
         have encoded NPC_INFO this tick."""
         for npc in self.npcs.values():
@@ -520,7 +523,7 @@ class NpcWorld:
         when the per-NPC clock hits 0 it resets to the regen rate and
         every combat stat steps 1 toward base (stepToward = +/- sign);
         otherwise the clock decrements. The clock starts at 0, so the
-        first regen fires on the FIRST process — and because the fire
+        first regen fires on the FIRST process - and because the fire
         tick resets-then-returns (no decrement), the effective period
         between regens is regenRate + 1 = 101 ticks, replicated exactly.
         Only hp is tracked here (attack/strength/defence/ranged/magic
@@ -538,14 +541,14 @@ class NpcWorld:
     def _process_wander(self, npc):
         if npc.dead:
             return
-        # Follower NPCs (pets) don't wander — they follow their owner
+        # Follower NPCs (pets) don't wander - they follow their owner
         # via the pet tick processor instead. The follower flag is
         # decoded from cache opcode 122 (npc_type_decoder.py:343-344).
         npc_type = self.npc_types.get(npc.type_id)
         if npc_type is not None and npc_type.follower:
             return
         if is_npc_frozen(npc, self.tick):
-            return              # held by magic — no wander steps
+            return              # held by magic - no wander steps
         # Wander freeze while a player is fighting this NPC. combat.py
         # re-marks last_targeted_tick every tick the NPC stays targeted,
         # so the freeze self-heals 2 ticks after combat ends.
@@ -562,7 +565,7 @@ class NpcWorld:
             return
         if self.collision is not None:
             # Session C rev3: the size parameter (rsmod StepValidator's
-            # swept-perimeter checks) unlocks multi-tile wander — the
+            # swept-perimeter checks) unlocks multi-tile wander - the
             # old size != 1 stationary guard is gone.
             if not can_travel(self.collision, npc.level,
                               npc.cur_x, npc.cur_z, dx, dz,
