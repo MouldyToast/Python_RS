@@ -32,6 +32,7 @@ Handlers absorb extras with **_ for forward compatibility.
 import logging
 
 from net.protocol_defs_r239 import JagBuf, ClientProt
+from net.protocol_defs_r243 import ClientProt as ClientProt243
 
 logger = logging.getLogger("rsprox.interact")
 
@@ -103,6 +104,18 @@ def decode_oploc(op, payload):
         raise ValueError(f"OPLOC op {op}")
     return {"id": loc_id, "x": x, "z": z, "subop": subop, "ctrl": ctrl,
             "op": op}
+
+
+def decode_oploc1_v3(payload):
+    """Decode the revision 243 location option with a 24-bit type ID."""
+    buf = JagBuf(data=payload)
+    subop = buf.g1_alt3()
+    x = buf.g2()
+    loc_id = int.from_bytes(payload[buf.pos:buf.pos + 3], "big")
+    buf.pos += 3
+    ctrl = buf.g1() == 1
+    z = buf.g2_alt3()
+    return {"id": loc_id, "x": x, "z": z, "subop": subop, "ctrl": ctrl, "op": 1}
 
 
 def decode_oploc6(payload):
@@ -274,13 +287,16 @@ class InteractionDispatcher:
                 or opcode == ClientProt.OPPLAYERT[0])
 
     # ------------------------------------------------------------------
-    def handle(self, session, opcode, payload):
+    def handle(self, session, opcode, payload, *, revision=239):
         """Route one client packet. Returns True if it was ours."""
         from engine.game.player_queue import is_delayed
         if is_delayed(session):
             # rsmod: Op* clicks are not launched while the player is
             # delayed (agility obstacles etc.).  Consume the packet so
             # it doesn't fall through as unhandled.
+            return True
+        if revision == 243 and opcode == ClientProt243.OPLOC1_V3[0]:
+            self._handle_locobj(session, "loc", 1, decode_oploc1_v3(payload))
             return True
         if opcode == ClientProt.OPNPCT[0]:
             info = decode_opnpct(payload)
