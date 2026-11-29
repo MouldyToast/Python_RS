@@ -1,35 +1,5 @@
 """
-OSRS Game Server — JS5 cache serving + login acceptance + game tick loop.
-
-cache-oldschool-live-en-b239-2026-06-30-11-15-04-openrs2#2615
-https://archive.openrs2.org/caches/runescape/2615/disk.zip
-
-This turns rsprox-py from a proxy into a standalone server.
-The client connects directly here instead of to Jagex.
-
-Architecture:
-  Single asyncio TCP server handles both JS5 and game connections.
-  The first byte from the client determines the connection type:
-    14 = game connection (login)
-    15 = JS5 connection (cache requests)
-
-JS5 Protocol:
-  1. Client sends [15][revision:i4][keys:16 bytes]
-  2. Server sends [0] (success)
-  3. Client sends requests: [priority:u1][archive:u1][group:u2 or u3]
-  4. Server reads from cache files and sends:
-     [archive:u1][group:u2 or u3][compression:u1][size:u4][data...]
-     Data is split into 512-byte blocks with 0xFF separators.
-
-Login Protocol (from ServerGameLoginDecoder.kt):
-  1. Client sends [14]
-  2. Server sends [0] (ok)
-  3. Server sends [sessionId:i8]
-  4. Client sends login packet [16/18][size:u2][payload...]
-  5. Server decrypts RSA → XTEA seeds → decrypts XTEA block → username
-  6. Server sends LOGIN_OK(2) + [len=37][auth data...][player index...]
-  7. Server sends REBUILD_LOGIN packet (map region + XTEA keys)
-  8. Game loop: 600ms ticks, process client packets, send updates
+cache-oldschool-live-en-b243-2026-11-25-15-23-27-openrs2#2777
 """
 import asyncio
 import struct
@@ -50,13 +20,13 @@ from net.crypto import (
     xtea_decrypt, get_modulus_hex,
 )
 from net.protocol_defs_r239 import (
-    ServerProt, ClientProt, PacketWriter, PacketReader,
+    PacketReader,
     encode_rebuild_login_v2,
     encode_npc_info_empty,
 )
 from net.protocol_defs_r243 import ClientProt as ClientProt243
 from net.protocol_defs_r243 import PacketWriter243, server_prot_for_revision
-from net.player_info import PlayerInfoState, PlayerInfoState243
+from net.player_info import PlayerInfoState243
 from api.cache.xtea_loader import XteaKeyStore
 from api.cache.cache_store import CacheStore, container_size
 from engine.map.map_loader import GameMapLoader
@@ -69,8 +39,6 @@ from engine.process.player_input_process import PlayerInputProcess, send_message
 from engine.process.player_main_process import PlayerMainProcess
 from engine.process.player_build_area_processor import PlayerBuildAreaProcessor
 from engine.process.player_post_tick_process import PlayerPostTickProcess
-# NOTE: adjust this module path if music_plugin.py sits deeper in the
-# live content/ tree — the class is in the same file as MusicPlugin.
 from content.music_plugin import MusicSystem
 from api.config.gameframe_loader import GameframeLoader
 from api.parsers.entity_defs import EntityDefs
@@ -86,7 +54,7 @@ from engine.game.loc_world import LocWorld
 from api.music.music_defs import MusicDefs
 from api.account.character.quest_completion_varps import QUEST_COMPLETION_VARPS
 
-from config import RUNELITE_HOME
+from config import CURRENT_REVISION, RUNELITE_HOME, require_current_revision
 
 from net.protocol_defs_r239 import JagBuf as _JagBuf
 
@@ -134,7 +102,7 @@ js5_logger = logging.getLogger("rsprox.gameserver.js5")
 # JS5 response encoding
 # ---------------------------------------------------------------------------
 
-def encode_js5_response(archive: int, group: int, data: bytes, revision: int = 239) -> bytes:
+def encode_js5_response(archive: int, group: int, data: bytes, revision: int = CURRENT_REVISION) -> bytes:
     """Frame a JS5 container with block separators and the revision's group width."""
     if len(data) < 5:
         return b""
@@ -334,6 +302,7 @@ async def handle_game_login(
     """
     Handle a game connection: accept login, create player session.
     """
+    require_current_revision(revision)
     # Client already sent opcode 14
     # Step 1: Send success (0) for the init
     writer.write(bytes([0]))
@@ -528,12 +497,10 @@ async def handle_game_login(
     logger.info(f"ISAAC ciphers: encode=seeds+50, decode=raw_seeds (SWAPPED ✓)")
 
     # Create protocol handlers with the ISAAC ciphers
-    pkt_writer = PacketWriter243(encode_cipher) if revision == 243 else PacketWriter(encode_cipher, revision=revision)
-    client_prot = ClientProt243 if revision == 243 else ClientProt
-    pkt_reader = PacketReader(decode_cipher, client_prot)
-    player_info_type = PlayerInfoState243 if revision == 243 else PlayerInfoState
-    pi_state = player_info_type(player_index, username=username,
-                               registry=game_server.player_registry)
+    pkt_writer = PacketWriter243(encode_cipher)
+    pkt_reader = PacketReader(decode_cipher, ClientProt243)
+    pi_state = PlayerInfoState243(player_index, username=username,
+                                 registry=game_server.player_registry)
 
     # Create player session
     session = PlayerSession(
@@ -570,7 +537,8 @@ class GameServer:
     where it processes client packets and sends world state updates.
     """
 
-    def __init__(self, cache: CacheStore, revision: int = 239, xtea_store=None):
+    def __init__(self, cache: CacheStore, revision: int = CURRENT_REVISION, xtea_store=None):
+        require_current_revision(revision)
         self.cache = cache
         self.revision = revision
         self.xtea_store = xtea_store
@@ -1190,9 +1158,10 @@ class OsrsServer:
         cache_dir: Path,
         host: str = "0.0.0.0",
         port: int = 43594,
-        revision: int = 239,
+        revision: int = CURRENT_REVISION,
         rsa_key_path: Optional[Path] = None,
     ):
+        require_current_revision(revision)
         self.host = host
         self.port = port
         self.revision = revision
@@ -1299,7 +1268,7 @@ class OsrsServer:
 # Standalone entry point
 # ---------------------------------------------------------------------------
 
-async def run_server(cache_dir: str, port: int = 43594, revision: int = 243):
+async def run_server(cache_dir: str, port: int = 43594, revision: int = CURRENT_REVISION):
     """Run the server standalone."""
     server = OsrsServer(
         cache_dir=Path(cache_dir),
@@ -1323,7 +1292,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="OSRS Game Server")
     parser.add_argument("--cache", required=True, help="Path to cache directory (contains main_file_cache.*)")
     parser.add_argument("--port", type=int, default=43594, help="Server port (default 43594)")
-    parser.add_argument("--revision", type=int, default=243, help="Game revision (default 243)")
+    parser.add_argument("--revision", type=int, choices=(CURRENT_REVISION,), default=CURRENT_REVISION, help="Game revision")
     args = parser.parse_args()
 
     asyncio.run(run_server(args.cache, args.port, args.revision))
