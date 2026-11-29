@@ -29,12 +29,13 @@ import asyncio
 import logging
 
 from net.protocol_defs_r239 import ServerProt
+from net.protocol_defs_r243 import server_prot_for_revision
 from net.player_info import build_tick_packets
 from net.protocol_defs_r239 import JagBuf as _JagBuf
 from api.npc.npc_info import NpcInfoState
 from api.account.character.quest_completion_varps import QUEST_COMPLETION_VARPS
 from api.player_output.interfaces import InterfaceState, IfEvent
-from api.player_output.interfaces import build_if_set_events_from_mask
+from api.player_output.interfaces import build_if_open_top, build_if_set_events_from_mask
 from engine.game.varbits import PlayerVarps, _to_i32
 from engine.game.movement import sync_run_varp_login, _sync_run_varp
 
@@ -87,11 +88,13 @@ MUSICMULTI_VARPS = [
 ]
 
 
-def send_login_packets(session, bus=None):
+def send_login_packets(session, bus=None, *, write=None):
     """Send the full login packet sequence after IF_OPENTOP.
 
     Ported from rsmod LoginScript.kt: sendHighPriority() + sendLowPriority().
-    Returns list of (bytes, description) tuples to write to the socket.
+    Return the encoded sequence, or write each packet as it is encoded when
+    a writer is supplied. Streaming preserves cipher order when a login
+    subscriber writes directly to the session socket.
 
     `bus` — the server EventBus; when provided, the "player_login"
     unbound event fires at the point the tab_content login actions
@@ -100,19 +103,28 @@ def send_login_packets(session, bus=None):
     (content/other/login/LoginScript.kt lifecycle).
     """
     pw = session.packet_writer
+    revision = getattr(pw, "revision", 239)
+    login_prot = server_prot_for_revision(revision)
     packets = bytearray()
 
+    write_packet = write if write is not None else packets.extend
+    start_offset = pw.byte_offset
+
     def _send(prot, payload, ctx):
-        packets.extend(pw.send_raw(prot, payload, context=ctx))
+        write_packet(pw.send_raw(prot, payload, context=ctx))
 
     # --- HIGH PRIORITY (from rsmod LoginScript.sendHighPriority) ---
 
     # 1. Chat filter settings: public=0 (show all), trade=0 (show all)
     #    Wire: p1Alt1(public) + p1Alt3(trade)
     cf_buf = _JagBuf(capacity=2)
-    cf_buf.p1_alt1(0)   # public filter = 0
-    cf_buf.p1_alt3(0)   # trade filter = 0
-    _send(ServerProt.CHAT_FILTER_SETTINGS, cf_buf.to_bytes(), "CHAT_FILTER")
+    if revision == 243:
+        cf_buf.p1_alt2(0)
+        cf_buf.p1(0)
+    else:
+        cf_buf.p1_alt1(0)
+        cf_buf.p1_alt3(0)
+    _send(login_prot.CHAT_FILTER_SETTINGS, cf_buf.to_bytes(), "CHAT_FILTER")
 
     # 1b. session_login event — login-sequence injection point at the
     #     OpenRune sendHighPriority position. Subscribers (social's
@@ -219,8 +231,8 @@ def send_login_packets(session, bus=None):
     gf = session._gameframe
     toplevel = gf.toplevel_id or 161
     for sub_if, child, desc in gf.overlays:
-        payload = _build_if_opensub(sub_if, toplevel, child, if_type=1)
-        _send(ServerProt.IF_OPENSUB, payload, f"IF_OPENSUB({sub_if}→{toplevel}:{child} {desc})")
+        payload = _build_if_opensub(sub_if, toplevel, child, if_type=1, revision=revision)
+        _send(login_prot.IF_OPENSUB, payload, f"IF_OPENSUB({sub_if}→{toplevel}:{child} {desc})")
         session.ui.open_overlay(sub_if, toplevel, child)
 
     # 4b. IF_SETEVENTS — authorize button ops on dynamic components.
@@ -228,8 +240,8 @@ def send_login_packets(session, bus=None):
     #     with cc_setop(1,"Play") etc. Server must authorize ops 1-5 for
     #     the client to actually send IF_SUBOP when clicked.
     music_events = IfEvent.Op1 | IfEvent.Op2 | IfEvent.Op3 | IfEvent.Op4 | IfEvent.Op5
-    payload = build_if_set_events_from_mask(239, 11, start=0, end=4095, mask=music_events)
-    _send(ServerProt.IF_SETEVENTS_V2, payload, "IF_SETEVENTS(239:11 music:jukebox ops1-5)")
+    payload = build_if_set_events_from_mask(239, 11, start=0, end=4095, mask=music_events, revision=revision)
+    _send(login_prot.IF_SETEVENTS_V2, payload, "IF_SETEVENTS(239:11 music:jukebox ops1-5)")
 
     # 4c. IF_SETEVENTS — declared in api/config/refs.py (_EVENT_TABLE),
     #     merged with the runtime-sized ranges plugins still register in
@@ -239,9 +251,9 @@ def send_login_packets(session, bus=None):
     from api.config.refs import build_component_events
     _events = build_component_events(extra=COMPONENT_EVENTS)
     for (ev_iface, ev_comp), (start, end, mask) in sorted(_events.items()):
-        ev_payload = build_if_set_events_from_mask(ev_iface, ev_comp, start=start, end=end, mask=mask)
+        ev_payload = build_if_set_events_from_mask(ev_iface, ev_comp, start=start, end=end, mask=mask, revision=revision)
         comp_name = f"{ev_iface}:{ev_comp}"
-        _send(ServerProt.IF_SETEVENTS_V2, ev_payload,
+        _send(login_prot.IF_SETEVENTS_V2, ev_payload,
               f"IF_SETEVENTS({ev_iface}:{ev_comp} {comp_name})")
 
     # 4d. player_login event — combat tab title texts + special
@@ -296,16 +308,16 @@ def send_login_packets(session, bus=None):
           "CS2_876_LOGIN_INIT")
 
     # 10. Player right-click ops (from rsmod LoginScript.sendPlayerOps)
-    _send(ServerProt.SET_PLAYER_OP,
-          _build_set_player_op(2, None),           "SET_PLAYER_OP(2=null)")
-    _send(ServerProt.SET_PLAYER_OP,
-          _build_set_player_op(3, "Follow"),       "SET_PLAYER_OP(3=Follow)")
-    _send(ServerProt.SET_PLAYER_OP,
-          _build_set_player_op(4, "Trade with"),   "SET_PLAYER_OP(4=Trade)")
-    _send(ServerProt.SET_PLAYER_OP,
-          _build_set_player_op(5, None),           "SET_PLAYER_OP(5=null)")
-    _send(ServerProt.SET_PLAYER_OP,
-          _build_set_player_op(8, "Report"),       "SET_PLAYER_OP(8=Report)")
+    _send(login_prot.SET_PLAYER_OP,
+          _build_set_player_op(2, None, revision=revision),           "SET_PLAYER_OP(2=null)")
+    _send(login_prot.SET_PLAYER_OP,
+          _build_set_player_op(3, "Follow", revision=revision),       "SET_PLAYER_OP(3=Follow)")
+    _send(login_prot.SET_PLAYER_OP,
+          _build_set_player_op(4, "Trade with", revision=revision),   "SET_PLAYER_OP(4=Trade)")
+    _send(login_prot.SET_PLAYER_OP,
+          _build_set_player_op(5, None, revision=revision),           "SET_PLAYER_OP(5=null)")
+    _send(login_prot.SET_PLAYER_OP,
+          _build_set_player_op(8, "Report", revision=revision),       "SET_PLAYER_OP(8=Report)")
 
     # 10. Stats — send all 23 skills at level 1 (or 10 for HP), 0 xp
     #     (rev 239: p1(invisBoost) + p1(currLvl) + p1Alt1(statId) + p4Alt2(xp))
@@ -317,8 +329,8 @@ def send_login_packets(session, bus=None):
         else:
             level = 10 if stat_id == STAT_HITPOINTS else 1
             xp = 1154 if stat_id == STAT_HITPOINTS else 0  # lvl-10 hp
-        _send(ServerProt.UPDATE_STAT_V2,
-              _build_update_stat(stat_id, level, xp),
+        _send(login_prot.UPDATE_STAT_V2,
+              _build_update_stat(stat_id, level, xp, revision=revision),
               f"STAT({stat_id})")
 
     # 11. Run energy + weight (from rsmod LoginScript.sendRun)
@@ -403,7 +415,7 @@ def send_login_packets(session, bus=None):
           _build_runclientscript(3932),
           "CS2_3932_MUSIC_TAB_INIT")
 
-    logger.info(f"[{session.username}] Login sequence: {len(packets)}B total")
+    logger.info(f"[{session.username}] Login sequence: {pw.byte_offset - start_offset}B total")
     return bytes(packets)
 
 
@@ -522,13 +534,11 @@ class PlayerLoginProcess:
 
         # Send IF_OPENTOP — opens the toplevel game interface
         # Interface ID loaded from cache enums (161 = resizable)
-        # Encoding: p2Alt2(interfaceId) — per RSProt IfOpenTopEncoder.kt
         interface_id = self.gameframe.toplevel_id or 161
-        _buf = _JagBuf(capacity=2)
-        _buf.p2_alt2(interface_id)
-        if_payload = _buf.to_bytes()
+        revision = getattr(session.packet_writer, "revision", 239)
+        if_payload = build_if_open_top(interface_id, revision=revision)
         if_packet = session.packet_writer.send_raw(
-            ServerProt.IF_OPENTOP, if_payload, context="IF_OPENTOP"
+            server_prot_for_revision(revision).IF_OPENTOP, if_payload, context="IF_OPENTOP"
         )
         session.writer.write(if_packet)
         await session.writer.drain()
@@ -546,7 +556,7 @@ class PlayerLoginProcess:
         # content/gameframe.py's _switch_gameframe takes over from here.
         session.current_toplevel = interface_id
         session.varps = PlayerVarps(self.varbit_store)
-        session.npc_info_state = NpcInfoState()
+        session.npc_info_state = NpcInfoState(revision=revision)
 
         # Combat/session state (stats, worn, hp) — MUST precede
         # send_login_packets, whose stat loop reads session.stats.
@@ -564,8 +574,7 @@ class PlayerLoginProcess:
             self.account_loader.apply_entity(session, loaded_save)
 
         # Send full login packet sequence (interfaces, stats, energy, ops)
-        login_data = send_login_packets(session, bus=self.bus)
-        session.writer.write(login_data)
+        send_login_packets(session, bus=self.bus, write=session.writer.write)
         await session.writer.drain()
 
         # Sync varp 173 (walk mode) at login — AFTER login packets
