@@ -416,7 +416,8 @@ def prepare_worldentity_embark(session, region, boat_type, dock,
     # Boat HP NPC — client-only add in the entity NPC_INFO_LARGE slot
     hp_x, hp_z, _hp_lvl = boat_type.hp_npc_pos
     we_npc = encode_npc_info_we_add(boat_type.hp_npc_index,
-                                    boat_type.hp_npc_id, hp_x, hp_z)
+                                    boat_type.hp_npc_id, hp_x, hp_z,
+                                    revision=getattr(getattr(session, "packet_writer", None), "revision", 239))
 
     # Deck locs ride the same tick's ENTITY context section
     boat_slot = getattr(session, "sailing_data_slot", 1)
