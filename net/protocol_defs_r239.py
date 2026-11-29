@@ -629,8 +629,9 @@ class JagBuf:
 # ===================================================================
 
 class PacketWriter:
-    def __init__(self, isaac_cipher):
+    def __init__(self, isaac_cipher, *, revision=239):
         self.cipher = isaac_cipher
+        self.revision = revision
         self.packet_count = 0   # every packet through this writer, in order
         self.byte_offset = 0    # cumulative bytes this writer has produced
 
@@ -695,10 +696,11 @@ class PacketWriter:
 # ===================================================================
 
 class PacketReader:
-    def __init__(self, isaac_cipher):
+    def __init__(self, isaac_cipher, client_prot=ClientProt):
         self.cipher = isaac_cipher
-        self._size_table = ClientProt.get_size_by_opcode()
+        self._size_table = client_prot.get_size_by_opcode()
         self._buffer = bytearray()
+        self._pending_opcode = None
 
     def feed(self, data):
         """Add raw bytes from a TCP read. Call decode_next() to get packets."""
@@ -707,9 +709,11 @@ class PacketReader:
     def decode_next(self):
         if len(self._buffer) == 0:
             return None
-        raw_byte = self._buffer[0]
-        isaac_val = self.cipher.next_int()
-        opcode = (raw_byte - isaac_val) & 0xFF
+        if self._pending_opcode is None:
+            raw_byte = self._buffer[0]
+            isaac_val = self.cipher.next_int()
+            self._pending_opcode = (raw_byte - isaac_val) & 0xFF
+        opcode = self._pending_opcode
         if opcode not in self._size_table:
             import logging
             logging.getLogger("rsprox.gameserver").warning(
@@ -718,6 +722,7 @@ class PacketReader:
                 f"buffer={len(self._buffer)}B remaining={self._buffer[:16].hex()}"
             )
             self._buffer.clear()
+            self._pending_opcode = None
             return None
         size = self._size_table[opcode]
         header_len = 1
@@ -736,6 +741,7 @@ class PacketReader:
             return None
         payload = bytes(self._buffer[header_len:total])
         del self._buffer[:total]
+        self._pending_opcode = None
         return (opcode, payload)
 
     def decode_all(self, data):
@@ -800,44 +806,37 @@ def encode_npc_info_empty():
 # ===================================================================
 
 def encode_rebuild_login_v2(player_index, coord_x, coord_z, level=0,
-                            world_area=0, registry=None):
-    """Build REBUILD_LOGIN payload for rev 239 (V2 format, no XTEA keys)."""
-    zone_x = coord_x >> 3
-    zone_z = coord_z >> 3
-
+                            world_area=0, registry=None, *, revision=239):
+    """Build the GPI initialization block followed by the static rebuild."""
     gpi = build_gpi_init_block(player_index, coord_x, coord_z, level,
                                registry=registry)
-
-    # V2 footer: worldArea(p2Alt1) + zoneZ(p2Alt2) + zoneX(p2Alt2)
-    footer = JagBuf(capacity=6)
-    footer.p2_alt1(world_area)
-    footer.p2_alt2(zone_z)
-    footer.p2_alt2(zone_x)
-
-    return gpi + footer.to_bytes()
+    return gpi + encode_rebuild_normal_v2(coord_x, coord_z, world_area, revision=revision)
 
 
-# Backward compat alias - game_server.py can call either name
 encode_rebuild_login = encode_rebuild_login_v2
 
 
-def encode_rebuild_normal_v2(coord_x, coord_z, world_area=0):
-    """
-    Non-login REBUILD - 6-byte footer only, no GPI init block.
-    Used when the player walks near the edge of the loaded region.
-    Source: RebuildNormalV2Encoder.kt (the GPI block is only for RebuildLogin).
-    """
+def encode_rebuild_normal_v2(coord_x, coord_z, world_area=0, *, revision=239):
+    """Encode the six-byte static rebuild payload."""
+    zone_x = coord_x >> 3
+    zone_z = coord_z >> 3
     footer = JagBuf(capacity=6)
-    footer.p2_alt1(world_area)
-    footer.p2_alt2(coord_z >> 3)
-    footer.p2_alt2(coord_x >> 3)
+    if revision == 243:
+        # RSProx v243 StaticRebuildV2Decoder.
+        footer.p2_alt3(world_area)
+        footer.p2_alt2(zone_x)
+        footer.p2_alt3(zone_z)
+    else:
+        footer.p2_alt1(world_area)
+        footer.p2_alt2(zone_z)
+        footer.p2_alt2(zone_x)
     return footer.to_bytes()
 
 
 def encode_rebuild_region_v2(coord_x, coord_z, zone_lookup,
-                              xtea_provider=None, reload=True):
+                              xtea_provider=None, reload=True, *, revision=239):
     """
-    REBUILD_REGION (opcode 125) - dynamic map built from zone copies.
+    REBUILD_REGION_V2 encodes a dynamic map built from zone copies.
 
     zone_lookup(zone_x, zone_z, level) → (src_zx, src_zz, src_level,
     rotation) or None.  Pass InstanceRegionManager.zone_copy_at.
@@ -848,7 +847,8 @@ def encode_rebuild_region_v2(coord_x, coord_z, zone_lookup,
     all-zero keys.
 
     Wire:
-      p2(zoneZ) p2(zoneX) p1Alt1(reload)
+      239: p2(zoneZ) p2(zoneX) p1Alt1(reload)
+      243: p1Alt3(reload) p2Alt2(zoneX) p2(zoneZ)
       p2(distinct source mapsquare count)
       bitbuf, zone order level 0..3 / zx c-6..c+6 / zz c-6..c+6:
         null zone  → 1 bit: 0
@@ -878,9 +878,15 @@ def encode_rebuild_region_v2(coord_x, coord_z, zone_lookup,
 
     xtea_bytes = len(mapsquare_list) * 16
     buf = JagBuf(capacity=16 + ((27 * len(zones) + 7) >> 3) + xtea_bytes)
-    buf.p2(center_zz)
-    buf.p2(center_zx)
-    buf.p1_alt1(1 if reload else 0)
+    if revision == 243:
+        # RSProx v243 RebuildRegionV2Decoder.
+        buf.p1_alt3(1 if reload else 0)
+        buf.p2_alt2(center_zx)
+        buf.p2(center_zz)
+    else:
+        buf.p2(center_zz)
+        buf.p2(center_zx)
+        buf.p1_alt1(1 if reload else 0)
     buf.p2(len(mapsquare_list))
     buf.init_bit_access()
     for ref in zones:
