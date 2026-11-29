@@ -1,8 +1,7 @@
-# api/bosses/runtime/boss_combat.py — port of OpenRune
+# api/bosses/runtime/boss_combat.py - port of OpenRune
 # api/bosses/runtime/BossCombat.kt + BossPluginScript.kt (verified against
 # 2026-07-14 shallow clone). BossDeps.kt becomes the plain `server`
-# parameter of register() — no DI, per Appendix B ("server ref").
-"""BossCombat — spec registration (startup) and the spec swing entry
+"""BossCombat - spec registration (startup) and the spec swing entry
 (runtime), the two halves of the Kotlin object:
 
 register(server, spec, source, npc_ids=None)
@@ -18,11 +17,11 @@ npc_swing_spec(equipment, session, st, npc, defs, tick, entry)
     Mirrors runCombatTick, adapted to the legacy swing calling
     convention: the attack-rate gate already fired upstream
     (npc_combat_tick's `tick >= npc.action_delay`), so this resets
-    npc.action_delay from spec.stats.attack_rate — exactly where the
+    npc.action_delay from spec.stats.attack_rate - exactly where the
     legacy swing resets it from defs.attackrate. Auto phase transitions
     and one-shot triggers run at swing time (OpenRune checks them every
     interaction tick; the rate-gated timing difference is a documented
-    sitting-6 review item — no sitting-4/5 spec carries triggers or
+    sitting-6 review item - no sitting-4/5 spec carries triggers or
     multi-phase timing that could observe it).
 
 RSCM resolution (the port-compatibility rule, resolved ONCE here):
@@ -35,11 +34,11 @@ RSCM resolution (the port-compatibility rule, resolved ONCE here):
     projanim.*  boss_fx.PROJANIM_BY_NAME    (OpenRune projanim.rscm names
                                              -> PROJ_* flight tuples)
     Numeric suffixes pass through ("npc.512"); raw ints in spec fields
-    pass through untouched — template-built specs carry verified ids
+    pass through untouched - template-built specs carry verified ids
     from our own data tables (ELEMENTAL_SPELLS, SEQ_*/SPOT_*), and
     re-deriving names for them would only add failure modes. Hand-written
     ports keep the OpenRune string form.
-    An unresolvable name raises ValueError naming the reference — the
+    An unresolvable name raises ValueError naming the reference - the
     loader collects these into the startup-error list (deterministic:
     never a silent skip).
 """
@@ -54,22 +53,22 @@ from api.bosses.runtime.encounter_registry import encounter_registry
 from api.bosses.spec.boss_spec import BossSpec
 from api.bosses.spec.effect import (
     Anim, Choose, Debris, Freeze, Hit, MapSpotanim, OnEach, Parallel,
-    Poison, Projectile, Repeat, Sequence, Sound, Spotanim, StatDrain,
+    Poison, Projectile, Repeat, Scripted, Sequence, Sound, Spotanim, StatDrain,
     Summon, Transmog, Whenever,
 )
 
 logger = logging.getLogger("rsprox.bosses")
 
-# Interpreter-supported set — sitting 4 core (Anim/Sound/Spotanim/Hit/
+# Interpreter-supported set - sitting 4 core (Anim/Sound/Spotanim/Hit/
 # Projectile/Sequence + Delay/NoOp) plus the sitting-5 status effects
 # (Freeze/Poison/StatDrain). Anything else in a registered spec is
 # WARNed at registration (named file) and stubbed at runtime.
 _CORE_EFFECTS = (Anim, Sound, Spotanim, Hit, Projectile, Sequence,
-                 Freeze, Poison, StatDrain)
+                 Freeze, Poison, Scripted, StatDrain)
 
 _SYM_FILES = {
     "seq": "seq.sym",
-    "spotanim": "spotanim.sym",     # rsmod .data/symbols drop-in — the
+    "spotanim": "spotanim.sym",     # rsmod .data/symbols drop-in - the
     #   rev-239 osrs-dumps sym set has NO spotanim names (its
     #   graphic.sym is interface sprites, correcting the design doc's
     #   table); install spotanim.sym into <osrs-dumps>/symbols/.
@@ -99,7 +98,7 @@ def _iter_effect_refs(effect):
         yield ("spotanim", effect.spot)
     elif isinstance(effect, Projectile):
         yield ("spotanim", effect.spotanim)
-        if effect.travel is not None:
+        if effect.travel is not None and not isinstance(effect.travel, tuple):
             yield ("projanim", effect.travel)
         if effect.launch is not None:
             yield ("spotanim", effect.launch)
@@ -181,7 +180,7 @@ def _resolve_ref(server, kind, ref):
 
 
 def _prescan_stubs(spec, source):
-    """Startup WARN for effect variants outside the sitting-4 core set —
+    """Startup WARN for effect variants outside the sitting-4 core set -
     the file is named so the content author sees it before the swing."""
     stubbed = set()
 
@@ -204,7 +203,7 @@ def _prescan_stubs(spec, source):
     if stubbed:
         logger.warning(
             f"bosses: {source} uses stubbed effect(s) "
-            f"{sorted(stubbed)} — interpreted as no-ops until their "
+            f"{sorted(stubbed)} - interpreted as no-ops until their "
             f"sitting lands")
 
 
@@ -261,7 +260,7 @@ def _apply_standoff_overlay(spec, npc_ids, npc_combat, source):
     pattern: the legacy chase/standoff machinery reads
     defs.attack_style / defs.attack_range (casters already stand off
     through that untouched code). Specs that fight at range overlay
-    the injected defs the same way — melee-classified ids become
+    the injected defs the same way - melee-classified ids become
     ranged with the spell standoff distance. combat_nvp is untouched;
     attack_style has no other effect for registered NPCs (the legacy
     swing body never runs for them)."""
@@ -276,22 +275,22 @@ def _apply_standoff_overlay(spec, npc_ids, npc_combat, source):
             defs.attack_range = NPC_SPELL_ATTACK_RANGE
             overlaid.append(npc_id)
     if overlaid:
-        logger.debug(f"bosses: {source} fights at range — standoff "
+        logger.debug(f"bosses: {source} fights at range - standoff "
                      f"overlay (attack_style=ranged, range="
                      f"{NPC_SPELL_ATTACK_RANGE}) on ids {overlaid}")
 
 
 # ---------------------------------------------------------------------------
-# registration — Kotlin BossCombat.register
+# registration - Kotlin BossCombat.register
 # ---------------------------------------------------------------------------
 
 def register(server, spec, source, npc_ids=None, npc_combat=None):
     """Register a BossSpec. npc_ids overrides spec.npc_types resolution
     (the template-built path passes ids directly; hand-written specs
     resolve their "npc.*" names). npc_combat enables the standoff
-    overlay (positioning derives from the spec — see
+    overlay (positioning derives from the spec - see
     _apply_standoff_overlay). Returns the list of registered ids.
-    Raises ValueError on any resolution/duplication problem — the loader
+    Raises ValueError on any resolution/duplication problem - the loader
     collects it into the startup-error list."""
     if not isinstance(spec, BossSpec):
         raise ValueError(
@@ -332,14 +331,14 @@ def register(server, spec, source, npc_ids=None, npc_combat=None):
 
 
 # ---------------------------------------------------------------------------
-# swing entry — Kotlin BossCombat.runCombatTick
+# swing entry - Kotlin BossCombat.runCombatTick
 # ---------------------------------------------------------------------------
 
 def npc_swing_spec(equipment, session, st, npc, defs, tick, entry):
     """The spec-routed swing. Called from _npc_swing's registry-first
     check with the legacy argument tuple; the reach/chase/engage
     machinery upstream is untouched (one data source, two behavior
-    paths — v3.1 invariant 1)."""
+    paths - v3.1 invariant 1)."""
     spec = entry.spec
     encounter = encounter_registry.of(npc, entry)
     if encounter.current_phase is None:
@@ -350,7 +349,7 @@ def npc_swing_spec(equipment, session, st, npc, defs, tick, entry):
     _check_triggers(equipment, session, st, npc, defs, tick, entry,
                     encounter)
 
-    # Rate reset — the legacy swing's `npc.action_delay = tick +
+    # Rate reset - the legacy swing's `npc.action_delay = tick +
     # defs.attackrate`, with the spec's attack_rate as the source.
     npc.action_delay = tick + spec.stats.attack_rate
     encounter.last_ability_tick = tick
@@ -371,7 +370,7 @@ def npc_swing_spec(equipment, session, st, npc, defs, tick, entry):
 
 def _check_triggers(equipment, session, st, npc, defs, tick, entry,
                     encounter):
-    """Kotlin checkTriggers — one-shot per trigger index."""
+    """Kotlin checkTriggers - one-shot per trigger index."""
     spec = entry.spec
     if not spec.triggers:
         return
@@ -386,7 +385,7 @@ def _check_triggers(equipment, session, st, npc, defs, tick, entry,
 
 def _check_auto_transitions(equipment, session, st, npc, defs, tick,
                             entry, encounter):
-    """Kotlin checkAutoTransitions — entry_hp thresholds (fired once
+    """Kotlin checkAutoTransitions - entry_hp thresholds (fired once
     per phase) then exit_after/next_phase timers."""
     spec = entry.spec
     for name, phase in spec.phases.items():
