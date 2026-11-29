@@ -23,6 +23,7 @@ import asyncio
 import logging
 
 from net.protocol_defs_r239 import ServerProt, ClientProt
+from net.protocol_defs_r243 import ClientProt as ClientProt243, normalize_client_packet
 from api.player_output.output import _build_message_game, _flush_varps
 from api.player_output.interfaces import (
     pack_combined, unpack_combined,
@@ -119,6 +120,15 @@ class PlayerInputProcess:
 
     def _handle_client_packet(self, session, opcode, payload):
         """Handle a single decoded client packet."""
+        if getattr(self.game, "revision", 239) == 243:
+            if opcode == ClientProt243.OPLOC1_V3[0]:
+                self.interactions.handle(session, opcode, payload, revision=243)
+                return
+            packet = normalize_client_packet(opcode, payload)
+            if packet is None:
+                logger.debug("Unported revision 243 client packet %s", opcode)
+                return
+            opcode, payload = packet
         if self.interactions.handles(opcode):
             self.interactions.handle(session, opcode, payload)
             return
@@ -129,6 +139,8 @@ class PlayerInputProcess:
             # every rebuild; subscribers filter on their own state.
             self.bus.publish_unbound("map_build_complete",
                                      session=session)
+        elif opcode in (ClientProt.EVENT_MOUSE_CLICK_V2[0], ClientProt.EVENT_MOUSE_MOVE[0]):
+            pass  # Mouse telemetry has no gameplay consumer.
         elif opcode == ClientProt.IDLE[0]:
             pass  # silent keepalive
         elif opcode == ClientProt.NO_TIMEOUT[0]:
