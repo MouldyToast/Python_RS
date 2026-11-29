@@ -1,7 +1,7 @@
 """
-player_poison.py — player poison system (backlog: poisonous NPCs).
+player_poison.py - player poison system (backlog: poisonous NPCs).
 Goes to api/mechanics/toxins/player_poison.py (new package, mirroring
-OpenRune api/mechanics/toxins — create empty __init__.py in
+OpenRune api/mechanics/toxins - create empty __init__.py in
 api/mechanics/ and api/mechanics/toxins/).
 
 OpenRune reference (read in full this session):
@@ -19,32 +19,31 @@ api/mechanics/toxins/impl/PlayerPoison.kt + PlayerPoisonTimerScript.kt
 
 Adaptations vs the Kotlin source (same shape as combat_effects'
 freeze notes):
-  * Severity is stored DIRECTLY in varp 102 ("poison" — verified in
+  * Severity is stored DIRECTLY in varp 102 ("poison" - verified in
     osrs-dumps varp.sym). This is MORE authentic than OpenRune's
     internal severity varp + orb-flag write: on the live game varp
     102's value IS the severity (RuneLite's poison plugin reads it
-    and computes ceil(value/5) — the same formula), and any value
+    and computes ceil(value/5) - the same formula), and any value
     > 0 drives the client's green HP-orb tint natively. Persistence
     is free: session.varps is saved by the account saver and
     restored at login.
-  * No timer system — the next-fire tick lives on CombatState
+  * No timer system - the next-fire tick lives on CombatState
     (poison_next_tick, created on demand). The per-tick processor
     self-arms when it sees severity > 0 with no timer (that IS the
     OpenRune onPlayerLogin rearm, without needing a login hook).
   * Death cures poison (OSRS): the processor clears severity the
     moment the dying sequence is active.
   * Poison hits are typeless and unsoundtracked (OpenRune queueHit
-    HitType.Typeless, NoopPlayerHitModifier): hitmark 65 — POISON in
-    RuneLite's HitsplatID, verified present in rev-239 dump.hitmark —
+    HitType.Typeless, NoopPlayerHitModifier): hitmark 65 - POISON in
+    RuneLite's HitsplatID, verified present in rev-239 dump.hitmark -
     straight HP subtraction, no defence/prayer, can kill.
   * Worn poison-immunity params (OpenRune enricher
     worn_poison_envenom_immunity) and the venom-supersedes check are
-    carried as inert stubs — no venom system or antipoison items
-    exist yet.
+    handled by the toxin application helpers.
 
 Wiring (the patch file):
   * combat_effects.poison() stub -> try_poison(initial_damage=...)
-    — the boss Effect.Poison interpreter path (chance/outOf roll
+    - the boss Effect.Poison interpreter path (chance/outOf roll
     already lives there) works the moment this lands.
   * apply_incoming_hits (combat_nvp) -> try_poison_from_npc on every
     damaging NPC hit. The per-NPC file card's
@@ -67,10 +66,13 @@ __all__ = [
     "cure_poison",
     "damage_for_severity",
     "is_poisoned",
+    "is_venomed",
     "process_poison",
     "severity_for_initial_damage",
     "try_poison",
     "try_poison_from_npc",
+    "try_venom",
+    "weaken_venom",
 ]
 
 import logging
@@ -79,6 +81,10 @@ logger = logging.getLogger("rsprox.combat")
 
 POISON_VARP = 102        # varp.sym: 102 = poison (severity; >0 = orb)
 TICK_INTERVAL = 30       # OpenRune PlayerPoison.TICK_INTERVAL (18s)
+VENOM_VARP_BASE = 1_000_000
+VENOM_MAX_HIT = 20
+HITMARK_VENOM = 5
+VENOM_HELMS = frozenset((12931, 13197, 13199))
 HITMARK_POISON = 65      # RuneLite HitsplatID.POISON; in dump.hitmark
 
 
@@ -106,11 +112,37 @@ def is_poisoned(session):
     return _severity(session) > 0
 
 
+def is_venomed(session):
+    return _severity(session) >= VENOM_VARP_BASE
+
+
+def try_venom(session, tick=0):
+    """Apply venom with a delayed first hit and escalating damage."""
+    if (session.hp <= 0 or getattr(session, "god_mode", False)
+            or getattr(session, "venom_immune_until", 0) > tick
+            or any(item and item[0] in VENOM_HELMS for item in session.worn)
+            or is_venomed(session)):
+        return False
+    _set_severity(session, VENOM_VARP_BASE)
+    session.combat.poison_next_tick = tick + TICK_INTERVAL
+    from api.player_output.ui_api import mes
+    mes(session, "You have been envenomed!")
+    return True
+
+
+def weaken_venom(session, tick):
+    """Downgrade active venom to normal poison."""
+    if not is_venomed(session):
+        return False
+    _set_severity(session, severity_for_initial_damage(6))
+    session.combat.poison_next_tick = tick + TICK_INTERVAL
+    return True
+
+
 def _worn_poison_immunity(session):
-    """OpenRune hasWornPoisonEnvenomImmunity — inert stub: the
+    """OpenRune hasWornPoisonEnvenomImmunity - inert stub: the
     worn_poison_envenom_immunity param is an OpenRune enricher param
-    with no counterpart in our cache path, and no immunity items
-    exist yet. Wire when antipoison equipment lands."""
+    with no counterpart in our cache path."""
     return False
 
 
@@ -118,11 +150,11 @@ def try_poison(session, initial_damage=0, severity=0, tick=0):
     """OpenRune PlayerPoison.applyPoison, exact port. Returns True
     when poison was (re)applied. severity wins over initial_damage
     when both given (paramSeverity precedence)."""
-    if _worn_poison_immunity(session):
+    if _worn_poison_immunity(session) or is_venomed(session):
         return False
     if getattr(session, "god_mode", False):
         return False
-    # consumables: antipoison / antidote / sanfew immunity window —
+    # consumables: antipoison / antidote / sanfew immunity window -
     # content/consumables.py sets session.poison_immune_until (ticks:
     # antipoison 150, super 600, antidote+ 900, antidote++ 1200,
     # sanfew 600, anti-venoms 1200/1500/1770).
@@ -132,6 +164,7 @@ def try_poison(session, initial_damage=0, severity=0, tick=0):
         else severity_for_initial_damage(initial_damage)
     if stored <= 0:
         return False
+    stored = min(stored, VENOM_VARP_BASE - 1)
 
     current = _severity(session)
     if current > 0:
@@ -191,7 +224,7 @@ def cure_poison(session):
 
 
 def process_poison(session, st, tick):
-    """Per-tick poison processor — the timer.player_poison
+    """Per-tick poison processor - the timer.player_poison
     equivalent. Called from CombatSystem.process_tick. Self-arms on
     the first tick it sees a persisted severity with no timer (the
     OpenRune onPlayerLogin rearm)."""
@@ -209,6 +242,13 @@ def process_poison(session, st, tick):
         return
     if tick < next_tick:
         return
+    if severity >= VENOM_VARP_BASE:
+        damage = min(VENOM_MAX_HIT, 6 + 2 * (severity - VENOM_VARP_BASE))
+        _poison_hit(session, st, damage, hitmark=HITMARK_VENOM)
+        if damage < VENOM_MAX_HIT:
+            _set_severity(session, severity + 1)
+        st.poison_next_tick = tick + TICK_INTERVAL
+        return
     # OpenRune onPoisonTimerTick: hit at current severity, decrement
     _poison_hit(session, st, damage_for_severity(severity))
     severity -= 1
@@ -219,9 +259,9 @@ def process_poison(session, st, tick):
         st.poison_next_tick = tick + TICK_INTERVAL
 
 
-def _poison_hit(session, st, damage):
-    """Land a typeless poison hit: hitmark 65, straight HP
-    subtraction, headbar + stat resend, death at 0 — the
+def _poison_hit(session, st, damage, hitmark=HITMARK_POISON):
+    """Land a typeless toxin hit: straight HP
+    subtraction, headbar + stat resend, death at 0 - the
     apply_incoming_hits landing block minus source validation and
     sounds (poison outlives its source and is silent)."""
     from api.combat.combat_commons import (
@@ -232,7 +272,7 @@ def _poison_hit(session, st, damage):
         return
     session.hp -= damage
     pis = session.player_info_state
-    pis.pending_hitsplats.append((HITMARK_POISON, damage, 0))
+    pis.pending_hitsplats.append((hitmark, damage, 0))
     fill = session.hp * HEADBAR_SEGMENTS // session.max_hp
     pis.pending_headbar = (HEADBAR_HEALTH_30, fill)
     _, centi = session.stats[STAT_HITPOINTS]
@@ -243,7 +283,7 @@ def _poison_hit(session, st, damage):
 
 
 # ── Live-gate command (AdminCommands.poisonTest counterpart) ─────────
-# ::poison <damage> — poison yourself as if hit by a wiki-poisonous
+# ::poison <damage> - poison yourself as if hit by a wiki-poisonous
 # NPC with that damage; ::poison 0 cures. The in-game check for the
 # live gate without hunting down a cave slime.
 try:
@@ -261,6 +301,9 @@ try:
             return
         tick = getattr(server, "tick", 0)
         ok = try_poison(session, initial_damage=dmg, tick=tick)
+        if is_venomed(session):
+            _msg(session, "Venom prevents poison from being applied.")
+            return
         sev = _severity(session)
         _msg(session, f"poison: applied={ok} severity={sev} "
                       f"(next hit {damage_for_severity(sev)})")
