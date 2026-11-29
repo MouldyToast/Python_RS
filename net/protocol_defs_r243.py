@@ -333,6 +333,20 @@ _CLIENT_DISPATCH_OPCODES = {
         (ClientProt.MAP_BUILD_COMPLETE, ClientProt239.MAP_BUILD_COMPLETE),
         (ClientProt.IDLE, ClientProt239.IDLE),
         (ClientProt.NO_TIMEOUT, ClientProt239.NO_TIMEOUT),
+        (ClientProt.MESSAGE_PUBLIC, ClientProt239.MESSAGE_PUBLIC),
+        (ClientProt.MESSAGE_PRIVATE, ClientProt239.MESSAGE_PRIVATE),
+        (ClientProt.FRIENDLIST_ADD, ClientProt239.FRIENDLIST_ADD),
+        (ClientProt.FRIENDLIST_DEL, ClientProt239.FRIENDLIST_DEL),
+        (ClientProt.IGNORELIST_ADD, ClientProt239.IGNORELIST_ADD),
+        (ClientProt.IGNORELIST_DEL, ClientProt239.IGNORELIST_DEL),
+        (ClientProt.SET_CHATFILTERSETTINGS, ClientProt239.SET_CHATFILTERSETTINGS),
+        (ClientProt.CLIENT_CHEAT, ClientProt239.CLIENT_CHEAT),
+        (ClientProt.IF_BUTTOND, ClientProt239.IF_BUTTOND),
+        (ClientProt.IF_BUTTONT, ClientProt239.IF_BUTTONT),
+        (ClientProt.RESUME_PAUSEBUTTON, ClientProt239.RESUME_PAUSEBUTTON),
+        (ClientProt.IF_SCRIPT_TRIGGER, ClientProt239.IF_SCRIPT_TRIGGER),
+        (ClientProt.TELEPORT, ClientProt239.TELEPORT),
+        (ClientProt.SET_HEADING, ClientProt239.SET_HEADING),
         (ClientProt.WINDOW_STATUS, ClientProt239.WINDOW_STATUS),
         (ClientProt.CLOSE_MODAL, ClientProt239.CLOSE_MODAL),
         (ClientProt.IF_BUTTON, ClientProt239.IF_BUTTON),
@@ -345,6 +359,16 @@ _CLIENT_DISPATCH_OPCODES = {
         (ClientProt.EVENT_MOUSE_CLICK_V2, ClientProt239.EVENT_MOUSE_CLICK_V2),
         (ClientProt.EVENT_MOUSE_MOVE, ClientProt239.EVENT_MOUSE_MOVE),
     )
+}
+
+
+_CLIENT_LAYOUTS = {
+    ClientProt.IF_BUTTOND[0]: (('4alt3', '2alt2', '4alt1', '2alt1', '2alt2', '2alt3'), ((2, '4alt1'), (5, '2alt1'), (4, '2alt3'), (0, '4'), (3, '2alt2'), (1, '2alt2'))),
+    ClientProt.IF_BUTTONT[0]: (('2alt3', '4alt1', '2alt1', '4', '2', '2'), ((1, '4'), (2, '2alt2'), (4, '2alt3'), (0, '2alt1'), (5, '2alt2'), (3, '4alt2'))),
+    ClientProt.RESUME_PAUSEBUTTON[0]: (('4alt1', '2alt3'), ((0, '4alt3'), (1, '2'))),
+    ClientProt.IF_SCRIPT_TRIGGER[0]: (('2', '2alt2', '4alt3', '4alt2'), ((1, '2alt3'), (0, '2'), (2, '4alt1'), (3, '4alt1'))),
+    ClientProt.TELEPORT[0]: (('2alt3', '2alt1', '4', '1'), ((2, '4'), (3, '1alt1'), (1, '2'), (0, '2alt2'))),
+    ClientProt.SET_HEADING[0]: (('1alt3',), ((0, '1'),)),
 }
 
 
@@ -378,6 +402,9 @@ def normalize_client_packet(opcode, payload):
         target.p2_alt2(y)
         target.p1_alt3(code)
         payload = target.to_bytes()
+    elif opcode in _CLIENT_LAYOUTS:
+        reader = JagBuf(payload)
+        payload = _convert_layout(reader, _CLIENT_LAYOUTS[opcode]) + payload[reader.pos:]
     return dispatch_opcode, payload
 
 
@@ -438,6 +465,13 @@ _SERVER_LAYOUTS = {
     "UPDATE_STAT_V2": (('1', '1', '1alt1', '4alt2'), ((2, '1alt3'), (3, '4'), (0, '1alt3'), (1, '1alt2'))),
     "UPDATE_ZONE_FULL_FOLLOWS": (('1alt3', '1alt2', '1'), ((0, '1alt2'), (1, '1alt1'), (2, '1alt2'))),
     "UPDATE_ZONE_PARTIAL_FOLLOWS": (('1alt1', '1', '1alt2'), ((2, '1alt1'), (1, '1alt1'), (0, '1alt3'))),
+    "LOC_ANIM": (('1', '1alt3', '2alt3'), ((1, '1alt2'), (0, '1alt1'), (2, '2alt3'))),
+    "MAP_ANIM": (('1', '2alt1', '2alt1', '1'), ((0, '1'), (1, '2alt3'), (3, '1alt2'), (2, '2alt1'))),
+    "MAP_ANIM_SPECIFIC": (('1alt2', '2alt2', '3alt2', '2alt2'), ((2, '3alt3'), (0, '1'), (3, '2'), (1, '2alt3'))),
+    "MIDI_JINGLE": (('3', '2alt3'), ((0, '3alt3'), (1, '2alt1'))),
+    "OBJ_ADD_SPECIFIC": (('2', '2alt1', '2alt1', '1alt3', '1', '1alt2', '4alt2', '4alt3'), ((0, '2alt3'), (2, '2'), (4, '1alt2'), (5, '1alt2'), (7, '4'), (6, '4'), (3, '1alt1'), (1, '2'))),
+    "OBJ_DEL_SPECIFIC": (('2alt2', '4', '4'), ((0, '2alt1'), (2, '4alt1'), (1, '4alt3'))),
+    "PROJANIM_SPECIFIC_V4": (('2alt2', '2alt2', '2alt3', '2alt3', '1alt3', '4alt1', '2alt3', '2alt1', '4alt1', '3alt3', '3'), ((8, '4alt1'), (5, '4'), (4, '1alt1'), (10, '3alt2'), (0, '2'), (7, '2alt3'), (2, '2alt3'), (9, '3alt1'), (1, '2alt3'), (3, '2alt3'), (6, '2alt2'))),
     "VARP_LARGE": (('2alt2', '4alt1'), ((1, '4alt3'), (0, '2alt2'))),
 }
 
@@ -445,12 +479,14 @@ _SERVER_LAYOUTS = {
 _READ_FIELDS = {
     "1": JagBuf.g1, "1alt1": JagBuf.g1_alt1, "1alt2": JagBuf.g1_alt2, "1alt3": JagBuf.g1_alt3,
     "2": JagBuf.g2, "2alt1": JagBuf.g2_alt1, "2alt2": JagBuf.g2_alt2, "2alt3": JagBuf.g2_alt3,
+    "3": JagBuf.g3, "3alt2": JagBuf.g3_alt2, "3alt3": JagBuf.g3_alt3,
     "4": JagBuf.g4, "4alt1": JagBuf.g4_alt1, "4alt2": JagBuf.g4_alt2, "4alt3": JagBuf.g4_alt3,
     "str": JagBuf.gjstr,
 }
 _WRITE_FIELDS = {
     "1": JagBuf.p1, "1alt1": JagBuf.p1_alt1, "1alt2": JagBuf.p1_alt2, "1alt3": JagBuf.p1_alt3,
     "2": JagBuf.p2, "2alt1": JagBuf.p2_alt1, "2alt2": JagBuf.p2_alt2, "2alt3": JagBuf.p2_alt3,
+    "3": JagBuf.p3, "3alt1": JagBuf.p3_alt1, "3alt2": JagBuf.p3_alt2, "3alt3": JagBuf.p3_alt3,
     "4": JagBuf.p4, "4alt1": JagBuf.p4_alt1, "4alt2": JagBuf.p4_alt2, "4alt3": JagBuf.p4_alt3,
     "str": JagBuf.pjstr,
 }
@@ -476,6 +512,9 @@ class PacketWriter243(PacketWriter):
     def send_raw(self, prot_tuple, payload, context=""):
         if isinstance(prot_tuple, ServerPacket):
             return super().send_raw(prot_tuple, payload, context)
+        if prot_tuple == ServerProt239.UPDATE_ZONE_PARTIAL_ENCLOSED:
+            target = ServerProt.UPDATE_ZONE_PARTIAL_ENCLOSED
+            return super().send_raw(target, _convert_zone_partial_enclosed(payload), context)
         if prot_tuple == ServerProt239.UPDATE_INV_FULL:
             return super().send_raw(ServerProt.UPDATE_INV_FULL, _convert_inventory(payload), context)
         target = _SERVER_PACKETS.get(prot_tuple)
@@ -486,15 +525,11 @@ class PacketWriter243(PacketWriter):
             return b""
         wire_prot, layout = target
         if layout is not None:
-            source, destination = layout
             reader = JagBuf(payload)
-            fields = [_READ_FIELDS[type_name](reader) for type_name in source]
+            converted = _convert_layout(reader, layout)
             if reader.pos != len(payload):
                 raise ValueError(f"Unexpected bytes in {context} payload")
-            writer = JagBuf(capacity=len(payload) + 1)
-            for index, type_name in destination:
-                _WRITE_FIELDS[type_name](writer, fields[index])
-            payload = writer.to_bytes()
+            payload = converted
         return super().send_raw(wire_prot, payload, context)
 
 
@@ -513,3 +548,35 @@ def _convert_inventory(payload):
     if source.pos != len(payload):
         raise ValueError("Unexpected bytes in inventory payload")
     return target.to_bytes()
+
+
+def _convert_layout(reader, layout):
+    source, destination = layout
+    fields = [_READ_FIELDS[encoding](reader) for encoding in source]
+    writer = JagBuf(capacity=32)
+    for index, encoding in destination:
+        _WRITE_FIELDS[encoding](writer, fields[index])
+    return writer.to_bytes()
+
+
+def _convert_zone_partial_enclosed(payload):
+    # The enclosed zone producer emits SOUND_AREA using nested index 14 in 239.
+    # In 243 SOUND_AREA has index 15 and the zone header also changes.
+    source = JagBuf(payload)
+    level = source.g1_alt2()
+    zone_z = source.g1_alt1()
+    zone_x = source.g1_alt1()
+    target = JagBuf(capacity=len(payload) + 1)
+    target.p1_alt2(zone_z)
+    target.p1_alt2(zone_x)
+    target.p1(level)
+    while source.pos < len(payload):
+        opcode = source.g1()
+        if opcode != 14:
+            raise ValueError(f"Unported nested zone opcode {opcode}")
+        target.p1(15)
+        target.pdata(_convert_layout(source, _SOUND_AREA_LAYOUT))
+    return target.to_bytes()
+
+
+_SOUND_AREA_LAYOUT = (('1alt3', '1alt2', '1', '1alt2', '1alt1', '2'), ((5, '2alt2'), (1, '1alt1'), (4, '1alt1'), (2, '1alt3'), (0, '1'), (3, '1')))
