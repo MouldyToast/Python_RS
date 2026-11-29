@@ -1,19 +1,7 @@
 """
 interaction_dispatcher.py — decode + route OPNPC/OPLOC/OPOBJ packets.
 
-Wire formats: every decoder below is transcribed field-by-field from the
-rsprot osrs-239 desktop codecs (protocol/osrs-239/.../incoming/codec/
-{npcs,locs,objs}/). Each op has its OWN field order and alt encodings —
-they are not interchangeable. `subop` is the nested right-click
-sub-operation (0 = plain click).
-
-Opcode → decoder mapping uses ClientProt from protocol_defs_r239:
-    OPNPC1_V2..OPNPC5_V2 (4 bytes)   npc world-slot INDEX + subop + ctrl
-    OPNPC6 (2 bytes)                 npc TYPE id (examine)
-    OPLOC1_V2..OPLOC5_V2 (8 bytes)   loc id + world x,z + subop + ctrl
-    OPLOC6 (2 bytes)                 loc TYPE id (examine)
-    OPOBJ1_V2..OPOBJ5_V2 (8 bytes)   ground item id + world x,z + subop + ctrl
-    OPOBJ6 (6 bytes)                 item id + x,z (examine)
+Revision 243 wire payloads are decoded in net.interaction_codecs_r243.
 
 Dispatch behaviour:
   1. Named logging   — "OPNPC1 Hans (npc 3105) — Talk-to @ (3221,3218)"
@@ -31,202 +19,9 @@ Handlers absorb extras with **_ for forward compatibility.
 
 import logging
 
-from net.protocol_defs_r239 import JagBuf, ClientProt
-from net.protocol_defs_r243 import ClientProt as ClientProt243
+from net.interaction_codecs_r243 import INTERACTION_PACKETS
 
 logger = logging.getLogger("rsprox.interact")
-
-
-# ---------------------------------------------------------------------------
-# Packet decoders — field order per rsprot osrs-239, do not "simplify"
-# ---------------------------------------------------------------------------
-
-def decode_opnpc(op, payload):
-    """OPNPC1_V2..OPNPC5_V2 → {index, subop, ctrl}."""
-    b = JagBuf(data=payload)
-    if op == 1:                                   # OpNpc1V2Decoder
-        index = b.g2_alt1(); subop = b.g1_alt2(); ctrl = b.g1_alt3() == 1
-    elif op == 2:                                 # OpNpc2V2Decoder
-        index = b.g2_alt3(); subop = b.g1_alt2(); ctrl = b.g1_alt3() == 1
-    elif op == 3:                                 # OpNpc3V2Decoder
-        ctrl = b.g1_alt2() == 1; subop = b.g1_alt3(); index = b.g2_alt2()
-    elif op == 4:                                 # OpNpc4V2Decoder
-        subop = b.g1_alt1(); index = b.g2(); ctrl = b.g1_alt2() == 1
-    elif op == 5:                                 # OpNpc5V2Decoder
-        subop = b.g1_alt1(); ctrl = b.g1_alt2() == 1; index = b.g2_alt2()
-    else:
-        raise ValueError(f"OPNPC op {op}")
-    return {"index": index, "subop": subop, "ctrl": ctrl, "op": op}
-
-
-def decode_opnpc6(payload):
-    """OPNPC6 (examine) → {type_id}. NOTE: type id, not world index."""
-    b = JagBuf(data=payload)
-    return {"type_id": b.g2()}
-
-
-def decode_opnpct(payload):
-    """OPNPCT (86, 11B) → {index, ctrl, component, sub, obj} — a
-    targetable interface component (spell, use-item, ...) clicked onto
-    an NPC. Field order transcribed from rsprot osrs-239
-    OpNpcTDecoder.kt: g1Alt2(controlKey) + g2(selectedSub) +
-    g2Alt2(index) + g2(selectedObj) + gCombinedId (4 bytes,
-    (interface << 16) | component)."""
-    b = JagBuf(data=payload)
-    ctrl = b.g1_alt2() == 1
-    sub = b.g2()
-    index = b.g2_alt2()
-    obj = b.g2()
-    combined = b.g4()
-    return {"index": index, "ctrl": ctrl, "component": combined,
-            "sub": sub, "obj": obj}
-
-
-def decode_oploc(op, payload):
-    """OPLOC1_V2..OPLOC5_V2 → {id, x, z, subop, ctrl}."""
-    b = JagBuf(data=payload)
-    if op == 1:                                   # OpLoc1V2Decoder
-        z = b.g2_alt2(); x = b.g2_alt1()
-        ctrl = b.g1_alt1() == 1; subop = b.g1_alt1(); loc_id = b.g2()
-    elif op == 2:                                 # OpLoc2V2Decoder
-        z = b.g2_alt3(); loc_id = b.g2_alt3(); x = b.g2()
-        subop = b.g1_alt2(); ctrl = b.g1() == 1
-    elif op == 3:                                 # OpLoc3V2Decoder
-        loc_id = b.g2_alt2(); subop = b.g1_alt3(); ctrl = b.g1() == 1
-        z = b.g2_alt3(); x = b.g2_alt2()
-    elif op == 4:                                 # OpLoc4V2Decoder
-        ctrl = b.g1_alt1() == 1; x = b.g2_alt1(); loc_id = b.g2_alt3()
-        subop = b.g1_alt2(); z = b.g2()
-    elif op == 5:                                 # OpLoc5V2Decoder
-        z = b.g2_alt3(); x = b.g2_alt1(); ctrl = b.g1_alt1() == 1
-        subop = b.g1_alt2(); loc_id = b.g2()
-    else:
-        raise ValueError(f"OPLOC op {op}")
-    return {"id": loc_id, "x": x, "z": z, "subop": subop, "ctrl": ctrl,
-            "op": op}
-
-
-def decode_oploc1_v3(payload):
-    """Decode the revision 243 location option with a 24-bit type ID."""
-    buf = JagBuf(data=payload)
-    subop = buf.g1_alt3()
-    x = buf.g2()
-    loc_id = int.from_bytes(payload[buf.pos:buf.pos + 3], "big")
-    buf.pos += 3
-    ctrl = buf.g1() == 1
-    z = buf.g2_alt3()
-    return {"id": loc_id, "x": x, "z": z, "subop": subop, "ctrl": ctrl, "op": 1}
-
-
-def decode_oploc6(payload):
-    """OPLOC6 (examine) → {type_id}."""
-    b = JagBuf(data=payload)
-    return {"type_id": b.g2_alt1()}
-
-
-def decode_oploct(payload):
-    """OPLOCT (62, 15B) → {id, x, z, ctrl, component, sub, obj} — a
-    targetable interface component (a "Use"-selected inventory item,
-    or a spell) clicked onto a loc. Since rev 204 this is THE
-    item-on-loc packet; OPLOCU (52) is deprecated and never sent.
-    Field order transcribed from rsprot osrs-239 OpLocTDecoder.kt:
-        g1Alt2(controlKey) + g2Alt2(selectedSub) + g2Alt1(id) +
-        gCombinedIdAlt1 (g4Alt1 LE int: (interface << 16) | component)
-        + g2Alt3(z) + g2Alt1(x) + g2Alt1(selectedObj).
-    `subop` is included as 0 so the shared _handle_locobj log line
-    that reads info["subop"] needs no change. For an inventory item
-    the component is 149:0 and `sub` is the backpack slot; `obj` is
-    CLIENT-SUPPLIED — handlers re-check the inventory before
-    consuming."""
-    b = JagBuf(data=payload)
-    ctrl = b.g1_alt2() == 1
-    sub = b.g2_alt2()
-    loc_id = b.g2_alt1()
-    combined = b.g4_alt1()
-    z = b.g2_alt3()
-    x = b.g2_alt1()
-    obj = b.g2_alt1()
-    return {"id": loc_id, "x": x, "z": z, "ctrl": ctrl,
-            "component": combined, "sub": sub, "obj": obj,
-            "subop": 0, "op": "t"}
-
-
-def decode_opobjt(payload):
-    """OPOBJT (76, 15B) → {id, x, z, ctrl, component, sub, obj} — a
-    targetable interface component (a spell, or a "Use"-selected
-    item) clicked onto a GROUND item. Field order transcribed from
-    rsprot osrs-239 OpObjTDecoder.kt:
-        g2Alt1(selectedObj) + g2Alt2(id) + g2(x) +
-        gCombinedIdAlt2 (g4Alt2: (interface << 16) | component) +
-        g1(controlKey) + g2Alt1(selectedSub) + g2(z).
-    For a spell the component is the spellbook button and `obj`/`sub`
-    are -1/65535 markers; `id` is the ground item's obj type at
-    (x, z) — the handler re-resolves it against the ground registry
-    (visibility + race) before acting."""
-    b = JagBuf(data=payload)
-    sel_obj = b.g2_alt1()
-    obj_id = b.g2_alt2()
-    x = b.g2()
-    combined = b.g4_alt2()
-    ctrl = b.g1() == 1
-    sub = b.g2_alt1()
-    z = b.g2()
-    return {"id": obj_id, "x": x, "z": z, "ctrl": ctrl,
-            "component": combined, "sub": sub, "obj": sel_obj}
-
-
-def decode_opplayert(payload):
-    """OPPLAYERT (79, 11B) → {index, ctrl, component, sub, obj} — a
-    targetable interface component clicked onto another PLAYER.
-    Field order transcribed from rsprot osrs-239 OpPlayerTDecoder.kt:
-        g2Alt2(selectedSub) + g1Alt1(controlKey) +
-        g2Alt3(selectedObj) + gCombinedIdAlt2 (g4Alt2) + g2(index).
-    `index` is the target's GPI slot — the same value the server
-    assigned as session.player_index."""
-    b = JagBuf(data=payload)
-    sub = b.g2_alt2()
-    ctrl = b.g1_alt1() == 1
-    sel_obj = b.g2_alt3()
-    combined = b.g4_alt2()
-    index = b.g2()
-    return {"index": index, "ctrl": ctrl, "component": combined,
-            "sub": sub, "obj": sel_obj}
-
-
-def decode_opobj(op, payload):
-    """OPOBJ1_V2..OPOBJ5_V2 (ground items) → {id, x, z, subop, ctrl}."""
-    b = JagBuf(data=payload)
-    if op == 1:                                   # OpObj1V2Decoder
-        obj_id = b.g2_alt2(); subop = b.g1_alt3(); z = b.g2_alt2()
-        ctrl = b.g1_alt3() == 1; x = b.g2()
-    elif op == 2:                                 # OpObj2V2Decoder
-        ctrl = b.g1_alt1() == 1; subop = b.g1_alt3(); z = b.g2()
-        obj_id = b.g2_alt1(); x = b.g2_alt3()
-    elif op == 3:                                 # OpObj3V2Decoder
-        ctrl = b.g1_alt1() == 1; x = b.g2_alt1(); obj_id = b.g2_alt3()
-        subop = b.g1_alt1(); z = b.g2_alt2()
-    elif op == 4:                                 # OpObj4V2Decoder
-        subop = b.g1_alt3(); obj_id = b.g2(); x = b.g2()
-        z = b.g2_alt1(); ctrl = b.g1_alt2() == 1
-    elif op == 5:                                 # OpObj5V2Decoder
-        subop = b.g1_alt2(); x = b.g2_alt2(); obj_id = b.g2()
-        z = b.g2_alt3(); ctrl = b.g1_alt1() == 1
-    else:
-        raise ValueError(f"OPOBJ op {op}")
-    return {"id": obj_id, "x": x, "z": z, "subop": subop, "ctrl": ctrl,
-            "op": op}
-
-
-def decode_opobj6(payload):
-    """OPOBJ6 (examine ground item) → {type_id, x, z}."""
-    b = JagBuf(data=payload)
-    z = b.g2_alt2(); obj_id = b.g2_alt1(); x = b.g2_alt1()
-    return {"type_id": obj_id, "x": x, "z": z}
-
-
-# ---------------------------------------------------------------------------
-# Dispatcher
-# ---------------------------------------------------------------------------
 
 
 class InteractionDispatcher:
@@ -242,16 +37,18 @@ class InteractionDispatcher:
         self.send_message = send_message or (lambda s, t: None)
         self.players = players   # {player_index: session} — OPPLAYERT
         self.bus = None  # set by GameServer after construction
-        # opcode → (kind, op) routing table built from ClientProt
+        # Packet name → gameplay operation.
         self._routes = {}
         for op in range(1, 6):
-            self._routes[getattr(ClientProt, f"OPNPC{op}_V2")[0]] = ("npc", op)
-            self._routes[getattr(ClientProt, f"OPLOC{op}_V2")[0]] = ("loc", op)
-            self._routes[getattr(ClientProt, f"OPOBJ{op}_V2")[0]] = ("obj", op)
+            self._routes[f"OPNPC{op}_V2"] = ("npc", op)
+            self._routes[f"OPLOC{op}_V2"] = ("loc", op)
+            self._routes[f"OPLOC{op}_V3"] = ("loc", op)
+            self._routes[f"OPOBJ{op}_V2"] = ("obj", op)
         self._examine_routes = {
-            ClientProt.OPNPC6[0]: "npc",
-            ClientProt.OPLOC6[0]: "loc",
-            ClientProt.OPOBJ6[0]: "obj",
+            "OPNPC6": "npc",
+            "OPLOC6_V1": "loc",
+            "OPLOC6_V2": "loc",
+            "OPOBJ6": "obj",
         }
         # Multiloc resolution table — built at startup by
         # build_multiloc_table(). Maps base loc_id → resolution info.
@@ -280,26 +77,21 @@ class InteractionDispatcher:
         return resolved
 
     def handles(self, opcode):
-        return (opcode in self._routes or opcode in self._examine_routes
-                or opcode == ClientProt.OPNPCT[0]
-                or opcode == ClientProt.OPLOCT[0]
-                or opcode == ClientProt.OPOBJT[0]
-                or opcode == ClientProt.OPPLAYERT[0])
+        return opcode in INTERACTION_PACKETS
 
-    # ------------------------------------------------------------------
-    def handle(self, session, opcode, payload, *, revision=239):
-        """Route one client packet. Returns True if it was ours."""
+    def handle(self, session, opcode, payload):
+        """Dispatch a revision 243 interaction packet."""
+        packet = INTERACTION_PACKETS.get(opcode)
+        if packet is None:
+            return False
+
         from engine.game.player_queue import is_delayed
         if is_delayed(session):
-            # rsmod: Op* clicks are not launched while the player is
-            # delayed (agility obstacles etc.).  Consume the packet so
-            # it doesn't fall through as unhandled.
             return True
-        if revision == 243 and opcode == ClientProt243.OPLOC1_V3[0]:
-            self._handle_locobj(session, "loc", 1, decode_oploc1_v3(payload))
-            return True
-        if opcode == ClientProt.OPNPCT[0]:
-            info = decode_opnpct(payload)
+
+        opcode, decode = packet
+        info = decode(payload)
+        if opcode == "OPNPCT":
             npc = self.npc_world.get(info["index"])
             if npc is None:
                 logger.info(f"[{session.username}] OPNPCT index="
@@ -331,21 +123,21 @@ class InteractionDispatcher:
                     f"{info['component'] & 0xFFFF} on npc "
                     f"{npc.type_id}")
             return True
-        if opcode == ClientProt.OPLOCT[0]:
+        if opcode in ("OPLOCT_V1", "OPLOCT_V2"):
             # Item-on-loc rides the full loc-click body: multiloc
             # resolution, walk-to, face, InteractionState — the
             # handler fires on arrival like any op click. op="t" is
             # deliberate: nothing consumes InteractionState.op as an
             # int, and the string keeps OPLOCT out of the 1-5 spaces.
-            self._handle_locobj(session, "loc", "t", decode_oploct(payload))
+            info.update(subop=0, op="t")
+            self._handle_locobj(session, "loc", "t", info)
             return True
-        if opcode == ClientProt.OPOBJT[0]:
+        if opcode == "OPOBJT":
             # Spell / use-item on a GROUND item. OPNPCT shape:
             # immediate publish keyed by the packed component — range,
             # pursuit, and ground-registry resolution (visibility +
             # click race) are the handler's job. The classic consumer
             # is Telekinetic Grab, which casts from up to 10 tiles.
-            info = decode_opobjt(payload)
             logger.info(
                 f"[{session.username}] OPOBJT obj {info['id']} @ "
                 f"({info['x']},{info['z']}) — component "
@@ -361,12 +153,11 @@ class InteractionDispatcher:
                     f"component {info['component'] >> 16}:"
                     f"{info['component'] & 0xFFFF}")
             return True
-        if opcode == ClientProt.OPPLAYERT[0]:
+        if opcode == "OPPLAYERT":
             # Spell / use-item on another PLAYER (rsmod
             # OpPlayerTHandler: resolve target by GPI index, hand the
             # interaction to content). Target session resolved here so
             # every handler shares one stale-index guard.
-            info = decode_opplayert(payload)
             target = (self.players or {}).get(info["index"])
             if target is None or target is session:
                 logger.info(f"[{session.username}] OPPLAYERT index="
@@ -389,10 +180,8 @@ class InteractionDispatcher:
             return True
         if opcode in self._examine_routes:
             kind = self._examine_routes[opcode]
-            info = {"npc": decode_opnpc6, "loc": decode_oploc6,
-                    "obj": decode_opobj6}[kind](payload)
             text = self.defs.get_examine(kind, info["type_id"])
-            logger.info(f"[{session.username}] OP{kind.upper()}6 "
+            logger.info(f"[{session.username}] {opcode} "
                         f"{self.defs.fmt(kind, info['type_id'])} → \"{text}\"")
             self.send_message(session, text)
             return True
@@ -401,12 +190,11 @@ class InteractionDispatcher:
         if route is None:
             return False
         kind, op = route
+        info["op"] = op
         if kind == "npc":
-            self._handle_npc(session, op, decode_opnpc(op, payload))
-        elif kind == "loc":
-            self._handle_locobj(session, "loc", op, decode_oploc(op, payload))
+            self._handle_npc(session, op, info)
         else:
-            self._handle_locobj(session, "obj", op, decode_opobj(op, payload))
+            self._handle_locobj(session, kind, op, info)
         return True
 
     # ------------------------------------------------------------------
