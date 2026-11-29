@@ -1,14 +1,14 @@
 """
-npc_hit_processor.py — player→NPC hits landing (rsmod
+npc_hit_processor.py - player→NPC hits landing (rsmod
 api/npc/hit/processor: StandardNpcHitProcessor.kt).
 
 Extracted from combat_pvn.py (combat decomposition, Extraction 3):
-apply_pending_hits + land_hit (underscore dropped — public API).
+apply_pending_hits + land_hit (underscore dropped - public API).
 
 Called from combat.py::run_npc_combat step 4: hits LAND exactly one
 tick after the swing (queued last tick, decremented here), and before
 any NPC swings this tick. Damage application, hitsplat, headbar, and
-the instance damage attribution all happen in land_hit — the single
+the instance damage attribution all happen in land_hit - the single
 damage-application point for player→NPC combat.
 
 Cross-group calls:
@@ -22,6 +22,7 @@ __all__ = [
 
 import logging
 
+from api.bosses.runtime.encounter_registry import encounter_registry
 from api.combat.combat_commons import (
     HEADBAR_HEALTH_30, HEADBAR_SEGMENTS, HITMARK_REGULAR_DAMAGE,
     HITMARK_ZERO_DAMAGE,
@@ -37,7 +38,7 @@ def apply_pending_hits(server, npc_combat, seq_durations,
                        session, st, tick=0):
     """Tick down pending hits; land when delay reaches 0.
 
-    on_land sitting: a hit's on_land callback (landing-time effects —
+    on_land sitting: a hit's on_land callback (landing-time effects -
     freeze / drain / heal) fires AFTER land_hit with the APPLIED
     damage (the roll capped to the hp the target had at landing).
     Fizzled hits never fire it, so effects can't touch a target that
@@ -51,9 +52,9 @@ def apply_pending_hits(server, npc_combat, seq_durations,
             continue
         npc = world.get(hit.target_index)
         if npc is None or npc.dead:
-            continue                # target despawned/dying — hit fizzles
-        applied = min(hit.damage, npc.hp)
-        land_hit(npc_combat, seq_durations, session, st, npc, hit.damage)
+            continue                # target despawned/dying - hit fizzles
+        applied = land_hit(
+            npc_combat, seq_durations, session, st, npc, hit.damage)
         if hit.on_land is not None:
             # Exception-safe: a broken effect callback must not stop
             # the remaining hits from landing (same rationale as the
@@ -72,20 +73,24 @@ def land_hit(npc_combat, seq_durations, session, st, npc, damage):
     zero (miss); headbar fill computed AFTER damage; the defend
     SOUND plays here at landing (playDefendSound), but the defend
     ANIM played back at swing time (PlayerAttackManager.
-    queueMeleeHit -> combatPlayDefendAnim) — see combat_pvn._swing."""
+    queueMeleeHit -> combatPlayDefendAnim) - see combat_pvn._swing."""
     _ensure_npc_hp(npc_combat, npc)
+    encounter = encounter_registry.current(npc)
     if getattr(session, "god_mode", False):
         damage = npc.hp
+    elif encounter is not None:
+        damage = (0 if encounter.invulnerable
+                  else int(damage * encounter.damage_scale))
     damage = min(damage, npc.hp)
     npc.hp -= damage
-    # Instance damage attribution (Wave 4) — no-op unless the NPC
+    # Instance damage attribution (Wave 4) - no-op unless the NPC
     # belongs to an instance session.
     from api.instances.instance_manager import get_instance_manager
     _inst_mgr = get_instance_manager()
     if _inst_mgr is not None:
         _inst_mgr.record_damage(npc, session, damage)
     splat = HITMARK_REGULAR_DAMAGE if damage > 0 else HITMARK_ZERO_DAMAGE
-    # Display value only — the hp subtraction above already used the
+    # Display value only - the hp subtraction above already used the
     # real damage. The NPC_INFO hitsplat value is a Smart1or2 (hard
     # max 0x7FFF); god mode's damage=npc.hp exceeded it on the
     # 50000hp test dummy and the encode error tore the session down.
@@ -98,3 +103,4 @@ def land_hit(npc_combat, seq_durations, session, st, npc, damage):
         start_death(npc_combat, seq_durations, session, st, npc, defs)
     else:
         _synth_sound(session, defs.defend_sound)
+    return damage
