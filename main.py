@@ -1,11 +1,6 @@
 """
-RSProx-Py: OSRS game server.
-
-Client launching is handled by rsprox — this process only runs the
-game server (JS5 cache + login + game tick loop) on port 43594.
-
 Usage:
-    python main.py --cache ~/.runelite/cache --revision 239
+    python main.py --cache ~/.runelite/cache --revision 243
 """
 
 import os
@@ -15,7 +10,7 @@ import argparse
 from pathlib import Path
 
 from config import DATA_DIR
-from config import RUNELITE_HOME
+from config import CURRENT_REVISION, RUNELITE_HOME, require_current_revision
 
 from config import (
     RSPROX_HOME, create_directories, RSA_KEY_FILE, JavConfig,
@@ -37,10 +32,11 @@ def setup_logging():
     logging.getLogger("rsprox.gameserver.js5").setLevel(logging.WARNING)
 
 
-async def start_server(cache_dir: str, revision: int = 239):
+async def start_server(cache_dir: str, revision: int = CURRENT_REVISION):
     """
     Start the game server. Client connection is handled by rsprox.
     """
+    require_current_revision(revision)
     from game_server import OsrsServer
 
     # 1. RSA key — rsprox re-encrypts login with this modulus
@@ -97,8 +93,9 @@ def create_proxy_http_server(config_path: Path, revision: int) -> HttpServer:
     return HttpServer(config, WorldListProvider(), host, port, localize_worlds=False)
 
 
-def run_server(cache_dir: str, revision: int = 239, jav_config_path: Path | None = None):
+def run_server(cache_dir: str, revision: int = CURRENT_REVISION, jav_config_path: Path | None = None):
     """Start the game server and wait for rsprox to connect clients."""
+    require_current_revision(revision)
     setup_logging()
     http = create_proxy_http_server(jav_config_path, revision) if jav_config_path else None
     create_directories()
@@ -160,8 +157,8 @@ def main():
     parser = argparse.ArgumentParser(description="RSProx-Py: OSRS Game Server")
     parser.add_argument("--cache", type=str, default=None,
                         help="Path to OSRS cache directory")
-    parser.add_argument("--revision", type=int, default=243,
-                        help="Game revision (default: 243)")
+    parser.add_argument("--revision", type=int, choices=(CURRENT_REVISION,), default=CURRENT_REVISION,
+                        help="Game revision")
     parser.add_argument("--jav-config", type=Path,
                         help="Serve a local jav_config and world list for the RSProx target")
     args = parser.parse_args()
