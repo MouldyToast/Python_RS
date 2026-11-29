@@ -14,11 +14,11 @@ Architecture:
     15 = JS5 connection (cache requests)
 
 JS5 Protocol:
-  1. Client sends [15][revision:i4]
+  1. Client sends [15][revision:i4][keys:16 bytes]
   2. Server sends [0] (success)
-  3. Client sends requests: [priority:u1][archive:u1][group:u2]
+  3. Client sends requests: [priority:u1][archive:u1][group:u2 or u3]
   4. Server reads from cache files and sends:
-     [archive:u1][group:u2][compression:u1][size:u4][data...]
+     [archive:u1][group:u2 or u3][compression:u1][size:u4][data...]
      Data is split into 512-byte blocks with 0xFF separators.
 
 Login Protocol (from ServerGameLoginDecoder.kt):
@@ -51,12 +51,14 @@ from net.crypto import (
 )
 from net.protocol_defs_r239 import (
     ServerProt, ClientProt, PacketWriter, PacketReader,
-    encode_rebuild_login_v2, encode_rebuild_normal_v2,
+    encode_rebuild_login_v2,
     encode_npc_info_empty,
 )
-from net.player_info import PlayerInfoState
+from net.protocol_defs_r243 import ClientProt as ClientProt243
+from net.protocol_defs_r243 import PacketWriter243, server_prot_for_revision
+from net.player_info import PlayerInfoState, PlayerInfoState243
 from api.cache.xtea_loader import XteaKeyStore
-from api.cache.cache_store import CacheStore
+from api.cache.cache_store import CacheStore, container_size
 from engine.map.map_loader import GameMapLoader
 from engine.game.movement import process_movement, sync_run_varp_login, _sync_run_varp
 from engine.game_cycle import GameCycle
@@ -132,44 +134,23 @@ js5_logger = logging.getLogger("rsprox.gameserver.js5")
 # JS5 response encoding
 # ---------------------------------------------------------------------------
 
-def encode_js5_response(archive: int, group: int, data: bytes) -> bytes:
-    """
-    Encode a JS5 response with 512-byte block splitting.
-
-    Format:
-      [archive:u1][group:u2][compression:u1][size:u4][data...]
-      After every 512 bytes of payload, insert a 0xFF separator.
-
-    The first 5 bytes of `data` from the cache are:
-      [compression:u1][compressed_size:u4]
-    which become part of the response header.
-    """
+def encode_js5_response(archive: int, group: int, data: bytes, revision: int = 239) -> bytes:
+    """Frame a JS5 container with block separators and the revision's group width."""
     if len(data) < 5:
         return b""
 
-    compression = data[0]
-    compressed_size = struct.unpack_from(">I", data, 1)[0]
-
-    # Build the response
-    buf = bytearray()
-    buf.append(archive)
-    buf.extend(struct.pack(">H", group))
-    buf.append(compression)
-    buf.extend(struct.pack(">I", compressed_size))
-
-    # The rest of the data (after the 5-byte header) is the actual compressed content
-    payload = data[5:]
-
-    # Write payload in 512-byte chunks with 0xFF separators
-    bytes_in_block = 8  # we've already written 8 bytes (archive + group + compression + size)
-    for byte in payload:
-        if bytes_in_block == 512:
-            buf.append(0xFF)
-            bytes_in_block = 1
-        buf.append(byte)
-        bytes_in_block += 1
-
-    return bytes(buf)
+    # Disk groups can carry a version trailer beyond the declared container.
+    # The client reads only the container and treats any extra bytes as the next frame.
+    data = memoryview(data)[:container_size(data)]
+    group_width = 3 if revision >= 243 else 2
+    prefix = bytes((archive,)) + group.to_bytes(group_width, "big")
+    first_block_size = 512 - len(prefix)
+    response = bytearray(prefix)
+    response.extend(data[:first_block_size])
+    for offset in range(first_block_size, len(data), 511):
+        response.append(0xFF)
+        response.extend(data[offset:offset + 511])
+    return bytes(response)
 
 
 # ---------------------------------------------------------------------------
@@ -207,22 +188,26 @@ async def handle_js5(
     writer.write(bytes([0]))
     await writer.drain()
 
-    # Process JS5 requests
-    # Each request is 4 bytes: [priority:u1][archive:u1][group:u2]
+    group_width = 3 if revision >= 243 else 2
+    xor_key = 0
     request_count = 0
     try:
         while True:
-            req = await reader.readexactly(4)
-            priority = req[0]
-            archive = req[1]
-            group = struct.unpack_from(">H", req, 2)[0]
+            priority = (await reader.readexactly(1))[0]
+            if revision >= 243 and priority in (6, 7):
+                # Session controls still have a three-byte body.
+                await reader.readexactly(3)
+                continue
 
-            # Priority 0/1 = normal/urgent request
-            # Priority 2/3 = client logged in indicator (skip)
-            # Priority 4+ = encryption key / control (skip)
+            body = await reader.readexactly(1 + group_width)
             if priority >= 2:
+                if priority == 4:
+                    xor_key = body[0]
                 js5_logger.debug(f"JS5: control message type={priority}")
                 continue
+
+            archive = body[0]
+            group = int.from_bytes(body[1:], "big")
 
             # Master index (255, 255) is built, not read from cache
             if archive == 255 and group == 255:
@@ -234,7 +219,9 @@ async def handle_js5(
                 js5_logger.warning(f"JS5: archive={archive} group={group} NOT FOUND — client may hang!")
                 continue
 
-            response = encode_js5_response(archive, group, data)
+            response = encode_js5_response(archive, group, data, revision)
+            if xor_key:
+                response = bytes(byte ^ xor_key for byte in response)
             writer.write(response)
             await writer.drain()
             request_count += 1
@@ -541,9 +528,11 @@ async def handle_game_login(
     logger.info(f"ISAAC ciphers: encode=seeds+50, decode=raw_seeds (SWAPPED ✓)")
 
     # Create protocol handlers with the ISAAC ciphers
-    pkt_writer = PacketWriter(encode_cipher)
-    pkt_reader = PacketReader(decode_cipher)
-    pi_state = PlayerInfoState(player_index, username=username,
+    pkt_writer = PacketWriter243(encode_cipher) if revision == 243 else PacketWriter(encode_cipher, revision=revision)
+    client_prot = ClientProt243 if revision == 243 else ClientProt
+    pkt_reader = PacketReader(decode_cipher, client_prot)
+    player_info_type = PlayerInfoState243 if revision == 243 else PlayerInfoState
+    pi_state = player_info_type(player_index, username=username,
                                registry=game_server.player_registry)
 
     # Create player session
@@ -1106,7 +1095,7 @@ class GameServer:
     async def _send_rebuild_login(self, session: PlayerSession, x: int, y: int,
                                   level: int = 0):
         """
-        Send REBUILD_LOGIN via REBUILD_NORMAL_V2 (rev 239 — no XTEA keys).
+        Send REBUILD_LOGIN via REBUILD_NORMAL_V2.
         Contains GPI init block + world area + zone coords. `level`
         defaults to 0 so existing call sites are unchanged (shim rule);
         the persistence path passes the restored plane.
@@ -1118,9 +1107,10 @@ class GameServer:
             level=level,
             world_area=0,
             registry=self.player_registry,
+            revision=self.revision,
         )
         packet = session.packet_writer.send_raw(
-            ServerProt.REBUILD_NORMAL_V2, payload, context="REBUILD_LOGIN"
+            server_prot_for_revision(self.revision).REBUILD_NORMAL_V2, payload, context="REBUILD_LOGIN"
         )
         session.writer.write(packet)
         await session.writer.drain()
@@ -1276,6 +1266,14 @@ class OsrsServer:
 
             if opcode == 15:
                 await handle_js5(reader, writer, self.cache, self.revision)
+            elif opcode == 14 and self.revision > 243:
+                logger.warning(
+                    "Revision %s game login is disabled while its game packet codecs are incomplete.",
+                    self.revision,
+                )
+                writer.write(bytes([6]))  # OUT_OF_DATE
+                await writer.drain()
+                writer.close()
             elif opcode == 14:
                 await handle_game_login(
                     reader, writer, self.rsa_key, self.revision, self.game,
@@ -1301,7 +1299,7 @@ class OsrsServer:
 # Standalone entry point
 # ---------------------------------------------------------------------------
 
-async def run_server(cache_dir: str, port: int = 43594, revision: int = 239):
+async def run_server(cache_dir: str, port: int = 43594, revision: int = 243):
     """Run the server standalone."""
     server = OsrsServer(
         cache_dir=Path(cache_dir),
@@ -1325,7 +1323,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="OSRS Game Server")
     parser.add_argument("--cache", required=True, help="Path to cache directory (contains main_file_cache.*)")
     parser.add_argument("--port", type=int, default=43594, help="Server port (default 43594)")
-    parser.add_argument("--revision", type=int, default=239, help="Game revision (default 239)")
+    parser.add_argument("--revision", type=int, default=243, help="Game revision (default 243)")
     args = parser.parse_args()
 
     asyncio.run(run_server(args.cache, args.port, args.revision))
