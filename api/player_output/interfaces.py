@@ -275,14 +275,17 @@ def _jag_buf(capacity=32):
 # --- IF_OPENTOP (opcode 96, size 2) ---
 # Encoder: p2Alt2(interfaceId)
 
-def build_if_open_top(interface_id: int) -> bytes:
+def build_if_open_top(interface_id: int, *, revision: int = 239) -> bytes:
     """Build IF_OPENTOP payload.
 
     Opens the root/top-level interface (e.g. 161 for resizable gameframe).
-    Wire: p2Alt2(interfaceId)
+    Revision 239 uses p2Alt2 and revision 243 uses p2Alt3.
     """
     buf = _jag_buf(2)
-    buf.p2_alt2(interface_id)
+    if revision == 243:
+        buf.p2_alt3(interface_id)
+    else:
+        buf.p2_alt2(interface_id)
     return buf.to_bytes()
 
 
@@ -290,18 +293,23 @@ def build_if_open_top(interface_id: int) -> bytes:
 # Encoder: p2Alt3(interfaceId) + pCombinedIdAlt3(destCombined) + p1(type)
 
 def build_if_open_sub(interface_id: int, dest_interface: int,
-                      dest_component: int, sub_type: int = IF_OVERLAY) -> bytes:
+                      dest_component: int, sub_type: int = IF_OVERLAY, *, revision: int = 239) -> bytes:
     """Build IF_OPENSUB payload.
 
     Opens a sub-interface on a target component.
-    Wire: p2Alt3(interfaceId) + p4Alt3(destCombined) + p1(type)
+    Revision 239 uses p2Alt3, p4Alt3, p1. Revision 243 uses p2, p4, p1Alt3.
     type: 0=modal, 1=overlay
     """
     combined = pack_combined(dest_interface, dest_component)
     buf = _jag_buf(7)
-    buf.p2_alt3(interface_id)
-    buf.p4_alt3(combined)
-    buf.p1(sub_type)
+    if revision == 243:
+        buf.p2(interface_id)
+        buf.pdata(combined.to_bytes(4, "big"))
+        buf.p1_alt3(sub_type)
+    else:
+        buf.p2_alt3(interface_id)
+        buf.p4_alt3(combined)
+        buf.p1(sub_type)
     return buf.to_bytes()
 
 
@@ -375,31 +383,37 @@ def build_if_set_hide(interface_id: int, component_id: int, hidden: bool) -> byt
 
 def build_if_set_events_v2(interface_id: int, component_id: int,
                            start: int, end: int,
-                           events1: int, events2: int) -> bytes:
+                           events1: int, events2: int, *, revision: int = 239) -> bytes:
     """Build IF_SETEVENTS_V2 payload.
 
     Enables/disables button ops, targeting, and drag on a component range.
-    Wire: p2Alt2(end) + p4(events2) + p4Alt2(events1) + p2(start) + p4Alt3(combined)
 
     For convenience, use IfEvent.split(mask) to get (events1, events2) from a
     64-bit combined mask.
     """
     combined = pack_combined(interface_id, component_id)
     buf = _jag_buf(16)
-    buf.p2_alt2(end)
-    buf.p4(events2)
-    buf.p4_alt2(events1)
-    buf.p2(start)
-    buf.p4_alt3(combined)
+    if revision == 243:
+        buf.p4_alt2(events1)
+        buf.p2_alt2(start)
+        buf.pdata(combined.to_bytes(4, "little"))
+        buf.p2_alt1(end)
+        buf.pdata((events2 & 0xFFFFFFFF).to_bytes(4, "little"))
+    else:
+        buf.p2_alt2(end)
+        buf.p4(events2)
+        buf.p4_alt2(events1)
+        buf.p2(start)
+        buf.p4_alt3(combined)
     return buf.to_bytes()
 
 
 def build_if_set_events_from_mask(interface_id: int, component_id: int,
-                                  start: int, end: int, mask: int) -> bytes:
+                                  start: int, end: int, mask: int, *, revision: int = 239) -> bytes:
     """Convenience wrapper: takes a 64-bit IfEvent mask instead of split ints."""
     events1, events2 = IfEvent.split(mask)
     return build_if_set_events_v2(interface_id, component_id,
-                                  start, end, events1, events2)
+                                  start, end, events1, events2, revision=revision)
 
 
 # --- IF_SETOBJECT (opcode 106, size 10) ---
