@@ -355,6 +355,12 @@ class JagBuf:
         self.data[self.pos + 2] = value & 0xFF
         self.pos += 3
 
+    def p3_alt1(self, value):
+        """Little-endian 24-bit medium."""
+        self.p1(value)
+        self.p1(value >> 8)
+        self.p1(value >> 16)
+
     def p3_alt3(self, value):
         """RSProt p3Alt3 (JagexByteBufExtensions.kt:311): byte order
         [8, 16, 0] - middle, high, low."""
@@ -581,6 +587,15 @@ class JagBuf:
         raw = struct.unpack_from(">H", self.data, self.pos)[0]
         self.pos += 2
         return (((raw >> 8) - 128) & 0xFF) | ((raw & 0xFF) << 8)
+
+    def g3(self):
+        return (self.g1() << 16) | (self.g1() << 8) | self.g1()
+
+    def g3_alt2(self):
+        return (self.g1() << 16) | self.g1() | (self.g1() << 8)
+
+    def g3_alt3(self):
+        return (self.g1() << 8) | (self.g1() << 16) | self.g1()
 
     def g4(self):
         """Read signed big-endian int32."""
