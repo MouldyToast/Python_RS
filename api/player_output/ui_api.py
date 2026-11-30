@@ -170,7 +170,7 @@ def _message(session, text):
 
 def _runclientscript(session, script_id, *args):
     from api.player_output.output import _build_runclientscript
-    from net.protocol_defs_r239 import ServerProt
+    from net.protocol_defs_r243 import ServerProt
     _send_now(session, ServerProt.RUNCLIENTSCRIPT,
               _build_runclientscript(script_id, *args),
               f"CS2_{script_id}")
