@@ -146,63 +146,52 @@ def _synth_sound(session, synth_id):
 
 def _cam_moveto_v3(session, x, z, height, rate, rate2,
                    height_relative=False):
-    """CAM_MOVETO_V3 (147, 9) — rsprot wire:
-    p2(z) p1(heightRelative) p1(rate) p2Alt2(height) p2Alt1(x) p1Alt1(rate2)
-    """
     buf = JagBuf(capacity=9)
-    buf.p2(z)
-    buf.p1(1 if height_relative else 0)
-    buf.p1(rate)
-    buf.p2_alt2(height)
+    buf.p1_alt2(rate)
+    buf.p1_alt2(rate2)
+    buf.p1_alt1(1 if height_relative else 0)
     buf.p2_alt1(x)
-    buf.p1_alt1(rate2)
-    _pkt(session, ServerProt.CAM_MOVETO_V3, buf.to_bytes(),
+    buf.p2_alt1(height)
+    buf.p2_alt2(z)
+    _pkt(session, ServerProt243.CAM_MOVETO_V3, buf.to_bytes(),
          f"CAM_MOVETO_V3({x},{z} h={height} rate={rate},{rate2})")
 
 
 def _cam_lookat_v3(session, x, z, height, rate, rate2,
                    height_relative=False):
-    """CAM_LOOKAT_V3 (144, 9) — rsprot wire:
-    p1Alt3(heightRelative) p1Alt2(rate) p2(height) p2Alt3(z) p2(x) p1Alt3(rate2)
-    """
     buf = JagBuf(capacity=9)
-    buf.p1_alt3(1 if height_relative else 0)
-    buf.p1_alt2(rate)
-    buf.p2(height)
-    buf.p2_alt3(z)
+    buf.p2(z)
     buf.p2(x)
-    buf.p1_alt3(rate2)
-    _pkt(session, ServerProt.CAM_LOOKAT_V3, buf.to_bytes(),
+    buf.p2(height)
+    buf.p1(rate2)
+    buf.p1_alt1(rate)
+    buf.p1_alt1(1 if height_relative else 0)
+    _pkt(session, ServerProt243.CAM_LOOKAT_V3, buf.to_bytes(),
          f"CAM_LOOKAT_V3({x},{z} h={height} rate={rate},{rate2})")
 
 
 def _cam_shake_reset(session):
-    """CAM_SHAKE (103, 4) with all zeros = reset shake."""
-    buf = JagBuf(capacity=4)
-    buf.p1(0)  # axis
-    buf.p1(0)  # random
-    buf.p1(0)  # amplitude
-    buf.p1(0)  # rate
+    """Clear camera shake on each axis."""
     for axis in range(5):  # axes 0..4
         b = JagBuf(capacity=4)
         b.p1(axis)
         b.p1(0)
         b.p1(0)
         b.p1(0)
-        _pkt(session, ServerProt.CAM_SHAKE, b.to_bytes(),
+        _pkt(session, ServerProt243.CAM_SHAKE, b.to_bytes(),
              f"CAM_SHAKE_RESET(axis={axis})")
 
 
 def _cam_reset(session):
-    """CAM_RESET (3, 0) — no payload."""
-    _pkt(session, ServerProt.CAM_RESET, b"", "CAM_RESET")
+    """Reset the camera."""
+    _pkt(session, ServerProt243.CAM_RESET, b"", "CAM_RESET")
 
 
 def _cam_unlock(session, unlock=False):
-    """CAM_UNLOCK (131, 1) — pboolean."""
+    """Update the camera unlock flag."""
     buf = JagBuf(capacity=1)
-    buf.pboolean(unlock)
-    _pkt(session, ServerProt.CAM_UNLOCK, buf.to_bytes(),
+    buf.p1_alt2(int(unlock))
+    _pkt(session, ServerProt243.CAM_UNLOCK, buf.to_bytes(),
          f"CAM_UNLOCK({unlock})")
 
 
