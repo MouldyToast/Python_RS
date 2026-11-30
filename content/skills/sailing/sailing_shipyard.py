@@ -922,7 +922,7 @@ def _handle_customisation_close(session):
 # ═══════════════════════════════════════════════════════════════════
 
 def _handle_facility_build_trigger(session, payload, players):
-    """IF_SCRIPT_TRIGGER packet handler (opcode 56).
+    """Revision 243 IF_SCRIPT_TRIGGER packet handler.
     Routes 939:17 triggers to the facility build flow.
     Trigger args are (dbrow_id, flag) encoded as gVarInt2s."""
     from api.player_output.interfaces import decode_if_script_trigger
@@ -2179,11 +2179,11 @@ class SailingShipyardScript(PluginScript):
         on_if_close_id(bus, IF_CUSTOMISATION,
             lambda session, **kw: _handle_customisation_close(session))
 
-        # IF_SCRIPT_TRIGGER (opcode 56) — facility build from 939:17
-        from net.protocol_defs_r239 import ClientProt
+        # IF_SCRIPT_TRIGGER — facility build from 939:17
+        from net.protocol_defs_r243 import ClientProt
         server.packet_registry.register(
             ClientProt.IF_SCRIPT_TRIGGER[0],
-            _handle_facility_build_trigger)
+            _handle_facility_build_trigger, revision=243)
 
         # Shipyard manager — OPNPC3 (shop) + OPNPC4 (repair)
         on_op_npc(bus, 3, NPC_SHIPYARD_MANAGER,
