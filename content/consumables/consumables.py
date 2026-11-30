@@ -83,7 +83,7 @@ from api.mechanics.toxins.player_poison import (
     weaken_venom,
 )
 from engine.game.inv import INV_WORN, _get_inv, get_inv, inv_add, inv_send
-from net.protocol_defs_r239 import ServerProt
+from net.protocol_defs_r243 import ServerProt
 
 from content.consumables.consumable_defs import (
     AGI, ATT, DEF, DEFAULT, FOODS, HP, INEDIBLE_FOODS, MAG, POTIONS,
