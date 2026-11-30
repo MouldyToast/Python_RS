@@ -757,27 +757,18 @@ def cmd_playsound(session, server, args):
 
 
 @command("rawsound", usage="<14 hex chars>",
-         help="SOUND_AREA with a literal payload. ::rawsound 2d2d2d2d2d2d2d")
+         help="Send a literal seven-byte revision 243 SOUND_AREA payload.")
 def cmd_rawsound(session, server, args):
-    """Send SOUND_AREA with an arbitrary 7-byte payload.
+    """Send seven literal revision 243 SOUND_AREA payload bytes.
 
-    Bypasses _build_sound_area entirely so the field layout itself can be
-    tested. The ZONE_HDR is built normally against the caller's own tile,
-    so the zone pointer is always valid and only the payload is in
-    question.
-
-    Expect to lose the client on any payload that reproduces the bug -
-    one account, not two.
-
-    See sound_area_crash_patch_v2 for what the results mean. The short
-    version: 2d2d2d2d2d2d2d makes every 2-byte window a valid synth
-    group, so surviving it indicts the field order and crashing on it
-    exonerates the field order.
+    Field order is id (p2Alt2), size (p1Alt1), loops (p1Alt1),
+    radius (p1Alt3), local coordinate (p1), and delay (p1).
+    The server supplies the enclosure header and nested index.
     """
     if not args:
         raise CommandError("Usage: ::rawsound <14 hex chars>")
     from engine.game import loc_world as lw
-    from net.protocol_defs_r239 import ServerProt
+    from net.protocol_defs_r243 import ServerProt
     hexstr = args[0].replace(" ", "").lower()
     try:
         payload = bytes.fromhex(hexstr)
@@ -785,13 +776,10 @@ def cmd_rawsound(session, server, args):
         raise CommandError(f"Not hex: {args[0]}")
     if len(payload) != 7:
         raise CommandError(
-            f"SOUND_AREA is a fixed 7-byte packet; got {len(payload)}. "
-            f"A wrong length desyncs the stream and the crash you get "
-            f"back will not be the one you are chasing.")
+            f"SOUND_AREA needs exactly 7 payload bytes, got {len(payload)}.")
 
     x, z, level = session.cur_x, session.cur_z, session.cur_level
-    # Log the windows before sending - the client is about to die and
-    # this is the line that makes the result readable afterwards.
+    # Log the raw bytes and adjacent 16-bit values for diagnostic comparison.
     windows = [(payload[i] << 8) | payload[i + 1] for i in range(6)]
     logger.info(f"[{session.username}] ::rawsound {payload.hex()} at "
                 f"({x},{z}) level={level} 2-byte windows={windows}")
