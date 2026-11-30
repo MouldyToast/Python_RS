@@ -320,7 +320,7 @@ def sail_block(session, region, ops):
             _, (tx, tz), spotanim_id = op
             lx, lz = instance_coord(boat_type, region, tx, tz)
             from content.skills.sailing.sailing_trim import _build_map_anim
-            packets.append((ServerProt.MAP_ANIM,
+            packets.append((ServerProt243.MAP_ANIM,
                             _build_map_anim(lx, lz, spotanim_id),
                             f"WE_MAP_ANIM({spotanim_id}@{lx},{lz})"))
         else:
