@@ -199,7 +199,7 @@ def handle_resume_stringdialog(session, payload, players):
 
 def register_dialog_packets(server):
     reg = server.packet_registry
-    reg.register(ClientProt.RESUME_PAUSEBUTTON[0], handle_resume_pausebutton, revision=243)
-    reg.register(ClientProt.RESUME_P_STRINGDIALOG[0], handle_resume_stringdialog, revision=243)
+    reg.register(ClientProt.RESUME_PAUSEBUTTON[0], handle_resume_pausebutton)
+    reg.register(ClientProt.RESUME_P_STRINGDIALOG[0], handle_resume_stringdialog)
     logger.info("dialog packets registered (RESUME_PAUSEBUTTON, "
                 "RESUME_P_STRINGDIALOG)")
