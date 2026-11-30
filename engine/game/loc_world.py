@@ -380,7 +380,7 @@ def _send_loc_add_to(session, loc_id, x, z, level, shape, angle):
 
 def _send_synth_sound(session, synth_id):
     """Send SYNTH_SOUND — player-targeted sound, no zone header needed."""
-    _send(session, ServerProt.SYNTH_SOUND,
+    _send(session, ServerProt243.SYNTH_SOUND,
           _build_synth_sound(synth_id),
           f"SYNTH_SOUND(synth={synth_id})")
 
