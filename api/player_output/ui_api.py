@@ -163,7 +163,7 @@ def translate_target(session, dest_if, dest_child):
 
 def _message(session, text):
     from api.player_output.output import _build_message_game
-    from net.protocol_defs_r239 import ServerProt
+    from net.protocol_defs_r243 import ServerProt
     _send_now(session, ServerProt.MESSAGE_GAME,
               _build_message_game(text), "MESSAGE_GAME")
 
