@@ -49,7 +49,6 @@ from api.player_output.output import (
     _build_runclientscript, _build_midi_song_v2,
 )
 from net.packet_framing import JagBuf
-from net.protocol_defs_r239 import ServerProt
 from net.protocol_defs_r243 import ServerProt as ServerProt243
 from engine.game.player_queue import queue_action, delay
 from engine.game.movement import telejump
@@ -707,7 +706,7 @@ def _build_shipyard_deck_locs(region, boat_type, session, boat_slot):
     for level in (0, 1, 2, 3):
         zone_keys = sorted(k for k in by_level_zone if k[0] == level)
         if not zone_keys:
-            packets.append((ServerProt.UPDATE_ZONE_FULL_FOLLOWS,
+            packets.append((ServerProt243.UPDATE_ZONE_FULL_FOLLOWS,
                             _build_zone_full_header_at(base_x, base_z,
                                                        base_x, base_z,
                                                        level),
@@ -715,7 +714,7 @@ def _build_shipyard_deck_locs(region, boat_type, session, boat_slot):
             continue
         for zone_key in zone_keys:
             _, zx_abs, zz_abs = zone_key
-            packets.append((ServerProt.UPDATE_ZONE_FULL_FOLLOWS,
+            packets.append((ServerProt243.UPDATE_ZONE_FULL_FOLLOWS,
                             _build_zone_full_header_at(base_x, base_z,
                                                        zx_abs, zz_abs,
                                                        level),
@@ -1121,7 +1120,7 @@ def _facility_build_commit(session, boat_type, boat_slot, hotspot,
                                    op_flags=0b10000, revision=revision)
 
     _send_we_zone_block(session, [
-        (ServerProt.UPDATE_ZONE_PARTIAL_FOLLOWS, zone_hdr,
+        (ServerProt243.UPDATE_ZONE_PARTIAL_FOLLOWS, zone_hdr,
          f"WE_ZONE_HDR(facility@{hx},{hz})"),
         (*loc_clear,
          f"WE_LOC_ADD({facility.loc_id}@{hx},{hz} clear@rot={hs_def.rotation})"),
@@ -1342,7 +1341,7 @@ def _facility_remove_commit(session, boat_type, boat_slot, hotspot):
                                        hs_def.rotation, revision=revision)
 
     _send_we_zone_block(session, [
-        (ServerProt.UPDATE_ZONE_PARTIAL_FOLLOWS, zone_hdr,
+        (ServerProt243.UPDATE_ZONE_PARTIAL_FOLLOWS, zone_hdr,
          f"WE_ZONE_HDR(remove@{hx},{hz})"),
         (*loc_clear,
          f"WE_LOC_ADD({hs_def.loc_id}@{hx},{hz} clear)"),
@@ -1914,11 +1913,11 @@ def _shipyard_disembark_tick1(session):
         helm_inactive = boat_type.helm.loc_inactive
         hx, hz = _instance_coord(boat_type, region, helm_x, helm_z)
         _send_we_zone_block(session, [
-            (ServerProt.UPDATE_ZONE_PARTIAL_FOLLOWS,
+            (ServerProt243.UPDATE_ZONE_PARTIAL_FOLLOWS,
              _build_zone_header_at(region.base_x, region.base_z,
                                    hx, hz, 1),
              "WE_ZONE_HDR(helm)"),
-            (ServerProt.LOC_ANIM,
+            (ServerProt243.LOC_ANIM,
              _build_loc_anim(hx, hz, 10, 0, helm_inactive),
              f"WE_LOC_ANIM(helm,{helm_inactive})"),
         ])
