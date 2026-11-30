@@ -2183,7 +2183,7 @@ class SailingShipyardScript(PluginScript):
         from net.protocol_defs_r243 import ClientProt
         server.packet_registry.register(
             ClientProt.IF_SCRIPT_TRIGGER[0],
-            _handle_facility_build_trigger, revision=243)
+            _handle_facility_build_trigger)
 
         # Shipyard manager — OPNPC3 (shop) + OPNPC4 (repair)
         on_op_npc(bus, 3, NPC_SHIPYARD_MANAGER,
