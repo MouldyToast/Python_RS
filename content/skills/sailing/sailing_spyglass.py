@@ -226,7 +226,7 @@ def _hide_ops(session, hide=True):
 
 def _if_set_hide(session, comp, hidden):
     """Send IF_SETHIDE for a component."""
-    _pkt(session, ServerProt.IF_SETHIDE,
+    _pkt(session, ServerProt243.IF_SETHIDE,
          build_if_set_hide(comp[0], comp[1], hidden),
          f"IF_SETHIDE({comp[0]}:{comp[1]}={hidden})")
 
@@ -606,7 +606,7 @@ def _spyglass_tick2(session):
     """Tick 2: Fade to black."""
     # Clear fade text
     from api.player_output.interfaces import build_if_set_text
-    _pkt(session, ServerProt.IF_SETTEXT,
+    _pkt(session, ServerProt243.IF_SETTEXT,
          build_if_set_text(COMP_FADE_MSG[0], COMP_FADE_MSG[1], ""),
          "FADE_TEXT_CLEAR")
 
@@ -748,7 +748,7 @@ def _spyglass_tick27(session):
 
     # Fade from black
     from api.player_output.interfaces import build_if_set_text
-    _pkt(session, ServerProt.IF_SETTEXT,
+    _pkt(session, ServerProt243.IF_SETTEXT,
          build_if_set_text(COMP_FADE_MSG[0], COMP_FADE_MSG[1], ""),
          "FADE_TEXT_CLEAR_EXIT")
     _open_sub(session, IF_FADE_OVERLAY,
@@ -834,10 +834,10 @@ def _on_spyglass_examine(session, slot=-1, obj_id=-1, op=-1, **_):
     _pkt(session, ServerProt243.IF_SETEVENTS_V2,
          build_if_set_events_from_mask(193, 0, 0, 1, IfEvent.PauseButton),
          "OBJECTBOX_EVENTS")
-    _pkt(session, ServerProt.IF_SETOBJECT,
+    _pkt(session, ServerProt243.IF_SETOBJECT,
          build_if_set_object(193, 1, OBJ_SPYGLASS, 400),
          "OBJECTBOX_ITEM")
-    _pkt(session, ServerProt.IF_SETTEXT,
+    _pkt(session, ServerProt243.IF_SETTEXT,
          build_if_set_text(193, 2, _SPYGLASS_DESC),
          "OBJECTBOX_TEXT")
 
