@@ -318,53 +318,50 @@ def build_if_close_sub(interface_id: int, component_id: int) -> bytes:
     return buf.to_bytes()
 
 
-# --- IF_MOVESUB (opcode 123, size 8) ---
-# Encoder: pCombinedIdAlt1(destCombined) + pCombinedId(srcCombined)
+# --- IF_MOVESUB (opcode 77, size 8) ---
 
 def build_if_move_sub(src_interface: int, src_component: int,
                       dest_interface: int, dest_component: int) -> bytes:
     """Build IF_MOVESUB payload.
 
     Moves a sub-interface from one target to another.
-    Wire: p4Alt1(destCombined) + p4(srcCombined)
+    Wire: p4(destCombined) + p4(srcCombined)
     """
     src_combined = pack_combined(src_interface, src_component)
     dest_combined = pack_combined(dest_interface, dest_component)
     buf = _jag_buf(8)
-    buf.p4_alt1(dest_combined)
-    buf.p4(src_combined)
+    buf.pdata(dest_combined.to_bytes(4, "big"))
+    buf.pdata(src_combined.to_bytes(4, "big"))
     return buf.to_bytes()
 
 
-# --- IF_SETTEXT (opcode 80, VAR_SHORT) ---
-# Encoder: pjstr(text) + pCombinedIdAlt2(combined)
+# --- IF_SETTEXT (opcode 100, VAR_SHORT) ---
 
 def build_if_set_text(interface_id: int, component_id: int, text: str) -> bytes:
     """Build IF_SETTEXT payload.
 
     Sets text on a component.
-    Wire: pjstr(text) + p4Alt2(combined)
+    Wire: p4(combined) + pjstr(text)
     """
     combined = pack_combined(interface_id, component_id)
     buf = _jag_buf(len(text) + 5)
+    buf.pdata(combined.to_bytes(4, "big"))
     buf.pjstr(text)
-    buf.p4_alt2(combined)
     return buf.to_bytes()
 
 
-# --- IF_SETHIDE (opcode 63, size 5) ---
-# Encoder: pCombinedIdAlt3(combined) + p1Alt1(hidden)
+# --- IF_SETHIDE (opcode 5, size 5) ---
 
 def build_if_set_hide(interface_id: int, component_id: int, hidden: bool) -> bytes:
     """Build IF_SETHIDE payload.
 
     Shows or hides a component.
-    Wire: p4Alt3(combined) + p1Alt1(1 if hidden else 0)
+    Wire: p4Alt3(combined) + p1(hidden)
     """
     combined = pack_combined(interface_id, component_id)
     buf = _jag_buf(5)
     buf.p4_alt3(combined)
-    buf.p1_alt1(1 if hidden else 0)
+    buf.p1(1 if hidden else 0)
     return buf.to_bytes()
 
 
@@ -399,54 +396,51 @@ def build_if_set_events_from_mask(interface_id: int, component_id: int,
                                   start, end, events1, events2)
 
 
-# --- IF_SETOBJECT (opcode 106, size 10) ---
-# Encoder: pCombinedIdAlt2(combined) + p2Alt2(obj) + p4(count)
+# --- IF_SETOBJECT (opcode 52, size 10) ---
 
 def build_if_set_object(interface_id: int, component_id: int,
                         obj_id: int, count: int) -> bytes:
     """Build IF_SETOBJECT payload.
 
     Sets an item model on a component.
-    Wire: p4Alt2(combined) + p2Alt2(objId) + p4(count)
+    Wire: p4Alt3(count) + p4Alt1(combined) + p2Alt2(objId)
     """
     combined = pack_combined(interface_id, component_id)
     buf = _jag_buf(10)
-    buf.p4_alt2(combined)
+    buf.p4_alt3(count)
+    buf.pdata(combined.to_bytes(4, "little"))
     buf.p2_alt2(obj_id)
-    buf.p4(count)
     return buf.to_bytes()
 
 
-# --- IF_SETANIM (opcode 59, size 6) ---
-# Encoder: pCombinedIdAlt1(combined) + p2Alt1(anim)
+# --- IF_SETANIM (opcode 34, size 6) ---
 
 def build_if_set_anim(interface_id: int, component_id: int, anim_id: int) -> bytes:
     """Build IF_SETANIM payload.
 
     Sets an animation on a component (e.g. chathead expression).
-    Wire: p4Alt1(combined) + p2Alt1(animId)
+    Wire: p4(combined) + p2Alt1(animId)
     """
     combined = pack_combined(interface_id, component_id)
     buf = _jag_buf(6)
-    buf.p4_alt1(combined)
+    buf.pdata(combined.to_bytes(4, "big"))
     buf.p2_alt1(anim_id)
     return buf.to_bytes()
 
 
-# --- IF_SETNPCHEAD (opcode 84, size 6) ---
-# Encoder: pCombinedId(combined) + p2Alt3(npcId)
+# --- IF_SETNPCHEAD (opcode 127, size 6) ---
 
 def build_if_set_npc_head(interface_id: int, component_id: int,
                           npc_id: int) -> bytes:
     """Build IF_SETNPCHEAD payload.
 
     Sets an NPC chathead model on a component.
-    Wire: p4(combined) + p2Alt3(npcId)
+    Wire: p4(combined) + p2(npcId)
     """
     combined = pack_combined(interface_id, component_id)
     buf = _jag_buf(6)
-    buf.p4(combined)
-    buf.p2_alt3(npc_id)
+    buf.pdata(combined.to_bytes(4, "big"))
+    buf.p2(npc_id)
     return buf.to_bytes()
 
 
@@ -499,20 +493,19 @@ def build_if_set_model_v2(interface_id: int, component_id: int,
     return buf.to_bytes()
 
 
-# --- IF_SETPOSITION (opcode 102, size 8) ---
-# Encoder: p2Alt3(y) + pCombinedIdAlt2(combined) + p2Alt3(x)
+# --- IF_SETPOSITION (opcode 50, size 8) ---
 
 def build_if_set_position(interface_id: int, component_id: int,
                           x: int, y: int) -> bytes:
     """Build IF_SETPOSITION payload.
 
-    Wire: p2Alt3(y) + p4Alt2(combined) + p2Alt3(x)
+    Wire: p2Alt1(x) + p4Alt1(combined) + p2Alt3(y)
     """
     combined = pack_combined(interface_id, component_id)
     buf = _jag_buf(8)
+    buf.p2_alt1(x)
+    buf.pdata(combined.to_bytes(4, "little"))
     buf.p2_alt3(y)
-    buf.p4_alt2(combined)
-    buf.p2_alt3(x)
     return buf.to_bytes()
 
 
