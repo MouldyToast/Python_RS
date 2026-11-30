@@ -854,18 +854,15 @@ def _g_varint2s(data, pos):
 
 
 def decode_if_script_trigger(data: bytes) -> dict:
-    """Decode IF_SCRIPT_TRIGGER (opcode 56, var_short).
+    """Decode revision 243 IF_SCRIPT_TRIGGER and preserve the argument bytes."""
+    from net.packet_framing import JagBuf
 
-    Rev-239 wire (RSProt IfScriptTriggerDecoder, non-@Consistent):
-      g2Alt3(sub) + g2(obj) + g4Alt1(combined) + g4Alt1(crc)
-      + typed trigger args encoded as gVarInt2s per int param.
-    """
-    raw_sub = struct.unpack_from(">H", data, 0)[0]
-    sub = (((raw_sub >> 8) - 128) & 0xFF) | ((raw_sub & 0xFF) << 8)
-    obj = struct.unpack_from(">H", data, 2)[0]
-    combined = struct.unpack_from("<I", data, 4)[0]
-    crc = struct.unpack_from("<i", data, 8)[0]
-    payload = data[12:]
+    buf = JagBuf(data)
+    obj = buf.g2()
+    sub = buf.g2_alt2()
+    combined = buf.g4_alt3()
+    crc = buf.g4_alt2()
+    payload = data[buf.pos:]
     iface = (combined >> 16) & 0xFFFF
     comp = combined & 0xFFFF
     trigger_args = []
