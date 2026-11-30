@@ -40,15 +40,13 @@ logger = logging.getLogger("rsprox.sailing.trim")
 
 def _build_map_anim(abs_x, abs_z, spotanim_id, height=0, delay=0):
     """MAP_ANIM payload (6 bytes).
-    Wire (rev 239, MapAnimEncoder):
-      p1(height) p2_alt1(id) p2_alt1(delay) p1(coordInZonePacked).
     coordInZonePacked = (x & 7) << 4 | (z & 7)."""
     from net.packet_framing import JagBuf
     buf = JagBuf(capacity=6)
     buf.p1(height)
-    buf.p2_alt1(spotanim_id)
+    buf.p2_alt3(spotanim_id)
+    buf.p1_alt2(((abs_x & 7) << 4) | (abs_z & 7))
     buf.p2_alt1(delay)
-    buf.p1(((abs_x & 7) << 4) | (abs_z & 7))
     return buf.to_bytes()
 
 
@@ -177,7 +175,7 @@ def handle_trim(session, info, server):
     # 1. Message + XP
     # Real game sends this as type=spam (5), not gamemessage (0)
     from api.player_output.output import _build_message_game, _send
-    from net.protocol_defs_r239 import ServerProt
+    from net.protocol_defs_r243 import ServerProt
     _send(session, ServerProt.MESSAGE_GAME,
           _build_message_game("You trim the sails, catching the wind for a burst of speed!", msg_type=5),
           "MESSAGE_GAME")
