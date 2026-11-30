@@ -375,9 +375,9 @@ def _play_npc_anim(st, npc, seq_id, prio, delay=0):
 # Wire builders moved verbatim from game_server.py (S3 rider G2)
 # ===========================================================================
 
-def _build_if_opensub(sub_if_id, dest_if_id, dest_child_id, if_type=1, *, revision=239):
+def _build_if_opensub(sub_if_id, dest_if_id, dest_child_id, if_type=1):
     """Build IF_OPENSUB payload - delegates to interfaces.build_if_open_sub."""
-    return build_if_open_sub(sub_if_id, dest_if_id, dest_child_id, if_type, revision=revision)
+    return build_if_open_sub(sub_if_id, dest_if_id, dest_child_id, if_type)
 
 
 def _build_update_stat(stat_id, current_level, xp, invisible_boost=0, *, revision=239):
