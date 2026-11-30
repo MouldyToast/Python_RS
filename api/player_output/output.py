@@ -155,7 +155,7 @@ def _msg(session, text):
     Canonical chunking body, moved here from api/cheat/commands.py
     (batch 1, move #2) - commands.py re-exports it for its five
     importers."""
-    from net.protocol_defs_r239 import ServerProt
+    from net.protocol_defs_r243 import ServerProt
     text = str(text)
     chunks = []
     while len(text) > 200:
@@ -171,11 +171,11 @@ def _msg(session, text):
 
 
 def _synth_sound(session, synth_id, loops=1, delay=0):
-    """SYNTH_SOUND (opcode 77, 5B) - rsprot SynthSoundEncoder."""
+    """SYNTH_SOUND (5B) - rsprot SynthSoundEncoder."""
     if synth_id is None:
         return
     from net.packet_framing import JagBuf
-    from net.protocol_defs_r239 import ServerProt
+    from net.protocol_defs_r243 import ServerProt
     buf = JagBuf(capacity=5)
     buf.p2(synth_id & 0xFFFF)
     buf.p1(loops & 0xFF)
@@ -237,25 +237,25 @@ def _observers_of(x, z, level):
 def _send_proj_anim(session, travel_spot, cfg, end_time,
                     src_index, src_x, src_z, dst_index, dst_x, dst_z,
                     level=0):
-    """PROJANIM_SPECIFIC_V4 (opcode 48, 27B) - broadcast to every
+    """PROJANIM_SPECIFIC_V4 (27B) - broadcast to every
     session in visual range of the launch tile. `session` is the
     acting/anchor session; delivery filters on ITS plane (callers do
     not reliably pass `level`, which only feeds the packed coords)."""
     from net.packet_framing import JagBuf
-    from net.protocol_defs_r239 import ServerProt
+    from net.protocol_defs_r243 import ServerProt
     start_h, end_h, delay, angle, _adj, progress, _mult = cfg
     buf = JagBuf(capacity=27)
-    buf.p2_alt2(delay & 0xFFFF)
-    buf.p2_alt2(end_time & 0xFFFF)
-    buf.p2_alt3(start_h & 0xFFFF)
-    buf.p2_alt3(end_h & 0xFFFF)
-    buf.p1_alt3(angle & 0xFF)
-    buf.p4_alt1(_coord_packed(level, src_x, src_z))
-    buf.p2_alt3(progress & 0xFFFF)
-    buf.p2_alt1(travel_spot & 0xFFFF)
     buf.p4_alt1(_coord_packed(level, dst_x, dst_z))
-    buf.p3_alt3(src_index & 0xFFFFFF)
-    buf.p3(dst_index & 0xFFFFFF)
+    buf.p4(_coord_packed(level, src_x, src_z))
+    buf.p1_alt1(angle & 0xFF)
+    buf.p3_alt2(dst_index & 0xFFFFFF)
+    buf.p2(delay & 0xFFFF)
+    buf.p2_alt3(travel_spot & 0xFFFF)
+    buf.p2_alt3(start_h & 0xFFFF)
+    buf.p3_alt1(src_index & 0xFFFFFF)
+    buf.p2_alt3(end_time & 0xFFFF)
+    buf.p2_alt3(end_h & 0xFFFF)
+    buf.p2_alt2(progress & 0xFFFF)
     payload = buf.to_bytes()
     for s in (_observers_of(src_x, src_z, session.cur_level)
               or (session,)):
@@ -264,18 +264,16 @@ def _send_proj_anim(session, travel_spot, cfg, end_time,
 
 
 def _send_map_anim(session, spot_id, x, z, height=0, delay=0):
-    """MAP_ANIM_SPECIFIC (opcode 90, 8B) - spotanim anchored on a TILE
+    """MAP_ANIM_SPECIFIC (8B) - spotanim anchored on a TILE
     (telegrab catch, splash-on-ground, ...). Broadcast to every
     session whose build area contains the tile on the acting session's
-    plane. Wire format from rsprot osrs-239 MapAnimSpecificEncoder:
-    p1Alt2(height) + p2Alt2(id) + p3Alt2(coordInBuildAreaPacked) +
-    p2Alt2(delay). The coord is BUILD-AREA-relative and therefore
+    plane. The coordinate is BUILD-AREA-relative and therefore
     packed PER OBSERVER (CoordInBuildArea.packedMedium:
     (x&0xF8)<<16 | (z&0xF8)<<8 | (x&7)<<4 | (z&7)); the build-area
     origin is 6 zones back from build_center - the _observers_of
     contract."""
     from net.packet_framing import JagBuf
-    from net.protocol_defs_r239 import ServerProt
+    from net.protocol_defs_r243 import ServerProt
     for s in (_observers_of(x, z, session.cur_level) or (session,)):
         bx = x - ((((s.build_center_x >> 3) - 6) << 3))
         bz = z - ((((s.build_center_z >> 3) - 6) << 3))
@@ -284,28 +282,28 @@ def _send_map_anim(session, spot_id, x, z, height=0, delay=0):
         packed = (((bx & 0xF8) << 16) | ((bz & 0xF8) << 8)
                   | ((bx & 7) << 4) | (bz & 7))
         buf = JagBuf(capacity=8)
-        buf.p1_alt2(height & 0xFF)
-        buf.p2_alt2(spot_id & 0xFFFF)
-        buf.p3_alt2(packed & 0xFFFFFF)
-        buf.p2_alt2(delay & 0xFFFF)
+        buf.p3_alt3(packed & 0xFFFFFF)
+        buf.p1(height & 0xFF)
+        buf.p2(delay & 0xFFFF)
+        buf.p2_alt3(spot_id & 0xFFFF)
         _send(s, ServerProt.MAP_ANIM_SPECIFIC, buf.to_bytes(),
               f"MAP_ANIM(spot {spot_id})")
 
 
 def _send_npc_spotanim(session, npc_index, spot_id, height=0, delay=0,
                        slot=0):
-    """NPC_SPOTANIM_SPECIFIC (opcode 101, 9B) - broadcast to every
+    """NPC_SPOTANIM_SPECIFIC (9B) - broadcast to every
     session in visual range, anchored on the acting session's tile
     (the NPC is within combat range of it at every call site).
     `slot` selects which of the client's 256 spotanim slots to write;
     two spotanims on different slots render simultaneously."""
     from net.packet_framing import JagBuf
-    from net.protocol_defs_r239 import ServerProt
+    from net.protocol_defs_r243 import ServerProt
     buf = JagBuf(capacity=9)
-    buf.p1_alt1(slot & 0xFF)
-    buf.p2(npc_index & 0xFFFF)
+    buf.p2_alt3(npc_index & 0xFFFF)
+    buf.p4(((height & 0xFFFF) << 16) | (delay & 0xFFFF))
     buf.p2(spot_id & 0xFFFF)
-    buf.p4_alt2(((height & 0xFFFF) << 16) | (delay & 0xFFFF))
+    buf.p1_alt3(slot & 0xFF)
     payload = buf.to_bytes()
     for s in (_observers_of(session.cur_x, session.cur_z,
                             session.cur_level)
@@ -315,17 +313,17 @@ def _send_npc_spotanim(session, npc_index, spot_id, height=0, delay=0,
 
 
 def _send_player_spotanim(session, spot_id, height=0, delay=0, slot=0):
-    """PLAYER_SPOTANIM_SPECIFIC (opcode 72, 9B) - spotanim ON
+    """PLAYER_SPOTANIM_SPECIFIC (9B) - spotanim ON
     `session`'s player, broadcast to every session in visual range.
     `slot` selects which of the client's 256 spotanim slots to write;
     two spotanims on different slots render simultaneously."""
     from net.packet_framing import JagBuf
-    from net.protocol_defs_r239 import ServerProt
+    from net.protocol_defs_r243 import ServerProt
     buf = JagBuf(capacity=9)
-    buf.p2_alt2(spot_id & 0xFFFF)
-    buf.p4(((height & 0xFFFF) << 16) | (delay & 0xFFFF))
     buf.p1_alt3(slot & 0xFF)
-    buf.p2(session.player_index & 0xFFFF)
+    buf.p2_alt1(spot_id & 0xFFFF)
+    buf.p4_alt3(((height & 0xFFFF) << 16) | (delay & 0xFFFF))
+    buf.p2_alt1(session.player_index & 0xFFFF)
     payload = buf.to_bytes()
     for s in (_observers_of(session.cur_x, session.cur_z,
                             session.cur_level)
@@ -434,29 +432,26 @@ def _build_runclientscript(script_id, *args):
 
 def _build_midi_song_v2(midi_id, fade_out_delay=0, fade_out_speed=0,
                         fade_in_delay=0, fade_in_speed=0):
-    """MIDI_SONG_V2 (opcode 35, 10 bytes). Wire order from rsprot
-    MidiSongV2Encoder: p2Alt1(fadeInDelay) p2(fadeOutDelay)
-    p2Alt3(id) p2(fadeInSpeed) p2Alt3(fadeOutSpeed)."""
+    """Build the revision 243 MIDI_SONG_V2 payload."""
     b = _JagBuf(capacity=10)
-    b.p2_alt1(fade_in_delay & 0xFFFF)
-    b.p2(fade_out_delay & 0xFFFF)
-    b.p2_alt3(midi_id & 0xFFFF)
-    b.p2(fade_in_speed & 0xFFFF)
+    b.p2_alt1(midi_id & 0xFFFF)
     b.p2_alt3(fade_out_speed & 0xFFFF)
+    b.p2_alt3(fade_in_delay & 0xFFFF)
+    b.p2_alt3(fade_in_speed & 0xFFFF)
+    b.p2_alt2(fade_out_delay & 0xFFFF)
     return b.to_bytes()
 
 
 def _build_midi_song_stop(fade_out_delay=0, fade_out_speed=20):
-    """MIDI_SONG_STOP (opcode 0, 4 bytes). Wire from rsprot
-    MidiSongStopEncoder: p2Alt3(fadeOutDelay) p2Alt3(fadeOutSpeed)."""
+    """Build the revision 243 MIDI_SONG_STOP payload."""
     b = _JagBuf(capacity=4)
+    b.p2_alt1(fade_out_speed & 0xFFFF)
     b.p2_alt3(fade_out_delay & 0xFFFF)
-    b.p2_alt3(fade_out_speed & 0xFFFF)
     return b.to_bytes()
 
 
 def _build_message_game(msg, msg_type=0, name=None):
-    """Build MESSAGE_GAME payload (rev 239 wire format).
+    """Build MESSAGE_GAME payload.
 
     Wire: pSmart1or2(type) + p1(hasName) + [pjstr(name)] + pjstr(msg)
     """
