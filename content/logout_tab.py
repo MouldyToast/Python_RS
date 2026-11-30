@@ -6,7 +6,7 @@ tab_content._install_logout().
 
 OpenRune equivalent: content/interfaces/logout-tab/ (LogoutTabScript).
 
-LOGOUT (opcode 57, no payload) tells the client to return to the
+LOGOUT (no payload) tells the client to return to the
 login screen; the server then tears the session down. World switcher
 opens worldswitcher (69) into the sidemodal as a Modal — OpenRune
 ifOpenSide.
@@ -34,7 +34,7 @@ class LogoutTabPlugin(PluginScript):
         sidemodal = components.toplevel_osrs_stretch_sidemodal
 
         def do_logout(session, op, sub=-1, **_):
-            from net.protocol_defs_r239 import ServerProt
+            from net.protocol_defs_r243 import ServerProt
             _send_now(session, ServerProt.LOGOUT, b"", "LOGOUT")
             session.logged_in = False   # read loop tears the session down
             logger.info(f"[{session.username}] logout requested")
