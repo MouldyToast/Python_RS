@@ -193,7 +193,7 @@ def _close_sub(session, dest_if, dest_child, ctx):
 
 
 def _set_text(session, comp, text):
-    from net.protocol_defs_r239 import ServerProt
+    from net.protocol_defs_r243 import ServerProt
     _send_now(session, ServerProt.IF_SETTEXT,
               build_if_set_text(comp[0], comp[1], text),
               f"IF_SETTEXT({comp[0]}:{comp[1]})")
