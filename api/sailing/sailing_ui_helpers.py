@@ -30,8 +30,7 @@ from api.player_output.interfaces import (
 )
 from api.player_output.output import _build_midi_song_v2
 from net.packet_framing import JagBuf
-from net.protocol_defs_r239 import ServerProt
-from net.protocol_defs_r243 import ServerProt as ServerProt243
+from net.protocol_defs_r243 import ServerProt
 
 logger = logging.getLogger("rsprox.sailing.ui")
 
@@ -58,13 +57,13 @@ def _flush_varps(session):
 
 
 def _if_sethide(session, iface, child, hidden):
-    _pkt(session, ServerProt243.IF_SETHIDE,
+    _pkt(session, ServerProt.IF_SETHIDE,
          build_if_set_hide(iface, child, hidden),
          f"IF_SETHIDE({iface}:{child}={hidden})")
 
 
 def _if_settext(session, iface, child, text):
-    _pkt(session, ServerProt243.IF_SETTEXT,
+    _pkt(session, ServerProt.IF_SETTEXT,
          build_if_set_text(iface, child, text),
          f"IF_SETTEXT({iface}:{child})")
 
@@ -81,7 +80,7 @@ def _play_music(session, midi_id):
         MUSIC_FADE_OUT_DELAY, MUSIC_FADE_OUT_SPEED,
         MUSIC_FADE_IN_DELAY, MUSIC_FADE_IN_SPEED,
     )
-    _pkt(session, ServerProt243.MIDI_SONG_V2,
+    _pkt(session, ServerProt.MIDI_SONG_V2,
          _build_midi_song_v2(midi_id,
                              MUSIC_FADE_OUT_DELAY, MUSIC_FADE_OUT_SPEED,
                              MUSIC_FADE_IN_DELAY, MUSIC_FADE_IN_SPEED),
@@ -92,7 +91,7 @@ def _if_setevents(session, iface, child, start, end, *ops):
     mask = 0
     for op in ops:
         mask |= op
-    _pkt(session, ServerProt243.IF_SETEVENTS_V2,
+    _pkt(session, ServerProt.IF_SETEVENTS_V2,
          build_if_set_events_from_mask(iface, child, start=start, end=end,
                                        mask=mask),
          f"IF_SETEVENTS({iface}:{child})")
