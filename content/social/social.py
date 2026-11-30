@@ -40,7 +40,7 @@ Revision 243 client→server social packets:
 """
 import logging
 from net.packet_framing import JagBuf
-from net.protocol_defs_r239 import ServerProt
+from net.protocol_defs_r243 import ServerProt
 from net.protocol_defs_r243 import ClientProt
 from net.player_info import PlayerInfoState
 from api.player_output.output import _build_message_game
@@ -480,8 +480,8 @@ def handle_set_chatfiltersettings(session, payload, players_dict=None):
 
     # Echo CHAT_FILTER_SETTINGS (public + trade)
     cf_buf = JagBuf(capacity=2)
-    cf_buf.p1_alt1(public_filter)
-    cf_buf.p1_alt3(trade_filter)
+    cf_buf.p1_alt2(public_filter)
+    cf_buf.p1(trade_filter)
     pkt = session.packet_writer.send_raw(
         ServerProt.CHAT_FILTER_SETTINGS, cf_buf.to_bytes(),
         context="CHAT_FILTER_ECHO")
