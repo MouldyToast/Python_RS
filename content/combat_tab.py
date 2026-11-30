@@ -224,8 +224,7 @@ class CombatTabPlugin(PluginScript):
         def _open_autocast_ui(session, spitfire_obj):
             """Wire mechanics: open 201 on side0, populate grid, enable
             ops (unchanged from Phase 4)."""
-            from net.protocol_defs_r239 import ServerProt
-            from net.protocol_defs_r243 import ServerProt as ServerProt243
+            from net.protocol_defs_r243 import ServerProt
             from api.player_output.output import _build_runclientscript
             gf = getattr(session, '_gameframe', None)
             side0_default = components.toplevel_osrs_stretch_side0.child
@@ -233,7 +232,7 @@ class CombatTabPlugin(PluginScript):
                         else interfaces.toplevel_osrs_stretch)
             side0 = gf.tab_slots.get(0, side0_default) if gf else side0_default
             session.varps.set_varp(VARP_SPITFIRE_COORD, spitfire_obj)
-            _send_now(session, ServerProt243.IF_OPENSUB,
+            _send_now(session, ServerProt.IF_OPENSUB,
                       build_if_open_sub(interfaces.autocast, toplevel,
                                         side0, SUB_OVERLAY),
                       "IF_OPENSUB(autocast→side0)")
@@ -242,7 +241,7 @@ class CombatTabPlugin(PluginScript):
                                              _AC_UNIVERSE, _AC_SPELLS,
                                              _AC_INFO),
                       "RUNCLIENTSCRIPT(autocast_init)")
-            _send_now(session, ServerProt243.IF_SETEVENTS_V2,
+            _send_now(session, ServerProt.IF_SETEVENTS_V2,
                       build_if_set_events_from_mask(*components.autocast_spells,
                                                     start=0, end=58,
                                                     mask=IfEvent.Op1),
