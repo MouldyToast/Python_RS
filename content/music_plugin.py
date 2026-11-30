@@ -42,6 +42,7 @@ from engine.events.event_bus import PluginScript
 from api.script.script_dsl import on_if_button_id
 from api.config.refs import components, interfaces
 from net.protocol_defs_r239 import ServerProt
+from net.protocol_defs_r243 import ServerProt as ServerProt243
 from api.player_output.interfaces import build_if_set_text
 from api.player_output.output import (
     _build_midi_song_stop, _build_midi_song_v2,
@@ -93,7 +94,7 @@ class MusicSystem:
         session.writer.write(pkt)
         text_payload = build_if_set_text(239, 4, track.display_name)
         pkt2 = session.packet_writer.send_raw(
-            ServerProt.IF_SETTEXT, text_payload, context="IF_SETTEXT(now_playing)")
+            ServerProt243.IF_SETTEXT, text_payload, context="IF_SETTEXT(now_playing)")
         session.writer.write(pkt2)
         session.varps.set_varp(3883, track.dbrow_id)
         for prot, varp_payload, desc in session.varps.flush_changed():
@@ -114,7 +115,7 @@ class MusicSystem:
         session.writer.write(pkt)
         text_payload = build_if_set_text(239, 4, " ")
         pkt2 = session.packet_writer.send_raw(
-            ServerProt.IF_SETTEXT, text_payload, context="IF_SETTEXT(now_playing_clear)")
+            ServerProt243.IF_SETTEXT, text_payload, context="IF_SETTEXT(now_playing_clear)")
         session.writer.write(pkt2)
         session.varps.set_varp(3883, 0)
         for prot, varp_payload, desc in session.varps.flush_changed():
