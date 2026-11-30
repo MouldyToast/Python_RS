@@ -28,8 +28,7 @@ shims, so the login handshake path is unchanged.
 import asyncio
 import logging
 
-from net.protocol_defs_r239 import ServerProt
-from net.protocol_defs_r243 import ServerProt as ServerProt243
+from net.protocol_defs_r243 import ServerProt
 from net.protocol_defs_r243 import server_prot_for_revision
 from net.player_info import build_tick_packets
 from net.packet_framing import JagBuf as _JagBuf
@@ -163,7 +162,7 @@ def send_login_packets(session, bus=None, *, write=None):
               f"SET_INTERACTION_MODE(world={world_id})")
 
     # 3. Varp reset — clears all client-side varps to defaults
-    _send(ServerProt243.VARP_RESET, b'', "VARP_RESET")
+    _send(ServerProt.VARP_RESET, b'', "VARP_RESET")
 
     # 3b. Set UI varbits that need non-zero defaults after reset.
     #     Uses the VarbitStore to resolve which varp/bits to set,
@@ -233,7 +232,7 @@ def send_login_packets(session, bus=None, *, write=None):
     toplevel = gf.toplevel_id or 161
     for sub_if, child, desc in gf.overlays:
         payload = _build_if_opensub(sub_if, toplevel, child, if_type=1)
-        _send(ServerProt243.IF_OPENSUB, payload, f"IF_OPENSUB({sub_if}→{toplevel}:{child} {desc})")
+        _send(ServerProt.IF_OPENSUB, payload, f"IF_OPENSUB({sub_if}→{toplevel}:{child} {desc})")
         session.ui.open_overlay(sub_if, toplevel, child)
 
     # 4b. IF_SETEVENTS — authorize button ops on dynamic components.
@@ -242,7 +241,7 @@ def send_login_packets(session, bus=None, *, write=None):
     #     the client to actually send IF_SUBOP when clicked.
     music_events = IfEvent.Op1 | IfEvent.Op2 | IfEvent.Op3 | IfEvent.Op4 | IfEvent.Op5
     payload = build_if_set_events_from_mask(239, 11, start=0, end=4095, mask=music_events)
-    _send(ServerProt243.IF_SETEVENTS_V2, payload, "IF_SETEVENTS(239:11 music:jukebox ops1-5)")
+    _send(ServerProt.IF_SETEVENTS_V2, payload, "IF_SETEVENTS(239:11 music:jukebox ops1-5)")
 
     # 4c. IF_SETEVENTS — declared in api/config/refs.py (_EVENT_TABLE),
     #     merged with the runtime-sized ranges plugins still register in
@@ -254,7 +253,7 @@ def send_login_packets(session, bus=None, *, write=None):
     for (ev_iface, ev_comp), (start, end, mask) in sorted(_events.items()):
         ev_payload = build_if_set_events_from_mask(ev_iface, ev_comp, start=start, end=end, mask=mask)
         comp_name = f"{ev_iface}:{ev_comp}"
-        _send(ServerProt243.IF_SETEVENTS_V2, ev_payload,
+        _send(ServerProt.IF_SETEVENTS_V2, ev_payload,
               f"IF_SETEVENTS({ev_iface}:{ev_comp} {comp_name})")
 
     # 4d. player_login event — combat tab title texts + special
@@ -275,7 +274,7 @@ def send_login_packets(session, bus=None, *, write=None):
           "CS2_2498_UI_INIT")
 
     # 6. Camera reset (no payload)
-    _send(ServerProt243.CAM_RESET, b'', "CAM_RESET")
+    _send(ServerProt.CAM_RESET, b'', "CAM_RESET")
 
     # 7. RUNCLIENTSCRIPT 828 — (rsmod sends (828, 1))
     _send(ServerProt.RUNCLIENTSCRIPT,
@@ -329,7 +328,7 @@ def send_login_packets(session, bus=None, *, write=None):
         else:
             level = 10 if stat_id == STAT_HITPOINTS else 1
             xp = 1154 if stat_id == STAT_HITPOINTS else 0  # lvl-10 hp
-        _send(ServerProt243.UPDATE_STAT_V2,
+        _send(ServerProt.UPDATE_STAT_V2,
               _build_update_stat(stat_id, level, xp),
               f"STAT({stat_id})")
 
@@ -538,7 +537,7 @@ class PlayerLoginProcess:
         revision = getattr(session.packet_writer, "revision", 239)
         if_payload = build_if_open_top(interface_id)
         if_packet = session.packet_writer.send_raw(
-            ServerProt243.IF_OPENTOP, if_payload, context="IF_OPENTOP"
+            ServerProt.IF_OPENTOP, if_payload, context="IF_OPENTOP"
         )
         session.writer.write(if_packet)
         await session.writer.drain()
