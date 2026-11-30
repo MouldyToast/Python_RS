@@ -87,7 +87,7 @@ class JournalTabPlugin(PluginScript):
             # Default page: Quests (1). Opened as a nested sub inside
             # the side_journal shell that the gameframe put in the
             # side2 slot.
-            from net.protocol_defs_r239 import ServerProt
+            from net.protocol_defs_r243 import ServerProt
             session.varps.set_varbit(vb_tab, 1)
             send(ServerProt.IF_OPENSUB,
                  build_if_open_sub(IFACE_QUESTLIST, tab_container[0],
