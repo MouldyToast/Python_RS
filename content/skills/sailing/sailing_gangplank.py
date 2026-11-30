@@ -1257,15 +1257,11 @@ class SailingGangplankScript(PluginScript):
             lambda session, dispatcher, info, **_:
                 _stop_navigating(session, info))
 
-        # SL3: steering — the client sends SET_HEADING (opcode 44,
-        # fixed len 1, g1 heading 0-15) for world clicks while the
-        # default tile mode is `heading` (the helm machine sets and
-        # clears that mode). Dispatched via the registry fallback in
-        # PlayerInputProcess._handle_client_packet.
-        from net.protocol_defs_r239 import ClientProt
+        # The client sends SET_HEADING for world clicks in heading mode.
+        from net.protocol_defs_r243 import ClientProt
         from content.skills.sailing.sailing_boat import handle_set_heading
         server.packet_registry.register(ClientProt.SET_HEADING[0],
-                                        handle_set_heading)
+                                        handle_set_heading, revision=243)
 
         # Speed button — IF_BUTTON for sailing_sidepanel:
         # facilities_content_clicklayer (937:25). sub=2 speed up,
