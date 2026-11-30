@@ -2120,7 +2120,7 @@ class CraftingPlugin(PluginScript):
         """NPC op on a tanner — open the tanning interface."""
         from api.player_output.ui_api import if_open_main
         from api.player_output.output import _send
-        from net.protocol_defs_r239 import ServerProt
+        from net.protocol_defs_r243 import ServerProt
 
         if_open_main(session, TANNING_IFACE)
 
