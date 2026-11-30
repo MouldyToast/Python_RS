@@ -272,48 +272,38 @@ def _jag_buf(capacity=32):
     return JagBuf(capacity=capacity)
 
 
-# --- IF_OPENTOP (opcode 96, size 2) ---
-# Encoder: p2Alt2(interfaceId)
+# --- IF_OPENTOP (opcode 114, size 2) ---
+# Encoder: p2Alt3(interfaceId)
 
-def build_if_open_top(interface_id: int, *, revision: int = 239) -> bytes:
+def build_if_open_top(interface_id: int) -> bytes:
     """Build IF_OPENTOP payload.
 
     Opens the root/top-level interface (e.g. 161 for resizable gameframe).
-    Revision 239 uses p2Alt2 and revision 243 uses p2Alt3.
     """
     buf = _jag_buf(2)
-    if revision == 243:
-        buf.p2_alt3(interface_id)
-    else:
-        buf.p2_alt2(interface_id)
+    buf.p2_alt3(interface_id)
     return buf.to_bytes()
 
 
-# --- IF_OPENSUB (opcode 7, size 7) ---
-# Encoder: p2Alt3(interfaceId) + pCombinedIdAlt3(destCombined) + p1(type)
+# --- IF_OPENSUB (opcode 1, size 7) ---
+# Encoder: p2(interfaceId) + p4(destCombined) + p1Alt3(type)
 
 def build_if_open_sub(interface_id: int, dest_interface: int,
-                      dest_component: int, sub_type: int = IF_OVERLAY, *, revision: int = 239) -> bytes:
+                      dest_component: int, sub_type: int = IF_OVERLAY) -> bytes:
     """Build IF_OPENSUB payload.
 
     Opens a sub-interface on a target component.
-    Revision 239 uses p2Alt3, p4Alt3, p1. Revision 243 uses p2, p4, p1Alt3.
     type: 0=modal, 1=overlay
     """
     combined = pack_combined(dest_interface, dest_component)
     buf = _jag_buf(7)
-    if revision == 243:
-        buf.p2(interface_id)
-        buf.pdata(combined.to_bytes(4, "big"))
-        buf.p1_alt3(sub_type)
-    else:
-        buf.p2_alt3(interface_id)
-        buf.p4_alt3(combined)
-        buf.p1(sub_type)
+    buf.p2(interface_id)
+    buf.pdata(combined.to_bytes(4, "big"))
+    buf.p1_alt3(sub_type)
     return buf.to_bytes()
 
 
-# --- IF_CLOSESUB (opcode 23, size 4) --- @Consistent
+# --- IF_CLOSESUB (opcode 79, size 4) --- @Consistent
 # Encoder: pCombinedId(combinedId)
 
 def build_if_close_sub(interface_id: int, component_id: int) -> bytes:
@@ -378,12 +368,12 @@ def build_if_set_hide(interface_id: int, component_id: int, hidden: bool) -> byt
     return buf.to_bytes()
 
 
-# --- IF_SETEVENTS_V2 (opcode 108, size 16) ---
-# Encoder: p2Alt2(end) + p4(events2) + p4Alt2(events1) + p2(start) + pCombinedIdAlt3(combined)
+# --- IF_SETEVENTS_V2 (opcode 46, size 16) ---
+# Encoder: p4Alt2(events1) + p2Alt2(start) + p4Alt1(combined) + p2Alt1(end) + p4Alt1(events2)
 
 def build_if_set_events_v2(interface_id: int, component_id: int,
                            start: int, end: int,
-                           events1: int, events2: int, *, revision: int = 239) -> bytes:
+                           events1: int, events2: int) -> bytes:
     """Build IF_SETEVENTS_V2 payload.
 
     Enables/disables button ops, targeting, and drag on a component range.
@@ -393,27 +383,20 @@ def build_if_set_events_v2(interface_id: int, component_id: int,
     """
     combined = pack_combined(interface_id, component_id)
     buf = _jag_buf(16)
-    if revision == 243:
-        buf.p4_alt2(events1)
-        buf.p2_alt2(start)
-        buf.pdata(combined.to_bytes(4, "little"))
-        buf.p2_alt1(end)
-        buf.pdata((events2 & 0xFFFFFFFF).to_bytes(4, "little"))
-    else:
-        buf.p2_alt2(end)
-        buf.p4(events2)
-        buf.p4_alt2(events1)
-        buf.p2(start)
-        buf.p4_alt3(combined)
+    buf.p4_alt2(events1)
+    buf.p2_alt2(start)
+    buf.pdata(combined.to_bytes(4, "little"))
+    buf.p2_alt1(end)
+    buf.pdata((events2 & 0xFFFFFFFF).to_bytes(4, "little"))
     return buf.to_bytes()
 
 
 def build_if_set_events_from_mask(interface_id: int, component_id: int,
-                                  start: int, end: int, mask: int, *, revision: int = 239) -> bytes:
+                                  start: int, end: int, mask: int) -> bytes:
     """Convenience wrapper: takes a 64-bit IfEvent mask instead of split ints."""
     events1, events2 = IfEvent.split(mask)
     return build_if_set_events_v2(interface_id, component_id,
-                                  start, end, events1, events2, revision=revision)
+                                  start, end, events1, events2)
 
 
 # --- IF_SETOBJECT (opcode 106, size 10) ---
