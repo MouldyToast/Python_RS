@@ -1060,7 +1060,7 @@ def _login_restore(session, send, server):
     from api.player_output.ui_api import translate_target
 
     # 1. IF_SETTEXT — clear the fade overlay message label
-    send(ServerProt.IF_SETTEXT,
+    send(ServerProt243.IF_SETTEXT,
          build_if_set_text(*COMP_FADE_MESSAGE, ""),
          "IF_SETTEXT(fade_msg)")
 
@@ -1078,7 +1078,7 @@ def _login_restore(session, send, server):
          "CS2_948_FADE_OVERLAY(instant_black)")
 
     # 4. IF_SETHIDE — hide the HP bar
-    send(ServerProt.IF_SETHIDE,
+    send(ServerProt243.IF_SETHIDE,
          build_if_set_hide(*COMP_HPBAR_HP, True),
          "IF_SETHIDE(hpbar)")
 
