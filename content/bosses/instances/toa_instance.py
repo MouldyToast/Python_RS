@@ -1662,7 +1662,7 @@ class ToaInstanceScript(InstanceScript):
         """MAP_ANIM_SPECIFIC to all players.  Coords are absolute
         world/instance, converted to build-area-relative per player."""
         from net.packet_framing import JagBuf
-        from net.protocol_defs_r239 import ServerProt
+        from net.protocol_defs_r243 import ServerProt
         for player in self.manager._players_in(session):
             ba_x = ((player.build_center_x >> 3) - 6) << 3
             ba_z = ((player.build_center_z >> 3) - 6) << 3
@@ -1677,10 +1677,10 @@ class ToaInstanceScript(InstanceScript):
             packed = (zone_x << 16) | (zone_z << 8) | \
                      (x_in_zone << 4) | z_in_zone
             buf = JagBuf(capacity=8)
-            buf.p1_alt2(height & 0xFF)
-            buf.p2_alt2(spot_id & 0xFFFF)
-            buf.p3_alt2(packed & 0xFFFFFF)
-            buf.p2_alt2(delay & 0xFFFF)
+            buf.p3_alt3(packed & 0xFFFFFF)
+            buf.p1(height & 0xFF)
+            buf.p2(delay & 0xFFFF)
+            buf.p2_alt3(spot_id & 0xFFFF)
             player.writer.write(player.packet_writer.send_raw(
                 ServerProt.MAP_ANIM_SPECIFIC, buf.to_bytes(),
                 context=f"MAP_ANIM({spot_id} @{x},{z})"))
