@@ -7,7 +7,6 @@ The wire tables are independent of the revision-specific payload codecs.
 
 import logging
 
-from net.protocol_defs_r239 import ClientProt as ClientProt239
 from net.packet_framing import JagBuf, PacketWriter, VAR_BYTE, VAR_SHORT
 from net.protocol_defs_r239 import ServerProt as ServerProt239
 
@@ -321,49 +320,6 @@ def server_prot_for_revision(revision):
     if revision == 243:
         return ServerProt
     return ServerProt239
-
-
-# These packets still use 239 handlers.
-_CLIENT_DISPATCH_OPCODES = {
-    newer[0]: older[0]
-    for newer, older in (
-        (ClientProt.MAP_BUILD_COMPLETE, ClientProt239.MAP_BUILD_COMPLETE),
-        (ClientProt.IDLE, ClientProt239.IDLE),
-        (ClientProt.NO_TIMEOUT, ClientProt239.NO_TIMEOUT),
-        (ClientProt.MESSAGE_PUBLIC, ClientProt239.MESSAGE_PUBLIC),
-        (ClientProt.MESSAGE_PRIVATE, ClientProt239.MESSAGE_PRIVATE),
-        (ClientProt.FRIENDLIST_ADD, ClientProt239.FRIENDLIST_ADD),
-        (ClientProt.FRIENDLIST_DEL, ClientProt239.FRIENDLIST_DEL),
-        (ClientProt.IGNORELIST_ADD, ClientProt239.IGNORELIST_ADD),
-        (ClientProt.IGNORELIST_DEL, ClientProt239.IGNORELIST_DEL),
-        (ClientProt.SET_CHATFILTERSETTINGS, ClientProt239.SET_CHATFILTERSETTINGS),
-        (ClientProt.CLIENT_CHEAT, ClientProt239.CLIENT_CHEAT),
-        (ClientProt.WINDOW_STATUS, ClientProt239.WINDOW_STATUS),
-        (ClientProt.CLOSE_MODAL, ClientProt239.CLOSE_MODAL),
-        (ClientProt.EVENT_MOUSE_CLICK_V2, ClientProt239.EVENT_MOUSE_CLICK_V2),
-        (ClientProt.EVENT_MOUSE_MOVE, ClientProt239.EVENT_MOUSE_MOVE),
-    )
-}
-
-
-def normalize_client_packet(opcode, payload):
-    """Return the equivalent packet for a ported input handler."""
-    dispatch_opcode = _CLIENT_DISPATCH_OPCODES.get(opcode)
-    if dispatch_opcode is None:
-        return None
-    if opcode == ClientProt.EVENT_MOUSE_CLICK_V2[0]:
-        source = JagBuf(payload)
-        x = source.g2_alt1()
-        y = source.g2_alt2()
-        code = source.g1_alt1()
-        packed = source.g2_alt2()
-        target = JagBuf(capacity=8)
-        target.p2_alt2(x)
-        target.p2_alt3(packed)
-        target.p2_alt2(y)
-        target.p1_alt3(code)
-        payload = target.to_bytes()
-    return dispatch_opcode, payload
 
 
 # Layouts compared against RSProx desktop decoders 239 and 243.
