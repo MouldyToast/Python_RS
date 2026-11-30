@@ -48,6 +48,7 @@ from api.player_output.output import (
 )
 from net.packet_framing import JagBuf
 from net.protocol_defs_r239 import ServerProt
+from net.protocol_defs_r243 import ServerProt as ServerProt243
 from engine.game.player_queue import queue_action, delay
 from engine.game.movement import telejump
 from api.instances.instance_region import get_region_manager
@@ -171,7 +172,7 @@ def _open_sidepanel(session, emit=None):
         mask = 0
         for op in ops:
             mask |= op
-        emit(ServerProt.IF_SETEVENTS_V2,
+        emit(ServerProt243.IF_SETEVENTS_V2,
              build_if_set_events_from_mask(iface, child, start=start,
                                            end=end, mask=mask),
              f"IF_SETEVENTS({iface}:{child})")
@@ -184,7 +185,7 @@ def _open_sidepanel(session, emit=None):
     # Open sidepanel at side0 (translate_target = the gameframe slot
     # resolution ui_api._open_sub performs)
     dest_if, dest_child = translate_target(session, *SLOT_SIDE0)
-    emit(ServerProt.IF_OPENSUB,
+    emit(ServerProt243.IF_OPENSUB,
          build_if_open_sub(IF_SIDEPANEL, dest_if, dest_child,
                            SUB_OVERLAY),
          f"IF_OPENSUB(sailing_sidepanel -> {dest_if}:{dest_child})")
@@ -1065,7 +1066,7 @@ def _login_restore(session, send, server):
 
     # 2. IF_OPENSUB — open the fade overlay at the atmosphere slot
     atmo_if, atmo_child = translate_target(session, *SLOT_OVERLAY_ATMO)
-    send(ServerProt.IF_OPENSUB,
+    send(ServerProt243.IF_OPENSUB,
          build_if_open_sub(IF_FADE_OVERLAY, atmo_if, atmo_child,
                            SUB_OVERLAY),
          f"IF_OPENSUB(fade_overlay -> {atmo_if}:{atmo_child})")
@@ -1178,7 +1179,7 @@ def _switch_to_combat(session, op, sub, **_):
     _flush_varps(session)
     _open_sub(session, IF_COMBAT_INTERFACE, *SLOT_SIDE0, SUB_OVERLAY,
               "combat_interface")
-    _pkt(session, ServerProt.IF_SETEVENTS_V2,
+    _pkt(session, ServerProt243.IF_SETEVENTS_V2,
          build_if_set_events_from_mask(*SLOT_STONE0, start=-1, end=-1,
                                        mask=IfEvent.Op1),
          "IF_SETEVENTS(stone0)")
