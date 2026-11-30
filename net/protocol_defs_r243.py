@@ -332,7 +332,6 @@ _UNCHANGED_SERVER_LAYOUTS = (
     "HIDENPCOPS",
     "HIDEOBJOPS",
     "HINT_ARROW",
-    "LOC_DEL",
     "LOGOUT",
     "MESSAGE_GAME",
     "MESSAGE_PRIVATE",
@@ -361,14 +360,9 @@ _SERVER_LAYOUTS = {
     "MIDI_SONG_V2": (('2alt1', '2', '2alt3', '2', '2alt3'), ((2, '2alt1'), (4, '2alt3'), (0, '2alt3'), (3, '2alt3'), (1, '2alt2'))),
     "NPC_SPOTANIM_SPECIFIC": (('1alt1', '2', '2', '4alt2'), ((1, '2alt3'), (3, '4'), (2, '2'), (0, '1alt3'))),
     "PLAYER_SPOTANIM_SPECIFIC": (('2alt2', '4', '1alt3', '2'), ((2, '1alt3'), (0, '2alt1'), (1, '4alt3'), (3, '2alt1'))),
-    "UPDATE_ZONE_FULL_FOLLOWS": (('1alt3', '1alt2', '1'), ((0, '1alt2'), (1, '1alt1'), (2, '1alt2'))),
-    "UPDATE_ZONE_PARTIAL_FOLLOWS": (('1alt1', '1', '1alt2'), ((2, '1alt1'), (1, '1alt1'), (0, '1alt3'))),
-    "LOC_ANIM": (('1', '1alt3', '2alt3'), ((1, '1alt2'), (0, '1alt1'), (2, '2alt3'))),
     "MAP_ANIM": (('1', '2alt1', '2alt1', '1'), ((0, '1'), (1, '2alt3'), (3, '1alt2'), (2, '2alt1'))),
     "MAP_ANIM_SPECIFIC": (('1alt2', '2alt2', '3alt2', '2alt2'), ((2, '3alt3'), (0, '1'), (3, '2'), (1, '2alt3'))),
     "MIDI_JINGLE": (('3', '2alt3'), ((0, '3alt3'), (1, '2alt1'))),
-    "OBJ_ADD_SPECIFIC": (('2', '2alt1', '2alt1', '1alt3', '1', '1alt2', '4alt2', '4alt3'), ((0, '2alt3'), (2, '2'), (4, '1alt2'), (5, '1alt2'), (7, '4'), (6, '4'), (3, '1alt1'), (1, '2'))),
-    "OBJ_DEL_SPECIFIC": (('2alt2', '4', '4'), ((0, '2alt1'), (2, '4alt1'), (1, '4alt3'))),
     "PROJANIM_SPECIFIC_V4": (('2alt2', '2alt2', '2alt3', '2alt3', '1alt3', '4alt1', '2alt3', '2alt1', '4alt1', '3alt3', '3'), ((8, '4alt1'), (5, '4'), (4, '1alt1'), (10, '3alt2'), (0, '2'), (7, '2alt3'), (2, '2alt3'), (9, '3alt1'), (1, '2alt3'), (3, '2alt3'), (6, '2alt2'))),
 }
 
@@ -409,9 +403,6 @@ class PacketWriter243(PacketWriter):
     def send_raw(self, prot_tuple, payload, context=""):
         if isinstance(prot_tuple, ServerPacket):
             return super().send_raw(prot_tuple, payload, context)
-        if prot_tuple == ServerProt239.UPDATE_ZONE_PARTIAL_ENCLOSED:
-            target = ServerProt.UPDATE_ZONE_PARTIAL_ENCLOSED
-            return super().send_raw(target, _convert_zone_partial_enclosed(payload), context)
         target = _SERVER_PACKETS.get(prot_tuple)
         if target is None:
             if prot_tuple not in self._unsupported_packets:
@@ -435,26 +426,3 @@ def _convert_layout(reader, layout):
     for index, encoding in destination:
         _WRITE_FIELDS[encoding](writer, fields[index])
     return writer.to_bytes()
-
-
-def _convert_zone_partial_enclosed(payload):
-    # The enclosed zone producer emits SOUND_AREA using nested index 14 in 239.
-    # In 243 SOUND_AREA has index 15 and the zone header also changes.
-    source = JagBuf(payload)
-    level = source.g1_alt2()
-    zone_z = source.g1_alt1()
-    zone_x = source.g1_alt1()
-    target = JagBuf(capacity=len(payload) + 1)
-    target.p1_alt2(zone_z)
-    target.p1_alt2(zone_x)
-    target.p1(level)
-    while source.pos < len(payload):
-        opcode = source.g1()
-        if opcode != 14:
-            raise ValueError(f"Unported nested zone opcode {opcode}")
-        target.p1(15)
-        target.pdata(_convert_layout(source, _SOUND_AREA_LAYOUT))
-    return target.to_bytes()
-
-
-_SOUND_AREA_LAYOUT = (('1alt3', '1alt2', '1', '1alt2', '1alt1', '2'), ((5, '2alt2'), (1, '1alt1'), (4, '1alt1'), (2, '1alt3'), (0, '1'), (3, '1')))
