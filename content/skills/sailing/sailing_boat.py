@@ -56,8 +56,7 @@ set_varbit only dirties on change, so the unconditional call is
 wire-sparse exactly like the capture.
 
 Steering (SL3): handle_set_heading — the SET_HEADING client packet
-(opcode 44, fixed len 1, g1 heading 0-15, rsprot osrs-239
-SetHeading/SetHeadingDecoder). The client converts a world click
+(opcode 13 in revision 243, g1Alt3 heading 0-15). The client converts a world click
 into the 16-way heading while the default tile mode is `heading`
 (_navigate sets the mode, _stop_navigating clears it);
 heading × 128 = target_angle (0=S 4=W 8=N 12=E), the turn stepper
@@ -73,6 +72,7 @@ import logging
 import math
 
 from api.player_output.output import _flush_varps
+from net.packet_framing import JagBuf
 from net.worldentity_info import get_live_boat
 
 from content.skills.sailing.sailing_defs import (
@@ -380,12 +380,12 @@ def integrate_boats(active, tick):
 # ═══════════════════════════════════════════════════════════════════
 
 def handle_set_heading(session, payload, players):
-    """SET_HEADING (opcode 44, fixed len 1): g1 heading 0-15 — the
+    """SET_HEADING (revision 243): g1Alt3 heading 0-15 — the
     0-2048 angle / 128. The client computes the 16-way direction
     from the world click while the default tile mode is `heading`,
     which is why every captured angle is a multiple of 128; the
     click→direction math lives entirely client-side (masterplan
-    finding 4; rsprot osrs-239 SetHeading/SetHeadingDecoder).
+    finding 4).
 
     Gates (handover SL3 spec): aboard + at the helm + facility
     lockedin == 3 (the helm machine's navigating state). A
@@ -403,7 +403,7 @@ def handle_set_heading(session, payload, players):
         return
     if len(payload) != 1:
         return
-    heading = payload[0]
+    heading = JagBuf(payload).g1_alt3()
     if heading > 15:
         return
     boat.target_angle = heading * (ANGLE_FULL // 16)
