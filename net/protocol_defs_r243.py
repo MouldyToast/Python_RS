@@ -339,11 +339,9 @@ _CLIENT_DISPATCH_OPCODES = {
         (ClientProt.SET_CHATFILTERSETTINGS, ClientProt239.SET_CHATFILTERSETTINGS),
         (ClientProt.CLIENT_CHEAT, ClientProt239.CLIENT_CHEAT),
         (ClientProt.IF_SCRIPT_TRIGGER, ClientProt239.IF_SCRIPT_TRIGGER),
-        (ClientProt.TELEPORT, ClientProt239.TELEPORT),
         (ClientProt.SET_HEADING, ClientProt239.SET_HEADING),
         (ClientProt.WINDOW_STATUS, ClientProt239.WINDOW_STATUS),
         (ClientProt.CLOSE_MODAL, ClientProt239.CLOSE_MODAL),
-        (ClientProt.CLICKWORLDMAP, ClientProt239.CLICKWORLDMAP),
         (ClientProt.EVENT_MOUSE_CLICK_V2, ClientProt239.EVENT_MOUSE_CLICK_V2),
         (ClientProt.EVENT_MOUSE_MOVE, ClientProt239.EVENT_MOUSE_MOVE),
     )
@@ -352,7 +350,6 @@ _CLIENT_DISPATCH_OPCODES = {
 
 _CLIENT_LAYOUTS = {
     ClientProt.IF_SCRIPT_TRIGGER[0]: (('2', '2alt2', '4alt3', '4alt2'), ((1, '2alt3'), (0, '2'), (2, '4alt1'), (3, '4alt1'))),
-    ClientProt.TELEPORT[0]: (('2alt3', '2alt1', '4', '1'), ((2, '4'), (3, '1alt1'), (1, '2'), (0, '2alt2'))),
     ClientProt.SET_HEADING[0]: (('1alt3',), ((0, '1'),)),
 }
 
@@ -362,10 +359,7 @@ def normalize_client_packet(opcode, payload):
     dispatch_opcode = _CLIENT_DISPATCH_OPCODES.get(opcode)
     if dispatch_opcode is None:
         return None
-    if opcode == ClientProt.CLICKWORLDMAP[0]:
-        packed = JagBuf(payload).g4_alt3()
-        payload = packed.to_bytes(4, "little", signed=True)
-    elif opcode == ClientProt.EVENT_MOUSE_CLICK_V2[0]:
+    if opcode == ClientProt.EVENT_MOUSE_CLICK_V2[0]:
         source = JagBuf(payload)
         x = source.g2_alt1()
         y = source.g2_alt2()
