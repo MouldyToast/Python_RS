@@ -54,7 +54,7 @@ def clear_map_flag(session):
     manages its own minimap flag on click; only this server packet can
     clear or move it.  Wire: p4(-1) = CoordGrid.INVALID."""
     import struct
-    from net.protocol_defs_r239 import ServerProt
+    from net.protocol_defs_r243 import ServerProt
     _send(session, ServerProt.SET_MAP_FLAG_V2,
           struct.pack('>i', -1), "SET_MAP_FLAG_V2 RESET")
 
