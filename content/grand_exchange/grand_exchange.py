@@ -1694,7 +1694,7 @@ class GrandExchangePlugin(PluginScript):
         # RESUME_P_OBJDIALOG — item search result from GE search bar
         reg = server.packet_registry
         reg.register(ClientProt.RESUME_P_OBJDIALOG[0],
-                     _handle_resume_obj_dialog, revision=243)
+                     _handle_resume_obj_dialog)
 
         # Login hook: send GE state to returning players
         on_player_login(bus, _on_player_login)
