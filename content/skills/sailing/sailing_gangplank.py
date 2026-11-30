@@ -46,7 +46,8 @@ from api.player_output.interfaces import (
 from api.player_output.output import (
     _build_runclientscript, _build_midi_song_v2, _send,
 )
-from net.protocol_defs_r239 import ServerProt, JagBuf
+from net.packet_framing import JagBuf
+from net.protocol_defs_r239 import ServerProt
 from engine.game.player_queue import queue_action, delay
 from engine.game.movement import telejump
 from api.instances.instance_region import get_region_manager

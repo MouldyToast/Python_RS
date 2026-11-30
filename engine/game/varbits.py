@@ -224,7 +224,8 @@ class PlayerVarps:
         Uses VARP_SMALL for values that fit in a signed byte (-128..127),
         VARP_LARGE otherwise.
         """
-        from net.protocol_defs_r239 import ServerProt, JagBuf
+        from net.packet_framing import JagBuf
+        from net.protocol_defs_r239 import ServerProt
 
         packets = []
         # Insertion order, NOT sorted — wire order must match the

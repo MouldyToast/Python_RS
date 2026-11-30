@@ -34,7 +34,8 @@ from api.player_output.interfaces import (
     build_if_close_sub, build_if_open_sub, build_if_set_text,
     build_if_set_hide, build_if_set_events_from_mask, IfEvent,
 )
-from net.protocol_defs_r239 import ServerProt, JagBuf
+from net.packet_framing import JagBuf
+from net.protocol_defs_r239 import ServerProt
 from engine.game.player_queue import queue_action
 from api.sailing.sailing_ui_helpers import (
     _pkt, _set_varbit, _set_varp, _flush_varps, _minimap_toggle,

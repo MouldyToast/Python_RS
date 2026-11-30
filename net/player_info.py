@@ -28,11 +28,8 @@ import logging
 import math as _math
 
 from net.protocol_defs_r243 import server_prot_for_revision
-from net.protocol_defs_r239 import (
-    JagBuf, ServerProt,
-    PROTOCOL_CAPACITY, WAS_STATIONARY, IS_STATIONARY,
-    encode_npc_info_empty, encode_rebuild_normal_v2,
-)
+from net.packet_framing import JagBuf, PROTOCOL_CAPACITY, WAS_STATIONARY, IS_STATIONARY
+from net.protocol_defs_r239 import ServerProt, encode_npc_info_empty, encode_rebuild_normal_v2
 
 # Same logger name as protocol_defs_r239 — existing log filtering and
 # grep habits over "rsprox.gameserver" keep seeing tick traffic.
@@ -1576,7 +1573,7 @@ if __name__ == "__main__":
     assert len(pi4) == 3
 
     # Smoke test build_tick_packets — empty world, no ISAAC scrambling
-    from net.protocol_defs_r239 import PacketWriter
+    from net.packet_framing import PacketWriter
 
     class FakeIsaac:
         def next_int(self): return 0

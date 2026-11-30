@@ -36,7 +36,7 @@ __all__ = [
 
 import logging
 
-from net.protocol_defs_r239 import JagBuf as _JagBuf
+from net.packet_framing import JagBuf as _JagBuf
 from api.player_output.interfaces import build_if_open_sub
 
 logger = logging.getLogger("rsprox.output")
@@ -69,7 +69,8 @@ def _send_inv(session, inv_id, slots, other=False):
       0xFFFF → inv cache (inv_getobj)    — player-owned invs
       0xFFFE → invother cache (invother_getobj) — shared/server invs
     """
-    from net.protocol_defs_r239 import ServerProt, JagBuf
+    from net.packet_framing import JagBuf
+    from net.protocol_defs_r239 import ServerProt
     buf = JagBuf(capacity=8 + len(slots) * 7)
     # combinedId < -70000 routes to invother cache (rsprot mirrored flag).
     # Own invs: -(1234 + inv_id).  Other invs: -(70001 + inv_id).
@@ -102,7 +103,8 @@ def _send_inv_partial(session, inv_id, inv, slots, other=False):
     there is no capacity field, and no field uses an alt encoding -
     rsprot marks the encoder @Consistent, which is what that means.
     """
-    from net.protocol_defs_r239 import ServerProt, JagBuf
+    from net.packet_framing import JagBuf
+    from net.protocol_defs_r239 import ServerProt
     buf = JagBuf(capacity=8 + len(slots) * 9)
     combined = -(70001 + inv_id) if other else -(1234 + inv_id)
     buf.p4(combined)
@@ -130,7 +132,8 @@ def _send_inv_stop(session, inv_id):
     UpdateInvStopTransmit kdoc), so the next transmit for the container
     must be a full one.
     """
-    from net.protocol_defs_r239 import ServerProt, JagBuf
+    from net.packet_framing import JagBuf
+    from net.protocol_defs_r239 import ServerProt
     buf = JagBuf(capacity=2)
     buf.p2_alt2(inv_id)
     _send(session, ServerProt.UPDATE_INV_STOPTRANSMIT, buf.to_bytes(),
@@ -171,7 +174,8 @@ def _synth_sound(session, synth_id, loops=1, delay=0):
     """SYNTH_SOUND (opcode 77, 5B) - rsprot SynthSoundEncoder."""
     if synth_id is None:
         return
-    from net.protocol_defs_r239 import ServerProt, JagBuf
+    from net.packet_framing import JagBuf
+    from net.protocol_defs_r239 import ServerProt
     buf = JagBuf(capacity=5)
     buf.p2(synth_id & 0xFFFF)
     buf.p1(loops & 0xFF)
@@ -237,7 +241,8 @@ def _send_proj_anim(session, travel_spot, cfg, end_time,
     session in visual range of the launch tile. `session` is the
     acting/anchor session; delivery filters on ITS plane (callers do
     not reliably pass `level`, which only feeds the packed coords)."""
-    from net.protocol_defs_r239 import ServerProt, JagBuf
+    from net.packet_framing import JagBuf
+    from net.protocol_defs_r239 import ServerProt
     start_h, end_h, delay, angle, _adj, progress, _mult = cfg
     buf = JagBuf(capacity=27)
     buf.p2_alt2(delay & 0xFFFF)
@@ -269,7 +274,8 @@ def _send_map_anim(session, spot_id, x, z, height=0, delay=0):
     (x&0xF8)<<16 | (z&0xF8)<<8 | (x&7)<<4 | (z&7)); the build-area
     origin is 6 zones back from build_center - the _observers_of
     contract."""
-    from net.protocol_defs_r239 import ServerProt, JagBuf
+    from net.packet_framing import JagBuf
+    from net.protocol_defs_r239 import ServerProt
     for s in (_observers_of(x, z, session.cur_level) or (session,)):
         bx = x - ((((s.build_center_x >> 3) - 6) << 3))
         bz = z - ((((s.build_center_z >> 3) - 6) << 3))
@@ -293,7 +299,8 @@ def _send_npc_spotanim(session, npc_index, spot_id, height=0, delay=0,
     (the NPC is within combat range of it at every call site).
     `slot` selects which of the client's 256 spotanim slots to write;
     two spotanims on different slots render simultaneously."""
-    from net.protocol_defs_r239 import ServerProt, JagBuf
+    from net.packet_framing import JagBuf
+    from net.protocol_defs_r239 import ServerProt
     buf = JagBuf(capacity=9)
     buf.p1_alt1(slot & 0xFF)
     buf.p2(npc_index & 0xFFFF)
@@ -312,7 +319,8 @@ def _send_player_spotanim(session, spot_id, height=0, delay=0, slot=0):
     `session`'s player, broadcast to every session in visual range.
     `slot` selects which of the client's 256 spotanim slots to write;
     two spotanims on different slots render simultaneously."""
-    from net.protocol_defs_r239 import ServerProt, JagBuf
+    from net.packet_framing import JagBuf
+    from net.protocol_defs_r239 import ServerProt
     buf = JagBuf(capacity=9)
     buf.p2_alt2(spot_id & 0xFFFF)
     buf.p4(((height & 0xFFFF) << 16) | (delay & 0xFFFF))

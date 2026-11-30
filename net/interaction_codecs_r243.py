@@ -1,6 +1,6 @@
 """Revision 243 interaction payloads from the RSProx desktop decoders."""
 
-from net.protocol_defs_r239 import JagBuf
+from net.packet_framing import JagBuf
 from net.protocol_defs_r243 import ClientProt
 
 

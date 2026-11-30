@@ -692,7 +692,8 @@ def cmd_events(session, server, args):
 
 @command("energy", usage="[0-100]", help="Set run energy % (default 100)")
 def cmd_energy(session, server, args):
-    from net.protocol_defs_r239 import ServerProt, JagBuf
+    from net.packet_framing import JagBuf
+    from net.protocol_defs_r239 import ServerProt
     pct = _int(args[0], "energy") if args else 100
     pct = max(0, min(100, pct))
     buf = JagBuf(capacity=2)
@@ -704,7 +705,8 @@ def cmd_energy(session, server, args):
 
 @command("weight", usage="<kg>", help="Set displayed carried weight")
 def cmd_weight(session, server, args):
-    from net.protocol_defs_r239 import ServerProt, JagBuf
+    from net.packet_framing import JagBuf
+    from net.protocol_defs_r239 import ServerProt
     kg = _int(args[0], "weight") if args else 0
     buf = JagBuf(capacity=2)
     buf.p2(kg & 0xFFFF)           # UPDATE_RUNWEIGHT: p2(kg, signed)

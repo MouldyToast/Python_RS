@@ -43,7 +43,7 @@ def _build_map_anim(abs_x, abs_z, spotanim_id, height=0, delay=0):
     Wire (rev 239, MapAnimEncoder):
       p1(height) p2_alt1(id) p2_alt1(delay) p1(coordInZonePacked).
     coordInZonePacked = (x & 7) << 4 | (z & 7)."""
-    from net.protocol_defs_r239 import JagBuf
+    from net.packet_framing import JagBuf
     buf = JagBuf(capacity=6)
     buf.p1(height)
     buf.p2_alt1(spotanim_id)

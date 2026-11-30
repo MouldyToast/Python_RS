@@ -54,7 +54,8 @@ mirrors exactly that list; it must never be reordered independently.
 
 import logging
 
-from net.protocol_defs_r239 import JagBuf, ServerProt
+from net.packet_framing import JagBuf
+from net.protocol_defs_r239 import ServerProt
 from net.protocol_defs_r243 import ServerProt as ServerProt243
 from engine.game.npc_world import MOVE_WALK
 

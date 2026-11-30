@@ -29,7 +29,8 @@ from api.player_output.interfaces import (
     build_if_set_events_from_mask,
 )
 from api.player_output.output import _build_midi_song_v2
-from net.protocol_defs_r239 import ServerProt, JagBuf
+from net.packet_framing import JagBuf
+from net.protocol_defs_r239 import ServerProt
 
 logger = logging.getLogger("rsprox.sailing.ui")
 

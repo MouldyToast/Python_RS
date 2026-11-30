@@ -12,21 +12,22 @@ Choice menu wire (rsmod ifChoice, verified against rev-239 symbols):
                                        Modal
   3. RUNCLIENTSCRIPT 58              — chatboxMultiInit(title, "a|b|c")
   4. IF_SETEVENTS 219:1 subs 1..N    — PauseButton (bit 0)
-  5. reply RESUME_PAUSEBUTTON (115)  — g4Alt3 combinedId + g2 sub
+  5. reply RESUME_PAUSEBUTTON (12)   — g4Alt1 combinedId + g2Alt3 sub
                                        (sub = 1-based pick)
   6. close (162,567), invoke callback(sub)
 
 String input wire (rsmod stringDialog):
   1. RUNCLIENTSCRIPT 110             — mesLayerMode9(title, 0)
-  2. reply RESUME_P_STRINGDIALOG (64)— gjstr
+  2. reply RESUME_P_STRINGDIALOG (11)— gjstr
   (the meslayer closes itself client-side on submit)
 
-Handlers are registered through the packet_registry fallback (see
-content/dialogs_plugin.py) — no player_input_process edits.
+The dialogues plugin registers both reply handlers on their 243 opcodes.
 """
 import logging
 
 from api.config.refs import components, interfaces
+from net.packet_framing import JagBuf
+from net.protocol_defs_r243 import ClientProt
 
 logger = logging.getLogger("rsprox.dialogs")
 
@@ -147,14 +148,12 @@ def register_pausebutton_handler(iface_id, handler):
 
 
 def handle_resume_pausebutton(session, payload, players):
-    """RESUME_PAUSEBUTTON (115, 6B): g4Alt3(combinedId) + g2(sub).
-    Source: rsprot osrs-239 ResumePauseButtonDecoder.kt."""
-    from net.protocol_defs_r239 import JagBuf
+    """Decode the revision 243 pause button and dispatch by interface."""
     from api.player_output.ui_api import _close_sub
 
     buf = JagBuf(data=payload)
-    combined = buf.g4_alt3()
-    sub = buf.g2()
+    combined = buf.g4_alt1()
+    sub = buf.g2_alt3()
     iface = (combined >> 16) & 0xFFFF
     logger.info(f"[{session.username}] RESUME_PAUSEBUTTON "
                 f"{iface}:{combined & 0xFFFF} sub={sub}")
@@ -184,9 +183,8 @@ def handle_resume_pausebutton(session, payload, players):
 
 
 def handle_resume_stringdialog(session, payload, players):
-    """RESUME_P_STRINGDIALOG (64, VAR_BYTE): gjstr.
+    """RESUME_P_STRINGDIALOG (11, VAR_BYTE): gjstr.
     Source: rsprot ResumePStringDialogDecoder.kt (@Consistent)."""
-    from net.protocol_defs_r239 import JagBuf
     text = JagBuf(data=payload).gjstr()
     logger.info(f"[{session.username}] RESUME_P_STRINGDIALOG '{text}'")
     callback = getattr(session, "pending_string_input", None)
@@ -200,9 +198,8 @@ def handle_resume_stringdialog(session, payload, players):
 
 
 def register_dialog_packets(server):
-    from net.protocol_defs_r239 import ClientProt
     reg = server.packet_registry
-    reg.register(ClientProt.RESUME_PAUSEBUTTON[0], handle_resume_pausebutton)
-    reg.register(ClientProt.RESUME_P_STRINGDIALOG[0], handle_resume_stringdialog)
+    reg.register(ClientProt.RESUME_PAUSEBUTTON[0], handle_resume_pausebutton, revision=243)
+    reg.register(ClientProt.RESUME_P_STRINGDIALOG[0], handle_resume_stringdialog, revision=243)
     logger.info("dialog packets registered (RESUME_PAUSEBUTTON, "
                 "RESUME_P_STRINGDIALOG)")

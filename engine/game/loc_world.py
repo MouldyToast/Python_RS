@@ -18,7 +18,8 @@ engine/process/player_zone_update_processor.py (Pattern 2).
 """
 
 import logging
-from net.protocol_defs_r239 import JagBuf, ServerProt
+from net.packet_framing import JagBuf
+from net.protocol_defs_r239 import ServerProt
 from net.protocol_defs_r243 import ServerProt as ServerProt243
 from engine.routefinder.loc_collision import toggle_loc
 from engine.game.zone_updates import ZoneUpdateQueue

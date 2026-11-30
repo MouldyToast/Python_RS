@@ -19,11 +19,8 @@ from net.crypto import (
     IsaacRandom, StreamCipherPair,
     xtea_decrypt, get_modulus_hex,
 )
-from net.protocol_defs_r239 import (
-    PacketReader,
-    encode_rebuild_login_v2,
-    encode_npc_info_empty,
-)
+from net.packet_framing import PacketReader
+from net.protocol_defs_r239 import encode_rebuild_login_v2, encode_npc_info_empty
 from net.protocol_defs_r243 import ClientProt as ClientProt243
 from net.protocol_defs_r243 import PacketWriter243, server_prot_for_revision
 from net.player_info import PlayerInfoState243
@@ -56,7 +53,7 @@ from api.account.character.quest_completion_varps import QUEST_COMPLETION_VARPS
 
 from config import CURRENT_REVISION, RUNELITE_HOME, require_current_revision
 
-from net.protocol_defs_r239 import JagBuf as _JagBuf
+from net.packet_framing import JagBuf as _JagBuf
 
 from api.player_output.interfaces import (
     InterfaceState, IfEvent, IF_OVERLAY, IF_MODAL,

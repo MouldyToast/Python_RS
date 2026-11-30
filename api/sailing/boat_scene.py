@@ -31,7 +31,8 @@ no import cycle because every content import in this module is lazy.
 
 import logging
 
-from net.protocol_defs_r239 import ServerProt, JagBuf
+from net.packet_framing import JagBuf
+from net.protocol_defs_r239 import ServerProt
 from api.player_output.ui_api import _send_now
 from api.instances.instance_region import get_region_manager
 

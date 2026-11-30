@@ -14,7 +14,7 @@ Install: net/worldentity_info.py
 """
 
 import logging
-from net.protocol_defs_r239 import JagBuf
+from net.packet_framing import JagBuf
 from net.protocol_defs_r243 import server_prot_for_revision
 
 logger = logging.getLogger("rsprox.worldentity")

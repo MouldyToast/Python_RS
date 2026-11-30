@@ -31,7 +31,7 @@ import logging
 from net.protocol_defs_r239 import ServerProt
 from net.protocol_defs_r243 import server_prot_for_revision
 from net.player_info import build_tick_packets
-from net.protocol_defs_r239 import JagBuf as _JagBuf
+from net.packet_framing import JagBuf as _JagBuf
 from api.npc.npc_info import NpcInfoState
 from api.account.character.quest_completion_varps import QUEST_COMPLETION_VARPS
 from api.player_output.interfaces import InterfaceState, IfEvent

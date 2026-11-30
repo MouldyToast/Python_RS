@@ -19,7 +19,8 @@ Install: content/skills/sailing/sailing_helm.py
 import logging
 
 from api.player_output.ui_api import run_client_script, _send_now, mes
-from net.protocol_defs_r239 import ServerProt, JagBuf
+from net.packet_framing import JagBuf
+from net.protocol_defs_r239 import ServerProt
 from net.worldentity_info import get_live_boat
 from api.sailing.boat_scene import (
     instance_coord as _instance_coord,

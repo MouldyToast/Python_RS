@@ -1661,7 +1661,8 @@ class ToaInstanceScript(InstanceScript):
                               height=0, delay=0):
         """MAP_ANIM_SPECIFIC to all players.  Coords are absolute
         world/instance, converted to build-area-relative per player."""
-        from net.protocol_defs_r239 import ServerProt, JagBuf
+        from net.packet_framing import JagBuf
+        from net.protocol_defs_r239 import ServerProt
         for player in self.manager._players_in(session):
             ba_x = ((player.build_center_x >> 3) - 6) << 3
             ba_z = ((player.build_center_z >> 3) - 6) << 3

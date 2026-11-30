@@ -85,7 +85,8 @@ def finish_death(server, session, st):
     telejump to Lumbridge, reset anim, statRestoreAll."""
     from engine.game.movement import telejump
     from api.stats.stats import _send_stat
-    from net.protocol_defs_r239 import ServerProt, JagBuf
+    from net.packet_framing import JagBuf
+    from net.protocol_defs_r239 import ServerProt
     # Pet dismiss — must fire before the telejump/respawn so the
     # follower NPC is cleaned up at the death location.
     _bus = getattr(server, "bus", None)

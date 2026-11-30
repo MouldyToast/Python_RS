@@ -8,7 +8,7 @@ The wire tables are independent of the revision-specific payload codecs.
 import logging
 
 from net.protocol_defs_r239 import ClientProt as ClientProt239
-from net.protocol_defs_r239 import JagBuf, PacketWriter, VAR_BYTE, VAR_SHORT
+from net.packet_framing import JagBuf, PacketWriter, VAR_BYTE, VAR_SHORT
 from net.protocol_defs_r239 import ServerProt as ServerProt239
 
 
@@ -323,13 +323,10 @@ def server_prot_for_revision(revision):
     return ServerProt239
 
 
-# These packets keep their 239 handlers. Movement has a revision-specific prefix.
-_MOVEMENT_OPCODES = {ClientProt.MOVE_GAMECLICK[0], ClientProt.MOVE_MINIMAPCLICK[0]}
+# These packets still use 239 handlers.
 _CLIENT_DISPATCH_OPCODES = {
     newer[0]: older[0]
     for newer, older in (
-        (ClientProt.MOVE_GAMECLICK, ClientProt239.MOVE_GAMECLICK),
-        (ClientProt.MOVE_MINIMAPCLICK, ClientProt239.MOVE_MINIMAPCLICK),
         (ClientProt.MAP_BUILD_COMPLETE, ClientProt239.MAP_BUILD_COMPLETE),
         (ClientProt.IDLE, ClientProt239.IDLE),
         (ClientProt.NO_TIMEOUT, ClientProt239.NO_TIMEOUT),
@@ -341,20 +338,11 @@ _CLIENT_DISPATCH_OPCODES = {
         (ClientProt.IGNORELIST_DEL, ClientProt239.IGNORELIST_DEL),
         (ClientProt.SET_CHATFILTERSETTINGS, ClientProt239.SET_CHATFILTERSETTINGS),
         (ClientProt.CLIENT_CHEAT, ClientProt239.CLIENT_CHEAT),
-        (ClientProt.IF_BUTTOND, ClientProt239.IF_BUTTOND),
-        (ClientProt.IF_BUTTONT, ClientProt239.IF_BUTTONT),
-        (ClientProt.RESUME_PAUSEBUTTON, ClientProt239.RESUME_PAUSEBUTTON),
         (ClientProt.IF_SCRIPT_TRIGGER, ClientProt239.IF_SCRIPT_TRIGGER),
         (ClientProt.TELEPORT, ClientProt239.TELEPORT),
         (ClientProt.SET_HEADING, ClientProt239.SET_HEADING),
         (ClientProt.WINDOW_STATUS, ClientProt239.WINDOW_STATUS),
         (ClientProt.CLOSE_MODAL, ClientProt239.CLOSE_MODAL),
-        (ClientProt.IF_BUTTON, ClientProt239.IF_BUTTON),
-        (ClientProt.IF_BUTTONX, ClientProt239.IF_BUTTONX),
-        (ClientProt.IF_SUBOP, ClientProt239.IF_SUBOP),
-        (ClientProt.RESUME_P_COUNTDIALOG, ClientProt239.RESUME_P_COUNTDIALOG),
-        (ClientProt.RESUME_P_OBJDIALOG, ClientProt239.RESUME_P_OBJDIALOG),
-        (ClientProt.RESUME_P_STRINGDIALOG, ClientProt239.RESUME_P_STRINGDIALOG),
         (ClientProt.CLICKWORLDMAP, ClientProt239.CLICKWORLDMAP),
         (ClientProt.EVENT_MOUSE_CLICK_V2, ClientProt239.EVENT_MOUSE_CLICK_V2),
         (ClientProt.EVENT_MOUSE_MOVE, ClientProt239.EVENT_MOUSE_MOVE),
@@ -363,9 +351,6 @@ _CLIENT_DISPATCH_OPCODES = {
 
 
 _CLIENT_LAYOUTS = {
-    ClientProt.IF_BUTTOND[0]: (('4alt3', '2alt2', '4alt1', '2alt1', '2alt2', '2alt3'), ((2, '4alt1'), (5, '2alt1'), (4, '2alt3'), (0, '4'), (3, '2alt2'), (1, '2alt2'))),
-    ClientProt.IF_BUTTONT[0]: (('2alt3', '4alt1', '2alt1', '4', '2', '2'), ((1, '4'), (2, '2alt2'), (4, '2alt3'), (0, '2alt1'), (5, '2alt2'), (3, '4alt2'))),
-    ClientProt.RESUME_PAUSEBUTTON[0]: (('4alt1', '2alt3'), ((0, '4alt3'), (1, '2'))),
     ClientProt.IF_SCRIPT_TRIGGER[0]: (('2', '2alt2', '4alt3', '4alt2'), ((1, '2alt3'), (0, '2'), (2, '4alt1'), (3, '4alt1'))),
     ClientProt.TELEPORT[0]: (('2alt3', '2alt1', '4', '1'), ((2, '4'), (3, '1alt1'), (1, '2'), (0, '2alt2'))),
     ClientProt.SET_HEADING[0]: (('1alt3',), ((0, '1'),)),
@@ -377,17 +362,7 @@ def normalize_client_packet(opcode, payload):
     dispatch_opcode = _CLIENT_DISPATCH_OPCODES.get(opcode)
     if dispatch_opcode is None:
         return None
-    if opcode in _MOVEMENT_OPCODES and len(payload) >= 5:
-        source = JagBuf(payload)
-        x = source.g2()
-        z = source.g2_alt3()
-        key_combination = source.g1_alt1()
-        target = JagBuf(capacity=6)
-        target.p2_alt1(x)
-        target.p2_alt1(z)
-        target.p1_alt3(key_combination)
-        payload = target.to_bytes() + payload[5:]
-    elif opcode == ClientProt.CLICKWORLDMAP[0]:
+    if opcode == ClientProt.CLICKWORLDMAP[0]:
         packed = JagBuf(payload).g4_alt3()
         payload = packed.to_bytes(4, "little", signed=True)
     elif opcode == ClientProt.EVENT_MOUSE_CLICK_V2[0]:

@@ -14,19 +14,17 @@ from GameCycle — its OpenRune home.
 __init__ hands it to InteractionDispatcher before this process is
 constructed, and the held_u handler calls it directly.
 
-IF_SUBOP is decoded, logged, and consumed by _handle_if_subop as a
-deliberate no-op — rsmod registers no IfSubOp listener
-(MessageConsumerProvider.kt), and routing submenu clicks into the
-if_button event would mis-fire base-op handlers. See micro-patch 3.
+IF_SUBOP routes to the if_subop event for registered submenu handlers.
 """
 import asyncio
 import logging
 
-from net.protocol_defs_r239 import ServerProt, ClientProt
-from net.protocol_defs_r243 import normalize_client_packet
+from net.packet_framing import JagBuf
+from net.protocol_defs_r239 import ClientProt as ClientProt239
+from net.protocol_defs_r239 import ServerProt
+from net.protocol_defs_r243 import ClientProt, normalize_client_packet
 from api.player_output.output import _build_message_game, _flush_varps
 from api.player_output.interfaces import (
-    pack_combined, unpack_combined,
     decode_if_button, decode_if_buttonx, decode_if_subop,
     decode_if_buttond, decode_if_buttont,
 )
@@ -123,90 +121,10 @@ class PlayerInputProcess:
         if self.interactions.handles(opcode):
             self.interactions.handle(session, opcode, payload)
             return
-        packet = normalize_client_packet(opcode, payload)
-        if packet is None:
-            logger.debug("Unported revision 243 client packet %s", opcode)
-            return
-        opcode, payload = packet
-        if opcode == ClientProt.MAP_BUILD_COMPLETE[0]:
-            logger.debug(f"[{session.username}] Map build complete")
-            # Map-load handshake for content that gates on the client
-            # finishing a rebuild (POH loading screen).  Fires for
-            # every rebuild; subscribers filter on their own state.
-            self.bus.publish_unbound("map_build_complete",
-                                     session=session)
-        elif opcode in (ClientProt.EVENT_MOUSE_CLICK_V2[0], ClientProt.EVENT_MOUSE_MOVE[0]):
-            pass  # Mouse telemetry has no gameplay consumer.
-        elif opcode == ClientProt.IDLE[0]:
-            pass  # silent keepalive
-        elif opcode == ClientProt.NO_TIMEOUT[0]:
-            pass  # silent keepalive
-        elif opcode == ClientProt.WINDOW_STATUS[0]:
-            logger.debug(f"[{session.username}] Window status")
-        elif opcode == ClientProt.CLOSE_MODAL[0]:
-            # Sent by the client's `if_close` op — the standard steelborder
-            # X button (equipment stats, deathkeep, price checker, XP
-            # setup, ...) and the Esc key. rsmod CloseModalHandler calls
-            # ifClose — cancel dialogs, clear weak queues, close modals.
-            from api.player_output.ui_api import if_close
-            logger.info(f"[{session.username}] CLOSE_MODAL")
-            if_close(session, self.bus)
-            _flush_varps(session)
-        elif opcode in (ClientProt.MOVE_GAMECLICK[0], ClientProt.MOVE_MINIMAPCLICK[0]):
-            from engine.game.player_queue import is_delayed
-            _boat = getattr(session, "sailing_boat", None)
-            if is_delayed(session) or (_boat is not None and _boat.at_helm):
-                # rsmod MoveGameClickHandler: walk clicks are dropped
-                # while the player is delayed (agility obstacles etc.)
-                # and the minimap flag is cleared. SL3 deck-walk gate:
-                # the same drop while at the helm — the rider stays
-                # planted (matches live); world clicks arrive as
-                # SET_HEADING instead (heading tile mode), and any
-                # minimap click that slips through must not move the
-                # player or leave a stuck flag.
-                from api.player_output.output import clear_map_flag
-                clear_map_flag(session)
-            elif len(payload) >= 5:
-                # g2Alt1 = little-endian u16, g1Alt3 = (128 - byte) & 0xFF
-                dest_x = payload[0] | (payload[1] << 8)
-                dest_z = payload[2] | (payload[3] << 8)
-                key_combo = (128 - payload[4]) & 0xFF
-                # ── clearPendingAction (OpenRune MoveGameClickHandler) ──
-                # Close modals, cancel dialogs, clear interaction.
-                from api.player_output.ui_api import clear_pending_action
-                clear_pending_action(session, self.bus)
-                # Combat-specific cleanup (queued hits still land).
-                from api.combat.combat_commons import cancel
-                cancel(session)
-                # Clear retaliate queue + face-lock. cancel() only
-                # resets face_entity when target_index is set, but
-                # start_npc_attack (auto-retaliate) sets face_entity
-                # before the interaction processor assigns target_index.
-                st = getattr(session, "combat", None)
-                if st is not None:
-                    st.player_retaliate_queue = []
-                session.player_info_state.pending_face_entity = -1
-                # set_route with plain-walk defaults — folds the
-                # walk_click_stale_route_patch_v1 inline resets into
-                # the route-write API (audit v4 move #24): the walk
-                # click was the one producer that leaked stale
-                # strategy fields; the API sets all fields atomically
-                # and nulls _path/_route for the recompute.
-                from engine.game.movement import set_route
-                set_route(session, dest_x, dest_z)
-                # ctrl-click (key_combo=1) temporarily inverts run mode
-                # for this movement only. session.running is the
-                # persistent orb toggle — don't overwrite it. Must come
-                # AFTER set_route, which consumes ctrl_run to None (the
-                # no-ctrl case needs no else branch for that reason).
-                if key_combo == 1:
-                    session.ctrl_run = not session.running
-                logger.debug(
-                    f"[{session.username}] Move click → ({dest_x},{dest_z}) "
-                    f"key={key_combo} run_mode={'RUN' if session.running else 'WALK'}"
-                    f"{' (ctrl→' + ('RUN' if session.ctrl_run else 'WALK') + ')' if session.ctrl_run is not None else ''}"
-                    f" cur=({session.cur_x},{session.cur_z})"
-                )
+        if opcode == ClientProt.MOVE_GAMECLICK[0]:
+            self._handle_move_click(session, payload, "MOVE_GAMECLICK")
+        elif opcode == ClientProt.MOVE_MINIMAPCLICK[0]:
+            self._handle_move_click(session, payload, "MOVE_MINIMAPCLICK")
         elif opcode == ClientProt.IF_BUTTON[0]:
             info = decode_if_button(payload)
             name = self.comp_names.fmt(info['interface_id'], info['component_id'])
@@ -219,13 +137,11 @@ class PlayerInputProcess:
                 f"[{session.username}] IF_BUTTONX: {name} "
                 f"sub={info['sub']} obj={info['obj']} op={info['op']}"
             )
-            self._handle_if_button(session, info['interface_id'], info['component_id'], info.get('op', 1), sub=info.get('sub', -1))
+            self._handle_if_button(
+                session, info['interface_id'], info['component_id'], info['op'], sub=info['sub'],
+            )
             # All button handling (including music, dropdowns, and
             # auto-generated toggles) routes through the event bus.
-        elif opcode == ClientProt.MESSAGE_PUBLIC[0]:
-            self._handle_public_chat(session, payload)
-        elif opcode == ClientProt.CLIENT_CHEAT[0]:
-            self._handle_client_cheat(session, payload)
         elif opcode == ClientProt.IF_SUBOP[0]:
             info = decode_if_subop(payload)
             logger.debug(
@@ -248,30 +164,127 @@ class PlayerInputProcess:
             )
             self._handle_if_buttont(session, info)
         elif opcode == ClientProt.RESUME_P_COUNTDIALOG[0]:
-            # rsprot ResumePCountDialogDecoder (@Consistent): g4(count)
             count = int.from_bytes(payload[:4], "big", signed=True)
-            logger.info(f"[{session.username}] RESUME_P_COUNTDIALOG: "
-                        f"{count}")
+            logger.info("[%s] RESUME_P_COUNTDIALOG: %s", session.username, count)
             self._handle_resume_countdialog(session, count)
-        else:
-            # Registry fallback — feature packets registered during
-            # PluginScript.startup() (engine/packet_handler_registry.py).
-            # OpenRune: MessageConsumerProvider dispatch table. The
-            # elif chain above keeps core packets; this covers the rest.
-            handler = (self.packet_registry.get(opcode)
-                       if self.packet_registry is not None else None)
-            if handler is not None:
-                logger.debug(f"[{session.username}] PKT_REGISTRY: opcode={opcode} len={len(payload)} → {getattr(handler, '__name__', handler)}")
-                handler(session, payload, self._players_dict)
-                return
-            # Look up the name from ClientProt for better logging
+        elif not self._dispatch_registered_packet(session, opcode, payload, revision=243):
+            self._handle_legacy_client_packet(session, opcode, payload)
+
+    def _dispatch_registered_packet(self, session, opcode, payload, *, revision):
+        if self.packet_registry is None:
+            return False
+        handler = self.packet_registry.get(opcode, revision=revision)
+        if handler is None:
+            return False
+        logger.debug(
+            "[%s] PKT_REGISTRY: revision=%s opcode=%s len=%s → %s",
+            session.username, revision, opcode, len(payload), getattr(handler, "__name__", handler),
+        )
+        handler(session, payload, self._players_dict)
+        return True
+
+    def _handle_legacy_client_packet(self, session, opcode, payload):
+        # This fallback and its registry both use 239 dispatch opcodes.
+        packet = normalize_client_packet(opcode, payload)
+        if packet is None:
+            logger.debug("Unported revision 243 client packet %s", opcode)
+            return
+        opcode, payload = packet
+        if opcode == ClientProt239.MAP_BUILD_COMPLETE[0]:
+            logger.debug(f"[{session.username}] Map build complete")
+            # Map-load handshake for content that gates on the client
+            # finishing a rebuild (POH loading screen).  Fires for
+            # every rebuild; subscribers filter on their own state.
+            self.bus.publish_unbound("map_build_complete",
+                                     session=session)
+        elif opcode in (ClientProt239.EVENT_MOUSE_CLICK_V2[0], ClientProt239.EVENT_MOUSE_MOVE[0]):
+            pass  # Mouse telemetry has no gameplay consumer.
+        elif opcode == ClientProt239.IDLE[0]:
+            pass  # silent keepalive
+        elif opcode == ClientProt239.NO_TIMEOUT[0]:
+            pass  # silent keepalive
+        elif opcode == ClientProt239.WINDOW_STATUS[0]:
+            logger.debug(f"[{session.username}] Window status")
+        elif opcode == ClientProt239.CLOSE_MODAL[0]:
+            # Sent by the client's `if_close` op — the standard steelborder
+            # X button (equipment stats, deathkeep, price checker, XP
+            # setup, ...) and the Esc key. rsmod CloseModalHandler calls
+            # ifClose — cancel dialogs, clear weak queues, close modals.
+            from api.player_output.ui_api import if_close
+            logger.info(f"[{session.username}] CLOSE_MODAL")
+            if_close(session, self.bus)
+            _flush_varps(session)
+        elif opcode == ClientProt239.MESSAGE_PUBLIC[0]:
+            self._handle_public_chat(session, payload)
+        elif opcode == ClientProt239.CLIENT_CHEAT[0]:
+            self._handle_client_cheat(session, payload)
+        elif not self._dispatch_registered_packet(session, opcode, payload, revision=239):
+            # Look up the name from ClientProt239 for better logging
             name = "?"
-            for attr in dir(ClientProt):
-                val = getattr(ClientProt, attr)
+            for attr in dir(ClientProt239):
+                val = getattr(ClientProt239, attr)
                 if isinstance(val, tuple) and len(val) == 2 and val[0] == opcode:
                     name = attr
                     break
             logger.debug(f"[{session.username}] Pkt {name} opcode={opcode} len={len(payload)}")
+
+    def _handle_move_click(self, session, payload, packet_name):
+        from engine.game.player_queue import is_delayed
+        _boat = getattr(session, "sailing_boat", None)
+        if is_delayed(session) or (_boat is not None and _boat.at_helm):
+            # rsmod MoveGameClickHandler: walk clicks are dropped
+            # while the player is delayed (agility obstacles etc.)
+            # and the minimap flag is cleared. SL3 deck-walk gate:
+            # the same drop while at the helm — the rider stays
+            # planted (matches live); world clicks arrive as
+            # SET_HEADING instead (heading tile mode), and any
+            # minimap click that slips through must not move the
+            # player or leave a stuck flag.
+            from api.player_output.output import clear_map_flag
+            clear_map_flag(session)
+        elif len(payload) >= 5:
+            # Both 243 click variants share this movement prefix.
+            # The minimap telemetry after it is unused by gameplay.
+            buf = JagBuf(payload)
+            dest_x = buf.g2()
+            dest_z = buf.g2_alt3()
+            key_combo = buf.g1_alt1()
+            # ── clearPendingAction (OpenRune MoveGameClickHandler) ──
+            # Close modals, cancel dialogs, clear interaction.
+            from api.player_output.ui_api import clear_pending_action
+            clear_pending_action(session, self.bus)
+            # Combat-specific cleanup (queued hits still land).
+            from api.combat.combat_commons import cancel
+            cancel(session)
+            # Clear retaliate queue + face-lock. cancel() only
+            # resets face_entity when target_index is set, but
+            # start_npc_attack (auto-retaliate) sets face_entity
+            # before the interaction processor assigns target_index.
+            st = getattr(session, "combat", None)
+            if st is not None:
+                st.player_retaliate_queue = []
+            session.player_info_state.pending_face_entity = -1
+            # set_route with plain-walk defaults — folds the
+            # walk_click_stale_route_patch_v1 inline resets into
+            # the route-write API (audit v4 move #24): the walk
+            # click was the one producer that leaked stale
+            # strategy fields; the API sets all fields atomically
+            # and nulls _path/_route for the recompute.
+            from engine.game.movement import set_route
+            set_route(session, dest_x, dest_z)
+            # ctrl-click (key_combo=1) temporarily inverts run mode
+            # for this movement only. session.running is the
+            # persistent orb toggle — don't overwrite it. Must come
+            # AFTER set_route, which consumes ctrl_run to None (the
+            # no-ctrl case needs no else branch for that reason).
+            if key_combo == 1:
+                session.ctrl_run = not session.running
+            logger.debug(
+                f"[{session.username}] {packet_name} → ({dest_x},{dest_z}) "
+                f"key={key_combo} run_mode={'RUN' if session.running else 'WALK'}"
+                f"{' (ctrl→' + ('RUN' if session.ctrl_run else 'WALK') + ')' if session.ctrl_run is not None else ''}"
+                f" cur=({session.cur_x},{session.cur_z})"
+            )
 
     def _handle_if_button(self, session, interface_id, component_id, op, sub=-1):
         """Route interface button clicks via the event bus."""

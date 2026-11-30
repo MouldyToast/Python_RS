@@ -1,5 +1,5 @@
 """
-OSRS Rev 239 Interface System — ported from rsprot + rsmod.
+OSRS interface system — ported from rsprot + rsmod.
 
 Server-side interface state tracking and packet encoding/decoding
 for the IF_* packet family. Follows the patterns in:
@@ -268,7 +268,7 @@ class InterfaceState:
 
 def _jag_buf(capacity=32):
     """Create a JagBuf instance, importing from protocol_defs_r239."""
-    from net.protocol_defs_r239 import JagBuf
+    from net.packet_framing import JagBuf
     return JagBuf(capacity=capacity)
 
 
@@ -737,7 +737,7 @@ def _g2_unsigned_or_minus1(val):
     return -1 if val == 0xFFFF else val
 
 
-# --- IF_BUTTON (opcode 51, size 4) --- @Consistent
+# --- IF_BUTTON (size 4) --- @Consistent
 # Decoder: gCombinedId() → If1Button(combinedId)
 
 def decode_if_button(data: bytes) -> dict:
@@ -751,7 +751,7 @@ def decode_if_button(data: bytes) -> dict:
     return {"interface_id": iface, "component_id": comp, "combined_id": combined}
 
 
-# --- IF_BUTTONX (opcode 47, size 9) --- @Consistent
+# --- IF_BUTTONX (size 9) --- @Consistent
 # Decoder: gCombinedId() + g2(sub) + g2(obj) + g1(op) → If3Button
 
 def decode_if_buttonx(data: bytes) -> dict:
@@ -775,7 +775,7 @@ def decode_if_buttonx(data: bytes) -> dict:
     }
 
 
-# --- IF_SUBOP (opcode 40, size 10) --- @Consistent
+# --- IF_SUBOP (size 10) --- @Consistent
 # Decoder: gCombinedId() + g2(sub) + g2(obj) + g1(op) + g1(subop)
 
 def decode_if_subop(data: bytes) -> dict:
@@ -801,28 +801,25 @@ def decode_if_subop(data: bytes) -> dict:
     }
 
 
-# --- IF_BUTTOND (opcode 48, size 16) --- OBFUSCATED
-# Decoder: gCombinedIdAlt1(selected) + g2Alt1(selectedObj) + g2Alt3(selectedSub)
-#        + gCombinedId(target) + g2Alt2(targetObj) + g2Alt2(targetSub)
+# --- IF_BUTTOND (rev 243, size 16) ---
 
 def decode_if_buttond(data: bytes) -> dict:
     """Decode IF_BUTTOND (drag between components, 16 bytes).
 
-    Wire (obfuscated):
-        g4Alt1(selectedCombined) + g2Alt1(selectedObj) + g2Alt3(selectedSub)
-      + g4(targetCombined) + g2Alt2(targetObj) + g2Alt2(targetSub)
+    Revision 243 reads target component and slot first, followed by
+    selected component, target item, selected slot and selected item.
 
     Returns: {sel_interface, sel_component, sel_sub, sel_obj,
               tgt_interface, tgt_component, tgt_sub, tgt_obj}
     """
-    from net.protocol_defs_r239 import JagBuf
+    from net.packet_framing import JagBuf
     buf = JagBuf(data=data)
-    sel_combined = buf.g4_alt1()
-    sel_obj = buf.g2_alt1()
-    sel_sub = buf.g2_alt3()
-    tgt_combined = buf.g4()
-    tgt_obj = buf.g2_alt2()
+    tgt_combined = buf.g4_alt3()
     tgt_sub = buf.g2_alt2()
+    sel_combined = buf.g4_alt1()
+    tgt_obj = buf.g2_alt1()
+    sel_sub = buf.g2_alt2()
+    sel_obj = buf.g2_alt3()
     si, sc = unpack_combined(sel_combined)
     ti, tc = unpack_combined(tgt_combined)
     return {
@@ -835,9 +832,7 @@ def decode_if_buttond(data: bytes) -> dict:
     }
 
 
-# --- IF_BUTTONT (opcode 27, size 16) --- OBFUSCATED
-# Decoder: gCombinedId(target) + g2Alt2(selectedSub) + g2Alt3(targetObj)
-#        + g2Alt1(targetSub) + g2Alt2(selectedObj) + gCombinedIdAlt2(selected)
+# --- IF_SCRIPT_TRIGGER ---
 
 def _g_varint2(data, pos):
     """Unsigned LEB128 varint (RSProt gVarInt2)."""
@@ -889,24 +884,25 @@ def decode_if_script_trigger(data: bytes) -> dict:
     }
 
 
+# --- IF_BUTTONT (rev 243, size 16) ---
+
 def decode_if_buttont(data: bytes) -> dict:
     """Decode IF_BUTTONT (use item on component, 16 bytes).
 
-    Wire (obfuscated):
-        g4(targetCombined) + g2Alt2(selectedSub) + g2Alt3(targetObj)
-      + g2Alt1(targetSub) + g2Alt2(selectedObj) + g4Alt2(selectedCombined)
+    Revision 243 reads target slot and component, selected slot and
+    component, then target and selected item IDs.
 
     Returns: {sel_interface, sel_component, sel_sub, sel_obj,
               tgt_interface, tgt_component, tgt_sub, tgt_obj}
     """
-    from net.protocol_defs_r239 import JagBuf
+    from net.packet_framing import JagBuf
     buf = JagBuf(data=data)
-    tgt_combined = buf.g4()
-    sel_sub = buf.g2_alt2()
-    tgt_obj = buf.g2_alt3()
-    tgt_sub = buf.g2_alt1()
-    sel_obj = buf.g2_alt2()
-    sel_combined = buf.g4_alt2()
+    tgt_sub = buf.g2_alt3()
+    tgt_combined = buf.g4_alt1()
+    sel_sub = buf.g2_alt1()
+    sel_combined = buf.g4()
+    tgt_obj = buf.g2()
+    sel_obj = buf.g2()
     si, sc = unpack_combined(sel_combined)
     ti, tc = unpack_combined(tgt_combined)
     return {

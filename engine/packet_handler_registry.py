@@ -1,4 +1,4 @@
-"""engine/packet_handler_registry.py — client opcode → handler dict.
+"""Client packet handlers keyed by protocol revision and opcode.
 
 OpenRune equivalent: MessageConsumerProvider.kt +
 GameMessageConsumerRepositoryBuilder. OpenRune's mapping is explicit
@@ -23,6 +23,8 @@ Handler signature: handler(session, payload, players)
   - payload: raw decoded packet bytes
   - players: the _players dict (for features needing other sessions)
 A handler that doesn't need `players` just ignores the argument.
+Register native handlers with revision=243. Existing registrations
+default to 239 while their packets still pass through the input adapter.
 """
 import logging
 
@@ -34,21 +36,20 @@ __all__ = ["PacketHandlerRegistry"]
 class PacketHandlerRegistry:
 
     def __init__(self):
-        self._handlers = {}      # {opcode_int: handler_callable}
+        self._handlers = {}
 
-    def register(self, opcode, handler):
+    def register(self, opcode, handler, *, revision=239):
         """Register a handler function for a client packet opcode.
-        Duplicate registration is a startup error (matches
-        EventBus.subscribe's duplicate-key ValueError)."""
-        if opcode in self._handlers:
-            existing = self._handlers[opcode]
+        Duplicate registration within a revision is a startup error."""
+        key = (revision, opcode)
+        if key in self._handlers:
+            existing = self._handlers[key]
             raise ValueError(
-                f"Opcode {opcode} already registered to {existing}, "
+                f"Revision {revision} opcode {opcode} already registered to {existing}, "
                 f"cannot register {handler}")
-        self._handlers[opcode] = handler
-        logger.debug(f"  packet handler: opcode {opcode} → "
-                     f"{getattr(handler, '__name__', handler)}")
+        self._handlers[key] = handler
+        logger.debug("Packet handler for revision %s opcode %s: %s", revision, opcode, handler)
 
-    def get(self, opcode):
-        """Return the handler for this opcode, or None."""
-        return self._handlers.get(opcode)
+    def get(self, opcode, *, revision=239):
+        """Return the handler for this revision and opcode, or None."""
+        return self._handlers.get((revision, opcode))

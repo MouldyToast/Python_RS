@@ -27,7 +27,8 @@ __all__ = [
 import logging
 from dataclasses import dataclass, field
 
-from net.protocol_defs_r239 import ServerProt, JagBuf
+from net.packet_framing import JagBuf
+from net.protocol_defs_r239 import ServerProt
 
 logger = logging.getLogger("rsprox.ground_obj")
 
