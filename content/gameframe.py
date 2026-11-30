@@ -115,9 +115,10 @@ def _switch_gameframe(session, mode, vb_arrangement):
         intermediate = 161 if cur_arrangement == 0 else 164
 
     from net.protocol_defs_r239 import ServerProt
+    from net.protocol_defs_r243 import ServerProt as ServerProt243
 
     def move_frame(src_top, dst_top):
-        _send_now(session, ServerProt.IF_OPENTOP, build_if_open_top(dst_top),
+        _send_now(session, ServerProt243.IF_OPENTOP, build_if_open_top(dst_top),
                   f"IF_OPENTOP({dst_top})")
         for sub_if, child, name in gf.overlays:
             src = translate(src_top, child)
@@ -207,6 +208,7 @@ def move_gameframe(session, dest, orb_interface=160):
         return FRAME_TARGETS.get(toplevel, {}).get(name)
 
     from net.protocol_defs_r239 import ServerProt
+    from net.protocol_defs_r243 import ServerProt as ServerProt243
 
     # Window-mode CS2 only if fixed↔resizable actually changes. 165 is
     # resizable, so 161/164 → 165 is a no-op here; 548 → 165 is not.
@@ -217,7 +219,7 @@ def move_gameframe(session, dest, orb_interface=160):
     # Fires chat_onsetupchange so the chatbox re-lays-out for the frame.
     _resync_varps(session, [VARP_CHAT_FILTER_ASSIST, VARP_SETTINGS_TRACKING])
 
-    _send_now(session, ServerProt.IF_OPENTOP, build_if_open_top(dest),
+    _send_now(session, ServerProt243.IF_OPENTOP, build_if_open_top(dest),
               f"IF_OPENTOP({dest})")
     for sub_if, child, name in gf.overlays:
         src = translate(cur, child)
