@@ -322,37 +322,11 @@ def server_prot_for_revision(revision):
     return ServerProt239
 
 
-# Layouts compared against RSProx desktop decoders 239 and 243.
-_UNCHANGED_SERVER_LAYOUTS = (
-    "HIDELOCOPS",
-    "HIDENPCOPS",
-    "HIDEOBJOPS",
-    "HINT_ARROW",
-    "LOGOUT",
-    "MINIMAP_TOGGLE",
-    "RESET_ANIMS",
-    "RESET_INTERACTION_MODE",
-    "RUNCLIENTSCRIPT",
-    "SET_ACTIVE_WORLD_V2",
-    "SET_INTERACTION_MODE",
-    "SET_MAP_FLAG_V2",
-    "UPDATE_RUNENERGY",
-    "UPDATE_RUNWEIGHT",
-)
-
-_SERVER_PACKETS = {
-    getattr(ServerProt239, name): getattr(ServerProt, name)
-    for name in _UNCHANGED_SERVER_LAYOUTS
-}
-
-# Python_RS uses the older unversioned name for the unchanged V1 packet.
-_SERVER_PACKETS[ServerProt239.UPDATE_STOCKMARKET_SLOT] = ServerProt.UPDATE_STOCKMARKET_SLOT_V1
-
 logger = logging.getLogger("rsprox.protocol243")
 
 
 class PacketWriter243(PacketWriter):
-    """Routes revision 243 packets and translates remaining legacy opcodes."""
+    """Writes native revision 243 packets."""
 
     def __init__(self, isaac_cipher):
         super().__init__(isaac_cipher, revision=243)
@@ -361,10 +335,7 @@ class PacketWriter243(PacketWriter):
     def send_raw(self, prot_tuple, payload, context=""):
         if isinstance(prot_tuple, ServerPacket):
             return super().send_raw(prot_tuple, payload, context)
-        target = _SERVER_PACKETS.get(prot_tuple)
-        if target is None:
-            if prot_tuple not in self._unsupported_packets:
-                logger.warning("Revision 243 packet %s is unported (%s)", prot_tuple[0], context)
-                self._unsupported_packets.add(prot_tuple)
-            return b""
-        return super().send_raw(target, payload, context)
+        if prot_tuple not in self._unsupported_packets:
+            logger.warning("Revision 243 packet %s is unported (%s)", prot_tuple[0], context)
+            self._unsupported_packets.add(prot_tuple)
+        return b""
