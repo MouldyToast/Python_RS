@@ -163,7 +163,7 @@ def send_login_packets(session, bus=None, *, write=None):
               f"SET_INTERACTION_MODE(world={world_id})")
 
     # 3. Varp reset — clears all client-side varps to defaults
-    _send(ServerProt.VARP_RESET, b'', "VARP_RESET")
+    _send(ServerProt243.VARP_RESET, b'', "VARP_RESET")
 
     # 3b. Set UI varbits that need non-zero defaults after reset.
     #     Uses the VarbitStore to resolve which varp/bits to set,
@@ -321,7 +321,6 @@ def send_login_packets(session, bus=None, *, write=None):
           _build_set_player_op(8, "Report", revision=revision),       "SET_PLAYER_OP(8=Report)")
 
     # 10. Stats — send all 23 skills at level 1 (or 10 for HP), 0 xp
-    #     (rev 239: p1(invisBoost) + p1(currLvl) + p1Alt1(statId) + p4Alt2(xp))
     stats = getattr(session, "stats", None)   # combat.init_stats() —
     for stat_id in range(NUM_STATS):          # {stat_id: [lvl, centi_xp]}
         if stats is not None and stat_id in stats:
@@ -330,8 +329,8 @@ def send_login_packets(session, bus=None, *, write=None):
         else:
             level = 10 if stat_id == STAT_HITPOINTS else 1
             xp = 1154 if stat_id == STAT_HITPOINTS else 0  # lvl-10 hp
-        _send(login_prot.UPDATE_STAT_V2,
-              _build_update_stat(stat_id, level, xp, revision=revision),
+        _send(ServerProt243.UPDATE_STAT_V2,
+              _build_update_stat(stat_id, level, xp),
               f"STAT({stat_id})")
 
     # 11. Run energy + weight (from rsmod LoginScript.sendRun)
