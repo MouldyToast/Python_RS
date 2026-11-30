@@ -58,13 +58,13 @@ def _flush_varps(session):
 
 
 def _if_sethide(session, iface, child, hidden):
-    _pkt(session, ServerProt.IF_SETHIDE,
+    _pkt(session, ServerProt243.IF_SETHIDE,
          build_if_set_hide(iface, child, hidden),
          f"IF_SETHIDE({iface}:{child}={hidden})")
 
 
 def _if_settext(session, iface, child, text):
-    _pkt(session, ServerProt.IF_SETTEXT,
+    _pkt(session, ServerProt243.IF_SETTEXT,
          build_if_set_text(iface, child, text),
          f"IF_SETTEXT({iface}:{child})")
 
