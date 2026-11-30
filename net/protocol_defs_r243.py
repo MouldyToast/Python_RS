@@ -338,19 +338,11 @@ _CLIENT_DISPATCH_OPCODES = {
         (ClientProt.IGNORELIST_DEL, ClientProt239.IGNORELIST_DEL),
         (ClientProt.SET_CHATFILTERSETTINGS, ClientProt239.SET_CHATFILTERSETTINGS),
         (ClientProt.CLIENT_CHEAT, ClientProt239.CLIENT_CHEAT),
-        (ClientProt.IF_SCRIPT_TRIGGER, ClientProt239.IF_SCRIPT_TRIGGER),
-        (ClientProt.SET_HEADING, ClientProt239.SET_HEADING),
         (ClientProt.WINDOW_STATUS, ClientProt239.WINDOW_STATUS),
         (ClientProt.CLOSE_MODAL, ClientProt239.CLOSE_MODAL),
         (ClientProt.EVENT_MOUSE_CLICK_V2, ClientProt239.EVENT_MOUSE_CLICK_V2),
         (ClientProt.EVENT_MOUSE_MOVE, ClientProt239.EVENT_MOUSE_MOVE),
     )
-}
-
-
-_CLIENT_LAYOUTS = {
-    ClientProt.IF_SCRIPT_TRIGGER[0]: (('2', '2alt2', '4alt3', '4alt2'), ((1, '2alt3'), (0, '2'), (2, '4alt1'), (3, '4alt1'))),
-    ClientProt.SET_HEADING[0]: (('1alt3',), ((0, '1'),)),
 }
 
 
@@ -371,9 +363,6 @@ def normalize_client_packet(opcode, payload):
         target.p2_alt2(y)
         target.p1_alt3(code)
         payload = target.to_bytes()
-    elif opcode in _CLIENT_LAYOUTS:
-        reader = JagBuf(payload)
-        payload = _convert_layout(reader, _CLIENT_LAYOUTS[opcode]) + payload[reader.pos:]
     return dispatch_opcode, payload
 
 
