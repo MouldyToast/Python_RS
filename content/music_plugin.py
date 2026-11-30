@@ -41,7 +41,6 @@ import random
 from engine.events.event_bus import PluginScript
 from api.script.script_dsl import on_if_button_id
 from api.config.refs import components, interfaces
-from net.protocol_defs_r239 import ServerProt
 from net.protocol_defs_r243 import ServerProt as ServerProt243
 from api.player_output.interfaces import build_if_set_text
 from api.player_output.output import (
@@ -90,7 +89,7 @@ class MusicSystem:
         payload = _build_midi_song_v2(
             track.midi_id, fade_out_speed=fade_speed, fade_in_delay=fade_speed)
         pkt = session.packet_writer.send_raw(
-            ServerProt.MIDI_SONG_V2, payload, context="MIDI_SONG_V2")
+            ServerProt243.MIDI_SONG_V2, payload, context="MIDI_SONG_V2")
         session.writer.write(pkt)
         text_payload = build_if_set_text(239, 4, track.display_name)
         pkt2 = session.packet_writer.send_raw(
@@ -111,7 +110,7 @@ class MusicSystem:
         session.music_ticks = 0
         payload = _build_midi_song_stop(fade_out_delay=0, fade_out_speed=20)
         pkt = session.packet_writer.send_raw(
-            ServerProt.MIDI_SONG_STOP, payload, context="MIDI_SONG_STOP")
+            ServerProt243.MIDI_SONG_STOP, payload, context="MIDI_SONG_STOP")
         session.writer.write(pkt)
         text_payload = build_if_set_text(239, 4, " ")
         pkt2 = session.packet_writer.send_raw(
