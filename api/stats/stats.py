@@ -131,7 +131,7 @@ def init_stats():
 
 def _send_stat(session, stat_id, level, xp=None):
     from api.player_output.output import _build_update_stat, _send
-    from net.protocol_defs_r239 import ServerProt
+    from net.protocol_defs_r243 import ServerProt
     debug_level_set = xp is None        # ::lvl / ::master / ::resetstats
     if xp is None:
         xp = xp_for_level(level)
