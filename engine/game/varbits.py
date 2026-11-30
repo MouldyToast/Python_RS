@@ -1,5 +1,5 @@
 """
-OSRS Rev 239 Varbit System — reads varbit defs from cache, sends varps.
+OSRS Varbit System — reads varbit defs from cache, sends varps.
 
 Reads varbit definitions from archive 2, group 14 to know which varp
 and bits each varbit maps to. Tracks per-player varp state and builds
@@ -8,8 +8,6 @@ VARP_SMALL / VARP_LARGE packets.
 Architecture:
     VarbitStore      — loads varbit→(varp, startBit, endBit) from cache
     PlayerVarps      — per-player varp state, set/get varbit values
-    build_varp_small — wire format for VARP_SMALL (opcode 97, size 3)
-    build_varp_large — wire format for VARP_LARGE (opcode 12, size 6)
 
 Source:
     rsprot: VarpSmallEncoder.kt, VarpLargeEncoder.kt
@@ -225,7 +223,7 @@ class PlayerVarps:
         VARP_LARGE otherwise.
         """
         from net.packet_framing import JagBuf
-        from net.protocol_defs_r239 import ServerProt
+        from net.protocol_defs_r243 import ServerProt
 
         packets = []
         # Insertion order, NOT sorted — wire order must match the
@@ -245,10 +243,10 @@ class PlayerVarps:
                     f"VARP_SMALL({varp_id}={value} {name})",
                 ))
             else:
-                # VARP_LARGE: p2Alt2(id) + p4Alt1(value)
+                # VARP_LARGE: p4Alt3(value) + p2Alt2(id)
                 buf = JagBuf(capacity=6)
+                buf.p4_alt3(value)
                 buf.p2_alt2(varp_id)
-                buf.p4_alt1(value)
                 packets.append((
                     ServerProt.VARP_LARGE,
                     buf.to_bytes(),
