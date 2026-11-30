@@ -229,7 +229,7 @@ class BottomlessBucketPlugin(PluginScript):
     @staticmethod
     def _hide_popup_fader(session):
         from api.player_output.interfaces import build_if_set_hide
-        from net.protocol_defs_r239 import ServerProt
+        from net.protocol_defs_r243 import ServerProt
         _send_now(session, ServerProt.IF_SETHIDE,
                   build_if_set_hide(POPUP_FADER[0], POPUP_FADER[1], True),
                   "IF_SETHIDE(popupoverlay:fader)")
