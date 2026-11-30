@@ -38,7 +38,7 @@ from engine.events.event_bus import PluginScript
 from engine.game.inv import (_get_inv, inv_add, inv_has,
                              inv_has_space, inv_send)
 from engine.game.teleport import standard_teleport
-from net.protocol_defs_r239 import ServerProt
+from net.protocol_defs_r243 import ServerProt
 
 logger = logging.getLogger("rsprox.skillcapes")
 
