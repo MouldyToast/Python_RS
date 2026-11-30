@@ -33,6 +33,7 @@ import logging
 
 from net.packet_framing import JagBuf
 from net.protocol_defs_r239 import ServerProt
+from net.protocol_defs_r243 import ServerProt as ServerProt243
 from api.player_output.ui_api import _send_now
 from api.instances.instance_region import get_region_manager
 
@@ -218,7 +219,7 @@ def build_deck_loc_packets(region, boat_type, sails_up=False,
         if not zone_keys:
             # Empty level still needs a FULL header (raft L0 has no locs
             # but the header is required for the zone state machine)
-            packets.append((ServerProt.UPDATE_ZONE_FULL_FOLLOWS,
+            packets.append((ServerProt243.UPDATE_ZONE_FULL_FOLLOWS,
                             _build_zone_full_header_at(base_x, base_z,
                                                        base_x, base_z,
                                                        level),
@@ -226,7 +227,7 @@ def build_deck_loc_packets(region, boat_type, sails_up=False,
             continue
         for zone_key in zone_keys:
             _, zx_abs, zz_abs = zone_key
-            packets.append((ServerProt.UPDATE_ZONE_FULL_FOLLOWS,
+            packets.append((ServerProt243.UPDATE_ZONE_FULL_FOLLOWS,
                             _build_zone_full_header_at(base_x, base_z,
                                                        zx_abs, zz_abs,
                                                        level),
@@ -304,7 +305,7 @@ def sail_block(session, region, ops):
     boat_type = session.sailing_boat_type
     dest_x, dest_z, _dl = boat_type.board_dest
     hx, hz = instance_coord(boat_type, region, dest_x, dest_z)
-    packets = [(ServerProt.UPDATE_ZONE_PARTIAL_FOLLOWS,
+    packets = [(ServerProt243.UPDATE_ZONE_PARTIAL_FOLLOWS,
                 _build_zone_header_at(region.base_x, region.base_z,
                                       hx, hz, 1),
                 "WE_ZONE_HDR(helm)")]
@@ -312,7 +313,7 @@ def sail_block(session, region, ops):
         if op[0] == "anim":
             _, (tx, tz), seq = op
             lx, lz = instance_coord(boat_type, region, tx, tz)
-            packets.append((ServerProt.LOC_ANIM,
+            packets.append((ServerProt243.LOC_ANIM,
                             _build_loc_anim(lx, lz, 10, 0, seq),
                             f"WE_LOC_ANIM({seq}@{lx},{lz})"))
         elif op[0] == "mapanim":
@@ -347,11 +348,11 @@ def play_sail_anims(session, region, boat_type=None):
     for (tx, tz), seq in ((sail.linen_tile, offset_seq),
                           (sail.wood_tile, plain_seq)):
         lx, lz = instance_coord(boat_type, region, tx, tz)
-        packets.append((ServerProt.UPDATE_ZONE_PARTIAL_FOLLOWS,
+        packets.append((ServerProt243.UPDATE_ZONE_PARTIAL_FOLLOWS,
                         _build_zone_header_at(region.base_x, region.base_z,
                                               lx, lz, 1),
                         f"WE_ZONE_HDR({lx},{lz})"))
-        packets.append((ServerProt.LOC_ANIM,
+        packets.append((ServerProt243.LOC_ANIM,
                         _build_loc_anim(lx, lz, 10, 0, seq),
                         f"WE_LOC_ANIM({seq}@{lx},{lz})"))
     send_we_zone_block(session, packets)
