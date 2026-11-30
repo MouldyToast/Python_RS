@@ -718,7 +718,7 @@ def cmd_weight(session, server, args):
 @command("music", usage="<midi id|name>", help="Play a music track")
 def cmd_music(session, server, args):
     from api.player_output.output import _build_midi_song_v2
-    from net.protocol_defs_r239 import ServerProt
+    from net.protocol_defs_r243 import ServerProt
     if not args:
         raise CommandError("Which track?")
     midi = _resolve_id(server, "midi.sym", args[0], "track")
