@@ -303,9 +303,9 @@ class WorldMapPlugin(PluginScript):
         # --- click-to-teleport packets ------------------------------
         # Ordinary map clicks also drive the server's teleport behavior.
         server.packet_registry.register(ClientProt.CLICKWORLDMAP[0],
-                                        _handle_click_worldmap, revision=243)
+                                        _handle_click_worldmap)
         server.packet_registry.register(ClientProt.TELEPORT[0],
-                                        _handle_teleport, revision=243)
+                                        _handle_teleport)
 
         # --- you-are-here marker ------------------------------------
         # OpenRune uses onPlayerCoordsChanged. We have no such event,
