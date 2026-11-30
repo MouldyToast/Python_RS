@@ -60,17 +60,17 @@ def clear_map_flag(session):
 
 
 def _send_inv(session, inv_id, slots, other=False):
-    """UPDATE_INV_FULL (rev-239 UpdateInvFullEncoder.kt):
+    """UPDATE_INV_FULL (rev-243 UpdateInvFullEncoder.kt):
     p4(combinedId) + p2(invId) + p2(capacity) + per slot:
-    p1Alt3(min(count,255)) [+ p4Alt3(count) if >=255] + p2Alt1(objId+1);
-    empty slot = p1Alt3(0) + p2Alt1(0).
+    p1Alt2(min(count,255)) [+ p4(count) if >=255] + p2Alt3(objId+1);
+    empty slot = p1Alt2(0) + p2Alt3(0).
 
     combinedId high word controls client-side cache routing:
       0xFFFF → inv cache (inv_getobj)    — player-owned invs
       0xFFFE → invother cache (invother_getobj) — shared/server invs
     """
     from net.packet_framing import JagBuf
-    from net.protocol_defs_r239 import ServerProt
+    from net.protocol_defs_r243 import ServerProt
     buf = JagBuf(capacity=8 + len(slots) * 7)
     # combinedId < -70000 routes to invother cache (rsprot mirrored flag).
     # Own invs: -(1234 + inv_id).  Other invs: -(70001 + inv_id).
@@ -80,20 +80,20 @@ def _send_inv(session, inv_id, slots, other=False):
     buf.p2(len(slots))
     for slot in slots:
         if slot is None:
-            buf.p1_alt3(0)
-            buf.p2_alt1(0)
+            buf.p1_alt2(0)
+            buf.p2_alt3(0)
             continue
         obj_id, count = slot
-        buf.p1_alt3(min(count, 255))
+        buf.p1_alt2(min(count, 255))
         if count >= 255:
-            buf.p4_alt3(count)
-        buf.p2_alt1((obj_id + 1) & 0xFFFF)
+            buf.pdata((count & 0xFFFFFFFF).to_bytes(4, "big"))
+        buf.p2_alt3((obj_id + 1) & 0xFFFF)
     _send(session, ServerProt.UPDATE_INV_FULL, buf.to_bytes(),
           f"UPDATE_INV_FULL(inv={inv_id})")
 
 
 def _send_inv_partial(session, inv_id, inv, slots, other=False):
-    """UPDATE_INV_PARTIAL (rev-239 UpdateInvPartialEncoder.kt):
+    """UPDATE_INV_PARTIAL (rev-243 UpdateInvPartialEncoder.kt):
     p4(combinedId) + p2(invId) + per slot in `slots`:
     pSmart1or2(slot) + p2(objId+1) + p1(min(count,255))
     [+ p4(count) if >=255];  empty slot = pSmart1or2(slot) + p2(0).
@@ -104,7 +104,7 @@ def _send_inv_partial(session, inv_id, inv, slots, other=False):
     rsprot marks the encoder @Consistent, which is what that means.
     """
     from net.packet_framing import JagBuf
-    from net.protocol_defs_r239 import ServerProt
+    from net.protocol_defs_r243 import ServerProt
     buf = JagBuf(capacity=8 + len(slots) * 9)
     combined = -(70001 + inv_id) if other else -(1234 + inv_id)
     buf.p4(combined)
@@ -125,17 +125,17 @@ def _send_inv_partial(session, inv_id, inv, slots, other=False):
 
 
 def _send_inv_stop(session, inv_id):
-    """UPDATE_INV_STOPTRANSMIT (rev-239 UpdateInvStopTransmitEncoder.kt):
-    p2Alt2(invId), nothing else.  Fixed length 2.
+    """UPDATE_INV_STOPTRANSMIT (rev-243 UpdateInvStopTransmitEncoder.kt):
+    p2Alt1(invId), nothing else.  Fixed length 2.
 
     The client WIPES its cache of this inv on receipt (rsprot
     UpdateInvStopTransmit kdoc), so the next transmit for the container
     must be a full one.
     """
     from net.packet_framing import JagBuf
-    from net.protocol_defs_r239 import ServerProt
+    from net.protocol_defs_r243 import ServerProt
     buf = JagBuf(capacity=2)
-    buf.p2_alt2(inv_id)
+    buf.p2_alt1(inv_id)
     _send(session, ServerProt.UPDATE_INV_STOPTRANSMIT, buf.to_bytes(),
           f"UPDATE_INV_STOPTRANSMIT(inv={inv_id})")
 
@@ -380,19 +380,13 @@ def _build_if_opensub(sub_if_id, dest_if_id, dest_child_id, if_type=1):
     return build_if_open_sub(sub_if_id, dest_if_id, dest_child_id, if_type)
 
 
-def _build_update_stat(stat_id, current_level, xp, invisible_boost=0, *, revision=239):
-    """Build UPDATE_STAT_V2 for the selected game revision."""
+def _build_update_stat(stat_id, current_level, xp, invisible_boost=0):
+    """Build UPDATE_STAT_V2 for revision 243."""
     buf = _JagBuf(capacity=7)
-    if revision == 243:
-        buf.p1_alt3(stat_id)
-        buf.p4(xp)
-        buf.p1_alt3(invisible_boost)
-        buf.p1_alt2(current_level)
-    else:
-        buf.p1(invisible_boost)
-        buf.p1(current_level)
-        buf.p1_alt1(stat_id)
-        buf.p4_alt2(xp)
+    buf.p1_alt3(stat_id)
+    buf.p4(xp)
+    buf.p1_alt3(invisible_boost)
+    buf.p1_alt2(current_level)
     return buf.to_bytes()
 
 
