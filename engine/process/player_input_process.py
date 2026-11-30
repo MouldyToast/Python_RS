@@ -20,9 +20,8 @@ import asyncio
 import logging
 
 from net.packet_framing import JagBuf
-from net.protocol_defs_r239 import ClientProt as ClientProt239
 from net.protocol_defs_r239 import ServerProt
-from net.protocol_defs_r243 import ClientProt, normalize_client_packet
+from net.protocol_defs_r243 import ClientProt
 from api.player_output.output import _build_message_game, _flush_varps
 from api.player_output.interfaces import (
     decode_if_button, decode_if_buttonx, decode_if_subop,
@@ -167,45 +166,21 @@ class PlayerInputProcess:
             count = int.from_bytes(payload[:4], "big", signed=True)
             logger.info("[%s] RESUME_P_COUNTDIALOG: %s", session.username, count)
             self._handle_resume_countdialog(session, count)
-        elif not self._dispatch_registered_packet(session, opcode, payload, revision=243):
-            self._handle_legacy_client_packet(session, opcode, payload)
-
-    def _dispatch_registered_packet(self, session, opcode, payload, *, revision):
-        if self.packet_registry is None:
-            return False
-        handler = self.packet_registry.get(opcode, revision=revision)
-        if handler is None:
-            return False
-        logger.debug(
-            "[%s] PKT_REGISTRY: revision=%s opcode=%s len=%s → %s",
-            session.username, revision, opcode, len(payload), getattr(handler, "__name__", handler),
-        )
-        handler(session, payload, self._players_dict)
-        return True
-
-    def _handle_legacy_client_packet(self, session, opcode, payload):
-        # This fallback and its registry both use 239 dispatch opcodes.
-        packet = normalize_client_packet(opcode, payload)
-        if packet is None:
-            logger.debug("Unported revision 243 client packet %s", opcode)
-            return
-        opcode, payload = packet
-        if opcode == ClientProt239.MAP_BUILD_COMPLETE[0]:
-            logger.debug(f"[{session.username}] Map build complete")
+        elif opcode == ClientProt.MAP_BUILD_COMPLETE[0]:
+            logger.debug("[%s] MAP_BUILD_COMPLETE", session.username)
             # Map-load handshake for content that gates on the client
             # finishing a rebuild (POH loading screen).  Fires for
             # every rebuild; subscribers filter on their own state.
             self.bus.publish_unbound("map_build_complete",
                                      session=session)
-        elif opcode in (ClientProt239.EVENT_MOUSE_CLICK_V2[0], ClientProt239.EVENT_MOUSE_MOVE[0]):
-            pass  # Mouse telemetry has no gameplay consumer.
-        elif opcode == ClientProt239.IDLE[0]:
-            pass  # silent keepalive
-        elif opcode == ClientProt239.NO_TIMEOUT[0]:
-            pass  # silent keepalive
-        elif opcode == ClientProt239.WINDOW_STATUS[0]:
-            logger.debug(f"[{session.username}] Window status")
-        elif opcode == ClientProt239.CLOSE_MODAL[0]:
+        elif opcode in (
+            ClientProt.EVENT_MOUSE_CLICK_V2[0], ClientProt.EVENT_MOUSE_MOVE[0],
+            ClientProt.IDLE[0], ClientProt.NO_TIMEOUT[0],
+        ):
+            return
+        elif opcode == ClientProt.WINDOW_STATUS[0]:
+            logger.debug("[%s] WINDOW_STATUS", session.username)
+        elif opcode == ClientProt.CLOSE_MODAL[0]:
             # Sent by the client's `if_close` op — the standard steelborder
             # X button (equipment stats, deathkeep, price checker, XP
             # setup, ...) and the Esc key. rsmod CloseModalHandler calls
@@ -214,19 +189,20 @@ class PlayerInputProcess:
             logger.info(f"[{session.username}] CLOSE_MODAL")
             if_close(session, self.bus)
             _flush_varps(session)
-        elif opcode == ClientProt239.MESSAGE_PUBLIC[0]:
+        elif opcode == ClientProt.MESSAGE_PUBLIC[0]:
             self._handle_public_chat(session, payload)
-        elif opcode == ClientProt239.CLIENT_CHEAT[0]:
+        elif opcode == ClientProt.CLIENT_CHEAT[0]:
             self._handle_client_cheat(session, payload)
-        elif not self._dispatch_registered_packet(session, opcode, payload, revision=239):
-            # Look up the name from ClientProt239 for better logging
-            name = "?"
-            for attr in dir(ClientProt239):
-                val = getattr(ClientProt239, attr)
-                if isinstance(val, tuple) and len(val) == 2 and val[0] == opcode:
-                    name = attr
-                    break
-            logger.debug(f"[{session.username}] Pkt {name} opcode={opcode} len={len(payload)}")
+        else:
+            handler = self.packet_registry.get(opcode) if self.packet_registry is not None else None
+            if handler is None:
+                logger.debug("Unported revision 243 client packet %s", opcode)
+                return
+            logger.debug(
+                "[%s] PKT_REGISTRY: opcode=%s len=%s → %s",
+                session.username, opcode, len(payload), getattr(handler, "__name__", handler),
+            )
+            handler(session, payload, self._players_dict)
 
     def _handle_move_click(self, session, payload, packet_name):
         from engine.game.player_queue import is_delayed
@@ -454,9 +430,9 @@ class PlayerInputProcess:
         _flush_varps(session)
 
     def _handle_public_chat(self, session, payload):
-        """MESSAGE_PUBLIC (opcode 69, VAR_BYTE) — player typed public chat.
+        """MESSAGE_PUBLIC (revision 243, VAR_BYTE) — player typed public chat.
 
-        Wire (rev-239 rsprot MessagePublicDecoder.kt):
+        Wire (RSProx 243 MessagePublicDecoder.kt):
             g1(type) + g1(colour) + g1(effect)
             + [pattern: (colour-12) bytes, only when colour in 13..20]
             + huffman(message)
@@ -493,8 +469,8 @@ class PlayerInputProcess:
 
     def _handle_client_cheat(self, session, payload):
         """CLIENT_CHEAT carries a command and an optional 243 autocomplete flag."""
-        command, _, flags = payload.partition(b"\x00")
-        if flags[:1] == b"\x01":
+        command, terminator, flags = payload.partition(b"\x00")
+        if not terminator or flags[:1] == b"\x01":
             return
         cmd = command.decode("latin-1", "replace").strip()
         logger.info(f"[{session.username}] ::{cmd}")
