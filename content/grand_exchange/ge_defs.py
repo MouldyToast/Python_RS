@@ -30,7 +30,7 @@ SOURCES  (all rev-239 osrs-dumps, machine-verified)
                                  op4=History, op5=Sets
 
 WIRE FORMAT  (rsprot osrs-239 UpdateStockMarketSlotEncoder)
-    UPDATE_STOCKMARKET_SLOT — opcode 53, size 20, @Consistent:
+    UPDATE_STOCKMARKET_SLOT_V1 — opcode 56, size 20, @Consistent:
     p1(slot) p1(status) p2(obj) p4(price) p4(count)
     p4(completedCount) p4(completedGold)
 """
