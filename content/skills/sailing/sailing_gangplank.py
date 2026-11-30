@@ -786,11 +786,11 @@ def _disembark_tick1(session):
         helm_inactive = boat_type.helm.loc_inactive
         hx, hz = _instance_coord(boat_type, region, helm_x, helm_z)
         _send_we_zone_block(session, [
-            (ServerProt.UPDATE_ZONE_PARTIAL_FOLLOWS,
+            (ServerProt243.UPDATE_ZONE_PARTIAL_FOLLOWS,
              _build_zone_header_at(region.base_x, region.base_z,
                                    hx, hz, 1),
              "WE_ZONE_HDR(helm)"),
-            (ServerProt.LOC_ANIM,
+            (ServerProt243.LOC_ANIM,
              _build_loc_anim(hx, hz, 10, 0, helm_inactive),
              f"WE_LOC_ANIM(helm,{helm_inactive})"),
         ])
