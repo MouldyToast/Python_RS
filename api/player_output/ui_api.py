@@ -177,7 +177,7 @@ def _runclientscript(session, script_id, *args):
 
 
 def _open_sub(session, sub_if, dest_if, dest_child, sub_type, ctx):
-    from net.protocol_defs_r239 import ServerProt
+    from net.protocol_defs_r243 import ServerProt
     dest_if, dest_child = translate_target(session, dest_if, dest_child)
     _send_now(session, ServerProt.IF_OPENSUB,
               build_if_open_sub(sub_if, dest_if, dest_child, sub_type),
@@ -185,7 +185,7 @@ def _open_sub(session, sub_if, dest_if, dest_child, sub_type, ctx):
 
 
 def _close_sub(session, dest_if, dest_child, ctx):
-    from net.protocol_defs_r239 import ServerProt
+    from net.protocol_defs_r243 import ServerProt
     dest_if, dest_child = translate_target(session, dest_if, dest_child)
     _send_now(session, ServerProt.IF_CLOSESUB,
               build_if_close_sub(dest_if, dest_child),
@@ -367,7 +367,7 @@ def if_set_events(session, comp, start, end, mask):
     (send_login_packets iterates it).
     OpenRune: Player.ifSetEvents(internal, range, *events)."""
     from api.player_output.interfaces import build_if_set_events_from_mask
-    from net.protocol_defs_r239 import ServerProt
+    from net.protocol_defs_r243 import ServerProt
     _send_now(session, ServerProt.IF_SETEVENTS_V2,
               build_if_set_events_from_mask(comp[0], comp[1],
                                             start=start, end=end,
