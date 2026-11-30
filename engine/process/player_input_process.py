@@ -20,7 +20,7 @@ import asyncio
 import logging
 
 from net.packet_framing import JagBuf
-from net.protocol_defs_r239 import ServerProt
+from net.protocol_defs_r243 import ServerProt
 from net.protocol_defs_r243 import ClientProt
 from api.player_output.output import _build_message_game, _flush_varps
 from api.player_output.interfaces import (
