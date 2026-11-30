@@ -29,6 +29,7 @@ import asyncio
 import logging
 
 from net.protocol_defs_r239 import ServerProt
+from net.protocol_defs_r243 import ServerProt as ServerProt243
 from net.protocol_defs_r243 import server_prot_for_revision
 from net.player_info import build_tick_packets
 from net.packet_framing import JagBuf as _JagBuf
@@ -64,8 +65,8 @@ logger = logging.getLogger("rsprox.login")
 # Verified against rsmod StandardOverlays.kt overlay ordering.
 #
 # CombinedId packing: (dest_interface_id << 16) | dest_component_id
-# IF_OPENSUB wire format (rev 239 IfOpenSubEncoder.kt):
-#   p2Alt3(sub_interface_id) + p4Alt3(combined_id) + p1(type)
+# IF_OPENSUB wire format (rev 243):
+#   p2(sub_interface_id) + p4(combined_id) + p1Alt3(type)
 #   type: 0=modal, 1=overlay
 #
 
@@ -231,8 +232,8 @@ def send_login_packets(session, bus=None, *, write=None):
     gf = session._gameframe
     toplevel = gf.toplevel_id or 161
     for sub_if, child, desc in gf.overlays:
-        payload = _build_if_opensub(sub_if, toplevel, child, if_type=1, revision=revision)
-        _send(login_prot.IF_OPENSUB, payload, f"IF_OPENSUB({sub_if}→{toplevel}:{child} {desc})")
+        payload = _build_if_opensub(sub_if, toplevel, child, if_type=1)
+        _send(ServerProt243.IF_OPENSUB, payload, f"IF_OPENSUB({sub_if}→{toplevel}:{child} {desc})")
         session.ui.open_overlay(sub_if, toplevel, child)
 
     # 4b. IF_SETEVENTS — authorize button ops on dynamic components.
@@ -240,8 +241,8 @@ def send_login_packets(session, bus=None, *, write=None):
     #     with cc_setop(1,"Play") etc. Server must authorize ops 1-5 for
     #     the client to actually send IF_SUBOP when clicked.
     music_events = IfEvent.Op1 | IfEvent.Op2 | IfEvent.Op3 | IfEvent.Op4 | IfEvent.Op5
-    payload = build_if_set_events_from_mask(239, 11, start=0, end=4095, mask=music_events, revision=revision)
-    _send(login_prot.IF_SETEVENTS_V2, payload, "IF_SETEVENTS(239:11 music:jukebox ops1-5)")
+    payload = build_if_set_events_from_mask(239, 11, start=0, end=4095, mask=music_events)
+    _send(ServerProt243.IF_SETEVENTS_V2, payload, "IF_SETEVENTS(239:11 music:jukebox ops1-5)")
 
     # 4c. IF_SETEVENTS — declared in api/config/refs.py (_EVENT_TABLE),
     #     merged with the runtime-sized ranges plugins still register in
@@ -251,9 +252,9 @@ def send_login_packets(session, bus=None, *, write=None):
     from api.config.refs import build_component_events
     _events = build_component_events(extra=COMPONENT_EVENTS)
     for (ev_iface, ev_comp), (start, end, mask) in sorted(_events.items()):
-        ev_payload = build_if_set_events_from_mask(ev_iface, ev_comp, start=start, end=end, mask=mask, revision=revision)
+        ev_payload = build_if_set_events_from_mask(ev_iface, ev_comp, start=start, end=end, mask=mask)
         comp_name = f"{ev_iface}:{ev_comp}"
-        _send(login_prot.IF_SETEVENTS_V2, ev_payload,
+        _send(ServerProt243.IF_SETEVENTS_V2, ev_payload,
               f"IF_SETEVENTS({ev_iface}:{ev_comp} {comp_name})")
 
     # 4d. player_login event — combat tab title texts + special
@@ -536,9 +537,9 @@ class PlayerLoginProcess:
         # Interface ID loaded from cache enums (161 = resizable)
         interface_id = self.gameframe.toplevel_id or 161
         revision = getattr(session.packet_writer, "revision", 239)
-        if_payload = build_if_open_top(interface_id, revision=revision)
+        if_payload = build_if_open_top(interface_id)
         if_packet = session.packet_writer.send_raw(
-            server_prot_for_revision(revision).IF_OPENTOP, if_payload, context="IF_OPENTOP"
+            ServerProt243.IF_OPENTOP, if_payload, context="IF_OPENTOP"
         )
         session.writer.write(if_packet)
         await session.writer.drain()
