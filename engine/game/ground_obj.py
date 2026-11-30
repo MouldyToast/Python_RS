@@ -28,7 +28,7 @@ import logging
 from dataclasses import dataclass, field
 
 from net.packet_framing import JagBuf
-from net.protocol_defs_r239 import ServerProt
+from net.protocol_defs_r243 import ServerProt
 
 logger = logging.getLogger("rsprox.ground_obj")
 
@@ -148,12 +148,11 @@ class GroundObjRegistry:
 
     # ---- packet encoders (extracted from npc_death + commands) ------
     #
-    # OBJ_ADD_SPECIFIC (78, 17B) — rsprot ObjAddSpecificEncoder.kt:
-    #   p2(timeUntilPublic) + p2Alt1(id) + p2Alt1(timeUntilDespawn) +
-    #   p1Alt3(neverBecomesPublic) + p1(ownershipType) + p1Alt2(opFlags)
-    #   + p4Alt2(coordGrid) + p4Alt3(quantity)
-    # OBJ_DEL_SPECIFIC (41, 10B) — rsprot ObjDelSpecificEncoder.kt:
-    #   p2Alt2(id) + p4(quantity) + p4(coordGrid)
+    # OBJ_ADD_SPECIFIC (37, 17B): p2Alt3(timeUntilPublic) +
+    #   p2(timeUntilDespawn) + p1Alt2(ownershipType) + p1Alt2(opFlags) +
+    #   p4(quantity) + p4(coordGrid) + p1Alt1(neverBecomesPublic) + p2(id)
+    # OBJ_DEL_SPECIFIC (72, 10B): p2Alt1(id) + p4Alt1(coordGrid) +
+    #   p4Alt3(quantity)
     # coordGrid packed = (level<<28) | (x<<14) | z
 
     @staticmethod
@@ -164,14 +163,14 @@ class GroundObjRegistry:
         """Encode + send OBJ_ADD_SPECIFIC to one player."""
         from api.player_output.output import _send
         buf = JagBuf(capacity=17)
-        buf.p2(time_until_public)
-        buf.p2_alt1(obj_id & 0xFFFF)
-        buf.p2_alt1(time_until_despawn & 0xFFFF)
-        buf.p1_alt3(never_becomes_public & 0xFF)
-        buf.p1(ownership_type & 0xFF)
-        buf.p1_alt2(op_flags & 0xFF)
-        buf.p4_alt2((level << 28) | (x << 14) | z)
-        buf.p4_alt3(count)
+        buf.p2_alt3(time_until_public)
+        buf.p2(time_until_despawn)
+        buf.p1_alt2(ownership_type)
+        buf.p1_alt2(op_flags)
+        buf.pdata((count & 0xFFFFFFFF).to_bytes(4, "big"))
+        buf.p4((level << 28) | (x << 14) | z)
+        buf.p1_alt1(never_becomes_public)
+        buf.p2(obj_id)
         _send(session, ServerProt.OBJ_ADD_SPECIFIC, buf.to_bytes(),
               f"OBJ_ADD({obj_id}x{count})")
 
@@ -181,9 +180,9 @@ class GroundObjRegistry:
         match what the client sees or the del is ignored."""
         from api.player_output.output import _send
         buf = JagBuf(capacity=10)
-        buf.p2_alt2(obj_id & 0xFFFF)
-        buf.p4(count)
-        buf.p4((level << 28) | (x << 14) | z)
+        buf.p2_alt1(obj_id)
+        buf.p4_alt1((level << 28) | (x << 14) | z)
+        buf.p4_alt3(count)
         _send(session, ServerProt.OBJ_DEL_SPECIFIC, buf.to_bytes(),
               f"OBJ_DEL({obj_id}x{count})")
 
