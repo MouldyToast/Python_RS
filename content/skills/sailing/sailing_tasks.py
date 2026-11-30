@@ -236,7 +236,7 @@ def _show_objectbox(session, obj_id: int, text: str, callback=None):
     )
     from api.player_output.output import _send
     from api.player_output.interfaces import build_if_set_object
-    from net.protocol_defs_r239 import ServerProt
+    from net.protocol_defs_r243 import ServerProt
 
     run_client_script(session, 2379)  # chatbox_resetbackground (before open)
     _open_sub(session, IF_OBJECTBOX,
@@ -287,7 +287,7 @@ def _show_npc_dialog(session, npc_id: int, npc_name: str,
     from api.player_output.interfaces import (
         build_if_set_npc_head, build_if_set_anim,
     )
-    from net.protocol_defs_r239 import ServerProt
+    from net.protocol_defs_r243 import ServerProt
 
     # Unclamp the chatmodal slot so the NPC dialog renders at full size
     session.varps.set_varbit(VB_CHATMODAL_UNCLAMP, 1)
