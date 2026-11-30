@@ -35,8 +35,7 @@ from api.player_output.interfaces import (
     build_if_set_hide, build_if_set_events_from_mask, IfEvent,
 )
 from net.packet_framing import JagBuf
-from net.protocol_defs_r239 import ServerProt
-from net.protocol_defs_r243 import ServerProt as ServerProt243
+from net.protocol_defs_r243 import ServerProt
 from engine.game.player_queue import queue_action
 from api.sailing.sailing_ui_helpers import (
     _pkt, _set_varbit, _set_varp, _flush_varps, _minimap_toggle,
@@ -153,7 +152,7 @@ def _cam_moveto_v3(session, x, z, height, rate, rate2,
     buf.p2_alt1(x)
     buf.p2_alt1(height)
     buf.p2_alt2(z)
-    _pkt(session, ServerProt243.CAM_MOVETO_V3, buf.to_bytes(),
+    _pkt(session, ServerProt.CAM_MOVETO_V3, buf.to_bytes(),
          f"CAM_MOVETO_V3({x},{z} h={height} rate={rate},{rate2})")
 
 
@@ -166,7 +165,7 @@ def _cam_lookat_v3(session, x, z, height, rate, rate2,
     buf.p1(rate2)
     buf.p1_alt1(rate)
     buf.p1_alt1(1 if height_relative else 0)
-    _pkt(session, ServerProt243.CAM_LOOKAT_V3, buf.to_bytes(),
+    _pkt(session, ServerProt.CAM_LOOKAT_V3, buf.to_bytes(),
          f"CAM_LOOKAT_V3({x},{z} h={height} rate={rate},{rate2})")
 
 
@@ -178,20 +177,20 @@ def _cam_shake_reset(session):
         b.p1(0)
         b.p1(0)
         b.p1(0)
-        _pkt(session, ServerProt243.CAM_SHAKE, b.to_bytes(),
+        _pkt(session, ServerProt.CAM_SHAKE, b.to_bytes(),
              f"CAM_SHAKE_RESET(axis={axis})")
 
 
 def _cam_reset(session):
     """Reset the camera."""
-    _pkt(session, ServerProt243.CAM_RESET, b"", "CAM_RESET")
+    _pkt(session, ServerProt.CAM_RESET, b"", "CAM_RESET")
 
 
 def _cam_unlock(session, unlock=False):
     """Update the camera unlock flag."""
     buf = JagBuf(capacity=1)
     buf.p1_alt2(int(unlock))
-    _pkt(session, ServerProt243.CAM_UNLOCK, buf.to_bytes(),
+    _pkt(session, ServerProt.CAM_UNLOCK, buf.to_bytes(),
          f"CAM_UNLOCK({unlock})")
 
 
@@ -215,14 +214,14 @@ def _hide_ops(session, hide=True):
 
 def _if_set_hide(session, comp, hidden):
     """Send IF_SETHIDE for a component."""
-    _pkt(session, ServerProt243.IF_SETHIDE,
+    _pkt(session, ServerProt.IF_SETHIDE,
          build_if_set_hide(comp[0], comp[1], hidden),
          f"IF_SETHIDE({comp[0]}:{comp[1]}={hidden})")
 
 
 def _if_close(session, parent_child):
     """Close a sub-interface at toplevel_child."""
-    _pkt(session, ServerProt243.IF_CLOSESUB,
+    _pkt(session, ServerProt.IF_CLOSESUB,
          build_if_close_sub(161, parent_child),
          f"IF_CLOSESUB(161:{parent_child})")
 
@@ -230,7 +229,7 @@ def _if_close(session, parent_child):
 def _if_open(session, sub_if, parent_child, sub_type=0):
     """Open a sub-interface on toplevel slot.
     sub_type: 0=normal, 1=overlay."""
-    _pkt(session, ServerProt243.IF_OPENSUB,
+    _pkt(session, ServerProt.IF_OPENSUB,
          build_if_open_sub(sub_if, 161, parent_child, sub_type),
          f"IF_OPENSUB({sub_if}→161:{parent_child})")
 
@@ -279,7 +278,7 @@ def _close_cutscene_tabs(session):
     # Disable stone tab buttons (stones 59–65 = side0–side6)
     for stone in range(STONE_SIDE0, STONE_SIDE6 + 1):
         # set_events with start=-1, end=-1, events=0 = disabled
-        _pkt(session, ServerProt243.IF_SETEVENTS_V2,
+        _pkt(session, ServerProt.IF_SETEVENTS_V2,
              build_if_set_events_from_mask(161, stone, -1, -1, 0),
              f"STONE_DISABLE({stone})")
 
@@ -288,7 +287,7 @@ def _close_cutscene_tabs(session):
         child = SIDE_SLOTS.get(side_idx)
         if child is not None:
             _if_open(session, sub_if, child)
-            _pkt(session, ServerProt243.IF_SETEVENTS_V2,
+            _pkt(session, ServerProt.IF_SETEVENTS_V2,
                  build_if_set_events_from_mask(
                      161, child, 0, 0, events),
                  f"STONE_RESTRICT({side_idx})")
@@ -595,7 +594,7 @@ def _spyglass_tick2(session):
     """Tick 2: Fade to black."""
     # Clear fade text
     from api.player_output.interfaces import build_if_set_text
-    _pkt(session, ServerProt243.IF_SETTEXT,
+    _pkt(session, ServerProt.IF_SETTEXT,
          build_if_set_text(COMP_FADE_MSG[0], COMP_FADE_MSG[1], ""),
          "FADE_TEXT_CLEAR")
 
@@ -737,7 +736,7 @@ def _spyglass_tick27(session):
 
     # Fade from black
     from api.player_output.interfaces import build_if_set_text
-    _pkt(session, ServerProt243.IF_SETTEXT,
+    _pkt(session, ServerProt.IF_SETTEXT,
          build_if_set_text(COMP_FADE_MSG[0], COMP_FADE_MSG[1], ""),
          "FADE_TEXT_CLEAR_EXIT")
     _open_sub(session, IF_FADE_OVERLAY,
@@ -820,13 +819,13 @@ def _on_spyglass_examine(session, slot=-1, obj_id=-1, op=-1, **_):
 
     # Configure objectbox
     run_client_script(session, 2868, "Click here to continue")
-    _pkt(session, ServerProt243.IF_SETEVENTS_V2,
+    _pkt(session, ServerProt.IF_SETEVENTS_V2,
          build_if_set_events_from_mask(193, 0, 0, 1, IfEvent.PauseButton),
          "OBJECTBOX_EVENTS")
-    _pkt(session, ServerProt243.IF_SETOBJECT,
+    _pkt(session, ServerProt.IF_SETOBJECT,
          build_if_set_object(193, 1, OBJ_SPYGLASS, 400),
          "OBJECTBOX_ITEM")
-    _pkt(session, ServerProt243.IF_SETTEXT,
+    _pkt(session, ServerProt.IF_SETTEXT,
          build_if_set_text(193, 2, _SPYGLASS_DESC),
          "OBJECTBOX_TEXT")
 
