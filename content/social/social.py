@@ -30,16 +30,18 @@ Wire formats verified against rsprot osrs-239 encoders/decoders:
   - MESSAGE_PRIVATE_ECHO  (15, VAR_SHORT)  — pjstr(recipient) +
         huffman(message)
 
-Client→server social packets (all @Consistent / gjstr):
-  - FRIENDLIST_ADD  (28, VAR_BYTE)  — gjstr(name)
-  - FRIENDLIST_DEL  (65, VAR_BYTE)  — gjstr(name)
-  - IGNORELIST_ADD  (82, VAR_BYTE)  — gjstr(name)
-  - IGNORELIST_DEL  (9, VAR_BYTE)   — gjstr(name)
-  - MESSAGE_PRIVATE (111, VAR_SHORT) — gjstr(name) + huffman(message)
-  - SET_CHATFILTERSETTINGS (59, 3)  — g1(public) + g1(private) + g1(trade)
+Revision 243 client→server social packets:
+  - FRIENDLIST_ADD  (88, VAR_BYTE)  — gjstr(name)
+  - FRIENDLIST_DEL  (70, VAR_BYTE)  — gjstr(name)
+  - IGNORELIST_ADD  (48, VAR_BYTE)  — gjstr(name)
+  - IGNORELIST_DEL  (89, VAR_BYTE)   — gjstr(name)
+  - MESSAGE_PRIVATE (27, VAR_SHORT) — gjstr(name) + huffman(message)
+  - SET_CHATFILTERSETTINGS (49, 3)  — g1(public) + g1(private) + g1(trade)
 """
 import logging
-from net.protocol_defs_r239 import ServerProt, ClientProt
+from net.packet_framing import JagBuf
+from net.protocol_defs_r239 import ServerProt
+from net.protocol_defs_r243 import ClientProt
 from net.player_info import PlayerInfoState
 from api.player_output.output import _build_message_game
 from engine.events.event_bus import PluginScript
@@ -323,7 +325,7 @@ def _send_friend_presence(session, friend_name: str, world_id: int):
 # ===================================================================
 
 def handle_friendlist_add(session, payload, players_dict):
-    """FRIENDLIST_ADD (28, VAR_BYTE) — gjstr(name).
+    """FRIENDLIST_ADD (88, VAR_BYTE) — gjstr(name).
     Mirrors OpenRune FriendListAddHandler."""
     name = payload.split(b"\x00", 1)[0].decode("latin-1", "replace").strip()
     if not name:
@@ -349,7 +351,7 @@ def handle_friendlist_add(session, payload, players_dict):
 
 
 def handle_friendlist_del(session, payload, players_dict):
-    """FRIENDLIST_DEL (65, VAR_BYTE) — gjstr(name).
+    """FRIENDLIST_DEL (70, VAR_BYTE) — gjstr(name).
     Mirrors OpenRune FriendListDeleteHandler."""
     name = payload.split(b"\x00", 1)[0].decode("latin-1", "replace").strip()
     if not name:
@@ -366,7 +368,7 @@ def handle_friendlist_del(session, payload, players_dict):
 
 
 def handle_ignorelist_add(session, payload, players_dict):
-    """IGNORELIST_ADD (82, VAR_BYTE) — gjstr(name).
+    """IGNORELIST_ADD (48, VAR_BYTE) — gjstr(name).
     Mirrors OpenRune IgnoreListAddHandler."""
     name = payload.split(b"\x00", 1)[0].decode("latin-1", "replace").strip()
     if not name:
@@ -387,7 +389,7 @@ def handle_ignorelist_add(session, payload, players_dict):
 
 
 def handle_ignorelist_del(session, payload, players_dict):
-    """IGNORELIST_DEL (9, VAR_BYTE) — gjstr(name).
+    """IGNORELIST_DEL (89, VAR_BYTE) — gjstr(name).
     Mirrors OpenRune IgnoreListDeleteHandler."""
     name = payload.split(b"\x00", 1)[0].decode("latin-1", "replace").strip()
     if not name:
@@ -405,7 +407,7 @@ def handle_ignorelist_del(session, payload, players_dict):
 
 
 def handle_message_private(session, payload, players_dict):
-    """MESSAGE_PRIVATE (client opcode 111, VAR_SHORT) — gjstr(name) +
+    """MESSAGE_PRIVATE (client opcode 27, VAR_SHORT) — gjstr(name) +
     huffman(message).
     Mirrors OpenRune MessagePrivateHandler."""
     null_idx = payload.index(0)
@@ -457,7 +459,7 @@ def handle_message_private(session, payload, players_dict):
 
 
 def handle_set_chatfiltersettings(session, payload, players_dict=None):
-    """SET_CHATFILTERSETTINGS (59, 3) — g1(public) + g1(private) +
+    """SET_CHATFILTERSETTINGS (49, 3) — g1(public) + g1(private) +
     g1(trade). Mirrors OpenRune SetChatFilterSettingsHandler.
     players_dict unused — registry handler contract
     (session, payload, players).
@@ -477,8 +479,7 @@ def handle_set_chatfiltersettings(session, payload, players_dict=None):
     social.private_filter = private_filter
 
     # Echo CHAT_FILTER_SETTINGS (public + trade)
-    from net.packet_buffer import JagBuf as _JagBuf
-    cf_buf = _JagBuf(capacity=2)
+    cf_buf = JagBuf(capacity=2)
     cf_buf.p1_alt1(public_filter)
     cf_buf.p1_alt3(trade_filter)
     pkt = session.packet_writer.send_raw(
