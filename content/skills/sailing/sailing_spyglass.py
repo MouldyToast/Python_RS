@@ -36,6 +36,7 @@ from api.player_output.interfaces import (
 )
 from net.packet_framing import JagBuf
 from net.protocol_defs_r239 import ServerProt
+from net.protocol_defs_r243 import ServerProt as ServerProt243
 from engine.game.player_queue import queue_action
 from api.sailing.sailing_ui_helpers import (
     _pkt, _set_varbit, _set_varp, _flush_varps, _minimap_toggle,
@@ -232,7 +233,7 @@ def _if_set_hide(session, comp, hidden):
 
 def _if_close(session, parent_child):
     """Close a sub-interface at toplevel_child."""
-    _pkt(session, ServerProt.IF_CLOSESUB,
+    _pkt(session, ServerProt243.IF_CLOSESUB,
          build_if_close_sub(161, parent_child),
          f"IF_CLOSESUB(161:{parent_child})")
 
@@ -240,7 +241,7 @@ def _if_close(session, parent_child):
 def _if_open(session, sub_if, parent_child, sub_type=0):
     """Open a sub-interface on toplevel slot.
     sub_type: 0=normal, 1=overlay."""
-    _pkt(session, ServerProt.IF_OPENSUB,
+    _pkt(session, ServerProt243.IF_OPENSUB,
          build_if_open_sub(sub_if, 161, parent_child, sub_type),
          f"IF_OPENSUB({sub_if}→161:{parent_child})")
 
@@ -289,7 +290,7 @@ def _close_cutscene_tabs(session):
     # Disable stone tab buttons (stones 59–65 = side0–side6)
     for stone in range(STONE_SIDE0, STONE_SIDE6 + 1):
         # set_events with start=-1, end=-1, events=0 = disabled
-        _pkt(session, ServerProt.IF_SETEVENTS_V2,
+        _pkt(session, ServerProt243.IF_SETEVENTS_V2,
              build_if_set_events_from_mask(161, stone, -1, -1, 0),
              f"STONE_DISABLE({stone})")
 
@@ -298,7 +299,7 @@ def _close_cutscene_tabs(session):
         child = SIDE_SLOTS.get(side_idx)
         if child is not None:
             _if_open(session, sub_if, child)
-            _pkt(session, ServerProt.IF_SETEVENTS_V2,
+            _pkt(session, ServerProt243.IF_SETEVENTS_V2,
                  build_if_set_events_from_mask(
                      161, child, 0, 0, events),
                  f"STONE_RESTRICT({side_idx})")
@@ -830,7 +831,7 @@ def _on_spyglass_examine(session, slot=-1, obj_id=-1, op=-1, **_):
 
     # Configure objectbox
     run_client_script(session, 2868, "Click here to continue")
-    _pkt(session, ServerProt.IF_SETEVENTS_V2,
+    _pkt(session, ServerProt243.IF_SETEVENTS_V2,
          build_if_set_events_from_mask(193, 0, 0, 1, IfEvent.PauseButton),
          "OBJECTBOX_EVENTS")
     _pkt(session, ServerProt.IF_SETOBJECT,
