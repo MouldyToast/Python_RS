@@ -50,6 +50,7 @@ from api.player_output.output import (
 )
 from net.packet_framing import JagBuf
 from net.protocol_defs_r239 import ServerProt
+from net.protocol_defs_r243 import ServerProt as ServerProt243
 from engine.game.player_queue import queue_action, delay
 from engine.game.movement import telejump
 from engine.game.inv import get_inv, inv_send, inv_count, inv_remove, INV_INVENTORY
@@ -758,7 +759,7 @@ def _open_sidepanel(session):
 
     # Open sidepanel
     dest_if, dest_child = translate_target(session, *SLOT_SIDE0)
-    _pkt(session, ServerProt.IF_OPENSUB,
+    _pkt(session, ServerProt243.IF_OPENSUB,
          build_if_open_sub(IF_SIDEPANEL, dest_if, dest_child,
                            SUB_OVERLAY),
          f"IF_OPENSUB(sailing_sidepanel -> {dest_if}:{dest_child})")
