@@ -1,4 +1,4 @@
-"""Client packet handlers keyed by protocol revision and opcode.
+"""Revision 243 client packet handlers keyed by opcode.
 
 OpenRune equivalent: MessageConsumerProvider.kt +
 GameMessageConsumerRepositoryBuilder. OpenRune's mapping is explicit
@@ -23,8 +23,6 @@ Handler signature: handler(session, payload, players)
   - payload: raw decoded packet bytes
   - players: the _players dict (for features needing other sessions)
 A handler that doesn't need `players` just ignores the argument.
-Register native handlers with revision=243. Existing registrations
-default to 239 while their packets still pass through the input adapter.
 """
 import logging
 
@@ -38,18 +36,17 @@ class PacketHandlerRegistry:
     def __init__(self):
         self._handlers = {}
 
-    def register(self, opcode, handler, *, revision=239):
+    def register(self, opcode, handler):
         """Register a handler function for a client packet opcode.
-        Duplicate registration within a revision is a startup error."""
-        key = (revision, opcode)
-        if key in self._handlers:
-            existing = self._handlers[key]
+        Duplicate registration is a startup error."""
+        if opcode in self._handlers:
+            existing = self._handlers[opcode]
             raise ValueError(
-                f"Revision {revision} opcode {opcode} already registered to {existing}, "
+                f"Opcode {opcode} already registered to {existing}, "
                 f"cannot register {handler}")
-        self._handlers[key] = handler
-        logger.debug("Packet handler for revision %s opcode %s: %s", revision, opcode, handler)
+        self._handlers[opcode] = handler
+        logger.debug("Packet handler for opcode %s: %s", opcode, handler)
 
-    def get(self, opcode, *, revision=239):
-        """Return the handler for this revision and opcode, or None."""
-        return self._handlers.get((revision, opcode))
+    def get(self, opcode):
+        """Return the handler for this opcode, or None."""
+        return self._handlers.get(opcode)
