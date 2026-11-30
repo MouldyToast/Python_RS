@@ -20,7 +20,7 @@ import logging
 
 from api.player_output.ui_api import run_client_script, _send_now, mes
 from net.packet_framing import JagBuf
-from net.protocol_defs_r239 import ServerProt
+from net.protocol_defs_r243 import ServerProt
 from net.worldentity_info import get_live_boat
 from api.sailing.boat_scene import (
     instance_coord as _instance_coord,
@@ -60,8 +60,7 @@ def _synth_sound(session, synth_id):
 # ═══════════════════════════════════════════════════════════════════
 
 def _send_set_interaction_mode(session, world_id, tile_mode, entity_mode):
-    """SET_INTERACTION_MODE (79, len 4) — rsprot osrs-239
-    SetInteractionModeEncoder: p2(worldId) p1(tile) p1(entity).
+    """SET_INTERACTION_MODE: p2(worldId) p1(tile) p1(entity).
     worldId -2 (0xFFFE) = default for all worlds. Tile 0=disabled
     1=walk 2=heading; entity 0=disabled 1=enabled 2=examine-only
     (the transcriber renders 1 as "all")."""
@@ -74,7 +73,7 @@ def _send_set_interaction_mode(session, world_id, tile_mode, entity_mode):
 
 
 def _send_reset_interaction_mode(session, world_id):
-    """RESET_INTERACTION_MODE (66, len 2) — p2(worldId)."""
+    """RESET_INTERACTION_MODE — p2(worldId)."""
     buf = JagBuf(capacity=2)
     buf.p2(world_id & 0xFFFF)
     _pkt(session, ServerProt.RESET_INTERACTION_MODE, buf.to_bytes(),
