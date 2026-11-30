@@ -32,8 +32,7 @@ The server owns exactly five things:
   4. You-are-here  RUNCLIENTSCRIPT 1749 (clientscript
                    worldmap_transmitdata) sets the three map marker
                    varcs. See _send_map_markers.
-  5. Teleport      the TELEPORT client packet (opcode 50). See
-                   _handle_teleport.
+  5. Teleport      CLICKWORLDMAP and TELEPORT route to the handlers below.
 
 ── Floating vs fullscreen ───────────────────────────────────────────
 Both open interface 595 on the *floater* slot. The difference is which
@@ -67,7 +66,7 @@ There is no CS2 path to send a map coordinate to the server —
 worldmap_overview_click only pans, worldmap_findcoordinmap is a pure
 client-side lookup, and the opworldmapelement triggers are client
 triggers, not packets. The vanilla client does however have a
-dedicated packet for this: TELEPORT, opcode 50, 9 bytes.
+dedicated staff client packet for this: TELEPORT, opcode 35 in revision 243.
 
 rsprot's rev-239 Teleport model documents three senders, all gated on
 the client believing the player is a J-Mod:
@@ -85,7 +84,6 @@ would need a RuneLite-side change. This is the native mechanism.
 """
 
 import logging
-import struct
 
 from engine.events.event_bus import PluginScript
 from engine.game.movement import telejump
@@ -96,7 +94,8 @@ from api.player_output.ui_api import (
 )
 from content.gameframe import move_gameframe
 from api.player_output.output import _synth_sound
-from net.protocol_defs_r239 import ClientProt
+from net.packet_framing import JagBuf
+from net.protocol_defs_r243 import ClientProt
 
 logger = logging.getLogger("rsprox.worldmap")
 
@@ -302,18 +301,11 @@ class WorldMapPlugin(PluginScript):
             on_if_button_id(bus, *components.worldmap_key_toggle, key_toggle)
 
         # --- click-to-teleport packets ------------------------------
-        # CLICKWORLDMAP (99) is the one that actually fires on a map
-        # click — no staff level, no modifier keys. rsprot documents it
-        # as the double-click packet, left over from an unreleased
-        # pre-eoc "destination marker" feature; the client still sends
-        # it, so we use it as the teleport trigger.
+        # Ordinary map clicks also drive the server's teleport behavior.
         server.packet_registry.register(ClientProt.CLICKWORLDMAP[0],
-                                        _handle_click_worldmap)
-        # TELEPORT (50) is the ctrl+shift+click variant. Only reachable
-        # if login hands out staffModLevel 2 — kept so that path works
-        # too, harmless otherwise.
+                                        _handle_click_worldmap, revision=243)
         server.packet_registry.register(ClientProt.TELEPORT[0],
-                                        _handle_teleport)
+                                        _handle_teleport, revision=243)
 
         # --- you-are-here marker ------------------------------------
         # OpenRune uses onPlayerCoordsChanged. We have no such event,
@@ -378,21 +370,7 @@ def _toggle_minimap(session):
 
 
 def _handle_click_worldmap(session, payload, players=None):
-    """CLICKWORLDMAP (opcode 99, 4 bytes) — click on the world map.
-
-    rsprot rev-239 ClickWorldMapDecoder:
-        g4Alt1  packed coord     g4Alt1 is readIntLE — LITTLE endian
-
-    Packing is rsprot's CoordGrid: (level << 28) | (x << 14) | z.
-
-    Confirmed against a live capture: payload 04 4c d0 01 decodes LE to
-    30428164 -> level 0, x 1857, z 3076. Read big-endian the same bytes
-    give x 4403, which is outside the world, so the endianness is not
-    ambiguous.
-
-    Unlike TELEPORT this is not gated on staffModLevel — the client
-    sends it for any player.
-    """
+    """Decode the revision 243 CLICKWORLDMAP packed coordinate."""
     if not TELEPORT_ENABLED:
         return
     if payload is None or len(payload) < 4:
@@ -400,7 +378,7 @@ def _handle_click_worldmap(session, payload, players=None):
                        f"({0 if payload is None else len(payload)}B)")
         return
 
-    packed = struct.unpack("<I", payload[:4])[0]
+    packed = JagBuf(payload).g4_alt3()
     level = (packed >> 28) & 0x3
     x = (packed >> 14) & 0x3FFF
     z = packed & 0x3FFF
@@ -416,24 +394,12 @@ def _handle_click_worldmap(session, payload, players=None):
 
     telejump(session, x, z, level)
     mes(session, f"Teleported to ({x}, {z}, level {level}).")
-    logger.info(f"[{session.username}] world map click teleport → "
+    logger.info(f"[{session.username}] CLICKWORLDMAP → "
                 f"({x},{z},L{level})")
 
 
 def _handle_teleport(session, payload, players=None):
-    """TELEPORT (opcode 50, 9 bytes).
-
-    Wire format, from rsprot rev-239 TeleportDecoder:
-        g4      oculusSyncValue   signed int, big endian
-        g1Alt1  level             (b - 128) & 0xFF
-        g2      z                 unsigned short, big endian
-        g2Alt2  x                 high byte plain,
-                                  low byte (b - 128) & 0xFF
-
-    OpenRune routes this through onWorldMapClick(Rights.ADMINISTRATOR).
-    We have no rights system, so TELEPORT_ENABLED is the gate — the
-    packet is unreachable anyway unless login hands out staffModLevel 2.
-    """
+    """Decode the revision 243 TELEPORT destination and oculus sync value."""
     if not TELEPORT_ENABLED:
         return
     if payload is None or len(payload) < 9:
@@ -441,11 +407,11 @@ def _handle_teleport(session, payload, players=None):
                        f"({0 if payload is None else len(payload)}B)")
         return
 
-    oculus = struct.unpack(">i", payload[0:4])[0]
-    level = (payload[4] - 128) & 0xFF
-    z = struct.unpack(">H", payload[5:7])[0]
-    x_raw = struct.unpack(">H", payload[7:9])[0]
-    x = (x_raw & 0xFF00) | (((x_raw & 0xFF) - 128) & 0xFF)
+    buf = JagBuf(payload)
+    x = buf.g2_alt3()
+    z = buf.g2_alt1()
+    oculus = buf.g4()
+    level = buf.g1()
 
     dest_level = level if TELEPORT_USE_PACKET_LEVEL else session.cur_level
     if not (0 <= dest_level <= 3):
@@ -469,5 +435,5 @@ def _handle_teleport(session, payload, players=None):
 
     telejump(session, x, z, dest_level)
     mes(session, f"Teleported to ({x}, {z}, level {dest_level}).")
-    logger.info(f"[{session.username}] world map teleport → "
+    logger.info(f"[{session.username}] TELEPORT → "
                 f"({x},{z},L{dest_level})")
