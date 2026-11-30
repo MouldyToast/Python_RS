@@ -382,7 +382,7 @@ class CombatTabPlugin(PluginScript):
             # Weapon title texts — the .if3 defaults are placeholders;
             # rsmod PlayerInterfaceUpdates.updateCombatTab sets them
             # at login.
-            from net.protocol_defs_r239 import ServerProt
+            from net.protocol_defs_r243 import ServerProt
             send(ServerProt.IF_SETTEXT,
                  build_if_set_text(*title, "Unarmed"),
                  "IF_SETTEXT(combat title)")
