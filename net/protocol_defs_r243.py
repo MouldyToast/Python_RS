@@ -7,7 +7,7 @@ The wire tables are independent of the revision-specific payload codecs.
 
 import logging
 
-from net.packet_framing import JagBuf, PacketWriter, VAR_BYTE, VAR_SHORT
+from net.packet_framing import PacketWriter, VAR_BYTE, VAR_SHORT
 from net.protocol_defs_r239 import ServerProt as ServerProt239
 
 
@@ -324,18 +324,11 @@ def server_prot_for_revision(revision):
 
 # Layouts compared against RSProx desktop decoders 239 and 243.
 _UNCHANGED_SERVER_LAYOUTS = (
-    "CAM_RESET",
-    "CAM_SHAKE",
-    "CHAT_FILTER_SETTINGS_PRIVATECHAT",
-    "FRIENDLIST_LOADED",
     "HIDELOCOPS",
     "HIDENPCOPS",
     "HIDEOBJOPS",
     "HINT_ARROW",
     "LOGOUT",
-    "MESSAGE_GAME",
-    "MESSAGE_PRIVATE",
-    "MESSAGE_PRIVATE_ECHO",
     "MINIMAP_TOGGLE",
     "RESET_ANIMS",
     "RESET_INTERACTION_MODE",
@@ -343,58 +336,23 @@ _UNCHANGED_SERVER_LAYOUTS = (
     "SET_ACTIVE_WORLD_V2",
     "SET_INTERACTION_MODE",
     "SET_MAP_FLAG_V2",
-    "SYNTH_SOUND",
-    "UPDATE_FRIENDLIST",
-    "UPDATE_IGNORELIST",
     "UPDATE_RUNENERGY",
     "UPDATE_RUNWEIGHT",
 )
 
-# Source field order followed by destination (source field index, encoding).
-_SERVER_LAYOUTS = {
-    "CAM_LOOKAT_V3": (('1alt3', '1alt2', '2', '2alt3', '2', '1alt3'), ((3, '2'), (4, '2'), (2, '2'), (5, '1'), (1, '1alt1'), (0, '1alt1'))),
-    "CAM_MOVETO_V3": (('2', '1', '1', '2alt2', '2alt1', '1alt1'), ((2, '1alt2'), (5, '1alt2'), (1, '1alt1'), (4, '2alt1'), (3, '2alt1'), (0, '2alt2'))),
-    "CAM_UNLOCK": (('1',), ((0, '1alt2'),)),
-    "CHAT_FILTER_SETTINGS": (('1alt1', '1alt3'), ((0, '1alt2'), (1, '1'))),
-    "MIDI_SONG_STOP": (('2alt3', '2alt3'), ((1, '2alt1'), (0, '2alt3'))),
-    "MIDI_SONG_V2": (('2alt1', '2', '2alt3', '2', '2alt3'), ((2, '2alt1'), (4, '2alt3'), (0, '2alt3'), (3, '2alt3'), (1, '2alt2'))),
-    "NPC_SPOTANIM_SPECIFIC": (('1alt1', '2', '2', '4alt2'), ((1, '2alt3'), (3, '4'), (2, '2'), (0, '1alt3'))),
-    "PLAYER_SPOTANIM_SPECIFIC": (('2alt2', '4', '1alt3', '2'), ((2, '1alt3'), (0, '2alt1'), (1, '4alt3'), (3, '2alt1'))),
-    "MAP_ANIM": (('1', '2alt1', '2alt1', '1'), ((0, '1'), (1, '2alt3'), (3, '1alt2'), (2, '2alt1'))),
-    "MAP_ANIM_SPECIFIC": (('1alt2', '2alt2', '3alt2', '2alt2'), ((2, '3alt3'), (0, '1'), (3, '2'), (1, '2alt3'))),
-    "MIDI_JINGLE": (('3', '2alt3'), ((0, '3alt3'), (1, '2alt1'))),
-    "PROJANIM_SPECIFIC_V4": (('2alt2', '2alt2', '2alt3', '2alt3', '1alt3', '4alt1', '2alt3', '2alt1', '4alt1', '3alt3', '3'), ((8, '4alt1'), (5, '4'), (4, '1alt1'), (10, '3alt2'), (0, '2'), (7, '2alt3'), (2, '2alt3'), (9, '3alt1'), (1, '2alt3'), (3, '2alt3'), (6, '2alt2'))),
-}
-
-
-_READ_FIELDS = {
-    "1": JagBuf.g1, "1alt1": JagBuf.g1_alt1, "1alt2": JagBuf.g1_alt2, "1alt3": JagBuf.g1_alt3,
-    "2": JagBuf.g2, "2alt1": JagBuf.g2_alt1, "2alt2": JagBuf.g2_alt2, "2alt3": JagBuf.g2_alt3,
-    "3": JagBuf.g3, "3alt2": JagBuf.g3_alt2, "3alt3": JagBuf.g3_alt3,
-    "4": JagBuf.g4, "4alt1": JagBuf.g4_alt1, "4alt2": JagBuf.g4_alt2, "4alt3": JagBuf.g4_alt3,
-    "str": JagBuf.gjstr,
-}
-_WRITE_FIELDS = {
-    "1": JagBuf.p1, "1alt1": JagBuf.p1_alt1, "1alt2": JagBuf.p1_alt2, "1alt3": JagBuf.p1_alt3,
-    "2": JagBuf.p2, "2alt1": JagBuf.p2_alt1, "2alt2": JagBuf.p2_alt2, "2alt3": JagBuf.p2_alt3,
-    "3": JagBuf.p3, "3alt1": JagBuf.p3_alt1, "3alt2": JagBuf.p3_alt2, "3alt3": JagBuf.p3_alt3,
-    "4": JagBuf.p4, "4alt1": JagBuf.p4_alt1, "4alt2": JagBuf.p4_alt2, "4alt3": JagBuf.p4_alt3,
-    "str": JagBuf.pjstr,
-}
 _SERVER_PACKETS = {
-    getattr(ServerProt239, name): (getattr(ServerProt, name), _SERVER_LAYOUTS.get(name))
-    for name in (*_UNCHANGED_SERVER_LAYOUTS, *_SERVER_LAYOUTS)
-    if getattr(ServerProt239, name)[0] >= 0 and getattr(ServerProt, name)[0] >= 0
+    getattr(ServerProt239, name): getattr(ServerProt, name)
+    for name in _UNCHANGED_SERVER_LAYOUTS
 }
 
 # Python_RS uses the older unversioned name for the unchanged V1 packet.
-_SERVER_PACKETS[ServerProt239.UPDATE_STOCKMARKET_SLOT] = (ServerProt.UPDATE_STOCKMARKET_SLOT_V1, None)
+_SERVER_PACKETS[ServerProt239.UPDATE_STOCKMARKET_SLOT] = ServerProt.UPDATE_STOCKMARKET_SLOT_V1
 
 logger = logging.getLogger("rsprox.protocol243")
 
 
 class PacketWriter243(PacketWriter):
-    """Routes revision 243 packets and converts supported legacy payload builders."""
+    """Routes revision 243 packets and translates remaining legacy opcodes."""
 
     def __init__(self, isaac_cipher):
         super().__init__(isaac_cipher, revision=243)
@@ -409,20 +367,4 @@ class PacketWriter243(PacketWriter):
                 logger.warning("Revision 243 packet %s is unported (%s)", prot_tuple[0], context)
                 self._unsupported_packets.add(prot_tuple)
             return b""
-        wire_prot, layout = target
-        if layout is not None:
-            reader = JagBuf(payload)
-            converted = _convert_layout(reader, layout)
-            if reader.pos != len(payload):
-                raise ValueError(f"Unexpected bytes in {context} payload")
-            payload = converted
-        return super().send_raw(wire_prot, payload, context)
-
-
-def _convert_layout(reader, layout):
-    source, destination = layout
-    fields = [_READ_FIELDS[encoding](reader) for encoding in source]
-    writer = JagBuf(capacity=32)
-    for index, encoding in destination:
-        _WRITE_FIELDS[encoding](writer, fields[index])
-    return writer.to_bytes()
+        return super().send_raw(target, payload, context)
