@@ -31,6 +31,7 @@ from api.player_output.interfaces import (
 from api.player_output.output import _build_midi_song_v2
 from net.packet_framing import JagBuf
 from net.protocol_defs_r239 import ServerProt
+from net.protocol_defs_r243 import ServerProt as ServerProt243
 
 logger = logging.getLogger("rsprox.sailing.ui")
 
@@ -91,7 +92,7 @@ def _if_setevents(session, iface, child, start, end, *ops):
     mask = 0
     for op in ops:
         mask |= op
-    _pkt(session, ServerProt.IF_SETEVENTS_V2,
+    _pkt(session, ServerProt243.IF_SETEVENTS_V2,
          build_if_set_events_from_mask(iface, child, start=start, end=end,
                                        mask=mask),
          f"IF_SETEVENTS({iface}:{child})")
