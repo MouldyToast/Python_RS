@@ -81,7 +81,7 @@ def _play_music(session, midi_id):
         MUSIC_FADE_OUT_DELAY, MUSIC_FADE_OUT_SPEED,
         MUSIC_FADE_IN_DELAY, MUSIC_FADE_IN_SPEED,
     )
-    _pkt(session, ServerProt.MIDI_SONG_V2,
+    _pkt(session, ServerProt243.MIDI_SONG_V2,
          _build_midi_song_v2(midi_id,
                              MUSIC_FADE_OUT_DELAY, MUSIC_FADE_OUT_SPEED,
                              MUSIC_FADE_IN_DELAY, MUSIC_FADE_IN_SPEED),
