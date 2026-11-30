@@ -1,0 +1,3 @@
+// 67
+[clientscript,model_swapper](component $component, model $model)
+if_setmodel($model, $component);

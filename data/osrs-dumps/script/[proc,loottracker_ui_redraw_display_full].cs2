@@ -1,0 +1,128 @@
+// 7133
+[proc,loottracker_ui_redraw_display_full]
+def_component $component0 = null;
+def_component $component1 = null;
+def_int $int2 = 42598457;
+def_int $int3 = 42598480;
+def_component $loot_tracking_content = loottools:loot_tracking_content;
+if_setsize(22, 4, ^setsize_minus, ^setsize_minus, $loot_tracking_content);
+def_int $int5 = 0;
+def_int $int6 = 0;
+def_int $int7 = 0;
+def_int $int8 = 0;
+def_int $int9 = 0;
+def_int $int10 = 0;
+def_int $int11 = 0;
+def_string $string0 = null;
+def_int $int12 = 0;
+def_int $rgb = ^black;
+def_int $int14 = 0;
+def_int $int15 = 0;
+def_int $int16 = 0;
+def_obj $obj = null;
+def_int $int18 = 0;
+def_int $int19 = 0;
+def_int $int20 = 0;
+def_int $int21 = 0;
+def_int $int22 = 0;
+def_int $int23 = 0;
+def_int $int24 = 0;
+def_boolean $boolean = false;
+def_int $int26 = 2;
+def_int $int27 = 0;
+def_int $int28 = 0;
+def_int $int29 = 0;
+def_int $int30 = 0;
+def_int $int31 = 0;
+def_int $int32 = 0;
+def_int $int33 = calc((if_getwidth($loot_tracking_content) - 212) / 4);
+def_string $string1 = null;
+~script7169;
+~loottracker_ui_sync_value_mode;
+~loottracker_ui_sync_ignore_mode;
+~loottracker_ui_overview_collapse_sync(-1);
+switch_int (%option_loottracker_display_group_mode) {
+    case 0 :
+        $int7 = 10;
+        $int9 = 0;
+        $int10 = 1;
+    case 1 :
+        $int7 = 10;
+        $int9 = 2;
+        $int10 = 3;
+    case default :
+        return;
+}
+while ($int8 < $int7) {
+    $component0 = ~loottracker_get_component($int9, $int8);
+    $component1 = ~loottracker_get_component($int10, $int8);
+    $string0 = if_gettext($component0);
+    $int11 = if_getscrollwidth($component0);
+    $int12 = if_getscrollheight($component0);
+    $int15 = if_getcolour($component0);
+    $rgb = if_getblendcolour($component0);
+    $int14 = 0;
+    $int16 = 0;
+    $int23 = 0;
+    $int31 = 0;
+    $int32 = 0;
+    $int27 = 0;
+    $boolean = stringvector_contains(stringvector_1, $string0, true, false);
+    if (($boolean = false | %option_loottracker_display_ignored_entries = 1) & $int11 ! 0) {
+        $int27, $int26, $int28, $int29, $int30 = ~loottracker_ui_draw_source_header($component1, $int8, $string0, $int12, $boolean, $rgb, $int23, $int27, $int26);
+        while ($int16 < $int15) {
+            if (cc_find($component0, $int16) = true) {
+                $obj, $int18, $int19, $int21, $int20, $int22, $int24 = ~script7173($component0, $int16);
+                if ($int24 = 0 | %option_loottracker_display_ignored_entries = 1) {
+                    if ($rgb = 0x000001) {
+                        $int27, $int26, $int31, $int32, $int23 = ~loottracker_ui_draw_single_item($loot_tracking_content, $component1, $int8, $int16, $obj, $int18, $int19, $int21, $int20, $int22, $int24, $int27, $int26, $int31, $int32, $int23);
+                    }
+                    if (%option_loottracker_display_value_mode = 0) {
+                        if ($int22 >= 0) {
+                            $int14 = ~script1226($int14, $int22);
+                        } else {
+                            $int14 = ^max_32bit_int;
+                        }
+                    } else if ($int20 >= 0) {
+                        $int14 = ~script1226($int14, $int20);
+                    } else {
+                        $int14 = ^max_32bit_int;
+                    }
+                }
+            }
+            $int16 = calc($int16 + 1);
+        }
+        if ($int31 ! 0) {
+            $int23 = calc($int23 + 2);
+            if ($int32 ! 0) {
+                $int23 = calc($int23 + 36);
+            }
+        }
+        if ($rgb = 0x000001 & $int23 = 0) {
+            $int23, $int26 = ~loottracker_ui_draw_no_item_message($component1, $int30, $int26);
+        }
+        if ($int23 > 0) {
+            if (cc_find($component1, $int28) = true) {
+                cc_setsize(0, calc($int23 + 8), ^setsize_minus, ^setsize_abs);
+            }
+            if (cc_find($component1, $int29) = true) {
+                cc_setsize(2, calc($int23 + 8), ^setsize_minus, ^setsize_abs);
+            }
+            $int23 = calc($int23 + 7);
+        }
+        $int26 = calc($int26 + 33 + $int23 + 2);
+        if (cc_find($component1, 4) = true) {
+            cc_settext("<~magic_spacer_tostring_extended($int14, ".", 1)> gp");
+        }
+        if (%option_loottracker_display_group_mode = 0) {
+            $int5 = ~script1226($int5, $int12);
+        } else {
+            $int5 = ~script1226($int5, 1);
+        }
+        $int6 = ~script1226($int6, $int14);
+    }
+    $int8 = calc($int8 + 1);
+}
+$int26 = calc($int26 + 42);
+~loottracker_ui_update_overview_values($int5, $int6);
+~loottracker_ui_resize_area($int26);

@@ -1,0 +1,24 @@
+// 4104
+[proc,emote_set_graphic](int $int)
+def_graphic $graphic = null;
+if ($int = 50) {
+    switch_int (%poh_leaguehall_outfitstand_relichunter_type) {
+        case 3 :
+            $graphic = "emotes,49";
+        case 6 :
+            $graphic = "emotes,50";
+        case 9 :
+            $graphic = "emotes,52";
+        case 12 :
+            $graphic = "emotes,55";
+        case 15 :
+            $graphic = "emotes,58";
+        case 18 :
+            $graphic = "emotes,60";
+        case default :
+            $graphic = "emotes_locked,29";
+    }
+} else {
+    $graphic = enum(int, graphic, enum_1001, $int);
+}
+cc_setgraphic($graphic);

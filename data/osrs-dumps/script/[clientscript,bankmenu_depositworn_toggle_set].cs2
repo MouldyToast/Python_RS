@@ -1,0 +1,5 @@
+// 1430
+[clientscript,bankmenu_depositworn_toggle_set](component $component, int $int)
+if (cc_find($component, $int) = true) {
+    ~bankmenu_depositworn_toggle_set($component);
+}

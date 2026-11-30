@@ -1,0 +1,316 @@
+0	100th banquest cutscene 2
+1	100 pirate cutscene
+2	light flight
+3	goal
+4	100th banquest cutscene
+5	bkf cutscene
+6	dwarf meeting end
+7	farming amulet jingle
+8	farming final cutscene
+9	farming grow
+10	farming levelup 2
+11	farming levelup
+12	forgetful puzzle win
+13	ham evil plot
+14	mq3 castle cutscene 1
+15	mq3 castle cutscene 2
+16	poh brimhaven
+17	poh canifis
+18	poh pollniveach
+19	poh rellekka
+20	poh rimmington
+21	poh taverly
+22	poh yanille
+23	poh lumbridge
+24	rogue win
+25	suduku win
+26	tranquility cutscene
+27	zaniks theme
+28	advance agility
+29	advance attack
+30	advance attack2
+31	advance carpentry
+32	advance carpentry2
+33	advance cooking
+34	advance cooking2
+35	advance crafting
+36	advance crafting2
+37	advance defense
+38	advance defense2
+39	advance firemarking
+40	advance firemarking2
+41	advance fishing
+42	advance fishing2
+43	advance fletching
+44	advance fletching2
+45	advance herblaw
+46	advance herblaw2
+47	advance hitpoints
+48	advance hitpoints2
+49	advance hunting
+50	advance hunting2
+51	advance magic
+52	advance magic2
+53	advance mining
+54	advance mining2
+55	advance prayer
+56	advance prayer2
+57	advance ranged
+58	advance ranged2
+59	advance runecraft
+60	advance runecraft2
+61	advance slayer
+62	advance slayer2
+63	advance smithing
+64	advance smithing2
+65	advance strength
+66	advance strength2
+67	advance thieving
+68	advance thieving2
+69	advance woodcutting
+70	advance woodcutting2
+71	agility complete
+72	ambient church happy
+73	ambient church moody
+74	ambient church spooky
+75	arena last man standing
+76	arena wave complete
+77	barrows complete
+78	slice of grand opening
+79	captain braindeath
+80	castlewars draw
+81	castlewars lose
+82	castlewars win
+83	cat defeated
+84	cat victory
+85	champion complete
+86	grand exchange trade jingle
+87	complete schematics
+88	contact intro jingle
+89	death
+90	death2
+91	denath cutscene
+92	devious cutscene
+93	dice lose
+94	dice win
+95	dream minigames jingle
+96	dreamland journey jingle
+97	duel start
+98	duel win2
+99	easter jingle
+100	elf singing
+101	evil twin jingle
+102	fairy dragon suspense
+103	first sunshine
+104	forgetful jingle last
+105	forgetful jingle mid
+106	forgetful jingle open
+107	gadderanks suspense
+108	game draw
+109	game lose
+110	game win
+111	gnome restaurant jingle
+112	grim_reaper_jingle
+113	guide quiz complete
+114	handsand cutscene
+115	hawaii 5 ogre
+116	balloon journey test
+117	maze win
+118	balloon journey jingle
+119	lunar isle entrance jingle
+120	juliet dies jingle
+121	keldatrade lose
+122	keldatrade win
+123	king rat dies
+124	king rat wins
+125	lament cutscene 1
+126	lament cutscene 2
+127	lament cutscene 3
+128	lament cutscene 4
+129	lament cutscene 5
+130	lament cutscene 6
+131	recruit improvisation jingle
+132	magic carpet ride
+133	mizgog cutscene
+134	mm killdemon
+135	mm message
+136	mm title
+137	morytania boatride
+138	ogre boat journey
+139	open light chest
+140	osman sneak in
+141	outpost cutscene
+142	penance jingle
+143	penance queen jingle
+144	pest fail
+145	pest win
+146	petra cutscene
+147	pied piper
+148	postie pete jingle
+149	prisonpete fail
+150	prisonpete sucess
+151	pyramid top
+152	quest complete 1
+153	quest complete 2
+154	quest complete 3
+155	recruit memory jingle
+156	recruit logic jingle
+157	sos peace
+158	sos life
+159	recruit observation jingle
+160	recruit order jingle2
+161	recruit patience jingle
+162	recruit wisdom jingle
+163	refrain end
+164	refrain loop
+165	refrain start
+166	river daughter jingle
+167	rock cutscene
+168	romeo cutscene
+169	royal cutscene 1 extended
+170	royal cutscene 1
+171	sailing journey short
+172	sailing journey
+173	silence 25 seconds
+174	skullball win
+175	snake charming short
+176	snake charming
+177	sos health
+178	soulbane cutscene 1
+179	sos plenty
+180	soulbane cutscene anger
+181	soulbane cutscene confu
+182	soulbane cutscene fear
+183	soulbane cutscene hope
+184	soulbane final cutscene
+185	speedygnome lose
+186	speedygnome win
+187	swansong jingle
+188	tbwt cooking
+189	tbwt fishing
+190	tbwt hunting
+191	temple built
+192	tile win
+193	treasure hunt win
+194	trek destination
+195	trek event
+196	trek fail
+197	trek sucess
+198	twocats fat
+199	twocats wiley
+200	vanstrom cutscene
+201	wom jingle
+202	zaniks resurrection
+203	zombie pirates
+204	pickpocket fairy godfather
+205	fairyqueen awakens
+206	eyeglo battlefield cutscene jingle
+207	eyeglo battlefield cutscene part1
+208	eyeglo battlefield cutscene part2
+209	eyeglo battlefield cutscene part3
+210	eyeglo expulsion 1
+211	eyeglo expulsion 2
+212	eyeglo expulsion 3
+213	eyeglo expulsion 4
+214	eyeglo expulsion 5
+215	eyeglo expulsion 6
+216	eyeglo expulsion 7
+217	eyeglo expulsion jingle
+218	eyeglo fluffy transforms 1
+219	eyeglo fluffy transforms 2
+220	eyeglo fluffy transforms jingle
+221	eyeglo saboutage 1
+222	eyeglo saboutage 2
+223	eyeglo saboutage jingle
+224	eyeglo spirit tree 1
+225	eyeglo spirit tree 2
+226	eyeglo spirit tree jingle
+227	myreque3 cutscene 4
+228	slug mayor cutscene
+229	slug prince cutscene
+230	slug queen cutscene
+231	skillcape jingle
+232	myarm cooking human jingle
+233	rumble in da jungle jingle
+234	watchtower machine on
+235	anma chicken grab 1
+236	anma chicken grab 2
+237	shanty claws sea shanty
+238	lotr_jingle_1
+239	lotr_jingle_2
+240	peng bongo jingle
+241	peng cowbell jingle
+242	fris_jingle_2
+243	brain_fainting_jingle
+244	brain_op_jingle
+245	6_second_silence
+246	dorgeshun nursery jingle
+247	surok_dance_jingle
+248	surok_rock_jingle
+249	air_guitar_jingle
+250	tob_boss_killed_jingle
+251	area_tasks_jungle_jingle_all_med
+252	area_tasks_jungle_jingle_all_easy
+253	area_tasks_jungle_jingle_all_hard
+254	area_tasks_jungle_jingle_easy
+255	area_tasks_jungle_jingle_hard
+256	area_tasks_jungle_jingle_med
+257	grim_footsteps_1
+258	grim_footsteps_2
+259	grim_footsteps_3
+260	grim_grammaphone_kick
+261	grim_grammaphone_start
+262	grim_piano_demo
+263	grim_right_answer
+264	grim_story_complete
+265	grim_wrong_answer
+266	silence 1 second
+267	dragonslayer_victory
+268	brutal_viking_funeral
+269	schools correct jingle
+270	schools failure jingle
+271	kr_statue_jingle
+272	kr_not_guilty
+273	my2arm_love_theme_short
+274	my2arm_ejection
+275	my2arm_love_theme_end
+276	gauntlet_minigame_end_jingle
+277	jormungand defeated jingle
+278	darkmeyer_end_of_quest_jingle
+279	hosidius_jingle
+280	scape_main_jingle
+281	league_area_jingle
+282	league_relic_jingle
+283	league_task_jingle
+284	soul_wars_lose
+285	soul_wars_win
+286	poh wintry
+287	star_mining_boost
+288	tempoross_win_jingle
+289	tempoross_lose_jingle
+290	xmas_2021_jingle
+291	gotr_lose_jingle
+292	gotr_win_jingle
+293	gf_perfect_sword_jingle
+294	pride22_cutscene_01
+295	toa_path_complete_jingle
+296	toa_boss_complete_jingle
+297	xmas22_sting_jingle
+298	devious_minds
+299	combat_level_up
+300	dt2_sliske_reveal
+301	pog teaser panic
+302	pog fluffy reveal
+303	pog teaser
+304	dov_zemo_jingle
+305	colosseum_colossi_defeated
+306	wgs_shock_jingle
+307	poh_civitas_jingle
+308	poh_canafis_jingle
+309	yama_horn_blow_01
+310	yama_soulflame_horn
+830	advance sailing charting
+831	advance sailing
+832	advance sailing2
+864	drakan_boss_ending_cutscene_jingle
+886	tfa_boss_defeated

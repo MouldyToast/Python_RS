@@ -1,0 +1,3 @@
+// 1247
+[clientscript,nzone_bosslist_button_set](boolean $boolean, component $component, string $string)
+~nzone_bosslist_button_set($boolean, $component, $string);

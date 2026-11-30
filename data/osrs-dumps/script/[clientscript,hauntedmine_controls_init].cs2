@@ -1,0 +1,4 @@
+// 3818
+[clientscript,hauntedmine_controls_init](component $universe, component $start, component $a, component $b, component $c, component $d, component $e, component $i, component $j, component $k, component $cart_start_static, component $cart_start_animated, component $cart_success, component $cart_38_42, component $cart_38_44, component $cart_37_47, component $cart_39_50, component $cart_35_59, component $cart_returned)
+~hauntedmine_controls_update($start, $a, $b, $c, $d, $e, $i, $j, $k, $cart_start_static, $cart_start_animated, $cart_success, $cart_38_42, $cart_38_44, $cart_37_47, $cart_39_50, $cart_35_59, $cart_returned);
+if_setonvartransmit("hauntedmine_controls_update($start, $a, $b, $c, $d, $e, $i, $j, $k, $cart_start_static, $cart_start_animated, $cart_success, $cart_38_42, $cart_38_44, $cart_37_47, $cart_39_50, $cart_35_59, $cart_returned){hauntedmine_bits}", $universe);

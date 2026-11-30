@@ -1,0 +1,62 @@
+// 1146
+[clientscript,bond_main_init](component $universe, component $bond_pouch_top, component $info_container, component $bond_store, component $bond_pouch_body, component $membership_store, component $quantity_container, int $int7, component $redeem_options, component $redeem_scrollbar)
+%raids_scroll, %raids_count, %poll_scroll = 0, 0, 0;
+~ge_offers_bigbutton($bond_pouch_top, "View Your Bonds", 0);
+def_int $int10 = if_getwidth($info_container);
+cc_deleteall($info_container);
+def_string $string = "<col=ffffff>Old School bonds@or4@ can be redeemed for <col=ffffff>membership@or4@ on any character linked to your Jagex Account, or some character specific packages.";
+%if1, %if2 = max(%if1, 0), max(%if2, 0);
+def_int $int11 = 0;
+if (calc(^max_32bit_int - %if1) < %if2) {
+    $int11 = ^max_32bit_int;
+} else {
+    $int11 = calc(%if1 + %if2);
+}
+if ($int11 > 1) {
+    $string = append($string, "<int_0=<tostring($int11)>><br><br>You have <col=ffffff><int_0:spacer>@or4@ bonds in your <col=ffffff>inventory@or4@, <col=ffffff>bank@or4@ & <col=ffffff>bond pouch@or4@.<br>You can <col=ffffff>redeem@or4@ them below.");
+} else if ($int11 = 1) {
+    $string = append($string, "<br><br>You have <col=ffffff>one@or4@ bond in your <col=ffffff>inventory@or4@, <col=ffffff>bank@or4@ & <col=ffffff>bond pouch@or4@.<br>You can <col=ffffff>redeem@or4@ it below.");
+} else {
+    $string = append($string, "<int_0=<tostring(0)>><br><br>You have <col=ffffff><int_0:spacer>@or4@ bonds in your <col=ffffff>inventory@or4@, <col=ffffff>bank@or4@ & <col=ffffff>bond pouch@or4@. Visit the <col=ffffff>store@or4@ or buy bonds from <col=ffffff>other players@or4@.");
+}
+def_int $int12 = 0;
+def_int $int13 = 0;
+$int12, $int13 = ~bond_main_infotext($string, $info_container, $int10, $int12, $int13);
+~stonebutton_init("Buy Bonds", $bond_store, b12_full, 1);
+if_setonop("opsound(event_op, 2)", $bond_store);
+if_setposition(0, $int13, ^setpos_abs_centre, ^setpos_abs_top, $bond_store);
+$int13 = calc($int13 + if_getheight($bond_store) + 5);
+~stonebutton_init("View Your Bonds", $bond_pouch_body, b12_full, 1);
+if_setonop("opsound(event_op, 2)", $bond_pouch_body);
+if_setposition(0, $int13, ^setpos_abs_centre, ^setpos_abs_top, $bond_pouch_body);
+$int13 = calc($int13 + if_getheight($bond_pouch_body) + 5);
+$int12, $int13 = ~bond_main_infotext("<br>You can also buy <col=ffffff>membership@or4@ directly from the <col=ffffff>store@or4@:", $info_container, $int10, $int12, $int13);
+~stonebutton_init("Buy Membership", $membership_store, b12_full, 1);
+if_setonop("opsound(event_op, 2)", $membership_store);
+if_setposition(0, $int13, ^setpos_abs_centre, ^setpos_abs_top, $membership_store);
+$int13 = calc($int13 + if_getheight($membership_store));
+cc_deleteall($quantity_container);
+$int12 = 0;
+cc_create($quantity_container, ^iftype_graphic, $int12);
+$int12 = calc($int12 + 1);
+cc_setsize(2, 2, ^setsize_minus, ^setsize_minus);
+cc_setposition(0, 0, ^setpos_abs_centre, ^setpos_abs_centre);
+cc_setgraphic(tradebacking_light);
+cc_settiling(true);
+$int12 = ~thinbox($quantity_container, $int12);
+cc_create($quantity_container, ^iftype_text, $int12);
+cc_setsize(8, 25, ^setsize_minus, ^setsize_abs);
+cc_setposition(6, 4, ^setpos_abs_left, ^setpos_abs_top);
+cc_setcolour(0xff981f);
+cc_settextshadow(true);
+cc_settextfont(p12_full);
+cc_settext("Redeem to character:");
+cc_settextalign(^settextalign_left, ^settextalign_centre, 0);
+$int12 = calc($int12 + 1);
+def_stringarray $stringarray = array_create(string, 0, 1);
+array_push($stringarray, chat_playername);
+~script8321(bond_main:dropdown, bond_main:name_selection_holder, 0, $stringarray, 16777215, "[No name set]");
+if_setop(1, "Select", bond_main:name_selection_holder);
+if_setonop("script464", bond_main:name_selection_holder);
+def_component $component = if_getlayer($universe);
+~bond_main_setsize($int13, if_getheight($quantity_container), if_getheight($component), $component, $universe, $quantity_container, $redeem_options, $redeem_scrollbar);

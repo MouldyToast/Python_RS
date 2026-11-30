@@ -1,0 +1,13 @@
+// 6316
+[clientscript,script6316](boolean $boolean, component $component)
+if ($boolean = true) {
+    if (%meslayermode = 14) {
+        return;
+    }
+    ~script6315(false, $component);
+} else {
+    if (%meslayermode ! 14) {
+        return;
+    }
+    ~script6315(true, $component);
+}

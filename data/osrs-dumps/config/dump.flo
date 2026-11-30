@@ -1,0 +1,3512 @@
+// 0
+[overlay_0]
+colour=0xaaaaaa
+
+// 1
+[overlay_1]
+colour=0x444444
+
+// 2
+[overlay_2]
+colour=0x666666
+
+// 3
+[overlay_3]
+colour=0x888888
+
+// 4
+[overlay_4]
+material=material_3
+
+// 5
+[overlay_5]
+mapcolour=0x687daa
+occlude=no
+material=material_1
+
+// 6
+[overlay_6]
+material=material_25
+
+// 7
+[overlay_7]
+colour=0x5b5b5b
+
+// 8
+[overlay_8]
+colour=0xfffff5
+
+// 9
+[overlay_9]
+colour=0x505050
+
+// 10
+[overlay_10]
+colour=0x222222
+occlude=no
+
+// 11
+[overlay_11]
+material=material_46
+
+// 12
+[overlay_12]
+colour=0x993333
+
+// 13
+[overlay_13]
+colour=0x3d2b0b
+
+// 14
+[overlay_14]
+colour=0x3d2b0b
+
+// 15
+[overlay_15]
+colour=0x663300
+
+// 16
+[overlay_16]
+colour=0x663300
+
+// 17
+[overlay_17]
+colour=0xcc
+
+// 18
+[overlay_18]
+material=material_31
+
+// 19
+[overlay_19]
+material=material_15
+
+// 20
+[overlay_20]
+colour=0x996600
+
+// 21
+[overlay_21]
+colour=0x6d5b2b
+
+// 22
+[overlay_22]
+colour=0x6d5b2b
+
+// 23
+[overlay_23]
+material=material_47
+
+// 24
+[overlay_24]
+colour=0xcbba76
+
+// 25
+[overlay_25]
+colour=0x827944
+
+// 26
+[overlay_26]
+material=material_23
+occlude=no
+
+// 27
+[overlay_27]
+material=material_2
+
+// 28
+[overlay_28]
+colour=0x35720a
+
+// 29
+[overlay_29]
+colour=0xeeeeee
+
+// 30
+[overlay_30]
+colour=0x654d0b
+
+// 31
+[overlay_31]
+material=material_11
+
+// 32
+[overlay_32]
+colour=0xc9ddf7
+
+// 33
+[overlay_33]
+colour=0x505050
+
+// 34
+[overlay_34]
+material=material_3
+
+// 35
+[overlay_35]
+colour=0x664411
+
+// 36
+[overlay_36]
+colour=0x0
+
+// 37
+[overlay_37]
+colour=0x557799
+
+// 38
+[overlay_38]
+material=material_17
+
+// 39
+[overlay_39]
+colour=0x4749a3
+
+// 40
+[overlay_40]
+colour=0x3f6181
+
+// 41
+[overlay_41]
+occlude=no
+colour=0xff00ff
+
+// 42
+[overlay_42]
+colour=0xff00ff
+
+// 43
+[overlay_43]
+colour=0x505050
+occlude=no
+
+// 44
+[overlay_44]
+material=material_3
+occlude=no
+
+// 45
+[overlay_45]
+material=material_23
+occlude=no
+
+// 46
+[overlay_46]
+material=material_2
+occlude=no
+
+// 47
+[overlay_47]
+colour=0x282820
+mapcolour=0x0
+
+// 48
+[overlay_48]
+colour=0x282820
+
+// 49
+[overlay_49]
+colour=0x302020
+
+// 50
+[overlay_50]
+occlude=no
+colour=0xff00ff
+mapcolour=0x827944
+
+// 51
+[overlay_51]
+material=material_51
+
+// 52
+[overlay_52]
+occlude=no
+mapcolour=0xc4ac4e
+colour=0xff00ff
+
+// 53
+[overlay_53]
+occlude=no
+mapcolour=0xb79767
+colour=0xff00ff
+
+// 54
+[overlay_54]
+occlude=no
+colour=0xff00ff
+mapcolour=0x606058
+
+// 55
+[overlay_55]
+colour=0x606058
+
+// 56
+[overlay_56]
+occlude=no
+colour=0xff00ff
+mapcolour=0x83c3ca
+
+// 57
+[overlay_57]
+colour=0x3d2b0b
+mapcolour=0xfffff5
+occlude=no
+
+// 58
+[overlay_58]
+occlude=no
+colour=0xff00ff
+mapcolour=0x282820
+
+// 59
+[overlay_59]
+occlude=no
+colour=0x826016
+
+// 60
+[overlay_60]
+occlude=no
+colour=0xff00ff
+mapcolour=0x3d2b0b
+
+// 61
+[overlay_61]
+occlude=no
+colour=0xff00ff
+mapcolour=0x1818
+
+// 62
+[overlay_62]
+occlude=no
+colour=0x3838
+
+// 63
+[overlay_63]
+occlude=no
+colour=0xff00ff
+mapcolour=0xb8b098
+
+// 64
+[overlay_64]
+occlude=no
+colour=0xff00ff
+mapcolour=0x882222
+
+// 65
+[overlay_65]
+occlude=no
+colour=0x788868
+
+// 66
+[overlay_66]
+occlude=no
+colour=0xff00ff
+mapcolour=0x788868
+
+// 67
+[overlay_67]
+occlude=no
+colour=0x5c2057
+
+// 68
+[overlay_68]
+occlude=no
+colour=0xff00ff
+mapcolour=0x5c2057
+
+// 69
+[overlay_69]
+occlude=no
+colour=0x873968
+
+// 70
+[overlay_70]
+occlude=no
+colour=0xff00ff
+mapcolour=0x873968
+
+// 71
+[overlay_71]
+occlude=no
+colour=0x660000
+
+// 72
+[overlay_72]
+occlude=no
+colour=0xff00ff
+mapcolour=0x660000
+
+// 73
+[overlay_73]
+occlude=no
+colour=0x3ab011
+
+// 74
+[overlay_74]
+occlude=no
+colour=0xff00ff
+mapcolour=0x3ab011
+
+// 75
+[overlay_75]
+colour=0xc4ac4e
+
+// 76
+[overlay_76]
+colour=0xb79767
+
+// 77
+[overlay_77]
+occlude=no
+colour=0x403010
+mapcolour=0x403010
+
+// 78
+[overlay_78]
+colour=0x97874f
+
+// 79
+[overlay_79]
+colour=0x7d5b2b
+
+// 80
+[overlay_80]
+colour=0x504020
+
+// 81
+[overlay_81]
+colour=0x5c5444
+
+// 82
+[overlay_82]
+colour=0x464034
+
+// 83
+[overlay_83]
+material=material_35
+
+// 84
+[overlay_84]
+colour=0x303525
+
+// 85
+[overlay_85]
+colour=0x2d0000
+
+// 86
+[overlay_86]
+colour=0x423f73
+
+// 87
+[overlay_87]
+colour=0x544d37
+
+// 88
+[overlay_88]
+colour=0x5e461c
+
+// 89
+[overlay_89]
+colour=0x2e2920
+
+// 90
+[overlay_90]
+colour=0x504020
+
+// 91
+[overlay_91]
+occlude=no
+mapcolour=0x0
+colour=0xff00ff
+
+// 92
+[overlay_92]
+occlude=no
+colour=0x303838
+mapcolour=0x303838
+
+// 93
+[overlay_93]
+colour=0x494242
+
+// 94
+[overlay_94]
+colour=0xc890
+mapcolour=0xc890
+
+// 95
+[overlay_95]
+colour=0x587070
+
+// 96
+[overlay_96]
+occlude=no
+mapcolour=0x0
+colour=0xff00
+
+// 97
+[overlay_97]
+occlude=no
+mapcolour=0x3a4b35
+colour=0xff00ff
+
+// 98
+[overlay_98]
+colour=0x282828
+
+// 99
+[overlay_99]
+occlude=no
+colour=0xff00ff
+mapcolour=0x222222
+
+// 100
+[overlay_100]
+colour=0x544217
+
+// 101
+[overlay_101]
+colour=0x303525
+
+// 102
+[overlay_102]
+mapcolour=0x501840
+colour=0x501840
+
+// 103
+[overlay_103]
+colour=0x83c3ca
+
+// 104
+[overlay_104]
+colour=0x666666
+
+// 105
+[overlay_105]
+colour=0x66593b
+
+// 106
+[overlay_106]
+colour=0x3a4b35
+
+// 107
+[overlay_107]
+colour=0x403010
+
+// 108
+[overlay_108]
+colour=0xc9ddf9
+
+// 109
+[overlay_109]
+colour=0x383820
+
+// 110
+[overlay_110]
+occlude=no
+mapcolour=0xb0f0
+colour=0xff00ff
+
+// 111
+[overlay_111]
+occlude=no
+mapcolour=0x60f830
+colour=0xff00ff
+
+// 112
+[overlay_112]
+occlude=no
+mapcolour=0xf00808
+colour=0xff00ff
+
+// 113
+[overlay_113]
+occlude=no
+mapcolour=0x403810
+colour=0x403810
+
+// 114
+[overlay_114]
+colour=0x181810
+
+// 115
+[overlay_115]
+mapcolour=0x181810
+colour=0x0
+
+// 116
+[overlay_116]
+occlude=no
+colour=0x4f4f4f
+
+// 117
+[overlay_117]
+mapcolour=0xd8d8f0
+colour=0xd8d8f0
+
+// 118
+[overlay_118]
+colour=0x5c543c
+
+// 119
+[overlay_119]
+colour=0x2f2b1f
+mapcolour=0x333028
+
+// 120
+[overlay_120]
+occlude=no
+colour=0xff00ff
+mapcolour=0xd8d8f0
+
+// 121
+[overlay_121]
+occlude=no
+mapcolour=0x201e38
+colour=0xff00ff
+
+// 122
+[overlay_122]
+colour=0xb8b098
+mapcolour=0xb8b098
+
+// 123
+[overlay_123]
+occlude=no
+mapcolour=0x450000
+colour=0xff00ff
+
+// 124
+[overlay_124]
+occlude=no
+mapcolour=0x66593b
+colour=0xff00ff
+
+// 125
+[overlay_125]
+occlude=no
+mapcolour=0x383830
+colour=0xff00ff
+
+// 126
+[overlay_126]
+colour=0x404038
+
+// 127
+[overlay_127]
+colour=0x77a785
+
+// 128
+[overlay_128]
+occlude=no
+colour=0xff00ff
+mapcolour=0x44886e
+
+// 129
+[overlay_129]
+colour=0x82c4b8
+
+// 130
+[overlay_130]
+colour=0x272710
+
+// 131
+[overlay_131]
+colour=0x373229
+
+// 132
+[overlay_132]
+colour=0x303828
+
+// 133
+[overlay_133]
+occlude=no
+colour=0x404044
+mapcolour=0x464646
+
+// 134
+[overlay_134]
+occlude=no
+colour=0xff00ff
+mapcolour=0xeeeeee
+
+// 135
+[overlay_135]
+occlude=no
+colour=0xff00ff
+mapcolour=0x687daa
+
+// 136
+[overlay_136]
+colour=0x746949
+
+// 137
+[overlay_137]
+mapcolour=0x2e2e2e
+colour=0xff00ff
+occlude=no
+
+// 138
+[overlay_138]
+mapcolour=0x2e2e2e
+colour=0x2e2e2e
+occlude=no
+
+// 139
+[overlay_139]
+mapcolour=0x484838
+colour=0x484838
+occlude=no
+
+// 140
+[overlay_140]
+mapcolour=0x688080
+colour=0x688080
+occlude=no
+
+// 141
+[overlay_141]
+mapcolour=0xa0a8a8
+colour=0xa0a8a8
+occlude=no
+
+// 142
+[overlay_142]
+mapcolour=0x506060
+colour=0x506060
+occlude=no
+
+// 143
+[overlay_143]
+mapcolour=0xa0a8a8
+colour=0xff00ff
+occlude=no
+
+// 144
+[overlay_144]
+mapcolour=0x818173
+colour=0x818173
+occlude=no
+
+// 145
+[overlay_145]
+mapcolour=0xb0b0a6
+colour=0xb0b0a6
+occlude=no
+
+// 146
+[overlay_146]
+mapcolour=0x646459
+colour=0x646459
+occlude=no
+
+// 147
+[overlay_147]
+mapcolour=0xb0b0a6
+colour=0xff00ff
+occlude=no
+
+// 148
+[overlay_148]
+mapcolour=0x738173
+colour=0x738173
+occlude=no
+
+// 149
+[overlay_149]
+mapcolour=0xa6b0a6
+colour=0xa6b0a6
+occlude=no
+
+// 150
+[overlay_150]
+colour=0x7296b7
+mapcolour=0x687daa
+
+// 151
+[overlay_151]
+occlude=no
+colour=0xff00ff
+mapcolour=0xf6cf0e
+
+// 152
+[overlay_152]
+occlude=no
+colour=0xff00ff
+mapcolour=0x544d37
+
+// 153
+[overlay_153]
+occlude=no
+colour=0xff00ff
+mapcolour=0x35720a
+
+// 154
+[overlay_154]
+occlude=no
+colour=0xff00ff
+mapcolour=0xcbba76
+
+// 155
+[overlay_155]
+colour=0x44886e
+
+// 156
+[overlay_156]
+colour=0xfab737
+
+// 157
+[overlay_157]
+colour=0x4182af
+
+// 158
+[overlay_158]
+colour=0x3c2823
+
+// 159
+[overlay_159]
+occlude=no
+colour=0xdda6dd
+mapcolour=0xdbb7db
+
+// 160
+[overlay_160]
+occlude=no
+colour=0xff00ff
+mapcolour=0x654d0b
+
+// 161
+[overlay_161]
+occlude=no
+colour=0x435541
+mapcolour=0x435541
+
+// 162
+[overlay_162]
+occlude=no
+colour=0x6e3e2f
+mapcolour=0x6e3e2f
+
+// 163
+[overlay_163]
+colour=0x505070
+
+// 164
+[overlay_164]
+mapcolour=0x596459
+colour=0x596459
+occlude=no
+
+// 165
+[overlay_165]
+colour=0xfafa45
+
+// 166
+[overlay_166]
+colour=0xa6cac4
+
+// 167
+[overlay_167]
+colour=0xca7bc9
+
+// 168
+[overlay_168]
+colour=0x84b7c4
+
+// 169
+[overlay_169]
+mapcolour=0xa6b0a6
+colour=0xff00ff
+occlude=no
+
+// 170
+[overlay_170]
+colour=0x787060
+
+// 171
+[overlay_171]
+colour=0x786b52
+
+// 172
+[overlay_172]
+colour=0x786848
+
+// 173
+[overlay_173]
+material=material_43
+
+// 174
+[overlay_174]
+mapcolour=0x648e90
+colour=0x648e90
+occlude=no
+
+// 175
+[overlay_175]
+mapcolour=0x9bbabb
+colour=0x9bbabb
+occlude=no
+
+// 176
+[overlay_176]
+mapcolour=0x4d6e6f
+colour=0x4d6e6f
+occlude=no
+
+// 177
+[overlay_177]
+mapcolour=0x4d6e6f
+colour=0xff00ff
+occlude=no
+
+// 178
+[overlay_178]
+colour=0x3b3b34
+
+// 179
+[overlay_179]
+colour=0x4a4242
+
+// 180
+[overlay_180]
+occlude=no
+colour=0xb4253
+
+// 181
+[overlay_181]
+occlude=no
+colour=0x32363d
+
+// 182
+[overlay_182]
+colour=0x1b2233
+
+// 183
+[overlay_183]
+colour=0xa1122
+
+// 184
+[overlay_184]
+colour=0x53442d
+
+// 185
+[overlay_185]
+colour=0x43341b
+
+// 186
+[overlay_186]
+colour=0x33230a
+
+// 187
+[overlay_187]
+colour=0x18192d
+
+// 188
+[overlay_188]
+colour=0x21223e
+
+// 189
+[overlay_189]
+occlude=no
+colour=0xf99322
+
+// 190
+[overlay_190]
+colour=0x7d7d57
+
+// 191
+[overlay_191]
+colour=0x666547
+
+// 192
+[overlay_192]
+colour=0x8f8e4d
+
+// 193
+[overlay_193]
+occlude=no
+colour=0x431d1b
+
+// 194
+[overlay_194]
+occlude=no
+colour=0x241a19
+
+// 195
+[overlay_195]
+material=material_91
+
+// 196
+[overlay_196]
+colour=0xecebe9
+
+// 197
+[overlay_197]
+colour=0xbfb9b6
+
+// 198
+[overlay_198]
+colour=0x9c926c
+
+// 199
+[overlay_199]
+occlude=no
+colour=0xff00ff
+mapcolour=0x383828
+
+// 200
+[overlay_200]
+occlude=no
+colour=0xa1a22
+
+// 201
+[overlay_201]
+occlude=no
+colour=0xc8b9ae
+
+// 202
+[overlay_202]
+occlude=no
+colour=0xedceb8
+
+// 203
+[overlay_203]
+occlude=no
+colour=0x649075
+
+// 204
+[overlay_204]
+colour=0x6f673e
+mapcolour=0x6b633c
+
+// 205
+[overlay_205]
+colour=0x8d8653
+mapcolour=0x878150
+
+// 206
+[overlay_206]
+mapcolour=0x7e7444
+material=material_35
+
+// 207
+[overlay_207]
+occlude=no
+colour=0xff00ff
+mapcolour=0x6b633c
+
+// 208
+[overlay_208]
+occlude=no
+colour=0xff00ff
+mapcolour=0x878150
+
+// 209
+[overlay_209]
+occlude=no
+colour=0xff00ff
+mapcolour=0x6f6314
+
+// 210
+[overlay_210]
+colour=0x96633d
+mapcolour=0x96633d
+
+// 211
+[overlay_211]
+occlude=no
+colour=0xff00ff
+mapcolour=0x96633d
+
+// 212
+[overlay_212]
+colour=0x805534
+mapcolour=0x805534
+
+// 213
+[overlay_213]
+occlude=no
+colour=0xff00ff
+mapcolour=0x805534
+
+// 214
+[overlay_214]
+colour=0xb3986c
+mapcolour=0x967d54
+
+// 215
+[overlay_215]
+colour=0x474231
+occlude=no
+
+// 216
+[overlay_216]
+colour=0xa29976
+mapcolour=0x9c936d
+
+// 217
+[overlay_217]
+occlude=no
+colour=0xff00ff
+mapcolour=0x9c936d
+
+// 218
+[overlay_218]
+colour=0x312d21
+occlude=no
+
+// 219
+[overlay_219]
+occlude=no
+colour=0xff00ff
+mapcolour=0x2e2e42
+
+// 220
+[overlay_220]
+colour=0x12110e
+occlude=no
+
+// 221
+[overlay_221]
+colour=0x312c21
+occlude=no
+
+// 222
+[overlay_222]
+occlude=no
+colour=0x85665f
+
+// 223
+[overlay_223]
+occlude=no
+colour=0x9b664e
+
+// 224
+[overlay_224]
+occlude=no
+colour=0x705650
+
+// 225
+[overlay_225]
+colour=0xa98632
+occlude=no
+
+// 226
+[overlay_226]
+colour=0xcaa13c
+occlude=no
+
+// 227
+[overlay_227]
+colour=0x1c1919
+
+// 228
+[overlay_228]
+colour=0x131111
+
+// 229
+[overlay_229]
+occlude=no
+colour=0x665f47
+mapcolour=0x665f47
+
+// 230
+[overlay_230]
+occlude=no
+colour=0xff00ff
+mapcolour=0x665f47
+
+// 231
+[overlay_231]
+colour=0x343b4b
+occlude=no
+
+// 232
+[overlay_232]
+colour=0x212a3e
+occlude=no
+
+// 233
+[overlay_233]
+colour=0xff00ff
+mapcolour=0x212a3e
+occlude=no
+
+// 234
+[overlay_234]
+colour=0xa1122
+occlude=no
+
+// 235
+[overlay_235]
+colour=0x293143
+occlude=no
+
+// 236
+[overlay_236]
+colour=0x293246
+occlude=no
+
+// 237
+[overlay_237]
+colour=0x958b67
+occlude=no
+
+// 238
+[overlay_238]
+colour=0x7d7657
+occlude=no
+
+// 239
+[overlay_239]
+colour=0x665f47
+occlude=no
+
+// 240
+[overlay_240]
+occlude=no
+colour=0x75624e
+
+// 241
+[overlay_241]
+occlude=no
+colour=0x726b4f
+
+// 242
+[overlay_242]
+colour=0x2a3b1b
+occlude=no
+
+// 243
+[overlay_243]
+colour=0x77156
+occlude=no
+
+// 244
+[overlay_244]
+colour=0x3a462e
+occlude=no
+
+// 245
+[overlay_245]
+colour=0x264541
+occlude=no
+
+// 246
+[overlay_246]
+colour=0xe1d8d6
+occlude=no
+
+// 247
+[overlay_247]
+colour=0x8c7973
+occlude=no
+
+// 248
+[overlay_248]
+colour=0x5c5250
+occlude=no
+
+// 249
+[overlay_249]
+colour=0xf5eeec
+occlude=no
+
+// 250
+[overlay_250]
+colour=0x4a5d8a
+occlude=no
+
+// 251
+[overlay_251]
+colour=0x4e2c2a
+occlude=no
+
+// 252
+[overlay_252]
+colour=0x1c1b14
+occlude=no
+
+// 253
+[overlay_253]
+colour=0xc0c8c8
+occlude=no
+
+// 254
+[overlay_254]
+colour=0x4d5e6f
+occlude=no
+
+// 255
+[overlay_255]
+colour=0x6d2b28
+occlude=no
+
+// 256
+[overlay_256]
+occlude=no
+colour=0xff00ff
+mapcolour=0xfab342
+
+// 257
+[overlay_257]
+material=material_116
+
+// 258
+[overlay_258]
+material=material_117
+
+// 259
+[overlay_259]
+material=material_118
+
+// 260
+[overlay_260]
+material=material_119
+
+// 261
+[overlay_261]
+colour=0x646471
+
+// 262
+[overlay_262]
+colour=0xfdfefe
+
+// 263
+[overlay_263]
+colour=0xffffff
+
+// 264
+[overlay_264]
+occlude=no
+colour=0xff00ff
+mapcolour=0x303838
+
+// 265
+[overlay_265]
+occlude=no
+colour=0x45524e
+mapcolour=0x45524e
+
+// 266
+[overlay_266]
+occlude=no
+colour=0xff00ff
+mapcolour=0x45524e
+
+// 267
+[overlay_267]
+colour=0xff00ff
+mapcolour=0x312d21
+occlude=no
+
+// 268
+[overlay_268]
+colour=0xff00ff
+mapcolour=0x4d5e6f
+occlude=no
+
+// 269
+[overlay_269]
+colour=0x394653
+occlude=no
+
+// 270
+[overlay_270]
+colour=0xccc5c5
+occlude=no
+
+// 271
+[overlay_271]
+colour=0x3e2b21
+occlude=no
+
+// 272
+[overlay_272]
+colour=0xff00ff
+mapcolour=0x3e2b21
+occlude=no
+
+// 273
+[overlay_273]
+colour=0x4f3420
+occlude=no
+
+// 274
+[overlay_274]
+colour=0x533d2d
+occlude=no
+
+// 275
+[overlay_275]
+colour=0x573e3d
+occlude=no
+
+// 276
+[overlay_276]
+colour=0xff00ff
+mapcolour=0x573e3d
+occlude=no
+
+// 277
+[overlay_277]
+colour=0x332c26
+occlude=no
+
+// 278
+[overlay_278]
+colour=0xff00ff
+mapcolour=0x332c26
+occlude=no
+
+// 279
+[overlay_279]
+colour=0x332926
+occlude=no
+
+// 280
+[overlay_280]
+colour=0xff00ff
+mapcolour=0x332926
+occlude=no
+
+// 281
+[overlay_281]
+colour=0x654f37
+
+// 282
+[overlay_282]
+colour=0x4e3d57
+
+// 283
+[overlay_283]
+occlude=no
+colour=0xff00ff
+mapcolour=0x4e3d57
+
+// 284
+[overlay_284]
+colour=0x34213e
+
+// 285
+[overlay_285]
+colour=0x3b2e42
+
+// 286
+[overlay_286]
+colour=0x48405c
+
+// 287
+[overlay_287]
+colour=0x242b33
+
+// 288
+[overlay_288]
+colour=0x2a333d
+
+// 289
+[overlay_289]
+colour=0x252a25
+
+// 290
+[overlay_290]
+colour=0x24433c
+
+// 291
+[overlay_291]
+colour=0x18192d
+
+// 292
+[overlay_292]
+colour=0x121322
+
+// 293
+[overlay_293]
+colour=0x90912
+
+// 294
+[overlay_294]
+colour=0x3d2219
+
+// 295
+[overlay_295]
+colour=0x25252a
+
+// 296
+[overlay_296]
+colour=0x534e4a
+
+// 297
+[overlay_297]
+colour=0x2a2b3d
+
+// 298
+[overlay_298]
+colour=0x957267
+
+// 299
+[overlay_299]
+colour=0x6c6760
+
+// 300
+[overlay_300]
+colour=0xff00ff
+mapcolour=0x9e6755
+occlude=no
+
+// 301
+[overlay_301]
+colour=0x4f534a
+
+// 302
+[overlay_302]
+occlude=no
+colour=0x654d0b
+mapcolour=0x654d0b
+
+// 303
+[overlay_303]
+occlude=no
+colour=0x202828
+
+// 304
+[overlay_304]
+occlude=no
+colour=0xff00ff
+mapcolour=0x584828
+
+// 305
+[overlay_305]
+material=material_120
+occlude=no
+
+// 306
+[overlay_306]
+occlude=no
+colour=0xff00ff
+mapcolour=0x444444
+occlude=no
+
+// 307
+[overlay_307]
+occlude=no
+colour=0xff00ff
+mapcolour=0x786848
+
+// 308
+[overlay_308]
+colour=0x383c39
+occlude=no
+
+// 309
+[overlay_309]
+colour=0xff00ff
+mapcolour=0x383c39
+occlude=no
+
+// 310
+[overlay_310]
+colour=0x807048
+occlude=no
+
+// 311
+[overlay_311]
+colour=0xff00ff
+mapcolour=0x807048
+occlude=no
+
+// 312
+[overlay_312]
+occlude=no
+colour=0xff00ff
+mapcolour=0x7d5b2b
+
+// 313
+[overlay_313]
+occlude=no
+colour=0xff00ff
+mapcolour=0x1c1919
+
+// 314
+[overlay_314]
+occlude=no
+colour=0xff00ff
+mapcolour=0x373229
+
+// 315
+[overlay_315]
+occlude=no
+colour=0xff00ff
+mapcolour=0x3c2823
+
+// 316
+[overlay_316]
+occlude=no
+mapcolour=0xb4253
+colour=0xff00ff
+
+// 317
+[overlay_317]
+colour=0xcbba76
+occlude=no
+
+// 318
+[overlay_318]
+occlude=no
+colour=0xff00ff
+mapcolour=0xcbba76
+
+// 319
+[overlay_319]
+colour=0x212a3e
+
+// 320
+[overlay_320]
+colour=0x1b2233
+
+// 321
+[overlay_321]
+colour=0xff00ff
+mapcolour=0x1b2233
+occlude=no
+
+// 322
+[overlay_322]
+colour=0x12192c
+
+// 323
+[overlay_323]
+colour=0x5b3725
+
+// 324
+[overlay_324]
+colour=0x9c896c
+
+// 325
+[overlay_325]
+colour=0xb3986c
+
+// 326
+[overlay_326]
+colour=0x6a554a
+
+// 327
+[overlay_327]
+colour=0x6a554a
+mapcolour=0x6a554a
+material=material_121
+
+// 328
+[overlay_328]
+colour=0x6a554a
+mapcolour=0x6a554a
+material=material_122
+
+// 329
+[overlay_329]
+colour=0x6f492d
+
+// 330
+[overlay_330]
+colour=0x72080f
+
+// 331
+[overlay_331]
+colour=0x69512b
+
+// 332
+[overlay_332]
+colour=0x26347c
+
+// 333
+[overlay_333]
+colour=0xf98500
+
+// 334
+[overlay_334]
+colour=0x4a2d0b
+
+// 335
+[overlay_335]
+colour=0x8a9f36
+
+// 336
+[overlay_336]
+occlude=no
+colour=0xff00ff
+mapcolour=0x8a9f36
+
+// 337
+[overlay_337]
+colour=0x373229
+mapcolour=0x373229
+material=material_125
+
+// 338
+[overlay_338]
+colour=0x373229
+mapcolour=0x373229
+material=material_126
+
+// 339
+[overlay_339]
+colour=0xa28876
+mapcolour=0xa28876
+
+// 340
+[overlay_340]
+colour=0x8c877c
+
+// 341
+[overlay_341]
+colour=0x645f59
+
+// 342
+[overlay_342]
+colour=0xff00ff
+mapcolour=0xaaaaaa
+occlude=no
+
+// 343
+[overlay_343]
+occlude=no
+colour=0xff00ff
+mapcolour=0x404038
+
+// 344
+[overlay_344]
+occlude=no
+colour=0xff00ff
+mapcolour=0x4182af
+
+// 345
+[overlay_345]
+mapcolour=0x3b3b34
+colour=0xff00ff
+occlude=no
+
+// 346
+[overlay_346]
+colour=0x403020
+occlude=no
+
+// 347
+[overlay_347]
+colour=0xff00ff
+mapcolour=0x403020
+occlude=no
+
+// 348
+[overlay_348]
+colour=0x57554d
+
+// 349
+[overlay_349]
+colour=0xff00ff
+mapcolour=0x57554d
+occlude=no
+
+// 350
+[overlay_350]
+colour=0x796a54
+
+// 351
+[overlay_351]
+colour=0xff00ff
+mapcolour=0x796a54
+occlude=no
+
+// 352
+[overlay_352]
+colour=0x847f75
+
+// 353
+[overlay_353]
+colour=0xff00ff
+mapcolour=0x847f75
+occlude=no
+
+// 354
+[overlay_354]
+occlude=no
+colour=0x383838
+
+// 355
+[overlay_355]
+occlude=no
+mapcolour=0x383838
+colour=0xff00ff
+
+// 356
+[overlay_356]
+occlude=no
+colour=0x3c2412
+
+// 357
+[overlay_357]
+mapcolour=0x501840
+colour=0xff00ff
+
+// 358
+[overlay_358]
+mapcolour=0x506060
+colour=0xff00ff
+occlude=no
+
+// 359
+[overlay_359]
+mapcolour=0x646459
+colour=0xff00ff
+occlude=no
+
+// 360
+[overlay_360]
+mapcolour=0x596459
+colour=0xff00ff
+occlude=no
+
+// 361
+[overlay_361]
+mapcolour=0x4d6e6f
+colour=0xff00ff
+occlude=no
+
+// 362
+[overlay_362]
+colour=0xff00ff
+mapcolour=0x4e2c2a
+occlude=no
+
+// 363
+[overlay_363]
+colour=0x7c052
+
+// 364
+[overlay_364]
+colour=0xd7135
+
+// 365
+[overlay_365]
+colour=0xa5b2b
+
+// 366
+[overlay_366]
+colour=0x666547
+
+// 367
+[overlay_367]
+colour=0x616043
+
+// 368
+[overlay_368]
+colour=0x535239
+
+// 369
+[overlay_369]
+colour=0x4b4b34
+
+// 370
+[overlay_370]
+colour=0x53534a
+
+// 371
+[overlay_371]
+colour=0x6c6c60
+
+// 372
+[overlay_372]
+colour=0x7e3b25
+
+// 373
+[overlay_373]
+colour=0x90432b
+
+// 374
+[overlay_374]
+colour=0x3d342a
+
+// 375
+[overlay_375]
+colour=0x332c24
+
+// 376
+[overlay_376]
+colour=0x74602f
+
+// 377
+[overlay_377]
+colour=0x253140
+
+// 378
+[overlay_378]
+colour=0x99a5a5
+
+// 379
+[overlay_379]
+colour=0x741c0
+
+// 380
+[overlay_380]
+colour=0x40b19
+
+// 381
+[overlay_381]
+colour=0x5876a3
+
+// 382
+[overlay_382]
+colour=0xc5cbcc
+
+// 383
+[overlay_383]
+colour=0x92a3bb
+
+// 384
+[overlay_384]
+colour=0x8e9fb7
+
+// 385
+[overlay_385]
+colour=0x8899af
+
+// 386
+[overlay_386]
+colour=0x8292a7
+
+// 387
+[overlay_387]
+colour=0x78869a
+
+// 388
+[overlay_388]
+colour=0x6b788b
+
+// 389
+[overlay_389]
+colour=0x5b6679
+
+// 390
+[overlay_390]
+colour=0x495262
+
+// 391
+[overlay_391]
+colour=0x3a404c
+
+// 392
+[overlay_392]
+colour=0x292e37
+
+// 393
+[overlay_393]
+colour=0x463d57
+
+// 394
+[overlay_394]
+colour=0x5e4885
+
+// 395
+[overlay_395]
+colour=0x4b396b
+
+// 396
+[overlay_396]
+colour=0x9c896c
+
+// 397
+[overlay_397]
+colour=0xa29176
+
+// 398
+[overlay_398]
+colour=0x8f754d
+
+// 399
+[overlay_399]
+colour=0x997e53
+
+// 400
+[overlay_400]
+colour=0xcfd5d6
+
+// 401
+[overlay_401]
+colour=0xb9bebf
+
+// 402
+[overlay_402]
+occlude=no
+mapcolour=0x5876a3
+colour=0xff00ff
+
+// 403
+[overlay_403]
+occlude=no
+mapcolour=0xcfd5d6
+colour=0xff00ff
+
+// 404
+[overlay_404]
+occlude=no
+mapcolour=0xb9bebf
+colour=0xff00ff
+
+// 405
+[overlay_405]
+occlude=no
+colour=0xff00ff
+mapcolour=0x505050
+
+// 406
+[overlay_406]
+colour=0x422402
+
+// 407
+[overlay_407]
+colour=0xa0cbce
+
+// 408
+[overlay_408]
+colour=0xaad1d3
+
+// 409
+[overlay_409]
+colour=0xd0dedf
+
+// 410
+[overlay_410]
+colour=0xc5b5a7
+
+// 411
+[overlay_411]
+colour=0xaa8b59
+
+// 412
+[overlay_412]
+colour=0x3f755f
+
+// 413
+[overlay_413]
+colour=0x34604e
+
+// 414
+[overlay_414]
+occlude=no
+colour=0xff00ff
+mapcolour=0x6e3e2f
+
+// 415
+[overlay_415]
+occlude=no
+colour=0xff00ff
+mapcolour=0x53442d
+
+// 416
+[overlay_416]
+occlude=no
+colour=0xff00ff
+mapcolour=0x43341b
+
+// 417
+[overlay_417]
+occlude=no
+colour=0xff00ff
+mapcolour=0x33230a
+
+// 418
+[overlay_418]
+colour=0xff00ff
+mapcolour=0x394653
+occlude=no
+
+// 419
+[overlay_419]
+colour=0xff00ff
+mapcolour=0x4f3420
+occlude=no
+
+// 420
+[overlay_420]
+colour=0xff00ff
+mapcolour=0x533d2d
+occlude=no
+
+// 421
+[overlay_421]
+occlude=no
+colour=0x6b9cba
+
+// 422
+[overlay_422]
+occlude=no
+mapcolour=0x6b9cba
+colour=0xff00ff
+
+// 423
+[overlay_423]
+colour=0x454137
+
+// 424
+[overlay_424]
+colour=0x5a5549
+
+// 425
+[overlay_425]
+colour=0x2d2318
+
+// 426
+[overlay_426]
+colour=0x22120a
+
+// 427
+[overlay_427]
+colour=0x220901
+
+// 428
+[overlay_428]
+colour=0x49421d
+
+// 429
+[overlay_429]
+occlude=no
+mapcolour=0x49421d
+colour=0xff00ff
+
+// 430
+[overlay_430]
+colour=0x3a3414
+
+// 431
+[overlay_431]
+occlude=no
+mapcolour=0x3a3414
+colour=0xff00ff
+
+// 432
+[overlay_432]
+colour=0x5e4219
+
+// 433
+[overlay_433]
+occlude=no
+mapcolour=0x5e4219
+colour=0xff00ff
+
+// 434
+[overlay_434]
+colour=0x755025
+
+// 435
+[overlay_435]
+occlude=no
+mapcolour=0x755025
+colour=0xff00ff
+
+// 436
+[overlay_436]
+colour=0xff00ff
+mapcolour=0x4a5253
+occlude=no
+
+// 437
+[overlay_437]
+occlude=no
+colour=0x8c683c
+mapcolour=0x8c683c
+
+// 438
+[overlay_438]
+occlude=no
+colour=0xff00ff
+mapcolour=0x8c683c
+
+// 439
+[overlay_439]
+occlude=no
+colour=0x6b481f
+mapcolour=0x6b481f
+
+// 440
+[overlay_440]
+occlude=no
+colour=0xff00ff
+mapcolour=0x6b481f
+
+// 441
+[overlay_441]
+mapcolour=0x687daa
+colour=0x687daa
+occlude=no
+material=material_1
+
+// 442
+[overlay_442]
+mapcolour=0x687daa
+colour=0xff00ff
+occlude=no
+
+// 443
+[overlay_443]
+mapcolour=0x687daa
+colour=0x687daa
+occlude=no
+material=material_1
+
+// 444
+[overlay_444]
+mapcolour=0x5c74ab
+colour=0x5c74ab
+occlude=no
+material=material_130
+
+// 445
+[overlay_445]
+mapcolour=0x5c74ab
+colour=0xff00ff
+occlude=no
+
+// 446
+[overlay_446]
+mapcolour=0x5c74ab
+colour=0x5c74ab
+occlude=no
+material=material_130
+
+// 447
+[overlay_447]
+mapcolour=0x586fa3
+colour=0x586fa3
+occlude=no
+material=material_131
+
+// 448
+[overlay_448]
+mapcolour=0x586fa3
+colour=0xff00ff
+occlude=no
+
+// 449
+[overlay_449]
+mapcolour=0x586fa3
+colour=0x586fa3
+occlude=no
+material=material_131
+
+// 450
+[overlay_450]
+mapcolour=0x536899
+colour=0x536899
+occlude=no
+material=material_132
+
+// 451
+[overlay_451]
+mapcolour=0x536899
+colour=0xff00ff
+occlude=no
+
+// 452
+[overlay_452]
+mapcolour=0x536899
+colour=0x536899
+occlude=no
+material=material_132
+
+// 453
+[overlay_453]
+mapcolour=0x4a5d8a
+colour=0x4a5d8a
+occlude=no
+material=material_133
+
+// 454
+[overlay_454]
+mapcolour=0x4a5d8a
+colour=0xff00ff
+occlude=no
+
+// 455
+[overlay_455]
+mapcolour=0x4a5d8a
+colour=0x4a5d8a
+occlude=no
+material=material_133
+
+// 456
+[overlay_456]
+mapcolour=0x485a85
+colour=0x485a85
+occlude=no
+material=material_134
+
+// 457
+[overlay_457]
+mapcolour=0x485a85
+colour=0xff00ff
+occlude=no
+
+// 458
+[overlay_458]
+mapcolour=0x485a85
+colour=0x485a85
+occlude=no
+material=material_134
+
+// 459
+[overlay_459]
+mapcolour=0x678bb0
+colour=0x678bb0
+occlude=no
+material=material_135
+
+// 460
+[overlay_460]
+mapcolour=0x678bb0
+colour=0xff00ff
+occlude=no
+
+// 461
+[overlay_461]
+mapcolour=0x678bb0
+colour=0x678bb0
+occlude=no
+material=material_135
+
+// 462
+[overlay_462]
+mapcolour=0x5c83ab
+colour=0x5c83ab
+occlude=no
+material=material_136
+
+// 463
+[overlay_463]
+mapcolour=0x5c83ab
+colour=0xff00ff
+occlude=no
+
+// 464
+[overlay_464]
+mapcolour=0x5c83ab
+colour=0x5c83ab
+occlude=no
+material=material_136
+
+// 465
+[overlay_465]
+mapcolour=0x587da3
+colour=0x587da3
+occlude=no
+material=material_137
+
+// 466
+[overlay_466]
+mapcolour=0x587da3
+colour=0xff00ff
+occlude=no
+
+// 467
+[overlay_467]
+mapcolour=0x587da3
+colour=0x587da3
+occlude=no
+material=material_137
+
+// 468
+[overlay_468]
+mapcolour=0x537599
+colour=0x537599
+occlude=no
+material=material_138
+
+// 469
+[overlay_469]
+mapcolour=0x537599
+colour=0xff00ff
+occlude=no
+
+// 470
+[overlay_470]
+mapcolour=0x537599
+colour=0x537599
+occlude=no
+material=material_138
+
+// 471
+[overlay_471]
+mapcolour=0x4d6d8f
+colour=0x4d6d8f
+occlude=no
+material=material_139
+
+// 472
+[overlay_472]
+mapcolour=0x4d6d8f
+colour=0xff00ff
+occlude=no
+
+// 473
+[overlay_473]
+mapcolour=0x4d6d8f
+colour=0x4d6d8f
+occlude=no
+material=material_139
+
+// 474
+[overlay_474]
+mapcolour=0x5c8aab
+colour=0x5c8aab
+occlude=no
+material=material_140
+
+// 475
+[overlay_475]
+mapcolour=0x5c8aab
+colour=0xff00ff
+occlude=no
+
+// 476
+[overlay_476]
+mapcolour=0x5c8aab
+colour=0x5c8aab
+occlude=no
+material=material_140
+
+// 477
+[overlay_477]
+mapcolour=0x5884a3
+colour=0x5884a3
+occlude=no
+material=material_141
+
+// 478
+[overlay_478]
+mapcolour=0x5884a3
+colour=0xff00ff
+occlude=no
+
+// 479
+[overlay_479]
+mapcolour=0x5884a3
+colour=0x5884a3
+occlude=no
+material=material_141
+
+// 480
+[overlay_480]
+mapcolour=0x55809e
+colour=0x55809e
+occlude=no
+material=material_142
+
+// 481
+[overlay_481]
+mapcolour=0x55809e
+colour=0xff00ff
+occlude=no
+
+// 482
+[overlay_482]
+mapcolour=0x55809e
+colour=0x55809e
+occlude=no
+material=material_142
+
+// 483
+[overlay_483]
+mapcolour=0x537c99
+colour=0x537c99
+occlude=no
+material=material_143
+
+// 484
+[overlay_484]
+mapcolour=0x537c99
+colour=0xff00ff
+occlude=no
+
+// 485
+[overlay_485]
+mapcolour=0x537c99
+colour=0x537c99
+occlude=no
+material=material_143
+
+// 486
+[overlay_486]
+mapcolour=0x4a6f8a
+colour=0x4a6f8a
+occlude=no
+material=material_144
+
+// 487
+[overlay_487]
+mapcolour=0x4d738f
+colour=0xff00ff
+occlude=no
+
+// 488
+[overlay_488]
+mapcolour=0x4d738f
+colour=0x4d738f
+occlude=no
+material=material_144
+
+// 489
+[overlay_489]
+mapcolour=0x7677b8
+colour=0x7677b8
+occlude=no
+material=material_145
+
+// 490
+[overlay_490]
+mapcolour=0x7677b8
+colour=0xff00ff
+occlude=no
+
+// 491
+[overlay_491]
+mapcolour=0x7677b8
+colour=0x7677b8
+occlude=no
+material=material_145
+
+// 492
+[overlay_492]
+mapcolour=0x6768b0
+colour=0x6768b0
+occlude=no
+material=material_146
+
+// 493
+[overlay_493]
+mapcolour=0x6768b0
+colour=0xff00ff
+occlude=no
+
+// 494
+[overlay_494]
+mapcolour=0x6768b0
+colour=0x6768b0
+occlude=no
+material=material_146
+
+// 495
+[overlay_495]
+mapcolour=0x5c5eab
+colour=0x5c5eab
+occlude=no
+material=material_147
+
+// 496
+[overlay_496]
+mapcolour=0x5c5eab
+colour=0xff00ff
+occlude=no
+
+// 497
+[overlay_497]
+mapcolour=0x5c5eab
+colour=0x5c5eab
+occlude=no
+material=material_147
+
+// 498
+[overlay_498]
+mapcolour=0x535499
+colour=0x535499
+occlude=no
+material=material_148
+
+// 499
+[overlay_499]
+mapcolour=0x535499
+colour=0xff00ff
+occlude=no
+
+// 500
+[overlay_500]
+mapcolour=0x535499
+colour=0x535499
+occlude=no
+material=material_148
+
+// 501
+[overlay_501]
+mapcolour=0x505194
+colour=0x505194
+occlude=no
+material=material_149
+
+// 502
+[overlay_502]
+mapcolour=0x484885
+colour=0xff00ff
+occlude=no
+
+// 503
+[overlay_503]
+mapcolour=0x484885
+colour=0x484885
+occlude=no
+material=material_149
+
+// 504
+[overlay_504]
+mapcolour=0x7d76a2
+colour=0x7d76a2
+occlude=no
+material=material_150
+
+// 505
+[overlay_505]
+mapcolour=0x7d76a2
+colour=0xff00ff
+occlude=no
+
+// 506
+[overlay_506]
+mapcolour=0x7d76a2
+colour=0x7d76a2
+occlude=no
+material=material_150
+
+// 507
+[overlay_507]
+mapcolour=0x746c9c
+colour=0x746c9c
+occlude=no
+material=material_151
+
+// 508
+[overlay_508]
+mapcolour=0x746c9c
+colour=0xff00ff
+occlude=no
+
+// 509
+[overlay_509]
+mapcolour=0x746c9c
+colour=0x746c9c
+occlude=no
+material=material_151
+
+// 510
+[overlay_510]
+mapcolour=0x6c6490
+colour=0x6c6490
+occlude=no
+material=material_152
+
+// 511
+[overlay_511]
+mapcolour=0x6c6490
+colour=0xff00ff
+occlude=no
+
+// 512
+[overlay_512]
+mapcolour=0x6c6490
+colour=0x6c6490
+occlude=no
+material=material_152
+
+// 513
+[overlay_513]
+mapcolour=0x68618b
+colour=0x68618b
+occlude=no
+material=material_153
+
+// 514
+[overlay_514]
+mapcolour=0x68618b
+colour=0xff00ff
+occlude=no
+
+// 515
+[overlay_515]
+mapcolour=0x68618b
+colour=0x68618b
+occlude=no
+material=material_153
+
+// 516
+[overlay_516]
+mapcolour=0x615a82
+colour=0x615a82
+occlude=no
+material=material_154
+
+// 517
+[overlay_517]
+mapcolour=0x615a82
+colour=0xff00ff
+occlude=no
+
+// 518
+[overlay_518]
+mapcolour=0x615a82
+colour=0x615a82
+occlude=no
+material=material_154
+
+// 519
+[overlay_519]
+mapcolour=0x71729f
+colour=0x71729f
+occlude=no
+material=material_155
+
+// 520
+[overlay_520]
+mapcolour=0x71729f
+colour=0xff00ff
+occlude=no
+
+// 521
+[overlay_521]
+mapcolour=0x71729f
+colour=0x71729f
+occlude=no
+material=material_155
+
+// 522
+[overlay_522]
+mapcolour=0x6c6d9c
+colour=0x6c6d9c
+occlude=no
+material=material_156
+
+// 523
+[overlay_523]
+mapcolour=0x6c6d9c
+colour=0xff00ff
+occlude=no
+
+// 524
+[overlay_524]
+mapcolour=0x6c6d9c
+colour=0x6c6d9c
+occlude=no
+material=material_156
+
+// 525
+[overlay_525]
+mapcolour=0x676895
+colour=0x676895
+occlude=no
+material=material_157
+
+// 526
+[overlay_526]
+mapcolour=0x676895
+colour=0xff00ff
+occlude=no
+
+// 527
+[overlay_527]
+mapcolour=0x676895
+colour=0x676895
+occlude=no
+material=material_157
+
+// 528
+[overlay_528]
+mapcolour=0x61628b
+colour=0x61628b
+occlude=no
+material=material_158
+
+// 529
+[overlay_529]
+mapcolour=0x61628b
+colour=0xff00ff
+occlude=no
+
+// 530
+[overlay_530]
+mapcolour=0x61628b
+colour=0x61628b
+occlude=no
+material=material_158
+
+// 531
+[overlay_531]
+mapcolour=0x57587d
+colour=0x57587d
+occlude=no
+material=material_159
+
+// 532
+[overlay_532]
+mapcolour=0x57587d
+colour=0xff00ff
+occlude=no
+
+// 533
+[overlay_533]
+mapcolour=0x57587d
+colour=0x57587d
+occlude=no
+material=material_159
+
+// 534
+[overlay_534]
+mapcolour=0x5e8ec1
+colour=0x5e8ec1
+occlude=no
+material=material_160
+
+// 535
+[overlay_535]
+mapcolour=0x5e8ec1
+colour=0xff00ff
+occlude=no
+
+// 536
+[overlay_536]
+mapcolour=0x5e8ec1
+colour=0x5e8ec1
+occlude=no
+material=material_160
+
+// 537
+[overlay_537]
+mapcolour=0x5286bd
+colour=0x5286bd
+occlude=no
+material=material_161
+
+// 538
+[overlay_538]
+mapcolour=0x5286bd
+colour=0xff00ff
+occlude=no
+
+// 539
+[overlay_539]
+mapcolour=0x5286bd
+colour=0x5286bd
+occlude=no
+material=material_161
+
+// 540
+[overlay_540]
+mapcolour=0x4c82bb
+colour=0x4c82bb
+occlude=no
+material=material_162
+
+// 541
+[overlay_541]
+mapcolour=0x4c82bb
+colour=0xff00ff
+occlude=no
+
+// 542
+[overlay_542]
+mapcolour=0x4c82bb
+colour=0x4c82bb
+occlude=no
+material=material_162
+
+// 543
+[overlay_543]
+mapcolour=0x4779ad
+colour=0x4779ad
+occlude=no
+material=material_163
+
+// 544
+[overlay_544]
+mapcolour=0x4779ad
+colour=0xff00ff
+occlude=no
+
+// 545
+[overlay_545]
+mapcolour=0x4779ad
+colour=0x4779ad
+occlude=no
+material=material_163
+
+// 546
+[overlay_546]
+mapcolour=0x406d9c
+colour=0x406d9c
+occlude=no
+material=material_164
+
+// 547
+[overlay_547]
+mapcolour=0x406d9c
+colour=0xff00ff
+occlude=no
+
+// 548
+[overlay_548]
+mapcolour=0x406d9c
+colour=0x406d9c
+occlude=no
+material=material_164
+
+// 549
+[overlay_549]
+mapcolour=0x8897ae
+colour=0x8897ae
+occlude=no
+material=material_165
+
+// 550
+[overlay_550]
+mapcolour=0x8897ae
+colour=0xff00ff
+occlude=no
+
+// 551
+[overlay_551]
+mapcolour=0x8897ae
+colour=0x8897ae
+occlude=no
+material=material_165
+
+// 552
+[overlay_552]
+mapcolour=0x7f8fa8
+colour=0x7f8fa8
+occlude=no
+material=material_166
+
+// 553
+[overlay_553]
+mapcolour=0x7f8fa8
+colour=0xff00ff
+occlude=no
+
+// 554
+[overlay_554]
+mapcolour=0x7f8fa8
+colour=0x7f8fa8
+occlude=no
+material=material_166
+
+// 555
+[overlay_555]
+mapcolour=0x7687a2
+colour=0x7687a2
+occlude=no
+material=material_167
+
+// 556
+[overlay_556]
+mapcolour=0x7687a2
+colour=0xff00ff
+occlude=no
+
+// 557
+[overlay_557]
+mapcolour=0x7687a2
+colour=0x7687a2
+occlude=no
+material=material_167
+
+// 558
+[overlay_558]
+mapcolour=0x6c7f9c
+colour=0x6c7f9c
+occlude=no
+material=material_168
+
+// 559
+[overlay_559]
+mapcolour=0x6c7f9c
+colour=0xff00ff
+occlude=no
+
+// 560
+[overlay_560]
+mapcolour=0x6c7f9c
+colour=0x6c7f9c
+occlude=no
+material=material_168
+
+// 561
+[overlay_561]
+mapcolour=0x647590
+colour=0x647590
+occlude=no
+material=material_169
+
+// 562
+[overlay_562]
+mapcolour=0x647590
+colour=0xff00ff
+occlude=no
+
+// 563
+[overlay_563]
+mapcolour=0x647590
+colour=0x647590
+occlude=no
+material=material_169
+
+// 564
+[overlay_564]
+mapcolour=0x4d95b2
+colour=0x4d95b2
+occlude=no
+material=material_170
+
+// 565
+[overlay_565]
+mapcolour=0x4d95b2
+colour=0xff00ff
+occlude=no
+
+// 566
+[overlay_566]
+mapcolour=0x4d95b2
+colour=0x4d95b2
+occlude=no
+material=material_170
+
+// 567
+[overlay_567]
+mapcolour=0x448ab2
+colour=0x448ab2
+occlude=no
+material=material_171
+
+// 568
+[overlay_568]
+mapcolour=0x448ab2
+colour=0xff00ff
+occlude=no
+
+// 569
+[overlay_569]
+mapcolour=0x448ab2
+colour=0x448ab2
+occlude=no
+material=material_171
+
+// 570
+[overlay_570]
+mapcolour=0x4184ab
+colour=0x4184ab
+occlude=no
+material=material_172
+
+// 571
+[overlay_571]
+mapcolour=0x4184ab
+colour=0xff00ff
+occlude=no
+
+// 572
+[overlay_572]
+mapcolour=0x4184ab
+colour=0x4184ab
+occlude=no
+material=material_172
+
+// 573
+[overlay_573]
+mapcolour=0x3d7ca2
+colour=0x3d7ca2
+occlude=no
+material=material_173
+
+// 574
+[overlay_574]
+mapcolour=0x3d7ca2
+colour=0xff00ff
+occlude=no
+
+// 575
+[overlay_575]
+mapcolour=0x3d7ca2
+colour=0x3d7ca2
+occlude=no
+material=material_173
+
+// 576
+[overlay_576]
+mapcolour=0x366f95
+colour=0x366f95
+occlude=no
+material=material_174
+
+// 577
+[overlay_577]
+mapcolour=0x366f95
+colour=0xff00ff
+occlude=no
+
+// 578
+[overlay_578]
+mapcolour=0x366f95
+colour=0x366f95
+occlude=no
+material=material_174
+
+// 579
+[overlay_579]
+mapcolour=0x758282
+colour=0x758282
+occlude=no
+material=material_175
+
+// 580
+[overlay_580]
+mapcolour=0x758282
+colour=0xff00ff
+occlude=no
+
+// 581
+[overlay_581]
+mapcolour=0x758282
+colour=0x758282
+occlude=no
+material=material_175
+
+// 582
+[overlay_582]
+mapcolour=0x697777
+colour=0x697777
+occlude=no
+material=material_176
+
+// 583
+[overlay_583]
+mapcolour=0x697777
+colour=0xff00ff
+occlude=no
+
+// 584
+[overlay_584]
+mapcolour=0x697777
+colour=0x697777
+occlude=no
+material=material_176
+
+// 585
+[overlay_585]
+mapcolour=0x647272
+colour=0x647272
+occlude=no
+material=material_177
+
+// 586
+[overlay_586]
+mapcolour=0x647272
+colour=0xff00ff
+occlude=no
+
+// 587
+[overlay_587]
+mapcolour=0x647272
+colour=0x647272
+occlude=no
+material=material_177
+
+// 588
+[overlay_588]
+mapcolour=0x5b6767
+colour=0x5b6767
+occlude=no
+material=material_178
+
+// 589
+[overlay_589]
+mapcolour=0x5b6767
+colour=0xff00ff
+occlude=no
+
+// 590
+[overlay_590]
+mapcolour=0x5b6767
+colour=0x5b6767
+occlude=no
+material=material_178
+
+// 591
+[overlay_591]
+mapcolour=0x566161
+colour=0x566161
+occlude=no
+material=material_179
+
+// 592
+[overlay_592]
+mapcolour=0x566161
+colour=0xff00ff
+occlude=no
+
+// 593
+[overlay_593]
+mapcolour=0x566161
+colour=0x566161
+occlude=no
+material=material_179
+
+// 594
+[overlay_594]
+mapcolour=0x6798b0
+colour=0x6798b0
+occlude=no
+material=material_180
+
+// 595
+[overlay_595]
+mapcolour=0x6798b0
+colour=0xff00ff
+occlude=no
+
+// 596
+[overlay_596]
+mapcolour=0x6798b0
+colour=0x6798b0
+occlude=no
+material=material_180
+
+// 597
+[overlay_597]
+mapcolour=0x5c92ab
+colour=0x5c92ab
+occlude=no
+material=material_181
+
+// 598
+[overlay_598]
+mapcolour=0x5c92ab
+colour=0xff00ff
+occlude=no
+
+// 599
+[overlay_599]
+mapcolour=0x5c92ab
+colour=0x5c92ab
+occlude=no
+material=material_181
+
+// 600
+[overlay_600]
+mapcolour=0x55879e
+colour=0x55879e
+occlude=no
+material=material_182
+
+// 601
+[overlay_601]
+mapcolour=0x55879e
+colour=0xff00ff
+occlude=no
+
+// 602
+[overlay_602]
+mapcolour=0x55879e
+colour=0x55879e
+occlude=no
+material=material_182
+
+// 603
+[overlay_603]
+mapcolour=0x538299
+colour=0x538299
+occlude=no
+material=material_183
+
+// 604
+[overlay_604]
+mapcolour=0x538299
+colour=0xff00ff
+occlude=no
+
+// 605
+[overlay_605]
+mapcolour=0x538299
+colour=0x538299
+occlude=no
+material=material_183
+
+// 606
+[overlay_606]
+mapcolour=0x4a758a
+colour=0x4a758a
+occlude=no
+material=material_184
+
+// 607
+[overlay_607]
+mapcolour=0x4a758a
+colour=0xff00ff
+occlude=no
+
+// 608
+[overlay_608]
+mapcolour=0x4a758a
+colour=0x4a758a
+occlude=no
+material=material_184
+
+// 609
+[overlay_609]
+mapcolour=0x677d95
+colour=0x677d95
+occlude=no
+material=material_185
+
+// 610
+[overlay_610]
+mapcolour=0x677d95
+colour=0xff00ff
+occlude=no
+
+// 611
+[overlay_611]
+mapcolour=0x677d95
+colour=0x677d95
+occlude=no
+material=material_185
+
+// 612
+[overlay_612]
+mapcolour=0x61768b
+colour=0x61768b
+occlude=no
+material=material_186
+
+// 613
+[overlay_613]
+mapcolour=0x61768b
+colour=0xff00ff
+occlude=no
+
+// 614
+[overlay_614]
+mapcolour=0x61768b
+colour=0x61768b
+occlude=no
+material=material_186
+
+// 615
+[overlay_615]
+mapcolour=0x5a6e82
+colour=0x5a6e82
+occlude=no
+material=material_187
+
+// 616
+[overlay_616]
+mapcolour=0x5a6e82
+colour=0xff00ff
+occlude=no
+
+// 617
+[overlay_617]
+mapcolour=0x5a6e82
+colour=0x5a6e82
+occlude=no
+material=material_187
+
+// 618
+[overlay_618]
+mapcolour=0x546679
+colour=0x546679
+occlude=no
+material=material_188
+
+// 619
+[overlay_619]
+mapcolour=0x546679
+colour=0xff00ff
+occlude=no
+
+// 620
+[overlay_620]
+mapcolour=0x546679
+colour=0x546679
+occlude=no
+material=material_188
+
+// 621
+[overlay_621]
+mapcolour=0x4d5e6f
+colour=0x4d5e6f
+occlude=no
+material=material_189
+
+// 622
+[overlay_622]
+mapcolour=0x4d5e6f
+colour=0xff00ff
+occlude=no
+
+// 623
+[overlay_623]
+mapcolour=0x4d5e6f
+colour=0x4d5e6f
+occlude=no
+material=material_189
+
+// 624
+[overlay_624]
+mapcolour=0x21303e
+colour=0x21303e
+occlude=no
+material=material_208
+
+// 625
+[overlay_625]
+colour=0x99743e
+
+// 626
+[overlay_626]
+occlude=no
+colour=0xff00ff
+mapcolour=0x99743e
+
+// 627
+[overlay_627]
+occlude=no
+colour=0x25252a
+mapcolour=0x25252a
+
+// 628
+[overlay_628]
+colour=0x2c1312
+
+// 629
+[overlay_629]
+occlude=no
+colour=0xff00ff
+mapcolour=0x2c1312
+
+// 630
+[overlay_630]
+colour=0x221312
+
+// 631
+[overlay_631]
+colour=0x120a09
+
+// 632
+[overlay_632]
+colour=0x302020
+
+// 633
+[overlay_633]
+colour=0x2d1918
+
+// 634
+[overlay_634]
+colour=0x2d2d32
+
+// 635
+[overlay_635]
+colour=0x220301
+
+// 636
+[overlay_636]
+colour=0x1a0201
+
+// 637
+[overlay_637]
+colour=0x110100
+
+// 638
+[overlay_638]
+occlude=no
+colour=0xff00ff
+mapcolour=0x220301
+
+// 639
+[overlay_639]
+colour=0x320901
+
+// 640
+[overlay_640]
+colour=0x6c6160
+
+// 641
+[overlay_641]
+colour=0x534a4a
+
+// 642
+[overlay_642]
+colour=0x373131
+
+// 643
+[overlay_643]
+colour=0x596328
+
+// 644
+[overlay_644]
+colour=0x515b25
+
+// 645
+[overlay_645]
+colour=0x4c5522
+
+// 646
+[overlay_646]
+colour=0x6f7568
+
+// 647
+[overlay_647]
+colour=0x5f6459
+
+// 648
+[overlay_648]
+colour=0x4f534a
+
+// 649
+[overlay_649]
+colour=0x44443c
+
+// 650
+[overlay_650]
+colour=0x46464f
+
+// 651
+[overlay_651]
+colour=0x6c6471
+
+// 652
+[overlay_652]
+colour=0x5b5251
+
+// 653
+[overlay_653]
+colour=0x4f4e46
+
+// 654
+[overlay_654]
+colour=0x32322d
+
+// 655
+[overlay_655]
+colour=0xff00ff
+mapcolour=0x515b25
+occlude=no
+
+// 656
+[overlay_656]
+colour=0xff00ff
+mapcolour=0x5f6459
+occlude=no
+
+// 657
+[overlay_657]
+colour=0xff00ff
+mapcolour=0x3a462e
+occlude=no
+
+// 658
+[overlay_658]
+occlude=no
+colour=0x59150d
+

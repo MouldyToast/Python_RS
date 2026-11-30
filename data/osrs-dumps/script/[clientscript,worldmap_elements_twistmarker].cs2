@@ -1,0 +1,5 @@
+// 1758
+[clientscript,worldmap_elements_twistmarker](component $component, int $int, struct $struct)
+if (cc_find($component, $int) = true) {
+    cc_set2dangle(~worldmap_elements_twistmarker($struct));
+}

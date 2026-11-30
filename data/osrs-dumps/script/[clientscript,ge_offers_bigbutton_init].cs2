@@ -1,0 +1,3 @@
+// 540
+[clientscript,ge_offers_bigbutton_init](component $exchange, string $string)
+~ge_offers_bigbutton($exchange, $string, 0);

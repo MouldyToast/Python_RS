@@ -1,0 +1,3 @@
+// 5138
+[clientscript,settings_hd_toggle_off]
+~settings_renderer_option_set(0);

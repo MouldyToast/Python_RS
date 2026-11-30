@@ -1,0 +1,3 @@
+// 1799
+[clientscript,directional_lock_set_lock_graphic](graphic $graphic)
+if_setgraphic($graphic, directional_lock:lock_graphic);

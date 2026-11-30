@@ -1,0 +1,6 @@
+// 5722
+[clientscript,script5722](entityoverlay $entityoverlay, loc $loc, coord $coord)
+~helper_agility_shortcut_overlay_create($entityoverlay, $loc, $coord);
+if (if_find_entityoverlay($entityoverlay) = true) {
+    ~helper_agility_vartransmit($entityoverlay, $loc, $coord);
+}

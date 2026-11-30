@@ -1,0 +1,4 @@
+// 6017
+[proc,settings_haptic_on_op_toggle]
+%option_haptic_on_op_disabled = calc(1 - %option_haptic_on_op_disabled);
+~setgameoption_invertedtoggle(^gameoption_haptic_on_op, %option_haptic_on_op_disabled);

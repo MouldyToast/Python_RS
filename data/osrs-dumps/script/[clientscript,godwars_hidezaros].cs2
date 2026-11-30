@@ -1,0 +1,3 @@
+// 5165
+[clientscript,godwars_hidezaros](component $component)
+~godwars_hidezaros($component);

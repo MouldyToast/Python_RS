@@ -1,0 +1,32 @@
+// 462
+[clientscript,prayer_op](int $int0, boolean $boolean, obj $obj, component $component3, component $component4, component $component5)
+def_int $int6 = oc_param($obj, param_630);
+if ($int0 = 1) {
+    if ($boolean = false & cc_find($component3, 0) = true & .cc_find($component3, 1) = true) {
+        if (testbit(~prayer_active_get_bits($obj), $int6) = ^true) {
+            ~prayer_active_set_bits($obj, clearbit(~prayer_active_get_bits($obj), $int6));
+            ~prayer_updatebutton($boolean, $obj, $component3, $component4, $component5);
+            return;
+        }
+        if (~prayer_check_available($obj) = false) {
+            sound_synth(prayer_off, 1, 0);
+            return;
+        }
+        if (stat(prayer) <= 0) {
+            sound_synth(prayer_off, 1, 0);
+            mes("You need to recharge your Prayer at an altar.");
+            return;
+        }
+        ~prayer_active_set_bits($obj, setbit(~prayer_active_get_bits($obj), $int6));
+        ~prayer_updatebutton($boolean, $obj, $component3, $component4, $component5);
+    }
+} else if ($int0 = 2) {
+    ~deltooltip_action($component5);
+    if ($boolean = true & %osm_tooltip_stat ! $component3) {
+        sound_synth(interface_select1, 1, 0);
+        ~tooltip_build($component3, -1, $component5, ~prayer_gettooltiptext($obj), if_getwidth($component4));
+        %osm_tooltip_stat = $component3;
+    } else {
+        %osm_tooltip_stat = null;
+    }
+}

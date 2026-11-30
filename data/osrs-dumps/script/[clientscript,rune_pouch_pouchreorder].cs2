@@ -1,0 +1,29 @@
+// 668
+[clientscript,rune_pouch_pouchreorder](component $component0, component $component1, int $int2, int $int3)
+def_int $int4 = calc($int2 + 1);
+if (~script7869($int4) = false) {
+    return;
+}
+def_int $int5 = calc($int3 + 1);
+if (~script7869($int5) = false) {
+    return;
+}
+def_obj $obj = null;
+def_int $int7 = 0;
+$obj, $int7 = ~rune_pouch_getslot($int4);
+if ($obj = null) {
+    return;
+}
+if ($component1 ! $component0) {
+    if (cc_find($component0, $int2) = true) {
+        cc_settrans(200);
+        cc_setontimer("cc_settrans_temporarily_end(event_com, event_comsubid, 0, calc(clientclock + 30))");
+    }
+    return;
+}
+if ($int4 = $int5) {
+    return;
+}
+~rune_pouch_setslot($int4, ~rune_pouch_getslot($int5));
+~rune_pouch_setslot($int5, $obj, $int7);
+~rune_pouch_drawpouch($component0);

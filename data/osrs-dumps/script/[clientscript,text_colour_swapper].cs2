@@ -1,0 +1,3 @@
+// 45
+[clientscript,text_colour_swapper](component $component, int $int)
+if_setcolour($int, $component);

@@ -1,0 +1,27 @@
+// 3681
+[proc,script3681](int $int)(boolean)
+if ($int = 0) {
+    return(true);
+}
+if ($int = 10 | $int = 9) {
+    $int = 20;
+}
+if (%league_area_selection_0 = $int) {
+    return(true);
+}
+if (%league_area_selection_1 = $int) {
+    return(true);
+}
+if (%league_area_selection_2 = $int) {
+    return(true);
+}
+if (%league_area_selection_3 = $int) {
+    return(true);
+}
+if (%league_area_selection_4 = $int) {
+    return(true);
+}
+if (%league_area_selection_5 = $int) {
+    return(true);
+}
+return(false);

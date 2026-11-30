@@ -1,0 +1,5 @@
+// 7634
+[clientscript,league_area_details_change_sub_tab](int $int)
+sound_synth(interface_select1, 1, 0);
+%league_area_details_current_subtab = $int;
+~league_area_details_draw_content;

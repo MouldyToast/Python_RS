@@ -1,0 +1,4 @@
+// 5870
+[clientscript,speedrunning_intro_init](component $universe, component $main, component $header, component $text, component $button_1, component $button_2, component $graphic)
+if_setonvartransmit("speedrunning_intro_update($main, $header, $text, $button_1, $button_2, $graphic){league_general}", $universe);
+~speedrunning_intro_update($main, $header, $text, $button_1, $button_2, $graphic);

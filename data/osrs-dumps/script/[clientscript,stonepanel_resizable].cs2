@@ -1,0 +1,4 @@
+// 5192
+[clientscript,stonepanel_resizable](component $component, int $int)
+cc_deleteall($component);
+~stonepanel_resizable($int, $component, 0);

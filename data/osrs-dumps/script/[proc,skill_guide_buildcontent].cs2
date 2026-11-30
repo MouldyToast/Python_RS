@@ -1,0 +1,160 @@
+// 9342
+[proc,skill_guide_buildcontent](int $int0, int $int1, int $int2, int $int3, component $component4, component $component5, component $component6, component $component7, component $component8, component $component9)
+%skill_guide_v2_current_skill, %skill_guide_v2_current_tab = $int0, $int1;
+if ($int1 ! 31) {
+    $int2, $int3 = 0, 0;
+}
+if_settext(enum(int, string, enum_108, $int0), $component4);
+def_string $string = "Introduction";
+def_boolean $boolean10 = false;
+def_boolean $boolean11 = false;
+def_boolean $boolean12 = false;
+def_int $int13 = -1;
+def_int $int14 = 0;
+db_find(skill_guide_subsections:skill, $int0);
+db_find_refine(skill_guide_subsections:id, $int14);
+def_component $component15 = enum(int, component, enum_990, $int14);
+def_dbrow $dbrow16 = db_findnext;
+while ($dbrow16 ! null & $component15 ! null) {
+    if_settext($string, $component15);
+    if_setopbase("<col=ff9040><$string></col>", $component15);
+    if ($int1 = $int14) {
+        $boolean10 = db_getfield($dbrow16, skill_guide_subsections:membersonly, 0);
+        if ($boolean10 = true) {
+            if_settext(append($string, " - Members Only"), $component5);
+        } else {
+            if_settext($string, $component5);
+        }
+        $boolean11 = $boolean10;
+        $boolean12, $int13 = db_getfield($dbrow16, skill_guide_subsections:custom_order, 0);
+    }
+    $int14 = calc($int14 + 1);
+    db_find(skill_guide_subsections:skill, $int0);
+    db_find_refine(skill_guide_subsections:id, $int14);
+    $dbrow16, $component15 = db_findnext, enum(int, component, enum_990, $int14);
+    if ($dbrow16 ! null) {
+        $string = db_getfield($dbrow16, skill_guide_subsections:header, 0);
+    }
+}
+def_int $int17 = $int14;
+$int14 = 0;
+def_int $int18 = 0;
+if ($int17 >= 2) {
+    if_sethide(false, $component9);
+    $int18 = calc($int17 * 17 + 28);
+    if_setsize(if_getwidth($component9), $int18, ^setsize_abs, ^setsize_abs, $component9);
+    if_setposition(if_getx($component9), min(54, calc(334 - $int18)), ^setpos_abs_left, ^setpos_abs_top, $component9);
+    $component15 = enum(int, component, enum_990, $int14);
+    while ($component15 ! null) {
+        if ($int14 < $int17) {
+            if_sethide(false, $component15);
+            if ($int14 ! $int1) {
+                if_setop(1, "View", $component15);
+                if_setonop("skill_guide_buildcontent($int0, $int14, 0, 0, $component4, $component5, $component6, $component7, $component8, $component9)", $component15);
+            } else {
+                if_setonop(null, $component15);
+            }
+        } else {
+            if_sethide(true, $component15);
+            if_setonop(null, $component15);
+        }
+        $int14 = calc($int14 + 1);
+        $component15 = enum(int, component, enum_990, $int14);
+    }
+} else {
+    if_sethide(true, $component9);
+    $component15 = enum(int, component, enum_990, $int14);
+    while ($component15 ! null) {
+        if_sethide(true, $component15);
+        $int14 = calc($int14 + 1);
+        $component15 = enum(int, component, enum_990, $int14);
+    }
+}
+cc_deleteall($component6);
+cc_deleteall($component7);
+cc_deleteall($component8);
+def_int $int19 = calc(if_getwidth($component6) - (28 + 36 + 3));
+def_int $int20 = 3;
+$int14 = 0;
+def_int $int21 = 0;
+def_dbrow $dbrow22 = null;
+def_dbrow $dbrow23 = null;
+def_int $int24 = -1;
+def_int $int25 = 100;
+def_int $int26 = -1;
+db_find(skill_features:skill:0, $int0);
+if ($int1 = 31 & $int2 > 0 & $int2 <= $int3) {
+    if (enum(int, boolean, enum_5750, $int0) = true) {
+        if_settext("Level-up Unlocks - Members Only", $component5);
+        $boolean11 = true;
+    } else {
+        if_settext("Level-up Unlocks", $component5);
+    }
+    $int26 = $int2;
+    while ($int26 <= $int3) {
+        db_find_refine(skill_features:skill:1, $int26);
+        $dbrow16 = db_findnext;
+        while ($dbrow16 ! null) {
+            if ($dbrow16 ! $dbrow22) {
+                $int21 = db_getfieldcount($dbrow16, skill_features:skill);
+                while ($int21 > 0) {
+                    $int21 = calc($int21 - 1);
+                    if (~levelup_list_showfeature($dbrow16, $int21, $int0, $int26, -1) = true) {
+                        $dbrow23 = ~script2499($dbrow16, -1);
+                        $string = ~skill_guide_generatetext($dbrow23, $int0, $boolean11, "<col=3f3f3f>", "<col=7f0000>");
+                        $int20 = ~skill_guide_addentry($int0, $int26, $dbrow23, $string, $component6, $component7, $int19, $int14, $int20);
+                        $dbrow22, $int14, $int21 = $dbrow16, calc($int14 + 1), 0;
+                    }
+                }
+            }
+            $dbrow16 = db_findnext;
+        }
+        $int26 = calc($int26 + 1);
+        db_find(skill_features:skill:0, $int0);
+    }
+} else {
+    db_find_refine(skill_features:skill:2, $int1);
+    if ($boolean12 = true) {
+        $int25 = $int13;
+    }
+    while ($int24 <= $int25) {
+        if ($boolean12 = true) {
+            db_find_refine(skill_features:custom_ordering, $int24);
+        } else {
+            db_find_refine(skill_features:skill:1, $int24);
+        }
+        $dbrow16 = db_findnext;
+        while ($dbrow16 ! null) {
+            if ($dbrow16 ! $dbrow22) {
+                $int21 = db_getfieldcount($dbrow16, skill_features:skill);
+                if ($boolean12 = true) {
+                    $int26 = db_getfield($dbrow16, skill_features:skill:1, 0);
+                } else {
+                    $int26 = $int24;
+                }
+                while ($int21 > 0) {
+                    $int21 = calc($int21 - 1);
+                    if (~levelup_list_showfeature($dbrow16, $int21, $int0, $int26, $int1) = true) {
+                        $dbrow23 = ~script2499($dbrow16, $int1);
+                        $string = ~skill_guide_generatetext($dbrow23, $int0, $boolean11, "<col=3f3f3f>", "<col=7f0000>");
+                        $int20 = ~skill_guide_addentry($int0, $int26, $dbrow23, $string, $component6, $component7, $int19, $int14, $int20);
+                        $dbrow22, $int14, $int21 = $dbrow16, calc($int14 + 1), 0;
+                    }
+                }
+            }
+            $dbrow16 = db_findnext;
+        }
+        $int24 = calc($int24 + 1);
+        db_find(skill_features:skill:0, $int0);
+        db_find_refine(skill_features:skill:2, $int1);
+    }
+}
+if_setsize(if_getwidth($component6), $int20, ^setsize_abs, ^setsize_abs, $component7);
+if_setscrollpos(0, 0, $component6);
+if ($int20 > if_getheight($component6)) {
+    if_setscrollsize(0, $int20, $component6);
+    ~scrollbar_vertical($component8, $component6, "scrollbar_parchment_dragger_v2,3", "scrollbar_parchment_dragger_v2,0", "scrollbar_parchment_dragger_v2,1", "scrollbar_parchment_dragger_v2,2", "scrollbar_parchment_v2,0", "scrollbar_parchment_v2,1");
+} else {
+    if_setscrollsize(0, 0, $component6);
+    cc_deleteall($component8);
+}

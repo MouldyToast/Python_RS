@@ -1,0 +1,2456 @@
+// 0
+[quest]
+column=id,int,REQUIRED,INDEXED,CLIENTSIDE
+column=sortname,string,REQUIRED,CLIENTSIDE
+column=displayname,string,REQUIRED,CLIENTSIDE
+column=release_type,int,CLIENTSIDE
+default=release_type,2
+column=type,int,REQUIRED,INDEXED,CLIENTSIDE
+column=members,boolean,REQUIRED,INDEXED,CLIENTSIDE
+column=difficulty,int,REQUIRED,INDEXED,CLIENTSIDE
+column=length,int,REQUIRED,INDEXED,CLIENTSIDE
+column=location,int,REQUIRED,CLIENTSIDE
+column=releasedate,int,int,int,CLIENTSIDE
+default=releasedate,-1,-1,-1
+column=series,int,INDEXED,CLIENTSIDE
+default=series,-1
+column=seriesno,int,INDEXED,CLIENTSIDE
+default=seriesno,0
+column=seriesno_override,boolean,string,CLIENTSIDE
+default=seriesno_override,false,
+column=startcoord,coord,CLIENTSIDE
+default=startcoord,0_0_0_0_0
+column=startnpc,npc,LIST,CLIENTSIDE
+column=startloc,loc,CLIENTSIDE
+column=mapelement,mapelement,INDEXED,CLIENTSIDE
+column=questpoints_override,int,CLIENTSIDE
+default=questpoints_override,-1
+column=unstartedstate,int,CLIENTSIDE
+default=unstartedstate,0
+column=endstate,int,REQUIRED,CLIENTSIDE
+column=version
+column=parent_quest,dbrow,INDEXED,CLIENTSIDE
+column=has_subquests,boolean,CLIENTSIDE
+default=has_subquests,false
+column=requirement_stats,stat,int,LIST,CLIENTSIDE
+column=recommended_stats,stat,int,LIST,CLIENTSIDE
+column=requirement_quests,dbrow,LIST,CLIENTSIDE
+column=requirement_questpoints,int,CLIENTSIDE
+default=requirement_questpoints,0
+column=requirement_combat,int,CLIENTSIDE
+default=requirement_combat,3
+column=recommended_combat,int,CLIENTSIDE
+default=recommended_combat,3
+column=requirement_check_skills_on_start,boolean,CLIENTSIDE
+default=requirement_check_skills_on_start,true
+column=requirements_boostable,boolean,CLIENTSIDE
+default=requirements_boostable,false
+column=speedrun,dbrow,CLIENTSIDE
+column=total_xp_awarded
+column=stat_xp_awarded,stat,int,LIST,INDEXED,CLIENTSIDE
+column=prerequisite_direct,int,CLIENTSIDE
+default=prerequisite_direct,0
+column=prerequisite_indirect,int,CLIENTSIDE
+default=prerequisite_indirect,0
+column=ftue_starter,int,CLIENTSIDE
+default=ftue_starter,3
+column=starter_order,int,INDEXED,CLIENTSIDE
+default=starter_order,9999
+column=cr_can_recommend,boolean,CLIENTSIDE
+default=cr_can_recommend,false
+column=cr_experience_profile,int,INDEXED,CLIENTSIDE
+default=cr_experience_profile,0
+column=cr_recommendation_reason,string,CLIENTSIDE
+default=cr_recommendation_reason,
+column=cr_recommendation_reason_is_primary,boolean,CLIENTSIDE
+default=cr_recommendation_reason_is_primary,false
+column=cr_points_skill
+column=cr_points_transport
+column=cr_points_equipment
+column=cr_points_area
+column=cr_points_xp_type
+column=cr_starter
+column=fsw_world_first_id
+column=restricted_content,int,CLIENTSIDE
+
+// 1
+[dbtable_1]
+
+// 2
+[cr_module]
+column=displayname,string,REQUIRED,CLIENTSIDE
+column=icon,graphic,int,int,REQUIRED,CLIENTSIDE
+column=icon_offset,int,int,CLIENTSIDE
+default=icon_offset,0,0
+column=content_container,component,REQUIRED,CLIENTSIDE
+
+// 3
+[cluehelper_cluetype]
+column=name,string,REQUIRED,CLIENTSIDE
+column=quest_clues,dbrow,REQUIRED,LIST,CLIENTSIDE
+column=beginner_clues,dbrow,REQUIRED,LIST,CLIENTSIDE
+column=easy_clues,dbrow,LIST,CLIENTSIDE
+column=medium_clues,dbrow,LIST,CLIENTSIDE
+column=hard_clues,dbrow,LIST,CLIENTSIDE
+column=elite_clues,dbrow,LIST,CLIENTSIDE
+column=master_clues,dbrow,LIST,CLIENTSIDE
+
+// 4
+[cluehelper_clue_anagram]
+column=id,int,REQUIRED,INDEXED,CLIENTSIDE
+column=difficulty,int,REQUIRED,CLIENTSIDE
+column=clue_text,string,REQUIRED,CLIENTSIDE
+column=target,dbrow,REQUIRED,LIST,CLIENTSIDE
+column=challenge,dbrow,CLIENTSIDE
+column=region,int,REQUIRED,LIST,CLIENTSIDE
+column=requirements,dbrow,CLIENTSIDE
+column=allregions,boolean,CLIENTSIDE
+default=allregions,true
+column=restricted_content,int,CLIENTSIDE
+
+// 5
+[cluehelper_clue_map]
+column=id,int,REQUIRED,INDEXED,CLIENTSIDE
+column=difficulty,int,REQUIRED,CLIENTSIDE
+column=target,dbrow,REQUIRED,CLIENTSIDE
+column=requirements,dbrow,LIST,CLIENTSIDE
+column=region,int,REQUIRED,CLIENTSIDE
+column=allregions,boolean,CLIENTSIDE
+default=allregions,true
+column=restricted_content,int,CLIENTSIDE
+
+// 6
+[cluehelper_clue_cipher]
+column=id,int,REQUIRED,INDEXED,CLIENTSIDE
+column=difficulty,int,REQUIRED,CLIENTSIDE
+column=clue_text,string,REQUIRED,CLIENTSIDE
+column=target,dbrow,REQUIRED,LIST,CLIENTSIDE
+column=challenge,dbrow,CLIENTSIDE
+column=requirements,dbrow,CLIENTSIDE
+column=region,int,REQUIRED,LIST,CLIENTSIDE
+column=allregions,boolean,CLIENTSIDE
+default=allregions,true
+column=restricted_content,int,CLIENTSIDE
+
+// 7
+[cluehelper_clue_coordinate]
+column=id,int,REQUIRED,INDEXED,CLIENTSIDE
+column=difficulty,int,REQUIRED,CLIENTSIDE
+column=clue_text,string,REQUIRED,CLIENTSIDE
+column=target,dbrow,REQUIRED,CLIENTSIDE
+column=requirements,dbrow,LIST,CLIENTSIDE
+column=combat_encounter,dbrow,LIST,CLIENTSIDE
+column=region,int,REQUIRED,LIST,CLIENTSIDE
+column=allregions,boolean,CLIENTSIDE
+default=allregions,true
+column=restricted_content,int,CLIENTSIDE
+
+// 8
+[cluehelper_clue_cryptic]
+column=id,int,REQUIRED,INDEXED,CLIENTSIDE
+column=difficulty,int,REQUIRED,CLIENTSIDE
+column=clue_text,string,REQUIRED,CLIENTSIDE
+column=target,dbrow,REQUIRED,LIST,CLIENTSIDE
+column=requirements,dbrow,LIST,CLIENTSIDE
+column=challenge,dbrow,CLIENTSIDE
+column=outfit_text_fallback,string,CLIENTSIDE
+column=outfit,dbrow,CLIENTSIDE
+column=hidey_hole_loc,loc,CLIENTSIDE
+column=hidey_hole_coord,coord,CLIENTSIDE
+column=region,int,REQUIRED,LIST,CLIENTSIDE
+column=allregions,boolean,CLIENTSIDE
+default=allregions,true
+column=restricted_content,int,CLIENTSIDE
+column=league_clue_text,string,CLIENTSIDE
+column=league_target,dbrow,CLIENTSIDE
+
+// 9
+[cluehelper_clue_emote]
+column=id,int,REQUIRED,INDEXED,CLIENTSIDE
+column=difficulty,int,REQUIRED,CLIENTSIDE
+column=clue_text,string,REQUIRED,CLIENTSIDE
+column=target,dbrow,REQUIRED,CLIENTSIDE
+column=emote,int,REQUIRED,LIST,CLIENTSIDE
+column=outfit_text_fallback,string,CLIENTSIDE
+column=outfit,dbrow,LIST,CLIENTSIDE
+column=hidey_hole_loc,loc,CLIENTSIDE
+column=hidey_hole_coord,coord,CLIENTSIDE
+column=combat_encounter,dbrow,CLIENTSIDE
+column=requirements,dbrow,CLIENTSIDE
+column=region,int,REQUIRED,LIST,CLIENTSIDE
+column=allregions,boolean,CLIENTSIDE
+default=allregions,true
+column=restricted_content,int,CLIENTSIDE
+
+// 10
+[cluehelper_clue_fairyring]
+column=id,int,REQUIRED,INDEXED,CLIENTSIDE
+column=difficulty,int,REQUIRED,CLIENTSIDE
+column=clue_text,string,REQUIRED,CLIENTSIDE
+column=fairyring,int,REQUIRED,CLIENTSIDE
+column=steps,int,int,int,int,REQUIRED,CLIENTSIDE
+column=target,dbrow,REQUIRED,CLIENTSIDE
+column=requirements,dbrow,CLIENTSIDE
+column=region,int,REQUIRED,LIST,CLIENTSIDE
+column=allregions,boolean,CLIENTSIDE
+default=allregions,true
+column=restricted_content,int,CLIENTSIDE
+
+// 11
+[cluehelper_clue_falobard]
+column=id,int,REQUIRED,INDEXED,CLIENTSIDE
+column=difficulty,int,REQUIRED,CLIENTSIDE
+column=clue_text,string,REQUIRED,CLIENTSIDE
+column=target,dbrow,REQUIRED,CLIENTSIDE
+column=requirements,dbrow,REQUIRED,CLIENTSIDE
+column=region,int,REQUIRED,LIST,CLIENTSIDE
+column=allregions,boolean,CLIENTSIDE
+default=allregions,false
+column=restricted_content,int,CLIENTSIDE
+
+// 12
+[cluehelper_clue_hotcold]
+column=id,int,REQUIRED,INDEXED,CLIENTSIDE
+column=difficulty,int,REQUIRED,CLIENTSIDE
+column=target,dbrow,REQUIRED,CLIENTSIDE
+column=requirements,dbrow,CLIENTSIDE
+column=combat_encounter,dbrow,LIST,CLIENTSIDE
+column=region,int,REQUIRED,LIST,CLIENTSIDE
+column=allregions,boolean,CLIENTSIDE
+default=allregions,true
+column=restricted_content,int,CLIENTSIDE
+
+// 13
+[cluehelper_clue_music]
+column=id,int,REQUIRED,INDEXED,CLIENTSIDE
+column=difficulty,int,REQUIRED,CLIENTSIDE
+column=music,dbrow,REQUIRED,CLIENTSIDE
+column=unlock_text,string,REQUIRED,CLIENTSIDE
+column=target,dbrow,REQUIRED,CLIENTSIDE
+column=requirements,dbrow,CLIENTSIDE
+column=region,int,CLIENTSIDE
+default=region,23
+column=allregions,boolean,CLIENTSIDE
+default=allregions,true
+column=restricted_content,int,CLIENTSIDE
+
+// 14
+[cluehelper_clue_skillchallenge]
+column=id,int,REQUIRED,INDEXED,CLIENTSIDE
+column=difficulty,int,REQUIRED,CLIENTSIDE
+column=clue_text,string,REQUIRED,CLIENTSIDE
+column=requirements,dbrow,LIST,CLIENTSIDE
+column=target,dbrow,CLIENTSIDE
+column=region,int,LIST,CLIENTSIDE
+default=region,23
+column=allregions,boolean,CLIENTSIDE
+default=allregions,false
+column=restricted_content,int,CLIENTSIDE
+
+// 15
+[cluehelper_target_npc]
+column=npc,npc,REQUIRED,CLIENTSIDE
+column=fallback_npc,npc,CLIENTSIDE
+column=coord,coord,REQUIRED,CLIENTSIDE
+column=description,string,REQUIRED,CLIENTSIDE
+column=teleport_coord
+column=teleport_restriction_quest
+column=teleport_restriction_skill
+column=teleport_restriction_custom
+
+// 16
+[cluehelper_target_loc]
+column=loc,loc,REQUIRED,CLIENTSIDE
+column=fallback_loc,loc,CLIENTSIDE
+column=coord,coord,REQUIRED,CLIENTSIDE
+column=description,string,REQUIRED,CLIENTSIDE
+column=teleport_coord
+column=teleport_restriction_quest
+column=teleport_restriction_skill
+column=teleport_restriction_custom
+
+// 17
+[cluehelper_target_mapzone]
+column=coord_sw,coord,REQUIRED,CLIENTSIDE
+column=coord_ne,coord,REQUIRED,CLIENTSIDE
+column=description,string,REQUIRED,CLIENTSIDE
+column=teleport_coord
+column=teleport_restriction_quest
+column=teleport_restriction_skill
+column=teleport_restriction_custom
+
+// 18
+[cluehelper_target_coord]
+column=coord,coord,REQUIRED,CLIENTSIDE
+column=description,string,REQUIRED,CLIENTSIDE
+column=description_short,string,CLIENTSIDE
+column=teleport_coord
+column=teleport_restriction_quest
+column=teleport_restriction_skill
+column=teleport_restriction_custom
+
+// 19
+[cluehelper_target_key]
+column=loc,loc,REQUIRED,CLIENTSIDE
+column=loc_coord,coord,REQUIRED,CLIENTSIDE
+column=npcs,npc,REQUIRED,LIST,CLIENTSIDE
+column=key,obj,REQUIRED,CLIENTSIDE
+column=key_coord,coord,REQUIRED,CLIENTSIDE
+column=inv,inv,CLIENTSIDE
+default=inv,inv
+column=count,int,CLIENTSIDE
+default=count,1
+column=description,string,REQUIRED,CLIENTSIDE
+column=teleport_coord
+column=teleport_restriction_quest
+column=teleport_restriction_skill
+column=teleport_restriction_custom
+
+// 20
+[cluehelper_target_kill]
+column=npcs,npc,REQUIRED,LIST,CLIENTSIDE
+column=coord,coord,CLIENTSIDE
+column=description,string,REQUIRED,CLIENTSIDE
+column=teleport_coord
+column=teleport_restriction_quest
+column=teleport_restriction_skill
+column=teleport_restriction_custom
+
+// 21
+[cluehelper_requirement_obj]
+column=description,string,REQUIRED,CLIENTSIDE
+column=item,obj,REQUIRED,LIST,CLIENTSIDE
+column=inv,inv,CLIENTSIDE
+default=inv,inv
+column=count,int,CLIENTSIDE
+default=count,1
+
+// 22
+[cluehelper_requirement_obj_param_trail_item]
+column=description,string,REQUIRED,CLIENTSIDE
+column=item_group,int,REQUIRED,CLIENTSIDE
+
+// 23
+[cluehelper_requirement_quest]
+column=description,string,REQUIRED,CLIENTSIDE
+column=quest,dbrow,REQUIRED,CLIENTSIDE
+column=varstate,int,REQUIRED,CLIENTSIDE
+
+// 24
+[cluehelper_requirement_stat]
+column=stat,stat,REQUIRED,CLIENTSIDE
+column=level,int,REQUIRED,CLIENTSIDE
+
+// 25
+[cluehelper_challenge_question]
+column=question,string,int,REQUIRED,LIST,CLIENTSIDE
+
+// 26
+[cluehelper_challenge_box]
+column=description,string,REQUIRED,CLIENTSIDE
+
+// 27
+[cluehelper_combat_encounter]
+column=description,string,REQUIRED,CLIENTSIDE
+column=npcs,npc,REQUIRED,LIST,CLIENTSIDE
+
+// 28
+[cluehelper_outfit]
+column=description,string,REQUIRED,CLIENTSIDE
+column=wearpos_hat,obj,LIST,CLIENTSIDE
+column=wearpos_back,obj,LIST,CLIENTSIDE
+column=wearpos_front,obj,LIST,CLIENTSIDE
+column=wearpos_rhand,obj,LIST,CLIENTSIDE
+column=wearpos_torso,obj,LIST,CLIENTSIDE
+column=wearpos_lhand,obj,LIST,CLIENTSIDE
+column=wearpos_legs,obj,LIST,CLIENTSIDE
+column=wearpos_hands,obj,LIST,CLIENTSIDE
+column=wearpos_feet,obj,CLIENTSIDE
+column=wearpos_ring,obj,LIST,CLIENTSIDE
+column=wearpos_quiver,obj,CLIENTSIDE
+column=wearpos_param_hat,int,CLIENTSIDE
+column=wearpos_param_back,int,CLIENTSIDE
+column=wearpos_param_front,int,CLIENTSIDE
+column=wearpos_param_rhand,int,CLIENTSIDE
+column=wearpos_param_torso,int,CLIENTSIDE
+column=wearpos_param_lhand,int,CLIENTSIDE
+column=wearpos_param_legs,int,CLIENTSIDE
+column=wearpos_param_hands,int,CLIENTSIDE
+column=wearpos_param_feet,int,CLIENTSIDE
+column=wearpos_param_ring,int,CLIENTSIDE
+column=wearpos_param_quiver,int,CLIENTSIDE
+column=wearpos_param_any,int,CLIENTSIDE
+
+// 29
+[dbtable_29]
+
+// 30
+[fsw_info_fresh_table]
+column=info,string,string,string,REQUIRED,LIST,CLIENTSIDE
+
+// 31
+[fsw_info_normal_table]
+column=info,string,string,string,REQUIRED,LIST,CLIENTSIDE
+
+// 32
+[fsw_points_info_table]
+column=info,graphic,int,int,int,string,string,string,REQUIRED,LIST,CLIENTSIDE
+
+// 33
+[fsw_points_boss_info_table]
+column=info,graphic,string,int,REQUIRED,LIST,CLIENTSIDE
+
+// 34
+[item_transmog]
+column=group,int,REQUIRED,INDEXED,CLIENTSIDE
+column=group_id,int,REQUIRED,INDEXED,CLIENTSIDE
+column=namedobj,namedobj,REQUIRED,INDEXED,CLIENTSIDE
+column=ui_name,string,CLIENTSIDE
+default=ui_name,
+column=ui_examine,string,CLIENTSIDE
+default=ui_examine,
+column=ui_op_name,string,CLIENTSIDE
+default=ui_op_name,
+column=show_when_unavailable,boolean,CLIENTSIDE
+default=show_when_unavailable,false
+
+// 35
+[combination_lock_dataset]
+column=min_length,int,REQUIRED,CLIENTSIDE
+column=max_length,int,REQUIRED,CLIENTSIDE
+column=value_type,int,REQUIRED,CLIENTSIDE
+column=values,dbrow,REQUIRED,LIST,CLIENTSIDE
+column=randomise_start,boolean,CLIENTSIDE
+default=randomise_start,false
+
+// 36
+[combination_lock_values]
+column=string_value,string,LIST,CLIENTSIDE
+column=graphic_value,graphic,LIST,CLIENTSIDE
+
+// 37
+[hair_styles]
+column=name,string,REQUIRED,CLIENTSIDE
+column=player_kit_id_type_a,idkit,REQUIRED,CLIENTSIDE
+column=player_kit_id_type_b,idkit,REQUIRED,CLIENTSIDE
+column=head_model,model,CLIENTSIDE
+default=head_model,model_47771
+column=updo_variant_type_a,idkit,CLIENTSIDE
+column=updo_variant_type_b,idkit,CLIENTSIDE
+
+// 38
+[facial_hair_styles]
+column=name,string,REQUIRED,CLIENTSIDE
+column=player_kit_id_type_a,idkit,REQUIRED,CLIENTSIDE
+column=player_kit_id_type_b,idkit,REQUIRED,CLIENTSIDE
+column=chat_head,model,CLIENTSIDE
+default=chat_head,model_81
+
+// 39
+[omnishop_shop_data]
+column=omnishop_shop_name,string,REQUIRED,CLIENTSIDE
+column=omnishop_shop_inv,inv,CLIENTSIDE
+column=omnishop_shop_currency,dbrow,LIST,CLIENTSIDE
+column=omnishop_shop_filter_titles,enum,CLIENTSIDE
+column=omnishop_shop_purse
+column=omnishop_shop_stock,dbrow,LIST,CLIENTSIDE
+column=omnishop_shop_cost_mod_buy,int,CLIENTSIDE
+default=omnishop_shop_cost_mod_buy,1000
+column=omnishop_shop_cost_mod_sell,int,CLIENTSIDE
+default=omnishop_shop_cost_mod_sell,400
+column=omnishop_shop_cost_mod_haggle,int,CLIENTSIDE
+default=omnishop_shop_cost_mod_haggle,0
+column=omnishop_shop_cost_currency,dbrow,CLIENTSIDE
+default=omnishop_shop_cost_currency,currency_coins
+column=omnishop_shop_info_title,string,REQUIRED,CLIENTSIDE
+column=omnishop_shop_info_intro_desc,string,CLIENTSIDE
+default=omnishop_shop_info_intro_desc,
+column=omnishop_shop_info_instructions,string,CLIENTSIDE
+column=omnishop_shop_main_op_text,string,CLIENTSIDE
+default=omnishop_shop_main_op_text,Buy
+column=omnishop_shop_side_op_text,string,CLIENTSIDE
+default=omnishop_shop_side_op_text,Sell
+column=omnishop_shop_cost_hide,boolean,CLIENTSIDE
+default=omnishop_shop_cost_hide,false
+column=omnishop_shop_allow_selling,int,CLIENTSIDE
+default=omnishop_shop_allow_selling,1
+column=omnishop_shop_show_stock,boolean,CLIENTSIDE
+default=omnishop_shop_show_stock,true
+column=omnishop_shop_show_cost_in_info,boolean,CLIENTSIDE
+default=omnishop_shop_show_cost_in_info,true
+column=omnishop_shop_debounce_purchase_buttons,boolean,CLIENTSIDE
+default=omnishop_shop_debounce_purchase_buttons,true
+column=omnishop_buy_q1,int,CLIENTSIDE
+default=omnishop_buy_q1,1
+column=omnishop_buy_q2,int,CLIENTSIDE
+default=omnishop_buy_q2,2
+column=omnishop_buy_q3,int,CLIENTSIDE
+default=omnishop_buy_q3,3
+column=omnishop_buy_q4,int,CLIENTSIDE
+default=omnishop_buy_q4,4
+
+// 40
+[omnishop_stock_data]
+column=omnishop_stock_obj,namedobj,REQUIRED,CLIENTSIDE
+column=omnishop_stock_alternateobj,namedobj,CLIENTSIDE
+column=omnishop_stock_displayobj,obj,CLIENTSIDE
+column=omnishop_stock_toggle_var
+column=omnishop_stock_toggle_var_owned_state
+column=omnishop_stock_reclaimable
+column=omnishop_stock_filter_id,int,LIST,CLIENTSIDE
+column=omnishop_stock_cost,dbrow,int,LIST,CLIENTSIDE
+column=omnishop_stock_cost_mod_buy,int,CLIENTSIDE
+default=omnishop_stock_cost_mod_buy,^min_32bit_int
+column=omnishop_stock_cost_mod_sell,int,CLIENTSIDE
+default=omnishop_stock_cost_mod_sell,^min_32bit_int
+column=omnishop_stock_cost_mod_haggle,int,CLIENTSIDE
+default=omnishop_stock_cost_mod_haggle,^min_32bit_int
+column=omnishop_stock_transaction_multiplier,int,CLIENTSIDE
+default=omnishop_stock_transaction_multiplier,1
+column=omnishop_stock_restricted,int,CLIENTSIDE
+default=omnishop_stock_restricted,0
+column=omnishop_stock_restricted_category,int,CLIENTSIDE
+default=omnishop_stock_restricted_category,0
+column=omnishop_stock_restricted_uim,int,CLIENTSIDE
+default=omnishop_stock_restricted_uim,0
+column=omnishop_stock_max_purchase,int,CLIENTSIDE
+default=omnishop_stock_max_purchase,0
+column=omnishop_stock_hide_count,boolean,CLIENTSIDE
+default=omnishop_stock_hide_count,false
+column=omnishop_stock_show_unlimited,int,CLIENTSIDE
+default=omnishop_stock_show_unlimited,0
+column=omnishop_stock_buyable,boolean,CLIENTSIDE
+default=omnishop_stock_buyable,true
+column=omnishop_stock_sellable,boolean,CLIENTSIDE
+default=omnishop_stock_sellable,false
+column=omnishop_stock_sold_noted,boolean,CLIENTSIDE
+default=omnishop_stock_sold_noted,false
+column=omnishop_stock_view_only,boolean,CLIENTSIDE
+default=omnishop_stock_view_only,false
+column=omnishop_stock_name_override,string,CLIENTSIDE
+default=omnishop_stock_name_override,
+column=omnishop_stock_description_dynamic,dbrow,CLIENTSIDE
+column=omnishop_stock_use_shortname,boolean,CLIENTSIDE
+default=omnishop_stock_use_shortname,false
+column=omnishop_stock_shortname,string,CLIENTSIDE
+
+// 41
+[omnishop_currency_data]
+column=omnishop_currency_obj,namedobj,LIST,CLIENTSIDE
+column=omnishop_currency_name_singular,string,REQUIRED,CLIENTSIDE
+column=omnishop_currency_name_plural,string,REQUIRED,CLIENTSIDE
+column=omnishop_currency_graphic,graphic,graphic,CLIENTSIDE
+
+// 42
+[dbtable_42]
+
+// 43
+[dbtable_43]
+
+// 44
+[music]
+column=sortname,string,REQUIRED,CLIENTSIDE
+column=displayname,string,REQUIRED,CLIENTSIDE
+column=unlockhint,string,CLIENTSIDE
+default=unlockhint,somewhere.
+column=duration,int,REQUIRED,CLIENTSIDE
+column=midi,midi,REQUIRED,CLIENTSIDE
+column=variable,int,int,INDEXED,CLIENTSIDE
+default=variable,-1,-1
+column=automatic_unlock,boolean,CLIENTSIDE
+default=automatic_unlock,false
+column=area,int,LIST,INDEXED,CLIENTSIDE
+column=area_default,int,INDEXED,CLIENTSIDE
+column=hidden,boolean,INDEXED,CLIENTSIDE
+default=hidden,false
+column=holiday,int,INDEXED,CLIENTSIDE
+default=holiday,-1
+column=secondary_track,dbrow,CLIENTSIDE
+column=parent_track,dbrow,CLIENTSIDE
+column=release_type,int,INDEXED,CLIENTSIDE
+default=release_type,1
+column=restricted_content,int,CLIENTSIDE
+
+// 45
+[dbtable_45]
+
+// 46
+[dbtable_46]
+
+// 47
+[dbtable_47]
+
+// 48
+[dbtable_48]
+
+// 49
+[dbtable_49]
+
+// 50
+[dbtable_50]
+
+// 51
+[dbtable_51]
+
+// 52
+[dbtable_52]
+
+// 53
+[dbtable_53]
+
+// 54
+[dbtable_54]
+
+// 55
+[dbtable_55]
+
+// 56
+[dbtable_56]
+
+// 57
+[dbtable_57]
+
+// 58
+[dbtable_58]
+
+// 59
+[dbtable_59]
+
+// 60
+[dbtable_60]
+
+// 61
+[speedrun]
+column=quest,dbrow,REQUIRED,CLIENTSIDE
+column=speedrun_state,int,INDEXED,CLIENTSIDE
+default=speedrun_state,0
+column=speedrun_trophy_times,int,int,LIST,CLIENTSIDE
+default=speedrun_trophy_times,0,0
+column=speedrun_item_unlocks,inv,namedobj,int,REQUIRED,LIST,CLIENTSIDE
+column=speedrun_quest_unlocks,dbrow,LIST,CLIENTSIDE
+column=speedrun_stat_unlocks,stat,int,REQUIRED,LIST,CLIENTSIDE
+column=speedrun_combat_stats_unlock,int,CLIENTSIDE
+default=speedrun_combat_stats_unlock,1
+column=speedrun_poh_location,int,CLIENTSIDE
+default=speedrun_poh_location,-1
+
+// 62
+[clan_setting_options_list]
+column=clan_setting_title,string,REQUIRED,CLIENTSIDE
+column=clan_setting_option,int,string,graphic,REQUIRED,LIST,CLIENTSIDE
+column=clan_setting_entry_height,int,CLIENTSIDE
+default=clan_setting_entry_height,25
+column=clan_setting_mobile_entry_height,int,CLIENTSIDE
+default=clan_setting_mobile_entry_height,40
+column=clan_setting_icon_size,int,CLIENTSIDE
+default=clan_setting_icon_size,13
+
+// 63
+[dbtable_63]
+
+// 64
+[quetzal]
+column=id,int,REQUIRED,INDEXED,CLIENTSIDE
+column=name,string,REQUIRED,CLIENTSIDE
+column=coord,coord,REQUIRED,CLIENTSIDE
+column=if_model,model,REQUIRED,CLIENTSIDE
+column=if_x_pos,int,CLIENTSIDE
+default=if_x_pos,0
+column=if_y_pos,int,CLIENTSIDE
+default=if_y_pos,0
+column=auto_unlocked,boolean,REQUIRED,CLIENTSIDE
+column=npc
+column=loc
+
+// 65
+[torso_styles]
+column=name,string,REQUIRED,CLIENTSIDE
+column=player_kit_id_type_a,idkit,REQUIRED,CLIENTSIDE
+column=player_kit_id_type_b,idkit,REQUIRED,CLIENTSIDE
+column=torso_model_type_a_1,model,CLIENTSIDE
+default=torso_model_type_a_1,model_28515
+column=torso_model_type_a_2,model,CLIENTSIDE
+column=torso_model_type_b_1,model,CLIENTSIDE
+default=torso_model_type_b_1,model_18554
+column=torso_model_type_b_2,model,CLIENTSIDE
+
+// 66
+[sleeve_styles]
+column=name,string,REQUIRED,CLIENTSIDE
+column=player_kit_id_type_a,idkit,REQUIRED,CLIENTSIDE
+column=player_kit_id_type_b,idkit,REQUIRED,CLIENTSIDE
+column=sleeve_model_type_a,model,CLIENTSIDE
+default=sleeve_model_type_a,model_26632
+column=sleeve_model_type_b,model,CLIENTSIDE
+default=sleeve_model_type_b,model_3476
+
+// 67
+[legging_styles]
+column=name,string,REQUIRED,CLIENTSIDE
+column=player_kit_id_type_a,idkit,REQUIRED,CLIENTSIDE
+column=player_kit_id_type_b,idkit,REQUIRED,CLIENTSIDE
+column=legging_model_type_a,model,CLIENTSIDE
+default=legging_model_type_a,model_28285
+column=legging_model_type_b,model,CLIENTSIDE
+default=legging_model_type_b,model_14423
+
+// 68
+[shoe_styles]
+column=name,string,REQUIRED,CLIENTSIDE
+column=player_kit_id_type_a,idkit,REQUIRED,CLIENTSIDE
+column=player_kit_id_type_b,idkit,REQUIRED,CLIENTSIDE
+column=shoe_model_type_a,model,CLIENTSIDE
+default=shoe_model_type_a,model_43879
+column=shoe_model_type_b,model,CLIENTSIDE
+default=shoe_model_type_b,model_43877
+
+// 69
+[hand_styles]
+column=name,string,REQUIRED,CLIENTSIDE
+column=player_kit_id_type_a,idkit,REQUIRED,CLIENTSIDE
+column=player_kit_id_type_b,idkit,REQUIRED,CLIENTSIDE
+column=hand_model_type_a,model,CLIENTSIDE
+default=hand_model_type_a,model_176
+column=hand_model_type_b,model,CLIENTSIDE
+default=hand_model_type_b,model_353
+
+// 70
+[dbtable_70]
+
+// 71
+[dbtable_71]
+
+// 72
+[pendant_of_ates_teleports]
+column=id,int,REQUIRED,INDEXED,CLIENTSIDE
+column=teleport_name,string,REQUIRED,CLIENTSIDE
+column=teleport_coord,coord,REQUIRED,CLIENTSIDE
+column=teleport_if_layer,component,REQUIRED,CLIENTSIDE
+
+// 73
+[dbtable_73]
+
+// 74
+[dbtable_74]
+
+// 75
+[dbtable_75]
+
+// 76
+[dynamic_builders_demo_sets]
+column=button_styles,struct,int,int,string,boolean,REQUIRED,LIST,CLIENTSIDE
+
+// 77
+[prepot_device_loadout_ui]
+column=loadout_id,int,REQUIRED,INDEXED,CLIENTSIDE
+column=container_com,component,REQUIRED,CLIENTSIDE
+column=contents_com,component,REQUIRED,INDEXED,CLIENTSIDE
+column=load_btn_com,component,REQUIRED,CLIENTSIDE
+column=save_btn_com,component,REQUIRED,CLIENTSIDE
+
+// 78
+[combat_interface_weapon_category]
+column=id,int,REQUIRED,INDEXED,CLIENTSIDE
+column=button,int,string,string,graphic,REQUIRED,LIST,CLIENTSIDE
+
+// 79
+[hiscores_skill_info]
+column=skillname,string,REQUIRED,CLIENTSIDE
+column=skillid,int,REQUIRED,CLIENTSIDE
+column=skillicon,graphic,REQUIRED,CLIENTSIDE
+
+// 80
+[hiscores_activity_info]
+column=activityvarp,varp,REQUIRED,CLIENTSIDE
+column=activityname,string,REQUIRED,CLIENTSIDE
+column=activityicon,graphic,REQUIRED,CLIENTSIDE
+
+// 81
+[hiscores_bosses_info]
+column=bossname,string,REQUIRED,CLIENTSIDE
+column=bossicon,graphic,REQUIRED,CLIENTSIDE
+column=bossvarp,varp,REQUIRED,CLIENTSIDE
+
+// 82
+[region_data]
+column=region_id,int,REQUIRED,INDEXED,CLIENTSIDE
+column=name,string,REQUIRED,CLIENTSIDE
+column=map_graphic,graphic,CLIENTSIDE
+column=map_component,component,CLIENTSIDE
+column=name_component,component,CLIENTSIDE
+column=shield_component,component,CLIENTSIDE
+column=map_shield_sprite,graphic,CLIENTSIDE
+column=map_shield_sprite_highlighted,graphic,CLIENTSIDE
+column=map_shield_sprite_small,graphic,CLIENTSIDE
+column=map_name_sprite,graphic,CLIENTSIDE
+column=map_name_sprite_highlighted,graphic,CLIENTSIDE
+column=map_slideshow,enum,CLIENTSIDE
+column=area_info,struct,CLIENTSIDE
+column=area_teleport_coord,coord,CLIENTSIDE
+
+// 83
+[toggle_list_interface]
+column=title,string,REQUIRED,CLIENTSIDE
+column=info,string,obj,REQUIRED,LIST,CLIENTSIDE
+column=disable_on_leagues,boolean,REQUIRED,CLIENTSIDE
+
+// 85
+[leagues_echo_bosses]
+column=echo_orb_droprate,int,REQUIRED,CLIENTSIDE
+column=echo_orb_object,namedobj,REQUIRED,CLIENTSIDE
+column=unique_drop,namedobj,REQUIRED,LIST,CLIENTSIDE
+column=unique_drop_rate,int,REQUIRED,LIST,CLIENTSIDE
+column=ca_data,struct,REQUIRED,CLIENTSIDE
+column=description,string,REQUIRED,CLIENTSIDE
+column=difficulty,int,REQUIRED,CLIENTSIDE
+column=region,int,REQUIRED,INDEXED,CLIENTSIDE
+column=name,string,REQUIRED,CLIENTSIDE
+column=requirements,string,CLIENTSIDE
+column=disabled,boolean,CLIENTSIDE
+default=disabled,false
+
+// 86
+[dbtable_86]
+
+// 87
+[dbtable_87]
+
+// 88
+[synth]
+column=name,string,REQUIRED,CLIENTSIDE
+column=sub_menu,dbrow,LIST,CLIENTSIDE
+column=synth,string,synth,LIST,CLIENTSIDE
+column=parent_directory,dbrow,CLIENTSIDE
+
+// 89
+[fairyring]
+column=id,int,REQUIRED,INDEXED,CLIENTSIDE
+column=multiloc_state,int,REQUIRED,CLIENTSIDE
+column=dest_coord,coord,REQUIRED,INDEXED,CLIENTSIDE
+column=code,string,REQUIRED,CLIENTSIDE
+column=text_component,component,REQUIRED,INDEXED,CLIENTSIDE
+column=fave_icon_component,component,REQUIRED,CLIENTSIDE
+column=mapelement,mapelement,REQUIRED,INDEXED,CLIENTSIDE
+column=mapelement_tooltip,string,REQUIRED,CLIENTSIDE
+column=desc,string,CLIENTSIDE
+default=desc,
+column=apparition_npc,npc,CLIENTSIDE
+column=show_apparition,boolean,CLIENTSIDE
+default=show_apparition,true
+column=no_staff_return,boolean,CLIENTSIDE
+default=no_staff_return,false
+
+// 90
+[dbtable_90]
+
+// 91
+[multirunes]
+column=base_rune,obj,REQUIRED,INDEXED,CLIENTSIDE
+column=combo_and_alternative_runes,namedobj,obj,REQUIRED,CLIENTSIDE
+
+// 92
+[dbtable_92]
+
+// 93
+[dbtable_93]
+
+// 94
+[dbtable_94]
+
+// 95
+[dbtable_95]
+
+// 96
+[dbtable_96]
+
+// 97
+[dbtable_97]
+
+// 98
+[dbtable_98]
+
+// 99
+[dbtable_99]
+
+// 100
+[dbtable_100]
+
+// 101
+[jigsaw]
+column=piece,model,int,int,REQUIRED,LIST,CLIENTSIDE
+column=piece_start_position,int,int,REQUIRED,LIST,CLIENTSIDE
+column=backing,model,REQUIRED,CLIENTSIDE
+column=piece_name,string,CLIENTSIDE
+default=piece_name,Piece
+column=snap_leeway,int,REQUIRED,CLIENTSIDE
+column=piece_zoom,int,CLIENTSIDE
+default=piece_zoom,300
+column=piece_size_x,int,CLIENTSIDE
+default=piece_size_x,50
+column=piece_size_y,int,CLIENTSIDE
+default=piece_size_y,50
+column=preview,model,int,int,int,REQUIRED,CLIENTSIDE
+
+// 102
+[dbtable_102]
+
+// 103
+[greenman_mask]
+column=mask_object,namedobj,REQUIRED,INDEXED,CLIENTSIDE
+column=leaf_required,obj,INDEXED,CLIENTSIDE
+column=leaf_required_amount,int,CLIENTSIDE
+column=unlocked_bit,int,INDEXED,CLIENTSIDE
+
+// 104
+[dbtable_104]
+
+// 105
+[dbtable_105]
+
+// 106
+[dbtable_106]
+
+// 107
+[dbtable_107]
+
+// 108
+[dbtable_108]
+
+// 109
+[dbtable_109]
+
+// 110
+[furniture]
+column=model_obj,obj,REQUIRED,CLIENTSIDE
+column=name,string,REQUIRED,CLIENTSIDE
+column=material_cost,obj,int,REQUIRED,LIST,CLIENTSIDE
+column=level_requirement,stat,int,REQUIRED,LIST,CLIENTSIDE
+column=build_animation_style
+column=hidden_in_build_menu,int,CLIENTSIDE
+default=hidden_in_build_menu,0
+column=upgrade_source_relative,int,CLIENTSIDE
+column=upgrade_source_absolute,int,CLIENTSIDE
+column=staircase_direction
+column=flatpack
+
+// 111
+[poh_room]
+column=name,string,REQUIRED,CLIENTSIDE
+column=name_uppercase,string,REQUIRED,CLIENTSIDE
+column=cost,int,REQUIRED,CLIENTSIDE
+column=room_type,int,REQUIRED,INDEXED,CLIENTSIDE
+column=level_requirement,stat,int,REQUIRED,CLIENTSIDE
+column=source_offset,int,int,REQUIRED,CLIENTSIDE
+column=door_locations,int,LIST,CLIENTSIDE
+default=door_locations,2
+column=hotspot,dbrow,LIST,CLIENTSIDE
+column=floor_restriction,int,CLIENTSIDE
+default=floor_restriction,0
+column=has_roof,int,CLIENTSIDE
+default=has_roof,1
+column=room_obj,obj,REQUIRED,CLIENTSIDE
+column=button,component,REQUIRED,CLIENTSIDE
+
+// 112
+[poh_hotspot]
+column=builddata,dbrow,LIST,CLIENTSIDE
+
+// 113
+[slayer_task]
+column=id,int,REQUIRED,INDEXED,CLIENTSIDE
+column=min_comlevel,int,CLIENTSIDE
+default=min_comlevel,0
+column=min_stat_requirement_all,int,stat,LIST,CLIENTSIDE
+column=min_stat_requirement_any,int,stat,LIST,CLIENTSIDE
+column=leagues_min_comlevel,int,CLIENTSIDE
+default=leagues_min_comlevel,0
+column=leagues_max_comlevel,int,CLIENTSIDE
+default=leagues_max_comlevel,126
+column=quests_required_all
+column=quests_required_any
+column=regions,int,REQUIRED,LIST,INDEXED,CLIENTSIDE
+column=name_lowercase,string,REQUIRED,CLIENTSIDE
+column=name_uppercase,string,REQUIRED,CLIENTSIDE
+column=slayer_tip
+column=twisted_min_comlevel
+column=equipment_required
+column=task_sublist
+column=extension_min_max,dbrow,int,int,CLIENTSIDE
+column=extension_additive,dbrow,int,int,CLIENTSIDE
+column=unlock_weighting,dbrow,int,CLIENTSIDE
+column=block_unlock,dbrow,CLIENTSIDE
+column=restricted_content,int,CLIENTSIDE
+
+// 114
+[slayer_master_task]
+column=master_id,int,REQUIRED,INDEXED,CLIENTSIDE
+column=task,dbrow,REQUIRED,INDEXED,CLIENTSIDE
+column=weight,int,REQUIRED,CLIENTSIDE
+column=min_amount,int,REQUIRED,CLIENTSIDE
+column=max_amount,int,REQUIRED,CLIENTSIDE
+column=areas,dbrow,LIST,CLIENTSIDE
+column=task_unlock,dbrow,CLIENTSIDE
+column=modifier,int,int,int,LIST,CLIENTSIDE
+column=skill_guide_icon,obj,CLIENTSIDE
+default=skill_guide_icon,slayerguide_crawlinghand
+
+// 115
+[slayer_area]
+column=area_id,int,REQUIRED,INDEXED,CLIENTSIDE
+column=world_region
+column=area_text,string,REQUIRED,CLIENTSIDE
+column=area_name_in_helper,string,REQUIRED,CLIENTSIDE
+column=area_hint,string,REQUIRED,CLIENTSIDE
+column=min_stat_requirement_all
+column=min_stat_requirement_any
+column=quests_required_all
+column=restricted_content,int,CLIENTSIDE
+
+// 116
+[slayer_task_sublist]
+column=subtable_id,int,REQUIRED,INDEXED,CLIENTSIDE
+column=task_subtable_id,int,REQUIRED,INDEXED,CLIENTSIDE
+column=slayer_master_exclusive
+column=exclude_slayer_master
+column=task,dbrow,REQUIRED,CLIENTSIDE
+
+// 117
+[slayer_unlock]
+column=bit,int,REQUIRED,INDEXED,CLIENTSIDE
+column=cost,int,REQUIRED,CLIENTSIDE
+column=icon,obj,REQUIRED,CLIENTSIDE
+column=name,string,REQUIRED,CLIENTSIDE
+column=description,string,REQUIRED,CLIENTSIDE
+column=refundable,boolean,CLIENTSIDE
+default=refundable,false
+column=list_position,int,int,REQUIRED,INDEXED,CLIENTSIDE
+column=related_task,dbrow,LIST,CLIENTSIDE
+
+// 118
+[action]
+column=action_name,string,REQUIRED,CLIENTSIDE
+column=action_desc,string,CLIENTSIDE
+column=action_display_graphic,graphic,CLIENTSIDE
+column=action_display_object,obj,CLIENTSIDE
+column=action_display_desc,string,string,LIST,CLIENTSIDE
+column=action_display_show_derived_desc,boolean,CLIENTSIDE
+default=action_display_show_derived_desc,true
+column=repeatable
+column=zone
+column=custom_tracking,boolean,CLIENTSIDE
+default=custom_tracking,false
+column=boss_kill,npc,LIST,INDEXED,CLIENTSIDE
+column=boss_kill_category,category,INDEXED,CLIENTSIDE
+column=boss_kill_extras,boolean,boolean,CLIENTSIDE
+default=boss_kill_extras,false,false
+column=npc_kill,npc,LIST,INDEXED,CLIENTSIDE
+column=npc_kill_category,category,LIST,INDEXED,CLIENTSIDE
+column=npc_kill_slayer_category,int,INDEXED,CLIENTSIDE
+column=equip_item,obj,LIST,INDEXED,CLIENTSIDE
+column=total_level,int,INDEXED,CLIENTSIDE
+column=level,stat,int,INDEXED,CLIENTSIDE
+column=collection_generic,obj,LIST,INDEXED,CLIENTSIDE
+column=collection_specific,struct,INDEXED,CLIENTSIDE
+column=loot_drop,obj,LIST,INDEXED,CLIENTSIDE
+column=loot_drop_specific_npc,npc,INDEXED,CLIENTSIDE
+column=quest,dbrow,INDEXED,CLIENTSIDE
+column=mine_ore,obj,LIST,INDEXED,CLIENTSIDE
+column=catch_fish,obj,INDEXED,CLIENTSIDE
+column=hunter,obj,boolean,LIST,INDEXED,CLIENTSIDE
+column=poh_build,dbrow,INDEXED,CLIENTSIDE
+column=poh_set_portal,int,INDEXED,CLIENTSIDE
+column=create_item,obj,INDEXED,CLIENTSIDE
+column=chop_logs,obj,INDEXED,CLIENTSIDE
+column=leagues_task,dbrow,INDEXED,CLIENTSIDE
+column=child_action,dbrow,LIST,INDEXED,CLIENTSIDE
+column=action_difficulty,int,INDEXED,CLIENTSIDE
+default=action_difficulty,-1
+column=league_tracking_id,int,CLIENTSIDE
+default=league_tracking_id,-1
+column=in_current_league,boolean,INDEXED,CLIENTSIDE
+default=in_current_league,false
+column=category,int,INDEXED,CLIENTSIDE
+default=category,-1
+column=task_area,int,INDEXED,CLIENTSIDE
+default=task_area,-1
+column=worldfirst_flags_broadcast
+column=worldflags_broadcast
+
+// 119
+[bingo_events]
+column=grid,dbrow,REQUIRED,INDEXED,CLIENTSIDE
+column=event_name,string,CLIENTSIDE
+default=event_name,Grid Master
+column=event_end,int,REQUIRED,CLIENTSIDE
+column=reward_league_relics,enum,REQUIRED,CLIENTSIDE
+column=reward_once_per_event_count
+column=event_point_object_grant
+column=event_point_object_grant_negative
+column=event_maingame_reward,namedobj,int,int,REQUIRED,LIST,CLIENTSIDE
+
+// 120
+[bingo_grids]
+column=grid_layout,int,REQUIRED,CLIENTSIDE
+column=bingo_points_to_progress,int,CLIENTSIDE
+default=bingo_points_to_progress,0
+column=challenge,dbrow,int,int,int,REQUIRED,LIST,INDEXED,CLIENTSIDE
+column=reward_selection,dbrow,REQUIRED,LIST,CLIENTSIDE
+
+// 121
+[reward_selection]
+column=reward,dbrow,LIST,CLIENTSIDE
+column=display_graphic,graphic,CLIENTSIDE
+column=display_object,obj,CLIENTSIDE
+
+// 122
+[reward]
+column=name,string,CLIENTSIDE
+default=name,Reward
+column=desc,string,CLIENTSIDE
+column=show_derived_desc,boolean,CLIENTSIDE
+default=show_derived_desc,false
+column=display_graphic,graphic,CLIENTSIDE
+column=display_object,obj,CLIENTSIDE
+column=xp_boost_percentage_all_stat,int,CLIENTSIDE
+column=xp_boost_percentage,stat,int,CLIENTSIDE
+column=quest_unlock,dbrow,LIST,CLIENTSIDE
+column=object,namedobj,int,LIST,INDEXED,CLIENTSIDE
+column=event_genilamp_objvars
+column=achievement_diary_unlock,int,CLIENTSIDE
+column=combat_achievement_unlock,int,CLIENTSIDE
+column=league_relic,struct,INDEXED,CLIENTSIDE
+column=combat_mastery_tier,int,int,LIST,CLIENTSIDE
+column=reclaimable,boolean,INDEXED,CLIENTSIDE
+default=reclaimable,false
+column=once_per_event,boolean,CLIENTSIDE
+default=once_per_event,false
+column=confirm_dialogue
+column=confirm_warning_text
+column=grant_article
+column=unlock_spotanim
+
+// 123
+[teleport_generic]
+column=name,string,REQUIRED,CLIENTSIDE
+column=destination
+column=bespoke_requirements
+column=bespoke_sideeffects
+column=forced_alternate_destination
+column=quest_requirement_partial
+column=quest_requirement_full
+column=skill_requirement
+column=region
+
+// 124
+[poll_filters]
+column=category,boolean,REQUIRED,INDEXED,CLIENTSIDE
+column=id,int,REQUIRED,INDEXED,CLIENTSIDE
+column=opbase,string,REQUIRED,CLIENTSIDE
+column=icon,graphic,REQUIRED,CLIENTSIDE
+column=desc,string,CLIENTSIDE
+default=desc,
+
+// 125
+[ui_highlighting_fx_pulse]
+column=transparency_range,int,int,CLIENTSIDE
+default=transparency_range,220,0
+column=step_duration,int,CLIENTSIDE
+default=step_duration,30
+column=use_global_time,boolean,CLIENTSIDE
+default=use_global_time,true
+
+// 126
+[ui_highlighting_style_border]
+column=width,int,CLIENTSIDE
+default=width,1
+column=colour,int,CLIENTSIDE
+default=colour,65535
+column=padding,int,CLIENTSIDE
+default=padding,0
+column=fx,dbrow,REQUIRED,CLIENTSIDE
+
+// 127
+[dbtable_127]
+
+// 128
+[music_area_group]
+column=area,int,REQUIRED,LIST,INDEXED,CLIENTSIDE
+
+// 129
+[amenity]
+column=print_name,string,REQUIRED,CLIENTSIDE
+column=inline_name
+column=behaviour_id
+column=statreq
+column=materials
+column=needs_hammer
+column=needs_saw
+column=materials_xp_scale
+column=build_xp
+column=hammer_anim
+column=custom_anim
+column=dummyobj,obj,REQUIRED,CLIENTSIDE
+
+// 130
+[npc_contact]
+column=id,int,REQUIRED,INDEXED,CLIENTSIDE
+column=contact_id,int,REQUIRED,CLIENTSIDE
+column=name,string,REQUIRED,CLIENTSIDE
+column=head_model,model,REQUIRED,CLIENTSIDE
+column=zoom,int,REQUIRED,CLIENTSIDE
+column=y_angle,int,REQUIRED,CLIENTSIDE
+column=alt_name,string,CLIENTSIDE
+default=alt_name,
+column=alt_head_model,model,CLIENTSIDE
+column=alt_zoom,int,CLIENTSIDE
+column=alt_y_angle,int,CLIENTSIDE
+
+// 131
+[slayer_modifiers]
+column=id,int,REQUIRED,INDEXED,CLIENTSIDE
+column=name,string,REQUIRED,CLIENTSIDE
+column=description,string,REQUIRED,CLIENTSIDE
+column=requirement,int,REQUIRED,CLIENTSIDE
+column=sprite,graphic,CLIENTSIDE
+default=sprite,"icon_slayer_modifiers01_25x25,0"
+
+// 132
+[puppy_colours]
+column=name,string,REQUIRED,CLIENTSIDE
+column=puppy_selection,model,REQUIRED,LIST,CLIENTSIDE
+column=puppy_object
+column=colour_names,string,REQUIRED,LIST,CLIENTSIDE
+column=colour_option,int,REQUIRED,LIST,CLIENTSIDE
+column=dog_model,model,REQUIRED,CLIENTSIDE
+column=large,boolean,REQUIRED,CLIENTSIDE
+column=free_unlock,boolean,CLIENTSIDE
+column=unlock_bit,int,CLIENTSIDE
+column=location_hint,string,CLIENTSIDE
+
+// 133
+[pvp_tutorial]
+column=type,int,REQUIRED,CLIENTSIDE
+column=title,string,REQUIRED,CLIENTSIDE
+column=short_description,string,REQUIRED,CLIENTSIDE
+column=modified_stats,stat,int,int,REQUIRED,LIST,CLIENTSIDE
+column=modified_items,inv,int,namedobj,int,LIST,CLIENTSIDE
+column=wipeitem_onexit,boolean,REQUIRED,CLIENTSIDE
+
+// 134
+[dynamic_table_theme]
+column=divider_colour,int,CLIENTSIDE
+default=divider_colour,7960953
+column=divider_width,int,CLIENTSIDE
+default=divider_width,1
+column=row_bg_transparency,int,int,CLIENTSIDE
+default=row_bg_transparency,245,230
+column=scrollbar_vertical_sprites,graphic,graphic,graphic,graphic,graphic,graphic,CLIENTSIDE
+default=scrollbar_vertical_sprites,"scrollbar_dragger_v2,3","scrollbar_dragger_v2,0","scrollbar_dragger_v2,1","scrollbar_dragger_v2,2","scrollbar_v2,0","scrollbar_v2,1"
+column=scrollbar_horizontal_sprites,graphic,graphic,graphic,graphic,graphic,graphic,CLIENTSIDE
+default=scrollbar_horizontal_sprites,"scrollbar_dragger_horizontal_v2,3","scrollbar_dragger_horizontal_v2,2","scrollbar_dragger_horizontal_v2,1","scrollbar_dragger_horizontal_v2,0","scrollbar_v2,2","scrollbar_v2,3"
+
+// 135
+[dbtable_135]
+
+// 136
+[dbtable_136]
+
+// 137
+[dbtable_137]
+
+// 138
+[dbtable_138]
+
+// 139
+[dbtable_139]
+
+// 140
+[dbtable_140]
+
+// 141
+[dbtable_141]
+
+// 142
+[fletching_blowpipe_crafting]
+column=level_required,int,CLIENTSIDE
+default=level_required,1
+column=xp_given,int,REQUIRED,CLIENTSIDE
+column=log_resource,namedobj,REQUIRED,CLIENTSIDE
+column=log_quantity,int,CLIENTSIDE
+default=log_quantity,1
+column=secondary_resource,namedobj,CLIENTSIDE
+column=secondary_quantity,int,CLIENTSIDE
+default=secondary_quantity,0
+
+// 143
+[sailing_bt_trial_core]
+column=trial_id
+column=trial_name,string,REQUIRED,CLIENTSIDE
+column=sailing_req
+column=crewmates_allowed
+column=collectable_bonus_xp
+column=collectable_interaction_range
+column=petrate
+column=paint_odds
+column=tracker_icon1,graphic,REQUIRED,CLIENTSIDE
+column=tracker_icon2,graphic,REQUIRED,CLIENTSIDE
+column=tracker_icon3,graphic,CLIENTSIDE
+column=tracker_icon4,graphic,CLIENTSIDE
+column=primary_req_desc,string,REQUIRED,CLIENTSIDE
+column=secondary_req_desc,string,REQUIRED,CLIENTSIDE
+column=trial_boundary_sw
+column=trial_boundary_ne
+column=trial_boundary_area
+column=trial_start_coord
+column=trial_start_facingangle
+column=trial_hintarrow_initial
+column=collectable_loc
+column=collectable_obj
+column=rank_data,int,int,int,int,int,REQUIRED,LIST,CLIENTSIDE
+column=reward_swordfish,namedobj,REQUIRED,CLIENTSIDE
+column=reward_shark,namedobj,REQUIRED,CLIENTSIDE
+column=reward_marlin,namedobj,REQUIRED,CLIENTSIDE
+
+// 144
+[dbtable_144]
+
+// 145
+[dbtable_145]
+
+// 146
+[dbtable_146]
+
+// 147
+[boat_location_sprite_data]
+column=location,int,REQUIRED,INDEXED,CLIENTSIDE
+column=sprite,graphic,REQUIRED,CLIENTSIDE
+column=name,string,REQUIRED,CLIENTSIDE
+
+// 148
+[boat_facilities_default_sprite_data]
+column=facility_subtype,int,INDEXED,CLIENTSIDE
+column=sprite,graphic,REQUIRED,CLIENTSIDE
+
+// 149
+[boat_selection_type]
+column=type,int,REQUIRED,INDEXED,CLIENTSIDE
+column=title,string,REQUIRED,CLIENTSIDE
+column=selection_text,string,CLIENTSIDE
+default=selection_text,Select
+column=selection_enabled,boolean,CLIENTSIDE
+default=selection_enabled,true
+column=show_recent_boat,boolean,CLIENTSIDE
+default=show_recent_boat,true
+column=show_retrieval_cost,boolean,CLIENTSIDE
+default=show_retrieval_cost,false
+column=show_boat_health,boolean,CLIENTSIDE
+default=show_boat_health,true
+column=show_empty_boat_slots,boolean,CLIENTSIDE
+default=show_empty_boat_slots,true
+column=show_cargo_hold,boolean,CLIENTSIDE
+default=show_cargo_hold,true
+column=bottled_ships_not_allowed,boolean,CLIENTSIDE
+default=bottled_ships_not_allowed,false
+column=capsized_ships_not_allowed,boolean,CLIENTSIDE
+default=capsized_ships_not_allowed,false
+column=lost_ships_not_allowed,boolean,CLIENTSIDE
+default=lost_ships_not_allowed,false
+column=only_boats_at_current_port,boolean,CLIENTSIDE
+default=only_boats_at_current_port,false
+column=requires_teleport_focus,boolean,CLIENTSIDE
+default=requires_teleport_focus,false
+column=requires_greater_teleport_focus,boolean,CLIENTSIDE
+default=requires_greater_teleport_focus,false
+column=requires_empty_cargo_hold,boolean,CLIENTSIDE
+default=requires_empty_cargo_hold,false
+
+// 150
+[dbtable_150]
+
+// 151
+[dbtable_151]
+
+// 152
+[dbtable_152]
+
+// 153
+[dbtable_153]
+
+// 154
+[sailing_charting_core]
+column=unique_id,int,REQUIRED,INDEXED,CLIENTSIDE
+column=hint,string,REQUIRED,CLIENTSIDE
+column=sailing_sea,dbrow,REQUIRED,INDEXED,CLIENTSIDE
+column=sailing_sea_secondary,dbrow,INDEXED,CLIENTSIDE
+column=give_repeat_xp,boolean,CLIENTSIDE
+default=give_repeat_xp,false
+column=charting_type,dbtable,REQUIRED,CLIENTSIDE
+column=hazard,dbrow,CLIENTSIDE
+column=required_dock,dbrow,CLIENTSIDE
+
+// 155
+[sailing_charting_generic]
+column=sailing_charting_core,dbrow,REQUIRED,INDEXED,CLIENTSIDE
+column=feedback_string
+column=already_charted_feedback
+
+// 156
+[sailing_charting_spyglass]
+column=sailing_charting_core,dbrow,REQUIRED,INDEXED,CLIENTSIDE
+column=inzone
+column=camera_control
+
+// 157
+[sailing_charting_current_duck]
+column=sailing_charting_core,dbrow,REQUIRED,INDEXED,CLIENTSIDE
+column=inzone
+column=duck_route
+column=duck_lifetime
+
+// 158
+[sailing_charting_drink_crate]
+column=sailing_charting_core,dbrow,REQUIRED,INDEXED,CLIENTSIDE
+column=coord
+column=drink_namedobj
+column=drink_obj
+column=repeatable
+column=extra_warning
+
+// 159
+[sailing_charting_weather_troll]
+column=sailing_charting_core,dbrow,REQUIRED,INDEXED,CLIENTSIDE
+column=weather_troll_coord
+column=weather_troll_facing_direction
+column=weather_data_coord
+column=clockwise_winds
+
+// 160
+[sailing_charting_mermaid_guide]
+column=sailing_charting_core,dbrow,REQUIRED,INDEXED,CLIENTSIDE
+column=coord
+column=hint
+column=required_items
+column=quantities_needed
+column=required_alternatives
+column=npc
+
+// 161
+[sailing_charting_tool_recovery]
+column=name,string,REQUIRED,CLIENTSIDE
+column=inline_name
+column=tool,namedobj,REQUIRED,LIST,INDEXED,CLIENTSIDE
+column=unique_id,int,REQUIRED,INDEXED,CLIENTSIDE
+
+// 162
+[sailing_combat_facility]
+column=type_id
+column=facility_loc
+column=dummy_obj,obj,REQUIRED,CLIENTSIDE
+column=sailing_level_required
+column=ranged_level_required,int,REQUIRED,CLIENTSIDE
+column=accuracy,int,REQUIRED,CLIENTSIDE
+column=damage,int,REQUIRED,CLIENTSIDE
+column=accuracy_heavy
+column=damage_heavy
+column=ammunition_max_tier,int,CLIENTSIDE
+default=ammunition_max_tier,1
+column=attack_rate,int,CLIENTSIDE
+default=attack_rate,4
+column=damage_type
+column=attack_range,int,CLIENTSIDE
+default=attack_range,5
+column=human_attack_anim
+column=human_idle_anim
+column=human_engage_anim
+column=idle_anim_disengaged
+column=idle_anim_engaged
+column=engage_anim
+column=attack_anim
+column=attack_spotanim_north
+column=attack_spotanim_east
+column=attack_spotanim_south
+column=attack_spotanim_west
+column=attack_sound
+
+// 163
+[dbtable_163]
+
+// 164
+[sailing_boat_facility_stats]
+column=boat_hp_max,int,CLIENTSIDE
+default=boat_hp_max,0
+column=boat_defence
+column=boat_stabdefence
+column=boat_slashdefence
+column=boat_crushdefence
+column=boat_heavyrangeddefence
+column=boat_standardrangeddefence
+column=boat_lightrangeddefence
+column=boat_magicdefence
+column=boat_magiclevel
+column=boat_armour,int,CLIENTSIDE
+default=boat_armour,0
+column=boat_airmagicarmour
+column=boat_earthmagicarmour
+column=boat_firemagicarmour
+column=boat_watermagicarmour
+column=boat_lightrangedarmour
+column=boat_standardrangedarmour
+column=boat_heavyrangedarmour
+column=boat_stabarmour
+column=boat_slasharmour
+column=boat_crusharmour
+column=boat_stormresistance,int,CLIENTSIDE
+default=boat_stormresistance,0
+column=boat_rapidresistance,int,CLIENTSIDE
+default=boat_rapidresistance,0
+column=boat_crystalhelm_resistance,int,CLIENTSIDE
+default=boat_crystalhelm_resistance,0
+column=boat_basespeed,int,CLIENTSIDE
+default=boat_basespeed,0
+column=boat_speedcap,int,CLIENTSIDE
+default=boat_speedcap,0
+column=boat_acceleration,int,CLIENTSIDE
+default=boat_acceleration,0
+column=boat_speedboost_duration,int,CLIENTSIDE
+default=boat_speedboost_duration,0
+column=boat_cargohold_size,int,CLIENTSIDE
+default=boat_cargohold_size,0
+column=boat_fetid_water_resistant,int,CLIENTSIDE
+default=boat_fetid_water_resistant,0
+column=boat_crystal_flecked_resistant,int,CLIENTSIDE
+default=boat_crystal_flecked_resistant,0
+column=boat_tangled_kelp_resistant,int,CLIENTSIDE
+default=boat_tangled_kelp_resistant,0
+column=boat_icy_seas_resistant,int,CLIENTSIDE
+default=boat_icy_seas_resistant,0
+column=boat_max_wind_motes,int,CLIENTSIDE
+default=boat_max_wind_motes,0
+column=boat_additional_recovery_cost_percentage,int,CLIENTSIDE
+default=boat_additional_recovery_cost_percentage,0
+column=boat_ammo_save_percentage,int,CLIENTSIDE
+default=boat_ammo_save_percentage,0
+column=boat_auto_repair_rate,int,CLIENTSIDE
+default=boat_auto_repair_rate,0
+
+// 165
+[sailing_combat_facility_ammunition]
+column=ammunition_id,int,REQUIRED,INDEXED,CLIENTSIDE
+column=ammunition_obj,namedobj,REQUIRED,CLIENTSIDE
+column=ammunition_tier
+column=ammunition_accuracy
+column=ammunition_strength
+column=ammunition_accuracy_heavy
+column=ammunition_strength_heavy
+column=ammunition_type,int,CLIENTSIDE
+default=ammunition_type,2
+column=travel_anim
+column=impact_anim
+
+// 166
+[sailing_boat]
+column=type_id,int,REQUIRED,INDEXED,CLIENTSIDE
+column=name,string,REQUIRED,CLIENTSIDE
+column=inline_name,string,REQUIRED,CLIENTSIDE
+column=displayname,string,CLIENTSIDE
+default=displayname,
+column=level_required,int,CLIENTSIDE
+default=level_required,1
+column=player_capacity,int,CLIENTSIDE
+default=player_capacity,1
+column=boat_size,int,CLIENTSIDE
+default=boat_size,2
+column=size_desc,string,REQUIRED,CLIENTSIDE
+column=combined_navigation,boolean,CLIENTSIDE
+default=combined_navigation,false
+column=origin
+column=entry
+column=width
+column=height
+column=tile_width
+column=tile_height
+column=player_access_levels
+column=hp_coord
+column=entity_data
+column=retrieval_cost,int,REQUIRED,CLIENTSIDE
+column=wake_coord
+column=wake_coord2
+column=bt_prop_coord
+column=direction16_acceleration
+column=direction16_turnspeed
+column=keel_option,dbrow,LIST,CLIENTSIDE
+column=hull_option,dbrow,REQUIRED,LIST,CLIENTSIDE
+column=sail_option,dbrow,REQUIRED,LIST,CLIENTSIDE
+column=sail_pattern_option,dbrow,REQUIRED,LIST,CLIENTSIDE
+column=steering_option,dbrow,REQUIRED,LIST,CLIENTSIDE
+column=flag_option,dbrow,LIST,CLIENTSIDE
+column=trim_option,dbrow,LIST,CLIENTSIDE
+column=brazier_option,dbrow,CLIENTSIDE
+column=hotspot,coord,int,int,dbrow,LIST,CLIENTSIDE
+column=static_facility,coord,loc,int,locshape,CLIENTSIDE
+column=facility_amount,int,CLIENTSIDE
+default=facility_amount,0
+column=same_facilities_port_and_starboard,boolean,CLIENTSIDE
+default=same_facilities_port_and_starboard,false
+column=crew_capacity,int,CLIENTSIDE
+default=crew_capacity,0
+column=crew_sail_position
+column=crew_helm_position
+column=hp_npc
+column=temporary_boat,boolean,CLIENTSIDE
+default=temporary_boat,false
+column=boat_sprite,graphic,CLIENTSIDE
+default=boat_sprite,"league_task_tiers,1"
+column=crystal_helm_variant
+column=capsizing_anim
+column=emitter_coords
+column=gun_port
+
+// 167
+[sailing_sidepanel_facility]
+column=widget,dbrow,REQUIRED,LIST,CLIENTSIDE
+column=facility_can_lock_in,boolean,CLIENTSIDE
+default=facility_can_lock_in,false
+column=facility_can_be_assigned,boolean,CLIENTSIDE
+default=facility_can_be_assigned,false
+column=linked_facility,dbrow,CLIENTSIDE
+column=sidepanel_priority_type,int,CLIENTSIDE
+default=sidepanel_priority_type,0
+column=icon,graphic,REQUIRED,CLIENTSIDE
+
+// 168
+[sailing_sidepanel_widget_button]
+column=default_optext,string,REQUIRED,CLIENTSIDE
+column=default_graphic,graphic,int,REQUIRED,CLIENTSIDE
+column=default_button_caption,string,CLIENTSIDE
+column=toggle_enabled,boolean,CLIENTSIDE
+default=toggle_enabled,false
+column=toggle_optext,string,LIST,CLIENTSIDE
+column=toggle_graphic,graphic,int,REQUIRED,LIST,CLIENTSIDE
+column=toggle_button_caption,string,CLIENTSIDE
+column=long_button,boolean,CLIENTSIDE
+default=long_button,false
+column=op2,boolean,string,CLIENTSIDE
+column=op3,boolean,string,CLIENTSIDE
+column=op4,boolean,string,CLIENTSIDE
+
+// 169
+[sailing_sidepanel_widget_button_target_npc]
+column=default_target_verb,string,REQUIRED,CLIENTSIDE
+column=default_graphic,graphic,int,REQUIRED,CLIENTSIDE
+column=default_button_caption,string,REQUIRED,CLIENTSIDE
+column=long_button,boolean,CLIENTSIDE
+default=long_button,false
+
+// 170
+[sailing_sidepanel_widget_graphic]
+column=graphic,graphic,int,REQUIRED,LIST,CLIENTSIDE
+
+// 171
+[sailing_sidepanel_widget_object]
+column=object,namedobj,REQUIRED,CLIENTSIDE
+column=amount,int,CLIENTSIDE
+default=amount,-1
+
+// 172
+[sailing_sidepanel_widget_text]
+column=text,string,REQUIRED,LIST,CLIENTSIDE
+
+// 173
+[sailing_crew]
+column=unique_id,int,REQUIRED,INDEXED,CLIENTSIDE
+column=world_npc
+column=boat_npc,npc,REQUIRED,INDEXED,CLIENTSIDE
+column=cargo_npc,npc,REQUIRED,LIST,INDEXED,CLIENTSIDE
+column=sprite,graphic,CLIENTSIDE
+default=sprite,"icon_sailing_player_18x18,0"
+column=stat_requirement
+column=quest_requirement
+column=special_requirement
+column=order_string_idle
+column=order_string_sails
+column=order_string_helm
+column=order_string_helm_and_sails
+column=order_string_salvage
+column=order_string_cargo
+column=order_string_cannon
+column=order_string_repairs
+column=order_string_repairfailure
+column=order_string_chum_station
+column=order_string_trawling_net
+column=order_string_trawling_net_catch
+column=panic_string
+column=encounter_string
+column=stat_helmsmanship,int,REQUIRED,CLIENTSIDE
+column=stat_privateering,int,REQUIRED,CLIENTSIDE
+column=stat_deckhandiness,int,REQUIRED,CLIENTSIDE
+
+// 174
+[dbtable_174]
+
+// 175
+[sailing_boat_hotspot]
+column=placeholder
+column=shape
+column=option,dbrow,REQUIRED,LIST,CLIENTSIDE
+
+// 176
+[sailing_boat_facility]
+column=name,string,REQUIRED,CLIENTSIDE
+column=description,string,REQUIRED,CLIENTSIDE
+column=customisation_hide_desc,boolean,CLIENTSIDE
+default=customisation_hide_desc,false
+column=facility_type,int,CLIENTSIDE
+default=facility_type,0
+column=facility_subtype,int,CLIENTSIDE
+default=facility_subtype,0
+column=facility_type_sprite,graphic,int,int,CLIENTSIDE
+column=loc,loc,REQUIRED,LIST,CLIENTSIDE
+column=alternate_locs,loc,CLIENTSIDE
+column=customisation_loc_values,dbrow,REQUIRED,CLIENTSIDE
+column=customisation_loc_override,loc,CLIENTSIDE
+column=customisation_loc_anim,seq,CLIENTSIDE
+column=hidden_model,model,CLIENTSIDE
+column=sailing_requirement,int,REQUIRED,CLIENTSIDE
+column=construction_requirement,int,REQUIRED,CLIENTSIDE
+column=construction_coins_alternative,boolean,CLIENTSIDE
+default=construction_coins_alternative,false
+column=other_stat_requirement,stat,int,CLIENTSIDE
+column=quest_requirement,dbrow,CLIENTSIDE
+column=material,namedobj,int,REQUIRED,LIST,CLIENTSIDE
+column=build_max,int,CLIENTSIDE
+default=build_max,-1
+column=variants,dbrow,LIST,CLIENTSIDE
+column=facility_stats,dbrow,CLIENTSIDE
+column=sidepanel_layout_data,dbrow,CLIENTSIDE
+column=crew_facility,int,REQUIRED,CLIENTSIDE
+column=crew_stat_requirement,int,int,CLIENTSIDE
+default=crew_stat_requirement,0,0
+column=combat_facility_data,dbrow,CLIENTSIDE
+column=facility_customisation_order,int,CLIENTSIDE
+default=facility_customisation_order,100
+column=facility_bottle_id,int,CLIENTSIDE
+default=facility_bottle_id,0
+
+// 177
+[sailing_boat_keel]
+column=name,string,REQUIRED,CLIENTSIDE
+column=description,string,REQUIRED,CLIENTSIDE
+column=customisation_hide_desc,boolean,CLIENTSIDE
+default=customisation_hide_desc,true
+column=loc,coord,loc,int,locshape,REQUIRED,CLIENTSIDE
+column=customisation_loc_values,dbrow,REQUIRED,CLIENTSIDE
+column=customisation_loc_override,loc,CLIENTSIDE
+column=sailing_requirement,int,REQUIRED,CLIENTSIDE
+column=construction_requirement,int,REQUIRED,CLIENTSIDE
+column=construction_coins_alternative,boolean,CLIENTSIDE
+default=construction_coins_alternative,false
+column=other_stat_requirement,stat,int,CLIENTSIDE
+column=quest_requirement,dbrow,CLIENTSIDE
+column=material,namedobj,int,LIST,CLIENTSIDE
+column=facility_stats,dbrow,REQUIRED,CLIENTSIDE
+column=facility_customisation_order,int,CLIENTSIDE
+default=facility_customisation_order,100
+
+// 178
+[sailing_boat_hull]
+column=name,string,REQUIRED,CLIENTSIDE
+column=description,string,REQUIRED,CLIENTSIDE
+column=customisation_hide_desc,boolean,CLIENTSIDE
+default=customisation_hide_desc,true
+column=loc,loc,REQUIRED,CLIENTSIDE
+column=customisation_loc_values,dbrow,REQUIRED,CLIENTSIDE
+column=customisation_loc_override,loc,CLIENTSIDE
+column=origin
+column=sailing_requirement,int,REQUIRED,CLIENTSIDE
+column=construction_requirement,int,REQUIRED,CLIENTSIDE
+column=construction_coins_alternative,boolean,CLIENTSIDE
+default=construction_coins_alternative,false
+column=other_stat_requirement,stat,int,CLIENTSIDE
+column=quest_requirement,dbrow,CLIENTSIDE
+column=material,namedobj,int,LIST,CLIENTSIDE
+column=facility_stats,dbrow,REQUIRED,CLIENTSIDE
+column=sidepanel_layout_data,dbrow,CLIENTSIDE
+column=facility_customisation_order,int,CLIENTSIDE
+default=facility_customisation_order,100
+column=hull_material
+column=gunport_data
+
+// 179
+[sailing_boat_sail]
+column=name,string,REQUIRED,CLIENTSIDE
+column=description,string,REQUIRED,CLIENTSIDE
+column=customisation_hide_desc,boolean,CLIENTSIDE
+default=customisation_hide_desc,true
+column=customisation_loc_values,dbrow,REQUIRED,CLIENTSIDE
+column=customisation_loc_override,loc,CLIENTSIDE
+column=hidden_model,model,CLIENTSIDE
+column=sailing_requirement,int,REQUIRED,CLIENTSIDE
+column=construction_requirement,int,REQUIRED,CLIENTSIDE
+column=construction_coins_alternative,boolean,CLIENTSIDE
+default=construction_coins_alternative,false
+column=other_stat_requirement,stat,int,CLIENTSIDE
+column=quest_requirement,dbrow,CLIENTSIDE
+column=material,namedobj,int,LIST,CLIENTSIDE
+column=loc,loc,coord,int,locshape,dbrow,REQUIRED,CLIENTSIDE
+column=facility_stats,dbrow,REQUIRED,CLIENTSIDE
+column=sidepanel_layout_data,dbrow,REQUIRED,CLIENTSIDE
+column=facility_customisation_order,int,CLIENTSIDE
+default=facility_customisation_order,100
+column=pattern_default
+
+// 180
+[dbtable_180]
+
+// 181
+[sailing_boat_steering]
+column=name,string,REQUIRED,CLIENTSIDE
+column=description,string,REQUIRED,CLIENTSIDE
+column=customisation_hide_desc,boolean,CLIENTSIDE
+default=customisation_hide_desc,true
+column=customisation_loc_values,dbrow,REQUIRED,CLIENTSIDE
+column=customisation_loc_override,loc,REQUIRED,CLIENTSIDE
+column=hidden_model,model,CLIENTSIDE
+column=loc,coord,loc,int,locshape,dbrow,REQUIRED,CLIENTSIDE
+column=wheel
+column=animation
+column=sailing_requirement,int,REQUIRED,CLIENTSIDE
+column=construction_requirement,int,REQUIRED,CLIENTSIDE
+column=construction_coins_alternative,boolean,CLIENTSIDE
+default=construction_coins_alternative,false
+column=other_stat_requirement,stat,int,CLIENTSIDE
+column=quest_requirement,dbrow,CLIENTSIDE
+column=material,namedobj,int,LIST,CLIENTSIDE
+column=facility_stats,dbrow,CLIENTSIDE
+column=sidepanel_layout_data,dbrow,REQUIRED,CLIENTSIDE
+column=crew_stat_requirement,int,int,CLIENTSIDE
+default=crew_stat_requirement,0,0
+column=facility_customisation_order,int,CLIENTSIDE
+default=facility_customisation_order,100
+
+// 182
+[dbtable_182]
+
+// 183
+[sailing_boat_hull_ornament]
+column=name,string,REQUIRED,CLIENTSIDE
+column=description,string,REQUIRED,CLIENTSIDE
+column=loc,loc,REQUIRED,CLIENTSIDE
+column=customisation_loc_values,dbrow,REQUIRED,CLIENTSIDE
+column=customisation_loc_override,loc,REQUIRED,CLIENTSIDE
+column=hidden_model,model,REQUIRED,CLIENTSIDE
+column=origin
+column=sailing_requirement,int,REQUIRED,CLIENTSIDE
+column=construction_requirement,int,REQUIRED,CLIENTSIDE
+column=construction_coins_alternative,boolean,CLIENTSIDE
+default=construction_coins_alternative,false
+column=other_stat_requirement,stat,int,REQUIRED,CLIENTSIDE
+column=quest_requirement,dbrow,REQUIRED,CLIENTSIDE
+column=material,namedobj,int,REQUIRED,CLIENTSIDE
+column=facility_stats,dbrow,REQUIRED,CLIENTSIDE
+column=facility_customisation_order,int,CLIENTSIDE
+default=facility_customisation_order,100
+
+// 184
+[sailing_boat_flag]
+column=name,string,REQUIRED,CLIENTSIDE
+column=description,string,REQUIRED,CLIENTSIDE
+column=customisation_loc_values,dbrow,REQUIRED,CLIENTSIDE
+column=customisation_loc_override,loc,CLIENTSIDE
+column=hidden_model,model,CLIENTSIDE
+column=loc,coord,loc,int,locshape,REQUIRED,CLIENTSIDE
+column=sailing_requirement,int,REQUIRED,CLIENTSIDE
+column=construction_requirement,int,REQUIRED,CLIENTSIDE
+column=construction_coins_alternative,boolean,CLIENTSIDE
+default=construction_coins_alternative,false
+column=other_stat_requirement,stat,int,CLIENTSIDE
+column=quest_requirement,dbrow,CLIENTSIDE
+column=material,namedobj,int,REQUIRED,LIST,CLIENTSIDE
+column=facility_stats,dbrow,CLIENTSIDE
+column=facility_customisation_order,int,CLIENTSIDE
+default=facility_customisation_order,100
+
+// 185
+[sailing_boat_brazier]
+column=name,string,REQUIRED,CLIENTSIDE
+column=description,string,REQUIRED,CLIENTSIDE
+column=customisation_loc_values,dbrow,REQUIRED,CLIENTSIDE
+column=customisation_loc_override,loc,REQUIRED,CLIENTSIDE
+column=customisation_loc_anim,seq,CLIENTSIDE
+column=hidden_model,model,CLIENTSIDE
+column=loc,coord,loc,int,locshape,REQUIRED,CLIENTSIDE
+column=sailing_requirement,int,REQUIRED,CLIENTSIDE
+column=construction_requirement,int,REQUIRED,CLIENTSIDE
+column=construction_coins_alternative,boolean,CLIENTSIDE
+default=construction_coins_alternative,false
+column=other_stat_requirement,stat,int,CLIENTSIDE
+column=quest_requirement,dbrow,CLIENTSIDE
+column=material,namedobj,int,REQUIRED,LIST,CLIENTSIDE
+column=facility_stats,dbrow,REQUIRED,CLIENTSIDE
+column=facility_type_sprite,graphic,int,int,CLIENTSIDE
+column=facility_customisation_order,int,CLIENTSIDE
+default=facility_customisation_order,100
+
+// 186
+[sailing_boat_trim]
+column=name,string,REQUIRED,CLIENTSIDE
+column=description,string,REQUIRED,CLIENTSIDE
+column=loc,coord,loc,int,locshape,REQUIRED,CLIENTSIDE
+column=customisation_loc_values,dbrow,REQUIRED,CLIENTSIDE
+column=customisation_loc_override,loc,CLIENTSIDE
+column=sailing_requirement,int,REQUIRED,CLIENTSIDE
+column=construction_requirement,int,REQUIRED,CLIENTSIDE
+column=construction_coins_alternative,boolean,CLIENTSIDE
+default=construction_coins_alternative,false
+column=other_stat_requirement,stat,int,CLIENTSIDE
+column=quest_requirement,dbrow,CLIENTSIDE
+column=material,namedobj,int,CLIENTSIDE
+column=facility_stats,dbrow,CLIENTSIDE
+column=sidepanel_layout_data,dbrow,CLIENTSIDE
+column=customisation_buildable,boolean,CLIENTSIDE
+default=customisation_buildable,true
+column=facility_customisation_order,int,CLIENTSIDE
+default=facility_customisation_order,100
+
+// 187
+[sailing_boat_name_options]
+column=default,string,REQUIRED,CLIENTSIDE
+column=option,string,LIST,CLIENTSIDE
+
+// 188
+[sailing_customisation_loc_angles]
+column=angles,int,int,int,int,int,int,int,REQUIRED,LIST,INDEXED,CLIENTSIDE
+column=angles_large_modifiers,int,int,int,int,int,int,int,INDEXED,CLIENTSIDE
+
+// 189
+[sailing_customisation_tab]
+column=type,int,REQUIRED,INDEXED,CLIENTSIDE
+column=tab_id,int,REQUIRED,INDEXED,CLIENTSIDE
+column=tab_name,string,REQUIRED,CLIENTSIDE
+column=tab_icon,graphic,REQUIRED,CLIENTSIDE
+column=facility_type,int,REQUIRED,INDEXED,CLIENTSIDE
+column=facility_subtype,int,LIST,INDEXED,CLIENTSIDE
+default=facility_subtype,-1
+column=facility_desc,string,CLIENTSIDE
+column=offset,int,CLIENTSIDE
+default=offset,1
+
+// 190
+[dbtable_190]
+
+// 191
+[dbtable_191]
+
+// 192
+[dbtable_192]
+
+// 193
+[dbtable_193]
+
+// 194
+[sailing_dock]
+column=dock_id,int,REQUIRED,INDEXED,CLIENTSIDE
+column=nice_name,string,REQUIRED,CLIENTSIDE
+column=inline_name,string,CLIENTSIDE
+default=inline_name,
+column=type
+column=level_required,int,CLIENTSIDE
+default=level_required,1
+column=quest_required,dbrow,CLIENTSIDE
+column=port_task_quest_required
+column=land_coord
+column=sea_coord
+column=sea_coord_anchor
+column=boat_rotation
+column=inzone_land
+column=inzone_sea
+column=dock_sprite_small,graphic,REQUIRED,CLIENTSIDE
+column=drink_crate_pos
+column=drink_crate_angle
+column=port_task_gauranteed_bounty
+
+// 195
+[dbtable_195]
+
+// 196
+[sailing_boat_cargohold_whitelist_obj]
+column=entry,obj,REQUIRED,LIST,INDEXED,CLIENTSIDE
+column=entry_category,category,REQUIRED,LIST,INDEXED,CLIENTSIDE
+
+// 197
+[port_task]
+column=task_id,int,REQUIRED,INDEXED,CLIENTSIDE
+column=name,string,REQUIRED,CLIENTSIDE
+column=task_type,int,REQUIRED,CLIENTSIDE
+column=level_required,int,REQUIRED,CLIENTSIDE
+column=starting_port,dbrow,INDEXED,CLIENTSIDE
+column=cargo_port,dbrow,CLIENTSIDE
+column=ending_port,dbrow,REQUIRED,CLIENTSIDE
+column=cancellable,boolean,CLIENTSIDE
+default=cancellable,true
+column=xp_reward
+column=give_coin_reward
+column=courier_reward_source
+column=facilities_required,loc,string,CLIENTSIDE
+column=facilitites_recommended,loc,string,CLIENTSIDE
+column=boat_combat_required,boolean,CLIENTSIDE
+default=boat_combat_required,false
+column=regular_combat_required,int,CLIENTSIDE
+default=regular_combat_required,0
+column=combat_recommended,int,CLIENTSIDE
+default=combat_recommended,0
+column=delivery_object,namedobj,CLIENTSIDE
+column=cargo,namedobj,int,INDEXED,CLIENTSIDE
+column=port_checkpoint,int,int,CLIENTSIDE
+default=port_checkpoint,-1,-1
+column=bounty_target_alive,npc,CLIENTSIDE
+column=bounty_target_dead,npc,CLIENTSIDE
+column=bounty_object,namedobj,CLIENTSIDE
+column=bounty_object_amount,int,CLIENTSIDE
+column=bounty_object_rarity,int,CLIENTSIDE
+column=task_board_graphic,model,REQUIRED,CLIENTSIDE
+column=flavour_text,string,REQUIRED,CLIENTSIDE
+column=related_tasks
+column=guide_task
+column=side_effect_id
+
+// 198
+[task_board_layout]
+column=layout_id,int,REQUIRED,INDEXED,CLIENTSIDE
+column=style_task,int,int,REQUIRED,LIST,CLIENTSIDE
+column=tasks_on_first_row,int,REQUIRED,CLIENTSIDE
+column=tasks_on_subsequent_rows,int,REQUIRED,CLIENTSIDE
+
+// 199
+[dbtable_199]
+
+// 200
+[sailing_sea_hazard]
+column=hazard_id,int,REQUIRED,INDEXED,CLIENTSIDE
+column=name,string,REQUIRED,CLIENTSIDE
+column=ship_damage
+column=effect_frequency
+column=hazard_area
+column=validate_area
+column=sfx_emitter_locs
+
+// 201
+[sailing_sea]
+column=unique_id,int,REQUIRED,INDEXED,CLIENTSIDE
+column=ocean_id,int,INDEXED,CLIENTSIDE
+column=name,string,REQUIRED,CLIENTSIDE
+column=type,int,REQUIRED,INDEXED,CLIENTSIDE
+column=ocean,dbrow,INDEXED,CLIENTSIDE
+column=required_level,int,REQUIRED,CLIENTSIDE
+column=xp_level,int,CLIENTSIDE
+default=xp_level,1
+column=centre_coord,coord,CLIENTSIDE
+column=has_charting_rapids
+column=sfx_emitter_locs
+
+// 202
+[dbtable_202]
+
+// 203
+[dbtable_203]
+
+// 204
+[dbtable_204]
+
+// 205
+[dbtable_205]
+
+// 206
+[chartering_destinations]
+column=chartering_destination_id,int,REQUIRED,INDEXED,CLIENTSIDE
+column=chartering_destination_name,string,REQUIRED,CLIENTSIDE
+column=chartering_destination_inline_name,string,CLIENTSIDE
+column=chartering_destination_port_coord,coord,REQUIRED,CLIENTSIDE
+column=chartering_destination_x_pos,int,REQUIRED,CLIENTSIDE
+column=chartering_destination_y_pos,int,REQUIRED,CLIENTSIDE
+column=chartering_destination_inzone,coord,coord,REQUIRED,CLIENTSIDE
+column=chartering_shop_inv
+column=restricted_content,int,CLIENTSIDE
+
+// 207
+[dbtable_207]
+
+// 208
+[patchy_data]
+column=id,int,REQUIRED,INDEXED,CLIENTSIDE
+column=combined,namedobj,REQUIRED,CLIENTSIDE
+column=ingredients,namedobj,namedobj,REQUIRED,CLIENTSIDE
+
+// 209
+[skill_guide_v2_inline_icon]
+column=id,int,REQUIRED,INDEXED,CLIENTSIDE
+column=graphic,graphic,REQUIRED,CLIENTSIDE
+column=size,int,int,REQUIRED,CLIENTSIDE
+column=offset,int,int,CLIENTSIDE
+default=offset,0,0
+column=margin,int,int,CLIENTSIDE
+default=margin,0,0
+
+// 210
+[deadmanskull_interface_tab]
+column=name,string,REQUIRED,CLIENTSIDE
+column=tab_number,int,REQUIRED,CLIENTSIDE
+column=combat_sigil,struct,dbrow,LIST,CLIENTSIDE
+column=skilling_sigil,struct,dbrow,LIST,CLIENTSIDE
+column=utility_sigil,struct,dbrow,LIST,CLIENTSIDE
+
+// 211
+[dbtable_211]
+
+// 212
+[skill_guide_subsections]
+column=skill,int,REQUIRED,INDEXED,CLIENTSIDE
+column=id,int,REQUIRED,INDEXED,CLIENTSIDE
+column=header,string,REQUIRED,CLIENTSIDE
+column=membersonly,boolean,CLIENTSIDE
+default=membersonly,false
+column=custom_order,boolean,int,CLIENTSIDE
+default=custom_order,false,-1
+
+// 213
+[skill_features]
+column=icon,obj,CLIENTSIDE
+default=icon,invis_rod
+column=sprite,graphic,int,int,int,int,CLIENTSIDE
+column=text,string,CLIENTSIDE
+default=text,
+column=skill,int,int,int,LIST,INDEXED,CLIENTSIDE
+default=skill,0,-1,-1
+column=quest,dbrow,CLIENTSIDE
+column=otherreq,string,CLIENTSIDE
+default=otherreq,
+column=membersonly,boolean,CLIENTSIDE
+default=membersonly,false
+column=otherdata_magic,obj,CLIENTSIDE
+column=otherdata_sailing,obj,INDEXED,CLIENTSIDE
+column=otherdata_construction,obj,INDEXED,CLIENTSIDE
+column=custom_ordering,int,INDEXED,CLIENTSIDE
+default=custom_ordering,-1
+
+// 214
+[minigame_teleport]
+column=id,int,REQUIRED,CLIENTSIDE
+column=name,string,REQUIRED,CLIENTSIDE
+column=members_only,boolean,CLIENTSIDE
+default=members_only,true
+column=minigame_icon,graphic,REQUIRED,CLIENTSIDE
+
+// 215
+[dbtable_215]
+
+// 216
+[talent_tree]
+column=draw_coord,int,int,REQUIRED,CLIENTSIDE
+column=linked_nodes,dbrow,REQUIRED,LIST,CLIENTSIDE
+column=name,string,REQUIRED,CLIENTSIDE
+column=effect,int,int,REQUIRED,CLIENTSIDE
+column=node_type,int,CLIENTSIDE
+default=node_type,-2
+column=node_size,int,CLIENTSIDE
+default=node_size,1
+column=node_sprite,graphic,REQUIRED,CLIENTSIDE
+column=debug_name,string,CLIENTSIDE
+default=debug_name,node
+
+// 217
+[dbtable_217]
+
+// 218
+[league_relic_teleport_item]
+column=title,string,REQUIRED,CLIENTSIDE
+column=item,obj,REQUIRED,CLIENTSIDE
+column=location,dbrow,REQUIRED,LIST,INDEXED,CLIENTSIDE
+column=respect_wildy_restrictions,boolean,CLIENTSIDE
+default=respect_wildy_restrictions,false
+
+// 219
+[league_relic_clue_direct_teleport_item]
+column=item,obj,REQUIRED,CLIENTSIDE
+column=null_clue_text,string,REQUIRED,CLIENTSIDE
+column=null_clue_coord_text,string,REQUIRED,CLIENTSIDE
+
+// 220
+[league_relic_effect_toggle_list]
+column=toggle,dbrow,REQUIRED,LIST,CLIENTSIDE
+
+// 221
+[league_relic_effect_toggle]
+column=toggle_debugname,string,REQUIRED,CLIENTSIDE
+column=toggle_relic,struct,REQUIRED,CLIENTSIDE
+column=toggle_desc,string,REQUIRED,CLIENTSIDE
+column=toggle_on_message,string,REQUIRED,CLIENTSIDE
+column=toggle_off_message,string,REQUIRED,CLIENTSIDE
+column=toggle_invert,boolean,CLIENTSIDE
+default=toggle_invert,false
+column=toggle_bit,int,CLIENTSIDE
+default=toggle_bit,-1
+
+// 222
+[dbtable_222]
+
+// 223
+[dbtable_223]
+
+// 224
+[dbtable_224]
+
+// 225
+[transmutation]
+column=tier_item,namedobj,obj,REQUIRED,LIST,INDEXED,CLIENTSIDE
+column=name,string,REQUIRED,CLIENTSIDE
+
+// 226
+[butlers_bell_actions]
+column=action_id,int,REQUIRED,INDEXED,CLIENTSIDE
+column=raw_noun,string,REQUIRED,CLIENTSIDE
+column=processed_noun,string,REQUIRED,CLIENTSIDE
+column=processed_xp,int,REQUIRED,CLIENTSIDE
+column=xp_skill,stat,REQUIRED,CLIENTSIDE
+column=gather_base_rate,int,REQUIRED,CLIENTSIDE
+column=resource_weighting
+
+// 227
+[spell_override_list]
+column=override,dbrow,REQUIRED,LIST,CLIENTSIDE
+
+// 228
+[spell_override]
+column=base_spell,obj,REQUIRED,INDEXED,CLIENTSIDE
+column=override_spell,obj,REQUIRED,CLIENTSIDE
+column=relic_unlock,struct,CLIENTSIDE
+
+// 229
+[sailing_sidepanel_widget_objbutton]
+column=default_optext,string,REQUIRED,CLIENTSIDE
+column=toggle_enabled,boolean,CLIENTSIDE
+default=toggle_enabled,false
+column=toggle_optext,string,REQUIRED,LIST,CLIENTSIDE
+column=object,namedobj,REQUIRED,CLIENTSIDE
+column=amount,int,CLIENTSIDE
+default=amount,-1
+column=op2,boolean,string,REQUIRED,CLIENTSIDE
+column=op3,boolean,string,REQUIRED,CLIENTSIDE
+column=op4,boolean,string,REQUIRED,CLIENTSIDE
+
+// 230
+[sailing_boat_sail_pattern]
+column=name,string,REQUIRED,CLIENTSIDE
+column=description,string,REQUIRED,CLIENTSIDE
+column=customisation_hide_desc,boolean,CLIENTSIDE
+default=customisation_hide_desc,true
+column=customisation_loc_values,dbrow,REQUIRED,CLIENTSIDE
+column=customisation_loc_override,loc,CLIENTSIDE
+column=hidden_model,model,CLIENTSIDE
+column=sailing_requirement,int,REQUIRED,CLIENTSIDE
+column=construction_requirement,int,REQUIRED,CLIENTSIDE
+column=construction_coins_alternative,boolean,CLIENTSIDE
+default=construction_coins_alternative,false
+column=other_stat_requirement,stat,int,CLIENTSIDE
+column=quest_requirement,dbrow,CLIENTSIDE
+column=material,namedobj,int,CLIENTSIDE
+column=loc,loc,coord,int,locshape,dbrow,REQUIRED,CLIENTSIDE
+column=facility_stats,dbrow,CLIENTSIDE
+column=sidepanel_layout_data,dbrow,CLIENTSIDE
+column=facility_customisation_order,int,CLIENTSIDE
+default=facility_customisation_order,100
+
+// 231
+[dbtable_231]
+
+// 232
+[dbtable_232]
+
+// 233
+[dbtable_233]
+
+// 234
+[dbtable_234]
+
+// 235
+[dbtable_235]
+
+// 236
+[dbtable_236]
+
+// 237
+[dbtable_237]
+
+// 238
+[dbtable_238]
+
+// 239
+[dbtable_239]
+
+// 240
+[dbtable_240]
+
+// 241
+[dbtable_241]
+
+// 242
+[dbtable_242]
+
+// 243
+[dbtable_243]
+
+// 244
+[dbtable_244]
+
+// 245
+[dbtable_245]
+
+// 246
+[castle_drakan_room]
+column=id,int,REQUIRED,INDEXED,CLIENTSIDE
+column=name
+column=origin
+column=width
+column=height
+column=map_details,int,graphic,int,int,REQUIRED,LIST,INDEXED,CLIENTSIDE
+column=unique_item
+column=unique_searchable
+column=consumable_item
+column=consumable_searchable
+column=loc_highlight
+column=enemy
+
+// 247
+[castle_drakan_door]
+column=id,int,REQUIRED,INDEXED,CLIENTSIDE
+column=room_1
+column=room_2
+column=room_1_door_l
+column=room_1_door_r
+column=room_2_door_l
+column=room_2_door_r
+column=room_1_entry_direction
+column=room_2_entry_direction
+column=map_details,int,int,int,int,int,REQUIRED,INDEXED,CLIENTSIDE
+column=unlock_side,dbrow,CLIENTSIDE
+column=key,namedobj,INDEXED,CLIENTSIDE
+column=emblem,int,INDEXED,CLIENTSIDE
+column=sfx
+
+// 248
+[dbtable_248]
+
+// 249
+[dbtable_249]
+
+// 250
+[dbtable_250]
+
+// 251
+[dbtable_251]
+
+// 252
+[sotfa_forest_encounter]
+column=id,int,REQUIRED,INDEXED,CLIENTSIDE
+column=name
+column=origin
+column=width
+column=height
+column=entry
+
+// 253
+[dbtable_253]
+
+// 254
+[dbtable_254]
+
+// 255
+[dbtable_255]
+
+// 256
+[dbtable_256]
+
+// 257
+[dbtable_257]
+
+// 258
+[dbtable_258]
+
+// 259
+[dbtable_259]
+
+// 260
+[dbtable_260]
+
+// 261
+[dbtable_261]
+
+// 262
+[dbtable_262]
+
+// 263
+[dbtable_263]
+
+// 264
+[tfa_stats_category]
+column=title,string,REQUIRED,CLIENTSIDE
+column=short_title,string,REQUIRED,CLIENTSIDE
+column=sprite_25x25,graphic,REQUIRED,CLIENTSIDE
+column=associated_room,int,INDEXED,CLIENTSIDE
+default=associated_room,-1
+column=rows,dbrow,REQUIRED,LIST,CLIENTSIDE
+
+// 265
+[tfa_stats_row]
+column=title,string,REQUIRED,CLIENTSIDE
+column=global_max,int,CLIENTSIDE
+default=global_max,^max_32bit_int
+column=personal_max,int,CLIENTSIDE
+default=personal_max,65535
+column=current_max,int,CLIENTSIDE
+default=current_max,65535
+column=is_time,boolean,CLIENTSIDE
+default=is_time,false
+column=unrecorded_threshold,int,CLIENTSIDE
+default=unrecorded_threshold,0
+column=auto_persist_mode
+column=row_per_party_size,boolean,CLIENTSIDE
+default=row_per_party_size,false
+column=persistent_mode_variants_enum
+
+// 266
+[dbtable_266]
+
+// 267
+[dbtable_267]
+
+// 268
+[dbtable_268]
+
+// 269
+[dbtable_269]
+
+// 270
+[alternate_prayers]
+column=default,obj,REQUIRED,INDEXED,CLIENTSIDE
+column=prayer,obj,REQUIRED,LIST,INDEXED,CLIENTSIDE
+
+// 271
+[ui_highlighting_fx_single_pulse]
+column=transparency_range,int,int,CLIENTSIDE
+default=transparency_range,220,0
+column=use_global_time,boolean,CLIENTSIDE
+default=use_global_time,true
+column=start_duration,int,CLIENTSIDE
+default=start_duration,10
+column=end_duration,int,CLIENTSIDE
+default=end_duration,10
+
+// 272
+[dbtable_272]
+
+// 273
+[dbtable_273]
+
+// 274
+[dbtable_274]
+

@@ -1,0 +1,5 @@
+// 10
+[clientscript,wom_item_move](int $int, component $component, component $drop_layer)
+if ($drop_layer = wom_recycling:drop_layer & cc_find($component, $int) = true) {
+    ~chatdefault_opt_item;
+}

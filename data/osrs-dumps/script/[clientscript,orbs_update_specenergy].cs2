@@ -1,0 +1,47 @@
+// 2069
+[clientscript,orbs_update_specenergy](component $component0, component $component1, component $component2, component $component3, component $component4, component $component5, component $component6)
+if ($component0 ! null) {
+    if_setnoclickthrough(true, $component4);
+    if_setonvartransmit("orbs_update_specenergy(null, $component1, $component2, $component3, $component4, $component5, $component6){sa_attack, sa_energy, soulreaper_stacks, weapon_of_sol_stacks, tfa_rewards_1, duel2accept, br_temp_1, loc4, league_6_temp_varp1, sailing_temp_transmit_no_protect_1, sailing_sidepanel_facility_states_0, sailing_sidepanel_facility_states_1, options_mobile}", $component0);
+    if_setonstattransmit("orbs_update_specenergy(null, $component1, $component2, $component3, $component4, $component5, $component6){hitpoints}", $component0);
+    if_setoninvtransmit("orbs_update_specenergy(null, $component1, $component2, $component3, $component4, $component5, $component6){worn}", $component0);
+    if_setonsubchange("orbs_update_specenergy(null, $component1, $component2, $component3, $component4, $component5, $component6)", $component0);
+}
+~orbs_spec_draw_button($component0, $component1, $component2, $component3, $component4, $component5);
+def_int $int7 = %sa_energy;
+def_int $int8 = 100;
+def_obj $obj9 = null;
+def_int $int10 = -1;
+def_obj $obj11 = null;
+def_int $int12 = -1;
+def_graphic $graphic = null;
+$obj9, $int10 = ~special_attack_orb_weapon;
+$obj11, $int12 = ~special_attack_orb_weapon_secondary;
+def_int $int14 = 0;
+def_int $int15 = 0;
+def_int $int16 = 0;
+def_int $int17 = 0;
+def_component $component18 = if_getlayer($component5);
+~script8086($component18);
+if (~orbs_show_sailing_wind = true) {
+    $int7, $int8 = %sailing_sidepanel_boat_wind_charges, %sailing_sidepanel_boat_max_wind_charges;
+    if ($int7 > 0) {
+        if_setgraphic("orb_icon,22", $component6);
+    } else {
+        if_setgraphic("orb_icon,21", $component6);
+    }
+} else {
+    if (oc_param($obj9, param_2583) = true | oc_param($obj11, param_2583) = true) {
+        $int15, $int16, $graphic = ~special_attack_orb_data($obj11);
+        $int17 = ~special_attack_energyreq($obj11);
+        if (%sa_attack = $int12) {
+            $int14 = 1;
+        }
+    }
+    $int7, $int8, $graphic = ~special_attack_orb_data($obj9);
+    if_setgraphic($graphic, $component6);
+    if ($int16 > 0) {
+        ~orbs_spec_draw_bar($component18, $int15, $int16, $int17, 4, $int14);
+    }
+}
+~orbs_update($component1, $component2, $int7, $int8);

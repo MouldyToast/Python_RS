@@ -1,0 +1,7 @@
+// 1073
+[proc,barrows_overlay_killbrother](int $int)
+if (testbit(%barrows_kills, $int) = ^true) {
+    .cc_sethide(false);
+} else {
+    .cc_sethide(true);
+}

@@ -1,0 +1,7 @@
+// 6598
+[proc,toa_partylist_setpartybutton]
+def_string $string = "Make Party";
+if (%toa_mycontroller ! -1) {
+    $string = "My Party";
+}
+~script1558(toa_partylist:myparty, $string, toa_partylist:contents, enum_4794, -1);

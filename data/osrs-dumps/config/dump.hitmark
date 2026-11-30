@@ -1,0 +1,598 @@
+// 0
+[hitmark_0]
+damageformat=%1
+middlegraphic="hitmark,17"
+sticktime=50
+
+// 1
+[hitmark_1]
+middlegraphic=hitmark_blocked
+damageformat=
+sticktime=150
+
+// 2
+[hitmark_2]
+sticktime=50
+multivar=hitsplat_maxhit_disabled
+multimark=default,hitmark_70
+multimark=0,hitmark_70
+multimark=1,hitmark_68
+
+// 3
+[hitmark_3]
+damageformat=%1
+middlegraphic="hitmark,3"
+sticktime=50
+damageyof=1
+
+// 4
+[hitmark_4]
+damageformat=%1
+middlegraphic="hitmark,12"
+sticktime=50
+damageyof=2
+
+// 5
+[hitmark_5]
+damageformat=%1
+middlegraphic="hitmark,11"
+sticktime=50
+damageyof=1
+
+// 6
+[hitmark_6]
+damageformat=%1
+middlegraphic="hitmark,8"
+sticktime=50
+
+// 7
+[hitmark_7]
+damageformat=%1
+middlegraphic="hitmark,18"
+sticktime=50
+damageyof=2
+
+// 8
+[hitmark_8]
+sticktime=50
+multivar=hitsplat_tint_disabled
+multimark=default,hitmark_7
+multimark=0,hitmark_7
+multimark=1,hitmark_7
+
+// 9
+[hitmark_9]
+sticktime=50
+multivar=hitsplat_tint_disabled
+multimark=default,hitmark_38
+multimark=0,hitmark_38
+multimark=1,hitmark_7
+
+// 10
+[hitmark_10]
+sticktime=50
+multivar=hitsplat_tint_disabled
+multimark=default,hitmark_39
+multimark=0,hitmark_39
+multimark=1,hitmark_39
+
+// 11
+[hitmark_11]
+sticktime=50
+multivar=hitsplat_tint_disabled
+multimark=default,hitmark_40
+multimark=0,hitmark_40
+multimark=1,hitmark_39
+
+// 12
+[hitmark_12]
+sticktime=50
+multivar=hitsplat_tint_disabled
+multimark=default,hitmark_26
+multimark=0,hitmark_26
+multimark=1,hitmark_26
+
+// 13
+[hitmark_13]
+sticktime=50
+multivar=hitsplat_tint_disabled
+multimark=default,hitmark_27
+multimark=0,hitmark_27
+multimark=1,hitmark_26
+
+// 14
+[hitmark_14]
+sticktime=50
+multivar=hitsplat_tint_disabled
+multimark=default,hitmark_41
+multimark=0,hitmark_41
+multimark=1,hitmark_41
+
+// 15
+[hitmark_15]
+sticktime=50
+multivar=hitsplat_tint_disabled
+multimark=default,hitmark_42
+multimark=0,hitmark_42
+multimark=1,hitmark_41
+
+// 16
+[hitmark_16]
+sticktime=50
+multivar=hitsplat_tint_disabled
+multimark=default,hitmark_28
+multimark=0,hitmark_28
+multimark=1,hitmark_28
+
+// 17
+[hitmark_17]
+sticktime=50
+multivar=hitsplat_tint_disabled
+multimark=default,hitmark_29
+multimark=0,hitmark_29
+multimark=1,hitmark_28
+
+// 18
+[hitmark_18]
+sticktime=50
+multivar=hitsplat_tint_disabled
+multimark=default,hitmark_34
+multimark=0,hitmark_34
+multimark=1,hitmark_34
+
+// 19
+[hitmark_19]
+sticktime=50
+multivar=hitsplat_tint_disabled
+multimark=default,hitmark_35
+multimark=0,hitmark_35
+multimark=1,hitmark_34
+
+// 20
+[hitmark_20]
+sticktime=50
+multivar=hitsplat_tint_disabled
+multimark=default,hitmark_36
+multimark=0,hitmark_36
+multimark=1,hitmark_36
+
+// 21
+[hitmark_21]
+sticktime=50
+multivar=hitsplat_tint_disabled
+multimark=default,hitmark_37
+multimark=0,hitmark_37
+multimark=1,hitmark_36
+
+// 22
+[hitmark_22]
+sticktime=50
+multivar=hitsplat_tint_disabled
+multimark=default,hitmark_30
+multimark=0,hitmark_30
+multimark=1,hitmark_30
+
+// 23
+[hitmark_23]
+sticktime=50
+multivar=hitsplat_tint_disabled
+multimark=default,hitmark_31
+multimark=0,hitmark_31
+multimark=1,hitmark_30
+
+// 24
+[hitmark_24]
+sticktime=50
+multivar=hitsplat_tint_disabled
+multimark=default,hitmark_32
+multimark=0,hitmark_32
+multimark=1,hitmark_32
+
+// 25
+[hitmark_25]
+sticktime=50
+multivar=hitsplat_tint_disabled
+multimark=default,hitmark_33
+multimark=0,hitmark_33
+multimark=1,hitmark_32
+
+// 26
+[hitmark_26]
+damageformat=%1
+middlegraphic="hitmark,0"
+sticktime=50
+damageyof=1
+
+// 27
+[hitmark_27]
+damageformat=%1
+middlegraphic="hitmark,9"
+sticktime=50
+damageyof=1
+
+// 28
+[hitmark_28]
+damageformat=%1
+middlegraphic="hitmark,1"
+sticktime=50
+damageyof=1
+
+// 29
+[hitmark_29]
+damageformat=%1
+middlegraphic="hitmark,10"
+sticktime=50
+damageyof=1
+
+// 30
+[hitmark_30]
+damageformat=%1
+middlegraphic="hitmark,4"
+sticktime=50
+
+// 31
+[hitmark_31]
+damageformat=%1
+middlegraphic="hitmark,13"
+sticktime=50
+
+// 32
+[hitmark_32]
+damageformat=%1
+middlegraphic="hitmark,5"
+sticktime=50
+
+// 33
+[hitmark_33]
+damageformat=%1
+middlegraphic="hitmark,14"
+sticktime=50
+
+// 34
+[hitmark_34]
+damageformat=%1
+middlegraphic="hitmark,6"
+sticktime=50
+
+// 35
+[hitmark_35]
+damageformat=%1
+middlegraphic="hitmark,15"
+sticktime=50
+
+// 36
+[hitmark_36]
+damageformat=%1
+middlegraphic="hitmark,7"
+sticktime=50
+
+// 37
+[hitmark_37]
+damageformat=%1
+middlegraphic="hitmark,16"
+sticktime=50
+
+// 38
+[hitmark_38]
+damageformat=%1
+middlegraphic="hitmark,19"
+sticktime=50
+damageyof=2
+
+// 39
+[hitmark_39]
+damageformat=%1
+middlegraphic="hitmark,20"
+sticktime=50
+damageyof=2
+
+// 40
+[hitmark_40]
+damageformat=%1
+middlegraphic="hitmark,22"
+sticktime=50
+damageyof=2
+
+// 41
+[hitmark_41]
+damageformat=%1
+middlegraphic="hitmark,21"
+sticktime=50
+damageyof=2
+
+// 42
+[hitmark_42]
+damageformat=%1
+middlegraphic="hitmark,23"
+sticktime=50
+damageyof=2
+
+// 43
+[hitmark_43]
+sticktime=50
+multivar=hitsplat_maxhit_disabled
+multimark=default,hitmark_48
+multimark=0,hitmark_48
+multimark=1,hitmark_28
+
+// 44
+[hitmark_44]
+sticktime=50
+multivar=hitsplat_maxhit_disabled
+multimark=default,hitmark_51
+multimark=0,hitmark_51
+multimark=1,hitmark_34
+
+// 45
+[hitmark_45]
+sticktime=50
+multivar=hitsplat_maxhit_disabled
+multimark=default,hitmark_52
+multimark=0,hitmark_52
+multimark=1,hitmark_36
+
+// 46
+[hitmark_46]
+sticktime=50
+multivar=hitsplat_maxhit_disabled
+multimark=default,hitmark_49
+multimark=0,hitmark_49
+multimark=1,hitmark_30
+
+// 47
+[hitmark_47]
+sticktime=50
+multivar=hitsplat_maxhit_disabled
+multimark=default,hitmark_50
+multimark=0,hitmark_50
+multimark=1,hitmark_32
+
+// 48
+[hitmark_48]
+damageformat=%1
+middlegraphic="hitmark,24"
+sticktime=50
+damageyof=1
+
+// 49
+[hitmark_49]
+damageformat=%1
+middlegraphic="hitmark,25"
+sticktime=50
+
+// 50
+[hitmark_50]
+damageformat=%1
+middlegraphic="hitmark,26"
+sticktime=50
+
+// 51
+[hitmark_51]
+damageformat=%1
+middlegraphic="hitmark,27"
+sticktime=50
+
+// 52
+[hitmark_52]
+damageformat=%1
+middlegraphic="hitmark,28"
+sticktime=50
+
+// 53
+[hitmark_53]
+sticktime=50
+multivar=hitsplat_tint_disabled
+multimark=default,hitmark_56
+multimark=0,hitmark_56
+multimark=1,hitmark_56
+
+// 54
+[hitmark_54]
+sticktime=50
+multivar=hitsplat_tint_disabled
+multimark=default,hitmark_57
+multimark=0,hitmark_57
+multimark=1,hitmark_56
+
+// 55
+[hitmark_55]
+sticktime=50
+multivar=hitsplat_maxhit_disabled
+multimark=default,hitmark_58
+multimark=0,hitmark_58
+multimark=1,hitmark_56
+
+// 56
+[hitmark_56]
+damageformat=%1
+middlegraphic="hitmark,29"
+sticktime=50
+damageyof=2
+
+// 57
+[hitmark_57]
+damageformat=%1
+middlegraphic="hitmark,30"
+sticktime=50
+damageyof=2
+
+// 58
+[hitmark_58]
+damageformat=%1
+middlegraphic="hitmark,31"
+sticktime=50
+damageyof=2
+
+// 59
+[hitmark_59]
+sticktime=50
+multivar=hitsplat_tint_disabled
+multimark=default,hitmark_62
+multimark=0,hitmark_62
+multimark=1,hitmark_62
+
+// 60
+[hitmark_60]
+sticktime=50
+multivar=hitsplat_tint_disabled
+multimark=default,hitmark_63
+multimark=0,hitmark_63
+multimark=1,hitmark_62
+
+// 61
+[hitmark_61]
+sticktime=50
+multivar=hitsplat_maxhit_disabled
+multimark=default,hitmark_64
+multimark=0,hitmark_64
+multimark=1,hitmark_62
+
+// 62
+[hitmark_62]
+damageformat=%1
+middlegraphic="hitmark,32"
+sticktime=50
+damageyof=2
+
+// 63
+[hitmark_63]
+damageformat=%1
+middlegraphic="hitmark,33"
+sticktime=50
+damageyof=2
+
+// 64
+[hitmark_64]
+damageformat=%1
+middlegraphic="hitmark,34"
+sticktime=50
+damageyof=2
+
+// 65
+[hitmark_65]
+sticktime=50
+multivar=hitsplat_tint_disabled
+multimark=default,hitmark_68
+multimark=0,hitmark_68
+multimark=1,hitmark_68
+
+// 66
+[hitmark_66]
+sticktime=50
+multivar=hitsplat_tint_disabled
+multimark=default,hitmark_69
+multimark=0,hitmark_69
+multimark=1,hitmark_68
+
+// 67
+[hitmark_67]
+damageformat=%1
+middlegraphic="hitmark,35"
+sticktime=50
+damageyof=1
+
+// 68
+[hitmark_68]
+damageformat=%1
+middlegraphic="hitmark,2"
+sticktime=50
+damageyof=1
+
+// 69
+[hitmark_69]
+damageformat=%1
+middlegraphic="hitmark,36"
+sticktime=50
+damageyof=1
+
+// 70
+[hitmark_70]
+damageformat=%1
+middlegraphic="hitmark,37"
+sticktime=50
+damageyof=1
+
+// 71
+[hitmark_71]
+damageformat=%1
+middlegraphic="hitmark,38"
+sticktime=50
+damageyof=1
+
+// 72
+[hitmark_72]
+damageformat=%1
+middlegraphic="hitmark,39"
+sticktime=50
+damageyof=1
+
+// 73
+[hitmark_73]
+damageformat=%1
+middlegraphic="hitmark,40"
+sticktime=50
+damageyof=1
+
+// 74
+[hitmark_74]
+damageformat=%1
+middlegraphic="hitmark,41"
+sticktime=30
+
+// 75
+[hitmark_75]
+damageformat=%1
+middlegraphic="hitmark,42"
+sticktime=50
+damageyof=1
+
+// 76
+[hitmark_76]
+damageformat=%1
+middlegraphic="hitmark,43"
+sticktime=50
+damageyof=1
+
+// 77
+[hitmark_77]
+sticktime=16
+multivar=hitsplat_maxhit_disabled
+multimark=default,hitmark_51
+multimark=0,hitmark_51
+multimark=1,hitmark_34
+
+// 78
+[hitmark_78]
+damageformat=%1
+middlegraphic="hitmark,44"
+sticktime=30
+
+// 79
+[hitmark_79]
+damageformat=%1
+middlegraphic="hitmark,45"
+sticktime=50
+damageyof=1
+
+// 80
+[hitmark_80]
+damageformat=%1
+middlegraphic="hitmark,46"
+sticktime=50
+damageyof=1
+
+// 81
+[hitmark_81]
+damageformat=%1
+middlegraphic="hitmark,47"
+sticktime=50
+damageyof=1
+
+// 82
+[hitmark_82]
+sticktime=7
+multivar=hitsplat_tint_disabled
+multimark=default,hitmark_28
+multimark=0,hitmark_28
+multimark=1,hitmark_28
+

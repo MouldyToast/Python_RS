@@ -1,0 +1,14 @@
+// 7107
+[proc,settings_textfield_has_text](int $int)(int)
+switch_int ($int) {
+    case 345 :
+        return(%option_loottracker_ignorelist_has_text);
+    case 349 :
+        if (%option_loottracker_ignorelist_sources_has_text = 1) {
+            return(1);
+        } else {
+            return(0);
+        }
+    case default :
+        return(0);
+}

@@ -1,0 +1,5 @@
+// 3279
+[clientscript,bankmenu_sideops_toggle_set](component $component, int $int)
+if (cc_find($component, $int) = true) {
+    ~bankmenu_sideops_toggle_set($component);
+}

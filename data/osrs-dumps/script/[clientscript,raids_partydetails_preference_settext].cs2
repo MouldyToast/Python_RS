@@ -1,0 +1,5 @@
+// 1532
+[clientscript,raids_partydetails_preference_settext](component $component, int $int, string $string)
+if (cc_find($component, $int) = true) {
+    ~raids_partydetails_preference_settext($component, $string);
+}

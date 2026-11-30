@@ -1,0 +1,2192 @@
+// 218:0
+[universe]
+type=layer
+width=190
+height=261
+xmode=abs_centre
+ymode=abs_centre
+onload=magic_spellbook_init(event_com, magic_spellbook:top, magic_spellbook:spelllayer, magic_spellbook:infolayer, magic_spellbook:glow, magic_spellbook:filtermenu_container, magic_spellbook:filtermenu, magic_spellbook:bottom, magic_spellbook:infobutton, magic_spellbook:filterbutton, magic_spellbook:tooltip)
+
+// 218:1
+[top]
+type=layer
+width=6
+height=240
+widthmode=minus
+xmode=abs_centre
+layer=universe
+
+// 218:2
+[glow]
+type=layer
+widthmode=minus
+heightmode=minus
+xmode=abs_centre
+ymode=abs_centre
+layer=top
+hide=yes
+
+// 218:3
+[spelllayer]
+type=layer
+widthmode=minus
+heightmode=minus
+xmode=abs_centre
+ymode=abs_centre
+layer=top
+
+// 218:4
+[back_button]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1
+op1=Back
+
+// 218:5
+[league_home_teleport]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1,2,3
+op1=Cast
+op2=Yama's Lair
+op3=Civitas
+targetverb=Teleport
+
+// 218:6
+[teleport_home_standard]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1,10
+op1=Cast
+op10=*
+
+// 218:7
+[teleport_minigame_standard]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1
+op1=Cast
+
+// 218:8
+[teleport_minigame_ancient]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1
+op1=Cast
+
+// 218:9
+[teleport_minigame_arceuus]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1
+op1=Cast
+
+// 218:10
+[teleport_minigame_lunar]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1
+op1=Cast
+
+// 218:11
+[wind_strike]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=npc,player
+targetverb=Cast
+
+// 218:12
+[confuse]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=npc,player
+targetverb=Cast
+
+// 218:13
+[xbows_enchant]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1
+op1=View
+
+// 218:14
+[water_strike]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=npc,player
+targetverb=Cast
+
+// 218:15
+[enchant_jewellery]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1
+op1=View
+
+// 218:16
+[enchant_1]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=loc,com
+targetverb=Cast
+
+// 218:17
+[earth_strike]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=npc,player
+targetverb=Cast
+
+// 218:18
+[weaken]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=npc,player
+targetverb=Cast
+
+// 218:19
+[fire_strike]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=npc,player
+targetverb=Cast
+
+// 218:20
+[bones_bananas]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1
+op1=Cast
+
+// 218:21
+[wind_bolt]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=npc,player
+targetverb=Cast
+
+// 218:22
+[curse]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=npc,player
+targetverb=Cast
+
+// 218:23
+[bind]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=npc,player
+targetverb=Cast
+
+// 218:24
+[low_alchemy]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=9,10
+targetmask=com
+op9=Animation
+op10=Warnings
+targetverb=Cast
+
+// 218:25
+[water_bolt]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=npc,player
+targetverb=Cast
+
+// 218:26
+[varrock_teleport]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1,2,3,10
+op1=*
+op2=Grand Exchange
+op3=*
+op10=Configure
+
+// 218:27
+[enchant_2]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=loc,com
+targetverb=Cast
+
+// 218:28
+[earth_bolt]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=npc,player
+targetverb=Cast
+
+// 218:29
+[lumbridge_teleport]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1
+op1=Cast
+
+// 218:30
+[telegrab]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=obj,npc
+targetverb=Cast
+
+// 218:31
+[fire_bolt]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=npc,player
+targetverb=Cast
+
+// 218:32
+[falador_teleport]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1
+op1=Cast
+
+// 218:33
+[crumble_undead]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=npc
+targetverb=Cast
+
+// 218:34
+[teleport_to_your_house]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1,2,3,4,5
+op1=*
+op2=Outside
+op3=*
+op4=*
+op5=*
+
+// 218:35
+[wind_blast]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=npc,player
+targetverb=Cast
+
+// 218:36
+[superheat]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=com
+targetverb=Cast
+
+// 218:37
+[camelot_teleport]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1,2,3,10
+op1=*
+op2=Seers'
+op3=*
+op10=Configure
+
+// 218:38
+[water_blast]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=npc,player
+targetverb=Cast
+
+// 218:39
+[kourend_teleport]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1
+op1=Cast
+
+// 218:40
+[enchant_3]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=loc,com
+targetverb=Cast
+
+// 218:41
+[iban_blast]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=npc,player
+targetverb=Cast
+
+// 218:42
+[snare]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=npc,player
+targetverb=Cast
+
+// 218:43
+[magic_dart]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=npc,player
+targetverb=Cast
+
+// 218:44
+[ardougne_teleport]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1
+op1=Cast
+
+// 218:45
+[earth_blast]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=npc,player
+targetverb=Cast
+
+// 218:46
+[fortis_teleport]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1
+op1=Cast
+
+// 218:47
+[high_alchemy]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=9,10
+targetmask=com
+op9=Animation
+op10=Warnings
+targetverb=Cast
+
+// 218:48
+[charge_water_orb]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=loc
+targetverb=Cast
+
+// 218:49
+[enchant_4]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=loc,com
+targetverb=Cast
+
+// 218:50
+[watchtower_teleport]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1,2,3,10
+op1=*
+op2=Yanille
+op3=*
+op10=Configure
+
+// 218:51
+[fire_blast]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=npc,player
+targetverb=Cast
+
+// 218:52
+[charge_earth_orb]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=loc
+targetverb=Cast
+
+// 218:53
+[bones_peaches]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1
+op1=Cast
+
+// 218:54
+[saradomin_strike]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=npc,player
+targetverb=Cast
+
+// 218:55
+[claws_of_guthix]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=npc,player
+targetverb=Cast
+
+// 218:56
+[flames_of_zamorak]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=npc,player
+targetverb=Cast
+
+// 218:57
+[trollheim_teleport]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1
+op1=Cast
+
+// 218:58
+[wind_wave]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=npc,player
+targetverb=Cast
+
+// 218:59
+[charge_fire_orb]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=loc
+targetverb=Cast
+
+// 218:60
+[ape_teleport]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1
+op1=Cast
+
+// 218:61
+[water_wave]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=npc,player
+targetverb=Cast
+
+// 218:62
+[charge_air_orb]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=loc
+targetverb=Cast
+
+// 218:63
+[vulnerability]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=npc,player
+targetverb=Cast
+
+// 218:64
+[enchant_5]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=loc,com
+targetverb=Cast
+
+// 218:65
+[earth_wave]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=npc,player
+targetverb=Cast
+
+// 218:66
+[enfeeble]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=npc,player
+targetverb=Cast
+
+// 218:67
+[teleother_lumbridge]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=player
+targetverb=Cast
+
+// 218:68
+[fire_wave]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=npc,player
+targetverb=Cast
+
+// 218:69
+[entangle]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=npc,player
+targetverb=Cast
+
+// 218:70
+[stun]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=npc,player
+targetverb=Cast
+
+// 218:71
+[charge]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1
+op1=Cast
+
+// 218:72
+[wind_surge]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=npc,player
+targetverb=Cast
+
+// 218:73
+[teleother_falador]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=player
+targetverb=Cast
+
+// 218:74
+[water_surge]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=npc,player
+targetverb=Cast
+
+// 218:75
+[teleport_block]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=player
+targetverb=Cast
+
+// 218:76
+[bounty_target]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1,10
+op1=Cast
+op10=*
+
+// 218:77
+[enchant_6]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=loc,com
+targetverb=Cast
+
+// 218:78
+[teleother_camelot]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=player
+targetverb=Cast
+
+// 218:79
+[earth_surge]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=npc,player
+targetverb=Cast
+
+// 218:80
+[enchant_7]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=loc,com
+targetverb=Cast
+
+// 218:81
+[fire_surge]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=npc,player
+targetverb=Cast
+
+// 218:82
+[teleport_boat_to_me]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1,2
+op1=Cast
+op2=*
+
+// 218:83
+[teleport_me_to_boat]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1,2
+op1=Cast
+op2=*
+
+// 218:84
+[ice_rush]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=npc,player
+targetverb=Cast
+
+// 218:85
+[ice_blitz]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=npc,player
+targetverb=Cast
+
+// 218:86
+[ice_burst]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=npc,player
+targetverb=Cast
+
+// 218:87
+[ice_barrage]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=npc,player
+targetverb=Cast
+
+// 218:88
+[blood_rush]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=npc,player
+targetverb=Cast
+
+// 218:89
+[blood_blitz]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=npc,player
+targetverb=Cast
+
+// 218:90
+[blood_burst]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=npc,player
+targetverb=Cast
+
+// 218:91
+[blood_barrage]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=npc,player
+targetverb=Cast
+
+// 218:92
+[smoke_rush]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=npc,player
+targetverb=Cast
+
+// 218:93
+[smoke_blitz]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=npc,player
+targetverb=Cast
+
+// 218:94
+[smoke_burst]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=npc,player
+targetverb=Cast
+
+// 218:95
+[smoke_barrage]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=npc,player
+targetverb=Cast
+
+// 218:96
+[shadow_rush]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=npc,player
+targetverb=Cast
+
+// 218:97
+[shadow_blitz]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=npc,player
+targetverb=Cast
+
+// 218:98
+[shadow_burst]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=npc,player
+targetverb=Cast
+
+// 218:99
+[shadow_barrage]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=npc,player
+targetverb=Cast
+
+// 218:100
+[zarosteleport1]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1
+op1=Cast
+
+// 218:101
+[zarosteleport2]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1
+op1=Cast
+
+// 218:102
+[zarosteleport3]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1
+op1=Cast
+
+// 218:103
+[zarosteleport4]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1
+op1=Cast
+
+// 218:104
+[zarosteleport5]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1,10
+op1=Cast
+op10=*
+
+// 218:105
+[zarosteleport6]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1,10
+op1=Cast
+op10=*
+
+// 218:106
+[zarosteleport7]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1,10
+op1=Cast
+op10=*
+
+// 218:107
+[zarosteleport8]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1,10
+op1=Cast
+op10=*
+
+// 218:108
+[teleport_home_zaros]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1,10
+op1=Cast
+op10=*
+
+// 218:109
+[teleport_home_lunar]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1,10
+op1=Cast
+op10=*
+
+// 218:110
+[bake_pie]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1
+op1=Cast
+
+// 218:111
+[cure_plant]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=loc
+targetverb=Cast
+
+// 218:112
+[monster_examine]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=npc
+targetverb=Cast
+
+// 218:113
+[npc_contact]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1,2,3,9
+op1=Cast
+op2=*
+op3=*
+op9=*
+
+// 218:114
+[cure_other]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=player
+targetverb=Cast
+
+// 218:115
+[humidify]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1
+targetmask=npc
+op1=Cast
+targetverb=Target
+
+// 218:116
+[tele_moonclan]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1
+op1=Cast
+
+// 218:117
+[tele_group_moonclan]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1
+op1=Cast
+
+// 218:118
+[cure_me]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1
+op1=Cast
+
+// 218:119
+[hunter_kit]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1
+op1=Cast
+targetverb=Cast
+
+// 218:120
+[tele_waterbirth]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1
+op1=Cast
+
+// 218:121
+[tele_group_waterbirth]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1
+op1=Cast
+
+// 218:122
+[cure_group]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1
+op1=Cast
+
+// 218:123
+[stat_spy]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=player
+targetverb=Cast
+
+// 218:124
+[tele_barb_out]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1
+op1=Cast
+
+// 218:125
+[tele_group_barbarian]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1
+op1=Cast
+
+// 218:126
+[superglass]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1
+op1=Cast
+
+// 218:127
+[tan_leather]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1,2
+op1=Cast
+op2=Setup
+
+// 218:128
+[tele_khazard]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1
+op1=Cast
+
+// 218:129
+[tele_group_khazard]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1
+op1=Cast
+
+// 218:130
+[dream]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1
+op1=Cast
+targetverb=Cast
+
+// 218:131
+[string_jewel]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1
+op1=Cast
+
+// 218:132
+[rest_pot_share]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=com
+targetverb=Cast
+
+// 218:133
+[magic_imbue]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1
+op1=Cast
+
+// 218:134
+[fertile_soil]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=loc
+targetverb=Cast
+
+// 218:135
+[stren_pot_share]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=com
+targetverb=Cast
+
+// 218:136
+[tele_fish]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1
+op1=Cast
+
+// 218:137
+[tele_group_fishing_guild]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1
+op1=Cast
+
+// 218:138
+[plank_make]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=com
+targetverb=Cast
+
+// 218:139
+[tele_cather]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1
+op1=Cast
+
+// 218:140
+[tele_group_catherby]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1
+op1=Cast
+
+// 218:141
+[recharge_dragonstone]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1
+op1=Cast
+
+// 218:142
+[tele_ghorrock]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1
+op1=Cast
+
+// 218:143
+[tele_group_ghorrock]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1
+op1=Cast
+
+// 218:144
+[energy_trans]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=player
+targetverb=Cast
+
+// 218:145
+[heal_other]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=player
+targetverb=Cast
+
+// 218:146
+[vengeance_other]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=player
+opbase=bb
+targetverb=Cast
+
+// 218:147
+[vengeance]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1,9
+op1=Cast
+op9=Animation
+
+// 218:148
+[heal_group]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1
+op1=Cast
+
+// 218:149
+[spellbook_swap]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1,2,3,4
+op1=Cast
+op2=Standard
+op3=Ancient
+op4=Arceuus
+targetverb=Cast
+
+// 218:150
+[geomancy]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1
+op1=Cast
+
+// 218:151
+[spin_flax]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1
+op1=Cast
+
+// 218:152
+[ourania_teleport]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1
+op1=Cast
+
+// 218:153
+[teleport_home_arceuus]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1,10
+op1=Cast
+op10=*
+
+// 218:154
+[reanimation_basic]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=obj,com
+targetverb=Reanimate
+
+// 218:155
+[teleport_arceuus_library]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1
+op1=Cast
+
+// 218:156
+[reanimation_adept]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=obj,com
+targetverb=Reanimate
+
+// 218:157
+[reanimation_expert]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=obj,com
+targetverb=Reanimate
+
+// 218:158
+[reanimation_master]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=obj,com
+targetverb=Reanimate
+
+// 218:159
+[teleport_draynor_manor]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1
+op1=Cast
+
+// 218:160
+[necromancy_dog]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=obj,com
+targetverb=Reanimate
+
+// 218:161
+[teleport_mind_altar]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1
+op1=Cast
+
+// 218:162
+[teleport_respawn]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1
+op1=Cast
+
+// 218:163
+[teleport_salve_graveyard]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1
+op1=Cast
+
+// 218:164
+[teleport_fenkenstrain_castle]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1
+op1=Cast
+
+// 218:165
+[teleport_west_ardougne]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1
+op1=Cast
+
+// 218:166
+[teleport_harmony_island]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1
+op1=Cast
+
+// 218:167
+[teleport_cemetery]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1
+op1=Cast
+
+// 218:168
+[resurrect_crops]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=loc
+targetverb=Resurrect
+
+// 218:169
+[teleport_barrows]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1
+op1=Cast
+
+// 218:170
+[teleport_ape_atoll_dungeon]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1
+op1=Cast
+
+// 218:171
+[teleport_battlefront]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1
+op1=Cast
+
+// 218:172
+[inferior_demonbane]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=npc,player
+targetverb=Cast
+
+// 218:173
+[superior_demonbane]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=npc,player
+targetverb=Cast
+
+// 218:174
+[dark_demonbane]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=npc,player
+targetverb=Cast
+
+// 218:175
+[mark_of_darkness]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1
+op1=Cast
+targetverb=Cast
+
+// 218:176
+[ghostly_grasp]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=npc,player
+targetverb=Cast
+
+// 218:177
+[skeletal_grasp]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=npc,player
+targetverb=Cast
+
+// 218:178
+[undead_grasp]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=npc,player
+targetverb=Cast
+
+// 218:179
+[ward_of_arceuus]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1
+op1=Cast
+targetverb=Cast
+
+// 218:180
+[lesser_corruption]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1
+op1=Cast
+targetverb=Cast
+
+// 218:181
+[greater_corruption]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1
+op1=Cast
+targetverb=Cast
+
+// 218:182
+[demonic_offering]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1
+op1=Cast
+targetverb=Cast
+
+// 218:183
+[sinister_offering]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1
+op1=Cast
+targetverb=Cast
+
+// 218:184
+[degrime]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1
+op1=Cast
+targetverb=Cast
+
+// 218:185
+[shadow_veil]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1
+op1=Cast
+targetverb=Cast
+
+// 218:186
+[vile_vigour]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1
+op1=Cast
+targetverb=Cast
+
+// 218:187
+[dark_lure]
+type=graphic
+width=40
+height=40
+layer=spelllayer
+hide=yes
+targetmask=npc,player
+targetverb=Cast
+
+// 218:188
+[death_charge]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1
+op1=Cast
+targetverb=Cast
+
+// 218:189
+[resurrect_lesser_ghost]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1,9
+op1=Cast
+op9=Cosmetics
+targetverb=Cast
+
+// 218:190
+[resurrect_lesser_skeleton]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1,9
+op1=Cast
+op9=Cosmetics
+targetverb=Cast
+
+// 218:191
+[resurrect_lesser_zombie]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1,9
+op1=Cast
+op9=Cosmetics
+targetverb=Cast
+
+// 218:192
+[resurrect_superior_ghost]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1,9
+op1=Cast
+op9=Cosmetics
+targetverb=Cast
+
+// 218:193
+[resurrect_superior_skeleton]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1,9
+op1=Cast
+op9=Cosmetics
+targetverb=Cast
+
+// 218:194
+[resurrect_superior_zombie]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1,9
+op1=Cast
+op9=Cosmetics
+targetverb=Cast
+
+// 218:195
+[resurrect_greater_ghost]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1,9
+op1=Cast
+op9=Cosmetics
+targetverb=Cast
+
+// 218:196
+[resurrect_greater_skeleton]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1,9
+op1=Cast
+op9=Cosmetics
+targetverb=Cast
+
+// 218:197
+[resurrect_greater_zombie]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=1,9
+op1=Cast
+op9=Cosmetics
+targetverb=Cast
+
+// 218:198
+[monster_inspect]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+targetmask=npc,player
+targetverb=Cast
+
+// 218:199
+[transmute_upgrade]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=9,10
+targetmask=com
+op9=Warnings
+op10=Swap-Effect
+targetverb=Cast
+
+// 218:200
+[transmute_downgrade]
+type=graphic
+width=24
+height=24
+layer=spelllayer
+hide=yes
+transmitop=9,10
+targetmask=com
+op9=Warnings
+op10=Swap-Effect
+targetverb=Cast
+
+// 218:201
+[infolayer]
+type=layer
+widthmode=minus
+heightmode=minus
+xmode=abs_centre
+ymode=abs_centre
+layer=spelllayer
+hide=yes
+
+// 218:202
+[com_202]
+type=graphic
+widthmode=minus
+heightmode=minus
+xmode=abs_centre
+ymode=abs_centre
+layer=infolayer
+graphic=tradebacking
+tiling=yes
+trans=225
+onload=if_setnoclickthrough(event_com, true)
+onclick=opsound(0, 0)
+
+// 218:203
+[filtermenu_container]
+type=layer
+width=180
+height=203
+xmode=abs_centre
+ymode=abs_centre
+layer=top
+hide=yes
+onload=stonepanel(event_com, 26)
+
+// 218:204
+[com_204]
+type=graphic
+widthmode=minus
+heightmode=minus
+layer=filtermenu_container
+graphic=tradebacking_dark
+tiling=yes
+
+// 218:205
+[com_205]
+type=text
+height=28
+widthmode=minus
+xmode=abs_centre
+layer=filtermenu_container
+textfont=b12_full
+text=Spell Filters
+textalignh=centre
+textalignv=centre
+textshadow=yes
+colour=0xff981f
+
+// 218:206
+[filtermenu]
+type=layer
+y=2
+height=28
+widthmode=minus
+heightmode=minus
+xmode=abs_centre
+ymode=abs_bottom
+layer=filtermenu_container
+
+// 218:207
+[bottom]
+type=layer
+height=17
+widthmode=minus
+xmode=abs_centre
+ymode=abs_bottom
+layer=universe
+
+// 218:208
+[infobutton]
+type=layer
+width=80
+heightmode=minus
+ymode=abs_centre
+layer=bottom
+
+// 218:209
+[filterbutton]
+type=layer
+width=80
+heightmode=minus
+xmode=abs_right
+ymode=abs_centre
+layer=bottom
+
+// 218:210
+[tooltip]
+type=layer
+widthmode=minus
+heightmode=minus
+xmode=abs_centre
+ymode=abs_centre
+layer=universe
+

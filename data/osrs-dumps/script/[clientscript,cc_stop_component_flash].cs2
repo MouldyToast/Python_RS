@@ -1,0 +1,6 @@
+// 3140
+[clientscript,cc_stop_component_flash](component $component, int $int)
+if (cc_find($component, $int) = true) {
+    cc_setontimer(null);
+    cc_settrans(0);
+}

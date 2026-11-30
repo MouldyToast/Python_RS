@@ -1,0 +1,6 @@
+// 2012
+[proc,fossil_volcanic_shop_points](component $component, int $int)
+if_settext("<int_0=<tostring(%if1)>>Points: <col=ffa82f><int_0:spacer></col>", $component);
+if ($int = 1) {
+    sound_synth(jar_open, 1, 0);
+}

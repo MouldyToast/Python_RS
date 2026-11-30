@@ -1,0 +1,4 @@
+// 333
+[clientscript,bankpin_keypad_init](component $universe, component $frame, component $cancel, component $forgotten, component $a, component $b, component $c, component $d, component $e, component $f, component $g, component $h, component $i, component $j, component $digit1, component $digit2, component $digit3, component $digit4, component $digithint)
+~steelborder($frame, "", 1);
+~bankpin_keypad_set(0, -1, $cancel, $forgotten, $a, $b, $c, $d, $e, $f, $g, $h, $i, $j, $digit1, $digit2, $digit3, $digit4, $digithint);

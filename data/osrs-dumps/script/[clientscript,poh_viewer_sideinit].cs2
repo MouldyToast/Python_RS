@@ -1,0 +1,4 @@
+// 1395
+[clientscript,poh_viewer_sideinit](component $sidecontent, component $name, component $gfx, component $neighbour_n, component $neighbour_s, component $neighbour_e, component $neighbour_w, component $hint, component $move, component $rotate, component $clockwise, component $anticlockwise, component $delete, component $cancel, component $done, component $tooltip)
+~poh_viewer_sideupdate($name, $gfx, $neighbour_n, $neighbour_s, $neighbour_e, $neighbour_w, $hint, $move, $rotate, $clockwise, $anticlockwise, $delete, $cancel, $done, $tooltip);
+if_setonvartransmit("poh_viewer_sideupdate($sidecontent, $name, $gfx, $neighbour_n, $neighbour_s, $neighbour_e, $neighbour_w, $hint, $move, $rotate, $clockwise, $anticlockwise, $delete, $cancel, $done, $tooltip){poh_debug}", $sidecontent);

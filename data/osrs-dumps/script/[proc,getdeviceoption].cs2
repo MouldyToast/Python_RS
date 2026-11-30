@@ -1,0 +1,3 @@
+// 7456
+[proc,getdeviceoption](int $deviceoption)(int)
+return(getdeviceoption($deviceoption));

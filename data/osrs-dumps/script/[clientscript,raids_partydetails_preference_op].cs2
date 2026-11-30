@@ -1,0 +1,18 @@
+// 1534
+[clientscript,raids_partydetails_preference_op](int $int0, component $component, int $int2, string $string)
+if ($int0 ! 1) {
+    return;
+}
+sound_synth(interface_select1, 1, 0);
+if (cc_find($component, $int2) = true) {
+    cc_setcolour(0x7f7f7f);
+    cc_settext("...");
+}
+if_setonmouserepeat(null, $component);
+if_setonmouseleave(null, $component);
+if_setonop(null, $component);
+if_clearops($component);
+if_setontimer("raids_partydetails_preference_resetbutton($component, $int2, $string, calc(clientclock + 80))", $component);
+if (cc_find(raids_lobby_partydetails:contents, enum(component, int, enum_1539, $component)) = true) {
+    cc_resume_pausebutton;
+}

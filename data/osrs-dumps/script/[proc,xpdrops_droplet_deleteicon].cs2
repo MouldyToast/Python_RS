@@ -1,0 +1,5 @@
+// 1006
+[proc,xpdrops_droplet_deleteicon](component $component, int $int)
+if (cc_find($component, $int) = true) {
+    cc_delete;
+}

@@ -1,0 +1,3 @@
+// 3727
+[clientscript,tab_modal_tall_draw](component $component, int $int, string $string)
+~tab_modal_tall_draw($component, $int, $string);

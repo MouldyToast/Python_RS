@@ -1,0 +1,7 @@
+// 7565
+[clientscript,osm_battery_transmit](component $component, int $int)
+if ($int = %osm_minimap_toggle) {
+    return;
+}
+if_setonvartransmit("osm_battery_transmit($component, %osm_minimap_toggle){toplevel_temp}", $component);
+~osm_battery_pos($component);

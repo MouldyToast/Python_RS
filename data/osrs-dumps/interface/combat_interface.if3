@@ -1,0 +1,848 @@
+// 593:0
+[universe]
+type=layer
+width=190
+height=261
+onload=combat_interface_init(event_com, combat_interface:title, combat_interface:level, combat_interface:infobutton, combat_interface:glow)
+
+// 593:1
+[glow]
+type=layer
+y=39
+width=2
+height=206
+widthmode=minus
+xmode=abs_centre
+layer=universe
+hide=yes
+
+// 593:2
+[header]
+type=layer
+x=10
+width=21
+height=44
+widthmode=minus
+xmode=abs_centre
+layer=universe
+
+// 593:3
+[title]
+type=text
+height=30
+widthmode=minus
+xmode=abs_centre
+layer=header
+textfont=q8_full
+textalignh=centre
+textalignv=centre
+textshadow=yes
+colour=0xff981f
+
+// 593:4
+[level]
+type=text
+y=26
+height=12
+widthmode=minus
+xmode=abs_centre
+layer=header
+textfont=p11_full
+textalignh=centre
+textalignv=centre
+textshadow=yes
+colour=0xff981f
+
+// 593:5
+[category]
+type=text
+y=2
+width=190
+height=28
+ymode=abs_bottom
+layer=universe
+textfont=p11_full
+textalignh=centre
+textalignv=centre
+textshadow=yes
+colour=0xff981f
+
+// 593:6
+[0]
+type=layer
+x=20
+y=46
+width=68
+height=47
+layer=universe
+hide=yes
+transmitop=1
+op1=*
+
+// 593:7
+[0_back]
+type=layer
+widthmode=minus
+heightmode=minus
+layer=0
+
+// 593:8
+[0_icon]
+type=graphic
+y=-6
+width=34
+height=24
+xmode=abs_centre
+ymode=abs_centre
+layer=0
+
+// 593:9
+[0_text]
+type=text
+y=4
+width=68
+height=13
+xmode=abs_centre
+ymode=abs_centre
+layer=0
+textfont=p11_full
+textalignh=centre
+textshadow=yes
+colour=0xff981f
+
+// 593:10
+[1]
+type=layer
+x=102
+y=46
+width=68
+height=47
+layer=universe
+hide=yes
+transmitop=1
+op1=*
+
+// 593:11
+[1_back]
+type=layer
+widthmode=minus
+heightmode=minus
+layer=1
+
+// 593:12
+[1_icon]
+type=graphic
+y=-6
+width=34
+height=24
+xmode=abs_centre
+ymode=abs_centre
+layer=1
+
+// 593:13
+[1_text]
+type=text
+y=13
+width=68
+height=13
+xmode=abs_centre
+ymode=abs_centre
+layer=1
+textfont=p11_full
+textalignh=centre
+textshadow=yes
+colour=0xff981f
+
+// 593:14
+[2]
+type=layer
+x=20
+y=99
+width=68
+height=47
+layer=universe
+hide=yes
+transmitop=1
+op1=*
+
+// 593:15
+[2_back]
+type=layer
+widthmode=minus
+heightmode=minus
+layer=2
+
+// 593:16
+[2_icon]
+type=graphic
+y=-6
+width=34
+height=24
+xmode=abs_centre
+ymode=abs_centre
+layer=2
+
+// 593:17
+[2_text]
+type=text
+y=13
+width=68
+height=13
+xmode=abs_centre
+ymode=abs_centre
+layer=2
+textfont=p11_full
+textalignh=centre
+textshadow=yes
+colour=0xff981f
+
+// 593:18
+[3]
+type=layer
+x=102
+y=99
+width=68
+height=47
+layer=universe
+hide=yes
+transmitop=1
+op1=*
+
+// 593:19
+[3_back]
+type=layer
+widthmode=minus
+heightmode=minus
+layer=3
+
+// 593:20
+[3_icon]
+type=graphic
+y=-6
+width=34
+height=24
+xmode=abs_centre
+ymode=abs_centre
+layer=3
+
+// 593:21
+[3_text]
+type=text
+y=13
+width=68
+height=13
+xmode=abs_centre
+ymode=abs_centre
+layer=3
+textfont=p11_full
+textalignh=centre
+textshadow=yes
+colour=0xff981f
+
+// 593:22
+[autocast_buttons]
+type=layer
+x=102
+y=45
+width=68
+height=97
+layer=universe
+
+// 593:23
+[autocast_defensive]
+type=layer
+height=44
+widthmode=minus
+layer=autocast_buttons
+transmitop=1
+op1=Choose spell
+
+// 593:24
+[defensive_container]
+type=layer
+height=44
+widthmode=minus
+layer=autocast_buttons
+
+// 593:25
+[com_25]
+type=graphic
+x=14
+y=-7
+width=32
+height=36
+xmode=abs_centre
+ymode=abs_centre
+layer=defensive_container
+graphic="sideicons_interface,6"
+onload=combat_interface_autocast(event_com, combat_interface:autocast_defensive, 1)
+onvartransmit=combat_interface_autocast(event_com, combat_interface:autocast_defensive, 1){lastcastspell, alternate_spells}
+oninvtransmit=combat_interface_autocast(event_com, combat_interface:autocast_defensive, 1){inv, worn}
+onstattransmit=combat_interface_autocast(event_com, combat_interface:autocast_defensive, 1){magic}
+
+// 593:26
+[com_26]
+type=graphic
+x=-16
+width=36
+height=36
+xmode=abs_centre
+ymode=abs_centre
+layer=defensive_container
+graphic=combat_shield
+
+// 593:27
+[com_27]
+type=text
+y=15
+height=16
+widthmode=minus
+ymode=abs_centre
+layer=defensive_container
+textfont=p11_full
+text=Spell
+textalignh=centre
+textshadow=yes
+colour=0xff981f
+
+// 593:28
+[autocast_normal]
+type=layer
+height=44
+widthmode=minus
+ymode=abs_bottom
+layer=autocast_buttons
+transmitop=1
+op1=Choose spell
+
+// 593:29
+[normal_container]
+type=layer
+height=44
+widthmode=minus
+ymode=abs_bottom
+layer=autocast_buttons
+
+// 593:30
+[com_30]
+type=graphic
+x=1
+y=-3
+width=32
+height=36
+xmode=abs_centre
+ymode=abs_centre
+layer=normal_container
+graphic="sideicons_interface,6"
+onload=combat_interface_autocast(event_com, combat_interface:autocast_normal, 0)
+onvartransmit=combat_interface_autocast(event_com, combat_interface:autocast_normal, 0){lastcastspell, alternate_spells}
+oninvtransmit=combat_interface_autocast(event_com, combat_interface:autocast_normal, 0){inv, worn}
+onstattransmit=combat_interface_autocast(event_com, combat_interface:autocast_normal, 0){magic}
+
+// 593:31
+[com_31]
+type=text
+y=15
+height=16
+widthmode=minus
+ymode=abs_centre
+layer=normal_container
+textfont=p11_full
+text=Spell
+textalignh=centre
+textshadow=yes
+colour=0xff981f
+
+// 593:32
+[retaliate]
+type=layer
+y=153
+width=150
+height=47
+xmode=abs_centre
+layer=universe
+transmitop=1
+op1=Auto retaliate
+onload=combat_interface_retaliate
+onmouseleave=deltooltip(combat_interface:tooltip)
+onvartransmit=combat_interface_retaliate{option_nodef}
+onmouserepeat=addtooltip(event_com, combat_interface:tooltip, "When active your character will automatically fight back if attacked.", 25, 140)
+
+// 593:33
+[com_33]
+type=text
+width=32
+height=32
+layer=retaliate
+textfont=p11_full
+textshadow=yes
+
+// 593:34
+[retaliate_back]
+type=layer
+widthmode=minus
+heightmode=minus
+layer=retaliate
+
+// 593:35
+[retaliate_icon]
+type=graphic
+x=7
+y=3
+width=26
+height=39
+layer=retaliate
+
+// 593:36
+[retaliate_text]
+type=text
+x=2
+y=1
+width=38
+height=42
+widthmode=minus
+xmode=abs_right
+layer=retaliate
+textfont=p12_full
+textalignh=centre
+textalignv=centre
+textshadow=yes
+colour=0xff981f
+onload=combat_interface_sp(event_com)
+
+// 593:37
+[set_effect]
+type=layer
+x=41
+y=153
+width=70
+height=47
+xmode=abs_centre
+layer=universe
+transmitop=1
+op1=Toggle set effect
+onload=combat_interface_set_effect
+onmouseleave=deltooltip(combat_interface:tooltip)
+onvartransmit=combat_interface_set_effect{pmoon_boss_player_perm_transmit}
+onmouserepeat=addtooltip(event_com, combat_interface:tooltip, "When active your set effect will trigger automatically.", 25, 140)
+
+// 593:38
+[sp_attackbars_container]
+type=layer
+y=200
+width=170
+height=28
+xmode=abs_centre
+layer=universe
+
+// 593:39
+[sp_attackbar_mainhand]
+type=layer
+width=8028
+widthmode=rel
+heightmode=minus
+layer=sp_attackbars_container
+
+// 593:40
+[sp_attackbar_offhand]
+type=layer
+width=8028
+widthmode=rel
+heightmode=minus
+xmode=abs_right
+layer=sp_attackbars_container
+
+// 593:41
+[special_attack]
+type=layer
+widthmode=minus
+heightmode=minus
+xmode=abs_centre
+ymode=abs_centre
+layer=sp_attackbar
+transmitop=1
+op1=Use <col=00ff00>Special Attack</col>
+
+// 593:42
+[sp_empty]
+type=rectangle
+x=2
+width=4
+height=12
+widthmode=minus
+ymode=abs_centre
+layer=sp_attackbar
+colour=0x730606
+fill=yes
+
+// 593:43
+[currentenergy]
+type=layer
+x=2
+width=4
+height=12
+widthmode=minus
+ymode=abs_centre
+layer=sp_attackbar
+
+// 593:44
+[currentenergy_colour]
+type=rectangle
+widthmode=minus
+heightmode=minus
+xmode=abs_centre
+ymode=abs_centre
+layer=currentenergy
+colour=0x397d3b
+fill=yes
+
+// 593:45
+[sp_indicator]
+type=text
+widthmode=minus
+heightmode=minus
+ymode=abs_centre
+layer=sp_attackbar
+textfont=p11_full
+textalignh=centre
+textalignv=centre
+colour=0x000010
+
+// 593:46
+[sp_border]
+type=rectangle
+x=2
+width=4
+height=14
+widthmode=minus
+ymode=abs_centre
+layer=sp_attackbar
+colour=0x2c2a23
+
+// 593:47
+[tooltip]
+type=layer
+width=1
+height=1
+layer=universe
+
+// 593:48
+[switch_button]
+type=layer
+width=26
+height=26
+layer=universe
+transmitop=1
+opbase=Sailing Options
+op1=View
+onop=opsound(event_op, 2)
+
+// 593:49
+[infobutton]
+type=layer
+x=2
+y=-99
+width=46
+height=17
+xmode=abs_right
+ymode=abs_centre
+layer=universe
+
+// 593:50
+[info_layer]
+type=layer
+widthmode=minus
+heightmode=minus
+xmode=abs_centre
+ymode=abs_centre
+layer=universe
+
+// 593:51
+[buttons_click_overlay]
+type=layer
+widthmode=minus
+heightmode=minus
+xmode=abs_centre
+ymode=abs_centre
+layer=universe
+
+// 593:52
+[com_52]
+type=text
+width=32
+height=32
+layer=set_effect
+textfont=p11_full
+textshadow=yes
+
+// 593:53
+[set_effect_back]
+type=layer
+widthmode=minus
+heightmode=minus
+layer=set_effect
+
+// 593:54
+[set_effect_icon]
+type=graphic
+x=7
+y=3
+width=26
+height=39
+layer=set_effect
+
+// 593:55
+[set_effect_text]
+type=text
+x=2
+y=1
+width=38
+height=42
+widthmode=minus
+xmode=abs_right
+layer=set_effect
+textfont=p12_full
+textalignh=centre
+textalignv=centre
+textshadow=yes
+colour=0xff981f
+onload=combat_interface_sp(event_com)
+
+// 593:56
+[sp_attackbar]
+type=layer
+width=20
+widthmode=minus
+heightmode=minus
+xmode=abs_centre
+ymode=abs_centre
+layer=sp_attackbars_container
+hide=yes
+
+// 593:57
+[special_attack_mainhand]
+type=layer
+widthmode=minus
+heightmode=minus
+xmode=abs_centre
+ymode=abs_centre
+layer=sp_attackbar_mainhand
+transmitop=1
+op1=Use <col=00ff00>Special Attack</col>
+
+// 593:58
+[special_attack_bg_mainhand]
+type=layer
+x=12
+width=12
+height=2
+widthmode=minus
+heightmode=minus
+ymode=abs_centre
+layer=sp_attackbar_mainhand
+
+// 593:59
+[sp_empty_mainhand]
+type=rectangle
+x=23
+width=25
+height=12
+widthmode=minus
+ymode=abs_centre
+layer=sp_attackbar_mainhand
+colour=0x730606
+fill=yes
+
+// 593:60
+[currentenergy_mainhand]
+type=layer
+x=23
+width=25
+height=12
+widthmode=minus
+ymode=abs_centre
+layer=sp_attackbar_mainhand
+
+// 593:61
+[currentenergy_colour_mainhand]
+type=rectangle
+widthmode=minus
+heightmode=minus
+xmode=abs_centre
+ymode=abs_centre
+layer=currentenergy_mainhand
+colour=0x397d3b
+fill=yes
+
+// 593:62
+[sp_indicator_mainhand]
+type=text
+x=21
+y=1
+width=25
+widthmode=minus
+heightmode=minus
+ymode=abs_centre
+layer=sp_attackbar_mainhand
+textfont=p11_full
+textalignh=centre
+textalignv=centre
+colour=0x000010
+
+// 593:63
+[sp_border_mainhand]
+type=rectangle
+x=23
+width=25
+height=14
+widthmode=minus
+ymode=abs_centre
+layer=sp_attackbar_mainhand
+colour=0x2c2a23
+
+// 593:64
+[sp_orb_border_mainhand]
+type=graphic
+width=28
+height=28
+ymode=abs_centre
+layer=sp_attackbar_mainhand
+graphic=orb_filler_border
+
+// 593:65
+[sp_orb_mainhand]
+type=graphic
+x=1
+width=26
+height=26
+ymode=abs_centre
+layer=sp_attackbar_mainhand
+graphic="orb_filler,9"
+
+// 593:66
+[sp_icon_mainhand]
+type=graphic
+x=1
+width=26
+height=26
+ymode=abs_centre
+layer=sp_attackbar_mainhand
+graphic="orb_filler,9"
+
+// 593:67
+[special_attack_offhand]
+type=layer
+widthmode=minus
+heightmode=minus
+xmode=abs_centre
+ymode=abs_centre
+layer=sp_attackbar_offhand
+transmitop=1
+op1=Use Offhand <col=00ff00>Special Attack</col>
+
+// 593:68
+[special_attack_bg_offhand]
+type=layer
+x=12
+width=12
+height=2
+widthmode=minus
+heightmode=minus
+xmode=abs_right
+ymode=abs_centre
+layer=sp_attackbar_offhand
+
+// 593:69
+[sp_empty_offhand]
+type=rectangle
+x=23
+width=25
+height=12
+widthmode=minus
+xmode=abs_right
+ymode=abs_centre
+layer=sp_attackbar_offhand
+colour=0x730606
+fill=yes
+
+// 593:70
+[currentenergy_offhand]
+type=layer
+x=2
+width=25
+height=12
+widthmode=minus
+ymode=abs_centre
+layer=sp_attackbar_offhand
+
+// 593:71
+[currentenergy_colour_offhand]
+type=rectangle
+widthmode=minus
+heightmode=minus
+xmode=abs_centre
+ymode=abs_centre
+layer=currentenergy_offhand
+colour=0x397d3b
+fill=yes
+
+// 593:72
+[sp_indicator_offhand]
+type=text
+x=21
+y=1
+width=25
+widthmode=minus
+heightmode=minus
+xmode=abs_right
+ymode=abs_centre
+layer=sp_attackbar_offhand
+textfont=p11_full
+textalignh=centre
+textalignv=centre
+colour=0x000010
+
+// 593:73
+[sp_border_offhand]
+type=rectangle
+x=23
+width=25
+height=14
+widthmode=minus
+xmode=abs_right
+ymode=abs_centre
+layer=sp_attackbar_offhand
+colour=0x2c2a23
+
+// 593:74
+[sp_orb_border_offhand]
+type=graphic
+width=28
+height=28
+xmode=abs_right
+ymode=abs_centre
+layer=sp_attackbar_offhand
+graphic=orb_filler_border
+
+// 593:75
+[sp_orb_offhand]
+type=graphic
+x=1
+width=26
+height=26
+xmode=abs_right
+ymode=abs_centre
+layer=sp_attackbar_offhand
+graphic="orb_filler,9"
+
+// 593:76
+[sp_icon_offhand]
+type=graphic
+x=1
+width=26
+height=26
+xmode=abs_right
+ymode=abs_centre
+layer=sp_attackbar_offhand
+graphic="orb_filler,9"
+

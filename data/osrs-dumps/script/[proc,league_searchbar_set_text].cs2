@@ -1,0 +1,5 @@
+// 2444
+[proc,league_searchbar_set_text](component $component)
+def_string $string = %league_tasks_search_string;
+$string = append($string, "*</col>");
+if_settext($string, $component);

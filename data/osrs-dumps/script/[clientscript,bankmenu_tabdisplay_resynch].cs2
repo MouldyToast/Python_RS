@@ -1,0 +1,3 @@
+// 522
+[clientscript,bankmenu_tabdisplay_resynch](component $component)
+~bankmenu_tabdisplay_resynch($component);

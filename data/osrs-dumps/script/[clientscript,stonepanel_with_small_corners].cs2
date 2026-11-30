@@ -1,0 +1,5 @@
+// 351
+[clientscript,stonepanel_with_small_corners](component $activity, int $int1)
+cc_deleteall($activity);
+def_int $int2 = ~stonepanel($int1, $activity, 0);
+~stonepanel_small_corners($activity, $int2);

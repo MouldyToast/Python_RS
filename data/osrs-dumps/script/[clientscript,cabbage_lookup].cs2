@@ -1,0 +1,6 @@
+// 7237
+[clientscript,cabbage_lookup]
+def_int $int = 0;
+def_long $long = 0;
+$int, $long = stockmarket_value(cabbage);
+mes("Status: <tostring($int)>, Value: <tostring_long($long)>.");

@@ -1,0 +1,11 @@
+// 10173
+[proc,tfa_cape_is_claimable](obj $obj, int $int1)(boolean)
+def_string $string = "";
+def_int $int2 = 0;
+if (%total_completed_thefracturedarchive < oc_param($obj, param_2722)) {
+    if ($int1 = 1) {
+        mes("<int_0=<tostring(oc_param($obj, param_2722))>><int_1=<tostring(%total_completed_thefracturedarchive)>>You need <int_0:spacer> completions of the Fractured Archive to gain that Record. Current completions: <int_1:spacer>");
+    }
+    return(false);
+}
+return(true);

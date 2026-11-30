@@ -1,0 +1,9 @@
+// 2440
+[clientscript,league_tasks_drag_end](int $int0, int $int1, int $int2, int $int3, int $int4)
+if (clientclock < $int0) {
+    return;
+}
+%league_tasks_width, %league_tasks_height, %league_tasks_x, %league_tasks_y = $int1, $int2, $int3, $int4;
+def_component $infinity = league_tasks:infinity;
+if_callonresize($infinity);
+%league_tasks_has_been_moved = 1;

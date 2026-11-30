@@ -1,0 +1,3 @@
+// 340
+[clientscript,godwars_killcount_zamorak](component $zamorak)
+~godwars_killcount($zamorak, %godwars_counter_zamorak);

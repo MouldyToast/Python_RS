@@ -1,0 +1,7 @@
+// 6195
+[clientscript,pvpa_unrankedduel_init](component $universe, component $tab_stats, component $tab_myequipment, component $tab_theirequipment, component $stats, component $0equipment, component $1equipment, component $2equipment, component $opponent, component $build_hint, component $build_confirm)
+~pvpa_unrankedduel_configuretabs($tab_stats, $tab_myequipment, $tab_theirequipment, $stats, $0equipment, $1equipment, $2equipment, $opponent);
+if_setonvartransmit("pvpa_unrankedduel_configuretabs($tab_stats, $tab_myequipment, $tab_theirequipment, $stats, $0equipment, $1equipment, $2equipment, $opponent){pvpa_temp_transmit_1}", $universe);
+if_sethide(false, $build_confirm);
+~pvpa_unrankedduel_stats_drawconfirm($build_hint, $build_confirm);
+if_setonvartransmit("pvpa_unrankedduel_stats_drawconfirm($build_hint, $build_confirm){pvpa_temp_transmit_1}", $build_hint);

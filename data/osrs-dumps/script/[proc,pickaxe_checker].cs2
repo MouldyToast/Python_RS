@@ -1,0 +1,19 @@
+// 5324
+[proc,pickaxe_checker]()(obj)
+def_int $int0 = stat(mining);
+def_obj $obj1 = inv_getobj(worn, 3);
+def_int $int2 = 0;
+def_int $int3 = enum_getoutputcount(enum_5984);
+def_obj $obj4 = null;
+def_int $int5 = ~league_relic_active(struct_6441);
+while ($int2 < $int3) {
+    $obj4 = enum(int, obj, enum_5984, $int2);
+    if ((oc_members($obj4) = 0 | map_members = true) & $int0 >= oc_param($obj4, param_23) & ($obj1 = $obj4 | $int5 = 0 & ~inv_has_item(inv, $obj4) = true)) {
+        return($obj4);
+    }
+    $int2 = calc($int2 + 1);
+}
+if ($int5 = 1) {
+    return(league_barbarian_arm);
+}
+return(null);

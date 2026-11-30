@@ -1,0 +1,11 @@
+// 3969
+[proc,settings_clicked_button](int $int)
+%settings_selected_setting = $int;
+switch_int ($int) {
+    case 167 :
+        ~settings_reset_minimap_zoom;
+    case 80 :
+        ~settings_interface_scaling_reset;
+    case default :
+        return;
+}

@@ -1,0 +1,173 @@
+// 31:0
+[universe]
+type=layer
+width=342
+height=228
+xmode=abs_centre
+ymode=abs_centre
+candrop=yes
+onload=boardgames_challenge_init(event_com, boardgames_challenge:draughts, boardgames_challenge:runelink, boardgames_challenge:runesquares, boardgames_challenge:runeversi)
+
+// 31:1
+[frame]
+type=layer
+widthmode=minus
+heightmode=minus
+xmode=abs_centre
+ymode=abs_centre
+layer=universe
+onload=steelborder(event_com, "Challenge: Select Game")
+
+// 31:2
+[contents]
+type=layer
+y=10
+width=20
+height=50
+widthmode=minus
+heightmode=minus
+xmode=abs_centre
+ymode=abs_bottom
+layer=universe
+
+// 31:3
+[games]
+type=layer
+width=93
+widthmode=minus
+heightmode=minus
+layer=contents
+
+// 31:4
+[com_4]
+type=text
+x=32
+width=80
+height=20
+layer=games
+textfont=p12_full
+text=Game:
+textshadow=yes
+colour=0xff981f
+
+// 31:5
+[com_5]
+type=text
+width=117
+height=20
+widthmode=minus
+xmode=abs_right
+layer=games
+textfont=p12_full
+text=Ranks:
+textshadow=yes
+colour=0xff981f
+
+// 31:6
+[draughts]
+type=layer
+y=21
+height=35
+widthmode=minus
+layer=games
+transmitop=1
+op1=*
+
+// 31:7
+[draughts_rank]
+type=text
+width=117
+widthmode=minus
+heightmode=minus
+xmode=abs_right
+ymode=abs_centre
+layer=draughts
+textfont=p12_full
+textalignv=centre
+textshadow=yes
+colour=0xaaaaaa
+
+// 31:8
+[runelink]
+type=layer
+y=62
+height=35
+widthmode=minus
+layer=games
+transmitop=1
+op1=*
+
+// 31:9
+[runelink_rank]
+type=text
+width=117
+widthmode=minus
+heightmode=minus
+xmode=abs_right
+ymode=abs_centre
+layer=runelink
+textfont=p12_full
+textalignv=centre
+textshadow=yes
+colour=0xaaaaaa
+
+// 31:10
+[runesquares]
+type=layer
+y=103
+height=35
+widthmode=minus
+layer=games
+transmitop=1
+op1=*
+
+// 31:11
+[runesquares_rank]
+type=text
+width=117
+widthmode=minus
+heightmode=minus
+xmode=abs_right
+ymode=abs_centre
+layer=runesquares
+textfont=p12_full
+textalignv=centre
+textshadow=yes
+colour=0xaaaaaa
+
+// 31:12
+[runeversi]
+type=layer
+y=144
+height=35
+widthmode=minus
+layer=games
+transmitop=1
+op1=*
+
+// 31:13
+[runeversi_rank]
+type=text
+width=117
+widthmode=minus
+heightmode=minus
+xmode=abs_right
+ymode=abs_centre
+layer=runeversi
+textfont=p12_full
+textalignv=centre
+textshadow=yes
+colour=0xaaaaaa
+
+// 31:14
+[select]
+type=layer
+width=80
+height=42
+xmode=abs_right
+ymode=abs_bottom
+layer=contents
+transmitop=1
+op1=Select
+onload=boardgames_button_init(event_com, "Select", 32768, 65280)
+

@@ -1,0 +1,17 @@
+// 3210
+[proc,league_task_getenumvar](enum $enum)(int)
+switch_enum ($enum) {
+    case enum_2676 :
+        return(%league_task_filter_tier);
+    case enum_2677 :
+        return(%league_task_filter_completed);
+    case enum_3413 :
+        return(%league_task_filter_type);
+    case enum_4105 :
+        return(%league_task_filter_skill);
+    case enum_3414 :
+        return(%league_task_filter_area);
+    case enum_5944 :
+        return(%league_task_filter_mastery_point);
+}
+return(0);

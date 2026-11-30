@@ -1,0 +1,3 @@
+// 2406
+[clientscript,dream_couragebar_init](component $dodger, component $container)
+~interface_dodger_init($dodger, $container, setbit(52968, 2), ^setpos_abs_centre, ^setpos_abs_top, false);

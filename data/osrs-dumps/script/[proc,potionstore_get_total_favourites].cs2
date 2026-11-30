@@ -1,0 +1,28 @@
+// 6075
+[proc,potionstore_get_total_favourites]()(int)
+def_int $int = 0;
+if (%potionstore_favourite_1 ! null) {
+    $int = calc($int + 1);
+}
+if (%potionstore_favourite_2 ! null) {
+    $int = calc($int + 1);
+}
+if (%potionstore_favourite_3 ! null) {
+    $int = calc($int + 1);
+}
+if (%potionstore_favourite_4 ! null) {
+    $int = calc($int + 1);
+}
+if (%potionstore_favourite_5 ! null) {
+    $int = calc($int + 1);
+}
+if (%potionstore_favourite_6 ! null) {
+    $int = calc($int + 1);
+}
+if (%potionstore_favourite_7 ! null) {
+    $int = calc($int + 1);
+}
+if (%potionstore_favourite_8 ! null) {
+    $int = calc($int + 1);
+}
+return($int);

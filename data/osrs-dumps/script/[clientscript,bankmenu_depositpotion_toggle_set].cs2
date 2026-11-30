@@ -1,0 +1,5 @@
+// 7398
+[clientscript,bankmenu_depositpotion_toggle_set](component $component, int $int)
+if (cc_find($component, $int) = true) {
+    ~bankmenu_depositpotion_toggle_set($component);
+}

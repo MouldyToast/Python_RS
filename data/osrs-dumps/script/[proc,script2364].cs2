@@ -1,0 +1,6 @@
+// 2364
+[proc,script2364](int $int)(string)
+switch_int ($int) {
+}
+return("");
+return("");

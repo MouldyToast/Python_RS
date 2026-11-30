@@ -1,0 +1,5 @@
+// 2343
+[clientscript,tob_partylist_clicksort](int $int)
+sound_synth(interface_select1, 1, 0);
+%raids_listsort_list = $int;
+~tob_partylist_setsort;

@@ -1,0 +1,3 @@
+// 2545
+[clientscript,flamtaer_init](component $dodger, component $temple_layer)
+~interface_dodger_init($dodger, $temple_layer, 36582, ^setpos_abs_right, ^setpos_abs_top, false);

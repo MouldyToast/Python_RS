@@ -1,0 +1,10 @@
+// 4765
+[proc,script4765]()(int)
+def_int $int = 0;
+$int = calc($int + %ca_total_tasks_completed_easy);
+$int = calc($int + %ca_total_tasks_completed_medium);
+$int = calc($int + %ca_total_tasks_completed_hard);
+$int = calc($int + %ca_total_tasks_completed_elite);
+$int = calc($int + %ca_total_tasks_completed_master);
+$int = calc($int + %ca_total_tasks_completed_grandmaster);
+return($int);

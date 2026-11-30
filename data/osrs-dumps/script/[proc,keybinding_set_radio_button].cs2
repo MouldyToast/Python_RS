@@ -1,0 +1,7 @@
+// 990
+[proc,keybinding_set_radio_button](component $component)
+if (%keybinding_esc_to_close = 0) {
+    if_setgraphic("radio_buttons,0", $component);
+} else {
+    if_setgraphic("radio_buttons,2", $component);
+}

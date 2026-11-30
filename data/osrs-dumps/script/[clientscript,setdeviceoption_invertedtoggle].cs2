@@ -1,0 +1,3 @@
+// 6024
+[clientscript,setdeviceoption_invertedtoggle](int $deviceoption, int $int)
+~setdeviceoption_invertedtoggle($deviceoption, $int);

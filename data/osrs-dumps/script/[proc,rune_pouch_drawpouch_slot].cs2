@@ -1,0 +1,61 @@
+// 667
+[proc,rune_pouch_drawpouch_slot](int $int0)
+cc_clearops;
+cc_setontimer(null);
+def_obj $obj = null;
+def_int $int2 = 0;
+if (~script7869($int0) = true) {
+    cc_sethide(false);
+    $obj, $int2 = ~rune_pouch_getslot($int0);
+    if ($obj ! null & $int2 > 0) {
+        cc_settrans(0);
+        cc_setobject($obj, $int2);
+        cc_setopbase("<col=ff9040><oc_name($obj)></col>");
+        switch_int (%rune_pouch_selectedquantity) {
+            case default :
+                cc_setop(1, "Withdraw-1");
+                cc_setop(3, "Withdraw-5");
+                if (%rune_pouch_customquantity > 0) {
+                    cc_setop(4, "<int_0=<tostring(%rune_pouch_customquantity)>>Withdraw-<int_0:spacer>");
+                }
+                cc_setop(6, "Withdraw-All");
+            case 1 :
+                cc_setop(1, "Withdraw-5");
+                cc_setop(2, "Withdraw-1");
+                if (%rune_pouch_customquantity > 0) {
+                    cc_setop(4, "<int_0=<tostring(%rune_pouch_customquantity)>>Withdraw-<int_0:spacer>");
+                }
+                cc_setop(6, "Withdraw-All");
+            case 3 :
+                if (%rune_pouch_customquantity > 0) {
+                    cc_setop(1, "<int_0=<tostring(%rune_pouch_customquantity)>>Withdraw-<int_0:spacer>");
+                } else {
+                    cc_setop(1, "Withdraw-X");
+                }
+                cc_setop(2, "Withdraw-1");
+                cc_setop(3, "Withdraw-5");
+                cc_setop(6, "Withdraw-All");
+            case 2 :
+                cc_setop(1, "Withdraw-All");
+                cc_setop(2, "Withdraw-1");
+                cc_setop(3, "Withdraw-5");
+                if (%rune_pouch_customquantity > 0) {
+                    cc_setop(4, "<int_0=<tostring(%rune_pouch_customquantity)>>Withdraw-<int_0:spacer>");
+                }
+        }
+        cc_setop(5, "Withdraw-X");
+        cc_setop(10, "Examine");
+        cc_setonop("cc_settrans_temporarily(event_com, event_comsubid, 100, 0)");
+        cc_setondragcomplete("rune_pouch_pouchreorder(event_com, event_com2, event_comsubid, event_comsubid2)");
+        .cc_sethide(true);
+    } else {
+        cc_settrans(0);
+        cc_setobject(blankobject, 1);
+        cc_setonop(null);
+        cc_setondragcomplete(null);
+        .cc_sethide(false);
+    }
+} else {
+    cc_sethide(true);
+    .cc_sethide(true);
+}

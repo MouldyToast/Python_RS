@@ -1,0 +1,45 @@
+// 463
+[proc,prayer_updatebutton](boolean $boolean, obj $obj1, component $component2, component $component3, component $component4)
+def_obj $obj5 = ~prayer_alternate_get_default($obj1);
+if_setonstattransmit("prayer_updatebutton($boolean, $obj5, $component2, $component3, $component4){prayer, defence, attack, strength}", $component2);
+if_setonvartransmit("prayer_updatebutton($boolean, $obj5, $component2, $component3, $component4){prayer0, prayer_ruinous_0, kr_varp2, raids_perm_transmit, fossil_storage2, duel2accept, prayer_allactive_alternate_0}", $component2);
+$obj1 = ~prayer_alternate($obj1);
+if_setopbase("<col=ff9040><oc_param($obj1, param_1752)></col>", $component2);
+if_setonop("prayer_op(event_op, $boolean, $obj1, $component2, $component3, $component4)", $component2);
+if_clearops($component2);
+def_int $int = oc_param($obj1, param_630);
+if ($boolean = true) {
+    if_setop(2, "Info", $component2);
+    if (testbit(~prayer_active_get_bits($obj1), $int) = ^true) {
+        cc_sethide(false);
+    } else {
+        cc_sethide(true);
+    }
+} else if (testbit(~prayer_active_get_bits($obj1), $int) = ^true) {
+    if_setop(1, "Deactivate", $component2);
+    cc_sethide(false);
+} else {
+    if_setop(1, "Activate", $component2);
+    cc_sethide(true);
+}
+if (~prayer_check_available($obj1) = true) {
+    .cc_setgraphic(oc_param($obj1, param_1757));
+} else {
+    .cc_setgraphic(oc_param($obj1, param_1756));
+}
+if ($boolean = false & %option_prayertooltips = 0) {
+    if_setonmouserepeat("tooltip_mouserepeat(event_com, -1, $component4, ~prayer_gettooltiptext($obj1), 25, if_getwidth($component3))", $component2);
+    if_setonmouseleave("deltooltip($component4)", $component2);
+} else {
+    if_setonmouserepeat(null, $component2);
+    if_setonmouseleave(null, $component2);
+}
+if ((%prayerbook = 0 & $int = 8 | %prayerbook = 1 & $int = 23) & (~high_risk_world = true | ~deadman_world ! 0 | %br_ingame = 1)) {
+    .cc_settrans(100);
+    .cc_create($component2, ^iftype_graphic, 2);
+    .cc_setsize(25, 25, ^setsize_abs, ^setsize_abs);
+    .cc_setposition(0, 0, ^setpos_abs_centre, ^setpos_abs_centre);
+    .cc_setgraphic("pvpw_icons,1");
+} else {
+    .cc_settrans(0);
+}

@@ -1,0 +1,3 @@
+// 2986
+[clientscript,v2_stone_button_filled_free_only_icon](component $component, int $int, graphic $graphic)
+~v2_stone_button_filled_free_only_icon($component, $int, $graphic);

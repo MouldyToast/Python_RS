@@ -1,0 +1,34 @@
+// 1074
+[clientscript,shop_main_init](inv $inv, string $string, obj $obj, int $int2, boolean $boolean)
+cc_deleteall(shopmain:frame);
+cc_deleteall(shopmain:items);
+cc_deleteall(shopmain:scrollbar);
+~steelborder(shopmain:frame, $string, 0);
+def_int $int4 = calc((if_getwidth(shopmain:items) - 8 * 36) / 7 + 36);
+def_int $int5 = inv_size($inv);
+def_int $int6 = 0;
+cc_create(shopmain:items, ^iftype_graphic, 0);
+while ($int6 < $int5) {
+    cc_create(shopmain:items, ^iftype_graphic, calc($int6 + 1));
+    cc_setsize(36, 32, ^setsize_abs, ^setsize_abs);
+    cc_setposition(calc($int6 % 8 * $int4), calc($int6 / 8 * $int4), ^setpos_abs_left, ^setpos_abs_top);
+    cc_setgraphicshadow(0x333333);
+    cc_setoutline(1);
+    cc_setop(2, "Buy 1");
+    cc_setop(3, "Buy 5");
+    cc_setop(4, "Buy 10");
+    if ($boolean = true) {
+        cc_setop(5, "Buy 50");
+    }
+    cc_setop(10, "Examine");
+    cc_setonop("cc_settrans_temporarily(event_com, event_comsubid, 125, 0)");
+    $int6 = calc($int6 + 1);
+}
+~scrollbar_vertical(shopmain:scrollbar, shopmain:items, "scrollbar_dragger_v2,3", "scrollbar_dragger_v2,0", "scrollbar_dragger_v2,1", "scrollbar_dragger_v2,2", "scrollbar_v2,0", "scrollbar_v2,1");
+~shop_main_update(shopmain:items, $int5, $inv, $obj, $int2);
+~shop_quantity(shopmain:value, shopmain:quantity1, shopmain:quantity5, shopmain:quantity10, shopmain:quantity50, 19660802, $boolean);
+if_setoninvtransmit("shop_main_update(event_com, $int5, $inv, $obj, $int2, $boolean){$inv}", shopmain:items);
+if_setonvartransmit("shop_quantity(shopmain:value, shopmain:quantity1, shopmain:quantity5, shopmain:quantity10, shopmain:quantity50, 19660802, $boolean){bank_closing}", shopmain:quantityx);
+if (~script2288 = true) {
+    ~shop_noted_item_button(shopmain:note_button, false);
+}

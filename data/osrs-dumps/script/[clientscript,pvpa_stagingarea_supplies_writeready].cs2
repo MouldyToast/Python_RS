@@ -1,0 +1,5 @@
+// 6289
+[clientscript,pvpa_stagingarea_supplies_writeready](component $component, int $int)
+if (.cc_find($component, $int) = true) {
+    ~pvpa_stagingarea_supplies_writeready;
+}

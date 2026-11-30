@@ -1,0 +1,3 @@
+// 4564
+[clientscript,settings_player_attack_options](component $attack_priority_player, component $attack_priority_player_buttons, component $dropdown_container, component $dropdown_panel, component $dropdown_scrollbar, component $tooltip, component $universe)
+~settings_side_dropdown_create($attack_priority_player, $attack_priority_player_buttons, $dropdown_container, $dropdown_panel, $dropdown_scrollbar, $tooltip, $universe, "Player 'Attack' options", struct_2737);

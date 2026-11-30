@@ -1,0 +1,6 @@
+// 5017
+[proc,quetzal_transport_unlocked]()(boolean)
+if (%vmq2 >= 38) {
+    return(true);
+}
+return(false);

@@ -1,0 +1,17 @@
+// 1129
+[proc,script1129](obj $obj)(boolean)
+if ($obj = null) {
+    return(false);
+}
+def_int $int1 = oc_param($obj, param_916);
+def_int $int2 = oc_param($obj, param_917);
+if (~league_world = true) {
+    if ($int2 > %league_points_completed) {
+        return(false);
+    }
+    return(true);
+}
+if ($int2 > ~league_get_points($int1)) {
+    return(false);
+}
+return(true);

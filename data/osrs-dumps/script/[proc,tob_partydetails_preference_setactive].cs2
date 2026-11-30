@@ -1,0 +1,8 @@
+// 2326
+[proc,tob_partydetails_preference_setactive](component $component, int $int1, string $string, int $int2)
+if_setontimer(null, $component);
+if_setonmouserepeat("cc_colour_swapper(event_com, $int1, 16754735)", $component);
+if_setonmouseleave("cc_colour_swapper(event_com, $int1, 16750623)", $component);
+if_setop(1, "Set", $component);
+if_setopbase("<col=ff9040><$string></col>", $component);
+if_setonop("tob_partydetails_preference_op(event_op, $component, $int1, $string, $int2)", $component);

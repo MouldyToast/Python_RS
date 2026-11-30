@@ -1,0 +1,3 @@
+// 131
+[clientscript,closebutton_key](int $key)
+~closebutton_key($key);

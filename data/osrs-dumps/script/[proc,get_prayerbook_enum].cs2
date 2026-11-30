@@ -1,0 +1,6 @@
+// 7823
+[proc,get_prayerbook_enum]()(enum)
+if (%prayerbook = 1) {
+    return(enum_4959);
+}
+return(enum_4956);

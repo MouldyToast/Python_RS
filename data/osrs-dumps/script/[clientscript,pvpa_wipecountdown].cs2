@@ -1,0 +1,3 @@
+// 6301
+[clientscript,pvpa_wipecountdown]
+%pvpa_countdown = 0;

@@ -1,0 +1,4 @@
+// 2366
+[clientscript,stats_init_tooltip](component $tooltip)
+~deltooltip_action($tooltip);
+%osm_tooltip_stat, %osm_tooltip_built = null, -1;

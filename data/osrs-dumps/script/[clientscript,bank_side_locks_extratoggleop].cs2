@@ -1,0 +1,3 @@
+// 4080
+[clientscript,bank_side_locks_extratoggleop](int $int, component $component)
+~bank_side_locks_extratoggleop($int, $component);

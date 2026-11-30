@@ -1,0 +1,12 @@
+// 2627
+[proc,wom_get_text](int $int)(component)
+switch_int ($int) {
+    case 0 :
+        return(wom_recycling:text_1);
+    case 1 :
+        return(wom_recycling:text_2);
+    case 2 :
+        return(wom_recycling:text_3);
+    case default :
+        return(null);
+}

@@ -1,0 +1,3 @@
+// 4978
+[proc,colosseum_get_modifier_state](struct $struct, int $int)(boolean)
+return(~colosseum_get_modifier_state_core($struct, $int));

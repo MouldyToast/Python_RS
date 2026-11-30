@@ -1,0 +1,4 @@
+// 3707
+[clientscript,league_tutorial_main_init](component $universe, component $main, component $header, component $text, component $button_1, component $button_2, component $graphic)
+if_setonvartransmit("league_tutorial_interface_update($main, $header, $text, $button_1, $button_2, $graphic){league_general}", $universe);
+~league_tutorial_interface_update($main, $header, $text, $button_1, $button_2, $graphic);

@@ -1,0 +1,6 @@
+// 3908
+[clientscript,settings_side_bottom_init](component $houseoptions, component $acceptaid, component $runmode, component $bondoptions, component $tooltip)
+~settings_side_house_create($houseoptions, $tooltip);
+~settings_side_accept_aid($acceptaid, $tooltip);
+~settings_side_runmode($runmode, $tooltip);
+~settings_bond_options($bondoptions, $tooltip);

@@ -1,0 +1,4 @@
+// 3051
+[clientscript,trawler_generalinfo_init](component $trawler_layer, component $net, component $catch, component $time)
+~trawler_generalinfo_update($net, $catch, $time);
+if_setonvartransmit("trawler_generalinfo_update($net, $catch, $time){trawler_water_overlay}", $trawler_layer);

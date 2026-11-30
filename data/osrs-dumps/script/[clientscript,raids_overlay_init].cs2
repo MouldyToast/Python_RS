@@ -1,0 +1,5 @@
+// 1505
+[clientscript,raids_overlay_init](component $universe, component $dodger, component $data)
+~interface_dodger_init($dodger, $data, 65256, ^setpos_abs_left, ^setpos_abs_top, true);
+if_setonvartransmit("raids_overlay_content_transmit($data){settings_varp_1}", $universe);
+~raids_overlay_content($data);

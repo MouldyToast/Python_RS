@@ -1,0 +1,4 @@
+// 6020
+[proc,settings_haptic_on_minimenu_entry_hover_toggle]
+%option_haptic_on_minimenu_entry_hover_enabled = calc(1 - %option_haptic_on_minimenu_entry_hover_enabled);
+~setgameoption_invertedtoggle(^gameoption_haptic_on_minimenu_entry_hover, %option_haptic_on_minimenu_entry_hover_enabled);

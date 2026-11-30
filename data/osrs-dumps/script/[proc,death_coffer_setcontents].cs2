@@ -1,0 +1,9 @@
+// 3481
+[proc,death_coffer_setcontents]
+if (%if1 > 1) {
+    cc_settext("<int_0=<tostring(%if1)>>Coffer: <col=ffffff><int_0:spacer></col> coins");
+} else if (%if1 = 1) {
+    cc_settext("Coffer: <col=ffffff>1</col> coin");
+} else {
+    cc_settext("Coffer: <col=ffffff>Empty</col>");
+}

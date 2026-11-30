@@ -1,0 +1,3 @@
+// 4177
+[clientscript,trawler_start_setgraphic](component $no_show_box)
+~trawler_start_setgraphic($no_show_box);

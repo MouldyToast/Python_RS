@@ -1,0 +1,3 @@
+// 6915
+[clientscript,fsw_find_world_start](int $int)
+if_setontimer("script6916($int)", fsw_optin:universe);

@@ -1,0 +1,20 @@
+// 7596
+[proc,combat_interface_toggle_button_overlays](boolean $boolean)
+def_int $int = 0;
+cc_deleteall(combat_interface:buttons_click_overlay);
+if ($boolean = true) {
+    $int = ~script7597(0, $int);
+    $int = ~script7597(1, $int);
+    $int = ~script7597(2, $int);
+    $int = ~script7597(3, $int);
+    if (if_gethide(combat_interface:autocast_buttons) = false) {
+        $int = ~script7597(4, $int);
+        $int = ~script7597(5, $int);
+    }
+    $int = ~script7597(6, $int);
+    $int = ~script7597(7, $int);
+    $int = ~script7597(8, $int);
+    $int = ~script7597(9, $int);
+    $int = ~script7597(10, $int);
+    ~combat_interface_glow_setheight;
+}

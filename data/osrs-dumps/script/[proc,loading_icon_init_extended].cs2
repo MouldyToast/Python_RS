@@ -1,0 +1,6 @@
+// 7137
+[proc,loading_icon_init_extended](component $component0, component $component1, enum $enum, int $int3, int $int4, int $int5, int $int6, int $int7, int $int8, int $int9, string $string, int $int10, int $int11)(int)
+if ($component1 ! null) {
+    if_settext($string, $component1);
+}
+return(~loading_icon_init_dynamic($component0, -1, 0, $enum, $int3, $int4, $int5, $int6, $int7, $int8, $int9, $int10, $int11));

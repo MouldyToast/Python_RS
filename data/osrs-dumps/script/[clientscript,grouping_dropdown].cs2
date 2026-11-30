@@ -1,0 +1,9 @@
+// 433
+[clientscript,grouping_dropdown](boolean $boolean)
+sound_synth(interface_select1, 1, 0);
+if ($boolean = true) {
+    if_sethide(false, grouping:dropdown);
+} else {
+    if_sethide(true, grouping:dropdown);
+}
+~grouping_rebuild;

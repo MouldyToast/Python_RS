@@ -1,0 +1,5 @@
+// 3307
+[clientscript,prayer_filtertoggle_setindicator](component $component, int $int1, int $int2)
+if (cc_find($component, $int1) = true) {
+    ~prayer_filtertoggle_setindicator($component, $int2);
+}

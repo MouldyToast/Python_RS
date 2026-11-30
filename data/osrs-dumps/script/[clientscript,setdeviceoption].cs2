@@ -1,0 +1,3 @@
+// 6023
+[clientscript,setdeviceoption](int $deviceoption, int $int)
+setdeviceoption($deviceoption, $int);

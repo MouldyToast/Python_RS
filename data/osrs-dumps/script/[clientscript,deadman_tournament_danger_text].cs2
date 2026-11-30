@@ -1,0 +1,3 @@
+// 1636
+[clientscript,deadman_tournament_danger_text](component $component)
+~deadman_tournament_danger_text($component);

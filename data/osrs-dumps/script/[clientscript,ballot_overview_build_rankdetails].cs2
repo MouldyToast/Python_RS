@@ -1,0 +1,4 @@
+// 8359
+[clientscript,ballot_overview_build_rankdetails](string $string)
+sound_synth(interface_select1, 1, 0);
+mes($string);

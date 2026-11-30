@@ -1,0 +1,76 @@
+// 642
+[proc,poh_menagerie_drawpet](obj $obj, enum $enum, int $int2, int $int3)(int)
+switch_enum ($enum) {
+    case enum_1686 :
+        $obj = enum(int, namedobj, $enum, %poh_menagerie_multiform_kqpet);
+    case enum_1687 :
+        $obj = enum(int, namedobj, $enum, %poh_menagerie_multiform_snakepet);
+    case enum_1688 :
+        $obj = enum(int, namedobj, $enum, %poh_menagerie_multiform_vetionpet);
+    case enum_3733 :
+        $obj = enum(int, namedobj, $enum, %poh_menagerie_multiform_molepet);
+    case enum_1691 :
+        $obj = enum(int, namedobj, $enum, %poh_menagerie_multiform_skillpetmining);
+    case enum_1689 :
+        $obj = enum(int, namedobj, $enum, %poh_menagerie_multiform_skillpethunter);
+    case enum_1690 :
+        $obj = enum(int, namedobj, $enum, %poh_menagerie_multiform_skillpetrunecrafting);
+    case enum_2861 :
+        $obj = enum(int, namedobj, $enum, %poh_menagerie_multiform_skillpetagility_bigger);
+    case enum_285 :
+        $obj = enum(int, namedobj, $enum, %poh_menagerie_multiform_corppet);
+    case enum_1893 :
+        $obj = enum(int, namedobj, $enum, %poh_menagerie_multiform_infernopet);
+    case enum_1711 :
+        $obj = enum(int, namedobj, $enum, %poh_menagerie_multiform_olmpet);
+    case enum_3856 :
+        $obj = enum(int, namedobj, $enum, %poh_menagerie_multiform_verzikpet);
+    case enum_995 :
+        $obj = enum(int, namedobj, $enum, %poh_menagerie_multiform_smokepet);
+    case enum_2788 :
+        $obj = enum(int, namedobj, $enum, %poh_menagerie_mutliform_phoenixpet);
+    case enum_2849 :
+        $obj = enum(int, namedobj, $enum, %poh_menagerie_mutliform_farmingpet);
+    case enum_2946 :
+        $obj = enum(int, namedobj, $enum, %poh_menagerie_multiform_thievingpet);
+    case enum_3554 :
+        $obj = enum(int, namedobj, $enum, %poh_menagerie_multiform_soulwarspet);
+    case enum_3665 :
+        $obj = enum(int, namedobj, $enum, %poh_menagerie_multiform_jadpet);
+    case enum_3713 :
+        $obj = enum(int, namedobj, $enum, %poh_menagerie_multiform_skillpetfishing);
+    case enum_3938 :
+        $obj = enum(int, namedobj, $enum, %poh_menagerie_multiform_nightmarepet);
+    case enum_3939 :
+        $obj = enum(int, namedobj, $enum, %poh_menagerie_multiform_sarachnispet);
+    case enum_4802 :
+        $obj = enum(int, namedobj, $enum, %poh_menagerie_multiform_wardenpet);
+    case enum_4918 :
+        $obj = enum(int, namedobj, $enum, %poh_menagerie_multiform_muspahpet);
+    case enum_4904 :
+        $obj = enum(int, namedobj, $enum, %poh_menagerie_multiform_callistopet);
+    case enum_4905 :
+        $obj = enum(int, namedobj, $enum, %poh_menagerie_multiform_venenatispet);
+    case enum_3754 :
+        $obj = enum(int, namedobj, $enum, %poh_menagerie_multiform_skillpetwoodcutting);
+    case enum_4823 :
+        $obj = enum(int, namedobj, $enum, %poh_menagerie_multiform_araxxorpet);
+    case enum_3349 :
+        $obj = enum(int, namedobj, $enum, %poh_menagerie_multiform_royaltitanpet);
+    case enum_5774 :
+        $obj = enum(int, namedobj, $enum, %poh_menagerie_multiform_gryphonbosspet);
+    case enum_6016 :
+        $obj = enum(int, namedobj, $enum, %poh_menagerie_multiform_ocelluspet);
+}
+cc_sethide(false);
+cc_setsize(36, 32, ^setsize_abs, ^setsize_abs);
+def_int $int4 = calc(40 * ($int3 / 6));
+cc_setposition(calc($int2 * ($int3 % 6)), $int4, ^setpos_abs_left, ^setpos_abs_top);
+cc_setobject($obj, 1);
+cc_setgraphicshadow(0x333333);
+cc_setoutline(1);
+cc_setop(1, "Take");
+cc_setop(10, "Examine");
+cc_setopbase("<col=ff9040><oc_name($obj)></col>");
+cc_setonop("poh_menagerie_pet_op(event_op, event_com, event_comsubid)");
+return($int4);

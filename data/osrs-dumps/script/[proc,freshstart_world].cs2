@@ -1,0 +1,3 @@
+// 6811
+[proc,freshstart_world]()(boolean)
+return(~freshstart_world_fromflags(%map_flags_cached));

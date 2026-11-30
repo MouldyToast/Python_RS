@@ -1,0 +1,12 @@
+// 234
+[proc,fake_runes_enabled]()(boolean)
+if (%barbassault_areaexit_pending = 1) {
+    return(true);
+}
+if (%br_ingame = 1) {
+    return(true);
+}
+if (%pvptut_active_tutorial ! null & ~instance_check(coord) = true) {
+    return(true);
+}
+return(false);

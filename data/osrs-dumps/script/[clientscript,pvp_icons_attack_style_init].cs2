@@ -1,0 +1,6 @@
+// 4523
+[clientscript,pvp_icons_attack_style_init]
+if (~on_enhanced_any = false) {
+    return;
+}
+if_setonvartransmit("pvp_icons_attack_style_transmit{settings_varp_2, com_mode, randomhitsound, toplevel_temp}", pvp_icons:attackstyle);

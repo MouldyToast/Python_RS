@@ -1,0 +1,21 @@
+// 3420
+[clientscript,highlight_next](boolean $boolean, component $component, int $int2)
+def_int $int3 = 1;
+if (%league_type = 3) {
+    if (%league_tutorial_completed = 9 & %hnt_hint_step = 6) {
+        $int3 = 0;
+    }
+    if (%league_tutorial_completed = 11 & %hnt_hint_step = 7) {
+        $int3 = 0;
+    }
+}
+if ($int3 = 1) {
+    sound_synth(interface_select1, 1, 0);
+}
+if (cc_find($component, $int2) = true) {
+    cc_setonop(null);
+    cc_setop(1, "");
+    if ($boolean = true) {
+        if_resume_pausebutton(screenhighlight:pausebutton);
+    }
+}

@@ -1,0 +1,80 @@
+// 4568
+[clientscript,settings_side_dropdown_open](component $component0, component $component1, component $component2, component $component3, component $component4, component $component5, component $component6, enum $enum, int $int8, struct $struct)
+sound_synth(interface_select1, 1, 0);
+if_sethide(true, $component5);
+~deltooltip_action($component5);
+~xpdrops_setup_display_hoverdisable($component0);
+if_sethide(false, $component2);
+if_setnoclickthrough(true, $component3);
+cc_deleteall($component1);
+def_int $int10 = 15;
+if (~on_mobile = true) {
+    $int10 = scale(8, 5, $int10);
+}
+.cc_create($component1, ^iftype_rectangle, 0);
+.cc_setsize(0, calc($int10 + 2), ^setsize_minus, ^setsize_abs);
+.cc_setfill(true);
+.cc_setcolour(^white);
+.cc_settrans(200);
+.cc_sethide(true);
+def_int $int11 = 0;
+def_string $string = "";
+def_boolean $boolean = false;
+def_int $int13 = 0;
+def_int $int14 = ~settings_get_dropdown_visible_length($enum, $struct);
+while ($int13 < $int14) {
+    $string, $boolean = ~settings_get_dropdown_option($enum, $int13, $struct);
+    cc_create($component1, ^iftype_text, calc($int11 + 1));
+    cc_setsize(0, $int10, ^setsize_minus, ^setsize_abs);
+    cc_setposition(0, calc($int11 * $int10), ^setpos_abs_centre, ^setpos_abs_top);
+    if ($boolean = true) {
+        cc_setcolour(0x9f9f9f);
+    } else {
+        cc_setcolour(0xff981f);
+    }
+    cc_settextshadow(true);
+    cc_settextfont(p11_full);
+    cc_settextalign(^settextalign_centre, ^settextalign_centre, 0);
+    cc_settext($string);
+    if ($boolean = false) {
+        cc_setop(1, "Select");
+        cc_setonop("settings_side_dropdown_op(event_op, event_com, event_comsubid, $component2, $component5, $component0, $enum, $int8, $struct)");
+    }
+    cc_setonmouseover("settings_side_dropdown_hover(true, event_com, event_comsubid, .cc_getid, $boolean)");
+    cc_setonmouseleave("settings_side_dropdown_hover(false, event_com, event_comsubid, .cc_getid, $boolean)");
+    $int11 = calc($int11 + 1);
+    $int13 = calc($int13 + 1);
+}
+if_sethide(false, $component1);
+def_int $int15 = calc($int11 * $int10);
+def_int $int16 = calc($int15 + 4);
+def_int $int17 = if_getx($component0);
+def_int $int18 = if_gety($component0);
+def_int $int19 = 0;
+def_component $component20 = if_getlayer($component0);
+while ($component20 ! $component6) {
+    $int17, $int18 = calc($int17 + if_getx($component20) - if_getscrollx($component20)), calc($int18 + if_gety($component20) - if_getscrolly($component20));
+    $component20 = if_getlayer($component20);
+}
+if (~on_mobile = true & $int8 ! 387) {
+    $int19 = ~max(0, calc($int18 + 20 - $int16));
+} else {
+    $int19 = calc($int18 + if_getheight($component0) - 1);
+}
+if_setposition($int17, $int19, ^setpos_abs_left, ^setpos_abs_top, $component3);
+def_int $int21 = calc(if_getheight($component6) - $int19);
+if (~on_mobile = true & $int8 ! 387) {
+    $int21 = calc($int18 + 20 - $int19);
+}
+if ($int16 > $int21) {
+    if_setsize(if_getwidth($component0), $int21, ^setsize_abs, ^setsize_abs, $component3);
+    if_setscrollpos(0, 0, $component1);
+    if_setscrollsize(0, $int15, $component1);
+} else {
+    if_setsize(if_getwidth($component0), $int16, ^setsize_abs, ^setsize_abs, $component3);
+    if_setscrollpos(0, 0, $component1);
+    if_setscrollsize(0, 0, $component1);
+}
+cc_deleteall($component4);
+~scrollbar_vertical($component4, $component1, "scrollbar_dragger_v2,3", "scrollbar_dragger_v2,0", "scrollbar_dragger_v2,1", "scrollbar_dragger_v2,2", "scrollbar_v2,0", "scrollbar_v2,1");
+if_setonclick("settings_side_dropdown_close($component2, $component5, $component0, $component1)", $component2);

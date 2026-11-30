@@ -1,0 +1,3 @@
+// 4582
+[proc,settings_mouseover_text]
+%mouseover_text_disabled = calc(1 - %mouseover_text_disabled);

@@ -1,0 +1,3 @@
+// 230
+[clientscript,script230](int $int)
+%deadmanprotect_tab = $int;

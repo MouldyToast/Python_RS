@@ -1,0 +1,7 @@
+// 2139
+[clientscript,fossil_driftnet_confirmbutton_op](int $int, component $component)
+if ($int ! 1) {
+    return;
+}
+sound_synth(interface_select1, 1, 0);
+if_sethide(true, $component);

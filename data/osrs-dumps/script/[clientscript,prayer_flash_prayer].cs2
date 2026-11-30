@@ -1,0 +1,9 @@
+// 3403
+[clientscript,prayer_flash_prayer](obj $obj)
+def_component $component = oc_param($obj, param_1751);
+if ($component = null) {
+    return;
+}
+if (cc_find($component, 1) = true) {
+    if_setontimer("prayer_flash_timer($component, 0, 0)", $component);
+}

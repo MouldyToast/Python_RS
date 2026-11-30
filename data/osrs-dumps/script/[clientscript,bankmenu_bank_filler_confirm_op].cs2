@@ -1,0 +1,5 @@
+// 2212
+[clientscript,bankmenu_bank_filler_confirm_op](int $int)
+if ($int = 1) {
+    sound_synth(interface_select1, 1, 0);
+}

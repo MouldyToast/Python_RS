@@ -1,0 +1,5 @@
+// 1322
+[clientscript,bankmenu_incinerator_toggle_set](component $component, int $int)
+if (cc_find($component, $int) = true) {
+    ~bankmenu_incinerator_toggle_set($component);
+}

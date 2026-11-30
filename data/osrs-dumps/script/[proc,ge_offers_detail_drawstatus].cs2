@@ -1,0 +1,269 @@
+// 821
+[proc,ge_offers_detail_drawstatus](component $component0, int $int1, int $int2, int $int3, int $int4, int $int5, int $int6, int $int7, component $component8, int $int9, int $int10, int $int11, int $int12, int $int13)
+def_int $int14 = calc(%ge_selectedslot - 1);
+def_inv $inv = enum(int, inv, enum_150, $int14);
+if ($inv = null) {
+    if (cc_find($component0, $int1) = true) {
+        cc_settext("No offer");
+    }
+    if (cc_find($component0, $int2) = true) {
+        cc_sethide(true);
+    }
+    if (cc_find($component0, $int3) = true) {
+        cc_setobject_nonum(blankobject, 1);
+    }
+    if (cc_find($component0, $int4) = true) {
+        cc_settext("No offer");
+    }
+    if (cc_find($component0, $int5) = true) {
+        cc_settext("");
+    }
+    if (cc_find($component0, $int6) = true) {
+        cc_settext("");
+    }
+    if (cc_find($component0, $int7) = true) {
+        cc_settext("");
+    }
+    if (cc_find($component8, $int9) = true) {
+        cc_sethide(true);
+    }
+    if (cc_find($component8, $int10) = true) {
+        cc_sethide(true);
+    }
+    if (cc_find($component8, $int11) = true) {
+        cc_settext("No offer found for this slot.");
+    }
+    if (cc_find($component8, $int12) = true) {
+        ~ge_status_drawbar(-1, -1, -1, 0x8f0000, $int13);
+    }
+    return;
+}
+def_obj $obj16 = null;
+def_long $long0 = 0;
+def_int $int17 = -1;
+def_obj $obj18 = null;
+def_int $int19 = 0;
+def_int $int20 = 0;
+def_long $long1 = 0;
+def_long $long2 = 0;
+def_boolean $boolean = false;
+if (stockmarket_isofferempty($int14) = true) {
+    $obj16, $long0 = ~ge_itemsink_get($int14);
+    if ($obj16 = null) {
+        if (cc_find($component0, $int1) = true) {
+            cc_settext("No offer");
+        }
+        if (cc_find($component0, $int2) = true) {
+            cc_sethide(true);
+        }
+        if (cc_find($component0, $int3) = true) {
+            cc_setobject_nonum(blankobject, 1);
+        }
+        if (cc_find($component0, $int4) = true) {
+            cc_settext("No offer");
+        }
+        if (cc_find($component0, $int5) = true) {
+            cc_settext("");
+        }
+        if (cc_find($component0, $int6) = true) {
+            cc_settext("");
+        }
+        if (cc_find($component0, $int7) = true) {
+            cc_settext("");
+        }
+        if (cc_find($component8, $int9) = true) {
+            cc_sethide(true);
+        }
+        if (cc_find($component8, $int10) = true) {
+            cc_sethide(true);
+        }
+        if (cc_find($component8, $int11) = true) {
+            cc_settext("No offer found for this slot.");
+        }
+        if (cc_find($component8, $int12) = true) {
+            ~ge_status_drawbar(-1, -1, -1, 0x8f0000, $int13);
+        }
+        return;
+    }
+    $int17, $obj18, $int19, $int20, $long1, $long2, $boolean = 1, $obj16, 1, 1, $long0, $long0, true;
+} else {
+    $int17 = stockmarket_getoffertype($int14);
+    $obj18 = stockmarket_getofferitem($int14);
+    if ($obj18 = null) {
+        $obj18 = blankobject;
+    }
+    $int19 = stockmarket_getoffercount($int14);
+    if ($int19 <= 0) {
+        $int19 = 1;
+    }
+    $int20 = stockmarket_getoffercompletedcount($int14);
+    $long1 = stockmarket_getofferprice($int14);
+    $long2 = stockmarket_getoffercompletedgold($int14);
+    $boolean = stockmarket_isofferfinished($int14);
+}
+def_string $string = ",";
+if (cc_find($component0, $int1) = true & .cc_find($component0, $int2) = true) {
+    .cc_sethide(false);
+    if ($int17 = 1) {
+        cc_settext("Sell offer");
+        .cc_setgraphic("ge_smallicons,7");
+    } else {
+        cc_settext("Buy offer");
+        .cc_setgraphic("ge_smallicons,6");
+    }
+}
+if (cc_find($component0, $int3) = true) {
+    cc_setobject_nonum($obj18, $int19);
+}
+if (cc_find($component0, $int4) = true) {
+    cc_settext(oc_name($obj18));
+}
+if (cc_find($component0, $int5) = true) {
+    cc_settext(~tostring_spacer($int19, $string));
+}
+if (cc_find($component0, $int6) = true) {
+    if ($long1 = 1) {
+        cc_settext("1 coin");
+    } else {
+        cc_settext("<tostring_spacer_long($long1, $string)> coins");
+    }
+}
+def_long $long3 = 0;
+def_long $long4 = 0;
+def_long $long5 = 0;
+if (cc_find($component0, $int7) = true) {
+    if (calc(9223372036854775807 / int_to_long($int19)) < $long1) {
+        cc_settextfont(b12_full);
+        cc_settext("Lots of money");
+    } else {
+        $long4 = calc(int_to_long($int19) * $long1);
+        if ($int17 = 1 & %ge_transmit_taxrate > 0) {
+            $long3 = long_min(5000000, long_scale(int_to_long(%ge_transmit_taxrate), 1000, $long1));
+        }
+        if ($long3 > 0) {
+            $long5 = long_max(0, calc($long4 - int_to_long($int19) * $long3));
+            if ($long3 < 5000000) {
+                cc_settextfont(b12_full);
+                if ($long5 = 1) {
+                    cc_settext("1 coin <col=9f9f9f>(<tostring_spacer_long($long4, $string)> - <~ge_tax_writerate>)</col>");
+                } else {
+                    cc_settext("<tostring_spacer_long($long5, $string)> coins <col=9f9f9f>(<tostring_spacer_long($long4, $string)> - <~ge_tax_writerate>)</col>");
+                }
+            } else {
+                cc_settextfont(p12_full);
+                if ($long5 = 1) {
+                    cc_settext("<int_0=<tostring(5000000)>>1 coin <col=9f9f9f>(<tostring_spacer_long($long4, $string)> - <int_0:spacer> per item)</col>");
+                } else {
+                    cc_settext("<int_0=<tostring(5000000)>><tostring_spacer_long($long5, $string)> coins <col=9f9f9f>(<tostring_spacer_long($long4, $string)> - <int_0:spacer> per item)</col>");
+                }
+            }
+        } else if ($int17 = 1) {
+            cc_settextfont(b12_full);
+            if ($long4 = 1) {
+                cc_settext("1 coin <col=9f9f9f>(no fee expected)</col>");
+            } else {
+                cc_settext("<tostring_spacer_long($long4, $string)> coins <col=9f9f9f>(no fee expected)</col>");
+            }
+        } else {
+            cc_settextfont(b12_full);
+            if ($long4 = 1) {
+                cc_settext("1 coin");
+            } else {
+                cc_settext("<tostring_spacer_long($long4, $string)> coins");
+            }
+        }
+    }
+}
+def_graphic $graphic22 = "ge_cancel,0";
+def_graphic $graphic23 = "ge_cancel,1";
+def_graphic $graphic24 = "ge_modify,0";
+def_graphic $graphic25 = "ge_modify,1";
+if (cc_find($component8, $int11) = true) {
+    if ($boolean = true) {
+        if ($int17 = 1) {
+            $long3 = ~script5732($int14);
+            if ($long3 > 0) {
+                $long5 = long_max(0, calc($long2 - $long3));
+                if ($long5 = 1) {
+                    cc_settext("<int_0=<tostring($int20)>>You sold a total of <col=ffb83f><int_0:spacer></col><br>for <col=ffb83f>one</col> coin (<col=ffb83f><tostring_spacer_long($long2, $string)></col> - <col=ffb83f><tostring_spacer_long($long3, $string)></col>).");
+                } else {
+                    cc_settext("<int_0=<tostring($int20)>>You sold a total of <col=ffb83f><int_0:spacer></col><br>for <col=ffb83f><tostring_spacer_long($long5, $string)></col> coins (<col=ffb83f><tostring_spacer_long($long2, $string)></col> - <col=ffb83f><tostring_spacer_long($long3, $string)></col></col>).");
+                }
+            } else if ($long2 = 1) {
+                cc_settext("<int_0=<tostring($int20)>>You sold a total of <col=ffb83f><int_0:spacer></col><br>for <col=ffb83f>one</col> coin (no fee charged).");
+            } else {
+                cc_settext("<int_0=<tostring($int20)>>You sold a total of <col=ffb83f><int_0:spacer></col><br>for <col=ffb83f><tostring_spacer_long($long2, $string)></col> coins (no fee charged).");
+            }
+        } else if ($long2 = 1) {
+            cc_settext("<int_0=<tostring($int20)>>You bought a total of <col=ffb83f><int_0:spacer></col><br>for a total price of <col=ffb83f>one</col> coin.");
+        } else {
+            cc_settext("<int_0=<tostring($int20)>>You bought a total of <col=ffb83f><int_0:spacer></col><br>for a total price of <col=ffb83f><tostring_spacer_long($long2, $string)></col> coins.");
+        }
+        if (cc_find($component8, $int9) = true) {
+            cc_sethide(true);
+        }
+        if (cc_find($component8, $int10) = true) {
+            cc_sethide(true);
+        }
+    } else {
+        if ($int17 = 1) {
+            $long3 = ~script5732($int14);
+            if ($long3 > 0) {
+                $long5 = long_max(0, calc($long2 - $long3));
+                if ($long5 = 1) {
+                    cc_settext("<int_0=<tostring($int20)>>You have sold a total of <col=ffb83f><int_0:spacer></col> so far<br>for <col=ffb83f>one</col> coin (<col=ffb83f><tostring_spacer_long($long2, $string)></col> - <col=ffb83f><tostring_spacer_long($long3, $string)></col></col>).");
+                } else {
+                    cc_settext("<int_0=<tostring($int20)>>You have sold a total of <col=ffb83f><int_0:spacer></col> so far<br>for <col=ffb83f><tostring_spacer_long($long5, $string)></col> coins (<col=ffb83f><tostring_spacer_long($long2, $string)></col> - <col=ffb83f><tostring_spacer_long($long3, $string)></col></col>).");
+                }
+            } else if ($long2 = 1) {
+                cc_settext("<int_0=<tostring($int20)>>You have sold a total of <col=ffb83f><int_0:spacer></col> so far<br>for <col=ffb83f>one</col> coin (no fee charged).");
+            } else {
+                cc_settext("<int_0=<tostring($int20)>>You have sold a total of <col=ffb83f><int_0:spacer></col> so far<br>for <col=ffb83f><tostring_spacer_long($long2, $string)></col> coins (no fee charged).");
+            }
+        } else if ($long2 = 1) {
+            cc_settext("<int_0=<tostring($int20)>>You have bought a total of <col=ffb83f><int_0:spacer></col> so far<br>for a total price of <col=ffb83f>one</col> coin.");
+        } else {
+            cc_settext("<int_0=<tostring($int20)>>You have bought a total of <col=ffb83f><int_0:spacer></col> so far<br>for a total price of <col=ffb83f><tostring_spacer_long($long2, $string)></col> coins.");
+        }
+        if (cc_find($component8, $int9) = true) {
+            cc_sethide(false);
+            if (stockmarket_isofferstable($int14) = true) {
+                cc_settrans(0);
+                cc_setgraphic($graphic22);
+                cc_setonmouserepeat("cc_graphic_swapper(event_com, event_comsubid, $graphic23, null)");
+                cc_setonmouseleave("cc_graphic_swapper(event_com, event_comsubid, $graphic22, null)");
+                cc_setonop("opsound(event_op, 2)");
+            } else {
+                cc_settrans(120);
+                cc_setgraphic($graphic23);
+                cc_setonmouserepeat(null);
+                cc_setonmouseleave(null);
+                cc_setonop(null);
+            }
+        }
+        if (cc_find($component8, $int10) = true) {
+            cc_sethide(false);
+            if (stockmarket_isofferstable($int14) = true) {
+                cc_settrans(0);
+                cc_setgraphic($graphic24);
+                cc_setonmouserepeat("cc_graphic_swapper(event_com, event_comsubid, $graphic25, null)");
+                cc_setonmouseleave("cc_graphic_swapper(event_com, event_comsubid, $graphic24, null)");
+                cc_setonop("opsound(event_op, 2)");
+            } else {
+                cc_settrans(120);
+                cc_setgraphic($graphic25);
+                cc_setonmouserepeat(null);
+                cc_setonmouseleave(null);
+                cc_setonop(null);
+            }
+        }
+    }
+}
+if (cc_find($component8, $int12) = true) {
+    cc_sethide(false);
+    if ($obj16 ! null) {
+        ~ge_status_drawbar($int14, $int19, $int20, 0x005f00, $int13);
+    } else {
+        ~ge_status_drawbar($int14, $int19, $int20, null, $int13);
+    }
+}

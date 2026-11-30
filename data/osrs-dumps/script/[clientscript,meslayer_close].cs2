@@ -1,0 +1,5 @@
+// 101
+[clientscript,meslayer_close](int $int)
+if (%meslayermode = $int | %meslayermode <= 0 | $int <= 0) {
+    ~meslayer_close(1, 1, 1);
+}

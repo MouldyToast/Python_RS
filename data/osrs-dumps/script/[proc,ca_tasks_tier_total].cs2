@@ -1,0 +1,20 @@
+// 4789
+[proc,ca_tasks_tier_total](int $int0)(int)
+def_enum $enum = enum_3981;
+switch_int ($int0) {
+    case 2 :
+        $enum = enum_3982;
+    case 3 :
+        $enum = enum_3983;
+    case 4 :
+        $enum = enum_3984;
+    case 5 :
+        $enum = enum_3985;
+    case 6 :
+        $enum = enum_3986;
+}
+def_int $int2 = enum_getoutputcount($enum);
+if (~is_group_iron = true) {
+    $int2 = calc($int2 - ~ca_count_disabled_tasks($int0));
+}
+return($int2);

@@ -1,0 +1,16 @@
+// 4048
+[proc,bolt_pouch_return_id](component $component)(int)
+switch_component ($component) {
+    case xbows_pouch:current_bolt :
+        return(0);
+    case xbows_pouch:bolt_1 :
+        return(1);
+    case xbows_pouch:bolt_2 :
+        return(2);
+    case xbows_pouch:bolt_3 :
+        return(3);
+    case xbows_pouch:bolt_4 :
+        return(4);
+    case default :
+        return(-1);
+}

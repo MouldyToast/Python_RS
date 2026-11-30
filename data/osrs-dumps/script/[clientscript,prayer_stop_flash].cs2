@@ -1,0 +1,10 @@
+// 3405
+[clientscript,prayer_stop_flash](obj $obj)
+def_component $component = oc_param($obj, param_1751);
+if ($component = null) {
+    return;
+}
+if (cc_find($component, 1) = true) {
+    if_setontimer(null, $component);
+    cc_sethide(false);
+}

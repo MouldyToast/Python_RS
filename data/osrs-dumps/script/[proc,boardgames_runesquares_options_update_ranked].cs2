@@ -1,0 +1,13 @@
+// 4019
+[proc,boardgames_runesquares_options_update_ranked](int $int)
+def_graphic $graphic1 = "radio_buttons,0";
+def_graphic $graphic2 = "radio_buttons,1";
+if ($int = 1) {
+    if_setgraphic($graphic2, boardgames_runesquares_options:ranked_radio);
+} else {
+    if_setgraphic($graphic1, boardgames_runesquares_options:ranked_radio);
+}
+if (~on_mobile = false) {
+    if_setonmouserepeat("settrans(boardgames_runesquares_options:ranked_radio, 127)", boardgames_runesquares_options:ranked);
+    if_setonmouseleave("settrans(boardgames_runesquares_options:ranked_radio, 0)", boardgames_runesquares_options:ranked);
+}

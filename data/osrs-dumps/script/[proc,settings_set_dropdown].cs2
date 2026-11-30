@@ -1,0 +1,85 @@
+// 3967
+[proc,settings_set_dropdown](int $int0, int $int1, int $int2)
+%settings_selected_setting = $int0;
+switch_int ($int0) {
+    case 45 :
+        ~settings_set_fps_limit_from_dropdown_index($int1);
+    case 495 :
+        ~settings_set_fps_limit_from_dropdown_index_expanded($int1, 1);
+    case 496 :
+        ~settings_set_fps_limit_from_dropdown_index_expanded($int1, 0);
+    case 169 :
+        setdeviceoption(^deviceoption_ui_quality, $int1);
+    case 187 :
+        ~settings_ore_respawn_timer($int1);
+    case 188 :
+        ~settings_woodcutting_respawn_timer($int1);
+    case 214 :
+        ~settings_questlist_sort($int1);
+    case 215 :
+        ~settings_questlist_requirement_show($int1);
+    case 216 :
+        ~settings_questlist_recommended_show($int1);
+    case 218 :
+        %questlist_hide_in_progress = min(2, $int1);
+    case 219 :
+        %questlist_hide_completed = min(2, $int1);
+    case 222 :
+        ~settings_questlist_text_size($int1);
+    case 259 :
+        ~settings_npc_indicators_tile($int1);
+    case 258 :
+        ~settings_npc_indicators_name($int1);
+    case 264 :
+        ~settings_npc_name_all($int1);
+    case 318 :
+        ~settings_anti_aliasing($int1);
+    case 334 :
+        ~settings_ground_items_despawn_time($int1);
+    case 336 :
+        ~settings_ground_items_despawn_time($int1);
+    case 338 :
+        ~settings_ground_items_edit_mode($int1);
+    case 340 :
+        ~settings_ground_items_modifier_key($int1);
+    case 364 :
+        ~settings_buff_woodcutting_leprechaun_rainbows($int1);
+    case 367 :
+        ~settings_quest_start_highlight($int1);
+    case 382 :
+        ~settings_hit_sounds($int1);
+    case 387 :
+        ~settings_pronouns($int1);
+    case 392 :
+        ~settings_minimenu_start_index_set($int1);
+    case 411 :
+        ~settings_haptic_type($int1);
+    case 438 :
+        ~settings_afk_timer_set($int1);
+    case 454 :
+        %settings_sailing_side_panel_onlyonboat = $int1;
+    case 462 :
+        %sailing_start_boat_when_setting_heading = $int1;
+    case 470 :
+        ~settings_cargo_hold_privacy($int1);
+    case 999 :
+        ~settings_set_dev_example($int1, $int2);
+    case 477 :
+        %musicplay = $int1;
+    case 478 :
+        %music_current_playlist = $int1;
+    case 482 :
+        %use_shuffle_mode_on_manual_music_selection = $int1;
+    case 483 :
+        %settings_music_player_hide_tracks = $int1;
+    case 79 :
+        ~settings_interface_scaling_dropdown($int1, $int2);
+    case 497 :
+        ~settings_vsync_set($int1);
+    case 498 :
+        ~settings_anisotropic_filtering_set($int1);
+    case 499 :
+        ~script3929($int1);
+    case 502 :
+        ~settings_renderer_option_set($int1);
+}

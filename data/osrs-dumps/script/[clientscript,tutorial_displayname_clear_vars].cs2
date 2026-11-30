@@ -1,0 +1,3 @@
+// 4145
+[clientscript,tutorial_displayname_clear_vars]
+%displayname_input, %displayname_input_last = "", "";

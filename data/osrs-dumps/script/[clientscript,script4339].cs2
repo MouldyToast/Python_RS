@@ -1,0 +1,10 @@
+// 4339
+[clientscript,script4339](struct $struct, component $component, int $int)
+if (struct_param($struct, param_1234) ! 2) {
+    return;
+}
+if (%clan_editing_permitted = 0) {
+    mes("You don't have the permission to change this.");
+    return;
+}
+sound_synth(interface_select1, 1, 0);

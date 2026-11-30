@@ -1,0 +1,3 @@
+// 6027
+[clientscript,setgameoption_invertedtoggle](int $gameoption, int $int)
+~setgameoption_invertedtoggle($gameoption, $int);

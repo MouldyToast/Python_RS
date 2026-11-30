@@ -1,0 +1,4 @@
+// 2285
+[proc,league_reward_fail_message_reset]
+cc_deleteall(league_rewards:confirm_fail);
+if_settext("", league_rewards:confirm_fail_message);

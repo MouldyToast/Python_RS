@@ -1,0 +1,7 @@
+// 6429
+[clientscript,pvp_arena_runepouch_resetspell](int $int, component $component)
+if (clientclock >= $int) {
+    cc_deleteall($component);
+    if_setontimer(null, $component);
+    %magic_spellbook_tooltip = null;
+}

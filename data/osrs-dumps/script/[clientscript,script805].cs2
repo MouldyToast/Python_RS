@@ -1,0 +1,38 @@
+// 805
+[clientscript,script805](int $int0, int $int1, int $int2, component $component3, int $int4, component $component5, component $component6, component $component7, component $component8, component $component9)
+if ($int0 ! 1 & $int0 ! 2) {
+    return;
+}
+sound_synth(interface_select1, 1, 0);
+if ($int0 ! 1) {
+    return;
+}
+def_obj $obj = null;
+def_long $long = 0;
+def_int $int11 = 0;
+def_inv $inv = enum(int, inv, enum_150, $int1);
+if ($inv = null) {
+    %ge_selectedslot = 0;
+} else {
+    if (stockmarket_isofferempty($int1) = true) {
+        $obj, $long = ~ge_itemsink_get($int1);
+        if ($obj ! null) {
+            $int2 = 1;
+        } else if (inv_getobj($inv, 0) ! null | inv_getobj($inv, 1) ! null) {
+            return;
+        }
+    }
+    $inv = enum(int, inv, enum_150, $int11);
+    while ($inv ! null) {
+        if (~script5732($int11) >= 9223372036854775807) {
+            return;
+        }
+        $int11 = calc($int11 + 1);
+        $inv = enum(int, inv, enum_150, $int11);
+    }
+    %ge_selectedslot = calc($int1 + 1);
+    if ($int2 ! -1 & stockmarket_isofferempty($int1) = true) {
+        %ge_newoffer_type = $int2;
+    }
+}
+~ge_offers_switchpanel($component3, $int4, $component5, $component6, $component7, $component8, $component9);

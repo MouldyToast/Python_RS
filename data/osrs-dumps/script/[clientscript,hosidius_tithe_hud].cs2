@@ -1,0 +1,6 @@
+// 1193
+[clientscript,hosidius_tithe_hud](component $universe, component $dodger, component $panel, component $fruit, component $counter, component $points)
+~interface_dodger_init($dodger, $panel, 36582, ^setpos_abs_right, ^setpos_abs_top, false);
+~hosidius_tithe_hud_update($fruit, $counter, $points);
+if_setonvartransmit("hosidius_tithe_hud_update($fruit, $counter, $points){zeah_perm_transmit, wilderness_statistics}", $universe);
+if_setoninvtransmit("hosidius_tithe_hud_update($fruit, $counter, $points){inv}", $universe);

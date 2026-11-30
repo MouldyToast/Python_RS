@@ -1,0 +1,104 @@
+// 2055
+[proc,skillmulti_quantitybuttons_set](int $int0, int $int1)
+def_boolean $boolean = enum(int, boolean, enum_1810, $int0);
+if ($boolean = true) {
+    %skillmulti_quantity = ~max(1, ~min($int1, %skillmulti_quantity));
+} else {
+    if (%skillmulti_quantity > 5) {
+        %skillmulti_quantity = 10;
+    } else if (%skillmulti_quantity > 1) {
+        %skillmulti_quantity = 5;
+    } else {
+        %skillmulti_quantity = 1;
+    }
+    %skillmulti_quantity = ~min(%skillmulti_quantity, $int1);
+}
+def_int $int3 = 0;
+def_string $string = "X";
+if ($boolean = true) {
+    if ($int1 > 1) {
+        if (%skillmulti_quantity = 1) {
+            $int3 = ~skillmulti_quantitybutton_setup(1, 1, skillmulti:1, $int0, $int1, $int3);
+        } else {
+            $int3 = ~skillmulti_quantitybutton_setup(0, 1, skillmulti:1, $int0, $int1, $int3);
+        }
+    } else {
+        ~skillmulti_wipebutton(skillmulti:1);
+    }
+    if ($int1 > 5) {
+        if (%skillmulti_quantity = 5) {
+            $int3 = ~skillmulti_quantitybutton_setup(1, 5, skillmulti:5, $int0, $int1, $int3);
+        } else {
+            $int3 = ~skillmulti_quantitybutton_setup(0, 5, skillmulti:5, $int0, $int1, $int3);
+        }
+    } else {
+        ~skillmulti_wipebutton(skillmulti:5);
+    }
+    if ($int1 > 10) {
+        if (%skillmulti_quantity = 10) {
+            $int3 = ~skillmulti_quantitybutton_setup(1, 10, skillmulti:10, $int0, $int1, $int3);
+        } else {
+            $int3 = ~skillmulti_quantitybutton_setup(0, 10, skillmulti:10, $int0, $int1, $int3);
+        }
+    } else {
+        ~skillmulti_wipebutton(skillmulti:10);
+    }
+    if (%skillmulti_suggestedquantity = 1 | %skillmulti_suggestedquantity = 5 | %skillmulti_suggestedquantity = 10 | %skillmulti_suggestedquantity = $int1) {
+        ~skillmulti_wipebutton(skillmulti:other);
+    } else if (%skillmulti_suggestedquantity < 1 | %skillmulti_suggestedquantity > $int1) {
+        ~skillmulti_wipebutton(skillmulti:other);
+    } else if (%skillmulti_quantity = %skillmulti_suggestedquantity) {
+        $int3 = ~skillmulti_quantitybutton_setup(1, %skillmulti_suggestedquantity, skillmulti:other, $int0, $int1, $int3);
+    } else {
+        $int3 = ~skillmulti_quantitybutton_setup(0, %skillmulti_suggestedquantity, skillmulti:other, $int0, $int1, $int3);
+    }
+    if ($int1 > 2) {
+        if_setposition($int3, 0, ^setpos_abs_left, ^setpos_abs_centre, skillmulti:x);
+        $int3 = calc($int3 + if_getwidth(skillmulti:x) + 5);
+        ~skillmulti_quantitybutton_draw(false, $string, skillmulti:x);
+        if_setonmouseover("skillmulti_quantitybutton_draw(true, $string, event_com)", skillmulti:x);
+        if_setonmouseleave("skillmulti_quantitybutton_draw(false, $string, event_com)", skillmulti:x);
+        if_setop(1, "Other quantity", skillmulti:x);
+        if_setonop("skillmulti_quantitybutton_x_start(event_op, $int0, $int1)", skillmulti:x);
+        if_setontimer(null, skillmulti:x);
+    } else {
+        ~skillmulti_wipebutton(skillmulti:x);
+    }
+    if (%skillmulti_quantity >= $int1) {
+        $int3 = ~skillmulti_quantitybutton_setup(1, $int1, skillmulti:all, $int0, $int1, $int3);
+    } else {
+        $int3 = ~skillmulti_quantitybutton_setup(0, $int1, skillmulti:all, $int0, $int1, $int3);
+    }
+} else {
+    if (%skillmulti_quantity = 1) {
+        $int3 = ~skillmulti_quantitybutton_setup(1, 1, skillmulti:1, $int0, $int1, $int3);
+    } else {
+        $int3 = ~skillmulti_quantitybutton_setup(0, 1, skillmulti:1, $int0, $int1, $int3);
+    }
+    if ($int1 >= 5) {
+        if (%skillmulti_quantity = 5) {
+            $int3 = ~skillmulti_quantitybutton_setup(1, 5, skillmulti:5, $int0, $int1, $int3);
+        } else {
+            $int3 = ~skillmulti_quantitybutton_setup(0, 5, skillmulti:5, $int0, $int1, $int3);
+        }
+    } else {
+        ~skillmulti_wipebutton(skillmulti:5);
+    }
+    if ($int1 >= 10) {
+        if (%skillmulti_quantity = 10) {
+            $int3 = ~skillmulti_quantitybutton_setup(1, 10, skillmulti:10, $int0, $int1, $int3);
+        } else {
+            $int3 = ~skillmulti_quantitybutton_setup(0, 10, skillmulti:10, $int0, $int1, $int3);
+        }
+    } else {
+        ~skillmulti_wipebutton(skillmulti:10);
+    }
+    ~skillmulti_wipebutton(skillmulti:other);
+    ~skillmulti_wipebutton(skillmulti:x);
+    ~skillmulti_wipebutton(skillmulti:all);
+}
+if ($int3 > 0) {
+    $int3 = calc($int3 - 5);
+}
+if_setsize($int3, 0, ^setsize_abs, ^setsize_minus, skillmulti:quantities);
+if_setsize($int3, 0, ^setsize_minus, ^setsize_minus, skillmulti:text);

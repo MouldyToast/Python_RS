@@ -1,0 +1,5 @@
+// 6092
+[clientscript,giants_foundry_mould_init]
+def_component $infinity = giants_foundry_mould:infinity;
+if_setontimer("responsive_interface_scaler($infinity, -1)", $infinity);
+if_setonresize("giants_foundry_mould_setup_content", $infinity);

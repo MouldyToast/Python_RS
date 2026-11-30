@@ -1,0 +1,407 @@
+// 4731
+[proc,interface_dodger_review](component $component0, component $component1, int $int2, int $setposh3, int $setposv, boolean $boolean5, int $int6, int $int7, int $int8, int $int9, int $int10)
+def_int $int11 = if_getwidth($component0);
+def_int $int12 = if_getheight($component0);
+def_component $component13 = if_getlayer($component0);
+if ($component13 ! null) {
+    $int11 = if_getwidth($component13);
+    $int12 = if_getheight($component13);
+}
+if (%osm_tlidodgers_update = $int9 & $int10 = %buff_bar_dodger_update & %osm_deadsides = $int8 & $int11 = $int6 & $int12 = $int7 & calc(clientclock % 40) ! 0) {
+    return;
+}
+def_int $int14 = 0;
+def_int $int15 = 0;
+def_int $int16 = 0;
+def_int $int17 = 0;
+def_int $int18 = 0;
+def_int $int19 = 0;
+def_int $int20 = 0;
+def_int $int21 = 0;
+def_int $int22 = 0;
+def_boolean $boolean23 = ~on_mobile;
+if ($boolean23 = true) {
+    $int14 = calc($int14 + 2);
+    $int20 = calc($int20 + 2);
+}
+def_boolean $boolean24 = ~on_enhanced_any;
+def_enum $enum = ~toplevel_getcomponents;
+def_int $int26 = 0;
+def_int $setposh27 = $setposh3;
+def_int $int28 = 0;
+def_int $int29 = 0;
+def_int $int30 = 0;
+def_boolean $boolean31 = false;
+def_int $int32 = 0;
+def_int $int33 = 0;
+def_int $int34 = 0;
+def_int $int35 = 0;
+def_int $int36 = 0;
+def_int $int37 = 0;
+def_int $int38 = 0;
+def_component $component39 = null;
+def_int $int40 = 0;
+def_int $int41 = 0;
+def_int $int42 = %osm_deadsides;
+def_int $int43 = 0;
+if (testbit($int2, 13) = ^true) {
+    $int43 = 1;
+} else if (testbit($int2, 4) = ^true) {
+    $int43 = 2;
+}
+def_component $component44 = enum(component, component, $enum, toplevel_osm:safezone);
+if ($component0 ! $component44) {
+    if_setposition(0, 0, $setposh27, $setposv, $component0);
+    if ($enum ! enum_1132 | $int2 ! setbit(0, 13)) {
+        if_setsize(0, 0, ^setsize_minus, ^setsize_minus, $component0);
+    }
+}
+def_component $component45 = enum(component, component, $enum, toplevel_osm:safezone_noclick);
+if ($boolean23 = true & $int43 > 0 & $component13 ! null) {
+    if ($int43 = 2) {
+        $int42 = min(250, $int42);
+    }
+    ~osm_deadsides_sanitise;
+    $int32 = scale($int42, 16384, $int11);
+    $int18 = ~max(safearea_getminx, $int32);
+    $int19 = safearea_getminy;
+    $int16 = ~min(safearea_getmaxx, calc($int11 - $int32));
+    $int17 = safearea_getmaxy;
+    $component39 = null;
+    if ($component0 = $component44) {
+        if ($component45 ! null) {
+            if (.cc_find($component45, 0) = true) {
+                .cc_setposition(0, 0, ^setpos_abs_centre, ^setpos_abs_top);
+                .cc_setsize(0, $int19, ^setsize_minus, ^setsize_abs);
+            } else {
+                .cc_create($component45, ^iftype_text, 0);
+                .cc_setnoclickthrough(true);
+                .cc_setonclick("opsound(0, 0)");
+                .cc_setposition(0, 0, ^setpos_abs_centre, ^setpos_abs_top);
+                .cc_setsize(0, $int19, ^setsize_minus, ^setsize_abs);
+            }
+            if (.cc_find($component45, 1) = true) {
+                .cc_setposition(0, 0, ^setpos_abs_centre, ^setpos_abs_bottom);
+                .cc_setsize(0, $int17, ^setsize_minus, ^setsize_minus);
+            } else {
+                .cc_create($component45, ^iftype_text, 1);
+                .cc_setnoclickthrough(true);
+                .cc_setonclick("opsound(0, 0)");
+                .cc_setposition(0, 0, ^setpos_abs_centre, ^setpos_abs_bottom);
+                .cc_setsize(0, $int17, ^setsize_minus, ^setsize_minus);
+            }
+            if (.cc_find($component45, 2) = true) {
+                .cc_setposition(0, 0, ^setpos_abs_left, ^setpos_abs_centre);
+                .cc_setsize($int18, 0, ^setsize_abs, ^setsize_minus);
+            } else {
+                .cc_create($component45, ^iftype_text, 2);
+                .cc_setnoclickthrough(true);
+                .cc_setonclick("opsound(0, 0)");
+                .cc_setposition(0, 0, ^setpos_abs_left, ^setpos_abs_centre);
+                .cc_setsize($int18, 0, ^setsize_abs, ^setsize_minus);
+            }
+            if (.cc_find($component45, 3) = true) {
+                .cc_setposition(0, 0, ^setpos_abs_right, ^setpos_abs_centre);
+                .cc_setsize($int16, 0, ^setsize_minus, ^setsize_minus);
+            } else {
+                .cc_create($component45, ^iftype_text, 3);
+                .cc_setnoclickthrough(true);
+                .cc_setonclick("opsound(0, 0)");
+                .cc_setposition(0, 0, ^setpos_abs_right, ^setpos_abs_centre);
+                .cc_setsize($int16, 0, ^setsize_minus, ^setsize_minus);
+            }
+        }
+        $component39 = enum(component, component, $enum, toplevel_osrs_stretch:multiway_icon);
+        if ($component39 ! null) {
+            ~osm_multiway_position($component39, $enum);
+        }
+        if_setposition($int18, $int19, ^setpos_abs_left, ^setpos_abs_top, $component0);
+        if_setsize(calc($int11 - max(680, calc($int16 - $int18))), calc($int12 - ($int17 - $int19)), ^setsize_minus, ^setsize_minus, $component0);
+        if_setonvartransmit("interface_dodger_review($component0, $component1, $int2, $setposh3, $setposv, $boolean5, $int11, $int12, %osm_deadsides, %osm_tlidodgers_update, %buff_bar_dodger_update){option_pm, settings_varp_2, chat_filter_assist, chat_filter_clan, xpdrops_options}", $component0);
+        if_setonsubchange("interface_dodger_review($component0, $component1, $int2, $setposh3, $setposv, $boolean5, $int11, $int12, %osm_deadsides, %osm_tlidodgers_update, %buff_bar_dodger_update)", $component0);
+        if_setontimer("interface_dodger_review($component0, $component1, $int2, $setposh3, $setposv, $boolean5, $int11, $int12, %osm_deadsides, %osm_tlidodgers_update, %buff_bar_dodger_update)", $component0);
+        if_setonresize("interface_dodger_review($component0, $component1, $int2, $setposh3, $setposv, $boolean5, $int11, $int12, %osm_deadsides, %osm_tlidodgers_update, %buff_bar_dodger_update)", $component0);
+        return;
+    }
+    $int15 = calc($int15 + $int18);
+    $int14 = calc($int14 + $int19);
+    $int20 = calc($int20 + $int19);
+    $int16 = calc($int11 - $int16);
+    $int17 = calc($int12 - $int17);
+    $int21 = $int17;
+}
+$int36 = 0;
+$int37 = 0;
+def_component $component46 = null;
+if ($boolean23 = true & ~toplevel_is_mobile($enum) = true) {
+    $component46 = enum(component, component, $enum, toplevel_osm:side_right_tabs);
+    if (testbit($int2, 1) = ^true) {
+        $int30 = ~script2519;
+    }
+    if (testbit($int2, 2) = ^true) {
+        $int28 = 1;
+    }
+    if ($int30 = 2) {
+        $int36 = calc($int36 + ~max(0, calc(if_getwidth($component46) - enum(enum, int, enum_1135, $enum))));
+    } else if ($int30 = 3 | $int30 = 4) {
+        if (~script7830 = 1) {
+            $int36 = calc($int36 + ~max(0, calc(if_getwidth($component46) - enum(enum, int, enum_1135, $enum))));
+        } else {
+            $int36 = calc($int36 + ~max(0, calc(if_getwidth($component46) + if_getwidth(enum(component, component, $enum, toplevel_pre_eoc:side_container)) - enum(enum, int, enum_1135, $enum))));
+        }
+    } else if ($boolean5 = true) {
+        if ($int30 = 2) {
+            $int37 = calc($int37 + ~max(0, calc(if_getwidth($component46) - enum(enum, int, enum_1135, $enum))));
+        } else if ($int30 = 3 | $int30 = 4) {
+            $int37 = calc($int37 + ~max(0, calc(if_getwidth($component46) + if_getwidth(enum(component, component, $enum, toplevel_pre_eoc:side_container)) - enum(enum, int, enum_1135, $enum))));
+        }
+    }
+    if ($int28 = 1) {
+        if (%osm_minimap_toggle = 0) {
+            $int36 = ~max($int36, 181);
+        } else {
+            $int36 = ~max($int36, 84);
+        }
+    } else if ($boolean5 = true) {
+        if (%osm_minimap_toggle = 0) {
+            $int37 = ~max($int37, 181);
+        } else {
+            $int37 = ~max($int37, 84);
+        }
+    }
+    if (testbit($int2, 3) = ^true) {
+        $int29 = ~chatbox_open;
+        switch_int ($int29) {
+            case 0 :
+                $int14 = calc($int14 + (165 - 20) + 2);
+            case 1 :
+                $int14 = calc($int14 + 30 + 2);
+            case 2 :
+                $int14 = calc($int14 + 2);
+        }
+    }
+    $int16 = calc($int16 + $int36);
+    $int22 = calc($int22 + $int37);
+}
+if (testbit($int2, 12) = ^true & $component13 ! null & $enum ! null) {
+    $int15 = calc($int15 + enum(enum, int, enum_1960, $enum));
+    $int14 = calc($int14 + enum(enum, int, enum_1961, $enum));
+    $int20 = calc($int20 + enum(enum, int, enum_1961, $enum));
+    $int16 = calc($int16 + enum(enum, int, enum_1135, $enum));
+    $int17 = calc($int17 + enum(enum, int, enum_1136, $enum));
+    $int21 = calc($int21 + enum(enum, int, enum_1136, $enum));
+}
+if (testbit($int2, 10) = ^true & $boolean23 = false & ($setposh27 = ^setpos_abs_left | $setposh27 = ^setpos_abs_centre)) {
+    if ($boolean24 = false | %mouseover_text_disabled = 0) {
+        $int14 = calc($int14 + 23);
+    } else {
+        $int14 = calc($int14 + 2);
+    }
+}
+if (testbit($int2, 16) = ^true & $component1 ! null) {
+    %dodger_hud_to_dodge = $component1;
+    %dodger_hud_to_dodge_align = $setposh27;
+}
+$component39 = enum(component, component, ~toplevel_getcomponents, toplevel_osrs_stretch:pvp_icons);
+if (testbit($int2, 18) = ^true & getwindowmode = ^windowmode_small & %attack_style_enabled = 1 & $boolean24 = true & $component1 ! null & $component39 ! null & if_hassub($component39) = true) {
+    $int36 = calc(if_getheight(pvp_icons:icons) + if_gety(pvp_icons:icons));
+    $int36 = calc(if_getheight($component1) + if_gety($component1) - $int36);
+    if ($int36 >= 0) {
+        $int17 = calc($int17 + 80 + $int36);
+        $int21 = calc($int21 + 80 + $int36);
+    } else {
+        $int17 = calc($int17 + 80 - $int36);
+        $int21 = calc($int21 + 80 - $int36);
+    }
+}
+$component39 = enum(component, component, $enum, toplevel_osrs_stretch:hpbar_hud);
+if (testbit($int2, 5) = ^true & testbit($int2, 16) = ^false & $component39 ! null & if_hassub($component39) = true & if_gethide(hpbar_hud:hp) = false) {
+    if ($boolean24 = true & %hpbar_hud_standard_disabled = 0 & %hpbar_hud_boss = 0) {
+        $int40 = setbit($int40, 5);
+        if (~dodger_tracker_check(0) = false & $setposh27 = ^setpos_abs_left) {
+            $int14 = calc($int14 + if_getheight(hpbar_hud:hp) + 2);
+        } else if (~dodger_tracker_check(0) = true) {
+            if ($setposh27 = ^setpos_abs_right) {
+                $int14 = calc($int14 + if_getheight(hpbar_hud:hp) + 2);
+            } else {
+                $int20 = calc($int20 + if_getheight(hpbar_hud:hp));
+            }
+        }
+    } else if (%hpbar_hud_boss = 1 & ($setposh27 = ^setpos_abs_centre & $boolean23 = false | $setposh27 = ^setpos_abs_left & $boolean23 = true)) {
+        $int14 = calc($int14 + if_getheight(hpbar_hud:hp) + 2);
+    }
+}
+$component39 = enum(component, component, $enum, toplevel_osrs_stretch:helper_content);
+if (testbit($int2, 6) = ^true & testbit($int2, 16) = ^false & $component39 ! null & if_hassub($component39) = true) {
+    $int40 = setbit($int40, 6);
+    if (~dodger_tracker_check(1) = false) {
+        if ($setposh27 = ^setpos_abs_left) {
+            $int14 = calc($int14 + if_getheight($component39));
+        }
+    } else {
+        $int20 = calc($int20 + if_getheight($component39));
+    }
+}
+$int26 = 0;
+if (testbit($int2, 7) = ^true & testbit($int2, 16) = ^false) {
+    $int40 = setbit($int40, 7);
+    if ($setposh27 = ^setpos_abs_left & %xpdrops_position = 2) {
+        $int26 = 1;
+    } else if ($setposh27 = ^setpos_abs_centre & %xpdrops_position = 1) {
+        $int26 = 1;
+    } else if ($setposh27 = ^setpos_abs_right & %xpdrops_position = 0) {
+        $int26 = 1;
+    }
+    if (%xpdrops_enabled = 0 & testbit($int2, 9) = ^true) {
+        $int26 = 0;
+    }
+    if ($int26 = 1) {
+        $int14 = calc($int14 + 35);
+        if (%xpdrops_progress_type ! 0) {
+            $int14 = calc($int14 + 9);
+        }
+        if ($setposh27 = ^setpos_abs_centre) {
+            $int15 = calc($int15 + 0);
+        } else {
+            $int15 = calc($int15 + 2);
+        }
+    } else {
+        if ($setposh27 = ^setpos_abs_left & %xpdrops_position = 0) {
+            $int26 = 0;
+            if (testbit($int2, 9) = ^true) {
+                if (%xpdrops_enabled = 1) {
+                    $int26 = 1;
+                }
+            } else {
+                $int26 = 1;
+            }
+            if ($int26 = 1) {
+                $int20 = calc($int20 + 35);
+                if (%xpdrops_progress_type ! 0) {
+                    $int20 = calc($int20 + 9);
+                }
+            }
+        }
+        $int14 = calc($int14 + 2);
+        if ($setposh27 = ^setpos_abs_centre) {
+            $int15 = calc($int15 + 0);
+        } else {
+            $int15 = calc($int15 + 2);
+        }
+    }
+}
+if (testbit($int2, 14) = ^true) {
+    $int36 = 0;
+    $int34 = 0;
+    $int35 = enum_getoutputcount(enum_580);
+    while ($int34 < $int35) {
+        $component39 = enum(int, component, enum_580, $int34);
+        if ($component39 ! null & cc_find(pm_chat:container, calc($int34 * 4)) = true & string_length(cc_gettext) > 0) {
+            $int36 = calc($int36 + if_getheight($component39));
+        }
+        $int34 = calc($int34 + 1);
+    }
+    if ($int36 > 0) {
+        $int36 = calc($int36 + 4);
+    }
+    if ($boolean23 = true) {
+        $int14 = calc($int14 + $int36);
+    } else {
+        $int17 = calc($int17 + $int36);
+        $int21 = calc($int21 + $int36);
+    }
+}
+$component39 = enum(component, component, $enum, toplevel_osrs_stretch:stat_boosts_hud);
+$boolean31 = false;
+if (testbit($int2, 15) = ^true & $boolean24 = true & $component39 ! null & if_hassub($component39) = true & if_gethide(stat_boosts_hud:content) = false & ~stat_boost_active = true) {
+    if ($boolean23 = false & $setposh27 = ^setpos_abs_left | $boolean23 = true & $setposh27 = ^setpos_abs_right) {
+        $int17 = calc($int17 + 35);
+    } else if ($setposh27 = ^setpos_abs_centre) {
+        if ($setposv = ^setpos_abs_bottom) {
+            $boolean31 = ~if_component_overlap($component1, $int15, calc(0 - $int17), stat_boosts_hud:content, ~script8452($component39));
+        } else {
+            $boolean31 = ~if_component_overlap($component1, $int15, $int14, stat_boosts_hud:content, ~script8452($component39));
+        }
+        if ($boolean31 = true) {
+            $int17 = calc($int17 + 35);
+        }
+    }
+    if ($boolean23 = true) {
+        $int21 = calc($int21 + 35);
+    }
+}
+$boolean31 = false;
+$component39 = enum(component, component, $enum, toplevel_osrs_stretch:buff_bar);
+if (testbit($int2, 11) = ^true & $component39 ! null & if_hassub($component39) = true & if_gethide($component39) = false & $component1 ! null) {
+    $int36, $int37 = ~buff_bar_max_buffs;
+    if ($int36 > 0 & $int37 > 0) {
+        $int33 = ~buff_bar_buff_amount;
+        if ($int33 > 0) {
+            if ($boolean23 = false) {
+                if ($setposh27 = ^setpos_abs_left | $setposh27 = ^setpos_abs_centre) {
+                    if (%buff_bar_location = 0) {
+                        $int38 = calc($int33 / $int36);
+                        if (calc($int33 % $int36) > 0) {
+                            $int38 = calc($int38 + 1);
+                        }
+                        $int17 = calc($int17 + 37 * $int38 + 2);
+                    } else if ($int33 >= $int37) {
+                        $int17 = calc($int17 + 37 * $int37 + 2);
+                    } else {
+                        $int17 = calc($int17 + 37 * $int33 + 2);
+                    }
+                }
+            } else if ($setposh27 = ^setpos_abs_right) {
+                $int38 = calc($int33 / $int37);
+                if (calc($int33 % $int37) > 0) {
+                    $int38 = calc($int38 + 1);
+                }
+                $int16 = calc($int16 + 37 * $int38 + 2);
+            }
+        }
+    }
+}
+if (testbit($int2, 17) = ^true & %dodger_hud_to_dodge ! null & if_find(%dodger_hud_to_dodge) = true & if_gethide(%dodger_hud_to_dodge) = false) {
+    $int40 = setbit($int40, 17);
+    $int41 = if_getheight(%dodger_hud_to_dodge);
+    $int37 = ~script8451(%dodger_hud_to_dodge);
+    if (%dodger_hud_to_dodge_align = ^setpos_abs_left & $setposh27 = ^setpos_abs_left | %dodger_hud_to_dodge_align = ^setpos_abs_right & $setposh27 = ^setpos_abs_right | %dodger_hud_to_dodge_align = ^setpos_abs_centre & $setposh27 = ^setpos_abs_centre) {
+        $int14 = calc($int14 + $int41);
+        $int14 = calc($int14 + 2);
+    } else if (~if_component_overlap($component1, $int15, $int14, %dodger_hud_to_dodge, 0, 0) = true & $int14 < calc($int41 + $int37)) {
+        $int14 = calc($int14 + ($int41 + $int37 - $int14));
+        $int14 = calc($int14 + 2);
+    }
+    $int36 = calc($int11 - if_getwidth($component1) - $int16 - 2 * 2);
+    if (%dodger_hud_to_dodge_align = ^setpos_abs_right) {
+        $int20 = calc($int20 + $int41);
+        $int20 = calc($int20 + 2);
+    } else if (~if_component_overlap($component1, $int36, $int20, %dodger_hud_to_dodge, 0, 0) = true & $int20 < calc($int41 + $int37)) {
+        $int20 = calc($int20 + ($int41 + $int37 - $int20));
+        $int20 = calc($int20 + 2);
+    }
+}
+if ($boolean5 = true & $component1 ! null & $setposh27 ! ^setpos_abs_right) {
+    $int36 = if_getwidth($component1);
+    $int37 = if_getheight($component1);
+    $int14 = calc($int14 + ~dodger_overlap_check($int2, $int40, $enum, $setposh27, $component1, $int14));
+    $int20 = calc($int20 + ~dodger_overlap_check($int2, $int40, $enum, ^setpos_abs_right, $component1, $int20));
+    if ($int36 <= calc($int11 - ($int15 + $int16)) & $int37 <= calc($int12 - ($int14 + $int17))) {
+        if_setposition($int15, $int14, ^setpos_abs_left, ^setpos_abs_top, $component0);
+        if_setsize(calc($int15 + $int16), calc($int14 + $int17), ^setsize_minus, ^setsize_minus, $component0);
+        ~script4734($component0, $int2);
+    } else {
+        $int15 = calc($int11 - $int36 - $int16 - $int22 - 2 * 2);
+        if_setposition($int15, calc($int20 + 2), ^setpos_abs_left, ^setpos_abs_top, $component0);
+        if_setsize(calc($int15 + ($int16 + $int22)), calc($int20 + $int21), ^setsize_minus, ^setsize_minus, $component0);
+        ~script4733($component0, $int2);
+    }
+} else {
+    $int14 = calc($int14 + ~dodger_overlap_check($int2, $int40, $enum, $setposh27, $component1, $int14));
+    if_setposition($int15, $int14, ^setpos_abs_left, ^setpos_abs_top, $component0);
+    if_setsize(calc($int15 + $int16), calc($int14 + $int17), ^setsize_minus, ^setsize_minus, $component0);
+}
+if_setonvartransmit("interface_dodger_review($component0, $component1, $int2, $setposh3, $setposv, $boolean5, $int11, $int12, %osm_deadsides, %osm_tlidodgers_update, %buff_bar_dodger_update){option_pm, settings_varp_2, chat_filter_assist, chat_filter_clan, xpdrops_options}", $component0);
+if_setonsubchange("interface_dodger_review($component0, $component1, $int2, $setposh3, $setposv, $boolean5, $int11, $int12, %osm_deadsides, %osm_tlidodgers_update, %buff_bar_dodger_update)", $component0);
+if_setontimer("interface_dodger_review($component0, $component1, $int2, $setposh3, $setposv, $boolean5, $int11, $int12, %osm_deadsides, %osm_tlidodgers_update, %buff_bar_dodger_update)", $component0);
+if_setonresize("interface_dodger_review($component0, $component1, $int2, $setposh3, $setposv, $boolean5, $int11, $int12, %osm_deadsides, %osm_tlidodgers_update, %buff_bar_dodger_update)", $component0);

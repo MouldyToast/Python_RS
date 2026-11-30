@@ -1,0 +1,365 @@
+// 907
+[proc,toplevel_redraw](component $component0, enum $enum)
+if (%hotkey_cannot_close_sidepanel = 1) {
+    if_setonkey("toplevel_keypress(event_keycode, $enum, false)", $component0);
+} else {
+    if_setonkey("toplevel_keypress(event_keycode, $enum, true)", $component0);
+}
+~toplevel_resize($component0, $enum);
+if ($enum = enum_139 | %cutscene_status = 1) {
+    setshowmouseovertext(false);
+    if ($enum = enum_139) {
+        setshowmousecross(false);
+    } else {
+        setshowmousecross(true);
+    }
+    setshowloadingmessages(false);
+} else {
+    if (%mouseover_text_disabled = 0) {
+        setshowmouseovertext(true);
+    } else {
+        setshowmouseovertext(false);
+    }
+    setshowmousecross(true);
+    setshowloadingmessages(true);
+}
+def_component $component2 = enum(component, component, $enum, toplevel_osrs_stretch:map_container);
+if ($component2 ! null) {
+    if_sethide(~int_to_bool(%cutscene_status), $component2);
+}
+$component2 = enum(component, component, $enum, toplevel_osrs_stretch:compassclick);
+if ($component2 ! null) {
+    if (%cutscene_status = 1 | %fov_clamp ! 0) {
+        if_sethide(true, $component2);
+    } else {
+        if_sethide(false, $component2);
+    }
+}
+def_component $component3 = enum(component, component, $enum, toplevel_osrs_stretch:overlay_atmosphere);
+def_int $int4 = 0;
+def_int $int5 = 0;
+$int5, $int4 = viewport_getfov;
+if (%camera_zoom_small > 0 & %camera_zoom_big > 0 & ($int5 ! %camera_zoom_small | $int4 ! %camera_zoom_big)) {
+    ~camera_do_zoom(%camera_zoom_small, %camera_zoom_big);
+}
+if_setonscrollwheel("camera_zoom(event_mousey)", $component3);
+if_setpinch(true, $component3);
+def_int $int6 = calc(%flashside - 1);
+def_component $component7 = enum(int, component, enum_1139, $int6);
+def_component $component8 = enum(int, component, enum_1138, $int6);
+if ($component7 ! null & $component8 ! null & $int6 ! %toplevel_panel) {
+    $component7 = enum(component, component, $enum, $component7);
+    $component8 = enum(component, component, $enum, $component8);
+    if ($component7 ! null & $component8 ! null) {
+        if_setontimer("toplevel_timer($component7, $component8, enum(component, int, enum_5619, $component7))", $component0);
+    } else {
+        if_setontimer(null, $component0);
+        ~ui_highlight_clear(2, $int6);
+    }
+} else {
+    if_setontimer(null, $component0);
+    ~ui_highlight_clear(2, $int6);
+}
+~toplevel_sidebuttons_enable($enum);
+def_component $component9 = enum(int, component, enum_1138, 0);
+$component7 = enum(int, component, enum_1139, 0);
+$component9, $component7 = enum(component, component, $enum, $component9), enum(component, component, $enum, $component7);
+if ($component9 ! null & $component7 ! null) {
+    if (%sailing_sidepanel_visible = 1) {
+        if_setop(1, "Sailing Options", $component9);
+        if_setgraphic("sideicons_interface,67", $component7);
+    } else {
+        if_setop(1, "Combat Options", $component9);
+        if_setgraphic("sideicons_interface,0", $component7);
+    }
+}
+$component9 = enum(int, component, enum_1138, 2);
+$component7 = enum(int, component, enum_1139, 2);
+$component9, $component7 = enum(component, component, $enum, $component9), enum(component, component, $enum, $component7);
+def_struct $struct = null;
+def_int $int11 = ~side_journal_choosetab;
+if ($component9 ! null & $component7 ! null) {
+    if_clearops($component9);
+    if_setop(1, enum(int, string, enum_836, %side_journal_tab), $component9);
+    if_setgraphic(enum(int, graphic, enum_837, %side_journal_tab), $component7);
+    $struct = enum(int, struct, enum_2670, %league_type);
+    switch_int ($int11) {
+        case 2, 1, 3 :
+            if (%side_journal_tab = 4) {
+                if ($struct ! null) {
+                    if_setgraphic(struct_param($struct, param_149), $component7);
+                }
+            } else {
+                if_setop(6, enum(int, string, enum_836, 4), $component9);
+            }
+        case 0 :
+            if (%side_journal_tab ! 3) {
+                if_setop(5, enum(int, string, enum_836, 3), $component9);
+            }
+    }
+    if (%side_journal_tab ! 0) {
+        if_setop(2, enum(int, string, enum_836, 0), $component9);
+    }
+    if (%side_journal_tab ! 1) {
+        if_setop(3, enum(int, string, enum_836, 1), $component9);
+    }
+    if (%side_journal_tab ! 2) {
+        if_setop(4, enum(int, string, enum_836, 2), $component9);
+    }
+}
+$component7 = enum(int, component, enum_1139, 5);
+$component7 = enum(component, component, $enum, $component7);
+if ($component7 ! null) {
+    switch_int (%prayerbook) {
+        case 0 :
+            if_setgraphic("sideicons_interface,5", $component7);
+        case 1 :
+            if_setgraphic("sideicons_interface,56", $component7);
+        case default :
+            if_setgraphic("sideicons_interface,5", $component7);
+    }
+}
+$component9 = enum(int, component, enum_1138, 5);
+$component9 = enum(component, component, $enum, $component9);
+if ($component9 ! null) {
+    if (~on_mobile = true) {
+        if_setop(2, "", $component9);
+    } else if (%prayer_hidefilterbutton = 1) {
+        if_setop(2, "Enable prayer filtering", $component9);
+    } else {
+        if_setop(2, "Disable prayer filtering", $component9);
+    }
+}
+$component7 = enum(int, component, enum_1139, 6);
+$component7 = enum(component, component, $enum, $component7);
+if ($component7 ! null) {
+    switch_int (%spellbook) {
+        case 1 :
+            if_setgraphic("sideicons_interface,19", $component7);
+        case 2 :
+            if_setgraphic("sideicons_interface,20", $component7);
+        case 3 :
+            if_setgraphic("sideicons_interface,21", $component7);
+        case default :
+            if_setgraphic("sideicons_interface,6", $component7);
+    }
+}
+$component9 = enum(int, component, enum_1138, 6);
+$component9 = enum(component, component, $enum, $component9);
+if ($component9 ! null) {
+    if (~on_mobile = true) {
+        if_setop(2, "", $component9);
+    } else if (%magic_spellbook_hidefilterbutton = 1) {
+        if_setop(2, "Enable spell filtering", $component9);
+    } else {
+        if_setop(2, "Disable spell filtering", $component9);
+    }
+}
+$component9 = enum(int, component, enum_1138, 9);
+$component7 = enum(int, component, enum_1139, 9);
+$component9, $component7 = enum(component, component, $enum, $component9), enum(component, component, $enum, $component7);
+if ($component9 ! null & $component7 ! null) {
+    if (%friends_panel = 0) {
+        if_setop(1, "Friends List", $component9);
+        if_setop(2, "Ignore List", $component9);
+        if_setgraphic("sideicons_interface,8", $component7);
+    } else {
+        if_setop(1, "Ignore List", $component9);
+        if_setop(2, "Friends List", $component9);
+        if_setgraphic("sideicons_interface,9", $component7);
+    }
+}
+$component9 = enum(int, component, enum_1138, 8);
+$component9 = enum(component, component, $enum, $component9);
+if ($component9 ! null) {
+    if_setop(2, "Account", $component9);
+    if_setop(3, "Community", $component9);
+    if_setop(4, "Useful links", $component9);
+}
+$component9, $component7 = enum(int, component, enum_1138, 7), enum(int, component, enum_1139, 7);
+$component9, $component7 = enum(component, component, $enum, $component9), enum(component, component, $enum, $component7);
+if ($component9 ! null) {
+    if_clearops($component9);
+    if_setop(1, enum(int, string, enum_3839, %side_channels_tab_selected), $component9);
+    if ((%ironman = 4 | %ironman = 5 | %ironman = 6) & %side_channels_tab_selected ! %ironman) {
+        if_setop(2, enum(int, string, enum_3839, %ironman), $component9);
+    }
+    if (%side_channels_tab_selected ! 0) {
+        if_setop(3, enum(int, string, enum_3839, 0), $component9);
+    }
+    if (%side_channels_tab_selected ! 1) {
+        if_setop(4, enum(int, string, enum_3839, 1), $component9);
+    }
+    if (%side_channels_tab_selected ! 2) {
+        if_setop(5, enum(int, string, enum_3839, 2), $component9);
+    }
+    if (%side_channels_tab_selected ! 3) {
+        if_setop(6, enum(int, string, enum_3839, 3), $component9);
+    }
+}
+if ($component7 ! null) {
+    if_setgraphic(enum(int, graphic, enum_3841, %side_channels_tab_selected), $component7);
+    if_setonvartransmit("script5303($component7, $component9){magic_carpet_var}", $component7);
+}
+$component9 = enum(int, component, enum_1138, 11);
+$component9 = enum(component, component, $enum, $component9);
+if ($component9 ! null) {
+    if_setop(2, "Controls", $component9);
+    if_setop(3, "Audio", $component9);
+    if_setop(4, "Display", $component9);
+}
+$component9 = enum(int, component, enum_1138, 10);
+$component9 = enum(component, component, $enum, $component9);
+if ($component9 ! null) {
+    if_setop(2, "World Switcher", $component9);
+}
+$component7 = enum(component, component, $enum, toplevel_osrs_stretch:side_background);
+if ($component7 ! null) {
+    if (%side_transparency = 1) {
+        if_setgraphic(tradebacking_dark, $component7);
+        if_settrans(0, $component7);
+    } else {
+        if_setgraphic(tradebacking_light, $component7);
+        if_settrans(150, $component7);
+    }
+}
+$component7 = enum(component, component, $enum, toplevel_osrs_stretch:multiway_icon);
+if ($component7 ! null) {
+    if (~toplevel_is_mobile($enum) = true) {
+        ~osm_multiway_position($component7, $enum);
+    } else if ($enum = enum_1129) {
+        if (%gravestone_duration > 0) {
+            if_setposition(15, 17, ^setpos_abs_right, ^setpos_abs_bottom, $component7);
+        } else {
+            if_setposition(15, 13, ^setpos_abs_right, ^setpos_abs_bottom, $component7);
+        }
+    }
+    if (%multiway_indicator = 1 & %cutscene_status = 0) {
+        if_setgraphic(overlay_multiway, $component7);
+        if_sethide(false, $component7);
+    } else if (%singleway_plus_indicator = 1 & %cutscene_status = 0) {
+        if_setgraphic(overlay_singleway_plus, $component7);
+        if_sethide(false, $component7);
+    } else if (%td_multiway_indicator > 0 & %cutscene_status = 0) {
+        switch_int (%td_multiway_indicator) {
+            case 1 :
+                if_setgraphic("overlay_td_multiway,0", $component7);
+            case 2 :
+                if_setgraphic("overlay_td_multiway,1", $component7);
+            case 3 :
+                if_setgraphic("overlay_td_multiway,2", $component7);
+        }
+        if_sethide(false, $component7);
+    } else {
+        if_sethide(true, $component7);
+    }
+}
+$component2 = enum(component, component, $enum, toplevel_osrs_stretch:buff_bar);
+if (%buff_bar_hidden = 0 & %cutscene_status = 0) {
+    if_sethide(false, $component2);
+} else {
+    if_sethide(true, $component2);
+}
+%buff_bar_dodger_update = clientclock;
+$component2 = enum(component, component, $enum, toplevel_osrs_stretch:pm_container);
+if (%cutscene_status = 0) {
+    if_sethide(false, $component2);
+} else {
+    if_sethide(true, $component2);
+}
+$component2 = enum(component, component, $enum, toplevel_osrs_stretch:chat_container);
+if (~toplevel_is_mobile($enum) = true) {
+    if (%cutscene_status = 1 & %fov_clamp = 3) {
+        if_setposition(0, 5, ^setpos_abs_centre, ^setpos_abs_bottom, $component2);
+    } else {
+        if_setposition(0, 0, ^setpos_abs_left, ^setpos_abs_top, $component2);
+    }
+} else if ($enum = enum_1130 | $enum = enum_1131) {
+    if (%cutscene_status = 1) {
+        if (%fov_clamp = 3) {
+            if_setposition(0, 0, ^setpos_abs_centre, ^setpos_abs_bottom, $component2);
+        } else {
+            if_setposition(0, calc(23 * -1), ^setpos_abs_left, ^setpos_abs_bottom, $component2);
+        }
+    } else {
+        if_setposition(0, 0, ^setpos_abs_left, ^setpos_abs_bottom, $component2);
+    }
+}
+if ($enum ! enum_1129) {
+    if (~script4138 = true) {
+        ~script4135($enum, true);
+    } else {
+        ~script4135($enum, false);
+    }
+}
+if (~toplevel_is_mobile($enum) = true) {
+    if (%cutscene_status = 0) {
+        if_sethide(false, enum(component, component, $enum, toplevel_osm:wifi));
+        if_sethide(false, enum(component, component, $enum, toplevel_osm:battery));
+    } else {
+        if_sethide(true, enum(component, component, $enum, toplevel_osm:wifi));
+        if_sethide(true, enum(component, component, $enum, toplevel_osm:battery));
+    }
+}
+$component2 = enum(component, component, $enum, toplevel_osrs_stretch:stat_boosts_hud);
+if (%cutscene_status = 0) {
+    if_sethide(false, $component2);
+} else {
+    if_sethide(true, $component2);
+}
+$component2 = enum(component, component, $enum, toplevel_osrs_stretch:helper);
+if (%cutscene_status = 0) {
+    if_sethide(false, $component2);
+} else {
+    if_sethide(true, $component2);
+}
+$component2 = enum(component, component, $enum, toplevel_osrs_stretch:hpbar_hud);
+if (%cutscene_status = 0) {
+    if_sethide(false, $component2);
+} else {
+    if_sethide(true, $component2);
+}
+if (%mousecam_disabled = 1) {
+    setmousecam(false);
+} else {
+    setmousecam(true);
+}
+~shiftclick_toggle;
+if (%followerops_deprioritised = 1) {
+    setfolloweropslowpriority(true);
+} else {
+    setfolloweropslowpriority(false);
+}
+~mouseover_ops;
+$component2 = enum(component, component, $enum, toplevel_osrs_stretch:mouseover);
+if (%cutscene_status = 0) {
+    if_sethide(false, $component2);
+} else {
+    if_sethide(true, $component2);
+}
+if (%option_audio_override ! 1) {
+    ~settings_apply_volume_master;
+    ~settings_apply_volume_music;
+    ~settings_apply_volume_sounds;
+    ~settings_apply_volume_areasounds;
+}
+~logout_timer_notifier;
+~tli_listeners($enum);
+~toplevel_setup_popout($enum);
+$component2 = enum(component, component, $enum, toplevel_osm:side_left_chat);
+if ($component2 ! null) {
+    if (%cutscene_status = 0) {
+        if_sethide(false, $component2);
+    } else {
+        if_sethide(true, $component2);
+    }
+}
+$component2 = enum(component, component, $enum, toplevel_osm:hotkeys);
+if ($component2 ! null) {
+    if (%cutscene_status = 0) {
+        if_sethide(false, $component2);
+    } else {
+        if_sethide(true, $component2);
+    }
+}
+~ehc_worldhop_setup;

@@ -1,0 +1,3 @@
+// 4108
+[clientscript,camdozaal_ramarno_shop_set_timed_buff_time](int $int)
+~camdozaal_ramarno_shop_set_timed_buff_time($int);
