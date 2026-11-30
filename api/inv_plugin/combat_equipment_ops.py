@@ -543,7 +543,7 @@ def _update_combat_tab(ctx, session):
     """Weapon category varbit + title/category texts (rsmod
     PlayerInterfaceUpdates.updateCombatTab)."""
     from api.player_output.interfaces import build_if_set_text
-    from net.protocol_defs_r239 import ServerProt
+    from net.protocol_defs_r243 import ServerProt
     weapon = session.worn[WEARPOS_RIGHTHAND]
     fx = ctx.equipment.weapon_fx(weapon[0] if weapon else None)
     cat_id = WEAPON_CATEGORY_IDS.get(fx.category, 0)
