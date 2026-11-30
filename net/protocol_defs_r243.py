@@ -347,11 +347,8 @@ _UNCHANGED_SERVER_LAYOUTS = (
     "SYNTH_SOUND",
     "UPDATE_FRIENDLIST",
     "UPDATE_IGNORELIST",
-    "UPDATE_INV_PARTIAL",
     "UPDATE_RUNENERGY",
     "UPDATE_RUNWEIGHT",
-    "VARP_RESET",
-    "VARP_SMALL",
 )
 
 # Source field order followed by destination (source field index, encoding).
@@ -364,8 +361,6 @@ _SERVER_LAYOUTS = {
     "MIDI_SONG_V2": (('2alt1', '2', '2alt3', '2', '2alt3'), ((2, '2alt1'), (4, '2alt3'), (0, '2alt3'), (3, '2alt3'), (1, '2alt2'))),
     "NPC_SPOTANIM_SPECIFIC": (('1alt1', '2', '2', '4alt2'), ((1, '2alt3'), (3, '4'), (2, '2'), (0, '1alt3'))),
     "PLAYER_SPOTANIM_SPECIFIC": (('2alt2', '4', '1alt3', '2'), ((2, '1alt3'), (0, '2alt1'), (1, '4alt3'), (3, '2alt1'))),
-    "UPDATE_INV_STOPTRANSMIT": (('2alt2',), ((0, '2alt1'),)),
-    "UPDATE_STAT_V2": (('1', '1', '1alt1', '4alt2'), ((2, '1alt3'), (3, '4'), (0, '1alt3'), (1, '1alt2'))),
     "UPDATE_ZONE_FULL_FOLLOWS": (('1alt3', '1alt2', '1'), ((0, '1alt2'), (1, '1alt1'), (2, '1alt2'))),
     "UPDATE_ZONE_PARTIAL_FOLLOWS": (('1alt1', '1', '1alt2'), ((2, '1alt1'), (1, '1alt1'), (0, '1alt3'))),
     "LOC_ANIM": (('1', '1alt3', '2alt3'), ((1, '1alt2'), (0, '1alt1'), (2, '2alt3'))),
@@ -375,7 +370,6 @@ _SERVER_LAYOUTS = {
     "OBJ_ADD_SPECIFIC": (('2', '2alt1', '2alt1', '1alt3', '1', '1alt2', '4alt2', '4alt3'), ((0, '2alt3'), (2, '2'), (4, '1alt2'), (5, '1alt2'), (7, '4'), (6, '4'), (3, '1alt1'), (1, '2'))),
     "OBJ_DEL_SPECIFIC": (('2alt2', '4', '4'), ((0, '2alt1'), (2, '4alt1'), (1, '4alt3'))),
     "PROJANIM_SPECIFIC_V4": (('2alt2', '2alt2', '2alt3', '2alt3', '1alt3', '4alt1', '2alt3', '2alt1', '4alt1', '3alt3', '3'), ((8, '4alt1'), (5, '4'), (4, '1alt1'), (10, '3alt2'), (0, '2'), (7, '2alt3'), (2, '2alt3'), (9, '3alt1'), (1, '2alt3'), (3, '2alt3'), (6, '2alt2'))),
-    "VARP_LARGE": (('2alt2', '4alt1'), ((1, '4alt3'), (0, '2alt2'))),
 }
 
 
@@ -418,8 +412,6 @@ class PacketWriter243(PacketWriter):
         if prot_tuple == ServerProt239.UPDATE_ZONE_PARTIAL_ENCLOSED:
             target = ServerProt.UPDATE_ZONE_PARTIAL_ENCLOSED
             return super().send_raw(target, _convert_zone_partial_enclosed(payload), context)
-        if prot_tuple == ServerProt239.UPDATE_INV_FULL:
-            return super().send_raw(ServerProt.UPDATE_INV_FULL, _convert_inventory(payload), context)
         target = _SERVER_PACKETS.get(prot_tuple)
         if target is None:
             if prot_tuple not in self._unsupported_packets:
@@ -434,23 +426,6 @@ class PacketWriter243(PacketWriter):
                 raise ValueError(f"Unexpected bytes in {context} payload")
             payload = converted
         return super().send_raw(wire_prot, payload, context)
-
-
-def _convert_inventory(payload):
-    source = JagBuf(payload)
-    source.pos = 6
-    count = source.g2()
-    target = JagBuf(capacity=len(payload) + 1)
-    target.pdata(payload[:8])
-    for _ in range(count):
-        quantity = source.g1_alt3()
-        target.p1_alt2(quantity)
-        if quantity == 255:
-            target.p4(source.g4_alt3())
-        target.p2_alt3(source.g2_alt1())
-    if source.pos != len(payload):
-        raise ValueError("Unexpected bytes in inventory payload")
-    return target.to_bytes()
 
 
 def _convert_layout(reader, layout):
