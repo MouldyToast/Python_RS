@@ -74,7 +74,7 @@ def format_duration(ticks):
 
 def _default_mes(session, text):
     from api.player_output.output import _build_message_game
-    from net.protocol_defs_r239 import ServerProt
+    from net.protocol_defs_r243 import ServerProt
     payload = _build_message_game(text)
     packet = session.packet_writer.send_raw(
         ServerProt.MESSAGE_GAME, payload, context="INSTANCE_MES")
