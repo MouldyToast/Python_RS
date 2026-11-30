@@ -672,7 +672,7 @@ def cmd_cs2(session, server, args):
          help="Send IF_SETEVENTS (mask default Op1=2, ops1-10=2046)")
 def cmd_events(session, server, args):
     from api.player_output.interfaces import build_if_set_events_from_mask
-    from net.protocol_defs_r239 import ServerProt
+    from net.protocol_defs_r243 import ServerProt
     if len(args) < 2:
         raise CommandError("Need interface and component")
     iface, comp = _int(args[0]), _int(args[1])
