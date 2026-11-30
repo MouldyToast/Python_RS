@@ -47,8 +47,7 @@ from api.player_output.output import (
     _build_runclientscript, _build_midi_song_v2, _send,
 )
 from net.packet_framing import JagBuf
-from net.protocol_defs_r239 import ServerProt
-from net.protocol_defs_r243 import ServerProt as ServerProt243
+from net.protocol_defs_r243 import ServerProt
 from engine.game.player_queue import queue_action, delay
 from engine.game.movement import telejump
 from api.instances.instance_region import get_region_manager
@@ -172,7 +171,7 @@ def _open_sidepanel(session, emit=None):
         mask = 0
         for op in ops:
             mask |= op
-        emit(ServerProt243.IF_SETEVENTS_V2,
+        emit(ServerProt.IF_SETEVENTS_V2,
              build_if_set_events_from_mask(iface, child, start=start,
                                            end=end, mask=mask),
              f"IF_SETEVENTS({iface}:{child})")
@@ -185,7 +184,7 @@ def _open_sidepanel(session, emit=None):
     # Open sidepanel at side0 (translate_target = the gameframe slot
     # resolution ui_api._open_sub performs)
     dest_if, dest_child = translate_target(session, *SLOT_SIDE0)
-    emit(ServerProt243.IF_OPENSUB,
+    emit(ServerProt.IF_OPENSUB,
          build_if_open_sub(IF_SIDEPANEL, dest_if, dest_child,
                            SUB_OVERLAY),
          f"IF_OPENSUB(sailing_sidepanel -> {dest_if}:{dest_child})")
@@ -786,11 +785,11 @@ def _disembark_tick1(session):
         helm_inactive = boat_type.helm.loc_inactive
         hx, hz = _instance_coord(boat_type, region, helm_x, helm_z)
         _send_we_zone_block(session, [
-            (ServerProt243.UPDATE_ZONE_PARTIAL_FOLLOWS,
+            (ServerProt.UPDATE_ZONE_PARTIAL_FOLLOWS,
              _build_zone_header_at(region.base_x, region.base_z,
                                    hx, hz, 1),
              "WE_ZONE_HDR(helm)"),
-            (ServerProt243.LOC_ANIM,
+            (ServerProt.LOC_ANIM,
              _build_loc_anim(hx, hz, 10, 0, helm_inactive),
              f"WE_LOC_ANIM(helm,{helm_inactive})"),
         ])
@@ -1060,13 +1059,13 @@ def _login_restore(session, send, server):
     from api.player_output.ui_api import translate_target
 
     # 1. IF_SETTEXT — clear the fade overlay message label
-    send(ServerProt243.IF_SETTEXT,
+    send(ServerProt.IF_SETTEXT,
          build_if_set_text(*COMP_FADE_MESSAGE, ""),
          "IF_SETTEXT(fade_msg)")
 
     # 2. IF_OPENSUB — open the fade overlay at the atmosphere slot
     atmo_if, atmo_child = translate_target(session, *SLOT_OVERLAY_ATMO)
-    send(ServerProt243.IF_OPENSUB,
+    send(ServerProt.IF_OPENSUB,
          build_if_open_sub(IF_FADE_OVERLAY, atmo_if, atmo_child,
                            SUB_OVERLAY),
          f"IF_OPENSUB(fade_overlay -> {atmo_if}:{atmo_child})")
@@ -1078,7 +1077,7 @@ def _login_restore(session, send, server):
          "CS2_948_FADE_OVERLAY(instant_black)")
 
     # 4. IF_SETHIDE — hide the HP bar
-    send(ServerProt243.IF_SETHIDE,
+    send(ServerProt.IF_SETHIDE,
          build_if_set_hide(*COMP_HPBAR_HP, True),
          "IF_SETHIDE(hpbar)")
 
@@ -1179,7 +1178,7 @@ def _switch_to_combat(session, op, sub, **_):
     _flush_varps(session)
     _open_sub(session, IF_COMBAT_INTERFACE, *SLOT_SIDE0, SUB_OVERLAY,
               "combat_interface")
-    _pkt(session, ServerProt243.IF_SETEVENTS_V2,
+    _pkt(session, ServerProt.IF_SETEVENTS_V2,
          build_if_set_events_from_mask(*SLOT_STONE0, start=-1, end=-1,
                                        mask=IfEvent.Op1),
          "IF_SETEVENTS(stone0)")
