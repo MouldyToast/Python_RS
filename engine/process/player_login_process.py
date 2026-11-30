@@ -275,7 +275,7 @@ def send_login_packets(session, bus=None, *, write=None):
           "CS2_2498_UI_INIT")
 
     # 6. Camera reset (no payload)
-    _send(ServerProt.CAM_RESET, b'', "CAM_RESET")
+    _send(ServerProt243.CAM_RESET, b'', "CAM_RESET")
 
     # 7. RUNCLIENTSCRIPT 828 — (rsmod sends (828, 1))
     _send(ServerProt.RUNCLIENTSCRIPT,
