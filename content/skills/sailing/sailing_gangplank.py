@@ -1261,7 +1261,7 @@ class SailingGangplankScript(PluginScript):
         from net.protocol_defs_r243 import ClientProt
         from content.skills.sailing.sailing_boat import handle_set_heading
         server.packet_registry.register(ClientProt.SET_HEADING[0],
-                                        handle_set_heading, revision=243)
+                                        handle_set_heading)
 
         # Speed button — IF_BUTTON for sailing_sidepanel:
         # facilities_content_clicklayer (937:25). sub=2 speed up,
