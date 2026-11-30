@@ -114,7 +114,6 @@ def _switch_gameframe(session, mode, vb_arrangement):
             cur_arrangement != dest_arrangement:
         intermediate = 161 if cur_arrangement == 0 else 164
 
-    from net.protocol_defs_r239 import ServerProt
     from net.protocol_defs_r243 import ServerProt as ServerProt243
 
     def move_frame(src_top, dst_top):
@@ -127,7 +126,7 @@ def _switch_gameframe(session, mode, vb_arrangement):
                 logger.warning(f"gameframe move: no frame target for {name} "
                                f"(161:{child}) {src_top}→{dst_top}")
                 continue
-            _send_now(session, ServerProt.IF_MOVESUB,
+            _send_now(session, ServerProt243.IF_MOVESUB,
                       build_if_move_sub(src_top, src, dst_top, dst),
                       f"IF_MOVESUB({name} {src_top}:{src}→{dst_top}:{dst})")
 
@@ -207,7 +206,6 @@ def move_gameframe(session, dest, orb_interface=160):
             return None
         return FRAME_TARGETS.get(toplevel, {}).get(name)
 
-    from net.protocol_defs_r239 import ServerProt
     from net.protocol_defs_r243 import ServerProt as ServerProt243
 
     # Window-mode CS2 only if fixed↔resizable actually changes. 165 is
@@ -228,7 +226,7 @@ def move_gameframe(session, dest, orb_interface=160):
             logger.warning(f"move_gameframe: no frame target for {name} "
                            f"(161:{child}) {cur}→{dest}")
             continue
-        _send_now(session, ServerProt.IF_MOVESUB,
+        _send_now(session, ServerProt243.IF_MOVESUB,
                   build_if_move_sub(cur, src, dest, dst),
                   f"IF_MOVESUB({name} {cur}:{src}→{dest}:{dst})")
 
