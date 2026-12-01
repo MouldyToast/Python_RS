@@ -19,10 +19,9 @@ from net.crypto import (
     IsaacRandom, StreamCipherPair,
     xtea_decrypt, get_modulus_hex,
 )
-from net.packet_framing import PacketReader
+from net.packet_framing import PacketReader, PacketWriter
 from net.rebuild_r243 import encode_rebuild_login_v2
-from net.protocol_defs_r243 import ClientProt as ClientProt243
-from net.protocol_defs_r243 import PacketWriter243, ServerProt
+from net.protocol_defs_r243 import ClientProt, ServerProt
 from net.player_info import PlayerInfoState
 from api.cache.xtea_loader import XteaKeyStore
 from api.cache.cache_store import CacheStore, container_size
@@ -100,15 +99,15 @@ js5_logger = logging.getLogger("rsprox.gameserver.js5")
 # ---------------------------------------------------------------------------
 
 def encode_js5_response(archive: int, group: int, data: bytes, revision: int = CURRENT_REVISION) -> bytes:
-    """Frame a JS5 container with block separators and the revision's group width."""
+    """Frame a JS5 container with block separators and a three-byte group ID."""
+    require_current_revision(revision)
     if len(data) < 5:
         return b""
 
     # Disk groups can carry a version trailer beyond the declared container.
     # The client reads only the container and treats any extra bytes as the next frame.
     data = memoryview(data)[:container_size(data)]
-    group_width = 3 if revision >= 243 else 2
-    prefix = bytes((archive,)) + group.to_bytes(group_width, "big")
+    prefix = bytes((archive,)) + group.to_bytes(3, "big")
     first_block_size = 512 - len(prefix)
     response = bytearray(prefix)
     response.extend(data[:first_block_size])
@@ -129,6 +128,7 @@ async def handle_js5(
     revision: int,
 ):
     """Handle a JS5 cache connection."""
+    require_current_revision(revision)
     # Client already sent opcode 15
     # Init packet: [15][revision:i4][key0:i4][key1:i4][key2:i4][key3:i4]
     # We already consumed opcode 15 in _on_connect, now read the rest
@@ -153,18 +153,17 @@ async def handle_js5(
     writer.write(bytes([0]))
     await writer.drain()
 
-    group_width = 3 if revision >= 243 else 2
     xor_key = 0
     request_count = 0
     try:
         while True:
             priority = (await reader.readexactly(1))[0]
-            if revision >= 243 and priority in (6, 7):
+            if priority in (6, 7):
                 # Session controls still have a three-byte body.
                 await reader.readexactly(3)
                 continue
 
-            body = await reader.readexactly(1 + group_width)
+            body = await reader.readexactly(4)
             if priority >= 2:
                 if priority == 4:
                     xor_key = body[0]
@@ -342,9 +341,14 @@ async def handle_game_login(
     # Step 4: Decrypt the login packet
     pos = 0
     client_revision = struct.unpack_from(">i", login_payload, pos)[0]; pos += 4
+    if client_revision != revision:
+        logger.info("Rejected game login for client revision %s", client_revision)
+        writer.write(bytes([6]))  # OUT_OF_DATE
+        await writer.drain()
+        writer.close()
+        return
     sub_revision = struct.unpack_from(">i", login_payload, pos)[0]; pos += 4
-    if revision >= 232:
-        pos += 4  # extra field
+    pos += 4  # extra field
     client_type = login_payload[pos]; pos += 1
     platform_type = login_payload[pos]; pos += 1
     pos += 1  # pad
@@ -494,8 +498,8 @@ async def handle_game_login(
     logger.info(f"ISAAC ciphers: encode=seeds+50, decode=raw_seeds (SWAPPED ✓)")
 
     # Create protocol handlers with the ISAAC ciphers
-    pkt_writer = PacketWriter243(encode_cipher)
-    pkt_reader = PacketReader(decode_cipher, ClientProt243)
+    pkt_writer = PacketWriter(encode_cipher)
+    pkt_reader = PacketReader(decode_cipher, ClientProt)
     pi_state = PlayerInfoState(player_index, username=username,
                                  registry=game_server.player_registry)
 
@@ -1230,14 +1234,6 @@ class OsrsServer:
 
             if opcode == 15:
                 await handle_js5(reader, writer, self.cache, self.revision)
-            elif opcode == 14 and self.revision > 243:
-                logger.warning(
-                    "Revision %s game login is disabled while its game packet codecs are incomplete.",
-                    self.revision,
-                )
-                writer.write(bytes([6]))  # OUT_OF_DATE
-                await writer.drain()
-                writer.close()
             elif opcode == 14:
                 await handle_game_login(
                     reader, writer, self.rsa_key, self.revision, self.game,
