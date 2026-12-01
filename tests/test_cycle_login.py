@@ -42,7 +42,7 @@ class CycleLoginTest(unittest.IsolatedAsyncioTestCase):
             self.assertIs(registry.get_info(2), arriving.player_info_state)
             events.append(("login", cycle.tick))
 
-        async def post_tick(active, tick):
+        async def post_tick(active, tick, npc_updates):
             self.assertEqual(active, [arriving])
             events.append(("output", tick))
 

@@ -1,8 +1,7 @@
 """Per-player post-tick — OpenRune PlayerPostTickProcess.kt.
 
 Phase 5 of the game_server.py decomposition (decomposition_plan_v3.md).
-Owns the whole postTick half of the cycle as four named steps, called
-in order by GameCycle (which now reads like GameCycle.kt):
+Runs four player phases after world post-tick:
 
   update_protocol_info(active)   — positions into PlayerInfoState +
                                    registry, per-player protocol prep,
@@ -12,8 +11,7 @@ in order by GameCycle (which now reads like GameCycle.kt):
                                    now ``_encode_player``), then the zone
                                    processor (transient flush + newly-
                                    visible reset/replay)
-  clean_up_pending_updates(active) — clear one-shot player-info state;
-                                   NPC tick state is also cleared here.
+  clean_up_pending_updates(active) — clear one-shot player-info state.
   finalize_post_tick()           — drop the consumed zone queue, roll
                                    registry positions for next tick's
                                    delta computation
@@ -31,20 +29,18 @@ MAX_PENDING_OUTPUT_BYTES = 256 * 1024
 
 
 class PlayerPostTickProcess:
-    def __init__(self, npc_world, zone_processor, player_registry,
+    def __init__(self, zone_processor, player_registry,
                  logout_process, build_area, bus=None):
-        self.npc_world = npc_world
         self.zone_processor = zone_processor
         self.player_registry = player_registry
         self.logout_process = logout_process
         self.build_area = build_area
         self.bus = bus
 
-    async def process(self, active, tick):
+    async def process(self, active, tick, npc_updates):
         self.update_protocol_info(active)
         if self.bus is not None:
             self.bus.publish_unbound("update_info", tick=tick)
-        npc_updates = self.npc_world.prepare_updates()
         await self.process_post_tick(active, tick, npc_updates)
         self.clean_up_pending_updates(active)
         self.finalize_post_tick()
@@ -179,25 +175,9 @@ class PlayerPostTickProcess:
     # ------------------------------------------------------------------
 
     def clean_up_pending_updates(self, active):
-        """Clear one-shot state now that all observers have encoded.
-        NPC cleanup stays here while the world-phase ordering is audited."""
+        """Clear one-shot player state after observer encoding."""
         for session in active:
             session.player_info_state.clear_pending()
-            # Same-tick NPC anim arbitration (_play_npc_anim) — must be
-            # dropped together with npc.anim_id, which npc_world.
-            # post_tick() clears just below. rsmod packs the priority
-            # INTO pendingSequence (EntitySeq(id, delay, priority)) and
-            # zeroes the whole thing each cycle in Npc.kt:300, so the
-            # priority cannot outlive its animation. This port keeps
-            # them in separate places, so they must be cleared
-            # together: left standing, the dict becomes a permanent
-            # per-npc high-water mark and an NPC that has played its
-            # attack anim (prio 2) can never play a defend anim
-            # (prio 1) again.
-            st = getattr(session, "combat", None)
-            if st is not None:
-                st.npc_anim_prio.clear()
-        self.npc_world.post_tick()
 
     # ------------------------------------------------------------------
     # Step 4 — finalizePostTick

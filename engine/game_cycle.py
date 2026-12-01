@@ -17,7 +17,7 @@ class GameCycle:
                  input_process, main_process, post_tick_process,
                  players, login_process=None, bus=None):
         self.npc_world = npc_world
-        self.world_post_tick_process = WorldPostTickProcess(loc_world)
+        self.world_post_tick_process = WorldPostTickProcess(npc_world, loc_world)
         self.bus = bus
         self.logout_process = logout_process
         self.login_process = login_process
@@ -108,5 +108,5 @@ class GameCycle:
         return [session for session in active if session.logged_in]
 
     async def _post_tick(self, active):
-        self.world_post_tick_process.process(active, self.tick)
-        await self.post_tick_process.process(active, self.tick)
+        npc_updates = self.world_post_tick_process.process(active, self.tick)
+        await self.post_tick_process.process(active, self.tick, npc_updates)

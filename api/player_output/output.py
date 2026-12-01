@@ -346,7 +346,7 @@ def _play_npc_anim(st, npc, seq_id, prio, delay=0):
     one, a lower one is dropped.
 
     INVARIANT: st.npc_anim_prio is SAME-TICK state and is cleared in
-    PlayerPostTickProcess.clean_up_pending_updates, alongside the
+    WorldPostTickProcess, alongside the
     npc.anim_id it guards. Do not let the two drift apart - rsmod
     packs the priority into pendingSequence precisely so it cannot
     outlive its animation, and without the reset this dict silently

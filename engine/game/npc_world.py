@@ -561,8 +561,8 @@ class NpcWorld:
 
     def post_tick(self):
         """NpcPostTickProcess - clear per-tick encode state (moved,
-        move_dir, say/anim/hitsplats/headbar/face) after ALL players
-        have encoded NPC_INFO this tick."""
+        move_dir, say/anim/hitsplats/headbar/face) after preparing
+        the shared NPC update snapshot."""
         for npc in self.npcs.values():
             npc.clear_tick_state()
 

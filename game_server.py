@@ -1042,7 +1042,6 @@ class GameServer:
             music=self.music,
         )
         self.post_tick_process = PlayerPostTickProcess(
-            npc_world=self.npc_world,
             zone_processor=self.zone_processor,
             player_registry=self.player_registry,
             logout_process=self.logout_process,

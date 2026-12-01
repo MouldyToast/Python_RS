@@ -27,13 +27,16 @@ class CyclePostTickTest(unittest.IsolatedAsyncioTestCase):
             clear_pending=lambda: calls.append("player_cleanup"))
         player.writer = Mock()
         player.writer.transport.get_write_buffer_size.return_value = 0
-        npc_world = Mock(post_tick=lambda: calls.append("npc_cleanup"))
+        npc_world = Mock(
+            prepare_updates=lambda: calls.append("prepare_npcs"),
+            post_tick=lambda: calls.append("npc_cleanup"),
+        )
         zone_updates = Mock(
             process=lambda session: calls.append("zone_output"),
             clear_pending_zone_updates=lambda: calls.append("zone_cleanup"),
         )
         registry = Mock(post_update=lambda: calls.append("registry_cleanup"))
-        player_post = PlayerPostTickProcess(npc_world, zone_updates, registry, Mock(), Mock(), bus)
+        player_post = PlayerPostTickProcess(zone_updates, registry, Mock(), Mock(), bus)
         player_post.update_protocol_info = Mock(side_effect=lambda active: calls.append(
             "prepare_protocol"))
 
@@ -55,10 +58,10 @@ class CyclePostTickTest(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(calls, [
             ("start_cycle", 0), ("late_cycle", 1),
-            ("loc_expiry", 1), ("obj_expiry", 1),
+            "prepare_npcs", "npc_cleanup", ("loc_expiry", 1), ("obj_expiry", 1),
             "prepare_protocol", ("update_info", 1),
             ("actor_output", 1), "zone_output",
-            "player_cleanup", "npc_cleanup", "zone_cleanup", "registry_cleanup",
+            "player_cleanup", "zone_cleanup", "registry_cleanup",
             ("end_cycle", 1),
         ])
 
@@ -90,7 +93,7 @@ class CyclePostTickTest(unittest.IsolatedAsyncioTestCase):
         logout = PlayerLogoutProcess(players, registry)
         map_loader = Mock()
         player_post = PlayerPostTickProcess(
-            npc_world, zone_updates, registry, logout, PlayerBuildAreaProcessor(map_loader),
+            zone_updates, registry, logout, PlayerBuildAreaProcessor(map_loader),
         )
 
         async def main(session, tick):
@@ -160,17 +163,18 @@ class CyclePostTickTest(unittest.IsolatedAsyncioTestCase):
                 cur_x=x, cur_z=z, cur_level=0, running=False, ticks_sent=0,
                 build_center_x=x, build_center_z=z, player_info_state=Mock(),
                 npc_info_state=tracker(), writer=writer, packet_writer=Mock(),
+                combat=SimpleNamespace(npc_anim_prio={npc.index: 2}),
             )
 
-        post = PlayerPostTickProcess(world, Mock(), Mock(), Mock(), Mock())
+        post = PlayerPostTickProcess(Mock(), Mock(), Mock(), Mock())
         cycle = GameCycle(world, Mock(), Mock(), Mock(), Mock(process=AsyncMock()), post, players)
         packets = []
 
         def build_packets(*args, npc_info, **kwargs):
             packets.append(npc_info)
-            # Simulate live state being cleared before the second observer.
-            npc.hitsplats.clear()
-            npc.clear_tick_state()
+            self.assertIsNone(npc.anim_id)
+            self.assertFalse(npc.hitsplats)
+            self.assertTrue(all(not p.combat.npc_anim_prio for p in players.values()))
             return b"actors"
 
         with (

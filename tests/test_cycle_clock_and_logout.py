@@ -28,7 +28,7 @@ class CycleClockAndLogoutTest(unittest.IsolatedAsyncioTestCase):
         async def player_main(session, tick):
             events.append(("player_main", session.username, tick))
 
-        async def player_post_tick(active, tick):
+        async def player_post_tick(active, tick, npc_updates):
             events.append(("player_post", [player.username for player in active], tick))
 
         cycle = GameCycle(
