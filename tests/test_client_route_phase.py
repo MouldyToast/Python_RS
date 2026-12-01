@@ -4,6 +4,7 @@ import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
 from engine.game.movement import clear_route, set_route
+from engine.game.npc_world import NpcWorld
 from engine.game_cycle import GameCycle
 from engine.process.player_input_process import PlayerInputProcess
 from net.protocol_defs_r243 import ClientProt
@@ -44,7 +45,7 @@ class ClientRoutePhaseTest(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(session.ctrl_run)
 
         cycle = GameCycle(
-            npc_world=Mock(process_tick=lambda tick: calls.append("npc")),
+            npc_world=Mock(process_tick=lambda: calls.append("npc")),
             loc_world=Mock(), logout_process=logout,
             input_process=Mock(process=read_input),
             main_process=SimpleNamespace(
@@ -69,3 +70,23 @@ class ClientRoutePhaseTest(unittest.IsolatedAsyncioTestCase):
         set_route(player, 3201, 3200, client_request=True)
         set_route(player, 3202, 3200)
         self.assertFalse(player.client_route_requested)
+
+    async def test_input_schedules_npc_respawn_from_current_cycle(self):
+        player = SimpleNamespace(logged_in=True, fully_ready=True)
+        world = NpcWorld()
+        world._spawn(42, 3200, 3200, 0, stationary=True)
+        npc = world.get(1)
+        input_process = Mock()
+        cycle = GameCycle(
+            world, Mock(), Mock(), input_process, Mock(process=AsyncMock()),
+            Mock(process=AsyncMock()), {1: player},
+        )
+        await cycle.run_cycle()
+        input_process.process.side_effect = lambda session: world.despawn(npc, 1)
+
+        await cycle.run_cycle()
+        self.assertIsNone(world.get(1))
+
+        input_process.process.side_effect = None
+        await cycle.run_cycle()
+        self.assertIs(world.get(1), npc)

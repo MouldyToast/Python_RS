@@ -32,7 +32,10 @@ class CycleClockAndLogoutTest(unittest.IsolatedAsyncioTestCase):
             events.append(("player_post", [player.username for player in active], tick))
 
         cycle = GameCycle(
-            npc_world=Mock(process_tick=lambda tick: events.append(("npc", tick))),
+            npc_world=Mock(
+                pre_tick=lambda tick: events.append(("npc_pre_tick", tick)),
+                process_tick=lambda: events.append(("npc", cycle.tick)),
+            ),
             loc_world=Mock(process_reverts=lambda tick, active: events.append(
                 ("world_post", tick))),
             logout_process=logout,
@@ -45,6 +48,7 @@ class CycleClockAndLogoutTest(unittest.IsolatedAsyncioTestCase):
         await cycle.run_cycle()
 
         self.assertEqual(events, [
+            ("npc_pre_tick", 0),
             ("input", "observer", 0),
             ("input", "leaving", 0),
             ("npc", 0),
@@ -52,6 +56,7 @@ class CycleClockAndLogoutTest(unittest.IsolatedAsyncioTestCase):
             ("logout", 2, 0),
             ("world_post", 1),
             ("player_post", ["observer"], 1),
+            ("npc_pre_tick", 1),
             ("input", "observer", 1),
             ("npc", 1),
             ("player_main", "observer", 1),

@@ -77,13 +77,15 @@ class GameCycle:
             if session.logged_in and session.fully_ready
         ]
 
+        self.npc_world.pre_tick(self.tick)
+
         # OpenRune runs the input phase for every player before NPC and player main.
         for session in active:
             if session.logged_in:
                 self.input_process.process(session)
 
         self.route_request_process.process(active)
-        self.npc_world.process_tick(self.tick)
+        self.npc_world.process_tick()
 
         # Reclaim before build-area processing so eviction rebuilds land this cycle.
         instance_manager = get_instance_manager()

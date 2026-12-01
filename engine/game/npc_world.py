@@ -371,7 +371,7 @@ class NpcWorld:
         self._next_index = 1
         self._spawned_squares = set()       # dedupe map squares
         self._zone_index = {}               # {(zx, zz, level): set(index)}
-        self.tick = 0                       # last process_tick value
+        self.tick = 0                       # map clock for the current cycle
         self._respawn_queue = []            # [(npc, due_tick), ...]
 
     # ------------------------------------------------------------------
@@ -549,11 +549,14 @@ class NpcWorld:
     # OpenRune separates NPC simulation from one-shot state cleanup.
     # Python prepares the shared observer snapshot before cleanup.
     # ------------------------------------------------------------------
-    def process_tick(self, tick):
+    def pre_tick(self, tick):
+        """Refresh the NPC clock before input handlers can schedule work."""
+        self.tick = tick
+
+    def process_tick(self):
         """npcMain - AI only: respawns, regen, wander. Does NOT clear
         tick state; encode-facing fields set here (and by player combat
         in Phase 1) survive until post_tick()."""
-        self.tick = tick
         self._process_respawns()
         for npc in self.npcs.values():
             self._process_regen(npc)
@@ -650,7 +653,7 @@ if __name__ == "__main__":
     w._spawn(3105, 3222, 3218, 0)
     npc = w.get(1)
     for _ in range(2000):
-        w.process_tick(0)
+        w.process_tick()
     assert abs(npc.cur_x - 3222) <= 5 and abs(npc.cur_z - 3218) <= 5
     print(f"wander OK: ended at ({npc.cur_x},{npc.cur_z}), "
           f"dir sample={npc.move_dir}")
