@@ -212,6 +212,7 @@ class InteractionDispatcher:
             bus_kwargs={"npc": npc, "info": info},
             is_pathing=True,
             target_npc=npc,
+            target_is_present=lambda: self.npc_world.get(npc.index) is npc,
             target_x=npc.cur_x,
             target_z=npc.cur_z,
             target_w=npc.size,
