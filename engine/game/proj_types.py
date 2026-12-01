@@ -1,6 +1,12 @@
 """Projectile presets, spotanim defaults, and flight timing."""
 
+from typing import NamedTuple
+
 __all__ = [
+    "ProjAnimType",
+    "PROJANIM_BY_ID",
+    "PROJANIM_BY_NAME",
+    "resolve_projanim",
     "PROJ_ARROW",
     "PROJ_BOLT",
     "PROJ_BY_NAME",
@@ -19,11 +25,52 @@ __all__ = [
 ]
 
 
-# Tuple order: start height, end height, delay, angle, length adjustment, progress, step multiplier.
-PROJ_MAGIC_SPELL = (172, 124, 51, 16, -5, 64, 10)
-PROJ_ARROW = (163, 146, 41, 15, 5, 11, 5)
-PROJ_BOLT = (155, 146, 41, 5, 5, 11, 5)
-PROJ_THROWN = (163, 146, 32, 15, 0, 11, 5)
+class ProjAnimType(NamedTuple):
+    start_height: int
+    end_height: int
+    delay: int
+    angle: int
+    length_adjustment: int
+    progress: int
+    step_multiplier: int
+
+
+PROJ_MAGIC_SPELL = ProjAnimType(
+    start_height=172,
+    end_height=124,
+    delay=51,
+    angle=16,
+    length_adjustment=-5,
+    progress=64,
+    step_multiplier=10,
+)
+PROJ_ARROW = ProjAnimType(
+    start_height=163,
+    end_height=146,
+    delay=41,
+    angle=15,
+    length_adjustment=5,
+    progress=11,
+    step_multiplier=5,
+)
+PROJ_BOLT = ProjAnimType(
+    start_height=155,
+    end_height=146,
+    delay=41,
+    angle=5,
+    length_adjustment=5,
+    progress=11,
+    step_multiplier=5,
+)
+PROJ_THROWN = ProjAnimType(
+    start_height=163,
+    end_height=146,
+    delay=32,
+    angle=15,
+    length_adjustment=0,
+    progress=11,
+    step_multiplier=5,
+)
 PROJ_BY_NAME = {"arrow": PROJ_ARROW, "bolt": PROJ_BOLT,
                 "thrown": PROJ_THROWN, "magic_spell": PROJ_MAGIC_SPELL}
 
@@ -36,11 +83,165 @@ SPOT_IMPACT_HEIGHT = 124
 SPOT_FAILEDSPELL_IMPACT = 85
 SPOT_LAUNCH_HEIGHT = 96
 
+_PROJANIM_RSCM_IDS = {
+    "arrow": 0, "bolt": 1, "chinchompa": 2, "thrown": 3,
+    "doublearrow_one": 4, "doublearrow_two": 5, "magic_spell": 6,
+    "magic_spell_low": 7, "iban_blast": 8, "vulnerability": 9, "stun": 10,
+    "crumble_undead": 11, "enfeeble": 12, "confuse": 13, "bind": 14,
+    "tumekens_shadow": 15, "dragonfire": 16,
+}
+
+PROJANIM_BY_NAME = {
+    "arrow": PROJ_ARROW,
+    "bolt": PROJ_BOLT,
+    "chinchompa": ProjAnimType(
+        start_height=163,
+        end_height=146,
+        delay=21,
+        angle=15,
+        length_adjustment=11,
+        progress=11,
+        step_multiplier=5,
+    ),
+    "thrown": PROJ_THROWN,
+    "doublearrow_one": ProjAnimType(
+        start_height=163,
+        end_height=146,
+        delay=41,
+        angle=5,
+        length_adjustment=5,
+        progress=11,
+        step_multiplier=5,
+    ),
+    "doublearrow_two": ProjAnimType(
+        start_height=163,
+        end_height=146,
+        delay=41,
+        angle=25,
+        length_adjustment=14,
+        progress=11,
+        step_multiplier=10,
+    ),
+    "magic_spell": PROJ_MAGIC_SPELL,
+    "magic_spell_low": ProjAnimType(
+        start_height=172,
+        end_height=0,
+        delay=51,
+        angle=16,
+        length_adjustment=-5,
+        progress=64,
+        step_multiplier=10,
+    ),
+    "iban_blast": ProjAnimType(
+        start_height=144,
+        end_height=124,
+        delay=60,
+        angle=16,
+        length_adjustment=-14,
+        progress=64,
+        step_multiplier=10,
+    ),
+    "vulnerability": ProjAnimType(
+        start_height=144,
+        end_height=124,
+        delay=34,
+        angle=16,
+        length_adjustment=12,
+        progress=64,
+        step_multiplier=10,
+    ),
+    "stun": ProjAnimType(
+        start_height=144,
+        end_height=124,
+        delay=52,
+        angle=16,
+        length_adjustment=-6,
+        progress=64,
+        step_multiplier=10,
+    ),
+    "crumble_undead": ProjAnimType(
+        start_height=124,
+        end_height=124,
+        delay=46,
+        angle=16,
+        length_adjustment=0,
+        progress=64,
+        step_multiplier=5,
+    ),
+    "enfeeble": ProjAnimType(
+        start_height=144,
+        end_height=124,
+        delay=48,
+        angle=16,
+        length_adjustment=-2,
+        progress=64,
+        step_multiplier=10,
+    ),
+    "confuse": ProjAnimType(
+        start_height=144,
+        end_height=124,
+        delay=61,
+        angle=16,
+        length_adjustment=-15,
+        progress=64,
+        step_multiplier=10,
+    ),
+    "bind": ProjAnimType(
+        start_height=180,
+        end_height=0,
+        delay=75,
+        angle=16,
+        length_adjustment=-29,
+        progress=64,
+        step_multiplier=10,
+    ),
+    "tumekens_shadow": ProjAnimType(
+        start_height=250,
+        end_height=124,
+        delay=56,
+        angle=32,
+        length_adjustment=16,
+        progress=40,
+        step_multiplier=10,
+    ),
+    "dragonfire": ProjAnimType(
+        start_height=43,
+        end_height=31,
+        delay=51,
+        angle=15,
+        length_adjustment=5,
+        progress=250,
+        step_multiplier=10,
+    ),
+}
+
+PROJANIM_BY_ID = {
+    _PROJANIM_RSCM_IDS[name]: config for name, config in PROJANIM_BY_NAME.items()
+}
+
+
+def resolve_projanim(name):
+    """Resolve an OpenRune projanim name, RSCM ID, or inline flight tuple."""
+    if isinstance(name, tuple):
+        return name
+    if isinstance(name, int):
+        cfg = PROJANIM_BY_ID.get(name)
+        if cfg is None:
+            raise KeyError(
+                f"projanim id {name} has no flight configuration")
+        return cfg
+    token = name.split(".", 1)[1] if name.startswith("projanim.") else name
+    if token not in PROJANIM_BY_NAME:
+        raise KeyError(
+            f"unknown projanim name {name!r} — the vocabulary is "
+            f"OpenRune projanim.rscm ({sorted(_PROJANIM_RSCM_IDS)})")
+    return PROJANIM_BY_NAME[token]
+
 
 def proj_end_time(cfg, distance):
     """Return the flight end time in client cycles."""
-    _, _, delay, _, length_adjustment, _, step_multiplier = cfg
-    return delay + length_adjustment + step_multiplier * distance
+    projectile = ProjAnimType(*cfg)
+    return projectile.delay + projectile.length_adjustment + projectile.step_multiplier * distance
 
 
 def proj_hit_delay(end_time):
