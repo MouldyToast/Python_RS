@@ -547,7 +547,7 @@ class PlayerLoginProcess:
         # content/gameframe.py's _switch_gameframe takes over from here.
         session.current_toplevel = interface_id
         session.varps = PlayerVarps(self.varbit_store)
-        session.npc_info_state = NpcInfoState(revision=243)
+        session.npc_info_state = NpcInfoState()
 
         # Combat/session state (stats, worn, hp) — MUST precede
         # send_login_packets, whose stat loop reads session.stats.
