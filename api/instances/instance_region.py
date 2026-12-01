@@ -11,8 +11,7 @@ no re-derivation of terrain/loc rules at the destination.
 
 Client rendering does NOT come from this module.  The client is told
 which static zones to render via REBUILD_REGION_V2 (see
-encode_rebuild_region_v2 in net/protocol_defs_r239.py, added by the
-Wave 1 patch).  This module only maintains:
+encode_rebuild_region_v2 in net/rebuild_r243.py).  This module only maintains:
 
   1. Server-side collision at the instance coordinates
   2. The loc lookup indexes (static_locs / loc_angles) so clicks on
