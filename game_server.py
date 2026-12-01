@@ -20,9 +20,9 @@ from net.crypto import (
     xtea_decrypt, get_modulus_hex,
 )
 from net.packet_framing import PacketReader
-from net.protocol_defs_r239 import encode_rebuild_login_v2, encode_npc_info_empty
+from net.rebuild_r243 import encode_rebuild_login_v2
 from net.protocol_defs_r243 import ClientProt as ClientProt243
-from net.protocol_defs_r243 import PacketWriter243, server_prot_for_revision
+from net.protocol_defs_r243 import PacketWriter243, ServerProt
 from net.player_info import PlayerInfoState243
 from api.cache.xtea_loader import XteaKeyStore
 from api.cache.cache_store import CacheStore, container_size
@@ -1072,10 +1072,9 @@ class GameServer:
             level=level,
             world_area=0,
             registry=self.player_registry,
-            revision=self.revision,
         )
         packet = session.packet_writer.send_raw(
-            server_prot_for_revision(self.revision).REBUILD_NORMAL_V2, payload, context="REBUILD_LOGIN"
+            ServerProt.REBUILD_NORMAL_V2, payload, context="REBUILD_LOGIN"
         )
         session.writer.write(packet)
         await session.writer.drain()
