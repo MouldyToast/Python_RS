@@ -194,72 +194,53 @@ def _coord_packed(level, x, z):
     return ((level & 0x3) << 28) | ((x & 0x3FFF) << 14) | (z & 0x3FFF)
 
 
-# --- World-visible FX broadcast -------------------------------------
-# The three *_SPECIFIC FX packets below (projectile, npc spotanim,
-# player spotanim) are observer-agnostic: they carry entity indices
-# and absolute packed coords, so the same payload renders on any
-# client whose build area covers the scene. Historically they were
-# written to the acting session only - which looked correct in
-# solo+bot testing (bots have _Null writers; nothing ever watched
-# from a second real client) but made every cast gfx, arrow, and
-# spec effect invisible to other players. Player ANIMATIONS were
-# never affected: they ride the GPI ext-info tick buffer
-# (player_info._write_other_extended_info), which observers copy.
-
-_SESSIONS = None   # game_server wires its live _players dict here at
-                   # boot (same pattern as PlayerInfoState.huffman).
+# The game server supplies its live player registry at startup.
+_SESSIONS = None
 
 
 def _observers_of(x, z, level):
-    """Sessions whose 104x104 build area contains (x, z) on `level`.
-
-    Zone math mirrors player_zone_update_processor: build area = 13
-    zones per axis, anchored 6 zones back from build_center. Returns
-    () when the registry isn't wired (tests / early boot) - the FX
-    senders fall back to the acting session alone.
-    """
+    """Find ready sessions whose build area covers the tile on this plane."""
     if _SESSIONS is None:
         return ()
-    zx, zz = x >> 3, z >> 3
-    out = []
-    for s in _SESSIONS.values():
-        if not getattr(s, "fully_ready", False):
+    zone_x, zone_z = x >> 3, z >> 3
+    observers = []
+    for observer in _SESSIONS.values():
+        if not getattr(observer, "fully_ready", False):
             continue
-        if s.packet_writer is None or s.cur_level != level:
+        if observer.packet_writer is None or observer.cur_level != level:
             continue
-        ba_zx = (s.build_center_x >> 3) - 6
-        ba_zz = (s.build_center_z >> 3) - 6
-        if ba_zx <= zx < ba_zx + 13 and ba_zz <= zz < ba_zz + 13:
-            out.append(s)
-    return out
+        build_zone_x = (observer.build_center_x >> 3) - 6
+        build_zone_z = (observer.build_center_z >> 3) - 6
+        if (build_zone_x <= zone_x < build_zone_x + 13
+                and build_zone_z <= zone_z < build_zone_z + 13):
+            observers.append(observer)
+    return observers
 
 
 def _send_proj_anim(session, travel_spot, cfg, end_time,
                     src_index, src_x, src_z, dst_index, dst_x, dst_z,
                     level=0):
-    """PROJANIM_SPECIFIC_V4 (27B) - broadcast to every
-    session in visual range of the launch tile. `session` is the
-    acting/anchor session; delivery filters on ITS plane (callers do
-    not reliably pass `level`, which only feeds the packed coords)."""
+    """Broadcast PROJANIM_SPECIFIC_V4 to observers of the launch tile."""
     from net.packet_framing import JagBuf
     from net.protocol_defs_r243 import ServerProt
-    start_h, end_h, delay, angle, _adj, progress, _mult = cfg
+    start_height, end_height, start_time, angle, _, progress, _ = cfg
     buf = JagBuf(capacity=27)
     buf.p4_alt1(_coord_packed(level, dst_x, dst_z))
     buf.p4(_coord_packed(level, src_x, src_z))
     buf.p1_alt1(angle & 0xFF)
     buf.p3_alt2(dst_index & 0xFFFFFF)
-    buf.p2(delay & 0xFFFF)
+    buf.p2(start_time & 0xFFFF)
     buf.p2_alt3(travel_spot & 0xFFFF)
-    buf.p2_alt3(start_h & 0xFFFF)
+    buf.p2_alt3(start_height & 0xFFFF)
     buf.p3_alt1(src_index & 0xFFFFFF)
     buf.p2_alt3(end_time & 0xFFFF)
-    buf.p2_alt3(end_h & 0xFFFF)
+    buf.p2_alt3(end_height & 0xFFFF)
     buf.p2_alt2(progress & 0xFFFF)
     payload = buf.to_bytes()
-    for s in (_observers_of(src_x, src_z, session.cur_level)
-              or (session,)):
-        _send(s, ServerProt.PROJANIM_SPECIFIC_V4, payload,
+    # Visibility uses the acting session's plane. The packet uses level for its coordinates.
+    observers = _observers_of(src_x, src_z, session.cur_level)
+    for observer in observers or (session,):
+        _send(observer, ServerProt.PROJANIM_SPECIFIC_V4, payload,
               f"PROJANIM(spot {travel_spot})")
 
 
