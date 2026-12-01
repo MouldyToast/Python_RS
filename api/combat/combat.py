@@ -80,7 +80,7 @@ sources — cite them when extending):
   rsprot  /tmp/rsprot   protocol/osrs-239 (SynthSoundEncoder, hit/headbar
                         encoders, PlayerFacingEncoder + NpcFaceEncoder +
                         internal Face.kt — the encoders themselves live in
-                        npc_info.py / protocol_defs_r239.py patches)
+                        npc_info.py changes)
   data    dump.npc / dump.obj / dump.seq / symbols/*.sym (osrs-dumps)
           rsmod_npcs.toml (rsmod cache-enricher NPC data,
           delivered as combat_data_v1.zip -> D:\\rsprox-py\\data\\)
