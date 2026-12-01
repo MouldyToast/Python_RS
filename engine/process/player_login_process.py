@@ -29,7 +29,6 @@ import asyncio
 import logging
 
 from net.protocol_defs_r243 import ServerProt
-from net.protocol_defs_r243 import server_prot_for_revision
 from net.player_info import build_tick_packets
 from net.packet_framing import JagBuf as _JagBuf
 from api.npc.npc_info import NpcInfoState
@@ -103,8 +102,6 @@ def send_login_packets(session, bus=None, *, write=None):
     (content/other/login/LoginScript.kt lifecycle).
     """
     pw = session.packet_writer
-    revision = getattr(pw, "revision", 239)
-    login_prot = server_prot_for_revision(revision)
     packets = bytearray()
 
     write_packet = write if write is not None else packets.extend
@@ -116,15 +113,11 @@ def send_login_packets(session, bus=None, *, write=None):
     # --- HIGH PRIORITY (from rsmod LoginScript.sendHighPriority) ---
 
     # 1. Chat filter settings: public=0 (show all), trade=0 (show all)
-    #    Wire: p1Alt1(public) + p1Alt3(trade)
+    #    Wire: p1Alt2(public) + p1(trade)
     cf_buf = _JagBuf(capacity=2)
-    if revision == 243:
-        cf_buf.p1_alt2(0)
-        cf_buf.p1(0)
-    else:
-        cf_buf.p1_alt1(0)
-        cf_buf.p1_alt3(0)
-    _send(login_prot.CHAT_FILTER_SETTINGS, cf_buf.to_bytes(), "CHAT_FILTER")
+    cf_buf.p1_alt2(0)
+    cf_buf.p1(0)
+    _send(ServerProt.CHAT_FILTER_SETTINGS, cf_buf.to_bytes(), "CHAT_FILTER")
 
     # 1b. session_login event — login-sequence injection point at the
     #     OpenRune sendHighPriority position. Subscribers (social's
@@ -308,16 +301,16 @@ def send_login_packets(session, bus=None, *, write=None):
           "CS2_876_LOGIN_INIT")
 
     # 10. Player right-click ops (from rsmod LoginScript.sendPlayerOps)
-    _send(login_prot.SET_PLAYER_OP,
-          _build_set_player_op(2, None, revision=revision),           "SET_PLAYER_OP(2=null)")
-    _send(login_prot.SET_PLAYER_OP,
-          _build_set_player_op(3, "Follow", revision=revision),       "SET_PLAYER_OP(3=Follow)")
-    _send(login_prot.SET_PLAYER_OP,
-          _build_set_player_op(4, "Trade with", revision=revision),   "SET_PLAYER_OP(4=Trade)")
-    _send(login_prot.SET_PLAYER_OP,
-          _build_set_player_op(5, None, revision=revision),           "SET_PLAYER_OP(5=null)")
-    _send(login_prot.SET_PLAYER_OP,
-          _build_set_player_op(8, "Report", revision=revision),       "SET_PLAYER_OP(8=Report)")
+    _send(ServerProt.SET_PLAYER_OP,
+          _build_set_player_op(2, None),           "SET_PLAYER_OP(2=null)")
+    _send(ServerProt.SET_PLAYER_OP,
+          _build_set_player_op(3, "Follow"),       "SET_PLAYER_OP(3=Follow)")
+    _send(ServerProt.SET_PLAYER_OP,
+          _build_set_player_op(4, "Trade with"),   "SET_PLAYER_OP(4=Trade)")
+    _send(ServerProt.SET_PLAYER_OP,
+          _build_set_player_op(5, None),           "SET_PLAYER_OP(5=null)")
+    _send(ServerProt.SET_PLAYER_OP,
+          _build_set_player_op(8, "Report"),       "SET_PLAYER_OP(8=Report)")
 
     # 10. Stats — send all 23 skills at level 1 (or 10 for HP), 0 xp
     stats = getattr(session, "stats", None)   # combat.init_stats() —
@@ -534,7 +527,6 @@ class PlayerLoginProcess:
         # Send IF_OPENTOP — opens the toplevel game interface
         # Interface ID loaded from cache enums (161 = resizable)
         interface_id = self.gameframe.toplevel_id or 161
-        revision = getattr(session.packet_writer, "revision", 239)
         if_payload = build_if_open_top(interface_id)
         if_packet = session.packet_writer.send_raw(
             ServerProt.IF_OPENTOP, if_payload, context="IF_OPENTOP"
@@ -555,7 +547,7 @@ class PlayerLoginProcess:
         # content/gameframe.py's _switch_gameframe takes over from here.
         session.current_toplevel = interface_id
         session.varps = PlayerVarps(self.varbit_store)
-        session.npc_info_state = NpcInfoState(revision=revision)
+        session.npc_info_state = NpcInfoState(revision=243)
 
         # Combat/session state (stats, worn, hp) — MUST precede
         # send_login_packets, whose stat loop reads session.stats.
