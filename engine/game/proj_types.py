@@ -3,6 +3,7 @@
 from typing import NamedTuple
 
 __all__ = [
+    "ProjAnim",
     "ProjAnimType",
     "PROJANIM_BY_ID",
     "PROJANIM_BY_NAME",
@@ -236,6 +237,40 @@ def resolve_projanim(name):
             f"unknown projanim name {name!r} — the vocabulary is "
             f"OpenRune projanim.rscm ({sorted(_PROJANIM_RSCM_IDS)})")
     return PROJANIM_BY_NAME[token]
+
+
+class ProjAnim(NamedTuple):
+    spotanim: int
+    start_height: int
+    end_height: int
+    start_time: int
+    end_time: int
+    angle: int
+    progress: int
+    source_index: int
+    target_index: int
+    start_coord: tuple[int, int, int]
+    end_coord: tuple[int, int, int]
+
+    @classmethod
+    def from_type(
+        cls, cfg, *, spotanim, end_time, source_index, target_index,
+        start_coord, end_coord,
+    ):
+        projectile_type = ProjAnimType(*cfg)
+        return cls(
+            spotanim=spotanim,
+            start_height=projectile_type.start_height,
+            end_height=projectile_type.end_height,
+            start_time=projectile_type.delay,
+            end_time=end_time,
+            angle=projectile_type.angle,
+            progress=projectile_type.progress,
+            source_index=source_index,
+            target_index=target_index,
+            start_coord=start_coord,
+            end_coord=end_coord,
+        )
 
 
 def proj_end_time(cfg, distance):
