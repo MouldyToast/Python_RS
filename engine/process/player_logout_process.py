@@ -43,6 +43,9 @@ class PlayerLogoutProcess:
         (read-loop finally, encode error, soft-kill, content code) and
         safe to call more than once for the same session."""
         session.logged_in = False
+        pending = getattr(session, "incoming_packets", None)
+        if pending is not None:
+            pending.clear()
         if session not in self._queue:
             self._queue.append(session)
             session._logout_reason = reason
