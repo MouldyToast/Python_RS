@@ -15,12 +15,12 @@ Install: net/worldentity_info.py
 
 import logging
 from net.packet_framing import JagBuf
-from net.protocol_defs_r243 import server_prot_for_revision
+from net.protocol_defs_r243 import ServerProt
 
 logger = logging.getLogger("rsprox.worldentity")
 
 # ═══════════════════════════════════════════════════════════════════
-# WORLDENTITY_INFO_V7 encoder (opcode 122)
+# WORLDENTITY_INFO_V7 encoder
 # ═══════════════════════════════════════════════════════════════════
 
 def _run_length_width(value):
@@ -47,8 +47,7 @@ def _p_angled_coord_fine(buf, x, y, z, angle):
             buf.p4(v)
 
 
-def encode_worldentity_info(highres, adds, build_zone_x, build_zone_z,
-                            *, revision=239):
+def encode_worldentity_info(highres, adds, build_zone_x, build_zone_z):
     """WORLDENTITY_INFO_V7 payload.
 
     highres: tracked entities, each {"op": 1|2|3, "dx","dy","dz","dangle"}.
@@ -77,16 +76,10 @@ def encode_worldentity_info(highres, adds, build_zone_x, build_zone_z,
     for a in adds:
         buf.p2(a["index"])
         packed_size = ((a["size_x"] & 0xF) << 4) | (a["size_z"] & 0xF)
-        if revision == 243:
-            buf.p1(a["priority"])
-            buf.p1_alt3(0)  # extended info flags
-            buf.p2(a["type_id"])
-            buf.p1_alt3(packed_size)
-        else:
-            buf.p1(0)  # extended info flags
-            buf.p1_alt2(packed_size)
-            buf.p1_alt1(a["priority"])
-            buf.p2_alt1(a["type_id"])
+        buf.p1(a["priority"])
+        buf.p1_alt3(0)  # extended info flags
+        buf.p2(a["type_id"])
+        buf.p1_alt3(packed_size)
         # Second component = FINE HEIGHT (vestigial since rev 226 —
         # the client uses ground height), NOT the plane: rsprot
         # passes currentCoordFine.y, which updateCoord() pins to 0.
@@ -99,7 +92,7 @@ def encode_worldentity_info(highres, adds, build_zone_x, build_zone_z,
 
 
 # ═══════════════════════════════════════════════════════════════════
-# REBUILD_WORLDENTITY_V4 encoder (opcode 109)
+# REBUILD_WORLDENTITY_V4 encoder
 # ═══════════════════════════════════════════════════════════════════
 
 def encode_rebuild_worldentity_v4(base_x, base_z, size_x, size_z,
@@ -446,8 +439,8 @@ def select_boats(session):
 def build_worldentity_packets(session):
     """Per-tick WORLDENTITY_INFO_V7 for one observer (SL6a: every
     tracked boat). Returns a list of (ServerProt, payload, context)
-    tuples that build_tick_packets encodes AFTER
-    SET_NPC_UPDATE_ORIGIN and BEFORE PLAYER_INFO — the capture order
+    tuples that build_tick_packets encodes BEFORE
+    SET_NPC_UPDATE_ORIGIN and PLAYER_INFO — the capture order
     on every riding/observing tick.
 
     Cases:
@@ -467,7 +460,7 @@ def build_worldentity_packets(session):
         944 then add 911 in ONE packet, priority=1).
       - Nothing tracked, nothing entering: [].
 
-    Wire notes (rsprot osrs-239 verified):
+    Wire notes:
       - dy = fine-height delta, vestigial, ALWAYS 0 — the level is
         not carried by this packet at all.
       - dangle = RAW unwrapped difference; the client applies
@@ -485,16 +478,13 @@ def build_worldentity_packets(session):
     if tracker is None:
         return []
 
-    revision = getattr(getattr(session, "packet_writer", None), "revision", 239)
-    prot = server_prot_for_revision(revision).WORLDENTITY_INFO_V7
-
     # Own disembark: count-trim removal — p1(0), one byte. Proven
     # rider path (incl. the forced-disembark guard).
     if tracker.own_index is not None \
             and getattr(session, "sailing_boat", None) is None:
         payload = encode_worldentity_info([], [], 0, 0)
         tracker.reset()
-        return [(prot, payload,
+        return [(ServerProt.WORLDENTITY_INFO_V7, payload,
                  "WORLDENTITY_INFO(clear)")]
 
     if not tracker.order and not tracker.pending_adds:
@@ -566,8 +556,8 @@ def build_worldentity_packets(session):
     bcx = session.build_center_x
     bcz = session.build_center_z
     payload = encode_worldentity_info(highres, adds, (bcx >> 3) - 6,
-                                      (bcz >> 3) - 6, revision=revision)
-    return [(prot, payload, "WORLDENTITY_INFO")]
+                                      (bcz >> 3) - 6)
+    return [(ServerProt.WORLDENTITY_INFO_V7, payload, "WORLDENTITY_INFO")]
 
 
 def reset_tracker(session):
