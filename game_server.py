@@ -23,7 +23,7 @@ from net.packet_framing import PacketReader
 from net.rebuild_r243 import encode_rebuild_login_v2
 from net.protocol_defs_r243 import ClientProt as ClientProt243
 from net.protocol_defs_r243 import PacketWriter243, ServerProt
-from net.player_info import PlayerInfoState243
+from net.player_info import PlayerInfoState
 from api.cache.xtea_loader import XteaKeyStore
 from api.cache.cache_store import CacheStore, container_size
 from engine.map.map_loader import GameMapLoader
@@ -496,7 +496,7 @@ async def handle_game_login(
     # Create protocol handlers with the ISAAC ciphers
     pkt_writer = PacketWriter243(encode_cipher)
     pkt_reader = PacketReader(decode_cipher, ClientProt243)
-    pi_state = PlayerInfoState243(player_index, username=username,
+    pi_state = PlayerInfoState(player_index, username=username,
                                  registry=game_server.player_registry)
 
     # Create player session
@@ -641,8 +641,7 @@ class GameServer:
         # Huffman codec for public chat (MESSAGE_PUBLIC decode + CHAT
         # extended-info encode). Table: osrs-dumps/binary/huffman.
         from net.huffman import load_huffman
-        from net.player_info import PlayerInfoState as _PIS
-        _PIS.huffman = load_huffman(dumps_path)
+        PlayerInfoState.huffman = load_huffman(dumps_path)
 
         # NPC + entity systems — definitions from osrs-dumps, spawn
         # positions from cache map file 2 (already buffered by the
