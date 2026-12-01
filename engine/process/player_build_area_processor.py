@@ -13,10 +13,10 @@ rebuild + zone replay to reach the client together).
 """
 import logging
 
-from net.protocol_defs_r239 import (
+from net.rebuild_r243 import (
     encode_rebuild_normal_v2, encode_rebuild_region_v2,
 )
-from net.protocol_defs_r243 import server_prot_for_revision
+from net.protocol_defs_r243 import ServerProt
 from api.instances.instance_region import in_instance_area, get_region_manager
 
 logger = logging.getLogger("rsprox.buildarea")
@@ -47,26 +47,23 @@ class PlayerBuildAreaProcessor:
                 session.cur_z < bz + 16 or session.cur_z >= bz + 104 - 16):
             mgr = get_region_manager()
             instanced = in_instance_area(session.cur_x) and mgr is not None
-            revision = getattr(session.packet_writer, "revision", 239)
-            rebuild_prot = server_prot_for_revision(revision)
             if instanced:
                 # Dynamic map — client copies static zones per the
-                # manager's zone-copy map (REBUILD_REGION_V2, op 125).
+                # manager's zone-copy map (REBUILD_REGION_V2).
                 payload = encode_rebuild_region_v2(
                     session.cur_x, session.cur_z, mgr.zone_copy_at,
                     xtea_provider=self._xtea_provider,
-                    revision=revision,
                 )
                 packet = session.packet_writer.send_raw(
-                    rebuild_prot.REBUILD_REGION_V2, payload,
+                    ServerProt.REBUILD_REGION_V2, payload,
                     context="REBUILD_REGION_DYNAMIC"
                 )
             else:
                 payload = encode_rebuild_normal_v2(
-                    session.cur_x, session.cur_z, revision=revision,
+                    session.cur_x, session.cur_z,
                 )
                 packet = session.packet_writer.send_raw(
-                    rebuild_prot.REBUILD_NORMAL_V2, payload, context="REBUILD_REGION"
+                    ServerProt.REBUILD_NORMAL_V2, payload, context="REBUILD_REGION"
                 )
             session.writer.write(packet)
             await session.writer.drain()
