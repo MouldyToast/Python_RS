@@ -45,7 +45,13 @@ def process_interaction(session, map_loader, bus, tick):
 
     process_movement(session, map_loader)
 
+    if session.interaction is not interaction:
+        return
+
     if not interaction.interacted:
+        if not _validate(session, interaction):
+            _clear(session)
+            return
         interaction_step = _late_step(session, interaction)
         if interaction_step == "fire_op":
             _fire_op(session, interaction, bus, tick)
@@ -231,6 +237,8 @@ def _fire_ap(session, interaction, bus, tick):
 
 
 def _validate(session, interaction):
+    if interaction.target_is_present is not None and not interaction.target_is_present():
+        return False
     if interaction.is_pathing:
         npc = interaction.target_npc
         if npc is None or getattr(npc, "dead", False):
