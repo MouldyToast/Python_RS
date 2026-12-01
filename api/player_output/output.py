@@ -38,6 +38,7 @@ import logging
 
 from net.packet_framing import JagBuf as _JagBuf
 from api.player_output.interfaces import build_if_open_sub
+from engine.game.proj_types import ProjAnimType
 
 logger = logging.getLogger("rsprox.output")
 
@@ -223,19 +224,19 @@ def _send_proj_anim(session, travel_spot, cfg, end_time,
     """Broadcast PROJANIM_SPECIFIC_V4 to observers of the launch tile."""
     from net.packet_framing import JagBuf
     from net.protocol_defs_r243 import ServerProt
-    start_height, end_height, start_time, angle, _, progress, _ = cfg
+    projectile = ProjAnimType(*cfg)
     buf = JagBuf(capacity=27)
     buf.p4_alt1(_coord_packed(level, dst_x, dst_z))
     buf.p4(_coord_packed(level, src_x, src_z))
-    buf.p1_alt1(angle & 0xFF)
+    buf.p1_alt1(projectile.angle & 0xFF)
     buf.p3_alt2(dst_index & 0xFFFFFF)
-    buf.p2(start_time & 0xFFFF)
+    buf.p2(projectile.delay & 0xFFFF)
     buf.p2_alt3(travel_spot & 0xFFFF)
-    buf.p2_alt3(start_height & 0xFFFF)
+    buf.p2_alt3(projectile.start_height & 0xFFFF)
     buf.p3_alt1(src_index & 0xFFFFFF)
     buf.p2_alt3(end_time & 0xFFFF)
-    buf.p2_alt3(end_height & 0xFFFF)
-    buf.p2_alt2(progress & 0xFFFF)
+    buf.p2_alt3(projectile.end_height & 0xFFFF)
+    buf.p2_alt2(projectile.progress & 0xFFFF)
     payload = buf.to_bytes()
     # Visibility uses the acting session's plane. The packet uses level for its coordinates.
     observers = _observers_of(src_x, src_z, session.cur_level)
