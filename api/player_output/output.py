@@ -31,6 +31,7 @@ __all__ = [
     "_send_player_spotanim",
     "_send_map_anim",
     "_send_proj_anim",
+    "_broadcast_proj_anim",
     "_synth_sound",
 ]
 
@@ -38,7 +39,7 @@ import logging
 
 from net.packet_framing import JagBuf as _JagBuf
 from api.player_output.interfaces import build_if_open_sub
-from engine.game.proj_types import ProjAnimType
+from engine.game.proj_types import ProjAnim
 
 logger = logging.getLogger("rsprox.output")
 
@@ -221,28 +222,42 @@ def _observers_of(x, z, level):
 def _send_proj_anim(session, travel_spot, cfg, end_time,
                     src_index, src_x, src_z, dst_index, dst_x, dst_z,
                     level=0):
+    projectile = ProjAnim.from_type(
+        cfg,
+        spotanim=travel_spot,
+        end_time=end_time,
+        source_index=src_index,
+        target_index=dst_index,
+        start_coord=(level, src_x, src_z),
+        end_coord=(level, dst_x, dst_z),
+    )
+    _broadcast_proj_anim(session, projectile)
+
+
+def _broadcast_proj_anim(session, projectile):
     """Broadcast PROJANIM_SPECIFIC_V4 to observers of the launch tile."""
     from net.packet_framing import JagBuf
     from net.protocol_defs_r243 import ServerProt
-    projectile = ProjAnimType(*cfg)
+
     buf = JagBuf(capacity=27)
-    buf.p4_alt1(_coord_packed(level, dst_x, dst_z))
-    buf.p4(_coord_packed(level, src_x, src_z))
+    buf.p4_alt1(_coord_packed(*projectile.end_coord))
+    buf.p4(_coord_packed(*projectile.start_coord))
     buf.p1_alt1(projectile.angle & 0xFF)
-    buf.p3_alt2(dst_index & 0xFFFFFF)
-    buf.p2(projectile.delay & 0xFFFF)
-    buf.p2_alt3(travel_spot & 0xFFFF)
+    buf.p3_alt2(projectile.target_index & 0xFFFFFF)
+    buf.p2(projectile.start_time & 0xFFFF)
+    buf.p2_alt3(projectile.spotanim & 0xFFFF)
     buf.p2_alt3(projectile.start_height & 0xFFFF)
-    buf.p3_alt1(src_index & 0xFFFFFF)
-    buf.p2_alt3(end_time & 0xFFFF)
+    buf.p3_alt1(projectile.source_index & 0xFFFFFF)
+    buf.p2_alt3(projectile.end_time & 0xFFFF)
     buf.p2_alt3(projectile.end_height & 0xFFFF)
     buf.p2_alt2(projectile.progress & 0xFFFF)
     payload = buf.to_bytes()
-    # Visibility uses the acting session's plane. The packet uses level for its coordinates.
+    # Visibility uses the acting session's plane.
+    _, src_x, src_z = projectile.start_coord
     observers = _observers_of(src_x, src_z, session.cur_level)
     for observer in observers or (session,):
         _send(observer, ServerProt.PROJANIM_SPECIFIC_V4, payload,
-              f"PROJANIM(spot {travel_spot})")
+              f"PROJANIM(spot {projectile.spotanim})")
 
 
 def _send_map_anim(session, spot_id, x, z, height=0, delay=0):
