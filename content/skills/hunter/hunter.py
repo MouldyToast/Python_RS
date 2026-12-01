@@ -597,13 +597,8 @@ class HunterPlugin(PluginScript):
         from engine.game.ground_obj import get_ground_objs
         registry = get_ground_objs()
         x, z = info["x"], info["z"]
-        gobj = registry.find(rk.item_id, x, z,
-                             level=session.cur_level,
-                             receiver=getattr(session, "username", ""))
-        if gobj is None:
-            gobj = registry.find(rk.item_id, x, z,
-                                 level=session.cur_level)
-        if gobj is None:
+        gobj = info.get("ground_obj")
+        if gobj is None or not registry.is_visible(gobj, session.cur_level, session.username):
             return
         # Lay on the ITEM's tile (Zenyte uses the floor item's
         # location) — the player may have resolved adjacent.

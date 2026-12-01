@@ -43,16 +43,11 @@ class ObjTakePlugin(PluginScript):
         logger.info("obj_take: default Take handler registered (op1-5)")
 
     def _on_take(self, session, info, **_):
-        obj_id = info["id"]
         x, z = info["x"], info["z"]
-        level = getattr(session, "cur_level", 0)
+        level = session.cur_level
         reg = self.server.ground_objs
-
-        # 1. Verify the item still exists — private first, then public.
-        gobj = reg.find(obj_id, x, z, level, receiver=session.username)
-        if gobj is None:
-            gobj = reg.find(obj_id, x, z, level)
-        if gobj is None:
+        gobj = info.get("ground_obj")
+        if gobj is None or not reg.is_visible(gobj, level, session.username):
             _msg(session, MSG_TAKEN)
             return
 

@@ -25,7 +25,7 @@ __all__ = [
 ]
 
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 from net.packet_framing import JagBuf
 from net.protocol_defs_r243 import ServerProt
@@ -37,7 +37,7 @@ logger = logging.getLogger("rsprox.ground_obj")
 # Entity  [OR: engine/game/obj/Obj.kt]
 # ───────────────────────────────────────────────────────────────
 
-@dataclass
+@dataclass(eq=False)
 class GroundObj:
     obj_id: int
     count: int
@@ -47,7 +47,7 @@ class GroundObj:
     receiver: str = ""        # username or "" for public
     spawn_tick: int = 0
     despawn_tick: int = -1    # absolute tick; -1 = permanent
-    uid: int = field(default=-1, compare=False)
+    uid: int = -1
 
     @property
     def coord_key(self):
@@ -90,8 +90,9 @@ class GroundObjRegistry:
     def delete(self, gobj):
         """Remove a ground item from the registry.  Returns True if it
         was present (False = already gone — the 'Too late' race)."""
-        if self._by_uid.pop(gobj.uid, None) is None:
+        if self._by_uid.get(gobj.uid) is not gobj:
             return False
+        del self._by_uid[gobj.uid]
         bucket = self._objs.get(gobj.coord_key)
         if bucket is not None:
             try:
@@ -114,6 +115,16 @@ class GroundObjRegistry:
             if gobj.obj_id == obj_id and gobj.receiver == receiver:
                 return gobj
         return None
+
+    def find_visible(self, obj_id, x, z, level, username):
+        """Resolve the player's private stack first, then a public stack."""
+        return (self.find(obj_id, x, z, level, receiver=username)
+                or self.find(obj_id, x, z, level))
+
+    def is_visible(self, gobj, level, username):
+        return (self._by_uid.get(gobj.uid) is gobj
+                and gobj.level == level
+                and gobj.receiver in ("", username))
 
     def clear_area(self, x_min, z_min, x_max, z_max, level=None):
         """Drop all registry state inside a rectangle (inclusive).

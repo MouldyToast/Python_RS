@@ -749,7 +749,7 @@ class GameServer:
         self.interactions = InteractionDispatcher(
             self.entity_defs, self.npc_world,
             send_message=send_message_game,
-            players=self._players)
+            players=self._players, ground_objs=self.ground_objs)
 
         # Melee combat (Session A) — equipment + player-vs-NPC. Installs
         # the inventory/worn-slot button handlers, the IF_SETEVENTS entry

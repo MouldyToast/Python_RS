@@ -11,7 +11,7 @@ _NPC_REACH_SHAPE = -2
 
 class InteractionDispatcher:
     def __init__(self, entity_defs, npc_world, send_message=None,
-                 players=None):
+                 players=None, ground_objs=None):
         """
         entity_defs  — EntityDefs (names, ops, examine text)
         npc_world    — NpcWorld (index → live NPC)
@@ -19,6 +19,7 @@ class InteractionDispatcher:
         """
         self.defs = entity_defs
         self.npc_world = npc_world
+        self.ground_objs = ground_objs
         self.send_message = send_message or (lambda s, t: None)
         self.players = players   # {player_index: session} — OPPLAYERT
         self.bus = None  # set by GameServer after construction
@@ -403,6 +404,20 @@ class InteractionDispatcher:
                 if self.bus.contains(text_event, text_key):
                     bus_event, bus_key = text_event, text_key
         if bus_event is not None:
+            target_is_present = None
+            if kind == "loc":
+                target_is_present = self._loc_presence_check(session, info)
+            elif self.ground_objs is not None:
+                registry = self.ground_objs
+                target = registry.find_visible(
+                    info["id"], info["x"], info["z"], session.cur_level, session.username,
+                )
+                info["ground_obj"] = target
+                if target is not None:
+                    target_is_present = lambda: registry.is_visible(
+                        target, session.cur_level, session.username,
+                    )
+
             from engine.interact.interaction_state import InteractionState
             session.interaction = InteractionState(
                 kind=kind,
@@ -421,7 +436,7 @@ class InteractionDispatcher:
                 exact_goal=exact_goal,
                 has_op_trigger=True,
                 has_ap_trigger=False,
-                target_is_present=self._loc_presence_check(session, info) if kind == "loc" else None,
+                target_is_present=target_is_present,
             )
             logger.info(f"[{session.username}]   ↳ interaction stored "
                         f"(static, {bus_event}) @ ({info['x']},{info['z']}) "

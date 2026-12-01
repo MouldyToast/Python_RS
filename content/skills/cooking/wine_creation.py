@@ -400,15 +400,11 @@ class WineCreationPlugin(PluginScript):
         20-tick reschedule when the jug actually lands in the
         inventory (Zenyte FermentingWineItemTakePlugin: floor wine is
         inert; pickup restarts the clock — the anti-drop-reset)."""
-        obj_id = info["id"]
         x, z = info["x"], info["z"]
-        level = getattr(session, "cur_level", 0)
+        level = session.cur_level
         reg = self.server.ground_objs
-
-        gobj = reg.find(obj_id, x, z, level, receiver=session.username)
-        if gobj is None:
-            gobj = reg.find(obj_id, x, z, level)
-        if gobj is None:
+        gobj = info.get("ground_obj")
+        if gobj is None or not reg.is_visible(gobj, level, session.username):
             _msg(session, MSG_TAKEN)
             return
         inv = _get_inv(session)
