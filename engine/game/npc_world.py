@@ -292,6 +292,70 @@ def unfreeze_npc(npc, tick):
     npc.freeze_immune_until = tick + NPC_FREEZE_IMMUNITY_TICKS
 
 
+def _npcs_in_range(npcs, zone_index, x, z, level, distance):
+    out = []
+    zmin_x, zmax_x = (x - distance) >> 3, (x + distance) >> 3
+    zmin_z, zmax_z = (z - distance) >> 3, (z + distance) >> 3
+    for zx in range(zmin_x, zmax_x + 1):
+        for zz in range(zmin_z, zmax_z + 1):
+            for idx in zone_index.get((zx, zz, level), ()):
+                npc = npcs.get(idx)
+                if npc is None:
+                    continue
+                if (abs(npc.cur_x - x) <= distance
+                        and abs(npc.cur_z - z) <= distance):
+                    out.append(npc)
+    out.sort(key=lambda n: n.index)
+    return out
+
+
+@dataclass(frozen=True, slots=True)
+class NpcUpdate:
+    index: int
+    type_id: int
+    cur_x: int
+    cur_z: int
+    last_direction: int
+    moved: int
+    move_dir: int
+    visible_ops: int | None
+    say_text: str | None
+    face_index: int | None
+    anim_id: int | None
+    anim_delay: int
+    hitsplats: tuple
+    headbar: tuple | None
+    extended: bool
+
+    def has_extended_info(self):
+        return self.extended
+
+
+class NpcUpdateSnapshot:
+    """NPC positions, membership, and one-shot updates for observer encoding."""
+
+    def __init__(self, npcs, zone_index):
+        self._npcs = {
+            idx: NpcUpdate(
+                index=npc.index, type_id=npc.type_id, cur_x=npc.cur_x, cur_z=npc.cur_z,
+                last_direction=npc.last_direction, moved=npc.moved, move_dir=npc.move_dir,
+                visible_ops=npc.visible_ops, say_text=npc.say_text, face_index=npc.face_index,
+                anim_id=npc.anim_id, anim_delay=npc.anim_delay, hitsplats=tuple(npc.hitsplats),
+                headbar=tuple(npc.headbar) if npc.headbar is not None else None,
+                extended=npc.has_extended_info(),
+            )
+            for idx, npc in npcs.items()
+        }
+        self._zone_index = {key: frozenset(indices) for key, indices in zone_index.items()
+                            if indices}
+
+    def get(self, index):
+        return self._npcs.get(index)
+
+    def npcs_in_range(self, x, z, level, distance):
+        return _npcs_in_range(self._npcs, self._zone_index, x, z, level, distance)
+
+
 class NpcWorld:
     """All live NPCs, indexed by world slot and by zone for range queries."""
 
@@ -402,20 +466,11 @@ class NpcWorld:
 
     def npcs_in_range(self, x, z, level, distance=15):
         """All NPCs within `distance` tiles (chebyshev) of (x, z, level)."""
-        out = []
-        zmin_x, zmax_x = (x - distance) >> 3, (x + distance) >> 3
-        zmin_z, zmax_z = (z - distance) >> 3, (z + distance) >> 3
-        for zx in range(zmin_x, zmax_x + 1):
-            for zz in range(zmin_z, zmax_z + 1):
-                for idx in self._zone_index.get((zx, zz, level), ()):
-                    npc = self.npcs.get(idx)
-                    if npc is None:
-                        continue
-                    if (abs(npc.cur_x - x) <= distance
-                            and abs(npc.cur_z - z) <= distance):
-                        out.append(npc)
-        out.sort(key=lambda n: n.index)
-        return out
+        return _npcs_in_range(self.npcs, self._zone_index, x, z, level, distance)
+
+    def prepare_updates(self):
+        """Capture one protocol view shared by all NPC observers this cycle."""
+        return NpcUpdateSnapshot(self.npcs, self._zone_index)
 
     def get(self, index):
         return self.npcs.get(index)
@@ -491,14 +546,8 @@ class NpcWorld:
     # Tick processing - call ONCE per global tick, before any player
     # encodes NPC_INFO.
     #
-    # OpenRune split (GameCycle.kt): process_tick ≈ npcMain (AI only);
-    # post_tick ≈ NpcPostTickProcess (tick-state cleanup). Deviation
-    # from OpenRune's ordering: they clear pending movement in
-    # worldPostTick BEFORE players encode, because rsprot's NpcInfo
-    # protocol buffers were already built from it. Our npc.moved /
-    # move_dir / hitsplats fields ARE the encode source, so post_tick
-    # must run AFTER all players have encoded NPC_INFO (the tick loop
-    # calls it alongside player clear_pending).
+    # OpenRune separates NPC simulation from one-shot state cleanup.
+    # Python prepares the shared observer snapshot before cleanup.
     # ------------------------------------------------------------------
     def process_tick(self, tick):
         """npcMain - AI only: respawns, regen, wander. Does NOT clear

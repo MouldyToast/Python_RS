@@ -7,16 +7,13 @@ in order by GameCycle (which now reads like GameCycle.kt):
   update_protocol_info(active)   — positions into PlayerInfoState +
                                    registry, per-player protocol prep,
                                    registry.prepare()
-  process_post_tick(active, t)   — per player: encode & send (the
+  process_post_tick(active, t, npc_updates)   — per player: encode & send (the
                                    moved GameServer._process_tick_encode,
                                    now ``_encode_player``), then the zone
                                    processor (transient flush + newly-
                                    visible reset/replay)
   clean_up_pending_updates(active) — clear one-shot player-info state;
-                                   NPC tick state cleared here too (our
-                                   npc fields ARE the encode source, so
-                                   cleanup must follow player encoding,
-                                   unlike OpenRune's worldPostTick)
+                                   NPC tick state is also cleared here.
   finalize_post_tick()           — drop the consumed zone queue, roll
                                    registry positions for next tick's
                                    delta computation
@@ -47,7 +44,8 @@ class PlayerPostTickProcess:
         self.update_protocol_info(active)
         if self.bus is not None:
             self.bus.publish_unbound("update_info", tick=tick)
-        await self.process_post_tick(active, tick)
+        npc_updates = self.npc_world.prepare_updates()
+        await self.process_post_tick(active, tick, npc_updates)
         self.clean_up_pending_updates(active)
         self.finalize_post_tick()
 
@@ -97,7 +95,7 @@ class PlayerPostTickProcess:
     # Step 2 — processPostTick
     # ------------------------------------------------------------------
 
-    async def process_post_tick(self, active, tick):
+    async def process_post_tick(self, active, tick, npc_updates):
         """Encode & send for each session, then run the zone processor:
         transient flush to tracked visible zones, plus reset+persistent
         replay for zones that just became visible
@@ -106,7 +104,7 @@ class PlayerPostTickProcess:
             if not session.logged_in:
                 continue
             try:
-                await self._encode_player(session, tick)
+                await self._encode_player(session, tick, npc_updates)
                 if not session.logged_in:
                     continue
                 self.zone_processor.process(session)
@@ -117,7 +115,7 @@ class PlayerPostTickProcess:
             except Exception as e:
                 logger.error(f"Tick encode error for {session.username}: {e}")
 
-    async def _encode_player(self, session, tick: int):  # session: game_server.PlayerSession
+    async def _encode_player(self, session, tick: int, npc_updates):  # session: game_server.PlayerSession
         """Phase 2: encode and send packets (reads shared world state).
 
         Runs for ALL players after all game logic is done, so every
@@ -157,7 +155,7 @@ class PlayerPostTickProcess:
                 build_center_x=session.build_center_x,
                 build_center_z=session.build_center_z,
                 tick_context=f"LOOP_TICK#{tick}",
-                npc_info=encode_npc_info_for(session, self.npc_world,
+                npc_info=encode_npc_info_for(session, npc_updates,
                                              root_x, root_z, root_level),
                 worldentity_packets=build_worldentity_packets(session),
                 root_rebuild=root_rebuild,
@@ -182,10 +180,7 @@ class PlayerPostTickProcess:
 
     def clean_up_pending_updates(self, active):
         """Clear one-shot state now that all observers have encoded.
-        NPC tick state (hitsplats, anims, moved/move_dir) is cleared
-        here too: our npc fields ARE the encode source (no separate
-        protocol buffer like rsprot), so cleanup must run after player
-        encoding, not before it as in OpenRune's worldPostTick."""
+        NPC cleanup stays here while the world-phase ordering is audited."""
         for session in active:
             session.player_info_state.clear_pending()
             # Same-tick NPC anim arbitration (_play_npc_anim) — must be

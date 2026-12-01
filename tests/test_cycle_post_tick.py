@@ -2,6 +2,8 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, Mock, call, patch
 
+from api.npc.npc_info import NpcInfoState
+from engine.game.npc_world import NpcWorld
 from engine.events.event_bus import EventBus
 from engine.game.loc_world import LocWorld
 from engine.process.player_build_area_processor import PlayerBuildAreaProcessor
@@ -35,7 +37,7 @@ class CyclePostTickTest(unittest.IsolatedAsyncioTestCase):
         player_post.update_protocol_info = Mock(side_effect=lambda active: calls.append(
             "prepare_protocol"))
 
-        async def encode(session, tick):
+        async def encode(session, tick, npc_updates):
             self.assertIs(session, player)
             calls.append(("actor_output", tick))
 
@@ -128,3 +130,58 @@ class CyclePostTickTest(unittest.IsolatedAsyncioTestCase):
         output.loc_replay.assert_called_once_with(player, 42, x, z, 0, 10, 0)
         self.assertLess(calls.index(call.zone_reset(player, x, z, 0)),
                         calls.index(call.loc_replay(player, 42, x, z, 0, 10, 0)))
+
+    async def test_observers_share_prepared_npc_updates_for_one_cycle(self):
+        x, z = 3200, 3200
+        world = NpcWorld()
+        world._spawn(42, x, z, 0, stationary=True)
+        npc = world.get(1)
+        world.step_npc(npc, 1, 0)
+        npc.visible_ops = 31
+        npc.say_text = "Hello"
+        npc.face_index = 1
+        npc.anim_id = 10
+        npc.anim_delay = 2
+        npc.hitsplats.append((1, 5, 0))
+        npc.headbar = (0, 25)
+
+        def tracker():
+            state = NpcInfoState()
+            state.high_res.append(npc.index)
+            return state
+
+        expected = tracker().encode_tick(x, z, 0, world)
+        players = {}
+        for index in (1, 2):
+            writer = Mock()
+            writer.transport.get_write_buffer_size.return_value = 0
+            players[index] = SimpleNamespace(
+                username=f"observer{index}", logged_in=True, fully_ready=True, player_index=index,
+                cur_x=x, cur_z=z, cur_level=0, running=False, ticks_sent=0,
+                build_center_x=x, build_center_z=z, player_info_state=Mock(),
+                npc_info_state=tracker(), writer=writer, packet_writer=Mock(),
+            )
+
+        post = PlayerPostTickProcess(world, Mock(), Mock(), Mock(), Mock())
+        cycle = GameCycle(world, Mock(), Mock(), Mock(), Mock(process=AsyncMock()), post, players)
+        packets = []
+
+        def build_packets(*args, npc_info, **kwargs):
+            packets.append(npc_info)
+            # Simulate live state being cleared before the second observer.
+            npc.hitsplats.clear()
+            npc.clear_tick_state()
+            return b"actors"
+
+        with (
+            patch("engine.process.player_post_tick_process.build_tick_packets",
+                  side_effect=build_packets),
+            patch("engine.process.player_post_tick_process.build_worldentity_packets"),
+        ):
+            await cycle.run_cycle()
+            self.assertEqual(packets, [expected, expected])
+            idle = tracker().encode_tick(x, z, 0, world)
+            self.assertNotEqual(idle, expected)
+            await cycle.run_cycle()
+
+        self.assertEqual(packets, [expected, expected, idle, idle])
