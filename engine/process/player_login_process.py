@@ -450,7 +450,7 @@ class PlayerLoginProcess:
         # Routed through the logout process (Phase 3): logged_in goes
         # False immediately (tick loop skips it, its read loop exits
         # naturally); players-dict removal + registry unregister happen
-        # at the top of the next preTick.
+        # during the cycle’s player logout phase.
         for idx, existing in list(self._players.items()):
             if existing.username == session.username and idx != session.player_index:
                 logger.info(

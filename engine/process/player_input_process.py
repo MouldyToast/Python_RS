@@ -113,7 +113,7 @@ class PlayerInputProcess:
                 f"(ticks_sent={session.ticks_sent})"
             )
             # Removal + registry unregister + writer close happen at
-            # the top of the next preTick (PlayerLogoutProcess).
+            # the cycle’s player logout phase (PlayerLogoutProcess).
             self.logout_process.queue_logout(session, reason=disconnect_reason)
 
     def _handle_client_packet(self, session, opcode, payload):

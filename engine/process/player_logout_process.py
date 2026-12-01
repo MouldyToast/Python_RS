@@ -11,10 +11,8 @@ slot was reused).
 Model: ``queue_logout(session)`` is the single entry point. It marks
 the session not-logged-in immediately (the tick loop's active filter
 skips it from that moment, and its read loop exits naturally), then
-the queue drains at the top of the next preTick — OpenRune runs
-playerLogout as a preTick step; ours runs first. Draining at a fixed
-point in the cycle instead of mid-tick means no observer can encode
-against a half-removed player.
+the queue drains after player main and before observer updates. This
+ensures each observer encodes against a consistent player registry.
 
 Cleanup per session: players-dict removal (identity-guarded, in case
 the index was reused by a new login), registry unregister (observers'
@@ -51,8 +49,7 @@ class PlayerLogoutProcess:
             session._logout_reason = reason
 
     def process(self):
-        """Drain the queue. Called once per tick by GameCycle at the
-        top of preTick, before any player logic runs."""
+        """Drain pending logouts after player main and before observer updates."""
         if not self._queue:
             return
         for session in self._queue:

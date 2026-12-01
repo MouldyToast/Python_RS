@@ -55,15 +55,14 @@ class GameCycle:
 
     async def run_cycle(self):
         """Advance one production cycle without waiting for the scheduler."""
-        self.tick += 1
         active = await self._pre_tick()
+        self.tick += 1
         await self._post_tick(active)
 
     async def _pre_tick(self):
         from api.instances.instance_manager import get_instance_manager
         from content.skills.sailing.sailing_boat import integrate_boats
 
-        self.logout_process.process()
         active = [
             session for session in self._players.values()
             if session.logged_in and session.fully_ready
@@ -93,7 +92,9 @@ class GameCycle:
         active = [session for session in active if session.logged_in]
         # Encode using each boat's post-movement pose.
         integrate_boats(active, self.tick)
-        return active
+        # Remove logged-out players from the registry before observer updates.
+        self.logout_process.process()
+        return [session for session in active if session.logged_in]
 
     async def _post_tick(self, active):
         from engine.game.ground_obj import get_ground_objs
