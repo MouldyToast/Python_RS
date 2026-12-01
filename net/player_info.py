@@ -1,9 +1,6 @@
 """
 PLAYER_INFO avatar state + per-tick packet orchestration.
 
-Extracted verbatim from net/protocol_defs_r239.py (architecture audit
-move #4). Two residents:
-
   PlayerInfoState    — per-observer PLAYER_INFO 4-pass bitstream
                        encoder AND the per-tick pending game state
                        (walk/run dirs, chat, seq, teleport, face,
@@ -32,8 +29,6 @@ from net.packet_framing import JagBuf, PROTOCOL_CAPACITY, WAS_STATIONARY, IS_STA
 from api.npc.npc_info import EMPTY_NPC_INFO
 from net.rebuild_r243 import encode_rebuild_normal_v2
 
-# Same logger name as protocol_defs_r239 — existing log filtering and
-# grep habits over "rsprox.gameserver" keep seeing tick traffic.
 logger = logging.getLogger("rsprox.gameserver")
 
 
@@ -1303,9 +1298,7 @@ def build_tick_packets(writer, player_info_state, coord_x, coord_z, level=0,
 
 
 # ===================================================================
-#  SELF-TEST — the PlayerInfoState ticks from protocol_defs_r239's old
-#  __main__, updated to the real per-tick lifecycle, plus a
-#  build_tick_packets smoke test.
+#  SELF-TEST — PlayerInfoState tick encoding
 #
 #  NOTE: the old protocol_defs __main__ asserted needs_appearance was
 #  cleared by encode_tick() — single-player-era semantics. Since the
@@ -1357,12 +1350,12 @@ if __name__ == "__main__":
     assert len(pi4) == 3
 
     # Smoke test build_tick_packets — empty world, no ISAAC scrambling
-    from net.protocol_defs_r243 import PacketWriter243
+    from net.packet_framing import PacketWriter
 
     class FakeIsaac:
         def next_int(self): return 0
 
-    pw = PacketWriter243(FakeIsaac())
+    pw = PacketWriter(FakeIsaac())
     pis2 = PlayerInfoState(local_player_index=1, username="TestBot")
     pis2.prepare_tick()
     tick = build_tick_packets(pw, pis2, 3222, 3218, 0,
