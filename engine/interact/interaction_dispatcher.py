@@ -1,27 +1,12 @@
-"""
-interaction_dispatcher.py — decode + route OPNPC/OPLOC/OPOBJ packets.
-
-Revision 243 wire payloads are decoded in net.interaction_codecs_r243.
-
-Dispatch behaviour:
-  1. Named logging   — "OPNPC1 Hans (npc 3105) — Talk-to @ (3221,3218)"
-  2. Walk-to         — sets the session's existing click-walk target to a
-                       tile adjacent to the entity (players path with the
-                       same movement.py pipeline as map clicks)
-  3. Examine (op 6)  — replies MESSAGE_GAME with entity_defs examine text
-  4. Event bus       — keyed dispatch: npc_op{N} by type_id, then
-                       npc_op{N}_text by op-text hash; loc/obj same
-                       pattern. Unhandled clicks log and walk-to only.
-
-Handler kwargs: session=, npc=/info=/dispatcher= depending on event type.
-Handlers absorb extras with **_ for forward compatibility.
-"""
+"""Dispatch revision 243 world interactions decoded by net.interaction_codecs_r243."""
 
 import logging
 
 from net.interaction_codecs_r243 import INTERACTION_PACKETS
 
 logger = logging.getLogger("rsprox.interact")
+
+_NPC_REACH_SHAPE = -2
 
 
 class InteractionDispatcher:
@@ -89,9 +74,9 @@ class InteractionDispatcher:
         if is_delayed(session):
             return True
 
-        opcode, decode = packet
-        info = decode(payload)
-        if opcode == "OPNPCT":
+        packet_name, decode_payload = packet
+        info = decode_payload(payload)
+        if packet_name == "OPNPCT":
             npc = self.npc_world.get(info["index"])
             if npc is None:
                 logger.info(f"[{session.username}] OPNPCT index="
@@ -104,17 +89,15 @@ class InteractionDispatcher:
                 f"{info['component'] >> 16}:{info['component'] & 0xFFFF}")
             handled = False
             if self.bus is not None:
-                comp_packed = info["component"]
-                # 1. NPC-specific handler: (npc_type, component)
+                packed_component = info["component"]
                 from engine.events.event_bus import EventBus
                 handled = self.bus.publish(
                     "npc_t_specific",
-                    EventBus.compose_key(npc.type_id, comp_packed),
+                    EventBus.compose_key(npc.type_id, packed_component),
                     session=session, npc=npc, info=info)
-                # 2. Default handler for this component (any NPC)
                 if not handled:
                     handled = self.bus.publish(
-                        "npc_t", comp_packed,
+                        "npc_t", packed_component,
                         session=session, npc=npc, info=info)
             if not handled:
                 logger.info(
@@ -123,21 +106,13 @@ class InteractionDispatcher:
                     f"{info['component'] & 0xFFFF} on npc "
                     f"{npc.type_id}")
             return True
-        if opcode in ("OPLOCT_V1", "OPLOCT_V2"):
-            # Item-on-loc rides the full loc-click body: multiloc
-            # resolution, walk-to, face, InteractionState — the
-            # handler fires on arrival like any op click. op="t" is
-            # deliberate: nothing consumes InteractionState.op as an
-            # int, and the string keeps OPLOCT out of the 1-5 spaces.
+        if packet_name in ("OPLOCT_V1", "OPLOCT_V2"):
+            # Item-on-loc uses the same walk-to and arrival handling as loc clicks.
             info.update(subop=0, op="t")
             self._handle_locobj(session, "loc", "t", info)
             return True
-        if opcode == "OPOBJT":
-            # Spell / use-item on a GROUND item. OPNPCT shape:
-            # immediate publish keyed by the packed component — range,
-            # pursuit, and ground-registry resolution (visibility +
-            # click race) are the handler's job. The classic consumer
-            # is Telekinetic Grab, which casts from up to 10 tiles.
+        if packet_name == "OPOBJT":
+            # Ground item handlers own range and visibility checks for targeted actions.
             logger.info(
                 f"[{session.username}] OPOBJT obj {info['id']} @ "
                 f"({info['x']},{info['z']}) — component "
@@ -153,11 +128,7 @@ class InteractionDispatcher:
                     f"component {info['component'] >> 16}:"
                     f"{info['component'] & 0xFFFF}")
             return True
-        if opcode == "OPPLAYERT":
-            # Spell / use-item on another PLAYER (rsmod
-            # OpPlayerTHandler: resolve target by GPI index, hand the
-            # interaction to content). Target session resolved here so
-            # every handler shares one stale-index guard.
+        if packet_name == "OPPLAYERT":
             target = (self.players or {}).get(info["index"])
             if target is None or target is session:
                 logger.info(f"[{session.username}] OPPLAYERT index="
@@ -178,15 +149,15 @@ class InteractionDispatcher:
                     f"component {info['component'] >> 16}:"
                     f"{info['component'] & 0xFFFF}")
             return True
-        if opcode in self._examine_routes:
-            kind = self._examine_routes[opcode]
+        if packet_name in self._examine_routes:
+            kind = self._examine_routes[packet_name]
             text = self.defs.get_examine(kind, info["type_id"])
-            logger.info(f"[{session.username}] {opcode} "
+            logger.info(f"[{session.username}] {packet_name} "
                         f"{self.defs.fmt(kind, info['type_id'])} → \"{text}\"")
             self.send_message(session, text)
             return True
 
-        route = self._routes.get(opcode)
+        route = self._routes.get(packet_name)
         if route is None:
             return False
         kind, op = route
@@ -197,14 +168,8 @@ class InteractionDispatcher:
             self._handle_locobj(session, kind, op, info)
         return True
 
-    # ------------------------------------------------------------------
-
     def _handle_npc(self, session, op, info):
-        """Store interaction intent — OpenRune OpNpcHandler.
-
-        Does NOT fire the handler.  The interaction processor
-        (process_interaction, called from PlayerMainProcess) checks
-        range, moves, and fires the handler when in range."""
+        """Queue an NPC action for the interaction processor."""
         from engine.interact.interaction_state import InteractionState
 
         npc = self.npc_world.get(info["index"])
@@ -220,7 +185,6 @@ class InteractionDispatcher:
             + (f" subop={info['subop']}" if info["subop"] else "")
         )
 
-        # ── Clear previous interaction (OpenRune clearPendingAction) ──
         from api.player_output.ui_api import clear_pending_action
         clear_pending_action(session, self.bus)
         from api.combat.combat_commons import cancel
@@ -228,25 +192,18 @@ class InteractionDispatcher:
 
         info["npc"] = npc
 
-        # ── Resolve bus event — shared with programmatic attacks
-        #    (engine/interact/interaction_ops.py), so the packet path
-        #    and script path (retaliate/aggro/bosses) cannot drift. ──
         from engine.interact.interaction_ops import resolve_npc_op_event
         bus_event, bus_key = resolve_npc_op_event(
             self.bus, npc.type_id, op, op_text)
 
         if bus_event is None:
-            # No handler — walk-to only (unchanged behavior)
             self._walk_adjacent(session, npc.cur_x, npc.cur_z)
             logger.info(f"[{session.username}]   ↳ unhandled "
                         f"(walk-to only): npc {npc.type_id} '{op_text}'")
             return
 
-        # Attack ops have both op (melee/adjacent) and ap (ranged/magic)
-        # triggers; everything else (Talk-to, Pickpocket, ...) is op-only.
-        is_attack = op_text.lower() == "attack"
+        has_approach_trigger = op_text.lower() == "attack"
 
-        # ── Store interaction (OpenRune: player.interaction = ...) ──
         interaction = InteractionState(
             kind="npc",
             op=op,
@@ -260,185 +217,130 @@ class InteractionDispatcher:
             target_w=npc.size,
             target_l=npc.size,
             has_op_trigger=True,
-            has_ap_trigger=is_attack,
+            has_ap_trigger=has_approach_trigger,
         )
         session.interaction = interaction
 
-        # ── Route request: walk toward the NPC immediately ──
-        # Use the NPC's SW corner as destination; the BFS terminates
-        # via ReachStrategy exclusive-rectangle (loc_shape=-2).
         from engine.game.movement import set_route
         set_route(session, npc.cur_x, npc.cur_z, npc.size, npc.size,
-                  shape=-2)
+                  shape=_NPC_REACH_SHAPE)
 
-        # ── Face lock (OpenRune: player.faceNpc) ──
         session.player_info_state.set_face_entity(npc.index)
         logger.info(f"[{session.username}]   ↳ interaction stored "
-                    f"(pathing, {bus_event}, ap={is_attack})")
+                    f"(pathing, {bus_event}, ap={has_approach_trigger})")
 
     def _handle_locobj(self, session, kind, op, info):
-        # ── Multiloc resolution ───────────────────────────────
-        # Client sends the base loc id (e.g. 5492 ham_multi_trapdoor).
-        # Resolve to the variant the player currently sees (e.g. 5490
-        # osf_trapdoor_closed) so ops, name, and handler lookup all
-        # use the correct definition.  base_id preserves the physical
-        # loc for shape lookup and loc_del in the door system.
+        # Resolve the visible variant for dispatch and keep the placed loc for routing.
         if kind == "loc" and info["id"] in self._multiloc_table:
-            resolved = self._resolve_multiloc(session, info["id"])
-            if resolved is not None:
+            visible_loc_id = self._resolve_multiloc(session, info["id"])
+            if visible_loc_id is not None:
                 info["base_id"] = info["id"]
-                info["id"] = resolved
+                info["id"] = visible_loc_id
             else:
                 logger.info(
                     f"[{session.username}] OPLOC{op} multiloc "
                     f"{info['id']} — no variant for current var value")
                 return
         elif kind == "loc":
-            # The door system opens multiloc trapdoors by loc_add-ing
-            # the RESOLVED variant (e.g. 5491) into the scene, so the
-            # client sends the variant id directly on later clicks.
-            # Restore the physical base id (e.g. 5492) — transport
-            # data, shape lookup, and anything else identity-based
-            # keys on the base the way a varbit-driven client would.
-            rb = getattr(self, "_resolved_to_base", None)
-            if rb is None:
-                rb = {}
-                for _bid, (_vk, _vi, _locs, _def) in self._multiloc_table.items():
-                    for _idx, _rid in _locs.items():
-                        rb[_rid] = _bid
-                    if _def is not None:
-                        rb[_def] = _bid
-                self._resolved_to_base = rb
-            base = rb.get(info["id"])
-            if base is not None:
-                info["base_id"] = base
-        defn = getattr(self.defs, kind + "s").get(info["id"])
-        name = defn.name if defn else f"{kind}_{info['id']}"
-        op_text = (defn.ops.get(op) if defn else None) \
-            or ("Take" if kind == "obj" and op == 3 else None) \
+            # A dynamic loc can send the variant ID directly after a door opens.
+            base_loc_by_variant = getattr(self, "_resolved_to_base", None)
+            if base_loc_by_variant is None:
+                base_loc_by_variant = {}
+                for placed_target_id, (
+                    _var_kind, _var_id, variants, default_variant_id,
+                ) in self._multiloc_table.items():
+                    for _var_value, variant_id in variants.items():
+                        base_loc_by_variant[variant_id] = placed_target_id
+                    if default_variant_id is not None:
+                        base_loc_by_variant[default_variant_id] = placed_target_id
+                self._resolved_to_base = base_loc_by_variant
+            placed_loc_id = base_loc_by_variant.get(info["id"])
+            if placed_loc_id is not None:
+                info["base_id"] = placed_loc_id
+        target_definition = getattr(self.defs, kind + "s").get(info["id"])
+        name = target_definition.name if target_definition else f"{kind}_{info['id']}"
+        # The client defaults ground item op 3 to Take even if the dump omits it.
+        op_text = (
+            (target_definition.ops.get(op) if target_definition else None)
+            or ("Take" if kind == "obj" and op == 3 else None)
             or f"op{op}"
+        )
         if op == "t":
-            # Cosmetic: the log reads "Use Raw shrimps ->" instead of
-            # "opt". Never used for routing (the use path below keys
-            # on ids, not op text).
-            _udefn = self.defs.objs.get(info.get("obj"))
-            op_text = (f"Use {_udefn.name if _udefn else 'obj_' + str(info.get('obj'))}"
-                       f" ->")
-        # obj op3 default: the client ObjType initializes ground ops
-        # to {null, null, "Take", null, null} before decode; the dump
-        # omits non-decoded fields, so default-Take items carry no
-        # op3= line. NPC/loc ops have no client defaults — unchanged.
+            used_obj_definition = self.defs.objs.get(info.get("obj"))
+            op_text = (
+                f"Use {used_obj_definition.name if used_obj_definition else 'obj_' + str(info.get('obj'))}"
+                f" ->"
+            )
         logger.info(
             f"[{session.username}] OP{kind.upper()}{op} {name} "
             f"({kind} {info['id']}) — {op_text} @ ({info['x']},{info['z']})"
             + (f" subop={info['subop']}" if info["subop"] else "")
         )
-        # Dimensions + access flags come from the PLACED BASE loc, not
-        # the multiloc-resolved variant (rsmod OpLocHandler:
-        # BoundLocInfo/RouteRequestLoc use locTypes[message.id] — the
-        # client-sent base; only op dispatch uses the resolved type).
-        # The ToA Bank Camel is the proving case: base 46223 is a
-        # blocking 2x2, variant 46075 is 1x1 — variant dims made reach
-        # test a 1x1 whose cardinal tiles sit INSIDE the base's own
-        # blocked footprint, so an in-range player was "I can't reach
-        # that!". For non-multiloc locs (and objs, which never carry
-        # base_id) base_id == id and nothing changes.
-        _bid = info.get("base_id", info["id"])
-        _bdefn = (getattr(self.defs, kind + "s").get(_bid)
-                  if _bid != info["id"] else defn)
-        _tw = _bdefn.get_int("width", 1) if _bdefn else 1
-        _tl = _bdefn.get_int("length", 1) if _bdefn else 1
-        # Look up placed shape/angle and type's forceApproachFlags.
-        # _lookup_loc, not loc_angles.get: the dynamic layer answers
-        # first, so locs the door system loc_add-ed into the scene
-        # (opened doors/gates — present in _changes, absent from the
-        # static loc_angles index) resolve their REAL shape/angle.
-        # This matters post-#17: _in_op_range trusts these values for
-        # ReachStrategy, and a defaulted shape 10 on what is actually
-        # a shape-0 wall makes the loc unreachable from the tile its
-        # own wall flag blocks (the legacy DETECT clamp masked this).
-        # Lookup keys on base_id — the physical loc placed in the
-        # world (multiloc base), same rule as handle_door_open.
-        # kind=="obj" keeps the defaults: ground items are 1x1
-        # rectangle targets and obj ids must not key loc tables.
-        _loc_shape = 10  # default: centrepiece rectangle strategy
-        _loc_angle = 0
-        _block_access = 0
+        placed_target_id = info.get("base_id", info["id"])
+        placed_target_definition = (
+            getattr(self.defs, kind + "s").get(placed_target_id)
+            if placed_target_id != info["id"] else target_definition
+        )
+        target_width = (
+            placed_target_definition.get_int("width", 1) if placed_target_definition else 1
+        )
+        target_length = (
+            placed_target_definition.get_int("length", 1) if placed_target_definition else 1
+        )
+
+        # Read dynamic shape and angle so opened doors use their current collision shape.
+        loc_shape = 10
+        loc_angle = 0
+        block_access_flags = 0
         if (kind == "loc" and hasattr(self, 'loc_world')
                 and self.loc_world is not None):
             from engine.game.loc_world import _lookup_loc
-            _s, _a = _lookup_loc(
+            placed_shape, placed_angle = _lookup_loc(
                 self.loc_world, info["x"], info["z"],
                 session.cur_level, info.get("base_id", info["id"]))
-            if _s is not None:
-                _loc_shape, _loc_angle = _s, _a
-            _lt = self.loc_world.loc_types.get(_bid)
-            if _lt is not None:
-                _tw = _lt.get("width", _tw)
-                _tl = _lt.get("length", _tl)
-                _block_access = _lt.get("force_approach_flags", 0)
-        # ── Custom approach goal (Zenyte RouteEvent) ──
-        # Content-registered locs (agility stepping stones etc.) that
-        # the ReachStrategy cannot approach route to an exact tile
-        # chosen by the owning plugin instead of the loc footprint.
-        _goal = None
+            if placed_shape is not None:
+                loc_shape, loc_angle = placed_shape, placed_angle
+            placed_loc_type = self.loc_world.loc_types.get(placed_target_id)
+            if placed_loc_type is not None:
+                target_width = placed_loc_type.get("width", target_width)
+                target_length = placed_loc_type.get("length", target_length)
+                block_access_flags = placed_loc_type.get("force_approach_flags", 0)
+
+        exact_goal = None
         if kind == "loc":
             from engine.interact.loc_route_goals import route_goal_for
-            _goal = route_goal_for(session, info["id"],
-                                   info["x"], info["z"])
-        if _goal is not None:
+            exact_goal = route_goal_for(session, info["id"], info["x"], info["z"])
+        if exact_goal is not None:
             from engine.game.movement import set_route
-            set_route(session, _goal[0], _goal[1])
+            set_route(session, exact_goal[0], exact_goal[1])
         else:
             self._walk_to_loc(
-                session, info["x"], info["z"], _tw, _tl,
-                _loc_shape, _loc_angle, _block_access)
-        # ── clearPendingAction (OpenRune OpLocHandler) ──────────
-        # Close modals, cancel dialogs, clear interaction. If a handler
-        # is bound below, the fresh InteractionState replaces this;
-        # unhandled clicks stay walk-to only.
+                session, info["x"], info["z"], target_width, target_length,
+                loc_shape, loc_angle, block_access_flags)
+
         from api.player_output.ui_api import clear_pending_action
         clear_pending_action(session, self.bus)
-        st = getattr(session, "combat", None)
-        if st is not None:
-            st.target_index = None
-            st.player_retaliate_queue = []
-        # Reset face-lock ONLY when an entity face is actually held
-        # (the gap this guards: start_npc_attack sets face_entity
-        # without target_index). The old unconditional -1 was a
-        # regression — it occupied the single FACE ext-info slot
-        # every click and evicted the faceLoc angle set just below,
-        # silently breaking loc facing.
-        _pis = session.player_info_state
-        if _pis._known_face_entity not in (None, -1):
-            _pis.pending_face_entity = -1
-        info["defn"] = defn
-        info["loc_shape"] = _loc_shape
-        info["loc_angle"] = _loc_angle
-        # ── Face the loc (OpenRune OpLocHandler: player.faceLoc) ──
-        # Skip only when the player is actually IN instance space —
-        # root-world coords produce garbage facing there. Aboard
-        # handlers (sail set/unset, charting, trim) manage their own
-        # face direction. worldentity_ride alone is not "aboard":
-        # shipyard preview borrows it while standing at root coords.
+        combat = getattr(session, "combat", None)
+        if combat is not None:
+            combat.target_index = None
+            combat.player_retaliate_queue = []
+        # Clearing an absent entity face would consume the slot needed for tile facing.
+        player_info = session.player_info_state
+        if player_info._known_face_entity not in (None, -1):
+            player_info.pending_face_entity = -1
+        info["defn"] = target_definition
+        info["loc_shape"] = loc_shape
+        info["loc_angle"] = loc_angle
+        # Shipyard preview also sets worldentity_ride while the player is in root-world space.
         from api.instances.instance_region import in_instance_area
         if getattr(session, "worldentity_ride", None) is None \
                 or not in_instance_area(session.cur_x):
             session.player_info_state.set_face_square(
-                info["x"], info["z"], _tw, _tl)
-        # Event bus dispatch — check for a handler (specific by id,
-        # then generic by op_text hash).
+                info["x"], info["z"], target_width, target_length)
+
         bus_event = None
         bus_key = None
         if self.bus is not None and op == "t":
-            # Item-on-loc routing. Specific first: a handler keyed on
-            # the USED obj id ("use raw shark on ..." — the cooking
-            # shape, where the plugin owns the item and checks the loc
-            # itself). Then by target loc id ("use anything on this
-            # altar"). Unhandled falls to the engine default so the
-            # player still walks over and gets the classic line —
-            # subscribed lazily because self.bus lands after
-            # construction; subscribe_if_absent keeps it idempotent.
             if self.bus.contains("loc_u", info["id"]):
                 bus_event, bus_key = "loc_u", info["id"]
             elif self.bus.contains("loc_u_obj", info["obj"]):
@@ -451,22 +353,15 @@ class InteractionDispatcher:
                             session, "Nothing interesting happens."))
                 bus_event, bus_key = "loc_u_default", 0
         elif self.bus is not None:
-            ev = f"{kind}_op{op}"
-            if self.bus.contains(ev, info["id"]):
-                bus_event, bus_key = ev, info["id"]
+            event = f"{kind}_op{op}"
+            if self.bus.contains(event, info["id"]):
+                bus_event, bus_key = event, info["id"]
             else:
-                ev_text = f"{kind}_op{op}_text"
+                text_event = f"{kind}_op{op}_text"
                 text_key = hash(op_text.lower())
-                if self.bus.contains(ev_text, text_key):
-                    bus_event, bus_key = ev_text, text_key
+                if self.bus.contains(text_event, text_key):
+                    bus_event, bus_key = text_event, text_key
         if bus_event is not None:
-            # ── Store interaction (OpenRune: player.interaction) ──
-            # Static target: the interaction processor fires the op
-            # trigger on the first non-moving tick within ReachStrategy
-            # range (rsmod lateStep !hasMoved gate). bus_kwargs carries
-            # dispatcher+info so existing handler signatures survive
-            # unchanged; _publish adds session/tick/interaction on top
-            # and every loc/obj handler absorbs extras via **_.
             from engine.interact.interaction_state import InteractionState
             session.interaction = InteractionState(
                 kind=kind,
@@ -477,18 +372,18 @@ class InteractionDispatcher:
                 is_pathing=False,
                 target_x=info["x"],
                 target_z=info["z"],
-                target_w=_tw,
-                target_l=_tl,
-                loc_shape=_loc_shape,
-                loc_angle=_loc_angle,
-                block_access_flags=_block_access,
-                exact_goal=_goal,
+                target_w=target_width,
+                target_l=target_length,
+                loc_shape=loc_shape,
+                loc_angle=loc_angle,
+                block_access_flags=block_access_flags,
+                exact_goal=exact_goal,
                 has_op_trigger=True,
                 has_ap_trigger=False,
             )
             logger.info(f"[{session.username}]   ↳ interaction stored "
                         f"(static, {bus_event}) @ ({info['x']},{info['z']}) "
-                        f"size={_tw}x{_tl}")
+                        f"size={target_width}x{target_length}")
         else:
             logger.info(f"[{session.username}]   ↳ unhandled "
                         f"(walk-to only): {kind} {info['id']} '{op_text}'")
@@ -497,57 +392,35 @@ class InteractionDispatcher:
     @staticmethod
     def _walk_to_loc(session, tx, tz, tw=1, tl=1,
                      loc_shape=10, loc_angle=0, block_access=0):
-        """Set a route to a loc, using ReachStrategy for BFS termination.
-
-        Instead of pre-computing one adjacent tile, sets the loc's SW
-        corner as the pathfinding destination and stores its shape/angle/
-        access flags so find_route() can use ReachStrategy.reached() to
-        find ANY valid approach tile.
-
-        Returns True if the player is already within reach (no walk needed).
-        """
-        from engine.routefinder.reach_strategy import reached as _reached
+        """Route to a valid approach tile and return True if already in reach."""
+        from engine.routefinder.reach_strategy import reached
         from engine.game.movement import clear_route, set_route
-        # Check if already in reach (uses the same strategy as the BFS)
         collision = getattr(session, '_collision_ref', None)
         if collision is not None:
-            if _reached(collision, session.cur_level,
+            if reached(collision, session.cur_level,
                         session.cur_x, session.cur_z, tx, tz,
                         tw, tl, src_size=1,
                         loc_angle=loc_angle, loc_shape=loc_shape,
                         block_access_flags=block_access):
                 clear_route(session)
                 return True
-            # NO adjacency fallback here (rsmod parity: RouteFactory
-            # goes straight to BFS). The old Chebyshev shortcut cited
-            # the legacy DETECT phase, deleted in the pipeline
-            # unification; post-unification it cleared the route
-            # while the strict processor check still failed, turning
-            # every adjacent-but-blocked click (wall between, wrong
-            # approach side) into an instant "I can't reach that!"
-            # with zero routing. Not reached -> set the route and let
-            # ReachStrategy-terminated BFS find the valid approach
-            # tile.
         else:
-            # Boot-edge only (§60): no collision ref yet, so
-            # ReachStrategy can't speak. Chebyshev stand-in; never
-            # runs once the region's collision map is attached.
-            nx = max(tx, min(session.cur_x, tx + tw - 1))
-            nz = max(tz, min(session.cur_z, tz + tl - 1))
-            if max(abs(session.cur_x - nx), abs(session.cur_z - nz)) <= 1:
+            # During startup the session may have no collision map yet.
+            nearest_x = max(tx, min(session.cur_x, tx + tw - 1))
+            nearest_z = max(tz, min(session.cur_z, tz + tl - 1))
+            distance_x = abs(session.cur_x - nearest_x)
+            distance_z = abs(session.cur_z - nearest_z)
+            if max(distance_x, distance_z) <= 1:
                 clear_route(session)
                 return True
 
-        # Set the loc's SW corner as destination — the pathfinder
-        # uses ReachStrategy to terminate at the right tile.
         set_route(session, tx, tz, tw, tl, shape=loc_shape,
                   angle=loc_angle, access=block_access)
         return False
 
     @staticmethod
     def _walk_adjacent(session, tx, tz, tw=1, tl=1):
-        """Legacy walk-adjacent for NPC routing — delegates to _walk_to_loc
-        with NPC exclusive rectangle strategy (loc_shape=-2)."""
+        """Route to the edge of an NPC's footprint."""
         return InteractionDispatcher._walk_to_loc(
             session, tx, tz, tw, tl,
-            loc_shape=-2, loc_angle=0, block_access=0)
+            loc_shape=_NPC_REACH_SHAPE, loc_angle=0, block_access=0)
