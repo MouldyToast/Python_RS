@@ -66,7 +66,6 @@ class PlayerBuildAreaProcessor:
                     ServerProt.REBUILD_NORMAL_V2, payload, context="REBUILD_REGION"
                 )
             session.writer.write(packet)
-            await session.writer.drain()
             session.build_center_x = session.cur_x
             session.build_center_z = session.cur_z
             # The client rebuild wiped all zone modifications — clear
