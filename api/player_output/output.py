@@ -388,17 +388,12 @@ def _build_update_stat(stat_id, current_level, xp, invisible_boost=0):
     return buf.to_bytes()
 
 
-def _build_set_player_op(slot, op_text, priority=False, *, revision=239):
-    """Build SET_PLAYER_OP for the selected game revision."""
+def _build_set_player_op(slot, op_text, priority=False):
+    """Build SET_PLAYER_OP for revision 243."""
     buf = _JagBuf(capacity=64)
-    if revision == 243:
-        buf.p1_alt3(slot)
-        buf.pjstr(op_text if op_text else "null")
-        buf.p1_alt3(1 if priority else 0)
-    else:
-        buf.p1(1 if priority else 0)
-        buf.p1_alt1(slot)
-        buf.pjstr(op_text if op_text else "null")
+    buf.p1_alt3(slot)
+    buf.pjstr(op_text if op_text else "null")
+    buf.p1_alt3(1 if priority else 0)
     return buf.to_bytes()
 
 
