@@ -54,10 +54,11 @@ from api.combat.combat_weapon.combat_equipment import (
 from api.npc.combat_npc_defs import _ensure_npc_hp
 from api.player_output.output import (
     _play_npc_anim, _play_player_anim, _send_npc_spotanim,
-    _send_player_spotanim, _send_proj_anim, _synth_sound,
+    _send_player_spotanim, _broadcast_proj_anim, _synth_sound,
 )
 from api.stats.stats import STAT_DEFENCE, STAT_MAGIC
 from engine.game.proj_types import (
+    ProjAnim,
     PROJ_ARROW, PROJ_MAGIC_SPELL, SPOT_BRONZE_ARROW_TRAVEL,
     SPOT_CAST_HEIGHT, SPOT_FAILEDSPELL_IMPACT, SPOT_IMPACT_HEIGHT,
     SPOT_WINDSTRIKE_CAST, SPOT_WINDSTRIKE_IMPACT,
@@ -656,10 +657,16 @@ def _npc_swing_projectile(equipment, session, st, npc, defs, tick):
               else SPOT_BRONZE_ARROW_TRAVEL)
     end_time = proj_end_time(cfg, dist)
     hit_delay = proj_hit_delay(end_time)
-    _send_proj_anim(session, travel, cfg, end_time,
-                    npc.index + 1, npc.cur_x, npc.cur_z,
-                    -(session.player_index + 1),
-                    session.cur_x, session.cur_z, npc.level)
+    projectile = ProjAnim.from_type(
+        cfg,
+        spotanim=travel,
+        end_time=end_time,
+        source_index=npc.index + 1,
+        target_index=-(session.player_index + 1),
+        start_coord=(npc.level, npc.cur_x, npc.cur_z),
+        end_coord=(npc.level, session.cur_x, session.cur_z),
+    )
+    _broadcast_proj_anim(session, projectile)
 
     # Rolls — same InternalNpcAccuracy / InternalNpcMaxHits shapes
     # as melee, with the style's level + bonus; the player's defence
