@@ -1,13 +1,4 @@
-"""
-proj_types.py — projectile configs, spotanim ids/heights, and the
-projectile flight-time math (S3 chunk B).
-
-[OR: engine/game/proj (ProjAnim)] PROJ_*/SPOT_* moved verbatim from
-combat_core.py; proj_end_time/proj_hit_delay moved verbatim from
-combat_formulas.py — reunited with the PROJ_* tuples they consume.
-The SEQ_/SYNTH_ halves of combat_core's NvP placeholder-FX block stay
-in combat_core (only PROJ_*/SPOT_* are chunk B).
-"""
+"""Projectile presets, spotanim defaults, and flight timing."""
 
 __all__ = [
     "PROJ_ARROW",
@@ -28,7 +19,7 @@ __all__ = [
 ]
 
 
-# Projectile configs:
+# Tuple order: start height, end height, delay, angle, length adjustment, progress, step multiplier.
 PROJ_MAGIC_SPELL = (172, 124, 51, 16, -5, 64, 10)
 PROJ_ARROW = (163, 146, 41, 15, 5, 11, 5)
 PROJ_BOLT = (155, 146, 41, 5, 5, 11, 5)
@@ -36,8 +27,6 @@ PROJ_THROWN = (163, 146, 32, 15, 0, 11, 5)
 PROJ_BY_NAME = {"arrow": PROJ_ARROW, "bolt": PROJ_BOLT,
                 "thrown": PROJ_THROWN, "magic_spell": PROJ_MAGIC_SPELL}
 
-# Spotanim ids + heights (from combat_core's NvP placeholder FX and
-# ranged blocks):
 SPOT_WINDSTRIKE_CAST = 90
 SPOT_WINDSTRIKE_TRAVEL = 91
 SPOT_WINDSTRIKE_IMPACT = 92
@@ -49,16 +38,11 @@ SPOT_LAUNCH_HEIGHT = 96
 
 
 def proj_end_time(cfg, distance):
-    """rsmod ProjAnim.calculateEndTime (engine/game/proj/ProjAnim.kt:51):
-    endTime = delay + lengthAdjustment + stepMultiplier * distance,
-    in client cycles (20ms). cfg = a PROJ_* 7-tuple."""
-    _, _, delay, _, length_adj, _, step_mult = cfg
-    return delay + length_adj + step_mult * distance
+    """Return the flight end time in client cycles."""
+    _, _, delay, _, length_adjustment, _, step_multiplier = cfg
+    return delay + length_adjustment + step_multiplier * distance
 
 
 def proj_hit_delay(end_time):
-    """rsmod ProjAnim.serverCycles (ProjAnim.kt:34): the hit lands
-    1 + endTime // 30 server ticks after the swing (30 client cycles =
-    one 600ms tick) — the PlayerAttackManager.queueRangedHit doc's
-    'hitDelay, usually calculated as 1 + (clientDelay / 30)'."""
+    """Convert the flight end time to a hit delay in 30-cycle server ticks."""
     return 1 + end_time // 30
