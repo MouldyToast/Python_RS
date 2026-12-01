@@ -9,8 +9,9 @@ __all__ = [
     "suppress_attacks",
 ]
 
-from api.player_output.output import _send_proj_anim
+from api.player_output.output import _broadcast_proj_anim
 from engine.game.proj_types import (
+    ProjAnim,
     PROJANIM_BY_ID, PROJANIM_BY_NAME, proj_end_time, resolve_projanim,
 )
 
@@ -34,10 +35,16 @@ def send_npc_projectile(session, npc, travel_spot, cfg, *, source_tile=None):
         src_x, src_z = source_tile
         dist = max(abs(session.cur_x - src_x), abs(session.cur_z - src_z))
     end_time = proj_end_time(cfg, dist)
-    _send_proj_anim(session, travel_spot, cfg, end_time,
-                    src_index, src_x, src_z,
-                    -(session.player_index + 1),
-                    session.cur_x, session.cur_z, npc.level)
+    projectile = ProjAnim.from_type(
+        cfg,
+        spotanim=travel_spot,
+        end_time=end_time,
+        source_index=src_index,
+        target_index=-(session.player_index + 1),
+        start_coord=(npc.level, src_x, src_z),
+        end_coord=(npc.level, session.cur_x, session.cur_z),
+    )
+    _broadcast_proj_anim(session, projectile)
     return end_time
 
 
