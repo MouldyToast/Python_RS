@@ -1,77 +1,12 @@
-"""
-NPC info payloads for revision 239 (V5) and revision 243 (V6).
-
-The following V5 layout comes from RSProt osrs-239:
-
-  NpcInfo.kt compute():
-      [bit access]
-        high-resolution block
-        low-resolution block
-        if extended-info pending: pBits(16, 0xFFFF) terminator
-      [byte access]
-        extended-info blocks, one per flagged NPC, in flag order
-
-  High-resolution block (NpcInfo.processHighResolution + NpcAvatar):
-      pBits(8, count)                       count of currently-tracked NPCs
-      per NPC, in the exact order the client tracks them:
-        remove          : pBits(1,1) pBits(2,3)
-        no update       : pBits(1,0)
-        extended only   : pBits(1,1) pBits(2,0)
-        walk            : pBits(1,1) pBits(2,1) pBits(3,dir) pBits(1,ext)
-        crawl           : pBits(1,1) pBits(2,2) pBits(1,0) pBits(3,dir) pBits(1,ext)
-        run             : pBits(1,1) pBits(2,2) pBits(1,1) pBits(3,d1) pBits(3,d2) pBits(1,ext)
-
-  Low-resolution add (DesktopLowResolutionChangeEncoder):
-      pBits(16, index)
-      pBits(1, hasSpawnCycle)  [pBits(32, spawnCycle)]   — we always send 0
-      pBits(1, extendedInfo)
-      pBits(6|8, deltaX)        6 bits for SMALL (±32/31), 8 for LARGE
-      pBits(3, direction)       initial facing (6 = south / angle 0)
-      pBits(6|8, deltaZ)
-      pBits(1, jump)            1 for fresh spawns
-      pBits(14, npc type id)    RSProtFlags.npcInfoBitCount = 14
-
-  Extended info (NpcAvatarExtendedInfoDesktopWriter, 239 desktop wire
-  flags — these differ from rsprot's internal constants):
-      flag p1; if flag&0x40: p1(flag>>8); if &0x800: p1(>>16); if &0x200000: p1(>>24)
-      blocks in writer order — of the ones we support:
-        SEQUENCE = 0x80  : p2(seq id, 0xFFFF resets) + p1Alt2(delay)
-        SAY      = 0x2   : pjstr(text)
-      (SEQUENCE is written before SAY in the writer order.)
-
-  Client behaviour reference: rsprot's own test decoder NpcInfoClient.kt.
-  test_npc_info.py ports that decoder to Python and round-trips this
-  encoder against it.
-
-Small vs large: the packet variant only changes the add-block delta width.
-With renders capped at 15 tiles all deltas fit small; the encoder still
-auto-promotes to LARGE if any delta exceeds ±31.
-
-Per-player state: the client rebuilds its NPC slot list from the order the
-server serves each tick (kept NPCs in order, adds appended). NpcInfoState
-mirrors exactly that list; it must never be reordered independently.
-"""
+"""Revision 243 NPC tracking and NPC_INFO_SMALL_V6 / NPC_INFO_LARGE_V6 encoding."""
 
 import logging
 
 from net.packet_framing import JagBuf
-from net.protocol_defs_r239 import ServerProt
-from net.protocol_defs_r243 import ServerProt as ServerProt243
+from net.protocol_defs_r243 import ServerProt
 from engine.game.npc_world import MOVE_WALK
 
 logger = logging.getLogger("rsprox.npcinfo")
-
-# 239 desktop wire flags (NpcAvatarExtendedInfoDesktopWriter companion)
-EXT_SAY = 0x2
-EXT_SEQUENCE = 0x80
-EXT_EXTENDED_SHORT = 0x40
-EXT_EXTENDED_MEDIUM = 0x800
-EXT_EXTENDED_INT = 0x200_000
-# combat blocks (rev-239 NpcAvatarExtendedInfoDesktopWriter):
-EXT_HITMARKS = 0x80_000         # hitsplats — 3rd flag byte
-EXT_HEADBARS = 0x1_000_000      # health bar — 4th flag byte (needs INT)
-EXT_FACING = 0x8                # face pathing entity — 1st flag byte
-EXT_OPS = 0x1_000               # visible ops bitmask — 2nd flag byte
 
 # Revision 243 flags and block order from RSProx's NpcInfoClient.
 V6_EXT_OPS = 0x800
@@ -85,6 +20,8 @@ V6_EXTENDED_MEDIUM = 0x2000
 V6_EXTENDED_INT = 0x200000
 V6_TYPE_WIDTHS = (12, 14, 17, 24)
 
+EMPTY_NPC_INFO = b"\x00"
+
 MAX_HIGH_RES = 250          # client updatedNpcSlot cap; count field is 8 bits
 RENDER_DISTANCE = 30
 
@@ -92,10 +29,9 @@ RENDER_DISTANCE = 30
 class NpcInfoState:
     """Per-player NPC tracking state. Create one per session at login."""
 
-    def __init__(self, render_distance=RENDER_DISTANCE, *, revision=239):
+    def __init__(self, render_distance=RENDER_DISTANCE):
         self.high_res = []          # [npc_index] in client slot order
         self.render_distance = render_distance
-        self.revision = revision
 
     def reset(self):
         """After REBUILD teleports etc. — next packet re-adds everything."""
@@ -174,7 +110,7 @@ class NpcInfoState:
                 buf, npc.index, npc.type_id,
                 (npc.cur_x - player_x) & delta_mask,
                 (npc.cur_z - player_z) & delta_mask,
-                npc.last_direction, True, ext, delta_bits, self.revision,
+                npc.last_direction, True, ext, delta_bits,
             )
             self.high_res.append(npc.index)
             if ext:
@@ -185,14 +121,9 @@ class NpcInfoState:
         buf.finish_bit_access()
 
         # --- extended info byte blocks ----------------------------------
-        if self.revision == 243:
-            for npc in ext_queue:
-                self._p_extended_v6(buf, npc)
-            prot = ServerProt243.NPC_INFO_LARGE_V6 if large else ServerProt243.NPC_INFO_SMALL_V6
-        else:
-            for npc in ext_queue:
-                self._p_extended(buf, npc)
-            prot = ServerProt.NPC_INFO_LARGE_V5 if large else ServerProt.NPC_INFO_SMALL_V5
+        for npc in ext_queue:
+            self._p_extended_v6(buf, npc)
+        prot = ServerProt.NPC_INFO_LARGE_V6 if large else ServerProt.NPC_INFO_SMALL_V6
         return buf.to_bytes(), prot
 
     @staticmethod
@@ -226,77 +157,22 @@ class NpcInfoState:
             _write_static_headbar(buf, npc.headbar)
             buf.p1(npc.headbar[1] & 0xFF)
 
-    # ------------------------------------------------------------------
-    @staticmethod
-    def _p_extended(buf, npc):
-        flag = 0
-        if npc.visible_ops is not None:
-            flag |= EXT_OPS
-        if npc.hitsplats:
-            flag |= EXT_HITMARKS
-        if npc.headbar is not None:
-            flag |= EXT_HEADBARS
-        if npc.anim_id is not None:
-            flag |= EXT_SEQUENCE
-        if npc.say_text is not None:
-            flag |= EXT_SAY
-        if npc.face_index is not None:
-            flag |= EXT_FACING
-        _write_extended_flags(buf, flag, EXT_EXTENDED_SHORT, EXT_EXTENDED_MEDIUM, EXT_EXTENDED_INT)
 
-        # writer order (rev-239 NpcAvatarExtendedInfoDesktopWriter):
-        # OPS → HITMARKS → HEADBARS → SEQUENCE → SAY → FACING
-        if flag & EXT_OPS:
-            # NpcVisibleOpsEncoder: p1Alt2(ops) — 5-bit bitmask
-            buf.p1_alt2(npc.visible_ops & 0x1F)
-        if flag & EXT_HITMARKS:
-            # NpcHitmarkEncoder: p1Alt1(count); per hit
-            # pSmart1or2(type) + pSmart1or2(value) + pSmart1or2(delay)
-            # + pSmart1or2(limit). limit = max hitmarks renderable at
-            # once (rsprot HitMark default 4). type 0x7FFF = skip.
-            buf.p1_alt1(len(npc.hitsplats) & 0xFF)
-            _write_hits(buf, npc.hitsplats)
-        if flag & EXT_HEADBARS:
-            # NpcHeadbarEncoder: p1Alt2(count); per bar pSmart1or2(type)
-            # + pSmart1or2(endTime); if endTime != 0x7FFF: pSmart1or2(
-            # startTime) + p1Alt1(startFill); if endTime > 0: p1Alt3(
-            # endFill). Static bar: endTime = 0 → NO endFill byte.
-            buf.p1_alt2(1)
-            _write_static_headbar(buf, npc.headbar)
-            buf.p1_alt1(npc.headbar[1] & 0xFF)
-        if flag & EXT_SEQUENCE:
-            buf.p2(npc.anim_id & 0xFFFF)
-            buf.p1_alt2(npc.anim_delay & 0xFF)
-        if flag & EXT_SAY:
-            buf.pjstr(npc.say_text)
-        if flag & EXT_FACING:
-            _write_facing(buf, npc.face_index)
-
-
-def _write_add(buf, index, type_id, dx, dz, direction, jump, extended, delta_bits, revision):
+def _write_add(buf, index, type_id, dx, dz, direction, jump, extended, delta_bits):
     buf.p_bits(16, index)
-    if revision == 243:
-        if not 0 <= type_id < (1 << 24):
-            raise ValueError(f"NPC type ID out of range: {type_id}")
-        for code, width in enumerate(V6_TYPE_WIDTHS):
-            if type_id < (1 << width):
-                break
-        buf.p_bits(2, code)
-        buf.p_bits(width, type_id)
-        buf.p_bits(1, int(jump))
-        buf.p_bits(1, int(extended))
-        buf.p_bits(3, direction)
-        buf.p_bits(delta_bits, dx)
-        buf.p_bits(1, 0)  # no spawn clock
-        buf.p_bits(delta_bits, dz)
-    else:
-        buf.p_bits(1, 0)  # no spawn cycle
-        buf.p_bits(1, int(extended))
-        buf.p_bits(delta_bits, dx)
-        buf.p_bits(3, direction)
-        buf.p_bits(delta_bits, dz)
-        buf.p_bits(1, int(jump))
-        buf.p_bits(14, type_id & 0x3FFF)
+    if not 0 <= type_id < (1 << 24):
+        raise ValueError(f"NPC type ID out of range: {type_id}")
+    for code, width in enumerate(V6_TYPE_WIDTHS):
+        if type_id < (1 << width):
+            break
+    buf.p_bits(2, code)
+    buf.p_bits(width, type_id)
+    buf.p_bits(1, int(jump))
+    buf.p_bits(1, int(extended))
+    buf.p_bits(3, direction)
+    buf.p_bits(delta_bits, dx)
+    buf.p_bits(1, 0)  # no spawn clock
+    buf.p_bits(delta_bits, dz)
 
 
 def _write_extended_flags(buf, flag, short_flag, medium_flag, int_flag):
@@ -359,14 +235,7 @@ def encode_npc_info_for(session, npc_world,
     """
     state = getattr(session, "npc_info_state", None)
     if state is None or npc_world is None:
-        buf = JagBuf(capacity=8)
-        buf.init_bit_access()
-        buf.p_bits(8, 0)
-        buf.finish_bit_access()
-        writer = getattr(session, "packet_writer", None)
-        revision = getattr(writer, "revision", 239)
-        prot = ServerProt243.NPC_INFO_SMALL_V6 if revision == 243 else ServerProt.NPC_INFO_SMALL_V5
-        return buf.to_bytes(), prot
+        return EMPTY_NPC_INFO, ServerProt.NPC_INFO_SMALL_V6
     return state.encode_tick(
         at_x if at_x is not None else session.cur_x,
         at_z if at_z is not None else session.cur_z,
@@ -375,11 +244,10 @@ def encode_npc_info_for(session, npc_world,
 
 
 def encode_npc_info_we_add(npc_index, type_id, local_x, local_z,
-                           direction=6, jump=True, *, revision=239):
-    """NPC_INFO_LARGE_V5 payload adding ONE npc in a WORLD ENTITY
+                           direction=6, jump=True):
+    """NPC_INFO_LARGE_V6 payload adding ONE npc in a WORLD ENTITY
     context section (client-only add — no server-side NPC).
 
-    Decode chain (rsprox osrs-239, verified this sitting):
     SET_NPC_UPDATE_ORIGIN in the entity section is (0x00, 0x00) and the
     fresh entity world's baseX/baseZ are 0 (origin decodes BEFORE the
     REBUILD), so the client's npc base coord is (0, 0) at the level set
@@ -390,7 +258,7 @@ def encode_npc_info_we_add(npc_index, type_id, local_x, local_z,
     LARGE (8-bit signed deltas) because entity-local coords reach 63 in
     an 8x8-zone subscene, past SMALL's +31; also matches the capture.
 
-    hasSpawnCycle is 0: the real game sends creationcycle=map_clock but
+    The spawn clock flag is 0: the real game sends creationcycle=map_clock but
     rsprot documents spawnCycle as C++-client-only; RuneLite ignores it.
     direction 6 = jag angle 0 = south (capture spawnangle). jump=1 on
     fresh spawns per rsprot's low-resolution change encoder.
@@ -399,6 +267,6 @@ def encode_npc_info_we_add(npc_index, type_id, local_x, local_z,
     buf.init_bit_access()
     buf.p_bits(8, 0)                     # high-res count: none tracked
     _write_add(buf, npc_index, type_id, local_x & 0xFF, local_z & 0xFF,
-               direction, jump, False, 8, revision)
+               direction, jump, False, 8)
     buf.finish_bit_access()
     return buf.to_bytes()
