@@ -32,6 +32,8 @@ from api.npc.npc_info import encode_npc_info_for
 
 logger = logging.getLogger("rsprox.posttick")
 
+MAX_PENDING_OUTPUT_BYTES = 256 * 1024
+
 
 class PlayerPostTickProcess:
     def __init__(self, npc_world, zone_processor, player_registry,
@@ -87,7 +89,13 @@ class PlayerPostTickProcess:
         for session in active:
             try:
                 await self.process(session, tick)
+                if not session.logged_in:
+                    continue
                 self.zone_processor.process(session)
+                transport = session.writer.transport
+                if transport.get_write_buffer_size() > MAX_PENDING_OUTPUT_BYTES:
+                    self.logout_process.queue_logout(session, reason="output_buffer_full")
+                    transport.abort()
             except Exception as e:
                 logger.error(f"Tick encode error for {session.username}: {e}")
 
@@ -137,7 +145,6 @@ class PlayerPostTickProcess:
                 root_rebuild=root_rebuild,
             )
             session.writer.write(tick_data)
-            await session.writer.drain()
             session.ticks_sent += 1
             if session.ticks_sent <= 10 or session.ticks_sent % 100 == 0:
                 logger.info(
