@@ -60,7 +60,7 @@ from api.npc.combat_npc_defs import _ensure_npc_hp
 from api.combat.combat_manager.ranged_ammo import check_ammo, consume_ammo
 from api.player_output.output import (
     _msg, _play_npc_anim, _play_player_anim, _send_player_spotanim,
-    _send_proj_anim, _synth_sound,
+    _broadcast_proj_anim, _synth_sound,
 )
 from api.stats.stats import (
     STAT_ATTACK, STAT_MAGIC, STAT_RANGED, STAT_STRENGTH,
@@ -81,6 +81,7 @@ from api.combat.combat_scripts.spells_fx_data import (
     MSG_LOW_MAGIC, SPELL_ATTACK_RANGE,
 )
 from engine.game.proj_types import (
+    ProjAnim,
     PROJ_BY_NAME, SPOT_LAUNCH_HEIGHT, proj_end_time, proj_hit_delay,
 )
 from api.combat.attack_manager import (
@@ -761,10 +762,16 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick):
     dist = max(abs(session.cur_x - nx), abs(session.cur_z - nz))
     end_time = proj_end_time(cfg, dist)
     hit_delay = proj_hit_delay(end_time)
-    _send_proj_anim(session, travel, cfg, end_time,
-                    -(session.player_index + 1),
-                    session.cur_x, session.cur_z,
-                    npc.index + 1, npc.cur_x, npc.cur_z, npc.level)
+    projectile = ProjAnim.from_type(
+        cfg,
+        spotanim=travel,
+        end_time=end_time,
+        source_index=-(session.player_index + 1),
+        target_index=npc.index + 1,
+        start_coord=(npc.level, session.cur_x, session.cur_z),
+        end_coord=(npc.level, npc.cur_x, npc.cur_z),
+    )
+    _broadcast_proj_anim(session, projectile)
     consume_ammo(session, npc,
                  WEARPOS_RIGHTHAND if thrown
                  else WEARPOS_QUIVER)
@@ -820,11 +827,16 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick):
             WEARPOS_RIGHTHAND if thrown else WEARPOS_QUIVER] is not None:
         _cfg2 = (cfg[0], cfg[1], cfg[2] + _DOUBLE_SHOT_VISUAL_STAGGER) \
             + tuple(cfg[3:])
-        _send_proj_anim(session, travel, _cfg2,
-                        proj_end_time(_cfg2, dist),
-                        -(session.player_index + 1),
-                        session.cur_x, session.cur_z,
-                        npc.index + 1, npc.cur_x, npc.cur_z, npc.level)
+        projectile = ProjAnim.from_type(
+            _cfg2,
+            spotanim=travel,
+            end_time=proj_end_time(_cfg2, dist),
+            source_index=-(session.player_index + 1),
+            target_index=npc.index + 1,
+            start_coord=(npc.level, session.cur_x, session.cur_z),
+            end_coord=(npc.level, npc.cur_x, npc.cur_z),
+        )
+        _broadcast_proj_anim(session, projectile)
         consume_ammo(session, npc,
                      WEARPOS_RIGHTHAND if thrown else WEARPOS_QUIVER)
         _max2, damage2 = _roll_shot()
