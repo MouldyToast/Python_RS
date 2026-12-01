@@ -164,7 +164,6 @@ def build_deck_loc_packets(region, boat_type, sails_up=False,
     from engine.game.loc_world import (
         _build_zone_full_header_at, build_loc_add_change,
     )
-    revision = getattr(getattr(session, "packet_writer", None), "revision", 239)
     sail = boat_type.sail
     base_x, base_z = region.base_x, region.base_z
     # Group deck locs by level — the zone header BEFORE a loc payload
@@ -237,7 +236,7 @@ def build_deck_loc_packets(region, boat_type, sails_up=False,
                     flags = sail.opflags_up
                 prot, payload = build_loc_add_change(
                     dl.loc_id, lx, lz, dl.shape, dl.rotation,
-                    op_flags=flags, revision=revision)
+                    op_flags=flags)
                 packets.append((prot, payload,
                                 f"WE_LOC_ADD({dl.loc_id}@{lx},{lz},L{level})"))
     return packets
@@ -326,8 +325,7 @@ def sail_block(session, region, ops):
             _, (tx, tz), loc_id, opflags = op
             lx, lz = instance_coord(boat_type, region, tx, tz)
             prot, payload = build_loc_add_change(
-                loc_id, lx, lz, 10, 0, op_flags=opflags,
-                revision=getattr(session.packet_writer, "revision", 239))
+                loc_id, lx, lz, 10, 0, op_flags=opflags)
             packets.append((prot, payload,
                             f"WE_LOC_ADD({loc_id}@{lx},{lz})"))
     send_we_zone_block(session, packets)
@@ -408,8 +406,7 @@ def prepare_worldentity_embark(session, region, boat_type, dock,
         "angle": pose_ang,
     }]
     we_info = encode_worldentity_info(
-        [], adds, bzx, bzz,
-        revision=getattr(session.packet_writer, "revision", 239))
+        [], adds, bzx, bzz)
 
     # REBUILD_WORLDENTITY payload (template zone into instance)
     we_rebuild = encode_rebuild_worldentity_v4(
