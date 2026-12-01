@@ -4,6 +4,7 @@ import time
 import logging
 from typing import Optional
 
+from engine.process.controller_main_process import process_controllers
 from engine.process.player_route_request_process import PlayerRouteRequestProcess
 from engine.process.world_post_tick_process import WorldPostTickProcess
 
@@ -69,7 +70,6 @@ class GameCycle:
             self.bus.publish_unbound("end_cycle", tick=self.tick)
 
     async def _pre_tick(self):
-        from api.instances.instance_manager import get_instance_manager
         from content.skills.sailing.sailing_boat import integrate_boats
 
         active = [
@@ -87,10 +87,7 @@ class GameCycle:
         self.route_request_process.process(active)
         self.npc_world.process_tick()
 
-        # Reclaim before build-area processing so eviction rebuilds land this cycle.
-        instance_manager = get_instance_manager()
-        if instance_manager is not None:
-            instance_manager.tick_reclaim(self.tick)
+        process_controllers(self.tick)
 
         for session in active:
             if not session.logged_in:

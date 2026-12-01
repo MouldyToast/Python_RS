@@ -1,7 +1,8 @@
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock, patch
 
+from api.instances.instance_manager import InstanceManager
 from engine.game_cycle import GameCycle
 from engine.process.player_logout_process import PlayerLogoutProcess
 
@@ -65,3 +66,40 @@ class CycleClockAndLogoutTest(unittest.IsolatedAsyncioTestCase):
         ])
         self.assertEqual(players, {1: observer})
         leaving.writer.close.assert_called_once()
+
+    async def test_due_instance_controller_runs_after_npc_main_before_player_main(self):
+        events = []
+        player = SimpleNamespace(logged_in=True, fully_ready=True)
+        npc_world = Mock(process_tick=lambda: events.append(("npc", cycle.tick)))
+
+        async def player_main(session, tick):
+            events.append(("player", tick))
+
+        cycle = GameCycle(
+            npc_world, Mock(), Mock(), Mock(), Mock(process=player_main),
+            Mock(process=AsyncMock()), {1: player},
+        )
+        manager = InstanceManager(Mock(), cycle)
+        expiring_instance = Mock()
+        expiring_instance.is_expired.side_effect = lambda tick: tick == 1
+        expiring_instance.occupants = set()
+        manager.sessions[1] = expiring_instance
+        manager._enter_coord = Mock(return_value=(3200, 3200, 0))
+
+        def destroy(instance):
+            self.assertIs(instance, expiring_instance)
+            events.append(("expire", cycle.tick))
+            del manager.sessions[1]
+
+        manager.destroy = destroy
+        manager.schedule(1, lambda: events.append(("callback", cycle.tick)))
+        with patch("engine.process.controller_main_process.get_instance_manager",
+                   return_value=manager):
+            for _ in range(3):
+                await cycle.run_cycle()
+
+        self.assertEqual(events, [
+            ("npc", 0), ("player", 0),
+            ("npc", 1), ("callback", 1), ("expire", 1), ("player", 1),
+            ("npc", 2), ("player", 2),
+        ])

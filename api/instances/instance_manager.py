@@ -469,9 +469,10 @@ class InstanceManager:
         self._begin_grace(session, current_tick)
 
     # ------------------------------------------------------------------
-    # Tick processing (wired into GameCycle in Wave 3)
+    # Controller phase
     # ------------------------------------------------------------------
     def tick_reclaim(self, current_tick):
+        """Run due callbacks before occupancy, timers, and instance expiry."""
         if self._scheduled:
             due = [fn for (t, fn) in self._scheduled if t <= current_tick]
             self._scheduled = [(t, fn) for (t, fn) in self._scheduled
