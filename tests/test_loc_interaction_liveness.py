@@ -1,0 +1,98 @@
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock, patch
+
+from api.instances.instance_region import INSTANCE_AREA_MIN_X
+from engine.game.loc_world import LocWorld
+from engine.interact.interaction_dispatcher import InteractionDispatcher
+from engine.interact.interaction_processor import process_interaction
+
+
+class LocInteractionLivenessTest(unittest.TestCase):
+    def setUp(self):
+        self.x, self.z, self.level = 3201, 3200, 0
+        self.world = LocWorld(Mock(), {})
+        self.dispatcher = InteractionDispatcher(SimpleNamespace(locs={}), None)
+        self.dispatcher.loc_world = self.world
+        self.dispatcher.bus = Mock()
+        self.session = SimpleNamespace(
+            username="observer", cur_x=3200, cur_z=3200, cur_level=0,
+            prev_x=3200, prev_z=3200, player_info_state=Mock(_known_face_entity=None),
+            varps=Mock(),
+        )
+
+    def queue_loc(self, loc_id):
+        info = {"id": loc_id, "x": self.x, "z": self.z, "subop": 0}
+        with (
+            patch.object(self.dispatcher, "_walk_to_loc"),
+            patch("api.player_output.ui_api.clear_pending_action"),
+        ):
+            self.dispatcher._handle_locobj(self.session, "loc", 1, info)
+        self.assertIsNotNone(self.session.interaction)
+
+    def process(self, movement=None):
+        with patch("engine.interact.interaction_processor.process_movement",
+                   side_effect=movement):
+            process_interaction(self.session, None, self.dispatcher.bus, 1)
+        self.assertIsNone(self.session.interaction)
+
+    def test_replaced_static_loc_cancels_before_dispatch(self):
+        self.world.loc_angles[self.x, self.z, self.level, 42] = (10, 0)
+        self.queue_loc(42)
+        self.world._changes[self.x, self.z, self.level, 2] = {
+            "id": 43, "shape": 10, "angle": 0,
+        }
+
+        self.process()
+        self.dispatcher.bus.publish.assert_not_called()
+
+    def test_dynamic_loc_removed_during_movement_cancels_late_dispatch(self):
+        key = (self.x, self.z, self.level, 2)
+        self.world._changes[key] = {"id": 42, "shape": 10, "angle": 0}
+        self.queue_loc(42)
+
+        self.process(lambda session, loader: self.world._changes.pop(key))
+        self.dispatcher.bus.publish.assert_not_called()
+
+    def test_multiloc_dispatch_uses_the_visible_variant_of_the_live_base(self):
+        self.world.loc_angles[self.x, self.z, self.level, 42] = (10, 0)
+        self.dispatcher._multiloc_table[42] = ("varbit", 1, {0: 43, 1: 44}, None)
+        self.session.varps.get_varbit.return_value = 0
+        self.queue_loc(42)
+
+        self.process()
+        self.assertEqual(self.dispatcher.bus.publish.call_args.args, ("loc_op1", 43))
+
+        self.dispatcher.bus.publish.reset_mock()
+        self.queue_loc(42)
+        self.session.varps.get_varbit.return_value = 1
+        self.process()
+        self.dispatcher.bus.publish.assert_not_called()
+
+    def test_directly_placed_variant_uses_its_own_placement(self):
+        self.dispatcher._multiloc_table[42] = ("varbit", 1, {0: 43, 1: 44}, None)
+        self.session.varps.get_varbit.return_value = 1
+        self.world._changes[self.x, self.z, self.level, 2] = {
+            "id": 43, "shape": 10, "angle": 0,
+        }
+        self.queue_loc(43)
+
+        self.process()
+        self.assertEqual(self.dispatcher.bus.publish.call_args.args, ("loc_op1", 43))
+
+    def test_unindexed_client_loc_keeps_its_handler(self):
+        self.queue_loc(42)
+
+        self.process()
+        self.assertEqual(self.dispatcher.bus.publish.call_args.args, ("loc_op1", 42))
+
+    def test_aboard_dock_interaction_uses_root_level(self):
+        self.world.loc_angles[self.x, self.z, self.level, 42] = (10, 0)
+        self.session.worldentity_ride = (1, 3200, 3200, self.level)
+        self.session.cur_x = self.session.prev_x = INSTANCE_AREA_MIN_X
+        self.session.cur_level = 1
+        self.queue_loc(42)
+        self.assertIsNotNone(self.session.interaction.target_is_present)
+
+        self.process()
+        self.assertEqual(self.dispatcher.bus.publish.call_args.args, ("loc_op1", 42))

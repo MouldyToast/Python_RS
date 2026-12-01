@@ -229,6 +229,47 @@ class InteractionDispatcher:
         logger.info(f"[{session.username}]   ↳ interaction stored "
                     f"(pathing, {bus_event}, ap={has_approach_trigger})")
 
+    @staticmethod
+    def _loc_target_level(session, x):
+        from api.instances.instance_region import in_instance_area
+
+        ride = getattr(session, "worldentity_ride", None)
+        if ride is not None and in_instance_area(session.cur_x) and not in_instance_area(x):
+            return ride[3]
+        return session.cur_level
+
+    def _loc_presence_check(self, session, info):
+        """Bind queued validation to the placement behind the clicked loc."""
+        from engine.game.loc_world import _lookup_loc
+
+        world = getattr(self, "loc_world", None)
+        if world is None:
+            return None
+
+        x, z, visible_id = info["x"], info["z"], info["id"]
+        level = self._loc_target_level(session, x)
+        base_id = info.get("base_id", visible_id)
+
+        # The server can place a variant directly, independently of its multiloc base.
+        placed_id = visible_id
+        shape, _ = _lookup_loc(world, x, z, level, placed_id)
+        if shape is None and base_id != visible_id:
+            placed_id = base_id
+            shape, _ = _lookup_loc(world, x, z, level, placed_id)
+        if shape is None:
+            # Some client-visible locs have no entry in the loaded placement index.
+            return None
+
+        def is_present():
+            return (
+                self._loc_target_level(session, x) == level
+                and world.live_loc_is(x, z, level, placed_id)[0] is not None
+                and (placed_id == visible_id
+                     or self._resolve_multiloc(session, placed_id) == visible_id)
+            )
+
+        return is_present
+
     def _handle_locobj(self, session, kind, op, info):
         # Resolve the visible variant for dispatch and keep the placed loc for routing.
         if kind == "loc" and info["id"] in self._multiloc_table:
@@ -380,6 +421,7 @@ class InteractionDispatcher:
                 exact_goal=exact_goal,
                 has_op_trigger=True,
                 has_ap_trigger=False,
+                target_is_present=self._loc_presence_check(session, info) if kind == "loc" else None,
             )
             logger.info(f"[{session.username}]   ↳ interaction stored "
                         f"(static, {bus_event}) @ ({info['x']},{info['z']}) "
