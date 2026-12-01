@@ -60,12 +60,13 @@ from api.combat.combat_commons import (
     VARBIT_AUTOCAST_SET, cancel,
 )
 from api.player_output.output import (
-    _play_npc_anim, _send_npc_spotanim, _send_proj_anim, _synth_sound,
+    _play_npc_anim, _send_npc_spotanim, _broadcast_proj_anim, _synth_sound,
 )
 from api.stats.stats import (
     STAT_MAGIC, _add_xp, add_magic_defensive_xp, add_magic_xp,
 )
 from engine.game.proj_types import (
+    ProjAnim,
     PROJ_MAGIC_SPELL, SPOT_FAILEDSPELL_IMPACT, SPOT_IMPACT_HEIGHT,
 )
 from api.combat.combat_formulas.combat_formulas import (
@@ -205,11 +206,16 @@ class SpellAttackManager:
         dist = max(abs(session.cur_x - nx), abs(session.cur_z - nz))
         client_delay = proj_end_time(proj, dist)
         hit_delay = proj_hit_delay(client_delay)
-        _send_proj_anim(session, travel_spot, proj, client_delay,
-                        -(session.player_index + 1),
-                        session.cur_x, session.cur_z,
-                        target.index + 1, target.cur_x, target.cur_z,
-                        target.level)
+        projectile = ProjAnim.from_type(
+            proj,
+            spotanim=travel_spot,
+            end_time=client_delay,
+            source_index=-(session.player_index + 1),
+            target_index=target.index + 1,
+            start_coord=(target.level, session.cur_x, session.cur_z),
+            end_coord=(target.level, target.cur_x, target.cur_z),
+        )
+        _broadcast_proj_anim(session, projectile)
         return client_delay, hit_delay
 
     # -- hit queueing (PlayerAttackManager.queueMagicHit/queueSplashHit) -----
