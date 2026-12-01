@@ -300,19 +300,6 @@ class ClientProt:
 
 
 # ===================================================================
-#  NPC INFO - empty world format
-# ===================================================================
-
-def encode_npc_info_empty():
-    """NPC_INFO_SMALL_V5 payload for a world with zero NPCs."""
-    buf = JagBuf(capacity=8)
-    buf.init_bit_access()
-    buf.p_bits(8, 0)
-    buf.finish_bit_access()
-    return buf.to_bytes()
-
-
-# ===================================================================
 #  SELF-TEST
 # ===================================================================
 
@@ -347,12 +334,6 @@ if __name__ == "__main__":
     expected_gpi_bytes = (expected_gpi_bits + 7) // 8
     print(f"GPI init: {len(gpi)} bytes (expected {expected_gpi_bytes})")
     assert len(gpi) == expected_gpi_bytes
-
-    # Test NPC info empty
-    ni = encode_npc_info_empty()
-    print(f"NpcInfo empty: {len(ni)} bytes, hex={ni.hex()}")
-    assert len(ni) == 1
-    assert ni[0] == 0
 
     # Test rebuild login V2 (no XTEA keys)
     rebuild = encode_rebuild_login_v2(1, 3222, 3218)
