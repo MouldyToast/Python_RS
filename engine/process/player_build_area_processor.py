@@ -1,16 +1,4 @@
-"""Build-area (region) transitions — OpenRune PlayerBuildAreaProcessor.kt.
-
-Phase 4 of the game_server.py decomposition (decomposition_plan_v3.md).
-The region-transition block moved verbatim out of _process_tick_logic:
-when the player walks within 16 tiles of the 104x104 build-area edge,
-send REBUILD_NORMAL_V2 centred on them, roll the build centre, clear
-the zone processor's visibility tracking (the client rebuild wiped all
-zone modifications — Phase 2's recovery), and load the surrounding
-static map data. Called by PlayerMainProcess at the end of each
-player's main step, mirroring rsmod's ordering (regions/buildAreas run
-in updateProtocolInfo; ours must run before encode for the same-tick
-rebuild + zone replay to reach the client together).
-"""
+"""Rebuild the player build area during post-tick protocol preparation."""
 import logging
 
 from net.rebuild_r243 import (
@@ -30,7 +18,7 @@ class PlayerBuildAreaProcessor:
             else None
         )
 
-    async def process(self, session):
+    def process(self, session):
         # --- World entity ride: root build area is frozen ---
         # While aboard a world entity the player's coords are instance
         # coords, but the client's ROOT build area must stay anchored at

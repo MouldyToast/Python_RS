@@ -1,32 +1,15 @@
-"""Per-player main step — OpenRune PlayerMainProcess.kt.
-
-Phase 4 of the game_server.py decomposition (decomposition_plan_v3.md).
-GameServer._process_tick_logic moved here as ``process(session, tick)``:
-bus "player_tick" (queues/timers) + varp flush, unified interaction +
-movement processing (NPC/loc/obj — one pipeline), player-vs-NPC combat,
-and the music tick — then hands off to PlayerBuildAreaProcessor for
-the region-transition check (extracted this same phase; rsmod runs it
-as its own processor).
-
-Body changes from the move (each one line, documented in the patch):
-music calls go through the MusicSystem (self.music._music_tick /
-_music_play_region — content/music_plugin.py, Phase 4) and the region
-block is replaced by ``await self.build_area.process(session)``.
-"""
+"""Per-player gameplay simulation before protocol preparation."""
 import logging
-
-from engine.game.movement import process_movement
 
 logger = logging.getLogger("rsprox.playermain")
 
 
 class PlayerMainProcess:
-    def __init__(self, bus, combat_system, map_loader, music, build_area):
+    def __init__(self, bus, combat_system, map_loader, music):
         self.bus = bus
         self.combat_system = combat_system
         self.map_loader = map_loader
         self.music = music
-        self.build_area = build_area
 
     async def process(self, session, tick: int):  # session: game_server.PlayerSession
         """Phase 1: game logic that modifies shared world state (NPCs).
@@ -92,6 +75,3 @@ class PlayerMainProcess:
         # never did on its own.
         from api.areas.multiway import update_multiway_indicator
         update_multiway_indicator(session)
-
-        # --- Region transition (PlayerBuildAreaProcessor) ---
-        await self.build_area.process(session)

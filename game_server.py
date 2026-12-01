@@ -1040,13 +1040,13 @@ class GameServer:
             combat_system=self.combat_system,
             map_loader=self.map_loader,
             music=self.music,
-            build_area=self.build_area_processor,
         )
         self.post_tick_process = PlayerPostTickProcess(
             npc_world=self.npc_world,
             zone_processor=self.zone_processor,
             player_registry=self.player_registry,
             logout_process=self.logout_process,
+            build_area=self.build_area_processor,
             bus=self.bus,
         )
 
@@ -1138,7 +1138,7 @@ class GameServer:
         return self.game_cycle.tick if self.game_cycle else 0
 
     # _process_tick_logic moved to engine/process/player_main_process.py
-    # (region-transition tail → player_build_area_processor.py). (Phase 4)
+    # Build-area transitions run in PlayerPostTickProcess.
 
     # _process_tick_encode moved to engine/process/
     # player_post_tick_process.py as PlayerPostTickProcess.process;

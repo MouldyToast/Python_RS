@@ -35,11 +35,12 @@ MAX_PENDING_OUTPUT_BYTES = 256 * 1024
 
 class PlayerPostTickProcess:
     def __init__(self, npc_world, zone_processor, player_registry,
-                 logout_process, bus=None):
+                 logout_process, build_area, bus=None):
         self.npc_world = npc_world
         self.zone_processor = zone_processor
         self.player_registry = player_registry
         self.logout_process = logout_process
+        self.build_area = build_area
         self.bus = bus
 
     async def process(self, active, tick):
@@ -59,6 +60,14 @@ class PlayerPostTickProcess:
         movement has set pending_walk_dir and cur_x/cur_z reflect this
         tick's final position."""
         for session in active:
+            if not session.logged_in:
+                continue
+            try:
+                self.build_area.process(session)
+            except Exception:
+                logger.exception("Build-area update failed for %s", session.username)
+                self.logout_process.queue_logout(session, reason="build_area_error")
+                continue
             pi = session.player_info_state
             pi._cur_x = session.cur_x
             pi._cur_z = session.cur_z
@@ -94,6 +103,8 @@ class PlayerPostTickProcess:
         replay for zones that just became visible
         (PlayerZoneUpdateProcessor.kt)."""
         for session in active:
+            if not session.logged_in:
+                continue
             try:
                 await self._encode_player(session, tick)
                 if not session.logged_in:
