@@ -349,9 +349,8 @@ class JagBuf:
 # ===================================================================
 
 class PacketWriter:
-    def __init__(self, isaac_cipher, *, revision=239):
+    def __init__(self, isaac_cipher):
         self.cipher = isaac_cipher
-        self.revision = revision
         self.packet_count = 0   # every packet through this writer, in order
         self.byte_offset = 0    # cumulative bytes this writer has produced
 
