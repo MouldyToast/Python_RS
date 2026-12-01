@@ -19,8 +19,7 @@ engine/process/player_zone_update_processor.py (Pattern 2).
 
 import logging
 from net.packet_framing import JagBuf
-from net.protocol_defs_r239 import ServerProt
-from net.protocol_defs_r243 import ServerProt as ServerProt243
+from net.protocol_defs_r243 import ServerProt
 from engine.routefinder.loc_collision import toggle_loc
 from engine.game.zone_updates import ZoneUpdateQueue
 # Canonical packet-send body (batch 1, move #3) — engine ->
@@ -153,45 +152,8 @@ def _build_loc_del(abs_x, abs_z, shape, angle):
     return buf.to_bytes()
 
 
-def _build_loc_add_ops(loc_id, abs_x, abs_z, shape, angle,
-                       op_flags=31, ops=None):
-    """LOC_ADD_CHANGE_V2 with custom opFlags and ops map.
-
-    op_flags: bitmask of visible ops (bit 0 = op1 .. bit 4 = op5).
-              31 = all five shown.
-    ops:      dict {op_number: text} for overriding cache op text.
-              Keys are 1-based (op1=1, op2=2, ...).
-              When non-empty the client replaces ALL cache ops with
-              only the entries in this map — include every op you want
-              to keep visible.
-    Wire (rev-239 LocAddChangeV2Encoder):
-        p1Alt1(opCount)
-        for each op: p1(key-1) + pjstr(text)
-        p1Alt3(opFlags)
-        p1Alt1(locProps) + p1Alt2(coord) + p2Alt3(id)
-    """
-    op_list = list((ops or {}).items())
-    # 6 base + strings
-    capacity = 6 + sum(2 + len(v.encode('ascii', 'replace')) for _, v in op_list)
-    buf = JagBuf(capacity=capacity)
-    buf.p1_alt1(len(op_list))
-    for key, text in op_list:
-        buf.p1(key - 1)         # wire is 0-based
-        buf.pjstr(text)
-    buf.p1_alt3(op_flags & 0xFF)
-    buf.p1_alt1(_pack_loc_properties(shape, angle))
-    buf.p1_alt2(_pack_coord_in_zone(abs_x, abs_z))
-    buf.p2_alt3(loc_id)
-    return buf.to_bytes()
-
-
-def build_loc_add_change(loc_id, x, z, shape, angle, op_flags=31, ops=None,
-                         *, revision=239):
-    """Return the RSProx location packet and its wire payload."""
-    if revision != 243:
-        return (ServerProt.LOC_ADD_CHANGE_V2,
-                _build_loc_add_ops(loc_id, x, z, shape, angle, op_flags, ops))
-
+def build_loc_add_change(loc_id, x, z, shape, angle, op_flags=31, ops=None):
+    """Build the location update, with optional 1-based operation overrides."""
     if not 0 <= loc_id <= 0xFFFFFF:
         raise ValueError(f"Location ID out of range: {loc_id}")
 
@@ -209,7 +171,7 @@ def build_loc_add_change(loc_id, x, z, shape, angle, op_flags=31, ops=None,
         buf.p2_alt1(loc_id)
         buf.p1(coord)
         buf.p1(properties)
-        return ServerProt243.LOC_ADD_CHANGE_V2, buf.to_bytes()
+        return ServerProt.LOC_ADD_CHANGE_V2, buf.to_bytes()
 
     # LocAddChangeV3Decoder
     buf.p1_alt1(properties)
@@ -220,16 +182,14 @@ def build_loc_add_change(loc_id, x, z, shape, angle, op_flags=31, ops=None,
         buf.pjstr(text)
     buf.p1_alt2(op_flags)
     buf.p3(loc_id)
-    return ServerProt243.LOC_ADD_CHANGE_V3, buf.to_bytes()
+    return ServerProt.LOC_ADD_CHANGE_V3, buf.to_bytes()
 
 
 def send_loc_add_ops_to(session, loc_id, x, z, level, shape, angle,
                         op_flags=31, ops=None):
     """Send LOC_ADD_CHANGE_V2 or LOC_ADD_CHANGE_V3 with custom ops."""
-    revision = getattr(session.packet_writer, "revision", 239)
-    prot, payload = build_loc_add_change(loc_id, x, z, shape, angle, op_flags,
-                                         ops, revision=revision)
-    _send(session, ServerProt243.UPDATE_ZONE_PARTIAL_FOLLOWS,
+    prot, payload = build_loc_add_change(loc_id, x, z, shape, angle, op_flags, ops)
+    _send(session, ServerProt.UPDATE_ZONE_PARTIAL_FOLLOWS,
           _build_zone_header(session, x, z, level), f"ZONE_HDR({x},{z})")
     _send(session, prot, payload,
           f"LOC_ADD_OPS({loc_id}@{x},{z} flags={op_flags} ops={ops})")
@@ -250,9 +210,9 @@ def _send_loc_anim_to(session, x, z, level, shape, angle, seq_id):
     """Send LOC_ANIM (with zone header) to ONE session. Same
     single-session pattern as _send_loc_add_to; route through
     ZoneUpdateQueue instead if multi-player broadcast ever matters."""
-    _send(session, ServerProt243.UPDATE_ZONE_PARTIAL_FOLLOWS,
+    _send(session, ServerProt.UPDATE_ZONE_PARTIAL_FOLLOWS,
           _build_zone_header(session, x, z, level), f"ZONE_HDR({x},{z})")
-    _send(session, ServerProt243.LOC_ANIM,
+    _send(session, ServerProt.LOC_ANIM,
           _build_loc_anim(x, z, shape, angle, seq_id),
           f"LOC_ANIM(seq={seq_id}@{x},{z})")
 
@@ -345,16 +305,16 @@ def _send_sound_area_to(session, synth_id, x, z, level,
             range_tiles=(SOUND_AREA_RANGE if range_tiles is None
                          else range_tiles),
             drop_off=drop_off, loops=loops, delay=delay))
-    _send(session, ServerProt243.UPDATE_ZONE_PARTIAL_ENCLOSED, payload,
+    _send(session, ServerProt.UPDATE_ZONE_PARTIAL_ENCLOSED, payload,
           f"ZONE_ENCLOSED[SOUND_AREA](synth={synth_id}@{x},{z})")
 
 
 def _send_loc_del_to(session, x, z, level, shape, angle):
     """Send a LOC_DEL (with zone header) to ONE session, unconditionally.
     Caller is responsible for the build-area check."""
-    _send(session, ServerProt243.UPDATE_ZONE_PARTIAL_FOLLOWS,
+    _send(session, ServerProt.UPDATE_ZONE_PARTIAL_FOLLOWS,
           _build_zone_header(session, x, z, level), f"ZONE_HDR({x},{z})")
-    _send(session, ServerProt243.LOC_DEL, _build_loc_del(x, z, shape, angle),
+    _send(session, ServerProt.LOC_DEL, _build_loc_del(x, z, shape, angle),
           f"LOC_DEL({x},{z} s={shape} a={angle})")
 
 
@@ -363,24 +323,22 @@ def _send_zone_reset_to(session, x, z, level):
     modification in the 8x8 zone containing (x, z) client-side and sets
     the current-zone pointer, so persistent replay can follow.
     Caller is responsible for the build-area check."""
-    _send(session, ServerProt243.UPDATE_ZONE_FULL_FOLLOWS,
+    _send(session, ServerProt.UPDATE_ZONE_FULL_FOLLOWS,
           _build_zone_full_header(session, x, z, level),
           f"ZONE_RESET({x},{z})")
 
 
 def _send_loc_add_to(session, loc_id, x, z, level, shape, angle):
     """Send a location update with its zone header to one observer."""
-    revision = getattr(session.packet_writer, "revision", 239)
-    prot, payload = build_loc_add_change(loc_id, x, z, shape, angle,
-                                         revision=revision)
-    _send(session, ServerProt243.UPDATE_ZONE_PARTIAL_FOLLOWS,
+    prot, payload = build_loc_add_change(loc_id, x, z, shape, angle)
+    _send(session, ServerProt.UPDATE_ZONE_PARTIAL_FOLLOWS,
           _build_zone_header(session, x, z, level), f"ZONE_HDR({x},{z})")
     _send(session, prot, payload, f"LOC_ADD({loc_id}@{x},{z} s={shape} a={angle})")
 
 
 def _send_synth_sound(session, synth_id):
     """Send SYNTH_SOUND — player-targeted sound, no zone header needed."""
-    _send(session, ServerProt243.SYNTH_SOUND,
+    _send(session, ServerProt.SYNTH_SOUND,
           _build_synth_sound(synth_id),
           f"SYNTH_SOUND(synth={synth_id})")
 
