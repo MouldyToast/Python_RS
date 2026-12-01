@@ -27,9 +27,9 @@ import struct
 import logging
 import math as _math
 
-from net.protocol_defs_r243 import ServerProt as ServerProt243, server_prot_for_revision
+from net.protocol_defs_r243 import ServerProt
 from net.packet_framing import JagBuf, PROTOCOL_CAPACITY, WAS_STATIONARY, IS_STATIONARY
-from net.protocol_defs_r239 import ServerProt, encode_npc_info_empty
+from api.npc.npc_info import EMPTY_NPC_INFO
 from net.rebuild_r243 import encode_rebuild_normal_v2
 
 # Same logger name as protocol_defs_r239 — existing log filtering and
@@ -51,10 +51,7 @@ class PlayerInfoState:
       [4 byte-aligned bit passes]    — stationary/active flags per player
       [extended info byte blocks]    — flag + data for each flagged player
 
-    Extended info flags (from PlayerAvatarExtendedInfoDesktopWriter.kt):
-      0x20 = APPEARANCE — player model, name, animations
-      0x08 = flag continuation to 2nd byte
-      0x800 = flag continuation to 3rd byte
+    Extended info flags and block order follow the RSProx 243 decoder.
     """
 
     # identKitSlotList[wearpos] → identKit index, or -1 if no kit for that slot.
@@ -442,9 +439,9 @@ class PlayerInfoState:
     def _enc_face(face_target):
         b = JagBuf(capacity=8)
         if face_target is None or face_target < 0:
-            b.p1_alt2(3 << 3)          # reset — stop face-locking
+            b.p1(3 << 3)          # reset — stop face-locking
         else:
-            b.p1_alt2(0)
+            b.p1(0)
             b.p_smart_1or2(1)
             b.p_smart_2or4_null(face_target)
             b.p_smart_1or2(0)
@@ -464,73 +461,63 @@ class PlayerInfoState:
         flag = (2 << 3)
         if instant:
             flag |= (1 << 6)
-        b.p1_alt2(flag)
+        b.p1(flag)
         b.p_smart_1or2(angle)
         return b.to_bytes()
 
     @staticmethod
     def _enc_move_speed(speed):
-        b = JagBuf(capacity=1)
-        b.p1_alt2(speed)
-        return b.to_bytes()
+        return bytes(((128 - speed) & 0xFF,))
 
     def _enc_chat(self):
         text, colour, effect, pattern = self.pending_chat
-        b = JagBuf(capacity=96)
-        b.p2_alt2(((colour & 0xFF) << 8) | (effect & 0xFF))
-        b.p1_alt2(0)                   # mod icon
-        b.p1_alt1(0)                   # auto-typer
-        huff = self.huffman.encode(text)
-        b.p1_alt2(len(huff))
-        for byt in reversed(huff):
-            b.p1(byt)
-        if pattern and 13 <= colour <= 20:
-            for byt in pattern[:colour - 12]:
-                b.p1_alt2(byt)
-        return b.to_bytes()
+        buf = JagBuf(capacity=96)
+        buf.p2_alt1(((colour & 0xFF) << 8) | (effect & 0xFF))
+        buf.p1_alt3(0)
+        buf.p1_alt2(0)
+        huffman = self.huffman.encode(text)
+        buf.p1_alt3(len(huffman))
+        buf.pdata_alt2(huffman[::-1])
+        if 13 <= colour <= 20:
+            length = colour - 12
+            buf.pdata(bytes(pattern or ())[:length].ljust(length, b"\x00"))
+        return buf.to_bytes()
 
     def _enc_headbar(self):
         bar_type, fill = self.pending_headbar
-        b = JagBuf(capacity=8)
-        b.p1_alt1(1)                   # count
-        b.p_smart_1or2(bar_type)
-        b.p_smart_1or2(0)              # start time
-        b.p_smart_1or2(0)              # end time
-        b.p1_alt1(fill & 0xFF)
-        return b.to_bytes()
+        buf = JagBuf(capacity=8)
+        buf.p1_alt3(1)
+        buf.p_smart_1or2(bar_type)
+        buf.p_smart_1or2(0)
+        buf.p_smart_1or2(0)
+        buf.p1(fill & 0xFF)
+        return buf.to_bytes()
 
     def _enc_sequence(self):
-        seq_id, seq_delay = self.pending_seq
-        b = JagBuf(capacity=3)
-        b.p2_alt2(seq_id & 0xFFFF)
-        b.p1(seq_delay & 0xFF)
-        return b.to_bytes()
+        sequence, delay = self.pending_seq
+        return struct.pack(">HB", sequence & 0xFFFF, (-delay) & 0xFF)
 
     def _enc_temp_speed(self):
-        b = JagBuf(capacity=1)
-        b.p1(self.pending_temp_move_speed)
-        return b.to_bytes()
+        return bytes(((self.pending_temp_move_speed + 128) & 0xFF,))
 
     def _enc_appearance(self):
-        app = self._cached_appearance
-        b = JagBuf(capacity=len(app) + 2)
-        b.p1_alt3(len(app))
-        b.pdata_alt2(app)
-        return b.to_bytes()
+        appearance = self._cached_appearance
+        buf = JagBuf(capacity=len(appearance) + 2)
+        buf.p1(len(appearance))
+        buf.pdata_alt2(appearance[::-1])
+        return buf.to_bytes()
 
     def _enc_exact_move(self):
-        """EXACT_MOVE payload — rsprot osrs-239
-        PlayerExactMoveEncoder.kt (10 bytes)."""
-        dx1, dz1, dx2, dz2, d1, d2, direction = self.pending_exact_move
-        b = JagBuf(capacity=10)
-        b.p1(dx1 & 0xFF)
-        b.p1_alt1(dz1 & 0xFF)
-        b.p1_alt2(dx2 & 0xFF)
-        b.p1_alt3(dz2 & 0xFF)
-        b.p2(d1 & 0xFFFF)
-        b.p2_alt1(d2 & 0xFFFF)
-        b.p2_alt3(direction & 0x7FF)
-        return b.to_bytes()
+        dx1, dz1, dx2, dz2, delay1, delay2, direction = self.pending_exact_move
+        buf = JagBuf(capacity=10)
+        buf.p1(dx1)
+        buf.p1_alt3(dz1)
+        buf.p1(dx2)
+        buf.p1_alt3(dz2)
+        buf.p2(delay1)
+        buf.p2_alt3(delay2)
+        buf.p2_alt3(direction & 0x7FF)
+        return buf.to_bytes()
 
     def _assemble_ext(self, blocks):
         """blocks: {flag_bit: data_bytes} → (content_flags, data) with the
@@ -908,38 +895,24 @@ class PlayerInfoState:
 
     # ----- Extended info (byte data appended after bit passes) -----
 
-    # Rev-239 client-side extended info flag constants
-    # (from rsprot osrs-239 PlayerAvatarExtendedInfoDesktopWriter)
-    _EXT_SHORT      = 0x08     # continuation: read 2nd flag byte
-    _EXT_MEDIUM     = 0x800    # continuation: read 3rd flag byte
-    _EXT_APPEARANCE = 0x20
-    _EXT_MOVE_SPEED = 0x400
+    _EXT_SHORT = 0x2
+    _EXT_MEDIUM = 0x400
+    _EXT_APPEARANCE = 0x1
+    _EXT_MOVE_SPEED = 0x4000
     _EXT_TEMP_SPEED = 0x1000
-    _EXT_CHAT       = 0x100
-    _EXT_SEQUENCE   = 0x40
-    _EXT_HITMARKS   = 0x40000   # combat hitsplats — 3rd flag byte
-    _EXT_HEADBARS   = 0x10000   # health bar — 3rd flag byte
-    _EXT_FACE       = 0x1       # face pathing entity — 1st flag byte
-    _EXT_EXACT_MOVE = 0x4000    # forced-movement visual arc — 2nd flag
-                                # byte (rsprot osrs-239 DesktopWriter)
-
-    # Canonical rev-239 block WRITE order (rsprot DesktopWriter
-    # pExtendedInfo, restricted to the blocks we emit). _assemble_ext
-    # concatenates data in this order so it always matches the client's
-    # flag-driven read order.
-    _EXT_BLOCK_ORDER = (_EXT_HITMARKS, _EXT_FACE, _EXT_MOVE_SPEED,
-                        _EXT_CHAT, _EXT_HEADBARS, _EXT_SEQUENCE,
-                        _EXT_TEMP_SPEED, _EXT_APPEARANCE,
-                        _EXT_EXACT_MOVE)
+    _EXT_CHAT = 0x2000
+    _EXT_SEQUENCE = 0x20
+    _EXT_HITMARKS = 0x10000
+    _EXT_HEADBARS = 0x20000
+    _EXT_FACE = 0x80
+    _EXT_EXACT_MOVE = 0x8000
+    _EXT_BLOCK_ORDER = (
+        _EXT_APPEARANCE, _EXT_CHAT, _EXT_MOVE_SPEED, _EXT_HEADBARS,
+        _EXT_HITMARKS, _EXT_TEMP_SPEED, _EXT_EXACT_MOVE, _EXT_FACE, _EXT_SEQUENCE,
+    )
 
     def _write_extended_info(self, buf):
-        """Append extended info blocks for all flagged players.
-
-        Rev-239 write order (rsprot DesktopWriter.pExtendedInfo):
-          HITMARKS, PLAYER_RESET, FACE, *MOVE_SPEED*, SPOTANIM, CHAT,
-          TRANSPARENCY, TINTING, HEADBARS, SAY, SEQUENCE,
-          *TEMP_MOVE_SPEED*, *APPEARANCE*, EXACT_MOVE, FREEZE
-        """
+        """Append extended info blocks for all flagged players."""
         for idx in self._extended_info_indices:
             if idx == self.local_index:
                 self._write_local_extended_info(buf)
@@ -947,109 +920,31 @@ class PlayerInfoState:
                 self._write_other_extended_info(buf, idx)
 
     def _write_local_extended_info(self, buf):
-        """Write extended info for the LOCAL player (existing logic)."""
-        flag = 0
-        if self.pending_move_speed >= 0:
-            flag |= self._EXT_MOVE_SPEED
-        if self.pending_temp_move_speed >= 0:
-            flag |= self._EXT_TEMP_SPEED
+        blocks = {}
         if self.needs_appearance:
-            flag |= self._EXT_APPEARANCE
+            self._cached_appearance = self._build_appearance()
+            blocks[self._EXT_APPEARANCE] = self._enc_appearance()
         if self.pending_chat is not None and self.huffman is not None:
-            flag |= self._EXT_CHAT
-        if self.pending_seq is not None:
-            flag |= self._EXT_SEQUENCE
-        if self.pending_exact_move is not None:
-            flag |= self._EXT_EXACT_MOVE
-        if self.pending_hitsplats:
-            flag |= self._EXT_HITMARKS
-        if self.pending_headbar is not None:
-            flag |= self._EXT_HEADBARS
-        if self.pending_face_entity is not None:
-            flag |= self._EXT_FACE
-        elif self.pending_face_angle is not None:
-            flag |= self._EXT_FACE   # Kind.Angle (face-square resolution)
-
-        if flag == 0:
-            return
-
-        if flag & ~0xFF:
-            flag |= self._EXT_SHORT
-        if flag & ~0xFFFF:
-            flag |= self._EXT_MEDIUM
-
-        buf.p1(flag & 0xFF)
-        if flag & self._EXT_SHORT:
-            buf.p1((flag >> 8) & 0xFF)
-        if flag & self._EXT_MEDIUM:
-            buf.p1((flag >> 16) & 0xFF)
-
-        if flag & self._EXT_HITMARKS:
-            buf.p1_alt3(len(self.pending_hitsplats) & 0xFF)
-            for h_type, h_value, h_delay in self.pending_hitsplats:
-                buf.p_smart_1or2(h_type)
-                buf.p_smart_1or2(h_value)
-                buf.p_smart_1or2(h_delay)
-                buf.p_smart_1or2(4)
-
-        if flag & self._EXT_FACE:
-            if self.pending_face_entity is None:
-                # Kind.Angle, smooth turn — the tick-path twin of
-                # _compute_ext_info's angle emission (observers copy
-                # that buffer; the LOCAL writer re-encodes inline).
-                buf.p1_alt2(2 << 3)
-                buf.p_smart_1or2(self.pending_face_angle)
-            elif self.pending_face_entity < 0:
-                buf.p1_alt2(3 << 3)
-            else:
-                buf.p1_alt2(0)
-                buf.p_smart_1or2(1)
-                buf.p_smart_2or4_null(self.pending_face_entity)
-                buf.p_smart_1or2(0)
-
+            blocks[self._EXT_CHAT] = self._enc_chat()
         if self.pending_move_speed >= 0:
-            buf.p1_alt2(self.pending_move_speed)
-
-        if flag & self._EXT_CHAT:
-            text, colour, effect, pattern = self.pending_chat
-            buf.p2_alt2(((colour & 0xFF) << 8) | (effect & 0xFF))
-            buf.p1_alt2(0)
-            buf.p1_alt1(0)
-            huff = self.huffman.encode(text)
-            buf.p1_alt2(len(huff))
-            for b in reversed(huff):
-                buf.p1(b)
-            if pattern and 13 <= colour <= 20:
-                for b in pattern[:colour - 12]:
-                    buf.p1_alt2(b)
-
-        if flag & self._EXT_HEADBARS:
-            bar_type, fill = self.pending_headbar
-            buf.p1_alt1(1)
-            buf.p_smart_1or2(bar_type)
-            buf.p_smart_1or2(0)
-            buf.p_smart_1or2(0)
-            buf.p1_alt1(fill & 0xFF)
-
-        if self.pending_seq is not None:
-            seq_id, seq_delay = self.pending_seq
-            buf.p2_alt2(seq_id & 0xFFFF)
-            buf.p1(seq_delay & 0xFF)
-
+            blocks[self._EXT_MOVE_SPEED] = self._enc_move_speed(self.pending_move_speed)
+        if self.pending_headbar is not None:
+            blocks[self._EXT_HEADBARS] = self._enc_headbar()
+        if self.pending_hitsplats:
+            blocks[self._EXT_HITMARKS] = self._enc_hitmarks()
         if self.pending_temp_move_speed >= 0:
-            buf.p1(self.pending_temp_move_speed)
-
-        if self.needs_appearance:
-            appearance_data = self._build_appearance()
-            self._cached_appearance = appearance_data
-            buf.p1_alt3(len(appearance_data))
-            buf.pdata_alt2(appearance_data)
-            # NOTE: do NOT clear needs_appearance here — other observers
-            # check it to know they need to re-send appearance.
-            # Cleared in clear_pending() after all Phase 2 encoding.
-
+            blocks[self._EXT_TEMP_SPEED] = self._enc_temp_speed()
         if self.pending_exact_move is not None:
-            buf.pdata(self._enc_exact_move())
+            blocks[self._EXT_EXACT_MOVE] = self._enc_exact_move()
+        if self.pending_face_entity is not None:
+            blocks[self._EXT_FACE] = self._enc_face(self.pending_face_entity)
+        elif self.pending_face_angle is not None:
+            blocks[self._EXT_FACE] = self._enc_face_angle(self.pending_face_angle, instant=False)
+        if self.pending_seq is not None:
+            blocks[self._EXT_SEQUENCE] = self._enc_sequence()
+        flags, payload = self._assemble_ext(blocks)
+        self._write_flag_bytes(buf, flags)
+        buf.pdata(payload)
 
     def _write_other_extended_info(self, buf, idx):
         """Write extended info for ANOTHER player by copying their
@@ -1190,121 +1085,13 @@ class PlayerInfoState:
         return ab.to_bytes()
 
 
-class PlayerInfoState243(PlayerInfoState):
-    """Revision 243 desktop extended info (RSProx PlayerInfoClient)."""
-
-    _EXT_SHORT = 0x2
-    _EXT_MEDIUM = 0x400
-    _EXT_APPEARANCE = 0x1
-    _EXT_MOVE_SPEED = 0x4000
-    _EXT_TEMP_SPEED = 0x1000
-    _EXT_CHAT = 0x2000
-    _EXT_SEQUENCE = 0x20
-    _EXT_HITMARKS = 0x10000
-    _EXT_HEADBARS = 0x20000
-    _EXT_FACE = 0x80
-    _EXT_EXACT_MOVE = 0x8000
-    _EXT_BLOCK_ORDER = (
-        _EXT_APPEARANCE, _EXT_CHAT, _EXT_MOVE_SPEED, _EXT_HEADBARS,
-        _EXT_HITMARKS, _EXT_TEMP_SPEED, _EXT_EXACT_MOVE, _EXT_FACE, _EXT_SEQUENCE,
-    )
-
-    def _enc_appearance(self):
-        appearance = self._cached_appearance
-        buf = JagBuf(capacity=len(appearance) + 2)
-        buf.p1(len(appearance))
-        buf.pdata_alt2(appearance[::-1])
-        return buf.to_bytes()
-
-    @staticmethod
-    def _enc_move_speed(speed):
-        return bytes(((128 - speed) & 0xFF,))
-
-    def _enc_temp_speed(self):
-        return bytes(((self.pending_temp_move_speed + 128) & 0xFF,))
-
-    def _enc_sequence(self):
-        sequence, delay = self.pending_seq
-        return struct.pack(">HB", sequence & 0xFFFF, (-delay) & 0xFF)
-
-    @staticmethod
-    def _enc_face(face_target):
-        old = PlayerInfoState._enc_face(face_target)
-        return bytes(((-old[0]) & 0xFF,)) + old[1:]
-
-    @staticmethod
-    def _enc_face_angle(angle, instant=True):
-        old = PlayerInfoState._enc_face_angle(angle, instant)
-        return bytes(((-old[0]) & 0xFF,)) + old[1:]
-
-    def _enc_headbar(self):
-        bar_type, fill = self.pending_headbar
-        buf = JagBuf(capacity=8)
-        buf.p1_alt3(1)
-        buf.p_smart_1or2(bar_type)
-        buf.p_smart_1or2(0)
-        buf.p_smart_1or2(0)
-        buf.p1(fill & 0xFF)
-        return buf.to_bytes()
-
-    def _enc_chat(self):
-        text, colour, effect, pattern = self.pending_chat
-        buf = JagBuf(capacity=96)
-        buf.p2_alt1(((colour & 0xFF) << 8) | (effect & 0xFF))
-        buf.p1_alt3(0)
-        buf.p1_alt2(0)
-        huffman = self.huffman.encode(text)
-        buf.p1_alt3(len(huffman))
-        buf.pdata_alt2(huffman[::-1])
-        if 13 <= colour <= 20:
-            length = colour - 12
-            buf.pdata(bytes(pattern or ())[:length].ljust(length, b"\x00"))
-        return buf.to_bytes()
-
-    def _enc_exact_move(self):
-        dx1, dz1, dx2, dz2, delay1, delay2, direction = self.pending_exact_move
-        buf = JagBuf(capacity=10)
-        buf.p1(dx1)
-        buf.p1_alt3(dz1)
-        buf.p1(dx2)
-        buf.p1_alt3(dz2)
-        buf.p2(delay1)
-        buf.p2_alt3(delay2)
-        buf.p2_alt3(direction & 0x7FF)
-        return buf.to_bytes()
-
-    def _write_local_extended_info(self, buf):
-        blocks = {}
-        if self.needs_appearance:
-            self._cached_appearance = self._build_appearance()
-            blocks[self._EXT_APPEARANCE] = self._enc_appearance()
-        if self.pending_chat is not None and self.huffman is not None:
-            blocks[self._EXT_CHAT] = self._enc_chat()
-        if self.pending_move_speed >= 0:
-            blocks[self._EXT_MOVE_SPEED] = self._enc_move_speed(self.pending_move_speed)
-        if self.pending_headbar is not None:
-            blocks[self._EXT_HEADBARS] = self._enc_headbar()
-        if self.pending_hitsplats:
-            blocks[self._EXT_HITMARKS] = self._enc_hitmarks()
-        if self.pending_temp_move_speed >= 0:
-            blocks[self._EXT_TEMP_SPEED] = self._enc_temp_speed()
-        if self.pending_exact_move is not None:
-            blocks[self._EXT_EXACT_MOVE] = self._enc_exact_move()
-        if self.pending_face_entity is not None:
-            blocks[self._EXT_FACE] = self._enc_face(self.pending_face_entity)
-        elif self.pending_face_angle is not None:
-            blocks[self._EXT_FACE] = self._enc_face_angle(self.pending_face_angle, instant=False)
-        if self.pending_seq is not None:
-            blocks[self._EXT_SEQUENCE] = self._enc_sequence()
-        flags, payload = self._assemble_ext(blocks)
-        self._write_flag_bytes(buf, flags)
-        buf.pdata(payload)
+# Keep the revision-specific import name for existing callers.
+PlayerInfoState243 = PlayerInfoState
 
 
 # ===================================================================
 #  TICK PACKETS — SET_ACTIVE_WORLD + SET_NPC_UPDATE_ORIGIN +
 #                 PLAYER_INFO + NPC_INFO + SERVER_TICK_END
-#  (Same structure as r239, just using updated opcode tuples)
 # ===================================================================
 
 def build_tick_packets(writer, player_info_state, coord_x, coord_z, level=0,
@@ -1323,10 +1110,6 @@ def build_tick_packets(writer, player_info_state, coord_x, coord_z, level=0,
     recentre (sailing SL4). Encodes REBUILD_NORMAL_V2 in the
     capture slot: after this tick's root SET_ACTIVE_WORLD,
     before SET_NPC_UPDATE_ORIGIN."""
-    revision = getattr(writer, "revision", 239)
-    tick_prot = server_prot_for_revision(revision)
-    small_npc_prot = tick_prot.NPC_INFO_SMALL_V6 if revision == 243 else tick_prot.NPC_INFO_SMALL_V5
-    large_npc_prot = tick_prot.NPC_INFO_LARGE_V6 if revision == 243 else tick_prot.NPC_INFO_LARGE_V5
     packets = bytearray()
     logger.info(
         f"[{tick_context}] build_tick_packets start "
@@ -1337,7 +1120,7 @@ def build_tick_packets(writer, player_info_state, coord_x, coord_z, level=0,
     saw_payload = bytearray(3)
     struct.pack_into(">H", saw_payload, 0, 0)
     saw_payload[2] = level & 0xFF
-    packets.extend(writer.send_raw(tick_prot.SET_ACTIVE_WORLD_V2, saw_payload,
+    packets.extend(writer.send_raw(ServerProt.SET_ACTIVE_WORLD_V2, saw_payload,
                                     context=f"{tick_context}:SET_ACTIVE_WORLD"))
 
     # 1b. REBUILD_NORMAL_V2 (sailing SL4) — mid-sail root recentre.
@@ -1349,7 +1132,7 @@ def build_tick_packets(writer, player_info_state, coord_x, coord_z, level=0,
     #     passes that as build_center_x/z.
     if root_rebuild is not None:
         packets.extend(writer.send_raw(
-            ServerProt243.REBUILD_NORMAL_V2,
+            ServerProt.REBUILD_NORMAL_V2,
             encode_rebuild_normal_v2(*root_rebuild),
             context=f"{tick_context}:REBUILD_NORMAL_MIDSAIL"))
 
@@ -1358,7 +1141,7 @@ def build_tick_packets(writer, player_info_state, coord_x, coord_z, level=0,
     we_pending = getattr(player_info_state, '_we_pending', None)
     if we_pending is not None:
         we_info_payload = we_pending[0]
-        packets.extend(writer.send_raw(tick_prot.WORLDENTITY_INFO_V7,
+        packets.extend(writer.send_raw(ServerProt.WORLDENTITY_INFO_V7,
                         we_info_payload, context=f"{tick_context}:WORLDENTITY_INFO"))
 
     # 3. SET_NPC_UPDATE_ORIGIN — player position relative to the build area.
@@ -1371,7 +1154,7 @@ def build_tick_packets(writer, player_info_state, coord_x, coord_z, level=0,
     origin_x = coord_x - build_x
     origin_z = coord_z - build_z
     nuo_payload = bytes([origin_x & 0xFF, origin_z & 0xFF])
-    packets.extend(writer.send_raw(tick_prot.SET_NPC_UPDATE_ORIGIN, nuo_payload,
+    packets.extend(writer.send_raw(ServerProt.SET_NPC_UPDATE_ORIGIN, nuo_payload,
                                     context=f"{tick_context}:NPC_UPDATE_ORIGIN"))
 
     # 2b. Per-tick WORLDENTITY_INFO (sailing SL1) — capture order on
@@ -1386,14 +1169,14 @@ def build_tick_packets(writer, player_info_state, coord_x, coord_z, level=0,
 
     # 3. PLAYER_INFO
     pi_payload = player_info_state.encode_tick()
-    packets.extend(writer.send_raw(tick_prot.PLAYER_INFO, pi_payload,
+    packets.extend(writer.send_raw(ServerProt.PLAYER_INFO, pi_payload,
                                     context=f"{tick_context}:PLAYER_INFO"))
 
     # 4. NPC_INFO (small or large V5, payload from npc_info.py)
     if npc_info is not None:
         ni_payload, ni_prot = npc_info
     else:
-        ni_payload, ni_prot = encode_npc_info_empty(), small_npc_prot
+        ni_payload, ni_prot = EMPTY_NPC_INFO, ServerProt.NPC_INFO_SMALL_V6
     packets.extend(writer.send_raw(ni_prot, ni_payload,
                                     context=f"{tick_context}:NPC_INFO"))
 
@@ -1411,7 +1194,7 @@ def build_tick_packets(writer, player_info_state, coord_x, coord_z, level=0,
             saw_entity = bytearray(3)
             struct.pack_into(">H", saw_entity, 0, we_index)
             saw_entity[2] = 1  # level (boat deck is plane 1)
-            packets.extend(writer.send_raw(tick_prot.SET_ACTIVE_WORLD_V2,
+            packets.extend(writer.send_raw(ServerProt.SET_ACTIVE_WORLD_V2,
                             saw_entity, context=f"{tick_context}:SET_ACTIVE_WORLD_ENTITY"))
 
             # 5b. SET_NPC_UPDATE_ORIGIN — wire bytes (0x00, 0x00). The
@@ -1422,12 +1205,12 @@ def build_tick_packets(writer, player_info_state, coord_x, coord_z, level=0,
             #     would crash the transcriber (16383+255 > 16384). Decode:
             #     base = fresh world's (0,0) + origin → NPC add deltas are
             #     entity-local coords.
-            packets.extend(writer.send_raw(tick_prot.SET_NPC_UPDATE_ORIGIN,
+            packets.extend(writer.send_raw(ServerProt.SET_NPC_UPDATE_ORIGIN,
                             bytes([0x00, 0x00]),
                             context=f"{tick_context}:NPC_ORIGIN_ENTITY"))
 
             # 5c. REBUILD_WORLDENTITY — zone data (NOW in entity context)
-            packets.extend(writer.send_raw(tick_prot.REBUILD_WORLDENTITY_V4,
+            packets.extend(writer.send_raw(ServerProt.REBUILD_WORLDENTITY_V4,
                             we_rebuild_payload,
                             context=f"{tick_context}:REBUILD_WORLDENTITY"))
 
@@ -1435,8 +1218,8 @@ def build_tick_packets(writer, player_info_state, coord_x, coord_z, level=0,
             #     producer supplied none). Capture tick 18: the add sits
             #     exactly here, after REBUILD, before the zone updates.
             ni_entity = (we_npc_payload if we_npc_payload is not None
-                         else encode_npc_info_empty())
-            packets.extend(writer.send_raw(large_npc_prot,
+                         else EMPTY_NPC_INFO)
+            packets.extend(writer.send_raw(ServerProt.NPC_INFO_LARGE_V6,
                             ni_entity,
                             context=f"{tick_context}:NPC_INFO_ENTITY"))
 
@@ -1450,7 +1233,7 @@ def build_tick_packets(writer, player_info_state, coord_x, coord_z, level=0,
 
             # 5e. Switch back to root world before TICK_END — zone resets
             #     after TICK_END are processed in the active world context.
-            packets.extend(writer.send_raw(tick_prot.SET_ACTIVE_WORLD_V2,
+            packets.extend(writer.send_raw(ServerProt.SET_ACTIVE_WORLD_V2,
                             saw_payload,  # reuse root world payload from step 1
                             context=f"{tick_context}:SET_ACTIVE_WORLD_ROOT"))
 
@@ -1477,19 +1260,19 @@ def build_tick_packets(writer, player_info_state, coord_x, coord_z, level=0,
             struct.pack_into(">H", saw_sec, 0, sec_index)
             saw_sec[2] = 1  # boat deck plane
             packets.extend(writer.send_raw(
-                tick_prot.SET_ACTIVE_WORLD_V2, saw_sec,
+                ServerProt.SET_ACTIVE_WORLD_V2, saw_sec,
                 context=f"{tick_context}:SET_ACTIVE_WORLD_OBS"))
             cur_entity = sec_index
             packets.extend(writer.send_raw(
-                tick_prot.SET_NPC_UPDATE_ORIGIN, bytes([0x00, 0x00]),
+                ServerProt.SET_NPC_UPDATE_ORIGIN, bytes([0x00, 0x00]),
                 context=f"{tick_context}:NPC_ORIGIN_OBS"))
             packets.extend(writer.send_raw(
-                tick_prot.REBUILD_WORLDENTITY_V4, sec_rebuild,
+                ServerProt.REBUILD_WORLDENTITY_V4, sec_rebuild,
                 context=f"{tick_context}:REBUILD_WORLDENTITY_OBS"))
             ni_obs = (sec_npc if sec_npc is not None
-                      else encode_npc_info_empty())
+                      else EMPTY_NPC_INFO)
             packets.extend(writer.send_raw(
-                large_npc_prot, ni_obs,
+                ServerProt.NPC_INFO_LARGE_V6, ni_obs,
                 context=f"{tick_context}:NPC_INFO_OBS"))
             for we_prot, we_payload, we_ctx in sec_zone_packets:
                 packets.extend(writer.send_raw(we_prot, we_payload,
@@ -1500,7 +1283,7 @@ def build_tick_packets(writer, player_info_state, coord_x, coord_z, level=0,
                 struct.pack_into(">H", saw_ev, 0, ev_index)
                 saw_ev[2] = 1
                 packets.extend(writer.send_raw(
-                    tick_prot.SET_ACTIVE_WORLD_V2, saw_ev,
+                    ServerProt.SET_ACTIVE_WORLD_V2, saw_ev,
                     context=f"{tick_context}:SET_ACTIVE_WORLD_OBS"))
                 cur_entity = ev_index
             for we_prot, we_payload, we_ctx in ev_packets:
@@ -1508,12 +1291,12 @@ def build_tick_packets(writer, player_info_state, coord_x, coord_z, level=0,
                                 context=f"{tick_context}:{we_ctx}"))
         player_info_state._we_sections = []
         player_info_state._we_events = []
-        packets.extend(writer.send_raw(tick_prot.SET_ACTIVE_WORLD_V2,
+        packets.extend(writer.send_raw(ServerProt.SET_ACTIVE_WORLD_V2,
                         saw_payload,
                         context=f"{tick_context}:SET_ACTIVE_WORLD_ROOT"))
 
     # 6. SERVER_TICK_END
-    packets.extend(writer.send_raw(tick_prot.SERVER_TICK_END, b"",
+    packets.extend(writer.send_raw(ServerProt.SERVER_TICK_END, b"",
                                     context=f"{tick_context}:TICK_END"))
 
     return bytes(packets)
@@ -1545,7 +1328,7 @@ if __name__ == "__main__":
     print(f"PlayerInfo tick 1: {len(pi1)} bytes")
     assert len(pi1) > 3, f"Tick 1 must include appearance data, got {len(pi1)}B"
     assert not pis.needs_appearance, "needs_appearance should be False after clear_pending"
-    assert pi1[3] == 0x20, f"Expected ext info flag 0x20 at byte 3, got 0x{pi1[3]:02x}"
+    assert pi1[3] == 0x01, f"Expected ext info flag 0x01 at byte 3, got 0x{pi1[3]:02x}"
     print(f"  {len(pi1)}B with appearance ✓")
 
     # Test player info — tick 2 (stationary, no appearance)
@@ -1574,12 +1357,12 @@ if __name__ == "__main__":
     assert len(pi4) == 3
 
     # Smoke test build_tick_packets — empty world, no ISAAC scrambling
-    from net.packet_framing import PacketWriter
+    from net.protocol_defs_r243 import PacketWriter243
 
     class FakeIsaac:
         def next_int(self): return 0
 
-    pw = PacketWriter(FakeIsaac())
+    pw = PacketWriter243(FakeIsaac())
     pis2 = PlayerInfoState(local_player_index=1, username="TestBot")
     pis2.prepare_tick()
     tick = build_tick_packets(pw, pis2, 3222, 3218, 0,
