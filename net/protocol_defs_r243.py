@@ -5,10 +5,7 @@ The wire tables are independent of the revision-specific payload codecs.
 """
 
 
-import logging
-
-from net.packet_framing import PacketWriter, VAR_BYTE, VAR_SHORT
-from net.protocol_defs_r239 import ServerProt as ServerProt239
+from net.packet_framing import VAR_BYTE, VAR_SHORT
 
 
 class ServerPacket(tuple):
@@ -315,27 +312,26 @@ class ClientProt:
         }
 
 
-def server_prot_for_revision(revision):
-    """Select the desktop server packet table."""
-    if revision == 243:
-        return ServerProt
-    return ServerProt239
+if __name__ == "__main__":
+    from net.packet_framing import PacketWriter
+    from net.rebuild_r243 import build_gpi_init_block, encode_rebuild_login_v2
 
+    assert ServerProt.REBUILD_NORMAL_V2 == (25, VAR_SHORT)
+    assert ServerProt.NPC_INFO_SMALL_V6 == (147, VAR_SHORT)
+    assert ServerProt.WORLDENTITY_INFO_V7 == (144, VAR_SHORT)
+    assert ClientProt.MOVE_GAMECLICK == (47, VAR_BYTE)
 
-logger = logging.getLogger("rsprox.protocol243")
+    gpi = build_gpi_init_block(1, 3222, 3200)
+    assert len(gpi) == (30 + 2046 * 18 + 7) // 8
+    assert encode_rebuild_login_v2(1, 3222, 3200) == gpi + bytes.fromhex("800001121001")
 
+    class FakeIsaac:
+        def next_int(self):
+            return 0
 
-class PacketWriter243(PacketWriter):
-    """Writes native revision 243 packets."""
-
-    def __init__(self, isaac_cipher):
-        super().__init__(isaac_cipher, revision=243)
-        self._unsupported_packets = set()
-
-    def send_raw(self, prot_tuple, payload, context=""):
-        if isinstance(prot_tuple, ServerPacket):
-            return super().send_raw(prot_tuple, payload, context)
-        if prot_tuple not in self._unsupported_packets:
-            logger.warning("Revision 243 packet %s is unported (%s)", prot_tuple[0], context)
-            self._unsupported_packets.add(prot_tuple)
-        return b""
+    writer = PacketWriter(FakeIsaac())
+    assert writer.write_packet(128, 8, bytes(8)) == b"\x80\x80" + bytes(8)
+    assert writer.send_raw(ServerProt.CAM_ROTATETO_COORDINATE_V3, bytes(11)) == (
+        b"\x80\x8e" + bytes(11)
+    )
+    print("Revision 243 protocol self-tests passed.")
