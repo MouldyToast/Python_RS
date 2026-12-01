@@ -613,8 +613,7 @@ def _prepare_shipyard_entity(session, boat_type):
     # Boat HP NPC
     hp_x, hp_z, _hp_lvl = boat_type.hp_npc_pos
     we_npc = encode_npc_info_we_add(boat_type.hp_npc_index,
-                                    boat_type.hp_npc_id, hp_x, hp_z,
-                                    revision=getattr(getattr(session, "packet_writer", None), "revision", 239))
+                                    boat_type.hp_npc_id, hp_x, hp_z)
 
     # Deck locs with SHIPYARD opflags + sound replacements
     boat_slot = getattr(session, "_shipyard_boat_slot", 1)
