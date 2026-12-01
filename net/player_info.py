@@ -27,9 +27,10 @@ import struct
 import logging
 import math as _math
 
-from net.protocol_defs_r243 import server_prot_for_revision
+from net.protocol_defs_r243 import ServerProt as ServerProt243, server_prot_for_revision
 from net.packet_framing import JagBuf, PROTOCOL_CAPACITY, WAS_STATIONARY, IS_STATIONARY
-from net.protocol_defs_r239 import ServerProt, encode_npc_info_empty, encode_rebuild_normal_v2
+from net.protocol_defs_r239 import ServerProt, encode_npc_info_empty
+from net.rebuild_r243 import encode_rebuild_normal_v2
 
 # Same logger name as protocol_defs_r239 — existing log filtering and
 # grep habits over "rsprox.gameserver" keep seeing tick traffic.
@@ -1348,8 +1349,8 @@ def build_tick_packets(writer, player_info_state, coord_x, coord_z, level=0,
     #     passes that as build_center_x/z.
     if root_rebuild is not None:
         packets.extend(writer.send_raw(
-            tick_prot.REBUILD_NORMAL_V2,
-            encode_rebuild_normal_v2(*root_rebuild, revision=revision),
+            ServerProt243.REBUILD_NORMAL_V2,
+            encode_rebuild_normal_v2(*root_rebuild),
             context=f"{tick_context}:REBUILD_NORMAL_MIDSAIL"))
 
     # 2. WORLDENTITY_INFO — if a world entity was added this tick (boarding).
