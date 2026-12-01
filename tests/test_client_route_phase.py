@@ -49,7 +49,7 @@ class ClientRoutePhaseTest(unittest.IsolatedAsyncioTestCase):
             input_process=Mock(process=read_input),
             main_process=SimpleNamespace(
                 map_loader=SimpleNamespace(find_path=find_path), process=player_main),
-            post_tick_process=Mock(process_post_tick=AsyncMock()),
+            post_tick_process=Mock(process=AsyncMock()),
             players={1: player},
         )
         with (

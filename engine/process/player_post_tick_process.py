@@ -9,7 +9,7 @@ in order by GameCycle (which now reads like GameCycle.kt):
                                    registry.prepare()
   process_post_tick(active, t)   — per player: encode & send (the
                                    moved GameServer._process_tick_encode,
-                                   now ``process``), then the zone
+                                   now ``_encode_player``), then the zone
                                    processor (transient flush + newly-
                                    visible reset/replay)
   clean_up_pending_updates(active) — clear one-shot player-info state;
@@ -21,8 +21,6 @@ in order by GameCycle (which now reads like GameCycle.kt):
                                    registry positions for next tick's
                                    delta computation
 
-``process(session, tick)`` is GameServer._process_tick_encode moved
-verbatim (collaborator names npc_world / logout_process preserved).
 """
 import logging
 
@@ -37,11 +35,20 @@ MAX_PENDING_OUTPUT_BYTES = 256 * 1024
 
 class PlayerPostTickProcess:
     def __init__(self, npc_world, zone_processor, player_registry,
-                 logout_process):
+                 logout_process, bus=None):
         self.npc_world = npc_world
         self.zone_processor = zone_processor
         self.player_registry = player_registry
         self.logout_process = logout_process
+        self.bus = bus
+
+    async def process(self, active, tick):
+        self.update_protocol_info(active)
+        if self.bus is not None:
+            self.bus.publish_unbound("update_info", tick=tick)
+        await self.process_post_tick(active, tick)
+        self.clean_up_pending_updates(active)
+        self.finalize_post_tick()
 
     # ------------------------------------------------------------------
     # Step 1 — updateProtocolInfo
@@ -88,7 +95,7 @@ class PlayerPostTickProcess:
         (PlayerZoneUpdateProcessor.kt)."""
         for session in active:
             try:
-                await self.process(session, tick)
+                await self._encode_player(session, tick)
                 if not session.logged_in:
                     continue
                 self.zone_processor.process(session)
@@ -99,7 +106,7 @@ class PlayerPostTickProcess:
             except Exception as e:
                 logger.error(f"Tick encode error for {session.username}: {e}")
 
-    async def process(self, session, tick: int):  # session: game_server.PlayerSession
+    async def _encode_player(self, session, tick: int):  # session: game_server.PlayerSession
         """Phase 2: encode and send packets (reads shared world state).
 
         Runs for ALL players after all game logic is done, so every

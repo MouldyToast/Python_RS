@@ -38,7 +38,7 @@ class CycleClockAndLogoutTest(unittest.IsolatedAsyncioTestCase):
             logout_process=logout,
             input_process=Mock(process=player_input),
             main_process=Mock(process=player_main),
-            post_tick_process=Mock(process_post_tick=player_post_tick),
+            post_tick_process=Mock(process=player_post_tick),
             players=players,
         )
         await cycle.run_cycle()

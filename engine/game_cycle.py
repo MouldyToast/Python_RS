@@ -5,6 +5,7 @@ import logging
 from typing import Optional
 
 from engine.process.player_route_request_process import PlayerRouteRequestProcess
+from engine.process.world_post_tick_process import WorldPostTickProcess
 
 logger = logging.getLogger(__name__)
 
@@ -14,9 +15,10 @@ class GameCycle:
 
     def __init__(self, npc_world, loc_world, logout_process,
                  input_process, main_process, post_tick_process,
-                 players, login_process=None):
+                 players, login_process=None, bus=None):
         self.npc_world = npc_world
-        self.loc_world = loc_world
+        self.world_post_tick_process = WorldPostTickProcess(loc_world)
+        self.bus = bus
         self.logout_process = logout_process
         self.login_process = login_process
         self.input_process = input_process
@@ -56,9 +58,15 @@ class GameCycle:
 
     async def run_cycle(self):
         """Advance one production cycle without waiting for the scheduler."""
+        if self.bus is not None:
+            self.bus.publish_unbound("start_cycle", tick=self.tick)
         active = await self._pre_tick()
         self.tick += 1
+        if self.bus is not None:
+            self.bus.publish_unbound("late_cycle", tick=self.tick)
         await self._post_tick(active)
+        if self.bus is not None:
+            self.bus.publish_unbound("end_cycle", tick=self.tick)
 
     async def _pre_tick(self):
         from api.instances.instance_manager import get_instance_manager
@@ -100,15 +108,5 @@ class GameCycle:
         return [session for session in active if session.logged_in]
 
     async def _post_tick(self, active):
-        from engine.game.ground_obj import get_ground_objs
-
-        # Finish shared world updates before any observer encodes the cycle.
-        self.loc_world.process_reverts(self.tick, active)
-        ground_objs = get_ground_objs()
-        if ground_objs is not None:
-            ground_objs.tick(self.tick)
-
-        self.post_tick_process.update_protocol_info(active)
-        await self.post_tick_process.process_post_tick(active, self.tick)
-        self.post_tick_process.clean_up_pending_updates(active)
-        self.post_tick_process.finalize_post_tick()
+        self.world_post_tick_process.process(active, self.tick)
+        await self.post_tick_process.process(active, self.tick)

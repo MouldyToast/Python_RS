@@ -1047,6 +1047,7 @@ class GameServer:
             zone_processor=self.zone_processor,
             player_registry=self.player_registry,
             logout_process=self.logout_process,
+            bus=self.bus,
         )
 
     def allocate_player_index(self) -> int:
@@ -1123,6 +1124,7 @@ class GameServer:
                 post_tick_process=self.post_tick_process,
                 players=self._players,
                 login_process=self.login_process,
+                bus=self.bus,
             )
         await self.game_cycle.start()
 

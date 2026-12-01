@@ -50,7 +50,7 @@ class CycleLoginTest(unittest.IsolatedAsyncioTestCase):
         inputs = Mock()
         main = Mock(process=AsyncMock())
         cycle = GameCycle(Mock(), Mock(), logout, inputs, main,
-                          Mock(process_post_tick=post_tick), players, login)
+                          Mock(process=post_tick), players, login)
         await cycle.run_cycle()
         await asyncio.sleep(0)
 
