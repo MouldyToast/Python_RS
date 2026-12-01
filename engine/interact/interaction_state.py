@@ -13,6 +13,7 @@ OpenRune's ``interacted && !apRangeCalled`` semantics.
 """
 
 from dataclasses import dataclass, field
+from typing import Callable
 
 # OpenRune PathingEntity.DEFAULT_AP_RANGE = 10
 DEFAULT_AP_RANGE = 10
@@ -57,6 +58,9 @@ class InteractionState:
     # ── Per-tick state (reset by the processor each tick) ──
     interacted: bool = False
     persist: bool = False
+
+    target_is_present: Callable[[], bool] | None = field(
+        default=None, repr=False, compare=False)
 
     @property
     def completed(self):
