@@ -14,10 +14,11 @@ class GameCycle:
 
     def __init__(self, npc_world, loc_world, logout_process,
                  input_process, main_process, post_tick_process,
-                 players):
+                 players, login_process=None):
         self.npc_world = npc_world
         self.loc_world = loc_world
         self.logout_process = logout_process
+        self.login_process = login_process
         self.input_process = input_process
         self.main_process = main_process
         self.route_request_process = PlayerRouteRequestProcess(
@@ -94,6 +95,8 @@ class GameCycle:
         integrate_boats(active, self.tick)
         # Remove logged-out players from the registry before observer updates.
         self.logout_process.process()
+        if self.login_process is not None:
+            active.extend(self.login_process.process())
         return [session for session in active if session.logged_in]
 
     async def _post_tick(self, active):

@@ -231,11 +231,7 @@ class PlayerSession:
     packet_reader: object = None
     player_info_state: object = None
     rebuild_sent: bool = False
-    fully_ready: bool = False   # True only once add_player() has completely
-                                # finished (REBUILD_LOGIN + IF_OPENTOP + the
-                                # initial tick all sent). The tick loop must
-                                # not touch this session before then — see
-                                # _process_tick.
+    fully_ready: bool = False   # Set by the cycle after initial login packets drain.
     ticks_sent: int = 0
     ui: object = None           # InterfaceState — set in add_player
     npc_info_state: object = None  # NpcInfoState — set in add_player
@@ -1058,7 +1054,11 @@ class GameServer:
 
     async def add_player(self, session: PlayerSession):
         """Delegates to PlayerLoginProcess (Phase 3)."""
-        await self.login_process.add_player(session)
+        try:
+            await self.login_process.add_player(session)
+        except (Exception, asyncio.CancelledError):
+            self.logout_process.queue_logout(session, reason="login_setup_failed")
+            raise
 
     async def _send_rebuild_login(self, session: PlayerSession, x: int, y: int,
                                   level: int = 0):
@@ -1122,6 +1122,7 @@ class GameServer:
                 main_process=self.main_process,
                 post_tick_process=self.post_tick_process,
                 players=self._players,
+                login_process=self.login_process,
             )
         await self.game_cycle.start()
 

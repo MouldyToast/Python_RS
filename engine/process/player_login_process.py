@@ -13,9 +13,9 @@ Two things live here, both moved verbatim from game_server.py:
 
   * ``PlayerLoginProcess`` — index allocation and ``add_player``: the
     soft-kill of duplicate usernames (now via the logout process),
-    registry registration, rebuild, persistent zone state, IF_OPENTOP,
+    rebuild, persistent zone state, IF_OPENTOP,
     gameframe/UI attach, combat init, login packets, initial tick, and
-    the ``fully_ready`` latch.
+    queued admission after the initial packets have drained.
 
 Collaborator callables keep their GameServer attribute names
 (``_send_rebuild_login``, ``_read_client_packets``) so the moved
@@ -27,6 +27,7 @@ shims, so the login handshake path is unchanged.
 """
 import asyncio
 import logging
+from collections import deque
 
 from net.protocol_defs_r243 import ServerProt
 from net.player_info import build_tick_packets
@@ -434,6 +435,7 @@ class PlayerLoginProcess:
         self._send_rebuild_login = send_rebuild_login
         self._read_client_packets = read_client_packets
         self._next_index = 1
+        self._pending_logins = deque()
 
     def allocate_player_index(self) -> int:
         idx = self._next_index
@@ -469,9 +471,6 @@ class PlayerLoginProcess:
                     svc.save(existing)
 
         self._players[session.player_index] = session
-        # Register in shared player registry for multi-player PLAYER_INFO
-        self.player_registry.register(session.player_index,
-                                       session.player_info_state)
         logger.info(
             f"Player '{session.username}' added at index {session.player_index} "
             f"(visible to tick loop, but gated: rebuild_sent={session.rebuild_sent} "
@@ -682,23 +681,33 @@ class PlayerLoginProcess:
             f"(packet_count_so_far={session.packet_writer.packet_count})"
         )
 
-        # Only now — after REBUILD_LOGIN, IF_OPENTOP, and the initial tick
-        # have ALL been fully sent — is it safe for the periodic tick loop
-        # to process this session. rebuild_sent alone wasn't enough: it goes
-        # True as soon as REBUILD_LOGIN's own drain() returns, which left
-        # the IF_OPENTOP drain and this tick's own drain as windows where
-        # the independent 600ms loop could race in and send a duplicate
-        # tick through the same cipher/PlayerInfoState before this method
-        # got to. fully_ready closes that window by covering the entire
-        # method, not just its first packet.
-        session.fully_ready = True
-        logger.info(f"[{session.username}] fully_ready=True — tick loop may now process this session")
+        self._pending_logins.append(session)
 
-        # session_engine_login — player fully ready, tick loop live.
-        # OpenRune: SessionStateEvent.EngineLogin. Subscribers: social
-        # presence push (notify_friends_login), future features.
-        self.bus.publish_unbound("session_engine_login",
-                                 session=session, players=self._players)
+    def process(self):
+        """Publish prepared sessions after logout, before post-tick output."""
+        admitted = []
+        # OpenRune AccountRegistry handles up to 100 admissions per cycle.
+        for _ in range(min(len(self._pending_logins), 100)):
+            session = self._pending_logins.popleft()
+            if not session.logged_in:
+                continue
+            if (self._players.get(session.player_index) is not session
+                    or session.writer.is_closing() or session.reader.at_eof()):
+                self.logout_process.queue_logout(session, reason="login_closed")
+                continue
 
-        # Start reading client packets
-        asyncio.create_task(self._read_client_packets(session))
+            self.player_registry.register(session.player_index, session.player_info_state)
+            session.fully_ready = True
+            try:
+                self.bus.publish_unbound("session_engine_login",
+                                         session=session, players=self._players)
+            except Exception:
+                logger.exception("Engine login failed for %s", session.username)
+                self.logout_process.queue_logout(session, reason="engine_login_error")
+
+            if session.logged_in:
+                asyncio.create_task(self._read_client_packets(session))
+                admitted.append(session)
+            else:
+                self.player_registry.unregister(session.player_index)
+        return admitted
