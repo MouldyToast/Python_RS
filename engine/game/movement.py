@@ -81,21 +81,8 @@ def process_movement(session, map_loader):
         clear_route(session)
         return
 
-    # Compute BFS path if we don't have a route yet
-    if not hasattr(session, '_route') or session._route is None:
-        path = map_loader.find_path(
-            session.cur_level, session.cur_x, session.cur_z,
-            session.target_x, session.target_z,
-            dest_width=getattr(session, 'route_dest_width', 1),
-            dest_length=getattr(session, 'route_dest_length', 1),
-            loc_shape=getattr(session, 'route_loc_shape', -1),
-            loc_angle=getattr(session, 'route_loc_angle', 0),
-            block_access_flags=getattr(session, 'route_block_access', 0),
-        )
-        # Convert BFS waypoints into a deque for rsmod-style consumption
-        session._route = deque()
-        for wx, wz in path:
-            session._route.append((wx, wz))
+    if getattr(session, '_route', None) is None:
+        resolve_route(session, map_loader)
 
     route = session._route
     if not route:
@@ -239,7 +226,22 @@ def process_movement(session, map_loader):
         clear_route(session)
 
 
-def set_route(session, x, z, w=1, l=1, shape=-1, angle=0, access=0):
+def resolve_route(session, map_loader):
+    """Build waypoints for the current route destination."""
+    path = map_loader.find_path(
+        session.cur_level, session.cur_x, session.cur_z,
+        session.target_x, session.target_z,
+        dest_width=getattr(session, 'route_dest_width', 1),
+        dest_length=getattr(session, 'route_dest_length', 1),
+        loc_shape=getattr(session, 'route_loc_shape', -1),
+        loc_angle=getattr(session, 'route_loc_angle', 0),
+        block_access_flags=getattr(session, 'route_block_access', 0),
+    )
+    session._route = deque(path)
+
+
+def set_route(session, x, z, w=1, l=1, shape=-1, angle=0, access=0,
+              *, client_request=False):
     """THE route-write API (audit v4 move #24). Every producer of a
     movement destination calls this; nothing outside movement.py may
     write target_x/z or the route_* strategy fields directly. Setting
@@ -253,6 +255,7 @@ def set_route(session, x, z, w=1, l=1, shape=-1, angle=0, access=0):
     pending ctrl_run one-shot; callers that want a ctrl override
     (walk click) set session.ctrl_run AFTER calling this.
     """
+    session.client_route_requested = client_request
     session.target_x = x
     session.target_z = z
     session.route_dest_width = w
@@ -269,6 +272,7 @@ def clear_route(session):
     """THE route clear (audit v4 move #24) — arrival, aborts, death,
     freeze, in-range stops. Resets target + strategy fields to
     plain-walk defaults and clears the client's minimap flag."""
+    session.client_route_requested = False
     session.target_x = -1
     session.target_z = -1
     session._route = None

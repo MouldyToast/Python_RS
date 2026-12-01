@@ -248,7 +248,7 @@ class PlayerInputProcess:
             # strategy fields; the API sets all fields atomically
             # and nulls _path/_route for the recompute.
             from engine.game.movement import set_route
-            set_route(session, dest_x, dest_z)
+            set_route(session, dest_x, dest_z, client_request=True)
             # ctrl-click (key_combo=1) temporarily inverts run mode
             # for this movement only. session.running is the
             # persistent orb toggle — don't overwrite it. Must come

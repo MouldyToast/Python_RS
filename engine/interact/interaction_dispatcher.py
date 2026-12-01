@@ -212,7 +212,6 @@ class InteractionDispatcher:
             bus_kwargs={"npc": npc, "info": info},
             is_pathing=True,
             target_npc=npc,
-            target_is_present=lambda: self.npc_world.get(npc.index) is npc,
             target_x=npc.cur_x,
             target_z=npc.cur_z,
             target_w=npc.size,
@@ -224,7 +223,7 @@ class InteractionDispatcher:
 
         from engine.game.movement import set_route
         set_route(session, npc.cur_x, npc.cur_z, npc.size, npc.size,
-                  shape=_NPC_REACH_SHAPE)
+                  shape=_NPC_REACH_SHAPE, client_request=True)
 
         session.player_info_state.set_face_entity(npc.index)
         logger.info(f"[{session.username}]   ↳ interaction stored "
@@ -313,7 +312,7 @@ class InteractionDispatcher:
             exact_goal = route_goal_for(session, info["id"], info["x"], info["z"])
         if exact_goal is not None:
             from engine.game.movement import set_route
-            set_route(session, exact_goal[0], exact_goal[1])
+            set_route(session, exact_goal[0], exact_goal[1], client_request=True)
         else:
             self._walk_to_loc(
                 session, info["x"], info["z"], target_width, target_length,
@@ -416,7 +415,7 @@ class InteractionDispatcher:
                 return True
 
         set_route(session, tx, tz, tw, tl, shape=loc_shape,
-                  angle=loc_angle, access=block_access)
+                  angle=loc_angle, access=block_access, client_request=True)
         return False
 
     @staticmethod

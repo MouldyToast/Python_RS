@@ -4,6 +4,8 @@ import time
 import logging
 from typing import Optional
 
+from engine.process.player_route_request_process import PlayerRouteRequestProcess
+
 logger = logging.getLogger(__name__)
 
 
@@ -18,6 +20,8 @@ class GameCycle:
         self.logout_process = logout_process
         self.input_process = input_process
         self.main_process = main_process
+        self.route_request_process = PlayerRouteRequestProcess(
+            getattr(main_process, "map_loader", None), logout_process)
         self.post_tick_process = post_tick_process
         self._players = players          # live dict, owned by GameServer
         self.tick: int = 0               # current mapClock — R3 combat vars
@@ -70,6 +74,7 @@ class GameCycle:
             if session.logged_in:
                 self.input_process.process(session)
 
+        self.route_request_process.process(active)
         self.npc_world.process_tick(self.tick)
 
         # Reclaim before build-area processing so eviction rebuilds land this cycle.
