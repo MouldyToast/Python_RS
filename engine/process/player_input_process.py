@@ -1,23 +1,7 @@
-"""Client input — OpenRune PlayerInputProcess.kt.
-
-Phase 4 of the game_server.py decomposition (decomposition_plan_v3.md).
-Owns the client->server side: the per-session async read loop, packet
-dispatch, and the packet handlers (if_button/if_buttont/held_u/
-resume_countdialog/public_chat/client_cheat), all moved verbatim from
-GameServer. Disconnects route through PlayerLogoutProcess (Phase 3).
-
-``process(session)`` is the per-tick preTick step: the previousCoords
-snapshot (position BEFORE game logic moves the player), moved here
-from GameCycle — its OpenRune home.
-
-``send_message_game`` is module-level: it has no state, GameServer's
-__init__ hands it to InteractionDispatcher before this process is
-constructed, and the held_u handler calls it directly.
-
-IF_SUBOP routes to the if_subop event for registered submenu handlers.
-"""
+"""Frame gameplay packets on arrival and dispatch them in the input phase."""
 import asyncio
 import logging
+from collections import deque
 
 from net.packet_framing import JagBuf
 from net.protocol_defs_r243 import ServerProt
@@ -28,6 +12,9 @@ from api.player_output.interfaces import (
     decode_if_buttond, decode_if_buttont,
 )
 logger = logging.getLogger("rsprox.input")
+
+MAX_PACKETS_PER_CYCLE = 100
+MAX_PENDING_PACKETS = 1024
 
 
 def send_message_game(session, text):
@@ -66,23 +53,35 @@ class PlayerInputProcess:
     # ------------------------------------------------------------------
 
     def process(self, session):
-        """previousCoords (OpenRune PlayerInputProcess): snapshot
-        position BEFORE game logic moves the player, so any system can
-        compute this tick's movement delta."""
+        """Snapshot previous coordinates and process this cycle's input in order."""
         session.prev_x = session.cur_x
         session.prev_z = session.cur_z
 
-    # ------------------------------------------------------------------
-    # Async read loop + packet handlers (moved verbatim)
-    # ------------------------------------------------------------------
+        pending = getattr(session, "incoming_packets", None)
+        if pending is None:
+            return
+        for _ in range(min(len(pending), MAX_PACKETS_PER_CYCLE)):
+            if not session.logged_in:
+                break
+            opcode, payload = pending.popleft()
+            try:
+                self._handle_client_packet(session, opcode, payload)
+            except Exception:
+                logger.exception("Input error for %s (opcode %s)",
+                                 session.username, opcode)
+                self.logout_process.queue_logout(session, reason="input_error")
+                break
 
     async def _read_client_packets(self, session):  # session: game_server.PlayerSession
         """Read and decode client→server packets using ClientProt table."""
+        pending = session.incoming_packets = deque()
         disconnect_reason = "clean_close"
         logger.info(f"[{session.username}] Read loop started, waiting for client data...")
         try:
             while session.logged_in:
                 data = await session.reader.read(4096)
+                if not session.logged_in:
+                    break
                 if not data:
                     disconnect_reason = "empty_read (client closed connection)"
                     break
@@ -96,8 +95,10 @@ class PlayerInputProcess:
                         f"[{session.username}] No valid packets decoded "
                         f"(ISAAC desync or unknown opcode?)"
                     )
-                for opcode, payload in packets:
-                    self._handle_client_packet(session, opcode, payload)
+                if len(pending) + len(packets) > MAX_PENDING_PACKETS:
+                    disconnect_reason = "input_queue_full"
+                    break
+                pending.extend(packets)
         except (ConnectionResetError, BrokenPipeError) as e:
             disconnect_reason = f"connection_reset ({type(e).__name__})"
         except asyncio.IncompleteReadError as e:
