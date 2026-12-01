@@ -262,12 +262,10 @@ class InterfaceState:
 #  Each function returns raw payload bytes. The caller wraps them with
 #  PacketWriter.send_raw(ServerProt.IF_*, payload).
 #
-#  JagBuf encoding methods are imported from protocol_defs_r239.py's
-#  JagBuf class.
 # ===================================================================
 
 def _jag_buf(capacity=32):
-    """Create a JagBuf instance, importing from protocol_defs_r239."""
+    """Create a packet payload buffer."""
     from net.packet_framing import JagBuf
     return JagBuf(capacity=capacity)
 
