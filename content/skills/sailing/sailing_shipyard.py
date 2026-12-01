@@ -600,8 +600,7 @@ def _prepare_shipyard_entity(session, boat_type):
         "angle": SHIPYARD_BOAT_ANGLE,
     }]
     we_info = encode_worldentity_info(
-        [], adds, bzx, bzz,
-        revision=getattr(session.packet_writer, "revision", 239))
+        [], adds, bzx, bzz)
 
     # REBUILD_WORLDENTITY payload
     we_rebuild = encode_rebuild_worldentity_v4(
@@ -654,7 +653,6 @@ def _build_shipyard_deck_locs(region, boat_type, session, boat_slot):
     from content.skills.sailing.sailing_defs import hotspot_varbit
     from content.skills.sailing.sailing_facility_defs import get_facility
 
-    revision = getattr(session.packet_writer, "revision", 239)
     base_x, base_z = region.base_x, region.base_z
     packets = []
 
@@ -738,7 +736,7 @@ def _build_shipyard_deck_locs(region, boat_type, session, boat_slot):
 
                 prot, payload = build_loc_add_change(
                     loc_id, lx, lz, dl.shape, dl.rotation,
-                    op_flags=flags, revision=revision)
+                    op_flags=flags)
                 packets.append((prot, payload,
                                 f"WE_LOC_ADD({loc_id}@{lx},{lz})"))
     return packets
@@ -1110,13 +1108,11 @@ def _facility_build_commit(session, boat_type, boat_slot, hotspot,
     #   2. at facility rotation     → places facility correctly
     #   3. at facility rotation     → with opflags=0b10000 (op5 only)
     fac_rot = _facility_rotation(hs_def, facility)
-    revision = getattr(session.packet_writer, "revision", 239)
     loc_clear = build_loc_add_change(facility.loc_id, hx, hz, 10,
-                                     hs_def.rotation, revision=revision)
-    loc_place = build_loc_add_change(facility.loc_id, hx, hz, 10, fac_rot,
-                                     revision=revision)
+                                     hs_def.rotation)
+    loc_place = build_loc_add_change(facility.loc_id, hx, hz, 10, fac_rot)
     loc_ops = build_loc_add_change(facility.loc_id, hx, hz, 10, fac_rot,
-                                   op_flags=0b10000, revision=revision)
+                                   op_flags=0b10000)
 
     _send_we_zone_block(session, [
         (ServerProt243.UPDATE_ZONE_PARTIAL_FOLLOWS, zone_hdr,
@@ -1333,11 +1329,10 @@ def _facility_remove_commit(session, boat_type, boat_slot, hotspot):
     hx, hz = _instance_coord(boat_type, region, hs_def.x, hs_def.z)
     zone_hdr = _build_zone_header_at(region.base_x, region.base_z,
                                      hx, hz, hs_def.level)
-    revision = getattr(session.packet_writer, "revision", 239)
     loc_clear = build_loc_add_change(hs_def.loc_id, hx, hz, 10, hs_def.rotation,
-                                     op_flags=0b10000, revision=revision)
+                                     op_flags=0b10000)
     loc_restore = build_loc_add_change(hs_def.loc_id, hx, hz, 10,
-                                       hs_def.rotation, revision=revision)
+                                       hs_def.rotation)
 
     _send_we_zone_block(session, [
         (ServerProt243.UPDATE_ZONE_PARTIAL_FOLLOWS, zone_hdr,
