@@ -177,13 +177,8 @@ def _levelup_present(session, stat_id, new_level):
           233:6  attack ... 233:53 woodcutting ... 233:57 sailing
           (one component per stat; all 24 present)
 
-      JINGLE — MIDI_JINGLE is already declared in protocol_defs_r239 as
-      (118, 5). rev-239 wire format, verified against rsprot
-      protocol/osrs-239/.../MidiJingleEncoder.kt:
-          p3(length_millis)    # unused by the modern client -> pass 0
-          p2_alt3(jingle_id)
-      3 + 2 = 5 bytes, matching the declared length. Both p3
-      (protocol_defs_r239.py:358) and p2_alt3 (:398) already exist.
+      JINGLE — revision 243 MIDI_JINGLE uses p3_alt3(length_millis)
+      followed by p2_alt1(jingle_id). The duration can be zero.
       >> UNKNOWN: the jingle id. jingle.sym is entirely unnamed
       (jingle_0..jingle_314), so this needs one live capture. It is the
       ONLY unknown left in this function.
