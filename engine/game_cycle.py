@@ -1,17 +1,4 @@
-"""Game tick loop — OpenRune GameCycle.kt equivalent.
-
-Phase 1 of the game_server.py decomposition (decomposition_plan_v2.md):
-the 600ms preTick/postTick loop, moved verbatim out of GameServer.
-
-The per-player steps (playerInput+playerMain logic, postTick encode)
-are still GameServer methods for now — they are injected as callables
-until Phases 2-5 give them processor homes. GameServer keeps thin
-delegating start_tick_loop/stop_tick_loop shims, so main.py and content
-code see no change.
-
-The mapClock (``tick``) now lives here; GameServer exposes it via a
-read-only ``tick`` property (content code reads ``server.tick``).
-"""
+"""Game cycle and its 600 ms scheduler."""
 import asyncio
 import time
 import logging
@@ -21,15 +8,7 @@ logger = logging.getLogger(__name__)
 
 
 class GameCycle:
-    """OpenRune GameCycle: preTick -> mapClock -> postTick, every 600ms.
-
-    Constructed with the collaborators the loop actually touches, plus
-    two callables for the per-player steps (Phases 2-5 will replace
-    these with processor objects):
-
-      All per-player steps now live in processor objects; the cycle is
-    pure ordering, mirroring GameCycle.kt.
-    """
+    """Run the game phases in order for each cycle."""
 
     def __init__(self, npc_world, loc_world, logout_process,
                  input_process, main_process, post_tick_process,
@@ -58,107 +37,69 @@ class GameCycle:
 
     async def _tick_loop(self):
         """Main game loop — runs every 600ms."""
-        tick_count = 0
-        # Absolute schedule. Ticks target `deadline`, which advances by a
-        # fixed 600ms regardless of how long any individual tick took, so
-        # a late tick is repaid by the next one sleeping less instead of
-        # pushing every subsequent tick back. The previous
-        # sleep(0.6 - elapsed) form had no absolute reference and leaked
-        # asyncio.sleep overshoot, pre-tick lateness and overrun, all
-        # permanently.
         deadline = time.monotonic()
         while self._running:
-            start = time.monotonic()
             deadline += 0.6
-            tick_count += 1
-            self.tick = tick_count       # R3: expose as mapClock
+            await self.run_cycle()
 
-            # ---- preTick (OpenRune GameCycle ordering) ----
-
-            # playerLogout — drain queued disconnects FIRST, so removed
-            # players are gone from _players and the registry before
-            # any logic or encode runs this tick. (OpenRune runs
-            # playerLogout as a preTick step; ours runs at the top.)
-            self.logout_process.process()
-
-            # npcMain — NPC AI (respawns, regen, wander). Movement from
-            # AI and from player combat (Phase 1 chases) accumulates on
-            # npc.moved/move_dir until npc_world.post_tick() clears it.
-            self.npc_world.process_tick(tick_count)
-
-            # Instance lifecycle (OpenRune InstanceTickScript →
-            # manager.tickReclaim): occupant reconciliation, timed-
-            # arena/grace countdowns, reclaim expiry. Runs before the
-            # player main loop so eviction telejumps get their rebuild
-            # in this same tick's build-area pass.
-            from api.instances.instance_manager import get_instance_manager
-            _inst_mgr = get_instance_manager()
-            if _inst_mgr is not None:
-                _inst_mgr.tick_reclaim(tick_count)
-
-            # Two-phase tick: all game logic first, then all encoding.
-            # Without this, the first player processed misses NPC effects
-            # set by later players' combat (interleaved encode bug).
-            active = [s for s in self._players.values()
-                       if s.logged_in and s.fully_ready]
-
-            # playerInput + playerMain (modifies shared state).
-            # input.process = previousCoords snapshot (moved to its
-            # OpenRune home); main.process = queues/movement/combat/
-            # music + build-area check (PlayerMainProcess.kt).
-            for session in active:
-                self.input_process.process(session)
-                try:
-                    await self.main_process.process(session, tick_count)
-                except Exception as e:
-                    logger.error(
-                        f"Tick logic error for {session.username}: "
-                        f"{type(e).__name__}: {e}", exc_info=True)
-
-            # Boat kinematics (sailing SL1) — integrate every riding
-            # session's boat pose AFTER playerMain (helm clicks /
-            # debug commands set the targets this tick; the first
-            # movement step lands the same tick, capture T429) and
-            # BEFORE the playerPostTick encode (WE INFO, NPC origin
-            # and every worldentity_ride consumer read the post-step
-            # pose). Inline import per the instance-manager precedent
-            # above.
-            from content.skills.sailing.sailing_boat import integrate_boats
-            integrate_boats(active, tick_count)
-
-            # ---- postTick ----
-            # worldPostTick FIRST (rsmod GameCycle.postTick:
-            # worldPostTick -> playerPostTick; WorldPostTickProcess ->
-            # entityLifecycle -> locRepo.processDurations). Fired loc
-            # reverts land in the Pattern 2 queue here and flush to
-            # every observer in process_post_tick below — same tick.
-            self.loc_world.process_reverts(tick_count, active)
-
-            # objRepo.processDurations equivalent — expire timed
-            # ground items (rsmod WorldPostTickProcess →
-            # entityLifecycle: locRepo then objRepo, same phase).
-            from engine.game.ground_obj import get_ground_objs
-            _gobjs = get_ground_objs()
-            if _gobjs is not None:
-                _gobjs.tick(tick_count)
-
-            # playerPostTick (PlayerPostTickProcess.kt)
-            self.post_tick_process.update_protocol_info(active)
-            await self.post_tick_process.process_post_tick(active, tick_count)
-            self.post_tick_process.clean_up_pending_updates(active)
-            self.post_tick_process.finalize_post_tick()
-
-            # Sleep to the tick's deadline. `deadline` advances by a fixed
-            # 600ms per tick regardless of how long the tick took, so a
-            # late tick is repaid by the next one sleeping less rather
-            # than pushing every subsequent tick back. If we fall more
-            # than a full tick behind, resynchronise instead of spinning
-            # through a backlog of zero-sleep catch-up ticks, which would
-            # starve the event loop and make the stall worse.
+            # Keep an absolute cadence, resynchronising after a full tick of lag.
             now = time.monotonic()
             sleep_time = deadline - now
-            if sleep_time <= 0:
-                if sleep_time < -0.6:
-                    deadline = now
-                sleep_time = 0
-            await asyncio.sleep(sleep_time)
+            if sleep_time < -0.6:
+                deadline = now
+            await asyncio.sleep(max(0, sleep_time))
+
+    async def run_cycle(self):
+        """Advance one production cycle without waiting for the scheduler."""
+        self.tick += 1
+        active = await self._pre_tick()
+        await self._post_tick(active)
+
+    async def _pre_tick(self):
+        from api.instances.instance_manager import get_instance_manager
+        from content.skills.sailing.sailing_boat import integrate_boats
+
+        self.logout_process.process()
+        active = [
+            session for session in self._players.values()
+            if session.logged_in and session.fully_ready
+        ]
+
+        # OpenRune runs the input phase for every player before NPC and player main.
+        for session in active:
+            if session.logged_in:
+                self.input_process.process(session)
+
+        self.npc_world.process_tick(self.tick)
+
+        # Reclaim before build-area processing so eviction rebuilds land this cycle.
+        instance_manager = get_instance_manager()
+        if instance_manager is not None:
+            instance_manager.tick_reclaim(self.tick)
+
+        for session in active:
+            if not session.logged_in:
+                continue
+            try:
+                await self.main_process.process(session, self.tick)
+            except Exception:
+                logger.exception("Tick logic error for %s", session.username)
+
+        active = [session for session in active if session.logged_in]
+        # Encode using each boat's post-movement pose.
+        integrate_boats(active, self.tick)
+        return active
+
+    async def _post_tick(self, active):
+        from engine.game.ground_obj import get_ground_objs
+
+        # Finish shared world updates before any observer encodes the cycle.
+        self.loc_world.process_reverts(self.tick, active)
+        ground_objs = get_ground_objs()
+        if ground_objs is not None:
+            ground_objs.tick(self.tick)
+
+        self.post_tick_process.update_protocol_info(active)
+        await self.post_tick_process.process_post_tick(active, self.tick)
+        self.post_tick_process.clean_up_pending_updates(active)
+        self.post_tick_process.finalize_post_tick()
