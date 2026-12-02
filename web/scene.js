@@ -5,6 +5,8 @@ import { cameraView, installOrbit } from "./camera.js";
 const STEP_DURATION_MS = 600;
 const MAX_RESIDENT_SQUARES = 16;
 const MAX_TERRAIN_BYTES = 128 * 1024 * 1024;
+const TERRAIN_UPLOAD_FLOATS = 1024 * 1024;
+const TEXTURES_PER_UPLOAD = 4;
 
 const VERTEX = `#version 300 es
 in vec3 point;
@@ -511,28 +513,55 @@ async function drawScene(canvas, center, position, readSquare, signal, cacheAsse
         }
         const { geometry, floor, textures: decoded } = await worker.request("terrain", {
             scene: { square: scene.square, planes: scene.planes, types: scene.types, models: scene.models },
-            level, layers: nextLayers, heights, textures,
+            level, layers: nextLayers, heights, textures, textureSize,
         });
+        for (let start = 0; start < decoded.length; start += TEXTURES_PER_UPLOAD) {
+            await nextUpload();
+            if (!current()) return;
+            for (const [id, levels] of decoded.slice(start, start + TEXTURES_PER_UPLOAD)) {
+                const layer = nextLayers.get(id);
+                for (const [mip, rgba] of levels.entries()) {
+                    const size = textureSize >> mip;
+                    gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, mip, 0, 0, layer, size, size, 1,
+                        gl.RGBA, gl.UNSIGNED_BYTE, rgba);
+                }
+                layers.set(id, layer);
+            }
+        }
         await nextUpload();
         if (!current()) return;
-        for (const [id, rgba] of decoded) {
-            const layer = nextLayers.get(id);
-            gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, layer, textureSize, textureSize, 1,
-                gl.RGBA, gl.UNSIGNED_BYTE, rgba);
-            layers.set(id, layer);
+
+        // Keep the existing buffer drawable until the replacement is complete.
+        const buffer = gl.createBuffer();
+        let installed = false;
+        try {
+            if (geometry.length <= TERRAIN_UPLOAD_FLOATS) {
+                upload(buffer, geometry);
+            } else {
+                upload(buffer, geometry.byteLength);
+                for (let start = 0; start < geometry.length; start += TERRAIN_UPLOAD_FLOATS) {
+                    if (start) await nextUpload();
+                    if (!current()) return;
+                    const chunk = geometry.subarray(start, start + TERRAIN_UPLOAD_FLOATS);
+                    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+                    gl.bufferSubData(gl.ARRAY_BUFFER, start * Float32Array.BYTES_PER_ELEMENT, chunk);
+                }
+            }
+            if (existing) releaseBuffer(existing.buffer);
+            const bytes = geometry.byteLength + floor.byteLength;
+            terrainBytes += bytes - (existing?.bytes ?? 0);
+            terrain.set(key, { x, z, edge, buffer, count: geometry.length, floor, bytes });
+            installed = true;
+        } finally {
+            if (!installed) releaseBuffer(buffer);
         }
-        if (decoded.length) gl.generateMipmap(gl.TEXTURE_2D_ARRAY);
-        const buffer = existing?.buffer ?? gl.createBuffer();
-        upload(buffer, geometry);
-        const bytes = geometry.byteLength + floor.byteLength;
-        terrainBytes += bytes - (existing?.bytes ?? 0);
-        terrain.set(key, { x, z, edge, buffer, count: geometry.length, floor, bytes });
     }
 
     try {
         await installSquare(centerKey, center, () => !signal.aborted);
         signal.throwIfAborted();
     } catch (error) {
+        for (const mesh of terrain.values()) releaseBuffer(mesh.buffer);
         gl.deleteBuffer(avatarBuffer);
         gl.deleteTexture(texture);
         gl.deleteProgram(program);
