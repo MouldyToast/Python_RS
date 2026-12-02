@@ -9,6 +9,8 @@ const MAX_RESIDENT_SQUARES = 16;
 const MAX_TERRAIN_BYTES = 128 * 1024 * 1024;
 const TERRAIN_UPLOAD_FLOATS = 1024 * 1024;
 const TEXTURES_PER_UPLOAD = 4;
+const MAX_NPC_MODEL_REQUESTS = 3;
+const NPC_MODEL_RETRY_MS = 3000;
 const MAX_NPC_POSE_BYTES = 48 * 1024 * 1024;
 
 const VERTEX = `#version 300 es
@@ -122,8 +124,7 @@ export async function loadScene(canvas, position, signal) {
     try {
         const center = await readSquare(x, z, true);
         signal.throwIfAborted();
-        return await drawScene(canvas, center, position, readSquare, signal,
-            manifest.source === "cache", worker);
+        return await drawScene(canvas, center, position, readSquare, signal, worker);
     } catch (error) {
         worker.dispose();
         throw error;
@@ -440,7 +441,7 @@ export function squareHeight(squares, level, x, z, fallback) {
     return fallback.planes[level].heights[localX * 64 + localZ] / 128;
 }
 
-async function drawScene(canvas, center, position, readSquare, signal, cacheAssets, worker) {
+async function drawScene(canvas, center, position, readSquare, signal, worker) {
     const [baseX, baseZ] = center.square.map(square => square * 64);
     const level = position.level;
     const centerKey = center.square.join(",");
@@ -634,6 +635,7 @@ async function drawScene(canvas, center, position, readSquare, signal, cacheAsse
     const npcMeshes = new Map();
     let nextNpcActor = 0;
     let loadingNpcAnimation = false;
+    let loadingNpcModels = 0;
     let npcPoseBytes = 0;
 
     function releaseAnimation(animation) {
@@ -717,11 +719,34 @@ async function drawScene(canvas, center, position, readSquare, signal, cacheAsse
         gl.uniform1f(poseBlendUniform, 0);
     }
 
+    function loadVisibleNpcModels(now = performance.now()) {
+        if (disposed || signal.aborted) return;
+        const nearest = new Map();
+        for (const npc of npcs.values()) {
+            const entry = npcMeshes.get(npc.type);
+            if (!entry || entry.buffer || entry.loading || entry.missing || entry.retryAt > now) continue;
+            const distance = Math.max(Math.abs(npc.x - local.x), Math.abs(npc.z - local.z));
+            nearest.set(npc.type, Math.min(distance, nearest.get(npc.type) ?? Infinity));
+        }
+        const available = MAX_NPC_MODEL_REQUESTS - loadingNpcModels;
+        const ordered = [...nearest].sort((a, b) => a[1] - b[1]);
+        for (const [type] of ordered.slice(0, available)) {
+            const entry = npcMeshes.get(type);
+            entry.loading = true;
+            loadingNpcModels++;
+            void loadNpc(type, entry);
+        }
+    }
+
     async function loadNpc(type, entry) {
         const current = () => !disposed && !signal.aborted && npcMeshes.get(type) === entry;
         try {
             const model = await worker.request("npc", { type, actor: entry.actor });
-            if (!model || !current()) return;
+            if (!current()) return;
+            if (!model) {
+                entry.missing = true;
+                return;
+            }
             await nextUpload();
             if (!current()) return;
             entry.buffer = gl.createBuffer();
@@ -730,16 +755,26 @@ async function drawScene(canvas, center, position, readSquare, signal, cacheAsse
             entry.animated = model.animated;
             upload(entry.buffer, model.geometry);
             scheduleDraw();
-            void loadVisibleNpcAnimations();
         } catch (error) {
-            if (current()) console.warn(`Could not load NPC model ${type}`, error);
+            if (current()) {
+                if (entry.buffer) {
+                    releaseBuffer(entry.buffer);
+                    entry.buffer = undefined;
+                }
+                entry.retryAt = performance.now() + NPC_MODEL_RETRY_MS;
+                console.warn(`Could not load NPC model ${type}; will retry while visible`, error);
+            }
         } finally {
+            entry.loading = false;
+            loadingNpcModels--;
             if (!current()) forgetActor(entry.actor);
+            loadVisibleNpcModels();
+            void loadVisibleNpcAnimations();
         }
     }
 
     async function loadVisibleNpcAnimations() {
-        if (loadingNpcAnimation || disposed || signal.aborted) return;
+        if (loadingNpcAnimation || loadingNpcModels || disposed || signal.aborted) return;
         const npc = [...npcs.values()].find(value => {
             const entry = npcMeshes.get(value.type);
             return entry?.animated && !entry.animationRequested;
@@ -900,7 +935,7 @@ async function drawScene(canvas, center, position, readSquare, signal, cacheAsse
     resize();
     const observer = new ResizeObserver(resize);
     observer.observe(canvas);
-    if (cacheAssets) void loadPlayerAnimations();
+    void loadPlayerAnimations();
     streamWindow(position);
 
     return {
@@ -947,7 +982,6 @@ async function drawScene(canvas, center, position, readSquare, signal, cacheAsse
                 }
                 const entry = { actor: ++nextNpcActor, animations: new Map() };
                 npcMeshes.set(type, entry);
-                void loadNpc(type, entry);
             }
             for (const [type, entry] of npcMeshes) {
                 if (npcMeshes.size <= 64) break;
@@ -956,6 +990,7 @@ async function drawScene(canvas, center, position, readSquare, signal, cacheAsse
                 npcMeshes.delete(type);
             }
             if (changed) scheduleDraw();
+            loadVisibleNpcModels();
             void loadVisibleNpcAnimations();
         },
         tileAt(clientX, clientY) {

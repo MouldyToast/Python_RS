@@ -416,8 +416,14 @@ async def start_browser(port, upstream_port, modulus, scene_dir=None, game=None,
         await handle_browser(ws, upstream_port, modulus, game)
 
     async def process_request(connection, request):
-        if cache_scenes and request.path.startswith("/scene/"):
-            return await cache_scenes.respond(connection, request)
+        try:
+            path = urlsplit(request.path).path
+        except ValueError:
+            return handle_http(connection, request, scene_dir)
+        if cache_scenes and path.startswith("/scene/"):
+            live_actor_asset = path.startswith("/scene/npc/") or path == "/scene/player-animations.json"
+            if scene_dir is None or live_actor_asset:
+                return await cache_scenes.respond(connection, request)
         return handle_http(connection, request, scene_dir)
 
     origins = [f"http://localhost:{port}", f"http://127.0.0.1:{port}"]

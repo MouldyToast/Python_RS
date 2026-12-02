@@ -18,7 +18,7 @@ async def run(cache, port, scene_dir):
     try:
         browser = await start_browser(
             port, server.port, int(get_modulus_hex(server.rsa_key), 16),
-            scene_dir, server.game, cache_dir=cache if scene_dir is None else None,
+            scene_dir, server.game, cache_dir=cache,
         )
         try:
             await browser.wait_closed()
