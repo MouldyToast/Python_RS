@@ -3,6 +3,8 @@ import { cameraView, installOrbit } from "./camera.js";
 
 // A movement update describes a completed 600 ms server tick.
 const STEP_DURATION_MS = 600;
+const MAX_RESIDENT_SQUARES = 16;
+const MAX_TERRAIN_BYTES = 128 * 1024 * 1024;
 
 const VERTEX = `#version 300 es
 in vec3 point;
@@ -410,6 +412,9 @@ async function drawScene(canvas, center, position, readSquare, signal, cacheAsse
     const level = position.level;
     const centerKey = center.square.join(",");
     let squares = new Map([[centerKey, center]]);
+    let activeSquares = squares;
+    const recentSquares = new Map(squares);
+    let terrainBytes = 0;
     const heightAt = (x, z, fallback) => squareHeight(squares, level, x, z, fallback);
     const layers = new Map();
     const avatar = actorGeometry(center.avatar);
@@ -460,59 +465,72 @@ async function drawScene(canvas, center, position, readSquare, signal, cacheAsse
         uploadSlots.shift()();
     }
 
-    function installTextures(scene) {
-        const previousLayerCount = layers.size;
-        for (const [id, data] of Object.entries(scene.textures)) {
-            const textureId = Number(id);
-            if (layers.has(textureId) || layers.size === 256) continue;
-            const layer = layers.size;
-            const rgba = Uint8Array.from(atob(data), char => char.charCodeAt(0));
-            // Premultiply before mip generation so cutout edges retain their colour.
-            for (let i = 0; i < rgba.length; i += 4) {
-                const alpha = rgba[i + 3] / 255;
-                if (alpha === 1) continue;
-                rgba[i] *= alpha;
-                rgba[i + 1] *= alpha;
-                rgba[i + 2] *= alpha;
-            }
-            gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, layer, textureSize, textureSize, 1,
-                gl.RGBA, gl.UNSIGNED_BYTE, rgba);
-            layers.set(textureId, layer);
-        }
-        if (layers.size !== previousLayerCount) gl.generateMipmap(gl.TEXTURE_2D_ARRAY);
+    function retainSquare(key, square) {
+        recentSquares.delete(key);
+        recentSquares.set(key, square);
     }
 
-    async function installSquare(key, scene, neighbors, current) {
+    function trimSquareCache(active) {
+        for (const key of recentSquares.keys()) {
+            if (recentSquares.size <= MAX_RESIDENT_SQUARES && terrainBytes <= MAX_TERRAIN_BYTES) break;
+            if (active.has(key)) continue;
+            recentSquares.delete(key);
+            const mesh = terrain.get(key);
+            if (!mesh) continue;
+            releaseBuffer(mesh.buffer);
+            terrainBytes -= mesh.bytes;
+            terrain.delete(key);
+        }
+    }
+
+    async function installSquare(key, scene, current) {
         const [mx, mz] = scene.square;
         const x = mx * 64, z = mz * 64;
         const edge = [[1, 0], [0, 1], [1, 1], [-1, 0], [0, -1], [-1, 1], [1, -1]]
-            .map(([dx, dz]) => Number(neighbors.has(`${mx + dx},${mz + dz}`))).join("");
-        if (terrain.get(key)?.edge === edge) return;
+            .reduce((mask, [dx, dz], index) =>
+                mask | (Number(recentSquares.has(`${mx + dx},${mz + dz}`)) << index), 0);
+        const existing = terrain.get(key);
+        // A cached mesh can already have better border samples than the current window.
+        if (existing && (existing.edge & edge) === edge) return;
 
-        // Allocate texture slots on the renderer first. The worker only receives indices.
-        installTextures(scene);
+        const nextLayers = new Map(layers);
+        const textures = [];
+        for (const [id, data] of Object.entries(scene.textures)) {
+            const textureId = Number(id);
+            if (nextLayers.has(textureId) || nextLayers.size === 256) continue;
+            nextLayers.set(textureId, nextLayers.size);
+            textures.push([textureId, data]);
+        }
         const heights = new Map();
-        for (const [id, neighbor] of neighbors) {
+        for (const [id, neighbor] of recentSquares) {
             const [nx, nz] = neighbor.square;
             if (Math.abs(nx - mx) > 1 || Math.abs(nz - mz) > 1) continue;
             const planes = [];
             planes[level] = { heights: neighbor.planes[level].heights };
             heights.set(id, { planes });
         }
-        const { geometry, floor } = await worker.request("terrain", {
+        const { geometry, floor, textures: decoded } = await worker.request("terrain", {
             scene: { square: scene.square, planes: scene.planes, types: scene.types, models: scene.models },
-            level, layers, heights,
+            level, layers: nextLayers, heights, textures,
         });
         await nextUpload();
         if (!current()) return;
-        const buffer = terrain.get(key)?.buffer ?? gl.createBuffer();
+        for (const [id, rgba] of decoded) {
+            const layer = nextLayers.get(id);
+            gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, layer, textureSize, textureSize, 1,
+                gl.RGBA, gl.UNSIGNED_BYTE, rgba);
+            layers.set(id, layer);
+        }
+        if (decoded.length) gl.generateMipmap(gl.TEXTURE_2D_ARRAY);
+        const buffer = existing?.buffer ?? gl.createBuffer();
         upload(buffer, geometry);
-        terrain.set(key, { x, z, edge, buffer, count: geometry.length,
-            floor });
+        const bytes = geometry.byteLength + floor.byteLength;
+        terrainBytes += bytes - (existing?.bytes ?? 0);
+        terrain.set(key, { x, z, edge, buffer, count: geometry.length, floor, bytes });
     }
 
     try {
-        await installSquare(centerKey, center, squares, () => !signal.aborted);
+        await installSquare(centerKey, center, () => !signal.aborted);
         signal.throwIfAborted();
     } catch (error) {
         gl.deleteBuffer(avatarBuffer);
@@ -603,31 +621,31 @@ async function drawScene(canvas, center, position, readSquare, signal, cacheAsse
                 pendingWindow = undefined;
                 const current = () => !disposed && !signal.aborted && request === windowRequest;
                 try {
-                    const incoming = await readWindow(mx, mz, readSquare, squares);
+                    const incoming = await readWindow(mx, mz, readSquare, recentSquares);
                     if (!current()) continue;
                     if (!incoming.has(`${mx},${mz}`)) {
                         windowKey = undefined;
                         continue;
                     }
-                    squares = new Map([...squares, ...incoming]);
+                    for (const [key, scene] of incoming) retainSquare(key, scene);
+                    squares = new Map([...activeSquares, ...incoming]);
+                    trimSquareCache(squares);
                     const ordered = [...incoming].sort(([, a], [, b]) =>
                         Math.hypot(a.square[0] - mx, a.square[1] - mz) -
                         Math.hypot(b.square[0] - mx, b.square[1] - mz));
                     for (const [key, scene] of ordered) {
                         if (!current()) break;
-                        await installSquare(key, scene, incoming, current);
+                        await installSquare(key, scene, current);
                         if (current()) scheduleDraw();
                     }
                     if (!current()) continue;
+                    activeSquares = incoming;
                     squares = incoming;
-                    for (const [key, square] of terrain) {
-                        if (incoming.has(key)) continue;
-                        releaseBuffer(square.buffer);
-                        terrain.delete(key);
-                    }
+                    trimSquareCache(incoming);
                     scheduleDraw();
                 } catch (error) {
                     if (current()) {
+                        trimSquareCache(squares);
                         windowKey = undefined;
                         console.warn("Could not load neighboring map squares", error);
                     }
@@ -668,7 +686,8 @@ async function drawScene(canvas, center, position, readSquare, signal, cacheAsse
         gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
         gl.uniformMatrix4fv(cameraUniform, false, view.matrix);
         gl.uniform2f(facingUniform, 1, 0);
-        for (const square of terrain.values()) {
+        for (const [key, square] of terrain) {
+            if (!squares.has(key)) continue;
             if (Math.abs(position.x - square.x - 32) > 66 ||
                 Math.abs(position.z - square.z - 32) > 66) continue;
             gl.uniform3f(offsetUniform, square.x - baseX, 0, square.z - baseZ);
@@ -786,7 +805,8 @@ async function drawScene(canvas, center, position, readSquare, signal, cacheAsse
             let nearest;
             const ray = view.ray(px, py);
             let closest = ray.far;
-            for (const square of terrain.values()) {
+            for (const [key, square] of terrain) {
+                if (!squares.has(key)) continue;
                 const [x, y, z] = ray.eye;
                 const localRay = { ...ray, eye: [x + baseX - square.x, y, z + baseZ - square.z] };
                 const hit = pickTile(square.floor, localRay, closest);
@@ -806,6 +826,8 @@ async function drawScene(canvas, center, position, readSquare, signal, cacheAsse
             if (frame !== undefined) cancelAnimationFrame(frame);
             observer.disconnect();
             for (const square of terrain.values()) releaseBuffer(square.buffer);
+            terrain.clear();
+            recentSquares.clear();
             releaseBuffer(avatarBuffer);
             for (const animation of animations.values()) {
                 for (const buffer of animation.buffers) releaseBuffer(buffer);

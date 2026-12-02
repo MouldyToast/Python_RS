@@ -1,16 +1,31 @@
 import { actorGeometry, makeGeometry, squareHeight } from "./scene.js";
 
+function decodeTexture(data) {
+    const rgba = Uint8Array.from(atob(data), value => value.charCodeAt(0));
+    // Mipmaps blend transparent texels, so upload premultiplied colours.
+    for (let i = 0; i < rgba.length; i += 4) {
+        const alpha = rgba[i + 3] / 255;
+        if (alpha === 1) continue;
+        rgba[i] *= alpha;
+        rgba[i + 1] *= alpha;
+        rgba[i + 2] *= alpha;
+    }
+    return rgba;
+}
+
 self.onmessage = async ({ data: { id, operation, payload } }) => {
     try {
         let result;
         let transfer = [];
         if (operation === "terrain") {
-            const { scene, level, layers, heights } = payload;
+            const { scene, level, layers, heights, textures } = payload;
             const [x, z] = scene.square.map(value => value * 64);
             result = makeGeometry(scene, level, layers,
                 (u, v) => squareHeight(heights, level, x + u, z + v, scene));
             result.floor = result.geometry.slice(0, result.terrainEnd);
-            transfer = [result.geometry.buffer, result.floor.buffer];
+            result.textures = textures.map(([id, data]) => [id, decodeTexture(data)]);
+            transfer = [result.geometry.buffer, result.floor.buffer,
+                ...result.textures.map(([, rgba]) => rgba.buffer)];
         } else if (operation === "npc") {
             const response = await fetch(`/scene/npc/${payload}.json`);
             if (response.status !== 404) {
