@@ -113,7 +113,6 @@ class Npc:
                                 # sent via NPC_INFO EXT_OPS block; None = skip
     anim_id: int = None         # sequence to play (0xFFFF = reset)
     anim_delay: int = 0
-    anim_priority: int = 0      # priority for this tick's pending sequence
     # interaction bookkeeping
     face_index: int = None
         # one-shot FACE_PATHINGENTITY request (npc_info FACING block):
@@ -203,7 +202,6 @@ class Npc:
         self.visible_ops = None
         self.anim_id = None
         self.anim_delay = 0
-        self.anim_priority = 0
         self.hitsplats = []
         self.headbar = None
         self.face_index = None
@@ -558,7 +556,9 @@ class NpcWorld:
         self.tick = tick
 
     def process_tick(self):
-        """Advance NPC world state while retaining pending updates for post-tick."""
+        """npcMain - AI only: respawns, regen, wander. Does NOT clear
+        tick state; encode-facing fields set here (and by player combat
+        in Phase 1) survive until post_tick()."""
         self._process_respawns()
         for npc in self.npcs.values():
             self._process_regen(npc)

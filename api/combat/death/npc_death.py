@@ -8,7 +8,7 @@ underscores dropped as these are now public API.
 
 The chain: a landing hit that zeroes NPC hp calls start_death (from
 api/combat/hit/npc_hit_processor); process_deaths ticks the death-anim
-countdown from CombatSystem.process_npc_main (before
+countdown from combat.py::run_npc_combat (step 1, BEFORE
 apply_pending_hits - a death started by a hit landing this tick gets
 its first countdown decrement NEXT tick); spawn_death_drops fires at
 countdown zero, then npc_world.despawn queues the respawn and the

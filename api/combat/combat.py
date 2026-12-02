@@ -202,7 +202,8 @@ def _spec_energy_regen(session):
 # _npc_engage (opPlayer2) — the engaged NPC flows through the existing
 # npc_combat_tick chase/swing loop with zero new combat code.
 #
-# NPC main hunts before processing retaliation.
+# Called from CombatSystem.process_tick, immediately before
+# process_retaliates.
 
 def process_aggression(server, npc_combat, session, st, tick):
     """Per-tick unprovoked-aggression scan for one player. Cheap in
@@ -463,6 +464,11 @@ class CombatSystem:
         st = getattr(session, "combat", None)
         if st is None:
             return
+        # per-tick animation arbitration: reset moved to
+        # player_post_tick_process (after ext-info is encoded and
+        # clear_pending runs). Resetting here wipes priorities set
+        # during process_interaction (player attack), allowing the
+        # NPC's defend anim to overwrite the player's attack anim.
         # Player death countdown + regen (Session C). Dying runs first:
         # the countdown must advance even while every combat loop below
         # is guarded, and regen is suppressed during it (statRestoreAll
@@ -476,39 +482,67 @@ class CombatSystem:
         # tick; self-arms from the persisted varp-102 severity after
         # login and cures on death internally.
         process_poison(session, st, tick)
-    def process_npc_main(self, sessions, tick):
-        """Finish due NPC queues before any NPC can chase or swing."""
-        ready = []
-        for session in sessions:
-            st = getattr(session, "combat", None)
-            if st is None or not getattr(session, "logged_in", True):
-                continue
-            try:
-                # An NPC killed by a queued hit starts its death countdown next tick.
-                process_deaths(self.server, self.npc_combat, session, st)
-                process_aggression(self.server, self.npc_combat, session, st, tick)
-                process_retaliates(self.server, self.npc_combat, session, st, tick)
-                apply_pending_hits(self.server, self.npc_combat,
-                                   self.seq_durations, session, st, tick)
-            except Exception:
-                logger.exception("NPC combat queue failed for %s", session.username)
-                continue
-            ready.append((session, st))
+        # process_deaths + apply_pending_hits moved to run_npc_combat
+        # (combat_timing_audit_patch_v1). Landing player→NPC hits here
+        # — AFTER process_interaction — decremented a delay-1 hit on
+        # the same tick it was queued: 0-tick hits. OpenRune lands them
+        # in npcMain.processQueues, one full tick after the swing and
+        # BEFORE any NPC swings that tick; run_npc_combat is that phase.
 
-        for session, st in ready:
-            if st.dying_ticks >= 0 or not getattr(session, "logged_in", True):
-                continue
-            try:
-                npc_combat_tick(self.server, self.equipment, self.npc_combat,
-                                session, st, tick)
-            except Exception:
-                logger.exception("NPC combat turn failed for %s", session.username)
+        # attack_loop removed: the interaction processor fires the
+        # combat handler (handle_attack_click) when in range.
+        # Ongoing combat is kept alive by set_ap_range in the handler.
 
-    def process_player_combat_queue(self, session, tick):
-        """Run player retaliation and land incoming hits before interaction."""
+    def run_npc_combat(self, session, tick):
+        """NPC queue + swing phase — runs BEFORE process_interaction
+        in PlayerMainProcess (rsmod: npcMain before playerMain).
+
+        Ordering (combat_timing_audit_patch_v1, mirrors OpenRune):
+          1. process_deaths       — death countdowns (npc queue phase;
+                                    ticks even while the player dies)
+          2. process_aggression   — hunt runs before queues (rsmod
+                                    NpcMainProcess: hunt → queues)
+          3. process_retaliates   — NPC retaliate queue fires FIRST
+                                    (OpenRune queues retaliate before
+                                    the hit — queueMeleeHit comment)
+          4. apply_pending_hits   — player→NPC hits LAND: exactly one
+                                    tick after the swing (queued step 4
+                                    last tick, decremented here), and
+                                    before any NPC swings this tick
+          5. process_player_retaliate + apply_incoming_hits — the
+                                    player queue phase (playerMain
+                                    queues run before its interaction)
+          6. npc_combat_tick      — NPC attacks (npcMain interactions);
+                                    the player's own attack follows in
+                                    process_interaction, so its anim
+                                    overwrites the defend anim set here
+                                    — last write wins, as in rsmod.
+        """
         st = getattr(session, "combat", None)
         if st is None:
             return
+        # Queue phase — runs even while the player is dying (an NPC
+        # killed just before the death must still finish its death
+        # anim/drops; in-flight swings were cleared by _player_death,
+        # so apply_pending_hits is a no-op then). process_deaths stays
+        # BEFORE apply_pending_hits: a death started by a hit landing
+        # this tick gets its first countdown decrement NEXT tick.
+        process_deaths(self.server, self.npc_combat, session, st)
+        # Sitting E — unprovoked aggression (rsmod playerhunt port).
+        # Runs BEFORE retaliates: an aggro engagement this tick flows
+        # into npc_combat_tick below like any retaliation would.
+        # (Internally guarded for dying_ticks, as is process_retaliates
+        # and process_player_retaliate.)
+        process_aggression(self.server, self.npc_combat,
+                           session, st, tick)
+        process_retaliates(self.server, self.npc_combat,
+                           session, st, tick)
+        apply_pending_hits(self.server, self.npc_combat,
+                           self.seq_durations, session, st, tick)
         process_player_retaliate(self.server, self.equipment,
                                 self.npc_combat, session, st, tick)
         apply_incoming_hits(self.server, session, st, tick)
+        if st.dying_ticks >= 0:
+            return                  # no NPC swings at a dying player
+        npc_combat_tick(self.server, self.equipment, self.npc_combat,
+                        session, st, tick)

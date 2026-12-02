@@ -4,8 +4,11 @@ Drop this file in and restart. load_plugins("content", bus, server)
 walk_packages the whole tree, so BotScript is discovered and the
 @command decorators register themselves. Zero edits to existing files.
 
-Bots participate in NPC combat through the npc_combat_participants event.
-Their own interactions run on player_tick before observers encode them.
+Bots are deliberately NOT in server._players. They are driven from the
+"player_tick" event, which fires inside PlayerMainProcess.process — i.e.
+after npcMain and before PlayerPostTickProcess.update_protocol_info and
+registry.prepare(). That is exactly the window in which another entity's
+position and extended info must be set for observers to encode it.
 
 Staying out of _players means we never touch build_tick_packets (no 40KB
 JagBuf, no per-packet log spam) or PlayerLogoutProcess (bots are never
@@ -20,7 +23,8 @@ every activity is a genuine player action:
                   InteractionState an Attack click builds)
   * chop/mine   → InteractionDispatcher._handle_locobj (the same call
                   the OPLOC packet path makes)
-  * combat init → combat_system.init_session
+  * combat init → combat_system.init_session, with the world-wide NPC
+                  target reset it performs snapshotted and undone
 Plus purposeful movement — walk somewhere, arrive, idle — instead of a
 drunk walk, and a run/walk mix.
 
@@ -99,9 +103,19 @@ _NULL = _Null()
 # ---------------------------------------------------------------------------
 
 def _init_combat(server, bot, level):
+    """Real combat init. init_session resets target_index/escaping on EVERY
+    npc in the world (combat.py:441) — fine at login when there is one
+    player, destructive when a bot spawns mid-fight. Snapshot and undo."""
+    world = server.npc_world
+    snap = [(n, n.target_index, n.escaping, n.blocked_ticks)
+            for n in world.npcs.values()]
+
     bot.varps = PlayerVarps(server.varbit_store)
     bot.ui = InterfaceState()
     server.combat_system.init_session(bot)
+
+    for n, target, escaping, blocked in snap:
+        n.target_index, n.escaping, n.blocked_ticks = target, escaping, blocked
 
     for stat_id in bot.stats:
         bot.stats[stat_id] = [level, xp_for_level(level) * 100]
@@ -298,14 +312,34 @@ def _flavour(b, server):
 
 
 def _tick_bot(b, server, bus, tick):
+    # PlayerInputProcess.process() mirror — previousCoords snapshot
+    # BEFORE game logic moves the bot. Bots skip GameCycle's input
+    # phase (not in _players), and the unified static op gate
+    # (_late_step: fire only when NOT moved this tick) reads it.
+    b.prev_x, b.prev_z = b.cur_x, b.cur_z
+
     pis = b.player_info_state
+    # Last tick's one-shots: every observer has encoded them by now.
+    # ponytail: this also zeroes needs_appearance, which would drop a
+    # mid-life gear change. Unreachable today — gear is spawn-time only,
+    # and prepare_tick still builds the first appearance because
+    # _cached_appearance is None.
+    pis.clear_pending()
+
     if b.idle > 0:
         b.idle -= 1
     elif not _busy(b):
         _pick_activity(b, server, bus)
         b.idle = random.randint(IDLE_MIN, IDLE_MAX)
 
-    server.combat_system.process_player_combat_queue(b, tick)
+    # PlayerMainProcess ordering below, and the order is load-bearing.
+    # run_npc_combat owns apply_pending_hits (player->NPC damage landing,
+    # i.e. the hitsplats), process_retaliates (the NPC engaging back),
+    # process_aggression and npc_combat_tick (NPC swings). combat.py:485
+    # moved them out of process_tick precisely so they run BEFORE
+    # process_interaction — running them after decrements a delay-1 hit
+    # on the tick it was queued and produces 0-tick hits.
+    server.combat_system.run_npc_combat(b, tick)
 
     # Range checks, re-routing onto a moving NPC, handler dispatch, then
     # movement. Falls back to plain movement when interaction is None.
@@ -329,16 +363,8 @@ class BotScript(PluginScript):
         self._last_tick = -1
         seqs = _load_seq_ids(server.dumps_loader)
         _EMOTE_SEQS = [seqs[n] for n in EMOTE_NAMES if n in seqs]
-        bus.subscribe_unbound("npc_combat_participants", self._add_combatants)
         bus.subscribe_unbound("player_tick", self._on_tick)
         logger.info(f"BotScript ready ({len(_EMOTE_SEQS)} emotes)")
-
-    def _add_combatants(self, participants):
-        for bot in _BOTS:
-            # Snapshot movement coordinates and clear last tick's output before NPC swings.
-            bot.prev_x, bot.prev_z = bot.cur_x, bot.cur_z
-            bot.player_info_state.clear_pending()
-            participants.append(bot)
 
     def _on_tick(self, session=None, tick=None, **kw):
         if tick == self._last_tick:
@@ -374,10 +400,7 @@ def cmd_bot(session, server, args):
 
 @command("botclear", help="Remove all bots.")
 def cmd_botclear(session, server, args):
-    from api.combat.combat_scripts.combat_nvp import disengage_on_logout
-
     for b in _BOTS:
-        disengage_on_logout(server.npc_world, b)
         server.player_registry.unregister(b.player_index)
     n = len(_BOTS)
     _BOTS.clear()

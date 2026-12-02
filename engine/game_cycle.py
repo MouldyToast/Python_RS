@@ -16,11 +16,10 @@ class GameCycle:
 
     def __init__(self, npc_world, loc_world, logout_process,
                  input_process, main_process, post_tick_process,
-                 players, login_process=None, bus=None, combat_system=None):
+                 players, login_process=None, bus=None):
         self.npc_world = npc_world
         self.world_post_tick_process = WorldPostTickProcess(npc_world, loc_world)
         self.bus = bus
-        self.combat_system = combat_system
         self.logout_process = logout_process
         self.login_process = login_process
         self.input_process = input_process
@@ -87,12 +86,6 @@ class GameCycle:
 
         self.route_request_process.process(active)
         self.npc_world.process_tick()
-        if self.combat_system is not None:
-            combatants = [session for session in active if session.logged_in]
-            if combatants and self.bus is not None:
-                self.bus.publish_unbound("npc_combat_participants",
-                                         participants=combatants)
-            self.combat_system.process_npc_main(combatants, self.tick)
 
         process_controllers(self.tick)
 

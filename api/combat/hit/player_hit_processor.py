@@ -5,8 +5,9 @@ api/player/hit/processor: StandardPlayerHitProcessor.kt).
 Extracted from combat_nvp.py (combat decomposition, Extraction 3):
 apply_incoming_hits, plus the protection-prayer varbit map it reads.
 
-Player main runs this after retaliation and before interaction.
-Covers protection prayers (checked at
+Called from combat.py::run_npc_combat step 5 (with
+process_player_retaliate — the player queue phase; playerMain queues
+run before its interaction). Covers protection prayers (checked at
 LANDING), Redemption, poison attempts, and the death trigger.
 
 Cross-group calls:
@@ -56,7 +57,8 @@ def apply_incoming_hits(server, session, st, tick):
     world = server.npc_world
     remaining = []
     for hit in st.incoming_hits:
-        if tick < hit.land_tick:
+        hit.delay -= 1
+        if hit.delay > 0:
             remaining.append(hit)
             continue
         npc = world.get(hit.source_index)

@@ -11,6 +11,11 @@ class WorldPostTickProcess:
     def process(self, active, tick):
         npc_updates = self.npc_world.prepare_updates()
         self.npc_world.post_tick()
+        # Animation priority belongs to the same tick as the live NPC sequence.
+        for session in active:
+            combat = getattr(session, "combat", None)
+            if combat is not None:
+                combat.npc_anim_prio.clear()
 
         self.loc_world.process_reverts(tick, active)
         ground_objs = get_ground_objs()
