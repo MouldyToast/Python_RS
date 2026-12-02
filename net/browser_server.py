@@ -227,6 +227,7 @@ class CacheScenes:
             logger.warning("Browser disk asset cache is unavailable; using memory cache", exc_info=True)
         self.build = lru_cache(maxsize=16)(self._cached_square)
         self.build_npc = lru_cache(maxsize=128)(self._cached_npc)
+        self.npc_animations = lru_cache(maxsize=32)(self._cached_npc_animations)
         self.player_animations = lru_cache(maxsize=1)(self._cached_player_animations)
 
     def _cached_asset(self, key, build, *args):
@@ -255,9 +256,19 @@ class CacheScenes:
         if npc is None or not npc.models:
             return None
         # The game can supply different NPC properties alongside the same cache.
-        fields = (npc.models, npc.size, npc.resize_h, npc.resize_v, npc.recol_s, npc.recol_d)
+        fields = (npc.models, npc.size, npc.resize_h, npc.resize_v, npc.recol_s, npc.recol_d, npc.ready_anim, npc.walk_anim, npc.run_anim)
         key = f"npc:{type_id}:" + json.dumps(fields, separators=(",", ":"))
         return self._cached_asset(key, self._build_npc, type_id)
+
+    def _cached_npc_animations(self, type_id):
+        npc = self.npc_types.get(type_id)
+        if npc is None or not npc.models:
+            return None
+        sequences = (("idle", npc.ready_anim), ("walk", npc.walk_anim), ("run", npc.run_anim))
+        if all(seq < 0 for _, seq in sequences):
+            return None
+        fields = json.dumps((npc.models, sequences), separators=(",", ":"))
+        return self._cached_asset(f"npc-animations:{type_id}:{fields}", self._npc_animations, npc, sequences)
 
     def _cached_player_animations(self):
         return self._cached_asset("player-animations", self._player_animations)
@@ -281,24 +292,45 @@ class CacheScenes:
         finally:
             cache.close()
 
-    def _build_npc(self, type_id):
+    def _npc_meshes(self, cache, npc, *, include_skins=False):
         from web.export_scene import load_mesh
 
+        meshes = []
+        for model_id in npc.models:
+            try:
+                meshes.append(load_mesh(cache, model_id, include_skins=include_skins))
+            except (ValueError, IndexError, struct.error):
+                logger.warning("Could not read model %s for NPC %s", model_id, npc.id)
+        return meshes
+
+    def _npc_animations(self, npc, sequences):
+        from web.cache_animation import bake_animations
+
+        cache = self.open_cache(self.cache_dir)
+        try:
+            meshes = self._npc_meshes(cache, npc, include_skins=True)
+            if not any(mesh["skins"] for mesh in meshes):
+                return None
+            data = bake_animations(cache, meshes, sequences, optional=True)
+            if not data:
+                return None
+            return gzip.compress(json.dumps(data, separators=(",", ":")).encode(),
+                                 compresslevel=3, mtime=0)
+        finally:
+            cache.close()
+
+    def _build_npc(self, type_id):
         npc = self.npc_types.get(type_id)
         if npc is None or not npc.models:
             return None
         cache = self.open_cache(self.cache_dir)
         try:
-            meshes = []
-            for model_id in npc.models:
-                try:
-                    meshes.append(load_mesh(cache, model_id))
-                except (ValueError, IndexError, struct.error):
-                    logger.warning("Could not read model %s for NPC %s", model_id, type_id)
+            meshes = self._npc_meshes(cache, npc)
             if not meshes:
                 return None
             data = {"size": npc.size, "scale": [npc.resize_h, npc.resize_v],
-                    "recolor": dict(zip(npc.recol_s, npc.recol_d)), "meshes": meshes}
+                    "recolor": dict(zip(npc.recol_s, npc.recol_d)), "meshes": meshes,
+                    "animated": any(seq >= 0 for seq in (npc.ready_anim, npc.walk_anim, npc.run_anim))}
             return gzip.compress(json.dumps(data, separators=(",", ":")).encode(),
                                  compresslevel=3, mtime=0)
         finally:
@@ -314,13 +346,13 @@ class CacheScenes:
             response = connection.respond(HTTPStatus.OK, self.manifest)
         else:
             map_match = re.fullmatch(r"/scene/([0-9]{1,3})/([0-9]{1,3})\.json", path)
-            npc_match = re.fullmatch(r"/scene/npc/([0-9]{1,5})\.json", path)
+            npc_match = re.fullmatch(r"/scene/npc/([0-9]{1,5})(/animations)?\.json", path)
             if path == "/scene/player-animations.json":
                 builder = self.player_animations
                 coords = ()
             elif npc_match:
-                builder = self.build_npc
-                coords = tuple(map(int, npc_match.groups()))
+                builder = self.npc_animations if npc_match[2] else self.build_npc
+                coords = (int(npc_match[1]),)
             elif map_match and all(int(value) <= 255 for value in map_match.groups()):
                 builder = self.build
                 coords = tuple(map(int, map_match.groups()))

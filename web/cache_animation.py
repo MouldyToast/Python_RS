@@ -1,4 +1,4 @@
-"""Bake rev243 default movement sequences from cache model and animation groups.
+"""Bake rev243 movement sequences from cache model and animation groups.
 
 Frame and skeleton layouts follow BSD-licensed xrsps. See
 LICENSE-cache-model-reader for copyright and license.
@@ -6,6 +6,7 @@ LICENSE-cache-model-reader for copyright and license.
 
 from collections import defaultdict
 from functools import lru_cache
+import logging
 import math
 import struct
 
@@ -14,12 +15,23 @@ from net.player_info import PlayerInfoState
 from web.cache_mesh import DeltaReader
 from web.export_scene import default_avatar, read_group
 
+logger = logging.getLogger(__name__)
+
 
 def frame_tracks(sequence):
-    # These movement records begin with opcode 16, a signed vertical offset.
-    pos = 2 if sequence[0] == 16 else 0
-    if sequence[pos] != 1:
-        raise ValueError("Movement sequence has no supported legacy frame track")
+    pos = 0
+    fields = {2: 2, 4: 0, 5: 1, 6: 2, 7: 2, 8: 1, 9: 1, 10: 1, 11: 1, 16: 1}
+    while pos < len(sequence) and sequence[pos] != 1:
+        opcode = sequence[pos]
+        pos += 1
+        if opcode in (3, 17):
+            pos += 1 + sequence[pos]
+        elif opcode == 12:
+            pos += 1 + 4 * sequence[pos]
+        elif opcode in fields:
+            pos += fields[opcode]
+        else:
+            raise ValueError("Movement sequence has no supported legacy frame track")
     count = struct.unpack_from(">H", sequence, pos + 1)[0]
     lengths, files, groups = (struct.unpack_from(f">{count}H", sequence, pos + 3 + block * count * 2)
                               for block in range(3))
@@ -84,12 +96,11 @@ def pose(vertices, groups, frame, types, labels):
     return points
 
 
-def bake_player_animations(cache):
+def bake_animations(cache, meshes, sequence_ids, *, optional=False):
     config_index = ArchiveIndex.parse(cache, 2)
     sequences = read_group(cache, 2, config_index, 12)
     frame_index = ArchiveIndex.parse(cache, 0)
     base_index = ArchiveIndex.parse(cache, 1)
-    meshes = default_avatar(cache, config_index, include_skins=True)
     vertices = []
     unique = {}
     groups = defaultdict(list)
@@ -98,12 +109,14 @@ def bake_player_animations(cache):
         indices = []
         for offset in range(0, len(mesh["vertices"]), 3):
             xyz = tuple(mesh["vertices"][offset:offset + 3])
-            if xyz not in unique:
-                unique[xyz] = len(vertices)
-                if mesh["skins"]:
-                    groups[mesh["skins"][offset // 3]].append(len(vertices))
+            skin = mesh["skins"][offset // 3] if mesh["skins"] else None
+            key = (xyz, skin) if optional else xyz
+            if key not in unique:
+                unique[key] = len(vertices)
+                if skin is not None:
+                    groups[skin].append(len(vertices))
                 vertices.append(xyz)
-            indices.append(unique[xyz])
+            indices.append(unique[key])
         mesh_indices.append(indices)
 
     @lru_cache(maxsize=None)
@@ -115,13 +128,31 @@ def bake_player_animations(cache):
         return skeleton(read_group(cache, 1, base_index, base_id)[0])
 
     animations = {}
-    idle, _, walk, *_, run = PlayerInfoState.DEFAULT_ANIMS
-    for name, sequence_id in (("idle", idle), ("walk", walk), ("run", run)):
-        durations, poses = [], []
-        for ticks, group, file in frame_tracks(sequences[sequence_id]):
-            frame = frames(group)[file]
-            points = pose(vertices, groups, frame, *base(int.from_bytes(frame[:2], "big")))
-            durations.append(max(1, ticks) * 20)
-            poses.append([[value for index in mesh for value in points[index]] for mesh in mesh_indices])
-        animations[name] = {"durations": durations, "poses": poses}
+    baked = {}
+    for name, sequence_id in sequence_ids:
+        if sequence_id not in sequences:
+            continue
+        if sequence_id not in baked:
+            try:
+                durations, poses = [], []
+                for ticks, group, file in frame_tracks(sequences[sequence_id]):
+                    frame = frames(group)[file]
+                    points = pose(vertices, groups, frame, *base(int.from_bytes(frame[:2], "big")))
+                    durations.append(max(1, ticks) * 20)
+                    poses.append([[value for index in mesh for value in points[index]] for mesh in mesh_indices])
+                if poses:
+                    baked[sequence_id] = {"durations": durations, "poses": poses}
+            except (ValueError, IndexError, KeyError, struct.error):
+                if not optional:
+                    raise
+                logger.debug("Unsupported NPC movement sequence %s", sequence_id, exc_info=True)
+        if sequence_id in baked:
+            animations[name] = baked[sequence_id]
     return animations
+
+
+def bake_player_animations(cache):
+    config_index = ArchiveIndex.parse(cache, 2)
+    meshes = default_avatar(cache, config_index, include_skins=True)
+    idle, _, walk, *_, run = PlayerInfoState.DEFAULT_ANIMS
+    return bake_animations(cache, meshes, (("idle", idle), ("walk", walk), ("run", run)))
