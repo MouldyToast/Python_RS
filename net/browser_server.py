@@ -10,6 +10,7 @@ import json
 import logging
 from pathlib import Path
 import re
+import sqlite3
 import struct
 from urllib.parse import urlsplit
 
@@ -194,14 +195,15 @@ async def handle_browser(ws, upstream_port, modulus, game=None):
 class CacheScenes:
     """Build squares from a separate read handle, serialized off the game loop."""
 
-    def __init__(self, cache_dir, npc_types):
+    def __init__(self, cache_dir, npc_types, *, asset_path=None):
         from api.cache.cache_store import CacheStore
+        from web.asset_cache import AssetCache, asset_namespace
         from web.export_scene import CACHE_ID, REVISION, SCHEMA, SceneBuilder
 
-        self.cache_dir = cache_dir
+        self.cache_dir = Path(cache_dir)
         self.npc_types = npc_types
         self.open_cache = CacheStore
-        cache = CacheStore(cache_dir)
+        cache = CacheStore(self.cache_dir)
         try:
             self.builder = SceneBuilder(cache)
         finally:
@@ -209,9 +211,56 @@ class CacheScenes:
         self.manifest = json.dumps({"schema": SCHEMA, "revision": REVISION,
                                     "cache": CACHE_ID, "source": "cache"})
         self.lock = Lock()
-        self.build = lru_cache(maxsize=16)(self._build)
-        self.build_npc = lru_cache(maxsize=128)(self._build_npc)
-        self.player_animations = lru_cache(maxsize=1)(self._player_animations)
+        self.disk_cache = None
+        root = WEB_ROOT.parent
+        sources = [WEB_ROOT / name for name in (
+            "export_scene.py", "cache_mesh.py", "cache_location.py", "cache_texture.py",
+            "cache_animation.py", "floor_blend.py",
+        )]
+        sources.extend(root / path for path in (
+            "api/cache/cache_store.py", "engine/map/map_loader.py", "net/player_info.py",
+        ))
+        try:
+            path = RSPROX_HOME / "browser-assets.sqlite3" if asset_path is None else asset_path
+            self.disk_cache = AssetCache(path, asset_namespace(self.cache_dir, [Path(__file__), *sources]))
+        except (OSError, sqlite3.Error):
+            logger.warning("Browser disk asset cache is unavailable; using memory cache", exc_info=True)
+        self.build = lru_cache(maxsize=16)(self._cached_square)
+        self.build_npc = lru_cache(maxsize=128)(self._cached_npc)
+        self.player_animations = lru_cache(maxsize=1)(self._cached_player_animations)
+
+    def _cached_asset(self, key, build, *args):
+        if self.disk_cache is None:
+            return build(*args)
+        try:
+            asset = self.disk_cache.get(key)
+        except sqlite3.Error:
+            logger.warning("Could not read browser disk asset cache", exc_info=True)
+            asset = None
+        if asset is not None:
+            return asset
+        asset = build(*args)
+        if asset is not None:
+            try:
+                self.disk_cache.put(key, asset)
+            except sqlite3.Error:
+                logger.warning("Could not write browser disk asset cache", exc_info=True)
+        return asset
+
+    def _cached_square(self, x, z):
+        return self._cached_asset(f"square:{x}:{z}", self._build, x, z)
+
+    def _cached_npc(self, type_id):
+        npc = self.npc_types.get(type_id)
+        if npc is None or not npc.models:
+            return None
+        # The game can supply different NPC properties alongside the same cache.
+        fields = (npc.models, npc.size, npc.resize_h, npc.resize_v, npc.recol_s, npc.recol_d)
+        key = f"npc:{type_id}:" + json.dumps(fields, separators=(",", ":"))
+        return self._cached_asset(key, self._build_npc, type_id)
+
+    def _cached_player_animations(self):
+        return self._cached_asset("player-animations", self._player_animations)
 
     def _build(self, x, z):
         cache = self.open_cache(self.cache_dir)
