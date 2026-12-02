@@ -90,20 +90,27 @@ self.onmessage = async ({ data: { id, operation, payload } }) => {
             result = await loadAnimations(`/scene/npc/${type}/animations.json`, actor, model);
         } else if (operation === "forget-actor") {
             actors.delete(payload);
-        } else if (operation === "actor-poses") {
+        } else if (operation === "actor-poses" || operation === "npc-poses") {
             const { actor, name, start } = payload;
             const model = actors.get(actor);
             const poses = model?.sequences.get(name);
-            if (!poses || start < 0 || start >= poses.length) throw new Error("Invalid actor pose batch.");
-            result = poses.slice(start, start + POSES_PER_BATCH).map(pose => {
-                if (pose.length !== model.meshes.length ||
+            const npc = operation === "npc-poses";
+            if (!poses || (!npc && (start < 0 || start >= poses.length))) {
+                throw new Error("Invalid actor pose batch.");
+            }
+            const indices = npc ? payload.indices : poses.slice(start, start + POSES_PER_BATCH)
+                .map((_, index) => start + index);
+            const frames = indices.map(index => {
+                const pose = poses[index];
+                if (!pose || pose.length !== model.meshes.length ||
                     pose.some((vertices, index) => vertices.length !== model.meshes[index].vertices.length)) {
                     throw new Error(`Invalid ${name} pose geometry.`);
                 }
                 const meshes = model.meshes.map((mesh, index) => ({ ...mesh, vertices: pose[index] }));
                 return actorGeometry(meshes, model.scale, model.recolor);
             });
-            transfer = result.map(geometry => geometry.buffer);
+            result = npc ? frames.map((frame, index) => [indices[index], frame]) : frames;
+            transfer = frames.map(geometry => geometry.buffer);
         } else if (operation === "npc") {
             const { type, actor } = payload;
             const model = await readNpcModel(type);
