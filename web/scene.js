@@ -13,19 +13,23 @@ const TEXTURES_PER_UPLOAD = 4;
 const VERTEX = `#version 300 es
 in vec3 point;
 in vec3 color;
+in vec3 nextPoint;
+in vec3 nextColor;
 in vec2 texCoord;
 in float texLayer;
 uniform mat4 viewProjection;
 uniform vec3 offset;
 uniform vec2 facing;
+uniform float poseBlend;
 out vec3 shade;
 out vec2 uv;
 flat out float layer;
 void main() {
-    vec3 oriented = vec3(point.x * facing.x - point.z * facing.y, point.y,
-                         point.x * facing.y + point.z * facing.x);
+    vec3 position = mix(point, nextPoint, poseBlend);
+    vec3 oriented = vec3(position.x * facing.x - position.z * facing.y, position.y,
+                         position.x * facing.y + position.z * facing.x);
     gl_Position = viewProjection * vec4(oriented + offset, 1.0);
-    shade = color;
+    shade = mix(color, nextColor, poseBlend);
     uv = texCoord;
     layer = texLayer;
 }`;
@@ -419,6 +423,14 @@ export function moveActor(previous, next, now, reducedMotion) {
         from: actorPosition(previous, now), started: now, ends: now + STEP_DURATION_MS };
 }
 
+export function samplePose(sequence, milliseconds) {
+    let elapsed = Math.max(0, milliseconds) % sequence.duration;
+    let index = 0;
+    while (elapsed >= sequence.durations[index]) elapsed -= sequence.durations[index++];
+    return { index, next: (index + 1) % sequence.durations.length,
+        blend: elapsed / sequence.durations[index] };
+}
+
 export function squareHeight(squares, level, x, z, fallback) {
     const square = squares.get(`${x >> 6},${z >> 6}`);
     if (square) return square.planes[level].heights[(x & 63) * 64 + (z & 63)] / 128;
@@ -450,16 +462,24 @@ async function drawScene(canvas, center, position, readSquare, signal, cacheAsse
     const attributes = [["point", 3, 0], ["color", 3, 12], ["texCoord", 2, 24], ["texLayer", 1, 32]]
         .map(([name, size, offset]) => [gl.getAttribLocation(program, name), size, offset]);
 
+    const nextPoseAttributes = [["nextPoint", 3, 0], ["nextColor", 3, 12]]
+        .map(([name, size, offset]) => [gl.getAttribLocation(program, name), size, offset]);
+
+    function bindAttributes(buffer, descriptors) {
+        gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+        for (const [attribute, size, offset] of descriptors) {
+            gl.enableVertexAttribArray(attribute);
+            gl.vertexAttribPointer(attribute, size, gl.FLOAT, false, 36, offset);
+        }
+    }
+
     function upload(target, data) {
         gl.bindBuffer(gl.ARRAY_BUFFER, target);
         gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
         if (!layouts.has(target)) {
             const layout = gl.createVertexArray();
             gl.bindVertexArray(layout);
-            for (const [attribute, size, offset] of attributes) {
-                gl.enableVertexAttribArray(attribute);
-                gl.vertexAttribPointer(attribute, size, gl.FLOAT, false, 36, offset);
-            }
+            bindAttributes(target, attributes);
             gl.bindVertexArray(null);
             layouts.set(target, layout);
         }
@@ -589,6 +609,7 @@ async function drawScene(canvas, center, position, readSquare, signal, cacheAsse
     const cameraUniform = gl.getUniformLocation(program, "viewProjection");
     const offsetUniform = gl.getUniformLocation(program, "offset");
     const facingUniform = gl.getUniformLocation(program, "facing");
+    const poseBlendUniform = gl.getUniformLocation(program, "poseBlend");
 
     function drawBuffer(target, count) {
         gl.bindVertexArray(layouts.get(target));
@@ -625,7 +646,7 @@ async function drawScene(canvas, center, position, readSquare, signal, cacheAsse
                 }
             }
             const duration = durations.reduce((sum, length) => sum + length, 0);
-            animations.set(name, { durations, buffers, duration });
+            animations.set(name, { durations, buffers, duration, layouts: [] });
             scheduleDraw();
         } finally {
             if (!animations.has(name)) {
@@ -650,14 +671,25 @@ async function drawScene(canvas, center, position, readSquare, signal, cacheAsse
     function drawPlayer(actor, now) {
         const moving = now < actor.ends;
         const animation = !reducedMotion.matches && animations.get(moving ? actor.gait : "idle");
-        let buffer = avatarBuffer;
-        if (animation) {
-            let elapsed = Math.max(0, now - (moving ? actor.gaitSince : actor.ends)) % animation.duration;
-            let index = 0;
-            while (elapsed >= animation.durations[index]) elapsed -= animation.durations[index++];
-            buffer = animation.buffers[index];
+        if (!animation) {
+            drawBuffer(avatarBuffer, avatar.length);
+            return;
         }
-        drawBuffer(buffer, avatar.length);
+
+        const { index, next, blend } = samplePose(animation, now - (moving ? actor.gaitSince : actor.ends));
+        let layout = animation.layouts[index];
+        if (!layout) {
+            layout = gl.createVertexArray();
+            gl.bindVertexArray(layout);
+            bindAttributes(animation.buffers[index], attributes);
+            bindAttributes(animation.buffers[next], nextPoseAttributes);
+            animation.layouts[index] = layout;
+        } else {
+            gl.bindVertexArray(layout);
+        }
+        gl.uniform1f(poseBlendUniform, blend);
+        gl.drawArrays(gl.TRIANGLES, 0, avatar.length / 9);
+        gl.uniform1f(poseBlendUniform, 0);
     }
 
     async function loadNpc(type, entry) {
@@ -895,6 +927,7 @@ async function drawScene(canvas, center, position, readSquare, signal, cacheAsse
             recentSquares.clear();
             releaseBuffer(avatarBuffer);
             for (const animation of animations.values()) {
+                for (const layout of animation.layouts) if (layout) gl.deleteVertexArray(layout);
                 for (const buffer of animation.buffers) releaseBuffer(buffer);
             }
             for (const entry of npcMeshes.values()) if (entry.buffer) releaseBuffer(entry.buffer);
