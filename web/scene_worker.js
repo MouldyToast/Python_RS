@@ -62,6 +62,13 @@ async function loadAnimations(url, actor, model) {
     return tracks;
 }
 
+async function readNpcModel(type) {
+    const response = await fetch(`/scene/npc/${type}.json`);
+    if (response.status === 404) return;
+    if (!response.ok) throw new Error("NPC assets are unavailable.");
+    return response.json();
+}
+
 self.onmessage = async ({ data: { id, operation, payload } }) => {
     try {
         let result;
@@ -79,7 +86,8 @@ self.onmessage = async ({ data: { id, operation, payload } }) => {
             result = await loadAnimations("/scene/player-animations.json", "player", { meshes: payload });
         } else if (operation === "npc-animations") {
             const { type, actor } = payload;
-            result = await loadAnimations(`/scene/npc/${type}/animations.json`, actor, actors.get(actor));
+            const model = actors.get(actor) ?? await readNpcModel(type);
+            result = await loadAnimations(`/scene/npc/${type}/animations.json`, actor, model);
         } else if (operation === "forget-actor") {
             actors.delete(payload);
         } else if (operation === "actor-poses") {
@@ -98,10 +106,8 @@ self.onmessage = async ({ data: { id, operation, payload } }) => {
             transfer = result.map(geometry => geometry.buffer);
         } else if (operation === "npc") {
             const { type, actor } = payload;
-            const response = await fetch(`/scene/npc/${type}.json`);
-            if (response.status !== 404) {
-                if (!response.ok) throw new Error("NPC assets are unavailable.");
-                const model = await response.json();
+            const model = await readNpcModel(type);
+            if (model) {
                 const geometry = actorGeometry(model.meshes, model.scale, model.recolor);
                 if (model.animated) actors.set(actor, model);
                 result = { geometry, size: model.size, animated: model.animated };

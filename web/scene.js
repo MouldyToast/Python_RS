@@ -636,6 +636,7 @@ async function drawScene(canvas, center, position, readSquare, signal, worker) {
     let disposed = false;
     let players = new Map();
     let npcs = new Map();
+    let visibleNpcTypes = new Set();
     const npcMeshes = new Map();
     let nextNpcActor = 0;
     let loadingNpcAnimation = false;
@@ -651,12 +652,39 @@ async function drawScene(canvas, center, position, readSquare, signal, worker) {
         if (!disposed && !signal.aborted) void worker.request("forget-actor", actor).catch(() => {});
     }
 
-    function releaseNpc(entry) {
-        if (entry.buffer) releaseBuffer(entry.buffer);
+    function releaseNpcAnimations(entry) {
         for (const animation of entry.animations.values()) releaseAnimation(animation);
         entry.animations.clear();
         npcPoseBytes -= entry.poseBytes ?? 0;
+        entry.poseBytes = 0;
+        entry.animationRequested = false;
+        entry.animationWaitBytes = 0;
+    }
+
+    function releaseNpc(entry) {
+        if (entry.buffer) releaseBuffer(entry.buffer);
+        releaseNpcAnimations(entry);
         forgetActor(entry.actor);
+    }
+
+    function availableNpcPoseBytes() {
+        let bytes = MAX_NPC_POSE_BYTES - npcPoseBytes;
+        for (const [type, entry] of npcMeshes) {
+            if (!visibleNpcTypes.has(type)) bytes += entry.poseBytes ?? 0;
+        }
+        return bytes;
+    }
+
+    function reserveNpcPoseSpace(bytes) {
+        if (npcPoseBytes + bytes <= MAX_NPC_POSE_BYTES) return true;
+        if (availableNpcPoseBytes() < bytes) return false;
+        // The mesh map is in recency order. Evict poses only, keeping base models warm.
+        for (const [type, entry] of npcMeshes) {
+            if (visibleNpcTypes.has(type) || !entry.poseBytes) continue;
+            releaseNpcAnimations(entry);
+            if (npcPoseBytes + bytes <= MAX_NPC_POSE_BYTES) return true;
+        }
+        return false;
     }
 
     async function loadSequence(actor, target, name, durations, current) {
@@ -779,28 +807,42 @@ async function drawScene(canvas, center, position, readSquare, signal, worker) {
 
     async function loadVisibleNpcAnimations() {
         if (loadingNpcAnimation || loadingNpcModels || disposed || signal.aborted) return;
-        const npc = [...npcs.values()].find(value => {
-            const entry = npcMeshes.get(value.type);
-            return entry?.animated && !entry.animationRequested;
+        const available = availableNpcPoseBytes();
+        const now = performance.now();
+        const type = [...visibleNpcTypes].find(id => {
+            const entry = npcMeshes.get(id);
+            return entry?.animated && !entry.animationRequested &&
+                (entry.animationWaitBytes ?? 0) <= available && !(entry.animationRetryAt > now);
         });
-        if (!npc) return;
-        const entry = npcMeshes.get(npc.type);
-        const current = () => !disposed && !signal.aborted && npcMeshes.get(npc.type) === entry;
+        if (type === undefined) return;
+        const entry = npcMeshes.get(type);
+        const current = () => !disposed && !signal.aborted && npcMeshes.get(type) === entry;
         entry.animationRequested = true;
+        entry.animationWaitBytes = 0;
         loadingNpcAnimation = true;
         try {
-            const tracks = await worker.request("npc-animations", { type: npc.type, actor: entry.actor });
+            const tracks = await worker.request("npc-animations", { type, actor: entry.actor });
             if (!tracks || !current()) return;
             for (const { name, durations } of tracks) {
+                if (entry.animations.has(name)) continue;
                 const bytes = entry.count * Float32Array.BYTES_PER_ELEMENT * durations.length;
-                if (npcPoseBytes + bytes > MAX_NPC_POSE_BYTES) continue;
+                if (bytes > MAX_NPC_POSE_BYTES) continue;
+                if (!reserveNpcPoseSpace(bytes)) {
+                    entry.animationWaitBytes = Math.min(entry.animationWaitBytes || Infinity, bytes);
+                    continue;
+                }
                 await loadSequence(entry.actor, entry.animations, name, durations, current);
                 if (!current()) return;
                 npcPoseBytes += bytes;
                 entry.poseBytes = (entry.poseBytes ?? 0) + bytes;
             }
+            if (entry.animationWaitBytes) entry.animationRequested = false;
         } catch (error) {
-            if (current()) console.warn(`Could not load NPC animations ${npc.type}`, error);
+            if (current()) {
+                entry.animationRequested = false;
+                entry.animationRetryAt = performance.now() + NPC_MODEL_RETRY_MS;
+                console.warn(`Could not load NPC animations ${type}; will retry while visible`, error);
+            }
         } finally {
             forgetActor(entry.actor);
             loadingNpcAnimation = false;
@@ -977,6 +1019,7 @@ async function drawScene(canvas, center, position, readSquare, signal, worker) {
             const changed = next.size !== npcs.size ||
                 [...next].some(([id, actor]) => npcs.get(id) !== actor);
             npcs = next;
+            visibleNpcTypes = types;
             for (const type of types) {
                 const cached = npcMeshes.get(type);
                 if (cached) {
