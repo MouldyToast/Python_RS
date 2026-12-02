@@ -61,6 +61,8 @@ class InteractionState:
 
     target_is_present: Callable[[], bool] | None = field(
         default=None, repr=False, compare=False)
+    # Once started, an interruptible action ends if its trigger loses reach.
+    action_state: object = field(default=None, repr=False, compare=False)
 
     @property
     def completed(self):
@@ -107,3 +109,10 @@ class InteractionState:
         if distance is not None:
             self.ap_range = distance
         self.persist = True
+
+
+def cancel_interaction_action(session):
+    """Discard the queued interaction if its interruptible action has begun."""
+    interaction = getattr(session, "interaction", None)
+    if getattr(interaction, "action_state", None) is not None:
+        session.interaction = None

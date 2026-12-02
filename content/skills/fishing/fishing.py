@@ -10,7 +10,7 @@ that fishing spots, which are permanent NPCs, have no use for). The
 loop below is the same keep_alive shape as gathering_loc's _gather,
 with the loc-specific branches removed and a 5-tick cycle.
 
-ZERO framework changes. SkillRegistry already routes kind="npc"
+SkillRegistry routes kind="npc"
 (bind_verb -> on_op_npc_generic -> npc.type_id table lookup), and the
 processor passes `interaction` into dispatch, whose `.op` field is the
 clicked op slot.
@@ -89,6 +89,12 @@ class _RMethod:
     attempt: str
     bait_msg: str
     count_scaling: bool
+
+
+@dataclass
+class _FishingAction:
+    roll_tick: int
+    animation_tick: int
 
 
 class _SpotNode:
@@ -186,11 +192,11 @@ class FishingPlugin(SkillPlugin):
     # ── routing ─────────────────────────────────────────────────
 
     def dispatch(self, session=None, type_id=None, node=None, npc=None,
-                 info=None, interaction=None, **_):
+                 info=None, interaction=None, tick=None, **_):
         method = node.by_op.get(interaction.op) if interaction else None
         if method is None:
             return
-        self._fish(session, npc, method, interaction)
+        self._fish(session, npc, method, interaction, tick)
 
     def dispatch_unknown(self, session=None, type_id=None, verb=None,
                          kind=None, **_):
@@ -202,9 +208,8 @@ class FishingPlugin(SkillPlugin):
 
     # ── the loop ────────────────────────────────────────────────
 
-    def _fish(self, session, npc, method, interaction=None):
+    def _fish(self, session, npc, method, interaction, tick):
         st = session.combat
-        tick = self.server.tick
 
         # Spot-gone guard — the npc despawned or died out from under
         # the interaction. Return without keep_alive: the interaction
@@ -249,28 +254,31 @@ class FishingPlugin(SkillPlugin):
         # First click starts the cycle: attempt message, no roll —
         # the same `attempt` shape as gathering_loc, on a 5-tick
         # cycle (wiki/Mod Ash: all methods roll every 5 ticks).
-        if st.action_delay < tick:
-            st.action_delay = tick + FISH_CYCLE
-            st.skill_anim_delay = tick + ANIM_CYCLE
+        action = interaction.action_state
+        if action is None:
+            interaction.action_state = _FishingAction(
+                roll_tick=tick + FISH_CYCLE,
+                animation_tick=tick + ANIM_CYCLE,
+            )
             _play_player_anim(session, st, tool[2], prio=0)
             mes(session, method.attempt)
-            if interaction is not None:
-                interaction.keep_alive()
+            interaction.keep_alive()
             return
 
-        if st.skill_anim_delay <= tick:
-            if st.action_delay == tick:
+        roll_due = tick >= action.roll_tick
+        if action.animation_tick <= tick:
+            if roll_due:
                 # Roll tick — defer the replay one tick rather than
                 # restarting the cast on the tick the fish lands
                 # (gathering_loc's §3.1 artifact fix; the 4/5 cadences
                 # realign every 20 ticks).
-                st.skill_anim_delay = tick + 1
+                action.animation_tick = tick + 1
             else:
-                st.skill_anim_delay = tick + ANIM_CYCLE
+                action.animation_tick = tick + ANIM_CYCLE
                 _play_player_anim(session, st, tool[2], prio=0)
 
-        if st.action_delay == tick:
-            st.action_delay = tick + FISH_CYCLE
+        if roll_due:
+            action.roll_tick = tick + FISH_CYCLE
             boost = invisible_levels.get(session, self.STAT)
             caught = None
             for f in method.fish:       # descending level, first hit wins
@@ -310,8 +318,7 @@ class FishingPlugin(SkillPlugin):
                                      caught.str_agi_xp)
                     inv_send(session, inv)
 
-        if interaction is not None:
-            interaction.keep_alive()
+        interaction.keep_alive()
 
     # ── helpers ─────────────────────────────────────────────────
 

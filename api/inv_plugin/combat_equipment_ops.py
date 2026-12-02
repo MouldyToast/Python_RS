@@ -107,6 +107,8 @@ def handle_inventory_click(ctx, session, op, sub):
         logger.info(f"[{session.username}] inv click op={op} "
                     f"(unmapped) on {ctx.equipment.name(obj_id)}")
         return
+    from engine.interact.interaction_state import cancel_interaction_action
+    cancel_interaction_action(session)
     # Bus-first (rsmod HeldOpScript typed events): a plugin handler
     # for (held_op, obj) overrides the engine defaults below — e.g.
     # tumekens_charging blocks Wield on the uncharged shadow.

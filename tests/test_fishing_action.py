@@ -1,0 +1,257 @@
+from collections import deque
+from types import SimpleNamespace
+import unittest
+from unittest.mock import AsyncMock, Mock, patch
+
+from api.combat.combat_commons.types import CombatState
+from api.inv_plugin.combat_equipment_ops import handle_inventory_click
+from api.skills.skill_registry import SkillRegistry
+from content.skills.fishing.fishing import FishingPlugin, _RFish, _RMethod, _SpotNode
+from engine.events.event_bus import EventBus
+from engine.game.inv import _get_inv, inv_count
+from engine.game.movement import force_walk
+from engine.game.teleport import standard_teleport
+from engine.game_cycle import GameCycle
+from engine.interact.interaction_dispatcher import InteractionDispatcher
+from engine.process.player_input_process import PlayerInputProcess
+from engine.process.player_logout_process import PlayerLogoutProcess
+from engine.process.player_main_process import PlayerMainProcess
+from game_server import PlayerSession
+from net.packet_framing import JagBuf
+from net.protocol_defs_r243 import ClientProt
+
+
+class FishingActionTest(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.bus = EventBus()
+        self.player = self.new_player()
+        self.inv = _get_inv(self.player)
+        self.inv[0], self.inv[1], self.inv[2] = (1, 1), (2, 1), (3, 10)
+        self.player.combat.action_delay = 100
+        self.player.combat.skill_anim_delay = 101
+
+        self.spot = SimpleNamespace(
+            index=1, type_id=42, name="Fishing spot", size=1,
+            dead=False, level=0, cur_x=3201, cur_z=3200,
+            defn=SimpleNamespace(ops={1: "Net", 3: "Bait"}),
+        )
+        self.spots = {1: self.spot}
+        npc_world = Mock(get=self.spots.get)
+        plugin = FishingPlugin()
+        plugin.server = SimpleNamespace(npc_world=npc_world)
+        plugin.registry = SkillRegistry()
+        plugin._verb_binds = {(1, "net"), (3, "bait")}
+        net = _RMethod(
+            (_RFish(4, "shrimp", 1, 10, 1, 1, False, 0, 0),),
+            ((1, 1, 621),), (), 1, "net", "net", "Cast net.", "", False,
+        )
+        bait = _RMethod(
+            (_RFish(5, "sardine", 1, 20, 1, 1, False, 0, 0),),
+            ((2, 1, 622),), (3,), 1, "bait", "rod", "Cast line.", "No bait.", False,
+        )
+        plugin.registry.register_table(
+            plugin.STAT, "npc", {42: _SpotNode({1: net, 3: bait})},
+            source=__name__, plugin=plugin,
+        )
+        plugin._register_hooks(self.bus, plugin.server)
+        dispatcher = InteractionDispatcher(SimpleNamespace(), npc_world)
+        dispatcher.bus = self.bus
+        self.players = {1: self.player}
+        self.logout = PlayerLogoutProcess(self.players, Mock())
+        player_input = PlayerInputProcess(
+            Mock(), dispatcher, self.bus, None, self.logout,
+        )
+        player_main = PlayerMainProcess(
+            self.bus, Mock(), Mock(find_path=lambda *args, **kw: ()), Mock(),
+        )
+        self.cycle = GameCycle(
+            npc_world, Mock(), self.logout, player_input, player_main,
+            Mock(process=AsyncMock()), self.players,
+        )
+        self.rolls = []
+        self.animations = []
+        self.messages = []
+        self.roll = self.start_patch(
+            "stat_random", side_effect=self.record_roll,
+        )
+        self.start_patch("_play_player_anim", side_effect=lambda _s, _st, anim, **_:
+                         self.animations.append((self.cycle.tick, anim)))
+        self.start_patch("mes", side_effect=lambda _s, message:
+                         self.messages.append(message))
+        self.xp = self.start_patch("stat_advance")
+        self.start_patch("inv_send")
+        self.start_patch("_synth_sound")
+        self.start_patch("engine.game.inv._stackable_ids", return_value={3})
+        self.start_patch("content.pets.pet.try_skilling_pet")
+
+    def start_patch(self, name, **kwargs):
+        if "." not in name:
+            name = "content.skills.fishing.fishing." + name
+        patcher = patch(name, **kwargs)
+        self.addCleanup(patcher.stop)
+        return patcher.start()
+
+    @staticmethod
+    def new_player():
+        player = PlayerSession(
+            "angler", 1, None, None, None, Mock(),
+            player_info_state=Mock(), packet_writer=Mock(),
+            fully_ready=True,
+        )
+        player.cur_x, player.cur_z, player.cur_level = 3200, 3200, 0
+        player.incoming_packets = deque()
+        player.combat = CombatState()
+        player.stats = {FishingPlugin.STAT: (1, 0)}
+        player.varps = Mock(flush_changed=lambda: ())
+        player.music_mode = 1
+        player.multiway_active = False
+        return player
+
+    def record_roll(self, *_):
+        self.rolls.append(self.cycle.tick)
+        return True
+
+    def click_spot(self, op=1):
+        payload = JagBuf()
+        if op == 1:
+            payload.p1_alt3(0)
+            payload.p2_alt3(self.spot.index)
+            payload.p1_alt1(0)
+            prot = ClientProt.OPNPC1_V2
+        else:
+            payload.p1_alt1(0)
+            payload.p1_alt3(0)
+            payload.p2_alt3(self.spot.index)
+            prot = ClientProt.OPNPC3_V2
+        self.player.incoming_packets.append((prot[0], bytes(payload.data[:payload.pos])))
+
+    async def advance(self, until):
+        while self.cycle.tick < until:
+            await self.cycle.run_cycle()
+
+    async def test_cast_roll_and_replay_keep_independent_deadlines(self):
+        self.click_spot()
+        await self.advance(22)
+
+        self.assertEqual(self.rolls, [5, 10, 15, 20])
+        self.assertEqual(self.animations, [(t, 621) for t in (0, 4, 8, 12, 16, 21)])
+        self.assertEqual(self.messages.count("Cast net."), 1)
+        self.assertEqual(inv_count(self.inv, 4), 4)
+        self.assertEqual(self.player.combat.action_delay, 100)
+        self.assertEqual(self.player.combat.skill_anim_delay, 101)
+
+    async def test_switching_method_on_the_due_tick_starts_a_fresh_cast(self):
+        self.click_spot()
+        await self.advance(5)
+        self.click_spot(3)
+        await self.advance(11)
+
+        self.assertEqual(self.rolls, [10])
+        self.assertEqual(self.animations, [(0, 621), (4, 621), (5, 622), (9, 622)])
+        self.assertEqual(inv_count(self.inv, 3), 9)
+        self.assertEqual(inv_count(self.inv, 4), 0)
+        self.assertEqual(inv_count(self.inv, 5), 1)
+
+    async def test_walk_packet_cancels_before_due_roll(self):
+        self.click_spot(3)
+        await self.advance(5)
+        payload = JagBuf()
+        payload.p2(3204)
+        payload.p2_alt3(3200)
+        payload.p1_alt1(0)
+        self.player.incoming_packets.append((
+            ClientProt.MOVE_GAMECLICK[0], bytes(payload.data[:payload.pos]),
+        ))
+        await self.assert_cast_stopped()
+
+    async def test_departing_teleport_and_forced_route_cancel_immediately(self):
+        self.click_spot(3)
+        await self.advance(5)
+        self.assertTrue(standard_teleport(self.player, 3204, 3200, delay=3))
+        self.assertIsNone(self.player.interaction)
+        await self.advance(9)
+
+        self.player.cur_x = 3200
+        self.click_spot(3)
+        await self.advance(14)
+        force_walk(self.player, 3204, 3200)
+        self.assertIsNone(self.player.interaction)
+        await self.advance(18)
+        self.assertEqual(self.rolls, [])
+        self.assertEqual(self.xp.call_count, 0)
+        self.assertEqual(inv_count(self.inv, 3), 10)
+
+    async def test_inventory_action_cancels_before_due_roll(self):
+        self.click_spot(3)
+        await self.advance(5)
+        eat = Mock()
+        self.bus.subscribe("held_op1", 3, eat)
+        ctx = SimpleNamespace(server=SimpleNamespace(bus=self.bus))
+        self.bus.subscribe("if_button", 149 << 16, lambda session, op, sub:
+                           handle_inventory_click(ctx, session, op, sub))
+        payload = JagBuf()
+        payload.p4(149 << 16)
+        payload.p2(2)
+        payload.p2(3)
+        payload.p1(2)
+        self.player.incoming_packets.append((
+            ClientProt.IF_BUTTONX[0], bytes(payload.data[:payload.pos]),
+        ))
+        await self.assert_cast_stopped()
+        eat.assert_called_once()
+
+    async def test_npc_replacement_and_lost_reach_cancel_before_due_roll(self):
+        self.click_spot(3)
+        await self.advance(5)
+        self.spots[1] = SimpleNamespace(**vars(self.spot))
+        await self.assert_cast_stopped()
+
+        self.spots[1] = self.spot
+        self.click_spot(3)
+        await self.advance(13)
+        self.spot.cur_x = 3203
+        await self.advance(18)
+
+        self.assertIsNone(self.player.interaction)
+        self.assertEqual(self.rolls, [])
+        self.assertEqual(inv_count(self.inv, 3), 10)
+
+    async def test_last_bait_is_spent_only_on_a_catch(self):
+        self.inv[2] = (3, 1)
+        self.roll.side_effect = [False, True]
+        self.click_spot(3)
+        await self.advance(6)
+        self.assertEqual(inv_count(self.inv, 3), 1)
+        await self.advance(16)
+
+        self.assertEqual(self.roll.call_count, 2)
+        self.assertEqual(inv_count(self.inv, 3), 0)
+        self.assertEqual(inv_count(self.inv, 5), 1)
+        self.assertEqual(self.messages[-1], "No bait.")
+        self.assertIsNone(self.player.interaction)
+
+    async def test_full_inventory_stops_the_cast(self):
+        self.click_spot(3)
+        await self.advance(5)
+        self.inv[3:] = [(6, 1)] * (len(self.inv) - 3)
+        await self.assert_cast_stopped()
+        self.assertEqual(self.messages[-1], FishingPlugin.FULL_MSG)
+
+    async def test_disconnected_cast_cannot_reward_the_replacement_session(self):
+        self.click_spot(3)
+        await self.advance(5)
+        self.logout.queue_logout(self.player)
+        self.players[1] = self.new_player()
+        await self.advance(9)
+
+        self.assertIsNone(self.players[1].interaction)
+        self.assertEqual(self.rolls, [])
+        self.assertEqual(inv_count(self.inv, 3), 10)
+
+    async def assert_cast_stopped(self):
+        await self.advance(8)
+        self.assertIsNone(self.player.interaction)
+        self.assertEqual(self.rolls, [])
+        self.assertEqual(self.animations, [(0, 622), (4, 622)])
+        self.xp.assert_not_called()
+        self.assertEqual(inv_count(self.inv, 3), 10)

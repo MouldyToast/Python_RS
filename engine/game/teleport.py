@@ -174,6 +174,9 @@ def standard_teleport(session, x, z, level=0,
         mes(session, denial)
         return False
 
+    from engine.interact.interaction_state import cancel_interaction_action
+    cancel_interaction_action(session)
+
     # ── 2. Departure visuals ──
     _play_player_anim(session, session.combat, start_anim, prio=0)
     _send_player_spotanim(session, gfx, height=gfx_height)

@@ -404,6 +404,8 @@ class PlayerInputProcess:
             if not (0 <= slot < len(inv)) or inv[slot] is None \
                     or inv[slot][0] != obj:
                 return False
+        from engine.interact.interaction_state import cancel_interaction_action
+        cancel_interaction_action(session)
         for first, fslot, second, sslot in (
                 (sel_obj, sel_slot, tgt_obj, tgt_slot),
                 (tgt_obj, tgt_slot, sel_obj, sel_slot)):

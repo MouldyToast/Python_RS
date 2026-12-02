@@ -14,6 +14,7 @@ position and sets the appropriate walk/run encoding on PlayerInfoState.
 import logging
 from collections import deque
 from engine.game.step_factory import validated_step
+from engine.interact.interaction_state import cancel_interaction_action
 from engine.routefinder.collision_flags import BLOCK_PLAYERS
 # engine -> api.player_output is the one blessed upward import
 # direction (batch 1, move #11).
@@ -255,6 +256,7 @@ def set_route(session, x, z, w=1, l=1, shape=-1, angle=0, access=0,
     pending ctrl_run one-shot; callers that want a ctrl override
     (walk click) set session.ctrl_run AFTER calling this.
     """
+    cancel_interaction_action(session)
     session.client_route_requested = client_request
     session.target_x = x
     session.target_z = z

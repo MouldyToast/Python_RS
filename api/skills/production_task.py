@@ -21,7 +21,9 @@ def register(attr: str):
  
  
 def cancel_others(session, keep: str = ""):
-    """Clear every registered production task except *keep*."""
+    """Interrupt gathering and clear registered production tasks except *keep*."""
+    from engine.interact.interaction_state import cancel_interaction_action
+    cancel_interaction_action(session)
     for attr in _TASK_ATTRS:
         if attr != keep and getattr(session, attr, None) is not None:
             setattr(session, attr, None)
