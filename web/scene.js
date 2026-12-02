@@ -3,6 +3,9 @@ import { cameraView, installOrbit } from "./camera.js";
 
 // A movement update describes a completed 600 ms server tick.
 const STEP_DURATION_MS = 600;
+// Keep some of the confirmed step in reserve for a late tick or render frame.
+// The next update still starts from the visible position; motion never predicts a tile.
+const MOVEMENT_JITTER_MARGIN_MS = 120;
 // TSPS uses 32 of 2048 yaw units per 20 ms client cycle.
 const TURN_RATE = Math.PI * 2 * 32 / (2048 * 20);
 const MAX_RESIDENT_SQUARES = 16;
@@ -422,7 +425,8 @@ export function moveActor(previous, next, now, reducedMotion) {
     const duration = Math.min(STEP_DURATION_MS, Math.abs(turn) / TURN_RATE);
     const gaitSince = previous.gait === gait && now <= previous.ends + 100 ? previous.gaitSince : now;
     return { ...next, gait, gaitSince, heading, turnFrom, turn, turnEnds: now + duration,
-        from: actorPosition(previous, now), started: now, ends: now + STEP_DURATION_MS };
+        from: actorPosition(previous, now), started: now,
+        ends: now + STEP_DURATION_MS + MOVEMENT_JITTER_MARGIN_MS };
 }
 
 export function samplePose(sequence, milliseconds) {

@@ -2,6 +2,7 @@
 
 import argparse
 import asyncio
+import gc
 from pathlib import Path
 
 from config import create_directories
@@ -15,7 +16,12 @@ async def run(cache, port, scene_dir):
     server = await start_server(str(cache))
     if not server:
         return
+    gc_thresholds = gc.get_threshold()
     try:
+        # Each NPC snapshot temporarily allocates records and zone sets for
+        # the world. Give that batch room to finish before triggering GC.
+        # Keep cyclic collection enabled and retain the older-generation settings.
+        gc.set_threshold(max(gc_thresholds[0], 100_000), *gc_thresholds[1:])
         browser = await start_browser(
             port, server.port, int(get_modulus_hex(server.rsa_key), 16),
             scene_dir, server.game, cache_dir=cache,
@@ -32,7 +38,10 @@ async def run(cache, port, scene_dir):
                 if session.fully_ready:
                     session_saver.save(session)
         finally:
-            await server.stop()
+            try:
+                await server.stop()
+            finally:
+                gc.set_threshold(*gc_thresholds)
 
 
 def main():
