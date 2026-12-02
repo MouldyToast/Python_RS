@@ -37,7 +37,7 @@ void main() {
     } else {
         vec4 texel = texture(textures, vec3(uv, layer));
         if (texel.a < 0.5) discard;
-        pixel = vec4(texel.rgb * shade, 1.0);
+        pixel = vec4(texel.rgb * shade / texel.a, 1.0);
     }
 }`;
 
@@ -128,7 +128,15 @@ function makeGeometry(scene, level, layers, height) {
     const { heights, colors, underlayCorners, floorTextures, overlays, locations } = scene.planes[level];
     if (heights.length !== 4096 || colors.length !== 4096) throw new Error("Invalid terrain dimensions.");
     const vertices = [];
-    const lighting = delta => Math.max(0.66, Math.min(1.10, 0.94 + delta * 0.2));
+    // Reuse the same corner normal for underlays, overlays and textured faces.
+    const lights = new Float32Array(65 * 65);
+    for (let x = 0; x <= 64; x++) {
+        for (let z = 0; z <= 64; z++) {
+            const dx = height(x + 1, z) - height(x - 1, z);
+            const dz = height(x, z + 1) - height(x, z - 1);
+            lights[x * 65 + z] = 0.78 + (0.32 + 0.18 * (dx + dz)) / Math.hypot(2, dx, dz);
+        }
+    }
     for (let x = 0; x < 64; x++) {
         for (let z = 0; z < 64; z++) {
             const tile = x * 64 + z;
@@ -136,31 +144,26 @@ function makeGeometry(scene, level, layers, height) {
             const [overlayColor, overlayTexture, shape, rotation] = overlay ?? [null, null, -1, 0];
             const h00 = height(x, z), h10 = height(x + 1, z);
             const h11 = height(x + 1, z + 1), h01 = height(x, z + 1);
-            const light = lighting(h00 - h11);
             const corner = x * 65 + z;
+            const corners = [corner, corner + 65, corner + 66, corner + 1];
             const baseHsl = underlayCorners?.[corner];
-            const shades = baseHsl == null ? null : [[0, 0], [1, 0], [1, 1], [0, 1]]
-                .map(([dx, dz]) => {
-                    const lx = x + dx, lz = z + dz;
-                    const shade = lighting(height(lx, lz) - height(lx + 1, lz + 1));
-                    return faceColor(underlayCorners[corner + dx * 65 + dz] ?? baseHsl)
-                        .map(channel => channel * shade);
-                });
+            const underlayShades = baseHsl == null ? null :
+                corners.map(index => faceColor(underlayCorners[index] ?? baseHsl));
             for (const face of TILE_FACES[shape + 1][rotation]) {
                 const layer = layers.get(face.overlay ? overlayTexture : floorTextures[tile]) ?? -1;
                 const color = face.overlay ? overlayColor : colors[tile];
                 if (layer < 0 && color === null) continue;
                 const rgb = layer < 0
-                    ? [color >> 16 & 255, color >> 8 & 255, color & 255].map(value => value * light / 255)
-                    : [light, light, light];
+                    ? [color >> 16 & 255, color >> 8 & 255, color & 255].map(value => value / 255)
+                    : [1, 1, 1];
+                const shades = layer < 0 && !face.overlay ? underlayShades : null;
+                const [sw, se, ne, nw] = corners.map((index, vertex) =>
+                    (shades?.[vertex] ?? rgb).map(channel => channel * lights[index]));
                 for (const [u, v] of face.corners) {
                     const h = (h00 * (1 - u) + h10 * u) * (1 - v) + (h01 * (1 - u) + h11 * u) * v;
-                    const shade = shades && !face.overlay && layer < 0
-                        ? shades[0].map((sw, index) => (
-                            (sw * (1 - u) + shades[1][index] * u) * (1 - v) +
-                            (shades[3][index] * (1 - u) + shades[2][index] * u) * v
-                        ))
-                        : rgb;
+                    const shade = sw.map((channel, index) =>
+                        (channel * (1 - u) + se[index] * u) * (1 - v) +
+                        (nw[index] * (1 - u) + ne[index] * u) * v);
                     vertices.push(x + u - 32, h - 1.5, z + v - 32, ...shade, u, v, layer);
                 }
             }
@@ -244,8 +247,8 @@ function makeTextureArray(gl, size) {
     const texture = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D_ARRAY, texture);
     // Cache 2777 has 216 texture definitions. WebGL 2 guarantees 256 layers.
-    gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 1, gl.RGBA8, size, size, 256);
-    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texStorage3D(gl.TEXTURE_2D_ARRAY, Math.floor(Math.log2(size)) + 1, gl.RGBA8, size, size, 256);
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.NEAREST_MIPMAP_LINEAR);
     gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
     return texture;
 }
@@ -332,35 +335,64 @@ function drawScene(canvas, center, squares, position, readSquare, signal, cacheA
     const textureSize = center.textureSize;
     const texture = makeTextureArray(gl, textureSize);
     const terrain = new Map();
+    const layouts = new Map();
+    const attributes = [["point", 3, 0], ["color", 3, 12], ["texCoord", 2, 24], ["texLayer", 1, 32]]
+        .map(([name, size, offset]) => [gl.getAttribLocation(program, name), size, offset]);
 
     function upload(target, data) {
         gl.bindBuffer(gl.ARRAY_BUFFER, target);
         gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+        if (!layouts.has(target)) {
+            const layout = gl.createVertexArray();
+            gl.bindVertexArray(layout);
+            for (const [attribute, size, offset] of attributes) {
+                gl.enableVertexAttribArray(attribute);
+                gl.vertexAttribPointer(attribute, size, gl.FLOAT, false, 36, offset);
+            }
+            gl.bindVertexArray(null);
+            layouts.set(target, layout);
+        }
+    }
+
+    function releaseBuffer(buffer) {
+        gl.deleteVertexArray(layouts.get(buffer));
+        layouts.delete(buffer);
+        gl.deleteBuffer(buffer);
     }
 
     function installSquares(next) {
         for (const [key, square] of terrain) {
             if (next.has(key)) continue;
-            gl.deleteBuffer(square.buffer);
+            releaseBuffer(square.buffer);
             terrain.delete(key);
         }
+        const previousLayerCount = layers.size;
         for (const scene of next.values()) {
             for (const [id, data] of Object.entries(scene.textures)) {
                 const textureId = Number(id);
                 if (layers.has(textureId) || layers.size === 256) continue;
                 const layer = layers.size;
                 const rgba = Uint8Array.from(atob(data), char => char.charCodeAt(0));
+                // Premultiply before mip generation so cutout edges retain their colour.
+                for (let i = 0; i < rgba.length; i += 4) {
+                    const alpha = rgba[i + 3] / 255;
+                    if (alpha === 1) continue;
+                    rgba[i] *= alpha;
+                    rgba[i + 1] *= alpha;
+                    rgba[i + 2] *= alpha;
+                }
                 gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, layer, textureSize, textureSize, 1,
                     gl.RGBA, gl.UNSIGNED_BYTE, rgba);
                 layers.set(textureId, layer);
             }
         }
+        if (layers.size !== previousLayerCount) gl.generateMipmap(gl.TEXTURE_2D_ARRAY);
         squares = next;
         for (const [key, scene] of squares) {
             const [mx, mz] = scene.square;
             const x = mx * 64, z = mz * 64;
-            // The last row and column sample their neighbors' first vertices.
-            const edge = [[1, 0], [0, 1], [1, 1]]
+            // Edge positions and normals sample adjacent squares.
+            const edge = [[1, 0], [0, 1], [1, 1], [-1, 0], [0, -1], [-1, 1], [1, -1]]
                 .map(([dx, dz]) => Number(squares.has(`${mx + dx},${mz + dz}`))).join("");
             const existing = terrain.get(key);
             if (existing?.edge === edge) continue;
@@ -378,15 +410,8 @@ function drawScene(canvas, center, squares, position, readSquare, signal, cacheA
     const offsetUniform = gl.getUniformLocation(program, "offset");
     const facingUniform = gl.getUniformLocation(program, "facing");
 
-    const attributes = [["point", 3, 0], ["color", 3, 12], ["texCoord", 2, 24], ["texLayer", 1, 32]]
-        .map(([name, size, offset]) => [gl.getAttribLocation(program, name), size, offset]);
-    for (const [attribute] of attributes) gl.enableVertexAttribArray(attribute);
-
     function drawBuffer(target, count) {
-        gl.bindBuffer(gl.ARRAY_BUFFER, target);
-        for (const [attribute, size, offset] of attributes) {
-            gl.vertexAttribPointer(attribute, size, gl.FLOAT, false, 36, offset);
-        }
+        gl.bindVertexArray(layouts.get(target));
         gl.drawArrays(gl.TRIANGLES, 0, count / 9);
     }
 
@@ -583,7 +608,7 @@ function drawScene(canvas, center, squares, position, readSquare, signal, cacheA
             npcs = next;
             for (const [type, entry] of npcMeshes) {
                 if (types.has(type)) continue;
-                if (entry.buffer) gl.deleteBuffer(entry.buffer);
+                if (entry.buffer) releaseBuffer(entry.buffer);
                 npcMeshes.delete(type);
             }
             for (const type of types) {
@@ -617,12 +642,12 @@ function drawScene(canvas, center, squares, position, readSquare, signal, cacheA
             clearTimeout(idleTimer);
             if (frame !== undefined) cancelAnimationFrame(frame);
             observer.disconnect();
-            for (const square of terrain.values()) gl.deleteBuffer(square.buffer);
-            gl.deleteBuffer(avatarBuffer);
+            for (const square of terrain.values()) releaseBuffer(square.buffer);
+            releaseBuffer(avatarBuffer);
             for (const animation of animations.values()) {
-                for (const buffer of animation.buffers) gl.deleteBuffer(buffer);
+                for (const buffer of animation.buffers) releaseBuffer(buffer);
             }
-            for (const entry of npcMeshes.values()) if (entry.buffer) gl.deleteBuffer(entry.buffer);
+            for (const entry of npcMeshes.values()) if (entry.buffer) releaseBuffer(entry.buffer);
             npcMeshes.clear();
             gl.deleteTexture(texture);
             gl.deleteProgram(program);
