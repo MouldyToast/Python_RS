@@ -1,0 +1,86 @@
+"""Decode the revision-243 location properties used by the scene renderer."""
+
+import logging
+import struct
+
+logger = logging.getLogger(__name__)
+
+# Byte counts for fields the renderer does not consume.
+SKIP_BYTES = {
+    17: 0, 18: 0, 19: 1, 21: 0, 22: 0, 23: 0, 24: 2, 27: 0,
+    28: 1, 29: 1, 39: 1, 61: 2, 64: 0, 68: 2, 69: 1, 73: 0,
+    74: 0, 75: 1, 78: 4, 81: 1, 82: 2, 89: 0, 90: 0, 200: 2,
+}
+
+
+def decode_location_model(data):
+    models = {}
+    resize = [128, 128, 128]
+    offset_xyz = [0, 0, 0]
+    recolor = {}
+    retexture = {}
+    width = length = 1
+    mirror = False
+    pos = 0
+    while pos < len(data):
+        opcode = data[pos]
+        pos += 1
+        if opcode == 0:
+            break
+        if opcode in (1, 5, 6, 7):
+            count = data[pos]
+            pos += 1
+            id_size = 4 if opcode in (6, 7) else 2
+            typed = opcode in (1, 6)
+            stride = id_size + typed
+            end = pos + count * stride
+            if not models:
+                for offset in range(pos, end, stride):
+                    model_id = int.from_bytes(data[offset:offset + id_size], "big")
+                    shape = data[offset + id_size] if typed else 10
+                    models.setdefault(shape, []).append(model_id)
+            pos = end
+        elif opcode in (2, 3) or 30 <= opcode < 35:
+            pos = data.index(0, pos) + 1
+        elif opcode == 14:
+            width = data[pos]
+            pos += 1
+        elif opcode == 15:
+            length = data[pos]
+            pos += 1
+        elif opcode in (40, 41):
+            substitutions = recolor if opcode == 40 else retexture
+            end = pos + 1 + data[pos] * 4
+            substitutions.update(struct.iter_unpack(">HH", data[pos + 1:end]))
+            pos = end
+        elif opcode == 62:
+            mirror = True
+        elif 65 <= opcode <= 67:
+            resize[opcode - 65] = struct.unpack_from(">H", data, pos)[0]
+            pos += 2
+        elif 70 <= opcode <= 72:
+            offset_xyz[opcode - 70] = struct.unpack_from(">h", data, pos)[0]
+            pos += 2
+        elif opcode in (77, 92):
+            pos += 6 if opcode == 92 else 4
+            pos += 1 + (data[pos] + 1) * 2
+        elif opcode == 79:
+            pos += 6
+            pos += 1 + data[pos] * 2
+        elif opcode == 249:
+            count = data[pos]
+            pos += 1
+            for _ in range(count):
+                is_string = data[pos]
+                pos += 4
+                pos = data.index(0, pos) + 1 if is_string else pos + 4
+        elif opcode in SKIP_BYTES:
+            pos += SKIP_BYTES[opcode]
+        else:
+            logger.debug("Unknown location model opcode %d at byte %d", opcode, pos - 1)
+            break
+    return {
+        "width": width, "length": length, "models": models, "resize": resize,
+        "offset": offset_xyz, "recolor": recolor, "retexture": retexture,
+        "mirror": mirror,
+    }

@@ -93,8 +93,7 @@ def create_proxy_http_server(config_path: Path, revision: int) -> HttpServer:
     return HttpServer(config, WorldListProvider(), host, port, localize_worlds=False)
 
 
-def run_server(cache_dir: str, revision: int = CURRENT_REVISION, jav_config_path: Path | None = None,
-               *, browser_port=None, scene_dir=None):
+def run_server(cache_dir: str, revision: int = CURRENT_REVISION, jav_config_path: Path | None = None):
     """Start the game server and wait for rsprox to connect clients."""
     require_current_revision(revision)
     setup_logging()
@@ -130,16 +129,9 @@ def run_server(cache_dir: str, revision: int = CURRENT_REVISION, jav_config_path
     loop.set_exception_handler(_quiet_connection_reset)
 
     game_server = None
-    browser = None
     try:
         game_server = loop.run_until_complete(start_server(cache_dir, revision))
         if game_server:
-            if browser_port is not None:
-                from net.browser_server import start_browser
-                browser = loop.run_until_complete(start_browser(
-                    browser_port, game_server.port, int(get_modulus_hex(game_server.rsa_key), 16),
-                    scene_dir, game_server.game, cache_dir=Path(cache_dir) if scene_dir is None else None,
-                ))
             if http:
                 loop.run_until_complete(http.start())
             logger.info("Press Ctrl+C to stop.")
@@ -147,9 +139,6 @@ def run_server(cache_dir: str, revision: int = CURRENT_REVISION, jav_config_path
     except KeyboardInterrupt:
         logger.info("Shutting down...")
     finally:
-        if browser is not None:
-            browser.close()
-            loop.run_until_complete(browser.wait_closed())
         if game_server is not None:
             svc = getattr(game_server, "account_saving_service", None)
             if svc is not None:
@@ -172,13 +161,9 @@ def main():
                         help="Game revision")
     parser.add_argument("--jav-config", type=Path,
                         help="Serve a local jav_config and world list for the RSProx target")
-    parser.add_argument("--browser-port", type=int, help="Serve the standalone browser on localhost")
-    parser.add_argument("--scene-dir", type=Path,
-                        help="Use pre-exported browser assets instead of building squares on demand")
     args = parser.parse_args()
 
-    run_server(args.cache, args.revision, args.jav_config,
-               browser_port=args.browser_port, scene_dir=args.scene_dir)
+    run_server(args.cache, args.revision, args.jav_config)
 
 
 if __name__ == "__main__":

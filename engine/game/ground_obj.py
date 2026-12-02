@@ -103,15 +103,6 @@ class GroundObjRegistry:
                 del self._objs[gobj.coord_key]
         return True
 
-    def get(self, uid):
-        return self._by_uid.get(uid)
-
-    def visible_in_zones(self, zones, level, username):
-        for gobj in self._by_uid.values():
-            if ((gobj.x >> 3, gobj.z >> 3, gobj.level) in zones
-                    and self.is_visible(gobj, level, username)):
-                yield gobj
-
     def find_at(self, x, z, level=0):
         """All ground items on a tile (copy — safe to mutate registry
         while iterating the result)."""

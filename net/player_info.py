@@ -127,7 +127,6 @@ class PlayerInfoState:
         # Pre-computed movement buffer: (opcode_bits, value_bits) or None
         # Built by prepare_tick(), consumed by other observers.
         self._high_res_movement = None
-        self.last_movement_kind = "idle"
         # Cached appearance bytes — rebuilt when needs_appearance is True,
         # shared across all observers who need to render us.
         self._cached_appearance = None
@@ -315,8 +314,6 @@ class PlayerInfoState:
             # 2-bit opcode(1) + 3-bit direction = 5 bits
             val = (1 << 3) | self.pending_walk_dir
             self._high_res_movement = (5, val)
-        if self._high_res_movement is not None:
-            self.last_movement_kind = {5: "walk", 6: "run"}.get(self._high_res_movement[0], "teleport")
         # Cache appearance if dirty
         if self.needs_appearance or self._cached_appearance is None:
             self._cached_appearance = self._build_appearance()
@@ -357,10 +354,6 @@ class PlayerInfoState:
 
         # Pre-compute the extended info byte buffers observers will copy.
         self._compute_ext_info()
-
-    def visible_player_indices(self):
-        """Snapshot the high-resolution player slots for this observer."""
-        return self._high_res_set - {self.local_index}
 
     def encode_tick(self):
         self.tick_count += 1

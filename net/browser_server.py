@@ -51,7 +51,10 @@ def obj_name(game, obj_id):
 
 def visible_ground_items(game, session):
     registry = game.ground_objs
-    for item in registry.visible_in_zones(session.visible_zone_keys, session.cur_level, session.username):
+    for item in registry._by_uid.values():
+        if (zone_key(item.x, item.z, item.level) not in session.visible_zone_keys
+                or not registry.is_visible(item, session.cur_level, session.username)):
+            continue
         definition = game.entity_defs.objs.get(item.obj_id)
         primary_take = not definition or (definition.ops.get(3) or "Take").casefold() == "take"
         target = registry.find_visible(item.obj_id, item.x, item.z, item.level, session.username)
@@ -68,16 +71,14 @@ async def relay_ticks(ws, native, session=None, game=None):
             tick += 1
             data = {"tick": tick}
             if session is not None:
-                data["position"] = {"x": session.cur_x, "z": session.cur_z, "level": session.cur_level,
-                                    "gait": session.player_info_state.last_movement_kind}
+                data["position"] = {"x": session.cur_x, "z": session.cur_z, "level": session.cur_level}
                 players = []
-                for index in sorted(session.player_info_state.visible_player_indices()):
+                for index in sorted(session.player_info_state._high_res_set - {session.player_index}):
                     other = game._players.get(index)
                     if other is None or not other.logged_in or not other.fully_ready:
                         continue
                     players.append({"id": index, "name": other.username,
-                                    "x": other.cur_x, "z": other.cur_z, "level": other.cur_level,
-                                    "gait": other.player_info_state.last_movement_kind})
+                                    "x": other.cur_x, "z": other.cur_z, "level": other.cur_level})
                 data["players"] = players
                 npcs = []
                 for index in session.npc_info_state.high_res:
@@ -135,7 +136,7 @@ async def relay_input(ws, native, session, game):
                 await native.move_gameclick(x, z)
         elif message.get("type") == "take" and type(message.get("uid")) is int:
             registry = game.ground_objs
-            item = registry.get(message["uid"])
+            item = registry._by_uid.get(message["uid"])
             if (item is None
                     or not registry.is_visible(item, session.cur_level, session.username)
                     or zone_key(item.x, item.z, item.level) not in session.visible_zone_keys

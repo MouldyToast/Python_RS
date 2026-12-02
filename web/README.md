@@ -4,24 +4,24 @@ The standalone page signs in to Python_RS and shows the server-confirmed login t
 
 ## Run locally
 
-Extract the package into the Python_RS repository root, alongside `main.py`. The package adds the browser server and page, includes the native connector, and updates `main.py`, `net/crypto.py`, and `engine/map/map_loader.py`. Merge local changes to those files before replacing them.
+Run the browser launcher from the Python_RS repository root, alongside `main.py`.
 
 Use the same Python environment you normally run Python_RS with. Stop any previous Python_RS process using port 43594 and any older browser service using port 8080 before starting browser mode.
 
 ```powershell
 python -m pip install "websockets>=15,<17"
-python main.py --cache "C:\path\to\cache-2777" --revision 243 --browser-port 8080
+python -m web --cache "C:\path\to\cache-2777" --browser-port 8080
 ```
 
 Open [http://localhost:8080](http://localhost:8080) and sign in with a test account. Click the ground to walk. The browser sends a tile and the avatar only moves when Python_RS reports a new position. Sign out closes the native connection.
 
 Browser mode reads scene data from the same extracted cache 2777 you pass to Python_RS. It builds your current square and nearby squares when the browser requests them, keeps recent results in memory, and fetches new neighbors as the server confirms crossings. There is no scene export step or map-square list. The first visit can take longer than subsequent requests.
 
-Nearby players appear according to the native `PLAYER_INFO` observer set. NPCs use the native `NPC_INFO` observer set and cache model geometry with NPC-specific recolors. NPC models use static poses and interpolate between their confirmed tick positions. Interactions and combat feedback are still pending. The local avatar and nearby players use the server's default identity kit geometry. The local avatar, nearby players, and NPCs share one render clock for interpolation between server-confirmed tiles. The default player model plays cache sequences 808 (idle), 819 (walk), and 824 (run). The browser chooses the gait from the native PLAYER_INFO movement kind. With reduced motion enabled it draws a static pose. Worn equipment and weapon-specific movement sequences are pending. The perspective camera follows the avatar. Middle-drag to orbit and tilt, scroll to zoom, and left-click terrain to walk. Tile picking uses the current camera. Actors turn toward their movement. Reduced-motion settings use immediate steps. The browser streams neighboring squares on demand and releases terrain buffers outside the new view. Heights are sampled from both sides of a loaded edge. Clicks work on terrain that has loaded.
+Nearby players appear according to the native `PLAYER_INFO` observer set. NPCs use the native `NPC_INFO` observer set and cache model geometry with NPC-specific recolors. NPC models use static poses and interpolate between their confirmed tick positions. Interactions and combat feedback are still pending. The local avatar and nearby players use the server's default identity kit geometry. The local avatar, nearby players, and NPCs share one render clock for interpolation between server-confirmed tiles. The default player model plays cache sequences 808 (idle), 819 (walk), and 824 (run). The browser chooses the gait from the distance between server-confirmed tiles. With reduced motion enabled it draws a static pose. Worn equipment and weapon-specific movement sequences are pending. The perspective camera follows the avatar. Middle-drag to orbit and tilt, scroll to zoom, and left-click terrain to walk. Tile picking uses the current camera. Actors turn toward their movement. Reduced-motion settings use immediate steps. The browser streams neighboring squares on demand and releases terrain buffers outside the new view. Heights are sampled from both sides of a loaded edge. Clicks work on terrain that has loaded.
 
 The preview uses cache heights, floor colors and terrain textures. Floor overlays use cached shapes and rotations. Animated water, color blending, advanced model texture projections and terrain contouring remain separate work.
 
-The previous `python -m net.browser_server` command still starts a separate login and scene viewer. Use `main.py --browser-port 8080` for click-to-walk.
+The previous `python -m net.browser_server` command still starts a separate login and scene viewer. Use `python -m web --cache PATH` for click-to-walk.
 
 Offline scene export remains available for development. Explicitly pass `--scene-dir` to use pre-exported assets. Source cache assets and generated scene files are excluded from this ZIP. Unsupported model formats can leave individual objects unavailable.
 

@@ -11,7 +11,8 @@ import re
 import struct
 
 from api.cache.cache_store import ArchiveIndex, CacheStore, decompress, split_group_files
-from engine.map.map_loader import _decode_loc_type, decode_locs
+from engine.map.map_loader import decode_locs
+from web.cache_location import decode_location_model
 from net.player_info import PlayerInfoState
 from web.cache_mesh import decode_mesh
 from web.cache_texture import TEXTURE_SIZE, texture_layer
@@ -243,7 +244,7 @@ class SceneBuilder:
             if loc_id not in self.loc_defs:
                 continue
             if loc_id not in self.loc_types:
-                self.loc_types[loc_id] = _decode_loc_type(self.loc_defs[loc_id], include_models=True)
+                self.loc_types[loc_id] = decode_location_model(self.loc_defs[loc_id])
             loc = self.loc_types[loc_id]
             model_shape = 10 if shape == 11 else 4 if 5 <= shape <= 8 else shape
             model_ids = loc["models"].get(model_shape, [])

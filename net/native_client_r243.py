@@ -5,12 +5,27 @@ import secrets
 import struct
 
 from config import CURRENT_REVISION
-from net.crypto import PUBLIC_EXPONENT, IsaacRandom, xtea_encrypt
+from net.crypto import PUBLIC_EXPONENT, IsaacRandom, XTEA_DELTA, XTEA_MASK, XTEA_ROUNDS
 from net.packet_framing import JagBuf, PacketWriter, PROTOCOL_CAPACITY, VAR_BYTE, VAR_SHORT
 from net.protocol_defs_r243 import ClientProt, ServerProt
 
 
 LOGIN_GPI_SIZE = (30 + (PROTOCOL_CAPACITY - 2) * 18 + 7) // 8
+
+
+def _xtea_encrypt(data: bytes, key: list[int]) -> bytes:
+    """Encrypt complete XTEA blocks for a native login payload."""
+    if len(data) % 8:
+        raise ValueError("XTEA data must contain complete blocks")
+    result = bytearray()
+    for v0, v1 in struct.iter_unpack(">II", data):
+        total = 0
+        for _ in range(XTEA_ROUNDS):
+            v0 = (v0 + ((((v1 << 4) ^ (v1 >> 5)) + v1) ^ (total + key[total & 3]))) & XTEA_MASK
+            total = (total + XTEA_DELTA) & XTEA_MASK
+            v1 = (v1 + ((((v0 << 4) ^ (v0 >> 5)) + v0) ^ (total + key[(total >> 11) & 3]))) & XTEA_MASK
+        result.extend(struct.pack(">II", v0, v1))
+    return bytes(result)
 
 
 class LoginRejected(ConnectionError):
@@ -61,7 +76,7 @@ class NativeClientR243:
             payload = (
                 struct.pack(">III3BH", CURRENT_REVISION, 1, 0, 0, 0, 0, len(rsa_block))
                 + rsa_block
-                + xtea_encrypt(username_block, seeds)
+                + _xtea_encrypt(username_block, seeds)
             )
             writer.write(struct.pack(">BH", 16, len(payload)) + payload)
             await writer.drain()
