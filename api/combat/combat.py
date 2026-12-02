@@ -444,14 +444,6 @@ class CombatSystem:
             # softTimer("timer.spec_regen", 50) — first fire is a full
             # interval (30 seconds) after login.
         session.player_info_state.combat_level = combat_level(session.stats)
-        # A fresh session starts with an empty engaged set, so sweep any
-        # NvP state a previous session left on the (persistent) NPCs.
-        world = getattr(self.server, "npc_world", None)
-        if world is not None:
-            for npc in world.npcs.values():
-                npc.target_index = None
-                npc.escaping = False
-                npc.blocked_ticks = 0
 
     # ------------------------------------------------------------------
     # equipment stats — thin wrapper for content/equipment_tab.py

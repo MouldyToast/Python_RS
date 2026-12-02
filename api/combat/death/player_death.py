@@ -14,7 +14,7 @@ delay(2) -> anim(human_death) -> delay(4) -> finish); finish_death
 runs the respawn.
 
 Cross-group calls:
-  finish_death → _npc_disengage (combat_scripts.combat_nvp) — death
+  finish_death → clear_npc_player_combat (combat_scripts.combat_nvp) — death
   tells the engaged NPCs to stop fighting. One-directional (death →
   nvp), no cycle.
 """
@@ -31,7 +31,7 @@ from api.combat.combat_commons import (
     ANIM_PRIO_DEATH, PLAYER_DEATH_ANIM_DELAY, PLAYER_DEATH_FINISH_DELAY,
     SEQ_HUMAN_DEATH, cancel,
 )
-from api.combat.combat_scripts.combat_nvp import _npc_disengage
+from api.combat.combat_scripts.combat_nvp import clear_npc_player_combat
 from api.player_output.output import _msg, _play_player_anim, _send
 from api.stats.stats import STAT_HITPOINTS
 
@@ -97,8 +97,7 @@ def finish_death(server, session, st):
     for idx in list(st.engaged_npcs):
         npc = server.npc_world.get(idx)
         if npc is not None:
-            npc.retaliate_queue = []    # R4: clear NPC-side queue
-            _npc_disengage(st, npc)
+            clear_npc_player_combat(npc, st, session.player_index)
     st.engaged_npcs.clear()
     st.incoming_hits = []
     st.player_retaliate_queue = []

@@ -105,10 +105,7 @@ def process_retaliates(server, npc_combat, session, st, tick):
     """
     if st.dying_ticks >= 0:
         return
-    # Scan engaged NPCs for pending retaliate queues.
-    # (Single-player: only NPCs in st.engaged_npcs or recently hit can
-    #  have entries. R4 uses engaged_npcs as the scan set; a broader
-    #  scan is correct for multi-player but unnecessary here.)
+    # Engaged sets include players whose hits are still in flight.
     world = server.npc_world
     for npc_index in list(st.engaged_npcs):
         npc = world.get(npc_index)
@@ -117,11 +114,16 @@ def process_retaliates(server, npc_combat, session, st, tick):
             continue
         if not npc.retaliate_queue:
             continue
-        due = [e for e in npc.retaliate_queue if e[1] <= tick]
-        npc.retaliate_queue = [e for e in npc.retaliate_queue if e[1] > tick]
-        for player_index, _ in due:
-            if player_index != session.player_index:
-                continue            # wrong player (multi-player future)
+        due = []
+        pending = []
+        for entry in npc.retaliate_queue:
+            player_index, fire_tick = entry
+            if player_index == session.player_index and fire_tick <= tick:
+                due.append(entry)
+            else:
+                pending.append(entry)
+        npc.retaliate_queue = pending
+        for _ in due:
             # OpenRune NpcExtensions.canRetaliate():
             #   if actionDelay + ACTIVE_COMBAT_DELAY < mapClock: return true
             #   return mode != OpPlayer2 && mode != ApPlayer2 && mode != PlayerEscape
@@ -135,7 +137,7 @@ def process_retaliates(server, npc_combat, session, st, tick):
             npc.action_delay = tick + defs.attackrate // 2
             # R4 — retaliate(): retreat check (HP <= param.retreat)
             if defs.retreat_hp > 0 and npc.hp <= defs.retreat_hp:
-                _npc_start_escape(st, npc)
+                _npc_start_escape(session, st, npc)
                 continue
             # R4 — retaliate(): leash check. OpenRune aggressionRange =
             # visType.maxRange + attackRange. wanderRange > 0 gate matches
@@ -146,7 +148,7 @@ def process_retaliates(server, npc_combat, session, st, tick):
                                abs(session.cur_z - npc.spawn_z))
                            > aggro_range)
                 if leashed:
-                    _npc_start_escape(st, npc)
+                    _npc_start_escape(session, st, npc)
                     continue
             # Engage — OpenRune opPlayer2
             _npc_engage(npc_combat, session, st, npc, defs, tick)
@@ -245,6 +247,7 @@ def _npc_engage(npc_combat, session, st, npc, defs, tick):
     _ensure_npc_hp(npc_combat, npc)
     npc.target_index = session.player_index
     npc.escaping = False
+    npc.escape_target_index = None
     npc.blocked_ticks = 0
     # action_delay already set by process_retaliates (R4)
     if not npc.no_face_target:
@@ -282,53 +285,44 @@ def _npc_disengage(st, npc, face_reset=True):
     client-side lock with it)."""
     npc.target_index = None
     npc.escaping = False
+    npc.escape_target_index = None
     npc.blocked_ticks = 0
     if face_reset:
         npc.face_index = FACE_RESET
-    st.engaged_npcs.discard(npc.index)
+    if st is not None:
+        st.engaged_npcs.discard(npc.index)
+
+
+def clear_npc_player_combat(npc, st, player_index):
+    """Clear one player's engagement and retaliation entries on an NPC."""
+    if npc.target_index == player_index or npc.escape_target_index == player_index:
+        _npc_disengage(st, npc)
+    elif st is not None:
+        st.engaged_npcs.discard(npc.index)
+    if npc.attacking_player == player_index:
+        npc.attacking_player = -1
+    if npc.aggressive_player == player_index:
+        npc.aggressive_player = -1
+    if npc.retaliate_queue:
+        npc.retaliate_queue = [entry for entry in npc.retaliate_queue
+                               if entry[0] != player_index]
 
 
 def disengage_on_logout(npc_world, session):
-    """Target-loss cleanup for a departing player. Called by
-    PlayerLogoutProcess at the queue_logout drain, while
-    session.combat and player_index are still intact.
-
-    Engaged NPCs get the full _npc_disengage — including FACE_RESET,
-    so observers' clients drop the face-lock on the despawned avatar.
-    ALL NPCs are then swept for the departing player_index in
-    attacking_player, aggressive_player, and retaliate_queue:
-    hit-but-not-yet-retaliating NPCs hold queue entries WITHOUT being
-    in engaged_npcs, and a stale entry can fire at a NEW player if the
-    slot is reused (the process_retaliates guard compares raw
-    indexes). aggressive_player (v3 addition over the v2 draft): set
-    by the departing player's own swings, a stale value blocks other
-    players with "Someone else is fighting that" until last_combat
-    ages out, and misattributes the fight on slot reuse. Lives here so
-    the knowledge of which NPC fields reference players stays in the
-    combat module; the logout process just reports the departure.
-    Idempotent; safe when combat never initialized (combat is None)."""
+    """Clear references to the departing player before its slot can be reused."""
     st = getattr(session, "combat", None)
-    idx = session.player_index
-    if st is not None:
-        for npc_index in set(getattr(st, "engaged_npcs", None) or ()):
-            npc = npc_world.get(npc_index)
-            if npc is not None:
-                _npc_disengage(st, npc)
     for npc in npc_world.npcs.values():
-        if npc.attacking_player == idx:
-            npc.attacking_player = -1
-        if npc.aggressive_player == idx:
-            npc.aggressive_player = -1
-        if npc.retaliate_queue:
-            npc.retaliate_queue = [e for e in npc.retaliate_queue
-                                   if e[0] != idx]
+        clear_npc_player_combat(npc, st, session.player_index)
+    if st is not None:
+        st.engaged_npcs.clear()
 
 
-def _npc_start_escape(st, npc):
+def _npc_start_escape(session, st, npc):
     """rsmod playerEscape: stop attacking and retreat away from the
     player, clamped to the spawn +/- NPC_MAX_RANGE box."""
     npc.target_index = None
     npc.escaping = True
+    npc.escape_target_index = session.player_index
     npc.blocked_ticks = 0
     npc.face_index = FACE_RESET
     st.engaged_npcs.add(npc.index)
@@ -351,28 +345,18 @@ def npc_combat_tick(server, equipment, npc_combat, session, st, tick):
         if npc is None or npc.dead:
             st.engaged_npcs.discard(idx)
             continue
-        npc.last_targeted_tick = tick   # wander freeze while engaged
-        if npc.escaping:
+        if npc.escaping and npc.escape_target_index == session.player_index:
+            npc.last_targeted_tick = tick
             _npc_escape_step(server, session, st, npc, tick)
             continue
-        if npc.target_index is None:
-            # No target YET is not the same as stale. An NPC hit by a
-            # projectile sits here with a pending retaliate entry until
-            # the arrow/spell lands (hit_delay 2-4 ticks for arrows,
-            # 2-5 for spells; melee's tick+1 entry always fires at step
-            # 3 before this sweep runs, which is why melee never showed
-            # the bug). Discarding it drops the NPC out of the
-            # process_retaliates scan set one tick before its own
-            # retaliation comes due — the entry is orphaned and the NPC
-            # never engages until a later swing re-adds it to the set.
-            #
-            # Invariant this relies on: every path that appends to
-            # npc.retaliate_queue also does st.engaged_npcs.add(...)
-            # (combat_pvn _swing/swing_ranged, attack_manager
-            # queue_magic_hit, spec_attacks). Keep them paired.
-            if not npc.retaliate_queue:
+        if npc.target_index != session.player_index:
+            # Keep scanning while this player's projectile is in flight.
+            if any(owner == session.player_index for owner, _ in npc.retaliate_queue):
+                npc.last_targeted_tick = tick
+            else:
                 st.engaged_npcs.discard(idx)
             continue
+        npc.last_targeted_tick = tick
         if npc.level != session.cur_level:
             _npc_disengage(st, npc)
             continue
@@ -386,7 +370,7 @@ def npc_combat_tick(server, equipment, npc_combat, session, st, tick):
         if npc.wander_radius > 0:
             if (max(abs(px - npc.spawn_x), abs(pz - npc.spawn_z))
                     > aggro_range):
-                _npc_start_escape(st, npc)
+                _npc_start_escape(session, st, npc)
                 continue
         # R3 — NPC-side single-combat (OpenRune NvPCombatScript.canAttack):
         # if the player is in PvN combat with a different NPC, this one

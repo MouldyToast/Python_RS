@@ -137,6 +137,7 @@ class Npc:
                                 # (rsmod Npc.actionDelay vs mapClock)
     escaping: bool = False      # PlayerEscape mode: retreating from the
                                 # player toward its spawn leash boundary
+    escape_target_index: int | None = None
     blocked_ticks: int = 0      # consecutive escape ticks without a
                                 # step (rsmod cyclesWithoutMovement)
     regen_clock: int = 0        # rsmod Npc.regenClock - counts DOWN to 0;
@@ -522,6 +523,7 @@ class NpcWorld:
             npc.freeze_immune_until = 0
             npc.target_index = None     # respawn with a clean combat slate
             npc.escaping = False
+            npc.escape_target_index = None
             npc.blocked_ticks = 0
             npc.clear_tick_state()
             npc.last_direction = DEFAULT_ADD_DIRECTION
