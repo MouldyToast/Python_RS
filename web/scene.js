@@ -124,6 +124,44 @@ function faceColor(packed) {
     return color;
 }
 
+// Cache models share indices on smooth surfaces. Hard faces keep their own normal.
+function modelLights(mesh, points, winding) {
+    const faceLights = new Float32Array(mesh.faces.length / 4).fill(0.83);
+    const light = (x, y, z) => {
+        const length = Math.hypot(x, y, z);
+        return length ? 0.83 + 0.29 * (-0.4 * x + 0.82 * y - 0.4 * z) / length : 0.83;
+    };
+    const vertexNormals = new Float32Array(points.length);
+    for (let i = 0; i < mesh.faces.length; i += 4) {
+        const a = mesh.faces[i] * 3, b = mesh.faces[i + 1] * 3, c = mesh.faces[i + 2] * 3;
+        const ux = points[b] - points[a], uy = points[b + 1] - points[a + 1], uz = points[b + 2] - points[a + 2];
+        const vx = points[c] - points[a], vy = points[c + 1] - points[a + 1], vz = points[c + 2] - points[a + 2];
+        const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+        const length = Math.hypot(nx, ny, nz);
+        if (!length) continue;
+        if (mesh.flatFaces?.[i / 4]) {
+            faceLights[i / 4] = light(winding * nx, winding * ny, winding * nz);
+            continue;
+        }
+        const normal = [winding * nx / length, winding * ny / length, winding * nz / length];
+        for (const offset of [a, b, c]) {
+            for (let axis = 0; axis < 3; axis++) vertexNormals[offset + axis] += normal[axis];
+        }
+    }
+
+    const vertexLights = new Float32Array(points.length / 3);
+    for (let i = 0; i < vertexLights.length; i++) {
+        const offset = i * 3;
+        vertexLights[i] = light(vertexNormals[offset], vertexNormals[offset + 1], vertexNormals[offset + 2]);
+    }
+    return (face, vertex) => mesh.flatFaces?.[face] ? faceLights[face] : vertexLights[vertex];
+}
+
+function litModelColor(packed, light) {
+    const lightness = Math.max(2, Math.min(126, Math.round((packed & 127) * light)));
+    return faceColor((packed & 0xff80) | lightness);
+}
+
 function makeGeometry(scene, level, layers, height) {
     const { heights, colors, underlayCorners, floorTextures, overlays, locations } = scene.planes[level];
     if (heights.length !== 4096 || colors.length !== 4096) throw new Error("Invalid terrain dimensions.");
@@ -194,6 +232,8 @@ function makeGeometry(scene, level, layers, height) {
                         base - (my * type.resize[1] / 128 + type.offset[1]) / 128 - 1.5,
                         cz + (mz * type.resize[2] / 128 + type.offset[2]) / 128 - 32);
                 }
+                // The world Y flip reverses winding unless the model is also mirrored.
+                const lighting = modelLights(mesh, points, mirrored ? 1 : -1);
                 for (let i = 0; i < mesh.faces.length; i += 4) {
                     const a = mesh.faces[i] * 3, b = mesh.faces[i + 1] * 3, c = mesh.faces[i + 2] * 3;
                     const color = mesh.faces[i + 3];
@@ -203,15 +243,12 @@ function makeGeometry(scene, level, layers, height) {
                     const face = [a, b, c];
                     const uvs = layer < 0 ? [[0, 0], [0, 0], [0, 0]] :
                         textureCoordinates(mesh.vertices, face, material.slice(1));
-                    const rgb = layer < 0 ? faceColor(type.recolor[color] ?? color) : [1, 1, 1];
-                    const ux = points[b] - points[a], uy = points[b + 1] - points[a + 1], uz = points[b + 2] - points[a + 2];
-                    const vx = points[c] - points[a], vy = points[c + 1] - points[a + 1], vz = points[c + 2] - points[a + 2];
-                    const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
-                    const norm = Math.hypot(nx, ny, nz) || 1;
-                    const light = 0.65 + 0.35 * Math.abs((nx * 0.4 + ny * 0.8 + nz * 0.4) / norm);
                     for (const [vertex, index] of face.entries()) {
+                        const light = lighting(i / 4, index / 3);
+                        const rgb = layer < 0 ? litModelColor(type.recolor[color] ?? color, light)
+                            : [light, light, light];
                         vertices.push(points[index], points[index + 1], points[index + 2],
-                            rgb[0] * light, rgb[1] * light, rgb[2] * light, ...uvs[vertex], layer);
+                            ...rgb, ...uvs[vertex], layer);
                     }
                 }
             }
@@ -256,13 +293,16 @@ function makeTextureArray(gl, size) {
 function actorGeometry(meshes, scale = [128, 128], recolor = {}) {
     const vertices = [];
     for (const mesh of meshes) {
+        const points = mesh.vertices.map((value, index) =>
+            value * (index % 3 === 1 ? -scale[1] : scale[0]) / 16384);
+        const lighting = modelLights(mesh, points, -1);
         for (let i = 0; i < mesh.faces.length; i += 4) {
             const color = mesh.faces[i + 3];
-            const rgb = faceColor(recolor[color] ?? color);
-            for (const vertex of mesh.faces.slice(i, i + 3)) {
+            for (let corner = 0; corner < 3; corner++) {
+                const vertex = mesh.faces[i + corner];
                 const offset = vertex * 3;
-                const [x, y, z] = mesh.vertices.slice(offset, offset + 3);
-                vertices.push(x * scale[0] / 16384, -y * scale[1] / 16384, z * scale[0] / 16384, ...rgb, 0, 0, -1);
+                const rgb = litModelColor(recolor[color] ?? color, lighting(i / 4, vertex));
+                vertices.push(points[offset], points[offset + 1], points[offset + 2], ...rgb, 0, 0, -1);
             }
         }
     }

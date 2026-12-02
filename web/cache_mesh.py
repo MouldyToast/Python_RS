@@ -69,6 +69,7 @@ def decode_mesh(data, *, include_skins=False):
     a = b = c = last = 0
     triangles = []
     materials = {}
+    flat_faces = {}
     if variant == b"\xff\xfd":
         texture_triangles = axes + sx + sy + sz
         simple_selectors = {selector: simple for simple, selector in
@@ -92,11 +93,18 @@ def decode_mesh(data, *, include_skins=False):
             raise ValueError("Model face index is out of range")
         color = struct.unpack_from(">H", data, face_colors + index * 2)[0]
         texture = selector = -1
-        if variant == b"\xff\xfe" and properties and data[face_properties + index] & 2:
-            texture = color
-            selector = data[face_properties + index] >> 2
-            color = 127
-        elif variant == b"\xff\xfd" and textured:
+        if properties:
+            if variant == b"\xff\xfe":
+                flags = data[face_properties + index]
+                if flags & 1:
+                    flat_faces[index] = True
+                if flags & 2:
+                    texture = color
+                    selector = flags >> 2
+                    color = 127
+            elif data[vertex_flags + vertices + index] != 0:
+                flat_faces[index] = True
+        if variant == b"\xff\xfd" and textured:
             texture = struct.unpack_from(">H", data, face_texture_ids + index * 2)[0] - 1
             if texture >= 0 and textures:
                 selector = data[selector_offset] - 1
@@ -111,6 +119,8 @@ def decode_mesh(data, *, include_skins=False):
             materials[index] = [texture, *mapping]
         triangles.extend((a, b, c, color))
     mesh = {"vertices": points, "faces": triangles, "materials": materials}
+    if flat_faces:
+        mesh["flatFaces"] = flat_faces
     if include_skins:
         mesh["skins"] = list(data[vertex_labels:vertex_labels + vertices]) if vertex_skin else []
     return mesh
