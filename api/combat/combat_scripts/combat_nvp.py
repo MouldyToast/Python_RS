@@ -36,7 +36,7 @@ import logging
 import random
 
 from engine.game.step_factory import validated_step
-from engine.game.npc_world import is_npc_frozen
+from engine.game.npc_world import is_npc_frozen, npc_effective_level
 
 from api.bosses.runtime.encounter_registry import encounter_registry
 
@@ -563,7 +563,6 @@ def _npc_swing(equipment, session, st, npc, defs, tick):
                          "slash": PARAM_DEFENCE_SLASH,
                          "crush": PARAM_DEFENCE_CRUSH}[atype]]
 
-    from engine.game.npc_world import npc_effective_level
     atk_roll = npc_attack_roll(npc_effective_level(npc, defs, "attack"),
                                defs.attack_melee)
     def_roll = player_defence_roll(
@@ -583,7 +582,7 @@ def _npc_swing(equipment, session, st, npc, defs, tick):
     # rsmod NvPCombat: retaliation must be queued BEFORE the hit
     st.player_retaliate_queue.append([npc.index, tick + 1])
     st.incoming_hits.append(IncomingHit(
-        source_index=npc.index, damage=damage, delay=1,
+        source_index=npc.index, damage=damage, land_tick=tick + 1,
         hit_type=HitType.MELEE))
     _play_player_anim(session, st,
                            _player_block_anim(equipment, session),
@@ -662,7 +661,6 @@ def _npc_swing_projectile(equipment, session, st, npc, defs, tick):
     _, style = equipment.stance_type_style(wid, com_mode)
     bonuses = worn_bonuses(equipment, session)
     if magic:
-        from engine.game.npc_world import npc_effective_level
         atk_roll = npc_attack_roll(
             npc_effective_level(npc, defs, "magic"), defs.attack_magic)
         def_roll = player_magic_defence_roll(
@@ -697,7 +695,7 @@ def _npc_swing_projectile(equipment, session, st, npc, defs, tick):
     st.player_retaliate_queue.append([npc.index, tick + 1])
     hit_type = HitType.MAGIC if magic else HitType.RANGED
     st.incoming_hits.append(IncomingHit(
-        source_index=npc.index, damage=damage, delay=hit_delay,
+        source_index=npc.index, damage=damage, land_tick=tick + hit_delay,
         hit_type=hit_type))
 
     # Arrival FX at clientDelay (= endTime): defend anim, impact or

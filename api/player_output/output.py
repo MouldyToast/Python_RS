@@ -341,27 +341,9 @@ def _play_player_anim(session, st, seq_id, prio, delay=0):
 
 
 def _play_npc_anim(st, npc, seq_id, prio, delay=0):
-    """Same-tick anim arbitration for an NPC - rsmod
-    PathingEntityCommon.anim: a higher-priority anim replaces a lower
-    one, a lower one is dropped.
-
-    INVARIANT: st.npc_anim_prio is SAME-TICK state and is cleared in
-    WorldPostTickProcess, alongside the
-    npc.anim_id it guards. Do not let the two drift apart - rsmod
-    packs the priority into pendingSequence precisely so it cannot
-    outlive its animation, and without the reset this dict silently
-    becomes a permanent per-npc floor that locks out every lower
-    priority (attack 2 permanently suppressing defend 1).
-
-    Tie-break note (unchanged, documented deviation): this uses
-    `prio >= stored`, so the LAST writer wins at equal priority; rsmod
-    uses `otherPriority > priority`, so the FIRST writer wins. Only
-    reachable when two anims of the same priority land in one tick
-    (two hits landing on one NPC), so it is cosmetic - flagged rather
-    than changed to keep this patch to the reset.
-    """
-    if prio >= st.npc_anim_prio.get(npc.index, 0):
-        st.npc_anim_prio[npc.index] = prio
+    """Apply sequence priority on the NPC so all players share it."""
+    if prio >= npc.anim_priority:
+        npc.anim_priority = prio
         npc.anim_id = seq_id
         npc.anim_delay = delay
 
