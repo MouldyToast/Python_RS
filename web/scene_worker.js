@@ -36,6 +36,10 @@ function textureLevels(data, size) {
     return levels;
 }
 
+const POSES_PER_BATCH = 4;
+let playerMeshes;
+const playerSequences = new Map();
+
 self.onmessage = async ({ data: { id, operation, payload } }) => {
     try {
         let result;
@@ -49,6 +53,41 @@ self.onmessage = async ({ data: { id, operation, payload } }) => {
             result.textures = textures.map(([id, data]) => [id, textureLevels(data, textureSize)]);
             transfer = [result.geometry.buffer, result.floor.buffer,
                 ...result.textures.flatMap(([, levels]) => levels.map(pixels => pixels.buffer))];
+        } else if (operation === "player-animations") {
+            const response = await fetch("/scene/player-animations.json");
+            if (response.status !== 404) {
+                if (!response.ok) throw new Error("Player animations are unavailable.");
+                const data = await response.json();
+                playerMeshes = payload;
+                result = [];
+                for (const name of ["idle", "walk", "run"]) {
+                    const sequence = data[name];
+                    if (!sequence) continue;
+                    const { durations, poses } = sequence;
+                    if (!durations.length || durations.length !== poses.length ||
+                        durations.some(duration => !Number.isFinite(duration) || duration <= 0)) {
+                        throw new Error(`Invalid ${name} animation.`);
+                    }
+                    playerSequences.set(name, poses);
+                    result.push({ name, durations });
+                }
+            }
+        } else if (operation === "player-poses") {
+            const { name, start } = payload;
+            const poses = playerSequences.get(name);
+            if (!poses || start < 0 || start >= poses.length) throw new Error("Invalid player pose batch.");
+            result = poses.slice(start, start + POSES_PER_BATCH).map(pose => {
+                if (pose.length !== playerMeshes.length ||
+                    pose.some((vertices, index) => vertices.length !== playerMeshes[index].vertices.length)) {
+                    throw new Error(`Invalid ${name} pose geometry.`);
+                }
+                return actorGeometry(playerMeshes.map((mesh, index) => ({ ...mesh, vertices: pose[index] })));
+            });
+            if (start + result.length === poses.length) {
+                playerSequences.delete(name);
+                if (!playerSequences.size) playerMeshes = undefined;
+            }
+            transfer = result.map(geometry => geometry.buffer);
         } else if (operation === "npc") {
             const response = await fetch(`/scene/npc/${payload}.json`);
             if (response.status !== 404) {

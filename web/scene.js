@@ -45,9 +45,8 @@ void main() {
     }
 }`;
 
-async function readJson(url, signal, optional = false) {
+async function readJson(url, signal) {
     const response = await fetch(url, { signal });
-    if (optional && response.status === 404) return undefined;
     if (!response.ok) throw new Error("Scene assets are unavailable.");
     return response.json();
 }
@@ -593,20 +592,37 @@ async function drawScene(canvas, center, position, readSquare, signal, cacheAsse
     let npcs = new Map();
     const npcMeshes = new Map();
 
+    async function loadSequence(name, durations) {
+        const buffers = [];
+        try {
+            while (buffers.length < durations.length) {
+                const geometries = await worker.request("player-poses", { name, start: buffers.length });
+                for (const geometry of geometries) {
+                    await nextUpload();
+                    if (disposed || signal.aborted) return;
+                    const buffer = gl.createBuffer();
+                    buffers.push(buffer);
+                    upload(buffer, geometry);
+                }
+            }
+            const duration = durations.reduce((sum, length) => sum + length, 0);
+            animations.set(name, { durations, buffers, duration });
+            scheduleDraw();
+        } finally {
+            if (!animations.has(name)) {
+                for (const buffer of buffers) releaseBuffer(buffer);
+            }
+        }
+    }
+
     async function loadPlayerAnimations() {
         try {
-            const data = await readJson("/scene/player-animations.json", signal, true);
-            if (!data || disposed || signal.aborted) return;
-            for (const [name, { durations, poses }] of Object.entries(data)) {
-                const buffers = poses.map(pose => {
-                    const buffer = gl.createBuffer();
-                    upload(buffer, actorGeometry(center.avatar.map((mesh, i) => ({ ...mesh, vertices: pose[i] }))));
-                    return buffer;
-                });
-                const duration = durations.reduce((sum, length) => sum + length, 0);
-                animations.set(name, { durations, buffers, duration });
+            const sequences = await worker.request("player-animations", center.avatar);
+            if (!sequences || disposed || signal.aborted) return;
+            for (const { name, durations } of sequences) {
+                await loadSequence(name, durations);
+                if (disposed || signal.aborted) return;
             }
-            scheduleDraw();
         } catch (error) {
             if (!disposed && !signal.aborted) console.warn("Could not load player animations", error);
         }
