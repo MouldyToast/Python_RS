@@ -5,9 +5,8 @@ api/npc/hit/processor: StandardNpcHitProcessor.kt).
 Extracted from combat_pvn.py (combat decomposition, Extraction 3):
 apply_pending_hits + land_hit (underscore dropped - public API).
 
-Called from combat.py::run_npc_combat step 4: hits LAND exactly one
-tick after the swing (queued last tick, decremented here), and before
-any NPC swings this tick. Damage application, hitsplat, headbar, and
+NPC main decrements queued hits before NPC swings. Melee damage
+lands one tick after the swing. Damage application, hitsplat, headbar, and
 the instance damage attribution all happen in land_hit - the single
 damage-application point for player→NPC combat.
 

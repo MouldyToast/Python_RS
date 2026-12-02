@@ -561,7 +561,7 @@ class ThievingPickpocketPlugin(SkillPlugin):
         st.incoming_hits.append(IncomingHit(
             source_index=npc.index,
             damage=self.rng.randint(*pocket.dmg),
-            delay=1, hit_type=HitType.TYPELESS))
+            land_tick=tick + 1, hit_type=HitType.TYPELESS))
 
     def _roll_loot(self, rp, double):
         """[(obj_id, amount), ...] for one success.

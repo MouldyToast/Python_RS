@@ -1124,6 +1124,7 @@ class GameServer:
                 players=self._players,
                 login_process=self.login_process,
                 bus=self.bus,
+                combat_system=self.combat_system,
             )
         await self.game_cycle.start()
 

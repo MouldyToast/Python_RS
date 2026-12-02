@@ -145,6 +145,7 @@ class CyclePostTickTest(unittest.IsolatedAsyncioTestCase):
         npc.face_index = 1
         npc.anim_id = 10
         npc.anim_delay = 2
+        npc.anim_priority = 2
         npc.hitsplats.append((1, 5, 0))
         npc.headbar = (0, 25)
 
@@ -163,7 +164,6 @@ class CyclePostTickTest(unittest.IsolatedAsyncioTestCase):
                 cur_x=x, cur_z=z, cur_level=0, running=False, ticks_sent=0,
                 build_center_x=x, build_center_z=z, player_info_state=Mock(),
                 npc_info_state=tracker(), writer=writer, packet_writer=Mock(),
-                combat=SimpleNamespace(npc_anim_prio={npc.index: 2}),
             )
 
         post = PlayerPostTickProcess(Mock(), Mock(), Mock(), Mock())
@@ -174,7 +174,7 @@ class CyclePostTickTest(unittest.IsolatedAsyncioTestCase):
             packets.append(npc_info)
             self.assertIsNone(npc.anim_id)
             self.assertFalse(npc.hitsplats)
-            self.assertTrue(all(not p.combat.npc_anim_prio for p in players.values()))
+            self.assertEqual(npc.anim_priority, 0)
             return b"actors"
 
         with (

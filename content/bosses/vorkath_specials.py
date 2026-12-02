@@ -67,9 +67,10 @@ def _ground_projectile(
     return proj_hit_delay(end_time)
 
 
-def _hit(player, boss, damage):
+def _hit(player, boss, damage, tick):
+    # Controller callbacks already wait for the impact tick.
     player.combat.incoming_hits.append(
-        IncomingHit(boss.index, damage, 1, HitType.TYPELESS))
+        IncomingHit(boss.index, damage, tick, HitType.TYPELESS))
 
 
 class VorkathSpecial:
@@ -145,10 +146,10 @@ class VorkathSpecial:
                 if previous_tile is not None:
                     _send_map_anim(self.player, 131, *previous_tile)
                     if tile == previous_tile:
-                        _hit(self.player, self.boss, random.randint(30, 40))
+                        _hit(self.player, self.boss, random.randint(30, 40), self._tick())
                 if tile in pools:
                     damage = random.randint(1, 10)
-                    _hit(self.player, self.boss, damage)
+                    _hit(self.player, self.boss, damage, self._tick())
                     if not getattr(self.player, "god_mode", False):
                         self.boss.hp = min(self.boss.max_hp, self.boss.hp + damage)
                 if elapsed < ACID_DURATION - 1:
@@ -200,7 +201,7 @@ class VorkathSpecial:
                 if self.active():
                     if explode:
                         _send_map_anim(self.player, 163, add.cur_x, add.cur_z)
-                        _hit(self.player, self.boss, round(add.hp * 1.579))
+                        _hit(self.player, self.boss, round(add.hp * 1.579), self._tick())
                     self.boss.action_delay = self._tick() + 3
 
             def summon():
@@ -345,9 +346,9 @@ def dragonfire_bomb(effect):
             return
         distance = max(abs(player.cur_x - target_x), abs(player.cur_z - target_z))
         if distance == 0:
-            _hit(player, boss, random.randint(110, 121))
+            _hit(player, boss, random.randint(110, 121), special._tick())
         elif distance == 1:
-            _hit(player, boss, random.randint(50, 60))
+            _hit(player, boss, random.randint(50, 60), special._tick())
 
     special.manager.schedule(delay, land)
 

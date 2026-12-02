@@ -35,15 +35,7 @@ class PlayerMainProcess:
                     prot, vpayload, context=desc)
                 session.writer.write(pkt)
 
-        # --- NPC combat tick (rsmod: npcMain before playerMain) ---
-        # NPC attacks run FIRST so any defend anim they set on the
-        # player gets overwritten by the player's own attack anim
-        # (which runs in process_interaction below).  This matches
-        # rsmod's game cycle where npcMain.process() precedes
-        # playerMain.process().  The rest of process_tick (deaths,
-        # hit landing, retaliates, regen) stays after the player's
-        # interaction — only the NPC swing loop moves here.
-        self.combat_system.run_npc_combat(session, tick)
+        self.combat_system.process_player_combat_queue(session, tick)
 
         # --- Unified interaction + movement ---
         # OpenRune PlayerInteractionProcessor: interleaves range-
@@ -53,10 +45,7 @@ class PlayerMainProcess:
         from engine.interact.interaction_processor import process_interaction
         process_interaction(session, self.map_loader, self.bus, tick)
 
-        # --- Combat lifecycle (hits, retaliates, deaths — NOT attack loop) ---
-        # attack_loop is retired: the interaction processor fires the
-        # combat handler when in range.  process_tick still runs for
-        # hit landing, retaliation, death processing, regen, NvP.
+        # --- Player death countdown, regeneration, and poison ---
         self.combat_system.process_tick(session, tick)
 
         # --- Music ---

@@ -239,7 +239,7 @@ class IncomingHit:
     OpenRune: queueHit(source, delay, HitType, damage)."""
     source_index: int           # NPC world-slot index
     damage: int                 # rolled damage
-    delay: int                  # server ticks until landing
+    land_tick: int              # absolute tick when the hit can land
     hit_type: int = HitType.MELEE
 
 
@@ -262,7 +262,6 @@ class CombatState:
     # retaliate_queue removed in R4 — moved to npc.retaliate_queue
     player_retaliate_queue: list = field(default_factory=list)
     anim_prio: int = 0
-    npc_anim_prio: dict = field(default_factory=dict)
     # --- R3: combat tracking vars (OpenRune PlayerProperties.kt) ---
     last_combat: int = 0                # varp.lastcombat — tick when an NPC
                                         # last hit this player
