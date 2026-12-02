@@ -61,13 +61,13 @@ function positionKey({ x, z, level }) {
     return `${x >> 6},${z >> 6},${level}`;
 }
 
-async function showPosition(next) {
+async function showPosition(next, receivedAt = performance.now()) {
     const previous = currentPosition;
     currentPosition = next;
     position.textContent = `${next.x}, ${next.z} · Plane ${next.level}`;
     const key = positionKey(next);
     if (currentScene?.covers(next) || key === sceneKey) {
-        if (previous?.x !== next.x || previous?.z !== next.z) currentScene?.update(next);
+        if (previous?.x !== next.x || previous?.z !== next.z) currentScene?.update(next, receivedAt);
         return;
     }
 
@@ -100,7 +100,7 @@ async function showPosition(next) {
 canvas.addEventListener("click", (event) => {
     if (!walking || connection?.readyState !== WebSocket.OPEN) return;
     const tile = currentScene?.tileAt(event.clientX, event.clientY);
-    if (tile) connection.send(JSON.stringify({ type: "walk", ...tile }));
+    if (tile) connection.send(JSON.stringify({ type: "walk", ...tile, ctrl: event.ctrlKey }));
 });
 
 form.addEventListener("submit", (event) => {
@@ -145,20 +145,22 @@ form.addEventListener("submit", (event) => {
                 character.focus();
                 void showPosition(message.position);
                 break;
-            case "tick":
+            case "tick": {
+                const receivedAt = performance.now();
                 ticks.textContent = message.tick;
-                if (message.position) void showPosition(message.position);
+                if (message.position) void showPosition(message.position, receivedAt);
                 if (message.players) {
                     visiblePlayers = message.players;
-                    currentScene?.updatePlayers(visiblePlayers);
+                    currentScene?.updatePlayers(visiblePlayers, receivedAt);
                 }
                 if (message.npcs) {
                     visibleNpcs = message.npcs;
-                    currentScene?.updateNpcs(visibleNpcs);
+                    currentScene?.updateNpcs(visibleNpcs, receivedAt);
                 }
                 if (message.groundItems) renderItems(groundItems, message.groundItems, true);
                 if (message.inventory) renderItems(backpack, message.inventory, false);
                 break;
+            }
             case "item_notice":
                 itemNotice.textContent = message.message;
                 break;

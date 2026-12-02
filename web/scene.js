@@ -3,6 +3,8 @@ import { cameraView, installOrbit } from "./camera.js";
 
 // A movement update describes a completed 600 ms server tick.
 const STEP_DURATION_MS = 600;
+// TSPS uses 32 of 2048 yaw units per 20 ms client cycle.
+const TURN_RATE = Math.PI * 2 * 32 / (2048 * 20);
 const MAX_RESIDENT_SQUARES = 16;
 const MAX_TERRAIN_BYTES = 128 * 1024 * 1024;
 const TERRAIN_UPLOAD_FLOATS = 1024 * 1024;
@@ -380,24 +382,41 @@ function pickTile(geometry, ray, closest) {
     return hit && { tile: hit, depth: closest };
 }
 
-function actorPosition(actor, now) {
+export function actorPosition(actor, now) {
     if (!actor.from || now >= actor.ends) return actor;
-    const progress = Math.max(0, (now - actor.started) / STEP_DURATION_MS);
+    const progress = Math.max(0, (now - actor.started) / (actor.ends - actor.started));
     return {
         x: actor.from.x + (actor.x - actor.from.x) * progress,
         z: actor.from.z + (actor.z - actor.from.z) * progress,
     };
 }
 
-function moveActor(previous, next, now, reducedMotion) {
+export function actorHeading(actor, now) {
+    if (!actor.turn || now >= actor.turnEnds) return actor.heading;
+    const progress = Math.max(0, (now - actor.started) / (actor.turnEnds - actor.started));
+    return actor.turnFrom + actor.turn * progress;
+}
+
+export function moveActor(previous, next, now, reducedMotion) {
     if (!previous || previous.level !== next.level) return { ...next, heading: 0, ends: now };
     const dx = next.x - previous.x, dz = next.z - previous.z;
     if (!dx && !dz) return previous;
     const distance = Math.max(Math.abs(dx), Math.abs(dz));
     const gait = next.gait ?? (distance === 2 ? "run" : distance === 1 ? "walk" : "idle");
+    if (distance > 2 || gait === "teleport") {
+        return { ...next, heading: actorHeading(previous, now), ends: now };
+    }
+
+    const heading = Math.atan2(dx, -dz);
+    if (reducedMotion) return { ...next, heading, ends: now };
+
+    const turnFrom = actorHeading(previous, now);
+    const difference = heading - turnFrom;
+    const turn = Math.atan2(Math.sin(difference), Math.cos(difference));
+    const duration = Math.min(STEP_DURATION_MS, Math.abs(turn) / TURN_RATE);
     const gaitSince = previous.gait === gait && now <= previous.ends + 100 ? previous.gaitSince : now;
-    return { ...next, gait, gaitSince, heading: Math.atan2(dx, -dz), from: actorPosition(previous, now),
-        started: now, ends: now + (distance <= 2 && gait !== "teleport" && !reducedMotion ? STEP_DURATION_MS : 0) };
+    return { ...next, gait, gaitSince, heading, turnFrom, turn, turnEnds: now + duration,
+        from: actorPosition(previous, now), started: now, ends: now + STEP_DURATION_MS };
 }
 
 export function squareHeight(squares, level, x, z, fallback) {
@@ -739,14 +758,16 @@ async function drawScene(canvas, center, position, readSquare, signal, cacheAsse
             drawBuffer(square.buffer, square.count);
         }
         gl.uniform3f(offsetUniform, target[0], y, target[2]);
-        gl.uniform2f(facingUniform, Math.cos(local.heading), Math.sin(local.heading));
+        const heading = actorHeading(local, now);
+        gl.uniform2f(facingUniform, Math.cos(heading), Math.sin(heading));
         drawPlayer(local, now);
         for (const player of players.values()) {
             if (player.level !== level || !squares.has(`${player.x >> 6},${player.z >> 6}`)) continue;
             const at = actorPosition(player, now);
             gl.uniform3f(offsetUniform, at.x - baseX - 31.5, groundY(at.x, at.z),
                 at.z - baseZ - 31.5);
-            gl.uniform2f(facingUniform, Math.cos(player.heading), Math.sin(player.heading));
+            const yaw = actorHeading(player, now);
+            gl.uniform2f(facingUniform, Math.cos(yaw), Math.sin(yaw));
             drawPlayer(player, now);
         }
         for (const npc of npcs.values()) {
@@ -756,7 +777,8 @@ async function drawScene(canvas, center, position, readSquare, signal, cacheAsse
             const at = actorPosition(npc, now);
             const x = at.x + center, z = at.z + center;
             gl.uniform3f(offsetUniform, x - baseX - 31.5, groundY(x, z), z - baseZ - 31.5);
-            gl.uniform2f(facingUniform, Math.cos(npc.heading), Math.sin(npc.heading));
+            const yaw = actorHeading(npc, now);
+            gl.uniform2f(facingUniform, Math.cos(yaw), Math.sin(yaw));
             drawBuffer(mesh.buffer, mesh.count);
         }
     }
@@ -791,15 +813,14 @@ async function drawScene(canvas, center, position, readSquare, signal, cacheAsse
         covers(next) {
             return next.level === level;
         },
-        update(next) {
-            const updated = moveActor(local, next, performance.now(), reducedMotion.matches);
+        update(next, now = performance.now()) {
+            const updated = moveActor(local, next, now, reducedMotion.matches);
             if (updated === local) return;
             local = updated;
             scheduleDraw();
             streamWindow(next);
         },
-        updatePlayers(visible) {
-            const now = performance.now();
+        updatePlayers(visible, now = performance.now()) {
             const next = new Map(visible.map(player => {
                 const previous = players.get(player.id);
                 const same = previous?.name === player.name ? previous : undefined;
@@ -810,8 +831,7 @@ async function drawScene(canvas, center, position, readSquare, signal, cacheAsse
             players = next;
             if (changed) scheduleDraw();
         },
-        updateNpcs(visible) {
-            const now = performance.now();
+        updateNpcs(visible, now = performance.now()) {
             const next = new Map();
             const types = new Set();
             for (const npc of visible) {

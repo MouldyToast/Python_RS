@@ -135,7 +135,7 @@ async def relay_input(ws, native, session, game):
         if message.get("type") == "walk":
             x, z = message.get("x"), message.get("z")
             if type(x) is int and type(z) is int and 0 <= x < 16384 and 0 <= z < 16384:
-                await native.move_gameclick(x, z)
+                await native.move_gameclick(x, z, ctrl=message.get("ctrl") is True)
         elif message.get("type") == "take" and type(message.get("uid")) is int:
             registry = game.ground_objs
             item = registry._by_uid.get(message["uid"])

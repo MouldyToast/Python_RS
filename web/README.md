@@ -13,7 +13,7 @@ python -m pip install "websockets>=15,<17"
 python -m web --cache "C:\path\to\cache-2777" --browser-port 8080
 ```
 
-Open [http://localhost:8080](http://localhost:8080) and sign in with a test account. Click the ground to walk. The browser sends a tile and the avatar only moves when Python_RS reports a new position. Sign out closes the native connection.
+Open [http://localhost:8080](http://localhost:8080) and sign in with a test account. Click the ground to move. Ctrl-click sends the native movement modifier, which temporarily inverts the server’s run mode. The browser sends a tile and the avatar only moves when Python_RS reports a new position. Sign out closes the native connection.
 
 Browser mode reads scene data from the same extracted cache 2777 you pass to Python_RS. It builds your current square and nearby squares when the browser requests them, keeps recent results in memory, and fetches new neighbors as the server confirms crossings. There is no scene export step or map-square list. Generated terrain, NPC models, and movement animation assets are also cached on disk under `~/Python_RS/rsprox-py/browser-assets.sqlite3`. Previously generated assets can be served after a server restart. The first visit to an uncached area can take longer.
 
