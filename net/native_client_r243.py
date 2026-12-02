@@ -1,0 +1,129 @@
+"""Native revision-243 TCP session used by the browser gateway's upstream side."""
+
+import asyncio
+import secrets
+import struct
+
+from config import CURRENT_REVISION
+from net.crypto import PUBLIC_EXPONENT, IsaacRandom, xtea_encrypt
+from net.packet_framing import JagBuf, PacketWriter, PROTOCOL_CAPACITY, VAR_BYTE, VAR_SHORT
+from net.protocol_defs_r243 import ClientProt, ServerProt
+
+
+LOGIN_GPI_SIZE = (30 + (PROTOCOL_CAPACITY - 2) * 18 + 7) // 8
+
+
+class LoginRejected(ConnectionError):
+    def __init__(self, code: int):
+        self.code = code
+        super().__init__(f"Revision-243 login rejected (status {code})")
+
+
+class NativeClientR243:
+    """One upstream connection. Call receive serially from one consumer."""
+
+    def __init__(self, reader, writer, seeds, player_index):
+        self._reader = reader
+        self._writer = writer
+        self._outbound = PacketWriter(IsaacRandom(seeds))
+        self._inbound = IsaacRandom([(seed + 50) & 0xFFFFFFFF for seed in seeds])
+        self._sizes = ServerProt.get_size_by_opcode()
+        self.player_index = player_index
+
+    @classmethod
+    async def connect(cls, host, port, modulus, username, password, *, timeout=10):
+        name = username.encode("latin-1")
+        secret = password.encode("latin-1")
+        if not name or not secret or b"\0" in name or b"\0" in secret:
+            raise ValueError("Missing or invalid login credentials")
+        modulus_size = (modulus.bit_length() + 7) // 8
+        rsa_block_size = 1 + 16 + 8 + 6 + len(secret) + 1
+        if modulus <= 0 or rsa_block_size >= modulus_size:
+            raise ValueError("Login block exceeds the RSA modulus")
+
+        if len(name) + modulus_size + 25 > 0xFFFF:
+            raise ValueError("Login payload exceeds the native length field")
+
+        reader, writer = await asyncio.wait_for(asyncio.open_connection(host, port), timeout)
+
+        async def login():
+            writer.write(b"\x0e")
+            await writer.drain()
+            status = (await reader.readexactly(1))[0]
+            if status != 0:
+                raise LoginRejected(status)
+            session_id = await reader.readexactly(8)
+            seeds = [secrets.randbits(32) for _ in range(4)]
+            rsa_plain = b"\x01" + struct.pack(">4I", *seeds) + session_id + bytes(6) + secret + b"\0"
+            ciphertext = pow(int.from_bytes(rsa_plain, "big"), PUBLIC_EXPONENT, modulus)
+            rsa_block = ciphertext.to_bytes(modulus_size, "big")
+            username_block = name + bytes(8 - len(name) % 8)
+            payload = (
+                struct.pack(">III3BH", CURRENT_REVISION, 1, 0, 0, 0, 0, len(rsa_block))
+                + rsa_block
+                + xtea_encrypt(username_block, seeds)
+            )
+            writer.write(struct.pack(">BH", 16, len(payload)) + payload)
+            await writer.drain()
+            status = (await reader.readexactly(1))[0]
+            if status != 2:
+                raise LoginRejected(status)
+            # Python_RS sends a vestigial length byte, followed by 34 actual bytes.
+            response = await reader.readexactly(35)
+            player_index = int.from_bytes(response[8:10], "big")
+            if not 0 < player_index < PROTOCOL_CAPACITY:
+                raise ConnectionError("Invalid local player index")
+            return cls(reader, writer, seeds, player_index)
+
+        try:
+            return await asyncio.wait_for(login(), timeout)
+        except BaseException:
+            writer.close()
+            raise
+
+    async def receive(self):
+        """Read one native server packet, including smart ISAAC opcodes."""
+        opcode = ((await self._reader.readexactly(1))[0] - self._inbound.next_int()) & 0xFF
+        if opcode >= 128:
+            low = ((await self._reader.readexactly(1))[0] - self._inbound.next_int()) & 0xFF
+            opcode = ((opcode - 128) << 8) | low
+        size = self._sizes.get(opcode)
+        if size is None:
+            raise ConnectionError(f"Unknown revision-243 server opcode {opcode}")
+        if size == VAR_BYTE:
+            size = (await self._reader.readexactly(1))[0]
+        elif size == VAR_SHORT:
+            size = int.from_bytes(await self._reader.readexactly(2), "big")
+        return opcode, await self._reader.readexactly(size)
+
+    async def initial_position(self):
+        """Consume the first post-login packet and read its absolute GPI position."""
+        opcode, payload = await self.receive()
+        if opcode != ServerProt.REBUILD_NORMAL_V2[0] or len(payload) != LOGIN_GPI_SIZE + 6:
+            raise ConnectionError("Expected REBUILD_NORMAL_V2 after login")
+        packed = int.from_bytes(payload[:4], "big") >> 2
+        return (packed >> 14) & 0x3FFF, packed & 0x3FFF, packed >> 28
+
+    async def move_gameclick(self, x, z, *, ctrl=False):
+        if not (0 <= x < 16384 and 0 <= z < 16384):
+            raise ValueError("Movement target is outside the native coordinate range")
+        payload = JagBuf()
+        payload.p2(x)
+        payload.p2_alt3(z)
+        payload.p1_alt1(int(ctrl))
+        self._writer.write(self._outbound.send_raw(ClientProt.MOVE_GAMECLICK, payload.to_bytes()))
+        await self._writer.drain()
+
+    async def opobj3_v2(self, obj_id, x, z):
+        payload = JagBuf()
+        payload.p2_alt2(x)
+        payload.p1(0)  # Ctrl
+        payload.p2(obj_id)
+        payload.p1(0)  # sub-op
+        payload.p2_alt1(z)
+        self._writer.write(self._outbound.send_raw(ClientProt.OPOBJ3_V2, payload.to_bytes()))
+        await self._writer.drain()
+
+    async def close(self):
+        self._writer.close()
+        await self._writer.wait_closed()

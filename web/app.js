@@ -1,0 +1,195 @@
+import { loadScene } from "./scene.js";
+
+const form = document.querySelector("form");
+const signIn = form.querySelector("button");
+const login = document.querySelector("#login");
+const session = document.querySelector("#session");
+const status = document.querySelector("#status");
+const character = document.querySelector("#character");
+const position = document.querySelector("#position");
+const ticks = document.querySelector("#ticks");
+const canvas = document.querySelector("#map");
+const sceneStatus = document.querySelector("#scene-status");
+const itemPanels = document.querySelector("#items");
+const groundItems = document.querySelector("#ground-items");
+const backpack = document.querySelector("#backpack");
+const itemNotice = document.querySelector("#item-notice");
+const listKeys = new WeakMap();
+
+function renderItems(list, entries, onGround) {
+    const key = JSON.stringify(entries);
+    if (listKeys.get(list) === key) return;
+    listKeys.set(list, key);
+    const rows = entries.map(item => {
+        const row = document.createElement("li");
+        const name = `${item.name}${item.count > 1 ? ` × ${item.count}` : ""}`;
+        const label = document.createElement("span");
+        label.textContent = onGround ? `${name} · ${item.x}, ${item.z}` : `${item.slot}. ${name}`;
+        row.append(label);
+        if (onGround && item.take) {
+            const button = document.createElement("button");
+            button.type = "button";
+            button.textContent = "Take";
+            button.setAttribute("aria-label", `Take ${item.name} at ${item.x}, ${item.z}`);
+            button.addEventListener("click", () => {
+                if (connection?.readyState !== WebSocket.OPEN) return;
+                itemNotice.textContent = "";
+                connection.send(JSON.stringify({ type: "take", uid: item.uid }));
+            });
+            row.append(button);
+        }
+        return row;
+    });
+    if (!rows.length) {
+        const empty = document.createElement("li");
+        empty.textContent = onGround ? "No ground items in view." : "Your backpack is empty.";
+        rows.push(empty);
+    }
+    list.replaceChildren(...rows);
+}
+
+let connection;
+let pendingScene;
+let currentScene;
+let sceneKey;
+let currentPosition;
+let visiblePlayers = [];
+let visibleNpcs = [];
+let walking = false;
+
+function positionKey({ x, z, level }) {
+    return `${x >> 6},${z >> 6},${level}`;
+}
+
+async function showPosition(next) {
+    const previous = currentPosition;
+    currentPosition = next;
+    position.textContent = `${next.x}, ${next.z} · Plane ${next.level}`;
+    const key = positionKey(next);
+    if (currentScene?.covers(next) || key === sceneKey) {
+        if (previous?.x !== next.x || previous?.z !== next.z) currentScene?.update(next);
+        return;
+    }
+
+    pendingScene?.abort();
+    currentScene?.dispose();
+    currentScene = undefined;
+    sceneKey = key;
+    const controller = new AbortController();
+    pendingScene = controller;
+    canvas.hidden = false;
+    sceneStatus.textContent = "Loading terrain…";
+    try {
+        const loaded = await loadScene(canvas, next, controller.signal);
+        if (controller.signal.aborted) {
+            loaded.dispose();
+            return;
+        }
+        currentScene = loaded;
+        loaded.update(currentPosition);
+        loaded.updatePlayers(visiblePlayers);
+        loaded.updateNpcs(visibleNpcs);
+        sceneStatus.textContent = walking ? "Click the ground to walk." : "Terrain and static models from cache 2777.";
+    } catch (error) {
+        if (controller.signal.aborted) return;
+        canvas.hidden = true;
+        sceneStatus.textContent = error.message;
+    }
+}
+
+canvas.addEventListener("click", (event) => {
+    if (!walking || connection?.readyState !== WebSocket.OPEN) return;
+    const tile = currentScene?.tileAt(event.clientX, event.clientY);
+    if (tile) connection.send(JSON.stringify({ type: "walk", ...tile }));
+});
+
+form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    if (connection) return;
+
+    const username = form.elements.username.value.trim();
+    const endpoint = new URL("/game", window.location.href);
+    endpoint.protocol = endpoint.protocol === "https:" ? "wss:" : "ws:";
+    const socket = new WebSocket(endpoint);
+    connection = socket;
+    signIn.disabled = true;
+    status.textContent = "Connecting to Python_RS…";
+
+    socket.addEventListener("message", (event) => {
+        const message = JSON.parse(event.data);
+        switch (message.type) {
+            case "welcome":
+                if (message.protocol !== 1 || message.revision !== 243) {
+                    status.textContent = "This server uses a different browser protocol or game revision.";
+                    socket.close();
+                    return;
+                }
+                socket.send(JSON.stringify({
+                    type: "login",
+                    username,
+                    password: form.elements.password.value,
+                }));
+                form.elements.password.value = "";
+                break;
+            case "login_ok":
+                character.textContent = message.username;
+                walking = message.walking === true;
+                itemPanels.hidden = !walking;
+                itemNotice.textContent = "";
+                renderItems(groundItems, [], true);
+                renderItems(backpack, [], false);
+                ticks.textContent = "0";
+                login.hidden = true;
+                session.hidden = false;
+                status.textContent = "Connected to Python_RS.";
+                character.focus();
+                void showPosition(message.position);
+                break;
+            case "tick":
+                ticks.textContent = message.tick;
+                if (message.position) void showPosition(message.position);
+                if (message.players) {
+                    visiblePlayers = message.players;
+                    currentScene?.updatePlayers(visiblePlayers);
+                }
+                if (message.npcs) {
+                    visibleNpcs = message.npcs;
+                    currentScene?.updateNpcs(visibleNpcs);
+                }
+                if (message.groundItems) renderItems(groundItems, message.groundItems, true);
+                if (message.inventory) renderItems(backpack, message.inventory, false);
+                break;
+            case "item_notice":
+                itemNotice.textContent = message.message;
+                break;
+            case "login_error":
+                status.textContent = message.message;
+                break;
+        }
+    });
+
+    socket.addEventListener("error", () => {
+        status.textContent = "Could not connect to Python_RS.";
+    });
+
+    socket.addEventListener("close", () => {
+        connection = undefined;
+        signIn.disabled = false;
+        if (!session.hidden || status.textContent === "Connecting to Python_RS…") {
+            status.textContent = "Disconnected from Python_RS.";
+        }
+        pendingScene?.abort();
+        currentScene?.dispose();
+        currentScene = undefined;
+        currentPosition = undefined;
+        visiblePlayers = [];
+        visibleNpcs = [];
+        sceneKey = undefined;
+        walking = false;
+        session.hidden = true;
+        login.hidden = false;
+        form.elements.password.focus();
+    });
+});
+
+document.querySelector("#disconnect").addEventListener("click", () => connection?.close());

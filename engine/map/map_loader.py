@@ -122,7 +122,7 @@ def decode_locs(data):
 # LocType config loader — ported from rsmod LocTypeDecoder.kt
 # ============================================================================
 
-def _decode_loc_type(data):
+def _decode_loc_type(data, *, include_models=False):
     """
     Decode a single loc type definition. Returns a dict with
     collision-relevant fields only:
@@ -136,14 +136,31 @@ def _decode_loc_type(data):
     break_route_finding = False
     force_approach_flags = 0
 
+    models = {}
+    resize = [128, 128, 128]
+    offset_xyz = [0, 0, 0]
+    recolor = {}
+    retexture = {}
+    mirror = False
     pos = 0
     while pos < len(data):
         code = data[pos]; pos += 1
         if code == 0:
             break
-        elif code == 1:
+        elif code in (1, 5, 6, 7):
+            if code in (6, 7) and not include_models:
+                logger.debug(f"Unknown loc type opcode {code} at pos {pos-1}")
+                break
             count = data[pos]; pos += 1
-            pos += count * 3  # model (u2) + shape (u1) each
+            id_size = 4 if code in (6, 7) else 2
+            typed = code in (1, 6)
+            stride = id_size + typed
+            if include_models and not models:
+                for offset in range(pos, pos + count * stride, stride):
+                    model_id = int.from_bytes(data[offset:offset + id_size], "big")
+                    shape = data[offset + id_size] if typed else 10
+                    models.setdefault(shape, []).append(model_id)
+            pos += count * stride
         elif code == 2:
             # name: null-terminated string
             while pos < len(data) and data[pos] != 0:
@@ -154,9 +171,6 @@ def _decode_loc_type(data):
             while pos < len(data) and data[pos] != 0:
                 pos += 1
             pos += 1
-        elif code == 5:
-            count = data[pos]; pos += 1
-            pos += count * 2  # models only
         elif code == 14:
             width = data[pos]; pos += 1
         elif code == 15:
@@ -187,14 +201,21 @@ def _decode_loc_type(data):
             pos += 1  # contrast
         elif code in (40, 41):
             count = data[pos]; pos += 1
+            if include_models:
+                substitutions = recolor if code == 40 else retexture
+                for offset in range(pos, pos + count * 4, 4):
+                    source, target = struct.unpack_from(">HH", data, offset)
+                    substitutions[source] = target
             pos += count * 4  # src (u2) + dest (u2) each
         elif code == 61:
             pos += 2  # category
         elif code == 62:
-            pass  # mirror
+            mirror = True
         elif code == 64:
             pass  # shadow
         elif code in (65, 66, 67):
+            if include_models:
+                resize[code - 65] = struct.unpack_from(">H", data, pos)[0]
             pos += 2  # resizeX/Y/Z
         elif code == 68:
             pos += 2  # mapscene
@@ -212,6 +233,8 @@ def _decode_loc_type(data):
             # divergence justified by live-game behaviour.
             force_approach_flags = data[pos] & 0xF; pos += 1
         elif code in (70, 71, 72):
+            if include_models:
+                offset_xyz[code - 70] = struct.unpack_from(">h", data, pos)[0]
             pos += 2  # offsetX/Y/Z (signed short)
         elif code == 73:
             pass  # forceDecor
@@ -265,6 +288,8 @@ def _decode_loc_type(data):
         "block_range": block_range,
         "break_route_finding": break_route_finding,
         "force_approach_flags": force_approach_flags,
+        **({"models": models, "resize": resize, "offset": offset_xyz,
+            "recolor": recolor, "retexture": retexture, "mirror": mirror} if include_models else {}),
     }
 
 

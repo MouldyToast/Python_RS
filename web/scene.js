@@ -1,0 +1,615 @@
+import { TILE_FACES } from "./floor.js";
+import { cameraView, installOrbit } from "./camera.js";
+
+// A movement update describes a completed 600 ms server tick.
+const STEP_DURATION_MS = 600;
+
+const VERTEX = `#version 300 es
+in vec3 point;
+in vec3 color;
+in vec2 texCoord;
+in float texLayer;
+uniform mat4 viewProjection;
+uniform vec3 offset;
+uniform vec2 facing;
+out vec3 shade;
+out vec2 uv;
+flat out float layer;
+void main() {
+    vec3 oriented = vec3(point.x * facing.x - point.z * facing.y, point.y,
+                         point.x * facing.y + point.z * facing.x);
+    gl_Position = viewProjection * vec4(oriented + offset, 1.0);
+    shade = color;
+    uv = texCoord;
+    layer = texLayer;
+}`;
+
+const FRAGMENT = `#version 300 es
+precision mediump float;
+in vec3 shade;
+in vec2 uv;
+flat in float layer;
+uniform highp sampler2DArray textures;
+out vec4 pixel;
+void main() {
+    if (layer < 0.0) {
+        pixel = vec4(shade, 1.0);
+    } else {
+        vec4 texel = texture(textures, vec3(uv, layer));
+        if (texel.a < 0.5) discard;
+        pixel = vec4(texel.rgb * shade, 1.0);
+    }
+}`;
+
+async function readJson(url, signal, optional = false) {
+    const response = await fetch(url, { signal });
+    if (optional && response.status === 404) return undefined;
+    if (!response.ok) throw new Error("Scene assets are unavailable.");
+    return response.json();
+}
+
+export async function loadScene(canvas, position, signal) {
+    const x = Math.floor(position.x / 64);
+    const z = Math.floor(position.z / 64);
+    const manifest = await readJson("/scene/manifest.json", signal);
+    if (manifest.schema !== 5 || manifest.revision !== 243 || manifest.cache !== 2777) {
+        throw new Error("Scene assets must use the revision-243 cache.");
+    }
+    async function readSquare(mx, mz, required = false) {
+        const entry = manifest.squares?.[`${mx},${mz}`];
+        const fromCache = manifest.source === "cache";
+        if (!fromCache && (!entry || !new RegExp(`^${mx}-${mz}-[a-f0-9]{64}\\.json$`).test(entry.file))) {
+            if (required) throw new Error(`Map square ${mx}, ${mz} has no export.`);
+            return undefined;
+        }
+        const url = fromCache ? `/scene/${mx}/${mz}.json` : `/scene/${entry.file}`;
+        const scene = await readJson(url, signal, !required);
+        if (!scene) return undefined;
+        if (scene.schema !== 5 || scene.revision !== 243 || scene.size !== 64 ||
+            scene.square?.[0] !== mx || scene.square?.[1] !== mz) {
+            throw new Error(`Scene export does not match map square ${mx}, ${mz}.`);
+        }
+        return scene;
+    }
+    const center = await readSquare(x, z, true);
+    const squares = await readWindow(x, z, readSquare, new Map([[center.square.join(","), center]]));
+    signal.throwIfAborted();
+    return drawScene(canvas, center, squares, position, readSquare, signal, manifest.source === "cache");
+}
+
+async function readWindow(x, z, readSquare, loaded) {
+    const candidates = [];
+    for (let dx = -1; dx <= 1; dx++) {
+        for (let dz = -1; dz <= 1; dz++) {
+            const mx = x + dx, mz = z + dz;
+            candidates.push(loaded.get(`${mx},${mz}`) ?? readSquare(mx, mz).catch(error => {
+                if (error.name === "AbortError") throw error;
+                console.warn(`Map square ${mx},${mz} could not be loaded`, error);
+                return undefined;
+            }));
+        }
+    }
+    return new Map((await Promise.all(candidates)).filter(Boolean)
+        .map(square => [square.square.join(","), square]));
+}
+
+function textureCoordinates(vertices, face, mapping) {
+    const [p, m, n] = mapping.map(index => vertices.slice(index * 3, index * 3 + 3));
+    const axisU = m.map((value, axis) => value - p[axis]);
+    const axisV = n.map((value, axis) => value - p[axis]);
+    const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    const uu = dot(axisU, axisU), vv = dot(axisV, axisV), uv = dot(axisU, axisV);
+    const det = uu * vv - uv * uv;
+    if (!det) return [[0, 0], [1, 0], [0, 1]];
+    return face.map(offset => {
+        const delta = p.map((value, axis) => vertices[offset + axis] - value);
+        const du = dot(axisU, delta), dv = dot(axisV, delta);
+        return [(du * vv - dv * uv) / det, (dv * uu - du * uv) / det];
+    });
+}
+
+const palette = new Map();
+function faceColor(packed) {
+    if (palette.has(packed)) return palette.get(packed);
+    const hue = ((packed >> 10) + 0.5) / 64;
+    const saturation = (((packed >> 7) & 7) + 0.5) / 8;
+    const lightness = (packed & 127) / 128;
+    const channel = (offset) => {
+        const k = (offset + hue * 12) % 12;
+        return lightness - saturation * Math.min(lightness, 1 - lightness) *
+            Math.max(-1, Math.min(k - 3, 9 - k, 1));
+    };
+    const color = [channel(0), channel(8), channel(4)];
+    palette.set(packed, color);
+    return color;
+}
+
+function makeGeometry(scene, level, layers, height) {
+    const { heights, colors, floorTextures, overlays, locations } = scene.planes[level];
+    if (heights.length !== 4096 || colors.length !== 4096) throw new Error("Invalid terrain dimensions.");
+    const vertices = [];
+    for (let x = 0; x < 64; x++) {
+        for (let z = 0; z < 64; z++) {
+            const tile = x * 64 + z;
+            const overlay = overlays[tile];
+            const [overlayColor, overlayTexture, shape, rotation] = overlay ?? [null, null, -1, 0];
+            const h00 = height(x, z), h10 = height(x + 1, z);
+            const h11 = height(x + 1, z + 1), h01 = height(x, z + 1);
+            const light = Math.max(0.66, Math.min(1.10, 0.94 + (h00 - h11) * 0.2));
+            for (const face of TILE_FACES[shape + 1][rotation]) {
+                const layer = layers.get(face.overlay ? overlayTexture : floorTextures[tile]) ?? -1;
+                const color = face.overlay ? overlayColor : colors[tile];
+                if (layer < 0 && color === null) continue;
+                const rgb = layer < 0
+                    ? [color >> 16 & 255, color >> 8 & 255, color & 255].map(value => value * light / 255)
+                    : [light, light, light];
+                for (const [u, v] of face.corners) {
+                    const h = (h00 * (1 - u) + h10 * u) * (1 - v) + (h01 * (1 - u) + h11 * u) * v;
+                    vertices.push(x + u - 32, h - 1.5, z + v - 32, ...rgb, u, v, layer);
+                }
+            }
+        }
+    }
+    const terrainEnd = vertices.length;
+    for (const [id, x, z, shape, angle, modelIds] of locations) {
+        const type = scene.types[id];
+        const [width, length] = angle % 2 ? [type.length, type.width] : [type.width, type.length];
+        const cx = x + width / 2, cz = z + length / 2;
+        const base = (height(x, z) + height(x + width, z) +
+            height(x, z + length) + height(x + width, z + length)) / 4;
+        const angles = shape === 2 ? [angle + 4, (angle + 1) % 4] : [angle];
+        for (const orientation of angles) {
+            for (const modelId of modelIds) {
+                const mesh = scene.models[modelId];
+                const points = [];
+                const mirrored = type.mirror !== (orientation >= 4);
+                for (let i = 0; i < mesh.vertices.length; i += 3) {
+                    let [mx, my, mz] = mesh.vertices.slice(i, i + 3);
+                    if (mirrored) mz = -mz;
+                    switch (orientation % 4) {
+                        case 1: [mx, mz] = [mz, -mx]; break;
+                        case 2: [mx, mz] = [-mx, -mz]; break;
+                        case 3: [mx, mz] = [-mz, mx]; break;
+                    }
+                    points.push(cx + (mx * type.resize[0] / 128 + type.offset[0]) / 128 - 32,
+                        base - (my * type.resize[1] / 128 + type.offset[1]) / 128 - 1.5,
+                        cz + (mz * type.resize[2] / 128 + type.offset[2]) / 128 - 32);
+                }
+                for (let i = 0; i < mesh.faces.length; i += 4) {
+                    const a = mesh.faces[i] * 3, b = mesh.faces[i + 1] * 3, c = mesh.faces[i + 2] * 3;
+                    const color = mesh.faces[i + 3];
+                    const material = mesh.materials[i / 4];
+                    const textureId = material && (type.retexture[material[0]] ?? material[0]);
+                    const layer = layers.get(textureId) ?? -1;
+                    const face = [a, b, c];
+                    const uvs = layer < 0 ? [[0, 0], [0, 0], [0, 0]] :
+                        textureCoordinates(mesh.vertices, face, material.slice(1));
+                    const rgb = layer < 0 ? faceColor(type.recolor[color] ?? color) : [1, 1, 1];
+                    const ux = points[b] - points[a], uy = points[b + 1] - points[a + 1], uz = points[b + 2] - points[a + 2];
+                    const vx = points[c] - points[a], vy = points[c + 1] - points[a + 1], vz = points[c + 2] - points[a + 2];
+                    const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+                    const norm = Math.hypot(nx, ny, nz) || 1;
+                    const light = 0.65 + 0.35 * Math.abs((nx * 0.4 + ny * 0.8 + nz * 0.4) / norm);
+                    for (const [vertex, index] of face.entries()) {
+                        vertices.push(points[index], points[index + 1], points[index + 2],
+                            rgb[0] * light, rgb[1] * light, rgb[2] * light, ...uvs[vertex], layer);
+                    }
+                }
+            }
+        }
+    }
+    return { geometry: new Float32Array(vertices), terrainEnd };
+}
+
+function makeProgram(gl) {
+    const program = gl.createProgram();
+    try {
+        for (const [type, source] of [[gl.VERTEX_SHADER, VERTEX], [gl.FRAGMENT_SHADER, FRAGMENT]]) {
+            const shader = gl.createShader(type);
+            gl.shaderSource(shader, source);
+            gl.compileShader(shader);
+            if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+                gl.deleteShader(shader);
+                throw new Error("WebGL could not compile the terrain shader.");
+            }
+            gl.attachShader(program, shader);
+            gl.deleteShader(shader);
+        }
+        gl.linkProgram(program);
+        if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error("WebGL could not link the terrain shader.");
+        return program;
+    } catch (error) {
+        gl.deleteProgram(program);
+        throw error;
+    }
+}
+
+function makeTextureArray(gl, size) {
+    const texture = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY, texture);
+    // Cache 2777 has 216 texture definitions. WebGL 2 guarantees 256 layers.
+    gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 1, gl.RGBA8, size, size, 256);
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    return texture;
+}
+
+function actorGeometry(meshes, scale = [128, 128], recolor = {}) {
+    const vertices = [];
+    for (const mesh of meshes) {
+        for (let i = 0; i < mesh.faces.length; i += 4) {
+            const color = mesh.faces[i + 3];
+            const rgb = faceColor(recolor[color] ?? color);
+            for (const vertex of mesh.faces.slice(i, i + 3)) {
+                const offset = vertex * 3;
+                const [x, y, z] = mesh.vertices.slice(offset, offset + 3);
+                vertices.push(x * scale[0] / 16384, -y * scale[1] / 16384, z * scale[0] / 16384, ...rgb, 0, 0, -1);
+            }
+        }
+    }
+    return new Float32Array(vertices);
+}
+
+function pickTile(geometry, ray, closest) {
+    const [ox, oy, oz] = ray.eye;
+    const [dx, dy, dz] = ray.direction;
+    let hit;
+    for (let i = 0; i < geometry.length; i += 27) {
+        const ax = geometry[i], ay = geometry[i + 1], az = geometry[i + 2];
+        const ux = geometry[i + 9] - ax, uy = geometry[i + 10] - ay, uz = geometry[i + 11] - az;
+        const vx = geometry[i + 18] - ax, vy = geometry[i + 19] - ay, vz = geometry[i + 20] - az;
+        const px = dy * vz - dz * vy, py = dz * vx - dx * vz, pz = dx * vy - dy * vx;
+        const determinant = ux * px + uy * py + uz * pz;
+        if (Math.abs(determinant) < 1e-8) continue;
+        const tx = ox - ax, ty = oy - ay, tz = oz - az;
+        const u = (tx * px + ty * py + tz * pz) / determinant;
+        if (u < 0 || u > 1) continue;
+        const qx = ty * uz - tz * uy, qy = tz * ux - tx * uz, qz = tx * uy - ty * ux;
+        const v = (dx * qx + dy * qy + dz * qz) / determinant;
+        if (v < 0 || u + v > 1) continue;
+        const depth = (vx * qx + vy * qy + vz * qz) / determinant;
+        if (depth < ray.near || depth >= closest) continue;
+        closest = depth;
+        hit = [Math.floor(32 + ax + (ux + vx) / 3), Math.floor(32 + az + (uz + vz) / 3)];
+    }
+    return hit && { tile: hit, depth: closest };
+}
+
+function actorPosition(actor, now) {
+    if (!actor.from || now >= actor.ends) return actor;
+    const progress = Math.max(0, (now - actor.started) / STEP_DURATION_MS);
+    return {
+        x: actor.from.x + (actor.x - actor.from.x) * progress,
+        z: actor.from.z + (actor.z - actor.from.z) * progress,
+    };
+}
+
+function moveActor(previous, next, now, reducedMotion) {
+    if (!previous || previous.level !== next.level) return { ...next, heading: 0, ends: now };
+    const dx = next.x - previous.x, dz = next.z - previous.z;
+    if (!dx && !dz) return previous;
+    const distance = Math.max(Math.abs(dx), Math.abs(dz));
+    const gait = next.gait ?? (distance === 2 ? "run" : distance === 1 ? "walk" : "idle");
+    const gaitSince = previous.gait === gait && now <= previous.ends + 100 ? previous.gaitSince : now;
+    return { ...next, gait, gaitSince, heading: Math.atan2(dx, -dz), from: actorPosition(previous, now),
+        started: now, ends: now + (distance <= 2 && gait !== "teleport" && !reducedMotion ? STEP_DURATION_MS : 0) };
+}
+
+function drawScene(canvas, center, squares, position, readSquare, signal, cacheAssets) {
+    const [baseX, baseZ] = center.square.map(square => square * 64);
+    const level = position.level;
+    const heightAt = (x, z, fallback) => {
+        const mx = x >> 6, mz = z >> 6;
+        const square = squares.get(`${mx},${mz}`);
+        if (square) return square.planes[level].heights[(x & 63) * 64 + (z & 63)] / 128;
+        const localX = Math.max(0, Math.min(63, x - fallback.square[0] * 64));
+        const localZ = Math.max(0, Math.min(63, z - fallback.square[1] * 64));
+        return fallback.planes[level].heights[localX * 64 + localZ] / 128;
+    };
+    const layers = new Map();
+    const avatar = actorGeometry(center.avatar);
+    const gl = canvas.getContext("webgl2", { antialias: true });
+    if (!gl) throw new Error("This browser could not start WebGL 2.");
+    const program = makeProgram(gl);
+    const avatarBuffer = gl.createBuffer();
+    gl.useProgram(program);
+    const textureSize = center.textureSize;
+    const texture = makeTextureArray(gl, textureSize);
+    const terrain = new Map();
+
+    function upload(target, data) {
+        gl.bindBuffer(gl.ARRAY_BUFFER, target);
+        gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+    }
+
+    function installSquares(next) {
+        for (const [key, square] of terrain) {
+            if (next.has(key)) continue;
+            gl.deleteBuffer(square.buffer);
+            terrain.delete(key);
+        }
+        for (const scene of next.values()) {
+            for (const [id, data] of Object.entries(scene.textures)) {
+                const textureId = Number(id);
+                if (layers.has(textureId) || layers.size === 256) continue;
+                const layer = layers.size;
+                const rgba = Uint8Array.from(atob(data), char => char.charCodeAt(0));
+                gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, layer, textureSize, textureSize, 1,
+                    gl.RGBA, gl.UNSIGNED_BYTE, rgba);
+                layers.set(textureId, layer);
+            }
+        }
+        squares = next;
+        for (const [key, scene] of squares) {
+            const [mx, mz] = scene.square;
+            const x = mx * 64, z = mz * 64;
+            // The last row and column sample their neighbors' first vertices.
+            const edge = [[1, 0], [0, 1], [1, 1]]
+                .map(([dx, dz]) => Number(squares.has(`${mx + dx},${mz + dz}`))).join("");
+            const existing = terrain.get(key);
+            if (existing?.edge === edge) continue;
+            const { geometry, terrainEnd } = makeGeometry(scene, level, layers,
+                (u, v) => heightAt(x + u, z + v, scene));
+            const buffer = existing?.buffer ?? gl.createBuffer();
+            upload(buffer, geometry);
+            terrain.set(key, { x, z, edge, buffer, count: geometry.length, floor: geometry.slice(0, terrainEnd) });
+        }
+    }
+
+    installSquares(squares);
+    upload(avatarBuffer, avatar);
+    const cameraUniform = gl.getUniformLocation(program, "viewProjection");
+    const offsetUniform = gl.getUniformLocation(program, "offset");
+    const facingUniform = gl.getUniformLocation(program, "facing");
+
+    const attributes = [["point", 3, 0], ["color", 3, 12], ["texCoord", 2, 24], ["texLayer", 1, 32]]
+        .map(([name, size, offset]) => [gl.getAttribLocation(program, name), size, offset]);
+    for (const [attribute] of attributes) gl.enableVertexAttribArray(attribute);
+
+    function drawBuffer(target, count) {
+        gl.bindBuffer(gl.ARRAY_BUFFER, target);
+        for (const [attribute, size, offset] of attributes) {
+            gl.vertexAttribPointer(attribute, size, gl.FLOAT, false, 36, offset);
+        }
+        gl.drawArrays(gl.TRIANGLES, 0, count / 9);
+    }
+
+    const controls = installOrbit(canvas, scheduleDraw);
+    let view;
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+    let local = moveActor(undefined, position, performance.now(), reducedMotion.matches);
+    let frame;
+    let idleTimer;
+    const animations = new Map();
+    let windowKey = center.square.join(",");
+    let windowRequest = 0;
+    let disposed = false;
+    let players = new Map();
+    let npcs = new Map();
+    const npcMeshes = new Map();
+
+    async function loadPlayerAnimations() {
+        try {
+            const data = await readJson("/scene/player-animations.json", signal, true);
+            if (!data || disposed || signal.aborted) return;
+            for (const [name, { durations, poses }] of Object.entries(data)) {
+                const buffers = poses.map(pose => {
+                    const buffer = gl.createBuffer();
+                    upload(buffer, actorGeometry(center.avatar.map((mesh, i) => ({ ...mesh, vertices: pose[i] }))));
+                    return buffer;
+                });
+                const duration = durations.reduce((sum, length) => sum + length, 0);
+                animations.set(name, { durations, buffers, duration });
+            }
+            scheduleDraw();
+        } catch (error) {
+            if (!disposed && !signal.aborted) console.warn("Could not load player animations", error);
+        }
+    }
+
+    function drawPlayer(actor, now) {
+        const moving = now < actor.ends;
+        const animation = !reducedMotion.matches && animations.get(moving ? actor.gait : "idle");
+        let buffer = avatarBuffer;
+        if (animation) {
+            let elapsed = Math.max(0, now - (moving ? actor.gaitSince : actor.ends)) % animation.duration;
+            let index = 0;
+            while (elapsed >= animation.durations[index]) elapsed -= animation.durations[index++];
+            buffer = animation.buffers[index];
+        }
+        drawBuffer(buffer, avatar.length);
+    }
+
+    async function loadNpc(type, entry) {
+        try {
+            const model = await readJson(`/scene/npc/${type}.json`, signal, true);
+            if (!model || disposed || npcMeshes.get(type) !== entry) return;
+            const mesh = actorGeometry(model.meshes, model.scale, model.recolor);
+            entry.buffer = gl.createBuffer();
+            entry.count = mesh.length;
+            entry.size = model.size;
+            upload(entry.buffer, mesh);
+            draw(performance.now());
+        } catch (error) {
+            if (!disposed && !signal.aborted) console.warn(`Could not load NPC model ${type}`, error);
+        }
+    }
+
+    async function streamWindow(next) {
+        const mx = next.x >> 6, mz = next.z >> 6;
+        const key = `${mx},${mz}`;
+        if (key === windowKey) return;
+        windowKey = key;
+        const request = ++windowRequest;
+        try {
+            const incoming = await readWindow(mx, mz, readSquare, squares);
+            if (disposed || signal.aborted || request !== windowRequest) return;
+            installSquares(incoming);
+            draw(performance.now());
+        } catch (error) {
+            if (!disposed && request === windowRequest && !signal.aborted) {
+                console.warn("Could not load neighboring map squares", error);
+            }
+        }
+    }
+
+    function groundY(x, z) {
+        const tileX = Math.floor(x + 0.5), tileZ = Math.floor(z + 0.5);
+        const u = x + 0.5 - tileX, v = z + 0.5 - tileZ;
+        const fallback = squares.get(`${x >> 6},${z >> 6}`) ?? center;
+        const south = heightAt(tileX, tileZ, fallback) * (1 - u) + heightAt(tileX + 1, tileZ, fallback) * u;
+        const north = heightAt(tileX, tileZ + 1, fallback) * (1 - u) + heightAt(tileX + 1, tileZ + 1, fallback) * u;
+        return south * (1 - v) + north * v - 1.5;
+    }
+
+    function draw(now) {
+        const position = actorPosition(local, now);
+        const x = position.x - baseX, z = position.z - baseZ;
+        const y = groundY(position.x, position.z);
+        const target = [x - 31.5, y + 0.75, z - 31.5];
+        view = cameraView(controls.orbit, target, canvas.width / canvas.height);
+        gl.viewport(0, 0, canvas.width, canvas.height);
+        gl.enable(gl.DEPTH_TEST);
+        gl.clearColor(0.095, 0.13, 0.14, 1);
+        gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+        gl.uniformMatrix4fv(cameraUniform, false, view.matrix);
+        gl.uniform2f(facingUniform, 1, 0);
+        for (const square of terrain.values()) {
+            if (Math.abs(position.x - square.x - 32) > 66 ||
+                Math.abs(position.z - square.z - 32) > 66) continue;
+            gl.uniform3f(offsetUniform, square.x - baseX, 0, square.z - baseZ);
+            drawBuffer(square.buffer, square.count);
+        }
+        gl.uniform3f(offsetUniform, target[0], y, target[2]);
+        gl.uniform2f(facingUniform, Math.cos(local.heading), Math.sin(local.heading));
+        drawPlayer(local, now);
+        for (const player of players.values()) {
+            if (player.level !== level || !squares.has(`${player.x >> 6},${player.z >> 6}`)) continue;
+            const at = actorPosition(player, now);
+            gl.uniform3f(offsetUniform, at.x - baseX - 31.5, groundY(at.x, at.z),
+                at.z - baseZ - 31.5);
+            gl.uniform2f(facingUniform, Math.cos(player.heading), Math.sin(player.heading));
+            drawPlayer(player, now);
+        }
+        for (const npc of npcs.values()) {
+            const mesh = npcMeshes.get(npc.type);
+            if (!mesh?.buffer || npc.level !== level || !squares.has(`${npc.x >> 6},${npc.z >> 6}`)) continue;
+            const center = (mesh.size - 1) / 2;
+            const at = actorPosition(npc, now);
+            const x = at.x + center, z = at.z + center;
+            gl.uniform3f(offsetUniform, x - baseX - 31.5, groundY(x, z), z - baseZ - 31.5);
+            gl.uniform2f(facingUniform, Math.cos(npc.heading), Math.sin(npc.heading));
+            drawBuffer(mesh.buffer, mesh.count);
+        }
+    }
+
+    function animate(now) {
+        frame = undefined;
+        draw(now);
+        if (now < local.ends || [...players.values(), ...npcs.values()].some(actor => now < actor.ends)) {
+            scheduleDraw();
+        } else if (animations.size && !reducedMotion.matches) {
+            idleTimer = setTimeout(scheduleDraw, 40);
+        }
+    }
+    function scheduleDraw() {
+        clearTimeout(idleTimer);
+        if (frame === undefined) frame = requestAnimationFrame(animate);
+    }
+
+    const resize = () => {
+        const ratio = Math.min(window.devicePixelRatio, 2);
+        canvas.width = Math.max(1, Math.round(canvas.clientWidth * ratio));
+        canvas.height = Math.max(1, Math.round(canvas.clientHeight * ratio));
+        draw(performance.now());
+    };
+    resize();
+    const observer = new ResizeObserver(resize);
+    observer.observe(canvas);
+    if (cacheAssets) void loadPlayerAnimations();
+
+    return {
+        covers(next) {
+            return next.level === level && squares.has(`${next.x >> 6},${next.z >> 6}`);
+        },
+        update(next) {
+            const updated = moveActor(local, next, performance.now(), reducedMotion.matches);
+            if (updated === local) return;
+            local = updated;
+            scheduleDraw();
+            void streamWindow(next);
+        },
+        updatePlayers(visible) {
+            const now = performance.now();
+            const next = new Map(visible.map(player => {
+                const previous = players.get(player.id);
+                const same = previous?.name === player.name ? previous : undefined;
+                return [player.id, moveActor(same, player, now, reducedMotion.matches)];
+            }));
+            const changed = next.size !== players.size ||
+                [...next].some(([id, actor]) => players.get(id) !== actor);
+            players = next;
+            if (changed) scheduleDraw();
+        },
+        updateNpcs(visible) {
+            const now = performance.now();
+            const next = new Map();
+            const types = new Set();
+            for (const npc of visible) {
+                if (npc.level !== level) continue;
+                const previous = npcs.get(npc.id);
+                const same = previous?.type === npc.type ? previous : undefined;
+                next.set(npc.id, moveActor(same, npc, now, reducedMotion.matches));
+                types.add(npc.type);
+            }
+            const changed = next.size !== npcs.size ||
+                [...next].some(([id, actor]) => npcs.get(id) !== actor);
+            npcs = next;
+            for (const [type, entry] of npcMeshes) {
+                if (types.has(type)) continue;
+                if (entry.buffer) gl.deleteBuffer(entry.buffer);
+                npcMeshes.delete(type);
+            }
+            for (const type of types) {
+                if (npcMeshes.has(type)) continue;
+                const entry = {};
+                npcMeshes.set(type, entry);
+                void loadNpc(type, entry);
+            }
+            if (changed) scheduleDraw();
+        },
+        tileAt(clientX, clientY) {
+            const rect = canvas.getBoundingClientRect();
+            const px = (clientX - rect.left) / rect.width * 2 - 1;
+            const py = 1 - (clientY - rect.top) / rect.height * 2;
+            let nearest;
+            const ray = view.ray(px, py);
+            let closest = ray.far;
+            for (const square of terrain.values()) {
+                const [x, y, z] = ray.eye;
+                const localRay = { ...ray, eye: [x + baseX - square.x, y, z + baseZ - square.z] };
+                const hit = pickTile(square.floor, localRay, closest);
+                if (!hit) continue;
+                closest = hit.depth;
+                nearest = { x: square.x + hit.tile[0], z: square.z + hit.tile[1] };
+            }
+            return nearest;
+        },
+        dispose() {
+            disposed = true;
+            controls.dispose();
+            clearTimeout(idleTimer);
+            if (frame !== undefined) cancelAnimationFrame(frame);
+            observer.disconnect();
+            for (const square of terrain.values()) gl.deleteBuffer(square.buffer);
+            gl.deleteBuffer(avatarBuffer);
+            for (const animation of animations.values()) {
+                for (const buffer of animation.buffers) gl.deleteBuffer(buffer);
+            }
+            for (const entry of npcMeshes.values()) if (entry.buffer) gl.deleteBuffer(entry.buffer);
+            npcMeshes.clear();
+            gl.deleteTexture(texture);
+            gl.deleteProgram(program);
+        },
+    };
+}

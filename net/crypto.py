@@ -242,3 +242,17 @@ def xtea_decrypt(data: bytes, key: list[int]) -> bytes:
     if remainder:
         result.extend(data[block_count * 8:])
     return bytes(result)
+
+def xtea_encrypt(data: bytes, key: list[int]) -> bytes:
+    """Encrypt complete XTEA blocks for a native login payload."""
+    if len(data) % 8:
+        raise ValueError("XTEA data must contain complete blocks")
+    result = bytearray()
+    for v0, v1 in struct.iter_unpack(">II", data):
+        total = 0
+        for _ in range(XTEA_ROUNDS):
+            v0 = (v0 + ((((v1 << 4) ^ (v1 >> 5)) + v1) ^ (total + key[total & 3]))) & XTEA_MASK
+            total = (total + XTEA_DELTA) & XTEA_MASK
+            v1 = (v1 + ((((v0 << 4) ^ (v0 >> 5)) + v0) ^ (total + key[(total >> 11) & 3]))) & XTEA_MASK
+        result.extend(struct.pack(">II", v0, v1))
+    return bytes(result)

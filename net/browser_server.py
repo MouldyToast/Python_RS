@@ -1,0 +1,377 @@
+"""Serve the standalone Python_RS browser and its local game WebSocket."""
+
+import argparse
+import asyncio
+from functools import lru_cache
+import gzip
+from threading import Lock
+from http import HTTPStatus
+import json
+import logging
+from pathlib import Path
+import re
+import struct
+from urllib.parse import urlsplit
+
+from websockets.asyncio.server import serve
+from websockets.exceptions import ConnectionClosed
+
+from config import CURRENT_REVISION, RSPROX_HOME
+from engine.game.inv import INV_INVENTORY
+from engine.game.zone_updates import zone_key
+from net.native_client_r243 import LoginRejected, NativeClientR243
+from net.protocol_defs_r243 import ServerProt
+
+logger = logging.getLogger(__name__)
+
+WEB_ROOT = Path(__file__).resolve().parents[1] / "web"
+ASSETS = {
+    "/": ("index.html", "text/html; charset=utf-8"),
+    "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+    "/floor.js": ("floor.js", "text/javascript; charset=utf-8"),
+    "/camera.js": ("camera.js", "text/javascript; charset=utf-8"),
+    "/scene.js": ("scene.js", "text/javascript; charset=utf-8"),
+    "/style.css": ("style.css", "text/css; charset=utf-8"),
+}
+LOGIN_ERRORS = {
+    3: "Username or password is incorrect.",
+    5: "That character is already logged in.",
+    6: "The game server is using a different revision.",
+}
+
+
+async def send(ws, message_type, **data):
+    await ws.send(json.dumps({"type": message_type, **data}))
+
+
+def obj_name(game, obj_id):
+    definition = game.entity_defs.objs.get(obj_id)
+    return definition.name if definition else f"Item {obj_id}"
+
+
+def visible_ground_items(game, session):
+    registry = game.ground_objs
+    for item in registry.visible_in_zones(session.visible_zone_keys, session.cur_level, session.username):
+        definition = game.entity_defs.objs.get(item.obj_id)
+        primary_take = not definition or (definition.ops.get(3) or "Take").casefold() == "take"
+        target = registry.find_visible(item.obj_id, item.x, item.z, item.level, session.username)
+        yield {"uid": item.uid, "name": obj_name(game, item.obj_id), "count": item.count,
+               "x": item.x, "z": item.z, "take": primary_take and target is item}
+
+
+async def relay_ticks(ws, native, session=None, game=None):
+    """Drain native output and let the page show a live server connection."""
+    tick = 0
+    while True:
+        opcode, _ = await native.receive()
+        if opcode == ServerProt.SERVER_TICK_END[0]:
+            tick += 1
+            data = {"tick": tick}
+            if session is not None:
+                data["position"] = {"x": session.cur_x, "z": session.cur_z, "level": session.cur_level,
+                                    "gait": session.player_info_state.last_movement_kind}
+                players = []
+                for index in sorted(session.player_info_state.visible_player_indices()):
+                    other = game._players.get(index)
+                    if other is None or not other.logged_in or not other.fully_ready:
+                        continue
+                    players.append({"id": index, "name": other.username,
+                                    "x": other.cur_x, "z": other.cur_z, "level": other.cur_level,
+                                    "gait": other.player_info_state.last_movement_kind})
+                data["players"] = players
+                npcs = []
+                for index in session.npc_info_state.high_res:
+                    npc = game.npc_world.get(index)
+                    if npc is not None:
+                        npcs.append({"id": index, "type": npc.type_id, "x": npc.cur_x,
+                                     "z": npc.cur_z, "level": npc.level})
+                data["npcs"] = npcs
+                data["groundItems"] = list(visible_ground_items(game, session))
+                backpack = session.invs.get(INV_INVENTORY)
+                data["inventory"] = [
+                    {"slot": slot + 1, "name": obj_name(game, entry[0]), "count": entry[1]}
+                    for slot, entry in enumerate(backpack or ()) if entry
+                ]
+            await send(ws, "tick", **data)
+        elif opcode in (ServerProt.LOGOUT[0], ServerProt.LOGOUT_WITHREASON[0]):
+            return
+
+
+async def authenticate(ws, upstream_port, modulus):
+    """Read and validate the only message permitted before authentication."""
+    raw = await asyncio.wait_for(ws.recv(), 30)
+    try:
+        message = json.loads(raw) if isinstance(raw, str) else None
+    except ValueError:
+        message = None
+    if not isinstance(message, dict) or message.get("type") != "login":
+        raise ValueError("Expected a login message.")
+    username = message.get("username")
+    password = message.get("password")
+    if not isinstance(username, str) or not isinstance(password, str):
+        raise ValueError("Enter a username and password.")
+    username = username.strip()
+    if not re.fullmatch(r"[A-Za-z0-9 _-]{1,20}", username) or not any(c.isalnum() for c in username):
+        raise ValueError("Use 1–20 letters, numbers, spaces, underscores or hyphens for the username.")
+    if not password or not password.isprintable():
+        raise ValueError("Enter a valid password.")
+    native = await NativeClientR243.connect("127.0.0.1", upstream_port, modulus, username, password)
+    return native, username
+
+
+async def relay_input(ws, native, session, game):
+    async for raw in ws:
+        if session is None or not isinstance(raw, str):
+            continue
+        try:
+            message = json.loads(raw)
+        except ValueError:
+            continue
+        if not isinstance(message, dict):
+            continue
+        if message.get("type") == "walk":
+            x, z = message.get("x"), message.get("z")
+            if type(x) is int and type(z) is int and 0 <= x < 16384 and 0 <= z < 16384:
+                await native.move_gameclick(x, z)
+        elif message.get("type") == "take" and type(message.get("uid")) is int:
+            registry = game.ground_objs
+            item = registry.get(message["uid"])
+            if (item is None
+                    or not registry.is_visible(item, session.cur_level, session.username)
+                    or zone_key(item.x, item.z, item.level) not in session.visible_zone_keys
+                    or registry.find_visible(item.obj_id, item.x, item.z, item.level, session.username) is not item):
+                await send(ws, "item_notice", message="That item is no longer available.")
+                continue
+            definition = game.entity_defs.objs.get(item.obj_id)
+            if definition and (definition.ops.get(3) or "Take").casefold() != "take":
+                continue
+            await native.opobj3_v2(item.obj_id, item.x, item.z)
+
+
+async def handle_browser(ws, upstream_port, modulus, game=None):
+    native = None
+    tasks = set()
+    try:
+        await send(ws, "welcome", protocol=1, revision=CURRENT_REVISION)
+        try:
+            native, username = await authenticate(ws, upstream_port, modulus)
+            x, z, level = await asyncio.wait_for(native.initial_position(), 10)
+        except LoginRejected as exc:
+            await send(ws, "login_error", message=LOGIN_ERRORS.get(exc.code, f"Game login failed ({exc.code})."))
+            return
+        except ValueError as exc:
+            await send(ws, "login_error", message=str(exc))
+            return
+        except (OSError, EOFError) as exc:
+            logger.info("Native login did not complete: %s", type(exc).__name__)
+            await send(ws, "login_error", message="The Python_RS game server did not complete login.")
+            return
+
+        session = game._players.get(native.player_index) if game is not None else None
+        if game is not None and (session is None or session.username != username):
+            await send(ws, "login_error", message="Could not bind the browser to the game session.")
+            return
+        await send(ws, "login_ok", username=username, position={"x": x, "z": z, "level": level},
+                   walking=session is not None)
+        tasks = {asyncio.create_task(relay_ticks(ws, native, session, game)),
+                 asyncio.create_task(relay_input(ws, native, session, game))}
+        done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        for task in done:
+            task.result()
+    except (ConnectionClosed, EOFError, OSError):
+        logger.debug("Browser session ended")
+    finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        if native is not None:
+            await asyncio.gather(native.close(), return_exceptions=True)
+
+
+
+class CacheScenes:
+    """Build squares from a separate read handle, serialized off the game loop."""
+
+    def __init__(self, cache_dir, npc_types):
+        from api.cache.cache_store import CacheStore
+        from web.export_scene import CACHE_ID, REVISION, SCHEMA, SceneBuilder
+
+        self.cache_dir = cache_dir
+        self.npc_types = npc_types
+        self.open_cache = CacheStore
+        cache = CacheStore(cache_dir)
+        try:
+            self.builder = SceneBuilder(cache)
+        finally:
+            cache.close()
+        self.manifest = json.dumps({"schema": SCHEMA, "revision": REVISION,
+                                    "cache": CACHE_ID, "source": "cache"})
+        self.lock = Lock()
+        self.build = lru_cache(maxsize=16)(self._build)
+        self.build_npc = lru_cache(maxsize=128)(self._build_npc)
+        self.player_animations = lru_cache(maxsize=1)(self._player_animations)
+
+    def _build(self, x, z):
+        cache = self.open_cache(self.cache_dir)
+        try:
+            data = self.builder.build(cache, x, z)
+            return gzip.compress(data, compresslevel=3, mtime=0) if data is not None else None
+        finally:
+            cache.close()
+
+    def _player_animations(self):
+        from web.cache_animation import bake_player_animations
+
+        cache = self.open_cache(self.cache_dir)
+        try:
+            data = bake_player_animations(cache)
+            return gzip.compress(json.dumps(data, separators=(",", ":")).encode(),
+                                 compresslevel=3, mtime=0)
+        finally:
+            cache.close()
+
+    def _build_npc(self, type_id):
+        from web.export_scene import load_mesh
+
+        npc = self.npc_types.get(type_id)
+        if npc is None or not npc.models:
+            return None
+        cache = self.open_cache(self.cache_dir)
+        try:
+            meshes = []
+            for model_id in npc.models:
+                try:
+                    meshes.append(load_mesh(cache, model_id))
+                except (ValueError, IndexError, struct.error):
+                    logger.warning("Could not read model %s for NPC %s", model_id, type_id)
+            if not meshes:
+                return None
+            data = {"size": npc.size, "scale": [npc.resize_h, npc.resize_v],
+                    "recolor": dict(zip(npc.recol_s, npc.recol_d)), "meshes": meshes}
+            return gzip.compress(json.dumps(data, separators=(",", ":")).encode(),
+                                 compresslevel=3, mtime=0)
+        finally:
+            cache.close()
+
+    def get(self, builder, *args):
+        with self.lock:
+            return builder(*args)
+
+    async def respond(self, connection, request):
+        path = urlsplit(request.path).path
+        if path == "/scene/manifest.json":
+            response = connection.respond(HTTPStatus.OK, self.manifest)
+        else:
+            map_match = re.fullmatch(r"/scene/([0-9]{1,3})/([0-9]{1,3})\.json", path)
+            npc_match = re.fullmatch(r"/scene/npc/([0-9]{1,5})\.json", path)
+            if path == "/scene/player-animations.json":
+                builder = self.player_animations
+                coords = ()
+            elif npc_match:
+                builder = self.build_npc
+                coords = tuple(map(int, npc_match.groups()))
+            elif map_match and all(int(value) <= 255 for value in map_match.groups()):
+                builder = self.build
+                coords = tuple(map(int, map_match.groups()))
+            else:
+                return connection.respond(HTTPStatus.NOT_FOUND, "Asset not found.\n")
+            try:
+                encoded = await asyncio.to_thread(self.get, builder, *coords)
+            except (OSError, ValueError, IndexError, KeyError, struct.error):
+                logger.exception("Could not prepare scene asset %s", path)
+                return connection.respond(HTTPStatus.INTERNAL_SERVER_ERROR, "Asset could not be prepared.\n")
+            if encoded is None:
+                return connection.respond(HTTPStatus.NOT_FOUND, "Asset not found.\n")
+            response = connection.respond(HTTPStatus.OK, "")
+            accepts_gzip = any(value.strip() == "gzip"
+                               for value in request.headers.get("Accept-Encoding", "").split(","))
+            response.body = encoded if accepts_gzip else gzip.decompress(encoded)
+            del response.headers["Content-Length"]
+            response.headers["Content-Length"] = str(len(response.body))
+            response.headers["Vary"] = "Accept-Encoding"
+            if accepts_gzip:
+                response.headers["Content-Encoding"] = "gzip"
+        response.headers["Content-Type"] = "application/json; charset=utf-8"
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        return response
+
+
+def handle_http(connection, request, scene_dir=None):
+    try:
+        path = urlsplit(request.path).path
+    except ValueError:
+        return connection.respond(HTTPStatus.BAD_REQUEST, "Invalid request.\n")
+    if path == "/game" and request.headers.get("Upgrade", "").lower() == "websocket":
+        return None
+    asset = ASSETS.get(path)
+    if asset is not None:
+        filename, content_type = asset
+        source = WEB_ROOT / filename
+    elif scene_dir and re.fullmatch(r"/scene/(?:manifest|[0-9]{1,3}-[0-9]{1,3}-[a-f0-9]{64})\.json", path):
+        source = scene_dir / path.removeprefix("/scene/")
+        content_type = "application/json; charset=utf-8"
+    else:
+        return connection.respond(HTTPStatus.NOT_FOUND, "Not found.\n")
+    try:
+        body = source.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return connection.respond(HTTPStatus.NOT_FOUND, "Not found.\n")
+    response = connection.respond(HTTPStatus.OK, body)
+    response.headers["Content-Type"] = content_type
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Content-Security-Policy"] = (
+        "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
+    )
+    return response
+
+
+async def start_browser(port, upstream_port, modulus, scene_dir=None, game=None, *, cache_dir=None):
+    cache_scenes = await asyncio.to_thread(CacheScenes, cache_dir, game.npc_world.npc_types) if cache_dir else None
+    async def handler(ws):
+        await handle_browser(ws, upstream_port, modulus, game)
+
+    async def process_request(connection, request):
+        if cache_scenes and request.path.startswith("/scene/"):
+            return await cache_scenes.respond(connection, request)
+        return handle_http(connection, request, scene_dir)
+
+    origins = [f"http://localhost:{port}", f"http://127.0.0.1:{port}"]
+    endpoint = await serve(handler, "127.0.0.1", port, origins=origins,
+                           process_request=process_request, max_size=4096, max_queue=4)
+    logger.info("Python_RS browser ready at http://localhost:%s", port)
+    return endpoint
+
+
+async def run(port, upstream_port, modulus, scene_dir=None):
+    endpoint = await start_browser(port, upstream_port, modulus, scene_dir)
+    try:
+        await asyncio.Future()
+    finally:
+        endpoint.close()
+        await endpoint.wait_closed()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--port", type=int, default=8080)
+    parser.add_argument("--upstream-port", type=int, default=43594)
+    parser.add_argument("--modulus-file", type=Path, default=RSPROX_HOME / "modulus.txt")
+    parser.add_argument("--scene-dir", type=Path, default=Path("web-assets"), help="Directory written by web.export_scene")
+    args = parser.parse_args()
+    try:
+        modulus = int(args.modulus_file.read_text().strip(), 16)
+        if modulus <= 0:
+            raise ValueError
+    except (OSError, ValueError):
+        parser.error(f"Could not read a valid RSA modulus from {args.modulus_file}. Start Python_RS first.")
+    logging.basicConfig(level=logging.INFO)
+    try:
+        asyncio.run(run(args.port, args.upstream_port, modulus, args.scene_dir))
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    main()

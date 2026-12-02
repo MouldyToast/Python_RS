@@ -1,0 +1,330 @@
+"""Export deterministic browser terrain and static location records from cache 2777."""
+
+import argparse
+from functools import lru_cache
+import hashlib
+import json
+import logging
+import math
+from pathlib import Path
+import re
+import struct
+
+from api.cache.cache_store import ArchiveIndex, CacheStore, decompress, split_group_files
+from engine.map.map_loader import _decode_loc_type, decode_locs
+from net.player_info import PlayerInfoState
+from web.cache_mesh import decode_mesh
+from web.cache_texture import TEXTURE_SIZE, texture_layer
+
+logger = logging.getLogger(__name__)
+
+CACHE_ID = 2777
+REVISION = 243
+SCHEMA = 5
+SQUARE_SIZE = 64
+# Reference tables identify the configuration and map archives used by this exporter.
+REFERENCE_HASHES = {
+    2: "0b0bd6f8e941cfaf1f3edaec1e699d1ade4f0159851acff3fa599d2e2e34c836",
+    5: "efa688004f7899f4c567200c889383347bc50b245b3f10ba5276cf8aa10171e1",
+    7: "c58f5b6ebe42183d9ab605584536fe4694901d89485b51850258794d020e75eb",
+    8: "9632dc99be0cde049687bcf6ee571b59ccf1695925adf5b23a88833aa0cb06f2",
+    9: "2f67cfd882e5d3e45e2b18c3214bd5aae310cf41c93a5501251e7a1e56238086",
+}
+
+
+def noise(x, z):
+    n = x + z * 57
+    n = (n << 13) ^ n
+    return ((n * (n * n * 15731 + 789221) + 1376312589) >> 19) & 255
+
+
+@lru_cache(maxsize=8192)
+def smooth_noise(x, z):
+    corners = sum(noise(x + dx, z + dz) for dx in (-1, 1) for dz in (-1, 1))
+    sides = noise(x - 1, z) + noise(x + 1, z) + noise(x, z - 1) + noise(x, z + 1)
+    return corners // 16 + sides // 8 + noise(x, z) // 4
+
+
+def interpolate(a, b, offset, scale):
+    weight = (65536 - int(65536 * math.cos(math.pi * offset / scale))) >> 1
+    return (a * (65536 - weight) >> 16) + (b * weight >> 16)
+
+
+def sample_noise(x, z, scale):
+    x, dx = divmod(x, scale)
+    z, dz = divmod(z, scale)
+    south = interpolate(smooth_noise(x, z), smooth_noise(x + 1, z), dx, scale)
+    north = interpolate(smooth_noise(x, z + 1), smooth_noise(x + 1, z + 1), dx, scale)
+    return interpolate(south, north, dz, scale)
+
+
+def ground_height(x, z):
+    x += 932731
+    z += 556238
+    height = sample_noise(x + 45365, z + 91923, 4) - 128
+    height += (sample_noise(x + 10294, z + 37821, 2) - 128) >> 1
+    height += (sample_noise(x, z, 1) - 128) >> 2
+    return max(10, min(60, int(height * 0.3) + 35)) * 8
+
+
+def read_group(cache, archive, index, group):
+    raw = cache.read_group(archive, group)
+    data = decompress(raw) if raw else None
+    file_ids = index.group_file_ids.get(group)
+    if data is None or not file_ids:
+        raise ValueError(f"Cache archive {archive} group {group} is missing or unreadable")
+    return split_group_files(data, file_ids)
+
+
+def floor_material(data, *, overlay):
+    """Read the scene color and texture ID from a rev243 floor definition."""
+    primary = None
+    texture = None
+    pos = 0
+    sizes = {2: 1, 3: 2, 5: 0, 8: 0, 9: 2, 10: 0, 11: 1,
+             12: 0, 13: 3, 14: 1, 15: 2, 16: 1} if overlay else {2: 2, 3: 2, 4: 0, 5: 0}
+    while (opcode := data[pos]) != 0:
+        pos += 1
+        if opcode == 1:
+            primary = int.from_bytes(data[pos:pos + 3], "big")
+            pos += 3
+        elif opcode == 2 or (overlay and opcode == 3):
+            size = 1 if overlay and opcode == 2 else 2
+            texture = int.from_bytes(data[pos:pos + size], "big")
+            pos += size
+            if texture == 0xFFFF:
+                texture = None
+        elif overlay and opcode == 7:
+            pos += 3  # alternate minimap color
+        elif overlay and opcode == 6:
+            pos = data.index(0, pos) + 1
+        else:
+            if opcode not in sizes:
+                raise ValueError(f"Unknown floor opcode {opcode}")
+            pos += sizes[opcode]
+    return (None if primary == 0xFF00FF else primary), texture
+
+
+def decode_tiles(data, mx, mz, underlays, overlays):
+    size = SQUARE_SIZE
+    planes = []
+    pos = 0
+    for level in range(4):
+        heights, colors = [], []
+        floor_overlays = {}
+        floor_textures = {}
+        for x in range(size):
+            for z in range(size):
+                underlay = overlay = shape = rotation = 0
+                while True:
+                    opcode = struct.unpack_from(">H", data, pos)[0]
+                    pos += 2
+                    if opcode in (0, 1):
+                        break
+                    if opcode <= 49:
+                        overlay = struct.unpack_from(">H", data, pos)[0] & 0x7FFF
+                        shape, rotation = divmod(opcode - 2, 4)
+                        pos += 2
+                    elif opcode > 81:
+                        underlay = opcode - 81
+
+                if opcode == 1:
+                    height = data[pos]
+                    pos += 1
+                    height = (0 if height == 1 else height) * 8
+                elif level:
+                    height = 240
+                else:
+                    height = ground_height(mx * size + x, mz * size + z)
+                if level:
+                    height += planes[-1]["heights"][x * size + z]
+                heights.append(height)
+
+                tile = x * size + z
+                color, texture = underlays.get(underlay - 1, (None, None))
+                colors.append(color)
+                if texture is not None:
+                    floor_textures[tile] = texture
+                if overlay - 1 in overlays:
+                    color, texture = overlays[overlay - 1]
+                    floor_overlays[tile] = [color, texture, shape, rotation]
+        planes.append({"heights": heights, "colors": colors, "floorTextures": floor_textures,
+                       "overlays": floor_overlays})
+    if data[pos:] not in (b"", b"\0"):
+        raise ValueError(f"Terrain for {mx},{mz} has {len(data) - pos} trailing bytes")
+    return planes
+
+
+def identity_kit_models(data):
+    pos = 0
+    models = []
+    while (opcode := data[pos]) != 0:
+        pos += 1
+        if opcode == 1:
+            pos += 1
+        elif opcode in (2, 5):
+            count = data[pos]
+            pos += 1
+            size = 2 if opcode == 2 else 4
+            models = [int.from_bytes(data[i:i + size], "big")
+                      for i in range(pos, pos + count * size, size)]
+            pos += count * size
+        elif opcode == 3:
+            continue
+        elif opcode in (40, 41):
+            pos += 1 + data[pos] * 4
+        elif 60 <= opcode < 80:
+            pos += 2 if opcode < 70 else 4
+        else:
+            raise ValueError(f"Unknown identity kit opcode {opcode}")
+    return models
+
+
+def load_mesh(cache, model_id, *, include_skins=False):
+    raw = cache.read_group(7, model_id)
+    geometry = decompress(raw) if raw else None
+    if geometry is None:
+        raise ValueError(f"Missing model {model_id}")
+    return decode_mesh(geometry, include_skins=include_skins)
+
+
+def default_avatar(cache, config_index, *, include_skins=False):
+    kits = read_group(cache, 2, config_index, 3)
+    return [
+        load_mesh(cache, model_id, include_skins=include_skins)
+        for kit in PlayerInfoState.DEFAULT_IDENTKIT
+        for model_id in identity_kit_models(kits[kit])
+    ]
+
+
+class SceneBuilder:
+    def __init__(self, cache):
+        for archive, expected in REFERENCE_HASHES.items():
+            reference = cache.read_group(255, archive)
+            if reference is None or hashlib.sha256(reference).hexdigest() != expected:
+                raise ValueError(f"Archive {archive} does not match OpenRS2 cache {CACHE_ID}")
+
+        self.map_index = ArchiveIndex.parse(cache, 5)
+        config_index = ArchiveIndex.parse(cache, 2)
+        self.underlays = {i: floor_material(data, overlay=False)
+                     for i, data in read_group(cache, 2, config_index, 1).items()}
+        self.overlays = {i: floor_material(data, overlay=True)
+                    for i, data in read_group(cache, 2, config_index, 4).items()}
+        self.loc_defs = read_group(cache, 2, config_index, 6)
+        self.avatar = default_avatar(cache, config_index)
+        self.texture_defs = read_group(cache, 9, ArchiveIndex.parse(cache, 9), 0)
+        self.sprite_index = ArchiveIndex.parse(cache, 8)
+        self.texture_layers = {}
+        self.loc_types = {}
+        self.meshes = {}
+
+    def build(self, cache, mx, mz):
+        if len(self.meshes) > 2048:
+            self.meshes.clear()
+        if len(self.loc_types) > 8192:
+            self.loc_types.clear()
+        group = (mx << 8) | mz
+        if group not in self.map_index.group_file_ids:
+            return None
+        files = read_group(cache, 5, self.map_index, group)
+        if 0 not in files:
+            return None
+        planes = decode_tiles(files[0], mx, mz, self.underlays, self.overlays)
+        for plane in planes:
+            plane["locations"] = []
+        used_meshes = {}
+        used_types = {}
+        texture_ids = set()
+        for plane in planes:
+            texture_ids.update(plane["floorTextures"].values())
+            texture_ids.update(overlay[1] for overlay in plane["overlays"].values()
+                               if overlay[1] is not None)
+        for loc_id, x, z, level, shape, angle in decode_locs(files.get(1, b"")):
+            if loc_id not in self.loc_defs:
+                continue
+            if loc_id not in self.loc_types:
+                self.loc_types[loc_id] = _decode_loc_type(self.loc_defs[loc_id], include_models=True)
+            loc = self.loc_types[loc_id]
+            model_shape = 10 if shape == 11 else 4 if 5 <= shape <= 8 else shape
+            model_ids = loc["models"].get(model_shape, [])
+            if not model_ids:
+                continue
+            for model_id in model_ids:
+                if model_id not in self.meshes:
+                    try:
+                        self.meshes[model_id] = load_mesh(cache, model_id)
+                    except (ValueError, IndexError, struct.error) as exc:
+                        logger.warning("Skipping unsupported scene model %s: %s", model_id, exc)
+                        self.meshes[model_id] = None
+                mesh = self.meshes[model_id]
+                if mesh is None:
+                    continue
+                used_meshes[model_id] = mesh
+                for texture_id, *_ in mesh["materials"].values():
+                    texture_ids.add(loc["retexture"].get(texture_id, texture_id))
+            used_types[loc_id] = {key: loc[key] for key in ("width", "length", "resize", "offset", "recolor", "retexture", "mirror")}
+            planes[level]["locations"].append([loc_id, x, z, shape, angle, [i for i in model_ids if i in used_meshes]])
+        used_textures = {}
+        for texture_id in sorted(texture_ids.intersection(self.texture_defs)):
+            if texture_id not in self.texture_layers:
+                definition = self.texture_defs[texture_id]
+                sprite = int.from_bytes(definition[:2], "big")
+                sprite_data = read_group(cache, 8, self.sprite_index, sprite)[0]
+                self.texture_layers[texture_id] = texture_layer(definition, sprite_data)
+            used_textures[texture_id] = self.texture_layers[texture_id]
+        square = {"schema": SCHEMA, "revision": REVISION, "square": [mx, mz],
+                  "size": SQUARE_SIZE, "planes": planes, "models": used_meshes,
+                  "types": used_types, "textureSize": TEXTURE_SIZE, "textures": used_textures,
+                  "avatar": self.avatar}
+        data = json.dumps(square, separators=(",", ":")).encode()
+        return data
+
+
+def export(cache_dir, output, squares):
+    cache = CacheStore(cache_dir)
+    try:
+        builder = SceneBuilder(cache)
+        output.mkdir(parents=True, exist_ok=True)
+        entries = {}
+        for mx, mz in sorted(set(squares)):
+            data = builder.build(cache, mx, mz)
+            if data is None:
+                raise ValueError(f"Map square {mx},{mz} is missing from cache {CACHE_ID}")
+            digest = hashlib.sha256(data).hexdigest()
+            name = f"{mx}-{mz}-{digest}.json"
+            temporary = output / f".{name}.tmp"
+            temporary.write_bytes(data)
+            temporary.replace(output / name)
+            entries[f"{mx},{mz}"] = {"file": name, "sha256": digest}
+        manifest = {"schema": SCHEMA, "revision": REVISION, "cache": CACHE_ID, "squares": entries}
+        temporary = output / ".manifest.tmp"
+        temporary.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+        temporary.replace(output / "manifest.json")
+    finally:
+        cache.close()
+
+
+def parse_square(value):
+    if not re.fullmatch(r"\d{1,3},\d{1,3}", value):
+        raise argparse.ArgumentTypeError("Use map-square coordinates such as 50,50")
+    x, z = map(int, value.split(","))
+    if not (0 <= x <= 255 and 0 <= z <= 255):
+        raise argparse.ArgumentTypeError("Map-square coordinates must be between 0 and 255")
+    return x, z
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--cache", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--square", type=parse_square, action="append", help="Repeat to export multiple squares")
+    args = parser.parse_args()
+    try:
+        export(args.cache, args.output, args.square or [(50, 50)])
+    except (OSError, ValueError, KeyError, IndexError, struct.error) as exc:
+        parser.exit(1, f"Scene export failed: {exc}\n")
+    print(f"Wrote {args.output / 'manifest.json'}")
+
+
+if __name__ == "__main__":
+    main()
