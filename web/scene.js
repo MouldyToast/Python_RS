@@ -125,9 +125,10 @@ function faceColor(packed) {
 }
 
 function makeGeometry(scene, level, layers, height) {
-    const { heights, colors, floorTextures, overlays, locations } = scene.planes[level];
+    const { heights, colors, underlayCorners, floorTextures, overlays, locations } = scene.planes[level];
     if (heights.length !== 4096 || colors.length !== 4096) throw new Error("Invalid terrain dimensions.");
     const vertices = [];
+    const lighting = delta => Math.max(0.66, Math.min(1.10, 0.94 + delta * 0.2));
     for (let x = 0; x < 64; x++) {
         for (let z = 0; z < 64; z++) {
             const tile = x * 64 + z;
@@ -135,7 +136,16 @@ function makeGeometry(scene, level, layers, height) {
             const [overlayColor, overlayTexture, shape, rotation] = overlay ?? [null, null, -1, 0];
             const h00 = height(x, z), h10 = height(x + 1, z);
             const h11 = height(x + 1, z + 1), h01 = height(x, z + 1);
-            const light = Math.max(0.66, Math.min(1.10, 0.94 + (h00 - h11) * 0.2));
+            const light = lighting(h00 - h11);
+            const corner = x * 65 + z;
+            const baseHsl = underlayCorners?.[corner];
+            const shades = baseHsl == null ? null : [[0, 0], [1, 0], [1, 1], [0, 1]]
+                .map(([dx, dz]) => {
+                    const lx = x + dx, lz = z + dz;
+                    const shade = lighting(height(lx, lz) - height(lx + 1, lz + 1));
+                    return faceColor(underlayCorners[corner + dx * 65 + dz] ?? baseHsl)
+                        .map(channel => channel * shade);
+                });
             for (const face of TILE_FACES[shape + 1][rotation]) {
                 const layer = layers.get(face.overlay ? overlayTexture : floorTextures[tile]) ?? -1;
                 const color = face.overlay ? overlayColor : colors[tile];
@@ -145,7 +155,13 @@ function makeGeometry(scene, level, layers, height) {
                     : [light, light, light];
                 for (const [u, v] of face.corners) {
                     const h = (h00 * (1 - u) + h10 * u) * (1 - v) + (h01 * (1 - u) + h11 * u) * v;
-                    vertices.push(x + u - 32, h - 1.5, z + v - 32, ...rgb, u, v, layer);
+                    const shade = shades && !face.overlay && layer < 0
+                        ? shades[0].map((sw, index) => (
+                            (sw * (1 - u) + shades[1][index] * u) * (1 - v) +
+                            (shades[3][index] * (1 - u) + shades[2][index] * u) * v
+                        ))
+                        : rgb;
+                    vertices.push(x + u - 32, h - 1.5, z + v - 32, ...shade, u, v, layer);
                 }
             }
         }

@@ -13,6 +13,7 @@ import struct
 from api.cache.cache_store import ArchiveIndex, CacheStore, decompress, split_group_files
 from engine.map.map_loader import decode_locs
 from web.cache_location import decode_location_model
+from web.floor_blend import blend_underlay_corners, underlay_components
 from net.player_info import PlayerInfoState
 from web.cache_mesh import decode_mesh
 from web.cache_texture import TEXTURE_SIZE, texture_layer
@@ -106,32 +107,45 @@ def floor_material(data, *, overlay):
     return (None if primary == 0xFF00FF else primary), texture
 
 
+def terrain_tiles(data, mx, mz):
+    """Yield terrain fields in cache order for both scene and border reads."""
+    pos = 0
+    for _ in range(4 * SQUARE_SIZE * SQUARE_SIZE):
+        underlay = overlay = shape = rotation = 0
+        while True:
+            opcode = struct.unpack_from(">H", data, pos)[0]
+            pos += 2
+            if opcode in (0, 1):
+                break
+            if opcode <= 49:
+                overlay = struct.unpack_from(">H", data, pos)[0] & 0x7FFF
+                shape, rotation = divmod(opcode - 2, 4)
+                pos += 2
+            elif opcode > 81:
+                underlay = opcode - 81
+        height = None
+        if opcode == 1:
+            height = data[pos]
+            pos += 1
+        yield underlay, overlay, shape, rotation, height
+    if data[pos:] not in (b"", b"\0"):
+        raise ValueError(f"Terrain for {mx},{mz} has {len(data) - pos} trailing bytes")
+
+
 def decode_tiles(data, mx, mz, underlays, overlays):
     size = SQUARE_SIZE
     planes = []
-    pos = 0
+    tiles = terrain_tiles(data, mx, mz)
     for level in range(4):
-        heights, colors = [], []
+        heights, colors, underlay_ids = [], [], []
         floor_overlays = {}
         floor_textures = {}
         for x in range(size):
             for z in range(size):
-                underlay = overlay = shape = rotation = 0
-                while True:
-                    opcode = struct.unpack_from(">H", data, pos)[0]
-                    pos += 2
-                    if opcode in (0, 1):
-                        break
-                    if opcode <= 49:
-                        overlay = struct.unpack_from(">H", data, pos)[0] & 0x7FFF
-                        shape, rotation = divmod(opcode - 2, 4)
-                        pos += 2
-                    elif opcode > 81:
-                        underlay = opcode - 81
+                underlay, overlay, shape, rotation, height = next(tiles)
+                underlay_ids.append(underlay)
 
-                if opcode == 1:
-                    height = data[pos]
-                    pos += 1
+                if height is not None:
                     height = (0 if height == 1 else height) * 8
                 elif level:
                     height = 240
@@ -150,9 +164,8 @@ def decode_tiles(data, mx, mz, underlays, overlays):
                     color, texture = overlays[overlay - 1]
                     floor_overlays[tile] = [color, texture, shape, rotation]
         planes.append({"heights": heights, "colors": colors, "floorTextures": floor_textures,
-                       "overlays": floor_overlays})
-    if data[pos:] not in (b"", b"\0"):
-        raise ValueError(f"Terrain for {mx},{mz} has {len(data) - pos} trailing bytes")
+                       "overlays": floor_overlays, "underlayIds": underlay_ids})
+    next(tiles, None)
     return planes
 
 
@@ -209,6 +222,10 @@ class SceneBuilder:
         config_index = ArchiveIndex.parse(cache, 2)
         self.underlays = {i: floor_material(data, overlay=False)
                      for i, data in read_group(cache, 2, config_index, 1).items()}
+        self.underlay_components = {
+            i + 1: underlay_components(rgb)
+            for i, (rgb, _) in self.underlays.items() if rgb is not None
+        }
         self.overlays = {i: floor_material(data, overlay=True)
                     for i, data in read_group(cache, 2, config_index, 4).items()}
         self.loc_defs = read_group(cache, 2, config_index, 6)
@@ -218,6 +235,42 @@ class SceneBuilder:
         self.texture_layers = {}
         self.loc_types = {}
         self.meshes = {}
+        self.terrain_underlays = {}
+
+    def blend_floors(self, cache, mx, mz, planes):
+        size = SQUARE_SIZE
+        self.terrain_underlays[mx, mz] = tuple(plane.pop("underlayIds") for plane in planes)
+        neighborhood = {}
+        for dx in (-1, 0, 1):
+            for dz in (-1, 0, 1):
+                nx, nz = mx + dx, mz + dz
+                if not (0 <= nx <= 255 and 0 <= nz <= 255):
+                    continue
+                key = nx, nz
+                group = (nx << 8) | nz
+                if key not in self.terrain_underlays and group in self.map_index.group_file_ids:
+                    files = read_group(cache, 5, self.map_index, group)
+                    if 0 in files:
+                        flat = [tile[0] for tile in terrain_tiles(files[0], nx, nz)]
+                        area = size * size
+                        self.terrain_underlays[key] = tuple(
+                            flat[start:start + area] for start in range(0, len(flat), area)
+                        )
+                if key in self.terrain_underlays:
+                    neighborhood[dx, dz] = self.terrain_underlays[key]
+        while len(self.terrain_underlays) > 32:
+            del self.terrain_underlays[next(iter(self.terrain_underlays))]
+
+        for level, plane in enumerate(planes):
+            def material_at(x, z):
+                dx, local_x = divmod(x, size)
+                dz, local_z = divmod(z, size)
+                square = neighborhood.get((dx, dz))
+                return square[level][local_x * size + local_z] if square else 0
+
+            plane["underlayCorners"] = blend_underlay_corners(
+                size, material_at, self.underlay_components
+            )
 
     def build(self, cache, mx, mz):
         if len(self.meshes) > 2048:
@@ -231,6 +284,7 @@ class SceneBuilder:
         if 0 not in files:
             return None
         planes = decode_tiles(files[0], mx, mz, self.underlays, self.overlays)
+        self.blend_floors(cache, mx, mz, planes)
         for plane in planes:
             plane["locations"] = []
         used_meshes = {}
