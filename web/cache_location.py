@@ -22,7 +22,8 @@ def decode_location_model(data):
     width = length = 1
     mirror = False
     casts_shadow = True
-    merge_normals = animated = transforms = False
+    merge_normals = animated = False
+    multiloc = None
     decor_displacement = 16
     contour_ground = False
     contour_limit = 0
@@ -86,15 +87,31 @@ def decode_location_model(data):
         elif 70 <= opcode <= 72:
             offset_xyz[opcode - 70] = struct.unpack_from(">h", data, pos)[0]
             pos += 2
-        elif opcode in (77, 92):
-            transforms = True
-            pos += 6 if opcode == 92 else 4
-            pos += 1 + (data[pos] + 1) * 2
-        elif opcode in (97, 98):
-            transforms = True
-            # Revision 242+ multilocs use three-byte IDs, including the optional fallback.
-            pos += 7 if opcode == 98 else 4
-            pos += 1 + (data[pos] + 1) * 3
+        elif opcode in (77, 92, 97, 98):
+            varbit, varp = struct.unpack_from(">HH", data, pos)
+            pos += 4
+            # Revision 242+ added signed 24-bit IDs alongside the legacy layout.
+            wide = opcode in (97, 98)
+            size = 3 if wide else 2
+            fallback = None
+            if opcode in (92, 98):
+                fallback = int.from_bytes(data[pos:pos + size], "big", signed=wide)
+                pos += size
+            count = data[pos] + 1
+            pos += 1
+            end = pos + count * size
+            missing = -1 if wide else 0xffff
+            variants = [
+                int.from_bytes(data[offset:offset + size], "big", signed=wide)
+                for offset in range(pos, end, size)
+            ]
+            multiloc = {
+                "varbit": None if varbit == 0xffff else varbit,
+                "varp": None if varp == 0xffff else varp,
+                "variants": [None if variant == missing else variant for variant in variants],
+                "fallback": None if fallback == missing else fallback,
+            }
+            pos = end
         elif opcode == 79:
             pos += 6
             pos += 1 + data[pos] * 2
@@ -124,5 +141,5 @@ def decode_location_model(data):
         "contourGround": contour_ground, "contourLimit": contour_limit,
         "ambient": ambient, "contrast": contrast,
         "castsShadow": casts_shadow, "mergeNormals": merge_normals,
-        "dynamicModel": animated or transforms,
+        "dynamicModel": animated or multiloc is not None, "multiloc": multiloc,
     }
