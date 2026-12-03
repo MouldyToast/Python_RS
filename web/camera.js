@@ -11,7 +11,8 @@ export function cameraView(orbit, target, aspect) {
     const sx = Math.sin(yaw), cz = Math.cos(yaw);
     const sp = Math.sin(pitch), cp = Math.cos(pitch);
     const forward = [-sx * cp, -sp, -cz * cp];
-    const right = [cz, 0, -sx];
+    // Map +X is east and +Z is north; facing east puts south on screen-right.
+    const right = [-cz, 0, sx];
     const up = [-sx * sp, cp, -cz * sp];
     const eye = target.map((value, i) => value - forward[i] * distance);
     const fx = FOCAL / aspect;
@@ -50,7 +51,7 @@ export function installOrbit(canvas, redraw) {
     }, { signal });
     canvas.addEventListener("pointermove", event => {
         if (event.pointerId !== drag?.id) return;
-        orbit.yaw -= (event.clientX - drag.x) * 0.008;
+        orbit.yaw += (event.clientX - drag.x) * 0.008;
         orbit.pitch = Math.max(0.20, Math.min(1.42, orbit.pitch + (event.clientY - drag.y) * 0.008));
         drag.x = event.clientX;
         drag.y = event.clientY;
