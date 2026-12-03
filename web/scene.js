@@ -290,7 +290,8 @@ export function makeGeometry(scene, level, layers, height) {
     for (const [id, x, z, shape, angle, modelIds] of locations) {
         const type = scene.types[id];
         const [width, length] = angle % 2 ? [type.length, type.width] : [type.width, type.length];
-        let cx = x + width / 2, cz = z + length / 2;
+        const centerX = x + width / 2, centerZ = z + length / 2;
+        let cx = centerX, cz = centerZ;
         if (shape === 5 || shape === 6 || shape === 8) {
             const wallDisplacement = wallDisplacements.get(x * 64 + z) ?? 16;
             const straight = shape === 5;
@@ -351,6 +352,17 @@ export function makeGeometry(scene, level, layers, height) {
                 }
                 // The world Y flip reverses winding unless the model is also mirrored.
                 const lighting = modelLights(mesh, points, mirrored ? 1 : -1);
+                if (type.contourGround) {
+                    for (let i = 0; i < points.length; i += 3) {
+                        const px = points[i] + 32 - (cx - centerX);
+                        const pz = points[i + 2] + 32 - (cz - centerZ);
+                        const tileX = Math.floor(px), tileZ = Math.floor(pz);
+                        const u = px - tileX, v = pz - tileZ;
+                        const south = height(tileX, tileZ) * (1 - u) + height(tileX + 1, tileZ) * u;
+                        const north = height(tileX, tileZ + 1) * (1 - u) + height(tileX + 1, tileZ + 1) * u;
+                        points[i + 1] += south * (1 - v) + north * v - base;
+                    }
+                }
                 for (let i = 0; i < mesh.faces.length; i += 4) {
                     const a = mesh.faces[i] * 3, b = mesh.faces[i + 1] * 3, c = mesh.faces[i + 2] * 3;
                     const color = mesh.faces[i + 3];

@@ -7,9 +7,9 @@ logger = logging.getLogger(__name__)
 
 # Byte counts for fields the renderer does not consume.
 SKIP_BYTES = {
-    17: 0, 18: 0, 19: 1, 21: 0, 22: 0, 23: 0, 24: 2, 27: 0,
+    17: 0, 18: 0, 19: 1, 22: 0, 23: 0, 24: 2, 27: 0,
     29: 1, 39: 1, 61: 2, 64: 0, 68: 2, 69: 1, 73: 0,
-    74: 0, 75: 1, 78: 4, 81: 1, 82: 2, 89: 0, 90: 0, 200: 2,
+    74: 0, 75: 1, 78: 4, 82: 2, 89: 0, 90: 0, 200: 2,
 }
 
 
@@ -22,6 +22,7 @@ def decode_location_model(data):
     width = length = 1
     mirror = False
     decor_displacement = 16
+    contour_ground = False
     pos = 0
     while pos < len(data):
         opcode = data[pos]
@@ -49,6 +50,8 @@ def decode_location_model(data):
         elif opcode == 15:
             length = data[pos]
             pos += 1
+        elif opcode == 21:
+            contour_ground = True
         elif opcode == 28:
             decor_displacement = data[pos]
             pos += 1
@@ -71,6 +74,9 @@ def decode_location_model(data):
         elif opcode == 79:
             pos += 6
             pos += 1 + data[pos] * 2
+        elif opcode == 81:
+            contour_ground = False  # Partial contouring is a separate mode.
+            pos += 1
         elif opcode == 249:
             count = data[pos]
             pos += 1
@@ -87,4 +93,5 @@ def decode_location_model(data):
         "width": width, "length": length, "models": models, "resize": resize,
         "offset": offset_xyz, "recolor": recolor, "retexture": retexture,
         "mirror": mirror, "decorDisplacement": decor_displacement,
+        "contourGround": contour_ground,
     }
