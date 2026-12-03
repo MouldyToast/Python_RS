@@ -111,7 +111,7 @@ def terrain_tiles(data, mx, mz):
     """Yield terrain fields in cache order for both scene and border reads."""
     pos = 0
     for _ in range(4 * SQUARE_SIZE * SQUARE_SIZE):
-        underlay = overlay = shape = rotation = 0
+        underlay = overlay = shape = rotation = flags = 0
         while True:
             opcode = struct.unpack_from(">H", data, pos)[0]
             pos += 2
@@ -121,13 +121,15 @@ def terrain_tiles(data, mx, mz):
                 overlay = struct.unpack_from(">H", data, pos)[0] & 0x7FFF
                 shape, rotation = divmod(opcode - 2, 4)
                 pos += 2
-            elif opcode > 81:
+            elif opcode <= 81:
+                flags = opcode - 49
+            else:
                 underlay = opcode - 81
         height = None
         if opcode == 1:
             height = data[pos]
             pos += 1
-        yield underlay, overlay, shape, rotation, height
+        yield underlay, overlay, shape, rotation, height, flags
     if data[pos:] not in (b"", b"\0"):
         raise ValueError(f"Terrain for {mx},{mz} has {len(data) - pos} trailing bytes")
 
@@ -140,9 +142,10 @@ def decode_tiles(data, mx, mz, underlays, overlays):
         heights, colors, underlay_ids = [], [], []
         floor_overlays = {}
         floor_textures = {}
+        render_flags = {}
         for x in range(size):
             for z in range(size):
-                underlay, overlay, shape, rotation, height = next(tiles)
+                underlay, overlay, shape, rotation, height, flags = next(tiles)
                 underlay_ids.append(underlay)
 
                 if height is not None:
@@ -156,6 +159,8 @@ def decode_tiles(data, mx, mz, underlays, overlays):
                 heights.append(height)
 
                 tile = x * size + z
+                if flags:
+                    render_flags[tile] = flags
                 color, texture = underlays.get(underlay - 1, (None, None))
                 colors.append(color)
                 if texture is not None:
@@ -164,7 +169,7 @@ def decode_tiles(data, mx, mz, underlays, overlays):
                     color, texture = overlays[overlay - 1]
                     floor_overlays[tile] = [color, texture, shape, rotation]
         planes.append({"heights": heights, "colors": colors, "floorTextures": floor_textures,
-                       "overlays": floor_overlays, "underlayIds": underlay_ids})
+                       "overlays": floor_overlays, "underlayIds": underlay_ids, "renderFlags": render_flags})
     next(tiles, None)
     return planes
 

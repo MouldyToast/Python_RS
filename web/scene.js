@@ -258,12 +258,18 @@ function litModelColor(packed, light) {
 }
 
 export function makeGeometry(scene, level, layers, height, onlyPlacement = null) {
-    const { heights, colors, underlayCorners, floorTextures, overlays, locations,
-        shadowCorners, wallShadowCorners } = scene.planes[level];
-    if (heights.length !== 4096 || colors.length !== 4096) throw new Error("Invalid terrain dimensions.");
+    const { locations } = scene.planes[level];
     const vertices = [];
-    let cornerHeight = height;
-    if (onlyPlacement === null) {
+    const bridgeFlags = scene.planes[1]?.renderFlags;
+    const cornerSamplers = new Map();
+    const floorLevels = onlyPlacement !== null ? [] : [level];
+    if (floorLevels.length && level < 3 && Object.values(bridgeFlags ?? {}).some(flags => flags & 2)) {
+        floorLevels.push(level + 1);
+    }
+    for (const mapLevel of floorLevels) {
+        const { heights, colors, underlayCorners, floorTextures, overlays,
+            shadowCorners, wallShadowCorners } = scene.planes[mapLevel];
+        if (heights.length !== 4096 || colors.length !== 4096) throw new Error("Invalid terrain dimensions.");
         // Include one corner beyond each edge for the centered lighting differences.
         const stride = 67;
         const cornerHeights = new Float64Array(stride * stride);
@@ -274,7 +280,7 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null)
         }
         for (let x = -1; x <= 65; x++) {
             for (let z = -1; z <= 65; z++) {
-                cornerHeights[(x + 1) * stride + z + 1] = height(x, z);
+                cornerHeights[(x + 1) * stride + z + 1] = height(x, z, mapLevel);
             }
         }
         // Reuse the same corner normal for underlays, overlays and textured faces.
@@ -296,6 +302,8 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null)
         for (let x = 0; x < 64; x++) {
             for (let z = 0; z < 64; z++) {
                 const tile = x * 64 + z;
+                const onBridge = Boolean(bridgeFlags?.[tile] & 2);
+                if (mapLevel !== level ? !onBridge : level > 0 && onBridge) continue;
                 const overlay = overlays[tile];
                 const [overlayColor, overlayTexture, shape, rotation] = overlay ?? [null, null, -1, 0];
                 const index = (x + 1) * stride + z + 1;
@@ -328,20 +336,21 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null)
                 }
             }
         }
-        cornerHeight = (x, z) => x >= -1 && x <= 65 && z >= -1 && z <= 65
-            ? cornerHeights[(x + 1) * stride + z + 1] : height(x, z);
+        cornerSamplers.set(mapLevel, (x, z) => x >= -1 && x <= 65 && z >= -1 && z <= 65
+            ? cornerHeights[(x + 1) * stride + z + 1] : height(x, z, mapLevel));
     }
     const terrainEnd = vertices.length;
     const translucentVertices = [];
     const translucentLocations = [];
     const animatedLocations = [];
     const wallDisplacements = new Map();
-    for (const [id, x, z, shape, , , baseId = id] of locations) {
-        if (shape <= 3) wallDisplacements.set(x * 64 + z, (scene.types[baseId] ?? scene.types[id]).decorDisplacement ?? 16);
+    for (const [id, x, z, shape, , , baseId = id, mapLevel = level] of locations) {
+        if (shape <= 3) wallDisplacements.set((mapLevel * 64 + x) * 64 + z, (scene.types[baseId] ?? scene.types[id]).decorDisplacement ?? 16);
     }
     for (const [index, placement] of locations.entries()) {
         if (onlyPlacement !== null && index !== onlyPlacement) continue;
-        const [id, x, z, shape, angle, modelIds, baseId = id] = placement;
+        const [id, x, z, shape, angle, modelIds, baseId = id, mapLevel = level] = placement;
+        const cornerHeight = cornerSamplers.get(mapLevel) ?? ((x, z) => height(x, z, mapLevel));
         const opaqueStart = vertices.length;
         const translucentStart = translucentVertices.length;
         const type = scene.types[id];
@@ -350,7 +359,7 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null)
         const centerX = x + width / 2, centerZ = z + length / 2;
         let cx = centerX, cz = centerZ;
         if (shape === 5 || shape === 6 || shape === 8) {
-            const wallDisplacement = wallDisplacements.get(x * 64 + z) ?? 16;
+            const wallDisplacement = wallDisplacements.get((mapLevel * 64 + x) * 64 + z) ?? 16;
             const straight = shape === 5;
             const displacement = straight ? wallDisplacement : Math.floor(wallDisplacement / 2);
             const [dx, dz] = (straight ? WALL_DECOR_DIRECTIONS : DIAGONAL_DECOR_DIRECTIONS)[angle];
@@ -724,16 +733,25 @@ export function squareHeight(squares, level, x, z, fallback) {
 export function resolveScenery(scene, level, { varbits = {}, varps = {} }) {
     const plane = scene.planes[level];
     const variants = [];
-    const locations = plane.locations.flatMap(placement => {
-        const [id, x, z, shape, angle, , models] = placement;
-        if (!models) return [placement];
-        const { varbit, varp, variants: choices, fallback } = scene.types[id].multiloc;
-        const index = varbit !== null ? (varbits[varbit] ?? 0) : varp !== null ? (varps[varp] ?? 0) : -1;
-        const target = choices[index] ?? fallback;
-        variants.push(target);
-        const modelIds = models[target];
-        return modelIds?.length ? [[target, x, z, shape, angle, modelIds, id]] : [];
-    });
+    const flags = scene.planes[1]?.renderFlags;
+    const locations = [];
+    const mapLevels = level < 3 && flags ? [level, level + 1] : [level];
+    for (const mapLevel of mapLevels) {
+        for (const [id, x, z, shape, angle, baseModels, models] of scene.planes[mapLevel].locations) {
+            const bridge = Boolean(flags?.[x * 64 + z] & 2);
+            if (mapLevel !== level ? !bridge : level > 0 && bridge) continue;
+            if (!models) {
+                locations.push([id, x, z, shape, angle, baseModels, id, mapLevel]);
+                continue;
+            }
+            const { varbit, varp, variants: choices, fallback } = scene.types[id].multiloc;
+            const index = varbit !== null ? (varbits[varbit] ?? 0) : varp !== null ? (varps[varp] ?? 0) : -1;
+            const target = choices[index] ?? fallback;
+            variants.push(target);
+            const modelIds = models[target];
+            if (modelIds?.length) locations.push([target, x, z, shape, angle, modelIds, id, mapLevel]);
+        }
+    }
     return { plane: { ...plane, locations }, variantKey: JSON.stringify(variants) };
 }
 
@@ -745,7 +763,7 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
     let activeSquares = squares;
     const recentSquares = new Map(squares);
     let terrainBytes = 0;
-    const heightAt = (x, z, fallback) => squareHeight(squares, level, x, z, fallback);
+    const heightAt = (x, z, fallback, mapLevel) => squareHeight(squares, mapLevel, x, z, fallback);
     const layers = new Map();
     const textureScrolls = new Float32Array(512);
     let textureScrollsDirty = false;
@@ -852,11 +870,9 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
         for (const [id, neighbor] of recentSquares) {
             const [nx, nz] = neighbor.square;
             if (Math.abs(nx - mx) > 1 || Math.abs(nz - mz) > 1) continue;
-            const planes = [];
-            planes[level] = { heights: neighbor.planes[level].heights };
-            heights.set(id, { planes });
+            heights.set(id, { planes: neighbor.planes.map(({ heights }) => ({ heights })) });
         }
-        const planes = [];
+        const planes = scene.planes.slice();
         planes[level] = plane;
         const scrollingLayers = new Set();
         for (const id of Object.keys(scene.textureScrolls ?? {})) {
@@ -1367,9 +1383,14 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
     function groundY(x, z) {
         const tileX = Math.floor(x + 0.5), tileZ = Math.floor(z + 0.5);
         const u = x + 0.5 - tileX, v = z + 0.5 - tileZ;
-        const fallback = squares.get(`${x >> 6},${z >> 6}`) ?? center;
-        const south = heightAt(tileX, tileZ, fallback) * (1 - u) + heightAt(tileX + 1, tileZ, fallback) * u;
-        const north = heightAt(tileX, tileZ + 1, fallback) * (1 - u) + heightAt(tileX + 1, tileZ + 1, fallback) * u;
+        const square = squares.get(`${tileX >> 6},${tileZ >> 6}`);
+        const flags = square?.planes[1]?.renderFlags?.[(tileX & 63) * 64 + (tileZ & 63)];
+        const mapLevel = level < 3 && (flags & 2) ? level + 1 : level;
+        const fallback = square ?? center;
+        const south = heightAt(tileX, tileZ, fallback, mapLevel) * (1 - u) +
+            heightAt(tileX + 1, tileZ, fallback, mapLevel) * u;
+        const north = heightAt(tileX, tileZ + 1, fallback, mapLevel) * (1 - u) +
+            heightAt(tileX + 1, tileZ + 1, fallback, mapLevel) * u;
         return south * (1 - v) + north * v - 1.5;
     }
 
@@ -1576,6 +1597,7 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
             const px = (clientX - rect.left) / rect.width * 2 - 1;
             const py = 1 - (clientY - rect.top) / rect.height * 2;
             let nearest;
+            if (!view) return undefined;
             const ray = view.ray(px, py);
             let closest = ray.far;
             for (const [key, square] of terrain) {
