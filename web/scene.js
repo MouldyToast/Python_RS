@@ -234,6 +234,8 @@ export function makeGeometry(scene, level, layers, height) {
             cornerHeights[(x + 1) * stride + z + 1] = height(x, z);
         }
     }
+    const cornerHeight = (x, z) => x >= -1 && x <= 65 && z >= -1 && z <= 65
+        ? cornerHeights[(x + 1) * stride + z + 1] : height(x, z);
     // Reuse the same corner normal for underlays, overlays and textured faces.
     const lights = new Float32Array(65 * 65);
     for (let x = 0; x <= 64; x++) {
@@ -303,8 +305,8 @@ export function makeGeometry(scene, level, layers, height) {
         // Sample the grid points around the center of the rotated footprint.
         const west = x + Math.floor(width / 2), east = x + Math.ceil(width / 2);
         const south = z + Math.floor(length / 2), north = z + Math.ceil(length / 2);
-        const base = (height(west, south) + height(east, south) +
-            height(west, north) + height(east, north)) / 4;
+        const base = (cornerHeight(west, south) + cornerHeight(east, south) +
+            cornerHeight(west, north) + cornerHeight(east, north)) / 4;
         const [scaleX, scaleY, scaleZ] = type.resize;
         const [offsetX, offsetY, offsetZ] = type.offset;
         const contourLimit = type.contourLimit ?? 0;
@@ -375,9 +377,13 @@ export function makeGeometry(scene, level, layers, height) {
                         const pz = points[i + 2] + 32 - (cz - centerZ);
                         const tileX = Math.floor(px), tileZ = Math.floor(pz);
                         const u = px - tileX, v = pz - tileZ;
-                        const south = height(tileX, tileZ) * (1 - u) + height(tileX + 1, tileZ) * u;
-                        const north = height(tileX, tileZ + 1) * (1 - u) + height(tileX + 1, tileZ + 1) * u;
-                        points[i + 1] += (south * (1 - v) + north * v - base) * weight;
+                        // The cache renderer rounds downward at each step in its Y-down space.
+                        const south = Math.ceil(128 * (cornerHeight(tileX, tileZ) * (1 - u) +
+                            cornerHeight(tileX + 1, tileZ) * u));
+                        const north = Math.ceil(128 * (cornerHeight(tileX, tileZ + 1) * (1 - u) +
+                            cornerHeight(tileX + 1, tileZ + 1) * u));
+                        const sampled = Math.ceil(south * (1 - v) + north * v) / 128;
+                        points[i + 1] += (sampled - base) * weight;
                     }
                 }
                 for (let i = 0; i < mesh.faces.length; i += 4) {
@@ -689,7 +695,7 @@ async function drawScene(canvas, center, position, readSquare, signal, worker) {
     async function installSquare(key, scene, current) {
         const [mx, mz] = scene.square;
         const x = mx * 64, z = mz * 64;
-        const edge = [[1, 0], [0, 1], [1, 1], [-1, 0], [0, -1], [-1, 1], [1, -1]]
+        const edge = [[1, 0], [0, 1], [1, 1], [-1, 0], [0, -1], [-1, 1], [1, -1], [-1, -1]]
             .reduce((mask, [dx, dz], index) =>
                 mask | (Number(recentSquares.has(`${mx + dx},${mz + dz}`)) << index), 0);
         const existing = terrain.get(key);
