@@ -34,7 +34,9 @@ class NpcTypeData:
     walk_anim: int = -1
     turn_left_anim: int = -1
     turn_right_anim: int = -1
-    turn_back_anim: int = -1
+    walk_back_anim: int = -1
+    walk_left_anim: int = -1
+    walk_right_anim: int = -1
     run_anim: int = -1
     run_turn_back_anim: int = -1
     run_turn_left_anim: int = -1
@@ -182,11 +184,11 @@ def decode_npc(npc_id: int, data: bytes) -> NpcTypeData:
             t.turn_left_anim, pos = _read_u16(data, pos)
         elif op == 16:
             t.turn_right_anim, pos = _read_u16(data, pos)
-        elif op == 17:                          # walk + 3 turn anims
+        elif op == 17:                          # directional walk anims
             t.walk_anim, pos = _read_u16(data, pos)
-            t.turn_back_anim, pos = _read_u16(data, pos)
-            t.turn_left_anim, pos = _read_u16(data, pos)
-            t.turn_right_anim, pos = _read_u16(data, pos)
+            t.walk_back_anim, pos = _read_u16(data, pos)
+            t.walk_left_anim, pos = _read_u16(data, pos)
+            t.walk_right_anim, pos = _read_u16(data, pos)
         elif op == 18:
             t.category, pos = _read_u16(data, pos)
 

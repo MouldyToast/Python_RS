@@ -7,7 +7,8 @@ const STEP_DURATION_MS = 600;
 // The next update still starts from the visible position; motion never predicts a tile.
 const MOVEMENT_JITTER_MARGIN_MS = 120;
 // TSPS uses 32 of 2048 yaw units per 20 ms client cycle.
-const TURN_RATE = Math.PI * 2 * 32 / (2048 * 20);
+const TURN_RATE = Math.PI * 2 / (2048 * 20);
+const NPC_DIRECTION_HEADINGS = [-3, 4, 3, -2, 2, -1, 0, 1].map(direction => direction * Math.PI / 4);
 const MAX_RESIDENT_SQUARES = 16;
 const MAX_TERRAIN_BYTES = 128 * 1024 * 1024;
 const TERRAIN_UPLOAD_FLOATS = 1024 * 1024;
@@ -663,7 +664,9 @@ export function actorHeading(actor, now) {
 }
 
 export function moveActor(previous, next, now, reducedMotion) {
-    if (!previous || previous.level !== next.level) return { ...next, heading: 0, ends: now };
+    if (!previous || previous.level !== next.level) {
+        return { ...next, heading: NPC_DIRECTION_HEADINGS[next.direction] ?? 0, ends: now };
+    }
     const dx = next.x - previous.x, dz = next.z - previous.z;
     if (!dx && !dz) return previous;
     const distance = Math.max(Math.abs(dx), Math.abs(dz));
@@ -672,17 +675,33 @@ export function moveActor(previous, next, now, reducedMotion) {
         return { ...next, heading: actorHeading(previous, now), ends: now };
     }
 
-    const heading = Math.atan2(dx, -dz);
+    const moveHeading = Math.atan2(dx, -dz);
+    const turnFrom = actorHeading(previous, now);
+    const turnSpeed = next.turnSpeed ?? 32;
+    const heading = turnSpeed > 0 ? moveHeading : turnFrom;
     if (reducedMotion) return { ...next, heading, ends: now };
 
-    const turnFrom = actorHeading(previous, now);
     const difference = heading - turnFrom;
     const turn = Math.atan2(Math.sin(difference), Math.cos(difference));
-    const duration = Math.min(STEP_DURATION_MS, Math.abs(turn) / TURN_RATE);
+    const duration = turnSpeed > 0 ? Math.min(STEP_DURATION_MS, Math.abs(turn) / (TURN_RATE * turnSpeed)) : 0;
     const gaitSince = previous.gait === gait && now <= previous.ends + 100 ? previous.gaitSince : now;
-    return { ...next, gait, gaitSince, heading, turnFrom, turn, turnEnds: now + duration,
+    return { ...next, gait, gaitSince, heading, moveHeading, turnFrom, turn, turnEnds: now + duration,
         from: actorPosition(previous, now), started: now,
         ends: now + STEP_DURATION_MS + MOVEMENT_JITTER_MARGIN_MS };
+}
+
+export function npcMovementTrack(actor, heading, sequences) {
+    // Cache yaw increases in the opposite direction to WebGL heading.
+    const difference = heading - actor.moveHeading;
+    const yaw = Math.atan2(Math.sin(difference), Math.cos(difference));
+    let suffix = "";
+    if (yaw > Math.PI / 4 && yaw < 3 * Math.PI / 4) suffix = "Right";
+    else if (yaw >= -3 * Math.PI / 4 && yaw < -Math.PI / 4) suffix = "Left";
+    else if (Math.abs(yaw) > Math.PI / 4) suffix = "Back";
+    const walk = sequences.has(`walk${suffix}`) ? `walk${suffix}` : "walk";
+    const run = walk.replace("walk", "run");
+    if (actor.gait === "run" && sequences.has(run)) return run;
+    return sequences.has(walk) ? walk : "idle";
 }
 
 export function samplePose(sequence, milliseconds) {
@@ -1124,10 +1143,12 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
     function drawActor(actor, now, sequences, buffer, count, offset, planes, npcMesh) {
         const moving = now < actor.ends;
         const gait = moving ? actor.gait : "idle";
-        const name = gait === "run" && !sequences.has("run") ? "walk" : gait;
+        const heading = actorHeading(actor, now);
+        const name = npcMesh && moving ? npcMovementTrack(actor, heading, sequences)
+            : gait === "run" && !sequences.has("run") ? "walk" : gait;
         const animation = !reducedMotion.matches && sequences.get(name);
         if (!animation) {
-            if (placeActor(offset, actorHeading(actor, now), planes, buffer)) drawBuffer(buffer, count);
+            if (placeActor(offset, heading, planes, buffer)) drawBuffer(buffer, count);
             return;
         }
 
@@ -1153,7 +1174,7 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
                 const previous = shown?.track === animation && residentNpcPoses.has(shown.buffer)
                     ? shown.buffer : undefined;
                 const fallback = current ?? previous ?? buffer;
-                if (placeActor(offset, actorHeading(actor, now), planes, fallback)) {
+                if (placeActor(offset, heading, planes, fallback)) {
                     if (current) shownNpcPoses.set(actor.id, { track: animation, buffer: current });
                     touchNpcPose(fallback);
                     drawBuffer(fallback, count);
@@ -1161,7 +1182,7 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
                 return;
             }
         }
-        if (!placeActor(offset, actorHeading(actor, now), planes, current, following)) return;
+        if (!placeActor(offset, heading, planes, current, following)) return;
         if (npcMesh) {
             shownNpcPoses.set(actor.id, { track: animation, buffer: current });
             touchNpcPose(current);

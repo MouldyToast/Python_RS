@@ -47,9 +47,7 @@ async function loadAnimations(url, actor, model) {
     const data = await response.json();
     const sequences = new Map();
     const tracks = [];
-    for (const name of ["idle", "walk", "run"]) {
-        const sequence = data[name];
-        if (!sequence) continue;
+    for (const [name, sequence] of Object.entries(data)) {
         const { durations, poses, loopStart = 0, maxLoops = null } = sequence;
         if (!durations.length || durations.length !== poses.length ||
             durations.some(duration => !Number.isFinite(duration) || duration <= 0) ||

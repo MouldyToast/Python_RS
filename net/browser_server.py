@@ -99,8 +99,10 @@ async def relay_ticks(ws, native, session=None, game=None, selectors=None, previ
                 for index in session.npc_info_state.high_res:
                     npc = game.npc_world.get(index)
                     if npc is not None:
+                        npc_type = game.npc_world.npc_types.get(npc.type_id)
                         npcs.append({"id": index, "type": npc.type_id, "x": npc.cur_x,
-                                     "z": npc.cur_z, "level": npc.level})
+                                     "z": npc.cur_z, "level": npc.level, "direction": npc.last_direction,
+                                     "turnSpeed": npc_type.turn_speed if npc_type is not None else 32})
                 data["npcs"] = npcs
                 data["groundItems"] = list(visible_ground_items(game, session))
                 backpack = session.invs.get(INV_INVENTORY)
@@ -206,6 +208,15 @@ async def handle_browser(ws, upstream_port, modulus, game=None, selectors=None):
 
 
 
+def npc_movement_sequences(npc):
+    sequences = (
+        ("idle", npc.ready_anim), ("walk", npc.walk_anim), ("run", npc.run_anim),
+        ("walkBack", npc.walk_back_anim), ("walkLeft", npc.walk_left_anim), ("walkRight", npc.walk_right_anim),
+        ("runBack", npc.run_turn_back_anim), ("runLeft", npc.run_turn_left_anim), ("runRight", npc.run_turn_right_anim),
+    )
+    return tuple((name, seq) for name, seq in sequences if 0 <= seq < 0xffff)
+
+
 class CacheScenes:
     """Build squares from a separate read handle, serialized off the game loop."""
 
@@ -243,7 +254,7 @@ class CacheScenes:
             "cache_animation.py", "floor_blend.py",
         )]
         sources.extend(root / path for path in (
-            "api/cache/cache_store.py", "engine/map/map_loader.py", "net/player_info.py",
+            "api/cache/cache_store.py", "engine/map/map_loader.py", "engine/game/npc_type_decoder.py", "net/player_info.py",
         ))
         try:
             path = RSPROX_HOME / "browser-assets.sqlite3" if asset_path is None else asset_path
@@ -282,7 +293,8 @@ class CacheScenes:
         if npc is None or not npc.models:
             return None
         # The game can supply different NPC properties alongside the same cache.
-        fields = (npc.models, npc.size, npc.resize_h, npc.resize_v, npc.recol_s, npc.recol_d, npc.ready_anim, npc.walk_anim, npc.run_anim)
+        fields = (npc.models, npc.size, npc.resize_h, npc.resize_v, npc.recol_s, npc.recol_d,
+                  npc_movement_sequences(npc))
         key = f"npc:{type_id}:" + json.dumps(fields, separators=(",", ":"))
         return self._cached_asset(key, self._build_npc, type_id)
 
@@ -290,8 +302,8 @@ class CacheScenes:
         npc = self.npc_types.get(type_id)
         if npc is None or not npc.models:
             return None
-        sequences = (("idle", npc.ready_anim), ("walk", npc.walk_anim), ("run", npc.run_anim))
-        if all(seq < 0 for _, seq in sequences):
+        sequences = npc_movement_sequences(npc)
+        if not sequences:
             return None
         fields = json.dumps((npc.models, sequences), separators=(",", ":"))
         return self._cached_asset(f"npc-animations:{type_id}:{fields}", self._npc_animations, npc, sequences)
@@ -404,7 +416,7 @@ class CacheScenes:
                 return None
             data = {"size": npc.size, "scale": [npc.resize_h, npc.resize_v],
                     "recolor": dict(zip(npc.recol_s, npc.recol_d)), "meshes": meshes,
-                    "animated": any(seq >= 0 for seq in (npc.ready_anim, npc.walk_anim, npc.run_anim))}
+                    "animated": bool(npc_movement_sequences(npc))}
             return gzip.compress(json.dumps(data, separators=(",", ":")).encode(),
                                  compresslevel=3, mtime=0)
         finally:
