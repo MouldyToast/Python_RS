@@ -1,0 +1,117 @@
+// A movement update describes a completed 600 ms server tick.
+const STEP_DURATION_MS = 600;
+// Keep some of the confirmed step in reserve for a late tick or render frame.
+// The next update still starts from the visible position; motion never predicts a tile.
+const MOVEMENT_JITTER_MARGIN_MS = 120;
+// TSPS uses 32 of 2048 yaw units per 20 ms client cycle.
+const TURN_RATE = Math.PI * 2 / (2048 * 20);
+const NPC_DIRECTION_HEADINGS = [-3, 4, 3, -2, 2, -1, 0, 1].map(direction => direction * Math.PI / 4);
+
+export function actorPosition(actor, now) {
+    if (!actor.from || now >= actor.ends) return actor;
+    const progress = Math.max(0, (now - actor.started) / (actor.ends - actor.started));
+    return {
+        x: actor.from.x + (actor.x - actor.from.x) * progress,
+        z: actor.from.z + (actor.z - actor.from.z) * progress,
+    };
+}
+
+export function actorHeading(actor, now) {
+    if (!actor.turn || now >= actor.turnEnds) return actor.heading;
+    const progress = Math.max(0, (now - actor.turnStarted) / (actor.turnEnds - actor.turnStarted));
+    return actor.turnFrom + actor.turn * progress;
+}
+
+function turnActor(previous, desired, now, speed, reducedMotion) {
+    const turnFrom = actorHeading(previous, now);
+    const heading = speed > 0 ? desired : turnFrom;
+    const difference = heading - turnFrom;
+    const turn = Math.atan2(Math.sin(difference), Math.cos(difference));
+    const duration = !reducedMotion && speed > 0
+        ? Math.abs(turn) / (TURN_RATE * speed) : 0;
+    return { heading, turnFrom, turn, turnStarted: now, turnEnds: now + duration };
+}
+
+export function moveActor(previous, next, now, reducedMotion) {
+    const speed = next.turnSpeed ?? 32;
+    if (!previous || previous.level !== next.level) {
+        const initial = { ...next, heading: NPC_DIRECTION_HEADINGS[next.direction] ?? 0, ends: now };
+        return next.faceHeading === undefined ? initial
+            : { ...initial, ...turnActor(initial, next.faceHeading, now, speed, reducedMotion) };
+    }
+    const dx = next.x - previous.x, dz = next.z - previous.z;
+    if (!dx && !dz) {
+        if (next.faceHeading === undefined || next.faceHeading === previous.heading || speed === 0) return previous;
+        return { ...previous, ...next, ...turnActor(previous, next.faceHeading, now, speed, reducedMotion) };
+    }
+    const distance = Math.max(Math.abs(dx), Math.abs(dz));
+    const gait = next.gait ?? (distance === 2 ? "run" : distance === 1 ? "walk" : "idle");
+    if (distance > 2 || gait === "teleport") {
+        return { ...next, heading: actorHeading(previous, now), ends: now };
+    }
+
+    const moveHeading = Math.atan2(dx, -dz);
+    const facing = turnActor(previous, next.faceHeading ?? moveHeading, now, speed, reducedMotion);
+    if (reducedMotion) return { ...next, ...facing, ends: now };
+    const gaitSince = previous.gait === gait && now <= previous.ends + 100 ? previous.gaitSince : now;
+    return { ...next, gait, gaitSince, moveHeading, ...facing, from: actorPosition(previous, now),
+        started: now, ends: now + STEP_DURATION_MS + MOVEMENT_JITTER_MARGIN_MS };
+}
+
+export function npcStandingTrack(actor, heading, sequences) {
+    const delta = actor.heading - heading;
+    const yaw = Math.atan2(Math.sin(delta), Math.cos(delta));
+    const step = (actor.turnSpeed ?? 32) * TURN_RATE * 20;
+    if (!step || Math.abs(yaw) + 1e-9 < step) return "idle";
+    const turn = yaw > 0 ? "turnLeft" : "turnRight";
+    if (sequences.has(turn)) return turn;
+    return sequences.has("walk") ? "walk" : "idle";
+}
+
+export function npcMovementTrack(actor, heading, sequences) {
+    // Cache yaw increases in the opposite direction to WebGL heading.
+    const difference = heading - actor.moveHeading;
+    const yaw = Math.atan2(Math.sin(difference), Math.cos(difference));
+    let suffix = "";
+    if (yaw > Math.PI / 4 && yaw < 3 * Math.PI / 4) suffix = "Right";
+    else if (yaw >= -3 * Math.PI / 4 && yaw < -Math.PI / 4) suffix = "Left";
+    else if (Math.abs(yaw) > Math.PI / 4) suffix = "Back";
+    const walk = sequences.has(`walk${suffix}`) ? `walk${suffix}` : "walk";
+    const run = walk.replace("walk", "run");
+    if (actor.gait === "run" && sequences.has(run)) return run;
+    return sequences.has(walk) ? walk : "idle";
+}
+
+export function npcSequenceClock(previous, sequence, now, initialIdleOffset = 0) {
+    if (previous?.sequence === sequence) return previous;
+    return { sequence, started: now - (previous ? 0 : initialIdleOffset) };
+}
+
+export function samplePose(sequence, milliseconds) {
+    const loopStart = sequence.loopStart ?? 0;
+    let elapsed = Math.max(0, milliseconds);
+    const loopDuration = sequence.loopDuration ?? sequence.duration;
+    const maxLoops = Math.max(1, sequence.maxLoops ?? Infinity);
+    if (loopStart && Number.isFinite(maxLoops)) {
+        elapsed %= sequence.duration + (maxLoops - 1) * loopDuration;
+    }
+    let loops = 0;
+    let index = 0;
+    if (elapsed >= sequence.duration) {
+        elapsed -= sequence.duration;
+        loops = 1 + Math.floor(elapsed / loopDuration);
+        elapsed %= loopDuration;
+        index = loopStart;
+    }
+    while (elapsed >= sequence.durations[index]) elapsed -= sequence.durations[index++];
+    const next = index + 1 < sequence.durations.length ? index + 1 :
+        loops + 1 >= maxLoops ? 0 : loopStart;
+    const frameDuration = sequence.durations[index];
+    return { index, next, blend: elapsed / frameDuration, remaining: frameDuration - elapsed };
+}
+
+export function animationTrack(durations, loopStart, maxLoops, buffers) {
+    const duration = durations.reduce((sum, length) => sum + length, 0);
+    const loopDuration = durations.slice(loopStart).reduce((sum, length) => sum + length, 0);
+    return { durations, duration, loopStart, loopDuration, maxLoops, buffers, layouts: [] };
+}
