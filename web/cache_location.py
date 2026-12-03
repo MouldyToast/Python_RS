@@ -8,7 +8,7 @@ logger = logging.getLogger(__name__)
 # Byte counts for fields the renderer does not consume.
 SKIP_BYTES = {
     17: 0, 18: 0, 19: 1, 22: 0, 23: 0, 24: 2, 27: 0,
-    61: 2, 64: 0, 68: 2, 69: 1, 73: 0,
+    61: 2, 68: 2, 69: 1, 73: 0,
     74: 0, 75: 1, 78: 4, 82: 2, 89: 0, 90: 0, 93: 6, 95: 1, 96: 1, 200: 2,
 }
 
@@ -21,6 +21,7 @@ def decode_location_model(data):
     retexture = {}
     width = length = 1
     mirror = False
+    casts_wall_shadow = True
     decor_displacement = 16
     contour_ground = False
     contour_limit = 0
@@ -71,6 +72,8 @@ def decode_location_model(data):
             pos = end
         elif opcode == 62:
             mirror = True
+        elif opcode == 64:
+            casts_wall_shadow = False
         elif 65 <= opcode <= 67:
             resize[opcode - 65] = struct.unpack_from(">H", data, pos)[0]
             pos += 2
@@ -112,4 +115,5 @@ def decode_location_model(data):
         "mirror": mirror, "decorDisplacement": decor_displacement,
         "contourGround": contour_ground, "contourLimit": contour_limit,
         "ambient": ambient, "contrast": contrast,
+        "castsWallShadow": casts_wall_shadow,
     }

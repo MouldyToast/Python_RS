@@ -243,12 +243,17 @@ function litModelColor(packed, light) {
 }
 
 export function makeGeometry(scene, level, layers, height) {
-    const { heights, colors, underlayCorners, floorTextures, overlays, locations } = scene.planes[level];
+    const { heights, colors, underlayCorners, floorTextures, overlays, locations,
+        wallShadowCorners } = scene.planes[level];
     if (heights.length !== 4096 || colors.length !== 4096) throw new Error("Invalid terrain dimensions.");
     const vertices = [];
     // Include one corner beyond each edge for the centered lighting differences.
     const stride = 67;
     const cornerHeights = new Float64Array(stride * stride);
+    const wallShadows = new Uint8Array(stride * stride);
+    for (const [x, z] of wallShadowCorners ?? []) {
+        wallShadows[(x + 1) * stride + z + 1] = 50;
+    }
     for (let x = -1; x <= 65; x++) {
         for (let z = -1; z <= 65; z++) {
             cornerHeights[(x + 1) * stride + z + 1] = height(x, z);
@@ -266,7 +271,10 @@ export function makeGeometry(scene, level, layers, height) {
             // Heights increase upward here, so the centered slopes point into the light
             // when they rise toward positive X or Z. Keep the flat-ground shade at 0.94.
             const directional = (0.625 * (dx + dz) - 0.25) / Math.hypot(2, dx, dz);
-            lights[x * 65 + z] = 1.065 + directional;
+            const occlusion = (wallShadows[index - stride] >> 2) + (wallShadows[index - 1] >> 2) +
+                (wallShadows[index + stride] >> 3) + (wallShadows[index + 1] >> 3) +
+                (wallShadows[index] >> 1);
+            lights[x * 65 + z] = Math.max(0, 1.065 + directional - occlusion / 96);
         }
     }
     for (let x = 0; x < 64; x++) {

@@ -236,6 +236,43 @@ class SceneBuilder:
         self.loc_types = {}
         self.meshes = {}
         self.terrain_underlays = {}
+        self.wall_shadow_corners = {}
+
+    def wall_shadows(self, cache, mx, mz, files, planes):
+        size = SQUARE_SIZE
+        straight = (((0, 0), (0, 1)), ((0, 1), (1, 1)),
+                    ((1, 0), (1, 1)), ((0, 0), (1, 0)))
+        diagonal = ((0, 1), (1, 1), (1, 0), (0, 0))
+        for plane in planes:
+            plane["wallShadowCorners"] = []
+        for dx in (-1, 0, 1):
+            for dz in (-1, 0, 1):
+                nx, nz = mx + dx, mz + dz
+                if not (0 <= nx <= 255 and 0 <= nz <= 255):
+                    continue
+                key = nx, nz
+                group = (nx << 8) | nz
+                if group not in self.map_index.group_file_ids:
+                    continue
+                if key not in self.wall_shadow_corners:
+                    square_files = files if key == (mx, mz) else read_group(cache, 5, self.map_index, group)
+                    corners = set()
+                    for loc_id, x, z, level, shape, angle in decode_locs(square_files.get(1, b"")):
+                        if shape not in (0, 1, 3) or loc_id not in self.loc_defs:
+                            continue
+                        if loc_id not in self.loc_types:
+                            self.loc_types[loc_id] = decode_location_model(self.loc_defs[loc_id])
+                        loc = self.loc_types[loc_id]
+                        if loc["castsWallShadow"] and loc["models"].get(shape):
+                            offsets = straight[angle] if shape == 0 else (diagonal[angle],)
+                            corners.update((level, x + u, z + v) for u, v in offsets)
+                    self.wall_shadow_corners[key] = sorted(corners)
+                for level, local_x, local_z in self.wall_shadow_corners[key]:
+                    x, z = dx * size + local_x, dz * size + local_z
+                    if -1 <= x <= size + 1 and -1 <= z <= size + 1:
+                        planes[level]["wallShadowCorners"].append((x, z))
+        while len(self.wall_shadow_corners) > 32:
+            del self.wall_shadow_corners[next(iter(self.wall_shadow_corners))]
 
     def blend_floors(self, cache, mx, mz, planes):
         size = SQUARE_SIZE
@@ -285,6 +322,7 @@ class SceneBuilder:
             return None
         planes = decode_tiles(files[0], mx, mz, self.underlays, self.overlays)
         self.blend_floors(cache, mx, mz, planes)
+        self.wall_shadows(cache, mx, mz, files, planes)
         for plane in planes:
             plane["locations"] = []
         used_meshes = {}
