@@ -185,11 +185,13 @@ function faceColor(packed) {
 }
 
 // Cache models share indices on smooth surfaces. Hard faces keep their own normal.
-function modelLights(mesh, points, winding) {
-    const faceLights = new Float32Array(mesh.faces.length / 4).fill(0.83);
+function modelLights(mesh, points, winding, ambient = 0, contrast = 0) {
+    const base = 0.83 + ambient / 128;
+    const diffuse = 0.29 * 768 / Math.max(128, 768 + contrast);
+    const faceLights = new Float32Array(mesh.faces.length / 4).fill(Math.max(0, base));
     const light = (x, y, z) => {
         const length = Math.hypot(x, y, z);
-        return length ? 0.83 + 0.29 * (-0.4 * x + 0.82 * y - 0.4 * z) / length : 0.83;
+        return Math.max(0, length ? base + diffuse * (-0.4 * x + 0.82 * y - 0.4 * z) / length : base);
     };
     const vertexNormals = new Float32Array(points.length);
     for (let i = 0; i < mesh.faces.length; i += 4) {
@@ -363,7 +365,7 @@ export function makeGeometry(scene, level, layers, height) {
                         cz + mz / 128 - 32);
                 }
                 // The world Y flip reverses winding unless the model is also mirrored.
-                const lighting = modelLights(mesh, points, mirrored ? 1 : -1);
+                const lighting = modelLights(mesh, points, mirrored ? 1 : -1, type.ambient, type.contrast);
                 if (type.contourGround || contourLimit) {
                     for (let i = 0; i < points.length; i += 3) {
                         let weight = 1;
