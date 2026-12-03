@@ -208,6 +208,7 @@ function modelLights(mesh, points, winding, ambient = 0, contrast = 0) {
     const vertexLights = new Float32Array(points.length / 3);
     const normalCounts = new Uint32Array(vertexLights.length);
     for (let i = 0; i < mesh.faces.length; i += 4) {
+        if (mesh.hiddenFaces?.[i / 4]) continue;
         const a = mesh.faces[i] * 3, b = mesh.faces[i + 1] * 3, c = mesh.faces[i + 2] * 3;
         const ux = points[b] - points[a], uy = points[b + 1] - points[a + 1], uz = points[b + 2] - points[a + 2];
         const vx = points[c] - points[a], vy = points[c + 1] - points[a + 1], vz = points[c + 2] - points[a + 2];
@@ -408,6 +409,7 @@ export function makeGeometry(scene, level, layers, height) {
                     }
                 }
                 for (let i = 0; i < mesh.faces.length; i += 4) {
+                    if (mesh.hiddenFaces?.[i / 4]) continue;
                     const a = mesh.faces[i] * 3, b = mesh.faces[i + 1] * 3, c = mesh.faces[i + 2] * 3;
                     const color = mesh.faces[i + 3];
                     const material = mesh.materials[i / 4];
@@ -525,6 +527,7 @@ export function actorGeometry(meshes, scale = [128, 128], recolor = {}) {
             value * (index % 3 === 1 ? -scale[1] : scale[0]) / 16384);
         const lighting = modelLights(mesh, points, -1);
         for (let i = 0; i < mesh.faces.length; i += 4) {
+            if (mesh.hiddenFaces?.[i / 4]) continue;
             const color = mesh.faces[i + 3];
             for (let corner = 0; corner < 3; corner++) {
                 const vertex = mesh.faces[i + corner];

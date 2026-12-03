@@ -70,6 +70,7 @@ def decode_mesh(data, *, include_skins=False):
     triangles = []
     materials = {}
     flat_faces = {}
+    hidden_faces = {}
     face_priorities = {}
     if variant == b"\xff\xfd":
         texture_triangles = axes + sx + sy + sz
@@ -107,8 +108,14 @@ def decode_mesh(data, *, include_skins=False):
                     texture = color
                     selector = flags >> 2
                     color = 127
-            elif data[vertex_flags + vertices + index] != 0:
-                flat_faces[index] = True
+            else:
+                render_type = data[vertex_flags + vertices + index]
+                if render_type == 1:
+                    flat_faces[index] = True
+                elif render_type == 2:
+                    hidden_faces[index] = True
+        if alpha and data[face_links - faces + index] == 255:
+            hidden_faces[index] = True
         if variant == b"\xff\xfd" and textured:
             texture = struct.unpack_from(">H", data, face_texture_ids + index * 2)[0] - 1
             if texture >= 0 and textures:
@@ -126,6 +133,8 @@ def decode_mesh(data, *, include_skins=False):
     mesh = {"vertices": points, "faces": triangles, "materials": materials}
     if flat_faces:
         mesh["flatFaces"] = flat_faces
+    if hidden_faces:
+        mesh["hiddenFaces"] = hidden_faces
     if face_priorities:
         mesh["facePriorities"] = face_priorities
     if include_skins:
