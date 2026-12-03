@@ -20,7 +20,7 @@ py -V:3.15t -m pip install cryptography "websockets>=15,<17"
 py -V:3.15t -m web --cache ".runelite-offline/cache"
 ```
 
-Pass `--asset-workers 1` for a serial baseline. Compare cold loads with the same cache and route, since generated assets persist in SQLite across restarts.
+Pass `--asset-workers 1` for a serial baseline and `--profile-assets` to log each job’s queue time and worker time in milliseconds. Compare cold loads with the same cache and route, since generated assets persist in SQLite across restarts.
 
 Open [http://localhost:8080](http://localhost:8080) and sign in with a test account. Click the ground to move. Ctrl-click sends the native movement modifier, which temporarily inverts the server’s run mode. The browser sends a tile and the avatar only moves when Python_RS reports a new position. Sign out closes the native connection.
 

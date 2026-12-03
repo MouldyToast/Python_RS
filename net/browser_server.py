@@ -15,7 +15,9 @@ from pathlib import Path
 import re
 import sqlite3
 import struct
+from time import perf_counter
 from urllib.parse import urlsplit
+import zlib
 
 from websockets.asyncio.server import serve
 from websockets.exceptions import ConnectionClosed
@@ -27,6 +29,7 @@ from net.native_client_r243 import LoginRejected, NativeClientR243
 from net.protocol_defs_r243 import ServerProt
 
 logger = logging.getLogger(__name__)
+asset_logger = logger.getChild("assets")
 
 WEB_ROOT = Path(__file__).resolve().parents[1] / "web"
 ASSETS = {
@@ -448,9 +451,23 @@ class CacheScenes:
             cache.close()
 
     async def _build_asset(self, builder, args):
+        queued_at = perf_counter()
         async with self.build_slots:
             loop = asyncio.get_running_loop()
+            if asset_logger.isEnabledFor(logging.DEBUG):
+                return await loop.run_in_executor(self.executor, self._profile_asset, builder, args, queued_at)
             return await loop.run_in_executor(self.executor, builder, *args)
+
+    @staticmethod
+    def _profile_asset(builder, args, queued_at):
+        started_at = perf_counter()
+        try:
+            return builder(*args)
+        finally:
+            # Decompression jobs take compressed bytes. Log the operation, never the payload.
+            asset_logger.debug("%s %s queue=%.1f ms worker=%.1f ms",
+                               builder.__name__, args if builder is not gzip.decompress else (),
+                               (started_at - queued_at) * 1000, (perf_counter() - started_at) * 1000)
 
     async def get(self, builder, *args):
         key = builder, args
@@ -496,19 +513,20 @@ class CacheScenes:
                 coords = tuple(map(int, map_match.groups()))
             else:
                 return connection.respond(HTTPStatus.NOT_FOUND, "Asset not found.\n")
-            try:
-                encoded = await self.get(builder, *coords)
-            except (OSError, ValueError, IndexError, KeyError, struct.error):
-                logger.exception("Could not prepare scene asset %s", path)
-                return connection.respond(HTTPStatus.INTERNAL_SERVER_ERROR, "Asset could not be prepared.\n")
-            if encoded is None:
-                return connection.respond(HTTPStatus.NOT_FOUND, "Asset not found.\n")
-            response = connection.respond(HTTPStatus.OK, "")
             accepts_gzip = any(value.strip() == "gzip"
                                for value in request.headers.get("Accept-Encoding", "").split(","))
-            response.body = encoded if accepts_gzip else gzip.decompress(encoded)
+            try:
+                encoded = await self.get(builder, *coords)
+                if encoded is None:
+                    return connection.respond(HTTPStatus.NOT_FOUND, "Asset not found.\n")
+                body = encoded if accepts_gzip else await self.get(gzip.decompress, encoded)
+            except (OSError, EOFError, ValueError, IndexError, KeyError, struct.error, zlib.error):
+                logger.exception("Could not prepare scene asset %s", path)
+                return connection.respond(HTTPStatus.INTERNAL_SERVER_ERROR, "Asset could not be prepared.\n")
+            response = connection.respond(HTTPStatus.OK, "")
+            response.body = body
             del response.headers["Content-Length"]
-            response.headers["Content-Length"] = str(len(response.body))
+            response.headers["Content-Length"] = str(len(body))
             response.headers["Vary"] = "Accept-Encoding"
             if accepts_gzip:
                 response.headers["Content-Encoding"] = "gzip"

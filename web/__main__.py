@@ -3,6 +3,7 @@
 import argparse
 import asyncio
 import gc
+import logging
 from pathlib import Path
 
 from config import create_directories
@@ -47,10 +48,14 @@ def main():
     parser.add_argument("--scene-dir", type=Path)
     parser.add_argument("--asset-workers", type=int, default=2,
                         help="Number of browser asset build threads (default: 2)")
+    parser.add_argument("--profile-assets", action="store_true",
+                        help="Log browser asset queue and worker times")
     args = parser.parse_args()
     if args.asset_workers < 1:
         parser.error("--asset-workers must be at least 1")
     setup_logging()
+    if args.profile_assets:
+        logging.getLogger("net.browser_server.assets").setLevel(logging.DEBUG)
     try:
         asyncio.run(run(args.cache, args.browser_port, args.scene_dir, args.asset_workers))
     except KeyboardInterrupt:

@@ -1,7 +1,12 @@
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
-from threading import Barrier
+import gzip
+from threading import Barrier, get_ident
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
+
+from websockets.datastructures import Headers
 
 from net.browser_server import CacheScenes
 from web.export_scene import SceneBuilder
@@ -38,6 +43,41 @@ class BrowserAssetWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(results, [b"map", b"npc"])
         self.assertCountEqual(calls, ["map", "npc"])
         self.assertEqual(scenes.inflight, {})
+
+    async def test_identity_response_decompresses_on_worker(self):
+        scenes = CacheScenes.__new__(CacheScenes)
+        scenes.build_slots = asyncio.Semaphore(1)
+        scenes.inflight = {}
+        scenes.executor = ThreadPoolExecutor(max_workers=1)
+        self.addAsyncCleanup(scenes.close)
+
+        payload = b'{"terrain":[]}'
+        encoded = gzip.compress(payload)
+        scenes.build = lambda x, z: encoded
+        connection = SimpleNamespace(respond=lambda status, body: SimpleNamespace(
+            status=status, body=body, headers=Headers({"Content-Length": str(len(body))}),
+        ))
+        request = SimpleNamespace(path="/scene/50/50.json", headers=Headers())
+        threads = []
+        decompress = gzip.decompress
+
+        def record_decompression(data):
+            threads.append(get_ident())
+            return decompress(data)
+
+        with patch("net.browser_server.gzip.decompress", record_decompression):
+            identity = await scenes.respond(connection, request)
+            request.headers["Accept-Encoding"] = "gzip"
+            compressed = await scenes.respond(connection, request)
+
+        self.assertEqual(identity.status, 200)
+        self.assertEqual(identity.body, payload)
+        self.assertEqual(identity.headers["Content-Length"], str(len(payload)))
+        self.assertNotIn("Content-Encoding", identity.headers)
+        self.assertEqual(compressed.body, encoded)
+        self.assertEqual(compressed.headers["Content-Encoding"], "gzip")
+        self.assertEqual(len(threads), 1)
+        self.assertNotEqual(threads[0], get_ident())
 
     def test_scene_builder_workers_share_definitions_and_isolate_caches(self):
         template = SceneBuilder.__new__(SceneBuilder)
