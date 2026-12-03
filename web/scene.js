@@ -635,20 +635,30 @@ export function moveActor(previous, next, now, reducedMotion) {
 export function samplePose(sequence, milliseconds) {
     const loopStart = sequence.loopStart ?? 0;
     let elapsed = Math.max(0, milliseconds);
+    const loopDuration = sequence.loopDuration ?? sequence.duration;
+    const maxLoops = Math.max(1, sequence.maxLoops ?? Infinity);
+    if (loopStart && Number.isFinite(maxLoops)) {
+        elapsed %= sequence.duration + (maxLoops - 1) * loopDuration;
+    }
+    let loops = 0;
     let index = 0;
     if (elapsed >= sequence.duration) {
-        elapsed = (elapsed - sequence.duration) % (sequence.loopDuration ?? sequence.duration);
+        elapsed -= sequence.duration;
+        loops = 1 + Math.floor(elapsed / loopDuration);
+        elapsed %= loopDuration;
         index = loopStart;
     }
     while (elapsed >= sequence.durations[index]) elapsed -= sequence.durations[index++];
-    return { index, next: index + 1 < sequence.durations.length ? index + 1 : loopStart,
+    const next = index + 1 < sequence.durations.length ? index + 1 :
+        loops + 1 >= maxLoops ? 0 : loopStart;
+    return { index, next,
         blend: elapsed / sequence.durations[index] };
 }
 
-function animationTrack(durations, loopStart, buffers) {
+function animationTrack(durations, loopStart, maxLoops, buffers) {
     const duration = durations.reduce((sum, length) => sum + length, 0);
     const loopDuration = durations.slice(loopStart).reduce((sum, length) => sum + length, 0);
-    return { durations, duration, loopStart, loopDuration, buffers, layouts: [] };
+    return { durations, duration, loopStart, loopDuration, maxLoops, buffers, layouts: [] };
 }
 
 export function squareHeight(squares, level, x, z, fallback) {
@@ -891,6 +901,7 @@ async function drawScene(canvas, center, position, readSquare, signal, worker) {
         const affected = [index];
         if (index > 0) affected.push(index - 1);
         if (index === track.loopStart) affected.push(track.durations.length - 1);
+        if (index === 0 || index === track.durations.length - 1) affected.push(track.durations.length);
         for (const frame of affected) {
             if (track.layouts[frame]) gl.deleteVertexArray(track.layouts[frame]);
             delete track.layouts[frame];
@@ -931,7 +942,7 @@ async function drawScene(canvas, center, position, readSquare, signal, worker) {
         return true;
     }
 
-    async function loadSequence(actor, target, name, durations, loopStart, current) {
+    async function loadSequence(actor, target, name, durations, loopStart, maxLoops, current) {
         const buffers = [];
         try {
             while (buffers.length < durations.length) {
@@ -944,7 +955,7 @@ async function drawScene(canvas, center, position, readSquare, signal, worker) {
                     uploadActor(buffer, geometry);
                 }
             }
-            target.set(name, animationTrack(durations, loopStart, buffers));
+            target.set(name, animationTrack(durations, loopStart, maxLoops, buffers));
             scheduleDraw();
         } finally {
             if (!target.has(name)) {
@@ -957,8 +968,9 @@ async function drawScene(canvas, center, position, readSquare, signal, worker) {
         try {
             const sequences = await worker.request("player-animations", center.avatar);
             if (!sequences || disposed || signal.aborted) return;
-            for (const { name, durations, loopStart } of sequences) {
-                await loadSequence("player", animations, name, durations, loopStart, () => !disposed && !signal.aborted);
+            for (const { name, durations, loopStart, maxLoops } of sequences) {
+                await loadSequence("player", animations, name, durations, loopStart, maxLoops,
+                    () => !disposed && !signal.aborted);
                 if (disposed || signal.aborted) return;
             }
         } catch (error) {
@@ -1017,13 +1029,15 @@ async function drawScene(canvas, center, position, readSquare, signal, worker) {
             }
         }
         if (!placeActor(offset, actorHeading(actor, now), planes, current, following)) return;
-        let layout = animation.layouts[index];
+        // The last pose can blend either into the loop tail or back to frame zero.
+        const layoutIndex = next === 0 && animation.loopStart ? animation.durations.length : index;
+        let layout = animation.layouts[layoutIndex];
         if (!layout) {
             layout = gl.createVertexArray();
             gl.bindVertexArray(layout);
             bindAttributes(current, attributes);
             bindAttributes(following, nextPoseAttributes);
-            animation.layouts[index] = layout;
+            animation.layouts[layoutIndex] = layout;
         } else {
             gl.bindVertexArray(layout);
         }
@@ -1101,9 +1115,9 @@ async function drawScene(canvas, center, position, readSquare, signal, worker) {
         try {
             const tracks = await worker.request("npc-animations", { type, actor: entry.actor });
             if (!current() || !visibleNpcTypes.has(type)) return;
-            for (const { name, durations, loopStart } of tracks ?? []) {
+            for (const { name, durations, loopStart, maxLoops } of tracks ?? []) {
                 if (entry.animations.has(name)) continue;
-                entry.animations.set(name, animationTrack(durations, loopStart, []));
+                entry.animations.set(name, animationTrack(durations, loopStart, maxLoops, []));
             }
             entry.animationReady = true;
             scheduleDraw();

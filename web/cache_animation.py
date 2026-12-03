@@ -22,7 +22,8 @@ def frame_tracks(sequence):
     pos = 0
     frames = None
     loop_frames = 0
-    fields = {4: 0, 5: 1, 6: 2, 7: 2, 8: 1, 9: 1, 10: 1, 11: 1, 13: 4, 15: 4, 16: 1, 19: 0}
+    max_loops = None
+    fields = {4: 0, 5: 1, 6: 2, 7: 2, 9: 1, 10: 1, 11: 1, 13: 4, 15: 4, 16: 1, 19: 0}
     while pos < len(sequence):
         opcode = sequence[pos]
         pos += 1
@@ -36,6 +37,9 @@ def frame_tracks(sequence):
         elif opcode == 2:
             loop_frames = struct.unpack_from(">H", sequence, pos)[0]
             pos += 2
+        elif opcode == 8:
+            max_loops = sequence[pos]
+            pos += 1
         elif opcode in (3, 17):
             pos += 1 + sequence[pos]
         elif opcode in (12, 100):
@@ -53,7 +57,7 @@ def frame_tracks(sequence):
         raise ValueError("Movement sequence has no supported legacy frame track")
     lengths, files, groups = frames
     loop_start = len(lengths) - loop_frames if 0 < loop_frames <= len(lengths) else 0
-    return zip(lengths, groups, files), loop_start
+    return zip(lengths, groups, files), loop_start, max_loops
 
 
 def skeleton(data):
@@ -153,14 +157,16 @@ def bake_animations(cache, meshes, sequence_ids, *, optional=False):
         if sequence_id not in baked:
             try:
                 durations, poses = [], []
-                track, loop_start = frame_tracks(sequences[sequence_id])
+                track, loop_start, max_loops = frame_tracks(sequences[sequence_id])
                 for ticks, group, file in track:
                     frame = frames(group)[file]
                     points = pose(vertices, groups, frame, *base(int.from_bytes(frame[:2], "big")))
                     durations.append(max(1, ticks) * 20)
                     poses.append([[value for index in mesh for value in points[index]] for mesh in mesh_indices])
                 if poses:
-                    baked[sequence_id] = {"durations": durations, "poses": poses, "loopStart": loop_start}
+                    baked[sequence_id] = {
+                        "durations": durations, "poses": poses, "loopStart": loop_start, "maxLoops": max_loops,
+                    }
             except (ValueError, IndexError, KeyError, struct.error):
                 if not optional:
                     raise
