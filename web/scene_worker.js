@@ -98,7 +98,7 @@ async function sceneryAnimations({ scene, level, layers, heights, locations }) {
     let bytes = 0;
     for (const range of locations) {
         const { index, opaqueCount, translucentCount } = range;
-        const [id, tileX, tileZ, shape, angle, models] = scene.planes[level].locations[index];
+        const [id, tileX, tileZ, shape, angle, models, baseId = id] = scene.planes[level].locations[index];
         const track = await readSceneryTrack(id, shape).catch(() => null);
         if (!track || track.seqId !== scene.types[id].seqId ||
             models.length !== track.modelIds.length || models.some((model, i) => model !== track.modelIds[i])) continue;
@@ -120,7 +120,7 @@ async function sceneryAnimations({ scene, level, layers, heights, locations }) {
             frame.geometry.length !== opaqueCount + translucentCount)) continue;
         bytes += cost;
         tracks.push({ ...range, durations, loopStart, looping, randomStart: seqRandomStart, rest,
-            key: `${id},${tileX},${tileZ},${shape},${angle},${track.seqId}`,
+            key: `${baseId},${tileX},${tileZ},${shape},${angle},${track.seqId}`,
             frames: frames.map(frame => frame.geometry) });
     }
     return tracks;

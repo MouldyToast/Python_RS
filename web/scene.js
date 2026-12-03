@@ -731,7 +731,7 @@ export function resolveScenery(scene, level, { varbits = {}, varps = {} }) {
         const target = choices[index] ?? fallback;
         variants.push(target);
         const modelIds = models[target];
-        return modelIds?.length ? [[target, x, z, shape, angle, modelIds]] : [];
+        return modelIds?.length ? [[target, x, z, shape, angle, modelIds, id]] : [];
     });
     return { plane: { ...plane, locations }, variantKey: JSON.stringify(variants) };
 }
@@ -903,7 +903,8 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
             terrainBytes += bytes - (existing?.bytes ?? 0);
             const animatedTexture = Object.keys(scene.textureScrolls ?? {}).length > 0;
             const square = { x, z, edge, variantKey, buffer, opaqueEnd, translucentLocations, floor, bounds, bytes,
-                animatedTexture, sceneryAnimations: [] };
+                animatedTexture, sceneryAnimations: [],
+                sceneryStarts: animatedLocations.length ? new Map(existing?.sceneryStarts) : new Map() };
             terrain.set(key, square);
             installed = true;
             if (animatedLocations.length) {
@@ -913,16 +914,17 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
                     if (signal.aborted || terrain.get(key) !== square) return;
                     const now = performance.now();
                     square.sceneryAnimations = tracks.map(track => {
-                        const old = existing?.sceneryAnimations.find(candidate => candidate.key === track.key);
+                        const previousStart = square.sceneryStarts.get(track.key);
                         const timeline = animationTrack(track.durations, track.loopStart, null, []);
                         let phase = 0;
-                        if (track.looping && track.randomStart) {
+                        if (previousStart === undefined && track.looping && track.randomStart) {
                             const index = Math.floor(Math.random() * track.durations.length);
                             phase = track.durations.slice(0, index).reduce((sum, duration) => sum + duration, 0) +
                                 Math.random() * track.durations[index];
                         }
-                        return { ...track, timeline, started: old?.started ?? now - phase, shown: -1 };
+                        return { ...track, timeline, started: previousStart ?? now - phase, shown: -1 };
                     });
+                    square.sceneryStarts = new Map(square.sceneryAnimations.map(track => [track.key, track.started]));
                     if (readyToDraw) scheduleDraw();
                 }).catch(error => {
                     if (!signal.aborted) console.warn("Could not prepare scenery animations", error);
