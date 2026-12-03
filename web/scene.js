@@ -1,5 +1,6 @@
 import { actorGeometry, resolveScenery, squareHeight } from "./scene_geometry.js";
 import { sceneWorkerPool } from "./scene_worker_pool.js";
+import { createSceneStreaming } from "./scene_streaming.js";
 import { cameraView, installOrbit, PROJECTION_DEPTH_OFFSET } from "./camera.js";
 
 // A movement update describes a completed 600 ms server tick.
@@ -10,8 +11,6 @@ const MOVEMENT_JITTER_MARGIN_MS = 120;
 // TSPS uses 32 of 2048 yaw units per 20 ms client cycle.
 const TURN_RATE = Math.PI * 2 / (2048 * 20);
 const NPC_DIRECTION_HEADINGS = [-3, 4, 3, -2, 2, -1, 0, 1].map(direction => direction * Math.PI / 4);
-const MAX_RESIDENT_SQUARES = 16;
-const MAX_TERRAIN_BYTES = 128 * 1024 * 1024;
 const TERRAIN_UPLOAD_FLOATS = 1024 * 1024;
 const TEXTURES_PER_UPLOAD = 4;
 const MAX_NPC_MODEL_REQUESTS = 3;
@@ -118,22 +117,6 @@ export async function loadScene(canvas, position, signal, sceneryVars = {}) {
         worker.dispose();
         throw error;
     }
-}
-
-async function readWindow(x, z, readSquare, loaded) {
-    const candidates = [];
-    for (let dx = -1; dx <= 1; dx++) {
-        for (let dz = -1; dz <= 1; dz++) {
-            const mx = x + dx, mz = z + dz;
-            candidates.push(loaded.get(`${mx},${mz}`) ?? readSquare(mx, mz).catch(error => {
-                if (error.name === "AbortError") throw error;
-                console.warn(`Map square ${mx},${mz} could not be loaded`, error);
-                return undefined;
-            }));
-        }
-    }
-    return new Map((await Promise.all(candidates)).filter(Boolean)
-        .map(square => [square.square.join(","), square]));
 }
 
 export function frustumPlanes(matrix) {
@@ -431,11 +414,7 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
     const [baseX, baseZ] = center.square.map(square => square * 64);
     const level = position.level;
     const centerKey = center.square.join(",");
-    let squares = new Map([[centerKey, center]]);
-    let activeSquares = squares;
-    const recentSquares = new Map(squares);
-    let terrainBytes = 0;
-    const heightAt = (x, z, fallback, mapLevel) => squareHeight(squares, mapLevel, x, z, fallback);
+    const heightAt = (x, z, fallback, mapLevel) => squareHeight(streaming.squares, mapLevel, x, z, fallback);
     const layers = new Map();
     const assignedLayers = new Map();
     const textureScrolls = new Float32Array(512);
@@ -448,7 +427,11 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
     gl.useProgram(program);
     const textureSize = center.textureSize;
     const texture = makeTextureArray(gl, textureSize);
-    const terrain = new Map();
+    const streaming = createSceneStreaming(center, {
+        signal, parallelism: worker.size, readSquare, installSquare,
+        releaseMesh: mesh => releaseBuffer(mesh.buffer), onDraw: scheduleDraw,
+    });
+    const { terrain, recentSquares, streamWindow } = streaming;
     const layouts = new Map();
     const actorBufferBounds = new WeakMap();
     const attributes = [["point", 3, 0], ["color", 3, 12], ["texCoord", 2, 24], ["texLayer", 1, 32]]
@@ -490,24 +473,6 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
 
     const uploads = sceneUploadQueue();
     const nextUpload = uploads.next;
-
-    function retainSquare(key, square) {
-        recentSquares.delete(key);
-        recentSquares.set(key, square);
-    }
-
-    function trimSquareCache(active) {
-        for (const key of recentSquares.keys()) {
-            if (recentSquares.size <= MAX_RESIDENT_SQUARES && terrainBytes <= MAX_TERRAIN_BYTES) break;
-            if (active.has(key)) continue;
-            recentSquares.delete(key);
-            const mesh = terrain.get(key);
-            if (!mesh) continue;
-            releaseBuffer(mesh.buffer);
-            terrainBytes -= mesh.bytes;
-            terrain.delete(key);
-        }
-    }
 
     async function installSquare(key, scene, current) {
         const [mx, mz] = scene.square;
@@ -587,13 +552,11 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
                     gl.bufferSubData(gl.ARRAY_BUFFER, start * Float32Array.BYTES_PER_ELEMENT, chunk);
                 }
             }
-            if (existing) releaseBuffer(existing.buffer);
             const bytes = geometry.byteLength + floor.byteLength;
-            terrainBytes += bytes - (existing?.bytes ?? 0);
             const square = { x, z, edge, variantKey, buffer, opaqueEnd, translucentLocations, floor, bounds, bytes,
                 scrollBounds, sceneryAnimations: [],
                 sceneryStarts: animatedLocations.length ? new Map(existing?.sceneryStarts) : new Map() };
-            terrain.set(key, square);
+            streaming.setMesh(key, square);
             installed = true;
             if (animatedLocations.length) {
                 const animationScene = { square: scene.square, planes, types: scene.types, models: scene.models };
@@ -641,7 +604,7 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
         await installSquare(centerKey, center, () => !signal.aborted);
         signal.throwIfAborted();
     } catch (error) {
-        for (const mesh of terrain.values()) releaseBuffer(mesh.buffer);
+        streaming.dispose();
         gl.deleteBuffer(avatarBuffer);
         gl.deleteTexture(texture);
         gl.deleteProgram(program);
@@ -665,10 +628,6 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
     const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
     let local = moveActor(undefined, position, performance.now(), reducedMotion.matches);
     const animations = new Map();
-    let windowKey;
-    let windowRequest = 0;
-    let pendingWindow;
-    let preparingWindow = false;
     let disposed = false;
     let players = new Map();
     let npcs = new Map();
@@ -1024,69 +983,10 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
         }
     }
 
-    async function prepareWindows() {
-        if (preparingWindow) return;
-        preparingWindow = true;
-        try {
-            while (pendingWindow && !disposed && !signal.aborted) {
-                const { mx, mz, request } = pendingWindow;
-                pendingWindow = undefined;
-                const current = () => !disposed && !signal.aborted && request === windowRequest;
-                try {
-                    const incoming = await readWindow(mx, mz, readSquare, recentSquares);
-                    if (!current()) continue;
-                    if (!incoming.has(`${mx},${mz}`)) {
-                        windowKey = undefined;
-                        continue;
-                    }
-                    for (const [key, scene] of incoming) retainSquare(key, scene);
-                    squares = new Map([...activeSquares, ...incoming]);
-                    trimSquareCache(squares);
-                    const ordered = [...incoming].sort(([, a], [, b]) =>
-                        Math.hypot(a.square[0] - mx, a.square[1] - mz) -
-                        Math.hypot(b.square[0] - mx, b.square[1] - mz));
-                    let nextSquare = 0;
-                    const builds = Array.from({ length: Math.min(worker.size, ordered.length) }, async () => {
-                        while (current() && nextSquare < ordered.length) {
-                            const [key, scene] = ordered[nextSquare++];
-                            await installSquare(key, scene, current);
-                            if (current()) scheduleDraw();
-                        }
-                    });
-                    const results = await Promise.allSettled(builds);
-                    const failed = results.find(result => result.status === "rejected");
-                    if (failed) throw failed.reason;
-                    if (!current()) continue;
-                    activeSquares = incoming;
-                    squares = incoming;
-                    trimSquareCache(incoming);
-                    scheduleDraw();
-                } catch (error) {
-                    if (current()) {
-                        trimSquareCache(squares);
-                        windowKey = undefined;
-                        console.warn("Could not load neighboring map squares", error);
-                    }
-                }
-            }
-        } finally {
-            preparingWindow = false;
-        }
-    }
-
-    function streamWindow(next, refresh = false) {
-        const mx = next.x >> 6, mz = next.z >> 6;
-        const key = `${mx},${mz}`;
-        if (!refresh && key === windowKey) return;
-        windowKey = key;
-        pendingWindow = { mx, mz, request: ++windowRequest };
-        void prepareWindows();
-    }
-
     function groundY(x, z) {
         const tileX = Math.floor(x + 0.5), tileZ = Math.floor(z + 0.5);
         const u = x + 0.5 - tileX, v = z + 0.5 - tileZ;
-        const square = squares.get(`${tileX >> 6},${tileZ >> 6}`);
+        const square = streaming.squares.get(`${tileX >> 6},${tileZ >> 6}`);
         const flags = square?.planes[1]?.renderFlags?.[(tileX & 63) * 64 + (tileZ & 63)];
         const mapLevel = level < 3 && (flags & 2) ? level + 1 : level;
         const fallback = square ?? center;
@@ -1120,7 +1020,7 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
         let nextSceneryFrame = Infinity;
         const translucentDraws = [];
         for (const [key, square] of terrain) {
-            if (!squares.has(key)) continue;
+            if (!streaming.squares.has(key)) continue;
             if (Math.abs(position.x - square.x - 32) > 66 ||
                 Math.abs(position.z - square.z - 32) > 66) continue;
             const offsetX = square.x - baseX, offsetZ = square.z - baseZ;
@@ -1159,7 +1059,7 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
         }
         drawActor(local, now, animations, avatarBuffer, avatar.length, [target[0], y, target[2]]);
         for (const player of players.values()) {
-            if (player.level !== level || !squares.has(`${player.x >> 6},${player.z >> 6}`)) continue;
+            if (player.level !== level || !streaming.squares.has(`${player.x >> 6},${player.z >> 6}`)) continue;
             const at = actorPosition(player, now);
             const offset = [at.x - baseX - 31.5, groundY(at.x, at.z), at.z - baseZ - 31.5];
             drawActor(player, now, animations, avatarBuffer, avatar.length, offset, planes);
@@ -1168,7 +1068,7 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
         let interpolatingNpc = false;
         for (const npc of npcs.values()) {
             const mesh = npcMeshes.get(npc.type);
-            if (!mesh?.buffer || npc.level !== level || !squares.has(`${npc.x >> 6},${npc.z >> 6}`)) continue;
+            if (!mesh?.buffer || npc.level !== level || !streaming.squares.has(`${npc.x >> 6},${npc.z >> 6}`)) continue;
             const center = (mesh.size - 1) / 2;
             const at = actorPosition(npc, now);
             const x = at.x + center, z = at.z + center;
@@ -1318,7 +1218,7 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
             const ray = view.ray(px, py);
             let closest = ray.far;
             for (const [key, square] of terrain) {
-                if (!squares.has(key)) continue;
+                if (!streaming.squares.has(key)) continue;
                 const [x, y, z] = ray.eye;
                 const localRay = { ...ray, eye: [x + baseX - square.x, y, z + baseZ - square.z] };
                 const hit = pickTile(square.floor, localRay, closest);
@@ -1336,9 +1236,7 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
             clearTimeout(idleTimer);
             if (frame !== undefined) cancelAnimationFrame(frame);
             observer.disconnect();
-            for (const square of terrain.values()) releaseBuffer(square.buffer);
-            terrain.clear();
-            recentSquares.clear();
+            streaming.dispose();
             releaseBuffer(avatarBuffer);
             for (const animation of animations.values()) releaseAnimation(animation);
             for (const entry of npcMeshes.values()) releaseNpc(entry);
