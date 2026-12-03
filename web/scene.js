@@ -1,5 +1,5 @@
 import { TILE_FACES } from "./floor.js";
-import { cameraView, installOrbit } from "./camera.js";
+import { cameraView, installOrbit, PROJECTION_DEPTH_OFFSET } from "./camera.js";
 
 // A movement update describes a completed 600 ms server tick.
 const STEP_DURATION_MS = 600;
@@ -39,9 +39,15 @@ void main() {
     vec3 oriented = vec3(position.x * facing.x - position.z * facing.y, position.y,
                          position.x * facing.y + position.z * facing.x);
     gl_Position = viewProjection * vec4(oriented + offset, 1.0);
+    layer = floor(texLayer);
+    // Pack the cache face priority in the fractional layer bits. Bias depth
+    // without moving the projected geometry or its texture coordinates.
+    float bias = fract(texLayer) * 0.008;
+    if (bias > 0.0 && gl_Position.w > bias) {
+        gl_Position.z += ${PROJECTION_DEPTH_OFFSET} * bias / (gl_Position.w - bias);
+    }
     shade = mix(color, nextColor, poseBlend);
     uv = texCoord;
-    layer = texLayer;
 }`;
 
 const FRAGMENT = `#version 300 es
@@ -57,7 +63,7 @@ void main() {
     } else {
         vec4 texel = texture(textures, vec3(uv, layer));
         if (texel.a < 0.5) discard;
-        pixel = vec4(texel.rgb * shade, 1.0);
+        pixel = vec4(texel.rgb * shade / texel.a, 1.0);
     }
 }`;
 
@@ -416,7 +422,7 @@ export function makeGeometry(scene, level, layers, height) {
                         const rgb = layer < 0 ? litModelColor(type.recolor[color] ?? color, light)
                             : [textureShade, textureShade, textureShade];
                         vertices.push(points[index], contouredY?.[index / 3] ?? points[index + 1], points[index + 2],
-                            ...rgb, ...uvs[vertex], layer);
+                            ...rgb, ...uvs[vertex], layer + (mesh.facePriorities?.[i / 4] ?? 0) / 8);
                     }
                 }
             }
@@ -501,9 +507,14 @@ function makeTextureArray(gl, size) {
     const texture = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D_ARRAY, texture);
     // Cache 2777 has 216 texture definitions. WebGL 2 guarantees 256 layers.
-    gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 1, gl.RGBA8, size, size, 256);
-    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texStorage3D(gl.TEXTURE_2D_ARRAY, Math.floor(Math.log2(size)) + 1, gl.RGBA8, size, size, 256);
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
     gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    const anisotropy = gl.getExtension("EXT_texture_filter_anisotropic");
+    if (anisotropy) {
+        const max = gl.getParameter(anisotropy.MAX_TEXTURE_MAX_ANISOTROPY_EXT);
+        gl.texParameterf(gl.TEXTURE_2D_ARRAY, anisotropy.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(4, max));
+    }
     return texture;
 }
 
@@ -741,10 +752,13 @@ async function drawScene(canvas, center, position, readSquare, signal, worker) {
         for (let start = 0; start < decoded.length; start += TEXTURES_PER_UPLOAD) {
             await nextUpload();
             if (!current()) return;
-            for (const [id, rgba] of decoded.slice(start, start + TEXTURES_PER_UPLOAD)) {
+            for (const [id, levels] of decoded.slice(start, start + TEXTURES_PER_UPLOAD)) {
                 const layer = nextLayers.get(id);
-                gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, layer, textureSize, textureSize, 1,
-                    gl.RGBA, gl.UNSIGNED_BYTE, rgba);
+                for (const [mip, rgba] of levels.entries()) {
+                    const size = textureSize >> mip;
+                    gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, mip, 0, 0, layer, size, size, 1,
+                        gl.RGBA, gl.UNSIGNED_BYTE, rgba);
+                }
                 layers.set(id, layer);
             }
         }

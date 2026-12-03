@@ -70,11 +70,16 @@ def decode_mesh(data, *, include_skins=False):
     triangles = []
     materials = {}
     flat_faces = {}
+    face_priorities = {}
     if variant == b"\xff\xfd":
         texture_triangles = axes + sx + sy + sz
         simple_selectors = {selector: simple for simple, selector in
                             enumerate(i for i in range(textures) if data[i] == 0)}
     for index, face_type in enumerate(data[face_types:face_types + faces]):
+        if priority == 255:
+            band = data[face_types + faces + index] & 7
+            if band:
+                face_priorities[index] = band
         if face_type == 1:
             a = last + indices.read()
             b = a + indices.read()
@@ -121,6 +126,8 @@ def decode_mesh(data, *, include_skins=False):
     mesh = {"vertices": points, "faces": triangles, "materials": materials}
     if flat_faces:
         mesh["flatFaces"] = flat_faces
+    if face_priorities:
+        mesh["facePriorities"] = face_priorities
     if include_skins:
         mesh["skins"] = list(data[vertex_labels:vertex_labels + vertices]) if vertex_skin else []
     return mesh
