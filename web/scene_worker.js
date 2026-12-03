@@ -71,6 +71,61 @@ async function readNpcModel(type) {
     return response.json();
 }
 
+const sceneryTracks = new Map();
+const MAX_SCENERY_POSE_BYTES = 4 * 1024 * 1024;
+
+function readSceneryTrack(id, shape) {
+    const modelShape = shape === 11 ? 10 : shape >= 5 && shape <= 8 ? 4 : shape;
+    const key = `${id}/${modelShape}`;
+    if (sceneryTracks.has(key)) return sceneryTracks.get(key);
+    const request = fetch(`/scene/loc/${key}/animations.json`).then(response => {
+        if (response.status === 404) return null;
+        if (!response.ok) throw new Error("Scenery animation is unavailable.");
+        return response.json();
+    }).catch(error => {
+        if (sceneryTracks.get(key) === request) sceneryTracks.delete(key);
+        throw error;
+    });
+    sceneryTracks.set(key, request);
+    if (sceneryTracks.size > 16) sceneryTracks.delete(sceneryTracks.keys().next().value);
+    return request;
+}
+
+async function sceneryAnimations({ scene, level, layers, heights, locations }) {
+    const [x, z] = scene.square.map(value => value * 64);
+    const height = (u, v) => squareHeight(heights, level, x + u, z + v, scene);
+    const tracks = [];
+    let bytes = 0;
+    for (const range of locations) {
+        const { index, opaqueCount, translucentCount } = range;
+        const [id, tileX, tileZ, shape, angle, models] = scene.planes[level].locations[index];
+        const track = await readSceneryTrack(id, shape).catch(() => null);
+        if (!track || track.seqId !== scene.types[id].seqId ||
+            models.length !== track.modelIds.length || models.some((model, i) => model !== track.modelIds[i])) continue;
+        const { durations, poses, loopStart, looping, seqRandomStart } = track;
+        if (!durations.length || poses.length !== durations.length ||
+            durations.some(duration => !Number.isFinite(duration) || duration <= 0) ||
+            !Number.isInteger(loopStart) || loopStart < 0 || loopStart >= durations.length) continue;
+        const cost = (opaqueCount + translucentCount) * (poses.length + 1) * Float32Array.BYTES_PER_ELEMENT;
+        if (bytes + cost > MAX_SCENERY_POSE_BYTES) continue;
+        if (poses.some(pose => pose.length !== models.length ||
+            pose.some((vertices, i) => vertices.length !== scene.models[models[i]].vertices.length))) continue;
+        const rest = makeGeometry(scene, level, layers, height, index).geometry;
+        const frames = poses.map(pose => {
+            const animatedModels = Object.create(scene.models);
+            models.forEach((model, i) => { animatedModels[model] = { ...scene.models[model], vertices: pose[i] }; });
+            return makeGeometry({ ...scene, models: animatedModels }, level, layers, height, index);
+        });
+        if (frames.some(frame => frame.opaqueEnd !== opaqueCount ||
+            frame.geometry.length !== opaqueCount + translucentCount)) continue;
+        bytes += cost;
+        tracks.push({ ...range, durations, loopStart, looping, randomStart: seqRandomStart, rest,
+            key: `${id},${tileX},${tileZ},${shape},${angle},${track.seqId}`,
+            frames: frames.map(frame => frame.geometry) });
+    }
+    return tracks;
+}
+
 self.onmessage = async ({ data: { id, operation, payload } }) => {
     try {
         let result;
@@ -84,6 +139,9 @@ self.onmessage = async ({ data: { id, operation, payload } }) => {
             result.textures = textures.map(([id, data]) => [id, textureLevels(data, textureSize)]);
             transfer = [result.geometry.buffer, result.floor.buffer,
                 ...result.textures.flatMap(([, levels]) => levels.map(pixels => pixels.buffer))];
+        } else if (operation === "scenery-animations") {
+            result = await sceneryAnimations(payload);
+            transfer = result.flatMap(track => [track.rest.buffer, ...track.frames.map(frame => frame.buffer)]);
         } else if (operation === "player-animations") {
             result = await loadAnimations("/scene/player-animations.json", "player", { meshes: payload });
         } else if (operation === "npc-animations") {

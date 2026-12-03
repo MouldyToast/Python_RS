@@ -257,85 +257,92 @@ function litModelColor(packed, light) {
     return faceColor((packed & 0xff80) | lightness);
 }
 
-export function makeGeometry(scene, level, layers, height) {
+export function makeGeometry(scene, level, layers, height, onlyPlacement = null) {
     const { heights, colors, underlayCorners, floorTextures, overlays, locations,
         shadowCorners, wallShadowCorners } = scene.planes[level];
     if (heights.length !== 4096 || colors.length !== 4096) throw new Error("Invalid terrain dimensions.");
     const vertices = [];
-    // Include one corner beyond each edge for the centered lighting differences.
-    const stride = 67;
-    const cornerHeights = new Float64Array(stride * stride);
-    const shadows = new Uint8Array(stride * stride);
-    for (const [x, z, strength = 50] of shadowCorners ?? wallShadowCorners ?? []) {
-        const index = (x + 1) * stride + z + 1;
-        shadows[index] = Math.max(shadows[index], strength);
-    }
-    for (let x = -1; x <= 65; x++) {
-        for (let z = -1; z <= 65; z++) {
-            cornerHeights[(x + 1) * stride + z + 1] = height(x, z);
-        }
-    }
-    const cornerHeight = (x, z) => x >= -1 && x <= 65 && z >= -1 && z <= 65
-        ? cornerHeights[(x + 1) * stride + z + 1] : height(x, z);
-    // Reuse the same corner normal for underlays, overlays and textured faces.
-    const lights = new Float32Array(65 * 65);
-    for (let x = 0; x <= 64; x++) {
-        for (let z = 0; z <= 64; z++) {
+    let cornerHeight = height;
+    if (onlyPlacement === null) {
+        // Include one corner beyond each edge for the centered lighting differences.
+        const stride = 67;
+        const cornerHeights = new Float64Array(stride * stride);
+        const shadows = new Uint8Array(stride * stride);
+        for (const [x, z, strength = 50] of shadowCorners ?? wallShadowCorners ?? []) {
             const index = (x + 1) * stride + z + 1;
-            const dx = cornerHeights[index + stride] - cornerHeights[index - stride];
-            const dz = cornerHeights[index + 1] - cornerHeights[index - 1];
-            // Heights increase upward here, so the centered slopes point into the light
-            // when they rise toward positive X or Z. Keep the flat-ground shade at 0.94.
-            const directional = (0.625 * (dx + dz) - 0.25) / Math.hypot(2, dx, dz);
-            const occlusion = (shadows[index - stride] >> 2) + (shadows[index - 1] >> 2) +
-                (shadows[index + stride] >> 3) + (shadows[index + 1] >> 3) +
-                (shadows[index] >> 1);
-            lights[x * 65 + z] = Math.max(0, 1.065 + directional - occlusion / 96);
+            shadows[index] = Math.max(shadows[index], strength);
         }
-    }
-    for (let x = 0; x < 64; x++) {
-        for (let z = 0; z < 64; z++) {
-            const tile = x * 64 + z;
-            const overlay = overlays[tile];
-            const [overlayColor, overlayTexture, shape, rotation] = overlay ?? [null, null, -1, 0];
-            const index = (x + 1) * stride + z + 1;
-            const h00 = cornerHeights[index], h10 = cornerHeights[index + stride];
-            const h11 = cornerHeights[index + stride + 1], h01 = cornerHeights[index + 1];
-            const corner = x * 65 + z;
-            const corners = [corner, corner + 65, corner + 66, corner + 1];
-            const baseHsl = underlayCorners?.[corner];
-            const underlayShades = baseHsl == null ? null :
-                corners.map(index => faceColor(underlayCorners[index] ?? baseHsl));
-            for (const face of TILE_FACES[shape + 1][rotation]) {
-                const layer = layers.get(face.overlay ? overlayTexture : floorTextures[tile]) ?? -1;
-                const color = face.overlay ? overlayColor : colors[tile];
-                if (layer < 0 && color === null) continue;
-                const rgb = layer < 0
-                    ? [color >> 16 & 255, color >> 8 & 255, color & 255].map(value => value / 255)
-                    : [1, 1, 1];
-                const shades = layer < 0 && !face.overlay ? underlayShades : null;
-                const [sw, se, ne, nw] = corners.map((index, vertex) =>
-                    (shades?.[vertex] ?? rgb).map(channel => channel * lights[index]));
-                for (let vertex = 0; vertex < face.corners.length; vertex++) {
-                    const [u, v] = face.corners[vertex];
-                    const [s, t] = face.samples[vertex];
-                    const h = (h00 * (1 - s) + h10 * s) * (1 - t) + (h01 * (1 - s) + h11 * s) * t;
-                    const shade = sw.map((channel, index) =>
-                        (channel * (1 - s) + se[index] * s) * (1 - t) +
-                        (nw[index] * (1 - s) + ne[index] * s) * t);
-                    vertices.push(x + u - 32, h - 1.5, z + v - 32, ...shade, u, v, layer);
+        for (let x = -1; x <= 65; x++) {
+            for (let z = -1; z <= 65; z++) {
+                cornerHeights[(x + 1) * stride + z + 1] = height(x, z);
+            }
+        }
+        // Reuse the same corner normal for underlays, overlays and textured faces.
+        const lights = new Float32Array(65 * 65);
+        for (let x = 0; x <= 64; x++) {
+            for (let z = 0; z <= 64; z++) {
+                const index = (x + 1) * stride + z + 1;
+                const dx = cornerHeights[index + stride] - cornerHeights[index - stride];
+                const dz = cornerHeights[index + 1] - cornerHeights[index - 1];
+                // Heights increase upward here, so the centered slopes point into the light
+                // when they rise toward positive X or Z. Keep the flat-ground shade at 0.94.
+                const directional = (0.625 * (dx + dz) - 0.25) / Math.hypot(2, dx, dz);
+                const occlusion = (shadows[index - stride] >> 2) + (shadows[index - 1] >> 2) +
+                    (shadows[index + stride] >> 3) + (shadows[index + 1] >> 3) +
+                    (shadows[index] >> 1);
+                lights[x * 65 + z] = Math.max(0, 1.065 + directional - occlusion / 96);
+            }
+        }
+        for (let x = 0; x < 64; x++) {
+            for (let z = 0; z < 64; z++) {
+                const tile = x * 64 + z;
+                const overlay = overlays[tile];
+                const [overlayColor, overlayTexture, shape, rotation] = overlay ?? [null, null, -1, 0];
+                const index = (x + 1) * stride + z + 1;
+                const h00 = cornerHeights[index], h10 = cornerHeights[index + stride];
+                const h11 = cornerHeights[index + stride + 1], h01 = cornerHeights[index + 1];
+                const corner = x * 65 + z;
+                const corners = [corner, corner + 65, corner + 66, corner + 1];
+                const baseHsl = underlayCorners?.[corner];
+                const underlayShades = baseHsl == null ? null :
+                    corners.map(index => faceColor(underlayCorners[index] ?? baseHsl));
+                for (const face of TILE_FACES[shape + 1][rotation]) {
+                    const layer = layers.get(face.overlay ? overlayTexture : floorTextures[tile]) ?? -1;
+                    const color = face.overlay ? overlayColor : colors[tile];
+                    if (layer < 0 && color === null) continue;
+                    const rgb = layer < 0
+                        ? [color >> 16 & 255, color >> 8 & 255, color & 255].map(value => value / 255)
+                        : [1, 1, 1];
+                    const shades = layer < 0 && !face.overlay ? underlayShades : null;
+                    const [sw, se, ne, nw] = corners.map((index, vertex) =>
+                        (shades?.[vertex] ?? rgb).map(channel => channel * lights[index]));
+                    for (let vertex = 0; vertex < face.corners.length; vertex++) {
+                        const [u, v] = face.corners[vertex];
+                        const [s, t] = face.samples[vertex];
+                        const h = (h00 * (1 - s) + h10 * s) * (1 - t) + (h01 * (1 - s) + h11 * s) * t;
+                        const shade = sw.map((channel, index) =>
+                            (channel * (1 - s) + se[index] * s) * (1 - t) +
+                            (nw[index] * (1 - s) + ne[index] * s) * t);
+                        vertices.push(x + u - 32, h - 1.5, z + v - 32, ...shade, u, v, layer);
+                    }
                 }
             }
         }
+        cornerHeight = (x, z) => x >= -1 && x <= 65 && z >= -1 && z <= 65
+            ? cornerHeights[(x + 1) * stride + z + 1] : height(x, z);
     }
     const terrainEnd = vertices.length;
     const translucentVertices = [];
     const translucentLocations = [];
+    const animatedLocations = [];
     const wallDisplacements = new Map();
     for (const [id, x, z, shape] of locations) {
         if (shape <= 3) wallDisplacements.set(x * 64 + z, scene.types[id].decorDisplacement ?? 16);
     }
-    for (const [id, x, z, shape, angle, modelIds] of locations) {
+    for (const [index, placement] of locations.entries()) {
+        if (onlyPlacement !== null && index !== onlyPlacement) continue;
+        const [id, x, z, shape, angle, modelIds] = placement;
+        const opaqueStart = vertices.length;
         const translucentStart = translucentVertices.length;
         const type = scene.types[id];
         const [width, length] = angle % 2 ? [type.length, type.width] : [type.width, type.length];
@@ -465,6 +472,10 @@ export function makeGeometry(scene, level, layers, height) {
             }
         }
         const count = translucentVertices.length - translucentStart;
+        if (onlyPlacement === null && type.seqId != null && (vertices.length > opaqueStart || count)) {
+            animatedLocations.push({ index, opaqueStart, opaqueCount: vertices.length - opaqueStart,
+                translucentStart, translucentCount: count });
+        }
         if (count) {
             const center = [0, 0, 0];
             for (let i = translucentStart; i < translucentVertices.length; i += 9) {
@@ -485,7 +496,7 @@ export function makeGeometry(scene, level, layers, height) {
             max[axis] = Math.max(max[axis], value);
         }
     }
-    return { geometry, terrainEnd, opaqueEnd, translucentLocations, bounds: geometry.length ? { min, max } : null };
+    return { geometry, terrainEnd, opaqueEnd, translucentLocations, animatedLocations, bounds: geometry.length ? { min, max } : null };
 }
 
 export function frustumPlanes(matrix) {
@@ -846,7 +857,7 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
         }
         const planes = [];
         planes[level] = plane;
-        const { geometry, floor, bounds, opaqueEnd, translucentLocations, textures: decoded } = await worker.request("terrain", {
+        const { geometry, floor, bounds, opaqueEnd, translucentLocations, animatedLocations, textures: decoded } = await worker.request("terrain", {
             scene: { square: scene.square, planes, types: scene.types, models: scene.models },
             level, layers: nextLayers, heights, textures, textureSize,
         });
@@ -891,14 +902,40 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
             const bytes = geometry.byteLength + floor.byteLength;
             terrainBytes += bytes - (existing?.bytes ?? 0);
             const animatedTexture = Object.keys(scene.textureScrolls ?? {}).length > 0;
-            terrain.set(key, { x, z, edge, variantKey, buffer, opaqueEnd, translucentLocations, floor, bounds, bytes,
-                animatedTexture });
+            const square = { x, z, edge, variantKey, buffer, opaqueEnd, translucentLocations, floor, bounds, bytes,
+                animatedTexture, sceneryAnimations: [] };
+            terrain.set(key, square);
             installed = true;
+            if (animatedLocations.length) {
+                const animationScene = { square: scene.square, planes, types: scene.types, models: scene.models };
+                void worker.request("scenery-animations", { scene: animationScene, level, layers: nextLayers, heights,
+                    locations: animatedLocations }).then(tracks => {
+                    if (signal.aborted || terrain.get(key) !== square) return;
+                    const now = performance.now();
+                    square.sceneryAnimations = tracks.map(track => {
+                        const old = existing?.sceneryAnimations.find(candidate => candidate.key === track.key);
+                        const timeline = animationTrack(track.durations, track.loopStart, null, []);
+                        let phase = 0;
+                        if (track.looping && track.randomStart) {
+                            const index = Math.floor(Math.random() * track.durations.length);
+                            phase = track.durations.slice(0, index).reduce((sum, duration) => sum + duration, 0) +
+                                Math.random() * track.durations[index];
+                        }
+                        return { ...track, timeline, started: old?.started ?? now - phase, shown: -1 };
+                    });
+                    if (readyToDraw) scheduleDraw();
+                }).catch(error => {
+                    if (!signal.aborted) console.warn("Could not prepare scenery animations", error);
+                });
+            }
         } finally {
             if (!installed) releaseBuffer(buffer);
         }
     }
 
+    let frame;
+    let idleTimer;
+    let readyToDraw = false;
     try {
         await installSquare(centerKey, center, () => !signal.aborted);
         signal.throwIfAborted();
@@ -926,8 +963,6 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
     let view;
     const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
     let local = moveActor(undefined, position, performance.now(), reducedMotion.matches);
-    let frame;
-    let idleTimer;
     const animations = new Map();
     let windowKey;
     let windowRequest = 0;
@@ -1338,7 +1373,7 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
         gl.uniform1f(texturePhaseUniform, reducedMotion.matches ? 0 : (now % 2560) / 2560);
         gl.uniform2f(facingUniform, 1, 0);
         const planes = frustumPlanes(view.matrix);
-        let animatedTextureVisible = false;
+        let animationVisible = false;
         const translucentDraws = [];
         for (const [key, square] of terrain) {
             if (!squares.has(key)) continue;
@@ -1346,6 +1381,22 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
                 Math.abs(position.z - square.z - 32) > 66) continue;
             const offsetX = square.x - baseX, offsetZ = square.z - baseZ;
             if (!square.bounds || !squareInFrustum(planes, square.bounds, offsetX, offsetZ)) continue;
+            for (const track of square.sceneryAnimations) {
+                const elapsed = now - track.started;
+                const active = !reducedMotion.matches && (track.looping || elapsed < track.timeline.duration);
+                const index = active ? samplePose(track.timeline, elapsed).index : -1;
+                animationVisible ||= active;
+                if (index === track.shown) continue;
+                const data = index === -1 ? track.rest : track.frames[index];
+                gl.bindBuffer(gl.ARRAY_BUFFER, square.buffer);
+                const stride = Float32Array.BYTES_PER_ELEMENT;
+                if (track.opaqueCount) gl.bufferSubData(gl.ARRAY_BUFFER, track.opaqueStart * stride,
+                    data, 0, track.opaqueCount);
+                if (track.translucentCount) gl.bufferSubData(gl.ARRAY_BUFFER,
+                    (square.opaqueEnd + track.translucentStart) * stride, data, track.opaqueCount,
+                    track.translucentCount);
+                track.shown = index;
+            }
             gl.uniform3f(offsetUniform, offsetX, 0, offsetZ);
             drawBuffer(square.buffer, square.opaqueEnd);
             for (const { start, count, center: [cx, cy, cz] } of square.translucentLocations) {
@@ -1356,7 +1407,7 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
                 translucentDraws.push({ buffer: square.buffer, offsetX, offsetZ, depth,
                     start: square.opaqueEnd + start, count });
             }
-            animatedTextureVisible ||= square.animatedTexture;
+            animationVisible ||= square.animatedTexture;
         }
         drawActor(local, now, animations, avatarBuffer, avatar.length, [target[0], y, target[2]]);
         for (const player of players.values()) {
@@ -1387,13 +1438,13 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
             gl.disable(gl.BLEND);
         }
         void loadNpcPose();
-        return animatedTextureVisible;
+        return animationVisible;
     }
 
     function animate(now) {
         frame = undefined;
-        const animatedTextureVisible = draw(now);
-        if ((animatedTextureVisible && !reducedMotion.matches) || now < local.ends ||
+        const animationVisible = draw(now);
+        if ((animationVisible && !reducedMotion.matches) || now < local.ends ||
             [...players.values(), ...npcs.values()].some(actor => now < actor.ends)) {
             scheduleDraw();
         } else if (!reducedMotion.matches && (animations.size ||
@@ -1412,6 +1463,7 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
         canvas.height = Math.max(1, Math.round(canvas.clientHeight * ratio));
         if (draw(performance.now()) && !reducedMotion.matches) scheduleDraw();
     };
+    readyToDraw = true;
     resize();
     const observer = new ResizeObserver(resize);
     observer.observe(canvas);
