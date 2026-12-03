@@ -5,6 +5,9 @@ const CORNERS = [
     [0.25, 0.25], [0.75, 0.25], [0.75, 0.75], [0.25, 0.75],
 ];
 
+// Inset vertices inherit the height and shade of the corresponding edge midpoint or corner.
+const SURFACE_SAMPLES = [...CORNERS.slice(0, 8), ...[1, 3, 5, 7, 0, 2, 4, 6].map(index => CORNERS[index])];
+
 const SHAPE_VERTICES = [
     [0, 2, 4, 6], [0, 2, 4, 6], [0, 2, 4, 6],
     [0, 2, 4, 6, 5], [0, 2, 4, 6, 5], [0, 2, 4, 6, 5], [0, 2, 4, 6, 5],
@@ -40,11 +43,15 @@ export const TILE_FACES = SHAPE_VERTICES.map((vertices, shape) => (
         const faces = SHAPE_FACES[shape];
         const triangles = [];
         for (let i = 0; i < faces.length; i += 4) {
-            const corners = faces.slice(i + 1, i + 4).map(index => {
-                if (index < 4) return CORNERS[vertices[(index - rotation) & 3]];
-                return CORNERS[rotateExtraVertex(vertices[index], rotation)];
+            const indices = faces.slice(i + 1, i + 4).map(index => {
+                if (index < 4) return vertices[(index - rotation) & 3];
+                return rotateExtraVertex(vertices[index], rotation);
             });
-            triangles.push({ overlay: Boolean(faces[i]), corners });
+            triangles.push({
+                overlay: Boolean(faces[i]),
+                corners: indices.map(index => CORNERS[index]),
+                samples: indices.map(index => SURFACE_SAMPLES[index]),
+            });
         }
         return triangles;
     })

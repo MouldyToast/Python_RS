@@ -254,11 +254,13 @@ export function makeGeometry(scene, level, layers, height) {
                 const shades = layer < 0 && !face.overlay ? underlayShades : null;
                 const [sw, se, ne, nw] = corners.map((index, vertex) =>
                     (shades?.[vertex] ?? rgb).map(channel => channel * lights[index]));
-                for (const [u, v] of face.corners) {
-                    const h = (h00 * (1 - u) + h10 * u) * (1 - v) + (h01 * (1 - u) + h11 * u) * v;
+                for (let vertex = 0; vertex < face.corners.length; vertex++) {
+                    const [u, v] = face.corners[vertex];
+                    const [s, t] = face.samples[vertex];
+                    const h = (h00 * (1 - s) + h10 * s) * (1 - t) + (h01 * (1 - s) + h11 * s) * t;
                     const shade = sw.map((channel, index) =>
-                        (channel * (1 - u) + se[index] * u) * (1 - v) +
-                        (nw[index] * (1 - u) + ne[index] * u) * v);
+                        (channel * (1 - s) + se[index] * s) * (1 - t) +
+                        (nw[index] * (1 - s) + ne[index] * s) * t);
                     vertices.push(x + u - 32, h - 1.5, z + v - 32, ...shade, u, v, layer);
                 }
             }
