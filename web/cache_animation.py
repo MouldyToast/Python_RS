@@ -17,6 +17,10 @@ from web.export_scene import default_avatar, read_group
 
 logger = logging.getLogger(__name__)
 
+ANGLE_SCALE = (360 / 2048) * (math.pi / 180)
+SINE = tuple(int(65536 * math.sin(i * 8 * ANGLE_SCALE)) for i in range(256))
+COSINE = tuple(int(65536 * math.cos(i * 8 * ANGLE_SCALE)) for i in range(256))
+
 
 def frame_tracks(sequence):
     pos = 0
@@ -76,21 +80,27 @@ def skeleton(data):
 def transforms(frame, types, labels):
     count = frame[2]
     values = DeltaReader(frame[3 + count:])
-    last = -1
+    origin = last_origin = -1
     for index, flags in enumerate(frame[3:3 + count]):
+        kind = types[index]
+        if kind == 0:
+            origin = index
         if not flags:
             continue
-        kind = types[index]
-        if kind:
-            for origin in range(index - 1, last, -1):
-                if types[origin] == 0:
-                    yield 0, labels[origin], (0, 0, 0)
-                    break
-        default = 128 if kind == 3 else 0
+        if kind == 0:
+            last_origin = index
+        elif kind in (1, 2, 3) and origin > last_origin:
+            yield 0, labels[origin], (0, 0, 0)
+            last_origin = origin
+        default = 128 if kind in (3, 10) else 0
         yield kind, labels[index], tuple(values.read() if flags & bit else default for bit in (1, 2, 4))
-        last = index
-    if values.offset != len(values.data):
+    if count and values.offset != len(values.data):
         raise ValueError("Unexpected data in movement frame")
+
+
+def fixed_rotation(value):
+    """Apply the signed 32-bit intermediate used before shifting by 16 bits."""
+    return (((value + 0x80000000) & 0xffffffff) - 0x80000000) >> 16
 
 
 def pose(vertices, groups, frame, types, labels):
@@ -104,18 +114,23 @@ def pose(vertices, groups, frame, types, labels):
         elif kind == 1:
             for i in selected:
                 points[i] = [value + move for value, move in zip(points[i], delta)]
-        elif kind in (2, 3):
-            coords = [angle * math.tau / 256 for angle in delta]
-            (sx, sy, sz), (cx, cy, cz) = map(math.sin, coords), map(math.cos, coords)
+        elif kind == 2:
+            ax, ay, az = (angle & 255 for angle in delta)
+            sx, sy, sz = SINE[ax], SINE[ay], SINE[az]
+            cx, cy, cz = COSINE[ax], COSINE[ay], COSINE[az]
             for i in selected:
                 x, y, z = (value - start for value, start in zip(points[i], origin))
-                if kind == 2:
-                    x, y = cz * x + sz * y, cz * y - sz * x
-                    y, z = cx * y - sx * z, sx * y + cx * z
-                    x, z = cy * x + sy * z, cy * z - sy * x
-                else:
-                    x, y, z = (value * scale / 128 for value, scale in zip((x, y, z), delta))
-                points[i] = [round(value + start) for value, start in zip((x, y, z), origin)]
+                if az:
+                    x, y = fixed_rotation(cz * x + sz * y), fixed_rotation(cz * y - sz * x)
+                if ax:
+                    y, z = fixed_rotation(cx * y - sx * z), fixed_rotation(sx * y + cx * z)
+                if ay:
+                    x, z = fixed_rotation(cy * x + sy * z), fixed_rotation(cy * z - sy * x)
+                points[i] = [x + origin[0], y + origin[1], z + origin[2]]
+        elif kind == 3:
+            for i in selected:
+                points[i] = [start + math.trunc((value - start) * scale / 128)
+                             for value, start, scale in zip(points[i], origin, delta)]
     return points
 
 
