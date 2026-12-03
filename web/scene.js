@@ -86,7 +86,7 @@ export async function loadScene(canvas, position, signal, sceneryVars = {}) {
     }
     const size = Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 3) - 1));
     const worker = sceneWorkerPool(signal, size);
-    async function readSquare(mx, mz, required = false) {
+    async function readSquare(mx, mz, required = false, requestSignal) {
         const entry = manifest.squares?.[`${mx},${mz}`];
         const fromCache = manifest.source === "cache";
         if (!fromCache && (!entry || !new RegExp(`^${mx}-${mz}-[a-f0-9]{64}\\.json$`).test(entry.file))) {
@@ -94,7 +94,7 @@ export async function loadScene(canvas, position, signal, sceneryVars = {}) {
             return undefined;
         }
         const url = fromCache ? `/scene/${mx}/${mz}.json` : `/scene/${entry.file}`;
-        const scene = await worker.request("square", { url, required });
+        const scene = await worker.request("square", { url, required }, requestSignal);
         if (!scene) return undefined;
         if (scene.schema !== 5 || scene.revision !== 243 || scene.size !== 64 ||
             scene.square?.[0] !== mx || scene.square?.[1] !== mz) {

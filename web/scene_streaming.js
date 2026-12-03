@@ -1,12 +1,12 @@
 const MAX_RESIDENT_SQUARES = 16;
 const MAX_TERRAIN_BYTES = 128 * 1024 * 1024;
 
-async function readWindow(x, z, readSquare, loaded) {
+async function readWindow(x, z, readSquare, loaded, signal) {
     const candidates = [];
     for (let dx = -1; dx <= 1; dx++) {
         for (let dz = -1; dz <= 1; dz++) {
             const mx = x + dx, mz = z + dz;
-            candidates.push(loaded.get(`${mx},${mz}`) ?? readSquare(mx, mz).catch(error => {
+            candidates.push(loaded.get(`${mx},${mz}`) ?? readSquare(mx, mz, false, signal).catch(error => {
                 if (error.name === "AbortError") throw error;
                 console.warn(`Map square ${mx},${mz} could not be loaded`, error);
                 return undefined;
@@ -28,6 +28,7 @@ export function createSceneStreaming(center, { signal, parallelism, readSquare, 
     let windowRequest = 0;
     let pendingWindow;
     let preparingWindow = false;
+    let windowFetch;
     let disposed = false;
 
     function retainSquare(key, square) {
@@ -57,7 +58,13 @@ export function createSceneStreaming(center, { signal, parallelism, readSquare, 
                 pendingWindow = undefined;
                 const current = () => !disposed && !signal.aborted && request === windowRequest;
                 try {
-                    const incoming = await readWindow(mx, mz, readSquare, recentSquares);
+                    windowFetch = new AbortController();
+                    let incoming;
+                    try {
+                        incoming = await readWindow(mx, mz, readSquare, recentSquares, windowFetch.signal);
+                    } finally {
+                        windowFetch = undefined;
+                    }
                     if (!current()) continue;
                     if (!incoming.has(`${mx},${mz}`)) {
                         windowKey = undefined;
@@ -104,6 +111,7 @@ export function createSceneStreaming(center, { signal, parallelism, readSquare, 
         if (!refresh && key === windowKey) return;
         windowKey = key;
         pendingWindow = { mx, mz, request: ++windowRequest };
+        windowFetch?.abort();
         void prepareWindows();
     }
 
@@ -120,6 +128,7 @@ export function createSceneStreaming(center, { signal, parallelism, readSquare, 
         },
         dispose() {
             disposed = true;
+            windowFetch?.abort();
             pendingWindow = undefined;
             for (const mesh of terrain.values()) releaseMesh(mesh);
             terrain.clear();

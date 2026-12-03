@@ -1,0 +1,63 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { createSceneStreaming } from "../web/scene_streaming.js";
+import { sceneWorkerPool } from "../web/scene_worker_pool.js";
+
+test("a new map window aborts obsolete downloads and installs the latest window", async () => {
+    const staleRequests = [];
+    const installed = [];
+    let resolveWindow;
+    const windowReady = new Promise(resolve => { resolveWindow = resolve; });
+    const streaming = createSceneStreaming({ square: [50, 50] }, {
+        signal: new AbortController().signal,
+        parallelism: 2,
+        readSquare(mx, mz, required, signal) {
+            if (mx < 60) {
+                staleRequests.push(signal);
+                return new Promise((resolve, reject) => {
+                    signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+                });
+            }
+            return Promise.resolve({ square: [mx, mz] });
+        },
+        installSquare(key) { installed.push(key); },
+        releaseMesh() {},
+        onDraw() { if (installed.length === 9) resolveWindow(); },
+    });
+
+    streaming.streamWindow({ x: 51 * 64, z: 50 * 64 });
+    assert.ok(staleRequests.length);
+    streaming.streamWindow({ x: 65 * 64, z: 65 * 64 });
+    await windowReady;
+    assert.ok(staleRequests.every(signal => signal.aborted));
+    assert.equal(installed[0], "65,65");
+    assert.equal(installed.length, 9);
+    streaming.dispose();
+});
+
+test("aborting one square sends its cancellation without stopping the worker", async t => {
+    const messages = [];
+    let worker;
+    const originalWorker = globalThis.Worker;
+    globalThis.Worker = class {
+        constructor() { worker = this; }
+        postMessage(message) { messages.push(message); }
+        terminate() {}
+    };
+    t.after(() => {
+        if (originalWorker === undefined) delete globalThis.Worker;
+        else globalThis.Worker = originalWorker;
+    });
+    const pool = sceneWorkerPool(new AbortController().signal, 1);
+    const controller = new AbortController();
+    const stale = pool.request("square", { url: "/first" }, controller.signal);
+    controller.abort();
+    await assert.rejects(stale, { name: "AbortError" });
+    assert.deepEqual(messages[1], { id: messages[0].id, operation: "cancel" });
+
+    const next = pool.request("square", { url: "/next" });
+    worker.onmessage({ data: { id: messages[0].id, error: "late reply" } });
+    worker.onmessage({ data: { id: messages[2].id, result: "ready" } });
+    assert.equal(await next, "ready");
+    pool.dispose();
+});

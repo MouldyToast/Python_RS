@@ -7,6 +7,7 @@ function sceneWorker(signal) {
         const request = pending.get(id);
         if (!request) return;
         pending.delete(id);
+        request.cleanup();
         if (error) request.reject(new Error(error));
         else request.resolve(result);
     };
@@ -15,7 +16,10 @@ function sceneWorker(signal) {
         failure = error;
         signal.removeEventListener("abort", abort);
         worker.terminate();
-        for (const request of pending.values()) request.reject(error);
+        for (const request of pending.values()) {
+            request.cleanup();
+            request.reject(error);
+        }
         pending.clear();
     }
     const abort = () => stop(new DOMException("Scene closed", "AbortError"));
@@ -23,12 +27,21 @@ function sceneWorker(signal) {
     signal.addEventListener("abort", abort, { once: true });
     if (signal.aborted) abort();
     return {
-        request(operation, payload) {
+        request(operation, payload, requestSignal) {
             if (failure) return Promise.reject(failure);
+            if (requestSignal?.aborted) return Promise.reject(requestSignal.reason);
             return new Promise((resolve, reject) => {
                 const id = ++nextId;
+                const cleanup = () => requestSignal?.removeEventListener("abort", cancel);
+                const cancel = () => {
+                    pending.delete(id);
+                    cleanup();
+                    worker.postMessage({ id, operation: "cancel" });
+                    reject(requestSignal.reason);
+                };
                 worker.postMessage({ id, operation, payload });
-                pending.set(id, { resolve, reject });
+                pending.set(id, { resolve, reject, cleanup });
+                requestSignal?.addEventListener("abort", cancel, { once: true });
             });
         },
         dispose: abort,
@@ -58,7 +71,8 @@ export function sceneWorkerPool(signal, size, createWorker = sceneWorker) {
             const owner = owners.get(actor);
             return owner && !owner.posing && poseJobs < poseConcurrency ? owner.pending : undefined;
         },
-        async request(operation, payload) {
+        async request(operation, payload, requestSignal) {
+            requestSignal?.throwIfAborted();
             const actor = operation === "forget-actor" ? payload
                 : operation === "player-animations" ? "player" : payload?.actor;
             let entry = owners.get(actor);
@@ -80,7 +94,7 @@ export function sceneWorkerPool(signal, size, createWorker = sceneWorker) {
             }
             entry.pending++;
             try {
-                return await entry.worker.request(operation, payload);
+                return await entry.worker.request(operation, payload, requestSignal);
             } finally {
                 entry.pending--;
                 if (pose) {

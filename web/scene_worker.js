@@ -148,7 +148,13 @@ async function sceneryAnimations({ scene, level, layers, heights, locations, scr
     return tracks;
 }
 
+const squareRequests = new Map();
+
 self.onmessage = async ({ data: { id, operation, payload } }) => {
+    if (operation === "cancel") {
+        squareRequests.get(id)?.abort();
+        return;
+    }
     try {
         let result;
         let transfer = [];
@@ -205,9 +211,19 @@ self.onmessage = async ({ data: { id, operation, payload } }) => {
             }
         } else if (operation === "square") {
             const { url, required } = payload;
-            const response = await fetch(url);
-            if (response.ok) result = await response.json();
-            else if (required || response.status !== 404) throw new Error("Scene assets are unavailable.");
+            const controller = new AbortController();
+            squareRequests.set(id, controller);
+            try {
+                const response = await fetch(url, { signal: controller.signal });
+                if (response.ok) result = await response.json();
+                else if (required || response.status !== 404) throw new Error("Scene assets are unavailable.");
+                if (controller.signal.aborted) return;
+            } catch (error) {
+                if (controller.signal.aborted) return;
+                throw error;
+            } finally {
+                squareRequests.delete(id);
+            }
         } else {
             throw new Error("Unknown scene worker operation.");
         }
