@@ -363,6 +363,26 @@ export function squareInFrustum(planes, { min, max }, offsetX, offsetZ) {
     return true;
 }
 
+export function actorBounds(geometry) {
+    let radiusSquared = 0, bottom = Infinity, top = -Infinity;
+    for (let i = 0; i < geometry.length; i += 9) {
+        const x = geometry[i], y = geometry[i + 1], z = geometry[i + 2];
+        radiusSquared = Math.max(radiusSquared, x * x + z * z);
+        bottom = Math.min(bottom, y);
+        top = Math.max(top, y);
+    }
+    return { radius: Math.sqrt(radiusSquared), bottom, top };
+}
+
+export function actorInFrustum(planes, [offsetX, offsetY, offsetZ], first, second = first) {
+    const radius = Math.max(first.radius, second.radius);
+    const bottom = Math.min(first.bottom, second.bottom);
+    const top = Math.max(first.top, second.top);
+    return planes.every(([x, y, z, w]) =>
+        x * offsetX + y * (offsetY + (y < 0 ? bottom : top)) + z * offsetZ + w +
+        radius * Math.hypot(x, z) >= -0.001);
+}
+
 function makeProgram(gl) {
     const program = gl.createProgram();
     try {
@@ -527,6 +547,7 @@ async function drawScene(canvas, center, position, readSquare, signal, worker) {
     const texture = makeTextureArray(gl, textureSize);
     const terrain = new Map();
     const layouts = new Map();
+    const actorBufferBounds = new WeakMap();
     const attributes = [["point", 3, 0], ["color", 3, 12], ["texCoord", 2, 24], ["texLayer", 1, 32]]
         .map(([name, size, offset]) => [gl.getAttribLocation(program, name), size, offset]);
 
@@ -551,6 +572,11 @@ async function drawScene(canvas, center, position, readSquare, signal, worker) {
             gl.bindVertexArray(null);
             layouts.set(target, layout);
         }
+    }
+
+    function uploadActor(buffer, geometry) {
+        actorBufferBounds.set(buffer, actorBounds(geometry));
+        upload(buffer, geometry);
     }
 
     function releaseBuffer(buffer) {
@@ -673,7 +699,7 @@ async function drawScene(canvas, center, position, readSquare, signal, worker) {
         gl.deleteProgram(program);
         throw error;
     }
-    upload(avatarBuffer, avatar);
+    uploadActor(avatarBuffer, avatar);
     const cameraUniform = gl.getUniformLocation(program, "viewProjection");
     const offsetUniform = gl.getUniformLocation(program, "offset");
     const facingUniform = gl.getUniformLocation(program, "facing");
@@ -771,7 +797,7 @@ async function drawScene(canvas, center, position, readSquare, signal, worker) {
                     if (!current()) return;
                     const buffer = gl.createBuffer();
                     buffers.push(buffer);
-                    upload(buffer, geometry);
+                    uploadActor(buffer, geometry);
                 }
             }
             const duration = durations.reduce((sum, length) => sum + length, 0);
@@ -799,13 +825,21 @@ async function drawScene(canvas, center, position, readSquare, signal, worker) {
         }
     }
 
-    function drawActor(actor, now, sequences, buffer, count, npcMesh) {
+    function placeActor(offset, heading, planes, first, second = first) {
+        if (planes && !actorInFrustum(planes, offset, actorBufferBounds.get(first),
+            actorBufferBounds.get(second))) return false;
+        gl.uniform3f(offsetUniform, ...offset);
+        gl.uniform2f(facingUniform, Math.cos(heading), Math.sin(heading));
+        return true;
+    }
+
+    function drawActor(actor, now, sequences, buffer, count, offset, planes, npcMesh) {
         const moving = now < actor.ends;
         const gait = moving ? actor.gait : "idle";
         const name = gait === "run" && !sequences.has("run") ? "walk" : gait;
         const animation = !reducedMotion.matches && sequences.get(name);
         if (!animation) {
-            drawBuffer(buffer, count);
+            if (placeActor(offset, actorHeading(actor, now), planes, buffer)) drawBuffer(buffer, count);
             return;
         }
 
@@ -835,10 +869,11 @@ async function drawScene(canvas, center, position, readSquare, signal, worker) {
             if (!current || !following) {
                 const fallback = current ?? animation.buffers[animation.lastPose] ?? buffer;
                 touchNpcPose(fallback);
-                drawBuffer(fallback, count);
+                if (placeActor(offset, actorHeading(actor, now), planes, fallback)) drawBuffer(fallback, count);
                 return;
             }
         }
+        if (!placeActor(offset, actorHeading(actor, now), planes, current, following)) return;
         let layout = animation.layouts[index];
         if (!layout) {
             layout = gl.createVertexArray();
@@ -888,7 +923,7 @@ async function drawScene(canvas, center, position, readSquare, signal, worker) {
             entry.count = model.geometry.length;
             entry.size = model.size;
             entry.animated = model.animated;
-            upload(entry.buffer, model.geometry);
+            uploadActor(entry.buffer, model.geometry);
             scheduleDraw();
         } catch (error) {
             if (current()) {
@@ -970,7 +1005,7 @@ async function drawScene(canvas, center, position, readSquare, signal, worker) {
                 if (!reserveNpcPoseSpace(bytes)) continue;
                 const buffer = gl.createBuffer();
                 try {
-                    upload(buffer, geometry);
+                    uploadActor(buffer, geometry);
                 } catch (error) {
                     gl.deleteBuffer(buffer);
                     throw error;
@@ -1074,18 +1109,12 @@ async function drawScene(canvas, center, position, readSquare, signal, worker) {
             gl.uniform3f(offsetUniform, offsetX, 0, offsetZ);
             drawBuffer(square.buffer, square.count);
         }
-        gl.uniform3f(offsetUniform, target[0], y, target[2]);
-        const heading = actorHeading(local, now);
-        gl.uniform2f(facingUniform, Math.cos(heading), Math.sin(heading));
-        drawActor(local, now, animations, avatarBuffer, avatar.length);
+        drawActor(local, now, animations, avatarBuffer, avatar.length, [target[0], y, target[2]]);
         for (const player of players.values()) {
             if (player.level !== level || !squares.has(`${player.x >> 6},${player.z >> 6}`)) continue;
             const at = actorPosition(player, now);
-            gl.uniform3f(offsetUniform, at.x - baseX - 31.5, groundY(at.x, at.z),
-                at.z - baseZ - 31.5);
-            const yaw = actorHeading(player, now);
-            gl.uniform2f(facingUniform, Math.cos(yaw), Math.sin(yaw));
-            drawActor(player, now, animations, avatarBuffer, avatar.length);
+            const offset = [at.x - baseX - 31.5, groundY(at.x, at.z), at.z - baseZ - 31.5];
+            drawActor(player, now, animations, avatarBuffer, avatar.length, offset, planes);
         }
         npcPoseDemand.clear();
         for (const npc of npcs.values()) {
@@ -1094,10 +1123,8 @@ async function drawScene(canvas, center, position, readSquare, signal, worker) {
             const center = (mesh.size - 1) / 2;
             const at = actorPosition(npc, now);
             const x = at.x + center, z = at.z + center;
-            gl.uniform3f(offsetUniform, x - baseX - 31.5, groundY(x, z), z - baseZ - 31.5);
-            const yaw = actorHeading(npc, now);
-            gl.uniform2f(facingUniform, Math.cos(yaw), Math.sin(yaw));
-            drawActor(npc, now, mesh.animations, mesh.buffer, mesh.count, mesh);
+            const offset = [x - baseX - 31.5, groundY(x, z), z - baseZ - 31.5];
+            drawActor(npc, now, mesh.animations, mesh.buffer, mesh.count, offset, planes, mesh);
         }
         void loadNpcPose();
     }
