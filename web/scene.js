@@ -692,8 +692,8 @@ export function samplePose(sequence, milliseconds) {
     while (elapsed >= sequence.durations[index]) elapsed -= sequence.durations[index++];
     const next = index + 1 < sequence.durations.length ? index + 1 :
         loops + 1 >= maxLoops ? 0 : loopStart;
-    return { index, next,
-        blend: elapsed / sequence.durations[index] };
+    const frameDuration = sequence.durations[index];
+    return { index, next, blend: elapsed / frameDuration, remaining: frameDuration - elapsed };
 }
 
 function animationTrack(durations, loopStart, maxLoops, buffers) {
@@ -1381,7 +1381,8 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
         gl.uniform1f(texturePhaseUniform, reducedMotion.matches ? 0 : (now % 2560) / 2560);
         gl.uniform2f(facingUniform, 1, 0);
         const planes = frustumPlanes(view.matrix);
-        let animationVisible = false;
+        let animatedTextureVisible = false;
+        let nextSceneryFrame = Infinity;
         const translucentDraws = [];
         for (const [key, square] of terrain) {
             if (!squares.has(key)) continue;
@@ -1394,8 +1395,9 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
                 // Time keeps advancing offscreen, so the first upload on re-entry is the current pose.
                 const elapsed = now - track.started;
                 const active = !reducedMotion.matches && (track.looping || elapsed < track.timeline.duration);
-                const index = active ? samplePose(track.timeline, elapsed).index : -1;
-                animationVisible ||= active;
+                const pose = active ? samplePose(track.timeline, elapsed) : null;
+                const index = pose?.index ?? -1;
+                if (pose) nextSceneryFrame = Math.min(nextSceneryFrame, now + pose.remaining);
                 if (index === track.shown) continue;
                 const data = index === -1 ? track.rest : track.frames[index];
                 gl.bindBuffer(gl.ARRAY_BUFFER, square.buffer);
@@ -1417,7 +1419,7 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
                 translucentDraws.push({ buffer: square.buffer, offsetX, offsetZ, depth,
                     start: square.opaqueEnd + start, count });
             }
-            animationVisible ||= square.animatedTexture;
+            animatedTextureVisible ||= square.animatedTexture;
         }
         drawActor(local, now, animations, avatarBuffer, avatar.length, [target[0], y, target[2]]);
         for (const player of players.values()) {
@@ -1448,19 +1450,21 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
             gl.disable(gl.BLEND);
         }
         void loadNpcPose();
-        return animationVisible;
+        return { animatedTextureVisible, nextSceneryFrame };
     }
 
     function animate(now) {
         frame = undefined;
-        const animationVisible = draw(now);
-        if ((animationVisible && !reducedMotion.matches) || now < local.ends ||
+        const { animatedTextureVisible, nextSceneryFrame } = draw(now);
+        if ((animatedTextureVisible && !reducedMotion.matches) || now < local.ends ||
             [...players.values(), ...npcs.values()].some(actor => now < actor.ends)) {
             scheduleDraw();
-        } else if (!reducedMotion.matches && (animations.size ||
-            [...npcs.values()].some(npc => npcMeshes.get(npc.type)?.animations.size))) {
-            idleTimer = setTimeout(scheduleDraw, 40);
+            return;
         }
+        const actorsAnimate = !reducedMotion.matches && (animations.size ||
+            [...npcs.values()].some(npc => npcMeshes.get(npc.type)?.animations.size));
+        const next = Math.min(nextSceneryFrame, actorsAnimate ? now + 40 : Infinity);
+        if (Number.isFinite(next)) idleTimer = setTimeout(scheduleDraw, Math.max(0, next - performance.now()));
     }
     function scheduleDraw() {
         clearTimeout(idleTimer);
@@ -1471,8 +1475,9 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
         const ratio = Math.min(window.devicePixelRatio, 2);
         canvas.width = Math.max(1, Math.round(canvas.clientWidth * ratio));
         canvas.height = Math.max(1, Math.round(canvas.clientHeight * ratio));
-        if (draw(performance.now()) && !reducedMotion.matches) scheduleDraw();
+        scheduleDraw();
     };
+    reducedMotion.addEventListener("change", scheduleDraw, { signal });
     readyToDraw = true;
     resize();
     const observer = new ResizeObserver(resize);
