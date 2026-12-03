@@ -305,9 +305,16 @@ export function makeGeometry(scene, level, layers, height) {
                         case 2: [mx, mz] = [-mx, -mz]; break;
                         case 3: [mx, mz] = [-mz, mx]; break;
                     }
-                    points.push(cx + (mx * type.resize[0] / 128 + type.offset[0]) / 128 - 32,
+                    mx = mx * type.resize[0] / 128 + type.offset[0];
+                    mz = mz * type.resize[2] / 128 + type.offset[2];
+                    if (shape === 11) {
+                        // Diagonal scenery reuses shape 10 models with an extra eighth turn.
+                        const diagonal = 46340 / 65536;
+                        [mx, mz] = [Math.floor((mx + mz) * diagonal), Math.floor((mz - mx) * diagonal)];
+                    }
+                    points.push(cx + mx / 128 - 32,
                         base - (my * type.resize[1] / 128 + type.offset[1]) / 128 - 1.5,
-                        cz + (mz * type.resize[2] / 128 + type.offset[2]) / 128 - 32);
+                        cz + mz / 128 - 32);
                 }
                 // The world Y flip reverses winding unless the model is also mirrored.
                 const lighting = modelLights(mesh, points, mirrored ? 1 : -1);
