@@ -15,6 +15,7 @@ const TEXTURES_PER_UPLOAD = 4;
 const MAX_NPC_MODEL_REQUESTS = 3;
 const NPC_MODEL_RETRY_MS = 3000;
 const MAX_NPC_POSE_BYTES = 48 * 1024 * 1024;
+const DIAGONAL_ROTATION = 46340 / 65536;
 
 const VERTEX = `#version 300 es
 in vec3 point;
@@ -289,7 +290,14 @@ export function makeGeometry(scene, level, layers, height) {
         const south = z + Math.floor(length / 2), north = z + Math.ceil(length / 2);
         const base = (height(west, south) + height(east, south) +
             height(west, north) + height(east, north)) / 4;
-        const angles = shape === 2 ? [angle + 4, (angle + 1) % 4] : [angle];
+        const reverse = (angle + 2) % 4;
+        let angles = [angle];
+        switch (shape) {
+            case 2: angles = [angle + 4, (angle + 1) % 4]; break;
+            case 6: angles = [angle + 4]; break;
+            case 7: angles = [reverse + 4]; break;
+            case 8: angles = [angle + 4, reverse + 4]; break;
+        }
         for (const orientation of angles) {
             for (const modelId of modelIds) {
                 const mesh = scene.models[modelId];
@@ -302,6 +310,13 @@ export function makeGeometry(scene, level, layers, height) {
                     const my = mesh.vertices[i + 1];
                     let mz = mesh.vertices[i + 2];
                     if (mirrored) mz = -mz;
+                    if (shape >= 6 && shape <= 8) {
+                        // Diagonal decorations turn and shift before their cardinal rotation.
+                        [mx, mz] = [
+                            Math.floor((mx + mz) * DIAGONAL_ROTATION) + 45,
+                            Math.floor((mz - mx) * DIAGONAL_ROTATION) - 45,
+                        ];
+                    }
                     switch (orientation % 4) {
                         case 1: [mx, mz] = [mz, -mx]; break;
                         case 2: [mx, mz] = [-mx, -mz]; break;
@@ -311,8 +326,10 @@ export function makeGeometry(scene, level, layers, height) {
                     mz = Math.trunc(mz * scaleZ / 128) + offsetZ;
                     if (shape === 11) {
                         // Diagonal scenery reuses shape 10 models with an extra eighth turn.
-                        const diagonal = 46340 / 65536;
-                        [mx, mz] = [Math.floor((mx + mz) * diagonal), Math.floor((mz - mx) * diagonal)];
+                        [mx, mz] = [
+                            Math.floor((mx + mz) * DIAGONAL_ROTATION),
+                            Math.floor((mz - mx) * DIAGONAL_ROTATION),
+                        ];
                     }
                     points.push(cx + mx / 128 - 32,
                         base - (Math.trunc(my * scaleY / 128) + offsetY) / 128 - 1.5,
