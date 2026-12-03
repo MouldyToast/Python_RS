@@ -34,6 +34,7 @@ ASSETS = {
     "/camera.js": ("camera.js", "text/javascript; charset=utf-8"),
     "/scene.js": ("scene.js", "text/javascript; charset=utf-8"),
     "/scene_actor.js": ("scene_actor.js", "text/javascript; charset=utf-8"),
+    "/npc_pose_cache.js": ("npc_pose_cache.js", "text/javascript; charset=utf-8"),
     "/scene_geometry.js": ("scene_geometry.js", "text/javascript; charset=utf-8"),
     "/scene_streaming.js": ("scene_streaming.js", "text/javascript; charset=utf-8"),
     "/scene_worker.js": ("scene_worker.js", "text/javascript; charset=utf-8"),
