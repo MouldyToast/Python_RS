@@ -783,6 +783,39 @@ export function selectNpcPoseDemand(jobs) {
     return selected;
 }
 
+export function sceneUploadQueue(requestFrame = requestAnimationFrame, cancelFrame = cancelAnimationFrame) {
+    const ordinary = [];
+    const urgent = [];
+    let frame;
+    let servedUrgent = false;
+
+    function release() {
+        // Interleave urgent NPC uploads with ordinary work so region loading can still finish.
+        const queue = urgent.length && (!ordinary.length || !servedUrgent) ? urgent : ordinary;
+        servedUrgent = queue === urgent;
+        const resolve = queue.shift();
+        frame = ordinary.length || urgent.length ? requestFrame(release) : undefined;
+        resolve();
+    }
+
+    return {
+        next(priority = false) {
+            return new Promise(resolve => {
+                (priority ? urgent : ordinary).push(resolve);
+                if (frame === undefined) {
+                    servedUrgent = false;
+                    frame = requestFrame(release);
+                }
+            });
+        },
+        dispose() {
+            if (frame !== undefined) cancelFrame(frame);
+            frame = undefined;
+            for (const resolve of [...urgent.splice(0), ...ordinary.splice(0)]) resolve();
+        },
+    };
+}
+
 export function npcPoseFallback(current, following, previous, requested, walk, base) {
     return current ?? previous ?? following ?? requested.find(Boolean) ?? walk.find(Boolean) ?? base;
 }
@@ -880,19 +913,8 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
         gl.deleteBuffer(buffer);
     }
 
-    const uploadSlots = [];
-    let uploadFrame;
-    function nextUpload() {
-        return new Promise(resolve => {
-            uploadSlots.push(resolve);
-            if (uploadFrame === undefined) uploadFrame = requestAnimationFrame(releaseUploadSlot);
-        });
-    }
-
-    function releaseUploadSlot() {
-        uploadFrame = uploadSlots.length > 1 ? requestAnimationFrame(releaseUploadSlot) : undefined;
-        uploadSlots.shift()();
-    }
+    const uploads = sceneUploadQueue();
+    const nextUpload = uploads.next;
 
     function retainSquare(key, square) {
         recentSquares.delete(key);
@@ -1270,6 +1292,7 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
         gl.uniform1f(poseBlendUniform, blend);
         gl.drawArrays(gl.TRIANGLES, 0, count / 9);
         gl.uniform1f(poseBlendUniform, 0);
+        return Boolean(npcMesh && current !== following);
     }
 
     function loadVisibleNpcModels(now = performance.now()) {
@@ -1389,7 +1412,8 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
             let uploadedBytes = NPC_POSE_UPLOAD_BYTES_PER_FRAME;
             for (const [frame, geometry] of geometries) {
                 if (uploadedBytes + geometry.byteLength > NPC_POSE_UPLOAD_BYTES_PER_FRAME) {
-                    await nextUpload();
+                    const needed = urgent.has(frame) || npcPoseDemand.get(track)?.urgent.has(frame);
+                    await nextUpload(needed);
                     uploadedBytes = 0;
                 }
                 if (!current()) return;
@@ -1407,6 +1431,7 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
                 residentNpcPoses.set(buffer, { type, track, index: frame, bytes });
                 npcPoseBytes += bytes;
                 uploadedBytes += bytes;
+                if (urgent.has(frame) || npcPoseDemand.get(track)?.urgent.has(frame)) scheduleDraw();
             }
         } catch (error) {
             if (current()) {
@@ -1554,6 +1579,7 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
             drawActor(player, now, animations, avatarBuffer, avatar.length, offset, planes);
         }
         npcPoseDemand.clear();
+        let interpolatingNpc = false;
         for (const npc of npcs.values()) {
             const mesh = npcMeshes.get(npc.type);
             if (!mesh?.buffer || npc.level !== level || !squares.has(`${npc.x >> 6},${npc.z >> 6}`)) continue;
@@ -1566,7 +1592,9 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
                 actorInFrustum(planes, offset, actorBufferBounds.get(mesh.buffer))) {
                 npcDemand(npc, mesh, "walk", walk, now)?.warm.add(0);
             }
-            drawActor(npc, now, mesh.animations, mesh.buffer, mesh.count, offset, planes, mesh);
+            if (drawActor(npc, now, mesh.animations, mesh.buffer, mesh.count, offset, planes, mesh)) {
+                interpolatingNpc = true;
+            }
         }
         if (translucentDraws.length) {
             translucentDraws.sort((a, b) => b.depth - a.depth);
@@ -1580,13 +1608,13 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
             gl.disable(gl.BLEND);
         }
         void loadNpcPose();
-        return { animatedTextureVisible, nextSceneryFrame };
+        return { animatedTextureVisible, interpolatingNpc, nextSceneryFrame };
     }
 
     function animate(now) {
         frame = undefined;
-        const { animatedTextureVisible, nextSceneryFrame } = draw(now);
-        if ((animatedTextureVisible && !reducedMotion.matches) || now < local.ends ||
+        const { animatedTextureVisible, interpolatingNpc, nextSceneryFrame } = draw(now);
+        if (interpolatingNpc || (animatedTextureVisible && !reducedMotion.matches) || now < local.ends ||
             [...players.values(), ...npcs.values()].some(actor => now < actor.ends || now < actor.turnEnds)) {
             scheduleDraw();
             return;
@@ -1718,8 +1746,7 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
             disposed = true;
             worker.dispose();
             npcWorker?.dispose();
-            if (uploadFrame !== undefined) cancelAnimationFrame(uploadFrame);
-            for (const resolve of uploadSlots.splice(0)) resolve();
+            uploads.dispose();
             controls.dispose();
             clearTimeout(idleTimer);
             if (frame !== undefined) cancelAnimationFrame(frame);
