@@ -633,11 +633,22 @@ export function moveActor(previous, next, now, reducedMotion) {
 }
 
 export function samplePose(sequence, milliseconds) {
-    let elapsed = Math.max(0, milliseconds) % sequence.duration;
+    const loopStart = sequence.loopStart ?? 0;
+    let elapsed = Math.max(0, milliseconds);
     let index = 0;
+    if (elapsed >= sequence.duration) {
+        elapsed = (elapsed - sequence.duration) % (sequence.loopDuration ?? sequence.duration);
+        index = loopStart;
+    }
     while (elapsed >= sequence.durations[index]) elapsed -= sequence.durations[index++];
-    return { index, next: (index + 1) % sequence.durations.length,
+    return { index, next: index + 1 < sequence.durations.length ? index + 1 : loopStart,
         blend: elapsed / sequence.durations[index] };
+}
+
+function animationTrack(durations, loopStart, buffers) {
+    const duration = durations.reduce((sum, length) => sum + length, 0);
+    const loopDuration = durations.slice(loopStart).reduce((sum, length) => sum + length, 0);
+    return { durations, duration, loopStart, loopDuration, buffers, layouts: [] };
 }
 
 export function squareHeight(squares, level, x, z, fallback) {
@@ -877,8 +888,10 @@ async function drawScene(canvas, center, position, readSquare, signal, worker) {
 
     function releaseNpcPose(buffer, pose) {
         const { track, index, bytes } = pose;
-        const previous = (index + track.durations.length - 1) % track.durations.length;
-        for (const frame of new Set([index, previous])) {
+        const affected = [index];
+        if (index > 0) affected.push(index - 1);
+        if (index === track.loopStart) affected.push(track.durations.length - 1);
+        for (const frame of affected) {
             if (track.layouts[frame]) gl.deleteVertexArray(track.layouts[frame]);
             delete track.layouts[frame];
         }
@@ -918,7 +931,7 @@ async function drawScene(canvas, center, position, readSquare, signal, worker) {
         return true;
     }
 
-    async function loadSequence(actor, target, name, durations, current) {
+    async function loadSequence(actor, target, name, durations, loopStart, current) {
         const buffers = [];
         try {
             while (buffers.length < durations.length) {
@@ -931,8 +944,7 @@ async function drawScene(canvas, center, position, readSquare, signal, worker) {
                     uploadActor(buffer, geometry);
                 }
             }
-            const duration = durations.reduce((sum, length) => sum + length, 0);
-            target.set(name, { durations, buffers, duration, layouts: [] });
+            target.set(name, animationTrack(durations, loopStart, buffers));
             scheduleDraw();
         } finally {
             if (!target.has(name)) {
@@ -945,8 +957,8 @@ async function drawScene(canvas, center, position, readSquare, signal, worker) {
         try {
             const sequences = await worker.request("player-animations", center.avatar);
             if (!sequences || disposed || signal.aborted) return;
-            for (const { name, durations } of sequences) {
-                await loadSequence("player", animations, name, durations, () => !disposed && !signal.aborted);
+            for (const { name, durations, loopStart } of sequences) {
+                await loadSequence("player", animations, name, durations, loopStart, () => !disposed && !signal.aborted);
                 if (disposed || signal.aborted) return;
             }
         } catch (error) {
@@ -1089,10 +1101,9 @@ async function drawScene(canvas, center, position, readSquare, signal, worker) {
         try {
             const tracks = await worker.request("npc-animations", { type, actor: entry.actor });
             if (!current() || !visibleNpcTypes.has(type)) return;
-            for (const { name, durations } of tracks ?? []) {
+            for (const { name, durations, loopStart } of tracks ?? []) {
                 if (entry.animations.has(name)) continue;
-                const duration = durations.reduce((sum, length) => sum + length, 0);
-                entry.animations.set(name, { durations, duration, buffers: [], layouts: [] });
+                entry.animations.set(name, animationTrack(durations, loopStart, []));
             }
             entry.animationReady = true;
             scheduleDraw();

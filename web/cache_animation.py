@@ -20,22 +20,40 @@ logger = logging.getLogger(__name__)
 
 def frame_tracks(sequence):
     pos = 0
-    fields = {2: 2, 4: 0, 5: 1, 6: 2, 7: 2, 8: 1, 9: 1, 10: 1, 11: 1, 16: 1}
-    while pos < len(sequence) and sequence[pos] != 1:
+    frames = None
+    loop_frames = 0
+    fields = {4: 0, 5: 1, 6: 2, 7: 2, 8: 1, 9: 1, 10: 1, 11: 1, 13: 4, 15: 4, 16: 1, 19: 0}
+    while pos < len(sequence):
         opcode = sequence[pos]
         pos += 1
-        if opcode in (3, 17):
+        if opcode == 0:
+            break
+        if opcode == 1:
+            count = struct.unpack_from(">H", sequence, pos)[0]
+            frames = tuple(struct.unpack_from(f">{count}H", sequence, pos + 2 + block * count * 2)
+                           for block in range(3))
+            pos += 2 + 6 * count
+        elif opcode == 2:
+            loop_frames = struct.unpack_from(">H", sequence, pos)[0]
+            pos += 2
+        elif opcode in (3, 17):
             pos += 1 + sequence[pos]
-        elif opcode == 12:
+        elif opcode in (12, 100):
             pos += 1 + 4 * sequence[pos]
+        elif opcode == 14:
+            count = struct.unpack_from(">H", sequence, pos)[0]
+            pos += 2 + 8 * count
+        elif opcode == 18:
+            pos = sequence.index(0, pos) + 1
         elif opcode in fields:
             pos += fields[opcode]
         else:
-            raise ValueError("Movement sequence has no supported legacy frame track")
-    count = struct.unpack_from(">H", sequence, pos + 1)[0]
-    lengths, files, groups = (struct.unpack_from(f">{count}H", sequence, pos + 3 + block * count * 2)
-                              for block in range(3))
-    return zip(lengths, groups, files)
+            raise ValueError(f"Unsupported revision-243 sequence opcode {opcode}")
+    if frames is None:
+        raise ValueError("Movement sequence has no supported legacy frame track")
+    lengths, files, groups = frames
+    loop_start = len(lengths) - loop_frames if 0 < loop_frames <= len(lengths) else 0
+    return zip(lengths, groups, files), loop_start
 
 
 def skeleton(data):
@@ -135,13 +153,14 @@ def bake_animations(cache, meshes, sequence_ids, *, optional=False):
         if sequence_id not in baked:
             try:
                 durations, poses = [], []
-                for ticks, group, file in frame_tracks(sequences[sequence_id]):
+                track, loop_start = frame_tracks(sequences[sequence_id])
+                for ticks, group, file in track:
                     frame = frames(group)[file]
                     points = pose(vertices, groups, frame, *base(int.from_bytes(frame[:2], "big")))
                     durations.append(max(1, ticks) * 20)
                     poses.append([[value for index in mesh for value in points[index]] for mesh in mesh_indices])
                 if poses:
-                    baked[sequence_id] = {"durations": durations, "poses": poses}
+                    baked[sequence_id] = {"durations": durations, "poses": poses, "loopStart": loop_start}
             except (ValueError, IndexError, KeyError, struct.error):
                 if not optional:
                     raise

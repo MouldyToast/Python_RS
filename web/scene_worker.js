@@ -50,13 +50,14 @@ async function loadAnimations(url, actor, model) {
     for (const name of ["idle", "walk", "run"]) {
         const sequence = data[name];
         if (!sequence) continue;
-        const { durations, poses } = sequence;
+        const { durations, poses, loopStart = 0 } = sequence;
         if (!durations.length || durations.length !== poses.length ||
-            durations.some(duration => !Number.isFinite(duration) || duration <= 0)) {
+            durations.some(duration => !Number.isFinite(duration) || duration <= 0) ||
+            !Number.isInteger(loopStart) || loopStart < 0 || loopStart >= durations.length) {
             throw new Error(`Invalid ${name} animation.`);
         }
         sequences.set(name, poses);
-        tracks.push({ name, durations });
+        tracks.push({ name, durations, loopStart });
     }
     actors.set(actor, { ...model, sequences });
     return tracks;
