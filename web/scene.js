@@ -294,7 +294,9 @@ export function makeGeometry(scene, level, layers, height) {
             for (const modelId of modelIds) {
                 const mesh = scene.models[modelId];
                 const points = [];
-                const mirrored = type.mirror !== (orientation >= 4);
+                const mirrored = type.mirror || (shape === 2 && orientation >= 4);
+                const [scaleX, scaleY, scaleZ] = type.resize;
+                const [offsetX, offsetY, offsetZ] = type.offset;
                 for (let i = 0; i < mesh.vertices.length; i += 3) {
                     let mx = mesh.vertices[i];
                     const my = mesh.vertices[i + 1];
@@ -305,15 +307,15 @@ export function makeGeometry(scene, level, layers, height) {
                         case 2: [mx, mz] = [-mx, -mz]; break;
                         case 3: [mx, mz] = [-mz, mx]; break;
                     }
-                    mx = mx * type.resize[0] / 128 + type.offset[0];
-                    mz = mz * type.resize[2] / 128 + type.offset[2];
+                    mx = Math.trunc(mx * scaleX / 128) + offsetX;
+                    mz = Math.trunc(mz * scaleZ / 128) + offsetZ;
                     if (shape === 11) {
                         // Diagonal scenery reuses shape 10 models with an extra eighth turn.
                         const diagonal = 46340 / 65536;
                         [mx, mz] = [Math.floor((mx + mz) * diagonal), Math.floor((mz - mx) * diagonal)];
                     }
                     points.push(cx + mx / 128 - 32,
-                        base - (my * type.resize[1] / 128 + type.offset[1]) / 128 - 1.5,
+                        base - (Math.trunc(my * scaleY / 128) + offsetY) / 128 - 1.5,
                         cz + mz / 128 - 32);
                 }
                 // The world Y flip reverses winding unless the model is also mirrored.
