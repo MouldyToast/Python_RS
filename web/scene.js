@@ -374,7 +374,7 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null)
         const [scaleX, scaleY, scaleZ] = type.resize;
         const [offsetX, offsetY, offsetZ] = type.offset;
         const contourLimit = type.contourLimit ?? 0;
-        let minModelY = Infinity;
+        let minModelY = 0;
         if (contourLimit) {
             for (const modelId of modelIds) {
                 const coordinates = scene.models[modelId].vertices;
@@ -432,10 +432,10 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null)
                 if (contouredY) {
                     for (let i = 0; i < points.length; i += 3) {
                         contouredY[i / 3] = points[i + 1];
+                        const modelY = (base - 1.5 - points[i + 1]) * 128;
                         let weight = 1;
                         if (contourLimit) {
-                            const modelY = (base - 1.5 - points[i + 1]) * 128;
-                            const ratio = ((modelY * 65536) / minModelY) | 0;
+                            const ratio = ((modelY << 16) / minModelY) | 0;
                             if (ratio >= contourLimit) continue;
                             weight = (contourLimit - ratio) / contourLimit;
                         }
@@ -448,8 +448,10 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null)
                             cornerHeight(tileX + 1, tileZ) * u));
                         const north = Math.ceil(128 * (cornerHeight(tileX, tileZ + 1) * (1 - u) +
                             cornerHeight(tileX + 1, tileZ + 1) * u));
-                        const sampled = Math.ceil(south * (1 - v) + north * v) / 128;
-                        contouredY[i / 3] += (sampled - base) * weight;
+                        const sampled = Math.ceil(south * (1 - v) + north * v);
+                        // The contoured model stores the result as a signed integer in Y-down units.
+                        const vertexY = Math.trunc(modelY + (base * 128 - sampled) * weight);
+                        contouredY[i / 3] = base - 1.5 - vertexY / 128;
                     }
                 }
                 const translucentFaces = [];
