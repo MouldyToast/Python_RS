@@ -15,6 +15,8 @@ const TEXTURES_PER_UPLOAD = 4;
 const MAX_NPC_MODEL_REQUESTS = 3;
 const NPC_MODEL_RETRY_MS = 3000;
 const MAX_NPC_POSE_BYTES = 48 * 1024 * 1024;
+const NPC_POSES_PER_REQUEST = 6;
+const NPC_POSE_UPLOAD_BYTES_PER_FRAME = 256 * 1024;
 const DIAGONAL_ROTATION = 46340 / 65536;
 const WALL_DECOR_DIRECTIONS = [[1, 0], [0, -1], [-1, 0], [0, 1]];
 const DIAGONAL_DECOR_DIRECTIONS = [[1, -1], [-1, -1], [-1, 1], [1, 1]];
@@ -661,6 +663,16 @@ function animationTrack(durations, loopStart, maxLoops, buffers) {
     return { durations, duration, loopStart, loopDuration, maxLoops, buffers, layouts: [] };
 }
 
+export function queueNpcPoseFrames(demand, sequence, sample, canBlend) {
+    if (!sequence.buffers[sample.index]) demand.urgent.add(sample.index);
+    if (!canBlend) return;
+    if (!sequence.buffers[sample.next]) demand.upcoming.add(sample.next);
+    const remaining = sequence.durations[sample.index] * (1 - sample.blend);
+    const following = samplePose(sequence, sample.elapsed + remaining +
+        sequence.durations[sample.next] + 0.001).index;
+    if (!sequence.buffers[following]) demand.upcoming.add(following);
+}
+
 export function squareHeight(squares, level, x, z, fallback) {
     const square = squares.get(`${x >> 6},${z >> 6}`);
     if (square) return square.planes[level].heights[(x & 63) * 64 + (z & 63)] / 128;
@@ -886,6 +898,7 @@ async function drawScene(canvas, center, position, readSquare, signal, worker) {
     let npcPoseRequestOrder = 0;
     const residentNpcPoses = new Map();
     const npcPoseDemand = new Map();
+    const shownNpcPoses = new Map();
 
     function releaseAnimation(animation) {
         for (const layout of animation.layouts) if (layout) gl.deleteVertexArray(layout);
@@ -999,36 +1012,41 @@ async function drawScene(canvas, center, position, readSquare, signal, worker) {
         }
 
         const idleOffset = npcMesh ? actor.id * 53 : 0;
-        const { index, next, blend } = samplePose(animation, moving ? now - actor.gaitSince : now - actor.ends + idleOffset);
+        const elapsed = moving ? now - actor.gaitSince : now - actor.ends + idleOffset;
+        const { index, next, blend } = samplePose(animation, elapsed);
         const current = animation.buffers[index];
         const following = animation.buffers[next];
         if (npcMesh) {
             if (npcMesh.animationReady && !(animation.retryAt > now) &&
                 npcMesh.count * Float32Array.BYTES_PER_ELEMENT <= MAX_NPC_POSE_BYTES) {
                 const canBlend = npcMesh.count * Float32Array.BYTES_PER_ELEMENT * 2 <= MAX_NPC_POSE_BYTES;
-                const key = `${npcMesh.actor}:${name}`;
-                const demand = npcPoseDemand.get(key);
-                if (!current && (!demand || demand.prefetch)) {
-                    npcPoseDemand.set(key, { type: actor.type, entry: npcMesh, name, index,
-                        next: canBlend ? next : undefined, track: animation, prefetch: false });
-                } else if (current && canBlend && !following && !demand) {
-                    npcPoseDemand.set(key, { type: actor.type, entry: npcMesh, name,
-                        index: next, track: animation, prefetch: true });
+                let demand = npcPoseDemand.get(animation);
+                if (!demand) {
+                    demand = { type: actor.type, entry: npcMesh, name, track: animation,
+                        urgent: new Set(), upcoming: new Set() };
+                    npcPoseDemand.set(animation, demand);
                 }
+                queueNpcPoseFrames(demand, animation, { index, next, blend, elapsed }, canBlend);
             }
-            if (current) {
-                animation.lastPose = index;
-                touchNpcPose(current);
-            }
-            if (following) touchNpcPose(following);
             if (!current || !following) {
-                const fallback = current ?? animation.buffers[animation.lastPose] ?? buffer;
-                touchNpcPose(fallback);
-                if (placeActor(offset, actorHeading(actor, now), planes, fallback)) drawBuffer(fallback, count);
+                const shown = shownNpcPoses.get(actor.id);
+                const previous = shown?.track === animation && residentNpcPoses.has(shown.buffer)
+                    ? shown.buffer : undefined;
+                const fallback = current ?? previous ?? buffer;
+                if (placeActor(offset, actorHeading(actor, now), planes, fallback)) {
+                    if (current) shownNpcPoses.set(actor.id, { track: animation, buffer: current });
+                    touchNpcPose(fallback);
+                    drawBuffer(fallback, count);
+                }
                 return;
             }
         }
         if (!placeActor(offset, actorHeading(actor, now), planes, current, following)) return;
+        if (npcMesh) {
+            shownNpcPoses.set(actor.id, { track: animation, buffer: current });
+            touchNpcPose(current);
+            touchNpcPose(following);
+        }
         // The last pose can blend either into the loop tail or back to frame zero.
         const layoutIndex = next === 0 && animation.loopStart ? animation.durations.length : index;
         let layout = animation.layouts[layoutIndex];
@@ -1141,21 +1159,30 @@ async function drawScene(canvas, center, position, readSquare, signal, worker) {
         if (loadingNpcPose || disposed || signal.aborted) return;
         let demand;
         for (const job of npcPoseDemand.values()) {
-            if (!demand || (Number(job.prefetch) < Number(demand.prefetch)) ||
-                (job.prefetch === demand.prefetch &&
+            if (!job.urgent.size && !job.upcoming.size) continue;
+            const priority = Number(job.urgent.size > 0);
+            const selectedPriority = Number(demand?.urgent.size > 0);
+            if (!demand || priority > selectedPriority ||
+                (priority === selectedPriority &&
                     (job.track.lastRequest ?? 0) < (demand.track.lastRequest ?? 0))) demand = job;
         }
         if (!demand) return;
-        const { type, entry, name, index, next, track } = demand;
+        const { type, entry, name, urgent, upcoming, track } = demand;
         track.lastRequest = ++npcPoseRequestOrder;
         const current = () => !disposed && !signal.aborted && visibleNpcTypes.has(type) &&
             npcMeshes.get(type) === entry && entry.animationReady;
         loadingNpcPose = true;
         try {
-            const indices = [...new Set([index, next])].filter(frame => frame !== undefined && !track.buffers[frame]);
+            const indices = [...new Set([...urgent, ...upcoming])]
+                .filter(frame => !track.buffers[frame]).slice(0, NPC_POSES_PER_REQUEST);
+            if (!indices.length) return;
             const geometries = await worker.request("npc-poses", { actor: entry.actor, name, indices });
+            let uploadedBytes = NPC_POSE_UPLOAD_BYTES_PER_FRAME;
             for (const [frame, geometry] of geometries) {
-                await nextUpload();
+                if (uploadedBytes + geometry.byteLength > NPC_POSE_UPLOAD_BYTES_PER_FRAME) {
+                    await nextUpload();
+                    uploadedBytes = 0;
+                }
                 if (!current()) return;
                 const bytes = geometry.byteLength;
                 if (!reserveNpcPoseSpace(bytes)) continue;
@@ -1169,6 +1196,7 @@ async function drawScene(canvas, center, position, readSquare, signal, worker) {
                 track.buffers[frame] = buffer;
                 residentNpcPoses.set(buffer, { type, track, index: frame, bytes });
                 npcPoseBytes += bytes;
+                uploadedBytes += bytes;
             }
         } catch (error) {
             if (current()) {
@@ -1351,12 +1379,16 @@ async function drawScene(canvas, center, position, readSquare, signal, worker) {
                 if (npc.level !== level) continue;
                 const previous = npcs.get(npc.id);
                 const same = previous?.type === npc.type ? previous : undefined;
+                if (!same) shownNpcPoses.delete(npc.id);
                 next.set(npc.id, moveActor(same, npc, now, reducedMotion.matches));
                 types.add(npc.type);
             }
             const changed = next.size !== npcs.size ||
                 [...next].some(([id, actor]) => npcs.get(id) !== actor);
             npcs = next;
+            for (const id of shownNpcPoses.keys()) {
+                if (!next.has(id)) shownNpcPoses.delete(id);
+            }
             for (const type of visibleNpcTypes) {
                 if (types.has(type)) continue;
                 const entry = npcMeshes.get(type);
