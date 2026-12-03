@@ -126,6 +126,67 @@ function sceneWorker(signal) {
     };
 }
 
+export function sceneWorkerPool(signal, size, createWorker = sceneWorker) {
+    const workers = Array.from({ length: size }, () => ({
+        worker: createWorker(signal), pending: 0, actors: 0, posing: false,
+    }));
+    const owners = new Map();
+    const poseConcurrency = Math.min(2, size);
+    let poseJobs = 0;
+
+    function availableWorker() {
+        return workers.reduce((best, entry) => {
+            if (entry.posing !== best.posing) return entry.posing ? best : entry;
+            if (entry.pending !== best.pending) return entry.pending < best.pending ? entry : best;
+            return entry.actors < best.actors ? entry : best;
+        });
+    }
+
+    return {
+        size,
+        poseConcurrency,
+        poseWorkerLoad(actor) {
+            const owner = owners.get(actor);
+            return owner && !owner.posing && poseJobs < poseConcurrency ? owner.pending : undefined;
+        },
+        async request(operation, payload) {
+            const actor = operation === "forget-actor" ? payload
+                : operation === "player-animations" ? "player" : payload?.actor;
+            let entry = owners.get(actor);
+            if (operation === "forget-actor") {
+                if (!entry) return;
+                owners.delete(actor);
+                entry.actors--;
+            } else if (!entry) {
+                entry = availableWorker();
+                if (actor !== undefined) {
+                    owners.set(actor, entry);
+                    entry.actors++;
+                }
+            }
+            const pose = operation === "npc-poses";
+            if (pose) {
+                entry.posing = true;
+                poseJobs++;
+            }
+            entry.pending++;
+            try {
+                return await entry.worker.request(operation, payload);
+            } finally {
+                entry.pending--;
+                if (pose) {
+                    entry.posing = false;
+                    poseJobs--;
+                }
+            }
+        },
+        dispose() {
+            for (const { worker } of workers) worker.dispose();
+            owners.clear();
+        },
+    };
+}
+
 export async function loadScene(canvas, position, signal, sceneryVars = {}) {
     const x = Math.floor(position.x / 64);
     const z = Math.floor(position.z / 64);
@@ -133,7 +194,8 @@ export async function loadScene(canvas, position, signal, sceneryVars = {}) {
     if (manifest.schema !== 5 || manifest.revision !== 243 || manifest.cache !== 2777) {
         throw new Error("Scene assets must use the revision-243 cache.");
     }
-    const worker = sceneWorker(signal);
+    const size = Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 3) - 1));
+    const worker = sceneWorkerPool(signal, size);
     async function readSquare(mx, mz, required = false) {
         const entry = manifest.squares?.[`${mx},${mz}`];
         const fromCache = manifest.source === "cache";
@@ -774,8 +836,11 @@ export function selectNpcPoseDemand(jobs) {
         const priority = job.moving && job.urgent.size ? 3
             : job.warm.size ? 2 : job.urgent.size ? 1 : job.upcoming.size ? 0 : -1;
         if (priority < 0) continue;
+        const load = job.workerLoad ?? 0;
+        const selectedLoad = selected?.workerLoad ?? 0;
         if (priority > selectedPriority || (priority === selectedPriority &&
-                (job.track.lastRequest ?? 0) < (selected.track.lastRequest ?? 0))) {
+                (load < selectedLoad || (load === selectedLoad &&
+                    (job.track.lastRequest ?? 0) < (selected.track.lastRequest ?? 0))))) {
             selected = job;
             selectedPriority = priority;
         }
@@ -863,6 +928,7 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
     let terrainBytes = 0;
     const heightAt = (x, z, fallback, mapLevel) => squareHeight(squares, mapLevel, x, z, fallback);
     const layers = new Map();
+    const assignedLayers = new Map();
     const textureScrolls = new Float32Array(512);
     let textureScrollsDirty = false;
     const avatar = actorGeometry(center.avatar);
@@ -945,14 +1011,17 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
         // A cached mesh can already have better border samples than the current window.
         if (existing?.variantKey === variantKey && (existing.edge & edge) === edge) return;
 
-        const nextLayers = new Map(layers);
         const textures = [];
         for (const [id, data] of Object.entries(scene.textures)) {
             const textureId = Number(id);
-            if (nextLayers.has(textureId) || nextLayers.size === 256) continue;
-            nextLayers.set(textureId, nextLayers.size);
+            if (layers.has(textureId)) continue;
+            if (!assignedLayers.has(textureId)) {
+                if (assignedLayers.size === 256) continue;
+                assignedLayers.set(textureId, assignedLayers.size);
+            }
             textures.push([textureId, data]);
         }
+        const nextLayers = new Map(assignedLayers);
         const heights = new Map();
         for (const [id, neighbor] of recentSquares) {
             const [nx, nz] = neighbor.square;
@@ -975,6 +1044,7 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
             await nextUpload();
             if (!current()) return;
             for (const [id, levels] of decoded.slice(start, start + TEXTURES_PER_UPLOAD)) {
+                if (layers.has(id)) continue;
                 const layer = nextLayers.get(id);
                 for (const [mip, rgba] of levels.entries()) {
                     const size = textureSize >> mip;
@@ -1096,13 +1166,10 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
     let visibleNpcTypes = new Set();
     const npcMeshes = new Map();
     let nextNpcActor = 0;
-    // NPC poses must stay responsive while the scene worker builds map and scenery geometry.
-    let npcWorker;
-    const npcRequests = () => npcWorker ??= sceneWorker(signal);
     let loadingNpcAnimation = false;
     let loadingNpcModels = 0;
     let npcPoseBytes = 0;
-    let loadingNpcPose = false;
+    const loadingNpcPoses = new Set();
     let npcPoseRequestOrder = 0;
     const residentNpcPoses = new Map();
     const npcPoseDemand = new Map();
@@ -1115,8 +1182,7 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
     }
 
     function forgetActor(actor) {
-        const owner = actor === "player" ? worker : npcWorker;
-        if (!disposed && !signal.aborted) void owner?.request("forget-actor", actor).catch(() => {});
+        if (!disposed && !signal.aborted) void worker.request("forget-actor", actor).catch(() => {});
     }
 
     function releaseNpcPose(buffer, pose) {
@@ -1317,7 +1383,7 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
     async function loadNpc(type, entry) {
         const current = () => !disposed && !signal.aborted && npcMeshes.get(type) === entry;
         try {
-            const model = await npcRequests().request("npc", { type, actor: entry.actor });
+            const model = await worker.request("npc", { type, actor: entry.actor });
             if (!current()) return;
             if (!model) {
                 entry.missing = true;
@@ -1369,7 +1435,7 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
         entry.animationRequested = true;
         loadingNpcAnimation = true;
         try {
-            const tracks = await npcRequests().request("npc-animations", { type, actor: entry.actor });
+            const tracks = await worker.request("npc-animations", { type, actor: entry.actor });
             if (!current() || !visibleNpcTypes.has(type)) return;
             for (const { name, durations, loopStart, maxLoops, sequenceId } of tracks ?? []) {
                 if (entry.animations.has(name)) continue;
@@ -1396,19 +1462,24 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
     }
 
     async function loadNpcPose() {
-        if (loadingNpcPose || disposed || signal.aborted) return;
-        const demand = selectNpcPoseDemand(npcPoseDemand.values());
+        if (loadingNpcPoses.size >= worker.poseConcurrency || disposed || signal.aborted) return;
+        const eligible = [];
+        for (const job of npcPoseDemand.values()) {
+            const workerLoad = worker.poseWorkerLoad(job.entry.actor);
+            if (workerLoad !== undefined && !loadingNpcPoses.has(job.track)) eligible.push({ ...job, workerLoad });
+        }
+        const demand = selectNpcPoseDemand(eligible);
         if (!demand) return;
         const { type, entry, name, urgent, upcoming, warm, track } = demand;
         track.lastRequest = ++npcPoseRequestOrder;
         const current = () => !disposed && !signal.aborted && visibleNpcTypes.has(type) &&
             npcMeshes.get(type) === entry && entry.animationReady;
-        loadingNpcPose = true;
+        loadingNpcPoses.add(track);
         try {
             const indices = [...new Set([...urgent, ...warm, ...upcoming])]
                 .filter(frame => !track.buffers[frame]).slice(0, NPC_POSES_PER_REQUEST);
             if (!indices.length) return;
-            const geometries = await npcRequests().request("npc-poses", { actor: entry.actor, name, indices });
+            const geometries = await worker.request("npc-poses", { actor: entry.actor, name, indices });
             let uploadedBytes = NPC_POSE_UPLOAD_BYTES_PER_FRAME;
             for (const [frame, geometry] of geometries) {
                 if (uploadedBytes + geometry.byteLength > NPC_POSE_UPLOAD_BYTES_PER_FRAME) {
@@ -1439,7 +1510,7 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
                 console.warn(`Could not prepare NPC pose ${type}/${name}`, error);
             }
         } finally {
-            loadingNpcPose = false;
+            loadingNpcPoses.delete(track);
             if (current()) scheduleDraw();
         }
     }
@@ -1465,11 +1536,17 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
                     const ordered = [...incoming].sort(([, a], [, b]) =>
                         Math.hypot(a.square[0] - mx, a.square[1] - mz) -
                         Math.hypot(b.square[0] - mx, b.square[1] - mz));
-                    for (const [key, scene] of ordered) {
-                        if (!current()) break;
-                        await installSquare(key, scene, current);
-                        if (current()) scheduleDraw();
-                    }
+                    let nextSquare = 0;
+                    const builds = Array.from({ length: Math.min(worker.size, ordered.length) }, async () => {
+                        while (current() && nextSquare < ordered.length) {
+                            const [key, scene] = ordered[nextSquare++];
+                            await installSquare(key, scene, current);
+                            if (current()) scheduleDraw();
+                        }
+                    });
+                    const results = await Promise.allSettled(builds);
+                    const failed = results.find(result => result.status === "rejected");
+                    if (failed) throw failed.reason;
                     if (!current()) continue;
                     activeSquares = incoming;
                     squares = incoming;
@@ -1607,7 +1684,7 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
             }
             gl.disable(gl.BLEND);
         }
-        void loadNpcPose();
+        for (let slot = 0; slot < worker.poseConcurrency; slot++) void loadNpcPose();
         return { animatedTextureVisible, interpolatingNpc, nextSceneryFrame };
     }
 
@@ -1745,7 +1822,6 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
         dispose() {
             disposed = true;
             worker.dispose();
-            npcWorker?.dispose();
             uploads.dispose();
             controls.dispose();
             clearTimeout(idleTimer);
