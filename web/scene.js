@@ -57,7 +57,7 @@ void main() {
     } else {
         vec4 texel = texture(textures, vec3(uv, layer));
         if (texel.a < 0.5) discard;
-        pixel = vec4(texel.rgb * shade / texel.a, 1.0);
+        pixel = vec4(texel.rgb * shade, 1.0);
     }
 }`;
 
@@ -501,8 +501,8 @@ function makeTextureArray(gl, size) {
     const texture = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D_ARRAY, texture);
     // Cache 2777 has 216 texture definitions. WebGL 2 guarantees 256 layers.
-    gl.texStorage3D(gl.TEXTURE_2D_ARRAY, Math.floor(Math.log2(size)) + 1, gl.RGBA8, size, size, 256);
-    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.NEAREST_MIPMAP_LINEAR);
+    gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 1, gl.RGBA8, size, size, 256);
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
     gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
     return texture;
 }
@@ -741,13 +741,10 @@ async function drawScene(canvas, center, position, readSquare, signal, worker) {
         for (let start = 0; start < decoded.length; start += TEXTURES_PER_UPLOAD) {
             await nextUpload();
             if (!current()) return;
-            for (const [id, levels] of decoded.slice(start, start + TEXTURES_PER_UPLOAD)) {
+            for (const [id, rgba] of decoded.slice(start, start + TEXTURES_PER_UPLOAD)) {
                 const layer = nextLayers.get(id);
-                for (const [mip, rgba] of levels.entries()) {
-                    const size = textureSize >> mip;
-                    gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, mip, 0, 0, layer, size, size, 1,
-                        gl.RGBA, gl.UNSIGNED_BYTE, rgba);
-                }
+                gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, layer, textureSize, textureSize, 1,
+                    gl.RGBA, gl.UNSIGNED_BYTE, rgba);
                 layers.set(id, layer);
             }
         }
