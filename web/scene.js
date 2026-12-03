@@ -216,8 +216,12 @@ function modelLights(mesh, points, winding, ambient = 0, contrast = 0) {
     return (face, vertex) => mesh.flatFaces?.[face] ? faceLights[face] : vertexLights[vertex];
 }
 
+function clampModelLight(light) {
+    return Math.max(2, Math.min(126, Math.floor(light)));
+}
+
 function litModelColor(packed, light) {
-    const lightness = Math.max(2, Math.min(126, Math.round((packed & 127) * light)));
+    const lightness = clampModelLight((packed & 127) * Math.floor(light * 128) / 128);
     return faceColor((packed & 0xff80) | lightness);
 }
 
@@ -396,8 +400,9 @@ export function makeGeometry(scene, level, layers, height) {
                         textureCoordinates(mesh.vertices, face, material.slice(1));
                     for (const [vertex, index] of face.entries()) {
                         const light = lighting(i / 4, index / 3);
+                        const textureShade = clampModelLight(light * 128) / 128;
                         const rgb = layer < 0 ? litModelColor(type.recolor[color] ?? color, light)
-                            : [light, light, light];
+                            : [textureShade, textureShade, textureShade];
                         vertices.push(points[index], points[index + 1], points[index + 2],
                             ...rgb, ...uvs[vertex], layer);
                     }
