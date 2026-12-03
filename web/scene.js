@@ -857,9 +857,15 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
         }
         const planes = [];
         planes[level] = plane;
-        const { geometry, floor, bounds, opaqueEnd, translucentLocations, animatedLocations, textures: decoded } = await worker.request("terrain", {
+        const scrollingLayers = new Set();
+        for (const id of Object.keys(scene.textureScrolls ?? {})) {
+            const layer = nextLayers.get(Number(id));
+            if (layer !== undefined) scrollingLayers.add(layer);
+        }
+        const { geometry, floor, bounds, opaqueEnd, translucentLocations, animatedLocations, scrollBounds,
+            textures: decoded } = await worker.request("terrain", {
             scene: { square: scene.square, planes, types: scene.types, models: scene.models },
-            level, layers: nextLayers, heights, textures, textureSize,
+            level, layers: nextLayers, heights, textures, textureSize, scrollingLayers,
         });
         for (let start = 0; start < decoded.length; start += TEXTURES_PER_UPLOAD) {
             await nextUpload();
@@ -901,16 +907,15 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
             if (existing) releaseBuffer(existing.buffer);
             const bytes = geometry.byteLength + floor.byteLength;
             terrainBytes += bytes - (existing?.bytes ?? 0);
-            const animatedTexture = Object.keys(scene.textureScrolls ?? {}).length > 0;
             const square = { x, z, edge, variantKey, buffer, opaqueEnd, translucentLocations, floor, bounds, bytes,
-                animatedTexture, sceneryAnimations: [],
+                scrollBounds, sceneryAnimations: [],
                 sceneryStarts: animatedLocations.length ? new Map(existing?.sceneryStarts) : new Map() };
             terrain.set(key, square);
             installed = true;
             if (animatedLocations.length) {
                 const animationScene = { square: scene.square, planes, types: scene.types, models: scene.models };
                 void worker.request("scenery-animations", { scene: animationScene, level, layers: nextLayers, heights,
-                    locations: animatedLocations }).then(tracks => {
+                    locations: animatedLocations, scrollingLayers }).then(tracks => {
                     if (signal.aborted || terrain.get(key) !== square) return;
                     const now = performance.now();
                     square.sceneryAnimations = tracks.map(track => {
@@ -925,8 +930,13 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
                         return { ...track, timeline, started: previousStart ?? now - phase, shown: -1 };
                     });
                     square.sceneryStarts = new Map(square.sceneryAnimations.map(track => [track.key, track.started]));
-                    for (const { bounds } of tracks) {
+                    for (const { bounds, usesScrollingTexture } of tracks) {
+                        if (usesScrollingTexture && !square.scrollBounds) square.scrollBounds = structuredClone(bounds);
                         for (let axis = 0; axis < 3; axis++) {
+                            if (usesScrollingTexture) {
+                                square.scrollBounds.min[axis] = Math.min(square.scrollBounds.min[axis], bounds.min[axis]);
+                                square.scrollBounds.max[axis] = Math.max(square.scrollBounds.max[axis], bounds.max[axis]);
+                            }
                             square.bounds.min[axis] = Math.min(square.bounds.min[axis], bounds.min[axis]);
                             square.bounds.max[axis] = Math.max(square.bounds.max[axis], bounds.max[axis]);
                         }
@@ -1419,7 +1429,8 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
                 translucentDraws.push({ buffer: square.buffer, offsetX, offsetZ, depth,
                     start: square.opaqueEnd + start, count });
             }
-            animatedTextureVisible ||= square.animatedTexture;
+            animatedTextureVisible ||= square.scrollBounds !== null &&
+                squareInFrustum(planes, square.scrollBounds, offsetX, offsetZ);
         }
         drawActor(local, now, animations, avatarBuffer, avatar.length, [target[0], y, target[2]]);
         for (const player of players.values()) {

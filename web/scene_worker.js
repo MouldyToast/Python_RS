@@ -91,7 +91,20 @@ function readSceneryTrack(id, shape) {
     return request;
 }
 
-async function sceneryAnimations({ scene, level, layers, heights, locations }) {
+function scrollingGeometryBounds(geometry, scrollingLayers) {
+    if (!scrollingLayers?.size) return null;
+    const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
+    for (let i = 0; i < geometry.length; i += 9) {
+        if (!scrollingLayers.has(Math.floor(geometry[i + 8]))) continue;
+        for (let axis = 0; axis < 3; axis++) {
+            min[axis] = Math.min(min[axis], geometry[i + axis]);
+            max[axis] = Math.max(max[axis], geometry[i + axis]);
+        }
+    }
+    return min[0] === Infinity ? null : { min, max };
+}
+
+async function sceneryAnimations({ scene, level, layers, heights, locations, scrollingLayers }) {
     const [x, z] = scene.square.map(value => value * 64);
     const height = (u, v) => squareHeight(heights, level, x + u, z + v, scene);
     const tracks = [];
@@ -128,7 +141,7 @@ async function sceneryAnimations({ scene, level, layers, heights, locations }) {
         }
         bytes += cost;
         tracks.push({ ...range, durations, loopStart, looping, randomStart: seqRandomStart, bounds,
-            rest: rest.geometry,
+            rest: rest.geometry, usesScrollingTexture: scrollingGeometryBounds(rest.geometry, scrollingLayers) !== null,
             key: `${baseId},${tileX},${tileZ},${shape},${angle},${track.seqId}`,
             frames: frames.map(frame => frame.geometry) });
     }
@@ -140,11 +153,12 @@ self.onmessage = async ({ data: { id, operation, payload } }) => {
         let result;
         let transfer = [];
         if (operation === "terrain") {
-            const { scene, level, layers, heights, textures, textureSize } = payload;
+            const { scene, level, layers, heights, textures, textureSize, scrollingLayers } = payload;
             const [x, z] = scene.square.map(value => value * 64);
             result = makeGeometry(scene, level, layers,
                 (u, v) => squareHeight(heights, level, x + u, z + v, scene));
             result.floor = result.geometry.slice(0, result.terrainEnd);
+            result.scrollBounds = scrollingGeometryBounds(result.geometry, scrollingLayers);
             result.textures = textures.map(([id, data]) => [id, textureLevels(data, textureSize)]);
             transfer = [result.geometry.buffer, result.floor.buffer,
                 ...result.textures.flatMap(([, levels]) => levels.map(pixels => pixels.buffer))];
