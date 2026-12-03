@@ -167,7 +167,7 @@ def bake_animations(cache, meshes, sequence_ids, *, optional=False):
                 if poses:
                     baked[sequence_id] = {
                         "durations": durations, "poses": poses, "loopStart": loop_start, "maxLoops": max_loops,
-                        "looping": looping,
+                        "looping": looping, "sequenceId": sequence_id,
                     }
             except (ValueError, IndexError, KeyError, struct.error):
                 if not optional:

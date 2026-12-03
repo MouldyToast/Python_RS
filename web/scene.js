@@ -723,6 +723,11 @@ export function npcMovementTrack(actor, heading, sequences) {
     return sequences.has(walk) ? walk : "idle";
 }
 
+export function npcSequenceClock(previous, sequence, now, initialIdleOffset = 0) {
+    if (previous?.sequence === sequence) return previous;
+    return { sequence, started: now - (previous ? 0 : initialIdleOffset) };
+}
+
 export function samplePose(sequence, milliseconds) {
     const loopStart = sequence.loopStart ?? 0;
     let elapsed = Math.max(0, milliseconds);
@@ -1077,6 +1082,7 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
     const residentNpcPoses = new Map();
     const npcPoseDemand = new Map();
     const shownNpcPoses = new Map();
+    const npcSequenceClocks = new Map();
 
     function releaseAnimation(animation) {
         for (const layout of animation.layouts) if (layout) gl.deleteVertexArray(layout);
@@ -1204,10 +1210,15 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
             return;
         }
 
-        const idleOffset = npcMesh ? actor.id * 53 : 0;
-        const elapsed = moving ? now - actor.gaitSince
-            : name === "idle" ? now - Math.max(actor.ends, actor.turnEnds ?? actor.ends) + idleOffset
-                : now - actor.turnStarted;
+        let elapsed;
+        if (npcMesh) {
+            const clock = npcSequenceClock(npcSequenceClocks.get(actor.id), animation.sequenceId ?? name,
+                now, name === "idle" ? actor.id * 53 : 0);
+            npcSequenceClocks.set(actor.id, clock);
+            elapsed = now - clock.started;
+        } else {
+            elapsed = moving ? now - actor.gaitSince : now - actor.ends;
+        }
         const { index, next, blend } = samplePose(animation, elapsed);
         const current = animation.buffers[index];
         const following = animation.buffers[next];
@@ -1333,9 +1344,11 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
         try {
             const tracks = await worker.request("npc-animations", { type, actor: entry.actor });
             if (!current() || !visibleNpcTypes.has(type)) return;
-            for (const { name, durations, loopStart, maxLoops } of tracks ?? []) {
+            for (const { name, durations, loopStart, maxLoops, sequenceId } of tracks ?? []) {
                 if (entry.animations.has(name)) continue;
-                entry.animations.set(name, animationTrack(durations, loopStart, maxLoops, []));
+                const track = animationTrack(durations, loopStart, maxLoops, []);
+                track.sequenceId = sequenceId;
+                entry.animations.set(name, track);
             }
             entry.animationReady = true;
             scheduleDraw();
@@ -1632,7 +1645,10 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
                 if (npc.level !== level) continue;
                 const previous = npcs.get(npc.id);
                 const same = previous?.type === npc.type ? previous : undefined;
-                if (!same) shownNpcPoses.delete(npc.id);
+                if (!same) {
+                    shownNpcPoses.delete(npc.id);
+                    npcSequenceClocks.delete(npc.id);
+                }
                 next.set(npc.id, moveActor(same, npc, now, reducedMotion.matches));
                 types.add(npc.type);
             }
@@ -1641,6 +1657,9 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
             npcs = next;
             for (const id of shownNpcPoses.keys()) {
                 if (!next.has(id)) shownNpcPoses.delete(id);
+            }
+            for (const id of npcSequenceClocks.keys()) {
+                if (!next.has(id)) npcSequenceClocks.delete(id);
             }
             for (const type of visibleNpcTypes) {
                 if (types.has(type)) continue;

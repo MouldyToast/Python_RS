@@ -48,7 +48,7 @@ async function loadAnimations(url, actor, model) {
     const sequences = new Map();
     const tracks = [];
     for (const [name, sequence] of Object.entries(data)) {
-        const { durations, poses, loopStart = 0, maxLoops = null } = sequence;
+        const { durations, poses, loopStart = 0, maxLoops = null, sequenceId } = sequence;
         if (!durations.length || durations.length !== poses.length ||
             durations.some(duration => !Number.isFinite(duration) || duration <= 0) ||
             !Number.isInteger(loopStart) || loopStart < 0 || loopStart >= durations.length ||
@@ -56,7 +56,7 @@ async function loadAnimations(url, actor, model) {
             throw new Error(`Invalid ${name} animation.`);
         }
         sequences.set(name, poses);
-        tracks.push({ name, durations, loopStart, maxLoops });
+        tracks.push({ name, durations, loopStart, maxLoops, sequenceId });
     }
     actors.set(actor, { ...model, sequences });
     return tracks;
