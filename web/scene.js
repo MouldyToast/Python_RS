@@ -367,8 +367,10 @@ export function makeGeometry(scene, level, layers, height) {
                 }
                 // The world Y flip reverses winding unless the model is also mirrored.
                 const lighting = modelLights(mesh, points, mirrored ? 1 : -1, type.ambient, type.contrast);
-                if (type.contourGround || contourLimit) {
+                const contouredY = type.contourGround || contourLimit ? new Float64Array(points.length / 3) : null;
+                if (contouredY) {
                     for (let i = 0; i < points.length; i += 3) {
+                        contouredY[i / 3] = points[i + 1];
                         let weight = 1;
                         if (contourLimit) {
                             const modelY = (base - 1.5 - points[i + 1]) * 128;
@@ -386,7 +388,7 @@ export function makeGeometry(scene, level, layers, height) {
                         const north = Math.ceil(128 * (cornerHeight(tileX, tileZ + 1) * (1 - u) +
                             cornerHeight(tileX + 1, tileZ + 1) * u));
                         const sampled = Math.ceil(south * (1 - v) + north * v) / 128;
-                        points[i + 1] += (sampled - base) * weight;
+                        contouredY[i / 3] += (sampled - base) * weight;
                     }
                 }
                 for (let i = 0; i < mesh.faces.length; i += 4) {
@@ -397,13 +399,13 @@ export function makeGeometry(scene, level, layers, height) {
                     const layer = layers.get(textureId) ?? -1;
                     const face = [a, b, c];
                     const uvs = layer < 0 ? [[0, 0], [0, 0], [0, 0]] :
-                        textureCoordinates(mesh.vertices, face, material.slice(1));
+                        textureCoordinates(points, face, material.slice(1));
                     for (const [vertex, index] of face.entries()) {
                         const light = lighting(i / 4, index / 3);
                         const textureShade = clampModelLight(light * 128) / 128;
                         const rgb = layer < 0 ? litModelColor(type.recolor[color] ?? color, light)
                             : [textureShade, textureShade, textureShade];
-                        vertices.push(points[index], points[index + 1], points[index + 2],
+                        vertices.push(points[index], contouredY?.[index / 3] ?? points[index + 1], points[index + 2],
                             ...rgb, ...uvs[vertex], layer);
                     }
                 }
