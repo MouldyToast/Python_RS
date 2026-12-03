@@ -18,6 +18,7 @@ const MAX_NPC_POSE_BYTES = 48 * 1024 * 1024;
 const DIAGONAL_ROTATION = 46340 / 65536;
 const WALL_DECOR_DIRECTIONS = [[1, 0], [0, -1], [-1, 0], [0, 1]];
 const DIAGONAL_DECOR_DIRECTIONS = [[1, -1], [-1, -1], [-1, 1], [1, 1]];
+const TEXTURE_SEAM_EDGES = [[1, 0], [2, 1], [0, 2], [0, 1], [1, 2], [2, 0]];
 
 const VERTEX = `#version 300 es
 in vec3 point;
@@ -153,7 +154,7 @@ async function readWindow(x, z, readSquare, loaded) {
         .map(square => [square.square.join(","), square]));
 }
 
-function textureCoordinates(vertices, face, mapping) {
+function textureCoordinates(vertices, face, mapping, mirrored) {
     const [p, m, n] = mapping.map(index => vertices.slice(index * 3, index * 3 + 3));
     const axisU = m.map((value, axis) => value - p[axis]);
     const axisV = n.map((value, axis) => value - p[axis]);
@@ -161,11 +162,20 @@ function textureCoordinates(vertices, face, mapping) {
     const uu = dot(axisU, axisU), vv = dot(axisV, axisV), uv = dot(axisU, axisV);
     const det = uu * vv - uv * uv;
     if (!det) return [[0, 0], [1, 0], [0, 1]];
-    return face.map(offset => {
+    const coordinates = face.map(offset => {
         const delta = p.map((value, axis) => vertices[offset + axis] - value);
         const du = dot(axisU, delta), dv = dot(axisV, delta);
         return [(du * vv - dv * uv) / det, (dv * uu - du * uv) / det];
     });
+    // Mirroring reverses cache face order. Keep that order for seam corrections
+    // while retaining the coordinates at the corresponding rendered vertices.
+    for (const [first, second] of TEXTURE_SEAM_EDGES) {
+        const a = mirrored ? 2 - first : first;
+        const b = mirrored ? 2 - second : second;
+        const span = coordinates[a][0] - coordinates[b][0];
+        if (span > 0.99 && span < 1.1) coordinates[a][0] = 1;
+    }
+    return coordinates;
 }
 
 const palette = new Map();
@@ -399,7 +409,7 @@ export function makeGeometry(scene, level, layers, height) {
                     const layer = layers.get(textureId) ?? -1;
                     const face = [a, b, c];
                     const uvs = layer < 0 ? [[0, 0], [0, 0], [0, 0]] :
-                        textureCoordinates(points, face, material.slice(1));
+                        textureCoordinates(points, face, material.slice(1), mirrored);
                     for (const [vertex, index] of face.entries()) {
                         const light = lighting(i / 4, index / 3);
                         const textureShade = clampModelLight(light * 128) / 128;
