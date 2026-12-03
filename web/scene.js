@@ -229,7 +229,10 @@ export function makeGeometry(scene, level, layers, height) {
         for (let z = 0; z <= 64; z++) {
             const dx = height(x + 1, z) - height(x - 1, z);
             const dz = height(x, z + 1) - height(x, z - 1);
-            lights[x * 65 + z] = 0.78 + (0.32 + 0.18 * (dx + dz)) / Math.hypot(2, dx, dz);
+            // Heights increase upward here, so the centered slopes point into the light
+            // when they rise toward positive X or Z. Keep the flat-ground shade at 0.94.
+            const directional = (0.625 * (dx + dz) - 0.25) / Math.hypot(2, dx, dz);
+            lights[x * 65 + z] = 1.065 + directional;
         }
     }
     for (let x = 0; x < 64; x++) {
