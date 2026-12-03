@@ -269,8 +269,11 @@ export function makeGeometry(scene, level, layers, height) {
         const type = scene.types[id];
         const [width, length] = angle % 2 ? [type.length, type.width] : [type.width, type.length];
         const cx = x + width / 2, cz = z + length / 2;
-        const base = (height(x, z) + height(x + width, z) +
-            height(x, z + length) + height(x + width, z + length)) / 4;
+        // Sample the grid points around the center of the rotated footprint.
+        const west = x + Math.floor(width / 2), east = x + Math.ceil(width / 2);
+        const south = z + Math.floor(length / 2), north = z + Math.ceil(length / 2);
+        const base = (height(west, south) + height(east, south) +
+            height(west, north) + height(east, north)) / 4;
         const angles = shape === 2 ? [angle + 4, (angle + 1) % 4] : [angle];
         for (const orientation of angles) {
             for (const modelId of modelIds) {
@@ -278,7 +281,9 @@ export function makeGeometry(scene, level, layers, height) {
                 const points = [];
                 const mirrored = type.mirror !== (orientation >= 4);
                 for (let i = 0; i < mesh.vertices.length; i += 3) {
-                    let [mx, my, mz] = mesh.vertices.slice(i, i + 3);
+                    let mx = mesh.vertices[i];
+                    const my = mesh.vertices[i + 1];
+                    let mz = mesh.vertices[i + 2];
                     if (mirrored) mz = -mz;
                     switch (orientation % 4) {
                         case 1: [mx, mz] = [mz, -mx]; break;
