@@ -74,9 +74,9 @@ async function readNpcModel(type) {
 const sceneryTracks = new Map();
 const MAX_SCENERY_POSE_BYTES = 4 * 1024 * 1024;
 
-function readSceneryTrack(id, shape) {
+function readSceneryTrack(id, shape, variantId) {
     const modelShape = shape === 11 ? 10 : shape >= 5 && shape <= 8 ? 4 : shape;
-    const key = `${id}/${modelShape}`;
+    const key = variantId === undefined ? `${id}/${modelShape}` : `${id}/${modelShape}/${variantId}`;
     if (sceneryTracks.has(key)) return sceneryTracks.get(key);
     const request = fetch(`/scene/loc/${key}/animations.json`).then(response => {
         if (response.status === 404) return null;
@@ -112,8 +112,10 @@ async function sceneryAnimations({ scene, level, layers, heights, locations, scr
     for (const range of locations) {
         const { index, opaqueCount, translucentCount } = range;
         const [id, tileX, tileZ, shape, angle, models, baseId = id] = scene.planes[level].locations[index];
-        const track = await readSceneryTrack(id, shape).catch(() => null);
-        if (!track || track.seqId !== scene.types[id].seqId ||
+        const ownSequence = scene.types[id].seqId;
+        const track = await (ownSequence != null ? readSceneryTrack(id, shape)
+            : readSceneryTrack(baseId, shape, id)).catch(() => null);
+        if (!track || track.seqId !== (ownSequence ?? scene.types[baseId].seqId) ||
             models.length !== track.modelIds.length || models.some((model, i) => model !== track.modelIds[i])) continue;
         const { durations, poses, loopStart, looping, seqRandomStart } = track;
         if (!durations.length || poses.length !== durations.length ||

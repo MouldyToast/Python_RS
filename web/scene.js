@@ -336,16 +336,17 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null)
     const translucentLocations = [];
     const animatedLocations = [];
     const wallDisplacements = new Map();
-    for (const [id, x, z, shape] of locations) {
-        if (shape <= 3) wallDisplacements.set(x * 64 + z, scene.types[id].decorDisplacement ?? 16);
+    for (const [id, x, z, shape, , , baseId = id] of locations) {
+        if (shape <= 3) wallDisplacements.set(x * 64 + z, (scene.types[baseId] ?? scene.types[id]).decorDisplacement ?? 16);
     }
     for (const [index, placement] of locations.entries()) {
         if (onlyPlacement !== null && index !== onlyPlacement) continue;
-        const [id, x, z, shape, angle, modelIds] = placement;
+        const [id, x, z, shape, angle, modelIds, baseId = id] = placement;
         const opaqueStart = vertices.length;
         const translucentStart = translucentVertices.length;
         const type = scene.types[id];
-        const [width, length] = angle % 2 ? [type.length, type.width] : [type.width, type.length];
+        const footprint = scene.types[baseId] ?? type;
+        const [width, length] = angle % 2 ? [footprint.length, footprint.width] : [footprint.width, footprint.length];
         const centerX = x + width / 2, centerZ = z + length / 2;
         let cx = centerX, cz = centerZ;
         if (shape === 5 || shape === 6 || shape === 8) {
@@ -472,7 +473,7 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null)
             }
         }
         const count = translucentVertices.length - translucentStart;
-        if (onlyPlacement === null && type.seqId != null && (vertices.length > opaqueStart || count)) {
+        if (onlyPlacement === null && (type.seqId ?? footprint.seqId) != null && (vertices.length > opaqueStart || count)) {
             animatedLocations.push({ index, opaqueStart, opaqueCount: vertices.length - opaqueStart,
                 translucentStart, translucentCount: count });
         }

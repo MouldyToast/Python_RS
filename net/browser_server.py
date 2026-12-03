@@ -296,19 +296,27 @@ class CacheScenes:
         fields = json.dumps((npc.models, sequences), separators=(",", ":"))
         return self._cached_asset(f"npc-animations:{type_id}:{fields}", self._npc_animations, npc, sequences)
 
-    def _cached_loc_animations(self, loc_id, model_shape):
+    def _cached_loc_animations(self, loc_id, model_shape, variant_id=None):
         from web.cache_location import decode_location_model
 
         raw = self.builder.loc_defs.get(loc_id)
         if raw is None:
             return None
         loc = decode_location_model(raw)
-        seq_id = loc["seqId"]
-        model_ids = loc["models"].get(model_shape)
+        model_type = loc
+        if variant_id is not None:
+            multiloc = loc["multiloc"]
+            if (multiloc is None or variant_id not in self.builder.loc_defs or
+                    (variant_id != multiloc["fallback"] and variant_id not in multiloc["variants"])):
+                return None
+            model_type = decode_location_model(self.builder.loc_defs[variant_id])
+        sequence_type = model_type if model_type["seqId"] is not None else loc
+        seq_id = sequence_type["seqId"]
+        model_ids = model_type["models"].get(model_shape)
         if seq_id is None or not model_ids:
             return None
-        return self._cached_asset(f"loc-animations:{loc_id}:{model_shape}",
-                                  self._loc_animations, loc, model_ids)
+        return self._cached_asset(f"loc-animations:{loc_id}:{model_shape}:{variant_id}",
+                                  self._loc_animations, sequence_type, model_ids)
 
     def _loc_animations(self, loc, model_ids):
         from web.cache_animation import bake_animations
@@ -413,7 +421,7 @@ class CacheScenes:
         else:
             map_match = re.fullmatch(r"/scene/([0-9]{1,3})/([0-9]{1,3})\.json", path)
             npc_match = re.fullmatch(r"/scene/npc/([0-9]{1,5})(/animations)?\.json", path)
-            loc_match = re.fullmatch(r"/scene/loc/([0-9]{1,8})/([0-9]{1,2})/animations\.json", path)
+            loc_match = re.fullmatch(r"/scene/loc/([0-9]{1,8})/([0-9]{1,2})(?:/([0-9]{1,8}))?/animations\.json", path)
             if path == "/scene/player-animations.json":
                 builder = self.player_animations
                 coords = ()
@@ -422,7 +430,7 @@ class CacheScenes:
                 coords = (int(npc_match[1]),)
             elif loc_match:
                 builder = self.loc_animations
-                coords = tuple(map(int, loc_match.groups()))
+                coords = tuple(int(value) for value in loc_match.groups() if value is not None)
             elif map_match and all(int(value) <= 255 for value in map_match.groups()):
                 builder = self.build
                 coords = tuple(map(int, map_match.groups()))
