@@ -330,11 +330,13 @@ export function makeGeometry(scene, level, layers, height) {
     }
     const terrainEnd = vertices.length;
     const translucentVertices = [];
+    const translucentLocations = [];
     const wallDisplacements = new Map();
     for (const [id, x, z, shape] of locations) {
         if (shape <= 3) wallDisplacements.set(x * 64 + z, scene.types[id].decorDisplacement ?? 16);
     }
     for (const [id, x, z, shape, angle, modelIds] of locations) {
+        const translucentStart = translucentVertices.length;
         const type = scene.types[id];
         const [width, length] = angle % 2 ? [type.length, type.width] : [type.width, type.length];
         const centerX = x + width / 2, centerZ = z + length / 2;
@@ -462,6 +464,14 @@ export function makeGeometry(scene, level, layers, height) {
                 for (const face of translucentFaces) translucentVertices.push(...face.vertices);
             }
         }
+        const count = translucentVertices.length - translucentStart;
+        if (count) {
+            const center = [0, 0, 0];
+            for (let i = translucentStart; i < translucentVertices.length; i += 9) {
+                for (let axis = 0; axis < 3; axis++) center[axis] += translucentVertices[i + axis];
+            }
+            translucentLocations.push({ start: translucentStart, count, center: center.map(sum => sum * 9 / count) });
+        }
     }
     const opaqueEnd = vertices.length;
     const geometry = new Float32Array(opaqueEnd + translucentVertices.length);
@@ -475,7 +485,7 @@ export function makeGeometry(scene, level, layers, height) {
             max[axis] = Math.max(max[axis], value);
         }
     }
-    return { geometry, terrainEnd, opaqueEnd, bounds: geometry.length ? { min, max } : null };
+    return { geometry, terrainEnd, opaqueEnd, translucentLocations, bounds: geometry.length ? { min, max } : null };
 }
 
 export function frustumPlanes(matrix) {
@@ -817,7 +827,7 @@ async function drawScene(canvas, center, position, readSquare, signal, worker) {
             planes[level] = { heights: neighbor.planes[level].heights };
             heights.set(id, { planes });
         }
-        const { geometry, floor, bounds, opaqueEnd, textures: decoded } = await worker.request("terrain", {
+        const { geometry, floor, bounds, opaqueEnd, translucentLocations, textures: decoded } = await worker.request("terrain", {
             scene: { square: scene.square, planes: scene.planes, types: scene.types, models: scene.models },
             level, layers: nextLayers, heights, textures, textureSize,
         });
@@ -862,7 +872,8 @@ async function drawScene(canvas, center, position, readSquare, signal, worker) {
             const bytes = geometry.byteLength + floor.byteLength;
             terrainBytes += bytes - (existing?.bytes ?? 0);
             const animatedTexture = Object.keys(scene.textureScrolls ?? {}).length > 0;
-            terrain.set(key, { x, z, edge, buffer, count: geometry.length, opaqueEnd, floor, bounds, bytes, animatedTexture });
+            terrain.set(key, { x, z, edge, buffer, opaqueEnd, translucentLocations, floor, bounds, bytes,
+                animatedTexture });
             installed = true;
         } finally {
             if (!installed) releaseBuffer(buffer);
@@ -1309,16 +1320,23 @@ async function drawScene(canvas, center, position, readSquare, signal, worker) {
         gl.uniform2f(facingUniform, 1, 0);
         const planes = frustumPlanes(view.matrix);
         let animatedTextureVisible = false;
-        const translucentSquares = [];
+        const translucentDraws = [];
         for (const [key, square] of terrain) {
             if (!squares.has(key)) continue;
             if (Math.abs(position.x - square.x - 32) > 66 ||
                 Math.abs(position.z - square.z - 32) > 66) continue;
             const offsetX = square.x - baseX, offsetZ = square.z - baseZ;
-            if (!square.count || (square.bounds && !squareInFrustum(planes, square.bounds, offsetX, offsetZ))) continue;
+            if (!square.bounds || !squareInFrustum(planes, square.bounds, offsetX, offsetZ)) continue;
             gl.uniform3f(offsetUniform, offsetX, 0, offsetZ);
             drawBuffer(square.buffer, square.opaqueEnd);
-            if (square.opaqueEnd < square.count) translucentSquares.push(square);
+            for (const { start, count, center: [cx, cy, cz] } of square.translucentLocations) {
+                // Clip W is the depth along the camera's forward axis. Its translation
+                // is common to every placement, so it can be omitted from the sort.
+                const depth = view.matrix[3] * (offsetX + cx) + view.matrix[7] * cy +
+                    view.matrix[11] * (offsetZ + cz);
+                translucentDraws.push({ buffer: square.buffer, offsetX, offsetZ, depth,
+                    start: square.opaqueEnd + start, count });
+            }
             animatedTextureVisible ||= square.animatedTexture;
         }
         drawActor(local, now, animations, avatarBuffer, avatar.length, [target[0], y, target[2]]);
@@ -1338,13 +1356,14 @@ async function drawScene(canvas, center, position, readSquare, signal, worker) {
             const offset = [x - baseX - 31.5, groundY(x, z), z - baseZ - 31.5];
             drawActor(npc, now, mesh.animations, mesh.buffer, mesh.count, offset, planes, mesh);
         }
-        if (translucentSquares.length) {
+        if (translucentDraws.length) {
+            translucentDraws.sort((a, b) => b.depth - a.depth);
             gl.uniform2f(facingUniform, 1, 0);
             gl.enable(gl.BLEND);
             gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-            for (const square of translucentSquares) {
-                gl.uniform3f(offsetUniform, square.x - baseX, 0, square.z - baseZ);
-                drawBuffer(square.buffer, square.count - square.opaqueEnd, square.opaqueEnd);
+            for (const { buffer, offsetX, offsetZ, start, count } of translucentDraws) {
+                gl.uniform3f(offsetUniform, offsetX, 0, offsetZ);
+                drawBuffer(buffer, count, start);
             }
             gl.disable(gl.BLEND);
         }
