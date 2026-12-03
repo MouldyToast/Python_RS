@@ -317,7 +317,9 @@ class SceneBuilder:
                 used_meshes[model_id] = mesh
                 for texture_id, *_ in mesh["materials"].values():
                     texture_ids.add(loc["retexture"].get(texture_id, texture_id))
-            used_types[loc_id] = {key: loc[key] for key in ("width", "length", "resize", "offset", "recolor", "retexture", "mirror")}
+            used_types[loc_id] = {key: loc[key] for key in (
+                "width", "length", "resize", "offset", "recolor", "retexture", "mirror", "decorDisplacement",
+            )}
             planes[level]["locations"].append([loc_id, x, z, shape, angle, [i for i in model_ids if i in used_meshes]])
         used_textures = {}
         for texture_id in sorted(texture_ids.intersection(self.texture_defs)):

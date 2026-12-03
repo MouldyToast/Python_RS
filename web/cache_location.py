@@ -8,7 +8,7 @@ logger = logging.getLogger(__name__)
 # Byte counts for fields the renderer does not consume.
 SKIP_BYTES = {
     17: 0, 18: 0, 19: 1, 21: 0, 22: 0, 23: 0, 24: 2, 27: 0,
-    28: 1, 29: 1, 39: 1, 61: 2, 64: 0, 68: 2, 69: 1, 73: 0,
+    29: 1, 39: 1, 61: 2, 64: 0, 68: 2, 69: 1, 73: 0,
     74: 0, 75: 1, 78: 4, 81: 1, 82: 2, 89: 0, 90: 0, 200: 2,
 }
 
@@ -21,6 +21,7 @@ def decode_location_model(data):
     retexture = {}
     width = length = 1
     mirror = False
+    decor_displacement = 16
     pos = 0
     while pos < len(data):
         opcode = data[pos]
@@ -47,6 +48,9 @@ def decode_location_model(data):
             pos += 1
         elif opcode == 15:
             length = data[pos]
+            pos += 1
+        elif opcode == 28:
+            decor_displacement = data[pos]
             pos += 1
         elif opcode in (40, 41):
             substitutions = recolor if opcode == 40 else retexture
@@ -82,5 +86,5 @@ def decode_location_model(data):
     return {
         "width": width, "length": length, "models": models, "resize": resize,
         "offset": offset_xyz, "recolor": recolor, "retexture": retexture,
-        "mirror": mirror,
+        "mirror": mirror, "decorDisplacement": decor_displacement,
     }

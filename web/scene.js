@@ -16,6 +16,8 @@ const MAX_NPC_MODEL_REQUESTS = 3;
 const NPC_MODEL_RETRY_MS = 3000;
 const MAX_NPC_POSE_BYTES = 48 * 1024 * 1024;
 const DIAGONAL_ROTATION = 46340 / 65536;
+const WALL_DECOR_DIRECTIONS = [[1, 0], [0, -1], [-1, 0], [0, 1]];
+const DIAGONAL_DECOR_DIRECTIONS = [[1, -1], [-1, -1], [-1, 1], [1, 1]];
 
 const VERTEX = `#version 300 es
 in vec3 point;
@@ -281,10 +283,22 @@ export function makeGeometry(scene, level, layers, height) {
         }
     }
     const terrainEnd = vertices.length;
+    const wallDisplacements = new Map();
+    for (const [id, x, z, shape] of locations) {
+        if (shape <= 3) wallDisplacements.set(x * 64 + z, scene.types[id].decorDisplacement ?? 16);
+    }
     for (const [id, x, z, shape, angle, modelIds] of locations) {
         const type = scene.types[id];
         const [width, length] = angle % 2 ? [type.length, type.width] : [type.width, type.length];
-        const cx = x + width / 2, cz = z + length / 2;
+        let cx = x + width / 2, cz = z + length / 2;
+        if (shape === 5 || shape === 6 || shape === 8) {
+            const wallDisplacement = wallDisplacements.get(x * 64 + z) ?? 16;
+            const straight = shape === 5;
+            const displacement = straight ? wallDisplacement : Math.floor(wallDisplacement / 2);
+            const [dx, dz] = (straight ? WALL_DECOR_DIRECTIONS : DIAGONAL_DECOR_DIRECTIONS)[angle];
+            cx += dx * displacement / 128;
+            cz += dz * displacement / 128;
+        }
         // Sample the grid points around the center of the rotated footprint.
         const west = x + Math.floor(width / 2), east = x + Math.ceil(width / 2);
         const south = z + Math.floor(length / 2), north = z + Math.ceil(length / 2);
