@@ -38,6 +38,7 @@ uniform float texturePhase;
 out vec3 shade;
 out vec2 uv;
 flat out float layer;
+flat out float opacity;
 void main() {
     vec3 position = mix(point, nextPoint, poseBlend);
     vec3 oriented = vec3(position.x * facing.x - position.z * facing.y, position.y,
@@ -46,7 +47,11 @@ void main() {
     layer = floor(texLayer);
     // Pack the cache face priority in the fractional layer bits. Bias depth
     // without moving the projected geometry or its texture coordinates.
-    float bias = fract(texLayer) * 0.008;
+    // Three priority bits followed by eight transparency bits fit within
+    // the fractional layer even at the highest texture array index.
+    float faceBits = fract(texLayer) * 2048.0;
+    float bias = floor(faceBits / 256.0) * 0.001;
+    opacity = (255.0 - mod(faceBits, 256.0)) / 255.0;
     if (bias > 0.0 && gl_Position.w > bias) {
         gl_Position.z += ${PROJECTION_DEPTH_OFFSET} * bias / (gl_Position.w - bias);
     }
@@ -64,15 +69,16 @@ precision mediump float;
 in vec3 shade;
 in vec2 uv;
 flat in float layer;
+flat in float opacity;
 uniform highp sampler2DArray textures;
 out vec4 pixel;
 void main() {
     if (layer < 0.0) {
-        pixel = vec4(shade, 1.0);
+        pixel = vec4(shade, opacity);
     } else {
         vec4 texel = texture(textures, vec3(uv, layer));
         if (texel.a < 0.5) discard;
-        pixel = vec4(texel.rgb * shade / texel.a, 1.0);
+        pixel = vec4(texel.rgb * shade / texel.a, opacity);
     }
 }`;
 
@@ -323,6 +329,7 @@ export function makeGeometry(scene, level, layers, height) {
         }
     }
     const terrainEnd = vertices.length;
+    const translucentVertices = [];
     const wallDisplacements = new Map();
     for (const [id, x, z, shape] of locations) {
         if (shape <= 3) wallDisplacements.set(x * 64 + z, scene.types[id].decorDisplacement ?? 16);
@@ -426,8 +433,12 @@ export function makeGeometry(scene, level, layers, height) {
                         contouredY[i / 3] += (sampled - base) * weight;
                     }
                 }
+                const translucentFaces = [];
                 for (let i = 0; i < mesh.faces.length; i += 4) {
                     if (mesh.hiddenFaces?.[i / 4]) continue;
+                    const priority = mesh.facePriorities?.[i / 4] ?? 0;
+                    const opacity = mesh.faceOpacities?.[i / 4] ?? 255;
+                    const faceVertices = opacity < 255 ? [] : vertices;
                     const a = mesh.faces[i] * 3, b = mesh.faces[i + 1] * 3, c = mesh.faces[i + 2] * 3;
                     const color = mesh.faces[i + 3];
                     const material = mesh.materials[i / 4];
@@ -441,14 +452,21 @@ export function makeGeometry(scene, level, layers, height) {
                         const textureShade = clampModelLight(light * 128) / 128;
                         const rgb = layer < 0 ? litModelColor(type.recolor[color] ?? color, light)
                             : [textureShade, textureShade, textureShade];
-                        vertices.push(points[index], contouredY?.[index / 3] ?? points[index + 1], points[index + 2],
-                            ...rgb, ...uvs[vertex], layer + (mesh.facePriorities?.[i / 4] ?? 0) / 8);
+                        const packedLayer = layer + (priority & 7) / 8 + (255 - opacity) / 2048;
+                        faceVertices.push(points[index], contouredY?.[index / 3] ?? points[index + 1],
+                            points[index + 2], ...rgb, ...uvs[vertex], packedLayer);
                     }
+                    if (opacity < 255) translucentFaces.push({ priority, vertices: faceVertices });
                 }
+                translucentFaces.sort((a, b) => a.priority - b.priority);
+                for (const face of translucentFaces) translucentVertices.push(...face.vertices);
             }
         }
     }
-    const geometry = new Float32Array(vertices);
+    const opaqueEnd = vertices.length;
+    const geometry = new Float32Array(opaqueEnd + translucentVertices.length);
+    geometry.set(vertices);
+    geometry.set(translucentVertices, opaqueEnd);
     const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
     for (let vertex = 0; vertex < geometry.length; vertex += 9) {
         for (let axis = 0; axis < 3; axis++) {
@@ -457,7 +475,7 @@ export function makeGeometry(scene, level, layers, height) {
             max[axis] = Math.max(max[axis], value);
         }
     }
-    return { geometry, terrainEnd, bounds: geometry.length ? { min, max } : null };
+    return { geometry, terrainEnd, opaqueEnd, bounds: geometry.length ? { min, max } : null };
 }
 
 export function frustumPlanes(matrix) {
@@ -799,7 +817,7 @@ async function drawScene(canvas, center, position, readSquare, signal, worker) {
             planes[level] = { heights: neighbor.planes[level].heights };
             heights.set(id, { planes });
         }
-        const { geometry, floor, bounds, textures: decoded } = await worker.request("terrain", {
+        const { geometry, floor, bounds, opaqueEnd, textures: decoded } = await worker.request("terrain", {
             scene: { square: scene.square, planes: scene.planes, types: scene.types, models: scene.models },
             level, layers: nextLayers, heights, textures, textureSize,
         });
@@ -844,7 +862,7 @@ async function drawScene(canvas, center, position, readSquare, signal, worker) {
             const bytes = geometry.byteLength + floor.byteLength;
             terrainBytes += bytes - (existing?.bytes ?? 0);
             const animatedTexture = Object.keys(scene.textureScrolls ?? {}).length > 0;
-            terrain.set(key, { x, z, edge, buffer, count: geometry.length, floor, bounds, bytes, animatedTexture });
+            terrain.set(key, { x, z, edge, buffer, count: geometry.length, opaqueEnd, floor, bounds, bytes, animatedTexture });
             installed = true;
         } finally {
             if (!installed) releaseBuffer(buffer);
@@ -869,9 +887,9 @@ async function drawScene(canvas, center, position, readSquare, signal, worker) {
     const textureScrollUniform = gl.getUniformLocation(program, "textureScrolls[0]");
     const texturePhaseUniform = gl.getUniformLocation(program, "texturePhase");
 
-    function drawBuffer(target, count) {
+    function drawBuffer(target, count, start = 0) {
         gl.bindVertexArray(layouts.get(target));
-        gl.drawArrays(gl.TRIANGLES, 0, count / 9);
+        gl.drawArrays(gl.TRIANGLES, start / 9, count / 9);
     }
 
     const controls = installOrbit(canvas, scheduleDraw);
@@ -1291,6 +1309,7 @@ async function drawScene(canvas, center, position, readSquare, signal, worker) {
         gl.uniform2f(facingUniform, 1, 0);
         const planes = frustumPlanes(view.matrix);
         let animatedTextureVisible = false;
+        const translucentSquares = [];
         for (const [key, square] of terrain) {
             if (!squares.has(key)) continue;
             if (Math.abs(position.x - square.x - 32) > 66 ||
@@ -1298,7 +1317,8 @@ async function drawScene(canvas, center, position, readSquare, signal, worker) {
             const offsetX = square.x - baseX, offsetZ = square.z - baseZ;
             if (!square.count || (square.bounds && !squareInFrustum(planes, square.bounds, offsetX, offsetZ))) continue;
             gl.uniform3f(offsetUniform, offsetX, 0, offsetZ);
-            drawBuffer(square.buffer, square.count);
+            drawBuffer(square.buffer, square.opaqueEnd);
+            if (square.opaqueEnd < square.count) translucentSquares.push(square);
             animatedTextureVisible ||= square.animatedTexture;
         }
         drawActor(local, now, animations, avatarBuffer, avatar.length, [target[0], y, target[2]]);
@@ -1317,6 +1337,16 @@ async function drawScene(canvas, center, position, readSquare, signal, worker) {
             const x = at.x + center, z = at.z + center;
             const offset = [x - baseX - 31.5, groundY(x, z), z - baseZ - 31.5];
             drawActor(npc, now, mesh.animations, mesh.buffer, mesh.count, offset, planes, mesh);
+        }
+        if (translucentSquares.length) {
+            gl.uniform2f(facingUniform, 1, 0);
+            gl.enable(gl.BLEND);
+            gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+            for (const square of translucentSquares) {
+                gl.uniform3f(offsetUniform, square.x - baseX, 0, square.z - baseZ);
+                drawBuffer(square.buffer, square.count - square.opaqueEnd, square.opaqueEnd);
+            }
+            gl.disable(gl.BLEND);
         }
         void loadNpcPose();
         return animatedTextureVisible;

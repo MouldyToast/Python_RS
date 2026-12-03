@@ -72,13 +72,14 @@ def decode_mesh(data, *, include_skins=False):
     flat_faces = {}
     hidden_faces = {}
     face_priorities = {}
+    face_opacities = {}
     if variant == b"\xff\xfd":
         texture_triangles = axes + sx + sy + sz
         simple_selectors = {selector: simple for simple, selector in
                             enumerate(i for i in range(textures) if data[i] == 0)}
     for index, face_type in enumerate(data[face_types:face_types + faces]):
         if priority == 255:
-            band = data[face_types + faces + index] & 7
+            band = data[face_types + faces + index]
             if band:
                 face_priorities[index] = band
         if face_type == 1:
@@ -114,8 +115,12 @@ def decode_mesh(data, *, include_skins=False):
                     flat_faces[index] = True
                 elif render_type == 2:
                     hidden_faces[index] = True
-        if alpha and data[face_links - faces + index] == 255:
+        transparency = data[face_links - faces + index] if alpha else 0
+        if transparency == 255:
             hidden_faces[index] = True
+        # 254 and 255 are signed render-type markers.
+        elif 1 < transparency < 254 and index not in hidden_faces:
+            face_opacities[index] = 256 - transparency
         if variant == b"\xff\xfd" and textured:
             texture = struct.unpack_from(">H", data, face_texture_ids + index * 2)[0] - 1
             if texture >= 0 and textures:
@@ -137,6 +142,8 @@ def decode_mesh(data, *, include_skins=False):
         mesh["hiddenFaces"] = hidden_faces
     if face_priorities:
         mesh["facePriorities"] = face_priorities
+    if face_opacities:
+        mesh["faceOpacities"] = face_opacities
     if include_skins:
         mesh["skins"] = list(data[vertex_labels:vertex_labels + vertices]) if vertex_skin else []
     return mesh
