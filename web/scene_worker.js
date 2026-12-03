@@ -1,4 +1,4 @@
-import { actorGeometry, makeGeometry, squareHeight } from "./scene.js";
+import { actorGeometry, makeGeometry, squareHeight } from "./scene_geometry.js";
 
 function textureLevels(data, size) {
     const rgba = Uint8Array.from(atob(data), value => value.charCodeAt(0));

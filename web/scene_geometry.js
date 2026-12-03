@@ -1,0 +1,395 @@
+import { TILE_FACES } from "./floor.js";
+
+const DIAGONAL_ROTATION = 46340 / 65536;
+const WALL_DECOR_DIRECTIONS = [[1, 0], [0, -1], [-1, 0], [0, 1]];
+const DIAGONAL_DECOR_DIRECTIONS = [[1, -1], [-1, -1], [-1, 1], [1, 1]];
+const TEXTURE_SEAM_EDGES = [[1, 0], [2, 1], [0, 2], [0, 1], [1, 2], [2, 0]];
+
+function textureCoordinates(vertices, face, mapping, mirrored) {
+    const [p, m, n] = mapping.map(index => vertices.slice(index * 3, index * 3 + 3));
+    const axisU = m.map((value, axis) => value - p[axis]);
+    const axisV = n.map((value, axis) => value - p[axis]);
+    const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    const uu = dot(axisU, axisU), vv = dot(axisV, axisV), uv = dot(axisU, axisV);
+    const det = uu * vv - uv * uv;
+    if (!det) return [[0, 0], [1, 0], [0, 1]];
+    const coordinates = face.map(offset => {
+        const delta = p.map((value, axis) => vertices[offset + axis] - value);
+        const du = dot(axisU, delta), dv = dot(axisV, delta);
+        return [(du * vv - dv * uv) / det, (dv * uu - du * uv) / det];
+    });
+    // Mirroring reverses cache face order. Keep that order for seam corrections
+    // while retaining the coordinates at the corresponding rendered vertices.
+    for (const [first, second] of TEXTURE_SEAM_EDGES) {
+        const a = mirrored ? 2 - first : first;
+        const b = mirrored ? 2 - second : second;
+        const span = coordinates[a][0] - coordinates[b][0];
+        if (span > 0.99 && span < 1.1) coordinates[a][0] = 1;
+    }
+    return coordinates;
+}
+
+const palette = new Map();
+function faceColor(packed) {
+    if (palette.has(packed)) return palette.get(packed);
+    const hue = ((packed >> 10) + 0.5) / 64;
+    const saturation = (((packed >> 7) & 7) + 0.5) / 8;
+    const lightness = (packed & 127) / 128;
+    const channel = (offset) => {
+        const k = (offset + hue * 12) % 12;
+        return lightness - saturation * Math.min(lightness, 1 - lightness) *
+            Math.max(-1, Math.min(k - 3, 9 - k, 1));
+    };
+    const color = [channel(0), channel(8), channel(4)];
+    palette.set(packed, color);
+    return color;
+}
+
+// Cache models share indices on smooth surfaces. Hard faces keep their own normal.
+function modelLights(mesh, points, winding, ambient = 0, contrast = 0) {
+    const base = 0.83 + ambient / 128;
+    const diffuse = 0.29 * 768 / Math.max(128, 768 + contrast);
+    const faceLights = new Float32Array(mesh.faces.length / 4).fill(Math.max(0, base));
+    const vertexLights = new Float32Array(points.length / 3);
+    const normalCounts = new Uint32Array(vertexLights.length);
+    for (let i = 0; i < mesh.faces.length; i += 4) {
+        if (mesh.hiddenFaces?.[i / 4]) continue;
+        const a = mesh.faces[i] * 3, b = mesh.faces[i + 1] * 3, c = mesh.faces[i + 2] * 3;
+        const ux = points[b] - points[a], uy = points[b + 1] - points[a + 1], uz = points[b + 2] - points[a + 2];
+        const vx = points[c] - points[a], vy = points[c + 1] - points[a + 1], vz = points[c + 2] - points[a + 2];
+        const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+        const length = Math.hypot(nx, ny, nz);
+        if (!length) continue;
+        const projected = winding * (-0.4 * nx + 0.82 * ny - 0.4 * nz) / length;
+        if (mesh.flatFaces?.[i / 4]) {
+            faceLights[i / 4] = Math.max(0, base + diffuse * projected / 1.5);
+            continue;
+        }
+        for (const offset of [a, b, c]) {
+            vertexLights[offset / 3] += projected;
+            normalCounts[offset / 3]++;
+        }
+    }
+
+    // Averaging the projected unit normals keeps the reduced strength of divergent faces.
+    for (let i = 0; i < vertexLights.length; i++) {
+        vertexLights[i] = Math.max(0, base + diffuse * vertexLights[i] / (normalCounts[i] || 1));
+    }
+    return (face, vertex) => mesh.flatFaces?.[face] ? faceLights[face] : vertexLights[vertex];
+}
+
+function clampModelLight(light) {
+    return Math.max(2, Math.min(126, Math.floor(light)));
+}
+
+function litModelColor(packed, light) {
+    const lightness = clampModelLight((packed & 127) * Math.floor(light * 128) / 128);
+    return faceColor((packed & 0xff80) | lightness);
+}
+
+export function makeGeometry(scene, level, layers, height, onlyPlacement = null) {
+    const { locations } = scene.planes[level];
+    const vertices = [];
+    const bridgeFlags = scene.planes[1]?.renderFlags;
+    const cornerSamplers = new Map();
+    const floorLevels = onlyPlacement !== null ? [] : [level];
+    if (floorLevels.length && level < 3 && Object.values(bridgeFlags ?? {}).some(flags => flags & 2)) {
+        floorLevels.push(level + 1);
+    }
+    for (const mapLevel of floorLevels) {
+        const { heights, colors, underlayCorners, floorTextures, overlays,
+            shadowCorners, wallShadowCorners } = scene.planes[mapLevel];
+        if (heights.length !== 4096 || colors.length !== 4096) throw new Error("Invalid terrain dimensions.");
+        // Include one corner beyond each edge for the centered lighting differences.
+        const stride = 67;
+        const cornerHeights = new Float64Array(stride * stride);
+        const shadows = new Uint8Array(stride * stride);
+        for (const [x, z, strength = 50] of shadowCorners ?? wallShadowCorners ?? []) {
+            const index = (x + 1) * stride + z + 1;
+            shadows[index] = Math.max(shadows[index], strength);
+        }
+        for (let x = -1; x <= 65; x++) {
+            for (let z = -1; z <= 65; z++) {
+                cornerHeights[(x + 1) * stride + z + 1] = height(x, z, mapLevel);
+            }
+        }
+        // Reuse the same corner normal for underlays, overlays and textured faces.
+        const lights = new Float32Array(65 * 65);
+        for (let x = 0; x <= 64; x++) {
+            for (let z = 0; z <= 64; z++) {
+                const index = (x + 1) * stride + z + 1;
+                const dx = cornerHeights[index + stride] - cornerHeights[index - stride];
+                const dz = cornerHeights[index + 1] - cornerHeights[index - 1];
+                // Heights increase upward here, so the centered slopes point into the light
+                // when they rise toward positive X or Z. Keep the flat-ground shade at 0.94.
+                const directional = (0.625 * (dx + dz) - 0.25) / Math.hypot(2, dx, dz);
+                const occlusion = (shadows[index - stride] >> 2) + (shadows[index - 1] >> 2) +
+                    (shadows[index + stride] >> 3) + (shadows[index + 1] >> 3) +
+                    (shadows[index] >> 1);
+                lights[x * 65 + z] = Math.max(0, 1.065 + directional - occlusion / 96);
+            }
+        }
+        for (let x = 0; x < 64; x++) {
+            for (let z = 0; z < 64; z++) {
+                const tile = x * 64 + z;
+                const onBridge = Boolean(bridgeFlags?.[tile] & 2);
+                if (mapLevel !== level ? !onBridge : level > 0 && onBridge) continue;
+                const overlay = overlays[tile];
+                const [overlayColor, overlayTexture, shape, rotation] = overlay ?? [null, null, -1, 0];
+                const index = (x + 1) * stride + z + 1;
+                const h00 = cornerHeights[index], h10 = cornerHeights[index + stride];
+                const h11 = cornerHeights[index + stride + 1], h01 = cornerHeights[index + 1];
+                const corner = x * 65 + z;
+                const corners = [corner, corner + 65, corner + 66, corner + 1];
+                const baseHsl = underlayCorners?.[corner];
+                const underlayShades = baseHsl == null ? null :
+                    corners.map(index => faceColor(underlayCorners[index] ?? baseHsl));
+                for (const face of TILE_FACES[shape + 1][rotation]) {
+                    const layer = layers.get(face.overlay ? overlayTexture : floorTextures[tile]) ?? -1;
+                    const color = face.overlay ? overlayColor : colors[tile];
+                    if (layer < 0 && color === null) continue;
+                    const rgb = layer < 0
+                        ? [color >> 16 & 255, color >> 8 & 255, color & 255].map(value => value / 255)
+                        : [1, 1, 1];
+                    const shades = layer < 0 && !face.overlay ? underlayShades : null;
+                    const [sw, se, ne, nw] = corners.map((index, vertex) =>
+                        (shades?.[vertex] ?? rgb).map(channel => channel * lights[index]));
+                    for (let vertex = 0; vertex < face.corners.length; vertex++) {
+                        const [u, v] = face.corners[vertex];
+                        const [s, t] = face.samples[vertex];
+                        const h = (h00 * (1 - s) + h10 * s) * (1 - t) + (h01 * (1 - s) + h11 * s) * t;
+                        const shade = sw.map((channel, index) =>
+                            (channel * (1 - s) + se[index] * s) * (1 - t) +
+                            (nw[index] * (1 - s) + ne[index] * s) * t);
+                        vertices.push(x + u - 32, h - 1.5, z + v - 32, ...shade, u, v, layer);
+                    }
+                }
+            }
+        }
+        cornerSamplers.set(mapLevel, (x, z) => x >= -1 && x <= 65 && z >= -1 && z <= 65
+            ? cornerHeights[(x + 1) * stride + z + 1] : height(x, z, mapLevel));
+    }
+    const terrainEnd = vertices.length;
+    const translucentVertices = [];
+    const translucentLocations = [];
+    const animatedLocations = [];
+    const wallDisplacements = new Map();
+    for (const [id, x, z, shape, , , baseId = id, mapLevel = level] of locations) {
+        if (shape <= 3) wallDisplacements.set((mapLevel * 64 + x) * 64 + z, (scene.types[baseId] ?? scene.types[id]).decorDisplacement ?? 16);
+    }
+    for (const [index, placement] of locations.entries()) {
+        if (onlyPlacement !== null && index !== onlyPlacement) continue;
+        const [id, x, z, shape, angle, modelIds, baseId = id, mapLevel = level] = placement;
+        const cornerHeight = cornerSamplers.get(mapLevel) ?? ((x, z) => height(x, z, mapLevel));
+        const opaqueStart = vertices.length;
+        const translucentStart = translucentVertices.length;
+        const type = scene.types[id];
+        const footprint = scene.types[baseId] ?? type;
+        const [width, length] = angle % 2 ? [footprint.length, footprint.width] : [footprint.width, footprint.length];
+        const centerX = x + width / 2, centerZ = z + length / 2;
+        let cx = centerX, cz = centerZ;
+        if (shape === 5 || shape === 6 || shape === 8) {
+            const wallDisplacement = wallDisplacements.get((mapLevel * 64 + x) * 64 + z) ?? 16;
+            const straight = shape === 5;
+            const displacement = straight ? wallDisplacement : Math.floor(wallDisplacement / 2);
+            const [dx, dz] = (straight ? WALL_DECOR_DIRECTIONS : DIAGONAL_DECOR_DIRECTIONS)[angle];
+            cx += dx * displacement / 128;
+            cz += dz * displacement / 128;
+        }
+        // Sample the grid points around the center of the rotated footprint.
+        const west = x + Math.floor(width / 2), east = x + Math.ceil(width / 2);
+        const south = z + Math.floor(length / 2), north = z + Math.ceil(length / 2);
+        const base = (cornerHeight(west, south) + cornerHeight(east, south) +
+            cornerHeight(west, north) + cornerHeight(east, north)) / 4;
+        const [scaleX, scaleY, scaleZ] = type.resize;
+        const [offsetX, offsetY, offsetZ] = type.offset;
+        const contourLimit = type.contourLimit ?? 0;
+        let minModelY = 0;
+        if (contourLimit) {
+            for (const modelId of modelIds) {
+                const coordinates = scene.models[modelId].vertices;
+                for (let i = 1; i < coordinates.length; i += 3) {
+                    minModelY = Math.min(minModelY, Math.trunc(coordinates[i] * scaleY / 128) + offsetY);
+                }
+            }
+        }
+        const reverse = (angle + 2) % 4;
+        let angles = [angle];
+        switch (shape) {
+            case 2: angles = [angle + 4, (angle + 1) % 4]; break;
+            case 6: angles = [angle + 4]; break;
+            case 7: angles = [reverse + 4]; break;
+            case 8: angles = [angle + 4, reverse + 4]; break;
+        }
+        for (const orientation of angles) {
+            for (const modelId of modelIds) {
+                const mesh = scene.models[modelId];
+                const points = [];
+                const mirrored = type.mirror || (shape === 2 && orientation >= 4);
+                for (let i = 0; i < mesh.vertices.length; i += 3) {
+                    let mx = mesh.vertices[i];
+                    const my = mesh.vertices[i + 1];
+                    let mz = mesh.vertices[i + 2];
+                    if (mirrored) mz = -mz;
+                    if (shape >= 6 && shape <= 8) {
+                        // Diagonal decorations turn and shift before their cardinal rotation.
+                        [mx, mz] = [
+                            Math.floor((mx + mz) * DIAGONAL_ROTATION) + 45,
+                            Math.floor((mz - mx) * DIAGONAL_ROTATION) - 45,
+                        ];
+                    }
+                    switch (orientation % 4) {
+                        case 1: [mx, mz] = [mz, -mx]; break;
+                        case 2: [mx, mz] = [-mx, -mz]; break;
+                        case 3: [mx, mz] = [-mz, mx]; break;
+                    }
+                    mx = Math.trunc(mx * scaleX / 128) + offsetX;
+                    mz = Math.trunc(mz * scaleZ / 128) + offsetZ;
+                    if (shape === 11) {
+                        // Diagonal scenery reuses shape 10 models with an extra eighth turn.
+                        [mx, mz] = [
+                            Math.floor((mx + mz) * DIAGONAL_ROTATION),
+                            Math.floor((mz - mx) * DIAGONAL_ROTATION),
+                        ];
+                    }
+                    points.push(cx + mx / 128 - 32,
+                        base - (Math.trunc(my * scaleY / 128) + offsetY) / 128 - 1.5,
+                        cz + mz / 128 - 32);
+                }
+                // The world Y flip reverses winding unless the model is also mirrored.
+                const lighting = modelLights(mesh, points, mirrored ? 1 : -1, type.ambient, type.contrast);
+                const contouredY = type.contourGround || contourLimit ? new Float64Array(points.length / 3) : null;
+                if (contouredY) {
+                    for (let i = 0; i < points.length; i += 3) {
+                        contouredY[i / 3] = points[i + 1];
+                        const modelY = (base - 1.5 - points[i + 1]) * 128;
+                        let weight = 1;
+                        if (contourLimit) {
+                            const ratio = ((modelY << 16) / minModelY) | 0;
+                            if (ratio >= contourLimit) continue;
+                            weight = (contourLimit - ratio) / contourLimit;
+                        }
+                        const px = points[i] + 32 - (cx - centerX);
+                        const pz = points[i + 2] + 32 - (cz - centerZ);
+                        const tileX = Math.floor(px), tileZ = Math.floor(pz);
+                        const u = px - tileX, v = pz - tileZ;
+                        // The cache renderer rounds downward at each step in its Y-down space.
+                        const south = Math.ceil(128 * (cornerHeight(tileX, tileZ) * (1 - u) +
+                            cornerHeight(tileX + 1, tileZ) * u));
+                        const north = Math.ceil(128 * (cornerHeight(tileX, tileZ + 1) * (1 - u) +
+                            cornerHeight(tileX + 1, tileZ + 1) * u));
+                        const sampled = Math.ceil(south * (1 - v) + north * v);
+                        // The contoured model stores the result as a signed integer in Y-down units.
+                        const vertexY = Math.trunc(modelY + (base * 128 - sampled) * weight);
+                        contouredY[i / 3] = base - 1.5 - vertexY / 128;
+                    }
+                }
+                const translucentFaces = [];
+                for (let i = 0; i < mesh.faces.length; i += 4) {
+                    if (mesh.hiddenFaces?.[i / 4]) continue;
+                    const priority = mesh.facePriorities?.[i / 4] ?? 0;
+                    const opacity = mesh.faceOpacities?.[i / 4] ?? 255;
+                    const faceVertices = opacity < 255 ? [] : vertices;
+                    const a = mesh.faces[i] * 3, b = mesh.faces[i + 1] * 3, c = mesh.faces[i + 2] * 3;
+                    const color = mesh.faces[i + 3];
+                    const material = mesh.materials[i / 4];
+                    const textureId = material && (type.retexture[material[0]] ?? material[0]);
+                    const layer = layers.get(textureId) ?? -1;
+                    const face = [a, b, c];
+                    const uvs = layer < 0 ? [[0, 0], [0, 0], [0, 0]] :
+                        textureCoordinates(points, face, material.slice(1), mirrored);
+                    for (const [vertex, index] of face.entries()) {
+                        const light = lighting(i / 4, index / 3);
+                        const textureShade = clampModelLight(light * 128) / 128;
+                        const rgb = layer < 0 ? litModelColor(type.recolor[color] ?? color, light)
+                            : [textureShade, textureShade, textureShade];
+                        const packedLayer = layer + (priority & 7) / 8 + (255 - opacity) / 2048;
+                        faceVertices.push(points[index], contouredY?.[index / 3] ?? points[index + 1],
+                            points[index + 2], ...rgb, ...uvs[vertex], packedLayer);
+                    }
+                    if (opacity < 255) translucentFaces.push({ priority, vertices: faceVertices });
+                }
+                translucentFaces.sort((a, b) => a.priority - b.priority);
+                for (const face of translucentFaces) translucentVertices.push(...face.vertices);
+            }
+        }
+        const count = translucentVertices.length - translucentStart;
+        if (onlyPlacement === null && (type.seqId ?? footprint.seqId) != null && (vertices.length > opaqueStart || count)) {
+            animatedLocations.push({ index, opaqueStart, opaqueCount: vertices.length - opaqueStart,
+                translucentStart, translucentCount: count });
+        }
+        if (count) {
+            const center = [0, 0, 0];
+            for (let i = translucentStart; i < translucentVertices.length; i += 9) {
+                for (let axis = 0; axis < 3; axis++) center[axis] += translucentVertices[i + axis];
+            }
+            translucentLocations.push({ start: translucentStart, count, center: center.map(sum => sum * 9 / count) });
+        }
+    }
+    const opaqueEnd = vertices.length;
+    const geometry = new Float32Array(opaqueEnd + translucentVertices.length);
+    geometry.set(vertices);
+    geometry.set(translucentVertices, opaqueEnd);
+    const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
+    for (let vertex = 0; vertex < geometry.length; vertex += 9) {
+        for (let axis = 0; axis < 3; axis++) {
+            const value = geometry[vertex + axis];
+            min[axis] = Math.min(min[axis], value);
+            max[axis] = Math.max(max[axis], value);
+        }
+    }
+    return { geometry, terrainEnd, opaqueEnd, translucentLocations, animatedLocations, bounds: geometry.length ? { min, max } : null };
+}
+
+export function actorGeometry(meshes, scale = [128, 128], recolor = {}) {
+    const vertices = [];
+    for (const mesh of meshes) {
+        const points = mesh.vertices.map((value, index) =>
+            value * (index % 3 === 1 ? -scale[1] : scale[0]) / 16384);
+        const lighting = modelLights(mesh, points, -1);
+        for (let i = 0; i < mesh.faces.length; i += 4) {
+            if (mesh.hiddenFaces?.[i / 4]) continue;
+            const color = mesh.faces[i + 3];
+            for (let corner = 0; corner < 3; corner++) {
+                const vertex = mesh.faces[i + corner];
+                const offset = vertex * 3;
+                const rgb = litModelColor(recolor[color] ?? color, lighting(i / 4, vertex));
+                vertices.push(points[offset], points[offset + 1], points[offset + 2], ...rgb, 0, 0, -1);
+            }
+        }
+    }
+    return new Float32Array(vertices);
+}
+
+export function squareHeight(squares, level, x, z, fallback) {
+    const square = squares.get(`${x >> 6},${z >> 6}`);
+    if (square) return square.planes[level].heights[(x & 63) * 64 + (z & 63)] / 128;
+    const localX = Math.max(0, Math.min(63, x - fallback.square[0] * 64));
+    const localZ = Math.max(0, Math.min(63, z - fallback.square[1] * 64));
+    return fallback.planes[level].heights[localX * 64 + localZ] / 128;
+}
+
+export function resolveScenery(scene, level, { varbits = {}, varps = {} }) {
+    const plane = scene.planes[level];
+    const variants = [];
+    const flags = scene.planes[1]?.renderFlags;
+    const locations = [];
+    const mapLevels = level < 3 && flags ? [level, level + 1] : [level];
+    for (const mapLevel of mapLevels) {
+        for (const [id, x, z, shape, angle, baseModels, models] of scene.planes[mapLevel].locations) {
+            const bridge = Boolean(flags?.[x * 64 + z] & 2);
+            if (mapLevel !== level ? !bridge : level > 0 && bridge) continue;
+            if (!models) {
+                locations.push([id, x, z, shape, angle, baseModels, id, mapLevel]);
+                continue;
+            }
+            const { varbit, varp, variants: choices, fallback } = scene.types[id].multiloc;
+            const index = varbit !== null ? (varbits[varbit] ?? 0) : varp !== null ? (varps[varp] ?? 0) : -1;
+            const target = choices[index] ?? fallback;
+            variants.push(target);
+            const modelIds = models[target];
+            if (modelIds?.length) locations.push([target, x, z, shape, angle, modelIds, id, mapLevel]);
+        }
+    }
+    return { plane: { ...plane, locations }, variantKey: JSON.stringify(variants) };
+}
