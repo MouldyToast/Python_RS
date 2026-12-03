@@ -373,9 +373,22 @@ export function actorGeometry(meshes, scale = [128, 128], recolor = {}) {
     return new Float32Array(vertices);
 }
 
-function pickTile(geometry, ray, closest) {
+export function pickTile(geometry, ray, closest) {
     const [ox, oy, oz] = ray.eye;
     const [dx, dy, dz] = ray.direction;
+    // Terrain vertices occupy [-32, 32] on both horizontal axes.
+    let enter = ray.near, exit = closest;
+    for (const axis of [0, 2]) {
+        const origin = ray.eye[axis], direction = ray.direction[axis];
+        if (direction === 0) {
+            if (origin < -32 || origin > 32) return undefined;
+            continue;
+        }
+        const a = (-32 - origin) / direction, b = (32 - origin) / direction;
+        enter = Math.max(enter, Math.min(a, b));
+        exit = Math.min(exit, Math.max(a, b));
+        if (enter > exit) return undefined;
+    }
     let hit;
     for (let i = 0; i < geometry.length; i += 27) {
         const ax = geometry[i], ay = geometry[i + 1], az = geometry[i + 2];
