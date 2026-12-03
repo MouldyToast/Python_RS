@@ -56,8 +56,9 @@ def frame_tracks(sequence):
     if frames is None:
         raise ValueError("Movement sequence has no supported legacy frame track")
     lengths, files, groups = frames
-    loop_start = len(lengths) - loop_frames if 0 < loop_frames <= len(lengths) else 0
-    return zip(lengths, groups, files), loop_start, max_loops
+    looping = 0 < loop_frames <= len(lengths)
+    loop_start = len(lengths) - loop_frames if looping else 0
+    return zip(lengths, groups, files), loop_start, max_loops, looping
 
 
 def skeleton(data):
@@ -157,7 +158,7 @@ def bake_animations(cache, meshes, sequence_ids, *, optional=False):
         if sequence_id not in baked:
             try:
                 durations, poses = [], []
-                track, loop_start, max_loops = frame_tracks(sequences[sequence_id])
+                track, loop_start, max_loops, looping = frame_tracks(sequences[sequence_id])
                 for ticks, group, file in track:
                     frame = frames(group)[file]
                     points = pose(vertices, groups, frame, *base(int.from_bytes(frame[:2], "big")))
@@ -166,11 +167,12 @@ def bake_animations(cache, meshes, sequence_ids, *, optional=False):
                 if poses:
                     baked[sequence_id] = {
                         "durations": durations, "poses": poses, "loopStart": loop_start, "maxLoops": max_loops,
+                        "looping": looping,
                     }
             except (ValueError, IndexError, KeyError, struct.error):
                 if not optional:
                     raise
-                logger.debug("Unsupported NPC movement sequence %s", sequence_id, exc_info=True)
+                logger.debug("Unsupported legacy animation sequence %s", sequence_id, exc_info=True)
         if sequence_id in baked:
             animations[name] = baked[sequence_id]
     return animations

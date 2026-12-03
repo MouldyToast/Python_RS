@@ -254,6 +254,7 @@ class CacheScenes:
         self.build_npc = lru_cache(maxsize=128)(self._cached_npc)
         self.npc_animations = lru_cache(maxsize=32)(self._cached_npc_animations)
         self.player_animations = lru_cache(maxsize=1)(self._cached_player_animations)
+        self.loc_animations = lru_cache(maxsize=32)(self._cached_loc_animations)
 
     def _cached_asset(self, key, build, *args):
         if self.disk_cache is None:
@@ -294,6 +295,46 @@ class CacheScenes:
             return None
         fields = json.dumps((npc.models, sequences), separators=(",", ":"))
         return self._cached_asset(f"npc-animations:{type_id}:{fields}", self._npc_animations, npc, sequences)
+
+    def _cached_loc_animations(self, loc_id, model_shape):
+        from web.cache_location import decode_location_model
+
+        raw = self.builder.loc_defs.get(loc_id)
+        if raw is None:
+            return None
+        loc = decode_location_model(raw)
+        seq_id = loc["seqId"]
+        model_ids = loc["models"].get(model_shape)
+        if seq_id is None or not model_ids:
+            return None
+        return self._cached_asset(f"loc-animations:{loc_id}:{model_shape}",
+                                  self._loc_animations, loc, model_ids)
+
+    def _loc_animations(self, loc, model_ids):
+        from web.cache_animation import bake_animations
+        from web.export_scene import load_mesh
+
+        cache = self.open_cache(self.cache_dir)
+        try:
+            meshes = []
+            included_ids = []
+            for model_id in model_ids:
+                try:
+                    mesh = load_mesh(cache, model_id, include_skins=True)
+                except (ValueError, IndexError, struct.error):
+                    continue
+                meshes.append(mesh)
+                included_ids.append(model_id)
+            if not any(mesh["skins"] for mesh in meshes):
+                return None
+            seq_id = loc["seqId"]
+            animation = bake_animations(cache, meshes, (("scenery", seq_id),), optional=True).get("scenery")
+            if animation is None:
+                return None
+            data = {"seqId": seq_id, "seqRandomStart": loc["seqRandomStart"], "modelIds": included_ids, **animation}
+            return gzip.compress(json.dumps(data, separators=(",", ":")).encode(), compresslevel=3, mtime=0)
+        finally:
+            cache.close()
 
     def _cached_player_animations(self):
         return self._cached_asset("player-animations", self._player_animations)
@@ -372,12 +413,16 @@ class CacheScenes:
         else:
             map_match = re.fullmatch(r"/scene/([0-9]{1,3})/([0-9]{1,3})\.json", path)
             npc_match = re.fullmatch(r"/scene/npc/([0-9]{1,5})(/animations)?\.json", path)
+            loc_match = re.fullmatch(r"/scene/loc/([0-9]{1,8})/([0-9]{1,2})/animations\.json", path)
             if path == "/scene/player-animations.json":
                 builder = self.player_animations
                 coords = ()
             elif npc_match:
                 builder = self.npc_animations if npc_match[2] else self.build_npc
                 coords = (int(npc_match[1]),)
+            elif loc_match:
+                builder = self.loc_animations
+                coords = tuple(map(int, loc_match.groups()))
             elif map_match and all(int(value) <= 255 for value in map_match.groups()):
                 builder = self.build
                 coords = tuple(map(int, map_match.groups()))
@@ -447,8 +492,8 @@ async def start_browser(port, upstream_port, modulus, scene_dir=None, game=None,
         except ValueError:
             return handle_http(connection, request, scene_dir)
         if cache_scenes and path.startswith("/scene/"):
-            live_actor_asset = path.startswith("/scene/npc/") or path == "/scene/player-animations.json"
-            if scene_dir is None or live_actor_asset:
+            live_animation_asset = path.startswith(("/scene/npc/", "/scene/loc/")) or path == "/scene/player-animations.json"
+            if scene_dir is None or live_animation_asset:
                 return await cache_scenes.respond(connection, request)
         return handle_http(connection, request, scene_dir)
 

@@ -9,7 +9,7 @@ logger = logging.getLogger(__name__)
 SKIP_BYTES = {
     17: 0, 18: 0, 19: 1, 23: 0, 27: 0,
     61: 2, 68: 2, 69: 1, 73: 0,
-    74: 0, 75: 1, 78: 4, 82: 2, 89: 0, 90: 0, 93: 6, 95: 1, 96: 1, 200: 2,
+    74: 0, 75: 1, 78: 4, 82: 2, 90: 0, 93: 6, 95: 1, 96: 1, 200: 2,
 }
 
 
@@ -22,7 +22,9 @@ def decode_location_model(data):
     width = length = 1
     mirror = False
     casts_shadow = True
-    merge_normals = animated = False
+    merge_normals = False
+    seq_id = None
+    seq_random_start = True
     multiloc = None
     decor_displacement = 16
     contour_ground = False
@@ -61,7 +63,8 @@ def decode_location_model(data):
         elif opcode == 22:
             merge_normals = True
         elif opcode == 24:
-            animated = data[pos:pos + 2] != b"\xff\xff"
+            sequence = struct.unpack_from(">H", data, pos)[0]
+            seq_id = None if sequence == 0xffff else sequence
             pos += 2
         elif opcode == 28:
             decor_displacement = data[pos]
@@ -119,6 +122,8 @@ def decode_location_model(data):
             contour_ground = False
             contour_limit = int.from_bytes(data[pos:pos + 1], "big", signed=True) * 256
             pos += 1
+        elif opcode == 89:
+            seq_random_start = False
         elif opcode in (100, 101, 102):
             pos += {100: 2, 101: 13, 102: 14}[opcode]
             pos = data.index(0, pos) + 1
@@ -141,5 +146,6 @@ def decode_location_model(data):
         "contourGround": contour_ground, "contourLimit": contour_limit,
         "ambient": ambient, "contrast": contrast,
         "castsShadow": casts_shadow, "mergeNormals": merge_normals,
-        "dynamicModel": animated or multiloc is not None, "multiloc": multiloc,
+        "dynamicModel": seq_id is not None or multiloc is not None, "multiloc": multiloc,
+        "seqId": seq_id, "seqRandomStart": seq_random_start,
     }
