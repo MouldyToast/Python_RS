@@ -659,16 +659,32 @@ export function actorPosition(actor, now) {
 
 export function actorHeading(actor, now) {
     if (!actor.turn || now >= actor.turnEnds) return actor.heading;
-    const progress = Math.max(0, (now - actor.started) / (actor.turnEnds - actor.started));
+    const progress = Math.max(0, (now - actor.turnStarted) / (actor.turnEnds - actor.turnStarted));
     return actor.turnFrom + actor.turn * progress;
 }
 
+function turnActor(previous, desired, now, speed, reducedMotion) {
+    const turnFrom = actorHeading(previous, now);
+    const heading = speed > 0 ? desired : turnFrom;
+    const difference = heading - turnFrom;
+    const turn = Math.atan2(Math.sin(difference), Math.cos(difference));
+    const duration = !reducedMotion && speed > 0
+        ? Math.abs(turn) / (TURN_RATE * speed) : 0;
+    return { heading, turnFrom, turn, turnStarted: now, turnEnds: now + duration };
+}
+
 export function moveActor(previous, next, now, reducedMotion) {
+    const speed = next.turnSpeed ?? 32;
     if (!previous || previous.level !== next.level) {
-        return { ...next, heading: NPC_DIRECTION_HEADINGS[next.direction] ?? 0, ends: now };
+        const initial = { ...next, heading: NPC_DIRECTION_HEADINGS[next.direction] ?? 0, ends: now };
+        return next.faceHeading === undefined ? initial
+            : { ...initial, ...turnActor(initial, next.faceHeading, now, speed, reducedMotion) };
     }
     const dx = next.x - previous.x, dz = next.z - previous.z;
-    if (!dx && !dz) return previous;
+    if (!dx && !dz) {
+        if (next.faceHeading === undefined || next.faceHeading === previous.heading || speed === 0) return previous;
+        return { ...previous, ...next, ...turnActor(previous, next.faceHeading, now, speed, reducedMotion) };
+    }
     const distance = Math.max(Math.abs(dx), Math.abs(dz));
     const gait = next.gait ?? (distance === 2 ? "run" : distance === 1 ? "walk" : "idle");
     if (distance > 2 || gait === "teleport") {
@@ -676,18 +692,21 @@ export function moveActor(previous, next, now, reducedMotion) {
     }
 
     const moveHeading = Math.atan2(dx, -dz);
-    const turnFrom = actorHeading(previous, now);
-    const turnSpeed = next.turnSpeed ?? 32;
-    const heading = turnSpeed > 0 ? moveHeading : turnFrom;
-    if (reducedMotion) return { ...next, heading, ends: now };
-
-    const difference = heading - turnFrom;
-    const turn = Math.atan2(Math.sin(difference), Math.cos(difference));
-    const duration = turnSpeed > 0 ? Math.min(STEP_DURATION_MS, Math.abs(turn) / (TURN_RATE * turnSpeed)) : 0;
+    const facing = turnActor(previous, next.faceHeading ?? moveHeading, now, speed, reducedMotion);
+    if (reducedMotion) return { ...next, ...facing, ends: now };
     const gaitSince = previous.gait === gait && now <= previous.ends + 100 ? previous.gaitSince : now;
-    return { ...next, gait, gaitSince, heading, moveHeading, turnFrom, turn, turnEnds: now + duration,
-        from: actorPosition(previous, now), started: now,
-        ends: now + STEP_DURATION_MS + MOVEMENT_JITTER_MARGIN_MS };
+    return { ...next, gait, gaitSince, moveHeading, ...facing, from: actorPosition(previous, now),
+        started: now, ends: now + STEP_DURATION_MS + MOVEMENT_JITTER_MARGIN_MS };
+}
+
+export function npcStandingTrack(actor, heading, sequences) {
+    const delta = actor.heading - heading;
+    const yaw = Math.atan2(Math.sin(delta), Math.cos(delta));
+    const step = (actor.turnSpeed ?? 32) * TURN_RATE * 20;
+    if (!step || Math.abs(yaw) + 1e-9 < step) return "idle";
+    const turn = yaw > 0 ? "turnLeft" : "turnRight";
+    if (sequences.has(turn)) return turn;
+    return sequences.has("walk") ? "walk" : "idle";
 }
 
 export function npcMovementTrack(actor, heading, sequences) {
@@ -1144,7 +1163,8 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
         const moving = now < actor.ends;
         const gait = moving ? actor.gait : "idle";
         const heading = actorHeading(actor, now);
-        const name = npcMesh && moving ? npcMovementTrack(actor, heading, sequences)
+        const name = npcMesh
+            ? (moving ? npcMovementTrack(actor, heading, sequences) : npcStandingTrack(actor, heading, sequences))
             : gait === "run" && !sequences.has("run") ? "walk" : gait;
         const animation = !reducedMotion.matches && sequences.get(name);
         if (!animation) {
@@ -1153,7 +1173,9 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
         }
 
         const idleOffset = npcMesh ? actor.id * 53 : 0;
-        const elapsed = moving ? now - actor.gaitSince : now - actor.ends + idleOffset;
+        const elapsed = moving ? now - actor.gaitSince
+            : name === "idle" ? now - Math.max(actor.ends, actor.turnEnds ?? actor.ends) + idleOffset
+                : now - actor.turnStarted;
         const { index, next, blend } = samplePose(animation, elapsed);
         const current = animation.buffers[index];
         const following = animation.buffers[next];
@@ -1513,7 +1535,7 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
         frame = undefined;
         const { animatedTextureVisible, nextSceneryFrame } = draw(now);
         if ((animatedTextureVisible && !reducedMotion.matches) || now < local.ends ||
-            [...players.values(), ...npcs.values()].some(actor => now < actor.ends)) {
+            [...players.values(), ...npcs.values()].some(actor => now < actor.ends || now < actor.turnEnds)) {
             scheduleDraw();
             return;
         }

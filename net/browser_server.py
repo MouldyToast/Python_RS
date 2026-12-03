@@ -8,6 +8,7 @@ from threading import Lock
 from http import HTTPStatus
 import json
 import logging
+import math
 from pathlib import Path
 import re
 import sqlite3
@@ -100,9 +101,17 @@ async def relay_ticks(ws, native, session=None, game=None, selectors=None, previ
                     npc = game.npc_world.get(index)
                     if npc is not None:
                         npc_type = game.npc_world.npc_types.get(npc.type_id)
-                        npcs.append({"id": index, "type": npc.type_id, "x": npc.cur_x,
-                                     "z": npc.cur_z, "level": npc.level, "direction": npc.last_direction,
-                                     "turnSpeed": npc_type.turn_speed if npc_type is not None else 32})
+                        entry = {"id": index, "type": npc.type_id, "x": npc.cur_x,
+                                 "z": npc.cur_z, "level": npc.level, "direction": npc.last_direction,
+                                 "turnSpeed": npc_type.turn_speed if npc_type is not None else 32}
+                        target = game._players.get(npc.target_index) if not npc.no_face_target else None
+                        if target is not None and target.logged_in and target.cur_level == npc.level:
+                            center = ((npc_type.size if npc_type is not None else 1) - 1) / 2
+                            dx = target.cur_x - npc.cur_x - center
+                            dz = target.cur_z - npc.cur_z - center
+                            if dx or dz:
+                                entry["faceHeading"] = math.atan2(dx, -dz)
+                        npcs.append(entry)
                 data["npcs"] = npcs
                 data["groundItems"] = list(visible_ground_items(game, session))
                 backpack = session.invs.get(INV_INVENTORY)
@@ -213,6 +222,7 @@ def npc_movement_sequences(npc):
         ("idle", npc.ready_anim), ("walk", npc.walk_anim), ("run", npc.run_anim),
         ("walkBack", npc.walk_back_anim), ("walkLeft", npc.walk_left_anim), ("walkRight", npc.walk_right_anim),
         ("runBack", npc.run_turn_back_anim), ("runLeft", npc.run_turn_left_anim), ("runRight", npc.run_turn_right_anim),
+        ("turnLeft", npc.turn_left_anim), ("turnRight", npc.turn_right_anim),
     )
     return tuple((name, seq) for name, seq in sequences if 0 <= seq < 0xffff)
 
