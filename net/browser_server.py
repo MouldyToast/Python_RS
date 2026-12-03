@@ -34,6 +34,7 @@ ASSETS = {
     "/camera.js": ("camera.js", "text/javascript; charset=utf-8"),
     "/scene.js": ("scene.js", "text/javascript; charset=utf-8"),
     "/scene_worker.js": ("scene_worker.js", "text/javascript; charset=utf-8"),
+    "/scene_worker_pool.js": ("scene_worker_pool.js", "text/javascript; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
 }
 LOGIN_ERRORS = {
