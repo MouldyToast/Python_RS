@@ -331,7 +331,36 @@ export function makeGeometry(scene, level, layers, height) {
             }
         }
     }
-    return { geometry: new Float32Array(vertices), terrainEnd };
+    const geometry = new Float32Array(vertices);
+    const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
+    for (let vertex = 0; vertex < geometry.length; vertex += 9) {
+        for (let axis = 0; axis < 3; axis++) {
+            const value = geometry[vertex + axis];
+            min[axis] = Math.min(min[axis], value);
+            max[axis] = Math.max(max[axis], value);
+        }
+    }
+    return { geometry, terrainEnd, bounds: geometry.length ? { min, max } : null };
+}
+
+export function frustumPlanes(matrix) {
+    const planes = [];
+    for (let axis = 0; axis < 3; axis++) {
+        for (const sign of [-1, 1]) {
+            planes.push([3, 7, 11, 15].map(index => matrix[index] + sign * matrix[index - 3 + axis]));
+        }
+    }
+    return planes;
+}
+
+export function squareInFrustum(planes, { min, max }, offsetX, offsetZ) {
+    for (const [x, y, z, w] of planes) {
+        // The box is outside only if its corner furthest into this plane is outside.
+        const distance = x * ((x < 0 ? min[0] : max[0]) + offsetX) +
+            y * (y < 0 ? min[1] : max[1]) + z * ((z < 0 ? min[2] : max[2]) + offsetZ) + w;
+        if (distance < -0.001) return false;
+    }
+    return true;
 }
 
 function makeProgram(gl) {
@@ -588,7 +617,7 @@ async function drawScene(canvas, center, position, readSquare, signal, worker) {
             planes[level] = { heights: neighbor.planes[level].heights };
             heights.set(id, { planes });
         }
-        const { geometry, floor, textures: decoded } = await worker.request("terrain", {
+        const { geometry, floor, bounds, textures: decoded } = await worker.request("terrain", {
             scene: { square: scene.square, planes: scene.planes, types: scene.types, models: scene.models },
             level, layers: nextLayers, heights, textures, textureSize,
         });
@@ -627,7 +656,7 @@ async function drawScene(canvas, center, position, readSquare, signal, worker) {
             if (existing) releaseBuffer(existing.buffer);
             const bytes = geometry.byteLength + floor.byteLength;
             terrainBytes += bytes - (existing?.bytes ?? 0);
-            terrain.set(key, { x, z, edge, buffer, count: geometry.length, floor, bytes });
+            terrain.set(key, { x, z, edge, buffer, count: geometry.length, floor, bounds, bytes });
             installed = true;
         } finally {
             if (!installed) releaseBuffer(buffer);
@@ -1035,11 +1064,14 @@ async function drawScene(canvas, center, position, readSquare, signal, worker) {
         gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
         gl.uniformMatrix4fv(cameraUniform, false, view.matrix);
         gl.uniform2f(facingUniform, 1, 0);
+        const planes = frustumPlanes(view.matrix);
         for (const [key, square] of terrain) {
             if (!squares.has(key)) continue;
             if (Math.abs(position.x - square.x - 32) > 66 ||
                 Math.abs(position.z - square.z - 32) > 66) continue;
-            gl.uniform3f(offsetUniform, square.x - baseX, 0, square.z - baseZ);
+            const offsetX = square.x - baseX, offsetZ = square.z - baseZ;
+            if (!square.count || (square.bounds && !squareInFrustum(planes, square.bounds, offsetX, offsetZ))) continue;
+            gl.uniform3f(offsetUniform, offsetX, 0, offsetZ);
             drawBuffer(square.buffer, square.count);
         }
         gl.uniform3f(offsetUniform, target[0], y, target[2]);
