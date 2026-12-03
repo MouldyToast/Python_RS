@@ -189,11 +189,8 @@ function modelLights(mesh, points, winding, ambient = 0, contrast = 0) {
     const base = 0.83 + ambient / 128;
     const diffuse = 0.29 * 768 / Math.max(128, 768 + contrast);
     const faceLights = new Float32Array(mesh.faces.length / 4).fill(Math.max(0, base));
-    const light = (x, y, z) => {
-        const length = Math.hypot(x, y, z);
-        return Math.max(0, length ? base + diffuse * (-0.4 * x + 0.82 * y - 0.4 * z) / length : base);
-    };
-    const vertexNormals = new Float32Array(points.length);
+    const vertexLights = new Float32Array(points.length / 3);
+    const normalCounts = new Uint32Array(vertexLights.length);
     for (let i = 0; i < mesh.faces.length; i += 4) {
         const a = mesh.faces[i] * 3, b = mesh.faces[i + 1] * 3, c = mesh.faces[i + 2] * 3;
         const ux = points[b] - points[a], uy = points[b + 1] - points[a + 1], uz = points[b + 2] - points[a + 2];
@@ -201,20 +198,20 @@ function modelLights(mesh, points, winding, ambient = 0, contrast = 0) {
         const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
         const length = Math.hypot(nx, ny, nz);
         if (!length) continue;
+        const projected = winding * (-0.4 * nx + 0.82 * ny - 0.4 * nz) / length;
         if (mesh.flatFaces?.[i / 4]) {
-            faceLights[i / 4] = light(winding * nx, winding * ny, winding * nz);
+            faceLights[i / 4] = Math.max(0, base + diffuse * projected / 1.5);
             continue;
         }
-        const normal = [winding * nx / length, winding * ny / length, winding * nz / length];
         for (const offset of [a, b, c]) {
-            for (let axis = 0; axis < 3; axis++) vertexNormals[offset + axis] += normal[axis];
+            vertexLights[offset / 3] += projected;
+            normalCounts[offset / 3]++;
         }
     }
 
-    const vertexLights = new Float32Array(points.length / 3);
+    // Averaging the projected unit normals keeps the reduced strength of divergent faces.
     for (let i = 0; i < vertexLights.length; i++) {
-        const offset = i * 3;
-        vertexLights[i] = light(vertexNormals[offset], vertexNormals[offset + 1], vertexNormals[offset + 2]);
+        vertexLights[i] = Math.max(0, base + diffuse * vertexLights[i] / (normalCounts[i] || 1));
     }
     return (face, vertex) => mesh.flatFaces?.[face] ? faceLights[face] : vertexLights[vertex];
 }
