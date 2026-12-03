@@ -9,7 +9,7 @@ logger = logging.getLogger(__name__)
 SKIP_BYTES = {
     17: 0, 18: 0, 19: 1, 22: 0, 23: 0, 24: 2, 27: 0,
     61: 2, 64: 0, 68: 2, 69: 1, 73: 0,
-    74: 0, 75: 1, 78: 4, 82: 2, 89: 0, 90: 0, 200: 2,
+    74: 0, 75: 1, 78: 4, 82: 2, 89: 0, 90: 0, 93: 6, 95: 1, 96: 1, 200: 2,
 }
 
 
@@ -80,6 +80,10 @@ def decode_location_model(data):
         elif opcode in (77, 92):
             pos += 6 if opcode == 92 else 4
             pos += 1 + (data[pos] + 1) * 2
+        elif opcode in (97, 98):
+            # Revision 242+ multilocs use three-byte IDs, including the optional fallback.
+            pos += 7 if opcode == 98 else 4
+            pos += 1 + (data[pos] + 1) * 3
         elif opcode == 79:
             pos += 6
             pos += 1 + data[pos] * 2
@@ -87,6 +91,9 @@ def decode_location_model(data):
             contour_ground = False
             contour_limit = int.from_bytes(data[pos:pos + 1], "big", signed=True) * 256
             pos += 1
+        elif opcode in (100, 101, 102):
+            pos += {100: 2, 101: 13, 102: 14}[opcode]
+            pos = data.index(0, pos) + 1
         elif opcode == 249:
             count = data[pos]
             pos += 1
