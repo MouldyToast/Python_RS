@@ -223,12 +223,21 @@ export function makeGeometry(scene, level, layers, height) {
     const { heights, colors, underlayCorners, floorTextures, overlays, locations } = scene.planes[level];
     if (heights.length !== 4096 || colors.length !== 4096) throw new Error("Invalid terrain dimensions.");
     const vertices = [];
+    // Include one corner beyond each edge for the centered lighting differences.
+    const stride = 67;
+    const cornerHeights = new Float64Array(stride * stride);
+    for (let x = -1; x <= 65; x++) {
+        for (let z = -1; z <= 65; z++) {
+            cornerHeights[(x + 1) * stride + z + 1] = height(x, z);
+        }
+    }
     // Reuse the same corner normal for underlays, overlays and textured faces.
     const lights = new Float32Array(65 * 65);
     for (let x = 0; x <= 64; x++) {
         for (let z = 0; z <= 64; z++) {
-            const dx = height(x + 1, z) - height(x - 1, z);
-            const dz = height(x, z + 1) - height(x, z - 1);
+            const index = (x + 1) * stride + z + 1;
+            const dx = cornerHeights[index + stride] - cornerHeights[index - stride];
+            const dz = cornerHeights[index + 1] - cornerHeights[index - 1];
             // Heights increase upward here, so the centered slopes point into the light
             // when they rise toward positive X or Z. Keep the flat-ground shade at 0.94.
             const directional = (0.625 * (dx + dz) - 0.25) / Math.hypot(2, dx, dz);
@@ -240,8 +249,9 @@ export function makeGeometry(scene, level, layers, height) {
             const tile = x * 64 + z;
             const overlay = overlays[tile];
             const [overlayColor, overlayTexture, shape, rotation] = overlay ?? [null, null, -1, 0];
-            const h00 = height(x, z), h10 = height(x + 1, z);
-            const h11 = height(x + 1, z + 1), h01 = height(x, z + 1);
+            const index = (x + 1) * stride + z + 1;
+            const h00 = cornerHeights[index], h10 = cornerHeights[index + stride];
+            const h11 = cornerHeights[index + stride + 1], h01 = cornerHeights[index + 1];
             const corner = x * 65 + z;
             const corners = [corner, corner + 65, corner + 66, corner + 1];
             const baseHsl = underlayCorners?.[corner];
