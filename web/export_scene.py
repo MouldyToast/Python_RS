@@ -236,15 +236,52 @@ class SceneBuilder:
         self.loc_types = {}
         self.meshes = {}
         self.terrain_underlays = {}
-        self.wall_shadow_corners = {}
+        self.shadow_corners = {}
 
-    def wall_shadows(self, cache, mx, mz, files, planes):
+    def scene_mesh(self, cache, model_id):
+        if model_id not in self.meshes:
+            try:
+                self.meshes[model_id] = load_mesh(cache, model_id)
+            except (ValueError, IndexError, struct.error) as exc:
+                logger.warning("Skipping unsupported scene model %s: %s", model_id, exc)
+                self.meshes[model_id] = None
+        return self.meshes[model_id]
+
+    def scenery_shadow(self, cache, loc, model_ids, shape, angle):
+        if loc["dynamicModel"] or loc["mergeNormals"]:
+            return 15
+        scale_x, _, scale_z = loc["resize"]
+        shift_x, _, shift_z = loc["offset"]
+        radius_squared = 0
+        for model_id in model_ids:
+            mesh = self.scene_mesh(cache, model_id)
+            if mesh is None:
+                continue
+            vertices = mesh["vertices"]
+            for i in range(0, len(vertices), 3):
+                x, z = vertices[i], vertices[i + 2]
+                if loc["mirror"]:
+                    z = -z
+                if angle == 1:
+                    x, z = z, -x
+                elif angle == 2:
+                    x, z = -x, -z
+                elif angle == 3:
+                    x, z = -z, x
+                x = math.trunc(x * scale_x / 128) + shift_x
+                z = math.trunc(z * scale_z / 128) + shift_z
+                if shape == 11:
+                    x, z = (x + z) * 46340 // 65536, (z - x) * 46340 // 65536
+                radius_squared = max(radius_squared, x * x + z * z)
+        return min(30, int(math.sqrt(radius_squared) + 0.99) // 4)
+
+    def scenery_shadows(self, cache, mx, mz, files, planes):
         size = SQUARE_SIZE
         straight = (((0, 0), (0, 1)), ((0, 1), (1, 1)),
                     ((1, 0), (1, 1)), ((0, 0), (1, 0)))
         diagonal = ((0, 1), (1, 1), (1, 0), (0, 0))
         for plane in planes:
-            plane["wallShadowCorners"] = []
+            plane["shadowCorners"] = []
         for dx in (-1, 0, 1):
             for dz in (-1, 0, 1):
                 nx, nz = mx + dx, mz + dz
@@ -254,25 +291,41 @@ class SceneBuilder:
                 group = (nx << 8) | nz
                 if group not in self.map_index.group_file_ids:
                     continue
-                if key not in self.wall_shadow_corners:
+                if key not in self.shadow_corners:
                     square_files = files if key == (mx, mz) else read_group(cache, 5, self.map_index, group)
-                    corners = set()
+                    corners = {}
+                    strengths = {}
                     for loc_id, x, z, level, shape, angle in decode_locs(square_files.get(1, b"")):
-                        if shape not in (0, 1, 3) or loc_id not in self.loc_defs:
+                        if shape not in (0, 1, 3, 10, 11) or loc_id not in self.loc_defs:
                             continue
                         if loc_id not in self.loc_types:
                             self.loc_types[loc_id] = decode_location_model(self.loc_defs[loc_id])
                         loc = self.loc_types[loc_id]
-                        if loc["castsWallShadow"] and loc["models"].get(shape):
+                        model_ids = loc["models"].get(10 if shape == 11 else shape)
+                        if not loc["castsShadow"] or not model_ids:
+                            continue
+                        if shape < 10:
                             offsets = straight[angle] if shape == 0 else (diagonal[angle],)
-                            corners.update((level, x + u, z + v) for u, v in offsets)
-                    self.wall_shadow_corners[key] = sorted(corners)
-                for level, local_x, local_z in self.wall_shadow_corners[key]:
+                            strength = 50
+                        else:
+                            width, length = loc["width"], loc["length"]
+                            if angle & 1:
+                                width, length = length, width
+                            offsets = ((u, v) for u in range(width + 1) for v in range(length + 1))
+                            placement = loc_id, shape, angle
+                            if placement not in strengths:
+                                strengths[placement] = self.scenery_shadow(cache, loc, model_ids, shape, angle)
+                            strength = strengths[placement]
+                        for u, v in offsets:
+                            corner = level, x + u, z + v
+                            corners[corner] = max(corners.get(corner, 0), strength)
+                    self.shadow_corners[key] = sorted(corners.items())
+                for (level, local_x, local_z), strength in self.shadow_corners[key]:
                     x, z = dx * size + local_x, dz * size + local_z
-                    if -1 <= x <= size + 1 and -1 <= z <= size + 1:
-                        planes[level]["wallShadowCorners"].append((x, z))
-        while len(self.wall_shadow_corners) > 32:
-            del self.wall_shadow_corners[next(iter(self.wall_shadow_corners))]
+                    if strength and -1 <= x <= size + 1 and -1 <= z <= size + 1:
+                        planes[level]["shadowCorners"].append((x, z, strength))
+        while len(self.shadow_corners) > 32:
+            del self.shadow_corners[next(iter(self.shadow_corners))]
 
     def blend_floors(self, cache, mx, mz, planes):
         size = SQUARE_SIZE
@@ -322,7 +375,7 @@ class SceneBuilder:
             return None
         planes = decode_tiles(files[0], mx, mz, self.underlays, self.overlays)
         self.blend_floors(cache, mx, mz, planes)
-        self.wall_shadows(cache, mx, mz, files, planes)
+        self.scenery_shadows(cache, mx, mz, files, planes)
         for plane in planes:
             plane["locations"] = []
         used_meshes = {}
@@ -343,13 +396,7 @@ class SceneBuilder:
             if not model_ids:
                 continue
             for model_id in model_ids:
-                if model_id not in self.meshes:
-                    try:
-                        self.meshes[model_id] = load_mesh(cache, model_id)
-                    except (ValueError, IndexError, struct.error) as exc:
-                        logger.warning("Skipping unsupported scene model %s: %s", model_id, exc)
-                        self.meshes[model_id] = None
-                mesh = self.meshes[model_id]
+                mesh = self.scene_mesh(cache, model_id)
                 if mesh is None:
                     continue
                 used_meshes[model_id] = mesh

@@ -7,7 +7,7 @@ logger = logging.getLogger(__name__)
 
 # Byte counts for fields the renderer does not consume.
 SKIP_BYTES = {
-    17: 0, 18: 0, 19: 1, 22: 0, 23: 0, 24: 2, 27: 0,
+    17: 0, 18: 0, 19: 1, 23: 0, 27: 0,
     61: 2, 68: 2, 69: 1, 73: 0,
     74: 0, 75: 1, 78: 4, 82: 2, 89: 0, 90: 0, 93: 6, 95: 1, 96: 1, 200: 2,
 }
@@ -21,7 +21,8 @@ def decode_location_model(data):
     retexture = {}
     width = length = 1
     mirror = False
-    casts_wall_shadow = True
+    casts_shadow = True
+    merge_normals = animated = transforms = False
     decor_displacement = 16
     contour_ground = False
     contour_limit = 0
@@ -56,6 +57,11 @@ def decode_location_model(data):
         elif opcode == 21:
             contour_ground = True
             contour_limit = 0
+        elif opcode == 22:
+            merge_normals = True
+        elif opcode == 24:
+            animated = data[pos:pos + 2] != b"\xff\xff"
+            pos += 2
         elif opcode == 28:
             decor_displacement = data[pos]
             pos += 1
@@ -73,7 +79,7 @@ def decode_location_model(data):
         elif opcode == 62:
             mirror = True
         elif opcode == 64:
-            casts_wall_shadow = False
+            casts_shadow = False
         elif 65 <= opcode <= 67:
             resize[opcode - 65] = struct.unpack_from(">H", data, pos)[0]
             pos += 2
@@ -81,9 +87,11 @@ def decode_location_model(data):
             offset_xyz[opcode - 70] = struct.unpack_from(">h", data, pos)[0]
             pos += 2
         elif opcode in (77, 92):
+            transforms = True
             pos += 6 if opcode == 92 else 4
             pos += 1 + (data[pos] + 1) * 2
         elif opcode in (97, 98):
+            transforms = True
             # Revision 242+ multilocs use three-byte IDs, including the optional fallback.
             pos += 7 if opcode == 98 else 4
             pos += 1 + (data[pos] + 1) * 3
@@ -115,5 +123,6 @@ def decode_location_model(data):
         "mirror": mirror, "decorDisplacement": decor_displacement,
         "contourGround": contour_ground, "contourLimit": contour_limit,
         "ambient": ambient, "contrast": contrast,
-        "castsWallShadow": casts_wall_shadow,
+        "castsShadow": casts_shadow, "mergeNormals": merge_normals,
+        "dynamicModel": animated or transforms,
     }
