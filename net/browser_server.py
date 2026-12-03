@@ -2,9 +2,11 @@
 
 import argparse
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import asynccontextmanager
 from functools import lru_cache
 import gzip
-from threading import Lock
+from threading import Lock, local
 from http import HTTPStatus
 import json
 import logging
@@ -233,9 +235,9 @@ def npc_movement_sequences(npc):
 
 
 class CacheScenes:
-    """Build squares from a separate read handle, serialized off the game loop."""
+    """Build browser assets off the game loop, coalescing duplicate requests."""
 
-    def __init__(self, cache_dir, npc_types, *, asset_path=None):
+    def __init__(self, cache_dir, npc_types, *, asset_path=None, workers=2):
         from api.cache.cache_store import CacheStore
         from web.asset_cache import AssetCache, asset_namespace
         from web.export_scene import CACHE_ID, REVISION, SCHEMA, SceneBuilder
@@ -261,7 +263,10 @@ class CacheScenes:
         self.scenery_selectors = sorted(varbits), sorted(varps)
         self.manifest = json.dumps({"schema": SCHEMA, "revision": REVISION,
                                     "cache": CACHE_ID, "source": "cache"})
-        self.lock = Lock()
+        self.worker_state = local()
+        self.build_slots = asyncio.Semaphore(workers)
+        self.inflight = {}
+        self.disk_lock = Lock()
         self.disk_cache = None
         root = WEB_ROOT.parent
         sources = [WEB_ROOT / name for name in (
@@ -281,12 +286,14 @@ class CacheScenes:
         self.npc_animations = lru_cache(maxsize=32)(self._cached_npc_animations)
         self.player_animations = lru_cache(maxsize=1)(self._cached_player_animations)
         self.loc_animations = lru_cache(maxsize=32)(self._cached_loc_animations)
+        self.executor = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="web-assets")
 
     def _cached_asset(self, key, build, *args):
         if self.disk_cache is None:
             return build(*args)
         try:
-            asset = self.disk_cache.get(key)
+            with self.disk_lock:
+                asset = self.disk_cache.get(key)
         except sqlite3.Error:
             logger.warning("Could not read browser disk asset cache", exc_info=True)
             asset = None
@@ -295,7 +302,8 @@ class CacheScenes:
         asset = build(*args)
         if asset is not None:
             try:
-                self.disk_cache.put(key, asset)
+                with self.disk_lock:
+                    self.disk_cache.put(key, asset)
             except sqlite3.Error:
                 logger.warning("Could not write browser disk asset cache", exc_info=True)
         return asset
@@ -375,9 +383,11 @@ class CacheScenes:
         return self._cached_asset("player-animations", self._player_animations)
 
     def _build(self, x, z):
+        if not hasattr(self.worker_state, "builder"):
+            self.worker_state.builder = self.builder.fork()
         cache = self.open_cache(self.cache_dir)
         try:
-            data = self.builder.build(cache, x, z)
+            data = self.worker_state.builder.build(cache, x, z)
             return gzip.compress(data, compresslevel=3, mtime=0) if data is not None else None
         finally:
             cache.close()
@@ -437,9 +447,32 @@ class CacheScenes:
         finally:
             cache.close()
 
-    def get(self, builder, *args):
-        with self.lock:
-            return builder(*args)
+    async def _build_asset(self, builder, args):
+        async with self.build_slots:
+            loop = asyncio.get_running_loop()
+            return await loop.run_in_executor(self.executor, builder, *args)
+
+    async def get(self, builder, *args):
+        key = builder, args
+        task = self.inflight.get(key)
+        if task is None:
+            task = asyncio.create_task(self._build_asset(builder, args))
+            self.inflight[key] = task
+
+            def finished(done):
+                del self.inflight[key]
+                # Observe errors even when all HTTP waiters have disconnected.
+                if not done.cancelled():
+                    done.exception()
+
+            task.add_done_callback(finished)
+        return await asyncio.shield(task)
+
+    async def close(self):
+        for task in self.inflight.values():
+            task.cancel()
+        await asyncio.gather(*self.inflight.values(), return_exceptions=True)
+        await asyncio.to_thread(self.executor.shutdown, cancel_futures=True)
 
     async def respond(self, connection, request):
         path = urlsplit(request.path).path
@@ -464,7 +497,7 @@ class CacheScenes:
             else:
                 return connection.respond(HTTPStatus.NOT_FOUND, "Asset not found.\n")
             try:
-                encoded = await asyncio.to_thread(self.get, builder, *coords)
+                encoded = await self.get(builder, *coords)
             except (OSError, ValueError, IndexError, KeyError, struct.error):
                 logger.exception("Could not prepare scene asset %s", path)
                 return connection.respond(HTTPStatus.INTERNAL_SERVER_ERROR, "Asset could not be prepared.\n")
@@ -515,8 +548,15 @@ def handle_http(connection, request, scene_dir=None):
     return response
 
 
-async def start_browser(port, upstream_port, modulus, scene_dir=None, game=None, *, cache_dir=None):
-    cache_scenes = await asyncio.to_thread(CacheScenes, cache_dir, game.npc_world.npc_types) if cache_dir else None
+@asynccontextmanager
+async def serve_browser(port, upstream_port, modulus, scene_dir=None, game=None, *,
+                        cache_dir=None, asset_workers=2):
+    cache_scenes = None
+    if cache_dir:
+        cache_scenes = await asyncio.to_thread(
+            CacheScenes, cache_dir, game.npc_world.npc_types,
+            workers=asset_workers,
+        )
     async def handler(ws):
         await handle_browser(ws, upstream_port, modulus, game,
                              cache_scenes.scenery_selectors if cache_scenes else None)
@@ -533,18 +573,18 @@ async def start_browser(port, upstream_port, modulus, scene_dir=None, game=None,
         return handle_http(connection, request, scene_dir)
 
     origins = [f"http://localhost:{port}", f"http://127.0.0.1:{port}"]
-    endpoint = await serve(handler, "127.0.0.1", port, origins=origins,
-                           process_request=process_request, max_size=4096, max_queue=4)
-    logger.info("Python_RS browser ready at http://localhost:%s", port)
-    return endpoint
+    try:
+        async with serve(handler, "127.0.0.1", port, origins=origins,
+                         process_request=process_request, max_size=4096, max_queue=4) as endpoint:
+            logger.info("Python_RS browser ready at http://localhost:%s", port)
+            yield endpoint
+    finally:
+        if cache_scenes:
+            await cache_scenes.close()
 
 
 async def run(port, upstream_port, modulus, scene_dir=None):
-    endpoint = await start_browser(port, upstream_port, modulus, scene_dir)
-    try:
-        await asyncio.Future()
-    finally:
-        endpoint.close()
+    async with serve_browser(port, upstream_port, modulus, scene_dir) as endpoint:
         await endpoint.wait_closed()
 
 
