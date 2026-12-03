@@ -925,6 +925,12 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
                         return { ...track, timeline, started: previousStart ?? now - phase, shown: -1 };
                     });
                     square.sceneryStarts = new Map(square.sceneryAnimations.map(track => [track.key, track.started]));
+                    for (const { bounds } of tracks) {
+                        for (let axis = 0; axis < 3; axis++) {
+                            square.bounds.min[axis] = Math.min(square.bounds.min[axis], bounds.min[axis]);
+                            square.bounds.max[axis] = Math.max(square.bounds.max[axis], bounds.max[axis]);
+                        }
+                    }
                     if (readyToDraw) scheduleDraw();
                 }).catch(error => {
                     if (!signal.aborted) console.warn("Could not prepare scenery animations", error);
@@ -1384,6 +1390,8 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
             const offsetX = square.x - baseX, offsetZ = square.z - baseZ;
             if (!square.bounds || !squareInFrustum(planes, square.bounds, offsetX, offsetZ)) continue;
             for (const track of square.sceneryAnimations) {
+                if (!squareInFrustum(planes, track.bounds, offsetX, offsetZ)) continue;
+                // Time keeps advancing offscreen, so the first upload on re-entry is the current pose.
                 const elapsed = now - track.started;
                 const active = !reducedMotion.matches && (track.looping || elapsed < track.timeline.duration);
                 const index = active ? samplePose(track.timeline, elapsed).index : -1;

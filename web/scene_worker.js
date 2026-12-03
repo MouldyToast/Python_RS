@@ -110,7 +110,7 @@ async function sceneryAnimations({ scene, level, layers, heights, locations }) {
         if (bytes + cost > MAX_SCENERY_POSE_BYTES) continue;
         if (poses.some(pose => pose.length !== models.length ||
             pose.some((vertices, i) => vertices.length !== scene.models[models[i]].vertices.length))) continue;
-        const rest = makeGeometry(scene, level, layers, height, index).geometry;
+        const rest = makeGeometry(scene, level, layers, height, index);
         const frames = poses.map(pose => {
             const animatedModels = Object.create(scene.models);
             models.forEach((model, i) => { animatedModels[model] = { ...scene.models[model], vertices: pose[i] }; });
@@ -118,8 +118,17 @@ async function sceneryAnimations({ scene, level, layers, heights, locations }) {
         });
         if (frames.some(frame => frame.opaqueEnd !== opaqueCount ||
             frame.geometry.length !== opaqueCount + translucentCount)) continue;
+        // Every pose, including the static fallback, must remain visible at the frustum edge.
+        const bounds = rest.bounds;
+        for (const frame of frames) {
+            for (let axis = 0; axis < 3; axis++) {
+                bounds.min[axis] = Math.min(bounds.min[axis], frame.bounds.min[axis]);
+                bounds.max[axis] = Math.max(bounds.max[axis], frame.bounds.max[axis]);
+            }
+        }
         bytes += cost;
-        tracks.push({ ...range, durations, loopStart, looping, randomStart: seqRandomStart, rest,
+        tracks.push({ ...range, durations, loopStart, looping, randomStart: seqRandomStart, bounds,
+            rest: rest.geometry,
             key: `${baseId},${tileX},${tileZ},${shape},${angle},${track.seqId}`,
             frames: frames.map(frame => frame.geometry) });
     }
