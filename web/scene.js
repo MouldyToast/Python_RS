@@ -305,6 +305,18 @@ export function makeGeometry(scene, level, layers, height) {
         const south = z + Math.floor(length / 2), north = z + Math.ceil(length / 2);
         const base = (height(west, south) + height(east, south) +
             height(west, north) + height(east, north)) / 4;
+        const [scaleX, scaleY, scaleZ] = type.resize;
+        const [offsetX, offsetY, offsetZ] = type.offset;
+        const contourLimit = type.contourLimit ?? 0;
+        let minModelY = Infinity;
+        if (contourLimit) {
+            for (const modelId of modelIds) {
+                const coordinates = scene.models[modelId].vertices;
+                for (let i = 1; i < coordinates.length; i += 3) {
+                    minModelY = Math.min(minModelY, Math.trunc(coordinates[i] * scaleY / 128) + offsetY);
+                }
+            }
+        }
         const reverse = (angle + 2) % 4;
         let angles = [angle];
         switch (shape) {
@@ -318,8 +330,6 @@ export function makeGeometry(scene, level, layers, height) {
                 const mesh = scene.models[modelId];
                 const points = [];
                 const mirrored = type.mirror || (shape === 2 && orientation >= 4);
-                const [scaleX, scaleY, scaleZ] = type.resize;
-                const [offsetX, offsetY, offsetZ] = type.offset;
                 for (let i = 0; i < mesh.vertices.length; i += 3) {
                     let mx = mesh.vertices[i];
                     const my = mesh.vertices[i + 1];
@@ -352,15 +362,22 @@ export function makeGeometry(scene, level, layers, height) {
                 }
                 // The world Y flip reverses winding unless the model is also mirrored.
                 const lighting = modelLights(mesh, points, mirrored ? 1 : -1);
-                if (type.contourGround) {
+                if (type.contourGround || contourLimit) {
                     for (let i = 0; i < points.length; i += 3) {
+                        let weight = 1;
+                        if (contourLimit) {
+                            const modelY = (base - 1.5 - points[i + 1]) * 128;
+                            const ratio = ((modelY * 65536) / minModelY) | 0;
+                            if (ratio >= contourLimit) continue;
+                            weight = (contourLimit - ratio) / contourLimit;
+                        }
                         const px = points[i] + 32 - (cx - centerX);
                         const pz = points[i + 2] + 32 - (cz - centerZ);
                         const tileX = Math.floor(px), tileZ = Math.floor(pz);
                         const u = px - tileX, v = pz - tileZ;
                         const south = height(tileX, tileZ) * (1 - u) + height(tileX + 1, tileZ) * u;
                         const north = height(tileX, tileZ + 1) * (1 - u) + height(tileX + 1, tileZ + 1) * u;
-                        points[i + 1] += south * (1 - v) + north * v - base;
+                        points[i + 1] += (south * (1 - v) + north * v - base) * weight;
                     }
                 }
                 for (let i = 0; i < mesh.faces.length; i += 4) {

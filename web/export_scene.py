@@ -319,7 +319,7 @@ class SceneBuilder:
                     texture_ids.add(loc["retexture"].get(texture_id, texture_id))
             used_types[loc_id] = {key: loc[key] for key in (
                 "width", "length", "resize", "offset", "recolor", "retexture", "mirror", "decorDisplacement",
-                "contourGround",
+                "contourGround", "contourLimit",
             )}
             planes[level]["locations"].append([loc_id, x, z, shape, angle, [i for i in model_ids if i in used_meshes]])
         used_textures = {}
