@@ -1074,6 +1074,9 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
     let visibleNpcTypes = new Set();
     const npcMeshes = new Map();
     let nextNpcActor = 0;
+    // NPC poses must stay responsive while the scene worker builds map and scenery geometry.
+    let npcWorker;
+    const npcRequests = () => npcWorker ??= sceneWorker(signal);
     let loadingNpcAnimation = false;
     let loadingNpcModels = 0;
     let npcPoseBytes = 0;
@@ -1090,7 +1093,8 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
     }
 
     function forgetActor(actor) {
-        if (!disposed && !signal.aborted) void worker.request("forget-actor", actor).catch(() => {});
+        const owner = actor === "player" ? worker : npcWorker;
+        if (!disposed && !signal.aborted) void owner?.request("forget-actor", actor).catch(() => {});
     }
 
     function releaseNpcPose(buffer, pose) {
@@ -1290,7 +1294,7 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
     async function loadNpc(type, entry) {
         const current = () => !disposed && !signal.aborted && npcMeshes.get(type) === entry;
         try {
-            const model = await worker.request("npc", { type, actor: entry.actor });
+            const model = await npcRequests().request("npc", { type, actor: entry.actor });
             if (!current()) return;
             if (!model) {
                 entry.missing = true;
@@ -1342,7 +1346,7 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
         entry.animationRequested = true;
         loadingNpcAnimation = true;
         try {
-            const tracks = await worker.request("npc-animations", { type, actor: entry.actor });
+            const tracks = await npcRequests().request("npc-animations", { type, actor: entry.actor });
             if (!current() || !visibleNpcTypes.has(type)) return;
             for (const { name, durations, loopStart, maxLoops, sequenceId } of tracks ?? []) {
                 if (entry.animations.has(name)) continue;
@@ -1381,7 +1385,7 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
             const indices = [...new Set([...urgent, ...warm, ...upcoming])]
                 .filter(frame => !track.buffers[frame]).slice(0, NPC_POSES_PER_REQUEST);
             if (!indices.length) return;
-            const geometries = await worker.request("npc-poses", { actor: entry.actor, name, indices });
+            const geometries = await npcRequests().request("npc-poses", { actor: entry.actor, name, indices });
             let uploadedBytes = NPC_POSE_UPLOAD_BYTES_PER_FRAME;
             for (const [frame, geometry] of geometries) {
                 if (uploadedBytes + geometry.byteLength > NPC_POSE_UPLOAD_BYTES_PER_FRAME) {
@@ -1713,6 +1717,7 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
         dispose() {
             disposed = true;
             worker.dispose();
+            npcWorker?.dispose();
             if (uploadFrame !== undefined) cancelAnimationFrame(uploadFrame);
             for (const resolve of uploadSlots.splice(0)) resolve();
             controls.dispose();
