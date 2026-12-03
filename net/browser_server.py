@@ -64,7 +64,16 @@ def visible_ground_items(game, session):
                "x": item.x, "z": item.z, "take": primary_take and target is item}
 
 
-async def relay_ticks(ws, native, session=None, game=None):
+def scenery_vars(varps, selectors):
+    varbits, direct_varps = selectors
+    return {
+        "varbits": {ident: value for ident in varbits
+                    if varps.store.get(ident) is not None and (value := varps.get_varbit(ident))},
+        "varps": {ident: value for ident in direct_varps if (value := varps.get_varp(ident))},
+    }
+
+
+async def relay_ticks(ws, native, session=None, game=None, selectors=None, previous_vars=None):
     """Drain native output and let the page show a live server connection."""
     tick = 0
     while True:
@@ -73,6 +82,10 @@ async def relay_ticks(ws, native, session=None, game=None):
             tick += 1
             data = {"tick": tick}
             if session is not None:
+                if selectors is not None:
+                    current_vars = scenery_vars(session.varps, selectors)
+                    if current_vars != previous_vars:
+                        data["sceneryVars"] = previous_vars = current_vars
                 data["position"] = {"x": session.cur_x, "z": session.cur_z, "level": session.cur_level}
                 players = []
                 for index in sorted(session.player_info_state._high_res_set - {session.player_index}):
@@ -151,7 +164,7 @@ async def relay_input(ws, native, session, game):
             await native.opobj3_v2(item.obj_id, item.x, item.z)
 
 
-async def handle_browser(ws, upstream_port, modulus, game=None):
+async def handle_browser(ws, upstream_port, modulus, game=None, selectors=None):
     native = None
     tasks = set()
     try:
@@ -174,9 +187,10 @@ async def handle_browser(ws, upstream_port, modulus, game=None):
         if game is not None and (session is None or session.username != username):
             await send(ws, "login_error", message="Could not bind the browser to the game session.")
             return
+        initial_vars = scenery_vars(session.varps, selectors) if session is not None and selectors is not None else None
         await send(ws, "login_ok", username=username, position={"x": x, "z": z, "level": level},
-                   walking=session is not None)
-        tasks = {asyncio.create_task(relay_ticks(ws, native, session, game)),
+                   walking=session is not None, sceneryVars=initial_vars)
+        tasks = {asyncio.create_task(relay_ticks(ws, native, session, game, selectors, initial_vars)),
                  asyncio.create_task(relay_input(ws, native, session, game))}
         done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
         for task in done:
@@ -199,6 +213,7 @@ class CacheScenes:
         from api.cache.cache_store import CacheStore
         from web.asset_cache import AssetCache, asset_namespace
         from web.export_scene import CACHE_ID, REVISION, SCHEMA, SceneBuilder
+        from web.cache_location import decode_location_model
 
         self.cache_dir = Path(cache_dir)
         self.npc_types = npc_types
@@ -208,6 +223,16 @@ class CacheScenes:
             self.builder = SceneBuilder(cache)
         finally:
             cache.close()
+        varbits, varps = set(), set()
+        for definition in self.builder.loc_defs.values():
+            multiloc = decode_location_model(definition)["multiloc"]
+            if multiloc is None:
+                continue
+            if multiloc["varbit"] is not None:
+                varbits.add(multiloc["varbit"])
+            elif multiloc["varp"] is not None:
+                varps.add(multiloc["varp"])
+        self.scenery_selectors = sorted(varbits), sorted(varps)
         self.manifest = json.dumps({"schema": SCHEMA, "revision": REVISION,
                                     "cache": CACHE_ID, "source": "cache"})
         self.lock = Lock()
@@ -413,7 +438,8 @@ def handle_http(connection, request, scene_dir=None):
 async def start_browser(port, upstream_port, modulus, scene_dir=None, game=None, *, cache_dir=None):
     cache_scenes = await asyncio.to_thread(CacheScenes, cache_dir, game.npc_world.npc_types) if cache_dir else None
     async def handler(ws):
-        await handle_browser(ws, upstream_port, modulus, game)
+        await handle_browser(ws, upstream_port, modulus, game,
+                             cache_scenes.scenery_selectors if cache_scenes else None)
 
     async def process_request(connection, request):
         try:

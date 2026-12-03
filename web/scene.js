@@ -125,7 +125,7 @@ function sceneWorker(signal) {
     };
 }
 
-export async function loadScene(canvas, position, signal) {
+export async function loadScene(canvas, position, signal, sceneryVars = {}) {
     const x = Math.floor(position.x / 64);
     const z = Math.floor(position.z / 64);
     const manifest = await readJson("/scene/manifest.json", signal);
@@ -152,7 +152,7 @@ export async function loadScene(canvas, position, signal) {
     try {
         const center = await readSquare(x, z, true);
         signal.throwIfAborted();
-        return await drawScene(canvas, center, position, readSquare, signal, worker);
+        return await drawScene(canvas, center, position, readSquare, signal, worker, sceneryVars);
     } catch (error) {
         worker.dispose();
         throw error;
@@ -709,7 +709,23 @@ export function squareHeight(squares, level, x, z, fallback) {
     return fallback.planes[level].heights[localX * 64 + localZ] / 128;
 }
 
-async function drawScene(canvas, center, position, readSquare, signal, worker) {
+export function resolveScenery(scene, level, { varbits = {}, varps = {} }) {
+    const plane = scene.planes[level];
+    const variants = [];
+    const locations = plane.locations.flatMap(placement => {
+        const [id, x, z, shape, angle, , models] = placement;
+        if (!models) return [placement];
+        const { varbit, varp, variants: choices, fallback } = scene.types[id].multiloc;
+        const index = varbit !== null ? (varbits[varbit] ?? 0) : varp !== null ? (varps[varp] ?? 0) : -1;
+        const target = choices[index] ?? fallback;
+        variants.push(target);
+        const modelIds = models[target];
+        return modelIds?.length ? [[target, x, z, shape, angle, modelIds]] : [];
+    });
+    return { plane: { ...plane, locations }, variantKey: JSON.stringify(variants) };
+}
+
+async function drawScene(canvas, center, position, readSquare, signal, worker, sceneryVars) {
     const [baseX, baseZ] = center.square.map(square => square * 64);
     const level = position.level;
     const centerKey = center.square.join(",");
@@ -808,8 +824,9 @@ async function drawScene(canvas, center, position, readSquare, signal, worker) {
             .reduce((mask, [dx, dz], index) =>
                 mask | (Number(recentSquares.has(`${mx + dx},${mz + dz}`)) << index), 0);
         const existing = terrain.get(key);
+        const { plane, variantKey } = resolveScenery(scene, level, sceneryVars);
         // A cached mesh can already have better border samples than the current window.
-        if (existing && (existing.edge & edge) === edge) return;
+        if (existing?.variantKey === variantKey && (existing.edge & edge) === edge) return;
 
         const nextLayers = new Map(layers);
         const textures = [];
@@ -827,8 +844,10 @@ async function drawScene(canvas, center, position, readSquare, signal, worker) {
             planes[level] = { heights: neighbor.planes[level].heights };
             heights.set(id, { planes });
         }
+        const planes = [];
+        planes[level] = plane;
         const { geometry, floor, bounds, opaqueEnd, translucentLocations, textures: decoded } = await worker.request("terrain", {
-            scene: { square: scene.square, planes: scene.planes, types: scene.types, models: scene.models },
+            scene: { square: scene.square, planes, types: scene.types, models: scene.models },
             level, layers: nextLayers, heights, textures, textureSize,
         });
         for (let start = 0; start < decoded.length; start += TEXTURES_PER_UPLOAD) {
@@ -872,7 +891,7 @@ async function drawScene(canvas, center, position, readSquare, signal, worker) {
             const bytes = geometry.byteLength + floor.byteLength;
             terrainBytes += bytes - (existing?.bytes ?? 0);
             const animatedTexture = Object.keys(scene.textureScrolls ?? {}).length > 0;
-            terrain.set(key, { x, z, edge, buffer, opaqueEnd, translucentLocations, floor, bounds, bytes,
+            terrain.set(key, { x, z, edge, variantKey, buffer, opaqueEnd, translucentLocations, floor, bounds, bytes,
                 animatedTexture });
             installed = true;
         } finally {
@@ -1282,10 +1301,10 @@ async function drawScene(canvas, center, position, readSquare, signal, worker) {
         }
     }
 
-    function streamWindow(next) {
+    function streamWindow(next, refresh = false) {
         const mx = next.x >> 6, mz = next.z >> 6;
         const key = `${mx},${mz}`;
-        if (key === windowKey) return;
+        if (!refresh && key === windowKey) return;
         windowKey = key;
         pendingWindow = { mx, mz, request: ++windowRequest };
         void prepareWindows();
@@ -1409,6 +1428,11 @@ async function drawScene(canvas, center, position, readSquare, signal, worker) {
             local = updated;
             scheduleDraw();
             streamWindow(next);
+        },
+        updateScenery(vars) {
+            if (vars === sceneryVars) return;
+            sceneryVars = vars;
+            streamWindow(local, true);
         },
         updatePlayers(visible, now = performance.now()) {
             const next = new Map(visible.map(player => {

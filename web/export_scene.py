@@ -385,28 +385,42 @@ class SceneBuilder:
             texture_ids.update(plane["floorTextures"].values())
             texture_ids.update(overlay[1] for overlay in plane["overlays"].values()
                                if overlay[1] is not None)
-        for loc_id, x, z, level, shape, angle in decode_locs(files.get(1, b"")):
-            if loc_id not in self.loc_defs:
-                continue
+        def location_type(loc_id):
             if loc_id not in self.loc_types:
                 self.loc_types[loc_id] = decode_location_model(self.loc_defs[loc_id])
-            loc = self.loc_types[loc_id]
-            model_shape = 10 if shape == 11 else 4 if 5 <= shape <= 8 else shape
-            model_ids = loc["models"].get(model_shape, [])
-            if not model_ids:
-                continue
-            for model_id in model_ids:
+            return self.loc_types[loc_id]
+
+        def export_location(loc_id, shape):
+            loc = location_type(loc_id)
+            model_ids = []
+            for model_id in loc["models"].get(shape, ()):
                 mesh = self.scene_mesh(cache, model_id)
                 if mesh is None:
                     continue
+                model_ids.append(model_id)
                 used_meshes[model_id] = mesh
                 for texture_id, *_ in mesh["materials"].values():
                     texture_ids.add(loc["retexture"].get(texture_id, texture_id))
             used_types[loc_id] = {key: loc[key] for key in (
                 "width", "length", "resize", "offset", "recolor", "retexture", "mirror", "decorDisplacement",
-                "contourGround", "contourLimit", "ambient", "contrast",
+                "contourGround", "contourLimit", "ambient", "contrast", "multiloc",
             )}
-            planes[level]["locations"].append([loc_id, x, z, shape, angle, [i for i in model_ids if i in used_meshes]])
+            return model_ids
+
+        for loc_id, x, z, level, shape, angle in decode_locs(files.get(1, b"")):
+            if loc_id not in self.loc_defs:
+                continue
+            loc = location_type(loc_id)
+            model_shape = 10 if shape == 11 else 4 if 5 <= shape <= 8 else shape
+            model_ids = export_location(loc_id, model_shape)
+            placement = [loc_id, x, z, shape, angle, model_ids]
+            if (multiloc := loc["multiloc"]) is not None:
+                targets = dict.fromkeys([*multiloc["variants"], multiloc["fallback"]])
+                placement.append({target: export_location(target, model_shape)
+                                  for target in targets if target in self.loc_defs})
+            elif not model_ids:
+                continue
+            planes[level]["locations"].append(placement)
         used_textures = {}
         texture_scrolls = {}
         for texture_id in sorted(texture_ids.intersection(self.texture_defs)):

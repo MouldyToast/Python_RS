@@ -55,6 +55,7 @@ let sceneKey;
 let currentPosition;
 let visiblePlayers = [];
 let visibleNpcs = [];
+let sceneryVars = {};
 let walking = false;
 
 function positionKey({ x, z, level }) {
@@ -80,7 +81,7 @@ async function showPosition(next, receivedAt = performance.now()) {
     canvas.hidden = false;
     sceneStatus.textContent = "Loading terrain…";
     try {
-        const loaded = await loadScene(canvas, next, controller.signal);
+        const loaded = await loadScene(canvas, next, controller.signal, sceneryVars);
         if (controller.signal.aborted) {
             loaded.dispose();
             return;
@@ -89,6 +90,7 @@ async function showPosition(next, receivedAt = performance.now()) {
         loaded.update(currentPosition);
         loaded.updatePlayers(visiblePlayers);
         loaded.updateNpcs(visibleNpcs);
+        loaded.updateScenery(sceneryVars);
         sceneStatus.textContent = walking ? "Click the ground to walk." : "Terrain and static models from cache 2777.";
     } catch (error) {
         if (controller.signal.aborted) return;
@@ -134,6 +136,7 @@ form.addEventListener("submit", (event) => {
             case "login_ok":
                 character.textContent = message.username;
                 walking = message.walking === true;
+                sceneryVars = message.sceneryVars ?? {};
                 itemPanels.hidden = !walking;
                 itemNotice.textContent = "";
                 renderItems(groundItems, [], true);
@@ -156,6 +159,10 @@ form.addEventListener("submit", (event) => {
                 if (message.npcs) {
                     visibleNpcs = message.npcs;
                     currentScene?.updateNpcs(visibleNpcs, receivedAt);
+                }
+                if (message.sceneryVars) {
+                    sceneryVars = message.sceneryVars;
+                    currentScene?.updateScenery(sceneryVars);
                 }
                 if (message.groundItems) renderItems(groundItems, message.groundItems, true);
                 if (message.inventory) renderItems(backpack, message.inventory, false);
@@ -186,6 +193,7 @@ form.addEventListener("submit", (event) => {
         currentPosition = undefined;
         visiblePlayers = [];
         visibleNpcs = [];
+        sceneryVars = {};
         sceneKey = undefined;
         walking = false;
         session.hidden = true;
