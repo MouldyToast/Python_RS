@@ -31,6 +31,8 @@ uniform mat4 viewProjection;
 uniform vec3 offset;
 uniform vec2 facing;
 uniform float poseBlend;
+uniform vec4 textureScrolls[128];
+uniform float texturePhase;
 out vec3 shade;
 out vec2 uv;
 flat out float layer;
@@ -48,6 +50,11 @@ void main() {
     }
     shade = mix(color, nextColor, poseBlend);
     uv = texCoord;
+    if (layer >= 0.0) {
+        int textureIndex = int(layer);
+        vec4 rates = textureScrolls[textureIndex / 2];
+        uv += (textureIndex % 2 == 0 ? rates.xy : rates.zw) * texturePhase;
+    }
 }`;
 
 const FRAGMENT = `#version 300 es
@@ -651,6 +658,8 @@ async function drawScene(canvas, center, position, readSquare, signal, worker) {
     let terrainBytes = 0;
     const heightAt = (x, z, fallback) => squareHeight(squares, level, x, z, fallback);
     const layers = new Map();
+    const textureScrolls = new Float32Array(512);
+    let textureScrollsDirty = false;
     const avatar = actorGeometry(center.avatar);
     const gl = canvas.getContext("webgl2", { antialias: true });
     if (!gl) throw new Error("This browser could not start WebGL 2.");
@@ -772,6 +781,11 @@ async function drawScene(canvas, center, position, readSquare, signal, worker) {
                         gl.RGBA, gl.UNSIGNED_BYTE, rgba);
                 }
                 layers.set(id, layer);
+                const scroll = scene.textureScrolls?.[id];
+                if (scroll) {
+                    textureScrolls.set(scroll, layer * 2);
+                    textureScrollsDirty = true;
+                }
             }
         }
         await nextUpload();
@@ -796,7 +810,8 @@ async function drawScene(canvas, center, position, readSquare, signal, worker) {
             if (existing) releaseBuffer(existing.buffer);
             const bytes = geometry.byteLength + floor.byteLength;
             terrainBytes += bytes - (existing?.bytes ?? 0);
-            terrain.set(key, { x, z, edge, buffer, count: geometry.length, floor, bounds, bytes });
+            const animatedTexture = Object.keys(scene.textureScrolls ?? {}).length > 0;
+            terrain.set(key, { x, z, edge, buffer, count: geometry.length, floor, bounds, bytes, animatedTexture });
             installed = true;
         } finally {
             if (!installed) releaseBuffer(buffer);
@@ -818,6 +833,8 @@ async function drawScene(canvas, center, position, readSquare, signal, worker) {
     const offsetUniform = gl.getUniformLocation(program, "offset");
     const facingUniform = gl.getUniformLocation(program, "facing");
     const poseBlendUniform = gl.getUniformLocation(program, "poseBlend");
+    const textureScrollUniform = gl.getUniformLocation(program, "textureScrolls[0]");
+    const texturePhaseUniform = gl.getUniformLocation(program, "texturePhase");
 
     function drawBuffer(target, count) {
         gl.bindVertexArray(layouts.get(target));
@@ -1212,8 +1229,15 @@ async function drawScene(canvas, center, position, readSquare, signal, worker) {
         gl.clearColor(0.095, 0.13, 0.14, 1);
         gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
         gl.uniformMatrix4fv(cameraUniform, false, view.matrix);
+        if (textureScrollsDirty) {
+            gl.uniform4fv(textureScrollUniform, textureScrolls);
+            textureScrollsDirty = false;
+        }
+        // One scroll unit per 20 ms, with 128 units per repeat.
+        gl.uniform1f(texturePhaseUniform, reducedMotion.matches ? 0 : (now % 2560) / 2560);
         gl.uniform2f(facingUniform, 1, 0);
         const planes = frustumPlanes(view.matrix);
+        let animatedTextureVisible = false;
         for (const [key, square] of terrain) {
             if (!squares.has(key)) continue;
             if (Math.abs(position.x - square.x - 32) > 66 ||
@@ -1222,6 +1246,7 @@ async function drawScene(canvas, center, position, readSquare, signal, worker) {
             if (!square.count || (square.bounds && !squareInFrustum(planes, square.bounds, offsetX, offsetZ))) continue;
             gl.uniform3f(offsetUniform, offsetX, 0, offsetZ);
             drawBuffer(square.buffer, square.count);
+            animatedTextureVisible ||= square.animatedTexture;
         }
         drawActor(local, now, animations, avatarBuffer, avatar.length, [target[0], y, target[2]]);
         for (const player of players.values()) {
@@ -1241,12 +1266,14 @@ async function drawScene(canvas, center, position, readSquare, signal, worker) {
             drawActor(npc, now, mesh.animations, mesh.buffer, mesh.count, offset, planes, mesh);
         }
         void loadNpcPose();
+        return animatedTextureVisible;
     }
 
     function animate(now) {
         frame = undefined;
-        draw(now);
-        if (now < local.ends || [...players.values(), ...npcs.values()].some(actor => now < actor.ends)) {
+        const animatedTextureVisible = draw(now);
+        if ((animatedTextureVisible && !reducedMotion.matches) || now < local.ends ||
+            [...players.values(), ...npcs.values()].some(actor => now < actor.ends)) {
             scheduleDraw();
         } else if (!reducedMotion.matches && (animations.size ||
             [...npcs.values()].some(npc => npcMeshes.get(npc.type)?.animations.size))) {
@@ -1262,7 +1289,7 @@ async function drawScene(canvas, center, position, readSquare, signal, worker) {
         const ratio = Math.min(window.devicePixelRatio, 2);
         canvas.width = Math.max(1, Math.round(canvas.clientWidth * ratio));
         canvas.height = Math.max(1, Math.round(canvas.clientHeight * ratio));
-        draw(performance.now());
+        if (draw(performance.now()) && !reducedMotion.matches) scheduleDraw();
     };
     resize();
     const observer = new ResizeObserver(resize);

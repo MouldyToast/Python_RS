@@ -16,7 +16,7 @@ from web.cache_location import decode_location_model
 from web.floor_blend import blend_underlay_corners, underlay_components
 from net.player_info import PlayerInfoState
 from web.cache_mesh import decode_mesh
-from web.cache_texture import TEXTURE_SIZE, texture_layer
+from web.cache_texture import TEXTURE_SIZE, texture_layer, texture_scroll
 
 logger = logging.getLogger(__name__)
 
@@ -408,6 +408,7 @@ class SceneBuilder:
             )}
             planes[level]["locations"].append([loc_id, x, z, shape, angle, [i for i in model_ids if i in used_meshes]])
         used_textures = {}
+        texture_scrolls = {}
         for texture_id in sorted(texture_ids.intersection(self.texture_defs)):
             if texture_id not in self.texture_layers:
                 definition = self.texture_defs[texture_id]
@@ -415,9 +416,13 @@ class SceneBuilder:
                 sprite_data = read_group(cache, 8, self.sprite_index, sprite)[0]
                 self.texture_layers[texture_id] = texture_layer(definition, sprite_data)
             used_textures[texture_id] = self.texture_layers[texture_id]
+            scroll = texture_scroll(self.texture_defs[texture_id])
+            if any(scroll):
+                texture_scrolls[texture_id] = scroll
         square = {"schema": SCHEMA, "revision": REVISION, "square": [mx, mz],
                   "size": SQUARE_SIZE, "planes": planes, "models": used_meshes,
                   "types": used_types, "textureSize": TEXTURE_SIZE, "textures": used_textures,
+                  "textureScrolls": texture_scrolls,
                   "avatar": self.avatar}
         data = json.dumps(square, separators=(",", ":")).encode()
         return data

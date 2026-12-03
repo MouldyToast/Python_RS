@@ -8,6 +8,15 @@ import base64
 import struct
 
 TEXTURE_SIZE = 128
+SCROLL_DIRECTIONS = ((0, 0), (0, -1), (-1, 0), (0, 1), (1, 0))
+
+
+def texture_scroll(definition):
+    direction, speed = definition[5:7]
+    if direction >= len(SCROLL_DIRECTIONS):
+        return (0, 0)
+    u, v = SCROLL_DIRECTIONS[direction]
+    return (u * speed, v * speed)
 
 
 def sprite_rgba(data, opaque):
