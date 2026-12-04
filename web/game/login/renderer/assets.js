@@ -46,10 +46,13 @@ export async function loadTitleFlames(root, background) {
 
 async function loadCheckboxSprites(root) {
     const frames = [0, 2, 4, 6];
-    const packed = await loadSprites("options_radio_buttons");
-    const sprites = packed.length ? frames.map(frame => packed[frame])
-        : await Promise.all(frames.map(async frame => (await loadSprites(`options_radio_buttons,${frame}`))[0]));
-    if (sprites.some(sprite => !sprite)) return;
+    let sprites = await Promise.all(frames.map(async frame =>
+        (await loadSprites(`options_radio_buttons,${frame}`))[0]));
+    if (sprites.some(sprite => !sprite)) {
+        const packed = await loadSprites("options_radio_buttons");
+        sprites = frames.map(frame => packed[frame]);
+        if (sprites.some(sprite => !sprite)) return;
+    }
     for (const [index, state] of ["unchecked", "checked", "unchecked-hover", "checked-hover"].entries()) {
         root.style.setProperty(`--title-check-${state}`, `url("${spriteImage(sprites[index])}")`);
     }
@@ -60,12 +63,13 @@ async function loadTitleSprite(root, name, property) {
     const [sprite] = await loadSprites(name);
     if (!sprite) return;
     root.style.setProperty(`--${property}`, `url("${spriteImage(sprite)}")`);
+    root.style.setProperty(`--${property}-width`, `${sprite.width}px`);
+    root.style.setProperty(`--${property}-height`, `${sprite.height}px`);
     root.classList.add(property);
 }
 
 export async function loadTitleSprites(root) {
     await Promise.allSettled([
-        loadTitleSprite(root, "logo", "title-logo-sprite"),
         loadTitleSprite(root, "titlebox", "title-panel-sprite"),
         loadTitleSprite(root, "titlebutton", "title-button-sprite"),
         loadCheckboxSprites(root),

@@ -23,6 +23,7 @@ export function startTitleFlames(root, art, runes) {
     let heat = new Uint8Array(WIDTH * HEIGHT);
     let next = new Uint8Array(heat.length);
     let lastFrame;
+    let frame;
     let elapsed = 0;
     let tick = 0;
     let runeIndex = 0;
@@ -64,31 +65,43 @@ export function startTitleFlames(root, art, runes) {
     }
 
     function render(now) {
-        if (!root.hidden) {
-            elapsed += Math.min(now - (lastFrame ?? now), 80);
-            if (elapsed >= TICK_MS) {
-                while (elapsed >= TICK_MS) {
-                    advance();
-                    elapsed -= TICK_MS;
-                }
-                for (let i = 0; i < heat.length; i++) {
-                    const value = heat[i];
-                    const pixel = i * 4;
-                    image.data[pixel] = Math.min(255, value * 4);
-                    image.data[pixel + 1] = Math.min(255, Math.max(0, value - 64) * 4);
-                    image.data[pixel + 2] = Math.min(255, Math.max(0, value - 128) * 4);
-                    image.data[pixel + 3] = value;
-                }
-                flameContext.putImageData(image, 0, 0);
-                context.clearRect(0, 0, canvas.width, HEIGHT + 8);
-                context.drawImage(flame, left, 8);
-                context.drawImage(flame, right, 8);
+        elapsed += Math.min(now - (lastFrame ?? now), 80);
+        if (elapsed >= TICK_MS) {
+            while (elapsed >= TICK_MS) {
+                advance();
+                elapsed -= TICK_MS;
             }
+            for (let i = 0; i < heat.length; i++) {
+                const value = heat[i];
+                const pixel = i * 4;
+                image.data[pixel] = Math.min(255, value * 4);
+                image.data[pixel + 1] = Math.min(255, Math.max(0, value - 64) * 4);
+                image.data[pixel + 2] = Math.min(255, Math.max(0, value - 128) * 4);
+                image.data[pixel + 3] = value;
+            }
+            flameContext.putImageData(image, 0, 0);
+            context.clearRect(0, 0, canvas.width, HEIGHT + 8);
+            context.drawImage(flame, left, 8);
+            context.drawImage(flame, right, 8);
         }
         lastFrame = now;
-        requestAnimationFrame(render);
+        frame = requestAnimationFrame(render);
+    }
+
+    function syncVisibility() {
+        if (root.hidden) {
+            cancelAnimationFrame(frame);
+            frame = undefined;
+            lastFrame = undefined;
+        } else if (frame === undefined) {
+            frame = requestAnimationFrame(render);
+        }
     }
 
     art.after(canvas);
-    requestAnimationFrame(render);
+    new MutationObserver(syncVisibility).observe(root, {
+        attributes: true,
+        attributeFilter: ["hidden"],
+    });
+    syncVisibility();
 }

@@ -13,31 +13,37 @@
         <div class="title-landscape" aria-hidden="true"><span></span><span></span><span></span></div>
         <div class="title-content">
             <h1 id="login-title">Python<span>_</span>RS</h1>
-            <div id="title-actions">
-                <h2>Welcome to Python_RS</h2>
-                <div class="title-buttons">
-                    <button id="new-user" type="button">New User</button>
-                    <button id="play" type="button">Existing User</button>
-                </div>
-            </div>
-            <form id="login-form" hidden>
-                <h2 id="login-form-title">Sign in</h2>
-                <fieldset>
-                    <label for="username">Username</label>
-                    <input id="username" name="username" autocomplete="username" maxlength="20" required>
-                    <label for="password">Password</label>
-                    <input id="password" name="password" type="password" autocomplete="current-password" required>
-                    <label class="remember"><input id="remember" name="remember" type="checkbox"> Remember username</label>
-                    <p class="first-login" hidden>Your first sign-in creates your account.</p>
+            <div class="title-panel">
+                <div id="title-actions">
+                    <h2>Welcome to Python_RS</h2>
                     <div class="title-buttons">
-                        <button type="submit">Login</button>
-                        <button id="login-back" type="button">Cancel</button>
+                        <button id="new-user" type="button">New User</button>
+                        <button id="play" type="button">Existing User</button>
                     </div>
-                </fieldset>
-            </form>
-            <div id="login-progress" hidden>
-                <progress aria-label="Entering the world"></progress>
-                <button id="login-cancel" class="title-secondary" type="button">Cancel</button>
+                </div>
+                <form id="login-form" hidden>
+                    <h2 id="login-form-title">Sign in</h2>
+                    <fieldset>
+                        <div class="title-field">
+                            <label for="username">Username</label>
+                            <input id="username" name="username" autocomplete="username" maxlength="20" required>
+                        </div>
+                        <div class="title-field">
+                            <label for="password">Password</label>
+                            <input id="password" name="password" type="password" autocomplete="current-password" required>
+                        </div>
+                        <label class="remember"><input id="remember" name="remember" type="checkbox"> Remember username</label>
+                        <p class="first-login" hidden>Your first sign-in creates your account.</p>
+                        <div class="title-buttons">
+                            <button type="submit">Login</button>
+                            <button id="login-back" type="button">Cancel</button>
+                        </div>
+                    </fieldset>
+                </form>
+                <div id="login-progress" hidden>
+                    <progress aria-label="Entering the world"></progress>
+                    <button id="login-cancel" class="title-secondary" type="button">Cancel</button>
+                </div>
             </div>
             <p id="status" role="status"></p>
         </div>
