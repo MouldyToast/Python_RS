@@ -328,7 +328,7 @@ class CacheScenes:
         root = WEB_ROOT.parent
         sources = [WEB_ROOT / name for name in (
             "export_scene.py", "cache_mesh.py", "cache_location.py", "cache_texture.py",
-            "cache_animation.py", "floor_blend.py",
+            "cache_animation.py", "cache_skeletal.py", "floor_blend.py",
         )]
         sources.extend(root / path for path in (
             "api/cache/cache_store.py", "engine/map/map_loader.py", "engine/game/npc_type_decoder.py", "net/player_info.py",
@@ -496,7 +496,7 @@ class CacheScenes:
                     continue
                 meshes.append(mesh)
                 included_ids.append(model_id)
-            if not any(mesh["skins"] or mesh.get("faceSkins") for mesh in meshes):
+            if not any(mesh["skins"] or mesh.get("faceSkins") or mesh.get("boneWeights") for mesh in meshes):
                 return None
             seq_id = loc["seqId"]
             animation = bake_animations(
@@ -551,7 +551,7 @@ class CacheScenes:
         cache = self.open_cache(self.cache_dir)
         try:
             meshes = self._npc_meshes(cache, npc, include_skins=True)
-            if not any(mesh["skins"] or mesh.get("faceSkins") for mesh in meshes):
+            if not any(mesh["skins"] or mesh.get("faceSkins") or mesh.get("boneWeights") for mesh in meshes):
                 return None
             data = bake_animations(cache, meshes, sequences, optional=True, compact=True,
                                    archives=self.animation_archives, animate_faces=True)

@@ -1,0 +1,53 @@
+import base64
+from types import SimpleNamespace
+import struct
+import unittest
+from unittest.mock import patch
+
+from web.cache_animation import bake_animations
+from web.cache_skeletal import SkeletalPose, skin_mesh
+
+
+def matrix(x=0):
+    return struct.pack(">19f", 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, 0, 0, 1, 0, 0, 0)
+
+
+def curve(kind, bone, channel, values):
+    return (struct.pack(">BBBH4B", kind, bone + 64, channel, len(values), 0, 0, 0, 0) +
+            b"".join(struct.pack(">h5f", tick, value, 1, 0, 1, 0)
+                     for tick, value in enumerate(values)))
+
+
+class SkeletalAnimationTests(unittest.TestCase):
+    def setUp(self):
+        self.base = (bytes([1, 5, 1, 0]) + struct.pack(">HBh", 2, 1, -1) + matrix() +
+                     struct.pack(">h", 0) + matrix(10))
+        self.track = (struct.pack(">BHHHBH", 1, 9, 0, 2, 0, 3) +
+                      curve(1, 0, 4, [0, 6]) + curve(1, 1, 4, [10, 14]) +
+                      curve(4, 0, 16, [0, 0.5]))
+        self.mesh = {
+            "vertices": [10, 0, 0, 10, 0, 0], "skins": [], "faces": [0, 1, 0, 0],
+            "boneWeights": [[(1, 255)], [(0, 127), (1, 128)]], "faceSkins": [0],
+        }
+
+    def test_parent_and_child_skinning_use_inverse_bind_matrices(self):
+        pose = SkeletalPose.read(self.track, self.base, 4, 2)
+        self.assertEqual(skin_mesh(self.mesh, pose.matrices(0)), self.mesh["vertices"])
+        moved = skin_mesh(self.mesh, pose.matrices(1))
+        self.assertAlmostEqual(moved[0], 20)
+        self.assertAlmostEqual(moved[3], 16 + 4 * 128 / 255)
+
+    def test_baker_uses_skeletal_track_before_legacy_frames(self):
+        sequence = (struct.pack(">B4HBHB", 1, 1, 8, 0, 31, 2, 2, 13) +
+                    struct.pack(">iBHHB", (7 << 16) | 3, 15, 4, 6, 0))
+        archives = SimpleNamespace(sequences={1: sequence}, skeletal_index=None, base_index=None)
+        groups = {(22, 7): {3: self.track}, (1, 9): {0: self.base}}
+        with patch("web.cache_animation.read_group", side_effect=lambda _, a, _index, g: groups[a, g]):
+            track = bake_animations(None, [self.mesh], [("idle", 1)], archives=archives,
+                                    animate_faces=True, compact=True)["idle"]
+        self.assertEqual(track["poseEncoding"], "f32le")
+        self.assertEqual(track["durations"], [20, 20])
+        self.assertEqual(track["poseIndices"], [0, 1])
+        self.assertTrue(track["looping"])
+        self.assertEqual(track["faceOpacities"], [[{}], [{0: 129}]])
+        self.assertEqual(struct.unpack_from("<f", base64.b64decode(track["poses"][1][0]))[0], 20)

@@ -3,7 +3,7 @@ import test from "node:test";
 
 import { makeGeometry } from "../web/scene_geometry.js";
 
-test("scenery worker keeps the placement index when preparing compact alpha poses", async t => {
+test("scenery worker keeps the placement index when decoding packed skeletal alpha poses", async t => {
     const mesh = {
         vertices: [0, 0, 0, 128, 0, 0, 0, -128, 0],
         faces: [0, 1, 2, 0],
@@ -22,11 +22,14 @@ test("scenery worker keeps the placement index when preparing compact alpha pose
         },
     };
     const rest = makeGeometry(scene, 0, new Map(), () => 0, 1);
+    const packed = Buffer.alloc(mesh.vertices.length * 4);
+    mesh.vertices.forEach((value, index) => packed.writeFloatLE(value, index * 4));
     const track = {
         seqId: 478,
         modelIds: [1],
         durations: [120, 140],
-        poses: [[mesh.vertices]],
+        poses: [[packed.toString("base64")]],
+        poseEncoding: "f32le",
         poseIndices: [0, 0],
         faceOpacities: [[{ 0: 128 }]],
         loopStart: 0,

@@ -40,6 +40,17 @@ function textureLevels(data, size) {
 const POSES_PER_BATCH = 4;
 const actors = new Map();
 
+function decodePose(pose, encoding) {
+    if (encoding === undefined) return pose;
+    if (encoding !== "f32le") throw new Error("Unsupported skeletal pose encoding.");
+    return pose.map(values => {
+        const data = Uint8Array.from(atob(values), character => character.charCodeAt(0));
+        if (data.byteLength % 4) throw new Error("Invalid skeletal pose data.");
+        const view = new DataView(data.buffer);
+        return Float32Array.from({ length: data.byteLength / 4 }, (_, index) => view.getFloat32(index * 4, true));
+    });
+}
+
 async function loadAnimations(url, actor, model) {
     if (!model) return;
     const response = await fetch(url);
@@ -49,7 +60,7 @@ async function loadAnimations(url, actor, model) {
     const sequences = new Map();
     const tracks = [];
     for (const [name, sequence] of Object.entries(data)) {
-        const { durations, poses, loopStart = 0, maxLoops = null, sequenceId, poseIndices, faceOpacities } = sequence;
+        const { durations, poses, loopStart = 0, maxLoops = null, sequenceId, poseIndices, faceOpacities, poseEncoding } = sequence;
         const validPoses = poseIndices === undefined ? durations.length === poses.length
             : poseIndices.length === durations.length &&
                 poseIndices.every(index => Number.isInteger(index) && index >= 0 && index < poses.length);
@@ -59,7 +70,7 @@ async function loadAnimations(url, actor, model) {
             (maxLoops !== null && (!Number.isInteger(maxLoops) || maxLoops < 0))) {
             throw new Error(`Invalid ${name} animation.`);
         }
-        sequences.set(name, { poses, faceOpacities });
+        sequences.set(name, { poses, faceOpacities, poseEncoding });
         tracks.push({ name, durations, loopStart, maxLoops, sequenceId, poseIndices, poseCount: poses.length });
     }
     actors.set(actor, { ...model, sequences });
@@ -118,15 +129,16 @@ async function sceneryAnimations({ scene, level, layers, heights, locations, scr
         if (!track || track.seqId !== (ownSequence ?? scene.types[baseId].seqId) ||
             models.length !== track.modelIds.length || models.some((model, i) => model !== track.modelIds[i])) continue;
         const { durations, poses, loopStart, looping, seqRandomStart, faceOpacities,
-            poseIndices = durations.map((_, index) => index) } = track;
+            poseIndices = durations.map((_, index) => index), poseEncoding } = track;
         if (!durations.length || poseIndices.length !== durations.length ||
             poseIndices.some(index => !Number.isInteger(index) || index < 0 || index >= poses.length) ||
             durations.some(duration => !Number.isFinite(duration) || duration <= 0) ||
             !Number.isInteger(loopStart) || loopStart < 0 || loopStart >= durations.length) continue;
-        if (poses.some(pose => pose.length !== models.length ||
+        const decodedPoses = poseEncoding ? poses.map(pose => decodePose(pose, poseEncoding)) : poses;
+        if (decodedPoses.some(pose => pose.length !== models.length ||
             pose.some((vertices, i) => vertices.length !== scene.models[models[i]].vertices.length))) continue;
         const rest = makeGeometry(scene, level, layers, height, index);
-        const frames = poses.map((pose, poseIndex) => {
+        const frames = decodedPoses.map((pose, poseIndex) => {
             const animatedModels = Object.create(scene.models);
             models.forEach((model, i) => {
                 const mesh = scene.models[model];
@@ -209,7 +221,7 @@ self.onmessage = async ({ data: { id, operation, payload } }) => {
         } else if (operation === "actor-poses" || operation === "npc-poses") {
             const { actor, name, start } = payload;
             const model = actors.get(actor);
-            const { poses, faceOpacities } = model?.sequences.get(name) ?? {};
+            const { poses, faceOpacities, poseEncoding } = model?.sequences.get(name) ?? {};
             const npc = operation === "npc-poses";
             if (!poses || (!npc && (start < 0 || start >= poses.length))) {
                 throw new Error("Invalid actor pose batch.");
@@ -217,7 +229,7 @@ self.onmessage = async ({ data: { id, operation, payload } }) => {
             const indices = npc ? payload.indices : poses.slice(start, start + POSES_PER_BATCH)
                 .map((_, index) => start + index);
             const frames = indices.map(index => {
-                const pose = poses[index];
+                const pose = poses[index] && decodePose(poses[index], poseEncoding);
                 if (!pose || pose.length !== model.meshes.length ||
                     pose.some((vertices, index) => vertices.length !== model.meshes[index].vertices.length)) {
                     throw new Error(`Invalid ${name} pose geometry.`);

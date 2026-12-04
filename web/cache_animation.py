@@ -4,6 +4,7 @@ Frame and skeleton layouts follow BSD-licensed xrsps. See
 LICENSE-cache-model-reader for copyright and license.
 """
 
+import base64
 from collections import defaultdict
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -16,6 +17,7 @@ from types import MappingProxyType
 from api.cache.cache_store import ArchiveIndex
 from net.player_info import PlayerInfoState
 from web.cache_mesh import DeltaReader
+from web.cache_skeletal import SkeletalPose, skin_mesh
 from web.export_scene import default_avatar, read_group
 
 logger = logging.getLogger(__name__)
@@ -25,12 +27,14 @@ SINE = tuple(int(65536 * math.sin(i * 8 * ANGLE_SCALE)) for i in range(256))
 COSINE = tuple(int(65536 * math.cos(i * 8 * ANGLE_SCALE)) for i in range(256))
 
 
-def frame_tracks(sequence):
+def decode_sequence(sequence):
     pos = 0
     frames = None
     loop_frames = 0
     max_loops = None
-    fields = {4: 0, 5: 1, 6: 2, 7: 2, 9: 1, 10: 1, 11: 1, 13: 4, 15: 4, 16: 1, 19: 0}
+    skeletal_id = -1
+    skeletal_duration = 0
+    fields = {4: 0, 5: 1, 6: 2, 7: 2, 9: 1, 10: 1, 11: 1, 16: 1, 19: 0}
     while pos < len(sequence):
         opcode = sequence[pos]
         pos += 1
@@ -51,21 +55,23 @@ def frame_tracks(sequence):
             pos += 1 + sequence[pos]
         elif opcode in (12, 100):
             pos += 1 + 4 * sequence[pos]
+        elif opcode == 13:
+            skeletal_id = struct.unpack_from(">i", sequence, pos)[0]
+            pos += 4
         elif opcode == 14:
             count = struct.unpack_from(">H", sequence, pos)[0]
             pos += 2 + 8 * count
+        elif opcode == 15:
+            start, end = struct.unpack_from(">HH", sequence, pos)
+            skeletal_duration = end - start
+            pos += 4
         elif opcode == 18:
             pos = sequence.index(0, pos) + 1
         elif opcode in fields:
             pos += fields[opcode]
         else:
             raise ValueError(f"Unsupported revision-243 sequence opcode {opcode}")
-    if frames is None:
-        raise ValueError("Movement sequence has no supported legacy frame track")
-    lengths, files, groups = frames
-    looping = 0 < loop_frames <= len(lengths)
-    loop_start = len(lengths) - loop_frames if looping else 0
-    return zip(lengths, groups, files), loop_start, max_loops, looping
+    return frames, loop_frames, max_loops, skeletal_id, skeletal_duration
 
 
 def skeleton(data):
@@ -150,6 +156,7 @@ class AnimationArchives:
     frame_index: ArchiveIndex
     base_index: ArchiveIndex
     sequences: Mapping[int, bytes]
+    skeletal_index: ArchiveIndex
 
     @classmethod
     def load(cls, cache):
@@ -159,6 +166,7 @@ class AnimationArchives:
             ArchiveIndex.parse(cache, 0),
             ArchiveIndex.parse(cache, 1),
             MappingProxyType(read_group(cache, 2, config_index, 12)),
+            ArchiveIndex.parse(cache, 22),
         )
 
 
@@ -203,8 +211,51 @@ def bake_animations(cache, meshes, sequence_ids, *, optional=False, compact=Fals
         return read_group(cache, 0, archives.frame_index, group)
 
     @lru_cache(maxsize=None)
+    def base_record(base_id):
+        return read_group(cache, 1, archives.base_index, base_id)[0]
+
+    @lru_cache(maxsize=None)
     def base(base_id):
-        return skeleton(read_group(cache, 1, archives.base_index, base_id)[0])
+        return skeleton(base_record(base_id))
+
+    @lru_cache(maxsize=None)
+    def skeletal_records(group):
+        return read_group(cache, 22, archives.skeletal_index, group)
+
+    def face_overrides(alphas):
+        return [
+            {face: (3 if alpha == 255 else min(255, 256 - alpha))
+             for face, alpha in enumerate(values) if alpha != original[face]}
+            for values, original in zip(alphas, base_alphas)
+        ]
+
+    def bake_skeletal(skeletal_id, duration):
+        if duration <= 0:
+            raise ValueError("Invalid skeletal frame range")
+        record = skeletal_records(skeletal_id >> 16)[skeletal_id & 0xffff]
+        base_id = int.from_bytes(record[1:3], "big")
+        types, labels = base(base_id)
+        base_offset = 1 + len(types) * 2 + sum(map(len, labels))
+        skeletal = SkeletalPose.read(record, base_record(base_id), base_offset, duration)
+
+        alpha_curves = [
+            (values, [(mesh, face) for label in labels[index] for mesh, face in face_labels.get(label, ())])
+            for index, values in skeletal.alpha_curves.items() if types[index] == 5
+        ] if face_labels else []
+        poses, face_opacities = [], []
+        for tick in range(duration):
+            matrices = skeletal.matrices(tick)
+            pose = [skin_mesh(mesh, matrices, snap=location) for mesh in meshes]
+            poses.append([base64.b64encode(struct.pack(f"<{len(model)}f", *model)).decode("ascii")
+                          for model in pose])
+            if alpha_curves:
+                alphas = [original.copy() for original in base_alphas]
+                for values, faces in alpha_curves:
+                    change = values[tick] * 255
+                    for mesh, face in faces:
+                        alphas[mesh][face] = int(max(0, min(255, alphas[mesh][face] + change)))
+                face_opacities.append(face_overrides(alphas))
+        return poses, face_opacities
 
     animations = {}
     baked = {}
@@ -216,34 +267,41 @@ def bake_animations(cache, meshes, sequence_ids, *, optional=False, compact=Fals
                 durations, poses, pose_indices = [], [], []
                 source_frames = {}
                 face_opacities = []
-                track, loop_start, max_loops, looping = frame_tracks(sequences[sequence_id])
-                for ticks, group, file in track:
-                    durations.append(max(1, ticks) * 20)
-                    source = (group, file)
-                    if not compact or source not in source_frames:
-                        source_frames[source] = len(poses)
-                        frame = frames(group)[file]
-                        types, labels = base(int.from_bytes(frame[:2], "big"))
-                        changes_alpha = face_labels and any(
-                            kind == 5 and flags for kind, flags in zip(types, frame[3:3 + frame[2]])
-                        )
-                        alphas = [values.copy() for values in base_alphas] if changes_alpha else None
-                        points = pose(vertices, groups, frame, types, labels,
-                                      face_alphas=alphas, face_labels=face_labels)
-                        if animate_faces:
-                            face_opacities.append([
-                                {face: (3 if alpha == 255 else min(255, 256 - alpha))
-                                 for face, alpha in enumerate(values) if alpha != original[face]}
-                                for values, original in zip(alphas, base_alphas)
-                            ] if alphas is not None else [])
-                        poses.append([[value for index in mesh for value in points[index]] for mesh in mesh_indices])
+                frames_data, loop_frames, max_loops, skeletal_id, duration = decode_sequence(sequences[sequence_id])
+                if skeletal_id >= 0:
+                    poses, face_opacities = bake_skeletal(skeletal_id, duration)
+                    durations = [20] * duration
                     if compact:
-                        pose_indices.append(source_frames[source])
+                        pose_indices = list(range(duration))
+                elif frames_data is not None:
+                    lengths, files, group_ids = frames_data
+                    for ticks, group, file in zip(lengths, group_ids, files):
+                        durations.append(max(1, ticks) * 20)
+                        source = (group, file)
+                        if not compact or source not in source_frames:
+                            source_frames[source] = len(poses)
+                            frame = frames(group)[file]
+                            types, labels = base(int.from_bytes(frame[:2], "big"))
+                            changes_alpha = face_labels and any(
+                                kind == 5 and flags for kind, flags in zip(types, frame[3:3 + frame[2]])
+                            )
+                            alphas = [values.copy() for values in base_alphas] if changes_alpha else None
+                            points = pose(vertices, groups, frame, types, labels,
+                                          face_alphas=alphas, face_labels=face_labels)
+                            if animate_faces:
+                                face_opacities.append(face_overrides(alphas) if alphas is not None else [])
+                            poses.append([[value for index in mesh for value in points[index]] for mesh in mesh_indices])
+                        if compact:
+                            pose_indices.append(source_frames[source])
+                looping = 0 < loop_frames <= len(durations)
+                loop_start = len(durations) - loop_frames if looping else 0
                 if poses:
                     baked[sequence_id] = {
                         "durations": durations, "poses": poses, "loopStart": loop_start, "maxLoops": max_loops,
                         "looping": looping, "sequenceId": sequence_id,
                     }
+                    if skeletal_id >= 0:
+                        baked[sequence_id]["poseEncoding"] = "f32le"
                     if any(any(meshes) for meshes in face_opacities):
                         baked[sequence_id]["faceOpacities"] = face_opacities
                     if compact:
@@ -251,7 +309,7 @@ def bake_animations(cache, meshes, sequence_ids, *, optional=False, compact=Fals
             except (ValueError, IndexError, KeyError, struct.error):
                 if not optional:
                     raise
-                logger.debug("Unsupported legacy animation sequence %s", sequence_id, exc_info=True)
+                logger.debug("Unsupported animation sequence %s", sequence_id, exc_info=True)
         if sequence_id in baked:
             animations[name] = baked[sequence_id]
     return animations

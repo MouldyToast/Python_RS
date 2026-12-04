@@ -26,7 +26,7 @@ def decode_mesh(data, *, include_skins=False, include_face_skins=False):
     variant = data[-2:]
     if variant == b"\xff\xfe":
         tail = len(data) - 23
-        vertices, faces, textures, properties, priority, alpha, face_skin, vertex_skin, _, sx, sy, sz, links, skins = (
+        vertices, faces, textures, properties, priority, alpha, face_skin, vertex_skin, maya_groups, sx, sy, sz, links, skins = (
             struct.unpack_from(">HH7B5H", data, tail)
         )
         vertex_flags = 0
@@ -39,7 +39,7 @@ def decode_mesh(data, *, include_skins=False, include_face_skins=False):
         axes = face_colors + faces * 2 + textures * 6
     elif variant == b"\xff\xfd":
         tail = len(data) - 26
-        vertices, faces, textures, properties, priority, alpha, face_skin, textured, vertex_skin, _, sx, sy, sz, links, texture_links, skins = (
+        vertices, faces, textures, properties, priority, alpha, face_skin, textured, vertex_skin, maya_groups, sx, sy, sz, links, texture_links, skins = (
             struct.unpack_from(">HH8B6H", data, tail)
         )
         vertex_flags = textures
@@ -146,6 +146,17 @@ def decode_mesh(data, *, include_skins=False, include_face_skins=False):
         mesh["faceOpacities"] = face_opacities
     if include_skins:
         mesh["skins"] = list(data[vertex_labels:vertex_labels + vertices]) if vertex_skin else []
+    if include_skins and maya_groups:
+        pos = vertex_labels + (vertices if vertex_skin else 0)
+        weights = []
+        for _ in range(vertices):
+            count = data[pos]
+            pos += 1
+            weights.append(tuple(struct.iter_unpack("BB", data[pos:pos + count * 2])))
+            pos += count * 2
+        if pos != vertex_labels + skins:
+            raise ValueError("Invalid skeletal vertex weights")
+        mesh["boneWeights"] = weights
     if include_face_skins and face_skin:
         mesh["hasFaceSkins"] = True
     if include_skins and face_skin:
