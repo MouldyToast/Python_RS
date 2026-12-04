@@ -5,10 +5,13 @@ LICENSE-cache-model-reader for copyright and license.
 """
 
 from collections import defaultdict
+from collections.abc import Mapping
+from dataclasses import dataclass
 from functools import lru_cache
 import logging
 import math
 import struct
+from types import MappingProxyType
 
 from api.cache.cache_store import ArchiveIndex
 from net.player_info import PlayerInfoState
@@ -134,11 +137,30 @@ def pose(vertices, groups, frame, types, labels):
     return points
 
 
-def bake_animations(cache, meshes, sequence_ids, *, optional=False):
-    config_index = ArchiveIndex.parse(cache, 2)
-    sequences = read_group(cache, 2, config_index, 12)
-    frame_index = ArchiveIndex.parse(cache, 0)
-    base_index = ArchiveIndex.parse(cache, 1)
+@dataclass(frozen=True)
+class AnimationArchives:
+    """Read-only archive metadata shared by animation jobs for one cache."""
+
+    config_index: ArchiveIndex
+    frame_index: ArchiveIndex
+    base_index: ArchiveIndex
+    sequences: Mapping[int, bytes]
+
+    @classmethod
+    def load(cls, cache):
+        config_index = ArchiveIndex.parse(cache, 2)
+        return cls(
+            config_index,
+            ArchiveIndex.parse(cache, 0),
+            ArchiveIndex.parse(cache, 1),
+            MappingProxyType(read_group(cache, 2, config_index, 12)),
+        )
+
+
+def bake_animations(cache, meshes, sequence_ids, *, optional=False, archives=None):
+    if archives is None:
+        archives = AnimationArchives.load(cache)
+    sequences = archives.sequences
     vertices = []
     unique = {}
     groups = defaultdict(list)
@@ -159,11 +181,11 @@ def bake_animations(cache, meshes, sequence_ids, *, optional=False):
 
     @lru_cache(maxsize=None)
     def frames(group):
-        return read_group(cache, 0, frame_index, group)
+        return read_group(cache, 0, archives.frame_index, group)
 
     @lru_cache(maxsize=None)
     def base(base_id):
-        return skeleton(read_group(cache, 1, base_index, base_id)[0])
+        return skeleton(read_group(cache, 1, archives.base_index, base_id)[0])
 
     animations = {}
     baked = {}
@@ -193,8 +215,9 @@ def bake_animations(cache, meshes, sequence_ids, *, optional=False):
     return animations
 
 
-def bake_player_animations(cache):
-    config_index = ArchiveIndex.parse(cache, 2)
-    meshes = default_avatar(cache, config_index, include_skins=True)
+def bake_player_animations(cache, *, archives=None):
+    if archives is None:
+        archives = AnimationArchives.load(cache)
+    meshes = default_avatar(cache, archives.config_index, include_skins=True)
     idle, _, walk, *_, run = PlayerInfoState.DEFAULT_ANIMS
-    return bake_animations(cache, meshes, (("idle", idle), ("walk", walk), ("run", run)))
+    return bake_animations(cache, meshes, (("idle", idle), ("walk", walk), ("run", run)), archives=archives)

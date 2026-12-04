@@ -254,6 +254,7 @@ class CacheScenes:
     def __init__(self, cache_dir, npc_types, *, asset_path=None, workers=2, builder=None):
         from api.cache.cache_store import CacheStore
         from web.asset_cache import AssetCache, asset_namespace
+        from web.cache_animation import AnimationArchives
         from web.export_scene import CACHE_ID, REVISION, SCHEMA
         from web.cache_location import decode_location_model
 
@@ -261,6 +262,11 @@ class CacheScenes:
         self.npc_types = npc_types
         self.open_cache = CacheStore
         self.builder = builder if builder is not None else self.prepare_builder(self.cache_dir)
+        cache = self.open_cache(self.cache_dir)
+        try:
+            self.animation_archives = AnimationArchives.load(cache)
+        finally:
+            cache.close()
         varbits, varps = set(), set()
         for definition in self.builder.loc_defs.values():
             multiloc = decode_location_model(definition)["multiloc"]
@@ -381,7 +387,9 @@ class CacheScenes:
             if not any(mesh["skins"] for mesh in meshes):
                 return None
             seq_id = loc["seqId"]
-            animation = bake_animations(cache, meshes, (("scenery", seq_id),), optional=True).get("scenery")
+            animation = bake_animations(
+                cache, meshes, (("scenery", seq_id),), optional=True, archives=self.animation_archives,
+            ).get("scenery")
             if animation is None:
                 return None
             data = {"seqId": seq_id, "seqRandomStart": loc["seqRandomStart"], "modelIds": included_ids, **animation}
@@ -407,7 +415,7 @@ class CacheScenes:
 
         cache = self.open_cache(self.cache_dir)
         try:
-            data = bake_player_animations(cache)
+            data = bake_player_animations(cache, archives=self.animation_archives)
             return gzip.compress(json.dumps(data, separators=(",", ":")).encode(),
                                  compresslevel=3, mtime=0)
         finally:
@@ -432,7 +440,7 @@ class CacheScenes:
             meshes = self._npc_meshes(cache, npc, include_skins=True)
             if not any(mesh["skins"] for mesh in meshes):
                 return None
-            data = bake_animations(cache, meshes, sequences, optional=True)
+            data = bake_animations(cache, meshes, sequences, optional=True, archives=self.animation_archives)
             if not data:
                 return None
             return gzip.compress(json.dumps(data, separators=(",", ":")).encode(),
