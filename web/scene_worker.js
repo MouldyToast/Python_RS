@@ -1,4 +1,5 @@
 import { actorGeometry, makeGeometry, squareHeight } from "./scene_geometry.js";
+import { createTerrainCache, terrainCacheKey } from "./terrain_cache.js";
 
 function textureLevels(data, size) {
     const rgba = Uint8Array.from(atob(data), value => value.charCodeAt(0));
@@ -149,6 +150,7 @@ async function sceneryAnimations({ scene, level, layers, heights, locations, scr
 }
 
 const squareRequests = new Map();
+const terrainCache = createTerrainCache();
 
 self.onmessage = async ({ data: { id, operation, payload } }) => {
     if (operation === "cancel") {
@@ -161,10 +163,22 @@ self.onmessage = async ({ data: { id, operation, payload } }) => {
         if (operation === "terrain") {
             const { scene, level, layers, heights, textures, textureSize, scrollingLayers } = payload;
             const [x, z] = scene.square.map(value => value * 64);
-            result = makeGeometry(scene, level, layers,
-                (u, v, mapLevel = level) => squareHeight(heights, mapLevel, x + u, z + v, scene));
+            let key;
+            try {
+                key = await terrainCacheKey(payload);
+                result = await terrainCache.get(key);
+            } catch {
+                // Storage is optional. Build the square normally on cache errors.
+            }
+            if (!result) {
+                result = makeGeometry(scene, level, layers,
+                    (u, v, mapLevel = level) => squareHeight(heights, mapLevel, x + u, z + v, scene));
+                result.scrollBounds = scrollingGeometryBounds(result.geometry, scrollingLayers);
+                if (key) {
+                    try { await terrainCache.put(key, result); } catch {}
+                }
+            }
             result.floor = result.geometry.slice(0, result.terrainEnd);
-            result.scrollBounds = scrollingGeometryBounds(result.geometry, scrollingLayers);
             result.textures = textures.map(([id, data]) => [id, textureLevels(data, textureSize)]);
             transfer = [result.geometry.buffer, result.floor.buffer,
                 ...result.textures.flatMap(([, levels]) => levels.map(pixels => pixels.buffer))];
