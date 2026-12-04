@@ -121,3 +121,22 @@ main:has(#login:not([hidden])) {
     object-fit: cover;
     object-position: right center;
 }
+
+.title-content button:not(.title-secondary) {
+    background-image: var(--title-button-sprite, none);
+    background-size: 100% 100%;
+}
+#login.title-button-sprite .title-content button:not(.title-secondary) {
+    background-color: transparent;
+    color: #fff2db;
+}
+.title-check-sprites .remember input {
+    appearance: none;
+    padding: 0;
+    width: 1rem;
+    height: 1rem;
+    background: var(--title-check-unchecked) center / contain no-repeat;
+}
+.title-check-sprites .remember input:checked { background-image: var(--title-check-checked); }
+.title-check-sprites .remember:hover input { background-image: var(--title-check-unchecked-hover); }
+.title-check-sprites .remember:hover input:checked { background-image: var(--title-check-checked-hover); }

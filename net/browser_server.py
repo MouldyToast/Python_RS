@@ -39,6 +39,7 @@ ASSETS = {
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/game/login/LoginRenderer.js": ("game/login/LoginRenderer.js", "text/javascript; charset=utf-8"),
     "/game/login/renderer/assets.js": ("game/login/renderer/assets.js", "text/javascript; charset=utf-8"),
+    "/rs/sprite/SpriteLoader.js": ("rs/sprite/SpriteLoader.js", "text/javascript; charset=utf-8"),
     "/game/login/LoginState.js": ("game/login/LoginState.js", "text/javascript; charset=utf-8"),
     "/network/serverConnection/login.js": ("network/serverConnection/login.js", "text/javascript; charset=utf-8"),
     "/floor.js": ("floor.js", "text/javascript; charset=utf-8"),
@@ -313,6 +314,7 @@ class CacheScenes:
         self.player_animations = lru_cache(maxsize=1)(self._cached_player_animations)
         self.loc_animations = lru_cache(maxsize=32)(self._cached_loc_animations)
         self.title_background = lru_cache(maxsize=1)(self._load_title_background)
+        self.title_sprite = lru_cache(maxsize=8)(self._load_title_sprite)
         self.executor = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="web-assets")
 
     def _cached_asset(self, key, build, *args):
@@ -361,21 +363,36 @@ class CacheScenes:
         finally:
             cache.close()
 
-    async def respond_title_background(self, connection):
+    def _load_title_sprite(self, name):
+        from api.cache.cache_store import ArchiveIndex, name_hash
+        from web.export_scene import read_group
+
+        cache = self.open_cache(self.cache_dir)
         try:
-            asset = await self.get(self.title_background)
+            index = ArchiveIndex.parse(cache, 8)
+            group = index.name_to_group.get(name_hash(name))
+            if group is None:
+                return None
+            sprite = read_group(cache, 8, index, group).get(0)
+            return ("application/octet-stream", sprite) if sprite else None
+        finally:
+            cache.close()
+
+    async def respond_title_asset(self, connection, builder, *args):
+        try:
+            asset = await self.get(builder, *args)
         except (OSError, EOFError, ValueError, IndexError, KeyError, struct.error, zlib.error):
-            logger.exception("Could not load the cache title backdrop")
-            return connection.respond(HTTPStatus.INTERNAL_SERVER_ERROR, "Title backdrop could not be loaded.\n")
+            logger.exception("Could not load a cache title asset")
+            return connection.respond(HTTPStatus.INTERNAL_SERVER_ERROR, "Title asset could not be loaded.\n")
         if asset is None:
-            return connection.respond(HTTPStatus.NOT_FOUND, "Title backdrop not found.\n")
-        content_type, image = asset
+            return connection.respond(HTTPStatus.NOT_FOUND, "Title asset not found.\n")
+        content_type, data = asset
         return Response(HTTPStatus.OK, HTTPStatus.OK.phrase, Headers({
             "Content-Type": content_type,
-            "Content-Length": str(len(image)),
+            "Content-Length": str(len(data)),
             "Cache-Control": "no-cache",
             "X-Content-Type-Options": "nosniff",
-        }), image)
+        }), data)
 
     def _cached_square(self, x, z):
         return self._cached_asset(f"square:{x}:{z}", self._build, x, z)
@@ -654,7 +671,10 @@ async def serve_browser(port, upstream_port, modulus, scene_dir=None, game=None,
         except ValueError:
             return handle_http(connection, request, scene_dir)
         if cache_scenes and path == "/title/background":
-            return await cache_scenes.respond_title_background(connection)
+            return await cache_scenes.respond_title_asset(connection, cache_scenes.title_background)
+        title_sprite = re.fullmatch(r"/title/sprite/(titlebutton|options_radio_buttons(?:,[0246])?)", path)
+        if cache_scenes and title_sprite:
+            return await cache_scenes.respond_title_asset(connection, cache_scenes.title_sprite, title_sprite[1])
         if cache_scenes and path.startswith("/scene/"):
             live_animation_asset = path.startswith(("/scene/npc/", "/scene/loc/")) or path == "/scene/player-animations.json"
             if scene_dir is None or live_animation_asset:

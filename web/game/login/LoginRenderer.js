@@ -1,8 +1,9 @@
 import { loadRememberedUsername } from "./LoginState.js";
-import { loadTitleBackground } from "./renderer/assets.js";
+import { loadTitleBackground, loadTitleSprites } from "./renderer/assets.js";
 
 export function createLoginRenderer(root, { onSubmit, onCancel }) {
     void loadTitleBackground(root);
+    void loadTitleSprites(root);
     const form = root.querySelector("#login-form");
     const titleActions = root.querySelector("#title-actions");
     const play = root.querySelector("#play");
