@@ -213,7 +213,9 @@ self.onmessage = async ({ data: { id, operation, payload } }) => {
                     throw new Error(`Invalid ${name} pose geometry.`);
                 }
                 const meshes = model.meshes.map((mesh, index) => ({ ...mesh, vertices: pose[index] }));
-                return actorGeometry(meshes, model.scale, model.recolor);
+                return actorGeometry(meshes, model.scale, model.recolor, {
+                    ambient: model.ambient, contrast: model.contrast, restMeshes: model.meshes,
+                });
             });
             result = npc ? frames.map((frame, index) => [indices[index], frame]) : frames;
             transfer = frames.map(geometry => geometry.buffer);
@@ -221,7 +223,7 @@ self.onmessage = async ({ data: { id, operation, payload } }) => {
             const { type, actor } = payload;
             const model = await readNpcModel(type);
             if (model) {
-                const geometry = actorGeometry(model.meshes, model.scale, model.recolor);
+                const geometry = actorGeometry(model.meshes, model.scale, model.recolor, model);
                 if (model.animated) actors.set(actor, model);
                 result = { geometry, size: model.size, animated: model.animated };
                 transfer = [geometry.buffer];

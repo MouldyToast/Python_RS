@@ -46,9 +46,15 @@ function faceColor(packed) {
 }
 
 // Cache models share indices on smooth surfaces. Hard faces keep their own normal.
-function modelLights(mesh, points, winding, ambient = 0, contrast = 0) {
-    const base = 0.83 + ambient / 128;
-    const diffuse = 0.29 * 768 / Math.max(128, 768 + contrast);
+const ACTOR_LIGHT = [-30, -50, -30];
+const ACTOR_LIGHT_LENGTH = Math.hypot(...ACTOR_LIGHT);
+const SCENERY_LIGHT = [-0.4, 0.82, -0.4];
+
+function modelLights(mesh, points, winding, ambient = 0, contrast = 0, actor = false) {
+    const base = actor ? (64 + ambient) / 128 : 0.83 + ambient / 128;
+    const intensity = Math.max(1, (Math.trunc(ACTOR_LIGHT_LENGTH) * (850 + contrast)) >> 8);
+    const diffuse = actor ? 2 / intensity : 0.29 * 768 / Math.max(128, 768 + contrast);
+    const [lightX, lightY, lightZ] = actor ? ACTOR_LIGHT : SCENERY_LIGHT;
     const faceLights = new Float32Array(mesh.faces.length / 4).fill(Math.max(0, base));
     const vertexLights = new Float32Array(points.length / 3);
     const normalCounts = new Uint32Array(vertexLights.length);
@@ -60,7 +66,7 @@ function modelLights(mesh, points, winding, ambient = 0, contrast = 0) {
         const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
         const length = Math.hypot(nx, ny, nz);
         if (!length) continue;
-        const projected = winding * (-0.4 * nx + 0.82 * ny - 0.4 * nz) / length;
+        const projected = winding * (lightX * nx + lightY * ny + lightZ * nz) / length;
         if (mesh.flatFaces?.[i / 4]) {
             faceLights[i / 4] = Math.max(0, base + diffuse * projected / 1.5);
             continue;
@@ -341,12 +347,23 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null)
     return { geometry, terrainEnd, opaqueEnd, translucentLocations, animatedLocations, bounds: geometry.length ? { min, max } : null };
 }
 
-export function actorGeometry(meshes, scale = [128, 128], recolor = {}) {
+const actorLights = new WeakMap();
+
+export function actorGeometry(meshes, scale = [128, 128], recolor = {}, {
+    ambient = 0, contrast = 0, restMeshes = meshes,
+} = {}) {
     const vertices = [];
-    for (const mesh of meshes) {
+    for (const [index, mesh] of meshes.entries()) {
         const points = mesh.vertices.map((value, index) =>
             value * (index % 3 === 1 ? -scale[1] : scale[0]) / 16384);
-        const lighting = modelLights(mesh, points, -1);
+        // Actor animation moves positions while retaining lighting from the base model.
+        const rest = restMeshes[index];
+        let saved = actorLights.get(rest);
+        if (!saved || saved.ambient !== ambient || saved.contrast !== contrast) {
+            saved = { ambient, contrast, lighting: modelLights(rest, rest.vertices, 1, ambient, contrast, true) };
+            actorLights.set(rest, saved);
+        }
+        const { lighting } = saved;
         for (let i = 0; i < mesh.faces.length; i += 4) {
             if (mesh.hiddenFaces?.[i / 4]) continue;
             const color = mesh.faces[i + 3];

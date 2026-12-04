@@ -336,7 +336,7 @@ class CacheScenes:
         if npc is None or not npc.models:
             return None
         # The game can supply different NPC properties alongside the same cache.
-        fields = (npc.models, npc.size, npc.resize_h, npc.resize_v, npc.recol_s, npc.recol_d,
+        fields = (npc.models, npc.size, npc.resize_h, npc.resize_v, npc.recol_s, npc.recol_d, npc.ambient, npc.contrast,
                   npc_movement_sequences(npc))
         key = f"npc:{type_id}:" + json.dumps(fields, separators=(",", ":"))
         return self._cached_asset(key, self._build_npc, type_id)
@@ -463,6 +463,7 @@ class CacheScenes:
                 return None
             data = {"size": npc.size, "scale": [npc.resize_h, npc.resize_v],
                     "recolor": dict(zip(npc.recol_s, npc.recol_d)), "meshes": meshes,
+                    "ambient": npc.ambient, "contrast": npc.contrast,
                     "animated": bool(npc_movement_sequences(npc))}
             return gzip.compress(json.dumps(data, separators=(",", ":")).encode(),
                                  compresslevel=3, mtime=0)
