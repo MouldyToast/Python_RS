@@ -473,7 +473,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
     let visibleNpcTypes = new Set();
     const npcMeshes = new Map();
     let nextNpcActor = 0;
-    let loadingNpcAnimation = false;
+    let loadingNpcAnimations = 0;
     let loadingNpcModels = 0;
     const shownNpcPoses = new Map();
     const npcSequenceClocks = new Map();
@@ -663,12 +663,13 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
                 entry.missing = true;
                 return;
             }
-            await nextUpload();
+            entry.animated = model.animated;
+            loadVisibleNpcAnimations();
+            await nextUpload(visibleNpcTypes.has(type));
             if (!current()) return;
             entry.buffer = gl.createBuffer();
             entry.count = model.geometry.length;
             entry.size = model.size;
-            entry.animated = model.animated;
             uploadActor(entry.buffer, model.geometry);
             scheduleDraw();
         } catch (error) {
@@ -686,29 +687,32 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
             checkInitialNpcModels();
             if (!current()) forgetActor(entry.actor);
             loadVisibleNpcModels();
-            void loadVisibleNpcAnimations();
+            loadVisibleNpcAnimations();
         }
     }
 
-    async function loadVisibleNpcAnimations() {
-        if (loadingNpcAnimation || disposed || signal.aborted) return;
-        const now = performance.now();
-        let type;
-        let best = Infinity;
+    function loadVisibleNpcAnimations(now = performance.now()) {
+        const available = worker.poseConcurrency - loadingNpcAnimations;
+        if (available <= 0 || disposed || signal.aborted) return;
+        const priorities = new Map();
         for (const npc of npcs.values()) {
             const entry = npcMeshes.get(npc.type);
             if (!entry?.animated || entry.animationRequested || entry.animationRetryAt > now) continue;
             const distance = Math.max(Math.abs(npc.x - local.x), Math.abs(npc.z - local.z));
             const priority = distance + (now < npc.ends ? 0 : 128);
-            if (priority >= best) continue;
-            type = npc.type;
-            best = priority;
+            priorities.set(npc.type, Math.min(priorities.get(npc.type) ?? Infinity, priority));
         }
-        if (type === undefined) return;
-        const entry = npcMeshes.get(type);
+        const ordered = [...priorities].sort((a, b) => a[1] - b[1]);
+        for (const [type] of ordered.slice(0, available)) {
+            const entry = npcMeshes.get(type);
+            entry.animationRequested = true;
+            loadingNpcAnimations++;
+            void loadNpcAnimations(type, entry);
+        }
+    }
+
+    async function loadNpcAnimations(type, entry) {
         const current = () => !disposed && !signal.aborted && npcMeshes.get(type) === entry;
-        entry.animationRequested = true;
-        loadingNpcAnimation = true;
         try {
             const tracks = await worker.request("npc-animations", { type, actor: entry.actor });
             if (!current() || !visibleNpcTypes.has(type)) return;
@@ -731,8 +735,8 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
                 forgetActor(entry.actor);
                 entry.animationRequested = false;
             }
-            loadingNpcAnimation = false;
-            void loadVisibleNpcAnimations();
+            loadingNpcAnimations--;
+            loadVisibleNpcAnimations();
         }
     }
 
@@ -966,7 +970,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
             }
             if (changed) scheduleDraw();
             loadVisibleNpcModels();
-            void loadVisibleNpcAnimations();
+            loadVisibleNpcAnimations();
         },
         tileAt(clientX, clientY) {
             const rect = canvas.getBoundingClientRect();

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { sceneUploadQueue } from "../web/scene.js";
 import { createSceneStreaming } from "../web/scene_streaming.js";
 import { sceneWorkerPool } from "../web/scene_worker_pool.js";
 
@@ -116,4 +117,16 @@ test("aborting one square sends its cancellation without stopping the worker", a
     worker.onmessage({ data: { id: messages[2].id, result: "ready" } });
     assert.equal(await next, "ready");
     pool.dispose();
+});
+
+test("visible NPC uploads can pass terrain work without starving it", async () => {
+    const frames = [];
+    const uploads = sceneUploadQueue(callback => frames.push(callback), () => {});
+    const order = [];
+    const terrain = uploads.next().then(() => order.push("terrain"));
+    const npc = uploads.next(true).then(() => order.push("npc"));
+    const nextNpc = uploads.next(true).then(() => order.push("next npc"));
+    while (frames.length) frames.shift()();
+    await Promise.all([terrain, npc, nextNpc]);
+    assert.deepEqual(order, ["npc", "terrain", "next npc"]);
 });
