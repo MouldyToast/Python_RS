@@ -104,3 +104,20 @@ main:has(#login:not([hidden])) {
     .title-content { margin: 0 1rem; width: calc(100% - 2rem); }
     .title-landscape::before { top: 8%; right: 11%; }
 }
+
+.title-landscape:has(.title-cache-art)::before { display: none; }
+.title-landscape:has(.title-cache-art)::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(90deg, #101821 0%, #101821a6 32%, transparent 72%),
+        linear-gradient(0deg, #1018219c, transparent 35%);
+}
+.title-cache-art {
+    position: absolute;
+    inset: 0 0 0 auto;
+    width: min(100%, 72rem);
+    height: 100%;
+    object-fit: cover;
+    object-position: right center;
+}

@@ -21,6 +21,8 @@ import zlib
 
 from websockets.asyncio.server import serve
 from websockets.exceptions import ConnectionClosed
+from websockets.datastructures import Headers
+from websockets.http11 import Response
 
 from config import CURRENT_REVISION, RSPROX_HOME
 from engine.game.inv import INV_INVENTORY
@@ -36,6 +38,7 @@ ASSETS = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/game/login/LoginRenderer.js": ("game/login/LoginRenderer.js", "text/javascript; charset=utf-8"),
+    "/game/login/renderer/assets.js": ("game/login/renderer/assets.js", "text/javascript; charset=utf-8"),
     "/game/login/LoginState.js": ("game/login/LoginState.js", "text/javascript; charset=utf-8"),
     "/network/serverConnection/login.js": ("network/serverConnection/login.js", "text/javascript; charset=utf-8"),
     "/floor.js": ("floor.js", "text/javascript; charset=utf-8"),
@@ -309,6 +312,7 @@ class CacheScenes:
         self.npc_animations = lru_cache(maxsize=32)(self._cached_npc_animations)
         self.player_animations = lru_cache(maxsize=1)(self._cached_player_animations)
         self.loc_animations = lru_cache(maxsize=32)(self._cached_loc_animations)
+        self.title_background = lru_cache(maxsize=1)(self._load_title_background)
         self.executor = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="web-assets")
 
     def _cached_asset(self, key, build, *args):
@@ -330,6 +334,48 @@ class CacheScenes:
             except sqlite3.Error:
                 logger.warning("Could not write browser disk asset cache", exc_info=True)
         return asset
+
+    def _load_title_background(self):
+        from api.cache.cache_store import ArchiveIndex, name_hash
+        from web.export_scene import read_group
+
+        cache = self.open_cache(self.cache_dir)
+        try:
+            index = ArchiveIndex.parse(cache, 10)
+            for name, content_type, signature in (
+                ("titlewide.png", "image/png", b"\x89PNG\r\n\x1a\n"),
+                ("titlewide.jpg", "image/jpeg", b"\xff\xd8\xff"),
+                ("title.jpg", "image/jpeg", b"\xff\xd8\xff"),
+            ):
+                group = index.name_to_group.get(name_hash(name))
+                if group is None:
+                    continue
+                try:
+                    image = read_group(cache, 10, index, group).get(0)
+                except (EOFError, ValueError, IndexError, struct.error, zlib.error):
+                    logger.warning("Could not decode cache title group %s", name)
+                    continue
+                if image and image.startswith(signature):
+                    return content_type, image
+            return None
+        finally:
+            cache.close()
+
+    async def respond_title_background(self, connection):
+        try:
+            asset = await self.get(self.title_background)
+        except (OSError, EOFError, ValueError, IndexError, KeyError, struct.error, zlib.error):
+            logger.exception("Could not load the cache title backdrop")
+            return connection.respond(HTTPStatus.INTERNAL_SERVER_ERROR, "Title backdrop could not be loaded.\n")
+        if asset is None:
+            return connection.respond(HTTPStatus.NOT_FOUND, "Title backdrop not found.\n")
+        content_type, image = asset
+        return Response(HTTPStatus.OK, HTTPStatus.OK.phrase, Headers({
+            "Content-Type": content_type,
+            "Content-Length": str(len(image)),
+            "Cache-Control": "no-cache",
+            "X-Content-Type-Options": "nosniff",
+        }), image)
 
     def _cached_square(self, x, z):
         return self._cached_asset(f"square:{x}:{z}", self._build, x, z)
@@ -607,6 +653,8 @@ async def serve_browser(port, upstream_port, modulus, scene_dir=None, game=None,
             path = urlsplit(request.path).path
         except ValueError:
             return handle_http(connection, request, scene_dir)
+        if cache_scenes and path == "/title/background":
+            return await cache_scenes.respond_title_background(connection)
         if cache_scenes and path.startswith("/scene/"):
             live_animation_asset = path.startswith(("/scene/npc/", "/scene/loc/")) or path == "/scene/player-animations.json"
             if scene_dir is None or live_animation_asset:
