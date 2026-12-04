@@ -50,7 +50,6 @@ main:has(#login:not([hidden])) {
 }
 #login[hidden], #login [hidden] { display: none; }
 .title-landscape { position: absolute; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; }
-#login:has(#client-loading:not([hidden])) .title-landscape { display: none; }
 .title-content {
     position: relative;
     width: min(100%, var(--title-panel-sprite-width, 360px));
@@ -81,12 +80,29 @@ main:has(#login:not([hidden])) {
 }
 .title-content h1 span { color: #eba978; }
 #title-actions, #client-loading { text-align: center; }
-#client-loading progress {
-    width: min(100%, 15rem);
-    accent-color: #e4bc55;
+#login:not(:has(.title-cache-art)) #client-loading:not(.client-loading-failed) {
+    visibility: hidden;
 }
-#client-loading-status { margin-top: .4rem; }
-#client-loading-retry { margin-top: .65rem; }
+#client-loading h2 { color: white; }
+.client-progress {
+    display: grid;
+    place-items: center;
+    width: min(100%, 304px);
+    margin-inline: auto;
+}
+.client-progress > * { grid-area: 1 / 1; }
+#client-loading progress {
+    appearance: none;
+    width: 100%;
+    height: 34px;
+    border: 1px solid #8c1111;
+    padding: 1px;
+    background: black;
+}
+#client-loading progress::-webkit-progress-bar { background: black; }
+#client-loading progress::-webkit-progress-value { background: #8c1111; }
+#client-loading progress::-moz-progress-bar { background: #8c1111; }
+#client-loading-status { z-index: 1; color: white; font-weight: bold; }
 .title-content h2 { color: #ffdb66; font-size: .9375rem; margin-bottom: .5rem; }
 .title-buttons {
     display: grid;

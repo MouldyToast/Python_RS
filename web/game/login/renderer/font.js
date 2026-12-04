@@ -36,7 +36,7 @@ export async function loadTitleFont(root) {
     const advances = new Uint8Array(metrics);
     if (glyphs.length !== 256 || advances.length !== 257) throw new Error("Rev 243 title font is invalid.");
 
-    for (const label of root.querySelectorAll("#title-actions h2, #login-form h2, #connecting-status, .title-buttons button")) {
+    for (const label of root.querySelectorAll("#client-loading h2, #client-loading-status, #title-actions h2, #login-form h2, #connecting-status, .title-buttons button")) {
         const color = getComputedStyle(label).color;
         const canvas = document.createElement("canvas");
         canvas.setAttribute("aria-hidden", "true");
