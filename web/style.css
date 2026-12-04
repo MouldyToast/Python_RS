@@ -212,3 +212,20 @@ main:has(#login:not([hidden])) {
 .title-check-sprites .remember input:checked { background-image: var(--title-check-checked); }
 .title-check-sprites .remember:hover input { background-image: var(--title-check-unchecked-hover); }
 .title-check-sprites .remember:hover input:checked { background-image: var(--title-check-checked-hover); }
+
+.title-bitmap-label { display: none; }
+@media (forced-colors: none) {
+    #login .title-content .title-panel .has-title-bitmap-label {
+        position: relative;
+        color: transparent;
+    }
+    .has-title-bitmap-label .title-bitmap-label {
+        display: block;
+        position: absolute;
+        top: 50%;
+        left: 50%;
+        max-width: 100%;
+        transform: translate(-50%, -50%);
+        pointer-events: none;
+    }
+}

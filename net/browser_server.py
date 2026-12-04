@@ -38,6 +38,7 @@ ASSETS = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/game/login/LoginRenderer.js": ("game/login/LoginRenderer.js", "text/javascript; charset=utf-8"),
+    "/game/login/renderer/font.js": ("game/login/renderer/font.js", "text/javascript; charset=utf-8"),
     "/game/login/renderer/assets.js": ("game/login/renderer/assets.js", "text/javascript; charset=utf-8"),
     "/game/login/renderer/flames.js": ("game/login/renderer/flames.js", "text/javascript; charset=utf-8"),
     "/rs/sprite/SpriteLoader.js": ("rs/sprite/SpriteLoader.js", "text/javascript; charset=utf-8"),
@@ -364,17 +365,17 @@ class CacheScenes:
         finally:
             cache.close()
 
-    def _load_title_sprite(self, name):
+    def _load_title_sprite(self, name, archive=8):
         from api.cache.cache_store import ArchiveIndex, name_hash
         from web.export_scene import read_group
 
         cache = self.open_cache(self.cache_dir)
         try:
-            index = ArchiveIndex.parse(cache, 8)
-            group = index.name_to_group.get(name_hash(name))
-            if group is None:
+            index = ArchiveIndex.parse(cache, archive)
+            group = name if isinstance(name, int) else index.name_to_group.get(name_hash(name))
+            if group not in index.group_file_ids:
                 return None
-            sprite = read_group(cache, 8, index, group).get(0)
+            sprite = read_group(cache, archive, index, group).get(0)
             return ("application/octet-stream", sprite) if sprite else None
         finally:
             cache.close()
@@ -677,6 +678,9 @@ async def serve_browser(port, upstream_port, modulus, scene_dir=None, game=None,
         title_sprite = re.fullmatch(r"/title/sprite/(logo|titlebox|titlebutton|runes(?:,(?:[0-9]|1[01]))?|options_radio_buttons(?:,[0246])?)", path)
         if cache_scenes and title_sprite:
             return await cache_scenes.respond_title_asset(connection, cache_scenes.title_sprite, title_sprite[1])
+        if cache_scenes and path in ("/title/font/glyphs", "/title/font/metrics"):
+            archive = 8 if path.endswith("/glyphs") else 13
+            return await cache_scenes.respond_title_asset(connection, cache_scenes.title_sprite, 496, archive)
         if cache_scenes and path.startswith("/scene/"):
             live_animation_asset = path.startswith(("/scene/npc/", "/scene/loc/")) or path == "/scene/player-animations.json"
             if scene_dir is None or live_animation_asset:
