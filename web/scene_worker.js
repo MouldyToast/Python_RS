@@ -176,7 +176,10 @@ self.onmessage = async ({ data: { id, operation, payload } }) => {
         } else if (operation === "npc-animations") {
             const { type, actor } = payload;
             const model = actors.get(actor) ?? await readNpcModel(type);
-            result = await loadAnimations(`/scene/npc/${type}/animations.json`, actor, model);
+            const tracks = await loadAnimations(`/scene/npc/${type}/animations.json`, actor, model) ?? [];
+            const coordinates = model?.meshes.reduce((total, mesh) => total + mesh.vertices.length, 0) ?? 0;
+            const frames = tracks.reduce((total, track) => total + track.durations.length, 0);
+            result = { tracks, bytes: coordinates * (frames + 1) * Float64Array.BYTES_PER_ELEMENT };
         } else if (operation === "forget-actor") {
             actors.delete(payload);
         } else if (operation === "actor-poses" || operation === "npc-poses") {

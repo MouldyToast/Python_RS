@@ -4,6 +4,26 @@ const MAX_NPC_POSE_BYTES = 48 * 1024 * 1024;
 const NPC_POSES_PER_REQUEST = 6;
 const NPC_POSE_UPLOAD_BYTES_PER_FRAME = 256 * 1024;
 
+const MAX_INACTIVE_NPC_ANIMATIONS = 8;
+const MAX_INACTIVE_NPC_ANIMATION_BYTES = 16 * 1024 * 1024;
+
+export function trimInactiveNpcAnimations(entries, visibleTypes, forgetActor) {
+    let remaining = MAX_INACTIVE_NPC_ANIMATIONS;
+    let bytes = MAX_INACTIVE_NPC_ANIMATION_BYTES;
+    // The model cache touches visible types in insertion order, most recent at the end.
+    for (const [type, entry] of [...entries].reverse()) {
+        if (visibleTypes.has(type) || !entry.animationReady) continue;
+        if (remaining > 0 && entry.animationBytes <= bytes) {
+            remaining--;
+            bytes -= entry.animationBytes;
+            continue;
+        }
+        forgetActor(entry.actor);
+        entry.animationReady = false;
+        entry.animationRequested = false;
+    }
+}
+
 export function queueNpcPoseFrames(demand, sequence, sample, canBlend) {
     if (!sequence.buffers[sample.index]) demand.urgent.add(sample.index);
     if (!canBlend) return;

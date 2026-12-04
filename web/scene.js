@@ -1,7 +1,7 @@
 import {
     actorHeading, actorPosition, animationTrack, moveActor, npcMovementTrack, npcSequenceClock, npcStandingTrack, samplePose,
 } from "./scene_actor.js";
-import { createNpcPoseCache, npcPoseFallback } from "./npc_pose_cache.js";
+import { createNpcPoseCache, npcPoseFallback, trimInactiveNpcAnimations } from "./npc_pose_cache.js";
 import { actorGeometry, resolveScenery, squareHeight } from "./scene_geometry.js";
 import { sceneWorkerPool } from "./scene_worker_pool.js";
 import { createSceneStreaming } from "./scene_streaming.js";
@@ -714,16 +714,18 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
     async function loadNpcAnimations(type, entry) {
         const current = () => !disposed && !signal.aborted && npcMeshes.get(type) === entry;
         try {
-            const tracks = await worker.request("npc-animations", { type, actor: entry.actor });
-            if (!current() || !visibleNpcTypes.has(type)) return;
-            for (const { name, durations, loopStart, maxLoops, sequenceId } of tracks ?? []) {
+            const { tracks, bytes } = await worker.request("npc-animations", { type, actor: entry.actor });
+            if (!current()) return;
+            for (const { name, durations, loopStart, maxLoops, sequenceId } of tracks) {
                 if (entry.animations.has(name)) continue;
                 const track = animationTrack(durations, loopStart, maxLoops, []);
                 track.sequenceId = sequenceId;
                 entry.animations.set(name, track);
             }
             entry.animationReady = true;
-            scheduleDraw();
+            entry.animationBytes = bytes;
+            trimInactiveNpcAnimations(npcMeshes, visibleNpcTypes, forgetActor);
+            if (visibleNpcTypes.has(type)) scheduleDraw();
         } catch (error) {
             if (current()) {
                 entry.animationRequested = false;
@@ -731,10 +733,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
                 console.warn(`Could not load NPC animations ${type}; will retry while visible`, error);
             }
         } finally {
-            if (!current() || !visibleNpcTypes.has(type)) {
-                forgetActor(entry.actor);
-                entry.animationRequested = false;
-            }
+            if (!current()) forgetActor(entry.actor);
             loadingNpcAnimations--;
             loadVisibleNpcAnimations();
         }
@@ -941,15 +940,6 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
             for (const id of npcSequenceClocks.keys()) {
                 if (!next.has(id)) npcSequenceClocks.delete(id);
             }
-            for (const type of visibleNpcTypes) {
-                if (types.has(type)) continue;
-                const entry = npcMeshes.get(type);
-                if (entry?.animationReady) {
-                    forgetActor(entry.actor);
-                    entry.animationReady = false;
-                    entry.animationRequested = false;
-                }
-            }
             visibleNpcTypes = types;
             checkInitialNpcModels();
             for (const type of types) {
@@ -968,6 +958,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
                 releaseNpc(entry);
                 npcMeshes.delete(type);
             }
+            trimInactiveNpcAnimations(npcMeshes, visibleNpcTypes, forgetActor);
             if (changed) scheduleDraw();
             loadVisibleNpcModels();
             loadVisibleNpcAnimations();
