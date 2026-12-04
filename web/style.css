@@ -88,7 +88,7 @@ main:has(#login:not([hidden])) {
     background: #171717;
 }
 .title-panel-sprite .title-panel {
-    background: #171717 var(--title-panel-sprite) center / contain no-repeat;
+    background: var(--title-panel-sprite) center / contain no-repeat;
 }
 .title-content h1 {
     color: #fff2db;
