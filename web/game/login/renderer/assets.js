@@ -32,13 +32,17 @@ async function loadCheckboxSprites(root) {
     root.classList.add("title-check-sprites");
 }
 
+async function loadTitleSprite(root, name, property) {
+    const [sprite] = await loadSprites(name);
+    if (!sprite) return;
+    root.style.setProperty(`--${property}`, `url("${spriteImage(sprite)}")`);
+    root.classList.add(property);
+}
+
 export async function loadTitleSprites(root) {
     await Promise.allSettled([
-        loadSprites("titlebutton").then(([button]) => {
-            if (!button) return;
-            root.style.setProperty("--title-button-sprite", `url("${spriteImage(button)}")`);
-            root.classList.add("title-button-sprite");
-        }),
+        loadTitleSprite(root, "titlebox", "title-panel-sprite"),
+        loadTitleSprite(root, "titlebutton", "title-button-sprite"),
         loadCheckboxSprites(root),
     ]);
 }

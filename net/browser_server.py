@@ -672,7 +672,7 @@ async def serve_browser(port, upstream_port, modulus, scene_dir=None, game=None,
             return handle_http(connection, request, scene_dir)
         if cache_scenes and path == "/title/background":
             return await cache_scenes.respond_title_asset(connection, cache_scenes.title_background)
-        title_sprite = re.fullmatch(r"/title/sprite/(titlebutton|options_radio_buttons(?:,[0246])?)", path)
+        title_sprite = re.fullmatch(r"/title/sprite/(titlebox|titlebutton|options_radio_buttons(?:,[0246])?)", path)
         if cache_scenes and title_sprite:
             return await cache_scenes.respond_title_asset(connection, cache_scenes.title_sprite, title_sprite[1])
         if cache_scenes and path.startswith("/scene/"):
