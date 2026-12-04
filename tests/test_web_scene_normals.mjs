@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { collectBorderScenery } from "../web/rs/scene/SceneNormals.js";
 import { makeGeometry } from "../web/scene_geometry.js";
 
 function geometry(first, second, { shared, secondLevel = 0 }) {
@@ -40,4 +41,30 @@ test("matched internal faces are hidden on the same plane and retained across pl
     assert.equal(geometry(first, second, { shared: false }).length, 54);
     assert.equal(geometry(first, second, { shared: true }).length, 0);
     assert.equal(geometry(first, second, { shared: true, secondLevel: 1 }).length, 27);
+});
+
+test("both map squares hide their shared face only when the border placement is loaded", () => {
+    const type = {
+        width: 1, length: 1, resize: [128, 128, 128], offset: [0, 0, 0],
+        mergeNormals: true, recolor: {}, retexture: {},
+    };
+    const square = (x, tileX, edge) => ({
+        square: [x, 50],
+        types: { 1: type },
+        models: { 1: { vertices: [edge, 0, -64, edge, 0, 64, edge, -64, 0],
+            faces: [0, 1, 2, 80], materials: {} } },
+        planes: [{ heights: Array(4096).fill(0), colors: Array(4096).fill(null),
+            floorTextures: {}, overlays: {}, locations: [[1, tileX, 25, 10, 0, [1]]] }],
+    });
+    const west = square(50, 63, 64);
+    const east = square(51, 0, -64);
+    for (const [core, neighbor] of [[west, east], [east, west]]) {
+        const noNeighbor = makeGeometry(core, 0, new Map(), () => 0);
+        const border = collectBorderScenery(neighbor, core.square, 0);
+        const joined = makeGeometry({ ...core, normalBorders: [border] }, 0, new Map(), () => 0);
+        assert.equal(noNeighbor.geometry.length - noNeighbor.terrainEnd, 27);
+        assert.equal(joined.geometry.length - joined.terrainEnd, 0);
+    }
+    const outside = square(51, 6, -64);
+    assert.equal(collectBorderScenery(outside, west.square, 0), null);
 });

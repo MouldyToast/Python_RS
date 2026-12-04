@@ -1,3 +1,4 @@
+import { collectBorderScenery } from "./rs/scene/SceneNormals.js";
 import {
     actorHeading, actorPosition, animationTrack, moveActor, npcMovementTrack, npcSequenceClock, npcStandingTrack, samplePose, poseIndex,
 } from "./scene_actor.js";
@@ -323,6 +324,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
         releaseMesh: mesh => releaseBuffer(mesh.buffer), onDraw: scheduleDraw,
     });
     const { terrain, recentSquares, streamWindow } = streaming;
+    const borderScenery = new WeakMap();
     const layouts = new Map();
     const actorBufferBounds = new WeakMap();
     const attributes = [["point", 3, 0], ["color", 3, 12], ["texCoord", 2, 24], ["texLayer", 1, 32]]
@@ -368,13 +370,13 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
     async function installSquare(key, scene, current) {
         const [mx, mz] = scene.square;
         const x = mx * 64, z = mz * 64;
-        const edge = [[1, 0], [0, 1], [1, 1], [-1, 0], [0, -1], [-1, 1], [1, -1], [-1, -1]]
-            .reduce((mask, [dx, dz], index) =>
-                mask | (Number(recentSquares.has(`${mx + dx},${mz + dz}`)) << index), 0);
+        const neighbors = [[1, 0], [0, 1], [1, 1], [-1, 0], [0, -1], [-1, 1], [1, -1], [-1, -1]]
+            .map(([dx, dz]) => recentSquares.get(`${mx + dx},${mz + dz}`));
+        const edge = neighbors.reduce((mask, neighbor, index) => mask | (Number(!!neighbor) << index), 0);
         const existing = terrain.get(key);
         const { plane, variantKey } = resolveScenery(scene, level, sceneryVars);
-        // A cached mesh can already have better border samples than the current window.
-        if (existing?.variantKey === variantKey && (existing.edge & edge) === edge) return;
+        // Face visibility can change in either direction as border squares enter or leave.
+        if (existing?.variantKey === variantKey && existing.edge === edge) return;
 
         const textures = [];
         for (const [id, data] of Object.entries(scene.textures)) {
@@ -388,10 +390,17 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
         }
         const nextLayers = new Map(assignedLayers);
         const heights = new Map();
-        for (const [id, neighbor] of recentSquares) {
-            const [nx, nz] = neighbor.square;
-            if (Math.abs(nx - mx) > 1 || Math.abs(nz - mz) > 1) continue;
-            heights.set(id, { planes: neighbor.planes.map(({ heights }) => ({ heights })) });
+        const normalBorders = [];
+        for (const neighbor of [scene, ...neighbors]) {
+            if (!neighbor) continue;
+            heights.set(neighbor.square.join(","), { planes: neighbor.planes.map(({ heights }) => ({ heights })) });
+            if (neighbor === scene) continue;
+            let cache = borderScenery.get(neighbor);
+            if (!cache) borderScenery.set(neighbor, cache = new Map());
+            const borderKey = `${key},${level}`;
+            if (!cache.has(borderKey)) cache.set(borderKey, collectBorderScenery(neighbor, scene.square, level));
+            const border = cache.get(borderKey);
+            if (border) normalBorders.push(border);
         }
         const planes = scene.planes.slice();
         planes[level] = plane;
@@ -402,7 +411,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
         }
         const { geometry, floor, bounds, opaqueEnd, translucentLocations, animatedLocations, scrollBounds,
             textures: decoded } = await worker.request("terrain", {
-            scene: { square: scene.square, planes, types: scene.types, models: scene.models },
+            scene: { square: scene.square, planes, types: scene.types, models: scene.models, normalBorders },
             level, layers: nextLayers, heights, textures, textureSize, scrollingLayers,
         });
         for (let start = 0; start < decoded.length; start += TEXTURES_PER_UPLOAD) {

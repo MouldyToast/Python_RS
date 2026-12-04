@@ -1,4 +1,4 @@
-import { mergeSceneNormals } from "./rs/scene/SceneNormals.js";
+import { mergeSceneNormals, scenerySharesNormals } from "./rs/scene/SceneNormals.js";
 import { TILE_FACES } from "./floor.js";
 import { embeddedWallDecorationShift, wallDecorationNudge, wallDecorationOffset } from "./rs/scene/WallDecorationOffset.js";
 import { addHdTerrainGapTile, terrainGapFaces } from "./render/loader/HdTerrainGaps.js";
@@ -214,12 +214,12 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null)
         if (shape <= 3) wallDisplacements.set(tile, displacement);
         if (shape === 9 && !diagonalWalls.has(tile)) diagonalWalls.set(tile, { rotation, displacement });
     }
-    function preparePlacement(placement, shared = false) {
+    function preparePlacement(placement, shared = false, source = scene) {
         const parts = [];
         const [id, x, z, shape, angle, modelIds, baseId = id, mapLevel = level] = placement;
         const cornerHeight = cornerSamplers.get(mapLevel) ?? ((x, z) => height(x, z, mapLevel));
-        const type = scene.types[id];
-        const footprint = scene.types[baseId] ?? type;
+        const type = source.types[id];
+        const footprint = source.types[baseId] ?? type;
         const [width, length] = angle % 2 ? [footprint.length, footprint.width] : [footprint.width, footprint.length];
         const centerX = x + width / 2, centerZ = z + length / 2;
         let cx = centerX, cz = centerZ;
@@ -243,7 +243,7 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null)
         let minModelY = 0;
         if (contourLimit) {
             for (const modelId of modelIds) {
-                const coordinates = scene.models[modelId].vertices;
+                const coordinates = source.models[modelId].vertices;
                 for (let i = 1; i < coordinates.length; i += 3) {
                     minModelY = Math.min(minModelY, Math.trunc(coordinates[i] * scaleY / 128) + offsetY);
                 }
@@ -259,7 +259,7 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null)
         }
         for (const orientation of angles) {
             for (const modelId of modelIds) {
-                const mesh = scene.models[modelId];
+                const mesh = source.models[modelId];
                 const mirrored = type.mirror || (shape === 2 && orientation >= 4);
                 const placeVertices = coordinates => {
                     const points = [];
@@ -344,10 +344,7 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null)
     const sharedPlacements = new Map();
     if (onlyPlacement === null) {
         function sharesNormals([id, , , shape, , , baseId = id]) {
-            const type = scene.types[id];
-            const base = scene.types[baseId] ?? type;
-            return type.mergeNormals && !base.multiloc && (type.seqId ?? base.seqId) == null &&
-                (shape < 4 || shape >= 9);
+            return baseId === id && scenerySharesNormals(scene.types[id], shape);
         }
 
         for (const [index, placement] of locations.entries()) {
@@ -355,14 +352,18 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null)
         }
         if (sharedPlacements.size) {
             const neighbors = [...sharedPlacements.values()];
-            const upperLevels = new Set(neighbors.map(placement => placement.level + 1));
-            for (const mapLevel of upperLevels) {
+            const adjacentLevels = new Set(neighbors.flatMap(({ level }) => [level - 1, level + 1]));
+            adjacentLevels.delete(level); // This plane has already been resolved.
+            for (const mapLevel of adjacentLevels) {
                 for (const [id, x, z, shape, angle, models] of scene.planes[mapLevel]?.locations ?? []) {
                     // Bridge placements on the next cache plane already appear in the rendered list.
                     if (mapLevel === level + 1 && (bridgeFlags?.[x * 64 + z] & 2)) continue;
                     const placement = [id, x, z, shape, angle, models, id, mapLevel];
                     if (sharesNormals(placement)) neighbors.push(preparePlacement(placement, true));
                 }
+            }
+            for (const border of scene.normalBorders ?? []) {
+                for (const placement of border.locations) neighbors.push(preparePlacement(placement, true, border));
             }
             mergeSceneNormals(neighbors);
         }
