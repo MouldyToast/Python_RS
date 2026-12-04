@@ -1,7 +1,7 @@
 import {
     actorHeading, actorPosition, animationTrack, moveActor, npcMovementTrack, npcSequenceClock, npcStandingTrack, samplePose,
 } from "./scene_actor.js";
-import { createNpcPoseCache, npcPoseFallback } from "./npc_pose_cache.js";
+import { createNpcPoseCache, npcPoseFallback, trimInactiveNpcAnimations } from "./npc_pose_cache.js";
 import { actorGeometry, resolveScenery, squareHeight } from "./scene_geometry.js";
 import { sceneWorkerPool } from "./scene_worker_pool.js";
 import { createSceneStreaming } from "./scene_streaming.js";
@@ -86,7 +86,7 @@ export async function loadScene(canvas, position, signal, sceneryVars = {}) {
     }
     const size = Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 3) - 1));
     const worker = sceneWorkerPool(signal, size);
-    async function readSquare(mx, mz, required = false) {
+    async function readSquare(mx, mz, required = false, requestSignal) {
         const entry = manifest.squares?.[`${mx},${mz}`];
         const fromCache = manifest.source === "cache";
         if (!fromCache && (!entry || !new RegExp(`^${mx}-${mz}-[a-f0-9]{64}\\.json$`).test(entry.file))) {
@@ -94,7 +94,7 @@ export async function loadScene(canvas, position, signal, sceneryVars = {}) {
             return undefined;
         }
         const url = fromCache ? `/scene/${mx}/${mz}.json` : `/scene/${entry.file}`;
-        const scene = await worker.request("square", { url, required });
+        const scene = await worker.request("square", { url, required }, requestSignal);
         if (!scene) return undefined;
         if (scene.schema !== 5 || scene.revision !== 243 || scene.size !== 64 ||
             scene.square?.[0] !== mx || scene.square?.[1] !== mz) {
@@ -105,7 +105,7 @@ export async function loadScene(canvas, position, signal, sceneryVars = {}) {
     try {
         const center = await readSquare(x, z, true);
         signal.throwIfAborted();
-        return await drawScene(canvas, center, position, readSquare, signal, worker, sceneryVars);
+        return drawScene(canvas, center, position, readSquare, signal, worker, sceneryVars);
     } catch (error) {
         worker.dispose();
         throw error;
@@ -261,10 +261,9 @@ export function sceneUploadQueue(requestFrame = requestAnimationFrame, cancelFra
     };
 }
 
-async function drawScene(canvas, center, position, readSquare, signal, worker, sceneryVars) {
+function drawScene(canvas, center, position, readSquare, signal, worker, sceneryVars) {
     const [baseX, baseZ] = center.square.map(square => square * 64);
     const level = position.level;
-    const centerKey = center.square.join(",");
     const heightAt = (x, z, fallback, mapLevel) => squareHeight(streaming.squares, mapLevel, x, z, fallback);
     const layers = new Map();
     const assignedLayers = new Map();
@@ -279,7 +278,7 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
     const textureSize = center.textureSize;
     const texture = makeTextureArray(gl, textureSize);
     const streaming = createSceneStreaming(center, {
-        signal, parallelism: worker.size, readSquare, installSquare,
+        signal, parallelism: worker.mapWorkerCount, readSquare, installSquare,
         releaseMesh: mesh => releaseBuffer(mesh.buffer), onDraw: scheduleDraw,
     });
     const { terrain, recentSquares, streamWindow } = streaming;
@@ -438,7 +437,7 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
                             square.bounds.max[axis] = Math.max(square.bounds.max[axis], bounds.max[axis]);
                         }
                     }
-                    if (readyToDraw) scheduleDraw();
+                    scheduleDraw();
                 }).catch(error => {
                     if (!signal.aborted) console.warn("Could not prepare scenery animations", error);
                 });
@@ -450,17 +449,6 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
 
     let frame;
     let idleTimer;
-    let readyToDraw = false;
-    try {
-        await installSquare(centerKey, center, () => !signal.aborted);
-        signal.throwIfAborted();
-    } catch (error) {
-        streaming.dispose();
-        gl.deleteBuffer(avatarBuffer);
-        gl.deleteTexture(texture);
-        gl.deleteProgram(program);
-        throw error;
-    }
     uploadActor(avatarBuffer, avatar);
     const cameraUniform = gl.getUniformLocation(program, "viewProjection");
     const offsetUniform = gl.getUniformLocation(program, "offset");
@@ -485,7 +473,7 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
     let visibleNpcTypes = new Set();
     const npcMeshes = new Map();
     let nextNpcActor = 0;
-    let loadingNpcAnimation = false;
+    let loadingNpcAnimations = 0;
     let loadingNpcModels = 0;
     const shownNpcPoses = new Map();
     const npcSequenceClocks = new Map();
@@ -634,6 +622,19 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
         return Boolean(npcMesh && current !== following);
     }
 
+    const initialNpcs = Promise.withResolvers();
+    let initialNpcTypes;
+
+    function checkInitialNpcModels() {
+        if (!initialNpcTypes) return;
+        for (const type of initialNpcTypes) {
+            if (!visibleNpcTypes.has(type)) continue;
+            const entry = npcMeshes.get(type);
+            if (!entry || (!entry.buffer && !entry.missing && !entry.retryAt)) return;
+        }
+        initialNpcs.resolve();
+    }
+
     function loadVisibleNpcModels(now = performance.now()) {
         if (disposed || signal.aborted) return;
         const nearest = new Map();
@@ -662,12 +663,13 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
                 entry.missing = true;
                 return;
             }
-            await nextUpload();
+            entry.animated = model.animated;
+            loadVisibleNpcAnimations();
+            await nextUpload(visibleNpcTypes.has(type));
             if (!current()) return;
             entry.buffer = gl.createBuffer();
             entry.count = model.geometry.length;
             entry.size = model.size;
-            entry.animated = model.animated;
             uploadActor(entry.buffer, model.geometry);
             scheduleDraw();
         } catch (error) {
@@ -682,42 +684,48 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
         } finally {
             entry.loading = false;
             loadingNpcModels--;
+            checkInitialNpcModels();
             if (!current()) forgetActor(entry.actor);
             loadVisibleNpcModels();
-            void loadVisibleNpcAnimations();
+            loadVisibleNpcAnimations();
         }
     }
 
-    async function loadVisibleNpcAnimations() {
-        if (loadingNpcAnimation || disposed || signal.aborted) return;
-        const now = performance.now();
-        let type;
-        let best = Infinity;
+    function loadVisibleNpcAnimations(now = performance.now()) {
+        const available = worker.poseConcurrency - loadingNpcAnimations;
+        if (available <= 0 || disposed || signal.aborted) return;
+        const priorities = new Map();
         for (const npc of npcs.values()) {
             const entry = npcMeshes.get(npc.type);
             if (!entry?.animated || entry.animationRequested || entry.animationRetryAt > now) continue;
             const distance = Math.max(Math.abs(npc.x - local.x), Math.abs(npc.z - local.z));
             const priority = distance + (now < npc.ends ? 0 : 128);
-            if (priority >= best) continue;
-            type = npc.type;
-            best = priority;
+            priorities.set(npc.type, Math.min(priorities.get(npc.type) ?? Infinity, priority));
         }
-        if (type === undefined) return;
-        const entry = npcMeshes.get(type);
+        const ordered = [...priorities].sort((a, b) => a[1] - b[1]);
+        for (const [type] of ordered.slice(0, available)) {
+            const entry = npcMeshes.get(type);
+            entry.animationRequested = true;
+            loadingNpcAnimations++;
+            void loadNpcAnimations(type, entry);
+        }
+    }
+
+    async function loadNpcAnimations(type, entry) {
         const current = () => !disposed && !signal.aborted && npcMeshes.get(type) === entry;
-        entry.animationRequested = true;
-        loadingNpcAnimation = true;
         try {
-            const tracks = await worker.request("npc-animations", { type, actor: entry.actor });
-            if (!current() || !visibleNpcTypes.has(type)) return;
-            for (const { name, durations, loopStart, maxLoops, sequenceId } of tracks ?? []) {
+            const { tracks, bytes } = await worker.request("npc-animations", { type, actor: entry.actor });
+            if (!current()) return;
+            for (const { name, durations, loopStart, maxLoops, sequenceId } of tracks) {
                 if (entry.animations.has(name)) continue;
                 const track = animationTrack(durations, loopStart, maxLoops, []);
                 track.sequenceId = sequenceId;
                 entry.animations.set(name, track);
             }
             entry.animationReady = true;
-            scheduleDraw();
+            entry.animationBytes = bytes;
+            trimInactiveNpcAnimations(npcMeshes, visibleNpcTypes, forgetActor);
+            if (visibleNpcTypes.has(type)) scheduleDraw();
         } catch (error) {
             if (current()) {
                 entry.animationRequested = false;
@@ -725,12 +733,9 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
                 console.warn(`Could not load NPC animations ${type}; will retry while visible`, error);
             }
         } finally {
-            if (!current() || !visibleNpcTypes.has(type)) {
-                forgetActor(entry.actor);
-                entry.animationRequested = false;
-            }
-            loadingNpcAnimation = false;
-            void loadVisibleNpcAnimations();
+            if (!current()) forgetActor(entry.actor);
+            loadingNpcAnimations--;
+            loadVisibleNpcAnimations();
         }
     }
 
@@ -873,7 +878,6 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
         scheduleDraw();
     };
     reducedMotion.addEventListener("change", scheduleDraw, { signal });
-    readyToDraw = true;
     resize();
     const observer = new ResizeObserver(resize);
     observer.observe(canvas);
@@ -881,6 +885,12 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
     streamWindow(position);
 
     return {
+        waitForInitialWorld() {
+            initialNpcTypes ??= new Set(visibleNpcTypes);
+            checkInitialNpcModels();
+            return Promise.all([streaming.initialWindowReady, initialNpcs.promise])
+                .then(([terrainReady]) => terrainReady);
+        },
         covers(next) {
             return next.level === level;
         },
@@ -930,15 +940,6 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
             for (const id of npcSequenceClocks.keys()) {
                 if (!next.has(id)) npcSequenceClocks.delete(id);
             }
-            for (const type of visibleNpcTypes) {
-                if (types.has(type)) continue;
-                const entry = npcMeshes.get(type);
-                if (entry?.animationReady) {
-                    forgetActor(entry.actor);
-                    entry.animationReady = false;
-                    entry.animationRequested = false;
-                }
-            }
             visibleNpcTypes = types;
             for (const type of types) {
                 const cached = npcMeshes.get(type);
@@ -956,9 +957,11 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
                 releaseNpc(entry);
                 npcMeshes.delete(type);
             }
+            checkInitialNpcModels();
+            trimInactiveNpcAnimations(npcMeshes, visibleNpcTypes, forgetActor);
             if (changed) scheduleDraw();
             loadVisibleNpcModels();
-            void loadVisibleNpcAnimations();
+            loadVisibleNpcAnimations();
         },
         tileAt(clientX, clientY) {
             const rect = canvas.getBoundingClientRect();
@@ -981,6 +984,7 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
         },
         dispose() {
             disposed = true;
+            initialNpcs.resolve();
             worker.dispose();
             uploads.dispose();
             controls.dispose();

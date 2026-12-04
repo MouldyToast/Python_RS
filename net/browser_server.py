@@ -2,9 +2,11 @@
 
 import argparse
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import asynccontextmanager
 from functools import lru_cache
 import gzip
-from threading import Lock
+from threading import Lock, local
 from http import HTTPStatus
 import json
 import logging
@@ -13,7 +15,9 @@ from pathlib import Path
 import re
 import sqlite3
 import struct
+from time import perf_counter
 from urllib.parse import urlsplit
+import zlib
 
 from websockets.asyncio.server import serve
 from websockets.exceptions import ConnectionClosed
@@ -25,6 +29,7 @@ from net.native_client_r243 import LoginRejected, NativeClientR243
 from net.protocol_defs_r243 import ServerProt
 
 logger = logging.getLogger(__name__)
+asset_logger = logger.getChild("assets")
 
 WEB_ROOT = Path(__file__).resolve().parents[1] / "web"
 ASSETS = {
@@ -37,6 +42,7 @@ ASSETS = {
     "/npc_pose_cache.js": ("npc_pose_cache.js", "text/javascript; charset=utf-8"),
     "/scene_geometry.js": ("scene_geometry.js", "text/javascript; charset=utf-8"),
     "/scene_streaming.js": ("scene_streaming.js", "text/javascript; charset=utf-8"),
+    "/terrain_cache.js": ("terrain_cache.js", "text/javascript; charset=utf-8"),
     "/scene_worker.js": ("scene_worker.js", "text/javascript; charset=utf-8"),
     "/scene_worker_pool.js": ("scene_worker_pool.js", "text/javascript; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
@@ -101,23 +107,26 @@ async def relay_ticks(ws, native, session=None, game=None, selectors=None, previ
                     players.append({"id": index, "name": other.username,
                                     "x": other.cur_x, "z": other.cur_z, "level": other.cur_level})
                 data["players"] = players
-                npcs = []
-                for index in session.npc_info_state.high_res:
-                    npc = game.npc_world.get(index)
-                    if npc is not None:
-                        npc_type = game.npc_world.npc_types.get(npc.type_id)
-                        entry = {"id": index, "type": npc.type_id, "x": npc.cur_x,
-                                 "z": npc.cur_z, "level": npc.level, "direction": npc.last_direction,
-                                 "turnSpeed": npc_type.turn_speed if npc_type is not None else 32}
-                        target = game._players.get(npc.target_index) if not npc.no_face_target else None
-                        if target is not None and target.logged_in and target.cur_level == npc.level:
-                            center = ((npc_type.size if npc_type is not None else 1) - 1) / 2
-                            dx = target.cur_x - npc.cur_x - center
-                            dz = target.cur_z - npc.cur_z - center
-                            if dx or dz:
-                                entry["faceHeading"] = math.atan2(dx, -dz)
-                        npcs.append(entry)
-                data["npcs"] = npcs
+                # The bootstrap tick sends an empty NPC_INFO placeholder before the
+                # session enters the game cycle. A regular tick can legitimately be empty.
+                if tick > 1:
+                    npcs = []
+                    for index in session.npc_info_state.high_res:
+                        npc = game.npc_world.get(index)
+                        if npc is not None:
+                            npc_type = game.npc_world.npc_types.get(npc.type_id)
+                            entry = {"id": index, "type": npc.type_id, "x": npc.cur_x,
+                                     "z": npc.cur_z, "level": npc.level, "direction": npc.last_direction,
+                                     "turnSpeed": npc_type.turn_speed if npc_type is not None else 32}
+                            target = game._players.get(npc.target_index) if not npc.no_face_target else None
+                            if target is not None and target.logged_in and target.cur_level == npc.level:
+                                center = ((npc_type.size if npc_type is not None else 1) - 1) / 2
+                                dx = target.cur_x - npc.cur_x - center
+                                dz = target.cur_z - npc.cur_z - center
+                                if dx or dz:
+                                    entry["faceHeading"] = math.atan2(dx, -dz)
+                            npcs.append(entry)
+                    data["npcs"] = npcs
                 data["groundItems"] = list(visible_ground_items(game, session))
                 backpack = session.invs.get(INV_INVENTORY)
                 data["inventory"] = [
@@ -233,20 +242,33 @@ def npc_movement_sequences(npc):
 
 
 class CacheScenes:
-    """Build squares from a separate read handle, serialized off the game loop."""
+    """Build browser assets off the game loop, coalescing duplicate requests."""
 
-    def __init__(self, cache_dir, npc_types, *, asset_path=None):
+    @staticmethod
+    def prepare_builder(cache_dir):
+        from api.cache.cache_store import CacheStore
+        from web.export_scene import SceneBuilder
+
+        cache = CacheStore(cache_dir)
+        try:
+            return SceneBuilder(cache)
+        finally:
+            cache.close()
+
+    def __init__(self, cache_dir, npc_types, *, asset_path=None, workers=2, builder=None):
         from api.cache.cache_store import CacheStore
         from web.asset_cache import AssetCache, asset_namespace
-        from web.export_scene import CACHE_ID, REVISION, SCHEMA, SceneBuilder
+        from web.cache_animation import AnimationArchives
+        from web.export_scene import CACHE_ID, REVISION, SCHEMA
         from web.cache_location import decode_location_model
 
         self.cache_dir = Path(cache_dir)
         self.npc_types = npc_types
         self.open_cache = CacheStore
-        cache = CacheStore(self.cache_dir)
+        self.builder = builder if builder is not None else self.prepare_builder(self.cache_dir)
+        cache = self.open_cache(self.cache_dir)
         try:
-            self.builder = SceneBuilder(cache)
+            self.animation_archives = AnimationArchives.load(cache)
         finally:
             cache.close()
         varbits, varps = set(), set()
@@ -261,7 +283,10 @@ class CacheScenes:
         self.scenery_selectors = sorted(varbits), sorted(varps)
         self.manifest = json.dumps({"schema": SCHEMA, "revision": REVISION,
                                     "cache": CACHE_ID, "source": "cache"})
-        self.lock = Lock()
+        self.worker_state = local()
+        self.build_slots = asyncio.Semaphore(workers)
+        self.inflight = {}
+        self.disk_lock = Lock()
         self.disk_cache = None
         root = WEB_ROOT.parent
         sources = [WEB_ROOT / name for name in (
@@ -281,12 +306,14 @@ class CacheScenes:
         self.npc_animations = lru_cache(maxsize=32)(self._cached_npc_animations)
         self.player_animations = lru_cache(maxsize=1)(self._cached_player_animations)
         self.loc_animations = lru_cache(maxsize=32)(self._cached_loc_animations)
+        self.executor = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="web-assets")
 
     def _cached_asset(self, key, build, *args):
         if self.disk_cache is None:
             return build(*args)
         try:
-            asset = self.disk_cache.get(key)
+            with self.disk_lock:
+                asset = self.disk_cache.get(key)
         except sqlite3.Error:
             logger.warning("Could not read browser disk asset cache", exc_info=True)
             asset = None
@@ -295,7 +322,8 @@ class CacheScenes:
         asset = build(*args)
         if asset is not None:
             try:
-                self.disk_cache.put(key, asset)
+                with self.disk_lock:
+                    self.disk_cache.put(key, asset)
             except sqlite3.Error:
                 logger.warning("Could not write browser disk asset cache", exc_info=True)
         return asset
@@ -308,7 +336,7 @@ class CacheScenes:
         if npc is None or not npc.models:
             return None
         # The game can supply different NPC properties alongside the same cache.
-        fields = (npc.models, npc.size, npc.resize_h, npc.resize_v, npc.recol_s, npc.recol_d,
+        fields = (npc.models, npc.size, npc.resize_h, npc.resize_v, npc.recol_s, npc.recol_d, npc.ambient, npc.contrast,
                   npc_movement_sequences(npc))
         key = f"npc:{type_id}:" + json.dumps(fields, separators=(",", ":"))
         return self._cached_asset(key, self._build_npc, type_id)
@@ -363,7 +391,9 @@ class CacheScenes:
             if not any(mesh["skins"] for mesh in meshes):
                 return None
             seq_id = loc["seqId"]
-            animation = bake_animations(cache, meshes, (("scenery", seq_id),), optional=True).get("scenery")
+            animation = bake_animations(
+                cache, meshes, (("scenery", seq_id),), optional=True, archives=self.animation_archives,
+            ).get("scenery")
             if animation is None:
                 return None
             data = {"seqId": seq_id, "seqRandomStart": loc["seqRandomStart"], "modelIds": included_ids, **animation}
@@ -375,9 +405,11 @@ class CacheScenes:
         return self._cached_asset("player-animations", self._player_animations)
 
     def _build(self, x, z):
+        if not hasattr(self.worker_state, "builder"):
+            self.worker_state.builder = self.builder.fork()
         cache = self.open_cache(self.cache_dir)
         try:
-            data = self.builder.build(cache, x, z)
+            data = self.worker_state.builder.build(cache, x, z)
             return gzip.compress(data, compresslevel=3, mtime=0) if data is not None else None
         finally:
             cache.close()
@@ -387,7 +419,7 @@ class CacheScenes:
 
         cache = self.open_cache(self.cache_dir)
         try:
-            data = bake_player_animations(cache)
+            data = bake_player_animations(cache, archives=self.animation_archives)
             return gzip.compress(json.dumps(data, separators=(",", ":")).encode(),
                                  compresslevel=3, mtime=0)
         finally:
@@ -412,7 +444,7 @@ class CacheScenes:
             meshes = self._npc_meshes(cache, npc, include_skins=True)
             if not any(mesh["skins"] for mesh in meshes):
                 return None
-            data = bake_animations(cache, meshes, sequences, optional=True)
+            data = bake_animations(cache, meshes, sequences, optional=True, archives=self.animation_archives)
             if not data:
                 return None
             return gzip.compress(json.dumps(data, separators=(",", ":")).encode(),
@@ -431,15 +463,53 @@ class CacheScenes:
                 return None
             data = {"size": npc.size, "scale": [npc.resize_h, npc.resize_v],
                     "recolor": dict(zip(npc.recol_s, npc.recol_d)), "meshes": meshes,
+                    "ambient": npc.ambient, "contrast": npc.contrast,
                     "animated": bool(npc_movement_sequences(npc))}
             return gzip.compress(json.dumps(data, separators=(",", ":")).encode(),
                                  compresslevel=3, mtime=0)
         finally:
             cache.close()
 
-    def get(self, builder, *args):
-        with self.lock:
+    async def _build_asset(self, builder, args):
+        queued_at = perf_counter()
+        async with self.build_slots:
+            loop = asyncio.get_running_loop()
+            if asset_logger.isEnabledFor(logging.DEBUG):
+                return await loop.run_in_executor(self.executor, self._profile_asset, builder, args, queued_at)
+            return await loop.run_in_executor(self.executor, builder, *args)
+
+    @staticmethod
+    def _profile_asset(builder, args, queued_at):
+        started_at = perf_counter()
+        try:
             return builder(*args)
+        finally:
+            # Decompression jobs take compressed bytes. Log the operation, never the payload.
+            asset_logger.debug("%s %s queue=%.1f ms worker=%.1f ms",
+                               builder.__name__, args if builder is not gzip.decompress else (),
+                               (started_at - queued_at) * 1000, (perf_counter() - started_at) * 1000)
+
+    async def get(self, builder, *args):
+        key = builder, args
+        task = self.inflight.get(key)
+        if task is None:
+            task = asyncio.create_task(self._build_asset(builder, args))
+            self.inflight[key] = task
+
+            def finished(done):
+                del self.inflight[key]
+                # Observe errors even when all HTTP waiters have disconnected.
+                if not done.cancelled():
+                    done.exception()
+
+            task.add_done_callback(finished)
+        return await asyncio.shield(task)
+
+    async def close(self):
+        for task in self.inflight.values():
+            task.cancel()
+        await asyncio.gather(*self.inflight.values(), return_exceptions=True)
+        await asyncio.to_thread(self.executor.shutdown, cancel_futures=True)
 
     async def respond(self, connection, request):
         path = urlsplit(request.path).path
@@ -463,19 +533,20 @@ class CacheScenes:
                 coords = tuple(map(int, map_match.groups()))
             else:
                 return connection.respond(HTTPStatus.NOT_FOUND, "Asset not found.\n")
-            try:
-                encoded = await asyncio.to_thread(self.get, builder, *coords)
-            except (OSError, ValueError, IndexError, KeyError, struct.error):
-                logger.exception("Could not prepare scene asset %s", path)
-                return connection.respond(HTTPStatus.INTERNAL_SERVER_ERROR, "Asset could not be prepared.\n")
-            if encoded is None:
-                return connection.respond(HTTPStatus.NOT_FOUND, "Asset not found.\n")
-            response = connection.respond(HTTPStatus.OK, "")
             accepts_gzip = any(value.strip() == "gzip"
                                for value in request.headers.get("Accept-Encoding", "").split(","))
-            response.body = encoded if accepts_gzip else gzip.decompress(encoded)
+            try:
+                encoded = await self.get(builder, *coords)
+                if encoded is None:
+                    return connection.respond(HTTPStatus.NOT_FOUND, "Asset not found.\n")
+                body = encoded if accepts_gzip else await self.get(gzip.decompress, encoded)
+            except (OSError, EOFError, ValueError, IndexError, KeyError, struct.error, zlib.error):
+                logger.exception("Could not prepare scene asset %s", path)
+                return connection.respond(HTTPStatus.INTERNAL_SERVER_ERROR, "Asset could not be prepared.\n")
+            response = connection.respond(HTTPStatus.OK, "")
+            response.body = body
             del response.headers["Content-Length"]
-            response.headers["Content-Length"] = str(len(response.body))
+            response.headers["Content-Length"] = str(len(body))
             response.headers["Vary"] = "Accept-Encoding"
             if accepts_gzip:
                 response.headers["Content-Encoding"] = "gzip"
@@ -515,8 +586,15 @@ def handle_http(connection, request, scene_dir=None):
     return response
 
 
-async def start_browser(port, upstream_port, modulus, scene_dir=None, game=None, *, cache_dir=None):
-    cache_scenes = await asyncio.to_thread(CacheScenes, cache_dir, game.npc_world.npc_types) if cache_dir else None
+@asynccontextmanager
+async def serve_browser(port, upstream_port, modulus, scene_dir=None, game=None, *,
+                        cache_dir=None, asset_workers=2, scene_builder=None):
+    cache_scenes = None
+    if cache_dir:
+        cache_scenes = await asyncio.to_thread(
+            CacheScenes, cache_dir, game.npc_world.npc_types,
+            workers=asset_workers, builder=scene_builder,
+        )
     async def handler(ws):
         await handle_browser(ws, upstream_port, modulus, game,
                              cache_scenes.scenery_selectors if cache_scenes else None)
@@ -533,18 +611,18 @@ async def start_browser(port, upstream_port, modulus, scene_dir=None, game=None,
         return handle_http(connection, request, scene_dir)
 
     origins = [f"http://localhost:{port}", f"http://127.0.0.1:{port}"]
-    endpoint = await serve(handler, "127.0.0.1", port, origins=origins,
-                           process_request=process_request, max_size=4096, max_queue=4)
-    logger.info("Python_RS browser ready at http://localhost:%s", port)
-    return endpoint
+    try:
+        async with serve(handler, "127.0.0.1", port, origins=origins,
+                         process_request=process_request, max_size=4096, max_queue=4) as endpoint:
+            logger.info("Python_RS browser ready at http://localhost:%s", port)
+            yield endpoint
+    finally:
+        if cache_scenes:
+            await cache_scenes.close()
 
 
 async def run(port, upstream_port, modulus, scene_dir=None):
-    endpoint = await start_browser(port, upstream_port, modulus, scene_dir)
-    try:
-        await asyncio.Future()
-    finally:
-        endpoint.close()
+    async with serve_browser(port, upstream_port, modulus, scene_dir) as endpoint:
         await endpoint.wait_closed()
 
 

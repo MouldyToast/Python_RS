@@ -1,0 +1,81 @@
+// Bump the format when the worker's geometry or lighting output changes.
+const CACHE_VERSION = 1;
+const MAX_BYTES = 256 * 1024 * 1024;
+const encoder = new TextEncoder();
+
+export async function terrainCacheKey({ scene, level, layers, heights, scrollingLayers }) {
+    const input = JSON.stringify([
+        CACHE_VERSION, scene, level,
+        [...layers].sort(([a], [b]) => a - b),
+        [...heights].sort(([a], [b]) => a.localeCompare(b)),
+        [...scrollingLayers].sort((a, b) => a - b),
+    ]);
+    const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(input)));
+    return Array.from(hash, byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function requestResult(request) {
+    return new Promise((resolve, reject) => {
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+    });
+}
+
+export function createTerrainCache(storage = globalThis.indexedDB, maxBytes = MAX_BYTES) {
+    let opening;
+    function open() {
+        if (!storage) return Promise.resolve();
+        if (!opening) {
+            // A blocked or unavailable cache must not prevent terrain loading.
+            opening = new Promise((resolve, reject) => {
+                const request = storage.open("python-rs-terrain", 1);
+                request.onupgradeneeded = () => {
+                    request.result.createObjectStore("meshes");
+                    request.result.createObjectStore("sizes", { keyPath: "key" });
+                };
+                request.onsuccess = () => {
+                    request.result.onversionchange = () => {
+                        request.result.close();
+                        opening = undefined;
+                    };
+                    resolve(request.result);
+                };
+                request.onerror = () => reject(request.error);
+                request.onblocked = () => resolve(undefined);
+            });
+        }
+        return opening;
+    }
+
+    return {
+        async get(key) {
+            const db = await open();
+            if (!db) return;
+            const tx = db.transaction(["meshes", "sizes"], "readwrite");
+            const result = await requestResult(tx.objectStore("meshes").get(key));
+            if (result) tx.objectStore("sizes").put({ key, ...result.usage, used: Date.now() });
+            return result?.mesh;
+        },
+        async put(key, mesh) {
+            const { geometry, ...metadata } = mesh;
+            const bytes = geometry.byteLength + encoder.encode(JSON.stringify(metadata)).byteLength;
+            if (bytes > maxBytes) return;
+            const db = await open();
+            if (!db) return;
+            const tx = db.transaction(["meshes", "sizes"], "readwrite");
+            const meshes = tx.objectStore("meshes"), sizes = tx.objectStore("sizes");
+            const entries = (await requestResult(sizes.getAll()))
+                .filter(entry => entry.key !== key).sort((a, b) => a.used - b.used);
+            let total = bytes + entries.reduce((sum, entry) => sum + entry.bytes, 0);
+            for (const entry of entries) {
+                if (total <= maxBytes) break;
+                meshes.delete(entry.key);
+                sizes.delete(entry.key);
+                total -= entry.bytes;
+            }
+            meshes.put({ mesh, usage: { bytes } }, key);
+            sizes.put({ key, bytes, used: Date.now() });
+            // put() clones the mesh before the worker transfers its buffers.
+        },
+    };
+}

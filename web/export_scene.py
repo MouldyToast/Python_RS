@@ -1,6 +1,7 @@
 """Export deterministic browser terrain and static location records from cache 2777."""
 
 import argparse
+from copy import copy
 from functools import lru_cache
 import hashlib
 import json
@@ -237,11 +238,20 @@ class SceneBuilder:
         self.avatar = default_avatar(cache, config_index)
         self.texture_defs = read_group(cache, 9, ArchiveIndex.parse(cache, 9), 0)
         self.sprite_index = ArchiveIndex.parse(cache, 8)
+        self._reset_caches()
+
+    def _reset_caches(self):
         self.texture_layers = {}
         self.loc_types = {}
         self.meshes = {}
         self.terrain_underlays = {}
         self.shadow_corners = {}
+
+    def fork(self):
+        """Share loaded definitions while giving each worker its own caches."""
+        builder = copy(self)
+        builder._reset_caches()
+        return builder
 
     def scene_mesh(self, cache, model_id):
         if model_id not in self.meshes:

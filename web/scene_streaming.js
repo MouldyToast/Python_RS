@@ -1,20 +1,31 @@
 const MAX_RESIDENT_SQUARES = 16;
 const MAX_TERRAIN_BYTES = 128 * 1024 * 1024;
 
-async function readWindow(x, z, readSquare, loaded) {
+// TSPS gates the initial scene on the near view, plus one 8-tile chunk of padding.
+const INITIAL_VIEW_RANGE = 25 + 8;
+
+function windowSquares(x, z) {
+    const mx = x >> 6, mz = z >> 6;
     const candidates = [];
     for (let dx = -1; dx <= 1; dx++) {
         for (let dz = -1; dz <= 1; dz++) {
-            const mx = x + dx, mz = z + dz;
-            candidates.push(loaded.get(`${mx},${mz}`) ?? readSquare(mx, mz).catch(error => {
-                if (error.name === "AbortError") throw error;
-                console.warn(`Map square ${mx},${mz} could not be loaded`, error);
-                return undefined;
-            }));
+            const sx = mx + dx, sz = mz + dz;
+            const distance = Math.max(Math.abs(x - (sx * 64 + 32)) - 32,
+                Math.abs(z - (sz * 64 + 32)) - 32, 0);
+            candidates.push({ mx: sx, mz: sz, distance, offset: Math.hypot(dx, dz) });
         }
     }
-    return new Map((await Promise.all(candidates)).filter(Boolean)
-        .map(square => [square.square.join(","), square]));
+    return candidates.sort((a, b) => a.distance - b.distance || a.offset - b.offset);
+}
+
+async function readWindow(candidates, readSquare, loaded, signal) {
+    const squares = await Promise.all(candidates.map(({ mx, mz }) =>
+        loaded.get(`${mx},${mz}`) ?? readSquare(mx, mz, false, signal).catch(error => {
+            if (error.name === "AbortError") throw error;
+            console.warn(`Map square ${mx},${mz} could not be loaded`, error);
+            return undefined;
+        })));
+    return new Map(squares.filter(Boolean).map(square => [square.square.join(","), square]));
 }
 
 export function createSceneStreaming(center, { signal, parallelism, readSquare, installSquare, releaseMesh, onDraw }) {
@@ -28,7 +39,10 @@ export function createSceneStreaming(center, { signal, parallelism, readSquare, 
     let windowRequest = 0;
     let pendingWindow;
     let preparingWindow = false;
+    let windowFetch;
     let disposed = false;
+    const initialWindow = Promise.withResolvers();
+    let initialReady = false;
 
     function retainSquare(key, square) {
         recentSquares.delete(key);
@@ -48,47 +62,72 @@ export function createSceneStreaming(center, { signal, parallelism, readSquare, 
         }
     }
 
+    async function download(candidates) {
+        windowFetch = new AbortController();
+        try {
+            return await readWindow(candidates, readSquare, recentSquares, windowFetch.signal);
+        } finally {
+            windowFetch = undefined;
+        }
+    }
+
+    async function buildWindow(incoming, current) {
+        for (const [key, scene] of incoming) retainSquare(key, scene);
+        squares = new Map([...activeSquares, ...incoming]);
+        trimSquareCache(squares);
+        const queue = incoming.entries();
+        const builds = Array.from({ length: Math.min(parallelism, incoming.size) }, async () => {
+            while (current()) {
+                const { value, done } = queue.next();
+                if (done) return;
+                await installSquare(...value, current);
+                if (current()) onDraw();
+            }
+        });
+        const results = await Promise.allSettled(builds);
+        const failed = results.find(result => result.status === "rejected");
+        if (failed) throw failed.reason;
+        if (!current()) return;
+        activeSquares = incoming;
+        squares = incoming;
+        trimSquareCache(incoming);
+        onDraw();
+    }
+
     async function prepareWindows() {
         if (preparingWindow) return;
         preparingWindow = true;
         try {
             while (pendingWindow && !disposed && !signal.aborted) {
-                const { mx, mz, request } = pendingWindow;
+                const { x, z, key, request } = pendingWindow;
                 pendingWindow = undefined;
                 const current = () => !disposed && !signal.aborted && request === windowRequest;
+                const candidates = windowSquares(x, z);
                 try {
-                    const incoming = await readWindow(mx, mz, readSquare, recentSquares);
+                    const foreground = initialReady ? candidates
+                        : candidates.filter(square => square.distance <= INITIAL_VIEW_RANGE);
+                    const incoming = await download(foreground);
                     if (!current()) continue;
-                    if (!incoming.has(`${mx},${mz}`)) {
-                        windowKey = undefined;
-                        continue;
+                    if (!incoming.has(key)) {
+                        throw new Error("The player's map square is unavailable.");
                     }
-                    for (const [key, scene] of incoming) retainSquare(key, scene);
-                    squares = new Map([...activeSquares, ...incoming]);
-                    trimSquareCache(squares);
-                    const ordered = [...incoming].sort(([, a], [, b]) =>
-                        Math.hypot(a.square[0] - mx, a.square[1] - mz) -
-                        Math.hypot(b.square[0] - mx, b.square[1] - mz));
-                    let nextSquare = 0;
-                    const builds = Array.from({ length: Math.min(parallelism, ordered.length) }, async () => {
-                        while (current() && nextSquare < ordered.length) {
-                            const [key, scene] = ordered[nextSquare++];
-                            await installSquare(key, scene, current);
-                            if (current()) onDraw();
-                        }
-                    });
-                    const results = await Promise.allSettled(builds);
-                    const failed = results.find(result => result.status === "rejected");
-                    if (failed) throw failed.reason;
+                    await buildWindow(incoming, current);
                     if (!current()) continue;
-                    activeSquares = incoming;
-                    squares = incoming;
-                    trimSquareCache(incoming);
-                    onDraw();
+                    if (initialReady) continue;
+                    initialReady = true;
+                    initialWindow.resolve(true);
+
+                    const background = candidates.filter(square => square.distance > INITIAL_VIEW_RANGE);
+                    if (!background.length) continue;
+                    const neighbors = await download(background);
+                    if (!current() || !neighbors.size) continue;
+                    // Revisit near meshes so their borders can use the newly loaded height samples.
+                    await buildWindow(new Map([...incoming, ...neighbors]), current);
                 } catch (error) {
                     if (current()) {
                         trimSquareCache(squares);
                         windowKey = undefined;
+                        initialWindow.resolve(terrain.has(key));
                         console.warn("Could not load neighboring map squares", error);
                     }
                 }
@@ -103,12 +142,14 @@ export function createSceneStreaming(center, { signal, parallelism, readSquare, 
         const key = `${mx},${mz}`;
         if (!refresh && key === windowKey) return;
         windowKey = key;
-        pendingWindow = { mx, mz, request: ++windowRequest };
+        pendingWindow = { x: next.x, z: next.z, key, request: ++windowRequest };
+        windowFetch?.abort();
         void prepareWindows();
     }
 
     return {
         get squares() { return squares; },
+        initialWindowReady: initialWindow.promise,
         recentSquares,
         terrain,
         streamWindow,
@@ -120,6 +161,8 @@ export function createSceneStreaming(center, { signal, parallelism, readSquare, 
         },
         dispose() {
             disposed = true;
+            initialWindow.resolve(false);
+            windowFetch?.abort();
             pendingWindow = undefined;
             for (const mesh of terrain.values()) releaseMesh(mesh);
             terrain.clear();

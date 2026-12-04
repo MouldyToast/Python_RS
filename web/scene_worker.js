@@ -1,4 +1,5 @@
 import { actorGeometry, makeGeometry, squareHeight } from "./scene_geometry.js";
+import { createTerrainCache, terrainCacheKey } from "./terrain_cache.js";
 
 function textureLevels(data, size) {
     const rgba = Uint8Array.from(atob(data), value => value.charCodeAt(0));
@@ -148,17 +149,36 @@ async function sceneryAnimations({ scene, level, layers, heights, locations, scr
     return tracks;
 }
 
+const squareRequests = new Map();
+const terrainCache = createTerrainCache();
+
 self.onmessage = async ({ data: { id, operation, payload } }) => {
+    if (operation === "cancel") {
+        squareRequests.get(id)?.abort();
+        return;
+    }
     try {
         let result;
         let transfer = [];
         if (operation === "terrain") {
             const { scene, level, layers, heights, textures, textureSize, scrollingLayers } = payload;
             const [x, z] = scene.square.map(value => value * 64);
-            result = makeGeometry(scene, level, layers,
-                (u, v, mapLevel = level) => squareHeight(heights, mapLevel, x + u, z + v, scene));
+            let key;
+            try {
+                key = await terrainCacheKey(payload);
+                result = await terrainCache.get(key);
+            } catch {
+                // Storage is optional. Build the square normally on cache errors.
+            }
+            if (!result) {
+                result = makeGeometry(scene, level, layers,
+                    (u, v, mapLevel = level) => squareHeight(heights, mapLevel, x + u, z + v, scene));
+                result.scrollBounds = scrollingGeometryBounds(result.geometry, scrollingLayers);
+                if (key) {
+                    try { await terrainCache.put(key, result); } catch {}
+                }
+            }
             result.floor = result.geometry.slice(0, result.terrainEnd);
-            result.scrollBounds = scrollingGeometryBounds(result.geometry, scrollingLayers);
             result.textures = textures.map(([id, data]) => [id, textureLevels(data, textureSize)]);
             transfer = [result.geometry.buffer, result.floor.buffer,
                 ...result.textures.flatMap(([, levels]) => levels.map(pixels => pixels.buffer))];
@@ -170,7 +190,10 @@ self.onmessage = async ({ data: { id, operation, payload } }) => {
         } else if (operation === "npc-animations") {
             const { type, actor } = payload;
             const model = actors.get(actor) ?? await readNpcModel(type);
-            result = await loadAnimations(`/scene/npc/${type}/animations.json`, actor, model);
+            const tracks = await loadAnimations(`/scene/npc/${type}/animations.json`, actor, model) ?? [];
+            const coordinates = model?.meshes.reduce((total, mesh) => total + mesh.vertices.length, 0) ?? 0;
+            const frames = tracks.reduce((total, track) => total + track.durations.length, 0);
+            result = { tracks, bytes: coordinates * (frames + 1) * Float64Array.BYTES_PER_ELEMENT };
         } else if (operation === "forget-actor") {
             actors.delete(payload);
         } else if (operation === "actor-poses" || operation === "npc-poses") {
@@ -190,7 +213,9 @@ self.onmessage = async ({ data: { id, operation, payload } }) => {
                     throw new Error(`Invalid ${name} pose geometry.`);
                 }
                 const meshes = model.meshes.map((mesh, index) => ({ ...mesh, vertices: pose[index] }));
-                return actorGeometry(meshes, model.scale, model.recolor);
+                return actorGeometry(meshes, model.scale, model.recolor, {
+                    ambient: model.ambient, contrast: model.contrast, restMeshes: model.meshes,
+                });
             });
             result = npc ? frames.map((frame, index) => [indices[index], frame]) : frames;
             transfer = frames.map(geometry => geometry.buffer);
@@ -198,16 +223,26 @@ self.onmessage = async ({ data: { id, operation, payload } }) => {
             const { type, actor } = payload;
             const model = await readNpcModel(type);
             if (model) {
-                const geometry = actorGeometry(model.meshes, model.scale, model.recolor);
+                const geometry = actorGeometry(model.meshes, model.scale, model.recolor, model);
                 if (model.animated) actors.set(actor, model);
                 result = { geometry, size: model.size, animated: model.animated };
                 transfer = [geometry.buffer];
             }
         } else if (operation === "square") {
             const { url, required } = payload;
-            const response = await fetch(url);
-            if (response.ok) result = await response.json();
-            else if (required || response.status !== 404) throw new Error("Scene assets are unavailable.");
+            const controller = new AbortController();
+            squareRequests.set(id, controller);
+            try {
+                const response = await fetch(url, { signal: controller.signal });
+                if (response.ok) result = await response.json();
+                else if (required || response.status !== 404) throw new Error("Scene assets are unavailable.");
+                if (controller.signal.aborted) return;
+            } catch (error) {
+                if (controller.signal.aborted) return;
+                throw error;
+            } finally {
+                squareRequests.delete(id);
+            }
         } else {
             throw new Error("Unknown scene worker operation.");
         }
