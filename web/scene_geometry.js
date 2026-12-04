@@ -109,7 +109,18 @@ function litModelColor(packed, light) {
     return faceColor((packed & 0xff80) | lightness);
 }
 
-export function makeGeometry(scene, level, layers, height, onlyPlacement = null) {
+export function sceneryOrientations(shape, angle) {
+    const reverse = (angle + 2) & 3;
+    switch (shape) {
+        case 2: return [angle + 4, (angle + 1) & 3];
+        case 6: return [angle + 4];
+        case 7: return [reverse + 4];
+        case 8: return [angle + 4, reverse + 4];
+        default: return [angle];
+    }
+}
+
+export function makeGeometry(scene, level, layers, height, onlyPlacement = null, animationPoses = null) {
     const { locations } = scene.planes[level];
     const vertices = [];
     const bridgeFlags = scene.planes[1]?.renderFlags;
@@ -240,35 +251,33 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null)
         const [scaleX, scaleY, scaleZ] = type.resize;
         const [offsetX, offsetY, offsetZ] = type.offset;
         const contourLimit = type.contourLimit ?? 0;
-        let minModelY = 0;
-        if (contourLimit) {
-            for (const modelId of modelIds) {
-                const coordinates = source.models[modelId].vertices;
-                for (let i = 1; i < coordinates.length; i += 3) {
-                    minModelY = Math.min(minModelY, Math.trunc(coordinates[i] * scaleY / 128) + offsetY);
+        for (const orientation of sceneryOrientations(shape, angle)) {
+            const pose = animationPoses?.get(orientation);
+            let minModelY = 0;
+            if (contourLimit) {
+                for (const [index, modelId] of modelIds.entries()) {
+                    const coordinates = pose?.vertices[index] ?? source.models[modelId].vertices;
+                    for (let i = 1; i < coordinates.length; i += 3) {
+                        const y = coordinates[i];
+                        minModelY = Math.min(minModelY, pose?.prepared ? y : Math.trunc(y * scaleY / 128) + offsetY);
+                    }
                 }
             }
-        }
-        const reverse = (angle + 2) % 4;
-        let angles = [angle];
-        switch (shape) {
-            case 2: angles = [angle + 4, (angle + 1) % 4]; break;
-            case 6: angles = [angle + 4]; break;
-            case 7: angles = [reverse + 4]; break;
-            case 8: angles = [angle + 4, reverse + 4]; break;
-        }
-        for (const orientation of angles) {
-            for (const modelId of modelIds) {
-                const mesh = source.models[modelId];
+            for (const [modelIndex, modelId] of modelIds.entries()) {
+                const restMesh = source.models[modelId];
+                const mesh = pose ? {
+                    ...restMesh,
+                    faceOpacities: { ...restMesh.faceOpacities, ...pose.faceOpacities?.[modelIndex] },
+                } : restMesh;
                 const mirrored = type.mirror || (shape === 2 && orientation >= 4);
-                const placeVertices = coordinates => {
+                const placeVertices = (coordinates, prepared = false) => {
                     const points = [];
                     for (let i = 0; i < coordinates.length; i += 3) {
                         let mx = coordinates[i];
                         const my = coordinates[i + 1];
                         let mz = coordinates[i + 2];
-                        if (mirrored) mz = -mz;
-                        if (shape >= 6 && shape <= 8) {
+                        if (!prepared && mirrored) mz = -mz;
+                        if (!prepared && shape >= 6 && shape <= 8) {
                             // Diagonal decorations turn and shift before their cardinal rotation.
                             [mx, mz] = [
                                 Math.floor((mx + mz) * DIAGONAL_ROTATION) + 45,
@@ -280,8 +289,11 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null)
                             case 2: [mx, mz] = [-mx, -mz]; break;
                             case 3: [mx, mz] = [-mz, mx]; break;
                         }
-                        mx = Math.trunc(mx * scaleX / 128) + offsetX;
-                        mz = Math.trunc(mz * scaleZ / 128) + offsetZ;
+                        const placedY = prepared ? my : Math.trunc(my * scaleY / 128) + offsetY;
+                        if (!prepared) {
+                            mx = Math.trunc(mx * scaleX / 128) + offsetX;
+                            mz = Math.trunc(mz * scaleZ / 128) + offsetZ;
+                        }
                         if (shape === 11) {
                             // Diagonal scenery reuses shape 10 models with an extra eighth turn.
                             [mx, mz] = [
@@ -290,13 +302,13 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null)
                             ];
                         }
                         points.push(cx + mx / 128 - 32,
-                            base - (Math.trunc(my * scaleY / 128) + offsetY) / 128 - 1.5,
+                            base - placedY / 128 - 1.5,
                             cz + mz / 128 - 32);
                     }
                     return points;
                 };
-                const points = placeVertices(mesh.vertices);
-                const restPoints = mesh.restVertices ? placeVertices(mesh.restVertices) : points;
+                const points = pose ? placeVertices(pose.vertices[modelIndex], pose.prepared) : placeVertices(mesh.vertices);
+                const restPoints = pose ? placeVertices(restMesh.vertices) : points;
                 // The world Y flip reverses winding unless the model is also mirrored.
                 const lighting = modelLights(mesh, restPoints, mirrored ? 1 : -1, type.ambient, type.contrast,
                     false, shared);

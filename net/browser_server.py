@@ -459,7 +459,8 @@ class CacheScenes:
         fields = json.dumps((npc.models, sequences), separators=(",", ":"))
         return self._cached_asset(f"npc-animations:v2:{type_id}:{fields}", self._npc_animations, npc, sequences)
 
-    def _cached_loc_animations(self, loc_id, model_shape, variant_id=None):
+    def _cached_loc_animations(self, loc_id, model_shape, variant_id=None, orientation=0):
+        from web.cache_animation import decode_sequence
         from web.cache_location import decode_location_model
 
         raw = self.builder.loc_defs.get(loc_id)
@@ -478,11 +479,26 @@ class CacheScenes:
         model_ids = model_type["models"].get(model_shape)
         if seq_id is None or not model_ids:
             return None
-        return self._cached_asset(f"loc-animations:{loc_id}:{model_shape}:{variant_id}",
-                                  self._loc_animations, sequence_type, model_ids)
+        sequence = self.animation_archives.sequences.get(seq_id)
+        if not sequence:
+            return None
+        skeletal = decode_sequence(sequence)[3] >= 0
+        if skeletal:
+            scale_x, _, scale_z = model_type["resize"]
+            offset_x, _, offset_z = model_type["offset"]
+            # With no horizontal offset the inverse rotation cancels yaw except for a possible scale swap.
+            if not (offset_x or offset_z):
+                orientation &= 4 if scale_x == scale_z else 5
+            bind = (model_type, model_shape, orientation)
+        else:
+            orientation = 0
+            bind = None
+        key = f"loc-animations:{loc_id}:{model_shape}:{variant_id}:{orientation}"
+        return self._cached_asset(key, self._loc_animations, sequence_type, model_ids, bind)
 
-    def _loc_animations(self, loc, model_ids):
+    def _loc_animations(self, loc, model_ids, bind=None):
         from web.cache_animation import bake_animations
+        from web.cache_skeletal import scenery_bind_mesh
         from web.export_scene import load_mesh
 
         cache = self.open_cache(self.cache_dir)
@@ -498,6 +514,8 @@ class CacheScenes:
                 included_ids.append(model_id)
             if not any(mesh["skins"] or mesh.get("faceSkins") or mesh.get("boneWeights") for mesh in meshes):
                 return None
+            if bind is not None:
+                meshes = [scenery_bind_mesh(mesh, *bind) for mesh in meshes]
             seq_id = loc["seqId"]
             animation = bake_animations(
                 cache, meshes, (("scenery", seq_id),), optional=True, compact=True,
@@ -506,6 +524,8 @@ class CacheScenes:
             if animation is None:
                 return None
             data = {"seqId": seq_id, "seqRandomStart": loc["seqRandomStart"], "modelIds": included_ids, **animation}
+            if bind is not None:
+                data["poseSpace"] = "scenery-bind"
             return gzip.compress(json.dumps(data, separators=(",", ":")).encode(), compresslevel=3, mtime=0)
         finally:
             cache.close()
@@ -619,7 +639,8 @@ class CacheScenes:
         await asyncio.to_thread(self.executor.shutdown, cancel_futures=True)
 
     async def respond(self, connection, request):
-        path = urlsplit(request.path).path
+        url = urlsplit(request.path)
+        path = url.path
         if path == "/scene/manifest.json":
             response = connection.respond(HTTPStatus.OK, self.manifest)
         else:
@@ -634,7 +655,12 @@ class CacheScenes:
                 coords = tuple(int(value) for value in npc_match.groups()[:2] if value is not None)
             elif loc_match:
                 builder = self.loc_animations
-                coords = tuple(int(value) for value in loc_match.groups() if value is not None)
+                loc_id, model_shape, variant = loc_match.groups()
+                orientation = re.fullmatch(r"orientation=([0-7])", url.query)
+                if url.query and orientation is None:
+                    return connection.respond(HTTPStatus.BAD_REQUEST, "Invalid scenery orientation.\n")
+                coords = (int(loc_id), int(model_shape), int(variant) if variant is not None else None,
+                          int(orientation[1]) if orientation else 0)
             elif map_match and all(int(value) <= 255 for value in map_match.groups()):
                 builder = self.build
                 coords = tuple(map(int, map_match.groups()))

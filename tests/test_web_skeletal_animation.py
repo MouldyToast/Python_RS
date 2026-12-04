@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import patch
 
 from web.cache_animation import bake_animations
-from web.cache_skeletal import SkeletalPose, skin_mesh
+from web.cache_skeletal import SkeletalPose, scenery_bind_mesh, skin_mesh
 
 
 def matrix(x=0):
@@ -51,3 +51,14 @@ class SkeletalAnimationTests(unittest.TestCase):
         self.assertTrue(track["looping"])
         self.assertEqual(track["faceOpacities"], [[{}], [{0: 129}]])
         self.assertEqual(struct.unpack_from("<f", base64.b64decode(track["poses"][1][0]))[0], 20)
+
+    def test_scenery_transform_applies_scale_and_offset_before_skinning(self):
+        loc = {"resize": [64, 128, 256], "offset": [7, 3, -5], "mirror": False}
+        mesh = {"vertices": [10, -2, 20], "boneWeights": [[(1, 255)]]}
+        # Yaw one transforms (10,20) to (20,-10). Authored scale and offset
+        # produce (17,-25), which is then rotated back to (25,17) for skinning.
+        prepared = scenery_bind_mesh(mesh, loc, 10, 1)
+        self.assertEqual(prepared["vertices"], [25, 1, 17])
+        pose = SkeletalPose.read(self.track, self.base, 4, 2)
+        self.assertEqual(skin_mesh(prepared, pose.matrices(1), snap=True), [35, 1, 17])
+        self.assertEqual(mesh["vertices"], [10, -2, 20])

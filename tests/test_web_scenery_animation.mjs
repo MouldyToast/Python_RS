@@ -13,30 +13,31 @@ test("scenery worker keeps the placement index when decoding packed skeletal alp
     const scene = {
         square: [0, 0],
         planes: [{
-            locations: [[1, 1, 1, 10, 0, [1]], [2, 2, 1, 10, 0, [1]]],
+            locations: [[1, 1, 1, 10, 0, [1]], [2, 2, 1, 10, 1, [1]]],
         }],
         models: { 1: mesh },
         types: {
             1: { width: 1, length: 1, resize: [128, 128, 128], offset: [0, 0, 0], recolor: {} },
-            2: { width: 1, length: 1, resize: [128, 128, 128], offset: [0, 0, 0], recolor: {}, seqId: 478 },
+            2: { width: 1, length: 1, resize: [64, 128, 256], offset: [7, 3, -5], recolor: {}, seqId: 478 },
         },
     };
     const rest = makeGeometry(scene, 0, new Map(), () => 0, 1);
     const packed = Buffer.alloc(mesh.vertices.length * 4);
-    mesh.vertices.forEach((value, index) => packed.writeFloatLE(value, index * 4));
+    [35, 1, 17, 128, 0, 0, 0, -128, 0].forEach((value, index) => packed.writeFloatLE(value, index * 4));
     const track = {
         seqId: 478,
         modelIds: [1],
         durations: [120, 140],
         poses: [[packed.toString("base64")]],
         poseEncoding: "f32le",
+        poseSpace: "scenery-bind",
         poseIndices: [0, 0],
         faceOpacities: [[{ 0: 128 }]],
         loopStart: 0,
         looping: true,
     };
     t.mock.method(globalThis, "fetch", async url => {
-        assert.equal(url, "/scene/loc/2/10/animations.json");
+        assert.equal(url, "/scene/loc/2/10/animations.json?orientation=1");
         return Response.json(track);
     });
     let message;
@@ -57,6 +58,6 @@ test("scenery worker keeps the placement index when decoding packed skeletal alp
     assert.equal(animation.index, 1);
     assert.deepEqual(animation.poseIndices, [0, 0]);
     assert.equal(animation.frames.length, 1);
-    assert.equal(animation.frames[0][0], rest.geometry[0]);
+    assert.deepEqual(Array.from(animation.frames[0].slice(0, 3)), [2.5 + 17 / 128 - 32, -1.5 - 1 / 128, 1.5 - 35 / 128 - 32]);
     assert.equal(Math.round((animation.frames[0][8] + 1) * 2048), 255 - 128);
 });

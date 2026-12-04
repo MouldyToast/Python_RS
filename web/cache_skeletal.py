@@ -189,6 +189,30 @@ class SkeletalPose:
                 zip(_world_matrices(self.parents, local), self.inverse_bind)]
 
 
+def scenery_bind_mesh(mesh, loc, model_shape, orientation):
+    """Build the placed model, then undo cardinal yaw before sampling its bones."""
+    yaw = orientation & 3
+    mirror = loc["mirror"] or (model_shape == 2 and orientation >= 4)
+    diagonal = model_shape == 4 and orientation >= 4
+    scale_x, scale_y, scale_z = loc["resize"]
+    offset_x, offset_y, offset_z = loc["offset"]
+    vertices = []
+    points = mesh["vertices"]
+    for index in range(0, len(points), 3):
+        x, y, z = points[index:index + 3]
+        if mirror:
+            z = -z
+        if diagonal:
+            x, z = ((x + z) * 46340 >> 16) + 45, ((z - x) * 46340 >> 16) - 45
+        x, z = ((x, z), (z, -x), (-x, -z), (-z, x))[yaw]
+        x = math.trunc(x * scale_x / 128) + offset_x
+        y = math.trunc(y * scale_y / 128) + offset_y
+        z = math.trunc(z * scale_z / 128) + offset_z
+        x, z = ((x, z), (-z, x), (-x, -z), (z, -x))[yaw]
+        vertices.extend((x, y, z))
+    return {**mesh, "vertices": vertices}
+
+
 def skin_mesh(mesh, matrices, *, snap=False):
     vertices = mesh["vertices"]
     result = vertices.copy()
