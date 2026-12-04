@@ -34,7 +34,6 @@ export function createLoginRenderer(root, { onSubmit, onCancel }) {
         status.textContent = "";
         connectingStatus.textContent = "";
         setStatus(message);
-        if (view === "title") titleButton.focus();
         if (view === "form") (username.value ? password : username).focus();
         if (view === "connecting") connecting.focus();
     }
@@ -56,6 +55,7 @@ export function createLoginRenderer(root, { onSubmit, onCancel }) {
     root.querySelector("#login-back").addEventListener("click", () => {
         password.value = "";
         show("title");
+        titleButton.focus();
     });
     root.addEventListener("keydown", event => {
         if (event.key !== "Escape" || connecting.hidden) return;
