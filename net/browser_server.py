@@ -240,20 +240,27 @@ def npc_movement_sequences(npc):
 class CacheScenes:
     """Build browser assets off the game loop, coalescing duplicate requests."""
 
-    def __init__(self, cache_dir, npc_types, *, asset_path=None, workers=2):
+    @staticmethod
+    def prepare_builder(cache_dir):
+        from api.cache.cache_store import CacheStore
+        from web.export_scene import SceneBuilder
+
+        cache = CacheStore(cache_dir)
+        try:
+            return SceneBuilder(cache)
+        finally:
+            cache.close()
+
+    def __init__(self, cache_dir, npc_types, *, asset_path=None, workers=2, builder=None):
         from api.cache.cache_store import CacheStore
         from web.asset_cache import AssetCache, asset_namespace
-        from web.export_scene import CACHE_ID, REVISION, SCHEMA, SceneBuilder
+        from web.export_scene import CACHE_ID, REVISION, SCHEMA
         from web.cache_location import decode_location_model
 
         self.cache_dir = Path(cache_dir)
         self.npc_types = npc_types
         self.open_cache = CacheStore
-        cache = CacheStore(self.cache_dir)
-        try:
-            self.builder = SceneBuilder(cache)
-        finally:
-            cache.close()
+        self.builder = builder if builder is not None else self.prepare_builder(self.cache_dir)
         varbits, varps = set(), set()
         for definition in self.builder.loc_defs.values():
             multiloc = decode_location_model(definition)["multiloc"]
@@ -568,12 +575,12 @@ def handle_http(connection, request, scene_dir=None):
 
 @asynccontextmanager
 async def serve_browser(port, upstream_port, modulus, scene_dir=None, game=None, *,
-                        cache_dir=None, asset_workers=2):
+                        cache_dir=None, asset_workers=2, scene_builder=None):
     cache_scenes = None
     if cache_dir:
         cache_scenes = await asyncio.to_thread(
             CacheScenes, cache_dir, game.npc_world.npc_types,
-            workers=asset_workers,
+            workers=asset_workers, builder=scene_builder,
         )
     async def handler(ws):
         await handle_browser(ws, upstream_port, modulus, game,

@@ -13,6 +13,8 @@ python -m pip install "websockets>=15,<17"
 python -m web --cache "C:\path\to\cache-2777" --browser-port 8080
 ```
 
+Startup validates the revision-243 cache against cache 2777 and loads the shared scene definitions before the native game listener and tick loop start. The browser endpoint opens after the game server starts. Map squares and animation assets are built on demand.
+
 Browser asset generation uses two worker threads by default. With free-threaded Python 3.15 on Windows, install the dependencies for that interpreter and launch with:
 
 ```powershell
