@@ -77,6 +77,8 @@ main:has(#login:not([hidden])) {
 .title-content {
     position: relative;
     width: min(100%, var(--title-panel-sprite-width, 360px));
+    font-size: .8125rem;
+    line-height: 1.25;
 }
 .title-panel {
     display: grid;
@@ -105,7 +107,7 @@ main:has(#login:not([hidden])) {
 .title-content h1 span { color: #eba978; }
 .title-content button:not(.title-secondary) { background: #efbf92; color: #211912; border-radius: .2rem; }
 #title-actions { text-align: center; }
-.title-content h2 { color: #ffdb66; margin-bottom: .35rem; }
+.title-content h2 { color: #ffdb66; font-size: .9375rem; margin-bottom: .5rem; }
 .title-buttons {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, var(--title-button-sprite-width, 1fr)));
@@ -116,24 +118,29 @@ main:has(#login:not([hidden])) {
 .title-buttons button { min-height: var(--title-button-sprite-height, 41px); padding: .2rem .25rem; }
 #login-form { max-width: 22rem; margin-inline: auto; }
 #login-form h2 { text-align: center; }
-#login-form fieldset { display: grid; gap: .25rem; border: 0; padding: 0; margin: 0; min-inline-size: 0; }
+#login-form fieldset { display: grid; gap: .125rem; border: 0; padding: 0; margin: 0; min-inline-size: 0; }
 .title-field {
     display: grid;
-    grid-template-columns: 5.2rem minmax(0, 1fr);
+    grid-template-columns: 4.2rem minmax(0, 1fr);
     align-items: center;
     gap: .45rem;
 }
 #login-form .title-field input {
     min-width: 0;
     margin: 0;
-    padding: .14rem .45rem;
-    background: #161616;
-    border-color: #8c8174;
+    padding: 0 .15rem;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
     color: #fff2db;
 }
-.remember { display: flex; gap: .55rem; align-items: center; }
+#login-form .title-field input:focus-visible {
+    outline: 0;
+    box-shadow: inset 0 -1px #ffdb66;
+}
+.remember { display: flex; gap: .55rem; align-items: center; margin-top: .375rem; }
 .remember input { width: auto; margin: 0; accent-color: #efbf92; }
-.first-login { color: #c6c3bc; font-size: .875rem; margin: 0; }
+.first-login { color: #c6c3bc; margin: 0; }
 .title-content .title-secondary { padding: .4rem 0; background: transparent; color: #fff2db; justify-self: start; }
 #login-progress { display: grid; gap: .75rem; max-width: 22rem; margin-inline: auto; }
 #login-progress progress { width: 100%; accent-color: #efbf92; }
