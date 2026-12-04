@@ -30,6 +30,7 @@ export function createSceneStreaming(center, { signal, parallelism, readSquare, 
     let preparingWindow = false;
     let windowFetch;
     let disposed = false;
+    const initialWindow = Promise.withResolvers();
 
     function retainSquare(key, square) {
         recentSquares.delete(key);
@@ -68,6 +69,7 @@ export function createSceneStreaming(center, { signal, parallelism, readSquare, 
                     if (!current()) continue;
                     if (!incoming.has(`${mx},${mz}`)) {
                         windowKey = undefined;
+                        initialWindow.resolve();
                         continue;
                     }
                     for (const [key, scene] of incoming) retainSquare(key, scene);
@@ -91,11 +93,13 @@ export function createSceneStreaming(center, { signal, parallelism, readSquare, 
                     activeSquares = incoming;
                     squares = incoming;
                     trimSquareCache(incoming);
+                    initialWindow.resolve();
                     onDraw();
                 } catch (error) {
                     if (current()) {
                         trimSquareCache(squares);
                         windowKey = undefined;
+                        initialWindow.resolve();
                         console.warn("Could not load neighboring map squares", error);
                     }
                 }
@@ -117,6 +121,7 @@ export function createSceneStreaming(center, { signal, parallelism, readSquare, 
 
     return {
         get squares() { return squares; },
+        initialWindowReady: initialWindow.promise,
         recentSquares,
         terrain,
         streamWindow,
@@ -128,6 +133,7 @@ export function createSceneStreaming(center, { signal, parallelism, readSquare, 
         },
         dispose() {
             disposed = true;
+            initialWindow.resolve();
             windowFetch?.abort();
             pendingWindow = undefined;
             for (const mesh of terrain.values()) releaseMesh(mesh);

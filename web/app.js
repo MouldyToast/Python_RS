@@ -57,6 +57,21 @@ let visiblePlayers = [];
 let visibleNpcs = [];
 let sceneryVars = {};
 let walking = false;
+let hasInitialNpcs = false;
+let enteringScene;
+
+async function enterWhenReady() {
+    const scene = currentScene;
+    const socket = connection;
+    if (!session.hidden || !hasInitialNpcs || !scene || enteringScene === scene) return;
+    enteringScene = scene;
+    await scene.waitForInitialWorld();
+    if (connection !== socket || currentScene !== scene || socket.readyState !== WebSocket.OPEN) return;
+    login.hidden = true;
+    session.hidden = false;
+    status.textContent = "Connected to Python_RS.";
+    character.focus();
+}
 
 function positionKey({ x, z, level }) {
     return `${x >> 6},${z >> 6},${level}`;
@@ -91,16 +106,21 @@ async function showPosition(next, receivedAt = performance.now()) {
         loaded.updatePlayers(visiblePlayers);
         loaded.updateNpcs(visibleNpcs);
         loaded.updateScenery(sceneryVars);
+        void enterWhenReady();
         sceneStatus.textContent = walking ? "Click the ground to walk." : "Terrain and static models from cache 2777.";
     } catch (error) {
         if (controller.signal.aborted) return;
         canvas.hidden = true;
         sceneStatus.textContent = error.message;
+        if (session.hidden) {
+            status.textContent = `Could not prepare the starting world. ${error.message}`;
+            connection?.close();
+        }
     }
 }
 
 canvas.addEventListener("click", (event) => {
-    if (!walking || connection?.readyState !== WebSocket.OPEN) return;
+    if (session.hidden || !walking || connection?.readyState !== WebSocket.OPEN) return;
     const tile = currentScene?.tileAt(event.clientX, event.clientY);
     if (tile) connection.send(JSON.stringify({ type: "walk", ...tile, ctrl: event.ctrlKey }));
 });
@@ -142,10 +162,8 @@ form.addEventListener("submit", (event) => {
                 renderItems(groundItems, [], true);
                 renderItems(backpack, [], false);
                 ticks.textContent = "0";
-                login.hidden = true;
-                session.hidden = false;
-                status.textContent = "Connected to Python_RS.";
-                character.focus();
+                hasInitialNpcs = !walking;
+                status.textContent = "Loading the starting world and NPCs…";
                 void showPosition(message.position);
                 break;
             case "tick": {
@@ -158,7 +176,9 @@ form.addEventListener("submit", (event) => {
                 }
                 if (message.npcs) {
                     visibleNpcs = message.npcs;
+                    hasInitialNpcs = true;
                     currentScene?.updateNpcs(visibleNpcs, receivedAt);
+                    void enterWhenReady();
                 }
                 if (message.sceneryVars) {
                     sceneryVars = message.sceneryVars;
@@ -184,7 +204,8 @@ form.addEventListener("submit", (event) => {
     socket.addEventListener("close", () => {
         connection = undefined;
         signIn.disabled = false;
-        if (!session.hidden || status.textContent === "Connecting to Python_RS…") {
+        if (!session.hidden || status.textContent === "Connecting to Python_RS…" ||
+                status.textContent === "Loading the starting world and NPCs…") {
             status.textContent = "Disconnected from Python_RS.";
         }
         pendingScene?.abort();
@@ -196,6 +217,8 @@ form.addEventListener("submit", (event) => {
         sceneryVars = {};
         sceneKey = undefined;
         walking = false;
+        hasInitialNpcs = false;
+        enteringScene = undefined;
         session.hidden = true;
         login.hidden = false;
         form.elements.password.focus();

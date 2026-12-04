@@ -6,8 +6,8 @@ import { sceneWorkerPool } from "../web/scene_worker_pool.js";
 test("a new map window aborts obsolete downloads and installs the latest window", async () => {
     const staleRequests = [];
     const installed = [];
-    let resolveWindow;
-    const windowReady = new Promise(resolve => { resolveWindow = resolve; });
+    const lastInstall = Promise.withResolvers();
+    const finishing = Promise.withResolvers();
     const streaming = createSceneStreaming({ square: [50, 50] }, {
         signal: new AbortController().signal,
         parallelism: 2,
@@ -20,14 +20,25 @@ test("a new map window aborts obsolete downloads and installs the latest window"
             }
             return Promise.resolve({ square: [mx, mz] });
         },
-        installSquare(key) { installed.push(key); },
+        async installSquare(key) {
+            installed.push(key);
+            if (installed.length === 9) {
+                lastInstall.resolve();
+                await finishing.promise;
+            }
+        },
         releaseMesh() {},
-        onDraw() { if (installed.length === 9) resolveWindow(); },
+        onDraw() {},
     });
 
     streaming.streamWindow({ x: 51 * 64, z: 50 * 64 });
     assert.ok(staleRequests.length);
     streaming.streamWindow({ x: 65 * 64, z: 65 * 64 });
+    let ready = false;
+    const windowReady = streaming.initialWindowReady.then(() => { ready = true; });
+    await lastInstall.promise;
+    assert.equal(ready, false);
+    finishing.resolve();
     await windowReady;
     assert.ok(staleRequests.every(signal => signal.aborted));
     assert.equal(installed[0], "65,65");

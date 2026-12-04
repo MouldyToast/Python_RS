@@ -634,6 +634,19 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
         return Boolean(npcMesh && current !== following);
     }
 
+    const initialNpcs = Promise.withResolvers();
+    let initialNpcTypes;
+
+    function checkInitialNpcModels() {
+        if (!initialNpcTypes) return;
+        for (const type of initialNpcTypes) {
+            if (!visibleNpcTypes.has(type)) continue;
+            const entry = npcMeshes.get(type);
+            if (entry && !entry.buffer && !entry.missing && !entry.retryAt) return;
+        }
+        initialNpcs.resolve();
+    }
+
     function loadVisibleNpcModels(now = performance.now()) {
         if (disposed || signal.aborted) return;
         const nearest = new Map();
@@ -682,6 +695,7 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
         } finally {
             entry.loading = false;
             loadingNpcModels--;
+            checkInitialNpcModels();
             if (!current()) forgetActor(entry.actor);
             loadVisibleNpcModels();
             void loadVisibleNpcAnimations();
@@ -881,6 +895,11 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
     streamWindow(position);
 
     return {
+        waitForInitialWorld() {
+            initialNpcTypes ??= new Set(visibleNpcTypes);
+            checkInitialNpcModels();
+            return Promise.all([streaming.initialWindowReady, initialNpcs.promise]);
+        },
         covers(next) {
             return next.level === level;
         },
@@ -940,6 +959,7 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
                 }
             }
             visibleNpcTypes = types;
+            checkInitialNpcModels();
             for (const type of types) {
                 const cached = npcMeshes.get(type);
                 if (cached) {
@@ -981,6 +1001,7 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
         },
         dispose() {
             disposed = true;
+            initialNpcs.resolve();
             worker.dispose();
             uploads.dispose();
             controls.dispose();
