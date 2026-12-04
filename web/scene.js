@@ -18,6 +18,7 @@ in vec3 nextPoint;
 in vec3 nextColor;
 in vec2 texCoord;
 in float texLayer;
+in float nextTexLayer;
 uniform mat4 viewProjection;
 uniform vec3 offset;
 uniform vec2 facing;
@@ -40,7 +41,8 @@ void main() {
     // the fractional layer even at the highest texture array index.
     float faceBits = fract(texLayer) * 2048.0;
     float bias = floor(faceBits / 256.0) * 0.001;
-    opacity = (255.0 - mod(faceBits, 256.0)) / 255.0;
+    float nextFaceBits = fract(nextTexLayer) * 2048.0;
+    opacity = (255.0 - mix(mod(faceBits, 256.0), mod(nextFaceBits, 256.0), poseBlend)) / 255.0;
     if (bias > 0.0 && gl_Position.w > bias) {
         gl_Position.z += ${PROJECTION_DEPTH_OFFSET} * bias / (gl_Position.w - bias);
     }
@@ -60,9 +62,11 @@ in vec2 uv;
 flat in float layer;
 flat in float opacity;
 uniform highp sampler2DArray textures;
+uniform int actorAlphaPass;
 out vec4 pixel;
 void main() {
-    if (opacity <= 0.0) discard;
+    if (opacity <= 0.0 || (actorAlphaPass == 1 && opacity < 1.0) ||
+        (actorAlphaPass == 2 && opacity >= 1.0)) discard;
     if (layer < 0.0) {
         pixel = vec4(shade, opacity);
     } else {
@@ -167,13 +171,15 @@ export function squareInFrustum(planes, { min, max }, offsetX, offsetZ) {
 
 export function actorBounds(geometry) {
     let radiusSquared = 0, bottom = Infinity, top = -Infinity;
+    let hasAlpha = false;
     for (let i = 0; i < geometry.length; i += 9) {
         const x = geometry[i], y = geometry[i + 1], z = geometry[i + 2];
         radiusSquared = Math.max(radiusSquared, x * x + z * z);
         bottom = Math.min(bottom, y);
         top = Math.max(top, y);
+        hasAlpha ||= geometry[i + 8] !== -1;
     }
-    return { radius: Math.sqrt(radiusSquared), bottom, top };
+    return { radius: Math.sqrt(radiusSquared), bottom, top, hasAlpha };
 }
 
 export function actorInFrustum(planes, [offsetX, offsetY, offsetZ], first, second = first) {
@@ -322,7 +328,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
     const attributes = [["point", 3, 0], ["color", 3, 12], ["texCoord", 2, 24], ["texLayer", 1, 32]]
         .map(([name, size, offset]) => [gl.getAttribLocation(program, name), size, offset]);
 
-    const nextPoseAttributes = [["nextPoint", 3, 0], ["nextColor", 3, 12]]
+    const nextPoseAttributes = [["nextPoint", 3, 0], ["nextColor", 3, 12], ["nextTexLayer", 1, 32]]
         .map(([name, size, offset]) => [gl.getAttribLocation(program, name), size, offset]);
 
     function bindAttributes(buffer, descriptors) {
@@ -492,6 +498,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
     const offsetUniform = gl.getUniformLocation(program, "offset");
     const facingUniform = gl.getUniformLocation(program, "facing");
     const poseBlendUniform = gl.getUniformLocation(program, "poseBlend");
+    const actorAlphaPassUniform = gl.getUniformLocation(program, "actorAlphaPass");
     const textureScrollUniform = gl.getUniformLocation(program, "textureScrolls[0]");
     const texturePhaseUniform = gl.getUniformLocation(program, "texturePhase");
 
@@ -593,7 +600,33 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
         return true;
     }
 
-    function drawActor(actor, now, sequences, buffer, count, offset, planes, npcMesh) {
+    function drawActor(actor, now, sequences, buffer, count, offset, planes, npcMesh, translucentDraws) {
+        function drawPose(layout, first, second = first, blend = 0) {
+            const splitAlpha = actorBufferBounds.get(first).hasAlpha || actorBufferBounds.get(second).hasAlpha;
+            if (splitAlpha) {
+                const matrix = view.matrix;
+                const depth = matrix[3] * offset[0] + matrix[7] * offset[1] + matrix[11] * offset[2];
+                translucentDraws.push({
+                    depth,
+                    draw() {
+                        gl.uniform3f(offsetUniform, ...offset);
+                        gl.uniform2f(facingUniform, Math.cos(heading), Math.sin(heading));
+                        gl.uniform1i(actorAlphaPassUniform, 2);
+                        gl.uniform1f(poseBlendUniform, blend);
+                        gl.bindVertexArray(layout);
+                        gl.drawArrays(gl.TRIANGLES, 0, count / 9);
+                        gl.uniform1f(poseBlendUniform, 0);
+                        gl.uniform1i(actorAlphaPassUniform, 0);
+                    },
+                });
+                gl.uniform1i(actorAlphaPassUniform, 1);
+            }
+            gl.uniform1f(poseBlendUniform, blend);
+            gl.bindVertexArray(layout);
+            gl.drawArrays(gl.TRIANGLES, 0, count / 9);
+            gl.uniform1f(poseBlendUniform, 0);
+            if (splitAlpha) gl.uniform1i(actorAlphaPassUniform, 0);
+        }
         const moving = now < actor.ends;
         const gait = moving ? actor.gait : "idle";
         const heading = actorHeading(actor, now);
@@ -602,7 +635,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
             : gait === "run" && !sequences.has("run") ? "walk" : gait;
         const animation = !reducedMotion.matches && sequences.get(name);
         if (!animation) {
-            if (placeActor(offset, heading, planes, buffer)) drawBuffer(buffer, count);
+            if (placeActor(offset, heading, planes, buffer)) drawPose(layouts.get(buffer), buffer);
             return;
         }
 
@@ -626,7 +659,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
             npcPoses.queue(actor, npcMesh, name, animation, { index, next, blend, elapsed }, now);
             if (current) shownNpcPoses.set(actor.id, { track: animation, buffer: current, at: now });
             npcPoses.touch(fallback);
-            drawBuffer(fallback, count);
+            drawPose(layouts.get(fallback), fallback);
             // A missing upload must not lower the sampling rate below the track's frame rate.
             return animation.durations.length > 1;
         }
@@ -646,12 +679,8 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
             bindAttributes(current, attributes);
             bindAttributes(following, nextPoseAttributes);
             animation.layouts[layoutIndex] = layout;
-        } else {
-            gl.bindVertexArray(layout);
         }
-        gl.uniform1f(poseBlendUniform, blend);
-        gl.drawArrays(gl.TRIANGLES, 0, count / 9);
-        gl.uniform1f(poseBlendUniform, 0);
+        drawPose(layout, current, following, blend);
         return Boolean(npcMesh && animation.durations.length > 1);
     }
 
@@ -851,12 +880,13 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
             animatedTextureVisible ||= square.scrollBounds !== null &&
                 squareInFrustum(planes, square.scrollBounds, offsetX, offsetZ);
         }
-        drawActor(local, now, animations, avatarBuffer, avatar.length, [target[0], y, target[2]]);
+        drawActor(local, now, animations, avatarBuffer, avatar.length, [target[0], y, target[2]],
+            undefined, undefined, translucentDraws);
         for (const player of players.values()) {
             if (player.level !== level || !streaming.squares.has(`${player.x >> 6},${player.z >> 6}`)) continue;
             const at = actorPosition(player, now);
             const offset = [at.x - baseX - 31.5, groundY(at.x, at.z), at.z - baseZ - 31.5];
-            drawActor(player, now, animations, avatarBuffer, avatar.length, offset, planes);
+            drawActor(player, now, animations, avatarBuffer, avatar.length, offset, planes, undefined, translucentDraws);
         }
         npcPoses.beginFrame();
         let interpolatingNpc = false;
@@ -872,18 +902,24 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
                 actorInFrustum(planes, offset, actorBufferBounds.get(mesh.buffer))) {
                 npcPoses.warmWalk(npc, mesh, walk, now);
             }
-            if (drawActor(npc, now, mesh.animations, mesh.buffer, mesh.count, offset, planes, mesh)) {
+            if (drawActor(npc, now, mesh.animations, mesh.buffer, mesh.count, offset, planes, mesh, translucentDraws)) {
                 interpolatingNpc = true;
             }
         }
         if (translucentDraws.length) {
             translucentDraws.sort((a, b) => b.depth - a.depth);
-            gl.uniform2f(facingUniform, 1, 0);
             gl.enable(gl.BLEND);
             gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-            for (const { buffer, offsetX, offsetZ, start, count } of translucentDraws) {
-                gl.uniform3f(offsetUniform, offsetX, 0, offsetZ);
-                drawBuffer(buffer, count, start);
+            for (const { buffer, offsetX, offsetZ, start, count, draw } of translucentDraws) {
+                if (draw) {
+                    gl.depthMask(false);
+                    draw();
+                    gl.depthMask(true);
+                } else {
+                    gl.uniform2f(facingUniform, 1, 0);
+                    gl.uniform3f(offsetUniform, offsetX, 0, offsetZ);
+                    drawBuffer(buffer, count, start);
+                }
             }
             gl.disable(gl.BLEND);
         }

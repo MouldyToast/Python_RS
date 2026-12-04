@@ -49,7 +49,7 @@ async function loadAnimations(url, actor, model) {
     const sequences = new Map();
     const tracks = [];
     for (const [name, sequence] of Object.entries(data)) {
-        const { durations, poses, loopStart = 0, maxLoops = null, sequenceId, poseIndices } = sequence;
+        const { durations, poses, loopStart = 0, maxLoops = null, sequenceId, poseIndices, faceOpacities } = sequence;
         const validPoses = poseIndices === undefined ? durations.length === poses.length
             : poseIndices.length === durations.length &&
                 poseIndices.every(index => Number.isInteger(index) && index >= 0 && index < poses.length);
@@ -59,7 +59,7 @@ async function loadAnimations(url, actor, model) {
             (maxLoops !== null && (!Number.isInteger(maxLoops) || maxLoops < 0))) {
             throw new Error(`Invalid ${name} animation.`);
         }
-        sequences.set(name, poses);
+        sequences.set(name, { poses, faceOpacities });
         tracks.push({ name, durations, loopStart, maxLoops, sequenceId, poseIndices, poseCount: poses.length });
     }
     actors.set(actor, { ...model, sequences });
@@ -132,7 +132,7 @@ async function sceneryAnimations({ scene, level, layers, heights, locations, scr
                 const mesh = scene.models[model];
                 animatedModels[model] = {
                     ...mesh, vertices: pose[i], restVertices: mesh.vertices,
-                    faceOpacities: faceOpacities?.[poseIndex]?.[i] ?? mesh.faceOpacities,
+                    faceOpacities: { ...mesh.faceOpacities, ...faceOpacities?.[poseIndex]?.[i] },
                 };
             });
             return makeGeometry({ ...scene, models: animatedModels }, level, layers, height, index);
@@ -209,7 +209,7 @@ self.onmessage = async ({ data: { id, operation, payload } }) => {
         } else if (operation === "actor-poses" || operation === "npc-poses") {
             const { actor, name, start } = payload;
             const model = actors.get(actor);
-            const poses = model?.sequences.get(name);
+            const { poses, faceOpacities } = model?.sequences.get(name) ?? {};
             const npc = operation === "npc-poses";
             if (!poses || (!npc && (start < 0 || start >= poses.length))) {
                 throw new Error("Invalid actor pose batch.");
@@ -222,7 +222,10 @@ self.onmessage = async ({ data: { id, operation, payload } }) => {
                     pose.some((vertices, index) => vertices.length !== model.meshes[index].vertices.length)) {
                     throw new Error(`Invalid ${name} pose geometry.`);
                 }
-                const meshes = model.meshes.map((mesh, index) => ({ ...mesh, vertices: pose[index] }));
+                const meshes = model.meshes.map((mesh, meshIndex) => ({
+                    ...mesh, vertices: pose[meshIndex],
+                    faceOpacities: { ...mesh.faceOpacities, ...faceOpacities?.[index]?.[meshIndex] },
+                }));
                 return actorGeometry(meshes, model.scale, model.recolor, {
                     ambient: model.ambient, contrast: model.contrast, restMeshes: model.meshes,
                 });

@@ -162,7 +162,7 @@ class AnimationArchives:
         )
 
 
-def bake_animations(cache, meshes, sequence_ids, *, optional=False, compact=False, archives=None, animate_faces=False):
+def bake_animations(cache, meshes, sequence_ids, *, optional=False, compact=False, archives=None, animate_faces=False, location=False):
     if archives is None:
         archives = AnimationArchives.load(cache)
     sequences = archives.sequences
@@ -175,7 +175,7 @@ def bake_animations(cache, meshes, sequence_ids, *, optional=False, compact=Fals
         for offset in range(0, len(mesh["vertices"]), 3):
             xyz = tuple(mesh["vertices"][offset:offset + 3])
             skin = mesh["skins"][offset // 3] if mesh["skins"] else None
-            if animate_faces:
+            if location:
                 # TSPS keeps the original vertex indices for single-part locs.
                 key = (mesh_index, offset) if len(meshes) == 1 else xyz
             else:
@@ -223,15 +223,19 @@ def bake_animations(cache, meshes, sequence_ids, *, optional=False, compact=Fals
                     if not compact or source not in source_frames:
                         source_frames[source] = len(poses)
                         frame = frames(group)[file]
-                        alphas = [values.copy() for values in base_alphas] if face_labels else None
-                        points = pose(vertices, groups, frame, *base(int.from_bytes(frame[:2], "big")),
+                        types, labels = base(int.from_bytes(frame[:2], "big"))
+                        changes_alpha = face_labels and any(
+                            kind == 5 and flags for kind, flags in zip(types, frame[3:3 + frame[2]])
+                        )
+                        alphas = [values.copy() for values in base_alphas] if changes_alpha else None
+                        points = pose(vertices, groups, frame, types, labels,
                                       face_alphas=alphas, face_labels=face_labels)
-                        if alphas is not None:
+                        if animate_faces:
                             face_opacities.append([
-                                {face: 255 - alpha for face, alpha in enumerate(values)
-                                 if alpha and original[face] < 254}
+                                {face: (3 if alpha == 255 else min(255, 256 - alpha))
+                                 for face, alpha in enumerate(values) if alpha != original[face]}
                                 for values, original in zip(alphas, base_alphas)
-                            ])
+                            ] if alphas is not None else [])
                         poses.append([[value for index in mesh for value in points[index]] for mesh in mesh_indices])
                     if compact:
                         pose_indices.append(source_frames[source])
@@ -240,7 +244,7 @@ def bake_animations(cache, meshes, sequence_ids, *, optional=False, compact=Fals
                         "durations": durations, "poses": poses, "loopStart": loop_start, "maxLoops": max_loops,
                         "looping": looping, "sequenceId": sequence_id,
                     }
-                    if face_opacities:
+                    if any(any(meshes) for meshes in face_opacities):
                         baked[sequence_id]["faceOpacities"] = face_opacities
                     if compact:
                         baked[sequence_id]["poseIndices"] = pose_indices

@@ -390,11 +390,13 @@ export function actorGeometry(meshes, scale = [128, 128], recolor = {}, {
         for (let i = 0; i < mesh.faces.length; i += 4) {
             if (mesh.hiddenFaces?.[i / 4]) continue;
             const color = mesh.faces[i + 3];
+            const opacity = mesh.faceOpacities?.[i / 4] ?? 255;
+            const material = -1 + (255 - opacity) / 2048;
             for (let corner = 0; corner < 3; corner++) {
                 const vertex = mesh.faces[i + corner];
                 const offset = vertex * 3;
                 const rgb = litModelColor(recolor[color] ?? color, lighting(i / 4, vertex));
-                vertices.push(points[offset], points[offset + 1], points[offset + 2], ...rgb, 0, 0, -1);
+                vertices.push(points[offset], points[offset + 1], points[offset + 2], ...rgb, 0, 0, material);
             }
         }
     }

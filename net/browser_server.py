@@ -500,7 +500,7 @@ class CacheScenes:
             seq_id = loc["seqId"]
             animation = bake_animations(
                 cache, meshes, (("scenery", seq_id),), optional=True, compact=True,
-                archives=self.animation_archives, animate_faces=True,
+                archives=self.animation_archives, animate_faces=True, location=True,
             ).get("scenery")
             if animation is None:
                 return None
@@ -552,7 +552,8 @@ class CacheScenes:
             meshes = self._npc_meshes(cache, npc, include_skins=True)
             if not any(mesh["skins"] or mesh.get("faceSkins") for mesh in meshes):
                 return None
-            data = bake_animations(cache, meshes, sequences, optional=True, compact=True, archives=self.animation_archives)
+            data = bake_animations(cache, meshes, sequences, optional=True, compact=True,
+                                   archives=self.animation_archives, animate_faces=True)
             if not data:
                 return None
             return gzip.compress(json.dumps(data, separators=(",", ":")).encode(),
