@@ -678,6 +678,8 @@ async def serve_browser(port, upstream_port, modulus, scene_dir=None, game=None,
         title_sprite = re.fullmatch(r"/title/sprite/(logo|titlebox|titlebutton|runes(?:,(?:[0-9]|1[01]))?|options_radio_buttons(?:,[0246])?)", path)
         if cache_scenes and title_sprite:
             return await cache_scenes.respond_title_asset(connection, cache_scenes.title_sprite, title_sprite[1])
+        if cache_scenes and path == "/title/graphics-defaults":
+            return await cache_scenes.respond_title_asset(connection, cache_scenes.title_sprite, 3, 17)
         if cache_scenes and path in ("/title/font/glyphs", "/title/font/metrics"):
             archive = 8 if path.endswith("/glyphs") else 13
             return await cache_scenes.respond_title_asset(connection, cache_scenes.title_sprite, 496, archive)
