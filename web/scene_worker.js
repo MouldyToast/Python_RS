@@ -49,15 +49,18 @@ async function loadAnimations(url, actor, model) {
     const sequences = new Map();
     const tracks = [];
     for (const [name, sequence] of Object.entries(data)) {
-        const { durations, poses, loopStart = 0, maxLoops = null, sequenceId } = sequence;
-        if (!durations.length || durations.length !== poses.length ||
+        const { durations, poses, loopStart = 0, maxLoops = null, sequenceId, poseIndices } = sequence;
+        const validPoses = poseIndices === undefined ? durations.length === poses.length
+            : poseIndices.length === durations.length &&
+                poseIndices.every(index => Number.isInteger(index) && index >= 0 && index < poses.length);
+        if (!durations.length || !validPoses ||
             durations.some(duration => !Number.isFinite(duration) || duration <= 0) ||
             !Number.isInteger(loopStart) || loopStart < 0 || loopStart >= durations.length ||
             (maxLoops !== null && (!Number.isInteger(maxLoops) || maxLoops < 0))) {
             throw new Error(`Invalid ${name} animation.`);
         }
         sequences.set(name, poses);
-        tracks.push({ name, durations, loopStart, maxLoops, sequenceId });
+        tracks.push({ name, durations, loopStart, maxLoops, sequenceId, poseIndices, poseCount: poses.length });
     }
     actors.set(actor, { ...model, sequences });
     return tracks;
@@ -192,7 +195,7 @@ self.onmessage = async ({ data: { id, operation, payload } }) => {
             const model = actors.get(actor) ?? await readNpcModel(type);
             const tracks = await loadAnimations(`/scene/npc/${type}/animations.json`, actor, model) ?? [];
             const coordinates = model?.meshes.reduce((total, mesh) => total + mesh.vertices.length, 0) ?? 0;
-            const frames = tracks.reduce((total, track) => total + track.durations.length, 0);
+            const frames = tracks.reduce((total, track) => total + track.poseCount, 0);
             result = { tracks, bytes: coordinates * (frames + 1) * Float64Array.BYTES_PER_ELEMENT };
         } else if (operation === "forget-actor") {
             actors.delete(payload);

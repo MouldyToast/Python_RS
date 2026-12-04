@@ -52,41 +52,45 @@ export function sceneWorkerPool(signal, size, createWorker = sceneWorker) {
     const workers = Array.from({ length: size }, () => ({
         worker: createWorker(signal), pending: 0,
     }));
-    const actors = new Set();
-    // Actor jobs share worker-local model data and must stay off long terrain builds.
-    const actorWorker = workers.at(-1);
-    const mapWorkers = size > 1 ? workers.slice(0, -1) : workers;
-    const poseConcurrency = 1;
-    let poseJobs = 0;
+    const actors = new Map();
+    // Keep two terrain workers when adding a second actor worker. Actor models
+    // and their pose data stay on the worker that owns them.
+    const poseConcurrency = size >= 4 ? 2 : 1;
+    const actorWorkers = workers.slice(-poseConcurrency);
+    const mapWorkers = size > 1 ? workers.slice(0, -poseConcurrency) : workers;
 
-    function availableWorker() {
-        return mapWorkers.reduce((best, entry) => entry.pending < best.pending ? entry : best);
+    function leastBusy(entries) {
+        return entries.reduce((best, entry) => entry.pending < best.pending ? entry : best);
     }
 
     return {
         mapWorkerCount: mapWorkers.length,
         poseConcurrency,
         poseWorkerLoad(actor) {
-            return actors.has(actor) && poseJobs < poseConcurrency ? actorWorker.pending : undefined;
+            const entry = actors.get(actor);
+            return entry && !entry.loadingPose ? entry.pending : undefined;
         },
         async request(operation, payload, requestSignal) {
             requestSignal?.throwIfAborted();
             const actor = operation === "forget-actor" ? payload
                 : operation === "player-animations" ? "player" : payload?.actor;
+            let entry = actors.get(actor);
             if (operation === "forget-actor") {
                 if (!actors.delete(actor)) return;
-            } else if (actor !== undefined) {
-                actors.add(actor);
+            } else if (actor === undefined) {
+                entry = leastBusy(mapWorkers);
+            } else if (!entry) {
+                entry = leastBusy(actorWorkers);
+                actors.set(actor, entry);
             }
-            const entry = actor === undefined ? availableWorker() : actorWorker;
             const pose = operation === "npc-poses";
-            if (pose) poseJobs++;
+            if (pose) entry.loadingPose = true;
             entry.pending++;
             try {
                 return await entry.worker.request(operation, payload, requestSignal);
             } finally {
                 entry.pending--;
-                if (pose) poseJobs--;
+                if (pose) entry.loadingPose = false;
             }
         },
         dispose() {

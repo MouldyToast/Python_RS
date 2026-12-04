@@ -1,9 +1,7 @@
-import { samplePose } from "./scene_actor.js";
+import { poseIndex, samplePose } from "./scene_actor.js";
 
 const MAX_NPC_POSE_BYTES = 48 * 1024 * 1024;
-const NPC_POSES_PER_REQUEST = 6;
 const NPC_POSE_TRANSITION_GRACE_MS = 150;
-const NPC_POSE_UPLOAD_BYTES_PER_FRAME = 256 * 1024;
 
 const MAX_INACTIVE_NPC_ANIMATIONS = 8;
 const MAX_INACTIVE_NPC_ANIMATION_BYTES = 16 * 1024 * 1024;
@@ -26,21 +24,23 @@ export function trimInactiveNpcAnimations(entries, visibleTypes, forgetActor) {
 }
 
 export function queueNpcPoseFrames(demand, sequence, sample, canBlend) {
-    if (!sequence.buffers[sample.index]) demand.urgent.add(sample.index);
+    const current = poseIndex(sequence, sample.index);
+    if (!sequence.buffers[current]) demand.urgent.add(current);
     if (!canBlend) return;
-    if (!sequence.buffers[sample.next]) demand.upcoming.add(sample.next);
+    const next = poseIndex(sequence, sample.next);
+    if (!sequence.buffers[next]) demand.upcoming.add(next);
     const remaining = sequence.durations[sample.index] * (1 - sample.blend);
     const following = samplePose(sequence, sample.elapsed + remaining +
         sequence.durations[sample.next] + 0.001).index;
-    if (!sequence.buffers[following]) demand.upcoming.add(following);
+    const upcoming = poseIndex(sequence, following);
+    if (!sequence.buffers[upcoming]) demand.upcoming.add(upcoming);
 }
 
 export function selectNpcPoseDemand(jobs) {
     let selected;
     let selectedPriority = -1;
     for (const job of jobs) {
-        const priority = job.moving && job.urgent.size ? 3
-            : job.urgent.size ? 2 : job.upcoming.size ? 1 : job.warm.size ? 0 : -1;
+        const priority = job.urgent.size ? 2 : job.upcoming.size ? 1 : job.warm.size ? 0 : -1;
         if (priority < 0) continue;
         const load = job.workerLoad ?? 0;
         const selectedLoad = selected?.workerLoad ?? 0;
@@ -73,13 +73,14 @@ export function createNpcPoseCache({
 
     function releaseNpcPose(buffer, pose) {
         const { track, index, bytes } = pose;
-        const affected = [index];
-        if (index > 0) affected.push(index - 1);
-        if (index === track.loopStart) affected.push(track.durations.length - 1);
-        if (index === 0 || index === track.durations.length - 1) affected.push(track.durations.length);
-        for (const frame of affected) {
-            if (track.layouts[frame]) releaseLayout(track.layouts[frame]);
-            delete track.layouts[frame];
+        const last = track.durations.length - 1;
+        for (let layout = 0; layout < track.layouts.length; layout++) {
+            if (!track.layouts[layout]) continue;
+            const frame = Math.min(layout, last);
+            const next = layout > last ? 0 : frame === last ? track.loopStart : frame + 1;
+            if (poseIndex(track, frame) !== index && poseIndex(track, next) !== index) continue;
+            releaseLayout(track.layouts[layout]);
+            delete track.layouts[layout];
         }
         delete track.buffers[index];
         residentNpcPoses.delete(buffer);
@@ -113,7 +114,7 @@ export function createNpcPoseCache({
         let demand = npcPoseDemand.get(track);
         if (!demand) {
             demand = { type: actor.type, entry: mesh, name, track,
-                urgent: new Set(), upcoming: new Set(), warm: new Set(), moving: false };
+                urgent: new Set(), upcoming: new Set(), warm: new Set() };
             npcPoseDemand.set(track, demand);
         }
         return demand;
@@ -134,26 +135,20 @@ export function createNpcPoseCache({
             getEntry(type) === entry && entry.animationReady;
         loadingNpcPoses.add(track);
         try {
-            const indices = [...new Set([...urgent, ...upcoming, ...warm])]
-                .filter(frame => !track.buffers[frame]).slice(0, NPC_POSES_PER_REQUEST);
+            const indices = [...urgent, ...upcoming, ...warm]
+                .filter(frame => !track.buffers[frame]).slice(0, 1);
             if (!indices.length) return;
             const geometries = await worker.request("npc-poses", { actor: entry.actor, name, indices });
-            let uploadedBytes = NPC_POSE_UPLOAD_BYTES_PER_FRAME;
             for (const [frame, geometry] of geometries) {
-                if (uploadedBytes + geometry.byteLength > NPC_POSE_UPLOAD_BYTES_PER_FRAME) {
-                    const needed = urgent.has(frame) || npcPoseDemand.get(track)?.urgent.has(frame);
-                    await nextUpload(needed);
-                    uploadedBytes = 0;
-                }
+                await nextUpload(urgent.has(frame) || npcPoseDemand.get(track)?.urgent.has(frame));
                 if (!current()) return;
                 const bytes = geometry.byteLength;
                 if (!reserveNpcPoseSpace(bytes)) continue;
                 const buffer = uploadPose(geometry);
                 track.buffers[frame] = buffer;
-                if (frame === 0) track.firstPosePrepared = true;
+                if (frame === poseIndex(track, 0)) track.firstPosePrepared = true;
                 residentNpcPoses.set(buffer, { type, track, index: frame, bytes });
                 npcPoseBytes += bytes;
-                uploadedBytes += bytes;
                 if (urgent.has(frame) || npcPoseDemand.get(track)?.urgent.has(frame)) onDraw();
             }
         } catch (error) {
@@ -171,15 +166,14 @@ export function createNpcPoseCache({
         beginFrame() {
             npcPoseDemand.clear();
         },
-        queue(actor, mesh, name, track, sample, moving, now) {
+        queue(actor, mesh, name, track, sample, now) {
             const demand = npcDemand(actor, mesh, name, track, now);
             if (!demand) return;
-            demand.moving ||= moving;
             const canBlend = mesh.count * Float32Array.BYTES_PER_ELEMENT * 2 <= MAX_NPC_POSE_BYTES;
             queueNpcPoseFrames(demand, track, sample, canBlend);
         },
         warmWalk(actor, mesh, track, now) {
-            npcDemand(actor, mesh, "walk", track, now)?.warm.add(0);
+            npcDemand(actor, mesh, "walk", track, now)?.warm.add(poseIndex(track, 0));
         },
         prepare() {
             for (let slot = 0; slot < worker.poseConcurrency; slot++) void loadNpcPose();

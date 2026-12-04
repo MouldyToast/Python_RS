@@ -1,5 +1,5 @@
 import {
-    actorHeading, actorPosition, animationTrack, moveActor, npcMovementTrack, npcSequenceClock, npcStandingTrack, samplePose,
+    actorHeading, actorPosition, animationTrack, moveActor, npcMovementTrack, npcSequenceClock, npcStandingTrack, samplePose, poseIndex,
 } from "./scene_actor.js";
 import { createNpcPoseCache, npcPoseFallback, trimInactiveNpcAnimations } from "./npc_pose_cache.js";
 import { actorGeometry, resolveScenery, squareHeight } from "./scene_geometry.js";
@@ -578,14 +578,14 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
             elapsed = moving ? now - actor.gaitSince : now - actor.ends;
         }
         const { index, next, blend } = samplePose(animation, elapsed);
-        const current = animation.buffers[index];
-        const following = animation.buffers[next];
+        const current = animation.buffers[poseIndex(animation, index)];
+        const following = animation.buffers[poseIndex(animation, next)];
         if (npcMesh && (!current || !following)) {
             const shown = shownNpcPoses.get(actor.id);
             const previous = shown && npcPoses.isResident(shown.buffer) ? shown : undefined;
             const fallback = npcPoseFallback(current, animation, previous, now, buffer);
             if (!placeActor(offset, heading, planes, fallback)) return;
-            npcPoses.queue(actor, npcMesh, name, animation, { index, next, blend, elapsed }, moving, now);
+            npcPoses.queue(actor, npcMesh, name, animation, { index, next, blend, elapsed }, now);
             if (current) shownNpcPoses.set(actor.id, { track: animation, buffer: current, at: now });
             npcPoses.touch(fallback);
             drawBuffer(fallback, count);
@@ -594,7 +594,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
         }
         if (!placeActor(offset, heading, planes, current, following)) return;
         if (npcMesh) {
-            npcPoses.queue(actor, npcMesh, name, animation, { index, next, blend, elapsed }, moving, now);
+            npcPoses.queue(actor, npcMesh, name, animation, { index, next, blend, elapsed }, now);
             shownNpcPoses.set(actor.id, { track: animation, buffer: current, at: now });
             npcPoses.touch(current);
             npcPoses.touch(following);
@@ -712,11 +712,12 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
             const { tracks, bytes } = await worker.request("npc-animations", { type, actor: entry.actor });
             if (!current()) return;
             const bySequence = new Map();
-            for (const { name, durations, loopStart, maxLoops, sequenceId } of tracks) {
+            for (const { name, durations, loopStart, maxLoops, sequenceId, poseIndices } of tracks) {
                 let track = bySequence.get(sequenceId);
                 if (!track) {
                     track = animationTrack(durations, loopStart, maxLoops, []);
                     track.sequenceId = sequenceId;
+                    track.poseIndices = poseIndices;
                     if (sequenceId !== undefined) bySequence.set(sequenceId, track);
                 }
                 entry.animations.set(name, track);

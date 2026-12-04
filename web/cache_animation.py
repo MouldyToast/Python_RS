@@ -157,7 +157,7 @@ class AnimationArchives:
         )
 
 
-def bake_animations(cache, meshes, sequence_ids, *, optional=False, archives=None):
+def bake_animations(cache, meshes, sequence_ids, *, optional=False, compact=False, archives=None):
     if archives is None:
         archives = AnimationArchives.load(cache)
     sequences = archives.sequences
@@ -194,18 +194,26 @@ def bake_animations(cache, meshes, sequence_ids, *, optional=False, archives=Non
             continue
         if sequence_id not in baked:
             try:
-                durations, poses = [], []
+                durations, poses, pose_indices = [], [], []
+                source_frames = {}
                 track, loop_start, max_loops, looping = frame_tracks(sequences[sequence_id])
                 for ticks, group, file in track:
-                    frame = frames(group)[file]
-                    points = pose(vertices, groups, frame, *base(int.from_bytes(frame[:2], "big")))
                     durations.append(max(1, ticks) * 20)
-                    poses.append([[value for index in mesh for value in points[index]] for mesh in mesh_indices])
+                    source = (group, file)
+                    if not compact or source not in source_frames:
+                        source_frames[source] = len(poses)
+                        frame = frames(group)[file]
+                        points = pose(vertices, groups, frame, *base(int.from_bytes(frame[:2], "big")))
+                        poses.append([[value for index in mesh for value in points[index]] for mesh in mesh_indices])
+                    if compact:
+                        pose_indices.append(source_frames[source])
                 if poses:
                     baked[sequence_id] = {
                         "durations": durations, "poses": poses, "loopStart": loop_start, "maxLoops": max_loops,
                         "looping": looping, "sequenceId": sequence_id,
                     }
+                    if compact:
+                        baked[sequence_id]["poseIndices"] = pose_indices
             except (ValueError, IndexError, KeyError, struct.error):
                 if not optional:
                     raise

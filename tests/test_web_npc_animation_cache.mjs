@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { npcPoseFallback, selectNpcPoseDemand, trimInactiveNpcAnimations } from "../web/npc_pose_cache.js";
+import { createNpcPoseCache, npcPoseFallback, selectNpcPoseDemand, trimInactiveNpcAnimations } from "../web/npc_pose_cache.js";
 
 function animation(actor, animationBytes = 1) {
     return { actor, animationBytes, animationReady: true, animationRequested: true };
@@ -51,4 +51,40 @@ test("current NPC poses take precedence over lookahead and walk warmup", () => {
     const current = { ...warm, track: {}, urgent: new Set([4]), warm: new Set() };
     assert.equal(selectNpcPoseDemand([warm, upcoming, current]), current);
     assert.equal(selectNpcPoseDemand([warm, upcoming]), upcoming);
+});
+
+test("repeated source poses share a GPU buffer while keeping their timeline slots", async () => {
+    const track = { poseIndices: [0, 1, 0], durations: [60, 80, 100], duration: 240,
+        loopStart: 0, buffers: [], layouts: [] };
+    const mesh = { actor: 1, count: 3, animationReady: true, animations: new Map([["idle", track]]) };
+    const requests = [];
+    const deleted = [];
+    const cache = createNpcPoseCache({
+        worker: {
+            poseConcurrency: 1,
+            poseWorkerLoad: () => 0,
+            async request(operation, { indices }) {
+                assert.equal(operation, "npc-poses");
+                requests.push(indices);
+                return indices.map(index => [index, new Float32Array(3)]);
+            },
+        },
+        nextUpload: async () => {},
+        isActive: () => true,
+        isVisible: () => true,
+        getEntry: () => mesh,
+        uploadPose: () => "gpu-buffer",
+        releaseBuffer: buffer => deleted.push(buffer),
+        releaseLayout: layout => deleted.push(layout),
+        onDraw() {},
+    });
+    const actor = { type: 2854 };
+    cache.queue(actor, mesh, "idle", track, { index: 2, next: 0, blend: 0, elapsed: 140 }, 0);
+    cache.prepare();
+    await new Promise(setImmediate);
+    assert.deepEqual(requests, [[0]]);
+    assert.equal(track.buffers[0], "gpu-buffer");
+    track.layouts = ["first-to-second", "second-to-third", "third-to-first"];
+    cache.releaseEntry(mesh);
+    assert.deepEqual(deleted, ["first-to-second", "second-to-third", "third-to-first", "gpu-buffer"]);
 });

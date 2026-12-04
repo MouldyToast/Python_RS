@@ -349,7 +349,7 @@ class CacheScenes:
         if not sequences:
             return None
         fields = json.dumps((npc.models, sequences), separators=(",", ":"))
-        return self._cached_asset(f"npc-animations:{type_id}:{fields}", self._npc_animations, npc, sequences)
+        return self._cached_asset(f"npc-animations:v2:{type_id}:{fields}", self._npc_animations, npc, sequences)
 
     def _cached_loc_animations(self, loc_id, model_shape, variant_id=None):
         from web.cache_location import decode_location_model
@@ -444,7 +444,7 @@ class CacheScenes:
             meshes = self._npc_meshes(cache, npc, include_skins=True)
             if not any(mesh["skins"] for mesh in meshes):
                 return None
-            data = bake_animations(cache, meshes, sequences, optional=True, archives=self.animation_archives)
+            data = bake_animations(cache, meshes, sequences, optional=True, compact=True, archives=self.animation_archives)
             if not data:
                 return None
             return gzip.compress(json.dumps(data, separators=(",", ":")).encode(),

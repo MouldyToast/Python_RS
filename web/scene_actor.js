@@ -110,6 +110,10 @@ export function samplePose(sequence, milliseconds) {
     return { index, next, blend: elapsed / frameDuration, remaining: frameDuration - elapsed };
 }
 
+export function poseIndex(track, frame) {
+    return track.poseIndices?.[frame] ?? frame;
+}
+
 export function animationTrack(durations, loopStart, maxLoops, buffers) {
     const duration = durations.reduce((sum, length) => sum + length, 0);
     const loopDuration = durations.slice(loopStart).reduce((sum, length) => sum + length, 0);

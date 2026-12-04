@@ -178,3 +178,22 @@ test("single-worker browsers still build terrain and actors", async () => {
     assert.deepEqual(jobs, ["terrain", "npc", "forget-actor"]);
     pool.dispose();
 });
+
+test("two NPC poses can run concurrently while each actor keeps its model worker", async () => {
+    const jobs = [];
+    const pool = sceneWorkerPool(new AbortController().signal, 4, () => {
+        const worker = jobs.length;
+        jobs.push([]);
+        return { async request(operation) { jobs[worker].push(operation); }, dispose() {} };
+    });
+    await Promise.all([pool.request("npc", { actor: 1 }), pool.request("npc", { actor: 2 })]);
+    const first = pool.request("npc-poses", { actor: 1 });
+    assert.equal(pool.poseWorkerLoad(1), undefined);
+    assert.equal(pool.poseWorkerLoad(2), 0);
+    const second = pool.request("npc-poses", { actor: 2 });
+    assert.equal(pool.poseConcurrency, 2);
+    assert.equal(pool.mapWorkerCount, 2);
+    await Promise.all([first, second]);
+    assert.deepEqual(jobs, [[], [], ["npc", "npc-poses"], ["npc", "npc-poses"]]);
+    pool.dispose();
+});
