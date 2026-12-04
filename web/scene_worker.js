@@ -74,7 +74,6 @@ async function readNpcModel(type) {
 }
 
 const sceneryTracks = new Map();
-const MAX_SCENERY_POSE_BYTES = 4 * 1024 * 1024;
 
 function readSceneryTrack(id, shape, variantId) {
     const modelShape = shape === 11 ? 10 : shape >= 5 && shape <= 8 ? 4 : shape;
@@ -110,7 +109,6 @@ async function sceneryAnimations({ scene, level, layers, heights, locations, scr
     const [x, z] = scene.square.map(value => value * 64);
     const height = (u, v, mapLevel = level) => squareHeight(heights, mapLevel, x + u, z + v, scene);
     const tracks = [];
-    let bytes = 0;
     for (const range of locations) {
         const { index, opaqueCount, translucentCount } = range;
         const [id, tileX, tileZ, shape, angle, models, baseId = id, mapLevel = level] = scene.planes[level].locations[index];
@@ -119,18 +117,24 @@ async function sceneryAnimations({ scene, level, layers, heights, locations, scr
             : readSceneryTrack(baseId, shape, id)).catch(() => null);
         if (!track || track.seqId !== (ownSequence ?? scene.types[baseId].seqId) ||
             models.length !== track.modelIds.length || models.some((model, i) => model !== track.modelIds[i])) continue;
-        const { durations, poses, loopStart, looping, seqRandomStart } = track;
-        if (!durations.length || poses.length !== durations.length ||
+        const { durations, poses, loopStart, looping, seqRandomStart, faceOpacities,
+            poseIndices = durations.map((_, index) => index) } = track;
+        if (!durations.length || poseIndices.length !== durations.length ||
+            poseIndices.some(index => !Number.isInteger(index) || index < 0 || index >= poses.length) ||
             durations.some(duration => !Number.isFinite(duration) || duration <= 0) ||
             !Number.isInteger(loopStart) || loopStart < 0 || loopStart >= durations.length) continue;
-        const cost = (opaqueCount + translucentCount) * (poses.length + 1) * Float32Array.BYTES_PER_ELEMENT;
-        if (bytes + cost > MAX_SCENERY_POSE_BYTES) continue;
         if (poses.some(pose => pose.length !== models.length ||
             pose.some((vertices, i) => vertices.length !== scene.models[models[i]].vertices.length))) continue;
         const rest = makeGeometry(scene, level, layers, height, index);
-        const frames = poses.map(pose => {
+        const frames = poses.map((pose, poseIndex) => {
             const animatedModels = Object.create(scene.models);
-            models.forEach((model, i) => { animatedModels[model] = { ...scene.models[model], vertices: pose[i] }; });
+            models.forEach((model, i) => {
+                const mesh = scene.models[model];
+                animatedModels[model] = {
+                    ...mesh, vertices: pose[i], restVertices: mesh.vertices,
+                    faceOpacities: faceOpacities?.[poseIndex]?.[i] ?? mesh.faceOpacities,
+                };
+            });
             return makeGeometry({ ...scene, models: animatedModels }, level, layers, height, index);
         });
         if (frames.some(frame => frame.opaqueEnd !== opaqueCount ||
@@ -143,8 +147,7 @@ async function sceneryAnimations({ scene, level, layers, heights, locations, scr
                 bounds.max[axis] = Math.max(bounds.max[axis], frame.bounds.max[axis]);
             }
         }
-        bytes += cost;
-        tracks.push({ ...range, durations, loopStart, looping, randomStart: seqRandomStart, bounds,
+        tracks.push({ ...range, durations, loopStart, looping, poseIndices, randomStart: seqRandomStart, bounds,
             rest: rest.geometry, usesScrollingTexture: scrollingGeometryBounds(rest.geometry, scrollingLayers) !== null,
             key: `${baseId},${tileX},${tileZ},${shape},${angle},${mapLevel},${track.seqId}`,
             frames: frames.map(frame => frame.geometry) });

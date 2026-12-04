@@ -62,6 +62,7 @@ flat in float opacity;
 uniform highp sampler2DArray textures;
 out vec4 pixel;
 void main() {
+    if (opacity <= 0.0) discard;
     if (layer < 0.0) {
         pixel = vec4(shade, opacity);
     } else {
@@ -445,8 +446,11 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
             if (animatedLocations.length) {
                 const animationScene = { square: scene.square, planes, types: scene.types, models: scene.models };
                 void worker.request("scenery-animations", { scene: animationScene, level, layers: nextLayers, heights,
-                    locations: animatedLocations, scrollingLayers }).then(tracks => {
+                    locations: animatedLocations, scrollingLayers }, signal).then(tracks => {
                     if (signal.aborted || terrain.get(key) !== square) return;
+                    const animationBytes = tracks.reduce((bytes, track) =>
+                        bytes + track.rest.byteLength + track.frames.reduce((sum, frame) => sum + frame.byteLength, 0), 0);
+                    streaming.addMeshBytes(key, square, animationBytes);
                     const now = performance.now();
                     square.sceneryAnimations = tracks.map(track => {
                         const previousStart = square.sceneryStarts.get(track.key);
@@ -824,7 +828,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
                 const index = pose?.index ?? -1;
                 if (pose) nextSceneryFrame = Math.min(nextSceneryFrame, now + pose.remaining);
                 if (index === track.shown) continue;
-                const data = index === -1 ? track.rest : track.frames[index];
+                const data = index === -1 ? track.rest : track.frames[track.poseIndices[index]];
                 gl.bindBuffer(gl.ARRAY_BUFFER, square.buffer);
                 const stride = Float32Array.BYTES_PER_ELEMENT;
                 if (track.opaqueCount) gl.bufferSubData(gl.ARRAY_BUFFER, track.opaqueStart * stride,

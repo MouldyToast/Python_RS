@@ -49,6 +49,8 @@ ASSETS = {
     "/scene.js": ("scene.js", "text/javascript; charset=utf-8"),
     "/scene_actor.js": ("scene_actor.js", "text/javascript; charset=utf-8"),
     "/npc_pose_cache.js": ("npc_pose_cache.js", "text/javascript; charset=utf-8"),
+    "/rs/scene/WallDecorationOffset.js": ("rs/scene/WallDecorationOffset.js", "text/javascript; charset=utf-8"),
+    "/render/loader/HdTerrainGaps.js": ("render/loader/HdTerrainGaps.js", "text/javascript; charset=utf-8"),
     "/scene_geometry.js": ("scene_geometry.js", "text/javascript; charset=utf-8"),
     "/scene_streaming.js": ("scene_streaming.js", "text/javascript; charset=utf-8"),
     "/terrain_cache.js": ("terrain_cache.js", "text/javascript; charset=utf-8"),
@@ -456,11 +458,12 @@ class CacheScenes:
                     continue
                 meshes.append(mesh)
                 included_ids.append(model_id)
-            if not any(mesh["skins"] for mesh in meshes):
+            if not any(mesh["skins"] or mesh.get("faceSkins") for mesh in meshes):
                 return None
             seq_id = loc["seqId"]
             animation = bake_animations(
-                cache, meshes, (("scenery", seq_id),), optional=True, archives=self.animation_archives,
+                cache, meshes, (("scenery", seq_id),), optional=True, compact=True,
+                archives=self.animation_archives, animate_faces=True,
             ).get("scenery")
             if animation is None:
                 return None
@@ -510,7 +513,7 @@ class CacheScenes:
         cache = self.open_cache(self.cache_dir)
         try:
             meshes = self._npc_meshes(cache, npc, include_skins=True)
-            if not any(mesh["skins"] for mesh in meshes):
+            if not any(mesh["skins"] or mesh.get("faceSkins") for mesh in meshes):
                 return None
             data = bake_animations(cache, meshes, sequences, optional=True, compact=True, archives=self.animation_archives)
             if not data:

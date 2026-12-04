@@ -1,5 +1,5 @@
 // Bump the format when the worker's geometry or lighting output changes.
-const CACHE_VERSION = 1;
+const CACHE_VERSION = 2;
 const MAX_BYTES = 256 * 1024 * 1024;
 const encoder = new TextEncoder();
 

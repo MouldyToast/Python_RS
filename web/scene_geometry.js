@@ -1,8 +1,8 @@
 import { TILE_FACES } from "./floor.js";
+import { embeddedWallDecorationShift, wallDecorationNudge, wallDecorationOffset } from "./rs/scene/WallDecorationOffset.js";
+import { addHdTerrainGapTile, terrainGapFaces } from "./render/loader/HdTerrainGaps.js";
 
 const DIAGONAL_ROTATION = 46340 / 65536;
-const WALL_DECOR_DIRECTIONS = [[1, 0], [0, -1], [-1, 0], [0, 1]];
-const DIAGONAL_DECOR_DIRECTIONS = [[1, -1], [-1, -1], [-1, 1], [1, 1]];
 const TEXTURE_SEAM_EDGES = [[1, 0], [2, 1], [0, 2], [0, 1], [1, 2], [2, 0]];
 
 function textureCoordinates(vertices, face, mapping, mirrored) {
@@ -150,10 +150,17 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null)
                 const baseHsl = underlayCorners?.[corner];
                 const underlayShades = baseHsl == null ? null :
                     corners.map(index => faceColor(underlayCorners[index] ?? baseHsl));
+                const hiddenFaces = [];
+                let hasVisibleFloor = false;
                 for (const face of TILE_FACES[shape + 1][rotation]) {
                     const layer = layers.get(face.overlay ? overlayTexture : floorTextures[tile]) ?? -1;
                     const color = face.overlay ? overlayColor : colors[tile];
-                    if (layer < 0 && color === null) continue;
+                    if (layer < 0 && color === null) {
+                        // A valid texture can be awaiting a GPU layer. It is not an authored gap.
+                        if ((face.overlay ? overlayTexture : floorTextures[tile]) == null) hiddenFaces.push(face);
+                        continue;
+                    }
+                    hasVisibleFloor = true;
                     const rgb = layer < 0
                         ? [color >> 16 & 255, color >> 8 & 255, color & 255].map(value => value / 255)
                         : [1, 1, 1];
@@ -170,6 +177,10 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null)
                         vertices.push(x + u - 32, h - 1.5, z + v - 32, ...shade, u, v, layer);
                     }
                 }
+                if (level === 0 && hiddenFaces.length && (mapLevel === 0 || hasVisibleFloor)) {
+                    addHdTerrainGapTile(vertices, x, z, [h00, h10, h11, h01],
+                        terrainGapFaces(shape, rotation, hiddenFaces, hasVisibleFloor));
+                }
             }
         }
         cornerSamplers.set(mapLevel, (x, z) => x >= -1 && x <= 65 && z >= -1 && z <= 65
@@ -180,8 +191,12 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null)
     const translucentLocations = [];
     const animatedLocations = [];
     const wallDisplacements = new Map();
-    for (const [id, x, z, shape, , , baseId = id, mapLevel = level] of locations) {
-        if (shape <= 3) wallDisplacements.set((mapLevel * 64 + x) * 64 + z, (scene.types[baseId] ?? scene.types[id]).decorDisplacement ?? 16);
+    const diagonalWalls = new Map();
+    for (const [id, x, z, shape, rotation, , baseId = id, mapLevel = level] of locations) {
+        const tile = (mapLevel * 64 + x) * 64 + z;
+        const displacement = (scene.types[baseId] ?? scene.types[id]).decorDisplacement ?? 16;
+        if (shape <= 3) wallDisplacements.set(tile, displacement);
+        if (shape === 9 && !diagonalWalls.has(tile)) diagonalWalls.set(tile, { rotation, displacement });
     }
     for (const [index, placement] of locations.entries()) {
         if (onlyPlacement !== null && index !== onlyPlacement) continue;
@@ -194,14 +209,15 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null)
         const [width, length] = angle % 2 ? [footprint.length, footprint.width] : [footprint.width, footprint.length];
         const centerX = x + width / 2, centerZ = z + length / 2;
         let cx = centerX, cz = centerZ;
-        if (shape === 5 || shape === 6 || shape === 8) {
-            const wallDisplacement = wallDisplacements.get((mapLevel * 64 + x) * 64 + z) ?? 16;
-            const straight = shape === 5;
-            const displacement = straight ? wallDisplacement : Math.floor(wallDisplacement / 2);
-            const [dx, dz] = (straight ? WALL_DECOR_DIRECTIONS : DIAGONAL_DECOR_DIRECTIONS)[angle];
-            cx += dx * displacement / 128;
-            cz += dz * displacement / 128;
+        if (shape >= 4 && shape <= 8) {
+            const tile = (mapLevel * 64 + x) * 64 + z;
+            const [dx, dz] = wallDecorationOffset(shape, angle, wallDisplacements.get(tile) ?? 16);
+            const [nx, nz] = wallDecorationNudge(shape, angle);
+            const [sx, sz] = embeddedWallDecorationShift(shape, angle, diagonalWalls.get(tile));
+            cx += (dx + nx + sx) / 128;
+            cz += (dz + nz + sz) / 128;
         }
+        const animated = (type.seqId ?? footprint.seqId) != null;
         // Sample the grid points around the center of the rotated footprint.
         const west = x + Math.floor(width / 2), east = x + Math.ceil(width / 2);
         const south = z + Math.floor(length / 2), north = z + Math.ceil(length / 2);
@@ -230,40 +246,45 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null)
         for (const orientation of angles) {
             for (const modelId of modelIds) {
                 const mesh = scene.models[modelId];
-                const points = [];
                 const mirrored = type.mirror || (shape === 2 && orientation >= 4);
-                for (let i = 0; i < mesh.vertices.length; i += 3) {
-                    let mx = mesh.vertices[i];
-                    const my = mesh.vertices[i + 1];
-                    let mz = mesh.vertices[i + 2];
-                    if (mirrored) mz = -mz;
-                    if (shape >= 6 && shape <= 8) {
-                        // Diagonal decorations turn and shift before their cardinal rotation.
-                        [mx, mz] = [
-                            Math.floor((mx + mz) * DIAGONAL_ROTATION) + 45,
-                            Math.floor((mz - mx) * DIAGONAL_ROTATION) - 45,
-                        ];
+                const placeVertices = coordinates => {
+                    const points = [];
+                    for (let i = 0; i < coordinates.length; i += 3) {
+                        let mx = coordinates[i];
+                        const my = coordinates[i + 1];
+                        let mz = coordinates[i + 2];
+                        if (mirrored) mz = -mz;
+                        if (shape >= 6 && shape <= 8) {
+                            // Diagonal decorations turn and shift before their cardinal rotation.
+                            [mx, mz] = [
+                                Math.floor((mx + mz) * DIAGONAL_ROTATION) + 45,
+                                Math.floor((mz - mx) * DIAGONAL_ROTATION) - 45,
+                            ];
+                        }
+                        switch (orientation % 4) {
+                            case 1: [mx, mz] = [mz, -mx]; break;
+                            case 2: [mx, mz] = [-mx, -mz]; break;
+                            case 3: [mx, mz] = [-mz, mx]; break;
+                        }
+                        mx = Math.trunc(mx * scaleX / 128) + offsetX;
+                        mz = Math.trunc(mz * scaleZ / 128) + offsetZ;
+                        if (shape === 11) {
+                            // Diagonal scenery reuses shape 10 models with an extra eighth turn.
+                            [mx, mz] = [
+                                Math.floor((mx + mz) * DIAGONAL_ROTATION),
+                                Math.floor((mz - mx) * DIAGONAL_ROTATION),
+                            ];
+                        }
+                        points.push(cx + mx / 128 - 32,
+                            base - (Math.trunc(my * scaleY / 128) + offsetY) / 128 - 1.5,
+                            cz + mz / 128 - 32);
                     }
-                    switch (orientation % 4) {
-                        case 1: [mx, mz] = [mz, -mx]; break;
-                        case 2: [mx, mz] = [-mx, -mz]; break;
-                        case 3: [mx, mz] = [-mz, mx]; break;
-                    }
-                    mx = Math.trunc(mx * scaleX / 128) + offsetX;
-                    mz = Math.trunc(mz * scaleZ / 128) + offsetZ;
-                    if (shape === 11) {
-                        // Diagonal scenery reuses shape 10 models with an extra eighth turn.
-                        [mx, mz] = [
-                            Math.floor((mx + mz) * DIAGONAL_ROTATION),
-                            Math.floor((mz - mx) * DIAGONAL_ROTATION),
-                        ];
-                    }
-                    points.push(cx + mx / 128 - 32,
-                        base - (Math.trunc(my * scaleY / 128) + offsetY) / 128 - 1.5,
-                        cz + mz / 128 - 32);
-                }
+                    return points;
+                };
+                const points = placeVertices(mesh.vertices);
+                const restPoints = mesh.restVertices ? placeVertices(mesh.restVertices) : points;
                 // The world Y flip reverses winding unless the model is also mirrored.
-                const lighting = modelLights(mesh, points, mirrored ? 1 : -1, type.ambient, type.contrast);
+                const lighting = modelLights(mesh, restPoints, mirrored ? 1 : -1, type.ambient, type.contrast);
                 const contouredY = type.contourGround || contourLimit ? new Float64Array(points.length / 3) : null;
                 if (contouredY) {
                     for (let i = 0; i < points.length; i += 3) {
@@ -295,7 +316,9 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null)
                     if (mesh.hiddenFaces?.[i / 4]) continue;
                     const priority = mesh.facePriorities?.[i / 4] ?? 0;
                     const opacity = mesh.faceOpacities?.[i / 4] ?? 255;
-                    const faceVertices = opacity < 255 ? [] : vertices;
+                    // Animated alpha faces keep their buffer range even at full opacity.
+                    const translucent = opacity < 255 || (animated && mesh.hasFaceSkins);
+                    const faceVertices = translucent ? [] : vertices;
                     const a = mesh.faces[i] * 3, b = mesh.faces[i + 1] * 3, c = mesh.faces[i + 2] * 3;
                     const color = mesh.faces[i + 3];
                     const material = mesh.materials[i / 4];
@@ -303,7 +326,7 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null)
                     const layer = layers.get(textureId) ?? -1;
                     const face = [a, b, c];
                     const uvs = layer < 0 ? [[0, 0], [0, 0], [0, 0]] :
-                        textureCoordinates(points, face, material.slice(1), mirrored);
+                        textureCoordinates(restPoints, face, material.slice(1), mirrored);
                     for (const [vertex, index] of face.entries()) {
                         const light = lighting(i / 4, index / 3);
                         const textureShade = clampModelLight(light * 128) / 128;
@@ -313,14 +336,14 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null)
                         faceVertices.push(points[index], contouredY?.[index / 3] ?? points[index + 1],
                             points[index + 2], ...rgb, ...uvs[vertex], packedLayer);
                     }
-                    if (opacity < 255) translucentFaces.push({ priority, vertices: faceVertices });
+                    if (translucent) translucentFaces.push({ priority, vertices: faceVertices });
                 }
                 translucentFaces.sort((a, b) => a.priority - b.priority);
                 for (const face of translucentFaces) translucentVertices.push(...face.vertices);
             }
         }
         const count = translucentVertices.length - translucentStart;
-        if (onlyPlacement === null && (type.seqId ?? footprint.seqId) != null && (vertices.length > opaqueStart || count)) {
+        if (onlyPlacement === null && animated && (vertices.length > opaqueStart || count)) {
             animatedLocations.push({ index, opaqueStart, opaqueCount: vertices.length - opaqueStart,
                 translucentStart, translucentCount: count });
         }

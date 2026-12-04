@@ -159,6 +159,12 @@ export function createSceneStreaming(center, { signal, parallelism, readSquare, 
             terrainBytes += mesh.bytes - (existing?.bytes ?? 0);
             terrain.set(key, mesh);
         },
+        addMeshBytes(key, mesh, bytes) {
+            if (terrain.get(key) !== mesh) return;
+            mesh.bytes += bytes;
+            terrainBytes += bytes;
+            trimSquareCache(squares);
+        },
         dispose() {
             disposed = true;
             initialWindow.resolve(false);

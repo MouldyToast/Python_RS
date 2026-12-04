@@ -200,12 +200,12 @@ def identity_kit_models(data):
     return models
 
 
-def load_mesh(cache, model_id, *, include_skins=False):
+def load_mesh(cache, model_id, *, include_skins=False, include_face_skins=False):
     raw = cache.read_group(7, model_id)
     geometry = decompress(raw) if raw else None
     if geometry is None:
         raise ValueError(f"Missing model {model_id}")
-    return decode_mesh(geometry, include_skins=include_skins)
+    return decode_mesh(geometry, include_skins=include_skins, include_face_skins=include_face_skins)
 
 
 def default_avatar(cache, config_index, *, include_skins=False):
@@ -256,7 +256,7 @@ class SceneBuilder:
     def scene_mesh(self, cache, model_id):
         if model_id not in self.meshes:
             try:
-                self.meshes[model_id] = load_mesh(cache, model_id)
+                self.meshes[model_id] = load_mesh(cache, model_id, include_face_skins=True)
             except (ValueError, IndexError, struct.error) as exc:
                 logger.warning("Skipping unsupported scene model %s: %s", model_id, exc)
                 self.meshes[model_id] = None

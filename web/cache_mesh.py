@@ -22,7 +22,7 @@ class DeltaReader:
         return ((first << 8) | self.data[offset + 1]) - 49152
 
 
-def decode_mesh(data, *, include_skins=False):
+def decode_mesh(data, *, include_skins=False, include_face_skins=False):
     variant = data[-2:]
     if variant == b"\xff\xfe":
         tail = len(data) - 23
@@ -146,4 +146,11 @@ def decode_mesh(data, *, include_skins=False):
         mesh["faceOpacities"] = face_opacities
     if include_skins:
         mesh["skins"] = list(data[vertex_labels:vertex_labels + vertices]) if vertex_skin else []
+    if include_face_skins and face_skin:
+        mesh["hasFaceSkins"] = True
+    if include_skins and face_skin:
+        start = face_types + faces * (1 + (priority == 255))
+        mesh["faceSkins"] = list(data[start:start + faces])
+    if include_skins and alpha:
+        mesh["faceAlphas"] = list(data[face_links - faces:face_links])
     return mesh
