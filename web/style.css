@@ -100,7 +100,14 @@ main:has(#login:not([hidden])) {
 .title-content h1 span { color: #eba978; }
 .title-content button:not(.title-secondary) { background: #efbf92; color: #211912; border-radius: .2rem; }
 #title-actions { text-align: center; }
-#play { min-width: 11rem; display: inline-flex; justify-content: space-between; gap: 1rem; }
+.title-content h2 { color: #ffdb66; }
+.title-buttons {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: .65rem;
+    margin-top: .8rem;
+}
+.title-buttons button { min-height: 2.5rem; padding-inline: .25rem; }
 #login-form { max-width: 22rem; margin-inline: auto; }
 #login-form h2 { text-align: center; }
 #login-form fieldset { display: grid; gap: .45rem; border: 0; padding: 0; margin: 0; min-inline-size: 0; }

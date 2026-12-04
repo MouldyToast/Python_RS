@@ -7,6 +7,10 @@ export function createLoginRenderer(root, { onSubmit, onCancel }) {
     const form = root.querySelector("#login-form");
     const titleActions = root.querySelector("#title-actions");
     const play = root.querySelector("#play");
+    const newUser = root.querySelector("#new-user");
+    const formTitle = root.querySelector("#login-form-title");
+    const firstLogin = root.querySelector(".first-login");
+    let titleButton = play;
     const progress = root.querySelector("#login-progress");
     const cancel = root.querySelector("#login-cancel");
     const status = root.querySelector("#status");
@@ -24,12 +28,25 @@ export function createLoginRenderer(root, { onSubmit, onCancel }) {
         form.hidden = view !== "form";
         progress.hidden = view !== "progress";
         setStatus(message);
-        if (view === "title") play.focus();
+        if (view === "title") titleButton.focus();
         if (view === "form") (username.value ? password : username).focus();
         if (view === "progress") cancel.focus();
     }
 
-    play.addEventListener("click", () => show("form"));
+    function openForm(button, creatingAccount) {
+        titleButton = button;
+        formTitle.textContent = creatingAccount ? "Create an account" : "Sign in";
+        firstLogin.hidden = !creatingAccount;
+        password.autocomplete = creatingAccount ? "new-password" : "current-password";
+        show("form");
+        if (creatingAccount) {
+            username.focus();
+            username.select();
+        }
+    }
+
+    newUser.addEventListener("click", () => openForm(newUser, true));
+    play.addEventListener("click", () => openForm(play, false));
     root.querySelector("#login-back").addEventListener("click", () => {
         password.value = "";
         show("title");

@@ -25,3 +25,38 @@ test("indexed title sprites retain frame offsets, column order, and alpha", () =
     data[2] = 4;
     assert.throws(() => decodeIndexedSprites(data.buffer), /Invalid sprite pixels/);
 });
+
+test("title art mirrors the cache half around one shared center column", async t => {
+    const { loadTitleBackground } = await import("../web/game/login/renderer/assets.js");
+    const transforms = [];
+    const canvas = {
+        getContext: () => ({
+            drawImage: (image, x, y) => transforms.push(["draw", image.src, x, y]),
+            translate: (x, y) => transforms.push(["translate", x, y]),
+            scale: (x, y) => transforms.push(["scale", x, y]),
+        }),
+    };
+    const globals = {
+        Image: class {
+            naturalWidth = 545;
+            naturalHeight = 671;
+            async decode() {}
+        },
+        document: { createElement: () => canvas },
+    };
+    for (const [name, value] of Object.entries(globals)) {
+        globalThis[name] = value;
+        t.after(() => { delete globalThis[name]; });
+    }
+    const landscape = { replaceChildren: art => assert.equal(art, canvas) };
+
+    await loadTitleBackground({ querySelector: () => landscape });
+
+    assert.deepEqual([canvas.width, canvas.height], [1089, 671]);
+    assert.deepEqual(transforms, [
+        ["draw", "/title/background", 0, 0],
+        ["translate", 1089, 0],
+        ["scale", -1, 1],
+        ["draw", "/title/background", 0, 0],
+    ]);
+});

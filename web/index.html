@@ -14,20 +14,26 @@
         <div class="title-content">
             <h1 id="login-title">Python<span>_</span>RS</h1>
             <div id="title-actions">
-                <button id="play" type="button">Enter game <span aria-hidden="true">→</span></button>
+                <h2>Welcome to Python_RS</h2>
+                <div class="title-buttons">
+                    <button id="new-user" type="button">New User</button>
+                    <button id="play" type="button">Existing User</button>
+                </div>
             </div>
             <form id="login-form" hidden>
-                <h2>Sign in</h2>
+                <h2 id="login-form-title">Sign in</h2>
                 <fieldset>
                     <label for="username">Username</label>
                     <input id="username" name="username" autocomplete="username" maxlength="20" required>
                     <label for="password">Password</label>
                     <input id="password" name="password" type="password" autocomplete="current-password" required>
                     <label class="remember"><input id="remember" name="remember" type="checkbox"> Remember username</label>
-                    <p class="first-login">New here? Your first sign-in creates your account.</p>
-                    <button type="submit">Play</button>
+                    <p class="first-login" hidden>Your first sign-in creates your account.</p>
+                    <div class="title-buttons">
+                        <button type="submit">Login</button>
+                        <button id="login-back" type="button">Cancel</button>
+                    </div>
                 </fieldset>
-                <button id="login-back" class="title-secondary" type="button">Back</button>
             </form>
             <div id="login-progress" hidden>
                 <progress aria-label="Entering the world"></progress>

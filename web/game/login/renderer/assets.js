@@ -10,7 +10,18 @@ export async function loadTitleBackground(root) {
     } catch {
         return;
     }
-    root.querySelector(".title-landscape").replaceChildren(image);
+    // The binary index contains the left half, including the shared center column.
+    const art = document.createElement("canvas");
+    art.className = image.className;
+    art.width = image.naturalWidth * 2 - 1;
+    art.height = image.naturalHeight;
+    const context = art.getContext("2d");
+    if (!context) return;
+    context.drawImage(image, 0, 0);
+    context.translate(art.width, 0);
+    context.scale(-1, 1);
+    context.drawImage(image, 0, 0);
+    root.querySelector(".title-landscape").replaceChildren(art);
 }
 
 async function loadSprites(name) {
