@@ -50,62 +50,48 @@ function sceneWorker(signal) {
 
 export function sceneWorkerPool(signal, size, createWorker = sceneWorker) {
     const workers = Array.from({ length: size }, () => ({
-        worker: createWorker(signal), pending: 0, actors: 0, posing: false,
+        worker: createWorker(signal), pending: 0,
     }));
-    const owners = new Map();
-    const poseConcurrency = Math.min(2, size);
+    const actors = new Set();
+    // Actor jobs share worker-local model data and must stay off long terrain builds.
+    const actorWorker = workers.at(-1);
+    const mapWorkers = size > 1 ? workers.slice(0, -1) : workers;
+    const poseConcurrency = 1;
     let poseJobs = 0;
 
     function availableWorker() {
-        return workers.reduce((best, entry) => {
-            if (entry.posing !== best.posing) return entry.posing ? best : entry;
-            if (entry.pending !== best.pending) return entry.pending < best.pending ? entry : best;
-            return entry.actors < best.actors ? entry : best;
-        });
+        return mapWorkers.reduce((best, entry) => entry.pending < best.pending ? entry : best);
     }
 
     return {
-        size,
+        mapWorkerCount: mapWorkers.length,
         poseConcurrency,
         poseWorkerLoad(actor) {
-            const owner = owners.get(actor);
-            return owner && !owner.posing && poseJobs < poseConcurrency ? owner.pending : undefined;
+            return actors.has(actor) && poseJobs < poseConcurrency ? actorWorker.pending : undefined;
         },
         async request(operation, payload, requestSignal) {
             requestSignal?.throwIfAborted();
             const actor = operation === "forget-actor" ? payload
                 : operation === "player-animations" ? "player" : payload?.actor;
-            let entry = owners.get(actor);
             if (operation === "forget-actor") {
-                if (!entry) return;
-                owners.delete(actor);
-                entry.actors--;
-            } else if (!entry) {
-                entry = availableWorker();
-                if (actor !== undefined) {
-                    owners.set(actor, entry);
-                    entry.actors++;
-                }
+                if (!actors.delete(actor)) return;
+            } else if (actor !== undefined) {
+                actors.add(actor);
             }
+            const entry = actor === undefined ? availableWorker() : actorWorker;
             const pose = operation === "npc-poses";
-            if (pose) {
-                entry.posing = true;
-                poseJobs++;
-            }
+            if (pose) poseJobs++;
             entry.pending++;
             try {
                 return await entry.worker.request(operation, payload, requestSignal);
             } finally {
                 entry.pending--;
-                if (pose) {
-                    entry.posing = false;
-                    poseJobs--;
-                }
+                if (pose) poseJobs--;
             }
         },
         dispose() {
             for (const { worker } of workers) worker.dispose();
-            owners.clear();
+            actors.clear();
         },
     };
 }

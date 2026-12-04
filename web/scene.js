@@ -278,7 +278,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
     const textureSize = center.textureSize;
     const texture = makeTextureArray(gl, textureSize);
     const streaming = createSceneStreaming(center, {
-        signal, parallelism: worker.size, readSquare, installSquare,
+        signal, parallelism: worker.mapWorkerCount, readSquare, installSquare,
         releaseMesh: mesh => releaseBuffer(mesh.buffer), onDraw: scheduleDraw,
     });
     const { terrain, recentSquares, streamWindow } = streaming;
@@ -630,7 +630,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
         for (const type of initialNpcTypes) {
             if (!visibleNpcTypes.has(type)) continue;
             const entry = npcMeshes.get(type);
-            if (entry && !entry.buffer && !entry.missing && !entry.retryAt) return;
+            if (!entry || (!entry.buffer && !entry.missing && !entry.retryAt)) return;
         }
         initialNpcs.resolve();
     }
@@ -941,7 +941,6 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
                 if (!next.has(id)) npcSequenceClocks.delete(id);
             }
             visibleNpcTypes = types;
-            checkInitialNpcModels();
             for (const type of types) {
                 const cached = npcMeshes.get(type);
                 if (cached) {
@@ -958,6 +957,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
                 releaseNpc(entry);
                 npcMeshes.delete(type);
             }
+            checkInitialNpcModels();
             trimInactiveNpcAnimations(npcMeshes, visibleNpcTypes, forgetActor);
             if (changed) scheduleDraw();
             loadVisibleNpcModels();

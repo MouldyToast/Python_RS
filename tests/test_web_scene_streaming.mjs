@@ -130,3 +130,51 @@ test("visible NPC uploads can pass terrain work without starving it", async () =
     await Promise.all([terrain, npc, nextNpc]);
     assert.deepEqual(order, ["npc", "terrain", "next npc"]);
 });
+
+test("terrain uses available map workers while NPC work keeps its worker", async () => {
+    const jobs = [];
+    let nextWorker = 0;
+    const pool = sceneWorkerPool(new AbortController().signal, 3, () => {
+        const id = nextWorker++;
+        return {
+            request(operation) {
+                const job = Promise.withResolvers();
+                jobs.push({ id, operation, resolve: job.resolve });
+                return job.promise;
+            },
+            dispose() {},
+        };
+    });
+
+    const terrain = [pool.request("terrain"), pool.request("terrain")];
+    const model = pool.request("npc", { actor: 5 });
+    const poses = pool.request("npc-poses", { actor: 5 });
+    assert.equal(pool.mapWorkerCount, 2);
+    assert.equal(pool.poseWorkerLoad(5), undefined);
+    assert.deepEqual(jobs.map(({ id, operation }) => [id, operation]), [
+        [0, "terrain"], [1, "terrain"], [2, "npc"], [2, "npc-poses"],
+    ]);
+    jobs[2].resolve();
+    jobs[3].resolve();
+    await Promise.all([model, poses]);
+    assert.equal(pool.poseWorkerLoad(5), 0);
+    jobs[0].resolve();
+    jobs[1].resolve();
+    await Promise.all(terrain);
+    pool.dispose();
+});
+
+test("single-worker browsers still build terrain and actors", async () => {
+    const jobs = [];
+    const pool = sceneWorkerPool(new AbortController().signal, 1, () => ({
+        async request(operation) { jobs.push(operation); },
+        dispose() {},
+    }));
+    assert.equal(pool.mapWorkerCount, 1);
+    await pool.request("terrain");
+    await pool.request("npc", { actor: 7 });
+    await pool.request("forget-actor", 7);
+    assert.equal(pool.poseWorkerLoad(7), undefined);
+    assert.deepEqual(jobs, ["terrain", "npc", "forget-actor"]);
+    pool.dispose();
+});

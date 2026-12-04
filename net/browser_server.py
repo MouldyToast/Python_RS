@@ -106,23 +106,26 @@ async def relay_ticks(ws, native, session=None, game=None, selectors=None, previ
                     players.append({"id": index, "name": other.username,
                                     "x": other.cur_x, "z": other.cur_z, "level": other.cur_level})
                 data["players"] = players
-                npcs = []
-                for index in session.npc_info_state.high_res:
-                    npc = game.npc_world.get(index)
-                    if npc is not None:
-                        npc_type = game.npc_world.npc_types.get(npc.type_id)
-                        entry = {"id": index, "type": npc.type_id, "x": npc.cur_x,
-                                 "z": npc.cur_z, "level": npc.level, "direction": npc.last_direction,
-                                 "turnSpeed": npc_type.turn_speed if npc_type is not None else 32}
-                        target = game._players.get(npc.target_index) if not npc.no_face_target else None
-                        if target is not None and target.logged_in and target.cur_level == npc.level:
-                            center = ((npc_type.size if npc_type is not None else 1) - 1) / 2
-                            dx = target.cur_x - npc.cur_x - center
-                            dz = target.cur_z - npc.cur_z - center
-                            if dx or dz:
-                                entry["faceHeading"] = math.atan2(dx, -dz)
-                        npcs.append(entry)
-                data["npcs"] = npcs
+                # The bootstrap tick sends an empty NPC_INFO placeholder before the
+                # session enters the game cycle. A regular tick can legitimately be empty.
+                if tick > 1:
+                    npcs = []
+                    for index in session.npc_info_state.high_res:
+                        npc = game.npc_world.get(index)
+                        if npc is not None:
+                            npc_type = game.npc_world.npc_types.get(npc.type_id)
+                            entry = {"id": index, "type": npc.type_id, "x": npc.cur_x,
+                                     "z": npc.cur_z, "level": npc.level, "direction": npc.last_direction,
+                                     "turnSpeed": npc_type.turn_speed if npc_type is not None else 32}
+                            target = game._players.get(npc.target_index) if not npc.no_face_target else None
+                            if target is not None and target.logged_in and target.cur_level == npc.level:
+                                center = ((npc_type.size if npc_type is not None else 1) - 1) / 2
+                                dx = target.cur_x - npc.cur_x - center
+                                dz = target.cur_z - npc.cur_z - center
+                                if dx or dz:
+                                    entry["faceHeading"] = math.atan2(dx, -dz)
+                            npcs.append(entry)
+                    data["npcs"] = npcs
                 data["groundItems"] = list(visible_ground_items(game, session))
                 backpack = session.invs.get(INV_INVENTORY)
                 data["inventory"] = [
