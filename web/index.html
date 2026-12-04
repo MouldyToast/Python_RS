@@ -9,19 +9,32 @@
 </head>
 <body>
 <main>
-    <header>
-        <h1>Python_RS</h1>
-        <p>Revision 243</p>
-    </header>
     <section id="login" aria-labelledby="login-title">
-        <h2 id="login-title">Sign in</h2>
-        <form>
-            <label for="username">Username</label>
-            <input id="username" name="username" autocomplete="username" maxlength="20" required>
-            <label for="password">Password</label>
-            <input id="password" name="password" type="password" autocomplete="current-password" required>
-            <button type="submit">Sign in</button>
-        </form>
+        <div class="title-landscape" aria-hidden="true"><span></span><span></span><span></span></div>
+        <div class="title-content">
+            <h1 id="login-title">Python<span>_</span>RS</h1>
+            <div id="title-actions">
+                <button id="play" type="button">Enter game <span aria-hidden="true">→</span></button>
+            </div>
+            <form id="login-form" hidden>
+                <h2>Sign in</h2>
+                <fieldset>
+                    <label for="username">Username</label>
+                    <input id="username" name="username" autocomplete="username" maxlength="20" required>
+                    <label for="password">Password</label>
+                    <input id="password" name="password" type="password" autocomplete="current-password" required>
+                    <label class="remember"><input id="remember" name="remember" type="checkbox"> Remember username</label>
+                    <p class="first-login">New here? Your first sign-in creates your account.</p>
+                    <button type="submit">Play</button>
+                </fieldset>
+                <button id="login-back" class="title-secondary" type="button">Back</button>
+            </form>
+            <div id="login-progress" hidden>
+                <progress aria-label="Entering the world"></progress>
+                <button id="login-cancel" class="title-secondary" type="button">Cancel</button>
+            </div>
+            <p id="status" role="status"></p>
+        </div>
     </section>
     <section id="session" aria-labelledby="character" hidden>
         <h2 id="character" tabindex="-1"></h2>
@@ -47,7 +60,6 @@
         </div>
         <button id="disconnect" type="button">Sign out</button>
     </section>
-    <p id="status" role="status"></p>
 </main>
 </body>
 </html>

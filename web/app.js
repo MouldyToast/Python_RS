@@ -1,7 +1,11 @@
 import { loadScene } from "./scene.js";
 
-const form = document.querySelector("form");
-const signIn = form.querySelector("button");
+const form = document.querySelector("#login-form");
+const titleActions = document.querySelector("#title-actions");
+const play = document.querySelector("#play");
+const progress = document.querySelector("#login-progress");
+const cancel = document.querySelector("#login-cancel");
+const usernameStorageKey = "python-rs:login-username";
 const login = document.querySelector("#login");
 const session = document.querySelector("#session");
 const status = document.querySelector("#status");
@@ -15,6 +19,39 @@ const groundItems = document.querySelector("#ground-items");
 const backpack = document.querySelector("#backpack");
 const itemNotice = document.querySelector("#item-notice");
 const listKeys = new WeakMap();
+
+try {
+    const remembered = localStorage.getItem(usernameStorageKey);
+    if (remembered) {
+        form.elements.username.value = remembered;
+        form.elements.remember.checked = true;
+    }
+} catch {
+    // Sign-in still works when browser storage is unavailable.
+}
+
+function showLoginView(view, message = "") {
+    titleActions.hidden = view !== "title";
+    form.hidden = view !== "form";
+    progress.hidden = view !== "progress";
+    status.textContent = message;
+    if (view === "title") play.focus();
+    if (view === "form") {
+        const field = form.elements.username.value ? form.elements.password : form.elements.username;
+        field.focus();
+    }
+    if (view === "progress") cancel.focus();
+}
+
+play.addEventListener("click", () => showLoginView("form"));
+document.querySelector("#login-back").addEventListener("click", () => {
+    form.elements.password.value = "";
+    showLoginView("title");
+});
+cancel.addEventListener("click", () => {
+    returnToTitle = true;
+    connection?.close();
+});
 
 function renderItems(list, entries, onGround) {
     const key = JSON.stringify(entries);
@@ -49,6 +86,7 @@ function renderItems(list, entries, onGround) {
 }
 
 let connection;
+let returnToTitle = false;
 let pendingScene;
 let currentScene;
 let sceneKey;
@@ -135,30 +173,47 @@ form.addEventListener("submit", (event) => {
     if (connection) return;
 
     const username = form.elements.username.value.trim();
+    if (!username) {
+        status.textContent = "Enter a username.";
+        form.elements.username.focus();
+        return;
+    }
+    let password = form.elements.password.value;
+    form.elements.password.value = "";
+    const remember = form.elements.remember.checked;
+    returnToTitle = false;
+    let failure = "";
     const endpoint = new URL("/game", window.location.href);
     endpoint.protocol = endpoint.protocol === "https:" ? "wss:" : "ws:";
     const socket = new WebSocket(endpoint);
     connection = socket;
-    signIn.disabled = true;
-    status.textContent = "Connecting to Python_RS…";
+    showLoginView("progress", "Connecting to Python_RS…");
 
     socket.addEventListener("message", (event) => {
+        if (connection !== socket || socket.readyState !== WebSocket.OPEN) return;
         const message = JSON.parse(event.data);
         switch (message.type) {
             case "welcome":
                 if (message.protocol !== 1 || message.revision !== 243) {
-                    status.textContent = "This server uses a different browser protocol or game revision.";
+                    failure = "This server uses a different browser protocol or game revision.";
                     socket.close();
                     return;
                 }
                 socket.send(JSON.stringify({
                     type: "login",
                     username,
-                    password: form.elements.password.value,
+                    password,
                 }));
-                form.elements.password.value = "";
+                password = "";
+                status.textContent = "Signing in…";
                 break;
             case "login_ok":
+                try {
+                    if (remember) localStorage.setItem(usernameStorageKey, message.username);
+                    else localStorage.removeItem(usernameStorageKey);
+                } catch {
+                    // The session can open without browser storage.
+                }
                 character.textContent = message.username;
                 walking = message.walking === true;
                 sceneryVars = message.sceneryVars ?? {};
@@ -197,22 +252,22 @@ form.addEventListener("submit", (event) => {
                 itemNotice.textContent = message.message;
                 break;
             case "login_error":
-                status.textContent = message.message;
+                failure = message.message;
+                socket.close();
                 break;
         }
     });
 
     socket.addEventListener("error", () => {
-        status.textContent = "Could not connect to Python_RS.";
+        failure = "Could not connect to Python_RS.";
     });
 
     socket.addEventListener("close", () => {
+        if (connection !== socket) return;
         connection = undefined;
-        signIn.disabled = false;
-        if (!session.hidden || status.textContent === "Connecting to Python_RS…" ||
-                status.textContent === "Loading the starting world and NPCs…") {
-            status.textContent = "Disconnected from Python_RS.";
-        }
+        password = "";
+        const wasPlaying = !session.hidden;
+        const sceneFailure = status.textContent.startsWith("Could not prepare") ? status.textContent : "";
         pendingScene?.abort();
         currentScene?.dispose();
         currentScene = undefined;
@@ -226,8 +281,13 @@ form.addEventListener("submit", (event) => {
         enteringScene = undefined;
         session.hidden = true;
         login.hidden = false;
-        form.elements.password.focus();
+        if (returnToTitle) showLoginView("title");
+        else showLoginView(wasPlaying ? "title" : "form",
+            failure || sceneFailure || "Disconnected from Python_RS.");
     });
 });
 
-document.querySelector("#disconnect").addEventListener("click", () => connection?.close());
+document.querySelector("#disconnect").addEventListener("click", () => {
+    returnToTitle = true;
+    connection?.close();
+});
