@@ -141,9 +141,10 @@ def _decode_loc_type(data):
         code = data[pos]; pos += 1
         if code == 0:
             break
-        elif code == 1:
+        elif code in (1, 5, 6, 7):
             count = data[pos]; pos += 1
-            pos += count * 3  # model (u2) + shape (u1) each
+            model_id_size = 4 if code in (6, 7) else 2
+            pos += count * (model_id_size + (code in (1, 6)))
         elif code == 2:
             # name: null-terminated string
             while pos < len(data) and data[pos] != 0:
@@ -154,9 +155,6 @@ def _decode_loc_type(data):
             while pos < len(data) and data[pos] != 0:
                 pos += 1
             pos += 1
-        elif code == 5:
-            count = data[pos]; pos += 1
-            pos += count * 2  # models only
         elif code == 14:
             width = data[pos]; pos += 1
         elif code == 15:
@@ -219,13 +217,13 @@ def _decode_loc_type(data):
             break_route_finding = True
         elif code == 75:
             pos += 1  # raiseObject
-        elif code in (77, 92):
-            pos += 2  # multiVarBit
-            pos += 2  # multiVarp
-            if code == 92:
-                pos += 2  # defaultLoc
+        elif code in (77, 92, 97, 98):
+            pos += 4  # transformVarbit and transformVarp
+            loc_id_size = 3 if code in (97, 98) else 2
+            if code in (92, 98):
+                pos += loc_id_size  # fallback transform
             count = data[pos]; pos += 1
-            pos += (count + 1) * 2  # multiLoc entries
+            pos += (count + 1) * loc_id_size
         elif code == 78:
             pos += 2 + 1 + 1  # bgsoundSound + range + size
         elif code == 79:
@@ -238,6 +236,13 @@ def _decode_loc_type(data):
             pos += 2  # mapIcon
         elif code in (89, 90):
             pass  # randomAnimFrame, fixLocAnimAfterLocChange
+        elif code == 93:
+            pos += 6  # sound fade-in and fade-out curve and duration
+        elif code in (95, 96):
+            pos += 1  # cross-world sound or thickness
+        elif code in (100, 101, 102):
+            pos += {100: 2, 101: 13, 102: 14}[code]
+            pos = data.index(0, pos) + 1  # entity operation name
         elif code == 200:
             pos += 2  # contentGroup
         elif code == 249:

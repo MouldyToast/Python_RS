@@ -96,6 +96,23 @@ def scenery_vars(varps, selectors):
     }
 
 
+def resolve_npc_type(type_id, npc_types, varps):
+    """Resolve NpcType.transform with the observing client's varbit and varp state."""
+    npc_type = npc_types.get(type_id)
+    if npc_type is None or npc_type.multi_npc is None:
+        return npc_type
+
+    index = -1
+    if npc_type.multi_varbit is not None and npc_type.multi_varbit >= 0:
+        index = varps.get_varbit(npc_type.multi_varbit)
+    elif npc_type.multi_varp is not None and npc_type.multi_varp >= 0:
+        index = varps.get_varp(npc_type.multi_varp)
+
+    transforms = npc_type.multi_npc
+    target = transforms[index] if 0 <= index < len(transforms) else npc_type.multi_npc_default
+    return npc_types.get(target)
+
+
 async def relay_ticks(ws, native, session=None, game=None, selectors=None, previous_vars=None):
     """Drain native output and let the page show a live server connection."""
     tick = 0
@@ -125,13 +142,17 @@ async def relay_ticks(ws, native, session=None, game=None, selectors=None, previ
                     for index in session.npc_info_state.high_res:
                         npc = game.npc_world.get(index)
                         if npc is not None:
-                            npc_type = game.npc_world.npc_types.get(npc.type_id)
-                            entry = {"id": index, "type": npc.type_id, "x": npc.cur_x,
+                            npc_type = resolve_npc_type(npc.type_id, game.npc_world.npc_types, session.varps)
+                            if npc_type is None:
+                                continue
+                            entry = {"id": index, "type": npc_type.id, "x": npc.cur_x,
                                      "z": npc.cur_z, "level": npc.level, "direction": npc.last_direction,
-                                     "turnSpeed": npc_type.turn_speed if npc_type is not None else 32}
+                                     "turnSpeed": npc_type.turn_speed}
+                            if npc_type.id != npc.type_id and npc_uses_parent_sequences(npc_type):
+                                entry["assetType"] = f"{npc_type.id}-{npc.type_id}"
                             target = game._players.get(npc.target_index) if not npc.no_face_target else None
                             if target is not None and target.logged_in and target.cur_level == npc.level:
-                                center = ((npc_type.size if npc_type is not None else 1) - 1) / 2
+                                center = (npc_type.size - 1) / 2
                                 dx = target.cur_x - npc.cur_x - center
                                 dz = target.cur_z - npc.cur_z - center
                                 if dx or dz:
@@ -240,6 +261,10 @@ async def handle_browser(ws, upstream_port, modulus, game=None, selectors=None):
         if native is not None:
             await asyncio.gather(native.close(), return_exceptions=True)
 
+
+
+def npc_uses_parent_sequences(npc):
+    return all(not 0 <= sequence < 0xffff for sequence in (npc.ready_anim, npc.walk_anim))
 
 
 def npc_movement_sequences(npc):
@@ -401,21 +426,33 @@ class CacheScenes:
     def _cached_square(self, x, z):
         return self._cached_asset(f"square:{x}:{z}", self._build, x, z)
 
-    def _cached_npc(self, type_id):
+    def _npc_render_types(self, type_id, parent_id=None):
         npc = self.npc_types.get(type_id)
         if npc is None or not npc.models:
-            return None
-        # The game can supply different NPC properties alongside the same cache.
-        fields = (npc.models, npc.size, npc.resize_h, npc.resize_v, npc.recol_s, npc.recol_d, npc.ambient, npc.contrast,
-                  npc_movement_sequences(npc))
-        key = f"npc:{type_id}:" + json.dumps(fields, separators=(",", ":"))
-        return self._cached_asset(key, self._build_npc, type_id)
+            return None, None
+        if parent_id is None:
+            return npc, npc
+        parent = self.npc_types.get(parent_id)
+        if (parent is None or parent.multi_npc is None or not npc_uses_parent_sequences(npc) or
+                (type_id != parent.multi_npc_default and type_id not in parent.multi_npc)):
+            return None, None
+        return npc, parent
 
-    def _cached_npc_animations(self, type_id):
-        npc = self.npc_types.get(type_id)
-        if npc is None or not npc.models:
+    def _cached_npc(self, type_id, parent_id=None):
+        npc, movement_type = self._npc_render_types(type_id, parent_id)
+        if npc is None:
             return None
-        sequences = npc_movement_sequences(npc)
+        sequences = npc_movement_sequences(movement_type)
+        fields = (npc.models, npc.size, npc.resize_h, npc.resize_v, npc.recol_s, npc.recol_d, npc.ambient, npc.contrast,
+                  sequences)
+        key = f"npc:{type_id}:" + json.dumps(fields, separators=(",", ":"))
+        return self._cached_asset(key, self._build_npc, npc, sequences)
+
+    def _cached_npc_animations(self, type_id, parent_id=None):
+        npc, movement_type = self._npc_render_types(type_id, parent_id)
+        if npc is None:
+            return None
+        sequences = npc_movement_sequences(movement_type)
         if not sequences:
             return None
         fields = json.dumps((npc.models, sequences), separators=(",", ":"))
@@ -523,10 +560,7 @@ class CacheScenes:
         finally:
             cache.close()
 
-    def _build_npc(self, type_id):
-        npc = self.npc_types.get(type_id)
-        if npc is None or not npc.models:
-            return None
+    def _build_npc(self, npc, sequences):
         cache = self.open_cache(self.cache_dir)
         try:
             meshes = self._npc_meshes(cache, npc)
@@ -535,7 +569,7 @@ class CacheScenes:
             data = {"size": npc.size, "scale": [npc.resize_h, npc.resize_v],
                     "recolor": dict(zip(npc.recol_s, npc.recol_d)), "meshes": meshes,
                     "ambient": npc.ambient, "contrast": npc.contrast,
-                    "animated": bool(npc_movement_sequences(npc))}
+                    "animated": bool(sequences)}
             return gzip.compress(json.dumps(data, separators=(",", ":")).encode(),
                                  compresslevel=3, mtime=0)
         finally:
@@ -588,14 +622,14 @@ class CacheScenes:
             response = connection.respond(HTTPStatus.OK, self.manifest)
         else:
             map_match = re.fullmatch(r"/scene/([0-9]{1,3})/([0-9]{1,3})\.json", path)
-            npc_match = re.fullmatch(r"/scene/npc/([0-9]{1,5})(/animations)?\.json", path)
+            npc_match = re.fullmatch(r"/scene/npc/([0-9]{1,5})(?:-([0-9]{1,5}))?(/animations)?\.json", path)
             loc_match = re.fullmatch(r"/scene/loc/([0-9]{1,8})/([0-9]{1,2})(?:/([0-9]{1,8}))?/animations\.json", path)
             if path == "/scene/player-animations.json":
                 builder = self.player_animations
                 coords = ()
             elif npc_match:
-                builder = self.npc_animations if npc_match[2] else self.build_npc
-                coords = (int(npc_match[1]),)
+                builder = self.npc_animations if npc_match[3] else self.build_npc
+                coords = tuple(int(value) for value in npc_match.groups()[:2] if value is not None)
             elif loc_match:
                 builder = self.loc_animations
                 coords = tuple(int(value) for value in loc_match.groups() if value is not None)

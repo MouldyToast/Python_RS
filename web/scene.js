@@ -958,8 +958,9 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
         updateNpcs(visible, now = performance.now()) {
             const next = new Map();
             const types = new Set();
-            for (const npc of visible) {
-                if (npc.level !== level) continue;
+            for (const snapshot of visible) {
+                if (snapshot.level !== level) continue;
+                const npc = snapshot.assetType ? { ...snapshot, type: snapshot.assetType } : snapshot;
                 const previous = npcs.get(npc.id);
                 const same = previous?.type === npc.type ? previous : undefined;
                 if (!same) {
