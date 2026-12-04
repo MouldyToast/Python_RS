@@ -1,14 +1,10 @@
 import { loadScene } from "./scene.js";
 
-const form = document.querySelector("#login-form");
-const titleActions = document.querySelector("#title-actions");
-const play = document.querySelector("#play");
-const progress = document.querySelector("#login-progress");
-const cancel = document.querySelector("#login-cancel");
-const usernameStorageKey = "python-rs:login-username";
-const login = document.querySelector("#login");
+import { createLoginRenderer } from "./game/login/LoginRenderer.js";
+import { saveRememberedUsername } from "./game/login/LoginState.js";
+import { sendLogin } from "./network/serverConnection/login.js";
+
 const session = document.querySelector("#session");
-const status = document.querySelector("#status");
 const character = document.querySelector("#character");
 const position = document.querySelector("#position");
 const ticks = document.querySelector("#ticks");
@@ -19,39 +15,6 @@ const groundItems = document.querySelector("#ground-items");
 const backpack = document.querySelector("#backpack");
 const itemNotice = document.querySelector("#item-notice");
 const listKeys = new WeakMap();
-
-try {
-    const remembered = localStorage.getItem(usernameStorageKey);
-    if (remembered) {
-        form.elements.username.value = remembered;
-        form.elements.remember.checked = true;
-    }
-} catch {
-    // Sign-in still works when browser storage is unavailable.
-}
-
-function showLoginView(view, message = "") {
-    titleActions.hidden = view !== "title";
-    form.hidden = view !== "form";
-    progress.hidden = view !== "progress";
-    status.textContent = message;
-    if (view === "title") play.focus();
-    if (view === "form") {
-        const field = form.elements.username.value ? form.elements.password : form.elements.username;
-        field.focus();
-    }
-    if (view === "progress") cancel.focus();
-}
-
-play.addEventListener("click", () => showLoginView("form"));
-document.querySelector("#login-back").addEventListener("click", () => {
-    form.elements.password.value = "";
-    showLoginView("title");
-});
-cancel.addEventListener("click", () => {
-    returnToTitle = true;
-    connection?.close();
-});
 
 function renderItems(list, entries, onGround) {
     const key = JSON.stringify(entries);
@@ -97,6 +60,17 @@ let sceneryVars = {};
 let walking = false;
 let hasInitialNpcs = false;
 let enteringScene;
+let sceneFailure;
+
+function returnToStart() {
+    returnToTitle = true;
+    connection?.close();
+}
+
+const login = createLoginRenderer(document.querySelector("#login"), {
+    onSubmit: startLogin,
+    onCancel: returnToStart,
+});
 
 async function enterWhenReady() {
     const scene = currentScene;
@@ -106,13 +80,12 @@ async function enterWhenReady() {
     const ready = await scene.waitForInitialWorld();
     if (connection !== socket || currentScene !== scene || socket.readyState !== WebSocket.OPEN) return;
     if (!ready) {
-        status.textContent = "Could not prepare the starting terrain.";
+        sceneFailure = "Could not prepare the starting terrain.";
         socket.close();
         return;
     }
-    login.hidden = true;
+    login.hide();
     session.hidden = false;
-    status.textContent = "Connected to Python_RS.";
     character.focus();
 }
 
@@ -156,7 +129,7 @@ async function showPosition(next, receivedAt = performance.now()) {
         canvas.hidden = true;
         sceneStatus.textContent = error.message;
         if (session.hidden) {
-            status.textContent = `Could not prepare the starting world. ${error.message}`;
+            sceneFailure = `Could not prepare the starting world. ${error.message}`;
             connection?.close();
         }
     }
@@ -168,126 +141,81 @@ canvas.addEventListener("click", (event) => {
     if (tile) connection.send(JSON.stringify({ type: "walk", ...tile, ctrl: event.ctrlKey }));
 });
 
-form.addEventListener("submit", (event) => {
-    event.preventDefault();
+function startLogin(credentials, remember) {
     if (connection) return;
-
-    const username = form.elements.username.value.trim();
-    if (!username) {
-        status.textContent = "Enter a username.";
-        form.elements.username.focus();
-        return;
-    }
-    let password = form.elements.password.value;
-    form.elements.password.value = "";
-    const remember = form.elements.remember.checked;
     returnToTitle = false;
-    let failure = "";
-    const endpoint = new URL("/game", window.location.href);
-    endpoint.protocol = endpoint.protocol === "https:" ? "wss:" : "ws:";
-    const socket = new WebSocket(endpoint);
+    sceneFailure = "";
+    const socket = sendLogin(credentials, {
+        onMessage: message => handleGameMessage(message, remember),
+        onStatus: login.setStatus,
+        onClose: failure => closeSession(socket, failure),
+    });
     connection = socket;
-    showLoginView("progress", "Connecting to Python_RS…");
+    login.show("progress", "Connecting to Python_RS…");
+}
 
-    socket.addEventListener("message", (event) => {
-        if (connection !== socket || socket.readyState !== WebSocket.OPEN) return;
-        const message = JSON.parse(event.data);
-        switch (message.type) {
-            case "welcome":
-                if (message.protocol !== 1 || message.revision !== 243) {
-                    failure = "This server uses a different browser protocol or game revision.";
-                    socket.close();
-                    return;
-                }
-                socket.send(JSON.stringify({
-                    type: "login",
-                    username,
-                    password,
-                }));
-                password = "";
-                status.textContent = "Signing in…";
-                break;
-            case "login_ok":
-                try {
-                    if (remember) localStorage.setItem(usernameStorageKey, message.username);
-                    else localStorage.removeItem(usernameStorageKey);
-                } catch {
-                    // The session can open without browser storage.
-                }
-                character.textContent = message.username;
-                walking = message.walking === true;
-                sceneryVars = message.sceneryVars ?? {};
-                itemPanels.hidden = !walking;
-                itemNotice.textContent = "";
-                renderItems(groundItems, [], true);
-                renderItems(backpack, [], false);
-                ticks.textContent = "0";
-                hasInitialNpcs = !walking;
-                status.textContent = "Loading the starting world and NPCs…";
-                void showPosition(message.position);
-                break;
-            case "tick": {
-                const receivedAt = performance.now();
-                ticks.textContent = message.tick;
-                if (message.position) void showPosition(message.position, receivedAt);
-                if (message.players) {
-                    visiblePlayers = message.players;
-                    currentScene?.updatePlayers(visiblePlayers, receivedAt);
-                }
-                if (message.npcs) {
-                    visibleNpcs = message.npcs;
-                    hasInitialNpcs = true;
-                    currentScene?.updateNpcs(visibleNpcs, receivedAt);
-                    void enterWhenReady();
-                }
-                if (message.sceneryVars) {
-                    sceneryVars = message.sceneryVars;
-                    currentScene?.updateScenery(sceneryVars);
-                }
-                if (message.groundItems) renderItems(groundItems, message.groundItems, true);
-                if (message.inventory) renderItems(backpack, message.inventory, false);
-                break;
+function handleGameMessage(message, remember) {
+    switch (message.type) {
+        case "login_ok":
+            saveRememberedUsername(message.username, remember);
+            character.textContent = message.username;
+            walking = message.walking === true;
+            sceneryVars = message.sceneryVars ?? {};
+            itemPanels.hidden = !walking;
+            itemNotice.textContent = "";
+            renderItems(groundItems, [], true);
+            renderItems(backpack, [], false);
+            ticks.textContent = "0";
+            hasInitialNpcs = !walking;
+            login.setStatus("Loading the starting world and NPCs…");
+            void showPosition(message.position);
+            break;
+        case "tick": {
+            const receivedAt = performance.now();
+            ticks.textContent = message.tick;
+            if (message.position) void showPosition(message.position, receivedAt);
+            if (message.players) {
+                visiblePlayers = message.players;
+                currentScene?.updatePlayers(visiblePlayers, receivedAt);
             }
-            case "item_notice":
-                itemNotice.textContent = message.message;
-                break;
-            case "login_error":
-                failure = message.message;
-                socket.close();
-                break;
+            if (message.npcs) {
+                visibleNpcs = message.npcs;
+                hasInitialNpcs = true;
+                currentScene?.updateNpcs(visibleNpcs, receivedAt);
+                void enterWhenReady();
+            }
+            if (message.sceneryVars) {
+                sceneryVars = message.sceneryVars;
+                currentScene?.updateScenery(sceneryVars);
+            }
+            if (message.groundItems) renderItems(groundItems, message.groundItems, true);
+            if (message.inventory) renderItems(backpack, message.inventory, false);
+            break;
         }
-    });
+        case "item_notice":
+            itemNotice.textContent = message.message;
+            break;
+    }
+}
 
-    socket.addEventListener("error", () => {
-        failure = "Could not connect to Python_RS.";
-    });
+function closeSession(socket, failure) {
+    if (connection !== socket) return;
+    connection = undefined;
+    const wasPlaying = !session.hidden;
+    pendingScene?.abort();
+    currentScene?.dispose();
+    currentScene = undefined;
+    currentPosition = undefined;
+    visiblePlayers = [];
+    visibleNpcs = [];
+    sceneryVars = {};
+    sceneKey = undefined;
+    walking = false;
+    hasInitialNpcs = false;
+    enteringScene = undefined;
+    session.hidden = true;
+    if (returnToTitle) login.show("title");
+    else login.show(wasPlaying ? "title" : "form", failure || sceneFailure || "Disconnected from Python_RS.");
+}
 
-    socket.addEventListener("close", () => {
-        if (connection !== socket) return;
-        connection = undefined;
-        password = "";
-        const wasPlaying = !session.hidden;
-        const sceneFailure = status.textContent.startsWith("Could not prepare") ? status.textContent : "";
-        pendingScene?.abort();
-        currentScene?.dispose();
-        currentScene = undefined;
-        currentPosition = undefined;
-        visiblePlayers = [];
-        visibleNpcs = [];
-        sceneryVars = {};
-        sceneKey = undefined;
-        walking = false;
-        hasInitialNpcs = false;
-        enteringScene = undefined;
-        session.hidden = true;
-        login.hidden = false;
-        if (returnToTitle) showLoginView("title");
-        else showLoginView(wasPlaying ? "title" : "form",
-            failure || sceneFailure || "Disconnected from Python_RS.");
-    });
-});
-
-document.querySelector("#disconnect").addEventListener("click", () => {
-    returnToTitle = true;
-    connection?.close();
-});
+document.querySelector("#disconnect").addEventListener("click", returnToStart);
