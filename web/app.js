@@ -97,7 +97,7 @@ async function prepareClient() {
     }
 }
 
-loadingRetry.addEventListener("click", prepareClient);
+loadingRetry.addEventListener("click", () => window.location.reload());
 void prepareClient();
 
 async function enterWhenReady() {

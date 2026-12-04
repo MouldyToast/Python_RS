@@ -9,7 +9,7 @@ export async function loadTitleBackground(root) {
     try {
         await image.decode();
     } catch {
-        return;
+        throw new Error("Could not load the rev 243 title background.");
     }
     // The binary index contains the left half, including the shared center column.
     const art = document.createElement("canvas");
@@ -17,7 +17,7 @@ export async function loadTitleBackground(root) {
     art.width = image.naturalWidth * 2 - 1;
     art.height = image.naturalHeight;
     const context = art.getContext("2d");
-    if (!context) return;
+    if (!context) throw new Error("Could not draw the rev 243 title background.");
     context.drawImage(image, 0, 0);
     context.translate(art.width, 0);
     context.scale(-1, 1);
@@ -35,12 +35,12 @@ async function loadSprites(name) {
 
 export async function loadTitleFlames(root, background) {
     const art = await background;
-    if (!art) return;
     let runes = await loadSprites("runes");
     if (!runes.length) {
         const frames = await Promise.all(Array.from({ length: 12 }, (_, frame) => loadSprites(`runes,${frame}`)));
         runes = frames.flat();
     }
+    if (!runes.length) throw new Error("Rev 243 title rune sprites are missing.");
     startTitleFlames(root, art, runes);
 }
 
@@ -51,7 +51,7 @@ async function loadCheckboxSprites(root) {
     if (sprites.some(sprite => !sprite)) {
         const packed = await loadSprites("options_radio_buttons");
         sprites = frames.map(frame => packed[frame]);
-        if (sprites.some(sprite => !sprite)) return;
+        if (sprites.some(sprite => !sprite)) throw new Error("Rev 243 title checkbox sprites are missing.");
     }
     for (const [index, state] of ["unchecked", "checked", "unchecked-hover", "checked-hover"].entries()) {
         root.style.setProperty(`--title-check-${state}`, `url("${spriteImage(sprites[index])}")`);
@@ -61,7 +61,7 @@ async function loadCheckboxSprites(root) {
 
 async function loadTitleSprite(root, name, property) {
     const [sprite] = await loadSprites(name);
-    if (!sprite) return;
+    if (!sprite) throw new Error(`Rev 243 title sprite "${name}" is missing.`);
     root.style.setProperty(`--${property}`, `url("${spriteImage(sprite)}")`);
     root.style.setProperty(`--${property}-width`, `${sprite.width}px`);
     root.style.setProperty(`--${property}-height`, `${sprite.height}px`);
@@ -69,7 +69,7 @@ async function loadTitleSprite(root, name, property) {
 }
 
 export async function loadTitleSprites(root) {
-    await Promise.allSettled([
+    await Promise.all([
         loadTitleSprite(root, "titlebox", "title-panel-sprite"),
         loadTitleSprite(root, "titlebutton", "title-button-sprite"),
         loadCheckboxSprites(root),

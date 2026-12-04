@@ -4,7 +4,7 @@ import { loadTitleBackground, loadTitleFlames, loadTitleSprites } from "./render
 
 export function createLoginRenderer(root, { onSubmit, onCancel }) {
     const background = loadTitleBackground(root);
-    const ready = Promise.allSettled([loadTitleFlames(root, background), loadTitleSprites(root), loadTitleFont(root)]);
+    const ready = Promise.all([loadTitleFlames(root, background), loadTitleSprites(root), loadTitleFont(root)]);
     const loading = root.querySelector("#client-loading");
     const form = root.querySelector("#login-form");
     const titleActions = root.querySelector("#title-actions");
