@@ -79,6 +79,7 @@ async function readJson(url, signal) {
 
 let clientManifest;
 let startupWorker;
+const startupPrograms = new WeakMap();
 
 function createSceneWorker(signal) {
     const size = Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 3) - 1));
@@ -93,18 +94,21 @@ export async function prepareSceneClient(canvas, report) {
     }
 
     report(2, "Starting renderer and workers…");
-    if (!canvas.getContext("webgl2", { antialias: true })) {
-        throw new Error("WebGL 2 is unavailable.");
-    }
+    const gl = canvas.getContext("webgl2", { antialias: true });
+    if (!gl) throw new Error("WebGL 2 is unavailable.");
     const worker = createSceneWorker(new AbortController().signal);
+    let program;
     try {
+        program = makeProgram(gl);
         await worker.ready();
     } catch (error) {
+        if (program) gl.deleteProgram(program);
         worker.dispose();
         throw error;
     }
     clientManifest = manifest;
     startupWorker = worker;
+    startupPrograms.set(gl, program);
 }
 
 export async function loadScene(canvas, position, signal, sceneryVars = {}) {
@@ -300,7 +304,9 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
     const avatar = actorGeometry(center.avatar);
     const gl = canvas.getContext("webgl2", { antialias: true });
     if (!gl) throw new Error("This browser could not start WebGL 2.");
-    const program = makeProgram(gl);
+    const prepared = startupPrograms.get(gl);
+    startupPrograms.delete(gl);
+    const program = prepared && gl.isProgram(prepared) ? prepared : makeProgram(gl);
     const avatarBuffer = gl.createBuffer();
     gl.useProgram(program);
     const textureSize = center.textureSize;
