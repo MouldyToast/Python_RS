@@ -105,7 +105,7 @@ main:has(#login:not([hidden])) {
     .title-content h1 { position: static; margin-bottom: 1rem; }
 }
 .title-content h1 span { color: #eba978; }
-.title-content button:not(.title-secondary) { background: #efbf92; color: #211912; border-radius: .2rem; }
+.title-content button { background: #efbf92; color: #211912; border-radius: .2rem; }
 #title-actions { text-align: center; }
 .title-content h2 { color: #ffdb66; font-size: .9375rem; margin-bottom: .5rem; }
 .title-buttons {
@@ -147,9 +147,20 @@ main:has(#login:not([hidden])) {
 .remember { display: flex; gap: .55rem; align-items: center; margin-top: .375rem; }
 .remember input { width: auto; margin: 0; accent-color: #efbf92; }
 .first-login { color: #c6c3bc; margin: 0; }
-.title-content .title-secondary { padding: .4rem 0; background: transparent; color: #fff2db; justify-self: start; }
-#login-progress { display: grid; gap: .75rem; max-width: 22rem; margin-inline: auto; }
-#login-progress progress { width: 100%; accent-color: #efbf92; }
+#login-connecting {
+    align-self: start;
+    padding-top: 1rem;
+    outline: none;
+}
+#connecting-status {
+    text-align: center;
+    margin-bottom: 1.15rem;
+}
+#login-connecting p {
+    width: min(100%, 14rem);
+    margin-inline: auto;
+    overflow-wrap: anywhere;
+}
 .title-content #status { color: #f5dcc6; margin-top: .5rem; padding: .35rem .6rem; background: #171717; }
 .title-content #status:empty { display: none; }
 @media (max-width: 42rem) {
@@ -175,13 +186,13 @@ main:has(#login:not([hidden])) {
     .title-cache-art { object-fit: cover; }
 }
 
-.title-content button:not(.title-secondary) {
+.title-content button {
     background-image: var(--title-button-sprite, none);
     background-size: contain;
     background-position: center;
     background-repeat: no-repeat;
 }
-#login.title-button-sprite .title-content button:not(.title-secondary) {
+#login.title-button-sprite .title-content button {
     background-color: transparent;
     color: #fff2db;
 }

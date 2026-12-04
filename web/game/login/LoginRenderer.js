@@ -12,26 +12,29 @@ export function createLoginRenderer(root, { onSubmit, onCancel }) {
     const formTitle = root.querySelector("#login-form-title");
     const firstLogin = root.querySelector(".first-login");
     let titleButton = play;
-    const progress = root.querySelector("#login-progress");
-    const cancel = root.querySelector("#login-cancel");
+    const connecting = root.querySelector("#login-connecting");
+    const connectingStatus = root.querySelector("#connecting-status");
+    const connectingUsername = root.querySelector("#connecting-username");
     const status = root.querySelector("#status");
     const { username, password, remember } = form.elements;
     username.value = loadRememberedUsername();
     remember.checked = Boolean(username.value);
 
     function setStatus(message) {
-        status.textContent = message;
+        (connecting.hidden ? status : connectingStatus).textContent = message;
     }
 
     function show(view, message = "") {
         root.hidden = false;
         titleActions.hidden = view !== "title";
         form.hidden = view !== "form";
-        progress.hidden = view !== "progress";
+        connecting.hidden = view !== "connecting";
+        status.textContent = "";
+        connectingStatus.textContent = "";
         setStatus(message);
         if (view === "title") titleButton.focus();
         if (view === "form") (username.value ? password : username).focus();
-        if (view === "progress") cancel.focus();
+        if (view === "connecting") connecting.focus();
     }
 
     function openForm(button, creatingAccount) {
@@ -52,7 +55,11 @@ export function createLoginRenderer(root, { onSubmit, onCancel }) {
         password.value = "";
         show("title");
     });
-    cancel.addEventListener("click", onCancel);
+    root.addEventListener("keydown", event => {
+        if (event.key !== "Escape" || connecting.hidden) return;
+        event.preventDefault();
+        onCancel();
+    });
     form.addEventListener("submit", event => {
         event.preventDefault();
         const name = username.value.trim();
@@ -61,6 +68,7 @@ export function createLoginRenderer(root, { onSubmit, onCancel }) {
             username.focus();
             return;
         }
+        connectingUsername.textContent = name;
         const secret = password.value;
         password.value = "";
         onSubmit({ username: name, password: secret }, remember.checked);

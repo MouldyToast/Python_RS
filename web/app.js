@@ -151,7 +151,7 @@ function startLogin(credentials, remember) {
         onClose: failure => closeSession(socket, failure),
     });
     connection = socket;
-    login.show("progress", "Connecting to Python_RS…");
+    login.show("connecting", "Connecting to server…");
 }
 
 function handleGameMessage(message, remember) {
@@ -167,7 +167,7 @@ function handleGameMessage(message, remember) {
             renderItems(backpack, [], false);
             ticks.textContent = "0";
             hasInitialNpcs = !walking;
-            login.setStatus("Loading the starting world and NPCs…");
+            login.setStatus("Entering the world…");
             void showPosition(message.position);
             break;
         case "tick": {
