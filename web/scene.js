@@ -77,15 +77,43 @@ async function readJson(url, signal) {
     return response.json();
 }
 
-export async function loadScene(canvas, position, signal, sceneryVars = {}) {
-    const x = Math.floor(position.x / 64);
-    const z = Math.floor(position.z / 64);
-    const manifest = await readJson("/scene/manifest.json", signal);
+let clientManifest;
+let startupWorker;
+
+function createSceneWorker(signal) {
+    const size = Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 3) - 1));
+    return sceneWorkerPool(signal, size);
+}
+
+export async function prepareSceneClient(canvas, report) {
+    report(1, "Checking scene assets…");
+    const manifest = await readJson("/scene/manifest.json");
     if (manifest.schema !== 5 || manifest.revision !== 243 || manifest.cache !== 2777) {
         throw new Error("Scene assets must use the revision-243 cache.");
     }
-    const size = Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 3) - 1));
-    const worker = sceneWorkerPool(signal, size);
+
+    report(2, "Starting renderer and workers…");
+    if (!canvas.getContext("webgl2", { antialias: true })) {
+        throw new Error("WebGL 2 is unavailable.");
+    }
+    const worker = createSceneWorker(new AbortController().signal);
+    try {
+        await worker.ready();
+    } catch (error) {
+        worker.dispose();
+        throw error;
+    }
+    clientManifest = manifest;
+    startupWorker = worker;
+}
+
+export async function loadScene(canvas, position, signal, sceneryVars = {}) {
+    signal.throwIfAborted();
+    const x = Math.floor(position.x / 64);
+    const z = Math.floor(position.z / 64);
+    const manifest = clientManifest;
+    const worker = startupWorker ?? createSceneWorker(signal);
+    startupWorker = undefined;
     async function readSquare(mx, mz, required = false, requestSignal) {
         const entry = manifest.squares?.[`${mx},${mz}`];
         const fromCache = manifest.source === "cache";
@@ -103,7 +131,7 @@ export async function loadScene(canvas, position, signal, sceneryVars = {}) {
         return scene;
     }
     try {
-        const center = await readSquare(x, z, true);
+        const center = await readSquare(x, z, true, signal);
         signal.throwIfAborted();
         return drawScene(canvas, center, position, readSquare, signal, worker, sceneryVars);
     } catch (error) {

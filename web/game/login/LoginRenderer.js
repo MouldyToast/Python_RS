@@ -3,8 +3,8 @@ import { loadTitleBackground, loadTitleFlames, loadTitleSprites } from "./render
 
 export function createLoginRenderer(root, { onSubmit, onCancel }) {
     const background = loadTitleBackground(root);
-    void Promise.allSettled([loadTitleFlames(root, background)]);
-    void loadTitleSprites(root);
+    const ready = Promise.allSettled([loadTitleFlames(root, background), loadTitleSprites(root)]);
+    const loading = root.querySelector("#client-loading");
     const form = root.querySelector("#login-form");
     const titleActions = root.querySelector("#title-actions");
     const play = root.querySelector("#play");
@@ -26,6 +26,7 @@ export function createLoginRenderer(root, { onSubmit, onCancel }) {
 
     function show(view, message = "") {
         root.hidden = false;
+        loading.hidden = view !== "loading";
         titleActions.hidden = view !== "title";
         form.hidden = view !== "form";
         connecting.hidden = view !== "connecting";
@@ -75,6 +76,7 @@ export function createLoginRenderer(root, { onSubmit, onCancel }) {
     });
 
     return {
+        ready,
         show,
         setStatus,
         hide() { root.hidden = true; },

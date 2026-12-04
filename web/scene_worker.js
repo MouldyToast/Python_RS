@@ -160,6 +160,10 @@ self.onmessage = async ({ data: { id, operation, payload } }) => {
         squareRequests.get(id)?.abort();
         return;
     }
+    if (operation === "ready") {
+        self.postMessage({ id });
+        return;
+    }
     try {
         let result;
         let transfer = [];

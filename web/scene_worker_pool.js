@@ -64,6 +64,9 @@ export function sceneWorkerPool(signal, size, createWorker = sceneWorker) {
     }
 
     return {
+        async ready() {
+            await Promise.all(workers.map(({ worker }) => worker.request("ready")));
+        },
         mapWorkerCount: mapWorkers.length,
         poseConcurrency,
         poseWorkerLoad(actor) {

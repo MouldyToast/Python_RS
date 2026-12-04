@@ -106,7 +106,13 @@ main:has(#login:not([hidden])) {
 }
 .title-content h1 span { color: #eba978; }
 .title-content button { background: #efbf92; color: #211912; border-radius: .2rem; }
-#title-actions { text-align: center; }
+#title-actions, #client-loading { text-align: center; }
+#client-loading progress {
+    width: min(100%, 15rem);
+    accent-color: #e4bc55;
+}
+#client-loading-status { margin-top: .4rem; }
+#client-loading-retry { margin-top: .65rem; }
 .title-content h2 { color: #ffdb66; font-size: .9375rem; margin-bottom: .5rem; }
 .title-buttons {
     display: grid;

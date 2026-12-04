@@ -1,4 +1,4 @@
-import { loadScene } from "./scene.js";
+import { loadScene, prepareSceneClient } from "./scene.js";
 
 import { createLoginRenderer } from "./game/login/LoginRenderer.js";
 import { saveRememberedUsername } from "./game/login/LoginState.js";
@@ -71,6 +71,34 @@ const login = createLoginRenderer(document.querySelector("#login"), {
     onSubmit: startLogin,
     onCancel: returnToStart,
 });
+
+const loadingProgress = document.querySelector("#client-loading progress");
+const loadingStatus = document.querySelector("#client-loading-status");
+const loadingRetry = document.querySelector("#client-loading-retry");
+
+async function prepareClient() {
+    loadingRetry.hidden = true;
+    loadingProgress.hidden = false;
+    loadingProgress.value = 0;
+    loadingStatus.textContent = "Loading title assets…";
+    try {
+        await login.ready;
+        await prepareSceneClient(canvas, (step, message) => {
+            loadingProgress.value = step;
+            loadingStatus.textContent = message;
+        });
+        loadingProgress.value = 3;
+        login.show("title");
+    } catch (error) {
+        loadingStatus.textContent = error.message;
+        loadingProgress.hidden = true;
+        loadingRetry.hidden = false;
+        loadingRetry.focus();
+    }
+}
+
+loadingRetry.addEventListener("click", prepareClient);
+void prepareClient();
 
 async function enterWhenReady() {
     const scene = currentScene;
