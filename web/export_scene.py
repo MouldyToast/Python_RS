@@ -418,7 +418,7 @@ class SceneBuilder:
                     texture_ids.add(loc["retexture"].get(texture_id, texture_id))
             used_types[loc_id] = {key: loc[key] for key in (
                 "width", "length", "resize", "offset", "recolor", "retexture", "mirror", "decorDisplacement",
-                "contourGround", "contourLimit", "ambient", "contrast", "multiloc", "seqId", "seqRandomStart",
+                "contourGround", "contourLimit", "ambient", "contrast", "multiloc", "seqId", "seqRandomStart", "mergeNormals",
             )}
             return model_ids
 

@@ -1,3 +1,4 @@
+import { mergeSceneNormals } from "./rs/scene/SceneNormals.js";
 import { TILE_FACES } from "./floor.js";
 import { embeddedWallDecorationShift, wallDecorationNudge, wallDecorationOffset } from "./rs/scene/WallDecorationOffset.js";
 import { addHdTerrainGapTile, terrainGapFaces } from "./render/loader/HdTerrainGaps.js";
@@ -50,7 +51,7 @@ const ACTOR_LIGHT = [-30, -50, -30];
 const ACTOR_LIGHT_LENGTH = Math.hypot(...ACTOR_LIGHT);
 const SCENERY_LIGHT = [-0.4, 0.82, -0.4];
 
-function modelLights(mesh, points, winding, ambient = 0, contrast = 0, actor = false) {
+function modelLights(mesh, points, winding, ambient = 0, contrast = 0, actor = false, shared = false) {
     const base = actor ? (64 + ambient) / 128 : 0.83 + ambient / 128;
     const intensity = Math.max(1, (Math.trunc(ACTOR_LIGHT_LENGTH) * (850 + contrast)) >> 8);
     const diffuse = actor ? 2 / intensity : 0.29 * 768 / Math.max(128, 768 + contrast);
@@ -75,6 +76,21 @@ function modelLights(mesh, points, winding, ambient = 0, contrast = 0, actor = f
             vertexLights[offset / 3] += projected;
             normalCounts[offset / 3]++;
         }
+    }
+
+    if (shared) {
+        const mergedLights = new Float32Array(vertexLights);
+        const mergedCounts = new Uint32Array(normalCounts);
+        return {
+            projected: vertexLights,
+            counts: normalCounts,
+            add(index, other, otherIndex) {
+                mergedLights[index] += other.projected[otherIndex];
+                mergedCounts[index] += other.counts[otherIndex];
+            },
+            light: (face, vertex) => mesh.flatFaces?.[face] ? faceLights[face]
+                : Math.max(0, base + diffuse * mergedLights[vertex] / (mergedCounts[vertex] || 1)),
+        };
     }
 
     // Averaging the projected unit normals keeps the reduced strength of divergent faces.
@@ -198,12 +214,10 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null)
         if (shape <= 3) wallDisplacements.set(tile, displacement);
         if (shape === 9 && !diagonalWalls.has(tile)) diagonalWalls.set(tile, { rotation, displacement });
     }
-    for (const [index, placement] of locations.entries()) {
-        if (onlyPlacement !== null && index !== onlyPlacement) continue;
+    function preparePlacement(placement, shared = false) {
+        const parts = [];
         const [id, x, z, shape, angle, modelIds, baseId = id, mapLevel = level] = placement;
         const cornerHeight = cornerSamplers.get(mapLevel) ?? ((x, z) => height(x, z, mapLevel));
-        const opaqueStart = vertices.length;
-        const translucentStart = translucentVertices.length;
         const type = scene.types[id];
         const footprint = scene.types[baseId] ?? type;
         const [width, length] = angle % 2 ? [footprint.length, footprint.width] : [footprint.width, footprint.length];
@@ -284,7 +298,8 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null)
                 const points = placeVertices(mesh.vertices);
                 const restPoints = mesh.restVertices ? placeVertices(mesh.restVertices) : points;
                 // The world Y flip reverses winding unless the model is also mirrored.
-                const lighting = modelLights(mesh, restPoints, mirrored ? 1 : -1, type.ambient, type.contrast);
+                const lighting = modelLights(mesh, restPoints, mirrored ? 1 : -1, type.ambient, type.contrast,
+                    false, shared);
                 const contouredY = type.contourGround || contourLimit ? new Float64Array(points.length / 3) : null;
                 if (contouredY) {
                     for (let i = 0; i < points.length; i += 3) {
@@ -311,36 +326,83 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null)
                         contouredY[i / 3] = base - 1.5 - vertexY / 128;
                     }
                 }
-                const translucentFaces = [];
-                for (let i = 0; i < mesh.faces.length; i += 4) {
-                    if (mesh.hiddenFaces?.[i / 4]) continue;
-                    const priority = mesh.facePriorities?.[i / 4] ?? 0;
-                    const opacity = mesh.faceOpacities?.[i / 4] ?? 255;
-                    // Animated alpha faces keep their buffer range even at full opacity.
-                    const translucent = opacity < 255 || (animated && mesh.hasFaceSkins);
-                    const faceVertices = translucent ? [] : vertices;
-                    const a = mesh.faces[i] * 3, b = mesh.faces[i + 1] * 3, c = mesh.faces[i + 2] * 3;
-                    const color = mesh.faces[i + 3];
-                    const material = mesh.materials[i / 4];
-                    const textureId = material && (type.retexture[material[0]] ?? material[0]);
-                    const layer = layers.get(textureId) ?? -1;
-                    const face = [a, b, c];
-                    const uvs = layer < 0 ? [[0, 0], [0, 0], [0, 0]] :
-                        textureCoordinates(restPoints, face, material.slice(1), mirrored);
-                    for (const [vertex, index] of face.entries()) {
-                        const light = lighting(i / 4, index / 3);
-                        const textureShade = clampModelLight(light * 128) / 128;
-                        const rgb = layer < 0 ? litModelColor(type.recolor[color] ?? color, light)
-                            : [textureShade, textureShade, textureShade];
-                        const packedLayer = layer + (priority & 7) / 8 + (255 - opacity) / 2048;
-                        faceVertices.push(points[index], contouredY?.[index / 3] ?? points[index + 1],
-                            points[index + 2], ...rgb, ...uvs[vertex], packedLayer);
-                    }
-                    if (translucent) translucentFaces.push({ priority, vertices: faceVertices });
-                }
-                translucentFaces.sort((a, b) => a.priority - b.priority);
-                for (const face of translucentFaces) translucentVertices.push(...face.vertices);
+                parts.push({
+                    mesh, points, restPoints, mirrored, contouredY, orientation,
+                    normals: shared ? lighting : null,
+                    lighting: shared ? lighting.light : lighting,
+                    hidden: shared ? new Set() : null,
+                });
             }
+        }
+        return {
+            parts, type, animated, x, z, level: mapLevel, floor: shape === 22, corner: shape === 2,
+            width: shape === 10 || shape === 11 ? width : 1,
+            length: shape === 10 || shape === 11 ? length : 1,
+        };
+    }
+
+    const sharedPlacements = new Map();
+    if (onlyPlacement === null) {
+        function sharesNormals([id, , , shape, , , baseId = id]) {
+            const type = scene.types[id];
+            const base = scene.types[baseId] ?? type;
+            return type.mergeNormals && !base.multiloc && (type.seqId ?? base.seqId) == null &&
+                (shape < 4 || shape >= 9);
+        }
+
+        for (const [index, placement] of locations.entries()) {
+            if (sharesNormals(placement)) sharedPlacements.set(index, preparePlacement(placement, true));
+        }
+        if (sharedPlacements.size) {
+            const neighbors = [...sharedPlacements.values()];
+            const upperLevels = new Set(neighbors.map(placement => placement.level + 1));
+            for (const mapLevel of upperLevels) {
+                for (const [id, x, z, shape, angle, models] of scene.planes[mapLevel]?.locations ?? []) {
+                    // Bridge placements on the next cache plane already appear in the rendered list.
+                    if (mapLevel === level + 1 && (bridgeFlags?.[x * 64 + z] & 2)) continue;
+                    const placement = [id, x, z, shape, angle, models, id, mapLevel];
+                    if (sharesNormals(placement)) neighbors.push(preparePlacement(placement, true));
+                }
+            }
+            mergeSceneNormals(neighbors);
+        }
+    }
+
+    for (const [index, placement] of locations.entries()) {
+        if (onlyPlacement !== null && index !== onlyPlacement) continue;
+        const { parts, type, animated } = sharedPlacements.get(index) ?? preparePlacement(placement);
+        const opaqueStart = vertices.length;
+        const translucentStart = translucentVertices.length;
+        for (const { mesh, points, restPoints, mirrored, lighting, contouredY, hidden } of parts) {
+            const translucentFaces = [];
+            for (let i = 0; i < mesh.faces.length; i += 4) {
+                if (mesh.hiddenFaces?.[i / 4] || hidden?.has(i / 4)) continue;
+                const priority = mesh.facePriorities?.[i / 4] ?? 0;
+                const opacity = mesh.faceOpacities?.[i / 4] ?? 255;
+                // Animated alpha faces keep their buffer range even at full opacity.
+                const translucent = opacity < 255 || (animated && mesh.hasFaceSkins);
+                const faceVertices = translucent ? [] : vertices;
+                const a = mesh.faces[i] * 3, b = mesh.faces[i + 1] * 3, c = mesh.faces[i + 2] * 3;
+                const color = mesh.faces[i + 3];
+                const material = mesh.materials[i / 4];
+                const textureId = material && (type.retexture[material[0]] ?? material[0]);
+                const layer = layers.get(textureId) ?? -1;
+                const face = [a, b, c];
+                const uvs = layer < 0 ? [[0, 0], [0, 0], [0, 0]] :
+                    textureCoordinates(restPoints, face, material.slice(1), mirrored);
+                for (const [vertex, index] of face.entries()) {
+                    const light = lighting(i / 4, index / 3);
+                    const textureShade = clampModelLight(light * 128) / 128;
+                    const rgb = layer < 0 ? litModelColor(type.recolor[color] ?? color, light)
+                        : [textureShade, textureShade, textureShade];
+                    const packedLayer = layer + (priority & 7) / 8 + (255 - opacity) / 2048;
+                    faceVertices.push(points[index], contouredY?.[index / 3] ?? points[index + 1],
+                        points[index + 2], ...rgb, ...uvs[vertex], packedLayer);
+                }
+                if (translucent) translucentFaces.push({ priority, vertices: faceVertices });
+            }
+            translucentFaces.sort((a, b) => a.priority - b.priority);
+            for (const face of translucentFaces) translucentVertices.push(...face.vertices);
         }
         const count = translucentVertices.length - translucentStart;
         if (onlyPlacement === null && animated && (vertices.length > opaqueStart || count)) {

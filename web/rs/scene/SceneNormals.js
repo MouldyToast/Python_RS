@@ -1,0 +1,94 @@
+// Match adjacent ModelData vertices in cache units, as in TSPS Scene and ModelData.
+const Y_TOLERANCE = 2;
+
+function markFaces(part, matched) {
+    for (let face = 0; face < part.mesh.faces.length; face += 4) {
+        if (matched.has(part.mesh.faces[face]) && matched.has(part.mesh.faces[face + 1]) &&
+            matched.has(part.mesh.faces[face + 2])) {
+            part.hidden.add(face / 4);
+        }
+    }
+}
+
+function mergeNormals(first, second, hideOccluded) {
+    if (!second.vertexMap) {
+        const vertices = second.vertexMap = new Map();
+        for (let i = 0; i < second.normals.counts.length; i++) {
+            if (!second.normals.counts[i]) continue;
+            const x = second.points[i * 3] * 128;
+            const z = second.points[i * 3 + 2] * 128;
+            const key = `${x},${z}`;
+            if (!vertices.has(key)) vertices.set(key, []);
+            vertices.get(key).push(i);
+        }
+    }
+    const matchedFirst = new Set();
+    const matchedSecond = new Set();
+    let count = 0;
+    for (let i = 0; i < first.normals.counts.length; i++) {
+        if (!first.normals.counts[i]) continue;
+        const x = first.points[i * 3] * 128;
+        const z = first.points[i * 3 + 2] * 128;
+        const y = (first.contouredY?.[i] ?? first.points[i * 3 + 1]) * 128;
+        const candidates = second.vertexMap.get(`${x},${z}`);
+        if (!candidates) continue;
+        for (const j of candidates) {
+            const otherY = (second.contouredY?.[j] ?? second.points[j * 3 + 1]) * 128;
+            if (Math.abs(y - otherY) > Y_TOLERANCE) continue;
+            first.normals.add(i, second.normals, j);
+            second.normals.add(j, first.normals, i);
+            matchedFirst.add(i);
+            matchedSecond.add(j);
+            count++;
+        }
+    }
+    if (hideOccluded && count >= 3) {
+        markFaces(first, matchedFirst);
+        markFaces(second, matchedSecond);
+    }
+}
+
+export function mergeSceneNormals(placements) {
+    const tiles = new Map();
+    for (const placement of placements) {
+        const { x, z, level, width, length, floor } = placement;
+        for (let dx = 0; dx < width; dx++) {
+            for (let dz = 0; dz < length; dz++) {
+                const key = `${level},${x + dx},${z + dz},${floor}`;
+                if (!tiles.has(key)) tiles.set(key, []);
+                tiles.get(key).push(placement);
+            }
+        }
+    }
+
+    for (const placement of placements) {
+        const { x, z, level, width, length, floor, parts } = placement;
+        const neighbors = new Map();
+        const endX = x + width, endZ = z + length;
+        for (let plane = level; plane <= level + Number(!floor); plane++) {
+            const sameLevel = plane === level;
+            for (let tx = sameLevel ? x : x - 1; tx <= endX; tx++) {
+                for (let tz = z - 1; tz <= endZ; tz++) {
+                    if (sameLevel && tx < endX && tz < endZ && (floor || tz >= z || tx === x)) continue;
+                    for (const other of tiles.get(`${plane},${tx},${tz},${floor}`) ?? []) {
+                        if (other !== placement) neighbors.set(other, sameLevel);
+                    }
+                }
+            }
+        }
+        for (const [other, hide] of neighbors) {
+            // A large footprint may see its neighbor from multiple occupied tiles.
+            if (other.merged?.has(placement)) continue;
+            (placement.merged ??= new Set()).add(other);
+            for (const first of parts) {
+                for (const second of other.parts) mergeNormals(first, second, hide);
+            }
+        }
+        // The two models in a corner wall share lighting without hiding the corner.
+        if (placement.corner) {
+            for (const first of parts.filter(part => part.orientation >= 4)) {
+                for (const second of parts.filter(part => part.orientation < 4)) mergeNormals(first, second, false);
+            }
+        }
+    }
+}
