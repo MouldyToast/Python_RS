@@ -33,7 +33,7 @@ test("a new map window aborts obsolete downloads and installs the latest window"
 
     streaming.streamWindow({ x: 51 * 64, z: 50 * 64 });
     assert.ok(staleRequests.length);
-    streaming.streamWindow({ x: 65 * 64, z: 65 * 64 });
+    streaming.streamWindow({ x: 65 * 64 + 32, z: 65 * 64 + 32 });
     let ready = false;
     const windowReady = streaming.initialWindowReady.then(() => { ready = true; });
     await lastInstall.promise;
@@ -43,6 +43,36 @@ test("a new map window aborts obsolete downloads and installs the latest window"
     assert.ok(staleRequests.every(signal => signal.aborted));
     assert.equal(installed[0], "65,65");
     assert.equal(installed.length, 9);
+    streaming.dispose();
+});
+
+test("near squares finish login while farther squares are still downloading", async () => {
+    const near = new Set(["49,49", "49,50", "50,49", "50,50"]);
+    const reads = [];
+    const installed = new Set();
+    const far = Promise.withResolvers();
+    const farInstalled = Promise.withResolvers();
+    const streaming = createSceneStreaming({ square: [50, 50] }, {
+        signal: new AbortController().signal,
+        parallelism: 2,
+        async readSquare(mx, mz) {
+            const key = `${mx},${mz}`;
+            reads.push(key);
+            if (!near.has(key)) await far.promise;
+            return { square: [mx, mz] };
+        },
+        installSquare(key) { installed.add(key); },
+        releaseMesh() {},
+        onDraw() { if (installed.size === 9) farInstalled.resolve(); },
+    });
+
+    streaming.streamWindow({ x: 50 * 64 + 8, z: 50 * 64 + 8 });
+    await streaming.initialWindowReady;
+    assert.deepEqual(installed, near);
+    assert.deepEqual(new Set(reads.slice(0, 3)), new Set(["49,49", "49,50", "50,49"]));
+    far.resolve();
+    await farInstalled.promise;
+    assert.equal(installed.size, 9);
     streaming.dispose();
 });
 
