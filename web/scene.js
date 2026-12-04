@@ -580,27 +580,22 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
         const { index, next, blend } = samplePose(animation, elapsed);
         const current = animation.buffers[index];
         const following = animation.buffers[next];
-        if (npcMesh) {
+        if (npcMesh && (!current || !following)) {
+            const shown = shownNpcPoses.get(actor.id);
+            const previous = shown && npcPoses.isResident(shown.buffer) ? shown : undefined;
+            const fallback = npcPoseFallback(current, animation, previous, now, buffer);
+            if (!placeActor(offset, heading, planes, fallback)) return;
             npcPoses.queue(actor, npcMesh, name, animation, { index, next, blend, elapsed }, moving, now);
-            if (!current || !following) {
-                const shown = shownNpcPoses.get(actor.id);
-                const previous = shown?.track === animation && npcPoses.isResident(shown.buffer)
-                    ? shown.buffer : undefined;
-                const fallback = npcPoseFallback(current, following, previous, animation.buffers,
-                    moving ? (sequences.get("walk")?.buffers ?? []) : [], buffer);
-                if (placeActor(offset, heading, planes, fallback)) {
-                    if (fallback === current || fallback === following || animation.buffers.includes(fallback)) {
-                        shownNpcPoses.set(actor.id, { track: animation, buffer: fallback });
-                    }
-                    npcPoses.touch(fallback);
-                    drawBuffer(fallback, count);
-                }
-                return;
-            }
+            if (current) shownNpcPoses.set(actor.id, { track: animation, buffer: current, at: now });
+            npcPoses.touch(fallback);
+            drawBuffer(fallback, count);
+            // A missing upload must not lower the sampling rate below the track's frame rate.
+            return animation.durations.length > 1;
         }
         if (!placeActor(offset, heading, planes, current, following)) return;
         if (npcMesh) {
-            shownNpcPoses.set(actor.id, { track: animation, buffer: current });
+            npcPoses.queue(actor, npcMesh, name, animation, { index, next, blend, elapsed }, moving, now);
+            shownNpcPoses.set(actor.id, { track: animation, buffer: current, at: now });
             npcPoses.touch(current);
             npcPoses.touch(following);
         }
@@ -619,7 +614,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
         gl.uniform1f(poseBlendUniform, blend);
         gl.drawArrays(gl.TRIANGLES, 0, count / 9);
         gl.uniform1f(poseBlendUniform, 0);
-        return Boolean(npcMesh && current !== following);
+        return Boolean(npcMesh && animation.durations.length > 1);
     }
 
     const initialNpcs = Promise.withResolvers();
@@ -716,10 +711,14 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
         try {
             const { tracks, bytes } = await worker.request("npc-animations", { type, actor: entry.actor });
             if (!current()) return;
+            const bySequence = new Map();
             for (const { name, durations, loopStart, maxLoops, sequenceId } of tracks) {
-                if (entry.animations.has(name)) continue;
-                const track = animationTrack(durations, loopStart, maxLoops, []);
-                track.sequenceId = sequenceId;
+                let track = bySequence.get(sequenceId);
+                if (!track) {
+                    track = animationTrack(durations, loopStart, maxLoops, []);
+                    track.sequenceId = sequenceId;
+                    if (sequenceId !== undefined) bySequence.set(sequenceId, track);
+                }
                 entry.animations.set(name, track);
             }
             entry.animationReady = true;

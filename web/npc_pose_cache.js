@@ -2,6 +2,7 @@ import { samplePose } from "./scene_actor.js";
 
 const MAX_NPC_POSE_BYTES = 48 * 1024 * 1024;
 const NPC_POSES_PER_REQUEST = 6;
+const NPC_POSE_TRANSITION_GRACE_MS = 150;
 const NPC_POSE_UPLOAD_BYTES_PER_FRAME = 256 * 1024;
 
 const MAX_INACTIVE_NPC_ANIMATIONS = 8;
@@ -39,7 +40,7 @@ export function selectNpcPoseDemand(jobs) {
     let selectedPriority = -1;
     for (const job of jobs) {
         const priority = job.moving && job.urgent.size ? 3
-            : job.warm.size ? 2 : job.urgent.size ? 1 : job.upcoming.size ? 0 : -1;
+            : job.urgent.size ? 2 : job.upcoming.size ? 1 : job.warm.size ? 0 : -1;
         if (priority < 0) continue;
         const load = job.workerLoad ?? 0;
         const selectedLoad = selected?.workerLoad ?? 0;
@@ -53,8 +54,12 @@ export function selectNpcPoseDemand(jobs) {
     return selected;
 }
 
-export function npcPoseFallback(current, following, previous, requested, walk, base) {
-    return current ?? previous ?? following ?? requested.find(Boolean) ?? walk.find(Boolean) ?? base;
+export function npcPoseFallback(current, track, shown, now, base) {
+    if (current) return current;
+    if (shown && (shown.track === track || now - shown.at <= NPC_POSE_TRANSITION_GRACE_MS)) {
+        return shown.buffer;
+    }
+    return base;
 }
 
 export function createNpcPoseCache({
@@ -129,7 +134,7 @@ export function createNpcPoseCache({
             getEntry(type) === entry && entry.animationReady;
         loadingNpcPoses.add(track);
         try {
-            const indices = [...new Set([...urgent, ...warm, ...upcoming])]
+            const indices = [...new Set([...urgent, ...upcoming, ...warm])]
                 .filter(frame => !track.buffers[frame]).slice(0, NPC_POSES_PER_REQUEST);
             if (!indices.length) return;
             const geometries = await worker.request("npc-poses", { actor: entry.actor, name, indices });
@@ -182,7 +187,7 @@ export function createNpcPoseCache({
         isResident(buffer) { return residentNpcPoses.has(buffer); },
         touch: touchNpcPose,
         releaseEntry(entry) {
-            for (const track of entry.animations.values()) {
+            for (const track of new Set(entry.animations.values())) {
                 for (const buffer of track.buffers) {
                     if (buffer) releaseNpcPose(buffer, residentNpcPoses.get(buffer));
                 }
