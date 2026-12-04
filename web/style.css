@@ -83,7 +83,9 @@ main:has(#login:not([hidden])) {
     background: #111a24ee;
 }
 #login.title-panel-sprite .title-content {
-    background: var(--title-panel-sprite) center / 100% 100% no-repeat, #201914;
+    border: 12px solid transparent;
+    border-image: var(--title-panel-sprite) 12 fill stretch;
+    background: none;
 }
 .title-content h1 {
     color: #fff2db;
@@ -98,6 +100,12 @@ main:has(#login:not([hidden])) {
     .title-content h1 { position: static; margin-bottom: 1rem; }
 }
 .title-content h1 span { color: #eba978; }
+.title-logo-sprite .title-content h1 {
+    min-height: 4.5rem;
+    background: var(--title-logo-sprite) center / contain no-repeat;
+    color: transparent;
+}
+.title-logo-sprite .title-content h1 span { color: inherit; }
 .title-content button:not(.title-secondary) { background: #efbf92; color: #211912; border-radius: .2rem; }
 #title-actions { text-align: center; }
 .title-content h2 { color: #ffdb66; }

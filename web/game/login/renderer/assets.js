@@ -1,3 +1,4 @@
+import { startTitleFlames } from "./flames.js";
 import { decodeIndexedSprites, spriteImage } from "../../../rs/sprite/SpriteLoader.js";
 
 export async function loadTitleBackground(root) {
@@ -22,6 +23,7 @@ export async function loadTitleBackground(root) {
     context.scale(-1, 1);
     context.drawImage(image, 0, 0);
     root.querySelector(".title-landscape").replaceChildren(art);
+    return art;
 }
 
 async function loadSprites(name) {
@@ -29,6 +31,17 @@ async function loadSprites(name) {
     if (response.status === 404) return [];
     if (!response.ok) throw new Error("Title sprite unavailable.");
     return decodeIndexedSprites(await response.arrayBuffer());
+}
+
+export async function loadTitleFlames(root, background) {
+    const art = await background;
+    if (!art) return;
+    let runes = await loadSprites("runes");
+    if (!runes.length) {
+        const frames = await Promise.all(Array.from({ length: 12 }, (_, frame) => loadSprites(`runes,${frame}`)));
+        runes = frames.flat();
+    }
+    startTitleFlames(root, art, runes);
 }
 
 async function loadCheckboxSprites(root) {
@@ -52,6 +65,7 @@ async function loadTitleSprite(root, name, property) {
 
 export async function loadTitleSprites(root) {
     await Promise.allSettled([
+        loadTitleSprite(root, "logo", "title-logo-sprite"),
         loadTitleSprite(root, "titlebox", "title-panel-sprite"),
         loadTitleSprite(root, "titlebutton", "title-button-sprite"),
         loadCheckboxSprites(root),

@@ -39,6 +39,7 @@ ASSETS = {
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/game/login/LoginRenderer.js": ("game/login/LoginRenderer.js", "text/javascript; charset=utf-8"),
     "/game/login/renderer/assets.js": ("game/login/renderer/assets.js", "text/javascript; charset=utf-8"),
+    "/game/login/renderer/flames.js": ("game/login/renderer/flames.js", "text/javascript; charset=utf-8"),
     "/rs/sprite/SpriteLoader.js": ("rs/sprite/SpriteLoader.js", "text/javascript; charset=utf-8"),
     "/game/login/LoginState.js": ("game/login/LoginState.js", "text/javascript; charset=utf-8"),
     "/network/serverConnection/login.js": ("network/serverConnection/login.js", "text/javascript; charset=utf-8"),
@@ -314,7 +315,7 @@ class CacheScenes:
         self.player_animations = lru_cache(maxsize=1)(self._cached_player_animations)
         self.loc_animations = lru_cache(maxsize=32)(self._cached_loc_animations)
         self.title_background = lru_cache(maxsize=1)(self._load_title_background)
-        self.title_sprite = lru_cache(maxsize=8)(self._load_title_sprite)
+        self.title_sprite = lru_cache(maxsize=32)(self._load_title_sprite)
         self.executor = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="web-assets")
 
     def _cached_asset(self, key, build, *args):
@@ -672,7 +673,7 @@ async def serve_browser(port, upstream_port, modulus, scene_dir=None, game=None,
             return handle_http(connection, request, scene_dir)
         if cache_scenes and path == "/title/background":
             return await cache_scenes.respond_title_asset(connection, cache_scenes.title_background)
-        title_sprite = re.fullmatch(r"/title/sprite/(titlebox|titlebutton|options_radio_buttons(?:,[0246])?)", path)
+        title_sprite = re.fullmatch(r"/title/sprite/(logo|titlebox|titlebutton|runes(?:,(?:[0-9]|1[01]))?|options_radio_buttons(?:,[0246])?)", path)
         if cache_scenes and title_sprite:
             return await cache_scenes.respond_title_asset(connection, cache_scenes.title_sprite, title_sprite[1])
         if cache_scenes and path.startswith("/scene/"):
