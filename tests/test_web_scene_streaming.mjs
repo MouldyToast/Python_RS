@@ -67,12 +67,27 @@ test("near squares finish login while farther squares are still downloading", as
     });
 
     streaming.streamWindow({ x: 50 * 64 + 8, z: 50 * 64 + 8 });
-    await streaming.initialWindowReady;
+    assert.equal(await streaming.initialWindowReady, true);
     assert.deepEqual(installed, near);
     assert.deepEqual(new Set(reads.slice(0, 3)), new Set(["49,49", "49,50", "50,49"]));
     far.resolve();
     await farInstalled.promise;
     assert.equal(installed.size, 9);
+    streaming.dispose();
+});
+
+test("a failed player square build cannot report the starting terrain ready", async t => {
+    t.mock.method(console, "warn", () => {});
+    const streaming = createSceneStreaming({ square: [50, 50] }, {
+        signal: new AbortController().signal,
+        parallelism: 2,
+        async readSquare() {},
+        async installSquare() { throw new Error("Could not build terrain"); },
+        releaseMesh() {},
+        onDraw() {},
+    });
+    streaming.streamWindow({ x: 50 * 64, z: 50 * 64 });
+    assert.equal(await streaming.initialWindowReady, false);
     streaming.dispose();
 });
 

@@ -105,7 +105,7 @@ export async function loadScene(canvas, position, signal, sceneryVars = {}) {
     try {
         const center = await readSquare(x, z, true);
         signal.throwIfAborted();
-        return await drawScene(canvas, center, position, readSquare, signal, worker, sceneryVars);
+        return drawScene(canvas, center, position, readSquare, signal, worker, sceneryVars);
     } catch (error) {
         worker.dispose();
         throw error;
@@ -261,10 +261,9 @@ export function sceneUploadQueue(requestFrame = requestAnimationFrame, cancelFra
     };
 }
 
-async function drawScene(canvas, center, position, readSquare, signal, worker, sceneryVars) {
+function drawScene(canvas, center, position, readSquare, signal, worker, sceneryVars) {
     const [baseX, baseZ] = center.square.map(square => square * 64);
     const level = position.level;
-    const centerKey = center.square.join(",");
     const heightAt = (x, z, fallback, mapLevel) => squareHeight(streaming.squares, mapLevel, x, z, fallback);
     const layers = new Map();
     const assignedLayers = new Map();
@@ -438,7 +437,7 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
                             square.bounds.max[axis] = Math.max(square.bounds.max[axis], bounds.max[axis]);
                         }
                     }
-                    if (readyToDraw) scheduleDraw();
+                    scheduleDraw();
                 }).catch(error => {
                     if (!signal.aborted) console.warn("Could not prepare scenery animations", error);
                 });
@@ -450,17 +449,6 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
 
     let frame;
     let idleTimer;
-    let readyToDraw = false;
-    try {
-        await installSquare(centerKey, center, () => !signal.aborted);
-        signal.throwIfAborted();
-    } catch (error) {
-        streaming.dispose();
-        gl.deleteBuffer(avatarBuffer);
-        gl.deleteTexture(texture);
-        gl.deleteProgram(program);
-        throw error;
-    }
     uploadActor(avatarBuffer, avatar);
     const cameraUniform = gl.getUniformLocation(program, "viewProjection");
     const offsetUniform = gl.getUniformLocation(program, "offset");
@@ -887,7 +875,6 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
         scheduleDraw();
     };
     reducedMotion.addEventListener("change", scheduleDraw, { signal });
-    readyToDraw = true;
     resize();
     const observer = new ResizeObserver(resize);
     observer.observe(canvas);
@@ -898,7 +885,8 @@ async function drawScene(canvas, center, position, readSquare, signal, worker, s
         waitForInitialWorld() {
             initialNpcTypes ??= new Set(visibleNpcTypes);
             checkInitialNpcModels();
-            return Promise.all([streaming.initialWindowReady, initialNpcs.promise]);
+            return Promise.all([streaming.initialWindowReady, initialNpcs.promise])
+                .then(([terrainReady]) => terrainReady);
         },
         covers(next) {
             return next.level === level;

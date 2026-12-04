@@ -115,7 +115,7 @@ export function createSceneStreaming(center, { signal, parallelism, readSquare, 
                     if (!current()) continue;
                     if (initialReady) continue;
                     initialReady = true;
-                    initialWindow.resolve();
+                    initialWindow.resolve(true);
 
                     const background = candidates.filter(square => square.distance > INITIAL_VIEW_RANGE);
                     if (!background.length) continue;
@@ -127,7 +127,7 @@ export function createSceneStreaming(center, { signal, parallelism, readSquare, 
                     if (current()) {
                         trimSquareCache(squares);
                         windowKey = undefined;
-                        initialWindow.resolve();
+                        initialWindow.resolve(terrain.has(key));
                         console.warn("Could not load neighboring map squares", error);
                     }
                 }
@@ -161,7 +161,7 @@ export function createSceneStreaming(center, { signal, parallelism, readSquare, 
         },
         dispose() {
             disposed = true;
-            initialWindow.resolve();
+            initialWindow.resolve(false);
             windowFetch?.abort();
             pendingWindow = undefined;
             for (const mesh of terrain.values()) releaseMesh(mesh);

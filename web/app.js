@@ -65,8 +65,13 @@ async function enterWhenReady() {
     const socket = connection;
     if (!session.hidden || !hasInitialNpcs || !scene || enteringScene === scene) return;
     enteringScene = scene;
-    await scene.waitForInitialWorld();
+    const ready = await scene.waitForInitialWorld();
     if (connection !== socket || currentScene !== scene || socket.readyState !== WebSocket.OPEN) return;
+    if (!ready) {
+        status.textContent = "Could not prepare the starting terrain.";
+        socket.close();
+        return;
+    }
     login.hidden = true;
     session.hidden = false;
     status.textContent = "Connected to Python_RS.";
