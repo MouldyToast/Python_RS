@@ -21,7 +21,7 @@ export function createPlayerRenderer({
     let geometryBytes = 0;
     const lifetime = new AbortController();
     const animationSignal = AbortSignal.any([signal, lifetime.signal]);
-    const { seqTypeLoader, seqFrameLoader } = createPlayerSequenceLoaders(animationSignal, scheduleDraw);
+    const { seqTypeLoader, seqFrameLoader, skeletalSeqLoader } = createPlayerSequenceLoaders(animationSignal, scheduleDraw);
     const animationController = createPlayerAnimController(seqTypeLoader);
 
     function uploadGeometry(geometry, labels) {
@@ -130,6 +130,13 @@ export function createPlayerRenderer({
 
     function drawGroup(base, sample) {
         if (!sample || !base?.models) return;
+        if (sample.skeletalId !== undefined) {
+            const sequence = skeletalSeqLoader.load(sample.skeletalId);
+            if (!sequence || !base.models.some(model => model.hasBoneWeights ||
+                sequence.alphaCurves.some(([labels]) => labels.some(label => model.faceLabels[label]?.length)))) return;
+            const key = `${base.appearance}|skeletal|${sample.skeletalId}|${sample.frame}`;
+            return { key, base, skeletal: sequence.frameAt(sample.frame) };
+        }
         const frame = seqFrameLoader.load(sample.frameId);
         // A streaming frame draws the uncached rest pose.
         if (!frame) return;
@@ -141,7 +148,7 @@ export function createPlayerRenderer({
     }
 
     function poseFor({ key, base, frame, next, blend }) {
-        if (!base.rig) return;
+        if (!base.rig || !frame) return;
         if (poseCache.has(key)) {
             const cached = poseCache.get(key);
             poseCache.delete(key);
@@ -157,7 +164,7 @@ export function createPlayerRenderer({
     }
 
     // TSPS dynamicUpdateBuffersFor: upload and cache only the requested CPU pose.
-    function dynamicUpdateBuffersFor({ key, base, frame, next, blend }) {
+    function dynamicUpdateBuffersFor({ key, base, frame, next, blend, skeletal }) {
         const cached = geometryCache.get(key);
         if (cached) {
             geometryCache.delete(key);
@@ -166,7 +173,8 @@ export function createPlayerRenderer({
         }
         const meshes = base.models.map(model => {
             const animated = copyAnimated(model);
-            animateFrame(animated, frame, next, blend);
+            if (skeletal) animated.animateSkeletal(skeletal);
+            else animateFrame(animated, frame, next, blend);
             return animated.finish();
         });
         const geometry = actorGeometry(meshes, undefined, undefined,

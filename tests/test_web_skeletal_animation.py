@@ -1,4 +1,6 @@
 import base64
+import gzip
+import json
 from types import SimpleNamespace
 import struct
 import unittest
@@ -6,6 +8,7 @@ from unittest.mock import patch
 
 from web.cache_animation import bake_animations
 from web.cache_skeletal import SkeletalPose, scenery_bind_mesh, skin_mesh
+from web.player_animation import player_sequence, player_skeletal_sequence
 
 
 def matrix(x=0):
@@ -51,6 +54,24 @@ class SkeletalAnimationTests(unittest.TestCase):
         self.assertTrue(track["looping"])
         self.assertEqual(track["faceOpacities"], [[{}], [{0: 129}]])
         self.assertEqual(struct.unpack_from("<f", base64.b64decode(track["poses"][1][0]))[0], 20)
+
+    def test_player_transport_publishes_curve_keys_and_bind_pose(self):
+        skeletal_id = (7 << 16) | 3
+        sequence = struct.pack(">BiBHHB", 13, skeletal_id, 15, 4, 6, 0)
+        archives = SimpleNamespace(sequences={1: sequence}, base_index=None,
+                                   skeletal_index=SimpleNamespace(group_file_ids={7: [3]}))
+        self.assertEqual(json.loads(gzip.decompress(player_sequence(archives, 1))), {
+            "skeletalId": skeletal_id, "skeletalDuration": 2, "frameStep": 0, "maxLoops": None,
+        })
+
+        groups = {(22, 7): {3: self.track}, (1, 9): {0: self.base}}
+        with patch("web.player_animation.read_group", side_effect=lambda _, a, _index, g: groups[a, g]):
+            data = json.loads(gzip.decompress(player_skeletal_sequence(None, archives, skeletal_id)))
+            self.assertIsNone(player_skeletal_sequence(None, archives, 7 << 16))
+        self.assertEqual(data["parents"], [-1, 0])
+        self.assertEqual(data["inverseBind"][1][9], -10)
+        self.assertEqual(data["boneCurves"]["1"]["3"][1][1], [1, 14, 1, 0, 1, 0])
+        self.assertEqual(data["alphaCurves"][0], [[0], [False, [[0, 0, 1, 0, 1, 0], [1, 0.5, 1, 0, 1, 0]]]])
 
     def test_scenery_transform_applies_scale_and_offset_before_skinning(self):
         loc = {"resize": [64, 128, 256], "offset": [7, 3, -5], "mirror": False}

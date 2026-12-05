@@ -51,6 +51,8 @@ ASSETS = {
     "/scene_actor.js": ("scene_actor.js", "text/javascript; charset=utf-8"),
     "/npc_pose_cache.js": ("npc_pose_cache.js", "text/javascript; charset=utf-8"),
     "/rs/model/ModelAnimation.js": ("rs/model/ModelAnimation.js", "text/javascript; charset=utf-8"),
+    "/rs/model/skeletal/SkeletalSeq.js": ("rs/model/skeletal/SkeletalSeq.js", "text/javascript; charset=utf-8"),
+    "/rs/model/skeletal/Curve.js": ("rs/model/skeletal/Curve.js", "text/javascript; charset=utf-8"),
     "/rs/model/seq/FrameInterpolation.js": ("rs/model/seq/FrameInterpolation.js", "text/javascript; charset=utf-8"),
     "/rs/model/seq/SeqFrameLoader.js": ("rs/model/seq/SeqFrameLoader.js", "text/javascript; charset=utf-8"),
     "/rs/model/SceneryLighting.js": ("rs/model/SceneryLighting.js", "text/javascript; charset=utf-8"),
@@ -394,6 +396,7 @@ class CacheScenes:
         self.npc_animations = lru_cache(maxsize=32)(self._cached_npc_animations)
         self.player_sequence = lru_cache(maxsize=256)(self._cached_player_sequence)
         self.player_frame_map = lru_cache(maxsize=128)(self._cached_player_frame_map)
+        self.player_skeletal_sequence = lru_cache(maxsize=48)(self._cached_player_skeletal_sequence)
         self.player_configs = lru_cache(maxsize=1)(self._read_player_configs)
         self.worn_players = lru_cache(maxsize=24)(self._cached_worn_player)
         self.loc_animations = lru_cache(maxsize=32)(self._cached_loc_animations)
@@ -602,6 +605,18 @@ class CacheScenes:
         finally:
             cache.close()
 
+    def _cached_player_skeletal_sequence(self, skeletal_id):
+        return self._cached_asset(f"player-skeletal:{skeletal_id}", self._player_skeletal_sequence, skeletal_id)
+
+    def _player_skeletal_sequence(self, skeletal_id):
+        from web.player_animation import player_skeletal_sequence
+
+        cache = self.open_cache(self.cache_dir)
+        try:
+            return player_skeletal_sequence(cache, self.animation_archives, skeletal_id)
+        finally:
+            cache.close()
+
     def _cached_worn_player(self, equipment):
         return self._cached_asset(f"worn-player:{equipment}", self._worn_player, equipment)
 
@@ -752,6 +767,7 @@ class CacheScenes:
             player_match = re.fullmatch(r"/scene/player/(default|(?:-1|[0-9]{1,5})(?:,(?:-1|[0-9]{1,5})){11})\.json", path)
             sequence_match = re.fullmatch(r"/scene/player/seq/([0-9]{1,5})\.json", path)
             frame_map_match = re.fullmatch(r"/scene/player/frames/([0-9]{1,5})\.json", path)
+            skeletal_match = re.fullmatch(r"/scene/player/skeletal/([0-9]{1,10})\.json", path)
             if player_match:
                 builder = self.worn_players
                 equipment = () if player_match[1] == "default" else tuple(map(int, player_match[1].split(",")))
@@ -762,6 +778,9 @@ class CacheScenes:
             elif frame_map_match:
                 builder = self.player_frame_map
                 coords = (int(frame_map_match[1]),)
+            elif skeletal_match:
+                builder = self.player_skeletal_sequence
+                coords = (int(skeletal_match[1]),)
             elif npc_match:
                 builder = self.npc_animations if npc_match[3] else self.build_npc
                 coords = tuple(int(value) for value in npc_match.groups()[:2] if value is not None)

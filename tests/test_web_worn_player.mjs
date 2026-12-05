@@ -144,3 +144,66 @@ test("a streaming frame draws the new rest mesh, then shares a GPU or requested 
     assert.deepEqual(requests, ["/scene/player/seq/808.json", "/scene/player/frames/7.json"]);
     renderer.dispose();
 });
+
+test("skeletal movement samples stream independently and share their CPU geometry", async t => {
+    const id = (7 << 16) | 3;
+    const pending = Promise.withResolvers();
+    const requests = [];
+    t.mock.method(globalThis, "fetch", url => {
+        requests.push(url);
+        if (url.endsWith("/seq/200.json")) {
+            return Promise.resolve(Response.json({
+                skeletalId: id, skeletalDuration: 3, frameStep: 2, maxLoops: 2,
+            }));
+        }
+        assert.equal(url, `/scene/player/skeletal/${id}.json`);
+        return pending.promise;
+    });
+    const { renderer, uploads, finish } = rendererFixture({
+        preparePoses(poses) {
+            assert.equal(poses.size, 0);
+            return new Map();
+        },
+    });
+    const anim = [200];
+    const local = { id: 0, name: "Local", equipment: "first", anim };
+    const remote = { id: 1, name: "Remote", equipment: "first", anim };
+    renderer.update(local, new Map([[1, remote]]));
+    await finish("first", { ...mesh, boneWeights: [[[0, 255]], [[0, 127], [1, 128]], []] });
+    const draw = now => renderer.preparePoses([local, remote], now, true);
+    const base = renderer.resolveRenderableAppearance(local);
+    draw(0);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(draw(20).get(local), base);
+
+    const identity = [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0];
+    const curve = values => [false, values.map((value, tick) => [tick, value, 1, 0, 1, 0])];
+    pending.resolve(Response.json({
+        parents: [-1, 0],
+        defaults: [[0, 0, 0, 0, 0, 0, 1, 1, 1], [0, 0, 0, 0, 0, 0, 1, 1, 1]],
+        inverseBind: [identity, identity],
+        boneCurves: {
+            0: { 3: curve([0, 32, 64]), 4: curve([0, 16, 32]), 5: curve([0, 8, 16]) },
+            1: { 3: curve([0, 32, 64]) },
+        },
+        alphaCurves: [[[0], curve([0, 0.5, 1])]],
+    }));
+    await new Promise(resolve => setImmediate(resolve));
+    const posed = draw(20);
+    assert.equal(posed.get(local), posed.get(remote));
+    assert.equal(posed.get(local).poseRow, undefined);
+    assert.notEqual(posed.get(local).buffer, base.buffer);
+    const geometry = uploads.at(-1).geometry;
+    assert.equal(geometry[0], 0);
+    assert.equal(geometry[1], 16 / 128);
+    assert.equal(geometry[2], -40 / 128);
+    assert.ok(Math.abs(geometry[9] - (64 + 32 * 128 / 255) / 128) < 1e-6);
+    assert.equal(geometry[20], 32 / 128);
+    assert.equal(actorBounds(geometry).hasAlpha, true);
+    draw(40);
+    assert.equal(draw(60).get(local), posed.get(local)); // loop tail
+    draw(80);
+    assert.notEqual(draw(100).get(local), posed.get(local)); // reset at maxLoops
+    assert.deepEqual(requests, ["/scene/player/seq/200.json", `/scene/player/skeletal/${id}.json`]);
+    renderer.dispose();
+});

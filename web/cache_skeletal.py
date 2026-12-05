@@ -64,7 +64,7 @@ def _sample_curve(keys, ticks, parametric, tick):
     return _cubic(y, start_y, finish_y, end_y, (low + high) / 2)
 
 
-def read_curves(data, duration):
+def read_curve_keys(data):
     pose_id = data[7]
     count = struct.unpack_from(">H", data, 8)[0]
     reader = DeltaReader(data)
@@ -83,16 +83,28 @@ def read_curves(data, duration):
             raise ValueError("Invalid skeletal curve")
         if kind not in (1, 4) or not 0 < channel < len(_CURVE_CHANNELS):
             continue
-        ticks = tuple(key[0] for key in keys)
-        values = [_sample_curve(keys, ticks, parametric, tick) for tick in range(duration)]
+        curve = bool(parametric), keys
         slot = _CURVE_CHANNELS[channel]
         if kind == 1:
-            bones.setdefault(index, {})[slot] = values
+            bones.setdefault(index, {})[slot] = curve
         elif slot == 0:
-            alpha[index] = values
+            alpha[index] = curve
     if reader.offset != len(data):
         raise ValueError("Unexpected data after skeletal curves")
     return pose_id, bones, alpha
+
+
+def read_curves(data, duration):
+    pose_id, bones, alpha = read_curve_keys(data)
+
+    def sample(curve):
+        parametric, keys = curve
+        ticks = tuple(key[0] for key in keys)
+        return [_sample_curve(keys, ticks, parametric, tick) for tick in range(duration)]
+
+    return (pose_id, {bone: {slot: sample(curve) for slot, curve in channels.items()}
+                      for bone, channels in bones.items()},
+            {group: sample(curve) for group, curve in alpha.items()})
 
 
 def _multiply(left, right):
@@ -156,6 +168,21 @@ def _world_matrices(parents, local):
     return [visit(index) for index in range(len(local))]
 
 
+def read_bind_pose(data, offset, pose):
+    count, poses = struct.unpack_from(">HB", data, offset)
+    if not count or pose >= poses:
+        raise ValueError("Missing skeletal bind pose")
+    offset += 3
+    parents, local = [], []
+    for _ in range(count):
+        parents.append(struct.unpack_from(">h", data, offset)[0])
+        matrix = struct.unpack_from(">16f", data, offset + 2 + pose * 76)
+        local.append(tuple(matrix[i] for i in (0, 1, 2, 4, 5, 6, 8, 9, 10, 12, 13, 14)))
+        offset += 2 + poses * 76
+    return (tuple(parents), tuple(map(_channels, local)),
+            tuple(map(_inverse, _world_matrices(parents, local))))
+
+
 @dataclass(frozen=True)
 class SkeletalPose:
     parents: tuple
@@ -167,18 +194,8 @@ class SkeletalPose:
     @classmethod
     def read(cls, frame_data, base_data, base_offset, duration):
         pose, curves, alpha = read_curves(frame_data, duration)
-        count, poses = struct.unpack_from(">HB", base_data, base_offset)
-        if not count or pose >= poses:
-            raise ValueError("Missing skeletal bind pose")
-        offset = base_offset + 3
-        parents, local = [], []
-        for _ in range(count):
-            parents.append(struct.unpack_from(">h", base_data, offset)[0])
-            matrix = struct.unpack_from(">16f", base_data, offset + 2 + pose * 76)
-            local.append(tuple(matrix[i] for i in (0, 1, 2, 4, 5, 6, 8, 9, 10, 12, 13, 14)))
-            offset += 2 + poses * 76
-        return cls(tuple(parents), tuple(map(_channels, local)),
-                   tuple(map(_inverse, _world_matrices(parents, local))), curves, alpha)
+        parents, defaults, inverse_bind = read_bind_pose(base_data, base_offset, pose)
+        return cls(parents, defaults, inverse_bind, curves, alpha)
 
     def matrices(self, tick):
         local = []

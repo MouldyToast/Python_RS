@@ -13,6 +13,7 @@ export function animationModel(mesh) {
     return {
         mesh,
         vertexLabels: groupLabels(mesh.skins),
+        hasBoneWeights: mesh.boneWeights?.some(weights => weights.length > 0) ?? false,
         faceLabels: groupLabels(mesh.faceSkins, face => !mesh.hiddenFaces?.[face] && (mesh.faceAlphas?.[face] ?? 0) < 254),
     };
 }
@@ -25,24 +26,56 @@ export function copyAnimated(base) {
     let faces = mesh.faces;
     const faceOpacities = { ...mesh.faceOpacities };
     let ox = 0, oy = 0, oz = 0;
+
+    function addFaceTransparency(labels, amount) {
+        for (const label of labels) {
+            for (const face of faceLabels[label] ?? []) {
+                const transparency = Math.trunc(Math.max(0, Math.min(255, (faceAlphas[face] ?? 0) + amount)));
+                faceAlphas[face] = transparency;
+                faceOpacities[face] = Math.min(255, 256 - (transparency === 255 ? 253 : transparency));
+            }
+        }
+    }
+
     return {
+        // TSPS Model.animateSkeletal blends bone matrices before moving a vertex.
+        animateSkeletal({ matrices, alphas }) {
+            const boneWeights = mesh.boneWeights ?? [];
+            for (let index = 0; index < boneWeights.length; index++) {
+                const weights = boneWeights[index];
+                if (!weights.length) continue;
+                const offset = index * 3;
+                const x = vertices[offset], y = -vertices[offset + 1], z = -vertices[offset + 2];
+                let px = 0, py = 0, pz = 0;
+                for (const [bone, weight] of weights) {
+                    const m = matrices[bone];
+                    if (!m) continue;
+                    const factor = weight / 255;
+                    px += (m[0] * x + m[3] * y + m[6] * z + m[9]) * factor;
+                    py += (m[1] * x + m[4] * y + m[7] * z + m[10]) * factor;
+                    pz += (m[2] * x + m[5] * y + m[8] * z + m[11]) * factor;
+                }
+                vertices[offset] = px;
+                vertices[offset + 1] = -py;
+                vertices[offset + 2] = -pz;
+            }
+            for (const [labels, value] of alphas) addFaceTransparency(labels, value * 255);
+        },
         transform(type, labels, tx, ty, tz) {
-            if (type === 5 || type === 7) {
+            if (type === 5) {
+                addFaceTransparency(labels, tx * 8);
+                return;
+            }
+            if (type === 7) {
                 for (const label of labels) {
                     for (const face of faceLabels[label] ?? []) {
-                        if (type === 5) {
-                            const transparency = Math.max(0, Math.min(255, (faceAlphas[face] ?? 0) + tx * 8));
-                            faceAlphas[face] = transparency;
-                            faceOpacities[face] = Math.min(255, 256 - (transparency === 255 ? 253 : transparency));
-                        } else {
-                            if (faces === mesh.faces) faces = mesh.faces.slice();
-                            const index = face * 4 + 3;
-                            const color = faces[index];
-                            const hue = ((color >> 10) + tx) & 63;
-                            const saturation = Math.max(0, Math.min(7, ((color >> 7) & 7) + ty));
-                            const lightness = Math.max(0, Math.min(127, (color & 127) + tz));
-                            faces[index] = (hue << 10) | (saturation << 7) | lightness;
-                        }
+                        if (faces === mesh.faces) faces = mesh.faces.slice();
+                        const index = face * 4 + 3;
+                        const color = faces[index];
+                        const hue = ((color >> 10) + tx) & 63;
+                        const saturation = Math.max(0, Math.min(7, ((color >> 7) & 7) + ty));
+                        const lightness = Math.max(0, Math.min(127, (color & 127) + tz));
+                        faces[index] = (hue << 10) | (saturation << 7) | lightness;
                     }
                 }
                 return;

@@ -12,6 +12,21 @@ function nextSequenceFrame(sequence, frame, loopCounter) {
     return 0;
 }
 
+function stepMovementCachedSequence(state, sequence, ticks) {
+    const { skeletalDuration, frameStep, maxLoops } = sequence;
+    for (let tick = 0; tick < ticks; tick++) {
+        state.frame++;
+        if (state.frame < skeletalDuration) continue;
+        state.frame -= frameStep;
+        if (maxLoops !== null) state.loops++;
+        if (frameStep <= 0 || state.frame < 0 || state.frame >= skeletalDuration ||
+            (maxLoops !== null && state.loops >= maxLoops)) {
+            state.frame = state.loops = 0;
+        }
+    }
+    if (ticks > 0) state.cycle = 0;
+}
+
 export function createPlayerAnimController(seqTypeLoader) {
     const states = new Map();
 
@@ -30,6 +45,10 @@ export function createPlayerAnimController(seqTypeLoader) {
         const ticks = Math.min(50, clock - state.clock);
         state.clock = clock;
         if (!sequence) return;
+        if (sequence.skeletalDuration > 0) {
+            stepMovementCachedSequence(state, sequence, ticks);
+            return { seqId, skeletalId: sequence.skeletalId, frame: state.frame % sequence.skeletalDuration };
+        }
 
         for (let tick = 0; tick < ticks || state.frame >= sequence.frameIds.length; tick++) {
             state.cycle++;
