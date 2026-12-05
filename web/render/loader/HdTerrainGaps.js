@@ -2,9 +2,19 @@ import { TILE_FACES } from "../../floor.js";
 
 const WATER_TEXTURES = new Set([1, 25, 91, 208]);
 
+function isWaterTexture(texture) {
+    return WATER_TEXTURES.has(texture) || (texture >= 130 && texture <= 189);
+}
+
+export function linkedWaterFillsGap(plane, tile) {
+    const [, overlayTexture, shape, rotation] = plane.overlays[tile] ?? [null, null, -1, 0];
+    return TILE_FACES[shape + 1][rotation].every(face =>
+        isWaterTexture(face.overlay ? overlayTexture : plane.floorTextures[tile]));
+}
+
 export function isShoreline(shape, underlayColor, underlayTexture, overlayTexture) {
     return shape > 0 && underlayColor == null && underlayTexture == null &&
-        (WATER_TEXTURES.has(overlayTexture) || (overlayTexture >= 130 && overlayTexture <= 189));
+        isWaterTexture(overlayTexture);
 }
 
 function interpolateCorners([sw, se, ne, nw], s, t) {

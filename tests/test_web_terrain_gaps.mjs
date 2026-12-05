@@ -80,3 +80,20 @@ test("below-floor scenery protects the cutouts across its rotated footprint", ()
     mesh.vertices[4] = -24;
     assert.equal(findSceneryCutouts(scene, locations).size, 0);
 });
+
+test("a shaped bridge leaves linked water visible through its hidden face", () => {
+    const ground = plane();
+    const bridge = plane();
+    ground.overlays[tile] = [0x687daa, 1, 0, 0];
+    bridge.overlays[tile] = [0x5b5b5b, null, 1, 0];
+    bridge.renderFlags[tile] = 2;
+    const layers = new Map([[1, 0]]);
+
+    const overWater = tileTriangles([ground, bridge], layers);
+    assert.equal(overWater.length, 3);
+    assert.equal(overWater.filter(triangle => triangle[8] === 0).length, 2);
+    assert.ok(overWater.every(triangle => !isBlack(triangle)));
+
+    ground.overlays[tile] = [0x687daa, null, 0, 0];
+    assert.equal(tileTriangles([ground, bridge], layers).filter(isBlack).length, 1);
+});

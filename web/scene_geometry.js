@@ -1,7 +1,7 @@
 import { mergeSceneNormals, scenerySharesNormals } from "./rs/scene/SceneNormals.js";
 import { TILE_FACES } from "./floor.js";
 import { embeddedWallDecorationShift, wallDecorationNudge, wallDecorationOffset } from "./rs/scene/WallDecorationOffset.js";
-import { addHdTerrainGapTile, terrainGapFaces, nearestBankColor, isShoreline, findSceneryCutouts } from "./render/loader/HdTerrainGaps.js";
+import { addHdTerrainGapTile, terrainGapFaces, nearestBankColor, isShoreline, findSceneryCutouts, linkedWaterFillsGap } from "./render/loader/HdTerrainGaps.js";
 
 const DIAGONAL_ROTATION = 46340 / 65536;
 const TEXTURE_SEAM_EDGES = [[1, 0], [2, 1], [0, 2], [0, 1], [1, 2], [2, 0]];
@@ -211,7 +211,8 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null,
                     }
                 }
                 if (level !== 0 || !hiddenFaces.length || sceneryCutouts.has(mapLevel * 4096 + tile)) continue;
-                if (mapLevel === 1 && (!onBridge || (shape <= 0 && !hasFloor))) continue;
+                if (mapLevel === 1 && (!onBridge || (shape <= 0 && !hasFloor) ||
+                    linkedWaterFillsGap(scene.planes[0], tile))) continue;
                 if (mapLevel === 0 && onBridge) {
                     const bridge = scene.planes[1];
                     const [color, texture, bridgeShape] = bridge.overlays[tile] ?? [];
