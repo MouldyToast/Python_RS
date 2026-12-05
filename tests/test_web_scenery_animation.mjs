@@ -82,3 +82,18 @@ test("ground-level scenery includes a forced flame at its original height", () =
     const result = makeGeometry(scene, 0, new Map(), (_x, _z, mapLevel) => mapLevel * 240 / 128, 0);
     assert.equal(result.geometry[1], 240 / 128 - 1.5);
 });
+
+test("roof scenery emits both windings for the culled scenery pass", () => {
+    const scene = {
+        planes: [{ locations: [[1, 1, 1, 12, 0, [1]], [1, 1, 1, 10, 0, [1]]] }],
+        models: { 1: { vertices: [0, 0, 0, 128, 0, 0, 0, 0, 128], faces: [0, 1, 2, 5400], materials: {} } },
+        types: { 1: { width: 1, length: 1, resize: [128, 128, 128], offset: [0, 0, 0], recolor: {} } },
+    };
+    const roof = makeGeometry(scene, 0, new Map(), () => 0, 0).geometry;
+    const scenery = makeGeometry(scene, 0, new Map(), () => 0, 1).geometry;
+    assert.equal(scenery.length, 27);
+    assert.deepEqual(roof.slice(0, 27), scenery);
+    assert.deepEqual(roof.slice(27), new Float32Array([
+        ...scenery.slice(18, 27), ...scenery.slice(9, 18), ...scenery.slice(0, 9),
+    ]));
+});

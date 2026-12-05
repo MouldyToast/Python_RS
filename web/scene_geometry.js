@@ -403,6 +403,9 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null,
     for (const [index, placement] of locations.entries()) {
         if (onlyPlacement !== null && index !== onlyPlacement) continue;
         const { parts, type, animated } = sharedPlacements.get(index) ?? preparePlacement(placement);
+        // TSPS emits the underside of roof locs as a second winding.
+        const shape = placement[3];
+        const doubleSided = shape >= 12 && shape <= 21;
         const opaqueStart = vertices.length;
         const translucentStart = translucentVertices.length;
         for (const { mesh, points, restPoints, mirrored, lighting, contouredY, hidden } of parts) {
@@ -422,6 +425,7 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null,
                 const face = [a, b, c];
                 const uvs = layer < 0 ? [[0, 0], [0, 0], [0, 0]] :
                     textureCoordinates(restPoints, face, material.slice(1), mirrored);
+                const faceStart = faceVertices.length;
                 for (const [vertex, index] of face.entries()) {
                     const light = lighting(i / 4, index / 3);
                     const textureShade = clampModelLight(light * 128) / 128;
@@ -430,6 +434,12 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null,
                     const packedLayer = layer + (priority & 7) / 8 + (255 - opacity) / 2048;
                     faceVertices.push(points[index], contouredY?.[index / 3] ?? points[index + 1],
                         points[index + 2], ...rgb, ...uvs[vertex], packedLayer);
+                }
+                if (doubleSided) {
+                    for (const offset of [18, 9, 0]) {
+                        const start = faceStart + offset;
+                        faceVertices.push(...faceVertices.slice(start, start + 9));
+                    }
                 }
                 if (translucent) translucentFaces.push({ priority, vertices: faceVertices });
             }

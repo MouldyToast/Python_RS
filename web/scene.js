@@ -851,6 +851,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
         let animatedTextureVisible = false;
         let nextSceneryFrame = Infinity;
         const translucentDraws = [];
+        gl.enable(gl.CULL_FACE);
         for (const [key, square] of terrain) {
             if (!streaming.squares.has(key)) continue;
             if (Math.abs(position.x - square.x - 32) > 66 ||
@@ -889,6 +890,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
             animatedTextureVisible ||= square.scrollBounds !== null &&
                 squareInFrustum(planes, square.scrollBounds, offsetX, offsetZ);
         }
+        gl.disable(gl.CULL_FACE);
         drawActor(local, now, animations, avatarBuffer, avatar.length, [target[0], y, target[2]],
             undefined, undefined, translucentDraws);
         for (const player of players.values()) {
@@ -919,7 +921,14 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
             translucentDraws.sort((a, b) => b.depth - a.depth);
             gl.enable(gl.BLEND);
             gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+            let cullBackFaces = false;
             for (const { buffer, offsetX, offsetZ, start, count, draw } of translucentDraws) {
+                const scenery = draw === undefined;
+                if (scenery !== cullBackFaces) {
+                    if (scenery) gl.enable(gl.CULL_FACE);
+                    else gl.disable(gl.CULL_FACE);
+                    cullBackFaces = scenery;
+                }
                 if (draw) {
                     gl.depthMask(false);
                     draw();
@@ -930,6 +939,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
                     drawBuffer(buffer, count, start);
                 }
             }
+            if (cullBackFaces) gl.disable(gl.CULL_FACE);
             gl.disable(gl.BLEND);
         }
         npcPoses.prepare();
