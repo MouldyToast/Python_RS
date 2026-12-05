@@ -1,7 +1,7 @@
 import { mergeSceneNormals, scenerySharesNormals } from "./rs/scene/SceneNormals.js";
 import { TILE_FACES } from "./floor.js";
 import { embeddedWallDecorationShift, wallDecorationNudge, wallDecorationOffset } from "./rs/scene/WallDecorationOffset.js";
-import { addHdTerrainGapTile, terrainGapFaces, nearestBankColor, isShoreline } from "./render/loader/HdTerrainGaps.js";
+import { addHdTerrainGapTile, terrainGapFaces, nearestBankColor, isShoreline, findSceneryCutouts } from "./render/loader/HdTerrainGaps.js";
 
 const DIAGONAL_ROTATION = 46340 / 65536;
 const TEXTURE_SEAM_EDGES = [[1, 0], [2, 1], [0, 2], [0, 1], [1, 2], [2, 0]];
@@ -126,6 +126,7 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null,
     const bridgeFlags = scene.planes[1]?.renderFlags;
     const cornerSamplers = new Map();
     const gapVertices = [];
+    const sceneryCutouts = level === 0 && onlyPlacement === null ? findSceneryCutouts(scene, locations) : null;
     const floorLevels = onlyPlacement !== null ? [] : [level];
     if (floorLevels.length && level < 3 && Object.values(bridgeFlags ?? {}).some(flags => flags & (level === 0 ? 10 : 2))) {
         floorLevels.push(level + 1);
@@ -209,7 +210,7 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null,
                         vertices.push(x + u - 32, h - 1.5, z + v - 32, ...shade, u, v, layer);
                     }
                 }
-                if (level !== 0 || !hiddenFaces.length) continue;
+                if (level !== 0 || !hiddenFaces.length || sceneryCutouts.has(mapLevel * 4096 + tile)) continue;
                 if (mapLevel === 1 && (!onBridge || (shape <= 0 && !hasFloor))) continue;
                 if (mapLevel === 0 && onBridge) {
                     const bridge = scene.planes[1];

@@ -61,6 +61,46 @@ export function addHdTerrainGapTile(vertices, x, z, heights, hiddenFaces, shadeA
     }
 }
 
+function isFullCutout(overlay) {
+    return overlay?.[2] === 0 && overlay[0] == null && overlay[1] == null;
+}
+
+// SceneBuilder.hasBelowFloorLoc protects authored shafts when building cutout floors.
+export function findSceneryCutouts(scene, locations) {
+    const openings = new Set();
+    for (const [id, x, z, , angle, modelIds, baseId = id, mapLevel = 0] of locations) {
+        if (!modelIds.length) continue;
+        const type = scene.types[id];
+        const footprint = scene.types[baseId] ?? type;
+        const [width, length] = angle % 2 ? [footprint.length, footprint.width] :
+            [footprint.width, footprint.length];
+        const overlays = scene.planes[mapLevel].overlays;
+        const cutouts = [];
+        for (let tx = x; tx < Math.min(64, x + width); tx++) {
+            for (let tz = z; tz < Math.min(64, z + length); tz++) {
+                const tile = tx * 64 + tz;
+                if (isFullCutout(overlays[tile])) cutouts.push(tile);
+            }
+        }
+        if (!cutouts.length) continue;
+
+        const scaleY = type.resize?.[1] ?? 128;
+        const offsetY = type.offset?.[1] ?? 0;
+        const belowFloor = modelIds.some(modelId => {
+            const mesh = scene.models[modelId];
+            if (!mesh?.faces.length) return false;
+            for (let i = 1; i < mesh.vertices.length; i += 3) {
+                if (Math.trunc(mesh.vertices[i] * scaleY / 128) + offsetY > 0) return true;
+            }
+            return false;
+        });
+        if (belowFloor) {
+            for (const tile of cutouts) openings.add(mapLevel * 4096 + tile);
+        }
+    }
+    return openings;
+}
+
 export function terrainGapFaces(shape, rotation, faces, hasFloor) {
     if (shape > 0) return faces;
     return hasFloor ? [] : TILE_FACES[0][rotation];

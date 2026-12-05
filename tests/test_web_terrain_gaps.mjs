@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { makeGeometry } from "../web/scene_geometry.js";
+import { findSceneryCutouts } from "../web/render/loader/HdTerrainGaps.js";
 
 const x = 21;
 const z = 15;
@@ -64,4 +65,18 @@ test("an empty ground tile still receives a black cap", () => {
     const triangles = tileTriangles([plane()]);
     assert.equal(triangles.length, 2);
     assert.ok(triangles.every(isBlack));
+});
+
+test("below-floor scenery protects the cutouts across its rotated footprint", () => {
+    const ground = plane();
+    ground.overlays[tile] = [null, null, 0, 0];
+    ground.overlays[tile + 64] = [null, null, 0, 0];
+    ground.overlays[tile + 1] = [null, null, 0, 0];
+    const locations = [[1, x, z, 10, 1, [1]]];
+    const mesh = { vertices: [0, 0, 0, 0, 24, 0, 1, 0, 0], faces: [0, 1, 2, 49] };
+    const scene = { planes: [ground], types: { 1: { width: 1, length: 2 } }, models: { 1: mesh } };
+
+    assert.deepEqual([...findSceneryCutouts(scene, locations)], [tile, tile + 64]);
+    mesh.vertices[4] = -24;
+    assert.equal(findSceneryCutouts(scene, locations).size, 0);
 });
