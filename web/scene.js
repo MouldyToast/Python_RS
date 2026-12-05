@@ -9,7 +9,7 @@ import { HEIGHT_MAP_GLSL } from "./render/shaders/includes/height-map.js";
 import { createHeightMapTexture } from "./render/WebGLMapSquare.js";
 import { collectBorderScenery } from "./rs/scene/SceneNormals.js";
 import {
-    actorHeading, actorPosition, animationTrack, moveActor, npcMovementTrack, npcSequenceClock, npcStandingTrack, samplePose, poseIndex,
+    actorHeading, actorPosition, animationTrack, moveActor, movePlayer, updateInteractionRotation, npcMovementTrack, npcSequenceClock, npcStandingTrack, samplePose, poseIndex,
 } from "./scene_actor.js";
 import { createNpcPoseCache, npcPoseFallback, trimInactiveNpcAnimations } from "./npc_pose_cache.js";
 import { actorGeometry, resolveScenery, squareHeight } from "./scene_geometry.js";
@@ -700,7 +700,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
     const controls = installOrbit(canvas, scheduleDraw);
     let view;
     const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
-    let local = moveActor(undefined, position, performance.now(), reducedMotion.matches);
+    let local = movePlayer(undefined, position, performance.now(), reducedMotion.matches);
     let disposed = false;
     let players = new Map();
     let npcs = new Map();
@@ -1069,6 +1069,8 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
     }
 
     function draw(now) {
+        updateInteractionRotation(local, npcs, now, reducedMotion.matches);
+        for (const player of players.values()) updateInteractionRotation(player, npcs, now, reducedMotion.matches);
         const position = actorPosition(local, now);
         const x = position.x - baseX, z = position.z - baseZ;
         const y = groundY(position.x, position.z, footprintHalf(playerFootprint(local, now)));
@@ -1235,7 +1237,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
             return next.level === level;
         },
         update(next, now = performance.now()) {
-            const updated = moveActor(local, next, now, reducedMotion.matches);
+            const updated = movePlayer(local, next, now, reducedMotion.matches);
             const changed = updated !== local;
             local = updated;
             playerRenderer.update(local, players);
@@ -1252,7 +1254,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
             const next = new Map(visible.map(player => {
                 const previous = players.get(player.id);
                 const same = previous?.name === player.name ? previous : undefined;
-                return [player.id, moveActor(same, player, now, reducedMotion.matches)];
+                return [player.id, movePlayer(same, player, now, reducedMotion.matches)];
             }));
             const changed = next.size !== players.size ||
                 [...next].some(([id, actor]) => players.get(id) !== actor);

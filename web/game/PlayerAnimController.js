@@ -1,3 +1,5 @@
+import { actorHeading } from "../scene_actor.js";
+
 // Movement sequence stepping follows TSPS PlayerAnimController. Frame, cycle
 // and loop counter survive appearance and sequence changes.
 const CLIENT_CYCLE_MS = 20;
@@ -27,14 +29,28 @@ function stepMovementCachedSequence(state, sequence, ticks) {
     if (ticks > 0) state.cycle = 0;
 }
 
+function movementSequence(actor, now, anim) {
+    if (now >= actor.ends || (actor.gait !== "walk" && actor.gait !== "run")) {
+        if (now < actor.turnEnds && Math.abs(actor.turn) >= Math.PI / 32) {
+            return anim[1] >= 0 ? anim[1] : anim[2];
+        }
+        return anim[0];
+    }
+    const delta = actorHeading(actor, now) - actor.moveHeading;
+    let yaw = Math.round(delta * 1024 / Math.PI) & 2047;
+    if (yaw > 1024) yaw -= 2048;
+    let slot = 2;
+    if (Math.abs(yaw) > 256) slot = yaw >= -768 && yaw < 0 ? 4 : yaw > 0 && yaw < 768 ? 5 : 3;
+    const walk = anim[slot] >= 0 ? anim[slot] : anim[2];
+    return actor.gait === "run" && walk === anim[2] && anim[6] >= 0 ? anim[6] : walk;
+}
+
 export function createPlayerAnimController(seqTypeLoader) {
     const states = new Map();
 
     function sampleMovement(actor, now) {
         const anim = actor.anim ?? DEFAULT_ANIM;
-        const mode = now < actor.ends ? actor.gait : "idle";
-        const seqId = mode === "run" && anim[6] >= 0 ? anim[6] :
-            mode === "walk" || mode === "run" ? anim[2] : anim[0];
+        const seqId = movementSequence(actor, now, anim);
         const sequence = seqId >= 0 ? seqTypeLoader.load(seqId) : undefined;
         const previous = states.get(actor.id);
         const clock = Math.floor(now / CLIENT_CYCLE_MS);

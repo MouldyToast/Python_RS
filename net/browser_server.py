@@ -141,6 +141,11 @@ def resolve_npc_type(type_id, npc_types, varps):
 def browser_player_position(session, now, game=None, observer=None):
     position = {"x": session.cur_x, "z": session.cur_z, "level": session.cur_level}
     info = session.player_info_state
+    position["orientation"] = getattr(info, "active_face_angle", 0)
+    if getattr(info, "active_face_entity", None) is not None:
+        position["faceNpc"] = info.active_face_entity
+    if getattr(info, "render_face_dir", None) is not None:
+        position["faceDirStamp"], position["faceDir"] = info.render_face_dir
     gender = getattr(info, "gender", 0)
     kits = getattr(info, "kits", PlayerInfoState.DEFAULT_IDENTKIT)
     colors = getattr(info, "colors", PlayerInfoState.DEFAULT_COLORS)
@@ -221,7 +226,7 @@ async def relay_ticks(ws, native, session=None, game=None, selectors=None, previ
                                 continue
                             entry = {"id": index, "type": npc_type.id, "x": npc.cur_x,
                                      "z": npc.cur_z, "level": npc.level, "direction": npc.last_direction,
-                                     "turnSpeed": npc_type.turn_speed}
+                                     "size": npc_type.size, "turnSpeed": npc_type.turn_speed}
                             action = getattr(npc, "render_sequence", None)
                             if action is not None:
                                 stamp, sequence, delay = action

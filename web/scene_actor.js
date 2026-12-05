@@ -44,6 +44,43 @@ function updateAppearance(previous, { equipment, design, npcTransformationId, an
     return { ...previous, equipment, design, npcTransformationId, anim, action };
 }
 
+// PlayerSyncManager applies an idle face direction immediately and queues a moving one.
+export function movePlayer(previous, next, now, reducedMotion) {
+    const actor = moveActor(previous, next, now, reducedMotion);
+    if (!previous || previous.level !== next.level) {
+        actor.heading = -(next.orientation ?? 0) * Math.PI / 1024;
+        return actor;
+    }
+    const pendingFaceDir = next.faceDirStamp !== previous.faceDirStamp ? next.faceDir : previous.pendingFaceDir;
+    if (actor === previous && actor.faceNpc === next.faceNpc && actor.faceDirStamp === next.faceDirStamp) return actor;
+    return { ...actor, faceNpc: next.faceNpc, faceDirStamp: next.faceDirStamp, pendingFaceDir };
+}
+
+// PlayerMovementSync and PlayerEcs sample the interaction target each client cycle.
+export function updateInteractionRotation(player, npcs, now, reducedMotion) {
+    if (isForcedMovementActive(player, now)) return;
+    const cycle = Math.floor(now / 20);
+    if (player.facingCycle === cycle) return;
+    player.facingCycle = cycle;
+    const target = npcs.get(player.faceNpc);
+    let desired;
+    if (target && target.level === player.level) {
+        const from = actorPosition(player, now), to = actorPosition(target, now);
+        const center = ((target.size ?? 1) - 1) * 64;
+        const dx = Math.trunc(from.x * 128) - Math.trunc(to.x * 128 + center);
+        const dz = Math.trunc(from.z * 128) - Math.trunc(to.z * 128 + center);
+        if (dx || dz) desired = Math.trunc(Math.atan2(dx, dz) * 1024 / Math.PI) & 2047;
+    }
+    if (player.pendingFaceDir !== undefined && now >= player.ends) {
+        desired = player.pendingFaceDir;
+        player.pendingFaceDir = undefined;
+    }
+    if (desired === undefined) return;
+    const heading = -desired * Math.PI / 1024;
+    if (heading === player.heading) return;
+    Object.assign(player, turnActor(player, heading, now, 32, reducedMotion));
+}
+
 export function moveActor(previous, next, now, reducedMotion) {
     if (next.forcedMovement) {
         if (previous?.forcedMove?.id === next.forcedMovement.id) {

@@ -302,3 +302,28 @@ test("ordinary NPC combat poses belong to the attacking instance and expire afte
     assert.equal(renderer.npcActions.getFrameGeometry(attacker, 200), undefined);
     renderer.dispose();
 });
+
+test("player tracks an NPC, releases the lock, and consumes a door angle once on arrival", async () => {
+    const { movePlayer, actorHeading, updateInteractionRotation } = await import("../web/scene_actor.js");
+    const tile = { x: 10, z: 10, level: 0 };
+    let player = movePlayer(undefined, { ...tile, orientation: 512, faceNpc: 7 }, 0, false);
+    assert.equal(actorHeading(player, 0), -Math.PI / 2);
+    const target = { ...tile, x: 12, size: 2 };
+    const npcs = new Map([[7, target]]);
+    updateInteractionRotation(player, npcs, 0, false);
+    const initialTarget = player.heading;
+    target.z += 2;
+    updateInteractionRotation(player, npcs, 100, false);
+    assert.notEqual(initialTarget, player.heading);
+    assert.notEqual(actorHeading(player, 100), player.heading);
+    player = movePlayer(player, { ...tile, z: 11, faceDir: 1536, faceDirStamp: 1 }, 200, false);
+    updateInteractionRotation(player, npcs, 220, false);
+    assert.equal(player.pendingFaceDir, 1536);
+    updateInteractionRotation(player, npcs, 1000, false);
+    assert.equal(player.heading, -3 * Math.PI / 2);
+    assert.equal(player.pendingFaceDir, undefined);
+    assert.equal(player.faceNpc, undefined);
+    player = movePlayer(player, { ...tile, z: 12, faceDir: 1536, faceDirStamp: 1 }, 1500, false);
+    updateInteractionRotation(player, npcs, 2400, false);
+    assert.equal(player.heading, Math.PI);
+});

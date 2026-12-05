@@ -61,6 +61,28 @@ class BrowserTickTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("forcedMovement", later["position"])
         self.assertNotIn("forcedMovement", later["players"][0])
 
+    def test_face_npc_then_face_object_survives_native_tick_cleanup(self):
+        state = PlayerInfoState(1)
+        state._cur_x, state._cur_z = 3200, 3200
+        session = SimpleNamespace(player_info_state=state, cur_x=3200, cur_z=3200, cur_level=0)
+        state.set_face_entity(42)
+        state.prepare_tick()
+        state.clear_pending()
+        self.assertEqual(browser_player_position(session, 0)["faceNpc"], 42)
+        # The loc dispatcher sends an un-face and a square together. The angle
+        # gets the next available native FACE block.
+        state.pending_face_entity = -1
+        state.set_face_square(3201, 3200, 2, 1)
+        state.prepare_tick()
+        state.clear_pending()
+        self.assertNotIn("faceNpc", browser_player_position(session, 0))
+        state.prepare_tick()
+        state.clear_pending()
+        snap = browser_player_position(session, 0)
+        self.assertEqual(snap["faceDir"], 1536)
+        self.assertEqual(snap["orientation"], 1536)
+        self.assertEqual(browser_player_position(session, 1)["faceDirStamp"], snap["faceDirStamp"])
+
     def test_equipment_snapshot_respects_native_slot_visibility_and_unequip(self):
         state = PlayerInfoState(1)
         session = SimpleNamespace(player_info_state=state, cur_x=3222, cur_z=3218, cur_level=0)

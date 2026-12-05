@@ -102,6 +102,7 @@ class PlayerInfoState:
             # FACE_PATHINGENTITY (Session B): None = no block this tick,
             # -1 = reset (stop face-locking), >= 0 = NPC world slot to
             # face-lock onto. The lock persists client-side until reset.
+        self.render_face_dir = None
         self.active_face_angle = 0     # persistent face angle (0-2047,
                                        # 0=S 512=W 1024=N 1536=E — rsprot
                                        # setFaceAngle convention). Updated
@@ -604,11 +605,13 @@ class PlayerInfoState:
                 and self.pending_face_entity != self._known_face_entity):
             tick[self._EXT_FACE] = self._enc_face(self.pending_face_entity)
             self._known_face_entity = self.pending_face_entity
+            self.active_face_entity = self.pending_face_entity if self.pending_face_entity >= 0 else None
         if self.pending_face_angle is not None:
             if self._EXT_FACE not in tick:
                 tick[self._EXT_FACE] = self._enc_face_angle(
                     self.pending_face_angle, instant=False)
                 self.active_face_angle = self.pending_face_angle
+                self.render_face_dir = (monotonic(), self.pending_face_angle)
             else:
                 # Slot went to a (legitimate) entity un-face this
                 # tick — carry the angle so next tick's frame turns
