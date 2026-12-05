@@ -30,7 +30,7 @@ function stepMovementCachedSequence(state, sequence, ticks) {
 export function createPlayerAnimController(seqTypeLoader) {
     const states = new Map();
 
-    function sample(actor, now) {
+    function sampleMovement(actor, now) {
         const anim = actor.anim ?? DEFAULT_ANIM;
         const mode = now < actor.ends ? actor.gait : "idle";
         const seqId = mode === "run" && anim[6] >= 0 ? anim[6] :
@@ -70,9 +70,80 @@ export function createPlayerAnimController(seqTypeLoader) {
             nextId: sequence.frameIds[next], alpha };
     }
 
+    const actions = new Map();
+
+    function sampleAction(actor, now) {
+        const event = actor.action;
+        let state = actions.get(actor.id);
+        if (!state || state.name !== actor.name) {
+            state = { name: actor.name };
+            actions.set(actor.id, state);
+        }
+        const clock = Math.floor(now / CLIENT_CYCLE_MS);
+        const active = state.active;
+        if (active && actor.started !== state.started && active.sequence.priority === 1) {
+            state.active = undefined;
+        }
+        state.started = actor.started;
+        if (event && state.stamp !== event.stamp) {
+            if (event.seqId < 0) {
+                state.stamp = event.stamp;
+                state.active = undefined;
+            } else {
+                // Preserve the event clock while its sequence definition streams.
+                if (state.pending !== event.stamp) {
+                    state.pending = event.stamp;
+                    state.start = clock + event.delay - Math.floor(event.age);
+                }
+                const sequence = seqTypeLoader.load(event.seqId);
+                if (sequence) {
+                    state.stamp = event.stamp;
+                    const previous = state.active;
+                    if (previous?.seqId === event.seqId && (sequence.replyMode ?? 2) !== 1) {
+                        if ((sequence.replyMode ?? 2) === 2) previous.loops = 0;
+                    } else if (!previous || (sequence.forcedPriority ?? 5) >= (previous.sequence.forcedPriority ?? 5)) {
+                        state.active = { seqId: event.seqId, sequence, clock: state.start,
+                            frame: 0, cycle: 0, loops: 0 };
+                    }
+                }
+            }
+        }
+        const action = state.active;
+        if (!action || clock < action.clock) return;
+        const { sequence, seqId } = action;
+        const count = sequence.skeletalDuration ?? sequence.frameIds.length;
+        const maxLoops = sequence.maxLoops ?? 99;
+        while (action.clock < clock) {
+            action.clock++;
+            if (sequence.skeletalDuration || ++action.cycle > sequence.frameLengths[action.frame]) {
+                action.frame++;
+                action.cycle = 1;
+            }
+            if (action.frame < count) continue;
+            action.frame -= sequence.frameStep;
+            if (sequence.frameStep <= 0 || action.frame < 0 || action.frame >= count || ++action.loops >= maxLoops) {
+                state.active = undefined;
+                return;
+            }
+        }
+        const { frame, cycle, loops } = action;
+        if (sequence.skeletalDuration) return { seqId, skeletalId: sequence.skeletalId, frame };
+        const next = frame + 1 < count ? frame + 1 :
+            sequence.frameStep > 0 && sequence.frameStep <= count && loops + 1 < maxLoops
+                ? count - sequence.frameStep : frame;
+        return { seqId, frame, frameId: sequence.frameIds[frame], nextId: sequence.frameIds[next],
+            alpha: Math.min(1, cycle / Math.max(1, sequence.frameLengths[frame])) };
+    }
+
     return {
-        sample,
+        sample(actor, now) {
+            const movement = sampleMovement(actor, now);
+            return sampleAction(actor, now) ?? movement;
+        },
         retain(active) {
+            for (const id of actions.keys()) {
+                if (!active.has(id)) actions.delete(id);
+            }
             for (const id of states.keys()) {
                 if (!active.has(id)) states.delete(id);
             }

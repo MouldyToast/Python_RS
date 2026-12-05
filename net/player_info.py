@@ -74,6 +74,7 @@ class PlayerInfoState:
         self.pending_move_speed = -1   # -1 = no change, 1 = walk, 2 = run
         self.pending_temp_move_speed = -1  # -1 = no override, 1 = walk, 2 = run
         self.pending_chat = None       # (text, colour, effect, pattern|None)
+        self.render_sequence = None
         self.pending_seq = None        # (seq_id, delay)
         self.pending_teleport = None   # (large: bool, dx, dz, dlevel)
         self.render_exact_move = None
@@ -299,6 +300,8 @@ class PlayerInfoState:
         """
         # Browser observers consume the prepared snapshot after native pending
         # updates have been cleared. Keep its synced coordinate with the deltas.
+        if self.pending_seq is not None:
+            self.render_sequence = (monotonic(), *self.pending_seq)
         if self.pending_exact_move is not None:
             self.render_exact_move = (monotonic(), self._cur_x, self._cur_z, self._cur_level,
                                       self.pending_exact_move)

@@ -26,7 +26,7 @@ SINE = tuple(int(65536 * math.sin(i * 8 * ANGLE_SCALE)) for i in range(256))
 COSINE = tuple(int(65536 * math.cos(i * 8 * ANGLE_SCALE)) for i in range(256))
 
 
-def decode_sequence(sequence):
+def decode_sequence(sequence, playback=None):
     pos = 0
     frames = None
     loop_frames = 0
@@ -66,6 +66,10 @@ def decode_sequence(sequence):
             pos += 4
         elif opcode == 18:
             pos = sequence.index(0, pos) + 1
+        elif playback is not None and opcode in (5, 10, 11):
+            key = {5: "forcedPriority", 10: "priority", 11: "replyMode"}[opcode]
+            playback[key] = sequence[pos]
+            pos += 1
         elif opcode in fields:
             pos += fields[opcode]
         else:

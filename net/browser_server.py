@@ -147,6 +147,11 @@ def browser_player_position(session, now):
     bas = resolve_bas(worn[3] if len(worn) > 3 else None)
     override = getattr(info, "bas_override", None) or {}
     position["anim"] = [override.get(index, seq_id) for index, seq_id in enumerate(bas)]
+    action = getattr(info, "render_sequence", None)
+    if action is not None:
+        stamp, sequence, delay = action
+        position["action"] = {"stamp": stamp, "seqId": sequence,
+                              "delay": delay, "age": max(0, (now - stamp) * 50)}
     exact = getattr(info, "render_exact_move", None)
     if exact is not None:
         prepared, x, z, level, movement = exact

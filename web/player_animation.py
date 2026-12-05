@@ -16,8 +16,9 @@ def player_sequence(archives, sequence_id):
     record = archives.sequences.get(sequence_id)
     if record is None:
         return None
-    frames, frame_step, max_loops, skeletal_id, duration = decode_sequence(record)
-    playback = {"frameStep": frame_step, "maxLoops": max_loops}
+    playback = {}
+    frames, frame_step, max_loops, skeletal_id, duration = decode_sequence(record, playback)
+    playback.update(frameStep=frame_step, maxLoops=max_loops)
     if skeletal_id >= 0:
         return encode({**playback, "skeletalId": skeletal_id, "skeletalDuration": duration}) if duration > 0 else None
     if not frames or not frames[0]:

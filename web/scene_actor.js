@@ -36,11 +36,11 @@ function turnActor(previous, desired, now, speed, reducedMotion) {
     return { heading, turnFrom, turn, turnStarted: now, turnEnds: now + duration };
 }
 
-function updateAppearance(previous, { equipment, anim }) {
-    if (previous.equipment === equipment &&
+function updateAppearance(previous, { equipment, anim, action }) {
+    if (previous.equipment === equipment && previous.action?.stamp === action?.stamp &&
         (previous.anim === anim || (anim && previous.anim?.length === anim.length &&
             anim.every((sequence, index) => sequence === previous.anim[index])))) return previous;
-    return { ...previous, equipment, anim };
+    return { ...previous, equipment, anim, action };
 }
 
 export function moveActor(previous, next, now, reducedMotion) {
