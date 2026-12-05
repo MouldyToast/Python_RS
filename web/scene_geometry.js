@@ -423,11 +423,12 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null,
                     const light = lighting(i / 4, index / 3);
                     const textureShade = clampModelLight(light) / 128;
                     const litHsl = (packed & 0xff80) | clampModelLight(((packed & 127) * light) >> 7);
-                    const rgb = layer < 0 ? faceColor(constantShade ? 128 : litHsl)
+                    // A negative red component marks packed HSL in the existing colour slot.
+                    const shade = layer < 0 ? [-1 - (constantShade ? 128 : litHsl), 0, 0]
                         : [textureShade, textureShade, textureShade];
                     const packedLayer = layer + (priority & 7) / 8 + (255 - opacity) / 2048;
                     faceVertices.push(points[index], contouredY?.[index / 3] ?? points[index + 1],
-                        points[index + 2], ...rgb, ...uvs[vertex], packedLayer);
+                        points[index + 2], ...shade, ...uvs[vertex], packedLayer);
                 }
                 if (doubleSided) {
                     for (const offset of [18, 9, 0]) {

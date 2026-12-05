@@ -80,6 +80,13 @@ test("both map squares hide their shared face only when the border placement is 
     assert.equal(collectBorderScenery(outside, west.square, 0), null);
 });
 
+test("untextured scenery sends packed HSL to the shader", () => {
+    const face = [0, 0, 0, 128, 0, 0, 0, 0, 128];
+    const vertices = geometry(face, face, { shared: false });
+    // Cache HSL 80, native upward light 76, adjusted lightness (80 * 76) >> 7 = 47.
+    assert.deepEqual(Array.from(vertices.slice(3, 6)), [-48, 0, 0]);
+});
+
 test("native scenery shading truncates directional light before adding ambient", () => {
     const points = [0, 0, 0, 1, 0, 0, 0, 0, 1];
     for (const [indices, smooth, flat] of [

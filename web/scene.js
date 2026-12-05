@@ -28,6 +28,8 @@ uniform float poseBlend;
 uniform vec4 textureScrolls[128];
 uniform float texturePhase;
 out vec3 shade;
+centroid out highp vec2 hslScreen;
+flat out lowp int packedHsl;
 out vec2 uv;
 flat out float layer;
 flat out float opacity;
@@ -49,6 +51,9 @@ void main() {
         gl_Position.z += ${PROJECTION_DEPTH_OFFSET} * bias / (gl_Position.w - bias);
     }
     shade = mix(color, nextColor, poseBlend);
+    packedHsl = layer < 0.0 && color.r < 0.0 ? 1 : 0;
+    // Multiplying both terms by clip W gives screen-linear HSL after division.
+    hslScreen = vec2(-1.0 - shade.r, 1.0) * gl_Position.w;
     uv = texCoord;
     if (layer >= 0.0) {
         int textureIndex = int(layer);
@@ -60,6 +65,8 @@ void main() {
 const FRAGMENT = `#version 300 es
 precision mediump float;
 in vec3 shade;
+centroid in highp vec2 hslScreen;
+flat in lowp int packedHsl;
 in vec2 uv;
 flat in float layer;
 flat in float opacity;
@@ -68,12 +75,23 @@ uniform highp sampler2DArray foliageTextures;
 uniform float foliageLayer;
 uniform int actorAlphaPass;
 out vec4 pixel;
+
+vec3 hslToRgb(highp int hsl) {
+    highp float hue = (float(hsl >> 10) + 0.5) / 64.0;
+    highp float saturation = (float((hsl >> 7) & 7) + 0.5) / 8.0;
+    highp float lightness = float(hsl & 127) / 128.0;
+    highp vec3 k = mod(vec3(0.0, 8.0, 4.0) + hue * 12.0, 12.0);
+    return lightness - saturation * min(lightness, 1.0 - lightness) *
+        clamp(min(k - 3.0, 9.0 - k), -1.0, 1.0);
+}
+
 void main() {
     vec2 uvDx = dFdx(uv), uvDy = dFdy(uv);
     if (opacity <= 0.0 || (actorAlphaPass == 1 && opacity < 1.0) ||
         (actorAlphaPass == 2 && opacity >= 1.0)) discard;
     if (layer < 0.0) {
-        pixel = vec4(shade, opacity);
+        vec3 rgb = packedHsl == 1 ? hslToRgb(int(hslScreen.x / hslScreen.y + 0.02)) : shade;
+        pixel = vec4(rgb, opacity);
     } else {
         // Keep the original UV gradients on both sides of material boundaries.
         vec4 texel = layer == foliageLayer
