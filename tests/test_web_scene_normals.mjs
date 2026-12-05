@@ -3,6 +3,7 @@ import test from "node:test";
 
 import { collectBorderScenery } from "../web/rs/scene/SceneNormals.js";
 import { makeGeometry } from "../web/scene_geometry.js";
+import { sceneryModelLights } from "../web/rs/model/SceneryLighting.js";
 
 function geometry(first, second, { shared, secondLevel = 0 }) {
     const ground = {
@@ -67,4 +68,18 @@ test("both map squares hide their shared face only when the border placement is 
     }
     const outside = square(51, 6, -64);
     assert.equal(collectBorderScenery(outside, west.square, 0), null);
+});
+
+test("native scenery shading truncates directional light before adding ambient", () => {
+    const points = [0, 0, 0, 1, 0, 0, 0, 0, 1];
+    for (const [indices, smooth, flat] of [
+        [[0, 1, 2], 76, 72],
+        [[0, 2, 1], 52, 56],
+    ]) {
+        const faces = [...indices, 127];
+        assert.equal(sceneryModelLights({ faces }, points, false).light(0, 0), smooth);
+        assert.equal(sceneryModelLights({ faces, flatFaces: { 0: true } }, points, false).light(0, 0), flat);
+        const reflected = [0, 0, 0, 1, 0, 0, 0, 0, -1];
+        assert.equal(sceneryModelLights({ faces }, reflected, true).light(0, 0), smooth);
+    }
 });

@@ -1,3 +1,4 @@
+import { sceneryModelLights } from "./rs/model/SceneryLighting.js";
 import { mergeSceneNormals, scenerySharesNormals } from "./rs/scene/SceneNormals.js";
 import { TILE_FACES } from "./floor.js";
 import { embeddedWallDecorationShift, wallDecorationNudge, wallDecorationOffset } from "./rs/scene/WallDecorationOffset.js";
@@ -49,13 +50,12 @@ function faceColor(packed) {
 // Cache models share indices on smooth surfaces. Hard faces keep their own normal.
 const ACTOR_LIGHT = [-30, -50, -30];
 const ACTOR_LIGHT_LENGTH = Math.hypot(...ACTOR_LIGHT);
-const SCENERY_LIGHT = [-0.4, 0.82, -0.4];
 
-function modelLights(mesh, points, winding, ambient = 0, contrast = 0, actor = false, shared = false) {
-    const base = actor ? (64 + ambient) / 128 : 0.83 + ambient / 128;
+function actorModelLights(mesh, points, ambient, contrast) {
+    const base = (64 + ambient) / 128;
     const intensity = Math.max(1, (Math.trunc(ACTOR_LIGHT_LENGTH) * (850 + contrast)) >> 8);
-    const diffuse = actor ? 2 / intensity : 0.29 * 768 / Math.max(128, 768 + contrast);
-    const [lightX, lightY, lightZ] = actor ? ACTOR_LIGHT : SCENERY_LIGHT;
+    const diffuse = 2 / intensity;
+    const [lightX, lightY, lightZ] = ACTOR_LIGHT;
     const faceLights = new Float32Array(mesh.faces.length / 4).fill(Math.max(0, base));
     const vertexLights = new Float32Array(points.length / 3);
     const normalCounts = new Uint32Array(vertexLights.length);
@@ -67,7 +67,7 @@ function modelLights(mesh, points, winding, ambient = 0, contrast = 0, actor = f
         const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
         const length = Math.hypot(nx, ny, nz);
         if (!length) continue;
-        const projected = winding * (lightX * nx + lightY * ny + lightZ * nz) / length;
+        const projected = (lightX * nx + lightY * ny + lightZ * nz) / length;
         if (mesh.flatFaces?.[i / 4]) {
             faceLights[i / 4] = Math.max(0, base + diffuse * projected / 1.5);
             continue;
@@ -76,21 +76,6 @@ function modelLights(mesh, points, winding, ambient = 0, contrast = 0, actor = f
             vertexLights[offset / 3] += projected;
             normalCounts[offset / 3]++;
         }
-    }
-
-    if (shared) {
-        const mergedLights = new Float32Array(vertexLights);
-        const mergedCounts = new Uint32Array(normalCounts);
-        return {
-            projected: vertexLights,
-            counts: normalCounts,
-            add(index, other, otherIndex) {
-                mergedLights[index] += other.projected[otherIndex];
-                mergedCounts[index] += other.counts[otherIndex];
-            },
-            light: (face, vertex) => mesh.flatFaces?.[face] ? faceLights[face]
-                : Math.max(0, base + diffuse * mergedLights[vertex] / (mergedCounts[vertex] || 1)),
-        };
     }
 
     // Averaging the projected unit normals keeps the reduced strength of divergent faces.
@@ -328,9 +313,7 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null,
                 };
                 const points = pose ? placeVertices(pose.vertices[modelIndex], pose.prepared) : placeVertices(mesh.vertices);
                 const restPoints = pose ? placeVertices(restMesh.vertices) : points;
-                // The world Y flip reverses winding unless the model is also mirrored.
-                const lighting = modelLights(mesh, restPoints, mirrored ? 1 : -1, type.ambient, type.contrast,
-                    false, shared);
+                const lighting = sceneryModelLights(restMesh, restPoints, mirrored, type.ambient, type.contrast, shared);
                 const contouredY = type.contourGround || contourLimit ? new Float64Array(points.length / 3) : null;
                 if (contouredY) {
                     for (let i = 0; i < points.length; i += 3) {
@@ -358,9 +341,9 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null,
                     }
                 }
                 parts.push({
-                    mesh, points, restPoints, mirrored, contouredY, orientation,
+                    mesh, restMesh, points, restPoints, mirrored, contouredY, orientation,
                     normals: shared ? lighting : null,
-                    lighting: shared ? lighting.light : lighting,
+                    lighting: lighting.light,
                     hidden: shared ? new Set() : null,
                 });
             }
@@ -408,7 +391,7 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null,
         const doubleSided = shape >= 12 && shape <= 21;
         const opaqueStart = vertices.length;
         const translucentStart = translucentVertices.length;
-        for (const { mesh, points, restPoints, mirrored, lighting, contouredY, hidden } of parts) {
+        for (const { mesh, restMesh, points, restPoints, mirrored, lighting, contouredY, hidden } of parts) {
             const translucentFaces = [];
             // TSPS ModelData.mirror swaps the first and third face indices after reflecting Z.
             const vertexOrder = mirrored ? [2, 1, 0] : [0, 1, 2];
@@ -421,6 +404,9 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null,
                 const faceVertices = translucent ? [] : vertices;
                 const a = mesh.faces[i] * 3, b = mesh.faces[i + 1] * 3, c = mesh.faces[i + 2] * 3;
                 const color = mesh.faces[i + 3];
+                const packed = type.recolor[color] ?? color;
+                // Cache alpha 254 is TSPS render type 3 for untextured faces.
+                const constantShade = color === 128 && restMesh.faceOpacities?.[i / 4] === 2;
                 const material = mesh.materials[i / 4];
                 const textureId = material && (type.retexture[material[0]] ?? material[0]);
                 const layer = layers.get(textureId) ?? -1;
@@ -431,8 +417,9 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null,
                 for (const vertex of vertexOrder) {
                     const index = face[vertex];
                     const light = lighting(i / 4, index / 3);
-                    const textureShade = clampModelLight(light * 128) / 128;
-                    const rgb = layer < 0 ? litModelColor(type.recolor[color] ?? color, light)
+                    const textureShade = clampModelLight(light) / 128;
+                    const litHsl = (packed & 0xff80) | clampModelLight(((packed & 127) * light) >> 7);
+                    const rgb = layer < 0 ? faceColor(constantShade ? 128 : litHsl)
                         : [textureShade, textureShade, textureShade];
                     const packedLayer = layer + (priority & 7) / 8 + (255 - opacity) / 2048;
                     faceVertices.push(points[index], contouredY?.[index / 3] ?? points[index + 1],
@@ -490,7 +477,7 @@ export function actorGeometry(meshes, scale = [128, 128], recolor = {}, {
         const rest = restMeshes[index];
         let saved = actorLights.get(rest);
         if (!saved || saved.ambient !== ambient || saved.contrast !== contrast) {
-            saved = { ambient, contrast, lighting: modelLights(rest, rest.vertices, 1, ambient, contrast, true) };
+            saved = { ambient, contrast, lighting: actorModelLights(rest, rest.vertices, ambient, contrast) };
             actorLights.set(rest, saved);
         }
         const { lighting } = saved;
