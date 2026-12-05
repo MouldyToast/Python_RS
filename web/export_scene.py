@@ -210,11 +210,42 @@ def load_mesh(cache, model_id, *, include_skins=False, include_face_skins=False)
 
 def default_avatar(cache, config_index, *, include_skins=False):
     kits = read_group(cache, 2, config_index, 3)
-    return [
-        load_mesh(cache, model_id, include_skins=include_skins)
-        for kit in PlayerInfoState.DEFAULT_IDENTKIT
-        for model_id in identity_kit_models(kits[kit])
-    ]
+    # TSPS PlayerModelLoader reserves layer 0 for legs and feet, layer 7
+    # for the other kits, and remaps the torso's own face priorities.
+    meshes = []
+    torso = []
+    for part, kit in enumerate(PlayerInfoState.DEFAULT_IDENTKIT):
+        for model_id in identity_kit_models(kits[kit]):
+            mesh = load_mesh(cache, model_id, include_skins=include_skins)
+            meshes.append(mesh)
+            if part == 2:
+                torso.append(mesh)
+            else:
+                mesh["renderLayer"] = 0 if part in (5, 6) else 7
+
+    fixed_priorities = {mesh.get("priority", 0) for mesh in meshes if "facePriorities" not in mesh}
+    merged_face_priorities = len(fixed_priorities) > 1 or any("facePriorities" in mesh for mesh in meshes)
+
+    def torso_priority(mesh):
+        if not merged_face_priorities or "facePriorities" in mesh:
+            return 0
+        return mesh.get("priority", 0)
+
+    distinct = set()
+    for mesh in torso:
+        priorities = mesh.get("facePriorities", {})
+        distinct.update(priorities.values())
+        if len(priorities) < len(mesh["faces"]) // 4:
+            distinct.add(torso_priority(mesh))
+    ordered = sorted(distinct)
+    remapped = {priority: 3 if i == len(ordered) - 1 else min(i, 2)
+                for i, priority in enumerate(ordered)}
+    for mesh in torso:
+        priorities = mesh.get("facePriorities", {})
+        mesh["renderLayer"] = remapped.get(torso_priority(mesh), 0)
+        mesh["faceRenderLayers"] = {face: remapped[priority] for face, priority in priorities.items()}
+
+    return meshes
 
 
 class SceneBuilder:

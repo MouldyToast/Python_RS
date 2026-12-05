@@ -238,7 +238,7 @@ export function actorBounds(geometry) {
         radiusSquared = Math.max(radiusSquared, x * x + z * z);
         bottom = Math.min(bottom, y);
         top = Math.max(top, y);
-        hasAlpha ||= geometry[i + 8] !== -1;
+        hasAlpha ||= ((geometry[i + 8] + 1) * 2048) % 256 !== 0;
     }
     return { radius: Math.sqrt(radiusSquared), bottom, top, hasAlpha };
 }

@@ -495,6 +495,10 @@ export function actorGeometry(meshes, scale = [128, 128], recolor = {}, {
     ambient = 0, contrast = 0, restMeshes = meshes,
 } = {}) {
     const vertices = [];
+    // TSPS ModelData.merge expands fixed priorities only when the merged
+    // model needs per-face ordering.
+    const mergedFacePriorities = restMeshes.some(mesh => mesh.facePriorities != null ||
+        (mesh.priority ?? 0) !== (restMeshes[0].priority ?? 0));
     for (const [index, mesh] of meshes.entries()) {
         const points = mesh.vertices.map((value, index) =>
             value * (index % 3 === 1 ? -scale[1] : scale[0]) / 16384);
@@ -510,7 +514,11 @@ export function actorGeometry(meshes, scale = [128, 128], recolor = {}, {
             if (mesh.hiddenFaces?.[i / 4]) continue;
             const color = mesh.faces[i + 3];
             const opacity = mesh.faceOpacities?.[i / 4] ?? 255;
-            const material = -1 + (255 - opacity) / 2048;
+            const face = i / 4;
+            const cachePriority = rest.facePriorities ? rest.facePriorities[face] ?? 0 : rest.priority ?? 0;
+            const priority = rest.faceRenderLayers?.[face] ?? rest.renderLayer ??
+                (mergedFacePriorities ? cachePriority : 0);
+            const material = -1 + (priority & 7) / 8 + (255 - opacity) / 2048;
             for (let corner = 0; corner < 3; corner++) {
                 const vertex = mesh.faces[i + corner];
                 const offset = vertex * 3;

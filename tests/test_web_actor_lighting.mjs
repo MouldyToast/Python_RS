@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { actorGeometry } from "../web/scene_geometry.js";
+import { actorBounds } from "../web/scene.js";
 
 test("actor lighting honors NPC ambient and contrast and remains stable across poses", () => {
     const rest = { vertices: [0, 0, 0, 128, 0, 0, 0, 0, 128], faces: [0, 1, 2, 740] };
@@ -12,4 +13,27 @@ test("actor lighting honors NPC ambient and contrast and remains stable across p
     assert.notDeepEqual([...posed], [...base]);
     assert.ok(rgb(actorGeometry([rest], undefined, undefined, { ambient: 16 }))[0] > rgb(base)[0]);
     assert.ok(rgb(actorGeometry([rest], undefined, undefined, { contrast: 500 }))[0] < rgb(base)[0]);
+});
+
+test("actor render layers survive pose changes without turning opaque faces translucent", () => {
+    const rest = { vertices: [0, 0, 0, 128, 0, 0, 0, 0, 128], faces: [0, 1, 2, 740],
+        facePriorities: { 0: 5 } };
+    const npc = actorGeometry([rest]);
+    assert.equal(npc[8], -1 + 5 / 8);
+    const player = { ...rest, renderLayer: 7, faceRenderLayers: { 0: 0 } };
+    assert.equal(actorGeometry([player])[8], -1);
+    const pose = { ...rest, faceOpacities: { 0: 127 } };
+    const animated = actorGeometry([pose], undefined, undefined, {
+        restMeshes: [{ ...rest, renderLayer: 7 }],
+    });
+    assert.equal(animated[8], -1 + 7 / 8 + 128 / 2048);
+    assert.equal(actorBounds(npc).hasAlpha, false);
+    assert.equal(actorBounds(animated).hasAlpha, true);
+});
+
+test("fixed NPC model priorities become face priorities when merged models differ", () => {
+    const base = { vertices: [0, 0, 0, 128, 0, 0, 0, 0, 128], faces: [0, 1, 2, 740] };
+    const upper = { ...base, priority: 6 };
+    assert.equal(actorGeometry([upper])[8], -1);
+    assert.equal(actorGeometry([base, upper])[27 + 8], -1 + 6 / 8);
 });

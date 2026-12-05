@@ -151,8 +151,10 @@ def decode_mesh(data, *, include_skins=False, include_face_skins=False):
         mesh["flatFaces"] = flat_faces
     if hidden_faces:
         mesh["hiddenFaces"] = hidden_faces
-    if face_priorities:
+    if priority == 255:
         mesh["facePriorities"] = face_priorities
+    elif priority:
+        mesh["priority"] = priority
     if face_opacities:
         mesh["faceOpacities"] = face_opacities
     if include_skins:
