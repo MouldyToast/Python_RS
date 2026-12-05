@@ -56,3 +56,58 @@ export const TILE_FACES = SHAPE_VERTICES.map((vertices, shape) => (
         return triangles;
     })
 ));
+
+// OverlayFloorType and ColorUtil.packHsl use 256-based RGB components.
+const floorHslPalette = new Map();
+export function floorRgbToHsl(rgb) {
+    if (floorHslPalette.has(rgb)) return floorHslPalette.get(rgb);
+    const r = (rgb >> 16 & 255) / 256;
+    const g = (rgb >> 8 & 255) / 256;
+    const b = (rgb & 255) / 256;
+    const low = Math.min(r, g, b), high = Math.max(r, g, b);
+    const range = high - low;
+    const light = (low + high) / 2;
+    let hue = 0, saturation = 0;
+    if (range) {
+        saturation = range / (light < 0.5 ? low + high : 2 - low - high);
+        if (high === r) hue = (g - b) / range;
+        else if (high === g) hue = 2 + (b - r) / range;
+        else hue = 4 + (r - g) / range;
+    }
+    const lightness = Math.trunc(light * 256);
+    let sat = Math.min(255, Math.trunc(saturation * 256));
+    for (const threshold of [179, 192, 217, 243]) {
+        if (lightness > threshold) sat >>= 1;
+    }
+    const hueIndex = Math.trunc(Math.trunc(hue / 6 * 256) / 4);
+    const packed = ((hueIndex << 10) + ((sat >> 5) << 7) + (lightness >> 1)) & 0xffff;
+    floorHslPalette.set(rgb, packed);
+    return packed;
+}
+
+export function clampFloorLight(light) {
+    return Math.max(2, Math.min(126, light));
+}
+
+export function blendLight(hsl, light) {
+    return (hsl & 0xff80) | clampFloorLight(((hsl & 127) * light) >> 7);
+}
+
+function mixHsl(a, b) {
+    return (((a >> 10) + (b >> 10)) >> 1) << 10 |
+        ((((a >> 7) & 7) + ((b >> 7) & 7)) >> 1) << 7 |
+        (((a & 127) + (b & 127)) >> 1);
+}
+
+// SceneTileModel samples a corner or the midpoint of exactly two corners.
+export function floorSampleColor([sw, se, ne, nw], s, t, underlay) {
+    const west = t === 0 ? sw : nw;
+    const east = t === 0 ? se : ne;
+    if (s === 0.5) return underlay ? mixHsl(west, east) : (west + east) >> 1;
+    if (t === 0.5) {
+        const south = s === 0 ? sw : se;
+        const north = s === 0 ? nw : ne;
+        return underlay ? mixHsl(south, north) : (south + north) >> 1;
+    }
+    return s === 0 ? west : east;
+}

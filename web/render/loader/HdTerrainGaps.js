@@ -1,4 +1,4 @@
-import { TILE_FACES } from "../../floor.js";
+import { blendLight, floorRgbToHsl, floorSampleColor, TILE_FACES } from "../../floor.js";
 
 const WATER_TEXTURES = new Set([1, 25, 91, 208]);
 
@@ -22,7 +22,7 @@ function interpolateCorners([sw, se, ne, nw], s, t) {
 }
 
 // TSPS's shoreline pass takes colours from nearby authored dry faces on the same plane.
-export function nearestBankColor(px, pz, y, plane, lights, height, mapLevel, terrainCornerColor) {
+export function nearestBankColor(px, pz, y, plane, lights, height, mapLevel, faceColor) {
     let best;
     let bestDistance = Infinity;
     for (let x = Math.max(0, Math.ceil(px - 2)); x <= Math.min(63, Math.floor(px + 1)); x++) {
@@ -37,14 +37,9 @@ export function nearestBankColor(px, pz, y, plane, lights, height, mapLevel, ter
                 const color = face.overlay ? overlayColor : plane.colors[tile];
                 const texture = face.overlay ? overlayTexture : plane.floorTextures[tile];
                 if (color == null || texture != null) continue;
-                const hsl = face.overlay ? undefined : plane.underlayCorners?.[first];
-                const rgb = [color >> 16 & 255, color >> 8 & 255, color & 255].map(value => value / 255);
-                const shades = corners.map(index => {
-                    const light = lights[index];
-                    if (hsl != null) return terrainCornerColor(plane.underlayCorners[index] ?? hsl, light);
-                    const brightness = Math.max(2, Math.min(126, light)) / 128;
-                    return rgb.map(channel => channel * brightness);
-                });
+                const hsl = (!face.overlay ? plane.underlayCorners?.[first] : null) ?? floorRgbToHsl(color);
+                const shades = corners.map(index =>
+                    blendLight(face.overlay ? hsl : plane.underlayCorners?.[index] ?? hsl, lights[index]));
                 for (const [i, [u, v]] of face.corners.entries()) {
                     const planar = (x + u - px) ** 2 + (z + v - pz) ** 2;
                     if (planar > 1) continue;
@@ -52,7 +47,7 @@ export function nearestBankColor(px, pz, y, plane, lights, height, mapLevel, ter
                     const distance = planar + (interpolateCorners(heights, s, t) - y) ** 2;
                     if (distance >= bestDistance) continue;
                     bestDistance = distance;
-                    best = rgb.map((_, channel) => interpolateCorners(shades.map(shade => shade[channel]), s, t));
+                    best = faceColor(floorSampleColor(shades, s, t, !face.overlay));
                 }
             }
         }
