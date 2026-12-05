@@ -71,11 +71,14 @@ export function addHdTerrainGapTile(vertices, x, z, heights, hiddenFaces, shadeA
     }
 }
 
-function isFullCutout(overlay) {
-    return overlay?.[2] === 0 && overlay[0] == null && overlay[1] == null;
+function isFloorOpening(plane, tile) {
+    const overlay = plane.overlays[tile];
+    if (overlay) return overlay[2] === 0 && overlay[0] == null && overlay[1] == null;
+    return plane.colors[tile] == null && plane.floorTextures[tile] == null;
 }
 
-// SceneBuilder.hasBelowFloorLoc protects authored shafts when building cutout floors.
+// TSPS recognizes both empty tiles and full transparent overlays as floor openings.
+// Below-floor scenery supplies the shaft, so leave its opening clear of surface caps.
 export function findSceneryCutouts(scene, locations) {
     const openings = new Set();
     for (const [id, x, z, , angle, modelIds, baseId = id, mapLevel = 0] of locations) {
@@ -84,12 +87,12 @@ export function findSceneryCutouts(scene, locations) {
         const footprint = scene.types[baseId] ?? type;
         const [width, length] = angle % 2 ? [footprint.length, footprint.width] :
             [footprint.width, footprint.length];
-        const overlays = scene.planes[mapLevel].overlays;
+        const plane = scene.planes[mapLevel];
         const cutouts = [];
         for (let tx = x; tx < Math.min(64, x + width); tx++) {
             for (let tz = z; tz < Math.min(64, z + length); tz++) {
                 const tile = tx * 64 + tz;
-                if (isFullCutout(overlays[tile])) cutouts.push(tile);
+                if (isFloorOpening(plane, tile)) cutouts.push(tile);
             }
         }
         if (!cutouts.length) continue;

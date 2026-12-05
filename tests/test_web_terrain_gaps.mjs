@@ -97,3 +97,19 @@ test("a shaped bridge leaves linked water visible through its hidden face", () =
     ground.overlays[tile] = [0x687daa, null, 0, 0];
     assert.equal(tileTriangles([ground, bridge], layers).filter(isBlack).length, 1);
 });
+
+test("an empty tile leaves its below-floor shaft uncovered", () => {
+    const ground = plane();
+    ground.locations = [[1, x, z, 10, 0, [1]]];
+    const mesh = { vertices: [0, 0, 0, 0, 128, 0, 0, 0, 128], faces: [0, 1, 2, 5400], materials: {} };
+    const scene = {
+        planes: [ground], models: { 1: mesh },
+        types: { 1: { width: 1, length: 1, resize: [128, 128, 128], offset: [0, 0, 0], recolor: {} } },
+    };
+    const open = makeGeometry(scene, 0, new Map(), () => 0);
+    assert.equal(open.terrainEnd, (4096 - 1) * 54);
+    assert.equal(open.opaqueEnd - open.terrainEnd, 27);
+
+    mesh.vertices[4] = -128;
+    assert.equal(makeGeometry(scene, 0, new Map(), () => 0).terrainEnd, 4096 * 54);
+});
