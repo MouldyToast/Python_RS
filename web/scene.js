@@ -12,6 +12,7 @@ const TERRAIN_UPLOAD_FLOATS = 1024 * 1024;
 const TEXTURES_PER_UPLOAD = 4;
 const MAX_NPC_MODEL_REQUESTS = 3;
 const NPC_MODEL_RETRY_MS = 3000;
+const TREE_FOLIAGE_TEXTURE = 8;
 const VERTEX = `#version 300 es
 in vec3 point;
 in vec3 color;
@@ -63,15 +64,21 @@ in vec2 uv;
 flat in float layer;
 flat in float opacity;
 uniform highp sampler2DArray textures;
+uniform highp sampler2DArray foliageTextures;
+uniform float foliageLayer;
 uniform int actorAlphaPass;
 out vec4 pixel;
 void main() {
+    vec2 uvDx = dFdx(uv), uvDy = dFdy(uv);
     if (opacity <= 0.0 || (actorAlphaPass == 1 && opacity < 1.0) ||
         (actorAlphaPass == 2 && opacity >= 1.0)) discard;
     if (layer < 0.0) {
         pixel = vec4(shade, opacity);
     } else {
-        vec4 texel = texture(textures, vec3(uv, layer));
+        // Keep the original UV gradients on both sides of material boundaries.
+        vec4 texel = layer == foliageLayer
+            ? textureGrad(foliageTextures, vec3(uv, layer), uvDx, uvDy)
+            : textureGrad(textures, vec3(uv, layer), uvDx, uvDy);
         if (texel.a < 0.5) discard;
         pixel = vec4(texel.rgb * shade / texel.a, opacity);
     }
@@ -215,18 +222,24 @@ function makeProgram(gl) {
     }
 }
 
+function makeTextureSampler(gl, wrapS) {
+    const sampler = gl.createSampler();
+    gl.samplerParameteri(sampler, gl.TEXTURE_WRAP_S, wrapS);
+    gl.samplerParameteri(sampler, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    gl.samplerParameteri(sampler, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    const anisotropy = gl.getExtension("EXT_texture_filter_anisotropic");
+    if (anisotropy) {
+        const max = gl.getParameter(anisotropy.MAX_TEXTURE_MAX_ANISOTROPY_EXT);
+        gl.samplerParameterf(sampler, anisotropy.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(4, max));
+    }
+    return sampler;
+}
+
 function makeTextureArray(gl, size) {
     const texture = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D_ARRAY, texture);
     // Cache 2777 has 216 texture definitions. WebGL 2 guarantees 256 layers.
     gl.texStorage3D(gl.TEXTURE_2D_ARRAY, Math.floor(Math.log2(size)) + 1, gl.RGBA8, size, size, 256);
-    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-    const anisotropy = gl.getExtension("EXT_texture_filter_anisotropic");
-    if (anisotropy) {
-        const max = gl.getParameter(anisotropy.MAX_TEXTURE_MAX_ANISOTROPY_EXT);
-        gl.texParameterf(gl.TEXTURE_2D_ARRAY, anisotropy.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(4, max));
-    }
     return texture;
 }
 
@@ -318,7 +331,19 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
     const avatarBuffer = gl.createBuffer();
     gl.useProgram(program);
     const textureSize = center.textureSize;
+    gl.activeTexture(gl.TEXTURE0);
     const texture = makeTextureArray(gl, textureSize);
+    const repeatSampler = makeTextureSampler(gl, gl.REPEAT);
+    // The foliage sprite's right edge is transparent. Repeating U brings the
+    // opaque left edge back onto the canopy, while V is supposed to tile.
+    const foliageSampler = makeTextureSampler(gl, gl.CLAMP_TO_EDGE);
+    gl.bindSampler(0, repeatSampler);
+    gl.bindSampler(1, foliageSampler);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY, texture);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.uniform1i(gl.getUniformLocation(program, "foliageTextures"), 1);
+    const foliageLayerUniform = gl.getUniformLocation(program, "foliageLayer");
     const streaming = createSceneStreaming(center, {
         signal, parallelism: worker.mapWorkerCount, readSquare, installSquare,
         releaseMesh: mesh => releaseBuffer(mesh.buffer), onDraw: scheduleDraw,
@@ -840,6 +865,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
         gl.clearColor(0.095, 0.13, 0.14, 1);
         gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
         gl.uniformMatrix4fv(cameraUniform, false, view.matrix);
+        gl.uniform1f(foliageLayerUniform, layers.get(TREE_FOLIAGE_TEXTURE) ?? -1);
         if (textureScrollsDirty) {
             gl.uniform4fv(textureScrollUniform, textureScrolls);
             textureScrollsDirty = false;
@@ -1090,6 +1116,8 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
             for (const animation of animations.values()) releaseAnimation(animation);
             for (const entry of npcMeshes.values()) releaseNpc(entry);
             npcMeshes.clear();
+            gl.deleteSampler(repeatSampler);
+            gl.deleteSampler(foliageSampler);
             gl.deleteTexture(texture);
             gl.deleteProgram(program);
         },
