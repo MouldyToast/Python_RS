@@ -175,7 +175,7 @@ test("paired transparent Falador bridge overlays leave room for deck geometry", 
     assert.equal(tileTriangles([ground, bridge]).filter(isBlack).length, 2);
 });
 
-test("shaped transparent overlays expose below-floor scenery while retaining their underlay", () => {
+test("shaped tile openings expose below-floor scenery on either side of the overlay", () => {
     const ground = plane();
     ground.colors[tile] = 0x644e1e;
     ground.overlays[tile] = [null, null, 6, 1];
@@ -201,4 +201,10 @@ test("shaped transparent overlays expose below-floor scenery while retaining the
     assert.deepEqual(countTileFaces(), [2, 0]);
     mesh.vertices[4] = -32;
     assert.deepEqual(countTileFaces(), [2, 2]);
+
+    ground.colors[tile] = null;
+    ground.overlays[tile] = [0x787060, null, 6, 1];
+    assert.deepEqual(countTileFaces(), [2, 2]);
+    mesh.vertices[4] = 32;
+    assert.deepEqual(countTileFaces(), [2, 0]);
 });

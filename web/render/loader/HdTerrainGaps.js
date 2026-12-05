@@ -75,12 +75,13 @@ export function addHdTerrainGapTile(vertices, x, z, heights, hiddenFaces, shadeA
 
 function isFloorOpening(plane, tile) {
     const overlay = plane.overlays[tile];
-    if (overlay) return overlay[0] == null && overlay[1] == null;
+    if (overlay && overlay[0] == null && overlay[1] == null) return true;
+    if (overlay && overlay[2] === 0) return false;
     return plane.colors[tile] == null && plane.floorTextures[tile] == null;
 }
 
-// Below-floor scenery can occupy an empty tile or a transparent overlay's cutout.
-// Shaped overlays still draw their authored underlay faces.
+// Shaped tiles can have openings on either side of the overlay boundary.
+// Authored faces still draw when the missing faces expose below-floor scenery.
 export function findSceneryCutouts(scene, locations) {
     const openings = new Set();
     for (const [id, x, z, , angle, modelIds, baseId = id, mapLevel = 0] of locations) {
