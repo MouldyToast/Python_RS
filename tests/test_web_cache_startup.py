@@ -1,3 +1,7 @@
+import asyncio
+import re
+from urllib.parse import urljoin
+from urllib.request import urlopen
 from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
@@ -51,3 +55,22 @@ class BrowserCacheStartupTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(stages, ["cache", "native", "browser"])
         server.stop.assert_awaited_once()
+
+    async def test_browser_serves_startup_module_graph(self):
+        async with launcher.serve_browser(0, 43594, 1) as endpoint:
+            port = endpoint.sockets[0].getsockname()[1]
+            await asyncio.to_thread(self.check_startup_modules, f"http://127.0.0.1:{port}")
+
+    def check_startup_modules(self, origin):
+        pending = [f"{origin}/app.js", f"{origin}/scene_worker.js"]
+        loaded = set()
+        while pending:
+            url = pending.pop()
+            if url in loaded:
+                continue
+            with urlopen(url, timeout=5) as response:
+                self.assertEqual(response.headers.get_content_type(), "text/javascript", url)
+                source = response.read().decode("utf-8")
+            loaded.add(url)
+            for dependency in re.findall(r'''(?m)^import\s+(?:[^;]+?\s+from\s+)?["'](\.[^"']+)["']''', source):
+                pending.append(urljoin(url, dependency))
