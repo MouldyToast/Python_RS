@@ -252,6 +252,10 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null,
         const south = z + Math.floor(length / 2), north = z + Math.ceil(length / 2);
         const base = (cornerHeight(west, south) + cornerHeight(east, south) +
             cornerHeight(west, north) + cornerHeight(east, north)) / 4;
+        // Scene.getDeltaHeight uses the placement's anchor tile even when the
+        // rendered model height is sampled at the center of a larger footprint.
+        const mergeYShift = shared ? Math.ceil(128 * (cornerHeight(x, z) + cornerHeight(x + 1, z) +
+            cornerHeight(x, z + 1) + cornerHeight(x + 1, z + 1)) / 4) - base * 128 : 0;
         const [scaleX, scaleY, scaleZ] = type.resize;
         const [offsetX, offsetY, offsetZ] = type.offset;
         const contourLimit = type.contourLimit ?? 0;
@@ -341,7 +345,7 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null,
                     }
                 }
                 parts.push({
-                    mesh, restMesh, points, restPoints, mirrored, contouredY, orientation,
+                    mesh, restMesh, points, restPoints, mirrored, contouredY, orientation, mergeYShift,
                     normals: shared ? lighting : null,
                     lighting: lighting.light,
                     hidden: shared ? new Set() : null,

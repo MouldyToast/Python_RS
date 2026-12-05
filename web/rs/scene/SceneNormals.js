@@ -1,5 +1,7 @@
 // Match adjacent ModelData vertices in cache units, as in TSPS Scene and ModelData.
-const Y_TOLERANCE = 2;
+function mergeY(part, vertex) {
+    return (part.contouredY?.[vertex] ?? part.points[vertex * 3 + 1]) * 128 + part.mergeYShift;
+}
 
 function markFaces(part, matched) {
     for (let face = 0; face < part.mesh.faces.length; face += 4) {
@@ -29,12 +31,11 @@ function mergeNormals(first, second, hideOccluded) {
         if (!first.normals.counts[i]) continue;
         const x = first.points[i * 3] * 128;
         const z = first.points[i * 3 + 2] * 128;
-        const y = (first.contouredY?.[i] ?? first.points[i * 3 + 1]) * 128;
+        const y = mergeY(first, i);
         const candidates = second.vertexMap.get(`${x},${z}`);
         if (!candidates) continue;
         for (const j of candidates) {
-            const otherY = (second.contouredY?.[j] ?? second.points[j * 3 + 1]) * 128;
-            if (Math.abs(y - otherY) > Y_TOLERANCE) continue;
+            if (y !== mergeY(second, j)) continue;
             first.normals.add(i, second.normals, j);
             second.normals.add(j, first.normals, i);
             matchedFirst.add(i);
