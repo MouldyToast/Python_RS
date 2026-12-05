@@ -22,7 +22,7 @@ function interpolateCorners([sw, se, ne, nw], s, t) {
 }
 
 // TSPS's shoreline pass takes colours from nearby authored dry faces on the same plane.
-export function nearestBankColor(px, pz, y, plane, lights, height, mapLevel, faceColor) {
+export function nearestBankColor(px, pz, y, plane, lights, height, mapLevel, terrainCornerColor) {
     let best;
     let bestDistance = Infinity;
     for (let x = Math.max(0, Math.ceil(px - 2)); x <= Math.min(63, Math.floor(px + 1)); x++) {
@@ -40,8 +40,10 @@ export function nearestBankColor(px, pz, y, plane, lights, height, mapLevel, fac
                 const hsl = face.overlay ? undefined : plane.underlayCorners?.[first];
                 const rgb = [color >> 16 & 255, color >> 8 & 255, color & 255].map(value => value / 255);
                 const shades = corners.map(index => {
-                    const shade = hsl == null ? rgb : faceColor(plane.underlayCorners[index] ?? hsl);
-                    return shade.map(channel => channel * lights[index]);
+                    const light = lights[index];
+                    if (hsl != null) return terrainCornerColor(plane.underlayCorners[index] ?? hsl, light);
+                    const brightness = Math.max(2, Math.min(126, light)) / 128;
+                    return rgb.map(channel => channel * brightness);
                 });
                 for (const [i, [u, v]] of face.corners.entries()) {
                     const planar = (x + u - px) ** 2 + (z + v - pz) ** 2;

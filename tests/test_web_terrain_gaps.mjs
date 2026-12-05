@@ -113,3 +113,21 @@ test("an empty tile leaves its below-floor shaft uncovered", () => {
     mesh.vertices[4] = -128;
     assert.equal(makeGeometry(scene, 0, new Map(), () => 0).terrainEnd, 4096 * 54);
 });
+
+test("terrain uses native integer light and weighted occlusion across a square edge", () => {
+    const ground = plane();
+    ground.floorTextures[0] = 7;
+    const layers = new Map([[7, 0]]);
+    function cornerShade(height) {
+        const { geometry, terrainEnd } = makeGeometry({ planes: [ground] }, 0, layers, height);
+        for (let i = 0; i < terrainEnd; i += 9) {
+            if (geometry[i] === -32 && geometry[i + 2] === -32) return geometry[i + 3];
+        }
+        assert.fail("South-west corner was missing");
+    }
+    assert.equal(cornerShade(() => 0), 84 / 128);
+    const slope = x => Number(x > 0);
+    assert.equal(cornerShade(slope), 112 / 128);
+    ground.shadowCorners = [[-1, 0, 50], [0, -1, 20], [1, 0, 24], [0, 1, 32], [0, 0, 15]];
+    assert.equal(cornerShade(slope), (112 - 12 - 5 - 3 - 4 - 7) / 128);
+});

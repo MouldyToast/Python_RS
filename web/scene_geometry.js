@@ -89,6 +89,17 @@ function clampModelLight(light) {
     return Math.max(2, Math.min(126, Math.floor(light)));
 }
 
+function adjustHslLight(packed, light) {
+    return (packed & 0xff80) | clampModelLight(((packed & 127) * light) >> 7);
+}
+
+function terrainCornerColor(packed, light) {
+    return faceColor(adjustHslLight(packed, light));
+}
+
+// Scene.calculateTileLights uses signed cache heights and truncates before adding ambient.
+const TERRAIN_LIGHT_INTENSITY = (Math.trunc(Math.hypot(50, 10, 50)) * 768) >> 8;
+
 function litModelColor(packed, light) {
     const lightness = clampModelLight((packed & 127) * Math.floor(light * 128) / 128);
     return faceColor((packed & 0xff80) | lightness);
@@ -136,19 +147,21 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null,
             }
         }
         // Reuse the same corner normal for underlays, overlays and textured faces.
-        const lights = new Float32Array(65 * 65);
+        const lights = new Int32Array(65 * 65);
         for (let x = 0; x <= 64; x++) {
             for (let z = 0; z <= 64; z++) {
                 const index = (x + 1) * stride + z + 1;
-                const dx = cornerHeights[index + stride] - cornerHeights[index - stride];
-                const dz = cornerHeights[index + 1] - cornerHeights[index - 1];
-                // Heights increase upward here, so the centered slopes point into the light
-                // when they rise toward positive X or Z. Keep the flat-ground shade at 0.94.
-                const directional = (0.625 * (dx + dz) - 0.25) / Math.hypot(2, dx, dz);
+                const dx = (cornerHeights[index - stride] - cornerHeights[index + stride]) * 128;
+                const dz = (cornerHeights[index - 1] - cornerHeights[index + 1]) * 128;
+                const length = Math.trunc(Math.sqrt(dx * dx + dz * dz + 65536));
+                const nx = Math.trunc((dx << 8) / length);
+                const ny = Math.trunc(65536 / length);
+                const nz = Math.trunc((dz << 8) / length);
+                const directional = Math.trunc((-50 * nx - 10 * ny - 50 * nz) / TERRAIN_LIGHT_INTENSITY);
                 const occlusion = (shadows[index - stride] >> 2) + (shadows[index - 1] >> 2) +
                     (shadows[index + stride] >> 3) + (shadows[index + 1] >> 3) +
                     (shadows[index] >> 1);
-                lights[x * 65 + z] = Math.max(0, 1.065 + directional - occlusion / 96);
+                lights[x * 65 + z] = 96 + directional - occlusion;
             }
         }
         for (let x = 0; x < 64; x++) {
@@ -166,8 +179,6 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null,
                 const corner = x * 65 + z;
                 const corners = [corner, corner + 65, corner + 66, corner + 1];
                 const baseHsl = underlayCorners?.[corner];
-                const underlayShades = baseHsl == null ? null :
-                    corners.map(index => faceColor(underlayCorners[index] ?? baseHsl));
                 const hiddenFaces = [];
                 let hasFloor = false;
                 for (const face of TILE_FACES[shape + 1][rotation]) {
@@ -182,9 +193,15 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null,
                     const rgb = layer < 0
                         ? [color >> 16 & 255, color >> 8 & 255, color & 255].map(value => value / 255)
                         : [1, 1, 1];
-                    const shades = layer < 0 && !face.overlay ? underlayShades : null;
-                    const [sw, se, ne, nw] = corners.map((index, vertex) =>
-                        (shades?.[vertex] ?? rgb).map(channel => channel * lights[index]));
+                    const [sw, se, ne, nw] = corners.map(index => {
+                        const light = lights[index];
+                        if (layer < 0 && !face.overlay && baseHsl != null) {
+                            return terrainCornerColor(underlayCorners[index] ?? baseHsl, light);
+                        }
+                        // Older exports and RGB-only overlays use their authored RGB as the base.
+                        const brightness = clampModelLight(light) / 128;
+                        return rgb.map(channel => channel * brightness);
+                    });
                     for (let vertex = 0; vertex < face.corners.length; vertex++) {
                         const [u, v] = face.corners[vertex];
                         const [s, t] = face.samples[vertex];
@@ -207,7 +224,7 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null,
 
                 const tileHeights = [h00, h10, h11, h01];
                 const shadeAt = isShoreline(shape, colors[tile], floorTextures[tile], overlayTexture)
-                    ? (px, pz, y) => nearestBankColor(px, pz, y, scene.planes[mapLevel], lights, height, mapLevel, faceColor)
+                    ? (px, pz, y) => nearestBankColor(px, pz, y, scene.planes[mapLevel], lights, height, mapLevel, terrainCornerColor)
                     : undefined;
                 addHdTerrainGapTile(gapVertices, x, z, tileHeights,
                     terrainGapFaces(shape, rotation, hiddenFaces, hasFloor), shadeAt);
@@ -422,7 +439,7 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null,
                     const index = face[vertex];
                     const light = lighting(i / 4, index / 3);
                     const textureShade = clampModelLight(light) / 128;
-                    const litHsl = (packed & 0xff80) | clampModelLight(((packed & 127) * light) >> 7);
+                    const litHsl = adjustHslLight(packed, light);
                     // A negative red component marks packed HSL in the existing colour slot.
                     const shade = layer < 0 ? [-1 - (constantShade ? 128 : litHsl), 0, 0]
                         : [textureShade, textureShade, textureShade];
