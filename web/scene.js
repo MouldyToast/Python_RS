@@ -9,7 +9,7 @@ import { HEIGHT_MAP_GLSL } from "./render/shaders/includes/height-map.js";
 import { createHeightMapTexture } from "./render/WebGLMapSquare.js";
 import { collectBorderScenery } from "./rs/scene/SceneNormals.js";
 import {
-    actorHeading, actorPosition, moveActor, npcMovementTrack, npcSequenceClock, npcStandingTrack, samplePose, poseIndex,
+    actorHeading, actorPosition, animationTrack, moveActor, npcMovementTrack, npcSequenceClock, npcStandingTrack, samplePose, poseIndex,
 } from "./scene_actor.js";
 import { createNpcPoseCache, npcPoseFallback, trimInactiveNpcAnimations } from "./npc_pose_cache.js";
 import { actorGeometry, resolveScenery, squareHeight } from "./scene_geometry.js";
