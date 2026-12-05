@@ -25,7 +25,8 @@ function compose([rx, ry, rz, x, y, z, sx, sy, sz]) {
 }
 
 export class SkeletalSeq {
-    constructor({ parents, defaults, inverseBind, boneCurves, alphaCurves }) {
+    constructor({ baseId, parents, defaults, inverseBind, boneCurves, alphaCurves }) {
+        this.baseId = baseId;
         this.parents = parents;
         this.defaults = defaults;
         this.inverseBind = inverseBind;
@@ -41,11 +42,27 @@ export class SkeletalSeq {
             this.frames.set(tick, cached);
             return cached;
         }
-        const local = this.defaults.map((defaults, index) => {
+        const frame = this.poseAt(tick);
+        this.frames.set(tick, frame);
+        if (this.frames.size > FRAME_CACHE_SIZE) this.frames.delete(this.frames.keys().next().value);
+        return frame;
+    }
+    localAt(tick) {
+        return this.defaults.map((defaults, index) => {
             const curves = this.boneCurves[index];
             return compose(curves ? defaults.map((value, channel) =>
                 curves[channel] ? getCurveValue(curves[channel], tick) : value) : defaults);
         });
+    }
+
+    poseAt(tick, mask, match, overlay, overlayTick) {
+        const local = this.localAt(tick);
+        if (mask) {
+            const replacement = overlay ? overlay.localAt(overlayTick) : this.defaults.map(compose);
+            for (let index = 0; index < local.length; index++) {
+                if (mask.has(index) !== match) local[index] = replacement[index];
+            }
+        }
         const world = new Array(local.length);
         const worldFor = index => {
             if (world[index]) return world[index];
@@ -54,9 +71,7 @@ export class SkeletalSeq {
         };
         const matrices = this.inverseBind.map((inverse, index) => multiply(worldFor(index), inverse));
         const alphas = this.alphaCurves.map(([labels, curve]) => [labels, getCurveValue(curve, tick)]);
-        const frame = { matrices, alphas };
-        this.frames.set(tick, frame);
-        if (this.frames.size > FRAME_CACHE_SIZE) this.frames.delete(this.frames.keys().next().value);
-        return frame;
+        return { matrices, alphas };
     }
+
 }

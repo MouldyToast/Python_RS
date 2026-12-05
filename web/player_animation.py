@@ -58,6 +58,7 @@ def player_skeletal_sequence(cache, archives, skeletal_id):
     offset = 1 + 2 * len(types) + sum(map(len, labels))
     parents, defaults, inverse_bind = read_bind_pose(base, offset, pose_id)
     return encode({
+        "baseId": base_id,
         "parents": parents,
         "defaults": defaults,
         "inverseBind": inverse_bind,

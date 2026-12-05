@@ -54,6 +54,8 @@ def decode_sequence(sequence, playback=None):
             end = pos + 1 + sequence[pos]
             if playback is not None and opcode == 3:
                 playback["masks"] = list(sequence[pos + 1:end])
+            if playback is not None and opcode == 17:
+                playback["skeletalMasks"] = list(sequence[pos + 1:end])
             pos = end
         elif opcode in (12, 100):
             pos += 1 + 4 * sequence[pos]

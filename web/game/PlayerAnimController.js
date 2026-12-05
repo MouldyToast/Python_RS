@@ -127,11 +127,12 @@ export function createPlayerAnimController(seqTypeLoader) {
             }
         }
         const { frame, cycle, loops } = action;
-        if (sequence.skeletalDuration) return { seqId, skeletalId: sequence.skeletalId, frame };
+        if (sequence.skeletalDuration) return { seqId, skeletalId: sequence.skeletalId, frame,
+            masks: sequence.masks, skeletalMasks: sequence.skeletalMasks };
         const next = frame + 1 < count ? frame + 1 :
             sequence.frameStep > 0 && sequence.frameStep <= count && loops + 1 < maxLoops
                 ? count - sequence.frameStep : frame;
-        return { seqId, frame, masks: sequence.masks, frameId: sequence.frameIds[frame], nextId: sequence.frameIds[next],
+        return { seqId, frame, masks: sequence.masks, skeletalMasks: sequence.skeletalMasks, frameId: sequence.frameIds[frame], nextId: sequence.frameIds[next],
             alpha: Math.min(1, cycle / Math.max(1, sequence.frameLengths[frame])) };
     }
 
@@ -141,7 +142,8 @@ export function createPlayerAnimController(seqTypeLoader) {
             const action = sampleAction(actor, now);
             if (!action) return movement;
             const moving = now < actor.ends && (actor.gait === "walk" || actor.gait === "run");
-            return moving && action.masks?.length && movement?.frameId !== undefined
+            return moving && movement && (action.skeletalId === undefined ? action.masks?.length :
+                movement.skeletalId === undefined || action.skeletalMasks !== undefined)
                 ? { ...action, overlay: movement } : action;
         },
         retain(active) {

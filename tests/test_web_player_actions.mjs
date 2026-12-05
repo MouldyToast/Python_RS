@@ -39,3 +39,24 @@ test("moving actions keep unmasked groups and sample masked movement groups", as
     assert.deepEqual(operations, [[0, 0, 10], [1, 1, 11], "reset", [0, 0, 20], [1, 2, 22]]);
     assert.equal(controller.sample(actor, 600).overlay, undefined);
 });
+
+test("skeletal masks combine local bones before parent transforms and retain action alpha", async () => {
+    const { SkeletalSeq } = await import("../web/rs/model/skeletal/SkeletalSeq.js");
+    const identity = [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0];
+    const properties = {
+        baseId: 7, parents: [-1, 0],
+        defaults: [[0, 0, 0, 0, 0, 0, 1, 1, 1], [0, 0, 0, 0, 0, 0, 1, 1, 1]],
+        inverseBind: [identity, identity],
+    };
+    const curve = value => [false, [[0, value, 0, 0, 0, 0]]];
+    const action = new SkeletalSeq({ ...properties, boneCurves: { 0: { 3: curve(8) }, 1: { 3: curve(9) } },
+        alphaCurves: [[[0], curve(0.5)]] });
+    const movement = new SkeletalSeq({ ...properties, boneCurves: { 0: { 3: curve(30) }, 1: { 3: curve(4) } },
+        alphaCurves: [[[0], curve(0.25)]] });
+    const pose = action.poseAt(0, new Set([1]), false, movement, 0);
+    assert.equal(pose.matrices[0][9], 8);
+    assert.equal(pose.matrices[1][9], 12);
+    assert.deepEqual(pose.alphas, [[[0], 0.5]]);
+    assert.equal(action.frameAt(0).matrices[1][9], 17);
+    assert.equal(movement.frameAt(0).matrices[1][9], 34);
+});

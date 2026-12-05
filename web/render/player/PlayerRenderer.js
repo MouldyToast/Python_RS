@@ -1,6 +1,6 @@
 import { createPlayerAnimController } from "../../game/PlayerAnimController.js";
 import { animationModel, copyAnimated } from "../../rs/model/ModelAnimation.js";
-import { animateInterleavedFrames } from "../../rs/model/seq/FrameInterpolation.js";
+import { animateFrame, animateInterleavedFrames } from "../../rs/model/seq/FrameInterpolation.js";
 import { createPlayerSequenceLoaders } from "../../rs/model/seq/SeqFrameLoader.js";
 import { actorGeometry } from "../../scene_geometry.js";
 import { LabelPose, LabelRig, restMeshLabels } from "./LabelPose.js";
@@ -130,18 +130,22 @@ export function createPlayerRenderer({
 
     function drawGroup(base, sample) {
         if (!sample || !base?.models) return;
-        if (sample.skeletalId !== undefined) {
-            const sequence = skeletalSeqLoader.load(sample.skeletalId);
-            if (!sequence || !base.models.some(model => model.hasBoneWeights ||
-                sequence.alphaCurves.some(([labels]) => labels.some(label => model.faceLabels[label]?.length)))) return;
-            const key = `${base.appearance}|skeletal|${sample.skeletalId}|${sample.frame}`;
-            return { key, base, skeletal: sequence.frameAt(sample.frame) };
-        }
-        const primary = loadFrameSample(sample);
+        const primary = loadSample(sample);
         if (!primary) return;
-        const overlay = sample.overlay && loadFrameSample(sample.overlay);
+        let overlay = sample.overlay && loadSample(sample.overlay);
+        if (primary.sequence && overlay?.sequence &&
+            primary.sequence.baseId !== overlay.sequence.baseId) overlay = undefined;
+        if (primary.sequence && !overlay && !base.models.some(model => model.hasBoneWeights ||
+            primary.sequence.alphaCurves.some(([labels]) => labels.some(label => model.faceLabels[label]?.length)))) return;
         const key = [base.appearance, primary.key, overlay?.key].join("|");
-        return { ...primary, key, base, overlay, masks: sample.masks };
+        return { ...primary, key, base, overlay, masks: sample.masks, skeletalMasks: sample.skeletalMasks };
+    }
+
+    function loadSample(sample) {
+        if (sample.skeletalId === undefined) return loadFrameSample(sample);
+        const sequence = skeletalSeqLoader.load(sample.skeletalId);
+        if (!sequence) return;
+        return { sequence, tick: sample.frame, key: `skeletal|${sample.seqId}|${sample.frame}` };
     }
 
     function loadFrameSample(sample) {
@@ -156,7 +160,7 @@ export function createPlayerRenderer({
 
     function poseFor(group) {
         const { key, base, frame } = group;
-        if (!base.rig || !frame) return;
+        if (!base.rig || !frame || group.overlay?.sequence) return;
         if (poseCache.has(key)) {
             const cached = poseCache.get(key);
             poseCache.delete(key);
@@ -173,17 +177,35 @@ export function createPlayerRenderer({
 
     // TSPS dynamicUpdateBuffersFor: upload and cache only the requested CPU pose.
     function dynamicUpdateBuffersFor(group) {
-        const { key, base, skeletal } = group;
+        const { key, base, sequence, tick, overlay, skeletalMasks } = group;
         const cached = geometryCache.get(key);
         if (cached) {
             geometryCache.delete(key);
             geometryCache.set(key, cached);
             return cached;
         }
+        const mask = skeletalMasks && new Set(skeletalMasks);
+        let skeletal;
+        if (sequence) {
+            skeletal = overlay && mask
+                ? sequence.poseAt(tick, mask, false, overlay.sequence, overlay.tick)
+                : sequence.frameAt(tick);
+        } else if (overlay?.sequence) {
+            const pose = mask ? overlay.sequence.poseAt(overlay.tick, mask, true)
+                : overlay.sequence.frameAt(overlay.tick);
+            skeletal = { matrices: pose.matrices, alphas: [] };
+        }
         const meshes = base.models.map(model => {
             const animated = copyAnimated(model);
             if (skeletal) animated.animateSkeletal(skeletal);
-            else animateInterleavedFrames(animated, group);
+            if (sequence && overlay?.frame) {
+                const selected = group.masks?.length ? new Set(group.masks) : undefined;
+                animateFrame(animated, overlay.frame, overlay.next, overlay.blend, selected, true);
+            } else if (overlay?.sequence && !sequence) {
+                animateFrame(animated, group.frame, group.next, group.blend, new Set(group.masks), false);
+            } else if (!sequence) {
+                animateInterleavedFrames(animated, group);
+            }
             return animated.finish();
         });
         const geometry = actorGeometry(meshes, undefined, undefined,
