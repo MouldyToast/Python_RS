@@ -1,7 +1,7 @@
 import { mergeSceneNormals, scenerySharesNormals } from "./rs/scene/SceneNormals.js";
 import { TILE_FACES } from "./floor.js";
 import { embeddedWallDecorationShift, wallDecorationNudge, wallDecorationOffset } from "./rs/scene/WallDecorationOffset.js";
-import { addHdTerrainGapTile, terrainGapFaces } from "./render/loader/HdTerrainGaps.js";
+import { addHdTerrainGapTile, terrainGapFaces, nearestBankColor, isShoreline } from "./render/loader/HdTerrainGaps.js";
 
 const DIAGONAL_ROTATION = 46340 / 65536;
 const TEXTURE_SEAM_EDGES = [[1, 0], [2, 1], [0, 2], [0, 1], [1, 2], [2, 0]];
@@ -125,10 +125,13 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null,
     const vertices = [];
     const bridgeFlags = scene.planes[1]?.renderFlags;
     const cornerSamplers = new Map();
+    const gapVertices = [];
     const floorLevels = onlyPlacement !== null ? [] : [level];
-    if (floorLevels.length && level < 3 && Object.values(bridgeFlags ?? {}).some(flags => flags & 2)) {
+    if (floorLevels.length && level < 3 && Object.values(bridgeFlags ?? {}).some(flags => flags & (level === 0 ? 10 : 2))) {
         floorLevels.push(level + 1);
     }
+    // Draw the bridge surface before its linked ground when their heights coincide.
+    if (level === 0) floorLevels.reverse();
     for (const mapLevel of floorLevels) {
         const { heights, colors, underlayCorners, floorTextures, overlays,
             shadowCorners, wallShadowCorners } = scene.planes[mapLevel];
@@ -166,7 +169,9 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null,
             for (let z = 0; z < 64; z++) {
                 const tile = x * 64 + z;
                 const onBridge = Boolean(bridgeFlags?.[tile] & 2);
-                if (mapLevel !== level ? !onBridge : level > 0 && onBridge) continue;
+                const forcedGround = Boolean(bridgeFlags?.[tile] & 8);
+                if (mapLevel !== level ? !onBridge && !(level === 0 && forcedGround)
+                    : level > 0 && (onBridge || (level === 1 && forcedGround))) continue;
                 const overlay = overlays[tile];
                 const [overlayColor, overlayTexture, shape, rotation] = overlay ?? [null, null, -1, 0];
                 const index = (x + 1) * stride + z + 1;
@@ -178,16 +183,16 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null,
                 const underlayShades = baseHsl == null ? null :
                     corners.map(index => faceColor(underlayCorners[index] ?? baseHsl));
                 const hiddenFaces = [];
-                let hasVisibleFloor = false;
+                let hasFloor = false;
                 for (const face of TILE_FACES[shape + 1][rotation]) {
                     const layer = layers.get(face.overlay ? overlayTexture : floorTextures[tile]) ?? -1;
                     const color = face.overlay ? overlayColor : colors[tile];
-                    if (layer < 0 && color === null) {
-                        // A valid texture can be awaiting a GPU layer. It is not an authored gap.
-                        if ((face.overlay ? overlayTexture : floorTextures[tile]) == null) hiddenFaces.push(face);
+                    const hasMaterial = color != null || (face.overlay ? overlayTexture : floorTextures[tile]) != null;
+                    hasFloor ||= hasMaterial;
+                    if (layer < 0 && color == null) {
+                        if (!hasMaterial) hiddenFaces.push(face);
                         continue;
                     }
-                    hasVisibleFloor = true;
                     const rgb = layer < 0
                         ? [color >> 16 & 255, color >> 8 & 255, color & 255].map(value => value / 255)
                         : [1, 1, 1];
@@ -204,15 +209,27 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null,
                         vertices.push(x + u - 32, h - 1.5, z + v - 32, ...shade, u, v, layer);
                     }
                 }
-                if (level === 0 && hiddenFaces.length && (mapLevel === 0 || hasVisibleFloor)) {
-                    addHdTerrainGapTile(vertices, x, z, [h00, h10, h11, h01],
-                        terrainGapFaces(shape, rotation, hiddenFaces, hasVisibleFloor));
+                if (level !== 0 || !hiddenFaces.length) continue;
+                if (mapLevel === 1 && (!onBridge || (shape <= 0 && !hasFloor))) continue;
+                if (mapLevel === 0 && onBridge) {
+                    const bridge = scene.planes[1];
+                    const [color, texture, bridgeShape] = bridge.overlays[tile] ?? [];
+                    if (bridgeShape > 0 || color != null || texture != null ||
+                        (bridgeShape == null && (bridge.colors[tile] != null || bridge.floorTextures[tile] != null))) continue;
                 }
+
+                const tileHeights = [h00, h10, h11, h01];
+                const shadeAt = isShoreline(shape, colors[tile], floorTextures[tile], overlayTexture)
+                    ? (px, pz, y) => nearestBankColor(px, pz, y, scene.planes[mapLevel], lights, height, mapLevel, faceColor)
+                    : undefined;
+                addHdTerrainGapTile(gapVertices, x, z, tileHeights,
+                    terrainGapFaces(shape, rotation, hiddenFaces, hasFloor), shadeAt);
             }
         }
         cornerSamplers.set(mapLevel, (x, z) => x >= -1 && x <= 65 && z >= -1 && z <= 65
             ? cornerHeights[(x + 1) * stride + z + 1] : height(x, z, mapLevel));
     }
+    for (const value of gapVertices) vertices.push(value);
     const terrainEnd = vertices.length;
     const translucentVertices = [];
     const translucentLocations = [];

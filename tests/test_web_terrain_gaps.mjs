@@ -1,0 +1,67 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import { makeGeometry } from "../web/scene_geometry.js";
+
+const x = 21;
+const z = 15;
+const tile = x * 64 + z;
+
+function plane() {
+    return {
+        heights: Array(4096).fill(0), colors: Array(4096).fill(null),
+        floorTextures: {}, overlays: {}, renderFlags: {}, locations: [],
+    };
+}
+
+function tileTriangles(planes, layers = new Map(), level = 0) {
+    const { geometry, terrainEnd } = makeGeometry({ planes }, level, layers, () => 0);
+    const triangles = [];
+    for (let start = 0; start < terrainEnd; start += 27) {
+        const cx = (geometry[start] + geometry[start + 9] + geometry[start + 18]) / 3 + 32;
+        const cz = (geometry[start + 2] + geometry[start + 11] + geometry[start + 20]) / 3 + 32;
+        if (Math.floor(cx) !== x || Math.floor(cz) !== z) continue;
+        triangles.push(geometry.subarray(start, start + 27));
+    }
+    return triangles;
+}
+
+function isBlack(triangle) {
+    return [3, 4, 5, 12, 13, 14, 21, 22, 23].every(index => triangle[index] === 0);
+}
+
+test("bridge surface covers a magenta gap on linked ground", () => {
+    const ground = plane();
+    const bridge = plane();
+    ground.colors[tile] = 0x3d2b0b;
+    ground.overlays[tile] = [null, null, 1, 2];
+    bridge.overlays[tile] = [0x505050, null, 0, 0];
+    bridge.renderFlags[tile] = 2;
+
+    const triangles = tileTriangles([ground, bridge]);
+    assert.equal(triangles.length, 3);
+    assert.ok(triangles.every(triangle => !isBlack(triangle)));
+});
+
+test("shaped water takes dry bank colours while retaining its water triangles", () => {
+    const ground = plane();
+    const upper = plane();
+    ground.overlays[tile] = [null, 1, 9, 1];
+    ground.overlays[tile - 64] = [0x6d5b2b, null, 0, 0];
+    ground.colors[tile - 1] = 0x654d0b;
+    ground.colors[tile + 1] = 0x654d0b;
+    upper.overlays[tile] = [0x6d5b2b, null, 10, 1];
+    upper.renderFlags[tile] = 8;
+
+    const triangles = tileTriangles([ground, upper], new Map([[1, 0]]));
+    assert.equal(triangles.length, 9);
+    assert.equal(triangles.filter(triangle => triangle[8] === 0).length, 3);
+    assert.ok(triangles.every(triangle => !isBlack(triangle)));
+    assert.equal(tileTriangles([ground, upper], new Map(), 1).length, 0);
+});
+
+test("an empty ground tile still receives a black cap", () => {
+    const triangles = tileTriangles([plane()]);
+    assert.equal(triangles.length, 2);
+    assert.ok(triangles.every(isBlack));
+});

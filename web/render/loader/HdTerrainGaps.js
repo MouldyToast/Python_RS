@@ -1,18 +1,67 @@
 import { TILE_FACES } from "../../floor.js";
 
-// TSPS emits black geometry for hidden ground faces and empty ground tiles.
-export function addHdTerrainGapTile(vertices, x, z, heights, hiddenFaces) {
-    const [sw, se, ne, nw] = heights;
+const WATER_TEXTURES = new Set([1, 25, 91, 208]);
+
+export function isShoreline(shape, underlayColor, underlayTexture, overlayTexture) {
+    return shape > 0 && underlayColor == null && underlayTexture == null &&
+        (WATER_TEXTURES.has(overlayTexture) || (overlayTexture >= 130 && overlayTexture <= 189));
+}
+
+function interpolateCorners([sw, se, ne, nw], s, t) {
+    return (sw * (1 - s) + se * s) * (1 - t) + (nw * (1 - s) + ne * s) * t;
+}
+
+// TSPS's shoreline pass takes colours from nearby authored dry faces on the same plane.
+export function nearestBankColor(px, pz, y, plane, lights, height, mapLevel, faceColor) {
+    let best;
+    let bestDistance = Infinity;
+    for (let x = Math.max(0, Math.ceil(px - 2)); x <= Math.min(63, Math.floor(px + 1)); x++) {
+        for (let z = Math.max(0, Math.ceil(pz - 2)); z <= Math.min(63, Math.floor(pz + 1)); z++) {
+            const tile = x * 64 + z;
+            const [overlayColor, overlayTexture, shape, rotation] = plane.overlays[tile] ?? [null, null, -1, 0];
+            const first = x * 65 + z;
+            const corners = [first, first + 65, first + 66, first + 1];
+            const heights = [height(x, z, mapLevel), height(x + 1, z, mapLevel),
+                height(x + 1, z + 1, mapLevel), height(x, z + 1, mapLevel)];
+            for (const face of TILE_FACES[shape + 1][rotation]) {
+                const color = face.overlay ? overlayColor : plane.colors[tile];
+                const texture = face.overlay ? overlayTexture : plane.floorTextures[tile];
+                if (color == null || texture != null) continue;
+                const hsl = face.overlay ? undefined : plane.underlayCorners?.[first];
+                const rgb = [color >> 16 & 255, color >> 8 & 255, color & 255].map(value => value / 255);
+                const shades = corners.map(index => {
+                    const shade = hsl == null ? rgb : faceColor(plane.underlayCorners[index] ?? hsl);
+                    return shade.map(channel => channel * lights[index]);
+                });
+                for (const [i, [u, v]] of face.corners.entries()) {
+                    const planar = (x + u - px) ** 2 + (z + v - pz) ** 2;
+                    if (planar > 1) continue;
+                    const [s, t] = face.samples[i];
+                    const distance = planar + (interpolateCorners(heights, s, t) - y) ** 2;
+                    if (distance >= bestDistance) continue;
+                    bestDistance = distance;
+                    best = rgb.map((_, channel) => interpolateCorners(shades.map(shade => shade[channel]), s, t));
+                }
+            }
+        }
+    }
+    return best;
+}
+
+export function addHdTerrainGapTile(vertices, x, z, heights, hiddenFaces, shadeAt) {
     for (const face of hiddenFaces) {
-        for (const [index, [u, v]] of face.corners.entries()) {
-            const [s, t] = face.samples[index];
-            const height = (sw * (1 - s) + se * s) * (1 - t) + (nw * (1 - s) + ne * s) * t;
-            vertices.push(x + u - 32, height - 1.5, z + v - 32, 0, 0, 0, u, v, -1);
+        const points = face.corners.map(([u, v], index) => {
+            const height = interpolateCorners(heights, ...face.samples[index]);
+            return { u, v, height, shade: face.overlay ? undefined : shadeAt?.(x + u, z + v, height) };
+        });
+        const recovered = points.every(point => point.shade);
+        for (const { u, v, height, shade } of points) {
+            vertices.push(x + u - 32, height - 1.5, z + v - 32, ...(recovered ? shade : [0, 0, 0]), u, v, -1);
         }
     }
 }
 
-export function terrainGapFaces(shape, rotation, faces, hasVisibleFloor) {
+export function terrainGapFaces(shape, rotation, faces, hasFloor) {
     if (shape > 0) return faces;
-    return hasVisibleFloor ? [] : TILE_FACES[0][rotation];
+    return hasFloor ? [] : TILE_FACES[0][rotation];
 }
