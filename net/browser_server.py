@@ -52,6 +52,10 @@ ASSETS = {
     "/rs/model/SceneryLighting.js": ("rs/model/SceneryLighting.js", "text/javascript; charset=utf-8"),
     "/rs/scene/SceneNormals.js": ("rs/scene/SceneNormals.js", "text/javascript; charset=utf-8"),
     "/rs/scene/WallDecorationOffset.js": ("rs/scene/WallDecorationOffset.js", "text/javascript; charset=utf-8"),
+    "/game/scene/ActorFootprint.js": ("game/scene/ActorFootprint.js", "text/javascript; charset=utf-8"),
+    "/game/scene/PlaneResolver.js": ("game/scene/PlaneResolver.js", "text/javascript; charset=utf-8"),
+    "/render/shaders/includes/height-map.js": ("render/shaders/includes/height-map.js", "text/javascript; charset=utf-8"),
+    "/game/scene/BridgeHeightSampler.js": ("game/scene/BridgeHeightSampler.js", "text/javascript; charset=utf-8"),
     "/game/scene/TileSurface.js": ("game/scene/TileSurface.js", "text/javascript; charset=utf-8"),
     "/render/loader/SdMapDataLoader.js": ("render/loader/SdMapDataLoader.js", "text/javascript; charset=utf-8"),
     "/render/WebGLMapSquare.js": ("render/WebGLMapSquare.js", "text/javascript; charset=utf-8"),
@@ -450,7 +454,7 @@ class CacheScenes:
         sequences = npc_movement_sequences(movement_type)
         fields = (npc.models, npc.size, npc.resize_h, npc.resize_v, npc.recol_s, npc.recol_d, npc.ambient, npc.contrast,
                   sequences)
-        key = f"npc:{type_id}:" + json.dumps(fields, separators=(",", ":"))
+        key = f"npc:v2:{type_id}:" + json.dumps(fields, separators=(",", ":"))
         return self._cached_asset(key, self._build_npc, npc, sequences)
 
     def _cached_npc_animations(self, type_id, parent_id=None):
@@ -592,7 +596,7 @@ class CacheScenes:
             meshes = self._npc_meshes(cache, npc)
             if not meshes:
                 return None
-            data = {"size": npc.size, "scale": [npc.resize_h, npc.resize_v],
+            data = {"size": npc.size, "footprintSize": npc.footprint_size, "scale": [npc.resize_h, npc.resize_v],
                     "recolor": dict(zip(npc.recol_s, npc.recol_d)), "meshes": meshes,
                     "ambient": npc.ambient, "contrast": npc.contrast,
                     "animated": bool(sequences)}

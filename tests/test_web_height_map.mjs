@@ -1,3 +1,4 @@
+import { sampleActorStandingHeightForWorldTile } from "../web/game/scene/BridgeHeightSampler.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
@@ -36,4 +37,15 @@ test("height maps retain original height planes and use linked tile surfaces acr
     assert.equal(sample(0, 64, 3), 58);
     assert.equal(sample(4, 64, 3), TILE_SURFACE_PLAIN);
     assert.equal(sample(4, -1, 3), TILE_SURFACE_NONE);
+});
+
+test("camera grounding follows the shader's plain-tile split and highest footprint sample", () => {
+    const heights = new Int16Array(76 * 76 * HEIGHT_MAP_LAYERS);
+    heights[6 * 76 + 7] = 16;
+    heights[4 * 76 * 76 + 6 * 76 + 6] = TILE_SURFACE_PLAIN;
+    const square = { x: 0, z: 0, heightMapTextureData: heights };
+    assert.equal(sampleActorStandingHeightForWorldTile(square, 0, 0.5, 0.5, 0), 0.5);
+    assert.equal(sampleActorStandingHeightForWorldTile(square, 0, 0.5, 0.5, 32), 0.75);
+    heights[4 * 76 * 76 + 6 * 76 + 6] = TILE_SURFACE_SHAPED;
+    assert.equal(sampleActorStandingHeightForWorldTile(square, 0, 0.5, 0.5, 0), 0.25);
 });

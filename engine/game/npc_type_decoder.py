@@ -60,6 +60,7 @@ class NpcTypeData:
     head_icon_graphic: list = field(default_factory=list)  # [(graphic, index), ...]
     turn_speed: int = 32
     overlay_height: int = -1
+    footprint_size: int = -1
     # recolour / retexture
     recol_s: list = field(default_factory=list)   # [(src, dst), ...]
     recol_d: list = field(default_factory=list)
@@ -326,6 +327,8 @@ def decode_npc(npc_id: int, data: bytes) -> NpcTypeData:
             t.low_priority_ops = True
         elif op == 124:
             t.overlay_height, pos = _read_u16(data, pos)
+        elif op == 126:
+            t.footprint_size, pos = _read_u16(data, pos)
 
         # --- Server-side opcodes 200-216 ---
         elif op == 200:

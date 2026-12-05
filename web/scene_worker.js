@@ -270,7 +270,7 @@ self.onmessage = async ({ data: { id, operation, payload } }) => {
             if (model) {
                 const geometry = actorGeometry(model.meshes, model.scale, model.recolor, model);
                 if (model.animated) actors.set(actor, model);
-                result = { geometry, size: model.size, animated: model.animated };
+                result = { geometry, size: model.size, footprintSize: model.footprintSize, animated: model.animated };
                 transfer = [geometry.buffer];
             }
         } else if (operation === "square") {
