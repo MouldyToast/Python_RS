@@ -1,6 +1,6 @@
 import { sceneryModelLights } from "./rs/model/SceneryLighting.js";
 import { mergeSceneNormals, scenerySharesNormals } from "./rs/scene/SceneNormals.js";
-import { blendLight, clampFloorLight, floorRgbToHsl, floorSampleColor, TILE_FACES } from "./floor.js";
+import { TILE_FACES } from "./floor.js";
 import { embeddedWallDecorationShift, wallDecorationNudge, wallDecorationOffset } from "./rs/scene/WallDecorationOffset.js";
 import { addHdTerrainGapTile, terrainGapFaces, nearestBankColor, isShoreline, findSceneryCutouts, linkedWaterFillsGap } from "./render/loader/HdTerrainGaps.js";
 
@@ -89,6 +89,14 @@ function clampModelLight(light) {
     return Math.max(2, Math.min(126, Math.floor(light)));
 }
 
+function adjustHslLight(packed, light) {
+    return (packed & 0xff80) | clampModelLight(((packed & 127) * light) >> 7);
+}
+
+function terrainCornerColor(packed, light) {
+    return faceColor(adjustHslLight(packed, light));
+}
+
 // Scene.calculateTileLights uses signed cache heights and truncates before adding ambient.
 const TERRAIN_LIGHT_INTENSITY = (Math.trunc(Math.hypot(50, 10, 50)) * 768) >> 8;
 
@@ -174,30 +182,34 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null,
                 const hiddenFaces = [];
                 let hasFloor = false;
                 for (const face of TILE_FACES[shape + 1][rotation]) {
-                    const texture = face.overlay ? overlayTexture : floorTextures[tile];
-                    const layer = layers.get(texture) ?? -1;
+                    const layer = layers.get(face.overlay ? overlayTexture : floorTextures[tile]) ?? -1;
                     const color = face.overlay ? overlayColor : colors[tile];
-                    const hasMaterial = color != null || texture != null;
+                    const hasMaterial = color != null || (face.overlay ? overlayTexture : floorTextures[tile]) != null;
                     hasFloor ||= hasMaterial;
                     if (layer < 0 && color == null) {
                         if (!hasMaterial) hiddenFaces.push(face);
                         continue;
                     }
-                    // TSPS's native path uses one blended underlay HSL for the entire tile.
-                    // Interpolating packed values across hues crosses unrelated palette rows.
-                    const hsl = layer < 0 ? (face.overlay ? null : baseHsl) ?? floorRgbToHsl(color) : null;
-                    const shades = corners.map(index => {
+                    const rgb = layer < 0
+                        ? [color >> 16 & 255, color >> 8 & 255, color & 255].map(value => value / 255)
+                        : [1, 1, 1];
+                    const [sw, se, ne, nw] = corners.map(index => {
                         const light = lights[index];
-                        if (layer >= 0) return clampFloorLight(light);
-                        return blendLight(hsl, light);
+                        if (layer < 0 && !face.overlay && baseHsl != null) {
+                            return terrainCornerColor(underlayCorners[index] ?? baseHsl, light);
+                        }
+                        // Older exports and RGB-only overlays use their authored RGB as the base.
+                        const brightness = clampModelLight(light) / 128;
+                        return rgb.map(channel => channel * brightness);
                     });
                     for (let vertex = 0; vertex < face.corners.length; vertex++) {
                         const [u, v] = face.corners[vertex];
                         const [s, t] = face.samples[vertex];
                         const h = (h00 * (1 - s) + h10 * s) * (1 - t) + (h01 * (1 - s) + h11 * s) * t;
-                        const shade = floorSampleColor(shades, s, t);
-                        const colorValue = layer < 0 ? [-1 - shade, 0, 0] : [shade / 128, shade / 128, shade / 128];
-                        vertices.push(x + u - 32, h - 1.5, z + v - 32, ...colorValue, u, v, layer);
+                        const shade = sw.map((channel, index) =>
+                            (channel * (1 - s) + se[index] * s) * (1 - t) +
+                            (nw[index] * (1 - s) + ne[index] * s) * t);
+                        vertices.push(x + u - 32, h - 1.5, z + v - 32, ...shade, u, v, layer);
                     }
                 }
                 if (level !== 0 || !hiddenFaces.length || sceneryCutouts.has(mapLevel * 4096 + tile)) continue;
@@ -212,7 +224,7 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null,
 
                 const tileHeights = [h00, h10, h11, h01];
                 const shadeAt = isShoreline(shape, colors[tile], floorTextures[tile], overlayTexture)
-                    ? (px, pz, y) => nearestBankColor(px, pz, y, scene.planes[mapLevel], lights, height, mapLevel, faceColor)
+                    ? (px, pz, y) => nearestBankColor(px, pz, y, scene.planes[mapLevel], lights, height, mapLevel, terrainCornerColor)
                     : undefined;
                 addHdTerrainGapTile(gapVertices, x, z, tileHeights,
                     terrainGapFaces(shape, rotation, hiddenFaces, hasFloor), shadeAt);
@@ -427,7 +439,7 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null,
                     const index = face[vertex];
                     const light = lighting(i / 4, index / 3);
                     const textureShade = clampModelLight(light) / 128;
-                    const litHsl = blendLight(packed, light);
+                    const litHsl = adjustHslLight(packed, light);
                     // A negative red component marks packed HSL in the existing colour slot.
                     const shade = layer < 0 ? [-1 - (constantShade ? 128 : litHsl), 0, 0]
                         : [textureShade, textureShade, textureShade];

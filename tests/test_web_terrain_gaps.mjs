@@ -132,7 +132,7 @@ test("terrain uses native integer light and weighted occlusion across a square e
     assert.equal(cornerShade(slope), (112 - 12 - 5 - 3 - 4 - 7) / 128);
 });
 
-test("native shaped tiles keep one palette row per material under changing corner light", () => {
+test("shaped terrain smoothly blends underlay corner colours and preserves authored overlay RGB", () => {
     const ground = plane();
     ground.colors[tile] = 0x404040;
     ground.overlays[tile] = [0x808080, null, 2, 0];
@@ -144,16 +144,20 @@ test("native shaped tiles keep one palette row per material under changing corne
     ground.underlayCorners[southWest + 1] = (18 << 10) | 80;
     ground.underlayCorners[southWest + 66] = (4 << 10) | 96;
 
-    const northEdge = new Set();
-    const paletteRows = new Set();
+    const northEdge = new Map();
     for (const triangle of tileTriangles([ground])) {
         for (let i = 0; i < triangle.length; i += 9) {
-            const hsl = -1 - triangle[i + 3];
-            paletteRows.add(hsl & 0xff80);
-            if (triangle[i] === x - 31.5 && triangle[i + 2] === z - 31) northEdge.add(hsl);
+            const rgb = [...triangle.subarray(i + 3, i + 6)];
+            assert.ok(rgb.every(channel => channel >= 0 && channel <= 1));
+            if (triangle[i] === x - 31.5 && triangle[i + 2] === z - 31) {
+                northEdge.set(rgb.join(","), rgb);
+            }
         }
     }
-    // NW and NE lights are 68 and 76. Only lightness changes within each material.
-    assert.deepEqual(paletteRows, new Set([underlayRow, 0]));
-    assert.deepEqual(northEdge, new Set([underlayRow | 54, 36]));
+    // NW and NE lights are 68 and 76. The gray overlay keeps its authored RGB.
+    const gray = Math.fround((128 / 255) * (72 / 128));
+    assert.ok(northEdge.delete([gray, gray, gray].join(",")));
+    assert.equal(northEdge.size, 1);
+    const [underlay] = northEdge.values();
+    assert.notEqual(underlay[0], underlay[1]);
 });
