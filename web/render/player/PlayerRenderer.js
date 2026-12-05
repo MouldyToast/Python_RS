@@ -1,3 +1,4 @@
+import { getCacheKey } from "../../rs/config/player/PlayerAppearance.js";
 import { withActionSeqHandItems } from "../../rs/config/player/Equipment.js";
 import { createPlayerAnimController } from "../../game/PlayerAnimController.js";
 import { animationModel, copyAnimated } from "../../rs/model/ModelAnimation.js";
@@ -95,7 +96,7 @@ export function createPlayerRenderer({
         void loadBaseForAppearance(key, pending);
     }
 
-    function resolveRenderableAppearance(player, key = player.equipment ?? DEFAULT_APPEARANCE) {
+    function resolveRenderableAppearance(player, key = getCacheKey(player)) {
         const previous = lastRenderableAppearance.get(player.id);
         const last = previous?.name === player.name ? previous?.base : undefined;
         const base = ensureBaseForAppearance(key) ??
@@ -120,11 +121,11 @@ export function createPlayerRenderer({
         }
         for (const [id, sampled] of sampledAppearance) {
             const player = active.get(id);
-            if (player && player.name === sampled.name && player.equipment === sampled.equipment) visible.add(sampled.key);
+            if (player && player.name === sampled.name && getCacheKey(player) === sampled.wornKey) visible.add(sampled.key);
             else sampledAppearance.delete(id);
         }
         for (const player of active.values()) {
-            const key = player.equipment ?? DEFAULT_APPEARANCE;
+            const key = getCacheKey(player);
             visible.add(key);
             ensureBaseForAppearance(key);
         }
@@ -230,8 +231,8 @@ export function createPlayerRenderer({
             const groups = new Map();
             for (const player of players) {
                 const action = animationController.sampleAction(player, now) ?? null;
-                const key = withActionSeqHandItems(player.equipment ?? DEFAULT_APPEARANCE, action);
-                sampledAppearance.set(player.id, { name: player.name, equipment: player.equipment, key });
+                const key = getCacheKey(player, withActionSeqHandItems(player.equipment ?? DEFAULT_APPEARANCE, action));
+                sampledAppearance.set(player.id, { name: player.name, wornKey: getCacheKey(player), key });
                 const base = resolveRenderableAppearance(player, key);
                 const sample = animate ? animationController.sample(player, now, action) : undefined;
                 const group = drawGroup(base, sample);

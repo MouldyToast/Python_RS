@@ -188,10 +188,11 @@ def default_avatar(cache, config_index, *, include_skins=False):
     return player_model(cache, kits, PlayerInfoState.DEFAULT_IDENTKIT, include_skins=include_skins)
 
 
-def player_model(cache, kits, kit_ids, equipment=(), *, include_skins=False):
+def player_model(cache, kits, kit_ids, equipment=(), *, include_skins=False, gender=0, colors=(0,) * 5):
     from web.player_model import compose_player_model
 
-    return compose_player_model(cache, kits, kit_ids, equipment, load_mesh, include_skins=include_skins)
+    return compose_player_model(cache, kits, kit_ids, equipment, load_mesh, include_skins=include_skins,
+                                gender=gender, colors=colors)
 
 
 class SceneBuilder:

@@ -7,6 +7,26 @@ from web.export_scene import default_avatar
 
 
 class PlayerRenderLayerTests(unittest.TestCase):
+    def test_native_appearance_and_browser_snapshot_share_the_design(self):
+        from types import SimpleNamespace
+        from net.browser_server import browser_player_position
+
+        info = PlayerInfoState(1)
+        session = SimpleNamespace(player_info_state=info, cur_x=0, cur_z=0, cur_level=0)
+        self.assertNotIn("design", browser_player_position(session, 0))
+        kits = (45, -1, 56, 61, 67, 70, 79)
+        colors = (1, 2, 3, 4, 5)
+        info.needs_appearance = False
+        info.set_design(1, kits, colors)
+        self.assertTrue(info.needs_appearance)
+        appearance = info._build_appearance()
+        expected_slots = b"".join(struct.pack(">H", kits[part] + 256)
+                                  if part >= 0 and kits[part] >= 0 else b"\x00"
+                                  for part in info.IDENTKIT_SLOT_LIST)
+        self.assertTrue(appearance.startswith(b"\x01\xff\xff" + expected_slots * 2 + bytes(colors)))
+        self.assertEqual(browser_player_position(session, 0)["design"],
+                         "1~45,-1,56,61,67,70,79~1,2,3,4,5")
+
     def test_iron_platebody_uses_ordered_cache_recolors(self):
         from web.player_model import recolor_mesh
 

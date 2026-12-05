@@ -236,3 +236,22 @@ test("action hand models respect delay, cancellation and late base completion fo
     assert.deepEqual(actors.map(actor => actor.equipment), [equipment, equipment]);
     renderer.dispose();
 });
+
+test("players with identical gear keep distinct designs during stationary updates and actions", async () => {
+    const { getCacheKey } = await import("../web/rs/config/player/PlayerAppearance.js");
+    const { withActionSeqHandItems } = await import("../web/rs/config/player/Equipment.js");
+    const { renderer, finish, requests } = rendererFixture();
+    const tile = { x: 64, z: 64, level: 0 };
+    const local = moveActor(undefined, { ...tile, id: 0 }, 0, false);
+    const design = "1~45,296,56,61,67,70,79~1,1,1,1,1";
+    const remote = moveActor({ ...local, id: 1 }, { ...tile, design }, 20, false);
+    renderer.update(local, new Map([[remote.id, remote]]));
+    assert.ok(requests.has("default"));
+    assert.ok(requests.has("default~" + design));
+    await finish("default~" + design);
+    assert.equal(renderer.resolveRenderableAppearance(remote).appearance, "default~" + design);
+    const held = withActionSeqHandItems("default", { sequence: { rightHandItem: 815 } });
+    assert.equal(getCacheKey(remote, held), held + "~" + design);
+    assert.equal(getCacheKey(moveActor(remote, tile, 40, false)), "default");
+    renderer.dispose();
+});

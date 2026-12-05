@@ -28,6 +28,7 @@ from api.combat.combat_commons.bas_anim_data import resolve_bas
 from config import CURRENT_REVISION, RSPROX_HOME
 from engine.game.inv import INV_INVENTORY
 from engine.game.zone_updates import zone_key
+from net.player_info import PlayerInfoState
 from net.native_client_r243 import LoginRejected, NativeClientR243
 from net.protocol_defs_r243 import ServerProt
 
@@ -50,6 +51,7 @@ ASSETS = {
     "/scene.js": ("scene.js", "text/javascript; charset=utf-8"),
     "/scene_actor.js": ("scene_actor.js", "text/javascript; charset=utf-8"),
     "/npc_pose_cache.js": ("npc_pose_cache.js", "text/javascript; charset=utf-8"),
+    "/rs/config/player/PlayerAppearance.js": ("rs/config/player/PlayerAppearance.js", "text/javascript; charset=utf-8"),
     "/rs/config/player/Equipment.js": ("rs/config/player/Equipment.js", "text/javascript; charset=utf-8"),
     "/rs/model/ModelAnimation.js": ("rs/model/ModelAnimation.js", "text/javascript; charset=utf-8"),
     "/rs/model/skeletal/SkeletalSeq.js": ("rs/model/skeletal/SkeletalSeq.js", "text/javascript; charset=utf-8"),
@@ -138,6 +140,11 @@ def resolve_npc_type(type_id, npc_types, varps):
 def browser_player_position(session, now):
     position = {"x": session.cur_x, "z": session.cur_z, "level": session.cur_level}
     info = session.player_info_state
+    gender = getattr(info, "gender", 0)
+    kits = getattr(info, "kits", PlayerInfoState.DEFAULT_IDENTKIT)
+    colors = getattr(info, "colors", PlayerInfoState.DEFAULT_COLORS)
+    if gender or kits != PlayerInfoState.DEFAULT_IDENTKIT or colors != PlayerInfoState.DEFAULT_COLORS:
+        position["design"] = f"{gender}~" + ",".join(map(str, kits)) + "~" + ",".join(map(str, colors))
     worn = getattr(info, "worn_objs", ())
     hidden = getattr(info, "hidden_wearpos", ())
     if any(item is not None for item in worn):
@@ -387,7 +394,7 @@ class CacheScenes:
         sources = [WEB_ROOT / name for name in (
             "export_scene.py", "cache_mesh.py", "cache_location.py", "cache_texture.py",
             "cache_animation.py", "cache_skeletal.py", "floor_blend.py", "player_model.py",
-            "player_animation.py",
+            "player_animation.py", "rs/config/player/PlayerDesignColors.py",
         )]
         sources.extend(root / path for path in (
             "api/cache/cache_store.py", "engine/game/obj_type_decoder.py",
@@ -624,8 +631,10 @@ class CacheScenes:
         finally:
             cache.close()
 
-    def _cached_worn_player(self, equipment):
-        return self._cached_asset(f"worn-player:{equipment}", self._worn_player, equipment)
+    def _cached_worn_player(self, equipment, gender=0, kits=PlayerInfoState.DEFAULT_IDENTKIT,
+                            colors=PlayerInfoState.DEFAULT_COLORS):
+        return self._cached_asset(f"worn-player:{equipment}:{gender}:{kits}:{colors}",
+                                  self._worn_player, equipment, gender, kits, colors)
 
     def _read_player_configs(self):
         from web.export_scene import read_group
@@ -637,9 +646,8 @@ class CacheScenes:
         finally:
             cache.close()
 
-    def _worn_player(self, equipment):
+    def _worn_player(self, equipment, gender, kit_ids, colors):
         from engine.game.obj_type_decoder import decode_obj
-        from net.player_info import PlayerInfoState
         from web.export_scene import player_model
         from web.player_model import merge_player_meshes
 
@@ -656,8 +664,7 @@ class CacheScenes:
                     obj.manwear, obj.womanwear = original.manwear, original.womanwear
                     obj.recolor, obj.retexture = original.recolor, original.retexture
                 worn.append((slot, obj))
-            parts = player_model(cache, kits, PlayerInfoState.DEFAULT_IDENTKIT, worn,
-                                 include_skins=True)
+            parts = player_model(cache, kits, kit_ids, worn, gender=gender, colors=colors, include_skins=True)
             meshes = [merge_player_meshes(parts, include_skins=True)]
             if not hasattr(self.worker_state, "builder"):
                 self.worker_state.builder = self.builder.fork()
@@ -771,7 +778,10 @@ class CacheScenes:
             map_match = re.fullmatch(r"/scene/([0-9]{1,3})/([0-9]{1,3})\.json", path)
             npc_match = re.fullmatch(r"/scene/npc/([0-9]{1,5})(?:-([0-9]{1,5}))?(/animations)?\.json", path)
             loc_match = re.fullmatch(r"/scene/loc/([0-9]{1,8})/([0-9]{1,2})(?:/([0-9]{1,8}))?/animations\.json", path)
-            player_match = re.fullmatch(r"/scene/player/(default|(?:-1|[0-9]{1,5})(?:,(?:-1|[0-9]{1,5})){11})\.json", path)
+            player_match = re.fullmatch(
+                r"/scene/player/(default|(?:-1|[0-9]{1,5})(?:,(?:-1|[0-9]{1,5})){11})"
+                r"(?:~([01])~((?:-1|[0-9]{1,5})(?:,(?:-1|[0-9]{1,5})){6})"
+                r"~([0-9]{1,3}(?:,[0-9]{1,3}){4}))?\.json", path)
             sequence_match = re.fullmatch(r"/scene/player/seq/([0-9]{1,5})\.json", path)
             frame_map_match = re.fullmatch(r"/scene/player/frames/([0-9]{1,5})\.json", path)
             skeletal_match = re.fullmatch(r"/scene/player/skeletal/([0-9]{1,10})\.json", path)
@@ -779,6 +789,9 @@ class CacheScenes:
                 builder = self.worn_players
                 equipment = () if player_match[1] == "default" else tuple(map(int, player_match[1].split(",")))
                 coords = (equipment,)
+                if player_match[2] is not None:
+                    coords += (int(player_match[2]), tuple(map(int, player_match[3].split(","))),
+                               tuple(map(int, player_match[4].split(","))))
             elif sequence_match:
                 builder = self.player_sequence
                 coords = (int(sequence_match[1]),)

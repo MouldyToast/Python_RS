@@ -55,7 +55,8 @@ class PlayerInfoState:
     IDENTKIT_SLOT_LIST = [-1, -1, -1, -1, 2, -1, 3, 5, 0, 4, 6, 1]
 
     # Default male identKit values: hair,beard,body,arms,gloves,legs,boots
-    DEFAULT_IDENTKIT = [0, 10, 18, 26, 33, 36, 42]
+    DEFAULT_IDENTKIT = (0, 10, 18, 26, 33, 36, 42)
+    DEFAULT_COLORS = (0, 0, 0, 0, 0)
 
     # Default base animations for a human player
     DEFAULT_ANIMS = [808, 823, 819, 820, 821, 822, 824]
@@ -66,6 +67,9 @@ class PlayerInfoState:
         self.stationary = bytearray(PROTOCOL_CAPACITY)
         self.tick_count = 0
         self.username = username
+        self.gender = 0
+        self.kits = self.DEFAULT_IDENTKIT
+        self.colors = self.DEFAULT_COLORS
         self.combat_level = 3
         self.needs_appearance = True   # send on first tick
         self._extended_info_indices = []
@@ -281,6 +285,18 @@ class PlayerInfoState:
         PathingEntityCommon.exactMove."""
         self.pending_exact_move = (dx1, dz1, dx2, dz2,
                                    delay1, delay2, direction)
+
+    def set_design(self, gender, kits, colors):
+        kits, colors = tuple(kits), tuple(colors)
+        if gender not in (0, 1) or len(kits) != 7 or len(colors) != 5:
+            raise ValueError("Invalid player design")
+        if not all(type(kit) is int and -1 <= kit < 1792 for kit in kits):
+            raise ValueError("Invalid composition kit id")
+        if not all(type(color) is int and 0 <= color <= 255 for color in colors):
+            raise ValueError("Invalid body colour index")
+        if (self.gender, self.kits, self.colors) != (gender, kits, colors):
+            self.gender, self.kits, self.colors = gender, kits, colors
+            self.needs_appearance = True
 
     def set_bas_override(self, override):
         """Set/clear the BAS override map ({bas_slot: seq_id} or
@@ -1012,7 +1028,7 @@ class PlayerInfoState:
         """
         ab = JagBuf(capacity=128)
         # Gender / body type (0=male, 1=female)
-        ab.p1(0)
+        ab.p1(self.gender)
         # Skull icon (-1 = none, written as signed byte 0xFF)
         ab.p1(0xFF)
         # Overhead icon (-1 = none) — prayer headicon: 0=melee,
@@ -1035,22 +1051,22 @@ class PlayerInfoState:
                 ab.p2((worn + 0x800) & 0xFFFF)
                 continue
             slot = self.IDENTKIT_SLOT_LIST[wearpos]
-            if slot == -1:
+            if slot == -1 or self.kits[slot] < 0:
                 ab.p1(0)
             else:
-                ab.p2(self.DEFAULT_IDENTKIT[slot] + 0x100)
+                ab.p2(self.kits[slot] + 0x100)
 
         # --- IdentKit slots (12) — second pass, same format ---
         for wearpos in range(12):
             slot = self.IDENTKIT_SLOT_LIST[wearpos]
-            if slot == -1:
+            if slot == -1 or self.kits[slot] < 0:
                 ab.p1(0)
             else:
-                ab.p2(self.DEFAULT_IDENTKIT[slot] + 0x100)
+                ab.p2(self.kits[slot] + 0x100)
 
         # --- Colours (5) ---
-        for _ in range(5):
-            ab.p1(0)
+        for color in self.colors:
+            ab.p1(color)
 
         # --- Base animation set (7 × u16) ---
         # OpenRune RspCycle.kt: reads bas params from the righthand

@@ -2,19 +2,24 @@
 
 import struct
 
+from web.rs.config.player.PlayerDesignColors import (
+    PLAYER_BODY_RECOLOR_FROM_1, PLAYER_BODY_RECOLOR_FROM_2,
+    PLAYER_BODY_RECOLOR_TO_1, PLAYER_BODY_RECOLOR_TO_2,
+)
+
 COMPOSITION_SLOT_TO_KIT_PART = {4: 2, 6: 3, 7: 5, 8: 0, 9: 4, 10: 6, 11: 1}
 EQUIPMENT_SLOTS = {0, 1, 2, 3, 4, 5, 7, 9, 10}
 KIT_REPLACEMENTS = {4: 2, 7: 5, 9: 4, 10: 6}
-# The server currently sends design colour index 0 in every slot.
-DEFAULT_BODY_RECOLOR = {(-10304 & 65535): 6554}
 
 
 def identity_kit(data):
     models, recolor, retexture = [], {}, {}
+    body_part, selectable = -1, True
     pos = 0
     while (opcode := data[pos]) != 0:
         pos += 1
         if opcode == 1:
+            body_part = data[pos]
             pos += 1
         elif opcode in (2, 5):
             count = data[pos]
@@ -24,7 +29,7 @@ def identity_kit(data):
             models = [int.from_bytes(data[i:i + size], "big") for i in range(pos, end, size)]
             pos = end
         elif opcode == 3:
-            continue
+            selectable = False
         elif opcode in (40, 41):
             count = data[pos]
             pos += 1
@@ -36,7 +41,28 @@ def identity_kit(data):
             pos += 2 if opcode < 70 else 4
         else:
             raise ValueError(f"Unknown identity kit opcode {opcode}")
-    return models, recolor, retexture
+    return models, recolor, retexture, body_part, selectable
+
+
+def default_kits_for_gender(kits, gender):
+    defaults = [-1] * 7
+    head = jaw = -1
+    for kit_id in sorted(kits):
+        _, _, _, body_part, selectable = identity_kit(kits[kit_id])
+        part = body_part - 7 * gender
+        if 0 <= part < 7 and selectable and defaults[part] < 0:
+            defaults[part] = kit_id
+        if part == 0 and kit_id > 0 and head < 0:
+            head = kit_id
+        if part == 1 and jaw < 0:
+            jaw = kit_id
+    if defaults[0] <= 0 and head >= 0:
+        defaults[0] = head
+    if defaults[1] < 0:
+        defaults[1] = jaw
+    if gender == 1:
+        defaults[1] = 296
+    return defaults
 
 
 def recolor_mesh(mesh, colors):
@@ -57,7 +83,7 @@ def retexture_mesh(mesh, textures):
             material[0] = textures.get(material[0], material[0])
 
 
-def compose_player_model(cache, kits, kit_ids, equipment, load_mesh, *, include_skins):
+def compose_player_model(cache, kits, kit_ids, equipment, load_mesh, *, include_skins, gender=0, colors=(0,) * 5):
     hidden_parts = set()
     extras = []
     for composition_slot, obj in equipment:
@@ -79,13 +105,20 @@ def compose_player_model(cache, kits, kit_ids, equipment, load_mesh, *, include_
             extras.append((slot, composition_slot, obj))
 
     meshes, torso = [], []
+    fallback = None
     for part, kit in enumerate(kit_ids):
-        if part in hidden_parts or kit == -1:
+        if part in hidden_parts:
             continue
-        models, colors, textures = identity_kit(kits[kit])
+        if kit < 0:
+            if fallback is None:
+                fallback = default_kits_for_gender(kits, gender)
+            kit = fallback[part]
+        if kit not in kits:
+            continue
+        models, kit_colors, textures, _, _ = identity_kit(kits[kit])
         for model_id in models:
             mesh = load_mesh(cache, model_id, include_skins=include_skins)
-            recolor_mesh(mesh, colors)
+            recolor_mesh(mesh, kit_colors)
             retexture_mesh(mesh, textures)
             meshes.append(mesh)
             if part == 2:
@@ -95,12 +128,13 @@ def compose_player_model(cache, kits, kit_ids, equipment, load_mesh, *, include_
 
     # In TSPS equipment composition the body is appended before the amulet.
     for slot, composition_slot, obj in sorted(extras, key=lambda extra: {2: 4, 4: 2}.get(extra[0], extra[0])):
-        for model_id in obj.manwear:
+        offsets = obj.womanwear_offset if gender else obj.manwear_offset
+        for model_id in (obj.womanwear if gender else obj.manwear):
             if model_id < 0:
                 continue
             mesh = load_mesh(cache, model_id, include_skins=include_skins)
             points = mesh["vertices"]
-            for axis, (scale, offset) in enumerate(zip(obj.resize, obj.manwear_offset)):
+            for axis, (scale, offset) in enumerate(zip(obj.resize, offsets)):
                 for i in range(axis, len(points), 3):
                     points[i] = int(points[i] * scale / 128) + offset
             recolor_mesh(mesh, obj.recolor)
@@ -111,8 +145,14 @@ def compose_player_model(cache, kits, kit_ids, equipment, load_mesh, *, include_
             meshes.append(mesh)
 
     apply_torso_layers(meshes, torso)
+    body_colors = {}
+    for part, index in enumerate(colors):
+        for sources, palettes in ((PLAYER_BODY_RECOLOR_FROM_1, PLAYER_BODY_RECOLOR_TO_1),
+                                  (PLAYER_BODY_RECOLOR_FROM_2, PLAYER_BODY_RECOLOR_TO_2)):
+            if 0 <= index < len(palettes[part]):
+                body_colors[sources[part] & 65535] = palettes[part][index] & 65535
     for mesh in meshes:
-        recolor_mesh(mesh, DEFAULT_BODY_RECOLOR)
+        recolor_mesh(mesh, body_colors)
     return meshes
 
 
