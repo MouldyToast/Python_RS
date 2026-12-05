@@ -97,3 +97,24 @@ test("roof scenery emits both windings for the culled scenery pass", () => {
         ...scenery.slice(18, 27), ...scenery.slice(9, 18), ...scenery.slice(0, 9),
     ]));
 });
+
+test("mirrored scenery reverses winding and keeps UVs on their original vertices", () => {
+    const mesh = {
+        vertices: [0, 0, 0, 128, 0, 0, 0, 0, 128],
+        faces: [0, 1, 2, 5400],
+        materials: { 0: [3, 0, 1, 2] },
+    };
+    const type = { width: 1, length: 1, resize: [128, 128, 128], offset: [0, 0, 0], recolor: {}, retexture: {} };
+    const scene = { planes: [{ locations: [[1, 31, 31, 10, 0, [1]]] }], models: { 1: mesh }, types: { 1: type } };
+    const layers = new Map([[3, 0]]);
+    const regular = makeGeometry(scene, 0, layers, () => 0, 0).geometry;
+    type.mirror = true;
+    const mirrored = makeGeometry(scene, 0, layers, () => 0, 0).geometry;
+    for (let vertex = 0; vertex < 3; vertex++) {
+        const start = vertex * 9;
+        const original = (2 - vertex) * 9;
+        assert.deepEqual(Array.from(mirrored.slice(start, start + 3)),
+            [regular[original], regular[original + 1], -1 - regular[original + 2]]);
+        assert.deepEqual(mirrored.slice(start + 6, start + 9), regular.slice(original + 6, original + 9));
+    }
+});

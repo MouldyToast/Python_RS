@@ -410,6 +410,8 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null,
         const translucentStart = translucentVertices.length;
         for (const { mesh, points, restPoints, mirrored, lighting, contouredY, hidden } of parts) {
             const translucentFaces = [];
+            // TSPS ModelData.mirror swaps the first and third face indices after reflecting Z.
+            const vertexOrder = mirrored ? [2, 1, 0] : [0, 1, 2];
             for (let i = 0; i < mesh.faces.length; i += 4) {
                 if (mesh.hiddenFaces?.[i / 4] || hidden?.has(i / 4)) continue;
                 const priority = mesh.facePriorities?.[i / 4] ?? 0;
@@ -426,7 +428,8 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null,
                 const uvs = layer < 0 ? [[0, 0], [0, 0], [0, 0]] :
                     textureCoordinates(restPoints, face, material.slice(1), mirrored);
                 const faceStart = faceVertices.length;
-                for (const [vertex, index] of face.entries()) {
+                for (const vertex of vertexOrder) {
+                    const index = face[vertex];
                     const light = lighting(i / 4, index / 3);
                     const textureShade = clampModelLight(light * 128) / 128;
                     const rgb = layer < 0 ? litModelColor(type.recolor[color] ?? color, light)
