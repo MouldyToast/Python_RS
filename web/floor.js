@@ -93,21 +93,12 @@ export function blendLight(hsl, light) {
     return (hsl & 0xff80) | clampFloorLight(((hsl & 127) * light) >> 7);
 }
 
-function mixHsl(a, b) {
-    return (((a >> 10) + (b >> 10)) >> 1) << 10 |
-        ((((a >> 7) & 7) + ((b >> 7) & 7)) >> 1) << 7 |
-        (((a & 127) + (b & 127)) >> 1);
-}
-
 // SceneTileModel samples a corner or the midpoint of exactly two corners.
-export function floorSampleColor([sw, se, ne, nw], s, t, underlay) {
+// Native underlays share one hue and saturation, so only lightness varies.
+export function floorSampleColor([sw, se, ne, nw], s, t) {
     const west = t === 0 ? sw : nw;
     const east = t === 0 ? se : ne;
-    if (s === 0.5) return underlay ? mixHsl(west, east) : (west + east) >> 1;
-    if (t === 0.5) {
-        const south = s === 0 ? sw : se;
-        const north = s === 0 ? nw : ne;
-        return underlay ? mixHsl(south, north) : (south + north) >> 1;
-    }
+    if (s === 0.5) return (west + east) >> 1;
+    if (t === 0.5) return s === 0 ? (sw + nw) >> 1 : (se + ne) >> 1;
     return s === 0 ? west : east;
 }

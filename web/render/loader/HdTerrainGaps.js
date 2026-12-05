@@ -39,7 +39,7 @@ export function nearestBankColor(px, pz, y, plane, lights, height, mapLevel, fac
                 if (color == null || texture != null) continue;
                 const hsl = (!face.overlay ? plane.underlayCorners?.[first] : null) ?? floorRgbToHsl(color);
                 const shades = corners.map(index =>
-                    blendLight(face.overlay ? hsl : plane.underlayCorners?.[index] ?? hsl, lights[index]));
+                    blendLight(hsl, lights[index]));
                 for (const [i, [u, v]] of face.corners.entries()) {
                     const planar = (x + u - px) ** 2 + (z + v - pz) ** 2;
                     if (planar > 1) continue;
@@ -47,7 +47,7 @@ export function nearestBankColor(px, pz, y, plane, lights, height, mapLevel, fac
                     const distance = planar + (interpolateCorners(heights, s, t) - y) ** 2;
                     if (distance >= bestDistance) continue;
                     bestDistance = distance;
-                    best = faceColor(floorSampleColor(shades, s, t, !face.overlay));
+                    best = faceColor(floorSampleColor(shades, s, t));
                 }
             }
         }

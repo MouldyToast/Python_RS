@@ -183,18 +183,19 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null,
                         if (!hasMaterial) hiddenFaces.push(face);
                         continue;
                     }
-                    const underlay = layer < 0 && !face.overlay;
-                    const hsl = layer < 0 ? (underlay && baseHsl != null ? baseHsl : floorRgbToHsl(color)) : null;
+                    // TSPS's native path uses one blended underlay HSL for the entire tile.
+                    // Interpolating packed values across hues crosses unrelated palette rows.
+                    const hsl = layer < 0 ? (face.overlay ? null : baseHsl) ?? floorRgbToHsl(color) : null;
                     const shades = corners.map(index => {
                         const light = lights[index];
                         if (layer >= 0) return clampFloorLight(light);
-                        return blendLight(underlay ? underlayCorners?.[index] ?? hsl : hsl, light);
+                        return blendLight(hsl, light);
                     });
                     for (let vertex = 0; vertex < face.corners.length; vertex++) {
                         const [u, v] = face.corners[vertex];
                         const [s, t] = face.samples[vertex];
                         const h = (h00 * (1 - s) + h10 * s) * (1 - t) + (h01 * (1 - s) + h11 * s) * t;
-                        const shade = floorSampleColor(shades, s, t, underlay);
+                        const shade = floorSampleColor(shades, s, t);
                         const colorValue = layer < 0 ? [-1 - shade, 0, 0] : [shade / 128, shade / 128, shade / 128];
                         vertices.push(x + u - 32, h - 1.5, z + v - 32, ...colorValue, u, v, layer);
                     }

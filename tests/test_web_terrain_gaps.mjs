@@ -132,25 +132,28 @@ test("terrain uses native integer light and weighted occlusion across a square e
     assert.equal(cornerShade(slope), (112 - 12 - 5 - 3 - 4 - 7) / 128);
 });
 
-test("shaped floor vertices use TSPS underlay HSL mixing and overlay light averaging", () => {
+test("native shaped tiles keep one palette row per material under changing corner light", () => {
     const ground = plane();
     ground.colors[tile] = 0x404040;
     ground.overlays[tile] = [0x808080, null, 2, 0];
     ground.shadowCorners = [[x, z + 1, 32]];
     ground.underlayCorners = [];
     const southWest = x * 65 + z;
-    ground.underlayCorners[southWest] = 64;
-    ground.underlayCorners[southWest + 1] = (3 << 10) | (7 << 7) | 80;
+    const underlayRow = (3 << 10) | (7 << 7);
+    ground.underlayCorners[southWest] = underlayRow | 96;
+    ground.underlayCorners[southWest + 1] = (18 << 10) | 80;
     ground.underlayCorners[southWest + 66] = (4 << 10) | 96;
 
     const northEdge = new Set();
+    const paletteRows = new Set();
     for (const triangle of tileTriangles([ground])) {
         for (let i = 0; i < triangle.length; i += 9) {
-            if (triangle[i] === x - 31.5 && triangle[i + 2] === z - 31) {
-                northEdge.add(-1 - triangle[i + 3]);
-            }
+            const hsl = -1 - triangle[i + 3];
+            paletteRows.add(hsl & 0xff80);
+            if (triangle[i] === x - 31.5 && triangle[i + 2] === z - 31) northEdge.add(hsl);
         }
     }
-    // NW and NE lights are 68 and 76. Underlay HSL components average separately.
-    assert.deepEqual(northEdge, new Set([(3 << 10) | (3 << 7) | 49, 36]));
+    // NW and NE lights are 68 and 76. Only lightness changes within each material.
+    assert.deepEqual(paletteRows, new Set([underlayRow, 0]));
+    assert.deepEqual(northEdge, new Set([underlayRow | 54, 36]));
 });
