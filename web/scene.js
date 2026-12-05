@@ -1,4 +1,3 @@
-import { createHdTextureArray, HD_SCENERY_LIGHTING, hasHdLocMaterial, loadHdTextures } from "./game/plugins/hd/HdAuthoredMaterials.js";
 import { collectBorderScenery } from "./rs/scene/SceneNormals.js";
 import {
     actorHeading, actorPosition, animationTrack, moveActor, npcMovementTrack, npcSequenceClock, npcStandingTrack, samplePose, poseIndex,
@@ -27,7 +26,6 @@ uniform vec2 facing;
 uniform float poseBlend;
 uniform vec4 textureScrolls[128];
 uniform float texturePhase;
-out highp vec3 worldPosition;
 out vec3 shade;
 out vec2 uv;
 flat out float layer;
@@ -36,8 +34,7 @@ void main() {
     vec3 position = mix(point, nextPoint, poseBlend);
     vec3 oriented = vec3(position.x * facing.x - position.z * facing.y, position.y,
                          position.x * facing.y + position.z * facing.x);
-    worldPosition = oriented + offset;
-    gl_Position = viewProjection * vec4(worldPosition, 1.0);
+    gl_Position = viewProjection * vec4(oriented + offset, 1.0);
     layer = floor(texLayer);
     // Pack the cache face priority in the fractional layer bits. Bias depth
     // without moving the projected geometry or its texture coordinates.
@@ -68,13 +65,10 @@ flat in float opacity;
 uniform highp sampler2DArray textures;
 uniform int actorAlphaPass;
 out vec4 pixel;
-${HD_SCENERY_LIGHTING}
 void main() {
     if (opacity <= 0.0 || (actorAlphaPass == 1 && opacity < 1.0) ||
         (actorAlphaPass == 2 && opacity >= 1.0)) discard;
-    if (layer < -1.0 && hdMaterialsReady) {
-        pixel = vec4(shadeHdScenery(layer, uv, shade), opacity);
-    } else if (layer < 0.0) {
+    if (layer < 0.0) {
         pixel = vec4(shade, opacity);
     } else {
         vec4 texel = texture(textures, vec3(uv, layer));
@@ -325,10 +319,6 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
     gl.useProgram(program);
     const textureSize = center.textureSize;
     const texture = makeTextureArray(gl, textureSize);
-    const hdTexture = createHdTextureArray(gl);
-    gl.uniform1i(gl.getUniformLocation(program, "hdMaterials"), 1);
-    let hdTexturesRequested = false;
-    let hdTexturesReady = false;
     const streaming = createSceneStreaming(center, {
         signal, parallelism: worker.mapWorkerCount, readSquare, installSquare,
         releaseMesh: mesh => releaseBuffer(mesh.buffer), onDraw: scheduleDraw,
@@ -385,18 +375,6 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
         const edge = neighbors.reduce((mask, neighbor, index) => mask | (Number(!!neighbor) << index), 0);
         const existing = terrain.get(key);
         const { plane, variantKey } = resolveScenery(scene, level, sceneryVars);
-        if (!hdTexturesRequested && plane.locations.some(([id]) => hasHdLocMaterial(id))) {
-            hdTexturesRequested = true;
-            void loadHdTextures(gl, hdTexture, signal, () => !disposed && !signal.aborted).then(ready => {
-                if (!ready || disposed || signal.aborted) return;
-                hdTexturesReady = true;
-                scheduleDraw();
-            }).catch(error => {
-                if (disposed || signal.aborted) return;
-                hdTexturesRequested = false;
-                console.warn("Could not load HD scenery materials", error);
-            });
-        }
         // Face visibility can change in either direction as border squares enter or leave.
         if (existing?.variantKey === variantKey && existing.edge === edge) return;
 
@@ -526,8 +504,6 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
     let idleTimer;
     uploadActor(avatarBuffer, avatar);
     const cameraUniform = gl.getUniformLocation(program, "viewProjection");
-    const hdReadyUniform = gl.getUniformLocation(program, "hdMaterialsReady");
-    const eyePositionUniform = gl.getUniformLocation(program, "eyePosition");
     const offsetUniform = gl.getUniformLocation(program, "offset");
     const facingUniform = gl.getUniformLocation(program, "facing");
     const poseBlendUniform = gl.getUniformLocation(program, "poseBlend");
@@ -864,8 +840,6 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
         gl.clearColor(0.095, 0.13, 0.14, 1);
         gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
         gl.uniformMatrix4fv(cameraUniform, false, view.matrix);
-        gl.uniform1i(hdReadyUniform, Number(hdTexturesReady));
-        if (hdTexturesReady) gl.uniform3fv(eyePositionUniform, view.ray(0, 0).eye);
         if (textureScrollsDirty) {
             gl.uniform4fv(textureScrollUniform, textureScrolls);
             textureScrollsDirty = false;
@@ -1116,7 +1090,6 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
             for (const animation of animations.values()) releaseAnimation(animation);
             for (const entry of npcMeshes.values()) releaseNpc(entry);
             npcMeshes.clear();
-            gl.deleteTexture(hdTexture);
             gl.deleteTexture(texture);
             gl.deleteProgram(program);
         },

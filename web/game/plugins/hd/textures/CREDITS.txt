@@ -1,6 +1,0 @@
-Carpet and Wood Grain 3 diffuse and normal maps originate from AmbientCG
-(CC0), distributed in the 117 HD material set and TSPS. Wood Grain 3 uses
-117 HD's colour adjustments.
-
-Reference: RSPSApp/tsps at 26ce57e66cc573bdaecb84310bb8290a2d1dbe3d,
-client/game/plugins/hd/textures/000_licenses.txt.

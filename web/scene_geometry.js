@@ -1,4 +1,3 @@
-import { boxFaceUvs, hasHdLocMaterial, tableFaceMaterial } from "./game/plugins/hd/HdAuthoredMaterials.js";
 import { mergeSceneNormals, scenerySharesNormals } from "./rs/scene/SceneNormals.js";
 import { TILE_FACES } from "./floor.js";
 import { embeddedWallDecorationShift, wallDecorationNudge, wallDecorationOffset } from "./rs/scene/WallDecorationOffset.js";
@@ -360,7 +359,6 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null,
                 }
                 parts.push({
                     mesh, points, restPoints, mirrored, contouredY, orientation,
-                    origin: [cx - 32, base - 1.5, cz - 32],
                     normals: shared ? lighting : null,
                     lighting: shared ? lighting.light : lighting,
                     hidden: shared ? new Set() : null,
@@ -408,10 +406,9 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null,
         // TSPS emits the underside of roof locs as a second winding.
         const shape = placement[3];
         const doubleSided = shape >= 12 && shape <= 21;
-        const authoredMaterial = hasHdLocMaterial(placement[0]);
         const opaqueStart = vertices.length;
         const translucentStart = translucentVertices.length;
-        for (const { mesh, points, restPoints, mirrored, lighting, contouredY, hidden, origin, orientation } of parts) {
+        for (const { mesh, points, restPoints, mirrored, lighting, contouredY, hidden } of parts) {
             const translucentFaces = [];
             // TSPS ModelData.mirror swaps the first and third face indices after reflecting Z.
             const vertexOrder = mirrored ? [2, 1, 0] : [0, 1, 2];
@@ -426,12 +423,10 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null,
                 const color = mesh.faces[i + 3];
                 const material = mesh.materials[i / 4];
                 const textureId = material && (type.retexture[material[0]] ?? material[0]);
+                const layer = layers.get(textureId) ?? -1;
                 const face = [a, b, c];
-                const hdMaterial = authoredMaterial && textureId == null;
-                const layer = hdMaterial ? tableFaceMaterial(color) : (layers.get(textureId) ?? -1);
-                const uvs = hdMaterial ? boxFaceUvs(restPoints, face, origin, orientation, mirrored, layer)
-                    : layer >= 0 ? textureCoordinates(restPoints, face, material.slice(1), mirrored)
-                    : [[0, 0], [0, 0], [0, 0]];
+                const uvs = layer < 0 ? [[0, 0], [0, 0], [0, 0]] :
+                    textureCoordinates(restPoints, face, material.slice(1), mirrored);
                 const faceStart = faceVertices.length;
                 for (const vertex of vertexOrder) {
                     const index = face[vertex];
