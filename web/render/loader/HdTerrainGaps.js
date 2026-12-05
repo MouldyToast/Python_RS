@@ -75,12 +75,12 @@ export function addHdTerrainGapTile(vertices, x, z, heights, hiddenFaces, shadeA
 
 function isFloorOpening(plane, tile) {
     const overlay = plane.overlays[tile];
-    if (overlay) return overlay[2] === 0 && overlay[0] == null && overlay[1] == null;
+    if (overlay) return overlay[0] == null && overlay[1] == null;
     return plane.colors[tile] == null && plane.floorTextures[tile] == null;
 }
 
-// TSPS recognizes both empty tiles and full transparent overlays as floor openings.
-// Below-floor scenery supplies the shaft, so leave its opening clear of surface caps.
+// Below-floor scenery can occupy an empty tile or a transparent overlay's cutout.
+// Shaped overlays still draw their authored underlay faces.
 export function findSceneryCutouts(scene, locations) {
     const openings = new Set();
     for (const [id, x, z, , angle, modelIds, baseId = id, mapLevel = 0] of locations) {

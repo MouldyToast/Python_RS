@@ -174,3 +174,31 @@ test("paired transparent Falador bridge overlays leave room for deck geometry", 
     bridge.renderFlags[tile] = 0;
     assert.equal(tileTriangles([ground, bridge]).filter(isBlack).length, 2);
 });
+
+test("shaped transparent overlays expose below-floor scenery while retaining their underlay", () => {
+    const ground = plane();
+    ground.colors[tile] = 0x644e1e;
+    ground.overlays[tile] = [null, null, 6, 1];
+    ground.locations = [[1, x, z, 22, 1, [1]]];
+    const mesh = { vertices: [0, 0, 0, 0, 32, 0, 128, 0, 128], faces: [0, 1, 2, 5400], materials: {} };
+    const scene = {
+        planes: [ground], models: { 1: mesh },
+        types: { 1: { width: 1, length: 1, resize: [128, 128, 128], offset: [0, 0, 0], recolor: {} } },
+    };
+    function countTileFaces() {
+        const { geometry, terrainEnd } = makeGeometry(scene, 0, new Map(), () => 0);
+        let visible = 0, black = 0;
+        for (let start = 0; start < terrainEnd; start += 27) {
+            const triangle = geometry.subarray(start, start + 27);
+            const cx = (triangle[0] + triangle[9] + triangle[18]) / 3 + 32;
+            const cz = (triangle[2] + triangle[11] + triangle[20]) / 3 + 32;
+            if (Math.floor(cx) !== x || Math.floor(cz) !== z) continue;
+            if (isBlack(triangle)) black++;
+            else visible++;
+        }
+        return [visible, black];
+    }
+    assert.deepEqual(countTileFaces(), [2, 0]);
+    mesh.vertices[4] = -32;
+    assert.deepEqual(countTileFaces(), [2, 2]);
+});
