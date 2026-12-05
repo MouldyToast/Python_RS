@@ -1,0 +1,416 @@
+{
+  "username": "OnlyPans",
+  "spawn_x": 3222,
+  "spawn_z": 3218,
+  "spawn_level": 0,
+  "cur_x": 3218,
+  "cur_z": 3238,
+  "cur_level": 0,
+  "running": true,
+  "hp": 99,
+  "max_hp": 99,
+  "music_mode": 0,
+  "stats": [
+    {
+      "stat": 0,
+      "vis_level": 3,
+      "base_level": 3,
+      "fine_xp": 24000
+    },
+    {
+      "stat": 1,
+      "vis_level": 99,
+      "base_level": 99,
+      "fine_xp": 1303447223
+    },
+    {
+      "stat": 2,
+      "vis_level": 1,
+      "base_level": 1,
+      "fine_xp": 6400
+    },
+    {
+      "stat": 3,
+      "vis_level": 99,
+      "base_level": 99,
+      "fine_xp": 1303603365
+    },
+    {
+      "stat": 4,
+      "vis_level": 99,
+      "base_level": 99,
+      "fine_xp": 1303669900
+    },
+    {
+      "stat": 5,
+      "vis_level": 99,
+      "base_level": 99,
+      "fine_xp": 1303443550
+    },
+    {
+      "stat": 6,
+      "vis_level": 99,
+      "base_level": 99,
+      "fine_xp": 1303472400
+    },
+    {
+      "stat": 7,
+      "vis_level": 99,
+      "base_level": 99,
+      "fine_xp": 1303452100
+    },
+    {
+      "stat": 8,
+      "vis_level": 99,
+      "base_level": 99,
+      "fine_xp": 1303498100
+    },
+    {
+      "stat": 9,
+      "vis_level": 99,
+      "base_level": 99,
+      "fine_xp": 1303443100
+    },
+    {
+      "stat": 10,
+      "vis_level": 99,
+      "base_level": 99,
+      "fine_xp": 1303480100
+    },
+    {
+      "stat": 11,
+      "vis_level": 99,
+      "base_level": 99,
+      "fine_xp": 1303443100
+    },
+    {
+      "stat": 12,
+      "vis_level": 99,
+      "base_level": 99,
+      "fine_xp": 1303443100
+    },
+    {
+      "stat": 13,
+      "vis_level": 99,
+      "base_level": 99,
+      "fine_xp": 1303443100
+    },
+    {
+      "stat": 14,
+      "vis_level": 99,
+      "base_level": 99,
+      "fine_xp": 1303443100
+    },
+    {
+      "stat": 15,
+      "vis_level": 99,
+      "base_level": 99,
+      "fine_xp": 1303443100
+    },
+    {
+      "stat": 16,
+      "vis_level": 99,
+      "base_level": 99,
+      "fine_xp": 1303455200
+    },
+    {
+      "stat": 17,
+      "vis_level": 99,
+      "base_level": 99,
+      "fine_xp": 1303450500
+    },
+    {
+      "stat": 18,
+      "vis_level": 99,
+      "base_level": 99,
+      "fine_xp": 1303443100
+    },
+    {
+      "stat": 19,
+      "vis_level": 99,
+      "base_level": 99,
+      "fine_xp": 1303443100
+    },
+    {
+      "stat": 20,
+      "vis_level": 99,
+      "base_level": 99,
+      "fine_xp": 1303443100
+    },
+    {
+      "stat": 21,
+      "vis_level": 99,
+      "base_level": 99,
+      "fine_xp": 1303443100
+    },
+    {
+      "stat": 22,
+      "vis_level": 99,
+      "base_level": 99,
+      "fine_xp": 1303443100
+    },
+    {
+      "stat": 23,
+      "vis_level": 99,
+      "base_level": 99,
+      "fine_xp": 1303446250
+    },
+    {
+      "stat": 24,
+      "vis_level": 99,
+      "base_level": 99,
+      "fine_xp": 1303443100
+    }
+  ],
+  "invs": [
+    {
+      "type": 93,
+      "objs": [
+        {
+          "slot": 0,
+          "obj": 303,
+          "count": 1
+        },
+        {
+          "slot": 1,
+          "obj": 22521,
+          "count": 1
+        },
+        {
+          "slot": 2,
+          "obj": 34719,
+          "count": 1
+        },
+        {
+          "slot": 3,
+          "obj": 317,
+          "count": 1
+        },
+        {
+          "slot": 4,
+          "obj": 26384,
+          "count": 1
+        },
+        {
+          "slot": 5,
+          "obj": 26386,
+          "count": 1
+        },
+        {
+          "slot": 6,
+          "obj": 26382,
+          "count": 1
+        },
+        {
+          "slot": 7,
+          "obj": 31097,
+          "count": 1
+        },
+        {
+          "slot": 8,
+          "obj": 20997,
+          "count": 1
+        },
+        {
+          "slot": 9,
+          "obj": 29801,
+          "count": 1
+        },
+        {
+          "slot": 14,
+          "obj": 1988,
+          "count": 294
+        },
+        {
+          "slot": 16,
+          "obj": 33631,
+          "count": 1
+        },
+        {
+          "slot": 17,
+          "obj": 26219,
+          "count": 1
+        },
+        {
+          "slot": 18,
+          "obj": 33631,
+          "count": 1
+        },
+        {
+          "slot": 20,
+          "obj": 34681,
+          "count": 1
+        },
+        {
+          "slot": 21,
+          "obj": 34715,
+          "count": 1
+        },
+        {
+          "slot": 22,
+          "obj": 31113,
+          "count": 1
+        },
+        {
+          "slot": 24,
+          "obj": 1357,
+          "count": 1
+        },
+        {
+          "slot": 25,
+          "obj": 27897,
+          "count": 1
+        },
+        {
+          "slot": 26,
+          "obj": 1305,
+          "count": 1
+        }
+      ]
+    },
+    {
+      "type": 94,
+      "objs": []
+    },
+    {
+      "type": 95,
+      "objs": [
+        {
+          "slot": 0,
+          "obj": 617,
+          "count": 1
+        },
+        {
+          "slot": 1,
+          "obj": 560,
+          "count": 1
+        }
+      ]
+    },
+    {
+      "type": 963,
+      "objs": []
+    },
+    {
+      "type": 964,
+      "objs": []
+    },
+    {
+      "type": 965,
+      "objs": []
+    },
+    {
+      "type": 966,
+      "objs": []
+    },
+    {
+      "type": 967,
+      "objs": []
+    }
+  ],
+  "varps": {
+    "1055": 268567552,
+    "1107": 2,
+    "1306": 2,
+    "1141": 0,
+    "168": 0,
+    "173": 1,
+    "1021": 268435456,
+    "780": 1,
+    "4720": -1,
+    "5060": 5120,
+    "5059": 2,
+    "5053": 407296,
+    "5118": 65546,
+    "5117": -1,
+    "5120": 110,
+    "5058": 1,
+    "5061": 32832,
+    "5063": 8372225,
+    "5064": 407296,
+    "5066": 15,
+    "5003": 2,
+    "5204": 963,
+    "5016": 2,
+    "3869": -1,
+    "3870": -1,
+    "5005": -1,
+    "5072": 8372229,
+    "5077": 65536,
+    "5073": 407296,
+    "664": 4170,
+    "3603": 1,
+    "3588": 125,
+    "3589": 1024,
+    "3590": 4,
+    "3592": 81920,
+    "262": 200786946,
+    "1151": -1,
+    "3204": -1,
+    "3206": -1,
+    "3208": -1,
+    "3210": -1,
+    "3212": -1,
+    "3214": -1,
+    "3216": -1,
+    "3218": -1,
+    "2674": 34717,
+    "4725": 34717,
+    "4726": 1,
+    "4727": 3,
+    "84": 8192,
+    "5148": 100,
+    "375": 32,
+    "1666": 8,
+    "1795": 2304,
+    "3074": -2147483648,
+    "3109": 50,
+    "3883": 2568
+  },
+  "obj_charges": null,
+  "saved_autocast": {
+    "staff": [
+      0,
+      false
+    ]
+  },
+  "_autocast_defensive": null,
+  "vorkath_kills": 18,
+  "construction": {
+    "location": "RIMMINGTON",
+    "style": 0,
+    "build_mode": true,
+    "doors_option": 0,
+    "tele_inside": true,
+    "rooms": []
+  },
+  "slayer": {
+    "task": null,
+    "remaining": 0,
+    "initial": 0,
+    "master": null,
+    "points": 0,
+    "streak": 0,
+    "wildy_streak": 0,
+    "completed": 0,
+    "last_task": null,
+    "blocked": [],
+    "unlocks": [],
+    "check_combat": true
+  },
+  "social": {
+    "friends": [
+      "h",
+      "gg",
+      "ff",
+      "hh",
+      "OnlyPans 1",
+      "fsdf",
+      "dd",
+      "fdsf",
+      "hello"
+    ],
+    "ignores": []
+  },
+  "password_hash": "pbkdf2_sha256$600000$LjKCkhgR3KvP3a0dwMfybw==$sZx+09evAii582xDOZR18oJp7BLvkZKHbRSk00xEubc="
+}
