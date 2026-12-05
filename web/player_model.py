@@ -41,9 +41,14 @@ def identity_kit(data):
 
 def recolor_mesh(mesh, colors):
     if colors:
+        # TSPS applies ModelData.recolor once per pair, in definition order.
+        # Fold later substitutions first so each face only needs one lookup.
+        final_colors = {}
+        for source, target in reversed(colors.items()):
+            final_colors[source] = final_colors.get(target, target)
         faces = mesh["faces"]
         for i in range(3, len(faces), 4):
-            faces[i] = colors.get(faces[i], faces[i])
+            faces[i] = final_colors.get(faces[i], faces[i])
 
 
 def retexture_mesh(mesh, textures):

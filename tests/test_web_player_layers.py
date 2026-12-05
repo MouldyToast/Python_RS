@@ -7,6 +7,13 @@ from web.export_scene import default_avatar
 
 
 class PlayerRenderLayerTests(unittest.TestCase):
+    def test_iron_platebody_uses_ordered_cache_recolors(self):
+        from web.player_model import recolor_mesh
+
+        mesh = {"faces": [0, 1, 2, 24, 0, 1, 2, 61, 0, 1, 2, 41]}
+        recolor_mesh(mesh, {24: 61, 61: 33, 41: 24})
+        self.assertEqual(mesh["faces"][3::4], [33, 33, 24])
+
     def test_player_kit_layers_and_torso_priorities(self):
         kits = {kit: struct.pack(">BBHB", 2, 1, part, 0)
                 for part, kit in enumerate(PlayerInfoState.DEFAULT_IDENTKIT)}
