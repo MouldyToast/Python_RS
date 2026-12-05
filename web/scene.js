@@ -718,7 +718,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
         if (!square || !streaming.squares.has(key)) return;
         const plane = resolveHeightSamplePlaneForLocal(streaming.squares.get(key), actor.level,
             tileX & 63, tileZ & 63);
-        const halfSize = footprintHalf(npcMesh ? npcFootprint(actor, npcMesh) : playerFootprint(actor));
+        const halfSize = footprintHalf(npcMesh ? npcFootprint(actor, npcMesh) : playerFootprint(actor, now));
 
         function drawGroundedPose(layout) {
             gl.activeTexture(gl.TEXTURE2);
@@ -959,7 +959,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
     function draw(now) {
         const position = actorPosition(local, now);
         const x = position.x - baseX, z = position.z - baseZ;
-        const y = groundY(position.x, position.z, footprintHalf(playerFootprint(local)));
+        const y = groundY(position.x, position.z, footprintHalf(playerFootprint(local, now)));
         const target = [x - 31.5, y + 0.75, z - 31.5];
         view = cameraView(controls.orbit, target, canvas.width / canvas.height);
         gl.viewport(0, 0, canvas.width, canvas.height);
@@ -1030,9 +1030,9 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
         drawActor(local, now, animations, avatarBuffer, avatar.length, [target[0], y, target[2]],
             undefined, undefined, translucentDraws);
         for (const player of players.values()) {
-            if (player.level !== level || !streaming.squares.has(`${player.x >> 6},${player.z >> 6}`)) continue;
+            if (player.level !== level) continue;
             const at = actorPosition(player, now);
-            const offset = [at.x - baseX - 31.5, groundY(at.x, at.z, footprintHalf(playerFootprint(player))), at.z - baseZ - 31.5];
+            const offset = [at.x - baseX - 31.5, groundY(at.x, at.z, footprintHalf(playerFootprint(player, now))), at.z - baseZ - 31.5];
             drawActor(player, now, animations, avatarBuffer, avatar.length, offset, planes, undefined, translucentDraws);
         }
         npcPoses.beginFrame();
@@ -1085,8 +1085,8 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
     function animate(now) {
         frame = undefined;
         const { animatedTextureVisible, interpolatingNpc, nextSceneryFrame } = draw(now);
-        if (interpolatingNpc || (animatedTextureVisible && !reducedMotion.matches) || now < local.ends ||
-            [...players.values(), ...npcs.values()].some(actor => now < actor.ends || now < actor.turnEnds)) {
+        if (interpolatingNpc || (animatedTextureVisible && !reducedMotion.matches) || now <= local.ends ||
+            [...players.values(), ...npcs.values()].some(actor => now <= actor.ends || now < actor.turnEnds)) {
             scheduleDraw();
             return;
         }

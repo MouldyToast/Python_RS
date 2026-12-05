@@ -116,12 +116,11 @@ function positionKey({ x, z, level }) {
 }
 
 async function showPosition(next, receivedAt = performance.now()) {
-    const previous = currentPosition;
     currentPosition = next;
     position.textContent = `${next.x}, ${next.z} · Plane ${next.level}`;
     const key = positionKey(next);
     if (currentScene?.covers(next) || key === sceneKey) {
-        if (previous?.x !== next.x || previous?.z !== next.z) currentScene?.update(next, receivedAt);
+        currentScene?.update(next, receivedAt);
         return;
     }
 
@@ -176,6 +175,11 @@ function startLogin(credentials, remember) {
     login.show("connecting", "Connecting to server…");
 }
 
+function stampForcedMovement(position, receivedAt) {
+    if (position.forcedMovement) position.forcedMovement.receivedAt = receivedAt;
+    return position;
+}
+
 function handleGameMessage(message, remember) {
     switch (message.type) {
         case "login_ok":
@@ -195,9 +199,9 @@ function handleGameMessage(message, remember) {
         case "tick": {
             const receivedAt = performance.now();
             ticks.textContent = message.tick;
-            if (message.position) void showPosition(message.position, receivedAt);
+            if (message.position) void showPosition(stampForcedMovement(message.position, receivedAt), receivedAt);
             if (message.players) {
-                visiblePlayers = message.players;
+                visiblePlayers = message.players.map(player => stampForcedMovement(player, receivedAt));
                 currentScene?.updatePlayers(visiblePlayers, receivedAt);
             }
             if (message.npcs) {

@@ -15,7 +15,7 @@ from pathlib import Path
 import re
 import sqlite3
 import struct
-from time import perf_counter
+from time import monotonic, perf_counter
 from urllib.parse import urlsplit
 import zlib
 
@@ -52,6 +52,7 @@ ASSETS = {
     "/rs/model/SceneryLighting.js": ("rs/model/SceneryLighting.js", "text/javascript; charset=utf-8"),
     "/rs/scene/SceneNormals.js": ("rs/scene/SceneNormals.js", "text/javascript; charset=utf-8"),
     "/rs/scene/WallDecorationOffset.js": ("rs/scene/WallDecorationOffset.js", "text/javascript; charset=utf-8"),
+    "/game/ecs/PlayerEcs.js": ("game/ecs/PlayerEcs.js", "text/javascript; charset=utf-8"),
     "/game/scene/ActorFootprint.js": ("game/scene/ActorFootprint.js", "text/javascript; charset=utf-8"),
     "/game/scene/PlaneResolver.js": ("game/scene/PlaneResolver.js", "text/javascript; charset=utf-8"),
     "/render/shaders/includes/height-map.js": ("render/shaders/includes/height-map.js", "text/javascript; charset=utf-8"),
@@ -122,6 +123,24 @@ def resolve_npc_type(type_id, npc_types, varps):
     return npc_types.get(target)
 
 
+def browser_player_position(session, now):
+    position = {"x": session.cur_x, "z": session.cur_z, "level": session.cur_level}
+    exact = getattr(session.player_info_state, "render_exact_move", None)
+    if exact is not None:
+        prepared, x, z, level, movement = exact
+        elapsed_cycles = max(0, (now - prepared) * 50)
+        dx1, dz1, dx2, dz2, start, end, direction = movement
+        if elapsed_cycles <= end and (x, z, level) == (session.cur_x, session.cur_z, session.cur_level):
+            position["forcedMovement"] = {
+                "id": prepared,
+                "startDeltaX": dx1, "startDeltaZ": dz1,
+                "endDeltaX": dx2, "endDeltaZ": dz2,
+                "startCycle": start - elapsed_cycles, "endCycle": end - elapsed_cycles,
+                "direction": direction,
+            }
+    return position
+
+
 async def relay_ticks(ws, native, session=None, game=None, selectors=None, previous_vars=None):
     """Drain native output and let the page show a live server connection."""
     tick = 0
@@ -135,14 +154,15 @@ async def relay_ticks(ws, native, session=None, game=None, selectors=None, previ
                     current_vars = scenery_vars(session.varps, selectors)
                     if current_vars != previous_vars:
                         data["sceneryVars"] = previous_vars = current_vars
-                data["position"] = {"x": session.cur_x, "z": session.cur_z, "level": session.cur_level}
+                now = monotonic()
+                data["position"] = browser_player_position(session, now)
                 players = []
                 for index in sorted(session.player_info_state._high_res_set - {session.player_index}):
                     other = game._players.get(index)
                     if other is None or not other.logged_in or not other.fully_ready:
                         continue
                     players.append({"id": index, "name": other.username,
-                                    "x": other.cur_x, "z": other.cur_z, "level": other.cur_level})
+                                    **browser_player_position(other, now)})
                 data["players"] = players
                 # The bootstrap tick sends an empty NPC_INFO placeholder before the
                 # session enters the game cycle. A regular tick can legitimately be empty.

@@ -1,3 +1,5 @@
+import { forcedMovementPosition, isForcedMovementActive, startForcedMovement } from "./game/ecs/PlayerEcs.js";
+
 // A movement update describes a completed 600 ms server tick.
 const STEP_DURATION_MS = 600;
 // Keep some of the confirmed step in reserve for a late tick or render frame.
@@ -8,6 +10,7 @@ const TURN_RATE = Math.PI * 2 / (2048 * 20);
 const NPC_DIRECTION_HEADINGS = [-3, 4, 3, -2, 2, -1, 0, 1].map(direction => direction * Math.PI / 4);
 
 export function actorPosition(actor, now) {
+    if (actor.forcedMove) return forcedMovementPosition(actor.forcedMove, now);
     if (!actor.from || now >= actor.ends) return actor;
     const progress = Math.max(0, (now - actor.started) / (actor.ends - actor.started));
     return {
@@ -17,6 +20,7 @@ export function actorPosition(actor, now) {
 }
 
 export function actorHeading(actor, now) {
+    if (isForcedMovementActive(actor, now)) return actor.forcedMove.heading;
     if (!actor.turn || now >= actor.turnEnds) return actor.heading;
     const progress = Math.max(0, (now - actor.turnStarted) / (actor.turnEnds - actor.turnStarted));
     return actor.turnFrom + actor.turn * progress;
@@ -33,6 +37,14 @@ function turnActor(previous, desired, now, speed, reducedMotion) {
 }
 
 export function moveActor(previous, next, now, reducedMotion) {
+    if (next.forcedMovement) {
+        if (previous?.forcedMove?.id === next.forcedMovement.id) return previous;
+        const approach = previous?.level === next.level ? actorPosition(previous, now) : undefined;
+        const forcedMove = startForcedMovement(approach, next, now);
+        if (forcedMove) {
+            return { ...next, forcedMove, heading: forcedMove.heading, ends: forcedMove.end };
+        }
+    }
     const speed = next.turnSpeed ?? 32;
     if (!previous || previous.level !== next.level) {
         const initial = { ...next, heading: NPC_DIRECTION_HEADINGS[next.direction] ?? 0, ends: now };
@@ -41,6 +53,9 @@ export function moveActor(previous, next, now, reducedMotion) {
     }
     const dx = next.x - previous.x, dz = next.z - previous.z;
     if (!dx && !dz) {
+        if (previous.forcedMove && (now > previous.forcedMove.end || !next.forcedMovement)) {
+            return { ...next, heading: previous.heading, ends: now };
+        }
         if (next.faceHeading === undefined || next.faceHeading === previous.heading || speed === 0) return previous;
         return { ...previous, ...next, ...turnActor(previous, next.faceHeading, now, speed, reducedMotion) };
     }

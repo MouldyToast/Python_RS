@@ -23,6 +23,7 @@ Licence: MIT (RSProt)
 import struct
 import logging
 import math as _math
+from time import monotonic
 
 from net.protocol_defs_r243 import ServerProt
 from net.packet_framing import JagBuf, PROTOCOL_CAPACITY, WAS_STATIONARY, IS_STATIONARY
@@ -75,6 +76,7 @@ class PlayerInfoState:
         self.pending_chat = None       # (text, colour, effect, pattern|None)
         self.pending_seq = None        # (seq_id, delay)
         self.pending_teleport = None   # (large: bool, dx, dz, dlevel)
+        self.render_exact_move = None
         self.pending_exact_move = None # (dx1, dz1, dx2, dz2, d1cc,
                                        # d2cc, dir) — deltas relative
                                        # to the SYNCED (post-telejump)
@@ -295,6 +297,13 @@ class PlayerInfoState:
         Other observers copy this buffer when encoding us in
         their high-res pass. Mirrors rsprot prepareBitcodes().
         """
+        # Browser observers consume the prepared snapshot after native pending
+        # updates have been cleared. Keep its synced coordinate with the deltas.
+        if self.pending_exact_move is not None:
+            self.render_exact_move = (monotonic(), self._cur_x, self._cur_z, self._cur_level,
+                                      self.pending_exact_move)
+        elif self.pending_teleport is not None:
+            self.render_exact_move = None
         self._high_res_movement = None
         if self.pending_teleport is not None:
             large, dx, dz, dlevel = self.pending_teleport

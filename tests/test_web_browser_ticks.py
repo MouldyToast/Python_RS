@@ -1,10 +1,11 @@
 import json
 from types import SimpleNamespace
 import unittest
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 from engine.game.npc_type_decoder import NpcTypeData
 from net.browser_server import CacheScenes, relay_ticks
+from net.player_info import PlayerInfoState
 from net.protocol_defs_r243 import ServerProt
 
 
@@ -28,6 +29,37 @@ class BrowserTickTests(unittest.IsolatedAsyncioTestCase):
         bootstrap, regular = (json.loads(call.args[0]) for call in socket.send.await_args_list)
         self.assertNotIn("npcs", bootstrap)
         self.assertEqual(regular["npcs"], [])
+
+    async def test_exact_move_reaches_local_and_remote_players_after_pending_cleanup(self):
+        def player(index, x):
+            state = PlayerInfoState(index)
+            state._cur_x, state._cur_z, state._cur_level = x, 3200, 1
+            state.set_exact_move(-2, 0, 0, 0, 5, 35, 1536)
+            with patch("net.player_info.monotonic", return_value=10):
+                state.prepare_tick()
+            state.clear_pending()
+            return SimpleNamespace(player_index=index, player_info_state=state,
+                                   username=f"player{index}", logged_in=True, fully_ready=True,
+                                   cur_x=x, cur_z=3200, cur_level=1, invs={},
+                                   npc_info_state=SimpleNamespace(high_res=[]))
+
+        local, remote = player(1, 3202), player(2, 3203)
+        local.player_info_state._high_res_set = {1, 2}
+        game = SimpleNamespace(_players={2: remote}, ground_objs=SimpleNamespace(_by_uid={}))
+        socket = SimpleNamespace(send=AsyncMock())
+        native = SimpleNamespace(receive=AsyncMock(side_effect=[
+            (ServerProt.SERVER_TICK_END[0], b""), (ServerProt.SERVER_TICK_END[0], b""),
+            (ServerProt.LOGOUT[0], b""),
+        ]))
+        with patch("net.browser_server.monotonic", side_effect=[10.25, 11]):
+            await relay_ticks(socket, native, local, game)
+        first, later = (json.loads(call.args[0]) for call in socket.send.await_args_list)
+        for position in (first["position"], first["players"][0]):
+            self.assertEqual(position["forcedMovement"]["startDeltaX"], -2)
+            self.assertEqual(position["forcedMovement"]["startCycle"], -7.5)
+            self.assertEqual(position["forcedMovement"]["endCycle"], 22.5)
+        self.assertNotIn("forcedMovement", later["position"])
+        self.assertNotIn("forcedMovement", later["players"][0])
 
     async def test_npc_morph_changes_with_observer_state(self):
         socket = SimpleNamespace(send=AsyncMock())
