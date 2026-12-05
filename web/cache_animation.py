@@ -33,7 +33,7 @@ def decode_sequence(sequence, playback=None):
     max_loops = None
     skeletal_id = -1
     skeletal_duration = 0
-    fields = {4: 0, 5: 1, 6: 2, 7: 2, 9: 1, 10: 1, 11: 1, 16: 1, 19: 0}
+    fields = {4: 0, 5: 1, 9: 1, 10: 1, 11: 1, 16: 1, 19: 0}
     while pos < len(sequence):
         opcode = sequence[pos]
         pos += 1
@@ -71,6 +71,11 @@ def decode_sequence(sequence, playback=None):
             pos += 4
         elif opcode == 18:
             pos = sequence.index(0, pos) + 1
+        elif opcode in (6, 7):
+            if playback is not None:
+                key = "leftHandItem" if opcode == 6 else "rightHandItem"
+                playback[key] = struct.unpack_from(">H", sequence, pos)[0]
+            pos += 2
         elif playback is not None and opcode in (5, 10, 11):
             key = {5: "forcedPriority", 10: "priority", 11: "replyMode"}[opcode]
             playback[key] = sequence[pos]

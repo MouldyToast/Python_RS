@@ -50,6 +50,7 @@ ASSETS = {
     "/scene.js": ("scene.js", "text/javascript; charset=utf-8"),
     "/scene_actor.js": ("scene_actor.js", "text/javascript; charset=utf-8"),
     "/npc_pose_cache.js": ("npc_pose_cache.js", "text/javascript; charset=utf-8"),
+    "/rs/config/player/Equipment.js": ("rs/config/player/Equipment.js", "text/javascript; charset=utf-8"),
     "/rs/model/ModelAnimation.js": ("rs/model/ModelAnimation.js", "text/javascript; charset=utf-8"),
     "/rs/model/skeletal/SkeletalSeq.js": ("rs/model/skeletal/SkeletalSeq.js", "text/javascript; charset=utf-8"),
     "/rs/model/skeletal/Curve.js": ("rs/model/skeletal/Curve.js", "text/javascript; charset=utf-8"),

@@ -1,3 +1,4 @@
+import { withActionSeqHandItems } from "../../rs/config/player/Equipment.js";
 import { createPlayerAnimController } from "../../game/PlayerAnimController.js";
 import { animationModel, copyAnimated } from "../../rs/model/ModelAnimation.js";
 import { animateFrame, animateInterleavedFrames } from "../../rs/model/seq/FrameInterpolation.js";
@@ -15,6 +16,7 @@ export function createPlayerRenderer({
     assignMaterial, uploadMaterials, poseTexture, scheduleDraw,
 }) {
     const appearanceBaseCache = new Map();
+    const sampledAppearance = new Map();
     const lastRenderableAppearance = new Map();
     const geometryCache = new Map();
     const poseCache = new Map();
@@ -93,8 +95,7 @@ export function createPlayerRenderer({
         void loadBaseForAppearance(key, pending);
     }
 
-    function resolveRenderableAppearance(player) {
-        const key = player.equipment ?? DEFAULT_APPEARANCE;
+    function resolveRenderableAppearance(player, key = player.equipment ?? DEFAULT_APPEARANCE) {
         const previous = lastRenderableAppearance.get(player.id);
         const last = previous?.name === player.name ? previous?.base : undefined;
         const base = ensureBaseForAppearance(key) ??
@@ -116,6 +117,11 @@ export function createPlayerRenderer({
             const player = active.get(id);
             if (!player || player.name !== previous.name) lastRenderableAppearance.delete(id);
             else retained.add(previous.appearance);
+        }
+        for (const [id, sampled] of sampledAppearance) {
+            const player = active.get(id);
+            if (player && player.name === sampled.name && player.equipment === sampled.equipment) visible.add(sampled.key);
+            else sampledAppearance.delete(id);
         }
         for (const player of active.values()) {
             const key = player.equipment ?? DEFAULT_APPEARANCE;
@@ -223,8 +229,11 @@ export function createPlayerRenderer({
             const result = new Map();
             const groups = new Map();
             for (const player of players) {
-                const base = resolveRenderableAppearance(player);
-                const sample = animate ? animationController.sample(player, now) : undefined;
+                const action = animationController.sampleAction(player, now) ?? null;
+                const key = withActionSeqHandItems(player.equipment ?? DEFAULT_APPEARANCE, action);
+                sampledAppearance.set(player.id, { name: player.name, equipment: player.equipment, key });
+                const base = resolveRenderableAppearance(player, key);
+                const sample = animate ? animationController.sample(player, now, action) : undefined;
                 const group = drawGroup(base, sample);
                 if (!group) {
                     if (base) result.set(player, base);
@@ -258,6 +267,7 @@ export function createPlayerRenderer({
         dispose() {
             lifetime.abort();
             for (const [key, entry] of appearanceBaseCache) releaseBase(key, entry);
+            sampledAppearance.clear();
             lastRenderableAppearance.clear();
             poseCache.clear();
         },

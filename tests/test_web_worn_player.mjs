@@ -207,3 +207,32 @@ test("skeletal movement samples stream independently and share their CPU geometr
     assert.deepEqual(requests, ["/scene/player/seq/200.json", `/scene/player/skeletal/${id}.json`]);
     renderer.dispose();
 });
+
+test("action hand models respect delay, cancellation and late base completion for both players", async t => {
+    t.mock.method(globalThis, "fetch", async () => Response.json({
+        frameIds: [1], frameLengths: [4], frameStep: 0, maxLoops: null,
+        leftHandItem: 0, rightHandItem: 815,
+    }));
+    const { renderer, finish, requests } = rendererFixture();
+    const equipment = "-1,-1,-1,4151,-1,8844,-1,-1,-1,-1,-1,-1";
+    const holding = "-1,-1,-1,303,-1,-1,-1,-1,-1,-1,-1,-1";
+    const action = { stamp: 1, seqId: 621, delay: 1, age: 0 };
+    const actors = [0, 1].map(id => ({ id, name: String(id), equipment, action }));
+    const update = () => renderer.update(actors[0], new Map([[1, actors[1]]]));
+    const appearances = now => Array.from(renderer.preparePoses(actors, now, false).values(), model => model.appearance);
+    update();
+    await finish(equipment);
+    appearances(0);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(appearances(0), [equipment, equipment]);
+    assert.equal(requests.has(holding), false);
+    assert.deepEqual(appearances(20), [equipment, equipment]);
+    update();
+    assert.equal(requests.get(holding).signal.aborted, false);
+    actors[0].action = { ...action, seqId: -1, stamp: 2 };
+    await finish(holding);
+    assert.deepEqual(appearances(40), [equipment, holding]);
+    assert.deepEqual(appearances(160), [equipment, equipment]);
+    assert.deepEqual(actors.map(actor => actor.equipment), [equipment, equipment]);
+    renderer.dispose();
+});
