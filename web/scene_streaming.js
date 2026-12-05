@@ -155,7 +155,7 @@ export function createSceneStreaming(center, { signal, parallelism, readSquare, 
         streamWindow,
         setMesh(key, mesh) {
             const existing = terrain.get(key);
-            if (existing) releaseMesh(existing);
+            if (existing) releaseMesh(existing, mesh);
             terrainBytes += mesh.bytes - (existing?.bytes ?? 0);
             terrain.set(key, mesh);
         },

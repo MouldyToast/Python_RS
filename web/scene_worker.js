@@ -1,3 +1,4 @@
+import { loadHeightMapTextureData } from "./render/loader/SdMapDataLoader.js";
 import { actorGeometry, makeGeometry, sceneryOrientations, squareHeight } from "./scene_geometry.js";
 import { createTerrainCache, terrainCacheKey } from "./terrain_cache.js";
 
@@ -214,9 +215,14 @@ self.onmessage = async ({ data: { id, operation, payload } }) => {
                     try { await terrainCache.put(key, result); } catch {}
                 }
             }
+            const { heightMapSquares } = payload;
+            result.heightMapTextureData = heightMapSquares
+                ? loadHeightMapTextureData(scene, heightMapSquares,
+                    (plane, x, z) => squareHeight(heights, plane, x, z, scene))
+                : new Int16Array(0);
             result.floor = result.geometry.slice(0, result.terrainEnd);
             result.textures = textures.map(([id, data]) => [id, textureLevels(data, textureSize)]);
-            transfer = [result.geometry.buffer, result.floor.buffer,
+            transfer = [result.geometry.buffer, result.floor.buffer, result.heightMapTextureData.buffer,
                 ...result.textures.flatMap(([, levels]) => levels.map(pixels => pixels.buffer))];
         } else if (operation === "scenery-animations") {
             result = await sceneryAnimations(payload);

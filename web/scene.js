@@ -1,3 +1,4 @@
+import { createHeightMapTexture } from "./render/WebGLMapSquare.js";
 import { collectBorderScenery } from "./rs/scene/SceneNormals.js";
 import {
     actorHeading, actorPosition, animationTrack, moveActor, npcMovementTrack, npcSequenceClock, npcStandingTrack, samplePose, poseIndex,
@@ -364,7 +365,11 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
     const foliageLayerUniform = gl.getUniformLocation(program, "foliageLayer");
     const streaming = createSceneStreaming(center, {
         signal, parallelism: worker.mapWorkerCount, readSquare, installSquare,
-        releaseMesh: mesh => releaseBuffer(mesh.buffer), onDraw: scheduleDraw,
+        releaseMesh: (mesh, replacement) => {
+            releaseBuffer(mesh.buffer);
+            if (mesh.heightMapTexture !== replacement?.heightMapTexture) gl.deleteTexture(mesh.heightMapTexture);
+        },
+        onDraw: scheduleDraw,
     });
     const { terrain, recentSquares, streamWindow } = streaming;
     const borderScenery = new WeakMap();
@@ -433,10 +438,15 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
         }
         const nextLayers = new Map(assignedLayers);
         const heights = new Map();
+        const heightMapSquares = existing?.edge === edge ? null : new Map();
         const normalBorders = [];
         for (const neighbor of [scene, ...neighbors]) {
             if (!neighbor) continue;
             heights.set(neighbor.square.join(","), { planes: neighbor.planes.map(({ heights }) => ({ heights })) });
+            heightMapSquares?.set(neighbor.square.join(","), {
+                planes: neighbor.planes.map(({ colors, overlays, floorTextures, renderFlags }) =>
+                    ({ colors, overlays, floorTextures, renderFlags })),
+            });
             if (neighbor === scene) continue;
             let cache = borderScenery.get(neighbor);
             if (!cache) borderScenery.set(neighbor, cache = new Map());
@@ -453,9 +463,9 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
             if (layer !== undefined) scrollingLayers.add(layer);
         }
         const { geometry, floor, bounds, opaqueEnd, translucentLocations, animatedLocations, scrollBounds,
-            textures: decoded } = await worker.request("terrain", {
+            heightMapTextureData, textures: decoded } = await worker.request("terrain", {
             scene: { square: scene.square, planes, types: scene.types, models: scene.models, normalBorders },
-            level, layers: nextLayers, heights, textures, textureSize, scrollingLayers,
+            level, layers: nextLayers, heights, heightMapSquares, textures, textureSize, scrollingLayers,
         });
         for (let start = 0; start < decoded.length; start += TEXTURES_PER_UPLOAD) {
             await nextUpload();
@@ -482,6 +492,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
         // Keep the existing buffer drawable until the replacement is complete.
         const buffer = gl.createBuffer();
         let installed = false;
+        let newHeightMapTexture;
         try {
             if (geometry.length <= TERRAIN_UPLOAD_FLOATS) {
                 upload(buffer, geometry);
@@ -495,9 +506,12 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
                     gl.bufferSubData(gl.ARRAY_BUFFER, start * Float32Array.BYTES_PER_ELEMENT, chunk);
                 }
             }
-            const bytes = geometry.byteLength + floor.byteLength;
+            if (heightMapTextureData.length) newHeightMapTexture = createHeightMapTexture(gl, heightMapTextureData);
+            const heightMapTexture = newHeightMapTexture ?? existing.heightMapTexture;
+            const heightMapBytes = newHeightMapTexture ? heightMapTextureData.byteLength : existing.heightMapBytes;
+            const bytes = geometry.byteLength + floor.byteLength + heightMapBytes;
             const square = { x, z, edge, variantKey, buffer, opaqueEnd, translucentLocations, floor, bounds, bytes,
-                scrollBounds, sceneryAnimations: [],
+                heightMapTexture, heightMapBytes, scrollBounds, sceneryAnimations: [],
                 sceneryStarts: animatedLocations.length ? new Map(existing?.sceneryStarts) : new Map() };
             streaming.setMesh(key, square);
             installed = true;
@@ -539,7 +553,10 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
                 });
             }
         } finally {
-            if (!installed) releaseBuffer(buffer);
+            if (!installed) {
+                releaseBuffer(buffer);
+                if (newHeightMapTexture) gl.deleteTexture(newHeightMapTexture);
+            }
         }
     }
 
