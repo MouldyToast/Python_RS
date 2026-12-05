@@ -118,3 +118,22 @@ test("mirrored scenery reverses winding and keeps UVs on their original vertices
         assert.deepEqual(mirrored.slice(start + 6, start + 9), regular.slice(original + 6, original + 9));
     }
 });
+
+test("TSPS table profile assigns carpet and wood layers to cache-coloured faces", () => {
+    const scene = {
+        planes: [{ locations: [[24279, 31, 31, 10, 0, [1]]] }],
+        types: { 24279: { width: 1, length: 1, resize: [128, 128, 128], offset: [0, 0, 0], recolor: {}, mirror: true } },
+        models: {
+            1: {
+                vertices: [0, 0, 0, 128, 0, 0, 0, 0, 128],
+                faces: [0, 1, 2, (38 << 10) | 61, 0, 1, 2, (9 << 10) | 60],
+                materials: {},
+            },
+        },
+    };
+    const { geometry } = makeGeometry(scene, 0, new Map(), () => 0, 0);
+    assert.equal(Math.floor(geometry[8]), -2);
+    assert.equal(Math.floor(geometry[35]), -3);
+    assert.ok(geometry.every(Number.isFinite));
+    assert.notDeepEqual(geometry.slice(6, 8), geometry.slice(33, 35));
+});

@@ -52,6 +52,11 @@ ASSETS = {
     "/rs/scene/SceneNormals.js": ("rs/scene/SceneNormals.js", "text/javascript; charset=utf-8"),
     "/rs/scene/WallDecorationOffset.js": ("rs/scene/WallDecorationOffset.js", "text/javascript; charset=utf-8"),
     "/render/loader/HdTerrainGaps.js": ("render/loader/HdTerrainGaps.js", "text/javascript; charset=utf-8"),
+    "/game/plugins/hd/HdAuthoredMaterials.js": ("game/plugins/hd/HdAuthoredMaterials.js", "text/javascript; charset=utf-8"),
+    "/game/plugins/hd/textures/carpet.jpg": ("game/plugins/hd/textures/carpet.jpg", "image/jpeg"),
+    "/game/plugins/hd/textures/carpet_n.png": ("game/plugins/hd/textures/carpet_n.png", "image/png"),
+    "/game/plugins/hd/textures/wood_grain_3.jpg": ("game/plugins/hd/textures/wood_grain_3.jpg", "image/jpeg"),
+    "/game/plugins/hd/textures/wood_grain_3_n.png": ("game/plugins/hd/textures/wood_grain_3_n.png", "image/png"),
     "/scene_geometry.js": ("scene_geometry.js", "text/javascript; charset=utf-8"),
     "/scene_streaming.js": ("scene_streaming.js", "text/javascript; charset=utf-8"),
     "/terrain_cache.js": ("terrain_cache.js", "text/javascript; charset=utf-8"),
@@ -706,10 +711,13 @@ def handle_http(connection, request, scene_dir=None):
     else:
         return connection.respond(HTTPStatus.NOT_FOUND, "Not found.\n")
     try:
-        body = source.read_text(encoding="utf-8")
+        body = source.read_bytes() if content_type.startswith("image/") else source.read_text(encoding="utf-8")
     except FileNotFoundError:
         return connection.respond(HTTPStatus.NOT_FOUND, "Not found.\n")
-    response = connection.respond(HTTPStatus.OK, body)
+    if isinstance(body, bytes):
+        response = Response(HTTPStatus.OK, HTTPStatus.OK.phrase, Headers({"Content-Length": str(len(body))}), body)
+    else:
+        response = connection.respond(HTTPStatus.OK, body)
     response.headers["Content-Type"] = content_type
     response.headers["Cache-Control"] = "no-store"
     response.headers["X-Content-Type-Options"] = "nosniff"
