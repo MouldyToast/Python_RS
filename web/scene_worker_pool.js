@@ -75,8 +75,7 @@ export function sceneWorkerPool(signal, size, createWorker = sceneWorker) {
         },
         async request(operation, payload, requestSignal) {
             requestSignal?.throwIfAborted();
-            const actor = operation === "forget-actor" ? payload
-                : operation === "player-animations" ? "player" : payload?.actor;
+            const actor = operation === "forget-actor" ? payload : payload?.actor;
             let entry = actors.get(actor);
             if (operation === "forget-actor") {
                 if (!actors.delete(actor)) return;

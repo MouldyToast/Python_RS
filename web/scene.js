@@ -1,4 +1,5 @@
 import { createPlayerRenderer } from "./render/player/PlayerRenderer.js";
+import { createPlayerPoseTexture } from "./render/player/PlayerPoseTexture.js";
 import { sampleActorStandingHeightForWorldTile } from "./game/scene/BridgeHeightSampler.js";
 import { footprintHalf, npcFootprint, playerFootprint } from "./game/scene/ActorFootprint.js";
 import { resolveHeightSamplePlaneForLocal } from "./game/scene/PlaneResolver.js";
@@ -7,7 +8,7 @@ import { HEIGHT_MAP_GLSL } from "./render/shaders/includes/height-map.js";
 import { createHeightMapTexture } from "./render/WebGLMapSquare.js";
 import { collectBorderScenery } from "./rs/scene/SceneNormals.js";
 import {
-    actorHeading, actorPosition, animationTrack, moveActor, npcMovementTrack, npcSequenceClock, npcStandingTrack, samplePose, poseIndex,
+    actorHeading, actorPosition, moveActor, npcMovementTrack, npcSequenceClock, npcStandingTrack, samplePose, poseIndex,
 } from "./scene_actor.js";
 import { createNpcPoseCache, npcPoseFallback, trimInactiveNpcAnimations } from "./npc_pose_cache.js";
 import { actorGeometry, resolveScenery, squareHeight } from "./scene_geometry.js";
@@ -30,10 +31,13 @@ in vec3 nextColor;
 in vec2 texCoord;
 in float texLayer;
 in float nextTexLayer;
+in float vertexLabel;
 uniform mat4 viewProjection;
 uniform vec3 offset;
 uniform vec2 facing;
 uniform float poseBlend;
+uniform highp sampler2D playerPoseTexture;
+uniform int playerPoseRow;
 uniform int actorKind;
 uniform uint actorPlane;
 uniform vec3 mapOrigin;
@@ -51,6 +55,16 @@ flat out float layer;
 flat out float opacity;
 void main() {
     vec3 position = mix(point, nextPoint, poseBlend);
+    if (actorKind == 1 && playerPoseRow >= 0 && vertexLabel > 0.5) {
+        int base = (int(vertexLabel) - 1) * 3;
+        vec4 r0 = texelFetch(playerPoseTexture, ivec2(base, playerPoseRow), 0);
+        vec4 r1 = texelFetch(playerPoseTexture, ivec2(base + 1, playerPoseRow), 0);
+        vec4 r2 = texelFetch(playerPoseTexture, ivec2(base + 2, playerPoseRow), 0);
+        // Label matrices use cache units with Y pointing down.
+        vec3 axes = vec3(128.0, -128.0, 128.0);
+        vec4 p = vec4(point * axes, 1.0);
+        position = vec3(dot(r0, p), dot(r1, p), dot(r2, p)) / axes;
+    }
     vec3 oriented = vec3(position.x * facing.x - position.z * facing.y, position.y,
                          position.x * facing.y + position.z * facing.x);
     // Three priority bits followed by eight transparency bits fit within
@@ -415,6 +429,8 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
     const borderScenery = new WeakMap();
     const layouts = new Map();
     const actorBufferBounds = new WeakMap();
+    const playerLabels = new Map();
+    const labelAttribute = gl.getAttribLocation(program, "vertexLabel");
     const attributes = [["point", 3, 0], ["color", 3, 12], ["texCoord", 2, 24], ["texLayer", 1, 32]]
         .map(([name, size, offset]) => [gl.getAttribLocation(program, name), size, offset]);
 
@@ -441,14 +457,28 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
         }
     }
 
-    function uploadActor(buffer, geometry) {
+    function uploadActor(buffer, geometry, labels) {
         actorBufferBounds.set(buffer, actorBounds(geometry));
         upload(buffer, geometry);
+        if (labels) {
+            const labelBuffer = gl.createBuffer();
+            playerLabels.set(buffer, labelBuffer);
+            gl.bindVertexArray(layouts.get(buffer));
+            gl.bindBuffer(gl.ARRAY_BUFFER, labelBuffer);
+            gl.bufferData(gl.ARRAY_BUFFER, labels, gl.STATIC_DRAW);
+            gl.enableVertexAttribArray(labelAttribute);
+            gl.vertexAttribPointer(labelAttribute, 1, gl.UNSIGNED_BYTE, false, 0, 0);
+            gl.bindVertexArray(null);
+        }
     }
 
     function releaseBuffer(buffer) {
         gl.deleteVertexArray(layouts.get(buffer));
         layouts.delete(buffer);
+        if (playerLabels.has(buffer)) {
+            gl.deleteBuffer(playerLabels.get(buffer));
+            playerLabels.delete(buffer);
+        }
         gl.deleteBuffer(buffer);
     }
 
@@ -624,6 +654,8 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
     const offsetUniform = gl.getUniformLocation(program, "offset");
     const facingUniform = gl.getUniformLocation(program, "facing");
     const poseBlendUniform = gl.getUniformLocation(program, "poseBlend");
+    const playerPoseRowUniform = gl.getUniformLocation(program, "playerPoseRow");
+    const poseTexture = createPlayerPoseTexture(gl, gl.getUniformLocation(program, "playerPoseTexture"));
     const actorAlphaPassUniform = gl.getUniformLocation(program, "actorAlphaPass");
     const textureScrollUniform = gl.getUniformLocation(program, "textureScrolls[0]");
     const texturePhaseUniform = gl.getUniformLocation(program, "texturePhase");
@@ -637,7 +669,6 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
     let view;
     const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
     let local = moveActor(undefined, position, performance.now(), reducedMotion.matches);
-    const animations = new Map();
     let disposed = false;
     let players = new Map();
     let npcs = new Map();
@@ -665,11 +696,6 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
         onDraw: scheduleDraw, retryMs: NPC_MODEL_RETRY_MS,
     });
 
-    function releaseAnimation(animation) {
-        for (const layout of animation.layouts) if (layout) gl.deleteVertexArray(layout);
-        for (const buffer of animation.buffers) releaseBuffer(buffer);
-    }
-
     function forgetActor(actor) {
         if (!disposed && !signal.aborted) void worker.request("forget-actor", actor).catch(() => {});
     }
@@ -680,52 +706,10 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
         forgetActor(entry.actor);
     }
 
-    async function loadSequence(actor, target, name, durations, loopStart, maxLoops, current) {
-        const buffers = [];
-        try {
-            while (buffers.length < durations.length) {
-                const geometries = await worker.request("actor-poses", { actor, name, start: buffers.length });
-                for (const geometry of geometries) {
-                    await nextUpload();
-                    if (!current()) return;
-                    const buffer = gl.createBuffer();
-                    buffers.push(buffer);
-                    uploadActor(buffer, geometry);
-                }
-            }
-            target.set(name, animationTrack(durations, loopStart, maxLoops, buffers));
-            scheduleDraw();
-        } finally {
-            if (!target.has(name)) {
-                for (const buffer of buffers) releaseBuffer(buffer);
-            }
-        }
-    }
-
-    const defaultPlayer = { animations, buffer: avatarBuffer, count: avatar.length };
-
-    async function loadPlayerAnimations() {
-        try {
-            const sequences = await worker.request("player-animations", center.avatar);
-            if (!sequences || disposed || signal.aborted) return;
-            for (const { name, durations, loopStart, maxLoops } of sequences) {
-                await loadSequence("player", animations, name, durations, loopStart, maxLoops,
-                    () => !disposed && !signal.aborted);
-                if (disposed || signal.aborted) return;
-            }
-        } catch (error) {
-            if (!disposed && !signal.aborted) console.warn("Could not load player animations", error);
-        } finally {
-            forgetActor("player");
-            defaultPlayer.ready = true;
-            if (!disposed && !signal.aborted) scheduleDraw();
-        }
-    }
-
     const playerRenderer = createPlayerRenderer({
-        worker, signal, textureSize, defaultPlayer,
-        createBuffer: () => gl.createBuffer(), uploadActor, releaseBuffer, releaseAnimation,
-        assignMaterial, uploadMaterials, nextUpload, loadSequence, forgetActor, scheduleDraw,
+        worker, signal, textureSize, defaultPlayer: { buffer: avatarBuffer, count: avatar.length },
+        createBuffer: () => gl.createBuffer(), uploadActor, releaseBuffer,
+        assignMaterial, uploadMaterials, poseTexture, scheduleDraw,
     });
 
     function placeActor(offset, heading, planes, first, second = first) {
@@ -736,7 +720,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
         return true;
     }
 
-    function drawActor(actor, now, sequences, buffer, count, offset, planes, npcMesh, translucentDraws) {
+    function drawActor(actor, now, sequences, buffer, count, offset, planes, npcMesh, translucentDraws, poseRow = -1) {
         const tileX = Math.floor(offset[0] + baseX + 32), tileZ = Math.floor(offset[2] + baseZ + 32);
         const key = `${tileX >> 6},${tileZ >> 6}`;
         const square = terrain.get(key);
@@ -750,6 +734,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
             gl.bindTexture(gl.TEXTURE_2D_ARRAY, square.heightMapTexture);
             gl.activeTexture(gl.TEXTURE0);
             gl.uniform1i(actorKindUniform, npcMesh ? 2 : 1);
+            gl.uniform1i(playerPoseRowUniform, poseRow);
             gl.uniform1ui(actorPlaneUniform, plane);
             gl.uniform3f(mapOriginUniform, square.x - baseX - 32, TERRAIN_Y_ORIGIN, square.z - baseZ - 32);
             gl.uniform1f(footprintHalfUniform, halfSize);
@@ -783,28 +768,23 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
             gl.uniform1f(poseBlendUniform, 0);
             if (splitAlpha) gl.uniform1i(actorAlphaPassUniform, 0);
         }
-        const moving = now < actor.ends;
-        const gait = moving ? actor.gait : "idle";
         const heading = actorHeading(actor, now);
-        const name = npcMesh
-            ? (moving ? npcMovementTrack(actor, heading, sequences) : npcStandingTrack(actor, heading, sequences))
-            : gait === "run" && !sequences.has("run") ? "walk" : gait;
-        const animation = !reducedMotion.matches && (sequences.get(name) ??
-            (npcMesh ? undefined : sequences.get("walk") ?? sequences.get("idle")));
+        const moving = now < actor.ends;
+        const name = npcMesh && (moving ? npcMovementTrack(actor, heading, sequences) :
+            npcStandingTrack(actor, heading, sequences));
+        const animation = !reducedMotion.matches && sequences?.get(name);
         if (!animation) {
-            if (placeActor(offset, heading, planes, buffer)) drawPose(layouts.get(buffer), buffer);
+            // A GPU pose can extend outside the rest geometry's CPU bounds.
+            if (placeActor(offset, heading, poseRow >= 0 ? undefined : planes, buffer)) {
+                drawPose(layouts.get(buffer), buffer);
+            }
             return;
         }
 
-        let elapsed;
-        if (npcMesh) {
-            const clock = npcSequenceClock(npcSequenceClocks.get(actor.id), animation.sequenceId ?? name,
-                now, name === "idle" ? actor.id * 53 : 0);
-            npcSequenceClocks.set(actor.id, clock);
-            elapsed = now - clock.started;
-        } else {
-            elapsed = moving ? now - actor.gaitSince : now - actor.ends;
-        }
+        const clock = npcSequenceClock(npcSequenceClocks.get(actor.id), animation.sequenceId ?? name,
+            now, name === "idle" ? actor.id * 53 : 0);
+        npcSequenceClocks.set(actor.id, clock);
+        const elapsed = now - clock.started;
         const { index, next, blend } = samplePose(animation, elapsed);
         const current = animation.buffers[poseIndex(animation, index)];
         const following = animation.buffers[poseIndex(animation, next)];
@@ -1053,15 +1033,21 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
                 squareInFrustum(planes, square.scrollBounds, offsetX, offsetZ);
         }
         gl.disable(gl.CULL_FACE);
-        const localModel = playerRenderer.modelFor(local);
-        drawActor(local, now, localModel.animations, localModel.buffer, localModel.count,
-            [target[0], y, target[2]], undefined, undefined, translucentDraws);
-        for (const player of players.values()) {
-            if (player.level !== level) continue;
+        const visiblePlayers = [...players.values()].filter(player => player.level === level);
+        const playerModels = playerRenderer.preparePoses([local, ...visiblePlayers], now, !reducedMotion.matches);
+        const localModel = playerModels.get(local);
+        if (localModel) {
+            drawActor(local, now, undefined, localModel.buffer, localModel.count,
+                [target[0], y, target[2]], undefined, undefined, translucentDraws, localModel.poseRow);
+        }
+        for (const player of visiblePlayers) {
             const at = actorPosition(player, now);
             const offset = [at.x - baseX - 31.5, groundY(at.x, at.z, footprintHalf(playerFootprint(player, now))), at.z - baseZ - 31.5];
-            const model = playerRenderer.modelFor(player);
-            drawActor(player, now, model.animations, model.buffer, model.count, offset, planes, undefined, translucentDraws);
+            const model = playerModels.get(player);
+            if (model) {
+                drawActor(player, now, undefined, model.buffer, model.count, offset, planes, undefined,
+                    translucentDraws, model.poseRow);
+            }
         }
         npcPoses.beginFrame();
         let interpolatingNpc = false;
@@ -1113,15 +1099,13 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
     function animate(now) {
         frame = undefined;
         const { animatedTextureVisible, interpolatingNpc, nextSceneryFrame } = draw(now);
+        playerRenderer.endFrame();
         if (interpolatingNpc || (animatedTextureVisible && !reducedMotion.matches) || now <= local.ends ||
             [...players.values(), ...npcs.values()].some(actor => now <= actor.ends || now < actor.turnEnds)) {
             scheduleDraw();
             return;
         }
-        const actorsAnimate = !reducedMotion.matches && (animations.size ||
-            playerRenderer.hasAnimations() ||
-            [...npcs.values()].some(npc => npcMeshes.get(npc.type)?.animations.size));
-        const next = Math.min(nextSceneryFrame, actorsAnimate ? now + 40 : Infinity);
+        const next = Math.min(nextSceneryFrame, reducedMotion.matches ? Infinity : now + 20);
         if (Number.isFinite(next)) idleTimer = setTimeout(scheduleDraw, Math.max(0, next - performance.now()));
     }
     function scheduleDraw() {
@@ -1139,7 +1123,6 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
     resize();
     const observer = new ResizeObserver(resize);
     observer.observe(canvas);
-    void loadPlayerAnimations();
     playerRenderer.update(local, players);
     streamWindow(position);
 
@@ -1257,7 +1240,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
             streaming.dispose();
             releaseBuffer(avatarBuffer);
             playerRenderer.dispose();
-            for (const animation of animations.values()) releaseAnimation(animation);
+            poseTexture.dispose();
             for (const entry of npcMeshes.values()) releaseNpc(entry);
             npcMeshes.clear();
             gl.deleteSampler(repeatSampler);

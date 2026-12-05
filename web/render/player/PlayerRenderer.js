@@ -1,110 +1,226 @@
+import { createPlayerAnimController } from "../../game/PlayerAnimController.js";
+import { animationModel, copyAnimated } from "../../rs/model/ModelAnimation.js";
+import { animateFrame } from "../../rs/model/seq/FrameInterpolation.js";
+import { createPlayerSequenceLoaders } from "../../rs/model/seq/SeqFrameLoader.js";
 import { actorGeometry } from "../../scene_geometry.js";
+import { LabelPose, LabelRig, restMeshLabels } from "./LabelPose.js";
+
+const DEFAULT_APPEARANCE = "default";
+const BASE_CACHE_SIZE = 24;
+const MATRIX_CACHE_SIZE = 512;
+const POSE_CACHE_BYTES = 16 * 1024 * 1024;
 
 export function createPlayerRenderer({
     worker, signal, textureSize, defaultPlayer, createBuffer, uploadActor, releaseBuffer,
-    releaseAnimation, assignMaterial, uploadMaterials, nextUpload, loadSequence, forgetActor, scheduleDraw,
+    assignMaterial, uploadMaterials, poseTexture, scheduleDraw,
 }) {
-    const wornPlayers = new Map();
+    const appearanceBaseCache = new Map();
     const lastRenderableAppearance = new Map();
-    let nextPlayerAppearance = 0;
+    const geometryCache = new Map();
+    const poseCache = new Map();
+    let geometryBytes = 0;
+    const lifetime = new AbortController();
+    const animationSignal = AbortSignal.any([signal, lifetime.signal]);
+    const { seqTypeLoader, seqFrameLoader } = createPlayerSequenceLoaders(animationSignal, scheduleDraw);
+    const animationController = createPlayerAnimController(seqTypeLoader);
 
-    function releaseWornPlayer(entry) {
-        entry.controller.abort();
-        if (entry.buffer) releaseBuffer(entry.buffer);
-        entry.buffer = undefined;
-        for (const animation of entry.animations.values()) releaseAnimation(animation);
-        entry.animations.clear();
+    function uploadGeometry(geometry, labels) {
+        const buffer = createBuffer();
+        try {
+            uploadActor(buffer, geometry, labels);
+        } catch (error) {
+            releaseBuffer(buffer);
+            throw error;
+        }
+        return { buffer, count: geometry.length };
     }
 
-    async function loadWornPlayer(equipment, entry) {
-        const current = () => !signal.aborted && wornPlayers.get(equipment) === entry;
+    function releasePose(key, pose) {
+        releaseBuffer(pose.buffer);
+        geometryBytes -= pose.bytes;
+        geometryCache.delete(key);
+    }
+
+    function releaseBase(key, entry) {
+        appearanceBaseCache.delete(key);
+        entry.controller.abort();
+        if (!entry.base) return;
+        releaseBuffer(entry.base.buffer);
+        for (const [poseKey, pose] of geometryCache) {
+            if (pose.appearance === key) releasePose(poseKey, pose);
+        }
+    }
+
+    async function loadBaseForAppearance(key, entry) {
+        const current = () => !animationSignal.aborted && appearanceBaseCache.get(key) === entry;
         try {
-            const { meshes, textures, textureScrolls } = await worker.request("worn-player",
-                { equipment, textureSize }, entry.controller.signal);
-            if (!current()) return;
-            const materialLayers = new Map();
+            const model = await worker.request("worn-player",
+                { equipment: key, textureSize }, entry.controller.signal);
+            if (!model || !current()) return;
+            const { meshes, textures, textureScrolls } = model;
+            const layers = new Map();
             for (const [id] of textures) {
                 const layer = assignMaterial(id);
-                if (layer !== undefined) materialLayers.set(id, layer);
+                if (layer !== undefined) layers.set(id, layer);
             }
             await uploadMaterials(textures, textureScrolls, current);
-            await nextUpload();
             if (!current()) return;
-            const geometry = actorGeometry(meshes, undefined, undefined, { layers: materialLayers });
-            entry.buffer = createBuffer();
-            try {
-                uploadActor(entry.buffer, geometry);
-            } catch (error) {
-                releaseBuffer(entry.buffer);
-                entry.buffer = undefined;
-                throw error;
-            }
-            entry.count = geometry.length;
-
-            const sequences = await worker.request("worn-player-animations",
-                { actor: entry.actor, equipment, meshes, layers: materialLayers });
-            if (!current()) return;
-            for (const { name, durations, loopStart, maxLoops } of sequences ?? []) {
-                await loadSequence(entry.actor, entry.animations, name, durations, loopStart, maxLoops, current);
-                if (!current()) return;
-            }
-            entry.ready = true;
+            const models = meshes.map(animationModel);
+            // At the pinned TSPS revision Model.calculateBounds() leaves xMid/zMid
+            // unset, so both centre offsets used by PlayerRenderer are zero.
+            const rig = models.length === 1 ? LabelRig.of(models[0]) : undefined;
+            const labels = rig && restMeshLabels(meshes);
+            entry.base = { ...uploadGeometry(actorGeometry(meshes, undefined, undefined, { layers }), labels),
+                appearance: key, models, layers, rig };
             scheduleDraw();
         } catch (error) {
             if (!current()) return;
-            releaseWornPlayer(entry);
             entry.retryAt = performance.now() + 3000;
-            console.warn("Could not prepare player equipment", error);
-        } finally {
-            forgetActor(entry.actor);
+            console.warn("Could not prepare player appearance", error);
         }
+    }
+
+    function ensureBaseForAppearance(key) {
+        const entry = appearanceBaseCache.get(key);
+        if (entry && !(entry.retryAt <= performance.now())) {
+            appearanceBaseCache.delete(key);
+            appearanceBaseCache.set(key, entry);
+            return entry.base;
+        }
+        if (animationSignal.aborted) return;
+        const pending = { controller: new AbortController() };
+        appearanceBaseCache.set(key, pending);
+        void loadBaseForAppearance(key, pending);
+    }
+
+    function resolveRenderableAppearance(player) {
+        const key = player.equipment ?? DEFAULT_APPEARANCE;
+        const previous = lastRenderableAppearance.get(player.id);
+        const last = previous?.name === player.name ? previous?.base : undefined;
+        const base = ensureBaseForAppearance(key) ??
+            (key === DEFAULT_APPEARANCE && !last ? defaultPlayer : undefined);
+        if (base) {
+            lastRenderableAppearance.set(player.id, { name: player.name, appearance: key, base });
+            return base;
+        }
+        return last;
     }
 
     function update(local, players) {
-        const visible = new Set();
-        const retained = new Set();
         const active = new Map([[local.id, local], ...players]);
-        for (const id of lastRenderableAppearance.keys()) {
-            if (!active.has(id)) lastRenderableAppearance.delete(id);
+        animationController.retain(active);
+        const visible = new Set([DEFAULT_APPEARANCE]);
+        ensureBaseForAppearance(DEFAULT_APPEARANCE);
+        const retained = new Set();
+        for (const [id, previous] of lastRenderableAppearance) {
+            const player = active.get(id);
+            if (!player || player.name !== previous.name) lastRenderableAppearance.delete(id);
+            else retained.add(previous.appearance);
         }
         for (const player of active.values()) {
-            visible.add(player.equipment);
-            retained.add(modelFor(player));
+            const key = player.equipment ?? DEFAULT_APPEARANCE;
+            visible.add(key);
+            ensureBaseForAppearance(key);
         }
-        for (const [equipment, entry] of wornPlayers) {
-            if (visible.has(equipment) || retained.has(entry)) continue;
-            wornPlayers.delete(equipment);
-            releaseWornPlayer(entry);
-        }
-        for (const equipment of visible) {
-            if (!equipment) continue;
-            const previous = wornPlayers.get(equipment);
-            if (previous && !(performance.now() >= previous.retryAt)) continue;
-            const entry = { actor: `player-${++nextPlayerAppearance}`, animations: new Map(),
-                controller: new AbortController() };
-            wornPlayers.set(equipment, entry);
-            void loadWornPlayer(equipment, entry);
+        for (const [key, entry] of appearanceBaseCache) {
+            if (visible.has(key) || retained.has(key)) continue;
+            if (!entry.base || appearanceBaseCache.size > BASE_CACHE_SIZE) releaseBase(key, entry);
         }
     }
 
-    function modelFor(player) {
-        const previous = lastRenderableAppearance.get(player.id);
-        const fallback = previous && previous.name === player.name ? previous.model : defaultPlayer;
-        const requested = player.equipment ? wornPlayers.get(player.equipment) : defaultPlayer;
-        if (!requested?.ready) return fallback;
-        lastRenderableAppearance.set(player.id, { name: player.name, model: requested });
-        return requested;
+    function drawGroup(base, sample) {
+        if (!sample || !base?.models) return;
+        const frame = seqFrameLoader.load(sample.frameId);
+        // A streaming frame draws the uncached rest pose.
+        if (!frame) return;
+        const next = sample.alpha > 0 && sample.nextId !== sample.frameId
+            ? seqFrameLoader.load(sample.nextId) : undefined;
+        const blend = next?.baseId === frame.baseId ? sample.alpha : 0;
+        const key = `${base.appearance}|${sample.seqId}|${sample.frame}|${sample.nextId}|${blend}`;
+        return { key, base, frame, next, blend };
+    }
+
+    function poseFor({ key, base, frame, next, blend }) {
+        if (!base.rig) return;
+        if (poseCache.has(key)) {
+            const cached = poseCache.get(key);
+            poseCache.delete(key);
+            poseCache.set(key, cached);
+            return cached;
+        }
+        const pose = new LabelPose(base.rig);
+        animateFrame(pose, frame, next, blend);
+        const matrices = pose.needsCpu ? undefined : pose.finish();
+        poseCache.set(key, matrices);
+        if (poseCache.size > MATRIX_CACHE_SIZE) poseCache.delete(poseCache.keys().next().value);
+        return matrices;
+    }
+
+    // TSPS dynamicUpdateBuffersFor: upload and cache only the requested CPU pose.
+    function dynamicUpdateBuffersFor({ key, base, frame, next, blend }) {
+        const cached = geometryCache.get(key);
+        if (cached) {
+            geometryCache.delete(key);
+            geometryCache.set(key, cached);
+            return cached;
+        }
+        const meshes = base.models.map(model => {
+            const animated = copyAnimated(model);
+            animateFrame(animated, frame, next, blend);
+            return animated.finish();
+        });
+        const geometry = actorGeometry(meshes, undefined, undefined,
+            { layers: base.layers, restMeshes: base.models.map(model => model.mesh) });
+        const pose = { ...uploadGeometry(geometry), appearance: base.appearance, bytes: geometry.byteLength };
+        geometryCache.set(key, pose);
+        geometryBytes += pose.bytes;
+        return pose;
     }
 
     return {
-        update, modelFor,
-        hasAnimations() {
-            return [...wornPlayers.values()].some(entry => entry.animations.size);
+        update,
+        resolveRenderableAppearance,
+        preparePoses(players, now, animate) {
+            const result = new Map();
+            const groups = new Map();
+            for (const player of players) {
+                const base = resolveRenderableAppearance(player);
+                const sample = animate ? animationController.sample(player, now) : undefined;
+                const group = drawGroup(base, sample);
+                if (!group) {
+                    if (base) result.set(player, base);
+                    continue;
+                }
+                const existing = groups.get(group.key);
+                if (existing) existing.players.push(player);
+                else groups.set(group.key, { ...group, players: [player] });
+            }
+            const matrices = new Map();
+            if (poseTexture) {
+                for (const group of groups.values()) {
+                    const pose = poseFor(group);
+                    if (pose) matrices.set(group.key, pose);
+                }
+            }
+            const rows = poseTexture?.preparePoses(matrices);
+            for (const group of groups.values()) {
+                const poseRow = rows?.get(group.key);
+                const model = poseRow === undefined ? dynamicUpdateBuffersFor(group) : { ...group.base, poseRow };
+                for (const player of group.players) result.set(player, model);
+            }
+            return result;
+        },
+        endFrame() {
+            for (const [key, pose] of geometryCache) {
+                if (geometryBytes <= POSE_CACHE_BYTES) break;
+                releasePose(key, pose);
+            }
         },
         dispose() {
-            for (const entry of wornPlayers.values()) releaseWornPlayer(entry);
-            wornPlayers.clear();
+            lifetime.abort();
+            for (const [key, entry] of appearanceBaseCache) releaseBase(key, entry);
             lastRenderableAppearance.clear();
+            poseCache.clear();
         },
     };
 }

@@ -1,0 +1,94 @@
+const RADIANS = Math.PI * 2 / 256;
+
+export function groupLabels(labels, include = () => true) {
+    const groups = [];
+    for (let index = 0; index < (labels?.length ?? 0); index++) {
+        const label = labels[index];
+        if (label >= 0 && include(index)) (groups[label] ??= []).push(index);
+    }
+    return groups;
+}
+
+export function animationModel(mesh) {
+    return {
+        mesh,
+        vertexLabels: groupLabels(mesh.skins),
+        faceLabels: groupLabels(mesh.faceSkins, face => !mesh.hiddenFaces?.[face] && (mesh.faceAlphas?.[face] ?? 0) < 254),
+    };
+}
+
+// The TSPS Model CPU transform backend, using Python_RS's interleaved cache coordinates.
+export function copyAnimated(base) {
+    const { mesh, vertexLabels, faceLabels } = base;
+    const vertices = mesh.vertices.slice();
+    const faceAlphas = mesh.faceAlphas?.slice() ?? [];
+    let faces = mesh.faces;
+    const faceOpacities = { ...mesh.faceOpacities };
+    let ox = 0, oy = 0, oz = 0;
+    return {
+        transform(type, labels, tx, ty, tz) {
+            if (type === 5 || type === 7) {
+                for (const label of labels) {
+                    for (const face of faceLabels[label] ?? []) {
+                        if (type === 5) {
+                            const transparency = Math.max(0, Math.min(255, (faceAlphas[face] ?? 0) + tx * 8));
+                            faceAlphas[face] = transparency;
+                            faceOpacities[face] = Math.min(255, 256 - (transparency === 255 ? 253 : transparency));
+                        } else {
+                            if (faces === mesh.faces) faces = mesh.faces.slice();
+                            const index = face * 4 + 3;
+                            const color = faces[index];
+                            const hue = ((color >> 10) + tx) & 63;
+                            const saturation = Math.max(0, Math.min(7, ((color >> 7) & 7) + ty));
+                            const lightness = Math.max(0, Math.min(127, (color & 127) + tz));
+                            faces[index] = (hue << 10) | (saturation << 7) | lightness;
+                        }
+                    }
+                }
+                return;
+            }
+            if (type < 0 || type > 3) return;
+            let xSum = 0, ySum = 0, zSum = 0, count = 0;
+            const sx = Math.sin(tx * RADIANS), cx = Math.cos(tx * RADIANS);
+            const sy = Math.sin(ty * RADIANS), cy = Math.cos(ty * RADIANS);
+            const sz = Math.sin(tz * RADIANS), cz = Math.cos(tz * RADIANS);
+            for (const label of labels) {
+                for (const vertex of vertexLabels[label] ?? []) {
+                    const i = vertex * 3;
+                    if (type === 0) {
+                        xSum += vertices[i];
+                        ySum += vertices[i + 1];
+                        zSum += vertices[i + 2];
+                        count++;
+                    } else if (type === 1) {
+                        vertices[i] += tx;
+                        vertices[i + 1] += ty;
+                        vertices[i + 2] += tz;
+                    } else {
+                        let x = vertices[i] - ox, y = vertices[i + 1] - oy, z = vertices[i + 2] - oz;
+                        if (type === 2) {
+                            [x, y] = [sz * y + cz * x, cz * y - sz * x];
+                            [y, z] = [cx * y - sx * z, sx * y + cx * z];
+                            [x, z] = [sy * z + cy * x, cy * z - sy * x];
+                        } else {
+                            x *= tx / 128;
+                            y *= ty / 128;
+                            z *= tz / 128;
+                        }
+                        vertices[i] = x + ox;
+                        vertices[i + 1] = y + oy;
+                        vertices[i + 2] = z + oz;
+                    }
+                }
+            }
+            if (type === 0) {
+                ox = tx + (count ? xSum / count : 0);
+                oy = ty + (count ? ySum / count : 0);
+                oz = tz + (count ? zSum / count : 0);
+            }
+        },
+        finish() {
+            return { ...mesh, vertices, faces, faceOpacities };
+        },
+    };
+}

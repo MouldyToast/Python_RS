@@ -15,10 +15,9 @@ import struct
 from types import MappingProxyType
 
 from api.cache.cache_store import ArchiveIndex
-from net.player_info import PlayerInfoState
 from web.cache_mesh import DeltaReader, face_transparency_to_alpha
 from web.cache_skeletal import SkeletalPose, skin_mesh
-from web.export_scene import default_avatar, read_group
+from web.export_scene import read_group
 
 logger = logging.getLogger(__name__)
 
@@ -86,7 +85,7 @@ def skeleton(data):
     return types, labels
 
 
-def transforms(frame, types, labels):
+def frame_transforms(frame, types):
     count = frame[2]
     values = DeltaReader(frame[3 + count:])
     origin = last_origin = -1
@@ -99,12 +98,17 @@ def transforms(frame, types, labels):
         if kind == 0:
             last_origin = index
         elif kind in (1, 2, 3) and origin > last_origin:
-            yield 0, labels[origin], (0, 0, 0)
+            yield origin, (0, 0, 0)
             last_origin = origin
         default = 128 if kind in (3, 10) else 0
-        yield kind, labels[index], tuple(values.read() if flags & bit else default for bit in (1, 2, 4))
+        yield index, tuple(values.read() if flags & bit else default for bit in (1, 2, 4))
     if count and values.offset != len(values.data):
         raise ValueError("Unexpected data in movement frame")
+
+
+def transforms(frame, types, labels):
+    for group, delta in frame_transforms(frame, types):
+        yield types[group], labels[group], delta
 
 
 def fixed_rotation(value):
@@ -313,11 +317,3 @@ def bake_animations(cache, meshes, sequence_ids, *, optional=False, compact=Fals
         if sequence_id in baked:
             animations[name] = baked[sequence_id]
     return animations
-
-
-def bake_player_animations(cache, *, archives=None):
-    if archives is None:
-        archives = AnimationArchives.load(cache)
-    meshes = default_avatar(cache, archives.config_index, include_skins=True)
-    idle, _, walk, *_, run = PlayerInfoState.DEFAULT_ANIMS
-    return bake_animations(cache, meshes, (("idle", idle), ("walk", walk), ("run", run)), archives=archives)

@@ -38,7 +38,6 @@ function textureLevels(data, size) {
     return levels;
 }
 
-const POSES_PER_BATCH = 4;
 const actors = new Map();
 
 function decodePose(pose, encoding) {
@@ -234,6 +233,7 @@ self.onmessage = async ({ data: { id, operation, payload } }) => {
             let model;
             try {
                 const response = await fetch(`/scene/player/${equipment}.json`, { signal: controller.signal });
+                if (response.status === 404) return self.postMessage({ id });
                 if (!response.ok) throw new Error("Player equipment meshes are unavailable.");
                 model = await response.json();
                 if (controller.signal.aborted) return;
@@ -247,11 +247,6 @@ self.onmessage = async ({ data: { id, operation, payload } }) => {
             const decoded = Object.entries(textures).map(([id, data]) => [Number(id), textureLevels(data, textureSize)]);
             result = { meshes, textures: decoded, textureScrolls };
             transfer = decoded.flatMap(([, levels]) => levels.map(pixels => pixels.buffer));
-        } else if (operation === "worn-player-animations") {
-            const { actor, equipment, meshes, layers } = payload;
-            result = await loadAnimations(`/scene/player/${equipment}/animations.json`, actor, { meshes, layers });
-        } else if (operation === "player-animations") {
-            result = await loadAnimations("/scene/player-animations.json", "player", { meshes: payload });
         } else if (operation === "npc-animations") {
             const { type, actor } = payload;
             const model = actors.get(actor) ?? await readNpcModel(type);
@@ -261,16 +256,11 @@ self.onmessage = async ({ data: { id, operation, payload } }) => {
             result = { tracks, bytes: coordinates * (frames + 1) * Float64Array.BYTES_PER_ELEMENT };
         } else if (operation === "forget-actor") {
             actors.delete(payload);
-        } else if (operation === "actor-poses" || operation === "npc-poses") {
-            const { actor, name, start } = payload;
+        } else if (operation === "npc-poses") {
+            const { actor, name, indices } = payload;
             const model = actors.get(actor);
             const { poses, faceOpacities, poseEncoding } = model?.sequences.get(name) ?? {};
-            const npc = operation === "npc-poses";
-            if (!poses || (!npc && (start < 0 || start >= poses.length))) {
-                throw new Error("Invalid actor pose batch.");
-            }
-            const indices = npc ? payload.indices : poses.slice(start, start + POSES_PER_BATCH)
-                .map((_, index) => start + index);
+            if (!poses) throw new Error("Invalid NPC poses.");
             const frames = indices.map(index => {
                 const pose = poses[index] && decodePose(poses[index], poseEncoding);
                 if (!pose || pose.length !== model.meshes.length ||
@@ -285,7 +275,7 @@ self.onmessage = async ({ data: { id, operation, payload } }) => {
                     ambient: model.ambient, contrast: model.contrast, restMeshes: model.meshes, layers: model.layers,
                 });
             });
-            result = npc ? frames.map((frame, index) => [indices[index], frame]) : frames;
+            result = frames.map((frame, index) => [indices[index], frame]);
             transfer = frames.map(geometry => geometry.buffer);
         } else if (operation === "npc") {
             const { type, actor } = payload;

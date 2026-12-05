@@ -1,0 +1,62 @@
+// Movement sequence stepping follows TSPS PlayerAnimController. Frame, cycle
+// and loop counter survive appearance and sequence changes.
+const CLIENT_CYCLE_MS = 20;
+const DEFAULT_ANIM = [808, 823, 819, 820, 821, 822, 824];
+
+function nextSequenceFrame(sequence, frame, loopCounter) {
+    const count = sequence.frameIds.length;
+    if (frame + 1 < count) return frame + 1;
+    const next = count - sequence.frameStep;
+    const valid = sequence.frameStep > 0 && next >= 0 && next < count;
+    if (valid && !(sequence.maxLoops !== null && loopCounter + 1 >= sequence.maxLoops)) return next;
+    return 0;
+}
+
+export function createPlayerAnimController(seqTypeLoader) {
+    const states = new Map();
+
+    function sample(actor, now) {
+        const anim = actor.anim ?? DEFAULT_ANIM;
+        const mode = now < actor.ends ? actor.gait : "idle";
+        const seqId = mode === "run" && anim[6] >= 0 ? anim[6] :
+            mode === "walk" || mode === "run" ? anim[2] : anim[0];
+        const sequence = seqId >= 0 ? seqTypeLoader.load(seqId) : undefined;
+        const previous = states.get(actor.id);
+        const clock = Math.floor(now / CLIENT_CYCLE_MS);
+        const state = previous && previous.name === actor.name ? previous :
+            { name: actor.name, frame: 0, cycle: 0, loops: 0, clock };
+        states.set(actor.id, state);
+        // Animation stepping resumes from the visible frame after a suspended tab.
+        const ticks = Math.min(50, clock - state.clock);
+        state.clock = clock;
+        if (!sequence) return;
+
+        for (let tick = 0; tick < ticks || state.frame >= sequence.frameIds.length; tick++) {
+            state.cycle++;
+            if (state.frame < sequence.frameIds.length && state.cycle > sequence.frameLengths[state.frame]) {
+                state.cycle = 1;
+                state.frame++;
+            }
+            if (state.frame < sequence.frameIds.length) continue;
+            state.frame -= sequence.frameStep;
+            if (sequence.maxLoops !== null) state.loops++;
+            if (sequence.frameStep <= 0 || state.frame < 0 || state.frame >= sequence.frameIds.length ||
+                (sequence.maxLoops !== null && state.loops >= sequence.maxLoops)) {
+                state.frame = state.cycle = state.loops = 0;
+            }
+        }
+        const next = nextSequenceFrame(sequence, state.frame, state.loops);
+        const alpha = Math.min(1, state.cycle / Math.max(1, sequence.frameLengths[state.frame]));
+        return { seqId, frame: state.frame, frameId: sequence.frameIds[state.frame],
+            nextId: sequence.frameIds[next], alpha };
+    }
+
+    return {
+        sample,
+        retain(active) {
+            for (const id of states.keys()) {
+                if (!active.has(id)) states.delete(id);
+            }
+        },
+    };
+}

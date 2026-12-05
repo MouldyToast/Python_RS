@@ -69,10 +69,13 @@ class BrowserTickTests(unittest.IsolatedAsyncioTestCase):
         state.worn_objs[3] = 4151
         state.worn_objs[5] = 8844
         state.hidden_wearpos.add(5)
-        loadout = browser_player_position(session, 0)["equipment"]
-        self.assertEqual(loadout, "1163,-1,-1,4151,-1,-1,-1,-1,-1,-1,-1,-1")
+        equipped = browser_player_position(session, 0)
+        self.assertEqual(equipped["equipment"], "1163,-1,-1,4151,-1,-1,-1,-1,-1,-1,-1,-1")
+        self.assertEqual(equipped["anim"][2], 1660)
         state.worn_objs = [None] * 12
-        self.assertNotIn("equipment", browser_player_position(session, 0))
+        unequipped = browser_player_position(session, 0)
+        self.assertNotIn("equipment", unequipped)
+        self.assertEqual(unequipped["anim"][2], 819)
 
     async def test_npc_morph_changes_with_observer_state(self):
         socket = SimpleNamespace(send=AsyncMock())

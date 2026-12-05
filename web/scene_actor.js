@@ -36,10 +36,17 @@ function turnActor(previous, desired, now, speed, reducedMotion) {
     return { heading, turnFrom, turn, turnStarted: now, turnEnds: now + duration };
 }
 
+function updateAppearance(previous, { equipment, anim }) {
+    if (previous.equipment === equipment &&
+        (previous.anim === anim || (anim && previous.anim?.length === anim.length &&
+            anim.every((sequence, index) => sequence === previous.anim[index])))) return previous;
+    return { ...previous, equipment, anim };
+}
+
 export function moveActor(previous, next, now, reducedMotion) {
     if (next.forcedMovement) {
         if (previous?.forcedMove?.id === next.forcedMovement.id) {
-            return previous.equipment === next.equipment ? previous : { ...previous, equipment: next.equipment };
+            return updateAppearance(previous, next);
         }
         const approach = previous?.level === next.level ? actorPosition(previous, now) : undefined;
         const forcedMove = startForcedMovement(approach, next, now);
@@ -59,7 +66,7 @@ export function moveActor(previous, next, now, reducedMotion) {
             return { ...next, heading: previous.heading, ends: now };
         }
         if (next.faceHeading === undefined || next.faceHeading === previous.heading || speed === 0) {
-            return next.equipment === previous.equipment ? previous : { ...previous, equipment: next.equipment };
+            return updateAppearance(previous, next);
         }
         return { ...previous, ...next, ...turnActor(previous, next.faceHeading, now, speed, reducedMotion) };
     }
