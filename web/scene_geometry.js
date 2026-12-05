@@ -387,8 +387,8 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null,
             adjacentLevels.delete(level); // This plane has already been resolved.
             for (const mapLevel of adjacentLevels) {
                 for (const [id, x, z, shape, angle, models] of scene.planes[mapLevel]?.locations ?? []) {
-                    // Bridge placements on the next cache plane already appear in the rendered list.
-                    if (mapLevel === level + 1 && (bridgeFlags?.[x * 64 + z] & 2)) continue;
+                    // Visible placements already appear in the resolved list.
+                    if (sceneryVisibleOnLevel(scene, level, mapLevel, x * 64 + z)) continue;
                     const placement = [id, x, z, shape, angle, models, id, mapLevel];
                     if (sharesNormals(placement)) neighbors.push(preparePlacement(placement, true));
                 }
@@ -505,16 +505,22 @@ export function squareHeight(squares, level, x, z, fallback) {
     return fallback.planes[level].heights[localX * 64 + localZ] / 128;
 }
 
+function sceneryVisibleOnLevel(scene, level, mapLevel, tile) {
+    // Match Scene.getTileMinLevel for forced scenery while retaining its source height plane.
+    if (level === 0 && (scene.planes[mapLevel].renderFlags?.[tile] & 8)) return true;
+    const bridge = Boolean(scene.planes[1]?.renderFlags?.[tile] & 2);
+    return mapLevel === level ? level === 0 || !bridge : bridge && mapLevel === level + 1;
+}
+
 export function resolveScenery(scene, level, { varbits = {}, varps = {} }) {
     const plane = scene.planes[level];
     const variants = [];
-    const flags = scene.planes[1]?.renderFlags;
     const locations = [];
-    const mapLevels = level < 3 && flags ? [level, level + 1] : [level];
+    const mapLevels = level === 0 ? scene.planes.map((_, mapLevel) => mapLevel) :
+        [level, level + 1].filter(mapLevel => mapLevel < scene.planes.length);
     for (const mapLevel of mapLevels) {
         for (const [id, x, z, shape, angle, baseModels, models] of scene.planes[mapLevel].locations) {
-            const bridge = Boolean(flags?.[x * 64 + z] & 2);
-            if (mapLevel !== level ? !bridge : level > 0 && bridge) continue;
+            if (!sceneryVisibleOnLevel(scene, level, mapLevel, x * 64 + z)) continue;
             if (!models) {
                 locations.push([id, x, z, shape, angle, baseModels, id, mapLevel]);
                 continue;

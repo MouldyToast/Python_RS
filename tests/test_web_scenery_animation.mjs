@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { makeGeometry } from "../web/scene_geometry.js";
+import { makeGeometry, resolveScenery } from "../web/scene_geometry.js";
 
 test("scenery worker keeps the placement index when decoding packed skeletal alpha poses", async t => {
     const mesh = {
@@ -60,4 +60,25 @@ test("scenery worker keeps the placement index when decoding packed skeletal alp
     assert.equal(animation.frames.length, 1);
     assert.deepEqual(Array.from(animation.frames[0].slice(0, 3)), [2.5 + 17 / 128 - 32, -1.5 - 1 / 128, 1.5 - 35 / 128 - 32]);
     assert.equal(Math.round((animation.frames[0][8] + 1) * 2048), 255 - 128);
+});
+
+test("ground-level scenery includes a forced flame at its original height", () => {
+    const flame = [4192, 1, 1, 10, 0, [2261]];
+    const upperScenery = [2, 1, 2, 10, 0, [2261]];
+    const scene = {
+        planes: [
+            { locations: [], heights: Array(4096).fill(0), colors: Array(4096).fill(null), floorTextures: {}, overlays: {} },
+            {
+                locations: [flame, upperScenery], renderFlags: { 65: 8 },
+                heights: Array(4096).fill(240), colors: Array(4096).fill(null), floorTextures: {}, overlays: {},
+            },
+        ],
+        types: { 4192: { width: 1, length: 1, resize: [128, 128, 128], offset: [0, 0, 0], recolor: {}, seqId: 475 } },
+        models: { 2261: { vertices: [0, 0, 0, 128, 0, 0, 0, 0, 128], faces: [0, 1, 2, 5400], materials: {} } },
+    };
+    const { plane } = resolveScenery(scene, 0, {});
+    assert.deepEqual(plane.locations, [[...flame, 4192, 1]]);
+    scene.planes[0] = plane;
+    const result = makeGeometry(scene, 0, new Map(), (_x, _z, mapLevel) => mapLevel * 240 / 128, 0);
+    assert.equal(result.geometry[1], 240 / 128 - 1.5);
 });
