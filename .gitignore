@@ -33,3 +33,6 @@ __pycache__/
 .runelite-offline/cache/main_file_cache.idx9
 .runelite-offline/cache/main_file_cache.idx22
 /web-assets
+/saves/players
+data/ge_prices.json
+data/osrs-dumps/.dumps_cache.pkl
