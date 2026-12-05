@@ -1,8 +1,34 @@
 # RuneLite game-cache files and its downloaded HTTP cache. Keep the repository's
 # tracked GAME_CACHE_HERE.txt and XTEA files in this directory.
-/.runelite-offline/cache/main_file_cache*
-/.runelite-offline/cache/okhttp/
+.runelite-offline/cache/main_file_cache*
+.runelite-offline/cache/okhttp/
 
 # Python bytecode generated anywhere in the project.
 __pycache__/
 *.py[cod]
+
+.runelite-offline/cache/main_file_cache.dat2
+.runelite-offline/cache/main_file_cache.idx0
+.runelite-offline/cache/main_file_cache.idx1
+.runelite-offline/cache/main_file_cache.idx10
+.runelite-offline/cache/main_file_cache.idx11
+.runelite-offline/cache/main_file_cache.idx12
+.runelite-offline/cache/main_file_cache.idx13
+.runelite-offline/cache/main_file_cache.idx14
+.runelite-offline/cache/main_file_cache.idx15
+.runelite-offline/cache/main_file_cache.idx17
+.runelite-offline/cache/main_file_cache.idx18
+.runelite-offline/cache/main_file_cache.idx19
+.runelite-offline/cache/main_file_cache.idx2
+.runelite-offline/cache/main_file_cache.idx20
+.runelite-offline/cache/main_file_cache.idx21
+.runelite-offline/cache/main_file_cache.idx24
+.runelite-offline/cache/main_file_cache.idx255
+.runelite-offline/cache/main_file_cache.idx3
+.runelite-offline/cache/main_file_cache.idx4
+.runelite-offline/cache/main_file_cache.idx5
+.runelite-offline/cache/main_file_cache.idx6
+.runelite-offline/cache/main_file_cache.idx7
+.runelite-offline/cache/main_file_cache.idx8
+.runelite-offline/cache/main_file_cache.idx9
+.runelite-offline/cache/main_file_cache.idx22
