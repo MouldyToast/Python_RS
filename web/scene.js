@@ -52,38 +52,42 @@ void main() {
     vec3 position = mix(point, nextPoint, poseBlend);
     vec3 oriented = vec3(position.x * facing.x - position.z * facing.y, position.y,
                          position.x * facing.y + position.z * facing.x);
-    vec3 worldPos = oriented + offset;
-    vec4 originalClip = viewProjection * vec4(worldPos, 1.0);
-    vec4 depthClip = originalClip;
-    if (actorKind != 0) {
+    // Three priority bits followed by eight transparency bits fit within
+    // the fractional layer even at the highest texture array index.
+    layer = floor(texLayer);
+    float faceBits = fract(texLayer) * 2048.0;
+    float priority = floor(faceBits / 256.0);
+    float nextFaceBits = fract(nextTexLayer) * 2048.0;
+    opacity = (255.0 - mix(mod(faceBits, 256.0), mod(nextFaceBits, 256.0), poseBlend)) / 255.0;
+
+    if (actorKind == 0) {
+        gl_Position = viewProjection * vec4(oriented + offset, 1.0);
+        float bias = priority * 0.001;
+        if (bias > 0.0 && gl_Position.w > bias) {
+            gl_Position.z += ${PROJECTION_DEPTH_OFFSET} * bias / (gl_Position.w - bias);
+        }
+    } else {
         vec2 tilePos = (offset.xz - mapOrigin.xz) * 128.0;
         float groundOffset = ${ACTOR_GROUND_CLEARANCE_MODEL_UNITS.toFixed(1)};
         vec3 localPos = oriented * 128.0 + vec3(tilePos.x, 0.0, tilePos.y);
         localPos.y += getActorFootprintHeight(tilePos, actorPlane, actorFootprintHalf)
             + groundOffset + actorElevation;
-        originalClip = viewProjection * vec4(mapOrigin + localPos / 128.0, 1.0);
+        vec3 worldPos = mapOrigin + localPos / 128.0;
         vec3 eye = (cameraEye - mapOrigin) * 128.0;
+        // Clip W is forward view distance in this perspective camera.
+        vec3 forward = vec3(viewProjection[0].w, viewProjection[1].w, viewProjection[2].w);
+        float bias = priority * 0.015 + (priority == 7.0 ? 0.01 : 0.0);
+        vec3 depthOffset = forward * (bias + (actorKind == 2 ? float(actorPlane) * 0.01 : 0.0));
+        if (actorKind == 2) {
+            // NPC priority changes view-space Z before tracing from the grounded vertex.
+            // Move the ray's effective eye by the opposite shift in cache units.
+            worldPos -= depthOffset;
+            eye += depthOffset * 128.0;
+        }
         vec3 floorPos = actorFloorViewPos(localPos, eye, actorPlane, groundOffset);
-        depthClip = viewProjection * vec4(mapOrigin + floorPos / 128.0, 1.0);
-    }
-    gl_Position = originalClip;
-    layer = floor(texLayer);
-    // Pack the cache face priority in the fractional layer bits. Bias depth
-    // without moving the projected geometry or its texture coordinates.
-    // Three priority bits followed by eight transparency bits fit within
-    // the fractional layer even at the highest texture array index.
-    float faceBits = fract(texLayer) * 2048.0;
-    float bias = floor(faceBits / 256.0) * 0.001;
-    float nextFaceBits = fract(nextTexLayer) * 2048.0;
-    opacity = (255.0 - mix(mod(faceBits, 256.0), mod(nextFaceBits, 256.0), poseBlend)) / 255.0;
-    if (actorKind != 0) {
-        float priority = floor(faceBits / 256.0);
-        bias = priority * 0.015 + (priority == 7.0 ? 0.01 : 0.0);
-        if (actorKind == 2) bias += float(actorPlane) * 0.01;
-    }
-    if ((actorKind != 0 || bias > 0.0) && depthClip.w > bias) {
-        float depth = (depthClip.z + ${PROJECTION_DEPTH_OFFSET} * bias / (depthClip.w - bias)) / depthClip.w;
-        gl_Position.z = depth * originalClip.w;
+        vec4 depthClip = viewProjection * vec4(mapOrigin + floorPos / 128.0 - depthOffset, 1.0);
+        gl_Position = viewProjection * vec4(worldPos, 1.0);
+        if (depthClip.w > 0.0) gl_Position.z = depthClip.z * gl_Position.w / depthClip.w;
     }
     shade = mix(color, nextColor, poseBlend);
     packedHsl = layer < 0.0 && color.r < 0.0 ? 1 : 0;
