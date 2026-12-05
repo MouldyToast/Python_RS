@@ -4,12 +4,13 @@ function angleDelta(from, to) {
     return ((to - from + 128) & 255) - 128;
 }
 
-export function animateFrame(model, frame, next, alpha) {
+export function animateFrame(model, frame, next, alpha, selected, match = false) {
     const { types, labels } = frame;
+    const applies = group => !selected || types[group] === 0 || selected.has(group) === match;
     if (next?.baseId !== frame.baseId) next = undefined;
     if (!next || alpha <= 0 || alpha >= 1) {
         for (const [group, delta] of (next && alpha >= 1 ? next : frame).transforms) {
-            model.transform(types[group], labels[group], ...delta);
+            if (applies(group)) model.transform(types[group], labels[group], ...delta);
         }
         return;
     }
@@ -31,6 +32,17 @@ export function animateFrame(model, frame, next, alpha) {
         } else {
             delta = type === 5 ? start : start.map((value, axis) => value + (end[axis] - value) * alpha);
         }
-        model.transform(type, labels[group], ...delta);
+        if (applies(group)) model.transform(type, labels[group], ...delta);
     }
+}
+
+export function animateInterleavedFrames(model, { frame, next, blend, overlay, masks }) {
+    if (!overlay) {
+        animateFrame(model, frame, next, blend);
+        return;
+    }
+    const selected = new Set(masks);
+    animateFrame(model, frame, next, blend, selected, false);
+    model.resetAnimateOrigin();
+    animateFrame(model, overlay.frame, overlay.next, overlay.blend, selected, true);
 }

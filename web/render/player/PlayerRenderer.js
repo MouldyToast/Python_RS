@@ -1,6 +1,6 @@
 import { createPlayerAnimController } from "../../game/PlayerAnimController.js";
 import { animationModel, copyAnimated } from "../../rs/model/ModelAnimation.js";
-import { animateFrame } from "../../rs/model/seq/FrameInterpolation.js";
+import { animateInterleavedFrames } from "../../rs/model/seq/FrameInterpolation.js";
 import { createPlayerSequenceLoaders } from "../../rs/model/seq/SeqFrameLoader.js";
 import { actorGeometry } from "../../scene_geometry.js";
 import { LabelPose, LabelRig, restMeshLabels } from "./LabelPose.js";
@@ -137,17 +137,25 @@ export function createPlayerRenderer({
             const key = `${base.appearance}|skeletal|${sample.skeletalId}|${sample.frame}`;
             return { key, base, skeletal: sequence.frameAt(sample.frame) };
         }
+        const primary = loadFrameSample(sample);
+        if (!primary) return;
+        const overlay = sample.overlay && loadFrameSample(sample.overlay);
+        const key = [base.appearance, primary.key, overlay?.key].join("|");
+        return { ...primary, key, base, overlay, masks: sample.masks };
+    }
+
+    function loadFrameSample(sample) {
         const frame = seqFrameLoader.load(sample.frameId);
-        // A streaming frame draws the uncached rest pose.
         if (!frame) return;
         const next = sample.alpha > 0 && sample.nextId !== sample.frameId
             ? seqFrameLoader.load(sample.nextId) : undefined;
         const blend = next?.baseId === frame.baseId ? sample.alpha : 0;
-        const key = `${base.appearance}|${sample.seqId}|${sample.frame}|${sample.nextId}|${blend}`;
-        return { key, base, frame, next, blend };
+        const key = `${sample.seqId}|${sample.frame}|${sample.nextId}|${blend}`;
+        return { key, frame, next, blend };
     }
 
-    function poseFor({ key, base, frame, next, blend }) {
+    function poseFor(group) {
+        const { key, base, frame } = group;
         if (!base.rig || !frame) return;
         if (poseCache.has(key)) {
             const cached = poseCache.get(key);
@@ -156,7 +164,7 @@ export function createPlayerRenderer({
             return cached;
         }
         const pose = new LabelPose(base.rig);
-        animateFrame(pose, frame, next, blend);
+        animateInterleavedFrames(pose, group);
         const matrices = pose.needsCpu ? undefined : pose.finish();
         poseCache.set(key, matrices);
         if (poseCache.size > MATRIX_CACHE_SIZE) poseCache.delete(poseCache.keys().next().value);
@@ -164,7 +172,8 @@ export function createPlayerRenderer({
     }
 
     // TSPS dynamicUpdateBuffersFor: upload and cache only the requested CPU pose.
-    function dynamicUpdateBuffersFor({ key, base, frame, next, blend, skeletal }) {
+    function dynamicUpdateBuffersFor(group) {
+        const { key, base, skeletal } = group;
         const cached = geometryCache.get(key);
         if (cached) {
             geometryCache.delete(key);
@@ -174,7 +183,7 @@ export function createPlayerRenderer({
         const meshes = base.models.map(model => {
             const animated = copyAnimated(model);
             if (skeletal) animated.animateSkeletal(skeletal);
-            else animateFrame(animated, frame, next, blend);
+            else animateInterleavedFrames(animated, group);
             return animated.finish();
         });
         const geometry = actorGeometry(meshes, undefined, undefined,

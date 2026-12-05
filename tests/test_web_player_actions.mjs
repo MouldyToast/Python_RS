@@ -17,3 +17,25 @@ test("stationary action snapshots play once after their delay and return to move
     assert.equal(controller.sample(actor, 80).seqId, 808);
     assert.equal(controller.sample(actor, 100).seqId, 808);
 });
+
+test("moving actions keep unmasked groups and sample masked movement groups", async () => {
+    const { animateInterleavedFrames } = await import("../web/rs/model/seq/FrameInterpolation.js");
+    const seq = (frameId, masks) => ({
+        frameIds: [frameId], frameLengths: [5], frameStep: 0, maxLoops: null, masks,
+    });
+    const controller = createPlayerAnimController({ load: id => id === 100 ? seq(2, [2]) : seq(1) });
+    const actor = { id: 1, ends: 600, gait: "walk", action: { stamp: 1, seqId: 100, delay: 0, age: 0 } };
+    const sample = controller.sample(actor, 0);
+    assert.equal(sample.overlay.frameId, 1);
+    const frame = (offset) => ({
+        baseId: 7, types: [0, 1, 1], labels: [[0], [1], [2]],
+        transforms: [[0, [offset, 0, 0]], [1, [offset + 1, 0, 0]], [2, [offset + 2, 0, 0]]],
+    });
+    const operations = [];
+    animateInterleavedFrames({
+        resetAnimateOrigin: () => operations.push("reset"),
+        transform: (type, [label], x) => operations.push([type, label, x]),
+    }, { frame: frame(10), overlay: { frame: frame(20) }, masks: sample.masks });
+    assert.deepEqual(operations, [[0, 0, 10], [1, 1, 11], "reset", [0, 0, 20], [1, 2, 22]]);
+    assert.equal(controller.sample(actor, 600).overlay, undefined);
+});

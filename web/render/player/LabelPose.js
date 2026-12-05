@@ -35,6 +35,10 @@ export class LabelPose {
         }
     }
 
+    resetAnimateOrigin() {
+        this.origin = [0, 0, 0];
+    }
+
     transform(type, labels, tx, ty, tz) {
         const { counts, sums, faceLabels } = this.rig;
         const m = this.matrices;

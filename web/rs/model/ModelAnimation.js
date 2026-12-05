@@ -38,6 +38,7 @@ export function copyAnimated(base) {
     }
 
     return {
+        resetAnimateOrigin() { ox = oy = oz = 0; },
         // TSPS Model.animateSkeletal blends bone matrices before moving a vertex.
         animateSkeletal({ matrices, alphas }) {
             const boneWeights = mesh.boneWeights ?? [];

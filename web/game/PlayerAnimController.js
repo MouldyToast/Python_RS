@@ -131,14 +131,18 @@ export function createPlayerAnimController(seqTypeLoader) {
         const next = frame + 1 < count ? frame + 1 :
             sequence.frameStep > 0 && sequence.frameStep <= count && loops + 1 < maxLoops
                 ? count - sequence.frameStep : frame;
-        return { seqId, frame, frameId: sequence.frameIds[frame], nextId: sequence.frameIds[next],
+        return { seqId, frame, masks: sequence.masks, frameId: sequence.frameIds[frame], nextId: sequence.frameIds[next],
             alpha: Math.min(1, cycle / Math.max(1, sequence.frameLengths[frame])) };
     }
 
     return {
         sample(actor, now) {
             const movement = sampleMovement(actor, now);
-            return sampleAction(actor, now) ?? movement;
+            const action = sampleAction(actor, now);
+            if (!action) return movement;
+            const moving = now < actor.ends && (actor.gait === "walk" || actor.gait === "run");
+            return moving && action.masks?.length && movement?.frameId !== undefined
+                ? { ...action, overlay: movement } : action;
         },
         retain(active) {
             for (const id of actions.keys()) {
