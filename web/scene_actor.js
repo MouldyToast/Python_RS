@@ -36,11 +36,12 @@ function turnActor(previous, desired, now, speed, reducedMotion) {
     return { heading, turnFrom, turn, turnStarted: now, turnEnds: now + duration };
 }
 
-function updateAppearance(previous, { equipment, design, anim, action }) {
-    if (previous.equipment === equipment && previous.design === design && previous.action?.stamp === action?.stamp &&
+function updateAppearance(previous, { equipment, design, npcTransformationId, anim, action }) {
+    if (previous.equipment === equipment && previous.design === design &&
+        previous.npcTransformationId === npcTransformationId && previous.action?.stamp === action?.stamp &&
         (previous.anim === anim || (anim && previous.anim?.length === anim.length &&
             anim.every((sequence, index) => sequence === previous.anim[index])))) return previous;
-    return { ...previous, equipment, design, anim, action };
+    return { ...previous, equipment, design, npcTransformationId, anim, action };
 }
 
 export function moveActor(previous, next, now, reducedMotion) {
@@ -68,7 +69,7 @@ export function moveActor(previous, next, now, reducedMotion) {
         if (next.faceHeading === undefined || next.faceHeading === previous.heading || speed === 0) {
             return updateAppearance(previous, next);
         }
-        return { ...previous, ...next, ...turnActor(previous, next.faceHeading, now, speed, reducedMotion) };
+        return { ...previous, npcTransformationId: next.npcTransformationId, ...next, ...turnActor(previous, next.faceHeading, now, speed, reducedMotion) };
     }
     const distance = Math.max(Math.abs(dx), Math.abs(dz));
     const gait = next.gait ?? (distance === 2 ? "run" : distance === 1 ? "walk" : "idle");

@@ -245,7 +245,8 @@ self.onmessage = async ({ data: { id, operation, payload } }) => {
             }
             const { meshes, textures, textureScrolls } = model;
             const decoded = Object.entries(textures).map(([id, data]) => [Number(id), textureLevels(data, textureSize)]);
-            result = { meshes, textures: decoded, textureScrolls };
+            result = { meshes, textures: decoded, textureScrolls, scale: model.scale,
+                ambient: model.ambient, contrast: model.contrast };
             transfer = decoded.flatMap(([, levels]) => levels.map(pixels => pixels.buffer));
         } else if (operation === "npc-animations") {
             const { type, actor } = payload;

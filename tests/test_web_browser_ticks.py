@@ -77,6 +77,34 @@ class BrowserTickTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("equipment", unequipped)
         self.assertEqual(unequipped["anim"][2], 819)
 
+    def test_transformed_player_uses_observer_model_and_server_action(self):
+        from api.cheat.commands import cmd_pnpc
+
+        info = PlayerInfoState(1)
+        info.worn_objs[3] = 4151
+        original = info._build_appearance()
+        parent = NpcTypeData(10, ready_anim=100, walk_anim=101, multi_varbit=7,
+                             multi_npc=[11, 12], multi_npc_default=None)
+        game = SimpleNamespace(npc_world=SimpleNamespace(npc_types={
+            10: parent, 11: NpcTypeData(11), 12: NpcTypeData(12),
+        }))
+        session = SimpleNamespace(player_info_state=info, cur_x=0, cur_z=0, cur_level=0,
+                                  varps=SimpleNamespace(get_varbit=lambda _: 0))
+        cmd_pnpc(session, game, ["10"])
+        self.assertEqual(info.pending_seq, (-1, 0))
+        self.assertEqual(info._build_appearance()[3:12], bytes.fromhex("ffff000a0000000000"))
+        info.set_sequence(422)
+        info.prepare_tick()
+        for index, model in ((0, 11), (1, 12), (2, -1)):
+            observer = SimpleNamespace(varps=SimpleNamespace(get_varbit=lambda _: index))
+            position = browser_player_position(session, 0, game, observer)
+            self.assertEqual(position["npcTransformationId"], model)
+            self.assertEqual(position["anim"], [100, -1, 101, -1, -1, -1, -1])
+            self.assertEqual(position["action"]["seqId"], 422)
+            self.assertNotIn("equipment", position)
+        cmd_pnpc(session, game, ["-1"])
+        self.assertEqual(info._build_appearance(), original)
+
     async def test_npc_morph_changes_with_observer_state(self):
         socket = SimpleNamespace(send=AsyncMock())
         values = iter([0, 1, 2])

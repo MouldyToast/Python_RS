@@ -255,3 +255,30 @@ test("players with identical gear keep distinct designs during stationary update
     assert.equal(getCacheKey(moveActor(remote, tile, 40, false)), "default");
     renderer.dispose();
 });
+
+test("transformed players animate server actions on the NPC base and ignore hand items", async t => {
+    t.mock.method(globalThis, "fetch", async url => {
+        if (url.endsWith("/seq/422.json")) return Response.json({
+            frameIds: [7 << 16], frameLengths: [5], frameStep: 0, rightHandItem: 815,
+        });
+        assert.ok(url.endsWith("/frames/7.json"));
+        return Response.json({ bases: { 1: [[1], [[0]]] }, frames: { 0: [1, [[0, [16, 0, 0]]]] } });
+    });
+    const { renderer, finish, requests, uploads } = rendererFixture();
+    const players = [0, 1].map(id => ({ id, npcTransformationId: 3010, anim: [-1],
+        action: { stamp: 1, seqId: 422, delay: 0, age: 0 } }));
+    const draw = () => renderer.preparePoses(players, 0, true);
+    renderer.update(players[0], new Map([[1, players[1]]]));
+    await finish("npc-3010");
+    for (let i = 0; i < 2; i++) {
+        draw();
+        await new Promise(resolve => setImmediate(resolve));
+    }
+    const posed = draw();
+    assert.equal(posed.get(players[0]), posed.get(players[1]));
+    assert.notDeepEqual(uploads[0].geometry, uploads[1].geometry);
+    assert.deepEqual([...requests.keys()], ["default", "npc-3010"]);
+    players[1].npcTransformationId = -1;
+    assert.equal(draw().has(players[1]), false);
+    renderer.dispose();
+});

@@ -137,7 +137,7 @@ def resolve_npc_type(type_id, npc_types, varps):
     return npc_types.get(target)
 
 
-def browser_player_position(session, now):
+def browser_player_position(session, now, game=None, observer=None):
     position = {"x": session.cur_x, "z": session.cur_z, "level": session.cur_level}
     info = session.player_info_state
     gender = getattr(info, "gender", 0)
@@ -147,14 +147,23 @@ def browser_player_position(session, now):
         position["design"] = f"{gender}~" + ",".join(map(str, kits)) + "~" + ",".join(map(str, colors))
     worn = getattr(info, "worn_objs", ())
     hidden = getattr(info, "hidden_wearpos", ())
-    if any(item is not None for item in worn):
+    transformation = getattr(info, "npc_transformation", None)
+    if transformation is not None:
+        npc = transformation
+        seen = set()
+        while npc is not None and npc.multi_npc is not None:
+            if npc.id in seen:
+                npc = None
+                break
+            seen.add(npc.id)
+            npc = resolve_npc_type(npc.id, game.npc_world.npc_types, (observer or session).varps)
+        position["npcTransformationId"] = npc.id if npc is not None else -1
+    elif any(item is not None for item in worn):
         equipped = [item if item is not None and slot not in hidden else -1
                     for slot, item in enumerate(worn)]
         if any(item >= 0 for item in equipped):
             position["equipment"] = ",".join(map(str, equipped))
-    bas = resolve_bas(worn[3] if len(worn) > 3 else None)
-    override = getattr(info, "bas_override", None) or {}
-    position["anim"] = [override.get(index, seq_id) for index, seq_id in enumerate(bas)]
+    position["anim"] = list(info.render_animations()) if hasattr(info, "render_animations") else list(resolve_bas(None))
     action = getattr(info, "render_sequence", None)
     if action is not None:
         stamp, sequence, delay = action
@@ -190,14 +199,14 @@ async def relay_ticks(ws, native, session=None, game=None, selectors=None, previ
                     if current_vars != previous_vars:
                         data["sceneryVars"] = previous_vars = current_vars
                 now = monotonic()
-                data["position"] = browser_player_position(session, now)
+                data["position"] = browser_player_position(session, now, game)
                 players = []
                 for index in sorted(session.player_info_state._high_res_set - {session.player_index}):
                     other = game._players.get(index)
                     if other is None or not other.logged_in or not other.fully_ready:
                         continue
                     players.append({"id": index, "name": other.username,
-                                    **browser_player_position(other, now)})
+                                    **browser_player_position(other, now, game, session)})
                 data["players"] = players
                 # The bootstrap tick sends an empty NPC_INFO placeholder before the
                 # session enters the game cycle. A regular tick can legitimately be empty.
@@ -309,7 +318,7 @@ async def handle_browser(ws, upstream_port, modulus, game=None, selectors=None):
             await send(ws, "login_error", message="Could not bind the browser to the game session.")
             return
         initial_vars = scenery_vars(session.varps, selectors) if session is not None and selectors is not None else None
-        position = (browser_player_position(session, monotonic()) if session is not None
+        position = (browser_player_position(session, monotonic(), game) if session is not None
                     else {"x": x, "z": z, "level": level})
         await send(ws, "login_ok", username=username, position=position,
                    walking=session is not None, sceneryVars=initial_vars)
@@ -412,6 +421,7 @@ class CacheScenes:
         self.player_frame_map = lru_cache(maxsize=128)(self._cached_player_frame_map)
         self.player_skeletal_sequence = lru_cache(maxsize=48)(self._cached_player_skeletal_sequence)
         self.player_configs = lru_cache(maxsize=1)(self._read_player_configs)
+        self.transformed_players = lru_cache(maxsize=24)(self._transformed_player)
         self.worn_players = lru_cache(maxsize=24)(self._cached_worn_player)
         self.loc_animations = lru_cache(maxsize=32)(self._cached_loc_animations)
         self.title_background = lru_cache(maxsize=1)(self._load_title_background)
@@ -631,6 +641,29 @@ class CacheScenes:
         finally:
             cache.close()
 
+    def _transformed_player(self, type_id):
+        from web.player_model import merge_player_meshes, recolor_mesh, retexture_mesh
+
+        npc = self.npc_types.get(type_id)
+        if npc is None or not npc.models or any(model < 0 for model in npc.models):
+            return None
+        cache = self.open_cache(self.cache_dir)
+        try:
+            parts = self._npc_meshes(cache, npc, include_skins=True)
+            if len(parts) != len(npc.models):
+                return None
+            for part in parts:
+                part["faceRenderLayers"] = part.get("facePriorities", {})
+                part["renderLayer"] = part.get("priority", 0)
+            mesh = merge_player_meshes(parts, include_skins=True)
+            recolor_mesh(mesh, dict(zip(npc.recol_s, npc.recol_d)))
+            for src, dst in zip(npc.retex_s, npc.retex_d):
+                retexture_mesh(mesh, {src: dst})
+            return self._encode_player_model(cache, mesh, scale=[npc.resize_h, npc.resize_v],
+                                             ambient=npc.ambient, contrast=npc.contrast)
+        finally:
+            cache.close()
+
     def _cached_worn_player(self, equipment, gender=0, kits=PlayerInfoState.DEFAULT_IDENTKIT,
                             colors=PlayerInfoState.DEFAULT_COLORS):
         return self._cached_asset(f"worn-player:{equipment}:{gender}:{kits}:{colors}",
@@ -665,15 +698,17 @@ class CacheScenes:
                     obj.recolor, obj.retexture = original.recolor, original.retexture
                 worn.append((slot, obj))
             parts = player_model(cache, kits, kit_ids, worn, gender=gender, colors=colors, include_skins=True)
-            meshes = [merge_player_meshes(parts, include_skins=True)]
-            if not hasattr(self.worker_state, "builder"):
-                self.worker_state.builder = self.builder.fork()
-            textures = {material[0] for mesh in meshes for material in mesh["materials"].values()}
-            layers, scrolls = self.worker_state.builder.materials(cache, textures)
-            data = {"meshes": meshes, "textures": layers, "textureScrolls": scrolls}
-            return gzip.compress(json.dumps(data, separators=(",", ":")).encode(), compresslevel=3, mtime=0)
+            return self._encode_player_model(cache, merge_player_meshes(parts, include_skins=True))
         finally:
             cache.close()
+
+    def _encode_player_model(self, cache, mesh, **attributes):
+        if not hasattr(self.worker_state, "builder"):
+            self.worker_state.builder = self.builder.fork()
+        textures = {material[0] for material in mesh["materials"].values()}
+        layers, scrolls = self.worker_state.builder.materials(cache, textures)
+        data = {"meshes": [mesh], "textures": layers, "textureScrolls": scrolls, **attributes}
+        return gzip.compress(json.dumps(data, separators=(",", ":")).encode(), compresslevel=3, mtime=0)
 
     def _build(self, x, z):
         if not hasattr(self.worker_state, "builder"):
@@ -785,7 +820,11 @@ class CacheScenes:
             sequence_match = re.fullmatch(r"/scene/player/seq/([0-9]{1,5})\.json", path)
             frame_map_match = re.fullmatch(r"/scene/player/frames/([0-9]{1,5})\.json", path)
             skeletal_match = re.fullmatch(r"/scene/player/skeletal/([0-9]{1,10})\.json", path)
-            if player_match:
+            transform_match = re.fullmatch(r"/scene/player/npc-([0-9]{1,5})\.json", path)
+            if transform_match:
+                builder = self.transformed_players
+                coords = (int(transform_match[1]),)
+            elif player_match:
                 builder = self.worn_players
                 equipment = () if player_match[1] == "default" else tuple(map(int, player_match[1].split(",")))
                 coords = (equipment,)

@@ -580,6 +580,18 @@ def cmd_delobj(session, server, args):
 # NPCs
 # ---------------------------------------------------------------------------
 
+@command("pnpc", usage="<npc id|-1>", help="Transform your appearance (-1 restores it)")
+def cmd_pnpc(session, server, args):
+    if len(args) != 1:
+        raise CommandError("Usage: ::pnpc <npc id|-1>")
+    npc_id = _int(args[0], "NPC id")
+    npc = None if npc_id == -1 else server.npc_world.npc_types.get(npc_id)
+    if npc is None and npc_id != -1:
+        raise CommandError(f"Unknown NPC id {npc_id}")
+    session.player_info_state.set_sequence(-1)
+    session.player_info_state.set_npc_transformation(npc)
+
+
 @command("npc", usage="<id|name> [count]", help="Spawn an NPC at your tile")
 def cmd_npc(session, server, args):
     if not args:

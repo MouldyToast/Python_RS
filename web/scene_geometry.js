@@ -506,7 +506,7 @@ export function actorGeometry(meshes, scale = [128, 128], recolor = {}, {
         const rest = restMeshes[index];
         let saved = actorLights.get(rest);
         if (!saved || saved.ambient !== ambient || saved.contrast !== contrast) {
-            saved = { ambient, contrast, lighting: actorModelLights(rest, rest.vertices, ambient, contrast) };
+            saved = { ambient, contrast, lighting: actorModelLights(rest, rest.lightingVertices ?? rest.vertices, ambient, contrast) };
             actorLights.set(rest, saved);
         }
         const { lighting } = saved;

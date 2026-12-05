@@ -67,6 +67,7 @@ class PlayerInfoState:
         self.stationary = bytearray(PROTOCOL_CAPACITY)
         self.tick_count = 0
         self.username = username
+        self.npc_transformation = None
         self.gender = 0
         self.kits = self.DEFAULT_IDENTKIT
         self.colors = self.DEFAULT_COLORS
@@ -285,6 +286,20 @@ class PlayerInfoState:
         PathingEntityCommon.exactMove."""
         self.pending_exact_move = (dx1, dz1, dx2, dz2,
                                    delay1, delay2, direction)
+
+    def set_npc_transformation(self, npc_type):
+        self.npc_transformation = npc_type
+        self.needs_appearance = True
+
+    def render_animations(self):
+        from api.combat.combat_commons.bas_anim_data import resolve_bas
+
+        npc = self.npc_transformation
+        base = (resolve_bas(self.worn_objs[3]) if npc is None else
+                (npc.ready_anim, npc.turn_left_anim, npc.walk_anim, npc.walk_back_anim,
+                 npc.walk_left_anim, npc.walk_right_anim, npc.run_anim))
+        overrides = self.bas_override or {}
+        return tuple(overrides.get(i, seq) for i, seq in enumerate(base))
 
     def set_design(self, gender, kits, colors):
         kits, colors = tuple(kits), tuple(colors)
@@ -1036,6 +1051,47 @@ class PlayerInfoState:
         ab.p1(0xFF if self.overhead_icon is None
               else self.overhead_icon & 0xFF)
 
+        if self.npc_transformation is not None:
+            ab.p2(0xffff)
+            ab.p2(self.npc_transformation.id)
+        else:
+            self._write_equipment(ab)
+
+        # --- Colours (5) ---
+        for color in self.colors:
+            ab.p1(color)
+
+        # --- Base animation set (7 × u16) ---
+        for anim in self.render_animations():
+            ab.p2(anim)
+
+        # --- Name (null-terminated) ---
+        ab.pjstr(self.username)
+
+        # --- Combat level ---
+        ab.p1(self.combat_level & 0xFF)
+
+        # --- Skill level (total level) ---
+        ab.p2(0)
+
+        # --- Hidden ---
+        ab.p1(0)
+
+        # --- ObjType customisation flag (0 = none) ---
+        ab.p2(0)
+
+        # --- Name extras (3 empty strings) ---
+        ab.pjstr("")
+        ab.pjstr("")
+        ab.pjstr("")
+
+        # --- Pronoun (0=male) ---
+        ab.p1(0)
+
+        return ab.to_bytes()
+
+
+    def _write_equipment(self, ab):
         # --- Equipment slots (12) ---
         # rsprot PlayerAppearanceEncoder pEquipment, per wearpos 0-11:
         #   hidden by a worn item's wearpos2/3 → p1(0)
@@ -1063,49 +1119,6 @@ class PlayerInfoState:
                 ab.p1(0)
             else:
                 ab.p2(self.kits[slot] + 0x100)
-
-        # --- Colours (5) ---
-        for color in self.colors:
-            ab.p1(color)
-
-        # --- Base animation set (7 × u16) ---
-        # OpenRune RspCycle.kt: reads bas params from the righthand
-        # weapon item.  Priority: explicit BAS override > transmog >
-        # weapon params > default human.  Only weapon params are
-        # implemented here (no transmog/prayer overrides yet).
-        from api.combat.combat_commons.bas_anim_data import resolve_bas
-        _righthand = self.worn_objs[3]  # wearpos 3 = RightHand
-        _bas = resolve_bas(_righthand)
-        if self.bas_override:
-            _bas = tuple(self.bas_override.get(i, a)
-                         for i, a in enumerate(_bas))
-        for anim in _bas:
-            ab.p2(anim)
-
-        # --- Name (null-terminated) ---
-        ab.pjstr(self.username)
-
-        # --- Combat level ---
-        ab.p1(self.combat_level & 0xFF)
-
-        # --- Skill level (total level) ---
-        ab.p2(0)
-
-        # --- Hidden ---
-        ab.p1(0)
-
-        # --- ObjType customisation flag (0 = none) ---
-        ab.p2(0)
-
-        # --- Name extras (3 empty strings) ---
-        ab.pjstr("")
-        ab.pjstr("")
-        ab.pjstr("")
-
-        # --- Pronoun (0=male) ---
-        ab.p1(0)
-
-        return ab.to_bytes()
 
 
 # Keep the revision-specific import name for existing callers.

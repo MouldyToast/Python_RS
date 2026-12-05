@@ -68,13 +68,21 @@ export function createPlayerRenderer({
             }
             await uploadMaterials(textures, textureScrolls, current);
             if (!current()) return;
+            // NpcModelLoader builds the lit, scaled rest model before the player applies its action.
+            if (model.scale && model.scale.some(value => value !== 128)) {
+                for (const mesh of meshes) {
+                    mesh.lightingVertices = mesh.vertices;
+                    mesh.vertices = mesh.vertices.map((v, i) => Math.trunc(v * model.scale[i % 3 === 1 ? 1 : 0] / 128));
+                }
+            }
+            const lighting = { ambient: model.ambient, contrast: model.contrast };
             const models = meshes.map(animationModel);
             // At the pinned TSPS revision Model.calculateBounds() leaves xMid/zMid
             // unset, so both centre offsets used by PlayerRenderer are zero.
             const rig = models.length === 1 ? LabelRig.of(models[0]) : undefined;
             const labels = rig && restMeshLabels(meshes);
-            entry.base = { ...uploadGeometry(actorGeometry(meshes, undefined, undefined, { layers }), labels),
-                appearance: key, models, layers, rig };
+            entry.base = { ...uploadGeometry(actorGeometry(meshes, undefined, undefined, { layers, ...lighting }), labels),
+                appearance: key, models, layers, rig, lighting };
             scheduleDraw();
         } catch (error) {
             if (!current()) return;
@@ -84,6 +92,7 @@ export function createPlayerRenderer({
     }
 
     function ensureBaseForAppearance(key) {
+        if (key === null) return;
         const entry = appearanceBaseCache.get(key);
         if (entry && !(entry.retryAt <= performance.now())) {
             appearanceBaseCache.delete(key);
@@ -97,6 +106,7 @@ export function createPlayerRenderer({
     }
 
     function resolveRenderableAppearance(player, key = getCacheKey(player)) {
+        if (key === null) return;
         const previous = lastRenderableAppearance.get(player.id);
         const last = previous?.name === player.name ? previous?.base : undefined;
         const base = ensureBaseForAppearance(key) ??
@@ -216,7 +226,7 @@ export function createPlayerRenderer({
             return animated.finish();
         });
         const geometry = actorGeometry(meshes, undefined, undefined,
-            { layers: base.layers, restMeshes: base.models.map(model => model.mesh) });
+            { ...base.lighting, layers: base.layers, restMeshes: base.models.map(model => model.mesh) });
         const pose = { ...uploadGeometry(geometry), appearance: base.appearance, bytes: geometry.byteLength };
         geometryCache.set(key, pose);
         geometryBytes += pose.bytes;
@@ -231,7 +241,9 @@ export function createPlayerRenderer({
             const groups = new Map();
             for (const player of players) {
                 const action = animationController.sampleAction(player, now) ?? null;
-                const key = getCacheKey(player, withActionSeqHandItems(player.equipment ?? DEFAULT_APPEARANCE, action));
+                const key = player.npcTransformationId === undefined
+                    ? getCacheKey(player, withActionSeqHandItems(player.equipment ?? DEFAULT_APPEARANCE, action))
+                    : getCacheKey(player);
                 sampledAppearance.set(player.id, { name: player.name, wornKey: getCacheKey(player), key });
                 const base = resolveRenderableAppearance(player, key);
                 const sample = animate ? animationController.sample(player, now, action) : undefined;
