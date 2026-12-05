@@ -16,7 +16,7 @@ from types import MappingProxyType
 
 from api.cache.cache_store import ArchiveIndex
 from net.player_info import PlayerInfoState
-from web.cache_mesh import DeltaReader
+from web.cache_mesh import DeltaReader, face_transparency_to_alpha
 from web.cache_skeletal import SkeletalPose, skin_mesh
 from web.export_scene import default_avatar, read_group
 
@@ -224,7 +224,7 @@ def bake_animations(cache, meshes, sequence_ids, *, optional=False, compact=Fals
 
     def face_overrides(alphas):
         return [
-            {face: (3 if alpha == 255 else min(255, 256 - alpha))
+            {face: face_transparency_to_alpha(alpha)
              for face, alpha in enumerate(values) if alpha != original[face]}
             for values, original in zip(alphas, base_alphas)
         ]
