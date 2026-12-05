@@ -1,0 +1,8 @@
+# RuneLite game-cache files and its downloaded HTTP cache. Keep the repository's
+# tracked GAME_CACHE_HERE.txt and XTEA files in this directory.
+/.runelite-offline/cache/main_file_cache*
+/.runelite-offline/cache/okhttp/
+
+# Python bytecode generated anywhere in the project.
+__pycache__/
+*.py[cod]
