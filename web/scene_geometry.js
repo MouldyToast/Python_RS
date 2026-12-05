@@ -218,6 +218,9 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null,
                 if (mapLevel === 0 && onBridge) {
                     const bridge = scene.planes[1];
                     const [color, texture, bridgeShape] = bridge.overlays[tile] ?? [];
+                    // A full transparent overlay on both linked surfaces leaves room for
+                    // the bridge scenery. A black lower cap would sit across that opening.
+                    if (shape === 0 && !hasFloor && bridgeShape === 0 && color == null && texture == null) continue;
                     if (bridgeShape > 0 || color != null || texture != null ||
                         (bridgeShape == null && (bridge.colors[tile] != null || bridge.floorTextures[tile] != null))) continue;
                 }

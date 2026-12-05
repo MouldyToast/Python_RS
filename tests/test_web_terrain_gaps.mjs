@@ -161,3 +161,16 @@ test("shaped terrain smoothly blends underlay corner colours and preserves autho
     const [underlay] = northEdge.values();
     assert.notEqual(underlay[0], underlay[1]);
 });
+
+test("paired transparent Falador bridge overlays leave room for deck geometry", () => {
+    const ground = plane();
+    const bridge = plane();
+    ground.colors[tile] = 0x3d2b0b;
+    ground.overlays[tile] = [null, null, 0, 0];
+    bridge.overlays[tile] = [null, null, 0, 0];
+    bridge.renderFlags[tile] = 2;
+
+    assert.equal(tileTriangles([ground, bridge]).length, 0);
+    bridge.renderFlags[tile] = 0;
+    assert.equal(tileTriangles([ground, bridge]).filter(isBlack).length, 2);
+});
