@@ -702,6 +702,8 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
         }
     }
 
+    const defaultPlayer = { animations, buffer: avatarBuffer, count: avatar.length };
+
     async function loadPlayerAnimations() {
         try {
             const sequences = await worker.request("player-animations", center.avatar);
@@ -715,11 +717,13 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
             if (!disposed && !signal.aborted) console.warn("Could not load player animations", error);
         } finally {
             forgetActor("player");
+            defaultPlayer.ready = true;
+            if (!disposed && !signal.aborted) scheduleDraw();
         }
     }
 
     const playerRenderer = createPlayerRenderer({
-        worker, signal, textureSize, defaultPlayer: { animations, buffer: avatarBuffer, count: avatar.length },
+        worker, signal, textureSize, defaultPlayer,
         createBuffer: () => gl.createBuffer(), uploadActor, releaseBuffer, releaseAnimation,
         assignMaterial, uploadMaterials, nextUpload, loadSequence, forgetActor, scheduleDraw,
     });
@@ -785,7 +789,8 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
         const name = npcMesh
             ? (moving ? npcMovementTrack(actor, heading, sequences) : npcStandingTrack(actor, heading, sequences))
             : gait === "run" && !sequences.has("run") ? "walk" : gait;
-        const animation = !reducedMotion.matches && sequences.get(name);
+        const animation = !reducedMotion.matches && (sequences.get(name) ??
+            (npcMesh ? undefined : sequences.get("walk") ?? sequences.get("idle")));
         if (!animation) {
             if (placeActor(offset, heading, planes, buffer)) drawPose(layouts.get(buffer), buffer);
             return;

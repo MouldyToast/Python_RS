@@ -5,11 +5,13 @@ export function createPlayerRenderer({
     releaseAnimation, assignMaterial, uploadMaterials, nextUpload, loadSequence, forgetActor, scheduleDraw,
 }) {
     const wornPlayers = new Map();
+    const lastRenderableAppearance = new Map();
     let nextPlayerAppearance = 0;
 
     function releaseWornPlayer(entry) {
         entry.controller.abort();
         if (entry.buffer) releaseBuffer(entry.buffer);
+        entry.buffer = undefined;
         for (const animation of entry.animations.values()) releaseAnimation(animation);
         entry.animations.clear();
     }
@@ -38,20 +40,20 @@ export function createPlayerRenderer({
                 throw error;
             }
             entry.count = geometry.length;
-            scheduleDraw();
 
             const sequences = await worker.request("worn-player-animations",
                 { actor: entry.actor, equipment, meshes, layers: materialLayers });
-            if (!sequences || !current()) return;
-            for (const { name, durations, loopStart, maxLoops } of sequences) {
+            if (!current()) return;
+            for (const { name, durations, loopStart, maxLoops } of sequences ?? []) {
                 await loadSequence(entry.actor, entry.animations, name, durations, loopStart, maxLoops, current);
                 if (!current()) return;
             }
+            entry.ready = true;
+            scheduleDraw();
         } catch (error) {
             if (!current()) return;
-            if (!entry.buffer) {
-                entry.retryAt = performance.now() + 3000;
-            }
+            releaseWornPlayer(entry);
+            entry.retryAt = performance.now() + 3000;
             console.warn("Could not prepare player equipment", error);
         } finally {
             forgetActor(entry.actor);
@@ -59,9 +61,18 @@ export function createPlayerRenderer({
     }
 
     function update(local, players) {
-        const visible = new Set([local.equipment, ...Array.from(players.values(), player => player.equipment)]);
+        const visible = new Set();
+        const retained = new Set();
+        const active = new Map([[local.id, local], ...players]);
+        for (const id of lastRenderableAppearance.keys()) {
+            if (!active.has(id)) lastRenderableAppearance.delete(id);
+        }
+        for (const player of active.values()) {
+            visible.add(player.equipment);
+            retained.add(modelFor(player));
+        }
         for (const [equipment, entry] of wornPlayers) {
-            if (visible.has(equipment)) continue;
+            if (visible.has(equipment) || retained.has(entry)) continue;
             wornPlayers.delete(equipment);
             releaseWornPlayer(entry);
         }
@@ -77,8 +88,12 @@ export function createPlayerRenderer({
     }
 
     function modelFor(player) {
-        const worn = wornPlayers.get(player.equipment);
-        return worn?.buffer ? worn : defaultPlayer;
+        const previous = lastRenderableAppearance.get(player.id);
+        const fallback = previous && previous.name === player.name ? previous.model : defaultPlayer;
+        const requested = player.equipment ? wornPlayers.get(player.equipment) : defaultPlayer;
+        if (!requested?.ready) return fallback;
+        lastRenderableAppearance.set(player.id, { name: player.name, model: requested });
+        return requested;
     }
 
     return {
@@ -89,6 +104,7 @@ export function createPlayerRenderer({
         dispose() {
             for (const entry of wornPlayers.values()) releaseWornPlayer(entry);
             wornPlayers.clear();
+            lastRenderableAppearance.clear();
         },
     };
 }
