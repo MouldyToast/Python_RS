@@ -227,6 +227,29 @@ self.onmessage = async ({ data: { id, operation, payload } }) => {
         } else if (operation === "scenery-animations") {
             result = await sceneryAnimations(payload);
             transfer = result.flatMap(track => [track.rest.buffer, ...track.frames.map(frame => frame.buffer)]);
+        } else if (operation === "worn-player") {
+            const { equipment, textureSize } = payload;
+            const controller = new AbortController();
+            squareRequests.set(id, controller);
+            let model;
+            try {
+                const response = await fetch(`/scene/player/${equipment}.json`, { signal: controller.signal });
+                if (!response.ok) throw new Error("Player equipment meshes are unavailable.");
+                model = await response.json();
+                if (controller.signal.aborted) return;
+            } catch (error) {
+                if (controller.signal.aborted) return;
+                throw error;
+            } finally {
+                squareRequests.delete(id);
+            }
+            const { meshes, textures, textureScrolls } = model;
+            const decoded = Object.entries(textures).map(([id, data]) => [Number(id), textureLevels(data, textureSize)]);
+            result = { meshes, textures: decoded, textureScrolls };
+            transfer = decoded.flatMap(([, levels]) => levels.map(pixels => pixels.buffer));
+        } else if (operation === "worn-player-animations") {
+            const { actor, equipment, meshes, layers } = payload;
+            result = await loadAnimations(`/scene/player/${equipment}/animations.json`, actor, { meshes, layers });
         } else if (operation === "player-animations") {
             result = await loadAnimations("/scene/player-animations.json", "player", { meshes: payload });
         } else if (operation === "npc-animations") {
@@ -259,7 +282,7 @@ self.onmessage = async ({ data: { id, operation, payload } }) => {
                     faceOpacities: { ...mesh.faceOpacities, ...faceOpacities?.[index]?.[meshIndex] },
                 }));
                 return actorGeometry(meshes, model.scale, model.recolor, {
-                    ambient: model.ambient, contrast: model.contrast, restMeshes: model.meshes,
+                    ambient: model.ambient, contrast: model.contrast, restMeshes: model.meshes, layers: model.layers,
                 });
             });
             result = npc ? frames.map((frame, index) => [indices[index], frame]) : frames;

@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import AsyncMock, patch
 
 from engine.game.npc_type_decoder import NpcTypeData
-from net.browser_server import CacheScenes, relay_ticks
+from net.browser_server import CacheScenes, browser_player_position, relay_ticks
 from net.player_info import PlayerInfoState
 from net.protocol_defs_r243 import ServerProt
 
@@ -60,6 +60,19 @@ class BrowserTickTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(position["forcedMovement"]["endCycle"], 22.5)
         self.assertNotIn("forcedMovement", later["position"])
         self.assertNotIn("forcedMovement", later["players"][0])
+
+    def test_equipment_snapshot_respects_native_slot_visibility_and_unequip(self):
+        state = PlayerInfoState(1)
+        session = SimpleNamespace(player_info_state=state, cur_x=3222, cur_z=3218, cur_level=0)
+        self.assertNotIn("equipment", browser_player_position(session, 0))
+        state.worn_objs[0] = 1163
+        state.worn_objs[3] = 4151
+        state.worn_objs[5] = 8844
+        state.hidden_wearpos.add(5)
+        loadout = browser_player_position(session, 0)["equipment"]
+        self.assertEqual(loadout, "1163,-1,-1,4151,-1,-1,-1,-1,-1,-1,-1,-1")
+        state.worn_objs = [None] * 12
+        self.assertNotIn("equipment", browser_player_position(session, 0))
 
     async def test_npc_morph_changes_with_observer_state(self):
         socket = SimpleNamespace(send=AsyncMock())

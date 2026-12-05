@@ -37,6 +37,14 @@ class ObjTypeData:
     weight: int = 0             # grams (s16)
     tradeable: bool = True      # opcode 15/206 sets False
     stockmarket: bool = False
+    # Worn model components and transforms.
+    manwear: list = field(default_factory=list)
+    womanwear: list = field(default_factory=list)
+    manwear_offset: tuple = (0, 0, 0)
+    womanwear_offset: tuple = (0, 0, 0)
+    resize: list = field(default_factory=lambda: [128, 128, 128])
+    recolor: dict = field(default_factory=dict)
+    retexture: dict = field(default_factory=dict)
     # links
     certlink: int = -1
     certtemplate: int = -1
@@ -133,21 +141,16 @@ def decode_obj(obj_id: int, data: bytes) -> ObjTypeData:
         elif op == 16:
             t.members = True
 
-        # --- Rev-239 wear/head model opcodes (u32, skip data) ---
-        elif op == 45:                          # manwear (u32) + manwearOff (u8)
-            _, pos = _read_u32(data, pos)
-            pos += 1                            # skip offset
-        elif op == 46:                          # manwear2 (u32)
-            _, pos = _read_u32(data, pos)
-        elif op == 47:                          # manwear3 (u32)
-            _, pos = _read_u32(data, pos)
-        elif op == 48:                          # womanwear (u32) + womanwearOff (u8)
-            _, pos = _read_u32(data, pos)
-            pos += 1                            # skip offset
-        elif op == 49:                          # womanwear2 (u32)
-            _, pos = _read_u32(data, pos)
-        elif op == 50:                          # womanwear3 (u32)
-            _, pos = _read_u32(data, pos)
+        # Worn model IDs are wide in this revision. TSPS uses the
+        # separate signed XYZ offsets (125/126) when composing a player.
+        elif 45 <= op <= 50:
+            models = t.manwear if op <= 47 else t.womanwear
+            model, pos = _read_u32(data, pos)
+            slot = (op - 45) % 3
+            models.extend([-1] * max(0, slot + 1 - len(models)))
+            models[slot] = model if model != 0xFFFFFFFF else -1
+            if slot == 0:
+                pos += 1
         elif op == 51:                          # manhead (u32)
             _, pos = _read_u32(data, pos)
         elif op == 52:                          # manhead2 (u32)
@@ -170,10 +173,12 @@ def decode_obj(obj_id: int, data: bytes) -> ObjTypeData:
             s, pos = _read_string(data, pos)
             t.iop[op - 35] = s
 
-        # --- Recolour / retexture (skip data) ---
-        elif op == 40 or op == 41:
-            c = data[pos]; pos += 1
-            pos += c * 4                        # skip count × (src:u16 + dst:u16)
+        elif op in (40, 41):
+            count = data[pos]
+            pos += 1
+            pairs = struct.iter_unpack(">HH", data[pos:pos + count * 4])
+            (t.recolor if op == 40 else t.retexture).update(pairs)
+            pos += count * 4
 
         elif op == 42:                          # shiftclickiop
             _, pos = _read_s8(data, pos)
@@ -205,9 +210,16 @@ def decode_obj(obj_id: int, data: bytes) -> ObjTypeData:
         elif 100 <= op <= 109:
             pos += 4                            # u16 + u16
 
-        # --- Resize (skip) ---
-        elif op == 110 or op == 111 or op == 112:
-            _, pos = _read_u16(data, pos)
+        elif 110 <= op <= 112:
+            t.resize[op - 110], pos = _read_u16(data, pos)
+
+        elif op in (125, 126):
+            offset = struct.unpack_from(">bbb", data, pos)
+            if op == 125:
+                t.manwear_offset = offset
+            else:
+                t.womanwear_offset = offset
+            pos += 3
 
         # --- Ambient / contrast / team (skip) ---
         elif op == 113 or op == 114 or op == 115:

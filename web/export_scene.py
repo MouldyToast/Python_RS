@@ -175,31 +175,6 @@ def decode_tiles(data, mx, mz, underlays, overlays):
     return planes
 
 
-def identity_kit_models(data):
-    pos = 0
-    models = []
-    while (opcode := data[pos]) != 0:
-        pos += 1
-        if opcode == 1:
-            pos += 1
-        elif opcode in (2, 5):
-            count = data[pos]
-            pos += 1
-            size = 2 if opcode == 2 else 4
-            models = [int.from_bytes(data[i:i + size], "big")
-                      for i in range(pos, pos + count * size, size)]
-            pos += count * size
-        elif opcode == 3:
-            continue
-        elif opcode in (40, 41):
-            pos += 1 + data[pos] * 4
-        elif 60 <= opcode < 80:
-            pos += 2 if opcode < 70 else 4
-        else:
-            raise ValueError(f"Unknown identity kit opcode {opcode}")
-    return models
-
-
 def load_mesh(cache, model_id, *, include_skins=False, include_face_skins=False):
     raw = cache.read_group(7, model_id)
     geometry = decompress(raw) if raw else None
@@ -210,42 +185,13 @@ def load_mesh(cache, model_id, *, include_skins=False, include_face_skins=False)
 
 def default_avatar(cache, config_index, *, include_skins=False):
     kits = read_group(cache, 2, config_index, 3)
-    # TSPS PlayerModelLoader reserves layer 0 for legs and feet, layer 7
-    # for the other kits, and remaps the torso's own face priorities.
-    meshes = []
-    torso = []
-    for part, kit in enumerate(PlayerInfoState.DEFAULT_IDENTKIT):
-        for model_id in identity_kit_models(kits[kit]):
-            mesh = load_mesh(cache, model_id, include_skins=include_skins)
-            meshes.append(mesh)
-            if part == 2:
-                torso.append(mesh)
-            else:
-                mesh["renderLayer"] = 0 if part in (5, 6) else 7
+    return player_model(cache, kits, PlayerInfoState.DEFAULT_IDENTKIT, include_skins=include_skins)
 
-    fixed_priorities = {mesh.get("priority", 0) for mesh in meshes if "facePriorities" not in mesh}
-    merged_face_priorities = len(fixed_priorities) > 1 or any("facePriorities" in mesh for mesh in meshes)
 
-    def torso_priority(mesh):
-        if not merged_face_priorities or "facePriorities" in mesh:
-            return 0
-        return mesh.get("priority", 0)
+def player_model(cache, kits, kit_ids, equipment=(), *, include_skins=False):
+    from web.player_model import compose_player_model
 
-    distinct = set()
-    for mesh in torso:
-        priorities = mesh.get("facePriorities", {})
-        distinct.update(priorities.values())
-        if len(priorities) < len(mesh["faces"]) // 4:
-            distinct.add(torso_priority(mesh))
-    ordered = sorted(distinct)
-    remapped = {priority: 3 if i == len(ordered) - 1 else min(i, 2)
-                for i, priority in enumerate(ordered)}
-    for mesh in torso:
-        priorities = mesh.get("facePriorities", {})
-        mesh["renderLayer"] = remapped.get(torso_priority(mesh), 0)
-        mesh["faceRenderLayers"] = {face: remapped[priority] for face, priority in priorities.items()}
-
-    return meshes
+    return compose_player_model(cache, kits, kit_ids, equipment, load_mesh, include_skins=include_skins)
 
 
 class SceneBuilder:
@@ -408,6 +354,21 @@ class SceneBuilder:
                 size, material_at, self.underlay_components
             )
 
+    def materials(self, cache, texture_ids):
+        used_textures = {}
+        texture_scrolls = {}
+        for texture_id in sorted(texture_ids.intersection(self.texture_defs)):
+            if texture_id not in self.texture_layers:
+                definition = self.texture_defs[texture_id]
+                sprite = int.from_bytes(definition[:2], "big")
+                sprite_data = read_group(cache, 8, self.sprite_index, sprite)[0]
+                self.texture_layers[texture_id] = texture_layer(definition, sprite_data)
+            used_textures[texture_id] = self.texture_layers[texture_id]
+            scroll = texture_scroll(self.texture_defs[texture_id])
+            if any(scroll):
+                texture_scrolls[texture_id] = scroll
+        return used_textures, texture_scrolls
+
     def build(self, cache, mx, mz):
         if len(self.meshes) > 2048:
             self.meshes.clear()
@@ -467,18 +428,7 @@ class SceneBuilder:
             elif not model_ids:
                 continue
             planes[level]["locations"].append(placement)
-        used_textures = {}
-        texture_scrolls = {}
-        for texture_id in sorted(texture_ids.intersection(self.texture_defs)):
-            if texture_id not in self.texture_layers:
-                definition = self.texture_defs[texture_id]
-                sprite = int.from_bytes(definition[:2], "big")
-                sprite_data = read_group(cache, 8, self.sprite_index, sprite)[0]
-                self.texture_layers[texture_id] = texture_layer(definition, sprite_data)
-            used_textures[texture_id] = self.texture_layers[texture_id]
-            scroll = texture_scroll(self.texture_defs[texture_id])
-            if any(scroll):
-                texture_scrolls[texture_id] = scroll
+        used_textures, texture_scrolls = self.materials(cache, texture_ids)
         square = {"schema": SCHEMA, "revision": REVISION, "square": [mx, mz],
                   "size": SQUARE_SIZE, "planes": planes, "models": used_meshes,
                   "types": used_types, "textureSize": TEXTURE_SIZE, "textures": used_textures,

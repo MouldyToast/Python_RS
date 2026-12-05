@@ -1,3 +1,4 @@
+import { createPlayerRenderer } from "./render/player/PlayerRenderer.js";
 import { sampleActorStandingHeightForWorldTile } from "./game/scene/BridgeHeightSampler.js";
 import { footprintHalf, npcFootprint, playerFootprint } from "./game/scene/ActorFootprint.js";
 import { resolveHeightSamplePlaneForLocal } from "./game/scene/PlaneResolver.js";
@@ -242,7 +243,8 @@ export function actorBounds(geometry) {
         radiusSquared = Math.max(radiusSquared, x * x + z * z);
         bottom = Math.min(bottom, y);
         top = Math.max(top, y);
-        hasAlpha ||= ((geometry[i + 8] + 1) * 2048) % 256 !== 0;
+        const material = geometry[i + 8];
+        hasAlpha ||= ((material - Math.floor(material)) * 2048) % 256 !== 0;
     }
     return { radius: Math.sqrt(radiusSquared), bottom, top, hasAlpha };
 }
@@ -453,6 +455,36 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
     const uploads = sceneUploadQueue();
     const nextUpload = uploads.next;
 
+    function assignMaterial(id) {
+        if (!assignedLayers.has(id) && assignedLayers.size < 256) {
+            assignedLayers.set(id, assignedLayers.size);
+        }
+        return assignedLayers.get(id);
+    }
+
+    async function uploadMaterials(decoded, scrolls, current) {
+        for (let start = 0; start < decoded.length; start += TEXTURES_PER_UPLOAD) {
+            await nextUpload();
+            if (!current()) return;
+            for (const [id, levels] of decoded.slice(start, start + TEXTURES_PER_UPLOAD)) {
+                if (layers.has(id)) continue;
+                const layer = assignedLayers.get(id);
+                if (layer === undefined) continue;
+                for (const [mip, rgba] of levels.entries()) {
+                    const size = textureSize >> mip;
+                    gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, mip, 0, 0, layer, size, size, 1,
+                        gl.RGBA, gl.UNSIGNED_BYTE, rgba);
+                }
+                layers.set(id, layer);
+                const scroll = scrolls?.[id];
+                if (scroll) {
+                    textureScrolls.set(scroll, layer * 2);
+                    textureScrollsDirty = true;
+                }
+            }
+        }
+    }
+
     async function installSquare(key, scene, current) {
         const [mx, mz] = scene.square;
         const x = mx * 64, z = mz * 64;
@@ -468,10 +500,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
         for (const [id, data] of Object.entries(scene.textures)) {
             const textureId = Number(id);
             if (layers.has(textureId)) continue;
-            if (!assignedLayers.has(textureId)) {
-                if (assignedLayers.size === 256) continue;
-                assignedLayers.set(textureId, assignedLayers.size);
-            }
+            if (assignMaterial(textureId) === undefined) continue;
             textures.push([textureId, data]);
         }
         const nextLayers = new Map(assignedLayers);
@@ -505,25 +534,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
             scene: { square: scene.square, planes, types: scene.types, models: scene.models, normalBorders },
             level, layers: nextLayers, heights, heightMapSquares, textures, textureSize, scrollingLayers,
         });
-        for (let start = 0; start < decoded.length; start += TEXTURES_PER_UPLOAD) {
-            await nextUpload();
-            if (!current()) return;
-            for (const [id, levels] of decoded.slice(start, start + TEXTURES_PER_UPLOAD)) {
-                if (layers.has(id)) continue;
-                const layer = nextLayers.get(id);
-                for (const [mip, rgba] of levels.entries()) {
-                    const size = textureSize >> mip;
-                    gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, mip, 0, 0, layer, size, size, 1,
-                        gl.RGBA, gl.UNSIGNED_BYTE, rgba);
-                }
-                layers.set(id, layer);
-                const scroll = scene.textureScrolls?.[id];
-                if (scroll) {
-                    textureScrolls.set(scroll, layer * 2);
-                    textureScrollsDirty = true;
-                }
-            }
-        }
+        await uploadMaterials(decoded, scene.textureScrolls, current);
         await nextUpload();
         if (!current()) return;
 
@@ -706,6 +717,12 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
             forgetActor("player");
         }
     }
+
+    const playerRenderer = createPlayerRenderer({
+        worker, signal, textureSize, defaultPlayer: { animations, buffer: avatarBuffer, count: avatar.length },
+        createBuffer: () => gl.createBuffer(), uploadActor, releaseBuffer, releaseAnimation,
+        assignMaterial, uploadMaterials, nextUpload, loadSequence, forgetActor, scheduleDraw,
+    });
 
     function placeActor(offset, heading, planes, first, second = first) {
         if (planes && !actorInFrustum(planes, offset, actorBufferBounds.get(first),
@@ -1031,13 +1048,15 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
                 squareInFrustum(planes, square.scrollBounds, offsetX, offsetZ);
         }
         gl.disable(gl.CULL_FACE);
-        drawActor(local, now, animations, avatarBuffer, avatar.length, [target[0], y, target[2]],
-            undefined, undefined, translucentDraws);
+        const localModel = playerRenderer.modelFor(local);
+        drawActor(local, now, localModel.animations, localModel.buffer, localModel.count,
+            [target[0], y, target[2]], undefined, undefined, translucentDraws);
         for (const player of players.values()) {
             if (player.level !== level) continue;
             const at = actorPosition(player, now);
             const offset = [at.x - baseX - 31.5, groundY(at.x, at.z, footprintHalf(playerFootprint(player, now))), at.z - baseZ - 31.5];
-            drawActor(player, now, animations, avatarBuffer, avatar.length, offset, planes, undefined, translucentDraws);
+            const model = playerRenderer.modelFor(player);
+            drawActor(player, now, model.animations, model.buffer, model.count, offset, planes, undefined, translucentDraws);
         }
         npcPoses.beginFrame();
         let interpolatingNpc = false;
@@ -1095,6 +1114,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
             return;
         }
         const actorsAnimate = !reducedMotion.matches && (animations.size ||
+            playerRenderer.hasAnimations() ||
             [...npcs.values()].some(npc => npcMeshes.get(npc.type)?.animations.size));
         const next = Math.min(nextSceneryFrame, actorsAnimate ? now + 40 : Infinity);
         if (Number.isFinite(next)) idleTimer = setTimeout(scheduleDraw, Math.max(0, next - performance.now()));
@@ -1115,6 +1135,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
     const observer = new ResizeObserver(resize);
     observer.observe(canvas);
     void loadPlayerAnimations();
+    playerRenderer.update(local, players);
     streamWindow(position);
 
     return {
@@ -1129,8 +1150,10 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
         },
         update(next, now = performance.now()) {
             const updated = moveActor(local, next, now, reducedMotion.matches);
-            if (updated === local) return;
+            const changed = updated !== local;
             local = updated;
+            playerRenderer.update(local, players);
+            if (!changed) return;
             scheduleDraw();
             streamWindow(next);
         },
@@ -1148,6 +1171,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
             const changed = next.size !== players.size ||
                 [...next].some(([id, actor]) => players.get(id) !== actor);
             players = next;
+            playerRenderer.update(local, players);
             if (changed) scheduleDraw();
         },
         updateNpcs(visible, now = performance.now()) {
@@ -1227,6 +1251,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
             observer.disconnect();
             streaming.dispose();
             releaseBuffer(avatarBuffer);
+            playerRenderer.dispose();
             for (const animation of animations.values()) releaseAnimation(animation);
             for (const entry of npcMeshes.values()) releaseNpc(entry);
             npcMeshes.clear();

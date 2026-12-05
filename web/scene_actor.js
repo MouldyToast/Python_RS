@@ -38,7 +38,9 @@ function turnActor(previous, desired, now, speed, reducedMotion) {
 
 export function moveActor(previous, next, now, reducedMotion) {
     if (next.forcedMovement) {
-        if (previous?.forcedMove?.id === next.forcedMovement.id) return previous;
+        if (previous?.forcedMove?.id === next.forcedMovement.id) {
+            return previous.equipment === next.equipment ? previous : { ...previous, equipment: next.equipment };
+        }
         const approach = previous?.level === next.level ? actorPosition(previous, now) : undefined;
         const forcedMove = startForcedMovement(approach, next, now);
         if (forcedMove) {
@@ -56,7 +58,9 @@ export function moveActor(previous, next, now, reducedMotion) {
         if (previous.forcedMove && (now > previous.forcedMove.end || !next.forcedMovement)) {
             return { ...next, heading: previous.heading, ends: now };
         }
-        if (next.faceHeading === undefined || next.faceHeading === previous.heading || speed === 0) return previous;
+        if (next.faceHeading === undefined || next.faceHeading === previous.heading || speed === 0) {
+            return next.equipment === previous.equipment ? previous : { ...previous, equipment: next.equipment };
+        }
         return { ...previous, ...next, ...turnActor(previous, next.faceHeading, now, speed, reducedMotion) };
     }
     const distance = Math.max(Math.abs(dx), Math.abs(dz));

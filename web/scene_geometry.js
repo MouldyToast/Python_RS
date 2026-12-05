@@ -492,7 +492,7 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null,
 const actorLights = new WeakMap();
 
 export function actorGeometry(meshes, scale = [128, 128], recolor = {}, {
-    ambient = 0, contrast = 0, restMeshes = meshes,
+    ambient = 0, contrast = 0, restMeshes = meshes, layers,
 } = {}) {
     const vertices = [];
     // TSPS ModelData.merge expands fixed priorities only when the merged
@@ -518,12 +518,25 @@ export function actorGeometry(meshes, scale = [128, 128], recolor = {}, {
             const cachePriority = rest.facePriorities ? rest.facePriorities[face] ?? 0 : rest.priority ?? 0;
             const priority = rest.faceRenderLayers?.[face] ?? rest.renderLayer ??
                 (mergedFacePriorities ? cachePriority : 0);
-            const material = -1 + (priority & 7) / 8 + (255 - opacity) / 2048;
+            const definition = rest.materials?.[face];
+            const layer = definition ? layers?.get(definition[0]) ?? -1 : -1;
+            const material = layer + (priority & 7) / 8 + (255 - opacity) / 2048;
+            const uvs = layer < 0 ? undefined : textureCoordinates(rest.vertices,
+                [mesh.faces[i] * 3, mesh.faces[i + 1] * 3, mesh.faces[i + 2] * 3], definition.slice(1), false);
             for (let corner = 0; corner < 3; corner++) {
                 const vertex = mesh.faces[i + corner];
                 const offset = vertex * 3;
-                const rgb = litModelColor(recolor[color] ?? color, lighting(i / 4, vertex));
-                vertices.push(points[offset], points[offset + 1], points[offset + 2], ...rgb, 0, 0, material);
+                const light = lighting(face, vertex);
+                let rgb;
+                if (uvs) {
+                    const brightness = clampModelLight(Math.floor(light * 128)) / 128;
+                    rgb = [brightness, brightness, brightness];
+                } else {
+                    rgb = litModelColor(recolor[color] ?? color, light);
+                }
+                const uv = uvs?.[corner];
+                vertices.push(points[offset], points[offset + 1], points[offset + 2],
+                    ...rgb, uv?.[0] ?? 0, uv?.[1] ?? 0, material);
             }
         }
     }

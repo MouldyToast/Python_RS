@@ -59,6 +59,7 @@ ASSETS = {
     "/game/scene/BridgeHeightSampler.js": ("game/scene/BridgeHeightSampler.js", "text/javascript; charset=utf-8"),
     "/game/scene/TileSurface.js": ("game/scene/TileSurface.js", "text/javascript; charset=utf-8"),
     "/render/loader/SdMapDataLoader.js": ("render/loader/SdMapDataLoader.js", "text/javascript; charset=utf-8"),
+    "/render/player/PlayerRenderer.js": ("render/player/PlayerRenderer.js", "text/javascript; charset=utf-8"),
     "/render/WebGLMapSquare.js": ("render/WebGLMapSquare.js", "text/javascript; charset=utf-8"),
     "/render/loader/HdTerrainGaps.js": ("render/loader/HdTerrainGaps.js", "text/javascript; charset=utf-8"),
     "/scene_geometry.js": ("scene_geometry.js", "text/javascript; charset=utf-8"),
@@ -125,7 +126,15 @@ def resolve_npc_type(type_id, npc_types, varps):
 
 def browser_player_position(session, now):
     position = {"x": session.cur_x, "z": session.cur_z, "level": session.cur_level}
-    exact = getattr(session.player_info_state, "render_exact_move", None)
+    info = session.player_info_state
+    worn = getattr(info, "worn_objs", ())
+    hidden = getattr(info, "hidden_wearpos", ())
+    if any(item is not None for item in worn):
+        equipped = [item if item is not None and slot not in hidden else -1
+                    for slot, item in enumerate(worn)]
+        if any(item >= 0 for item in equipped):
+            position["equipment"] = ",".join(map(str, equipped))
+    exact = getattr(info, "render_exact_move", None)
     if exact is not None:
         prepared, x, z, level, movement = exact
         elapsed_cycles = max(0, (now - prepared) * 50)
@@ -274,7 +283,9 @@ async def handle_browser(ws, upstream_port, modulus, game=None, selectors=None):
             await send(ws, "login_error", message="Could not bind the browser to the game session.")
             return
         initial_vars = scenery_vars(session.varps, selectors) if session is not None and selectors is not None else None
-        await send(ws, "login_ok", username=username, position={"x": x, "z": z, "level": level},
+        position = (browser_player_position(session, monotonic()) if session is not None
+                    else {"x": x, "z": z, "level": level})
+        await send(ws, "login_ok", username=username, position=position,
                    walking=session is not None, sceneryVars=initial_vars)
         tasks = {asyncio.create_task(relay_ticks(ws, native, session, game, selectors, initial_vars)),
                  asyncio.create_task(relay_input(ws, native, session, game))}
@@ -356,10 +367,11 @@ class CacheScenes:
         root = WEB_ROOT.parent
         sources = [WEB_ROOT / name for name in (
             "export_scene.py", "cache_mesh.py", "cache_location.py", "cache_texture.py",
-            "cache_animation.py", "cache_skeletal.py", "floor_blend.py",
+            "cache_animation.py", "cache_skeletal.py", "floor_blend.py", "player_model.py",
         )]
         sources.extend(root / path for path in (
-            "api/cache/cache_store.py", "engine/map/map_loader.py", "engine/game/npc_type_decoder.py", "net/player_info.py",
+            "api/cache/cache_store.py", "engine/game/obj_type_decoder.py",
+            "api/combat/combat_commons/bas_anim_data.py", "engine/map/map_loader.py", "engine/game/npc_type_decoder.py", "net/player_info.py",
         ))
         try:
             path = RSPROX_HOME / "browser-assets.sqlite3" if asset_path is None else asset_path
@@ -370,6 +382,8 @@ class CacheScenes:
         self.build_npc = lru_cache(maxsize=128)(self._cached_npc)
         self.npc_animations = lru_cache(maxsize=32)(self._cached_npc_animations)
         self.player_animations = lru_cache(maxsize=1)(self._cached_player_animations)
+        self.player_configs = lru_cache(maxsize=1)(self._read_player_configs)
+        self.worn_players = lru_cache(maxsize=24)(self._cached_worn_player)
         self.loc_animations = lru_cache(maxsize=32)(self._cached_loc_animations)
         self.title_background = lru_cache(maxsize=1)(self._load_title_background)
         self.title_sprite = lru_cache(maxsize=32)(self._load_title_sprite)
@@ -561,6 +575,58 @@ class CacheScenes:
     def _cached_player_animations(self):
         return self._cached_asset("player-animations", self._player_animations)
 
+    def _cached_worn_player(self, equipment, animations):
+        return self._cached_asset(f"worn-player:{equipment}:{animations}",
+                                  self._worn_player, equipment, animations)
+
+    def _read_player_configs(self):
+        from web.export_scene import read_group
+
+        cache = self.open_cache(self.cache_dir)
+        try:
+            config = self.animation_archives.config_index
+            return read_group(cache, 2, config, 3), read_group(cache, 2, config, 10)
+        finally:
+            cache.close()
+
+    def _worn_player(self, equipment, animations):
+        from api.combat.combat_commons.bas_anim_data import resolve_bas
+        from engine.game.obj_type_decoder import decode_obj
+        from net.player_info import PlayerInfoState
+        from web.cache_animation import bake_animations
+        from web.export_scene import player_model
+        from web.player_model import merge_player_meshes
+
+        cache = self.open_cache(self.cache_dir)
+        try:
+            kits, objects = self.player_configs()
+            worn = []
+            for slot, item in enumerate(equipment):
+                if item < 0 or item not in objects:
+                    continue
+                obj = decode_obj(item, objects[item])
+                if obj.boughttemplate >= 0 and obj.boughtlink in objects:
+                    original = decode_obj(obj.boughtlink, objects[obj.boughtlink])
+                    obj.manwear, obj.womanwear = original.manwear, original.womanwear
+                    obj.recolor, obj.retexture = original.recolor, original.retexture
+                worn.append((slot, obj))
+            parts = player_model(cache, kits, PlayerInfoState.DEFAULT_IDENTKIT, worn,
+                                 include_skins=animations)
+            meshes = [merge_player_meshes(parts, include_skins=animations)]
+            if animations:
+                idle, _, walk, _, _, _, run = resolve_bas(None if equipment[3] < 0 else equipment[3])
+                data = bake_animations(cache, meshes, (("idle", idle), ("walk", walk), ("run", run)),
+                                       optional=True, archives=self.animation_archives, animate_faces=True)
+            else:
+                if not hasattr(self.worker_state, "builder"):
+                    self.worker_state.builder = self.builder.fork()
+                textures = {material[0] for mesh in meshes for material in mesh["materials"].values()}
+                layers, scrolls = self.worker_state.builder.materials(cache, textures)
+                data = {"meshes": meshes, "textures": layers, "textureScrolls": scrolls}
+            return gzip.compress(json.dumps(data, separators=(",", ":")).encode(), compresslevel=3, mtime=0)
+        finally:
+            cache.close()
+
     def _build(self, x, z):
         if not hasattr(self.worker_state, "builder"):
             self.worker_state.builder = self.builder.fork()
@@ -675,9 +741,13 @@ class CacheScenes:
             map_match = re.fullmatch(r"/scene/([0-9]{1,3})/([0-9]{1,3})\.json", path)
             npc_match = re.fullmatch(r"/scene/npc/([0-9]{1,5})(?:-([0-9]{1,5}))?(/animations)?\.json", path)
             loc_match = re.fullmatch(r"/scene/loc/([0-9]{1,8})/([0-9]{1,2})(?:/([0-9]{1,8}))?/animations\.json", path)
+            player_match = re.fullmatch(r"/scene/player/((?:-1|[0-9]{1,5})(?:,(?:-1|[0-9]{1,5})){11})(/animations)?\.json", path)
             if path == "/scene/player-animations.json":
                 builder = self.player_animations
                 coords = ()
+            elif player_match:
+                builder = self.worn_players
+                coords = (tuple(map(int, player_match[1].split(","))), bool(player_match[2]))
             elif npc_match:
                 builder = self.npc_animations if npc_match[3] else self.build_npc
                 coords = tuple(int(value) for value in npc_match.groups()[:2] if value is not None)
@@ -778,7 +848,7 @@ async def serve_browser(port, upstream_port, modulus, scene_dir=None, game=None,
             archive = 8 if path.endswith("/glyphs") else 13
             return await cache_scenes.respond_title_asset(connection, cache_scenes.title_sprite, 496, archive)
         if cache_scenes and path.startswith("/scene/"):
-            live_animation_asset = path.startswith(("/scene/npc/", "/scene/loc/")) or path == "/scene/player-animations.json"
+            live_animation_asset = path.startswith(("/scene/npc/", "/scene/loc/", "/scene/player/")) or path == "/scene/player-animations.json"
             if scene_dir is None or live_animation_asset:
                 return await cache_scenes.respond(connection, request)
         return handle_http(connection, request, scene_dir)
