@@ -72,6 +72,7 @@ ASSETS = {
     "/render/player/PlayerDrawBatch.js": ("render/player/PlayerDrawBatch.js", "text/javascript; charset=utf-8"),
     "/render/player/PlayerPoseTexture.js": ("render/player/PlayerPoseTexture.js", "text/javascript; charset=utf-8"),
     "/render/player/LabelPose.js": ("render/player/LabelPose.js", "text/javascript; charset=utf-8"),
+    "/render/render/anim/npc.js": ("render/render/anim/npc.js", "text/javascript; charset=utf-8"),
     "/render/player/PlayerRenderer.js": ("render/player/PlayerRenderer.js", "text/javascript; charset=utf-8"),
     "/render/WebGLMapSquare.js": ("render/WebGLMapSquare.js", "text/javascript; charset=utf-8"),
     "/render/loader/HdTerrainGaps.js": ("render/loader/HdTerrainGaps.js", "text/javascript; charset=utf-8"),
@@ -221,6 +222,11 @@ async def relay_ticks(ws, native, session=None, game=None, selectors=None, previ
                             entry = {"id": index, "type": npc_type.id, "x": npc.cur_x,
                                      "z": npc.cur_z, "level": npc.level, "direction": npc.last_direction,
                                      "turnSpeed": npc_type.turn_speed}
+                            action = getattr(npc, "render_sequence", None)
+                            if action is not None:
+                                stamp, sequence, delay = action
+                                entry["action"] = {"stamp": stamp, "seqId": -1 if sequence == 65535 else sequence,
+                                                   "delay": delay, "age": max(0, (now - stamp) * 50)}
                             if npc_type.id != npc.type_id and npc_uses_parent_sequences(npc_type):
                                 entry["assetType"] = f"{npc_type.id}-{npc.type_id}"
                             target = game._players.get(npc.target_index) if not npc.no_face_target else None

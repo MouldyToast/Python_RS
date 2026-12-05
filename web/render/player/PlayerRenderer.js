@@ -1,3 +1,4 @@
+import { createNpcActionRenderer } from "../render/anim/npc.js";
 import { getCacheKey } from "../../rs/config/player/PlayerAppearance.js";
 import { withActionSeqHandItems } from "../../rs/config/player/Equipment.js";
 import { createPlayerAnimController } from "../../game/PlayerAnimController.js";
@@ -25,6 +26,7 @@ export function createPlayerRenderer({
     const lifetime = new AbortController();
     const animationSignal = AbortSignal.any([signal, lifetime.signal]);
     const { seqTypeLoader, seqFrameLoader, skeletalSeqLoader } = createPlayerSequenceLoaders(animationSignal, scheduleDraw);
+    const npcActions = createNpcActionRenderer(seqTypeLoader, ensureBaseForAppearance, drawGroup, dynamicUpdateBuffersFor);
     const animationController = createPlayerAnimController(seqTypeLoader);
 
     function uploadGeometry(geometry, labels) {
@@ -57,8 +59,10 @@ export function createPlayerRenderer({
     async function loadBaseForAppearance(key, entry) {
         const current = () => !animationSignal.aborted && appearanceBaseCache.get(key) === entry;
         try {
+            const npcAction = key.startsWith("action-");
+            const equipment = npcAction ? "npc-" + key.slice(7) : key;
             const model = await worker.request("worn-player",
-                { equipment: key, textureSize }, entry.controller.signal);
+                { equipment, textureSize }, entry.controller.signal);
             if (!model || !current()) return;
             const { meshes, textures, textureScrolls } = model;
             const layers = new Map();
@@ -69,7 +73,7 @@ export function createPlayerRenderer({
             await uploadMaterials(textures, textureScrolls, current);
             if (!current()) return;
             // NpcModelLoader builds the lit, scaled rest model before the player applies its action.
-            if (model.scale && model.scale.some(value => value !== 128)) {
+            if (!npcAction && model.scale && model.scale.some(value => value !== 128)) {
                 for (const mesh of meshes) {
                     mesh.lightingVertices = mesh.vertices;
                     mesh.vertices = mesh.vertices.map((v, i) => Math.trunc(v * model.scale[i % 3 === 1 ? 1 : 0] / 128));
@@ -81,7 +85,9 @@ export function createPlayerRenderer({
             // unset, so both centre offsets used by PlayerRenderer are zero.
             const rig = models.length === 1 ? LabelRig.of(models[0]) : undefined;
             const labels = rig && restMeshLabels(meshes);
-            entry.base = { ...uploadGeometry(actorGeometry(meshes, undefined, undefined, { layers, ...lighting }), labels),
+            const scale = npcAction ? model.scale : undefined;
+            entry.base = { ...uploadGeometry(actorGeometry(meshes, scale, undefined, { layers, ...lighting }), labels),
+                scale,
                 appearance: key, models, layers, rig, lighting };
             scheduleDraw();
         } catch (error) {
@@ -140,7 +146,7 @@ export function createPlayerRenderer({
             ensureBaseForAppearance(key);
         }
         for (const [key, entry] of appearanceBaseCache) {
-            if (visible.has(key) || retained.has(key)) continue;
+            if (visible.has(key) || retained.has(key) || npcActions.activeBases.has(key)) continue;
             if (!entry.base || appearanceBaseCache.size > BASE_CACHE_SIZE) releaseBase(key, entry);
         }
     }
@@ -225,7 +231,7 @@ export function createPlayerRenderer({
             }
             return animated.finish();
         });
-        const geometry = actorGeometry(meshes, undefined, undefined,
+        const geometry = actorGeometry(meshes, base.scale, undefined,
             { ...base.lighting, layers: base.layers, restMeshes: base.models.map(model => model.mesh) });
         const pose = { ...uploadGeometry(geometry), appearance: base.appearance, bytes: geometry.byteLength };
         geometryCache.set(key, pose);
@@ -236,6 +242,7 @@ export function createPlayerRenderer({
     return {
         update,
         resolveRenderableAppearance,
+        npcActions,
         preparePoses(players, now, animate) {
             const result = new Map();
             const groups = new Map();

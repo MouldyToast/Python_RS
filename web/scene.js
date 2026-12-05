@@ -818,6 +818,24 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
         const name = npcMesh && (moving ? npcMovementTrack(actor, heading, sequences) :
             npcStandingTrack(actor, heading, sequences));
         const animation = sequences?.get(name);
+        let movementTime;
+        let elapsed;
+        if (animation) {
+            const clock = npcSequenceClock(npcSequenceClocks.get(actor.id), animation.sequenceId ?? name,
+                now, name === "idle" ? actor.id * 53 : 0);
+            npcSequenceClocks.set(actor.id, clock);
+            elapsed = now - clock.started;
+            movementTime = samplePose(animation, elapsed);
+        }
+        const action = npcMesh && playerRenderer.npcActions.getFrameGeometry(actor, now, animation, movementTime,
+            sequences.get("idle")?.sequenceId);
+        if (action) {
+            if (placeActor(offset, heading, planes, action.buffer)) {
+                count = action.count;
+                drawPose(layouts.get(action.buffer), action.buffer);
+            }
+            return true;
+        }
         if (!animation) {
             // A GPU pose can extend outside the rest geometry's CPU bounds.
             if (placeActor(offset, heading, poseRow >= 0 ? undefined : planes, buffer)) {
@@ -826,11 +844,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
             return;
         }
 
-        const clock = npcSequenceClock(npcSequenceClocks.get(actor.id), animation.sequenceId ?? name,
-            now, name === "idle" ? actor.id * 53 : 0);
-        npcSequenceClocks.set(actor.id, clock);
-        const elapsed = now - clock.started;
-        const { index, next, blend } = samplePose(animation, elapsed);
+        const { index, next, blend } = movementTime;
         const current = animation.buffers[poseIndex(animation, index)];
         const following = animation.buffers[poseIndex(animation, next)];
         if (npcMesh && (!current || !following)) {
@@ -1251,7 +1265,8 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
             const types = new Set();
             for (const snapshot of visible) {
                 if (snapshot.level !== level) continue;
-                const npc = snapshot.assetType ? { ...snapshot, type: snapshot.assetType } : snapshot;
+                const npc = { ...snapshot, type: snapshot.assetType ?? snapshot.type, modelType: snapshot.type };
+                if (npc.action) npc.action = { ...npc.action, receivedAt: now };
                 const previous = npcs.get(npc.id);
                 const same = previous?.type === npc.type ? previous : undefined;
                 if (!same) {
@@ -1264,6 +1279,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
             const changed = next.size !== npcs.size ||
                 [...next].some(([id, actor]) => npcs.get(id) !== actor);
             npcs = next;
+            playerRenderer.npcActions.update(npcs, now);
             for (const id of shownNpcPoses.keys()) {
                 if (!next.has(id)) shownNpcPoses.delete(id);
             }

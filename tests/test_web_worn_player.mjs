@@ -282,3 +282,23 @@ test("transformed players animate server actions on the NPC base and ignore hand
     assert.equal(draw().has(players[1]), false);
     renderer.dispose();
 });
+
+test("ordinary NPC combat poses belong to the attacking instance and expire after playback", async t => {
+    t.mock.method(globalThis, "fetch", async url => Response.json(url.endsWith("/seq/5849.json")
+        ? { frameIds: [7 << 16], frameLengths: [5], frameStep: 0, maxLoops: null }
+        : { bases: { 1: [[1], [[0]]] }, frames: { 0: [1, [[0, [16, 0, 0]]]] } }));
+    const { renderer, finish, uploads } = rendererFixture();
+    const attacker = { id: 10, type: 2790, modelType: 2790,
+        action: { stamp: 1, seqId: 5849, age: 0, delay: 1, receivedAt: 0 } };
+    const idle = { id: 11, type: 2790, modelType: 2790 };
+    renderer.npcActions.update(new Map([[10, attacker], [11, idle]]), 0);
+    await finish("npc-2790");
+    assert.equal(renderer.npcActions.getFrameGeometry(attacker, 0), undefined);
+    renderer.npcActions.getFrameGeometry(attacker, 20);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.ok(renderer.npcActions.getFrameGeometry(attacker, 40));
+    assert.notDeepEqual(uploads[1].geometry, uploads[0].geometry);
+    assert.equal(renderer.npcActions.getFrameGeometry(idle, 40), undefined);
+    assert.equal(renderer.npcActions.getFrameGeometry(attacker, 200), undefined);
+    renderer.dispose();
+});

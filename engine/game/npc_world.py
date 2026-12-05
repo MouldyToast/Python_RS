@@ -32,6 +32,7 @@ Direction encoding (verified against rsprot NpcCellOpcodes.kt):
 import logging
 import random
 import struct
+from time import monotonic
 from dataclasses import dataclass, field
 
 from engine.game.step_validator import can_travel
@@ -112,6 +113,7 @@ class Npc:
     visible_ops: int = None     # one-shot VisibleOps bitmask (0b11111 = all)
                                 # sent via NPC_INFO EXT_OPS block; None = skip
     anim_id: int = None         # sequence to play (0xFFFF = reset)
+    render_sequence: tuple | None = None
     anim_delay: int = 0
     anim_priority: int = 0      # priority for this tick's pending sequence
     # interaction bookkeeping
@@ -201,6 +203,8 @@ class Npc:
         self.move_dir = 0
         self.say_text = None
         self.visible_ops = None
+        if self.anim_id is not None:
+            self.render_sequence = (monotonic(), self.anim_id, self.anim_delay)
         self.anim_id = None
         self.anim_delay = 0
         self.anim_priority = 0
@@ -528,6 +532,7 @@ class NpcWorld:
             npc.escape_target_index = None
             npc.blocked_ticks = 0
             npc.clear_tick_state()
+            npc.render_sequence = None
             npc.last_direction = DEFAULT_ADD_DIRECTION
                                         # respawn facing south (no per-type
                                         # respawnDir from the cache yet)

@@ -120,7 +120,7 @@ class BrowserTickTests(unittest.IsolatedAsyncioTestCase):
         fallback = NpcTypeData(3, models=[9], ready_anim=11)
 
         def world_npc(_):
-            return SimpleNamespace(type_id=1, cur_x=3223, cur_z=3218, level=0,
+            return SimpleNamespace(type_id=1, cur_x=3223, cur_z=3218, level=0, render_sequence=(1, 600, 2),
                                    last_direction=0, no_face_target=True)
 
         game = SimpleNamespace(
@@ -135,6 +135,8 @@ class BrowserTickTests(unittest.IsolatedAsyncioTestCase):
         await relay_ticks(socket, native, session, game)
 
         _, selected, hidden, default = (json.loads(call.args[0]) for call in socket.send.await_args_list)
+        self.assertEqual(selected["npcs"][0]["action"]["seqId"], 600)
+        self.assertEqual(selected["npcs"][0]["action"]["delay"], 2)
         self.assertEqual(selected["npcs"][0]["id"], 42)
         self.assertEqual(selected["npcs"][0]["type"], 2)
         self.assertEqual(selected["npcs"][0]["assetType"], "2-1")

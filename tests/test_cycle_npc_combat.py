@@ -108,6 +108,7 @@ class NpcCombatCycleTest(unittest.IsolatedAsyncioTestCase):
                   side_effect=interaction),
         ):
             await self.cycle.run_cycle()
+            self.assertEqual(self.npc.render_sequence[1:], (600, 0))
             self.assertEqual(self.player.hp, 30)
             self.assertEqual([hit.land_tick for hit in self.player.combat.incoming_hits], [101])
             self.assertEqual(self.player.combat.player_retaliate_queue, [[1, 101]])

@@ -72,11 +72,11 @@ export function createPlayerAnimController(seqTypeLoader) {
 
     const actions = new Map();
 
-    function sampleAction(actor, now) {
+    function sampleAction(actor, now, identity = actor.name) {
         const event = actor.action;
         let state = actions.get(actor.id);
-        if (!state || state.name !== actor.name) {
-            state = { name: actor.name };
+        if (!state || state.name !== identity) {
+            state = { name: identity };
             actions.set(actor.id, state);
         }
         const clock = Math.floor(now / CLIENT_CYCLE_MS);
@@ -93,7 +93,8 @@ export function createPlayerAnimController(seqTypeLoader) {
                 // Preserve the event clock while its sequence definition streams.
                 if (state.pending !== event.stamp) {
                     state.pending = event.stamp;
-                    state.start = clock + event.delay - Math.floor(event.age);
+                    state.start = Math.floor((event.receivedAt ?? now) / CLIENT_CYCLE_MS) +
+                        event.delay - Math.floor(event.age);
                 }
                 const sequence = seqTypeLoader.load(event.seqId);
                 if (sequence) {
