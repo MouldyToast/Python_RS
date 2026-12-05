@@ -1,3 +1,4 @@
+import { createPlayerDrawBatch } from "./render/player/PlayerDrawBatch.js";
 import { createPlayerRenderer } from "./render/player/PlayerRenderer.js";
 import { createPlayerPoseTexture } from "./render/player/PlayerPoseTexture.js";
 import { sampleActorStandingHeightForWorldTile } from "./game/scene/BridgeHeightSampler.js";
@@ -32,12 +33,15 @@ in vec2 texCoord;
 in float texLayer;
 in float nextTexLayer;
 in float vertexLabel;
+in vec4 playerPlacement;
+in vec3 playerGrounding;
 uniform mat4 viewProjection;
 uniform vec3 offset;
 uniform vec2 facing;
 uniform float poseBlend;
 uniform highp sampler2D playerPoseTexture;
 uniform int playerPoseRow;
+uniform bool playerInstanced;
 uniform int actorKind;
 uniform uint actorPlane;
 uniform vec3 mapOrigin;
@@ -65,8 +69,13 @@ void main() {
         vec4 p = vec4(point * axes, 1.0);
         position = vec3(dot(r0, p), dot(r1, p), dot(r2, p)) / axes;
     }
-    vec3 oriented = vec3(position.x * facing.x - position.z * facing.y, position.y,
-                         position.x * facing.y + position.z * facing.x);
+    vec3 actorOffset = playerInstanced ? vec3(playerPlacement.x, 0.0, playerPlacement.y) : offset;
+    vec2 actorFacing = playerInstanced ? playerPlacement.zw : facing;
+    uint plane = playerInstanced ? uint(playerGrounding.x) : actorPlane;
+    float footprint = playerInstanced ? playerGrounding.y : actorFootprintHalf;
+    float elevation = playerInstanced ? playerGrounding.z : actorElevation;
+    vec3 oriented = vec3(position.x * actorFacing.x - position.z * actorFacing.y, position.y,
+                         position.x * actorFacing.y + position.z * actorFacing.x);
     // Three priority bits followed by eight transparency bits fit within
     // the fractional layer even at the highest texture array index.
     layer = floor(texLayer);
@@ -76,30 +85,30 @@ void main() {
     opacity = (255.0 - mix(mod(faceBits, 256.0), mod(nextFaceBits, 256.0), poseBlend)) / 255.0;
 
     if (actorKind == 0) {
-        gl_Position = viewProjection * vec4(oriented + offset, 1.0);
+        gl_Position = viewProjection * vec4(oriented + actorOffset, 1.0);
         float bias = priority * 0.001;
         if (bias > 0.0 && gl_Position.w > bias) {
             gl_Position.z += ${PROJECTION_DEPTH_OFFSET} * bias / (gl_Position.w - bias);
         }
     } else {
-        vec2 tilePos = (offset.xz - mapOrigin.xz) * 128.0;
+        vec2 tilePos = (actorOffset.xz - mapOrigin.xz) * 128.0;
         float groundOffset = ${ACTOR_GROUND_CLEARANCE_MODEL_UNITS.toFixed(1)};
         vec3 localPos = oriented * 128.0 + vec3(tilePos.x, 0.0, tilePos.y);
-        localPos.y += getActorFootprintHeight(tilePos, actorPlane, actorFootprintHalf)
-            + groundOffset + actorElevation;
+        localPos.y += getActorFootprintHeight(tilePos, plane, footprint)
+            + groundOffset + elevation;
         vec3 worldPos = mapOrigin + localPos / 128.0;
         vec3 eye = (cameraEye - mapOrigin) * 128.0;
         // Clip W is forward view distance in this perspective camera.
         vec3 forward = vec3(viewProjection[0].w, viewProjection[1].w, viewProjection[2].w);
         float bias = priority * 0.015 + (priority == 7.0 ? 0.01 : 0.0);
-        vec3 depthOffset = forward * (bias + (actorKind == 2 ? float(actorPlane) * 0.01 : 0.0));
+        vec3 depthOffset = forward * (bias + (actorKind == 2 ? float(plane) * 0.01 : 0.0));
         if (actorKind == 2) {
             // NPC priority changes view-space Z before tracing from the grounded vertex.
             // Move the ray's effective eye by the opposite shift in cache units.
             worldPos -= depthOffset;
             eye += depthOffset * 128.0;
         }
-        vec3 floorPos = actorFloorViewPos(localPos, eye, actorPlane, groundOffset);
+        vec3 floorPos = actorFloorViewPos(localPos, eye, plane, groundOffset);
         vec4 depthClip = viewProjection * vec4(mapOrigin + floorPos / 128.0 - depthOffset, 1.0);
         gl_Position = viewProjection * vec4(worldPos, 1.0);
         if (depthClip.w > 0.0) gl_Position.z = depthClip.z * gl_Position.w / depthClip.w;
@@ -430,6 +439,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
     const layouts = new Map();
     const actorBufferBounds = new WeakMap();
     const playerLabels = new Map();
+    const playerBatchLayouts = new Map();
     const labelAttribute = gl.getAttribLocation(program, "vertexLabel");
     const attributes = [["point", 3, 0], ["color", 3, 12], ["texCoord", 2, 24], ["texLayer", 1, 32]]
         .map(([name, size, offset]) => [gl.getAttribLocation(program, name), size, offset]);
@@ -457,6 +467,24 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
         }
     }
 
+    function bindPlayerLabels(labelBuffer) {
+        gl.bindBuffer(gl.ARRAY_BUFFER, labelBuffer);
+        gl.enableVertexAttribArray(labelAttribute);
+        gl.vertexAttribPointer(labelAttribute, 1, gl.UNSIGNED_BYTE, false, 0, 0);
+    }
+
+    function playerBatchLayout(buffer) {
+        let layout = playerBatchLayouts.get(buffer);
+        if (layout) return layout;
+        layout = gl.createVertexArray();
+        gl.bindVertexArray(layout);
+        bindAttributes(buffer, attributes);
+        const labels = playerLabels.get(buffer);
+        if (labels) bindPlayerLabels(labels);
+        playerBatchLayouts.set(buffer, layout);
+        return layout;
+    }
+
     function uploadActor(buffer, geometry, labels) {
         actorBufferBounds.set(buffer, actorBounds(geometry));
         upload(buffer, geometry);
@@ -466,8 +494,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
             gl.bindVertexArray(layouts.get(buffer));
             gl.bindBuffer(gl.ARRAY_BUFFER, labelBuffer);
             gl.bufferData(gl.ARRAY_BUFFER, labels, gl.STATIC_DRAW);
-            gl.enableVertexAttribArray(labelAttribute);
-            gl.vertexAttribPointer(labelAttribute, 1, gl.UNSIGNED_BYTE, false, 0, 0);
+            bindPlayerLabels(labelBuffer);
             gl.bindVertexArray(null);
         }
     }
@@ -475,6 +502,10 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
     function releaseBuffer(buffer) {
         gl.deleteVertexArray(layouts.get(buffer));
         layouts.delete(buffer);
+        if (playerBatchLayouts.has(buffer)) {
+            gl.deleteVertexArray(playerBatchLayouts.get(buffer));
+            playerBatchLayouts.delete(buffer);
+        }
         if (playerLabels.has(buffer)) {
             gl.deleteBuffer(playerLabels.get(buffer));
             playerLabels.delete(buffer);
@@ -656,6 +687,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
     const poseBlendUniform = gl.getUniformLocation(program, "poseBlend");
     const playerPoseRowUniform = gl.getUniformLocation(program, "playerPoseRow");
     const poseTexture = createPlayerPoseTexture(gl, gl.getUniformLocation(program, "playerPoseTexture"));
+    const playerDrawBatch = createPlayerDrawBatch(gl, program);
     const actorAlphaPassUniform = gl.getUniformLocation(program, "actorAlphaPass");
     const textureScrollUniform = gl.getUniformLocation(program, "textureScrolls[0]");
     const texturePhaseUniform = gl.getUniformLocation(program, "texturePhase");
@@ -720,25 +752,37 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
         return true;
     }
 
-    function drawActor(actor, now, sequences, buffer, count, offset, planes, npcMesh, translucentDraws, poseRow = -1) {
+    function actorGrounding(actor, offset, halfSize) {
         const tileX = Math.floor(offset[0] + baseX + 32), tileZ = Math.floor(offset[2] + baseZ + 32);
         const key = `${tileX >> 6},${tileZ >> 6}`;
         const square = terrain.get(key);
-        if (!square || !streaming.squares.has(key)) return;
-        const plane = resolveHeightSamplePlaneForLocal(streaming.squares.get(key), actor.level,
-            tileX & 63, tileZ & 63);
-        const halfSize = footprintHalf(npcMesh ? npcFootprint(actor, npcMesh) : playerFootprint(actor, now));
+        const source = streaming.squares.get(key);
+        if (!square || !source) return;
+        const plane = resolveHeightSamplePlaneForLocal(source, actor.level, tileX & 63, tileZ & 63);
+        return { square, plane, halfSize, elevation: actor.elevation ?? 0 };
+    }
+
+    function bindActorSquare(square) {
+        gl.activeTexture(gl.TEXTURE2);
+        gl.bindTexture(gl.TEXTURE_2D_ARRAY, square.heightMapTexture);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.uniform3f(mapOriginUniform, square.x - baseX - 32, TERRAIN_Y_ORIGIN, square.z - baseZ - 32);
+    }
+
+    function drawActor(actor, now, sequences, buffer, count, offset, planes, npcMesh, translucentDraws,
+        poseRow = -1, { slot, alphaOnly = false } = {}) {
+        const grounding = slot ?? actorGrounding(actor, offset,
+            footprintHalf(npcMesh ? npcFootprint(actor, npcMesh) : playerFootprint(actor, now)));
+        if (!grounding) return;
+        const { square, plane, halfSize, elevation } = grounding;
 
         function drawGroundedPose(layout) {
-            gl.activeTexture(gl.TEXTURE2);
-            gl.bindTexture(gl.TEXTURE_2D_ARRAY, square.heightMapTexture);
-            gl.activeTexture(gl.TEXTURE0);
+            bindActorSquare(square);
             gl.uniform1i(actorKindUniform, npcMesh ? 2 : 1);
             gl.uniform1i(playerPoseRowUniform, poseRow);
             gl.uniform1ui(actorPlaneUniform, plane);
-            gl.uniform3f(mapOriginUniform, square.x - baseX - 32, TERRAIN_Y_ORIGIN, square.z - baseZ - 32);
             gl.uniform1f(footprintHalfUniform, halfSize);
-            gl.uniform1f(elevationUniform, actor.elevation ?? 0);
+            gl.uniform1f(elevationUniform, elevation);
             gl.bindVertexArray(layout);
             gl.drawArrays(gl.TRIANGLES, 0, count / 9);
             gl.uniform1i(actorKindUniform, 0);
@@ -761,14 +805,15 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
                         gl.uniform1i(actorAlphaPassUniform, 0);
                     },
                 });
-                gl.uniform1i(actorAlphaPassUniform, 1);
             }
+            if (alphaOnly) return;
+            if (splitAlpha) gl.uniform1i(actorAlphaPassUniform, 1);
             gl.uniform1f(poseBlendUniform, blend);
             drawGroundedPose(layout);
             gl.uniform1f(poseBlendUniform, 0);
             if (splitAlpha) gl.uniform1i(actorAlphaPassUniform, 0);
         }
-        const heading = actorHeading(actor, now);
+        const heading = slot?.heading ?? actorHeading(actor, now);
         const moving = now < actor.ends;
         const name = npcMesh && (moving ? npcMovementTrack(actor, heading, sequences) :
             npcStandingTrack(actor, heading, sequences));
@@ -819,6 +864,53 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
         }
         drawPose(layout, current, following, blend);
         return Boolean(npcMesh && animation.durations.length > 1);
+    }
+
+    function drawNearbyPlayers(visiblePlayers, models, now, planes, translucentDraws) {
+        const batches = new Map();
+        for (const player of visiblePlayers) {
+            const model = models.get(player);
+            if (!model) continue;
+            const at = actorPosition(player, now);
+            const halfSize = footprintHalf(playerFootprint(player, now));
+            const offset = [at.x - baseX - 31.5, groundY(at.x, at.z, halfSize), at.z - baseZ - 31.5];
+            if (model.poseRow === undefined &&
+                !actorInFrustum(planes, offset, actorBufferBounds.get(model.buffer))) continue;
+            const grounding = actorGrounding(player, offset, halfSize);
+            if (!grounding) continue;
+            const { square } = grounding;
+            let bySquare = batches.get(model);
+            if (!bySquare) batches.set(model, bySquare = new Map());
+            let slots = bySquare.get(square);
+            if (!slots) bySquare.set(square, slots = []);
+            slots.push({ player, offset, heading: actorHeading(player, now), ...grounding });
+        }
+        for (const [model, bySquare] of batches) {
+            const { buffer, count, poseRow = -1 } = model;
+            const { hasAlpha } = actorBufferBounds.get(buffer);
+            for (const [square, slots] of bySquare) {
+                if (slots.length === 1) {
+                    const [slot] = slots;
+                    drawActor(slot.player, now, undefined, buffer, count, slot.offset, undefined, undefined,
+                        translucentDraws, poseRow, { slot });
+                    continue;
+                }
+                bindActorSquare(square);
+                gl.uniform1i(actorKindUniform, 1);
+                gl.uniform1i(playerPoseRowUniform, poseRow);
+                if (hasAlpha) gl.uniform1i(actorAlphaPassUniform, 1);
+                playerDrawBatch.drawPlayerSlots(playerBatchLayout(buffer), slots, count / 9);
+                gl.uniform1i(actorKindUniform, 0);
+                if (hasAlpha) {
+                    gl.uniform1i(actorAlphaPassUniform, 0);
+                    for (const slot of slots) {
+                        // Preserve terrain and actor depth ordering in the shared alpha pass.
+                        drawActor(slot.player, now, undefined, buffer, count, slot.offset, undefined, undefined,
+                            translucentDraws, poseRow, { slot, alphaOnly: true });
+                    }
+                }
+            }
+        }
     }
 
     const initialNpcs = Promise.withResolvers();
@@ -1040,15 +1132,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
             drawActor(local, now, undefined, localModel.buffer, localModel.count,
                 [target[0], y, target[2]], undefined, undefined, translucentDraws, localModel.poseRow);
         }
-        for (const player of visiblePlayers) {
-            const at = actorPosition(player, now);
-            const offset = [at.x - baseX - 31.5, groundY(at.x, at.z, footprintHalf(playerFootprint(player, now))), at.z - baseZ - 31.5];
-            const model = playerModels.get(player);
-            if (model) {
-                drawActor(player, now, undefined, model.buffer, model.count, offset, planes, undefined,
-                    translucentDraws, model.poseRow);
-            }
-        }
+        drawNearbyPlayers(visiblePlayers, playerModels, now, planes, translucentDraws);
         npcPoses.beginFrame();
         let interpolatingNpc = false;
         for (const npc of npcs.values()) {
@@ -1241,6 +1325,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
             releaseBuffer(avatarBuffer);
             playerRenderer.dispose();
             poseTexture.dispose();
+            playerDrawBatch.dispose();
             for (const entry of npcMeshes.values()) releaseNpc(entry);
             npcMeshes.clear();
             gl.deleteSampler(repeatSampler);
