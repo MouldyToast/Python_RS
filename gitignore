@@ -2,6 +2,7 @@
 # tracked GAME_CACHE_HERE.txt and XTEA files in this directory.
 .runelite-offline/cache/main_file_cache*
 .runelite-offline/cache/okhttp/
+.web-assets/
 
 # Python bytecode generated anywhere in the project.
 __pycache__/
