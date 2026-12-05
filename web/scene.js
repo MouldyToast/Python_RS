@@ -817,7 +817,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
         const moving = now < actor.ends;
         const name = npcMesh && (moving ? npcMovementTrack(actor, heading, sequences) :
             npcStandingTrack(actor, heading, sequences));
-        const animation = !reducedMotion.matches && sequences?.get(name);
+        const animation = sequences?.get(name);
         if (!animation) {
             // A GPU pose can extend outside the rest geometry's CPU bounds.
             if (placeActor(offset, heading, poseRow >= 0 ? undefined : planes, buffer)) {
@@ -1073,7 +1073,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
             textureScrollsDirty = false;
         }
         // One scroll unit per 20 ms, with 128 units per repeat.
-        gl.uniform1f(texturePhaseUniform, reducedMotion.matches ? 0 : (now % 2560) / 2560);
+        gl.uniform1f(texturePhaseUniform, (now % 2560) / 2560);
         gl.uniform2f(facingUniform, 1, 0);
         const planes = frustumPlanes(view.matrix);
         let animatedTextureVisible = false;
@@ -1096,7 +1096,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
                 if (!squareInFrustum(planes, track.bounds, offsetX, offsetZ)) continue;
                 // Time keeps advancing offscreen, so the first upload on re-entry is the current pose.
                 const elapsed = now - track.started;
-                const active = !reducedMotion.matches && (track.looping || elapsed < track.timeline.duration);
+                const active = track.looping || elapsed < track.timeline.duration;
                 const pose = active ? samplePose(track.timeline, elapsed) : null;
                 const index = pose?.index ?? -1;
                 if (pose) nextSceneryFrame = Math.min(nextSceneryFrame, now + pose.remaining);
@@ -1143,7 +1143,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
             const x = at.x + center, z = at.z + center;
             const offset = [x - baseX - 31.5, groundY(x, z, footprintHalf(npcFootprint(npc, mesh))), z - baseZ - 31.5];
             const walk = mesh.animations.get("walk");
-            if (walk && !walk.firstPosePrepared && !reducedMotion.matches &&
+            if (walk && !walk.firstPosePrepared &&
                 actorInFrustum(planes, offset, actorBufferBounds.get(mesh.buffer))) {
                 npcPoses.warmWalk(npc, mesh, walk, now);
             }
@@ -1184,12 +1184,12 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
         frame = undefined;
         const { animatedTextureVisible, interpolatingNpc, nextSceneryFrame } = draw(now);
         playerRenderer.endFrame();
-        if (interpolatingNpc || (animatedTextureVisible && !reducedMotion.matches) || now <= local.ends ||
+        if (interpolatingNpc || animatedTextureVisible || now <= local.ends ||
             [...players.values(), ...npcs.values()].some(actor => now <= actor.ends || now < actor.turnEnds)) {
             scheduleDraw();
             return;
         }
-        const next = Math.min(nextSceneryFrame, reducedMotion.matches ? Infinity : now + 20);
+        const next = Math.min(nextSceneryFrame, now + 20);
         if (Number.isFinite(next)) idleTimer = setTimeout(scheduleDraw, Math.max(0, next - performance.now()));
     }
     function scheduleDraw() {
@@ -1258,7 +1258,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
                     shownNpcPoses.delete(npc.id);
                     npcSequenceClocks.delete(npc.id);
                 }
-                next.set(npc.id, moveActor(same, npc, now, reducedMotion.matches));
+                next.set(npc.id, moveActor(same, npc, now, false));
                 types.add(npc.type);
             }
             const changed = next.size !== npcs.size ||
