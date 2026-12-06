@@ -4,10 +4,17 @@ import { actorGeometry } from "../web/scene_geometry.js";
 
 test("NPC bind, walking poses and action geometry share the scene texture layer and UVs", async t => {
     const vertices = [0, 0, 0, 128, 0, 0, 0, -128, 0];
-    const mesh = { vertices, faces: [0, 1, 2, 200], materials: { 0: [17, 0, 1, 2] } };
+    const mesh = { vertices, skins: [0, 0, 0], faces: [0, 1, 2, 200], materials: { 0: [17, 0, 1, 2] } };
     const model = { meshes: [mesh], animated: true, textures: { 17: "/////w==" }, textureScrolls: { 17: [0, -2] } };
-    const walk = { durations: [20], poses: [[vertices.map(v => v * 2)]] };
-    t.mock.method(globalThis, "fetch", async url => Response.json(url.endsWith("/animations.json") ? { walk } : model));
+    const requests = [];
+    t.mock.method(globalThis, "fetch", async url => {
+        requests.push(url);
+        if (url === "/scene/player/frames/3.json") {
+            return Response.json({ bases: { 1: [[1], [[0]]] }, frames: { 5: [1, [[0, [12, 0, 0]]]] } });
+        }
+        assert.ok([`/scene/npc/488.json`, `/scene/npc/488/model.json`].includes(url));
+        return Response.json(model);
+    });
     let reply;
     globalThis.self = { postMessage: message => { reply = message; } };
     t.after(() => { delete globalThis.self; });
@@ -31,13 +38,16 @@ test("NPC bind, walking poses and action geometry share the scene texture layer 
         const geometry = bind.geometry ?? await request("npc-geometry", {actor, layers});
         assert.deepEqual(geometry, reference);
         for (const evicted of [false, true]) {
-            if (evicted) await request("forget-actor", actor);
-            await request("npc-animations", {actor, type, layers});
-            const [[, posed]] = await request("npc-poses", {actor, name: "walk", indices: [0]});
+            if (evicted) {
+                await request("forget-actor", actor);
+                await request("npc", {actor, type, textureSize, layers});
+            }
+            const [[, posed]] = await request("npc-poses", {actor, indices: [0], frameIds: [3 * 65536 + 5]});
             assert.deepEqual(material(posed), material(reference));
             assert.notDeepEqual(posed, reference);
         }
     }
+    assert.equal(requests.filter(url => url.includes("/frames/")).length, 1);
 });
 
 test("the scene allocates a reserved layer followed by SD textures in archive order", async () => {

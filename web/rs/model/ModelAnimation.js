@@ -1,5 +1,8 @@
 const RADIANS = Math.PI * 2 / 256;
 
+const SINE = Int32Array.from({ length: 256 }, (_, i) => Math.sin(i * RADIANS) * 65536);
+const COSINE = Int32Array.from({ length: 256 }, (_, i) => Math.cos(i * RADIANS) * 65536);
+
 export function groupLabels(labels, include = () => true) {
     const groups = [];
     for (let index = 0; index < (labels?.length ?? 0); index++) {
@@ -19,7 +22,7 @@ export function animationModel(mesh) {
 }
 
 // The TSPS Model CPU transform backend, using Python_RS's interleaved cache coordinates.
-export function copyAnimated(base) {
+export function copyAnimated(base, fractionalAnimation = true) {
     const { mesh, vertexLabels, faceLabels } = base;
     const vertices = mesh.vertices.slice();
     const faceAlphas = mesh.faceAlphas?.slice() ?? [];
@@ -101,13 +104,27 @@ export function copyAnimated(base) {
                     } else {
                         let x = vertices[i] - ox, y = vertices[i + 1] - oy, z = vertices[i + 2] - oz;
                         if (type === 2) {
-                            [x, y] = [sz * y + cz * x, cz * y - sz * x];
-                            [y, z] = [cx * y - sx * z, sx * y + cx * z];
-                            [x, z] = [sy * z + cy * x, cy * z - sy * x];
+                            if (fractionalAnimation) {
+                                [x, y] = [sz * y + cz * x, cz * y - sz * x];
+                                [y, z] = [cx * y - sx * z, sx * y + cx * z];
+                                [x, z] = [sy * z + cy * x, cy * z - sy * x];
+                            } else {
+                                const sinX = SINE[tx & 255], cosX = COSINE[tx & 255];
+                                const sinY = SINE[ty & 255], cosY = COSINE[ty & 255];
+                                const sinZ = SINE[tz & 255], cosZ = COSINE[tz & 255];
+                                if (tz & 255) [x, y] = [(sinZ * y + cosZ * x) >> 16, (cosZ * y - sinZ * x) >> 16];
+                                if (tx & 255) [y, z] = [(cosX * y - sinX * z) >> 16, (sinX * y + cosX * z) >> 16];
+                                if (ty & 255) [x, z] = [(sinY * z + cosY * x) >> 16, (cosY * z - sinY * x) >> 16];
+                            }
                         } else {
                             x *= tx / 128;
                             y *= ty / 128;
                             z *= tz / 128;
+                            if (!fractionalAnimation) {
+                                x = Math.trunc(x);
+                                y = Math.trunc(y);
+                                z = Math.trunc(z);
+                            }
                         }
                         vertices[i] = x + ox;
                         vertices[i + 1] = y + oy;
@@ -119,6 +136,11 @@ export function copyAnimated(base) {
                 ox = tx + (count ? xSum / count : 0);
                 oy = ty + (count ? ySum / count : 0);
                 oz = tz + (count ? zSum / count : 0);
+                if (!fractionalAnimation && count) {
+                    ox = tx + Math.trunc(xSum / count);
+                    oy = ty + Math.trunc(ySum / count);
+                    oz = tz + Math.trunc(zSum / count);
+                }
             }
         },
         finish() {

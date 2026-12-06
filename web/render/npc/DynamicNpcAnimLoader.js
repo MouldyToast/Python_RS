@@ -1,0 +1,45 @@
+import { animationModel, copyAnimated } from "../../rs/model/ModelAnimation.js";
+import { animateFrame } from "../../rs/model/seq/FrameInterpolation.js";
+import { decodeSeqFrame } from "../../rs/model/seq/SeqFrameLoader.js";
+import { SkeletalSeq } from "../../rs/model/skeletal/SkeletalSeq.js";
+import { actorGeometry } from "../../scene_geometry.js";
+
+// Cache archive requests per worker so different NPC appearances can share frames.
+function archiveLoader(directory, capacity, decode) {
+    const entries = new Map();
+    return id => {
+        let request = entries.get(id);
+        if (!request) {
+            request = fetch(`/scene/player/${directory}/${id}.json`).then(async response => {
+                if (!response.ok) throw new Error(`Missing ${directory} archive ${id}`);
+                return decode(await response.json());
+            }).catch(error => {
+                if (entries.get(id) === request) entries.delete(id);
+                throw error;
+            });
+        }
+        entries.delete(id);
+        entries.set(id, request);
+        if (entries.size > capacity) entries.delete(entries.keys().next().value);
+        return request;
+    };
+}
+
+export class DynamicNpcAnimLoader {
+    frames = archiveLoader("frames", 128, record => record);
+    skeletal = archiveLoader("skeletal", 48, record => new SkeletalSeq(record));
+
+    async getFrameGeometry(model, frameId, skeletalId) {
+        const skeletal = skeletalId == null ? undefined : (await this.skeletal(skeletalId)).frameAt(frameId);
+        const frame = skeletal ? undefined : decodeSeqFrame(await this.frames(frameId >>> 16), frameId);
+        if (!skeletal && !frame) throw new Error(`Missing NPC frame ${frameId}`);
+        model.animationModels ??= model.meshes.map(animationModel);
+        const meshes = model.animationModels.map(base => {
+            const pose = copyAnimated(base, false);
+            if (skeletal) pose.animateSkeletal(skeletal);
+            else animateFrame(pose, frame);
+            return pose.finish();
+        });
+        return actorGeometry(meshes, model.scale, undefined, { ...model, restMeshes: model.meshes });
+    }
+}

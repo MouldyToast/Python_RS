@@ -43,13 +43,17 @@ export function createPlayerSequenceLoaders(signal, scheduleDraw) {
     const seqFrameLoader = {
         load(frameId) {
             const archive = frameMaps.load(frameId >>> 16);
-            const frame = archive?.frames[frameId & 0xffff];
-            if (!frame) return;
-            const [baseId, transforms] = frame;
-            const [types, labels] = archive.bases[baseId];
-            return { baseId, types, labels, transforms };
+            return decodeSeqFrame(archive, frameId);
         },
     };
     const skeletalSeqLoader = assetLoader("skeletal", 48, record => new SkeletalSeq(record));
     return { seqTypeLoader, seqFrameLoader, skeletalSeqLoader };
+}
+
+export function decodeSeqFrame(archive, frameId) {
+    const frame = archive?.frames[frameId & 0xffff];
+    if (!frame) return;
+    const [baseId, transforms] = frame;
+    const [types, labels] = archive.bases[baseId];
+    return { baseId, types, labels, transforms };
 }

@@ -135,7 +135,10 @@ export function createNpcPoseCache({
             const indices = [...urgent, ...upcoming, ...warm]
                 .filter(frame => !track.buffers[frame]).slice(0, 1);
             if (!indices.length) return;
-            const geometries = await worker.request("npc-poses", { actor: entry.actor, name, indices });
+            const seq = track.sequence;
+            const frameIds = indices.map(index => seq.skeletalDuration ? index : seq.frameIds[index]);
+            const geometries = await worker.request("npc-poses", { actor: entry.actor, indices, frameIds,
+                skeletalId: seq.skeletalDuration ? seq.skeletalId : undefined });
             for (const [frame, geometry] of geometries) {
                 await nextUpload(urgent.has(frame) || npcPoseDemand.get(track)?.urgent.has(frame));
                 if (!current()) return;

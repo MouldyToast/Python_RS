@@ -7,16 +7,13 @@ test("NPC pose geometry applies animated alpha while retaining other face opacit
         size: 1, animated: true,
         meshes: [{
             vertices, faces: [0, 1, 2, 0, 0, 1, 2, 0],
-            faceOpacities: { 0: 64, 1: 192 },
+            faceSkins: [0, 1], faceAlphas: [192, 64], faceOpacities: { 0: 64, 1: 192 },
         }],
     };
-    const idle = {
-        durations: [20, 20], poses: [[vertices], [vertices]],
-        faceOpacities: [[{ 0: 255 }], [{ 0: 3 }]],
-    };
-    t.mock.method(globalThis, "fetch", async url => Response.json(
-        url.endsWith("/animations.json") ? { idle } : model,
-    ));
+    const archive = { bases: { 1: [[5], [[0]]] }, frames: {
+        0: [1, [[0, [-24, 0, 0]]]], 1: [1, [[0, [8, 0, 0]]]],
+    } };
+    t.mock.method(globalThis, "fetch", async url => Response.json(url.includes("/frames/") ? archive : model));
     let reply;
     globalThis.self = { postMessage: message => { reply = message; } };
     t.after(() => { delete globalThis.self; });
@@ -28,10 +25,8 @@ test("NPC pose geometry applies animated alpha while retaining other face opacit
     };
     const opacity = (geometry, face) => 255 - Math.round((geometry[face * 27 + 8] + 1) * 2048);
     const { geometry } = await request("npc", { type: 1, actor: 1 });
-    const { tracks } = await request("npc-animations", { type: 1, actor: 1 });
-    assert.equal(tracks[0].poseCount, 2);
     const [[, opaque], [, transparent]] = await request("npc-poses", {
-        actor: 1, name: "idle", indices: [0, 1],
+        actor: 1, frameIds: [0, 1], indices: [0, 1],
     });
     assert.equal(opaque.length, geometry.length);
     assert.equal(transparent.length, geometry.length);

@@ -120,3 +120,9 @@ Next follow DynamicNpcAnimLoader frame residency and the texture-layer upload pa
 Ordinary NPC bind and movement geometry now use the cache texture index and upload the same texture pixels and scroll vectors as the combat model. The TSPS texture array reserves layer zero and assigns each cache texture its index plus one. The worker retains those assignments across pose eviction and reload.
 
 Cache 2777 Storm Cloud (488) used texture 17 on layer 18 for all 28 textured faces. The bind and skinned model matched on UVs, material assignments and mipmaps. All eight idle and eight walking poses retained their material assignments before and after eviction. An on-screen attack comparison remains open. Next trace frame residency and first-draw dependencies in DynamicNpcAnimLoader against the ordinary movement bundle.
+
+### On-demand idle and walking poses
+
+The scene now takes the requested sequence and frame from the NPC movement track. The actor worker retains the skinned bind model. DynamicNpcAnimLoader loads the shared frame archive or skeletal sequence and builds the requested geometry. Repeated frame IDs reuse the same GPU pose. The ordinary movement draw path no longer downloads the server's baked animation bundle. Combat still uses its existing renderer.
+
+Cache 2777 checks compared every idle and walking frame for NPCs 488, 2854, 3217 and 497 with the previous bake. All 108 legacy frames matched exactly on vertex positions after porting TSPS's default integer rotation, scale and origin rules. The 260 skeletal frames matched within 8e-15 scene units. Remaining checks include browser first-draw latency, on-screen transitions, and TSPS interpolation between sampled poses.

@@ -58,6 +58,7 @@ ASSETS = {
     "/camera.js": ("camera.js", "text/javascript; charset=utf-8"),
     "/scene.js": ("scene.js", "text/javascript; charset=utf-8"),
     "/scene_actor.js": ("scene_actor.js", "text/javascript; charset=utf-8"),
+    "/render/npc/DynamicNpcAnimLoader.js": ("render/npc/DynamicNpcAnimLoader.js", "text/javascript; charset=utf-8"),
     "/npc_pose_cache.js": ("npc_pose_cache.js", "text/javascript; charset=utf-8"),
     "/rs/config/player/PlayerAppearance.js": ("rs/config/player/PlayerAppearance.js", "text/javascript; charset=utf-8"),
     "/rs/config/player/Equipment.js": ("rs/config/player/Equipment.js", "text/javascript; charset=utf-8"),
@@ -808,7 +809,7 @@ class CacheScenes:
     def _build_npc(self, npc, sequences):
         cache = self.open_cache(self.cache_dir)
         try:
-            mesh = get_model_data(cache, npc)
+            mesh = get_model_data(cache, npc, include_skins=bool(sequences))
             if mesh is None:
                 return None
             return self._encode_actor_model(cache, mesh, size=npc.size, footprintSize=npc.footprint_size,

@@ -1,3 +1,4 @@
+import { DynamicNpcAnimLoader } from "./render/npc/DynamicNpcAnimLoader.js";
 import { loadHeightMapTextureData } from "./render/loader/SdMapDataLoader.js";
 import { actorGeometry, makeGeometry, sceneryOrientations, squareHeight } from "./scene_geometry.js";
 import { createTerrainCache, terrainCacheKey } from "./terrain_cache.js";
@@ -55,31 +56,7 @@ function decodePose(pose, encoding) {
     });
 }
 
-async function loadAnimations(url, actor, model) {
-    if (!model) return;
-    const response = await fetch(url);
-    if (response.status === 404) return;
-    if (!response.ok) throw new Error("Actor animations are unavailable.");
-    const data = await response.json();
-    const sequences = new Map();
-    const tracks = [];
-    for (const [name, sequence] of Object.entries(data)) {
-        const { durations, poses, loopStart = 0, maxLoops = null, sequenceId, poseIndices, faceOpacities, poseEncoding } = sequence;
-        const validPoses = poseIndices === undefined ? durations.length === poses.length
-            : poseIndices.length === durations.length &&
-                poseIndices.every(index => Number.isInteger(index) && index >= 0 && index < poses.length);
-        if (!durations.length || !validPoses ||
-            durations.some(duration => !Number.isFinite(duration) || duration <= 0) ||
-            !Number.isInteger(loopStart) || loopStart < 0 || loopStart >= durations.length ||
-            (maxLoops !== null && (!Number.isInteger(maxLoops) || maxLoops < 0))) {
-            throw new Error(`Invalid ${name} animation.`);
-        }
-        sequences.set(name, { poses, faceOpacities, poseEncoding });
-        tracks.push({ name, durations, loopStart, maxLoops, sequenceId, poseIndices, poseCount: poses.length });
-    }
-    actors.set(actor, { ...model, sequences });
-    return tracks;
-}
+const npcAnimLoader = new DynamicNpcAnimLoader();
 
 async function readNpcModel(type) {
     const response = await fetch(`/scene/npc/${type}.json`);
@@ -253,40 +230,15 @@ self.onmessage = async ({ data: { id, operation, payload } }) => {
             result = { meshes, textures: decoded, textureScrolls, scale: model.scale,
                 ambient: model.ambient, contrast: model.contrast };
             transfer = decoded.flatMap(([, levels]) => levels.map(pixels => pixels.buffer));
-        } else if (operation === "npc-animations") {
-            const { type, actor } = payload;
-            const model = actors.get(actor) ?? await readNpcModel(type);
-            if (model) {
-                model.layers = payload.layers;
-                delete model.textures;
-            }
-            const tracks = await loadAnimations(`/scene/npc/${type}/animations.json`, actor, model) ?? [];
-            const coordinates = model?.meshes.reduce((total, mesh) => total + mesh.vertices.length, 0) ?? 0;
-            const frames = tracks.reduce((total, track) => total + track.poseCount, 0);
-            result = { tracks, bytes: coordinates * (frames + 1) * Float64Array.BYTES_PER_ELEMENT };
         } else if (operation === "forget-actor") {
             actors.delete(payload);
         } else if (operation === "npc-poses") {
-            const { actor, name, indices } = payload;
+            const { actor, indices, frameIds, skeletalId } = payload;
             const model = actors.get(actor);
-            const { poses, faceOpacities, poseEncoding } = model?.sequences.get(name) ?? {};
-            if (!poses) throw new Error("Invalid NPC poses.");
-            const frames = indices.map(index => {
-                const pose = poses[index] && decodePose(poses[index], poseEncoding);
-                if (!pose || pose.length !== model.meshes.length ||
-                    pose.some((vertices, index) => vertices.length !== model.meshes[index].vertices.length)) {
-                    throw new Error(`Invalid ${name} pose geometry.`);
-                }
-                const meshes = model.meshes.map((mesh, meshIndex) => ({
-                    ...mesh, vertices: pose[meshIndex],
-                    faceOpacities: { ...mesh.faceOpacities, ...faceOpacities?.[index]?.[meshIndex] },
-                }));
-                return actorGeometry(meshes, model.scale, undefined, {
-                    ambient: model.ambient, contrast: model.contrast, restMeshes: model.meshes, layers: model.layers,
-                });
-            });
-            result = frames.map((frame, index) => [indices[index], frame]);
-            transfer = frames.map(geometry => geometry.buffer);
+            if (!model) throw new Error("NPC bind model is unavailable.");
+            result = await Promise.all(indices.map(async (index, i) =>
+                [index, await npcAnimLoader.getFrameGeometry(model, frameIds[i], skeletalId)]));
+            transfer = result.map(([, geometry]) => geometry.buffer);
         } else if (operation === "npc") {
             const { type, actor } = payload;
             const model = await readNpcModel(type);

@@ -14,7 +14,7 @@ import { collectBorderScenery } from "./rs/scene/SceneNormals.js";
 import {
     actorHeading, actorPosition, animationTrack, movePlayer, updateInteractionRotation, samplePose, poseIndex,
 } from "./scene_actor.js";
-import { createNpcPoseCache, npcPoseFallback, trimInactiveNpcAnimations } from "./npc_pose_cache.js";
+import { createNpcPoseCache, npcPoseFallback } from "./npc_pose_cache.js";
 import { actorGeometry, resolveScenery, squareHeight } from "./scene_geometry.js";
 import { sceneWorkerPool } from "./scene_worker_pool.js";
 import { createSceneStreaming } from "./scene_streaming.js";
@@ -678,7 +678,6 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
     let visibleNpcTypes = new Set();
     const npcMeshes = new Map();
     let nextNpcActor = 0;
-    let loadingNpcAnimations = 0;
     let loadingNpcModels = 0;
     const shownNpcPoses = new Map();
     const npcPoses = createNpcPoseCache({
@@ -786,7 +785,22 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
         const heading = slot?.heading ?? actorHeading(actor, now);
         const name = actor.movementName;
         const track = actor.movementTrack;
-        const animation = npcMesh && track?.type && sequences.get(name);
+        let animation = npcMesh && track?.type && sequences.get(name);
+        if (npcMesh?.animationReady && track?.type && animation?.sequenceId !== track.seqId) {
+            const seq = track.type;
+            const durations = seq.skeletalDuration ? Array(seq.skeletalDuration).fill(1) : seq.frameLengths;
+            animation = animationTrack(durations, seq.frameStep > 0 ? Math.max(0, durations.length - seq.frameStep) : 0, seq.maxLoops, []);
+            if (!seq.skeletalDuration) {
+                const firstFrame = new Map();
+                animation.poseIndices = seq.frameIds.map((id, index) => {
+                    if (!firstFrame.has(id)) firstFrame.set(id, index);
+                    return firstFrame.get(id);
+                });
+            }
+            animation.sequenceId = track.seqId;
+            animation.sequence = seq;
+            sequences.set(name, animation);
+        }
         const movementTime = animation && sampleNpcMovement(track);
         const action = npcMesh && playerRenderer.npcActions.getFrameGeometry(actor);
         if (action) {
@@ -941,8 +955,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
                 ]);
                 if (!current()) return;
             }
-            entry.animated = model.animated;
-            loadVisibleNpcAnimations();
+            entry.animationReady = model.animated;
             await nextUpload(visibleNpcTypes.has(type));
             if (!current()) return;
             entry.buffer = gl.createBuffer();
@@ -966,60 +979,6 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
             checkInitialNpcModels();
             if (!current()) forgetActor(entry.actor);
             loadVisibleNpcModels();
-            loadVisibleNpcAnimations();
-        }
-    }
-
-    function loadVisibleNpcAnimations(now = performance.now()) {
-        const available = worker.poseConcurrency - loadingNpcAnimations;
-        if (available <= 0 || disposed || signal.aborted) return;
-        const priorities = new Map();
-        for (const npc of npcs.values()) {
-            const entry = npcMeshes.get(npc.type);
-            if (!entry?.animated || entry.animationRequested || entry.animationRetryAt > now) continue;
-            const distance = Math.max(Math.abs(npc.x - local.x), Math.abs(npc.z - local.z));
-            const priority = distance + (now < npc.ends ? 0 : 128);
-            priorities.set(npc.type, Math.min(priorities.get(npc.type) ?? Infinity, priority));
-        }
-        const ordered = [...priorities].sort((a, b) => a[1] - b[1]);
-        for (const [type] of ordered.slice(0, available)) {
-            const entry = npcMeshes.get(type);
-            entry.animationRequested = true;
-            loadingNpcAnimations++;
-            void loadNpcAnimations(type, entry);
-        }
-    }
-
-    async function loadNpcAnimations(type, entry) {
-        const current = () => !disposed && !signal.aborted && npcMeshes.get(type) === entry;
-        try {
-            const { tracks, bytes } = await worker.request("npc-animations", { type, actor: entry.actor, layers: entry.layers });
-            if (!current()) return;
-            const bySequence = new Map();
-            for (const { name, durations, loopStart, maxLoops, sequenceId, poseIndices } of tracks) {
-                let track = bySequence.get(sequenceId);
-                if (!track) {
-                    track = animationTrack(durations, loopStart, maxLoops, []);
-                    track.sequenceId = sequenceId;
-                    track.poseIndices = poseIndices;
-                    if (sequenceId !== undefined) bySequence.set(sequenceId, track);
-                }
-                entry.animations.set(name, track);
-            }
-            entry.animationReady = true;
-            entry.animationBytes = bytes;
-            trimInactiveNpcAnimations(npcMeshes, visibleNpcTypes, forgetActor);
-            if (visibleNpcTypes.has(type)) scheduleDraw();
-        } catch (error) {
-            if (current()) {
-                entry.animationRequested = false;
-                entry.animationRetryAt = performance.now() + NPC_MODEL_RETRY_MS;
-                console.warn(`Could not load NPC animations ${type}; will retry while visible`, error);
-            }
-        } finally {
-            if (!current()) forgetActor(entry.actor);
-            loadingNpcAnimations--;
-            loadVisibleNpcAnimations();
         }
     }
 
@@ -1277,10 +1236,8 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
                 npcMeshes.delete(type);
             }
             checkInitialNpcModels();
-            trimInactiveNpcAnimations(npcMeshes, visibleNpcTypes, forgetActor);
             if (changed) scheduleDraw();
             loadVisibleNpcModels();
-            loadVisibleNpcAnimations();
         },
         tileAt(clientX, clientY) {
             const rect = canvas.getBoundingClientRect();

@@ -54,7 +54,7 @@ test("current NPC poses take precedence over lookahead and walk warmup", () => {
 });
 
 test("repeated source poses share a GPU buffer while keeping their timeline slots", async () => {
-    const track = { poseIndices: [0, 1, 0], durations: [60, 80, 100], duration: 240,
+    const track = { sequence: { frameIds: [100, 101, 100] }, poseIndices: [0, 1, 0], durations: [60, 80, 100], duration: 240,
         loopStart: 0, buffers: [], layouts: [] };
     const mesh = { actor: 1, count: 3, animationReady: true, animations: new Map([["idle", track]]) };
     const requests = [];
