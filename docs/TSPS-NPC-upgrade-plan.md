@@ -1,6 +1,6 @@
 # Revision 243 WebGL actor upgrade plan
 
-**Continue with the remaining visible actor and cold queue checks.** Square requests, GPU upload preparation and square disposal for the ordinary renderer are now in the corresponding TSPS modules. Use the existing visible-draw probes to separate time waiting for a worker from time waiting for a draw.
+**Continue with NPC appearance and player playback in item 2.** Live timing is acceptable to the user. Revisit item 1 when a repeatable timing regression warrants it.
 
 Use the pinned TSPS WebGL path as the code, module and naming reference. Python_RS uses the revision-243 wire format and cache 2777. Paths under TSPS `client/` correspond to Python_RS `web/`. This plan covers ordinary NPCs, the player renderer that shares their assets, and their outstanding dependencies. [TSPS reference](https://github.com/RSPSApp/tsps/tree/50f1ef12fb128611b8d75fec26337095021cef22) · [Audited Python_RS revision](https://github.com/MouldyToast/Python_RS/tree/7b5fbd55394c2d1f29a73efeebfe3a70e16e5b34) · [Earlier implementation history and measurements](https://github.com/MouldyToast/Python_RS/blob/7b5fbd55394c2d1f29a73efeebfe3a70e16e5b34/docs/TSPS-NPC-upgrade-plan.md)
 
@@ -59,6 +59,8 @@ For a cold and warm run record packet receipt, first demand, queue dispatch, cac
 | Player action during movement | Follow `game/PlayerAnimController` and `render/player/PlayerRenderer`. Compare masked and unmasked actions, legacy and skeletal frames, hand-item overrides and cancellation. Verify the selected action and movement partner on the actual draw. |
 | Equipped remote player | Keep the weapon equipped through a nearby player's first walk and run. Record the worn appearance, selected equipment-specific sequences and visible poses. Existing equip/unequip and potentially warm remote walking checks do not establish this case. |
 | Shared-path regressions | Repeat transformed-player action and animated-scenery checks after changing shared loaders, residency or square ownership. Compare both observers where they can see different state. |
+
+Cache 2777 observer check: spawned type 3500 with varp 180 at 0 and 6 resolves to Gertrude forms 7284 and 7723 respectively, both using idle 808 and walk 819. Value 7 resolves to no form. The model-list decoder now follows pinned `NpcType` replacement and signed integer rules for body and chathead lists. The definition endpoint and CPU builder reject a body containing a negative model ID before loading parts. All 17,004 stock definitions yielded identical body and chathead lists before and after this correction. A binary fixture covers the differing case. 103 JavaScript and 72 Python tests passed. Visible replacement-pose and equipment face-priority checks remain open.
 
 ### 3. Remaining movement, instance and effect semantics
 

@@ -1,12 +1,26 @@
+import struct
 import unittest
 from unittest.mock import patch
 
-from engine.game.npc_type_decoder import NpcTypeData
+from engine.game.npc_type_decoder import NpcTypeData, decode_npc
 from net.browser_server import CacheScenes
 from web.rs.config.npctype.NpcModelLoader import get_model_data
 
 
 class NpcModelTests(unittest.TestCase):
+    def test_model_lists_replace_earlier_lists_and_preserve_signed_absent_parts(self):
+        raw = (bytes([1, 1, 0, 42, 60, 1, 0, 43, 61, 2]) + struct.pack(">ii", 80000, -1)
+               + bytes([62, 1]) + struct.pack(">i", 90000) + bytes([0]))
+        form = decode_npc(2, raw)
+        self.assertEqual(form.models, [80000, -1])
+        self.assertEqual(form.head_models, [90000])
+        scenes = CacheScenes.__new__(CacheScenes)
+        scenes.npc_types = {1: NpcTypeData(1, multi_npc=[2]), 2: form}
+        self.assertIsNone(scenes._npc_definition(2, 1))
+        with patch("web.rs.config.npctype.NpcModelLoader.load_mesh") as load:
+            self.assertIsNone(get_model_data(None, form))
+            load.assert_not_called()
+
     def test_ordered_substitutions_and_shared_bind_vertices(self):
         npc = NpcTypeData(20, models=[1, 2], recol_s=[12, 12, 13], recol_d=[13, 20, 14],
                           retex_s=[2, 5], retex_d=[5, 9])

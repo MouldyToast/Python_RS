@@ -159,16 +159,16 @@ def decode_npc(npc_id: int, data: bytes) -> NpcTypeData:
             break
 
         # --- Models ---
-        if op == 1:                             # models: u8 count + count×u16
-            c = data[pos]; pos += 1
-            for _ in range(c):
-                v, pos = _read_u16(data, pos)
-                t.models.append(v)
-        elif op == 61:                          # rev-239: models as u32
-            c = data[pos]; pos += 1
-            for _ in range(c):
-                v = struct.unpack_from(">I", data, pos)[0]; pos += 4
-                t.models.append(v)
+        if op in (1, 60, 61, 62):
+            count = data[pos]
+            pos += 1
+            wide = op in (61, 62)
+            model_ids = list(struct.unpack_from(f">{count}{'i' if wide else 'H'}", data, pos))
+            pos += count * (4 if wide else 2)
+            if op in (1, 61):
+                t.models = model_ids
+            else:
+                t.head_models = model_ids
 
         # --- Name / desc ---
         elif op == 2:
@@ -215,18 +215,6 @@ def decode_npc(npc_id: int, data: bytes) -> NpcTypeData:
                 dst, pos = _read_u16(data, pos)
                 t.retex_s.append(src)
                 t.retex_d.append(dst)
-
-        # --- Head models ---
-        elif op == 60:                          # head: u8 count + count×u16
-            c = data[pos]; pos += 1
-            for _ in range(c):
-                v, pos = _read_u16(data, pos)
-                t.head_models.append(v)
-        elif op == 62:                          # rev-239: head as u32
-            c = data[pos]; pos += 1
-            for _ in range(c):
-                v = struct.unpack_from(">I", data, pos)[0]; pos += 4
-                t.head_models.append(v)
 
         # --- Combat stats ---
         elif op == 74:

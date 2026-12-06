@@ -28,6 +28,7 @@ from api.combat.combat_commons.bas_anim_data import resolve_bas
 from config import CURRENT_REVISION, RSPROX_HOME
 from engine.game.inv import INV_INVENTORY
 from engine.game.zone_updates import zone_key
+from web.rs.config.npctype.NpcType import npc_type_has_model
 from net.player_info import PlayerInfoState
 from net.native_client_r243 import LoginRejected, NativeClientR243, npc_build_base
 from net.protocol_defs_r243 import ServerProt
@@ -297,7 +298,7 @@ async def relay_ticks(ws, native, session=None, game=None, selectors=None, previ
                                      "isClipped": npc_type.is_clipped}
                             if npc_type.footprint_size >= 0:
                                 entry["footprintSize"] = npc_type.footprint_size
-                            if not npc_type.models or -1 in npc_type.models:
+                            if not npc_type_has_model(npc_type):
                                 entry["hasModel"] = False
                             if npc_type.draw_priority != 1:
                                 entry["drawPriority"] = npc_type.draw_priority
@@ -621,7 +622,7 @@ class CacheScenes:
 
     def _npc_render_types(self, type_id, parent_id=None):
         npc = self.npc_types.get(type_id)
-        if npc is None or not npc.models:
+        if not npc_type_has_model(npc):
             return None, None
         if parent_id is None:
             return npc, npc
