@@ -1,14 +1,6 @@
 # Revision 243 WebGL actor upgrade plan
 
-**Next: compare the Lava dragon melee frame with pinned TSPS.** Use revision 243 and cache 2777. Follow the pinned TSPS caller, callee, module ownership and execution order. TSPS `client/` corresponds to Python_RS `web/`. [Pinned TSPS source](https://github.com/RSPSApp/tsps/tree/50f1ef12fb128611b8d75fec26337095021cef22)
-
-## Actor appearance and playback
-
-- [ ] **Textured NPC action.** Cache-2777 Lava dragon 6593 has 120 faces using texture 31. Chromium produced visible idle and melee attack draws with its configured sequence 80. The outstanding comparison is the resulting UVs, lighting, bounds and pass selection against pinned TSPS on that attack frame. Storm Cloud 488 already covers bind and movement materials.
-
-Two Chromium observers watched the same Gertrude spawn (type 3500). Changing varp 180 on one account replaced form 7284 with 7723, hid it, then restored 7284. The other observer continued drawing 7284. The draw probe checked the submitted pose against the selected form. Nested-child resolution has separate decoder coverage.
-
-Live checks accepted: cows, goblins, men and rats; player idle, walk, run, fishing, woodcutting, basic melee and other tested skilling actions; and equipped remote-player movement. Projectiles were outside these checks. Existing controller tests retain masked/unmasked, skeletal, hand-item override and cancellation coverage; revisit an individual pairing if it shows a visible regression.
+**Next up is NPC movement and facing.** Trace the face-angle update from the server encoder through the browser decoder to the NPC turn. Use revision 243 and cache 2777. Follow the pinned TSPS caller, callee, module ownership and execution order. TSPS `client/` corresponds to Python_RS `web/`. [Pinned TSPS source](https://github.com/RSPSApp/tsps/tree/50f1ef12fb128611b8d75fec26337095021cef22)
 
 ## NPC movement, instances and effects
 
