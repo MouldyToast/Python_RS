@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       scenario:
-        description: NPC scenario
+        description: Renderer scenario
         type: choice
         default: lava-dragon
         options:
@@ -12,11 +12,13 @@ on:
           - cow
           - paired-combat
           - cross-square
+          - terrain
   push:
     branches: [rev243_WebGL]
     paths:
       - .github/workflows/webgl-visible-draw.yml
       - tools/profile_npc_poses.py
+      - tools/profile_terrain_draw.py
       - tools/requirements-visible-draw.txt
 
 permissions:
@@ -52,7 +54,17 @@ jobs:
           unzip -q cache.zip -d openrs2-2777
       - name: Supply region keys for the game cache
         run: cp .runelite-offline/cache/xtea.json "$RUNNER_TEMP/openrs2-2777/cache/xtea.json"
+      - name: Verify terrain pixels
+        if: github.event_name == 'push' || inputs.scenario == 'terrain'
+        run: python -u -m tools.profile_terrain_draw --cache "$RUNNER_TEMP/openrs2-2777/cache" --output terrain-captures
+      - uses: actions/upload-artifact@v4
+        if: always() && (github.event_name == 'push' || inputs.scenario == 'terrain')
+        with:
+          name: terrain-captures
+          path: terrain-captures/
+          if-no-files-found: ignore
       - name: Run visible-draw profiler
+        if: inputs.scenario != 'terrain'
         env:
           SCENARIO: ${{ inputs.scenario || 'lava-dragon' }}
         run: |
