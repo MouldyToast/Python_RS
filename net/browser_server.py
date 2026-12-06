@@ -299,11 +299,12 @@ async def relay_ticks(ws, native, session=None, game=None, selectors=None, previ
                             npc_type = resolve_npc_type(npc.type_id, game.npc_world.npc_types, session.varps)
                             if npc_type is None:
                                 continue
+                            base_type = game.npc_world.npc_types[npc.type_id]
                             entry = {"id": index, "baseType": npc.type_id, "type": npc_type.id,
-                                     "size": npc_type.size, "turnSpeed": npc_type.turn_speed,
+                                     "size": base_type.size, "turnSpeed": base_type.turn_speed,
                                      "isClipped": npc_type.is_clipped}
-                            if npc_type.footprint_size >= 0:
-                                entry["footprintSize"] = npc_type.footprint_size
+                            if base_type.footprint_size >= 0:
+                                entry["footprintSize"] = base_type.footprint_size
                             if not npc_type_has_model(npc_type):
                                 entry["hasModel"] = False
                             if npc_type.draw_priority != 1:
@@ -316,7 +317,7 @@ async def relay_ticks(ws, native, session=None, game=None, selectors=None, previ
                             movement_type = npc_type
                             if npc_type.id != npc.type_id and npc_uses_parent_sequences(npc_type):
                                 entry["assetType"] = f"{npc_type.id}-{npc.type_id}"
-                                movement_type = game.npc_world.npc_types[npc.type_id]
+                                movement_type = base_type
                             asset_type = entry.get("assetType", npc_type.id)
                             needed = []
                             if npc_sequence and asset_type not in sent_movement_sets:

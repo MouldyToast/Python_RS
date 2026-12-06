@@ -1,4 +1,6 @@
 import json
+from pathlib import Path
+import subprocess
 from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, patch
@@ -161,7 +163,7 @@ class BrowserTickTests(unittest.IsolatedAsyncioTestCase):
             npc_info_state=SimpleNamespace(high_res=[42]),
             varps=SimpleNamespace(get_varbit=lambda _: next(values)),
         )
-        parent = NpcTypeData(1, ready_anim=10, multi_varbit=5, multi_varp=12,
+        parent = NpcTypeData(1, size=2, footprint_size=75, ready_anim=10, multi_varbit=5, multi_varp=12,
                              multi_npc=[2, None], multi_npc_default=3)
         form = decode_npc(2, bytes([99, 0]))
         form.models = [8]
@@ -190,7 +192,7 @@ class BrowserTickTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(selected["npcs"][0]["action"]["delay"], 2)
         self.assertEqual(selected["npcs"][0]["id"], 42)
         self.assertEqual(selected["npcs"][0]["drawPriority"], 0)
-        self.assertEqual(selected["npcs"][0]["footprintSize"], 42)
+        self.assertEqual(selected["npcs"][0]["footprintSize"], 75)
         self.assertEqual(default["npcs"][0]["drawPriority"], 2)
         self.assertEqual(selected["npcs"][0]["type"], 2)
         self.assertEqual(selected["npcs"][0]["assetType"], "2-1")
@@ -203,3 +205,57 @@ class BrowserTickTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(scenes._npc_render_types(2, 1), (form, parent))
         self.assertEqual(scenes._npc_render_types(3), (fallback, fallback))
         self.assertEqual(scenes._npc_render_types(3, 1), (None, None))
+
+    async def test_two_observer_morph_preserves_in_flight_npc_path(self):
+        types = {
+            1: NpcTypeData(1, size=2, footprint_size=75, multi_varbit=5, multi_npc=[2, 3]),
+            2: NpcTypeData(2, size=1, footprint_size=42, models=[8]),
+            3: NpcTypeData(3, size=5, footprint_size=200, models=[9]),
+        }
+        npc = SimpleNamespace(type_id=1)
+        game = SimpleNamespace(npc_world=SimpleNamespace(npc_types=types, get=lambda _: npc),
+                               ground_objs=SimpleNamespace(_by_uid={}))
+        streams = []
+        for index, choices in enumerate(([0, 0, 1], [1, 1, 1]), 1):
+            values = iter(choices)
+            session = SimpleNamespace(cur_x=3200, cur_z=3200, cur_level=0, player_index=index,
+                                      invs={}, player_info_state=SimpleNamespace(_high_res_set={index}),
+                                      npc_info_state=SimpleNamespace(high_res=[42]),
+                                      varps=SimpleNamespace(get_varbit=lambda _: next(values)))
+            socket = SimpleNamespace(send=AsyncMock())
+            native = SimpleNamespace(receive=AsyncMock(side_effect=[
+                *[(ServerProt.SERVER_TICK_END[0], b"")] * 4, (ServerProt.LOGOUT[0], b""),
+            ]))
+            await relay_ticks(socket, native, session, game)
+            streams.append([json.loads(call.args[0])["npcs"] for call in socket.send.await_args_list[1:]])
+        script = """
+import assert from 'node:assert/strict';
+import {NpcEcs} from './web/game/ecs/NpcEcs.js';
+import {moveNpc, updateNpcClient} from './web/game/movement/NpcClientTick.js';
+import {npcFootprint} from './web/game/scene/ActorFootprint.js';
+const streams = JSON.parse(process.argv[1]);
+for (const [i, stream] of streams.entries()) {
+    const ecs = new NpcEcs();
+    let actor, path;
+    for (const [tick, metadata] of stream.entries()) {
+        const now = tick * 20;
+        ecs.applyNpcInfoFrame({ removals:[], updateBlocks:new Map(),
+            spawns:tick ? [] : [{npcId:42,typeId:1,tileX:3200,tileY:3200,level:0,rot:1536}],
+            movements:tick === 1 ? [{npcId:42,directions:[4,4],traversals:[1,1]}] : [] },now,tick);
+        const [next] = ecs.visibleNpcs(metadata,now);
+        actor = moveNpc(actor,next,now);
+        assert.equal(actor.type,i === 0 && tick < 2 ? 2 : 3);
+        assert.equal(actor.size,2);
+        assert.equal(npcFootprint(actor),75);
+        if (!tick) path = actor.path;
+        assert.equal(actor.path,path);
+        updateNpcClient(actor,{},new Map(),new Map(),now);
+        assert.equal(path.x,3200*128+128+4*tick);
+        if (tick) assert.deepEqual(path.queue.map(step => step.x),[3201*128+128,3202*128+128]);
+    }
+    assert.equal(npcFootprint({...actor, footprintSize:undefined}),102);
+    assert.equal(npcFootprint({...actor, glide:{}}),0);
+}
+"""
+        subprocess.run(["node", "--input-type=module", "-e", script, json.dumps(streams)],
+                       check=True, cwd=Path(__file__).resolve().parents[1])

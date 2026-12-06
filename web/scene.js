@@ -742,7 +742,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
     function drawActor(actor, now, buffer, count, offset, planes, npcMesh, translucentDraws,
         poseRow = -1, { slot, alphaOnly = false } = {}) {
         const grounding = slot ?? actorGrounding(actor, offset,
-            footprintHalf(npcMesh ? npcFootprint(actor, npcMesh) : playerFootprint(actor, now)));
+            footprintHalf(npcMesh ? npcFootprint(actor) : playerFootprint(actor, now)));
         if (!grounding) return;
         const { square, plane, halfSize, elevation } = grounding;
 
@@ -954,8 +954,6 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
             const { geometry, opaqueEnd } = frame;
             entry.opaqueEnd = opaqueEnd;
             entry.count = geometry.length;
-            entry.size = model.size;
-            entry.footprintSize = model.footprintSize;
             entry.materialsReady = true;
             entry.animationReady = model.animated;
             if (!built) {
@@ -1101,10 +1099,10 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
                 if (!mesh?.buffer && !mesh?.animationReady) continue;
                 for (const npc of instances) {
                     if (!shouldRenderNpcFromMap(selection, npc)) continue;
-                    const center = (mesh.size - 1) / 2;
+                    const center = (npc.size - 1) / 2;
                     const at = actorPosition(npc, now);
                     const x = at.x + center, z = at.z + center;
-                    const offset = [x - baseX - 31.5, groundY(x, z, footprintHalf(npcFootprint(npc, mesh))), z - baseZ - 31.5];
+                    const offset = [x - baseX - 31.5, groundY(x, z, footprintHalf(npcFootprint(npc))), z - baseZ - 31.5];
                     if (drawActor(npc, now, mesh.buffer, mesh.count, offset, planes, mesh, translucentDraws)) {
                         interpolatingNpc = true;
                     }
@@ -1215,8 +1213,8 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
                 if (!types.has(npc.type)) {
                     types.add(npc.type);
                     const entry = npcMeshes.get(npc.type) ?? {
-                        actor: ++nextNpcActor, animations: new Map(), size: npc.size,
-                        footprintSize: npc.footprintSize, animationReady: npc.hasModel !== false && !!npc.movementSet?.size,
+                        actor: ++nextNpcActor, animations: new Map(),
+                        animationReady: npc.hasModel !== false && !!npc.movementSet?.size,
                     };
                     npcMeshes.delete(npc.type);
                     npcMeshes.set(npc.type, entry);

@@ -1,10 +1,9 @@
 # Revision 243 WebGL actor upgrade plan
 
-**Next up is NPC morph footprint changes for two observers.** Trace how the resolved size affects the actor centre and queued movement. Use revision 243 and cache 2777. Follow the pinned TSPS caller, callee, module ownership and execution order. TSPS `client/` corresponds to Python_RS `web/`. [Pinned TSPS source](https://github.com/RSPSApp/tsps/tree/50f1ef12fb128611b8d75fec26337095021cef22)
+**Next up is NPC instance and world-view ownership.** Trace instance entry and exit through the render template, flush controller and frame consumers. Use revision 243 and cache 2777. Follow the pinned TSPS caller, callee, module ownership and execution order. TSPS `client/` corresponds to Python_RS `web/`. [Pinned TSPS source](https://github.com/RSPSApp/tsps/tree/50f1ef12fb128611b8d75fec26337095021cef22)
 
 ## NPC movement, instances and effects
 
-- [ ] **Movement and facing.** Compare `NpcMovementSync`, `NpcEcs` and `NpcClientTick`. Replay morph footprint changes for both observers.
 - [ ] **Instance and world-view ownership.** Trace `NpcRenderTemplate`, `NpcInstanceFlushController` and frame consumers through instance entry/exit, rehoming, picking, culling and footprints. Verify removal and slot reuse without stale poses or effects. Ordinary root-square crossings and the root-world 6011 painter pass already have coverage.
 - [ ] **Extended update blocks.** Connect emitted hitsplats, headbars, overhead speech and interaction options to browser consumers. Use `OsrsClient.applyNpcBlocksBinary` to trace head icons, spot-animation slots, timed tint/fade, base-animation overrides, model/type customisation and world-view fields to actual revision-243 producers. Verify order, start/end cycles, clearing and observer visibility.
 
@@ -37,6 +36,12 @@ The packet-to-client regression uses `npc_force_engage` and `clear_npc_player_co
 Pinned TSPS `NPC.telejump` and `teleportInView` relocate the server NPC. The observer encoder removes and re-adds a retained slot with the jump bit set or clear. For the same type, `OsrsClient` measures distance from the last server tile. `NpcMovementSync` appends one absolute walk target within eight tiles on each axis when jump is clear. A jump or a longer correction snaps to the destination and clears the path, preserving the actor and its active sequence.
 
 Python_RS exposes the two same-plane operations on `NpcWorld`, which owns zone membership. The prepared relocation reaches both revision-243 NPC_INFO encoders. The packet-to-client replay checks small and large packets, the eight- and nine-tile boundary, a short jump, and one observer losing and regaining the NPC while the other keeps the same slot. A fresh actor starts at its destination without inheriting the old sequence. Tests inspect actor and queue state.
+
+### Verified observer morph size and footprint
+
+Pinned TSPS `OsrsClient` creates the NPC ECS slot from the binary spawn type. `NpcMovementSync` uses its size for the actor centre and queued fine-coordinate destinations. Observer variables select the effective model type separately. `ActorFootprint.npcFootprint` reads the ECS type's footprint, falls back to the ECS size and returns zero during an active exact move.
+
+Python_RS now uses the spawn definition for size, turn speed and grounding footprint. Previously the observer's selected child supplied size, so a child-size change caused `applyPath` to discard the queued steps. The two-observer relay and client-cycle regression keeps a 2×2 NPC moving east while one observer switches between 1×1 and 5×5 models and the other keeps the 5×5 model. Both retain their in-flight positions, two queued destinations and configured footprint. This verifies actor state and footprint inputs.
 
 ## Broader dependencies
 

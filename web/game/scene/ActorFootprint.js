@@ -10,7 +10,7 @@ export function playerFootprint(actor, now) {
     return isForcedMovementActive(actor, now) ? 0 : PLAYER_FOOTPRINT;
 }
 
-export function npcFootprint(actor, type) {
-    if (actor.exactMove) return 0;
-    return type.footprintSize >= 0 ? type.footprintSize : Math.floor(0.4 * Math.max(1, type.size) * 128);
+export function npcFootprint(actor) {
+    if (actor.glide) return 0;
+    return actor.footprintSize >= 0 ? actor.footprintSize : Math.floor(0.4 * Math.max(1, actor.size) * 128);
 }
