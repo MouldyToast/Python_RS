@@ -192,3 +192,39 @@ test("instance placements contour one cached mesh independently on opposing slop
     assert.deepEqual([...flat.verticesY],[0,-10,0]);
     assert.equal(rising.faceColors1,falling.faceColors1);
 });
+
+test("Scene.light visits tile order, hides same-plane seam faces and retains upper-plane and paired-wall faces", async () => {
+    const { ModelData } = await import("../web/rs/model/ModelData.js");
+    function placement(scene, key, level, x, modelX, type, modelY = 0) {
+        const model = Object.assign(new ModelData(), {
+            verticesCount: 3, usedVertexCount: 3, faceCount: 1, ambient: 64, contrast: 768,
+            verticesX: [modelX,modelX,modelX], verticesY: [modelY,modelY+32,modelY],
+            verticesZ: [0,0,32], indices1: [0], indices2: [1], indices3: [2], faceColors: [320],
+        });
+        scene.staticModels.set(key, model);
+        scene.locations.push({level, x, y: 1, type, sizeX: 1, sizeY: 1, models: [{modelKey: key}]});
+        return model;
+    }
+    const scene = new Scene(4,8,8);
+    const right = placement(scene, 2, 0, 2, -64, 22);
+    const left = placement(scene, 1, 0, 1, 64, 22);
+    scene.light(-50,-10,-50);
+    for (const key of [1,2]) assert.equal(scene.staticModels.get(key).faceColors3[0], -2);
+    assert.deepEqual([left.mergedNormals[0].magnitude,right.mergedNormals[0].magnitude], [2,2]);
+
+    const upper = new Scene(4,8,8);
+    for (const column of upper.tileHeights[1]) column.fill(-32);
+    const above = placement(upper, 2, 1, 1, 0, 10, 32);
+    placement(upper, 1, 0, 1, 0, 0);
+    upper.light(-50,-10,-50);
+    assert.equal(above.mergedNormals[0].magnitude, 2);
+    for (const key of [1,2]) assert.ok(upper.staticModels.get(key).faceColors3[0] >= 0);
+
+    const corner = new Scene(4,8,8);
+    const side = placement(corner, 0, 0, 1, 0, 2);
+    placement(corner, 1, 0, 1, 0, 2);
+    corner.locations[0].models.push(corner.locations.pop().models[0]);
+    corner.light(-50,-10,-50);
+    assert.equal(side.mergedNormals[0].magnitude, 2);
+    for (const key of [0,1]) assert.ok(corner.staticModels.get(key).faceColors3[0] >= 0);
+});

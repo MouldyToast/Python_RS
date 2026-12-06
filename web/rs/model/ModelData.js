@@ -4,6 +4,51 @@ import { ByteBuffer } from "../io/ByteBuffer.js";
 import { Model } from "./Model.js";
 
 export class ModelData extends Model {
+    static mergeNormals(first, second, offsetX, offsetY, offsetZ, hideOccludedFaces) {
+        first.calculateVertexNormals();
+        second.calculateVertexNormals();
+        const firstY = first.contourVerticesY ?? first.verticesY;
+        const secondY = second.contourVerticesY ?? second.verticesY;
+        const vertices = new Map();
+        for (let j = 0; j < second.usedVertexCount; j++) {
+            if (!second.normals[j].magnitude) continue;
+            const key = second.verticesX[j] * 0x80000000 + second.verticesZ[j];
+            if (!vertices.has(key)) vertices.set(key, []);
+            vertices.get(key).push(j);
+        }
+        const matchedFirst = new Set(), matchedSecond = new Set();
+        let count = 0;
+        function add(model, vertex, normal) {
+            model.mergedNormals ??= new Array(model.usedVertexCount);
+            const sum = model.mergedNormals[vertex] ??= {...model.normals[vertex]};
+            sum.x += normal.x;
+            sum.y += normal.y;
+            sum.z += normal.z;
+            sum.magnitude += normal.magnitude;
+        }
+        for (let i = 0; i < first.usedVertexCount; i++) {
+            if (!first.normals[i].magnitude) continue;
+            const key = (first.verticesX[i] - offsetX) * 0x80000000 + first.verticesZ[i] - offsetZ;
+            for (const j of vertices.get(key) ?? []) {
+                if (firstY[i] - offsetY !== secondY[j]) continue;
+                add(first, i, second.normals[j]);
+                add(second, j, first.normals[i]);
+                matchedFirst.add(i);
+                matchedSecond.add(j);
+                count++;
+            }
+        }
+        if (!hideOccludedFaces || count < 3) return;
+        for (const [model, matched] of [[first, matchedFirst], [second, matchedSecond]]) {
+            for (let f = 0; f < model.faceCount; f++) {
+                if (matched.has(model.indices1[f]) && matched.has(model.indices2[f]) && matched.has(model.indices3[f])) {
+                    model.faceRenderTypes ??= new Int8Array(model.faceCount);
+                    model.faceRenderTypes[f] = 2;
+                }
+            }
+        }
+    }
+
     static merge(models, count) {
         const model = new ModelData();
         model.merge(models, count);

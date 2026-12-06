@@ -71,6 +71,8 @@ export class SceneBuilder {
                 }
             }
         }
+        yield;
+        scene.light(-50, -10, -50);
         return scene;
     }
     async decodeInstanceLocs(scene, data, targetPlane, chunkSceneX, chunkSceneY, sourcePlane,
@@ -166,7 +168,7 @@ export class SceneBuilder {
         }
         scene.locations.push({
             id, level, x, y, type, rotation, collisionLevel, heightLevel, centerHeight,
-            entityX, entityZ,
+            entityX, entityZ, sizeX, sizeY,
             models,
         });
     }
