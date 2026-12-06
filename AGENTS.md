@@ -13,6 +13,44 @@ owns the logic in the wrong file, move it into the module corresponding to TSPS
 and update its callers. For packet changes, also verify the revision-243 producer,
 mask, byte order and browser decoder.
 
+## Revision 243 cache references
+
+Use `data/osrs-dumps` as the first lookup for revision-243 cache-backed
+work. Start from the available ID, symbol, interface component, script,
+packet, or reproduction. Read the complete relevant definition and follow
+its references. The dump includes decoded definitions, interfaces, CS2
+scripts, and symbols. When a record or asset is missing from the dump,
+look it up directly in cache 2777.
+
+- **Interfaces and client scripts:** Trace the interface and component
+  through its layout, listeners, CS2 scripts, variables, and assets.
+  Identify what opens or updates it, what runs on input, and which
+  state changes reach the screen.
+- **Sound and music:** Resolve the sound, ambient sound, jingle, or
+  MIDI ID. Trace the trigger through loading, scheduling, playback,
+  and any relevant volume, range, or loop settings.
+- **Projectiles and spot animations:** Follow the graphic definition
+  to its model and sequence. Trace the producer or packet through
+  spawn timing, source and target coordinates, height offsets,
+  movement, rendering, and expiry.
+- **Actors, items, scenery, and maps:** Follow relevant definitions
+  through variants, equipment slots, models, animations, materials,
+  and region placements.
+
+Use cache 2777 for the packed records and assets consumed at runtime.
+Verify raw bytes, opcodes, or asset data when changing a decoder or
+when the decoded dump leaves the behavior unclear.
+
+Trace the corresponding path in pinned TSPS, from the caller that
+triggers the feature through the module that owns it to the consumer
+that renders it, plays it, or updates state. Follow TSPS module paths,
+filenames, symbols, ownership, and execution order. Use the
+revision-243 cache to verify the data that flows through that path.
+
+Record the IDs or symbols, the relevant caller and consumer, and the
+expected result in the test or change notes. Verify the feature
+through its normal entry point when the change crosses modules.
+
 ## Continuing planned work
 
 Fetch the latest `rev243_WebGL` and preserve newer work. Read the plan named in
