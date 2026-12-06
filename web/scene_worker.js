@@ -1,3 +1,6 @@
+import { CacheIndex, GroupCache } from "./rs/cache/CacheIndex.js";
+import { IndexModelLoader } from "./rs/model/ModelLoader.js";
+import { NpcModelLoader } from "./rs/config/npctype/NpcModelLoader.js";
 import { createCacheAnimationLoaders } from "./rs/model/seq/SeqFrameLoader.js";
 import { DynamicNpcAnimLoader } from "./render/npc/DynamicNpcAnimLoader.js";
 import { loadHeightMapTextureData } from "./render/loader/SdMapDataLoader.js";
@@ -59,7 +62,28 @@ function decodePose(pose, encoding) {
 
 let npcAnimLoader = new DynamicNpcAnimLoader();
 
-async function readNpcModel(type) {
+let npcModelLoader;
+const actorTextures = new GroupCache(async id => {
+    const response = await fetch(`/scene/npc/texture/${id}.json`);
+    if (!response.ok) throw new Error(`NPC texture ${id}: ${response.status}`);
+    return response.json();
+}, 64);
+
+async function readNpcModel(type, withTextures = true) {
+    if (npcModelLoader) {
+        const model = await npcModelLoader.getModel(type);
+        if (!model) return;
+        const textures = {}, textureScrolls = {};
+        if (withTextures) {
+            const ids = new Set(Object.values(model.meshes[0].materials).map(material => material[0]));
+            for (const record of await Promise.all(Array.from(ids, id => actorTextures.get(id)))) {
+                Object.assign(textures, record.textures);
+                Object.assign(textureScrolls, record.textureScrolls);
+            }
+        }
+        // Callers own their layer assignments and pose state.
+        return { ...model, textures, textureScrolls };
+    }
     const response = await fetch(`/scene/npc/${type}.json`);
     if (response.status === 404) return;
     if (!response.ok) throw new Error("NPC assets are unavailable.");
@@ -174,7 +198,10 @@ self.onmessage = async ({ data: { id, operation, payload } }) => {
         return;
     }
     if (operation === "ready") {
-        if (payload) npcAnimLoader = new DynamicNpcAnimLoader(createCacheAnimationLoaders(payload));
+        if (payload) {
+            npcAnimLoader = new DynamicNpcAnimLoader(createCacheAnimationLoaders(payload));
+            npcModelLoader = new NpcModelLoader(new IndexModelLoader(new CacheIndex(7, payload[7])));
+        }
         self.postMessage({ id });
         return;
     }
@@ -218,11 +245,17 @@ self.onmessage = async ({ data: { id, operation, payload } }) => {
             squareRequests.set(id, controller);
             let model;
             try {
-                const url = operation === "npc-model" ? `/scene/npc/${payload.type}/model.json` : `/scene/player/${equipment}.json`;
-                const response = await fetch(url, { signal: controller.signal });
-                if (response.status === 404) return self.postMessage({ id });
-                if (!response.ok) throw new Error("Actor model is unavailable.");
-                model = await response.json();
+                const npcType = operation === "npc-model" ? payload.type : equipment.match(/^npc-(\d+)$/)?.[1];
+                if (npcModelLoader && npcType !== undefined) {
+                    model = await readNpcModel(npcType);
+                    if (!model) return self.postMessage({ id });
+                } else {
+                    const url = operation === "npc-model" ? `/scene/npc/${payload.type}/model.json` : `/scene/player/${equipment}.json`;
+                    const response = await fetch(url, { signal: controller.signal });
+                    if (response.status === 404) return self.postMessage({ id });
+                    if (!response.ok) throw new Error("Actor model is unavailable.");
+                    model = await response.json();
+                }
                 if (controller.signal.aborted) return;
             } catch (error) {
                 if (controller.signal.aborted) return;
@@ -243,7 +276,7 @@ self.onmessage = async ({ data: { id, operation, payload } }) => {
             const { actor, type, layers, indices, frameIds, skeletalId } = payload;
             let model = actors.get(actor) ?? poseModels.get(type);
             if (!model) {
-                model = await readNpcModel(type);
+                model = await readNpcModel(type, false);
                 if (!model) throw new Error("NPC bind model is unavailable.");
                 delete model.textures;
             }

@@ -69,6 +69,9 @@ ASSETS = {
     "/rs/model/seq/FrameInterpolation.js": ("rs/model/seq/FrameInterpolation.js", "text/javascript; charset=utf-8"),
     "/rs/cache/Archive.js": ("rs/cache/Archive.js", "text/javascript; charset=utf-8"),
     "/rs/cache/CacheIndex.js": ("rs/cache/CacheIndex.js", "text/javascript; charset=utf-8"),
+    "/rs/model/ModelData.js": ("rs/model/ModelData.js", "text/javascript; charset=utf-8"),
+    "/rs/model/ModelLoader.js": ("rs/model/ModelLoader.js", "text/javascript; charset=utf-8"),
+    "/rs/config/npctype/NpcModelLoader.js": ("rs/config/npctype/NpcModelLoader.js", "text/javascript; charset=utf-8"),
     "/rs/model/seq/SeqFrame.js": ("rs/model/seq/SeqFrame.js", "text/javascript; charset=utf-8"),
     "/rs/model/seq/SeqBaseLoader.js": ("rs/model/seq/SeqBaseLoader.js", "text/javascript; charset=utf-8"),
     "/rs/model/skeletal/SkeletalBase.js": ("rs/model/skeletal/SkeletalBase.js", "text/javascript; charset=utf-8"),
@@ -440,7 +443,7 @@ class CacheScenes:
             cache.close()
 
     def __init__(self, cache_dir, npc_types, *, asset_path=None, workers=2, builder=None):
-        from api.cache.cache_store import CacheStore
+        from api.cache.cache_store import ArchiveIndex, CacheStore
         from web.asset_cache import AssetCache, asset_namespace
         from web.cache_animation import AnimationArchives
         from web.export_scene import CACHE_ID, REVISION, SCHEMA
@@ -453,6 +456,7 @@ class CacheScenes:
         cache = self.open_cache(self.cache_dir)
         try:
             self.animation_archives = AnimationArchives.load(cache)
+            model_index = ArchiveIndex.parse(cache, 7)
         finally:
             cache.close()
         varbits, varps = set(), set()
@@ -495,8 +499,10 @@ class CacheScenes:
         from web.player_animation import encode
         archives = self.animation_archives
         self.animation_indices = {0: archives.frame_index.group_file_ids, 1: archives.base_index.group_file_ids,
-                                  22: archives.skeletal_index.group_file_ids}
+                                  7: model_index.group_file_ids, 22: archives.skeletal_index.group_file_ids}
         self.animation_index_data = lru_cache(maxsize=1)(lambda: encode(self.animation_indices))
+        self.npc_definition = lru_cache(maxsize=256)(self._npc_definition)
+        self.actor_texture = lru_cache(maxsize=64)(self._actor_texture)
         self.animation_group = lru_cache(maxsize=128)(self._animation_group)
         self.sequence_archive = lru_cache(maxsize=1)(self._sequence_archive)
         self.player_sequence = lru_cache(maxsize=256)(self._cached_player_sequence)
@@ -705,6 +711,29 @@ class CacheScenes:
         finally:
             cache.close()
 
+    def _npc_definition(self, type_id, parent_id=None):
+        from web.player_animation import encode
+
+        npc, movement = self._npc_render_types(type_id, parent_id)
+        if npc is None:
+            return None
+        return encode(dict(modelIds=npc.models, recolorFrom=npc.recol_s, recolorTo=npc.recol_d,
+                           retextureFrom=npc.retex_s, retextureTo=npc.retex_d, size=npc.size,
+                           footprintSize=npc.footprint_size, animated=bool(npc_movement_sequences(movement)),
+                           scale=[npc.resize_h, npc.resize_v], ambient=npc.ambient, contrast=npc.contrast))
+
+    def _actor_texture(self, texture_id):
+        from web.player_animation import encode
+
+        if not hasattr(self.worker_state, "builder"):
+            self.worker_state.builder = self.builder.fork()
+        cache = self.open_cache(self.cache_dir)
+        try:
+            textures, scrolls = self.worker_state.builder.materials(cache, {texture_id})
+            return encode(dict(textures=textures, textureScrolls=scrolls))
+        finally:
+            cache.close()
+
     def _animation_group(self, index, group):
         from api.cache.cache_store import decompress
 
@@ -907,7 +936,7 @@ class CacheScenes:
     async def respond(self, connection, request):
         url = urlsplit(request.path)
         path = url.path
-        group_match = re.fullmatch(r"/scene/cache/2777/(0|1|22)/([0-9]{1,5})\.bin", path)
+        group_match = re.fullmatch(r"/scene/cache/2777/(0|1|7|22)/([0-9]{1,10})\.bin", path)
         if path == "/scene/manifest.json":
             response = connection.respond(HTTPStatus.OK, self.manifest)
         else:
@@ -923,7 +952,15 @@ class CacheScenes:
             skeletal_match = re.fullmatch(r"/scene/player/skeletal/([0-9]{1,10})\.json", path)
             transform_match = re.fullmatch(r"/scene/player/npc-([0-9]{1,5})\.json", path)
             npc_model_match = re.fullmatch(r"/scene/npc/([0-9]{1,5})/model\.json", path)
-            if group_match:
+            definition_match = re.fullmatch(r"/scene/npc/([0-9]{1,5})(?:-([0-9]{1,5}))?/definition\.json", path)
+            texture_match = re.fullmatch(r"/scene/npc/texture/([0-9]{1,5})\.json", path)
+            if definition_match:
+                builder = self.npc_definition
+                coords = tuple(int(v) for v in definition_match.groups() if v is not None)
+            elif texture_match:
+                builder = self.actor_texture
+                coords = (int(texture_match[1]),)
+            elif group_match:
                 builder = self.animation_group
                 coords = tuple(map(int, group_match.groups()))
             elif npc_model_match or transform_match:
