@@ -308,6 +308,74 @@ for (const observer of [0,1]) {
         subprocess.run(["node", "--input-type=module", "-e", script, json.dumps(packets)],
                        check=True, cwd=Path(__file__).resolve().parents[1])
 
+    def test_ordinary_teleport_readd_for_two_observers(self):
+        world = NpcWorld()
+        world._spawn(2790, 3200, 3200, 0)
+        npc = world.get(1)
+        observers = [NpcInfoState(64), NpcInfoState(64)]
+        packets = []
+        for tick in range(7):
+            if tick == 0:
+                npc.anim_id = 42
+            elif tick == 1:
+                world.step_npc(npc, 1, 0)
+            elif tick == 2:
+                world.teleport_in_view(npc, 3209, 3200)  # eight from last server tile
+            elif tick == 3:
+                world.telejump(npc, 3207, 3200)
+            elif tick == 4:
+                world.teleport_in_view(npc, 3216, 3200)  # nine tiles
+            elif tick == 5:
+                world.telejump(npc, 3270, 3200)  # outside the western observer's view
+            elif tick == 6:
+                world.teleport_in_view(npc, 3201, 3200)
+            snapshot = world.prepare_updates()
+            world.post_tick()
+            row = []
+            for observer, origin in zip(observers, [3200, 3248]):
+                payload, prot = observer.encode_tick(origin, 3200, 0, snapshot)
+                row.append(dict(hex=payload.hex(), large=prot == ServerProt.NPC_INFO_LARGE_V6,
+                                localTileX=origin, localTileY=3200, level=0))
+            packets.append(row)
+        script = """
+import assert from 'node:assert/strict';
+import {NpcUpdateDecoder} from './web/game/sync/NpcUpdateDecoder.js';
+import {NpcEcs} from './web/game/ecs/NpcEcs.js';
+import {moveNpc} from './web/game/movement/NpcClientTick.js';
+const ticks = JSON.parse(process.argv[1]);
+for (const observer of [0,1]) {
+    const decoder = new NpcUpdateDecoder(), ecs = new NpcEcs();
+    ecs.seqTypes.set(42, {priority:0, frameIds:[1], frameLengths:[50]});
+    let actor, identity, sequence;
+    const center = tile => tile * 128 + 2 * 64;
+    for (const [tick,row] of ticks.entries()) {
+        const pkt = row[observer], now = tick * 20;
+        const frame = decoder.decode(Buffer.from(pkt.hex,'hex'),pkt);
+        ecs.applyNpcInfoFrame(frame,now,tick);
+        if (tick === 5 && observer === 0) {
+            assert.deepEqual(frame.removals,[1]);
+            assert.equal(ecs.actors.size,0);
+            actor = undefined;
+            continue;
+        }
+        assert.deepEqual(frame.removals,[]);
+        if (tick === 2) assert.equal(pkt.large,Boolean(observer));
+        if (tick >= 2) assert.equal(frame.spawns[0].teleport,[3,5].includes(tick));
+        const [next] = ecs.visibleNpcs([{id:1,baseType:2790,size:2,turnSpeed:32,level:0}],now);
+        actor = moveNpc(actor,next,now);
+        if (tick === 0) { identity = actor.spawn; sequence = actor.sequenceTrack; assert.equal(sequence.seqId,42); }
+        if (tick === 6 && observer === 0) assert.notEqual(actor.spawn,identity);
+        else assert.equal(actor.spawn,identity);
+        assert.equal(actor.sequenceTrack,tick === 6 && observer === 0 ? undefined : sequence);
+        assert.equal(actor.path.x,center([3200,3200,3200,3207,3216,3270,3201][tick]));
+        assert.deepEqual(actor.path.queue.map(s => s.x),
+            tick === 1 ? [center(3201)] : tick === 2 ? [center(3201),center(3209)] : []);
+    }
+}
+"""
+        subprocess.run(["node", "--input-type=module", "-e", script, json.dumps(packets)],
+                       check=True, cwd=Path(__file__).resolve().parents[1])
+
     def test_nested_observer_morph_and_missing_child(self):
         types = {1: NpcTypeData(1, multi_varbit=3, multi_npc=[2]),
                  2: NpcTypeData(2, multi_varp=4, multi_npc=[3, None, 1]),

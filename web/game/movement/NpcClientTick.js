@@ -40,6 +40,15 @@ export function moveNpc(previous, next, now) {
     actor.turnSpeed = next.turnSpeed;
     actor.rotation = previous?.rotation ?? npcAddedRotation(next.turnSpeed, angle);
     actor.targetRot = previous?.targetRot ?? angle;
+    if (continuing && next.readd !== previous.readd) {
+        if (next.pathReset !== previous.pathReset) {
+            actor.glide = undefined;
+            actor.movementDelayCounter = 0;
+            actor.ends = now;
+            actor.rotation = actor.targetRot;
+        }
+        if (!actor.turnSpeed) actor.rotation = 0;
+    }
     if (exactUpdate) {
         applyNpcExactMove(actor, next.exactMove);
         // Another packet in this delivery may already have queued steps after the glide.

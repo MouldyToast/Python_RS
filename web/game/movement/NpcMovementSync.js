@@ -14,6 +14,22 @@ export function applyNpcUpdate(actor, directions, traversals) {
     }
 }
 
+export function applyNpcReadd(actor, spawn) {
+    const dx = spawn.tileX - actor.x, dz = spawn.tileY - actor.z;
+    const snap = spawn.teleport || spawn.level !== actor.level || Math.max(Math.abs(dx), Math.abs(dz)) > 8;
+    actor.x = spawn.tileX;
+    actor.z = spawn.tileY;
+    actor.level = spawn.level;
+    actor.readd = {};
+    if (snap) {
+        actor.steps = [];
+        actor.pathReset = { x: actor.x, z: actor.z, stepId: actor.stepId };
+    } else if (dx || dz) {
+        actor.steps.push({ id: ++actor.stepId, x: actor.x, z: actor.z, traversal: 1 });
+        if (actor.steps.length > MAX_PENDING_PATH + 1) actor.steps.shift();
+    }
+}
+
 export function applyPath(previous, next) {
     const center = (next.size ?? 1) * 64;
     if (!previous || previous.spawn !== next.spawn || previous.level !== next.level || previous.size !== next.size) {
@@ -21,8 +37,14 @@ export function applyPath(previous, next) {
         return { x, z, fromX: x, fromZ: z, queue: [] };
     }
     const path = previous.path;
+    const reset = next.pathReset !== previous.pathReset ? next.pathReset : undefined;
+    if (reset) {
+        path.x = path.fromX = reset.x * 128 + center;
+        path.z = path.fromZ = reset.z * 128 + center;
+        path.queue.length = 0;
+    }
     for (const step of next.steps) {
-        if (step.id <= previous.stepId) continue;
+        if (step.id <= (reset?.stepId ?? previous.stepId)) continue;
         if (path.queue.length > MAX_PENDING_PATH) path.queue.splice(1, 1);
         path.queue.push({ x: step.x * 128 + center, z: step.z * 128 + center, traversal: step.traversal });
     }

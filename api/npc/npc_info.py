@@ -55,7 +55,7 @@ class NpcInfoState:
         kept, removals = [], set()
         for idx in self.high_res:
             npc = npc_world.get(idx)
-            if npc is None or idx not in in_range_ids or npc.pending_exact_move is not None:
+            if npc is None or idx not in in_range_ids or npc.teleport_jump is not None:
                 removals.add(idx)
             else:
                 kept.append(idx)
@@ -125,7 +125,7 @@ class NpcInfoState:
                 buf, npc.index, npc.type_id,
                 (npc.cur_x - player_x) & delta_mask,
                 (npc.cur_z - player_z) & delta_mask,
-                npc.last_direction, True, ext, delta_bits,
+                npc.last_direction, npc.teleport_jump is not False, ext, delta_bits,
             )
             self.high_res.append(npc.index)
             if ext:

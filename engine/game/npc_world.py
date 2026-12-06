@@ -123,6 +123,7 @@ class Npc:
         # None = no block this tick, -1 = reset the face-lock,
         # >= 0 = PLAYER index to face-lock onto (cleared each tick;
         # the lock itself persists client-side until reset)
+    teleport_jump: bool | None = None
     pending_exact_move: tuple[int, int, int, int, int] | None = None
     pending_face_tile: tuple[int, int] | None = None
     face_angle: tuple[int, bool] | None = None  # held until released by content
@@ -230,6 +231,7 @@ class Npc:
         self.headbar = None
         self.face_index = None
         self.pending_face_tile = None
+        self.teleport_jump = None
         self.pending_exact_move = None
 
 
@@ -351,6 +353,7 @@ class NpcUpdate:
     combat_face_target: int | None
     face_angle: tuple[int, bool] | None
     pending_face_tile: tuple[int, int] | None
+    teleport_jump: bool | None
     pending_exact_move: tuple[int, int, int, int, int] | None
     anim_id: int | None
     anim_delay: int
@@ -373,7 +376,7 @@ class NpcUpdateSnapshot:
                 visible_ops=npc.visible_ops, say_text=npc.say_text, face_index=npc.face_index,
                 combat_face_target=npc.combat_face_target,
                 face_angle=npc.face_angle, pending_face_tile=npc.pending_face_tile,
-                pending_exact_move=npc.pending_exact_move,
+                pending_exact_move=npc.pending_exact_move, teleport_jump=npc.teleport_jump,
                 anim_id=npc.anim_id, anim_delay=npc.anim_delay, hitsplats=tuple(npc.hitsplats),
                 headbar=tuple(npc.headbar) if npc.headbar is not None else None,
                 extended=npc.has_extended_info(),
@@ -578,7 +581,19 @@ class NpcWorld:
             raise ValueError("Invalid exact move cycle bounds")
         if angle is None:
             angle = math.floor(math.atan2(dx, dz) * 1024 / math.pi + 0.5)
+        self.telejump(npc, x, z)
         npc.pending_exact_move = (dx, dz, start_cycles, end_cycles, angle & 2047)
+
+    def telejump(self, npc, x, z):
+        self._relocate(npc, x, z, jump=True)
+
+    def teleport_in_view(self, npc, x, z):
+        self._relocate(npc, x, z, jump=False)
+
+    def _relocate(self, npc, x, z, *, jump):
+        old_x, old_z = npc.cur_x, npc.cur_z
+        npc.teleport_jump = jump
+        npc.pending_exact_move = None
         npc.cur_x, npc.cur_z = x, z
         npc.moved = MOVE_NONE
         self._zone_move(npc, old_x, old_z)
@@ -587,7 +602,7 @@ class NpcWorld:
         """Take one already-VALIDATED walk step (combat.py chase/escape).
         Same bookkeeping as the wander step: position, moved/move_dir for
         the NPC_INFO encode, and the zone index. dx/dz each in {-1,0,1}."""
-        if npc.pending_exact_move is not None:
+        if npc.teleport_jump is not None:
             return
         old_x, old_z = npc.cur_x, npc.cur_z
         npc.cur_x += dx
@@ -613,7 +628,7 @@ class NpcWorld:
         self._process_respawns()
         for npc in self.npcs.values():
             self._process_regen(npc)
-            if npc.pending_exact_move is None:
+            if npc.teleport_jump is None:
                 self._process_wander(npc)
 
     def post_tick(self):

@@ -2,7 +2,7 @@ import { applyNpcBlocksBinary } from "../OsrsClient.js";
 
 // Server tile and sequence state for ordinary NPCs in the observer's root world.
 import { stepNpcSequenceTrack } from "../../render/render/anim/npc2.js";
-import { applyNpcUpdate } from "../movement/NpcMovementSync.js";
+import { applyNpcReadd, applyNpcUpdate } from "../movement/NpcMovementSync.js";
 const spawnDirection = [6, 5, 3, 0, 1, 2, 4, 7];
 
 export class NpcEcs {
@@ -15,11 +15,17 @@ export class NpcEcs {
     applyNpcInfoFrame(frame, receivedAt, tick) {
         for (const id of frame.removals) this.actors.delete(id);
         for (const n of frame.spawns) {
-            const actor = this.actors.get(n.npcId) ?? { interactionIndex: -1 };
+            const existing = this.actors.get(n.npcId);
+            if (existing) {
+                applyNpcReadd(existing, n);
+                existing.exactMove = undefined;
+                continue;
+            }
+            const actor = { interactionIndex: -1 };
             Object.assign(actor, { baseType: n.typeId, x: n.tileX, z: n.tileY,
                 exactMove: undefined, faceTile: undefined, faceAngle: undefined, instantFaceAngle: undefined,
-                spawn: frame.updateBlocks.get(n.npcId)?.exactMove ? actor.spawn ?? {} : {},
-                steps: [], stepId: actor.stepId ?? 0, level: n.level, rotation: n.rot, direction: spawnDirection[n.rot >> 8] });
+                spawn: {},
+                steps: [], stepId: 0, level: n.level, rotation: n.rot, direction: spawnDirection[n.rot >> 8] });
             this.actors.set(n.npcId, actor);
         }
         for (const { npcId, directions, traversals } of frame.movements) {
