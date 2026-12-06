@@ -233,8 +233,15 @@ function initWorker(cache, instances, textureIds) {
     sceneryTracks.clear();
     npcInstances = instances;
     const modelLoader = cache && new IndexModelLoader(new CacheIndex(7, cache[7]));
-    workerState.sceneBuilder = cache?.[5] && new SceneBuilder(new MapFileLoader(new CacheIndex(5, cache[5])), new ArchiveLocTypeLoader(), new LocModelLoader(modelLoader));
-    npcAnimLoader = new DynamicNpcAnimLoader(cache ? createCacheAnimationLoaders(cache) : undefined, transparentTextures);
+    const animationLoaders = cache && createCacheAnimationLoaders(cache);
+    const seqTypeLoader = new GroupCache(async id => {
+        const response = await fetch(`/scene/player/seq/${id}.json`);
+        if (response.status === 404) return;
+        if (!response.ok) throw new Error(`Sequence ${id}: HTTP ${response.status}`);
+        return response.json();
+    }, 256);
+    workerState.sceneBuilder = cache?.[5] && new SceneBuilder(new MapFileLoader(new CacheIndex(5, cache[5])), new ArchiveLocTypeLoader(), new LocModelLoader(modelLoader, { ...animationLoaders, seqTypeLoader }));
+    npcAnimLoader = new DynamicNpcAnimLoader(animationLoaders, transparentTextures);
     npcModelLoader = cache ? new NpcModelLoader(modelLoader) : undefined;
 }
 

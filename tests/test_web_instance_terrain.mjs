@@ -281,7 +281,7 @@ test("resolved rest models use the selected gate, parent footprint and map heigh
     const entities = [44598,1,3].map(id => new LocEntity(id,0,0,1,4,5,id === 3 ? 52 : -1,true));
     scene.locations = entities.map(entity => ({models: [entity]}));
     const requests = [];
-    const locModelLoader = {getModelAnimated(type, shape, rotation, seqId, frame, contour) {
+    const locModelLoader = {seqTypeLoader: {get: () => undefined}, getModelAnimated(type, shape, rotation, seqId, frame, contour) {
         requests.push([type.id, shape, rotation, seqId, frame, contour.entityX, contour.entityY]);
         assert.equal(contour.heightMap,scene.tileHeights[1]);
         return {verticesCount: 3};
@@ -308,4 +308,27 @@ test("diagonal rest poses rotate a detached lit mesh once per request", async ()
     assert.notEqual(second.verticesX,first.verticesX);
     assert.equal(source.verticesX[0],128);
     assert.ok(first.faceColors1 instanceof Int32Array);
+});
+
+test("instance placements bake one ordered frame group and append the non-looping rest pose", async () => {
+    const { LocEntity } = await import("../web/rs/scene/entity/LocEntity.js");
+    const { addLocEntities } = await import("../web/render/loader/SdMapDataLoader.js");
+    const make = (x, rotation) => ({models: [new LocEntity(42,10,rotation,0,x,3,478,true)]});
+    const scene = {locations: [make(1,1),make(2,1),make(3,2)]};
+    const requests = [];
+    const builder = {
+        locTypeLoader: {load: id => ({id,seqId:478,models:{10:[123]}})},
+        locModelLoader: {
+            seqTypeLoader: {get: () => ({frameIds:[100,101],frameLengths:[4,7],frameStep:-1})},
+            getModelAnimated(type, shape, rotation, seqId, index) {
+                requests.push([rotation,seqId,index]);
+                return {index};
+            },
+        },
+    };
+    await addLocEntities(scene,builder);
+    assert.deepEqual(requests,[[1,478,0],[1,478,1],[1,-1,0],[2,478,0],[2,478,1],[2,-1,0]]);
+    assert.deepEqual(scene.locAnimatedGroups.map(group => group.locs.length),[2,1]);
+    assert.equal(scene.locAnimatedGroups[0].anim.baseFrame,2);
+    assert.deepEqual(scene.locAnimatedGroups[0].anim.frameLengths,[4,7]);
 });

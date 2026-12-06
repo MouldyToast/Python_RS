@@ -82,11 +82,38 @@ function defaultLocSequence(type) {
     return type.seqId !== -1 ? type.seqId : type.randomSeqIds?.[0] ?? -1;
 }
 
+async function addLocAnimationFrames(loader, entity, type, signal) {
+    const sequence = await loader.seqTypeLoader.get(entity.seqId);
+    if (!sequence) return;
+    const count = sequence.skeletalId >= 0 ? sequence.skeletalDuration : sequence.frameIds?.length;
+    if (!count) return;
+    const frames = [];
+    let deadline = performance.now() + 8;
+    for (let frame = 0; frame < count; frame++) {
+        signal?.throwIfAborted();
+        frames.push(await loader.getModelAnimated(type, entity.type, entity.rotation, entity.seqId, frame));
+        if (performance.now() >= deadline) {
+            await new Promise(resolve => setTimeout(resolve, 0));
+            deadline = performance.now() + 8;
+        }
+    }
+    let baseFrame;
+    if (sequence.frameStep <= 0) {
+        const rest = await loader.getModelAnimated(type, entity.type, entity.rotation, -1, 0);
+        if (rest) {
+            baseFrame = frames.length;
+            frames.push(rest);
+        }
+    }
+    return { frames, baseFrame, frameLengths: sequence.frameLengths, frameStep: sequence.frameStep };
+}
+
 export async function addLocEntities(scene, builder, vars = {}, signal) {
     const loader = builder.locTypeLoader;
     scene.sceneModels = [];
     scene.doorSceneModels = [];
     const resolved = [];
+    const groups = new Map();
     for (const placement of scene.locations) {
         for (const entity of placement.models) {
             if (!(entity instanceof LocEntity)) continue;
@@ -131,10 +158,23 @@ export async function addLocEntities(scene, builder, vars = {}, signal) {
                         groundConforming: type.contourGroundType > 0, forceMerge: type.contourGroundType > 1});
                 }
             }
-            resolved.push({entity: animatedEntity, interactId: type.id, preparedOrigin: prepared === undefined
-                ? undefined : {tileX: entity.tileX, tileY: entity.tileY, shape: entity.type}});
+            const loc = {entity: animatedEntity, interactId: type.id, preparedOrigin: prepared === undefined
+                ? undefined : {tileX: entity.tileX, tileY: entity.tileY, shape: entity.type}};
+            resolved.push(loc);
+            if (!isDoor && animatedEntity.seqId !== -1 && type.models?.[entity.type]?.length) {
+                const key = [type.id, entity.type, entity.rotation, animatedEntity.seqId].join(",");
+                let group = groups.get(key);
+                if (!group) {
+                    const anim = await addLocAnimationFrames(builder.locModelLoader, animatedEntity, type, signal);
+                    if (!anim) continue;
+                    group = {anim, locs: []};
+                    groups.set(key, group);
+                }
+                group.locs.push(loc);
+            }
         }
     }
+    scene.locAnimatedGroups = [...groups.values()];
     return resolved;
 }
 

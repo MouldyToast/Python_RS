@@ -1,11 +1,15 @@
+import { copyAnimated, groupLabels } from "../../model/ModelAnimation.js";
+import { animateFrame } from "../../model/seq/FrameInterpolation.js";
 import { Model } from "../../model/Model.js";
 import { ModelData } from "../../model/ModelData.js";
 
 export class LocModelLoader {
-    constructor(modelLoader) {
+    constructor(modelLoader, animationLoaders = {}) {
+        Object.assign(this, animationLoaders);
         this.modelLoader = modelLoader;
         this.entityCache = new Map();
         this.modelCache = new Map();
+        this.animationBases = new WeakMap();
     }
 
     async getLocModelData(locType, type, rotation) {
@@ -60,7 +64,7 @@ export class LocModelLoader {
     }
 
     async getModelAnimated(locType, type, rotation, seqId, frame, contourGroundInfo) {
-        if (seqId !== -1 && frame !== -1) throw new Error("Location animation frames are not implemented");
+
         const key = (locType.id * 64 + type) * 8 + rotation;
         let model = this.modelCache.get(key);
         if (!model) {
@@ -70,6 +74,11 @@ export class LocModelLoader {
                 768 + (locType.contrast ?? 0), -50, -10, -50));
             this.modelCache.set(key, model);
             if (this.modelCache.size > 512) this.modelCache.delete(this.modelCache.keys().next().value);
+        }
+        if (seqId !== -1 && frame !== -1) {
+            const sequence = await this.seqTypeLoader.get(seqId);
+            if (!sequence) return;
+            model = await this.transformModel(model, sequence, frame, rotation);
         }
         if (type === 10 && rotation > 3) {
             model = Model.copyAnimated(model);
@@ -81,6 +90,60 @@ export class LocModelLoader {
             model = model.contourGround(locType.contourGroundType, locType.contourGroundParam,
                 heightMap, heightMapAbove, entityX, entityY, entityZ);
         }
+        return model;
+    }
+
+    async transformModel(base, sequence, frameIndex, rotation) {
+        const skeletal = sequence.skeletalId >= 0;
+        const frame = skeletal
+            ? (await this.skeletalSeqLoader.load(sequence.skeletalId))?.frameAt(frameIndex)
+            : await this.seqFrameLoader.load(sequence.frameIds[frameIndex]);
+        if (!frame) return Model.copyAnimated(base);
+        const turn = rotation & 3;
+        // A cached base is keyed by orientation. Prepare the inverse-rotated
+        // animation groups once, then copy their coordinates for each frame.
+        let animationBase = this.animationBases.get(base);
+        if (!animationBase) {
+            const bind = Model.copyAnimated(base);
+            if (turn) bind.rotate((4 - turn) * 512);
+            const vertices = new Float64Array(bind.verticesCount * 3);
+            for (let i = 0; i < bind.verticesCount; i++) {
+                vertices.set([bind.verticesX[i], bind.verticesY[i], bind.verticesZ[i]], i * 3);
+            }
+            const faces = new Int32Array(bind.faceCount * 4);
+            for (let i = 0; i < bind.faceCount; i++) faces[i * 4 + 3] = bind.faceColors[i];
+            const boneWeights = bind.animMayaGroups?.map((bones, i) =>
+                Array.from(bones ?? [], (bone, j) => [bone, bind.animMayaScales[i][j]]));
+            const mesh = {vertices, faces, boneWeights, faceAlphas: Array.from(bind.faceAlphas ?? [], a => a & 255)};
+            animationBase = {mesh, vertexLabels: groupLabels(bind.vertexSkins), faceLabels: groupLabels(bind.faceSkins)};
+            this.animationBases.set(base, animationBase);
+        }
+        const pose = copyAnimated(animationBase, false);
+        if (skeletal) pose.animateSkeletal(frame);
+        else animateFrame(pose, frame);
+        const posed = pose.finish();
+        const model = Model.copyAnimated(base);
+        for (let i = 0; i < model.verticesCount; i++) {
+            model.verticesX[i] = skeletal ? Math.round(posed.vertices[i * 3]) : posed.vertices[i * 3];
+            model.verticesY[i] = skeletal ? -Math.round(-posed.vertices[i * 3 + 1]) : posed.vertices[i * 3 + 1];
+            model.verticesZ[i] = skeletal ? -Math.round(-posed.vertices[i * 3 + 2]) : posed.vertices[i * 3 + 2];
+        }
+        if (pose.faceAlphas.length) model.faceAlphas = Int8Array.from(pose.faceAlphas);
+        if (posed.faces !== animationBase.mesh.faces) {
+            model.faceColors = model.faceColors.slice();
+            for (const field of ["faceColors1","faceColors2","faceColors3"]) model[field] = model[field].slice();
+            for (let i = 0; i < model.faceCount; i++) {
+                const color = model.faceColors[i] = posed.faces[i * 4 + 3];
+                if ((model.faceTextures?.[i] ?? -1) !== -1 || model.faceColors3[i] === -2) continue;
+                const fields = model.faceColors3[i] === -1 ? ["faceColors1"] : ["faceColors1","faceColors2","faceColors3"];
+                for (const field of fields) {
+                    const light = model[field][i] >> 17;
+                    model[field][i] = (light << 17) | (color & 0xff80) |
+                        Math.max(2, Math.min(126, ((color & 127) * light) >> 7));
+                }
+            }
+        }
+        if (turn) model.rotate(turn * 512);
         return model;
     }
 

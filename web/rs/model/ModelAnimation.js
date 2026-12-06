@@ -41,13 +41,14 @@ export function copyAnimated(base, fractionalAnimation = true) {
     }
 
     return {
+        faceAlphas,
         resetAnimateOrigin() { ox = oy = oz = 0; },
         // TSPS Model.animateSkeletal blends bone matrices before moving a vertex.
         animateSkeletal({ matrices, alphas }) {
             const boneWeights = mesh.boneWeights ?? [];
             for (let index = 0; index < boneWeights.length; index++) {
                 const weights = boneWeights[index];
-                if (!weights.length) continue;
+                if (!weights?.length) continue;
                 const offset = index * 3;
                 const x = vertices[offset], y = -vertices[offset + 1], z = -vertices[offset + 2];
                 let px = 0, py = 0, pz = 0;
