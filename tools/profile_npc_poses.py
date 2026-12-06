@@ -33,7 +33,7 @@ async def observe(route):
             if (probe && npc.id === probe.slot && probe.start === undefined &&
                 (probe.phase === "idle" ||
                  (probe.phase === "walk" && npc.stepId !== visibleNpcs.get(npc.id)?.stepId) ||
-                 (probe.phase === "combat" && npc.action?.seqId === 5849))) {
+                 (probe.phase === "combat" && npc.action?.seqId === probe.attackSequence))) {
                 probe.start = receivedAt;
                 probe.type = npc.type;
                 probe.decoded = performance.now();
@@ -257,6 +257,8 @@ async def observe(route):
 
 
 async def profile(args):
+    npc_type, attack_sequence = (6593, 80) if args.lava_dragon else (2790, 5849)
+    trials = ("idle", "combat") if args.lava_dragon else ("idle", "walk", "combat", "warm-idle")
     prepare = NpcWorld.prepare_updates
     world = None
     command = None
@@ -270,16 +272,16 @@ async def profile(args):
         world = current
         if command == "idle":
             assert current._next_index == slot
-            current._spawn(2790, spawn_x, spawn_z, 0, stationary=True, face_direction=1536)
+            current._spawn(npc_type, spawn_x, spawn_z, 0, stationary=True, face_direction=1536)
         elif command == "walk":
             current.step_npc(current.get(slot), 1, 0)
         elif command == "pair":
             for index, delay in ((first_slot, 0), (slot, 8)):
                 actor = current.get(index)
-                actor.anim_id = 5849
+                actor.anim_id = attack_sequence
                 actor.anim_delay = delay
         elif command == "combat":
-            current.get(slot).anim_id = 5849
+            current.get(slot).anim_id = attack_sequence
         command = None
         return prepare(current)
 
@@ -325,12 +327,12 @@ async def profile(args):
                 await page.wait_for_selector("#session:visible", timeout=120000)
                 first_slot = slot = world._next_index
                 misses = []
-                for trial in ("idle", "walk", "combat", "warm-idle"):
+                for trial in trials:
                     phase = "idle" if trial == "warm-idle" else trial
                     if trial == "warm-idle":
                         slot = world._next_index
                     await page.evaluate("probe => window.poseProbe = probe",
-                                        {"slot": slot, "phase": phase, "crossSquare": args.cross_square})
+                                        {"slot": slot, "phase": phase, "attackSequence": attack_sequence, "crossSquare": args.cross_square})
                     command = phase
                     try:
                         async with asyncio.timeout(30):
@@ -401,4 +403,8 @@ if __name__ == "__main__":
     parser.add_argument("--paired-combat", action="store_true", help="check two visible cows attacking eight client cycles apart")
     parser.add_argument("--cross-square", action="store_true", help="walk the cow across the 3199/3200 boundary")
     parser.add_argument("--port", type=int, default=8091)
-    asyncio.run(profile(parser.parse_args()))
+    parser.add_argument("--lava-dragon", action="store_true", help="check textured idle and melee draws for NPC 6593")
+    args = parser.parse_args()
+    if args.lava_dragon and (args.paired_combat or args.cross_square):
+        parser.error("--lava-dragon uses a single stationary attacker")
+    asyncio.run(profile(args))

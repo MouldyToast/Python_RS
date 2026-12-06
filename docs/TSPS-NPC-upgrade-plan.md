@@ -21,3 +21,7 @@ Live timing is acceptable. Reopen queue profiling for a reproducible slowdown. H
 Run relevant tests for each change. Use a visible-draw probe for a draw or timing claim. Repeat transformed-player actions and animated scenery when changing shared loaders, residency or square ownership. Update the affected checkbox or narrow its remaining acceptance condition, then push verified changes to `rev243_WebGL`.
 
 The previous plan contains the completed implementation record, profiler commands, full timing traces and regression cases. The checkpoint at `ea51922e` passed 107 JavaScript and 72 Python tests. [Archived plan and evidence](https://github.com/MouldyToast/Python_RS/blob/ea51922e9bfce1182c502eab93a5fa65348306ef/docs/TSPS-NPC-upgrade-plan.md)
+
+### Running a visible-draw check
+
+Open **Actions → WebGL visible draw → Run workflow**, select `rev243_WebGL` and choose the NPC scenario. From an authenticated CLI, run `gh workflow run webgl-visible-draw.yml --ref rev243_WebGL -f scenario=lava-dragon`. GitHub prepares Chromium and cache 2777, starts an isolated server and logs in with a fresh browser profile. The default checks Lava dragon 6593 idle and melee. The cow, paired-combat and cross-square options exercise the existing movement and combat probes. A missing visible pose fails the job. Download the profiler log from the run artifacts.
