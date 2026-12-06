@@ -36,12 +36,12 @@ export function actorHeading(actor, now) {
     return actor.turnFrom + actor.turn * progress;
 }
 
-function turnActor(previous, desired, now, speed, reducedMotion) {
+function turnActor(previous, desired, now, speed) {
     const turnFrom = actorHeading(previous, now);
     const heading = speed > 0 ? desired : turnFrom;
     const difference = heading - turnFrom;
     const turn = Math.atan2(Math.sin(difference), Math.cos(difference));
-    const duration = !reducedMotion && speed > 0
+    const duration = speed > 0
         ? Math.abs(turn) / (TURN_RATE * speed) : 0;
     return { heading, turnFrom, turn, turnStarted: now, turnEnds: now + duration };
 }
@@ -55,8 +55,8 @@ function updateAppearance(previous, { equipment, design, npcTransformationId, an
 }
 
 // PlayerSyncManager applies an idle face direction immediately and queues a moving one.
-export function movePlayer(previous, next, now, reducedMotion) {
-    const actor = moveActor(previous, next, now, reducedMotion);
+export function movePlayer(previous, next, now) {
+    const actor = moveActor(previous, next, now);
     if (!previous || previous.level !== next.level) {
         actor.heading = -(next.orientation ?? 0) * Math.PI / 1024;
         return actor;
@@ -67,7 +67,7 @@ export function movePlayer(previous, next, now, reducedMotion) {
 }
 
 // PlayerMovementSync and PlayerEcs sample the interaction target each client cycle.
-export function updateInteractionRotation(player, npcs, now, reducedMotion) {
+export function updateInteractionRotation(player, npcs, now) {
     if (isForcedMovementActive(player, now)) return;
     const cycle = Math.floor(now / 20);
     if (player.facingCycle === cycle) return;
@@ -88,10 +88,10 @@ export function updateInteractionRotation(player, npcs, now, reducedMotion) {
     if (desired === undefined) return;
     const heading = -desired * Math.PI / 1024;
     if (heading === player.heading) return;
-    Object.assign(player, turnActor(player, heading, now, 32, reducedMotion));
+    Object.assign(player, turnActor(player, heading, now, 32));
 }
 
-export function moveActor(previous, next, now, reducedMotion) {
+export function moveActor(previous, next, now) {
     if (next.forcedMovement) {
         if (previous?.forcedMove?.id === next.forcedMovement.id) {
             return updateAppearance(previous, next);
@@ -120,8 +120,7 @@ export function moveActor(previous, next, now, reducedMotion) {
     }
 
     const moveHeading = Math.atan2(dx, -dz);
-    const facing = turnActor(previous, moveHeading, now, speed, reducedMotion);
-    if (reducedMotion) return { ...next, ...facing, ends: now };
+    const facing = turnActor(previous, moveHeading, now, speed);
     const gaitSince = previous.gait === gait && now <= previous.ends + 100 ? previous.gaitSince : now;
     return { ...next, gait, gaitSince, moveHeading, ...facing, from: actorPosition(previous, now),
         started: now, ends: now + STEP_DURATION_MS + MOVEMENT_JITTER_MARGIN_MS };

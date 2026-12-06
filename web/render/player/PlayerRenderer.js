@@ -244,7 +244,7 @@ export function createPlayerRenderer({
         resolveRenderableAppearance,
         npcActions,
         seqTypeLoader,
-        preparePoses(players, now, animate) {
+        preparePoses(players, now) {
             const result = new Map();
             const groups = new Map();
             for (const player of players) {
@@ -254,7 +254,7 @@ export function createPlayerRenderer({
                     : getCacheKey(player);
                 sampledAppearance.set(player.id, { name: player.name, wornKey: getCacheKey(player), key });
                 const base = resolveRenderableAppearance(player, key);
-                const sample = animate ? animationController.sample(player, now, action) : undefined;
+                const sample = animationController.sample(player, now, action);
                 const group = drawGroup(base, sample);
                 if (!group) {
                     if (base) result.set(player, base);

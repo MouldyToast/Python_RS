@@ -20,7 +20,15 @@ The Python transport serves the native unpacked group payload with its DAT2 chun
 
 Cache 2777 comparison through the HTTP routes covered 96 legacy frames from nine sequences including unarmed locomotion, combat and equipment-specific tracks. Sixteen skeletal sequences matched the existing decoder on bone curves, alpha curves and matrices at the start, midpoint and end. Two independent worker threads using the old and new transports produced identical geometry bytes for two poses each on NPCs 2790 and 497. These checks did not measure player first-visible-draw latency.
 
-**Resume with the player browser verification below and worker model cache access.** NPC bind models still arrive as decoded model JSON. Follow the pinned model loader and sparse cache ownership before moving on to populated-square static bundles.
+### Player movement and poses under reduced motion
+
+The pinned TSPS client applies the OS reduced-motion query in sidebar CSS. Its in-world player draw and movement paths keep sampling animation. Python_RS had also applied the query to player rotation, step interpolation and pose selection. Removing those world-scene conditions lets local and nearby players retain their normal movement and action tracks under either preference.
+
+Run `python -m tools.profile_player_poses --cache .runelite-offline/cache --motion reduce` from the repository root with Python Playwright and Chromium installed. Use `--chromium PATH` for an installed executable and `--motion no-preference` for the other setting. Like the NPC profiler, this starts a development server and creates a test account. It sends normal walk clicks, sets the test player's run toggle for the run leg and queues sequence 422 on the server for attack playback. Each visible result requires a sampled pose for the requested sequence, a matching GPU row or CPU buffer on the local player's draw call and a positive WebGL occlusion query. Movement and action timing starts at the corresponding browser tick receipt. Idle starts when the probe is armed after login.
+
+One cache-2777 Chromium 158/SwiftShader run at 640 × 480 with reduced motion confirmed idle 808 (4 ms), walk 819 (946 ms), run 824 (115 ms) and attack 422 (553 ms). These are individual draws with a fresh browser context. A default-preference trial missed a visible walk before the player returned to idle. A separate default-preference run confirmed all four local poses (74, 710, 295 and 423 ms respectively). The reduced-motion fix restores pose selection; first-use timing still needs investigation.
+
+**Resume with the player browser cases below and worker model cache access.** Extend the visible-draw check to a nearby observer, equipment changes, blocking and skilling. For intermittent first-use delays, distinguish time before the first pose request, group readiness and the next visible draw. NPC bind models still arrive as decoded model JSON. Follow the pinned model loader and sparse cache ownership before moving on to populated-square static bundles.
 
 ### Start before login: cache and renderer preparation
 

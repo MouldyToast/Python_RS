@@ -110,7 +110,7 @@ test("a streaming frame draws the new rest mesh, then shares a GPU or requested 
     const local = { id: 0, name: "Local", equipment: "first" };
     const remote = { id: 1, name: "Remote", equipment: "first" };
     const players = new Map([[1, remote]]);
-    const draw = (now, actors = [local, remote]) => renderer.preparePoses(actors, now, true);
+    const draw = (now, actors = [local, remote]) => renderer.preparePoses(actors, now);
     renderer.update(local, players);
     await finish("first");
     const base = renderer.resolveRenderableAppearance(local);
@@ -170,7 +170,7 @@ test("skeletal movement samples stream independently and share their CPU geometr
     const remote = { id: 1, name: "Remote", equipment: "first", anim };
     renderer.update(local, new Map([[1, remote]]));
     await finish("first", { ...mesh, boneWeights: [[[0, 255]], [[0, 127], [1, 128]], []] });
-    const draw = now => renderer.preparePoses([local, remote], now, true);
+    const draw = now => renderer.preparePoses([local, remote], now);
     const base = renderer.resolveRenderableAppearance(local);
     draw(0);
     await new Promise(resolve => setImmediate(resolve));
@@ -209,7 +209,7 @@ test("skeletal movement samples stream independently and share their CPU geometr
 });
 
 test("action hand models respect delay, cancellation and late base completion for both players", async t => {
-    t.mock.method(globalThis, "fetch", async () => Response.json({
+    t.mock.method(globalThis, "fetch", async url => Response.json(url.includes("/frames/") ? { frames: {}, bases: {} } : {
         frameIds: [1], frameLengths: [4], frameStep: 0, maxLoops: null,
         leftHandItem: 0, rightHandItem: 815,
     }));
@@ -219,7 +219,7 @@ test("action hand models respect delay, cancellation and late base completion fo
     const action = { stamp: 1, seqId: 621, delay: 1, age: 0 };
     const actors = [0, 1].map(id => ({ id, name: String(id), equipment, action }));
     const update = () => renderer.update(actors[0], new Map([[1, actors[1]]]));
-    const appearances = now => Array.from(renderer.preparePoses(actors, now, false).values(), model => model.appearance);
+    const appearances = now => Array.from(renderer.preparePoses(actors, now).values(), model => model.appearance);
     update();
     await finish(equipment);
     appearances(0);
@@ -267,7 +267,7 @@ test("transformed players animate server actions on the NPC base and ignore hand
     const { renderer, finish, requests, uploads } = rendererFixture();
     const players = [0, 1].map(id => ({ id, npcTransformationId: 3010, anim: [-1],
         action: { stamp: 1, seqId: 422, delay: 0, age: 0 } }));
-    const draw = () => renderer.preparePoses(players, 0, true);
+    const draw = () => renderer.preparePoses(players, 0);
     renderer.update(players[0], new Map([[1, players[1]]]));
     await finish("npc-3010");
     for (let i = 0; i < 2; i++) {

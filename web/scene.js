@@ -674,8 +674,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
 
     const controls = installOrbit(canvas, scheduleDraw);
     let view;
-    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
-    let local = movePlayer(undefined, position, performance.now(), reducedMotion.matches);
+    let local = movePlayer(undefined, position, performance.now());
     let disposed = false;
     let players = new Map();
     let npcs = new Map();
@@ -995,8 +994,8 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
 
     function draw(now) {
         advanceNpcs(now);
-        updateInteractionRotation(local, npcs, now, reducedMotion.matches);
-        for (const player of players.values()) updateInteractionRotation(player, npcs, now, reducedMotion.matches);
+        updateInteractionRotation(local, npcs, now);
+        for (const player of players.values()) updateInteractionRotation(player, npcs, now);
         const position = actorPosition(local, now);
         const x = position.x - baseX, z = position.z - baseZ;
         const y = groundY(position.x, position.z, footprintHalf(playerFootprint(local, now)));
@@ -1068,7 +1067,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
         }
         gl.disable(gl.CULL_FACE);
         const visiblePlayers = [...players.values()].filter(player => player.level === level);
-        const playerModels = playerRenderer.preparePoses([local, ...visiblePlayers], now, !reducedMotion.matches);
+        const playerModels = playerRenderer.preparePoses([local, ...visiblePlayers], now);
         const localModel = playerModels.get(local);
         if (localModel) {
             drawActor(local, now, undefined, localModel.buffer, localModel.count,
@@ -1138,7 +1137,6 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
         canvas.height = Math.max(1, Math.round(canvas.clientHeight * ratio));
         scheduleDraw();
     };
-    reducedMotion.addEventListener("change", scheduleDraw, { signal });
     resize();
     const observer = new ResizeObserver(resize);
     observer.observe(canvas);
@@ -1156,7 +1154,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
             return next.level === level;
         },
         update(next, now = performance.now()) {
-            const updated = movePlayer(local, next, now, reducedMotion.matches);
+            const updated = movePlayer(local, next, now);
             const changed = updated !== local;
             local = updated;
             playerRenderer.update(local, players);
@@ -1173,7 +1171,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
             const next = new Map(visible.map(player => {
                 const previous = players.get(player.id);
                 const same = previous?.name === player.name ? previous : undefined;
-                return [player.id, movePlayer(same, player, now, reducedMotion.matches)];
+                return [player.id, movePlayer(same, player, now)];
             }));
             const changed = next.size !== players.size ||
                 [...next].some(([id, actor]) => players.get(id) !== actor);
