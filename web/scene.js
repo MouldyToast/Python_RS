@@ -1165,7 +1165,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
     resize();
     const observer = new ResizeObserver(resize);
     observer.observe(canvas);
-    const instanceHost = { workerPool: worker };
+    const instanceHost = { workerPool: worker, sceneryVars };
     playerRenderer.update(local, players);
     mapManager.update(position);
     return {
@@ -1190,7 +1190,12 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
         },
         updateScenery(vars) {
             if (vars === sceneryVars) return;
-            sceneryVars = vars;
+            sceneryVars = instanceHost.sceneryVars = vars;
+            if (instanceHost.instance) {
+                const {templateChunks, regionX, regionY} = instanceHost.instance;
+                void loadInstanceScene(instanceHost, templateChunks, regionX, regionY)
+                    .catch(error => console.warn("Could not refresh instance scenery", error));
+            }
             mapManager.update(local, true);
         },
         updatePlayers(visible, now = performance.now()) {

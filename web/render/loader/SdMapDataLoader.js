@@ -1,3 +1,5 @@
+import { LocEntity } from "../../rs/scene/entity/LocEntity.js";
+import { preparedLocSequence } from "../../rs/scene/LocPacketAnimation.js";
 import { getMapSquareId } from "../../rs/map/MapFileIndex.js";
 import { npcOwnerMapId } from "../npc/NpcRenderTemplate.js";
 import { TILE_FACES } from "../../floor.js";
@@ -75,7 +77,40 @@ export function createNpcRenderBundles(instances, models) {
     return Array.from(grouped.values());
 }
 
-// The instance build currently produces terrain fields for the geometry stage.
+function defaultLocSequence(type) {
+    return type.seqId !== -1 ? type.seqId : type.randomSeqIds?.[0] ?? -1;
+}
+
+export function addLocEntities(scene, loader, vars = {}) {
+    const resolved = [];
+    for (const placement of scene.locations) {
+        for (const entity of placement.models) {
+            if (!(entity instanceof LocEntity)) continue;
+            const parent = loader.load(entity.id);
+            let type = parent;
+            let animatedEntity = entity;
+            if (parent.transforms) {
+                type = parent.transform(vars, loader);
+                if (!type) continue;
+                const source = defaultLocSequence(type) !== -1 ? type : parent;
+                animatedEntity = new LocEntity(entity.id, entity.type, entity.rotation, entity.level,
+                    entity.tileX, entity.tileY, entity.seqOverride ?? defaultLocSequence(source),
+                    entity.seqRandomStartOverride ?? source.seqRandomStart,
+                    entity.seqOverride, entity.seqRandomStartOverride);
+            }
+            const prepared = animatedEntity.seqId === -1 && entity.seqOverride === undefined
+                ? preparedLocSequence(entity.id, entity.type) : undefined;
+            if (prepared !== undefined) {
+                animatedEntity = new LocEntity(entity.id, entity.type, entity.rotation, entity.level,
+                    entity.tileX, entity.tileY, prepared, false);
+            }
+            resolved.push({entity: animatedEntity, interactId: type.id, preparedOrigin: prepared === undefined
+                ? undefined : {tileX: entity.tileX, tileY: entity.tileY, shape: entity.type}});
+        }
+    }
+    return resolved;
+}
+
 export class SdMapDataLoader {
     async load(state, input, signal) {
         const steps = state.sceneBuilder.buildInstanceSceneSteps(input.instance.templateChunks, signal);
@@ -83,7 +118,11 @@ export class SdMapDataLoader {
         for (;;) {
             signal?.throwIfAborted();
             const step = await steps.next();
-            if (step.done) return step.value;
+            if (step.done) {
+                const scene = step.value;
+                scene.locEntities = addLocEntities(scene, state.sceneBuilder.locTypeLoader, input.sceneryVars);
+                return scene;
+            }
             if (performance.now() >= deadline) {
                 await new Promise(resolve => setTimeout(resolve, 0));
                 deadline = performance.now() + 8;

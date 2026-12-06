@@ -125,6 +125,7 @@ ASSETS = {
     "/rs/scene/LocPacketAnimation.js": ("rs/scene/LocPacketAnimation.js", "text/javascript; charset=utf-8"),
     "/rs/model/Model.js": ("rs/model/Model.js", "text/javascript; charset=utf-8"),
     "/rs/config/loctype/LocModelLoader.js": ("rs/config/loctype/LocModelLoader.js", "text/javascript; charset=utf-8"),
+    "/rs/config/loctype/LocType.js": ("rs/config/loctype/LocType.js", "text/javascript; charset=utf-8"),
     "/rs/config/loctype/LocTypeLoader.js": ("rs/config/loctype/LocTypeLoader.js", "text/javascript; charset=utf-8"),
     "/rs/map/MapFileLoader.js": ("rs/map/MapFileLoader.js", "text/javascript; charset=utf-8"),
     "/rs/map/MapFileIndex.js": ("rs/map/MapFileIndex.js", "text/javascript; charset=utf-8"),

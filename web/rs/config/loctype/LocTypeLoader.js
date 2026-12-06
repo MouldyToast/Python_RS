@@ -1,3 +1,5 @@
+import { LocType } from "./LocType.js";
+
 // Cache 2777 location definitions are decoded from config archive 6 by the cache server.
 export class ArchiveLocTypeLoader {
     async init(signal) {
@@ -8,6 +10,6 @@ export class ArchiveLocTypeLoader {
     }
 
     load(id) {
-        return { sizeX: 1, sizeY: 1, seqId: -1, seqRandomStart: true, ...this.types[id] };
+        return new LocType(id, this.types[id]);
     }
 }

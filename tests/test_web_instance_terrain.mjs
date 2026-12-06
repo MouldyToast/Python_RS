@@ -228,3 +228,38 @@ test("Scene.light visits tile order, hides same-plane seam faces and retains upp
     assert.equal(side.mergedNormals[0].magnitude, 2);
     for (const key of [0,1]) assert.ok(corner.staticModels.get(key).faceColors3[0] >= 0);
 });
+
+test("instance loader resolves the observer's multiloc and preserves sequence provenance", async () => {
+    const { ArchiveLocTypeLoader } = await import("../web/rs/config/loctype/LocTypeLoader.js");
+    const { LocEntity } = await import("../web/rs/scene/entity/LocEntity.js");
+    const types = new ArchiveLocTypeLoader();
+    types.types = {
+        // Cache 2777 maps varbit 607 to two variants with no sequence of their own.
+        34813: {transformVarbit: 607, transforms: [28914, 29090, -1], seqId: 2714},
+        10: {transformVarp: 12, transforms: [-1, 11], seqId: 20},
+        11: {seqId: 21, seqRandomStart: false},
+    };
+    const resolve = async (id, seqOverride, sceneryVars) => {
+        const parent = types.load(id);
+        const scene = {locations: [{models: [new LocEntity(id, 10, 2, 1, 3, 4,
+            seqOverride ?? parent.seqId, true, seqOverride)]}]};
+        const builder = {locTypeLoader: types, async *buildInstanceSceneSteps() {return scene;}};
+        const {locEntities} = await new SdMapDataLoader().load({sceneBuilder: builder},
+            {instance: {templateChunks: []}, sceneryVars});
+        return locEntities;
+    };
+    for (const [value, target] of [[0,28914],[1,29090]]) {
+        const [resolved] = await resolve(34813, undefined, {varbits: {607: value}});
+        assert.equal(resolved.interactId, target);
+        assert.equal(resolved.entity.seqId, 2714);
+        assert.equal(resolved.entity.id, 34813);
+    }
+    assert.deepEqual(await resolve(34813, undefined, {varbits: {607: 2}}), []);
+    const [fallback] = await resolve(10, undefined, {varps: {12: 0}});
+    assert.deepEqual([fallback.interactId, fallback.entity.seqId, fallback.entity.seqRandomStart], [11,21,false]);
+    for (const seq of [-1,20]) assert.equal((await resolve(10, seq, {}))[0].entity.seqId, seq);
+    const [swing] = await resolve(23131, undefined, {});
+    assert.deepEqual([swing.entity.seqId,swing.entity.seqRandomStart], [497,false]);
+    assert.deepEqual(swing.preparedOrigin, {tileX:3,tileY:4,shape:10});
+    assert.equal((await resolve(23131,-1,{}))[0].preparedOrigin, undefined);
+});
