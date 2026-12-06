@@ -76,3 +76,18 @@ test("worker retries group 12 and shares decoded definitions across concurrent r
     assert.equal(await loader.get(124), undefined);
     assert.equal(requests, 2);
 });
+
+test("preloaded group 12 supports synchronous first pose and worker reads without a fetch", async t => {
+    const {Archive} = await import("../web/rs/cache/Archive.js");
+    const {CacheIndex} = await import("../web/rs/cache/CacheIndex.js");
+    t.mock.method(globalThis, "fetch", () => assert.fail("unexpected archive request"));
+    for (const storage of [ArrayBuffer, SharedArrayBuffer]) {
+        const record = Uint8Array.of(1, 0, 1, 0, 4, 0, 2, 0, 7, 0);
+        const group = new Uint8Array(new storage(record.length));
+        group.set(record);
+        const main = new ArchiveSeqTypeLoader(Archive.decode([819], group)).load(819);
+        assert.deepEqual(main.frameIds, [7 << 16 | 2]);
+        const index = new CacheIndex(2, {12: [819]}, {12: structuredClone(group)});
+        assert.deepEqual(await ArchiveSeqTypeLoader.fromIndex(index).get(819), main);
+    }
+});

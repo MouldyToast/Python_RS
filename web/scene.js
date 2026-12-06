@@ -9,6 +9,9 @@ import { initTextures } from "./render/render/textures/setup.js";
 import { resolveUnbatchedNpcGeometry } from "./render/render/anim/npc2.js";
 import { createPlayerDrawBatch } from "./render/player/PlayerDrawBatch.js";
 import { createCacheAnimationLoaders } from "./rs/model/seq/SeqFrameLoader.js";
+import { Archive } from "./rs/cache/Archive.js";
+import { CacheIndex } from "./rs/cache/CacheIndex.js";
+import { canUseSharedArrayBuffer } from "./game/Caches.js";
 import { ArchiveSeqTypeLoader } from "./rs/config/seqtype/SeqTypeLoader.js";
 import { createPlayerRenderer } from "./render/player/PlayerRenderer.js";
 import { createPlayerPoseTexture } from "./render/player/PlayerPoseTexture.js";
@@ -181,6 +184,7 @@ let rendererAssets;
 let seqTypeLoader;
 let cacheAnimationLoaders;
 let animationIndices;
+let sequenceGroup;
 let startupWorker;
 const startupPrograms = new WeakMap();
 
@@ -203,16 +207,23 @@ export async function prepareSceneClient(canvas, report) {
     let program;
     try {
         program = makeProgram(gl);
-        const [records, indices, assets] = await Promise.all([
-            manifest.source === "cache" ? readJson("/scene/player/sequence-archive.json") : undefined,
+        const [bytes, indices, assets] = await Promise.all([
+            manifest.source === "cache" ? CacheIndex.fetchGroup(2, 12) : undefined,
             manifest.source === "cache" ? readJson("/scene/player/animation-indices.json") : undefined,
             manifest.source === "cache" ? readJson("/scene/renderer-assets.json") : undefined,
         ]);
+        let group = bytes;
+        if (bytes && canUseSharedArrayBuffer()) {
+            group = new Uint8Array(new SharedArrayBuffer(bytes.byteLength));
+            group.set(bytes);
+        }
+        const sequences = group && new ArchiveSeqTypeLoader(Archive.decode(indices[2][12], group));
+        await worker.initCache(indices, [], manifest.transparentTextureIds, group);
         rendererAssets = assets;
-        await worker.initCache(indices, [], manifest.transparentTextureIds);
+        sequenceGroup = group;
         animationIndices = indices;
         cacheAnimationLoaders = indices && createCacheAnimationLoaders(indices);
-        seqTypeLoader = records && new ArchiveSeqTypeLoader(records);
+        seqTypeLoader = sequences;
     } catch (error) {
         if (program) gl.deleteProgram(program);
         worker.terminate();
@@ -236,7 +247,7 @@ export async function loadScene(canvas, position, signal, sceneryVars, npcEcs, c
     const z = Math.floor(position.z / 64);
     const manifest = clientManifest;
     const worker = startupWorker ?? createSceneWorker(signal);
-    if (!startupWorker) await worker.initCache(animationIndices, [], manifest.transparentTextureIds);
+    if (!startupWorker) await worker.initCache(animationIndices, [], manifest.transparentTextureIds, sequenceGroup);
     startupWorker = undefined;
     async function readSquare(mx, mz, required = false, requestSignal) {
         const entry = manifest.squares?.[`${mx},${mz}`];
