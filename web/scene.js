@@ -1034,6 +1034,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
         let animatedTextureVisible = false;
         let nextSceneryFrame = Infinity;
         const translucentDraws = [];
+        // Keep back-face culling enabled for terrain and actor draws.
         gl.enable(gl.CULL_FACE);
         const firstSquare = terrain.values().next().value;
         if (firstSquare) {
@@ -1079,7 +1080,6 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
             animatedTextureVisible ||= square.scrollBounds !== null &&
                 squareInFrustum(planes, square.scrollBounds, offsetX, offsetZ);
         }
-        gl.disable(gl.CULL_FACE);
         const nearbyPlayers = [...players.values()].filter(player => player.level === level);
         const playerX = position.x + 0.5, playerZ = position.z + 0.5;
         const visibleMaps = mapManager.collectRenderGridMapIds(eye[0] + baseX + 32, eye[2] + baseZ + 32, playerX, playerZ)
@@ -1115,14 +1115,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
             translucentDraws.sort((a, b) => b.depth - a.depth);
             gl.enable(gl.BLEND);
             gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-            let cullBackFaces = false;
             for (const { buffer, offsetX, offsetZ, start, count, draw, writeDepth } of translucentDraws) {
-                const scenery = draw === undefined;
-                if (scenery !== cullBackFaces) {
-                    if (scenery) gl.enable(gl.CULL_FACE);
-                    else gl.disable(gl.CULL_FACE);
-                    cullBackFaces = scenery;
-                }
                 if (draw) {
                     gl.depthMask(!!writeDepth);
                     draw();
@@ -1133,7 +1126,6 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
                     drawBuffer(buffer, count, start);
                 }
             }
-            if (cullBackFaces) gl.disable(gl.CULL_FACE);
             gl.disable(gl.BLEND);
         }
         return { animatedTextureVisible, interpolatingNpc, nextSceneryFrame };
