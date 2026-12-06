@@ -90,3 +90,46 @@ test("NPC follows both sides of a corner and glides across the map-square bounda
     assert.equal(actor.path.queue.length, 0);
     assert.deepEqual(actorPosition(actor, 680), {x: 65, z: 50});
 });
+
+test("an NPC attack blocks its existing path, completes offscreen and releases two queued steps", () => {
+    const base = {x: 0, z: 0, size: 1, rotation: 1536, turnSpeed: 32, stepId: 0, steps: []};
+    let npc = moveNpc(undefined, base, 0);
+    const steps = [1, 2].map(id => ({id, x:id, z:0, traversal:1}));
+    const type = {frameIds:[7], frameLengths:[2], frameStep:0, priority:0, precedenceAnimating:0};
+    npc = moveNpc(npc, {...base, x:2, stepId:2, steps, seqType:type,
+        action:{stamp:1, seqId:42, delay:0}}, 0);
+    updateNpcClient(npc, {}, new Map(), new Map(), 60);
+    assert.equal(npc.sequenceTrack, undefined);
+    assert.equal(npc.movementDelayCounter, 3);
+    assert.equal(npc.path.x, 64);
+    updateNpcClient(npc, {}, new Map(), new Map(), 80);
+    assert.equal(npc.path.x, 72);
+    assert.equal(npc.movementDelayCounter, 2);
+});
+
+test("a priority-one action cancels on enqueue before the same packet's replacement starts", () => {
+    const type = {frameIds:[7], frameLengths:[20], frameStep:0, priority:1, precedenceAnimating:2, forcedPriority:9};
+    const base = {x:0, z:0, rotation:0, turnSpeed:32, steps:[], stepId:0, seqType:type,
+        action:{stamp:1, seqId:10, delay:0}};
+    let npc = moveNpc(undefined, base, 0);
+    npc = moveNpc(npc, {...base, seqType:{...type, forcedPriority:1}, action:{stamp:2,seqId:11,delay:0}}, 0);
+    assert.equal(npc.sequenceTrack.seqId, 10);
+    npc = moveNpc(npc, {...base, x:1, stepId:1, steps:[{id:1,x:1,z:0,traversal:1}],
+        seqType:{...type, forcedPriority:1}, action:{stamp:3,seqId:11,delay:0}}, 0);
+    assert.equal(npc.sequenceTrack.seqId, 11);
+    assert.equal(npc.sequenceTrack.pathLength, 1);
+});
+
+test("delay one waits for the snapshotted path before a skeletal NPC action advances", () => {
+    const type = {skeletalId:7, skeletalDuration:3, frameStep:0, priority:2, precedenceAnimating:1};
+    const base = {x:0, z:0, rotation:1536, turnSpeed:0, steps:[], stepId:0, seqType:type};
+    let npc = moveNpc(undefined, base, 0);
+    npc = moveNpc(npc, {...base, x:1, stepId:1, steps:[{id:1,x:1,z:0,traversal:1}],
+        action:{stamp:1, seqId:10, delay:2}}, 0);
+    updateNpcClient(npc, {}, new Map(), new Map(), 620);
+    assert.deepEqual([npc.sequenceTrack.delay, npc.sequenceTrack.frame, npc.sequenceTrack.pathLength], [1,0,1]);
+    updateNpcClient(npc, {}, new Map(), new Map(), 640);
+    assert.deepEqual([npc.sequenceTrack.delay, npc.sequenceTrack.frame, npc.sequenceTrack.pathLength], [0,1,0]);
+    updateNpcClient(npc, {}, new Map(), new Map(), 680);
+    assert.equal(npc.sequenceTrack, undefined);
+});

@@ -1,10 +1,12 @@
 // Server tile and sequence state for ordinary NPCs in the observer's root world.
+import { stepNpcSequenceTrack } from "../../render/render/anim/npc2.js";
 import { applyNpcUpdate } from "../movement/NpcMovementSync.js";
 const spawnDirection = [6, 5, 3, 0, 1, 2, 4, 7];
 
 export class NpcEcs {
     constructor() {
         this.actors = new Map();
+        this.seqTypes = new Map();
     }
 
     applyNpcInfoFrame(frame, receivedAt, tick) {
@@ -35,10 +37,43 @@ export class NpcEcs {
             const actor = this.actors.get(entry.id);
             if (!actor || actor.baseType !== entry.baseType) continue;
             const action = actor.action;
-            visible.push({ ...entry, ...actor, action: action
-                ? { ...action, age: (now - action.receivedAt) / 20 }
-                : entry.action });
+            visible.push({ ...entry, ...actor, seqType: this.seqTypes.get((action ?? entry.action)?.seqId), action: action
+                ? { ...action, age: (now - action.receivedAt) / 20, receivedAt: now }
+                : entry.action && { ...entry.action, receivedAt: now } });
         }
         return visible;
     }
+}
+
+// Accept the extended block after this packet's movement has entered the queue.
+export function handleServerSequence(actor, startCycle) {
+    const event = actor.action;
+    if (!event || event.stamp === actor.sequenceStamp) return;
+    if (event.seqId >= 0 && !actor.seqType) return;
+    actor.sequenceStamp = event.stamp;
+    if (event.seqId < 0) {
+        actor.sequenceTrack = undefined;
+        return;
+    }
+    const type = actor.seqType;
+    const current = actor.sequenceTrack;
+    if (current?.seqId === event.seqId) {
+        const mode = type.replyMode ?? 2;
+        if (mode === 2) current.loops = 0;
+        if (mode !== 1) return;
+    } else if (current && (type.forcedPriority ?? 5) < (current.type.forcedPriority ?? 5)) {
+        return;
+    }
+    actor.sequenceTrack = { seqId: event.seqId, type, startCycle, delay: event.delay,
+        pathLength: current?.seqId === event.seqId ? current.pathLength : actor.path.queue.length,
+        frame: 0, animTick: 0, loops: 0 };
+    return true;
+}
+
+export function advanceSequence(actor, cycle) {
+    const track = actor.sequenceTrack;
+    if (!track || cycle <= track.startCycle) return;
+    if (track.delay === 1 && track.type.precedenceAnimating === 1 && track.pathLength > 0) return;
+    if (track.delay > 0) track.delay--;
+    if (!track.delay) stepNpcSequenceTrack(actor);
 }

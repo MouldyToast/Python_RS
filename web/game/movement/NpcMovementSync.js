@@ -34,16 +34,9 @@ function computeStepOrientation(dx, dz) {
     return Math.round(Math.atan2(-Math.sign(dx), -Math.sign(dz)) * 1024 / Math.PI) & 2047;
 }
 
-export function stepNpcMovement(actor, time) {
-    const path = actor.path;
-    path.fromX = path.x;
-    path.fromZ = path.z;
-    const step = path.queue[0];
-    if (!step) return;
-    const x = step.x - path.x, z = step.z - path.z;
-    step.rotation ??= computeStepOrientation(x, z);
+export function npcStepSpeed(actor, step) {
     let speed = 4;
-    const length = path.queue.length;
+    const length = actor.path.queue.length;
     if (actor.isClipped !== false) {
         if (step.rotation !== actor.rotation && !(actor.interactionIndex >= 0) && actor.turnSpeed) speed = 2;
         if (length > 2) speed = 6;
@@ -52,8 +45,31 @@ export function stepNpcMovement(actor, time) {
         if (length > 1) speed = 6;
         if (length > 2) speed = 8;
     }
+    if (length > 1 && actor.movementDelayCounter > 0) speed = 8;
     if (step.traversal === 2) speed *= 2;
     if (step.traversal === 0) speed >>= 1;
+    return speed;
+}
+
+export function stepNpcMovement(actor, time) {
+    const path = actor.path;
+    path.fromX = path.x;
+    path.fromZ = path.z;
+    const step = path.queue[0];
+    if (!step) {
+        actor.movementDelayCounter = 0;
+        return;
+    }
+    const track = actor.sequenceTrack;
+    if (track && !track.delay && (track.pathLength > 0 ? track.type.precedenceAnimating : track.type.priority) === 0) {
+        actor.movementDelayCounter = Math.min(255, (actor.movementDelayCounter ?? 0) + 1);
+        actor.ends = time;
+        return;
+    }
+    const x = step.x - path.x, z = step.z - path.z;
+    step.rotation ??= computeStepOrientation(x, z);
+    const speed = npcStepSpeed(actor, step);
+    if (path.queue.length > 1 && actor.movementDelayCounter > 0) actor.movementDelayCounter--;
     if (Math.max(Math.abs(x), Math.abs(z)) > 288) {
         path.x = step.x;
         path.z = step.z;
@@ -61,7 +77,10 @@ export function stepNpcMovement(actor, time) {
         path.x += Math.sign(x) * Math.min(speed, Math.abs(x));
         path.z += Math.sign(z) * Math.min(speed, Math.abs(z));
     }
-    if (path.x === step.x && path.z === step.z) path.queue.shift();
+    if (path.x === step.x && path.z === step.z) {
+        path.queue.shift();
+        if (track?.pathLength > 0) track.pathLength--;
+    }
     const active = path.queue[0];
     if (active) {
         active.rotation ??= computeStepOrientation(active.x - path.x, active.z - path.z);

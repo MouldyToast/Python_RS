@@ -12,23 +12,31 @@ def encode(data):
     return gzip.compress(json.dumps(data, separators=(",", ":")).encode(), compresslevel=3, mtime=0)
 
 
-def player_sequence(archives, sequence_id):
+def sequence_definition(archives, sequence_id):
     record = archives.sequences.get(sequence_id)
     if record is None:
         return None
     playback = {}
     frames, frame_step, max_loops, skeletal_id, duration = decode_sequence(record, playback)
+    movement_priority = 2 if "masks" in playback or "skeletalMasks" in playback else 0
+    playback.setdefault("precedenceAnimating", movement_priority)
+    playback.setdefault("priority", movement_priority)
     playback.update(frameStep=frame_step, maxLoops=max_loops)
     if skeletal_id >= 0:
-        return encode({**playback, "skeletalId": skeletal_id, "skeletalDuration": duration}) if duration > 0 else None
+        return {**playback, "skeletalId": skeletal_id, "skeletalDuration": duration} if duration > 0 else None
     if not frames or not frames[0]:
         return None
     lengths, files, groups = frames
-    return encode({
+    return {
         **playback,
         "frameLengths": lengths,
         "frameIds": [(group << 16) | file for group, file in zip(groups, files)],
-    })
+    }
+
+
+def player_sequence(archives, sequence_id):
+    definition = sequence_definition(archives, sequence_id)
+    return encode(definition) if definition else None
 
 
 def player_frame_map(cache, archives, group):

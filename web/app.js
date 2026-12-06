@@ -210,6 +210,9 @@ function handleGameMessage(message, remember) {
                 visiblePlayers = message.players.map(player => stampForcedMovement(player, receivedAt));
                 currentScene?.updatePlayers(visiblePlayers, receivedAt);
             }
+            for (const [id, definition] of Object.entries(message.npcSequences ?? {})) {
+                npcEcs.seqTypes.set(Number(id), definition);
+            }
             for (const packet of message.npcPackets ?? []) {
                 const bytes = Uint8Array.from(atob(packet.bytes), ch => ch.charCodeAt(0));
                 npcEcs.applyNpcInfoFrame(npcDecoder.decode(bytes, packet), receivedAt, message.tick);

@@ -1,3 +1,4 @@
+import { advanceSequence, handleServerSequence } from "../ecs/NpcEcs.js";
 import { actorPosition } from "../../scene_actor.js";
 import { applyPath, stepNpcMovement } from "./NpcMovementSync.js";
 import { computeFacingRotation, npcAddedRotation } from "../utils/rotation.js";
@@ -15,7 +16,19 @@ export function moveNpc(previous, next, now) {
     const continuing = previous && path === previous.path;
     if (!continuing) previous = undefined;
     const actor = { ...previous, ...next, path, ends: previous?.ends ?? now };
-    if (continuing && next.stepId !== previous.stepId) actor.started = now;
+    if (continuing && next.stepId !== previous.stepId) {
+        actor.started = now;
+        if (actor.sequenceTrack?.type.priority === 1) actor.sequenceTrack = undefined;
+    }
+    const cycle = Math.floor(now / 20);
+    const start = Math.floor((next.action?.receivedAt ?? now) / 20) - Math.floor(next.action?.age ?? 0);
+    if (handleServerSequence(actor, start)) {
+        for (let t = start + 1; t <= cycle && actor.sequenceTrack; t++) {
+            if (actor.sequenceTrack.delay === 1 && actor.sequenceTrack.pathLength &&
+                actor.sequenceTrack.type.precedenceAnimating === 1) break;
+            advanceSequence(actor, t);
+        }
+    }
     const angle = next.rotation;
     actor.interactionIndex = next.interactionIndex;
     actor.turnSpeed = next.turnSpeed;
@@ -38,6 +51,7 @@ export function updateNpcClient(actor, local, players, npcs, now) {
     for (let t = actor.rotationCycle + 1; t <= cycle; t++) {
         const time = t * 20;
         stepNpcMovement(actor, time);
+        advanceSequence(actor, t);
         let desired;
         if (target && target.level === actor.level) {
             const to = actorPosition(target, time);
@@ -51,7 +65,7 @@ export function updateNpcClient(actor, local, players, npcs, now) {
         }
         if (desired !== undefined) actor.targetRot = desired;
         actor.rotation = interpolateRotation(actor.rotation, actor.targetRot, actor.turnSpeed);
-        if ((actor.rotation === actor.targetRot || !actor.turnSpeed) &&
+        if (!actor.sequenceTrack && !actor.path.queue.length && (actor.rotation === actor.targetRot || !actor.turnSpeed) &&
             actor.path.fromX === actor.path.x && actor.path.fromZ === actor.path.z &&
             time >= actor.ends && time >= (target?.ends ?? 0) && time >= (target?.forcedMove?.end ?? 0)) break;
     }

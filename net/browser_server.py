@@ -79,6 +79,7 @@ ASSETS = {
     "/render/player/PlayerDrawBatch.js": ("render/player/PlayerDrawBatch.js", "text/javascript; charset=utf-8"),
     "/render/player/PlayerPoseTexture.js": ("render/player/PlayerPoseTexture.js", "text/javascript; charset=utf-8"),
     "/render/player/LabelPose.js": ("render/player/LabelPose.js", "text/javascript; charset=utf-8"),
+    "/render/render/anim/npc2.js": ("render/render/anim/npc2.js", "text/javascript; charset=utf-8"),
     "/render/render/anim/npc.js": ("render/render/anim/npc.js", "text/javascript; charset=utf-8"),
     "/render/player/PlayerRenderer.js": ("render/player/PlayerRenderer.js", "text/javascript; charset=utf-8"),
     "/render/WebGLMapSquare.js": ("render/WebGLMapSquare.js", "text/javascript; charset=utf-8"),
@@ -202,13 +203,14 @@ def browser_player_position(session, now, game=None, observer=None):
     return position
 
 
-async def relay_ticks(ws, native, session=None, game=None, selectors=None, previous_vars=None):
+async def relay_ticks(ws, native, session=None, game=None, selectors=None, previous_vars=None, npc_sequence=None):
     """Drain native output and let the page show a live server connection."""
     tick = 0
     world = level = 0
     base = getattr(native, "npc_build_base", None)
     origin = (0, 0)
     npc_packets = []
+    sent_sequences = set()
     while True:
         opcode, payload = await native.receive()
         if opcode == ServerProt.SET_ACTIVE_WORLD_V2[0]:
@@ -264,6 +266,12 @@ async def relay_ticks(ws, native, session=None, game=None, selectors=None, previ
                                 stamp, sequence, delay = action
                                 entry["action"] = {"stamp": stamp, "seqId": -1 if sequence == 65535 else sequence,
                                                    "delay": delay, "age": max(0, (now - stamp) * 50)}
+                                seq_id = entry["action"]["seqId"]
+                                if npc_sequence and seq_id >= 0 and seq_id not in sent_sequences:
+                                    definition = npc_sequence(seq_id)
+                                    if definition:
+                                        data.setdefault("npcSequences", {})[seq_id] = definition
+                                    sent_sequences.add(seq_id)
                             if npc_type.id != npc.type_id and npc_uses_parent_sequences(npc_type):
                                 entry["assetType"] = f"{npc_type.id}-{npc.type_id}"
                             if not npc.no_face_target and npc.target_index is not None:
@@ -332,7 +340,7 @@ async def relay_input(ws, native, session, game):
             await native.opobj3_v2(item.obj_id, item.x, item.z)
 
 
-async def handle_browser(ws, upstream_port, modulus, game=None, selectors=None):
+async def handle_browser(ws, upstream_port, modulus, game=None, selectors=None, npc_sequence=None):
     native = None
     tasks = set()
     try:
@@ -360,7 +368,7 @@ async def handle_browser(ws, upstream_port, modulus, game=None, selectors=None):
                     else {"x": x, "z": z, "level": level})
         await send(ws, "login_ok", username=username, position=position,
                    walking=session is not None, sceneryVars=initial_vars)
-        tasks = {asyncio.create_task(relay_ticks(ws, native, session, game, selectors, initial_vars)),
+        tasks = {asyncio.create_task(relay_ticks(ws, native, session, game, selectors, initial_vars, npc_sequence)),
                  asyncio.create_task(relay_input(ws, native, session, game))}
         done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
         for task in done:
@@ -385,6 +393,8 @@ def npc_movement_sequences(npc):
         ("idle", npc.ready_anim), ("walk", npc.walk_anim), ("run", npc.run_anim),
         ("walkBack", npc.walk_back_anim), ("walkLeft", npc.walk_left_anim), ("walkRight", npc.walk_right_anim),
         ("runBack", npc.run_turn_back_anim), ("runLeft", npc.run_turn_left_anim), ("runRight", npc.run_turn_right_anim),
+        ("crawl", npc.crawl_anim), ("crawlBack", npc.crawl_turn_back_anim),
+        ("crawlLeft", npc.crawl_turn_left_anim), ("crawlRight", npc.crawl_turn_right_anim),
         ("turnLeft", npc.turn_left_anim), ("turnRight", npc.turn_right_anim),
     )
     return tuple((name, seq) for name, seq in sequences if 0 <= seq < 0xffff)
@@ -455,6 +465,8 @@ class CacheScenes:
         self.build = lru_cache(maxsize=16)(self._cached_square)
         self.build_npc = lru_cache(maxsize=128)(self._cached_npc)
         self.npc_animations = lru_cache(maxsize=32)(self._cached_npc_animations)
+        from web.player_animation import sequence_definition
+        self.npc_sequence = lru_cache(maxsize=256)(lambda seq_id: sequence_definition(self.animation_archives, seq_id))
         self.player_sequence = lru_cache(maxsize=256)(self._cached_player_sequence)
         self.player_frame_map = lru_cache(maxsize=128)(self._cached_player_frame_map)
         self.player_skeletal_sequence = lru_cache(maxsize=48)(self._cached_player_skeletal_sequence)
@@ -652,7 +664,7 @@ class CacheScenes:
     def _cached_player_sequence(self, sequence_id):
         from web.player_animation import player_sequence
 
-        return self._cached_asset(f"player-seq:{sequence_id}", player_sequence,
+        return self._cached_asset(f"player-seq:v2:{sequence_id}", player_sequence,
                                   self.animation_archives, sequence_id)
 
     def _cached_player_frame_map(self, group):
@@ -960,7 +972,8 @@ async def serve_browser(port, upstream_port, modulus, scene_dir=None, game=None,
         )
     async def handler(ws):
         await handle_browser(ws, upstream_port, modulus, game,
-                             cache_scenes.scenery_selectors if cache_scenes else None)
+                             cache_scenes.scenery_selectors if cache_scenes else None,
+                             cache_scenes.npc_sequence if cache_scenes else None)
 
     async def process_request(connection, request):
         try:

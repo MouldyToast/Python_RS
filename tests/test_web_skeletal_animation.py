@@ -55,6 +55,14 @@ class SkeletalAnimationTests(unittest.TestCase):
         self.assertEqual(track["faceOpacities"], [[{}], [{0: 129}]])
         self.assertEqual(struct.unpack_from("<f", base64.b64decode(track["poses"][1][0]))[0], 20)
 
+    def test_sequence_movement_priorities_use_explicit_opcodes_then_mask_defaults(self):
+        for flags, expected in [(bytes([3, 1, 0]), (2, 2)),
+                                (bytes([17, 1, 0, 9, 1, 10, 0]), (1, 0))]:
+            sequence = flags + struct.pack(">BiBHHB", 13, 7, 15, 0, 3, 0)
+            archives = SimpleNamespace(sequences={1: sequence})
+            result = json.loads(gzip.decompress(player_sequence(archives, 1)))
+            self.assertEqual((result["precedenceAnimating"], result["priority"]), expected)
+
     def test_player_transport_publishes_curve_keys_and_bind_pose(self):
         skeletal_id = (7 << 16) | 3
         sequence = struct.pack(">BiBHHB", 13, skeletal_id, 15, 4, 6, 0)
@@ -62,6 +70,7 @@ class SkeletalAnimationTests(unittest.TestCase):
                                    skeletal_index=SimpleNamespace(group_file_ids={7: [3]}))
         self.assertEqual(json.loads(gzip.decompress(player_sequence(archives, 1))), {
             "skeletalId": skeletal_id, "skeletalDuration": 2, "frameStep": 0, "maxLoops": None,
+            "precedenceAnimating": 0, "priority": 0,
         })
 
         groups = {(22, 7): {3: self.track}, (1, 9): {0: self.base}}

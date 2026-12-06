@@ -1,30 +1,22 @@
-import { createPlayerAnimController } from "../../../game/PlayerAnimController.js";
+import { sampleNpcAction } from "./npc2.js";
 
 // Ordinary NPCs have their own sequence state. Frame assets and mesh preparation
 // are shared with the other actor renderer.
 export function createNpcActionRenderer(seqTypeLoader, ensureBaseForAppearance, drawGroup, dynamicUpdateBuffersFor) {
-    const npcActions = createPlayerAnimController(seqTypeLoader);
     const activeBases = new Set();
-    const seen = new Map();
     return {
         activeBases,
-        update(npcs, now) {
-            npcActions.retain(npcs);
-            for (const id of seen.keys()) if (!npcs.has(id)) seen.delete(id);
+        update(npcs) {
             activeBases.clear();
             for (const npc of npcs.values()) {
-                if (!npc.action) continue;
-                const action = npcActions.sampleAction(npc, now, npc.type);
-                if (!action && (npc.action.seqId < 0 || npc.action.stamp === seen.get(npc.id))) continue;
-                seen.set(npc.id, npc.action.stamp);
+                if (!npc.sequenceTrack) continue;
                 const key = "action-" + npc.modelType;
                 activeBases.add(key);
                 ensureBaseForAppearance(key);
             }
         },
         getFrameGeometry(npc, now, movement, movementTime, idleId) {
-            if (!npc.action) return;
-            const action = npcActions.sampleAction(npc, now, npc.type);
+            const action = sampleNpcAction(npc);
             if (!action) return;
             const base = ensureBaseForAppearance("action-" + npc.modelType);
             if (!base) return;

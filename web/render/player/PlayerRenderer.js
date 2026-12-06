@@ -243,6 +243,7 @@ export function createPlayerRenderer({
         update,
         resolveRenderableAppearance,
         npcActions,
+        seqTypeLoader,
         preparePoses(players, now, animate) {
             const result = new Map();
             const groups = new Map();

@@ -815,8 +815,8 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
             if (splitAlpha) gl.uniform1i(actorAlphaPassUniform, 0);
         }
         const heading = slot?.heading ?? actorHeading(actor, now);
-        const moving = now < actor.ends;
-        const name = npcMesh && (moving ? npcMovementTrack(actor, heading, sequences) :
+        const moving = npcMesh ? actor.path.queue.length > 0 : now < actor.ends;
+        const name = npcMesh && (moving ? npcMovementTrack(actor, sequences) :
             npcStandingTrack(actor, heading, sequences));
         const animation = sequences?.get(name);
         let movementTime;
@@ -1271,7 +1271,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
             for (const snapshot of visible) {
                 if (snapshot.level !== level) continue;
                 const npc = { ...snapshot, type: snapshot.assetType ?? snapshot.type, modelType: snapshot.type };
-                if (npc.action) npc.action = { ...npc.action, receivedAt: now };
+                if (npc.action?.seqId >= 0 && !npc.seqType) npc.seqType = playerRenderer.seqTypeLoader.load(npc.action.seqId);
                 const previous = npcs.get(npc.id);
                 const same = previous?.type === npc.type ? previous : undefined;
                 if (!same) {

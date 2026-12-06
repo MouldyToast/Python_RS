@@ -76,8 +76,8 @@ def decode_sequence(sequence, playback=None):
                 key = "leftHandItem" if opcode == 6 else "rightHandItem"
                 playback[key] = struct.unpack_from(">H", sequence, pos)[0]
             pos += 2
-        elif playback is not None and opcode in (5, 10, 11):
-            key = {5: "forcedPriority", 10: "priority", 11: "replyMode"}[opcode]
+        elif playback is not None and opcode in (5, 9, 10, 11):
+            key = {5: "forcedPriority", 9: "precedenceAnimating", 10: "priority", 11: "replyMode"}[opcode]
             playback[key] = sequence[pos]
             pos += 1
         elif opcode in fields:

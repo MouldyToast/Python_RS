@@ -1,3 +1,4 @@
+import { npcStepSpeed } from "./game/movement/NpcMovementSync.js";
 import { glideOffset } from "./game/ecs/RenderGlide.js";
 import { forcedMovementPosition, isForcedMovementActive, startForcedMovement } from "./game/ecs/PlayerEcs.js";
 
@@ -136,18 +137,19 @@ export function npcStandingTrack(actor, heading, sequences) {
     return sequences.has("walk") ? "walk" : "idle";
 }
 
-export function npcMovementTrack(actor, heading, sequences) {
-    // Cache yaw increases in the opposite direction to WebGL heading.
-    const difference = heading - actor.moveHeading;
-    const yaw = Math.atan2(Math.sin(difference), Math.cos(difference));
-    let suffix = "";
-    if (yaw > Math.PI / 4 && yaw < 3 * Math.PI / 4) suffix = "Right";
-    else if (yaw >= -3 * Math.PI / 4 && yaw < -Math.PI / 4) suffix = "Left";
-    else if (Math.abs(yaw) > Math.PI / 4) suffix = "Back";
+export function npcMovementTrack(actor, sequences) {
+    const step = actor.path.queue[0];
+    if (step?.rotation === undefined) return sequences.has("walk") ? "walk" : "idle";
+    let yaw = (step.rotation - actor.rotation) & 2047;
+    if (yaw > 1024) yaw -= 2048;
+    let suffix = "Back";
+    if (yaw >= -256 && yaw <= 256) suffix = "";
+    else if (yaw >= 256 && yaw < 768) suffix = "Right";
+    else if (yaw >= -768 && yaw <= -256) suffix = "Left";
     const walk = sequences.has(`walk${suffix}`) ? `walk${suffix}` : "walk";
-    const run = walk.replace("walk", "run");
-    if (actor.gait === "run" && sequences.has(run)) return run;
-    return sequences.has(walk) ? walk : "idle";
+    const speed = npcStepSpeed(actor, step);
+    const name = speed >= 8 ? walk.replace("walk", "run") : speed <= 2 ? walk.replace("walk", "crawl") : walk;
+    return sequences.has(name) ? name : sequences.has(walk) ? walk : "idle";
 }
 
 export function npcSequenceClock(previous, sequence, now, initialIdleOffset = 0) {
