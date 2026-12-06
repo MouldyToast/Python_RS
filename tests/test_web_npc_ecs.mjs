@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { actorPosition } from "../web/scene_actor.js";
 import { OsrsClient } from "../web/game/OsrsClient.js";
 import { interpolateRotation, moveNpc, updateNpcClient } from "../web/game/movement/NpcClientTick.js";
-import { movePlayer } from "../web/game/movement/PlayerMovementSync.js";
 import { computeFacingRotation } from "../web/game/utils/rotation.js";
 
 test("NPC tiles and sequence starts follow observer frames while the morph is hidden", () => {
@@ -26,8 +25,7 @@ test("NPC tiles and sequence starts follow observer frames while the morph is hi
 
 test("NPC interaction rotation follows the local or remote player on client cycles", () => {
     const local = { serverId: 9, x: 10, z: 9, level: 0 };
-    const origin = movePlayer(undefined, { x: 11, z: 11.5, level: 0, orientation: 1792 }, 0);
-    const remote = movePlayer(origin, { x: 12, z: 10.5, level: 0, traversal: 1 }, 0);
+    const remote = { x: 12, z: 10.5, level: 0, from: { x: 11, z: 11.5 }, started: 0, ends: 600 };
     const players = new Map([[8, remote]]);
     const npcs = new Map();
     const snapshot = { steps: [], stepId: 0, x: 10, z: 10, size: 2, level: 0, interactionIndex: 65544, rotation: 0, turnSpeed: 32 };
@@ -35,14 +33,14 @@ test("NPC interaction rotation follows the local or remote player on client cycl
     updateNpcClient(npc, local, players, npcs, 20);
     assert.equal(npc.rotation, 2016);
     const first = npc.targetRot;
-    updateNpcClient(npc, local, players, npcs, 720);
+    updateNpcClient(npc, local, players, npcs, 600);
     assert.notEqual(npc.targetRot, first);
     assert.equal(npc.targetRot, 1536);
-    const changed = moveNpc(npc, { ...snapshot, interactionIndex: 65545 }, 720);
-    updateNpcClient(changed, local, players, npcs, 740);
+    const changed = moveNpc(npc, { ...snapshot, interactionIndex: 65545 }, 600);
+    updateNpcClient(changed, local, players, npcs, 620);
     assert.equal(changed.targetRot, computeFacingRotation(64, 192));
-    const walking = moveNpc(changed, { ...snapshot, x: 11, stepId: 1, steps: [{id: 1, x: 11, z: 10, traversal: 1}], interactionIndex: -1 }, 740);
-    updateNpcClient(walking, local, players, npcs, 760);
+    const walking = moveNpc(changed, { ...snapshot, x: 11, stepId: 1, steps: [{id: 1, x: 11, z: 10, traversal: 1}], interactionIndex: -1 }, 620);
+    updateNpcClient(walking, local, players, npcs, 640);
     assert.equal(walking.targetRot, 1536);
 });
 

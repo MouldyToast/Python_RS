@@ -13,19 +13,13 @@ on:
           - paired-combat
           - cross-square
           - terrain
-          - player-corner
   push:
     branches: [rev243_WebGL]
     paths:
       - .github/workflows/webgl-visible-draw.yml
       - tools/profile_npc_poses.py
       - tools/profile_terrain_draw.py
-      - tools/profile_player_movement.py
       - web/scene.js
-      - web/scene_actor.js
-      - web/game/ecs/PlayerEcs.js
-      - web/game/movement/PlayerMovementSync.js
-      - web/game/movement/OsrsRouteFinder32.js
       - tools/requirements-visible-draw.txt
 
 permissions:
@@ -70,11 +64,8 @@ jobs:
           name: terrain-captures
           path: terrain-captures/
           if-no-files-found: ignore
-      - name: Verify the local and observed player corner
-        if: github.event_name == 'push' || inputs.scenario == 'player-corner'
-        run: python -u -m tools.profile_player_movement --cache "$RUNNER_TEMP/openrs2-2777/cache"
       - name: Run visible-draw profiler
-        if: inputs.scenario != 'terrain' && inputs.scenario != 'player-corner'
+        if: inputs.scenario != 'terrain'
         env:
           SCENARIO: ${{ inputs.scenario || 'lava-dragon' }}
         run: |

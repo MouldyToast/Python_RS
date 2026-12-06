@@ -1,11 +1,15 @@
 import { npcStepSpeed } from "./game/movement/NpcMovementSync.js";
 import { glideOffset } from "./game/ecs/RenderGlide.js";
-import {
-    advancePlayerMovement, forcedMovementPosition, isForcedMovementActive,
-    playerHeading, playerMovementPosition, turnPlayer,
-} from "./game/ecs/PlayerEcs.js";
+import { forcedMovementPosition, isForcedMovementActive, startForcedMovement } from "./game/ecs/PlayerEcs.js";
 
-export { movePlayer, movePlayer as moveActor } from "./game/movement/PlayerMovementSync.js";
+// A movement update describes a completed 600 ms server tick.
+const STEP_DURATION_MS = 600;
+// Keep some of the confirmed step in reserve for a late tick or render frame.
+// The next update still starts from the visible position; motion never predicts a tile.
+const MOVEMENT_JITTER_MARGIN_MS = 120;
+// TSPS uses 32 of 2048 yaw units per 20 ms client cycle.
+const TURN_RATE = Math.PI * 2 / (2048 * 20);
+const NPC_DIRECTION_HEADINGS = [-3, 4, 3, -2, 2, -1, 0, 1].map(direction => direction * Math.PI / 4);
 
 export function actorPosition(actor, now) {
     if (actor.path) {
@@ -16,18 +20,55 @@ export function actorPosition(actor, now) {
             z: (p.z + glideOffset(p.fromZ, p.z, fraction) - center) / 128 };
     }
     if (actor.forcedMove) return forcedMovementPosition(actor.forcedMove, now);
-    if (actor.playerPath) return playerMovementPosition(actor, now);
-    return actor;
+    if (!actor.from || now >= actor.ends) return actor;
+    const progress = Math.max(0, (now - actor.started) / (actor.ends - actor.started));
+    return {
+        x: actor.from.x + (actor.x - actor.from.x) * progress,
+        z: actor.from.z + (actor.z - actor.from.z) * progress,
+    };
 }
 
 export function actorHeading(actor, now) {
+    if (isForcedMovementActive(actor, now)) return actor.forcedMove.heading;
     if (actor.rotationCycle !== undefined) return -actor.rotation * Math.PI / 1024;
-    return playerHeading(actor, now);
+    if (!actor.turn || now >= actor.turnEnds) return actor.heading;
+    const progress = Math.max(0, (now - actor.turnStarted) / (actor.turnEnds - actor.turnStarted));
+    return actor.turnFrom + actor.turn * progress;
+}
+
+function turnActor(previous, desired, now, speed) {
+    const turnFrom = actorHeading(previous, now);
+    const heading = speed > 0 ? desired : turnFrom;
+    const difference = heading - turnFrom;
+    const turn = Math.atan2(Math.sin(difference), Math.cos(difference));
+    const duration = speed > 0
+        ? Math.abs(turn) / (TURN_RATE * speed) : 0;
+    return { heading, turnFrom, turn, turnStarted: now, turnEnds: now + duration };
+}
+
+function updateAppearance(previous, { equipment, design, npcTransformationId, anim, action }) {
+    if (previous.equipment === equipment && previous.design === design &&
+        previous.npcTransformationId === npcTransformationId && previous.action?.stamp === action?.stamp &&
+        (previous.anim === anim || (anim && previous.anim?.length === anim.length &&
+            anim.every((sequence, index) => sequence === previous.anim[index])))) return previous;
+    return { ...previous, equipment, design, npcTransformationId, anim, action };
+}
+
+// PlayerSyncManager applies an idle face direction immediately and queues a moving one.
+export function movePlayer(previous, next, now) {
+    const actor = moveActor(previous, next, now);
+    if (!previous || previous.level !== next.level) {
+        actor.heading = -(next.orientation ?? 0) * Math.PI / 1024;
+        return actor;
+    }
+    const pendingFaceDir = next.faceDirStamp !== previous.faceDirStamp ? next.faceDir : previous.pendingFaceDir;
+    if (actor === previous && actor.faceNpc === next.faceNpc && actor.faceDirStamp === next.faceDirStamp &&
+        actor.combatTargetPlayerIndex === next.combatTargetPlayerIndex) return actor;
+    return { ...actor, combatTargetPlayerIndex: next.combatTargetPlayerIndex, faceNpc: next.faceNpc, faceDirStamp: next.faceDirStamp, pendingFaceDir };
 }
 
 // PlayerMovementSync and PlayerEcs sample the interaction target each client cycle.
 export function updateInteractionRotation(player, npcs, now) {
-    advancePlayerMovement(player, now);
     if (isForcedMovementActive(player, now)) return;
     const cycle = Math.floor(now / 20);
     if (player.facingCycle === cycle) return;
@@ -48,7 +89,42 @@ export function updateInteractionRotation(player, npcs, now) {
     if (desired === undefined) return;
     const heading = -desired * Math.PI / 1024;
     if (heading === player.heading) return;
-    turnPlayer(player, heading, now);
+    Object.assign(player, turnActor(player, heading, now, 32));
+}
+
+export function moveActor(previous, next, now) {
+    if (next.forcedMovement) {
+        if (previous?.forcedMove?.id === next.forcedMovement.id) {
+            return updateAppearance(previous, next);
+        }
+        const approach = previous?.level === next.level ? actorPosition(previous, now) : undefined;
+        const forcedMove = startForcedMovement(approach, next, now);
+        if (forcedMove) {
+            return { ...next, forcedMove, heading: forcedMove.heading, ends: forcedMove.end };
+        }
+    }
+    const speed = next.turnSpeed ?? 32;
+    if (!previous || previous.level !== next.level) {
+        return { ...next, heading: NPC_DIRECTION_HEADINGS[next.direction] ?? 0, ends: now };
+    }
+    const dx = next.x - previous.x, dz = next.z - previous.z;
+    if (!dx && !dz) {
+        if (previous.forcedMove && (now > previous.forcedMove.end || !next.forcedMovement)) {
+            return { ...next, heading: previous.heading, ends: now };
+        }
+        return updateAppearance(previous, next);
+    }
+    const distance = Math.max(Math.abs(dx), Math.abs(dz));
+    const gait = next.gait ?? (distance === 2 ? "run" : distance === 1 ? "walk" : "idle");
+    if (distance > 2 || gait === "teleport") {
+        return { ...next, heading: actorHeading(previous, now), ends: now };
+    }
+
+    const moveHeading = Math.atan2(dx, -dz);
+    const facing = turnActor(previous, moveHeading, now, speed);
+    const gaitSince = previous.gait === gait && now <= previous.ends + 100 ? previous.gaitSince : now;
+    return { ...next, gait, gaitSince, moveHeading, ...facing, from: actorPosition(previous, now),
+        started: now, ends: now + STEP_DURATION_MS + MOVEMENT_JITTER_MARGIN_MS };
 }
 
 export function npcStandingTrack(actor, sequences) {
