@@ -293,7 +293,7 @@ def capture(cache, output, chromium):
             client.setRenderer(renderer);
             await renderer.waitForInitialWorld();
         }""")
-        assert "/scene/50/50.json?models=index7&textures=index9&terrain=worker&locs=worker" in requests
+        assert "/scene/50/50.json?scene=worker" in requests
         assert "/scene/cache/2777/7/1610.bin" in requests
         for name, rotation, tile in [("ordinary", None, [3212,3202]), ("instance", 0, [3212,3202]),
                                     ("rotated", 1, [3210,3203]), ("returned", None, [3212,3202])]:

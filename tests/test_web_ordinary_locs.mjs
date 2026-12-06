@@ -24,3 +24,21 @@ test("ordinary placements preserve corner tiles, shape selection and complete mo
     assert.deepEqual(missing.planes[3].locations, []);
     assert.deepEqual(missing.modelIds, [7]);
 });
+
+test("a western neighbour contributes wall and rotated footprint shadows across the square edge", async () => {
+    // Three locs at local (63,0). The wall and footprint overlap, and opcode 64 disables the third.
+    const source = Uint8Array.of(1, 0x8f, 0xc1, 0, 0, 1, 0x8f, 0xc1, 41, 0, 1, 0x8f, 0xc1, 2, 0, 0);
+    const files = new Map([
+        [0, Uint8Array.of(1, 1, 0, 7, 0, 0)],
+        [1, Uint8Array.of(5, 1, 0, 8, 15, 2, 24, 0, 1, 0)],
+        [2, Uint8Array.of(1, 1, 0, 7, 0, 64, 0)],
+    ]);
+    const loader = new ArchiveLocTypeLoader({getArchive: async () => files});
+    await loader.init();
+    const builder = new SceneBuilder({getLocData: async (x, y) => x === 49 && y === 50 ? source : undefined}, loader);
+    const square = {square: [50, 50], planes: Array.from({length: 4}, () => ({}))};
+    await builder.buildSquareShadows(square, new AbortController().signal);
+    assert.deepEqual(square.planes.map(p => p.shadowCorners), [
+        [[-1, 0, 50], [-1, 1, 50], [0, 0, 15], [0, 1, 15], [1, 0, 15], [1, 1, 15]], [], [], [],
+    ]);
+});

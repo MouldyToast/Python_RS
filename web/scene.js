@@ -266,7 +266,7 @@ export async function loadScene(canvas, position, signal, sceneryVars, npcEcs, c
             if (required) throw new Error(`Map square ${mx}, ${mz} has no export.`);
             return undefined;
         }
-        const url = fromCache ? `/scene/${mx}/${mz}.json?models=index7&textures=index9&terrain=worker&locs=worker` : `/scene/${entry.file}`;
+        const url = fromCache ? `/scene/${mx}/${mz}.json?scene=worker` : `/scene/${entry.file}`;
         const scene = await loadMap(() => worker.queueLoad("square", { url, required }, requestSignal), requestSignal);
         if (!scene) return undefined;
         if (scene.schema !== 5 || scene.revision !== 243 || scene.size !== 64 ||

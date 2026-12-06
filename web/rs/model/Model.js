@@ -6,6 +6,15 @@ export class Model {
         });
     }
 
+    getXZRadius() {
+        let radiusSquared = 0;
+        for (let i = 0; i < this.usedVertexCount; i++) {
+            const x = this.verticesX[i], z = this.verticesZ[i];
+            radiusSquared = Math.max(radiusSquared, x * x + z * z);
+        }
+        return Math.trunc(Math.sqrt(radiusSquared) + 0.99);
+    }
+
     rotate(angle) {
         const sin = Math.trunc(65536 * Math.sin(angle * Math.PI / 1024));
         const cos = Math.trunc(65536 * Math.cos(angle * Math.PI / 1024));

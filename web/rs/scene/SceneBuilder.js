@@ -1,5 +1,6 @@
 import { LocEntity } from "./entity/LocEntity.js";
 import { preparedLocSequence } from "./LocPacketAnimation.js";
+import { GroupCache } from "../cache/CacheIndex.js";
 import { Scene } from "./Scene.js";
 import { ByteBuffer } from "../io/ByteBuffer.js";
 import { generateHeight } from "../util/HeightCalc.js";
@@ -10,11 +11,40 @@ function locModelShape(type) {
     return type;
 }
 
+const wallShadowCorners = [
+    [[0, 0], [0, 1]], [[0, 1], [1, 1]], [[1, 0], [1, 1]], [[0, 0], [1, 0]],
+];
+const diagonalShadowCorners = [[[0, 1]], [[1, 1]], [[1, 0]], [[0, 0]]];
+
+function* locationRecords(data) {
+    if (!data?.length) return;
+    const buffer = new ByteBuffer(data);
+    let id = -1;
+    for (let delta; (delta = buffer.readSmart3()) !== 0;) {
+        id += delta;
+        let position = 0;
+        for (let step; (step = buffer.readUnsignedSmart()) !== 0;) {
+            position += step - 1;
+            const attributes = buffer.readUnsignedByte();
+            yield [id, position >> 6 & 63, position & 63, position >> 12, attributes >> 2, attributes & 3];
+        }
+    }
+}
+
 export class SceneBuilder {
     constructor(mapFileLoader, locTypeLoader, locModelLoader) {
         this.locModelLoader = locModelLoader;
         this.locTypeLoader = locTypeLoader;
         this.mapFileLoader = mapFileLoader;
+        this.shadowStrengths = new GroupCache(async key => {
+            const rotation = key % 4;
+            const diagonal = (key >> 2) & 1;
+            const loc = this.locTypeLoader.load(Math.floor(key / 8));
+            const model = await this.locModelLoader.getLocModelData(loc, 10, rotation);
+            if (!model) return 0;
+            if (diagonal) model.rotate(256);
+            return Math.min(30, model.getXZRadius() >> 2);
+        }, 2048);
     }
     async *buildInstanceSceneSteps(templateChunks, signal, floorMaterials) {
         const archives = await this.loadInstanceRegionArchives(templateChunks, signal);
@@ -230,35 +260,70 @@ export class SceneBuilder {
             }
             return selections.get(key).models;
         };
-        if (data?.length) {
-            const buffer = new ByteBuffer(data);
-            let id = -1;
-            for (let delta; (delta = buffer.readSmart3()) !== 0;) {
-                id += delta;
-                const loc = this.locTypeLoader.load(id);
-                let position = 0;
-                for (let step; (step = buffer.readUnsignedSmart()) !== 0;) {
-                    position += step - 1;
-                    const attributes = buffer.readUnsignedByte();
-                    if (!loc) continue;
-                    const type = attributes >> 2;
-                    const shape = locModelShape(type);
-                    const models = select(loc, shape);
-                    const placement = [id, position >> 6 & 63, position & 63, type, attributes & 3, models];
-                    if (loc.transforms) {
-                        const variants = {};
-                        for (const target of loc.transforms) {
-                            const variant = this.locTypeLoader.load(target);
-                            if (variant) variants[target] = select(variant, shape);
-                        }
-                        placement.push(variants);
-                    } else if (!models.length) continue;
-                    square.planes[position >> 12].locations.push(placement);
+        for (const [id, x, y, level, type, rotation] of locationRecords(data)) {
+            const loc = this.locTypeLoader.load(id);
+            if (!loc) continue;
+            const shape = locModelShape(type);
+            const models = select(loc, shape);
+            const placement = [id, x, y, type, rotation, models];
+            if (loc.transforms) {
+                const variants = {};
+                for (const target of loc.transforms) {
+                    const variant = this.locTypeLoader.load(target);
+                    if (variant) variants[target] = select(variant, shape);
                 }
-            }
+                placement.push(variants);
+            } else if (!models.length) continue;
+            square.planes[level].locations.push(placement);
         }
         square.modelIds = [...ids];
         return selections;
+    }
+
+    async buildSquareShadows(square, signal) {
+        const size = Scene.MAP_SQUARE_SIZE;
+        const [mx, my] = square.square;
+        for (const plane of square.planes) plane.shadowCorners = [];
+        // Tile lighting reads one extra corner beyond either edge of the square.
+        const span = size + 3;
+        for (let dx = -1; dx <= 1; dx++) {
+            for (let dy = -1; dy <= 1; dy++) {
+                if (mx + dx < 0 || mx + dx > 255 || my + dy < 0 || my + dy > 255) continue;
+                signal.throwIfAborted();
+                const data = await this.mapFileLoader.getLocData(mx + dx, my + dy);
+                const corners = new Map();
+                const write = (level, x, y, strength) => {
+                    if (!strength || x < -1 || y < -1 || x > size + 1 || y > size + 1) return;
+                    const key = (level * span + x + 1) * span + y + 1;
+                    corners.set(key, Math.max(corners.get(key) ?? 0, strength));
+                };
+                for (const [id, localX, localY, level, type, rotation] of locationRecords(data)) {
+                    if (![0, 1, 3, 10, 11].includes(type)) continue;
+                    const x = localX + dx * size, y = localY + dy * size;
+                    if (x > size + 1 || y > size + 1) continue;
+                    const loc = this.locTypeLoader.load(id);
+                    if (!loc?.clipped || !loc.models?.[locModelShape(type)]?.length) continue;
+                    if (type < 10) {
+                        const offsets = type === 0 ? wallShadowCorners : diagonalShadowCorners;
+                        for (const [u, v] of offsets[rotation]) write(level, x + u, y + v, 50);
+                        continue;
+                    }
+                    const endX = x + (rotation & 1 ? loc.sizeY : loc.sizeX);
+                    const endY = y + (rotation & 1 ? loc.sizeX : loc.sizeY);
+                    if (endX < -1 || endY < -1) continue;
+                    signal.throwIfAborted();
+                    const strength = loc.seqId !== -1 || loc.transforms || loc.mergeNormals ? 15 :
+                        await this.shadowStrengths.get(id * 8 + (type - 10) * 4 + rotation);
+                    for (let u = Math.max(-1, x); u <= Math.min(endX, size + 1); u++) {
+                        for (let v = Math.max(-1, y); v <= Math.min(endY, size + 1); v++) write(level, u, v, strength);
+                    }
+                }
+                for (const key of [...corners.keys()].sort((a, b) => a - b)) {
+                    const row = Math.floor(key / span);
+                    square.planes[Math.floor(row / span)].shadowCorners.push([row % span - 1, key % span - 1, corners.get(key)]);
+                }
+            }
+        }
     }
 
     async decodeInstanceLocs(scene, data, targetPlane, chunkSceneX, chunkSceneY, sourcePlane,

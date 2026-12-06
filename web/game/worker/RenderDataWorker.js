@@ -395,6 +395,10 @@ const worker = {
                         const data = await builder.mapFileLoader.getLocData(...result.square);
                         signal.throwIfAborted();
                         selections = builder.decodeLocs(result, data, workerState.modelIndex);
+                        if (result.workerShadows) {
+                            await builder.buildSquareShadows(result, signal);
+                            delete result.workerShadows;
+                        }
                         delete result.workerLocs;
                     }
                     if (result.modelIds) {

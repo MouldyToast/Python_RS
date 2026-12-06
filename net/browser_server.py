@@ -755,6 +755,17 @@ class CacheScenes:
             "X-Content-Type-Options": "nosniff",
         }), data)
 
+    def _worker_square(self, x, z):
+        from web.export_scene import REVISION, SCHEMA, SQUARE_SIZE, TEXTURE_SIZE
+        from web.player_animation import encode
+
+        if 0 not in self.builder.map_index.group_file_ids.get((x << 8) | z, ()):
+            return None
+        return encode(dict(schema=SCHEMA, revision=REVISION, square=[x, z], size=SQUARE_SIZE,
+                           planes=[{"locations": []} for _ in range(4)], types={}, textureSize=TEXTURE_SIZE,
+                           sourceTextureIds=[], textureIds=sorted(self.builder.texture_defs), avatar=self.builder.avatar,
+                           workerTerrain=True, workerLocs=True, workerShadows=True))
+
     def _cached_square(self, x, z, indexed_models=False, indexed_textures=False, worker_blend=False, worker_terrain=False, worker_locs=False):
         if worker_locs:
             return self._cached_asset(f"square-worker-locs:{x}:{z}", self._build, x, z, True, True, False, True, True)
@@ -1213,7 +1224,9 @@ class CacheScenes:
             elif map_match and all(int(value) <= 255 for value in map_match.groups()):
                 builder = self.build
                 coords = tuple(map(int, map_match.groups()))
-                if url.query == "models=index7&textures=index9&terrain=worker&locs=worker":
+                if url.query == "scene=worker":
+                    builder = self._worker_square
+                elif url.query == "models=index7&textures=index9&terrain=worker&locs=worker":
                     coords += (True, True, False, True, True)
                 elif url.query == "models=index7&textures=index9&terrain=worker":
                     coords += (True, True, False, True)

@@ -6,6 +6,7 @@ export class LocType {
         this.sizeX = this.sizeY = 1;
         this.seqId = this.transformVarbit = this.transformVarp = -1;
         this.seqRandomStart = true;
+        this.clipped = true;
         Object.assign(this, fields);
     }
 
@@ -47,6 +48,7 @@ export class LocType {
             if (op === 40) this.recolor = pairs;
             else this.retexture = pairs;
         } else if (op === 62) this.isRotated = true;
+        else if (op === 64) this.clipped = false;
         else if (op >= 65 && op <= 67) (this.resize ??= [128, 128, 128])[op - 65] = b.readUnsignedShort();
         else if (op >= 70 && op <= 72) (this.offset ??= [0, 0, 0])[op - 70] = b.readShort();
         else if ([77, 92, 97, 98].includes(op)) {
@@ -83,7 +85,7 @@ export class LocType {
         else if ([61, 68, 82, 200].includes(op)) b.offset += 2;
         else if (op === 78) b.offset += 4;
         else if (op === 93) b.offset += 6;
-        else if (![17, 18, 23, 27, 64, 73, 74, 90].includes(op)) {
+        else if (![17, 18, 23, 27, 73, 74, 90].includes(op)) {
             throw new Error(`Unknown location opcode ${op} for ${this.id}`);
         }
     }
