@@ -122,6 +122,7 @@ class Npc:
         # None = no block this tick, -1 = reset the face-lock,
         # >= 0 = PLAYER index to face-lock onto (cleared each tick;
         # the lock itself persists client-side until reset)
+    face_angle: tuple[int, bool] | None = None  # held until released by content
     # combat (combat.py) - hp lazily initialized on first engagement
     hp: int = 0                 # current hitpoints (0 = uninitialized)
     max_hp: int = 0             # NpcCombatDef.hitpoints once engaged
@@ -192,10 +193,13 @@ class Npc:
     def size(self):
         return self.defn.size if self.defn is not None else 1
 
+    def set_face_angle(self, angle, instant=True):
+        self.face_angle = None if angle is None else (angle & 2047, instant)
+
     def has_extended_info(self):
         return (self.say_text is not None or self.anim_id is not None
                 or bool(self.hitsplats) or self.headbar is not None
-                or self.face_index is not None
+                or self.face_index is not None or self.face_angle is not None
                 or self.visible_ops is not None)
 
     def clear_tick_state(self):
@@ -328,6 +332,7 @@ class NpcUpdate:
     visible_ops: int | None
     say_text: str | None
     face_index: int | None
+    face_angle: tuple[int, bool] | None
     anim_id: int | None
     anim_delay: int
     hitsplats: tuple
@@ -347,6 +352,7 @@ class NpcUpdateSnapshot:
                 index=npc.index, type_id=npc.type_id, cur_x=npc.cur_x, cur_z=npc.cur_z,
                 last_direction=npc.last_direction, moved=npc.moved, move_dir=npc.move_dir,
                 visible_ops=npc.visible_ops, say_text=npc.say_text, face_index=npc.face_index,
+                face_angle=npc.face_angle,
                 anim_id=npc.anim_id, anim_delay=npc.anim_delay, hitsplats=tuple(npc.hitsplats),
                 headbar=tuple(npc.headbar) if npc.headbar is not None else None,
                 extended=npc.has_extended_info(),
@@ -424,6 +430,8 @@ class NpcWorld:
         if face_direction is not None:
             npc.last_direction = _ANGLE_TO_DIR.get(face_direction,
                                                    DEFAULT_ADD_DIRECTION)
+            if npc_type is not None and npc_type.turn_speed == 0 and npc.wander_radius == 0:
+                npc.set_face_angle(face_direction)
         self._next_index += 1
         self.npcs[npc.index] = npc
         self._zone_add(npc)

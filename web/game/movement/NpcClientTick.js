@@ -36,6 +36,12 @@ export function moveNpc(previous, next, now) {
     actor.turnSpeed = next.turnSpeed;
     actor.rotation = previous?.rotation ?? npcAddedRotation(next.turnSpeed, angle);
     actor.targetRot = previous?.targetRot ?? angle;
+    if (next.faceAngle && next.faceAngle !== previous?.faceAngle) {
+        actor.targetRot = next.faceAngle.angle;
+    }
+    if (next.instantFaceAngle && next.instantFaceAngle !== previous?.instantFaceAngle) {
+        actor.rotation = next.instantFaceAngle.angle;
+    }
     actor.rotationCycle = previous?.rotationCycle ?? Math.floor(now / 20);
     actor.heading = -actor.targetRot * Math.PI / 1024;
     if (!actor.movementTrack) resolveNpcMovementSequence(actor);

@@ -22,7 +22,9 @@ function readBlock(s) {
     if (mask & 8) {
         const mode = (s.byte() - 128) & 255;
         if (mode === 24) block.faceEntity = -1;
-        else {
+        else if (mode === 16 || mode === 80) {
+            block.faceAngle = { angle: s.smart(), instant: Boolean(mode & 64) };
+        } else {
             if (mode !== 0 || s.smart() !== 2) throw new Error("Unsupported NPC facing mode");
             const high = s.readBits(16);
             const player = high & 0x8000 ? (high & 0x7fff) * 65536 + s.readBits(16) : high;

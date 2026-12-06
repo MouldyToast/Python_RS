@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from api.npc.npc_info import NpcInfoState, _write_add
 from net.packet_framing import JagBuf
 from engine.game.npc_type_decoder import NpcTypeData
-from engine.game.npc_world import Npc, NpcUpdateSnapshot, MOVE_WALK
+from engine.game.npc_world import Npc, NpcWorld, NpcUpdateSnapshot, MOVE_WALK
 from net.browser_server import resolve_npc_type
 from net.protocol_defs_r243 import ServerProt
 
@@ -82,6 +82,58 @@ assert.equal(replacement.spawns[0].typeId, 2791);
         subprocess.run(["node", "--input-type=module",
                         "-e", script, json.dumps(ticks), json.dumps(reuse)], check=True,
                        cwd=Path(__file__).resolve().parents[1])
+
+    def test_native_face_angle_reaches_client_turn_state(self):
+        world = NpcWorld(npc_types={14014: NpcTypeData(14014, turn_speed=0)})
+        world._spawn(14014, 3200, 3200, 0, stationary=True, face_direction=512)
+        npc = world.get(1)
+        state = NpcInfoState(64)
+        packets = []
+
+        def capture():
+            snapshot = NpcUpdateSnapshot(world.npcs, world._zone_index)
+            npc.clear_tick_state()
+            packet, _ = state.encode_tick(3200, 3200, 0, snapshot)
+            packets.append(packet.hex())
+            return packet
+
+        npc.say_text = "before"
+        self.assertTrue(capture().endswith(b"\x88before\0\xd0\x82\0"))
+        self.assertTrue(capture().endswith(bytes.fromhex("08 d0 82 00")))
+        npc.set_face_angle(1536, instant=False)
+        npc.anim_id = 123
+        self.assertTrue(capture().endswith(bytes.fromhex("0a 90 86 00 fb 00 00")))
+        npc.set_face_angle(None)
+        capture()
+        script = """
+import assert from 'node:assert/strict';
+import {NpcUpdateDecoder} from './web/game/sync/NpcUpdateDecoder.js';
+import {NpcEcs} from './web/game/ecs/NpcEcs.js';
+import {moveNpc, updateNpcClient} from './web/game/movement/NpcClientTick.js';
+const decoder = new NpcUpdateDecoder(), ecs = new NpcEcs();
+let actor;
+for (const [tick, packet] of JSON.parse(process.argv[1]).entries()) {
+    const frame = decoder.decode(Buffer.from(packet,'hex'), {localTileX:3200, localTileY:3200, level:0});
+    const block = frame.updateBlocks.get(1);
+    if (tick < 2) assert.deepEqual(block.faceAngle, {angle:512, instant:true});
+    if (tick === 0) assert.equal(block.say, 'before');
+    if (tick === 2) {
+        assert.deepEqual(block.faceAngle, {angle:1536, instant:false});
+        assert.equal(block.seq.id, 123);
+    }
+    if (tick === 3) assert.equal(block, undefined);
+    const now = tick * 20;
+    ecs.applyNpcInfoFrame(frame, now, tick);
+    const [next] = ecs.visibleNpcs([{id:1, baseType:14014, level:0, turnSpeed:tick < 2 ? 0 : 32}], now);
+    actor = moveNpc(actor, next, now);
+    assert.equal(actor.targetRot, tick < 2 ? 512 : 1536);
+    assert.equal(actor.rotation, tick < 3 ? 512 : 480);
+    updateNpcClient(actor, {}, new Map(), new Map(), now);
+    assert.equal(actor.rotation, [512,512,480,448][tick]);
+}
+"""
+        subprocess.run(["node", "--input-type=module", "-e", script, json.dumps(packets)],
+                       check=True, cwd=Path(__file__).resolve().parents[1])
 
     def test_nested_observer_morph_and_missing_child(self):
         types = {1: NpcTypeData(1, multi_varbit=3, multi_npc=[2]),

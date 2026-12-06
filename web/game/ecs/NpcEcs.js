@@ -1,3 +1,5 @@
+import { applyNpcBlocksBinary } from "../OsrsClient.js";
+
 // Server tile and sequence state for ordinary NPCs in the observer's root world.
 import { stepNpcSequenceTrack } from "../../render/render/anim/npc2.js";
 import { applyNpcUpdate } from "../movement/NpcMovementSync.js";
@@ -15,6 +17,7 @@ export class NpcEcs {
         for (const n of frame.spawns) {
             const actor = this.actors.get(n.npcId) ?? {};
             Object.assign(actor, { baseType: n.typeId, x: n.tileX, z: n.tileY,
+                faceAngle: undefined, instantFaceAngle: undefined,
                 spawn: {}, steps: [], stepId: 0, level: n.level, rotation: n.rot, direction: spawnDirection[n.rot >> 8] });
             this.actors.set(n.npcId, actor);
         }
@@ -24,11 +27,7 @@ export class NpcEcs {
             actor.direction = spawnDirection[actor.rotation >> 8];
         }
         for (const [id, block] of frame.updateBlocks) {
-            if (block.faceEntity !== undefined) this.actors.get(id).interactionIndex = block.faceEntity;
-            if (block.seq) {
-                this.actors.get(id).action = { stamp: tick, seqId: block.seq.id,
-                    delay: block.seq.delay, receivedAt };
-            }
+            applyNpcBlocksBinary(this.actors.get(id), block, receivedAt, tick);
         }
     }
 
