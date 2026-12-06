@@ -50,11 +50,25 @@ async def observe(route):
                     Math.round(entry.responseEnd - started)]);
             """ + token)
     elif route.request.url.endswith("/AsyncNpcPoseCache.js"):
+        token = "function enqueue(entry, track, name, index, actor, owner, now) {"
+        source = instrument(source, token, """
+            function queueOccupants() {
+                return Array.from(queued, job => ({
+                    type: job.type, name: job.name, index: job.index, priority: job.priority,
+                    owners: Array.from(job.owners.values(), actor => [actor.id, actor.x, actor.z])
+                }));
+            }
+            """ + token + """
+            const probe = window.poseProbe;
+            if (owner && probe?.slot === actor.id && probe.phase === name && probe.start !== undefined)
+                probe.atFirstDemand ??= queueOccupants();
+            """)
         token = "remove(newest);"
         source = instrument(source, token, """
             const probe = window.poseProbe;
             if (probe?.track === newest.track && !probe.ms &&
                 Array.from(newest.owners.values()).some(owner => owner.id === probe.slot)) {
+                probe.firstQueue ??= queueOccupants();
                 (probe.capacityDrops ??= []).push({index: newest.index, order: newest.order,
                     at: Math.round(performance.now() - probe.start)});
             }
@@ -109,6 +123,17 @@ async def observe(route):
             if (bindProbe?.phase === "idle" && nearest.has(bindProbe.type)) {
                 bindProbe.bindEligible ??= performance.now();
                 bindProbe.initialBindSlots ??= available;
+            }
+            """ + token)
+        token = "if (!shouldRenderNpcFromMap(selection, npc)) continue;"
+        source = instrument(source, token, """
+            const eligibility = window.poseProbe;
+            if (npc.id === eligibility?.slot && eligibility.start !== undefined && !eligibility.selection) {
+                let losingNpcs = 0;
+                for (const candidate of npcs.values()) {
+                    if (!shouldRenderNpcFromMap(selection, candidate)) losingNpcs++;
+                }
+                eligibility.selection = {linked: npcs.size, losingNpcs};
             }
             """ + token)
         token = "const center = (mesh.size - 1) / 2;"
@@ -285,6 +310,10 @@ async def profile(args):
                         if demands:
                             print(f"{trial} frame demands: {demands}", flush=True)
                         drops = await page.evaluate("window.poseProbe.capacityDrops?.slice(0, 12)")
+                        if phase == "idle":
+                            print(f"{trial} tile selection: {await page.evaluate('window.poseProbe.selection')}", flush=True)
+                            occupants = await page.evaluate("window.poseProbe.firstQueue ?? window.poseProbe.atFirstDemand")
+                            print(f"{trial} occupants at {'first drop' if drops else 'first demand'}: {occupants}", flush=True)
                         if drops:
                             print(f"{trial} full queue drops: {drops}", flush=True)
                         if attempts:

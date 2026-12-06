@@ -105,6 +105,8 @@ class NpcTypeData:
     regen_rate: int = -1
     patrol: Optional[list] = None  # [(packed_coord, pause_delay), ...]
 
+    draw_priority: int = 1
+
     @property
     def stationary(self) -> bool:
         """Heuristic: NPC has no distinct walk animation → should not
@@ -251,6 +253,7 @@ def decode_npc(npc_id: int, data: bytes) -> NpcTypeData:
             t.resize_v, pos = _read_u16(data, pos)
         elif op == 99:
             t.always_on_top = True
+            t.draw_priority = 0
         elif op == 100:
             t.ambient, pos = _read_s8(data, pos)
         elif op == 101:
@@ -299,8 +302,9 @@ def decode_npc(npc_id: int, data: bytes) -> NpcTypeData:
         elif op == 109:
             t.is_clipped = False
 
-        # --- Rev-239 unknown flags (no data) ---
-        elif op in (111, 130, 145, 147):
+        elif op == 111:
+            t.draw_priority = 2
+        elif op in (130, 145, 147):
             pass
 
         # --- Run anims ---

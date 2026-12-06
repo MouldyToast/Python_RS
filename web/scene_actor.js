@@ -62,8 +62,9 @@ export function movePlayer(previous, next, now) {
         return actor;
     }
     const pendingFaceDir = next.faceDirStamp !== previous.faceDirStamp ? next.faceDir : previous.pendingFaceDir;
-    if (actor === previous && actor.faceNpc === next.faceNpc && actor.faceDirStamp === next.faceDirStamp) return actor;
-    return { ...actor, faceNpc: next.faceNpc, faceDirStamp: next.faceDirStamp, pendingFaceDir };
+    if (actor === previous && actor.faceNpc === next.faceNpc && actor.faceDirStamp === next.faceDirStamp &&
+        actor.combatTargetPlayerIndex === next.combatTargetPlayerIndex) return actor;
+    return { ...actor, combatTargetPlayerIndex: next.combatTargetPlayerIndex, faceNpc: next.faceNpc, faceDirStamp: next.faceDirStamp, pendingFaceDir };
 }
 
 // PlayerMovementSync and PlayerEcs sample the interaction target each client cycle.

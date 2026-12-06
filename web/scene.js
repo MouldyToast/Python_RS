@@ -1,3 +1,5 @@
+import { ensureActorTileSelectionForFrame } from "./render/render/overlays4.js";
+import { shouldRenderNpcFromMap, shouldRenderPlayerIndex } from "./render/render/tick2.js";
 import { initTextures } from "./render/render/textures/setup.js";
 import { resolveUnbatchedNpcGeometry } from "./render/render/anim/npc2.js";
 import { updateNpcClient } from "./game/movement/NpcClientTick.js";
@@ -1038,7 +1040,9 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
                 squareInFrustum(planes, square.scrollBounds, offsetX, offsetZ);
         }
         gl.disable(gl.CULL_FACE);
-        const visiblePlayers = [...players.values()].filter(player => player.level === level);
+        const nearbyPlayers = [...players.values()].filter(player => player.level === level);
+        const selection = ensureActorTileSelectionForFrame(local, nearbyPlayers, npcs, installedNpcBundles(), now);
+        const visiblePlayers = nearbyPlayers.filter(player => shouldRenderPlayerIndex(selection, player));
         const playerModels = playerRenderer.preparePoses([local, ...visiblePlayers], now);
         const localModel = playerModels.get(local);
         if (localModel) {
@@ -1052,6 +1056,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
             for (const { template: mesh, instances } of getSquareNpcBundles(square)) {
                 if (!mesh?.buffer && !mesh?.animationReady) continue;
                 for (const npc of instances) {
+                    if (!shouldRenderNpcFromMap(selection, npc)) continue;
                     const center = (mesh.size - 1) / 2;
                     const at = actorPosition(npc, now);
                     const x = at.x + center, z = at.z + center;

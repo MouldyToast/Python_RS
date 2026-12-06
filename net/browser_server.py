@@ -110,6 +110,9 @@ ASSETS = {
     "/terrain_cache.js": ("terrain_cache.js", "text/javascript; charset=utf-8"),
     "/common/utils/DeviceUtil.js": ("common/utils/DeviceUtil.js", "text/javascript; charset=utf-8"),
     "/game/Caches.js": ("game/Caches.js", "text/javascript; charset=utf-8"),
+    "/render/render/tick.js": ("render/render/tick.js", "text/javascript; charset=utf-8"),
+    "/render/render/tick2.js": ("render/render/tick2.js", "text/javascript; charset=utf-8"),
+    "/render/render/overlays4.js": ("render/render/overlays4.js", "text/javascript; charset=utf-8"),
     "/game/worker/NpcPoseJob.js": ("game/worker/NpcPoseJob.js", "text/javascript; charset=utf-8"),
     "/game/worker/SparseRetry.js": ("game/worker/SparseRetry.js", "text/javascript; charset=utf-8"),
     "/game/worker/RenderDataWorker.js": ("game/worker/RenderDataWorker.js", "text/javascript; charset=utf-8"),
@@ -177,6 +180,10 @@ def resolve_npc_type(type_id, npc_types, varps):
 def browser_player_position(session, now, game=None, observer=None):
     position = {"x": session.cur_x, "z": session.cur_z, "level": session.cur_level}
     position["serverId"] = getattr(session, "player_index", None)
+    if observer is None:
+        values = getattr(getattr(session, "varps", None), "varps", {})
+        target = values.get(1075, -1)  # revision 243 playertarget
+        position["combatTargetPlayerIndex"] = -1 if target == -1 else target & 0x7ff
     info = session.player_info_state
     position["orientation"] = getattr(info, "active_face_angle", 0)
     if getattr(info, "active_face_entity", None) is not None:
@@ -287,6 +294,8 @@ async def relay_ticks(ws, native, session=None, game=None, selectors=None, previ
                             entry = {"id": index, "baseType": npc.type_id, "type": npc_type.id,
                                      "size": npc_type.size, "turnSpeed": npc_type.turn_speed,
                                      "isClipped": npc_type.is_clipped}
+                            if npc_type.draw_priority != 1:
+                                entry["drawPriority"] = npc_type.draw_priority
                             action = getattr(npc, "render_sequence", None)
                             if action is not None:
                                 stamp, sequence, delay = action

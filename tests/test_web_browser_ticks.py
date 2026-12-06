@@ -3,7 +3,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, patch
 
-from engine.game.npc_type_decoder import NpcTypeData
+from engine.game.npc_type_decoder import NpcTypeData, decode_npc
 from net.browser_server import CacheScenes, browser_player_position, relay_ticks
 from net.rebuild_r243 import encode_rebuild_normal_v2, encode_rebuild_region_v2
 from net.native_client_r243 import npc_build_base
@@ -163,8 +163,11 @@ class BrowserTickTests(unittest.IsolatedAsyncioTestCase):
         )
         parent = NpcTypeData(1, ready_anim=10, multi_varbit=5, multi_varp=12,
                              multi_npc=[2, None], multi_npc_default=3)
-        form = NpcTypeData(2, models=[8])
-        fallback = NpcTypeData(3, models=[9], ready_anim=11)
+        form = decode_npc(2, bytes([99, 0]))
+        form.models = [8]
+        fallback = decode_npc(3, bytes([111, 0]))
+        fallback.models = [9]
+        fallback.ready_anim = 11
 
         def world_npc(_):
             return SimpleNamespace(type_id=1, cur_x=3223, cur_z=3218, level=0, render_sequence=(1, 600, 2),
@@ -185,6 +188,8 @@ class BrowserTickTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(selected["npcs"][0]["action"]["seqId"], 600)
         self.assertEqual(selected["npcs"][0]["action"]["delay"], 2)
         self.assertEqual(selected["npcs"][0]["id"], 42)
+        self.assertEqual(selected["npcs"][0]["drawPriority"], 0)
+        self.assertEqual(default["npcs"][0]["drawPriority"], 2)
         self.assertEqual(selected["npcs"][0]["type"], 2)
         self.assertEqual(selected["npcs"][0]["assetType"], "2-1")
         self.assertEqual(hidden["npcs"], [])
