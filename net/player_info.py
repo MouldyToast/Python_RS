@@ -83,6 +83,9 @@ class PlayerInfoState:
         self.pending_seq = None        # (seq_id, delay)
         self.pending_teleport = None   # (large: bool, dx, dz, dlevel)
         self.render_exact_move = None
+        self.pending_browser_run_corner = None
+        self.render_run_corner = None
+        self.render_teleport = False
         self.pending_exact_move = None # (dx1, dz1, dx2, dz2, d1cc,
                                        # d2cc, dir) — deltas relative
                                        # to the SYNCED (post-telejump)
@@ -339,6 +342,8 @@ class PlayerInfoState:
                                       self.pending_exact_move)
         elif self.pending_teleport is not None:
             self.render_exact_move = None
+        self.render_teleport = self.pending_teleport is not None
+        self.render_run_corner = None if self.render_teleport else self.pending_browser_run_corner
         self._high_res_movement = None
         if self.pending_teleport is not None:
             large, dx, dz, dlevel = self.pending_teleport
@@ -449,6 +454,7 @@ class PlayerInfoState:
         self.pending_chat = None
         self.pending_seq = None
         self.pending_teleport = None
+        self.pending_browser_run_corner = None
         self.pending_exact_move = None
         self.pending_hitsplats = []
         self.pending_headbar = None

@@ -27,6 +27,9 @@ function movementSequence(actor, now, anim) {
         }
         return anim[0];
     }
+    if (actor.runPath && actor.gait === "run" && !(actor.faceNpc >= 0) && anim[6] >= 0) {
+        return anim[6];
+    }
     const delta = actorHeading(actor, now) - actor.moveHeading;
     let yaw = Math.round(delta * 1024 / Math.PI) & 2047;
     if (yaw > 1024) yaw -= 2048;

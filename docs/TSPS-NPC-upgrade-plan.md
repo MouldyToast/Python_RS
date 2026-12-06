@@ -9,6 +9,10 @@ Use revision **243** and cache **2777**. Trace the caller and callee in pinned T
 - [ ] Extend static submission beyond opaque untextured faces of shape 10. Cover textured and translucent batches, other shapes, wall offsets and bridge visibility.
 - [ ] Complete destination overrides, dynamic location updates, floor collision and bridge linking. Check upper-plane surfaces, cutouts, picking, culling and footprints.
 
+### Player corner movement
+
+The browser preserves validated run corners on revision 243 while using its existing 600 ms update window plus the 120 ms interpolation margin. Pinned TSPS keeps intermediate run waypoints in `PlayerMovementSync.buildRunTargetPath`. The browser bridge supplies the actual server-validated middle tile, and the client carries unfinished legs into the next update. The native walk and run packets use the original encoding. The Lumbridge corner from (3223,3218) via (3224,3218) to (3224,3217) exercises the compact native displacement, browser waypoints and continuous run-pose selection. Local and observed players share the same snapshot and movement path. The browser still uses its existing animation clock.
+
 ### Actor texture migration
 
 Starting at `aea87235`, revision 243 and cache 2777. TSPS Dat2CacheLoaderFactory initializes SpriteTextureLoader with the texture and sprite indices. SpriteTextureLoader reads simplified definitions from archive 9 group 0 and normalizes the indexed sprite from archive 8. Python_RS now initializes this loader per RenderDataWorker cache lifetime. Native readNpcModel requests its typed RGBA layer and scroll vector. The worker copies that cached layer before premultiplication, mip generation and transferable buffer delivery. The renderer retains its existing texture-id assignments, scroll uniforms and opaque/alpha passes.

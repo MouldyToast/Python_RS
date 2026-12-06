@@ -1,4 +1,5 @@
 import { npcStepSpeed } from "./game/movement/NpcMovementSync.js";
+import { buildRunPath, runCornerWaypoint, runPathHeading, runPathPosition } from "./game/movement/PlayerMovementSync.js";
 import { glideOffset } from "./game/ecs/RenderGlide.js";
 import { forcedMovementPosition, isForcedMovementActive, startForcedMovement } from "./game/ecs/PlayerEcs.js";
 
@@ -21,6 +22,7 @@ export function actorPosition(actor, now) {
     }
     if (actor.forcedMove) return forcedMovementPosition(actor.forcedMove, now);
     if (!actor.from || now >= actor.ends) return actor;
+    if (actor.runPath) return runPathPosition(actor, now);
     const progress = Math.max(0, (now - actor.started) / (actor.ends - actor.started));
     return {
         x: actor.from.x + (actor.x - actor.from.x) * progress,
@@ -56,7 +58,8 @@ function updateAppearance(previous, { equipment, design, npcTransformationId, an
 
 // PlayerSyncManager applies an idle face direction immediately and queues a moving one.
 export function movePlayer(previous, next, now) {
-    const actor = moveActor(previous, next, now);
+    const waypoint = runCornerWaypoint(previous, next);
+    const actor = moveActor(previous, waypoint ? { ...next, gait: "run" } : next, now);
     if (!previous || previous.level !== next.level) {
         actor.heading = -(next.orientation ?? 0) * Math.PI / 1024;
         return actor;
@@ -64,7 +67,15 @@ export function movePlayer(previous, next, now) {
     const pendingFaceDir = next.faceDirStamp !== previous.faceDirStamp ? next.faceDir : previous.pendingFaceDir;
     if (actor === previous && actor.faceNpc === next.faceNpc && actor.faceDirStamp === next.faceDirStamp &&
         actor.combatTargetPlayerIndex === next.combatTargetPlayerIndex) return actor;
-    return { ...actor, combatTargetPlayerIndex: next.combatTargetPlayerIndex, faceNpc: next.faceNpc, faceDirStamp: next.faceDirStamp, pendingFaceDir };
+    const moved = actor.x !== previous.x || actor.z !== previous.z;
+    const runPath = moved && actor.from ? buildRunPath(previous, actor, waypoint, now) : actor.runPath;
+    const player = { ...actor, runPath, combatTargetPlayerIndex: next.combatTargetPlayerIndex,
+        faceNpc: next.faceNpc, faceDirStamp: next.faceDirStamp, pendingFaceDir };
+    if (moved && runPath) {
+        player.moveHeading = runPathHeading(player, now);
+        Object.assign(player, turnActor(previous, player.moveHeading, now, player.turnSpeed ?? 32));
+    }
+    return player;
 }
 
 // PlayerMovementSync and PlayerEcs sample the interaction target each client cycle.
@@ -74,6 +85,8 @@ export function updateInteractionRotation(player, npcs, now) {
     if (player.facingCycle === cycle) return;
     player.facingCycle = cycle;
     const target = npcs.get(player.faceNpc);
+    const routeHeading = player.runPath && now < player.ends ? runPathHeading(player, now) : undefined;
+    if (routeHeading !== undefined) player.moveHeading = routeHeading;
     let desired;
     if (target && target.level === player.level) {
         const from = actorPosition(player, now), to = actorPosition(target, now);
@@ -86,7 +99,12 @@ export function updateInteractionRotation(player, npcs, now) {
         desired = player.pendingFaceDir;
         player.pendingFaceDir = undefined;
     }
-    if (desired === undefined) return;
+    if (desired === undefined) {
+        if (!target && routeHeading !== undefined && routeHeading !== player.heading) {
+            Object.assign(player, turnActor(player, routeHeading, now, player.turnSpeed ?? 32));
+        }
+        return;
+    }
     const heading = -desired * Math.PI / 1024;
     if (heading === player.heading) return;
     Object.assign(player, turnActor(player, heading, now, 32));
@@ -108,6 +126,9 @@ export function moveActor(previous, next, now) {
         return { ...next, heading: NPC_DIRECTION_HEADINGS[next.direction] ?? 0, ends: now };
     }
     const dx = next.x - previous.x, dz = next.z - previous.z;
+    if (next.gait === "teleport") {
+        return { ...next, heading: actorHeading(previous, now), ends: now };
+    }
     if (!dx && !dz) {
         if (previous.forcedMove && (now > previous.forcedMove.end || !next.forcedMovement)) {
             return { ...next, heading: previous.heading, ends: now };
@@ -116,7 +137,7 @@ export function moveActor(previous, next, now) {
     }
     const distance = Math.max(Math.abs(dx), Math.abs(dz));
     const gait = next.gait ?? (distance === 2 ? "run" : distance === 1 ? "walk" : "idle");
-    if (distance > 2 || gait === "teleport") {
+    if (distance > 2) {
         return { ...next, heading: actorHeading(previous, now), ends: now };
     }
 

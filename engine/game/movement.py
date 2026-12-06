@@ -151,6 +151,10 @@ def process_movement(session, map_loader):
         if step is None:
             break
 
+        if step_count == 1 and (current[0] - start_x, current[1] - start_z) != (
+                step[0] - current[0], step[1] - current[1]):
+            # Keep the actual turn for the browser's visual route.
+            session.player_info_state.pending_browser_run_corner = ((start_x, start_z), current, step, level)
         current = step
         step_count += 1
 

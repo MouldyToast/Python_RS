@@ -1,11 +1,14 @@
 import json
+from collections import deque
 from pathlib import Path
 import subprocess
 from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, patch
 
+from engine.game.movement import process_movement
 from engine.game.npc_type_decoder import NpcTypeData, decode_npc
+from engine.routefinder.collision_map import CollisionFlagMap
 from net.browser_server import CacheScenes, browser_player_position, relay_ticks
 from net.rebuild_r243 import encode_rebuild_normal_v2, encode_rebuild_region_v2
 from net.native_client_r243 import npc_build_base
@@ -14,6 +17,34 @@ from net.protocol_defs_r243 import ServerProt
 
 
 class BrowserTickTests(unittest.IsolatedAsyncioTestCase):
+    def test_confirmed_run_corner_is_browser_only(self):
+        collision = CollisionFlagMap()
+        collision.set(3223, 3217, 0, 0x20100)
+        collision.set(3224, 3218, 0, 0)
+        state = PlayerInfoState(1)
+        session = SimpleNamespace(
+            username="Runner", player_info_state=state, running=True, ctrl_run=None,
+            target_x=3224, target_z=3217, _route=deque([(3224, 3218), (3224, 3217)]),
+            cur_x=3223, cur_z=3218, cur_level=0,
+        )
+        with patch("engine.game.movement._sync_run_varp"):
+            process_movement(session, SimpleNamespace(collision=collision))
+        self.assertEqual((session.cur_x, session.cur_z), (3224, 3217))
+        native = PlayerInfoState(1)
+        native.set_walk(1, -1)
+        native.prepare_tick()
+        state.prepare_tick()
+        self.assertEqual(state.encode_tick(), native.encode_tick())
+        state.clear_pending()
+        self.assertEqual(browser_player_position(session, 0)["runCorner"], [3223, 3218, 3224, 3218])
+        self.assertEqual(browser_player_position(session, 0, observer=session)["runCorner"],
+                         [3223, 3218, 3224, 3218])
+        state.prepare_tick()
+        self.assertNotIn("runCorner", browser_player_position(session, 0))
+        state.set_teleport(0, 0)
+        state.prepare_tick()
+        self.assertEqual(browser_player_position(session, 0)["gait"], "teleport")
+
     async def test_bootstrap_omits_npcs_but_regular_empty_snapshot_is_published(self):
         socket = SimpleNamespace(send=AsyncMock())
         native = SimpleNamespace(receive=AsyncMock(side_effect=[

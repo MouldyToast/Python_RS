@@ -43,6 +43,7 @@ ASSETS = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/game/utils/rotation.js": ("game/utils/rotation.js", "text/javascript; charset=utf-8"),
     "/game/movement/NpcMovementSync.js": ("game/movement/NpcMovementSync.js", "text/javascript; charset=utf-8"),
+    "/game/movement/PlayerMovementSync.js": ("game/movement/PlayerMovementSync.js", "text/javascript; charset=utf-8"),
     "/game/movement/NpcClientTick.js": ("game/movement/NpcClientTick.js", "text/javascript; charset=utf-8"),
     "/game/ecs/RenderGlide.js": ("game/ecs/RenderGlide.js", "text/javascript; charset=utf-8"),
     "/game/npc/NpcInstanceFlushController.js": ("game/npc/NpcInstanceFlushController.js", "text/javascript; charset=utf-8"),
@@ -219,6 +220,13 @@ def browser_player_position(session, now, game=None, observer=None):
         target = values.get(1075, -1)  # revision 243 playertarget
         position["combatTargetPlayerIndex"] = -1 if target == -1 else target & 0x7ff
     info = session.player_info_state
+    if getattr(info, "render_teleport", False):
+        position["gait"] = "teleport"
+    corner = getattr(info, "render_run_corner", None)
+    if corner is not None:
+        origin, waypoint, destination, plane = corner
+        if (destination, plane) == ((session.cur_x, session.cur_z), session.cur_level):
+            position["runCorner"] = [*origin, *waypoint]
     position["orientation"] = getattr(info, "active_face_angle", 0)
     if getattr(info, "active_face_entity", None) is not None:
         position["faceNpc"] = info.active_face_entity
