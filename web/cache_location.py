@@ -28,6 +28,7 @@ def decode_location_model(data):
     multiloc = None
     decor_displacement = 16
     contour_ground = False
+    contour_type = 0
     contour_limit = 0
     ambient = contrast = 0
     pos = 0
@@ -58,6 +59,7 @@ def decode_location_model(data):
             length = data[pos]
             pos += 1
         elif opcode == 21:
+            contour_type = 1
             contour_ground = True
             contour_limit = 0
         elif opcode == 22:
@@ -119,9 +121,12 @@ def decode_location_model(data):
             pos += 6
             pos += 1 + data[pos] * 2
         elif opcode == 81:
+            contour_type = 2
             contour_ground = False
             contour_limit = int.from_bytes(data[pos:pos + 1], "big", signed=True) * 256
             pos += 1
+        elif opcode == 94:
+            contour_type = 4
         elif opcode == 89:
             seq_random_start = False
         elif opcode in (100, 101, 102):
@@ -143,7 +148,7 @@ def decode_location_model(data):
         "width": width, "length": length, "models": models, "resize": resize,
         "offset": offset_xyz, "recolor": recolor, "retexture": retexture,
         "mirror": mirror, "decorDisplacement": decor_displacement,
-        "contourGround": contour_ground, "contourLimit": contour_limit,
+        "contourGroundType": contour_type, "contourGround": contour_ground, "contourLimit": contour_limit,
         "ambient": ambient, "contrast": contrast,
         "castsShadow": casts_shadow, "mergeNormals": merge_normals,
         "dynamicModel": seq_id is not None or multiloc is not None, "multiloc": multiloc,

@@ -3,6 +3,7 @@ import { ModelData } from "../../model/ModelData.js";
 export class LocModelLoader {
     constructor(modelLoader) {
         this.modelLoader = modelLoader;
+        this.entityCache = new Map();
     }
 
     async getLocModelData(locType, type, rotation) {
@@ -33,7 +34,30 @@ export class LocModelLoader {
         return model;
     }
 
-    async getModel(locType, type, rotation) {
+    async getModel(locType, type, rotation, contourGroundInfo) {
+        const key = (locType.id * 64 + type) * 8 + rotation;
+        let model = this.entityCache.get(key);
+        if (!model) {
+            model = await this.buildModel(locType, type, rotation);
+            if (!model) return;
+            if (locType.id !== undefined) {
+                this.entityCache.set(key, model);
+                if (this.entityCache.size > 512) this.entityCache.delete(this.entityCache.keys().next().value);
+            }
+        }
+        if (locType.mergeNormals) {
+            model = Object.assign(new ModelData(), model);
+            model.faceRenderTypes = model.faceRenderTypes?.slice();
+        }
+        if (locType.contourGroundType && contourGroundInfo) {
+            const {heightMap, heightMapAbove, entityX, entityY, entityZ} = contourGroundInfo;
+            model = model.contourGround(locType.contourGroundType, locType.contourGroundParam,
+                heightMap, heightMapAbove, entityX, entityY, entityZ);
+        }
+        return model;
+    }
+
+    async buildModel(locType, type, rotation) {
         const model = await this.getLocModelData(locType, type, rotation);
         if (model && type === 10 && rotation > 3) {
             model.rotate(256);

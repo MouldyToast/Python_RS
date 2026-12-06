@@ -167,3 +167,28 @@ test("static lighting preserves packed HSL, texture brightness and signed alpha 
     assert.deepEqual([deferred.ambient, deferred.contrast], [70,768]);
     assert.deepEqual(deferred.normals[0], {x: 0, y: -1280, z: 0, magnitude: 5});
 });
+
+test("instance placements contour one cached mesh independently on opposing slopes", async () => {
+    const { ModelData } = await import("../web/rs/model/ModelData.js");
+    const { LocModelLoader } = await import("../web/rs/config/loctype/LocModelLoader.js");
+    let reads = 0;
+    const loader = new LocModelLoader({ getModel() {
+        reads++;
+        return Object.assign(new ModelData(), { verticesCount: 3, usedVertexCount: 3,
+            verticesX: Int32Array.of(-64,0,64), verticesY: Int32Array.of(0,-10,0),
+            verticesZ: Int32Array.of(0,32,0) });
+    }});
+    const loc = {sizeX: 1, sizeY: 1, models: {10: [1411]}, contourGroundType: 1};
+    const builder = new SceneBuilder(null, {load: () => loc}, loader);
+    const scene = new Scene(4,104,104);
+    scene.tileHeights[0][3].fill(-64);
+    scene.tileHeights[0][6].fill(-64);
+    for (const x of [2,6,10]) await builder.addLoc(scene,0,x,10,13,10,0,0);
+    const [rising, falling, flat] = scene.locations.map(l => scene.staticModels.get(l.models[0].modelKey));
+    assert.equal(reads,1);
+    assert.deepEqual([...rising.contourVerticesY],[32,-10,-32]);
+    assert.deepEqual([...falling.contourVerticesY],[-32,-10,32]);
+    assert.equal(flat.contourVerticesY,undefined);
+    assert.deepEqual([...flat.verticesY],[0,-10,0]);
+    assert.equal(rising.faceColors1,falling.faceColors1);
+});

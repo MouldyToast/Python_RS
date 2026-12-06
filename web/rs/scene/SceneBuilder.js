@@ -143,6 +143,7 @@ export class SceneBuilder {
         const isEntity = seqId !== -1 || preparedLocSequence(id, type) !== undefined ||
             locType.transforms !== undefined;
         const models = [];
+        const entityX = (x << 7) + (sizeX << 6), entityZ = (y << 7) + (sizeY << 6);
         for (const modelRotation of rotations) {
             if (isEntity) {
                 models.push(new LocEntity(id, modelType, modelRotation, heightLevel, x, y,
@@ -152,17 +153,20 @@ export class SceneBuilder {
             const part = { type: modelType, rotation: modelRotation };
             if (locType.models?.[modelType]?.length) {
                 const key = (id * 64 + modelType) * 8 + modelRotation;
-                if (!scene.staticModels.has(key)) {
-                    const model = await this.locModelLoader.getModel(locType, modelType, modelRotation);
-                    if (model) scene.staticModels.set(key, model);
+                const model = await this.locModelLoader.getModel({...locType, id}, modelType, modelRotation, {
+                    heightMap: heights, heightMapAbove: scene.tileHeights[heightLevel + 1],
+                    entityX, entityY: centerHeight, entityZ,
+                });
+                if (model) {
+                    part.modelKey = locType.mergeNormals || model.contourVerticesY ? -(scene.staticModels.size + 1) : key;
+                    scene.staticModels.set(part.modelKey, model);
                 }
-                if (scene.staticModels.has(key)) part.modelKey = key;
             }
             models.push(part);
         }
         scene.locations.push({
             id, level, x, y, type, rotation, collisionLevel, heightLevel, centerHeight,
-            entityX: (x << 7) + (sizeX << 6), entityZ: (y << 7) + (sizeY << 6),
+            entityX, entityZ,
             models,
         });
     }

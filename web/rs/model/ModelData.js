@@ -1,7 +1,9 @@
 // DAT2 model decode and merge from TSPS 50f1ef1. See web/LICENSE-cache-model-reader.
 import { ByteBuffer } from "../io/ByteBuffer.js";
 
-export class ModelData {
+import { Model } from "./Model.js";
+
+export class ModelData extends Model {
     static merge(models, count) {
         const model = new ModelData();
         model.merge(models, count);
@@ -15,6 +17,7 @@ export class ModelData {
     }
 
     constructor() {
+        super();
         this.version = -1;
         this.verticesCount = 0;
         this.usedVertexCount = 0;
@@ -1715,7 +1718,7 @@ export class ModelData {
         }
         // Keep the geometry and texture mappings for the instance upload stage.
         const {normals, faceNormals, mergedNormals, ...geometry} = this;
-        return {...geometry, faceColors1, faceColors2, faceColors3};
+        return Object.assign(new Model(), geometry, {faceColors1, faceColors2, faceColors3});
     }
 
     rotate90() {

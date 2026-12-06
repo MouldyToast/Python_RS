@@ -123,6 +123,7 @@ ASSETS = {
     "/rs/util/HeightCalc.js": ("rs/util/HeightCalc.js", "text/javascript; charset=utf-8"),
     "/rs/scene/entity/LocEntity.js": ("rs/scene/entity/LocEntity.js", "text/javascript; charset=utf-8"),
     "/rs/scene/LocPacketAnimation.js": ("rs/scene/LocPacketAnimation.js", "text/javascript; charset=utf-8"),
+    "/rs/model/Model.js": ("rs/model/Model.js", "text/javascript; charset=utf-8"),
     "/rs/config/loctype/LocModelLoader.js": ("rs/config/loctype/LocModelLoader.js", "text/javascript; charset=utf-8"),
     "/rs/config/loctype/LocTypeLoader.js": ("rs/config/loctype/LocTypeLoader.js", "text/javascript; charset=utf-8"),
     "/rs/map/MapFileLoader.js": ("rs/map/MapFileLoader.js", "text/javascript; charset=utf-8"),
@@ -546,6 +547,9 @@ class CacheScenes:
             fields = {}
             if loc["models"]:
                 fields["models"] = loc["models"]
+                if loc["contourGroundType"]:
+                    fields["contourGroundType"] = loc["contourGroundType"]
+                    fields["contourGroundParam"] = loc["contourLimit"]
                 for key in ("ambient", "contrast", "mergeNormals"):
                     if loc[key]:
                         fields[key] = loc[key]
