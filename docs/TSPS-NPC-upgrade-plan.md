@@ -9,6 +9,12 @@ Use revision **243** and cache **2777**. Trace the caller and callee in pinned T
 - [ ] Extend static submission beyond opaque untextured faces of shape 10. Cover textured and translucent batches, other shapes, wall offsets and bridge visibility.
 - [ ] Complete destination overrides, dynamic location updates, floor collision and bridge linking. Check upper-plane surfaces, cutouts, picking, culling and footprints.
 
+### Player design colours
+
+The worn-player worker now applies PlayerModelLoader's body recolour stage after kit and equipment mesh merging, before lighting or pose preparation. PlayerDesignColors.json holds the signed palette entries from pinned TSPS. The worker applies both palettes in design-slot order using unsigned 16-bit face colours. Python's offline avatar export and compatibility responses read the same palette data. Colour variants share a server bind-mesh cache key; the renderer still keys the finished appearance by its full design. NPC transformations bypass player body recolouring.
+
+On cache 2777, complete worker meshes matched compatibility responses for five appearances: default, custom male and female kits, equipment 4151 and 1127, and out-of-range colour indices. Kit selection, item-specific substitutions, mesh assembly and server-side texture preparation remain in Python. The web Python palette module has been removed.
+
 ### NPC sequence lookup on ticks
 
 After preparing cache 2777 group 12, the browser advertises its resident archive at login. The bridge sends movement sequence IDs once per resolved asset type and continues to relay action IDs, stamps and delays. It skips Python definition lookup and the npcSequences payload for these clients. Clients without the capability retain the original definition delivery. The ECS can resolve an action on its arrival tick before a scene installs. Movement tracks bind their definitions when the movement set arrives, including sets inherited from a morph parent.

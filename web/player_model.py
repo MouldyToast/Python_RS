@@ -1,11 +1,11 @@
 """Cache-worn player composition and render layers following TSPS PlayerModelLoader."""
 
+import json
 import struct
+from pathlib import Path
 
-from web.rs.config.player.PlayerDesignColors import (
-    PLAYER_BODY_RECOLOR_FROM_1, PLAYER_BODY_RECOLOR_FROM_2,
-    PLAYER_BODY_RECOLOR_TO_1, PLAYER_BODY_RECOLOR_TO_2,
-)
+# Offline exports and compatibility responses use the same signed HSL palettes as the worker.
+_BODY_PALETTE = json.loads((Path(__file__).parent / "rs/config/player/PlayerDesignColors.json").read_text("utf-8"))
 
 COMPOSITION_SLOT_TO_KIT_PART = {4: 2, 6: 3, 7: 5, 8: 0, 9: 4, 10: 6, 11: 1}
 EQUIPMENT_SLOTS = {0, 1, 2, 3, 4, 5, 7, 9, 10}
@@ -145,10 +145,12 @@ def compose_player_model(cache, kits, kit_ids, equipment, load_mesh, *, include_
             meshes.append(mesh)
 
     apply_torso_layers(meshes, torso)
+    if colors is None:
+        return meshes
     body_colors = {}
     for part, index in enumerate(colors):
-        for sources, palettes in ((PLAYER_BODY_RECOLOR_FROM_1, PLAYER_BODY_RECOLOR_TO_1),
-                                  (PLAYER_BODY_RECOLOR_FROM_2, PLAYER_BODY_RECOLOR_TO_2)):
+        for sources, palettes in ((_BODY_PALETTE["PLAYER_BODY_RECOLOR_FROM_1"], _BODY_PALETTE["PLAYER_BODY_RECOLOR_TO_1"]),
+                                  (_BODY_PALETTE["PLAYER_BODY_RECOLOR_FROM_2"], _BODY_PALETTE["PLAYER_BODY_RECOLOR_TO_2"])):
             if 0 <= index < len(palettes[part]):
                 body_colors[sources[part] & 65535] = palettes[part][index] & 65535
     for mesh in meshes:

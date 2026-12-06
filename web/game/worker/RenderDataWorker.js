@@ -10,6 +10,7 @@ import { renderMesh } from "../../rs/model/ModelData.js";
 import { IndexModelLoader } from "../../rs/model/ModelLoader.js";
 import { ArchiveSeqTypeLoader } from "../../rs/config/seqtype/SeqTypeLoader.js";
 import { ArchiveNpcTypeLoader } from "../../rs/config/npctype/NpcTypeLoader.js";
+import { applyBodyColors } from "../../rs/config/player/PlayerModelLoader.js";
 import { NpcModelLoader } from "../../rs/config/npctype/NpcModelLoader.js";
 import { createCacheAnimationLoaders } from "../../rs/model/seq/SeqFrameLoader.js";
 import { DynamicNpcAnimLoader } from "../../render/npc/DynamicNpcAnimLoader.js";
@@ -334,10 +335,15 @@ const worker = {
                     if (!model) return;
                 } else {
                     const url = operation === "npc-model" ? `/scene/npc/${payload.type}/model.json` : `/scene/player/${equipment}.json`;
-                    const response = await fetch(url, { signal: signal });
+                    const clientColors = operation === "worn-player" && npcType === undefined && !!npcModelLoader;
+                    const response = await fetch(clientColors ? url + "?bodyColors=client" : url, {signal});
                     if (response.status === 404) return;
                     if (!response.ok) throw new Error("Actor model is unavailable.");
                     model = await response.json();
+                    if (clientColors && model.applyBodyColors) {
+                        const colors = equipment.split("~")[3]?.split(",").map(Number) ?? [];
+                        for (const mesh of model.meshes) applyBodyColors(mesh, colors);
+                    }
                 }
                 if (signal.aborted) return;
             } catch (error) {

@@ -73,7 +73,8 @@ class BrowserCacheStartupTests(unittest.IsolatedAsyncioTestCase):
             if url in loaded:
                 continue
             with urlopen(url, timeout=5) as response:
-                self.assertEqual(response.headers.get_content_type(), "text/javascript", url)
+                expected = "application/json" if url.endswith(".json") else "text/javascript"
+                self.assertEqual(response.headers.get_content_type(), expected, url)
                 source = response.read().decode("utf-8")
             loaded.add(url)
             for dependency in re.findall(r'''(?m)^import\s+(?:[^;]+?\s+from\s+)?["'](\.[^"']+)["']''', source):

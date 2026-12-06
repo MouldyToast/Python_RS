@@ -75,6 +75,8 @@ ASSETS = {
     "/render/npc/DynamicNpcAnimLoader.js": ("render/npc/DynamicNpcAnimLoader.js", "text/javascript; charset=utf-8"),
     "/render/npc/AsyncNpcPoseCache.js": ("render/npc/AsyncNpcPoseCache.js", "text/javascript; charset=utf-8"),
     "/npc_pose_cache.js": ("npc_pose_cache.js", "text/javascript; charset=utf-8"),
+    "/rs/config/player/PlayerDesignColors.json": ("rs/config/player/PlayerDesignColors.json", "application/json; charset=utf-8"),
+    "/rs/config/player/PlayerModelLoader.js": ("rs/config/player/PlayerModelLoader.js", "text/javascript; charset=utf-8"),
     "/rs/config/player/PlayerAppearance.js": ("rs/config/player/PlayerAppearance.js", "text/javascript; charset=utf-8"),
     "/rs/config/player/Equipment.js": ("rs/config/player/Equipment.js", "text/javascript; charset=utf-8"),
     "/rs/model/ModelAnimation.js": ("rs/model/ModelAnimation.js", "text/javascript; charset=utf-8"),
@@ -622,7 +624,7 @@ class CacheScenes:
         sources = [WEB_ROOT / name for name in (
             "export_scene.py", "cache_mesh.py", "cache_location.py", "cache_texture.py",
             "cache_animation.py", "cache_skeletal.py", "floor_blend.py", "player_model.py",
-            "player_animation.py", "rs/config/player/PlayerDesignColors.py", "rs/config/npctype/NpcModelLoader.py",
+            "player_animation.py", "rs/config/player/PlayerDesignColors.json", "rs/config/npctype/NpcModelLoader.py",
         )]
         sources.extend(root / path for path in (
             "api/cache/cache_store.py", "engine/game/obj_type_decoder.py",
@@ -996,7 +998,8 @@ class CacheScenes:
                     obj.recolor, obj.retexture = original.recolor, original.retexture
                 worn.append((slot, obj))
             parts = player_model(cache, kits, kit_ids, worn, gender=gender, colors=colors, include_skins=True)
-            return self._encode_actor_model(cache, merge_player_meshes(parts, include_skins=True))
+            return self._encode_actor_model(cache, merge_player_meshes(parts, include_skins=True),
+                                            **({"applyBodyColors": True} if colors is None else {}))
         finally:
             cache.close()
 
@@ -1125,10 +1128,10 @@ class CacheScenes:
             elif player_match:
                 builder = self.worn_players
                 equipment = () if player_match[1] == "default" else tuple(map(int, player_match[1].split(",")))
-                coords = (equipment,)
-                if player_match[2] is not None:
-                    coords += (int(player_match[2]), tuple(map(int, player_match[3].split(","))),
-                               tuple(map(int, player_match[4].split(","))))
+                gender = int(player_match[2] or 0)
+                kits = tuple(map(int, player_match[3].split(","))) if player_match[3] else PlayerInfoState.DEFAULT_IDENTKIT
+                colors = tuple(map(int, player_match[4].split(","))) if player_match[4] else PlayerInfoState.DEFAULT_COLORS
+                coords = (equipment, gender, kits, None if url.query == "bodyColors=client" else colors)
             elif path == "/scene/renderer-assets.json":
                 builder = self.renderer_assets
                 coords = ()
