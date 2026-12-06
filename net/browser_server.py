@@ -121,6 +121,8 @@ ASSETS = {
     "/rs/scene/SceneBuilder.js": ("rs/scene/SceneBuilder.js", "text/javascript; charset=utf-8"),
     "/rs/scene/Scene.js": ("rs/scene/Scene.js", "text/javascript; charset=utf-8"),
     "/rs/util/HeightCalc.js": ("rs/util/HeightCalc.js", "text/javascript; charset=utf-8"),
+    "/rs/scene/entity/LocEntity.js": ("rs/scene/entity/LocEntity.js", "text/javascript; charset=utf-8"),
+    "/rs/scene/LocPacketAnimation.js": ("rs/scene/LocPacketAnimation.js", "text/javascript; charset=utf-8"),
     "/rs/config/loctype/LocTypeLoader.js": ("rs/config/loctype/LocTypeLoader.js", "text/javascript; charset=utf-8"),
     "/rs/map/MapFileLoader.js": ("rs/map/MapFileLoader.js", "text/javascript; charset=utf-8"),
     "/rs/map/MapFileIndex.js": ("rs/map/MapFileIndex.js", "text/javascript; charset=utf-8"),
@@ -534,11 +536,26 @@ class CacheScenes:
             cache.close()
         varbits, varps = set(), set()
         sizes = {}
+        instance_types = {}
         for loc_id, definition in self.builder.loc_defs.items():
             loc = decode_location_model(definition)
             if (loc["width"], loc["length"]) != (1, 1):
                 sizes[loc_id] = (loc["width"], loc["length"])
             multiloc = loc["multiloc"]
+            fields = {}
+            if loc_id in sizes:
+                fields["sizeX"], fields["sizeY"] = sizes[loc_id]
+            if loc["seqId"] is not None:
+                fields["seqId"] = loc["seqId"]
+            if not loc["seqRandomStart"]:
+                fields["seqRandomStart"] = False
+            if multiloc is not None:
+                targets = [*multiloc["variants"], multiloc["fallback"]]
+                fields["transforms"] = [-1 if target is None else target for target in targets]
+                fields["transformVarbit"] = -1 if multiloc["varbit"] is None else multiloc["varbit"]
+                fields["transformVarp"] = -1 if multiloc["varp"] is None else multiloc["varp"]
+            if fields:
+                instance_types[loc_id] = fields
             if multiloc is None:
                 continue
             if multiloc["varbit"] is not None:
@@ -575,6 +592,7 @@ class CacheScenes:
         from web.player_animation import sequence_definition
         self.npc_sequence = lru_cache(maxsize=256)(lambda seq_id: sequence_definition(self.animation_archives, seq_id))
         from web.player_animation import encode
+        self.instance_loc_types = lru_cache(maxsize=1)(lambda: encode(instance_types))
         self.loc_sizes = lru_cache(maxsize=1)(lambda: encode(sizes))
         archives = self.animation_archives
         self.animation_indices = {0: archives.frame_index.group_file_ids, 1: archives.base_index.group_file_ids,
@@ -1052,6 +1070,9 @@ class CacheScenes:
                 if player_match[2] is not None:
                     coords += (int(player_match[2]), tuple(map(int, player_match[3].split(","))),
                                tuple(map(int, player_match[4].split(","))))
+            elif path == "/scene/loc/instance-types.json":
+                builder = self.instance_loc_types
+                coords = ()
             elif path == "/scene/loc/sizes.json":
                 builder = self.loc_sizes
                 coords = ()

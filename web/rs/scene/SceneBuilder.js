@@ -1,3 +1,5 @@
+import { LocEntity } from "./entity/LocEntity.js";
+import { preparedLocSequence } from "./LocPacketAnimation.js";
 import { Scene } from "./Scene.js";
 import { ByteBuffer } from "../io/ByteBuffer.js";
 import { generateHeight } from "../util/HeightCalc.js";
@@ -97,7 +99,7 @@ export class SceneBuilder {
         }
     }
 
-    addLoc(scene, level, x, y, id, type, rotation, collisionLevel, heightLevel = level) {
+    addLoc(scene, level, x, y, id, type, rotation, collisionLevel, seqOverride, seqRandomStartOverride, heightLevel = level) {
         const locType = this.locTypeLoader.load(id);
         const sizeX = rotation & 1 ? locType.sizeY : locType.sizeX;
         const sizeY = rotation & 1 ? locType.sizeX : locType.sizeY;
@@ -134,10 +136,17 @@ export class SceneBuilder {
                 rotations = [rotation + 4];
                 break;
         }
+        const seqId = seqOverride ?? locType.seqId ?? -1;
+        const seqRandomStart = seqRandomStartOverride ?? locType.seqRandomStart ?? true;
+        const isEntity = seqId !== -1 || preparedLocSequence(id, type) !== undefined ||
+            locType.transforms !== undefined;
         scene.locations.push({
             id, level, x, y, type, rotation, collisionLevel, heightLevel, centerHeight,
             entityX: (x << 7) + (sizeX << 6), entityZ: (y << 7) + (sizeY << 6),
-            models: rotations.map(modelRotation => ({ type: modelType, rotation: modelRotation })),
+            models: rotations.map(modelRotation => isEntity
+                ? new LocEntity(id, modelType, modelRotation, heightLevel, x, y,
+                    seqId, seqRandomStart, seqOverride, seqRandomStartOverride)
+                : { type: modelType, rotation: modelRotation }),
         });
     }
 

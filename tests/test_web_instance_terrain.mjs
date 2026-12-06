@@ -88,3 +88,24 @@ test("addLoc samples the rotated footprint on its height plane and selects paire
     builder.addLoc(scene, 1, 102, 102, 42, 10, 1, 0);
     assert.equal(scene.locations.at(-1).centerHeight, -9024);
 });
+
+test("addLoc constructs dynamic parts and preserves explicit sequence provenance", () => {
+    const scene = new Scene(4, 104, 104);
+    const types = { 100: {seqId: 52, seqRandomStart: false}, 101: {transforms: [12, null]} };
+    const builder = new SceneBuilder(null, {load: id => ({sizeX: 1, sizeY: 1, ...types[id]})});
+    const add = (id, shape, ...args) => {
+        builder.addLoc(scene, 1, 10, 20, id, shape, 1, 0, ...args);
+        return scene.locations.at(-1).models;
+    };
+    const pair = add(100, 2);
+    assert.deepEqual(pair.map(e => [e.id,e.type,e.rotation,e.level,e.tileX,e.tileY,e.seqId,e.seqRandomStart]),
+        [[100,2,5,1,10,20,52,false],[100,2,2,1,10,20,52,false]]);
+    assert.equal(pair[0].seqOverride, undefined);
+    assert.equal(add(100, 10, 52)[0].seqOverride, 52);
+    const stopped = add(101, 10, -1, false)[0];
+    assert.deepEqual([stopped.seqId, stopped.seqOverride, stopped.seqRandomStartOverride], [-1,-1,false]);
+    assert.equal(add(101, 11)[0].type, 10);
+    assert.equal(add(23131, 10)[0].seqId, -1);
+    assert.deepEqual(add(23131, 9), [{type: 9, rotation: 1}]);
+    assert.deepEqual(add(102, 10), [{type: 10, rotation: 1}]);
+});
