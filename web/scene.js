@@ -2,7 +2,8 @@ import { loadInstanceScene, clearInstance } from "./render/render/instance.js";
 import { NpcInstanceFlushController } from "./game/npc/NpcInstanceFlushController.js";
 import { usesNpcPriorityPass, getNpcPriorityGeometry, getPainterIndices, drawNpcPriorityPass } from "./render/npc/NpcPriorityPass.js";
 import { isMapWithinRenderDistance } from "./render/render/draw2.js";
-import { ensureActorTileSelectionForFrame } from "./render/render/overlays4.js";
+import { createOverlay, projectOverlay } from "./ui/devoverlay/Overlay.js";
+import { drawNpcCombatOverlays, ensureActorTileSelectionForFrame } from "./render/render/overlays4.js";
 import { shouldRenderNpcFromMap, shouldRenderPlayerIndex } from "./render/render/tick2.js";
 import { initTextures } from "./render/render/textures/setup.js";
 import { resolveUnbatchedNpcGeometry } from "./render/render/anim/npc2.js";
@@ -414,6 +415,7 @@ function drawScene(canvas, center, assets, position, readSquare, signal, worker,
     const prepared = startupPrograms.get(gl);
     startupPrograms.delete(gl);
     const program = prepared && gl.isProgram(prepared) ? prepared : makeProgram(gl);
+    const combatOverlay = createOverlay(gl, signal, scheduleDraw);
     const avatarBuffer = gl.createBuffer();
     gl.useProgram(program);
     const textureSize = assets.textureSize;
@@ -1169,6 +1171,12 @@ function drawScene(canvas, center, assets, position, readSquare, signal, worker,
                     const at = actorPosition(npc, now);
                     const x = at.x + center, z = at.z + center;
                     const offset = [x - baseX - 31.5, groundY(x, z, footprintHalf(npcFootprint(npc))), z - baseZ - 31.5];
+                    const state = npcEcs.actors.get(npc.id);
+                    if (state?.combatOverlays && state.spawn === npc.spawn) {
+                        const height = actorBufferBounds.get(mesh.buffer)?.top ?? npc.size ?? 1;
+                        drawNpcCombatOverlays(combatOverlay, state, Math.floor(now / 20),
+                            h => projectOverlay(view.matrix, offset[0], offset[1]+h, offset[2], canvas.width, canvas.height), height);
+                    }
                     if (drawActor(npc, now, mesh.buffer, mesh.count, offset, planes, mesh, translucentDraws)) {
                         interpolatingNpc = true;
                     }
@@ -1192,6 +1200,7 @@ function drawScene(canvas, center, assets, position, readSquare, signal, worker,
             }
             gl.disable(gl.BLEND);
         }
+        combatOverlay.flush(program, canvas.width, canvas.height);
         return { animatedTextureVisible, interpolatingNpc, nextSceneryFrame };
     }
 
@@ -1392,6 +1401,7 @@ function drawScene(canvas, center, assets, position, readSquare, signal, worker,
             if (frame !== undefined) cancelAnimationFrame(frame);
             observer.disconnect();
             mapManager.dispose();
+            combatOverlay.dispose();
             releaseBuffer(avatarBuffer);
             playerRenderer.dispose();
             poseTexture.dispose();

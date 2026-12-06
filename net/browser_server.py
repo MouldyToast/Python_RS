@@ -143,6 +143,10 @@ ASSETS = {
     "/render/render/tick.js": ("render/render/tick.js", "text/javascript; charset=utf-8"),
     "/render/render/draw2.js": ("render/render/draw2.js", "text/javascript; charset=utf-8"),
     "/render/render/tick2.js": ("render/render/tick2.js", "text/javascript; charset=utf-8"),
+    "/ui/devoverlay/Overlay.js": ("ui/devoverlay/Overlay.js", "text/javascript; charset=utf-8"),
+    "/ui/devoverlay/HitsplatOverlay.js": ("ui/devoverlay/HitsplatOverlay.js", "text/javascript; charset=utf-8"),
+    "/ui/devoverlay/HealthBarOverlay.js": ("ui/devoverlay/HealthBarOverlay.js", "text/javascript; charset=utf-8"),
+    "/render/render/overlays2.js": ("render/render/overlays2.js", "text/javascript; charset=utf-8"),
     "/render/render/overlays4.js": ("render/render/overlays4.js", "text/javascript; charset=utf-8"),
     "/game/worker/NpcPoseJob.js": ("game/worker/NpcPoseJob.js", "text/javascript; charset=utf-8"),
     "/game/worker/SparseRetry.js": ("game/worker/SparseRetry.js", "text/javascript; charset=utf-8"),
@@ -1252,6 +1256,12 @@ async def serve_browser(port, upstream_port, modulus, scene_dir=None, game=None,
         if cache_scenes and path in ("/title/font/glyphs", "/title/font/metrics"):
             archive = 8 if path.endswith("/glyphs") else 13
             return await cache_scenes.respond_title_asset(connection, cache_scenes.title_sprite, 496, archive)
+        overlay = re.fullmatch(r"/scene/overlay/(hitmark,(?:0|1|22|23)|hitmark_blocked|standard_health_(?:30|40),[01]|p11_full|p11_metrics)", path)
+        if cache_scenes and overlay:
+            name = overlay[1]
+            archive = 13 if name == "p11_metrics" else 8
+            return await cache_scenes.respond_title_asset(connection, cache_scenes.title_sprite,
+                                                         "p11_full" if archive == 13 else name, archive)
         if cache_scenes and path.startswith("/scene/"):
             live_animation_asset = path.startswith(("/scene/npc/", "/scene/loc/", "/scene/player/"))
             if scene_dir is None or live_animation_asset:

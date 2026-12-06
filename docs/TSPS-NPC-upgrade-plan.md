@@ -4,10 +4,16 @@ Use revision **243** and cache **2777**. Trace the caller and callee in pinned T
 
 ## In progress — instance scenes and NPC ownership
 
-**Next change.** Connect emitted NPC hitsplats and headbars to the browser overlay draw. Use a revision-243 combat update and check slot reuse.
+**Next change.** Connect NPC overhead speech and interaction options to their browser consumers.
 
 - [ ] Extend static submission beyond opaque untextured faces of shape 10. Cover textured and translucent batches, other shapes, wall offsets and bridge visibility.
 - [ ] Complete destination overrides, dynamic location updates, floor collision and bridge linking. Check upper-plane surfaces, cutouts, picking, culling and footprints.
+
+### NPC combat overlays
+
+Revision 243 NPC damage enters through api/combat/hit/npc_hit_processor.py. NpcInfoState.encode_tick writes the hitmark mask 0x10000 (type, damage, delay and maximum as smarts) and the static headbar mask 0x1000000 (id, zero transition, zero delay, fill byte). NpcUpdateDecoder and OsrsClient.applyNpcBlocksBinary register these against the current spawn on the 20 ms client clock. The selected NPC in scene.js supplies the ground anchor and model height. The final screen-space WebGL pass draws the cache sprites and plain-11 damage digits after the scene translucency pass.
+
+Pinned TSPS routes OsrsClient.applyNpcBlocksBinary through render/render/overlays4 registration, overlays2.addHitSplatOsrs, ui/devoverlay/HitsplatOverlay and HealthBarOverlay. The ordinary producer uses styles 16 and 12, whose default transforms select hitmarks 28 and 26. Headbar 0 has 30 segments. Cache 2777 also supplies the water hitmark graphics used by ToA. The native packet regression checks delay, damage digits, fill, expiry and same-type reuse of slot 42 with active effects. Shader linkage and cache asset reads were checked separately. Live visual placement awaits manual review.
 
 ### Verified root NPC ownership
 
@@ -61,7 +67,7 @@ Pinned TSPS `PlayerSyncManager` applies effective traversal before `PlayerMoveme
 
 ## Open — NPC extended updates
 
-- [ ] Connect emitted hitsplats, headbars, overhead speech and interaction options to their browser consumers.
+- [ ] Connect emitted overhead speech and interaction options to their browser consumers.
 - [ ] Trace head icons, spot-animation slots, timed tint/fade, base-animation overrides, model/type customisation and world-view fields from actual revision-243 producers through `OsrsClient.applyNpcBlocksBinary`. Verify receipt order, start/end cycles, clearing and observer visibility.
 
 ## Open — shared dependencies

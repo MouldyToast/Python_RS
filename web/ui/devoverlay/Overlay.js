@@ -1,0 +1,127 @@
+import { decodeIndexedSprites } from "../../rs/sprite/SpriteLoader.js";
+
+// A screen-space quad. Cropping the full bar clips its UVs and its geometry together.
+const vertex = `#version 300 es
+uniform vec4 rect;
+uniform float fraction;
+out vec2 uv;
+void main() {
+    vec2 corner = vec2(float(gl_VertexID & 1), float(gl_VertexID >> 1));
+    uv = corner * vec2(fraction, 1.0);
+    gl_Position = vec4(rect.xy + uv * rect.zw, 0.0, 1.0);
+}`;
+const fragment = `#version 300 es
+precision mediump float;
+uniform sampler2D sprite;
+uniform float opacity;
+in vec2 uv;
+out vec4 color;
+void main() {
+    color = texture(sprite, uv);
+    color.a *= opacity;
+}`;
+
+function createProgram(gl) {
+    const program = gl.createProgram();
+    try {
+        for (const [type, source] of [[gl.VERTEX_SHADER, vertex], [gl.FRAGMENT_SHADER, fragment]]) {
+            const shader = gl.createShader(type);
+            gl.shaderSource(shader, source);
+            gl.compileShader(shader);
+            gl.attachShader(program, shader);
+            gl.deleteShader(shader);
+        }
+        gl.linkProgram(program);
+        if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(program));
+        return program;
+    } catch (error) {
+        gl.deleteProgram(program);
+        throw error;
+    }
+}
+
+export function projectOverlay(matrix, x, y, z, width, height) {
+    const coord = i => matrix[i]*x + matrix[i+4]*y + matrix[i+8]*z + matrix[i+12];
+    const w = coord(3);
+    if (w <= 0 || Math.abs(coord(2)) > w) return;
+    return [(1 + coord(0)/w)*width/2, (1 - coord(1)/w)*height/2];
+}
+
+export function createOverlay(gl, signal, scheduleDraw) {
+    const groups = new Map(), textures = [];
+    let program, rect, fraction, opacity;
+    async function read(name) {
+        const response = await fetch("/scene/overlay/" + name, {signal});
+        if (!response.ok) throw Error("Overlay asset " + name + ": " + response.status);
+        return response.arrayBuffer();
+    }
+    async function load(name) {
+        const sprites = decodeIndexedSprites(await read(name));
+        const metrics = name === "p11_full" ? new Uint8Array(await read("p11_metrics")) : undefined;
+        for (const [index, frame] of sprites.entries()) {
+            if (metrics && (index < 48 || index > 57)) continue;
+            const {pixels, frameWidth:width, frameHeight:height, x, y} = frame;
+            // Only the cropped sprite pixels enter the GPU texture.
+            sprites[index] = {pixels, width, height, x, y, advance:metrics?.[index], ascent:metrics?.[256]};
+        }
+        if (!signal.aborted) { groups.set(name, sprites); scheduleDraw(); }
+    }
+    const images = [];
+    return {
+        sprite(name, frame = 0) {
+            if (!groups.has(name)) {
+                groups.set(name, null);
+                load(name).catch(error => {
+                    if (!signal.aborted) console.warn(error);
+                });
+            }
+            return groups.get(name)?.[frame];
+        },
+        image(sprite, x, y, crop, alpha) { images.push({sprite, x, y, crop, alpha}); },
+        flush(sceneProgram, width, height) {
+            if (!images.length) return;
+            if (!program) {
+                program = createProgram(gl);
+                rect = gl.getUniformLocation(program, "rect");
+                fraction = gl.getUniformLocation(program, "fraction");
+                opacity = gl.getUniformLocation(program, "opacity");
+                gl.useProgram(program);
+                gl.uniform1i(gl.getUniformLocation(program, "sprite"), 7);
+            } else gl.useProgram(program);
+            gl.bindVertexArray(null);
+            gl.activeTexture(gl.TEXTURE7);
+            gl.disable(gl.DEPTH_TEST);
+            gl.disable(gl.CULL_FACE);
+            gl.enable(gl.BLEND);
+            gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+            for (const {sprite, x, y, crop, alpha} of images) {
+                if (!sprite.texture) {
+                    sprite.texture = gl.createTexture();
+                    textures.push(sprite.texture);
+                    gl.bindTexture(gl.TEXTURE_2D, sprite.texture);
+                    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+                    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+                    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+                    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+                    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, sprite.width, sprite.height, 0,
+                        gl.RGBA, gl.UNSIGNED_BYTE, sprite.pixels);
+                    delete sprite.pixels;
+                } else gl.bindTexture(gl.TEXTURE_2D, sprite.texture);
+                gl.uniform4f(rect, 2*x/width-1, 1-2*y/height, 2*sprite.width/width, -2*sprite.height/height);
+                gl.uniform1f(fraction, crop);
+                gl.uniform1f(opacity, alpha);
+                gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+            }
+            images.length = 0;
+            gl.disable(gl.BLEND);
+            gl.enable(gl.CULL_FACE);
+            gl.enable(gl.DEPTH_TEST);
+            gl.activeTexture(gl.TEXTURE0);
+            gl.useProgram(sceneProgram);
+        },
+        dispose() {
+            for (const texture of textures) gl.deleteTexture(texture);
+            if (program) gl.deleteProgram(program);
+        },
+    };
+}

@@ -1,3 +1,4 @@
+import { registerHitsplat, registerNpcHealthBarUpdate } from "../render/render/overlays4.js";
 import { ClientState } from "./ClientState.js";
 import { decodeServerPacket } from "../network/packet/ServerBinaryDecoder.js";
 import { NpcEcs, npcActorId } from "./ecs/NpcEcs.js";
@@ -88,6 +89,11 @@ export class OsrsClient {
     }
 
     despawnNpcBinary(id) {
+        const overlays = this.npcEcs.actors.get(id)?.combatOverlays;
+        if (overlays) {
+            overlays.hits.length = 0;
+            overlays.bars.clear();
+        }
         this.npcEcs.actors.delete(id);
     }
 
@@ -121,6 +127,9 @@ export class OsrsClient {
         if (!previous) return;
         const actor = { ...previous };
         this.npcEcs.actors.set(id, actor);
+        const cycle = Math.floor(receivedAt / 20);
+        for (const hit of block.hitsplats ?? []) registerHitsplat(actor, hit, cycle);
+        for (const bar of block.healthBars ?? []) registerNpcHealthBarUpdate(actor, bar, cycle);
         if (block.exactMove) applyNpcExactMove(this.npcEcs, id, block.exactMove);
         if (block.faceTile) applyNpcFaceTile(this.npcEcs, id, block.faceTile);
         if (block.faceAngle) {

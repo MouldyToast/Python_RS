@@ -83,6 +83,60 @@ assert.equal(replacement.spawns[0].typeId, 2791);
                         "-e", script, json.dumps(ticks), json.dumps(reuse)], check=True,
                        cwd=Path(__file__).resolve().parents[1])
 
+    def test_combat_overlays_from_native_packet_clear_on_reuse(self):
+        npc = Npc(42, 2790, None, 3200, 3200, 0, cur_x=3200, cur_z=3200)
+        state = NpcInfoState(64)
+
+        def packet(npcs):
+            snapshot = NpcUpdateSnapshot(npcs, {(400, 400, 0): set(npcs)})
+            npc.clear_tick_state()
+            payload, prot = state.encode_tick(3200, 3200, 0, snapshot)
+            self.assertEqual(prot, ServerProt.NPC_INFO_SMALL_V6)
+            return payload.hex()
+
+        add = packet({42: npc})
+        npc.hitsplats, npc.headbar = [(16, 14, 2), (12, 0, 0)], (0, 18)
+        hit = packet({42: npc})
+        remove = packet({})
+        reuse = packet({42: npc})  # Same id and type, new spawn.
+        script = """
+import assert from 'node:assert/strict';
+import {OsrsClient} from './web/game/OsrsClient.js';
+import {drawNpcCombatOverlays} from './web/render/render/overlays4.js';
+const client = new OsrsClient();
+const [add, hit, remove, reuse] = JSON.parse(process.argv[1]);
+const receive = (hex, cycle) => client.applyServerPacket({
+    bytes:Buffer.from(hex,'hex').toString('base64'),localTileX:3200,localTileY:3200,level:0,large:false
+}, cycle*20, 1);
+const images = [];
+const draw = {sprite:(name, frame) => ({name,frame,width:30,height:5,advance:5,x:0,y:0,ascent:10}),
+    image:(sprite,x,y,crop) => images.push([sprite.name,sprite.frame,crop])};
+function render(actor, cycle) {
+    images.length = 0;
+    drawNpcCombatOverlays(draw,actor,cycle,h=>[100,120-h],40);
+    return images.map(([name])=>name);
+}
+receive(add,0); receive(hit,30);
+const [old] = client.npcEcs.visibleNpcs([{id:42,type:2790,baseType:2790}],600);
+const bars = ['standard_health_30,1','standard_health_30,0'];
+assert.deepEqual(render(old,31),[...bars,'hitmark,0','p11_full']);
+assert.equal(images[1][2],18/30);
+assert.deepEqual(render(old,32),[...bars,'hitmark,1','p11_full','p11_full','hitmark,0','p11_full']);
+assert.deepEqual(images.filter(i=>i[0]==='p11_full').map(i=>i[1]),[49,52,48]);
+receive(remove,33); receive(reuse,34);
+const [fresh] = client.npcEcs.visibleNpcs([{id:42,type:2790,baseType:2790}],680);
+assert.notEqual(old.spawn,fresh.spawn);
+assert.deepEqual(render(fresh,34),[]);
+assert.deepEqual(render(old,34),[]);
+receive(hit,40);
+const actor = client.npcEcs.actors.get(42);
+assert.deepEqual(render(actor,92),bars);
+assert.deepEqual(render(actor,340),[]);
+"""
+        subprocess.run(["node", "--input-type=module", "-e", script,
+                        json.dumps([add, hit, remove, reuse])], check=True,
+                       cwd=Path(__file__).resolve().parents[1])
+
     def test_native_face_angle_reaches_client_turn_state(self):
         world = NpcWorld(npc_types={14014: NpcTypeData(14014, turn_speed=0)})
         world._spawn(14014, 3200, 3200, 0, stationary=True, face_direction=512)
