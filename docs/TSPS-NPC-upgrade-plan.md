@@ -1,13 +1,14 @@
 # Revision 243 WebGL actor upgrade plan
 
-**Next: verify an NPC morph replacement on two observers.** Use revision 243 and cache 2777. Follow the pinned TSPS caller, callee, module ownership and execution order. TSPS `client/` corresponds to Python_RS `web/`. [Pinned TSPS source](https://github.com/RSPSApp/tsps/tree/50f1ef12fb128611b8d75fec26337095021cef22)
+**Next: compare the Lava dragon melee frame with pinned TSPS.** Use revision 243 and cache 2777. Follow the pinned TSPS caller, callee, module ownership and execution order. TSPS `client/` corresponds to Python_RS `web/`. [Pinned TSPS source](https://github.com/RSPSApp/tsps/tree/50f1ef12fb128611b8d75fec26337095021cef22)
 
 ## Actor appearance and playback
 
-- [ ] **Observer-dependent morph.** Type 3500 already resolves to Gertrude forms 7284 and 7723 for varp 180 values 0 and 6. Both inherit idle 808 and walk 819. Value 7 hides the NPC. Change one observer’s varp while the other continues watching the same spawn. Verify that the old form’s pose disappears for the first observer and that the second retains its own form. Include the hidden form and nested-child fixture. Trace effective type selection through `NpcModelLoader.getModel`.
-- [ ] **Textured NPC action.** Compare a visible textured idle-to-attack transition against TSPS for lighting, UVs, bounds and opaque/alpha draws. Storm Cloud 488’s bind and movement materials and the ordinary face-order implementation already have coverage.
-- [ ] **Player action during movement.** Follow `game/PlayerAnimController` and `render/player/PlayerRenderer`. Verify the action and movement partner actually drawn for masked and unmasked legacy/skeletal sequences, hand-item overrides and cancellation.
-- [ ] **Equipped remote player.** Observe a nearby player’s first walk and run with the weapon kept equipped. Verify the worn model, equipment-specific sequence IDs and visible frames.
+- [ ] **Textured NPC action.** Cache-2777 Lava dragon 6593 has 120 faces using texture 31. Chromium produced visible idle and melee attack draws with its configured sequence 80. The outstanding comparison is the resulting UVs, lighting, bounds and pass selection against pinned TSPS on that attack frame. Storm Cloud 488 already covers bind and movement materials.
+
+Two Chromium observers watched the same Gertrude spawn (type 3500). Changing varp 180 on one account replaced form 7284 with 7723, hid it, then restored 7284. The other observer continued drawing 7284. The draw probe checked the submitted pose against the selected form. Nested-child resolution has separate decoder coverage.
+
+Live checks accepted: cows, goblins, men and rats; player idle, walk, run, fishing, woodcutting, basic melee and other tested skilling actions; and equipped remote-player movement. Projectiles were outside these checks. Existing controller tests retain masked/unmasked, skeletal, hand-item override and cancellation coverage; revisit an individual pairing if it shows a visible regression.
 
 ## NPC movement, instances and effects
 
