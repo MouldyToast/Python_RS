@@ -75,7 +75,7 @@ class PlayerInfoState:
         self.needs_appearance = True   # send on first tick
         self._extended_info_indices = []
         self.pending_walk_dir = -1     # -1 = no movement, 0-7 = walk direction
-        self.pending_walk_traversal = 1
+        self.pending_browser_walk_traversal = 1
         self.pending_run_dir = -1      # -1 = no movement, 0-15 = run direction
         self.pending_move_speed = -1   # -1 = no change, 1 = walk, 2 = run
         self.pending_temp_move_speed = -1  # -1 = no override, 1 = walk, 2 = run
@@ -204,12 +204,11 @@ class PlayerInfoState:
         and for non-45° run deltas like (1,2)."""
         return round(_math.atan2(-dx, -dz) * 1024 / _math.pi) & 2047
 
-    def set_walk(self, dx, dz, *, running=False):
+    def set_walk(self, dx, dz):
         """Queue a 1-tile walk for the next encode_tick(). dx,dz each in {-1,0,1}."""
         d = self._WALK_DIR.get((dx, dz))
         if d is not None:
             self.pending_walk_dir = d
-            self.pending_walk_traversal = 2 if running else 1
             self.active_face_angle = self._movement_angle(dx, dz)
 
     def set_run(self, dx, dz):
@@ -361,7 +360,7 @@ class PlayerInfoState:
             val = (2 << 4) | self.pending_run_dir
             self._high_res_movement = (6, val)
         elif self.pending_walk_dir >= 0:
-            self.render_traversal = self.pending_walk_traversal
+            self.render_traversal = self.pending_browser_walk_traversal
             # 2-bit opcode(1) + 3-bit direction = 5 bits
             val = (1 << 3) | self.pending_walk_dir
             self._high_res_movement = (5, val)
@@ -452,7 +451,7 @@ class PlayerInfoState:
         """Clear one-shot state after ALL observers have encoded.
         Called once per tick after Phase 2 completes."""
         self.pending_walk_dir = -1
-        self.pending_walk_traversal = 1
+        self.pending_browser_walk_traversal = 1
         self.pending_run_dir = -1
         self.pending_move_speed = -1
         self.pending_temp_move_speed = -1

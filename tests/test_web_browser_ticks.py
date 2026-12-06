@@ -36,8 +36,10 @@ class BrowserTickTests(unittest.IsolatedAsyncioTestCase):
                     target_x=route[-1][0], target_z=route[-1][1], _route=deque(route),
                     cur_x=3223, cur_z=3218, cur_level=1,
                 )
-                with patch("engine.game.movement._sync_run_varp"):
+                with (patch("engine.game.movement._sync_run_varp"),
+                      patch.object(state, "set_walk", wraps=state.set_walk) as set_walk):
                     process_movement(session, map_loader)
+                set_walk.assert_called_once_with(session.cur_x - 3223, session.cur_z - 3218)
                 state.prepare_tick()
                 # Both one-cell steps and the two-step diagonal keep the native walk opcode.
                 self.assertEqual(state._high_res_movement[0], 5)

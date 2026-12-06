@@ -186,7 +186,9 @@ def process_movement(session, map_loader):
         opcode_used = f"RUN({total_dx},{total_dz})"
     else:
         # Single-cell (walk) — both axes moved ≤1 tile
-        session.player_info_state.set_walk(total_dx, total_dz, running=step_count == 2)
+        session.player_info_state.set_walk(total_dx, total_dz)
+        # A two-step turn can fit in a native single-cell displacement.
+        session.player_info_state.pending_browser_walk_traversal = step_count
         opcode_used = f"WALK({total_dx},{total_dz})"
 
     # --- forceWalk (rsmod PlayerMovementProcessor) ---
