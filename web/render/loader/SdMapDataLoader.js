@@ -1,3 +1,4 @@
+import { isDoorLocType } from "../loc/SceneLocs.js";
 import { LocEntity } from "../../rs/scene/entity/LocEntity.js";
 import { preparedLocSequence } from "../../rs/scene/LocPacketAnimation.js";
 import { getMapSquareId } from "../../rs/map/MapFileIndex.js";
@@ -81,11 +82,15 @@ function defaultLocSequence(type) {
     return type.seqId !== -1 ? type.seqId : type.randomSeqIds?.[0] ?? -1;
 }
 
-export function addLocEntities(scene, loader, vars = {}) {
+export async function addLocEntities(scene, builder, vars = {}, signal) {
+    const loader = builder.locTypeLoader;
+    scene.sceneModels = [];
+    scene.doorSceneModels = [];
     const resolved = [];
     for (const placement of scene.locations) {
         for (const entity of placement.models) {
             if (!(entity instanceof LocEntity)) continue;
+            signal?.throwIfAborted();
             const parent = loader.load(entity.id);
             let type = parent;
             let animatedEntity = entity;
@@ -104,6 +109,28 @@ export function addLocEntities(scene, loader, vars = {}) {
                 animatedEntity = new LocEntity(entity.id, entity.type, entity.rotation, entity.level,
                     entity.tileX, entity.tileY, prepared, false);
             }
+            const isDoor = isDoorLocType(type);
+            if ((isDoor || animatedEntity.seqId === -1) && type.models?.[entity.type]?.length) {
+                const swap = entity.rotation === 1 || entity.rotation === 3;
+                const width = swap ? parent.sizeY : parent.sizeX;
+                const length = swap ? parent.sizeX : parent.sizeY;
+                const heights = scene.tileHeights[entity.level];
+                const x = entity.tileX, y = entity.tileY;
+                const left = width + x <= scene.sizeX ? x + (width >> 1) : x;
+                const right = width + x <= scene.sizeX ? x + ((width + 1) >> 1) : x + 1;
+                const bottom = length + y <= scene.sizeY ? y + (length >> 1) : y;
+                const top = length + y <= scene.sizeY ? y + ((length + 1) >> 1) : y + 1;
+                const sceneHeight = (heights[left][bottom] + heights[right][bottom] +
+                    heights[left][top] + heights[right][top]) >> 2;
+                const model = await builder.locModelLoader.getModelAnimated(type, entity.type, entity.rotation,
+                    -1, -1, {heightMap: heights, heightMapAbove: scene.tileHeights[entity.level + 1],
+                        entityX: (x << 7) + (width << 6), entityY: sceneHeight, entityZ: (y << 7) + (length << 6)});
+                if (model) {
+                    const target = isDoor ? scene.doorSceneModels : scene.sceneModels;
+                    target.push({entity, model, interactId: type.id, sceneHeight,
+                        groundConforming: type.contourGroundType > 0, forceMerge: type.contourGroundType > 1});
+                }
+            }
             resolved.push({entity: animatedEntity, interactId: type.id, preparedOrigin: prepared === undefined
                 ? undefined : {tileX: entity.tileX, tileY: entity.tileY, shape: entity.type}});
         }
@@ -120,7 +147,7 @@ export class SdMapDataLoader {
             const step = await steps.next();
             if (step.done) {
                 const scene = step.value;
-                scene.locEntities = addLocEntities(scene, state.sceneBuilder.locTypeLoader, input.sceneryVars);
+                scene.locEntities = await addLocEntities(scene, state.sceneBuilder, input.sceneryVars, signal);
                 return scene;
             }
             if (performance.now() >= deadline) {

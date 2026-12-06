@@ -19,6 +19,8 @@ def decode_location_model(data):
     offset_xyz = [0, 0, 0]
     recolor = {}
     retexture = {}
+    name = None
+    actions = [None] * 5
     width = length = 1
     mirror = False
     casts_shadow = True
@@ -51,7 +53,12 @@ def decode_location_model(data):
                     models.setdefault(shape, []).append(model_id)
             pos = end
         elif opcode in (2, 3) or 30 <= opcode < 35:
-            pos = data.index(0, pos) + 1
+            end = data.index(0, pos)
+            if opcode == 2:
+                name = data[pos:end].decode("cp1252", errors="replace")
+            elif 30 <= opcode < 35:
+                actions[opcode - 30] = data[pos:end].decode("cp1252", errors="replace")
+            pos = end + 1
         elif opcode == 14:
             width = data[pos]
             pos += 1
@@ -145,7 +152,7 @@ def decode_location_model(data):
             logger.debug("Unknown location model opcode %d at byte %d", opcode, pos - 1)
             break
     return {
-        "width": width, "length": length, "models": models, "resize": resize,
+        "name": name, "actions": actions, "width": width, "length": length, "models": models, "resize": resize,
         "offset": offset_xyz, "recolor": recolor, "retexture": retexture,
         "mirror": mirror, "decorDisplacement": decor_displacement,
         "contourGroundType": contour_type, "contourGround": contour_ground, "contourLimit": contour_limit,

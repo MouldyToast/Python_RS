@@ -124,6 +124,7 @@ ASSETS = {
     "/rs/scene/entity/LocEntity.js": ("rs/scene/entity/LocEntity.js", "text/javascript; charset=utf-8"),
     "/rs/scene/LocPacketAnimation.js": ("rs/scene/LocPacketAnimation.js", "text/javascript; charset=utf-8"),
     "/rs/model/Model.js": ("rs/model/Model.js", "text/javascript; charset=utf-8"),
+    "/render/loc/SceneLocs.js": ("render/loc/SceneLocs.js", "text/javascript; charset=utf-8"),
     "/rs/config/loctype/LocModelLoader.js": ("rs/config/loctype/LocModelLoader.js", "text/javascript; charset=utf-8"),
     "/rs/config/loctype/LocType.js": ("rs/config/loctype/LocType.js", "text/javascript; charset=utf-8"),
     "/rs/config/loctype/LocTypeLoader.js": ("rs/config/loctype/LocTypeLoader.js", "text/javascript; charset=utf-8"),
@@ -546,6 +547,10 @@ class CacheScenes:
                 sizes[loc_id] = (loc["width"], loc["length"])
             multiloc = loc["multiloc"]
             fields = {}
+            if loc["name"]:
+                fields["name"] = loc["name"]
+            if any(loc["actions"]):
+                fields["actions"] = loc["actions"]
             if loc["models"]:
                 fields["models"] = loc["models"]
                 if loc["contourGroundType"]:

@@ -1795,19 +1795,6 @@ export class ModelData extends Model {
         this.invalidate();
     }
 
-    rotate(angle) {
-        const sin = Math.trunc(65536 * Math.sin(angle * Math.PI / 1024));
-        const cos = Math.trunc(65536 * Math.cos(angle * Math.PI / 1024));
-
-        for (let i = 0; i < this.verticesCount; i++) {
-            const temp = (sin * this.verticesZ[i] + cos * this.verticesX[i]) >> 16;
-            this.verticesZ[i] = (cos * this.verticesZ[i] - sin * this.verticesX[i]) >> 16;
-            this.verticesX[i] = temp;
-        }
-
-        this.invalidate();
-    }
-
     translate(x, y, z) {
         for (let i = 0; i < this.verticesCount; i++) {
             this.verticesX[i] += x;

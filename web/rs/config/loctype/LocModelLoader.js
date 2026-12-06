@@ -1,9 +1,11 @@
+import { Model } from "../../model/Model.js";
 import { ModelData } from "../../model/ModelData.js";
 
 export class LocModelLoader {
     constructor(modelLoader) {
         this.modelLoader = modelLoader;
         this.entityCache = new Map();
+        this.modelCache = new Map();
     }
 
     async getLocModelData(locType, type, rotation) {
@@ -48,6 +50,31 @@ export class LocModelLoader {
         if (locType.mergeNormals) {
             model = Object.assign(new ModelData(), model);
             model.faceRenderTypes = model.faceRenderTypes?.slice();
+        }
+        if (locType.contourGroundType && contourGroundInfo) {
+            const {heightMap, heightMapAbove, entityX, entityY, entityZ} = contourGroundInfo;
+            model = model.contourGround(locType.contourGroundType, locType.contourGroundParam,
+                heightMap, heightMapAbove, entityX, entityY, entityZ);
+        }
+        return model;
+    }
+
+    async getModelAnimated(locType, type, rotation, seqId, frame, contourGroundInfo) {
+        if (seqId !== -1 && frame !== -1) throw new Error("Location animation frames are not implemented");
+        const key = (locType.id * 64 + type) * 8 + rotation;
+        let model = this.modelCache.get(key);
+        if (!model) {
+            const data = await this.getLocModelData(locType, type, rotation);
+            if (!data) return;
+            model = Model.copyAnimated(data.light(64 + (locType.ambient ?? 0),
+                768 + (locType.contrast ?? 0), -50, -10, -50));
+            this.modelCache.set(key, model);
+            if (this.modelCache.size > 512) this.modelCache.delete(this.modelCache.keys().next().value);
+        }
+        if (type === 10 && rotation > 3) {
+            model = Model.copyAnimated(model);
+            model.rotate(256);
+            model.hdUvOrientation += 256;
         }
         if (locType.contourGroundType && contourGroundInfo) {
             const {heightMap, heightMapAbove, entityX, entityY, entityZ} = contourGroundInfo;

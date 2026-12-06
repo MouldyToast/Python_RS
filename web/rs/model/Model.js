@@ -1,5 +1,24 @@
 // Static OSRS scenery uses full-ground, weighted-ground and upper-plane contours.
 export class Model {
+    static copyAnimated(model) {
+        return Object.assign(new Model(), model, {
+            verticesX: model.verticesX.slice(), verticesY: model.verticesY.slice(), verticesZ: model.verticesZ.slice(),
+        });
+    }
+
+    rotate(angle) {
+        const sin = Math.trunc(65536 * Math.sin(angle * Math.PI / 1024));
+        const cos = Math.trunc(65536 * Math.cos(angle * Math.PI / 1024));
+
+        for (let i = 0; i < this.verticesCount; i++) {
+            const temp = (sin * this.verticesZ[i] + cos * this.verticesX[i]) >> 16;
+            this.verticesZ[i] = (cos * this.verticesZ[i] - sin * this.verticesX[i]) >> 16;
+            this.verticesX[i] = temp;
+        }
+
+        this.invalidate?.();
+    }
+
     contourGround(type, param, heightMap, heightMapAbove, sceneX, sceneHeight, sceneZ) {
         const map = type === 4 ? heightMapAbove : heightMap;
         if (!map || !this.usedVertexCount) return this;

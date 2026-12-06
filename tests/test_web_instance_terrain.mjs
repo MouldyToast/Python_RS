@@ -263,3 +263,49 @@ test("instance loader resolves the observer's multiloc and preserves sequence pr
     assert.deepEqual(swing.preparedOrigin, {tileX:3,tileY:4,shape:10});
     assert.equal((await resolve(23131,-1,{}))[0].preparedOrigin, undefined);
 });
+
+test("resolved rest models use the selected gate, parent footprint and map height plane", async () => {
+    const {ArchiveLocTypeLoader} = await import("../web/rs/config/loctype/LocTypeLoader.js");
+    const {LocEntity} = await import("../web/rs/scene/entity/LocEntity.js");
+    const {addLocEntities} = await import("../web/render/loader/SdMapDataLoader.js");
+    const loader = new ArchiveLocTypeLoader();
+    loader.types = {
+        44598: {transformVarp: 273, transforms: [44052,44050], sizeX: 2},
+        44052: {name: "Gate", models: {0:[1509]}, sizeX: 5},
+        44050: {actions: ["Open"], models: {0:[1509]}},
+        1: {transformVarp: 1, transforms: [2,-1]}, 2: {models: {0:[42]}},
+        3: {name: "Gate", models: {0:[42]}, seqId: 52},
+    };
+    const scene = new Scene(4,16,16);
+    for (let x = 0; x <= 16; x++) scene.tileHeights[1][x].fill(-x * 8);
+    const entities = [44598,1,3].map(id => new LocEntity(id,0,0,1,4,5,id === 3 ? 52 : -1,true));
+    scene.locations = entities.map(entity => ({models: [entity]}));
+    const requests = [];
+    const locModelLoader = {getModelAnimated(type, shape, rotation, seqId, frame, contour) {
+        requests.push([type.id, shape, rotation, seqId, frame, contour.entityX, contour.entityY]);
+        assert.equal(contour.heightMap,scene.tileHeights[1]);
+        return {verticesCount: 3};
+    }};
+    await addLocEntities(scene,{locTypeLoader:loader,locModelLoader},{varps: {273:0}});
+    assert.deepEqual(requests, [[44052,0,0,-1,-1,640,-40],[2,0,0,-1,-1,576,-36]]);
+    assert.equal(scene.doorSceneModels[0].interactId,44052);
+    assert.equal(scene.sceneModels[0].interactId,2);
+});
+
+test("diagonal rest poses rotate a detached lit mesh once per request", async () => {
+    const {LocModelLoader} = await import("../web/rs/config/loctype/LocModelLoader.js");
+    const {ModelData} = await import("../web/rs/model/ModelData.js");
+    let reads = 0;
+    const source = Object.assign(new ModelData(), {verticesCount:1,usedVertexCount:1,
+        verticesX:Int32Array.of(128),verticesY:Int32Array.of(7),verticesZ:Int32Array.of(0)});
+    const loader = new LocModelLoader({getModel() {reads++; return source;}});
+    const type = {id:42,models:{10:[1]},mergeNormals:true};
+    const build = () => loader.getModelAnimated(type,10,4,-1,-1);
+    const first = await build(), second = await build();
+    assert.equal(reads,1);
+    assert.deepEqual([first.verticesX[0],first.verticesZ[0],first.hdUvOrientation],[90,-91,256]);
+    assert.deepEqual(second.verticesX,first.verticesX);
+    assert.notEqual(second.verticesX,first.verticesX);
+    assert.equal(source.verticesX[0],128);
+    assert.ok(first.faceColors1 instanceof Int32Array);
+});
