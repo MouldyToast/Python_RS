@@ -78,6 +78,7 @@ ASSETS = {
     "/render/npc/DynamicNpcAnimLoader.js": ("render/npc/DynamicNpcAnimLoader.js", "text/javascript; charset=utf-8"),
     "/render/npc/AsyncNpcPoseCache.js": ("render/npc/AsyncNpcPoseCache.js", "text/javascript; charset=utf-8"),
     "/npc_pose_cache.js": ("npc_pose_cache.js", "text/javascript; charset=utf-8"),
+    "/rs/config/floortype/UnderlayFloorType.js": ("rs/config/floortype/UnderlayFloorType.js", "text/javascript; charset=utf-8"),
     "/rs/config/player/PlayerDesignColors.json": ("rs/config/player/PlayerDesignColors.json", "application/json; charset=utf-8"),
     "/rs/config/player/PlayerModelLoader.js": ("rs/config/player/PlayerModelLoader.js", "text/javascript; charset=utf-8"),
     "/rs/config/player/PlayerAppearance.js": ("rs/config/player/PlayerAppearance.js", "text/javascript; charset=utf-8"),
@@ -626,7 +627,7 @@ class CacheScenes:
         root = WEB_ROOT.parent
         sources = [WEB_ROOT / name for name in (
             "export_scene.py", "cache_mesh.py", "cache_location.py",
-            "cache_animation.py", "cache_skeletal.py", "floor_blend.py", "player_model.py",
+            "cache_animation.py", "cache_skeletal.py", "player_model.py",
             "player_animation.py", "rs/config/player/PlayerDesignColors.json",
         )]
         sources.extend(root / path for path in (
@@ -647,9 +648,9 @@ class CacheScenes:
         from web.export_scene import TEXTURE_SIZE
         self.renderer_assets = lru_cache(maxsize=1)(lambda: encode(dict(
             avatar=self.builder.avatar, textureSize=TEXTURE_SIZE, textureIds=sorted(self.builder.texture_defs))))
-        self.floor_materials = lru_cache(maxsize=1)(lambda: encode(dict(
+        self.floor_materials = lru_cache(maxsize=1)(lambda worker=False: encode(dict(
             underlays=self.builder.underlays, overlays=self.builder.overlays,
-            components=self.builder.underlay_components)))
+            **({} if worker else {"components": self.builder.underlay_components}))))
         self.instance_loc_types = lru_cache(maxsize=1)(lambda: encode(instance_types))
         self.loc_sizes = lru_cache(maxsize=1)(lambda: encode(sizes))
         archives = self.animation_archives
@@ -752,7 +753,9 @@ class CacheScenes:
             "X-Content-Type-Options": "nosniff",
         }), data)
 
-    def _cached_square(self, x, z, indexed_models=False, indexed_textures=False):
+    def _cached_square(self, x, z, indexed_models=False, indexed_textures=False, worker_blend=False):
+        if worker_blend:
+            return self._cached_asset(f"square-native-floors:{x}:{z}", self._build, x, z, True, True, True)
         if indexed_textures:
             return self._cached_asset(f"square-index7-textures:{x}:{z}", self._build, x, z, True, True)
         if indexed_models:
@@ -1039,13 +1042,13 @@ class CacheScenes:
         data = {"meshes": [mesh], "textures": layers, "textureScrolls": scrolls, **attributes}
         return gzip.compress(json.dumps(data, separators=(",", ":")).encode(), compresslevel=3, mtime=0)
 
-    def _build(self, x, z, indexed_models=False, indexed_textures=False):
+    def _build(self, x, z, indexed_models=False, indexed_textures=False, worker_blend=False):
         if not hasattr(self.worker_state, "builder"):
             self.worker_state.builder = self.builder.fork()
         cache = self.open_cache(self.cache_dir)
         try:
             data = self.worker_state.builder.build(cache, x, z, indexed_models=indexed_models,
-                                                   indexed_textures=indexed_textures)
+                                                   indexed_textures=indexed_textures, worker_blend=worker_blend)
             return gzip.compress(data, compresslevel=3, mtime=0) if data is not None else None
         finally:
             cache.close()
@@ -1167,7 +1170,7 @@ class CacheScenes:
                 coords = ()
             elif path == "/scene/floor-materials.json":
                 builder = self.floor_materials
-                coords = ()
+                coords = (url.query == "blend=worker",)
             elif path == "/scene/loc/instance-types.json":
                 builder = self.instance_loc_types
                 coords = ()
@@ -1203,7 +1206,9 @@ class CacheScenes:
             elif map_match and all(int(value) <= 255 for value in map_match.groups()):
                 builder = self.build
                 coords = tuple(map(int, map_match.groups()))
-                if url.query == "models=index7&textures=index9":
+                if url.query == "models=index7&textures=index9&blend=worker":
+                    coords += (True, True, True)
+                elif url.query == "models=index7&textures=index9":
                     coords += (True, True)
                 elif url.query == "models=index7":
                     coords += (True,)

@@ -2,8 +2,10 @@
 
 import argparse
 import base64
+from colorsys import rgb_to_hls
 from copy import copy
-from functools import lru_cache
+from functools import cached_property, lru_cache
+from itertools import accumulate
 import hashlib
 import json
 import logging
@@ -15,7 +17,6 @@ import struct
 from api.cache.cache_store import ArchiveIndex, CacheStore, decompress, split_group_files
 from engine.map.map_loader import decode_locs
 from web.cache_location import decode_location_model
-from web.floor_blend import blend_underlay_corners, underlay_components
 from net.player_info import PlayerInfoState
 from web.cache_mesh import decode_mesh
 
@@ -258,6 +259,59 @@ def player_model(cache, kits, kit_ids, equipment=(), *, include_skins=False, gen
                                 gender=gender, colors=colors)
 
 
+# Compatibility for expanded offline squares and older schema-5 clients.
+BLEND_RADIUS = 5
+
+
+def underlay_components(rgb):
+    red, green, blue = ((rgb >> shift & 255) / 256 for shift in (16, 8, 0))
+    hue, lightness, saturation = rgb_to_hls(red, green, blue)
+    # Cache hue is signed in the red-to-magenta sector.
+    if red >= blue > green:
+        hue -= 1
+    multiplier = max(1, int(512 * saturation * min(lightness, 1 - lightness)))
+    return int(hue * multiplier), int(saturation * 256), int(lightness * 256), multiplier, 1
+
+
+def pack_hsl(hue, saturation, lightness):
+    for threshold in (179, 192, 217, 243):
+        if lightness > threshold:
+            saturation //= 2
+    return ((int(hue / 4) & 63) << 10) | ((saturation // 32) << 7) | (lightness // 2)
+
+
+def blend_underlay_corners(size, material_at, components):
+    """Blend a (size + 1) square of corners using surrounding underlay IDs."""
+    radius = BLEND_RADIUS
+    first = 1 - radius
+    span = size + 2 * radius
+    empty = (0, 0, 0, 0, 0)
+    materials = [[material_at(x, z) for z in range(first, first + span)]
+                 for x in range(first, first + span)]
+    # Integral sums give each corner the same sliding window as TSPS:
+    # [corner - radius + 1, corner + radius] on each axis.
+    sums = [[[0] * (span + 1)] for _ in empty]
+    for row in materials:
+        values = [components.get(material, empty) for material in row]
+        for table, channel in zip(sums, zip(*values)):
+            table.append([0] + [above + partial for above, partial in
+                                zip(table[-1][1:], accumulate(channel))])
+
+    corners = []
+    for x in range(size + 1):
+        for z in range(size + 1):
+            if materials[x - first][z - first] not in components:
+                corners.append(None)
+                continue
+            end_x, end_z = x + 2 * radius, z + 2 * radius
+            hue, sat, light, multiplier, count = (
+                table[end_x][end_z] - table[end_x][z] - table[x][end_z] + table[x][z]
+                for table in sums
+            )
+            corners.append(pack_hsl(int(256 * hue / multiplier), sat // count, light // count))
+    return corners
+
+
 class SceneBuilder:
     def __init__(self, cache):
         for archive, expected in REFERENCE_HASHES.items():
@@ -269,10 +323,6 @@ class SceneBuilder:
         config_index = ArchiveIndex.parse(cache, 2)
         self.underlays = {i: floor_material(data, overlay=False)
                      for i, data in read_group(cache, 2, config_index, 1).items()}
-        self.underlay_components = {
-            i + 1: underlay_components(rgb)
-            for i, (rgb, _) in self.underlays.items() if rgb is not None
-        }
         self.overlays = {i: floor_material(data, overlay=True)
                     for i, data in read_group(cache, 2, config_index, 4).items()}
         self.loc_defs = read_group(cache, 2, config_index, 6)
@@ -281,6 +331,11 @@ class SceneBuilder:
         self.transparent_texture_ids = [i for i, definition in self.texture_defs.items() if not definition[4]]
         self.sprite_index = ArchiveIndex.parse(cache, 8)
         self._reset_caches()
+
+    @cached_property
+    def underlay_components(self):
+        return {i + 1: underlay_components(rgb)
+                for i, (rgb, _) in self.underlays.items() if rgb is not None}
 
     def _reset_caches(self):
         self.texture_layers = {}
@@ -384,7 +439,7 @@ class SceneBuilder:
         while len(self.shadow_corners) > 32:
             del self.shadow_corners[next(iter(self.shadow_corners))]
 
-    def blend_floors(self, cache, mx, mz, planes):
+    def blend_floors(self, cache, mx, mz, planes, worker_blend=False):
         size = SQUARE_SIZE
         self.terrain_underlays[mx, mz] = tuple(plane.pop("underlayIds") for plane in planes)
         neighborhood = {}
@@ -415,9 +470,12 @@ class SceneBuilder:
                 square = neighborhood.get((dx, dz))
                 return square[level][local_x * size + local_z] if square else 0
 
-            plane["underlayCorners"] = blend_underlay_corners(
-                size, material_at, self.underlay_components
-            )
+            if worker_blend:
+                # 65 corners need IDs from local -4 through 69 on both axes.
+                extent = range(1 - BLEND_RADIUS, size + BLEND_RADIUS + 1)
+                plane["underlayRows"] = [[material_at(x, z) for z in extent] for x in extent]
+            else:
+                plane["underlayCorners"] = blend_underlay_corners(size, material_at, self.underlay_components)
 
     def materials(self, cache, texture_ids):
         used_textures = {}
@@ -434,7 +492,7 @@ class SceneBuilder:
                 texture_scrolls[texture_id] = scroll
         return used_textures, texture_scrolls
 
-    def build(self, cache, mx, mz, *, indexed_models=False, indexed_textures=False):
+    def build(self, cache, mx, mz, *, indexed_models=False, indexed_textures=False, worker_blend=False):
         if len(self.meshes) > 2048:
             self.meshes.clear()
         if len(self.loc_types) > 8192:
@@ -446,7 +504,7 @@ class SceneBuilder:
         if 0 not in files:
             return None
         planes = decode_tiles(files[0], mx, mz, self.underlays, self.overlays)
-        self.blend_floors(cache, mx, mz, planes)
+        self.blend_floors(cache, mx, mz, planes, worker_blend)
         self.scenery_shadows(cache, mx, mz, files, planes)
         for plane in planes:
             plane["locations"] = []

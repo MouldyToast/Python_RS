@@ -9,6 +9,12 @@ Use revision **243** and cache **2777**. Trace the caller and callee in pinned T
 - [ ] Extend static submission beyond opaque untextured faces of shape 10. Cover textured and translucent batches, other shapes, wall offsets and bridge visibility.
 - [ ] Complete destination overrides, dynamic location updates, floor collision and bridge linking. Check upper-plane surfaces, cutouts, picking, culling and footprints.
 
+### Terrain underlay blending
+
+Ordinary square loads now send the worker underlay IDs including the neighbouring tiles needed for all 65 × 65 corners. The worker calculates floor definition channels in `UnderlayFloorType.setHsl` and uses `SceneBuilder.blendUnderlays` for both ordinary and instance terrain. Instance blending uses the destination neighbourhood after chunk placement. The standalone Python floor blend module is retired. Expanded offline exports and older HTTP square formats still use the compatibility blend in `web/export_scene.py`.
+
+On cache 2777 all 50,700 corner slots matched the previous square output across four planes of (50,50), (51,50) and (50,51). The production terrain worker also returned identical plane-zero geometry for (50,50).
+
 ### NPC bind-model ownership
 
 Pinned NpcModelLoader resolves transforms before caching the model by visible type ID. The cache-backed browser worker now shares the merged, recoloured and retextured mesh across plain and inherited-movement appearances of that type. The inherited movement flag remains specific to the validated child-parent pair. Failed part loads remain retryable.

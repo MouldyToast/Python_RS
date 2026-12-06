@@ -96,6 +96,25 @@ export class SceneBuilder {
         });
     }
 
+    blendSquareUnderlays(square, components) {
+        const tileUnderlays = square.planes.map(plane => plane.underlayRows);
+        const size = square.size;
+        const span = tileUnderlays[0].length;
+        const scene = {sizeX: span, sizeY: span, tileUnderlays};
+        const offset = 4; // First padded row represents local tile -4.
+        square.planes.forEach((plane, level) => {
+            const colors = this.blendUnderlays(scene, level, components);
+            plane.underlayCorners = [];
+            for (let x = offset; x <= size + offset; x++) {
+                for (let y = offset; y <= size + offset; y++) {
+                    const color = colors[x][y];
+                    plane.underlayCorners.push(color === -1 ? null : color);
+                }
+            }
+            delete plane.underlayRows;
+        });
+    }
+
     // Use the destination neighbourhood, including adjacent template chunks.
     blendUnderlays(scene, level, components) {
         const channels = Array.from({length: 5}, () => new Int32Array(scene.sizeY));
