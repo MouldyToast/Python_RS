@@ -1,6 +1,7 @@
 import { advanceSequence, handleServerSequence } from "../ecs/NpcEcs.js";
 import { stepNpcSequenceTrack } from "../../render/render/anim/npc2.js";
 import { actorPosition, npcMovementTrack, npcStandingTrack } from "../../scene_actor.js";
+import { applyNpcFaceTile } from "../sync/NpcFaceTile.js";
 import { applyPath, stepNpcMovement } from "./NpcMovementSync.js";
 import { computeFacingRotation, npcAddedRotation } from "../utils/rotation.js";
 
@@ -13,6 +14,7 @@ export function interpolateRotation(currentRot, targetRot, speed) {
 }
 
 export function moveNpc(previous, next, now) {
+    const tileUpdate = next.faceTile && next.faceTile !== previous?.faceTile;
     const movementTrack = previous?.spawn === next.spawn ? previous?.movementTrack : undefined;
     const path = applyPath(previous, next);
     const continuing = previous && path === previous.path;
@@ -36,6 +38,7 @@ export function moveNpc(previous, next, now) {
     actor.turnSpeed = next.turnSpeed;
     actor.rotation = previous?.rotation ?? npcAddedRotation(next.turnSpeed, angle);
     actor.targetRot = previous?.targetRot ?? angle;
+    if (tileUpdate) applyNpcFaceTile(actor, next.faceTile);
     if (next.faceAngle && next.faceAngle !== previous?.faceAngle) {
         actor.targetRot = next.faceAngle.angle;
     }

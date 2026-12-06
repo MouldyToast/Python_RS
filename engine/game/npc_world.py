@@ -122,6 +122,7 @@ class Npc:
         # None = no block this tick, -1 = reset the face-lock,
         # >= 0 = PLAYER index to face-lock onto (cleared each tick;
         # the lock itself persists client-side until reset)
+    pending_face_tile: tuple[int, int] | None = None
     face_angle: tuple[int, bool] | None = None  # held until released by content
     # combat (combat.py) - hp lazily initialized on first engagement
     hp: int = 0                 # current hitpoints (0 = uninitialized)
@@ -193,6 +194,12 @@ class Npc:
     def size(self):
         return self.defn.size if self.defn is not None else 1
 
+    def face_tile(self, x, z):
+        """Turn once towards an absolute world tile."""
+        if not (0 <= x <= 16383 and 0 <= z <= 16383):
+            raise ValueError("NPC face-tile coordinates must be in 0..16383")
+        self.pending_face_tile = (x, z)
+
     def set_face_angle(self, angle, instant=True):
         self.face_angle = None if angle is None else (angle & 2047, instant)
 
@@ -200,6 +207,7 @@ class Npc:
         return (self.say_text is not None or self.anim_id is not None
                 or bool(self.hitsplats) or self.headbar is not None
                 or self.face_index is not None or self.face_angle is not None
+                or self.pending_face_tile is not None
                 or self.visible_ops is not None)
 
     def clear_tick_state(self):
@@ -215,6 +223,7 @@ class Npc:
         self.hitsplats = []
         self.headbar = None
         self.face_index = None
+        self.pending_face_tile = None
 
 
 # ── Per-NPC mutable stat helpers ───────────────────────────────────────
@@ -333,6 +342,7 @@ class NpcUpdate:
     say_text: str | None
     face_index: int | None
     face_angle: tuple[int, bool] | None
+    pending_face_tile: tuple[int, int] | None
     anim_id: int | None
     anim_delay: int
     hitsplats: tuple
@@ -352,7 +362,7 @@ class NpcUpdateSnapshot:
                 index=npc.index, type_id=npc.type_id, cur_x=npc.cur_x, cur_z=npc.cur_z,
                 last_direction=npc.last_direction, moved=npc.moved, move_dir=npc.move_dir,
                 visible_ops=npc.visible_ops, say_text=npc.say_text, face_index=npc.face_index,
-                face_angle=npc.face_angle,
+                face_angle=npc.face_angle, pending_face_tile=npc.pending_face_tile,
                 anim_id=npc.anim_id, anim_delay=npc.anim_delay, hitsplats=tuple(npc.hitsplats),
                 headbar=tuple(npc.headbar) if npc.headbar is not None else None,
                 extended=npc.has_extended_info(),

@@ -1,10 +1,10 @@
 # Revision 243 WebGL actor upgrade plan
 
-**Next up is NPC face-tile.** Trace the update from the server producer through the browser turn state. Use revision 243 and cache 2777. Follow the pinned TSPS caller, callee, module ownership and execution order. TSPS `client/` corresponds to Python_RS `web/`. [Pinned TSPS source](https://github.com/RSPSApp/tsps/tree/50f1ef12fb128611b8d75fec26337095021cef22)
+**Next up is NPC exact movement.** Trace the server offsets and cycle bounds through the browser decoder and client tick. Use revision 243 and cache 2777. Follow the pinned TSPS caller, callee, module ownership and execution order. TSPS `client/` corresponds to Python_RS `web/`. [Pinned TSPS source](https://github.com/RSPSApp/tsps/tree/50f1ef12fb128611b8d75fec26337095021cef22)
 
 ## NPC movement, instances and effects
 
-- [ ] **Movement and facing.** Trace the revision-243 producer, mask and byte order for face-tile and exact movement. Compare `NpcMovementSync`, `NpcEcs` and `NpcClientTick`. Replay target release, teleport and morph footprint changes for both observers. Use TSPS’s `npc-exact-move.test.ts`.
+- [ ] **Movement and facing.** Trace the revision-243 producer, mask and byte order for exact movement. Compare `NpcMovementSync`, `NpcEcs` and `NpcClientTick`. Replay target release, teleport and morph footprint changes for both observers. Use TSPS’s `npc-exact-move.test.ts`.
 - [ ] **Instance and world-view ownership.** Trace `NpcRenderTemplate`, `NpcInstanceFlushController` and frame consumers through instance entry/exit, rehoming, picking, culling and footprints. Verify removal and slot reuse without stale poses or effects. Ordinary root-square crossings and the root-world 6011 painter pass already have coverage.
 - [ ] **Extended update blocks.** Connect emitted hitsplats, headbars, overhead speech and interaction options to browser consumers. Use `OsrsClient.applyNpcBlocksBinary` to trace head icons, spot-animation slots, timed tint/fade, base-animation overrides, model/type customisation and world-view fields to actual revision-243 producers. Verify order, start/end cycles, clearing and observer visibility.
 
@@ -13,6 +13,12 @@
 Pinned TSPS holds `NPC.setFaceAngle` until released. `PlayerSession` passes it to NPC sync. Movement is applied before `OsrsClient.applyNpcBlocksBinary` sets the ECS target rotation and, for instant turns, current rotation. `NpcClientTick` interpolates subsequent cycles. The 512 instant and 1536 gradual cases come from `npc-face-angle-hidden-models.test.ts`.
 
 Python_RS previously sent only the three-bit add direction or an entity/reset FACE block. A stationary spawn with a configured facing and zero turn speed now sets a held angle through `Npc.set_face_angle`. The observer snapshot retains it across tick cleanup. Revision 243 uses NPC_INFO V6 mask `0x08`, a p1_alt1 mode (angle kind 2, instant bit 6), then a one- or two-byte smart angle. Entity/reset requests take precedence for that tick because V6 has one FACE slot. The browser decoder passes the angle through extended-block application to the client turn state. The packet-to-client regression in `tests/test_web_npc_update_decoder.py` checks byte layout, adjacent blocks, held/released updates, zero-speed snap and gradual rotation.
+
+### Verified NPC face-tile path
+
+Pinned TSPS scripts call `NPC.faceTile`. `PlayerSession` passes the one-shot tile into NPC sync. On receipt, movement enters the queue before `OsrsClient.applyNpcBlocksBinary` applies `NpcFaceTile.applyNpcFaceTile`. The turn uses the current fine position and the NPC footprint, leaves the current rotation intact, and ignores a coincident target.
+
+Python_RS now exposes `Npc.face_tile(x, z)` to server scripts. The prepared observer snapshot retains the request after live tick cleanup. The native revision-243 FACE block (mask `0x08`) writes p1_alt1 kind Loc, two absolute smart coordinates, then smart `0x11` for a one-tile target. This follows rsprot's `setFaceCoordGrid`, `NpcFaceEncoder`, and `Face.encode`. The browser applies the decoded tile once, after building the actor path. The regression replays the 5×5 east and north cases from TSPS's `npc-exact-move.test.ts` for two observers and checks co-location, gradual rotation, adjacent sequence bytes and cleanup. Entity/reset and held-angle requests retain priority when a script requests multiple kinds in the same native FACE slot.
 
 ## Broader dependencies
 

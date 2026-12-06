@@ -17,7 +17,7 @@ export class NpcEcs {
         for (const n of frame.spawns) {
             const actor = this.actors.get(n.npcId) ?? {};
             Object.assign(actor, { baseType: n.typeId, x: n.tileX, z: n.tileY,
-                faceAngle: undefined, instantFaceAngle: undefined,
+                faceTile: undefined, faceAngle: undefined, instantFaceAngle: undefined,
                 spawn: {}, steps: [], stepId: 0, level: n.level, rotation: n.rot, direction: spawnDirection[n.rot >> 8] });
             this.actors.set(n.npcId, actor);
         }

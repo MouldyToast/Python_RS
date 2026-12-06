@@ -22,7 +22,11 @@ function readBlock(s) {
     if (mask & 8) {
         const mode = (s.byte() - 128) & 255;
         if (mode === 24) block.faceEntity = -1;
-        else if (mode === 16 || mode === 80) {
+        else if (mode === 8) {
+            const x = s.smart(), y = s.smart();
+            if (s.smart() !== 0x11) throw new Error("Unsupported NPC face-loc footprint");
+            block.faceTile = { x, y };
+        } else if (mode === 16 || mode === 80) {
             block.faceAngle = { angle: s.smart(), instant: Boolean(mode & 64) };
         } else {
             if (mode !== 0 || s.smart() !== 2) throw new Error("Unsupported NPC facing mode");

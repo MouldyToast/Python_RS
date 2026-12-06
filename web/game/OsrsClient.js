@@ -1,6 +1,11 @@
 // Movement enters the NPC path before its extended blocks are applied.
 export function applyNpcBlocksBinary(actor, block, receivedAt, tick) {
+    if (block.faceTile) {
+        actor.faceTile = block.faceTile;
+        actor.faceAngle = undefined;
+    }
     if (block.faceAngle) {
+        actor.faceTile = undefined;
         actor.faceAngle = block.faceAngle;
         if (block.faceAngle.instant) actor.instantFaceAngle = block.faceAngle;
     }

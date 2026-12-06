@@ -130,7 +130,8 @@ class NpcInfoState:
     def _p_extended_v6(buf, npc):
         ops = npc.visible_ops is not None
         say = npc.say_text is not None
-        facing = npc.face_index is not None or npc.face_angle is not None
+        facing = (npc.face_index is not None or npc.face_angle is not None
+                  or npc.pending_face_tile is not None)
         sequence = npc.anim_id is not None
         hits = bool(npc.hitsplats)
         headbar = npc.headbar is not None
@@ -150,6 +151,12 @@ class NpcInfoState:
             angle, instant = npc.face_angle
             buf.p1_alt1((2 << 3) | (int(instant) << 6))
             buf.p_smart_1or2(angle)
+        elif npc.pending_face_tile is not None:
+            x, z = npc.pending_face_tile
+            buf.p1_alt1(1 << 3)  # Kind.Loc, gradual, cancel on walk
+            buf.p_smart_1or2(x)
+            buf.p_smart_1or2(z)
+            buf.p_smart_1or2(0x11)  # 1x1 target (setFaceCoordGrid)
         if sequence:
             buf.p2_alt3(npc.anim_id & 0xFFFF)
             buf.p1(npc.anim_delay & 0xFF)
