@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createPlayerAnimController } from "../web/game/PlayerAnimController.js";
-import { moveActor } from "../web/scene_actor.js";
+import { actorPosition, moveActor } from "../web/scene_actor.js";
 
 test("stationary action snapshots play once after their delay and return to movement", () => {
     const movement = { frameIds: [1], frameLengths: [5], frameStep: 0, maxLoops: null };
@@ -73,4 +73,28 @@ test("movement keeps phase across valid tracks and clears it across missing trac
     assert.equal(controller.sample(actor, 80), undefined);
     actor.anim = [1];
     assert.equal(controller.sample(actor, 100).frame, 0);
+});
+
+test("the movement pose is selected before the client cycle's turn", () => {
+    const sequence = { frameIds: [1], frameLengths: [10], frameStep: 0, maxLoops: null };
+    const controller = createPlayerAnimController({ load: () => sequence });
+    const tile = { id: 1, x: 64, z: 64, level: 0, orientation: 288 };
+    const initial = moveActor(undefined, tile, 0);
+    const walking = moveActor(initial, { ...tile, z: 63, traversal: 1 }, 0);
+    actorPosition(walking, 39.9);
+    assert.equal(controller.sample(walking, 39.9).seqId, 821);
+    actorPosition(walking, 40);
+    assert.equal(controller.sample(walking, 40).seqId, 819);
+});
+
+test("a confirmed move cancels an active movement-interruptible action", () => {
+    const sequence = { frameIds: [1], frameLengths: [100], frameStep: 0, maxLoops: null };
+    const controller = createPlayerAnimController({
+        load: id => id === 100 ? { ...sequence, priority: 1 } : sequence,
+    });
+    const tile = { id: 1, x: 64, z: 64, level: 0, action: { stamp: 1, seqId: 100, delay: 0, age: 0 } };
+    const initial = moveActor(undefined, tile, 0);
+    assert.equal(controller.sample(initial, 0).seqId, 100);
+    const walking = moveActor(initial, { ...tile, z: 63, traversal: 1 }, 20);
+    assert.notEqual(controller.sample(walking, 40).seqId, 100);
 });

@@ -65,6 +65,8 @@ Revision 243, cache 2777, plane 0. Lumbridge loc 10778 (`pvpw_armourstand_bush`,
 
 Pinned TSPS `PlayerSyncManager` applies effective traversal before `PlayerMovementSync.receiveUpdate`. A run endpoint goes through `buildRunTargetPath` and `OsrsRouteFinder32.findRouteSize1` using the scene collision callback. `applyPath` trims the queue to the confirmed origin, and `PlayerEcs` consumes fine-coordinate steps on 20 ms client cycles. Python_RS carries effective traversal through the prepared browser snapshot for both observers, including control overrides and a run with only one valid step. Native `PLAYER_INFO` keeps its original displacement encoding. The browser's size-one finder reads a 5×5 window of live server collision flags on the destination plane for each run. The player ECS uses the reconstructed turns and retains pending confirmed steps when the next snapshot arrives early. Focused checks cover open diagonals, changing collision flags, idle and early walk updates, exact movement, plane changes and teleports. The original reported tile was unspecified. Live door transitions and instance corners still lack dedicated Chromium scenarios.
 
+For movement animation, pinned TSPS selects the directional pose using the rotation at the start of the client cycle. The web player queue now records that yaw before turning and signals confirmed movement so interruptible actions clear. A replay against the pre-corner implementation produced identical native `PLAYER_INFO` bytes and endpoints for straight runs, corner runs, single-step runs, control walks and control runs. Those packet checks do not exercise RuneLite's renderer.
+
 ## Open — NPC extended updates
 
 - [ ] Connect emitted overhead speech and interaction options to their browser consumers.

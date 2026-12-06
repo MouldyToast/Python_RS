@@ -27,8 +27,8 @@ function movementSequence(actor, now, anim) {
         }
         return anim[0];
     }
-    const delta = actorHeading(actor, now) - actor.moveHeading;
-    let yaw = Math.round(delta * 1024 / Math.PI) & 2047;
+    let yaw = actor.movementYaw ??
+        (Math.round((actorHeading(actor, now) - actor.moveHeading) * 1024 / Math.PI) & 2047);
     if (yaw > 1024) yaw -= 2048;
     let slot = 2;
     if (Math.abs(yaw) > 256) slot = yaw >= -768 && yaw < 0 ? 4 : yaw > 0 && yaw < 768 ? 5 : 3;

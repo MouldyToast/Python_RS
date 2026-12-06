@@ -66,7 +66,8 @@ export function movePlayer(previous, next, now) {
     const path = traversal === 2 ? buildRunTargetPath(previous, next) : [];
     const steps = [...path, { x: next.x, z: next.z }].map(tile => ({ ...tile, traversal }));
     const origin = previous.forcedMove ? { x: previous.x, z: previous.z } : previous;
-    const actor = { ...reset, pendingFaceDir, gait: previous.gait, moveHeading: previous.moveHeading,
+    const actor = { ...reset, pendingFaceDir, started: now, gait: previous.gait,
+        moveHeading: previous.moveHeading, movementYaw: previous.movementYaw,
         heading: previous.heading, turn: previous.turn, turnFrom: previous.turnFrom,
         turnStarted: previous.turnStarted, turnEnds: previous.turnEnds };
     queuePlayerSteps(actor, origin, steps, now);

@@ -84,17 +84,20 @@ export function advancePlayerMovement(player, now) {
         const step = path.queue[0];
         const stepTime = ++path.cycle * CLIENT_CYCLE_MS;
         const dx = step.x - path.x, dz = step.z - path.z;
-        const heading = Math.atan2(dx, -dz);
+        // TSPS selects the movement pose from the rotation before this cycle's turn.
+        const heading = Math.atan2(Math.sign(dx), -Math.sign(dz));
         const interacting = player.faceNpc != null && player.faceNpc >= 0;
         const delta = playerHeading(player, stepTime) - heading;
-        const turning = Math.abs(Math.atan2(Math.sin(delta), Math.cos(delta))) > 1e-6;
+        let yaw = Math.round(delta * 1024 / Math.PI) & 2047;
+        if (yaw > 1024) yaw -= 2048;
         if (!interacting) turnPlayer(player, heading, stepTime);
-        let speed = turning && !interacting ? 2 : 4;
+        let speed = yaw !== 0 && !interacting ? 2 : 4;
         if (path.queue.length > 3) speed = 8;
         else if (path.queue.length > 2) speed = 6;
         if (step.traversal === 2) speed *= 2;
 
         player.moveHeading = heading;
+        player.movementYaw = yaw;
         player.gait = speed >= 8 ? "run" : "walk";
         path.fromX = path.x;
         path.fromZ = path.z;
