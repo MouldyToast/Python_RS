@@ -30,18 +30,14 @@ const TERRAIN_Y_ORIGIN = -1.5;
 const VERTEX = `#version 300 es
 in vec3 point;
 in vec3 color;
-in vec3 nextPoint;
-in vec3 nextColor;
 in vec2 texCoord;
 in float texLayer;
-in float nextTexLayer;
 in float vertexLabel;
 in vec4 playerPlacement;
 in vec3 playerGrounding;
 uniform mat4 viewProjection;
 uniform vec3 offset;
 uniform vec2 facing;
-uniform float poseBlend;
 uniform highp sampler2D playerPoseTexture;
 uniform int playerPoseRow;
 uniform bool playerInstanced;
@@ -61,7 +57,7 @@ out vec2 uv;
 flat out float layer;
 flat out float opacity;
 void main() {
-    vec3 position = mix(point, nextPoint, poseBlend);
+    vec3 position = point;
     if (actorKind == 1 && playerPoseRow >= 0 && vertexLabel > 0.5) {
         int base = (int(vertexLabel) - 1) * 3;
         vec4 r0 = texelFetch(playerPoseTexture, ivec2(base, playerPoseRow), 0);
@@ -84,8 +80,7 @@ void main() {
     layer = floor(texLayer);
     float faceBits = fract(texLayer) * 2048.0;
     float priority = floor(faceBits / 256.0);
-    float nextFaceBits = fract(nextTexLayer) * 2048.0;
-    opacity = (255.0 - mix(mod(faceBits, 256.0), mod(nextFaceBits, 256.0), poseBlend)) / 255.0;
+    opacity = (255.0 - mod(faceBits, 256.0)) / 255.0;
 
     if (actorKind == 0) {
         gl_Position = viewProjection * vec4(oriented + actorOffset, 1.0);
@@ -116,7 +111,7 @@ void main() {
         gl_Position = viewProjection * vec4(worldPos, 1.0);
         if (depthClip.w > 0.0) gl_Position.z = depthClip.z * gl_Position.w / depthClip.w;
     }
-    shade = mix(color, nextColor, poseBlend);
+    shade = color;
     packedHsl = layer < 0.0 && color.r < 0.0 ? 1 : 0;
     // Multiplying both terms by clip W gives screen-linear HSL after division.
     hslScreen = vec2(-1.0 - shade.r, 1.0) * gl_Position.w;
@@ -415,9 +410,6 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
     const attributes = [["point", 3, 0], ["color", 3, 12], ["texCoord", 2, 24], ["texLayer", 1, 32]]
         .map(([name, size, offset]) => [gl.getAttribLocation(program, name), size, offset]);
 
-    const nextPoseAttributes = [["nextPoint", 3, 0], ["nextColor", 3, 12], ["nextTexLayer", 1, 32]]
-        .map(([name, size, offset]) => [gl.getAttribLocation(program, name), size, offset]);
-
     function bindAttributes(buffer, descriptors) {
         gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
         for (const [attribute, size, offset] of descriptors) {
@@ -655,7 +647,6 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
     gl.uniform1i(gl.getUniformLocation(program, "u_sceneBorderSize"), SCENE_BORDER_SIZE);
     const offsetUniform = gl.getUniformLocation(program, "offset");
     const facingUniform = gl.getUniformLocation(program, "facing");
-    const poseBlendUniform = gl.getUniformLocation(program, "poseBlend");
     const playerPoseRowUniform = gl.getUniformLocation(program, "playerPoseRow");
     const poseTexture = createPlayerPoseTexture(gl, gl.getUniformLocation(program, "playerPoseTexture"));
     const playerDrawBatch = createPlayerDrawBatch(gl, program);
@@ -693,7 +684,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
             }
             return buffer;
         },
-        releaseBuffer, releaseLayout: layout => gl.deleteVertexArray(layout),
+        releaseBuffer,
         onDraw: scheduleDraw, retryMs: NPC_MODEL_RETRY_MS,
     });
 
@@ -757,8 +748,8 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
             gl.uniform1i(actorKindUniform, 0);
         }
 
-        function drawPose(layout, first, second = first, blend = 0) {
-            const splitAlpha = actorBufferBounds.get(first).hasAlpha || actorBufferBounds.get(second).hasAlpha;
+        function drawPose(layout, first) {
+            const splitAlpha = actorBufferBounds.get(first).hasAlpha;
             if (splitAlpha) {
                 const matrix = view.matrix;
                 const depth = matrix[3] * offset[0] + matrix[7] * offset[1] + matrix[11] * offset[2];
@@ -768,18 +759,14 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
                         gl.uniform3f(offsetUniform, ...offset);
                         gl.uniform2f(facingUniform, Math.cos(heading), Math.sin(heading));
                         gl.uniform1i(actorAlphaPassUniform, 2);
-                        gl.uniform1f(poseBlendUniform, blend);
                         drawGroundedPose(layout);
-                        gl.uniform1f(poseBlendUniform, 0);
                         gl.uniform1i(actorAlphaPassUniform, 0);
                     },
                 });
             }
             if (alphaOnly) return;
             if (splitAlpha) gl.uniform1i(actorAlphaPassUniform, 1);
-            gl.uniform1f(poseBlendUniform, blend);
             drawGroundedPose(layout);
-            gl.uniform1f(poseBlendUniform, 0);
             if (splitAlpha) gl.uniform1i(actorAlphaPassUniform, 0);
         }
         const heading = slot?.heading ?? actorHeading(actor, now);
@@ -818,40 +805,16 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
             return;
         }
 
-        const { index, next, blend } = movementTime;
-        const current = animation.buffers[poseIndex(animation, index)];
-        const following = track.type.skeletalDuration ? current : animation.buffers[poseIndex(animation, next)];
-        if (npcMesh && (!current || !following)) {
-            const shown = shownNpcPoses.get(actor.id);
-            const previous = shown && npcPoses.isResident(shown.buffer) ? shown : undefined;
-            const fallback = npcPoseFallback(current, animation, previous, now, buffer);
-            if (!placeActor(offset, heading, planes, fallback)) return;
-            npcPoses.queue(actor, npcMesh, name, animation, movementTime, now);
-            if (current) shownNpcPoses.set(actor.id, { track: animation, buffer: current, at: now });
-            npcPoses.touch(fallback);
-            drawPose(layouts.get(fallback), fallback);
-            // A missing upload must not lower the sampling rate below the track's frame rate.
-            return animation.durations.length > 1;
-        }
-        if (!placeActor(offset, heading, planes, current, following)) return;
-        if (npcMesh) {
-            npcPoses.queue(actor, npcMesh, name, animation, movementTime, now);
-            shownNpcPoses.set(actor.id, { track: animation, buffer: current, at: now });
-            npcPoses.touch(current);
-            npcPoses.touch(following);
-        }
-        // The last pose can blend either into the loop tail or back to frame zero.
-        const layoutIndex = next === 0 && animation.loopStart ? animation.durations.length : index;
-        let layout = animation.layouts[layoutIndex];
-        if (!layout) {
-            layout = gl.createVertexArray();
-            gl.bindVertexArray(layout);
-            bindAttributes(current, attributes);
-            bindAttributes(following, nextPoseAttributes);
-            animation.layouts[layoutIndex] = layout;
-        }
-        drawPose(layout, current, following, blend);
-        return Boolean(npcMesh && animation.durations.length > 1);
+        const current = animation.buffers[poseIndex(animation, movementTime.index)];
+        const shown = shownNpcPoses.get(actor.id);
+        const previous = shown && npcPoses.isResident(shown.buffer) ? shown : undefined;
+        const pose = npcPoseFallback(current, animation, previous, now, buffer);
+        if (!placeActor(offset, heading, planes, pose)) return;
+        npcPoses.queue(actor, npcMesh, name, animation, movementTime, now);
+        if (current) shownNpcPoses.set(actor.id, { track: animation, buffer: current, at: now });
+        npcPoses.touch(pose);
+        drawPose(layouts.get(pose), pose);
+        return animation.durations.length > 1;
     }
 
     function drawNearbyPlayers(visiblePlayers, models, now, planes, translucentDraws) {

@@ -13,7 +13,9 @@ test("NPC overlay uses the movement cycle frame before the walk mesh is availabl
             frameIndex: 0, animTick: 1, loopCount: 0, delay: 0 },
     };
     renderer.getFrameGeometry(npc);
-    assert.deepEqual(sample.overlay, {seqId:2, frame:1, frameId:20, nextId:10, alpha:0.5});
+    assert.deepEqual(sample.overlay, {seqId:2, frame:1, frameId:20});
+    assert.equal(sample.frameId, 70);
+    assert.equal(sample.alpha, undefined);
     npc.movementSet.set("idle", 2);
     renderer.getFrameGeometry(npc);
     assert.equal(sample.overlay, undefined);

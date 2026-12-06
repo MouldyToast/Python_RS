@@ -60,7 +60,7 @@ export function npcPoseFallback(current, track, shown, now, base) {
 }
 
 export function createNpcPoseCache({
-    worker, nextUpload, isActive, isVisible, getEntry, uploadPose, releaseBuffer, releaseLayout, onDraw, retryMs,
+    worker, nextUpload, isActive, isVisible, getEntry, uploadPose, releaseBuffer, onDraw, retryMs,
 }) {
     let npcPoseBytes = 0;
     const loadingNpcPoses = new Set();
@@ -70,15 +70,6 @@ export function createNpcPoseCache({
 
     function releaseNpcPose(buffer, pose) {
         const { track, index, bytes } = pose;
-        const last = track.durations.length - 1;
-        for (let layout = 0; layout < track.layouts.length; layout++) {
-            if (!track.layouts[layout]) continue;
-            const frame = Math.min(layout, last);
-            const next = layout > last ? 0 : frame === last ? track.loopStart : frame + 1;
-            if (poseIndex(track, frame) !== index && poseIndex(track, next) !== index) continue;
-            releaseLayout(track.layouts[layout]);
-            delete track.layouts[layout];
-        }
         delete track.buffers[index];
         residentNpcPoses.delete(buffer);
         npcPoseBytes -= bytes;

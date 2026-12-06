@@ -1,4 +1,4 @@
-import { sampleNpcAction, sampleNpcMovement } from "./npc2.js";
+import { sampleNpcAction } from "./npc2.js";
 
 export function shouldLayerNpcMovementSequence(action, movementSeqId, idleSeqId) {
     if (action.seqId < 0 || !(movementSeqId >= 0) || movementSeqId === idleSeqId) return false;
@@ -31,12 +31,11 @@ export function createNpcActionRenderer(ensureBaseForAppearance, drawGroup, dyna
             const seqId = movement?.seqId;
             if (movement?.type && shouldLayerNpcMovementSequence(action, seqId, npc.movementSet?.get("idle"))) {
                 const sequence = movement.type;
-                const { index, next, blend } = sampleNpcMovement(movement);
+                const index = movement.frameIndex;
                 if (sequence.skeletalDuration) {
                     action.overlay = { seqId, skeletalId: sequence.skeletalId, frame: index };
                 } else {
-                    action.overlay = { seqId, frame: index, frameId: sequence.frameIds[index],
-                        nextId: sequence.frameIds[next], alpha: blend };
+                    action.overlay = { seqId, frame: index, frameId: sequence.frameIds[index] };
                 }
             }
             const group = drawGroup(base, action);

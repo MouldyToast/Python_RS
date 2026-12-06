@@ -219,7 +219,7 @@ export function createPlayerRenderer({
             skeletal = { matrices: pose.matrices, alphas: [] };
         }
         const meshes = base.models.map(model => {
-            const animated = copyAnimated(model);
+            const animated = copyAnimated(model, !base.appearance.startsWith("action-"));
             if (skeletal) animated.animateSkeletal(skeletal);
             if (sequence && overlay?.frame) {
                 const selected = group.masks?.length ? new Set(group.masks) : undefined;

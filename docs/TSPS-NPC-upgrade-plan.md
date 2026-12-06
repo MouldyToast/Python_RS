@@ -126,3 +126,9 @@ Cache 2777 Storm Cloud (488) used texture 17 on layer 18 for all 28 textured fac
 The scene now takes the requested sequence and frame from the NPC movement track. The actor worker retains the skinned bind model. DynamicNpcAnimLoader loads the shared frame archive or skeletal sequence and builds the requested geometry. Repeated frame IDs reuse the same GPU pose. The ordinary movement draw path no longer downloads the server's baked animation bundle. Combat still uses its existing renderer.
 
 Cache 2777 checks compared every idle and walking frame for NPCs 488, 2854, 3217 and 497 with the previous bake. All 108 legacy frames matched exactly on vertex positions after porting TSPS's default integer rotation, scale and origin rules. The 260 skeletal frames matched within 8e-15 scene units. Remaining checks include browser first-draw latency, on-screen transitions, and TSPS interpolation between sampled poses.
+
+### Default NPC keyframe display
+
+TSPS disables Animation Smoothing by default. The standard WebGL draw uses the movement frame index or the active action frame index, with an independently selected movement overlay when the action permits it. Python_RS now draws that frame for ordinary NPCs in both face passes. The next movement frame can be prefetched while the current frame is visible. The optional TSPS smoothing plugin remains unported.
+
+Timing replay matched TSPS across 46,080 synthetic cycles and 38,220 actor cycles from each of two observers. The updated scene shaders compiled and linked on GLES 3. Browser first-draw latency and an in-game visual comparison remain open.

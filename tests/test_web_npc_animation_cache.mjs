@@ -75,7 +75,6 @@ test("repeated source poses share a GPU buffer while keeping their timeline slot
         getEntry: () => mesh,
         uploadPose: () => "gpu-buffer",
         releaseBuffer: buffer => deleted.push(buffer),
-        releaseLayout: layout => deleted.push(layout),
         onDraw() {},
     });
     const actor = { type: 2854 };
@@ -84,7 +83,6 @@ test("repeated source poses share a GPU buffer while keeping their timeline slot
     await new Promise(setImmediate);
     assert.deepEqual(requests, [[0]]);
     assert.equal(track.buffers[0], "gpu-buffer");
-    track.layouts = ["first-to-second", "second-to-third", "third-to-first"];
     cache.releaseEntry(mesh);
-    assert.deepEqual(deleted, ["first-to-second", "second-to-third", "third-to-first", "gpu-buffer"]);
+    assert.deepEqual(deleted, ["gpu-buffer"]);
 });

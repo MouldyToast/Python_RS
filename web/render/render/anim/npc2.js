@@ -29,7 +29,7 @@ function finishNpcSequenceLoop(track, count, clearOnFinish) {
 }
 
 export function sampleNpcMovement(track) {
-    const { type, frameIndex: index, animTick } = track;
+    const { type, frameIndex: index } = track;
     const count = type.skeletalDuration ?? type.frameIds.length;
     // Look ahead without advancing the actor. A limited loop can wrap to a
     // different frame on its final pass, including when prefetch crosses it.
@@ -37,20 +37,14 @@ export function sampleNpcMovement(track) {
     if (++preview.frameIndex >= count) finishNpcSequenceLoop(preview, count, false);
     const next = preview.frameIndex;
     if (++preview.frameIndex >= count) finishNpcSequenceLoop(preview, count, false);
-    const blend = type.skeletalDuration ? 0 : Math.min(1, animTick / Math.max(1, type.frameLengths[index]));
-    return { index, next, following: preview.frameIndex, blend };
+    return { index, next, following: preview.frameIndex };
 }
 
 export function sampleNpcAction(actor) {
     const track = actor.sequenceTrack;
     if (!track || track.delay) return;
-    const { type: sequence, seqId, frameIndex: frame, loopCount: loops, animTick } = track;
+    const { type: sequence, seqId, frameIndex: frame } = track;
     const common = { sequence, seqId, frame, masks: sequence.masks, skeletalMasks: sequence.skeletalMasks };
     if (sequence.skeletalDuration) return { ...common, skeletalId: sequence.skeletalId };
-    const count = sequence.frameIds.length;
-    const next = frame + 1 < count ? frame + 1 :
-        sequence.frameStep > 0 && sequence.frameStep <= count && loops + 1 < (sequence.maxLoops ?? 99)
-            ? count - sequence.frameStep : frame;
-    return { ...common, frameId: sequence.frameIds[frame], nextId: sequence.frameIds[next],
-        alpha: Math.min(1, animTick / Math.max(1, sequence.frameLengths[frame])) };
+    return { ...common, frameId: sequence.frameIds[frame] };
 }
