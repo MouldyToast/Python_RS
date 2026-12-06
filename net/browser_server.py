@@ -322,9 +322,12 @@ async def relay_ticks(ws, native, session=None, game=None, selectors=None, previ
                     npcs = []
                     for view, index, type_id, npc in browser_npc_slots(session, game, views):
                         npc_type = resolve_npc_type(type_id, game.npc_world.npc_types, session.varps)
+                        base_type = game.npc_world.npc_types.get(type_id)
                         if npc_type is None:
+                            if base_type is not None:
+                                data.setdefault("npcBaseTypes", {})[type_id] = {
+                                    "size": base_type.size, "turnSpeed": base_type.turn_speed}
                             continue
-                        base_type = game.npc_world.npc_types[type_id]
                         entry = {"id": index, "baseType": type_id, "type": npc_type.id,
                                  "size": base_type.size, "turnSpeed": base_type.turn_speed,
                                  "isClipped": npc_type.is_clipped}

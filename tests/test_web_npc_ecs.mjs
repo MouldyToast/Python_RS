@@ -1,23 +1,24 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { actorPosition } from "../web/scene_actor.js";
-import { NpcEcs } from "../web/game/ecs/NpcEcs.js";
+import { OsrsClient } from "../web/game/OsrsClient.js";
 import { interpolateRotation, moveNpc, updateNpcClient } from "../web/game/movement/NpcClientTick.js";
 import { computeFacingRotation } from "../web/game/utils/rotation.js";
 
 test("NPC tiles and sequence starts follow observer frames while the morph is hidden", () => {
-    const ecs = new NpcEcs();
+    const client = new OsrsClient();
+    const ecs = client.npcEcs;
     const frame = { spawns: [{ npcId: 7, typeId: 3, tileX: 99, tileY: 51, level: 2, rot: 512 }],
         movements: [], removals: [], updateBlocks: new Map() };
-    ecs.applyNpcInfoFrame(frame, 100, 1);
+    client.applyNpcInfoFrame(frame, 100, 1);
     const metadata = [{id: 7, baseType: 3, type: 13}];
     assert.equal(ecs.visibleNpcs(metadata, 100)[0].direction, 3);
-    ecs.applyNpcInfoFrame({ ...frame, spawns: [], movements: [{ npcId: 7, directions: [4, 6] }],
+    client.applyNpcInfoFrame({ ...frame, spawns: [], movements: [{ npcId: 7, directions: [4, 6] }],
         updateBlocks: new Map([[7, { seq: { id: 422, delay: 3 } }]]) }, 200, 2);
     assert.deepEqual(ecs.visibleNpcs([], 200), []);
     const [npc] = ecs.visibleNpcs(metadata, 300);
     assert.deepEqual([npc.x, npc.z, npc.action.seqId, npc.action.age], [100, 52, 422, 5]);
-    ecs.applyNpcInfoFrame({ ...frame, removals: [7], spawns: [{ ...frame.spawns[0], typeId: 4 }] }, 400, 3);
+    client.applyNpcInfoFrame({ ...frame, removals: [7], spawns: [{ ...frame.spawns[0], typeId: 4 }] }, 400, 3);
     assert.deepEqual(ecs.visibleNpcs(metadata, 400), []);
     assert.equal(ecs.visibleNpcs([{ ...metadata[0], baseType: 4 }], 400)[0].action, undefined);
 });
@@ -54,30 +55,32 @@ test("NPC turn speed, dead zone, wraparound and half-turn match NpcClientTick", 
 });
 
 test("NPC entity lock and reset are owned by decoded blocks", () => {
-    const ecs = new NpcEcs();
+    const client = new OsrsClient();
+    const ecs = client.npcEcs;
     const frame = { spawns: [{npcId: 2, typeId: 5, tileX: 1, tileY: 1, rot: 0, level: 0}],
         movements: [], removals: [], updateBlocks: new Map() };
     const metadata = [{id: 2, type: 5, baseType: 5, interactionIndex: 65540}];
-    ecs.applyNpcInfoFrame(frame, 0, 1);
+    client.applyNpcInfoFrame(frame, 0, 1);
     assert.equal(ecs.visibleNpcs(metadata, 0)[0].interactionIndex, -1);
-    ecs.applyNpcInfoFrame({...frame, spawns: [], updateBlocks: new Map([[2,{faceEntity: 65540}]])}, 300, 1);
+    client.applyNpcInfoFrame({...frame, spawns: [], updateBlocks: new Map([[2,{faceEntity: 65540}]])}, 300, 1);
     assert.equal(ecs.visibleNpcs(metadata, 300)[0].interactionIndex, 65540);
-    ecs.applyNpcInfoFrame({...frame, spawns: [], updateBlocks: new Map([[2,{faceEntity: -1}]])}, 600, 2);
+    client.applyNpcInfoFrame({...frame, spawns: [], updateBlocks: new Map([[2,{faceEntity: -1}]])}, 600, 2);
     assert.equal(ecs.visibleNpcs(metadata, 600)[0].interactionIndex, -1);
 });
 
 test("NPC follows both sides of a corner and glides across the map-square boundary", () => {
-    const ecs = new NpcEcs();
+    const client = new OsrsClient();
+    const ecs = client.npcEcs;
     const empty = {spawns: [], movements: [], removals: [], updateBlocks: new Map()};
     const spawn = {npcId: 7, typeId: 3, tileX: 63, tileY: 50, level: 0, rot: 1536};
     const metadata = [{id: 7, baseType: 3, type: 3, turnSpeed: 0, size: 2}];
-    ecs.applyNpcInfoFrame({...empty, spawns: [spawn]}, 0, 1);
+    client.npcTypes.set(3, metadata[0]);
+    client.applyNpcInfoFrame({...empty, spawns: [spawn]}, 0, 1);
     let [snapshot] = ecs.visibleNpcs(metadata, 0);
-    let actor = moveNpc(undefined, snapshot, 0);
-    ecs.applyNpcInfoFrame({...empty, movements: [{npcId: 7, directions: [4, 6], traversals: [1, 2]}]}, 10, 2);
+    let actor = snapshot;
+    client.applyNpcInfoFrame({...empty, movements: [{npcId: 7, directions: [4, 6], traversals: [1, 2]}]}, 10, 2);
     [snapshot] = ecs.visibleNpcs(metadata, 10);
-    actor = moveNpc(actor, snapshot, 10);
-    actor = moveNpc(actor, snapshot, 10);
+    actor = snapshot;
     assert.equal(actor.path.queue.length, 2);
     const tick = t => updateNpcClient(actor, {}, new Map(), new Map(), t * 20);
     tick(31);
@@ -87,8 +90,8 @@ test("NPC follows both sides of a corner and glides across the map-square bounda
     assert.equal(actor.gait, "run");
     tick(33);
     assert.deepEqual(actorPosition(actor, 670), {x: 64, z: 50 + 4 / 128});
-    ecs.applyNpcInfoFrame({...empty, spawns: [{...spawn, tileX: 65, teleport: true}]}, 680, 3);
-    actor = moveNpc(actor, ecs.visibleNpcs(metadata, 680)[0], 680);
+    client.applyNpcInfoFrame({...empty, spawns: [{...spawn, tileX: 65, teleport: true}]}, 680, 3);
+    actor = ecs.visibleNpcs(metadata, 680)[0];
     assert.equal(actor.path.queue.length, 0);
     assert.deepEqual(actorPosition(actor, 680), {x: 65, z: 50});
 });
@@ -139,8 +142,10 @@ test("delay one waits for the snapshotted path before a skeletal NPC action adva
 test("exact move waits for its start and clears on its end cycle", async () => {
     const { applyNpcExactMove } = await import("../web/game/sync/NpcExactMove.js");
     const { stepExactMove } = await import("../web/game/ecs/NpcEcs.js");
-    const actor = { size: 1, rotation: 0, path: { queue: [] } };
-    applyNpcExactMove(actor, { tileX: 100, tileY: 200, startDeltaX: -1, startDeltaY: 1,
+    const { npcEcs } = new OsrsClient();
+    const actor = { x: 100, z: 200, size: 1, rotation: 0, path: { queue: [] } };
+    npcEcs.actors.set(7, actor);
+    applyNpcExactMove(npcEcs, 7, { startDeltaX: -1, startDeltaY: 1,
         endDeltaX: 2, endDeltaY: -2, startCycle: 302, endCycle: 305, direction: 1536 });
     for (const cycle of [301, 302]) {
         stepExactMove(actor, cycle);

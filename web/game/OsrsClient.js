@@ -1,47 +1,89 @@
+import { NpcEcs, npcActorId } from "./ecs/NpcEcs.js";
+import { applyNpcUpdate, applyNpcReadd } from "./movement/NpcMovementSync.js";
+import { applyNpcExactMove } from "./sync/NpcExactMove.js";
+import { applyNpcFaceTile } from "./sync/NpcFaceTile.js";
 import { NpcUpdateDecoder } from "./sync/NpcUpdateDecoder.js";
+import { moveNpc } from "./movement/NpcClientTick.js";
 
-// NPC slots in revision 243 belong to the active world. Keep root ids compatible
-// with player interactions and give deck slots distinct keys in the shared scene.
-export function npcActorId(slot, worldViewId = -1) {
-    return worldViewId < 0 ? slot : (worldViewId + 1) * 65536 + slot;
-}
+const spawnDirection = [6, 5, 3, 0, 1, 2, 4, 7];
 
-export function applyNpcPacket(decoders, ecs, packet, receivedAt, tick) {
-    if (packet.resetWorldView !== undefined) {
-        const view = packet.resetWorldView;
-        const decoder = decoders.get(view);
-        if (decoder) {
-            for (const slot of decoder.npcIndices) ecs.actors.delete(npcActorId(slot, view));
-            decoders.delete(view);
+export class OsrsClient {
+    constructor(npcEcs = new NpcEcs()) {
+        this.npcEcs = npcEcs;
+        this.npcDecoders = new Map();
+        this.npcTypes = new Map();
+    }
+
+    applyNpcInfo(packet, receivedAt, tick) {
+        if (packet.resetWorldView !== undefined) {
+            const view = packet.resetWorldView;
+            for (const slot of this.npcDecoders.get(view)?.npcIndices ?? []) {
+                this.despawnNpcBinary(npcActorId(slot, view));
+            }
+            this.npcDecoders.delete(view);
+            return;
         }
-        return;
+        const view = packet.worldViewId ?? -1;
+        if (!this.npcDecoders.has(view)) this.npcDecoders.set(view, new NpcUpdateDecoder());
+        const bytes = Uint8Array.from(atob(packet.bytes), ch => ch.charCodeAt(0));
+        const frame = this.npcDecoders.get(view).decode(bytes, { ...packet, clientCycle: Math.floor(receivedAt / 20) });
+        this.applyNpcInfoFrame(frame, receivedAt, tick, view);
     }
-    const view = packet.worldViewId ?? -1;
-    if (!decoders.has(view)) decoders.set(view, new NpcUpdateDecoder());
-    const bytes = Uint8Array.from(atob(packet.bytes), ch => ch.charCodeAt(0));
-    const frame = decoders.get(view).decode(bytes, { ...packet, clientCycle: Math.floor(receivedAt / 20) });
-    ecs.applyNpcInfoFrame(frame, receivedAt, tick, view);
-}
 
-// Movement enters the NPC path before its extended blocks are applied.
-export function applyNpcBlocksBinary(actor, block, receivedAt, tick) {
-    if (block.exactMove) {
-        actor.exactMove = { ...block.exactMove, tileX: actor.x, tileY: actor.z, stepId: actor.stepId };
-        actor.steps = [];
-        actor.x += block.exactMove.endDeltaX;
-        actor.z += block.exactMove.endDeltaY;
+    applyNpcInfoFrame(frame, receivedAt, tick, view = -1) {
+        this.npcEcs.removeForNpcInfo(frame, slot => this.despawnNpcBinary(npcActorId(slot, view)));
+        for (const spawn of frame.spawns) this.spawnNpcBinary(npcActorId(spawn.npcId, view), spawn, receivedAt);
+        for (const move of frame.movements) this.applyNpcMovementBinary(npcActorId(move.npcId, view), move, receivedAt);
+        for (const [slot, block] of frame.updateBlocks) {
+            this.applyNpcBlocksBinary(npcActorId(slot, view), block, receivedAt, tick);
+        }
     }
-    if (block.faceTile) {
-        actor.faceTile = block.faceTile;
-        actor.faceAngle = undefined;
+
+    despawnNpcBinary(id) {
+        this.npcEcs.actors.delete(id);
     }
-    if (block.faceAngle) {
-        actor.faceTile = undefined;
-        actor.faceAngle = block.faceAngle;
-        if (block.faceAngle.instant) actor.instantFaceAngle = block.faceAngle;
+
+    spawnNpcBinary(id, spawn, now) {
+        const previous = this.npcEcs.actors.get(id);
+        if (previous) {
+            const actor = { ...previous, steps: previous.steps.slice(), worldViewId: spawn.worldViewId ?? -1 };
+            applyNpcReadd(actor, spawn);
+            this.npcEcs.actors.set(id, moveNpc(previous, actor, now));
+            return;
+        }
+        const type = this.npcTypes.get(spawn.typeId);
+        const turnSpeed = type?.turnSpeed ?? 32;
+        const actor = { id, baseType: spawn.typeId, size: type?.size ?? 1, turnSpeed, spawn: {},
+            worldViewId: spawn.worldViewId ?? -1, level: spawn.level, x: spawn.tileX, z: spawn.tileY,
+            steps: [], stepId: 0, interactionIndex: -1, direction: spawnDirection[spawn.rot >> 8],
+            rotation: spawn.rot };
+        this.npcEcs.actors.set(id, moveNpc(undefined, actor, now));
     }
-    if (block.faceEntity !== undefined) actor.interactionIndex = block.faceEntity;
-    if (block.seq) {
-        actor.action = { stamp: tick, seqId: block.seq.id, delay: block.seq.delay, receivedAt };
+
+    applyNpcMovementBinary(id, move, now) {
+        const previous = this.npcEcs.actors.get(id);
+        const actor = { ...previous, steps: previous.steps.slice(), started: now };
+        applyNpcUpdate(actor, move.directions, move.traversals);
+        actor.direction = spawnDirection[actor.rotation >> 8];
+        this.npcEcs.actors.set(id, moveNpc(previous, actor, now));
+    }
+
+    applyNpcBlocksBinary(id, block, receivedAt, tick) {
+        const previous = this.npcEcs.actors.get(id);
+        if (!previous) return;
+        const actor = { ...previous };
+        this.npcEcs.actors.set(id, actor);
+        if (block.exactMove) applyNpcExactMove(this.npcEcs, id, block.exactMove);
+        if (block.faceTile) applyNpcFaceTile(this.npcEcs, id, block.faceTile);
+        if (block.faceAngle) {
+            this.npcEcs.setTargetRot(id, block.faceAngle.angle);
+            if (block.faceAngle.instant) this.npcEcs.setRotation(id, block.faceAngle.angle);
+        }
+        if (block.faceEntity !== undefined) this.npcEcs.setInteractionIndex(id, block.faceEntity);
+        if (block.seq) {
+            actor.action = { stamp: tick, seqId: block.seq.id, delay: block.seq.delay, receivedAt };
+            if (block.seq.id < 0) this.npcEcs.clearSeq(id);
+            else this.npcEcs.handleServerSequence(id, block.seq.id, block.seq.delay, Math.floor(receivedAt / 20));
+        }
     }
 }

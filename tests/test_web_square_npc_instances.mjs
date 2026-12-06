@@ -26,16 +26,17 @@ test("an overlay square takes precedence over an explicit instance owner", () =>
     assert.deepEqual(squareNpcInstances([npc], 202, 202, 0), [npc]);
 });
 
-import { NpcEcs } from "../web/game/ecs/NpcEcs.js";
+import { OsrsClient } from "../web/game/OsrsClient.js";
 import { NpcInstanceFlushController } from "../web/game/npc/NpcInstanceFlushController.js";
 
 test("re-add transfers view ownership and a reused slot starts in the root world", () => {
-    const ecs = new NpcEcs();
+    const client = new OsrsClient();
+    const ecs = client.npcEcs;
     const metadata = [{ id: 7, baseType: 42, type: 42 }];
     let identity;
     for (const [index, view] of [-1, 5, -1, 5, -1].entries()) {
         const reused = index === 4;
-        ecs.applyNpcInfoFrame({spawns:[{npcId:7,typeId:42,tileX:3200,tileY:3200,level:0,
+        client.applyNpcInfoFrame({spawns:[{npcId:7,typeId:42,tileX:3200,tileY:3200,level:0,
             teleport:true,rot:0,worldViewId:view}], removals:reused ? [7] : [], movements:[],
             updateBlocks:new Map(index === 0 ? [[7,{seq:{id:10,delay:0},faceEntity:65538}]] : [])}, index*600,index);
         const [actor] = ecs.visibleNpcs(metadata,index*600);

@@ -108,9 +108,11 @@ assert.equal(replacement.spawns[0].typeId, 2791);
         script = """
 import assert from 'node:assert/strict';
 import {NpcUpdateDecoder} from './web/game/sync/NpcUpdateDecoder.js';
-import {NpcEcs} from './web/game/ecs/NpcEcs.js';
-import {moveNpc, updateNpcClient} from './web/game/movement/NpcClientTick.js';
-const decoder = new NpcUpdateDecoder(), ecs = new NpcEcs();
+import { OsrsClient } from './web/game/OsrsClient.js';
+import {updateNpcClient} from './web/game/ecs/NpcEcs.js';
+const decoder = new NpcUpdateDecoder(), client = new OsrsClient();
+const ecs = client.npcEcs;
+client.npcTypes.set(14014, {size:1, turnSpeed:0});
 let actor;
 for (const [tick, packet] of JSON.parse(process.argv[1]).entries()) {
     const frame = decoder.decode(Buffer.from(packet,'hex'), {localTileX:3200, localTileY:3200, level:0});
@@ -123,9 +125,9 @@ for (const [tick, packet] of JSON.parse(process.argv[1]).entries()) {
     }
     if (tick === 3) assert.equal(block, undefined);
     const now = tick * 20;
-    ecs.applyNpcInfoFrame(frame, now, tick);
+    client.applyNpcInfoFrame(frame, now, tick);
     const [next] = ecs.visibleNpcs([{id:1, baseType:14014, level:0, turnSpeed:tick < 2 ? 0 : 32}], now);
-    actor = moveNpc(actor, next, now);
+    actor = next;
     assert.equal(actor.targetRot, tick < 2 ? 512 : 1536);
     assert.equal(actor.rotation, tick < 3 ? 512 : 480);
     updateNpcClient(actor, {}, new Map(), new Map(), now);
@@ -159,11 +161,13 @@ for (const [tick, packet] of JSON.parse(process.argv[1]).entries()) {
         script = """
 import assert from 'node:assert/strict';
 import {NpcUpdateDecoder} from './web/game/sync/NpcUpdateDecoder.js';
-import {NpcEcs} from './web/game/ecs/NpcEcs.js';
-import {moveNpc, updateNpcClient} from './web/game/movement/NpcClientTick.js';
+import { OsrsClient } from './web/game/OsrsClient.js';
+import {updateNpcClient} from './web/game/ecs/NpcEcs.js';
 const ticks = JSON.parse(process.argv[1]);
 for (let i = 0; i < 2; i++) {
-    const decoder = new NpcUpdateDecoder(), ecs = new NpcEcs();
+    const decoder = new NpcUpdateDecoder(), client = new OsrsClient();
+    const ecs = client.npcEcs;
+    client.npcTypes.set(14707, {size:5});
     let actor;
     for (const [tick, row] of ticks.entries()) {
         const packet = row[i], now = tick * 20;
@@ -173,9 +177,9 @@ for (let i = 0; i < 2; i++) {
             assert.deepEqual(block.faceTile, [{x:3210,y:3202},{x:3202,y:3212},{x:3202,y:3202}][tick]);
             assert.equal(block.seq.id, 123);
         } else assert.equal(block, undefined);
-        ecs.applyNpcInfoFrame(frame, now, tick);
+        client.applyNpcInfoFrame(frame, now, tick);
         const [next] = ecs.visibleNpcs([{id:1,baseType:14707,size:5,level:0,turnSpeed:32}], now);
-        actor = moveNpc(actor, next, now);
+        actor = next;
         assert.equal(actor.targetRot, [1536,1024,1024,512][tick]);
         assert.equal(actor.rotation, [0,2016,1984,1952][tick]);
         updateNpcClient(actor, {}, new Map(), new Map(), now + 20);
@@ -211,11 +215,13 @@ for (let i = 0; i < 2; i++) {
         script = """
 import assert from 'node:assert/strict';
 import {NpcUpdateDecoder} from './web/game/sync/NpcUpdateDecoder.js';
-import {NpcEcs} from './web/game/ecs/NpcEcs.js';
-import {moveNpc, updateNpcClient} from './web/game/movement/NpcClientTick.js';
+import { OsrsClient } from './web/game/OsrsClient.js';
+import {updateNpcClient} from './web/game/ecs/NpcEcs.js';
 const ticks = JSON.parse(process.argv[1]);
 for (let i = 0; i < 2; i++) {
-    const decoder = new NpcUpdateDecoder(), ecs = new NpcEcs();
+    const decoder = new NpcUpdateDecoder(), client = new OsrsClient();
+    const ecs = client.npcEcs;
+    client.npcTypes.set(14709, {size:5});
     let actor;
     for (const [tick,row] of ticks.entries()) {
         const pkt = row[i], now = pkt.clientCycle * 20;
@@ -230,10 +236,10 @@ for (let i = 0; i < 2; i++) {
             updateNpcClient(actor, {}, new Map(), new Map(), now);
             actor.path.queue.push({x:1,z:2});
         } else assert.equal(block?.exactMove, undefined);
-        ecs.applyNpcInfoFrame(frame, now, tick);
+        client.applyNpcInfoFrame(frame, now, tick);
         const [next] = ecs.visibleNpcs([{id:1,baseType:14709,size:5,turnSpeed:32,level:0}],now);
         const previous = actor;
-        actor = moveNpc(actor,next,now);
+        actor = next;
         if (tick === 1) {
             assert.equal(actor.spawn,previous.spawn);
             assert.equal(actor.path.queue.length,0);
@@ -279,11 +285,12 @@ for (let i = 0; i < 2; i++) {
         script = """
 import assert from 'node:assert/strict';
 import {NpcUpdateDecoder} from './web/game/sync/NpcUpdateDecoder.js';
-import {NpcEcs} from './web/game/ecs/NpcEcs.js';
-import {moveNpc, updateNpcClient} from './web/game/movement/NpcClientTick.js';
+import { OsrsClient } from './web/game/OsrsClient.js';
+import {updateNpcClient} from './web/game/ecs/NpcEcs.js';
 const ticks = JSON.parse(process.argv[1]);
 for (const observer of [0,1]) {
-    const decoder = new NpcUpdateDecoder(), ecs = new NpcEcs();
+    const decoder = new NpcUpdateDecoder(), client = new OsrsClient();
+    const ecs = client.npcEcs;
     const target = {serverId:2, x:3201, z:3200, level:0};
     const local = observer ? {serverId:3} : target;
     const players = observer ? new Map([[2,target]]) : new Map();
@@ -293,10 +300,10 @@ for (const observer of [0,1]) {
         const frame = decoder.decode(Buffer.from(packet.hex,'hex'),packet);
         const lock = frame.updateBlocks.get(1)?.faceEntity;
         assert.equal(lock, tick === observer ? 65538 : tick === 2 ? -1 : undefined);
-        ecs.applyNpcInfoFrame(frame,now,tick);
+        client.applyNpcInfoFrame(frame,now,tick);
         if (tick < observer) continue;
         const [next] = ecs.visibleNpcs([{id:1,baseType:2790,size:1,turnSpeed:32,level:0}],now);
-        actor = moveNpc(actor,next,now);
+        actor = next;
         if (tick >= 2) target.x = 3199;
         updateNpcClient(actor,local,players,new Map(),now + 600);
         assert.equal(actor.interactionIndex,tick < 2 ? 65538 : -1);
@@ -340,18 +347,19 @@ for (const observer of [0,1]) {
         script = """
 import assert from 'node:assert/strict';
 import {NpcUpdateDecoder} from './web/game/sync/NpcUpdateDecoder.js';
-import {NpcEcs} from './web/game/ecs/NpcEcs.js';
-import {moveNpc} from './web/game/movement/NpcClientTick.js';
+import { OsrsClient } from './web/game/OsrsClient.js';
 const ticks = JSON.parse(process.argv[1]);
 for (const observer of [0,1]) {
-    const decoder = new NpcUpdateDecoder(), ecs = new NpcEcs();
+    const decoder = new NpcUpdateDecoder(), client = new OsrsClient();
+    const ecs = client.npcEcs;
+    client.npcTypes.set(2790, {size:2});
     ecs.seqTypes.set(42, {priority:0, frameIds:[1], frameLengths:[50]});
     let actor, identity, sequence;
     const center = tile => tile * 128 + 2 * 64;
     for (const [tick,row] of ticks.entries()) {
         const pkt = row[observer], now = tick * 20;
         const frame = decoder.decode(Buffer.from(pkt.hex,'hex'),pkt);
-        ecs.applyNpcInfoFrame(frame,now,tick);
+        client.applyNpcInfoFrame(frame,now,tick);
         if (tick === 5 && observer === 0) {
             assert.deepEqual(frame.removals,[1]);
             assert.equal(ecs.actors.size,0);
@@ -362,7 +370,7 @@ for (const observer of [0,1]) {
         if (tick === 2) assert.equal(pkt.large,Boolean(observer));
         if (tick >= 2) assert.equal(frame.spawns[0].teleport,[3,5].includes(tick));
         const [next] = ecs.visibleNpcs([{id:1,baseType:2790,size:2,turnSpeed:32,level:0}],now);
-        actor = moveNpc(actor,next,now);
+        actor = next;
         if (tick === 0) { identity = actor.spawn; sequence = actor.sequenceTrack; assert.equal(sequence.seqId,42); }
         if (tick === 6 && observer === 0) assert.notEqual(actor.spawn,identity);
         else assert.equal(actor.spawn,identity);
@@ -372,6 +380,71 @@ for (const observer of [0,1]) {
             tick === 1 ? [center(3201)] : tick === 2 ? [center(3201),center(3209)] : []);
     }
 }
+"""
+        subprocess.run(["node", "--input-type=module", "-e", script, json.dumps(packets)],
+                       check=True, cwd=Path(__file__).resolve().parents[1])
+
+    def test_native_blocks_apply_at_receipt_before_any_snapshot_or_tick(self):
+        import base64
+
+        world = NpcWorld()
+        world._spawn(14709, 3200, 3200, 0)
+        npc = world.get(1)
+        observer = NpcInfoState(64)
+        packets = []
+
+        def capture():
+            snapshot = world.prepare_updates()
+            world.post_tick()
+            payload, prot = observer.encode_tick(3200, 3200, 0, snapshot)
+            packets.append(dict(bytes=base64.b64encode(payload).decode(),
+                                large=prot == ServerProt.NPC_INFO_LARGE_V6,
+                                localTileX=3200, localTileY=3200, level=0))
+
+        npc.set_face_angle(512)
+        capture()
+        npc.set_face_angle(None)
+        world.step_npc(npc, 1, 0)
+        npc.face_tile(3200, 3204)
+        npc.anim_id, npc.anim_delay = 10, 2
+        capture()
+        world.exact_move(npc, 3204, 3200, angle=1536)
+        npc.set_face_angle(768, instant=False)
+        npc.anim_id, npc.anim_delay = 11, 3
+        capture()
+        npc.set_face_angle(None)
+        npc.face_index, npc.anim_id = 2, 65535
+        capture()
+
+        script = """
+import assert from 'node:assert/strict';
+import {OsrsClient} from './web/game/OsrsClient.js';
+const client = new OsrsClient(), ecs = client.npcEcs;
+client.npcTypes.set(14709, {size:5,turnSpeed:32});
+for (const id of [10,11]) ecs.seqTypes.set(id,{frameIds:[1],frameLengths:[10]});
+const packets = JSON.parse(process.argv[1]);
+function receive(index) {
+    client.applyNpcInfo(packets[index], 2000, 8); // all four packets in one delivery
+    return ecs.actors.get(1);
+}
+let a = receive(0);
+assert.deepEqual([a.rotation,a.targetRot],[512,512]);
+const identity = a.spawn, center = x => x*128+320;
+a = receive(1);
+assert.deepEqual([a.path.x,a.path.queue[0].x],[center(3200),center(3201)]);
+assert.deepEqual([a.rotation,a.targetRot],[512,1024]); // face north from current fine position
+assert.deepEqual([a.sequenceTrack.seqId,a.sequenceTrack.pathLength,a.sequenceTrack.startCycle],[10,1,100]);
+a = receive(2);
+assert.equal(a.spawn,identity);
+assert.deepEqual([a.x,a.path.x,a.glide.toX,a.path.queue.length],[3204,center(3201),center(3204),0]);
+assert.deepEqual([a.glide.start,a.glide.end,a.glide.rotation,a.targetRot],[100,130,1536,768]);
+assert.deepEqual([a.sequenceTrack.seqId,a.sequenceTrack.pathLength,a.sequenceTrack.delay],[11,0,3]);
+a = receive(3);
+assert.equal(a.interactionIndex,65538);
+assert.equal(a.sequenceTrack,undefined);
+ecs.updateClient({},new Map(),2020);
+assert.equal(a.rotation,1536);
+assert.equal(a.path.x,center(3201)+12);
 """
         subprocess.run(["node", "--input-type=module", "-e", script, json.dumps(packets)],
                        check=True, cwd=Path(__file__).resolve().parents[1])

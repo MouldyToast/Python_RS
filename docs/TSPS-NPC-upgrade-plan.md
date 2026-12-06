@@ -7,6 +7,12 @@
 - [ ] **Instance and world-view ownership.** Verify instance-scene rehoming, picking, culling and footprints through frame consumers. Verify removal and slot reuse without stale poses or effects. Ordinary root-square crossings and the root-world 6011 painter pass already have coverage.
 - [ ] **Extended update blocks.** Connect emitted hitsplats, headbars, overhead speech and interaction options to browser consumers. Use `OsrsClient.applyNpcBlocksBinary` to trace head icons, spot-animation slots, timed tint/fade, base-animation overrides, model/type customisation and world-view fields to actual revision-243 producers. Verify order, start/end cycles, clearing and observer visibility.
 
+### Verified NPC packet dispatch and receipt order
+
+`web/game/OsrsClient.js` owns native NPC dispatch. As in pinned TSPS, it decodes the packet, removes old slots, applies spawns and re-adds, applies movement, then calls `applyNpcBlocksBinary`. The actor already has its fine position and queued destinations when the extended block runs. Exact movement clears the old path, face-tile uses the current fine position, an instant angle updates current and target rotation, and a sequence captures the path length at receipt. `NpcEcs.updateClient` advances the resulting state on subsequent client cycles, including actors without a visible morph. Revision 243 retains a decoder per active world.
+
+`test_native_blocks_apply_at_receipt_before_any_snapshot_or_tick` replays four native packets with the same receipt time and server tick. It inspects ECS state after each packet, before publishing any visible actor. The replay checks movement before sequence, exact move before facing and sequence, sequence replacement and clearing, then advances one client cycle. Overlay and interaction-option consumers remain in the extended-update item above.
+
 ### Verified NPC face-angle path
 
 Pinned TSPS holds `NPC.setFaceAngle` until released. `PlayerSession` passes it to NPC sync. Movement is applied before `OsrsClient.applyNpcBlocksBinary` sets the ECS target rotation and, for instant turns, current rotation. `NpcClientTick` interpolates subsequent cycles. The 512 instant and 1536 gradual cases come from `npc-face-angle-hidden-models.test.ts`.

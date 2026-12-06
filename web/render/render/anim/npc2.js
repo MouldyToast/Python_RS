@@ -44,7 +44,7 @@ export function sampleNpcMovement(track) {
 
 export function sampleNpcAction(actor) {
     const track = actor.sequenceTrack;
-    if (!track || track.delay) return;
+    if (!track?.type || track.delay) return;
     const { type: sequence, seqId, frameIndex: frame } = track;
     const common = { sequence, seqId, frame, masks: sequence.masks, skeletalMasks: sequence.skeletalMasks };
     if (sequence.skeletalDuration) return { ...common, skeletalId: sequence.skeletalId };

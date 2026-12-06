@@ -83,7 +83,7 @@ export function stepNpcMovement(actor, time) {
         return;
     }
     const track = actor.sequenceTrack;
-    if (track && !track.delay && (track.pathLength > 0 ? track.type.precedenceAnimating : track.type.priority) === 0) {
+    if (track?.type && !track.delay && (track.pathLength > 0 ? track.type.precedenceAnimating : track.type.priority) === 0) {
         actor.movementDelayCounter = Math.min(255, (actor.movementDelayCounter ?? 0) + 1);
         actor.ends = time;
         return;

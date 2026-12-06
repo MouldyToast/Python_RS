@@ -198,6 +198,7 @@ class BrowserTickTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(selected["npcs"][0]["type"], 2)
         self.assertEqual(selected["npcs"][0]["assetType"], "2-1")
         self.assertEqual(hidden["npcs"], [])
+        self.assertEqual(hidden["npcBaseTypes"]["1"], {"size": 2, "turnSpeed": parent.turn_speed})
         self.assertEqual(default["npcs"][0]["type"], 3)
         self.assertNotIn("assetType", default["npcs"][0])
 
@@ -231,20 +232,22 @@ class BrowserTickTests(unittest.IsolatedAsyncioTestCase):
             streams.append([json.loads(call.args[0])["npcs"] for call in socket.send.await_args_list[1:]])
         script = """
 import assert from 'node:assert/strict';
-import {NpcEcs} from './web/game/ecs/NpcEcs.js';
-import {moveNpc, updateNpcClient} from './web/game/movement/NpcClientTick.js';
+import { OsrsClient } from './web/game/OsrsClient.js';
+import {updateNpcClient} from './web/game/ecs/NpcEcs.js';
 import {npcFootprint} from './web/game/scene/ActorFootprint.js';
 const streams = JSON.parse(process.argv[1]);
 for (const [i, stream] of streams.entries()) {
-    const ecs = new NpcEcs();
+    const client = new OsrsClient();
+    const ecs = client.npcEcs;
     let actor, path;
     for (const [tick, metadata] of stream.entries()) {
         const now = tick * 20;
-        ecs.applyNpcInfoFrame({ removals:[], updateBlocks:new Map(),
+        client.npcTypes.set(1, metadata[0]);
+        client.applyNpcInfoFrame({ removals:[], updateBlocks:new Map(),
             spawns:tick ? [] : [{npcId:42,typeId:1,tileX:3200,tileY:3200,level:0,rot:1536}],
             movements:tick === 1 ? [{npcId:42,directions:[4,4],traversals:[1,1]}] : [] },now,tick);
         const [next] = ecs.visibleNpcs(metadata,now);
-        actor = moveNpc(actor,next,now);
+        actor = next;
         assert.equal(actor.type,i === 0 && tick < 2 ? 2 : 3);
         assert.equal(actor.size,2);
         assert.equal(npcFootprint(actor),75);
@@ -300,12 +303,12 @@ for (const [i, stream] of streams.entries()) {
         ticks = [json.loads(call.args[0]) for call in socket.send.await_args_list[1:]]
         script = """
 import assert from 'node:assert/strict';
-import {applyNpcPacket} from './web/game/OsrsClient.js';
-import {NpcEcs} from './web/game/ecs/NpcEcs.js';
-const ecs = new NpcEcs(), decoders = new Map();
+import { OsrsClient } from './web/game/OsrsClient.js';
+const client = new OsrsClient();
+const ecs = client.npcEcs, decoders = client.npcDecoders;
 let root, secondBoat;
 for (const [i,tick] of JSON.parse(process.argv[1]).entries()) {
-    for (const packet of tick.npcPackets) applyNpcPacket(decoders,ecs,packet,i*600,i);
+    for (const packet of tick.npcPackets) client.applyNpcInfo(packet,i*600,i);
     const actors = ecs.visibleNpcs(tick.npcs,i*600);
     assert.deepEqual(actors.map(a=>a.worldViewId),[[-1,5,6],[-1,6],[-1]][i]);
     assert.equal(new Set(actors.map(a=>a.id)).size,actors.length);

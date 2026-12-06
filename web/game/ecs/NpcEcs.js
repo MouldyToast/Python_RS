@@ -1,9 +1,10 @@
-import { applyNpcBlocksBinary, npcActorId } from "../OsrsClient.js";
-
-// Server tile and sequence state for ordinary NPCs in the observer's root world.
 import { stepNpcSequenceTrack } from "../../render/render/anim/npc2.js";
-import { applyNpcReadd, applyNpcUpdate } from "../movement/NpcMovementSync.js";
-const spawnDirection = [6, 5, 3, 0, 1, 2, 4, 7];
+import { stepNpcMovement } from "../movement/NpcMovementSync.js";
+import { resolveNpcMovementSequence, updateNpcRotation } from "../movement/NpcClientTick.js";
+
+export function npcActorId(slot, view = -1) {
+    return view < 0 ? slot : (view + 1) * 65536 + slot;
+}
 
 export class NpcEcs {
     constructor() {
@@ -12,45 +13,74 @@ export class NpcEcs {
         this.movementSets = new Map();
     }
 
-    applyNpcInfoFrame(frame, receivedAt, tick, view = -1) {
-        for (const id of frame.removals) this.actors.delete(npcActorId(id, view));
-        for (const n of frame.spawns) {
-            const id = npcActorId(n.npcId, view);
-            const existing = this.actors.get(id);
-            if (existing) {
-                existing.worldViewId = n.worldViewId ?? -1;
-                applyNpcReadd(existing, n);
-                existing.exactMove = undefined;
-                continue;
-            }
-            const actor = { interactionIndex: -1 };
-            Object.assign(actor, { worldViewId: n.worldViewId ?? -1, baseType: n.typeId, x: n.tileX, z: n.tileY,
-                exactMove: undefined, faceTile: undefined, faceAngle: undefined, instantFaceAngle: undefined,
-                spawn: {},
-                steps: [], stepId: 0, level: n.level, rotation: n.rot, direction: spawnDirection[n.rot >> 8] });
-            this.actors.set(id, actor);
+    removeForNpcInfo(frame, despawn) {
+        for (const slot of frame.removals) despawn(slot);
+    }
+
+    updateClient(local, players, now) {
+        for (const actor of this.actors.values()) {
+            updateNpcClient(actor, local, players, this.actors, now);
         }
-        for (const { npcId, directions, traversals } of frame.movements) {
-            const actor = this.actors.get(npcActorId(npcId, view));
-            applyNpcUpdate(actor, directions, traversals);
-            actor.direction = spawnDirection[actor.rotation >> 8];
-        }
-        for (const [id, block] of frame.updateBlocks) {
-            applyNpcBlocksBinary(this.actors.get(npcActorId(id, view)), block, receivedAt, tick);
-        }
+    }
+
+    setTargetRot(id, angle) { this.actors.get(id).targetRot = angle & 2047; }
+    setRotation(id, angle) { this.actors.get(id).rotation = angle & 2047; }
+    setInteractionIndex(id, index) { this.actors.get(id).interactionIndex = index; }
+
+    clearSeq(id) {
+        const actor = this.actors.get(id);
+        actor.sequenceStamp = actor.action.stamp;
+        actor.sequenceTrack = undefined;
+    }
+
+    handleServerSequence(id, seqId, delay, cycle) {
+        const actor = this.actors.get(id);
+        actor.seqType = this.seqTypes.get(seqId) ?? this.seqTypeLoader?.load(seqId);
+        applyServerSequence(actor, seqId, delay, cycle);
+        actor.sequenceStamp = actor.action.stamp;
     }
 
     visibleNpcs(metadata, now) {
         const visible = [];
         for (const entry of metadata) {
             const id = npcActorId(entry.id, entry.worldViewId);
-            const actor = this.actors.get(id);
-            if (!actor || actor.baseType !== entry.baseType) continue;
-            const action = actor.action;
-            visible.push({ ...entry, ...actor, id, seqTypes: this.seqTypes,
-                movementSet: this.movementSets.get(String(entry.assetType ?? entry.type)), seqType: this.seqTypes.get((action ?? entry.action)?.seqId), action: action
-                ? { ...action, age: (now - action.receivedAt) / 20, receivedAt: now }
-                : entry.action && { ...entry.action, receivedAt: now } });
+            const state = this.actors.get(id);
+            if (!state || state.baseType !== entry.baseType) continue;
+            const actor = { ...state, ...entry, id, interactionIndex: state.interactionIndex,
+                worldViewId: state.worldViewId, assetType: entry.assetType, footprintSize: entry.footprintSize,
+                hasModel: entry.hasModel, drawPriority: entry.drawPriority, action: state.action,
+                turnSpeed: entry.turnSpeed ?? state.turnSpeed,
+                movementSet: this.movementSets.get(String(entry.assetType ?? entry.type)),
+                seqTypes: this.seqTypes };
+            // A newly observed actor can already have an action from before its add.
+            const track = actor.sequenceTrack;
+            if (track && !track.type) {
+                track.type = this.seqTypes.get(track.seqId) ?? this.seqTypeLoader?.load(track.seqId);
+                if (track.type) {
+                    for (let t = track.startCycle + 1; actor.sequenceTrack && t <= actor.rotationCycle; t++) {
+                        advanceSequence(actor, t);
+                    }
+                }
+            }
+            if (entry.action && (!state.action || (state.action.stamp === entry.action.stamp &&
+                actor.sequenceStamp !== entry.action.stamp))) {
+                actor.action = { ...entry.action, receivedAt: now };
+                actor.seqType = entry.action.seqId >= 0
+                    ? this.seqTypes.get(entry.action.seqId) ?? this.seqTypeLoader?.load(entry.action.seqId) : undefined;
+                const start = Math.floor(now / 20) - Math.floor(entry.action.age ?? 0);
+                if (handleServerSequence(actor, start)) {
+                    for (let t = start + 1; actor.sequenceTrack && t <= Math.floor(now / 20); t++) {
+                        advanceSequence(actor, t);
+                    }
+                }
+            }
+            if (actor.action) {
+                actor.action = { ...actor.action, age: (now - actor.action.receivedAt) / 20 + (actor.action.age ?? 0),
+                    receivedAt: now };
+            }
+            if (!actor.movementTrack) resolveNpcMovementSequence(actor);
+            this.actors.set(id, actor);
+            visible.push(actor);
         }
         return visible;
     }
@@ -66,24 +96,28 @@ export function handleServerSequence(actor, startCycle) {
         actor.sequenceTrack = undefined;
         return;
     }
+    return applyServerSequence(actor, event.seqId, event.delay, startCycle);
+}
+
+function applyServerSequence(actor, seqId, delay, startCycle) {
     const type = actor.seqType;
     const current = actor.sequenceTrack;
-    if (current?.seqId === event.seqId) {
-        const mode = type.replyMode ?? 2;
+    if (current?.seqId === seqId) {
+        const mode = type?.replyMode ?? 2;
         if (mode === 2) current.loopCount = 0;
         if (mode !== 1) return;
-    } else if (current && (type.forcedPriority ?? 5) < (current.type.forcedPriority ?? 5)) {
+    } else if (current && (type?.forcedPriority ?? 5) < (current.type?.forcedPriority ?? 5)) {
         return;
     }
-    actor.sequenceTrack = { seqId: event.seqId, type, startCycle, delay: event.delay,
-        pathLength: current?.seqId === event.seqId ? current.pathLength : actor.path.queue.length,
+    actor.sequenceTrack = { seqId, type, startCycle, delay,
+        pathLength: current?.seqId === seqId ? current.pathLength : actor.path.queue.length,
         frameIndex: 0, animTick: 0, loopCount: 0 };
     return true;
 }
 
 export function advanceSequence(actor, cycle) {
     const track = actor.sequenceTrack;
-    if (!track || cycle <= track.startCycle) return;
+    if (!track?.type || cycle <= track.startCycle) return;
     if (track.delay === 1 && track.type.precedenceAnimating === 1 && track.pathLength > 0) return;
     if (track.delay > 0) track.delay--;
     if (!track.delay && stepNpcSequenceTrack(track, true)) actor.sequenceTrack = undefined;
@@ -114,4 +148,35 @@ export function stepExactMove(actor, cycle) {
         path.z = Math.trunc((elapsed * glide.toZ + remaining * glide.fromZ) / duration);
     }
     actor.rotation = glide.rotation;
+}
+
+export function updateNpcClient(actor, local, players, npcs, now) {
+    const index = actor.interactionIndex;
+    const playerId = index - 0x10000;
+    const target = index >= 0x10000
+        ? (local?.serverId === playerId ? local : players.get(playerId))
+        : npcs.get(index);
+    const cycle = Math.floor(now / 20);
+    // With both actors stationary, all remaining cycles have the same target.
+    // Stop as soon as the rotation has converged after a suspended frame.
+    for (let t = actor.rotationCycle + 1; t <= cycle; t++) {
+        const time = t * 20;
+        if (actor.glide) {
+            stepExactMove(actor, t);
+            advanceSequence(actor, t);
+            resolveNpcMovementSequence(actor);
+            if (actor.movementTrack) stepNpcSequenceTrack(actor.movementTrack, false);
+            continue;
+        }
+        stepNpcMovement(actor, time);
+        advanceSequence(actor, t);
+        updateNpcRotation(actor, target, time);
+        resolveNpcMovementSequence(actor);
+        if (actor.movementTrack) stepNpcSequenceTrack(actor.movementTrack, false);
+        if (!actor.movementTrack?.type && !actor.sequenceTrack && !actor.path.queue.length && (actor.rotation === actor.targetRot || !actor.turnSpeed) &&
+            actor.path.fromX === actor.path.x && actor.path.fromZ === actor.path.z &&
+            time >= actor.ends && time >= (target?.ends ?? 0) && time >= (target?.forcedMove?.end ?? 0)) break;
+    }
+    actor.rotationCycle = cycle;
+    actor.heading = -actor.targetRot * Math.PI / 1024;
 }

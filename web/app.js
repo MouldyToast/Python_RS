@@ -1,6 +1,4 @@
-import { moveNpc, updateNpcClient } from "./game/movement/NpcClientTick.js";
-import { NpcEcs } from "./game/ecs/NpcEcs.js";
-import { applyNpcPacket } from "./game/OsrsClient.js";
+import { OsrsClient } from "./game/OsrsClient.js";
 import { loadScene, prepareSceneClient } from "./scene.js";
 
 import { createLoginRenderer } from "./game/login/LoginRenderer.js";
@@ -59,8 +57,7 @@ let sceneKey;
 let currentPosition;
 let visiblePlayers = [];
 let visibleNpcs = new Map();
-const npcDecoders = new Map();
-let npcEcs = new NpcEcs();
+let osrsClient = new OsrsClient();
 let sceneryVars = {};
 let walking = false;
 let enteringScene;
@@ -137,7 +134,7 @@ async function showPosition(next, receivedAt = performance.now()) {
     canvas.hidden = false;
     sceneStatus.textContent = "Loading terrain…";
     try {
-        const loaded = await loadScene(canvas, next, controller.signal, sceneryVars);
+        const loaded = await loadScene(canvas, next, controller.signal, sceneryVars, osrsClient.npcEcs);
         if (controller.signal.aborted) {
             loaded.dispose();
             return;
@@ -187,8 +184,7 @@ function stampForcedMovement(position, receivedAt) {
 function handleGameMessage(message, remember) {
     switch (message.type) {
         case "login_ok":
-            npcDecoders.clear();
-            npcEcs = new NpcEcs();
+            osrsClient = new OsrsClient();
             saveRememberedUsername(message.username, remember);
             character.textContent = message.username;
             walking = message.walking === true;
@@ -209,31 +205,31 @@ function handleGameMessage(message, remember) {
                 visiblePlayers = message.players.map(player => stampForcedMovement(player, receivedAt));
                 currentScene?.updatePlayers(visiblePlayers, receivedAt);
             }
+            const npcEcs = osrsClient.npcEcs;
+            npcEcs.seqTypeLoader = currentScene?.seqTypeLoader;
             for (const [id, definition] of Object.entries(message.npcSequences ?? {})) {
                 npcEcs.seqTypes.set(Number(id), definition);
             }
             for (const [type, set] of Object.entries(message.npcMovementSets ?? {})) {
                 npcEcs.movementSets.set(type, new Map(Object.entries(set)));
             }
-            for (const packet of message.npcPackets ?? []) {
-                applyNpcPacket(npcDecoders, npcEcs, packet, receivedAt, message.tick);
-            }
             if (message.npcs) {
                 if (currentScene) {
                     currentScene.advanceNpcs(receivedAt);
                 } else {
                     const players = new Map(visiblePlayers.map(player => [player.id, player]));
-                    for (const npc of visibleNpcs.values()) {
-                        updateNpcClient(npc, currentPosition, players, visibleNpcs, receivedAt);
-                    }
+                    npcEcs.updateClient(currentPosition, players, receivedAt);
                 }
+            }
+            for (const entry of message.npcs ?? []) osrsClient.npcTypes.set(entry.baseType, entry);
+            for (const [id, type] of Object.entries(message.npcBaseTypes ?? {})) osrsClient.npcTypes.set(Number(id), type);
+            for (const packet of message.npcPackets ?? []) osrsClient.applyNpcInfo(packet, receivedAt, message.tick);
+            if (message.npcs) {
                 const actors = new Map();
-                for (const snapshot of npcEcs.visibleNpcs(message.npcs, receivedAt)) {
-                    const npc = { ...snapshot, modelType: snapshot.type, type: snapshot.assetType ?? snapshot.type };
-                    if (npc.action?.seqId >= 0 && !npc.seqType) {
-                        npc.seqType = currentScene?.seqTypeLoader.load(npc.action.seqId);
-                    }
-                    actors.set(npc.id, moveNpc(visibleNpcs.get(npc.id), npc, receivedAt));
+                for (const npc of npcEcs.visibleNpcs(message.npcs, receivedAt)) {
+                    npc.modelType = npc.type;
+                    npc.type = npc.assetType ?? npc.type;
+                    actors.set(npc.id, npc);
                 }
                 visibleNpcs = actors;
                 currentScene?.updateNpcs(visibleNpcs, receivedAt);

@@ -5,7 +5,6 @@ import { ensureActorTileSelectionForFrame } from "./render/render/overlays4.js";
 import { shouldRenderNpcFromMap, shouldRenderPlayerIndex } from "./render/render/tick2.js";
 import { initTextures } from "./render/render/textures/setup.js";
 import { resolveUnbatchedNpcGeometry } from "./render/render/anim/npc2.js";
-import { updateNpcClient } from "./game/movement/NpcClientTick.js";
 import { createPlayerDrawBatch } from "./render/player/PlayerDrawBatch.js";
 import { createCacheAnimationLoaders } from "./rs/model/seq/SeqFrameLoader.js";
 import { ArchiveSeqTypeLoader } from "./rs/config/seqtype/SeqTypeLoader.js";
@@ -226,7 +225,7 @@ export async function prepareSceneClient(canvas, report) {
     startupPrograms.set(gl, program);
 }
 
-export async function loadScene(canvas, position, signal, sceneryVars = {}) {
+export async function loadScene(canvas, position, signal, sceneryVars, npcEcs) {
     signal.throwIfAborted();
     const x = Math.floor(position.x / 64);
     const z = Math.floor(position.z / 64);
@@ -1002,7 +1001,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
     }
 
     function advanceNpcs(now) {
-        for (const npc of npcs.values()) updateNpcClient(npc, local, players, npcs, now);
+        npcEcs.updateClient(local, players, now);
     }
 
     function draw(now) {
