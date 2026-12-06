@@ -9,6 +9,12 @@ Use revision **243** and cache **2777**. Trace the caller and callee in pinned T
 - [ ] Extend static submission beyond opaque untextured faces of shape 10. Cover textured and translucent batches, other shapes, wall offsets and bridge visibility.
 - [ ] Complete destination overrides, dynamic location updates, floor collision and bridge linking. Check upper-plane surfaces, cutouts, picking, culling and footprints.
 
+### NPC bind-model ownership
+
+Pinned NpcModelLoader resolves transforms before caching the model by visible type ID. The cache-backed browser worker now shares the merged, recoloured and retextured mesh across plain and inherited-movement appearances of that type. The inherited movement flag remains specific to the validated child-parent pair. Failed part loads remain retryable.
+
+The web Python NpcModelLoader module has been retired. The three server callers for static NPC JSON, skinned models and baked NPC animations now share a compatibility helper in CacheScenes. These routes still construct their bind mesh in Python. Against cache 2777, ordinary Gertrude 7284 and inherited 7284-3500 each produced 17,658 geometry floats, with animation enabled only for the inherited form. Static, skinned, transformed-player and baked-animation HTTP response bodies matched the previous commit byte for byte.
+
 ### Player design colours
 
 The worn-player worker now applies PlayerModelLoader's body recolour stage after kit and equipment mesh merging, before lighting or pose preparation. PlayerDesignColors.json holds the signed palette entries from pinned TSPS. The worker applies both palettes in design-slot order using unsigned 16-bit face colours. Python's offline avatar export and compatibility responses read the same palette data. Colour variants share a server bind-mesh cache key; the renderer still keys the finished appearance by its full design. NPC transformations bypass player body recolouring.

@@ -49,3 +49,24 @@ test("resolved forms retain child geometry and inherit movement only from a rela
     assert.equal(await loader.renderDefinition("3-4"), undefined);
     assert.equal(await loader.renderDefinition("4-1"), undefined);
 });
+
+test("resolved model parts merge once across ordinary and inherited movement requests", async () => {
+    const parts = [];
+    const loader = new NpcModelLoader({async getModel(id) {
+        parts.push(id);
+        return Object.assign(new ModelData(), {
+            verticesCount: 3, usedVertexCount: 3, faceCount: 1, textureFaceCount: 0,
+            verticesX: [0, 1, 0], verticesY: [0, 0, 1], verticesZ: [0, 0, 0],
+            indices1: [0], indices2: [1], indices3: [2], faceColors: [123],
+        });
+    }}, {renderDefinition: async key => key === "7284-9" ? undefined : ({
+        modelIds: [25705], recolorFrom: [], recolorTo: [], retextureFrom: [], retextureTo: [],
+        animated: key === "7284-3500",
+    })});
+    const [inherited, own] = await Promise.all([loader.getModel("7284-3500"), loader.getModel(7284)]);
+    assert.equal(inherited.meshes, own.meshes);
+    assert.equal(inherited.animated, true);
+    assert.equal(own.animated, false);
+    assert.equal(await loader.getModel("7284-9"), undefined);
+    assert.deepEqual(parts, [25705]);
+});

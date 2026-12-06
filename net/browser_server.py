@@ -32,7 +32,6 @@ from net.worldentity_info import tracked_world_views
 from net.player_info import PlayerInfoState
 from net.native_client_r243 import LoginRejected, NativeClientR243, npc_build_base
 from net.protocol_defs_r243 import ServerProt
-from web.rs.config.npctype.NpcModelLoader import get_model_data
 
 logger = logging.getLogger(__name__)
 asset_logger = logger.getChild("assets")
@@ -624,7 +623,7 @@ class CacheScenes:
         sources = [WEB_ROOT / name for name in (
             "export_scene.py", "cache_mesh.py", "cache_location.py", "cache_texture.py",
             "cache_animation.py", "cache_skeletal.py", "floor_blend.py", "player_model.py",
-            "player_animation.py", "rs/config/player/PlayerDesignColors.json", "rs/config/npctype/NpcModelLoader.py",
+            "player_animation.py", "rs/config/player/PlayerDesignColors.json",
         )]
         sources.extend(root / path for path in (
             "api/cache/cache_store.py", "engine/game/obj_type_decoder.py",
@@ -950,13 +949,32 @@ class CacheScenes:
         finally:
             cache.close()
 
+    @staticmethod
+    def _legacy_npc_mesh(cache, npc, *, include_skins=False):
+        """Build a bind mesh for clients using the expanded JSON asset routes."""
+        from web.export_scene import load_mesh
+        from web.player_model import merge_player_meshes, recolor_mesh, retexture_mesh
+
+        if npc is None or not npc.has_model:
+            return None
+        parts = []
+        for model_id in npc.models:
+            part = load_mesh(cache, model_id, include_skins=include_skins)
+            parts.append(part)
+        mesh = merge_player_meshes(parts, include_skins=include_skins, authored_layers=False)
+        for src, dst in zip(npc.recol_s, npc.recol_d):
+            recolor_mesh(mesh, {src: dst})
+        for src, dst in zip(npc.retex_s, npc.retex_d):
+            retexture_mesh(mesh, {src: dst})
+        return mesh
+
     def _skinned_npc_model(self, type_id):
         npc = self.npc_types.get(type_id)
         if npc is None:
             return None
         cache = self.open_cache(self.cache_dir)
         try:
-            mesh = get_model_data(cache, npc, include_skins=True)
+            mesh = self._legacy_npc_mesh(cache, npc, include_skins=True)
             if mesh is None:
                 return None
             return self._encode_actor_model(cache, mesh, scale=[npc.resize_h, npc.resize_v],
@@ -1026,7 +1044,7 @@ class CacheScenes:
 
         cache = self.open_cache(self.cache_dir)
         try:
-            mesh = get_model_data(cache, npc, include_skins=True)
+            mesh = self._legacy_npc_mesh(cache, npc, include_skins=True)
             if mesh is None or not (any(i >= 0 for i in mesh["skins"]) or
                                     any(i >= 0 for i in mesh["faceSkins"]) or any(mesh["boneWeights"])):
                 return None
@@ -1042,7 +1060,7 @@ class CacheScenes:
     def _build_npc(self, npc, sequences):
         cache = self.open_cache(self.cache_dir)
         try:
-            mesh = get_model_data(cache, npc, include_skins=bool(sequences))
+            mesh = self._legacy_npc_mesh(cache, npc, include_skins=bool(sequences))
             if mesh is None:
                 return None
             return self._encode_actor_model(cache, mesh, size=npc.size, footprintSize=npc.footprint_size,
