@@ -228,6 +228,13 @@ export function createNpcPoseCache({
             }
             schedule();
         },
+        forgetActor(owner) {
+            actorRequests.delete(owner);
+            for (const job of active) job.owners.delete(owner);
+            for (const job of queued) {
+                if (job.owners.delete(owner) && !job.owners.size && job.priority <= 0) remove(job);
+            }
+        },
         markDisplayed(owner) {
             const order = ++npcPoseRequestOrder;
             const request = actorRequests.get(owner);

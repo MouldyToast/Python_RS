@@ -148,3 +148,41 @@ test("two completed frames cannot rewind a spawn's fallback before the next draw
     assert.deepEqual(published, [newer]);
     assert.equal(track.buffers[0], older);
 });
+
+test("despawn frees a full queue slot and drops only the departed owner's pending publications", async () => {
+    const started = Promise.withResolvers(), resume = Promise.withResolvers(), finished = Promise.withResolvers();
+    const mesh = { actor: 1, count: 3, animationReady: true };
+    const calls = [], published = [];
+    const cache = createNpcPoseCache({
+        worker: { npcPoseConcurrency: 1, async loadNpcPose({frameIds: [frame]}) {
+            calls.push(frame);
+            if (frame === 0) {
+                started.resolve();
+                await resume.promise;
+            }
+            return [[0, new Float32Array([frame])]];
+        } },
+        isActive: () => true, isVisible: () => true, getEntry: () => mesh,
+        uploadPose: geometry => geometry, releaseBuffer() {}, onDraw() {},
+        onPoseReady(actor, track, buffer) {
+            published.push(actor);
+            if (buffer[0] === 25) finished.resolve();
+        },
+    });
+    function demand(actor, frame, track = {sequence: {frameIds: [frame]}, durations: [1], buffers: []}) {
+        cache.queue(actor, mesh, "idle", track, {index: 0}, frame);
+        return track;
+    }
+    const cows = Array.from({length: 27}, () => ({type: 2790, spawn: {}}));
+    const shared = demand(cows[0], 0);
+    await started.promise;
+    demand(cows[26], 0, shared);
+    for (let frame = 1; frame <= 24; frame++) demand(cows[frame], frame);
+    cache.forgetActor(cows[0].spawn);
+    cache.forgetActor(cows[1].spawn);
+    demand(cows[25], 25);
+    resume.resolve();
+    await finished.promise;
+    assert.deepEqual(calls, [0, ...Array.from({length: 24}, (_, i) => i + 2)]);
+    assert.deepEqual(published, [cows[26], ...cows.slice(2, 26)]);
+});

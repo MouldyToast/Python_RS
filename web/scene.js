@@ -1207,6 +1207,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
             for (const [id, previous] of npcs) {
                 const replacement = next.get(id);
                 if (replacement?.spawn !== previous.spawn || replacement?.type !== previous.type) {
+                    npcPoses.forgetActor(previous.spawn ?? previous);
                     playerRenderer.npcActions.release(previous);
                     completedNpcPoses.delete(previous.spawn);
                     displayedNpcPoseOrders.delete(previous.spawn);
