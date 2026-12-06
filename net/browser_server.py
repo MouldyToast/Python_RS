@@ -111,6 +111,7 @@ ASSETS = {
     "/common/utils/DeviceUtil.js": ("common/utils/DeviceUtil.js", "text/javascript; charset=utf-8"),
     "/game/Caches.js": ("game/Caches.js", "text/javascript; charset=utf-8"),
     "/render/render/tick.js": ("render/render/tick.js", "text/javascript; charset=utf-8"),
+    "/render/render/draw2.js": ("render/render/draw2.js", "text/javascript; charset=utf-8"),
     "/render/render/tick2.js": ("render/render/tick2.js", "text/javascript; charset=utf-8"),
     "/render/render/overlays4.js": ("render/render/overlays4.js", "text/javascript; charset=utf-8"),
     "/game/worker/NpcPoseJob.js": ("game/worker/NpcPoseJob.js", "text/javascript; charset=utf-8"),

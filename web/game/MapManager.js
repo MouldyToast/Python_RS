@@ -58,6 +58,7 @@ async function readWindow(candidates, readSquare, loaded, signal, foreground) {
 
 export class MapManager {
     static SCENE_READY_RANGE_TILES = 25;
+    static RENDER_DISTANCE_TILES = 25;
 
     constructor(center, { signal, parallelism, readSquare, installSquare, releaseMesh, onDraw }) {
         this.signal = signal;
@@ -96,12 +97,24 @@ export class MapManager {
         return this.isMapWithin(mapId, MapManager.SCENE_READY_RANGE_TILES);
     }
 
-    isMapWithin(mapId, range) {
+    isMapWithin(mapId, range, viewX = this.viewX, viewZ = this.viewZ) {
         if (range < 0) return true;
         const x = (mapId >> 8) * 64 + 32;
         const z = (mapId & 0xff) * 64 + 32;
-        return Math.max(Math.abs(this.viewX - x) - 32, Math.abs(this.viewZ - z) - 32, 0) <=
+        return Math.max(Math.abs(viewX - x) - 32, Math.abs(viewZ - z) - 32, 0) <=
             range + CHUNK_SIZE;
+    }
+
+    collectRenderGridMapIds(cameraX, cameraZ, playerX, playerZ) {
+        const visible = [];
+        for (const [key, scene] of this.activeSquares) {
+            const [mx, mz] = scene.square;
+            if (!this.terrain.has(key) || !this.isMapWithin(getMapSquareId(mx, mz), MapManager.RENDER_DISTANCE_TILES, playerX, playerZ)) continue;
+            const dx = Math.max(Math.abs(cameraX - (mx * 64 + 32)) - 32, 0);
+            const dz = Math.max(Math.abs(cameraZ - (mz * 64 + 32)) - 32, 0);
+            visible.push({key, distance: dx * dx + dz * dz});
+        }
+        return visible.sort((a, b) => a.distance - b.distance).map(square => square.key);
     }
 
     retainSquare(key, square) {

@@ -1,3 +1,4 @@
+import { isMapWithinRenderDistance } from "./render/render/draw2.js";
 import { ensureActorTileSelectionForFrame } from "./render/render/overlays4.js";
 import { shouldRenderNpcFromMap, shouldRenderPlayerIndex } from "./render/render/tick2.js";
 import { initTextures } from "./render/render/textures/setup.js";
@@ -995,7 +996,8 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
         gl.clearColor(0.095, 0.13, 0.14, 1);
         gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
         gl.uniformMatrix4fv(cameraUniform, false, view.matrix);
-        gl.uniform3fv(cameraEyeUniform, view.ray(0, 0).eye);
+        const eye = view.ray(0, 0).eye;
+        gl.uniform3fv(cameraEyeUniform, eye);
         gl.uniform1f(foliageLayerUniform, layers.get(TREE_FOLIAGE_TEXTURE) ?? -1);
         if (textureScrollsDirty) {
             gl.uniform4fv(textureScrollUniform, textureScrolls);
@@ -1055,7 +1057,11 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
         }
         gl.disable(gl.CULL_FACE);
         const nearbyPlayers = [...players.values()].filter(player => player.level === level);
-        const selection = ensureActorTileSelectionForFrame(local, nearbyPlayers, npcs, installedNpcBundles(), now);
+        const playerX = position.x + 0.5, playerZ = position.z + 0.5;
+        const visibleMaps = mapManager.collectRenderGridMapIds(eye[0] + baseX + 32, eye[2] + baseZ + 32, playerX, playerZ)
+            .map(key => mapManager.squares.get(key));
+        const selection = ensureActorTileSelectionForFrame(local, nearbyPlayers, npcs,
+            visibleMaps.flatMap(getSquareNpcBundles), now);
         const visiblePlayers = nearbyPlayers.filter(player => shouldRenderPlayerIndex(selection, player));
         const playerModels = playerRenderer.preparePoses([local, ...visiblePlayers], now);
         const localModel = playerModels.get(local);
@@ -1065,8 +1071,8 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
         }
         drawNearbyPlayers(visiblePlayers, playerModels, now, planes, translucentDraws);
         let interpolatingNpc = false;
-        for (const [key, square] of mapManager.squares) {
-            if (!terrain.has(key)) continue;
+        for (const square of visibleMaps) {
+            if (!isMapWithinRenderDistance(square.square, playerX, playerZ, MapManager.RENDER_DISTANCE_TILES)) continue;
             for (const { template: mesh, instances } of getSquareNpcBundles(square)) {
                 if (!mesh?.buffer && !mesh?.animationReady) continue;
                 for (const npc of instances) {

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { isMapWithinRenderDistance } from "../web/render/render/draw2.js";
 import { MapManager, loadMap } from "../web/game/MapManager.js";
 
 test("a new map window aborts obsolete downloads and installs the latest window", async () => {
@@ -144,4 +145,30 @@ test("map worker errors retry and obsolete windows cancel deferred work", async 
     await Promise.resolve();
     controller.abort();
     await assert.rejects(pending, {name: "AbortError"});
+});
+
+test("NPC passes visit installed active squares by camera distance within the player view", () => {
+    const manager = new MapManager({square: [50, 50]}, {});
+    manager.viewX = 3200;
+    manager.viewZ = 3232;
+    for (const x of [48, 49, 51]) {
+        manager.activeSquares.set(x + ",50", {square: [x, 50]});
+    }
+    manager.squares = new Map(manager.activeSquares);
+    manager.squares.set("50,49", {square: [50, 49]});
+    for (const key of manager.squares.keys()) manager.terrain.set(key, {});
+    assert.deepEqual(manager.collectRenderGridMapIds(3190, 3232), ["49,50", "50,50"]);
+    assert.deepEqual(manager.collectRenderGridMapIds(3210, 3232), ["50,50", "49,50"]);
+    assert.deepEqual(manager.collectRenderGridMapIds(3190, 3232, 3234, 3232), ["50,50", "51,50"]);
+    manager.terrain.delete("49,50");
+    assert.deepEqual(manager.collectRenderGridMapIds(3190, 3232), ["50,50"]);
+});
+
+test("the ordinary NPC render pass includes the fourth eight-tile zone and excludes the fifth", () => {
+    for (const tile of [3168, 3295]) {
+        assert.ok(isMapWithinRenderDistance([50, 50], tile, tile, 25));
+    }
+    for (const tile of [3167, 3296]) {
+        assert.equal(isMapWithinRenderDistance([50, 50], 3200, tile, 25), false);
+    }
 });
