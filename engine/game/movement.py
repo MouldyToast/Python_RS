@@ -186,7 +186,7 @@ def process_movement(session, map_loader):
         opcode_used = f"RUN({total_dx},{total_dz})"
     else:
         # Single-cell (walk) — both axes moved ≤1 tile
-        session.player_info_state.set_walk(total_dx, total_dz)
+        session.player_info_state.set_walk(total_dx, total_dz, running=step_count == 2)
         opcode_used = f"WALK({total_dx},{total_dz})"
 
     # --- forceWalk (rsmod PlayerMovementProcessor) ---
@@ -195,10 +195,8 @@ def process_movement(session, map_loader):
     # (validated_step returned None or route exhausted before step 2).
     # When 2 steps ARE taken but produce a walk-magnitude diagonal
     # (e.g. E+N = (1,1)), forceWalk does NOT trigger — the client
-    # keeps run interpolation speed. The brief diagonal visual is a
-    # protocol limitation (PlayerInfo can't encode per-step directions
-    # like NpcInfo can) but at run speed it's fast enough to be
-    # imperceptible, matching real OSRS behavior.
+    # keeps run interpolation speed. The browser uses the effective
+    # traversal to reconstruct the route from the compact endpoint.
     # Forced course walks (agility force_walk) extend the same mask:
     # the client's run state (varp 173 untouched — Zenyte setRunSilent)
     # would render the 1-tile step at run rate with the RUN anim (BAS

@@ -1,11 +1,14 @@
 import json
+from collections import deque
 from pathlib import Path
 import subprocess
 from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, patch
 
+from engine.game.movement import process_movement
 from engine.game.npc_type_decoder import NpcTypeData, decode_npc
+from engine.routefinder.collision_map import CollisionFlagMap
 from net.browser_server import CacheScenes, browser_player_position, relay_ticks
 from net.rebuild_r243 import encode_rebuild_normal_v2, encode_rebuild_region_v2
 from net.native_client_r243 import npc_build_base
@@ -14,6 +17,45 @@ from net.protocol_defs_r243 import ServerProt
 
 
 class BrowserTickTests(unittest.IsolatedAsyncioTestCase):
+    def test_compact_player_movements_publish_effective_traversal_and_live_collision(self):
+        collision = CollisionFlagMap()
+        collision.set(3223, 3217, 1, 0x20100)
+        collision.set(3224, 3218, 1, 0)
+        map_loader = SimpleNamespace(collision=collision)
+        game = SimpleNamespace(map_loader=map_loader)
+        for name, running, ctrl, route, expected in (
+            ("run encoded as diagonal", True, None, [(3224, 3218), (3224, 3217)], 2),
+            ("one-step run", True, None, [(3224, 3218)], 1),
+            ("control walk", True, False, [(3224, 3218), (3224, 3217)], 1),
+            ("control run", False, True, [(3224, 3218), (3224, 3217)], 2),
+        ):
+            with self.subTest(name=name):
+                state = PlayerInfoState(1)
+                session = SimpleNamespace(
+                    username="Runner", player_info_state=state, running=running, ctrl_run=ctrl,
+                    target_x=route[-1][0], target_z=route[-1][1], _route=deque(route),
+                    cur_x=3223, cur_z=3218, cur_level=1,
+                )
+                with patch("engine.game.movement._sync_run_varp"):
+                    process_movement(session, map_loader)
+                state.prepare_tick()
+                # Both one-cell steps and the two-step diagonal keep the native walk opcode.
+                self.assertEqual(state._high_res_movement[0], 5)
+                state.clear_pending()
+                snap = browser_player_position(session, 0, game)
+                self.assertEqual(snap["traversal"], expected)
+                if expected == 2:
+                    self.assertEqual(snap["runCollision"][11], 0x20100)
+                else:
+                    self.assertNotIn("runCollision", snap)
+                self.assertEqual(browser_player_position(session, 0, game, session)["traversal"], expected)
+                state.prepare_tick()
+                self.assertEqual(browser_player_position(session, 0, game)["traversal"], 0)
+                state.set_teleport(1, 0)
+                state.prepare_tick()
+                state.clear_pending()
+                self.assertEqual(browser_player_position(session, 0, game)["traversal"], 127)
+
     async def test_bootstrap_omits_npcs_but_regular_empty_snapshot_is_published(self):
         socket = SimpleNamespace(send=AsyncMock())
         native = SimpleNamespace(receive=AsyncMock(side_effect=[

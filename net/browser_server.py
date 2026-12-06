@@ -43,6 +43,8 @@ ASSETS = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/game/utils/rotation.js": ("game/utils/rotation.js", "text/javascript; charset=utf-8"),
     "/game/movement/NpcMovementSync.js": ("game/movement/NpcMovementSync.js", "text/javascript; charset=utf-8"),
+    "/game/movement/PlayerMovementSync.js": ("game/movement/PlayerMovementSync.js", "text/javascript; charset=utf-8"),
+    "/game/movement/OsrsRouteFinder32.js": ("game/movement/OsrsRouteFinder32.js", "text/javascript; charset=utf-8"),
     "/game/movement/NpcClientTick.js": ("game/movement/NpcClientTick.js", "text/javascript; charset=utf-8"),
     "/game/ecs/RenderGlide.js": ("game/ecs/RenderGlide.js", "text/javascript; charset=utf-8"),
     "/game/npc/NpcInstanceFlushController.js": ("game/npc/NpcInstanceFlushController.js", "text/javascript; charset=utf-8"),
@@ -213,6 +215,17 @@ def browser_player_position(session, now, game=None, observer=None):
         target = values.get(1075, -1)  # revision 243 playertarget
         position["combatTargetPlayerIndex"] = -1 if target == -1 else target & 0x7ff
     info = session.player_info_state
+    traversal = getattr(info, "render_traversal", 0)
+    position["traversal"] = traversal
+    collision = getattr(getattr(game, "map_loader", None), "collision", None)
+    if traversal == 2 and collision is not None:
+        # Every tile read by a legal two-step route is within two tiles of
+        # the endpoint. Use the live destination plane, including changed locs.
+        position["runCollision"] = [
+            collision.get(x, z, session.cur_level)
+            for z in range(session.cur_z - 2, session.cur_z + 3)
+            for x in range(session.cur_x - 2, session.cur_x + 3)
+        ]
     position["orientation"] = getattr(info, "active_face_angle", 0)
     if getattr(info, "active_face_entity", None) is not None:
         position["faceNpc"] = info.active_face_entity

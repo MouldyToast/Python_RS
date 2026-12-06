@@ -75,11 +75,13 @@ class PlayerInfoState:
         self.needs_appearance = True   # send on first tick
         self._extended_info_indices = []
         self.pending_walk_dir = -1     # -1 = no movement, 0-7 = walk direction
+        self.pending_walk_traversal = 1
         self.pending_run_dir = -1      # -1 = no movement, 0-15 = run direction
         self.pending_move_speed = -1   # -1 = no change, 1 = walk, 2 = run
         self.pending_temp_move_speed = -1  # -1 = no override, 1 = walk, 2 = run
         self.pending_chat = None       # (text, colour, effect, pattern|None)
         self.render_sequence = None
+        self.render_traversal = 0
         self.pending_seq = None        # (seq_id, delay)
         self.pending_teleport = None   # (large: bool, dx, dz, dlevel)
         self.render_exact_move = None
@@ -202,11 +204,12 @@ class PlayerInfoState:
         and for non-45° run deltas like (1,2)."""
         return round(_math.atan2(-dx, -dz) * 1024 / _math.pi) & 2047
 
-    def set_walk(self, dx, dz):
+    def set_walk(self, dx, dz, *, running=False):
         """Queue a 1-tile walk for the next encode_tick(). dx,dz each in {-1,0,1}."""
         d = self._WALK_DIR.get((dx, dz))
         if d is not None:
             self.pending_walk_dir = d
+            self.pending_walk_traversal = 2 if running else 1
             self.active_face_angle = self._movement_angle(dx, dz)
 
     def set_run(self, dx, dz):
@@ -340,7 +343,9 @@ class PlayerInfoState:
         elif self.pending_teleport is not None:
             self.render_exact_move = None
         self._high_res_movement = None
+        self.render_traversal = 0
         if self.pending_teleport is not None:
+            self.render_traversal = 127
             large, dx, dz, dlevel = self.pending_teleport
             if large:
                 # 2-bit opcode(3) + 1-bit large + 2-bit level + 14+14 coord = 33 bits
@@ -351,13 +356,17 @@ class PlayerInfoState:
                 # Actually build it bit by bit for clarity:
                 self._high_res_movement = ('tp_small', dx, dz, dlevel)
         elif self.pending_run_dir >= 0:
+            self.render_traversal = 2
             # 2-bit opcode(2) + 4-bit direction = 6 bits
             val = (2 << 4) | self.pending_run_dir
             self._high_res_movement = (6, val)
         elif self.pending_walk_dir >= 0:
+            self.render_traversal = self.pending_walk_traversal
             # 2-bit opcode(1) + 3-bit direction = 5 bits
             val = (1 << 3) | self.pending_walk_dir
             self._high_res_movement = (5, val)
+        if self.render_traversal in (1, 2) and self.pending_temp_move_speed in (1, 2):
+            self.render_traversal = self.pending_temp_move_speed
         # Cache appearance if dirty
         if self.needs_appearance or self._cached_appearance is None:
             self._cached_appearance = self._build_appearance()
@@ -443,6 +452,7 @@ class PlayerInfoState:
         """Clear one-shot state after ALL observers have encoded.
         Called once per tick after Phase 2 completes."""
         self.pending_walk_dir = -1
+        self.pending_walk_traversal = 1
         self.pending_run_dir = -1
         self.pending_move_speed = -1
         self.pending_temp_move_speed = -1

@@ -17,8 +17,9 @@ import { resolveHeightSamplePlaneForLocal } from "./game/scene/PlaneResolver.js"
 import { SCENE_BORDER_SIZE, squareNpcInstances, createNpcRenderBundles } from "./render/loader/SdMapDataLoader.js";
 import { HEIGHT_MAP_GLSL } from "./render/shaders/includes/height-map.js";
 import { WebGLMapSquare } from "./render/WebGLMapSquare.js";
+import { movePlayer } from "./game/movement/PlayerMovementSync.js";
 import {
-    actorHeading, actorPosition, animationTrack, movePlayer, updateInteractionRotation, samplePose,
+    actorHeading, actorPosition, animationTrack, updateInteractionRotation, samplePose,
 } from "./scene_actor.js";
 import { createNpcPoseCache } from "./render/npc/AsyncNpcPoseCache.js";
 import { actorGeometry, resolveScenery, squareHeight } from "./scene_geometry.js";
