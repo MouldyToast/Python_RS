@@ -4,7 +4,11 @@ Use revision **243** and cache **2777**. Trace the caller and callee in pinned T
 
 ## In progress — instance scenes and NPC ownership
 
-**Next change:** pack the instance animation vertices referenced by `SceneBuffer.addModelAnimFrame`. The worker already decodes rotated terrain and scenery placements, lights static scenery, resolves observer-specific variants, and builds classic keyframes and skeletal poses. Each pose has opaque and translucent index ranges. The worker retains its native model and ordered face corners for packing. Cache 2777 fixtures include fireplace 24970, rope swing 23131 and spike 46693.
+**Next change:** verify visible ordinary and instance terrain before packing instance animation vertices or rehoming NPCs. Use ordinary → unrotated instance → rotated instance → ordinary and compare tile-only suppression captures.
+
+Cache 2777 fixture: plane 0, region 12850 (50,50), world (3212,3202), source chunk (401,400), offset (4,2). The ordinary export has overlay shape 1, rotation 3, overlay RGB 7166763 and floor RGB 7890955. At destination chunk (6,6) in scene-local units, template 6573184 decodes to tile (52,50) and template 6573186 to (50,51). Both decode underlay 50, overlay 22 and height −240. The rotated overlay has rotation 0. Pixel verification remains open.
+
+Pinned `client/render/loader/SdMapDataLoader.ts` selects `buildSceneSteps` or `buildInstanceSceneSteps`. Both call `addTileModels`, set minimum levels and floor collision, light scenery in model mode, apply bridge links and recompute minimum levels. `SceneBuffer.addTerrainSteps` consumes the finished scene. `WebGLMapSquare` binds packed interleaved vertices and unsigned 32-bit indices with per-batch draw ranges. Python_RS ordinary terrain currently passes the `web/export_scene.py` square through the worker’s `terrain` operation, `makeGeometry`, `installSquare`, `WebGLMapSquare` and `drawBuffer` (36-byte interleaved vertices, `drawArrays`). The `instance-terrain` operation returns a decoded scene to `loadInstanceScene`, which only assigns `host.instanceTerrain`. Port destination tile-model construction and connect the installed geometry to frame traversal before claiming a shared draw path.
 
 - [ ] Complete instance geometry and playback. Pack the vertices and UVs, build terrain tile models, expand smoothed animation frames where TSPS does, and submit the geometry for drawing.
 - [ ] Complete destination overrides, dynamic location updates, collision-map application and bridge linking.
