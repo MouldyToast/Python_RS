@@ -1,3 +1,5 @@
+import { NpcEcs } from "./game/ecs/NpcEcs.js";
+import { NpcUpdateDecoder } from "./game/sync/NpcUpdateDecoder.js";
 import { loadScene, prepareSceneClient } from "./scene.js";
 
 import { createLoginRenderer } from "./game/login/LoginRenderer.js";
@@ -56,6 +58,8 @@ let sceneKey;
 let currentPosition;
 let visiblePlayers = [];
 let visibleNpcs = [];
+const npcDecoder = new NpcUpdateDecoder();
+let npcEcs = new NpcEcs();
 let sceneryVars = {};
 let walking = false;
 let hasInitialNpcs = false;
@@ -183,6 +187,8 @@ function stampForcedMovement(position, receivedAt) {
 function handleGameMessage(message, remember) {
     switch (message.type) {
         case "login_ok":
+            npcDecoder.reset();
+            npcEcs = new NpcEcs();
             saveRememberedUsername(message.username, remember);
             character.textContent = message.username;
             walking = message.walking === true;
@@ -204,8 +210,12 @@ function handleGameMessage(message, remember) {
                 visiblePlayers = message.players.map(player => stampForcedMovement(player, receivedAt));
                 currentScene?.updatePlayers(visiblePlayers, receivedAt);
             }
+            for (const packet of message.npcPackets ?? []) {
+                const bytes = Uint8Array.from(atob(packet.bytes), ch => ch.charCodeAt(0));
+                npcEcs.applyNpcInfoFrame(npcDecoder.decode(bytes, packet), receivedAt, message.tick);
+            }
             if (message.npcs) {
-                visibleNpcs = message.npcs;
+                visibleNpcs = npcEcs.visibleNpcs(message.npcs, receivedAt);
                 hasInitialNpcs = true;
                 currentScene?.updateNpcs(visibleNpcs, receivedAt);
                 void enterWhenReady();

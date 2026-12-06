@@ -1,6 +1,7 @@
 """Serve the standalone Python_RS browser and its local game WebSocket."""
 
 import argparse
+import base64
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
@@ -29,7 +30,7 @@ from config import CURRENT_REVISION, RSPROX_HOME
 from engine.game.inv import INV_INVENTORY
 from engine.game.zone_updates import zone_key
 from net.player_info import PlayerInfoState
-from net.native_client_r243 import LoginRejected, NativeClientR243
+from net.native_client_r243 import LoginRejected, NativeClientR243, npc_build_base
 from net.protocol_defs_r243 import ServerProt
 
 logger = logging.getLogger(__name__)
@@ -38,6 +39,9 @@ asset_logger = logger.getChild("assets")
 WEB_ROOT = Path(__file__).resolve().parents[1] / "web"
 ASSETS = {
     "/": ("index.html", "text/html; charset=utf-8"),
+    "/game/ecs/NpcEcs.js": ("game/ecs/NpcEcs.js", "text/javascript; charset=utf-8"),
+    "/game/sync/BitStream.js": ("game/sync/BitStream.js", "text/javascript; charset=utf-8"),
+    "/game/sync/NpcUpdateDecoder.js": ("game/sync/NpcUpdateDecoder.js", "text/javascript; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/game/login/LoginRenderer.js": ("game/login/LoginRenderer.js", "text/javascript; charset=utf-8"),
     "/game/login/renderer/font.js": ("game/login/renderer/font.js", "text/javascript; charset=utf-8"),
@@ -197,11 +201,32 @@ def browser_player_position(session, now, game=None, observer=None):
 async def relay_ticks(ws, native, session=None, game=None, selectors=None, previous_vars=None):
     """Drain native output and let the page show a live server connection."""
     tick = 0
+    world = level = 0
+    base = getattr(native, "npc_build_base", None)
+    origin = (0, 0)
+    npc_packets = []
     while True:
-        opcode, _ = await native.receive()
+        opcode, payload = await native.receive()
+        if opcode == ServerProt.SET_ACTIVE_WORLD_V2[0]:
+            world, level = struct.unpack(">HB", payload)
+        elif world == 0:
+            if opcode in (ServerProt.REBUILD_NORMAL_V2[0], ServerProt.REBUILD_REGION_V2[0]):
+                base = npc_build_base(payload, instanced=opcode == ServerProt.REBUILD_REGION_V2[0])
+            elif opcode == ServerProt.SET_NPC_UPDATE_ORIGIN[0]:
+                origin = tuple(payload)
+            elif opcode in (ServerProt.NPC_INFO_SMALL_V6[0], ServerProt.NPC_INFO_LARGE_V6[0]):
+                npc_packets.append({
+                    "bytes": base64.b64encode(payload).decode("ascii"),
+                    "large": opcode == ServerProt.NPC_INFO_LARGE_V6[0],
+                    "localTileX": base[0] + origin[0], "localTileY": base[1] + origin[1],
+                    "level": level,
+                })
         if opcode == ServerProt.SERVER_TICK_END[0]:
             tick += 1
             data = {"tick": tick}
+            if npc_packets:
+                data["npcPackets"] = npc_packets
+                npc_packets = []
             if session is not None:
                 if selectors is not None:
                     current_vars = scenery_vars(session.varps, selectors)
@@ -227,8 +252,7 @@ async def relay_ticks(ws, native, session=None, game=None, selectors=None, previ
                             npc_type = resolve_npc_type(npc.type_id, game.npc_world.npc_types, session.varps)
                             if npc_type is None:
                                 continue
-                            entry = {"id": index, "type": npc_type.id, "x": npc.cur_x,
-                                     "z": npc.cur_z, "level": npc.level, "direction": npc.last_direction,
+                            entry = {"id": index, "baseType": npc.type_id, "type": npc_type.id,
                                      "size": npc_type.size, "turnSpeed": npc_type.turn_speed}
                             action = getattr(npc, "render_sequence", None)
                             if action is not None:

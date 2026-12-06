@@ -5,6 +5,8 @@ from unittest.mock import AsyncMock, patch
 
 from engine.game.npc_type_decoder import NpcTypeData
 from net.browser_server import CacheScenes, browser_player_position, relay_ticks
+from net.rebuild_r243 import encode_rebuild_normal_v2, encode_rebuild_region_v2
+from net.native_client_r243 import npc_build_base
 from net.player_info import PlayerInfoState
 from net.protocol_defs_r243 import ServerProt
 
@@ -29,6 +31,29 @@ class BrowserTickTests(unittest.IsolatedAsyncioTestCase):
         bootstrap, regular = (json.loads(call.args[0]) for call in socket.send.await_args_list)
         self.assertNotIn("npcs", bootstrap)
         self.assertEqual(regular["npcs"], [])
+
+    async def test_root_npc_packets_use_their_own_world_origin_and_rebuild(self):
+        root = ServerProt.SET_ACTIVE_WORLD_V2[0]
+        origin = ServerProt.SET_NPC_UPDATE_ORIGIN[0]
+        info = ServerProt.NPC_INFO_SMALL_V6[0]
+        end = ServerProt.SERVER_TICK_END[0]
+        instance = encode_rebuild_region_v2(4000, 4104, lambda x, z, plane: None)
+        socket = SimpleNamespace(send=AsyncMock())
+        native = SimpleNamespace(
+            npc_build_base=npc_build_base(encode_rebuild_normal_v2(3222, 3218)),
+            receive=AsyncMock(side_effect=[
+                (root, bytes([0, 0, 2])), (origin, bytes([54, 50])), (info, bytes([0])),
+                (root, bytes([0, 5, 1])), (origin, bytes([0, 0])),
+                (ServerProt.REBUILD_NORMAL_V2[0], encode_rebuild_normal_v2(0, 0)),
+                (info, bytes([0])), (end, b""),
+                (root, bytes([0, 0, 3])), (ServerProt.REBUILD_REGION_V2[0], instance),
+                (origin, bytes([49, 51])), (info, bytes([0])), (end, b""),
+                (ServerProt.LOGOUT[0], b""),
+            ]))
+        await relay_ticks(socket, native)
+        first, second = [json.loads(call.args[0])["npcPackets"] for call in socket.send.await_args_list]
+        self.assertEqual(first, [dict(bytes="AA==", large=False, level=2, localTileX=3222, localTileY=3218)])
+        self.assertEqual(second, [dict(bytes="AA==", large=False, level=3, localTileX=4001, localTileY=4107)])
 
     async def test_exact_move_reaches_local_and_remote_players_after_pending_cleanup(self):
         def player(index, x):
