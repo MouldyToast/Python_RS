@@ -39,6 +39,14 @@ async def observe(route):
                 probe.decoded = performance.now();
             }
             """ + token)
+    elif route.request.url.endswith("/npc.js"):
+        token = "const match = exact.get(npc);"
+        source = instrument(source, token, token + """
+            const pair = window.pairProbe;
+            if (pair?.slots.includes(npc.id) && match?.pose === pose) {
+                pair.exact.set(npc.id, {now, index: npc.sequenceTrack.frameIndex, key: match.key});
+            }
+            """)
     elif route.request.url.endswith("/NpcPoseJob.js"):
         token = "const { actor, type, layers, indices, frameIds, skeletalId } = payload;"
         source = instrument(source, token, token + " const started = performance.now();")
@@ -185,7 +193,7 @@ async def observe(route):
         source = instrument(source, token, 'if (action.bytes) measuredPhase = "combat"; ' + token)
         token = "drawPose(layouts.get(pose), pose);"
         source = instrument(source, token, """
-            if (current || ready || (pose !== buffer && previous?.track === animation)) { measuredPhase = name; measuredBuffer = pose; }
+            if (current || ready || fallback?.track === animation) { measuredPhase = name; measuredBuffer = pose; }
             """ + token)
         token = "gl.drawArrays(gl.TRIANGLES, start / 9, (end - start) / 9);"
         source = instrument(source, token, """
@@ -195,7 +203,10 @@ async def observe(route):
             const drawBeforeBindModel = measure && !npcMesh?.materialsReady;
             const drawStart = probe?.drawStart;
             if (measure) probe.submissions = (probe.submissions ?? 0) + 1;
-            const query = measure && gl.createQuery();
+            const pair = window.pairProbe;
+            const exact = pair?.exact.get(actor.id);
+            const paired = !pair?.result && exact && exact.now === now && measuredPhase === "combat";
+            const query = (measure || paired) && gl.createQuery();
             if (query) gl.beginQuery(gl.ANY_SAMPLES_PASSED, query);
             const submit = query && performance.now();
             """ + token + """
@@ -204,7 +215,15 @@ async def observe(route):
                 const elapsed = performance.now() - probe.start;
                 const check = () => {
                     if (!gl.getQueryParameter(query, gl.QUERY_RESULT_AVAILABLE)) return requestAnimationFrame(check);
-                    if (gl.getQueryParameter(query, gl.QUERY_RESULT) && elapsed < (probe.ms ?? Infinity)) {
+                    const visible = gl.getQueryParameter(query, gl.QUERY_RESULT);
+                    if (visible && paired) {
+                        const frame = pair.draws.get(now) ?? {};
+                        frame[actor.id] = exact;
+                        pair.draws.set(now, frame);
+                        const [a, b] = pair.slots.map(id => frame[id]);
+                        if (a && b && a.index !== b.index && a.key !== b.key) pair.result = frame;
+                    }
+                    if (visible && measure && elapsed < (probe.ms ?? Infinity)) {
                         probe.ms = elapsed;
                         const timestamps = probe.buffers?.get(measuredBuffer);
                         if (probe.demand !== undefined) {
@@ -242,6 +261,7 @@ async def profile(args):
     world = None
     command = None
     slot = None
+    first_slot = None
 
     spawn_x, spawn_z = (3199, 3235) if args.cross_square else (3223, 3218)
 
@@ -253,6 +273,11 @@ async def profile(args):
             current._spawn(2790, spawn_x, spawn_z, 0, stationary=True, face_direction=1536)
         elif command == "walk":
             current.step_npc(current.get(slot), 1, 0)
+        elif command == "pair":
+            for index, delay in ((first_slot, 0), (slot, 8)):
+                actor = current.get(index)
+                actor.anim_id = 5849
+                actor.anim_delay = delay
         elif command == "combat":
             current.get(slot).anim_id = 5849
         command = None
@@ -277,6 +302,8 @@ async def profile(args):
                 page = await browser.new_page(viewport={"width": 640, "height": 480})
                 await page.route("**/app.js", observe)
                 await page.route("**/scene.js", observe)
+                if args.paired_combat:
+                    await page.route("**/render/render/anim/npc.js", observe)
                 await page.route("**/AsyncNpcPoseCache.js", observe)
                 await page.context.route("**/NpcPoseJob.js", observe)
                 url = f"http://127.0.0.1:{args.port}"
@@ -296,7 +323,7 @@ async def profile(args):
                 await page.locator("#password").fill(uuid4().hex[:12])
                 await page.locator("[type=submit]").click()
                 await page.wait_for_selector("#session:visible", timeout=120000)
-                slot = world._next_index
+                first_slot = slot = world._next_index
                 misses = []
                 for trial in ("idle", "walk", "combat", "warm-idle"):
                     phase = "idle" if trial == "warm-idle" else trial
@@ -341,6 +368,23 @@ async def profile(args):
                             raise RuntimeError(f"{phase}: expected owner {expected}, saw {owners}, duplicate={duplicate}")
                         print(f"{trial} owner {expected}, no duplicate frame", flush=True)
                     await asyncio.sleep(1)
+                if args.paired_combat:
+                    await page.evaluate("""slots => {
+                        window.pairProbe = {slots, exact: new Map(), draws: new Map()};
+                    }""", [first_slot, slot])
+                    for _ in range(4):
+                        command = "pair"
+                        try:
+                            async with asyncio.timeout(4):
+                                while not await page.evaluate("window.pairProbe.result"):
+                                    await asyncio.sleep(0.1)
+                            break
+                        except TimeoutError:
+                            continue
+                    pair = await page.evaluate("window.pairProbe.result")
+                    if not pair:
+                        misses.append("paired combat")
+                    print(f"paired combat exact visible frames: {pair}", flush=True)
                 await browser.close()
                 if misses:
                     raise RuntimeError("Missing visible pose for " + ", ".join(misses))
@@ -354,6 +398,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cache", type=Path, required=True)
     parser.add_argument("--chromium")
+    parser.add_argument("--paired-combat", action="store_true", help="check two visible cows attacking eight client cycles apart")
     parser.add_argument("--cross-square", action="store_true", help="walk the cow across the 3199/3200 boundary")
     parser.add_argument("--port", type=int, default=8091)
     asyncio.run(profile(parser.parse_args()))

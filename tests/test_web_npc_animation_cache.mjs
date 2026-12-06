@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createNpcPoseCache, npcPoseFallback, trimInactiveNpcAnimations } from "../web/render/npc/AsyncNpcPoseCache.js";
+import { createNpcPoseCache, trimInactiveNpcAnimations } from "../web/render/npc/AsyncNpcPoseCache.js";
 
 function animation(actor, animationBytes = 1) {
     return { actor, animationBytes, animationReady: true, animationRequested: true };
@@ -33,16 +33,6 @@ test("inactive animation data is limited by estimated bytes and entry count", ()
     assert.equal(entries.get(4).animationReady, true);
     assert.equal(entries.get(0).animationReady, true);
     assert.equal(entries.get(13).animationReady, true);
-});
-
-test("a missing NPC pose holds the last shown frame through a brief sequence change", () => {
-    const idle = {}, walk = {};
-    const shown = { track: idle, buffer: "last", at: 100 };
-    assert.equal(npcPoseFallback(undefined, idle, shown, 400, "base"), "last");
-    assert.equal(npcPoseFallback(undefined, walk, shown, 249, "base"), "last");
-    assert.equal(npcPoseFallback(undefined, walk, shown, 251, "base"), "base");
-    assert.equal(npcPoseFallback("current", walk, shown, 150, "base"), "current");
-    assert.equal(npcPoseFallback(undefined, walk, undefined, 150, "base"), "base");
 });
 
 test("repeated source poses share a GPU buffer while keeping their timeline slots", async () => {
@@ -79,9 +69,9 @@ test("repeated source poses share a GPU buffer while keeping their timeline slot
     assert.ok(cache.markDisplayed(actor) > published[0].order);
     assert.deepEqual(requests, [[0]]);
     assert.equal(track.buffers[0], "gpu-buffer");
-    assert.equal(cache.geometryLength("gpu-buffer"), 3);
+    assert.equal(cache.getResident("gpu-buffer")?.count, 3);
     cache.releaseEntry(mesh);
-    assert.equal(cache.geometryLength("gpu-buffer"), undefined);
+    assert.equal(cache.getResident("gpu-buffer")?.count, undefined);
     assert.deepEqual(deleted, ["gpu-buffer"]);
 });
 

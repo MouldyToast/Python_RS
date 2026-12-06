@@ -34,8 +34,10 @@ test("combat fallback prefers the actor's resident sequence, then its recent pos
         seqId: 5849, frameIndex: 0, type: { frameIds: [1] },
     } };
     const attack = renderer.getFrameGeometry(npc, 0);
+    renderer.rememberActionShown(npc, attack, 0);
     npc.sequenceTrack.seqId = 5850;
     const defend = renderer.getFrameGeometry(npc, 100);
+    renderer.rememberActionShown(npc, defend, 100);
     available = false;
     npc.sequenceTrack.seqId = 5849;
     assert.equal(renderer.getFrameGeometry(npc, 200), attack);
@@ -44,4 +46,46 @@ test("combat fallback prefers the actor's resident sequence, then its recent pos
     assert.equal(renderer.getFrameGeometry(npc, 251), base);
     assert.equal(renderer.getFrameGeometry({ ...npc, spawn: {} }, 110), base);
     assert.equal(renderer.getFrameGeometry({ ...npc, modelType: 2854 }, 110), base);
+});
+
+test("two cows in different action frames bridge their own movement and combat buffers", () => {
+    const resident = new Map(), base = {buffer: "base", count: 27};
+    let ready = false, baseReady = false;
+    const renderer = createNpcActionRenderer(() => baseReady ? base : undefined,
+        (_, action) => ready && {key: action.frameId},
+        group => resident.get(group.key), key => resident.get(key));
+    const idle = {sequenceId: 5852}, walk = {sequenceId: 5848};
+    const cows = [0, 1].map(frameIndex => ({
+        spawn: {}, modelType: 2790, type: 2790, sequenceTrack: {
+            seqId: 5849, frameIndex, type: {frameIds: [11, 12]},
+        },
+    }));
+    for (const [i, cow] of cows.entries()) {
+        const movement = {buffer: {}, count: 27, track: idle};
+        resident.set(movement.buffer, movement);
+        renderer.rememberMovementShown(cow, idle, movement.buffer, 10);
+        const held = renderer.getFrameGeometry(cow, 100);
+        assert.equal(held, movement);
+        renderer.rememberActionShown(cow, held, 100);
+        assert.equal(renderer.getFrameGeometry(cow, 161), undefined);
+        resident.set(11 + i, {buffer: {}, count: 54});
+    }
+    baseReady = ready = true;
+    const actions = cows.map(cow => renderer.getFrameGeometry(cow, 110));
+    // Resolving an action that is later culled cannot make it the last shown pose.
+    assert.equal(renderer.getMovementFallback(cows[0], walk, 110).track, idle);
+    assert.notEqual(actions[0], actions[1]);
+    for (const [i, cow] of cows.entries()) {
+        renderer.rememberActionShown(cow, actions[i], 110);
+        assert.equal(renderer.getMovementFallback(cow, walk, 260), actions[i]);
+        assert.equal(renderer.getMovementFallback(cow, walk, 261), undefined);
+        assert.equal(renderer.getMovementFallback(cow, idle, 400).track, idle);
+    }
+    resident.delete(11);
+    assert.equal(renderer.getMovementFallback(cows[0], walk, 120), undefined);
+    assert.equal(renderer.getMovementFallback(cows[1], walk, 120), actions[1]);
+    assert.equal(renderer.getMovementFallback({...cows[1], spawn: {}}, walk, 120), undefined);
+    assert.equal(renderer.getMovementFallback({...cows[1], type: "other"}, walk, 120), undefined);
+    renderer.release(cows[1]);
+    assert.equal(renderer.getMovementFallback(cows[1], idle, 120), undefined);
 });

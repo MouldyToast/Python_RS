@@ -17,7 +17,7 @@ import { WebGLMapSquare } from "./render/WebGLMapSquare.js";
 import {
     actorHeading, actorPosition, animationTrack, movePlayer, updateInteractionRotation, samplePose,
 } from "./scene_actor.js";
-import { createNpcPoseCache, npcPoseFallback } from "./render/npc/AsyncNpcPoseCache.js";
+import { createNpcPoseCache } from "./render/npc/AsyncNpcPoseCache.js";
 import { actorGeometry, resolveScenery, squareHeight } from "./scene_geometry.js";
 import { RenderDataWorkerPool } from "./game/worker/RenderDataWorkerPool.js";
 import { cancelPendingMapUploads, queueStreamMapData } from "./render/render/streaming.js";
@@ -661,7 +661,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
     const npcMeshes = new Map();
     let nextNpcActor = 0;
     let loadingNpcModels = 0;
-    const shownNpcPoses = new Map();
+    const displayedNpcPoseOrders = new WeakMap();
     const completedNpcPoses = new WeakMap();
     const npcPoses = createNpcPoseCache({
         worker, isActive: () => !disposed && !signal.aborted,
@@ -681,7 +681,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
             const npc = npcs.get(owner.id);
             if (!npc || npc.spawn !== owner.spawn || npc.type !== owner.type || npc.sequenceTrack?.delay === 0 ||
                 npc.movementTrack?.seqId !== track.sequenceId) return;
-            if ((shownNpcPoses.get(npc.id)?.order ?? 0) >= order) return;
+            if ((displayedNpcPoseOrders.get(npc.spawn) ?? 0) >= order) return;
             completedNpcPoses.set(npc.spawn, { track, buffer, order });
         },
         onDraw: scheduleDraw,
@@ -700,7 +700,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
     const playerRenderer = createPlayerRenderer({
         worker, signal, seqTypeLoader, cacheAnimationLoaders, textureSize, defaultPlayer: { buffer: avatarBuffer, count: avatar.length },
         createBuffer: () => gl.createBuffer(), uploadActor, releaseBuffer,
-        assignMaterial, uploadMaterials, poseTexture, scheduleDraw,
+        assignMaterial, uploadMaterials, poseTexture, scheduleDraw, getResidentNpcMovement: npcPoses.getResident,
     });
 
     function placeActor(offset, heading, planes, first, second = first) {
@@ -771,16 +771,26 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
         }
         const heading = slot?.heading ?? actorHeading(actor, now);
         const name = actor.movementName;
-        const action = npcMesh && playerRenderer.npcActions.getFrameGeometry(actor);
-        if (action) {
-            if (placeActor(offset, heading, planes, action.buffer)) {
+        if (npcMesh && actor.sequenceTrack && !actor.sequenceTrack.delay) {
+            const action = playerRenderer.npcActions.getFrameGeometry(actor, now);
+            if (action && placeActor(offset, heading, planes, action.buffer)) {
+                playerRenderer.npcActions.rememberActionShown(actor, action, now);
+                npcPoses.touch(action.buffer);
                 count = action.count;
                 drawPose(layouts.get(action.buffer), action.buffer);
+            } else if (!action && buffer && placeActor(offset, heading, planes, buffer)) {
+                drawPose(layouts.get(buffer), buffer);
             }
             return true;
         }
         const movement = npcMesh && resolveUnbatchedNpcGeometry(actor, npcMesh);
         if (!movement) {
+            const fallback = npcMesh && playerRenderer.npcActions.getMovementFallback(actor, actor.movementTrack, now);
+            if (fallback) {
+                buffer = fallback.buffer;
+                count = fallback.count;
+                npcPoses.touch(buffer);
+            }
             // A GPU pose can extend outside the rest geometry's CPU bounds.
             if (buffer && placeActor(offset, heading, poseRow >= 0 ? undefined : planes, buffer)) {
                 drawPose(layouts.get(buffer), buffer);
@@ -789,19 +799,20 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
         }
 
         const { animation, sample: movementTime, current } = movement;
-        const shown = shownNpcPoses.get(actor.id);
-        const previous = shown && npcPoses.isResident(shown.buffer) ? shown : undefined;
+        const displayedOrder = displayedNpcPoseOrders.get(actor.spawn) ?? 0;
         const completed = completedNpcPoses.get(actor.spawn);
         const ready = completed?.track === animation && npcPoses.isResident(completed.buffer) &&
-            completed.order > (shown?.order ?? 0) ? completed.buffer : undefined;
-        const pose = npcPoseFallback(current ?? ready, animation, previous, now, buffer);
+            completed.order > displayedOrder ? completed.buffer : undefined;
+        const fallback = !current && !ready && playerRenderer.npcActions.getMovementFallback(actor, animation, now);
+        const pose = current ?? ready ?? fallback?.buffer ?? buffer;
         if (pose && !placeActor(offset, heading, planes, pose)) return;
         npcPoses.queue(actor, npcMesh, name, animation, movementTime, now);
         if (!pose) return;
         if (current || ready) {
-            shownNpcPoses.set(actor.id, { track: animation, buffer: pose, at: now, order: npcPoses.markDisplayed(actor.spawn ?? actor) });
+            playerRenderer.npcActions.rememberMovementShown(actor, animation, pose, now);
+            displayedNpcPoseOrders.set(actor.spawn, npcPoses.markDisplayed(actor.spawn));
         }
-        count = npcPoses.geometryLength(pose) ?? count;
+        count = fallback?.count ?? npcPoses.getResident(pose)?.count ?? count;
         npcPoses.touch(pose);
         drawPose(layouts.get(pose), pose);
         return animation.durations.length > 1;
@@ -1170,7 +1181,6 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
                 const previous = npcs.get(npc.id);
                 instancesChanged ||= !previous || previous.type !== npc.type || previous.x !== npc.x ||
                     previous.z !== npc.z || previous.ownerMapId !== npc.ownerMapId || previous.worldViewId !== npc.worldViewId;
-                if (previous?.type !== npc.type || previous?.spawn !== npc.spawn) shownNpcPoses.delete(npc.id);
                 next.set(npc.id, npc);
                 if (!types.has(npc.type)) {
                     types.add(npc.type);
@@ -1194,11 +1204,16 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
                     if (!disposed && !signal.aborted) console.warn("Could not update worker NPC instances", error);
                 });
             }
+            for (const [id, previous] of npcs) {
+                const replacement = next.get(id);
+                if (replacement?.spawn !== previous.spawn || replacement?.type !== previous.type) {
+                    playerRenderer.npcActions.release(previous);
+                    completedNpcPoses.delete(previous.spawn);
+                    displayedNpcPoseOrders.delete(previous.spawn);
+                }
+            }
             npcs = next;
             playerRenderer.npcActions.update(npcs, now);
-            for (const id of shownNpcPoses.keys()) {
-                if (!next.has(id)) shownNpcPoses.delete(id);
-            }
             visibleNpcTypes = types;
             for (const [type, entry] of npcMeshes) {
                 if (npcMeshes.size <= 64) break;

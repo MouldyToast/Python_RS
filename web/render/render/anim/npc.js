@@ -1,4 +1,4 @@
-import { NpcActionPoseHistory } from "../../npc/AsyncNpcPoseCache.js";
+import { NpcPoseHistory } from "../../npc/AsyncNpcPoseCache.js";
 import { sampleNpcAction } from "./npc2.js";
 
 export function shouldLayerNpcMovementSequence(action, movementSeqId, idleSeqId) {
@@ -11,7 +11,14 @@ export function shouldLayerNpcMovementSequence(action, movementSeqId, idleSeqId)
 // Ordinary NPCs have their own sequence state. Frame assets and mesh preparation
 // are shared with the other actor renderer.
 export function createNpcActionRenderer(ensureBaseForAppearance, drawGroup, dynamicUpdateBuffersFor, getResident) {
-    const history = new NpcActionPoseHistory();
+    const history = new NpcPoseHistory();
+    const exact = new WeakMap();
+    function remember(npc, family, key, now) {
+        history.rememberShown(npc.spawn ?? npc, npc.type ?? npc.modelType, family, key, now);
+    }
+    function fallback(npc, family, now) {
+        return history.getFallback(npc.spawn ?? npc, npc.type ?? npc.modelType, family, now, getResident);
+    }
     const activeBases = new Set();
     return {
         activeBases,
@@ -24,11 +31,25 @@ export function createNpcActionRenderer(ensureBaseForAppearance, drawGroup, dyna
                 ensureBaseForAppearance(key);
             }
         },
+        release(npc) {
+            history.release(npc.spawn ?? npc);
+            exact.delete(npc);
+        },
+        rememberMovementShown(npc, track, buffer, now) {
+            remember(npc, `${track.sequenceId}:-1`, buffer, now);
+        },
+        getMovementFallback(npc, track, now) {
+            return fallback(npc, `${track?.sequenceId ?? track?.seqId ?? -1}:-1`, now);
+        },
+        rememberActionShown(npc, pose, now) {
+            const match = exact.get(npc);
+            if (match && match.pose === pose) remember(npc, match.family, match.key, now);
+        },
         getFrameGeometry(npc, now = performance.now()) {
+            exact.delete(npc);
             const action = sampleNpcAction(npc);
             if (!action) return;
             const base = ensureBaseForAppearance("action-" + npc.modelType);
-            if (!base) return;
             const movement = npc.movementTrack;
             const seqId = movement?.seqId;
             if (movement?.type && shouldLayerNpcMovementSequence(action, seqId, npc.movementSet?.get("idle"))) {
@@ -40,17 +61,16 @@ export function createNpcActionRenderer(ensureBaseForAppearance, drawGroup, dyna
                     action.overlay = { seqId, frame: index, frameId: sequence.frameIds[index] };
                 }
             }
-            const group = drawGroup(base, action);
-            const owner = npc.spawn ?? npc;
+            const group = base && drawGroup(base, action);
             const family = `${action.seqId}:${action.overlay?.seqId ?? -1}`;
             if (group) {
                 const pose = dynamicUpdateBuffersFor(group);
                 if (pose) {
-                    history.rememberShown(owner, npc.modelType, family, group.key, now);
+                    exact.set(npc, { pose, family, key: group.key });
                     return pose;
                 }
             }
-            return history.getFallback(owner, npc.modelType, family, now, getResident) ?? base;
+            return fallback(npc, family, now) ?? base;
         },
     };
 }

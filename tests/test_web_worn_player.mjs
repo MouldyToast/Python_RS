@@ -314,6 +314,27 @@ test("ordinary NPC combat poses belong to the attacking instance and expire afte
     renderer.dispose();
 });
 
+test("a masked NPC action waits for the requested movement partner", async t => {
+    const pending = Promise.withResolvers();
+    const frameArchive = () => Response.json({bases: {1: [[1], [[0]]]}, frames: {0: [1, [[0, [16, 0, 0]]]]}});
+    t.mock.method(globalThis, "fetch", url => url.endsWith("/frames/8.json") ? pending.promise : frameArchive());
+    const { renderer, finish, uploads } = rendererFixture();
+    const npc = { spawn: {}, modelType: 2790, movementSet: new Map([["idle", 5852]]),
+        movementTrack: {seqId: 5848, type: {frameIds: [8 << 16]}, frameIndex: 0},
+        sequenceTrack: {seqId: 5849, type: {frameIds: [7 << 16], masks: [1]}, frameIndex: 0} };
+    renderer.npcActions.update(new Map([[1, npc]]));
+    await finish("action-2790");
+    const base = renderer.npcActions.getFrameGeometry(npc, 0);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(renderer.npcActions.getFrameGeometry(npc, 20), base);
+    assert.equal(uploads.length, 1);
+    pending.resolve(frameArchive());
+    await new Promise(resolve => setImmediate(resolve));
+    assert.notEqual(renderer.npcActions.getFrameGeometry(npc, 40), base);
+    assert.equal(uploads.length, 2);
+    renderer.dispose();
+});
+
 test("player tracks an NPC, releases the lock, and consumes a door angle once on arrival", async () => {
     const { movePlayer, actorHeading, updateInteractionRotation } = await import("../web/scene_actor.js");
     const tile = { x: 10, z: 10, level: 0 };

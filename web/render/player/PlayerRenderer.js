@@ -15,7 +15,7 @@ const POSE_CACHE_BYTES = 16 * 1024 * 1024;
 
 export function createPlayerRenderer({
     worker, signal, seqTypeLoader: archiveSeqTypeLoader, cacheAnimationLoaders, textureSize, defaultPlayer, createBuffer, uploadActor, releaseBuffer,
-    assignMaterial, uploadMaterials, poseTexture, scheduleDraw,
+    assignMaterial, uploadMaterials, poseTexture, scheduleDraw, getResidentNpcMovement,
 }) {
     const appearanceBaseCache = new Map();
     const sampledAppearance = new Map();
@@ -26,7 +26,7 @@ export function createPlayerRenderer({
     const lifetime = new AbortController();
     const animationSignal = AbortSignal.any([signal, lifetime.signal]);
     const { seqTypeLoader, seqFrameLoader, skeletalSeqLoader } = createPlayerSequenceLoaders(animationSignal, scheduleDraw, archiveSeqTypeLoader, cacheAnimationLoaders);
-    const npcActions = createNpcActionRenderer(ensureBaseForAppearance, drawGroup, dynamicUpdateBuffersFor, key => geometryCache.get(key));
+    const npcActions = createNpcActionRenderer(ensureBaseForAppearance, drawGroup, dynamicUpdateBuffersFor, key => geometryCache.get(key) ?? getResidentNpcMovement?.(key));
     const animationController = createPlayerAnimController(seqTypeLoader);
 
     function uploadGeometry(geometry, labels) {
@@ -156,6 +156,7 @@ export function createPlayerRenderer({
         const primary = loadSample(sample);
         if (!primary) return;
         let overlay = sample.overlay && loadSample(sample.overlay);
+        if (base.appearance.startsWith("action-") && sample.overlay && !overlay) return;
         if (primary.sequence && overlay?.sequence &&
             primary.sequence.baseId !== overlay.sequence.baseId) overlay = undefined;
         if (primary.sequence && !overlay && !base.models.some(model => model.hasBoneWeights ||
