@@ -19,7 +19,7 @@ import {
 import { createNpcPoseCache, npcPoseFallback } from "./render/npc/AsyncNpcPoseCache.js";
 import { actorGeometry, resolveScenery, squareHeight } from "./scene_geometry.js";
 import { sceneWorkerPool } from "./scene_worker_pool.js";
-import { createSceneStreaming, loadMap } from "./scene_streaming.js";
+import { MapManager, loadMap } from "./game/MapManager.js";
 import { cameraView, installOrbit, PROJECTION_DEPTH_OFFSET } from "./camera.js";
 
 const TERRAIN_UPLOAD_FLOATS = 1024 * 1024;
@@ -389,7 +389,7 @@ export function sceneUploadQueue(requestFrame = requestAnimationFrame, cancelFra
 function drawScene(canvas, center, position, readSquare, signal, worker, sceneryVars) {
     const [baseX, baseZ] = center.square.map(square => square * 64);
     const level = position.level;
-    const heightAt = (x, z, fallback, mapLevel) => squareHeight(streaming.squares, mapLevel, x, z, fallback);
+    const heightAt = (x, z, fallback, mapLevel) => squareHeight(mapManager.squares, mapLevel, x, z, fallback);
     const layers = new Map();
     const textureScrolls = new Float32Array(512);
     let textureScrollsDirty = false;
@@ -405,7 +405,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
     const { textureIdIndexMap, texture, repeatSampler, foliageSampler } = initTextures(gl, center.textureIds, textureSize);
     gl.uniform1i(gl.getUniformLocation(program, "foliageTextures"), 1);
     const foliageLayerUniform = gl.getUniformLocation(program, "foliageLayer");
-    const streaming = createSceneStreaming(center, {
+    const mapManager = new MapManager(center, {
         signal, parallelism: worker.mapWorkerCount, readSquare, installSquare,
         releaseMesh: (mesh, replacement) => {
             releaseBuffer(mesh.buffer);
@@ -413,7 +413,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
         },
         onDraw: scheduleDraw,
     });
-    const { terrain, recentSquares, streamWindow } = streaming;
+    const { terrain, recentSquares } = mapManager;
     const borderScenery = new WeakMap();
     const layouts = new Map();
     const actorBufferBounds = new WeakMap();
@@ -612,7 +612,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
                 heightMapTexture, heightMapTextureData: heightData, scrollBounds, sceneryAnimations: [],
                 sceneryStarts: animatedLocations.length ? new Map(existing?.sceneryStarts) : new Map() };
             getSquareNpcBundles(scene);
-            streaming.setMesh(key, square);
+            mapManager.setMesh(key, square);
             installed = true;
             loadVisibleNpcModels();
             if (animatedLocations.length) {
@@ -622,7 +622,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
                     if (signal.aborted || terrain.get(key) !== square) return;
                     const animationBytes = tracks.reduce((bytes, track) =>
                         bytes + track.rest.byteLength + track.frames.reduce((sum, frame) => sum + frame.byteLength, 0), 0);
-                    streaming.addMeshBytes(key, square, animationBytes);
+                    mapManager.addMeshBytes(key, square, animationBytes);
                     const now = performance.now();
                     square.sceneryAnimations = tracks.map(track => {
                         const previousStart = square.sceneryStarts.get(track.key);
@@ -752,7 +752,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
         const tileX = Math.floor(offset[0] + baseX + 32), tileZ = Math.floor(offset[2] + baseZ + 32);
         const key = `${tileX >> 6},${tileZ >> 6}`;
         const square = terrain.get(key);
-        const source = streaming.squares.get(key);
+        const source = mapManager.squares.get(key);
         if (!square || !source) return;
         const plane = resolveHeightSamplePlaneForLocal(source, actor.level, tileX & 63, tileZ & 63);
         return { square, plane, halfSize, elevation: actor.elevation ?? 0 };
@@ -917,7 +917,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
     }
 
     function* installedNpcBundles() {
-        for (const [key, scene] of streaming.squares) {
+        for (const [key, scene] of mapManager.squares) {
             if (terrain.has(key)) yield* getSquareNpcBundles(scene);
         }
     }
@@ -996,7 +996,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
     function groundY(x, z, halfSize) {
         const tileX = Math.floor(x + 0.5), tileZ = Math.floor(z + 0.5);
         const u = x + 0.5 - tileX, v = z + 0.5 - tileZ;
-        const square = streaming.squares.get(`${tileX >> 6},${tileZ >> 6}`);
+        const square = mapManager.squares.get(`${tileX >> 6},${tileZ >> 6}`);
         const mapLevel = resolveHeightSamplePlaneForLocal(square, level, tileX & 63, tileZ & 63);
         const mesh = terrain.get(`${tileX >> 6},${tileZ >> 6}`);
         if (mesh && square) {
@@ -1051,7 +1051,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
             gl.activeTexture(gl.TEXTURE0);
         }
         for (const [key, square] of terrain) {
-            if (!streaming.squares.has(key)) continue;
+            if (!mapManager.squares.has(key)) continue;
             if (Math.abs(position.x - square.x - 32) > 66 ||
                 Math.abs(position.z - square.z - 32) > 66) continue;
             const offsetX = square.x - baseX, offsetZ = square.z - baseZ;
@@ -1098,7 +1098,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
         }
         drawNearbyPlayers(visiblePlayers, playerModels, now, planes, translucentDraws);
         let interpolatingNpc = false;
-        for (const [key, square] of streaming.squares) {
+        for (const [key, square] of mapManager.squares) {
             if (!terrain.has(key)) continue;
             for (const { template: mesh, instances } of getSquareNpcBundles(square)) {
                 if (!mesh?.buffer) continue;
@@ -1168,10 +1168,10 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
     const observer = new ResizeObserver(resize);
     observer.observe(canvas);
     playerRenderer.update(local, players);
-    streamWindow(position);
+    mapManager.update(position);
     return {
         waitForInitialWorld() {
-            return streaming.initialWindowReady;
+            return mapManager.initialWindowReady;
         },
         covers(next) {
             return next.level === level;
@@ -1183,12 +1183,12 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
             playerRenderer.update(local, players);
             if (!changed) return;
             scheduleDraw();
-            streamWindow(next);
+            mapManager.update(next);
         },
         updateScenery(vars) {
             if (vars === sceneryVars) return;
             sceneryVars = vars;
-            streamWindow(local, true);
+            mapManager.update(local, true);
         },
         updatePlayers(visible, now = performance.now()) {
             const next = new Map(visible.map(player => {
@@ -1254,7 +1254,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
             const ray = view.ray(px, py);
             let closest = ray.far;
             for (const [key, square] of terrain) {
-                if (!streaming.squares.has(key)) continue;
+                if (!mapManager.squares.has(key)) continue;
                 const [x, y, z] = ray.eye;
                 const localRay = { ...ray, eye: [x + baseX - square.x, y, z + baseZ - square.z] };
                 const hit = pickTile(square.floor, localRay, closest);
@@ -1272,7 +1272,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
             clearTimeout(idleTimer);
             if (frame !== undefined) cancelAnimationFrame(frame);
             observer.disconnect();
-            streaming.dispose();
+            mapManager.dispose();
             releaseBuffer(avatarBuffer);
             playerRenderer.dispose();
             poseTexture.dispose();

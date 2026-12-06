@@ -1,3 +1,4 @@
+import { getMapSquareId } from "../../rs/map/MapFileIndex.js";
 import { npcOwnerMapId } from "../npc/NpcRenderTemplate.js";
 import { TILE_FACES } from "../../floor.js";
 import {
@@ -50,12 +51,12 @@ export function loadHeightMapTextureData(scene, squares, height) {
 
 export function squareNpcInstances(all, mapX, mapY, maxLevel) {
     const maxPlane = Math.max(0, maxLevel | 0);
-    const mapId = (mapX << 8) + mapY;
+    const mapId = getMapSquareId(mapX, mapY);
     return all.filter(instance => {
         if (instance.level > maxPlane) return false;
         if (typeof instance.worldViewId === "number" && instance.worldViewId >= 0) {
             const overlay = 200 + (instance.worldViewId | 0);
-            return (overlay << 8) + overlay === mapId;
+            return getMapSquareId(overlay, overlay) === mapId;
         }
         return npcOwnerMapId(instance) === mapId;
     });

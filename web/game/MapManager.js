@@ -1,0 +1,241 @@
+import { getMapIndexFromTile, getMapSquareId } from "../rs/map/MapFileIndex.js";
+
+const MAX_RESIDENT_SQUARES = 16;
+const MAX_TERRAIN_BYTES = 128 * 1024 * 1024;
+
+const CHUNK_SIZE = 8;
+
+// MapManager.deferFailedMapLoad backs off transient worker failures per map.
+export async function loadMap(request, signal) {
+    let delay = 250;
+    for (;;) {
+        signal.throwIfAborted();
+        try {
+            return await request();
+        } catch (error) {
+            signal.throwIfAborted();
+            if (error.name === "AbortError") throw error;
+            console.warn("Retrying map worker request", error);
+            await new Promise((resolve, reject) => {
+                const cancel = () => {
+                    clearTimeout(timer);
+                    reject(signal.reason);
+                };
+                const timer = setTimeout(() => {
+                    signal.removeEventListener("abort", cancel);
+                    resolve();
+                }, delay);
+                signal.addEventListener("abort", cancel, { once: true });
+            });
+            delay = Math.min(5000, delay * 2);
+        }
+    }
+}
+
+function windowSquares(x, z) {
+    const mx = getMapIndexFromTile(x), mz = getMapIndexFromTile(z);
+    const candidates = [];
+    for (let dx = -1; dx <= 1; dx++) {
+        for (let dz = -1; dz <= 1; dz++) {
+            const sx = mx + dx, sz = mz + dz;
+            const distance = Math.max(Math.abs(x - (sx * 64 + 32)) - 32,
+                Math.abs(z - (sz * 64 + 32)) - 32, 0);
+            candidates.push({ mapId: getMapSquareId(sx, sz), mx: sx, mz: sz, distance, offset: Math.hypot(dx, dz) });
+        }
+    }
+    return candidates.sort((a, b) => a.distance - b.distance || a.offset - b.offset);
+}
+
+async function readWindow(candidates, readSquare, loaded, signal, foreground) {
+    const squares = await Promise.all(candidates.map(({ mx, mz }) =>
+        loaded.get(`${mx},${mz}`) ?? readSquare(mx, mz, false, signal).catch(error => {
+            if (foreground || error.name === "AbortError") throw error;
+            console.warn(`Map square ${mx},${mz} could not be loaded`, error);
+            return undefined;
+        })));
+    return new Map(squares.filter(Boolean).map(square => [square.square.join(","), square]));
+}
+
+export class MapManager {
+    static SCENE_READY_RANGE_TILES = 25;
+
+    constructor(center, { signal, parallelism, readSquare, installSquare, releaseMesh, onDraw }) {
+        this.signal = signal;
+        this.parallelism = parallelism;
+        this.readSquare = readSquare;
+        this.installSquare = installSquare;
+        this.releaseMesh = releaseMesh;
+        this.onDraw = onDraw;
+        this.squares = new Map([[center.square.join(","), center]]);
+        this.activeSquares = this.squares;
+        this.recentSquares = new Map(this.squares);
+    }
+
+    terrain = new Map();
+    terrainBytes = 0;
+    targetMapKeys = new Set();
+    gridRevision = 0;
+    gridTransitionPending = false;
+    initialWindow = Promise.withResolvers();
+    initialWindowReady = this.initialWindow.promise;
+    initialReady = false;
+
+    isSceneReady() {
+        return !this.disposed && this.gridRevision > 0 && !this.gridTransitionPending &&
+            this.isTargetGridReady();
+    }
+
+    isTargetGridReady() {
+        for (const key of this.targetMapKeys) {
+            if (!this.activeSquares.has(key)) return false;
+        }
+        return true;
+    }
+
+    requiresFullDetail(mapId) {
+        return this.isMapWithin(mapId, MapManager.SCENE_READY_RANGE_TILES);
+    }
+
+    isMapWithin(mapId, range) {
+        if (range < 0) return true;
+        const x = (mapId >> 8) * 64 + 32;
+        const z = (mapId & 0xff) * 64 + 32;
+        return Math.max(Math.abs(this.viewX - x) - 32, Math.abs(this.viewZ - z) - 32, 0) <=
+            range + CHUNK_SIZE;
+    }
+
+    retainSquare(key, square) {
+        this.recentSquares.delete(key);
+        this.recentSquares.set(key, square);
+    }
+
+    trimSquareCache(active) {
+        for (const key of this.recentSquares.keys()) {
+            if (this.recentSquares.size <= MAX_RESIDENT_SQUARES && this.terrainBytes <= MAX_TERRAIN_BYTES) break;
+            if (active.has(key)) continue;
+            this.recentSquares.delete(key);
+            const mesh = this.terrain.get(key);
+            if (!mesh) continue;
+            this.releaseMesh(mesh);
+            this.terrainBytes -= mesh.bytes;
+            this.terrain.delete(key);
+        }
+    }
+
+    download(candidates, foreground = false) {
+        return readWindow(candidates, this.readSquare, this.recentSquares, AbortSignal.any([this.signal, this.windowController.signal]), foreground);
+    }
+
+    async buildWindow(incoming, current) {
+        for (const [key, scene] of incoming) this.retainSquare(key, scene);
+        this.squares = new Map([...this.activeSquares, ...incoming]);
+        this.trimSquareCache(this.squares);
+        const windowSignal = AbortSignal.any([this.signal, this.windowController.signal]);
+        const queue = incoming.entries();
+        const builds = Array.from({ length: Math.min(this.parallelism, incoming.size) }, async () => {
+            while (current()) {
+                const { value, done } = queue.next();
+                if (done) return;
+                await this.installSquare(...value, current, windowSignal);
+                if (current()) this.onDraw();
+            }
+        });
+        const results = await Promise.allSettled(builds);
+        const failed = results.find(result => result.status === "rejected");
+        if (failed) throw failed.reason;
+        if (!current()) return;
+        this.gridTransitionPending = false;
+        this.activeSquares = incoming;
+        this.squares = incoming;
+        this.trimSquareCache(incoming);
+        this.onDraw();
+    }
+
+    async prepareWindows() {
+        if (this.preparingWindow) return;
+        this.preparingWindow = true;
+        try {
+            while (this.pendingWindow && !this.disposed && !this.signal.aborted) {
+                const { x, z, key, request } = this.pendingWindow;
+                this.pendingWindow = undefined;
+                const current = () => !this.disposed && !this.signal.aborted && request === this.gridRevision;
+                this.windowController = new AbortController();
+                const candidates = windowSquares(x, z);
+                try {
+                    const foreground = this.initialReady ? candidates
+                        : candidates.filter(square => this.requiresFullDetail(square.mapId));
+                    const incoming = await this.download(foreground, !this.initialReady);
+                    if (!current()) continue;
+                    if (!incoming.has(key)) {
+                        throw new Error("The player's map square is unavailable.");
+                    }
+                    this.targetMapKeys = new Set(incoming.keys());
+                    await this.buildWindow(incoming, current);
+                    if (!current()) continue;
+                    if (this.initialReady) continue;
+                    this.initialReady = true;
+                    this.initialWindow.resolve(this.isSceneReady());
+
+                    const background = candidates.filter(square => !this.requiresFullDetail(square.mapId));
+                    if (!background.length) continue;
+                    const neighbors = await this.download(background);
+                    if (!current() || !neighbors.size) continue;
+                    // Revisit near meshes so their borders can use the newly loaded height samples.
+                    await this.buildWindow(new Map([...incoming, ...neighbors]), current);
+                } catch (error) {
+                    if (current()) {
+                        this.trimSquareCache(this.squares);
+                        this.windowKey = undefined;
+                        this.initialWindow.resolve(false);
+                        console.warn("Could not load neighboring map squares", error);
+                    }
+                }
+            }
+        } finally {
+            this.preparingWindow = false;
+        }
+    }
+
+    update(next, refresh = false) {
+        this.viewX = next.x;
+        this.viewZ = next.z;
+        const mx = getMapIndexFromTile(next.x), mz = getMapIndexFromTile(next.z);
+        const key = `${mx},${mz}`;
+        const foreground = !this.initialReady && windowSquares(next.x, next.z)
+            .filter(square => this.requiresFullDetail(square.mapId))
+            .map(({ mx, mz }) => `${mx},${mz}`).sort().join("|");
+        if (!refresh && key === this.windowKey && (this.initialReady || foreground === this.initialForeground)) return;
+        this.gridTransitionPending = true;
+        this.initialForeground = foreground;
+        this.windowKey = key;
+        this.pendingWindow = { x: next.x, z: next.z, key, request: ++this.gridRevision };
+        this.windowController?.abort();
+        void this.prepareWindows();
+    }
+
+    setMesh(key, mesh) {
+        const existing = this.terrain.get(key);
+        if (existing) this.releaseMesh(existing, mesh);
+        this.terrainBytes += mesh.bytes - (existing?.bytes ?? 0);
+        this.terrain.set(key, mesh);
+    }
+
+    addMeshBytes(key, mesh, bytes) {
+        if (this.terrain.get(key) !== mesh) return;
+        mesh.bytes += bytes;
+        this.terrainBytes += bytes;
+        this.trimSquareCache(this.squares);
+    }
+
+    dispose() {
+        this.disposed = true;
+        this.initialWindow.resolve(false);
+        this.windowController?.abort();
+        this.pendingWindow = undefined;
+        for (const mesh of this.terrain.values()) this.releaseMesh(mesh);
+        this.terrain.clear();
+        this.recentSquares.clear();
+        this.squares.clear();
+        this.activeSquares.clear();
+    }
+}

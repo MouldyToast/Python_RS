@@ -72,6 +72,18 @@ Pinned TSPS `MapManager.isSceneReady` checks the current committed grid and its 
 
 Python_RS now includes the square worker's static NPC frames in that square's installation, and releases login when the current foreground window finishes. Late NPCs continue loading through the observer path. In a revised Chromium run, the player square installed at 2514 ms and the overlay cleared at 7388 ms, the same measured millisecond as foreground readiness. The cow passed a visible animation query at 7811 ms. Entry into Varrock and the same-session revisit also produced visible animation.
 
+### TSPS module alignment for scene readiness
+
+Use the pinned TSPS file as the starting point for each change. Port the owning class or function into the matching path under `web/`, then update its callers, browser module route and tests in the same commit. Compare behavior at the ordinary WebGL entry point before moving the next responsibility.
+
+| TSPS under `client/` | Python_RS | Status and comparison scope |
+| --- | --- | --- |
+| `game/MapManager.ts` | `web/game/MapManager.js` | Live map window, near-square selection and readiness. Compare `update`, `isMapWithin`, `requiresFullDetail`, `isTargetGridReady` and `isSceneReady`. Python_RS currently installs complete square payloads and keeps a 3×3 resident window. TSPS also handles server scene bases, far-only detail and instance grids. |
+| `rs/map/MapFileIndex.ts` | `web/rs/map/MapFileIndex.js` | Tile-to-square and square-ID helpers used by the manager and NPC square selection. Archive index classes remain a separate port. |
+| `tests/map-loading-regression.test.ts` | `tests/map-loading-regression.test.mjs` | Required neighbors, background work, failure, cancellation and changes of target while loading. |
+| `game/worker/RenderDataWorkerPool.ts` and `RenderDataWorker.ts` | Currently `web/scene_worker_pool.js` and `web/scene_worker.js` | Next, move the pool and worker dispatch together. Compare cache initialization, request ownership, cancellation, transfer lists and worker restart through login. |
+| `render/render/streaming.ts`, `render/render/streaming2.ts` and `render/WebGLMapSquare.ts` | Currently split between `web/scene.js`, the worker and `web/render/WebGLMapSquare.js` | Then trace square requests, GPU installation and disposal separately. Move each to the corresponding TSPS owner and verify cold login, region entry and warm revisit. |
+
 **Resume with player and NPC draw parity.** Player follow-ups include masked action playback during movement and observer checks with the weapon still equipped during locomotion. NPC follow-ups include observer-specific morphs and textured idle-to-attack transitions.
 
 ### Start before login: cache and renderer preparation

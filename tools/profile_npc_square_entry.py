@@ -27,14 +27,14 @@ async def observe(route):
         source = instrument(source, marker, marker + """
             if (window.squareProbe?.start !== undefined) window.squareProbe.shown = performance.now();
         """)
-    elif route.request.url.endswith("/scene_streaming.js"):
-        marker = "initialWindow.resolve(true);"
+    elif route.request.url.endswith("/game/MapManager.js"):
+        marker = "this.initialWindow.resolve(this.isSceneReady());"
         source = instrument(source, marker, marker + """
             const p = window.squareProbe;
             if (p?.start !== undefined) p.foregroundReady = performance.now();
         """)
     else:
-        marker = "streaming.setMesh(key, square);"
+        marker = "mapManager.setMesh(key, square);"
         source = instrument(source, marker, marker + """
             const p = window.squareProbe;
             if (p?.start !== undefined && document.querySelector("#session").hidden)
@@ -104,7 +104,7 @@ async def profile(args):
                             break
                         except Exception:
                             await asyncio.sleep(0.3)
-                for module in ("app", "scene", "scene_streaming"):
+                for module in ("app", "scene", "game/MapManager"):
                     await page.route(f"**/{module}.js", observe)
                 await page.goto(url)
                 await page.locator("#play").click(timeout=90000)

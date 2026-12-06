@@ -1,0 +1,147 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { MapManager, loadMap } from "../web/game/MapManager.js";
+
+test("a new map window aborts obsolete downloads and installs the latest window", async () => {
+    const staleRequests = [];
+    const installed = [];
+    const lastInstall = Promise.withResolvers();
+    const finishing = Promise.withResolvers();
+    const mapManager = new MapManager({ square: [50, 50] }, {
+        signal: new AbortController().signal,
+        parallelism: 2,
+        readSquare(mx, mz, required, signal) {
+            if (mx < 60) {
+                staleRequests.push(signal);
+                return new Promise((resolve, reject) => {
+                    signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+                });
+            }
+            return Promise.resolve({ square: [mx, mz] });
+        },
+        async installSquare(key) {
+            installed.push(key);
+            if (installed.length === 9) {
+                lastInstall.resolve();
+                await finishing.promise;
+            }
+        },
+        releaseMesh() {},
+        onDraw() {},
+    });
+
+    mapManager.update({ x: 51 * 64, z: 50 * 64 });
+    assert.ok(staleRequests.length);
+    mapManager.update({ x: 65 * 64 + 32, z: 65 * 64 + 32 });
+    let ready = false;
+    assert.equal(mapManager.isSceneReady(), false);
+    const windowReady = mapManager.initialWindowReady.then(() => { ready = true; });
+    await lastInstall.promise;
+    assert.equal(ready, false);
+    finishing.resolve();
+    await windowReady;
+    assert.equal(mapManager.isSceneReady(), true);
+    assert.ok(staleRequests.every(signal => signal.aborted));
+    assert.equal(installed[0], "65,65");
+    assert.equal(installed.length, 9);
+    mapManager.dispose();
+});
+
+test("near squares finish login while farther squares are still downloading", async () => {
+    const near = new Set(["49,49", "49,50", "50,49", "50,50"]);
+    const reads = [];
+    const installed = new Set();
+    const far = Promise.withResolvers();
+    const farInstalled = Promise.withResolvers();
+    const mapManager = new MapManager({ square: [50, 50] }, {
+        signal: new AbortController().signal,
+        parallelism: 2,
+        async readSquare(mx, mz) {
+            const key = `${mx},${mz}`;
+            reads.push(key);
+            if (!near.has(key)) await far.promise;
+            return { square: [mx, mz] };
+        },
+        installSquare(key) { installed.add(key); },
+        releaseMesh() {},
+        onDraw() { if (installed.size === 9) farInstalled.resolve(); },
+    });
+
+    mapManager.update({ x: 50 * 64 + 8, z: 50 * 64 + 8 });
+    assert.equal(await mapManager.initialWindowReady, true);
+    assert.deepEqual(installed, near);
+    assert.deepEqual(new Set(reads.slice(0, 3)), new Set(["49,49", "49,50", "50,49"]));
+    far.resolve();
+    await farInstalled.promise;
+    assert.equal(installed.size, 9);
+    mapManager.dispose();
+});
+
+test("a failed player square build cannot report the starting terrain ready", async t => {
+    t.mock.method(console, "warn", () => {});
+    const mapManager = new MapManager({ square: [50, 50] }, {
+        signal: new AbortController().signal,
+        parallelism: 2,
+        async readSquare() {},
+        async installSquare() { throw new Error("Could not build terrain"); },
+        releaseMesh() {},
+        onDraw() {},
+    });
+    mapManager.update({ x: 50 * 64, z: 50 * 64 });
+    assert.equal(await mapManager.initialWindowReady, false);
+    mapManager.dispose();
+});
+
+test("a failed required neighbor keeps a resident player square from satisfying login", async t => {
+    t.mock.method(console, "warn", () => {});
+    const mapManager = new MapManager({ square: [50, 50] }, {
+        signal: new AbortController().signal,
+        parallelism: 2,
+        async readSquare(mx, mz) { return {square: [mx, mz]}; },
+        async installSquare(key) {
+            if (key === "49,50") throw new Error("GPU upload failed");
+            mapManager.setMesh(key, {bytes: 0});
+        },
+        releaseMesh() {}, onDraw() {},
+    });
+    mapManager.update({x: 3208, z: 3208});
+    assert.equal(await mapManager.initialWindowReady, false);
+    assert.ok(mapManager.terrain.has("50,50"));
+    mapManager.dispose();
+});
+
+test("moving inside the start square updates the near group while login is pending", async () => {
+    const blocked = [];
+    const mapManager = new MapManager({ square: [50, 50] }, {
+        signal: new AbortController().signal, parallelism: 2,
+        async readSquare(mx, mz, required, signal) {
+            if (mx === 49) {
+                blocked.push(signal);
+                await new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason)));
+            }
+            return {square: [mx, mz]};
+        },
+        async installSquare() {}, releaseMesh() {}, onDraw() {},
+    });
+    mapManager.update({x: 3208, z: 3208});
+    const previous = [...blocked];
+    mapManager.update({x: 3256, z: 3208});
+    assert.ok(previous.length && previous.every(signal => signal.aborted));
+    assert.equal(await mapManager.initialWindowReady, true);
+    mapManager.dispose();
+});
+
+test("map worker errors retry and obsolete windows cancel deferred work", async t => {
+    t.mock.method(console, "warn", () => {});
+    let attempts = 0;
+    const controller = new AbortController();
+    assert.equal(await loadMap(async () => {
+        if (!attempts++) throw new Error("Temporary worker failure");
+        return "built";
+    }, controller.signal), "built");
+    assert.equal(attempts, 2);
+    const pending = loadMap(async () => { throw new Error("Temporary worker failure"); }, controller.signal);
+    await Promise.resolve();
+    controller.abort();
+    await assert.rejects(pending, {name: "AbortError"});
+});
