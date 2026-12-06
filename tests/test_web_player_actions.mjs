@@ -60,3 +60,17 @@ test("skeletal masks combine local bones before parent transforms and retain act
     assert.equal(action.frameAt(0).matrices[1][9], 17);
     assert.equal(movement.frameAt(0).matrices[1][9], 34);
 });
+
+test("movement keeps phase across valid tracks and clears it across missing tracks", () => {
+    const sequence = { frameIds: [10, 11, 12], frameLengths: [1, 1, 1], frameStep: 3, maxLoops: null };
+    const controller = createPlayerAnimController({ load: id => id < 3 ? sequence : undefined });
+    const actor = { id: 1, name: "Player", ends: 0, anim: [1] };
+    controller.sample(actor, 0);
+    assert.equal(controller.sample(actor, 40).frame, 1);
+    actor.anim = [2];
+    assert.equal(controller.sample(actor, 60).frame, 2);
+    actor.anim = [3];
+    assert.equal(controller.sample(actor, 80), undefined);
+    actor.anim = [1];
+    assert.equal(controller.sample(actor, 100).frame, 0);
+});

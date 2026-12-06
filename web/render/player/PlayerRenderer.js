@@ -174,11 +174,7 @@ export function createPlayerRenderer({
     function loadFrameSample(sample) {
         const frame = seqFrameLoader.load(sample.frameId);
         if (!frame) return;
-        const next = sample.alpha > 0 && sample.nextId !== sample.frameId
-            ? seqFrameLoader.load(sample.nextId) : undefined;
-        const blend = next?.baseId === frame.baseId ? sample.alpha : 0;
-        const key = `${sample.seqId}|${sample.frame}|${sample.nextId}|${blend}`;
-        return { key, frame, next, blend };
+        return { key: `${sample.seqId}|${sample.frame}`, frame };
     }
 
     function poseFor(group) {

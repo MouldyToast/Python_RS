@@ -95,7 +95,7 @@ test("a streaming frame draws the new rest mesh, then shares a GPU or requested 
     t.mock.method(globalThis, "fetch", url => {
         requests.push(url);
         if (url.includes("/seq/")) {
-            return Promise.resolve(Response.json({ frameLengths: [10], frameIds: [7 << 16],
+            return Promise.resolve(Response.json({ frameLengths: [10, 10], frameIds: [7 << 16, 8 << 16],
                 frameStep: 1, maxLoops: null }));
         }
         return pendingFrames.promise;
@@ -140,8 +140,13 @@ test("a streaming frame draws the new rest mesh, then shares a GPU or requested 
     assert.equal(posedCpu.get(local), posedCpu.get(remote));
     assert.equal(posedCpu.get(local).poseRow, undefined);
     assert.equal(uploads.length, 3); // two rest meshes, one requested CPU pose
+    // A client cycle inside the same keyframe reuses the posed geometry.
+    assert.equal(draw(100).get(local), posedCpu.get(local));
+    assert.equal(uploads.length, 3);
     assert.equal(actorBounds(uploads.at(-1).geometry).hasAlpha, true);
     assert.deepEqual(requests, ["/scene/player/seq/808.json", "/scene/player/frames/7.json"]);
+    draw(240);
+    assert.deepEqual(requests.slice(2), ["/scene/player/frames/8.json"]);
     renderer.dispose();
 });
 

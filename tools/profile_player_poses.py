@@ -34,29 +34,44 @@ async def observe(route):
         """ + marker)
     elif route.request.url.endswith("/PlayerRenderer.js"):
         marker = "const group = drawGroup(base, sample);"
-        source = instrument(source, marker, marker + """
+        source = instrument(source, marker, """
             const p = window.probe;
-            if (p?.start !== undefined && sample) p.lastSequence = sample.seqId;
-            if (p?.start !== undefined && sample?.seqId === p.seq && group)
-                (p.groups ??= new Map()).set(player, group.key);
+            let stage;
+            if (p?.start !== undefined && player === p.local && sample) {
+                p.firstSample ??= performance.now();
+                p.firstSeq ??= sample.seqId;
+                p.lastSequence = sample.seqId;
+                const moving = p.phase === "walk" || p.phase === "run";
+                if (p.sequences.includes(sample.seqId) && (!moving || (player.gait === p.phase && now < player.ends))) {
+                    const skeletal = sample.skeletalId !== undefined;
+                    const groupId = (skeletal ? sample.skeletalId : sample.frameId) >>> 16;
+                    stage = p.stages[sample.seqId] ??= {selected: performance.now(), seq: sample.seqId,
+                        firstGroup: `/scene/cache/2777/${skeletal ? 22 : 0}/${groupId}.bin`};
+                }
+            }
+            """ + marker + """
+            if (stage && group) {
+                stage.ready ??= performance.now();
+                p.group = {key: group.key, stage};
+            }
         """)
         marker = "for (const player of group.players) result.set(player, model);"
         source = instrument(source, marker, marker + """
             const p = window.probe;
-            if (p && (model.poseRow !== undefined || model.bytes > 0))
-                for (const player of group.players) if (p.groups?.get(player) === group.key)
-                    (p.draws ??= new Map()).set(player, model);
+            if (p?.group?.key === group.key && group.players.includes(p.local) &&
+                (model.poseRow !== undefined || model.bytes > 0)) p.draw = {model, stage: p.group.stage};
         """)
         source = instrument(source, "const groups = new Map();", """
-            window.probe?.groups?.clear();
-            window.probe?.draws?.clear();
+            if (window.probe) window.probe.group = window.probe.draw = undefined;
             const groups = new Map();
         """)
     else:
+        marker = "const playerModels = playerRenderer.preparePoses"
+        source = instrument(source, marker, "if (window.probe) window.probe.local = local; " + marker)
         marker = "gl.drawArrays(gl.TRIANGLES, 0, count / 9);"
         source = instrument(source, marker, """
             const p = window.probe;
-            const model = actor === local && p?.draws?.get(actor);
+            const model = actor === local && p?.draw?.model;
             const query = model && !p.result && model.buffer === buffer && (model.poseRow ?? -1) === poseRow
                 && !document.querySelector("#session").hidden && gl.createQuery();
             if (query) gl.beginQuery(gl.ANY_SAMPLES_PASSED, query);
@@ -64,10 +79,13 @@ async def observe(route):
             if (query) {
                 gl.endQuery(gl.ANY_SAMPLES_PASSED);
                 const elapsed = performance.now() - p.start;
+                const {selected, ready, seq} = p.draw.stage;
                 const poll = () => {
                     if (!gl.getQueryParameter(query, gl.QUERY_RESULT_AVAILABLE)) return requestAnimationFrame(poll);
                     if (gl.getQueryParameter(query, gl.QUERY_RESULT) && elapsed < (p.result?.ms ?? Infinity))
-                        p.result = {ms: elapsed, poseRow};
+                        p.result = {ms: elapsed, poseRow, seq, firstSeq: p.firstSeq, toFirstSample: p.firstSample - p.start,
+                            firstSampleToSelection: selected - p.firstSample,
+                            selectionToReady: ready - selected, readyToDraw: elapsed - (ready - p.start)};
                     gl.deleteQuery(query);
                 };
                 requestAnimationFrame(poll);
@@ -106,6 +124,7 @@ async def profile(args):
                             break
                         except Exception:
                             await asyncio.sleep(0.3)
+                await page.add_init_script("performance.setResourceTimingBufferSize(8192)")
                 await page.goto(url)
                 await page.locator("#play").click(timeout=90000)
                 username = "Pose" + uuid4().hex[:7]
@@ -116,10 +135,10 @@ async def profile(args):
                 session = next(s for s in game._players.values() if s.username.lower() == username.lower())
                 anim = session.player_info_state.render_animations()
                 for phase, seq in (("idle", anim[0]), ("walk", anim[2]), ("run", anim[6]), ("action", 422)):
-                    await page.evaluate("""([phase, seq]) => {
-                        window.probe = {phase, seq};
+                    await page.evaluate("""([phase, seq, sequences]) => {
+                        window.probe = {phase, seq, sequences, stages: {}};
                         if (phase === 'idle') window.probe.start = performance.now();
-                    }""", [phase, seq])
+                    }""", [phase, seq, anim[2:6] if phase == "walk" else [seq]])
                     if phase in ("walk", "run"):
                         session.running = phase == "run"
                         await page.evaluate("dx => probeWalk(dx, false)", 3 if phase == "walk" else 8)
@@ -132,7 +151,15 @@ async def profile(args):
                     except TimeoutError:
                         state = await page.evaluate("JSON.parse(JSON.stringify(window.probe))")
                         raise RuntimeError(f"No visible player pose: {state}") from None
-                    print(phase, seq, result, flush=True)
+                    groups = await page.evaluate("""() => Object.values(probe.stages).map(stage => {
+                        const url = new URL(stage.firstGroup, location.href).href;
+                        const entry = performance.getEntriesByName(url, "resource").at(-1);
+                        return {seq: stage.seq, group: stage.firstGroup, selected: stage.selected - probe.start,
+                            fetchStart: entry && entry.startTime - probe.start,
+                            responseEnd: entry && entry.responseEnd - probe.start,
+                            ready: stage.ready === undefined ? null : stage.ready - probe.start};
+                    })""")
+                    print(phase, result, groups, flush=True)
                     await asyncio.sleep(2)
                 await browser.close()
         finally:

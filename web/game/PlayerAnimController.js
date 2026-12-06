@@ -5,15 +5,6 @@ import { actorHeading } from "../scene_actor.js";
 const CLIENT_CYCLE_MS = 20;
 const DEFAULT_ANIM = [808, 823, 819, 820, 821, 822, 824];
 
-function nextSequenceFrame(sequence, frame, loopCounter) {
-    const count = sequence.frameIds.length;
-    if (frame + 1 < count) return frame + 1;
-    const next = count - sequence.frameStep;
-    const valid = sequence.frameStep > 0 && next >= 0 && next < count;
-    if (valid && !(sequence.maxLoops !== null && loopCounter + 1 >= sequence.maxLoops)) return next;
-    return 0;
-}
-
 function stepMovementCachedSequence(state, sequence, ticks) {
     const { skeletalDuration, frameStep, maxLoops } = sequence;
     for (let tick = 0; tick < ticks; tick++) {
@@ -60,7 +51,10 @@ export function createPlayerAnimController(seqTypeLoader) {
         // Animation stepping resumes from the visible frame after a suspended tab.
         const ticks = Math.min(50, clock - state.clock);
         state.clock = clock;
-        if (!sequence) return;
+        if (!sequence || (!(sequence.skeletalDuration > 0) && !sequence.frameIds?.length)) {
+            state.frame = state.cycle = state.loops = 0;
+            return;
+        }
         if (sequence.skeletalDuration > 0) {
             stepMovementCachedSequence(state, sequence, ticks);
             return { seqId, skeletalId: sequence.skeletalId, frame: state.frame % sequence.skeletalDuration };
@@ -80,10 +74,7 @@ export function createPlayerAnimController(seqTypeLoader) {
                 state.frame = state.cycle = state.loops = 0;
             }
         }
-        const next = nextSequenceFrame(sequence, state.frame, state.loops);
-        const alpha = Math.min(1, state.cycle / Math.max(1, sequence.frameLengths[state.frame]));
-        return { seqId, frame: state.frame, frameId: sequence.frameIds[state.frame],
-            nextId: sequence.frameIds[next], alpha };
+        return { seqId, frame: state.frame, frameId: sequence.frameIds[state.frame] };
     }
 
     const actions = new Map();
@@ -143,14 +134,11 @@ export function createPlayerAnimController(seqTypeLoader) {
                 return;
             }
         }
-        const { frame, cycle, loops } = action;
+        const { frame } = action;
         if (sequence.skeletalDuration) return { seqId, sequence, skeletalId: sequence.skeletalId, frame,
             masks: sequence.masks, skeletalMasks: sequence.skeletalMasks };
-        const next = frame + 1 < count ? frame + 1 :
-            sequence.frameStep > 0 && sequence.frameStep <= count && loops + 1 < maxLoops
-                ? count - sequence.frameStep : frame;
-        return { seqId, sequence, frame, masks: sequence.masks, skeletalMasks: sequence.skeletalMasks, frameId: sequence.frameIds[frame], nextId: sequence.frameIds[next],
-            alpha: Math.min(1, cycle / Math.max(1, sequence.frameLengths[frame])) };
+        return { seqId, sequence, frame, masks: sequence.masks, skeletalMasks: sequence.skeletalMasks,
+            frameId: sequence.frameIds[frame] };
     }
 
     return {
