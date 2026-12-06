@@ -74,6 +74,25 @@ export function getModelFacesFiltered(model, transparentTextures, transparent) {
 
 // Keep the native corner attributes with each span until instance vertex packing.
 export class SceneBuffer {
+    // Shape-10 native locs already carry their orientation and per-corner lighting.
+    addOpaqueLoc(model, offsetX, height, offsetZ, vertices) {
+        const ys = model.contourVerticesY ?? model.verticesY;
+        for (let f = 0; f < model.faceCount; f++) {
+            const c = model.faceColors3[f];
+            if (c === -2 || (model.faceTextures?.[f] ?? -1) !== -1 || (model.faceAlphas?.[f] ?? 0) !== 0) continue;
+            const a = model.faceColors1[f];
+            const indices = [model.indices1[f], model.indices2[f], model.indices3[f]];
+            const shades = [a, c === -1 ? a : model.faceColors2[f], c === -1 ? a : c];
+            const priority = model.faceRenderPriorities?.[f] ?? model.priority ?? 0;
+            for (let corner = 0; corner < 3; corner++) {
+                const i = indices[corner];
+                vertices.push((offsetX + model.verticesX[i]) / 128 - 32,
+                    -(height + ys[i]) / 128 - 1.5, (offsetZ + model.verticesZ[i]) / 128 - 32,
+                    -1 - shades[corner], 0, 0, 0, 0, -1 + (priority & 7) / 8);
+            }
+        }
+    }
+
     constructor(transparentTextures) {
         this.transparentTextures = transparentTextures;
         this.indices = [];

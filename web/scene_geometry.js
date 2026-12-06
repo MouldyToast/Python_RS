@@ -94,6 +94,13 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null,
         new SceneBuffer().addTerrain(scene, level, layers, height, vertices, cornerSamplers);
     }
     const terrainEnd = vertices.length;
+    const staticLocRanges = [];
+    if (onlyPlacement === null) {
+        for (const {vertices: packed, ...placement} of scene.planes[level].staticLocs ?? []) {
+            staticLocRanges.push({...placement, first: (vertices.length - terrainEnd) / 9, count: packed.length / 9});
+            for (const value of packed) vertices.push(value);
+        }
+    }
     const translucentVertices = [];
     const translucentLocations = [];
     const animatedLocations = [];
@@ -342,7 +349,7 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null,
             max[axis] = Math.max(max[axis], value);
         }
     }
-    return { geometry, terrainEnd, opaqueEnd, translucentLocations, animatedLocations, bounds: geometry.length ? { min, max } : null };
+    return { geometry, terrainEnd, opaqueEnd, staticLocRanges, translucentLocations, animatedLocations, bounds: geometry.length ? { min, max } : null };
 }
 
 const actorLights = new WeakMap();

@@ -267,5 +267,22 @@ export async function instanceTerrainSquares(scene, instance, signal) {
             }
         }
     }
+    const sceneBuf = new SceneBuffer();
+    for (const loc of scene.locations ?? []) {
+        if (loc.type !== 10) continue;
+        const x = originX + loc.x, z = originY + loc.y;
+        const square = squares.get([x >> 6, z >> 6].join(","));
+        const vertices = [];
+        for (const part of loc.models) {
+            const model = scene.staticModels.get(part.modelKey);
+            if (model) sceneBuf.addOpaqueLoc(model, loc.entityX + (originX - square.square[0] * 64) * 128,
+                loc.centerHeight, loc.entityZ + (originY - square.square[1] * 64) * 128, vertices);
+        }
+        if (vertices.length) {
+            const plane = square.planes[loc.level];
+            (plane.staticLocs ??= []).push({id: loc.id, x, z, rotation: loc.rotation,
+                sizeX: loc.sizeX, sizeY: loc.sizeY, vertices: Float32Array.from(vertices)});
+        }
+    }
     return squares;
 }

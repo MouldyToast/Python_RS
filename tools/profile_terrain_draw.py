@@ -55,7 +55,7 @@ def renderer_probe(route):
     marker = "if (square.indexCount) gl.drawElements(gl.TRIANGLES, square.indexCount, gl.UNSIGNED_INT, 0);"
     assert source.count(marker) == 1
     source = source.replace(marker, """
-        if (window.omit && key === window.omit.key) {
+        if (window.omit && !window.omit.loc && key === window.omit.key) {
             const {first,count} = window.omit;
             gl.drawElements(gl.TRIANGLES, first, gl.UNSIGNED_INT, 0);
             gl.drawElements(gl.TRIANGLES, square.indexCount-first-count, gl.UNSIGNED_INT, (first+count)*4);
@@ -77,9 +77,27 @@ def renderer_probe(route):
                 window.traceKey = null;
             }
         """)
+    marker = "drawBuffer(square.buffer, square.opaqueEnd - square.terrainEnd, square.terrainEnd);"
+    assert source.count(marker) == 1
+    source = source.replace(marker, """
+        if (window.omit?.loc && window.omit.key === key) {
+            const start = window.omit.first * 9;
+            const end = start + window.omit.count * 9;
+            drawBuffer(square.buffer, start - square.terrainEnd, square.terrainEnd);
+            drawBuffer(square.buffer, square.opaqueEnd - end, end);
+        } else """ + marker)
     marker = "function animate(now) {"
     assert source.count(marker) == 1
     source = source.replace(marker, """
+        window.locRange = ([x,z], rotation) => {
+            const key = [x >> 6,z >> 6].join(",");
+            const square = drawnMeshes().get(key);
+            const loc = square.staticLocRanges.find(r => r.id === 1187 && r.x === x && r.z === z);
+            if (!loc || loc.rotation !== rotation || loc.sizeX !== 1 || loc.sizeY !== 1 || loc.count !== 174)
+                throw Error("Unexpected static placement: "+JSON.stringify(loc));
+            window.traceKey = key;
+            return {...loc, key, loc:true, first:square.terrainEnd/9 + loc.first};
+        };
         window.tileRange = ([x,y]) => {
             const key = [x >> 6,y >> 6].join(",");
             const floor = drawnMeshes().get(key).floor;
@@ -131,8 +149,9 @@ def renderer_probe(route):
     route.fulfill(response=response, body=source)
 
 
-def capture_tile(page, output, name, tile):
-    tile_range = page.evaluate("tile => tileRange(tile)",tile)
+def capture_tile(page, output, name, tile, rotation=None):
+    tile_range = (page.evaluate("tile => tileRange(tile)", tile) if rotation is None else
+                  page.evaluate("([tile,rot]) => locRange(tile,rot)", [tile, rotation]))
     result = page.evaluate("""range => {
         const frames = [null, range, null].map(window.captureTile);
         const canvas = document.querySelector("#map") ?? document.querySelector("canvas");
@@ -156,7 +175,7 @@ def capture_tile(page, output, name, tile):
     if name == "ordinary" and result["nearWhite"]:
         raise AssertionError(f"Grass fixture has {result['nearWhite']} near-white pixels")
     if not result["count"]:
-        raise RuntimeError("Suppressing the tile did not change the frame")
+        raise RuntimeError("Suppressing the selected draw range did not change the frame")
     timing = page.evaluate("timeDraw()")
     print(json.dumps(dict(scene=name, world=tile, indexRange=tile_range, **result, **timing)), flush=True)
 
@@ -249,6 +268,8 @@ def capture(cache, output, chromium):
                     await window.pendingInstall;
                 }""", {"type":kind, "bytes":base64.b64encode(data).decode()})
             capture_tile(page, output, name, tile)
+            if rotation is not None:
+                capture_tile(page, output, name + "-loc", [3214,3203] if rotation == 0 else [3211,3201], rotation)
         page.close()
         capture_cold_instance(browser, port, output, requests)
 

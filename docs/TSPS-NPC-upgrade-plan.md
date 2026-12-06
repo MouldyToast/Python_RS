@@ -4,11 +4,22 @@ Use revision **243** and cache **2777**. Trace the caller and callee in pinned T
 
 ## In progress — instance scenes and NPC ownership
 
-**Next change.** Submit one static instance scenery placement from cache 2777 through the installed scene owner. Select a source placement with a distinctive model, verify its destination footprint and rotation against pinned TSPS, then suppress only its faces in Chromium. Use the confirmed placement path for animated scenery before rehoming root NPCs.
+**Next change.** Pack and submit the first animated instance scenery pose through the installed square. Verify fireplace 24970 in Chromium, including per-pose vertices and UVs, smoothed-frame order and playback across replacement. CPU draw ranges are already verified for fireplace 24970, rope swing 23131 and spike 46693.
 
-- [ ] Submit static and animated instance scenery. Pack per-pose vertices and UVs, expand smoothed frames in TSPS order, and preserve playback across replacement. Existing CPU draw ranges cover fireplace 24970, rope swing 23131 and spike 46693.
+- [ ] Extend static submission beyond opaque untextured faces of shape 10. Cover textured and translucent batches, other shapes, wall offsets and bridge visibility.
 - [ ] Complete destination overrides, dynamic location updates, floor collision and bridge linking. Check upper-plane surfaces, cutouts, picking, culling and footprints.
 - [ ] Rehome root NPCs at scene installation and removal. Exercise slot reuse and stale poses or effects.
+
+### Verified static instance scenery
+
+Cache 2777 defines Flower (blueflower, loc 1187) with model 1610. Plane 0, region (50,50), chunk (401,400), offset (6,3), footprint 1×1. Pinned SceneBuilder adds chunk rotation to source orientation and rotates the anchor using its footprint. SdMapDataLoader groups lit models for SceneBuffer.addModel. In Python_RS, SceneBuilder.addLoc and Scene.light supply the transformed model to SdMapDataLoader.instanceTerrainSquares. SceneBuffer.addOpaqueLoc packs its baked corner shades. The terrain worker appends the placement after terrain, WebGLMapSquare installs the shared buffer and the scenery draw uses gl.drawArrays(TRIANGLES).
+
+| Template | Destination | Rotation | First vertex | Vertex count | Chromium pixels changed (inclusive bounds) |
+| --- | --- | ---: | ---: | ---: | --- |
+| 6573184 | 3214,3203 | 0 | 438 | 174 | 69 (449–464, 300–310) |
+| 6573186 | 3211,3201 | 1 | 438 | 174 | 92 (435–451, 384–396) |
+
+The diagnostic splits the opaque batch around just that flower. Both restored frames matched byte for byte. Each flower adds 6,264 vertex bytes per installation and reuses the square buffer each frame.
 
 ### Verified terrain draw
 
@@ -21,7 +32,7 @@ Revision 243, cache 2777, plane 0. Region 12850 (50,50), source chunk (401,400),
 | Rotated | 6573186 | 3210,3203 | scene 50,51 | 456 | 859 (358–399, 354–393) |
 | Ordinary after exit | — | 3212,3202 | square 12,2 | 19128 | 169 (421–445, 337–354) |
 
-The terrain workflow uses the cache server, worker pool, server rebuild encoders, `OsrsClient.applyServerPacket` and renderer installation. The diagnostic locates each tile's triangles in the expanded picking mesh, omits just those indices from the bound element buffer and restores them at the same camera and timestamp. All four restored captures match their original frames pixel for pixel at 800×600. The isolated instance chunk renders terrain only; ordinary scenery occludes part of the same tile.
+The terrain workflow uses the cache server, worker pool, server rebuild encoders, `OsrsClient.applyServerPacket` and renderer installation. The diagnostic locates each tile's triangles in the expanded picking mesh, omits just those indices from the bound element buffer and restores them at the same camera and timestamp. All four restored captures match their original frames pixel for pixel at 800×600. Ordinary scenery occludes part of the selected terrain tile.
 
 **Cold instance entry and exit.** A fresh browser page replays revision-243 game messages through the login UI against the live cache server. Source tile (3212,3202), template 6573184, maps to (6436,34) with the player at (6436,36). Cache index 5 has no ordinary group for destination square (100,0). The scenario checks that entry makes zero ordinary-square requests and waits for the installed instance before exposing the session. With the application canvas, suppressing the six indices at byte offset 816 changed 543 pixels. The normal rebuild and position update returned to (3212,3204); suppressing the source tile at offset 19128 changed 139 pixels. Each restoration reproduced its capture. These are browser rebuild tests; the game server separately redirects stale instance-space account saves to their spawn.
 

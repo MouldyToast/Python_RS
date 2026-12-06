@@ -58,6 +58,7 @@ export class WebGLMapSquare {
         this.terrainEnd = data.terrainEnd;
         this.indexCount = data.indices?.length ?? 0;
         this.opaqueEnd = data.opaqueEnd;
+        this.staticLocRanges = data.staticLocRanges;
         this.translucentLocations = data.translucentLocations;
         this.scrollBounds = data.scrollBounds;
         this.sceneryAnimations = [];
