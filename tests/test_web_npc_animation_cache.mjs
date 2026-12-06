@@ -75,8 +75,8 @@ test("repeated source poses share a GPU buffer while keeping their timeline slot
     const other = { type: 2854, id: 2 };
     cache.queue(other, mesh, "idle", track, { index: 1, next: 0, following: 0 }, 0);
     await first.promise;
-    assert.deepEqual(published, [{ owner: actor, track, buffer: "gpu-buffer", order: 1 }]);
-    assert.ok(cache.markDisplayed() > published[0].order);
+    assert.deepEqual(published, [{ owner: actor, track, buffer: "gpu-buffer", order: 3 }]);
+    assert.ok(cache.markDisplayed(actor) > published[0].order);
     assert.deepEqual(requests, [[0]]);
     assert.equal(track.buffers[0], "gpu-buffer");
     cache.releaseEntry(mesh);
@@ -124,4 +124,35 @@ test("the oldest waiting actor's current pose precedes younger demands and next-
     cache.queue({type: 1}, mesh, "walk", track, {index: 3}, 50);
     await done.promise;
     assert.deepEqual(calls, [3, 0, 1]);
+});
+
+test("two completed frames cannot rewind a spawn's fallback before the next draw", async () => {
+    const pending = new Map();
+    const mesh = { actor: 1, count: 3, animationReady: true };
+    const track = { sequence: { frameIds: [10, 11, 12] }, durations: [1, 1, 1], buffers: [] };
+    const actor = { type: 2790, spawn: {} };
+    const published = [];
+    const started = Promise.withResolvers();
+    const cache = createNpcPoseCache({
+        worker: { npcPoseConcurrency: 2, loadNpcPose({indices: [index]}) {
+            const job = Promise.withResolvers();
+            pending.set(index, job);
+            if (pending.size === 2) started.resolve();
+            return job.promise;
+        } },
+        isActive: () => true, isVisible: () => true, getEntry: () => mesh,
+        uploadPose: geometry => geometry, releaseBuffer() {}, onDraw() {},
+        onPoseReady(owner, track, buffer) { published.push(buffer); },
+    });
+    cache.queue(actor, mesh, "idle", track, { index: 0 }, 0);
+    await started.promise;
+    cache.queue(actor, mesh, "idle", track, { index: 1 }, 1);
+    cache.queue(actor, mesh, "idle", track, { index: 2 }, 2);
+    const newer = new Float32Array([1]), older = new Float32Array([0]);
+    pending.get(1).resolve([[1, newer]]);
+    await Promise.resolve();
+    pending.get(0).resolve([[0, older]]);
+    await Promise.resolve();
+    assert.deepEqual(published, [newer]);
+    assert.equal(track.buffers[0], older);
 });

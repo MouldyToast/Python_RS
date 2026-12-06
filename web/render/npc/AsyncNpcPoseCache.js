@@ -173,8 +173,11 @@ export function createNpcPoseCache({
                 for (const [key, owner] of selected.owners) {
                     const request = actorRequests.get(key);
                     if (request.track !== track) continue;
+                    const exact = request.index === frame;
+                    if (!exact && order <= request.lastPublishedOrder) continue;
+                    request.lastPublishedOrder = exact ? ++npcPoseRequestOrder : order;
                     request.since = performance.now();
-                    onPoseReady?.(owner, track, buffer, order);
+                    onPoseReady?.(owner, track, buffer, request.lastPublishedOrder);
                 }
             }
         } catch (error) {
@@ -214,7 +217,8 @@ export function createNpcPoseCache({
             if (previous?.track !== track || previous.index !== index) {
                 const oldJob = previous?.track.jobs?.get(previous.index);
                 if (queued.has(oldJob) && oldJob.owners.delete(owner) && !oldJob.owners.size) remove(oldJob);
-                actorRequests.set(owner, { track, index, since: previous?.since ?? now });
+                actorRequests.set(owner, { track, index, since: previous?.since ?? now,
+                    lastPublishedOrder: previous?.lastPublishedOrder ?? 0 });
             }
             if (track.buffers[index]) actorRequests.get(owner).since = now;
             else enqueue(mesh, track, name, index, actor, owner, performance.now());
@@ -223,7 +227,12 @@ export function createNpcPoseCache({
             }
             schedule();
         },
-        markDisplayed() { return ++npcPoseRequestOrder; },
+        markDisplayed(owner) {
+            const order = ++npcPoseRequestOrder;
+            const request = actorRequests.get(owner);
+            if (request) request.lastPublishedOrder = order;
+            return order;
+        },
         isResident(buffer) { return residentNpcPoses.has(buffer); },
         touch: touchNpcPose,
         releaseEntry(entry) {

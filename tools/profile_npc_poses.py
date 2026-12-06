@@ -39,19 +39,49 @@ async def observe(route):
                 probe.decoded = performance.now();
             }
             """ + token)
+    elif route.request.url.endswith("/NpcPoseJob.js"):
+        token = "const { actor, type, layers, indices, frameIds, skeletalId } = payload;"
+        source = instrument(source, token, token + " const started = performance.now();")
+        token = "return this.disposed ? undefined : result;"
+        source = instrument(source, token, """
+            result.cacheGroups = performance.getEntriesByType("resource")
+                .filter(entry => entry.responseEnd >= started && entry.name.includes("/scene/cache/2777/"))
+                .map(entry => [new URL(entry.name).pathname.split("/").slice(-2).join("/"),
+                    Math.round(entry.responseEnd - started)]);
+            """ + token)
     elif route.request.url.endswith("/AsyncNpcPoseCache.js"):
+        token = "remove(newest);"
+        source = instrument(source, token, """
+            const probe = window.poseProbe;
+            if (probe?.track === newest.track && !probe.ms &&
+                Array.from(newest.owners.values()).some(owner => owner.id === probe.slot)) {
+                (probe.capacityDrops ??= []).push({index: newest.index, order: newest.order,
+                    at: Math.round(performance.now() - probe.start)});
+            }
+            """ + token)
         token = 'const geometries = await worker.loadNpcPose('
         source = instrument(source, token, """
             const probe = window.poseProbe;
             const tracing = probe?.phase === name && probe.track === track && probe.start !== undefined;
             const sent = performance.now();
-            if (tracing) probe.firstDispatch ??= sent;
+            const watched = tracing && Array.from(selected.owners.values()).some(owner => owner.id === probe.slot);
+            const attempt = watched && {index, order, sent: Math.round(sent - probe.start)};
+            if (attempt && !probe.ms) (probe.attempts ??= []).push(attempt);
+            if (watched) probe.firstDispatch ??= sent;
+            """ + token)
+        token = "if (!geometries || geometries.busy)"
+        source = instrument(source, token, """
+            if (attempt) {
+                attempt.result = geometries?.busy ? "busy" : geometries ? "geometry" : "empty";
+                attempt.returned = Math.round(performance.now() - probe.start);
+                attempt.workerGroupResponses = geometries?.cacheGroups;
+            }
             """ + token)
         token = "const buffer = uploadPose(geometry);"
         source = instrument(source, token, "const returned = performance.now(); " + token + """
             if (tracing) {
                 probe.firstUpload ??= performance.now();
-                probe.buffers.set(buffer, { sent, returned, uploaded: performance.now() });
+                probe.buffers.set(buffer, { index, order, sent, returned, uploaded: performance.now() });
             }
             """)
     else:
@@ -64,6 +94,15 @@ async def observe(route):
                 if (window.poseProbe?.type === type && window.poseProbe.start !== undefined)
                     window.poseProbe.{stage} ??= performance.now();
                 """ + token)
+        token = "completedNpcPoses.set(npc.spawn, { track, buffer, order });"
+        source = instrument(source, token, """
+            const published = window.poseProbe;
+            if (published?.slot === npc.id && published.track === track) {
+                const job = published.buffers?.get(buffer);
+                const attempt = published.attempts?.find(item => item.order === job?.order);
+                if (attempt) attempt.publishedOrder = order;
+            }
+            """ + token)
         token = "const ordered = [...nearest].sort"
         source = instrument(source, token, """
             const bindProbe = window.poseProbe;
@@ -88,10 +127,20 @@ async def observe(route):
             if (timing?.slot === actor.id && timing.phase === name && timing.start !== undefined) {
                 timing.track = animation;
                 timing.buffers ??= new WeakMap();
+                timing.firstRequestedIndex ??= animation.poseIndices?.[movementTime.index] ?? movementTime.index;
                 timing.beforeBindUpload ??= !npcMesh.buffer;
                 timing.demand ??= performance.now();
             }
-            """ + token)
+            """ + token + """
+            if (timing?.slot === actor.id && timing.phase === name && timing.start !== undefined &&
+                timing.ms === undefined && (timing.demands?.length ?? 0) < 12) {
+                const index = animation.poseIndices?.[movementTime.index] ?? movementTime.index;
+                const order = animation.jobs?.get(index)?.order;
+                const last = timing.demands?.at(-1);
+                if (!last || last.index !== index || last.order !== order)
+                    (timing.demands ??= []).push({index, order, at: Math.round(performance.now() - timing.start)});
+            }
+            """)
         token = "function draw(now) {"
         source = instrument(source, token, token + """
             if (window.poseProbe) window.poseProbe.drawStart = performance.now();
@@ -133,10 +182,11 @@ async def observe(route):
                         const timestamps = probe.buffers?.get(measuredBuffer);
                         if (probe.demand !== undefined) {
                             probe.stages = { packetToDemand: probe.demand - probe.start,
-                                demandBeforeBindUpload: Number(probe.beforeBindUpload) };
+                                firstRequestedIndex: probe.firstRequestedIndex, demandBeforeBindUpload: Number(probe.beforeBindUpload) };
                         }
                         if (timestamps) {
                             probe.stages = { ...probe.stages,
+                                drawnIndex: timestamps.index, drawnOrder: timestamps.order,
                                 demandToFirstDispatch: probe.firstDispatch - probe.demand,
                                 ...(probe.initialBindSlots !== undefined ? {initialBindSlots: probe.initialBindSlots} : {}),
                                 ...Object.fromEntries(["decoded", "bindEligible", "bindRequested", "bindReturned", "bindUpload"]
@@ -199,6 +249,7 @@ async def profile(args):
                 await page.route("**/app.js", observe)
                 await page.route("**/scene.js", observe)
                 await page.route("**/AsyncNpcPoseCache.js", observe)
+                await page.context.route("**/NpcPoseJob.js", observe)
                 url = f"http://127.0.0.1:{args.port}"
                 async with asyncio.timeout(120):
                     while not server.done():
@@ -229,6 +280,15 @@ async def profile(args):
                         async with asyncio.timeout(30):
                             while (ms := await page.evaluate("window.poseProbe.ms")) is None:
                                 await asyncio.sleep(0.1)
+                        attempts = await page.evaluate("window.poseProbe.attempts?.slice(0, 10)")
+                        demands = await page.evaluate("window.poseProbe.demands")
+                        if demands:
+                            print(f"{trial} frame demands: {demands}", flush=True)
+                        drops = await page.evaluate("window.poseProbe.capacityDrops?.slice(0, 12)")
+                        if drops:
+                            print(f"{trial} full queue drops: {drops}", flush=True)
+                        if attempts:
+                            print(f"{trial} first owner requests: {attempts}", flush=True)
                         stages = await page.evaluate("window.poseProbe.stages")
                         detail = ", ".join(f"{key}={value:.1f}" for key, value in (stages or {}).items())
                         print(f"{trial}: {ms:.1f} ms" + (f" ({detail})" if detail else ""), flush=True)

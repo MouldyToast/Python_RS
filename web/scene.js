@@ -797,7 +797,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
         npcPoses.queue(actor, npcMesh, name, animation, movementTime, now);
         if (!pose) return;
         if (current || ready) {
-            shownNpcPoses.set(actor.id, { track: animation, buffer: pose, at: now, order: npcPoses.markDisplayed() });
+            shownNpcPoses.set(actor.id, { track: animation, buffer: pose, at: now, order: npcPoses.markDisplayed(actor.spawn ?? actor) });
         }
         npcPoses.touch(pose);
         drawPose(layouts.get(pose), pose);

@@ -1,3 +1,4 @@
+import { runWithSparseRetry } from "./SparseRetry.js";
 import { NpcPoseJob } from "./NpcPoseJob.js";
 import { CacheIndex, GroupCache } from "../../rs/cache/CacheIndex.js";
 import { IndexModelLoader } from "../../rs/model/ModelLoader.js";
@@ -209,11 +210,10 @@ async function sceneryAnimations({ scene, level, layers, heights, locations, scr
 
 const mapBuilds = new Map();
 
-let scenePasses = 0;
 const terrainCache = createTerrainCache();
 
 let npcInstances;
-const workerState = {actors, readNpcModel, get scenePasses() { return scenePasses; },
+const workerState = {actors, readNpcModel, scenePasses: 0,
     get npcAnimLoader() { return npcAnimLoader; }};
 let npcPoses = new NpcPoseJob(workerState);
 
@@ -252,9 +252,10 @@ const worker = {
             } catch {
                 // Storage is optional. Build the square normally on cache errors.
             }
+            signal.throwIfAborted();
             if (!result) {
-                result = makeGeometry(scene, level, layers,
-                    (u, v, mapLevel = level) => squareHeight(heights, mapLevel, x + u, z + v, scene));
+                result = await runWithSparseRetry(workerState, () => makeGeometry(scene, level, layers,
+                    (u, v, mapLevel = level) => squareHeight(heights, mapLevel, x + u, z + v, scene)), signal);
                 result.scrollBounds = scrollingGeometryBounds(result.geometry, scrollingLayers);
                 if (key) {
                     try { await terrainCache.put(key, result); } catch {}
@@ -281,7 +282,8 @@ const worker = {
                     continue;
                 }
                 try {
-                    const model = await buildNpcStaticModel(type, undefined, textureSize, layers, transfer, signal);
+                    const model = await runWithSparseRetry(workerState, () =>
+                        buildNpcStaticModel(type, undefined, textureSize, layers, transfer, signal), signal);
                     result.npcModels.set(type, model);
                 } catch (error) {
                     result.npcModels.set(type, { error: error.message });
@@ -349,7 +351,6 @@ const worker = {
 
 self.onmessage = async ({data: {id, operation, payload}}) => {
     if (operation === "cancelLoad") return worker.cancelLoad(id);
-    const scenePass = operation === "load" && payload.loader === "terrain";
     try {
         let reply;
         switch (operation) {
@@ -359,7 +360,6 @@ self.onmessage = async ({data: {id, operation, payload}}) => {
             case "load": {
                 const controller = new AbortController();
                 mapBuilds.set(id, controller);
-                if (scenePass) scenePasses++;
                 reply = await worker.load(payload.loader, payload.input, controller.signal);
                 controller.signal.throwIfAborted();
                 break;
@@ -371,6 +371,5 @@ self.onmessage = async ({data: {id, operation, payload}}) => {
         self.postMessage({id, error: error.message});
     } finally {
         if (operation === "load") mapBuilds.delete(id);
-        if (scenePass) scenePasses--;
     }
 };
