@@ -4,10 +4,16 @@ Use revision **243** and cache **2777**. Trace the caller and callee in pinned T
 
 ## In progress — instance scenes and NPC ownership
 
-**Next change.** Trace the remaining Python NPC definition consumers in `web/rs/config/npctype/NpcType.py` against pinned TSPS before migrating the next caller. Resume NPC overhead speech and interaction options after the asset migration.
+**Next change.** Trace the worker’s NPC definition request back to cache 2777 config archive 2, group 9. Port the render fields into the TSPS NPC definition loader and verify morph selection and inherited movement on the same records before replacing the JSON endpoint. Resume NPC overhead speech and interaction options after the asset migration.
 
 - [ ] Extend static submission beyond opaque untextured faces of shape 10. Cover textured and translucent batches, other shapes, wall offsets and bridge visibility.
 - [ ] Complete destination overrides, dynamic location updates, floor collision and bridge linking. Check upper-plane surfaces, cutouts, picking, culling and footprints.
+
+### NPC model eligibility
+
+Pinned TSPS resolves transforms in NpcModelLoader.getModel and calls NpcType.npcTypeHasModel before reading model parts. SceneRaycaster uses the same predicate for picking. The Python_RS worker now calls the matching JavaScript predicate on its resolved definition before any archive 7 lookup. Absent or empty model lists and lists containing any negative ID skip the entire model. Local loader tests cover these cases and successful multipart assembly.
+
+Python still needs the equivalent predicate in three places: browser tick metadata for the resolved type, CacheScenes._npc_render_types for asset endpoints, and NpcModelLoader.get_model_data for server-composed meshes. The tick bridge still owns morph resolution. Browser picking and the raw NPC definition decoder are separate from this loader change.
 
 ### Ordinary scenery models
 

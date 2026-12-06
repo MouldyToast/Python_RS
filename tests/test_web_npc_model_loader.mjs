@@ -26,3 +26,13 @@ test("NPC parts retry together and share the complete recoloured model", async t
     assert.deepEqual(first.meshes[0].faces, [0, 1, 2, 7, 3, 4, 5, 7]);
     assert.deepEqual(first.meshes[0].materials[1], [2, 3, 4, 5]);
 });
+
+test("model-less NPC definitions skip every archive 7 lookup", async t => {
+    const definitions = [undefined, {}, {modelIds: []}, {modelIds: [50311, -1, 50312]},
+        {modelIds: [50311, -2]}];
+    t.mock.method(globalThis, "fetch", async () => ({
+        ok: true, json: async () => definitions.shift(),
+    }));
+    const loader = new NpcModelLoader({getModel: () => assert.fail("unexpected model lookup")});
+    for (const type of [1, 2, 3, 4, 5]) assert.equal(await loader.getModel(type), undefined);
+});
