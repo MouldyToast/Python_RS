@@ -8,6 +8,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from playwright.async_api import async_playwright
+from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
 from tools.profile_npc_poses import instrument
 from tools.profile_player_poses import login_actor
@@ -38,15 +39,29 @@ async def observe(route):
         source = instrument(source, marker, """
                 const probe = window.movementProbe;
                 const expected = probe?.remoteId ? players.get(probe.remoteId) : local;
-                const query = probe && actor === expected && !alphaOnly && gl.createQuery();
+                let query, sample, leg;
+                if (probe && actor === expected && !alphaOnly) {
+                    const x = offset[0] + baseX + 31.5, z = offset[2] + baseZ + 31.5;
+                    sample = [x, z, actor.gait];
+                    probe.submitted.push(sample);
+                    const [startX, startZ] = probe.start;
+                    const [endX, endZ] = probe.end;
+                    if (x === startX && z === startZ) leg = "start";
+                    else if (x === endX && z === endZ) leg = "end";
+                    else if (z === startZ && x > startX && x < endX) leg = "east";
+                    else if (x === endX && z < startZ && z > endZ) leg = "south";
+                    if (leg && !probe.results[leg]) {
+                        query = gl.createQuery();
+                        probe.results[leg] = "pending";
+                    }
+                }
                 if (query) gl.beginQuery(gl.ANY_SAMPLES_PASSED, query);
                 """ + marker + """
                 if (query) {
                     gl.endQuery(gl.ANY_SAMPLES_PASSED);
-                    const sample = [offset[0] + baseX + 31.5, offset[2] + baseZ + 31.5, actor.gait];
                     const poll = () => {
                         if (!gl.getQueryParameter(query, gl.QUERY_RESULT_AVAILABLE)) return requestAnimationFrame(poll);
-                        if (gl.getQueryParameter(query, gl.QUERY_RESULT)) probe.drawn.push(sample);
+                        probe.results[leg] = Boolean(gl.getQueryParameter(query, gl.QUERY_RESULT));
                         gl.deleteQuery(query);
                     };
                     requestAnimationFrame(poll);
@@ -55,32 +70,39 @@ async def observe(route):
     await route.fulfill(response=response, body=source)
 
 
+async def wait_for_draw(page, checkpoints, actor):
+    try:
+        await page.wait_for_function("""checkpoints => checkpoints.every(key => movementProbe.results[key] === true)""",
+                                     arg=checkpoints, timeout=45_000)
+    except PlaywrightTimeoutError:
+        details = await page.evaluate("""() => {
+            const {results, confirmed, submitted} = movementProbe;
+            return {results, confirmed: confirmed.slice(-12), submitted: submitted.slice(-12)};
+        }""")
+        raise AssertionError(f"Expected draws at {checkpoints}, server tile {(actor.cur_x, actor.cur_z)}: {details}") from None
+
+
 async def verify_corner(page, actor, walk, remote_id=None, running=True):
+    await page.evaluate("""([remoteId, start, end]) => {
+        window.movementProbe = {remoteId, start, end, confirmed: [], submitted: [], results: {}};
+    }""", [remote_id, START, END])
     await walk(*START)
-    await page.evaluate("""remoteId => {
-        window.movementProbe = {remoteId, confirmed: [], drawn: []};
-    }""", remote_id)
-    await page.wait_for_function("""([x, z]) =>
-        movementProbe.confirmed.some(p => p[0] === x && p[1] === z) &&
-        movementProbe.drawn.some(p => p[0] === x && p[1] === z)
-    """, arg=START, timeout=20_000)
-    await page.evaluate("movementProbe.confirmed.length = movementProbe.drawn.length = 0")
+    await wait_for_draw(page, ["start"], actor)
+    await page.evaluate("movementProbe = {...movementProbe, confirmed: [], submitted: [], results: {}}")
     actor.running = running
     await walk(*END)
-    await page.wait_for_function("""([x, z]) => movementProbe.drawn.some(p => p[0] === x && p[1] === z)
-    """, arg=END, timeout=10_000)
+    await wait_for_draw(page, ["east", "south", "end"], actor)
     probe = await page.evaluate("movementProbe")
-    drawn = probe["drawn"]
+    drawn = probe["submitted"]
     confirmed = probe["confirmed"]
     expected = [[*END, 2]] if running else [[*CORNER, 1], [*END, 1]]
     assert [p for p in confirmed if p[2] in (1, 2)] == expected, confirmed
     assert all(tuple(p[:2]) in (START, END) or (not running and tuple(p[:2]) == CORNER)
                for p in confirmed), confirmed
     assert all(z == START[1] or x == END[0] for x, z, _ in drawn), drawn
-    assert any(START[0] < x < END[0] and z == CORNER[1] for x, z, _ in drawn), drawn
-    assert any(x == CORNER[0] and END[1] < z < START[1] for x, z, _ in drawn), drawn
     print({"observer": remote_id is not None, "confirmed_movement": expected,
-           "visible_draws": len(drawn), "legs": [START, CORNER, END]}, flush=True)
+           "submitted_draws": len(drawn), "visible_checkpoints": probe["results"],
+           "legs": [START, CORNER, END]}, flush=True)
 
 
 async def profile(args):
@@ -100,7 +122,7 @@ async def profile(args):
                 browser = await playwright.chromium.launch(executable_path=args.chromium, args=[
                     "--enable-unsafe-swiftshader", "--use-angle=swiftshader", "--disable-dev-shm-usage"])
                 stack.push_async_callback(browser.close)
-                page = await browser.new_page(viewport={"width": 800, "height": 600})
+                page = await browser.new_page(viewport={"width": 640, "height": 480})
                 for module in ("app", "scene"):
                     await page.route(f"**/{module}.js", observe)
                 url = f"http://127.0.0.1:{args.port}"
@@ -123,6 +145,11 @@ async def profile(args):
                 await page.locator("#password").fill(uuid4().hex[:12])
                 await page.locator("[type=submit]").click()
                 await page.wait_for_selector("#session:visible", timeout=120_000)
+                await page.locator("#map").hover()
+                canvas = await page.locator("#map").bounding_box()
+                await page.mouse.down(button="middle")
+                await page.mouse.move(canvas["x"] + canvas["width"] / 2, canvas["y"] + canvas["height"] / 2 + 85)
+                await page.mouse.up(button="middle")
                 local = next(s for s in game._players.values() if s.username.casefold() == username.casefold())
 
                 async def walk(x, z):
