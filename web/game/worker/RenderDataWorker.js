@@ -226,6 +226,7 @@ let npcPoses = new NpcPoseJob(workerState);
 
 function initWorker(cache, instances, textureIds) {
     transparentTextures = new Set(textureIds);
+    workerState.transparentTextures = transparentTextures;
     for (const build of mapBuilds.values()) build.abort();
     actors.clear();
     npcPoses.dispose();

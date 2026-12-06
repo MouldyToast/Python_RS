@@ -322,13 +322,30 @@ test("instance placements bake one ordered frame group and append the non-loopin
             seqTypeLoader: {get: () => ({frameIds:[100,101],frameLengths:[4,7],frameStep:-1})},
             getModelAnimated(type, shape, rotation, seqId, index) {
                 requests.push([rotation,seqId,index]);
-                return {index};
+                return {faceCount:4, faceColors3:[0,0,-2,0], faceAlphas:[0,-1,0,2], faceRenderPriorities:[0,2,0,1]};
             },
         },
     };
     await addLocEntities(scene,builder);
     assert.deepEqual(requests,[[1,478,0],[1,478,1],[1,-1,0],[2,478,0],[2,478,1],[2,-1,0]]);
     assert.deepEqual(scene.locAnimatedGroups.map(group => group.locs.length),[2,1]);
+    const {frames,framesAlpha} = scene.locAnimatedGroups[0].anim;
+    assert.deepEqual(frames, [[0,3,1],[36,3,1],[72,3,1]]);
+    assert.deepEqual(framesAlpha, [[12,6,1],[48,6,1],[84,6,1]]);
+    assert.deepEqual(scene.locAnimationGeometry.models[1].faces,[3,1]);
+    assert.deepEqual(scene.locAnimatedGroups[1].anim.frames[0],[108,3,1]);
     assert.equal(scene.locAnimatedGroups[0].anim.baseFrame,2);
     assert.deepEqual(scene.locAnimatedGroups[0].anim.frameLengths,[4,7]);
+});
+
+test("roof overhang frames reverse the winding of each transparent texture face", async () => {
+    const {SceneBuffer} = await import("../web/render/buffer/SceneBuffer.js");
+    const {isRoofLocModelType} = await import("../web/render/loc/SceneLocs.js");
+    const buffer = new SceneBuffer(new Set([7]));
+    const model = {faceCount:2,faceColors3:[0,0],faceTextures:[7,-1],faceAlphas:[0,1]};
+    assert.deepEqual([11,12,21,22].map(isRoofLocModelType),[false,true,true,false]);
+    assert.deepEqual(buffer.addModelAnimFrame(model,false,undefined,true),[0,6,1]);
+    assert.deepEqual(buffer.addModelAnimFrame(model,true,undefined,true),[24,6,1]);
+    assert.deepEqual(buffer.models.map(span => span.faces),[[1],[0]]);
+    assert.deepEqual(buffer.indices,[0,1,2,2,1,0,3,4,5,5,4,3]);
 });

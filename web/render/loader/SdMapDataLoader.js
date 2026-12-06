@@ -1,4 +1,6 @@
-import { isDoorLocType } from "../loc/SceneLocs.js";
+import { SceneBuffer } from "../buffer/SceneBuffer.js";
+import { NULL_DRAW_RANGE } from "../DrawRange.js";
+import { isRoofLocModelType, isDoorLocType } from "../loc/SceneLocs.js";
 import { LocEntity } from "../../rs/scene/entity/LocEntity.js";
 import { preparedLocSequence } from "../../rs/scene/LocPacketAnimation.js";
 import { getMapSquareId } from "../../rs/map/MapFileIndex.js";
@@ -82,16 +84,21 @@ function defaultLocSequence(type) {
     return type.seqId !== -1 ? type.seqId : type.randomSeqIds?.[0] ?? -1;
 }
 
-async function addLocAnimationFrames(loader, entity, type, signal) {
+async function addLocAnimationFrames(sceneBuf, loader, entity, type, signal) {
     const sequence = await loader.seqTypeLoader.get(entity.seqId);
     if (!sequence) return;
     const count = sequence.skeletalId >= 0 ? sequence.skeletalDuration : sequence.frameIds?.length;
     if (!count) return;
-    const frames = [];
+    const frames = [], framesAlpha = [];
+    const doubleSided = isRoofLocModelType(entity.type);
+    function append(model) {
+        frames.push(model ? sceneBuf.addModelAnimFrame(model, false, undefined, doubleSided) : NULL_DRAW_RANGE);
+        framesAlpha.push(model ? sceneBuf.addModelAnimFrame(model, true, undefined, doubleSided) : NULL_DRAW_RANGE);
+    }
     let deadline = performance.now() + 8;
     for (let frame = 0; frame < count; frame++) {
         signal?.throwIfAborted();
-        frames.push(await loader.getModelAnimated(type, entity.type, entity.rotation, entity.seqId, frame));
+        append(await loader.getModelAnimated(type, entity.type, entity.rotation, entity.seqId, frame));
         if (performance.now() >= deadline) {
             await new Promise(resolve => setTimeout(resolve, 0));
             deadline = performance.now() + 8;
@@ -102,16 +109,17 @@ async function addLocAnimationFrames(loader, entity, type, signal) {
         const rest = await loader.getModelAnimated(type, entity.type, entity.rotation, -1, 0);
         if (rest) {
             baseFrame = frames.length;
-            frames.push(rest);
+            append(rest);
         }
     }
-    return { frames, baseFrame, frameLengths: sequence.frameLengths, frameStep: sequence.frameStep };
+    return { frames, framesAlpha: framesAlpha.some(range => range[1]) ? framesAlpha : undefined, baseFrame, frameLengths: sequence.frameLengths, frameStep: sequence.frameStep };
 }
 
-export async function addLocEntities(scene, builder, vars = {}, signal) {
+export async function addLocEntities(scene, builder, vars = {}, signal, transparentTextures = new Set()) {
     const loader = builder.locTypeLoader;
     scene.sceneModels = [];
     scene.doorSceneModels = [];
+    const sceneBuf = new SceneBuffer(transparentTextures);
     const resolved = [];
     const groups = new Map();
     for (const placement of scene.locations) {
@@ -165,7 +173,7 @@ export async function addLocEntities(scene, builder, vars = {}, signal) {
                 const key = [type.id, entity.type, entity.rotation, animatedEntity.seqId].join(",");
                 let group = groups.get(key);
                 if (!group) {
-                    const anim = await addLocAnimationFrames(builder.locModelLoader, animatedEntity, type, signal);
+                    const anim = await addLocAnimationFrames(sceneBuf, builder.locModelLoader, animatedEntity, type, signal);
                     if (!anim) continue;
                     group = {anim, locs: []};
                     groups.set(key, group);
@@ -174,6 +182,7 @@ export async function addLocEntities(scene, builder, vars = {}, signal) {
             }
         }
     }
+    scene.locAnimationGeometry = {indices: Uint32Array.from(sceneBuf.indices), models: sceneBuf.models};
     scene.locAnimatedGroups = [...groups.values()];
     return resolved;
 }
@@ -187,7 +196,7 @@ export class SdMapDataLoader {
             const step = await steps.next();
             if (step.done) {
                 const scene = step.value;
-                scene.locEntities = await addLocEntities(scene, state.sceneBuilder, input.sceneryVars, signal);
+                scene.locEntities = await addLocEntities(scene, state.sceneBuilder, input.sceneryVars, signal, state.transparentTextures);
                 return scene;
             }
             if (performance.now() >= deadline) {

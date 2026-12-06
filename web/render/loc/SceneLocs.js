@@ -7,3 +7,7 @@ export function isDoorLocType(locType) {
     return doorNames.some(word => name.includes(word)) ||
         !!locType.actions?.some(action => action && doorActions.has(action.toLowerCase()));
 }
+
+export function isRoofLocModelType(modelType) {
+    return modelType >= 12 && modelType <= 21;
+}
