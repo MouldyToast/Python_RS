@@ -91,10 +91,54 @@ export class SceneBuilder {
                 const sceneY = chunkSceneY + rotateObjectChunkY(x, y, rotation, sizeX, sizeY, orientation);
                 if (sceneX <= 0 || sceneX >= scene.sizeX - 1 || sceneY <= 0 || sceneY >= scene.sizeY - 1) continue;
                 const collisionLevel = scene.tileRenderFlags[1][sceneX][sceneY] & 2 ? targetPlane - 1 : targetPlane;
-                scene.locations.push({ id, level: targetPlane, x: sceneX, y: sceneY, type: attributes >> 2,
-                    rotation: (orientation + rotation) & 3, collisionLevel });
+                this.addLoc(scene, targetPlane, sceneX, sceneY, id, attributes >> 2,
+                    (orientation + rotation) & 3, collisionLevel);
             }
         }
+    }
+
+    addLoc(scene, level, x, y, id, type, rotation, collisionLevel, heightLevel = level) {
+        const locType = this.locTypeLoader.load(id);
+        const sizeX = rotation & 1 ? locType.sizeY : locType.sizeX;
+        const sizeY = rotation & 1 ? locType.sizeX : locType.sizeY;
+        const fitsX = x + sizeX <= scene.sizeX;
+        const fitsY = y + sizeY <= scene.sizeY;
+        const startX = fitsX ? x + (sizeX >> 1) : x;
+        const endX = fitsX ? x + ((sizeX + 1) >> 1) : x + 1;
+        const startY = fitsY ? y + (sizeY >> 1) : y;
+        const endY = fitsY ? y + ((sizeY + 1) >> 1) : y + 1;
+        const heights = scene.tileHeights[heightLevel];
+        const centerHeight = (heights[startX][startY] + heights[endX][startY] +
+            heights[startX][endY] + heights[endX][endY]) >> 2;
+
+        // Keep both model requests for paired walls and diagonal decorations in draw order.
+        let modelType = type;
+        let rotations = [rotation];
+        switch (type) {
+            case 2:
+                rotations = [rotation + 4, (rotation + 1) & 3];
+                break;
+            case 5:
+            case 6:
+            case 7:
+            case 8: {
+                modelType = 4;
+                const insideRotation = ((rotation + 2) & 3) + 4;
+                if (type === 6) rotations = [rotation + 4];
+                if (type === 7) rotations = [insideRotation];
+                if (type === 8) rotations = [rotation + 4, insideRotation];
+                break;
+            }
+            case 11:
+                modelType = 10;
+                rotations = [rotation + 4];
+                break;
+        }
+        scene.locations.push({
+            id, level, x, y, type, rotation, collisionLevel, heightLevel, centerHeight,
+            entityX: (x << 7) + (sizeX << 6), entityZ: (y << 7) + (sizeY << 6),
+            models: rotations.map(modelRotation => ({ type: modelType, rotation: modelRotation })),
+        });
     }
 
     async loadInstanceRegionArchives(templateChunks, signal) {

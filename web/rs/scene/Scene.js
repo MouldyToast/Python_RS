@@ -8,9 +8,9 @@ export class Scene {
         this.locations = [];
         this.sizeX = sizeX;
         this.sizeY = sizeY;
-        const grid = Type => Array.from({ length: levels }, () =>
-            Array.from({ length: sizeX }, () => new Type(sizeY)));
-        this.tileHeights = grid(Int32Array);
+        const grid = (Type, border = 0) => Array.from({ length: levels }, () =>
+            Array.from({ length: sizeX + border }, () => new Type(sizeY + border)));
+        this.tileHeights = grid(Int32Array, 1);
         this.tileRenderFlags = grid(Uint8Array);
         this.tileOverlays = grid(Int16Array);
         this.tileUnderlays = grid(Uint16Array);

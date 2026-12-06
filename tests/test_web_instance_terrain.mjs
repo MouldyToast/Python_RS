@@ -1,3 +1,4 @@
+import { Scene } from "../web/rs/scene/Scene.js";
 import { SdMapDataLoader } from "../web/render/loader/SdMapDataLoader.js";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -55,8 +56,7 @@ test("normal rebuild invalidates an in-flight instance terrain result", async ()
 
 test("instance locs use source orientation before footprint rotation and bridge flags at destination", () => {
     const builder = new SceneBuilder(null, { load: () => ({ sizeX: 2, sizeY: 3 }) });
-    const scene = { sizeX: 104, sizeY: 104, locations: [], tileRenderFlags: [] };
-    scene.tileRenderFlags[1] = Array.from({length: 104}, () => new Uint8Array(104));
+    const scene = new Scene(4, 104, 104);
     scene.tileRenderFlags[1][19][19] = 2;
     // ID 32768, source tile (2,3) on plane 2, shape 10 facing east.
     const data = Uint8Array.of(255, 255, 2, 160, 132, 41, 0, 0);
@@ -69,4 +69,22 @@ test("instance locs use source orientation before footprint rotation and bridge 
     builder.decodeInstanceLocs(scene, data, 1, 16, 16, 1, 0, 0, 0);
     builder.decodeInstanceLocs(scene, data, 1, 100, 100, 2, 0, 0, 0);
     assert.equal(scene.locations.length, 4);
+});
+
+test("addLoc samples the rotated footprint on its height plane and selects paired models", () => {
+    const scene = new Scene(4, 104, 104);
+    const builder = new SceneBuilder(null, { load: () => ({ sizeX: 2, sizeY: 3 }) });
+    for (let x = 0; x <= 104; x++) {
+        for (let y = 0; y <= 104; y++) scene.tileHeights[1][x][y] = -8 * (10 * x + y);
+    }
+    const shapes = [[2, [[2,5],[2,2]]], [4, [[4,1]]], [5, [[4,1]]], [6, [[4,5]]],
+        [7, [[4,7]]], [8, [[4,5],[4,7]]], [10, [[10,1]]], [11, [[10,5]]], [22, [[22,1]]]];
+    for (const [type, expected] of shapes) {
+        builder.addLoc(scene, 1, 10, 20, 42, type, 1, 0);
+        const loc = scene.locations.at(-1);
+        assert.deepEqual(loc.models.map(model => [model.type, model.rotation]), expected);
+        assert.deepEqual([loc.entityX, loc.entityZ, loc.centerHeight], [1472, 2688, -1088]);
+    }
+    builder.addLoc(scene, 1, 102, 102, 42, 10, 1, 0);
+    assert.equal(scene.locations.at(-1).centerHeight, -9024);
 });
