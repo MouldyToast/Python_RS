@@ -2,6 +2,7 @@ import { initTextures } from "./render/render/textures/setup.js";
 import { sampleNpcMovement } from "./render/render/anim/npc2.js";
 import { updateNpcClient } from "./game/movement/NpcClientTick.js";
 import { createPlayerDrawBatch } from "./render/player/PlayerDrawBatch.js";
+import { ArchiveSeqTypeLoader } from "./rs/config/seqtype/SeqTypeLoader.js";
 import { createPlayerRenderer } from "./render/player/PlayerRenderer.js";
 import { createPlayerPoseTexture } from "./render/player/PlayerPoseTexture.js";
 import { sampleActorStandingHeightForWorldTile } from "./game/scene/BridgeHeightSampler.js";
@@ -170,6 +171,7 @@ async function readJson(url, signal) {
 }
 
 let clientManifest;
+let seqTypeLoader;
 let startupWorker;
 const startupPrograms = new WeakMap();
 
@@ -192,7 +194,11 @@ export async function prepareSceneClient(canvas, report) {
     let program;
     try {
         program = makeProgram(gl);
-        await worker.ready();
+        const [records] = await Promise.all([
+            manifest.source === "cache" ? readJson("/scene/player/sequence-archive.json") : undefined,
+            worker.ready(),
+        ]);
+        seqTypeLoader = records && new ArchiveSeqTypeLoader(records);
     } catch (error) {
         if (program) gl.deleteProgram(program);
         worker.dispose();
@@ -707,7 +713,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
     }
 
     const playerRenderer = createPlayerRenderer({
-        worker, signal, textureSize, defaultPlayer: { buffer: avatarBuffer, count: avatar.length },
+        worker, signal, seqTypeLoader, textureSize, defaultPlayer: { buffer: avatarBuffer, count: avatar.length },
         createBuffer: () => gl.createBuffer(), uploadActor, releaseBuffer,
         assignMaterial, uploadMaterials, poseTexture, scheduleDraw,
     });

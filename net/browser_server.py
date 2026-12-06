@@ -67,6 +67,9 @@ ASSETS = {
     "/rs/model/skeletal/SkeletalSeq.js": ("rs/model/skeletal/SkeletalSeq.js", "text/javascript; charset=utf-8"),
     "/rs/model/skeletal/Curve.js": ("rs/model/skeletal/Curve.js", "text/javascript; charset=utf-8"),
     "/rs/model/seq/FrameInterpolation.js": ("rs/model/seq/FrameInterpolation.js", "text/javascript; charset=utf-8"),
+    "/rs/io/ByteBuffer.js": ("rs/io/ByteBuffer.js", "text/javascript; charset=utf-8"),
+    "/rs/config/seqtype/SeqType.js": ("rs/config/seqtype/SeqType.js", "text/javascript; charset=utf-8"),
+    "/rs/config/seqtype/SeqTypeLoader.js": ("rs/config/seqtype/SeqTypeLoader.js", "text/javascript; charset=utf-8"),
     "/rs/model/seq/SeqFrameLoader.js": ("rs/model/seq/SeqFrameLoader.js", "text/javascript; charset=utf-8"),
     "/rs/model/SceneryLighting.js": ("rs/model/SceneryLighting.js", "text/javascript; charset=utf-8"),
     "/rs/scene/SceneNormals.js": ("rs/scene/SceneNormals.js", "text/javascript; charset=utf-8"),
@@ -483,6 +486,7 @@ class CacheScenes:
         self.npc_animations = lru_cache(maxsize=32)(self._cached_npc_animations)
         from web.player_animation import sequence_definition
         self.npc_sequence = lru_cache(maxsize=256)(lambda seq_id: sequence_definition(self.animation_archives, seq_id))
+        self.sequence_archive = lru_cache(maxsize=1)(self._sequence_archive)
         self.player_sequence = lru_cache(maxsize=256)(self._cached_player_sequence)
         self.player_frame_map = lru_cache(maxsize=128)(self._cached_player_frame_map)
         self.player_skeletal_sequence = lru_cache(maxsize=48)(self._cached_player_skeletal_sequence)
@@ -689,6 +693,12 @@ class CacheScenes:
         finally:
             cache.close()
 
+    def _sequence_archive(self):
+        from web.player_animation import encode
+
+        return encode({seq_id: base64.b64encode(record).decode("ascii")
+                       for seq_id, record in self.animation_archives.sequences.items()})
+
     def _cached_player_sequence(self, sequence_id):
         from web.player_animation import player_sequence
 
@@ -888,6 +898,9 @@ class CacheScenes:
                 if player_match[2] is not None:
                     coords += (int(player_match[2]), tuple(map(int, player_match[3].split(","))),
                                tuple(map(int, player_match[4].split(","))))
+            elif path == "/scene/player/sequence-archive.json":
+                builder = self.sequence_archive
+                coords = ()
             elif sequence_match:
                 builder = self.player_sequence
                 coords = (int(sequence_match[1]),)

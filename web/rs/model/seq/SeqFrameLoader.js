@@ -2,7 +2,7 @@ import { SkeletalSeq } from "../skeletal/SkeletalSeq.js";
 
 // Transport adapter for TSPS SeqTypeLoader and Dat2SeqFrameLoader. The server
 // decodes rev 243 archive records; cached frames are shared across all models.
-export function createPlayerSequenceLoaders(signal, scheduleDraw) {
+export function createPlayerSequenceLoaders(signal, scheduleDraw, archiveSeqTypeLoader) {
     function assetLoader(directory, capacity, decode = value => value) {
         const entries = new Map();
         return {
@@ -38,7 +38,7 @@ export function createPlayerSequenceLoaders(signal, scheduleDraw) {
             },
         };
     }
-    const seqTypeLoader = assetLoader("seq", 256);
+    const seqTypeLoader = archiveSeqTypeLoader ?? assetLoader("seq", 256);
     const frameMaps = assetLoader("frames", 128);
     const seqFrameLoader = {
         load(frameId) {

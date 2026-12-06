@@ -6,6 +6,14 @@ Implementation baseline [Python_RS 6da46ac](https://github.com/MouldyToast/Pytho
 
 Start here. The six phases below describe the original ordinary-NPC plan at 6da46ac. The pinned baseline and the chronological progress entries explain how the implementation reached 5806a90. This handover also covers the reported delay before a player character's first walk, run, combat action and other animations.
 
+### Current implementation checkpoint — native player sequence definitions
+
+On cache-backed startup, `prepareSceneClient` now obtains revision-243 config archive 2/12 before enabling sign-in. TSPS's oldschool path runs through `OsrsClient.runPhasedLoading`, `Dat2CacheLoaderFactory.getArchivedLoaders` and `ArchiveSeqTypeLoader`. Its player renderer uses the client's sequence loader. Python_RS now gives the renderer one client-owned loader too. Each first lookup decodes the requested native record synchronously. The transport currently carries base64-encoded cache records in a gzip JSON response. Static export mode retains its existing per-ID endpoint. The player controller still consumes skeletal mask indices and a nullable explicit loop limit.
+
+All 15,288 cache-2777 records were compared with the existing Python animation definition decoder for playability and playback fields, normalizing the legacy mask sentinel and absent frame-step convention. The archive response was 523,312 bytes gzipped. The loader regression checks that the first sample can request a frame group immediately. First visible player walk, run and action timings remain open. Chromium could not launch in this environment.
+
+**Resume at frame and skeletal group access.** Trace the cache-backed loaders returned during config startup into the main player draw and `RenderDataWorker.initCache`. The main renderer and workers still fetch decoded frame/skeletal groups from Python on a cold miss. Worker cache distribution, model access, static square NPC bundles and the browser scenarios below are outstanding.
+
 ### Start before login: cache and renderer preparation
 
 Trace the normal startup path in `client/game/OsrsClient.ts` from `initCache` through `runPhasedLoading` to `GameState.LOGIN_SCREEN`. This is a shared dependency for the player and NPC work.
