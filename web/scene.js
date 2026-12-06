@@ -1,5 +1,5 @@
 import { initTextures } from "./render/render/textures/setup.js";
-import { sampleNpcMovement } from "./render/render/anim/npc2.js";
+import { resolveUnbatchedNpcGeometry } from "./render/render/anim/npc2.js";
 import { updateNpcClient } from "./game/movement/NpcClientTick.js";
 import { createPlayerDrawBatch } from "./render/player/PlayerDrawBatch.js";
 import { createCacheAnimationLoaders } from "./rs/model/seq/SeqFrameLoader.js";
@@ -13,7 +13,7 @@ import { SCENE_BORDER_SIZE, squareNpcInstances, createNpcRenderBundles } from ".
 import { HEIGHT_MAP_GLSL } from "./render/shaders/includes/height-map.js";
 import { WebGLMapSquare } from "./render/WebGLMapSquare.js";
 import {
-    actorHeading, actorPosition, animationTrack, movePlayer, updateInteractionRotation, samplePose, poseIndex,
+    actorHeading, actorPosition, animationTrack, movePlayer, updateInteractionRotation, samplePose,
 } from "./scene_actor.js";
 import { createNpcPoseCache, npcPoseFallback } from "./render/npc/AsyncNpcPoseCache.js";
 import { actorGeometry, resolveScenery, squareHeight } from "./scene_geometry.js";
@@ -726,7 +726,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
         gl.uniform3f(mapOriginUniform, square.x - baseX - 32, TERRAIN_Y_ORIGIN, square.z - baseZ - 32);
     }
 
-    function drawActor(actor, now, sequences, buffer, count, offset, planes, npcMesh, translucentDraws,
+    function drawActor(actor, now, buffer, count, offset, planes, npcMesh, translucentDraws,
         poseRow = -1, { slot, alphaOnly = false } = {}) {
         const grounding = slot ?? actorGrounding(actor, offset,
             footprintHalf(npcMesh ? npcFootprint(actor, npcMesh) : playerFootprint(actor, now)));
@@ -769,24 +769,6 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
         }
         const heading = slot?.heading ?? actorHeading(actor, now);
         const name = actor.movementName;
-        const track = actor.movementTrack;
-        let animation = npcMesh && track?.type && sequences.get(name);
-        if (npcMesh?.animationReady && track?.type && animation?.sequenceId !== track.seqId) {
-            const seq = track.type;
-            const durations = seq.skeletalDuration ? Array(seq.skeletalDuration).fill(1) : seq.frameLengths;
-            animation = animationTrack(durations, seq.frameStep > 0 ? Math.max(0, durations.length - seq.frameStep) : 0, seq.maxLoops, []);
-            if (!seq.skeletalDuration) {
-                const firstFrame = new Map();
-                animation.poseIndices = seq.frameIds.map((id, index) => {
-                    if (!firstFrame.has(id)) firstFrame.set(id, index);
-                    return firstFrame.get(id);
-                });
-            }
-            animation.sequenceId = track.seqId;
-            animation.sequence = seq;
-            sequences.set(name, animation);
-        }
-        const movementTime = animation && sampleNpcMovement(track);
         const action = npcMesh && playerRenderer.npcActions.getFrameGeometry(actor);
         if (action) {
             if (placeActor(offset, heading, planes, action.buffer)) {
@@ -795,23 +777,25 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
             }
             return true;
         }
-        if (!animation) {
+        const movement = npcMesh && resolveUnbatchedNpcGeometry(actor, npcMesh);
+        if (!movement) {
             // A GPU pose can extend outside the rest geometry's CPU bounds.
-            if (placeActor(offset, heading, poseRow >= 0 ? undefined : planes, buffer)) {
+            if (buffer && placeActor(offset, heading, poseRow >= 0 ? undefined : planes, buffer)) {
                 drawPose(layouts.get(buffer), buffer);
             }
             return;
         }
 
-        const current = animation.buffers[poseIndex(animation, movementTime.index)];
+        const { animation, sample: movementTime, current } = movement;
         const shown = shownNpcPoses.get(actor.id);
         const previous = shown && npcPoses.isResident(shown.buffer) ? shown : undefined;
         const completed = completedNpcPoses.get(actor.spawn);
         const ready = completed?.track === animation && npcPoses.isResident(completed.buffer) &&
             completed.order > (shown?.order ?? 0) ? completed.buffer : undefined;
         const pose = npcPoseFallback(current ?? ready, animation, previous, now, buffer);
-        if (!placeActor(offset, heading, planes, pose)) return;
+        if (pose && !placeActor(offset, heading, planes, pose)) return;
         npcPoses.queue(actor, npcMesh, name, animation, movementTime, now);
+        if (!pose) return;
         if (current || ready) {
             shownNpcPoses.set(actor.id, { track: animation, buffer: pose, at: now, order: npcPoses.markDisplayed() });
         }
@@ -845,7 +829,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
             for (const [square, slots] of bySquare) {
                 if (slots.length === 1) {
                     const [slot] = slots;
-                    drawActor(slot.player, now, undefined, buffer, count, slot.offset, undefined, undefined,
+                    drawActor(slot.player, now, buffer, count, slot.offset, undefined, undefined,
                         translucentDraws, poseRow, { slot });
                     continue;
                 }
@@ -859,7 +843,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
                     gl.uniform1i(actorAlphaPassUniform, 0);
                     for (const slot of slots) {
                         // Preserve terrain and actor depth ordering in the shared alpha pass.
-                        drawActor(slot.player, now, undefined, buffer, count, slot.offset, undefined, undefined,
+                        drawActor(slot.player, now, buffer, count, slot.offset, undefined, undefined,
                             translucentDraws, poseRow, { slot, alphaOnly: true });
                     }
                 }
@@ -927,15 +911,18 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
                 ]);
                 if (!current()) return;
             }
-            entry.animationReady = model.animated;
-            if (!built) await nextUpload(visibleNpcTypes.has(type));
-            if (!current()) return;
-            entry.buffer = gl.createBuffer();
             const { geometry, opaqueEnd } = frame;
             entry.opaqueEnd = opaqueEnd;
             entry.count = geometry.length;
             entry.size = model.size;
             entry.footprintSize = model.footprintSize;
+            entry.animationReady = model.animated;
+            if (!built) {
+                if (entry.animationReady) scheduleDraw();
+                await nextUpload(visibleNpcTypes.has(type));
+            }
+            if (!current()) return;
+            entry.buffer = gl.createBuffer();
             uploadActor(entry.buffer, geometry);
             scheduleDraw();
         } catch (error) {
@@ -1055,7 +1042,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
         const playerModels = playerRenderer.preparePoses([local, ...visiblePlayers], now);
         const localModel = playerModels.get(local);
         if (localModel) {
-            drawActor(local, now, undefined, localModel.buffer, localModel.count,
+            drawActor(local, now, localModel.buffer, localModel.count,
                 [target[0], y, target[2]], undefined, undefined, translucentDraws, localModel.poseRow);
         }
         drawNearbyPlayers(visiblePlayers, playerModels, now, planes, translucentDraws);
@@ -1063,13 +1050,13 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
         for (const [key, square] of mapManager.squares) {
             if (!terrain.has(key)) continue;
             for (const { template: mesh, instances } of getSquareNpcBundles(square)) {
-                if (!mesh?.buffer) continue;
+                if (!mesh?.buffer && !mesh?.animationReady) continue;
                 for (const npc of instances) {
                     const center = (mesh.size - 1) / 2;
                     const at = actorPosition(npc, now);
                     const x = at.x + center, z = at.z + center;
                     const offset = [x - baseX - 31.5, groundY(x, z, footprintHalf(npcFootprint(npc, mesh))), z - baseZ - 31.5];
-                    if (drawActor(npc, now, mesh.animations, mesh.buffer, mesh.count, offset, planes, mesh, translucentDraws)) {
+                    if (drawActor(npc, now, mesh.buffer, mesh.count, offset, planes, mesh, translucentDraws)) {
                         interpolatingNpc = true;
                     }
                 }

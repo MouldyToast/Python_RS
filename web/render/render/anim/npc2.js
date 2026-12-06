@@ -1,3 +1,5 @@
+import { animationTrack, poseIndex } from "../../../scene_actor.js";
+
 // TSPS uses the same step for action and movement, with separate finish rules.
 export function stepNpcSequenceTrack(track, clearOnFinish) {
     const seq = track.type;
@@ -47,4 +49,29 @@ export function sampleNpcAction(actor) {
     const common = { sequence, seqId, frame, masks: sequence.masks, skeletalMasks: sequence.skeletalMasks };
     if (sequence.skeletalDuration) return { ...common, skeletalId: sequence.skeletalId };
     return { ...common, frameId: sequence.frameIds[frame] };
+}
+
+export function resolveUnbatchedNpcGeometry(actor, mesh) {
+    const name = actor.movementName;
+    const track = actor.movementTrack;
+    let animation = track?.type && mesh.animations.get(name);
+    if (mesh.animationReady && track?.type && animation?.sequenceId !== track.seqId) {
+        const seq = track.type;
+        const durations = seq.skeletalDuration ? Array(seq.skeletalDuration).fill(1) : seq.frameLengths;
+        animation = animationTrack(durations, seq.frameStep > 0 ? Math.max(0, durations.length - seq.frameStep) : 0, seq.maxLoops, []);
+        if (!seq.skeletalDuration) {
+            const firstFrame = new Map();
+            animation.poseIndices = seq.frameIds.map((id, index) => {
+                if (!firstFrame.has(id)) firstFrame.set(id, index);
+                return firstFrame.get(id);
+            });
+        }
+        animation.sequenceId = track.seqId;
+        animation.sequence = seq;
+        mesh.animations.set(name, animation);
+    }
+    if (!animation) return;
+    const sample = sampleNpcMovement(track);
+    const current = animation.buffers[poseIndex(animation, sample.index)];
+    return { animation, sample, current };
 }

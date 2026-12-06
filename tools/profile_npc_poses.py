@@ -35,6 +35,8 @@ async def observe(route):
                  (probe.phase === "walk" && npc.stepId !== visibleNpcs.get(npc.id)?.stepId) ||
                  (probe.phase === "combat" && npc.action?.seqId === 5849))) {
                 probe.start = receivedAt;
+                probe.type = npc.type;
+                probe.decoded = performance.now();
             }
             """ + token)
     elif route.request.url.endswith("/AsyncNpcPoseCache.js"):
@@ -53,6 +55,23 @@ async def observe(route):
             }
             """)
     else:
+        for token, stage in (
+            ("void loadNpc(type, entry);", "bindRequested"),
+            ("if (model?.skipped) return;", "bindReturned"),
+            ("uploadActor(entry.buffer, geometry);", "bindUpload"),
+        ):
+            source = instrument(source, token, f"""
+                if (window.poseProbe?.type === type && window.poseProbe.start !== undefined)
+                    window.poseProbe.{stage} ??= performance.now();
+                """ + token)
+        token = "const ordered = [...nearest].sort"
+        source = instrument(source, token, """
+            const bindProbe = window.poseProbe;
+            if (bindProbe?.phase === "idle" && nearest.has(bindProbe.type)) {
+                bindProbe.bindEligible ??= performance.now();
+                bindProbe.initialBindSlots ??= available;
+            }
+            """ + token)
         token = "const center = (mesh.size - 1) / 2;"
         source = instrument(source, token, """
             const ownerProbe = window.poseProbe;
@@ -69,6 +88,7 @@ async def observe(route):
             if (timing?.slot === actor.id && timing.phase === name && timing.start !== undefined) {
                 timing.track = animation;
                 timing.buffers ??= new WeakMap();
+                timing.beforeBindUpload ??= !npcMesh.buffer;
                 timing.demand ??= performance.now();
             }
             """ + token)
@@ -111,9 +131,18 @@ async def observe(route):
                     if (gl.getQueryParameter(query, gl.QUERY_RESULT) && elapsed < (probe.ms ?? Infinity)) {
                         probe.ms = elapsed;
                         const timestamps = probe.buffers?.get(measuredBuffer);
-                        if (timestamps) {
+                        if (probe.demand !== undefined) {
                             probe.stages = { packetToDemand: probe.demand - probe.start,
-                                demandToDispatch: timestamps.sent - probe.demand,
+                                demandBeforeBindUpload: Number(probe.beforeBindUpload) };
+                        }
+                        if (timestamps) {
+                            probe.stages = { ...probe.stages,
+                                demandToFirstDispatch: probe.firstDispatch - probe.demand,
+                                ...(probe.initialBindSlots !== undefined ? {initialBindSlots: probe.initialBindSlots} : {}),
+                                ...Object.fromEntries(["decoded", "bindEligible", "bindRequested", "bindReturned", "bindUpload"]
+                                    .filter(key => probe[key] !== undefined)
+                                    .map(key => [key + "FromPacket", probe[key] - probe.start])),
+                                demandToDrawnPoseDispatch: timestamps.sent - probe.demand,
                                 workerRoundTrip: timestamps.returned - timestamps.sent,
                                 upload: timestamps.uploaded - timestamps.returned,
                                 uploadToDrawStart: drawStart - timestamps.uploaded,
@@ -189,7 +218,10 @@ async def profile(args):
                 await page.wait_for_selector("#session:visible", timeout=120000)
                 slot = world._next_index
                 misses = []
-                for phase in ("idle", "walk", "combat"):
+                for trial in ("idle", "walk", "combat", "warm-idle"):
+                    phase = "idle" if trial == "warm-idle" else trial
+                    if trial == "warm-idle":
+                        slot = world._next_index
                     await page.evaluate("probe => window.poseProbe = probe",
                                         {"slot": slot, "phase": phase, "crossSquare": args.cross_square})
                     command = phase
@@ -199,22 +231,22 @@ async def profile(args):
                                 await asyncio.sleep(0.1)
                         stages = await page.evaluate("window.poseProbe.stages")
                         detail = ", ".join(f"{key}={value:.1f}" for key, value in (stages or {}).items())
-                        print(f"{phase}: {ms:.1f} ms" + (f" ({detail})" if detail else ""), flush=True)
+                        print(f"{trial}: {ms:.1f} ms" + (f" ({detail})" if detail else ""), flush=True)
                     except TimeoutError:
-                        misses.append(phase)
+                        misses.append(trial)
                         progress = await page.evaluate("""() => {
                             const {start, demand, firstDispatch, firstUpload, draws, submissions} = window.poseProbe;
                             return {packetReceived: start !== undefined, demand: demand - start,
                                 dispatch: firstDispatch - start, upload: firstUpload - start, draws, submissions};
                         }""")
-                        print(f"{phase}: no visible animated draw observed {progress}", flush=True)
+                        print(f"{trial}: no visible animated draw observed {progress}", flush=True)
                     if args.cross_square:
                         owners, duplicate = await page.evaluate(
                             "() => [Object.keys(window.poseProbe.owners ?? {}), !!window.poseProbe.duplicate]")
                         expected = "49,50" if phase == "idle" else "50,50"
                         if expected not in owners or duplicate:
                             raise RuntimeError(f"{phase}: expected owner {expected}, saw {owners}, duplicate={duplicate}")
-                        print(f"{phase} owner {expected}, no duplicate frame", flush=True)
+                        print(f"{trial} owner {expected}, no duplicate frame", flush=True)
                     await asyncio.sleep(1)
                 await browser.close()
                 if misses:

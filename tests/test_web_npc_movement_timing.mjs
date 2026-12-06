@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { moveNpc, updateNpcClient } from "../web/game/movement/NpcClientTick.js";
-import { sampleNpcMovement, stepNpcSequenceTrack } from "../web/render/render/anim/npc2.js";
+import { resolveUnbatchedNpcGeometry, sampleNpcMovement, stepNpcSequenceTrack } from "../web/render/render/anim/npc2.js";
 
 function counters(track) {
     return [track.frameIndex, track.animTick, track.loopCount];
@@ -66,4 +66,21 @@ test("an unseen NPC reaches the same counters as a drawn NPC across a batch of c
     }
     updateNpcClient(unseen, {}, new Map(), new Map(), 860);
     assert.deepEqual(counters(unseen.movementTrack), counters(drawn.movementTrack));
+});
+
+test("a late NPC resolves its current movement frame while its bind upload is pending", () => {
+    const mesh = { animations: new Map(), animationReady: false };
+    const movementTrack = {
+        seqId: 5851, type: { frameIds: [71, 72, 71], frameLengths: [2, 2, 2], frameStep: 3 },
+        frameIndex: 2, animTick: 1, loopCount: 0,
+    };
+    const actor = { movementName: "idle", movementTrack };
+    assert.equal(resolveUnbatchedNpcGeometry(actor, mesh), undefined);
+    mesh.animationReady = true;
+    const { animation, sample } = resolveUnbatchedNpcGeometry(actor, mesh);
+    assert.equal(sample.index, 2);
+    const pose = {};
+    animation.buffers[0] = pose;
+    assert.equal(resolveUnbatchedNpcGeometry(actor, mesh).current, pose);
+    assert.deepEqual(counters(movementTrack), [2, 1, 0]);
 });
