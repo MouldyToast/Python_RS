@@ -124,18 +124,21 @@ def scenery_vars(varps, selectors):
 def resolve_npc_type(type_id, npc_types, varps):
     """Resolve NpcType.transform with the observing client's varbit and varp state."""
     npc_type = npc_types.get(type_id)
-    if npc_type is None or npc_type.multi_npc is None:
-        return npc_type
+    seen = set()
+    while npc_type is not None and npc_type.multi_npc is not None:
+        if npc_type.id in seen:
+            return None
+        seen.add(npc_type.id)
+        index = -1
+        if npc_type.multi_varbit is not None and npc_type.multi_varbit >= 0:
+            index = varps.get_varbit(npc_type.multi_varbit)
+        elif npc_type.multi_varp is not None and npc_type.multi_varp >= 0:
+            index = varps.get_varp(npc_type.multi_varp)
 
-    index = -1
-    if npc_type.multi_varbit is not None and npc_type.multi_varbit >= 0:
-        index = varps.get_varbit(npc_type.multi_varbit)
-    elif npc_type.multi_varp is not None and npc_type.multi_varp >= 0:
-        index = varps.get_varp(npc_type.multi_varp)
-
-    transforms = npc_type.multi_npc
-    target = transforms[index] if 0 <= index < len(transforms) else npc_type.multi_npc_default
-    return npc_types.get(target)
+        transforms = npc_type.multi_npc
+        target = transforms[index] if 0 <= index < len(transforms) else npc_type.multi_npc_default
+        npc_type = npc_types.get(target)
+    return npc_type
 
 
 def browser_player_position(session, now, game=None, observer=None):

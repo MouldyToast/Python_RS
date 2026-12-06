@@ -1,0 +1,92 @@
+import json
+from pathlib import Path
+import subprocess
+import unittest
+from types import SimpleNamespace
+
+from api.npc.npc_info import NpcInfoState, _write_add
+from net.packet_framing import JagBuf
+from engine.game.npc_type_decoder import NpcTypeData
+from engine.game.npc_world import Npc, NpcUpdateSnapshot, MOVE_WALK
+from net.browser_server import resolve_npc_type
+from net.protocol_defs_r243 import ServerProt
+
+
+class NpcUpdateDecoderTests(unittest.TestCase):
+    def test_two_observers_decode_prepared_native_packets_after_cleanup(self):
+        npc = Npc(42, 2790, None, 3200, 3200, 0, cur_x=3200, cur_z=3200)
+        observers = [NpcInfoState(64), NpcInfoState(64)]
+        ticks = []
+
+        def capture(origins):
+            snapshot = NpcUpdateSnapshot({42: npc}, {(npc.cur_x >> 3, 400, 0): {42}})
+            npc.clear_tick_state()
+            packets = []
+            for state, x in zip(observers, origins):
+                payload, prot = state.encode_tick(x, 3200, 0, snapshot)
+                packets.append(dict(hex=payload.hex(), large=prot == ServerProt.NPC_INFO_LARGE_V6,
+                                    localTileX=x, localTileY=3200, level=0))
+            ticks.append(packets)
+
+        capture((3201, 3250))
+        npc.cur_x += 1
+        npc.moved, npc.move_dir = MOVE_WALK, 4
+        npc.visible_ops, npc.say_text, npc.face_index = 15, "Moo", 2
+        npc.anim_id, npc.anim_delay = 5849, 3
+        npc.hitsplats, npc.headbar = [(1, 140, 7)], (2, 23)
+        capture((3201, 3250))
+        npc.anim_id = 5849
+        capture((3201, 3300))
+        npc.anim_id, npc.face_index = 65535, -1
+        capture((3201, 3250))
+        # Exercise the decoder's removal + re-add rule with native V6 fields.
+        # The current world encoder normally reuses a slot across separate ticks.
+        reuse = []
+        for type_id in (2790, 2791):
+            buf = JagBuf()
+            buf.init_bit_access()
+            buf.p_bits(8, 1)
+            buf.p_bits(1, 1)
+            buf.p_bits(2, 3)
+            _write_add(buf, 42, type_id, 0, 0, 6, True, False, 6)
+            buf.finish_bit_access()
+            reuse.append(buf.to_bytes().hex())
+        script = """
+import assert from 'node:assert/strict';
+import {NpcUpdateDecoder} from './web/game/sync/NpcUpdateDecoder.js';
+const decoders = [new NpcUpdateDecoder(), new NpcUpdateDecoder()];
+const frames = JSON.parse(process.argv[1]).map(row => row.map((packet, i) =>
+    decoders[i].decode(Buffer.from(packet.hex, 'hex'), packet)));
+for (const frame of frames[0]) {
+    assert.deepEqual(frame.spawns[0], {npcId:42,typeId:2790,tileX:3200,tileY:3200,
+        level:0,rot:0,teleport:true,worldViewId:-1});
+}
+for (const frame of frames[1]) {
+    assert.deepEqual(frame.movements, [{npcId:42,directions:[4],traversals:[1]}]);
+    assert.deepEqual(frame.updateBlocks.get(42), {visibleOps:15,say:'Moo',faceEntity:65538,
+        fallbackAngle:0,seq:{id:5849,delay:3},hitsplats:[{type:1,damage:140,delayCycles:7,maximum:4}],
+        healthBars:[{id:2,cycleOffset:0,delayCycles:0,health:23,health2:23}]});
+}
+assert.deepEqual(frames[2][0].updateBlocks.get(42).seq,{id:5849,delay:0});
+assert.deepEqual(frames[2][1].removals,[42]);
+assert.equal(frames[3][1].spawns[0].tileX,3201);
+for (const frame of frames[3]) {
+    assert.deepEqual(frame.updateBlocks.get(42),{seq:{id:-1,delay:0},faceEntity:-1});
+}
+const [teleport, replacement] = JSON.parse(process.argv[2]).map(hex =>
+    decoders[0].decode(Buffer.from(hex, 'hex'), {large:false,localTileX:3200,localTileY:3200,level:0}));
+assert.deepEqual(teleport.removals, []);
+assert.deepEqual(replacement.removals, [42]);
+assert.equal(replacement.spawns[0].typeId, 2791);
+"""
+        subprocess.run(["node", "--input-type=module",
+                        "-e", script, json.dumps(ticks), json.dumps(reuse)], check=True,
+                       cwd=Path(__file__).resolve().parents[1])
+
+    def test_nested_observer_morph_and_missing_child(self):
+        types = {1: NpcTypeData(1, multi_varbit=3, multi_npc=[2]),
+                 2: NpcTypeData(2, multi_varp=4, multi_npc=[3, None, 1]),
+                 3: NpcTypeData(3)}
+        for selector, expected in [(0, types[3]), (1, None), (2, None)]:
+            observer = SimpleNamespace(get_varbit=lambda _: 0, get_varp=lambda _: selector)
+            self.assertIs(resolve_npc_type(1, types, observer), expected)

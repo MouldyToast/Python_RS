@@ -62,3 +62,9 @@ Use OsrsClient.applyNpcBlocksBinary as the field-by-field checklist. First conne
 For every phase, record the pinned TSPS symbol, Python_RS counterpart, input fixture and first divergent cycle or frame. Reuse the same fixture after the fix. Run the normal server/browser entry points, the Node and Python suites, and a live two-client scene before declaring visual parity. Include ordinary NPCs, a transformed player and animated scenery in the cross-path regression check. Push verified increments to rev243_WebGL.
 
 Baseline verification for this plan: 56 Node tests and 65 Python tests passed. The source comparison establishes architectural and behavioural differences. No live TSPS-versus-Python_RS replay, visual equivalence result or performance measurement was produced for this planning pass.
+
+### First implementation increment
+
+The V6 NpcUpdateDecoder and BitStream now live in web/game/sync. The two-observer regression in tests/test_web_npc_update_decoder.py generates SMALL and LARGE packets with NpcInfoState after clearing the source NPC's transient fields. It checks ordered walking, repeated sequences, cancellation, speech, options, facing, hits, bars, removal and re-entry. A separate removal-plus-add buffer exercises the TSPS same-type teleport and changed-type replacement rule. The live ordinary NPC and transformed-player lookup now follows nested observer-selected definitions to a terminal model.
+
+The browser relay still builds its live NPC list from world state. The next phase-1 change must pair each observer's native packet with its SET_ACTIVE_WORLD, SET_NPC_UPDATE_ORIGIN and rebuild base, replay the relay alongside the decoder, then switch the browser to frame application. The decoder currently covers the V6 fields emitted by Python_RS. No live two-client visual comparison has been made for this increment.
