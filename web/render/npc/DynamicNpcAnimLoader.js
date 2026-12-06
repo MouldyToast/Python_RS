@@ -2,7 +2,7 @@ import { animationModel, copyAnimated } from "../../rs/model/ModelAnimation.js";
 import { animateFrame } from "../../rs/model/seq/FrameInterpolation.js";
 import { decodeSeqFrame } from "../../rs/model/seq/SeqFrameLoader.js";
 import { SkeletalSeq } from "../../rs/model/skeletal/SkeletalSeq.js";
-import { actorGeometry } from "../../scene_geometry.js";
+import { buildNpcGeometry } from "../buffer/SceneBuffer.js";
 
 // Cache archive requests per worker so different NPC appearances can share frames.
 function archiveLoader(directory, capacity, decode) {
@@ -26,7 +26,8 @@ function archiveLoader(directory, capacity, decode) {
 }
 
 export class DynamicNpcAnimLoader {
-    constructor(native) {
+    constructor(native, transparentTextures) {
+        this.transparentTextures = transparentTextures;
         this.native = native;
     }
     frames = archiveLoader("frames", 128, record => record);
@@ -54,6 +55,6 @@ export class DynamicNpcAnimLoader {
             else animateFrame(pose, frame);
             return pose.finish();
         });
-        return actorGeometry(meshes, model.scale, undefined, { ...model, restMeshes: model.meshes });
+        return buildNpcGeometry(meshes, model.scale, { ...model, restMeshes: model.meshes }, this.transparentTextures);
     }
 }

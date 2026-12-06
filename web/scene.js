@@ -61,6 +61,7 @@ flat out lowp int packedHsl;
 out vec2 uv;
 flat out float layer;
 flat out float opacity;
+flat out float alphaCutOff;
 void main() {
     vec3 position = point;
     if (actorKind == 1 && playerPoseRow >= 0 && vertexLabel > 0.5) {
@@ -121,10 +122,13 @@ void main() {
     // Multiplying both terms by clip W gives screen-linear HSL after division.
     hslScreen = vec2(-1.0 - shade.r, 1.0) * gl_Position.w;
     uv = texCoord;
+    alphaCutOff = 0.5;
     if (layer >= 0.0) {
         int textureIndex = int(layer);
         vec4 rates = textureScrolls[textureIndex / 2];
-        uv += (textureIndex % 2 == 0 ? rates.xy : rates.zw) * texturePhase;
+        vec2 scroll = textureIndex % 2 == 0 ? rates.xy : rates.zw;
+        if (any(notEqual(scroll, vec2(0.0)))) alphaCutOff = 0.1;
+        uv += scroll * texturePhase;
     }
 }`;
 
@@ -136,6 +140,7 @@ flat in lowp int packedHsl;
 in vec2 uv;
 flat in float layer;
 flat in float opacity;
+flat in float alphaCutOff;
 uniform highp sampler2DArray textures;
 uniform highp sampler2DArray foliageTextures;
 uniform float foliageLayer;
@@ -156,6 +161,7 @@ void main() {
     if (opacity <= 0.0 || (actorAlphaPass == 1 && opacity < 1.0) ||
         (actorAlphaPass == 2 && opacity >= 1.0)) discard;
     if (layer < 0.0) {
+        if (actorAlphaPass == 3 && opacity < 0.01) discard;
         vec3 rgb = packedHsl == 1 ? hslToRgb(int(hslScreen.x / hslScreen.y + 0.02)) : shade;
         pixel = vec4(rgb, opacity);
     } else {
@@ -163,8 +169,8 @@ void main() {
         vec4 texel = layer == foliageLayer
             ? textureGrad(foliageTextures, vec3(uv, layer), uvDx, uvDy)
             : textureGrad(textures, vec3(uv, layer), uvDx, uvDy);
-        if (texel.a < 0.5) discard;
-        pixel = vec4(texel.rgb * shade / texel.a, opacity);
+        if (texel.a < (actorAlphaPass == 3 ? alphaCutOff : 0.5)) discard;
+        pixel = vec4(texel.rgb * shade / texel.a, actorAlphaPass == 3 ? texel.a * opacity : opacity);
     }
 }`;
 
@@ -204,7 +210,7 @@ export async function prepareSceneClient(canvas, report) {
             manifest.source === "cache" ? readJson("/scene/player/sequence-archive.json") : undefined,
             manifest.source === "cache" ? readJson("/scene/player/animation-indices.json") : undefined,
         ]);
-        await worker.initCache(indices);
+        await worker.initCache(indices, [], manifest.transparentTextureIds);
         animationIndices = indices;
         cacheAnimationLoaders = indices && createCacheAnimationLoaders(indices);
         seqTypeLoader = records && new ArchiveSeqTypeLoader(records);
@@ -224,7 +230,7 @@ export async function loadScene(canvas, position, signal, sceneryVars = {}) {
     const z = Math.floor(position.z / 64);
     const manifest = clientManifest;
     const worker = startupWorker ?? createSceneWorker(signal);
-    if (!startupWorker) await worker.initCache(animationIndices);
+    if (!startupWorker) await worker.initCache(animationIndices, [], manifest.transparentTextureIds);
     startupWorker = undefined;
     async function readSquare(mx, mz, required = false, requestSignal) {
         const entry = manifest.squares?.[`${mx},${mz}`];
@@ -461,8 +467,8 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
         return layout;
     }
 
-    function uploadActor(buffer, geometry, labels) {
-        actorBufferBounds.set(buffer, actorBounds(geometry));
+    function uploadActor(buffer, geometry, labels, opaqueEnd) {
+        actorBufferBounds.set(buffer, { ...actorBounds(geometry), opaqueEnd });
         upload(buffer, geometry);
         if (labels) {
             const labelBuffer = gl.createBuffer();
@@ -667,10 +673,10 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
     const npcPoses = createNpcPoseCache({
         worker, isActive: () => !disposed && !signal.aborted,
         isVisible: type => visibleNpcTypes.has(type), getEntry: type => npcMeshes.get(type),
-        uploadPose(geometry) {
+        uploadPose(geometry, opaqueEnd) {
             const buffer = gl.createBuffer();
             try {
-                uploadActor(buffer, geometry);
+                uploadActor(buffer, geometry, undefined, opaqueEnd);
             } catch (error) {
                 gl.deleteBuffer(buffer);
                 throw error;
@@ -701,6 +707,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
     const playerRenderer = createPlayerRenderer({
         worker, signal, seqTypeLoader, cacheAnimationLoaders, textureSize, defaultPlayer: { buffer: avatarBuffer, count: avatar.length },
         createBuffer: () => gl.createBuffer(), uploadActor, releaseBuffer,
+        transparentTextures: new Set(clientManifest.transparentTextureIds),
         assignMaterial, uploadMaterials, poseTexture, scheduleDraw, getResidentNpcMovement: npcPoses.getResident,
     });
 
@@ -749,24 +756,25 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
         }
 
         function drawPose(layout, first) {
-            const opaqueEnd = first === npcMesh?.buffer ? npcMesh.opaqueEnd : undefined;
-            const splitAlpha = actorBufferBounds.get(first).hasAlpha;
+            const bounds = actorBufferBounds.get(first);
+            const opaqueEnd = first === npcMesh?.buffer ? npcMesh.opaqueEnd : bounds.opaqueEnd;
+            const splitAlpha = opaqueEnd === undefined ? bounds.hasAlpha : opaqueEnd < count;
             if (splitAlpha) {
                 const matrix = view.matrix;
                 const depth = matrix[3] * offset[0] + matrix[7] * offset[1] + matrix[11] * offset[2];
                 translucentDraws.push({
-                    depth,
+                    depth, writeDepth: !!npcMesh,
                     draw() {
                         gl.uniform3f(offsetUniform, ...offset);
                         gl.uniform2f(facingUniform, Math.cos(heading), Math.sin(heading));
-                        gl.uniform1i(actorAlphaPassUniform, 2);
+                        gl.uniform1i(actorAlphaPassUniform, opaqueEnd === undefined ? 2 : 3);
                         drawGroundedPose(layout, opaqueEnd ?? 0);
                         gl.uniform1i(actorAlphaPassUniform, 0);
                     },
                 });
             }
             if (alphaOnly || opaqueEnd === 0) return;
-            if (splitAlpha) gl.uniform1i(actorAlphaPassUniform, 1);
+            if (splitAlpha && opaqueEnd === undefined) gl.uniform1i(actorAlphaPassUniform, 1);
             drawGroundedPose(layout, 0, opaqueEnd ?? count);
             if (splitAlpha) gl.uniform1i(actorAlphaPassUniform, 0);
         }
@@ -1092,7 +1100,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
             gl.enable(gl.BLEND);
             gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
             let cullBackFaces = false;
-            for (const { buffer, offsetX, offsetZ, start, count, draw } of translucentDraws) {
+            for (const { buffer, offsetX, offsetZ, start, count, draw, writeDepth } of translucentDraws) {
                 const scenery = draw === undefined;
                 if (scenery !== cullBackFaces) {
                     if (scenery) gl.enable(gl.CULL_FACE);
@@ -1100,7 +1108,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
                     cullBackFaces = scenery;
                 }
                 if (draw) {
-                    gl.depthMask(false);
+                    gl.depthMask(!!writeDepth);
                     draw();
                     gl.depthMask(true);
                 } else {

@@ -39,7 +39,8 @@ function rendererFixture(poseTexture) {
         },
         signal: new AbortController().signal,
         textureSize: 128, defaultPlayer, createBuffer: () => `mesh-${uploads.length}`,
-        uploadActor: (buffer, geometry, labels) => uploads.push({ buffer, geometry, labels }),
+        uploadActor: (buffer, geometry, labels, opaqueEnd) => uploads.push({ buffer, geometry, labels, opaqueEnd }),
+        transparentTextures: new Set([1]),
         releaseBuffer: buffer => released.push(buffer),
         assignMaterial: () => 5, uploadMaterials() {}, scheduleDraw() {}, poseTexture,
     });
@@ -308,6 +309,8 @@ test("ordinary NPC combat poses belong to the attacking instance and expire afte
     advance(40);
     assert.ok(renderer.npcActions.getFrameGeometry(attacker, 40));
     assert.notDeepEqual(uploads[1].geometry, uploads[0].geometry);
+    assert.equal(uploads[0].opaqueEnd, 0);
+    assert.equal(uploads[1].opaqueEnd, 0);
     assert.equal(renderer.npcActions.getFrameGeometry(idle, 40), undefined);
     advance(200);
     assert.equal(renderer.npcActions.getFrameGeometry(attacker, 200), undefined);

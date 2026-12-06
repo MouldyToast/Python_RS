@@ -95,6 +95,7 @@ ASSETS = {
     "/render/loader/SdMapDataLoader.js": ("render/loader/SdMapDataLoader.js", "text/javascript; charset=utf-8"),
     "/render/player/PlayerDrawBatch.js": ("render/player/PlayerDrawBatch.js", "text/javascript; charset=utf-8"),
     "/render/player/PlayerPoseTexture.js": ("render/player/PlayerPoseTexture.js", "text/javascript; charset=utf-8"),
+    "/render/buffer/SceneBuffer.js": ("render/buffer/SceneBuffer.js", "text/javascript; charset=utf-8"),
     "/render/buffer/VertexBuffer.js": ("render/buffer/VertexBuffer.js", "text/javascript; charset=utf-8"),
     "/render/player/LabelPose.js": ("render/player/LabelPose.js", "text/javascript; charset=utf-8"),
     "/render/render/anim/npc2.js": ("render/render/anim/npc2.js", "text/javascript; charset=utf-8"),
@@ -495,7 +496,8 @@ class CacheScenes:
                 varps.add(multiloc["varp"])
         self.scenery_selectors = sorted(varbits), sorted(varps)
         self.manifest = json.dumps({"schema": SCHEMA, "revision": REVISION,
-                                    "cache": CACHE_ID, "source": "cache"})
+                                    "cache": CACHE_ID, "source": "cache",
+                                    "transparentTextureIds": self.builder.transparent_texture_ids})
         self.worker_state = local()
         self.build_slots = asyncio.Semaphore(workers)
         self.inflight = {}

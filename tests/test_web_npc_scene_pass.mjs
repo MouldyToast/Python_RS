@@ -7,7 +7,7 @@ test("a cancelled scene pass yields its worker to NPC poses", async () => {
     const state = {
         scenePasses: 0,
         actors: new Map([[1, {}]]),
-        npcAnimLoader: { loadSequenceFrame: async () => ({}), getFrameGeometry: async () => new Float32Array(3) },
+        npcAnimLoader: { loadSequenceFrame: async () => ({}), getFrameGeometry: async () => ({geometry: new Float32Array(3), opaqueEnd: 3}) },
     };
     const job = new NpcPoseJob(state);
     const payload = { actor: 1, type: 2790, indices: [0], frameIds: [42] };
@@ -35,7 +35,7 @@ test("a cold pose loads its frame before the model and waits for textured materi
                 assert.equal(loaded.id, id);
                 assert.equal(model.layers.get(8), 2);
                 events.push("geometry");
-                return new Float32Array(27);
+                return {geometry: new Float32Array(27), opaqueEnd: 27};
             },
         },
     });

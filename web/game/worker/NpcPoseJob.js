@@ -30,8 +30,10 @@ export class NpcPoseJob {
             return {needsMaterials: true};
         }
         if (layers) model.layers = layers;
-        const result = await Promise.all(indices.map(async (index, i) =>
-            [index, await loader.getFrameGeometry(model, frameIds[i], skeletalId, frames[i])]));
+        const result = await Promise.all(indices.map(async (index, i) => {
+            const {geometry, opaqueEnd} = await loader.getFrameGeometry(model, frameIds[i], skeletalId, frames[i]);
+            return [index, geometry, opaqueEnd];
+        }));
         return this.disposed ? undefined : result;
     }
 

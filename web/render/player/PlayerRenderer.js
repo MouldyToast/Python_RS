@@ -5,6 +5,7 @@ import { createPlayerAnimController } from "../../game/PlayerAnimController.js";
 import { animationModel, copyAnimated } from "../../rs/model/ModelAnimation.js";
 import { animateFrame, animateInterleavedFrames } from "../../rs/model/seq/FrameInterpolation.js";
 import { createPlayerSequenceLoaders } from "../../rs/model/seq/SeqFrameLoader.js";
+import { buildNpcGeometry } from "../buffer/SceneBuffer.js";
 import { actorGeometry } from "../../scene_geometry.js";
 import { LabelPose, LabelRig, restMeshLabels } from "./LabelPose.js";
 
@@ -15,7 +16,7 @@ const POSE_CACHE_BYTES = 16 * 1024 * 1024;
 
 export function createPlayerRenderer({
     worker, signal, seqTypeLoader: archiveSeqTypeLoader, cacheAnimationLoaders, textureSize, defaultPlayer, createBuffer, uploadActor, releaseBuffer,
-    assignMaterial, uploadMaterials, poseTexture, scheduleDraw, getResidentNpcMovement,
+    assignMaterial, uploadMaterials, poseTexture, scheduleDraw, getResidentNpcMovement, transparentTextures,
 }) {
     const appearanceBaseCache = new Map();
     const sampledAppearance = new Map();
@@ -29,10 +30,10 @@ export function createPlayerRenderer({
     const npcActions = createNpcActionRenderer(ensureBaseForAppearance, drawGroup, dynamicUpdateBuffersFor, key => geometryCache.get(key) ?? getResidentNpcMovement?.(key));
     const animationController = createPlayerAnimController(seqTypeLoader);
 
-    function uploadGeometry(geometry, labels) {
+    function uploadGeometry(geometry, labels, opaqueEnd) {
         const buffer = createBuffer();
         try {
-            uploadActor(buffer, geometry, labels);
+            uploadActor(buffer, geometry, labels, opaqueEnd);
         } catch (error) {
             releaseBuffer(buffer);
             throw error;
@@ -83,10 +84,13 @@ export function createPlayerRenderer({
             const models = meshes.map(animationModel);
             // At the pinned TSPS revision Model.calculateBounds() leaves xMid/zMid
             // unset, so both centre offsets used by PlayerRenderer are zero.
-            const rig = models.length === 1 ? LabelRig.of(models[0]) : undefined;
+            const rig = !npcAction && models.length === 1 ? LabelRig.of(models[0]) : undefined;
             const labels = rig && restMeshLabels(meshes);
             const scale = npcAction ? model.scale : undefined;
-            entry.base = { ...uploadGeometry(actorGeometry(meshes, scale, undefined, { layers, ...lighting }), labels),
+            const options = {layers, ...lighting};
+            const frame = npcAction ? buildNpcGeometry(meshes, scale, options, transparentTextures)
+                : {geometry: actorGeometry(meshes, scale, undefined, options)};
+            entry.base = { ...uploadGeometry(frame.geometry, labels, frame.opaqueEnd),
                 scale,
                 appearance: key, models, layers, rig, lighting };
             scheduleDraw();
@@ -228,9 +232,11 @@ export function createPlayerRenderer({
             }
             return animated.finish();
         });
-        const geometry = actorGeometry(meshes, base.scale, undefined,
-            { ...base.lighting, layers: base.layers, restMeshes: base.models.map(model => model.mesh) });
-        const pose = { ...uploadGeometry(geometry), appearance: base.appearance, bytes: geometry.byteLength };
+        const options = { ...base.lighting, layers: base.layers, restMeshes: base.models.map(model => model.mesh) };
+        const {geometry, opaqueEnd} = base.appearance.startsWith("action-")
+            ? buildNpcGeometry(meshes, base.scale, options, transparentTextures)
+            : {geometry: actorGeometry(meshes, base.scale, undefined, options)};
+        const pose = { ...uploadGeometry(geometry, undefined, opaqueEnd), appearance: base.appearance, bytes: geometry.byteLength };
         geometryCache.set(key, pose);
         geometryBytes += pose.bytes;
         return pose;

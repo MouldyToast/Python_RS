@@ -111,3 +111,25 @@ test("populated terrain returns static opaque and alpha ranges and isolates fail
     assert.deepEqual(message.result.npcModels.get(2), {skipped: true});
 
 });
+
+test("NPC alpha draws sort original face priorities, include texture alpha and preserve ties", async () => {
+    const {buildNpcGeometry} = await import("../web/render/buffer/SceneBuffer.js");
+    const mesh = {
+        vertices: [], faces: [], facePriorities: [9, 2, 8, 7, 8, 0],
+        faceOpacities: {0: 128, 3: 128, 4: 128, 5: 0},
+        materials: {1: [17, 3, 4, 5], 2: [18, 6, 7, 8]},
+    };
+    for (let i = 0; i < 6; i++) {
+        mesh.vertices.push(i * 128, 0, 0, i * 128, -128, 0, i * 128, 0, 128);
+        mesh.faces.push(i * 3, i * 3 + 1, i * 3 + 2, 100);
+    }
+    const layers = new Map([[17, 1], [18, 2]]);
+    const pose = {...mesh, faceOpacities: {...mesh.faceOpacities, 1: 64}};
+    for (const [sample, end, expected] of [
+        [mesh, 27, [1, 3, 2, 4, 0]], [pose, 0, [1, 3, 2, 4, 0]],
+    ]) {
+        const {geometry, opaqueEnd} = buildNpcGeometry([sample], undefined, {layers, restMeshes: [mesh]}, new Set([18]));
+        assert.equal(opaqueEnd, end);
+        assert.deepEqual(Array.from(geometry).filter((_, i) => i % 27 === 0), expected);
+    }
+});

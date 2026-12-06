@@ -5,8 +5,9 @@ import { IndexModelLoader } from "../../rs/model/ModelLoader.js";
 import { NpcModelLoader } from "../../rs/config/npctype/NpcModelLoader.js";
 import { createCacheAnimationLoaders } from "../../rs/model/seq/SeqFrameLoader.js";
 import { DynamicNpcAnimLoader } from "../../render/npc/DynamicNpcAnimLoader.js";
-import { addNpcStaticFrame, squareNpcInstances, loadHeightMapTextureData } from "../../render/loader/SdMapDataLoader.js";
-import { actorGeometry, makeGeometry, sceneryOrientations, squareHeight } from "../../scene_geometry.js";
+import { buildNpcGeometry } from "../../render/buffer/SceneBuffer.js";
+import { squareNpcInstances, loadHeightMapTextureData } from "../../render/loader/SdMapDataLoader.js";
+import { makeGeometry, sceneryOrientations, squareHeight } from "../../scene_geometry.js";
 import { createTerrainCache, terrainCacheKey } from "../../terrain_cache.js";
 
 function textureLevels(data, size) {
@@ -65,6 +66,7 @@ function decodePose(pose, encoding) {
 let npcAnimLoader = new DynamicNpcAnimLoader();
 
 let npcModelLoader;
+let transparentTextures = new Set();
 const actorTextures = new GroupCache(async id => {
     const response = await fetch(`/scene/npc/texture/${id}.json`);
     if (!response.ok) throw new Error(`NPC texture ${id}: ${response.status}`);
@@ -103,7 +105,7 @@ async function buildNpcStaticModel(type, actor, textureSize, layers, transfer, s
     const needsLayers = textures.some(([id]) => !layers?.has(id));
     if (!needsLayers) {
         model.layers = layers;
-        Object.assign(result, addNpcStaticFrame(actorGeometry(model.meshes, model.scale, undefined, model)));
+        Object.assign(result, buildNpcGeometry(model.meshes, model.scale, model, transparentTextures));
         transfer.push(result.geometry.buffer);
     }
     if (actor !== undefined && (model.animated || needsLayers)) actors.set(actor, model);
@@ -217,20 +219,21 @@ const workerState = {actors, readNpcModel, scenePasses: 0,
     get npcAnimLoader() { return npcAnimLoader; }};
 let npcPoses = new NpcPoseJob(workerState);
 
-function initWorker(cache, instances) {
+function initWorker(cache, instances, textureIds) {
+    transparentTextures = new Set(textureIds);
     for (const build of mapBuilds.values()) build.abort();
     actors.clear();
     npcPoses.dispose();
     npcPoses = new NpcPoseJob(workerState);
     sceneryTracks.clear();
     npcInstances = instances;
-    npcAnimLoader = new DynamicNpcAnimLoader(cache ? createCacheAnimationLoaders(cache) : undefined);
+    npcAnimLoader = new DynamicNpcAnimLoader(cache ? createCacheAnimationLoaders(cache) : undefined, transparentTextures);
     npcModelLoader = cache ? new NpcModelLoader(new IndexModelLoader(new CacheIndex(7, cache[7]))) : undefined;
 }
 
 const worker = {
     cancelLoad(id) { mapBuilds.get(id)?.abort(); },
-    initCache(cache, instances) { initWorker(cache, instances); },
+    initCache(cache, instances, textureIds) { initWorker(cache, instances, textureIds); },
     setNpcInstances(instances) { npcInstances = instances; },
 
     async loadNpcPose(payload) {
@@ -327,7 +330,7 @@ const worker = {
             const model = actors.get(payload.actor) ?? await readNpcModel(payload.type, false);
             if (!model) throw new Error("NPC bind model is unavailable.");
             model.layers = payload.layers;
-            result = addNpcStaticFrame(actorGeometry(model.meshes, model.scale, undefined, model));
+            result = buildNpcGeometry(model.meshes, model.scale, model, transparentTextures);
             transfer = [result.geometry.buffer];
             if (!model.animated) actors.delete(payload.actor);
         } else if (operation === "square") {
@@ -354,7 +357,7 @@ self.onmessage = async ({data: {id, operation, payload}}) => {
     try {
         let reply;
         switch (operation) {
-            case "initCache": worker.initCache(payload.cache, payload.npcInstances); break;
+            case "initCache": worker.initCache(payload.cache, payload.npcInstances, payload.transparentTextureIds); break;
             case "setNpcInstances": worker.setNpcInstances(payload); break;
             case "loadNpcPose": reply = await worker.loadNpcPose(payload); break;
             case "load": {

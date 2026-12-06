@@ -99,7 +99,7 @@ async def observe(route):
                 attempt.workerGroupResponses = geometries?.cacheGroups;
             }
             """ + token)
-        token = "const buffer = uploadPose(geometry);"
+        token = "const buffer = uploadPose(geometry, opaqueEnd);"
         source = instrument(source, token, "const returned = performance.now(); " + token + """
             if (tracing) {
                 probe.firstUpload ??= performance.now();

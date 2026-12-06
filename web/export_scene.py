@@ -215,6 +215,7 @@ class SceneBuilder:
         self.loc_defs = read_group(cache, 2, config_index, 6)
         self.avatar = default_avatar(cache, config_index)
         self.texture_defs = read_group(cache, 9, ArchiveIndex.parse(cache, 9), 0)
+        self.transparent_texture_ids = [i for i, definition in self.texture_defs.items() if not definition[4]]
         self.sprite_index = ArchiveIndex.parse(cache, 8)
         self._reset_caches()
 
@@ -455,7 +456,8 @@ def export(cache_dir, output, squares):
             temporary.write_bytes(data)
             temporary.replace(output / name)
             entries[f"{mx},{mz}"] = {"file": name, "sha256": digest}
-        manifest = {"schema": SCHEMA, "revision": REVISION, "cache": CACHE_ID, "squares": entries}
+        manifest = {"schema": SCHEMA, "revision": REVISION, "cache": CACHE_ID, "squares": entries,
+                    "transparentTextureIds": builder.transparent_texture_ids}
         temporary = output / ".manifest.tmp"
         temporary.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
         temporary.replace(output / "manifest.json")
