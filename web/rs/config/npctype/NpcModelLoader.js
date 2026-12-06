@@ -3,8 +3,9 @@ import { ModelData } from "../../model/ModelData.js";
 
 // Adapt the merged cache model to the interleaved mesh used by actorGeometry.
 function actorMesh(model) {
-    const mesh = { vertices: [], faces: [], materials: {}, faceRenderLayers: {},
+    const mesh = { vertices: [], faces: [], materials: {},
         skins: [], boneWeights: [], faceSkins: [], faceAlphas: [] };
+    if (model.faceRenderPriorities) mesh.facePriorities = model.faceRenderPriorities;
     for (let i = 0; i < model.verticesCount; i++) {
         mesh.vertices.push(model.verticesX[i], model.verticesY[i], model.verticesZ[i]);
         mesh.skins.push(model.vertexSkins[i]);
@@ -32,7 +33,6 @@ function actorMesh(model) {
         mesh.faces.push(a, b, c, color);
         mesh.faceAlphas.push(transparency);
         mesh.faceSkins.push(model.faceSkins?.[i] ?? -1);
-        mesh.faceRenderLayers[i] = (model.faceRenderPriorities?.[i] ?? model.priority) & 255;
     }
     return mesh;
 }

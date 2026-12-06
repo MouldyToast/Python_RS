@@ -95,6 +95,7 @@ ASSETS = {
     "/render/loader/SdMapDataLoader.js": ("render/loader/SdMapDataLoader.js", "text/javascript; charset=utf-8"),
     "/render/player/PlayerDrawBatch.js": ("render/player/PlayerDrawBatch.js", "text/javascript; charset=utf-8"),
     "/render/player/PlayerPoseTexture.js": ("render/player/PlayerPoseTexture.js", "text/javascript; charset=utf-8"),
+    "/render/buffer/VertexBuffer.js": ("render/buffer/VertexBuffer.js", "text/javascript; charset=utf-8"),
     "/render/player/LabelPose.js": ("render/player/LabelPose.js", "text/javascript; charset=utf-8"),
     "/render/render/anim/npc2.js": ("render/render/anim/npc2.js", "text/javascript; charset=utf-8"),
     "/render/render/textures/setup.js": ("render/render/textures/setup.js", "text/javascript; charset=utf-8"),

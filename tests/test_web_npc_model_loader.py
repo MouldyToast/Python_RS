@@ -35,7 +35,7 @@ class NpcModelTests(unittest.TestCase):
         self.assertEqual(base["faces"], [0, 1, 2, 14, 0, 3, 2, 14])
         self.assertEqual(base["skins"], [1, 1, 1, 2])
         self.assertEqual(base["materials"], {0: [9, 0, 1, 2], 1: [9, 0, 3, 2]})
-        self.assertEqual(base["faceRenderLayers"], {0: 1, 1: 2})
+        self.assertEqual(base["facePriorities"], {0: 1, 1: 2})
         with patch("web.rs.config.npctype.NpcModelLoader.load_mesh",
                    side_effect=[part(None, 1, include_skins=True), ValueError("missing model")]):
             with self.assertRaisesRegex(ValueError, "missing model"):

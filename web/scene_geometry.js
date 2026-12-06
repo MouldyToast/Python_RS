@@ -1,3 +1,4 @@
+import { compressPriority } from "./render/buffer/VertexBuffer.js";
 import { sceneryModelLights } from "./rs/model/SceneryLighting.js";
 import { mergeSceneNormals, scenerySharesNormals } from "./rs/scene/SceneNormals.js";
 import { TILE_FACES } from "./floor.js";
@@ -521,8 +522,9 @@ export function actorGeometry(meshes, scale = [128, 128], recolor = {}, {
             const opacity = mesh.faceOpacities?.[i / 4] ?? 255;
             const face = i / 4;
             const cachePriority = rest.facePriorities ? rest.facePriorities[face] ?? 0 : rest.priority ?? 0;
-            const priority = rest.faceRenderLayers?.[face] ?? rest.renderLayer ??
-                (mergedFacePriorities ? cachePriority : 0);
+            const renderLayer = rest.faceRenderLayers?.[face] ?? rest.renderLayer;
+            const priority = renderLayer === undefined ? compressPriority(mergedFacePriorities ? cachePriority : 0)
+                : Math.max(0, Math.min(7, renderLayer));
             const definition = rest.materials?.[face];
             const layer = definition ? layers?.get(definition[0]) ?? -1 : -1;
             const material = layer + (priority & 7) / 8 + (255 - opacity) / 2048;

@@ -19,7 +19,7 @@ test("actor render layers survive pose changes without turning opaque faces tran
     const rest = { vertices: [0, 0, 0, 128, 0, 0, 0, 0, 128], faces: [0, 1, 2, 740],
         facePriorities: { 0: 5 } };
     const npc = actorGeometry([rest]);
-    assert.equal(npc[8], -1 + 5 / 8);
+    assert.equal(npc[8], -1 + 4 / 8);
     const player = { ...rest, renderLayer: 7, faceRenderLayers: { 0: 0 } };
     assert.equal(actorGeometry([player])[8], -1);
     const pose = { ...rest, faceOpacities: { 0: 127 } };
@@ -35,7 +35,7 @@ test("fixed NPC model priorities become face priorities when merged models diffe
     const base = { vertices: [0, 0, 0, 128, 0, 0, 0, 0, 128], faces: [0, 1, 2, 740] };
     const upper = { ...base, priority: 6 };
     assert.equal(actorGeometry([upper])[8], -1);
-    assert.equal(actorGeometry([base, upper])[27 + 8], -1 + 6 / 8);
+    assert.equal(actorGeometry([base, upper])[27 + 8], -1 + 5 / 8);
 });
 
 test("ordinary NPC resize truncates posed cache coordinates before conversion to scene units", () => {
@@ -46,4 +46,15 @@ test("ordinary NPC resize truncates posed cache coordinates before conversion to
 
     const fractional = { ...mesh, vertices: mesh.vertices.map(v => v + 0.5) };
     assert.equal(actorGeometry([fractional])[0] * 128, 19.5);
+});
+
+test("NPC cache priorities retain their ordering through all twelve bands on bind and posed geometry", () => {
+    const mesh = {vertices: [0, 0, 0, 128, 0, 0, 0, 128, 0],
+        faces: Array.from({length: 12}, () => [0, 1, 2, 740]).flat(),
+        facePriorities: Array.from({length: 12}, (_, face) => face)};
+    const expected = [0, 1, 2, 3, 4, 4, 5, 5, 6, 6, 7, 7];
+    for (const pose of [mesh, {...mesh, vertices: mesh.vertices.map(v => v + 1)}]) {
+        const draw = actorGeometry([pose], undefined, undefined, {restMeshes: [mesh]});
+        assert.deepEqual(expected.map((_, i) => (draw[27 * i + 8] + 1) * 8), expected);
+    }
 });

@@ -190,9 +190,13 @@ def apply_torso_layers(meshes, torso):
         mesh["faceRenderLayers"] = {face: remapped[priority] for face, priority in priorities.items()}
 
 
-def merge_player_meshes(meshes, *, include_skins):
+def merge_player_meshes(meshes, *, include_skins, authored_layers=True):
     """Keep each face's render layer while welding exact bind-space vertices."""
-    merged = {"vertices": [], "faces": [], "materials": {}, "faceRenderLayers": {}}
+    merged = {"vertices": [], "faces": [], "materials": {}}
+    if authored_layers:
+        merged["faceRenderLayers"] = {}
+    elif any("facePriorities" in part for part in meshes) or len({part.get("priority", 0) for part in meshes}) > 1:
+        merged["facePriorities"] = {}
     per_face = ("flatFaces", "hiddenFaces", "faceOpacities")
     by_position = {}
     if include_skins:
@@ -218,8 +222,11 @@ def merge_player_meshes(meshes, *, include_skins):
         for i in range(0, len(faces), 4):
             face = i // 4
             merged["faces"].extend((*map(copy_vertex, faces[i:i + 3]), faces[i + 3]))
-            merged["faceRenderLayers"][first + face] = mesh.get("faceRenderLayers", {}).get(
-                face, mesh.get("renderLayer", 0))
+            if authored_layers:
+                merged["faceRenderLayers"][first + face] = mesh.get("faceRenderLayers", {}).get(
+                    face, mesh.get("renderLayer", 0))
+            elif "facePriorities" in merged:
+                merged["facePriorities"][first + face] = mesh.get("facePriorities", {}).get(face, mesh.get("priority", 0))
             for field in per_face:
                 value = mesh.get(field, {}).get(face)
                 if value is not None:
