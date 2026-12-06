@@ -1,3 +1,4 @@
+import { SpriteTextureLoader } from "../../rs/texture/SpriteTextureLoader.js";
 import { LocModelLoader } from "../../rs/config/loctype/LocModelLoader.js";
 import { ArchiveLocTypeLoader } from "../../rs/config/loctype/LocTypeLoader.js";
 import { SceneBuilder } from "../../rs/scene/SceneBuilder.js";
@@ -15,7 +16,8 @@ import { makeGeometry, sceneryOrientations, squareHeight } from "../../scene_geo
 import { createTerrainCache, terrainCacheKey } from "../../terrain_cache.js";
 
 function textureLevels(data, size) {
-    const rgba = Uint8Array.from(atob(data), value => value.charCodeAt(0));
+    // Mip preparation mutates and transfers its input. Keep the cached layer reusable.
+    const rgba = data instanceof Uint8Array ? data.slice() : Uint8Array.from(atob(data), value => value.charCodeAt(0));
     // Mipmaps blend transparent texels, so upload premultiplied colours.
     for (let i = 0; i < rgba.length; i += 4) {
         const alpha = rgba[i + 3] / 255;
@@ -71,11 +73,7 @@ let npcAnimLoader = new DynamicNpcAnimLoader();
 
 let npcModelLoader;
 let transparentTextures = new Set();
-const actorTextures = new GroupCache(async id => {
-    const response = await fetch(`/scene/npc/texture/${id}.json`);
-    if (!response.ok) throw new Error(`NPC texture ${id}: ${response.status}`);
-    return response.json();
-}, 64);
+let actorTextures;
 
 async function readNpcModel(type, withTextures = true) {
     if (npcModelLoader) {
@@ -84,9 +82,10 @@ async function readNpcModel(type, withTextures = true) {
         const textures = {}, textureScrolls = {};
         if (withTextures) {
             const ids = new Set(Object.values(model.meshes[0].materials).map(material => material[0]));
-            for (const record of await Promise.all(Array.from(ids, id => actorTextures.get(id)))) {
-                Object.assign(textures, record.textures);
-                Object.assign(textureScrolls, record.textureScrolls);
+            for (const record of await Promise.all(Array.from(ids, id => actorTextures.getTexture(id)))) {
+                if (!record) continue;
+                textures[record.id] = record.rgba;
+                if (record.scroll.some(Boolean)) textureScrolls[record.id] = record.scroll;
             }
         }
         // Callers own their layer assignments and pose state.
@@ -243,6 +242,7 @@ function initWorker(cache, instances, textureIds) {
     }, 256);
     workerState.sceneBuilder = cache?.[5] && new SceneBuilder(new MapFileLoader(new CacheIndex(5, cache[5])), new ArchiveLocTypeLoader(), new LocModelLoader(modelLoader, { ...animationLoaders, seqTypeLoader }));
     npcAnimLoader = new DynamicNpcAnimLoader(animationLoaders, transparentTextures);
+    actorTextures = cache && new SpriteTextureLoader(new CacheIndex(9, cache[9]), new CacheIndex(8, cache[8]));
     npcModelLoader = cache ? new NpcModelLoader(modelLoader) : undefined;
 }
 

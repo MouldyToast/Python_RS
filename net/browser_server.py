@@ -60,6 +60,7 @@ ASSETS = {
     "/game/login/renderer/font.js": ("game/login/renderer/font.js", "text/javascript; charset=utf-8"),
     "/game/login/renderer/assets.js": ("game/login/renderer/assets.js", "text/javascript; charset=utf-8"),
     "/game/login/renderer/flames.js": ("game/login/renderer/flames.js", "text/javascript; charset=utf-8"),
+    "/rs/texture/SpriteTextureLoader.js": ("rs/texture/SpriteTextureLoader.js", "text/javascript; charset=utf-8"),
     "/rs/sprite/SpriteLoader.js": ("rs/sprite/SpriteLoader.js", "text/javascript; charset=utf-8"),
     "/game/login/LoginState.js": ("game/login/LoginState.js", "text/javascript; charset=utf-8"),
     "/network/serverConnection/login.js": ("network/serverConnection/login.js", "text/javascript; charset=utf-8"),
@@ -636,6 +637,10 @@ class CacheScenes:
         archives = self.animation_archives
         self.animation_indices = {0: archives.frame_index.group_file_ids, 1: archives.base_index.group_file_ids,
                                   5: self.builder.map_index.group_file_ids, 7: model_index.group_file_ids, 22: archives.skeletal_index.group_file_ids}
+        sprite_ids = {int.from_bytes(record[:2], "big") for record in self.builder.texture_defs.values()}
+        self.animation_indices[8] = {group: files for group, files in self.builder.sprite_index.group_file_ids.items()
+                                     if group in sprite_ids}
+        self.animation_indices[9] = {0: sorted(self.builder.texture_defs)}
         self.animation_index_data = lru_cache(maxsize=1)(lambda: encode(self.animation_indices))
         self.npc_definition = lru_cache(maxsize=256)(self._npc_definition)
         self.actor_texture = lru_cache(maxsize=64)(self._actor_texture)
@@ -1072,7 +1077,7 @@ class CacheScenes:
     async def respond(self, connection, request):
         url = urlsplit(request.path)
         path = url.path
-        group_match = re.fullmatch(r"/scene/cache/2777/(0|1|5|7|22)/([0-9]{1,10})\.bin", path)
+        group_match = re.fullmatch(r"/scene/cache/2777/(0|1|5|7|8|9|22)/([0-9]{1,10})\.bin", path)
         if path == "/scene/manifest.json":
             response = connection.respond(HTTPStatus.OK, self.manifest)
         else:

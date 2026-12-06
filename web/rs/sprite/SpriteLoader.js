@@ -1,5 +1,5 @@
-export function decodeIndexedSprites(data) {
-    const view = new DataView(data);
+export function decodeIndexedSprites(data, opaque = false) {
+    const view = ArrayBuffer.isView(data) ? new DataView(data.buffer, data.byteOffset, data.byteLength) : new DataView(data);
     if (view.byteLength < 7) throw new Error("Truncated sprite group.");
     const count = view.getUint16(view.byteLength - 2);
     const metadata = view.byteLength - 7 - count * 8;
@@ -10,7 +10,7 @@ export function decodeIndexedSprites(data) {
     const colors = view.getUint8(metadata + 4) + 1;
     const paletteStart = metadata - (colors - 1) * 3;
     if (!width || !height || paletteStart < count) throw new Error("Invalid sprite palette.");
-    const palette = new Uint8Array(data, paletteStart, (colors - 1) * 3);
+    const palette = new Uint8Array(view.buffer, view.byteOffset + paletteStart, (colors - 1) * 3);
     let offset = 0;
 
     return Array.from({ length: count }, (_, frame) => {
@@ -33,8 +33,13 @@ export function decodeIndexedSprites(data) {
                 const color = view.getUint8(offset + source);
                 if (color >= colors) throw new Error("Invalid sprite color.");
                 const target = (row * frameWidth + col) * 4;
-                if (color) pixels.set(palette.subarray((color - 1) * 3, color * 3), target);
-                pixels[target + 3] = hasAlpha ? view.getUint8(offset + size + source) : color ? 255 : 0;
+                if (color) {
+                    const base = (color - 1) * 3;
+                    pixels[target] = palette[base];
+                    pixels[target + 1] = palette[base + 1];
+                    pixels[target + 2] = palette[base + 2];
+                }
+                pixels[target + 3] = hasAlpha ? view.getUint8(offset + size + source) : (opaque || color) ? 255 : 0;
             }
         }
         offset = end;

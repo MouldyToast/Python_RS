@@ -14,6 +14,7 @@ from playwright.async_api import async_playwright
 
 from api.account.loader.account_loader import AccountLoader
 from engine.game.npc_world import NpcWorld
+from net.browser_server import CacheScenes
 from web.__main__ import run
 
 
@@ -229,6 +230,7 @@ async def observe(route):
                     }
                     if (visible && measure && elapsed < (probe.ms ?? Infinity)) {
                         probe.ms = elapsed;
+                        probe.textureLayers = [...(npcMesh?.layers ?? [])];
                         const timestamps = probe.buffers?.get(measuredBuffer);
                         if (probe.demand !== undefined) {
                             probe.stages = { drawBeforeBindModel: Number(drawBeforeBindModel),
@@ -298,7 +300,22 @@ async def profile(args):
         return load_account(loader, name)
 
     login = patch.object(AccountLoader, "load", load_at_boundary) if args.cross_square else nullcontext()
-    with patch.object(NpcWorld, "prepare_updates", prepare_updates), login:
+    texture_groups, legacy_textures = set(), set()
+    raw_group, json_texture = CacheScenes._animation_group, CacheScenes._actor_texture
+
+    def record_group(scenes, archive, group):
+        result = raw_group(scenes, archive, group)
+        if archive in (8, 9) and result:
+            texture_groups.add((archive, group))
+        return result
+
+    def record_texture(scenes, texture):
+        legacy_textures.add(texture)
+        return json_texture(scenes, texture)
+
+    with (patch.object(NpcWorld, "prepare_updates", prepare_updates), login,
+          patch.object(CacheScenes, "_animation_group", record_group),
+          patch.object(CacheScenes, "_actor_texture", record_texture)):
         server = asyncio.create_task(run(args.cache, args.port, None))
         try:
             async with async_playwright() as playwright:
@@ -342,6 +359,19 @@ async def profile(args):
                         async with asyncio.timeout(args.draw_timeout):
                             while (ms := await page.evaluate("window.poseProbe.ms")) is None:
                                 await asyncio.sleep(0.1)
+                        if args.lava_dragon:
+                            from api.cache.cache_store import ArchiveIndex, CacheStore
+                            from web.export_scene import read_group
+                            layers = await page.evaluate("window.poseProbe.textureLayers")
+                            store = CacheStore(args.cache)
+                            try:
+                                defs = read_group(store, 9, ArchiveIndex.parse(store, 9), 0)
+                            finally:
+                                store.close()
+                            required = {(8, int.from_bytes(defs[i][:2], "big")) for i, _ in layers} | {(9, 0)}
+                            if not layers or not required <= texture_groups or any(i in legacy_textures for i, _ in layers):
+                                raise AssertionError(f"Actor texture source mismatch: {layers}, {texture_groups}, {legacy_textures}")
+                            print(f"{trial} visible texture layers {layers}, raw groups {sorted(required)}", flush=True)
                         attempts = await page.evaluate("window.poseProbe.attempts?.slice(0, 10)")
                         demands = await page.evaluate("window.poseProbe.demands")
                         if demands:

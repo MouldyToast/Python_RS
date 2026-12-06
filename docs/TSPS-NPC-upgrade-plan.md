@@ -4,10 +4,20 @@ Use revision **243** and cache **2777**. Trace the caller and callee in pinned T
 
 ## In progress — instance scenes and NPC ownership
 
-**Next change.** Connect NPC overhead speech and interaction options to their browser consumers.
+**Next change.** Audit `web/cache_mesh.py` against the native worker model loader and pinned TSPS ModelData. Trace its live callers and compare geometry, UVs, skins, weights, priorities and alpha before switching a consumer. Resume NPC overhead speech and interaction options after the asset migration.
 
 - [ ] Extend static submission beyond opaque untextured faces of shape 10. Cover textured and translucent batches, other shapes, wall offsets and bridge visibility.
 - [ ] Complete destination overrides, dynamic location updates, floor collision and bridge linking. Check upper-plane surfaces, cutouts, picking, culling and footprints.
+
+### Actor texture migration
+
+Starting at `aea87235`, revision 243 and cache 2777. TSPS Dat2CacheLoaderFactory initializes SpriteTextureLoader with the texture and sprite indices. SpriteTextureLoader reads simplified definitions from archive 9 group 0 and normalizes the indexed sprite from archive 8. Python_RS now initializes this loader per RenderDataWorker cache lifetime. Native readNpcModel requests its typed RGBA layer and scroll vector. The worker copies that cached layer before premultiplication, mip generation and transferable buffer delivery. The renderer retains its existing texture-id assignments, scroll uniforms and opaque/alpha passes.
+
+All 216 layers matched Python's RGBA SHA-256 and scroll vectors, including the 94 transparent definitions. In one cache-resident replay of the full set, Python 3.12.16 took 810 ms for raw RGBA and Node 24.22.3 took 62 ms with the production loader. The inputs had already been read into memory. A worker message replay loaded Storm Cloud 488 (texture 17, sprite 463) and Lava dragon 6593 (texture 31, sprite 476). Repeated requests and terrain jobs for squares (50,50) and (51,50) reused cached groups. All eight transferred mip levels matched the cold results byte for byte. A separate Chromium capture isolated Storm Cloud in the instance, after replacement, after ordinary exit and on re-entry. Suppressing the actor changed 1,614 pixels after replacement and 1,587 after exit.
+
+The Chromium lava-dragon probe checks the actual visible idle and melee submissions, the assigned texture layer and the server's raw-group reads. It fails if the old actor texture endpoint supplies the target texture. Local paired runs at (3223,3218) measured packet-to-visible idle 3229.5 → 3540.0 ms and combat 287.4 → 97.8 ms. These single samples include pose scheduling. They do not establish a first-draw speedup.
+
+Python texture decoding still serves ordinary square export, instance floor materials in SdMapDataLoader, and server-composed actors (including worn-player equipment) in CacheScenes._encode_actor_model. The compatibility endpoint remains in use for instance terrain.
 
 ### NPC combat overlays
 
