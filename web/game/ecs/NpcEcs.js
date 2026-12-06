@@ -15,7 +15,7 @@ export class NpcEcs {
     applyNpcInfoFrame(frame, receivedAt, tick) {
         for (const id of frame.removals) this.actors.delete(id);
         for (const n of frame.spawns) {
-            const actor = this.actors.get(n.npcId) ?? {};
+            const actor = this.actors.get(n.npcId) ?? { interactionIndex: -1 };
             Object.assign(actor, { baseType: n.typeId, x: n.tileX, z: n.tileY,
                 exactMove: undefined, faceTile: undefined, faceAngle: undefined, instantFaceAngle: undefined,
                 spawn: frame.updateBlocks.get(n.npcId)?.exactMove ? actor.spawn ?? {} : {},

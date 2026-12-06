@@ -250,6 +250,64 @@ for (let i = 0; i < 2; i++) {
         subprocess.run(["node", "--input-type=module", "-e", script, json.dumps(packets)],
                        check=True, cwd=Path(__file__).resolve().parents[1])
 
+    def test_combat_lock_late_observer_and_release_follow_native_packets(self):
+        from api.combat.combat_commons.types import CombatState
+        from api.combat.combat_scripts.combat_nvp import npc_force_engage, clear_npc_player_combat
+
+        world = NpcWorld()
+        world._spawn(2790, 3200, 3200, 0)
+        npc = world.get(1)
+        npc.hp = npc.max_hp = 10
+        session = SimpleNamespace(player_index=2, username="target", combat=CombatState())
+        defs = SimpleNamespace(get=lambda _: SimpleNamespace(attackrate=4))
+        self.assertTrue(npc_force_engage(defs, session, npc, 0))
+        observers = [NpcInfoState(64), NpcInfoState(64)]
+        packets = []
+        for tick in range(4):
+            if tick == 2:
+                clear_npc_player_combat(npc, session.combat, 2)
+            snapshot = world.prepare_updates()
+            world.post_tick()
+            row = []
+            for observer, x in zip(observers, [3201, 3300 if tick == 0 else 3240]):
+                payload, prot = observer.encode_tick(x, 3200, 0, snapshot)
+                if tick == 2:
+                    self.assertTrue(payload.endswith(bytes.fromhex("08 98")))
+                row.append(dict(hex=payload.hex(), large=prot == ServerProt.NPC_INFO_LARGE_V6,
+                                localTileX=x, localTileY=3200, level=0))
+            packets.append(row)
+        script = """
+import assert from 'node:assert/strict';
+import {NpcUpdateDecoder} from './web/game/sync/NpcUpdateDecoder.js';
+import {NpcEcs} from './web/game/ecs/NpcEcs.js';
+import {moveNpc, updateNpcClient} from './web/game/movement/NpcClientTick.js';
+const ticks = JSON.parse(process.argv[1]);
+for (const observer of [0,1]) {
+    const decoder = new NpcUpdateDecoder(), ecs = new NpcEcs();
+    const target = {serverId:2, x:3201, z:3200, level:0};
+    const local = observer ? {serverId:3} : target;
+    const players = observer ? new Map([[2,target]]) : new Map();
+    let actor;
+    for (const [tick,row] of ticks.entries()) {
+        const packet = row[observer], now = tick * 600;
+        const frame = decoder.decode(Buffer.from(packet.hex,'hex'),packet);
+        const lock = frame.updateBlocks.get(1)?.faceEntity;
+        assert.equal(lock, tick === observer ? 65538 : tick === 2 ? -1 : undefined);
+        ecs.applyNpcInfoFrame(frame,now,tick);
+        if (tick < observer) continue;
+        const [next] = ecs.visibleNpcs([{id:1,baseType:2790,size:1,turnSpeed:32,level:0}],now);
+        actor = moveNpc(actor,next,now);
+        if (tick >= 2) target.x = 3199;
+        updateNpcClient(actor,local,players,new Map(),now + 600);
+        assert.equal(actor.interactionIndex,tick < 2 ? 65538 : -1);
+        assert.equal(actor.targetRot,1536);
+        assert.equal(actor.rotation,1536);
+    }
+}
+"""
+        subprocess.run(["node", "--input-type=module", "-e", script, json.dumps(packets)],
+                       check=True, cwd=Path(__file__).resolve().parents[1])
+
     def test_nested_observer_morph_and_missing_child(self):
         types = {1: NpcTypeData(1, multi_varbit=3, multi_npc=[2]),
                  2: NpcTypeData(2, multi_varp=4, multi_npc=[3, None, 1]),

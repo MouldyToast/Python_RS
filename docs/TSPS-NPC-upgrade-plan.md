@@ -1,10 +1,10 @@
 # Revision 243 WebGL actor upgrade plan
 
-**Next up is NPC target release for two observers.** Trace entity lock and reset through the client tick. Use revision 243 and cache 2777. Follow the pinned TSPS caller, callee, module ownership and execution order. TSPS `client/` corresponds to Python_RS `web/`. [Pinned TSPS source](https://github.com/RSPSApp/tsps/tree/50f1ef12fb128611b8d75fec26337095021cef22)
+**Next up is ordinary NPC teleport for two observers.** Trace the relocation producer, observer re-add and client path reset. Use revision 243 and cache 2777. Follow the pinned TSPS caller, callee, module ownership and execution order. TSPS `client/` corresponds to Python_RS `web/`. [Pinned TSPS source](https://github.com/RSPSApp/tsps/tree/50f1ef12fb128611b8d75fec26337095021cef22)
 
 ## NPC movement, instances and effects
 
-- [ ] **Movement and facing.** Compare `NpcMovementSync`, `NpcEcs` and `NpcClientTick`. Replay target release, teleport and morph footprint changes for both observers.
+- [ ] **Movement and facing.** Compare `NpcMovementSync`, `NpcEcs` and `NpcClientTick`. Replay teleport and morph footprint changes for both observers.
 - [ ] **Instance and world-view ownership.** Trace `NpcRenderTemplate`, `NpcInstanceFlushController` and frame consumers through instance entry/exit, rehoming, picking, culling and footprints. Verify removal and slot reuse without stale poses or effects. Ordinary root-square crossings and the root-world 6011 painter pass already have coverage.
 - [ ] **Extended update blocks.** Connect emitted hitsplats, headbars, overhead speech and interaction options to browser consumers. Use `OsrsClient.applyNpcBlocksBinary` to trace head icons, spot-animation slots, timed tint/fade, base-animation overrides, model/type customisation and world-view fields to actual revision-243 producers. Verify order, start/end cycles, clearing and observer visibility.
 
@@ -25,6 +25,12 @@ Python_RS now exposes `Npc.face_tile(x, z)` to server scripts. The prepared obse
 Pinned TSPS scripts call `NPC.exactMove`. The NPC moves to its destination immediately. `PlayerSession` sends offsets back to the origin, two client-cycle delays and a facing angle. A same-type teleport re-add preserves the observer slot. After movement sync, `OsrsClient` applies `NpcExactMove`, then `NpcEcs` clears old steps and advances the glide before ordinary path stepping.
 
 Python_RS exposes `NpcWorld.exact_move` so relocation also updates the zone index. The prepared snapshot carries the one-shot block to each observer. Revision 243 NPC_INFO mask `0x400` follows speech and precedes facing. The four signed offsets use p1, p1_alt1, p1_alt2 and p1_alt1. The start delay, end delay and rotation use p2_alt3, p2 and p2_alt3. The decoder anchors delays to the receiving client cycle. The packet-to-client test reproduces the pinned 5×5 four-tile glide with small and large packets, checking re-add identity, queue clearing, midpoint, facing and arrival after 30 cycles. An ECS test covers a delayed start and nonzero end offsets. These are client-state checks.
+
+### Verified combat target release
+
+Pinned TSPS `PlayerSession` supplies the NPC interaction index. `ClientProtocol.encodeNpcSync` sends an active lock on add and changes to each retained observer. `OsrsClient.applyNpcBlocksBinary` sets the ECS interaction index before `NpcClientTick` resolves the local or remote target. Python_RS previously supplied a late observer's combat target through browser metadata. NPC_INFO V6 now carries it from the prepared NPC snapshot, including for late observers. Explicit FACE requests retain priority.
+
+The packet-to-client regression uses `npc_force_engage` and `clear_npc_player_combat`. One observer is the target, the other enters range a tick later. Both turn east, receive the native FACE reset (mask 0x08, payload 0x98), and retain their heading when the released player moves west. The steady tick emits no additional lock.
 
 ## Broader dependencies
 

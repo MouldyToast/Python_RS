@@ -32,11 +32,13 @@ class NpcInfoState:
 
     def __init__(self, render_distance=RENDER_DISTANCE):
         self.high_res = []          # [npc_index] in client slot order
+        self.combat_targets = {}
         self.render_distance = render_distance
 
     def reset(self):
         """After REBUILD teleports etc. — next packet re-adds everything."""
         self.high_res = []
+        self.combat_targets.clear()
 
     # ------------------------------------------------------------------
     def encode_tick(self, player_x, player_z, player_level, npc_world):
@@ -79,6 +81,7 @@ class NpcInfoState:
         buf = JagBuf(capacity=64 + 8 * (len(self.high_res) + len(adds)))
         buf.init_bit_access()
 
+        combat_targets = {}
         ext_queue = []   # NPCs whose byte blocks follow, in flag order
 
         # --- high resolution block -------------------------------------
@@ -89,7 +92,13 @@ class NpcInfoState:
                 buf.p_bits(2, 3)
                 continue
             npc = npc_world.get(idx)
-            ext = npc.has_extended_info()
+            face_index = npc.face_index
+            target = npc.combat_face_target
+            if target is not None:
+                combat_targets[idx] = target
+            if face_index is None and target != self.combat_targets.get(idx):
+                face_index = target if target is not None else -1
+            ext = npc.has_extended_info() or face_index is not None
             if npc.moved == MOVE_WALK:
                 buf.p_bits(1, 1)
                 buf.p_bits(2, 1)
@@ -101,12 +110,17 @@ class NpcInfoState:
             else:
                 buf.p_bits(1, 0)
             if ext:
-                ext_queue.append(npc)
+                ext_queue.append((npc, face_index))
         self.high_res = kept
 
         # --- low resolution adds ----------------------------------------
         for npc in adds:
-            ext = npc.has_extended_info()
+            face_index = npc.face_index
+            if npc.combat_face_target is not None:
+                combat_targets[npc.index] = npc.combat_face_target
+                if face_index is None:
+                    face_index = npc.combat_face_target
+            ext = npc.has_extended_info() or face_index is not None
             _write_add(
                 buf, npc.index, npc.type_id,
                 (npc.cur_x - player_x) & delta_mask,
@@ -115,23 +129,24 @@ class NpcInfoState:
             )
             self.high_res.append(npc.index)
             if ext:
-                ext_queue.append(npc)
+                ext_queue.append((npc, face_index))
 
         if ext_queue:
             buf.p_bits(16, 0xFFFF)                # low-res terminator
         buf.finish_bit_access()
 
         # --- extended info byte blocks ----------------------------------
-        for npc in ext_queue:
-            self._p_extended_v6(buf, npc)
+        for npc, face_index in ext_queue:
+            self._p_extended_v6(buf, npc, face_index)
+        self.combat_targets = combat_targets
         prot = ServerProt.NPC_INFO_LARGE_V6 if large else ServerProt.NPC_INFO_SMALL_V6
         return buf.to_bytes(), prot
 
     @staticmethod
-    def _p_extended_v6(buf, npc):
+    def _p_extended_v6(buf, npc, face_index):
         ops = npc.visible_ops is not None
         say = npc.say_text is not None
-        facing = (npc.face_index is not None or npc.face_angle is not None
+        facing = (face_index is not None or npc.face_angle is not None
                   or npc.pending_face_tile is not None)
         sequence = npc.anim_id is not None
         hits = bool(npc.hitsplats)
@@ -155,8 +170,8 @@ class NpcInfoState:
             buf.p2_alt3(start)
             buf.p2(end)
             buf.p2_alt3(angle)
-        if npc.face_index is not None:
-            _write_facing(buf, npc.face_index)
+        if face_index is not None:
+            _write_facing(buf, face_index)
         elif npc.face_angle is not None:
             angle, instant = npc.face_angle
             buf.p1_alt1((2 << 3) | (int(instant) << 6))

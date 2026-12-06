@@ -332,8 +332,6 @@ async def relay_ticks(ws, native, session=None, game=None, selectors=None, previ
                                     if definition:
                                         data.setdefault("npcSequences", {})[seq_id] = definition
                                     sent_sequences.add(seq_id)
-                            if not npc.no_face_target and npc.target_index is not None:
-                                entry["interactionIndex"] = 0x10000 + npc.target_index
                             npcs.append(entry)
                     data["npcs"] = npcs
                 data["groundItems"] = list(visible_ground_items(game, session))

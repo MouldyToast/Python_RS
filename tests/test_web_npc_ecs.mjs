@@ -53,13 +53,15 @@ test("NPC turn speed, dead zone, wraparound and half-turn match NpcClientTick", 
     assert.equal(npc.rotation, 0);
 });
 
-test("explicit facing reset survives metadata for an observer who joined during combat", () => {
+test("NPC entity lock and reset are owned by decoded blocks", () => {
     const ecs = new NpcEcs();
     const frame = { spawns: [{npcId: 2, typeId: 5, tileX: 1, tileY: 1, rot: 0, level: 0}],
         movements: [], removals: [], updateBlocks: new Map() };
     const metadata = [{id: 2, type: 5, baseType: 5, interactionIndex: 65540}];
     ecs.applyNpcInfoFrame(frame, 0, 1);
-    assert.equal(ecs.visibleNpcs(metadata, 0)[0].interactionIndex, 65540);
+    assert.equal(ecs.visibleNpcs(metadata, 0)[0].interactionIndex, -1);
+    ecs.applyNpcInfoFrame({...frame, spawns: [], updateBlocks: new Map([[2,{faceEntity: 65540}]])}, 300, 1);
+    assert.equal(ecs.visibleNpcs(metadata, 300)[0].interactionIndex, 65540);
     ecs.applyNpcInfoFrame({...frame, spawns: [], updateBlocks: new Map([[2,{faceEntity: -1}]])}, 600, 2);
     assert.equal(ecs.visibleNpcs(metadata, 600)[0].interactionIndex, -1);
 });

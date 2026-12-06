@@ -205,6 +205,10 @@ class Npc:
     def set_face_angle(self, angle, instant=True):
         self.face_angle = None if angle is None else (angle & 2047, instant)
 
+    @property
+    def combat_face_target(self):
+        return None if self.no_face_target else self.target_index
+
     def has_extended_info(self):
         return (self.say_text is not None or self.anim_id is not None
                 or bool(self.hitsplats) or self.headbar is not None
@@ -344,6 +348,7 @@ class NpcUpdate:
     visible_ops: int | None
     say_text: str | None
     face_index: int | None
+    combat_face_target: int | None
     face_angle: tuple[int, bool] | None
     pending_face_tile: tuple[int, int] | None
     pending_exact_move: tuple[int, int, int, int, int] | None
@@ -366,6 +371,7 @@ class NpcUpdateSnapshot:
                 index=npc.index, type_id=npc.type_id, cur_x=npc.cur_x, cur_z=npc.cur_z,
                 last_direction=npc.last_direction, moved=npc.moved, move_dir=npc.move_dir,
                 visible_ops=npc.visible_ops, say_text=npc.say_text, face_index=npc.face_index,
+                combat_face_target=npc.combat_face_target,
                 face_angle=npc.face_angle, pending_face_tile=npc.pending_face_tile,
                 pending_exact_move=npc.pending_exact_move,
                 anim_id=npc.anim_id, anim_delay=npc.anim_delay, hitsplats=tuple(npc.hitsplats),
