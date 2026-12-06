@@ -13,6 +13,19 @@ export class ByteBuffer {
     readMedium() {
         return (this.readUnsignedByte() << 16) | (this.readUnsignedByte() << 8) | this.readUnsignedByte();
     }
+    readUnsignedSmart() {
+        return this.data.getUint8(this.offset) < 128
+            ? this.readUnsignedByte() : this.readUnsignedShort() - 32768;
+    }
+    readSmart3() {
+        let total = 0;
+        let part;
+        do {
+            part = this.readUnsignedSmart();
+            total += part;
+        } while (part === 32767);
+        return total;
+    }
     readSmart2() {
         return this.data.getUint8(this.offset) < 128
             ? this.readUnsignedByte() - 64 : this.readUnsignedShort() - 49152;

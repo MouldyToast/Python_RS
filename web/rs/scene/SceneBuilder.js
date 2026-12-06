@@ -1,9 +1,10 @@
 import { Scene } from "./Scene.js";
 import { ByteBuffer } from "../io/ByteBuffer.js";
 import { generateHeight } from "../util/HeightCalc.js";
-import { CHUNK_SIZE, INSTANCE_CHUNK_COUNT, INSTANCE_SIZE, PLANE_COUNT, deriveRegionsFromTemplates, unpackTemplateChunk, rotateChunkX, rotateChunkY } from "../../common/instance/InstanceTypes.js";
+import { CHUNK_SIZE, INSTANCE_CHUNK_COUNT, INSTANCE_SIZE, PLANE_COUNT, deriveRegionsFromTemplates, unpackTemplateChunk, rotateChunkX, rotateChunkY, rotateObjectChunkX, rotateObjectChunkY } from "../../common/instance/InstanceTypes.js";
 export class SceneBuilder {
-    constructor(mapFileLoader) {
+    constructor(mapFileLoader, locTypeLoader) {
+        this.locTypeLoader = locTypeLoader;
         this.mapFileLoader = mapFileLoader;
     }
     async *buildInstanceSceneSteps(templateChunks, signal) {
@@ -48,8 +49,54 @@ export class SceneBuilder {
                 }
             }
         }
+        if ([...archives.values()].some(archive => archive.loc?.length)) {
+            await this.locTypeLoader.init(signal);
+            for (let plane = 0; plane < PLANE_COUNT; plane++) {
+                for (let cx = 0; cx < INSTANCE_CHUNK_COUNT; cx++) {
+                    for (let cy = 0; cy < INSTANCE_CHUNK_COUNT; cy++) {
+                        yield;
+                        signal?.throwIfAborted();
+                        const packed = templateChunks[plane]?.[cx]?.[cy] ?? -1;
+                        if (packed === -1) continue;
+                        const source = unpackTemplateChunk(packed);
+                        const regionId = ((source.chunkX >> 3) << 8) | (source.chunkY >> 3);
+                        const loc = archives.get(regionId)?.loc;
+                        if (loc?.length) this.decodeInstanceLocs(scene, loc, plane, cx * CHUNK_SIZE,
+                            cy * CHUNK_SIZE, source.plane, (source.chunkX & 7) * CHUNK_SIZE,
+                            (source.chunkY & 7) * CHUNK_SIZE, source.rotation);
+                    }
+                }
+            }
+        }
         return scene;
     }
+    decodeInstanceLocs(scene, data, targetPlane, chunkSceneX, chunkSceneY, sourcePlane,
+                       sourceChunkX, sourceChunkY, rotation) {
+        const buffer = new ByteBuffer(data);
+        let id = -1;
+        let idDelta;
+        while ((idDelta = buffer.readSmart3()) !== 0) {
+            id += idDelta;
+            let pos = 0;
+            let posDelta;
+            while ((posDelta = buffer.readUnsignedSmart()) !== 0) {
+                pos += posDelta - 1;
+                const x = ((pos >> 6) & 63) - sourceChunkX;
+                const y = (pos & 63) - sourceChunkY;
+                const attributes = buffer.readUnsignedByte();
+                if ((pos >> 12) !== sourcePlane || x < 0 || x >= CHUNK_SIZE || y < 0 || y >= CHUNK_SIZE) continue;
+                const orientation = attributes & 3;
+                const { sizeX, sizeY } = this.locTypeLoader.load(id);
+                const sceneX = chunkSceneX + rotateObjectChunkX(x, y, rotation, sizeX, sizeY, orientation);
+                const sceneY = chunkSceneY + rotateObjectChunkY(x, y, rotation, sizeX, sizeY, orientation);
+                if (sceneX <= 0 || sceneX >= scene.sizeX - 1 || sceneY <= 0 || sceneY >= scene.sizeY - 1) continue;
+                const collisionLevel = scene.tileRenderFlags[1][sceneX][sceneY] & 2 ? targetPlane - 1 : targetPlane;
+                scene.locations.push({ id, level: targetPlane, x: sceneX, y: sceneY, type: attributes >> 2,
+                    rotation: (orientation + rotation) & 3, collisionLevel });
+            }
+        }
+    }
+
     async loadInstanceRegionArchives(templateChunks, signal) {
         const archives = new Map();
         for (const regionId of deriveRegionsFromTemplates(templateChunks)) {

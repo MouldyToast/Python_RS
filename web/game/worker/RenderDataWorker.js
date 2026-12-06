@@ -1,3 +1,4 @@
+import { ArchiveLocTypeLoader } from "../../rs/config/loctype/LocTypeLoader.js";
 import { SceneBuilder } from "../../rs/scene/SceneBuilder.js";
 import { MapFileLoader } from "../../rs/map/MapFileLoader.js";
 import { runWithSparseRetry } from "./SparseRetry.js";
@@ -230,7 +231,7 @@ function initWorker(cache, instances, textureIds) {
     npcPoses = new NpcPoseJob(workerState);
     sceneryTracks.clear();
     npcInstances = instances;
-    workerState.sceneBuilder = cache?.[5] && new SceneBuilder(new MapFileLoader(new CacheIndex(5, cache[5])));
+    workerState.sceneBuilder = cache?.[5] && new SceneBuilder(new MapFileLoader(new CacheIndex(5, cache[5])), new ArchiveLocTypeLoader());
     npcAnimLoader = new DynamicNpcAnimLoader(cache ? createCacheAnimationLoaders(cache) : undefined, transparentTextures);
     npcModelLoader = cache ? new NpcModelLoader(new IndexModelLoader(new CacheIndex(7, cache[7]))) : undefined;
 }

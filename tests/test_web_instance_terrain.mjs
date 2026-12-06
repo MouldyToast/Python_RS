@@ -52,3 +52,21 @@ test("normal rebuild invalidates an in-flight instance terrain result", async ()
     await pending;
     assert.equal(host.instanceTerrain, undefined);
 });
+
+test("instance locs use source orientation before footprint rotation and bridge flags at destination", () => {
+    const builder = new SceneBuilder(null, { load: () => ({ sizeX: 2, sizeY: 3 }) });
+    const scene = { sizeX: 104, sizeY: 104, locations: [], tileRenderFlags: [] };
+    scene.tileRenderFlags[1] = Array.from({length: 104}, () => new Uint8Array(104));
+    scene.tileRenderFlags[1][19][19] = 2;
+    // ID 32768, source tile (2,3) on plane 2, shape 10 facing east.
+    const data = Uint8Array.of(255, 255, 2, 160, 132, 41, 0, 0);
+    for (let rotation = 0; rotation < 4; rotation++) {
+        builder.decodeInstanceLocs(scene, data, 1, 16, 16, 2, 0, 0, rotation);
+    }
+    assert.deepEqual(scene.locations.map(({x,y,rotation,collisionLevel}) => [x,y,rotation,collisionLevel]),
+        [[18,19,1,1],[19,19,2,0],[19,19,3,0],[19,18,0,1]]);
+    assert.ok(scene.locations.every(loc => loc.id === 32768 && loc.type === 10 && loc.level === 1));
+    builder.decodeInstanceLocs(scene, data, 1, 16, 16, 1, 0, 0, 0);
+    builder.decodeInstanceLocs(scene, data, 1, 100, 100, 2, 0, 0, 0);
+    assert.equal(scene.locations.length, 4);
+});

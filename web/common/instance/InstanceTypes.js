@@ -37,3 +37,47 @@ export function deriveRegionsFromTemplates(templateChunks) {
     }
     return [...regions];
 }
+
+export function rotateObjectChunkX(
+    x,
+    y,
+    rotation,
+    sizeX,
+    sizeY,
+    orientation,
+) {
+    if ((orientation & 1) === 1) {
+        const tmp = sizeX;
+        sizeX = sizeY;
+        sizeY = tmp;
+    }
+    rotation &= 3;
+    if (rotation === 0) return x;
+    if (rotation === 1) return y;
+    if (rotation === 2) return 7 - x - (sizeX - 1);
+    return 7 - y - (sizeY - 1);
+}
+
+/**
+ * Rotate an object's Y coordinate within an 8×8 chunk,
+ * accounting for object dimensions and orientation.
+ */
+export function rotateObjectChunkY(
+    x,
+    y,
+    rotation,
+    sizeX,
+    sizeY,
+    orientation,
+) {
+    if ((orientation & 1) === 1) {
+        const tmp = sizeX;
+        sizeX = sizeY;
+        sizeY = tmp;
+    }
+    rotation &= 3;
+    if (rotation === 0) return y;
+    if (rotation === 1) return 7 - x - (sizeX - 1);
+    if (rotation === 2) return 7 - y - (sizeY - 1);
+    return x;
+}

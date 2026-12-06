@@ -5,6 +5,7 @@ export class Scene {
     static UNITS_LEVEL_HEIGHT = 240;
 
     constructor(levels, sizeX, sizeY) {
+        this.locations = [];
         this.sizeX = sizeX;
         this.sizeY = sizeY;
         const grid = Type => Array.from({ length: levels }, () =>
