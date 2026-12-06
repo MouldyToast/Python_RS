@@ -555,7 +555,7 @@ class CacheScenes:
         try:
             self.animation_archives = AnimationArchives.load(cache)
             model_index = ArchiveIndex.parse(cache, 7)
-            npc_files = ArchiveIndex.parse(cache, 2).group_file_ids[9]
+            config_files = ArchiveIndex.parse(cache, 2).group_file_ids
         finally:
             cache.close()
         varbits, varps = set(), set()
@@ -647,7 +647,7 @@ class CacheScenes:
         self.loc_sizes = lru_cache(maxsize=1)(lambda: encode(sizes))
         archives = self.animation_archives
         self.animation_indices = {0: archives.frame_index.group_file_ids, 1: archives.base_index.group_file_ids,
-                                  2: {9: npc_files}, 5: self.builder.map_index.group_file_ids, 7: model_index.group_file_ids, 22: archives.skeletal_index.group_file_ids}
+                                  2: {group: config_files[group] for group in (9, 12)}, 5: self.builder.map_index.group_file_ids, 7: model_index.group_file_ids, 22: archives.skeletal_index.group_file_ids}
         sprite_ids = {int.from_bytes(record[:2], "big") for record in self.builder.texture_defs.values()}
         self.animation_indices[8] = {group: files for group, files in self.builder.sprite_index.group_file_ids.items()
                                      if group in sprite_ids}

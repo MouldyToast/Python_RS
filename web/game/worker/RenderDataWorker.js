@@ -8,6 +8,7 @@ import { NpcPoseJob } from "./NpcPoseJob.js";
 import { CacheIndex, GroupCache } from "../../rs/cache/CacheIndex.js";
 import { renderMesh } from "../../rs/model/ModelData.js";
 import { IndexModelLoader } from "../../rs/model/ModelLoader.js";
+import { ArchiveSeqTypeLoader } from "../../rs/config/seqtype/SeqTypeLoader.js";
 import { ArchiveNpcTypeLoader } from "../../rs/config/npctype/NpcTypeLoader.js";
 import { NpcModelLoader } from "../../rs/config/npctype/NpcModelLoader.js";
 import { createCacheAnimationLoaders } from "../../rs/model/seq/SeqFrameLoader.js";
@@ -241,16 +242,12 @@ function initWorker(cache, instances, textureIds) {
         return renderMesh(model);
     }, 512);
     const animationLoaders = cache && createCacheAnimationLoaders(cache);
-    const seqTypeLoader = new GroupCache(async id => {
-        const response = await fetch(`/scene/player/seq/${id}.json`);
-        if (response.status === 404) return;
-        if (!response.ok) throw new Error(`Sequence ${id}: HTTP ${response.status}`);
-        return response.json();
-    }, 256);
+    const configIndex = cache && new CacheIndex(2, cache[2]);
+    const seqTypeLoader = configIndex && ArchiveSeqTypeLoader.fromIndex(configIndex);
     workerState.sceneBuilder = cache?.[5] && new SceneBuilder(new MapFileLoader(new CacheIndex(5, cache[5])), new ArchiveLocTypeLoader(), new LocModelLoader(modelLoader, { ...animationLoaders, seqTypeLoader }));
     npcAnimLoader = new DynamicNpcAnimLoader(animationLoaders, transparentTextures);
     actorTextures = cache && new SpriteTextureLoader(new CacheIndex(9, cache[9]), new CacheIndex(8, cache[8]));
-    npcModelLoader = cache ? new NpcModelLoader(modelLoader, new ArchiveNpcTypeLoader(new CacheIndex(2, cache[2]))) : undefined;
+    npcModelLoader = cache ? new NpcModelLoader(modelLoader, new ArchiveNpcTypeLoader(configIndex)) : undefined;
 }
 
 const worker = {

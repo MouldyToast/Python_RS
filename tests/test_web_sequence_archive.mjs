@@ -57,3 +57,22 @@ test("DAT2 multi-chunk archive retains sparse file IDs and signed size deltas", 
     assert.deepEqual([...files.get(2)], [1, 2, 4]);
     assert.deepEqual([...files.get(7)], [3, 5, 6]);
 });
+
+test("worker retries group 12 and shares decoded definitions across concurrent requests", async t => {
+    const { CacheIndex } = await import("../web/rs/cache/CacheIndex.js");
+    let requests = 0;
+    t.mock.method(globalThis, "fetch", async url => {
+        assert.equal(url, "/scene/cache/2777/2/12.bin");
+        if (++requests === 1) return new Response(null, {status: 503});
+        return new Response(Uint8Array.of(13, 0, 1, 0, 2, 15, 0, 3, 0, 9, 17, 1, 4, 0));
+    });
+    const loader = ArchiveSeqTypeLoader.fromIndex(new CacheIndex(2, {12: [123]}));
+    await assert.rejects(loader.get(123), /503/);
+    const [a, b] = await Promise.all([loader.get(123), loader.get(123)]);
+    assert.equal(a, b);
+    assert.equal(a.skeletalId, 65538);
+    assert.equal(a.skeletalDuration, 6);
+    assert.deepEqual(a.skeletalMasks, [4]);
+    assert.equal(await loader.get(124), undefined);
+    assert.equal(requests, 2);
+});

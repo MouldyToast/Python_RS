@@ -4,10 +4,16 @@ Use revision **243** and cache **2777**. Trace the caller and callee in pinned T
 
 ## In progress — instance scenes and NPC ownership
 
-**Next change.** Migrate the worker’s sequence-definition JSON request to the revision-243 config archive, group 12. Compare classic and skeletal sequence metadata, interleave masks, frame durations and replay settings before switching pose jobs. Resume NPC overhead speech and interaction options after the asset migration.
+**Next change.** Replace the main-thread startup sequence-archive base64 JSON with group 12 while preserving synchronous first-pose lookup. Measure cold transfer bytes and preparation cost, including repeated group loads across workers. Resume NPC overhead speech and interaction options after the asset migration.
 
 - [ ] Extend static submission beyond opaque untextured faces of shape 10. Cover textured and translucent batches, other shapes, wall offsets and bridge visibility.
 - [ ] Complete destination overrides, dynamic location updates, floor collision and bridge linking. Check upper-plane surfaces, cutouts, picking, culling and footprints.
+
+### Worker sequence definitions
+
+Pinned TSPS Dat2CacheLoaderFactory constructs ArchiveSeqTypeLoader from the config sequence archive, and LocModelLoader looks up the sequence before transforming the model. In Python_RS, SdMapDataLoader and LocModelLoader now share a lazy ArchiveSeqTypeLoader over index 2 group 12. NpcPoseJob already receives selected frame IDs and a skeletal ID from its caller.
+
+Cache 2777 playback fields matched the Python endpoint across 14,191 classic and 1,097 skeletal records, accounting for the TSPS end-of-mask sentinel and the absent frame-step convention (both nonpositive values disable looping back). Two real instance-terrain jobs for the rotated fireplace at (3210,3200) produced the same packed sequence 478 vertices, ranges and playback metadata as the previous worker. The new worker read group 12 once across both builds. The old worker requested sequence JSON for 478 and 481. The compressed group body was 329,982 bytes versus 275 bytes for those two responses combined. The main thread still initializes its synchronous loader from the base64 archive.
 
 ### Worker NPC definitions
 
