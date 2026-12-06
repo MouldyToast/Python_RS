@@ -39,8 +39,9 @@ export async function loadTitleLogo(root) {
     const image = document.createElement("img");
     image.alt = "";
     image.src = spriteImage(logo);
-    root.querySelector("#login-title").append(image);
-    root.classList.add("title-has-logo");
+    const container = root.querySelector("#login-title");
+    container.append(image);
+    container.hidden = false;
 }
 
 export function decodeFlamePalettes(buffer) {

@@ -67,20 +67,11 @@ main:has(#login:not([hidden])) {
     width: 764px;
     box-sizing: border-box;
     padding-top: 18px;
-    color: #fff2db;
-    text-align: center;
     transform: scale(var(--title-art-scale, 1));
     transform-origin: top left;
     pointer-events: none;
 }
 #login-title img { display: block; margin: auto; }
-.title-has-logo #login-title span {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-}
 .title-content {
     position: absolute;
     top: var(--title-content-y, 0px);

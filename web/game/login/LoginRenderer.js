@@ -1,5 +1,6 @@
 import { loadTitleFont } from "./renderer/font.js";
 import { loadRememberedUsername } from "./LoginState.js";
+import { SHOW_CLIENT_LOGO } from "./renderer/constants.js";
 import { attachResizeObserver } from "./renderer/render/titleScene.js";
 import { loadTitleBackground, loadTitleFlames, loadTitleLogo, loadTitleSprites } from "./renderer/assets.js";
 
@@ -13,7 +14,7 @@ export function createLoginRenderer(root, { onSubmit, onCancel }) {
         loadTitleFlames(root, background),
         loadTitleSprites(root).then(title.draw),
         loadTitleFont(root),
-        loadTitleLogo(root),
+        SHOW_CLIENT_LOGO ? loadTitleLogo(root) : undefined,
     ]);
     const loading = root.querySelector("#client-loading");
     const form = root.querySelector("#login-form");
