@@ -11,18 +11,18 @@ import { footprintHalf, npcFootprint, playerFootprint } from "./game/scene/Actor
 import { resolveHeightSamplePlaneForLocal } from "./game/scene/PlaneResolver.js";
 import { SCENE_BORDER_SIZE, squareNpcInstances, createNpcRenderBundles } from "./render/loader/SdMapDataLoader.js";
 import { HEIGHT_MAP_GLSL } from "./render/shaders/includes/height-map.js";
-import { createHeightMapTexture } from "./render/WebGLMapSquare.js";
-import { collectBorderScenery } from "./rs/scene/SceneNormals.js";
+import { WebGLMapSquare } from "./render/WebGLMapSquare.js";
 import {
     actorHeading, actorPosition, animationTrack, movePlayer, updateInteractionRotation, samplePose, poseIndex,
 } from "./scene_actor.js";
 import { createNpcPoseCache, npcPoseFallback } from "./render/npc/AsyncNpcPoseCache.js";
 import { actorGeometry, resolveScenery, squareHeight } from "./scene_geometry.js";
 import { RenderDataWorkerPool } from "./game/worker/RenderDataWorkerPool.js";
+import { cancelPendingMapUploads, queueStreamMapData } from "./render/render/streaming.js";
+import { queueLoadMap } from "./render/render/streaming2.js";
 import { MapManager, loadMap } from "./game/MapManager.js";
 import { cameraView, installOrbit, PROJECTION_DEPTH_OFFSET } from "./camera.js";
 
-const TERRAIN_UPLOAD_FLOATS = 1024 * 1024;
 const TEXTURES_PER_UPLOAD = 4;
 const MAX_NPC_MODEL_REQUESTS = 3;
 const NPC_MODEL_RETRY_MS = 3000;
@@ -407,10 +407,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
     const foliageLayerUniform = gl.getUniformLocation(program, "foliageLayer");
     const mapManager = new MapManager(center, {
         signal, parallelism: worker.size, readSquare, installSquare,
-        releaseMesh: (mesh, replacement) => {
-            releaseBuffer(mesh.buffer);
-            if (mesh.heightMapTexture !== replacement?.heightMapTexture) gl.deleteTexture(mesh.heightMapTexture);
-        },
+        releaseMesh: (mesh, replacement) => mesh.delete(replacement),
         onDraw: scheduleDraw,
     });
     const { terrain, recentSquares } = mapManager;
@@ -491,6 +488,25 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
 
     const uploads = sceneUploadQueue();
     const nextUpload = uploads.next;
+    const uploadHost = {
+        gl, nextUpload, releaseBuffer, mapsToLoad: [],
+        createBuffer(data) {
+            const buffer = gl.createBuffer();
+            if (!buffer) throw new Error("Could not allocate map geometry");
+            try {
+                upload(buffer, data);
+                return buffer;
+            } catch (error) {
+                releaseBuffer(buffer);
+                throw error;
+            }
+        },
+        writeBuffer(buffer, bytes, offset) {
+            gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+            gl.bufferSubData(gl.ARRAY_BUFFER, offset, bytes);
+        },
+    };
+
 
     function assignMaterial(id) {
         if (!center.textureIds && !textureIdIndexMap.has(id) && textureIdIndexMap.size < 256) {
@@ -522,7 +538,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
         }
     }
 
-    async function installSquare(key, scene, current, windowSignal) {
+    async function installSquare(key, scene, current, windowSignal, playerChunkReady) {
         const [mx, mz] = scene.square;
         const x = mx * 64, z = mz * 64;
         const neighbors = [[1, 0], [0, 1], [1, 1], [-1, 0], [0, -1], [-1, 1], [1, -1], [-1, -1]]
@@ -533,90 +549,37 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
         // Face visibility can change in either direction as border squares enter or leave.
         if (existing?.variantKey === variantKey && existing.edge === edge) return;
 
-        const textures = [];
-        for (const [id, data] of Object.entries(scene.textures)) {
-            const textureId = Number(id);
-            if (layers.has(textureId)) continue;
-            if (assignMaterial(textureId) === undefined) continue;
-            textures.push([textureId, data]);
-        }
-        const nextLayers = new Map(textureIdIndexMap);
-        const heights = new Map();
-        const heightMapSquares = existing?.edge === edge ? null : new Map();
-        const normalBorders = [];
-        for (const neighbor of [scene, ...neighbors]) {
-            if (!neighbor) continue;
-            heights.set(neighbor.square.join(","), { planes: neighbor.planes.map(({ heights }) => ({ heights })) });
-            heightMapSquares?.set(neighbor.square.join(","), {
-                planes: neighbor.planes.map(({ colors, overlays, floorTextures, renderFlags }) =>
-                    ({ colors, overlays, floorTextures, renderFlags })),
-            });
-            if (neighbor === scene) continue;
-            let cache = borderScenery.get(neighbor);
-            if (!cache) borderScenery.set(neighbor, cache = new Map());
-            const borderKey = `${key},${level}`;
-            if (!cache.has(borderKey)) cache.set(borderKey, collectBorderScenery(neighbor, scene.square, level));
-            const border = cache.get(borderKey);
-            if (border) normalBorders.push(border);
-        }
-        const planes = scene.planes.slice();
-        planes[level] = plane;
-        const scrollingLayers = new Set();
-        for (const id of Object.keys(scene.textureScrolls ?? {})) {
-            const layer = nextLayers.get(Number(id));
-            if (layer !== undefined) scrollingLayers.add(layer);
-        }
         const npcTypes = [];
         for (const { template, instances } of getSquareNpcBundles(scene)) {
             if (template && !template.buffer && !template.loading && !template.missing &&
                 !(template.retryAt > performance.now())) npcTypes.push(instances[0].type);
         }
-        const built = loadMap(() => worker.queueLoad("terrain", {
-            scene: { square: scene.square, planes, types: scene.types, models: scene.models, normalBorders },
-            level, layers: nextLayers, heights, heightMapSquares, textures, textureSize, scrollingLayers, npcTypes,
-        }, windowSignal), windowSignal);
+        const { input, result: built } = queueLoadMap(worker, {
+            key, scene, level, plane, neighbors, edgeChanged: existing?.edge !== edge, borderScenery,
+            layers, assignMaterial, textureIdIndexMap, textureSize, npcTypes,
+        }, windowSignal);
         const staticFrames = npcTypes.map(type => {
             const entry = npcMeshes.get(type);
             entry.loading = true;
             loadingNpcModels++;
             return loadNpc(type, entry, built.then(square => square.npcModels.get(type)));
         });
-        const { geometry, floor, bounds, opaqueEnd, translucentLocations, animatedLocations, scrollBounds,
-            heightMapTextureData, textures: decoded } = await built;
-        await Promise.all([uploadMaterials(decoded, scene.textureScrolls, current), ...staticFrames]);
-        await nextUpload();
+        const data = await built;
+        const { animatedLocations } = data;
+        await Promise.all([uploadMaterials(data.textures, scene.textureScrolls, current), ...staticFrames]);
         if (!current()) return;
-
-        // Keep the existing buffer drawable until the replacement is complete.
-        const buffer = gl.createBuffer();
+        let square;
         let installed = false;
-        let newHeightMapTexture;
         try {
-            if (geometry.length <= TERRAIN_UPLOAD_FLOATS) {
-                upload(buffer, geometry);
-            } else {
-                upload(buffer, geometry.byteLength);
-                for (let start = 0; start < geometry.length; start += TERRAIN_UPLOAD_FLOATS) {
-                    if (start) await nextUpload();
-                    if (!current()) return;
-                    const chunk = geometry.subarray(start, start + TERRAIN_UPLOAD_FLOATS);
-                    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-                    gl.bufferSubData(gl.ARRAY_BUFFER, start * Float32Array.BYTES_PER_ELEMENT, chunk);
-                }
-            }
-            if (heightMapTextureData.length) newHeightMapTexture = createHeightMapTexture(gl, heightMapTextureData);
-            const heightMapTexture = newHeightMapTexture ?? existing.heightMapTexture;
-            const heightData = newHeightMapTexture ? heightMapTextureData : existing.heightMapTextureData;
-            const bytes = geometry.byteLength + floor.byteLength + heightData.byteLength * 2;
-            const square = { x, z, edge, variantKey, buffer, opaqueEnd, translucentLocations, floor, bounds, bytes,
-                heightMapTexture, heightMapTextureData: heightData, scrollBounds, sceneryAnimations: [],
-                sceneryStarts: animatedLocations.length ? new Map(existing?.sceneryStarts) : new Map() };
+            if (!await queueStreamMapData(uploadHost, data, current, playerChunkReady) || !current()) return;
+            square = new WebGLMapSquare(uploadHost, data, existing);
+            Object.assign(square, { x, z, edge, variantKey });
             getSquareNpcBundles(scene);
             mapManager.setMesh(key, square);
             installed = true;
             loadVisibleNpcModels();
             if (animatedLocations.length) {
-                const animationScene = { square: scene.square, planes, types: scene.types, models: scene.models };
+                const { scene: animationScene, layers: nextLayers, heights, scrollingLayers } = input;
                 void worker.queueLoad("scenery-animations", { scene: animationScene, level, layers: nextLayers, heights,
                     locations: animatedLocations, scrollingLayers }, signal).then(tracks => {
                     if (signal.aborted || terrain.get(key) !== square) return;
@@ -653,10 +616,8 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
                 });
             }
         } finally {
-            if (!installed) {
-                releaseBuffer(buffer);
-                if (newHeightMapTexture) gl.deleteTexture(newHeightMapTexture);
-            }
+            WebGLMapSquare.cancelPreparedLoad(data);
+            if (!installed) square?.delete(existing);
         }
     }
 
@@ -1277,6 +1238,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
         dispose() {
             disposed = true;
             worker.terminate();
+            cancelPendingMapUploads(uploadHost);
             uploads.dispose();
             controls.dispose();
             clearTimeout(idleTimer);

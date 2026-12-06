@@ -1,0 +1,83 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { MapGeometryUpload } from "../web/render/MapGeometryUpload.js";
+import { WebGLMapSquare } from "../web/render/WebGLMapSquare.js";
+import { cancelPendingMapUploads, queueStreamMapData } from "../web/render/render/streaming.js";
+
+function context() {
+    const released = [], writes = [], frames = [];
+    const host = {
+        mapsToLoad: [], gl: {deleteTexture(texture) { released.push(texture); }},
+        createBuffer: () => ({}), releaseBuffer: buffer => released.push(buffer),
+        writeBuffer(buffer, bytes, offset) { writes.push({buffer, bytes, offset}); },
+        nextUpload: () => new Promise(resolve => frames.push(resolve)),
+    };
+    return {host, released, writes, frames};
+}
+
+test("large square prepares bounded chunks, transfers the buffer and hands the height texture to its replacement", () => {
+    const {host, writes, released} = context();
+    const storage = new ArrayBuffer(MapGeometryUpload.FRAME_BYTES + 128);
+    const data = {geometry: new Float32Array(storage, 64), floor: new Float32Array(), animatedLocations: [], heightMapTextureData: []};
+    assert.equal(WebGLMapSquare.prepareLoad(host, data), false);
+    assert.ok(writes.reduce((sum, w) => sum + w.bytes.byteLength, 0) <= MapGeometryUpload.FRAME_BYTES);
+    while (!WebGLMapSquare.prepareLoad(host, data)) {}
+    let copied = 0;
+    for (const {buffer, bytes, offset} of writes) {
+        assert.equal(buffer, writes[0].buffer);
+        assert.equal(offset, copied);
+        assert.equal(bytes.byteOffset, 64 + offset);
+        assert.ok(bytes.byteLength <= MapGeometryUpload.CHUNK_BYTES);
+        copied += bytes.byteLength;
+    }
+    assert.equal(copied, data.geometry.byteLength);
+    const original = new WebGLMapSquare(host, data, {heightMapTexture: {}, heightMapTextureData: new Int16Array(1)});
+    const replacement = new WebGLMapSquare(host, {...data, geometry: new Float32Array(9)}, original);
+    original.delete(replacement);
+    WebGLMapSquare.cancelPreparedLoad(data);
+    assert.deepEqual(released, [writes[0].buffer]);
+    replacement.delete();
+    assert.deepEqual(released, [writes[0].buffer, replacement.buffer, original.heightMapTexture]);
+});
+
+test("cancelling a partially uploaded square releases its GPU allocation exactly once", async () => {
+    const {host, frames, writes, released} = context();
+    const data = {geometry: new Float32Array(MapGeometryUpload.FRAME_BYTES / 4 + 1)};
+    const queued = queueStreamMapData(host, data, () => true, true);
+    await Promise.resolve();
+    frames.shift()();
+    await Promise.resolve();
+    assert.ok(writes.length);
+    cancelPendingMapUploads(host);
+    assert.ok(!await queued);
+    WebGLMapSquare.cancelPreparedLoad(data);
+    frames.shift()();
+    assert.deepEqual(released, [writes[0].buffer]);
+});
+
+test("a superseded neighbor awaiting the player square never allocates a buffer", async () => {
+    const {host, frames, writes} = context();
+    const player = Promise.withResolvers();
+    let current = true;
+    const queued = queueStreamMapData(host, {}, () => current, player.promise);
+    current = false;
+    player.resolve(true);
+    assert.equal(await queued, false);
+    assert.deepEqual([frames.length, writes.length], [0, 0]);
+});
+
+test("a failed GPU write discards the partial square and the next queued square can install", async () => {
+    const {host, frames, released} = context();
+    const data = {geometry: new Float32Array(MapGeometryUpload.FRAME_BYTES / 4 + 1)};
+    host.writeBuffer = () => { throw new Error("GPU write failed"); };
+    const failed = queueStreamMapData(host, data, () => true, true);
+    const next = queueStreamMapData(host, {geometry: new Float32Array(9)}, () => true, true);
+    await Promise.resolve();
+    frames.shift()();
+    await assert.rejects(failed, /GPU write failed/);
+    assert.equal(released.length, 1);
+    WebGLMapSquare.cancelPreparedLoad(data);
+    assert.equal(released.length, 1);
+    frames.shift()();
+    assert.equal(await next, true);
+});

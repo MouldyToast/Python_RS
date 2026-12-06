@@ -131,12 +131,21 @@ export class MapManager {
         this.squares = new Map([...this.activeSquares, ...incoming]);
         this.trimSquareCache(this.squares);
         const windowSignal = AbortSignal.any([this.signal, this.windowController.signal]);
+        const playerKey = this.windowKey;
+        const playerChunkReady = Promise.withResolvers();
+        if (this.terrain.has(playerKey)) playerChunkReady.resolve(true);
         const queue = incoming.entries();
         const builds = Array.from({ length: Math.min(this.parallelism, incoming.size) }, async () => {
             while (current()) {
                 const { value, done } = queue.next();
                 if (done) return;
-                await this.installSquare(...value, current, windowSignal);
+                const isPlayerSquare = value[0] === playerKey;
+                try {
+                    await this.installSquare(...value, current, windowSignal,
+                        isPlayerSquare ? true : playerChunkReady.promise);
+                } finally {
+                    if (isPlayerSquare) playerChunkReady.resolve(current() && this.terrain.has(playerKey));
+                }
                 if (current()) this.onDraw();
             }
         });
