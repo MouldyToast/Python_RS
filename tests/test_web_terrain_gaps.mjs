@@ -15,8 +15,8 @@ function plane() {
     };
 }
 
-function tileTriangles(planes, layers = new Map(), level = 0) {
-    const { geometry, terrainEnd } = makeGeometry({ planes }, level, layers, () => 0);
+function tileTriangles(planes, layers = new Map(), level = 0, smoothTerrain = false) {
+    const { geometry, terrainEnd } = makeGeometry({ planes, smoothTerrain }, level, layers, () => 0);
     const triangles = [];
     for (let start = 0; start < terrainEnd; start += 27) {
         const cx = (geometry[start] + geometry[start + 9] + geometry[start + 18]) / 3 + 32;
@@ -132,7 +132,7 @@ test("terrain uses native integer light and weighted occlusion across a square e
     assert.equal(cornerShade(slope), (112 - 12 - 5 - 3 - 4 - 7) / 128);
 });
 
-test("shaped terrain mixes packed underlay HSL at an edge midpoint and preserves authored overlay RGB", () => {
+test("shaped terrain averages lit overlay HSL and mixes underlay hues only in smooth mode", () => {
     const ground = plane();
     ground.colors[tile] = 0x404040;
     ground.overlays[tile] = [0x808080, null, 2, 0];
@@ -144,23 +144,25 @@ test("shaped terrain mixes packed underlay HSL at an edge midpoint and preserves
     ground.underlayCorners[southWest + 1] = (18 << 10) | 80;
     ground.underlayCorners[southWest + 66] = (4 << 10) | 96;
 
-    const northEdge = new Map();
-    for (const triangle of tileTriangles([ground])) {
-        for (let i = 0; i < triangle.length; i += 9) {
-            const rgb = [...triangle.subarray(i + 3, i + 6)];
-            if (rgb[0] >= 0) assert.ok(rgb.every(channel => channel >= 0 && channel <= 1));
-            if (triangle[i] === x - 31.5 && triangle[i + 2] === z - 31) {
-                northEdge.set(rgb.join(","), rgb);
+    for (const smooth of [false, true]) {
+        const northEdge = new Map();
+        for (const triangle of tileTriangles([ground], new Map(), 0, smooth)) {
+            for (let i = 0; i < triangle.length; i += 9) {
+                const rgb = [...triangle.subarray(i + 3, i + 6)];
+                if (rgb[0] >= 0) assert.ok(rgb.every(channel => channel >= 0 && channel <= 1));
+                if (triangle[i] === x - 31.5 && triangle[i + 2] === z - 31) {
+                    northEdge.set(rgb.join(","), rgb);
+                }
             }
         }
+        // Gray packs to HSL 64. The two lit edge values are 34 and 38.
+        assert.ok(northEdge.delete("-37,0,0"));
+        assert.equal(northEdge.size, 1);
+        const [underlay] = northEdge.values();
+        const mixed = smooth ? (11 << 10) | (((80 * 68 >> 7) + (96 * 76 >> 7)) >> 1) :
+            underlayRow | (((96 * 68 >> 7) + (96 * 76 >> 7)) >> 1);
+        assert.deepEqual(underlay, [-1 - mixed, 0, 0]);
     }
-    // NW and NE lights are 68 and 76. The gray overlay keeps its authored RGB.
-    const gray = Math.fround((128 / 255) * (72 / 128));
-    assert.ok(northEdge.delete([gray, gray, gray].join(",")));
-    assert.equal(northEdge.size, 1);
-    const [underlay] = northEdge.values();
-    const mixed = (11 << 10) | (((80 * 68 >> 7) + (96 * 76 >> 7)) >> 1);
-    assert.deepEqual(underlay, [-1 - mixed, 0, 0]);
 });
 
 test("paired transparent Falador bridge overlays leave room for deck geometry", () => {

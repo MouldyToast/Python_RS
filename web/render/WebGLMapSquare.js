@@ -31,11 +31,13 @@ export class WebGLMapSquare {
 
     static prepareLoad(host, data) {
         const geometry = data.geometry;
-        if (geometry.byteLength <= MapGeometryUpload.FRAME_BYTES) return true;
+        if (geometry.byteLength + (data.terrainVertices?.byteLength ?? 0) <= MapGeometryUpload.FRAME_BYTES) return true;
         let upload = this.pendingGeometry.get(data);
         if (!upload) {
-            upload = new MapGeometryUpload([{data: geometry}],
-                source => host.createBuffer(source.data.byteLength), host.writeBuffer, host.releaseBuffer);
+            const sources = [{data: geometry}];
+            if (data.terrainVertices?.length) sources.push({data: data.terrainVertices, packed: true});
+            upload = new MapGeometryUpload(sources,
+                source => host.createBuffer(source.data.byteLength, source.packed), host.writeBuffer, host.releaseBuffer);
             this.pendingGeometry.set(data, upload);
         }
         try {
@@ -70,14 +72,19 @@ export class WebGLMapSquare {
         WebGLMapSquare.pendingGeometry.delete(data);
         this.buffer = prepared?.get(data.geometry) ?? host.createBuffer(data.geometry);
         try {
-            if (this.indexCount) this.indexBuffer = host.createTerrainIndexBuffer(this.buffer, data.indices);
+            this.terrainBytes = data.terrainVertices?.byteLength ?? 0;
+            if (this.indexCount) {
+                this.terrainBuffer = prepared?.get(data.terrainVertices) ?? host.createBuffer(data.terrainVertices, true);
+                this.indexBuffer = host.createTerrainIndexBuffer(this.terrainBuffer, data.indices);
+            }
             this.heightMapTextureData = data.heightMapTextureData.length
                 ? data.heightMapTextureData : existing.heightMapTextureData;
             this.heightMapTexture = data.heightMapTextureData.length
                 ? createHeightMapTexture(host.gl, data.heightMapTextureData) : existing.heightMapTexture;
-            this.bytes = (data.indices?.byteLength ?? 0) + data.geometry.byteLength + data.floor.byteLength + this.heightMapTextureData.byteLength * 2;
+            this.bytes = this.terrainBytes + (data.indices?.byteLength ?? 0) + data.geometry.byteLength + data.floor.byteLength + this.heightMapTextureData.byteLength * 2;
         } catch (error) {
             if (this.indexBuffer) host.gl.deleteBuffer(this.indexBuffer);
+            if (this.terrainBuffer) host.releaseBuffer(this.terrainBuffer);
             host.releaseBuffer(this.buffer);
             throw error;
         }
@@ -86,6 +93,7 @@ export class WebGLMapSquare {
     delete(replacement) {
         for (const buffer of this.locBuffers.values()) this.host.releaseBuffer(buffer);
         if (this.indexBuffer) this.host.gl.deleteBuffer(this.indexBuffer);
+        if (this.terrainBuffer) this.host.releaseBuffer(this.terrainBuffer);
         this.host.releaseBuffer(this.buffer);
         if (this.heightMapTexture !== replacement?.heightMapTexture)
             this.host.gl.deleteTexture(this.heightMapTexture);

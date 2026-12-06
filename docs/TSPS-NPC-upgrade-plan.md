@@ -8,10 +8,6 @@ Use revision **243** and cache **2777**. Follow the caller, callee and execution
 - [ ] Trace head icons, spot-animation slots, timed tint/fade, base-animation overrides, model/type customisation and world-view fields from revision-243 producers through `OsrsClient.applyNpcBlocksBinary`. Check receipt order, start and end cycles, clearing and observer visibility.
 - [ ] Review live hitsplat and headbar placement against the NPC’s ground anchor and model height. Verify the cow defend/death fallback during a live forced miss.
 
-## Ordinary scenery and terrain
-
-- [ ] Match the TSPS packed vertex layout and native overlay HSL path. Check both native and smooth terrain rendering.
-
 ## Instance scenery and scene updates
 
 - [ ] Extend static submission beyond opaque, untextured shape 10. Cover textured and translucent batches, other shapes, wall offsets and bridge visibility.

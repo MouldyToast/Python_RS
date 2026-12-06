@@ -10,6 +10,26 @@ export class OverlayFloorType {
     underwaterColor = 0x122b3d;
     waterOpacity = 16;
 
+    // Pinned OverlayFloorType.setHsl followed by ColorUtil.packHsl.
+    static packedHsl(rgb) {
+        const r = (rgb >> 16 & 255) / 256, g = (rgb >> 8 & 255) / 256, b = (rgb & 255) / 256;
+        const low = Math.min(r, g, b);
+        const high = Math.max(r, g, b);
+        const light = (low + high) / 2;
+        const delta = high - low;
+        let hue = 0, sat = 0;
+        if (delta) {
+            sat = delta / (light < 0.5 ? low + high : 2 - high - low);
+            if (high === r) hue = (g - b) / delta;
+            else if (high === g) hue = 2 + (b - r) / delta;
+            else hue = 4 + (r - g) / delta;
+        }
+        const l = Math.trunc(light * 256);
+        let saturation = Math.min(255, Math.trunc(sat * 256));
+        for (const threshold of [179, 192, 217, 243]) if (l > threshold) saturation >>= 1;
+        return ((Math.trunc(hue / 6 * 256 / 4) << 10) + ((saturation >> 5) << 7) + (l >> 1)) & 65535;
+    }
+
     decodeOpcode(opcode, buffer) {
         switch (opcode) {
             case 1: this.primaryRgb = buffer.readMedium(); break;

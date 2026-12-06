@@ -304,7 +304,7 @@ const worker = {
                 const rgba = data ?? (await textureLoader.getTexture(id)).rgba;
                 return [id, textureLevels(rgba, textureSize)];
             }));
-            transfer = [result.geometry.buffer, result.indices.buffer, result.floor.buffer, result.heightMapTextureData.buffer,
+            transfer = [result.geometry.buffer, result.terrainVertices.buffer, result.indices.buffer, result.floor.buffer, result.heightMapTextureData.buffer,
                 ...result.textures.flatMap(([, levels]) => levels.map(pixels => pixels.buffer))];
             result.npcModels = new Map();
             const squareTypes = instances && new Set(

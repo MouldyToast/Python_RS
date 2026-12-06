@@ -67,16 +67,21 @@ def renderer_probe(route):
             gl.drawElements(gl.TRIANGLES, first, gl.UNSIGNED_INT, 0);
             gl.drawElements(gl.TRIANGLES, square.indexCount-first-count, gl.UNSIGNED_INT, (first+count)*4);
         } else """ + marker)
-    marker = "gl.bindVertexArray(layouts.get(square.buffer));"
+    marker = "gl.bindVertexArray(layouts.get(square.terrainBuffer));"
     assert source.count(marker) == 1
     source = source.replace(marker, marker + """
             if (window.traceKey === key) {
                 const p = gl.getParameter(gl.CURRENT_PROGRAM);
                 if (p !== program || gl.getParameter(gl.ELEMENT_ARRAY_BUFFER_BINDING) !== square.indexBuffer)
                     throw Error("Unexpected terrain draw bindings");
-                window.terrainDrawState = attributes.map(([location]) => {
-                    if (gl.getVertexAttrib(location,gl.VERTEX_ATTRIB_ARRAY_BUFFER_BINDING) !== square.buffer)
+                window.terrainDrawState = [packedAttribute].map((location) => {
+                    if (gl.getVertexAttrib(location,gl.VERTEX_ATTRIB_ARRAY_BUFFER_BINDING) !== square.terrainBuffer)
                         throw Error("Unexpected terrain attribute buffer");
+                    if (!gl.getVertexAttrib(location,gl.VERTEX_ATTRIB_ARRAY_INTEGER) ||
+                        gl.getVertexAttrib(location,gl.VERTEX_ATTRIB_ARRAY_TYPE) !== gl.UNSIGNED_INT ||
+                        gl.getVertexAttrib(location,gl.VERTEX_ATTRIB_ARRAY_SIZE) !== 3 ||
+                        gl.getVertexAttrib(location,gl.VERTEX_ATTRIB_ARRAY_STRIDE) !== 12)
+                        throw Error("Expected three packed SD words");
                     return [gl.getVertexAttrib(location,gl.VERTEX_ATTRIB_ARRAY_SIZE),
                         gl.getVertexAttrib(location,gl.VERTEX_ATTRIB_ARRAY_STRIDE),
                         gl.getVertexAttribOffset(location,gl.VERTEX_ATTRIB_ARRAY_POINTER)];
@@ -151,7 +156,7 @@ def renderer_probe(route):
             const square = drawnMeshes().get(key);
             window.traceKey = key;
             return {key, first:hits[0], count:6, indexOffsetBytes:hits[0]*4,
-                batchIndices:square.indexCount, terrainUploadBytes:square.terrainEnd*4+square.indexCount*4};
+                batchIndices:square.indexCount, terrainUploadBytes:square.terrainBytes+square.indexCount*4};
         };
         window.timeDraw = async () => {
             const ext = gl.getExtension("EXT_disjoint_timer_query_webgl2");
@@ -220,7 +225,7 @@ def capture_tile(page, output, name, tile, rotation=None):
     print(json.dumps(dict(scene=name, world=tile, indexRange=tile_range, **result, **timing)), flush=True)
 
 
-def capture_cold_instance(browser, port, output, requests):
+def capture_cold_instance(browser, port, output, requests, smooth_terrain):
     # A fresh page with a real login UI and cache server. Replay only the game socket.
     page = browser.new_page()
     page.route("**/scene.js", renderer_probe)
@@ -242,7 +247,7 @@ def capture_cold_instance(browser, port, output, requests):
         ws.on_message(login)
         ws.send(json.dumps(dict(type="welcome", protocol=1, revision=243)))
     page.route_web_socket("**/game", connect)
-    page.goto(f"http://127.0.0.1:{port}/")
+    page.goto(f"http://127.0.0.1:{port}/?smoothTerrain={int(smooth_terrain)}")
     page.locator("#play").click(timeout=120_000)
     page.locator("#username").fill("Terrain")
     page.locator("#password").fill("terrain-fixture")
@@ -268,7 +273,7 @@ def capture_cold_instance(browser, port, output, requests):
     page.close()
 
 
-def capture(cache, output, chromium):
+def capture(cache, output, chromium, smooth_terrain=False):
     output.mkdir(exist_ok=True, parents=True)
     requests = []
     with cache_server(cache, requests) as port, sync_playwright() as playwright:
@@ -278,7 +283,7 @@ def capture(cache, output, chromium):
         page.on("pageerror", lambda error: print(error, flush=True))
         page.on("console", lambda msg: print(msg.text, flush=True) if msg.type in ("error", "warning") else None)
         page.route("**/scene.js", renderer_probe)
-        page.goto(f"http://127.0.0.1:{port}/scene/manifest.json")
+        page.goto(f"http://127.0.0.1:{port}/scene/manifest.json?smoothTerrain={int(smooth_terrain)}")
         page.evaluate("""async () => {
             document.body.innerHTML='<canvas style="width:800px;height:600px"></canvas>';
             const {prepareSceneClient,loadScene} = await import('/scene.js');
@@ -377,7 +382,7 @@ def capture(cache, output, chromium):
             print(json.dumps(dict(npcOwner=owner,stage=stage,npcPixels=sum(
                 pixel != (0,0,0) for pixel in difference.getdata()))),flush=True)
         page.close()
-        capture_cold_instance(browser, port, output, requests)
+        capture_cold_instance(browser, port, output, requests, smooth_terrain)
 
 
 
@@ -386,5 +391,6 @@ if __name__ == "__main__":
     parser.add_argument("--cache", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--chromium")
+    parser.add_argument("--smooth-terrain", action="store_true")
     args = parser.parse_args()
-    capture(args.cache, args.output, args.chromium)
+    capture(args.cache, args.output, args.chromium, args.smooth_terrain)

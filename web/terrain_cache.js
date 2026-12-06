@@ -1,5 +1,5 @@
 // Bump the format when the worker's geometry or lighting output changes.
-const CACHE_VERSION = 24;
+const CACHE_VERSION = 25;
 const MAX_BYTES = 256 * 1024 * 1024;
 const encoder = new TextEncoder();
 
@@ -57,8 +57,8 @@ export function createTerrainCache(storage = globalThis.indexedDB, maxBytes = MA
             return result?.mesh;
         },
         async put(key, mesh) {
-            const { geometry, floor, indices, ...metadata } = mesh;
-            const bytes = geometry.byteLength + (floor?.byteLength ?? 0) + (indices?.byteLength ?? 0) + encoder.encode(JSON.stringify(metadata)).byteLength;
+            const { geometry, terrainVertices, floor, indices, ...metadata } = mesh;
+            const bytes = geometry.byteLength + (terrainVertices?.byteLength ?? 0) + (floor?.byteLength ?? 0) + (indices?.byteLength ?? 0) + encoder.encode(JSON.stringify(metadata)).byteLength;
             if (bytes > maxBytes) return;
             const db = await open();
             if (!db) return;

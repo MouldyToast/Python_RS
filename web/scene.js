@@ -39,7 +39,16 @@ const NPC_MODEL_RETRY_MS = 3000;
 const TREE_FOLIAGE_TEXTURE = 8;
 const ACTOR_GROUND_CLEARANCE_MODEL_UNITS = 10;
 const TERRAIN_Y_ORIGIN = -1.5;
+const HSL_TO_RGB = `vec3 hslToRgb(highp int hsl) {
+    highp float hue = (float(hsl >> 10) + 0.5) / 64.0;
+    highp float saturation = (float((hsl >> 7) & 7) + 0.5) / 8.0;
+    highp float lightness = float(hsl & 127) / 128.0;
+    highp vec3 k = mod(vec3(0.0, 8.0, 4.0) + hue * 12.0, 12.0);
+    return lightness - saturation * min(lightness, 1.0 - lightness) *
+        clamp(min(k - 3.0, 9.0 - k), -1.0, 1.0);
+}`;
 const VERTEX = `#version 300 es
+layout(location=0) in highp uvec3 packedTerrain;
 in vec3 point;
 in vec3 color;
 in vec2 texCoord;
@@ -62,22 +71,22 @@ uniform float actorElevation;
 ${HEIGHT_MAP_GLSL}
 uniform vec4 textureScrolls[128];
 uniform float texturePhase;
+centroid out highp vec2 hslScreen;
 out vec3 shade;
 out vec2 uv;
 flat out float layer;
 flat out float opacity;
 flat out float alphaCutOff;
-vec3 hslToRgb(highp int hsl) {
-    highp float hue = (float(hsl >> 10) + 0.5) / 64.0;
-    highp float saturation = (float((hsl >> 7) & 7) + 0.5) / 8.0;
-    highp float lightness = float(hsl & 127) / 128.0;
-    highp vec3 k = mod(vec3(0.0, 8.0, 4.0) + hue * 12.0, 12.0);
-    return lightness - saturation * min(lightness, 1.0 - lightness) *
-        clamp(min(k - 3.0, 9.0 - k), -1.0, 1.0);
-}
+${HSL_TO_RGB}
 
 void main() {
+    bool isTerrain = packedTerrain.z != 0u;
+    uint a = packedTerrain.x, b = packedTerrain.y, c = packedTerrain.z;
+    int hsl = int((b >> 15u) & 65535u);
     vec3 position = point;
+    if (isTerrain) {
+        position = (vec3(a >> 17u, b & 32767u, c >> 17u) - 16384.0) / 128.0 - vec3(32.0, 1.5, 32.0);
+    }
     if (actorKind == 1 && playerPoseRow >= 0 && vertexLabel > 0.5) {
         int base = (int(vertexLabel) - 1) * 3;
         vec4 r0 = texelFetch(playerPoseTexture, ivec2(base, playerPoseRow), 0);
@@ -131,9 +140,17 @@ void main() {
         gl_Position = viewProjection * vec4(worldPos, 1.0);
         if (depthClip.w > 0.0) gl_Position.z = depthClip.z * gl_Position.w / depthClip.w;
     }
-    // Terrain blends corner hues, so decode each packed color before interpolation.
+    // Float scenery and actors retain their existing colour attributes.
     shade = layer < 0.0 && color.r < 0.0 ? hslToRgb(int(-1.0 - color.r)) : color;
+    hslScreen = vec2(-1.0, 1.0);
     uv = texCoord;
+    if (isTerrain) {
+        bool textured = (b >> 31u) != 0u;
+        layer = textured ? float((hsl >> 7) | int((c >> 5u & 1u) << 9u)) : -1.0;
+        shade = textured ? vec3(float(hsl & 127) / 128.0) : pow(hslToRgb(hsl), vec3(0.8));
+        hslScreen = vec2(float(hsl), 1.0) * gl_Position.w;
+        uv = 16.0 - vec2(((a >> 11u) & 63u) | ((c & 31u) << 6u), a & 2047u) / 64.0;
+    }
     alphaCutOff = 0.5;
     if (layer >= 0.0) {
         int textureIndex = int(layer);
@@ -145,7 +162,10 @@ void main() {
 }`;
 
 const FRAGMENT = `#version 300 es
+precision highp int;
 precision mediump float;
+centroid in highp vec2 hslScreen;
+uniform bool smoothTerrain;
 in vec3 shade;
 in vec2 uv;
 flat in float layer;
@@ -156,6 +176,7 @@ uniform highp sampler2DArray foliageTextures;
 uniform float foliageLayer;
 uniform int actorAlphaPass;
 out vec4 pixel;
+${HSL_TO_RGB}
 
 void main() {
     vec2 uvDx = dFdx(uv), uvDy = dFdy(uv);
@@ -163,7 +184,12 @@ void main() {
         (actorAlphaPass == 2 && opacity >= 1.0)) discard;
     if (layer < 0.0) {
         if (actorAlphaPass == 3 && opacity < 0.01) discard;
-        pixel = vec4(shade, opacity);
+        vec3 rgb = shade;
+        if (hslScreen.x >= 0.0) {
+            if (!smoothTerrain) rgb = pow(hslToRgb(int(hslScreen.x / hslScreen.y + 0.02)), vec3(0.8));
+            rgb = round(rgb * 255.0) / 255.0;
+        }
+        pixel = vec4(rgb, opacity);
     } else {
         // Keep the original UV gradients on both sides of material boundaries.
         vec4 texel = layer == foliageLayer
@@ -436,8 +462,12 @@ function drawScene(canvas, center, assets, position, readSquare, signal, worker,
     startupPrograms.delete(gl);
     const program = prepared && gl.isProgram(prepared) ? prepared : makeProgram(gl);
     const combatOverlay = createOverlay(gl, signal, scheduleDraw);
+    const smoothTerrain = new URLSearchParams(globalThis.location.search).get("smoothTerrain") === "1";
     const avatarBuffer = gl.createBuffer();
     gl.useProgram(program);
+    gl.uniform1i(gl.getUniformLocation(program, "smoothTerrain"), Number(smoothTerrain));
+    const packedAttribute = gl.getAttribLocation(program, "packedTerrain");
+    gl.vertexAttribI4ui(packedAttribute, 0, 0, 0, 0);
     const textureSize = assets.textureSize;
     const { textureIdIndexMap, texture, repeatSampler, foliageSampler } = initTextures(gl, assets.textureIds, textureSize);
     gl.uniform1i(gl.getUniformLocation(program, "foliageTextures"), 1);
@@ -468,13 +498,16 @@ function drawScene(canvas, center, assets, position, readSquare, signal, worker,
         }
     }
 
-    function upload(target, data) {
+    function upload(target, data, packed = false) {
         gl.bindBuffer(gl.ARRAY_BUFFER, target);
         gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
         if (!layouts.has(target)) {
             const layout = gl.createVertexArray();
             gl.bindVertexArray(layout);
-            bindAttributes(target, attributes);
+            if (packed) {
+                gl.enableVertexAttribArray(packedAttribute);
+                gl.vertexAttribIPointer(packedAttribute, 3, gl.UNSIGNED_INT, 12, 0);
+            } else bindAttributes(target, attributes);
             gl.bindVertexArray(null);
             layouts.set(target, layout);
         }
@@ -532,11 +565,11 @@ function drawScene(canvas, center, assets, position, readSquare, signal, worker,
     const nextUpload = uploads.next;
     const uploadHost = {
         gl, nextUpload, releaseBuffer, mapsToLoad: [],
-        createBuffer(data) {
+        createBuffer(data, packed = false) {
             const buffer = gl.createBuffer();
             if (!buffer) throw new Error("Could not allocate map geometry");
             try {
-                upload(buffer, data);
+                upload(buffer, data, packed);
                 return buffer;
             } catch (error) {
                 releaseBuffer(buffer);
@@ -613,7 +646,7 @@ function drawScene(canvas, center, assets, position, readSquare, signal, worker,
         }
         const { input, result: built } = queueLoadMap(worker, {
             key, scene, level, plane, neighbors, edgeChanged: existing?.edge !== edge, borderScenery,
-            layers, assignMaterial, textureIdIndexMap, textureSize, npcTypes,
+            layers, assignMaterial, textureIdIndexMap, textureSize, npcTypes, smoothTerrain,
         }, windowSignal);
         const staticFrames = npcTypes.map(type => {
             const entry = npcMeshes.get(type);
@@ -1135,7 +1168,7 @@ function drawScene(canvas, center, assets, position, readSquare, signal, worker,
                 track.shown = index;
             }
             gl.uniform3f(offsetUniform, offsetX, 0, offsetZ);
-            gl.bindVertexArray(layouts.get(square.buffer));
+            gl.bindVertexArray(layouts.get(square.terrainBuffer));
             if (square.indexCount) gl.drawElements(gl.TRIANGLES, square.indexCount, gl.UNSIGNED_INT, 0);
             if (square.opaqueEnd > square.terrainEnd) {
                 drawBuffer(square.buffer, square.opaqueEnd - square.terrainEnd, square.terrainEnd);

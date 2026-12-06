@@ -92,6 +92,10 @@ test("indexed terrain preserves UV seams, expanded pick faces and writable scene
     indexTerrain(mesh);
     assert.deepEqual([...mesh.floor], floor);
     assert.deepEqual([...mesh.indices], [0,1,2,3,2,1]);
-    assert.deepEqual([...mesh.geometry], [a,b,c,seam,prop].flat());
-    assert.deepEqual([mesh.terrainEnd,mesh.opaqueEnd,mesh.animatedLocations[0].opaqueStart], [36,45,36]);
+    assert.deepEqual([...mesh.geometry], prop);
+    assert.equal(mesh.terrainVertices.byteLength, 4 * 12);
+    assert.deepEqual([...mesh.terrainVertices.slice(0,3)], [
+        ((20480 << 17) | 1024) >>> 0, (122 << 15) | 16576, ((20480 << 17) | (255 << 9) | 48) >>> 0,
+    ]);
+    assert.deepEqual([mesh.terrainEnd,mesh.opaqueEnd,mesh.animatedLocations[0].opaqueStart], [0,9,0]);
 });

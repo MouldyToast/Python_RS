@@ -1,3 +1,5 @@
+import { VertexBuffer } from "./VertexBuffer.js";
+import { OverlayFloorType } from "../../rs/config/floortype/OverlayFloorType.js";
 import { addHdTerrainGapTile, terrainGapFaces, nearestBankColor, isShoreline, findSceneryCutouts, linkedWaterFillsGap } from "../loader/HdTerrainGaps.js";
 import { TILE_FACES, underlayVertexHsl } from "../../rs/scene/SceneTileModel.js";
 import { adjustHslLight, clampModelLight, faceColor } from "../../rs/util/ColorUtil.js";
@@ -156,6 +158,7 @@ export class SceneBuffer {
                         : level > 0 && (onBridge || (level === 1 && forcedGround))) continue;
                     const overlay = overlays[tile];
                     const [overlayColor, overlayTexture, shape, rotation] = overlay ?? [null, null, -1, 0];
+                    const overlayHsl = overlayColor == null ? 0 : OverlayFloorType.packedHsl(overlayColor);
                     const index = (x + 1) * stride + z + 1;
                     const h00 = cornerHeights[index], h10 = cornerHeights[index + stride];
                     const h11 = cornerHeights[index + stride + 1], h01 = cornerHeights[index + 1];
@@ -163,7 +166,7 @@ export class SceneBuffer {
                     const corners = [corner, corner + 65, corner + 66, corner + 1];
                     const baseHsl = underlayCorners?.[corner];
                     const underlayHsl = baseHsl == null ? undefined : corners.map(i =>
-                        adjustHslLight(underlayCorners[i] ?? baseHsl, lights[i]));
+                        adjustHslLight(scene.smoothTerrain ? underlayCorners[i] ?? baseHsl : baseHsl, lights[i]));
                     const hiddenFaces = [];
                     let hasFloor = false;
                     for (const face of TILE_FACES[shape + 1][rotation]) {
@@ -175,13 +178,15 @@ export class SceneBuffer {
                             if (!hasMaterial) hiddenFaces.push(face);
                             continue;
                         }
-                        const packed = layer < 0 && !face.overlay && underlayHsl;
+                        const packed = layer < 0 && (face.overlay
+                            ? corners.map(i => adjustHslLight(overlayHsl, lights[i]))
+                            : underlayHsl);
                         const rgb = !packed && layer < 0
                             ? [color >> 16 & 255, color >> 8 & 255, color & 255].map(value => value / 255)
                             : [1, 1, 1];
                         const shades = packed ? undefined : corners.map(index => {
                             const light = lights[index];
-                            // Older exports and RGB-only overlays use their authored RGB as the base.
+                            // Expanded exports can omit the underlay blend.
                             const brightness = clampModelLight(light) / 128;
                             return rgb.map(channel => channel * brightness);
                         });
@@ -289,41 +294,28 @@ export class SceneBuffer {
 // Scenery stays contiguous because its animation tracks write vertex ranges in place.
 export function indexTerrain(mesh) {
     const floor = mesh.geometry.slice(0, mesh.terrainEnd);
-    const words = new Uint32Array(floor.buffer);
     const indices = new Uint32Array(floor.length / 9);
-    let capacity = 1;
-    while (capacity < indices.length * 2) capacity *= 2;
-    const slots = new Uint32Array(capacity);
-    let end = 0;
+    const vertices = new VertexBuffer(indices.length);
     for (let i = 0; i < indices.length; i++) {
         const start = i * 9;
-        let hash = 2166136261;
-        for (let k = 0; k < 9; k++) hash = Math.imul(hash ^ words[start + k], 16777619);
-        let slot = (hash ^ (hash >>> 16)) & (capacity - 1);
-        while (slots[slot]) {
-            const previous = (slots[slot] - 1) * 9;
-            let k = 0;
-            while (k < 9 && words[start + k] === words[previous + k]) k++;
-            if (k === 9) break;
-            slot = (slot + 1) & (capacity - 1);
+        const layer = floor[start + 8], red = floor[start + 3];
+        let hsl;
+        if (layer >= 0) hsl = Math.trunc(red * 128);
+        else if (red < 0) hsl = -1 - red;
+        else {
+            // Gap faces and older square exports can supply only RGB.
+            const rgb = (Math.round(red * 255) << 16) | (Math.round(floor[start + 4] * 255) << 8) |
+                Math.round(floor[start + 5] * 255);
+            hsl = OverlayFloorType.packedHsl(rgb);
         }
-        if (slots[slot]) {
-            indices[i] = indices[slots[slot] - 1];
-        } else {
-            slots[slot] = i + 1;
-            indices[i] = end / 9;
-            mesh.geometry.copyWithin(end, start, start + 9);
-            end += 9;
-        }
+        indices[i] = vertices.addVertex((floor[start] + 32) * 128, -(floor[start + 1] + 1.5) * 128,
+            (floor[start + 2] + 32) * 128, hsl, 255, floor[start + 6], floor[start + 7], layer);
     }
-    const removed = mesh.terrainEnd - end;
-    const geometry = new Float32Array(mesh.geometry.length - removed);
-    geometry.set(mesh.geometry.subarray(0, end));
-    geometry.set(mesh.geometry.subarray(mesh.terrainEnd), end);
-    mesh.geometry = geometry;
-    mesh.opaqueEnd -= removed;
-    for (const track of mesh.animatedLocations) track.opaqueStart -= removed;
-    mesh.terrainEnd = end;
+    mesh.terrainVertices = vertices.words.slice(0, vertices.count * 3);
+    mesh.geometry = mesh.geometry.slice(mesh.terrainEnd);
+    mesh.opaqueEnd -= mesh.terrainEnd;
+    for (const track of mesh.animatedLocations) track.opaqueStart -= mesh.terrainEnd;
+    mesh.terrainEnd = 0;
     mesh.floor = floor;
     mesh.indices = indices;
 }
