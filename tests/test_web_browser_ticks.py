@@ -54,7 +54,8 @@ class BrowserTickTests(unittest.IsolatedAsyncioTestCase):
             ]))
         await relay_ticks(socket, native)
         first, second = [json.loads(call.args[0])["npcPackets"] for call in socket.send.await_args_list]
-        self.assertEqual(first, [dict(bytes="AA==", large=False, level=2, localTileX=3222, localTileY=3218)])
+        self.assertEqual(first, [dict(bytes="AA==", large=False, level=2, localTileX=3222, localTileY=3218),
+                                 dict(bytes="AA==", large=False, level=1, localTileX=0, localTileY=0, worldViewId=5)])
         self.assertEqual(second, [dict(bytes="AA==", large=False, level=3, localTileX=4001, localTileY=4107)])
 
     async def test_exact_move_reaches_local_and_remote_players_after_pending_cleanup(self):
@@ -258,4 +259,66 @@ for (const [i, stream] of streams.entries()) {
 }
 """
         subprocess.run(["node", "--input-type=module", "-e", script, json.dumps(streams)],
+                       check=True, cwd=Path(__file__).resolve().parents[1])
+
+    async def test_boat_npc_packets_isolate_reused_slots_and_drop_departed_views(self):
+        from api.npc.npc_info import encode_npc_info_we_add
+        from content.skills.sailing.sailing_defs import RAFT_TYPE
+        from net.worldentity_info import encode_worldentity_info
+
+        raft = RAFT_TYPE
+        slot = raft.hp_npc_index
+        types = {42: NpcTypeData(42, models=[8]),
+                 raft.hp_npc_id: NpcTypeData(raft.hp_npc_id, models=[9])}
+        session = SimpleNamespace(cur_x=3200, cur_z=3200, cur_level=0, player_index=1,
+                                  invs={}, player_info_state=SimpleNamespace(_high_res_set={1}),
+                                  npc_info_state=SimpleNamespace(high_res=[slot]), varps=None)
+        game = SimpleNamespace(npc_world=SimpleNamespace(npc_types=types,
+                               get=lambda _: SimpleNamespace(type_id=42)),
+                               ground_objs=SimpleNamespace(_by_uid={}))
+        end = (ServerProt.SERVER_TICK_END[0], b"")
+        info = ServerProt.NPC_INFO_LARGE_V6[0]
+        membership = ServerProt.WORLDENTITY_INFO_V7[0]
+        def boat(view):
+            return dict(index=view, type_id=raft.we_type_id, size_x=1, size_z=1,
+                        priority=1, fine_x=40000, fine_z=30000, level=0, angle=128)
+
+        events = [end, (info, encode_npc_info_we_add(slot, 42, 0, 0)),
+                  (membership, encode_worldentity_info([], [boat(5), boat(6)], 0, 0))]
+        for view in [5, 6]:
+            events.extend([(ServerProt.SET_ACTIVE_WORLD_V2[0], bytes([0,view,1])),
+                           (ServerProt.SET_NPC_UPDATE_ORIGIN[0], bytes(2)),
+                           (ServerProt.REBUILD_WORLDENTITY_V4[0], b""),
+                           (info, encode_npc_info_we_add(slot, raft.hp_npc_id, *raft.hp_npc_pos[:2]))])
+        events.extend([(ServerProt.SET_ACTIVE_WORLD_V2[0], bytes(3)), end,
+                       (membership, encode_worldentity_info([{"op":0},{"op":2,"dx":200}],[],0,0)), end,
+                       (membership, encode_worldentity_info([],[],0,0)), end,
+                       (ServerProt.LOGOUT[0], b"")])
+        native = SimpleNamespace(npc_build_base=(3200,3200), receive=AsyncMock(side_effect=events))
+        socket = SimpleNamespace(send=AsyncMock())
+        await relay_ticks(socket, native, session, game)
+        ticks = [json.loads(call.args[0]) for call in socket.send.await_args_list[1:]]
+        script = """
+import assert from 'node:assert/strict';
+import {applyNpcPacket} from './web/game/OsrsClient.js';
+import {NpcEcs} from './web/game/ecs/NpcEcs.js';
+const ecs = new NpcEcs(), decoders = new Map();
+let root, secondBoat;
+for (const [i,tick] of JSON.parse(process.argv[1]).entries()) {
+    for (const packet of tick.npcPackets) applyNpcPacket(decoders,ecs,packet,i*600,i);
+    const actors = ecs.visibleNpcs(tick.npcs,i*600);
+    assert.deepEqual(actors.map(a=>a.worldViewId),[[-1,5,6],[-1,6],[-1]][i]);
+    assert.equal(new Set(actors.map(a=>a.id)).size,actors.length);
+    assert.equal(ecs.actors.size,actors.length);
+    assert.equal(decoders.size,actors.length);
+    if (!i) { root=actors[0].spawn; secondBoat=actors[2].spawn; }
+    assert.equal(actors[0].spawn,root);
+    assert.deepEqual([actors[0].x,actors[0].z,actors[0].level],[3200,3200,0]);
+    for (const actor of actors.slice(1)) {
+        assert.deepEqual([actor.x,actor.z,actor.level,actor.baseType],[3,3,1,15186]);
+        if (actor.worldViewId === 6) assert.equal(actor.spawn,secondBoat);
+    }
+}
+"""
+        subprocess.run(["node","--input-type=module","-e",script,json.dumps(ticks)],
                        check=True, cwd=Path(__file__).resolve().parents[1])

@@ -1,10 +1,10 @@
 # Revision 243 WebGL actor upgrade plan
 
-**Next up is native non-root NPC packet delivery.** Trace the boat NPC section through world selection, per-view decoding, metadata and removal before testing instance rehoming. Use revision 243 and cache 2777. Follow the pinned TSPS caller, callee, module ownership and execution order. TSPS `client/` corresponds to Python_RS `web/`. [Pinned TSPS source](https://github.com/RSPSApp/tsps/tree/50f1ef12fb128611b8d75fec26337095021cef22)
+**Next up is instance-scene rehoming.** Trace the rebuild-to-scene lifecycle and how root NPCs acquire and release an instance owner map. Use revision 243 and cache 2777. Follow the pinned TSPS caller, callee, module ownership and execution order. TSPS `client/` corresponds to Python_RS `web/`. [Pinned TSPS source](https://github.com/RSPSApp/tsps/tree/50f1ef12fb128611b8d75fec26337095021cef22)
 
 ## NPC movement, instances and effects
 
-- [ ] **Instance and world-view ownership.** Connect the native non-root packet producer and world-view lifecycle. Verify instance-scene rehoming, picking, culling and footprints through frame consumers. Verify removal and slot reuse without stale poses or effects. Ordinary root-square crossings and the root-world 6011 painter pass already have coverage.
+- [ ] **Instance and world-view ownership.** Verify instance-scene rehoming, picking, culling and footprints through frame consumers. Verify removal and slot reuse without stale poses or effects. Ordinary root-square crossings and the root-world 6011 painter pass already have coverage.
 - [ ] **Extended update blocks.** Connect emitted hitsplats, headbars, overhead speech and interaction options to browser consumers. Use `OsrsClient.applyNpcBlocksBinary` to trace head icons, spot-animation slots, timed tint/fade, base-animation overrides, model/type customisation and world-view fields to actual revision-243 producers. Verify order, start/end cycles, clearing and observer visibility.
 
 ### Verified NPC face-angle path
@@ -47,7 +47,7 @@ Python_RS now uses the spawn definition for size, turn speed and grounding footp
 
 Pinned TSPS `OsrsClient.spawnNpcBinary` assigns the view on add and transfers a retained actor when a re-add changes its view. `SdMapDataLoader` gives a world overlay precedence over the tile owner in `NpcRenderTemplate`. Python_RS now carries the decoded view through `NpcEcs` to the square filter. A decoded-frame replay covers root → overlay → root and slot reuse, including release of old sequence and interaction state. The scene uses `game/npc/NpcInstanceFlushController` to snapshot and serialize worker instance updates. Its delayed-worker test verifies that a newer removal supersedes a queued entry and that teardown cancels a queued flush.
 
-Live non-root delivery remains open. `net/player_info.py` produces boat HP NPC packets in the entity section following SET_ACTIVE_WORLD_V2, while `relay_ticks` currently forwards only root NPC_INFO. The browser decoder keeps one observer list. Per-view slot tracking, matching metadata and teardown must be traced before exposing those packets to the browser. Instance-scene map reloads, live picking, culling and visual behaviour remain unverified.
+The relay now forwards the active boat section from `net/player_info.py`, retaining its entity-local NPC origin independently of the root rebuild base. Pinned TSPS passes world-view context into `NpcUpdateDecoder` before applying removals, spawns and movement. V6 uses separate native observer lists per active world. The browser keeps those lists separate and qualifies non-root actor keys because two boats can use the same HP NPC slot. The relay follows the emitted WORLDENTITY_INFO_V7 membership, supplies the boat definition's HP NPC metadata, and sends ordered decoder resets at rebuild and removal. A native-payload replay through the relay and browser verifies two rafts and a root NPC sharing one slot, a moving retained boat, op-0 removal and count-trim teardown. Overlay scene placement, instance rehoming, picking, culling and live draws are still open.
 
 ## Broader dependencies
 

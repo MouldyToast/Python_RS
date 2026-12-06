@@ -1,6 +1,6 @@
 import { moveNpc, updateNpcClient } from "./game/movement/NpcClientTick.js";
 import { NpcEcs } from "./game/ecs/NpcEcs.js";
-import { NpcUpdateDecoder } from "./game/sync/NpcUpdateDecoder.js";
+import { applyNpcPacket } from "./game/OsrsClient.js";
 import { loadScene, prepareSceneClient } from "./scene.js";
 
 import { createLoginRenderer } from "./game/login/LoginRenderer.js";
@@ -59,7 +59,7 @@ let sceneKey;
 let currentPosition;
 let visiblePlayers = [];
 let visibleNpcs = new Map();
-const npcDecoder = new NpcUpdateDecoder();
+const npcDecoders = new Map();
 let npcEcs = new NpcEcs();
 let sceneryVars = {};
 let walking = false;
@@ -187,7 +187,7 @@ function stampForcedMovement(position, receivedAt) {
 function handleGameMessage(message, remember) {
     switch (message.type) {
         case "login_ok":
-            npcDecoder.reset();
+            npcDecoders.clear();
             npcEcs = new NpcEcs();
             saveRememberedUsername(message.username, remember);
             character.textContent = message.username;
@@ -216,8 +216,7 @@ function handleGameMessage(message, remember) {
                 npcEcs.movementSets.set(type, new Map(Object.entries(set)));
             }
             for (const packet of message.npcPackets ?? []) {
-                const bytes = Uint8Array.from(atob(packet.bytes), ch => ch.charCodeAt(0));
-                npcEcs.applyNpcInfoFrame(npcDecoder.decode(bytes, { ...packet, clientCycle: Math.floor(receivedAt / 20) }), receivedAt, message.tick);
+                applyNpcPacket(npcDecoders, npcEcs, packet, receivedAt, message.tick);
             }
             if (message.npcs) {
                 if (currentScene) {

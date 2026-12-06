@@ -91,6 +91,38 @@ def encode_worldentity_info(highres, adds, build_zone_x, build_zone_z):
     return buf.to_bytes()
 
 
+def tracked_world_views(payload, previous):
+    """Read membership and boat types from this server's WORLDENTITY_INFO_V7."""
+    def after_coord(pos):
+        widths = payload[pos]
+        return pos + 1 + sum((0, 1, 2, 4)[(widths >> shift) & 3]
+                             for shift in (0, 2, 4, 6))
+
+    count = payload[0]
+    if count > len(previous):
+        raise ValueError("WORLDENTITY_INFO high-resolution count exceeds tracked views")
+    retained = {}
+    pos = 1
+    for view, boat_type in list(previous.items())[:count]:
+        op = payload[pos]
+        pos += 1
+        if op == 0:
+            continue
+        if op != 1:
+            pos = after_coord(pos)
+        if payload[pos] != 0:
+            raise ValueError("Unsupported world entity extended update")
+        pos += 1
+        retained[view] = boat_type
+    while pos < len(payload):
+        view = int.from_bytes(payload[pos:pos + 2], "big")
+        retained[view] = int.from_bytes(payload[pos + 4:pos + 6], "big")
+        pos = after_coord(pos + 7)
+    if pos != len(payload):
+        raise ValueError("Truncated WORLDENTITY_INFO")
+    return retained
+
+
 # ═══════════════════════════════════════════════════════════════════
 # REBUILD_WORLDENTITY_V4 encoder
 # ═══════════════════════════════════════════════════════════════════

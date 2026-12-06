@@ -1,4 +1,4 @@
-import { applyNpcBlocksBinary } from "../OsrsClient.js";
+import { applyNpcBlocksBinary, npcActorId } from "../OsrsClient.js";
 
 // Server tile and sequence state for ordinary NPCs in the observer's root world.
 import { stepNpcSequenceTrack } from "../../render/render/anim/npc2.js";
@@ -12,10 +12,11 @@ export class NpcEcs {
         this.movementSets = new Map();
     }
 
-    applyNpcInfoFrame(frame, receivedAt, tick) {
-        for (const id of frame.removals) this.actors.delete(id);
+    applyNpcInfoFrame(frame, receivedAt, tick, view = -1) {
+        for (const id of frame.removals) this.actors.delete(npcActorId(id, view));
         for (const n of frame.spawns) {
-            const existing = this.actors.get(n.npcId);
+            const id = npcActorId(n.npcId, view);
+            const existing = this.actors.get(id);
             if (existing) {
                 existing.worldViewId = n.worldViewId ?? -1;
                 applyNpcReadd(existing, n);
@@ -27,25 +28,26 @@ export class NpcEcs {
                 exactMove: undefined, faceTile: undefined, faceAngle: undefined, instantFaceAngle: undefined,
                 spawn: {},
                 steps: [], stepId: 0, level: n.level, rotation: n.rot, direction: spawnDirection[n.rot >> 8] });
-            this.actors.set(n.npcId, actor);
+            this.actors.set(id, actor);
         }
         for (const { npcId, directions, traversals } of frame.movements) {
-            const actor = this.actors.get(npcId);
+            const actor = this.actors.get(npcActorId(npcId, view));
             applyNpcUpdate(actor, directions, traversals);
             actor.direction = spawnDirection[actor.rotation >> 8];
         }
         for (const [id, block] of frame.updateBlocks) {
-            applyNpcBlocksBinary(this.actors.get(id), block, receivedAt, tick);
+            applyNpcBlocksBinary(this.actors.get(npcActorId(id, view)), block, receivedAt, tick);
         }
     }
 
     visibleNpcs(metadata, now) {
         const visible = [];
         for (const entry of metadata) {
-            const actor = this.actors.get(entry.id);
+            const id = npcActorId(entry.id, entry.worldViewId);
+            const actor = this.actors.get(id);
             if (!actor || actor.baseType !== entry.baseType) continue;
             const action = actor.action;
-            visible.push({ ...entry, ...actor, seqTypes: this.seqTypes,
+            visible.push({ ...entry, ...actor, id, seqTypes: this.seqTypes,
                 movementSet: this.movementSets.get(String(entry.assetType ?? entry.type)), seqType: this.seqTypes.get((action ?? entry.action)?.seqId), action: action
                 ? { ...action, age: (now - action.receivedAt) / 20, receivedAt: now }
                 : entry.action && { ...entry.action, receivedAt: now } });

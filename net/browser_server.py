@@ -29,6 +29,7 @@ from config import CURRENT_REVISION, RSPROX_HOME
 from engine.game.inv import INV_INVENTORY
 from engine.game.zone_updates import zone_key
 from web.rs.config.npctype.NpcType import npc_type_has_model
+from net.worldentity_info import tracked_world_views
 from net.player_info import PlayerInfoState
 from net.native_client_r243 import LoginRejected, NativeClientR243, npc_build_base
 from net.protocol_defs_r243 import ServerProt
@@ -244,12 +245,27 @@ def browser_player_position(session, now, game=None, observer=None):
     return position
 
 
+def browser_npc_slots(session, game, views):
+    for index in session.npc_info_state.high_res:
+        npc = game.npc_world.get(index)
+        if npc is not None:
+            yield 0, index, npc.type_id, npc
+    if views:
+        from content.skills.sailing.sailing_defs import BOAT_TYPES
+        for view, type_id in views.items():
+            for boat in BOAT_TYPES.values():
+                if boat.we_type_id == type_id:
+                    yield view, boat.hp_npc_index, boat.hp_npc_id, None
+                    break
+
+
 async def relay_ticks(ws, native, session=None, game=None, selectors=None, previous_vars=None, npc_sequence=None):
     """Drain native output and let the page show a live server connection."""
     tick = 0
     world = level = 0
     base = getattr(native, "npc_build_base", None)
-    origin = (0, 0)
+    origins = {}
+    views = {}
     npc_packets = []
     sent_sequences = set()
     sent_movement_sets = set()
@@ -257,18 +273,28 @@ async def relay_ticks(ws, native, session=None, game=None, selectors=None, previ
         opcode, payload = await native.receive()
         if opcode == ServerProt.SET_ACTIVE_WORLD_V2[0]:
             world, level = struct.unpack(">HB", payload)
-        elif world == 0:
-            if opcode in (ServerProt.REBUILD_NORMAL_V2[0], ServerProt.REBUILD_REGION_V2[0]):
-                base = npc_build_base(payload, instanced=opcode == ServerProt.REBUILD_REGION_V2[0])
-            elif opcode == ServerProt.SET_NPC_UPDATE_ORIGIN[0]:
-                origin = tuple(payload)
-            elif opcode in (ServerProt.NPC_INFO_SMALL_V6[0], ServerProt.NPC_INFO_LARGE_V6[0]):
-                npc_packets.append({
-                    "bytes": base64.b64encode(payload).decode("ascii"),
-                    "large": opcode == ServerProt.NPC_INFO_LARGE_V6[0],
-                    "localTileX": base[0] + origin[0], "localTileY": base[1] + origin[1],
-                    "level": level,
-                })
+        elif world == 0 and opcode in (ServerProt.REBUILD_NORMAL_V2[0], ServerProt.REBUILD_REGION_V2[0]):
+            base = npc_build_base(payload, instanced=opcode == ServerProt.REBUILD_REGION_V2[0])
+        elif opcode == ServerProt.WORLDENTITY_INFO_V7[0]:
+            current = tracked_world_views(payload, views)
+            for removed in views.keys() - current.keys():
+                npc_packets.append({"resetWorldView": removed})
+                origins.pop(removed, None)
+            views = current
+        elif world and opcode == ServerProt.REBUILD_WORLDENTITY_V4[0]:
+            npc_packets.append({"resetWorldView": world})
+        elif opcode == ServerProt.SET_NPC_UPDATE_ORIGIN[0]:
+            origins[world] = tuple(payload)
+        elif opcode in (ServerProt.NPC_INFO_SMALL_V6[0], ServerProt.NPC_INFO_LARGE_V6[0]):
+            x, z = origins.get(world, (0, 0))
+            if world == 0:
+                x, z = base[0] + x, base[1] + z
+            npc_packets.append({
+                "bytes": base64.b64encode(payload).decode("ascii"),
+                "large": opcode == ServerProt.NPC_INFO_LARGE_V6[0],
+                "localTileX": x, "localTileY": z, "level": level,
+                **({"worldViewId": world} if world else {}),
+            })
         if opcode == ServerProt.SERVER_TICK_END[0]:
             tick += 1
             data = {"tick": tick}
@@ -294,47 +320,47 @@ async def relay_ticks(ws, native, session=None, game=None, selectors=None, previ
                 # session enters the game cycle. A regular tick can legitimately be empty.
                 if tick > 1:
                     npcs = []
-                    for index in session.npc_info_state.high_res:
-                        npc = game.npc_world.get(index)
-                        if npc is not None:
-                            npc_type = resolve_npc_type(npc.type_id, game.npc_world.npc_types, session.varps)
-                            if npc_type is None:
-                                continue
-                            base_type = game.npc_world.npc_types[npc.type_id]
-                            entry = {"id": index, "baseType": npc.type_id, "type": npc_type.id,
-                                     "size": base_type.size, "turnSpeed": base_type.turn_speed,
-                                     "isClipped": npc_type.is_clipped}
-                            if base_type.footprint_size >= 0:
-                                entry["footprintSize"] = base_type.footprint_size
-                            if not npc_type_has_model(npc_type):
-                                entry["hasModel"] = False
-                            if npc_type.draw_priority != 1:
-                                entry["drawPriority"] = npc_type.draw_priority
-                            action = getattr(npc, "render_sequence", None)
-                            if action is not None:
-                                stamp, sequence, delay = action
-                                entry["action"] = {"stamp": stamp, "seqId": -1 if sequence == 65535 else sequence,
-                                                   "delay": delay, "age": max(0, (now - stamp) * 50)}
-                            movement_type = npc_type
-                            if npc_type.id != npc.type_id and npc_uses_parent_sequences(npc_type):
-                                entry["assetType"] = f"{npc_type.id}-{npc.type_id}"
-                                movement_type = base_type
-                            asset_type = entry.get("assetType", npc_type.id)
-                            needed = []
-                            if npc_sequence and asset_type not in sent_movement_sets:
-                                movement_set = dict(npc_movement_sequences(movement_type))
-                                data.setdefault("npcMovementSets", {})[asset_type] = movement_set
-                                sent_movement_sets.add(asset_type)
-                                needed.extend(movement_set.values())
-                            if action and entry["action"]["seqId"] >= 0:
-                                needed.append(entry["action"]["seqId"])
-                            for seq_id in needed:
-                                if npc_sequence and seq_id not in sent_sequences:
-                                    definition = npc_sequence(seq_id)
-                                    if definition:
-                                        data.setdefault("npcSequences", {})[seq_id] = definition
-                                    sent_sequences.add(seq_id)
-                            npcs.append(entry)
+                    for view, index, type_id, npc in browser_npc_slots(session, game, views):
+                        npc_type = resolve_npc_type(type_id, game.npc_world.npc_types, session.varps)
+                        if npc_type is None:
+                            continue
+                        base_type = game.npc_world.npc_types[type_id]
+                        entry = {"id": index, "baseType": type_id, "type": npc_type.id,
+                                 "size": base_type.size, "turnSpeed": base_type.turn_speed,
+                                 "isClipped": npc_type.is_clipped}
+                        if base_type.footprint_size >= 0:
+                            entry["footprintSize"] = base_type.footprint_size
+                        if not npc_type_has_model(npc_type):
+                            entry["hasModel"] = False
+                        if npc_type.draw_priority != 1:
+                            entry["drawPriority"] = npc_type.draw_priority
+                        action = getattr(npc, "render_sequence", None)
+                        if action is not None:
+                            stamp, sequence, delay = action
+                            entry["action"] = {"stamp": stamp, "seqId": -1 if sequence == 65535 else sequence,
+                                               "delay": delay, "age": max(0, (now - stamp) * 50)}
+                        movement_type = npc_type
+                        if npc_type.id != type_id and npc_uses_parent_sequences(npc_type):
+                            entry["assetType"] = f"{npc_type.id}-{type_id}"
+                            movement_type = base_type
+                        asset_type = entry.get("assetType", npc_type.id)
+                        needed = []
+                        if npc_sequence and asset_type not in sent_movement_sets:
+                            movement_set = dict(npc_movement_sequences(movement_type))
+                            data.setdefault("npcMovementSets", {})[asset_type] = movement_set
+                            sent_movement_sets.add(asset_type)
+                            needed.extend(movement_set.values())
+                        if action and entry["action"]["seqId"] >= 0:
+                            needed.append(entry["action"]["seqId"])
+                        for seq_id in needed:
+                            if npc_sequence and seq_id not in sent_sequences:
+                                definition = npc_sequence(seq_id)
+                                if definition:
+                                    data.setdefault("npcSequences", {})[seq_id] = definition
+                                sent_sequences.add(seq_id)
+                        if view:
+                            entry["worldViewId"] = view
+                        npcs.append(entry)
                     data["npcs"] = npcs
                 data["groundItems"] = list(visible_ground_items(game, session))
                 backpack = session.invs.get(INV_INVENTORY)
