@@ -65,7 +65,7 @@ export function createNpcActionRenderer(ensureBaseForAppearance, drawGroup, dyna
             const family = `${action.seqId}:${action.overlay?.seqId ?? -1}`;
             if (group) {
                 const pose = dynamicUpdateBuffersFor(group);
-                if (pose) {
+                if (pose?.count > 0) {
                     exact.set(npc, { pose, family, key: group.key });
                     return pose;
                 }

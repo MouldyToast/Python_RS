@@ -28,7 +28,7 @@ test("combat fallback prefers the actor's resident sequence, then its recent pos
     let available = true;
     const renderer = createNpcActionRenderer(() => base,
         (_, sample) => available && { key: sample.seqId },
-        group => { const pose = {}; resident.set(group.key, pose); return pose; },
+        group => { const pose = {count: 27}; resident.set(group.key, pose); return pose; },
         key => resident.get(key));
     const npc = { spawn: {}, modelType: 2790, sequenceTrack: {
         seqId: 5849, frameIndex: 0, type: { frameIds: [1] },
@@ -88,4 +88,24 @@ test("two cows in different action frames bridge their own movement and combat b
     assert.equal(renderer.getMovementFallback({...cows[1], type: "other"}, walk, 120), undefined);
     renderer.release(cows[1]);
     assert.equal(renderer.getMovementFallback(cows[1], idle, 120), undefined);
+});
+
+test("empty cow death geometry preserves the shown defend pose through the fallback window", () => {
+    const base = {count: 27};
+    const poses = new Map([[5850, {count: 54}], [5851, {count: 0}]]);
+    const renderer = createNpcActionRenderer(() => base, (_, action) => ({key: action.seqId}),
+        group => poses.get(group.key), key => poses.get(key));
+    const cow = {modelType: 2790, sequenceTrack: {
+        seqId: 5850, frameIndex: 0, type: {frameIds: [1]},
+    }};
+    const defend = renderer.getFrameGeometry(cow, 0);
+    renderer.rememberActionShown(cow, defend, 0);
+    cow.sequenceTrack.seqId = 5851;
+    const held = renderer.getFrameGeometry(cow, 150);
+    assert.equal(held, defend);
+    renderer.rememberActionShown(cow, held, 150);
+    assert.equal(renderer.getFrameGeometry(cow, 151), base);
+    const death = {count: 54};
+    poses.set(5851, death);
+    assert.equal(renderer.getFrameGeometry(cow, 152), death);
 });
