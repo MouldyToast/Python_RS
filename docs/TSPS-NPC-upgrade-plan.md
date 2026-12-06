@@ -67,7 +67,9 @@ All 216 layers matched Python's RGBA SHA-256 and scroll vectors, including the 9
 
 The Chromium lava-dragon probe checks the actual visible idle and melee submissions, the assigned texture layer and the server's raw-group reads. It fails if the old actor texture endpoint supplies the target texture. Local paired runs at (3223,3218) measured packet-to-visible idle 3229.5 → 3540.0 ms and combat 287.4 → 97.8 ms. These single samples include pose scheduling. They do not establish a first-draw speedup.
 
-Python texture decoding still serves ordinary square export, instance floor materials in SdMapDataLoader, and server-composed actors (including worn-player equipment) in CacheScenes._encode_actor_model. The compatibility endpoint remains in use for instance terrain.
+Live ordinary terrain, instance floor materials and worn-player meshes now use the worker's SpriteTextureLoader. The indexed square carries used texture IDs. Both square paths read scroll vectors from archive 9 group 0 before geometry preparation. The terrain worker obtains sprite pixels from index 8 for missing GPU layers and reuses the existing mip generation and upload paths. The worn-player worker obtains textures by ID before returning the coloured bind mesh. Expanded square exports and older JSON routes still use Python in export_scene.py. The standalone cache_texture.py module has been removed.
+
+Cache 2777 worker replays matched ordinary square (50,50) geometry, scroll vectors and all eight mip levels for each of its 23 textures against expanded JSON. A rotated instance of chunk (401,405) matched the ordinary mip chain for texture 3, with zero actor-texture JSON requests. The infernal cape (21295, texture 59) matched the compatibility mesh, scroll vector and premultiplied base layer.
 
 ### NPC combat overlays
 

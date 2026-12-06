@@ -1,6 +1,7 @@
 """Export deterministic browser terrain and static location records from cache 2777."""
 
 import argparse
+import base64
 from copy import copy
 from functools import lru_cache
 import hashlib
@@ -17,7 +18,6 @@ from web.cache_location import decode_location_model
 from web.floor_blend import blend_underlay_corners, underlay_components
 from net.player_info import PlayerInfoState
 from web.cache_mesh import decode_mesh
-from web.cache_texture import TEXTURE_SIZE, texture_layer, texture_scroll
 
 logger = logging.getLogger(__name__)
 
@@ -68,6 +68,69 @@ def ground_height(x, z):
     height += (sample_noise(x + 10294, z + 37821, 2) - 128) >> 1
     height += (sample_noise(x, z, 1) - 128) >> 2
     return max(10, min(60, int(height * 0.3) + 35)) * 8
+
+
+# Expanded offline exports and compatibility responses use the BSD-licensed
+# xrsps indexed sprite layout (see LICENSE-cache-model-reader).
+TEXTURE_SIZE = 128
+SCROLL_DIRECTIONS = ((0, 0), (0, -1), (-1, 0), (0, 1), (1, 0))
+
+
+def texture_scroll(definition):
+    direction, speed = definition[5:7]
+    if direction >= len(SCROLL_DIRECTIONS):
+        return (0, 0)
+    u, v = SCROLL_DIRECTIONS[direction]
+    return (u * speed, v * speed)
+
+
+def sprite_rgba(data, opaque):
+    count = struct.unpack_from(">H", data, len(data) - 2)[0]
+    metadata = len(data) - 7 - count * 8
+    if not count or metadata < 1:
+        raise ValueError("Invalid sprite metadata")
+    width, height, palette_entries = struct.unpack_from(">HHB", data, metadata)
+    if not (0 < width <= TEXTURE_SIZE and 0 < height <= TEXTURE_SIZE):
+        raise ValueError(f"Unsupported texture sprite dimensions {width}×{height}")
+    x, y, sub_width, sub_height = (
+        struct.unpack_from(">H", data, metadata + 5 + field * count * 2)[0]
+        for field in range(4)
+    )
+    if x + sub_width > width or y + sub_height > height:
+        raise ValueError("Texture sprite exceeds its canvas")
+    palette_start = metadata - palette_entries * 3
+    palette = [b"\0\0\0"] + [
+        data[i:i + 3] for i in range(palette_start, metadata, 3)
+    ]
+    flags = data[0]
+    if flags & ~3:
+        raise ValueError(f"Unknown sprite encoding {flags}")
+    pixel_count = sub_width * sub_height
+    if palette_start < 1 + pixel_count * (2 if flags & 2 else 1):
+        raise ValueError("Truncated texture sprite")
+    normalized = bytearray(width * height * 4)
+    for row in range(sub_height):
+        for col in range(sub_width):
+            index = col * sub_height + row if flags & 1 else row * sub_width + col
+            color = data[1 + index]
+            alpha = data[1 + pixel_count + index] if flags & 2 else 255 if opaque or color else 0
+            offset = ((y + row) * width + x + col) * 4
+            normalized[offset:offset + 4] = palette[color] + bytes([alpha])
+
+    if width == height == TEXTURE_SIZE:
+        return bytes(normalized)
+    rgba = bytearray()
+    for row in range(TEXTURE_SIZE):
+        for col in range(TEXTURE_SIZE):
+            offset = (row * height // TEXTURE_SIZE * width + col * width // TEXTURE_SIZE) * 4
+            rgba.extend(normalized[offset:offset + 4])
+    return bytes(rgba)
+
+
+def texture_layer(definition, sprite_data):
+    if len(definition) != 7:
+        raise ValueError("Expected a revision-243 texture definition")
+    return base64.b64encode(sprite_rgba(sprite_data, bool(definition[4]))).decode("ascii")
 
 
 def read_group(cache, archive, index, group):
@@ -371,7 +434,7 @@ class SceneBuilder:
                 texture_scrolls[texture_id] = scroll
         return used_textures, texture_scrolls
 
-    def build(self, cache, mx, mz, *, indexed_models=False):
+    def build(self, cache, mx, mz, *, indexed_models=False, indexed_textures=False):
         if len(self.meshes) > 2048:
             self.meshes.clear()
         if len(self.loc_types) > 8192:
@@ -430,12 +493,14 @@ class SceneBuilder:
             elif not model_ids:
                 continue
             planes[level]["locations"].append(placement)
-        used_textures, texture_scrolls = self.materials(cache, texture_ids)
+        used_textures, texture_scrolls = ({}, {}) if indexed_textures else self.materials(cache, texture_ids)
         square = {"schema": SCHEMA, "revision": REVISION, "square": [mx, mz],
                   "size": SQUARE_SIZE, "planes": planes, "models": used_meshes,
                   "types": used_types, "textureSize": TEXTURE_SIZE, "textures": used_textures,
                   "textureScrolls": texture_scrolls, "textureIds": sorted(self.texture_defs),
                   "avatar": self.avatar}
+        if indexed_textures:
+            square["sourceTextureIds"] = sorted(texture_ids.intersection(self.texture_defs))
         if indexed_models:
             square["modelIds"] = sorted(used_meshes)
             del square["models"]

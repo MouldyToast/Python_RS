@@ -221,9 +221,9 @@ export class SdMapDataLoader {
 
 // Adapt the destination grid to the same square geometry input as ordinary terrain.
 // Heights and blended corner colours can cross both chunk and square boundaries.
-export async function instanceTerrainSquares(scene, instance, signal) {
+export async function instanceTerrainSquares(scene, instance, signal, textureLoader) {
     const originX = (instance.regionX - 6) * 8, originY = (instance.regionY - 6) * 8;
-    const squares = new Map(), textures = new Map();
+    const squares = new Map();
     for (let mx = originX >> 6; mx <= (originX + scene.sizeX - 1) >> 6; mx++) {
         for (let my = originY >> 6; my <= (originY + scene.sizeY - 1) >> 6; my++) {
             const planes = [], textureIds = new Set();
@@ -268,15 +268,7 @@ export async function instanceTerrainSquares(scene, instance, signal) {
             }
             const square = {square:[mx,my], hasTemplate, planes, textures:{}, textureScrolls:{}, types:{}, models:{}};
             squares.set(square.square.join(","), square);
-            for (const id of textureIds) {
-                if (!textures.has(id)) {
-                    const res = await fetch(`/scene/npc/texture/${id}.json`, {signal});
-                    if (!res.ok) throw new Error(`Floor texture ${id}: HTTP ${res.status}`);
-                    textures.set(id, await res.json());
-                }
-                Object.assign(square.textures, textures.get(id).textures);
-                Object.assign(square.textureScrolls, textures.get(id).textureScrolls);
-            }
+            Object.assign(square, await textureLoader.squareMaterials(textureIds));
         }
     }
     const sceneBuf = new SceneBuffer();

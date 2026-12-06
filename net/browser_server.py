@@ -625,7 +625,7 @@ class CacheScenes:
         self.disk_cache = None
         root = WEB_ROOT.parent
         sources = [WEB_ROOT / name for name in (
-            "export_scene.py", "cache_mesh.py", "cache_location.py", "cache_texture.py",
+            "export_scene.py", "cache_mesh.py", "cache_location.py",
             "cache_animation.py", "cache_skeletal.py", "floor_blend.py", "player_model.py",
             "player_animation.py", "rs/config/player/PlayerDesignColors.json",
         )]
@@ -644,7 +644,7 @@ class CacheScenes:
         from web.player_animation import sequence_definition
         self.npc_sequence = lru_cache(maxsize=256)(lambda seq_id: sequence_definition(self.animation_archives, seq_id))
         from web.player_animation import encode
-        from web.cache_texture import TEXTURE_SIZE
+        from web.export_scene import TEXTURE_SIZE
         self.renderer_assets = lru_cache(maxsize=1)(lambda: encode(dict(
             avatar=self.builder.avatar, textureSize=TEXTURE_SIZE, textureIds=sorted(self.builder.texture_defs))))
         self.floor_materials = lru_cache(maxsize=1)(lambda: encode(dict(
@@ -752,7 +752,9 @@ class CacheScenes:
             "X-Content-Type-Options": "nosniff",
         }), data)
 
-    def _cached_square(self, x, z, indexed_models=False):
+    def _cached_square(self, x, z, indexed_models=False, indexed_textures=False):
+        if indexed_textures:
+            return self._cached_asset(f"square-index7-textures:{x}:{z}", self._build, x, z, True, True)
         if indexed_models:
             return self._cached_asset(f"square-index7:{x}:{z}", self._build, x, z, True)
         return self._cached_asset(f"square:{x}:{z}", self._build, x, z)
@@ -987,9 +989,9 @@ class CacheScenes:
             cache.close()
 
     def _cached_worn_player(self, equipment, gender=0, kits=PlayerInfoState.DEFAULT_IDENTKIT,
-                            colors=PlayerInfoState.DEFAULT_COLORS):
-        return self._cached_asset(f"worn-player:{equipment}:{gender}:{kits}:{colors}",
-                                  self._worn_player, equipment, gender, kits, colors)
+                            colors=PlayerInfoState.DEFAULT_COLORS, indexed_textures=False):
+        return self._cached_asset(f"worn-player:{equipment}:{gender}:{kits}:{colors}:{indexed_textures}",
+                                  self._worn_player, equipment, gender, kits, colors, indexed_textures)
 
     def _read_player_configs(self):
         from web.export_scene import read_group
@@ -1001,7 +1003,7 @@ class CacheScenes:
         finally:
             cache.close()
 
-    def _worn_player(self, equipment, gender, kit_ids, colors):
+    def _worn_player(self, equipment, gender, kit_ids, colors, indexed_textures=False):
         from engine.game.obj_type_decoder import decode_obj
         from web.export_scene import player_model
         from web.player_model import merge_player_meshes
@@ -1021,24 +1023,29 @@ class CacheScenes:
                 worn.append((slot, obj))
             parts = player_model(cache, kits, kit_ids, worn, gender=gender, colors=colors, include_skins=True)
             return self._encode_actor_model(cache, merge_player_meshes(parts, include_skins=True),
+                                            indexed_textures=indexed_textures,
                                             **({"applyBodyColors": True} if colors is None else {}))
         finally:
             cache.close()
 
-    def _encode_actor_model(self, cache, mesh, **attributes):
+    def _encode_actor_model(self, cache, mesh, *, indexed_textures=False, **attributes):
+        textures = {material[0] for material in mesh["materials"].values()}
+        if indexed_textures:
+            from web.player_animation import encode
+            return encode(dict(meshes=[mesh], sourceTextureIds=sorted(textures), **attributes))
         if not hasattr(self.worker_state, "builder"):
             self.worker_state.builder = self.builder.fork()
-        textures = {material[0] for material in mesh["materials"].values()}
         layers, scrolls = self.worker_state.builder.materials(cache, textures)
         data = {"meshes": [mesh], "textures": layers, "textureScrolls": scrolls, **attributes}
         return gzip.compress(json.dumps(data, separators=(",", ":")).encode(), compresslevel=3, mtime=0)
 
-    def _build(self, x, z, indexed_models=False):
+    def _build(self, x, z, indexed_models=False, indexed_textures=False):
         if not hasattr(self.worker_state, "builder"):
             self.worker_state.builder = self.builder.fork()
         cache = self.open_cache(self.cache_dir)
         try:
-            data = self.worker_state.builder.build(cache, x, z, indexed_models=indexed_models)
+            data = self.worker_state.builder.build(cache, x, z, indexed_models=indexed_models,
+                                                   indexed_textures=indexed_textures)
             return gzip.compress(data, compresslevel=3, mtime=0) if data is not None else None
         finally:
             cache.close()
@@ -1153,7 +1160,8 @@ class CacheScenes:
                 gender = int(player_match[2] or 0)
                 kits = tuple(map(int, player_match[3].split(","))) if player_match[3] else PlayerInfoState.DEFAULT_IDENTKIT
                 colors = tuple(map(int, player_match[4].split(","))) if player_match[4] else PlayerInfoState.DEFAULT_COLORS
-                coords = (equipment, gender, kits, None if url.query == "bodyColors=client" else colors)
+                indexed = url.query == "bodyColors=client&textures=index9"
+                coords = (equipment, gender, kits, None if indexed or url.query == "bodyColors=client" else colors, indexed)
             elif path == "/scene/renderer-assets.json":
                 builder = self.renderer_assets
                 coords = ()
@@ -1195,7 +1203,9 @@ class CacheScenes:
             elif map_match and all(int(value) <= 255 for value in map_match.groups()):
                 builder = self.build
                 coords = tuple(map(int, map_match.groups()))
-                if url.query == "models=index7":
+                if url.query == "models=index7&textures=index9":
+                    coords += (True, True)
+                elif url.query == "models=index7":
                     coords += (True,)
             else:
                 return connection.respond(HTTPStatus.NOT_FOUND, "Asset not found.\n")

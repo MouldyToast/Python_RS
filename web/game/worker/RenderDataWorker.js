@@ -77,23 +77,24 @@ let npcAnimLoader = new DynamicNpcAnimLoader();
 
 let npcModelLoader, squareModels;
 let transparentTextures = new Set();
-let actorTextures;
+let textureLoader;
+
+async function loadMaterials(ids) {
+    const textures = {}, textureScrolls = {};
+    for (const record of await Promise.all(Array.from(ids, id => textureLoader.getTexture(id)))) {
+        if (!record) continue;
+        textures[record.id] = record.rgba;
+        if (record.scroll.some(Boolean)) textureScrolls[record.id] = record.scroll;
+    }
+    return {textures, textureScrolls};
+}
 
 async function readNpcModel(type, withTextures = true) {
     if (npcModelLoader) {
         const model = await npcModelLoader.getModel(type);
         if (!model) return;
-        const textures = {}, textureScrolls = {};
-        if (withTextures) {
-            const ids = new Set(Object.values(model.meshes[0].materials).map(material => material[0]));
-            for (const record of await Promise.all(Array.from(ids, id => actorTextures.getTexture(id)))) {
-                if (!record) continue;
-                textures[record.id] = record.rgba;
-                if (record.scroll.some(Boolean)) textureScrolls[record.id] = record.scroll;
-            }
-        }
-        // Callers own their layer assignments and pose state.
-        return { ...model, textures, textureScrolls };
+        const ids = withTextures ? new Set(Object.values(model.meshes[0].materials).map(material => material[0])) : [];
+        return { ...model, ...await loadMaterials(ids) };
     }
     const response = await fetch(`/scene/npc/${type}.json`);
     if (response.status === 404) return;
@@ -247,7 +248,7 @@ function initWorker(cache, instances, textureIds, configGroups) {
     const seqTypeLoader = configIndex && ArchiveSeqTypeLoader.fromIndex(configIndex);
     workerState.sceneBuilder = cache?.[5] && new SceneBuilder(new MapFileLoader(new CacheIndex(5, cache[5])), new ArchiveLocTypeLoader(), new LocModelLoader(modelLoader, { ...animationLoaders, seqTypeLoader }));
     npcAnimLoader = new DynamicNpcAnimLoader(animationLoaders, transparentTextures);
-    actorTextures = cache && new SpriteTextureLoader(new CacheIndex(9, cache[9]), new CacheIndex(8, cache[8]));
+    textureLoader = cache && new SpriteTextureLoader(new CacheIndex(9, cache[9]), new CacheIndex(8, cache[8]));
     npcModelLoader = cache ? new NpcModelLoader(modelLoader, new ArchiveNpcTypeLoader(configIndex)) : undefined;
 }
 
@@ -272,7 +273,7 @@ const worker = {
                 workerState.floorMaterials = await response.json();
             }
             const scene = await instanceLoader.load(workerState, payload, signal);
-            result = await instanceTerrainSquares(scene, payload.instance, signal);
+            result = await instanceTerrainSquares(scene, payload.instance, signal, textureLoader);
         } else if (operation === "terrain") {
             const { scene, level, layers, heights, textures, textureSize, scrollingLayers } = payload;
             const instances = npcInstances;
@@ -299,7 +300,10 @@ const worker = {
                 ? loadHeightMapTextureData(scene, heightMapSquares,
                     (plane, x, z) => squareHeight(heights, plane, x, z, scene))
                 : new Int16Array(0);
-            result.textures = textures.map(([id, data]) => [id, textureLevels(data, textureSize)]);
+            result.textures = await Promise.all(textures.map(async ([id, data]) => {
+                const rgba = data ?? (await textureLoader.getTexture(id)).rgba;
+                return [id, textureLevels(rgba, textureSize)];
+            }));
             transfer = [result.geometry.buffer, result.indices.buffer, result.floor.buffer, result.heightMapTextureData.buffer,
                 ...result.textures.flatMap(([, levels]) => levels.map(pixels => pixels.buffer))];
             result.npcModels = new Map();
@@ -336,10 +340,11 @@ const worker = {
                 } else {
                     const url = operation === "npc-model" ? `/scene/npc/${payload.type}/model.json` : `/scene/player/${equipment}.json`;
                     const clientColors = operation === "worn-player" && npcType === undefined && !!npcModelLoader;
-                    const response = await fetch(clientColors ? url + "?bodyColors=client" : url, {signal});
+                    const response = await fetch(clientColors ? url + "?bodyColors=client&textures=index9" : url, {signal});
                     if (response.status === 404) return;
                     if (!response.ok) throw new Error("Actor model is unavailable.");
                     model = await response.json();
+                    if (model.sourceTextureIds) Object.assign(model, await loadMaterials(model.sourceTextureIds));
                     if (clientColors && model.applyBodyColors) {
                         const colors = equipment.split("~")[3]?.split(",").map(Number) ?? [];
                         for (const mesh of model.meshes) applyBodyColors(mesh, colors);
@@ -374,6 +379,10 @@ const worker = {
                 const response = await fetch(url, { signal: signal });
                 if (response.ok) {
                     result = await response.json();
+                    if (result.sourceTextureIds) {
+                        Object.assign(result, await textureLoader.squareMaterials(result.sourceTextureIds));
+                        delete result.sourceTextureIds;
+                    }
                     if (result.modelIds) {
                         const ids = result.modelIds;
                         result.models = {};

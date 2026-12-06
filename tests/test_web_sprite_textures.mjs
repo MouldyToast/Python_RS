@@ -16,6 +16,9 @@ test("texture layers respect cropped offsets, palette zero, explicit alpha and c
         return new Map([[0, blob.subarray(1,-1)]]);
     }};
     const loader = new SpriteTextureLoader(index, sprites);
+    const refs = await loader.squareMaterials([0, 1, 99]);
+    assert.deepEqual(refs, {textures: {0: null, 1: null}, textureScrolls: {0: [2, 0], 1: [2, 0]}});
+    assert.equal(reads, 0);
     const pixel = (layer, x, y) => Array.from(layer.rgba.subarray((y*128+x)*4,(y*128+x)*4+4));
     const [opaque, shared] = await Promise.all([loader.getTexture(0), loader.getTexture(0)]);
     assert.equal(reads, 1);
