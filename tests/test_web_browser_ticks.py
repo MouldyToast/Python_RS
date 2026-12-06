@@ -4,7 +4,7 @@ from pathlib import Path
 import subprocess
 from types import SimpleNamespace
 import unittest
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 from engine.game.movement import process_movement
 from engine.game.npc_type_decoder import NpcTypeData, decode_npc
@@ -216,7 +216,6 @@ assert.equal(client.clientState.instanceTemplateChunks, null);
 
     async def test_npc_morph_changes_with_observer_state(self):
         socket = SimpleNamespace(send=AsyncMock())
-        values = iter([0, 1, 2])
         session = SimpleNamespace(
             cur_x=3222, cur_z=3218, cur_level=0, player_index=1, invs={},
             player_info_state=SimpleNamespace(_high_res_set={1}),
@@ -240,14 +239,27 @@ assert.equal(client.clientState.instanceTemplateChunks, null);
             npc_world=SimpleNamespace(npc_types={1: parent, 2: form, 3: fallback}, get=world_npc),
             ground_objs=SimpleNamespace(_by_uid={}),
         )
-        native = SimpleNamespace(receive=AsyncMock(side_effect=[
-            *[(ServerProt.SERVER_TICK_END[0], b"")] * 4,
-            (ServerProt.LOGOUT[0], b""),
-        ]))
+        for has_archive in (False, True):
+            values = iter([0, 1, 2])
+            socket.send.reset_mock()
+            native = SimpleNamespace(receive=AsyncMock(side_effect=[
+                *[(ServerProt.SERVER_TICK_END[0], b"")] * 4,
+                (ServerProt.LOGOUT[0], b""),
+            ]))
+            sequence = Mock(side_effect=lambda i: {"id": i})
+            await relay_ticks(socket, native, session, game, npc_sequence=sequence,
+                              has_sequence_archive=has_archive)
+            _, selected, hidden, default = (json.loads(call.args[0]) for call in socket.send.await_args_list)
+            self.assertEqual(selected["npcMovementSets"]["2-1"], {"idle": 10})
+            self.assertEqual(default["npcMovementSets"]["3"], {"idle": 11})
+            if has_archive:
+                sequence.assert_not_called()
+                for payload in (selected, hidden, default):
+                    self.assertNotIn("npcSequences", payload)
+            else:
+                self.assertEqual(set(selected["npcSequences"]), {"10", "600"})
+                self.assertEqual(set(default["npcSequences"]), {"11"})
 
-        await relay_ticks(socket, native, session, game)
-
-        _, selected, hidden, default = (json.loads(call.args[0]) for call in socket.send.await_args_list)
         self.assertEqual(selected["npcs"][0]["action"]["seqId"], 600)
         self.assertEqual(selected["npcs"][0]["action"]["delay"], 2)
         self.assertEqual(selected["npcs"][0]["id"], 42)

@@ -156,3 +156,28 @@ test("exact move waits for its start and clears on its end cycle", async () => {
     stepExactMove(actor, 305);
     assert.deepEqual([actor.path.x,actor.path.z,actor.glide],[102*128+64,198*128+64,undefined]);
 });
+
+test("inherited idle and delayed action start before scene installation in both definition modes", () => {
+    const definitions = new Map([[808, {frameIds: [1], frameLengths: [8]}],
+        [422, {frameIds: [2, 3], frameLengths: [2, 3]}]]);
+    for (const resident of [true, false]) {
+        const client = new OsrsClient();
+        const ecs = client.npcEcs;
+        if (resident) ecs.seqTypeLoader = {load: id => definitions.get(id)};
+        else ecs.seqTypes = new Map(definitions);
+        ecs.setMovementSet("7284-3500", {idle: 808});
+        client.applyNpcInfoFrame({
+            spawns: [{npcId: 7, typeId: 3500, tileX: 10, tileY: 10, level: 0, rot: 0}],
+            movements: [], removals: [], updateBlocks: new Map([[7, {seq: {id: 422, delay: 3}}]]),
+        }, 200, 2);
+        const [actor] = ecs.visibleNpcs([{id: 7, baseType: 3500, type: 7284, assetType: "7284-3500"}], 200);
+        assert.equal(actor.movementTrack.type, definitions.get(808));
+        assert.equal(actor.sequenceTrack.type, definitions.get(422));
+        assert.equal(actor.sequenceTrack.startCycle, 10);
+        ecs.updateClient({}, new Map(), 240);
+        assert.equal(actor.sequenceTrack.delay, 1);
+        ecs.updateClient({}, new Map(), 260);
+        assert.equal(actor.sequenceTrack.delay, 0);
+        assert.equal(actor.sequenceTrack.animTick, 1);
+    }
+});

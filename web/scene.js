@@ -232,6 +232,7 @@ export async function prepareSceneClient(canvas, report) {
     clientManifest = manifest;
     startupWorker = worker;
     startupPrograms.set(gl, program);
+    return seqTypeLoader;
 }
 
 // Instance destinations can have no terrain group in the map index.

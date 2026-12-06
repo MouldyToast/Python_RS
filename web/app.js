@@ -52,6 +52,7 @@ function renderItems(list, entries, onGround) {
 let connection;
 let returnToTitle = false;
 let pendingScene;
+let startupSequences;
 let currentScene;
 let sceneKey;
 let currentPosition;
@@ -80,7 +81,7 @@ const clientLoading = document.querySelector("#client-loading");
 async function prepareClient() {
     try {
         await login.ready;
-        await prepareSceneClient(canvas, (step, message) => {
+        startupSequences = await prepareSceneClient(canvas, (step, message) => {
             loadingProgress.value = step;
             loadingStatus.textContent = message;
         });
@@ -170,6 +171,7 @@ function startLogin(credentials, remember) {
     returnToTitle = false;
     sceneFailure = "";
     const socket = sendLogin(credentials, {
+        hasSequenceArchive: !!startupSequences,
         onMessage: message => handleGameMessage(message, remember),
         onStatus: login.setStatus,
         onClose: failure => closeSession(socket, failure),
@@ -209,12 +211,12 @@ function handleGameMessage(message, remember) {
                 currentScene?.updatePlayers(visiblePlayers, receivedAt);
             }
             const npcEcs = osrsClient.npcEcs;
-            npcEcs.seqTypeLoader = currentScene?.seqTypeLoader;
+            npcEcs.seqTypeLoader = startupSequences ?? currentScene?.seqTypeLoader;
             for (const [id, definition] of Object.entries(message.npcSequences ?? {})) {
                 npcEcs.seqTypes.set(Number(id), definition);
             }
             for (const [type, set] of Object.entries(message.npcMovementSets ?? {})) {
-                npcEcs.movementSets.set(type, new Map(Object.entries(set)));
+                npcEcs.setMovementSet(type, set);
             }
             if (message.npcs) {
                 if (currentScene) {

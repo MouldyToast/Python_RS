@@ -13,6 +13,16 @@ export class NpcEcs {
         this.movementSets = new Map();
     }
 
+    setMovementSet(type, sequences) {
+        const set = new Map(Object.entries(sequences));
+        this.movementSets.set(type, set);
+        for (const id of set.values()) {
+            if (this.seqTypes.has(id)) continue;
+            const definition = this.seqTypeLoader?.load(id);
+            if (definition) this.seqTypes.set(id, definition);
+        }
+    }
+
     removeForNpcInfo(frame, despawn) {
         for (const slot of frame.removals) despawn(slot);
     }

@@ -4,10 +4,16 @@ Use revision **243** and cache **2777**. Trace the caller and callee in pinned T
 
 ## In progress — instance scenes and NPC ownership
 
-**Next change.** Trace the remaining per-tick NPC sequence-definition payloads through NpcEcs. Verify action arrival, inherited movement and offline compatibility before switching eligible callers to the resident sequence archive. Resume NPC overhead speech and interaction options after the asset migration.
+**Next change.** Connect revision-243 NPC overhead speech to its live browser consumer. Trace the text block, display lifetime and clearing on removal or slot reuse against pinned TSPS. Interaction options follow separately.
 
 - [ ] Extend static submission beyond opaque untextured faces of shape 10. Cover textured and translucent batches, other shapes, wall offsets and bridge visibility.
 - [ ] Complete destination overrides, dynamic location updates, floor collision and bridge linking. Check upper-plane surfaces, cutouts, picking, culling and footprints.
+
+### NPC sequence lookup on ticks
+
+After preparing cache 2777 group 12, the browser advertises its resident archive at login. The bridge sends movement sequence IDs once per resolved asset type and continues to relay action IDs, stamps and delays. It skips Python definition lookup and the npcSequences payload for these clients. Clients without the capability retain the original definition delivery. The ECS can resolve an action on its arrival tick before a scene installs. Movement tracks bind their definitions when the movement set arrives, including sets inherited from a morph parent.
+
+A cache replay compared the old and new ECS paths for Gertrude (7284-3500) over 121 client cycles. The parent supplies idle 808 and walk 819, and the visible form has no movement set of its own. Injected action 422 with delay 3 matched frame indices, frame ticks, delay and expiry throughout. Local relay tests cover form selection, a hidden morph, a default form, and legacy versus archive-enabled delivery.
 
 ### Worker sequence definitions
 
