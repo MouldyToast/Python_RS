@@ -5,13 +5,14 @@ Install Playwright for Python and Chromium, or pass --chromium PATH.
 """
 import argparse
 import asyncio
-from contextlib import suppress
+from contextlib import nullcontext, suppress
 from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
 from playwright.async_api import async_playwright
 
+from api.account.loader.account_loader import AccountLoader
 from engine.game.npc_world import NpcWorld
 from web.__main__ import run
 
@@ -52,6 +53,16 @@ async def observe(route):
             }
             """)
     else:
+        token = "const center = (mesh.size - 1) / 2;"
+        source = instrument(source, token, """
+            const ownerProbe = window.poseProbe;
+            if (ownerProbe?.crossSquare && ownerProbe.slot === npc.id) {
+                const owner = square.square.join(",");
+                (ownerProbe.owners ??= {})[owner] = true;
+                if (ownerProbe.frame === now) ownerProbe.duplicate = true;
+                ownerProbe.frame = now;
+            }
+            """ + token)
         token = "npcPoses.queue(actor, npcMesh, name, animation, movementTime, now);"
         source = instrument(source, token, """
             const timing = window.poseProbe;
@@ -73,7 +84,7 @@ async def observe(route):
                 if (elapsed < 1200) (probeFrame.draws ??= []).push([Math.round(elapsed), name]);
             }
             """)
-        token = "function drawGroundedPose(layout)"
+        token = "function drawGroundedPose(layout, start = 0, end = count)"
         source = instrument(source, token, "let measuredPhase, measuredBuffer; " + token)
         token = "drawPose(layouts.get(action.buffer), action.buffer);"
         source = instrument(source, token, 'if (action.bytes) measuredPhase = "combat"; ' + token)
@@ -81,7 +92,7 @@ async def observe(route):
         source = instrument(source, token, """
             if (current || ready || (pose !== buffer && previous?.track === animation)) { measuredPhase = name; measuredBuffer = pose; }
             """ + token)
-        token = "gl.drawArrays(gl.TRIANGLES, 0, count / 9);"
+        token = "gl.drawArrays(gl.TRIANGLES, start / 9, (end - start) / 9);"
         source = instrument(source, token, """
             const probe = window.poseProbe;
             const measure = probe && actor.id === probe.slot && measuredPhase === probe.phase &&
@@ -124,12 +135,14 @@ async def profile(args):
     command = None
     slot = None
 
+    spawn_x, spawn_z = (3199, 3235) if args.cross_square else (3223, 3218)
+
     def prepare_updates(current):
         nonlocal world, command
         world = current
         if command == "idle":
             assert current._next_index == slot
-            current._spawn(2790, 3223, 3218, 0, stationary=True, face_direction=1536)
+            current._spawn(2790, spawn_x, spawn_z, 0, stationary=True, face_direction=1536)
         elif command == "walk":
             current.step_npc(current.get(slot), 1, 0)
         elif command == "combat":
@@ -137,7 +150,16 @@ async def profile(args):
         command = None
         return prepare(current)
 
-    with patch.object(NpcWorld, "prepare_updates", prepare_updates):
+    username = "Pose" + uuid4().hex[:7]
+    load_account = AccountLoader.load
+
+    def load_at_boundary(loader, name):
+        if name.lower() == username.lower():
+            return {"cur_x": spawn_x - 1, "cur_z": spawn_z, "cur_level": 0}
+        return load_account(loader, name)
+
+    login = patch.object(AccountLoader, "load", load_at_boundary) if args.cross_square else nullcontext()
+    with patch.object(NpcWorld, "prepare_updates", prepare_updates), login:
         server = asyncio.create_task(run(args.cache, args.port, None))
         try:
             async with async_playwright() as playwright:
@@ -161,14 +183,15 @@ async def profile(args):
                         raise RuntimeError("Local server exited")
                 await page.goto(url)
                 await page.locator("#play").click(timeout=90000)
-                await page.locator("#username").fill("Pose" + uuid4().hex[:7])
+                await page.locator("#username").fill(username)
                 await page.locator("#password").fill(uuid4().hex[:12])
                 await page.locator("[type=submit]").click()
                 await page.wait_for_selector("#session:visible", timeout=120000)
                 slot = world._next_index
                 misses = []
                 for phase in ("idle", "walk", "combat"):
-                    await page.evaluate("probe => window.poseProbe = probe", {"slot": slot, "phase": phase})
+                    await page.evaluate("probe => window.poseProbe = probe",
+                                        {"slot": slot, "phase": phase, "crossSquare": args.cross_square})
                     command = phase
                     try:
                         async with asyncio.timeout(30):
@@ -185,6 +208,13 @@ async def profile(args):
                                 dispatch: firstDispatch - start, upload: firstUpload - start, draws, submissions};
                         }""")
                         print(f"{phase}: no visible animated draw observed {progress}", flush=True)
+                    if args.cross_square:
+                        owners, duplicate = await page.evaluate(
+                            "() => [Object.keys(window.poseProbe.owners ?? {}), !!window.poseProbe.duplicate]")
+                        expected = "49,50" if phase == "idle" else "50,50"
+                        if expected not in owners or duplicate:
+                            raise RuntimeError(f"{phase}: expected owner {expected}, saw {owners}, duplicate={duplicate}")
+                        print(f"{phase} owner {expected}, no duplicate frame", flush=True)
                     await asyncio.sleep(1)
                 await browser.close()
                 if misses:
@@ -199,5 +229,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cache", type=Path, required=True)
     parser.add_argument("--chromium")
+    parser.add_argument("--cross-square", action="store_true", help="walk the cow across the 3199/3200 boundary")
     parser.add_argument("--port", type=int, default=8091)
     asyncio.run(profile(parser.parse_args()))

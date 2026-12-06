@@ -78,7 +78,7 @@ async def observe(route):
     else:
         marker = "const playerModels = playerRenderer.preparePoses"
         source = instrument(source, marker, "if (window.probe) window.probe.target = window.probe.remoteId ? players.get(window.probe.remoteId) : local; " + marker)
-        marker = "gl.drawArrays(gl.TRIANGLES, 0, count / 9);"
+        marker = "gl.drawArrays(gl.TRIANGLES, start / 9, (end - start) / 9);"
         source = instrument(source, marker, """
             const p = window.probe;
             const model = actor === p?.target && p.draw?.model;

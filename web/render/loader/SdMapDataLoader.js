@@ -73,3 +73,25 @@ export function createNpcRenderBundles(instances, models) {
     }
     return Array.from(grouped.values());
 }
+
+// Actor materials pack face transparency into the low eight fractional bits.
+export function addNpcStaticFrame(geometry) {
+    const stride = 27;
+    const opaque = offset => (Math.round(geometry[offset + 8] * 2048) & 255) === 0;
+    let opaqueEnd = 0;
+    for (let i = 0; i < geometry.length; i += stride) {
+        if (opaque(i)) opaqueEnd += stride;
+    }
+    if (opaqueEnd && opaqueEnd < geometry.length) {
+        const ordered = new Float32Array(geometry.length);
+        let solid = 0, alpha = opaqueEnd;
+        for (let i = 0; i < geometry.length; i += stride) {
+            const isOpaque = opaque(i);
+            ordered.set(geometry.subarray(i, i + stride), isOpaque ? solid : alpha);
+            if (isOpaque) solid += stride;
+            else alpha += stride;
+        }
+        geometry = ordered;
+    }
+    return { geometry, opaqueEnd };
+}

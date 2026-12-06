@@ -35,7 +35,7 @@ test("NPC bind, walking poses and action geometry share the scene texture layer 
         assert.deepEqual(bind.textures, action.textures);
         assert.deepEqual(bind.textureScrolls, action.textureScrolls);
         if (!initialMap.size) assert.equal(bind.geometry, undefined);
-        const geometry = bind.geometry ?? await request("npc-geometry", {actor, layers});
+        const geometry = bind.geometry ?? (await request("npc-geometry", {actor, layers})).geometry;
         assert.deepEqual(geometry, reference);
         for (const evicted of [false, true]) {
             if (evicted) {
@@ -71,4 +71,30 @@ test("the scene allocates a reserved layer followed by SD textures in archive or
     assert.equal(depth, 5);
     assert.equal(initTextures(gl, undefined, 128).textureIdIndexMap.size, 0);
     assert.equal(depth, 256);
+});
+
+test("populated terrain returns static opaque and alpha ranges and isolates failed types", async t => {
+    const vertices = [0, 0, 0, 128, 0, 0, 0, -128, 0];
+    const mesh = { vertices, faces: [0, 1, 2, 100, 2, 1, 0, 200], faceOpacities: { 0: 128 } };
+    t.mock.method(globalThis, "fetch", async url => {
+        if (url === "/scene/npc/1.json") throw new Error("group unavailable");
+        return Response.json({ meshes: [mesh], textures: {}, size: 1 });
+    });
+    let message;
+    globalThis.self = { postMessage: reply => { message = reply; } };
+    t.after(() => { delete globalThis.self; });
+    await import("../web/scene_worker.js?populated");
+    const plane = { heights: Array(4096).fill(0), colors: Array(4096).fill(null),
+        floorTextures: {}, overlays: {}, renderFlags: {}, locations: [] };
+    const payload = { scene: { square: [50, 50], planes: [plane] }, level: 0, layers: new Map(),
+        heights: new Map(), textures: [], textureSize: 1, scrollingLayers: new Set(), npcTypes: [1, 2] };
+    await self.onmessage({ data: { id: 1, operation: "terrain", payload } });
+    assert.equal(message.error, undefined);
+    const models = message.result.npcModels;
+    assert.equal(models.get(1).error, "group unavailable");
+    const { geometry, opaqueEnd } = models.get(2);
+    const original = actorGeometry([mesh]);
+    assert.equal(opaqueEnd, 27);
+    assert.deepEqual(geometry.slice(0, opaqueEnd), original.slice(27));
+    assert.deepEqual(geometry.slice(opaqueEnd), original.slice(0, 27));
 });

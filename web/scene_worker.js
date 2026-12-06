@@ -3,7 +3,7 @@ import { IndexModelLoader } from "./rs/model/ModelLoader.js";
 import { NpcModelLoader } from "./rs/config/npctype/NpcModelLoader.js";
 import { createCacheAnimationLoaders } from "./rs/model/seq/SeqFrameLoader.js";
 import { DynamicNpcAnimLoader } from "./render/npc/DynamicNpcAnimLoader.js";
-import { loadHeightMapTextureData } from "./render/loader/SdMapDataLoader.js";
+import { addNpcStaticFrame, loadHeightMapTextureData } from "./render/loader/SdMapDataLoader.js";
 import { actorGeometry, makeGeometry, sceneryOrientations, squareHeight } from "./scene_geometry.js";
 import { createTerrainCache, terrainCacheKey } from "./terrain_cache.js";
 
@@ -88,6 +88,24 @@ async function readNpcModel(type, withTextures = true) {
     if (response.status === 404) return;
     if (!response.ok) throw new Error("NPC assets are unavailable.");
     return response.json();
+}
+
+async function buildNpcStaticModel(type, actor, textureSize, layers, transfer) {
+    const model = await readNpcModel(type);
+    if (!model) return;
+    const textures = decodeActorTextures(model.textures, textureSize);
+    delete model.textures;
+    const result = { size: model.size, footprintSize: model.footprintSize,
+        animated: model.animated, textures, textureScrolls: model.textureScrolls };
+    const needsLayers = textures.some(([id]) => !layers?.has(id));
+    if (!needsLayers) {
+        model.layers = layers;
+        Object.assign(result, addNpcStaticFrame(actorGeometry(model.meshes, model.scale, undefined, model)));
+        transfer.push(result.geometry.buffer);
+    }
+    if (actor !== undefined && (model.animated || needsLayers)) actors.set(actor, model);
+    transfer.push(...textures.flatMap(([, levels]) => levels.map(pixels => pixels.buffer)));
+    return result;
 }
 
 const sceneryTracks = new Map();
@@ -236,6 +254,15 @@ self.onmessage = async ({ data: { id, operation, payload } }) => {
             result.textures = textures.map(([id, data]) => [id, textureLevels(data, textureSize)]);
             transfer = [result.geometry.buffer, result.floor.buffer, result.heightMapTextureData.buffer,
                 ...result.textures.flatMap(([, levels]) => levels.map(pixels => pixels.buffer))];
+            result.npcModels = new Map();
+            for (const type of payload.npcTypes ?? []) {
+                try {
+                    const model = await buildNpcStaticModel(type, undefined, textureSize, layers, transfer);
+                    result.npcModels.set(type, model);
+                } catch (error) {
+                    result.npcModels.set(type, { error: error.message });
+                }
+            }
         } else if (operation === "scenery-animations") {
             result = await sceneryAnimations(payload);
             transfer = result.flatMap(track => [track.rest.buffer, ...track.frames.map(frame => frame.buffer)]);
@@ -291,27 +318,13 @@ self.onmessage = async ({ data: { id, operation, payload } }) => {
             transfer = result.map(([, geometry]) => geometry.buffer);
         } else if (operation === "npc") {
             const { type, actor } = payload;
-            const model = await readNpcModel(type);
-            if (model) {
-                const textures = decodeActorTextures(model.textures, payload.textureSize);
-                delete model.textures;
-                result = { size: model.size, footprintSize: model.footprintSize,
-                    animated: model.animated, textures, textureScrolls: model.textureScrolls };
-                transfer = textures.flatMap(([, levels]) => levels.map(pixels => pixels.buffer));
-                const needsLayers = textures.some(([id]) => !payload.layers?.has(id));
-                if (!needsLayers) {
-                    if (textures.length) model.layers = payload.layers;
-                    result.geometry = actorGeometry(model.meshes, model.scale, undefined, model);
-                    transfer.push(result.geometry.buffer);
-                }
-                if (model.animated || needsLayers) actors.set(actor, model);
-            }
+            result = await buildNpcStaticModel(type, actor, payload.textureSize, payload.layers, transfer);
         } else if (operation === "npc-geometry") {
-            const model = actors.get(payload.actor);
+            const model = actors.get(payload.actor) ?? await readNpcModel(payload.type, false);
             if (!model) throw new Error("NPC bind model is unavailable.");
             model.layers = payload.layers;
-            result = actorGeometry(model.meshes, model.scale, undefined, model);
-            transfer = [result.buffer];
+            result = addNpcStaticFrame(actorGeometry(model.meshes, model.scale, undefined, model));
+            transfer = [result.geometry.buffer];
             if (!model.animated) actors.delete(payload.actor);
         } else if (operation === "square") {
             const { url, required } = payload;

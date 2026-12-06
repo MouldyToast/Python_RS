@@ -566,11 +566,23 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
             const layer = nextLayers.get(Number(id));
             if (layer !== undefined) scrollingLayers.add(layer);
         }
-        const { geometry, floor, bounds, opaqueEnd, translucentLocations, animatedLocations, scrollBounds,
-            heightMapTextureData, textures: decoded } = await worker.request("terrain", {
+        const npcTypes = [];
+        for (const { template, instances } of getSquareNpcBundles(scene)) {
+            if (template && !template.buffer && !template.loading && !template.missing &&
+                !(template.retryAt > performance.now())) npcTypes.push(instances[0].type);
+        }
+        const built = worker.request("terrain", {
             scene: { square: scene.square, planes, types: scene.types, models: scene.models, normalBorders },
-            level, layers: nextLayers, heights, heightMapSquares, textures, textureSize, scrollingLayers,
+            level, layers: nextLayers, heights, heightMapSquares, textures, textureSize, scrollingLayers, npcTypes,
         });
+        for (const type of npcTypes) {
+            const entry = npcMeshes.get(type);
+            entry.loading = true;
+            loadingNpcModels++;
+            void loadNpc(type, entry, built.then(square => square.npcModels.get(type)));
+        }
+        const { geometry, floor, bounds, opaqueEnd, translucentLocations, animatedLocations, scrollBounds,
+            heightMapTextureData, textures: decoded } = await built;
         await uploadMaterials(decoded, scene.textureScrolls, current);
         await nextUpload();
         if (!current()) return;
@@ -602,6 +614,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
             getSquareNpcBundles(scene);
             streaming.setMesh(key, square);
             installed = true;
+            loadVisibleNpcModels();
             if (animatedLocations.length) {
                 const animationScene = { square: scene.square, planes, types: scene.types, models: scene.models };
                 void worker.request("scenery-animations", { scene: animationScene, level, layers: nextLayers, heights,
@@ -685,6 +698,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
     const npcMeshes = new Map();
     let nextNpcActor = 0;
     let loadingNpcModels = 0;
+    let initialWindowBuilt = false;
     const shownNpcPoses = new Map();
     const completedNpcPoses = new WeakMap();
     const npcPoses = createNpcPoseCache({
@@ -759,7 +773,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
         if (!grounding) return;
         const { square, plane, halfSize, elevation } = grounding;
 
-        function drawGroundedPose(layout) {
+        function drawGroundedPose(layout, start = 0, end = count) {
             bindActorSquare(square);
             gl.uniform1i(actorKindUniform, npcMesh ? 2 : 1);
             gl.uniform1i(playerPoseRowUniform, poseRow);
@@ -767,11 +781,12 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
             gl.uniform1f(footprintHalfUniform, halfSize);
             gl.uniform1f(elevationUniform, elevation);
             gl.bindVertexArray(layout);
-            gl.drawArrays(gl.TRIANGLES, 0, count / 9);
+            gl.drawArrays(gl.TRIANGLES, start / 9, (end - start) / 9);
             gl.uniform1i(actorKindUniform, 0);
         }
 
         function drawPose(layout, first) {
+            const opaqueEnd = first === npcMesh?.buffer ? npcMesh.opaqueEnd : undefined;
             const splitAlpha = actorBufferBounds.get(first).hasAlpha;
             if (splitAlpha) {
                 const matrix = view.matrix;
@@ -782,14 +797,14 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
                         gl.uniform3f(offsetUniform, ...offset);
                         gl.uniform2f(facingUniform, Math.cos(heading), Math.sin(heading));
                         gl.uniform1i(actorAlphaPassUniform, 2);
-                        drawGroundedPose(layout);
+                        drawGroundedPose(layout, opaqueEnd ?? 0);
                         gl.uniform1i(actorAlphaPassUniform, 0);
                     },
                 });
             }
-            if (alphaOnly) return;
+            if (alphaOnly || opaqueEnd === 0) return;
             if (splitAlpha) gl.uniform1i(actorAlphaPassUniform, 1);
-            drawGroundedPose(layout);
+            drawGroundedPose(layout, 0, opaqueEnd ?? count);
             if (splitAlpha) gl.uniform1i(actorAlphaPassUniform, 0);
         }
         const heading = slot?.heading ?? actorHeading(actor, now);
@@ -905,12 +920,17 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
         return bundles;
     }
 
+    function* installedNpcBundles() {
+        for (const [key, scene] of streaming.squares) {
+            if (terrain.has(key)) yield* getSquareNpcBundles(scene);
+        }
+    }
+
     function checkInitialNpcModels() {
-        if (!initialNpcTypes) return;
-        for (const type of initialNpcTypes) {
-            if (!visibleNpcTypes.has(type)) continue;
-            const entry = npcMeshes.get(type);
-            if (!entry || (!entry.buffer && !entry.missing && !entry.retryAt)) return;
+        if (!initialNpcTypes || !initialWindowBuilt) return;
+        for (const { template, instances } of installedNpcBundles()) {
+            if (!initialNpcTypes.has(instances[0].type)) continue;
+            if (!template.buffer && !template.missing && !template.retryAt) return;
         }
         initialNpcs.resolve();
     }
@@ -918,13 +938,14 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
     function loadVisibleNpcModels(now = performance.now()) {
         if (disposed || signal.aborted) return;
         const nearest = new Map();
-        for (const npc of npcs.values()) {
-            const entry = npcMeshes.get(npc.type);
-            if (!entry || entry.buffer || entry.loading || entry.missing || entry.retryAt > now) continue;
-            const distance = Math.max(Math.abs(npc.x - local.x), Math.abs(npc.z - local.z));
-            nearest.set(npc.type, Math.min(distance, nearest.get(npc.type) ?? Infinity));
+        for (const { template, instances } of installedNpcBundles()) {
+            if (template.buffer || template.loading || template.missing || template.retryAt > now) continue;
+            for (const npc of instances) {
+                const distance = Math.max(Math.abs(npc.x - local.x), Math.abs(npc.z - local.z));
+                nearest.set(npc.type, Math.min(distance, nearest.get(npc.type) ?? Infinity));
+            }
         }
-        const available = MAX_NPC_MODEL_REQUESTS - loadingNpcModels;
+        const available = Math.max(0, MAX_NPC_MODEL_REQUESTS - loadingNpcModels);
         const ordered = [...nearest].sort((a, b) => a[1] - b[1]);
         for (const [type] of ordered.slice(0, available)) {
             const entry = npcMeshes.get(type);
@@ -934,24 +955,25 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
         }
     }
 
-    async function loadNpc(type, entry) {
+    async function loadNpc(type, entry, built) {
         const current = () => !disposed && !signal.aborted && npcMeshes.get(type) === entry;
         try {
-            const model = await worker.request("npc", { type, actor: entry.actor, textureSize, layers: textureIdIndexMap });
+            const model = await (built ?? worker.request("npc", { type, actor: entry.actor, textureSize, layers: textureIdIndexMap }));
+            if (model?.error) throw new Error(model.error);
             if (!current()) return;
             if (!model) {
                 entry.missing = true;
                 return;
             }
-            let geometry = model.geometry;
+            let frame = model;
             if (model.textures.length) {
                 entry.layers = new Map();
                 for (const [id] of model.textures) {
                     const layer = assignMaterial(id);
                     if (layer !== undefined) entry.layers.set(id, layer);
                 }
-                [geometry] = await Promise.all([
-                    geometry ?? worker.request("npc-geometry", { actor: entry.actor, layers: entry.layers }),
+                [frame] = await Promise.all([
+                    model.geometry ? model : worker.request("npc-geometry", { type, actor: entry.actor, layers: entry.layers }),
                     uploadMaterials(model.textures, model.textureScrolls, current),
                 ]);
                 if (!current()) return;
@@ -960,6 +982,8 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
             await nextUpload(visibleNpcTypes.has(type));
             if (!current()) return;
             entry.buffer = gl.createBuffer();
+            const { geometry, opaqueEnd } = frame;
+            entry.opaqueEnd = opaqueEnd;
             entry.count = geometry.length;
             entry.size = model.size;
             entry.footprintSize = model.footprintSize;
@@ -1159,6 +1183,11 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
     observer.observe(canvas);
     playerRenderer.update(local, players);
     streamWindow(position);
+    void streaming.initialWindowReady.then(() => {
+        initialWindowBuilt = true;
+        checkInitialNpcModels();
+        loadVisibleNpcModels();
+    });
 
     return {
         waitForInitialWorld() {
