@@ -1,0 +1,44 @@
+import { ModelData } from "../../model/ModelData.js";
+
+export class LocModelLoader {
+    constructor(modelLoader) {
+        this.modelLoader = modelLoader;
+    }
+
+    async getLocModelData(locType, type, rotation) {
+        const ids = locType.models?.[type];
+        if (!ids?.length) return;
+        const mirrored = locType.isRotated || (type === 2 && rotation > 3);
+        const parts = await Promise.all(ids.map(async id => {
+            const part = await this.modelLoader.getModel(id);
+            if (part && mirrored) part.mirror();
+            return part;
+        }));
+        if (parts.some(part => !part)) return;
+        const model = parts.length === 1 ? parts[0] : ModelData.merge(parts, parts.length);
+        const diagonalDecoration = type === 4 && rotation > 3;
+        if (diagonalDecoration) {
+            model.rotate(256);
+            model.translate(45, 0, -45);
+        }
+        rotation &= 3;
+        model.hdUvOrientation = rotation * 512 + (diagonalDecoration ? 256 : 0);
+        if (rotation === 1) model.rotate90();
+        if (rotation === 2) model.rotate180();
+        if (rotation === 3) model.rotate270();
+        for (const [from, to] of locType.recolor ?? []) model.recolor(from, to);
+        for (const [from, to] of locType.retexture ?? []) model.retexture(from, to);
+        if (locType.resize) model.resize(...locType.resize);
+        if (locType.offset) model.translate(...locType.offset);
+        return model;
+    }
+
+    async getModel(locType, type, rotation) {
+        const model = await this.getLocModelData(locType, type, rotation);
+        if (model && type === 10 && rotation > 3) {
+            model.rotate(256);
+            model.hdUvOrientation += 256;
+        }
+        return model;
+    }
+}

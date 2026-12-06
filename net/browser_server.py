@@ -123,6 +123,7 @@ ASSETS = {
     "/rs/util/HeightCalc.js": ("rs/util/HeightCalc.js", "text/javascript; charset=utf-8"),
     "/rs/scene/entity/LocEntity.js": ("rs/scene/entity/LocEntity.js", "text/javascript; charset=utf-8"),
     "/rs/scene/LocPacketAnimation.js": ("rs/scene/LocPacketAnimation.js", "text/javascript; charset=utf-8"),
+    "/rs/config/loctype/LocModelLoader.js": ("rs/config/loctype/LocModelLoader.js", "text/javascript; charset=utf-8"),
     "/rs/config/loctype/LocTypeLoader.js": ("rs/config/loctype/LocTypeLoader.js", "text/javascript; charset=utf-8"),
     "/rs/map/MapFileLoader.js": ("rs/map/MapFileLoader.js", "text/javascript; charset=utf-8"),
     "/rs/map/MapFileIndex.js": ("rs/map/MapFileIndex.js", "text/javascript; charset=utf-8"),
@@ -543,6 +544,17 @@ class CacheScenes:
                 sizes[loc_id] = (loc["width"], loc["length"])
             multiloc = loc["multiloc"]
             fields = {}
+            if loc["models"]:
+                fields["models"] = loc["models"]
+                if loc["mirror"]:
+                    fields["isRotated"] = True
+                for key in ("recolor", "retexture"):
+                    if loc[key]:
+                        fields[key] = list(loc[key].items())
+                if loc["resize"] != [128, 128, 128]:
+                    fields["resize"] = loc["resize"]
+                if loc["offset"] != [0, 0, 0]:
+                    fields["offset"] = loc["offset"]
             if loc_id in sizes:
                 fields["sizeX"], fields["sizeY"] = sizes[loc_id]
             if loc["seqId"] is not None:

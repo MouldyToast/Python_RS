@@ -5,7 +5,8 @@ import { ByteBuffer } from "../io/ByteBuffer.js";
 import { generateHeight } from "../util/HeightCalc.js";
 import { CHUNK_SIZE, INSTANCE_CHUNK_COUNT, INSTANCE_SIZE, PLANE_COUNT, deriveRegionsFromTemplates, unpackTemplateChunk, rotateChunkX, rotateChunkY, rotateObjectChunkX, rotateObjectChunkY } from "../../common/instance/InstanceTypes.js";
 export class SceneBuilder {
-    constructor(mapFileLoader, locTypeLoader) {
+    constructor(mapFileLoader, locTypeLoader, locModelLoader) {
+        this.locModelLoader = locModelLoader;
         this.locTypeLoader = locTypeLoader;
         this.mapFileLoader = mapFileLoader;
     }
@@ -63,17 +64,17 @@ export class SceneBuilder {
                         const source = unpackTemplateChunk(packed);
                         const regionId = ((source.chunkX >> 3) << 8) | (source.chunkY >> 3);
                         const loc = archives.get(regionId)?.loc;
-                        if (loc?.length) this.decodeInstanceLocs(scene, loc, plane, cx * CHUNK_SIZE,
+                        if (loc?.length) await this.decodeInstanceLocs(scene, loc, plane, cx * CHUNK_SIZE,
                             cy * CHUNK_SIZE, source.plane, (source.chunkX & 7) * CHUNK_SIZE,
-                            (source.chunkY & 7) * CHUNK_SIZE, source.rotation);
+                            (source.chunkY & 7) * CHUNK_SIZE, source.rotation, signal);
                     }
                 }
             }
         }
         return scene;
     }
-    decodeInstanceLocs(scene, data, targetPlane, chunkSceneX, chunkSceneY, sourcePlane,
-                       sourceChunkX, sourceChunkY, rotation) {
+    async decodeInstanceLocs(scene, data, targetPlane, chunkSceneX, chunkSceneY, sourcePlane,
+                       sourceChunkX, sourceChunkY, rotation, signal) {
         const buffer = new ByteBuffer(data);
         let id = -1;
         let idDelta;
@@ -93,13 +94,14 @@ export class SceneBuilder {
                 const sceneY = chunkSceneY + rotateObjectChunkY(x, y, rotation, sizeX, sizeY, orientation);
                 if (sceneX <= 0 || sceneX >= scene.sizeX - 1 || sceneY <= 0 || sceneY >= scene.sizeY - 1) continue;
                 const collisionLevel = scene.tileRenderFlags[1][sceneX][sceneY] & 2 ? targetPlane - 1 : targetPlane;
-                this.addLoc(scene, targetPlane, sceneX, sceneY, id, attributes >> 2,
+                signal?.throwIfAborted();
+                await this.addLoc(scene, targetPlane, sceneX, sceneY, id, attributes >> 2,
                     (orientation + rotation) & 3, collisionLevel);
             }
         }
     }
 
-    addLoc(scene, level, x, y, id, type, rotation, collisionLevel, seqOverride, seqRandomStartOverride, heightLevel = level) {
+    async addLoc(scene, level, x, y, id, type, rotation, collisionLevel, seqOverride, seqRandomStartOverride, heightLevel = level) {
         const locType = this.locTypeLoader.load(id);
         const sizeX = rotation & 1 ? locType.sizeY : locType.sizeX;
         const sizeY = rotation & 1 ? locType.sizeX : locType.sizeY;
@@ -140,13 +142,28 @@ export class SceneBuilder {
         const seqRandomStart = seqRandomStartOverride ?? locType.seqRandomStart ?? true;
         const isEntity = seqId !== -1 || preparedLocSequence(id, type) !== undefined ||
             locType.transforms !== undefined;
+        const models = [];
+        for (const modelRotation of rotations) {
+            if (isEntity) {
+                models.push(new LocEntity(id, modelType, modelRotation, heightLevel, x, y,
+                    seqId, seqRandomStart, seqOverride, seqRandomStartOverride));
+                continue;
+            }
+            const part = { type: modelType, rotation: modelRotation };
+            if (locType.models?.[modelType]?.length) {
+                const key = (id * 64 + modelType) * 8 + modelRotation;
+                if (!scene.staticModels.has(key)) {
+                    const model = await this.locModelLoader.getModel(locType, modelType, modelRotation);
+                    if (model) scene.staticModels.set(key, model);
+                }
+                if (scene.staticModels.has(key)) part.modelKey = key;
+            }
+            models.push(part);
+        }
         scene.locations.push({
             id, level, x, y, type, rotation, collisionLevel, heightLevel, centerHeight,
             entityX: (x << 7) + (sizeX << 6), entityZ: (y << 7) + (sizeY << 6),
-            models: rotations.map(modelRotation => isEntity
-                ? new LocEntity(id, modelType, modelRotation, heightLevel, x, y,
-                    seqId, seqRandomStart, seqOverride, seqRandomStartOverride)
-                : { type: modelType, rotation: modelRotation }),
+            models,
         });
     }
 

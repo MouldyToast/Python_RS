@@ -54,24 +54,24 @@ test("normal rebuild invalidates an in-flight instance terrain result", async ()
     assert.equal(host.instanceTerrain, undefined);
 });
 
-test("instance locs use source orientation before footprint rotation and bridge flags at destination", () => {
+test("instance locs use source orientation before footprint rotation and bridge flags at destination", async () => {
     const builder = new SceneBuilder(null, { load: () => ({ sizeX: 2, sizeY: 3 }) });
     const scene = new Scene(4, 104, 104);
     scene.tileRenderFlags[1][19][19] = 2;
     // ID 32768, source tile (2,3) on plane 2, shape 10 facing east.
     const data = Uint8Array.of(255, 255, 2, 160, 132, 41, 0, 0);
     for (let rotation = 0; rotation < 4; rotation++) {
-        builder.decodeInstanceLocs(scene, data, 1, 16, 16, 2, 0, 0, rotation);
+        await builder.decodeInstanceLocs(scene, data, 1, 16, 16, 2, 0, 0, rotation);
     }
     assert.deepEqual(scene.locations.map(({x,y,rotation,collisionLevel}) => [x,y,rotation,collisionLevel]),
         [[18,19,1,1],[19,19,2,0],[19,19,3,0],[19,18,0,1]]);
     assert.ok(scene.locations.every(loc => loc.id === 32768 && loc.type === 10 && loc.level === 1));
-    builder.decodeInstanceLocs(scene, data, 1, 16, 16, 1, 0, 0, 0);
-    builder.decodeInstanceLocs(scene, data, 1, 100, 100, 2, 0, 0, 0);
+    await builder.decodeInstanceLocs(scene, data, 1, 16, 16, 1, 0, 0, 0);
+    await builder.decodeInstanceLocs(scene, data, 1, 100, 100, 2, 0, 0, 0);
     assert.equal(scene.locations.length, 4);
 });
 
-test("addLoc samples the rotated footprint on its height plane and selects paired models", () => {
+test("addLoc samples the rotated footprint on its height plane and selects paired models", async () => {
     const scene = new Scene(4, 104, 104);
     const builder = new SceneBuilder(null, { load: () => ({ sizeX: 2, sizeY: 3 }) });
     for (let x = 0; x <= 104; x++) {
@@ -80,32 +80,66 @@ test("addLoc samples the rotated footprint on its height plane and selects paire
     const shapes = [[2, [[2,5],[2,2]]], [4, [[4,1]]], [5, [[4,1]]], [6, [[4,5]]],
         [7, [[4,7]]], [8, [[4,5],[4,7]]], [10, [[10,1]]], [11, [[10,5]]], [22, [[22,1]]]];
     for (const [type, expected] of shapes) {
-        builder.addLoc(scene, 1, 10, 20, 42, type, 1, 0);
+        await builder.addLoc(scene, 1, 10, 20, 42, type, 1, 0);
         const loc = scene.locations.at(-1);
         assert.deepEqual(loc.models.map(model => [model.type, model.rotation]), expected);
         assert.deepEqual([loc.entityX, loc.entityZ, loc.centerHeight], [1472, 2688, -1088]);
     }
-    builder.addLoc(scene, 1, 102, 102, 42, 10, 1, 0);
+    await builder.addLoc(scene, 1, 102, 102, 42, 10, 1, 0);
     assert.equal(scene.locations.at(-1).centerHeight, -9024);
 });
 
-test("addLoc constructs dynamic parts and preserves explicit sequence provenance", () => {
+test("addLoc constructs dynamic parts and preserves explicit sequence provenance", async () => {
     const scene = new Scene(4, 104, 104);
     const types = { 100: {seqId: 52, seqRandomStart: false}, 101: {transforms: [12, null]} };
     const builder = new SceneBuilder(null, {load: id => ({sizeX: 1, sizeY: 1, ...types[id]})});
-    const add = (id, shape, ...args) => {
-        builder.addLoc(scene, 1, 10, 20, id, shape, 1, 0, ...args);
+    const add = async (id, shape, ...args) => {
+        await builder.addLoc(scene, 1, 10, 20, id, shape, 1, 0, ...args);
         return scene.locations.at(-1).models;
     };
-    const pair = add(100, 2);
+    const pair = await add(100, 2);
     assert.deepEqual(pair.map(e => [e.id,e.type,e.rotation,e.level,e.tileX,e.tileY,e.seqId,e.seqRandomStart]),
         [[100,2,5,1,10,20,52,false],[100,2,2,1,10,20,52,false]]);
     assert.equal(pair[0].seqOverride, undefined);
-    assert.equal(add(100, 10, 52)[0].seqOverride, 52);
-    const stopped = add(101, 10, -1, false)[0];
+    assert.equal((await add(100, 10, 52))[0].seqOverride, 52);
+    const stopped = (await add(101, 10, -1, false))[0];
     assert.deepEqual([stopped.seqId, stopped.seqOverride, stopped.seqRandomStartOverride], [-1,-1,false]);
-    assert.equal(add(101, 11)[0].type, 10);
-    assert.equal(add(23131, 10)[0].seqId, -1);
-    assert.deepEqual(add(23131, 9), [{type: 9, rotation: 1}]);
-    assert.deepEqual(add(102, 10), [{type: 10, rotation: 1}]);
+    assert.equal((await add(101, 11))[0].type, 10);
+    assert.equal((await add(23131, 10))[0].seqId, -1);
+    assert.deepEqual(await add(23131, 9), [{type: 9, rotation: 1}]);
+    assert.deepEqual(await add(102, 10), [{type: 10, rotation: 1}]);
+});
+
+test("static model construction shares a rotated mesh between placements and retries missing parts", async () => {
+    const { LocModelLoader } = await import("../web/rs/config/loctype/LocModelLoader.js");
+    const { ModelData } = await import("../web/rs/model/ModelData.js");
+    const reads = [];
+    let available = false;
+    const loader = new LocModelLoader({async getModel(id) {
+        reads.push(id);
+        if (!available) return;
+        const model = new ModelData();
+        Object.assign(model, {verticesCount: 1, usedVertexCount: 1, faceCount: 1,
+            verticesX: Int32Array.of(10), verticesY: Int32Array.of(-2), verticesZ: Int32Array.of(20),
+            indices1: Int32Array.of(0), indices3: Int32Array.of(0),
+            faceColors: Uint16Array.of(12), faceTextures: Int16Array.of(7)});
+        return model;
+    }});
+    const loc = {sizeX: 1, sizeY: 1, models: {2: [42]}, resize: [256,128,64], offset: [8,1,4],
+        recolor: [[12,16]], retexture: [[7,18]]};
+    const builder = new SceneBuilder(null, {load: () => loc}, loader);
+    const scene = new Scene(4, 104, 104);
+    await builder.addLoc(scene, 0, 3, 4, 55, 2, 1, 0);
+    assert.equal(scene.staticModels.size, 0);
+    available = true;
+    for (const x of [4,5]) await builder.addLoc(scene, 0, x, 4, 55, 2, 1, 0);
+    assert.deepEqual(reads, [42,42,42,42]);
+    const [mirrored, ordinary] = scene.locations[1].models.map(part => scene.staticModels.get(part.modelKey));
+    assert.deepEqual([mirrored.verticesX[0],mirrored.verticesY[0],mirrored.verticesZ[0]], [-32,-1,-1]);
+    assert.deepEqual([ordinary.verticesX[0],ordinary.verticesY[0],ordinary.verticesZ[0]], [-12,-1,-6]);
+    assert.deepEqual([mirrored.faceColors[0],mirrored.faceTextures[0]], [16,18]);
+    assert.deepEqual(scene.locations[1].models, scene.locations[2].models);
+    const diagonal = await loader.getModel({models: {4: [42]}}, 4, 5);
+    assert.deepEqual([diagonal.verticesX[0], diagonal.verticesZ[0], diagonal.hdUvOrientation],
+        [-38, -66, 768]);
 });

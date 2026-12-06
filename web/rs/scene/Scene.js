@@ -6,6 +6,7 @@ export class Scene {
 
     constructor(levels, sizeX, sizeY) {
         this.locations = [];
+        this.staticModels = new Map();
         this.sizeX = sizeX;
         this.sizeY = sizeY;
         const grid = (Type, border = 0) => Array.from({ length: levels }, () =>

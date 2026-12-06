@@ -1632,6 +1632,82 @@ export class ModelData {
         }
     }
 
+    rotate90() {
+        for (let i = 0; i < this.verticesCount; i++) {
+            const temp = this.verticesX[i];
+            this.verticesX[i] = this.verticesZ[i];
+            this.verticesZ[i] = -temp;
+        }
+
+        this.isBoundsCalculated = false;
+    }
+
+    rotate180() {
+        for (let i = 0; i < this.verticesCount; i++) {
+            this.verticesX[i] = -this.verticesX[i];
+            this.verticesZ[i] = -this.verticesZ[i];
+        }
+
+        this.isBoundsCalculated = false;
+    }
+
+    rotate270() {
+        for (let i = 0; i < this.verticesCount; i++) {
+            const temp = this.verticesZ[i];
+            this.verticesZ[i] = this.verticesX[i];
+            this.verticesX[i] = -temp;
+        }
+
+        this.isBoundsCalculated = false;
+    }
+
+    rotate(angle) {
+        const sin = Math.trunc(65536 * Math.sin(angle * Math.PI / 1024));
+        const cos = Math.trunc(65536 * Math.cos(angle * Math.PI / 1024));
+
+        for (let i = 0; i < this.verticesCount; i++) {
+            const temp = (sin * this.verticesZ[i] + cos * this.verticesX[i]) >> 16;
+            this.verticesZ[i] = (cos * this.verticesZ[i] - sin * this.verticesX[i]) >> 16;
+            this.verticesX[i] = temp;
+        }
+
+        this.isBoundsCalculated = false;
+    }
+
+    translate(x, y, z) {
+        for (let i = 0; i < this.verticesCount; i++) {
+            this.verticesX[i] += x;
+            this.verticesY[i] += y;
+            this.verticesZ[i] += z;
+        }
+
+        this.isBoundsCalculated = false;
+    }
+
+    mirror() {
+        for (let i = 0; i < this.verticesCount; i++) {
+            this.verticesZ[i] = -this.verticesZ[i];
+        }
+
+        for (let i = 0; i < this.faceCount; i++) {
+            const temp = this.indices1[i];
+            this.indices1[i] = this.indices3[i];
+            this.indices3[i] = temp;
+        }
+
+        this.isBoundsCalculated = false;
+    }
+
+    resize(resizeX, resizeY, resizeZ) {
+        for (let i = 0; i < this.verticesCount; i++) {
+            this.verticesX[i] = ((this.verticesX[i] * resizeX) / 128) | 0;
+            this.verticesY[i] = ((this.verticesY[i] * resizeY) / 128) | 0;
+            this.verticesZ[i] = ((this.verticesZ[i] * resizeZ) / 128) | 0;
+        }
+
+        this.isBoundsCalculated = false;
+    }
+
     recolor(from, to) {
         for(let i = 0; i < this.faceCount; i++) {
             if(this.faceColors[i] === from) {
