@@ -45,6 +45,7 @@ function replaceSceneWithInstance(host, instance, build, sources, meshes) {
     }
     releaseMeshes(host.instanceTerrain?.meshes);
     host.instanceTerrain = {sources, meshes};
+    host.osrsClient?.rehomeNpcs();
     instance.applied = build;
     instance.ready.resolve(true);
     host.scheduleDraw();
@@ -59,6 +60,8 @@ export function clearInstance(host) {
     host.instance?.ready.resolve(false);
     host.instance = undefined;
     releaseMeshes(host.instanceTerrain?.meshes);
+    const installed = host.instanceTerrain;
     host.instanceTerrain = undefined;
+    if (installed) host.osrsClient?.rehomeNpcs();
     host.scheduleDraw?.();
 }

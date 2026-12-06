@@ -18,8 +18,29 @@ export class OsrsClient {
     }
 
     setRenderer(renderer) {
+        this.renderer?.setNpcOwnerClient?.(undefined);
         this.renderer = renderer;
+        renderer?.setNpcOwnerClient?.(this);
+        this.rehomeNpcs();
         if (renderer && this.clientState.inInstance) this.loadInstanceScene();
+    }
+
+    npcOwnerMapId(actor) {
+        if ((actor.worldViewId ?? -1) >= 0) return undefined;
+        return this.renderer?.instanceNpcOwner?.(actor.x, actor.z);
+    }
+
+    rehomeNpcs() {
+        for (const actor of this.npcEcs.actors.values()) {
+            if ((actor.worldViewId ?? -1) < 0) actor.ownerMapId = this.npcOwnerMapId(actor);
+        }
+        this.renderer?.refreshNpcOwners?.();
+    }
+
+    storeMovedNpc(id, previous, actor, now) {
+        const moved = moveNpc(previous, actor, now);
+        moved.ownerMapId = this.npcOwnerMapId(moved);
+        this.npcEcs.actors.set(id, moved);
     }
 
     loadInstanceScene() {
@@ -75,7 +96,7 @@ export class OsrsClient {
         if (previous) {
             const actor = { ...previous, steps: previous.steps.slice(), worldViewId: spawn.worldViewId ?? -1 };
             applyNpcReadd(actor, spawn);
-            this.npcEcs.actors.set(id, moveNpc(previous, actor, now));
+            this.storeMovedNpc(id, previous, actor, now);
             return;
         }
         const type = this.npcTypes.get(spawn.typeId);
@@ -84,7 +105,7 @@ export class OsrsClient {
             worldViewId: spawn.worldViewId ?? -1, level: spawn.level, x: spawn.tileX, z: spawn.tileY,
             steps: [], stepId: 0, interactionIndex: -1, direction: spawnDirection[spawn.rot >> 8],
             rotation: spawn.rot };
-        this.npcEcs.actors.set(id, moveNpc(undefined, actor, now));
+        this.storeMovedNpc(id, undefined, actor, now);
     }
 
     applyNpcMovementBinary(id, move, now) {
@@ -92,7 +113,7 @@ export class OsrsClient {
         const actor = { ...previous, steps: previous.steps.slice(), started: now };
         applyNpcUpdate(actor, move.directions, move.traversals);
         actor.direction = spawnDirection[actor.rotation >> 8];
-        this.npcEcs.actors.set(id, moveNpc(previous, actor, now));
+        this.storeMovedNpc(id, previous, actor, now);
     }
 
     applyNpcBlocksBinary(id, block, receivedAt, tick) {

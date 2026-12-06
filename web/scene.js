@@ -947,8 +947,8 @@ function drawScene(canvas, center, assets, position, readSquare, signal, worker,
     }
 
     function* installedNpcBundles() {
-        for (const [key, scene] of mapManager.squares) {
-            if (terrain.has(key)) yield* getSquareNpcBundles(scene);
+        for (const [key, scene] of drawnSources()) {
+            if (drawnMeshes().has(key)) yield* getSquareNpcBundles(scene);
         }
     }
 
@@ -1145,8 +1145,9 @@ function drawScene(canvas, center, assets, position, readSquare, signal, worker,
         }
         const nearbyPlayers = [...players.values()].filter(player => player.level === level);
         const playerX = position.x + 0.5, playerZ = position.z + 0.5;
-        const visibleMaps = mapManager.collectRenderGridMapIds(eye[0] + baseX + 32, eye[2] + baseZ + 32, playerX, playerZ)
-            .map(key => mapManager.squares.get(key));
+        const visibleMaps = mapManager.collectRenderGridMapIds(eye[0] + baseX + 32, eye[2] + baseZ + 32, playerX, playerZ,
+            instanceHost.instanceTerrain?.sources ?? mapManager.activeSquares, drawnMeshes())
+            .map(key => drawnSources().get(key));
         const selection = ensureActorTileSelectionForFrame(local, nearbyPlayers, npcs,
             visibleMaps.flatMap(getSquareNpcBundles), now);
         const visiblePlayers = nearbyPlayers.filter(player => shouldRenderPlayerIndex(selection, player));
@@ -1228,6 +1229,30 @@ function drawScene(canvas, center, assets, position, readSquare, signal, worker,
     }
     if (!clientState?.inInstance) mapManager.update(position);
     return {
+        setNpcOwnerClient(client) {
+            instanceHost.osrsClient = client;
+        },
+        instanceNpcOwner(x, z) {
+            const meshes = instanceHost.instanceTerrain?.meshes;
+            if (!meshes?.size) return undefined;
+            const square = meshes.get([x >> 6,z >> 6].join(",")) ??
+                (meshes.size === 1 ? meshes.values().next().value : undefined);
+            return square && ((square.x >> 6) << 8 | (square.z >> 6));
+        },
+        refreshNpcOwners() {
+            const visible = new Map();
+            for (const [id, actor] of npcs) {
+                const state = npcEcs.actors.get(id);
+                if (state && state.spawn === actor.spawn) {
+                    actor.ownerMapId = state.ownerMapId;
+                    visible.set(id, actor);
+                }
+            }
+            npcBundles = new WeakMap();
+            this.updateNpcs(visible);
+            npcInstanceFlush.scheduleFlush(npcInstances);
+            scheduleDraw();
+        },
         loadInstanceScene(templateChunks, regionX, regionY) {
             if (!instanceHost.instance) mapManager.suspend();
             const loading = loadInstanceScene(instanceHost, templateChunks, regionX, regionY);

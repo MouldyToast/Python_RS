@@ -4,11 +4,16 @@ Use revision **243** and cache **2777**. Trace the caller and callee in pinned T
 
 ## In progress — instance scenes and NPC ownership
 
-**Next change.** Rehome root NPCs when an instance installs or leaves. Check the installed map's render bundles, replacement, slot reuse and stale effects.
+**Next change.** Connect emitted NPC hitsplats and headbars to the browser overlay draw. Use a revision-243 combat update and check slot reuse.
 
 - [ ] Extend static submission beyond opaque untextured faces of shape 10. Cover textured and translucent batches, other shapes, wall offsets and bridge visibility.
 - [ ] Complete destination overrides, dynamic location updates, floor collision and bridge linking. Check upper-plane surfaces, cutouts, picking, culling and footprints.
-- [ ] Rehome root NPCs at scene installation and removal. Exercise slot reuse and stale poses or effects.
+
+### Verified root NPC ownership
+
+Pinned TSPS render/render/instance.ts calls OsrsClient.rehomeNpcs at the successful scene swap and removal. Python_RS resolves the destination mesh at that boundary, refreshes root actor and worker ownership, and selects model bundles, tile candidates and draws from the installed grid. A single destination mesh owns the instance; for the split destination grid the tile selects its installed mesh. Overlay actors keep their world-view ownership. Movement and new spawns use the current owner.
+
+Chromium drew cow 2790, root slot 7 at (3211,3202), from instance square 12850. Hiding only that slot changed 248 pixels on installation and replacement, and 675 in the ordinary scene after exit. Focused tests exercise owner changes, removal and reuse of the same slot, preserved identity across replacement, cleared action and interaction state on reuse and independent overlay ownership.
 
 ### Verified animated instance scenery
 

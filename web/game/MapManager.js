@@ -105,11 +105,11 @@ export class MapManager {
             range + CHUNK_SIZE;
     }
 
-    collectRenderGridMapIds(cameraX, cameraZ, playerX, playerZ) {
+    collectRenderGridMapIds(cameraX, cameraZ, playerX, playerZ, sources = this.activeSquares, meshes = this.terrain) {
         const visible = [];
-        for (const [key, scene] of this.activeSquares) {
+        for (const [key, scene] of sources) {
             const [mx, mz] = scene.square;
-            if (!this.terrain.has(key) || !this.isMapWithin(getMapSquareId(mx, mz), MapManager.RENDER_DISTANCE_TILES, playerX, playerZ)) continue;
+            if (!meshes.has(key) || !this.isMapWithin(getMapSquareId(mx, mz), MapManager.RENDER_DISTANCE_TILES, playerX, playerZ)) continue;
             const dx = Math.max(Math.abs(cameraX - (mx * 64 + 32)) - 32, 0);
             const dz = Math.max(Math.abs(cameraZ - (mz * 64 + 32)) - 32, 0);
             visible.push({key, distance: dx * dx + dz * dz});

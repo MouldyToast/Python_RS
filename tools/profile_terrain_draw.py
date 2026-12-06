@@ -28,7 +28,14 @@ def cache_server(cache, requests=None):
     ready = Future()
     async def run():
         try:
-            game = SimpleNamespace(npc_world=SimpleNamespace(npc_types={}))
+            from api.cache.cache_store import CacheStore
+            from engine.game.npc_type_decoder import decode_all_npcs
+            store = CacheStore(cache)
+            try:
+                npc_types = {2790: decode_all_npcs(store)[2790]}
+            finally:
+                store.close()
+            game = SimpleNamespace(npc_world=SimpleNamespace(npc_types=npc_types))
             with patch.object(CacheScenes, "respond", audit):
                 async with serve_browser(0, 0, 1, cache_dir=cache, game=game) as server:
                     stopped = asyncio.Event()
@@ -90,9 +97,24 @@ def renderer_probe(route):
         for (const track of square.locTracks) {
             if (track.id === 24970 && window.hideFire) continue;
         """)
+    marker = "const grounding = slot ?? actorGrounding(actor, offset,"
+    assert source.count(marker) == 1
+    source = source.replace(marker, "if (npcMesh && actor.id === 7 && window.hideNpc) return;\n" + marker)
     marker = "function animate(now) {"
     assert source.count(marker) == 1
     source = source.replace(marker, """
+        window.npcOwnerCapture = () => {
+            const bundles = [...installedNpcBundles()].filter(b => b.instances.some(n => n.id === 7));
+            if (bundles.length !== 1 || !bundles[0].template.buffer) return;
+            const result = [];
+            const now = performance.now();
+            for (const hide of [false,true,false]) {
+                window.hideNpc = hide;
+                draw(now);
+                result.push(canvas.toDataURL());
+            }
+            return result;
+        };
         window.fireCapture = epoch => {
             const track = [...drawnMeshes().values()].flatMap(s => s.locTracks).find(t => t.id === 24970);
             if (track?.frames.length !== 16 || track.timeline.duration !== 500) throw Error("Unexpected fireplace poses: "+track?.frames.length);
@@ -317,6 +339,41 @@ def capture(cache, output, chromium):
             assert previous is None or previous == result, "Replacement restarted or changed playback"
             print(json.dumps(dict(stage=stage, fireplace=result, pixels=pixels, delta=delta.getbbox())), flush=True)
             previous = result
+        # The root actor exists before the replacement and remains live through exit.
+        page.evaluate("""() => {
+            const now = performance.now();
+            client.applyNpcInfoFrame({spawns:[{npcId:7,typeId:2790,tileX:3211,tileY:3202,
+                level:0,rot:0,teleport:true}],movements:[],removals:[],updateBlocks:new Map()},now,1);
+            const visible = client.npcEcs.visibleNpcs([{id:7,type:2790,baseType:2790}],now);
+            client.renderer.updateNpcs(new Map(visible.map(n => [n.id,n])),now);
+            window.npcSpawn = visible[0].spawn;
+        }""")
+        normal = encode_rebuild_normal_v2(3212,3204)
+        for stage, rebuild in [("instance", None), ("replacement", packet),
+                               ("exit", {"type":"rebuild_normal","bytes":base64.b64encode(normal).decode()}),
+                               ("reentry", packet)]:
+            if rebuild:
+                page.evaluate("""async packet => {
+                    client.applyServerPacket(packet, performance.now(), 2);
+                    await client.renderer.waitForInitialWorld();
+                }""", rebuild)
+            owner = page.evaluate("""() => {
+                const npc = client.npcEcs.actors.get(7);
+                if (npc.spawn !== npcSpawn) throw Error("Live NPC replaced during ownership change");
+                return npc.ownerMapId ?? null;
+            }""")
+            assert owner == (None if stage == "exit" else 12850)
+            frames = page.wait_for_function("() => npcOwnerCapture()", timeout=120_000).json_value()
+            images = []
+            for name, url in zip(("drawn","hidden","restored"), frames):
+                data = base64.b64decode(url.split(",")[1])
+                (output / f"npc-owner-{stage}-{name}.png").write_bytes(data)
+                images.append(Image.open(BytesIO(data)).convert("RGB"))
+            assert not ImageChops.difference(images[0],images[2]).getbbox()
+            difference = ImageChops.difference(images[0],images[1])
+            assert difference.getbbox(), "Rehomed NPC did not contribute visible pixels"
+            print(json.dumps(dict(npcOwner=owner,stage=stage,npcPixels=sum(
+                pixel != (0,0,0) for pixel in difference.getdata()))),flush=True)
         page.close()
         capture_cold_instance(browser, port, output, requests)
 

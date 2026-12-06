@@ -75,3 +75,33 @@ test("worker instance flush serializes entry, exit and removal snapshots", async
     await Promise.resolve();
     assert.equal(calls.length,2);
 });
+
+test("installed ownership follows root slots through replacement, reuse and exit", () => {
+    const client = new OsrsClient();
+    let installed;
+    const renderer = {instanceNpcOwner: () => installed};
+    client.setRenderer(renderer);
+    const packet = {spawns:[{npcId:7,typeId:2790,tileX:3200,tileY:3202,level:0,rot:0}],
+        removals:[], movements:[], updateBlocks:new Map([[7,{faceEntity:65538}]])};
+    client.applyNpcInfoFrame(packet, 0, 0);
+    const first = client.npcEcs.actors.get(7);
+    client.applyNpcInfoFrame({...packet, spawns:[{...packet.spawns[0],worldViewId:2}]}, 0, 0, 2);
+    installed = 12851;
+    client.rehomeNpcs();
+    assert.equal(first.ownerMapId, installed);
+    assert.equal(client.npcEcs.actors.get(3 * 65536 + 7).ownerMapId, undefined);
+    installed = 12852;
+    client.rehomeNpcs();
+    assert.equal(first.ownerMapId, installed);
+    assert.equal(first.interactionIndex, 65538);
+    client.applyNpcInfoFrame({...packet, removals:[7], updateBlocks:new Map()}, 600, 1);
+    const replacement = client.npcEcs.actors.get(7);
+    assert.notEqual(replacement.spawn, first.spawn);
+    assert.equal(replacement.ownerMapId, installed);
+    assert.equal(replacement.interactionIndex, -1);
+    assert.equal(replacement.sequenceTrack, undefined);
+    installed = undefined;
+    client.rehomeNpcs();
+    assert.equal(replacement.ownerMapId, undefined);
+    assert.deepEqual(squareNpcInstances([replacement], 50, 50, 0), [replacement]);
+});
