@@ -1,3 +1,4 @@
+import { NpcInstanceFlushController } from "./game/npc/NpcInstanceFlushController.js";
 import { usesNpcPriorityPass, getNpcPriorityGeometry, getPainterIndices, drawNpcPriorityPass } from "./render/npc/NpcPriorityPass.js";
 import { isMapWithinRenderDistance } from "./render/render/draw2.js";
 import { ensureActorTileSelectionForFrame } from "./render/render/overlays4.js";
@@ -665,6 +666,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
     let disposed = false;
     let players = new Map();
     let npcs = new Map();
+    const npcInstanceFlush = new NpcInstanceFlushController(worker);
     let npcInstances = [];
     let npcBundles = new WeakMap();
     let visibleNpcTypes = new Set();
@@ -1227,10 +1229,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
                 npcBundles = new WeakMap();
             }
             if (instancesChanged || next.size !== npcs.size) {
-                void worker.setNpcInstances(npcInstances.map(({id, type, x, z, level, ownerMapId, worldViewId}) =>
-                    ({id, type, x, z, level, ownerMapId, worldViewId}))).catch(error => {
-                    if (!disposed && !signal.aborted) console.warn("Could not update worker NPC instances", error);
-                });
+                npcInstanceFlush.scheduleFlush(npcInstances);
             }
             for (const [id, previous] of npcs) {
                 const replacement = next.get(id);
@@ -1274,6 +1273,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
         },
         dispose() {
             disposed = true;
+            npcInstanceFlush.clearLocal();
             worker.terminate();
             cancelPendingMapUploads(uploadHost);
             uploads.dispose();

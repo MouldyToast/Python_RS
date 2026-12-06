@@ -17,12 +17,13 @@ export class NpcEcs {
         for (const n of frame.spawns) {
             const existing = this.actors.get(n.npcId);
             if (existing) {
+                existing.worldViewId = n.worldViewId ?? -1;
                 applyNpcReadd(existing, n);
                 existing.exactMove = undefined;
                 continue;
             }
             const actor = { interactionIndex: -1 };
-            Object.assign(actor, { baseType: n.typeId, x: n.tileX, z: n.tileY,
+            Object.assign(actor, { worldViewId: n.worldViewId ?? -1, baseType: n.typeId, x: n.tileX, z: n.tileY,
                 exactMove: undefined, faceTile: undefined, faceAngle: undefined, instantFaceAngle: undefined,
                 spawn: {},
                 steps: [], stepId: 0, level: n.level, rotation: n.rot, direction: spawnDirection[n.rot >> 8] });

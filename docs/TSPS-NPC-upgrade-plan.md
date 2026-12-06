@@ -1,10 +1,10 @@
 # Revision 243 WebGL actor upgrade plan
 
-**Next up is NPC instance and world-view ownership.** Trace instance entry and exit through the render template, flush controller and frame consumers. Use revision 243 and cache 2777. Follow the pinned TSPS caller, callee, module ownership and execution order. TSPS `client/` corresponds to Python_RS `web/`. [Pinned TSPS source](https://github.com/RSPSApp/tsps/tree/50f1ef12fb128611b8d75fec26337095021cef22)
+**Next up is native non-root NPC packet delivery.** Trace the boat NPC section through world selection, per-view decoding, metadata and removal before testing instance rehoming. Use revision 243 and cache 2777. Follow the pinned TSPS caller, callee, module ownership and execution order. TSPS `client/` corresponds to Python_RS `web/`. [Pinned TSPS source](https://github.com/RSPSApp/tsps/tree/50f1ef12fb128611b8d75fec26337095021cef22)
 
 ## NPC movement, instances and effects
 
-- [ ] **Instance and world-view ownership.** Trace `NpcRenderTemplate`, `NpcInstanceFlushController` and frame consumers through instance entry/exit, rehoming, picking, culling and footprints. Verify removal and slot reuse without stale poses or effects. Ordinary root-square crossings and the root-world 6011 painter pass already have coverage.
+- [ ] **Instance and world-view ownership.** Connect the native non-root packet producer and world-view lifecycle. Verify instance-scene rehoming, picking, culling and footprints through frame consumers. Verify removal and slot reuse without stale poses or effects. Ordinary root-square crossings and the root-world 6011 painter pass already have coverage.
 - [ ] **Extended update blocks.** Connect emitted hitsplats, headbars, overhead speech and interaction options to browser consumers. Use `OsrsClient.applyNpcBlocksBinary` to trace head icons, spot-animation slots, timed tint/fade, base-animation overrides, model/type customisation and world-view fields to actual revision-243 producers. Verify order, start/end cycles, clearing and observer visibility.
 
 ### Verified NPC face-angle path
@@ -42,6 +42,12 @@ Python_RS exposes the two same-plane operations on `NpcWorld`, which owns zone m
 Pinned TSPS `OsrsClient` creates the NPC ECS slot from the binary spawn type. `NpcMovementSync` uses its size for the actor centre and queued fine-coordinate destinations. Observer variables select the effective model type separately. `ActorFootprint.npcFootprint` reads the ECS type's footprint, falls back to the ECS size and returns zero during an active exact move.
 
 Python_RS now uses the spawn definition for size, turn speed and grounding footprint. Previously the observer's selected child supplied size, so a child-size change caused `applyPath` to discard the queued steps. The two-observer relay and client-cycle regression keeps a 2×2 NPC moving east while one observer switches between 1×1 and 5×5 models and the other keeps the 5×5 model. Both retain their in-flight positions, two queued destinations and configured footprint. This verifies actor state and footprint inputs.
+
+### Verified client world-view ownership and worker updates
+
+Pinned TSPS `OsrsClient.spawnNpcBinary` assigns the view on add and transfers a retained actor when a re-add changes its view. `SdMapDataLoader` gives a world overlay precedence over the tile owner in `NpcRenderTemplate`. Python_RS now carries the decoded view through `NpcEcs` to the square filter. A decoded-frame replay covers root → overlay → root and slot reuse, including release of old sequence and interaction state. The scene uses `game/npc/NpcInstanceFlushController` to snapshot and serialize worker instance updates. Its delayed-worker test verifies that a newer removal supersedes a queued entry and that teardown cancels a queued flush.
+
+Live non-root delivery remains open. `net/player_info.py` produces boat HP NPC packets in the entity section following SET_ACTIVE_WORLD_V2, while `relay_ticks` currently forwards only root NPC_INFO. The browser decoder keeps one observer list. Per-view slot tracking, matching metadata and teardown must be traced before exposing those packets to the browser. Instance-scene map reloads, live picking, culling and visual behaviour remain unverified.
 
 ## Broader dependencies
 
