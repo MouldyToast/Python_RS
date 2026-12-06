@@ -121,7 +121,7 @@ test("static model construction shares a rotated mesh between placements and ret
         const model = new ModelData();
         Object.assign(model, {verticesCount: 1, usedVertexCount: 1, faceCount: 1,
             verticesX: Int32Array.of(10), verticesY: Int32Array.of(-2), verticesZ: Int32Array.of(20),
-            indices1: Int32Array.of(0), indices3: Int32Array.of(0),
+            indices1: Int32Array.of(0), indices2: Int32Array.of(0), indices3: Int32Array.of(0),
             faceColors: Uint16Array.of(12), faceTextures: Int16Array.of(7)});
         return model;
     }});
@@ -142,4 +142,28 @@ test("static model construction shares a rotated mesh between placements and ret
     const diagonal = await loader.getModel({models: {4: [42]}}, 4, 5);
     assert.deepEqual([diagonal.verticesX[0], diagonal.verticesZ[0], diagonal.hdUvOrientation],
         [-38, -66, 768]);
+});
+
+test("static lighting preserves packed HSL, texture brightness and signed alpha sentinels", async () => {
+    const { ModelData } = await import("../web/rs/model/ModelData.js");
+    const { LocModelLoader } = await import("../web/rs/config/loctype/LocModelLoader.js");
+    function triangleFan() {
+        const model = new ModelData();
+        Object.assign(model, { verticesCount: 3, usedVertexCount: 3, faceCount: 6,
+            verticesX: [0,128,0], verticesY: [0,0,0], verticesZ: [0,0,128],
+            indices1: Array(6).fill(0), indices2: Array(6).fill(1), indices3: Array(6).fill(2),
+            faceColors: Array(6).fill(320), faceRenderTypes: [0,1,0,0,0,0],
+            faceTextures: [-1,-1,4,-1,4,-1], faceAlphas: [0,0,0,-2,-2,-1] });
+        return model;
+    }
+    const loader = new LocModelLoader({ getModel: triangleFan });
+    const type = { models: {10: [1]}, ambient: 6, contrast: 0 };
+    const lit = await loader.getModel(type, 10, 0);
+    const smooth = (82 << 17) | 297, flat = (78 << 17) | 295;
+    assert.deepEqual([...lit.faceColors1], [smooth,flat,82,128,0,0]);
+    assert.deepEqual([...lit.faceColors3], [smooth,-1,82,-1,-2,-2]);
+    const deferred = await loader.getModel({...type, mergeNormals: true}, 10, 0);
+    assert.equal(deferred.faceColors1, undefined);
+    assert.deepEqual([deferred.ambient, deferred.contrast], [70,768]);
+    assert.deepEqual(deferred.normals[0], {x: 0, y: -1280, z: 0, magnitude: 5});
 });

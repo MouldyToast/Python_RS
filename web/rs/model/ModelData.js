@@ -1632,6 +1632,92 @@ export class ModelData {
         }
     }
 
+    invalidate() {
+        this.normals = undefined;
+        this.mergedNormals = undefined;
+        this.faceNormals = undefined;
+        this.isBoundsCalculated = false;
+    }
+
+    calculateVertexNormals() {
+        if (this.normals) return;
+        this.normals = Array.from({length: this.usedVertexCount}, () => ({x: 0, y: 0, z: 0, magnitude: 0}));
+        const heights = this.contourVerticesY ?? this.verticesY;
+        for (let i = 0; i < this.faceCount; i++) {
+            const a = this.indices1[i], b = this.indices2[i], c = this.indices3[i];
+            const ux = this.verticesX[b] - this.verticesX[a], uy = heights[b] - heights[a];
+            const uz = this.verticesZ[b] - this.verticesZ[a];
+            const vx = this.verticesX[c] - this.verticesX[a], vy = heights[c] - heights[a];
+            const vz = this.verticesZ[c] - this.verticesZ[a];
+            let x = uy * vz - vy * uz, y = uz * vx - vz * ux, z = ux * vy - vx * uy;
+            while (Math.max(Math.abs(x), Math.abs(y), Math.abs(z)) > 8192) {
+                x >>= 1;
+                y >>= 1;
+                z >>= 1;
+            }
+            const length = Math.trunc(Math.sqrt(x * x + y * y + z * z)) || 1;
+            x = Math.trunc(x * 256 / length);
+            y = Math.trunc(y * 256 / length);
+            z = Math.trunc(z * 256 / length);
+            const type = this.faceRenderTypes?.[i] ?? 0;
+            if (type === 0) {
+                for (const vertex of [a, b, c]) {
+                    const normal = this.normals[vertex];
+                    normal.x += x;
+                    normal.y += y;
+                    normal.z += z;
+                    normal.magnitude++;
+                }
+            } else if (type === 1) {
+                this.faceNormals ??= new Array(this.faceCount);
+                this.faceNormals[i] = {x, y, z};
+            }
+        }
+    }
+
+    light(ambient, contrast, lightX, lightY, lightZ) {
+        this.calculateVertexNormals();
+        const intensity = (Math.trunc(Math.hypot(lightX, lightY, lightZ)) * contrast) >> 8;
+        const dot = n => lightX * n.x + lightY * n.y + lightZ * n.z;
+        const smoothLight = vertex => {
+            const n = this.mergedNormals?.[vertex] ?? this.normals[vertex];
+            return ambient + ((dot(n) / (intensity * n.magnitude)) | 0);
+        };
+        const shade = (color, light, textured) => {
+            if (textured) return Math.max(2, Math.min(126, light));
+            const brightness = Math.max(2, Math.min(126, ((color & 127) * light) >> 7));
+            return (light << 17) | (color & 0xff80) | brightness;
+        };
+        const faceColors1 = new Int32Array(this.faceCount);
+        const faceColors2 = new Int32Array(this.faceCount);
+        const faceColors3 = new Int32Array(this.faceCount);
+        for (let i = 0; i < this.faceCount; i++) {
+            let type = this.faceRenderTypes?.[i] ?? 0;
+            const alpha = this.faceAlphas?.[i];
+            if (alpha === -2) type = 3;
+            if (alpha === -1) type = 2;
+            const textured = (this.faceTextures?.[i] ?? -1) !== -1;
+            const color = this.faceColors[i];
+            if (type === 0) {
+                faceColors1[i] = shade(color, smoothLight(this.indices1[i]), textured);
+                faceColors2[i] = shade(color, smoothLight(this.indices2[i]), textured);
+                faceColors3[i] = shade(color, smoothLight(this.indices3[i]), textured);
+            } else if (type === 1) {
+                const light = ambient + ((dot(this.faceNormals[i]) / (intensity + (intensity >> 1))) | 0);
+                faceColors1[i] = shade(color, light, textured);
+                faceColors3[i] = -1;
+            } else if (type === 3 && !textured) {
+                faceColors1[i] = 128;
+                faceColors3[i] = -1;
+            } else {
+                faceColors3[i] = -2;
+            }
+        }
+        // Keep the geometry and texture mappings for the instance upload stage.
+        const {normals, faceNormals, mergedNormals, ...geometry} = this;
+        return {...geometry, faceColors1, faceColors2, faceColors3};
+    }
+
     rotate90() {
         for (let i = 0; i < this.verticesCount; i++) {
             const temp = this.verticesX[i];
@@ -1639,7 +1725,7 @@ export class ModelData {
             this.verticesZ[i] = -temp;
         }
 
-        this.isBoundsCalculated = false;
+        this.invalidate();
     }
 
     rotate180() {
@@ -1648,7 +1734,7 @@ export class ModelData {
             this.verticesZ[i] = -this.verticesZ[i];
         }
 
-        this.isBoundsCalculated = false;
+        this.invalidate();
     }
 
     rotate270() {
@@ -1658,7 +1744,7 @@ export class ModelData {
             this.verticesX[i] = -temp;
         }
 
-        this.isBoundsCalculated = false;
+        this.invalidate();
     }
 
     rotate(angle) {
@@ -1671,7 +1757,7 @@ export class ModelData {
             this.verticesX[i] = temp;
         }
 
-        this.isBoundsCalculated = false;
+        this.invalidate();
     }
 
     translate(x, y, z) {
@@ -1681,7 +1767,7 @@ export class ModelData {
             this.verticesZ[i] += z;
         }
 
-        this.isBoundsCalculated = false;
+        this.invalidate();
     }
 
     mirror() {
@@ -1695,7 +1781,7 @@ export class ModelData {
             this.indices3[i] = temp;
         }
 
-        this.isBoundsCalculated = false;
+        this.invalidate();
     }
 
     resize(resizeX, resizeY, resizeZ) {
@@ -1705,7 +1791,7 @@ export class ModelData {
             this.verticesZ[i] = ((this.verticesZ[i] * resizeZ) / 128) | 0;
         }
 
-        this.isBoundsCalculated = false;
+        this.invalidate();
     }
 
     recolor(from, to) {

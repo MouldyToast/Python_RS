@@ -546,6 +546,9 @@ class CacheScenes:
             fields = {}
             if loc["models"]:
                 fields["models"] = loc["models"]
+                for key in ("ambient", "contrast", "mergeNormals"):
+                    if loc[key]:
+                        fields[key] = loc[key]
                 if loc["mirror"]:
                     fields["isRotated"] = True
                 for key in ("recolor", "retexture"):

@@ -39,6 +39,15 @@ export class LocModelLoader {
             model.rotate(256);
             model.hdUvOrientation += 256;
         }
-        return model;
+        if (!model) return;
+        const ambient = 64 + (locType.ambient ?? 0);
+        const contrast = 768 + (locType.contrast ?? 0);
+        if (locType.mergeNormals) {
+            model.ambient = ambient;
+            model.contrast = contrast;
+            model.calculateVertexNormals();
+            return model;
+        }
+        return model.light(ambient, contrast, -50, -10, -50);
     }
 }
