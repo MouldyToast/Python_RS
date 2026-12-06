@@ -6,9 +6,18 @@ Implementation baseline [Python_RS 6da46ac](https://github.com/MouldyToast/Pytho
 
 Start here. The six phases below describe the original ordinary-NPC plan at 6da46ac. The pinned baseline and the chronological progress entries explain how the implementation reached 5806a90. This handover also covers the reported delay before a player character's first walk, run, combat action and other animations.
 
-### First capture player readiness on the current branch
+### Trace and port player animation readiness from TSPS
 
-Capture a player baseline before changing cache startup so the same transitions can be replayed afterwards. Extend the browser probe in `tools/profile_npc_poses.py` or reuse its visibility-query method in a player probe. Its existing measurements apply to a cow spawned after login. Player first-pose latency is still unmeasured.
+Start with the reported first-use delay in walking, running, combat and skilling. Follow each TSPS path from cache initialization through the first animated draw, then compare the corresponding Python_RS calls. For each difference, identify which module prepares the asset, what triggers preparation and what the draw does while it is pending.
+
+The player renderer already has an animation controller, appearance retention and GPU/CPU pose paths. Trace these existing paths before changing them:
+
+* **Python_RS:** `web/game/PlayerAnimController.js` selects a movement or action sequence and asks the sequence loader for its definition. `web/rs/model/seq/SeqFrameLoader.js` starts an HTTP request on a cold lookup and schedules a redraw on completion. `web/render/player/PlayerRenderer.js` resolves the renderable appearance and calls `drawGroup` and `loadSample`. A missing primary sample can leave the base visible. A ready group goes through pose-texture rows or `dynamicUpdateBuffersFor`. A cold definition followed by a cold frame group is a possible serial dependency; compare that request order with the pinned TSPS loaders.
+* **TSPS:** Follow `client/game/PlayerAnimController.ts`, `client/rs/config/player/PlayerModelLoader.ts` and `client/render/player/PlayerRenderer.ts` through the active WebGL draw. Trace appearance selection, sequence/frame lookup, skeletal and legacy transforms, overlay selection, hand-item overrides, batching and fallback. Identify when the player renderer's own loaders receive cache data. The NPC worker changes alone do not establish player readiness. Port verified differences in dependency order, preserving TSPS module boundaries, names and logic.
+
+### Browser verification after the player changes
+
+Use the visibility-query method in `tools/profile_npc_poses.py` to verify the first animated player draw. Existing cow measurements cover an NPC spawned after login.
 
 | Player path | Reproduce and record |
 | --- | --- |
@@ -16,18 +25,13 @@ Capture a player baseline before changing cache startup so the same transitions 
 | Actions | Exercise an attack, a defend or block reaction, and a non-combat action such as skilling. Include one action during movement to cover masked overlays. Record delay, cancellations, frame, and any action hand-item override. |
 | Observer and appearance | Observe the same player from a second client. Distinguish the first local draw from the first remote draw. Repeat with unchanged equipment and after a slot change so appearance replacement can be measured separately. |
 
-Timestamp input or server event, client receipt or local prediction, sequence selection, definition request/ready, frame-group or skeletal-sequence request/ready, appearance readiness, pose construction, upload and first visible draw. For GPU label poses record the texture row used by the actual draw; for CPU poses record the posed geometry buffer. A visible base model alone does not satisfy the measurement. Record fallback draws, missed short actions and the browser/cache state. Use the same workload for before/after comparisons.
-
-The player renderer already has an animation controller, appearance retention and GPU/CPU pose paths. Trace these existing paths before changing them:
-
-* **Python_RS:** `web/game/PlayerAnimController.js` selects a movement or action sequence and asks the sequence loader for its definition. `web/rs/model/seq/SeqFrameLoader.js` starts an HTTP request on a cold lookup and schedules a redraw on completion. `web/render/player/PlayerRenderer.js` resolves the renderable appearance and calls `drawGroup` and `loadSample`. A missing primary sample can leave the base visible. A ready group goes through pose-texture rows or `dynamicUpdateBuffersFor`. A cold definition followed by a cold frame group is a possible serial dependency; the player trace must establish its contribution.
-* **TSPS:** Follow `client/game/PlayerAnimController.ts`, `client/rs/config/player/PlayerModelLoader.ts` and `client/render/player/PlayerRenderer.ts` through the active WebGL draw. Trace appearance selection, sequence/frame lookup, skeletal and legacy transforms, overlay selection, hand-item overrides, batching and fallback. Identify when the player renderer's own loaders receive cache data. The NPC worker changes alone do not establish player readiness. Port the first verified divergence using the TSPS module and method that owns it.
+Timestamp input or server event, client receipt or local prediction, sequence selection, definition request/ready, frame-group or skeletal-sequence request/ready, appearance readiness, pose construction, upload and first visible draw. For GPU label poses record the texture row used by the actual draw; for CPU poses record the posed geometry buffer. A visible base model alone does not satisfy the measurement. Record fallback draws, missed short actions and the browser/cache state. Repeat the same transitions with cold and warm caches.
 
 ### Next implementation milestone within NPC phase 5
 
 1. **Worker cache initialization.** Follow TSPS `RenderDataWorkerPool.initCache` into `RenderDataWorker.initCache` and `initWorker`. Trace delivery of revision-243 cache data, definition archives, observer-relevant NPC instances, and subsequent instance/cache updates. Initialize model, sequence-frame and skeletal loaders on every render worker. Verify that a worker which did not build the original bind model can resolve the model and current frame through its cache loaders. Record cold archive misses and cache/world changes. The current worker-ready handshake and shared pose scheduling are already implemented.
 2. **Populated map-square construction.** Follow `SdMapDataLoader.squareNpcInstances`, `createNpcRenderBundles` and `addNpcStaticFrame`. Group the square's known instances by type, preserve observer-specific morph resolution, and add the opaque and applicable alpha geometry for one static frame per type. Idle and walk initially reference that frame. Resolve active animation frames on demand. Trace TSPS's refresh of cached squares as instances change so late spawns, removals and crossings keep the correct owner.
-3. **Verify all three entry paths.** Test cold login into populated Lumbridge, a populated square entered without relogging, and a later spawn in an already visible square. Record square readiness, first visible static NPC and first visible animated pose separately. Verify an NPC crossing a boundary is drawn once. Repeat with a warm cache, then rerun the player captures and trace any remaining delay independently.
+3. **Verify all three entry paths.** Test cold login into populated Lumbridge, a populated square entered without relogging, and a later spawn in an already visible square. Record square readiness, first visible static NPC and first visible animated pose separately. Verify an NPC crossing a boundary is drawn once. Repeat with a warm cache. If shared cache initialization changes, repeat the player browser checks as well.
 
 ### Work remaining after that milestone
 
