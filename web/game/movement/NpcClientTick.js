@@ -1,4 +1,5 @@
-import { actorPosition, moveActor } from "../../scene_actor.js";
+import { actorPosition } from "../../scene_actor.js";
+import { applyPath, stepNpcMovement } from "./NpcMovementSync.js";
 import { computeFacingRotation, npcAddedRotation } from "../utils/rotation.js";
 
 export function interpolateRotation(currentRot, targetRot, speed) {
@@ -10,7 +11,11 @@ export function interpolateRotation(currentRot, targetRot, speed) {
 }
 
 export function moveNpc(previous, next, now) {
-    const actor = moveActor(previous, next, now, false);
+    const path = applyPath(previous, next);
+    const continuing = previous && path === previous.path;
+    if (!continuing) previous = undefined;
+    const actor = { ...previous, ...next, path, ends: previous?.ends ?? now };
+    if (continuing && next.stepId !== previous.stepId) actor.started = now;
     const angle = next.rotation;
     actor.interactionIndex = next.interactionIndex;
     actor.turnSpeed = next.turnSpeed;
@@ -21,7 +26,7 @@ export function moveNpc(previous, next, now) {
     return actor;
 }
 
-export function updateNpcRotation(actor, local, players, npcs, now) {
+export function updateNpcClient(actor, local, players, npcs, now) {
     const index = actor.interactionIndex;
     const playerId = index - 0x10000;
     const target = index >= 0x10000
@@ -32,20 +37,22 @@ export function updateNpcRotation(actor, local, players, npcs, now) {
     // Stop as soon as the rotation has converged after a suspended frame.
     for (let t = actor.rotationCycle + 1; t <= cycle; t++) {
         const time = t * 20;
+        stepNpcMovement(actor, time);
         let desired;
         if (target && target.level === actor.level) {
-            const from = actorPosition(actor, time), to = actorPosition(target, time);
-            const center = 64 * (actor.size ?? 1), targetCenter = 64 * (target.size ?? 1);
+            const to = actorPosition(target, time);
+            const targetCenter = 64 * (target.size ?? 1);
             desired = computeFacingRotation(
-                Math.trunc(from.x * 128 + center) - Math.trunc(to.x * 128 + targetCenter),
-                Math.trunc(from.z * 128 + center) - Math.trunc(to.z * 128 + targetCenter));
+                actor.path.x - Math.trunc(to.x * 128 + targetCenter),
+                actor.path.z - Math.trunc(to.z * 128 + targetCenter));
         }
-        if (desired === undefined && actor.from && time < actor.ends) {
-            desired = Math.round(-actor.moveHeading * 1024 / Math.PI) & 2047;
+        if (desired === undefined && actor.path.queue[0]?.rotation !== undefined && time < actor.ends) {
+            desired = actor.path.queue[0].rotation;
         }
         if (desired !== undefined) actor.targetRot = desired;
         actor.rotation = interpolateRotation(actor.rotation, actor.targetRot, actor.turnSpeed);
         if ((actor.rotation === actor.targetRot || !actor.turnSpeed) &&
+            actor.path.fromX === actor.path.x && actor.path.fromZ === actor.path.z &&
             time >= actor.ends && time >= (target?.ends ?? 0) && time >= (target?.forcedMove?.end ?? 0)) break;
     }
     actor.rotationCycle = cycle;

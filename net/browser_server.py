@@ -39,7 +39,9 @@ WEB_ROOT = Path(__file__).resolve().parents[1] / "web"
 ASSETS = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/game/utils/rotation.js": ("game/utils/rotation.js", "text/javascript; charset=utf-8"),
+    "/game/movement/NpcMovementSync.js": ("game/movement/NpcMovementSync.js", "text/javascript; charset=utf-8"),
     "/game/movement/NpcClientTick.js": ("game/movement/NpcClientTick.js", "text/javascript; charset=utf-8"),
+    "/game/ecs/RenderGlide.js": ("game/ecs/RenderGlide.js", "text/javascript; charset=utf-8"),
     "/game/ecs/NpcEcs.js": ("game/ecs/NpcEcs.js", "text/javascript; charset=utf-8"),
     "/game/sync/BitStream.js": ("game/sync/BitStream.js", "text/javascript; charset=utf-8"),
     "/game/sync/NpcUpdateDecoder.js": ("game/sync/NpcUpdateDecoder.js", "text/javascript; charset=utf-8"),
@@ -255,7 +257,8 @@ async def relay_ticks(ws, native, session=None, game=None, selectors=None, previ
                             if npc_type is None:
                                 continue
                             entry = {"id": index, "baseType": npc.type_id, "type": npc_type.id,
-                                     "size": npc_type.size, "turnSpeed": npc_type.turn_speed}
+                                     "size": npc_type.size, "turnSpeed": npc_type.turn_speed,
+                                     "isClipped": npc_type.is_clipped}
                             action = getattr(npc, "render_sequence", None)
                             if action is not None:
                                 stamp, sequence, delay = action

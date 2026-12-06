@@ -1,4 +1,4 @@
-import { moveNpc, updateNpcRotation } from "./game/movement/NpcClientTick.js";
+import { moveNpc, updateNpcClient } from "./game/movement/NpcClientTick.js";
 import { createPlayerDrawBatch } from "./render/player/PlayerDrawBatch.js";
 import { createPlayerRenderer } from "./render/player/PlayerRenderer.js";
 import { createPlayerPoseTexture } from "./render/player/PlayerPoseTexture.js";
@@ -1070,7 +1070,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
     }
 
     function draw(now) {
-        for (const npc of npcs.values()) updateNpcRotation(npc, local, players, npcs, now);
+        for (const npc of npcs.values()) updateNpcClient(npc, local, players, npcs, now);
         updateInteractionRotation(local, npcs, now, reducedMotion.matches);
         for (const player of players.values()) updateInteractionRotation(player, npcs, now, reducedMotion.matches);
         const position = actorPosition(local, now);
@@ -1155,7 +1155,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
         let interpolatingNpc = false;
         for (const npc of npcs.values()) {
             const mesh = npcMeshes.get(npc.type);
-            if (!mesh?.buffer || npc.level !== level || !streaming.squares.has(`${npc.x >> 6},${npc.z >> 6}`)) continue;
+            if (!mesh?.buffer || npc.level !== level) continue;
             const center = (mesh.size - 1) / 2;
             const at = actorPosition(npc, now);
             const x = at.x + center, z = at.z + center;
@@ -1265,7 +1265,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
             if (changed) scheduleDraw();
         },
         updateNpcs(visible, now = performance.now()) {
-            for (const npc of npcs.values()) updateNpcRotation(npc, local, players, npcs, now);
+            for (const npc of npcs.values()) updateNpcClient(npc, local, players, npcs, now);
             const next = new Map();
             const types = new Set();
             for (const snapshot of visible) {

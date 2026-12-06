@@ -1,3 +1,4 @@
+import { glideOffset } from "./game/ecs/RenderGlide.js";
 import { forcedMovementPosition, isForcedMovementActive, startForcedMovement } from "./game/ecs/PlayerEcs.js";
 
 // A movement update describes a completed 600 ms server tick.
@@ -10,6 +11,13 @@ const TURN_RATE = Math.PI * 2 / (2048 * 20);
 const NPC_DIRECTION_HEADINGS = [-3, 4, 3, -2, 2, -1, 0, 1].map(direction => direction * Math.PI / 4);
 
 export function actorPosition(actor, now) {
+    if (actor.path) {
+        const p = actor.path;
+        const fraction = Math.min(1, Math.max(0, now / 20 - actor.rotationCycle));
+        const center = (actor.size ?? 1) * 64;
+        return { x: (p.x + glideOffset(p.fromX, p.x, fraction) - center) / 128,
+            z: (p.z + glideOffset(p.fromZ, p.z, fraction) - center) / 128 };
+    }
     if (actor.forcedMove) return forcedMovementPosition(actor.forcedMove, now);
     if (!actor.from || now >= actor.ends) return actor;
     const progress = Math.max(0, (now - actor.started) / (actor.ends - actor.started));

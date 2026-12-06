@@ -72,7 +72,7 @@ class NpcTypeData:
     multi_npc_default: Optional[int] = None       # only in opcode 118
     multi_npc: Optional[list] = None               # [int or None, ...]
     # flags
-    rotation_flag: bool = True
+    is_clipped: bool = True
     follower: bool = False
     low_priority_ops: bool = False
     # combat stats
@@ -297,7 +297,7 @@ def decode_npc(npc_id: int, data: bytes) -> NpcTypeData:
         elif op == 107:
             t.active = False
         elif op == 109:
-            t.rotation_flag = False
+            t.is_clipped = False
 
         # --- Rev-239 unknown flags (no data) ---
         elif op in (111, 130, 145, 147):
