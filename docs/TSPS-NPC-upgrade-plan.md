@@ -114,3 +114,9 @@ The NPC model loader in web/rs/config/npctype now builds one complete bind mesh 
 The TSPS shouldLayerNpcMovementSequence rule now reads the instance's action, movement and idle sequence identities. An eligible overlay uses the movement track's current frame and definition even while the baked movement geometry is loading. Tested 162 overlay decisions against the pinned TSPS function. Cache 2777 checks compared ordinary and skinned bind vertices, faces, material mappings and priorities for 2790, 2854 and the nine-part 3217. All exported movement poses matched the corresponding bind vertex count. Pixel-level equivalence has not been measured.
 
 Next follow DynamicNpcAnimLoader frame residency and the texture-layer upload path. Ordinary movement still requests the baked track bundle and uses a separate pose cache from combat. Compare textured idle and attack draws in the same scene before claiming material parity on screen.
+
+### Ordinary NPC texture layers
+
+Ordinary NPC bind and movement geometry now use the cache texture index and upload the same texture pixels and scroll vectors as the combat model. The TSPS texture array reserves layer zero and assigns each cache texture its index plus one. The worker retains those assignments across pose eviction and reload.
+
+Cache 2777 Storm Cloud (488) used texture 17 on layer 18 for all 28 textured faces. The bind and skinned model matched on UVs, material assignments and mipmaps. All eight idle and eight walking poses retained their material assignments before and after eviction. An on-screen attack comparison remains open. Next trace frame residency and first-draw dependencies in DynamicNpcAnimLoader against the ordinary movement bundle.

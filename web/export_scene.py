@@ -433,7 +433,7 @@ class SceneBuilder:
         square = {"schema": SCHEMA, "revision": REVISION, "square": [mx, mz],
                   "size": SQUARE_SIZE, "planes": planes, "models": used_meshes,
                   "types": used_types, "textureSize": TEXTURE_SIZE, "textures": used_textures,
-                  "textureScrolls": texture_scrolls,
+                  "textureScrolls": texture_scrolls, "textureIds": sorted(self.texture_defs),
                   "avatar": self.avatar}
         data = json.dumps(square, separators=(",", ":")).encode()
         return data

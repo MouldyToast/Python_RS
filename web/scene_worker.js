@@ -38,6 +38,10 @@ function textureLevels(data, size) {
     return levels;
 }
 
+function decodeActorTextures(textures = {}, size) {
+    return Object.entries(textures).map(([id, data]) => [Number(id), textureLevels(data, size)]);
+}
+
 const actors = new Map();
 
 function decodePose(pose, encoding) {
@@ -245,13 +249,17 @@ self.onmessage = async ({ data: { id, operation, payload } }) => {
                 squareRequests.delete(id);
             }
             const { meshes, textures, textureScrolls } = model;
-            const decoded = Object.entries(textures).map(([id, data]) => [Number(id), textureLevels(data, textureSize)]);
+            const decoded = decodeActorTextures(textures, textureSize);
             result = { meshes, textures: decoded, textureScrolls, scale: model.scale,
                 ambient: model.ambient, contrast: model.contrast };
             transfer = decoded.flatMap(([, levels]) => levels.map(pixels => pixels.buffer));
         } else if (operation === "npc-animations") {
             const { type, actor } = payload;
             const model = actors.get(actor) ?? await readNpcModel(type);
+            if (model) {
+                model.layers = payload.layers;
+                delete model.textures;
+            }
             const tracks = await loadAnimations(`/scene/npc/${type}/animations.json`, actor, model) ?? [];
             const coordinates = model?.meshes.reduce((total, mesh) => total + mesh.vertices.length, 0) ?? 0;
             const frames = tracks.reduce((total, track) => total + track.poseCount, 0);
@@ -273,7 +281,7 @@ self.onmessage = async ({ data: { id, operation, payload } }) => {
                     ...mesh, vertices: pose[meshIndex],
                     faceOpacities: { ...mesh.faceOpacities, ...faceOpacities?.[index]?.[meshIndex] },
                 }));
-                return actorGeometry(meshes, model.scale, model.recolor, {
+                return actorGeometry(meshes, model.scale, undefined, {
                     ambient: model.ambient, contrast: model.contrast, restMeshes: model.meshes, layers: model.layers,
                 });
             });
@@ -283,11 +291,26 @@ self.onmessage = async ({ data: { id, operation, payload } }) => {
             const { type, actor } = payload;
             const model = await readNpcModel(type);
             if (model) {
-                const geometry = actorGeometry(model.meshes, model.scale, model.recolor, model);
-                if (model.animated) actors.set(actor, model);
-                result = { geometry, size: model.size, footprintSize: model.footprintSize, animated: model.animated };
-                transfer = [geometry.buffer];
+                const textures = decodeActorTextures(model.textures, payload.textureSize);
+                delete model.textures;
+                result = { size: model.size, footprintSize: model.footprintSize,
+                    animated: model.animated, textures, textureScrolls: model.textureScrolls };
+                transfer = textures.flatMap(([, levels]) => levels.map(pixels => pixels.buffer));
+                const needsLayers = textures.some(([id]) => !payload.layers?.has(id));
+                if (!needsLayers) {
+                    if (textures.length) model.layers = payload.layers;
+                    result.geometry = actorGeometry(model.meshes, model.scale, undefined, model);
+                    transfer.push(result.geometry.buffer);
+                }
+                if (model.animated || needsLayers) actors.set(actor, model);
             }
+        } else if (operation === "npc-geometry") {
+            const model = actors.get(payload.actor);
+            if (!model) throw new Error("NPC bind model is unavailable.");
+            model.layers = payload.layers;
+            result = actorGeometry(model.meshes, model.scale, undefined, model);
+            transfer = [result.buffer];
+            if (!model.animated) actors.delete(payload.actor);
         } else if (operation === "square") {
             const { url, required } = payload;
             const controller = new AbortController();

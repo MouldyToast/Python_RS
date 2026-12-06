@@ -81,6 +81,7 @@ ASSETS = {
     "/render/player/PlayerPoseTexture.js": ("render/player/PlayerPoseTexture.js", "text/javascript; charset=utf-8"),
     "/render/player/LabelPose.js": ("render/player/LabelPose.js", "text/javascript; charset=utf-8"),
     "/render/render/anim/npc2.js": ("render/render/anim/npc2.js", "text/javascript; charset=utf-8"),
+    "/render/render/textures/setup.js": ("render/render/textures/setup.js", "text/javascript; charset=utf-8"),
     "/render/render/anim/npc.js": ("render/render/anim/npc.js", "text/javascript; charset=utf-8"),
     "/render/player/PlayerRenderer.js": ("render/player/PlayerRenderer.js", "text/javascript; charset=utf-8"),
     "/render/WebGLMapSquare.js": ("render/WebGLMapSquare.js", "text/javascript; charset=utf-8"),
@@ -725,7 +726,7 @@ class CacheScenes:
             mesh = get_model_data(cache, npc, include_skins=True)
             if mesh is None:
                 return None
-            return self._encode_player_model(cache, mesh, scale=[npc.resize_h, npc.resize_v],
+            return self._encode_actor_model(cache, mesh, scale=[npc.resize_h, npc.resize_v],
                                              ambient=npc.ambient, contrast=npc.contrast)
         finally:
             cache.close()
@@ -764,11 +765,11 @@ class CacheScenes:
                     obj.recolor, obj.retexture = original.recolor, original.retexture
                 worn.append((slot, obj))
             parts = player_model(cache, kits, kit_ids, worn, gender=gender, colors=colors, include_skins=True)
-            return self._encode_player_model(cache, merge_player_meshes(parts, include_skins=True))
+            return self._encode_actor_model(cache, merge_player_meshes(parts, include_skins=True))
         finally:
             cache.close()
 
-    def _encode_player_model(self, cache, mesh, **attributes):
+    def _encode_actor_model(self, cache, mesh, **attributes):
         if not hasattr(self.worker_state, "builder"):
             self.worker_state.builder = self.builder.fork()
         textures = {material[0] for material in mesh["materials"].values()}
@@ -810,12 +811,9 @@ class CacheScenes:
             mesh = get_model_data(cache, npc)
             if mesh is None:
                 return None
-            data = {"size": npc.size, "footprintSize": npc.footprint_size, "scale": [npc.resize_h, npc.resize_v],
-                    "meshes": [mesh],
-                    "ambient": npc.ambient, "contrast": npc.contrast,
-                    "animated": bool(sequences)}
-            return gzip.compress(json.dumps(data, separators=(",", ":")).encode(),
-                                 compresslevel=3, mtime=0)
+            return self._encode_actor_model(cache, mesh, size=npc.size, footprintSize=npc.footprint_size,
+                                            scale=[npc.resize_h, npc.resize_v], ambient=npc.ambient,
+                                            contrast=npc.contrast, animated=bool(sequences))
         finally:
             cache.close()
 

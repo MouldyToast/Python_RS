@@ -1,3 +1,4 @@
+import { initTextures } from "./render/render/textures/setup.js";
 import { sampleNpcMovement } from "./render/render/anim/npc2.js";
 import { updateNpcClient } from "./game/movement/NpcClientTick.js";
 import { createPlayerDrawBatch } from "./render/player/PlayerDrawBatch.js";
@@ -306,27 +307,6 @@ function makeProgram(gl) {
     }
 }
 
-function makeTextureSampler(gl, wrapS) {
-    const sampler = gl.createSampler();
-    gl.samplerParameteri(sampler, gl.TEXTURE_WRAP_S, wrapS);
-    gl.samplerParameteri(sampler, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
-    gl.samplerParameteri(sampler, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-    const anisotropy = gl.getExtension("EXT_texture_filter_anisotropic");
-    if (anisotropy) {
-        const max = gl.getParameter(anisotropy.MAX_TEXTURE_MAX_ANISOTROPY_EXT);
-        gl.samplerParameterf(sampler, anisotropy.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(4, max));
-    }
-    return sampler;
-}
-
-function makeTextureArray(gl, size) {
-    const texture = gl.createTexture();
-    gl.bindTexture(gl.TEXTURE_2D_ARRAY, texture);
-    // Cache 2777 has 216 texture definitions. WebGL 2 guarantees 256 layers.
-    gl.texStorage3D(gl.TEXTURE_2D_ARRAY, Math.floor(Math.log2(size)) + 1, gl.RGBA8, size, size, 256);
-    return texture;
-}
-
 export function pickTile(geometry, ray, closest) {
     const [ox, oy, oz] = ray.eye;
     const [dx, dy, dz] = ray.direction;
@@ -403,7 +383,6 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
     const level = position.level;
     const heightAt = (x, z, fallback, mapLevel) => squareHeight(streaming.squares, mapLevel, x, z, fallback);
     const layers = new Map();
-    const assignedLayers = new Map();
     const textureScrolls = new Float32Array(512);
     let textureScrollsDirty = false;
     const avatar = actorGeometry(center.avatar);
@@ -415,17 +394,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
     const avatarBuffer = gl.createBuffer();
     gl.useProgram(program);
     const textureSize = center.textureSize;
-    gl.activeTexture(gl.TEXTURE0);
-    const texture = makeTextureArray(gl, textureSize);
-    const repeatSampler = makeTextureSampler(gl, gl.REPEAT);
-    // The foliage sprite's right edge is transparent. Repeating U brings the
-    // opaque left edge back onto the canopy, while V is supposed to tile.
-    const foliageSampler = makeTextureSampler(gl, gl.CLAMP_TO_EDGE);
-    gl.bindSampler(0, repeatSampler);
-    gl.bindSampler(1, foliageSampler);
-    gl.activeTexture(gl.TEXTURE1);
-    gl.bindTexture(gl.TEXTURE_2D_ARRAY, texture);
-    gl.activeTexture(gl.TEXTURE0);
+    const { textureIdIndexMap, texture, repeatSampler, foliageSampler } = initTextures(gl, center.textureIds, textureSize);
     gl.uniform1i(gl.getUniformLocation(program, "foliageTextures"), 1);
     const foliageLayerUniform = gl.getUniformLocation(program, "foliageLayer");
     const streaming = createSceneStreaming(center, {
@@ -519,10 +488,10 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
     const nextUpload = uploads.next;
 
     function assignMaterial(id) {
-        if (!assignedLayers.has(id) && assignedLayers.size < 256) {
-            assignedLayers.set(id, assignedLayers.size);
+        if (!center.textureIds && !textureIdIndexMap.has(id) && textureIdIndexMap.size < 256) {
+            textureIdIndexMap.set(id, textureIdIndexMap.size);
         }
-        return assignedLayers.get(id);
+        return textureIdIndexMap.get(id);
     }
 
     async function uploadMaterials(decoded, scrolls, current) {
@@ -531,7 +500,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
             if (!current()) return;
             for (const [id, levels] of decoded.slice(start, start + TEXTURES_PER_UPLOAD)) {
                 if (layers.has(id)) continue;
-                const layer = assignedLayers.get(id);
+                const layer = textureIdIndexMap.get(id);
                 if (layer === undefined) continue;
                 for (const [mip, rgba] of levels.entries()) {
                     const size = textureSize >> mip;
@@ -566,7 +535,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
             if (assignMaterial(textureId) === undefined) continue;
             textures.push([textureId, data]);
         }
-        const nextLayers = new Map(assignedLayers);
+        const nextLayers = new Map(textureIdIndexMap);
         const heights = new Map();
         const heightMapSquares = existing?.edge === edge ? null : new Map();
         const normalBorders = [];
@@ -953,21 +922,34 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
     async function loadNpc(type, entry) {
         const current = () => !disposed && !signal.aborted && npcMeshes.get(type) === entry;
         try {
-            const model = await worker.request("npc", { type, actor: entry.actor });
+            const model = await worker.request("npc", { type, actor: entry.actor, textureSize, layers: textureIdIndexMap });
             if (!current()) return;
             if (!model) {
                 entry.missing = true;
                 return;
+            }
+            let geometry = model.geometry;
+            if (model.textures.length) {
+                entry.layers = new Map();
+                for (const [id] of model.textures) {
+                    const layer = assignMaterial(id);
+                    if (layer !== undefined) entry.layers.set(id, layer);
+                }
+                [geometry] = await Promise.all([
+                    geometry ?? worker.request("npc-geometry", { actor: entry.actor, layers: entry.layers }),
+                    uploadMaterials(model.textures, model.textureScrolls, current),
+                ]);
+                if (!current()) return;
             }
             entry.animated = model.animated;
             loadVisibleNpcAnimations();
             await nextUpload(visibleNpcTypes.has(type));
             if (!current()) return;
             entry.buffer = gl.createBuffer();
-            entry.count = model.geometry.length;
+            entry.count = geometry.length;
             entry.size = model.size;
             entry.footprintSize = model.footprintSize;
-            uploadActor(entry.buffer, model.geometry);
+            uploadActor(entry.buffer, geometry);
             scheduleDraw();
         } catch (error) {
             if (current()) {
@@ -1011,7 +993,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
     async function loadNpcAnimations(type, entry) {
         const current = () => !disposed && !signal.aborted && npcMeshes.get(type) === entry;
         try {
-            const { tracks, bytes } = await worker.request("npc-animations", { type, actor: entry.actor });
+            const { tracks, bytes } = await worker.request("npc-animations", { type, actor: entry.actor, layers: entry.layers });
             if (!current()) return;
             const bySequence = new Map();
             for (const { name, durations, loopStart, maxLoops, sequenceId, poseIndices } of tracks) {
