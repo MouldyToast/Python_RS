@@ -17,10 +17,12 @@ test("NPC pose geometry applies animated alpha while retaining other face opacit
     let reply;
     globalThis.self = { postMessage: message => { reply = message; } };
     t.after(() => { delete globalThis.self; });
-    await import("../web/scene_worker.js");
+    await import("../web/game/worker/RenderDataWorker.js");
 
     const request = async (operation, payload) => {
-        await self.onmessage({ data: { id: 1, operation, payload } });
+        await self.onmessage({ data: operation === "npc-poses"
+            ? { id: 1, operation: "loadNpcPose", payload }
+            : { id: 1, operation: "load", payload: {loader: operation, input: payload} } });
         return reply.result;
     };
     const opacity = (geometry, face) => 255 - Math.round((geometry[face * 27 + 8] + 1) * 2048);

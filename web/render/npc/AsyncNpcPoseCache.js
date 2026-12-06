@@ -105,7 +105,7 @@ export function createNpcPoseCache({
     }
 
     async function loadNpcPose() {
-        if (active.size >= worker.poseConcurrency || !isActive()) return;
+        if (active.size >= worker.npcPoseConcurrency || !isActive()) return;
         const now = performance.now();
         let selected;
         for (const job of queued) {
@@ -129,9 +129,9 @@ export function createNpcPoseCache({
             const indices = [index];
             const seq = track.sequence;
             const frameIds = [seq.skeletalDuration ? index : seq.frameIds[index]];
-            const geometries = await worker.request("npc-poses", { actor: entry.actor, type, layers: entry.layers, indices, frameIds,
+            const geometries = await worker.loadNpcPose({ actor: entry.actor, type, layers: entry.layers, indices, frameIds,
                 skeletalId: seq.skeletalDuration ? seq.skeletalId : undefined });
-            if (geometries?.busy) {
+            if (!geometries || geometries.busy) {
                 defer(8);
                 return;
             }
@@ -169,11 +169,11 @@ export function createNpcPoseCache({
     // requests between rendered frames. Coalesce wakeups from concurrent jobs.
     let scheduled = false;
     function schedule() {
-        if (scheduled || !queued.size || active.size >= worker.poseConcurrency || !isActive()) return;
+        if (scheduled || !queued.size || active.size >= worker.npcPoseConcurrency || !isActive()) return;
         scheduled = true;
         setTimeout(() => {
             scheduled = false;
-            for (let slot = 0; slot < worker.poseConcurrency; slot++) void loadNpcPose();
+            for (let slot = 0; slot < worker.npcPoseConcurrency; slot++) void loadNpcPose();
         }, 0);
     }
 

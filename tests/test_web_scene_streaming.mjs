@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { sceneUploadQueue } from "../web/scene.js";
-import { sceneWorkerPool } from "../web/scene_worker_pool.js";
+import { RenderDataWorkerPool } from "../web/game/worker/RenderDataWorkerPool.js";
 
 test("aborting one square sends its cancellation without stopping the worker", async t => {
     const messages = [];
@@ -16,18 +16,18 @@ test("aborting one square sends its cancellation without stopping the worker", a
         if (originalWorker === undefined) delete globalThis.Worker;
         else globalThis.Worker = originalWorker;
     });
-    const pool = sceneWorkerPool(new AbortController().signal, 1);
+    const pool = new RenderDataWorkerPool(1, new AbortController().signal);
     const controller = new AbortController();
-    const stale = pool.request("square", { url: "/first" }, controller.signal);
+    const stale = pool.queueLoad("square", { url: "/first" }, controller.signal);
     controller.abort();
     await assert.rejects(stale, { name: "AbortError" });
-    assert.deepEqual(messages[1], { id: messages[0].id, operation: "cancel" });
+    assert.deepEqual(messages[1], { id: messages[0].id, operation: "cancelLoad" });
 
-    const next = pool.request("square", { url: "/next" });
+    const next = pool.queueLoad("square", { url: "/next" });
     worker.onmessage({ data: { id: messages[0].id, error: "late reply" } });
     worker.onmessage({ data: { id: messages[2].id, result: "ready" } });
     assert.equal(await next, "ready");
-    pool.dispose();
+    pool.terminate();
 });
 
 test("visible NPC uploads can pass terrain work without starving it", async () => {
@@ -45,10 +45,11 @@ test("visible NPC uploads can pass terrain work without starving it", async () =
 test("a pose reserves the first available worker when every worker has pending work", async () => {
     const jobs = [];
     let nextWorker = 0;
-    const pool = sceneWorkerPool(new AbortController().signal, 3, () => {
+    const pool = new RenderDataWorkerPool(3, new AbortController().signal, () => {
         const id = nextWorker++;
         return {
-            request(operation) {
+            request(op, args) {
+                const operation = args?.loader ?? op;
                 const job = Promise.withResolvers();
                 jobs.push({ id, operation, resolve: job.resolve });
                 return job.promise;
@@ -57,12 +58,12 @@ test("a pose reserves the first available worker when every worker has pending w
         };
     });
 
-    const terrain = [pool.request("terrain"), pool.request("terrain")];
-    const model = pool.request("npc", { actor: 5 });
-    const poses = pool.request("npc-poses", { actor: 5 });
-    assert.equal(pool.mapWorkerCount, 2);
+    const terrain = [pool.queueLoad("terrain"), pool.queueLoad("terrain")];
+    const model = pool.queueLoad("npc", { actor: 5 });
+    const poses = pool.loadNpcPose({ actor: 5 });
+    assert.equal(pool.size, 3);
     assert.deepEqual(jobs.map(({ id, operation }) => [id, operation]), [
-        [0, "terrain"], [1, "terrain"], [2, "npc"], [0, "npc-poses"],
+        [0, "terrain"], [1, "terrain"], [2, "npc"], [0, "loadNpcPose"],
     ]);
     jobs[2].resolve();
     jobs[3].resolve();
@@ -70,37 +71,80 @@ test("a pose reserves the first available worker when every worker has pending w
     jobs[0].resolve();
     jobs[1].resolve();
     await Promise.all(terrain);
-    pool.dispose();
+    pool.terminate();
 });
 
 test("single-worker browsers still build terrain and actors", async () => {
     const jobs = [];
-    const pool = sceneWorkerPool(new AbortController().signal, 1, () => ({
-        async request(operation) { jobs.push(operation); },
+    const pool = new RenderDataWorkerPool(1, new AbortController().signal, () => ({
+        async request(op, args) {
+            jobs.push(args?.loader ?? op);
+        },
         dispose() {},
     }));
-    assert.equal(pool.mapWorkerCount, 1);
-    await pool.request("terrain");
-    await pool.request("npc", { actor: 7 });
-    await pool.request("forget-actor", 7);
+    assert.equal(pool.size, 1);
+    await pool.queueLoad("terrain");
+    await pool.queueLoad("npc", { actor: 7 });
+    await pool.queueLoad("forget-actor", 7);
     assert.deepEqual(jobs, ["terrain", "npc", "forget-actor"]);
-    pool.dispose();
+    pool.terminate();
 });
 
 test("two poses can run concurrently for one actor while additional poses report busy", async () => {
     const jobs = [];
-    const pool = sceneWorkerPool(new AbortController().signal, 4, () => {
+    const pool = new RenderDataWorkerPool(4, new AbortController().signal, () => {
         const worker = jobs.length;
         jobs.push([]);
-        return { async request(operation) { jobs[worker].push(operation); }, dispose() {} };
+        return { async request(op, args) { jobs[worker].push(args?.loader ?? op); }, dispose() {} };
     });
-    await Promise.all([pool.request("npc", { actor: 1 }), pool.request("npc", { actor: 2 })]);
-    const first = pool.request("npc-poses", { actor: 1 });
-    const second = pool.request("npc-poses", { actor: 1 });
-    assert.deepEqual(await pool.request("npc-poses", {actor: 2}), {busy: true});
-    assert.equal(pool.poseConcurrency, 2);
-    assert.equal(pool.mapWorkerCount, 2);
+    await Promise.all([pool.queueLoad("npc", { actor: 1 }), pool.queueLoad("npc", { actor: 2 })]);
+    const first = pool.loadNpcPose({ actor: 1 });
+    const second = pool.loadNpcPose({ actor: 1 });
+    assert.deepEqual(await pool.loadNpcPose({actor: 2}), {busy: true});
+    assert.equal(pool.npcPoseConcurrency, 2);
+    assert.equal(pool.size, 4);
     await Promise.all([first, second]);
-    assert.deepEqual(jobs, [["npc-poses"], ["npc-poses"], ["npc"], ["npc"]]);
-    pool.dispose();
+    assert.deepEqual(jobs, [["npc", "loadNpcPose"], ["npc", "loadNpcPose"], [], []]);
+    pool.terminate();
+});
+
+test("cache replacement cancels an old pose and its late reply cannot release a new reservation", async () => {
+    const poses = [];
+    const pool = new RenderDataWorkerPool(1, new AbortController().signal, () => ({
+        request(method) {
+            if (method === "initCache") return Promise.resolve();
+            const pose = Promise.withResolvers();
+            poses.push(pose);
+            return pose.promise;
+        },
+        dispose() {},
+    }));
+    const old = pool.loadNpcPose({});
+    await pool.initCache({});
+    assert.equal(await old, undefined);
+    const fresh = pool.loadNpcPose({});
+    poses[0].resolve("stale");
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.deepEqual(await pool.loadNpcPose({}), {busy: true});
+    poses[1].resolve("fresh");
+    assert.equal(await fresh, "fresh");
+    pool.terminate();
+});
+
+test("cancelling a queued map never dispatches it to a busy worker", async () => {
+    const first = Promise.withResolvers();
+    const calls = [];
+    const pool = new RenderDataWorkerPool(1, new AbortController().signal, () => ({
+        request(method, {input}) { calls.push(input); return first.promise; },
+        dispose() {},
+    }));
+    const build = pool.queueLoad("terrain", 1);
+    const controller = new AbortController();
+    const queued = pool.queueLoad("terrain", 2, controller.signal);
+    controller.abort();
+    await assert.rejects(queued, {name: "AbortError"});
+    first.resolve();
+    await build;
+    assert.deepEqual(calls, [1]);
+    pool.terminate();
 });

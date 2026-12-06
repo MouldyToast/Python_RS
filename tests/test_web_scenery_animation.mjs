@@ -43,17 +43,17 @@ test("scenery worker keeps the placement index when decoding packed skeletal alp
     let message;
     globalThis.self = { postMessage: result => { message = result; } };
     t.after(() => { delete globalThis.self; });
-    await import("../web/scene_worker.js");
+    await import("../web/game/worker/RenderDataWorker.js");
     await self.onmessage({ data: {
         id: 1,
-        operation: "scenery-animations",
-        payload: {
+        operation: "load",
+        payload: {loader: "scenery-animations", input: {
             scene, level: 0, layers: new Map(), heights: new Map([
                 ["0,0", { planes: [{ heights: Array(4096).fill(0) }] }],
             ]),
             locations: [{ index: 1, opaqueCount: rest.opaqueEnd, translucentCount: rest.geometry.length }],
         },
-    } });
+    } } });
     const [animation] = message.result;
     assert.equal(animation.index, 1);
     assert.deepEqual(animation.poseIndices, [0, 0]);

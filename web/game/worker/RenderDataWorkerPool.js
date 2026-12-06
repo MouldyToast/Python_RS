@@ -1,0 +1,182 @@
+import { canUseSharedArrayBuffer } from "../Caches.js";
+
+function spawnWorker(signal) {
+    const worker = new Worker(new URL("./RenderDataWorker.js", import.meta.url), { type: "module" });
+    const pending = new Map();
+    let nextId = 0;
+    let failure;
+    worker.onmessage = ({ data: { id, error, result } }) => {
+        const request = pending.get(id);
+        if (!request) return;
+        pending.delete(id);
+        request.cleanup();
+        if (error) request.reject(new Error(error));
+        else request.resolve(result);
+    };
+    function stop(error) {
+        if (failure) return;
+        failure = error;
+        signal.removeEventListener("abort", abort);
+        worker.terminate();
+        for (const request of pending.values()) {
+            request.cleanup();
+            request.reject(error);
+        }
+        pending.clear();
+    }
+    const abort = () => stop(new DOMException("Scene closed", "AbortError"));
+    worker.onerror = event => stop(new Error(event.message || "Scene worker failed."));
+    signal.addEventListener("abort", abort, { once: true });
+    if (signal.aborted) abort();
+    return {
+        request(operation, payload, requestSignal) {
+            if (failure) return Promise.reject(failure);
+            if (requestSignal?.aborted) return Promise.reject(requestSignal.reason);
+            return new Promise((resolve, reject) => {
+                const id = ++nextId;
+                const cleanup = () => requestSignal?.removeEventListener("abort", cancel);
+                const cancel = () => {
+                    pending.delete(id);
+                    cleanup();
+                    worker.postMessage({ id, operation: "cancelLoad" });
+                    reject(requestSignal.reason);
+                };
+                worker.postMessage({ id, operation, payload });
+                pending.set(id, { resolve, reject, cleanup });
+                requestSignal?.addEventListener("abort", cancel, { once: true });
+            });
+        },
+        dispose: abort,
+    };
+}
+
+export class RenderDataWorkerPool {
+    static create(size, signal) {
+        return new RenderDataWorkerPool(canUseSharedArrayBuffer() ? size : 1, signal);
+    }
+
+    constructor(size, signal, createWorker = spawnWorker) {
+        this.size = size;
+        this.workers = Array.from({length: size}, () => ({ worker: createWorker(signal), pending: 0 }));
+        this.signal = signal;
+        this.onAbort = () => this.terminate();
+        signal.addEventListener("abort", this.onAbort, {once: true});
+        if (signal.aborted) this.terminate();
+    }
+
+    actors = new Map();
+    queue = [];
+    npcPoseWorkers = new Map();
+    npcPoseRequests = new Set();
+    npcPoseGeneration = 0;
+    disposed = false;
+
+    get npcPoseConcurrency() { return Math.max(1, Math.min(2, this.size)); }
+
+    async runAll(task) {
+        await Promise.all(this.workers.map(({worker}) => task(worker)));
+    }
+
+    initCache(cache, npcInstances = []) {
+        this.npcPoseGeneration++;
+        for (const cancel of this.npcPoseRequests) cancel();
+        this.npcPoseWorkers.clear();
+        this.actors.clear();
+        for (const job of this.queue.splice(0)) {
+            job.signal?.removeEventListener("abort", job.cancel);
+            job.reject(new DOMException("Cache replaced", "AbortError"));
+        }
+        return this.runAll(worker => worker.request("initCache", {cache, npcInstances}));
+    }
+
+    setNpcInstances(instances) {
+        const copy = Array.isArray(instances) ? instances.slice() : [];
+        return this.runAll(worker => worker.request("setNpcInstances", copy));
+    }
+
+    scheduleWork() {
+        if (this.disposed) return;
+        for (const descriptor of this.workers) {
+            if (descriptor.pending || this.npcPoseWorkers.has(descriptor)) continue;
+            const i = this.queue.findIndex(job => {
+                const owner = this.actors.get(job.actor);
+                return !owner || owner === descriptor;
+            });
+            if (i < 0) continue;
+            const [job] = this.queue.splice(i, 1);
+            job.signal?.removeEventListener("abort", job.cancel);
+            const {loader, input} = job;
+            if (loader === "npc") this.actors.set(input.actor, descriptor);
+            if (loader === "forget-actor") this.actors.delete(job.actor);
+            descriptor.pending++;
+            descriptor.worker.request("load", {loader, input}, job.signal)
+                .then(job.resolve, job.reject).finally(() => {
+                    descriptor.pending--;
+                    this.scheduleWork();
+                });
+        }
+    }
+
+    queueLoad(loader, input, signal) {
+        if (this.disposed || signal?.aborted)
+            return Promise.reject(signal?.reason ?? new DOMException("Scene closed", "AbortError"));
+        const actor = loader === "forget-actor" ? input : input?.actor;
+        return new Promise((resolve, reject) => {
+            const job = { loader, input, actor, signal, resolve, reject };
+            job.cancel = () => {
+                this.queue.splice(this.queue.indexOf(job), 1);
+                reject(signal.reason);
+            };
+            signal?.addEventListener("abort", job.cancel, {once: true});
+            this.queue.push(job);
+            this.scheduleWork();
+        });
+    }
+
+    releasePoseWorker(descriptor, reservation) {
+        if (this.npcPoseWorkers.get(descriptor) !== reservation) return;
+        this.npcPoseWorkers.delete(descriptor);
+        this.scheduleWork();
+    }
+
+    loadNpcPose(input, signal) {
+        if (this.disposed || signal?.aborted) return Promise.resolve(undefined);
+        if (this.npcPoseWorkers.size >= this.npcPoseConcurrency) return Promise.resolve({busy: true});
+        const available = this.workers.filter(w => !this.npcPoseWorkers.has(w));
+        const descriptor = available.find(w => !w.pending) ?? available[0];
+        const reservation = {};
+        this.npcPoseWorkers.set(descriptor, reservation);
+        const generation = this.npcPoseGeneration;
+        return new Promise((resolve, reject) => {
+            const cancel = () => finish(undefined);
+            const timeout = setTimeout(cancel, 3000);
+            const cleanup = () => {
+                clearTimeout(timeout);
+                signal?.removeEventListener("abort", cancel);
+                this.npcPoseRequests.delete(cancel);
+            };
+            const finish = result => { cleanup(); resolve(result); };
+            this.npcPoseRequests.add(cancel);
+            signal?.addEventListener("abort", cancel, {once: true});
+            descriptor.worker.request("loadNpcPose", input).then(
+                result => finish(generation === this.npcPoseGeneration ? result : undefined),
+                error => { cleanup(); reject(error); }
+            ).finally(() => this.releasePoseWorker(descriptor, reservation));
+        });
+    }
+
+    terminate() {
+        if (this.disposed) return;
+        this.disposed = true;
+        this.signal.removeEventListener("abort", this.onAbort);
+        this.npcPoseGeneration++;
+        for (const cancel of this.npcPoseRequests) cancel();
+        for (const job of this.queue.splice(0)) {
+            job.signal?.removeEventListener("abort", job.cancel);
+            job.reject(new DOMException("Scene closed", "AbortError"));
+        }
+        for (const {worker} of this.workers) worker.dispose();
+        this.actors.clear();
+        this.npcPoseWorkers.clear();
+    }
+}

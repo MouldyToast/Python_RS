@@ -55,9 +55,8 @@ test("repeated source poses share a GPU buffer while keeping their timeline slot
     const first = Promise.withResolvers();
     const cache = createNpcPoseCache({
         worker: {
-            poseConcurrency: 1,
-            async request(operation, { indices }) {
-                assert.equal(operation, "npc-poses");
+            npcPoseConcurrency: 1,
+            async loadNpcPose({ indices }) {
                 requests.push(indices);
                 return indices.map(index => [index, new Float32Array(3)]);
             },
@@ -92,8 +91,8 @@ test("a completed worker can prepare the next queued frame before another scene 
     const ready = new Promise(resolve => { finish = resolve; });
     const cache = createNpcPoseCache({
         worker: {
-            poseConcurrency: 1,
-            async request(_, {indices, frameIds}) {
+            npcPoseConcurrency: 1,
+            async loadNpcPose({indices, frameIds}) {
                 frames.push(...frameIds);
                 return [[indices[0], new Float32Array(3)]];
             },
@@ -113,7 +112,7 @@ test("the oldest waiting actor's current pose precedes younger demands and next-
     const calls = [];
     const done = Promise.withResolvers();
     const cache = createNpcPoseCache({
-        worker: { poseConcurrency: 1, async request(_, {indices}) {
+        worker: { npcPoseConcurrency: 1, async loadNpcPose({indices}) {
             calls.push(indices[0]);
             return [[indices[0], new Float32Array(3)]];
         } },

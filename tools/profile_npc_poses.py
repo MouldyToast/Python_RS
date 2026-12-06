@@ -38,7 +38,7 @@ async def observe(route):
             }
             """ + token)
     elif route.request.url.endswith("/AsyncNpcPoseCache.js"):
-        token = 'const geometries = await worker.request("npc-poses",'
+        token = 'const geometries = await worker.loadNpcPose('
         source = instrument(source, token, """
             const probe = window.poseProbe;
             const tracing = probe?.phase === name && probe.track === track && probe.start !== undefined;

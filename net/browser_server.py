@@ -105,8 +105,11 @@ ASSETS = {
     "/rs/map/MapFileIndex.js": ("rs/map/MapFileIndex.js", "text/javascript; charset=utf-8"),
     "/game/MapManager.js": ("game/MapManager.js", "text/javascript; charset=utf-8"),
     "/terrain_cache.js": ("terrain_cache.js", "text/javascript; charset=utf-8"),
-    "/scene_worker.js": ("scene_worker.js", "text/javascript; charset=utf-8"),
-    "/scene_worker_pool.js": ("scene_worker_pool.js", "text/javascript; charset=utf-8"),
+    "/common/utils/DeviceUtil.js": ("common/utils/DeviceUtil.js", "text/javascript; charset=utf-8"),
+    "/game/Caches.js": ("game/Caches.js", "text/javascript; charset=utf-8"),
+    "/game/worker/NpcPoseJob.js": ("game/worker/NpcPoseJob.js", "text/javascript; charset=utf-8"),
+    "/game/worker/RenderDataWorker.js": ("game/worker/RenderDataWorker.js", "text/javascript; charset=utf-8"),
+    "/game/worker/RenderDataWorkerPool.js": ("game/worker/RenderDataWorkerPool.js", "text/javascript; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
 }
 LOGIN_ERRORS = {
@@ -1054,6 +1057,13 @@ def handle_http(connection, request, scene_dir=None):
     response.headers["Content-Type"] = content_type
     response.headers["Cache-Control"] = "no-store"
     response.headers["X-Content-Type-Options"] = "nosniff"
+    # Match the TSPS static host's worker isolation policy.
+    agent = request.headers.get("User-Agent", "")
+    response.headers["Cross-Origin-Opener-Policy"] = "same-origin"
+    response.headers["Cross-Origin-Resource-Policy"] = "same-origin"
+    response.headers["Vary"] = "User-Agent, Accept-Encoding"
+    if re.search(r"(Chrome|Chromium|Edg|OPR)/", agent) and not re.search(r"CriOS|FxiOS|EdgiOS", agent):
+        response.headers["Cross-Origin-Embedder-Policy"] = "require-corp"
     response.headers["Content-Security-Policy"] = (
         "default-src 'self'; img-src 'self' data:; object-src 'none'; "
         "base-uri 'none'; frame-ancestors 'none'; form-action 'none'"

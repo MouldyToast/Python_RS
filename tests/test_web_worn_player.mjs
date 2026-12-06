@@ -30,7 +30,7 @@ function rendererFixture(poseTexture) {
     const defaultPlayer = { buffer: "bootstrap" };
     const renderer = createPlayerRenderer({
         worker: {
-            request(operation, { equipment, type }, signal) {
+            queueLoad(operation, { equipment, type }, signal) {
                 assert.equal(operation, type === undefined ? "worn-player" : "npc-model");
                 const request = Promise.withResolvers();
                 requests.set(type === undefined ? equipment : `action-${type}`, { ...request, signal });

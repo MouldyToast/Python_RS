@@ -1,7 +1,7 @@
 import asyncio
 import re
 from urllib.parse import urljoin
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
@@ -62,7 +62,11 @@ class BrowserCacheStartupTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.to_thread(self.check_startup_modules, f"http://127.0.0.1:{port}")
 
     def check_startup_modules(self, origin):
-        pending = [f"{origin}/app.js", f"{origin}/scene_worker.js"]
+        pending = [f"{origin}/app.js", f"{origin}/game/worker/RenderDataWorker.js"]
+        for agent, isolated in (("Chrome/158.0", True), ("Version/17 Safari/605.1", False)):
+            with urlopen(Request(origin + "/", headers={"User-Agent": agent}), timeout=5) as response:
+                self.assertEqual(response.headers.get("Cross-Origin-Opener-Policy"), "same-origin")
+                self.assertEqual(response.headers.get("Cross-Origin-Embedder-Policy") == "require-corp", isolated)
         loaded = set()
         while pending:
             url = pending.pop()

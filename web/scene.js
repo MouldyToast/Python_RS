@@ -18,7 +18,7 @@ import {
 } from "./scene_actor.js";
 import { createNpcPoseCache, npcPoseFallback } from "./render/npc/AsyncNpcPoseCache.js";
 import { actorGeometry, resolveScenery, squareHeight } from "./scene_geometry.js";
-import { sceneWorkerPool } from "./scene_worker_pool.js";
+import { RenderDataWorkerPool } from "./game/worker/RenderDataWorkerPool.js";
 import { MapManager, loadMap } from "./game/MapManager.js";
 import { cameraView, installOrbit, PROJECTION_DEPTH_OFFSET } from "./camera.js";
 
@@ -180,7 +180,7 @@ const startupPrograms = new WeakMap();
 
 function createSceneWorker(signal) {
     const size = Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 3) - 1));
-    return sceneWorkerPool(signal, size);
+    return RenderDataWorkerPool.create(size, signal);
 }
 
 export async function prepareSceneClient(canvas, report) {
@@ -201,13 +201,13 @@ export async function prepareSceneClient(canvas, report) {
             manifest.source === "cache" ? readJson("/scene/player/sequence-archive.json") : undefined,
             manifest.source === "cache" ? readJson("/scene/player/animation-indices.json") : undefined,
         ]);
-        await worker.ready(indices);
+        await worker.initCache(indices);
         animationIndices = indices;
         cacheAnimationLoaders = indices && createCacheAnimationLoaders(indices);
         seqTypeLoader = records && new ArchiveSeqTypeLoader(records);
     } catch (error) {
         if (program) gl.deleteProgram(program);
-        worker.dispose();
+        worker.terminate();
         throw error;
     }
     clientManifest = manifest;
@@ -221,7 +221,7 @@ export async function loadScene(canvas, position, signal, sceneryVars = {}) {
     const z = Math.floor(position.z / 64);
     const manifest = clientManifest;
     const worker = startupWorker ?? createSceneWorker(signal);
-    if (!startupWorker) await worker.ready(animationIndices);
+    if (!startupWorker) await worker.initCache(animationIndices);
     startupWorker = undefined;
     async function readSquare(mx, mz, required = false, requestSignal) {
         const entry = manifest.squares?.[`${mx},${mz}`];
@@ -231,7 +231,7 @@ export async function loadScene(canvas, position, signal, sceneryVars = {}) {
             return undefined;
         }
         const url = fromCache ? `/scene/${mx}/${mz}.json` : `/scene/${entry.file}`;
-        const scene = await loadMap(() => worker.request("square", { url, required }, requestSignal), requestSignal);
+        const scene = await loadMap(() => worker.queueLoad("square", { url, required }, requestSignal), requestSignal);
         if (!scene) return undefined;
         if (scene.schema !== 5 || scene.revision !== 243 || scene.size !== 64 ||
             scene.square?.[0] !== mx || scene.square?.[1] !== mz) {
@@ -244,7 +244,7 @@ export async function loadScene(canvas, position, signal, sceneryVars = {}) {
         signal.throwIfAborted();
         return drawScene(canvas, center, position, readSquare, signal, worker, sceneryVars);
     } catch (error) {
-        worker.dispose();
+        worker.terminate();
         throw error;
     }
 }
@@ -406,7 +406,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
     gl.uniform1i(gl.getUniformLocation(program, "foliageTextures"), 1);
     const foliageLayerUniform = gl.getUniformLocation(program, "foliageLayer");
     const mapManager = new MapManager(center, {
-        signal, parallelism: worker.mapWorkerCount, readSquare, installSquare,
+        signal, parallelism: worker.size, readSquare, installSquare,
         releaseMesh: (mesh, replacement) => {
             releaseBuffer(mesh.buffer);
             if (mesh.heightMapTexture !== replacement?.heightMapTexture) gl.deleteTexture(mesh.heightMapTexture);
@@ -571,10 +571,10 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
             if (template && !template.buffer && !template.loading && !template.missing &&
                 !(template.retryAt > performance.now())) npcTypes.push(instances[0].type);
         }
-        const built = loadMap(() => worker.request("terrain", {
+        const built = loadMap(() => worker.queueLoad("terrain", {
             scene: { square: scene.square, planes, types: scene.types, models: scene.models, normalBorders },
             level, layers: nextLayers, heights, heightMapSquares, textures, textureSize, scrollingLayers, npcTypes,
-        }), windowSignal);
+        }, windowSignal), windowSignal);
         const staticFrames = npcTypes.map(type => {
             const entry = npcMeshes.get(type);
             entry.loading = true;
@@ -617,7 +617,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
             loadVisibleNpcModels();
             if (animatedLocations.length) {
                 const animationScene = { square: scene.square, planes, types: scene.types, models: scene.models };
-                void worker.request("scenery-animations", { scene: animationScene, level, layers: nextLayers, heights,
+                void worker.queueLoad("scenery-animations", { scene: animationScene, level, layers: nextLayers, heights,
                     locations: animatedLocations, scrollingLayers }, signal).then(tracks => {
                     if (signal.aborted || terrain.get(key) !== square) return;
                     const animationBytes = tracks.reduce((bytes, track) =>
@@ -725,7 +725,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
     });
 
     function forgetActor(actor) {
-        if (!disposed && !signal.aborted) void worker.request("forget-actor", actor).catch(() => {});
+        if (!disposed && !signal.aborted) void worker.queueLoad("forget-actor", actor).catch(() => {});
     }
 
     function releaseNpc(entry) {
@@ -945,7 +945,8 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
     async function loadNpc(type, entry, built) {
         const current = () => !disposed && !signal.aborted && npcMeshes.get(type) === entry;
         try {
-            const model = await (built ?? worker.request("npc", { type, actor: entry.actor, textureSize, layers: textureIdIndexMap }));
+            const model = await (built ?? worker.queueLoad("npc", { type, actor: entry.actor, textureSize, layers: textureIdIndexMap }));
+            if (model?.skipped) return;
             if (model?.error) throw new Error(model.error);
             if (!current()) return;
             if (!model) {
@@ -960,7 +961,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
                     if (layer !== undefined) entry.layers.set(id, layer);
                 }
                 [frame] = await Promise.all([
-                    model.geometry ? model : worker.request("npc-geometry", { type, actor: entry.actor, layers: entry.layers }),
+                    model.geometry ? model : worker.queueLoad("npc-geometry", { type, actor: entry.actor, layers: entry.layers }),
                     uploadMaterials(model.textures, model.textureScrolls, current),
                 ]);
                 if (!current()) return;
@@ -1207,9 +1208,12 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
         updateNpcs(visible, now = performance.now()) {
             const next = new Map();
             const types = new Set();
+            let instancesChanged = false;
             for (const npc of visible.values()) {
                 if (npc.level !== level) continue;
                 const previous = npcs.get(npc.id);
+                instancesChanged ||= !previous || previous.type !== npc.type || previous.x !== npc.x ||
+                    previous.z !== npc.z || previous.ownerMapId !== npc.ownerMapId || previous.worldViewId !== npc.worldViewId;
                 if (previous?.type !== npc.type || previous?.spawn !== npc.spawn) shownNpcPoses.delete(npc.id);
                 next.set(npc.id, npc);
                 types.add(npc.type);
@@ -1219,6 +1223,12 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
             if (changed) {
                 npcInstances = Array.from(next.values());
                 npcBundles = new WeakMap();
+            }
+            if (instancesChanged || next.size !== npcs.size) {
+                void worker.setNpcInstances(npcInstances.map(({id, type, x, z, level, ownerMapId, worldViewId}) =>
+                    ({id, type, x, z, level, ownerMapId, worldViewId}))).catch(error => {
+                    if (!disposed && !signal.aborted) console.warn("Could not update worker NPC instances", error);
+                });
             }
             npcs = next;
             playerRenderer.npcActions.update(npcs, now);
@@ -1266,7 +1276,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
         },
         dispose() {
             disposed = true;
-            worker.dispose();
+            worker.terminate();
             uploads.dispose();
             controls.dispose();
             clearTimeout(idleTimer);

@@ -61,8 +61,8 @@ export function createPlayerRenderer({
         try {
             const npcAction = key.startsWith("action-");
             const model = npcAction
-                ? await worker.request("npc-model", { type: key.slice(7), textureSize }, entry.controller.signal)
-                : await worker.request("worn-player", { equipment: key, textureSize }, entry.controller.signal);
+                ? await worker.queueLoad("npc-model", { type: key.slice(7), textureSize }, entry.controller.signal)
+                : await worker.queueLoad("worn-player", { equipment: key, textureSize }, entry.controller.signal);
             if (!model || !current()) return;
             const { meshes, textures, textureScrolls } = model;
             const layers = new Map();

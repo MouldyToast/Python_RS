@@ -18,9 +18,11 @@ test("NPC bind, walking poses and action geometry share the scene texture layer 
     let reply;
     globalThis.self = { postMessage: message => { reply = message; } };
     t.after(() => { delete globalThis.self; });
-    await import("../web/scene_worker.js");
+    await import("../web/game/worker/RenderDataWorker.js");
     async function request(operation, payload) {
-        await self.onmessage({ data: {id: 1, operation, payload} });
+        await self.onmessage({ data: operation === "npc-poses"
+            ? { id: 1, operation: "loadNpcPose", payload }
+            : { id: 1, operation: "load", payload: {loader: operation, input: payload} } });
         assert.equal(reply.error, undefined);
         return reply.result;
     }
@@ -83,12 +85,12 @@ test("populated terrain returns static opaque and alpha ranges and isolates fail
     let message;
     globalThis.self = { postMessage: reply => { message = reply; } };
     t.after(() => { delete globalThis.self; });
-    await import("../web/scene_worker.js?populated");
+    await import("../web/game/worker/RenderDataWorker.js?populated");
     const plane = { heights: Array(4096).fill(0), colors: Array(4096).fill(null),
         floorTextures: {}, overlays: {}, renderFlags: {}, locations: [] };
     const payload = { scene: { square: [50, 50], planes: [plane] }, level: 0, layers: new Map(),
         heights: new Map(), textures: [], textureSize: 1, scrollingLayers: new Set(), npcTypes: [1, 2] };
-    await self.onmessage({ data: { id: 1, operation: "terrain", payload } });
+    await self.onmessage({ data: { id: 1, operation: "load", payload: {loader: "terrain", input: payload} } });
     assert.equal(message.error, undefined);
     const models = message.result.npcModels;
     assert.equal(models.get(1).error, "group unavailable");
@@ -97,4 +99,15 @@ test("populated terrain returns static opaque and alpha ranges and isolates fail
     assert.equal(opaqueEnd, 27);
     assert.deepEqual(geometry.slice(0, opaqueEnd), original.slice(27));
     assert.deepEqual(geometry.slice(opaqueEnd), original.slice(0, 27));
+    // The live worker receives compact observer snapshots, including removals.
+    await self.onmessage({data: {id: 2, operation: "setNpcInstances", payload: [
+        {id: 17, type: 2, level: 0, x: 3201, z: 3201},
+    ]}});
+    await self.onmessage({data: {id: 3, operation: "load", payload: {loader: "terrain", input: payload}}});
+    assert.deepEqual(message.result.npcModels.get(1), {skipped: true});
+    assert.equal(message.result.npcModels.get(2).opaqueEnd, 27);
+    await self.onmessage({data: {id: 4, operation: "setNpcInstances", payload: []}});
+    await self.onmessage({data: {id: 5, operation: "load", payload: {loader: "terrain", input: payload}}});
+    assert.deepEqual(message.result.npcModels.get(2), {skipped: true});
+
 });

@@ -1,11 +1,12 @@
-import { CacheIndex, GroupCache } from "./rs/cache/CacheIndex.js";
-import { IndexModelLoader } from "./rs/model/ModelLoader.js";
-import { NpcModelLoader } from "./rs/config/npctype/NpcModelLoader.js";
-import { createCacheAnimationLoaders } from "./rs/model/seq/SeqFrameLoader.js";
-import { DynamicNpcAnimLoader } from "./render/npc/DynamicNpcAnimLoader.js";
-import { addNpcStaticFrame, loadHeightMapTextureData } from "./render/loader/SdMapDataLoader.js";
-import { actorGeometry, makeGeometry, sceneryOrientations, squareHeight } from "./scene_geometry.js";
-import { createTerrainCache, terrainCacheKey } from "./terrain_cache.js";
+import { NpcPoseJob } from "./NpcPoseJob.js";
+import { CacheIndex, GroupCache } from "../../rs/cache/CacheIndex.js";
+import { IndexModelLoader } from "../../rs/model/ModelLoader.js";
+import { NpcModelLoader } from "../../rs/config/npctype/NpcModelLoader.js";
+import { createCacheAnimationLoaders } from "../../rs/model/seq/SeqFrameLoader.js";
+import { DynamicNpcAnimLoader } from "../../render/npc/DynamicNpcAnimLoader.js";
+import { addNpcStaticFrame, squareNpcInstances, loadHeightMapTextureData } from "../../render/loader/SdMapDataLoader.js";
+import { actorGeometry, makeGeometry, sceneryOrientations, squareHeight } from "../../scene_geometry.js";
+import { createTerrainCache, terrainCacheKey } from "../../terrain_cache.js";
 
 function textureLevels(data, size) {
     const rgba = Uint8Array.from(atob(data), value => value.charCodeAt(0));
@@ -90,8 +91,9 @@ async function readNpcModel(type, withTextures = true) {
     return response.json();
 }
 
-async function buildNpcStaticModel(type, actor, textureSize, layers, transfer) {
+async function buildNpcStaticModel(type, actor, textureSize, layers, transfer, signal) {
     const model = await readNpcModel(type);
+    signal.throwIfAborted();
     if (!model) return;
     const textures = decodeActorTextures(model.textures, textureSize);
     delete model.textures;
@@ -205,30 +207,43 @@ async function sceneryAnimations({ scene, level, layers, heights, locations, scr
     return tracks;
 }
 
-const squareRequests = new Map();
-const poseModels = new Map();
+const mapBuilds = new Map();
+
 let scenePasses = 0;
 const terrainCache = createTerrainCache();
 
-self.onmessage = async ({ data: { id, operation, payload } }) => {
-    if (operation === "cancel") {
-        squareRequests.get(id)?.abort();
-        return;
-    }
-    if (operation === "ready") {
-        if (payload) {
-            npcAnimLoader = new DynamicNpcAnimLoader(createCacheAnimationLoaders(payload));
-            npcModelLoader = new NpcModelLoader(new IndexModelLoader(new CacheIndex(7, payload[7])));
-        }
-        self.postMessage({ id });
-        return;
-    }
-    try {
+let npcInstances;
+const workerState = {actors, readNpcModel, get scenePasses() { return scenePasses; },
+    get npcAnimLoader() { return npcAnimLoader; }};
+let npcPoses = new NpcPoseJob(workerState);
+
+function initWorker(cache, instances) {
+    for (const build of mapBuilds.values()) build.abort();
+    actors.clear();
+    npcPoses.dispose();
+    npcPoses = new NpcPoseJob(workerState);
+    sceneryTracks.clear();
+    npcInstances = instances;
+    npcAnimLoader = new DynamicNpcAnimLoader(cache ? createCacheAnimationLoaders(cache) : undefined);
+    npcModelLoader = cache ? new NpcModelLoader(new IndexModelLoader(new CacheIndex(7, cache[7]))) : undefined;
+}
+
+const worker = {
+    cancelLoad(id) { mapBuilds.get(id)?.abort(); },
+    initCache(cache, instances) { initWorker(cache, instances); },
+    setNpcInstances(instances) { npcInstances = instances; },
+
+    async loadNpcPose(payload) {
+        const result = await npcPoses.load(payload);
+        return {result, transfer: Array.isArray(result) ? result.map(([, geometry]) => geometry.buffer) : []};
+    },
+
+    async load(operation, payload, signal) {
         let result;
         let transfer = [];
         if (operation === "terrain") {
-            scenePasses++;
             const { scene, level, layers, heights, textures, textureSize, scrollingLayers } = payload;
+            const instances = npcInstances;
             const [x, z] = scene.square.map(value => value * 64);
             let key;
             try {
@@ -255,9 +270,18 @@ self.onmessage = async ({ data: { id, operation, payload } }) => {
             transfer = [result.geometry.buffer, result.floor.buffer, result.heightMapTextureData.buffer,
                 ...result.textures.flatMap(([, levels]) => levels.map(pixels => pixels.buffer))];
             result.npcModels = new Map();
-            for (const type of payload.npcTypes ?? []) {
+            const squareTypes = instances && new Set(
+                squareNpcInstances(instances, ...scene.square, level).map(instance => instance.type));
+            const types = payload.npcTypes ?? squareTypes ?? [];
+
+            for (const type of types) {
+                signal.throwIfAborted();
+                if (squareTypes && !squareTypes.has(type)) {
+                    result.npcModels.set(type, {skipped: true});
+                    continue;
+                }
                 try {
-                    const model = await buildNpcStaticModel(type, undefined, textureSize, layers, transfer);
+                    const model = await buildNpcStaticModel(type, undefined, textureSize, layers, transfer, signal);
                     result.npcModels.set(type, model);
                 } catch (error) {
                     result.npcModels.set(type, { error: error.message });
@@ -268,27 +292,24 @@ self.onmessage = async ({ data: { id, operation, payload } }) => {
             transfer = result.flatMap(track => [track.rest.buffer, ...track.frames.map(frame => frame.buffer)]);
         } else if (operation === "worn-player" || operation === "npc-model") {
             const { equipment, textureSize } = payload;
-            const controller = new AbortController();
-            squareRequests.set(id, controller);
+
             let model;
             try {
                 const npcType = operation === "npc-model" ? payload.type : equipment.match(/^npc-(\d+)$/)?.[1];
                 if (npcModelLoader && npcType !== undefined) {
                     model = await readNpcModel(npcType);
-                    if (!model) return self.postMessage({ id });
+                    if (!model) return;
                 } else {
                     const url = operation === "npc-model" ? `/scene/npc/${payload.type}/model.json` : `/scene/player/${equipment}.json`;
-                    const response = await fetch(url, { signal: controller.signal });
-                    if (response.status === 404) return self.postMessage({ id });
+                    const response = await fetch(url, { signal: signal });
+                    if (response.status === 404) return;
                     if (!response.ok) throw new Error("Actor model is unavailable.");
                     model = await response.json();
                 }
-                if (controller.signal.aborted) return;
+                if (signal.aborted) return;
             } catch (error) {
-                if (controller.signal.aborted) return;
+                if (signal.aborted) return;
                 throw error;
-            } finally {
-                squareRequests.delete(id);
             }
             const { meshes, textures, textureScrolls } = model;
             const decoded = decodeActorTextures(textures, textureSize);
@@ -297,28 +318,9 @@ self.onmessage = async ({ data: { id, operation, payload } }) => {
             transfer = decoded.flatMap(([, levels]) => levels.map(pixels => pixels.buffer));
         } else if (operation === "forget-actor") {
             actors.delete(payload);
-        } else if (operation === "npc-poses") {
-            await new Promise(resolve => setTimeout(resolve, 0));
-            if (scenePasses) return self.postMessage({ id, result: { busy: true } });
-            const { actor, type, layers, indices, frameIds, skeletalId } = payload;
-            let model = actors.get(actor) ?? poseModels.get(type);
-            if (!model) {
-                model = await readNpcModel(type, false);
-                if (!model) throw new Error("NPC bind model is unavailable.");
-                delete model.textures;
-            }
-            if (type !== undefined) {
-                poseModels.delete(type);
-                poseModels.set(type, model);
-                if (poseModels.size > 32) poseModels.delete(poseModels.keys().next().value);
-            }
-            if (layers) model.layers = layers;
-            result = await Promise.all(indices.map(async (index, i) =>
-                [index, await npcAnimLoader.getFrameGeometry(model, frameIds[i], skeletalId)]));
-            transfer = result.map(([, geometry]) => geometry.buffer);
         } else if (operation === "npc") {
             const { type, actor } = payload;
-            result = await buildNpcStaticModel(type, actor, payload.textureSize, payload.layers, transfer);
+            result = await buildNpcStaticModel(type, actor, payload.textureSize, payload.layers, transfer, signal);
         } else if (operation === "npc-geometry") {
             const model = actors.get(payload.actor) ?? await readNpcModel(payload.type, false);
             if (!model) throw new Error("NPC bind model is unavailable.");
@@ -328,26 +330,47 @@ self.onmessage = async ({ data: { id, operation, payload } }) => {
             if (!model.animated) actors.delete(payload.actor);
         } else if (operation === "square") {
             const { url, required } = payload;
-            const controller = new AbortController();
-            squareRequests.set(id, controller);
+
             try {
-                const response = await fetch(url, { signal: controller.signal });
+                const response = await fetch(url, { signal: signal });
                 if (response.ok) result = await response.json();
                 else if (required || response.status !== 404) throw new Error("Scene assets are unavailable.");
-                if (controller.signal.aborted) return;
+                if (signal.aborted) return;
             } catch (error) {
-                if (controller.signal.aborted) return;
+                if (signal.aborted) return;
                 throw error;
-            } finally {
-                squareRequests.delete(id);
             }
         } else {
             throw new Error("Unknown scene worker operation.");
         }
-        self.postMessage({ id, result }, transfer);
+        return {result, transfer};
+    },
+};
+
+self.onmessage = async ({data: {id, operation, payload}}) => {
+    if (operation === "cancelLoad") return worker.cancelLoad(id);
+    const scenePass = operation === "load" && payload.loader === "terrain";
+    try {
+        let reply;
+        switch (operation) {
+            case "initCache": worker.initCache(payload.cache, payload.npcInstances); break;
+            case "setNpcInstances": worker.setNpcInstances(payload); break;
+            case "loadNpcPose": reply = await worker.loadNpcPose(payload); break;
+            case "load": {
+                const controller = new AbortController();
+                mapBuilds.set(id, controller);
+                if (scenePass) scenePasses++;
+                reply = await worker.load(payload.loader, payload.input, controller.signal);
+                controller.signal.throwIfAborted();
+                break;
+            }
+            default: throw new Error("Unknown render worker operation.");
+        }
+        self.postMessage({id, result: reply?.result}, reply?.transfer ?? []);
     } catch (error) {
-        self.postMessage({ id, error: error.message });
+        self.postMessage({id, error: error.message});
     } finally {
-        if (operation === "terrain") scenePasses--;
+        if (operation === "load") mapBuilds.delete(id);
+        if (scenePass) scenePasses--;
     }
 };
