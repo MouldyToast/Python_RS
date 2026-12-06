@@ -50,6 +50,8 @@ jobs:
         run: |
           curl --fail --location --retry 3 --output cache.zip https://archive.openrs2.org/caches/runescape/2777/disk.zip
           unzip -q cache.zip -d openrs2-2777
+      - name: Supply region keys for the game cache
+        run: cp .runelite-offline/cache/xtea.json "$RUNNER_TEMP/openrs2-2777/cache/xtea.json"
       - name: Run visible-draw profiler
         env:
           SCENARIO: ${{ inputs.scenario || 'lava-dragon' }}
@@ -60,7 +62,7 @@ jobs:
             *) exit 2 ;;
           esac
           set -o pipefail
-          python -u -m tools.profile_npc_poses --cache "$RUNNER_TEMP/openrs2-2777/cache" "${args[@]}" 2>&1 | tee visible-draw.log
+          python -u -m tools.profile_npc_poses --draw-timeout 120 --cache "$RUNNER_TEMP/openrs2-2777/cache" "${args[@]}" 2>&1 | tee visible-draw.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -335,7 +335,7 @@ async def profile(args):
                                         {"slot": slot, "phase": phase, "attackSequence": attack_sequence, "crossSquare": args.cross_square})
                     command = phase
                     try:
-                        async with asyncio.timeout(30):
+                        async with asyncio.timeout(args.draw_timeout):
                             while (ms := await page.evaluate("window.poseProbe.ms")) is None:
                                 await asyncio.sleep(0.1)
                         attempts = await page.evaluate("window.poseProbe.attempts?.slice(0, 10)")
@@ -400,6 +400,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cache", type=Path, required=True)
     parser.add_argument("--chromium")
+    parser.add_argument("--draw-timeout", type=int, default=30, help="seconds to wait for each visible draw")
     parser.add_argument("--paired-combat", action="store_true", help="check two visible cows attacking eight client cycles apart")
     parser.add_argument("--cross-square", action="store_true", help="walk the cow across the 3199/3200 boundary")
     parser.add_argument("--port", type=int, default=8091)
