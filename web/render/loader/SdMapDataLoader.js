@@ -1,3 +1,4 @@
+import { npcOwnerMapId } from "../npc/NpcRenderTemplate.js";
 import { TILE_FACES } from "../../floor.js";
 import {
     HEIGHT_MAP_LAYERS, MAX_LEVELS, TILE_SURFACE_NONE, TILE_SURFACE_PLAIN, TILE_SURFACE_SHAPED,
@@ -45,4 +46,30 @@ export function loadHeightMapTextureData(scene, squares, height) {
         }
     }
     return data;
+}
+
+export function squareNpcInstances(all, mapX, mapY, maxLevel) {
+    const maxPlane = Math.max(0, maxLevel | 0);
+    const mapId = (mapX << 8) + mapY;
+    return all.filter(instance => {
+        if (instance.level > maxPlane) return false;
+        if (typeof instance.worldViewId === "number" && instance.worldViewId >= 0) {
+            const overlay = 200 + (instance.worldViewId | 0);
+            return (overlay << 8) + overlay === mapId;
+        }
+        return npcOwnerMapId(instance) === mapId;
+    });
+}
+
+export function createNpcRenderBundles(instances, models) {
+    const grouped = new Map();
+    for (const instance of instances) {
+        let bundle = grouped.get(instance.type);
+        if (!bundle) {
+            bundle = { template: models.get(instance.type), instances: [] };
+            grouped.set(instance.type, bundle);
+        }
+        bundle.instances.push(instance);
+    }
+    return Array.from(grouped.values());
 }

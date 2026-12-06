@@ -9,7 +9,7 @@ import { createPlayerPoseTexture } from "./render/player/PlayerPoseTexture.js";
 import { sampleActorStandingHeightForWorldTile } from "./game/scene/BridgeHeightSampler.js";
 import { footprintHalf, npcFootprint, playerFootprint } from "./game/scene/ActorFootprint.js";
 import { resolveHeightSamplePlaneForLocal } from "./game/scene/PlaneResolver.js";
-import { SCENE_BORDER_SIZE } from "./render/loader/SdMapDataLoader.js";
+import { SCENE_BORDER_SIZE, squareNpcInstances, createNpcRenderBundles } from "./render/loader/SdMapDataLoader.js";
 import { HEIGHT_MAP_GLSL } from "./render/shaders/includes/height-map.js";
 import { createHeightMapTexture } from "./render/WebGLMapSquare.js";
 import { collectBorderScenery } from "./rs/scene/SceneNormals.js";
@@ -599,6 +599,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
             const square = { x, z, edge, variantKey, buffer, opaqueEnd, translucentLocations, floor, bounds, bytes,
                 heightMapTexture, heightMapTextureData: heightData, scrollBounds, sceneryAnimations: [],
                 sceneryStarts: animatedLocations.length ? new Map(existing?.sceneryStarts) : new Map() };
+            getSquareNpcBundles(scene);
             streaming.setMesh(key, square);
             installed = true;
             if (animatedLocations.length) {
@@ -678,6 +679,8 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
     let disposed = false;
     let players = new Map();
     let npcs = new Map();
+    let npcInstances = [];
+    let npcBundles = new WeakMap();
     let visibleNpcTypes = new Set();
     const npcMeshes = new Map();
     let nextNpcActor = 0;
@@ -892,6 +895,16 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
     const initialNpcs = Promise.withResolvers();
     let initialNpcTypes;
 
+    function getSquareNpcBundles(scene) {
+        let bundles = npcBundles.get(scene);
+        if (!bundles) {
+            const instances = squareNpcInstances(npcInstances, ...scene.square, level);
+            bundles = createNpcRenderBundles(instances, npcMeshes);
+            npcBundles.set(scene, bundles);
+        }
+        return bundles;
+    }
+
     function checkInitialNpcModels() {
         if (!initialNpcTypes) return;
         for (const type of initialNpcTypes) {
@@ -1075,15 +1088,19 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
         }
         drawNearbyPlayers(visiblePlayers, playerModels, now, planes, translucentDraws);
         let interpolatingNpc = false;
-        for (const npc of npcs.values()) {
-            const mesh = npcMeshes.get(npc.type);
-            if (!mesh?.buffer || npc.level !== level) continue;
-            const center = (mesh.size - 1) / 2;
-            const at = actorPosition(npc, now);
-            const x = at.x + center, z = at.z + center;
-            const offset = [x - baseX - 31.5, groundY(x, z, footprintHalf(npcFootprint(npc, mesh))), z - baseZ - 31.5];
-            if (drawActor(npc, now, mesh.animations, mesh.buffer, mesh.count, offset, planes, mesh, translucentDraws)) {
-                interpolatingNpc = true;
+        for (const [key, square] of streaming.squares) {
+            if (!terrain.has(key)) continue;
+            for (const { template: mesh, instances } of getSquareNpcBundles(square)) {
+                if (!mesh?.buffer) continue;
+                for (const npc of instances) {
+                    const center = (mesh.size - 1) / 2;
+                    const at = actorPosition(npc, now);
+                    const x = at.x + center, z = at.z + center;
+                    const offset = [x - baseX - 31.5, groundY(x, z, footprintHalf(npcFootprint(npc, mesh))), z - baseZ - 31.5];
+                    if (drawActor(npc, now, mesh.animations, mesh.buffer, mesh.count, offset, planes, mesh, translucentDraws)) {
+                        interpolatingNpc = true;
+                    }
+                }
             }
         }
         if (translucentDraws.length) {
@@ -1193,6 +1210,10 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
             }
             const changed = next.size !== npcs.size ||
                 [...next].some(([id, actor]) => npcs.get(id) !== actor);
+            if (changed) {
+                npcInstances = Array.from(next.values());
+                npcBundles = new WeakMap();
+            }
             npcs = next;
             playerRenderer.npcActions.update(npcs, now);
             for (const id of shownNpcPoses.keys()) {
