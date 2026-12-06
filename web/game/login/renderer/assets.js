@@ -33,6 +33,16 @@ async function loadSprites(name) {
     return decodeIndexedSprites(await response.arrayBuffer());
 }
 
+export async function loadTitleLogo(root) {
+    const [logo] = await loadSprites("logo").catch(() => []);
+    if (!logo) return;
+    const image = document.createElement("img");
+    image.alt = "";
+    image.src = spriteImage(logo);
+    root.querySelector("#login-title").append(image);
+    root.classList.add("title-has-logo");
+}
+
 export function decodeFlamePalettes(buffer) {
     const bytes = new Uint8Array(buffer);
     let offset = 0;

@@ -333,9 +333,10 @@ export function startTitleFlames(root, art, runes, palettes) {
     const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
     const loading = root.querySelector("#client-loading");
     const canvas = document.createElement("canvas");
-    canvas.className = art.className;
-    canvas.width = art.width;
-    canvas.height = art.height;
+    canvas.className = "title-cache-fire";
+    const right = 765 - WIDTH + 44;
+    canvas.width = right + WIDTH;
+    canvas.height = HEIGHT;
     const context = canvas.getContext("2d");
     const flame = document.createElement("canvas");
     flame.width = WIDTH;
@@ -344,8 +345,6 @@ export function startTitleFlames(root, art, runes, palettes) {
     if (!context || !flameContext) return;
 
     const image = flameContext.createImageData(WIDTH, HEIGHT);
-    const left = Math.floor((art.width - 765) / 2) - 22;
-    const right = left + 765 - WIDTH + 44;
     let animation;
     let frame;
     let lastFrame;
@@ -363,8 +362,8 @@ export function startTitleFlames(root, art, runes, palettes) {
             }
             animation.paint(image.data);
             flameContext.putImageData(image, 0, 0);
-            context.clearRect(0, 0, art.width, HEIGHT);
-            context.drawImage(flame, left, 0);
+            context.clearRect(0, 0, canvas.width, HEIGHT);
+            context.drawImage(flame, 0, 0);
             context.drawImage(flame, right, 0);
         }
         frame = requestAnimationFrame(render);

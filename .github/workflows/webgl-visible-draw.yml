@@ -13,6 +13,7 @@ on:
           - paired-combat
           - cross-square
           - terrain
+          - login-resize
   push:
     branches: [rev243_WebGL]
     paths:
@@ -64,8 +65,11 @@ jobs:
           name: terrain-captures
           path: terrain-captures/
           if-no-files-found: ignore
+      - name: Verify login resize
+        if: github.event_name == 'push' || inputs.scenario == 'login-resize'
+        run: python -u -m tools.profile_login_resize --cache "$RUNNER_TEMP/openrs2-2777/cache"
       - name: Run visible-draw profiler
-        if: inputs.scenario != 'terrain'
+        if: inputs.scenario != 'terrain' && inputs.scenario != 'login-resize'
         env:
           SCENARIO: ${{ inputs.scenario || 'lava-dragon' }}
         run: |

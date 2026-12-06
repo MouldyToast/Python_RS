@@ -20,3 +20,6 @@ export function checkSafari() {
 }
 
 export const isSafari = checkSafari();
+
+const mobile = typeof location !== "undefined" ? new URLSearchParams(location.search).get("mobile") : null;
+export const isMobileMode = /Android/i.test(userAgent) || isIos || mobile === "1" || mobile === "true";
