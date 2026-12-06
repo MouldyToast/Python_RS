@@ -1,7 +1,7 @@
 import { SpriteTextureLoader } from "../../rs/texture/SpriteTextureLoader.js";
 import { LocModelLoader } from "../../rs/config/loctype/LocModelLoader.js";
 import { ArchiveLocTypeLoader } from "../../rs/config/loctype/LocTypeLoader.js";
-import { UnderlayFloorType } from "../../rs/config/floortype/UnderlayFloorType.js";
+import { loadFloorMaterials } from "../../rs/config/floortype/FloorTypeLoader.js";
 import { SceneBuilder } from "../../rs/scene/SceneBuilder.js";
 import { MapFileLoader } from "../../rs/map/MapFileLoader.js";
 import { runWithSparseRetry } from "./SparseRetry.js";
@@ -245,20 +245,8 @@ function initWorker(cache, instances, textureIds, configGroups) {
         return renderMesh(model);
     }, 512);
     const animationLoaders = cache && createCacheAnimationLoaders(cache);
-    workerState.floorMaterialsLoader = new GroupCache(async () => {
-        const response = await fetch("/scene/floor-materials.json?blend=worker");
-        if (!response.ok) throw new Error(`Floor materials: HTTP ${response.status}`);
-        const materials = await response.json();
-        materials.components = {};
-        for (const [id, [rgb]] of Object.entries(materials.underlays)) {
-            if (rgb == null) continue;
-            const type = new UnderlayFloorType();
-            type.setHsl(rgb);
-            materials.components[Number(id) + 1] = [type.hue, type.saturation, type.lightness, type.hueMultiplier, 1];
-        }
-        return materials;
-    }, 1);
     const configIndex = cache && new CacheIndex(2, cache[2], configGroups);
+    workerState.floorMaterialsLoader = new GroupCache(() => loadFloorMaterials(configIndex), 1);
     const seqTypeLoader = configIndex && ArchiveSeqTypeLoader.fromIndex(configIndex);
     workerState.sceneBuilder = cache?.[5] && new SceneBuilder(new MapFileLoader(new CacheIndex(5, cache[5])), new ArchiveLocTypeLoader(), new LocModelLoader(modelLoader, { ...animationLoaders, seqTypeLoader }));
     npcAnimLoader = new DynamicNpcAnimLoader(animationLoaders, transparentTextures);

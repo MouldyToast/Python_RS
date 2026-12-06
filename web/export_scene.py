@@ -321,16 +321,30 @@ class SceneBuilder:
 
         self.map_index = ArchiveIndex.parse(cache, 5)
         config_index = ArchiveIndex.parse(cache, 2)
-        self.underlays = {i: floor_material(data, overlay=False)
-                     for i, data in read_group(cache, 2, config_index, 1).items()}
-        self.overlays = {i: floor_material(data, overlay=True)
-                    for i, data in read_group(cache, 2, config_index, 4).items()}
+        self.cache_dir = cache.cache_dir
+        self.config_index = config_index
         self.loc_defs = read_group(cache, 2, config_index, 6)
         self.avatar = default_avatar(cache, config_index)
         self.texture_defs = read_group(cache, 9, ArchiveIndex.parse(cache, 9), 0)
         self.transparent_texture_ids = [i for i, definition in self.texture_defs.items() if not definition[4]]
         self.sprite_index = ArchiveIndex.parse(cache, 8)
         self._reset_caches()
+
+    def _floor_definitions(self, group, *, overlay):
+        cache = CacheStore(self.cache_dir)
+        try:
+            files = read_group(cache, 2, self.config_index, group)
+            return {i: floor_material(data, overlay=overlay) for i, data in files.items()}
+        finally:
+            cache.close()
+
+    @cached_property
+    def underlays(self):
+        return self._floor_definitions(1, overlay=False)
+
+    @cached_property
+    def overlays(self):
+        return self._floor_definitions(4, overlay=True)
 
     @cached_property
     def underlay_components(self):
