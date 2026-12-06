@@ -211,6 +211,7 @@ async def relay_ticks(ws, native, session=None, game=None, selectors=None, previ
     origin = (0, 0)
     npc_packets = []
     sent_sequences = set()
+    sent_movement_sets = set()
     while True:
         opcode, payload = await native.receive()
         if opcode == ServerProt.SET_ACTIVE_WORLD_V2[0]:
@@ -266,14 +267,25 @@ async def relay_ticks(ws, native, session=None, game=None, selectors=None, previ
                                 stamp, sequence, delay = action
                                 entry["action"] = {"stamp": stamp, "seqId": -1 if sequence == 65535 else sequence,
                                                    "delay": delay, "age": max(0, (now - stamp) * 50)}
-                                seq_id = entry["action"]["seqId"]
-                                if npc_sequence and seq_id >= 0 and seq_id not in sent_sequences:
+                            movement_type = npc_type
+                            if npc_type.id != npc.type_id and npc_uses_parent_sequences(npc_type):
+                                entry["assetType"] = f"{npc_type.id}-{npc.type_id}"
+                                movement_type = game.npc_world.npc_types[npc.type_id]
+                            asset_type = entry.get("assetType", npc_type.id)
+                            needed = []
+                            if npc_sequence and asset_type not in sent_movement_sets:
+                                movement_set = dict(npc_movement_sequences(movement_type))
+                                data.setdefault("npcMovementSets", {})[asset_type] = movement_set
+                                sent_movement_sets.add(asset_type)
+                                needed.extend(movement_set.values())
+                            if action and entry["action"]["seqId"] >= 0:
+                                needed.append(entry["action"]["seqId"])
+                            for seq_id in needed:
+                                if npc_sequence and seq_id not in sent_sequences:
                                     definition = npc_sequence(seq_id)
                                     if definition:
                                         data.setdefault("npcSequences", {})[seq_id] = definition
                                     sent_sequences.add(seq_id)
-                            if npc_type.id != npc.type_id and npc_uses_parent_sequences(npc_type):
-                                entry["assetType"] = f"{npc_type.id}-{npc.type_id}"
                             if not npc.no_face_target and npc.target_index is not None:
                                 entry["interactionIndex"] = 0x10000 + npc.target_index
                             npcs.append(entry)
@@ -664,7 +676,7 @@ class CacheScenes:
     def _cached_player_sequence(self, sequence_id):
         from web.player_animation import player_sequence
 
-        return self._cached_asset(f"player-seq:v2:{sequence_id}", player_sequence,
+        return self._cached_asset(f"player-seq:v3:{sequence_id}", player_sequence,
                                   self.animation_archives, sequence_id)
 
     def _cached_player_frame_map(self, group):

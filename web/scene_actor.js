@@ -127,12 +127,11 @@ export function moveActor(previous, next, now, reducedMotion) {
         started: now, ends: now + STEP_DURATION_MS + MOVEMENT_JITTER_MARGIN_MS };
 }
 
-export function npcStandingTrack(actor, heading, sequences) {
-    const delta = actor.heading - heading;
-    const yaw = Math.atan2(Math.sin(delta), Math.cos(delta));
-    const step = (actor.turnSpeed ?? 32) * TURN_RATE * 20;
-    if (!step || Math.abs(yaw) + 1e-9 < step) return "idle";
-    const turn = yaw > 0 ? "turnLeft" : "turnRight";
+export function npcStandingTrack(actor, sequences) {
+    const delta = (actor.targetRot - actor.rotation) & 2047;
+    const step = actor.turnSpeed ?? 32;
+    if (!step || delta < step || delta > 2048 - step) return "idle";
+    const turn = delta > 1024 ? "turnLeft" : "turnRight";
     if (sequences.has(turn)) return turn;
     return sequences.has("walk") ? "walk" : "idle";
 }
@@ -150,11 +149,6 @@ export function npcMovementTrack(actor, sequences) {
     const speed = npcStepSpeed(actor, step);
     const name = speed >= 8 ? walk.replace("walk", "run") : speed <= 2 ? walk.replace("walk", "crawl") : walk;
     return sequences.has(name) ? name : sequences.has(walk) ? walk : "idle";
-}
-
-export function npcSequenceClock(previous, sequence, now, initialIdleOffset = 0) {
-    if (previous?.sequence === sequence) return previous;
-    return { sequence, started: now - (previous ? 0 : initialIdleOffset) };
 }
 
 export function samplePose(sequence, milliseconds) {

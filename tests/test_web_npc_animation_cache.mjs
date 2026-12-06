@@ -79,7 +79,7 @@ test("repeated source poses share a GPU buffer while keeping their timeline slot
         onDraw() {},
     });
     const actor = { type: 2854 };
-    cache.queue(actor, mesh, "idle", track, { index: 2, next: 0, blend: 0, elapsed: 140 }, 0);
+    cache.queue(actor, mesh, "idle", track, { index: 2, next: 0, following: 1, blend: 0 }, 0);
     cache.prepare();
     await new Promise(setImmediate);
     assert.deepEqual(requests, [[0]]);

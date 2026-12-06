@@ -127,9 +127,9 @@ test("delay one waits for the snapshotted path before a skeletal NPC action adva
     npc = moveNpc(npc, {...base, x:1, stepId:1, steps:[{id:1,x:1,z:0,traversal:1}],
         action:{stamp:1, seqId:10, delay:2}}, 0);
     updateNpcClient(npc, {}, new Map(), new Map(), 620);
-    assert.deepEqual([npc.sequenceTrack.delay, npc.sequenceTrack.frame, npc.sequenceTrack.pathLength], [1,0,1]);
+    assert.deepEqual([npc.sequenceTrack.delay, npc.sequenceTrack.frameIndex, npc.sequenceTrack.pathLength], [1,0,1]);
     updateNpcClient(npc, {}, new Map(), new Map(), 640);
-    assert.deepEqual([npc.sequenceTrack.delay, npc.sequenceTrack.frame, npc.sequenceTrack.pathLength], [0,1,0]);
+    assert.deepEqual([npc.sequenceTrack.delay, npc.sequenceTrack.frameIndex, npc.sequenceTrack.pathLength], [0,1,0]);
     updateNpcClient(npc, {}, new Map(), new Map(), 680);
     assert.equal(npc.sequenceTrack, undefined);
 });

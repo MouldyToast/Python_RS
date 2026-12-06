@@ -1,3 +1,4 @@
+import { moveNpc, updateNpcClient } from "./game/movement/NpcClientTick.js";
 import { NpcEcs } from "./game/ecs/NpcEcs.js";
 import { NpcUpdateDecoder } from "./game/sync/NpcUpdateDecoder.js";
 import { loadScene, prepareSceneClient } from "./scene.js";
@@ -57,7 +58,7 @@ let currentScene;
 let sceneKey;
 let currentPosition;
 let visiblePlayers = [];
-let visibleNpcs = [];
+let visibleNpcs = new Map();
 const npcDecoder = new NpcUpdateDecoder();
 let npcEcs = new NpcEcs();
 let sceneryVars = {};
@@ -213,12 +214,31 @@ function handleGameMessage(message, remember) {
             for (const [id, definition] of Object.entries(message.npcSequences ?? {})) {
                 npcEcs.seqTypes.set(Number(id), definition);
             }
+            for (const [type, set] of Object.entries(message.npcMovementSets ?? {})) {
+                npcEcs.movementSets.set(type, new Map(Object.entries(set)));
+            }
             for (const packet of message.npcPackets ?? []) {
                 const bytes = Uint8Array.from(atob(packet.bytes), ch => ch.charCodeAt(0));
                 npcEcs.applyNpcInfoFrame(npcDecoder.decode(bytes, packet), receivedAt, message.tick);
             }
             if (message.npcs) {
-                visibleNpcs = npcEcs.visibleNpcs(message.npcs, receivedAt);
+                if (currentScene) {
+                    currentScene.advanceNpcs(receivedAt);
+                } else {
+                    const players = new Map(visiblePlayers.map(player => [player.id, player]));
+                    for (const npc of visibleNpcs.values()) {
+                        updateNpcClient(npc, currentPosition, players, visibleNpcs, receivedAt);
+                    }
+                }
+                const actors = new Map();
+                for (const snapshot of npcEcs.visibleNpcs(message.npcs, receivedAt)) {
+                    const npc = { ...snapshot, modelType: snapshot.type, type: snapshot.assetType ?? snapshot.type };
+                    if (npc.action?.seqId >= 0 && !npc.seqType) {
+                        npc.seqType = currentScene?.seqTypeLoader.load(npc.action.seqId);
+                    }
+                    actors.set(npc.id, moveNpc(visibleNpcs.get(npc.id), npc, receivedAt));
+                }
+                visibleNpcs = actors;
                 hasInitialNpcs = true;
                 currentScene?.updateNpcs(visibleNpcs, receivedAt);
                 void enterWhenReady();
@@ -246,7 +266,7 @@ function closeSession(socket, failure) {
     currentScene = undefined;
     currentPosition = undefined;
     visiblePlayers = [];
-    visibleNpcs = [];
+    visibleNpcs = new Map();
     sceneryVars = {};
     sceneKey = undefined;
     walking = false;

@@ -1,5 +1,6 @@
 import { advanceSequence, handleServerSequence } from "../ecs/NpcEcs.js";
-import { actorPosition } from "../../scene_actor.js";
+import { stepNpcSequenceTrack } from "../../render/render/anim/npc2.js";
+import { actorPosition, npcMovementTrack, npcStandingTrack } from "../../scene_actor.js";
 import { applyPath, stepNpcMovement } from "./NpcMovementSync.js";
 import { computeFacingRotation, npcAddedRotation } from "../utils/rotation.js";
 
@@ -12,10 +13,11 @@ export function interpolateRotation(currentRot, targetRot, speed) {
 }
 
 export function moveNpc(previous, next, now) {
+    const movementTrack = previous?.spawn === next.spawn ? previous?.movementTrack : undefined;
     const path = applyPath(previous, next);
     const continuing = previous && path === previous.path;
     if (!continuing) previous = undefined;
-    const actor = { ...previous, ...next, path, ends: previous?.ends ?? now };
+    const actor = { ...previous, ...next, path, movementTrack, ends: previous?.ends ?? now };
     if (continuing && next.stepId !== previous.stepId) {
         actor.started = now;
         if (actor.sequenceTrack?.type.priority === 1) actor.sequenceTrack = undefined;
@@ -36,7 +38,20 @@ export function moveNpc(previous, next, now) {
     actor.targetRot = previous?.targetRot ?? angle;
     actor.rotationCycle = previous?.rotationCycle ?? Math.floor(now / 20);
     actor.heading = -actor.targetRot * Math.PI / 1024;
+    if (!actor.movementTrack) resolveNpcMovementSequence(actor);
     return actor;
+}
+
+function resolveNpcMovementSequence(actor) {
+    const set = actor.movementSet;
+    if (!set) return;
+    const name = actor.path.queue.length ? npcMovementTrack(actor, set) : npcStandingTrack(actor, set);
+    const seqId = set.get(name) ?? -1;
+    if (actor.movementTrack?.seqId !== seqId) {
+        actor.movementTrack = { seqId, frameIndex: 0, animTick: 0, loopCount: 0 };
+    }
+    actor.movementTrack.type = actor.seqTypes.get(seqId);
+    actor.movementName = name;
 }
 
 export function updateNpcClient(actor, local, players, npcs, now) {
@@ -65,7 +80,9 @@ export function updateNpcClient(actor, local, players, npcs, now) {
         }
         if (desired !== undefined) actor.targetRot = desired;
         actor.rotation = interpolateRotation(actor.rotation, actor.targetRot, actor.turnSpeed);
-        if (!actor.sequenceTrack && !actor.path.queue.length && (actor.rotation === actor.targetRot || !actor.turnSpeed) &&
+        resolveNpcMovementSequence(actor);
+        if (actor.movementTrack) stepNpcSequenceTrack(actor.movementTrack, false);
+        if (!actor.movementTrack?.type && !actor.sequenceTrack && !actor.path.queue.length && (actor.rotation === actor.targetRot || !actor.turnSpeed) &&
             actor.path.fromX === actor.path.x && actor.path.fromZ === actor.path.z &&
             time >= actor.ends && time >= (target?.ends ?? 0) && time >= (target?.forcedMove?.end ?? 0)) break;
     }

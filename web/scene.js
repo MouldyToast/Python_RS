@@ -1,4 +1,5 @@
-import { moveNpc, updateNpcClient } from "./game/movement/NpcClientTick.js";
+import { sampleNpcMovement } from "./render/render/anim/npc2.js";
+import { updateNpcClient } from "./game/movement/NpcClientTick.js";
 import { createPlayerDrawBatch } from "./render/player/PlayerDrawBatch.js";
 import { createPlayerRenderer } from "./render/player/PlayerRenderer.js";
 import { createPlayerPoseTexture } from "./render/player/PlayerPoseTexture.js";
@@ -10,7 +11,7 @@ import { HEIGHT_MAP_GLSL } from "./render/shaders/includes/height-map.js";
 import { createHeightMapTexture } from "./render/WebGLMapSquare.js";
 import { collectBorderScenery } from "./rs/scene/SceneNormals.js";
 import {
-    actorHeading, actorPosition, animationTrack, movePlayer, updateInteractionRotation, npcMovementTrack, npcSequenceClock, npcStandingTrack, samplePose, poseIndex,
+    actorHeading, actorPosition, animationTrack, movePlayer, updateInteractionRotation, samplePose, poseIndex,
 } from "./scene_actor.js";
 import { createNpcPoseCache, npcPoseFallback, trimInactiveNpcAnimations } from "./npc_pose_cache.js";
 import { actorGeometry, resolveScenery, squareHeight } from "./scene_geometry.js";
@@ -711,7 +712,6 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
     let loadingNpcAnimations = 0;
     let loadingNpcModels = 0;
     const shownNpcPoses = new Map();
-    const npcSequenceClocks = new Map();
     const npcPoses = createNpcPoseCache({
         worker, nextUpload, isActive: () => !disposed && !signal.aborted,
         isVisible: type => visibleNpcTypes.has(type), getEntry: type => npcMeshes.get(type),
@@ -815,19 +815,10 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
             if (splitAlpha) gl.uniform1i(actorAlphaPassUniform, 0);
         }
         const heading = slot?.heading ?? actorHeading(actor, now);
-        const moving = npcMesh ? actor.path.queue.length > 0 : now < actor.ends;
-        const name = npcMesh && (moving ? npcMovementTrack(actor, sequences) :
-            npcStandingTrack(actor, heading, sequences));
-        const animation = sequences?.get(name);
-        let movementTime;
-        let elapsed;
-        if (animation) {
-            const clock = npcSequenceClock(npcSequenceClocks.get(actor.id), animation.sequenceId ?? name,
-                now, name === "idle" ? actor.id * 53 : 0);
-            npcSequenceClocks.set(actor.id, clock);
-            elapsed = now - clock.started;
-            movementTime = samplePose(animation, elapsed);
-        }
+        const name = actor.movementName;
+        const track = actor.movementTrack;
+        const animation = npcMesh && track?.type && sequences.get(name);
+        const movementTime = animation && sampleNpcMovement(track);
         const action = npcMesh && playerRenderer.npcActions.getFrameGeometry(actor, now, animation, movementTime,
             sequences.get("idle")?.sequenceId);
         if (action) {
@@ -847,13 +838,13 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
 
         const { index, next, blend } = movementTime;
         const current = animation.buffers[poseIndex(animation, index)];
-        const following = animation.buffers[poseIndex(animation, next)];
+        const following = track.type.skeletalDuration ? current : animation.buffers[poseIndex(animation, next)];
         if (npcMesh && (!current || !following)) {
             const shown = shownNpcPoses.get(actor.id);
             const previous = shown && npcPoses.isResident(shown.buffer) ? shown : undefined;
             const fallback = npcPoseFallback(current, animation, previous, now, buffer);
             if (!placeActor(offset, heading, planes, fallback)) return;
-            npcPoses.queue(actor, npcMesh, name, animation, { index, next, blend, elapsed }, now);
+            npcPoses.queue(actor, npcMesh, name, animation, movementTime, now);
             if (current) shownNpcPoses.set(actor.id, { track: animation, buffer: current, at: now });
             npcPoses.touch(fallback);
             drawPose(layouts.get(fallback), fallback);
@@ -862,7 +853,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
         }
         if (!placeActor(offset, heading, planes, current, following)) return;
         if (npcMesh) {
-            npcPoses.queue(actor, npcMesh, name, animation, { index, next, blend, elapsed }, now);
+            npcPoses.queue(actor, npcMesh, name, animation, movementTime, now);
             shownNpcPoses.set(actor.id, { track: animation, buffer: current, at: now });
             npcPoses.touch(current);
             npcPoses.touch(following);
@@ -1069,8 +1060,12 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
         return south * (1 - v) + north * v - 1.5;
     }
 
-    function draw(now) {
+    function advanceNpcs(now) {
         for (const npc of npcs.values()) updateNpcClient(npc, local, players, npcs, now);
+    }
+
+    function draw(now) {
+        advanceNpcs(now);
         updateInteractionRotation(local, npcs, now, reducedMotion.matches);
         for (const player of players.values()) updateInteractionRotation(player, npcs, now, reducedMotion.matches);
         const position = actorPosition(local, now);
@@ -1264,21 +1259,16 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
             playerRenderer.update(local, players);
             if (changed) scheduleDraw();
         },
+        seqTypeLoader: playerRenderer.seqTypeLoader,
+        advanceNpcs,
         updateNpcs(visible, now = performance.now()) {
-            for (const npc of npcs.values()) updateNpcClient(npc, local, players, npcs, now);
             const next = new Map();
             const types = new Set();
-            for (const snapshot of visible) {
-                if (snapshot.level !== level) continue;
-                const npc = { ...snapshot, type: snapshot.assetType ?? snapshot.type, modelType: snapshot.type };
-                if (npc.action?.seqId >= 0 && !npc.seqType) npc.seqType = playerRenderer.seqTypeLoader.load(npc.action.seqId);
+            for (const npc of visible.values()) {
+                if (npc.level !== level) continue;
                 const previous = npcs.get(npc.id);
-                const same = previous?.type === npc.type ? previous : undefined;
-                if (!same) {
-                    shownNpcPoses.delete(npc.id);
-                    npcSequenceClocks.delete(npc.id);
-                }
-                next.set(npc.id, moveNpc(same, npc, now));
+                if (previous?.type !== npc.type || previous?.spawn !== npc.spawn) shownNpcPoses.delete(npc.id);
+                next.set(npc.id, npc);
                 types.add(npc.type);
             }
             const changed = next.size !== npcs.size ||
@@ -1287,9 +1277,6 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
             playerRenderer.npcActions.update(npcs, now);
             for (const id of shownNpcPoses.keys()) {
                 if (!next.has(id)) shownNpcPoses.delete(id);
-            }
-            for (const id of npcSequenceClocks.keys()) {
-                if (!next.has(id)) npcSequenceClocks.delete(id);
             }
             visibleNpcTypes = types;
             for (const type of types) {

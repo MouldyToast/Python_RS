@@ -1,4 +1,4 @@
-import { poseIndex, samplePose } from "./scene_actor.js";
+import { poseIndex } from "./scene_actor.js";
 
 const MAX_NPC_POSE_BYTES = 48 * 1024 * 1024;
 const NPC_POSE_TRANSITION_GRACE_MS = 150;
@@ -29,10 +29,7 @@ export function queueNpcPoseFrames(demand, sequence, sample, canBlend) {
     if (!canBlend) return;
     const next = poseIndex(sequence, sample.next);
     if (!sequence.buffers[next]) demand.upcoming.add(next);
-    const remaining = sequence.durations[sample.index] * (1 - sample.blend);
-    const following = samplePose(sequence, sample.elapsed + remaining +
-        sequence.durations[sample.next] + 0.001).index;
-    const upcoming = poseIndex(sequence, following);
+    const upcoming = poseIndex(sequence, sample.following);
     if (!sequence.buffers[upcoming]) demand.upcoming.add(upcoming);
 }
 

@@ -7,6 +7,7 @@ export class NpcEcs {
     constructor() {
         this.actors = new Map();
         this.seqTypes = new Map();
+        this.movementSets = new Map();
     }
 
     applyNpcInfoFrame(frame, receivedAt, tick) {
@@ -37,7 +38,8 @@ export class NpcEcs {
             const actor = this.actors.get(entry.id);
             if (!actor || actor.baseType !== entry.baseType) continue;
             const action = actor.action;
-            visible.push({ ...entry, ...actor, seqType: this.seqTypes.get((action ?? entry.action)?.seqId), action: action
+            visible.push({ ...entry, ...actor, seqTypes: this.seqTypes,
+                movementSet: this.movementSets.get(String(entry.assetType ?? entry.type)), seqType: this.seqTypes.get((action ?? entry.action)?.seqId), action: action
                 ? { ...action, age: (now - action.receivedAt) / 20, receivedAt: now }
                 : entry.action && { ...entry.action, receivedAt: now } });
         }
@@ -59,14 +61,14 @@ export function handleServerSequence(actor, startCycle) {
     const current = actor.sequenceTrack;
     if (current?.seqId === event.seqId) {
         const mode = type.replyMode ?? 2;
-        if (mode === 2) current.loops = 0;
+        if (mode === 2) current.loopCount = 0;
         if (mode !== 1) return;
     } else if (current && (type.forcedPriority ?? 5) < (current.type.forcedPriority ?? 5)) {
         return;
     }
     actor.sequenceTrack = { seqId: event.seqId, type, startCycle, delay: event.delay,
         pathLength: current?.seqId === event.seqId ? current.pathLength : actor.path.queue.length,
-        frame: 0, animTick: 0, loops: 0 };
+        frameIndex: 0, animTick: 0, loopCount: 0 };
     return true;
 }
 
@@ -75,5 +77,5 @@ export function advanceSequence(actor, cycle) {
     if (!track || cycle <= track.startCycle) return;
     if (track.delay === 1 && track.type.precedenceAnimating === 1 && track.pathLength > 0) return;
     if (track.delay > 0) track.delay--;
-    if (!track.delay) stepNpcSequenceTrack(actor);
+    if (!track.delay && stepNpcSequenceTrack(track, true)) actor.sequenceTrack = undefined;
 }

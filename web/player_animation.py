@@ -21,7 +21,7 @@ def sequence_definition(archives, sequence_id):
     movement_priority = 2 if "masks" in playback or "skeletalMasks" in playback else 0
     playback.setdefault("precedenceAnimating", movement_priority)
     playback.setdefault("priority", movement_priority)
-    playback.update(frameStep=frame_step, maxLoops=max_loops)
+    playback.update(frameStep=frame_step, maxLoops=max_loops, looping=max_loops is not None)
     if skeletal_id >= 0:
         return {**playback, "skeletalId": skeletal_id, "skeletalDuration": duration} if duration > 0 else None
     if not frames or not frames[0]:

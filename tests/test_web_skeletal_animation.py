@@ -69,7 +69,7 @@ class SkeletalAnimationTests(unittest.TestCase):
         archives = SimpleNamespace(sequences={1: sequence}, base_index=None,
                                    skeletal_index=SimpleNamespace(group_file_ids={7: [3]}))
         self.assertEqual(json.loads(gzip.decompress(player_sequence(archives, 1))), {
-            "skeletalId": skeletal_id, "skeletalDuration": 2, "frameStep": 0, "maxLoops": None,
+            "skeletalId": skeletal_id, "skeletalDuration": 2, "frameStep": 0, "maxLoops": None, "looping": False,
             "precedenceAnimating": 0, "priority": 0,
         })
 
