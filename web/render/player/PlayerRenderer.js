@@ -14,7 +14,7 @@ const MATRIX_CACHE_SIZE = 512;
 const POSE_CACHE_BYTES = 16 * 1024 * 1024;
 
 export function createPlayerRenderer({
-    worker, signal, seqTypeLoader: archiveSeqTypeLoader, textureSize, defaultPlayer, createBuffer, uploadActor, releaseBuffer,
+    worker, signal, seqTypeLoader: archiveSeqTypeLoader, cacheAnimationLoaders, textureSize, defaultPlayer, createBuffer, uploadActor, releaseBuffer,
     assignMaterial, uploadMaterials, poseTexture, scheduleDraw,
 }) {
     const appearanceBaseCache = new Map();
@@ -25,7 +25,7 @@ export function createPlayerRenderer({
     let geometryBytes = 0;
     const lifetime = new AbortController();
     const animationSignal = AbortSignal.any([signal, lifetime.signal]);
-    const { seqTypeLoader, seqFrameLoader, skeletalSeqLoader } = createPlayerSequenceLoaders(animationSignal, scheduleDraw, archiveSeqTypeLoader);
+    const { seqTypeLoader, seqFrameLoader, skeletalSeqLoader } = createPlayerSequenceLoaders(animationSignal, scheduleDraw, archiveSeqTypeLoader, cacheAnimationLoaders);
     const npcActions = createNpcActionRenderer(ensureBaseForAppearance, drawGroup, dynamicUpdateBuffersFor);
     const animationController = createPlayerAnimController(seqTypeLoader);
 

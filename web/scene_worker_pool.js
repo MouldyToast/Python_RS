@@ -63,8 +63,8 @@ export function sceneWorkerPool(signal, size, createWorker = sceneWorker) {
     }
 
     return {
-        async ready() {
-            await Promise.all(workers.map(({ worker }) => worker.request("ready")));
+        async ready(animationIndices) {
+            await Promise.all(workers.map(({ worker }) => worker.request("ready", animationIndices)));
         },
         // Keep the existing map streaming budget while sharing the workers themselves.
         mapWorkerCount: mapWorkers.length,

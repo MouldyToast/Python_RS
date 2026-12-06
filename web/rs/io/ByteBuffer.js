@@ -10,6 +10,20 @@ export class ByteBuffer {
         this.offset += 2;
         return value;
     }
+    readSmart2() {
+        return this.data.getUint8(this.offset) < 128
+            ? this.readUnsignedByte() - 64 : this.readUnsignedShort() - 49152;
+    }
+    readShort() {
+        const value = this.data.getInt16(this.offset);
+        this.offset += 2;
+        return value;
+    }
+    readFloat() {
+        const value = this.data.getFloat32(this.offset);
+        this.offset += 4;
+        return value;
+    }
     readInt() {
         const value = this.data.getInt32(this.offset);
         this.offset += 4;

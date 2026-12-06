@@ -26,12 +26,21 @@ function archiveLoader(directory, capacity, decode) {
 }
 
 export class DynamicNpcAnimLoader {
+    constructor(native) {
+        this.native = native;
+    }
     frames = archiveLoader("frames", 128, record => record);
     skeletal = archiveLoader("skeletal", 48, record => new SkeletalSeq(record));
 
     async getFrameGeometry(model, frameId, skeletalId) {
-        const skeletal = skeletalId == null ? undefined : (await this.skeletal(skeletalId)).frameAt(frameId);
-        const frame = skeletal ? undefined : decodeSeqFrame(await this.frames(frameId >>> 16), frameId);
+        let skeletal, frame;
+        if (skeletalId != null) {
+            const seq = await (this.native?.skeletalSeqLoader.load(skeletalId) ?? this.skeletal(skeletalId));
+            skeletal = seq?.frameAt(frameId);
+        } else {
+            frame = this.native ? await this.native.seqFrameLoader.load(frameId)
+                : decodeSeqFrame(await this.frames(frameId >>> 16), frameId);
+        }
         if (!skeletal && !frame) throw new Error(`Missing NPC frame ${frameId}`);
         model.animationModels ??= model.meshes.map(animationModel);
         const meshes = model.animationModels.map(base => {

@@ -2,6 +2,7 @@ import { initTextures } from "./render/render/textures/setup.js";
 import { sampleNpcMovement } from "./render/render/anim/npc2.js";
 import { updateNpcClient } from "./game/movement/NpcClientTick.js";
 import { createPlayerDrawBatch } from "./render/player/PlayerDrawBatch.js";
+import { createCacheAnimationLoaders } from "./rs/model/seq/SeqFrameLoader.js";
 import { ArchiveSeqTypeLoader } from "./rs/config/seqtype/SeqTypeLoader.js";
 import { createPlayerRenderer } from "./render/player/PlayerRenderer.js";
 import { createPlayerPoseTexture } from "./render/player/PlayerPoseTexture.js";
@@ -172,6 +173,8 @@ async function readJson(url, signal) {
 
 let clientManifest;
 let seqTypeLoader;
+let cacheAnimationLoaders;
+let animationIndices;
 let startupWorker;
 const startupPrograms = new WeakMap();
 
@@ -194,10 +197,13 @@ export async function prepareSceneClient(canvas, report) {
     let program;
     try {
         program = makeProgram(gl);
-        const [records] = await Promise.all([
+        const [records, indices] = await Promise.all([
             manifest.source === "cache" ? readJson("/scene/player/sequence-archive.json") : undefined,
-            worker.ready(),
+            manifest.source === "cache" ? readJson("/scene/player/animation-indices.json") : undefined,
         ]);
+        await worker.ready(indices);
+        animationIndices = indices;
+        cacheAnimationLoaders = indices && createCacheAnimationLoaders(indices);
         seqTypeLoader = records && new ArchiveSeqTypeLoader(records);
     } catch (error) {
         if (program) gl.deleteProgram(program);
@@ -215,6 +221,7 @@ export async function loadScene(canvas, position, signal, sceneryVars = {}) {
     const z = Math.floor(position.z / 64);
     const manifest = clientManifest;
     const worker = startupWorker ?? createSceneWorker(signal);
+    if (!startupWorker) await worker.ready(animationIndices);
     startupWorker = undefined;
     async function readSquare(mx, mz, required = false, requestSignal) {
         const entry = manifest.squares?.[`${mx},${mz}`];
@@ -713,7 +720,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
     }
 
     const playerRenderer = createPlayerRenderer({
-        worker, signal, seqTypeLoader, textureSize, defaultPlayer: { buffer: avatarBuffer, count: avatar.length },
+        worker, signal, seqTypeLoader, cacheAnimationLoaders, textureSize, defaultPlayer: { buffer: avatarBuffer, count: avatar.length },
         createBuffer: () => gl.createBuffer(), uploadActor, releaseBuffer,
         assignMaterial, uploadMaterials, poseTexture, scheduleDraw,
     });

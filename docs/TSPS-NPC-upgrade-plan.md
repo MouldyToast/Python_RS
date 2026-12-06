@@ -12,7 +12,15 @@ On cache-backed startup, `prepareSceneClient` now obtains revision-243 config ar
 
 All 15,288 cache-2777 records were compared with the existing Python animation definition decoder for playability and playback fields, normalizing the legacy mask sentinel and absent frame-step convention. The archive response was 523,312 bytes gzipped. The loader regression checks that the first sample can request a frame group immediately. First visible player walk, run and action timings remain open. Chromium could not launch in this environment.
 
-**Resume at frame and skeletal group access.** Trace the cache-backed loaders returned during config startup into the main player draw and `RenderDataWorker.initCache`. The main renderer and workers still fetch decoded frame/skeletal groups from Python on a cold miss. Worker cache distribution, model access, static square NPC bundles and the browser scenarios below are outstanding.
+### Frame and skeletal cache groups in the player renderer and render workers
+
+Cache-backed startup loads the file IDs for indices 0 (frames), 1 (bases) and 22 (OSRS skeletal animations) before sign-in. Each worker receives those indices on initialization, including replacement pools after login. The player renderer and each worker own a `Dat2SeqFrameLoader` and an `IndexSkeletalSeqLoader` sharing one base loader within that context. Legacy lookup splits the packed ID, decodes the entire frame map against its bases, and publishes it once all bases are available. Skeletal lookup retains the archive by group, selects the requested file and loads its bind pose and curves. The renderer can draw another resident frame synchronously. Workers can await cold groups during pose construction.
+
+The Python transport serves the native unpacked group payload with its DAT2 chunk table. It forwards the stored gzip payload when possible. Browser `Archive.decode` splits files using the index metadata. Cache-backed animation requests no longer need Python to construct frame transforms, matrices or curve JSON. This transport uses per-group HTTP requests and browser HTTP caching. TSPS's sparse DAT2 range store, shared-memory chunk distribution and JS5 persistence remain separate work.
+
+Cache 2777 comparison through the HTTP routes covered 96 legacy frames from nine sequences including unarmed locomotion, combat and equipment-specific tracks. Sixteen skeletal sequences matched the existing decoder on bone curves, alpha curves and matrices at the start, midpoint and end. Two independent worker threads using the old and new transports produced identical geometry bytes for two poses each on NPCs 2790 and 497. These checks did not measure player first-visible-draw latency.
+
+**Resume with the player browser verification below and worker model cache access.** NPC bind models still arrive as decoded model JSON. Follow the pinned model loader and sparse cache ownership before moving on to populated-square static bundles.
 
 ### Start before login: cache and renderer preparation
 

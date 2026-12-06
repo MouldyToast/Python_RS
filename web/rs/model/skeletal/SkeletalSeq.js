@@ -1,8 +1,11 @@
+import { ByteBuffer } from "../../io/ByteBuffer.js";
 import { getCurveValue } from "./Curve.js";
+
+const curveIndices = [-1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 0, 1, 2, 3, 4, 5, 0];
 
 const FRAME_CACHE_SIZE = 8;
 
-function multiply(left, right) {
+export function multiply(left, right) {
     const matrix = new Array(12);
     for (let column = 0; column < 12; column += 3) {
         for (let row = 0; row < 3; row++) {
@@ -25,6 +28,33 @@ function compose([rx, ry, rz, x, y, z, sx, sy, sz]) {
 }
 
 export class SkeletalSeq {
+    static async load(baseLoader, file) {
+        const buf = new ByteBuffer(file);
+        buf.readUnsignedByte(); // Version uses the rev243 curve point format.
+        const base = await baseLoader.load(buf.readUnsignedShort());
+        buf.offset += 4;
+        const bind = base.skeletalBase.bind(buf.readUnsignedByte());
+        const count = buf.readUnsignedShort();
+        const boneCurves = {};
+        const alpha = new Map();
+        for (let i = 0; i < count; i++) {
+            const kind = buf.readUnsignedByte();
+            const group = buf.readSmart2();
+            const channel = curveIndices[buf.readUnsignedByte()];
+            const length = buf.readUnsignedShort();
+            buf.offset += 3; // Curve type and pre/post interpolation modes.
+            const parametric = Boolean(buf.readUnsignedByte());
+            const keys = Array.from({ length }, () => [buf.readShort(),
+                buf.readFloat(), buf.readFloat(), buf.readFloat(), buf.readFloat(), buf.readFloat()]);
+            const curve = [parametric, keys];
+            if (kind === 1 && channel >= 0) (boneCurves[group] ??= {})[channel] = curve;
+            if (kind === 4 && channel === 0) alpha.set(group, curve);
+        }
+        const alphaCurves = base.labels.flatMap((labels, group) =>
+            base.types[group] === 5 && alpha.has(group) ? [[labels, alpha.get(group)]] : []);
+        return new SkeletalSeq({ baseId: base.baseId, ...bind, boneCurves, alphaCurves });
+    }
+
     constructor({ baseId, parents, defaults, inverseBind, boneCurves, alphaCurves }) {
         this.baseId = baseId;
         this.parents = parents;

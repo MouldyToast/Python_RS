@@ -1,3 +1,4 @@
+import { createCacheAnimationLoaders } from "./rs/model/seq/SeqFrameLoader.js";
 import { DynamicNpcAnimLoader } from "./render/npc/DynamicNpcAnimLoader.js";
 import { loadHeightMapTextureData } from "./render/loader/SdMapDataLoader.js";
 import { actorGeometry, makeGeometry, sceneryOrientations, squareHeight } from "./scene_geometry.js";
@@ -56,7 +57,7 @@ function decodePose(pose, encoding) {
     });
 }
 
-const npcAnimLoader = new DynamicNpcAnimLoader();
+let npcAnimLoader = new DynamicNpcAnimLoader();
 
 async function readNpcModel(type) {
     const response = await fetch(`/scene/npc/${type}.json`);
@@ -173,6 +174,7 @@ self.onmessage = async ({ data: { id, operation, payload } }) => {
         return;
     }
     if (operation === "ready") {
+        if (payload) npcAnimLoader = new DynamicNpcAnimLoader(createCacheAnimationLoaders(payload));
         self.postMessage({ id });
         return;
     }

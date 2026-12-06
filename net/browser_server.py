@@ -67,6 +67,12 @@ ASSETS = {
     "/rs/model/skeletal/SkeletalSeq.js": ("rs/model/skeletal/SkeletalSeq.js", "text/javascript; charset=utf-8"),
     "/rs/model/skeletal/Curve.js": ("rs/model/skeletal/Curve.js", "text/javascript; charset=utf-8"),
     "/rs/model/seq/FrameInterpolation.js": ("rs/model/seq/FrameInterpolation.js", "text/javascript; charset=utf-8"),
+    "/rs/cache/Archive.js": ("rs/cache/Archive.js", "text/javascript; charset=utf-8"),
+    "/rs/cache/CacheIndex.js": ("rs/cache/CacheIndex.js", "text/javascript; charset=utf-8"),
+    "/rs/model/seq/SeqFrame.js": ("rs/model/seq/SeqFrame.js", "text/javascript; charset=utf-8"),
+    "/rs/model/seq/SeqBaseLoader.js": ("rs/model/seq/SeqBaseLoader.js", "text/javascript; charset=utf-8"),
+    "/rs/model/skeletal/SkeletalBase.js": ("rs/model/skeletal/SkeletalBase.js", "text/javascript; charset=utf-8"),
+    "/rs/model/skeletal/SkeletalSeqLoader.js": ("rs/model/skeletal/SkeletalSeqLoader.js", "text/javascript; charset=utf-8"),
     "/rs/io/ByteBuffer.js": ("rs/io/ByteBuffer.js", "text/javascript; charset=utf-8"),
     "/rs/config/seqtype/SeqType.js": ("rs/config/seqtype/SeqType.js", "text/javascript; charset=utf-8"),
     "/rs/config/seqtype/SeqTypeLoader.js": ("rs/config/seqtype/SeqTypeLoader.js", "text/javascript; charset=utf-8"),
@@ -486,6 +492,12 @@ class CacheScenes:
         self.npc_animations = lru_cache(maxsize=32)(self._cached_npc_animations)
         from web.player_animation import sequence_definition
         self.npc_sequence = lru_cache(maxsize=256)(lambda seq_id: sequence_definition(self.animation_archives, seq_id))
+        from web.player_animation import encode
+        archives = self.animation_archives
+        self.animation_indices = {0: archives.frame_index.group_file_ids, 1: archives.base_index.group_file_ids,
+                                  22: archives.skeletal_index.group_file_ids}
+        self.animation_index_data = lru_cache(maxsize=1)(lambda: encode(self.animation_indices))
+        self.animation_group = lru_cache(maxsize=128)(self._animation_group)
         self.sequence_archive = lru_cache(maxsize=1)(self._sequence_archive)
         self.player_sequence = lru_cache(maxsize=256)(self._cached_player_sequence)
         self.player_frame_map = lru_cache(maxsize=128)(self._cached_player_frame_map)
@@ -693,6 +705,28 @@ class CacheScenes:
         finally:
             cache.close()
 
+    def _animation_group(self, index, group):
+        from api.cache.cache_store import decompress
+
+        if group not in self.animation_indices[index]:
+            return None
+        cache = self.open_cache(self.cache_dir)
+        try:
+            raw = cache.read_group(index, group)
+        finally:
+            cache.close()
+        if not raw:
+            raise ValueError("Missing indexed animation group")
+        if raw[0] == 2:
+            size = struct.unpack_from(">I", raw, 1)[0]
+            if len(raw) < 9 + size:
+                raise ValueError("Incomplete gzip cache container")
+            return raw[9:9 + size]
+        data = decompress(raw)
+        if data is None:
+            raise ValueError("Invalid animation group container")
+        return gzip.compress(data, compresslevel=3, mtime=0)
+
     def _sequence_archive(self):
         from web.player_animation import encode
 
@@ -873,6 +907,7 @@ class CacheScenes:
     async def respond(self, connection, request):
         url = urlsplit(request.path)
         path = url.path
+        group_match = re.fullmatch(r"/scene/cache/2777/(0|1|22)/([0-9]{1,5})\.bin", path)
         if path == "/scene/manifest.json":
             response = connection.respond(HTTPStatus.OK, self.manifest)
         else:
@@ -888,7 +923,10 @@ class CacheScenes:
             skeletal_match = re.fullmatch(r"/scene/player/skeletal/([0-9]{1,10})\.json", path)
             transform_match = re.fullmatch(r"/scene/player/npc-([0-9]{1,5})\.json", path)
             npc_model_match = re.fullmatch(r"/scene/npc/([0-9]{1,5})/model\.json", path)
-            if npc_model_match or transform_match:
+            if group_match:
+                builder = self.animation_group
+                coords = tuple(map(int, group_match.groups()))
+            elif npc_model_match or transform_match:
                 builder = self.npc_model
                 coords = (int((npc_model_match or transform_match)[1]),)
             elif player_match:
@@ -898,6 +936,9 @@ class CacheScenes:
                 if player_match[2] is not None:
                     coords += (int(player_match[2]), tuple(map(int, player_match[3].split(","))),
                                tuple(map(int, player_match[4].split(","))))
+            elif path == "/scene/player/animation-indices.json":
+                builder = self.animation_index_data
+                coords = ()
             elif path == "/scene/player/sequence-archive.json":
                 builder = self.sequence_archive
                 coords = ()
@@ -943,8 +984,8 @@ class CacheScenes:
             response.headers["Vary"] = "Accept-Encoding"
             if accepts_gzip:
                 response.headers["Content-Encoding"] = "gzip"
-        response.headers["Content-Type"] = "application/json; charset=utf-8"
-        response.headers["Cache-Control"] = "no-store"
+        response.headers["Content-Type"] = "application/octet-stream" if group_match else "application/json; charset=utf-8"
+        response.headers["Cache-Control"] = "private, max-age=86400" if group_match else "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
         return response
 

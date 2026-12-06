@@ -22,3 +22,38 @@ test("first player sample gets its definition synchronously and requests only th
     assert.equal(loaders.seqFrameLoader.load(type.frameIds[0]).baseId, 0);
     assert.deepEqual(requested, ["/scene/player/frames/7.json"]);
 });
+
+test("native frame maps retry a failed base and make sibling frames immediately drawable", async t => {
+    const { createCacheAnimationLoaders } = await import("../web/rs/model/seq/SeqFrameLoader.js");
+    // Two three-byte frames followed by the DAT2 single-chunk size deltas.
+    const frames = Uint8Array.of(0, 2, 0, 0, 2, 0, 0, 0, 0, 3, 0, 0, 0, 0, 1);
+    let groups = 0, bases = 0;
+    t.mock.method(globalThis, "fetch", async path => {
+        if (path === "/scene/cache/2777/0/9.bin") {
+            groups++;
+            return new Response(frames);
+        }
+        assert.equal(path, "/scene/cache/2777/1/2.bin");
+        if (++bases === 1) return new Response(null, { status: 503 });
+        return new Response(Uint8Array.of(0));
+    });
+    const native = createCacheAnimationLoaders({ 0: { 9: [1, 3] }, 1: { 2: [0] }, 22: {} });
+    const id = (9 << 16) + 1;
+    await assert.rejects(native.seqFrameLoader.load(id), /503/);
+    assert.equal(native.seqFrameLoader.getLoaded(id), undefined);
+    await native.seqFrameLoader.load(id);
+    const { seqFrameLoader } = createPlayerSequenceLoaders(
+        new AbortController().signal, () => assert.fail("resident frame scheduled a redraw"), {}, native);
+    assert.equal(seqFrameLoader.load(id + 2).baseId, 2);
+    assert.equal(groups, 1);
+    assert.equal(bases, 2);
+});
+
+test("DAT2 multi-chunk archive retains sparse file IDs and signed size deltas", async () => {
+    const { Archive } = await import("../web/rs/cache/Archive.js");
+    const bytes = Uint8Array.of(1, 2, 3, 4, 5, 6, 0, 0, 0, 2, 255, 255, 255, 255,
+        0, 0, 0, 1, 0, 0, 0, 1, 2);
+    const files = Archive.decode([2, 7], bytes);
+    assert.deepEqual([...files.get(2)], [1, 2, 4]);
+    assert.deepEqual([...files.get(7)], [3, 5, 6]);
+});
