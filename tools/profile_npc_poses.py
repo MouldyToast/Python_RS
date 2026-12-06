@@ -36,29 +36,80 @@ async def observe(route):
                 probe.start = receivedAt;
             }
             """ + token)
+    elif route.request.url.endswith("/AsyncNpcPoseCache.js"):
+        token = 'const geometries = await worker.request("npc-poses",'
+        source = instrument(source, token, """
+            const probe = window.poseProbe;
+            const tracing = probe?.phase === name && probe.track === track && probe.start !== undefined;
+            const sent = performance.now();
+            if (tracing) probe.firstDispatch ??= sent;
+            """ + token)
+        token = "const buffer = uploadPose(geometry);"
+        source = instrument(source, token, "const returned = performance.now(); " + token + """
+            if (tracing) {
+                probe.firstUpload ??= performance.now();
+                probe.buffers.set(buffer, { sent, returned, uploaded: performance.now() });
+            }
+            """)
     else:
+        token = "npcPoses.queue(actor, npcMesh, name, animation, movementTime, now);"
+        source = instrument(source, token, """
+            const timing = window.poseProbe;
+            if (timing?.slot === actor.id && timing.phase === name && timing.start !== undefined) {
+                timing.track = animation;
+                timing.buffers ??= new WeakMap();
+                timing.demand ??= performance.now();
+            }
+            """ + token)
+        token = "function draw(now) {"
+        source = instrument(source, token, token + """
+            if (window.poseProbe) window.poseProbe.drawStart = performance.now();
+            """)
+        token = "const name = actor.movementName;"
+        source = instrument(source, token, token + """
+            const probeFrame = window.poseProbe;
+            if (actor.id === probeFrame?.slot && probeFrame.phase === "walk" && probeFrame.start !== undefined) {
+                const elapsed = performance.now() - probeFrame.start;
+                if (elapsed < 1200) (probeFrame.draws ??= []).push([Math.round(elapsed), name]);
+            }
+            """)
         token = "function drawGroundedPose(layout)"
-        source = instrument(source, token, "let measuredPhase; " + token)
+        source = instrument(source, token, "let measuredPhase, measuredBuffer; " + token)
         token = "drawPose(layouts.get(action.buffer), action.buffer);"
         source = instrument(source, token, 'if (action.bytes) measuredPhase = "combat"; ' + token)
         token = "drawPose(layouts.get(pose), pose);"
         source = instrument(source, token, """
-            if (current || ready || (pose !== buffer && previous?.track === animation)) measuredPhase = name;
+            if (current || ready || (pose !== buffer && previous?.track === animation)) { measuredPhase = name; measuredBuffer = pose; }
             """ + token)
         token = "gl.drawArrays(gl.TRIANGLES, 0, count / 9);"
         source = instrument(source, token, """
             const probe = window.poseProbe;
             const measure = probe && actor.id === probe.slot && measuredPhase === probe.phase &&
                 probe.start !== undefined && probe.ms === undefined && !document.querySelector("#session").hidden;
+            const drawStart = probe?.drawStart;
+            if (measure) probe.submissions = (probe.submissions ?? 0) + 1;
             const query = measure && gl.createQuery();
             if (query) gl.beginQuery(gl.ANY_SAMPLES_PASSED, query);
+            const submit = query && performance.now();
             """ + token + """
             if (query) {
                 gl.endQuery(gl.ANY_SAMPLES_PASSED);
                 const elapsed = performance.now() - probe.start;
                 const check = () => {
                     if (!gl.getQueryParameter(query, gl.QUERY_RESULT_AVAILABLE)) return requestAnimationFrame(check);
-                    if (gl.getQueryParameter(query, gl.QUERY_RESULT)) probe.ms = Math.min(probe.ms ?? Infinity, elapsed);
+                    if (gl.getQueryParameter(query, gl.QUERY_RESULT) && elapsed < (probe.ms ?? Infinity)) {
+                        probe.ms = elapsed;
+                        const timestamps = probe.buffers?.get(measuredBuffer);
+                        if (timestamps) {
+                            probe.stages = { packetToDemand: probe.demand - probe.start,
+                                demandToDispatch: timestamps.sent - probe.demand,
+                                workerRoundTrip: timestamps.returned - timestamps.sent,
+                                upload: timestamps.uploaded - timestamps.returned,
+                                uploadToDrawStart: drawStart - timestamps.uploaded,
+                                sceneBeforeSubmit: submit - drawStart,
+                                drawCall: elapsed - (submit - probe.start) };
+                        }
+                    }
                     gl.deleteQuery(query);
                 };
                 requestAnimationFrame(check);
@@ -96,6 +147,7 @@ async def profile(args):
                 page = await browser.new_page(viewport={"width": 640, "height": 480})
                 await page.route("**/app.js", observe)
                 await page.route("**/scene.js", observe)
+                await page.route("**/AsyncNpcPoseCache.js", observe)
                 url = f"http://127.0.0.1:{args.port}"
                 async with asyncio.timeout(120):
                     while not server.done():
@@ -122,10 +174,17 @@ async def profile(args):
                         async with asyncio.timeout(30):
                             while (ms := await page.evaluate("window.poseProbe.ms")) is None:
                                 await asyncio.sleep(0.1)
-                        print(f"{phase}: {ms:.1f} ms", flush=True)
+                        stages = await page.evaluate("window.poseProbe.stages")
+                        detail = ", ".join(f"{key}={value:.1f}" for key, value in (stages or {}).items())
+                        print(f"{phase}: {ms:.1f} ms" + (f" ({detail})" if detail else ""), flush=True)
                     except TimeoutError:
                         misses.append(phase)
-                        print(f"{phase}: no visible animated draw observed", flush=True)
+                        progress = await page.evaluate("""() => {
+                            const {start, demand, firstDispatch, firstUpload, draws, submissions} = window.poseProbe;
+                            return {packetReceived: start !== undefined, demand: demand - start,
+                                dispatch: firstDispatch - start, upload: firstUpload - start, draws, submissions};
+                        }""")
+                        print(f"{phase}: no visible animated draw observed {progress}", flush=True)
                     await asyncio.sleep(1)
                 await browser.close()
                 if misses:

@@ -47,6 +47,14 @@ test("NPC bind, walking poses and action geometry share the scene texture layer 
             assert.notDeepEqual(posed, reference);
         }
     }
+    const before = requests.length;
+    for (const other of [101, 102]) {
+        // The chosen pose worker has never received either actor's bind job.
+        const [[, posed]] = await request("npc-poses", {actor: other, type, layers,
+            indices: [0], frameIds: [3 * 65536 + 5]});
+        assert.deepEqual(material(posed), material(reference));
+    }
+    assert.deepEqual(requests.slice(before), ["/scene/npc/488.json"]);
     assert.equal(requests.filter(url => url.includes("/frames/")).length, 1);
 });
 

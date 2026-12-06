@@ -131,7 +131,7 @@ test("visible NPC uploads can pass terrain work without starving it", async () =
     assert.deepEqual(order, ["npc", "terrain", "next npc"]);
 });
 
-test("terrain uses available map workers while NPC work keeps its worker", async () => {
+test("a pose reserves the first available worker when every worker has pending work", async () => {
     const jobs = [];
     let nextWorker = 0;
     const pool = sceneWorkerPool(new AbortController().signal, 3, () => {
@@ -150,14 +150,12 @@ test("terrain uses available map workers while NPC work keeps its worker", async
     const model = pool.request("npc", { actor: 5 });
     const poses = pool.request("npc-poses", { actor: 5 });
     assert.equal(pool.mapWorkerCount, 2);
-    assert.equal(pool.poseWorkerLoad(5), undefined);
     assert.deepEqual(jobs.map(({ id, operation }) => [id, operation]), [
-        [0, "terrain"], [1, "terrain"], [2, "npc"], [2, "npc-poses"],
+        [0, "terrain"], [1, "terrain"], [2, "npc"], [0, "npc-poses"],
     ]);
     jobs[2].resolve();
     jobs[3].resolve();
     await Promise.all([model, poses]);
-    assert.equal(pool.poseWorkerLoad(5), 0);
     jobs[0].resolve();
     jobs[1].resolve();
     await Promise.all(terrain);
@@ -174,12 +172,11 @@ test("single-worker browsers still build terrain and actors", async () => {
     await pool.request("terrain");
     await pool.request("npc", { actor: 7 });
     await pool.request("forget-actor", 7);
-    assert.equal(pool.poseWorkerLoad(7), undefined);
     assert.deepEqual(jobs, ["terrain", "npc", "forget-actor"]);
     pool.dispose();
 });
 
-test("two NPC poses can run concurrently while each actor keeps its model worker", async () => {
+test("two poses can run concurrently for one actor while additional poses report busy", async () => {
     const jobs = [];
     const pool = sceneWorkerPool(new AbortController().signal, 4, () => {
         const worker = jobs.length;
@@ -188,12 +185,11 @@ test("two NPC poses can run concurrently while each actor keeps its model worker
     });
     await Promise.all([pool.request("npc", { actor: 1 }), pool.request("npc", { actor: 2 })]);
     const first = pool.request("npc-poses", { actor: 1 });
-    assert.equal(pool.poseWorkerLoad(1), undefined);
-    assert.equal(pool.poseWorkerLoad(2), 0);
-    const second = pool.request("npc-poses", { actor: 2 });
+    const second = pool.request("npc-poses", { actor: 1 });
+    assert.deepEqual(await pool.request("npc-poses", {actor: 2}), {busy: true});
     assert.equal(pool.poseConcurrency, 2);
     assert.equal(pool.mapWorkerCount, 2);
     await Promise.all([first, second]);
-    assert.deepEqual(jobs, [[], [], ["npc", "npc-poses"], ["npc", "npc-poses"]]);
+    assert.deepEqual(jobs, [["npc-poses"], ["npc-poses"], ["npc"], ["npc"]]);
     pool.dispose();
 });

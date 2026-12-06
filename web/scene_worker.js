@@ -163,6 +163,8 @@ async function sceneryAnimations({ scene, level, layers, heights, locations, scr
 }
 
 const squareRequests = new Map();
+const poseModels = new Map();
+let scenePasses = 0;
 const terrainCache = createTerrainCache();
 
 self.onmessage = async ({ data: { id, operation, payload } }) => {
@@ -178,6 +180,7 @@ self.onmessage = async ({ data: { id, operation, payload } }) => {
         let result;
         let transfer = [];
         if (operation === "terrain") {
+            scenePasses++;
             const { scene, level, layers, heights, textures, textureSize, scrollingLayers } = payload;
             const [x, z] = scene.square.map(value => value * 64);
             let key;
@@ -233,9 +236,21 @@ self.onmessage = async ({ data: { id, operation, payload } }) => {
         } else if (operation === "forget-actor") {
             actors.delete(payload);
         } else if (operation === "npc-poses") {
-            const { actor, indices, frameIds, skeletalId } = payload;
-            const model = actors.get(actor);
-            if (!model) throw new Error("NPC bind model is unavailable.");
+            await new Promise(resolve => setTimeout(resolve, 0));
+            if (scenePasses) return self.postMessage({ id, result: { busy: true } });
+            const { actor, type, layers, indices, frameIds, skeletalId } = payload;
+            let model = actors.get(actor) ?? poseModels.get(type);
+            if (!model) {
+                model = await readNpcModel(type);
+                if (!model) throw new Error("NPC bind model is unavailable.");
+                delete model.textures;
+            }
+            if (type !== undefined) {
+                poseModels.delete(type);
+                poseModels.set(type, model);
+                if (poseModels.size > 32) poseModels.delete(poseModels.keys().next().value);
+            }
+            if (layers) model.layers = layers;
             result = await Promise.all(indices.map(async (index, i) =>
                 [index, await npcAnimLoader.getFrameGeometry(model, frameIds[i], skeletalId)]));
             transfer = result.map(([, geometry]) => geometry.buffer);
@@ -284,5 +299,7 @@ self.onmessage = async ({ data: { id, operation, payload } }) => {
         self.postMessage({ id, result }, transfer);
     } catch (error) {
         self.postMessage({ id, error: error.message });
+    } finally {
+        if (operation === "terrain") scenePasses--;
     }
 };

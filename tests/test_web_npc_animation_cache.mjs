@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createNpcPoseCache, npcPoseFallback, selectNpcPoseDemand, trimInactiveNpcAnimations } from "../web/npc_pose_cache.js";
+import { createNpcPoseCache, npcPoseFallback, trimInactiveNpcAnimations } from "../web/render/npc/AsyncNpcPoseCache.js";
 
 function animation(actor, animationBytes = 1) {
     return { actor, animationBytes, animationReady: true, animationRequested: true };
@@ -45,14 +45,6 @@ test("a missing NPC pose holds the last shown frame through a brief sequence cha
     assert.equal(npcPoseFallback(undefined, walk, undefined, 150, "base"), "base");
 });
 
-test("current NPC poses take precedence over lookahead and walk warmup", () => {
-    const warm = { track: {}, urgent: new Set(), upcoming: new Set(), warm: new Set([0]) };
-    const upcoming = { ...warm, track: {}, upcoming: new Set([5]), warm: new Set() };
-    const current = { ...warm, track: {}, urgent: new Set([4]), warm: new Set() };
-    assert.equal(selectNpcPoseDemand([warm, upcoming, current]), current);
-    assert.equal(selectNpcPoseDemand([warm, upcoming]), upcoming);
-});
-
 test("repeated source poses share a GPU buffer while keeping their timeline slots", async () => {
     const track = { sequence: { frameIds: [100, 101, 100] }, poseIndices: [0, 1, 0], durations: [60, 80, 100], duration: 240,
         loopStart: 0, buffers: [], layouts: [] };
@@ -60,10 +52,10 @@ test("repeated source poses share a GPU buffer while keeping their timeline slot
     const requests = [];
     const deleted = [];
     const published = [];
+    const first = Promise.withResolvers();
     const cache = createNpcPoseCache({
         worker: {
             poseConcurrency: 1,
-            poseWorkerLoad: () => 0,
             async request(operation, { indices }) {
                 assert.equal(operation, "npc-poses");
                 requests.push(indices);
@@ -77,17 +69,13 @@ test("repeated source poses share a GPU buffer while keeping their timeline slot
         uploadPose: () => "gpu-buffer",
         releaseBuffer: buffer => deleted.push(buffer),
         onDraw() {},
-        onPoseReady(owner, track, buffer, order) { published.push({owner, track, buffer, order}); },
+        onPoseReady(owner, track, buffer, order) { published.push({owner, track, buffer, order}); first.resolve(); },
     });
     const actor = { type: 2854 };
     cache.queue(actor, mesh, "idle", track, { index: 2, next: 0, following: 1, blend: 0 }, 0);
     const other = { type: 2854, id: 2 };
     cache.queue(other, mesh, "idle", track, { index: 1, next: 0, following: 0 }, 0);
-    cache.prepare();
-    // Advance the scene before the worker resolves. Only the actor that requested
-    // frame zero may publish it as its most recently completed movement pose.
-    cache.beginFrame();
-    await new Promise(setImmediate);
+    await first.promise;
     assert.deepEqual(published, [{ owner: actor, track, buffer: "gpu-buffer", order: 1 }]);
     assert.ok(cache.markDisplayed() > published[0].order);
     assert.deepEqual(requests, [[0]]);
@@ -104,7 +92,7 @@ test("a completed worker can prepare the next queued frame before another scene 
     const ready = new Promise(resolve => { finish = resolve; });
     const cache = createNpcPoseCache({
         worker: {
-            poseConcurrency: 1, poseWorkerLoad: () => 0,
+            poseConcurrency: 1,
             async request(_, {indices, frameIds}) {
                 frames.push(...frameIds);
                 return [[indices[0], new Float32Array(3)]];
@@ -115,7 +103,26 @@ test("a completed worker can prepare the next queued frame before another scene 
         onDraw() { if (track.buffers[1]) finish(); },
     });
     cache.queue({type: 2790}, mesh, "walk", track, {index: 0, next: 1, following: 0}, 0);
-    cache.prepare();
     await ready;
     assert.deepEqual(frames, [100, 101]);
+});
+
+test("the oldest waiting actor's current pose precedes younger demands and next-frame prefetch", async () => {
+    const mesh = { actor: 1, count: 3, animationReady: true };
+    const track = { sequence: { frameIds: [10, 11, 12, 13] }, durations: [1, 1, 1, 1], buffers: [] };
+    const calls = [];
+    const done = Promise.withResolvers();
+    const cache = createNpcPoseCache({
+        worker: { poseConcurrency: 1, async request(_, {indices}) {
+            calls.push(indices[0]);
+            return [[indices[0], new Float32Array(3)]];
+        } },
+        isActive: () => true, isVisible: () => true, getEntry: () => mesh,
+        uploadPose: () => ({}), releaseBuffer() {},
+        onDraw() { if (calls.length === 3) done.resolve(); },
+    });
+    cache.queue({type: 1}, mesh, "walk", track, {index: 0}, 100);
+    cache.queue({type: 1}, mesh, "walk", track, {index: 3}, 50);
+    await done.promise;
+    assert.deepEqual(calls, [3, 0, 1]);
 });

@@ -14,7 +14,7 @@ import { collectBorderScenery } from "./rs/scene/SceneNormals.js";
 import {
     actorHeading, actorPosition, animationTrack, movePlayer, updateInteractionRotation, samplePose, poseIndex,
 } from "./scene_actor.js";
-import { createNpcPoseCache, npcPoseFallback } from "./npc_pose_cache.js";
+import { createNpcPoseCache, npcPoseFallback } from "./render/npc/AsyncNpcPoseCache.js";
 import { actorGeometry, resolveScenery, squareHeight } from "./scene_geometry.js";
 import { sceneWorkerPool } from "./scene_worker_pool.js";
 import { createSceneStreaming } from "./scene_streaming.js";
@@ -693,7 +693,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
             if ((shownNpcPoses.get(npc.id)?.order ?? 0) >= order) return;
             completedNpcPoses.set(npc.spawn, { track, buffer, order });
         },
-        onDraw: scheduleDraw, retryMs: NPC_MODEL_RETRY_MS,
+        onDraw: scheduleDraw,
     });
 
     function forgetActor(actor) {
@@ -1062,7 +1062,6 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
                 [target[0], y, target[2]], undefined, undefined, translucentDraws, localModel.poseRow);
         }
         drawNearbyPlayers(visiblePlayers, playerModels, now, planes, translucentDraws);
-        npcPoses.beginFrame();
         let interpolatingNpc = false;
         for (const npc of npcs.values()) {
             const mesh = npcMeshes.get(npc.type);
@@ -1071,11 +1070,6 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
             const at = actorPosition(npc, now);
             const x = at.x + center, z = at.z + center;
             const offset = [x - baseX - 31.5, groundY(x, z, footprintHalf(npcFootprint(npc, mesh))), z - baseZ - 31.5];
-            const walk = mesh.animations.get("walk");
-            if (walk && !walk.firstPosePrepared &&
-                actorInFrustum(planes, offset, actorBufferBounds.get(mesh.buffer))) {
-                npcPoses.warmWalk(npc, mesh, walk, now);
-            }
             if (drawActor(npc, now, mesh.animations, mesh.buffer, mesh.count, offset, planes, mesh, translucentDraws)) {
                 interpolatingNpc = true;
             }
@@ -1105,7 +1099,6 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
             if (cullBackFaces) gl.disable(gl.CULL_FACE);
             gl.disable(gl.BLEND);
         }
-        npcPoses.prepare();
         return { animatedTextureVisible, interpolatingNpc, nextSceneryFrame };
     }
 
