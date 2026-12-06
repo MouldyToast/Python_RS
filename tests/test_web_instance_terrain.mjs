@@ -377,3 +377,27 @@ test("replacing an instance keeps the installed mesh until all new squares are r
     assert.equal(host.instanceTerrain, undefined);
     assert.deepEqual(released, ["old", "first"]);
 });
+
+test("refreshing an instance accepts a usable build and discards a late older build", async () => {
+    const requests = [], released = [], installed = [];
+    const host = {
+        workerPool: {queueLoad() { return new Promise(resolve => requests.push(resolve)); }},
+        async installSquare(key, square, current, signal, ready, owner) {
+            owner.meshes.set(key, {delete() { released.push(key); }});
+        },
+        scheduleDraw() { installed.push([...host.instanceTerrain.meshes.keys()]); },
+    };
+    const template = [];
+    const builds = Array.from({length: 3}, () => loadInstanceScene(host, template, 804, 4));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    function finish(index) { requests[index](new Map([[index, {hasTemplate: true}]])); }
+    finish(0);
+    await builds[0];
+    assert.equal(await host.instance.ready.promise, true);
+    finish(2);
+    await builds[2];
+    finish(1);
+    await builds[1];
+    assert.deepEqual(installed, [[0], [2]]);
+    assert.deepEqual(released, [0]);
+});

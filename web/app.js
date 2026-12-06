@@ -1,5 +1,5 @@
 import { OsrsClient } from "./game/OsrsClient.js";
-import { loadScene, prepareSceneClient } from "./scene.js";
+import { hasLoginMapSquare, loadScene, prepareSceneClient } from "./scene.js";
 
 import { createLoginRenderer } from "./game/login/LoginRenderer.js";
 import { saveRememberedUsername } from "./game/login/LoginState.js";
@@ -135,7 +135,7 @@ async function showPosition(next, receivedAt = performance.now()) {
     canvas.hidden = false;
     sceneStatus.textContent = "Loading terrain…";
     try {
-        const loaded = await loadScene(canvas, next, controller.signal, sceneryVars, osrsClient.npcEcs);
+        const loaded = await loadScene(canvas, next, controller.signal, sceneryVars, osrsClient.npcEcs, osrsClient.clientState);
         if (controller.signal.aborted) {
             loaded.dispose();
             return;
@@ -197,12 +197,13 @@ function handleGameMessage(message, remember) {
             renderItems(backpack, [], false);
             ticks.textContent = "0";
             login.setStatus("Entering the world…");
-            void showPosition(message.position);
+            currentPosition = message.position;
+            if (hasLoginMapSquare(currentPosition)) void showPosition(currentPosition);
             break;
         case "tick": {
             const receivedAt = performance.now();
             ticks.textContent = message.tick;
-            if (message.position) void showPosition(stampForcedMovement(message.position, receivedAt), receivedAt);
+            if (message.position) currentPosition = stampForcedMovement(message.position, receivedAt);
             if (message.players) {
                 visiblePlayers = message.players.map(player => stampForcedMovement(player, receivedAt));
                 currentScene?.updatePlayers(visiblePlayers, receivedAt);
@@ -226,6 +227,9 @@ function handleGameMessage(message, remember) {
             for (const entry of message.npcs ?? []) osrsClient.npcTypes.set(entry.baseType, entry);
             for (const [id, type] of Object.entries(message.npcBaseTypes ?? {})) osrsClient.npcTypes.set(Number(id), type);
             for (const packet of message.serverPackets ?? []) osrsClient.applyServerPacket(packet, receivedAt, message.tick);
+            if (message.position || (!currentScene && !pendingScene && currentPosition)) {
+                void showPosition(currentPosition, receivedAt);
+            }
             if (message.npcs) {
                 const actors = new Map();
                 for (const npc of npcEcs.visibleNpcs(message.npcs, receivedAt)) {

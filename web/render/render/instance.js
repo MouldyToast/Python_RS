@@ -1,35 +1,47 @@
-// Keep the current drawable scene until an instance is ready for installation.
+// An instance owns its destination meshes as a unit until the next scene installs.
 export async function loadInstanceScene(host, templateChunks, regionX, regionY) {
-    host.instanceBuild?.abort();
-    const build = new AbortController();
-    host.instanceBuild = build;
-    host.instance = {templateChunks, regionX, regionY};
-    await new Promise(resolve => setTimeout(resolve, 0));
-    if (build.signal.aborted) return;
-    try {
-        const terrain = await host.workerPool.queueLoad("instance-terrain", {
-            instance: host.instance, sceneryVars: host.sceneryVars,
-        }, build.signal);
-        if (build.signal.aborted) return;
-        const meshes = new Map();
-        let installed = false;
-        try {
-            for (const [key, square] of terrain) {
-                if (!square.hasTemplate) continue;
-                await host.installSquare(key, square, () => !build.signal.aborted, build.signal, true,
-                    {sources: terrain, meshes});
-                build.signal.throwIfAborted();
-            }
-            releaseMeshes(host.instanceTerrain?.meshes);
-            host.instanceTerrain = {sources: terrain, meshes};
-            installed = true;
-            host.scheduleDraw();
-        } finally {
-            if (!installed) releaseMeshes(meshes);
-        }
-    } catch (error) {
-        if (!build.signal.aborted) throw error;
+    let instance = host.instance;
+    if (!instance || instance.templateChunks !== templateChunks ||
+        instance.regionX !== regionX || instance.regionY !== regionY) {
+        instance?.controller.abort();
+        instance?.ready.resolve(false);
+        instance = {templateChunks, regionX, regionY, controller: new AbortController(),
+            started: 0, applied: 0, pending: 0, ready: Promise.withResolvers()};
+        host.instance = instance;
     }
+    const build = ++instance.started;
+    instance.pending++;
+    const signal = instance.controller.signal;
+    const current = () => !signal.aborted && build > instance.applied;
+    const meshes = new Map();
+    let installed = false;
+    try {
+        await new Promise(resolve => setTimeout(resolve, 0));
+        if (!current()) return;
+        const sources = await host.workerPool.queueLoad("instance-terrain", {
+            instance: {templateChunks, regionX, regionY}, sceneryVars: host.sceneryVars,
+        }, signal);
+        for (const [key, square] of sources) {
+            if (!current()) return;
+            if (square.hasTemplate) await host.installSquare(key, square, current, signal, true, {sources, meshes});
+        }
+        if (!current()) return;
+        replaceSceneWithInstance(host, instance, build, sources, meshes);
+        installed = true;
+    } catch (error) {
+        if (current()) throw error;
+    } finally {
+        if (!installed) releaseMeshes(meshes);
+        if (--instance.pending === 0 && !instance.applied) instance.ready.resolve(false);
+    }
+}
+
+function replaceSceneWithInstance(host, instance, build, sources, meshes) {
+    releaseMeshes(host.instanceTerrain?.meshes);
+    host.instanceTerrain = {sources, meshes};
+    instance.applied = build;
+    instance.ready.resolve(true);
+    host.scheduleDraw();
 }
 
 function releaseMeshes(meshes) {
@@ -37,9 +49,9 @@ function releaseMeshes(meshes) {
 }
 
 export function clearInstance(host) {
-    host.instanceBuild?.abort();
+    host.instance?.controller.abort();
+    host.instance?.ready.resolve(false);
     host.instance = undefined;
-    host.instanceBuild = undefined;
     releaseMeshes(host.instanceTerrain?.meshes);
     host.instanceTerrain = undefined;
     host.scheduleDraw?.();

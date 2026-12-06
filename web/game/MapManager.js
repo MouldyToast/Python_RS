@@ -67,7 +67,7 @@ export class MapManager {
         this.installSquare = installSquare;
         this.releaseMesh = releaseMesh;
         this.onDraw = onDraw;
-        this.squares = new Map([[center.square.join(","), center]]);
+        this.squares = new Map(center ? [[center.square.join(","), center]] : []);
         this.activeSquares = this.squares;
         this.recentSquares = new Map(this.squares);
     }
@@ -216,6 +216,14 @@ export class MapManager {
         } finally {
             this.preparingWindow = false;
         }
+    }
+
+    suspend() {
+        this.gridRevision++;
+        this.pendingWindow = undefined;
+        this.windowKey = undefined;
+        this.gridTransitionPending = false;
+        this.windowController?.abort();
     }
 
     update(next, refresh = false) {

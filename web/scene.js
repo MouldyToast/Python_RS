@@ -183,6 +183,7 @@ async function readJson(url, signal) {
 }
 
 let clientManifest;
+let rendererAssets;
 let seqTypeLoader;
 let cacheAnimationLoaders;
 let animationIndices;
@@ -208,10 +209,12 @@ export async function prepareSceneClient(canvas, report) {
     let program;
     try {
         program = makeProgram(gl);
-        const [records, indices] = await Promise.all([
+        const [records, indices, assets] = await Promise.all([
             manifest.source === "cache" ? readJson("/scene/player/sequence-archive.json") : undefined,
             manifest.source === "cache" ? readJson("/scene/player/animation-indices.json") : undefined,
+            manifest.source === "cache" ? readJson("/scene/renderer-assets.json") : undefined,
         ]);
+        rendererAssets = assets;
         await worker.initCache(indices, [], manifest.transparentTextureIds);
         animationIndices = indices;
         cacheAnimationLoaders = indices && createCacheAnimationLoaders(indices);
@@ -226,7 +229,14 @@ export async function prepareSceneClient(canvas, report) {
     startupPrograms.set(gl, program);
 }
 
-export async function loadScene(canvas, position, signal, sceneryVars, npcEcs) {
+// Instance destinations can have no terrain group in the map index.
+export function hasLoginMapSquare(position) {
+    if (!animationIndices?.[5]) return true;
+    const region = ((position.x >> 6) << 8) | (position.z >> 6);
+    return Object.hasOwn(animationIndices[5], region);
+}
+
+export async function loadScene(canvas, position, signal, sceneryVars, npcEcs, clientState) {
     signal.throwIfAborted();
     const x = Math.floor(position.x / 64);
     const z = Math.floor(position.z / 64);
@@ -251,9 +261,9 @@ export async function loadScene(canvas, position, signal, sceneryVars, npcEcs) {
         return scene;
     }
     try {
-        const center = await readSquare(x, z, true, signal);
+        const center = rendererAssets ? undefined : await readSquare(x, z, true, signal);
         signal.throwIfAborted();
-        return drawScene(canvas, center, position, readSquare, signal, worker, sceneryVars, npcEcs);
+        return drawScene(canvas, center, rendererAssets ?? center, position, readSquare, signal, worker, sceneryVars, npcEcs, clientState);
     } catch (error) {
         worker.terminate();
         throw error;
@@ -397,14 +407,14 @@ export function sceneUploadQueue(requestFrame = requestAnimationFrame, cancelFra
     };
 }
 
-function drawScene(canvas, center, position, readSquare, signal, worker, sceneryVars, npcEcs) {
-    const [baseX, baseZ] = center.square.map(square => square * 64);
+function drawScene(canvas, center, assets, position, readSquare, signal, worker, sceneryVars, npcEcs, clientState) {
+    const baseX = (position.x >> 6) * 64, baseZ = (position.z >> 6) * 64;
     const level = position.level;
     const heightAt = (x, z, fallback, mapLevel) => squareHeight(drawnSources(), mapLevel, x, z, fallback);
     const layers = new Map();
     const textureScrolls = new Float32Array(512);
     let textureScrollsDirty = false;
-    const avatar = actorGeometry(center.avatar);
+    const avatar = actorGeometry(assets.avatar);
     const gl = canvas.getContext("webgl2", { antialias: true });
     if (!gl) throw new Error("This browser could not start WebGL 2.");
     const prepared = startupPrograms.get(gl);
@@ -412,8 +422,8 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
     const program = prepared && gl.isProgram(prepared) ? prepared : makeProgram(gl);
     const avatarBuffer = gl.createBuffer();
     gl.useProgram(program);
-    const textureSize = center.textureSize;
-    const { textureIdIndexMap, texture, repeatSampler, foliageSampler } = initTextures(gl, center.textureIds, textureSize);
+    const textureSize = assets.textureSize;
+    const { textureIdIndexMap, texture, repeatSampler, foliageSampler } = initTextures(gl, assets.textureIds, textureSize);
     gl.uniform1i(gl.getUniformLocation(program, "foliageTextures"), 1);
     const foliageLayerUniform = gl.getUniformLocation(program, "foliageLayer");
     const mapManager = new MapManager(center, {
@@ -540,7 +550,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
 
 
     function assignMaterial(id) {
-        if (!center.textureIds && !textureIdIndexMap.has(id) && textureIdIndexMap.size < 256) {
+        if (!assets.textureIds && !textureIdIndexMap.has(id) && textureIdIndexMap.size < 256) {
             textureIdIndexMap.set(id, textureIdIndexMap.size);
         }
         return textureIdIndexMap.get(id);
@@ -1016,6 +1026,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
                 x + 0.5, z + 0.5, halfSize) + ACTOR_GROUND_CLEARANCE_MODEL_UNITS / 128;
         }
         const fallback = square ?? center;
+        if (!fallback) return TERRAIN_Y_ORIGIN;
         const south = heightAt(tileX, tileZ, fallback, mapLevel) * (1 - u) +
             heightAt(tileX + 1, tileZ, fallback, mapLevel) * u;
         const north = heightAt(tileX, tileZ + 1, fallback, mapLevel) * (1 - u) +
@@ -1184,14 +1195,34 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
     const observer = new ResizeObserver(resize);
     observer.observe(canvas);
     playerRenderer.update(local, players);
-    mapManager.update(position);
+    let sceneChanged = Promise.withResolvers();
+    function changeScene() {
+        sceneChanged.resolve();
+        sceneChanged = Promise.withResolvers();
+    }
+    if (!clientState?.inInstance) mapManager.update(position);
     return {
         loadInstanceScene(templateChunks, regionX, regionY) {
-            return loadInstanceScene(instanceHost, templateChunks, regionX, regionY);
+            if (!instanceHost.instance) mapManager.suspend();
+            const loading = loadInstanceScene(instanceHost, templateChunks, regionX, regionY);
+            changeScene();
+            return loading;
         },
-        clearInstance() { clearInstance(instanceHost); },
-        waitForInitialWorld() {
-            return mapManager.initialWindowReady;
+        clearInstance() {
+            clearInstance(instanceHost);
+            changeScene();
+            queueMicrotask(() => {
+                if (!disposed && !instanceHost.instance) mapManager.update(local);
+            });
+        },
+        async waitForInitialWorld() {
+            while (!disposed) {
+                const changed = sceneChanged.promise;
+                const ready = instanceHost.instance?.ready.promise ?? mapManager.initialWindowReady;
+                const result = await Promise.race([ready, changed]);
+                if (changed === sceneChanged.promise) return result;
+            }
+            return false;
         },
         covers(next) {
             return next.level === level;
@@ -1203,7 +1234,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
             playerRenderer.update(local, players);
             if (!changed) return;
             scheduleDraw();
-            mapManager.update(next);
+            if (!instanceHost.instance) mapManager.update(next);
         },
         updateScenery(vars) {
             if (vars === sceneryVars) return;
@@ -1212,8 +1243,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
                 const {templateChunks, regionX, regionY} = instanceHost.instance;
                 void loadInstanceScene(instanceHost, templateChunks, regionX, regionY)
                     .catch(error => console.warn("Could not refresh instance scenery", error));
-            }
-            mapManager.update(local, true);
+            } else mapManager.update(local, true);
         },
         updatePlayers(visible, now = performance.now()) {
             const next = new Map(visible.map(player => {
@@ -1300,6 +1330,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
         },
         dispose() {
             disposed = true;
+            changeScene();
             clearInstance(instanceHost);
             npcInstanceFlush.clearLocal();
             worker.terminate();

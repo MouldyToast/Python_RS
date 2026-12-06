@@ -7,25 +7,33 @@ from contextlib import contextmanager
 import json
 from hashlib import sha256
 from pathlib import Path
+import re
 from threading import Thread
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from playwright.sync_api import sync_playwright
 
-from net.browser_server import serve_browser
+from net.browser_server import CacheScenes, serve_browser
 from net.rebuild_r243 import encode_rebuild_normal_v2, encode_rebuild_region_v2
 
 
 @contextmanager
-def cache_server(cache):
+def cache_server(cache, requests=None):
+    requests = [] if requests is None else requests
+    respond = CacheScenes.respond
+    async def audit(server, connection, request):
+        requests.append(request.path)
+        return await respond(server, connection, request)
     ready = Future()
     async def run():
         try:
             game = SimpleNamespace(npc_world=SimpleNamespace(npc_types={}))
-            async with serve_browser(0, 0, 1, cache_dir=cache, game=game) as server:
-                stopped = asyncio.Event()
-                ready.set_result((server.sockets[0].getsockname()[1], asyncio.get_running_loop(), stopped))
-                await stopped.wait()
+            with patch.object(CacheScenes, "respond", audit):
+                async with serve_browser(0, 0, 1, cache_dir=cache, game=game) as server:
+                    stopped = asyncio.Event()
+                    ready.set_result((server.sockets[0].getsockname()[1], asyncio.get_running_loop(), stopped))
+                    await stopped.wait()
         except Exception as exc:
             if not ready.done():
                 ready.set_exception(exc)
@@ -123,9 +131,85 @@ def renderer_probe(route):
     route.fulfill(response=response, body=source)
 
 
+def capture_tile(page, output, name, tile):
+    tile_range = page.evaluate("tile => tileRange(tile)",tile)
+    result = page.evaluate("""range => {
+        const frames = [null, range, null].map(window.captureTile);
+        const canvas = document.querySelector("#map") ?? document.querySelector("canvas");
+        let count=0, left=canvas.width, top=canvas.height, right=-1, bottom=-1;
+        for (let i=0; i<frames[0].pixels.length; i+=4) {
+            const pixel = frames[0].pixels.subarray(i,i+4);
+            if (pixel.some((v,j)=>v!==frames[2].pixels[i+j])) throw Error('restore mismatch');
+            if (pixel.every((v,j)=>v===frames[1].pixels[i+j])) continue;
+            const x=(i/4)%canvas.width, y=canvas.height-1-Math.floor(i/4/canvas.width);
+            count++; left=Math.min(left,x); top=Math.min(top,y);
+            right=Math.max(right,x); bottom=Math.max(bottom,y);
+        }
+        return {urls:frames.map(f=>f.url), count, bounds:[left,top,right,bottom], attributes:window.terrainDrawState};
+    }""", tile_range)
+    for state, url in zip(("drawn", "suppressed", "restored"), result.pop("urls")):
+        image = base64.b64decode(url.split(",")[1])
+        (output / f"{name}-{state}.png").write_bytes(image)
+        if state == "drawn":
+            result["sha256"] = sha256(image).hexdigest()
+    if not result["count"]:
+        raise RuntimeError("Suppressing the tile did not change the frame")
+    timing = page.evaluate("timeDraw()")
+    print(json.dumps(dict(scene=name, world=tile, indexRange=tile_range, **result, **timing)), flush=True)
+
+
+def capture_cold_instance(browser, port, output, requests):
+    # A fresh page with a real login UI and cache server. Replay only the game socket.
+    page = browser.new_page()
+    page.route("**/scene.js", renderer_probe)
+    start = len(requests)
+    sockets = []
+    destination = {"x": 6436, "z": 36, "level": 0}
+    def packet(kind, data):
+        return {"type": kind, "bytes": base64.b64encode(data).decode()}
+    def zone(x, y, plane):
+        return (401, 400, 0, 0) if (x, y, plane) == (804, 4, 0) else None
+    def connect(ws):
+        sockets.append(ws)
+        def login(message):
+            assert json.loads(message)["type"] == "login"
+            ws.send(json.dumps(dict(type="login_ok", username="Terrain", position=destination)))
+            rebuild = encode_rebuild_region_v2(6436, 36, zone)
+            ws.send(json.dumps(dict(type="tick", tick=1, position=destination,
+                                    serverPackets=[packet("rebuild_region", rebuild)])))
+        ws.on_message(login)
+        ws.send(json.dumps(dict(type="welcome", protocol=1, revision=243)))
+    page.route_web_socket("**/game", connect)
+    page.goto(f"http://127.0.0.1:{port}/")
+    page.locator("#play").click(timeout=120_000)
+    page.locator("#username").fill("Terrain")
+    page.locator("#password").fill("terrain-fixture")
+    page.locator("[type=submit]").click()
+    page.locator("#session").wait_for(state="visible", timeout=120_000)
+    page.wait_for_function("document.querySelector('#map').width > 1")
+    assert page.evaluate("""async pos => {
+        const {hasLoginMapSquare} = await import("/scene.js");
+        return !hasLoginMapSquare(pos);
+    }""", destination), "Fixture destination unexpectedly has an ordinary cache group"
+    capture_tile(page, output, "cold-instance", [6436, 34])
+    square_reads = [url for url in requests[start:] if re.fullmatch(r"/scene/\d+/\d+\.json", url)]
+    assert not square_reads, f"Ordinary squares requested during cold instance entry: {square_reads}"
+
+    home = {"x": 3212, "z": 3204, "level": 0}
+    normal = encode_rebuild_normal_v2(3212, 3204)
+    sockets[0].send(json.dumps(dict(type="tick", tick=2, position=home,
+                                    serverPackets=[packet("rebuild_normal", normal)])))
+    page.wait_for_function("""() => {
+        try { return tileRange([3212,3202]).count === 6; } catch { return false; }
+    }""", timeout=120_000)
+    capture_tile(page, output, "cold-instance-exit", [3212, 3202])
+    page.close()
+
+
 def capture(cache, output, chromium):
     output.mkdir(exist_ok=True, parents=True)
-    with cache_server(cache) as port, sync_playwright() as playwright:
+    requests = []
+    with cache_server(cache, requests) as port, sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=chromium,
             args=["--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
         page = browser.new_page()
@@ -137,7 +221,7 @@ def capture(cache, output, chromium):
             document.body.innerHTML='<canvas style="width:800px;height:600px"></canvas>';
             const {prepareSceneClient,loadScene} = await import('/scene.js');
             const {OsrsClient} = await import('/game/OsrsClient.js');
-            const canvas = document.querySelector('canvas');
+            const canvas = document.querySelector("#map") ?? document.querySelector("canvas");
             window.client = new OsrsClient();
             await prepareSceneClient(canvas, () => {});
             const renderer = await loadScene(canvas, {x:3212,z:3204,level:0},
@@ -161,30 +245,9 @@ def capture(cache, output, chromium):
                     client.applyServerPacket(packet, performance.now(), 0);
                     await window.pendingInstall;
                 }""", {"type":kind, "bytes":base64.b64encode(data).decode()})
-            tile_range = page.evaluate("tile => tileRange(tile)",tile)
-            result = page.evaluate("""range => {
-                const frames = [null, range, null].map(window.captureTile);
-                const canvas = document.querySelector('canvas');
-                let count=0, left=canvas.width, top=canvas.height, right=-1, bottom=-1;
-                for (let i=0; i<frames[0].pixels.length; i+=4) {
-                    const pixel = frames[0].pixels.subarray(i,i+4);
-                    if (pixel.some((v,j)=>v!==frames[2].pixels[i+j])) throw Error('restore mismatch');
-                    if (pixel.every((v,j)=>v===frames[1].pixels[i+j])) continue;
-                    const x=(i/4)%canvas.width, y=canvas.height-1-Math.floor(i/4/canvas.width);
-                    count++; left=Math.min(left,x); top=Math.min(top,y);
-                    right=Math.max(right,x); bottom=Math.max(bottom,y);
-                }
-                return {urls:frames.map(f=>f.url), count, bounds:[left,top,right,bottom], attributes:window.terrainDrawState};
-            }""", tile_range)
-            for state, url in zip(("drawn", "suppressed", "restored"), result.pop("urls")):
-                image = base64.b64decode(url.split(",")[1])
-                (output / f"{name}-{state}.png").write_bytes(image)
-                if state == "drawn":
-                    result["sha256"] = sha256(image).hexdigest()
-            if not result["count"]:
-                raise RuntimeError("Suppressing the tile did not change the frame")
-            timing = page.evaluate("timeDraw()")
-            print(json.dumps(dict(scene=name, world=tile, indexRange=tile_range, **result, **timing)), flush=True)
+            capture_tile(page, output, name, tile)
+        page.close()
+        capture_cold_instance(browser, port, output, requests)
 
 
 

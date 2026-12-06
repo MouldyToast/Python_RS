@@ -620,6 +620,9 @@ class CacheScenes:
         from web.player_animation import sequence_definition
         self.npc_sequence = lru_cache(maxsize=256)(lambda seq_id: sequence_definition(self.animation_archives, seq_id))
         from web.player_animation import encode
+        from web.cache_texture import TEXTURE_SIZE
+        self.renderer_assets = lru_cache(maxsize=1)(lambda: encode(dict(
+            avatar=self.builder.avatar, textureSize=TEXTURE_SIZE, textureIds=sorted(self.builder.texture_defs))))
         self.floor_materials = lru_cache(maxsize=1)(lambda: encode(dict(
             underlays=self.builder.underlays, overlays=self.builder.overlays,
             components=self.builder.underlay_components)))
@@ -1101,6 +1104,9 @@ class CacheScenes:
                 if player_match[2] is not None:
                     coords += (int(player_match[2]), tuple(map(int, player_match[3].split(","))),
                                tuple(map(int, player_match[4].split(","))))
+            elif path == "/scene/renderer-assets.json":
+                builder = self.renderer_assets
+                coords = ()
             elif path == "/scene/floor-materials.json":
                 builder = self.floor_materials
                 coords = ()
