@@ -181,3 +181,18 @@ test("inherited idle and delayed action start before scene installation in both 
         assert.equal(actor.sequenceTrack.animTick, 1);
     }
 });
+
+test("NPC eligibility follows the visible form as a slot morphs", () => {
+    const client = new OsrsClient();
+    const ecs = client.npcEcs;
+    ecs.hasNpcModel = id => id === 13;
+    client.applyNpcInfoFrame({spawns: [{npcId: 7, typeId: 3, tileX: 10, tileY: 10, level: 0, rot: 0}],
+        movements: [], removals: [], updateBlocks: new Map()}, 100, 1);
+    for (const form of [13, 14, 13]) {
+        const [actor] = ecs.visibleNpcs([{id: 7, baseType: 3, type: form}], 100);
+        assert.equal(actor.hasModel, form === 13);
+    }
+    ecs.hasNpcModel = undefined;
+    const [legacy] = ecs.visibleNpcs([{id: 7, baseType: 3, type: 13, hasModel: false}], 100);
+    assert.equal(legacy.hasModel, false);
+});

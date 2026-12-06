@@ -6,12 +6,26 @@ export class ArchiveNpcTypeLoader {
     constructor(index) {
         this.types = new GroupCache(async id => {
             const file = (await index.getArchive(9))?.get(id);
-            if (!file) return;
-            const buffer = new ByteBuffer(file);
-            const type = new NpcType();
-            for (let op; (op = buffer.readUnsignedByte()) !== 0;) type.decodeOpcode(op, buffer);
-            return type;
+            return ArchiveNpcTypeLoader.decode(file);
         }, 256);
+    }
+
+    static decode(file) {
+        if (!file) return;
+        const buffer = new ByteBuffer(file);
+        const type = new NpcType();
+        for (let op; (op = buffer.readUnsignedByte()) !== 0;) type.decodeOpcode(op, buffer);
+        return type;
+    }
+
+    static modelEligibility(files) {
+        const eligibility = new Map();
+        return id => {
+            if (!eligibility.has(id)) {
+                eligibility.set(id, npcTypeHasModel(ArchiveNpcTypeLoader.decode(files.get(id))));
+            }
+            return eligibility.get(id);
+        };
     }
 
     load(id) { return this.types.get(id); }

@@ -33,7 +33,9 @@ For cache 2777, the resulting render inputs matched the existing Python definiti
 
 Pinned TSPS resolves transforms in NpcModelLoader.getModel and calls NpcType.npcTypeHasModel before reading model parts. SceneRaycaster uses the same predicate for picking. The Python_RS worker now calls the matching JavaScript predicate on its resolved definition before any archive 7 lookup. Absent or empty model lists and lists containing any negative ID skip the entire model. Local loader tests cover these cases and successful multipart assembly.
 
-Python still needs the equivalent predicate in three places: browser tick metadata for the resolved type, CacheScenes._npc_render_types for asset endpoints, and NpcModelLoader.get_model_data for server-composed meshes. The tick bridge still owns morph resolution. Browser picking and the raw NPC definition decoder are separate from this loader change.
+The browser now evaluates the resolved form on the main thread from config group 9 and reuses the same archive bytes in its model workers. Cache-enabled sessions advertise this at login. The bridge keeps resolving the observer's morph, and older clients still receive the hidden-model flag. Server-side model builders and compatibility routes use the engine NPC definition's has_model property. The web Python NpcType module has been removed.
+
+All 17,004 cache 2777 definitions agreed on model eligibility, including 2,616 with no drawable model list. Local worker replays used a single 485,038-byte compressed NPC group at startup in both the four-worker shared and single-worker copy paths. Group 9 previously loaded on the first worker NPC model request.
 
 ### Ordinary scenery models
 

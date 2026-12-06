@@ -108,6 +108,10 @@ class NpcTypeData:
     draw_priority: int = 1
 
     @property
+    def has_model(self) -> bool:
+        return bool(self.models) and all(model_id >= 0 for model_id in self.models)
+
+    @property
     def stationary(self) -> bool:
         """Heuristic: NPC has no distinct walk animation → should not
         wander.  Three cases:

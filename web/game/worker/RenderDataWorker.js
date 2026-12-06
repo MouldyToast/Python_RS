@@ -226,7 +226,7 @@ const workerState = {actors, readNpcModel, scenePasses: 0,
     get npcAnimLoader() { return npcAnimLoader; }};
 let npcPoses = new NpcPoseJob(workerState);
 
-function initWorker(cache, instances, textureIds, sequenceGroup) {
+function initWorker(cache, instances, textureIds, configGroups) {
     transparentTextures = new Set(textureIds);
     workerState.transparentTextures = transparentTextures;
     for (const build of mapBuilds.values()) build.abort();
@@ -242,7 +242,7 @@ function initWorker(cache, instances, textureIds, sequenceGroup) {
         return renderMesh(model);
     }, 512);
     const animationLoaders = cache && createCacheAnimationLoaders(cache);
-    const configIndex = cache && new CacheIndex(2, cache[2], {12: sequenceGroup});
+    const configIndex = cache && new CacheIndex(2, cache[2], configGroups);
     const seqTypeLoader = configIndex && ArchiveSeqTypeLoader.fromIndex(configIndex);
     workerState.sceneBuilder = cache?.[5] && new SceneBuilder(new MapFileLoader(new CacheIndex(5, cache[5])), new ArchiveLocTypeLoader(), new LocModelLoader(modelLoader, { ...animationLoaders, seqTypeLoader }));
     npcAnimLoader = new DynamicNpcAnimLoader(animationLoaders, transparentTextures);
@@ -252,7 +252,7 @@ function initWorker(cache, instances, textureIds, sequenceGroup) {
 
 const worker = {
     cancelLoad(id) { mapBuilds.get(id)?.abort(); },
-    initCache(cache, instances, textureIds, sequenceGroup) { initWorker(cache, instances, textureIds, sequenceGroup); },
+    initCache(cache, instances, textureIds, configGroups) { initWorker(cache, instances, textureIds, configGroups); },
     setNpcInstances(instances) { npcInstances = instances; },
 
     async loadNpcPose(payload) {
@@ -407,7 +407,7 @@ self.onmessage = async ({data: {id, operation, payload}}) => {
     try {
         let reply;
         switch (operation) {
-            case "initCache": worker.initCache(payload.cache, payload.npcInstances, payload.transparentTextureIds, payload.sequenceGroup); break;
+            case "initCache": worker.initCache(payload.cache, payload.npcInstances, payload.transparentTextureIds, payload.configGroups); break;
             case "setNpcInstances": worker.setNpcInstances(payload); break;
             case "loadNpcPose": reply = await worker.loadNpcPose(payload); break;
             case "load": {

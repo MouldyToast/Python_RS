@@ -77,7 +77,7 @@ export class RenderDataWorkerPool {
         await Promise.all(this.workers.map(({worker}) => task(worker)));
     }
 
-    initCache(cache, npcInstances = [], transparentTextureIds = [], sequenceGroup) {
+    initCache(cache, npcInstances = [], transparentTextureIds = [], configGroups) {
         this.npcPoseGeneration++;
         for (const cancel of this.npcPoseRequests) cancel();
         this.npcPoseWorkers.clear();
@@ -86,7 +86,7 @@ export class RenderDataWorkerPool {
             job.signal?.removeEventListener("abort", job.cancel);
             job.reject(new DOMException("Cache replaced", "AbortError"));
         }
-        return this.runAll(worker => worker.request("initCache", {cache, npcInstances, transparentTextureIds, sequenceGroup}));
+        return this.runAll(worker => worker.request("initCache", {cache, npcInstances, transparentTextureIds, configGroups}));
     }
 
     setNpcInstances(instances) {

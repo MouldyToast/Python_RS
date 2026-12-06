@@ -12,6 +12,7 @@ import { createCacheAnimationLoaders } from "./rs/model/seq/SeqFrameLoader.js";
 import { Archive } from "./rs/cache/Archive.js";
 import { CacheIndex } from "./rs/cache/CacheIndex.js";
 import { canUseSharedArrayBuffer } from "./game/Caches.js";
+import { ArchiveNpcTypeLoader } from "./rs/config/npctype/NpcTypeLoader.js";
 import { ArchiveSeqTypeLoader } from "./rs/config/seqtype/SeqTypeLoader.js";
 import { createPlayerRenderer } from "./render/player/PlayerRenderer.js";
 import { createPlayerPoseTexture } from "./render/player/PlayerPoseTexture.js";
@@ -184,13 +185,21 @@ let rendererAssets;
 let seqTypeLoader;
 let cacheAnimationLoaders;
 let animationIndices;
-let sequenceGroup;
+let configGroups;
 let startupWorker;
 const startupPrograms = new WeakMap();
 
 function createSceneWorker(signal) {
     const size = Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 3) - 1));
     return RenderDataWorkerPool.create(size, signal);
+}
+
+async function loadConfigGroup(id) {
+    const bytes = await CacheIndex.fetchGroup(2, id);
+    if (!canUseSharedArrayBuffer()) return bytes;
+    const shared = new Uint8Array(new SharedArrayBuffer(bytes.byteLength));
+    shared.set(bytes);
+    return shared;
 }
 
 export async function prepareSceneClient(canvas, report) {
@@ -204,23 +213,23 @@ export async function prepareSceneClient(canvas, report) {
     const gl = canvas.getContext("webgl2", { antialias: true });
     if (!gl) throw new Error("WebGL 2 is unavailable.");
     const worker = createSceneWorker(new AbortController().signal);
-    let program;
+    let program, hasNpcModel;
     try {
         program = makeProgram(gl);
-        const [bytes, indices, assets] = await Promise.all([
-            manifest.source === "cache" ? CacheIndex.fetchGroup(2, 12) : undefined,
+        const [sequenceBytes, npcBytes, indices, assets] = await Promise.all([
+            manifest.source === "cache" ? loadConfigGroup(12) : undefined,
+            manifest.source === "cache" ? loadConfigGroup(9) : undefined,
             manifest.source === "cache" ? readJson("/scene/player/animation-indices.json") : undefined,
             manifest.source === "cache" ? readJson("/scene/renderer-assets.json") : undefined,
         ]);
-        let group = bytes;
-        if (bytes && canUseSharedArrayBuffer()) {
-            group = new Uint8Array(new SharedArrayBuffer(bytes.byteLength));
-            group.set(bytes);
+        const groups = indices && {9: npcBytes, 12: sequenceBytes};
+        const sequences = indices && new ArchiveSeqTypeLoader(Archive.decode(indices[2][12], sequenceBytes));
+        if (indices) {
+            hasNpcModel = ArchiveNpcTypeLoader.modelEligibility(Archive.decode(indices[2][9], npcBytes));
         }
-        const sequences = group && new ArchiveSeqTypeLoader(Archive.decode(indices[2][12], group));
-        await worker.initCache(indices, [], manifest.transparentTextureIds, group);
+        await worker.initCache(indices, [], manifest.transparentTextureIds, groups);
         rendererAssets = assets;
-        sequenceGroup = group;
+        configGroups = groups;
         animationIndices = indices;
         cacheAnimationLoaders = indices && createCacheAnimationLoaders(indices);
         seqTypeLoader = sequences;
@@ -232,7 +241,7 @@ export async function prepareSceneClient(canvas, report) {
     clientManifest = manifest;
     startupWorker = worker;
     startupPrograms.set(gl, program);
-    return seqTypeLoader;
+    return {seqTypeLoader, hasNpcModel};
 }
 
 // Instance destinations can have no terrain group in the map index.
@@ -248,7 +257,7 @@ export async function loadScene(canvas, position, signal, sceneryVars, npcEcs, c
     const z = Math.floor(position.z / 64);
     const manifest = clientManifest;
     const worker = startupWorker ?? createSceneWorker(signal);
-    if (!startupWorker) await worker.initCache(animationIndices, [], manifest.transparentTextureIds, sequenceGroup);
+    if (!startupWorker) await worker.initCache(animationIndices, [], manifest.transparentTextureIds, configGroups);
     startupWorker = undefined;
     async function readSquare(mx, mz, required = false, requestSignal) {
         const entry = manifest.squares?.[`${mx},${mz}`];

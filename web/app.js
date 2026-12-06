@@ -52,7 +52,7 @@ function renderItems(list, entries, onGround) {
 let connection;
 let returnToTitle = false;
 let pendingScene;
-let startupSequences;
+let startupAssets;
 let currentScene;
 let sceneKey;
 let currentPosition;
@@ -81,7 +81,7 @@ const clientLoading = document.querySelector("#client-loading");
 async function prepareClient() {
     try {
         await login.ready;
-        startupSequences = await prepareSceneClient(canvas, (step, message) => {
+        startupAssets = await prepareSceneClient(canvas, (step, message) => {
             loadingProgress.value = step;
             loadingStatus.textContent = message;
         });
@@ -171,7 +171,8 @@ function startLogin(credentials, remember) {
     returnToTitle = false;
     sceneFailure = "";
     const socket = sendLogin(credentials, {
-        hasSequenceArchive: !!startupSequences,
+        hasSequenceArchive: !!startupAssets?.seqTypeLoader,
+        hasNpcArchive: !!startupAssets?.hasNpcModel,
         onMessage: message => handleGameMessage(message, remember),
         onStatus: login.setStatus,
         onClose: failure => closeSession(socket, failure),
@@ -189,6 +190,7 @@ function handleGameMessage(message, remember) {
     switch (message.type) {
         case "login_ok":
             osrsClient = new OsrsClient();
+            osrsClient.npcEcs.hasNpcModel = startupAssets?.hasNpcModel;
             saveRememberedUsername(message.username, remember);
             character.textContent = message.username;
             walking = message.walking === true;
@@ -211,7 +213,7 @@ function handleGameMessage(message, remember) {
                 currentScene?.updatePlayers(visiblePlayers, receivedAt);
             }
             const npcEcs = osrsClient.npcEcs;
-            npcEcs.seqTypeLoader = startupSequences ?? currentScene?.seqTypeLoader;
+            npcEcs.seqTypeLoader = startupAssets?.seqTypeLoader ?? currentScene?.seqTypeLoader;
             for (const [id, definition] of Object.entries(message.npcSequences ?? {})) {
                 npcEcs.seqTypes.set(Number(id), definition);
             }

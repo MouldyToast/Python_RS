@@ -58,7 +58,7 @@ export class NpcEcs {
             if (!state || state.baseType !== entry.baseType) continue;
             const actor = { ...state, ...entry, id, interactionIndex: state.interactionIndex,
                 worldViewId: state.worldViewId, assetType: entry.assetType, footprintSize: entry.footprintSize,
-                hasModel: entry.hasModel, drawPriority: entry.drawPriority, action: state.action,
+                hasModel: entry.hasModel ?? this.hasNpcModel?.(entry.type), drawPriority: entry.drawPriority, action: state.action,
                 turnSpeed: entry.turnSpeed ?? state.turnSpeed,
                 movementSet: this.movementSets.get(String(entry.assetType ?? entry.type)),
                 seqTypes: this.seqTypes };

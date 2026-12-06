@@ -1,12 +1,11 @@
 """Build the merged, recoloured and retextured NPC bind model before animation."""
 
-from .NpcType import npc_type_has_model
 from web.export_scene import load_mesh
 from web.player_model import merge_player_meshes, recolor_mesh, retexture_mesh
 
 
 def get_model_data(cache, npc, *, include_skins=False):
-    if not npc_type_has_model(npc):
+    if npc is None or not npc.has_model:
         return None
     parts = []
     for model_id in npc.models:

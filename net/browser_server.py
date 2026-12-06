@@ -28,7 +28,6 @@ from api.combat.combat_commons.bas_anim_data import resolve_bas
 from config import CURRENT_REVISION, RSPROX_HOME
 from engine.game.inv import INV_INVENTORY
 from engine.game.zone_updates import zone_key
-from web.rs.config.npctype.NpcType import npc_type_has_model
 from net.worldentity_info import tracked_world_views
 from net.player_info import PlayerInfoState
 from net.native_client_r243 import LoginRejected, NativeClientR243, npc_build_base
@@ -294,7 +293,7 @@ def browser_npc_slots(session, game, views):
 
 
 async def relay_ticks(ws, native, session=None, game=None, selectors=None, previous_vars=None, npc_sequence=None,
-                      *, has_sequence_archive=False):
+                      *, has_sequence_archive=False, has_npc_archive=False):
     """Drain native output and let the page show a live server connection."""
     tick = 0
     world = level = 0
@@ -373,7 +372,7 @@ async def relay_ticks(ws, native, session=None, game=None, selectors=None, previ
                                  "isClipped": npc_type.is_clipped}
                         if base_type.footprint_size >= 0:
                             entry["footprintSize"] = base_type.footprint_size
-                        if not npc_type_has_model(npc_type):
+                        if not has_npc_archive and not npc_type.has_model:
                             entry["hasModel"] = False
                         if npc_type.draw_priority != 1:
                             entry["drawPriority"] = npc_type.draw_priority
@@ -436,7 +435,7 @@ async def authenticate(ws, upstream_port, modulus):
     if not password or not password.isprintable():
         raise ValueError("Enter a valid password.")
     native = await NativeClientR243.connect("127.0.0.1", upstream_port, modulus, username, password)
-    return native, username, message.get("hasSequenceArchive") is True
+    return native, username, message.get("hasSequenceArchive") is True, message.get("hasNpcArchive") is True
 
 
 async def relay_input(ws, native, session, game):
@@ -474,7 +473,7 @@ async def handle_browser(ws, upstream_port, modulus, game=None, selectors=None, 
     try:
         await send(ws, "welcome", protocol=1, revision=CURRENT_REVISION)
         try:
-            native, username, has_sequence_archive = await authenticate(ws, upstream_port, modulus)
+            native, username, has_sequence_archive, has_npc_archive = await authenticate(ws, upstream_port, modulus)
             x, z, level = await asyncio.wait_for(native.initial_position(), 10)
         except LoginRejected as exc:
             await send(ws, "login_error", message=LOGIN_ERRORS.get(exc.code, f"Game login failed ({exc.code})."))
@@ -497,7 +496,7 @@ async def handle_browser(ws, upstream_port, modulus, game=None, selectors=None, 
         await send(ws, "login_ok", username=username, position=position,
                    walking=session is not None, sceneryVars=initial_vars)
         tasks = {asyncio.create_task(relay_ticks(ws, native, session, game, selectors, initial_vars, npc_sequence,
-                                                     has_sequence_archive=has_sequence_archive)),
+                                                     has_sequence_archive=has_sequence_archive, has_npc_archive=has_npc_archive)),
                  asyncio.create_task(relay_input(ws, native, session, game))}
         done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
         for task in done:
@@ -755,7 +754,7 @@ class CacheScenes:
 
     def _npc_render_types(self, type_id, parent_id=None):
         npc = self.npc_types.get(type_id)
-        if not npc_type_has_model(npc):
+        if npc is None or not npc.has_model:
             return None, None
         if parent_id is None:
             return npc, npc

@@ -228,7 +228,7 @@ assert.equal(client.clientState.instanceTemplateChunks, null);
         form.models = [8]
         form.footprint_size = 42
         fallback = decode_npc(3, bytes([111, 0]))
-        fallback.models = [9]
+        fallback.models = [9, -1]
         fallback.ready_anim = 11
 
         def world_npc(_):
@@ -248,15 +248,17 @@ assert.equal(client.clientState.instanceTemplateChunks, null);
             ]))
             sequence = Mock(side_effect=lambda i: {"id": i})
             await relay_ticks(socket, native, session, game, npc_sequence=sequence,
-                              has_sequence_archive=has_archive)
+                              has_sequence_archive=has_archive, has_npc_archive=has_archive)
             _, selected, hidden, default = (json.loads(call.args[0]) for call in socket.send.await_args_list)
             self.assertEqual(selected["npcMovementSets"]["2-1"], {"idle": 10})
             self.assertEqual(default["npcMovementSets"]["3"], {"idle": 11})
             if has_archive:
+                self.assertNotIn("hasModel", default["npcs"][0])
                 sequence.assert_not_called()
                 for payload in (selected, hidden, default):
                     self.assertNotIn("npcSequences", payload)
             else:
+                self.assertIs(default["npcs"][0]["hasModel"], False)
                 self.assertEqual(set(selected["npcSequences"]), {"10", "600"})
                 self.assertEqual(set(default["npcSequences"]), {"11"})
 
@@ -276,7 +278,7 @@ assert.equal(client.clientState.instanceTemplateChunks, null);
         scenes = CacheScenes.__new__(CacheScenes)
         scenes.npc_types = game.npc_world.npc_types
         self.assertEqual(scenes._npc_render_types(2, 1), (form, parent))
-        self.assertEqual(scenes._npc_render_types(3), (fallback, fallback))
+        self.assertEqual(scenes._npc_render_types(3), (None, None))
         self.assertEqual(scenes._npc_render_types(3, 1), (None, None))
 
     async def test_two_observer_morph_preserves_in_flight_npc_path(self):
