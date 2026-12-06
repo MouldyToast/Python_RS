@@ -144,7 +144,7 @@ async def observe(route):
                 eligibility.selection = {linked: npcs.size, losingNpcs};
             }
             """ + token)
-        token = "const center = (npc.size - 1) / 2;"
+        token = "const at = actorPosition(npc, now);"
         source = instrument(source, token, """
             const ownerProbe = window.poseProbe;
             if (ownerProbe?.crossSquare && ownerProbe.slot === npc.id) {
@@ -188,7 +188,11 @@ async def observe(route):
             }
             """)
         token = "function drawGroundedPose(layout, start = 0, end = count, painter)"
-        source = instrument(source, token, "let measuredPhase, measuredBuffer; " + token)
+        source = instrument(source, token + " {", "let measuredPhase, measuredBuffer; " + token + """ {
+            const culling = window.actorBackFaceCulling ??= {};
+            const kind = npcMesh ? "npc" : "player";
+            culling[kind] = (culling[kind] ?? true) && gl.isEnabled(gl.CULL_FACE);
+            """)
         token = "drawPose(layouts.get(action.buffer), action.buffer);"
         source = instrument(source, token, 'if (action.bytes) measuredPhase = "combat"; ' + token)
         token = "drawPose(layouts.get(pose), pose);"
@@ -387,6 +391,10 @@ async def profile(args):
                     if not pair:
                         misses.append("paired combat")
                     print(f"paired combat exact visible frames: {pair}", flush=True)
+                culling = await page.evaluate("window.actorBackFaceCulling")
+                if culling != {"player": True, "npc": True}:
+                    raise RuntimeError(f"Expected back-face culling for player and NPC draws, saw {culling}")
+                print("Back-face culling active for player and NPC draws", flush=True)
                 await browser.close()
                 if misses:
                     raise RuntimeError("Missing visible pose for " + ", ".join(misses))
