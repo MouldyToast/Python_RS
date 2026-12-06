@@ -27,10 +27,18 @@ async def observe(route):
         source = instrument(source, marker, marker + """
             if (window.squareProbe?.start !== undefined) window.squareProbe.shown = performance.now();
         """)
+    elif route.request.url.endswith("/scene_streaming.js"):
+        marker = "initialWindow.resolve(true);"
+        source = instrument(source, marker, marker + """
+            const p = window.squareProbe;
+            if (p?.start !== undefined) p.foregroundReady = performance.now();
+        """)
     else:
         marker = "streaming.setMesh(key, square);"
         source = instrument(source, marker, marker + """
             const p = window.squareProbe;
+            if (p?.start !== undefined && document.querySelector("#session").hidden)
+                (p.squares ??= []).push([key, Math.round(performance.now() - p.start)]);
             if (p?.start !== undefined && key === p.key) p.installed ??= performance.now();
         """)
         marker = "if (!terrain.has(key)) continue;\n            for (const { template: mesh"
@@ -96,7 +104,7 @@ async def profile(args):
                             break
                         except Exception:
                             await asyncio.sleep(0.3)
-                for module in ("app", "scene"):
+                for module in ("app", "scene", "scene_streaming"):
                     await page.route(f"**/{module}.js", observe)
                 await page.goto(url)
                 await page.locator("#play").click(timeout=90000)
@@ -119,7 +127,8 @@ async def profile(args):
                     finally:
                         record = await page.evaluate("window.squareProbe")
                         stages = {k: round(record[k] - record["start"]) if k in record else None
-                                  for k in ("installed", "ready", "shown", "static", "animated")}
+                                  for k in ("installed", "ready", "foregroundReady", "shown", "static", "animated")}
+                        stages["squares"] = record.get("squares", [])
                         print(phase, json.dumps(stages), flush=True)
                 await browser.close()
         finally:

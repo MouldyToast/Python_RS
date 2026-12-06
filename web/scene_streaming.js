@@ -4,6 +4,33 @@ const MAX_TERRAIN_BYTES = 128 * 1024 * 1024;
 // TSPS gates the initial scene on the near view, plus one 8-tile chunk of padding.
 const INITIAL_VIEW_RANGE = 25 + 8;
 
+// MapManager.deferFailedMapLoad backs off transient worker failures per map.
+export async function loadMap(request, signal) {
+    let delay = 250;
+    for (;;) {
+        signal.throwIfAborted();
+        try {
+            return await request();
+        } catch (error) {
+            signal.throwIfAborted();
+            if (error.name === "AbortError") throw error;
+            console.warn("Retrying map worker request", error);
+            await new Promise((resolve, reject) => {
+                const cancel = () => {
+                    clearTimeout(timer);
+                    reject(signal.reason);
+                };
+                const timer = setTimeout(() => {
+                    signal.removeEventListener("abort", cancel);
+                    resolve();
+                }, delay);
+                signal.addEventListener("abort", cancel, { once: true });
+            });
+            delay = Math.min(5000, delay * 2);
+        }
+    }
+}
+
 function windowSquares(x, z) {
     const mx = x >> 6, mz = z >> 6;
     const candidates = [];
@@ -18,10 +45,10 @@ function windowSquares(x, z) {
     return candidates.sort((a, b) => a.distance - b.distance || a.offset - b.offset);
 }
 
-async function readWindow(candidates, readSquare, loaded, signal) {
+async function readWindow(candidates, readSquare, loaded, signal, foreground) {
     const squares = await Promise.all(candidates.map(({ mx, mz }) =>
         loaded.get(`${mx},${mz}`) ?? readSquare(mx, mz, false, signal).catch(error => {
-            if (error.name === "AbortError") throw error;
+            if (foreground || error.name === "AbortError") throw error;
             console.warn(`Map square ${mx},${mz} could not be loaded`, error);
             return undefined;
         })));
@@ -36,10 +63,11 @@ export function createSceneStreaming(center, { signal, parallelism, readSquare, 
     const terrain = new Map();
     let terrainBytes = 0;
     let windowKey;
+    let initialForeground;
     let windowRequest = 0;
     let pendingWindow;
     let preparingWindow = false;
-    let windowFetch;
+    let windowController;
     let disposed = false;
     const initialWindow = Promise.withResolvers();
     let initialReady = false;
@@ -62,25 +90,21 @@ export function createSceneStreaming(center, { signal, parallelism, readSquare, 
         }
     }
 
-    async function download(candidates) {
-        windowFetch = new AbortController();
-        try {
-            return await readWindow(candidates, readSquare, recentSquares, windowFetch.signal);
-        } finally {
-            windowFetch = undefined;
-        }
+    function download(candidates, foreground = false) {
+        return readWindow(candidates, readSquare, recentSquares, AbortSignal.any([signal, windowController.signal]), foreground);
     }
 
     async function buildWindow(incoming, current) {
         for (const [key, scene] of incoming) retainSquare(key, scene);
         squares = new Map([...activeSquares, ...incoming]);
         trimSquareCache(squares);
+        const windowSignal = AbortSignal.any([signal, windowController.signal]);
         const queue = incoming.entries();
         const builds = Array.from({ length: Math.min(parallelism, incoming.size) }, async () => {
             while (current()) {
                 const { value, done } = queue.next();
                 if (done) return;
-                await installSquare(...value, current);
+                await installSquare(...value, current, windowSignal);
                 if (current()) onDraw();
             }
         });
@@ -102,11 +126,12 @@ export function createSceneStreaming(center, { signal, parallelism, readSquare, 
                 const { x, z, key, request } = pendingWindow;
                 pendingWindow = undefined;
                 const current = () => !disposed && !signal.aborted && request === windowRequest;
+                windowController = new AbortController();
                 const candidates = windowSquares(x, z);
                 try {
                     const foreground = initialReady ? candidates
                         : candidates.filter(square => square.distance <= INITIAL_VIEW_RANGE);
-                    const incoming = await download(foreground);
+                    const incoming = await download(foreground, !initialReady);
                     if (!current()) continue;
                     if (!incoming.has(key)) {
                         throw new Error("The player's map square is unavailable.");
@@ -127,7 +152,7 @@ export function createSceneStreaming(center, { signal, parallelism, readSquare, 
                     if (current()) {
                         trimSquareCache(squares);
                         windowKey = undefined;
-                        initialWindow.resolve(terrain.has(key));
+                        initialWindow.resolve(false);
                         console.warn("Could not load neighboring map squares", error);
                     }
                 }
@@ -140,10 +165,14 @@ export function createSceneStreaming(center, { signal, parallelism, readSquare, 
     function streamWindow(next, refresh = false) {
         const mx = next.x >> 6, mz = next.z >> 6;
         const key = `${mx},${mz}`;
-        if (!refresh && key === windowKey) return;
+        const foreground = !initialReady && windowSquares(next.x, next.z)
+            .filter(square => square.distance <= INITIAL_VIEW_RANGE)
+            .map(({ mx, mz }) => `${mx},${mz}`).sort().join("|");
+        if (!refresh && key === windowKey && (initialReady || foreground === initialForeground)) return;
+        initialForeground = foreground;
         windowKey = key;
         pendingWindow = { x: next.x, z: next.z, key, request: ++windowRequest };
-        windowFetch?.abort();
+        windowController?.abort();
         void prepareWindows();
     }
 
@@ -168,7 +197,7 @@ export function createSceneStreaming(center, { signal, parallelism, readSquare, 
         dispose() {
             disposed = true;
             initialWindow.resolve(false);
-            windowFetch?.abort();
+            windowController?.abort();
             pendingWindow = undefined;
             for (const mesh of terrain.values()) releaseMesh(mesh);
             terrain.clear();

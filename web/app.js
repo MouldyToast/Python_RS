@@ -63,7 +63,6 @@ const npcDecoder = new NpcUpdateDecoder();
 let npcEcs = new NpcEcs();
 let sceneryVars = {};
 let walking = false;
-let hasInitialNpcs = false;
 let enteringScene;
 let sceneFailure;
 
@@ -102,7 +101,7 @@ void prepareClient();
 async function enterWhenReady() {
     const scene = currentScene;
     const socket = connection;
-    if (!session.hidden || !hasInitialNpcs || !scene || enteringScene === scene) return;
+    if (!session.hidden || !scene || enteringScene === scene) return;
     enteringScene = scene;
     const ready = await scene.waitForInitialWorld();
     if (connection !== socket || currentScene !== scene || socket.readyState !== WebSocket.OPEN) return;
@@ -199,7 +198,6 @@ function handleGameMessage(message, remember) {
             renderItems(groundItems, [], true);
             renderItems(backpack, [], false);
             ticks.textContent = "0";
-            hasInitialNpcs = !walking;
             login.setStatus("Entering the world…");
             void showPosition(message.position);
             break;
@@ -239,9 +237,7 @@ function handleGameMessage(message, remember) {
                     actors.set(npc.id, moveNpc(visibleNpcs.get(npc.id), npc, receivedAt));
                 }
                 visibleNpcs = actors;
-                hasInitialNpcs = true;
                 currentScene?.updateNpcs(visibleNpcs, receivedAt);
-                void enterWhenReady();
             }
             if (message.sceneryVars) {
                 sceneryVars = message.sceneryVars;
@@ -270,7 +266,6 @@ function closeSession(socket, failure) {
     sceneryVars = {};
     sceneKey = undefined;
     walking = false;
-    hasInitialNpcs = false;
     enteringScene = undefined;
     session.hidden = true;
     if (returnToTitle) login.show("title");

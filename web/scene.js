@@ -19,7 +19,7 @@ import {
 import { createNpcPoseCache, npcPoseFallback } from "./render/npc/AsyncNpcPoseCache.js";
 import { actorGeometry, resolveScenery, squareHeight } from "./scene_geometry.js";
 import { sceneWorkerPool } from "./scene_worker_pool.js";
-import { createSceneStreaming } from "./scene_streaming.js";
+import { createSceneStreaming, loadMap } from "./scene_streaming.js";
 import { cameraView, installOrbit, PROJECTION_DEPTH_OFFSET } from "./camera.js";
 
 const TERRAIN_UPLOAD_FLOATS = 1024 * 1024;
@@ -231,7 +231,7 @@ export async function loadScene(canvas, position, signal, sceneryVars = {}) {
             return undefined;
         }
         const url = fromCache ? `/scene/${mx}/${mz}.json` : `/scene/${entry.file}`;
-        const scene = await worker.request("square", { url, required }, requestSignal);
+        const scene = await loadMap(() => worker.request("square", { url, required }, requestSignal), requestSignal);
         if (!scene) return undefined;
         if (scene.schema !== 5 || scene.revision !== 243 || scene.size !== 64 ||
             scene.square?.[0] !== mx || scene.square?.[1] !== mz) {
@@ -522,7 +522,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
         }
     }
 
-    async function installSquare(key, scene, current) {
+    async function installSquare(key, scene, current, windowSignal) {
         const [mx, mz] = scene.square;
         const x = mx * 64, z = mz * 64;
         const neighbors = [[1, 0], [0, 1], [1, 1], [-1, 0], [0, -1], [-1, 1], [1, -1], [-1, -1]]
@@ -571,19 +571,19 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
             if (template && !template.buffer && !template.loading && !template.missing &&
                 !(template.retryAt > performance.now())) npcTypes.push(instances[0].type);
         }
-        const built = worker.request("terrain", {
+        const built = loadMap(() => worker.request("terrain", {
             scene: { square: scene.square, planes, types: scene.types, models: scene.models, normalBorders },
             level, layers: nextLayers, heights, heightMapSquares, textures, textureSize, scrollingLayers, npcTypes,
-        });
-        for (const type of npcTypes) {
+        }), windowSignal);
+        const staticFrames = npcTypes.map(type => {
             const entry = npcMeshes.get(type);
             entry.loading = true;
             loadingNpcModels++;
-            void loadNpc(type, entry, built.then(square => square.npcModels.get(type)));
-        }
+            return loadNpc(type, entry, built.then(square => square.npcModels.get(type)));
+        });
         const { geometry, floor, bounds, opaqueEnd, translucentLocations, animatedLocations, scrollBounds,
             heightMapTextureData, textures: decoded } = await built;
-        await uploadMaterials(decoded, scene.textureScrolls, current);
+        await Promise.all([uploadMaterials(decoded, scene.textureScrolls, current), ...staticFrames]);
         await nextUpload();
         if (!current()) return;
 
@@ -698,7 +698,6 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
     const npcMeshes = new Map();
     let nextNpcActor = 0;
     let loadingNpcModels = 0;
-    let initialWindowBuilt = false;
     const shownNpcPoses = new Map();
     const completedNpcPoses = new WeakMap();
     const npcPoses = createNpcPoseCache({
@@ -907,9 +906,6 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
         }
     }
 
-    const initialNpcs = Promise.withResolvers();
-    let initialNpcTypes;
-
     function getSquareNpcBundles(scene) {
         let bundles = npcBundles.get(scene);
         if (!bundles) {
@@ -924,15 +920,6 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
         for (const [key, scene] of streaming.squares) {
             if (terrain.has(key)) yield* getSquareNpcBundles(scene);
         }
-    }
-
-    function checkInitialNpcModels() {
-        if (!initialNpcTypes || !initialWindowBuilt) return;
-        for (const { template, instances } of installedNpcBundles()) {
-            if (!initialNpcTypes.has(instances[0].type)) continue;
-            if (!template.buffer && !template.missing && !template.retryAt) return;
-        }
-        initialNpcs.resolve();
     }
 
     function loadVisibleNpcModels(now = performance.now()) {
@@ -979,7 +966,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
                 if (!current()) return;
             }
             entry.animationReady = model.animated;
-            await nextUpload(visibleNpcTypes.has(type));
+            if (!built) await nextUpload(visibleNpcTypes.has(type));
             if (!current()) return;
             entry.buffer = gl.createBuffer();
             const { geometry, opaqueEnd } = frame;
@@ -990,7 +977,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
             uploadActor(entry.buffer, geometry);
             scheduleDraw();
         } catch (error) {
-            if (current()) {
+            if (current() && error.name !== "AbortError") {
                 if (entry.buffer) {
                     releaseBuffer(entry.buffer);
                     entry.buffer = undefined;
@@ -1001,7 +988,6 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
         } finally {
             entry.loading = false;
             loadingNpcModels--;
-            checkInitialNpcModels();
             if (!current()) forgetActor(entry.actor);
             loadVisibleNpcModels();
         }
@@ -1183,18 +1169,9 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
     observer.observe(canvas);
     playerRenderer.update(local, players);
     streamWindow(position);
-    void streaming.initialWindowReady.then(() => {
-        initialWindowBuilt = true;
-        checkInitialNpcModels();
-        loadVisibleNpcModels();
-    });
-
     return {
         waitForInitialWorld() {
-            initialNpcTypes ??= new Set(visibleNpcTypes);
-            checkInitialNpcModels();
-            return Promise.all([streaming.initialWindowReady, initialNpcs.promise])
-                .then(([terrainReady]) => terrainReady);
+            return streaming.initialWindowReady;
         },
         covers(next) {
             return next.level === level;
@@ -1265,7 +1242,6 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
                 releaseNpc(entry);
                 npcMeshes.delete(type);
             }
-            checkInitialNpcModels();
             if (changed) scheduleDraw();
             loadVisibleNpcModels();
         },
@@ -1290,7 +1266,6 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
         },
         dispose() {
             disposed = true;
-            initialNpcs.resolve();
             worker.dispose();
             uploads.dispose();
             controls.dispose();

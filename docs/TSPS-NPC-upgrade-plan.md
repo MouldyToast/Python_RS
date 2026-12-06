@@ -66,7 +66,13 @@ On cache 2777 with Chromium and SwiftShader, one run measured the following inte
 
 A repeat cold login installed the target square at 1771 ms, dismissed the loading overlay at 15006 ms and submitted the visible animated cow at 15470 ms. The target square alone does not release the loading overlay. These timings include software rendering and the instrumented browser. They do not isolate the cost of other foreground squares, NPC uploads or the server.
 
-**Resume with the cold-login readiness gap.** Measure the individual foreground squares and `initialNpcs` completion against overlay dismissal. Compare the foreground set and readiness condition with pinned TSPS `MapManager.isSceneReady` and its map-loading regression before changing the gate. Player follow-ups include masked action playback during movement and observer checks with the weapon still equipped during locomotion.
+**Cold-login readiness corrected.** On the instrumented parent revision, square (50,50) installed at 2656 ms. The other three required Lumbridge squares finished by 7122 ms; the foreground window was ready at 7134 ms. `checkInitialNpcModels` continued scanning installed squares for models of types present in the initial observer snapshot. The NPC promise released the overlay at 15993 ms, another 8859 ms later. A second baseline run identified successive blocking types 3017, 3105, 2813, 2814, 3218 and finally 3217. The exact timing varies between runs.
+
+Pinned TSPS `MapManager.isSceneReady` checks the current committed grid and its required drawable squares. The ordinary SD near footprint here is 25 tiles plus one chunk. A known-invalid square is exempt, and a failed load is deferred. `WebGLMapSquare.canRender` has zero frame delay after installation. Static NPC geometry returned with a map is part of installation. Later NPC updates do not introduce a second scene-wide barrier.
+
+Python_RS now includes the square worker's static NPC frames in that square's installation, and releases login when the current foreground window finishes. Late NPCs continue loading through the observer path. In a revised Chromium run, the player square installed at 2514 ms and the overlay cleared at 7388 ms, the same measured millisecond as foreground readiness. The cow passed a visible animation query at 7811 ms. Entry into Varrock and the same-session revisit also produced visible animation.
+
+**Resume with player and NPC draw parity.** Player follow-ups include masked action playback during movement and observer checks with the weapon still equipped during locomotion. NPC follow-ups include observer-specific morphs and textured idle-to-attack transitions.
 
 ### Start before login: cache and renderer preparation
 

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { sceneUploadQueue } from "../web/scene.js";
-import { createSceneStreaming } from "../web/scene_streaming.js";
+import { createSceneStreaming, loadMap } from "../web/scene_streaming.js";
 import { sceneWorkerPool } from "../web/scene_worker_pool.js";
 
 test("a new map window aborts obsolete downloads and installs the latest window", async () => {
@@ -192,4 +192,58 @@ test("two poses can run concurrently for one actor while additional poses report
     await Promise.all([first, second]);
     assert.deepEqual(jobs, [["npc-poses"], ["npc-poses"], ["npc"], ["npc"]]);
     pool.dispose();
+});
+
+test("a failed required neighbor keeps a resident player square from satisfying login", async t => {
+    t.mock.method(console, "warn", () => {});
+    const streaming = createSceneStreaming({ square: [50, 50] }, {
+        signal: new AbortController().signal,
+        parallelism: 2,
+        async readSquare(mx, mz) { return {square: [mx, mz]}; },
+        async installSquare(key) {
+            if (key === "49,50") throw new Error("GPU upload failed");
+            streaming.setMesh(key, {bytes: 0});
+        },
+        releaseMesh() {}, onDraw() {},
+    });
+    streaming.streamWindow({x: 3208, z: 3208});
+    assert.equal(await streaming.initialWindowReady, false);
+    assert.ok(streaming.terrain.has("50,50"));
+    streaming.dispose();
+});
+
+test("moving inside the start square updates the near group while login is pending", async () => {
+    const blocked = [];
+    const streaming = createSceneStreaming({ square: [50, 50] }, {
+        signal: new AbortController().signal, parallelism: 2,
+        async readSquare(mx, mz, required, signal) {
+            if (mx === 49) {
+                blocked.push(signal);
+                await new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason)));
+            }
+            return {square: [mx, mz]};
+        },
+        async installSquare() {}, releaseMesh() {}, onDraw() {},
+    });
+    streaming.streamWindow({x: 3208, z: 3208});
+    const previous = [...blocked];
+    streaming.streamWindow({x: 3256, z: 3208});
+    assert.ok(previous.length && previous.every(signal => signal.aborted));
+    assert.equal(await streaming.initialWindowReady, true);
+    streaming.dispose();
+});
+
+test("map worker errors retry and obsolete windows cancel deferred work", async t => {
+    t.mock.method(console, "warn", () => {});
+    let attempts = 0;
+    const controller = new AbortController();
+    assert.equal(await loadMap(async () => {
+        if (!attempts++) throw new Error("Temporary worker failure");
+        return "built";
+    }, controller.signal), "built");
+    assert.equal(attempts, 2);
+    const pending = loadMap(async () => { throw new Error("Temporary worker failure"); }, controller.signal);
+    await Promise.resolve();
+    controller.abort();
+    await assert.rejects(pending, {name: "AbortError"});
 });
