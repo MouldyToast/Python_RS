@@ -136,22 +136,25 @@ def capture_tile(page, output, name, tile):
     result = page.evaluate("""range => {
         const frames = [null, range, null].map(window.captureTile);
         const canvas = document.querySelector("#map") ?? document.querySelector("canvas");
-        let count=0, left=canvas.width, top=canvas.height, right=-1, bottom=-1;
+        let count=0, nearWhite=0, left=canvas.width, top=canvas.height, right=-1, bottom=-1;
         for (let i=0; i<frames[0].pixels.length; i+=4) {
             const pixel = frames[0].pixels.subarray(i,i+4);
             if (pixel.some((v,j)=>v!==frames[2].pixels[i+j])) throw Error('restore mismatch');
             if (pixel.every((v,j)=>v===frames[1].pixels[i+j])) continue;
             const x=(i/4)%canvas.width, y=canvas.height-1-Math.floor(i/4/canvas.width);
+            if (pixel[0] >= 220 && pixel[1] >= 220 && pixel[2] >= 220) nearWhite++;
             count++; left=Math.min(left,x); top=Math.min(top,y);
             right=Math.max(right,x); bottom=Math.max(bottom,y);
         }
-        return {urls:frames.map(f=>f.url), count, bounds:[left,top,right,bottom], attributes:window.terrainDrawState};
+        return {urls:frames.map(f=>f.url), count, nearWhite, bounds:[left,top,right,bottom], attributes:window.terrainDrawState};
     }""", tile_range)
     for state, url in zip(("drawn", "suppressed", "restored"), result.pop("urls")):
         image = base64.b64decode(url.split(",")[1])
         (output / f"{name}-{state}.png").write_bytes(image)
         if state == "drawn":
             result["sha256"] = sha256(image).hexdigest()
+    if name == "ordinary" and result["nearWhite"]:
+        raise AssertionError(f"Grass fixture has {result['nearWhite']} near-white pixels")
     if not result["count"]:
         raise RuntimeError("Suppressing the tile did not change the frame")
     timing = page.evaluate("timeDraw()")
