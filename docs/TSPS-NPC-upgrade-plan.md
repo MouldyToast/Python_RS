@@ -4,10 +4,16 @@ Use revision **243** and cache **2777**. Trace the caller and callee in pinned T
 
 ## In progress — instance scenes and NPC ownership
 
-**Next change.** Audit `web/cache_mesh.py` against the native worker model loader and pinned TSPS ModelData. Trace its live callers and compare geometry, UVs, skins, weights, priorities and alpha before switching a consumer. Resume NPC overhead speech and interaction options after the asset migration.
+**Next change.** Trace the remaining Python NPC definition consumers in `web/rs/config/npctype/NpcType.py` against pinned TSPS before migrating the next caller. Resume NPC overhead speech and interaction options after the asset migration.
 
 - [ ] Extend static submission beyond opaque untextured faces of shape 10. Cover textured and translucent batches, other shapes, wall offsets and bridge visibility.
 - [ ] Complete destination overrides, dynamic location updates, floor collision and bridge linking. Check upper-plane surfaces, cutouts, picking, culling and footprints.
+
+### Ordinary scenery models
+
+For live squares, SceneBuilder.build returns model IDs alongside placements. RenderDataWorker obtains archive 7 file 0 via IndexModelLoader.getModel and ModelData.decode, the same decoder used by the native actor and instance location loaders. ModelData.renderMesh preserves the original vertex indices for ordinary scenery. The worker passes those meshes to the existing square geometry pipeline. The expanded square format remains available for offline export. Python still reads meshes for scenery shadows, texture selection, scenery animation and server-composed actors.
+
+On cache 2777, all 357 models in square (50,50) and three additional models matched the Python scenery geometry, texture mapping indices, priorities, opacity and visibility fields. Model 62931 also matched the Python bone indices and weights on all 364 vertices. Chromium submitted the ordinary tile at (3212,3202) before and after instance replacement. Suppressing its six indices changed 169 pixels both times. The visible-draw probe also checks the indexed square request and raw model 1610 read during ordinary installation.
 
 ### Player corner movement
 

@@ -371,7 +371,7 @@ class SceneBuilder:
                 texture_scrolls[texture_id] = scroll
         return used_textures, texture_scrolls
 
-    def build(self, cache, mx, mz):
+    def build(self, cache, mx, mz, *, indexed_models=False):
         if len(self.meshes) > 2048:
             self.meshes.clear()
         if len(self.loc_types) > 8192:
@@ -436,6 +436,9 @@ class SceneBuilder:
                   "types": used_types, "textureSize": TEXTURE_SIZE, "textures": used_textures,
                   "textureScrolls": texture_scrolls, "textureIds": sorted(self.texture_defs),
                   "avatar": self.avatar}
+        if indexed_models:
+            square["modelIds"] = sorted(used_meshes)
+            del square["models"]
         data = json.dumps(square, separators=(",", ":")).encode()
         return data
 

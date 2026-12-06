@@ -6,6 +6,7 @@ import { MapFileLoader } from "../../rs/map/MapFileLoader.js";
 import { runWithSparseRetry } from "./SparseRetry.js";
 import { NpcPoseJob } from "./NpcPoseJob.js";
 import { CacheIndex, GroupCache } from "../../rs/cache/CacheIndex.js";
+import { renderMesh } from "../../rs/model/ModelData.js";
 import { IndexModelLoader } from "../../rs/model/ModelLoader.js";
 import { NpcModelLoader } from "../../rs/config/npctype/NpcModelLoader.js";
 import { createCacheAnimationLoaders } from "../../rs/model/seq/SeqFrameLoader.js";
@@ -71,7 +72,7 @@ function decodePose(pose, encoding) {
 
 let npcAnimLoader = new DynamicNpcAnimLoader();
 
-let npcModelLoader;
+let npcModelLoader, squareModels;
 let transparentTextures = new Set();
 let actorTextures;
 
@@ -233,6 +234,11 @@ function initWorker(cache, instances, textureIds) {
     sceneryTracks.clear();
     npcInstances = instances;
     const modelLoader = cache && new IndexModelLoader(new CacheIndex(7, cache[7]));
+    squareModels = cache && new GroupCache(async id => {
+        const model = await modelLoader.getModel(id);
+        if (!model) throw new Error("Missing square model " + id);
+        return renderMesh(model);
+    }, 512);
     const animationLoaders = cache && createCacheAnimationLoaders(cache);
     const seqTypeLoader = new GroupCache(async id => {
         const response = await fetch(`/scene/player/seq/${id}.json`);
@@ -362,8 +368,30 @@ const worker = {
 
             try {
                 const response = await fetch(url, { signal: signal });
-                if (response.ok) result = await response.json();
-                else if (required || response.status !== 404) throw new Error("Scene assets are unavailable.");
+                if (response.ok) {
+                    result = await response.json();
+                    if (result.modelIds) {
+                        const ids = result.modelIds;
+                        result.models = {};
+                        // Bound simultaneous DAT2 requests and stop issuing them on window cancellation.
+                        const models = squareModels;
+                        let next = 0;
+                        const loadModels = async () => {
+                            while (next < ids.length) {
+                                signal.throwIfAborted();
+                                const id = ids[next++];
+                                try {
+                                    result.models[id] = await models.get(id);
+                                } catch (error) {
+                                    next = ids.length;
+                                    throw error;
+                                }
+                            }
+                        };
+                        await Promise.all(Array.from({length: Math.min(ids.length, 8)}, loadModels));
+                        delete result.modelIds;
+                    }
+                } else if (required || response.status !== 404) throw new Error("Scene assets are unavailable.");
                 if (signal.aborted) return;
             } catch (error) {
                 if (signal.aborted) return;

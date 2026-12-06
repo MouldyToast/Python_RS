@@ -742,7 +742,9 @@ class CacheScenes:
             "X-Content-Type-Options": "nosniff",
         }), data)
 
-    def _cached_square(self, x, z):
+    def _cached_square(self, x, z, indexed_models=False):
+        if indexed_models:
+            return self._cached_asset(f"square-index7:{x}:{z}", self._build, x, z, True)
         return self._cached_asset(f"square:{x}:{z}", self._build, x, z)
 
     def _npc_render_types(self, type_id, parent_id=None):
@@ -1001,12 +1003,12 @@ class CacheScenes:
         data = {"meshes": [mesh], "textures": layers, "textureScrolls": scrolls, **attributes}
         return gzip.compress(json.dumps(data, separators=(",", ":")).encode(), compresslevel=3, mtime=0)
 
-    def _build(self, x, z):
+    def _build(self, x, z, indexed_models=False):
         if not hasattr(self.worker_state, "builder"):
             self.worker_state.builder = self.builder.fork()
         cache = self.open_cache(self.cache_dir)
         try:
-            data = self.worker_state.builder.build(cache, x, z)
+            data = self.worker_state.builder.build(cache, x, z, indexed_models=indexed_models)
             return gzip.compress(data, compresslevel=3, mtime=0) if data is not None else None
         finally:
             cache.close()
@@ -1163,6 +1165,8 @@ class CacheScenes:
             elif map_match and all(int(value) <= 255 for value in map_match.groups()):
                 builder = self.build
                 coords = tuple(map(int, map_match.groups()))
+                if url.query == "models=index7":
+                    coords += (True,)
             else:
                 return connection.respond(HTTPStatus.NOT_FOUND, "Asset not found.\n")
             accepts_gzip = any(value.strip() == "gzip"

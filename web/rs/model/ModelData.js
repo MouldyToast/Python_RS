@@ -1848,3 +1848,46 @@ export class ModelData extends Model {
     }
 
 }
+
+// Bridge native ModelData to the existing scenery and actor geometry inputs.
+export function renderMesh(model, actor = false) {
+    const mesh = { vertices: [], faces: [], materials: {} };
+    if (actor) Object.assign(mesh, {skins: [], boneWeights: [], faceSkins: [], faceAlphas: []});
+    if (model.faceRenderPriorities) mesh.facePriorities = actor ? model.faceRenderPriorities : {};
+    else if (!actor && model.priority) mesh.priority = model.priority;
+    if (!actor && model.faceSkins) mesh.hasFaceSkins = true;
+    for (let i = 0; i < model.verticesCount; i++) {
+        mesh.vertices.push(model.verticesX[i], model.verticesY[i], model.verticesZ[i]);
+        if (!actor) continue;
+        mesh.skins.push(model.vertexSkins?.[i] ?? -1);
+        const weights = model.animMayaScales?.[i];
+        mesh.boneWeights.push(Array.from(model.animMayaGroups?.[i] ?? [], (bone, j) => [bone, weights[j]]));
+    }
+    for (let i = 0; i < model.faceCount; i++) {
+        const a = model.indices1[i], b = model.indices2[i], c = model.indices3[i];
+        const texture = model.faceTextures?.[i] ?? -1;
+        const transparency = (model.faceAlphas?.[i] ?? 0) & 255;
+        const kind = model.faceRenderTypes?.[i] ?? 0;
+        let color = model.faceColors[i];
+        if (transparency === 255 || (transparency === 254 && texture !== -1) || (transparency !== 254 && kind === 2))
+            (mesh.hiddenFaces ??= {})[i] = true;
+        if (kind === 1 || (transparency === 254 && texture === -1)) (mesh.flatFaces ??= {})[i] = true;
+        if (transparency === 254 && texture === -1) color = 128;
+        if (transparency > 1 && !mesh.hiddenFaces?.[i]) (mesh.faceOpacities ??= {})[i] = 256 - transparency;
+        if (texture !== -1) {
+            const coord = model.textureCoords?.[i] ?? -1;
+            const index = coord & 255;
+            mesh.materials[i] = coord !== -1 && model.textureRenderTypes[index] === 0
+                ? [texture, model.textureMappingP[index] & 65535, model.textureMappingM[index] & 65535,
+                    model.textureMappingN[index] & 65535] : [texture, a, b, c];
+        }
+        mesh.faces.push(a, b, c, color);
+        if (actor) {
+            mesh.faceAlphas.push(transparency);
+            mesh.faceSkins.push(model.faceSkins?.[i] ?? -1);
+        } else if (model.faceRenderPriorities?.[i]) {
+            mesh.facePriorities[i] = model.faceRenderPriorities[i] & 255;
+        }
+    }
+    return mesh;
+}

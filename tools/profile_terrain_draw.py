@@ -254,7 +254,7 @@ def capture_cold_instance(browser, port, output, requests):
         return !hasLoginMapSquare(pos);
     }""", destination), "Fixture destination unexpectedly has an ordinary cache group"
     capture_tile(page, output, "cold-instance", [6436, 34])
-    square_reads = [url for url in requests[start:] if re.fullmatch(r"/scene/\d+/\d+\.json", url)]
+    square_reads = [url for url in requests[start:] if re.fullmatch(r"/scene/\d+/\d+\.json", url.partition("?")[0])]
     assert not square_reads, f"Ordinary squares requested during cold instance entry: {square_reads}"
 
     home = {"x": 3212, "z": 3204, "level": 0}
@@ -293,6 +293,8 @@ def capture(cache, output, chromium):
             client.setRenderer(renderer);
             await renderer.waitForInitialWorld();
         }""")
+        assert "/scene/50/50.json?models=index7" in requests
+        assert "/scene/cache/2777/7/1610.bin" in requests
         for name, rotation, tile in [("ordinary", None, [3212,3202]), ("instance", 0, [3212,3202]),
                                     ("rotated", 1, [3210,3203]), ("returned", None, [3212,3202])]:
             if name != "ordinary":
