@@ -19,6 +19,7 @@ on:
       - .github/workflows/webgl-visible-draw.yml
       - tools/profile_npc_poses.py
       - tools/profile_terrain_draw.py
+      - web/scene.js
       - tools/requirements-visible-draw.txt
 
 permissions:
