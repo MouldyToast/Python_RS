@@ -506,7 +506,7 @@ class SceneBuilder:
                 texture_scrolls[texture_id] = scroll
         return used_textures, texture_scrolls
 
-    def build(self, cache, mx, mz, *, indexed_models=False, indexed_textures=False, worker_blend=False, worker_terrain=False):
+    def build(self, cache, mx, mz, *, indexed_models=False, indexed_textures=False, worker_blend=False, worker_terrain=False, worker_locs=False):
         if len(self.meshes) > 2048:
             self.meshes.clear()
         if len(self.loc_types) > 8192:
@@ -555,7 +555,8 @@ class SceneBuilder:
             )}
             return model_ids
 
-        for loc_id, x, z, level, shape, angle in decode_locs(files.get(1, b"")):
+        placements = () if worker_locs else decode_locs(files.get(1, b""))
+        for loc_id, x, z, level, shape, angle in placements:
             if loc_id not in self.loc_defs:
                 continue
             loc = location_type(loc_id)
@@ -575,6 +576,8 @@ class SceneBuilder:
                   "types": used_types, "textureSize": TEXTURE_SIZE, "textures": used_textures,
                   "textureScrolls": texture_scrolls, "textureIds": sorted(self.texture_defs),
                   "avatar": self.avatar}
+        if worker_locs:
+            square["workerLocs"] = True
         if worker_terrain:
             square["workerTerrain"] = True
         if indexed_textures:

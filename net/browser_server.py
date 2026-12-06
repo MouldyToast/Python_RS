@@ -657,7 +657,7 @@ class CacheScenes:
         self.loc_sizes = lru_cache(maxsize=1)(lambda: encode(sizes))
         archives = self.animation_archives
         self.animation_indices = {0: archives.frame_index.group_file_ids, 1: archives.base_index.group_file_ids,
-                                  2: {group: config_files[group] for group in (1, 4, 9, 12)}, 5: self.builder.map_index.group_file_ids, 7: model_index.group_file_ids, 22: archives.skeletal_index.group_file_ids}
+                                  2: {group: config_files[group] for group in (1, 4, 6, 9, 12)}, 5: self.builder.map_index.group_file_ids, 7: model_index.group_file_ids, 22: archives.skeletal_index.group_file_ids}
         sprite_ids = {int.from_bytes(record[:2], "big") for record in self.builder.texture_defs.values()}
         self.animation_indices[8] = {group: files for group, files in self.builder.sprite_index.group_file_ids.items()
                                      if group in sprite_ids}
@@ -755,7 +755,9 @@ class CacheScenes:
             "X-Content-Type-Options": "nosniff",
         }), data)
 
-    def _cached_square(self, x, z, indexed_models=False, indexed_textures=False, worker_blend=False, worker_terrain=False):
+    def _cached_square(self, x, z, indexed_models=False, indexed_textures=False, worker_blend=False, worker_terrain=False, worker_locs=False):
+        if worker_locs:
+            return self._cached_asset(f"square-worker-locs:{x}:{z}", self._build, x, z, True, True, False, True, True)
         if worker_terrain:
             return self._cached_asset(f"square-worker-terrain:{x}:{z}", self._build, x, z, True, True, False, True)
         if worker_blend:
@@ -1046,14 +1048,14 @@ class CacheScenes:
         data = {"meshes": [mesh], "textures": layers, "textureScrolls": scrolls, **attributes}
         return gzip.compress(json.dumps(data, separators=(",", ":")).encode(), compresslevel=3, mtime=0)
 
-    def _build(self, x, z, indexed_models=False, indexed_textures=False, worker_blend=False, worker_terrain=False):
+    def _build(self, x, z, indexed_models=False, indexed_textures=False, worker_blend=False, worker_terrain=False, worker_locs=False):
         if not hasattr(self.worker_state, "builder"):
             self.worker_state.builder = self.builder.fork()
         cache = self.open_cache(self.cache_dir)
         try:
             data = self.worker_state.builder.build(cache, x, z, indexed_models=indexed_models,
                                                    indexed_textures=indexed_textures, worker_blend=worker_blend,
-                                                   worker_terrain=worker_terrain)
+                                                   worker_terrain=worker_terrain, worker_locs=worker_locs)
             return gzip.compress(data, compresslevel=3, mtime=0) if data is not None else None
         finally:
             cache.close()
@@ -1211,7 +1213,9 @@ class CacheScenes:
             elif map_match and all(int(value) <= 255 for value in map_match.groups()):
                 builder = self.build
                 coords = tuple(map(int, map_match.groups()))
-                if url.query == "models=index7&textures=index9&terrain=worker":
+                if url.query == "models=index7&textures=index9&terrain=worker&locs=worker":
+                    coords += (True, True, False, True, True)
+                elif url.query == "models=index7&textures=index9&terrain=worker":
                     coords += (True, True, False, True)
                 elif url.query == "models=index7&textures=index9&blend=worker":
                     coords += (True, True, True)

@@ -10,8 +10,7 @@ Use revision **243** and cache **2777**. Follow the caller, callee and execution
 
 ## Ordinary scenery and terrain
 
-- [ ] **Next scene-worker change — scenery placement and model selection.** Move ordinary location decoding, shape-to-model selection, multiloc variants and used texture discovery out of the live Python square builder. Compare all four planes against Python on cache 2777, starting with squares (50,50), (51,50) and (50,51).
-- [ ] Move scenery shadow-corner generation to the worker. Compare shadows from walls and model footprints across shared square edges. Python still reads meshes for these shadows and for scenery animation.
+- [ ] **Next scene-worker change — scenery shadows.** Move shadow-corner generation to the worker. Compare shadows from walls and model footprints across shared square edges. Python still reads meshes for these shadows and for scenery animation.
 - [ ] Match the TSPS packed vertex layout and native overlay HSL path. Check both native and smooth terrain rendering.
 
 ## Instance scenery and scene updates

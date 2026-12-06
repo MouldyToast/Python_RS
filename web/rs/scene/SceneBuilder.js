@@ -4,6 +4,12 @@ import { Scene } from "./Scene.js";
 import { ByteBuffer } from "../io/ByteBuffer.js";
 import { generateHeight } from "../util/HeightCalc.js";
 import { CHUNK_SIZE, INSTANCE_CHUNK_COUNT, INSTANCE_SIZE, PLANE_COUNT, deriveRegionsFromTemplates, unpackTemplateChunk, rotateChunkX, rotateChunkY, rotateObjectChunkX, rotateObjectChunkY } from "../../common/instance/InstanceTypes.js";
+function locModelShape(type) {
+    if (type === 11) return 10;
+    if (type >= 5 && type <= 8) return 4;
+    return type;
+}
+
 export class SceneBuilder {
     constructor(mapFileLoader, locTypeLoader, locModelLoader) {
         this.locModelLoader = locModelLoader;
@@ -210,6 +216,51 @@ export class SceneBuilder {
         return colors;
     }
 
+    decodeLocs(square, data, modelIndex) {
+        const ids = new Set();
+        const selections = new Map();
+        const select = (loc, shape) => {
+            square.types[loc.id] ??= loc.squareType();
+            const key = loc.id * 64 + shape;
+            if (!selections.has(key)) {
+                const parts = loc.models?.[shape] ?? [];
+                const models = parts.every(id => modelIndex[id]) ? parts : [];
+                for (const id of models) ids.add(id);
+                selections.set(key, {models, retexture: square.types[loc.id].retexture});
+            }
+            return selections.get(key).models;
+        };
+        if (data?.length) {
+            const buffer = new ByteBuffer(data);
+            let id = -1;
+            for (let delta; (delta = buffer.readSmart3()) !== 0;) {
+                id += delta;
+                const loc = this.locTypeLoader.load(id);
+                let position = 0;
+                for (let step; (step = buffer.readUnsignedSmart()) !== 0;) {
+                    position += step - 1;
+                    const attributes = buffer.readUnsignedByte();
+                    if (!loc) continue;
+                    const type = attributes >> 2;
+                    const shape = locModelShape(type);
+                    const models = select(loc, shape);
+                    const placement = [id, position >> 6 & 63, position & 63, type, attributes & 3, models];
+                    if (loc.transforms) {
+                        const variants = {};
+                        for (const target of loc.transforms) {
+                            const variant = this.locTypeLoader.load(target);
+                            if (variant) variants[target] = select(variant, shape);
+                        }
+                        placement.push(variants);
+                    } else if (!models.length) continue;
+                    square.planes[position >> 12].locations.push(placement);
+                }
+            }
+        }
+        square.modelIds = [...ids];
+        return selections;
+    }
+
     async decodeInstanceLocs(scene, data, targetPlane, chunkSceneX, chunkSceneY, sourcePlane,
                        sourceChunkX, sourceChunkY, rotation, signal) {
         const buffer = new ByteBuffer(data);
@@ -253,7 +304,7 @@ export class SceneBuilder {
             heights[startX][endY] + heights[endX][endY]) >> 2;
 
         // Keep both model requests for paired walls and diagonal decorations in draw order.
-        let modelType = type;
+        const modelType = locModelShape(type);
         let rotations = [rotation];
         switch (type) {
             case 2:
@@ -263,7 +314,6 @@ export class SceneBuilder {
             case 6:
             case 7:
             case 8: {
-                modelType = 4;
                 const insideRotation = ((rotation + 2) & 3) + 4;
                 if (type === 6) rotations = [rotation + 4];
                 if (type === 7) rotations = [insideRotation];
@@ -271,7 +321,6 @@ export class SceneBuilder {
                 break;
             }
             case 11:
-                modelType = 10;
                 rotations = [rotation + 4];
                 break;
         }

@@ -238,6 +238,7 @@ function initWorker(cache, instances, textureIds, configGroups) {
     npcPoses = new NpcPoseJob(workerState);
     sceneryTracks.clear();
     npcInstances = instances;
+    workerState.modelIndex = cache?.[7];
     const modelLoader = cache && new IndexModelLoader(new CacheIndex(7, cache[7]));
     squareModels = cache && new GroupCache(async id => {
         const model = await modelLoader.getModel(id);
@@ -248,7 +249,7 @@ function initWorker(cache, instances, textureIds, configGroups) {
     const configIndex = cache && new CacheIndex(2, cache[2], configGroups);
     workerState.floorMaterialsLoader = new GroupCache(() => loadFloorMaterials(configIndex), 1);
     const seqTypeLoader = configIndex && ArchiveSeqTypeLoader.fromIndex(configIndex);
-    workerState.sceneBuilder = cache?.[5] && new SceneBuilder(new MapFileLoader(new CacheIndex(5, cache[5])), new ArchiveLocTypeLoader(), new LocModelLoader(modelLoader, { ...animationLoaders, seqTypeLoader }));
+    workerState.sceneBuilder = cache?.[5] && new SceneBuilder(new MapFileLoader(new CacheIndex(5, cache[5])), new ArchiveLocTypeLoader(configIndex), new LocModelLoader(modelLoader, { ...animationLoaders, seqTypeLoader }));
     npcAnimLoader = new DynamicNpcAnimLoader(animationLoaders, transparentTextures);
     textureLoader = cache && new SpriteTextureLoader(new CacheIndex(9, cache[9]), new CacheIndex(8, cache[8]));
     npcModelLoader = cache ? new NpcModelLoader(modelLoader, new ArchiveNpcTypeLoader(configIndex)) : undefined;
@@ -387,9 +388,14 @@ const worker = {
                         signal.throwIfAborted();
                         workerState.sceneBuilder.blendSquareUnderlays(result, materials.components);
                     }
-                    if (result.sourceTextureIds) {
-                        Object.assign(result, await textureLoader.squareMaterials(result.sourceTextureIds));
-                        delete result.sourceTextureIds;
+                    let selections;
+                    if (result.workerLocs) {
+                        const builder = workerState.sceneBuilder;
+                        await builder.locTypeLoader.init(signal);
+                        const data = await builder.mapFileLoader.getLocData(...result.square);
+                        signal.throwIfAborted();
+                        selections = builder.decodeLocs(result, data, workerState.modelIndex);
+                        delete result.workerLocs;
                     }
                     if (result.modelIds) {
                         const ids = result.modelIds;
@@ -411,6 +417,23 @@ const worker = {
                         };
                         await Promise.all(Array.from({length: Math.min(ids.length, 8)}, loadModels));
                         delete result.modelIds;
+                    }
+                    if (selections) {
+                        const textures = new Set(result.sourceTextureIds);
+                        const meshTextures = new Map();
+                        for (const {models, retexture} of selections.values()) {
+                            for (const id of models) {
+                                if (!meshTextures.has(id)) {
+                                    meshTextures.set(id, new Set(Object.values(result.models[id].materials).map(face => face[0])));
+                                }
+                                for (const texture of meshTextures.get(id)) textures.add(retexture[texture] ?? texture);
+                            }
+                        }
+                        result.sourceTextureIds = result.textureIds.filter(id => textures.has(id));
+                    }
+                    if (result.sourceTextureIds) {
+                        Object.assign(result, await textureLoader.squareMaterials(result.sourceTextureIds));
+                        delete result.sourceTextureIds;
                     }
                 } else if (required || response.status !== 404) throw new Error("Scene assets are unavailable.");
                 if (signal.aborted) return;
