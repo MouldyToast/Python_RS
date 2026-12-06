@@ -186,3 +186,38 @@ test("despawn frees a full queue slot and drops only the departed owner's pendin
     assert.deepEqual(calls, [0, ...Array.from({length: 24}, (_, i) => i + 2)]);
     assert.deepEqual(published, [cows[26], ...cows.slice(2, 26)]);
 });
+
+test("busy and empty pose replies retry at their respective TSPS deadlines", async t => {
+    let now = 100;
+    t.mock.method(performance, "now", () => now);
+    const actor = {type: 2790};
+    const mesh = {actor: 1, count: 3, animationReady: true};
+    const track = {sequence: {frameIds: [10]}, durations: [1], buffers: []};
+    const calls = [];
+    let settled = Promise.withResolvers();
+    const cache = createNpcPoseCache({
+        worker: {npcPoseConcurrency: 1, async loadNpcPose() {
+            calls.push(now);
+            if (calls.length === 1) return {busy: true};
+            if (calls.length === 3) return [[0, new Float32Array(3)]];
+        }},
+        isActive: () => true, isVisible: () => true, getEntry: () => mesh,
+        uploadPose: geometry => geometry, releaseBuffer() {}, onDraw() { settled.resolve(); },
+    });
+    function demand(time) {
+        now = time;
+        cache.queue(actor, mesh, "idle", track, {index: 0}, time);
+    }
+    for (const [start, lastBlocked] of [[100, 107], [108, 357]]) {
+        settled = Promise.withResolvers();
+        demand(start);
+        await settled.promise;
+        demand(lastBlocked);
+        assert.equal(track.jobs.size, 0);
+    }
+    settled = Promise.withResolvers();
+    demand(358);
+    await settled.promise;
+    assert.deepEqual(calls, [100, 108, 358]);
+    assert.ok(track.buffers[0]);
+});

@@ -160,7 +160,7 @@ export function createNpcPoseCache({
                 return;
             }
             if (!geometries || geometries.busy) {
-                defer(8);
+                defer(geometries?.busy ? 8 : 250);
                 return;
             }
             for (const [frame, geometry] of geometries) {
