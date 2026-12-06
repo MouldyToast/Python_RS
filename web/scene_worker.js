@@ -226,15 +226,16 @@ self.onmessage = async ({ data: { id, operation, payload } }) => {
         } else if (operation === "scenery-animations") {
             result = await sceneryAnimations(payload);
             transfer = result.flatMap(track => [track.rest.buffer, ...track.frames.map(frame => frame.buffer)]);
-        } else if (operation === "worn-player") {
+        } else if (operation === "worn-player" || operation === "npc-model") {
             const { equipment, textureSize } = payload;
             const controller = new AbortController();
             squareRequests.set(id, controller);
             let model;
             try {
-                const response = await fetch(`/scene/player/${equipment}.json`, { signal: controller.signal });
+                const url = operation === "npc-model" ? `/scene/npc/${payload.type}/model.json` : `/scene/player/${equipment}.json`;
+                const response = await fetch(url, { signal: controller.signal });
                 if (response.status === 404) return self.postMessage({ id });
-                if (!response.ok) throw new Error("Player equipment meshes are unavailable.");
+                if (!response.ok) throw new Error("Actor model is unavailable.");
                 model = await response.json();
                 if (controller.signal.aborted) return;
             } catch (error) {

@@ -26,7 +26,7 @@ export function createPlayerRenderer({
     const lifetime = new AbortController();
     const animationSignal = AbortSignal.any([signal, lifetime.signal]);
     const { seqTypeLoader, seqFrameLoader, skeletalSeqLoader } = createPlayerSequenceLoaders(animationSignal, scheduleDraw);
-    const npcActions = createNpcActionRenderer(seqTypeLoader, ensureBaseForAppearance, drawGroup, dynamicUpdateBuffersFor);
+    const npcActions = createNpcActionRenderer(ensureBaseForAppearance, drawGroup, dynamicUpdateBuffersFor);
     const animationController = createPlayerAnimController(seqTypeLoader);
 
     function uploadGeometry(geometry, labels) {
@@ -60,9 +60,9 @@ export function createPlayerRenderer({
         const current = () => !animationSignal.aborted && appearanceBaseCache.get(key) === entry;
         try {
             const npcAction = key.startsWith("action-");
-            const equipment = npcAction ? "npc-" + key.slice(7) : key;
-            const model = await worker.request("worn-player",
-                { equipment, textureSize }, entry.controller.signal);
+            const model = npcAction
+                ? await worker.request("npc-model", { type: key.slice(7), textureSize }, entry.controller.signal)
+                : await worker.request("worn-player", { equipment: key, textureSize }, entry.controller.signal);
             if (!model || !current()) return;
             const { meshes, textures, textureScrolls } = model;
             const layers = new Map();

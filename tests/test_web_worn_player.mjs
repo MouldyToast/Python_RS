@@ -30,10 +30,10 @@ function rendererFixture(poseTexture) {
     const defaultPlayer = { buffer: "bootstrap" };
     const renderer = createPlayerRenderer({
         worker: {
-            request(operation, { equipment }, signal) {
-                assert.equal(operation, "worn-player");
+            request(operation, { equipment, type }, signal) {
+                assert.equal(operation, type === undefined ? "worn-player" : "npc-model");
                 const request = Promise.withResolvers();
-                requests.set(equipment, { ...request, signal });
+                requests.set(type === undefined ? equipment : `action-${type}`, { ...request, signal });
                 return request.promise;
             },
         },
@@ -295,7 +295,7 @@ test("ordinary NPC combat poses belong to the attacking instance and expire afte
     const advance = time => updateNpcClient(attacker, {}, new Map(), new Map(), time);
     const idle = { id: 11, type: 2790, modelType: 2790 };
     renderer.npcActions.update(new Map([[10, attacker], [11, idle]]), 0);
-    await finish("npc-2790");
+    await finish("action-2790");
     assert.equal(renderer.npcActions.getFrameGeometry(attacker, 0), undefined);
     advance(20);
     renderer.npcActions.getFrameGeometry(attacker, 20);

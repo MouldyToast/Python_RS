@@ -31,6 +31,7 @@ from engine.game.zone_updates import zone_key
 from net.player_info import PlayerInfoState
 from net.native_client_r243 import LoginRejected, NativeClientR243, npc_build_base
 from net.protocol_defs_r243 import ServerProt
+from web.rs.config.npctype.NpcModelLoader import get_model_data
 
 logger = logging.getLogger(__name__)
 asset_logger = logger.getChild("assets")
@@ -463,7 +464,7 @@ class CacheScenes:
         sources = [WEB_ROOT / name for name in (
             "export_scene.py", "cache_mesh.py", "cache_location.py", "cache_texture.py",
             "cache_animation.py", "cache_skeletal.py", "floor_blend.py", "player_model.py",
-            "player_animation.py", "rs/config/player/PlayerDesignColors.py",
+            "player_animation.py", "rs/config/player/PlayerDesignColors.py", "rs/config/npctype/NpcModelLoader.py",
         )]
         sources.extend(root / path for path in (
             "api/cache/cache_store.py", "engine/game/obj_type_decoder.py",
@@ -483,7 +484,7 @@ class CacheScenes:
         self.player_frame_map = lru_cache(maxsize=128)(self._cached_player_frame_map)
         self.player_skeletal_sequence = lru_cache(maxsize=48)(self._cached_player_skeletal_sequence)
         self.player_configs = lru_cache(maxsize=1)(self._read_player_configs)
-        self.transformed_players = lru_cache(maxsize=24)(self._transformed_player)
+        self.npc_model = lru_cache(maxsize=24)(self._skinned_npc_model)
         self.worn_players = lru_cache(maxsize=24)(self._cached_worn_player)
         self.loc_animations = lru_cache(maxsize=32)(self._cached_loc_animations)
         self.title_background = lru_cache(maxsize=1)(self._load_title_background)
@@ -577,10 +578,22 @@ class CacheScenes:
         if parent_id is None:
             return npc, npc
         parent = self.npc_types.get(parent_id)
-        if (parent is None or parent.multi_npc is None or not npc_uses_parent_sequences(npc) or
-                (type_id != parent.multi_npc_default and type_id not in parent.multi_npc)):
+        if parent is None or parent.multi_npc is None or not npc_uses_parent_sequences(npc):
             return None, None
-        return npc, parent
+        pending = [parent]
+        seen = {parent_id}
+        while pending:
+            node = pending.pop()
+            for child in (*node.multi_npc, node.multi_npc_default):
+                if child == type_id:
+                    return npc, parent
+                if child in seen:
+                    continue
+                seen.add(child)
+                child_type = self.npc_types.get(child)
+                if child_type is not None and child_type.multi_npc is not None:
+                    pending.append(child_type)
+        return None, None
 
     def _cached_npc(self, type_id, parent_id=None):
         npc, movement_type = self._npc_render_types(type_id, parent_id)
@@ -703,24 +716,15 @@ class CacheScenes:
         finally:
             cache.close()
 
-    def _transformed_player(self, type_id):
-        from web.player_model import merge_player_meshes, recolor_mesh, retexture_mesh
-
+    def _skinned_npc_model(self, type_id):
         npc = self.npc_types.get(type_id)
-        if npc is None or not npc.models or any(model < 0 for model in npc.models):
+        if npc is None:
             return None
         cache = self.open_cache(self.cache_dir)
         try:
-            parts = self._npc_meshes(cache, npc, include_skins=True)
-            if len(parts) != len(npc.models):
+            mesh = get_model_data(cache, npc, include_skins=True)
+            if mesh is None:
                 return None
-            for part in parts:
-                part["faceRenderLayers"] = part.get("facePriorities", {})
-                part["renderLayer"] = part.get("priority", 0)
-            mesh = merge_player_meshes(parts, include_skins=True)
-            recolor_mesh(mesh, dict(zip(npc.recol_s, npc.recol_d)))
-            for src, dst in zip(npc.retex_s, npc.retex_d):
-                retexture_mesh(mesh, {src: dst})
             return self._encode_player_model(cache, mesh, scale=[npc.resize_h, npc.resize_v],
                                              ambient=npc.ambient, contrast=npc.contrast)
         finally:
@@ -782,26 +786,16 @@ class CacheScenes:
         finally:
             cache.close()
 
-    def _npc_meshes(self, cache, npc, *, include_skins=False):
-        from web.export_scene import load_mesh
-
-        meshes = []
-        for model_id in npc.models:
-            try:
-                meshes.append(load_mesh(cache, model_id, include_skins=include_skins))
-            except (ValueError, IndexError, struct.error):
-                logger.warning("Could not read model %s for NPC %s", model_id, npc.id)
-        return meshes
-
     def _npc_animations(self, npc, sequences):
         from web.cache_animation import bake_animations
 
         cache = self.open_cache(self.cache_dir)
         try:
-            meshes = self._npc_meshes(cache, npc, include_skins=True)
-            if not any(mesh["skins"] or mesh.get("faceSkins") or mesh.get("boneWeights") for mesh in meshes):
+            mesh = get_model_data(cache, npc, include_skins=True)
+            if mesh is None or not (any(i >= 0 for i in mesh["skins"]) or
+                                    any(i >= 0 for i in mesh["faceSkins"]) or any(mesh["boneWeights"])):
                 return None
-            data = bake_animations(cache, meshes, sequences, optional=True, compact=True,
+            data = bake_animations(cache, [mesh], sequences, optional=True, compact=True,
                                    archives=self.animation_archives, animate_faces=True)
             if not data:
                 return None
@@ -813,11 +807,11 @@ class CacheScenes:
     def _build_npc(self, npc, sequences):
         cache = self.open_cache(self.cache_dir)
         try:
-            meshes = self._npc_meshes(cache, npc)
-            if not meshes:
+            mesh = get_model_data(cache, npc)
+            if mesh is None:
                 return None
             data = {"size": npc.size, "footprintSize": npc.footprint_size, "scale": [npc.resize_h, npc.resize_v],
-                    "recolor": dict(zip(npc.recol_s, npc.recol_d)), "meshes": meshes,
+                    "meshes": [mesh],
                     "ambient": npc.ambient, "contrast": npc.contrast,
                     "animated": bool(sequences)}
             return gzip.compress(json.dumps(data, separators=(",", ":")).encode(),
@@ -883,9 +877,10 @@ class CacheScenes:
             frame_map_match = re.fullmatch(r"/scene/player/frames/([0-9]{1,5})\.json", path)
             skeletal_match = re.fullmatch(r"/scene/player/skeletal/([0-9]{1,10})\.json", path)
             transform_match = re.fullmatch(r"/scene/player/npc-([0-9]{1,5})\.json", path)
-            if transform_match:
-                builder = self.transformed_players
-                coords = (int(transform_match[1]),)
+            npc_model_match = re.fullmatch(r"/scene/npc/([0-9]{1,5})/model\.json", path)
+            if npc_model_match or transform_match:
+                builder = self.npc_model
+                coords = (int((npc_model_match or transform_match)[1]),)
             elif player_match:
                 builder = self.worn_players
                 equipment = () if player_match[1] == "default" else tuple(map(int, player_match[1].split(",")))

@@ -819,8 +819,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
         const track = actor.movementTrack;
         const animation = npcMesh && track?.type && sequences.get(name);
         const movementTime = animation && sampleNpcMovement(track);
-        const action = npcMesh && playerRenderer.npcActions.getFrameGeometry(actor, now, animation, movementTime,
-            sequences.get("idle")?.sequenceId);
+        const action = npcMesh && playerRenderer.npcActions.getFrameGeometry(actor);
         if (action) {
             if (placeActor(offset, heading, planes, action.buffer)) {
                 count = action.count;
