@@ -499,9 +499,14 @@ export function actorGeometry(meshes, scale = [128, 128], recolor = {}, {
     // model needs per-face ordering.
     const mergedFacePriorities = restMeshes.some(mesh => mesh.facePriorities != null ||
         (mesh.priority ?? 0) !== (restMeshes[0].priority ?? 0));
+    const hasScale = scale[0] !== 128 || scale[1] !== 128;
     for (const [index, mesh] of meshes.entries()) {
-        const points = mesh.vertices.map((value, index) =>
-            value * (index % 3 === 1 ? -scale[1] : scale[0]) / 16384);
+        const points = mesh.vertices.map((value, index) => {
+            const vertical = index % 3 === 1;
+            // NpcModelLoader applies Model.scale after the default integer pose.
+            const coordinate = hasScale ? (value * scale[vertical ? 1 : 0] / 128) | 0 : value;
+            return coordinate / (vertical ? -128 : 128);
+        });
         // Actor animation moves positions while retaining lighting from the base model.
         const rest = restMeshes[index];
         let saved = actorLights.get(rest);

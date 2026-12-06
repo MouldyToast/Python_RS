@@ -37,3 +37,13 @@ test("fixed NPC model priorities become face priorities when merged models diffe
     assert.equal(actorGeometry([upper])[8], -1);
     assert.equal(actorGeometry([base, upper])[27 + 8], -1 + 6 / 8);
 });
+
+test("ordinary NPC resize truncates posed cache coordinates before conversion to scene units", () => {
+    const mesh = { vertices: [19, -19, -19, 33, 17, -33, -17, 33, 17], faces: [0, 1, 2, 740] };
+    const geometry = actorGeometry([mesh], [120, 136]);
+    const points = [0, 9, 18].flatMap(offset => Array.from(geometry.slice(offset, offset + 3), v => v * 128));
+    assert.deepEqual(points, [17, 20, -17, 30, -18, -30, -15, -35, 15]);
+
+    const fractional = { ...mesh, vertices: mesh.vertices.map(v => v + 0.5) };
+    assert.equal(actorGeometry([fractional])[0] * 128, 19.5);
+});
