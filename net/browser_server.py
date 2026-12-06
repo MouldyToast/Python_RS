@@ -87,6 +87,8 @@ ASSETS = {
     "/rs/model/ModelData.js": ("rs/model/ModelData.js", "text/javascript; charset=utf-8"),
     "/rs/model/ModelLoader.js": ("rs/model/ModelLoader.js", "text/javascript; charset=utf-8"),
     "/rs/config/npctype/NpcModelLoader.js": ("rs/config/npctype/NpcModelLoader.js", "text/javascript; charset=utf-8"),
+    "/rs/config/npctype/NpcType.js": ("rs/config/npctype/NpcType.js", "text/javascript; charset=utf-8"),
+    "/rs/config/npctype/NpcTypeLoader.js": ("rs/config/npctype/NpcTypeLoader.js", "text/javascript; charset=utf-8"),
     "/rs/model/seq/SeqFrame.js": ("rs/model/seq/SeqFrame.js", "text/javascript; charset=utf-8"),
     "/rs/model/seq/SeqBaseLoader.js": ("rs/model/seq/SeqBaseLoader.js", "text/javascript; charset=utf-8"),
     "/rs/model/skeletal/SkeletalBase.js": ("rs/model/skeletal/SkeletalBase.js", "text/javascript; charset=utf-8"),
@@ -553,6 +555,7 @@ class CacheScenes:
         try:
             self.animation_archives = AnimationArchives.load(cache)
             model_index = ArchiveIndex.parse(cache, 7)
+            npc_files = ArchiveIndex.parse(cache, 2).group_file_ids[9]
         finally:
             cache.close()
         varbits, varps = set(), set()
@@ -644,7 +647,7 @@ class CacheScenes:
         self.loc_sizes = lru_cache(maxsize=1)(lambda: encode(sizes))
         archives = self.animation_archives
         self.animation_indices = {0: archives.frame_index.group_file_ids, 1: archives.base_index.group_file_ids,
-                                  5: self.builder.map_index.group_file_ids, 7: model_index.group_file_ids, 22: archives.skeletal_index.group_file_ids}
+                                  2: {9: npc_files}, 5: self.builder.map_index.group_file_ids, 7: model_index.group_file_ids, 22: archives.skeletal_index.group_file_ids}
         sprite_ids = {int.from_bytes(record[:2], "big") for record in self.builder.texture_defs.values()}
         self.animation_indices[8] = {group: files for group, files in self.builder.sprite_index.group_file_ids.items()
                                      if group in sprite_ids}
@@ -1087,7 +1090,7 @@ class CacheScenes:
     async def respond(self, connection, request):
         url = urlsplit(request.path)
         path = url.path
-        group_match = re.fullmatch(r"/scene/cache/2777/(0|1|5|7|8|9|22)/([0-9]{1,10})\.bin", path)
+        group_match = re.fullmatch(r"/scene/cache/2777/(0|1|2|5|7|8|9|22)/([0-9]{1,10})\.bin", path)
         if path == "/scene/manifest.json":
             response = connection.respond(HTTPStatus.OK, self.manifest)
         else:

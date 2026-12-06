@@ -3,12 +3,9 @@ import { ModelData, renderMesh } from "../../model/ModelData.js";
 import { npcTypeHasModel } from "./NpcType.js";
 
 export class NpcModelLoader {
-    constructor(modelLoader) {
+    constructor(modelLoader, npcTypeLoader) {
         this.modelCache = new GroupCache(async type => {
-            const response = await fetch(`/scene/npc/${type}/definition.json`);
-            if (response.status === 404) return;
-            if (!response.ok) throw new Error(`NPC definition ${type}: ${response.status}`);
-            const definition = await response.json();
+            const definition = await npcTypeLoader.renderDefinition(type);
             if (!npcTypeHasModel(definition)) return;
             const { modelIds, recolorFrom, recolorTo, retextureFrom, retextureTo, ...attributes } = definition;
             const parts = await Promise.all(modelIds.map(id => modelLoader.getModel(id)));

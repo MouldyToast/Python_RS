@@ -8,6 +8,7 @@ import { NpcPoseJob } from "./NpcPoseJob.js";
 import { CacheIndex, GroupCache } from "../../rs/cache/CacheIndex.js";
 import { renderMesh } from "../../rs/model/ModelData.js";
 import { IndexModelLoader } from "../../rs/model/ModelLoader.js";
+import { ArchiveNpcTypeLoader } from "../../rs/config/npctype/NpcTypeLoader.js";
 import { NpcModelLoader } from "../../rs/config/npctype/NpcModelLoader.js";
 import { createCacheAnimationLoaders } from "../../rs/model/seq/SeqFrameLoader.js";
 import { DynamicNpcAnimLoader } from "../../render/npc/DynamicNpcAnimLoader.js";
@@ -249,7 +250,7 @@ function initWorker(cache, instances, textureIds) {
     workerState.sceneBuilder = cache?.[5] && new SceneBuilder(new MapFileLoader(new CacheIndex(5, cache[5])), new ArchiveLocTypeLoader(), new LocModelLoader(modelLoader, { ...animationLoaders, seqTypeLoader }));
     npcAnimLoader = new DynamicNpcAnimLoader(animationLoaders, transparentTextures);
     actorTextures = cache && new SpriteTextureLoader(new CacheIndex(9, cache[9]), new CacheIndex(8, cache[8]));
-    npcModelLoader = cache ? new NpcModelLoader(modelLoader) : undefined;
+    npcModelLoader = cache ? new NpcModelLoader(modelLoader, new ArchiveNpcTypeLoader(new CacheIndex(2, cache[2]))) : undefined;
 }
 
 const worker = {

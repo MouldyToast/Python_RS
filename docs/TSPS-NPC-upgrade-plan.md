@@ -4,10 +4,16 @@ Use revision **243** and cache **2777**. Trace the caller and callee in pinned T
 
 ## In progress — instance scenes and NPC ownership
 
-**Next change.** Trace the worker’s NPC definition request back to cache 2777 config archive 2, group 9. Port the render fields into the TSPS NPC definition loader and verify morph selection and inherited movement on the same records before replacing the JSON endpoint. Resume NPC overhead speech and interaction options after the asset migration.
+**Next change.** Migrate the worker’s sequence-definition JSON request to the revision-243 config archive, group 12. Compare classic and skeletal sequence metadata, interleave masks, frame durations and replay settings before switching pose jobs. Resume NPC overhead speech and interaction options after the asset migration.
 
 - [ ] Extend static submission beyond opaque untextured faces of shape 10. Cover textured and translucent batches, other shapes, wall offsets and bridge visibility.
 - [ ] Complete destination overrides, dynamic location updates, floor collision and bridge linking. Check upper-plane surfaces, cutouts, picking, culling and footprints.
+
+### Worker NPC definitions
+
+RenderDataWorker initializes ArchiveNpcTypeLoader with cache index 2. It opens group 9 lazily, decodes the selected file, and provides model IDs, substitutions, scale, footprint, lighting and animation eligibility to NpcModelLoader. Contrast is stored as a signed byte and scaled once when constructing the existing geometry input. The tick bridge still resolves the active form. A child-parent asset key uses the child geometry and inherits parent movement only when the child lacks idle and walk and belongs to that parent's transform tree.
+
+For cache 2777, the resulting render inputs matched the existing Python definition response for all 17,004 records and 1,094 child-parent combinations, including absent results. The worker's NPC job produced 17,658 geometry floats for both 7284 and 7284-3500. Only the inherited form reported animation eligibility. Loading both used one config group and nine model groups. Python's definition endpoint remains available to older clients.
 
 ### NPC model eligibility
 
