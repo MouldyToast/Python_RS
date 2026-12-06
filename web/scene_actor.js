@@ -21,6 +21,7 @@ export function actorPosition(actor, now) {
 
 export function actorHeading(actor, now) {
     if (isForcedMovementActive(actor, now)) return actor.forcedMove.heading;
+    if (actor.rotationCycle !== undefined) return -actor.rotation * Math.PI / 1024;
     if (!actor.turn || now >= actor.turnEnds) return actor.heading;
     const progress = Math.max(0, (now - actor.turnStarted) / (actor.turnEnds - actor.turnStarted));
     return actor.turnFrom + actor.turn * progress;
@@ -94,19 +95,14 @@ export function moveActor(previous, next, now, reducedMotion) {
     }
     const speed = next.turnSpeed ?? 32;
     if (!previous || previous.level !== next.level) {
-        const initial = { ...next, heading: NPC_DIRECTION_HEADINGS[next.direction] ?? 0, ends: now };
-        return next.faceHeading === undefined ? initial
-            : { ...initial, ...turnActor(initial, next.faceHeading, now, speed, reducedMotion) };
+        return { ...next, heading: NPC_DIRECTION_HEADINGS[next.direction] ?? 0, ends: now };
     }
     const dx = next.x - previous.x, dz = next.z - previous.z;
     if (!dx && !dz) {
         if (previous.forcedMove && (now > previous.forcedMove.end || !next.forcedMovement)) {
             return { ...next, heading: previous.heading, ends: now };
         }
-        if (next.faceHeading === undefined || next.faceHeading === previous.heading || speed === 0) {
-            return updateAppearance(previous, next);
-        }
-        return { ...previous, npcTransformationId: next.npcTransformationId, ...next, ...turnActor(previous, next.faceHeading, now, speed, reducedMotion) };
+        return updateAppearance(previous, next);
     }
     const distance = Math.max(Math.abs(dx), Math.abs(dz));
     const gait = next.gait ?? (distance === 2 ? "run" : distance === 1 ? "walk" : "idle");
@@ -115,7 +111,7 @@ export function moveActor(previous, next, now, reducedMotion) {
     }
 
     const moveHeading = Math.atan2(dx, -dz);
-    const facing = turnActor(previous, next.faceHeading ?? moveHeading, now, speed, reducedMotion);
+    const facing = turnActor(previous, moveHeading, now, speed, reducedMotion);
     if (reducedMotion) return { ...next, ...facing, ends: now };
     const gaitSince = previous.gait === gait && now <= previous.ends + 100 ? previous.gaitSince : now;
     return { ...next, gait, gaitSince, moveHeading, ...facing, from: actorPosition(previous, now),

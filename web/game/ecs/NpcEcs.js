@@ -14,7 +14,7 @@ export class NpcEcs {
         for (const n of frame.spawns) {
             const actor = this.actors.get(n.npcId) ?? {};
             Object.assign(actor, { baseType: n.typeId, x: n.tileX, z: n.tileY,
-                level: n.level, direction: spawnDirection[n.rot >> 8] });
+                level: n.level, rotation: n.rot, direction: spawnDirection[n.rot >> 8] });
             this.actors.set(n.npcId, actor);
         }
         for (const { npcId, directions } of frame.movements) {
@@ -23,9 +23,11 @@ export class NpcEcs {
                 actor.x += dx[direction];
                 actor.z += dz[direction];
                 actor.direction = walkDirection[direction];
+                actor.rotation = spawnDirection.indexOf(actor.direction) << 8;
             }
         }
         for (const [id, block] of frame.updateBlocks) {
+            if (block.faceEntity !== undefined) this.actors.get(id).interactionIndex = block.faceEntity;
             if (block.seq) {
                 this.actors.get(id).action = { stamp: tick, seqId: block.seq.id,
                     delay: block.seq.delay, receivedAt };

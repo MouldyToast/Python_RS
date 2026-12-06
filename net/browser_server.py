@@ -11,7 +11,6 @@ from threading import Lock, local
 from http import HTTPStatus
 import json
 import logging
-import math
 from pathlib import Path
 import re
 import sqlite3
@@ -39,6 +38,8 @@ asset_logger = logger.getChild("assets")
 WEB_ROOT = Path(__file__).resolve().parents[1] / "web"
 ASSETS = {
     "/": ("index.html", "text/html; charset=utf-8"),
+    "/game/utils/rotation.js": ("game/utils/rotation.js", "text/javascript; charset=utf-8"),
+    "/game/movement/NpcClientTick.js": ("game/movement/NpcClientTick.js", "text/javascript; charset=utf-8"),
     "/game/ecs/NpcEcs.js": ("game/ecs/NpcEcs.js", "text/javascript; charset=utf-8"),
     "/game/sync/BitStream.js": ("game/sync/BitStream.js", "text/javascript; charset=utf-8"),
     "/game/sync/NpcUpdateDecoder.js": ("game/sync/NpcUpdateDecoder.js", "text/javascript; charset=utf-8"),
@@ -147,6 +148,7 @@ def resolve_npc_type(type_id, npc_types, varps):
 
 def browser_player_position(session, now, game=None, observer=None):
     position = {"x": session.cur_x, "z": session.cur_z, "level": session.cur_level}
+    position["serverId"] = getattr(session, "player_index", None)
     info = session.player_info_state
     position["orientation"] = getattr(info, "active_face_angle", 0)
     if getattr(info, "active_face_entity", None) is not None:
@@ -261,13 +263,8 @@ async def relay_ticks(ws, native, session=None, game=None, selectors=None, previ
                                                    "delay": delay, "age": max(0, (now - stamp) * 50)}
                             if npc_type.id != npc.type_id and npc_uses_parent_sequences(npc_type):
                                 entry["assetType"] = f"{npc_type.id}-{npc.type_id}"
-                            target = game._players.get(npc.target_index) if not npc.no_face_target else None
-                            if target is not None and target.logged_in and target.cur_level == npc.level:
-                                center = (npc_type.size - 1) / 2
-                                dx = target.cur_x - npc.cur_x - center
-                                dz = target.cur_z - npc.cur_z - center
-                                if dx or dz:
-                                    entry["faceHeading"] = math.atan2(dx, -dz)
+                            if not npc.no_face_target and npc.target_index is not None:
+                                entry["interactionIndex"] = 0x10000 + npc.target_index
                             npcs.append(entry)
                     data["npcs"] = npcs
                 data["groundItems"] = list(visible_ground_items(game, session))

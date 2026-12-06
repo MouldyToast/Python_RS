@@ -1,3 +1,4 @@
+import { moveNpc, updateNpcRotation } from "./game/movement/NpcClientTick.js";
 import { createPlayerDrawBatch } from "./render/player/PlayerDrawBatch.js";
 import { createPlayerRenderer } from "./render/player/PlayerRenderer.js";
 import { createPlayerPoseTexture } from "./render/player/PlayerPoseTexture.js";
@@ -9,7 +10,7 @@ import { HEIGHT_MAP_GLSL } from "./render/shaders/includes/height-map.js";
 import { createHeightMapTexture } from "./render/WebGLMapSquare.js";
 import { collectBorderScenery } from "./rs/scene/SceneNormals.js";
 import {
-    actorHeading, actorPosition, animationTrack, moveActor, movePlayer, updateInteractionRotation, npcMovementTrack, npcSequenceClock, npcStandingTrack, samplePose, poseIndex,
+    actorHeading, actorPosition, animationTrack, movePlayer, updateInteractionRotation, npcMovementTrack, npcSequenceClock, npcStandingTrack, samplePose, poseIndex,
 } from "./scene_actor.js";
 import { createNpcPoseCache, npcPoseFallback, trimInactiveNpcAnimations } from "./npc_pose_cache.js";
 import { actorGeometry, resolveScenery, squareHeight } from "./scene_geometry.js";
@@ -1069,6 +1070,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
     }
 
     function draw(now) {
+        for (const npc of npcs.values()) updateNpcRotation(npc, local, players, npcs, now);
         updateInteractionRotation(local, npcs, now, reducedMotion.matches);
         for (const player of players.values()) updateInteractionRotation(player, npcs, now, reducedMotion.matches);
         const position = actorPosition(local, now);
@@ -1263,6 +1265,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
             if (changed) scheduleDraw();
         },
         updateNpcs(visible, now = performance.now()) {
+            for (const npc of npcs.values()) updateNpcRotation(npc, local, players, npcs, now);
             const next = new Map();
             const types = new Set();
             for (const snapshot of visible) {
@@ -1275,7 +1278,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
                     shownNpcPoses.delete(npc.id);
                     npcSequenceClocks.delete(npc.id);
                 }
-                next.set(npc.id, moveActor(same, npc, now, false));
+                next.set(npc.id, moveNpc(same, npc, now));
                 types.add(npc.type);
             }
             const changed = next.size !== npcs.size ||

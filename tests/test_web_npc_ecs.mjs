@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { NpcEcs } from "../web/game/ecs/NpcEcs.js";
+import { interpolateRotation, moveNpc, updateNpcRotation } from "../web/game/movement/NpcClientTick.js";
+import { computeFacingRotation } from "../web/game/utils/rotation.js";
 
 test("NPC tiles and sequence starts follow observer frames while the morph is hidden", () => {
     const ecs = new NpcEcs();
@@ -17,4 +19,46 @@ test("NPC tiles and sequence starts follow observer frames while the morph is hi
     ecs.applyNpcInfoFrame({ ...frame, removals: [7], spawns: [{ ...frame.spawns[0], typeId: 4 }] }, 400, 3);
     assert.deepEqual(ecs.visibleNpcs(metadata, 400), []);
     assert.equal(ecs.visibleNpcs([{ ...metadata[0], baseType: 4 }], 400)[0].action, undefined);
+});
+
+test("NPC interaction rotation follows the local or remote player on client cycles", () => {
+    const local = { serverId: 9, x: 10, z: 9, level: 0 };
+    const remote = { x: 12, z: 10.5, level: 0, from: { x: 11, z: 11.5 }, started: 0, ends: 600 };
+    const players = new Map([[8, remote]]);
+    const npcs = new Map();
+    const snapshot = { x: 10, z: 10, size: 2, level: 0, interactionIndex: 65544, rotation: 0, turnSpeed: 32 };
+    const npc = moveNpc(undefined, snapshot, 0);
+    updateNpcRotation(npc, local, players, npcs, 20);
+    assert.equal(npc.rotation, 2016);
+    const first = npc.targetRot;
+    updateNpcRotation(npc, local, players, npcs, 600);
+    assert.notEqual(npc.targetRot, first);
+    assert.equal(npc.targetRot, 1536);
+    const changed = moveNpc(npc, { ...snapshot, interactionIndex: 65545 }, 600);
+    updateNpcRotation(changed, local, players, npcs, 620);
+    assert.equal(changed.targetRot, computeFacingRotation(64, 192));
+    const walking = moveNpc(changed, { ...snapshot, x: 11, interactionIndex: -1 }, 620);
+    updateNpcRotation(walking, local, players, npcs, 640);
+    assert.equal(walking.targetRot, 1536);
+});
+
+test("NPC turn speed, dead zone, wraparound and half-turn match NpcClientTick", () => {
+    assert.equal(interpolateRotation(0, 1024, 32), 2016);
+    assert.equal(interpolateRotation(2040, 8, 32), 8);
+    assert.equal(computeFacingRotation(2, 1), undefined);
+    const npc = moveNpc(undefined, {x: 4, z: 4, level: 0, rotation: 768, turnSpeed: 0}, 0);
+    updateNpcRotation(npc, {}, new Map(), new Map(), 1000);
+    assert.equal(npc.targetRot, 768);
+    assert.equal(npc.rotation, 0);
+});
+
+test("explicit facing reset survives metadata for an observer who joined during combat", () => {
+    const ecs = new NpcEcs();
+    const frame = { spawns: [{npcId: 2, typeId: 5, tileX: 1, tileY: 1, rot: 0, level: 0}],
+        movements: [], removals: [], updateBlocks: new Map() };
+    const metadata = [{id: 2, type: 5, baseType: 5, interactionIndex: 65540}];
+    ecs.applyNpcInfoFrame(frame, 0, 1);
+    assert.equal(ecs.visibleNpcs(metadata, 0)[0].interactionIndex, 65540);
+    ecs.applyNpcInfoFrame({...frame, spawns: [], updateBlocks: new Map([[2,{faceEntity: -1}]])}, 600, 2);
+    assert.equal(ecs.visibleNpcs(metadata, 600)[0].interactionIndex, -1);
 });
