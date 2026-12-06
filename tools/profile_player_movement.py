@@ -34,7 +34,23 @@ async def observe(route):
         source = instrument(source, marker, """
             window.probeWalk = ({x, z}) => connection.send(JSON.stringify({type: "walk", x, z}));
         """ + marker)
+    elif route.request.url.endswith("/PlayerEcs.js"):
+        marker = "const cycle = Math.floor(now / CLIENT_CYCLE_MS);\n    while (path.cycle < cycle"
+        source = instrument(source, marker, """
+    // Sample each client cycle even when the hosted GPU skips display frames.
+    let cycle = Math.floor(now / CLIENT_CYCLE_MS);
+    const probe = window.movementProbe;
+    if (probe) {
+        const newFrame = probe.frame === now && path.lastProbeSample !== now;
+        cycle = Math.min(cycle, path.cycle + (newFrame ? 1 : 0));
+        if (newFrame) path.lastProbeSample = now;
+    }
+    while (path.cycle < cycle""")
     else:
+        marker = "function draw(now) {"
+        source = instrument(source, marker, marker + """
+        if (window.movementProbe) window.movementProbe.frame = now;
+        """)
         marker = "gl.drawArrays(gl.TRIANGLES, start / 9, (end - start) / 9);"
         source = instrument(source, marker, """
                 const probe = window.movementProbe;
@@ -123,7 +139,7 @@ async def profile(args):
                     "--enable-unsafe-swiftshader", "--use-angle=swiftshader", "--disable-dev-shm-usage"])
                 stack.push_async_callback(browser.close)
                 page = await browser.new_page(viewport={"width": 640, "height": 480})
-                for module in ("app", "scene"):
+                for module in ("app", "scene", "PlayerEcs"):
                     await page.route(f"**/{module}.js", observe)
                 url = f"http://127.0.0.1:{args.port}"
                 async with asyncio.timeout(120):
