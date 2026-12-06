@@ -1,3 +1,4 @@
+import { usesNpcPriorityPass, getNpcPriorityGeometry, getPainterIndices, drawNpcPriorityPass } from "./render/npc/NpcPriorityPass.js";
 import { isMapWithinRenderDistance } from "./render/render/draw2.js";
 import { ensureActorTileSelectionForFrame } from "./render/render/overlays4.js";
 import { shouldRenderNpcFromMap, shouldRenderPlayerIndex } from "./render/render/tick2.js";
@@ -467,8 +468,10 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
         return layout;
     }
 
-    function uploadActor(buffer, geometry, labels, opaqueEnd) {
-        actorBufferBounds.set(buffer, { ...actorBounds(geometry), opaqueEnd });
+    let painterBuffer, uploadedPainterIndices;
+    function uploadActor(buffer, geometry, labels, opaqueEnd, npcType) {
+        const painter = usesNpcPriorityPass(npcType) && opaqueEnd > 0 ? getNpcPriorityGeometry(geometry, opaqueEnd) : undefined;
+        actorBufferBounds.set(buffer, { ...actorBounds(geometry), opaqueEnd, painter });
         upload(buffer, geometry);
         if (labels) {
             const labelBuffer = gl.createBuffer();
@@ -673,10 +676,10 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
     const npcPoses = createNpcPoseCache({
         worker, isActive: () => !disposed && !signal.aborted,
         isVisible: type => visibleNpcTypes.has(type), getEntry: type => npcMeshes.get(type),
-        uploadPose(geometry, opaqueEnd) {
+        uploadPose(geometry, opaqueEnd, type) {
             const buffer = gl.createBuffer();
             try {
-                uploadActor(buffer, geometry, undefined, opaqueEnd);
+                uploadActor(buffer, geometry, undefined, opaqueEnd, type);
             } catch (error) {
                 gl.deleteBuffer(buffer);
                 throw error;
@@ -743,7 +746,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
         if (!grounding) return;
         const { square, plane, halfSize, elevation } = grounding;
 
-        function drawGroundedPose(layout, start = 0, end = count) {
+        function drawGroundedPose(layout, start = 0, end = count, painter) {
             bindActorSquare(square);
             gl.uniform1i(actorKindUniform, npcMesh ? 2 : 1);
             gl.uniform1i(playerPoseRowUniform, poseRow);
@@ -751,7 +754,18 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
             gl.uniform1f(footprintHalfUniform, halfSize);
             gl.uniform1f(elevationUniform, elevation);
             gl.bindVertexArray(layout);
-            gl.drawArrays(gl.TRIANGLES, start / 9, (end - start) / 9);
+            if (painter) {
+                const indices = getPainterIndices(painter, view.matrix, heading);
+                painterBuffer ??= gl.createBuffer();
+                gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, painterBuffer);
+                if (uploadedPainterIndices !== indices) {
+                    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.DYNAMIC_DRAW);
+                    uploadedPainterIndices = indices;
+                }
+                drawNpcPriorityPass(gl, indices.length);
+            } else {
+                gl.drawArrays(gl.TRIANGLES, start / 9, (end - start) / 9);
+            }
             gl.uniform1i(actorKindUniform, 0);
         }
 
@@ -775,7 +789,9 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
             }
             if (alphaOnly || opaqueEnd === 0) return;
             if (splitAlpha && opaqueEnd === undefined) gl.uniform1i(actorAlphaPassUniform, 1);
-            drawGroundedPose(layout, 0, opaqueEnd ?? count);
+            const painter = npcMesh && usesNpcPriorityPass(actor.baseType ?? actor.modelType) &&
+                (actor.worldViewId ?? -1) < 0 ? bounds.painter : undefined;
+            drawGroundedPose(layout, 0, opaqueEnd ?? count, painter);
             if (splitAlpha) gl.uniform1i(actorAlphaPassUniform, 0);
         }
         const heading = slot?.heading ?? actorHeading(actor, now);
@@ -948,7 +964,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
             }
             if (!current()) return;
             entry.buffer = gl.createBuffer();
-            uploadActor(entry.buffer, geometry);
+            uploadActor(entry.buffer, geometry, undefined, opaqueEnd, type);
             scheduleDraw();
         } catch (error) {
             if (current() && error.name !== "AbortError") {
@@ -1272,6 +1288,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
             playerRenderer.dispose();
             poseTexture.dispose();
             playerDrawBatch.dispose();
+            if (painterBuffer) gl.deleteBuffer(painterBuffer);
             for (const entry of npcMeshes.values()) releaseNpc(entry);
             npcMeshes.clear();
             gl.deleteSampler(repeatSampler);

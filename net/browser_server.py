@@ -59,6 +59,7 @@ ASSETS = {
     "/camera.js": ("camera.js", "text/javascript; charset=utf-8"),
     "/scene.js": ("scene.js", "text/javascript; charset=utf-8"),
     "/scene_actor.js": ("scene_actor.js", "text/javascript; charset=utf-8"),
+    "/render/npc/NpcPriorityPass.js": ("render/npc/NpcPriorityPass.js", "text/javascript; charset=utf-8"),
     "/render/npc/NpcRenderTemplate.js": ("render/npc/NpcRenderTemplate.js", "text/javascript; charset=utf-8"),
     "/render/npc/DynamicNpcAnimLoader.js": ("render/npc/DynamicNpcAnimLoader.js", "text/javascript; charset=utf-8"),
     "/render/npc/AsyncNpcPoseCache.js": ("render/npc/AsyncNpcPoseCache.js", "text/javascript; charset=utf-8"),

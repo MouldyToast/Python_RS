@@ -167,7 +167,7 @@ export function createNpcPoseCache({
                 if (!current()) return;
                 const bytes = geometry.byteLength;
                 if (!reserveNpcPoseSpace(bytes)) continue;
-                const buffer = uploadPose(geometry, opaqueEnd);
+                const buffer = uploadPose(geometry, opaqueEnd, type);
                 track.buffers[frame] = buffer;
                 residentNpcPoses.set(buffer, { type, track, index: frame, bytes });
                 npcPoseBytes += bytes;

@@ -30,10 +30,10 @@ export function createPlayerRenderer({
     const npcActions = createNpcActionRenderer(ensureBaseForAppearance, drawGroup, dynamicUpdateBuffersFor, key => geometryCache.get(key) ?? getResidentNpcMovement?.(key));
     const animationController = createPlayerAnimController(seqTypeLoader);
 
-    function uploadGeometry(geometry, labels, opaqueEnd) {
+    function uploadGeometry(geometry, labels, opaqueEnd, npcType) {
         const buffer = createBuffer();
         try {
-            uploadActor(buffer, geometry, labels, opaqueEnd);
+            uploadActor(buffer, geometry, labels, opaqueEnd, npcType);
         } catch (error) {
             releaseBuffer(buffer);
             throw error;
@@ -90,8 +90,9 @@ export function createPlayerRenderer({
             const options = {layers, ...lighting};
             const frame = npcAction ? buildNpcGeometry(meshes, scale, options, transparentTextures)
                 : {geometry: actorGeometry(meshes, scale, undefined, options)};
-            entry.base = { ...uploadGeometry(frame.geometry, labels, frame.opaqueEnd),
-                scale,
+            const npcType = npcAction ? Number(key.slice(7)) : undefined;
+            entry.base = { ...uploadGeometry(frame.geometry, labels, frame.opaqueEnd, npcType),
+                scale, npcType,
                 appearance: key, models, layers, rig, lighting };
             scheduleDraw();
         } catch (error) {
@@ -233,10 +234,11 @@ export function createPlayerRenderer({
             return animated.finish();
         });
         const options = { ...base.lighting, layers: base.layers, restMeshes: base.models.map(model => model.mesh) };
-        const {geometry, opaqueEnd} = base.appearance.startsWith("action-")
+        const {geometry, opaqueEnd} = base.npcType !== undefined
             ? buildNpcGeometry(meshes, base.scale, options, transparentTextures)
             : {geometry: actorGeometry(meshes, base.scale, undefined, options)};
-        const pose = { ...uploadGeometry(geometry, undefined, opaqueEnd), appearance: base.appearance, bytes: geometry.byteLength };
+        const pose = { ...uploadGeometry(geometry, undefined, opaqueEnd, base.npcType),
+            appearance: base.appearance, bytes: geometry.byteLength };
         geometryCache.set(key, pose);
         geometryBytes += pose.bytes;
         return pose;

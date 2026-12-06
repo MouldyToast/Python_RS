@@ -99,7 +99,7 @@ async def observe(route):
                 attempt.workerGroupResponses = geometries?.cacheGroups;
             }
             """ + token)
-        token = "const buffer = uploadPose(geometry, opaqueEnd);"
+        token = "const buffer = uploadPose(geometry, opaqueEnd, type);"
         source = instrument(source, token, "const returned = performance.now(); " + token + """
             if (tracing) {
                 probe.firstUpload ??= performance.now();
@@ -110,7 +110,7 @@ async def observe(route):
         for token, stage in (
             ("void loadNpc(type, entry);", "bindRequested"),
             ("if (model?.skipped) return;", "bindReturned"),
-            ("uploadActor(entry.buffer, geometry);", "bindUpload"),
+            ("uploadActor(entry.buffer, geometry, undefined, opaqueEnd, type);", "bindUpload"),
         ):
             source = instrument(source, token, f"""
                 if (window.poseProbe?.type === type && window.poseProbe.start !== undefined)
@@ -187,7 +187,7 @@ async def observe(route):
                 if (elapsed < 1200) (probeFrame.draws ??= []).push([Math.round(elapsed), name]);
             }
             """)
-        token = "function drawGroundedPose(layout, start = 0, end = count)"
+        token = "function drawGroundedPose(layout, start = 0, end = count, painter)"
         source = instrument(source, token, "let measuredPhase, measuredBuffer; " + token)
         token = "drawPose(layouts.get(action.buffer), action.buffer);"
         source = instrument(source, token, 'if (action.bytes) measuredPhase = "combat"; ' + token)
