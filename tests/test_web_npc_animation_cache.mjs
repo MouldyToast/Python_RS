@@ -79,7 +79,9 @@ test("repeated source poses share a GPU buffer while keeping their timeline slot
     assert.ok(cache.markDisplayed(actor) > published[0].order);
     assert.deepEqual(requests, [[0]]);
     assert.equal(track.buffers[0], "gpu-buffer");
+    assert.equal(cache.geometryLength("gpu-buffer"), 3);
     cache.releaseEntry(mesh);
+    assert.equal(cache.geometryLength("gpu-buffer"), undefined);
     assert.deepEqual(deleted, ["gpu-buffer"]);
 });
 

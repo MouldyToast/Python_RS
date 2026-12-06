@@ -83,10 +83,10 @@ async def observe(route):
             if (attempt && !probe.ms) (probe.attempts ??= []).push(attempt);
             if (watched) probe.firstDispatch ??= sent;
             """ + token)
-        token = "if (!geometries || geometries.busy)"
+        token = "if (geometries?.needsMaterials)"
         source = instrument(source, token, """
             if (attempt) {
-                attempt.result = geometries?.busy ? "busy" : geometries ? "geometry" : "empty";
+                attempt.result = geometries?.needsMaterials ? "materials" : geometries?.busy ? "busy" : geometries ? "geometry" : "empty";
                 attempt.returned = Math.round(performance.now() - probe.start);
                 attempt.workerGroupResponses = geometries?.cacheGroups;
             }
@@ -154,6 +154,7 @@ async def observe(route):
                 timing.buffers ??= new WeakMap();
                 timing.firstRequestedIndex ??= animation.poseIndices?.[movementTime.index] ?? movementTime.index;
                 timing.beforeBindUpload ??= !npcMesh.buffer;
+                timing.beforeBindModel ??= !npcMesh.materialsReady;
                 timing.demand ??= performance.now();
             }
             """ + token + """
@@ -191,6 +192,7 @@ async def observe(route):
             const probe = window.poseProbe;
             const measure = probe && actor.id === probe.slot && measuredPhase === probe.phase &&
                 probe.start !== undefined && probe.ms === undefined && !document.querySelector("#session").hidden;
+            const drawBeforeBindModel = measure && !npcMesh?.materialsReady;
             const drawStart = probe?.drawStart;
             if (measure) probe.submissions = (probe.submissions ?? 0) + 1;
             const query = measure && gl.createQuery();
@@ -206,8 +208,10 @@ async def observe(route):
                         probe.ms = elapsed;
                         const timestamps = probe.buffers?.get(measuredBuffer);
                         if (probe.demand !== undefined) {
-                            probe.stages = { packetToDemand: probe.demand - probe.start,
-                                firstRequestedIndex: probe.firstRequestedIndex, demandBeforeBindUpload: Number(probe.beforeBindUpload) };
+                            probe.stages = { drawBeforeBindModel: Number(drawBeforeBindModel),
+                                packetToDemand: probe.demand - probe.start,
+                                firstRequestedIndex: probe.firstRequestedIndex, demandBeforeBindModel: Number(probe.beforeBindModel),
+                                demandBeforeBindUpload: Number(probe.beforeBindUpload) };
                         }
                         if (timestamps) {
                             probe.stages = { ...probe.stages,

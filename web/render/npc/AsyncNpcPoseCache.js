@@ -157,7 +157,12 @@ export function createNpcPoseCache({
             const seq = track.sequence;
             const frameIds = [seq.skeletalDuration ? index : seq.frameIds[index]];
             const geometries = await worker.loadNpcPose({ actor: entry.actor, type, layers: entry.layers, indices, frameIds,
+                requireUntextured: !entry.materialsReady,
                 skeletalId: seq.skeletalDuration ? seq.skeletalId : undefined });
+            if (geometries?.needsMaterials) {
+                entry.needsMaterials = true;
+                return;
+            }
             if (!geometries || geometries.busy) {
                 defer(8);
                 return;
@@ -209,7 +214,7 @@ export function createNpcPoseCache({
 
     return {
         queue(actor, mesh, name, track, sample, now) {
-            if (!mesh.animationReady ||
+            if (!mesh.animationReady || (mesh.needsMaterials && !mesh.materialsReady) ||
                 mesh.count * Float32Array.BYTES_PER_ELEMENT > MAX_NPC_POSE_BYTES) return;
             const owner = actor.spawn ?? actor;
             const index = poseIndex(track, sample.index);
@@ -234,6 +239,10 @@ export function createNpcPoseCache({
             return order;
         },
         isResident(buffer) { return residentNpcPoses.has(buffer); },
+        geometryLength(buffer) {
+            const pose = residentNpcPoses.get(buffer);
+            if (pose) return pose.bytes / Float32Array.BYTES_PER_ELEMENT;
+        },
         touch: touchNpcPose,
         releaseEntry(entry) {
             for (const track of new Set(entry.animations.values())) {

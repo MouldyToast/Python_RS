@@ -11,6 +11,9 @@ export class NpcPoseJob {
         if (this.disposed) return;
         if (this.state.scenePasses) return {busy: true};
         const { actor, type, layers, indices, frameIds, skeletalId } = payload;
+        const loader = this.state.npcAnimLoader;
+        const frames = await Promise.all(frameIds.map(id => loader.loadSequenceFrame(id, skeletalId)));
+        if (this.disposed) return;
         let model = this.state.actors.get(actor) ?? this.poseModels.get(type);
         if (!model) {
             model = await this.state.readNpcModel(type, false);
@@ -23,9 +26,12 @@ export class NpcPoseJob {
             this.poseModels.set(type, model);
             if (this.poseModels.size > 32) this.poseModels.delete(this.poseModels.keys().next().value);
         }
+        if (payload.requireUntextured && model.meshes.some(mesh => Object.keys(mesh.materials ?? {}).length)) {
+            return {needsMaterials: true};
+        }
         if (layers) model.layers = layers;
         const result = await Promise.all(indices.map(async (index, i) =>
-            [index, await this.state.npcAnimLoader.getFrameGeometry(model, frameIds[i], skeletalId)]));
+            [index, await loader.getFrameGeometry(model, frameIds[i], skeletalId, frames[i])]));
         return this.disposed ? undefined : result;
     }
 

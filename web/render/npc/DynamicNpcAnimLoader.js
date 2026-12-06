@@ -32,16 +32,21 @@ export class DynamicNpcAnimLoader {
     frames = archiveLoader("frames", 128, record => record);
     skeletal = archiveLoader("skeletal", 48, record => new SkeletalSeq(record));
 
-    async getFrameGeometry(model, frameId, skeletalId) {
-        let skeletal, frame;
+    async loadSequenceFrame(frameId, skeletalId) {
         if (skeletalId != null) {
             const seq = await (this.native?.skeletalSeqLoader.load(skeletalId) ?? this.skeletal(skeletalId));
-            skeletal = seq?.frameAt(frameId);
+            const skeletal = seq?.frameAt(frameId);
+            if (skeletal) return { skeletal };
         } else {
-            frame = this.native ? await this.native.seqFrameLoader.load(frameId)
+            const frame = this.native ? await this.native.seqFrameLoader.load(frameId)
                 : decodeSeqFrame(await this.frames(frameId >>> 16), frameId);
+            if (frame) return { frame };
         }
-        if (!skeletal && !frame) throw new Error(`Missing NPC frame ${frameId}`);
+        throw new Error(`Missing NPC frame ${frameId}`);
+    }
+
+    async getFrameGeometry(model, frameId, skeletalId, loaded) {
+        const { frame, skeletal } = loaded ?? await this.loadSequenceFrame(frameId, skeletalId);
         model.animationModels ??= model.meshes.map(animationModel);
         const meshes = model.animationModels.map(base => {
             const pose = copyAnimated(base, false);

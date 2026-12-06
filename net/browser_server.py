@@ -294,6 +294,10 @@ async def relay_ticks(ws, native, session=None, game=None, selectors=None, previ
                             entry = {"id": index, "baseType": npc.type_id, "type": npc_type.id,
                                      "size": npc_type.size, "turnSpeed": npc_type.turn_speed,
                                      "isClipped": npc_type.is_clipped}
+                            if npc_type.footprint_size >= 0:
+                                entry["footprintSize"] = npc_type.footprint_size
+                            if not npc_type.models or -1 in npc_type.models:
+                                entry["hasModel"] = False
                             if npc_type.draw_priority != 1:
                                 entry["drawPriority"] = npc_type.draw_priority
                             action = getattr(npc, "render_sequence", None)

@@ -801,6 +801,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
         if (current || ready) {
             shownNpcPoses.set(actor.id, { track: animation, buffer: pose, at: now, order: npcPoses.markDisplayed(actor.spawn ?? actor) });
         }
+        count = npcPoses.geometryLength(pose) ?? count;
         npcPoses.touch(pose);
         drawPose(layouts.get(pose), pose);
         return animation.durations.length > 1;
@@ -897,6 +898,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
             if (model?.error) throw new Error(model.error);
             if (!current()) return;
             if (!model) {
+                entry.animationReady = false;
                 entry.missing = true;
                 return;
             }
@@ -918,6 +920,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
             entry.count = geometry.length;
             entry.size = model.size;
             entry.footprintSize = model.footprintSize;
+            entry.materialsReady = true;
             entry.animationReady = model.animated;
             if (!built) {
                 if (entry.animationReady) scheduleDraw();
@@ -1169,7 +1172,15 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
                     previous.z !== npc.z || previous.ownerMapId !== npc.ownerMapId || previous.worldViewId !== npc.worldViewId;
                 if (previous?.type !== npc.type || previous?.spawn !== npc.spawn) shownNpcPoses.delete(npc.id);
                 next.set(npc.id, npc);
-                types.add(npc.type);
+                if (!types.has(npc.type)) {
+                    types.add(npc.type);
+                    const entry = npcMeshes.get(npc.type) ?? {
+                        actor: ++nextNpcActor, animations: new Map(), size: npc.size,
+                        footprintSize: npc.footprintSize, animationReady: npc.hasModel !== false && !!npc.movementSet?.size,
+                    };
+                    npcMeshes.delete(npc.type);
+                    npcMeshes.set(npc.type, entry);
+                }
             }
             const changed = next.size !== npcs.size ||
                 [...next].some(([id, actor]) => npcs.get(id) !== actor);
@@ -1189,16 +1200,6 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
                 if (!next.has(id)) shownNpcPoses.delete(id);
             }
             visibleNpcTypes = types;
-            for (const type of types) {
-                const cached = npcMeshes.get(type);
-                if (cached) {
-                    npcMeshes.delete(type);
-                    npcMeshes.set(type, cached);
-                    continue;
-                }
-                const entry = { actor: ++nextNpcActor, animations: new Map() };
-                npcMeshes.set(type, entry);
-            }
             for (const [type, entry] of npcMeshes) {
                 if (npcMeshes.size <= 64) break;
                 if (types.has(type)) continue;

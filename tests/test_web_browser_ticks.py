@@ -165,6 +165,7 @@ class BrowserTickTests(unittest.IsolatedAsyncioTestCase):
                              multi_npc=[2, None], multi_npc_default=3)
         form = decode_npc(2, bytes([99, 0]))
         form.models = [8]
+        form.footprint_size = 42
         fallback = decode_npc(3, bytes([111, 0]))
         fallback.models = [9]
         fallback.ready_anim = 11
@@ -189,6 +190,7 @@ class BrowserTickTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(selected["npcs"][0]["action"]["delay"], 2)
         self.assertEqual(selected["npcs"][0]["id"], 42)
         self.assertEqual(selected["npcs"][0]["drawPriority"], 0)
+        self.assertEqual(selected["npcs"][0]["footprintSize"], 42)
         self.assertEqual(default["npcs"][0]["drawPriority"], 2)
         self.assertEqual(selected["npcs"][0]["type"], 2)
         self.assertEqual(selected["npcs"][0]["assetType"], "2-1")
