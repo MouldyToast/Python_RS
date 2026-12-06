@@ -54,7 +54,19 @@ On cache 2777, native and Python-supplied bind models produced byte-identical wo
 
 On cache 2777 the browser observed a late-spawned cow pass from square (49, 50) to (50, 50) without appearing in both squares in any sampled frame. The first crossing trial confirmed visible idle and combat. The walk buffer uploaded before the actor returned to idle, but no visible walk pose was sampled in that trial. Repeat with `python -m tools.profile_npc_poses --cross-square --cache .runelite-offline/cache`.
 
-**Resume with scene-entry validation.** Compare a cold login and a warm revisit to a populated square reached by the player without relogging. Record square installation, first static draw and first animated draw separately. Player follow-ups include masked action playback during movement and observer checks with the weapon still equipped during locomotion.
+**Populated scene entry verified.** Run `python -m tools.profile_npc_square_entry --cache .runelite-offline/cache` with Playwright and Chromium. The development server starts with one stationary cow at each destination. A fresh browser logs in at Lumbridge, takes a server teleport to Varrock and returns to Lumbridge in the same session. Both cows use type 2790, so entry tests a new square and a newly observed instance with a previously encountered model. The probe times from receipt of the destination position. It records square installation, the first render pass with that square available, login-overlay dismissal, and the submission time of the first static and animated draws that passed a WebGL visibility query while the session was visible. A blank static result means the probe saw no visible bind-pose draw before the animated result.
+
+On cache 2777 with Chromium and SwiftShader, one run measured the following intervals in milliseconds:
+
+| Entry | Square installation | Square available to draw | First visible static | First visible animated |
+| --- | ---: | ---: | ---: | ---: |
+| Login at Lumbridge | 2544 | 2626 | — | 16462 |
+| Teleport to Varrock | 7630 | 7823 | — | 7840 |
+| Return to Lumbridge | Already resident | 507 | — | 507 |
+
+A repeat cold login installed the target square at 1771 ms, dismissed the loading overlay at 15006 ms and submitted the visible animated cow at 15470 ms. The target square alone does not release the loading overlay. These timings include software rendering and the instrumented browser. They do not isolate the cost of other foreground squares, NPC uploads or the server.
+
+**Resume with the cold-login readiness gap.** Measure the individual foreground squares and `initialNpcs` completion against overlay dismissal. Compare the foreground set and readiness condition with pinned TSPS `MapManager.isSceneReady` and its map-loading regression before changing the gate. Player follow-ups include masked action playback during movement and observer checks with the weapon still equipped during locomotion.
 
 ### Start before login: cache and renderer preparation
 
