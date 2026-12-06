@@ -96,6 +96,72 @@ export class SceneBuilder {
         });
     }
 
+    decodeTerrain(scene, data, offsetX, offsetY, baseX, baseY) {
+        const buffer = new ByteBuffer(data);
+        try {
+            for (let level = 0; level < Scene.MAX_LEVELS; level++) {
+                for (let x = 0; x < Scene.MAP_SQUARE_SIZE; x++) {
+                    for (let y = 0; y < Scene.MAP_SQUARE_SIZE; y++) {
+                        this.decodeTerrainTile(scene, buffer, level, offsetX + x, offsetY + y, baseX, baseY, 0);
+                    }
+                }
+            }
+        } catch (error) {
+            // Short world-edge archives leave the rest of the scene at its defaults.
+            if (!(error instanceof RangeError) || buffer.offset + 2 < data.byteLength) throw error;
+        }
+    }
+
+    async buildSquareTerrain(square, materials, signal) {
+        const [mx, my] = square.square;
+        const size = Scene.MAP_SQUARE_SIZE;
+        // A 10-tile blend window at corners 0..64 covers local tiles -4..69.
+        const padding = 4;
+        const span = size + 10;
+        const baseX = mx * size - padding, baseY = my * size - padding;
+        const scene = new Scene(Scene.MAX_LEVELS, span, span);
+        for (let x = Math.max(0, mx - 1); x <= Math.min(255, mx + 1); x++) {
+            for (let y = Math.max(0, my - 1); y <= Math.min(255, my + 1); y++) {
+                signal?.throwIfAborted();
+                const data = await this.mapFileLoader.getTerrainData(x, y);
+                signal?.throwIfAborted();
+                if (data) this.decodeTerrain(scene, data, x * size - baseX, y * size - baseY, baseX, baseY);
+                else if (x === mx && y === my) throw new Error(`Missing terrain for square ${mx},${my}`);
+            }
+        }
+
+        const textures = new Set(square.sourceTextureIds);
+        square.planes.forEach((plane, level) => {
+            plane.underlayRows = scene.tileUnderlays[level];
+            plane.heights = [];
+            plane.colors = [];
+            plane.renderFlags = {};
+            plane.floorTextures = {};
+            plane.overlays = {};
+            for (let x = padding; x < size + padding; x++) {
+                for (let y = padding; y < size + padding; y++) {
+                    const tile = (x - padding) * size + y - padding;
+                    const underlay = materials.underlays[scene.tileUnderlays[level][x][y] - 1];
+                    const overlay = materials.overlays[(scene.tileOverlays[level][x][y] & 32767) - 1];
+                    const flags = scene.tileRenderFlags[level][x][y];
+                    plane.heights.push(Math.abs(scene.tileHeights[level][x][y]));
+                    plane.colors.push(underlay?.[0] ?? null);
+                    if (flags) plane.renderFlags[tile] = flags;
+                    if (underlay?.[1] != null) {
+                        plane.floorTextures[tile] = underlay[1];
+                        textures.add(underlay[1]);
+                    }
+                    if (overlay) {
+                        plane.overlays[tile] = [...overlay, scene.tileShapes[level][x][y], scene.tileRotations[level][x][y]];
+                        if (overlay[1] != null) textures.add(overlay[1]);
+                    }
+                }
+            }
+        });
+        square.sourceTextureIds = square.textureIds.filter(id => textures.has(id));
+        this.blendSquareUnderlays(square, materials.components);
+    }
+
     blendSquareUnderlays(square, components) {
         const tileUnderlays = square.planes.map(plane => plane.underlayRows);
         const size = square.size;

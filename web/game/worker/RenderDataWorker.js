@@ -390,7 +390,11 @@ const worker = {
                 const response = await fetch(url, { signal: signal });
                 if (response.ok) {
                     result = await response.json();
-                    if (result.planes?.[0]?.underlayRows) {
+                    if (result.workerTerrain) {
+                        const materials = await workerState.floorMaterialsLoader.get(0);
+                        await workerState.sceneBuilder.buildSquareTerrain(result, materials, signal);
+                        delete result.workerTerrain;
+                    } else if (result.planes?.[0]?.underlayRows) {
                         const materials = await workerState.floorMaterialsLoader.get(0);
                         signal.throwIfAborted();
                         workerState.sceneBuilder.blendSquareUnderlays(result, materials.components);

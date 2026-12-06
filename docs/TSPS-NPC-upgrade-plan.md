@@ -11,9 +11,9 @@ Use revision **243** and cache **2777**. Trace the caller and callee in pinned T
 
 ### Terrain underlay blending
 
-Ordinary square loads now send the worker underlay IDs including the neighbouring tiles needed for all 65 × 65 corners. The worker calculates floor definition channels in `UnderlayFloorType.setHsl` and uses `SceneBuilder.blendUnderlays` for both ordinary and instance terrain. Instance blending uses the destination neighbourhood after chunk placement. The standalone Python floor blend module is retired. Expanded offline exports and older HTTP square formats still use the compatibility blend in `web/export_scene.py`.
+Ordinary square loads use the pinned TSPS `SceneBuilder.decodeTerrain` order. The render worker reads archive 5 file 0 for the square and its available neighbours into a padded scene, then builds the four terrain planes and blends their corners. The live square response still supplies scenery placements, shadow corners and scenery model and texture references. Floor definitions still come from the floor-materials endpoint. Instances blend after chunk placement. Expanded offline exports and older HTTP formats keep their Python terrain path.
 
-On cache 2777 all 50,700 corner slots matched the previous square output across four planes of (50,50), (51,50) and (50,51). The production terrain worker also returned identical plane-zero geometry for (50,50).
+On cache 2777 the production square worker matched Python across all four planes of (50,50), (51,50) and (50,51): heights, colours, floor textures, overlay colours/textures/shapes/rotations, render flags, 65,712 padded underlay IDs and 50,700 blended corners. The assembled planes, texture IDs and scrolls also matched the previous worker response.
 
 ### NPC bind-model ownership
 

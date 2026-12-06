@@ -753,7 +753,9 @@ class CacheScenes:
             "X-Content-Type-Options": "nosniff",
         }), data)
 
-    def _cached_square(self, x, z, indexed_models=False, indexed_textures=False, worker_blend=False):
+    def _cached_square(self, x, z, indexed_models=False, indexed_textures=False, worker_blend=False, worker_terrain=False):
+        if worker_terrain:
+            return self._cached_asset(f"square-worker-terrain:{x}:{z}", self._build, x, z, True, True, False, True)
         if worker_blend:
             return self._cached_asset(f"square-native-floors:{x}:{z}", self._build, x, z, True, True, True)
         if indexed_textures:
@@ -1042,13 +1044,14 @@ class CacheScenes:
         data = {"meshes": [mesh], "textures": layers, "textureScrolls": scrolls, **attributes}
         return gzip.compress(json.dumps(data, separators=(",", ":")).encode(), compresslevel=3, mtime=0)
 
-    def _build(self, x, z, indexed_models=False, indexed_textures=False, worker_blend=False):
+    def _build(self, x, z, indexed_models=False, indexed_textures=False, worker_blend=False, worker_terrain=False):
         if not hasattr(self.worker_state, "builder"):
             self.worker_state.builder = self.builder.fork()
         cache = self.open_cache(self.cache_dir)
         try:
             data = self.worker_state.builder.build(cache, x, z, indexed_models=indexed_models,
-                                                   indexed_textures=indexed_textures, worker_blend=worker_blend)
+                                                   indexed_textures=indexed_textures, worker_blend=worker_blend,
+                                                   worker_terrain=worker_terrain)
             return gzip.compress(data, compresslevel=3, mtime=0) if data is not None else None
         finally:
             cache.close()
@@ -1206,7 +1209,9 @@ class CacheScenes:
             elif map_match and all(int(value) <= 255 for value in map_match.groups()):
                 builder = self.build
                 coords = tuple(map(int, map_match.groups()))
-                if url.query == "models=index7&textures=index9&blend=worker":
+                if url.query == "models=index7&textures=index9&terrain=worker":
+                    coords += (True, True, False, True)
+                elif url.query == "models=index7&textures=index9&blend=worker":
                     coords += (True, True, True)
                 elif url.query == "models=index7&textures=index9":
                     coords += (True, True)

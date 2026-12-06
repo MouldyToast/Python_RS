@@ -492,7 +492,7 @@ class SceneBuilder:
                 texture_scrolls[texture_id] = scroll
         return used_textures, texture_scrolls
 
-    def build(self, cache, mx, mz, *, indexed_models=False, indexed_textures=False, worker_blend=False):
+    def build(self, cache, mx, mz, *, indexed_models=False, indexed_textures=False, worker_blend=False, worker_terrain=False):
         if len(self.meshes) > 2048:
             self.meshes.clear()
         if len(self.loc_types) > 8192:
@@ -503,18 +503,22 @@ class SceneBuilder:
         files = read_group(cache, 5, self.map_index, group)
         if 0 not in files:
             return None
-        planes = decode_tiles(files[0], mx, mz, self.underlays, self.overlays)
-        self.blend_floors(cache, mx, mz, planes, worker_blend)
+        if worker_terrain:
+            planes = [{} for _ in range(4)]
+        else:
+            planes = decode_tiles(files[0], mx, mz, self.underlays, self.overlays)
+            self.blend_floors(cache, mx, mz, planes, worker_blend)
         self.scenery_shadows(cache, mx, mz, files, planes)
         for plane in planes:
             plane["locations"] = []
         used_meshes = {}
         used_types = {}
         texture_ids = set()
-        for plane in planes:
-            texture_ids.update(plane["floorTextures"].values())
-            texture_ids.update(overlay[1] for overlay in plane["overlays"].values()
-                               if overlay[1] is not None)
+        if not worker_terrain:
+            for plane in planes:
+                texture_ids.update(plane["floorTextures"].values())
+                texture_ids.update(overlay[1] for overlay in plane["overlays"].values()
+                                   if overlay[1] is not None)
         def location_type(loc_id):
             if loc_id not in self.loc_types:
                 self.loc_types[loc_id] = decode_location_model(self.loc_defs[loc_id])
@@ -557,6 +561,8 @@ class SceneBuilder:
                   "types": used_types, "textureSize": TEXTURE_SIZE, "textures": used_textures,
                   "textureScrolls": texture_scrolls, "textureIds": sorted(self.texture_defs),
                   "avatar": self.avatar}
+        if worker_terrain:
+            square["workerTerrain"] = True
         if indexed_textures:
             square["sourceTextureIds"] = sorted(texture_ids.intersection(self.texture_defs))
         if indexed_models:
