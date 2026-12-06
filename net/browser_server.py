@@ -106,6 +106,7 @@ ASSETS = {
     "/game/scene/BridgeHeightSampler.js": ("game/scene/BridgeHeightSampler.js", "text/javascript; charset=utf-8"),
     "/game/scene/TileSurface.js": ("game/scene/TileSurface.js", "text/javascript; charset=utf-8"),
     "/render/loader/SdMapDataLoader.js": ("render/loader/SdMapDataLoader.js", "text/javascript; charset=utf-8"),
+    "/game/plugins/animationsmoothing/exclusions.js": ("game/plugins/animationsmoothing/exclusions.js", "text/javascript; charset=utf-8"),
     "/render/player/PlayerDrawBatch.js": ("render/player/PlayerDrawBatch.js", "text/javascript; charset=utf-8"),
     "/render/player/PlayerPoseTexture.js": ("render/player/PlayerPoseTexture.js", "text/javascript; charset=utf-8"),
     "/render/buffer/SceneBuffer.js": ("render/buffer/SceneBuffer.js", "text/javascript; charset=utf-8"),

@@ -228,6 +228,49 @@ export class SceneBuffer {
         for (const value of gapVertices) vertices.push(value);
     }
 
+    packLocFrames({indices, models}, anim) {
+        const spans = new Map(models.map(span => [span.vertexOffset, span]));
+        const vertices = [];
+        function pack(range) {
+            const first = vertices.length / 9;
+            if (!range?.[1]) return [first, 0];
+            const start = range[0] / 4;
+            const span = spans.get(indices[start]);
+            const {model, faces, vertexOffset} = span;
+            for (let i = start; i < start + range[1]; i++) {
+                const local = indices[i] - vertexOffset;
+                const face = faces[Math.floor(local / 3)], corner = local % 3;
+                const vertex = [model.indices1, model.indices2, model.indices3][corner][face];
+                const color = model.faceColors3[face] === -1 ? model.faceColors1[face] :
+                    [model.faceColors1, model.faceColors2, model.faceColors3][corner][face];
+                const priority = model.faceRenderLayers?.[face] ?? model.faceRenderPriorities?.[face] ?? model.priority ?? 0;
+                const alpha = (model.faceAlphas?.[face] ?? 0) & 255;
+                vertices.push(model.verticesX[vertex] / 128, -model.verticesY[vertex] / 128,
+                    model.verticesZ[vertex] / 128, -1 - (color & 65535), 0, 0, 0, 0,
+                    -1 + (priority & 7) / 8 + alpha / 2048);
+            }
+            return [first, range[1]];
+        }
+        // Textured groups need material layers and authored UVs before installation.
+        for (const range of [...anim.frames, ...(anim.framesAlpha ?? [])]) {
+            if (!range[1]) continue;
+            const {model, faces} = spans.get(indices[range[0] / 4]);
+            if (model.faceTextures && faces.some(f => model.faceTextures[f] !== -1)) return;
+        }
+        const frames = anim.frames.map((range, i) => [pack(range), pack(anim.framesAlpha?.[i])]);
+        const count = anim.baseFrame ?? frames.length;
+        const durations = frames.slice(0, count).map((_, i) => Math.max(1, anim.frameLengths?.[i] ?? 1) * 20);
+        const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
+        for (let i = 0; i < vertices.length; i += 9) {
+            for (let axis = 0; axis < 3; axis++) {
+                min[axis] = Math.min(min[axis], vertices[i+axis]);
+                max[axis] = Math.max(max[axis], vertices[i+axis]);
+            }
+        }
+        return {vertices: Float32Array.from(vertices), frames, durations, min, max, baseFrame: anim.baseFrame,
+            loopStart: Math.max(0, count - anim.frameStep), looping: anim.frameStep > 0 && anim.frameStep <= count};
+    }
+
     addModelAnimFrame(model, transparent, actorNormals, doubleSided = false) {
         const faces = getModelFacesFiltered(model, this.transparentTextures, transparent);
         const start = this.indices.length;

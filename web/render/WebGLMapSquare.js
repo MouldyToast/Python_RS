@@ -62,6 +62,8 @@ export class WebGLMapSquare {
         this.translucentLocations = data.translucentLocations;
         this.scrollBounds = data.scrollBounds;
         this.sceneryAnimations = [];
+        this.locBuffers = new Map();
+        this.locTracks = [];
         this.sceneryStarts = new Map(data.animatedLocations.length ? existing?.sceneryStarts : undefined);
         const upload = WebGLMapSquare.pendingGeometry.get(data);
         const prepared = upload?.take();
@@ -82,6 +84,7 @@ export class WebGLMapSquare {
     }
 
     delete(replacement) {
+        for (const buffer of this.locBuffers.values()) this.host.releaseBuffer(buffer);
         if (this.indexBuffer) this.host.gl.deleteBuffer(this.indexBuffer);
         this.host.releaseBuffer(this.buffer);
         if (this.heightMapTexture !== replacement?.heightMapTexture)

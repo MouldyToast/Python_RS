@@ -1,3 +1,4 @@
+import { EXCLUDED_SEQUENCES } from "../../game/plugins/animationsmoothing/exclusions.js";
 import { SceneBuffer } from "../buffer/SceneBuffer.js";
 import { NULL_DRAW_RANGE } from "../DrawRange.js";
 import { isRoofLocModelType, isDoorLocType } from "../loc/SceneLocs.js";
@@ -84,7 +85,7 @@ function defaultLocSequence(type) {
     return type.seqId !== -1 ? type.seqId : type.randomSeqIds?.[0] ?? -1;
 }
 
-async function addLocAnimationFrames(sceneBuf, loader, entity, type, signal) {
+async function addLocAnimationFrames(sceneBuf, loader, entity, type, signal, smooth) {
     const sequence = await loader.seqTypeLoader.get(entity.seqId);
     if (!sequence) return;
     const count = sequence.skeletalId >= 0 ? sequence.skeletalDuration : sequence.frameIds?.length;
@@ -95,10 +96,21 @@ async function addLocAnimationFrames(sceneBuf, loader, entity, type, signal) {
         frames.push(model ? sceneBuf.addModelAnimFrame(model, false, undefined, doubleSided) : NULL_DRAW_RANGE);
         framesAlpha.push(model ? sceneBuf.addModelAnimFrame(model, true, undefined, doubleSided) : NULL_DRAW_RANGE);
     }
+    const lengths = [], starts = [];
     let deadline = performance.now() + 8;
     for (let frame = 0; frame < count; frame++) {
         signal?.throwIfAborted();
-        append(await loader.getModelAnimated(type, entity.type, entity.rotation, entity.seqId, frame));
+        starts.push(frames.length);
+        const length = Math.max(1, sequence.frameLengths?.[frame] ?? 1);
+        const next = frame + 1 < count ? frame + 1 : count - sequence.frameStep;
+        const steps = smooth && (sequence.skeletalId ?? -1) < 0 && next >= 0 && next < count &&
+            !EXCLUDED_SEQUENCES.has(entity.seqId) ? Math.min(length, 4) : 1;
+        for (let step = 0; step < steps; step++) {
+            const cycle = Math.round(step * length / steps);
+            lengths.push(Math.round((step + 1) * length / steps) - cycle);
+            append(await loader.getModelAnimated(type, entity.type, entity.rotation, entity.seqId, frame,
+                undefined, cycle / length, next));
+        }
         if (performance.now() >= deadline) {
             await new Promise(resolve => setTimeout(resolve, 0));
             deadline = performance.now() + 8;
@@ -112,10 +124,10 @@ async function addLocAnimationFrames(sceneBuf, loader, entity, type, signal) {
             append(rest);
         }
     }
-    return { frames, framesAlpha: framesAlpha.some(range => range[1]) ? framesAlpha : undefined, baseFrame, frameLengths: sequence.frameLengths, frameStep: sequence.frameStep };
+    return { frames, framesAlpha: framesAlpha.some(range => range[1]) ? framesAlpha : undefined, baseFrame, frameLengths: lengths, frameStep: sequence.frameStep > 0 && sequence.frameStep <= count ? lengths.length - starts[count - sequence.frameStep] : -1 };
 }
 
-export async function addLocEntities(scene, builder, vars = {}, signal, transparentTextures = new Set()) {
+export async function addLocEntities(scene, builder, vars = {}, signal, transparentTextures = new Set(), smooth = false) {
     const loader = builder.locTypeLoader;
     scene.sceneModels = [];
     scene.doorSceneModels = [];
@@ -166,14 +178,14 @@ export async function addLocEntities(scene, builder, vars = {}, signal, transpar
                         groundConforming: type.contourGroundType > 0, forceMerge: type.contourGroundType > 1});
                 }
             }
-            const loc = {entity: animatedEntity, interactId: type.id, preparedOrigin: prepared === undefined
+            const loc = {placement, entity: animatedEntity, interactId: type.id, preparedOrigin: prepared === undefined
                 ? undefined : {tileX: entity.tileX, tileY: entity.tileY, shape: entity.type}};
             resolved.push(loc);
             if (!isDoor && animatedEntity.seqId !== -1 && type.models?.[entity.type]?.length) {
                 const key = [type.id, entity.type, entity.rotation, animatedEntity.seqId].join(",");
                 let group = groups.get(key);
                 if (!group) {
-                    const anim = await addLocAnimationFrames(sceneBuf, builder.locModelLoader, animatedEntity, type, signal);
+                    const anim = await addLocAnimationFrames(sceneBuf, builder.locModelLoader, animatedEntity, type, signal, smooth);
                     if (!anim) continue;
                     group = {anim, locs: []};
                     groups.set(key, group);
@@ -196,7 +208,7 @@ export class SdMapDataLoader {
             const step = await steps.next();
             if (step.done) {
                 const scene = step.value;
-                scene.locEntities = await addLocEntities(scene, state.sceneBuilder, input.sceneryVars, signal, state.transparentTextures);
+                scene.locEntities = await addLocEntities(scene, state.sceneBuilder, input.sceneryVars, signal, state.transparentTextures, true);
                 return scene;
             }
             if (performance.now() >= deadline) {
@@ -282,6 +294,19 @@ export async function instanceTerrainSquares(scene, instance, signal) {
             const plane = square.planes[loc.level];
             (plane.staticLocs ??= []).push({id: loc.id, x, z, rotation: loc.rotation,
                 sizeX: loc.sizeX, sizeY: loc.sizeY, vertices: Float32Array.from(vertices)});
+        }
+    }
+    for (const {anim, locs} of scene.locAnimatedGroups ?? []) {
+        const packed = sceneBuf.packLocFrames(scene.locAnimationGeometry, anim);
+        if (!packed) continue;
+        for (const {placement, entity} of locs) {
+            const x = originX + placement.x, z = originY + placement.y;
+            const square = squares.get([x >> 6, z >> 6].join(","));
+            const group = square.locAnimations ??= [];
+            group.push({packed, level: placement.level, id: entity.id,
+                key: [x,z,placement.level,entity.id,entity.type,entity.rotation,entity.seqId].join(","),
+                offset: [(x & 63) + placement.sizeX / 2 - 32, -placement.centerHeight / 128 - 1.5,
+                    (z & 63) + placement.sizeY / 2 - 32], randomStart: entity.seqRandomStart});
         }
     }
     return squares;

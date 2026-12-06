@@ -86,9 +86,27 @@ def renderer_probe(route):
             drawBuffer(square.buffer, start - square.terrainEnd, square.terrainEnd);
             drawBuffer(square.buffer, square.opaqueEnd - end, end);
         } else """ + marker)
+    source = source.replace("for (const track of square.locTracks) {", """
+        for (const track of square.locTracks) {
+            if (track.id === 24970 && window.hideFire) continue;
+        """)
     marker = "function animate(now) {"
     assert source.count(marker) == 1
     source = source.replace(marker, """
+        window.fireCapture = epoch => {
+            const track = [...drawnMeshes().values()].flatMap(s => s.locTracks).find(t => t.id === 24970);
+            if (track?.frames.length !== 16 || track.timeline.duration !== 500) throw Error("Unexpected fireplace poses: "+track?.frames.length);
+            const t = epoch ?? track.started;
+            const capture = (time, hide) => {
+                window.hideFire = hide;
+                draw(time);
+                return canvas.toDataURL();
+            };
+            const times = [t+1, t+141];
+            const poses = times.map(time => [capture(time,false), capture(time,true)]);
+            window.hideFire = false;
+            return {started:track.started, key:track.key, frames:track.frames.length, poses};
+        };
         window.locRange = ([x,z], rotation) => {
             const key = [x >> 6,z >> 6].join(",");
             const square = drawnMeshes().get(key);
@@ -270,6 +288,35 @@ def capture(cache, output, chromium):
             capture_tile(page, output, name, tile)
             if rotation is not None:
                 capture_tile(page, output, name + "-loc", [3214,3203] if rotation == 0 else [3211,3201], rotation)
+        def fireplace_chunk(x, y, level):
+            return (400, 402, 0, 2) if (x, y, level) == (401, 400, 0) else None
+
+        fire = encode_rebuild_region_v2(3212, 3204, fireplace_chunk)
+        packet = {"type": "rebuild_region", "bytes": base64.b64encode(fire).decode()}
+        from PIL import Image, ImageChops
+        from io import BytesIO
+        previous = None
+        for stage in ("installed", "replaced"):
+            page.evaluate("""async p => {
+                client.applyServerPacket(p, performance.now(), 0);
+                await window.pendingInstall;
+            }""", packet)
+            result = page.evaluate("epoch => fireCapture(epoch)", previous and previous["started"])
+            masks = []
+            for i, pair in enumerate(result.pop("poses")):
+                images = []
+                for name, url in zip(("drawn", "hidden"), pair):
+                    data = base64.b64decode(url.split(",")[1])
+                    (output / f"fireplace-{stage}-{i}-{name}.png").write_bytes(data)
+                    images.append(Image.open(BytesIO(data)).convert("RGB"))
+                masks.append(ImageChops.difference(*images))
+            pixels = [sum(pixel != (0,0,0) for pixel in mask.getdata()) for mask in masks]
+            delta = ImageChops.difference(*masks)
+            assert min(pixels) > 0 and delta.getbbox(), "Fireplace poses must differ visibly"
+            result["masks"] = [sha256(m.tobytes()).hexdigest() for m in masks]
+            assert previous is None or previous == result, "Replacement restarted or changed playback"
+            print(json.dumps(dict(stage=stage, fireplace=result, pixels=pixels, delta=delta.getbbox())), flush=True)
+            previous = result
         page.close()
         capture_cold_instance(browser, port, output, requests)
 

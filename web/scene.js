@@ -610,6 +610,24 @@ function drawScene(canvas, center, assets, position, readSquare, signal, worker,
             square = new WebGLMapSquare(uploadHost, data, existing);
             Object.assign(square, { x, z, edge, variantKey });
             if (instance) {
+                for (const loc of scene.locAnimations ?? []) {
+                    if (loc.level !== level || !loc.packed.vertices.length) continue;
+                    const {packed, ...placement} = loc;
+                    if (!square.locBuffers.has(packed)) {
+                        square.locBuffers.set(packed, uploadHost.createBuffer(packed.vertices));
+                        square.bytes += packed.vertices.byteLength;
+                    }
+                    square.bounds ??= {min:[Infinity, Infinity, Infinity], max:[-Infinity, -Infinity, -Infinity]};
+                    for (let axis = 0; axis < 3; axis++) {
+                        square.bounds.min[axis] = Math.min(square.bounds.min[axis], loc.offset[axis] + packed.min[axis]);
+                        square.bounds.max[axis] = Math.max(square.bounds.max[axis], loc.offset[axis] + packed.max[axis]);
+                    }
+                    const timeline = animationTrack(packed.durations, packed.loopStart, null, []);
+                    const phase = packed.looping && loc.randomStart ? Math.random() * timeline.duration : 0;
+                    square.locTracks.push({...placement, frames: packed.frames, looping: packed.looping,
+                        baseFrame: packed.baseFrame, timeline, started: performance.now() - phase,
+                        buffer: square.locBuffers.get(packed)});
+                }
                 instance.meshes.set(key, square);
             } else {
                 getSquareNpcBundles(scene);
@@ -1108,6 +1126,20 @@ function drawScene(canvas, center, assets, position, readSquare, signal, worker,
                 translucentDraws.push({ buffer: square.buffer, offsetX, offsetZ, depth,
                     start: square.opaqueEnd + start, count });
             }
+            for (const track of square.locTracks) {
+                const elapsed = now - track.started;
+                const pose = track.looping || elapsed < track.timeline.duration ? samplePose(track.timeline, elapsed) : null;
+                const frame = track.frames[pose?.index ?? track.baseFrame];
+                if (!frame) continue;
+                if (pose) nextSceneryFrame = Math.min(nextSceneryFrame, now + pose.remaining);
+                const [x,y,z] = track.offset;
+                const [[first,count],[alphaFirst,alphaCount]] = frame;
+                gl.uniform3f(offsetUniform, offsetX+x, y, offsetZ+z);
+                if (count) drawBuffer(track.buffer, count*9, first*9);
+                if (alphaCount) translucentDraws.push({buffer:track.buffer, offsetX:offsetX+x, offsetY:y,
+                    offsetZ:offsetZ+z, start:alphaFirst*9, count:alphaCount*9,
+                    depth:view.matrix[3]*(offsetX+x)+view.matrix[7]*y+view.matrix[11]*(offsetZ+z)});
+            }
             animatedTextureVisible ||= square.scrollBounds !== null &&
                 squareInFrustum(planes, square.scrollBounds, offsetX, offsetZ);
         }
@@ -1146,14 +1178,14 @@ function drawScene(canvas, center, assets, position, readSquare, signal, worker,
             translucentDraws.sort((a, b) => b.depth - a.depth);
             gl.enable(gl.BLEND);
             gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-            for (const { buffer, offsetX, offsetZ, start, count, draw, writeDepth } of translucentDraws) {
+            for (const { buffer, offsetX, offsetY = 0, offsetZ, start, count, draw, writeDepth } of translucentDraws) {
                 if (draw) {
                     gl.depthMask(!!writeDepth);
                     draw();
                     gl.depthMask(true);
                 } else {
                     gl.uniform2f(facingUniform, 1, 0);
-                    gl.uniform3f(offsetUniform, offsetX, 0, offsetZ);
+                    gl.uniform3f(offsetUniform, offsetX, offsetY, offsetZ);
                     drawBuffer(buffer, count, start);
                 }
             }

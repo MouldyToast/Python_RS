@@ -4,11 +4,17 @@ Use revision **243** and cache **2777**. Trace the caller and callee in pinned T
 
 ## In progress — instance scenes and NPC ownership
 
-**Next change.** Pack and submit the first animated instance scenery pose through the installed square. Verify fireplace 24970 in Chromium, including per-pose vertices and UVs, smoothed-frame order and playback across replacement. CPU draw ranges are already verified for fireplace 24970, rope swing 23131 and spike 46693.
+**Next change.** Rehome root NPCs when an instance installs or leaves. Check the installed map's render bundles, replacement, slot reuse and stale effects.
 
 - [ ] Extend static submission beyond opaque untextured faces of shape 10. Cover textured and translucent batches, other shapes, wall offsets and bridge visibility.
 - [ ] Complete destination overrides, dynamic location updates, floor collision and bridge linking. Check upper-plane surfaces, cutouts, picking, culling and footprints.
 - [ ] Rehome root NPCs at scene installation and removal. Exercise slot reuse and stale poses or effects.
+
+### Verified animated instance scenery
+
+Cache 2777 fireplace 24970 uses untextured model 2251 and sequence 478. Source (3205,3221) on plane 0 is offset (5,5) in chunk (400,402). Rotation 2 into destination chunk (401,400) anchors its 1×3 footprint at (3210,3200). SdMapDataLoader bakes the four keyframes in cycle order, including intermediate skeletal-group transforms. SceneBuffer packs separate opaque and alpha ranges. The installed square retains a GPU buffer and selects ranges on the 500 ms loop. Replacement transfers the playback epoch for matching placement, orientation and sequence at the atomic swap.
+
+The terrain Chromium workflow sends two rebuild-region packets, compares isolated fireplace pixels at two sequence times and requires the original epoch and pixel masks on the replacement. Textured animated groups, including their UVs, remain open.
 
 ### Verified static instance scenery
 

@@ -63,7 +63,7 @@ export class LocModelLoader {
         return model;
     }
 
-    async getModelAnimated(locType, type, rotation, seqId, frame, contourGroundInfo) {
+    async getModelAnimated(locType, type, rotation, seqId, frame, contourGroundInfo, blend = 0, nextFrame) {
 
         const key = (locType.id * 64 + type) * 8 + rotation;
         let model = this.modelCache.get(key);
@@ -78,7 +78,7 @@ export class LocModelLoader {
         if (seqId !== -1 && frame !== -1) {
             const sequence = await this.seqTypeLoader.get(seqId);
             if (!sequence) return;
-            model = await this.transformModel(model, sequence, frame, rotation);
+            model = await this.transformModel(model, sequence, frame, rotation, blend, nextFrame);
         }
         if (type === 10 && rotation > 3) {
             model = Model.copyAnimated(model);
@@ -93,7 +93,7 @@ export class LocModelLoader {
         return model;
     }
 
-    async transformModel(base, sequence, frameIndex, rotation) {
+    async transformModel(base, sequence, frameIndex, rotation, blend, nextFrame) {
         const skeletal = sequence.skeletalId >= 0;
         const frame = skeletal
             ? (await this.skeletalSeqLoader.load(sequence.skeletalId))?.frameAt(frameIndex)
@@ -120,7 +120,10 @@ export class LocModelLoader {
         }
         const pose = copyAnimated(animationBase, false);
         if (skeletal) pose.animateSkeletal(frame);
-        else animateFrame(pose, frame);
+        else {
+            const next = blend > 0 ? await this.seqFrameLoader.load(sequence.frameIds[nextFrame]) : undefined;
+            animateFrame(pose, frame, next, blend);
+        }
         const posed = pose.finish();
         const model = Model.copyAnimated(base);
         for (let i = 0; i < model.verticesCount; i++) {

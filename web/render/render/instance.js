@@ -37,6 +37,12 @@ export async function loadInstanceScene(host, templateChunks, regionX, regionY) 
 }
 
 function replaceSceneWithInstance(host, instance, build, sources, meshes) {
+    for (const [key, square] of meshes) {
+        const previous = host.instanceTerrain?.meshes.get(key);
+        if (!previous?.locTracks?.length) continue;
+        const starts = new Map(previous.locTracks.map(track => [track.key, track.started]));
+        for (const track of square.locTracks) track.started = starts.get(track.key) ?? track.started;
+    }
     releaseMeshes(host.instanceTerrain?.meshes);
     host.instanceTerrain = {sources, meshes};
     instance.applied = build;
