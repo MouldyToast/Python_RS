@@ -126,6 +126,7 @@ async function showPosition(next, receivedAt = performance.now()) {
     }
 
     pendingScene?.abort();
+    osrsClient.setRenderer(undefined);
     currentScene?.dispose();
     currentScene = undefined;
     sceneKey = key;
@@ -140,6 +141,7 @@ async function showPosition(next, receivedAt = performance.now()) {
             return;
         }
         currentScene = loaded;
+        osrsClient.setRenderer(loaded);
         loaded.update(currentPosition);
         loaded.updatePlayers(visiblePlayers);
         loaded.updateNpcs(visibleNpcs);
@@ -253,6 +255,7 @@ function closeSession(socket, failure) {
     connection = undefined;
     const wasPlaying = !session.hidden;
     pendingScene?.abort();
+    osrsClient.setRenderer(undefined);
     currentScene?.dispose();
     currentScene = undefined;
     currentPosition = undefined;

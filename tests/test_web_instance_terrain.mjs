@@ -1,0 +1,54 @@
+import { SdMapDataLoader } from "../web/render/loader/SdMapDataLoader.js";
+import assert from "node:assert/strict";
+import test from "node:test";
+import { SceneBuilder } from "../web/rs/scene/SceneBuilder.js";
+import { loadInstanceScene, clearInstance } from "../web/render/render/instance.js";
+
+test("source rows, plane, rotated overlays and relative destination heights", async () => {
+    const bytes = [];
+    for (let level = 0; level < 4; level++) {
+        for (let x = 0; x < 64; x++) {
+            for (let y = 0; y < 64; y++) {
+                if (level === 2 && x === 10 && y === 19) bytes.push(0, 8, 0, 12, 0, 51, 0, 85, 0, 1, 9);
+                else bytes.push(0, 1, 3);
+            }
+        }
+    }
+    const reads = [];
+    const builder = new SceneBuilder({
+        getTerrainData(x, y) { reads.push([x, y]); return Uint8Array.from(bytes); },
+        getLocData() {},
+    });
+    const chunks = Array.from({ length: 4 }, () => Array.from({ length: 13 }, () => Array(13).fill(-1)));
+    const expected = [[2, 3], [3, 5], [5, 4], [4, 2]];
+    for (let r = 0; r < 4; r++) {
+        chunks[0][r][1] = 0;
+        chunks[1][r][1] = (2 << 24) | (1 << 14) | (2 << 3) | (r << 1);
+    }
+    const scene = await new SdMapDataLoader().load({sceneBuilder: builder}, {instance: {templateChunks: chunks}});
+    assert.deepEqual(reads, [[0, 0]]);
+    for (const [r, [dx, dy]] of expected.entries()) {
+        const x = 8 * r + dx, y = 8 + dy;
+        assert.equal(scene.tileHeights[1][x][y], -96);
+        assert.equal(scene.tileOverlays[1][x][y], 12);
+        assert.equal(scene.tileUnderlays[1][x][y], 4);
+        assert.equal(scene.tileRenderFlags[1][x][y], 2);
+        assert.equal(scene.tileRotations[1][x][y], (2 + r) & 3);
+    }
+    assert.equal(scene.tileLightOcclusions[0][102][102], 127);
+});
+
+test("normal rebuild invalidates an in-flight instance terrain result", async () => {
+    let finish, started;
+    const queued = new Promise(resolve => { started = resolve; });
+    const host = {workerPool: {queueLoad() {
+        started();
+        return new Promise(resolve => { finish = resolve; });
+    }}};
+    const pending = loadInstanceScene(host, [], 400, 401);
+    await queued;
+    clearInstance(host);
+    finish({});
+    await pending;
+    assert.equal(host.instanceTerrain, undefined);
+});

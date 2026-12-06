@@ -1,3 +1,4 @@
+import { loadInstanceScene, clearInstance } from "./render/render/instance.js";
 import { NpcInstanceFlushController } from "./game/npc/NpcInstanceFlushController.js";
 import { usesNpcPriorityPass, getNpcPriorityGeometry, getPainterIndices, drawNpcPriorityPass } from "./render/npc/NpcPriorityPass.js";
 import { isMapWithinRenderDistance } from "./render/render/draw2.js";
@@ -1164,9 +1165,14 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
     resize();
     const observer = new ResizeObserver(resize);
     observer.observe(canvas);
+    const instanceHost = { workerPool: worker };
     playerRenderer.update(local, players);
     mapManager.update(position);
     return {
+        loadInstanceScene(templateChunks, regionX, regionY) {
+            return loadInstanceScene(instanceHost, templateChunks, regionX, regionY);
+        },
+        clearInstance() { clearInstance(instanceHost); },
         waitForInitialWorld() {
             return mapManager.initialWindowReady;
         },
@@ -1272,6 +1278,7 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
         },
         dispose() {
             disposed = true;
+            clearInstance(instanceHost);
             npcInstanceFlush.clearLocal();
             worker.terminate();
             cancelPendingMapUploads(uploadHost);

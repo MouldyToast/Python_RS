@@ -17,12 +17,28 @@ export class OsrsClient {
         this.npcTypes = new Map();
     }
 
+    setRenderer(renderer) {
+        this.renderer = renderer;
+        if (renderer && this.clientState.inInstance) this.loadInstanceScene();
+    }
+
+    loadInstanceScene() {
+        const state = this.clientState;
+        this.renderer?.loadInstanceScene(state.instanceTemplateChunks, state.regionX, state.regionY)
+            .catch(error => console.warn("Could not prepare instance terrain", error));
+    }
+
     applyServerPacket(packet, receivedAt, tick) {
         if (!packet.type) return this.applyNpcInfo(packet, receivedAt, tick);
         const bytes = Uint8Array.from(atob(packet.bytes), ch => ch.charCodeAt(0));
         const { type, payload } = decodeServerPacket(packet.type, bytes);
+        const wasInInstance = this.clientState.inInstance;
+        this.clientState.regionX = payload.regionX;
+        this.clientState.regionY = payload.regionY;
         this.clientState.inInstance = type === "rebuild_region";
         this.clientState.instanceTemplateChunks = payload.templateChunks ?? null;
+        if (this.clientState.inInstance) this.loadInstanceScene();
+        else if (wasInInstance) this.renderer?.clearInstance();
     }
 
     applyNpcInfo(packet, receivedAt, tick) {

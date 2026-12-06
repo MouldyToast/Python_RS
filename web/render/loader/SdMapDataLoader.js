@@ -74,3 +74,20 @@ export function createNpcRenderBundles(instances, models) {
     }
     return Array.from(grouped.values());
 }
+
+// The instance build currently produces terrain fields for the geometry stage.
+export class SdMapDataLoader {
+    async load(state, input, signal) {
+        const steps = state.sceneBuilder.buildInstanceSceneSteps(input.instance.templateChunks, signal);
+        let deadline = performance.now() + 8;
+        for (;;) {
+            signal?.throwIfAborted();
+            const step = await steps.next();
+            if (step.done) return step.value;
+            if (performance.now() >= deadline) {
+                await new Promise(resolve => setTimeout(resolve, 0));
+                deadline = performance.now() + 8;
+            }
+        }
+    }
+}

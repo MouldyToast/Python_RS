@@ -1,3 +1,5 @@
+import { SceneBuilder } from "../../rs/scene/SceneBuilder.js";
+import { MapFileLoader } from "../../rs/map/MapFileLoader.js";
 import { runWithSparseRetry } from "./SparseRetry.js";
 import { NpcPoseJob } from "./NpcPoseJob.js";
 import { CacheIndex, GroupCache } from "../../rs/cache/CacheIndex.js";
@@ -6,7 +8,7 @@ import { NpcModelLoader } from "../../rs/config/npctype/NpcModelLoader.js";
 import { createCacheAnimationLoaders } from "../../rs/model/seq/SeqFrameLoader.js";
 import { DynamicNpcAnimLoader } from "../../render/npc/DynamicNpcAnimLoader.js";
 import { buildNpcGeometry } from "../../render/buffer/SceneBuffer.js";
-import { squareNpcInstances, loadHeightMapTextureData } from "../../render/loader/SdMapDataLoader.js";
+import { SdMapDataLoader, squareNpcInstances, loadHeightMapTextureData } from "../../render/loader/SdMapDataLoader.js";
 import { makeGeometry, sceneryOrientations, squareHeight } from "../../scene_geometry.js";
 import { createTerrainCache, terrainCacheKey } from "../../terrain_cache.js";
 
@@ -215,6 +217,7 @@ const mapBuilds = new Map();
 const terrainCache = createTerrainCache();
 
 let npcInstances;
+const instanceLoader = new SdMapDataLoader();
 const workerState = {actors, readNpcModel, scenePasses: 0,
     get npcAnimLoader() { return npcAnimLoader; }};
 let npcPoses = new NpcPoseJob(workerState);
@@ -227,6 +230,7 @@ function initWorker(cache, instances, textureIds) {
     npcPoses = new NpcPoseJob(workerState);
     sceneryTracks.clear();
     npcInstances = instances;
+    workerState.sceneBuilder = cache?.[5] && new SceneBuilder(new MapFileLoader(new CacheIndex(5, cache[5])));
     npcAnimLoader = new DynamicNpcAnimLoader(cache ? createCacheAnimationLoaders(cache) : undefined, transparentTextures);
     npcModelLoader = cache ? new NpcModelLoader(new IndexModelLoader(new CacheIndex(7, cache[7]))) : undefined;
 }
@@ -244,7 +248,10 @@ const worker = {
     async load(operation, payload, signal) {
         let result;
         let transfer = [];
-        if (operation === "terrain") {
+        if (operation === "instance-terrain") {
+            if (!workerState.sceneBuilder) throw new Error("Instance terrain requires cache 2777.");
+            result = await instanceLoader.load(workerState, payload, signal);
+        } else if (operation === "terrain") {
             const { scene, level, layers, heights, textures, textureSize, scrollingLayers } = payload;
             const instances = npcInstances;
             const [x, z] = scene.square.map(value => value * 64);

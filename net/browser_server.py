@@ -117,6 +117,11 @@ ASSETS = {
     "/render/WebGLMapSquare.js": ("render/WebGLMapSquare.js", "text/javascript; charset=utf-8"),
     "/render/loader/HdTerrainGaps.js": ("render/loader/HdTerrainGaps.js", "text/javascript; charset=utf-8"),
     "/scene_geometry.js": ("scene_geometry.js", "text/javascript; charset=utf-8"),
+    "/render/render/instance.js": ("render/render/instance.js", "text/javascript; charset=utf-8"),
+    "/rs/scene/SceneBuilder.js": ("rs/scene/SceneBuilder.js", "text/javascript; charset=utf-8"),
+    "/rs/scene/Scene.js": ("rs/scene/Scene.js", "text/javascript; charset=utf-8"),
+    "/rs/util/HeightCalc.js": ("rs/util/HeightCalc.js", "text/javascript; charset=utf-8"),
+    "/rs/map/MapFileLoader.js": ("rs/map/MapFileLoader.js", "text/javascript; charset=utf-8"),
     "/rs/map/MapFileIndex.js": ("rs/map/MapFileIndex.js", "text/javascript; charset=utf-8"),
     "/game/MapManager.js": ("game/MapManager.js", "text/javascript; charset=utf-8"),
     "/terrain_cache.js": ("terrain_cache.js", "text/javascript; charset=utf-8"),
@@ -567,7 +572,7 @@ class CacheScenes:
         from web.player_animation import encode
         archives = self.animation_archives
         self.animation_indices = {0: archives.frame_index.group_file_ids, 1: archives.base_index.group_file_ids,
-                                  7: model_index.group_file_ids, 22: archives.skeletal_index.group_file_ids}
+                                  5: self.builder.map_index.group_file_ids, 7: model_index.group_file_ids, 22: archives.skeletal_index.group_file_ids}
         self.animation_index_data = lru_cache(maxsize=1)(lambda: encode(self.animation_indices))
         self.npc_definition = lru_cache(maxsize=256)(self._npc_definition)
         self.actor_texture = lru_cache(maxsize=64)(self._actor_texture)
@@ -1004,7 +1009,7 @@ class CacheScenes:
     async def respond(self, connection, request):
         url = urlsplit(request.path)
         path = url.path
-        group_match = re.fullmatch(r"/scene/cache/2777/(0|1|7|22)/([0-9]{1,10})\.bin", path)
+        group_match = re.fullmatch(r"/scene/cache/2777/(0|1|5|7|22)/([0-9]{1,10})\.bin", path)
         if path == "/scene/manifest.json":
             response = connection.respond(HTTPStatus.OK, self.manifest)
         else:
