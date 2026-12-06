@@ -6,6 +6,14 @@ Implementation baseline [Python_RS 6da46ac](https://github.com/MouldyToast/Pytho
 
 Start here. The six phases below describe the original ordinary-NPC plan at 6da46ac. The pinned baseline and the chronological progress entries explain how the implementation reached 5806a90. This handover also covers the reported delay before a player character's first walk, run, combat action and other animations.
 
+### Start before login: cache and renderer preparation
+
+Trace the normal startup path in `client/game/OsrsClient.ts` from `initCache` through `runPhasedLoading` to `GameState.LOGIN_SCREEN`. This is a shared dependency for the player and NPC work.
+
+1. `OsrsClient.initCache` constructs the cache system, connects sparse JS5 group fetching when applicable, subscribes workers to new cache chunks and calls `workerPool.initCache(cache, [])` before phased loading. `RenderDataWorkerPool.initCache` passes cache access and definition archives to every worker. The initial NPC instance list is empty. Trace later instance updates into populated square builds separately.
+2. During the config phase, the main client obtains model, texture, sequence definition, sequence frame and skeletal sequence loaders. Later phases initialize variables and map access, call `renderer.initCache()` and prepare overlays before entering the login screen. Follow the WebGL implementation of that renderer call into the player draw path. Sparse groups can still arrive on demand after login.
+3. Compare each startup call with Python_RS at the same point before sign-in. Python_RS already prepares scene workers and its first shader, but cold model and frame requests still reach Python over HTTP. Port the verified differences in cache delivery and loader initialization under their TSPS owners, then follow the first player draw and the NPC square build below. Verify which data is available at login and which first use requests a group.
+
 ### Trace and port player animation readiness from TSPS
 
 Start with the reported first-use delay in walking, running, combat and skilling. Follow each TSPS path from cache initialization through the first animated draw, then compare the corresponding Python_RS calls. For each difference, identify which module prepares the asset, what triggers preparation and what the draw does while it is pending.
