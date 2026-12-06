@@ -39,7 +39,9 @@ class BrowserTickTests(unittest.IsolatedAsyncioTestCase):
         origin = ServerProt.SET_NPC_UPDATE_ORIGIN[0]
         info = ServerProt.NPC_INFO_SMALL_V6[0]
         end = ServerProt.SERVER_TICK_END[0]
-        instance = encode_rebuild_region_v2(4000, 4104, lambda x, z, plane: None)
+        instance = encode_rebuild_region_v2(
+            4000, 4104, lambda x, z, plane: (400, 800, 2, 3) if plane == 1 else None,
+            xtea_provider=lambda region: (1, 2, 3, -1))
         socket = SimpleNamespace(send=AsyncMock())
         native = SimpleNamespace(
             npc_build_base=npc_build_base(encode_rebuild_normal_v2(3222, 3218)),
@@ -49,14 +51,40 @@ class BrowserTickTests(unittest.IsolatedAsyncioTestCase):
                 (ServerProt.REBUILD_NORMAL_V2[0], encode_rebuild_normal_v2(0, 0)),
                 (info, bytes([0])), (end, b""),
                 (root, bytes([0, 0, 3])), (ServerProt.REBUILD_REGION_V2[0], instance),
-                (origin, bytes([49, 51])), (info, bytes([0])), (end, b""),
+                (origin, bytes([49, 51])), (info, bytes([0])),
+                (ServerProt.REBUILD_NORMAL_V2[0], encode_rebuild_normal_v2(3222, 3218)), (end, b""),
                 (ServerProt.LOGOUT[0], b""),
             ]))
         await relay_ticks(socket, native)
-        first, second = [json.loads(call.args[0])["npcPackets"] for call in socket.send.await_args_list]
+        first, second = [json.loads(call.args[0])["serverPackets"] for call in socket.send.await_args_list]
         self.assertEqual(first, [dict(bytes="AA==", large=False, level=2, localTileX=3222, localTileY=3218),
                                  dict(bytes="AA==", large=False, level=1, localTileX=0, localTileY=0, worldViewId=5)])
-        self.assertEqual(second, [dict(bytes="AA==", large=False, level=3, localTileX=4001, localTileY=4107)])
+        self.assertEqual(second[1], dict(bytes="AA==", large=False, level=3, localTileX=4001, localTileY=4107))
+        script = """
+import assert from 'node:assert/strict';
+import { OsrsClient } from './web/game/OsrsClient.js';
+import { decodeServerPacket } from './web/network/packet/ServerBinaryDecoder.js';
+const client = new OsrsClient();
+const packets = JSON.parse(process.argv[1]);
+const {payload} = decodeServerPacket(packets[0].type, Buffer.from(packets[0].bytes, 'base64'));
+assert.deepEqual([payload.regionX, payload.regionY, payload.forceReload], [500, 513, true]);
+assert.deepEqual(payload.mapRegions, [50 * 256 + 100]);
+assert.deepEqual(payload.xteaKeys, [[1, 2, 3, -1]]);
+let received = false;
+client.applyNpcInfo = () => {
+    received = true;
+    assert.equal(client.clientState.inInstance, true);
+    const chunks = client.clientState.instanceTemplateChunks;
+    assert.equal(chunks[0][0][0], -1);
+    assert.equal(chunks[1][12][12], (2 << 24) | (400 << 14) | (800 << 3) | 6);
+};
+for (const packet of packets) client.applyServerPacket(packet, 600, 1);
+assert.equal(received, true);
+assert.equal(client.clientState.inInstance, false);
+assert.equal(client.clientState.instanceTemplateChunks, null);
+"""
+        subprocess.run(["node", "--input-type=module", "-e", script, json.dumps(second)],
+                       cwd=Path(__file__).resolve().parents[1], check=True)
 
     async def test_exact_move_reaches_local_and_remote_players_after_pending_cleanup(self):
         def player(index, x):
@@ -308,7 +336,7 @@ const client = new OsrsClient();
 const ecs = client.npcEcs, decoders = client.npcDecoders;
 let root, secondBoat;
 for (const [i,tick] of JSON.parse(process.argv[1]).entries()) {
-    for (const packet of tick.npcPackets) client.applyNpcInfo(packet,i*600,i);
+    for (const packet of tick.serverPackets) client.applyServerPacket(packet,i*600,i);
     const actors = ecs.visibleNpcs(tick.npcs,i*600);
     assert.deepEqual(actors.map(a=>a.worldViewId),[[-1,5,6],[-1,6],[-1]][i]);
     assert.equal(new Set(actors.map(a=>a.id)).size,actors.length);

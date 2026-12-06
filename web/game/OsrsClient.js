@@ -1,3 +1,5 @@
+import { ClientState } from "./ClientState.js";
+import { decodeServerPacket } from "../network/packet/ServerBinaryDecoder.js";
 import { NpcEcs, npcActorId } from "./ecs/NpcEcs.js";
 import { applyNpcUpdate, applyNpcReadd } from "./movement/NpcMovementSync.js";
 import { applyNpcExactMove } from "./sync/NpcExactMove.js";
@@ -9,9 +11,18 @@ const spawnDirection = [6, 5, 3, 0, 1, 2, 4, 7];
 
 export class OsrsClient {
     constructor(npcEcs = new NpcEcs()) {
+        this.clientState = new ClientState();
         this.npcEcs = npcEcs;
         this.npcDecoders = new Map();
         this.npcTypes = new Map();
+    }
+
+    applyServerPacket(packet, receivedAt, tick) {
+        if (!packet.type) return this.applyNpcInfo(packet, receivedAt, tick);
+        const bytes = Uint8Array.from(atob(packet.bytes), ch => ch.charCodeAt(0));
+        const { type, payload } = decodeServerPacket(packet.type, bytes);
+        this.clientState.inInstance = type === "rebuild_region";
+        this.clientState.instanceTemplateChunks = payload.templateChunks ?? null;
     }
 
     applyNpcInfo(packet, receivedAt, tick) {

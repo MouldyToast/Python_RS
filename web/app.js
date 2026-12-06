@@ -223,7 +223,7 @@ function handleGameMessage(message, remember) {
             }
             for (const entry of message.npcs ?? []) osrsClient.npcTypes.set(entry.baseType, entry);
             for (const [id, type] of Object.entries(message.npcBaseTypes ?? {})) osrsClient.npcTypes.set(Number(id), type);
-            for (const packet of message.npcPackets ?? []) osrsClient.applyNpcInfo(packet, receivedAt, message.tick);
+            for (const packet of message.serverPackets ?? []) osrsClient.applyServerPacket(packet, receivedAt, message.tick);
             if (message.npcs) {
                 const actors = new Map();
                 for (const npc of npcEcs.visibleNpcs(message.npcs, receivedAt)) {

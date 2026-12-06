@@ -46,6 +46,9 @@ ASSETS = {
     "/game/movement/NpcClientTick.js": ("game/movement/NpcClientTick.js", "text/javascript; charset=utf-8"),
     "/game/ecs/RenderGlide.js": ("game/ecs/RenderGlide.js", "text/javascript; charset=utf-8"),
     "/game/npc/NpcInstanceFlushController.js": ("game/npc/NpcInstanceFlushController.js", "text/javascript; charset=utf-8"),
+    "/game/ClientState.js": ("game/ClientState.js", "text/javascript; charset=utf-8"),
+    "/network/packet/ServerBinaryDecoder.js": ("network/packet/ServerBinaryDecoder.js", "text/javascript; charset=utf-8"),
+    "/common/instance/InstanceTypes.js": ("common/instance/InstanceTypes.js", "text/javascript; charset=utf-8"),
     "/game/OsrsClient.js": ("game/OsrsClient.js", "text/javascript; charset=utf-8"),
     "/game/ecs/NpcEcs.js": ("game/ecs/NpcEcs.js", "text/javascript; charset=utf-8"),
     "/game/sync/BitStream.js": ("game/sync/BitStream.js", "text/javascript; charset=utf-8"),
@@ -266,7 +269,7 @@ async def relay_ticks(ws, native, session=None, game=None, selectors=None, previ
     base = getattr(native, "npc_build_base", None)
     origins = {}
     views = {}
-    npc_packets = []
+    server_packets = []
     sent_sequences = set()
     sent_movement_sets = set()
     while True:
@@ -274,22 +277,27 @@ async def relay_ticks(ws, native, session=None, game=None, selectors=None, previ
         if opcode == ServerProt.SET_ACTIVE_WORLD_V2[0]:
             world, level = struct.unpack(">HB", payload)
         elif world == 0 and opcode in (ServerProt.REBUILD_NORMAL_V2[0], ServerProt.REBUILD_REGION_V2[0]):
-            base = npc_build_base(payload, instanced=opcode == ServerProt.REBUILD_REGION_V2[0])
+            instanced = opcode == ServerProt.REBUILD_REGION_V2[0]
+            base = npc_build_base(payload, instanced=instanced)
+            server_packets.append({
+                "type": "rebuild_region" if instanced else "rebuild_normal",
+                "bytes": base64.b64encode(payload).decode("ascii"),
+            })
         elif opcode == ServerProt.WORLDENTITY_INFO_V7[0]:
             current = tracked_world_views(payload, views)
             for removed in views.keys() - current.keys():
-                npc_packets.append({"resetWorldView": removed})
+                server_packets.append({"resetWorldView": removed})
                 origins.pop(removed, None)
             views = current
         elif world and opcode == ServerProt.REBUILD_WORLDENTITY_V4[0]:
-            npc_packets.append({"resetWorldView": world})
+            server_packets.append({"resetWorldView": world})
         elif opcode == ServerProt.SET_NPC_UPDATE_ORIGIN[0]:
             origins[world] = tuple(payload)
         elif opcode in (ServerProt.NPC_INFO_SMALL_V6[0], ServerProt.NPC_INFO_LARGE_V6[0]):
             x, z = origins.get(world, (0, 0))
             if world == 0:
                 x, z = base[0] + x, base[1] + z
-            npc_packets.append({
+            server_packets.append({
                 "bytes": base64.b64encode(payload).decode("ascii"),
                 "large": opcode == ServerProt.NPC_INFO_LARGE_V6[0],
                 "localTileX": x, "localTileY": z, "level": level,
@@ -298,9 +306,9 @@ async def relay_ticks(ws, native, session=None, game=None, selectors=None, previ
         if opcode == ServerProt.SERVER_TICK_END[0]:
             tick += 1
             data = {"tick": tick}
-            if npc_packets:
-                data["npcPackets"] = npc_packets
-                npc_packets = []
+            if server_packets:
+                data["serverPackets"] = server_packets
+                server_packets = []
             if session is not None:
                 if selectors is not None:
                     current_vars = scenery_vars(session.varps, selectors)
