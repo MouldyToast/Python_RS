@@ -186,6 +186,70 @@ for (let i = 0; i < 2; i++) {
         subprocess.run(["node", "--input-type=module", "-e", script, json.dumps(packets)],
                        check=True, cwd=Path(__file__).resolve().parents[1])
 
+    def test_exact_move_readd_and_glide_for_two_observers(self):
+        world = NpcWorld()
+        world._spawn(14709, 3204, 3196, 0)
+        npc = world.get(1)
+        states = [NpcInfoState(64), NpcInfoState(64)]
+        packets = []
+        for tick in range(3):
+            if tick == 1:
+                world.exact_move(npc, 3200, 3200)
+                npc.say_text = "go"
+                npc.anim_id = 123
+            snapshot = world.prepare_updates()
+            world.post_tick()
+            row = []
+            for state, origin in zip(states, [3200, 3240]):
+                payload, prot = state.encode_tick(origin, 3200, 0, snapshot)
+                if tick == 1:
+                    self.assertTrue(payload.endswith(bytes.fromhex(
+                        "86 04 676f00 04 7c 00 80 8000 001e 8003 fb0000")))
+                row.append(dict(hex=payload.hex(), large=prot == ServerProt.NPC_INFO_LARGE_V6,
+                                localTileX=origin, localTileY=3200, level=0, clientCycle=100+30*tick))
+            packets.append(row)
+        script = """
+import assert from 'node:assert/strict';
+import {NpcUpdateDecoder} from './web/game/sync/NpcUpdateDecoder.js';
+import {NpcEcs} from './web/game/ecs/NpcEcs.js';
+import {moveNpc, updateNpcClient} from './web/game/movement/NpcClientTick.js';
+const ticks = JSON.parse(process.argv[1]);
+for (let i = 0; i < 2; i++) {
+    const decoder = new NpcUpdateDecoder(), ecs = new NpcEcs();
+    let actor;
+    for (const [tick,row] of ticks.entries()) {
+        const pkt = row[i], now = pkt.clientCycle * 20;
+        const frame = decoder.decode(Buffer.from(pkt.hex, 'hex'), pkt);
+        const block = frame.updateBlocks.get(1);
+        if (tick === 1) {
+            assert.deepEqual(frame.removals, []);
+            assert.equal(frame.spawns[0].teleport, true);
+            assert.deepEqual(block.exactMove, {startDeltaX:4,startDeltaY:-4,endDeltaX:0,endDeltaY:0,
+                startCycle:130,endCycle:160,direction:768});
+            assert.equal(block.seq.id,123);
+            updateNpcClient(actor, {}, new Map(), new Map(), now);
+            actor.path.queue.push({x:1,z:2});
+        } else assert.equal(block?.exactMove, undefined);
+        ecs.applyNpcInfoFrame(frame, now, tick);
+        const [next] = ecs.visibleNpcs([{id:1,baseType:14709,size:5,turnSpeed:32,level:0}],now);
+        const previous = actor;
+        actor = moveNpc(actor,next,now);
+        if (tick === 1) {
+            assert.equal(actor.spawn,previous.spawn);
+            assert.equal(actor.path.queue.length,0);
+            for (const [cycle,x,z] of [[130,3204,3196],[145,3202,3198],[160,3200,3200]]) {
+                updateNpcClient(actor,{},new Map(),new Map(),cycle*20);
+                assert.deepEqual([actor.path.x,actor.path.z],[128*x+320,128*z+320]);
+                if (cycle > 130) assert.equal(actor.rotation,768);
+            }
+        }
+        if (tick === 2) assert.equal(actor.glide,undefined);
+    }
+}
+"""
+        subprocess.run(["node", "--input-type=module", "-e", script, json.dumps(packets)],
+                       check=True, cwd=Path(__file__).resolve().parents[1])
+
     def test_nested_observer_morph_and_missing_child(self):
         types = {1: NpcTypeData(1, multi_varbit=3, multi_npc=[2]),
                  2: NpcTypeData(2, multi_varp=4, multi_npc=[3, None, 1]),

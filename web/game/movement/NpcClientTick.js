@@ -1,4 +1,5 @@
-import { advanceSequence, handleServerSequence } from "../ecs/NpcEcs.js";
+import { applyNpcExactMove } from "../sync/NpcExactMove.js";
+import { stepExactMove, advanceSequence, handleServerSequence } from "../ecs/NpcEcs.js";
 import { stepNpcSequenceTrack } from "../../render/render/anim/npc2.js";
 import { actorPosition, npcMovementTrack, npcStandingTrack } from "../../scene_actor.js";
 import { applyNpcFaceTile } from "../sync/NpcFaceTile.js";
@@ -14,6 +15,7 @@ export function interpolateRotation(currentRot, targetRot, speed) {
 }
 
 export function moveNpc(previous, next, now) {
+    const exactUpdate = next.exactMove && next.exactMove !== previous?.exactMove;
     const tileUpdate = next.faceTile && next.faceTile !== previous?.faceTile;
     const movementTrack = previous?.spawn === next.spawn ? previous?.movementTrack : undefined;
     const path = applyPath(previous, next);
@@ -38,6 +40,13 @@ export function moveNpc(previous, next, now) {
     actor.turnSpeed = next.turnSpeed;
     actor.rotation = previous?.rotation ?? npcAddedRotation(next.turnSpeed, angle);
     actor.targetRot = previous?.targetRot ?? angle;
+    if (exactUpdate) {
+        applyNpcExactMove(actor, next.exactMove);
+        // Another packet in this delivery may already have queued steps after the glide.
+        if (next.stepId > next.exactMove.stepId) {
+            applyPath({ ...actor, stepId: next.exactMove.stepId }, next);
+        }
+    }
     if (tileUpdate) applyNpcFaceTile(actor, next.faceTile);
     if (next.faceAngle && next.faceAngle !== previous?.faceAngle) {
         actor.targetRot = next.faceAngle.angle;
@@ -54,7 +63,7 @@ export function moveNpc(previous, next, now) {
 function resolveNpcMovementSequence(actor) {
     const set = actor.movementSet;
     if (!set) return;
-    const name = actor.path.queue.length ? npcMovementTrack(actor, set) : npcStandingTrack(actor, set);
+    const name = !actor.glide && actor.path.queue.length ? npcMovementTrack(actor, set) : npcStandingTrack(actor, set);
     const seqId = set.get(name) ?? -1;
     if (actor.movementTrack?.seqId !== seqId) {
         actor.movementTrack = { seqId, frameIndex: 0, animTick: 0, loopCount: 0 };
@@ -74,6 +83,13 @@ export function updateNpcClient(actor, local, players, npcs, now) {
     // Stop as soon as the rotation has converged after a suspended frame.
     for (let t = actor.rotationCycle + 1; t <= cycle; t++) {
         const time = t * 20;
+        if (actor.glide) {
+            stepExactMove(actor, t);
+            advanceSequence(actor, t);
+            resolveNpcMovementSequence(actor);
+            if (actor.movementTrack) stepNpcSequenceTrack(actor.movementTrack, false);
+            continue;
+        }
         stepNpcMovement(actor, time);
         advanceSequence(actor, t);
         let desired;

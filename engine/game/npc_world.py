@@ -29,6 +29,7 @@ Direction encoding (verified against rsprot NpcCellOpcodes.kt):
     NW=0  N=1  NE=2  W=3  E=4  SW=5  S=6  SE=7
 """
 
+import math
 import logging
 import random
 import struct
@@ -122,6 +123,7 @@ class Npc:
         # None = no block this tick, -1 = reset the face-lock,
         # >= 0 = PLAYER index to face-lock onto (cleared each tick;
         # the lock itself persists client-side until reset)
+    pending_exact_move: tuple[int, int, int, int, int] | None = None
     pending_face_tile: tuple[int, int] | None = None
     face_angle: tuple[int, bool] | None = None  # held until released by content
     # combat (combat.py) - hp lazily initialized on first engagement
@@ -207,7 +209,7 @@ class Npc:
         return (self.say_text is not None or self.anim_id is not None
                 or bool(self.hitsplats) or self.headbar is not None
                 or self.face_index is not None or self.face_angle is not None
-                or self.pending_face_tile is not None
+                or self.pending_face_tile is not None or self.pending_exact_move is not None
                 or self.visible_ops is not None)
 
     def clear_tick_state(self):
@@ -224,6 +226,7 @@ class Npc:
         self.headbar = None
         self.face_index = None
         self.pending_face_tile = None
+        self.pending_exact_move = None
 
 
 # ── Per-NPC mutable stat helpers ───────────────────────────────────────
@@ -343,6 +346,7 @@ class NpcUpdate:
     face_index: int | None
     face_angle: tuple[int, bool] | None
     pending_face_tile: tuple[int, int] | None
+    pending_exact_move: tuple[int, int, int, int, int] | None
     anim_id: int | None
     anim_delay: int
     hitsplats: tuple
@@ -363,6 +367,7 @@ class NpcUpdateSnapshot:
                 last_direction=npc.last_direction, moved=npc.moved, move_dir=npc.move_dir,
                 visible_ops=npc.visible_ops, say_text=npc.say_text, face_index=npc.face_index,
                 face_angle=npc.face_angle, pending_face_tile=npc.pending_face_tile,
+                pending_exact_move=npc.pending_exact_move,
                 anim_id=npc.anim_id, anim_delay=npc.anim_delay, hitsplats=tuple(npc.hitsplats),
                 headbar=tuple(npc.headbar) if npc.headbar is not None else None,
                 extended=npc.has_extended_info(),
@@ -557,10 +562,27 @@ class NpcWorld:
             self.npcs[npc.index] = npc
             self._zone_add(npc)
 
+    def exact_move(self, npc, x, z, *, start_cycles=0, end_cycles=30, angle=None):
+        """Relocate the NPC and send its glide relative to the new tile."""
+        old_x, old_z = npc.cur_x, npc.cur_z
+        dx, dz = old_x - x, old_z - z
+        if not (-128 <= dx <= 127 and -128 <= dz <= 127):
+            raise ValueError("Exact move offsets must fit signed bytes")
+        if not (0 <= start_cycles <= end_cycles <= 65535):
+            raise ValueError("Invalid exact move cycle bounds")
+        if angle is None:
+            angle = math.floor(math.atan2(dx, dz) * 1024 / math.pi + 0.5)
+        npc.pending_exact_move = (dx, dz, start_cycles, end_cycles, angle & 2047)
+        npc.cur_x, npc.cur_z = x, z
+        npc.moved = MOVE_NONE
+        self._zone_move(npc, old_x, old_z)
+
     def step_npc(self, npc, dx, dz):
         """Take one already-VALIDATED walk step (combat.py chase/escape).
         Same bookkeeping as the wander step: position, moved/move_dir for
         the NPC_INFO encode, and the zone index. dx/dz each in {-1,0,1}."""
+        if npc.pending_exact_move is not None:
+            return
         old_x, old_z = npc.cur_x, npc.cur_z
         npc.cur_x += dx
         npc.cur_z += dz
@@ -585,7 +607,8 @@ class NpcWorld:
         self._process_respawns()
         for npc in self.npcs.values():
             self._process_regen(npc)
-            self._process_wander(npc)
+            if npc.pending_exact_move is None:
+                self._process_wander(npc)
 
     def post_tick(self):
         """NpcPostTickProcess - clear per-tick encode state (moved,

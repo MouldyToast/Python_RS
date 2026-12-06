@@ -9,6 +9,7 @@ from engine.game.npc_world import MOVE_WALK
 logger = logging.getLogger("rsprox.npcinfo")
 
 # Revision 243 flags and block order from RSProx's NpcInfoClient.
+V6_EXT_EXACT_MOVE = 0x400
 V6_EXT_OPS = 0x800
 V6_EXT_SAY = 0x80
 V6_EXT_FACING = 0x8
@@ -52,7 +53,7 @@ class NpcInfoState:
         kept, removals = [], set()
         for idx in self.high_res:
             npc = npc_world.get(idx)
-            if npc is None or idx not in in_range_ids:
+            if npc is None or idx not in in_range_ids or npc.pending_exact_move is not None:
                 removals.add(idx)
             else:
                 kept.append(idx)
@@ -62,7 +63,7 @@ class NpcInfoState:
         for npc in in_range:
             if budget <= 0:
                 break
-            if npc.index not in self.high_res:
+            if npc.index not in self.high_res or npc.index in removals:
                 adds.append(npc)
                 budget -= 1
 
@@ -136,7 +137,7 @@ class NpcInfoState:
         hits = bool(npc.hitsplats)
         headbar = npc.headbar is not None
         flag = (
-            V6_EXT_OPS * ops | V6_EXT_SAY * say | V6_EXT_FACING * facing
+            V6_EXT_EXACT_MOVE * (npc.pending_exact_move is not None) | V6_EXT_OPS * ops | V6_EXT_SAY * say | V6_EXT_FACING * facing
             | V6_EXT_SEQUENCE * sequence | V6_EXT_HITMARKS * hits
             | V6_EXT_HEADBARS * headbar
         )
@@ -145,6 +146,15 @@ class NpcInfoState:
             buf.p1_alt1(npc.visible_ops & 0x1F)
         if say:
             buf.pjstr(npc.say_text)
+        if npc.pending_exact_move is not None:
+            dx, dz, start, end, angle = npc.pending_exact_move
+            buf.p1(dx)
+            buf.p1_alt1(dz)
+            buf.p1_alt2(0)
+            buf.p1_alt1(0)
+            buf.p2_alt3(start)
+            buf.p2(end)
+            buf.p2_alt3(angle)
         if npc.face_index is not None:
             _write_facing(buf, npc.face_index)
         elif npc.face_angle is not None:

@@ -6,18 +6,28 @@ const typeWidths = [12, 14, 17, 24];
 const rotations = [768, 1024, 1280, 512, 1536, 256, 0, 1792];
 const movementDirections = [5, 6, 7, 3, 4, 0, 1, 2];
 
-function readBlock(s) {
+function readBlock(s, clientCycle) {
     let mask = s.byte();
     if (mask & 4) mask |= s.byte() << 8;
     if (mask & 0x2000) mask |= s.byte() << 16;
     if (mask & 0x200000) mask |= s.byte() << 24;
-    const supported = 4 | 0x2000 | 0x200000 | 0x800 | 0x80 | 8 | 2 | 0x10000 | 0x1000000;
+    const supported = 0x400 | 4 | 0x2000 | 0x200000 | 0x800 | 0x80 | 8 | 2 | 0x10000 | 0x1000000;
     if (mask & ~supported) throw new Error("Unsupported NPC_INFO mask " + mask.toString(16));
     const block = {};
     if (mask & 0x800) block.visibleOps = (s.byte() - 128) & 255;
     if (mask & 0x80) {
         block.say = "";
         for (let ch = s.byte(); ch; ch = s.byte()) block.say += String.fromCharCode(ch);
+    }
+    if (mask & 0x400) {
+        const signed = value => (value << 24) >> 24;
+        const altShort = () => ((s.byte() - 128) & 255) + 256 * s.byte();
+        block.exactMove = {
+            startDeltaX: signed(s.byte()), startDeltaY: signed(s.byte() - 128),
+            endDeltaX: signed(-s.byte()), endDeltaY: signed(s.byte() - 128),
+            startCycle: clientCycle + altShort(), endCycle: clientCycle + s.readBits(16),
+            direction: altShort(),
+        };
     }
     if (mask & 8) {
         const mode = (s.byte() - 128) & 255;
@@ -64,7 +74,7 @@ export class NpcUpdateDecoder {
         this.typeIds = new Map();
     }
 
-    decode(buffer, { large, localTileX, localTileY, level, worldViewId = -1 }) {
+    decode(buffer, { large, localTileX, localTileY, level, clientCycle = 0, worldViewId = -1 }) {
         const s = new BitStream(buffer);
         const count = s.byte();
         if (count > this.npcIndices.length) throw new Error("NPC_INFO observer slot mismatch");
@@ -99,7 +109,7 @@ export class NpcUpdateDecoder {
         }
         if (pending.length && !terminated) throw new Error("Missing NPC_INFO terminator");
         s.pos = Math.ceil(s.pos / 8) * 8;
-        const updateBlocks = new Map(pending.map(id => [id, readBlock(s)]));
+        const updateBlocks = new Map(pending.map(id => [id, readBlock(s, clientCycle)]));
         if (s.remaining) throw new Error("Trailing NPC_INFO bytes");
         const readded = new Set(spawns.filter(n => this.typeIds.get(n.npcId) === n.typeId).map(n => n.npcId));
         const removed = removals.filter(id => !readded.has(id));

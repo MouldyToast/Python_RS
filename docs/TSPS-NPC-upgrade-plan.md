@@ -1,10 +1,10 @@
 # Revision 243 WebGL actor upgrade plan
 
-**Next up is NPC exact movement.** Trace the server offsets and cycle bounds through the browser decoder and client tick. Use revision 243 and cache 2777. Follow the pinned TSPS caller, callee, module ownership and execution order. TSPS `client/` corresponds to Python_RS `web/`. [Pinned TSPS source](https://github.com/RSPSApp/tsps/tree/50f1ef12fb128611b8d75fec26337095021cef22)
+**Next up is NPC target release for two observers.** Trace entity lock and reset through the client tick. Use revision 243 and cache 2777. Follow the pinned TSPS caller, callee, module ownership and execution order. TSPS `client/` corresponds to Python_RS `web/`. [Pinned TSPS source](https://github.com/RSPSApp/tsps/tree/50f1ef12fb128611b8d75fec26337095021cef22)
 
 ## NPC movement, instances and effects
 
-- [ ] **Movement and facing.** Trace the revision-243 producer, mask and byte order for exact movement. Compare `NpcMovementSync`, `NpcEcs` and `NpcClientTick`. Replay target release, teleport and morph footprint changes for both observers. Use TSPS’s `npc-exact-move.test.ts`.
+- [ ] **Movement and facing.** Compare `NpcMovementSync`, `NpcEcs` and `NpcClientTick`. Replay target release, teleport and morph footprint changes for both observers.
 - [ ] **Instance and world-view ownership.** Trace `NpcRenderTemplate`, `NpcInstanceFlushController` and frame consumers through instance entry/exit, rehoming, picking, culling and footprints. Verify removal and slot reuse without stale poses or effects. Ordinary root-square crossings and the root-world 6011 painter pass already have coverage.
 - [ ] **Extended update blocks.** Connect emitted hitsplats, headbars, overhead speech and interaction options to browser consumers. Use `OsrsClient.applyNpcBlocksBinary` to trace head icons, spot-animation slots, timed tint/fade, base-animation overrides, model/type customisation and world-view fields to actual revision-243 producers. Verify order, start/end cycles, clearing and observer visibility.
 
@@ -19,6 +19,12 @@ Python_RS previously sent only the three-bit add direction or an entity/reset FA
 Pinned TSPS scripts call `NPC.faceTile`. `PlayerSession` passes the one-shot tile into NPC sync. On receipt, movement enters the queue before `OsrsClient.applyNpcBlocksBinary` applies `NpcFaceTile.applyNpcFaceTile`. The turn uses the current fine position and the NPC footprint, leaves the current rotation intact, and ignores a coincident target.
 
 Python_RS now exposes `Npc.face_tile(x, z)` to server scripts. The prepared observer snapshot retains the request after live tick cleanup. The native revision-243 FACE block (mask `0x08`) writes p1_alt1 kind Loc, two absolute smart coordinates, then smart `0x11` for a one-tile target. This follows rsprot's `setFaceCoordGrid`, `NpcFaceEncoder`, and `Face.encode`. The browser applies the decoded tile once, after building the actor path. The regression replays the 5×5 east and north cases from TSPS's `npc-exact-move.test.ts` for two observers and checks co-location, gradual rotation, adjacent sequence bytes and cleanup. Entity/reset and held-angle requests retain priority when a script requests multiple kinds in the same native FACE slot.
+
+### Verified NPC exact movement
+
+Pinned TSPS scripts call `NPC.exactMove`. The NPC moves to its destination immediately. `PlayerSession` sends offsets back to the origin, two client-cycle delays and a facing angle. A same-type teleport re-add preserves the observer slot. After movement sync, `OsrsClient` applies `NpcExactMove`, then `NpcEcs` clears old steps and advances the glide before ordinary path stepping.
+
+Python_RS exposes `NpcWorld.exact_move` so relocation also updates the zone index. The prepared snapshot carries the one-shot block to each observer. Revision 243 NPC_INFO mask `0x400` follows speech and precedes facing. The four signed offsets use p1, p1_alt1, p1_alt2 and p1_alt1. The start delay, end delay and rotation use p2_alt3, p2 and p2_alt3. The decoder anchors delays to the receiving client cycle. The packet-to-client test reproduces the pinned 5×5 four-tile glide with small and large packets, checking re-add identity, queue clearing, midpoint, facing and arrival after 30 cycles. An ECS test covers a delayed start and nonzero end offsets. These are client-state checks.
 
 ## Broader dependencies
 

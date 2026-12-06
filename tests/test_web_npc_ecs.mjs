@@ -133,3 +133,19 @@ test("delay one waits for the snapshotted path before a skeletal NPC action adva
     updateNpcClient(npc, {}, new Map(), new Map(), 680);
     assert.equal(npc.sequenceTrack, undefined);
 });
+
+test("exact move waits for its start and clears on its end cycle", async () => {
+    const { applyNpcExactMove } = await import("../web/game/sync/NpcExactMove.js");
+    const { stepExactMove } = await import("../web/game/ecs/NpcEcs.js");
+    const actor = { size: 1, rotation: 0, path: { queue: [] } };
+    applyNpcExactMove(actor, { tileX: 100, tileY: 200, startDeltaX: -1, startDeltaY: 1,
+        endDeltaX: 2, endDeltaY: -2, startCycle: 302, endCycle: 305, direction: 1536 });
+    for (const cycle of [301, 302]) {
+        stepExactMove(actor, cycle);
+        assert.deepEqual([actor.path.x, actor.path.z, actor.rotation], [99*128+64,201*128+64,0]);
+    }
+    stepExactMove(actor, 303);
+    assert.deepEqual([actor.path.x,actor.path.z,actor.rotation],[100*128+64,200*128+64,1536]);
+    stepExactMove(actor, 305);
+    assert.deepEqual([actor.path.x,actor.path.z,actor.glide],[102*128+64,198*128+64,undefined]);
+});

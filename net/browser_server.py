@@ -47,6 +47,7 @@ ASSETS = {
     "/game/OsrsClient.js": ("game/OsrsClient.js", "text/javascript; charset=utf-8"),
     "/game/ecs/NpcEcs.js": ("game/ecs/NpcEcs.js", "text/javascript; charset=utf-8"),
     "/game/sync/BitStream.js": ("game/sync/BitStream.js", "text/javascript; charset=utf-8"),
+    "/game/sync/NpcExactMove.js": ("game/sync/NpcExactMove.js", "text/javascript; charset=utf-8"),
     "/game/sync/NpcFaceTile.js": ("game/sync/NpcFaceTile.js", "text/javascript; charset=utf-8"),
     "/game/sync/NpcUpdateDecoder.js": ("game/sync/NpcUpdateDecoder.js", "text/javascript; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),

@@ -217,7 +217,7 @@ function handleGameMessage(message, remember) {
             }
             for (const packet of message.npcPackets ?? []) {
                 const bytes = Uint8Array.from(atob(packet.bytes), ch => ch.charCodeAt(0));
-                npcEcs.applyNpcInfoFrame(npcDecoder.decode(bytes, packet), receivedAt, message.tick);
+                npcEcs.applyNpcInfoFrame(npcDecoder.decode(bytes, { ...packet, clientCycle: Math.floor(receivedAt / 20) }), receivedAt, message.tick);
             }
             if (message.npcs) {
                 if (currentScene) {
