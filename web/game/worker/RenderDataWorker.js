@@ -9,8 +9,8 @@ import { IndexModelLoader } from "../../rs/model/ModelLoader.js";
 import { NpcModelLoader } from "../../rs/config/npctype/NpcModelLoader.js";
 import { createCacheAnimationLoaders } from "../../rs/model/seq/SeqFrameLoader.js";
 import { DynamicNpcAnimLoader } from "../../render/npc/DynamicNpcAnimLoader.js";
-import { buildNpcGeometry } from "../../render/buffer/SceneBuffer.js";
-import { SdMapDataLoader, squareNpcInstances, loadHeightMapTextureData } from "../../render/loader/SdMapDataLoader.js";
+import { buildNpcGeometry, indexTerrain } from "../../render/buffer/SceneBuffer.js";
+import { SdMapDataLoader, instanceTerrainSquares, squareNpcInstances, loadHeightMapTextureData } from "../../render/loader/SdMapDataLoader.js";
 import { makeGeometry, sceneryOrientations, squareHeight } from "../../scene_geometry.js";
 import { createTerrainCache, terrainCacheKey } from "../../terrain_cache.js";
 
@@ -261,7 +261,13 @@ const worker = {
         let transfer = [];
         if (operation === "instance-terrain") {
             if (!workerState.sceneBuilder) throw new Error("Instance terrain requires cache 2777.");
-            result = await instanceLoader.load(workerState, payload, signal);
+            if (!workerState.floorMaterials) {
+                const response = await fetch("/scene/floor-materials.json", {signal});
+                if (!response.ok) throw new Error(`Floor materials: HTTP ${response.status}`);
+                workerState.floorMaterials = await response.json();
+            }
+            const scene = await instanceLoader.load(workerState, payload, signal);
+            result = await instanceTerrainSquares(scene, payload.instance, signal);
         } else if (operation === "terrain") {
             const { scene, level, layers, heights, textures, textureSize, scrollingLayers } = payload;
             const instances = npcInstances;
@@ -278,6 +284,7 @@ const worker = {
                 result = await runWithSparseRetry(workerState, () => makeGeometry(scene, level, layers,
                     (u, v, mapLevel = level) => squareHeight(heights, mapLevel, x + u, z + v, scene)), signal);
                 result.scrollBounds = scrollingGeometryBounds(result.geometry, scrollingLayers);
+                indexTerrain(result);
                 if (key) {
                     try { await terrainCache.put(key, result); } catch {}
                 }
@@ -287,9 +294,8 @@ const worker = {
                 ? loadHeightMapTextureData(scene, heightMapSquares,
                     (plane, x, z) => squareHeight(heights, plane, x, z, scene))
                 : new Int16Array(0);
-            result.floor = result.geometry.slice(0, result.terrainEnd);
             result.textures = textures.map(([id, data]) => [id, textureLevels(data, textureSize)]);
-            transfer = [result.geometry.buffer, result.floor.buffer, result.heightMapTextureData.buffer,
+            transfer = [result.geometry.buffer, result.indices.buffer, result.floor.buffer, result.heightMapTextureData.buffer,
                 ...result.textures.flatMap(([, levels]) => levels.map(pixels => pixels.buffer))];
             result.npcModels = new Map();
             const squareTypes = instances && new Set(

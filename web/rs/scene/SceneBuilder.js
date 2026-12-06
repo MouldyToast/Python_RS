@@ -10,7 +10,7 @@ export class SceneBuilder {
         this.locTypeLoader = locTypeLoader;
         this.mapFileLoader = mapFileLoader;
     }
-    async *buildInstanceSceneSteps(templateChunks, signal) {
+    async *buildInstanceSceneSteps(templateChunks, signal, floorMaterials) {
         const archives = await this.loadInstanceRegionArchives(templateChunks, signal);
         const scene = new Scene(PLANE_COUNT, INSTANCE_SIZE, INSTANCE_SIZE);
         const terrainRowOffsets = new Map();
@@ -72,9 +72,59 @@ export class SceneBuilder {
             }
         }
         yield;
+        if (floorMaterials) {
+            this.addTileModels(scene, floorMaterials);
+            yield;
+        }
         scene.light(-50, -10, -50);
         return scene;
     }
+    addTileModels(scene, materials) {
+        scene.tileModels = scene.tileUnderlays.map((_, level) => {
+            const blended = this.blendUnderlays(scene, level, materials.components);
+            const tiles = new Map();
+            for (let x = 1; x < scene.sizeX - 1; x++) {
+                for (let y = 1; y < scene.sizeY - 1; y++) {
+                    const underlay = materials.underlays[scene.tileUnderlays[level][x][y] - 1];
+                    const overlay = materials.overlays[(scene.tileOverlays[level][x][y] & 32767) - 1];
+                    if (!underlay && !overlay) continue;
+                    tiles.set(x * scene.sizeY + y, {underlay, overlay, shape: scene.tileShapes[level][x][y],
+                        rotation: scene.tileRotations[level][x][y]});
+                }
+            }
+            return {tiles, blended};
+        });
+    }
+
+    // Use the destination neighbourhood, including adjacent template chunks.
+    blendUnderlays(scene, level, components) {
+        const channels = Array.from({length: 5}, () => new Int32Array(scene.sizeY));
+        const colors = Array.from({length: scene.sizeX}, () => new Int32Array(scene.sizeY).fill(-1));
+        for (let x = -5; x < scene.sizeX; x++) {
+            for (let y = 0; y < scene.sizeY; y++) {
+                const east = components[scene.tileUnderlays[level][x + 5]?.[y]];
+                const west = components[scene.tileUnderlays[level][x - 5]?.[y]];
+                for (let c = 0; c < channels.length; c++) {
+                    channels[c][y] += (east?.[c] ?? 0) - (west?.[c] ?? 0);
+                }
+            }
+            if (x < 0) continue;
+            const sums = new Int32Array(5);
+            for (let y = -5; y < scene.sizeY; y++) {
+                for (let c = 0; c < sums.length; c++) {
+                    sums[c] += (channels[c][y + 5] ?? 0) - (channels[c][y - 5] ?? 0);
+                }
+                if (y < 0 || !scene.tileUnderlays[level][x][y] || !sums[4]) continue;
+                const hue = Math.trunc(256 * sums[0] / sums[3]);
+                let saturation = Math.trunc(sums[1] / sums[4]);
+                const light = Math.trunc(sums[2] / sums[4]);
+                for (const threshold of [179,192,217,243]) if (light > threshold) saturation >>= 1;
+                colors[x][y] = ((Math.trunc(hue / 4) & 63) << 10) | (saturation >> 5 << 7) | (light >> 1);
+            }
+        }
+        return colors;
+    }
+
     async decodeInstanceLocs(scene, data, targetPlane, chunkSceneX, chunkSceneY, sourcePlane,
                        sourceChunkX, sourceChunkY, rotation, signal) {
         const buffer = new ByteBuffer(data);

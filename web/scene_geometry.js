@@ -1,9 +1,9 @@
 import { compressPriority } from "./render/buffer/VertexBuffer.js";
 import { sceneryModelLights } from "./rs/model/SceneryLighting.js";
 import { mergeSceneNormals, scenerySharesNormals } from "./rs/scene/SceneNormals.js";
-import { TILE_FACES } from "./floor.js";
+import { SceneBuffer } from "./render/buffer/SceneBuffer.js";
+import { adjustHslLight, clampModelLight, faceColor } from "./rs/util/ColorUtil.js";
 import { embeddedWallDecorationShift, wallDecorationNudge, wallDecorationOffset } from "./rs/scene/WallDecorationOffset.js";
-import { addHdTerrainGapTile, terrainGapFaces, nearestBankColor, isShoreline, findSceneryCutouts, linkedWaterFillsGap } from "./render/loader/HdTerrainGaps.js";
 
 const DIAGONAL_ROTATION = 46340 / 65536;
 const TEXTURE_SEAM_EDGES = [[1, 0], [2, 1], [0, 2], [0, 1], [1, 2], [2, 0]];
@@ -30,22 +30,6 @@ function textureCoordinates(vertices, face, mapping, mirrored) {
         if (span > 0.99 && span < 1.1) coordinates[a][0] = 1;
     }
     return coordinates;
-}
-
-const palette = new Map();
-function faceColor(packed) {
-    if (palette.has(packed)) return palette.get(packed);
-    const hue = ((packed >> 10) + 0.5) / 64;
-    const saturation = (((packed >> 7) & 7) + 0.5) / 8;
-    const lightness = (packed & 127) / 128;
-    const channel = (offset) => {
-        const k = (offset + hue * 12) % 12;
-        return lightness - saturation * Math.min(lightness, 1 - lightness) *
-            Math.max(-1, Math.min(k - 3, 9 - k, 1));
-    };
-    const color = [channel(0), channel(8), channel(4)];
-    palette.set(packed, color);
-    return color;
 }
 
 // Cache models share indices on smooth surfaces. Hard faces keep their own normal.
@@ -86,21 +70,6 @@ function actorModelLights(mesh, points, ambient, contrast) {
     return (face, vertex) => mesh.flatFaces?.[face] ? faceLights[face] : vertexLights[vertex];
 }
 
-function clampModelLight(light) {
-    return Math.max(2, Math.min(126, Math.floor(light)));
-}
-
-function adjustHslLight(packed, light) {
-    return (packed & 0xff80) | clampModelLight(((packed & 127) * light) >> 7);
-}
-
-function terrainCornerColor(packed, light) {
-    return faceColor(adjustHslLight(packed, light));
-}
-
-// Scene.calculateTileLights uses signed cache heights and truncates before adding ambient.
-const TERRAIN_LIGHT_INTENSITY = (Math.trunc(Math.hypot(50, 10, 50)) * 768) >> 8;
-
 function litModelColor(packed, light) {
     const lightness = clampModelLight((packed & 127) * Math.floor(light * 128) / 128);
     return faceColor((packed & 0xff80) | lightness);
@@ -120,124 +89,10 @@ export function sceneryOrientations(shape, angle) {
 export function makeGeometry(scene, level, layers, height, onlyPlacement = null, animationPoses = null) {
     const { locations } = scene.planes[level];
     const vertices = [];
-    const bridgeFlags = scene.planes[1]?.renderFlags;
     const cornerSamplers = new Map();
-    const gapVertices = [];
-    const sceneryCutouts = level === 0 && onlyPlacement === null ? findSceneryCutouts(scene, locations) : null;
-    const floorLevels = onlyPlacement !== null ? [] : [level];
-    if (floorLevels.length && level < 3 && Object.values(bridgeFlags ?? {}).some(flags => flags & (level === 0 ? 10 : 2))) {
-        floorLevels.push(level + 1);
+    if (onlyPlacement === null) {
+        new SceneBuffer().addTerrain(scene, level, layers, height, vertices, cornerSamplers);
     }
-    // Draw the bridge surface before its linked ground when their heights coincide.
-    if (level === 0) floorLevels.reverse();
-    for (const mapLevel of floorLevels) {
-        const { heights, colors, underlayCorners, floorTextures, overlays,
-            shadowCorners, wallShadowCorners } = scene.planes[mapLevel];
-        if (heights.length !== 4096 || colors.length !== 4096) throw new Error("Invalid terrain dimensions.");
-        // Include one corner beyond each edge for the centered lighting differences.
-        const stride = 67;
-        const cornerHeights = new Float64Array(stride * stride);
-        const shadows = new Uint8Array(stride * stride);
-        for (const [x, z, strength = 50] of shadowCorners ?? wallShadowCorners ?? []) {
-            const index = (x + 1) * stride + z + 1;
-            shadows[index] = Math.max(shadows[index], strength);
-        }
-        for (let x = -1; x <= 65; x++) {
-            for (let z = -1; z <= 65; z++) {
-                cornerHeights[(x + 1) * stride + z + 1] = height(x, z, mapLevel);
-            }
-        }
-        // Reuse the same corner normal for underlays, overlays and textured faces.
-        const lights = new Int32Array(65 * 65);
-        for (let x = 0; x <= 64; x++) {
-            for (let z = 0; z <= 64; z++) {
-                const index = (x + 1) * stride + z + 1;
-                const dx = (cornerHeights[index - stride] - cornerHeights[index + stride]) * 128;
-                const dz = (cornerHeights[index - 1] - cornerHeights[index + 1]) * 128;
-                const length = Math.trunc(Math.sqrt(dx * dx + dz * dz + 65536));
-                const nx = Math.trunc((dx << 8) / length);
-                const ny = Math.trunc(65536 / length);
-                const nz = Math.trunc((dz << 8) / length);
-                const directional = Math.trunc((-50 * nx - 10 * ny - 50 * nz) / TERRAIN_LIGHT_INTENSITY);
-                const occlusion = (shadows[index - stride] >> 2) + (shadows[index - 1] >> 2) +
-                    (shadows[index + stride] >> 3) + (shadows[index + 1] >> 3) +
-                    (shadows[index] >> 1);
-                lights[x * 65 + z] = 96 + directional - occlusion;
-            }
-        }
-        for (let x = 0; x < 64; x++) {
-            for (let z = 0; z < 64; z++) {
-                const tile = x * 64 + z;
-                const onBridge = Boolean(bridgeFlags?.[tile] & 2);
-                const forcedGround = Boolean(bridgeFlags?.[tile] & 8);
-                if (mapLevel !== level ? !onBridge && !(level === 0 && forcedGround)
-                    : level > 0 && (onBridge || (level === 1 && forcedGround))) continue;
-                const overlay = overlays[tile];
-                const [overlayColor, overlayTexture, shape, rotation] = overlay ?? [null, null, -1, 0];
-                const index = (x + 1) * stride + z + 1;
-                const h00 = cornerHeights[index], h10 = cornerHeights[index + stride];
-                const h11 = cornerHeights[index + stride + 1], h01 = cornerHeights[index + 1];
-                const corner = x * 65 + z;
-                const corners = [corner, corner + 65, corner + 66, corner + 1];
-                const baseHsl = underlayCorners?.[corner];
-                const hiddenFaces = [];
-                let hasFloor = false;
-                for (const face of TILE_FACES[shape + 1][rotation]) {
-                    const layer = layers.get(face.overlay ? overlayTexture : floorTextures[tile]) ?? -1;
-                    const color = face.overlay ? overlayColor : colors[tile];
-                    const hasMaterial = color != null || (face.overlay ? overlayTexture : floorTextures[tile]) != null;
-                    hasFloor ||= hasMaterial;
-                    if (layer < 0 && color == null) {
-                        if (!hasMaterial) hiddenFaces.push(face);
-                        continue;
-                    }
-                    const rgb = layer < 0
-                        ? [color >> 16 & 255, color >> 8 & 255, color & 255].map(value => value / 255)
-                        : [1, 1, 1];
-                    const [sw, se, ne, nw] = corners.map(index => {
-                        const light = lights[index];
-                        if (layer < 0 && !face.overlay && baseHsl != null) {
-                            return terrainCornerColor(underlayCorners[index] ?? baseHsl, light);
-                        }
-                        // Older exports and RGB-only overlays use their authored RGB as the base.
-                        const brightness = clampModelLight(light) / 128;
-                        return rgb.map(channel => channel * brightness);
-                    });
-                    for (let vertex = 0; vertex < face.corners.length; vertex++) {
-                        const [u, v] = face.corners[vertex];
-                        const [s, t] = face.samples[vertex];
-                        const h = (h00 * (1 - s) + h10 * s) * (1 - t) + (h01 * (1 - s) + h11 * s) * t;
-                        const shade = sw.map((channel, index) =>
-                            (channel * (1 - s) + se[index] * s) * (1 - t) +
-                            (nw[index] * (1 - s) + ne[index] * s) * t);
-                        vertices.push(x + u - 32, h - 1.5, z + v - 32, ...shade, u, v, layer);
-                    }
-                }
-                if (level !== 0 || !hiddenFaces.length || sceneryCutouts.has(mapLevel * 4096 + tile)) continue;
-                if (mapLevel === 1 && (!onBridge || (shape <= 0 && !hasFloor) ||
-                    linkedWaterFillsGap(scene.planes[0], tile))) continue;
-                if (mapLevel === 0 && onBridge) {
-                    const bridge = scene.planes[1];
-                    const [color, texture, bridgeShape] = bridge.overlays[tile] ?? [];
-                    // A full transparent overlay on both linked surfaces leaves room for
-                    // the bridge scenery. A black lower cap would sit across that opening.
-                    if (shape === 0 && !hasFloor && bridgeShape === 0 && color == null && texture == null) continue;
-                    if (bridgeShape > 0 || color != null || texture != null ||
-                        (bridgeShape == null && (bridge.colors[tile] != null || bridge.floorTextures[tile] != null))) continue;
-                }
-
-                const tileHeights = [h00, h10, h11, h01];
-                const shadeAt = isShoreline(shape, colors[tile], floorTextures[tile], overlayTexture)
-                    ? (px, pz, y) => nearestBankColor(px, pz, y, scene.planes[mapLevel], lights, height, mapLevel, terrainCornerColor)
-                    : undefined;
-                addHdTerrainGapTile(gapVertices, x, z, tileHeights,
-                    terrainGapFaces(shape, rotation, hiddenFaces, hasFloor), shadeAt);
-            }
-        }
-        cornerSamplers.set(mapLevel, (x, z) => x >= -1 && x <= 65 && z >= -1 && z <= 65
-            ? cornerHeights[(x + 1) * stride + z + 1] : height(x, z, mapLevel));
-    }
-    for (const value of gapVertices) vertices.push(value);
     const terrainEnd = vertices.length;
     const translucentVertices = [];
     const translucentLocations = [];

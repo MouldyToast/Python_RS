@@ -1,4 +1,4 @@
-import { TILE_FACES } from "../../floor.js";
+import { TILE_FACES } from "../../rs/scene/SceneTileModel.js";
 
 const WATER_TEXTURES = new Set([1, 25, 91, 208]);
 

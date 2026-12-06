@@ -349,3 +349,31 @@ test("roof overhang frames reverse the winding of each transparent texture face"
     assert.deepEqual(buffer.models.map(span => span.faces),[[1],[0]]);
     assert.deepEqual(buffer.indices,[0,1,2,2,1,0,3,4,5,5,4,3]);
 });
+
+test("replacing an instance keeps the installed mesh until all new squares are ready", async () => {
+    const released = [];
+    let finishSecond, reachedSecond;
+    const building = new Promise(resolve => { reachedSecond = resolve; });
+    const host = {
+        workerPool: {async queueLoad(_, {instance}) {
+            return new Map(instance.templateChunks.map(key => [key, {hasTemplate: true}]));
+        }},
+        async installSquare(key, square, current, signal, ready, instance) {
+            if (key === "second") {
+                reachedSecond();
+                await new Promise(resolve => { finishSecond = resolve; });
+            }
+            if (current()) instance.meshes.set(key, {delete() { released.push(key); }});
+        },
+        scheduleDraw() {},
+    };
+    await loadInstanceScene(host, ["old"], 401, 400);
+    const pending = loadInstanceScene(host, ["first", "second"], 401, 400);
+    await building;
+    assert.deepEqual([...host.instanceTerrain.meshes.keys()], ["old"]);
+    clearInstance(host);
+    finishSecond();
+    await pending;
+    assert.equal(host.instanceTerrain, undefined);
+    assert.deepEqual(released, ["old", "first"]);
+});

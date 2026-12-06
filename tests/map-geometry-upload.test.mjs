@@ -81,3 +81,17 @@ test("a failed GPU write discards the partial square and the next queued square 
     frames.shift()();
     assert.equal(await next, true);
 });
+
+test("indexed terrain preserves UV seams, expanded pick faces and writable scenery offsets", async () => {
+    const {indexTerrain} = await import("../web/render/buffer/SceneBuffer.js");
+    const vertex = (x, u=x) => [x,0,0,-123,0,0,u,0,-1];
+    const a=vertex(0), b=vertex(1), c=vertex(2), seam=vertex(0,1), prop=vertex(9);
+    const floor = [a,b,c,seam,c,b].flat();
+    const mesh = {geometry:Float32Array.from([...floor,...prop]), terrainEnd:54,
+        opaqueEnd:63, animatedLocations:[{opaqueStart:54, translucentStart:0}]};
+    indexTerrain(mesh);
+    assert.deepEqual([...mesh.floor], floor);
+    assert.deepEqual([...mesh.indices], [0,1,2,3,2,1]);
+    assert.deepEqual([...mesh.geometry], [a,b,c,seam,prop].flat());
+    assert.deepEqual([mesh.terrainEnd,mesh.opaqueEnd,mesh.animatedLocations[0].opaqueStart], [36,45,36]);
+});

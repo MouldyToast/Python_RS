@@ -1,50 +1,117 @@
-"""Capture the cache-2777 ordinary terrain fixture through the production scene installer."""
+"""Verify cache-2777 square and instance tile draws through the production renderer."""
 import argparse
+import asyncio
 import base64
+from concurrent.futures import Future
+from contextlib import contextmanager
 import json
-import shutil
-import tempfile
-from functools import partial
-from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from hashlib import sha256
 from pathlib import Path
 from threading import Thread
+from types import SimpleNamespace
 
 from playwright.sync_api import sync_playwright
 
-from web.export_scene import export
+from net.browser_server import serve_browser
+from net.rebuild_r243 import encode_rebuild_normal_v2, encode_rebuild_region_v2
 
 
-def replace_once(source, marker, new):
-    if source.count(marker) != 1:
-        raise ValueError(f"Renderer instrumentation point changed: {marker}")
-    return source.replace(marker, new)
+@contextmanager
+def cache_server(cache):
+    ready = Future()
+    async def run():
+        try:
+            game = SimpleNamespace(npc_world=SimpleNamespace(npc_types={}))
+            async with serve_browser(0, 0, 1, cache_dir=cache, game=game) as server:
+                stopped = asyncio.Event()
+                ready.set_result((server.sockets[0].getsockname()[1], asyncio.get_running_loop(), stopped))
+                await stopped.wait()
+        except Exception as exc:
+            if not ready.done():
+                ready.set_exception(exc)
+            else:
+                raise
+    thread = Thread(target=lambda: asyncio.run(run()))
+    thread.start()
+    port, loop, stopped = ready.result()
+    try:
+        yield port
+    finally:
+        loop.call_soon_threadsafe(stopped.set)
+        thread.join()
 
 
-def capture(cache, output, chromium):
-    output.mkdir(exist_ok=True, parents=True)
-    with tempfile.TemporaryDirectory() as directory, sync_playwright() as playwright:
-        root = Path(directory)
-        web = root / "web"
-        shutil.copytree(Path(__file__).resolve().parents[1] / "web", web)
-        export(cache, root / "scene", [(50, 50)])
-        geometry = web / "scene_geometry.js"
-        source = replace_once(geometry.read_text(), "const overlay = overlays[tile];",
-                              "const first = vertices.length / 9; const overlay = overlays[tile];")
-        marker = "if (level !== 0 || !hiddenFaces.length"
-        geometry.write_text(replace_once(source, marker, """
-                if (mapLevel === 0 && x === 12 && z === 2 && scene.square.join() === "50,50")
-                    console.log("terrain-range " + JSON.stringify([first, vertices.length / 9 - first]));
-                """ + marker))
-        scene = web / "scene.js"
-        marker = "drawBuffer(square.buffer, square.opaqueEnd);"
-        source = replace_once(scene.read_text(), marker, """
-            if (window.omit && key === "50,50") {
-                const [first, count] = window.omit;
-                drawBuffer(square.buffer, first * 9);
-                drawBuffer(square.buffer, square.opaqueEnd - (first + count) * 9, (first + count) * 9);
-            } else """ + marker)
-        marker = "function animate(now) {"
-        scene.write_text(replace_once(source, marker, """
+def renderer_probe(route):
+    response = route.fetch()
+    source = response.text()
+    marker = "if (square.indexCount) gl.drawElements(gl.TRIANGLES, square.indexCount, gl.UNSIGNED_INT, 0);"
+    assert source.count(marker) == 1
+    source = source.replace(marker, """
+        if (window.omit && key === window.omit.key) {
+            const {first,count} = window.omit;
+            gl.drawElements(gl.TRIANGLES, first, gl.UNSIGNED_INT, 0);
+            gl.drawElements(gl.TRIANGLES, square.indexCount-first-count, gl.UNSIGNED_INT, (first+count)*4);
+        } else """ + marker)
+    marker = "gl.bindVertexArray(layouts.get(square.buffer));"
+    assert source.count(marker) == 1
+    source = source.replace(marker, marker + """
+            if (window.traceKey === key) {
+                const p = gl.getParameter(gl.CURRENT_PROGRAM);
+                if (p !== program || gl.getParameter(gl.ELEMENT_ARRAY_BUFFER_BINDING) !== square.indexBuffer)
+                    throw Error("Unexpected terrain draw bindings");
+                window.terrainDrawState = attributes.map(([location]) => {
+                    if (gl.getVertexAttrib(location,gl.VERTEX_ATTRIB_ARRAY_BUFFER_BINDING) !== square.buffer)
+                        throw Error("Unexpected terrain attribute buffer");
+                    return [gl.getVertexAttrib(location,gl.VERTEX_ATTRIB_ARRAY_SIZE),
+                        gl.getVertexAttrib(location,gl.VERTEX_ATTRIB_ARRAY_STRIDE),
+                        gl.getVertexAttribOffset(location,gl.VERTEX_ATTRIB_ARRAY_POINTER)];
+                });
+                window.traceKey = null;
+            }
+        """)
+    marker = "function animate(now) {"
+    assert source.count(marker) == 1
+    source = source.replace(marker, """
+        window.tileRange = ([x,y]) => {
+            const key = [x >> 6,y >> 6].join(",");
+            const floor = drawnMeshes().get(key).floor;
+            const hits = [];
+            for (let i=0; i<floor.length; i+=27) {
+                const cx = Math.floor(32 + (floor[i]+floor[i+9]+floor[i+18])/3);
+                const cy = Math.floor(32 + (floor[i+2]+floor[i+11]+floor[i+20])/3);
+                if (cx === (x&63) && cy === (y&63)) hits.push(i/9);
+            }
+            if (hits.length !== 2 || hits[1] !== hits[0]+3) throw Error("Tile faces: "+hits);
+            const square = drawnMeshes().get(key);
+            window.traceKey = key;
+            return {key, first:hits[0], count:6, indexOffsetBytes:hits[0]*4,
+                batchIndices:square.indexCount, terrainUploadBytes:square.terrainEnd*4+square.indexCount*4};
+        };
+        window.timeDraw = async () => {
+            const ext = gl.getExtension("EXT_disjoint_timer_query_webgl2");
+            const query = ext && gl.createQuery();
+            const samples = [];
+            gl.finish();
+            if (query) gl.beginQuery(ext.TIME_ELAPSED_EXT, query);
+            for (let i=0; i<8; i++) {
+                const start = performance.now();
+                draw(5000);
+                samples.push(performance.now()-start);
+            }
+            if (query) gl.endQuery(ext.TIME_ELAPSED_EXT);
+            const start = performance.now();
+            gl.finish();
+            const finishMs = performance.now()-start;
+            let gpuMs = null;
+            if (query) {
+                for (let i=0;i<500 && !gl.getQueryParameter(query,gl.QUERY_RESULT_AVAILABLE);i++)
+                    await new Promise(resolve => setTimeout(resolve,10));
+                if (gl.getQueryParameter(query,gl.QUERY_RESULT_AVAILABLE) && !gl.getParameter(ext.GPU_DISJOINT_EXT))
+                    gpuMs = gl.getQueryParameter(query,gl.QUERY_RESULT)/8e6;
+                gl.deleteQuery(query);
+            }
+            return {submitMs:samples.sort((a,b)=>a-b)[4], finishMs, gpuMs};
+        };
         window.captureTile = omit => {
             window.omit = omit;
             draw(5000);
@@ -52,52 +119,73 @@ def capture(cache, output, chromium):
             gl.readPixels(0, 0, canvas.width, canvas.height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
             return {pixels, url: canvas.toDataURL()};
         };
-        """ + marker))
-        (root / "index.html").write_text("""
-        <canvas style="width:800px;height:600px"></canvas><script type="module">
-        import {prepareSceneClient, loadScene} from "./web/scene.js";
-        const canvas = document.querySelector("canvas");
-        await prepareSceneClient(canvas, () => {});
-        const renderer = await loadScene(canvas, {x:3212,z:3204,level:0},
-            new AbortController().signal, {}, {updateClient() {}});
-        await renderer.waitForInitialWorld();
-        window.ready = true;
-        </script>""")
-        handler = partial(SimpleHTTPRequestHandler, directory=directory)
-        with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
-            Thread(target=server.serve_forever, daemon=True).start()
-            try:
-                browser = playwright.chromium.launch(executable_path=chromium,
-                    args=["--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
-                page = browser.new_page()
-                ranges = []
-                page.on("console", lambda msg: ranges.append(json.loads(msg.text[14:]))
-                        if msg.text.startswith("terrain-range ") else None)
-                page.goto(f"http://127.0.0.1:{server.server_port}")
-                page.wait_for_function("window.ready === true", timeout=120_000)
-                if len(ranges) != 1 or ranges[0][1] != 6:
-                    raise RuntimeError(f"Unexpected tile ranges {ranges}")
-                result = page.evaluate("""range => {
-                    const frames = [null, range, null].map(window.captureTile);
-                    const canvas = document.querySelector('canvas');
-                    let count=0, left=canvas.width, top=canvas.height, right=-1, bottom=-1;
-                    for (let i=0; i<frames[0].pixels.length; i+=4) {
-                        const pixel = frames[0].pixels.subarray(i,i+4);
-                        if (pixel.some((v,j)=>v!==frames[2].pixels[i+j])) throw Error('restore mismatch');
-                        if (pixel.every((v,j)=>v===frames[1].pixels[i+j])) continue;
-                        const x=(i/4)%canvas.width, y=canvas.height-1-Math.floor(i/4/canvas.width);
-                        count++; left=Math.min(left,x); top=Math.min(top,y);
-                        right=Math.max(right,x); bottom=Math.max(bottom,y);
-                    }
-                    return {urls:frames.map(f=>f.url), count, bounds:[left,top,right,bottom]};
-                }""", ranges[0])
-                for name, url in zip(("ordinary", "suppressed", "restored"), result.pop("urls")):
-                    (output / f"{name}.png").write_bytes(base64.b64decode(url.split(",")[1]))
-                if not result["count"]:
-                    raise RuntimeError("Suppressing the tile did not change the frame")
-                print(json.dumps(dict(world=[3212, 3202], vertexRange=ranges[0], **result)))
-            finally:
-                server.shutdown()
+        """ + marker)
+    route.fulfill(response=response, body=source)
+
+
+def capture(cache, output, chromium):
+    output.mkdir(exist_ok=True, parents=True)
+    with cache_server(cache) as port, sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=chromium,
+            args=["--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
+        page = browser.new_page()
+        page.on("pageerror", lambda error: print(error, flush=True))
+        page.on("console", lambda msg: print(msg.text, flush=True) if msg.type in ("error", "warning") else None)
+        page.route("**/scene.js", renderer_probe)
+        page.goto(f"http://127.0.0.1:{port}/scene/manifest.json")
+        page.evaluate("""async () => {
+            document.body.innerHTML='<canvas style="width:800px;height:600px"></canvas>';
+            const {prepareSceneClient,loadScene} = await import('/scene.js');
+            const {OsrsClient} = await import('/game/OsrsClient.js');
+            const canvas = document.querySelector('canvas');
+            window.client = new OsrsClient();
+            await prepareSceneClient(canvas, () => {});
+            const renderer = await loadScene(canvas, {x:3212,z:3204,level:0},
+                new AbortController().signal, {}, client.npcEcs);
+            const load = renderer.loadInstanceScene.bind(renderer);
+            renderer.loadInstanceScene = (...args) => window.pendingInstall = load(...args);
+            client.setRenderer(renderer);
+            await renderer.waitForInitialWorld();
+        }""")
+        for name, rotation, tile in [("ordinary", None, [3212,3202]), ("instance", 0, [3212,3202]),
+                                    ("rotated", 1, [3210,3203]), ("returned", None, [3212,3202])]:
+            if name != "ordinary":
+                if rotation is None:
+                    kind, data = "rebuild_normal", encode_rebuild_normal_v2(3212,3204)
+                else:
+                    def lookup(x,y,level):
+                        return (401,400,0,rotation) if (x,y,level) == (401,400,0) else None
+                    kind, data = "rebuild_region", encode_rebuild_region_v2(3212,3204,lookup)
+                page.evaluate("""async packet => {
+                    window.pendingInstall = undefined;
+                    client.applyServerPacket(packet, performance.now(), 0);
+                    await window.pendingInstall;
+                }""", {"type":kind, "bytes":base64.b64encode(data).decode()})
+            tile_range = page.evaluate("tile => tileRange(tile)",tile)
+            result = page.evaluate("""range => {
+                const frames = [null, range, null].map(window.captureTile);
+                const canvas = document.querySelector('canvas');
+                let count=0, left=canvas.width, top=canvas.height, right=-1, bottom=-1;
+                for (let i=0; i<frames[0].pixels.length; i+=4) {
+                    const pixel = frames[0].pixels.subarray(i,i+4);
+                    if (pixel.some((v,j)=>v!==frames[2].pixels[i+j])) throw Error('restore mismatch');
+                    if (pixel.every((v,j)=>v===frames[1].pixels[i+j])) continue;
+                    const x=(i/4)%canvas.width, y=canvas.height-1-Math.floor(i/4/canvas.width);
+                    count++; left=Math.min(left,x); top=Math.min(top,y);
+                    right=Math.max(right,x); bottom=Math.max(bottom,y);
+                }
+                return {urls:frames.map(f=>f.url), count, bounds:[left,top,right,bottom], attributes:window.terrainDrawState};
+            }""", tile_range)
+            for state, url in zip(("drawn", "suppressed", "restored"), result.pop("urls")):
+                image = base64.b64decode(url.split(",")[1])
+                (output / f"{name}-{state}.png").write_bytes(image)
+                if state == "drawn":
+                    result["sha256"] = sha256(image).hexdigest()
+            if not result["count"]:
+                raise RuntimeError("Suppressing the tile did not change the frame")
+            timing = page.evaluate("timeDraw()")
+            print(json.dumps(dict(scene=name, world=tile, indexRange=tile_range, **result, **timing)), flush=True)
+
 
 
 if __name__ == "__main__":

@@ -63,6 +63,8 @@ ASSETS = {
     "/rs/sprite/SpriteLoader.js": ("rs/sprite/SpriteLoader.js", "text/javascript; charset=utf-8"),
     "/game/login/LoginState.js": ("game/login/LoginState.js", "text/javascript; charset=utf-8"),
     "/network/serverConnection/login.js": ("network/serverConnection/login.js", "text/javascript; charset=utf-8"),
+    "/rs/util/ColorUtil.js": ("rs/util/ColorUtil.js", "text/javascript; charset=utf-8"),
+    "/rs/scene/SceneTileModel.js": ("rs/scene/SceneTileModel.js", "text/javascript; charset=utf-8"),
     "/floor.js": ("floor.js", "text/javascript; charset=utf-8"),
     "/camera.js": ("camera.js", "text/javascript; charset=utf-8"),
     "/scene.js": ("scene.js", "text/javascript; charset=utf-8"),
@@ -618,6 +620,9 @@ class CacheScenes:
         from web.player_animation import sequence_definition
         self.npc_sequence = lru_cache(maxsize=256)(lambda seq_id: sequence_definition(self.animation_archives, seq_id))
         from web.player_animation import encode
+        self.floor_materials = lru_cache(maxsize=1)(lambda: encode(dict(
+            underlays=self.builder.underlays, overlays=self.builder.overlays,
+            components=self.builder.underlay_components)))
         self.instance_loc_types = lru_cache(maxsize=1)(lambda: encode(instance_types))
         self.loc_sizes = lru_cache(maxsize=1)(lambda: encode(sizes))
         archives = self.animation_archives
@@ -1096,6 +1101,9 @@ class CacheScenes:
                 if player_match[2] is not None:
                     coords += (int(player_match[2]), tuple(map(int, player_match[3].split(","))),
                                tuple(map(int, player_match[4].split(","))))
+            elif path == "/scene/floor-materials.json":
+                builder = self.floor_materials
+                coords = ()
             elif path == "/scene/loc/instance-types.json":
                 builder = self.instance_loc_types
                 coords = ()

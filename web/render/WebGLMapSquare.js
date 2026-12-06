@@ -55,6 +55,8 @@ export class WebGLMapSquare {
         this.host = host;
         this.floor = data.floor;
         this.bounds = data.bounds;
+        this.terrainEnd = data.terrainEnd;
+        this.indexCount = data.indices?.length ?? 0;
         this.opaqueEnd = data.opaqueEnd;
         this.translucentLocations = data.translucentLocations;
         this.scrollBounds = data.scrollBounds;
@@ -65,18 +67,21 @@ export class WebGLMapSquare {
         WebGLMapSquare.pendingGeometry.delete(data);
         this.buffer = prepared?.get(data.geometry) ?? host.createBuffer(data.geometry);
         try {
+            if (this.indexCount) this.indexBuffer = host.createTerrainIndexBuffer(this.buffer, data.indices);
             this.heightMapTextureData = data.heightMapTextureData.length
                 ? data.heightMapTextureData : existing.heightMapTextureData;
             this.heightMapTexture = data.heightMapTextureData.length
                 ? createHeightMapTexture(host.gl, data.heightMapTextureData) : existing.heightMapTexture;
-            this.bytes = data.geometry.byteLength + data.floor.byteLength + this.heightMapTextureData.byteLength * 2;
+            this.bytes = (data.indices?.byteLength ?? 0) + data.geometry.byteLength + data.floor.byteLength + this.heightMapTextureData.byteLength * 2;
         } catch (error) {
+            if (this.indexBuffer) host.gl.deleteBuffer(this.indexBuffer);
             host.releaseBuffer(this.buffer);
             throw error;
         }
     }
 
     delete(replacement) {
+        if (this.indexBuffer) this.host.gl.deleteBuffer(this.indexBuffer);
         this.host.releaseBuffer(this.buffer);
         if (this.heightMapTexture !== replacement?.heightMapTexture)
             this.host.gl.deleteTexture(this.heightMapTexture);

@@ -132,7 +132,7 @@ test("terrain uses native integer light and weighted occlusion across a square e
     assert.equal(cornerShade(slope), (112 - 12 - 5 - 3 - 4 - 7) / 128);
 });
 
-test("shaped terrain smoothly blends underlay corner colours and preserves authored overlay RGB", () => {
+test("shaped terrain mixes packed underlay HSL at an edge midpoint and preserves authored overlay RGB", () => {
     const ground = plane();
     ground.colors[tile] = 0x404040;
     ground.overlays[tile] = [0x808080, null, 2, 0];
@@ -148,7 +148,7 @@ test("shaped terrain smoothly blends underlay corner colours and preserves autho
     for (const triangle of tileTriangles([ground])) {
         for (let i = 0; i < triangle.length; i += 9) {
             const rgb = [...triangle.subarray(i + 3, i + 6)];
-            assert.ok(rgb.every(channel => channel >= 0 && channel <= 1));
+            if (rgb[0] >= 0) assert.ok(rgb.every(channel => channel >= 0 && channel <= 1));
             if (triangle[i] === x - 31.5 && triangle[i + 2] === z - 31) {
                 northEdge.set(rgb.join(","), rgb);
             }
@@ -159,7 +159,8 @@ test("shaped terrain smoothly blends underlay corner colours and preserves autho
     assert.ok(northEdge.delete([gray, gray, gray].join(",")));
     assert.equal(northEdge.size, 1);
     const [underlay] = northEdge.values();
-    assert.notEqual(underlay[0], underlay[1]);
+    const mixed = (11 << 10) | (((80 * 68 >> 7) + (96 * 76 >> 7)) >> 1);
+    assert.deepEqual(underlay, [-1 - mixed, 0, 0]);
 });
 
 test("paired transparent Falador bridge overlays leave room for deck geometry", () => {

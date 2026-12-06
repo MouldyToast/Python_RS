@@ -400,7 +400,7 @@ export function sceneUploadQueue(requestFrame = requestAnimationFrame, cancelFra
 function drawScene(canvas, center, position, readSquare, signal, worker, sceneryVars, npcEcs) {
     const [baseX, baseZ] = center.square.map(square => square * 64);
     const level = position.level;
-    const heightAt = (x, z, fallback, mapLevel) => squareHeight(mapManager.squares, mapLevel, x, z, fallback);
+    const heightAt = (x, z, fallback, mapLevel) => squareHeight(drawnSources(), mapLevel, x, z, fallback);
     const layers = new Map();
     const textureScrolls = new Float32Array(512);
     let textureScrollsDirty = false;
@@ -422,6 +422,9 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
         onDraw: scheduleDraw,
     });
     const { terrain, recentSquares } = mapManager;
+    const instanceHost = { workerPool: worker, sceneryVars, installSquare, scheduleDraw };
+    const drawnMeshes = () => instanceHost.instanceTerrain?.meshes ?? terrain;
+    const drawnSources = () => instanceHost.instanceTerrain?.sources ?? mapManager.squares;
     const borderScenery = new WeakMap();
     const layouts = new Map();
     const actorBufferBounds = new WeakMap();
@@ -514,6 +517,21 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
                 throw error;
             }
         },
+        createTerrainIndexBuffer(buffer, indices) {
+            const indexBuffer = gl.createBuffer();
+            if (!indexBuffer) throw new Error("Could not allocate terrain indices.");
+            gl.bindVertexArray(layouts.get(buffer));
+            try {
+                gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, indexBuffer);
+                gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);
+                return indexBuffer;
+            } catch (error) {
+                gl.deleteBuffer(indexBuffer);
+                throw error;
+            } finally {
+                gl.bindVertexArray(null);
+            }
+        },
         writeBuffer(buffer, bytes, offset) {
             gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
             gl.bufferSubData(gl.ARRAY_BUFFER, offset, bytes);
@@ -551,19 +569,19 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
         }
     }
 
-    async function installSquare(key, scene, current, windowSignal, playerChunkReady) {
+    async function installSquare(key, scene, current, windowSignal, playerChunkReady, instance) {
         const [mx, mz] = scene.square;
         const x = mx * 64, z = mz * 64;
         const neighbors = [[1, 0], [0, 1], [1, 1], [-1, 0], [0, -1], [-1, 1], [1, -1], [-1, -1]]
-            .map(([dx, dz]) => recentSquares.get(`${mx + dx},${mz + dz}`));
+            .map(([dx, dz]) => (instance?.sources ?? recentSquares).get(`${mx + dx},${mz + dz}`));
         const edge = neighbors.reduce((mask, neighbor, index) => mask | (Number(!!neighbor) << index), 0);
-        const existing = terrain.get(key);
+        const existing = (instance?.meshes ?? terrain).get(key);
         const { plane, variantKey } = resolveScenery(scene, level, sceneryVars);
         // Face visibility can change in either direction as border squares enter or leave.
         if (existing?.variantKey === variantKey && existing.edge === edge) return;
 
         const npcTypes = [];
-        for (const { template, instances } of getSquareNpcBundles(scene)) {
+        for (const { template, instances } of (instance ? [] : getSquareNpcBundles(scene))) {
             if (template && !template.buffer && !template.loading && !template.missing &&
                 !(template.retryAt > performance.now())) npcTypes.push(instances[0].type);
         }
@@ -587,10 +605,14 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
             if (!await queueStreamMapData(uploadHost, data, current, playerChunkReady) || !current()) return;
             square = new WebGLMapSquare(uploadHost, data, existing);
             Object.assign(square, { x, z, edge, variantKey });
-            getSquareNpcBundles(scene);
-            mapManager.setMesh(key, square);
+            if (instance) {
+                instance.meshes.set(key, square);
+            } else {
+                getSquareNpcBundles(scene);
+                mapManager.setMesh(key, square);
+            }
             installed = true;
-            loadVisibleNpcModels();
+            if (!instance) loadVisibleNpcModels();
             if (animatedLocations.length) {
                 const { scene: animationScene, layers: nextLayers, heights, scrollingLayers } = input;
                 void worker.queueLoad("scenery-animations", { scene: animationScene, level, layers: nextLayers, heights,
@@ -727,8 +749,8 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
     function actorGrounding(actor, offset, halfSize) {
         const tileX = Math.floor(offset[0] + baseX + 32), tileZ = Math.floor(offset[2] + baseZ + 32);
         const key = `${tileX >> 6},${tileZ >> 6}`;
-        const square = terrain.get(key);
-        const source = mapManager.squares.get(key);
+        const square = drawnMeshes().get(key);
+        const source = drawnSources().get(key);
         if (!square || !source) return;
         const plane = resolveHeightSamplePlaneForLocal(source, actor.level, tileX & 63, tileZ & 63);
         return { square, plane, halfSize, elevation: actor.elevation ?? 0 };
@@ -986,9 +1008,9 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
     function groundY(x, z, halfSize) {
         const tileX = Math.floor(x + 0.5), tileZ = Math.floor(z + 0.5);
         const u = x + 0.5 - tileX, v = z + 0.5 - tileZ;
-        const square = mapManager.squares.get(`${tileX >> 6},${tileZ >> 6}`);
+        const square = drawnSources().get(`${tileX >> 6},${tileZ >> 6}`);
         const mapLevel = resolveHeightSamplePlaneForLocal(square, level, tileX & 63, tileZ & 63);
-        const mesh = terrain.get(`${tileX >> 6},${tileZ >> 6}`);
+        const mesh = drawnMeshes().get(`${tileX >> 6},${tileZ >> 6}`);
         if (mesh && square) {
             return TERRAIN_Y_ORIGIN + sampleActorStandingHeightForWorldTile(mesh, mapLevel,
                 x + 0.5, z + 0.5, halfSize) + ACTOR_GROUND_CLEARANCE_MODEL_UNITS / 128;
@@ -1036,14 +1058,14 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
         const translucentDraws = [];
         // Keep back-face culling enabled for terrain and actor draws.
         gl.enable(gl.CULL_FACE);
-        const firstSquare = terrain.values().next().value;
+        const firstSquare = drawnMeshes().values().next().value;
         if (firstSquare) {
             gl.activeTexture(gl.TEXTURE2);
             gl.bindTexture(gl.TEXTURE_2D_ARRAY, firstSquare.heightMapTexture);
             gl.activeTexture(gl.TEXTURE0);
         }
-        for (const [key, square] of terrain) {
-            if (!mapManager.squares.has(key)) continue;
+        for (const [key, square] of drawnMeshes()) {
+            if (!drawnSources().has(key)) continue;
             if (Math.abs(position.x - square.x - 32) > 66 ||
                 Math.abs(position.z - square.z - 32) > 66) continue;
             const offsetX = square.x - baseX, offsetZ = square.z - baseZ;
@@ -1068,7 +1090,11 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
                 track.shown = index;
             }
             gl.uniform3f(offsetUniform, offsetX, 0, offsetZ);
-            drawBuffer(square.buffer, square.opaqueEnd);
+            gl.bindVertexArray(layouts.get(square.buffer));
+            if (square.indexCount) gl.drawElements(gl.TRIANGLES, square.indexCount, gl.UNSIGNED_INT, 0);
+            if (square.opaqueEnd > square.terrainEnd) {
+                drawBuffer(square.buffer, square.opaqueEnd - square.terrainEnd, square.terrainEnd);
+            }
             for (const { start, count, center: [cx, cy, cz] } of square.translucentLocations) {
                 // Clip W is the depth along the camera's forward axis. Its translation
                 // is common to every placement, so it can be omitted from the sort.
@@ -1157,7 +1183,6 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
     resize();
     const observer = new ResizeObserver(resize);
     observer.observe(canvas);
-    const instanceHost = { workerPool: worker, sceneryVars };
     playerRenderer.update(local, players);
     mapManager.update(position);
     return {
@@ -1262,8 +1287,8 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
             if (!view) return undefined;
             const ray = view.ray(px, py);
             let closest = ray.far;
-            for (const [key, square] of terrain) {
-                if (!mapManager.squares.has(key)) continue;
+            for (const [key, square] of drawnMeshes()) {
+                if (!drawnSources().has(key)) continue;
                 const [x, y, z] = ray.eye;
                 const localRay = { ...ray, eye: [x + baseX - square.x, y, z + baseZ - square.z] };
                 const hit = pickTile(square.floor, localRay, closest);
