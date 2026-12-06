@@ -671,8 +671,9 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
     let nextNpcActor = 0;
     let loadingNpcModels = 0;
     const shownNpcPoses = new Map();
+    const completedNpcPoses = new WeakMap();
     const npcPoses = createNpcPoseCache({
-        worker, nextUpload, isActive: () => !disposed && !signal.aborted,
+        worker, isActive: () => !disposed && !signal.aborted,
         isVisible: type => visibleNpcTypes.has(type), getEntry: type => npcMeshes.get(type),
         uploadPose(geometry) {
             const buffer = gl.createBuffer();
@@ -685,6 +686,13 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
             return buffer;
         },
         releaseBuffer,
+        onPoseReady(owner, track, buffer, order) {
+            const npc = npcs.get(owner.id);
+            if (!npc || npc.spawn !== owner.spawn || npc.type !== owner.type || npc.sequenceTrack?.delay === 0 ||
+                npc.movementTrack?.seqId !== track.sequenceId) return;
+            if ((shownNpcPoses.get(npc.id)?.order ?? 0) >= order) return;
+            completedNpcPoses.set(npc.spawn, { track, buffer, order });
+        },
         onDraw: scheduleDraw, retryMs: NPC_MODEL_RETRY_MS,
     });
 
@@ -808,10 +816,15 @@ function drawScene(canvas, center, position, readSquare, signal, worker, scenery
         const current = animation.buffers[poseIndex(animation, movementTime.index)];
         const shown = shownNpcPoses.get(actor.id);
         const previous = shown && npcPoses.isResident(shown.buffer) ? shown : undefined;
-        const pose = npcPoseFallback(current, animation, previous, now, buffer);
+        const completed = completedNpcPoses.get(actor.spawn);
+        const ready = completed?.track === animation && npcPoses.isResident(completed.buffer) &&
+            completed.order > (shown?.order ?? 0) ? completed.buffer : undefined;
+        const pose = npcPoseFallback(current ?? ready, animation, previous, now, buffer);
         if (!placeActor(offset, heading, planes, pose)) return;
         npcPoses.queue(actor, npcMesh, name, animation, movementTime, now);
-        if (current) shownNpcPoses.set(actor.id, { track: animation, buffer: current, at: now });
+        if (current || ready) {
+            shownNpcPoses.set(actor.id, { track: animation, buffer: pose, at: now, order: npcPoses.markDisplayed() });
+        }
         npcPoses.touch(pose);
         drawPose(layouts.get(pose), pose);
         return animation.durations.length > 1;

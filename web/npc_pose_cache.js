@@ -60,7 +60,7 @@ export function npcPoseFallback(current, track, shown, now, base) {
 }
 
 export function createNpcPoseCache({
-    worker, nextUpload, isActive, isVisible, getEntry, uploadPose, releaseBuffer, onDraw, retryMs,
+    worker, isActive, isVisible, getEntry, uploadPose, releaseBuffer, onDraw, onPoseReady, retryMs,
 }) {
     let npcPoseBytes = 0;
     const loadingNpcPoses = new Set();
@@ -102,7 +102,7 @@ export function createNpcPoseCache({
         let demand = npcPoseDemand.get(track);
         if (!demand) {
             demand = { type: actor.type, entry: mesh, name, track,
-                urgent: new Set(), upcoming: new Set(), warm: new Set() };
+                touched: performance.now(), owners: new Map(), urgent: new Set(), upcoming: new Set(), warm: new Set() };
             npcPoseDemand.set(track, demand);
         }
         return demand;
@@ -111,27 +111,39 @@ export function createNpcPoseCache({
     async function loadNpcPose() {
         if (loadingNpcPoses.size >= worker.poseConcurrency || !isActive()) return;
         const eligible = [];
+        const now = performance.now();
         for (const job of npcPoseDemand.values()) {
+            if (now - job.touched > 500 || job.track.retryAt > now || !isVisible(job.type) ||
+                getEntry(job.type) !== job.entry) continue;
             const workerLoad = worker.poseWorkerLoad(job.entry.actor);
             if (workerLoad !== undefined && !loadingNpcPoses.has(job.track)) eligible.push({ ...job, workerLoad });
         }
         const demand = selectNpcPoseDemand(eligible);
         if (!demand) return;
         const { type, entry, name, urgent, upcoming, warm, track } = demand;
-        track.lastRequest = ++npcPoseRequestOrder;
+        const order = ++npcPoseRequestOrder;
+        track.lastRequest = order;
         const current = () => isActive() && isVisible(type) &&
             getEntry(type) === entry && entry.animationReady;
         loadingNpcPoses.add(track);
         try {
-            const indices = [...urgent, ...upcoming, ...warm]
-                .filter(frame => !track.buffers[frame]).slice(0, 1);
-            if (!indices.length) return;
+            let index;
+            for (const frame of [...urgent, ...upcoming, ...warm]) {
+                urgent.delete(frame);
+                upcoming.delete(frame);
+                warm.delete(frame);
+                if (!track.buffers[frame]) {
+                    index = frame;
+                    break;
+                }
+            }
+            if (index === undefined) return;
+            const indices = [index];
             const seq = track.sequence;
-            const frameIds = indices.map(index => seq.skeletalDuration ? index : seq.frameIds[index]);
+            const frameIds = [seq.skeletalDuration ? index : seq.frameIds[index]];
             const geometries = await worker.request("npc-poses", { actor: entry.actor, indices, frameIds,
                 skeletalId: seq.skeletalDuration ? seq.skeletalId : undefined });
             for (const [frame, geometry] of geometries) {
-                await nextUpload(urgent.has(frame) || npcPoseDemand.get(track)?.urgent.has(frame));
                 if (!current()) return;
                 const bytes = geometry.byteLength;
                 if (!reserveNpcPoseSpace(bytes)) continue;
@@ -140,7 +152,9 @@ export function createNpcPoseCache({
                 if (frame === poseIndex(track, 0)) track.firstPosePrepared = true;
                 residentNpcPoses.set(buffer, { type, track, index: frame, bytes });
                 npcPoseBytes += bytes;
-                if (urgent.has(frame) || npcPoseDemand.get(track)?.urgent.has(frame)) onDraw();
+                for (const owner of demand.owners.get(frame) ?? []) {
+                    onPoseReady?.(owner, track, buffer, order);
+                }
             }
         } catch (error) {
             if (current()) {
@@ -149,8 +163,23 @@ export function createNpcPoseCache({
             }
         } finally {
             loadingNpcPoses.delete(track);
-            if (current()) onDraw();
+            if (current()) {
+                onDraw();
+                schedule();
+            }
         }
+    }
+
+    // AsyncNpcPoseCache.schedule: the next available worker can drain outstanding
+    // requests between rendered frames. Coalesce wakeups from concurrent jobs.
+    let scheduled = false;
+    function schedule() {
+        if (scheduled || !isActive()) return;
+        scheduled = true;
+        setTimeout(() => {
+            scheduled = false;
+            for (let slot = 0; slot < worker.poseConcurrency; slot++) void loadNpcPose();
+        }, 0);
     }
 
     return {
@@ -160,6 +189,11 @@ export function createNpcPoseCache({
         queue(actor, mesh, name, track, sample, now) {
             const demand = npcDemand(actor, mesh, name, track, now);
             if (!demand) return;
+            const frame = poseIndex(track, sample.index);
+            if (!track.buffers[frame]) {
+                if (!demand.owners.has(frame)) demand.owners.set(frame, []);
+                demand.owners.get(frame).push(actor);
+            }
             const canBlend = mesh.count * Float32Array.BYTES_PER_ELEMENT * 2 <= MAX_NPC_POSE_BYTES;
             queueNpcPoseFrames(demand, track, sample, canBlend);
         },
@@ -169,6 +203,7 @@ export function createNpcPoseCache({
         prepare() {
             for (let slot = 0; slot < worker.poseConcurrency; slot++) void loadNpcPose();
         },
+        markDisplayed() { return ++npcPoseRequestOrder; },
         isResident(buffer) { return residentNpcPoses.has(buffer); },
         touch: touchNpcPose,
         releaseEntry(entry) {

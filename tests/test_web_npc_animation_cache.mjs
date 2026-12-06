@@ -59,6 +59,7 @@ test("repeated source poses share a GPU buffer while keeping their timeline slot
     const mesh = { actor: 1, count: 3, animationReady: true, animations: new Map([["idle", track]]) };
     const requests = [];
     const deleted = [];
+    const published = [];
     const cache = createNpcPoseCache({
         worker: {
             poseConcurrency: 1,
@@ -76,13 +77,45 @@ test("repeated source poses share a GPU buffer while keeping their timeline slot
         uploadPose: () => "gpu-buffer",
         releaseBuffer: buffer => deleted.push(buffer),
         onDraw() {},
+        onPoseReady(owner, track, buffer, order) { published.push({owner, track, buffer, order}); },
     });
     const actor = { type: 2854 };
     cache.queue(actor, mesh, "idle", track, { index: 2, next: 0, following: 1, blend: 0 }, 0);
+    const other = { type: 2854, id: 2 };
+    cache.queue(other, mesh, "idle", track, { index: 1, next: 0, following: 0 }, 0);
     cache.prepare();
+    // Advance the scene before the worker resolves. Only the actor that requested
+    // frame zero may publish it as its most recently completed movement pose.
+    cache.beginFrame();
     await new Promise(setImmediate);
+    assert.deepEqual(published, [{ owner: actor, track, buffer: "gpu-buffer", order: 1 }]);
+    assert.ok(cache.markDisplayed() > published[0].order);
     assert.deepEqual(requests, [[0]]);
     assert.equal(track.buffers[0], "gpu-buffer");
     cache.releaseEntry(mesh);
     assert.deepEqual(deleted, ["gpu-buffer"]);
+});
+
+test("a completed worker can prepare the next queued frame before another scene draw", async () => {
+    const track = { sequence: { frameIds: [100, 101] }, durations: [2, 2], buffers: [] };
+    const mesh = { actor: 7, count: 3, animationReady: true };
+    const frames = [];
+    let finish;
+    const ready = new Promise(resolve => { finish = resolve; });
+    const cache = createNpcPoseCache({
+        worker: {
+            poseConcurrency: 1, poseWorkerLoad: () => 0,
+            async request(_, {indices, frameIds}) {
+                frames.push(...frameIds);
+                return [[indices[0], new Float32Array(3)]];
+            },
+        },
+        isActive: () => true, isVisible: () => true, getEntry: () => mesh,
+        uploadPose: () => ({}), releaseBuffer() {},
+        onDraw() { if (track.buffers[1]) finish(); },
+    });
+    cache.queue({type: 2790}, mesh, "walk", track, {index: 0, next: 1, following: 0}, 0);
+    cache.prepare();
+    await ready;
+    assert.deepEqual(frames, [100, 101]);
 });

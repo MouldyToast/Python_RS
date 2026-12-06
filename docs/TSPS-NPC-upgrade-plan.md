@@ -132,3 +132,17 @@ Cache 2777 checks compared every idle and walking frame for NPCs 488, 2854, 3217
 TSPS disables Animation Smoothing by default. The standard WebGL draw uses the movement frame index or the active action frame index, with an independently selected movement overlay when the action permits it. Python_RS now draws that frame for ordinary NPCs in both face passes. The next movement frame can be prefetched while the current frame is visible. The optional TSPS smoothing plugin remains unported.
 
 Timing replay matched TSPS across 46,080 synthetic cycles and 38,220 actor cycles from each of two observers. The updated scene shaders compiled and linked on GLES 3. Browser first-draw latency and an in-game visual comparison remain open.
+
+### Browser verification of ordinary NPC first-pose latency
+
+The local revision-243 server spawned cow 2790 one tile east of a signed-in player in Lumbridge, sent a one-tile walk, then sent attack sequence 5849. The browser timer starts on receipt of each corresponding game update. It ends at submission of the first sequence pose whose WebGL occlusion query subsequently confirms visible samples. Bind and cross-sequence fallback draws do not count. The test uses the normal WebSocket decoder, animation loaders, workers, scene and shaders. It exercises combat animation playback, without simulating damage or retaliation.
+
+Before the scheduling changes, one idle measurement took 2,415 ms and the one-tile walk finished without a confirmed walking draw. TSPS AsyncNpcPoseCache.run retains a completed requested pose for its owner when the sequence still matches. Its scheduler drains pending jobs on worker completion. Python_RS now uses these rules and expires outstanding demand after 500 ms. This lets a worker serve another pose without waiting for a scene redraw or an extra animation-frame upload slot.
+
+A complete run in Chromium 158 with SwiftShader at 640 × 480 measured 301 ms for idle, 178 ms for walking and 354 ms for combat. A second complete run measured 195 ms, 497 ms and 286 ms respectively. The cow was newly added to an already visible world, with a fresh browser profile and a reused server asset cache. These are individual observations. For a local repeat, install Python Playwright and its Chromium browser, then run:
+
+```sh
+python -m tools.profile_npc_poses --cache .runelite-offline/cache
+```
+
+An installed Chromium executable can be selected with `--chromium PATH`. Run against a development checkout and an available game port. The server creates a test player save.
