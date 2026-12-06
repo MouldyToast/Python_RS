@@ -22,3 +22,26 @@ test("NPC overlay uses the movement cycle frame before the walk mesh is availabl
     assert.equal(shouldLayerNpcMovementSequence({seqId:5, skeletalId:0, skeletalMasks:[]}, 2, 1), true);
     assert.equal(shouldLayerNpcMovementSequence({seqId:5, masks:[]}, 2, 1), false);
 });
+
+test("combat fallback prefers the actor's resident sequence, then its recent pose, then base", () => {
+    const base = {}, resident = new Map();
+    let available = true;
+    const renderer = createNpcActionRenderer(() => base,
+        (_, sample) => available && { key: sample.seqId },
+        group => { const pose = {}; resident.set(group.key, pose); return pose; },
+        key => resident.get(key));
+    const npc = { spawn: {}, modelType: 2790, sequenceTrack: {
+        seqId: 5849, frameIndex: 0, type: { frameIds: [1] },
+    } };
+    const attack = renderer.getFrameGeometry(npc, 0);
+    npc.sequenceTrack.seqId = 5850;
+    const defend = renderer.getFrameGeometry(npc, 100);
+    available = false;
+    npc.sequenceTrack.seqId = 5849;
+    assert.equal(renderer.getFrameGeometry(npc, 200), attack);
+    resident.delete(5849);
+    assert.equal(renderer.getFrameGeometry(npc, 250), defend);
+    assert.equal(renderer.getFrameGeometry(npc, 251), base);
+    assert.equal(renderer.getFrameGeometry({ ...npc, spawn: {} }, 110), base);
+    assert.equal(renderer.getFrameGeometry({ ...npc, modelType: 2854 }, 110), base);
+});

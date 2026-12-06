@@ -26,7 +26,7 @@ export function createPlayerRenderer({
     const lifetime = new AbortController();
     const animationSignal = AbortSignal.any([signal, lifetime.signal]);
     const { seqTypeLoader, seqFrameLoader, skeletalSeqLoader } = createPlayerSequenceLoaders(animationSignal, scheduleDraw, archiveSeqTypeLoader, cacheAnimationLoaders);
-    const npcActions = createNpcActionRenderer(ensureBaseForAppearance, drawGroup, dynamicUpdateBuffersFor);
+    const npcActions = createNpcActionRenderer(ensureBaseForAppearance, drawGroup, dynamicUpdateBuffersFor, key => geometryCache.get(key));
     const animationController = createPlayerAnimController(seqTypeLoader);
 
     function uploadGeometry(geometry, labels) {

@@ -23,6 +23,33 @@ export function trimInactiveNpcAnimations(entries, visibleTypes, forgetActor) {
     }
 }
 
+// Store geometry keys so fallback never keeps an evicted GPU buffer alive.
+export class NpcActionPoseHistory {
+    constructor() {
+        this.actors = new WeakMap();
+    }
+
+    rememberShown(owner, appearance, family, key, now) {
+        let actor = this.actors.get(owner);
+        if (!actor || actor.appearance !== appearance) {
+            actor = { appearance, previous: new Map() };
+            this.actors.set(owner, actor);
+        }
+        actor.previous.delete(family);
+        actor.previous.set(family, key);
+        if (actor.previous.size > 512) actor.previous.delete(actor.previous.keys().next().value);
+        actor.shown = key;
+        actor.at = now;
+    }
+
+    getFallback(owner, appearance, family, now, getResident) {
+        const actor = this.actors.get(owner);
+        if (!actor || actor.appearance !== appearance) return;
+        return getResident(actor.previous.get(family)) ??
+            (now - actor.at <= NPC_POSE_TRANSITION_GRACE_MS ? getResident(actor.shown) : undefined);
+    }
+}
+
 export function npcPoseFallback(current, track, shown, now, base) {
     if (current) return current;
     if (shown && (shown.track === track || now - shown.at <= NPC_POSE_TRANSITION_GRACE_MS)) {
