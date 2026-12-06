@@ -252,7 +252,7 @@ export async function loadScene(canvas, position, signal, sceneryVars, npcEcs) {
     try {
         const center = await readSquare(x, z, true, signal);
         signal.throwIfAborted();
-        return drawScene(canvas, center, position, readSquare, signal, worker, sceneryVars);
+        return drawScene(canvas, center, position, readSquare, signal, worker, sceneryVars, npcEcs);
     } catch (error) {
         worker.terminate();
         throw error;
@@ -396,7 +396,7 @@ export function sceneUploadQueue(requestFrame = requestAnimationFrame, cancelFra
     };
 }
 
-function drawScene(canvas, center, position, readSquare, signal, worker, sceneryVars) {
+function drawScene(canvas, center, position, readSquare, signal, worker, sceneryVars, npcEcs) {
     const [baseX, baseZ] = center.square.map(square => square * 64);
     const level = position.level;
     const heightAt = (x, z, fallback, mapLevel) => squareHeight(mapManager.squares, mapLevel, x, z, fallback);

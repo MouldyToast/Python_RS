@@ -144,7 +144,7 @@ async def observe(route):
                 eligibility.selection = {linked: npcs.size, losingNpcs};
             }
             """ + token)
-        token = "const center = (mesh.size - 1) / 2;"
+        token = "const center = (npc.size - 1) / 2;"
         source = instrument(source, token, """
             const ownerProbe = window.poseProbe;
             if (ownerProbe?.crossSquare && ownerProbe.slot === npc.id) {
