@@ -82,7 +82,8 @@ from api.combat.combat_weapon.weapon_attack_animations import (
 from api.combat.combat_weapon.weapon_attack_data import WEAPON_ATTACK_DATA
 from api.combat.combat_weapon.ammo_projectile_data import AMMO_PROJECTILE_DATA
 from api.combat.ranged.ranged_data import (
-    AMMUNITION, EMPTY_CRYSTAL_BOW_COPIES, RANGED_WEAPONS, ammunition_base_id,
+    AMMUNITION, EMPTY_CRYSTAL_BOW_COPIES, LOADED_BLOWPIPES, RANGED_WEAPONS,
+    UNREGISTERED_DART_INTERFACES, ammunition_base_id,
 )
 from api.combat.weapon_profile import ranged_attack_distance
 
@@ -177,6 +178,7 @@ _MELEE_CATEGORIES_WITH_IMPORTED_STYLES = {
     category_id: name for name, category_id in WEAPON_CATEGORY_IDS.items()
     if category_id in (1, 2, 4, 9, 10, 11, 13, 15, 16, 17, 18, 20, 25, 27, 30, 36)
 }
+_RANGED_CATEGORY_BY_PROJECTILE = {"arrow": "Bow", "bolt": "Crossbow", "thrown": "Thrown"}
 WEAPON_CATEGORY_TEXT = {    # display names differing from the key
     "SlashSword": "Slash Sword", "TwoHandedSword": "2h sword",
     "StabSword": "Stab Sword", "GodSword": "2h sword",
@@ -375,8 +377,11 @@ class EquipmentDefs:
                 speed = self.param(obj_id, PARAM_ATTACKRATE, 0) or 6
         ranged_weapon = RANGED_WEAPONS.get(obj_id)
         if ranged_weapon is not None:
-            category = "Crossbow" if ranged_weapon.projectile_type == "bolt" else "Bow"
+            category = _RANGED_CATEGORY_BY_PROJECTILE[ranged_weapon.projectile_type]
             proj = ranged_weapon.projectile_type
+        elif obj_id in LOADED_BLOWPIPES:
+            category = "Thrown"
+            proj = None
         elif obj_id in EMPTY_CRYSTAL_BOW_COPIES:
             category = "Bow"
         if category in RANGED_CATEGORIES:
@@ -403,10 +408,12 @@ class EquipmentDefs:
 
     def combat_tab_category(self, obj_id):
         """WeaponInterfaceManager assigns the tab independently of attack routing."""
-        # Both item definitions declare SHORTBOW, but RangedWeapon.getFor
-        # has no entry or alias for these variants at the TSPS pin.
-        if obj_id in (28540, 31133) and weapon_interface(obj_id) == "SHORTBOW":
+        interface = weapon_interface(obj_id)
+        # These variants still have a tab when RangedWeapon.getFor has no entry.
+        if obj_id in (28540, 31133) and interface == "SHORTBOW":
             return "Bow"
+        if interface == "BLOWPIPE" or obj_id in UNREGISTERED_DART_INTERFACES:
+            return "Thrown"
         return self.weapon_fx(obj_id).category
 
     def ammo_fx(self, obj_id):
@@ -507,6 +514,10 @@ def _ignore_quiver_bonuses(equipment, session):
     weapon = session.worn[WEARPOS_RIGHTHAND]
     if weapon is None:
         return False
+    ranged_weapon = RANGED_WEAPONS.get(weapon[0])
+    if (weapon[0] in LOADED_BLOWPIPES
+            or ranged_weapon is not None and ranged_weapon.projectile_type == "thrown"):
+        return True
     d = equipment.defs.objs.get(weapon[0])
     return (d is not None
             and d.category in (CATEGORY_THROWING_WEAPON,

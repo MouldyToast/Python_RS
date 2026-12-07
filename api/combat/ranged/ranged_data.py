@@ -13,6 +13,7 @@ class Ammunition:
 class RangedWeapon:
     ammunition_ids: frozenset[int]
     projectile_type: str
+    spends_ammo: bool = True
 
 
 AMMUNITION = {
@@ -26,9 +27,12 @@ AMMUNITION = {
     4160: Ammunition(326, 325),  # Broad arrows
     11212: Ammunition(1120, 1116),
     21326: Ammunition(1384, 1385),
+    25849: Ammunition(1936, 1937),  # Amethyst dart
+    28773: Ammunition(41, 48),      # Sage's axe
     28872: Ammunition(27),  # Sunlight antler bolts
     28878: Ammunition(27),  # Moonlight antler bolts
     33595: Ammunition(1120, 1116),  # Seeking dragon arrow
+    33716: Ammunition(3987, 3989),  # Blisterwood stake
 }
 
 _ARROW_VARIANTS = {
@@ -45,6 +49,8 @@ _ARROW_VARIANTS = {
 _AMMUNITION_ALIASES = {
     alias: item for item, aliases in _ARROW_VARIANTS.items() for alias in aliases
 }
+_AMETHYST_DARTS = (25849, 25851, 25855, 25857)
+_AMMUNITION_ALIASES.update(dict.fromkeys(_AMETHYST_DARTS[1:], 25849))
 
 
 def ammunition_base_id(item_id):
@@ -67,7 +73,17 @@ RANGED_WEAPONS = {
     30434: RangedWeapon(_DRAGON_ARROWS, "arrow"),
     30436: RangedWeapon(_DRAGON_ARROWS, "arrow"),
     33245: RangedWeapon(_DRAGON_ARROWS, "arrow"),  # Nature's recurve
+    **dict.fromkeys(_AMETHYST_DARTS, RangedWeapon(frozenset({25849}), "thrown")),
+    28773: RangedWeapon(frozenset({28773}), "thrown", spends_ammo=False),
+    33716: RangedWeapon(frozenset({33716}), "thrown"),
 }
+
+# Item definitions with a Dart tab and no RangedWeapon registration at the pin.
+UNREGISTERED_DART_INTERFACES = frozenset({732, 818, 29305, 33790})
+
+# Active pipes resolve loaded ammunition separately from the weapon item.
+# The ToxicBlowpipe plugin owns the first three, while Rosewood is in core.
+LOADED_BLOWPIPES = frozenset({12926, 28688, 30374, 31583})
 
 # CrystalBow.ts treats New crystal bow as empty. These two rev-243 copies
 # expose Wield and have no attack bonuses, attack rate, or charge stage.

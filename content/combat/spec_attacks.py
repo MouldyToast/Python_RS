@@ -56,7 +56,8 @@ from api.combat.combat_formulas.prayer_bonuses import (
     melee_attack_prayer_pct, melee_strength_prayer_pct,
     ranged_attack_prayer_pct, ranged_strength_prayer_pct,
 )
-from api.combat.combat_manager.ranged_ammo import consume_ammo
+from api.combat.combat_manager.ranged_ammo import check_ammo, consume_ammo
+from api.combat.ranged.ranged_data import LOADED_BLOWPIPES
 from api.npc.combat_npc_defs import ranged_defence_bonus
 from content.combat.spec_attack_registry import (
     get_ammo_projectile, get_spec,
@@ -141,6 +142,8 @@ def try_spec_attack(server, equipment, npc_combat, session, st, npc,
         return None  # weapon has no spec registered
 
     spec, energy = result
+    if weapon_id in LOADED_BLOWPIPES and not check_ammo(equipment, session, weapon_id, None):
+        return False
 
     # ── Disarm spec immediately ──
     # OpenRune PvNCombat.kt:74-76: specialAttackType = None before the
@@ -454,16 +457,13 @@ def _ranged_setup(equipment, session, weapon_id):
     thrown = fx.category == "Thrown"
     ammo_slot = WEARPOS_RIGHTHAND if thrown else WEARPOS_QUIVER
     ammo = session.worn[ammo_slot]
+    if not check_ammo(equipment, session, weapon_id, ammo):
+        return False
     travel, launch = (equipment.ammo_fx(ammo[0])
                       if ammo is not None else (None, None))
     cfg = PROJ_BY_NAME.get(fx.proj_anim)
     if ammo is None or travel is None or cfg is None:
         return None
-    # rsmod DarkBowSpecialAttack / the ranged spec scripts run the same
-    # attemptAmmoUsage gate as a normal swing.
-    from api.combat.combat_manager.ranged_ammo import check_ammo
-    if not check_ammo(equipment, session, weapon_id, ammo):
-        return False
     return fx, style, ammo_slot, ammo, travel, launch, cfg
 
 

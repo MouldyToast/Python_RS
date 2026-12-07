@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 from api.combat.combat_weapon.ascension_crossbows import ASCENSION_CROSSBOWS
 from api.combat.ranged.ranged_data import EMPTY_CRYSTAL_BOW_COPIES
-from engine.game.proj_types import PROJ_ARROW, ProjAnimType
+from engine.game.proj_types import PROJ_ARROW, PROJ_BOLT, PROJ_THROWN, ProjAnimType
 
 
 VENATOR_BOW_ALIASES = {30434: 27610, 30436: 27612}
@@ -51,6 +51,11 @@ class RangedShotProfile:
 
 
 _SHORTBOW_SHOT = RangedShotProfile(PROJ_ARROW._replace(angle=16, progress=64), 100)
+_CROSSBOW_SHOT = RangedShotProfile(PROJ_BOLT, 96)
+_THROWN_PROJECTILE = PROJ_THROWN._replace(angle=16, progress=64)
+_DART_SHOT = RangedShotProfile(_THROWN_PROJECTILE._replace(start_height=142), 100,
+                               hit_distance_offset=0)
+_STAKE_SHOT = RangedShotProfile(_THROWN_PROJECTILE, 100)
 _VENATOR_SHOT = RangedShotProfile(
     ProjAnimType(start_height=156, end_height=146, delay=31, angle=255,
                 length_adjustment=15, progress=11, step_multiplier=2),
@@ -59,10 +64,9 @@ _VENATOR_SHOT = RangedShotProfile(
 )
 
 
-def standard_ranged_hit_delay(distance):
-    """TSPS STANDARD_HIT distance table, before the target turn offset."""
-    return _SHORTBOW_SHOT.hit_delay(distance)
+_REGISTERED_SHOTS = {"arrow": _SHORTBOW_SHOT, "bolt": _CROSSBOW_SHOT, "thrown": _DART_SHOT}
+_ITEM_SHOTS = {**dict.fromkeys(VENATOR_BOW_ALIASES, _VENATOR_SHOT), 33716: _STAKE_SHOT}
 
 
-def shortbow_shot_profile(item_id):
-    return _VENATOR_SHOT if item_id in VENATOR_BOW_ALIASES else _SHORTBOW_SHOT
+def registered_shot_profile(item_id, projectile_type):
+    return _ITEM_SHOTS.get(item_id, _REGISTERED_SHOTS[projectile_type])

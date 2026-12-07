@@ -62,7 +62,7 @@ from api.combat.combat_weapon.combat_equipment import (
 from api.npc.combat_npc_defs import _ensure_npc_hp, ranged_defence_bonus
 from api.combat.combat_manager.ranged_ammo import check_ammo, consume_ammo
 from api.combat.ranged.ranged_data import RANGED_WEAPONS
-from api.combat.weapon_profile import shortbow_shot_profile, standard_ranged_hit_delay
+from api.combat.weapon_profile import registered_shot_profile
 from api.player_output.output import (
     _msg, _play_npc_anim, _play_player_anim, _send_player_spotanim,
     _broadcast_proj_anim, _synth_sound,
@@ -280,8 +280,9 @@ def handle_attack_click(npc_combat, equipment, autocast_slot_to_child,
                                              weapon, specialized, tick,
                                              ranged=True)
             else:
+                equip_ctx = getattr(getattr(server, "combat_system", None), "equip_ctx", None)
                 ok = swing_ranged(equipment, npc_combat, session, st, npc,
-                                  tick)
+                                  tick, equip_ctx=equip_ctx)
         else:
             # Registry check first: a registered MeleeWeapon overrides
             # the default swing (OpenRune PvNCombat.attackMelee:
@@ -691,7 +692,7 @@ def _mes(session, text):
 # now live in api/combat/combat_manager/ranged_ammo.py)
 # ------------------------------------------------------------------
 
-def swing_ranged(equipment, npc_combat, session, st, npc, tick):
+def swing_ranged(equipment, npc_combat, session, st, npc, tick, *, equip_ctx=None):
     """One ranged swing — rsmod PvNCombat.attackRanged transcription:
     ammo gate (quiver item with a proj_travel), weapon anim + sound,
     launch spotanim on the shooter at height 96, projectile, ammo
@@ -723,7 +724,9 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick):
         from api.player_output.output import _msg
         _msg(session, MSG_NO_AMMO)          # rsmod attemptAmmoUsage
         return False                        # R6: stopCombat
-    profile = shortbow_shot_profile(wid) if fx.category == "Bow" and wid in RANGED_WEAPONS else None
+    ranged_weapon = RANGED_WEAPONS.get(wid)
+    profile = (registered_shot_profile(wid, ranged_weapon.projectile_type)
+               if ranged_weapon is not None else None)
     launch_height = SPOT_LAUNCH_HEIGHT
     if profile is not None:
         cfg = profile.projectile
@@ -762,10 +765,8 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick):
     dist = max(abs(session.cur_x - nx), abs(session.cur_z - nz))
     end_time = proj_end_time(cfg, dist)
     if profile is not None:
-        hit_delay = profile.hit_delay(dist) + 1
-    elif fx.category == "Crossbow" and wid in RANGED_WEAPONS:
         # TSPS CombatFactory.hitProcessingDelay adds one tick for an NPC target.
-        hit_delay = standard_ranged_hit_delay(dist) + 1
+        hit_delay = profile.hit_delay(dist) + 1
     else:
         hit_delay = proj_hit_delay(end_time)
     projectile = ProjAnim.from_type(
@@ -825,7 +826,8 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick):
         target_index=npc.index, damage=damage, delay=hit_delay,
         hit_type=HitType.RANGED, source_index=session.player_index, on_land=on_land))
     # TSPS RangedCombatMethod.finished pays for the shot after rolling it.
-    consume_ammo(session, npc, ammo_slot)
+    if ranged_weapon is None or ranged_weapon.spends_ammo:
+        consume_ammo(session, npc, ammo_slot, equip_ctx=equip_ctx)
 
     # Second arrow. Same delay as the first, so both splats land on one
     # tick and stack (npc.hitsplats is a list; npc_info writes limit=4).

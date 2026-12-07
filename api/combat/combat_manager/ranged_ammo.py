@@ -21,9 +21,9 @@ import random
 
 from api.combat.combat_commons import AMMO_BREAK_SIDES
 from api.combat.combat_weapon.ascension_crossbows import ASCENSION_BOLT_PROJECTILES, ASCENSION_CROSSBOWS
-from api.combat.combat_weapon.combat_equipment import INV_WORN
+from api.combat.combat_weapon.combat_equipment import INV_WORN, WEARPOS_RIGHTHAND
 from api.combat.ranged.ranged_data import (
-    EMPTY_CRYSTAL_BOW_COPIES, RANGED_WEAPONS, ammunition_base_id,
+    EMPTY_CRYSTAL_BOW_COPIES, LOADED_BLOWPIPES, RANGED_WEAPONS, ammunition_base_id,
 )
 from api.player_output.output import _msg
 from engine.game.ground_obj import get_ground_objs
@@ -76,9 +76,22 @@ def check_ammo(equipment, session, weapon_id, ammo):
     if weapon_id in EMPTY_CRYSTAL_BOW_COPIES:
         _msg(session, "Your crystal bow has no charges left.")
         return False
+    if weapon_id in LOADED_BLOWPIPES:
+        # No loaded-ammo state exists for these items in Python_RS yet.
+        # TSPS's resolver requires darts inside the pipe, never in its slot.
+        if weapon_id in (12926, 28688):
+            _msg(session, "You must recharge your Toxic blowpipe using some Zulrah scales.")
+        else:
+            _msg(session, f"You must load darts into the {equipment.name(weapon_id)}.")
+        return False
 
     wcat = _obj_category(equipment, weapon_id)
     ranged_weapon = RANGED_WEAPONS.get(weapon_id)
+    if ranged_weapon is not None and ranged_weapon.projectile_type == "thrown":
+        if ammo is not None and ammo[0] == weapon_id and ammo[1] > 0:
+            return True
+        _msg(session, "You don't have the required amount of ammunition to fire that.")
+        return False
     if ranged_weapon is None and wcat not in (CAT_CROSSBOW, CAT_BOW, CAT_BALLISTA):
         return True             # thrown / blowpipe / chargebow — no gate
 
@@ -132,7 +145,7 @@ def check_ammo(equipment, session, weapon_id, ammo):
     return True
 
 
-def consume_ammo(session, npc, wearpos):
+def consume_ammo(session, npc, wearpos, *, equip_ctx=None):
     """rsmod RangedAmmunition.detractAmmo + useAmmo drop roll: one
     ammo off the worn stack (slot cleared at 0, no appearance
     rebuild needed for the quiver), then randomBoolean(5) drops it
@@ -142,7 +155,12 @@ def consume_ammo(session, npc, wearpos):
     item = session.worn[wearpos]
     obj_id, count = item[0], item[1]
     session.worn[wearpos] = (obj_id, count - 1) if count > 1 else None
-    _send_inv(session, INV_WORN, session.worn)
+    if count == 1 and wearpos == WEARPOS_RIGHTHAND and equip_ctx is not None:
+        from api.inv_plugin.combat_equipment_ops import after_equipment_change
+        _msg(session, "You have run out of ammunition!")
+        after_equipment_change(equip_ctx, session)
+    else:
+        _send_inv(session, INV_WORN, session.worn)
     if random.randint(0, AMMO_BREAK_SIDES - 1) == 0:
         get_ground_objs().spawn_and_send(session, obj_id, 1,
                                          npc.cur_x, npc.cur_z)

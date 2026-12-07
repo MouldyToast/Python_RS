@@ -9,7 +9,10 @@ from api.combat.combat_scripts.combat_attack_resolver import get_attack_style, g
 from api.combat.combat_scripts.combat_nvp import _player_block_anim
 from api.combat.combat_scripts.combat_pvn import _player_attack_mode, handle_attack_click, swing_ranged
 from api.combat.combat_formulas.pvn_formulas import RangedAccuracyOperations, RangedMaxHitOperations
-from api.combat.combat_weapon.combat_equipment import EquipmentDefs, WEARPOS_QUIVER, WEARPOS_RIGHTHAND
+from api.combat.combat_weapon.combat_equipment import (
+    EquipmentDefs, PARAM_RANGED_STRENGTH, WEARPOS_QUIVER, WEARPOS_RIGHTHAND, worn_bonuses,
+)
+from content.combat.spec_attacks import _ranged_setup, try_spec_attack
 from api.inv_plugin.combat_equipment_ops import _update_combat_tab
 from api.parsers.entity_defs import _parse_config_dump
 from api.stats.stats import STAT_RANGED
@@ -100,6 +103,77 @@ class WeaponAttackAnimationTests(unittest.TestCase):
         for item in (28540, 31133):
             self.assertEqual(self.equipment.combat_tab_category(item), "Bow")
             self.assertEqual(self.equipment.weapon_fx(item).category, "Unarmed")
+
+    def test_dart_interface_weapons_fire_from_weapon_slot(self):
+        for item, distance, sequence, spot, height, hit_delay in (
+            (25857, 5, 806, 1936, 142, 2),   # Poisoned amethyst dart
+            (28773, 7, 806, 41, 142, 3),     # Sage's axe
+            (33716, 8, 7617, 3987, 163, 3),  # Blisterwood stake
+        ):
+            worn = [None] * 14
+            worn[WEARPOS_RIGHTHAND] = (item, 1)
+            worn[WEARPOS_QUIVER] = (11212, 10)
+            session = SimpleNamespace(username="thrower", player_index=0, cur_x=3200, cur_z=3200,
+                                      varps=Mock(get_varp=lambda _: 3, get_varbit=lambda _: 0), worn=worn)
+            npc = SimpleNamespace(index=1, type_id=1, size=1, level=0, cur_x=3200 + distance,
+                                  cur_z=3200, hp=10, name="Target", last_combat=0, retaliate_queue=[])
+            npc_combat = Mock()
+            npc_combat._pvn_ranged_max_hit.get_max_hit.return_value = 1
+            npc_combat._pvn_ranged_accuracy.roll_ranged_accuracy.return_value = False
+            state = CombatState()
+            ctx = Mock()
+            path = "api.combat.combat_scripts.combat_pvn."
+            with (
+                self.subTest(item=item),
+                patch(path + "_play_player_anim") as animate,
+                patch(path + "_play_npc_anim"),
+                patch(path + "_synth_sound"),
+                patch(path + "_send_player_spotanim"),
+                patch(path + "_broadcast_proj_anim") as broadcast,
+                patch(path + "add_ranged_xp"),
+                patch("api.inv_plugin.combat_equipment_ops.after_equipment_change") as refresh,
+                patch("api.combat.combat_manager.ranged_ammo._msg"),
+                patch("api.combat.combat_manager.ranged_ammo.random.randint", return_value=1),
+            ):
+                self.assertEqual(self.equipment.combat_tab_category(item), "Thrown")
+                self.assertEqual(_player_attack_mode(self.equipment, {}, session, state), ("ranged", distance))
+                self.assertEqual(get_attack_type(session, self.equipment), AttackType.Light)
+                strength = sum(self.equipment.param(item, param) for param in (PARAM_RANGED_STRENGTH, 189))
+                self.assertEqual(worn_bonuses(self.equipment, session)[PARAM_RANGED_STRENGTH], strength)
+                self.assertTrue(swing_ranged(self.equipment, npc_combat, session, state, npc, 100, equip_ctx=ctx))
+                animate.assert_called_once()
+                self.assertEqual(animate.call_args.args[2], sequence)
+                projectile = broadcast.call_args.args[1]
+                self.assertEqual((projectile.spotanim, projectile.start_height, projectile.end_time),
+                                 (spot, height, 32 + 5 * distance))
+                self.assertEqual(state.pending_hits[0].delay, hit_delay)
+                self.assertEqual(state.action_delay, 103)
+                self.assertEqual(session.worn[WEARPOS_QUIVER], (11212, 10))
+                if item == 28773:
+                    self.assertEqual(session.worn[WEARPOS_RIGHTHAND], (item, 1))
+                    refresh.assert_not_called()
+                else:
+                    self.assertIsNone(session.worn[WEARPOS_RIGHTHAND])
+                    refresh.assert_called_once_with(ctx, session)
+
+    def test_blowpipe_does_not_use_equipped_pipe_or_quiver_as_ammunition(self):
+        for item in (12926, 28688, 30374, 31583):
+            with self.subTest(item=item), patch("api.combat.combat_manager.ranged_ammo._msg"):
+                session = SimpleNamespace(varps=Mock(get_varp=lambda _: 1), worn=[None] * 14)
+                session.worn[WEARPOS_RIGHTHAND] = (item, 1)
+                session.worn[WEARPOS_QUIVER] = (882, 10)
+                self.assertEqual(self.equipment.combat_tab_category(item), "Thrown")
+                self.assertFalse(swing_ranged(self.equipment, None, session, CombatState(), None, 100))
+                self.assertIs(_ranged_setup(self.equipment, session, item), False)
+                self.assertEqual(session.worn[WEARPOS_RIGHTHAND], (item, 1))
+                self.assertEqual(session.worn[WEARPOS_QUIVER], (882, 10))
+        session.worn[WEARPOS_RIGHTHAND] = (12926, 1)
+        state = CombatState()
+        with patch("api.combat.combat_manager.ranged_ammo._msg"):
+            self.assertFalse(try_spec_attack(None, self.equipment, None, session, state,
+                                             None, "ranged", 100))
+        session.varps.set_varp.assert_not_called()
+        self.assertEqual(state.action_delay, 0)
 
     def test_migrated_shortbow_swing_uses_the_registered_profile(self):
         for weapon, ammo, distance, mode, animation, cooldown, shot, delay in (
