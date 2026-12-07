@@ -2,9 +2,9 @@ export class Bzip2 {
     static bzip2Header = Uint8Array.of(0x42, 0x5a, 0x68, 0x31);
     static wasmBzip;
 
-    static initWasm() {
+    static initWasm(wasmBinary) {
         return this.wasmBzip ??= import("./wasm-bz2/module.js")
-            .then(({default: createModule}) => createModule())
+            .then(({default: createModule}) => createModule({ wasmBinary }))
             .catch(error => {
                 this.wasmBzip = undefined;
                 throw error;

@@ -8,6 +8,10 @@ const size = 128;
 export class SpriteTextureLoader {
     static isTransparent(definition) { return !definition[4]; }
 
+    static getTransparentTextureIds(definitions) {
+        return Array.from(definitions.keys()).filter(id => this.isTransparent(definitions.get(id)));
+    }
+
     constructor(textureIndex, spriteIndex) {
         this.definitions = new GroupCache(async id => {
             const definitions = await textureIndex.getArchive(0);

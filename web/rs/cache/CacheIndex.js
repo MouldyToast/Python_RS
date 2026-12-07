@@ -29,18 +29,18 @@ export class GroupCache {
 }
 
 export class CacheIndex {
-    static async fetchGroup(index, id) {
-        const response = await fetch(`/scene/cache/2777/${index}/${id}.dat2`);
+    static async fetchGroup(index, id, origin = "", request = fetch) {
+        const response = await request(`${origin}/scene/cache/2777/${index}/${id}.dat2`);
         if (!response.ok) throw new Error(`Cache group ${index}/${id}: ${response.status}`);
         const buffer = new ByteBuffer(new Uint8Array(await response.arrayBuffer()));
         return (await Container.decode(buffer)).data;
     }
 
-    constructor(index, fileIds, preloaded, names) {
+    constructor(index, fileIds, preloaded, names, fetchGroup = CacheIndex.fetchGroup) {
         this.names = names;
         this.groups = new GroupCache(async id => {
             if (!fileIds[id]) return;
-            const bytes = preloaded?.[id] ?? await CacheIndex.fetchGroup(index, id);
+            const bytes = preloaded?.[id] ?? await fetchGroup(index, id);
             return Archive.decode(fileIds[id], bytes);
         }, 128);
     }

@@ -516,7 +516,7 @@ async def handle_browser(ws, upstream_port, modulus, game=None, selectors=None):
 class CacheScenes:
     """Read browser cache assets off the game loop, coalescing duplicate requests."""
 
-    def __init__(self, cache_dir, *, workers=2, map_loader=None):
+    def __init__(self, cache_dir, *, workers=2, map_loader=None, cache_only=False):
         from api.cache.cache_store import ArchiveIndex, CacheStore
         from web.cache_transport import CACHE_ID, REVISION, SCHEMA, validate_cache
 
@@ -525,7 +525,9 @@ class CacheScenes:
         cache = self.open_cache(self.cache_dir)
         try:
             validate_cache(cache)
-            if map_loader is None:
+            if cache_only:
+                self.scenery_selectors = None
+            elif map_loader is None:
                 # Standalone compatibility/profiling servers have no game map loader.
                 from engine.map.map_loader import load_loc_types
                 varbits, varps = set(), set()
@@ -694,12 +696,12 @@ def handle_http(connection, request, scene_dir=None, cache_scenes=None):
 
 @asynccontextmanager
 async def serve_browser(port, upstream_port, modulus, scene_dir=None, game=None, *,
-                        cache_dir=None, asset_workers=2):
+                        cache_dir=None, asset_workers=2, cache_only=False):
     cache_scenes = None
     if cache_dir:
         cache_scenes = await asyncio.to_thread(
             CacheScenes, cache_dir,
-            workers=asset_workers, map_loader=getattr(game, "map_loader", None),
+            workers=asset_workers, map_loader=getattr(game, "map_loader", None), cache_only=cache_only,
         )
     async def handler(ws):
         await handle_browser(ws, upstream_port, modulus, game,

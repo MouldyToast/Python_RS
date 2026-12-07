@@ -68,7 +68,7 @@ export class OsrsClient {
         const groups = indices && {9: npcBytes, 12: sequenceBytes, textureBytes};
         if (indices) {
             const definitions = Archive.decode(indices[9][0], textureBytes);
-            manifest.transparentTextureIds = indices[9][0].filter(id => SpriteTextureLoader.isTransparent(definitions.get(id)));
+            manifest.transparentTextureIds = SpriteTextureLoader.getTransparentTextureIds(definitions);
         }
         const factory = indices && new Dat2CacheLoaderFactory(indices, groups);
         const [sequences, npcTypeLoader] = factory ? await Promise.all([

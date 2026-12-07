@@ -54,8 +54,10 @@ matched all 2,372 browser-accessible Bzip2 groups against Python and compared
 The live server serves cache groups instead of generating map, scenery
 animation, or actor model JSON. This removes the browser server's dependency
 on `web/export_scene.py` and retires `web/asset_cache.py`. Offline exports
-still use `python -m web.export_scene`, and the viewer can serve those files
-with `--scene-dir`. [TSPS render worker](https://github.com/RSPSApp/tsps/blob/50f1ef12fb128611b8d75fec26337095021cef22/client/game/worker/RenderDataWorker.ts)
+keep `python -m web.export_scene` and run the same map, texture, and player
+loaders as the live render worker. The viewer can serve the resulting hashed
+files with `--scene-dir`. The Python location, mesh, and player model export
+helpers have been retired. [TSPS render worker](https://github.com/RSPSApp/tsps/blob/50f1ef12fb128611b8d75fec26337095021cef22/client/game/worker/RenderDataWorker.ts)
 
 Login art, graphics defaults, title sprites and bitmap fonts load through
 cache indices 10, 17, 8 and 13. Combat overlay sprites and digits use the

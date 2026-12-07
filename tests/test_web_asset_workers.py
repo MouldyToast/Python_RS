@@ -9,7 +9,6 @@ from unittest.mock import patch
 from websockets.datastructures import Headers
 
 from net.browser_server import CacheScenes
-from web.export_scene import SceneBuilder
 
 
 class BrowserAssetWorkerTests(unittest.IsolatedAsyncioTestCase):
@@ -90,16 +89,3 @@ class BrowserAssetWorkerTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(path=path):
                 response = await scenes.respond(connection, SimpleNamespace(path=path, headers=Headers()))
                 self.assertEqual(response.status_code, 404)
-
-    def test_scene_builder_workers_share_definitions_and_isolate_caches(self):
-        template = SceneBuilder.__new__(SceneBuilder)
-        template.loc_defs = {1: b"definition"}
-        template._reset_caches()
-        first, second = template.fork(), template.fork()
-
-        self.assertIs(first.loc_defs, second.loc_defs)
-        for name in ("texture_layers", "loc_types", "meshes", "terrain_underlays", "shadow_corners"):
-            with self.subTest(cache=name):
-                getattr(first, name)[1] = "first worker"
-                self.assertEqual(getattr(second, name), {})
-                self.assertEqual(getattr(template, name), {})

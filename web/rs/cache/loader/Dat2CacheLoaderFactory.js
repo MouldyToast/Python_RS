@@ -12,10 +12,15 @@ import { IndexModelLoader } from "../../model/ModelLoader.js";
 import { SpriteTextureLoader } from "../../texture/SpriteTextureLoader.js";
 
 export class Dat2CacheLoaderFactory {
-    constructor(indices, configGroups) {
+    constructor(indices, configGroups, fetchGroup) {
         this.indices = indices;
-        this.configIndex = new CacheIndex(2, indices[2], configGroups);
+        this.fetchGroup = fetchGroup;
+        this.configIndex = this.createIndex(2, configGroups);
         this.textureBytes = configGroups?.textureBytes;
+    }
+
+    createIndex(id, preloaded) {
+        return new CacheIndex(id, this.indices[id], preloaded, undefined, this.fetchGroup);
     }
 
     getIdkTypeLoader() {
@@ -35,7 +40,7 @@ export class Dat2CacheLoaderFactory {
     }
 
     getMapFileLoader() {
-        return this.mapFileLoader ??= new MapFileLoader(new CacheIndex(5, this.indices[5]));
+        return this.mapFileLoader ??= new MapFileLoader(this.createIndex(5));
     }
 
     getSeqTypeLoader() {
@@ -43,25 +48,25 @@ export class Dat2CacheLoaderFactory {
     }
 
     getSeqBaseLoader() {
-        return this.seqBaseLoader ??= new IndexSeqBaseLoader(new CacheIndex(1, this.indices[1]));
+        return this.seqBaseLoader ??= new IndexSeqBaseLoader(this.createIndex(1));
     }
 
     getSeqFrameLoader() {
         return this.seqFrameLoader ??= new Dat2SeqFrameLoader(
-            new CacheIndex(0, this.indices[0]), this.getSeqBaseLoader());
+            this.createIndex(0), this.getSeqBaseLoader());
     }
 
     getSkeletalSeqLoader() {
         return this.skeletalSeqLoader ??= new IndexSkeletalSeqLoader(
-            new CacheIndex(22, this.indices[22]), this.getSeqBaseLoader());
+            this.createIndex(22), this.getSeqBaseLoader());
     }
 
     getModelLoader() {
-        return this.modelLoader ??= new IndexModelLoader(new CacheIndex(7, this.indices[7]));
+        return this.modelLoader ??= new IndexModelLoader(this.createIndex(7));
     }
 
     getTextureLoader() {
         return this.textureLoader ??= new SpriteTextureLoader(
-            new CacheIndex(9, this.indices[9], {0: this.textureBytes}), new CacheIndex(8, this.indices[8]));
+            this.createIndex(9, {0: this.textureBytes}), this.createIndex(8));
     }
 }

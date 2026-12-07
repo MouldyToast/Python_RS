@@ -101,7 +101,7 @@ if (ENVIRONMENT_IS_NODE) {
   if (ENVIRONMENT_IS_WORKER) {
     scriptDirectory = require('path').dirname(scriptDirectory) + '/';
   } else {
-    scriptDirectory = __dirname + '/';
+    scriptDirectory = new URL('.', import.meta.url).pathname;
   }
 
 // include: node_shell_read.js

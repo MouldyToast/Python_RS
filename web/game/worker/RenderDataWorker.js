@@ -235,7 +235,7 @@ const workerState = {actors, readNpcModel, scenePasses: 0,
     get npcAnimLoader() { return npcAnimLoader; }};
 let npcPoses = new NpcPoseJob(workerState);
 
-function initWorker(cache, instances, textureIds, configGroups) {
+function initWorker(cache, instances, textureIds, configGroups, fetchGroup) {
     transparentTextures = new Set(textureIds);
     workerState.transparentTextures = transparentTextures;
     for (const build of mapBuilds.values()) build.abort();
@@ -245,7 +245,7 @@ function initWorker(cache, instances, textureIds, configGroups) {
     sceneryTracks.clear();
     npcInstances = instances;
     workerState.modelIndex = cache?.[7];
-    const factory = cache && new Dat2CacheLoaderFactory(cache, configGroups);
+    const factory = cache && new Dat2CacheLoaderFactory(cache, configGroups, fetchGroup);
     const modelLoader = factory?.getModelLoader();
     squareModels = cache && new GroupCache(async id => {
         const model = await modelLoader.getModel(id);
@@ -266,9 +266,11 @@ function initWorker(cache, instances, textureIds, configGroups) {
     workerState.npcModelLoader = cache ? new NpcModelLoader(modelLoader, factory.getNpcTypeLoader()) : undefined;
 }
 
-const worker = {
+export const renderDataWorker = {
     cancelLoad(id) { mapBuilds.get(id)?.abort(); },
-    initCache(cache, instances, textureIds, configGroups) { initWorker(cache, instances, textureIds, configGroups); },
+    initCache(cache, instances, textureIds, configGroups, fetchGroup) {
+        initWorker(cache, instances, textureIds, configGroups, fetchGroup);
+    },
     setNpcInstances(instances) { npcInstances = instances; },
 
     async loadNpcPose(payload) {
@@ -448,7 +450,8 @@ const worker = {
                         result.sourceTextureIds = result.textureIds.filter(id => textures.has(id));
                     }
                     if (result.sourceTextureIds) {
-                        Object.assign(result, await textureLoader.squareMaterials(result.sourceTextureIds));
+                        const ids = result.sourceTextureIds;
+                        Object.assign(result, payload.embedTextures ? await loadMaterials(ids) : await textureLoader.squareMaterials(ids));
                         delete result.sourceTextureIds;
                     }
                 }
@@ -464,18 +467,18 @@ const worker = {
     },
 };
 
-self.onmessage = async ({data: {id, operation, payload}}) => {
-    if (operation === "cancelLoad") return worker.cancelLoad(id);
+if (typeof self !== "undefined") self.onmessage = async ({data: {id, operation, payload}}) => {
+    if (operation === "cancelLoad") return renderDataWorker.cancelLoad(id);
     try {
         let reply;
         switch (operation) {
-            case "initCache": worker.initCache(payload.cache, payload.npcInstances, payload.transparentTextureIds, payload.configGroups); break;
-            case "setNpcInstances": worker.setNpcInstances(payload); break;
-            case "loadNpcPose": reply = await worker.loadNpcPose(payload); break;
+            case "initCache": renderDataWorker.initCache(payload.cache, payload.npcInstances, payload.transparentTextureIds, payload.configGroups); break;
+            case "setNpcInstances": renderDataWorker.setNpcInstances(payload); break;
+            case "loadNpcPose": reply = await renderDataWorker.loadNpcPose(payload); break;
             case "load": {
                 const controller = new AbortController();
                 mapBuilds.set(id, controller);
-                reply = await worker.load(payload.loader, payload.input, controller.signal);
+                reply = await renderDataWorker.load(payload.loader, payload.input, controller.signal);
                 controller.signal.throwIfAborted();
                 break;
             }

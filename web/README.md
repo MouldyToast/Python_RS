@@ -30,6 +30,14 @@ Browser mode reads scene data from the same extracted cache 2777 you pass to Pyt
 
 Nearby players appear according to the native `PLAYER_INFO` observer set. NPCs use the native `NPC_INFO` observer set and cache model geometry with NPC-specific recolors. NPCs use cache-defined idle, walk and run animations when the cache provides supported movement tracks. The worker prepares poses on demand and the renderer interpolates between confirmed tick positions and animation poses. NPCs display their base models while animations load or if a sequence is unavailable. Interactions and combat feedback are still pending. The local avatar and nearby players use the server's default identity kit geometry. The local avatar, nearby players, and NPCs share one render clock for interpolation between server-confirmed tiles. The default player model plays cache sequences 808 (idle), 819 (walk), and 824 (run). The browser chooses the gait from the distance between server-confirmed tiles. With reduced motion enabled it draws a static pose. Worn equipment and weapon-specific movement sequences are pending. The perspective camera follows the avatar. Middle-drag to orbit and tilt, scroll to zoom, and left-click terrain to walk. Tile picking uses the current camera. Actors turn toward their movement. Reduced-motion settings use immediate steps. The browser streams neighboring squares on demand and releases terrain buffers outside the new view. Heights are sampled from both sides of a loaded edge. Clicks work on terrain that has loaded.
 
+To pre-export map squares, install Node.js 22 or newer and run the offline command with cache 2777. No npm packages are needed.
+
+```sh
+python -m web.export_scene --cache .runelite-offline/cache --output web-assets --square 50,50
+```
+
+Repeat `--square` for more squares. The command defaults to `50,50`. It uses the browser render worker's cache loaders and writes hashed square files with a manifest. Pass `--scene-dir web-assets` when starting the browser server with the cache attached.
+
 The preview uses cache heights, floor colors and terrain textures. Floor underlays blend across neighbouring tiles and map squares. Floor overlays use cached shapes and rotations. Older pre-exported scenes still load with their original floor colours. Animated water, advanced model texture projections and terrain contouring remain separate work.
 
 Offline scene export remains available for development. Start `python -m web --cache PATH --scene-dir EXPORT_PATH` to use pre-exported map squares with cache-backed login and actor assets. The title screen requires the binary, sprite, and font indices from cache 2777. Source cache assets and generated scene files are excluded from this ZIP. Unsupported model formats can leave individual objects unavailable.
