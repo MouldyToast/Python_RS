@@ -310,7 +310,7 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null,
                     // A negative red component marks packed HSL in the existing colour slot.
                     const shade = layer < 0 ? [-1 - (constantShade ? 128 : litHsl), 0, 0]
                         : [textureShade, textureShade, textureShade];
-                    const packedLayer = layer + (priority & 7) / 8 + (255 - opacity) / 2048;
+                    const packedLayer = layer + (transparentTextures ? compressPriority(priority) : priority & 7) / 8 + (255 - opacity) / 2048;
                     faceVertices.push(points[index], contouredY?.[index / 3] ?? points[index + 1],
                         points[index + 2], ...shade, ...uvs[vertex], packedLayer);
                 }

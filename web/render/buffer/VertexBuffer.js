@@ -13,14 +13,14 @@ export class VertexBuffer {
         this.slots = new Uint32Array(capacity);
     }
 
-    addVertex(x, y, z, hsl, alpha, u, v, textureId) {
+    addVertex(x, y, z, hsl, alpha, u, v, textureId, priority = 0) {
         if (textureId >= 1024) textureId = -1;
         const textured = textureId !== -1;
         if (textured) hsl = (hsl & 127) | ((textureId & 511) << 7);
         const uPacked = packFloat11(u);
         const a = ((position(x) << 17) | ((uPacked & 63) << 11) | packFloat11(v)) >>> 0;
         const b = (position(-y) | (hsl << 15) | (Number(textured) << 31)) >>> 0;
-        const c = ((position(z) << 17) | (alpha << 9) | (((textureId >> 9) & 1) << 5) | (uPacked >> 6)) >>> 0;
+        const c = ((position(z) << 17) | (alpha << 9) | ((priority & 7) << 6) | (((textureId >> 9) & 1) << 5) | (uPacked >> 6)) >>> 0;
         let hash = Math.imul(a, 0x85ebca6b) ^ Math.imul(b, 0xc2b2ae35);
         hash = Math.imul(hash ^ (hash >>> 16) ^ c, 0x85ebca6b);
         const mask = this.slots.length - 1;

@@ -276,6 +276,28 @@ export class SceneBuffer {
             loopStart: Math.max(0, count - anim.frameStep), looping: anim.frameStep > 0 && anim.frameStep <= count};
     }
 
+    static indexAnimationFrames(frames) {
+        const count = frames.reduce((sum, frame) => sum + frame.geometry.length / 9, 0);
+        const vertexBuf = new VertexBuffer(count);
+        const indices = new Uint32Array(count);
+        let end = 0;
+        const ranges = frames.map(({geometry, opaqueEnd}) => {
+            const start = end;
+            for (let i = 0; i < geometry.length; i += 9) {
+                const layerBits = geometry[i + 8];
+                const texture = Math.floor(layerBits);
+                const bits = Math.round((layerBits - texture) * 2048);
+                const hsl = texture < 0 ? -1 - geometry[i + 3] : Math.round(geometry[i + 3] * 128);
+                indices[end++] = vertexBuf.addVertex((geometry[i] + 32) * 128,
+                    -(geometry[i + 1] + 1.5) * 128, (geometry[i + 2] + 32) * 128,
+                    hsl, 255 - (bits & 255), geometry[i + 6], geometry[i + 7], texture, bits >>> 8);
+            }
+            const alpha = start + opaqueEnd / 9;
+            return [newDrawRange(start * 4, alpha - start), newDrawRange(alpha * 4, end - alpha)];
+        });
+        return {vertices: vertexBuf.words.slice(0, vertexBuf.count * 3), indices, ranges};
+    }
+
     addModelAnimFrame(model, transparent, actorNormals, doubleSided = false) {
         const faces = getModelFacesFiltered(model, this.transparentTextures, transparent);
         const start = this.indices.length;

@@ -75,11 +75,11 @@ flat out float alphaCutOff;
 ${HSL_TO_RGB}
 
 void main() {
-    bool isTerrain = packedTerrain.z != 0u;
+    bool isPacked = packedTerrain.z != 0u;
     uint a = packedTerrain.x, b = packedTerrain.y, c = packedTerrain.z;
     int hsl = int((b >> 15u) & 65535u);
     vec3 position = point;
-    if (isTerrain) {
+    if (isPacked) {
         position = (vec3(a >> 17u, b & 32767u, c >> 17u) - 16384.0) / 128.0 - vec3(32.0, 1.5, 32.0);
     }
     if (actorKind == 1 && playerPoseRow >= 0 && vertexLabel > 0.5) {
@@ -103,8 +103,8 @@ void main() {
     // the fractional layer even at the highest texture array index.
     layer = floor(texLayer);
     float faceBits = fract(texLayer) * 2048.0;
-    float priority = floor(faceBits / 256.0);
-    opacity = (255.0 - mod(faceBits, 256.0)) / 255.0;
+    float priority = isPacked ? float((c >> 6u) & 7u) : floor(faceBits / 256.0);
+    opacity = (isPacked ? float((c >> 9u) & 255u) : 255.0 - mod(faceBits, 256.0)) / 255.0;
 
     if (actorKind == 0) {
         gl_Position = viewProjection * vec4(oriented + actorOffset, 1.0);
@@ -139,7 +139,7 @@ void main() {
     shade = layer < 0.0 && color.r < 0.0 ? hslToRgb(int(-1.0 - color.r)) : color;
     hslScreen = vec2(-1.0, 1.0);
     uv = texCoord;
-    if (isTerrain) {
+    if (isPacked) {
         bool textured = (b >> 31u) != 0u;
         layer = textured ? float((hsl >> 7) | int((c >> 5u & 1u) << 9u)) : -1.0;
         shade = textured ? vec3(float(hsl & 127) / 128.0) : pow(hslToRgb(hsl), vec3(0.8));
@@ -551,9 +551,9 @@ function drawScene(canvas, center, assets, position, readSquare, signal, worker,
                 throw error;
             }
         },
-        createTerrainIndexBuffer(buffer, indices) {
+        createIndexBuffer(buffer, indices) {
             const indexBuffer = gl.createBuffer();
-            if (!indexBuffer) throw new Error("Could not allocate terrain indices.");
+            if (!indexBuffer) throw new Error("Could not allocate map indices.");
             gl.bindVertexArray(layouts.get(buffer));
             try {
                 gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, indexBuffer);
@@ -1134,11 +1134,14 @@ function drawScene(canvas, center, assets, position, readSquare, signal, worker,
                 const [[first, count], [alphaFirst, alphaCount]] = frame;
                 const [dx, dy, dz] = track.offset;
                 gl.uniform3f(offsetUniform, offsetX + dx, dy, offsetZ + dz);
-                if (count) drawBuffer(track.buffer, count, first);
+                if (count) {
+                    gl.bindVertexArray(layouts.get(track.buffer));
+                    gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_INT, first);
+                }
                 if (alphaCount) {
                     const center = track.bounds.min.map((v, axis) => (v + track.bounds.max[axis]) / 2);
                     translucentDraws.push({buffer: track.buffer, offsetX: offsetX + dx, offsetY: dy, offsetZ: offsetZ + dz,
-                        start: alphaFirst, count: alphaCount,
+                        start: alphaFirst, count: alphaCount, indexed: true,
                         depth: view.matrix[3] * (offsetX + center[0]) + view.matrix[7] * center[1] +
                             view.matrix[11] * (offsetZ + center[2])});
                 }
@@ -1216,7 +1219,7 @@ function drawScene(canvas, center, assets, position, readSquare, signal, worker,
             translucentDraws.sort((a, b) => b.depth - a.depth);
             gl.enable(gl.BLEND);
             gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-            for (const { buffer, offsetX, offsetY = 0, offsetZ, start, count, draw, writeDepth } of translucentDraws) {
+            for (const { buffer, offsetX, offsetY = 0, offsetZ, start, count, draw, writeDepth, indexed } of translucentDraws) {
                 if (draw) {
                     gl.depthMask(!!writeDepth);
                     draw();
@@ -1224,7 +1227,10 @@ function drawScene(canvas, center, assets, position, readSquare, signal, worker,
                 } else {
                     gl.uniform2f(facingUniform, 1, 0);
                     gl.uniform3f(offsetUniform, offsetX, offsetY, offsetZ);
-                    drawBuffer(buffer, count, start);
+                    if (indexed) {
+                        gl.bindVertexArray(layouts.get(buffer));
+                        gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_INT, start);
+                    } else drawBuffer(buffer, count, start);
                 }
             }
             gl.disable(gl.BLEND);

@@ -55,16 +55,17 @@ test("scenery worker keeps the placement index when decoding packed skeletal alp
         },
     } } });
     const [animation, repeated] = message.result;
-    assert.equal(repeated.frames, animation.frames);
+    assert.equal(repeated.geometry, animation.geometry);
     assert.deepEqual(repeated.offset, [5, 0, 0]);
     assert.notEqual(repeated.key, animation.key);
-    assert.equal(animation.restOpaqueEnd, 27);
-    assert.deepEqual(animation.frameOpaqueEnds, [0]);
+    const {vertices, indices, ranges} = animation.geometry;
+    assert.deepEqual(ranges, [[[0, 0, 1], [0, 3, 1]], [[12, 3, 1], [24, 0, 1]]]);
     assert.equal(animation.index, 1);
     assert.deepEqual(animation.poseIndices, [0, 0]);
-    assert.equal(animation.frames.length, 1);
-    assert.deepEqual(Array.from(animation.frames[0].slice(0, 3)), [2.5 + 17 / 128 - 32, -1.5 - 1 / 128, 1.5 - 35 / 128 - 32]);
-    assert.equal(Math.round((animation.frames[0][8] + 1) * 2048), 255 - 128);
+    const i = indices[0] * 3;
+    assert.deepEqual([vertices[i] >>> 17, vertices[i+1] & 32767, vertices[i+2] >>> 17],
+        [16384 + 2.5*128 + 17, 16384 - 1, 16384 + 1.5*128 - 35]);
+    assert.equal((vertices[i+2] >>> 9) & 255, 128);
 });
 
 test("ground-level scenery includes a forced flame at its original height", () => {

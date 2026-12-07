@@ -76,7 +76,7 @@ export class WebGLMapSquare {
             this.terrainBytes = data.terrainVertices?.byteLength ?? 0;
             if (this.indexCount) {
                 this.terrainBuffer = prepared?.get(data.terrainVertices) ?? host.createBuffer(data.terrainVertices, true);
-                this.indexBuffer = host.createTerrainIndexBuffer(this.terrainBuffer, data.indices);
+                this.indexBuffer = host.createIndexBuffer(this.terrainBuffer, data.indices);
             }
             this.heightMapTextureData = data.heightMapTextureData.length
                 ? data.heightMapTextureData : existing.heightMapTextureData;
@@ -104,42 +104,39 @@ export class WebGLMapSquare {
                     start = track.opaqueStart + track.opaqueCount;
                 }
                 if (track.translucentCount) alphaStarts.add(track.translucentStart);
-                const groupKey = track.frames;
-                const group = groups.get(groupKey);
-                if (group) {
-                    track.frames = group.frames;
-                    track.buffer = group.buffer;
-                    delete track.rest;
-                    continue;
+                const geometry = track.geometry;
+                let group = groups.get(geometry);
+                if (!group) {
+                    const buffer = this.host.createBuffer(geometry.vertices, true);
+                    group = {buffer};
+                    groups.set(geometry, group);
+                    group.indexBuffer = this.host.createIndexBuffer(buffer, geometry.indices);
+                    bytes += geometry.vertices.byteLength + geometry.indices.byteLength;
                 }
-                const frames = [...track.frames, track.rest];
-                const ends = [...track.frameOpaqueEnds, track.restOpaqueEnd];
-                const packed = new Float32Array(frames.reduce((sum, frame) => sum + frame.length, 0));
-                let offset = 0;
-                track.frames = frames.map((frame, i) => {
-                    packed.set(frame, offset);
-                    const range = [[offset, ends[i]], [offset + ends[i], frame.length - ends[i]]];
-                    offset += frame.length;
-                    return range;
-                });
-                delete track.rest;
-                track.buffer = this.host.createBuffer(packed);
-                groups.set(groupKey, track);
-                bytes += packed.byteLength;
+                track.buffer = group.buffer;
+                track.frames = geometry.ranges;
+                delete track.geometry;
             }
         } catch (error) {
-            for (const track of groups.values()) this.host.releaseBuffer(track.buffer);
+            for (const group of groups.values()) {
+                if (group.indexBuffer) this.host.gl.deleteBuffer(group.indexBuffer);
+                this.host.releaseBuffer(group.buffer);
+            }
             throw error;
         }
         if (start < this.opaqueEnd) ranges.push([start, this.opaqueEnd - start]);
         this.opaqueRanges = ranges;
         this.translucentLocations = this.translucentLocations.filter(range => !alphaStarts.has(range.start));
+        this.sceneryBuffers = Array.from(groups.values());
         this.sceneryAnimations = tracks;
         return bytes;
     }
 
     delete(replacement) {
-        for (const buffer of new Set(this.sceneryAnimations.map(track => track.buffer))) this.host.releaseBuffer(buffer);
+        for (const group of this.sceneryBuffers ?? []) {
+            this.host.gl.deleteBuffer(group.indexBuffer);
+            this.host.releaseBuffer(group.buffer);
+        }
         for (const buffer of this.locBuffers.values()) this.host.releaseBuffer(buffer);
         if (this.indexBuffer) this.host.gl.deleteBuffer(this.indexBuffer);
         if (this.terrainBuffer) this.host.releaseBuffer(this.terrainBuffer);

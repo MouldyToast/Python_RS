@@ -11,7 +11,7 @@ import { ArchiveNpcTypeLoader } from "../../rs/config/npctype/NpcTypeLoader.js";
 import { PlayerModelLoader } from "../../rs/config/player/PlayerModelLoader.js";
 import { NpcModelLoader } from "../../rs/config/npctype/NpcModelLoader.js";
 import { DynamicNpcAnimLoader } from "../../render/npc/DynamicNpcAnimLoader.js";
-import { buildNpcGeometry, indexTerrain } from "../../render/buffer/SceneBuffer.js";
+import { SceneBuffer, buildNpcGeometry, indexTerrain } from "../../render/buffer/SceneBuffer.js";
 import { loadOrdinaryLocTrack, SdMapDataLoader, instanceTerrainSquares, squareNpcInstances, loadHeightMapTextureData } from "../../render/loader/SdMapDataLoader.js";
 import { makeGeometry, sceneryOrientations, squareHeight } from "../../scene_geometry.js";
 import { createTerrainCache, terrainCacheKey } from "../../terrain_cache.js";
@@ -228,10 +228,10 @@ async function sceneryAnimations({ scene, level, layers, heights, locations, scr
             }
         }
         tracks.push({ ...range, durations, loopStart, looping, poseIndices, randomStart: seqRandomStart, bounds,
-            rest: rest.geometry, restOpaqueEnd: rest.opaqueEnd, frameOpaqueEnds: frames.map(frame => frame.opaqueEnd),
+            geometry: SceneBuffer.indexAnimationFrames([...frames, rest]),
             usesScrollingTexture: scrollingGeometryBounds(rest.geometry, scrollingLayers) !== null,
             key, offset: [0, 0, 0],
-            frames: frames.map(frame => frame.geometry) });
+        });
         if (groupKey !== undefined) groups.set(groupKey, {origin, track: tracks.at(-1)});
     }
     return tracks;
@@ -352,7 +352,7 @@ const worker = {
             }
         } else if (operation === "scenery-animations") {
             result = await sceneryAnimations(payload);
-            transfer = [...new Set(result.flatMap(track => [track.rest.buffer, ...track.frames.map(frame => frame.buffer)]))];
+            transfer = [...new Set(result.flatMap(track => [track.geometry.vertices.buffer, track.geometry.indices.buffer]))];
         } else if (operation === "worn-player" || operation === "npc-model") {
             const { equipment, textureSize } = payload;
 

@@ -10,7 +10,7 @@ Use revision **243** and cache **2777**. Follow the caller, callee and execution
 
 ## Instance scenery and scene updates
 
-- [ ] Finish indexed SceneBuffer submission for ordinary animated groups and move ground contours to placement-time height sampling. Verify textured UVs across orientations.
+- [ ] Move ordinary animated scenery ground contours to placement-time height sampling. Verify textured UVs across orientations.
 
 - [ ] Extend static submission beyond opaque, untextured shape 10. Cover textured and translucent batches, other shapes, wall offsets and bridge visibility.
 - [ ] Finish textured animated scenery groups, including UVs. Verify texture coordinates and playback across instance replacement.
