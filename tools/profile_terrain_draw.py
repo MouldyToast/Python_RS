@@ -92,14 +92,14 @@ def renderer_probe(route):
                 window.traceKey = null;
             }
         """)
-    marker = "drawBuffer(square.buffer, square.opaqueEnd - square.terrainEnd, square.terrainEnd);"
+    marker = "if (count) drawBuffer(square.buffer, count, start);"
     assert source.count(marker) == 1
     source = source.replace(marker, """
         if (window.omit?.loc && window.omit.key === key) {
-            const start = window.omit.first * 9;
-            const end = start + window.omit.count * 9;
-            drawBuffer(square.buffer, start - square.terrainEnd, square.terrainEnd);
-            drawBuffer(square.buffer, square.opaqueEnd - end, end);
+            const before = Math.min(start + count, window.omit.first * 9);
+            const after = Math.max(start, (window.omit.first + window.omit.count) * 9);
+            if (before > start) drawBuffer(square.buffer, before - start, start);
+            if (after < start + count) drawBuffer(square.buffer, start + count - after, after);
         } else """ + marker)
     source = source.replace("for (const track of square.locTracks) {", """
         for (const track of square.locTracks) {
