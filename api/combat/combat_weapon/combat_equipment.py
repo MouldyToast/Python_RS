@@ -74,6 +74,7 @@ from api.player.worn.equipment_checks import (
     is_elite_void_robe, is_elite_void_top, is_tumekens_shadow,
     is_void_gloves, is_void_mage_helm,
 )
+from api.combat.combat_weapon.ascension_crossbows import ASCENSION_BOLT_PROJECTILES, ASCENSION_CROSSBOWS
 from api.combat.combat_weapon.weapon_attack_animations import attack_animation, weapon_category
 from api.combat.combat_weapon.weapon_attack_data import WEAPON_ATTACK_DATA
 from api.combat.combat_weapon.ammo_projectile_data import AMMO_PROJECTILE_DATA
@@ -318,6 +319,14 @@ class EquipmentDefs:
         fx = self._fx_cache.get(obj_id)
         if fx is not None:
             return fx
+        if obj_id == ASCENSION_CROSSBOWS:
+            fx = WeaponFx(
+                sounds=(2695,) * 4, category="Crossbow", proj_anim="bolt",
+                speed=self.param(obj_id, PARAM_ATTACKRATE, 3),
+                attack_range=self.param(obj_id, PARAM_ATTACKRANGE, 6),
+            )
+            self._fx_cache[obj_id] = fx
+            return fx
         d = self.defs.objs.get(obj_id)
         row = WEAPON_ATTACK_DATA.get(d.sym_name) if d is not None else None
         if row is not None:
@@ -362,6 +371,8 @@ class EquipmentDefs:
     def ammo_fx(self, obj_id):
         """(travel_spot, launch_spot) for a quiver item — from
         ammo_projectile_data.py.  -1 in the data -> None here."""
+        if obj_id in ASCENSION_BOLT_PROJECTILES:
+            return ASCENSION_BOLT_PROJECTILES[obj_id], None
         d = self.defs.objs.get(obj_id)
         row = AMMO_PROJECTILE_DATA.get(d.sym_name) if d is not None else None
         if row is None:

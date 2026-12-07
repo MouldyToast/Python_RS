@@ -262,6 +262,7 @@ class CombatState:
     # retaliate_queue removed in R4 — moved to npc.retaliate_queue
     player_retaliate_queue: list = field(default_factory=list)
     anim_prio: int = 0
+    ascension_last_shot_right: bool = False
     # --- R3: combat tracking vars (OpenRune PlayerProperties.kt) ---
     last_combat: int = 0                # varp.lastcombat — tick when an NPC
                                         # last hit this player

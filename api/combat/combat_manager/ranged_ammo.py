@@ -20,6 +20,7 @@ __all__ = [
 import random
 
 from api.combat.combat_commons import AMMO_BREAK_SIDES
+from api.combat.combat_weapon.ascension_crossbows import ASCENSION_BOLT_PROJECTILES, ASCENSION_CROSSBOWS
 from api.combat.combat_weapon.combat_equipment import INV_WORN
 from api.player_output.output import _msg
 from engine.game.ground_obj import get_ground_objs
@@ -90,6 +91,11 @@ def check_ammo(equipment, session, weapon_id, ammo):
         return True
 
     if wcat == CAT_CROSSBOW:
+        if weapon_id == ASCENSION_CROSSBOWS:
+            if ammo_id not in ASCENSION_BOLT_PROJECTILES:
+                _msg(session, "Your Ascension crossbows can only fire Ascension bolts.")
+                return False
+            return True
         if acat != CAT_CROSSBOW_BOLT:
             _msg(session, "You can't use that ammo with your crossbow.")
             return False

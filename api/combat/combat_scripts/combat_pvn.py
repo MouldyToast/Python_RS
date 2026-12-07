@@ -50,6 +50,9 @@ from api.combat.combat_commons import (
     NPC_ATTACK_RANGE, PendingHit, RANGED_CATEGORIES, RANGED_STANCES,
     VARBIT_AUTOCAST_SET, VARBIT_AUTOCAST_SPELL, cancel,
 )
+from api.combat.combat_weapon.ascension_crossbows import (
+    ASCENSION_CROSSBOWS, roll_bolt_effect, shot_animation,
+)
 from api.combat.combat_weapon.combat_equipment import (
     PARAM_ATTACK_CRUSH, PARAM_ATTACK_RANGED,
     PARAM_ATTACK_SLASH, PARAM_ATTACK_STAB, PARAM_MELEE_STRENGTH,
@@ -713,8 +716,11 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick):
     the target's defend anim at clientDelay."""
     weapon = session.worn[WEARPOS_RIGHTHAND]
     wid = weapon[0] if weapon is not None else None
+    ascension = wid == ASCENSION_CROSSBOWS
     fx = equipment.weapon_fx(wid)
     com_mode = session.varps.get_varp(43)
+    if ascension and com_mode & 3 not in RANGED_STANCES:
+        com_mode = 0
     rstyle = RANGED_STANCES.get(com_mode & 3, "accurate")
 
     quiver = session.worn[WEARPOS_QUIVER]
@@ -741,6 +747,8 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick):
         else fx.speed
     st.action_delay = tick + attack_rate
     sequence = equipment.weapon_attack_animation(wid, com_mode, "range", against_npc=True)
+    if ascension:
+        sequence = shot_animation(st, sequence)
     _play_player_anim(session, st, sequence, ANIM_PRIO_ATTACK)
     _synth_sound(session, fx.sounds[com_mode & 3])
     double_shot = wid in _DOUBLE_SHOT_WEAPONS
@@ -772,9 +780,9 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick):
         end_coord=(npc.level, npc.cur_x, npc.cur_z),
     )
     _broadcast_proj_anim(session, projectile)
-    consume_ammo(session, npc,
-                 WEARPOS_RIGHTHAND if thrown
-                 else WEARPOS_QUIVER)
+    ammo_slot = WEARPOS_RIGHTHAND if thrown else WEARPOS_QUIVER
+    if not ascension:
+        consume_ammo(session, npc, ammo_slot)
 
     defs = npc_combat.get(npc.type_id)
 
@@ -794,8 +802,8 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick):
             _atype = _get_ranged_attack_type(equipment, session)
             _max = _mhit.get_max_hit(session, npc, _atype, rstyle)
             if _acc.roll_ranged_accuracy(session, npc, _atype, rstyle):
-                return _max, random.randint(0, _max)
-            return _max, 0
+                return _max, random.randint(0, _max), True
+            return _max, 0, False
         # INTERIM — bare formulas, no weapon passives
         bonuses = worn_bonuses(equipment, session)
         atk_roll = player_ranged_attack_roll(
@@ -810,14 +818,19 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick):
             bonuses[PARAM_RANGED_STRENGTH],
             ranged_strength_prayer_pct(session))
         if random.random() < hit_chance(atk_roll, def_roll):
-            return _max, random.randint(0, _max)
-        return _max, 0
+            return _max, random.randint(0, _max), True
+        return _max, 0, False
 
-    max_hit, damage = _roll_shot()
+    max_hit, damage, accurate = _roll_shot()
+    on_land = None
+    if ascension:
+        damage, on_land = roll_bolt_effect(session, npc, ammo[0], max_hit, accurate, damage, hit_delay)
+        # TSPS rolls the hit while the fired bolt is still equipped.
+        consume_ammo(session, npc, ammo_slot)
     add_ranged_xp(session, rstyle, min(damage, npc.hp))
     st.pending_hits.append(PendingHit(
         target_index=npc.index, damage=damage, delay=hit_delay,
-        hit_type=HitType.RANGED, source_index=session.player_index))
+        hit_type=HitType.RANGED, source_index=session.player_index, on_land=on_land))
 
     # Second arrow. Same delay as the first, so both splats land on one
     # tick and stack (npc.hitsplats is a list; npc_info writes limit=4).
@@ -839,7 +852,7 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick):
         _broadcast_proj_anim(session, projectile)
         consume_ammo(session, npc,
                      WEARPOS_RIGHTHAND if thrown else WEARPOS_QUIVER)
-        _max2, damage2 = _roll_shot()
+        _max2, damage2, _accurate2 = _roll_shot()
         add_ranged_xp(session, rstyle, min(damage2, npc.hp))
         st.pending_hits.append(PendingHit(
             target_index=npc.index, damage=damage2, delay=hit_delay,
