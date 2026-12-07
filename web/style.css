@@ -1,5 +1,13 @@
+@font-face {
+    font-family: "OSRS Bold";
+    src: url(/media/RuneScape-Bold-12.ttf);
+}
+@font-face {
+    font-family: "OSRS Small";
+    src: url(/media/RuneScape-Plain-11.ttf);
+}
+
 :root {
-    color-scheme: dark;
     font: 16px/1.5 system-ui, sans-serif;
     color: #f5ebd8;
     background: #121514;
@@ -13,8 +21,9 @@ h2 { font-size: 1.25rem; margin-bottom: 1rem; }
 :where(#login) input { width: 100%; border: 1px solid #54615a; background: #202725; margin-bottom: .65rem; }
 :where(#login) button { color: #141914; background: #c5dcae; border: 1px solid transparent; font-weight: 650; cursor: pointer; }
 :where(#login) button:disabled { opacity: .65; cursor: wait; }
-:focus-visible { outline: 2px solid #d5ebc3; outline-offset: 3px; }
+:where(#login) :focus-visible { outline: 2px solid #d5ebc3; outline-offset: 3px; }
 #login {
+    color-scheme: dark;
     position: absolute;
     inset: 0;
     isolation: isolate;

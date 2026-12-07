@@ -16,7 +16,14 @@ export function PluginConfigView({ name, description, descriptor, configManager,
     element.className = "rl-plugin-config";
     const header = document.createElement("div");
     header.className = "rl-plugin-config-header";
-    const back = action("‹", "rl-plugin-config-back", onBack);
+    const back = action("", "rl-plugin-config-back", onBack);
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", "0 0 12 20");
+    svg.setAttribute("aria-hidden", "true");
+    const chevron = document.createElementNS(svg.namespaceURI, "path");
+    chevron.setAttribute("d", "M8.4 3.1 3.9 10l4.5 6.9");
+    svg.append(chevron);
+    back.append(svg);
     back.setAttribute("aria-label", "Back to plugins");
     back.title = "Back";
     const title = document.createElement("span");

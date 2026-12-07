@@ -239,6 +239,9 @@ ASSETS = {
     "/runelite/client/ui/plugin/pinnedPlugins.js": ("runelite/client/ui/plugin/pinnedPlugins.js", "text/javascript; charset=utf-8"),
     "/runelite/client/ui/runeliteImages.js": ("runelite/client/ui/runeliteImages.js", "text/javascript; charset=utf-8"),
     "/runelite/impl/GameStateMapping.js": ("runelite/impl/GameStateMapping.js", "text/javascript; charset=utf-8"),
+    "/media/RuneScape-Bold-12.ttf": ("media/RuneScape-Bold-12.ttf", "font/ttf"),
+    "/media/RuneScape-Plain-11.ttf": ("media/RuneScape-Plain-11.ttf", "font/ttf"),
+    "/media/RuneScape-Plain-12.ttf": ("media/RuneScape-Plain-12.ttf", "font/ttf"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
 }
 LOGIN_ERRORS = {

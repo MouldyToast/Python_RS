@@ -56,15 +56,17 @@ export function PluginListPanel(pluginManager, configManager) {
         rowsForSort.sort((a, b) => comparePlugins(a, b, needle));
         const rows = [];
         if (CLIENT_NAME.toLowerCase().includes(needle)) {
-            rows.push(PluginListItem({
+            const clientRow = PluginListItem({
                 name: CLIENT_NAME,
                 description: "Client settings",
                 onOpenConfig: () => openConfig(CLIENT_NAME, RuneLiteConfig),
-            }));
+            });
+            clientRow.dataset.pluginRow = "client";
+            rows.push(clientRow);
         }
         for (const { pluginClass } of rowsForSort) {
             const { name, description, toggleable } = pluginClass.descriptor;
-            rows.push(PluginListItem({
+            const row = PluginListItem({
                 name,
                 description,
                 failure: pluginManager.getFailure(pluginClass),
@@ -73,7 +75,9 @@ export function PluginListPanel(pluginManager, configManager) {
                 enabled: pluginManager.isEnabled(pluginClass),
                 onToggle: toggleable === false ? undefined : enabled => pluginManager.setPluginEnabled(pluginClass, enabled),
                 onOpenConfig: pluginClass.config ? () => openPluginConfig(pluginClass) : undefined,
-            }));
+            });
+            row.dataset.pluginRow = `plugin:${pluginManager.keyOf(pluginClass)}`;
+            rows.push(row);
         }
         if (!rows.length) {
             const empty = document.createElement("p");
@@ -81,10 +85,14 @@ export function PluginListPanel(pluginManager, configManager) {
             empty.textContent = `No plugins match “${search.value}”.`;
             rows.push(empty);
         }
-        const focused = list.contains(document.activeElement) ? document.activeElement.getAttribute("aria-label") : null;
+        const focused = document.activeElement;
+        const activeRow = list.contains(focused) ? focused.closest("[data-plugin-row]") : null;
+        const index = activeRow ? Array.from(activeRow.querySelectorAll("button")).indexOf(focused) : -1;
         list.replaceChildren(...rows);
-        if (focused) Array.from(list.querySelectorAll("[aria-label]"))
-            .find(button => button.getAttribute("aria-label") === focused)?.focus();
+        if (index !== -1) {
+            const restored = rows.find(row => row.dataset.pluginRow === activeRow.dataset.pluginRow);
+            restored?.querySelectorAll("button")[index]?.focus();
+        }
     }
 
     function back() {

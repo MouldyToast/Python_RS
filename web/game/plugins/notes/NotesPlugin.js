@@ -6,7 +6,7 @@ import { ClientToolbar } from "../../../runelite/client/ui/ClientToolbar.js";
 import { createNotesNavigationButton } from "./NotesPanel.js";
 
 export const NotesConfig = ConfigGroup("notes", {
-    notes: ConfigItem({ name: "Notes", textArea: true, default: "" }),
+    notes: ConfigItem({ name: "Notes", description: "Notes persisted locally.", textArea: true, default: "" }),
 });
 
 export class NotesPlugin extends Plugin {

@@ -78,6 +78,23 @@
     outline: none;
 }
 
+.rl-sidebar-text-button {
+    flex: 0 0 auto;
+    padding: 5px 10px;
+    border: 1px solid var(--rl-medium-gray);
+    background: var(--rl-darker-gray);
+    color: var(--rl-text);
+    cursor: pointer;
+}
+
+.rl-sidebar-text-button:hover {
+    background: var(--rl-hover);
+}
+
+.rl-sidebar-text-button:focus-visible {
+    outline: 1px solid var(--rl-orange);
+}
+
 /* Generated settings (ConfigPanel), measured on RuneLite's: rows 22 high and 5 apart, the name
    with its control at the right, controls in the control colour with a darker edge. */
 .rl-config-panel {

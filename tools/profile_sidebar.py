@@ -92,9 +92,24 @@ def check_sidebar(cache, chromium):
         expect(search).to_have_value("")
         expect(search).to_be_visible()
         page.get_by_role("switch", name="Disable Notes").click()
+        expect(page.get_by_role("switch", name="Enable Notes")).to_be_focused()
         assert page.locator(".rl-sidebar-rail").get_by_role("button", name="Notes").count() == 0
         page.get_by_role("switch", name="Enable Notes").click()
         page.get_by_role("button", name="Python_RS", exact=True).click()
+        fonts = page.evaluate("""async () => {
+            const names = ["OSRS Plain", "OSRS Small", "OSRS Bold"];
+            return Promise.all(names.map(async name =>
+                (await document.fonts.load(`16px "${name}"`)).some(face => face.status === "loaded"),
+            ));
+        }""")
+        assert fonts == [True, True, True], fonts
+        expect(page.locator(".rl-sidebar")).to_have_css("font-family", '"OSRS Plain", "OSRS Small", sans-serif')
+        reset = page.get_by_role("button", name="Reset", exact=True)
+        expect(reset).to_have_css("background-color", "rgb(30, 30, 30)")
+        expect(reset).to_have_css("border-top-width", "1px")
+        reset.hover()
+        expect(reset).to_have_css("background-color", "rgb(60, 60, 60)")
+        assert page.get_by_role("button", name="Back to plugins").locator("svg path").count() == 1
         page.get_by_label("Sidebar panels").select_option(label="Overlay")
         viewport_width(1254)
         page.get_by_label("Large sidebar icons").check()

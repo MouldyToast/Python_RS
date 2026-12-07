@@ -3,6 +3,11 @@
    always there (a JTabbedPane with its tabs on the right), and the open panel, docked (the game
    view narrows) or over the game. Panel content styles: SidebarPanels.css and PluginHub.css.
    Every colour and font is a variable here, from RuneLite's ColorScheme and FontManager. */
+@font-face {
+    font-family: "OSRS Plain";
+    src: url(/media/RuneScape-Plain-12.ttf);
+}
+
 .rl-sidebar {
     /* RuneLite's ColorScheme */
     --rl-darker-gray: #1e1e1e; /* DARKER_GRAY_COLOR: icon strip, controls (CONTROL_COLOR) */
@@ -22,9 +27,9 @@
     --rl-shadow: rgba(0, 0, 0, 0.5);
 
     /* RuneLite's FontManager: the RuneScape fonts at their pixel size */
-    --rl-font: system-ui, sans-serif;
-    --rl-font-small: system-ui, sans-serif;
-    --rl-font-bold: system-ui, sans-serif;
+    --rl-font: "OSRS Plain", "OSRS Small", sans-serif;
+    --rl-font-small: "OSRS Small", sans-serif;
+    --rl-font-bold: "OSRS Bold", sans-serif;
     --rl-font-size: 16px;
 
     /* ClientUI: tabs are 5 + 16 + 5 wide and 26 high. PluginPanel: 225 wide plus the 17 the
