@@ -57,6 +57,7 @@ from api.combat.combat_formulas.prayer_bonuses import (
     ranged_attack_prayer_pct, ranged_strength_prayer_pct,
 )
 from api.combat.combat_manager.ranged_ammo import consume_ammo
+from api.npc.combat_npc_defs import ranged_defence_bonus
 from api.combat.combat_scripts.combat_pvn import (
 )
 from content.combat.spec_attack_registry import (
@@ -579,7 +580,7 @@ def _generic_ranged_core(equipment, npc_combat, session, st, npc,
                 ranged_attack_prayer_pct(session)) * acc_mult)
             def_roll = npc_defence_roll(
                 npc_effective_level(npc, defs, "defence"),
-                defs.def_ranged)
+                ranged_defence_bonus(defs, _atype))
             hit = random.random() < hit_chance(atk_roll, def_roll)
         if hit:
             damage = random.randint(0, max_hit)
@@ -1033,7 +1034,7 @@ def _dark_bow(server, equipment, npc_combat, session, st, npc,
                 ranged_attack_prayer_pct(session))
             def_roll = npc_defence_roll(
                 npc_effective_level(npc, defs, "defence"),
-                defs.def_ranged)
+                ranged_defence_bonus(defs, _atype))
             hit = random.random() < hit_chance(atk_roll, def_roll)
         if hit:
             damage = max(min_hit, random.randint(0, max_hit))

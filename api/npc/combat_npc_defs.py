@@ -21,13 +21,16 @@ __all__ = [
     "NpcCombatDef",
     "NpcCombatDefs",
     "SeqDurations",
+    "ranged_defence_bonus",
     "_ensure_npc_hp",
 ]
 
 
+import json
 import logging
 import math
 from dataclasses import dataclass, field
+from functools import cache
 from pathlib import Path
 
 from api.parsers.rsmod_toml import _parse_rsmod_toml
@@ -57,6 +60,26 @@ from api.combat.combat_weapon.combat_equipment import (
 )
 PARAM_RETREAT = 65422           # param.retreat — HP threshold below which
                                 # NPCs retreat instead of retaliating
+NPC_RANGED_DEFENCE_PATH = Path(__file__).resolve().parents[2] / "data" / "tsps_npc_ranged_defence.json"
+
+
+@cache
+def _npc_ranged_defence():
+    with NPC_RANGED_DEFENCE_PATH.open(encoding="utf-8") as source:
+        groups = json.load(source)["groups"]
+    return {npc_id: (group["light"], group["standard"], group["heavy"])
+            for group in groups for npc_id in group["npcIds"]}
+
+
+def ranged_defence_bonus(defs, attack_type):
+    """Read the selected NPC ranged defence, with standard as the fallback."""
+    if attack_type == "light":
+        bonus = getattr(defs, "def_ranged_light", None)
+    elif attack_type == "heavy":
+        bonus = getattr(defs, "def_ranged_heavy", None)
+    else:
+        bonus = None
+    return defs.def_ranged if bonus is None else bonus
 
 
 # ===========================================================================
@@ -148,6 +171,8 @@ class NpcCombatDef:
     retreat_hp: int = 0             # param.retreat — HP at or below which
                                     # this NPC retreats (0 = never retreat)
     anim_source: str = "humanoid-fallback"
+    def_ranged_light: int | None = None
+    def_ranged_heavy: int | None = None
 
     def defence_bonus(self, attack_type):
         return {"stab": self.def_stab, "slash": self.def_slash,
@@ -280,6 +305,11 @@ class NpcCombatDefs:
                             or _fcb("mbns"))
         d.def_magic = e.param_int(PARAM_DEFENCE_MAGIC) or _fcb("dmagic")
         d.def_ranged = e.param_int(PARAM_DEFENCE_RANGED) or _fcb("drange")
+        ranged = _npc_ranged_defence().get(npc_id)
+        if ranged is not None:
+            d.def_ranged_light, standard, d.def_ranged_heavy = ranged
+            if standard is not None:
+                d.def_ranged = standard
         d.attackrate = (e.param_int(PARAM_ATTACKRATE, 0)
                         or _fci("attack_rate") or DEFAULT_ATTACKRATE)
         d.respawn_ticks = (t.get("respawn_rate", 0) or _fci("respawn")

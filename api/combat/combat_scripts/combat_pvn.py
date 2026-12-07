@@ -59,7 +59,7 @@ from api.combat.combat_weapon.combat_equipment import (
     PARAM_RANGED_STRENGTH, WEARPOS_QUIVER, WEARPOS_RIGHTHAND,
     worn_bonuses,
 )
-from api.npc.combat_npc_defs import _ensure_npc_hp
+from api.npc.combat_npc_defs import _ensure_npc_hp, ranged_defence_bonus
 from api.combat.combat_manager.ranged_ammo import check_ammo, consume_ammo
 from api.player_output.output import (
     _msg, _play_npc_anim, _play_player_anim, _send_player_spotanim,
@@ -799,7 +799,7 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick):
             ranged_attack_prayer_pct(session))
         from engine.game.npc_world import npc_effective_level
         def_roll = npc_defence_roll(
-            npc_effective_level(npc, defs, "defence"), defs.def_ranged)
+            npc_effective_level(npc, defs, "defence"), ranged_defence_bonus(defs, style.attack_type))
         _max = player_ranged_max_hit(
             session.stats[STAT_RANGED][0], rstyle,
             bonuses[PARAM_RANGED_STRENGTH],

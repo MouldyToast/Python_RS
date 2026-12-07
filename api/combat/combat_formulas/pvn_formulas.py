@@ -78,6 +78,7 @@ __all__ = [
     "scale",
 ]
 
+from api.npc.combat_npc_defs import ranged_defence_bonus
 from api.stats.stats import STAT_MAGIC, STAT_RANGED
 from api.combat.combat_commons import MagicAttackStyle
 from api.combat.combat_formulas.combat_attributes import (
@@ -1089,18 +1090,9 @@ class PvNRangedAccuracy:
 
         amascut_lvl = session.varps.get_varbit(
             _VARBIT_TOA_CLIENT_RAID_LEVEL)
-        # Shadow defs.defence with the NPC's effective (possibly drained)
-        # level for the defence roll computation. The compute_defence_roll
-        # method reads defs.defence, so we create a thin proxy.
-        _eff_def = npc_effective_level(target, defs, "defence")
-        class _DrainedDefs:
-            """Proxy that returns the drained defence level."""
-            def __getattr__(self, name):
-                if name == "defence":
-                    return _eff_def
-                return getattr(defs, name)
+        defence_level = npc_effective_level(target, defs, "defence")
         defence_roll = self.compute_defence_roll(
-            _DrainedDefs(), amascut_lvl, npc_attrs)
+            defs, amascut_lvl, npc_attrs, attack_type, defence_level=defence_level)
 
         return calculate_hit_chance(attack_roll, defence_roll)
 
@@ -1115,12 +1107,11 @@ class PvNRangedAccuracy:
             attack_roll, target_magic, target_distance,
             ranged_attributes, npc_attributes)
 
-    def compute_defence_roll(self, defs, amascut_invocation_lvl,
-                             npc_attributes):
-        """NPC ranged defence: (defence + 9) * (def_ranged + 64),
-        then Amascut invocation scaling."""
-        effective_defence = defs.defence + 9
-        defence_roll = effective_defence * (defs.def_ranged + 64)
+    def compute_defence_roll(self, defs, amascut_invocation_lvl, npc_attributes,
+                             attack_type="standard", *, defence_level=None):
+        """Roll against the selected light, standard or heavy ranged defence."""
+        effective_defence = (defs.defence if defence_level is None else defence_level) + 9
+        defence_roll = effective_defence * (ranged_defence_bonus(defs, attack_type) + 64)
         return modify_defence_roll(defence_roll, amascut_invocation_lvl,
                                    npc_attributes)
 
