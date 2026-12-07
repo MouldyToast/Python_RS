@@ -7,6 +7,34 @@ from web.export_scene import default_avatar
 
 
 class PlayerRenderLayerTests(unittest.TestCase):
+    def test_weapon_stances_reach_native_and_browser_appearance(self):
+        from types import SimpleNamespace
+        from net.browser_server import browser_player_position
+
+        info = PlayerInfoState(1, "StanceTest")
+        session = SimpleNamespace(player_info_state=info, cur_x=0, cur_z=0, cur_level=0)
+        cases = {
+            34681: (15110, 823, 15111, 820, 821, 822, 15112),  # Ascension crossbows
+            34715: (15118, 823, 15119, 820, 821, 822, 15121),  # Obligator
+            34717: (15118, 823, 15119, 820, 821, 822, 15121),  # uncharged
+            27021: (9460, 823, 9461, 820, 821, 822, 9459),     # Colossal blade
+            28338: (10169, 823, 10170, 820, 821, 822, 11170), # Soulreaper axe
+            3695: (6657, 6661, 6658, 6659, 6662, 6663, 6660), # legacy pet rock stance
+            None: (808, 823, 819, 820, 821, 822, 824),         # unequipped
+        }
+        for weapon, expected in cases.items():
+            with self.subTest(weapon=weapon):
+                info.worn_objs[3] = weapon
+                appearance = info._build_appearance()
+                offset = appearance.index(b"StanceTest\x00") - 14
+                self.assertEqual(struct.unpack_from(">7H", appearance, offset), expected)
+                self.assertEqual(browser_player_position(session, 0)["anim"], list(expected))
+
+        info.worn_objs[3] = 34681
+        info.set_bas_override({0: 4193, 2: 4194})
+        self.assertEqual(browser_player_position(session, 0)["anim"],
+                         [4193, 823, 4194, 820, 821, 822, 15112])
+
     def test_native_appearance_and_browser_snapshot_share_the_design(self):
         from types import SimpleNamespace
         from net.browser_server import browser_player_position

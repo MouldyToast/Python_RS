@@ -1,9 +1,8 @@
 """
 bas_anim_data.py - per-weapon base animation set (idle/walk/run).
 
-Source: OpenRune .data/raw-cache/server/items.toml, cross-referenced
-against osrs-dumps rev-239 seq.sym + obj.sym.  513 items across
-49 distinct BAS combinations.
+TSPS stand/walk/run values are verified against the revision-243 dump.
+The older OpenRune item table supplies stances when TSPS lacks a custom set.
 
 The server sends these 7 seq IDs in the player appearance block
 (pBaseAnimationSet in PlayerAppearanceEncoder.kt).  When the
@@ -17,9 +16,23 @@ OpenRune RspCycle.kt BAS priority:
   4. Default human BAS
 """
 
+from functools import cache
+import json
+from pathlib import Path
+
+
+WEAPON_STANCES_PATH = Path(__file__).resolve().parents[3] / "data" / "tsps_weapon_stances.json"
+
 # Default human BAS — seq IDs for unarmed player
 # (ready, turn, walk_f, walk_b, walk_l, walk_r, run)
 DEFAULT_BAS = (808, 823, 819, 820, 821, 822, 824)
+_DEFAULT_STANCE = (808, 819, 824)
+
+
+@cache
+def _tsps_weapon_stances():
+    with WEAPON_STANCES_PATH.open(encoding="utf-8") as source:
+        return {int(item_id): tuple(stance) for item_id, stance in json.load(source)["stances"].items()}
 
 # Index: BAS param order
 # 0=bas_readyanim  1=bas_turnonspot  2=bas_walk_f  3=bas_walk_b
@@ -227,15 +240,17 @@ _WEAPON_BAS = {
 
 
 def resolve_bas(righthand_id):
-    """Return the 7-element BAS tuple for the equipped weapon.
-
-    OpenRune RspCycle.kt: reads bas params from the righthand
-    item.  Items not in the table use DEFAULT_BAS.  A -1 in any
-    slot means that param was absent on the item; the caller
-    should fill it from DEFAULT_BAS.
-    """
+    """Return the seven appearance sequences for the equipped item."""
     if righthand_id is None:
         return DEFAULT_BAS
+    stance = _tsps_weapon_stances().get(righthand_id)
+    if stance is not None and stance != _DEFAULT_STANCE:
+        stand, walk, run = stance
+        # TSPS PlayerSession.createPlayerView uses the human turn sequences.
+        return (stand, DEFAULT_BAS[1], walk, *DEFAULT_BAS[3:6], run)
+
+    # Keep existing custom stances for held props and other legacy items when
+    # the TSPS export supplies only the default human stand/walk/run.
     idx = _WEAPON_BAS.get(righthand_id)
     if idx is None:
         return DEFAULT_BAS

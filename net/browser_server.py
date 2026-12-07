@@ -24,7 +24,7 @@ from websockets.exceptions import ConnectionClosed
 from websockets.datastructures import Headers
 from websockets.http11 import Response
 
-from api.combat.combat_commons.bas_anim_data import resolve_bas
+from api.combat.combat_commons.bas_anim_data import WEAPON_STANCES_PATH, resolve_bas
 from config import CURRENT_REVISION, RSPROX_HOME
 from engine.game.inv import INV_INVENTORY
 from engine.game.zone_updates import zone_key
@@ -749,7 +749,9 @@ class CacheScenes:
             "api/combat/combat_commons/bas_anim_data.py", "engine/map/map_loader.py", "engine/game/npc_type_decoder.py", "net/player_info.py",
         ))
         try:
-            return AssetCache(self.asset_path, asset_namespace(self.cache_dir, [Path(__file__), *sources]))
+            return AssetCache(self.asset_path, asset_namespace(
+                self.cache_dir, [Path(__file__), WEAPON_STANCES_PATH, *sources],
+            ))
         except (OSError, sqlite3.Error):
             logger.warning("Browser disk asset cache is unavailable; using memory cache", exc_info=True)
             return None
