@@ -1132,11 +1132,13 @@ function drawScene(canvas, center, assets, position, readSquare, signal, worker,
                 if (pose) nextSceneryFrame = Math.min(nextSceneryFrame, now + pose.remaining);
                 const frame = track.frames[index < 0 ? track.frames.length - 1 : track.poseIndices[index]];
                 const [[first, count], [alphaFirst, alphaCount]] = frame;
-                gl.uniform3f(offsetUniform, offsetX, 0, offsetZ);
+                const [dx, dy, dz] = track.offset;
+                gl.uniform3f(offsetUniform, offsetX + dx, dy, offsetZ + dz);
                 if (count) drawBuffer(track.buffer, count, first);
                 if (alphaCount) {
                     const center = track.bounds.min.map((v, axis) => (v + track.bounds.max[axis]) / 2);
-                    translucentDraws.push({buffer: track.buffer, offsetX, offsetZ, start: alphaFirst, count: alphaCount,
+                    translucentDraws.push({buffer: track.buffer, offsetX: offsetX + dx, offsetY: dy, offsetZ: offsetZ + dz,
+                        start: alphaFirst, count: alphaCount,
                         depth: view.matrix[3] * (offsetX + center[0]) + view.matrix[7] * center[1] +
                             view.matrix[11] * (offsetZ + center[2])});
                 }

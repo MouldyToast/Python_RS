@@ -159,6 +159,7 @@ async function sceneryAnimations({ scene, level, layers, heights, locations, scr
     const [x, z] = scene.square.map(value => value * 64);
     const height = (u, v, mapLevel = level) => squareHeight(heights, mapLevel, x + u, z + v, scene);
     const tracks = [];
+    const groups = new Map();
     for (const range of locations) {
         const { index } = range;
         const [id, tileX, tileZ, shape, angle, models, baseId = id, mapLevel = level] = scene.planes[level].locations[index];
@@ -166,6 +167,21 @@ async function sceneryAnimations({ scene, level, layers, heights, locations, scr
         const ownSequence = type.seqId;
         const orientations = sceneryOrientations(shape, angle);
         const source = ownSequence != null ? type : scene.types[baseId];
+        const key = [baseId, tileX, tileZ, shape, angle, mapLevel, source.seqId].join(",");
+        // Ground contours bake tile-specific heights into individual vertices.
+        const groupKey = !type.contourGround && !type.contourLimit
+            ? [id, shape, angle, source.seqId, ...models].join(",") : undefined;
+        const group = groups.get(groupKey);
+        if (group) {
+            const rest = makeGeometry(scene, level, layers, height, index, null, transparentTextures);
+            const offset = rest.bounds.min.map((value, axis) => value - group.origin[axis]);
+            const bounds = {};
+            for (const end of ["min", "max"]) {
+                bounds[end] = group.track.bounds[end].map((value, axis) => value + offset[axis]);
+            }
+            tracks.push({...group.track, ...range, bounds, offset, key, randomStart: source.seqRandomStart});
+            continue;
+        }
         const native = workerState.sceneBuilder ? source : undefined;
         const requestTrack = orientation => (ownSequence != null
             ? readSceneryTrack(id, shape, undefined, orientation, type, native)
@@ -203,6 +219,7 @@ async function sceneryAnimations({ scene, level, layers, heights, locations, scr
             return makeGeometry(scene, level, layers, height, index, poses, transparentTextures);
         });
         // Every pose, including the static fallback, must remain visible at the frustum edge.
+        const origin = rest.bounds.min.slice();
         const bounds = rest.bounds;
         for (const frame of frames) {
             for (let axis = 0; axis < 3; axis++) {
@@ -213,8 +230,9 @@ async function sceneryAnimations({ scene, level, layers, heights, locations, scr
         tracks.push({ ...range, durations, loopStart, looping, poseIndices, randomStart: seqRandomStart, bounds,
             rest: rest.geometry, restOpaqueEnd: rest.opaqueEnd, frameOpaqueEnds: frames.map(frame => frame.opaqueEnd),
             usesScrollingTexture: scrollingGeometryBounds(rest.geometry, scrollingLayers) !== null,
-            key: `${baseId},${tileX},${tileZ},${shape},${angle},${mapLevel},${track.seqId}`,
+            key, offset: [0, 0, 0],
             frames: frames.map(frame => frame.geometry) });
+        if (groupKey !== undefined) groups.set(groupKey, {origin, track: tracks.at(-1)});
     }
     return tracks;
 }
@@ -334,7 +352,7 @@ const worker = {
             }
         } else if (operation === "scenery-animations") {
             result = await sceneryAnimations(payload);
-            transfer = result.flatMap(track => [track.rest.buffer, ...track.frames.map(frame => frame.buffer)]);
+            transfer = [...new Set(result.flatMap(track => [track.rest.buffer, ...track.frames.map(frame => frame.buffer)]))];
         } else if (operation === "worn-player" || operation === "npc-model") {
             const { equipment, textureSize } = payload;
 

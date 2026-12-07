@@ -94,7 +94,7 @@ export class WebGLMapSquare {
     installSceneryAnimations(tracks) {
         const ranges = [];
         const alphaStarts = new Set();
-        const buffers = [];
+        const groups = new Map();
         let start = this.terrainEnd;
         let bytes = 0;
         try {
@@ -104,6 +104,14 @@ export class WebGLMapSquare {
                     start = track.opaqueStart + track.opaqueCount;
                 }
                 if (track.translucentCount) alphaStarts.add(track.translucentStart);
+                const groupKey = track.frames;
+                const group = groups.get(groupKey);
+                if (group) {
+                    track.frames = group.frames;
+                    track.buffer = group.buffer;
+                    delete track.rest;
+                    continue;
+                }
                 const frames = [...track.frames, track.rest];
                 const ends = [...track.frameOpaqueEnds, track.restOpaqueEnd];
                 const packed = new Float32Array(frames.reduce((sum, frame) => sum + frame.length, 0));
@@ -116,11 +124,11 @@ export class WebGLMapSquare {
                 });
                 delete track.rest;
                 track.buffer = this.host.createBuffer(packed);
-                buffers.push(track.buffer);
+                groups.set(groupKey, track);
                 bytes += packed.byteLength;
             }
         } catch (error) {
-            for (const buffer of buffers) this.host.releaseBuffer(buffer);
+            for (const track of groups.values()) this.host.releaseBuffer(track.buffer);
             throw error;
         }
         if (start < this.opaqueEnd) ranges.push([start, this.opaqueEnd - start]);
@@ -131,7 +139,7 @@ export class WebGLMapSquare {
     }
 
     delete(replacement) {
-        for (const track of this.sceneryAnimations) this.host.releaseBuffer(track.buffer);
+        for (const buffer of new Set(this.sceneryAnimations.map(track => track.buffer))) this.host.releaseBuffer(buffer);
         for (const buffer of this.locBuffers.values()) this.host.releaseBuffer(buffer);
         if (this.indexBuffer) this.host.gl.deleteBuffer(this.indexBuffer);
         if (this.terrainBuffer) this.host.releaseBuffer(this.terrainBuffer);

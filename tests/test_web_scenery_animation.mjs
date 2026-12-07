@@ -13,7 +13,7 @@ test("scenery worker keeps the placement index when decoding packed skeletal alp
     const scene = {
         square: [0, 0],
         planes: [{
-            locations: [[1, 1, 1, 10, 0, [1]], [2, 2, 1, 10, 1, [1]]],
+            locations: [[1, 1, 1, 10, 0, [1]], [2, 2, 1, 10, 1, [1]], [2, 7, 1, 10, 1, [1]]],
         }],
         models: { 1: mesh },
         types: {
@@ -51,10 +51,13 @@ test("scenery worker keeps the placement index when decoding packed skeletal alp
             scene, level: 0, layers: new Map(), heights: new Map([
                 ["0,0", { planes: [{ heights: Array(4096).fill(0) }] }],
             ]),
-            locations: [{ index: 1, opaqueCount: rest.opaqueEnd, translucentCount: rest.geometry.length }],
+            locations: [1, 2].map(index => ({index, opaqueCount: rest.opaqueEnd, translucentCount: rest.geometry.length})),
         },
     } } });
-    const [animation] = message.result;
+    const [animation, repeated] = message.result;
+    assert.equal(repeated.frames, animation.frames);
+    assert.deepEqual(repeated.offset, [5, 0, 0]);
+    assert.notEqual(repeated.key, animation.key);
     assert.equal(animation.restOpaqueEnd, 27);
     assert.deepEqual(animation.frameOpaqueEnds, [0]);
     assert.equal(animation.index, 1);
