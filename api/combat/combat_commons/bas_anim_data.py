@@ -31,7 +31,9 @@ DEFAULT_BAS = (808, 823, 819, 820, 821, 822, 824)
 @cache
 def _tsps_weapon_stances():
     with WEAPON_STANCES_PATH.open(encoding="utf-8") as source:
-        return {int(item_id): tuple(stance) for item_id, stance in json.load(source)["stances"].items()}
+        data = json.load(source)
+    return tuple({int(item_id): tuple(stance) for item_id, stance in data[key].items()}
+                 for key in ("stances", "femaleStances"))
 
 # Index: BAS param order
 # 0=bas_readyanim  1=bas_turnonspot  2=bas_walk_f  3=bas_walk_b
@@ -238,11 +240,14 @@ _WEAPON_BAS = {
 }
 
 
-def resolve_bas(righthand_id):
+def resolve_bas(righthand_id, gender=0):
     """Return the seven appearance sequences for the equipped item."""
     if righthand_id is None:
         return DEFAULT_BAS
-    stance = _tsps_weapon_stances().get(righthand_id)
+    stances, female_stances = _tsps_weapon_stances()
+    if gender == 1 and righthand_id in female_stances:
+        return female_stances[righthand_id]
+    stance = stances.get(righthand_id)
     if stance is not None:
         return stance
 

@@ -21,6 +21,25 @@ test("the Venator bow uses its imported turn and sideways walk sequences", () =>
     assert.equal(controller.sample({ ...walking, heading: Math.PI / 2 }, 360).seqId, 9862);
 });
 
+test("the Obligator keeps its own poses when turning and walking backward", () => {
+    const data = JSON.parse(readFileSync(new URL("../data/tsps_weapon_stances.json", import.meta.url), "utf8"));
+    const controller = createPlayerAnimController({
+        load: id => ({ frameIds: [id], frameLengths: [5], frameStep: 0, maxLoops: null }),
+    });
+    for (const [id, stances, expected] of [
+        [1, data.stances, [15118, 15119, 15120]],
+        [2, data.femaleStances, [15126, 15127, 15128]],
+    ]) {
+        const player = { id, anim: stances[34715], ends: 0, heading: 0 };
+        assert.equal(controller.sample(player, 0).seqId, expected[0]);
+        const turning = { ...player, turn: Math.PI / 2, turnFrom: 0, turnStarted: 0, turnEnds: 320 };
+        assert.equal(controller.sample(turning, 20).seqId, expected[1]);
+        assert.equal(controller.sample(turning, 320).seqId, expected[0]);
+        const backward = { ...player, ends: 600, gait: "walk", moveHeading: Math.PI };
+        assert.equal(controller.sample(backward, 340).seqId, expected[2]);
+    }
+});
+
 test("stationary action snapshots play once after their delay and return to movement", () => {
     const movement = { frameIds: [1], frameLengths: [5], frameStep: 0, maxLoops: null };
     const action = { frameIds: [2, 3], frameLengths: [1, 1], frameStep: 0, maxLoops: null };

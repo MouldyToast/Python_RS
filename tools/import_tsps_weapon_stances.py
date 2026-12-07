@@ -18,12 +18,34 @@ TSPS_SOURCE = "server/data/definitions/item-gameplay.json"
 STANCE_FIELDS = (
     "standAnim", "standTurnAnim", "walkAnim", "turn180Anim", "turn90CWAnim", "turn90CCWAnim", "runAnim",
 )
+# Revision-243 walk-back and female variants for the sequence-restricted weapons,
+# keyed by the TSPS forward walk. Both charged and uncharged forms share them.
+RESTRICTED_STANCES = {
+    15119: (15120, (15126, 15127, 15128, 15129)),  # Obligator
+    15136: (15137, (15142, 15143, 15144, 15145)),  # Zorya's tome
+}
 
 
-def import_stances(rows, objects, sequence_ids):
+def restricted_stances(item, stance, sequences):
+    allowed = {sequences[name] for name in item.raw["keeponlyduringseqs"].split(",")}
+    idle, _, walk, _, _, _, run = stance
+    back, (female_idle, female_walk, female_back, female_run) = RESTRICTED_STANCES[walk]
+    # TSPS's movement selector falls back to forward walk when a turn or sidestep
+    # has no sequence. These items have a dedicated backward walk in the cache.
+    fallback = (idle, walk, walk, back, walk, walk, run)
+    male = tuple(seq if seq in allowed else substitute for seq, substitute in zip(stance, fallback))
+    female = (female_idle, female_walk, female_walk, female_back, female_walk, female_walk, female_run)
+    if not set(male + female) <= allowed:
+        raise ValueError(f"Movement sequences are not kept by revision-243 item {item.id}")
+    return male, female
+
+
+def import_stances(rows, objects, sequences):
     stances = {}
+    female_stances = {}
     skipped = Counter()
     seen = set()
+    sequence_ids = set(sequences.values())
     for row in rows:
         item_id = row["id"]
         item = objects.get(item_id)
@@ -39,11 +61,13 @@ def import_stances(rows, objects, sequence_ids):
         stance = tuple(row.get(field, default) for field, default in zip(STANCE_FIELDS, DEFAULT_BAS))
         if any(type(seq) is not int or not 0 <= seq < 65535 or seq not in sequence_ids for seq in stance):
             raise ValueError(f"TSPS weapon {item_id} has an invalid revision-243 stance: {stance}")
+        if "keeponlyduringseqs" in item.raw:
+            stance, female_stances[item_id] = restricted_stances(item, stance, sequences)
         stances[item_id] = stance
     skipped["no TSPS row"] = sum(
         item.raw.get("wearpos") == "righthand" for item in objects.values()
     ) - len(seen)
-    return stances, skipped
+    return stances, female_stances, skipped
 
 
 def main():
@@ -57,11 +81,15 @@ def main():
     )
     objects = _parse_config_dump(DUMPS / "config" / "dump.obj")
     symbols = (DUMPS / "symbols" / "seq.sym").read_text(encoding="utf-8")
-    sequence_ids = {int(line.split("\t", 1)[0]) for line in symbols.splitlines() if line}
-    stances, skipped = import_stances(json.loads(source), objects, sequence_ids)
-    lines = [f'    "{item_id}": {json.dumps(stances[item_id])}' for item_id in sorted(stances)]
+    sequences = {name: int(seq) for seq, name in (line.split("\t", 1) for line in symbols.splitlines() if line)}
+    stances, female_stances, skipped = import_stances(json.loads(source), objects, sequences)
+
+    def format_rows(rows):
+        return ",\n".join(f'    "{item_id}": {json.dumps(rows[item_id])}' for item_id in sorted(rows))
+
     output = f'{{\n  "source": "{TSPS_REVISION}:{TSPS_SOURCE}",\n  "stances": {{\n'
-    output += ",\n".join(lines) + "\n  }\n}\n"
+    output += format_rows(stances) + '\n  },\n  "femaleStances": {\n'
+    output += format_rows(female_stances) + "\n  }\n}\n"
 
     previous = (json.loads(WEAPON_STANCES_PATH.read_text(encoding="utf-8"))["stances"]
                 if WEAPON_STANCES_PATH.exists() else {})
@@ -70,6 +98,7 @@ def main():
     removed = len(previous.keys() - current.keys())
     changed = sum(current[key] != previous[key] for key in current.keys() & previous.keys())
     print(f"{len(stances)} verified stances. Added {added}, changed {changed}, removed {removed}.")
+    print(f"{len(female_stances)} sequence-restricted items with female stances.")
     print("Skipped " + ", ".join(f"{count} {reason}" for reason, count in sorted(skipped.items())))
     if args.check:
         if not WEAPON_STANCES_PATH.exists() or WEAPON_STANCES_PATH.read_text(encoding="utf-8") != output:

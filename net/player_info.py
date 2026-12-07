@@ -299,7 +299,7 @@ class PlayerInfoState:
         from api.combat.combat_commons.bas_anim_data import resolve_bas
 
         npc = self.npc_transformation
-        base = (resolve_bas(self.worn_objs[3]) if npc is None else
+        base = (resolve_bas(self.worn_objs[3], self.gender) if npc is None else
                 (npc.ready_anim, npc.turn_left_anim, npc.walk_anim, npc.walk_back_anim,
                  npc.walk_left_anim, npc.walk_right_anim, npc.run_anim))
         overrides = self.bas_override or {}
