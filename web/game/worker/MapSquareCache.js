@@ -71,10 +71,10 @@ export function createMapSquareCache(storage = globalThis.indexedDB, maxBytes = 
         async put(key, mesh) {
             const db = await open();
             if (!db) return;
-            const { geometry, terrainVertices, floor, indices, ...metadata } = mesh;
+            const { geometry, terrainVertices, floor, indices, heightMapTextureData, ...metadata } = mesh;
             const bytes = (geometry?.byteLength ?? 0) + (terrainVertices?.byteLength ?? 0) +
                 (floor?.byteLength ?? 0) + (indices?.byteLength ?? 0) +
-                encoder.encode(JSON.stringify(metadata)).byteLength;
+                (heightMapTextureData?.byteLength ?? 0) + encoder.encode(JSON.stringify(metadata)).byteLength;
             if (bytes > maxBytes) return;
             const tx = db.transaction(["meshes", "sizes"], "readwrite");
             const meshes = tx.objectStore("meshes"), sizes = tx.objectStore("sizes");

@@ -9,8 +9,8 @@ import { renderMesh } from "../../rs/model/ModelData.js";
 import { PlayerModelLoader } from "../../rs/config/player/PlayerModelLoader.js";
 import { NpcModelLoader } from "../../rs/config/npctype/NpcModelLoader.js";
 import { DynamicNpcAnimLoader } from "../../render/npc/DynamicNpcAnimLoader.js";
-import { SceneBuffer, buildNpcGeometry, indexTerrain } from "../../render/buffer/SceneBuffer.js";
-import { SCENE_BORDER_SIZE, loadOrdinaryLocTrack, SdMapDataLoader, instanceTerrainSquares, squareNpcInstances, loadHeightMapTextureData } from "../../render/loader/SdMapDataLoader.js";
+import { SceneBuffer, buildNpcGeometry } from "../../render/buffer/SceneBuffer.js";
+import { SCENE_BORDER_SIZE, loadOrdinaryLocTrack, SdMapDataLoader, instanceTerrainSquares, squareNpcInstances, scrollingGeometryBounds } from "../../render/loader/SdMapDataLoader.js";
 import { makeGeometry, sceneryOrientations, squareHeight } from "../../scene_geometry.js";
 import { cacheKey, createMapSquareCache, terrainCacheKey } from "./MapSquareCache.js";
 
@@ -113,19 +113,6 @@ function readSceneryTrack(id, shape, orientation, source) {
     sceneryTracks.set(key, request);
     if (sceneryTracks.size > 16) sceneryTracks.delete(sceneryTracks.keys().next().value);
     return request;
-}
-
-function scrollingGeometryBounds(geometry, scrollingLayers) {
-    if (!scrollingLayers?.size) return null;
-    const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
-    for (let i = 0; i < geometry.length; i += 9) {
-        if (!scrollingLayers.has(Math.floor(geometry[i + 8]))) continue;
-        for (let axis = 0; axis < 3; axis++) {
-            min[axis] = Math.min(min[axis], geometry[i + axis]);
-            max[axis] = Math.max(max[axis], geometry[i + axis]);
-        }
-    }
-    return min[0] === Infinity ? null : { min, max };
 }
 
 async function sceneryAnimations({ scene, level, layers, heights, locations, scrollingLayers }) {
@@ -290,9 +277,8 @@ export const renderDataWorker = {
             const scene = await mapDataLoader.load(state, payload, signal);
             result = await instanceTerrainSquares(scene, payload.instance, signal, textureLoader);
         } else if (operation === "terrain") {
-            const { scene, level, layers, heights, textures, textureSize, scrollingLayers } = payload;
+            const { scene, level, layers, textures, textureSize, heightMapSquares, source } = payload;
             const instances = npcInstances;
-            const [x, z] = scene.square.map(value => value * 64);
             let key;
             try {
                 key = await terrainCacheKey(payload);
@@ -301,20 +287,16 @@ export const renderDataWorker = {
                 // Storage is optional. Build the square normally on cache errors.
             }
             signal.throwIfAborted();
-            if (!result) {
-                result = await runWithSparseRetry(workerState, () => makeGeometry(scene, level, layers,
-                    (u, v, mapLevel = level) => squareHeight(heights, mapLevel, x + u, z + v, scene)), signal);
-                result.scrollBounds = scrollingGeometryBounds(result.geometry, scrollingLayers);
-                indexTerrain(result);
-                if (key) {
-                    try { await mapSquareCache.put(key, result); } catch {}
-                }
+            const meshMiss = !result;
+            result ??= await runWithSparseRetry(workerState, () => mapDataLoader.buildGeometry(payload), signal);
+            const heightMapMiss = heightMapSquares && !result.heightMapTextureData;
+            if (heightMapMiss) result.heightMapTextureData = mapDataLoader.buildHeightMapTexture(payload);
+            if (key && (meshMiss || (source && heightMapMiss))) {
+                // Instance and exported geometry keys do not cover the height map's surface materials.
+                const {heightMapTextureData, ...geometry} = result;
+                try { await mapSquareCache.put(key, source ? result : geometry); } catch {}
             }
-            const { heightMapSquares } = payload;
-            result.heightMapTextureData = heightMapSquares
-                ? loadHeightMapTextureData(scene, heightMapSquares,
-                    (plane, x, z) => squareHeight(heights, plane, x, z, scene))
-                : new Int16Array(0);
+            if (!heightMapSquares) result.heightMapTextureData = new Int16Array(0);
             result.textures = await Promise.all(textures.map(async ([id, data]) => {
                 const rgba = data ?? (await textureLoader.getTexture(id)).rgba;
                 return [id, textureLevels(rgba, textureSize)];

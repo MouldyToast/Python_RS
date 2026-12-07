@@ -1,5 +1,6 @@
 import { EXCLUDED_SEQUENCES } from "../../game/plugins/animationsmoothing/exclusions.js";
-import { SceneBuffer } from "../buffer/SceneBuffer.js";
+import { SceneBuffer, indexTerrain } from "../buffer/SceneBuffer.js";
+import { makeGeometry, squareHeight } from "../../scene_geometry.js";
 import { NULL_DRAW_RANGE } from "../DrawRange.js";
 import { isRoofLocModelType, isDoorLocType } from "../loc/SceneLocs.js";
 import { LocEntity } from "../../rs/scene/entity/LocEntity.js";
@@ -261,7 +262,34 @@ export async function addLocEntities(scene, builder, vars = {}, signal, transpar
     return resolved;
 }
 
+export function scrollingGeometryBounds(geometry, scrollingLayers) {
+    if (!scrollingLayers?.size) return null;
+    const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
+    for (let i = 0; i < geometry.length; i += 9) {
+        if (!scrollingLayers.has(Math.floor(geometry[i + 8]))) continue;
+        for (let axis = 0; axis < 3; axis++) {
+            min[axis] = Math.min(min[axis], geometry[i + axis]);
+            max[axis] = Math.max(max[axis], geometry[i + axis]);
+        }
+    }
+    return min[0] === Infinity ? null : { min, max };
+}
+
 export class SdMapDataLoader {
+    buildGeometry({ scene, level, layers, heights, scrollingLayers }) {
+        const [x, z] = scene.square.map(value => value * MAP_SQUARE_SIZE);
+        const result = makeGeometry(scene, level, layers,
+            (u, v, mapLevel = level) => squareHeight(heights, mapLevel, x + u, z + v, scene));
+        result.scrollBounds = scrollingGeometryBounds(result.geometry, scrollingLayers);
+        indexTerrain(result);
+        return result;
+    }
+
+    buildHeightMapTexture({ scene, heights, heightMapSquares }) {
+        return loadHeightMapTextureData(scene, heightMapSquares,
+            (plane, x, z) => squareHeight(heights, plane, x, z, scene));
+    }
+
     async load(state, input, signal) {
         if (!input.instance) {
             const square = {schema: 5, revision: 243, square: [input.mapX, input.mapY], size: 64,
