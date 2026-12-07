@@ -429,6 +429,22 @@ def capture(cache, output, chromium, smooth_terrain=False):
             assert difference.getbbox(), "Rehomed NPC did not contribute visible pixels"
             print(json.dumps(dict(npcOwner=owner,stage=stage,npcPixels=sum(
                 pixel != (0,0,0) for pixel in difference.getdata()))),flush=True)
+        # Start a renderer-owned replacement before REBUILD_NORMAL arrives with
+        # ordinary client state. The pending install must never reclaim the scene.
+        normal_packet = {"type": "rebuild_normal", "bytes": base64.b64encode(normal).decode()}
+        page.evaluate("""async ([region, normal]) => {
+            client.applyServerPacket(region, performance.now(), 3);
+            const replacing = window.pendingInstall;
+            client.clientState.inInstance = false;
+            if (!client.renderer.instanceActive) throw Error("Replacement should be active");
+            client.applyServerPacket(normal, performance.now(), 4);
+            if (client.renderer.instanceActive) throw Error("Normal rebuild retained instance");
+            await replacing;
+            await client.renderer.waitForInitialWorld();
+            if (client.renderer.instanceActive || client.npcEcs.actors.get(7).ownerMapId != null)
+                throw Error("Cancelled replacement reclaimed the scene");
+        }""", [packet, normal_packet])
+        capture_tile(page, output, "cancelled-replacement-exit", [3212, 3202])
         page.close()
         capture_cold_instance(browser, port, output, requests, smooth_terrain)
         for tile, water_faces in [([3247, 3165], 2), ([3228, 3272], 1)]:

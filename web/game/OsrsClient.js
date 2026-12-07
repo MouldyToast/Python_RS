@@ -137,7 +137,7 @@ export class OsrsClient {
         this.clientState.inInstance = type === "rebuild_region";
         this.clientState.instanceTemplateChunks = payload.templateChunks ?? null;
         if (this.clientState.inInstance) this.loadInstanceScene();
-        else if (wasInInstance) this.renderer?.clearInstance();
+        else if (wasInInstance || this.renderer?.instanceActive === true) this.renderer?.clearInstance();
     }
 
     applyNpcInfo(packet, receivedAt, tick) {

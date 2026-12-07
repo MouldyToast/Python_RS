@@ -1319,6 +1319,9 @@ function drawScene(canvas, center, assets, position, readSquare, signal, worker,
             npcInstanceFlush.scheduleFlush(npcInstances);
             scheduleDraw();
         },
+        get instanceActive() {
+            return Boolean(instanceHost.instance);
+        },
         loadInstanceScene(templateChunks, regionX, regionY) {
             if (!instanceHost.instance) mapManager.suspend();
             const loading = loadInstanceScene(instanceHost, templateChunks, regionX, regionY);
