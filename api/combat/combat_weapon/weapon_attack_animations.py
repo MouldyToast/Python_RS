@@ -3,6 +3,7 @@
 from functools import cache
 import json
 from pathlib import Path
+from typing import NamedTuple
 
 from api.combat.combat_weapon.ascension_crossbows import ASCENSION_CROSSBOWS
 
@@ -24,30 +25,54 @@ _TYPE_PROFILES = {
 }
 
 
+class FightStyle(NamedTuple):
+    attack_type: str
+    animation: int
+    npc_animation: int
+    xp_style: str
+    sound: int | None
+
+
 @cache
 def _weapon_attacks():
     with WEAPON_ATTACKS_PATH.open(encoding="utf-8") as source:
         data = json.load(source)
-    return {int(item): row for item, row in data["items"].items()}, data["interfaces"]
+    items = {int(item): row for item, row in data["items"].items()}
+    interfaces = {
+        name: (category, {int(child): FightStyle(*style) for child, style in styles.items()})
+        for name, (category, styles) in data["interfaces"].items()
+    }
+    blocks = {int(item): animation for item, animation in data["blocks"].items()}
+    return items, interfaces, blocks
 
 
 def weapon_category(item_id):
-    items, interfaces = _weapon_attacks()
+    items, interfaces, _ = _weapon_attacks()
     item = items.get(item_id)
     return interfaces[item[0]][0] if item else None
 
 
-def attack_animation(item_id, category, child, attack_type, against_npc):
-    """Resolve by item profile, item override, weapon type, then fight style."""
-    items, interfaces = _weapon_attacks()
+def weapon_fight_style(item_id, category, child):
+    items, interfaces, _ = _weapon_attacks()
     item = items.get(item_id)
     if item is None:
         return None
-    interface, *overrides = item
-    expected_category, styles = interfaces[interface]
-    style = styles.get(str(child))
-    if expected_category != category or style is None or style[0] != attack_type:
+    expected_category, styles = interfaces[item[0]]
+    if expected_category == category:
+        return styles.get(child)
+    return None
+
+
+def block_animation(item_id):
+    return _weapon_attacks()[2].get(item_id)
+
+
+def attack_animation(item_id, category, child, attack_type, against_npc):
+    """Resolve by item profile, item override, weapon type, then fight style."""
+    style = weapon_fight_style(item_id, category, child)
+    if style is None or style.attack_type != attack_type:
         return None
+    interface, *overrides = _weapon_attacks()[0][item_id]
     target = int(against_npc)
     profile = _ITEM_PROFILES.get(item_id)
     if profile is not None:
@@ -60,4 +85,4 @@ def attack_animation(item_id, category, child, attack_type, against_npc):
     profile = _TYPE_PROFILES.get(interface)
     if profile is not None:
         return profile[target]
-    return style[1 + target]
+    return style.npc_animation if against_npc else style.animation

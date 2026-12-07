@@ -501,7 +501,7 @@ def _swing(equipment, npc_combat, session, st, npc, tick):
     # 2. Player attack anim + sound (OpenRune playWeaponFx).
     sequence = equipment.weapon_attack_animation(wid, com_mode, atype, against_npc=True)
     _play_player_anim(session, st, sequence, ANIM_PRIO_ATTACK)
-    _synth_sound(session, fx.sounds[com_mode & 3])
+    _synth_sound(session, equipment.melee_attack_sound(wid, com_mode))
 
     queue_melee_swing(equipment, npc_combat, session, st, npc, tick, atype, style)
     return True

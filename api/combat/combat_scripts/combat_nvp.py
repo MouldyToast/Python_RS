@@ -728,17 +728,7 @@ def _npc_swing_projectile(equipment, session, st, npc, defs, tick):
 # ------------------------------------------------------------------
 
 def _player_block_anim(equipment, session):
-    """OpenRune PlayerExtensions.resolveDefendAnim:
-
-    Priority (items.toml param.defend_anim):
-      1. lefthand (shield) defend_anim, if != human_unarmedblock
-      2. righthand (weapon) defend_anim
-      3. fallback: human_unarmedblock (424)
-
-    Uses the 692-item lookup from defend_anim_data (extracted from
-    OpenRune server cache) instead of the partial rsmod_objs.toml
-    block_anim field.
-    """
+    """Resolve the equipped defender or weapon's block animation."""
     from api.combat.combat_commons.defend_anim_data import resolve_defend_anim
     weapon = session.worn[WEARPOS_RIGHTHAND]
     shield = session.worn[WEARPOS_LEFTHAND]

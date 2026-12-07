@@ -39,6 +39,13 @@ logger = logging.getLogger("rsprox.combat")
 VARP_COM_MODE = 43           # varp.com_mode (combat stance 0..3)
 MAX_ATTACK_RANGE = 10        # OpenRune CombatCommons.kt
 MAGIC_ATTACK_RANGE = MAX_ATTACK_RANGE
+_MELEE_ATTACK_TYPES = {"stab": AttackType.Stab, "slash": AttackType.Slash, "crush": AttackType.Crush}
+_MELEE_XP_STYLES = {
+    "accurate": AttackStyle.AccurateMelee,
+    "aggressive": AttackStyle.AggressiveMelee,
+    "controlled": AttackStyle.ControlledMelee,
+    "defensive": AttackStyle.DefensiveMelee,
+}
 
 # ---------------------------------------------------------------------------
 # Weapon category -> packed per-stance type/style tables.
@@ -109,6 +116,9 @@ def get_attack_type(session, equipment):
     (OpenRune AttackTypes.get)."""
     weapon = session.worn[WEARPOS_RIGHTHAND]
     stance = session.varps.get_varp(VARP_COM_MODE)
+    style = equipment.melee_fight_style(weapon[0], stance) if weapon else None
+    if style is not None:
+        return _MELEE_ATTACK_TYPES[style.attack_type]
     return resolve_attack_type(_weapon_category_id(equipment, weapon),
                                stance)
 
@@ -118,6 +128,9 @@ def get_attack_style(session, equipment):
     (OpenRune AttackStyles.get)."""
     weapon = session.worn[WEARPOS_RIGHTHAND]
     stance = session.varps.get_varp(VARP_COM_MODE)
+    style = equipment.melee_fight_style(weapon[0], stance) if weapon else None
+    if style is not None:
+        return _MELEE_XP_STYLES[style.xp_style]
     return resolve_attack_style(_weapon_category_id(equipment, weapon),
                                 stance)
 

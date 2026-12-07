@@ -75,7 +75,9 @@ from api.player.worn.equipment_checks import (
     is_void_gloves, is_void_mage_helm,
 )
 from api.combat.combat_weapon.ascension_crossbows import ASCENSION_BOLT_PROJECTILES, ASCENSION_CROSSBOWS
-from api.combat.combat_weapon.weapon_attack_animations import attack_animation, weapon_category
+from api.combat.combat_weapon.weapon_attack_animations import (
+    attack_animation, block_animation, weapon_category, weapon_fight_style,
+)
 from api.combat.combat_weapon.weapon_attack_data import WEAPON_ATTACK_DATA
 from api.combat.combat_weapon.ammo_projectile_data import AMMO_PROJECTILE_DATA
 
@@ -159,15 +161,15 @@ WEAPON_CATEGORY_IDS = {
     "SlashSword": 9, "TwoHandedSword": 10, "Pickaxe": 11, "Polearm": 12,
     "Polestaff": 13, "Scythe": 14, "Spear": 15, "Spiked": 16,
     "StabSword": 17, "Staff": 18, "Thrown": 19, "Whip": 20,
-    "BladedStaff": 21, "Banner": 22, "GodSword": 23, "PoweredStaff": 24,
-    "Bludgeon": 27, "Bulwark": 28,
+    "BladedStaff": 21, "Banner": 25, "GodSword": 23, "PoweredStaff": 24,
+    "Bludgeon": 27, "Bulwark": 28, "Partisan": 30,
     "ExtendingChainmace": 36,
 }
 # Melee categories that can use imported weapon types with the existing
 # melee swing or a registered weapon implementation.
 _MELEE_CATEGORIES_WITH_IMPORTED_STYLES = {
     category_id: name for name, category_id in WEAPON_CATEGORY_IDS.items()
-    if category_id in (1, 2, 4, 9, 10, 11, 13, 16, 17, 20, 27, 36)
+    if category_id in (1, 2, 4, 9, 10, 11, 13, 15, 16, 17, 18, 20, 25, 27, 30, 36)
 }
 WEAPON_CATEGORY_TEXT = {    # display names differing from the key
     "SlashSword": "Slash Sword", "TwoHandedSword": "2h sword",
@@ -196,7 +198,8 @@ CATEGORY_STANCES = {
     "Staff":          (("crush", "accurate"), ("crush", "aggressive"), None, ("crush", "defensive")),
     "Whip":           (("slash", "accurate"), ("slash", "controlled"), None, ("slash", "defensive")),
     "BladedStaff":    (("stab", "accurate"), ("slash", "aggressive"), None, ("crush", "defensive")),
-    "Banner":         (("slash", "accurate"), ("slash", "aggressive"), ("crush", "aggressive"), ("slash", "defensive")),
+    "Banner":         (("stab", "accurate"), ("slash", "aggressive"), ("crush", "controlled"), ("stab", "defensive")),
+    "Partisan":       (("stab", "accurate"), ("stab", "aggressive"), ("crush", "aggressive"), ("stab", "defensive")),
     "GodSword":       (("slash", "accurate"), ("slash", "aggressive"), ("crush", "aggressive"), ("slash", "defensive")),
     "Bludgeon":       (("crush", "aggressive"), ("crush", "aggressive"), ("crush", "aggressive"), None),
     "Bulwark":        (("crush", "accurate"), None, None, None),
@@ -354,7 +357,9 @@ class EquipmentDefs:
             speed = speed if speed > 0 else DEFAULT_ATTACKRATE
             proj = None
             attack_range = 1
-        fx = WeaponFx(anims=anims, sounds=sounds, block_anim=block,
+        imported_block = block_animation(obj_id)
+        fx = WeaponFx(anims=anims, sounds=sounds,
+                      block_anim=block if imported_block is None else imported_block,
                       speed=speed, category=category,
                       proj_anim=proj, attack_range=attack_range)
         self._fx_cache[obj_id] = fx
@@ -384,9 +389,29 @@ class EquipmentDefs:
         return (travel if travel != -1 else None,
                 launch if launch != -1 else None)
 
+    def melee_fight_style(self, obj_id, com_mode):
+        category = self.weapon_fx(obj_id).category
+        if not any(CATEGORY_STANCES.get(category, ())):
+            return None
+        style = weapon_fight_style(obj_id, WEAPON_CATEGORY_IDS[category], com_mode & 3)
+        if style is not None and style.attack_type in ("stab", "slash", "crush"):
+            return style
+        return None
+
+    def melee_attack_sound(self, obj_id, com_mode):
+        if obj_id in (13652, 26708, 28039, 29577):  # TSPS dragon and burning claw item profiles
+            return 4139
+        style = self.melee_fight_style(obj_id, com_mode)
+        if style is not None and style.sound is not None:
+            return style.sound
+        return self.weapon_fx(obj_id).sounds[com_mode & 3]
+
     def stance_type_style(self, obj_id, com_mode):
         """(attack_type, attack_style) for the wielded weapon + stance
         (varp 43 com_mode 0..3)."""
+        style = self.melee_fight_style(obj_id, com_mode)
+        if style is not None:
+            return style.attack_type, style.xp_style
         fx = self.weapon_fx(obj_id)
         stances = CATEGORY_STANCES.get(fx.category)
         if stances is None:

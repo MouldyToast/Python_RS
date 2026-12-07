@@ -22,6 +22,9 @@ class ObligatorTests(unittest.TestCase):
         cls.equipment = EquipmentDefs(SimpleNamespace(objs=_parse_config_dump(dump)))
 
     def setUp(self):
+        sound = patch("content.obligator._synth_sound")
+        sound.start()
+        self.addCleanup(sound.stop)
         charges = ObjChargeManager()
         self.registry = WeaponRegistry()
         self.server = SimpleNamespace(

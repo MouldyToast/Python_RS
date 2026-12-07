@@ -6,7 +6,7 @@ from api.combat.combat_commons import ANIM_PRIO_ATTACK
 from api.combat.combat_scripts.combat_pvn import queue_melee_swing
 from api.combat.combat_weapon.combat_equipment import WEARPOS_RIGHTHAND
 from api.npc.combat_npc_defs import _ensure_npc_hp
-from api.player_output.output import _play_player_anim, _send_player_spotanim
+from api.player_output.output import _play_player_anim, _send_player_spotanim, _synth_sound
 from api.player_output.ui_api import mes
 from api.script.script_dsl import on_op_held, on_op_held_u, on_op_worn
 from engine.events.event_bus import PluginScript
@@ -66,6 +66,7 @@ class Obligator(MeleeWeapon):
             combat.action_delay = tick + 3
         anims = SMASH_ANIMS if smash else THRUST_ANIMS
         _play_player_anim(session, combat, anims[sex], ANIM_PRIO_ATTACK)
+        _synth_sound(session, equipment.melee_attack_sound(weapon[0], mode))
         if not smash:
             _send_player_spotanim(session, THRUST_SPOTS[charged][sex])
 

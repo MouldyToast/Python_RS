@@ -2,6 +2,9 @@ from pathlib import Path
 from types import SimpleNamespace
 import unittest
 
+from api.combat.combat_commons import AttackStyle, AttackType
+from api.combat.combat_scripts.combat_attack_resolver import get_attack_style, get_attack_type
+from api.combat.combat_scripts.combat_nvp import _player_block_anim
 from api.combat.combat_weapon.combat_equipment import EquipmentDefs
 from api.parsers.entity_defs import _parse_config_dump
 
@@ -37,3 +40,29 @@ class WeaponAttackAnimationTests(unittest.TestCase):
     def test_obligator_has_its_revision_243_weapon_category(self):
         self.assertEqual(self.equipment.weapon_fx(34715).category, "ExtendingChainmace")
         self.assertEqual(self.equipment.weapon_attack_animation(34715, 0, "crush", against_npc=True), 15123)
+
+    def test_banner_uses_revision_243_tab_and_shared_xp_on_pound(self):
+        session = SimpleNamespace(worn=[None] * 14, varps=SimpleNamespace(get_varp=lambda _: 2))
+        session.worn[3] = (4037, 1)
+        self.assertEqual(self.equipment.stance_type_style(4037, 2), ("crush", "controlled"))
+        self.assertEqual(get_attack_type(session, self.equipment), AttackType.Crush)
+        self.assertEqual(get_attack_style(session, self.equipment), AttackStyle.ControlledMelee)
+        self.assertEqual(self.equipment.weapon_attack_animation(4037, 2, "crush", against_npc=True), 1428)
+
+    def test_keris_partisan_inherits_shared_attack_and_sound(self):
+        self.assertEqual(self.equipment.weapon_fx(25979).category, "Partisan")
+        self.assertEqual(self.equipment.stance_type_style(25979, 0), ("stab", "accurate"))
+        self.assertEqual(self.equipment.weapon_attack_animation(25979, 0, "stab", against_npc=True), 381)
+        self.assertEqual(self.equipment.melee_attack_sound(25979, 0), 2562)
+        self.assertEqual(self.equipment.melee_attack_sound(13652, 0), 4139)
+
+    def test_live_block_resolves_imported_weapon_and_shield_sequences(self):
+        session = SimpleNamespace(worn=[None] * 14)
+        session.worn[3] = (27021, 1)
+        self.assertEqual(_player_block_anim(self.equipment, session), 410)
+        self.assertEqual(self.equipment.weapon_fx(27021).block_anim, 410)
+        session.worn[3] = (4151, 1)
+        session.worn[5] = (12954, 1)
+        self.assertEqual(_player_block_anim(self.equipment, session), 4177)
+        session.worn[5] = (1187, 1)
+        self.assertEqual(_player_block_anim(self.equipment, session), 1156)

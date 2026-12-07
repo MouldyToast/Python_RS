@@ -13,8 +13,11 @@ from tools.import_tsps_weapon_stances import DUMPS, TSPS_REVISION, TSPS_SOURCE
 
 
 STYLE_SOURCE = "server/data/definitions/item-combat-styles.json"
+SOUND_SOURCE = "server/src/main/typescript/elvarg/game/Sound.ts"
 ATTACK_TYPES = {"Stab": "stab", "Slash": "slash", "Crush": "crush", "Magic": "magic",
                 "Ranged XP": "range", "Magic XP": "magic"}
+XP_STYLES = {"Attack XP": "accurate", "Strength XP": "aggressive",
+             "Shared XP": "controlled", "Defence XP": "defensive"}
 
 
 def cache_styles(path):
@@ -26,11 +29,13 @@ def cache_styles(path):
         styles = categories[category] = {}
         for child, description in re.findall(r"^data=button,(\d+),[^,]*,([^,]*)", row, re.M):
             tokens = re.findall(r"\(([^)]+)\)", description)
-            styles[int(child)] = next((ATTACK_TYPES[t] for t in tokens if t in ATTACK_TYPES), None)
+            attack = next((ATTACK_TYPES[t] for t in tokens if t in ATTACK_TYPES), None)
+            xp_style = next((XP_STYLES[t] for t in tokens if t in XP_STYLES), None)
+            styles[int(child)] = attack, xp_style
     return categories
 
 
-def import_attacks(rows, styles, objects, cache_categories, sequence_ids):
+def import_attacks(rows, styles, objects, cache_categories, sequence_ids, sounds, synth_ids):
     skipped = Counter()
     interfaces = {}
     for name, weapon in styles["weaponInterfaces"].items():
@@ -40,7 +45,8 @@ def import_attacks(rows, styles, objects, cache_categories, sequence_ids):
             style = styles["fightTypes"][fight_type]
             child = style["childId"]
             attack_type = style["attackType"].lower()
-            if cache_categories.get(category, {}).get(child) != attack_type:
+            cache_attack, xp_style = cache_categories.get(category, {}).get(child, (None, None))
+            if cache_attack != attack_type:
                 skipped["fight styles without a matching rev243 attack type"] += 1
                 continue
             animation = style["animation"]
@@ -50,18 +56,29 @@ def import_attacks(rows, styles, objects, cache_categories, sequence_ids):
                 continue
             if child in by_child:
                 raise ValueError(f"Duplicate fight style slot {child} for {name}")
-            by_child[child] = [attack_type, animation, npc_animation]
+            sound = sounds.get(style["sound"], sounds["WEAPON"])
+            if sound not in synth_ids:
+                sound = None
+            by_child[child] = [attack_type, animation, npc_animation,
+                               xp_style or style["style"].lower(), sound]
         if by_child:
             interfaces[name] = [category, by_child]
 
     items = {}
+    blocks = {}
     for row in rows:
         item = objects.get(row["id"])
         interface = row.get("weaponInterface")
-        if (item is None or item.raw.get("wearpos") != "righthand" or
+        if (item is None or item.raw.get("wearpos") not in ("righthand", "lefthand") or
                 item.name.strip().casefold() in ("", "null") or
-                item.name.strip().casefold() != row["name"].strip().casefold() or
-                interface not in interfaces):
+                item.name.strip().casefold() != row["name"].strip().casefold()):
+            continue
+        block = row.get("blockAnim", 424)
+        if block not in (-1, 424):
+            if block not in sequence_ids:
+                raise ValueError(f"Invalid revision-243 block sequence on {item.id}: {block}")
+            blocks[item.id] = block
+        if item.raw["wearpos"] != "righthand" or interface not in interfaces:
             continue
         attack = row.get("attackAnim", -1)
         sequences = attack.values() if isinstance(attack, dict) else (attack,)
@@ -70,7 +87,7 @@ def import_attacks(rows, styles, objects, cache_categories, sequence_ids):
         if item.id in items:
             raise ValueError(f"Duplicate TSPS weapon ID {item.id}")
         items[item.id] = [interface, attack] if attack != -1 else [interface]
-    return interfaces, items, skipped
+    return interfaces, items, blocks, skipped
 
 
 def main():
@@ -80,16 +97,24 @@ def main():
     args = parser.parse_args()
 
     def read_source(path):
-        return json.loads(subprocess.check_output(
+        return subprocess.check_output(
             ["git", "-C", str(args.tsps), "show", f"{TSPS_REVISION}:{path}"]
-        ))
+        )
 
     objects = _parse_config_dump(DUMPS / "config" / "dump.obj")
     symbols = (DUMPS / "symbols" / "seq.sym").read_text(encoding="utf-8")
     sequence_ids = {int(line.split("\t", 1)[0]) for line in symbols.splitlines() if line}
-    interfaces, items, skipped = import_attacks(
-        read_source(TSPS_SOURCE), read_source(STYLE_SOURCE), objects,
-        cache_styles(DUMPS / "config" / "dump.dbrow"), sequence_ids,
+    synths = (DUMPS / "symbols" / "synth.sym").read_text(encoding="utf-8")
+    synth_ids = {int(line.split("\t", 1)[0]) for line in synths.splitlines() if line}
+    sound_source = read_source(SOUND_SOURCE).decode()
+    sounds = {name: int(seq) for name, seq in re.findall(
+        r"static (\w+) = new Sound\((\d+),", sound_source
+    )}
+    for name, alias in re.findall(r"static (\w+) = Sound\.(\w+)", sound_source):
+        sounds[name] = sounds[alias]
+    interfaces, items, blocks, skipped = import_attacks(
+        json.loads(read_source(TSPS_SOURCE)), json.loads(read_source(STYLE_SOURCE)), objects,
+        cache_styles(DUMPS / "config" / "dump.dbrow"), sequence_ids, sounds, synth_ids,
     )
 
     def section(mapping):
@@ -97,8 +122,10 @@ def main():
                           for key in sorted(mapping))
 
     output = (f'{{\n  "source": "{TSPS_REVISION}",\n  "interfaces": {{\n{section(interfaces)}\n'
-              f'  }},\n  "items": {{\n{section(items)}\n  }}\n}}\n')
+              f'  }},\n  "items": {{\n{section(items)}\n'
+              f'  }},\n  "blocks": {{\n{section(blocks)}\n  }}\n}}\n')
     print(f"{len(items)} items across {len(interfaces)} verified weapon interfaces.")
+    print(f"{len(blocks)} explicit non-default block animations.")
     for reason, count in sorted(skipped.items()):
         print(f"Skipped {count} {reason}.")
     if args.check:

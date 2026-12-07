@@ -18,11 +18,12 @@ OpenRune PlayerExtensions.resolveDefendAnim priority:
 Items not in this dict use the default (424).
 """
 
+from api.combat.combat_weapon.weapon_attack_animations import block_animation
+
 UNARMED_BLOCK_ANIM = 424
 
 # {obj_id: defend_seq_id}
 DEFEND_ANIMS = {
-    34715: 15133, 34717: 15133,  # Obligator (charged and uncharged)
     # seq.human_ddagger_hack (377)
     19912: 377,  # zombie_head
     # seq.human_ddagger_block (378)
@@ -367,17 +368,12 @@ DEFEND_ANIMS = {
 
 
 def resolve_defend_anim(righthand_id, lefthand_id):
-    """OpenRune PlayerExtensions.resolveDefendAnim.
-
-    Priority: shield (lefthand) wins if it has a non-default
-    defend anim, else weapon (righthand), else unarmed block.
-    """
-    if lefthand_id is not None:
-        anim = DEFEND_ANIMS.get(lefthand_id)
-        if anim is not None:
-            return anim
-    if righthand_id is not None:
-        anim = DEFEND_ANIMS.get(righthand_id)
-        if anim is not None:
-            return anim
+    """Use the off-hand block first and keep legacy values for sparse TSPS rows."""
+    for item_id in (lefthand_id, righthand_id):
+        if item_id is not None:
+            anim = block_animation(item_id)
+            if anim is None:
+                anim = DEFEND_ANIMS.get(item_id)
+            if anim is not None:
+                return anim
     return UNARMED_BLOCK_ANIM
