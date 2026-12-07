@@ -1,4 +1,4 @@
-import { decodeIndexedSprites } from "../../rs/sprite/SpriteLoader.js";
+import { SpriteLoader, decodeIndexedSprites } from "../../rs/sprite/SpriteLoader.js";
 
 // A screen-space quad. Cropping the full bar clips its UVs and its geometry together.
 const vertex = `#version 300 es
@@ -47,7 +47,7 @@ export function projectOverlay(matrix, x, y, z, width, height) {
     return [(1 + coord(0)/w)*width/2, (1 - coord(1)/w)*height/2];
 }
 
-export function createOverlay(gl, signal, scheduleDraw) {
+export function createOverlay(gl, signal, scheduleDraw, cache) {
     const groups = new Map(), textures = [];
     let program, rect, fraction, opacity;
     async function read(name) {
@@ -55,9 +55,23 @@ export function createOverlay(gl, signal, scheduleDraw) {
         if (!response.ok) throw Error("Overlay asset " + name + ": " + response.status);
         return response.arrayBuffer();
     }
-    async function load(name) {
-        const sprites = decodeIndexedSprites(await read(name));
-        const metrics = name === "p11_full" ? new Uint8Array(await read("p11_metrics")) : undefined;
+    async function load(name, loadFont) {
+        let sprites, metrics;
+        if (cache && loadFont) {
+            const font = await loadFont(cache);
+            if (!font) return;
+            sprites = font.glyphs;
+            metrics = font.metrics;
+        } else if (cache) {
+            const id = cache.sprites.getArchiveId(name);
+            if (id < 0) return;
+            const sprite = await SpriteLoader.loadIntoIndexedSprite(cache.sprites, id);
+            if (!sprite) return;
+            sprites = [sprite];
+        } else {
+            sprites = decodeIndexedSprites(await read(name));
+            if (loadFont) metrics = new Uint8Array(await read("p11_metrics"));
+        }
         for (const [index, frame] of sprites.entries()) {
             if (metrics && (index < 48 || index > 57)) continue;
             const {pixels, frameWidth:width, frameHeight:height, x, y} = frame;
@@ -68,10 +82,11 @@ export function createOverlay(gl, signal, scheduleDraw) {
     }
     const images = [];
     return {
-        sprite(name, frame = 0) {
+        sprite(name, frame = 0, loadFont) {
             if (!groups.has(name)) {
                 groups.set(name, null);
-                load(name).catch(error => {
+                load(name, loadFont).catch(error => {
+                    groups.delete(name);
                     if (!signal.aborted) console.warn(error);
                 });
             }

@@ -1,3 +1,8 @@
+import { BitmapFont } from "../../rs/font/BitmapFont.js";
+
+// Revision 243 uses p11_full for the emitted hitmark types.
+const loadDigits = cache => BitmapFont.tryLoad(cache, 494);
+
 // Default transforms of the emitted revision-243 hitmarks (12 -> 26, 16 -> 28).
 const styles = new Map([[12,0], [16,1], [11,22], [15,23]]);
 const offsets = [[0,0],[0,-20],[-15,-10],[15,-10]];
@@ -12,7 +17,7 @@ export function drawHitsplat(draw, hit, slot, x, y) {
     y = Math.round(y + dy);
     draw.image(background, x - (background.width >> 1), y - 12 + background.y, 1, 1);
     if (hit.type === 1) return;
-    const digits = Array.from(String(hit.damage), digit => draw.sprite("p11_full", digit.charCodeAt(0)));
+    const digits = Array.from(String(hit.damage), digit => draw.sprite("p11_full", digit.charCodeAt(0), loadDigits));
     if (digits.some(digit => !digit)) return;
     const width = digits.reduce((sum, digit) => sum + digit.advance, 0);
     let left = x - (width >> 1);

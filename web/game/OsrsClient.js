@@ -35,11 +35,18 @@ export class OsrsClient {
         this.npcTypes = new Map();
     }
 
-    async runPhasedLoading(manifest, loginRenderer) {
-        const cache = manifest?.spriteNames && manifest.indices?.[13] && {
+    getSpriteCache(manifest) {
+        if (this.spriteCacheManifest === manifest) return this.spriteCache;
+        this.spriteCacheManifest = manifest;
+        this.spriteCache = manifest?.spriteNames && manifest.indices?.[13] && {
             sprites: new CacheIndex(8, manifest.indices[8], undefined, manifest.spriteNames),
             fonts: new CacheIndex(13, manifest.indices[13]),
         };
+        return this.spriteCache;
+    }
+
+    async runPhasedLoading(manifest, loginRenderer) {
+        const cache = this.getSpriteCache(manifest);
         await loginRenderer.loadTitleBackground(manifest);
         await loginRenderer.loadLogoImage(cache);
         try {
@@ -81,7 +88,7 @@ export class OsrsClient {
             textureIds: indices[9][0], textureSize: 128,
             avatar: await worker.queueLoad("default-avatar", {}),
         };
-        return {rendererAssets, configGroups: groups, animationIndices: indices, seqTypeLoader: sequences,
+        return {rendererAssets, spriteCache: this.getSpriteCache(manifest), configGroups: groups, animationIndices: indices, seqTypeLoader: sequences,
             mapFileIndex: indices && new Dat2MapIndex(indices[5]),
             cacheAnimationLoaders: factory && {
                 seqFrameLoader: factory.getSeqFrameLoader(), skeletalSeqLoader: factory.getSkeletalSeqLoader(),

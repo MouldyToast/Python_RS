@@ -207,6 +207,7 @@ async function readJson(url, signal) {
 }
 
 let clientManifest;
+let spriteCache;
 let rendererAssets;
 let seqTypeLoader;
 let cacheAnimationLoaders;
@@ -240,7 +241,7 @@ export async function prepareSceneClient(canvas, report, client = new OsrsClient
     let program, hasNpcModel;
     try {
         program = makeProgram(gl);
-        ({rendererAssets, configGroups, animationIndices, mapFileIndex, cacheAnimationLoaders,
+        ({rendererAssets, spriteCache, configGroups, animationIndices, mapFileIndex, cacheAnimationLoaders,
             seqTypeLoader, hasNpcModel} = await client.initCache(manifest, worker));
     } catch (error) {
         if (program) gl.deleteProgram(program);
@@ -446,7 +447,7 @@ function drawScene(canvas, center, assets, position, readSquare, signal, worker,
     const prepared = startupPrograms.get(gl);
     startupPrograms.delete(gl);
     const program = prepared && gl.isProgram(prepared) ? prepared : makeProgram(gl);
-    const combatOverlay = createOverlay(gl, signal, scheduleDraw);
+    const combatOverlay = createOverlay(gl, signal, scheduleDraw, spriteCache);
     const smoothTerrain = new URLSearchParams(globalThis.location.search).get("smoothTerrain") === "1";
     const avatarBuffer = gl.createBuffer();
     gl.useProgram(program);
