@@ -76,7 +76,8 @@ from api.player.worn.equipment_checks import (
 )
 from api.combat.combat_weapon.ascension_crossbows import ASCENSION_BOLT_PROJECTILES, ASCENSION_CROSSBOWS
 from api.combat.combat_weapon.weapon_attack_animations import (
-    attack_animation, block_animation, weapon_category, weapon_fight_style,
+    RangedFightStyle, attack_animation, block_animation, ranged_fight_style,
+    weapon_category, weapon_fight_style,
 )
 from api.combat.combat_weapon.weapon_attack_data import WEAPON_ATTACK_DATA
 from api.combat.combat_weapon.ammo_projectile_data import AMMO_PROJECTILE_DATA
@@ -150,6 +151,7 @@ PARAM_MAGIC_DAMAGE = 299    # ITEM magic damage in 0.1% units (occult
 from api.combat.combat_commons import (
     DEFAULT_ATTACKRATE, UNARMED_ANIMS, UNARMED_BLOCK_ANIM,
     UNARMED_SOUNDS,
+    RANGED_STANCES,
 )
 
 # Weapon categories (rsmod engine/game/type/obj/WeaponCategory.kt —
@@ -397,6 +399,17 @@ class EquipmentDefs:
         if style is not None and style.attack_type in ("stab", "slash", "crush"):
             return style
         return None
+
+    def ranged_fight_style(self, obj_id, com_mode):
+        fx = self.weapon_fx(obj_id)
+        child = com_mode & 3
+        style = ranged_fight_style(obj_id, WEAPON_CATEGORY_IDS.get(fx.category),
+                                   child, fx.sounds[child])
+        if style is not None:
+            return style
+        attack_type = "heavy" if fx.category == "Crossbow" else "standard"
+        return RangedFightStyle(child, RANGED_STANCES.get(child, "accurate"),
+                                attack_type, fx.sounds[child])
 
     def melee_attack_sound(self, obj_id, com_mode):
         if obj_id in (13652, 26708, 28039, 29577):  # TSPS dragon and burning claw item profiles

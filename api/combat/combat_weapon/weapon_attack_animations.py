@@ -23,6 +23,24 @@ _TYPE_PROFILES = {
     "WHIP": (1658, 1658),
     "DARK_BOW": (426, 426),
 }
+# Normal ranged shot profile fields from TSPS WeaponProfile.ts.
+_RANGED_PROFILES = {
+    "SHORTBOW": ("standard", 2702),
+    "LONGBOW": ("standard", 2700),
+    "CROSSBOW": ("heavy", 2695),
+    "KARILS_CROSSBOW": ("heavy", 2695),
+    "BALLISTA": ("heavy", 2695),
+    "BLOWPIPE": ("light", 2696),
+    "KNIFE": ("light", 2696),
+    "DART": ("light", 2696),
+    "JAVELIN": ("heavy", 2696),
+    "OBBY_RINGS": ("standard", 2696),
+    "THROWNAXE": ("light", 2702),  # RangedCombatMethod's default launch sound
+    "CHINCHOMPA": ("heavy", 2696),
+}
+_ITEM_LAUNCH_SOUNDS = {
+    27610: 6797, 27612: 6797,  # Venator bow
+}
 
 
 class FightStyle(NamedTuple):
@@ -31,6 +49,14 @@ class FightStyle(NamedTuple):
     npc_animation: int
     xp_style: str
     sound: int | None
+    ranged_style: str | None = None
+
+
+class RangedFightStyle(NamedTuple):
+    child: int
+    name: str
+    attack_type: str
+    launch_sound: int
 
 
 @cache
@@ -61,6 +87,19 @@ def weapon_fight_style(item_id, category, child):
     if expected_category == category:
         return styles.get(child)
     return None
+
+
+def ranged_fight_style(item_id, category, child, fallback_sound):
+    style = weapon_fight_style(item_id, category, child)
+    if style is None:
+        child = 0
+        style = weapon_fight_style(item_id, category, child)
+    if style is None or style.ranged_style is None:
+        return None
+    interface = _weapon_attacks()[0][item_id][0]
+    attack_type, sound = _RANGED_PROFILES.get(interface, ("standard", fallback_sound))
+    return RangedFightStyle(child, style.ranged_style, attack_type,
+                            _ITEM_LAUNCH_SOUNDS.get(item_id, sound))
 
 
 def block_animation(item_id):

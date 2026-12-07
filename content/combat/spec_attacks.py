@@ -26,7 +26,7 @@ import random
 
 from api.combat.combat_commons import (
     ANIM_PRIO_ATTACK, ANIM_PRIO_DEFEND, HitType, MSG_NO_AMMO,
-    PendingHit, RANGED_STANCES,
+    PendingHit,
 )
 from api.combat.combat_weapon.combat_equipment import (
     PARAM_ATTACK_CRUSH, PARAM_ATTACK_RANGED, PARAM_ATTACK_SLASH,
@@ -58,7 +58,6 @@ from api.combat.combat_formulas.prayer_bonuses import (
 )
 from api.combat.combat_manager.ranged_ammo import consume_ammo
 from api.combat.combat_scripts.combat_pvn import (
-    _get_ranged_attack_type,
 )
 from content.combat.spec_attack_registry import (
     get_ammo_projectile, get_spec,
@@ -169,8 +168,7 @@ def try_spec_attack(server, equipment, npc_combat, session, st, npc,
     # condition check after this point.
     fx = equipment.weapon_fx(weapon_id)
     com_mode = session.varps.get_varp(43)  # varp com_mode
-    rapid = (mode == "ranged" and
-             RANGED_STANCES.get(com_mode & 3, "accurate") == "rapid")
+    rapid = mode == "ranged" and equipment.ranged_fight_style(weapon_id, com_mode).name == "rapid"
     st.action_delay = tick + (max(1, fx.speed - 1) if rapid
                               else fx.speed)
 
@@ -448,12 +446,12 @@ _DBOW_HIT_TICK_GAP = 0          # both arrows land on the SAME tick, so the
 
 def _ranged_setup(equipment, session, weapon_id):
     """Ammo gate + fx resolution — the swing_ranged preamble.
-    Returns (fx, rstyle, ammo_slot, ammo, travel, launch, cfg), or
+    Returns (fx, style, ammo_slot, ammo, travel, launch, cfg), or
     None when the shot can't fire (no ammo / no projectile data —
     caller sends MSG_NO_AMMO and stops combat)."""
     fx = equipment.weapon_fx(weapon_id)
     com_mode = session.varps.get_varp(43)
-    rstyle = RANGED_STANCES.get(com_mode & 3, "accurate")
+    style = equipment.ranged_fight_style(weapon_id, com_mode)
     thrown = fx.category == "Thrown"
     ammo_slot = WEARPOS_RIGHTHAND if thrown else WEARPOS_QUIVER
     ammo = session.worn[ammo_slot]
@@ -467,7 +465,7 @@ def _ranged_setup(equipment, session, weapon_id):
     from api.combat.combat_manager.ranged_ammo import check_ammo
     if not check_ammo(equipment, session, weapon_id, ammo):
         return False
-    return fx, rstyle, ammo_slot, ammo, travel, launch, cfg
+    return fx, style, ammo_slot, ammo, travel, launch, cfg
 
 
 def _spawn_ranged_proj(session, npc, travel, cfg, offset=0):
@@ -502,7 +500,8 @@ def _generic_ranged_core(equipment, npc_combat, session, st, npc,
         return None
     if setup is False:
         return None                 # wrong ammo — check_ammo messaged
-    fx, rstyle, ammo_slot, ammo, travel, launch, cfg = setup
+    fx, style, ammo_slot, ammo, travel, launch, cfg = setup
+    rstyle = style.name
 
     hits = max(1, spec.hit_count)
     if ammo[1] < hits:
@@ -550,7 +549,7 @@ def _generic_ranged_core(equipment, npc_combat, session, st, npc,
     defs = npc_combat.get(npc.type_id)
     _acc = getattr(npc_combat, '_pvn_ranged_accuracy', None)
     _mhit = getattr(npc_combat, '_pvn_ranged_max_hit', None)
-    _atype = _get_ranged_attack_type(equipment, session)
+    _atype = style.attack_type
 
     if max_hit_override is not None:
         max_hit = max_hit_override
@@ -971,7 +970,8 @@ def _dark_bow(server, equipment, npc_combat, session, st, npc,
         return False
     if setup is False:
         return False                # wrong ammo — check_ammo messaged
-    fx, rstyle, ammo_slot, ammo, travel, launch, cfg = setup
+    fx, style, ammo_slot, ammo, travel, launch, cfg = setup
+    rstyle = style.name
     if ammo[1] < 2:
         _msg(session, MSG_NO_AMMO)      # both specs fire two arrows
         return False
@@ -1008,7 +1008,7 @@ def _dark_bow(server, equipment, npc_combat, session, st, npc,
     defs = npc_combat.get(npc.type_id)
     _acc = getattr(npc_combat, '_pvn_ranged_accuracy', None)
     _mhit = getattr(npc_combat, '_pvn_ranged_max_hit', None)
-    _atype = _get_ranged_attack_type(equipment, session)
+    _atype = style.attack_type
 
     if _mhit is not None:
         max_hit = _mhit.get_max_hit(session, npc, _atype, rstyle,
@@ -1105,7 +1105,7 @@ def _blowpipe(server, equipment, npc_combat, session, st, npc,
 def _snapshot(server, equipment, npc_combat, session, st, npc,
               spec, weapon_id, tick):
     com_mode = session.varps.get_varp(43)
-    rstyle = RANGED_STANCES.get(com_mode & 3, "accurate")
+    rstyle = equipment.ranged_fight_style(weapon_id, com_mode).name
     bonuses = worn_bonuses(equipment, session)
     prayerless_max = player_ranged_max_hit(
         session.stats[STAT_RANGED][0], rstyle,

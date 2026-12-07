@@ -62,7 +62,13 @@ def import_attacks(rows, styles, objects, cache_categories, sequence_ids, sounds
             sound = sounds.get(style["sound"], sounds["WEAPON"])
             if sound not in synth_ids:
                 sound = None
-            by_child[child] = [attack_type, animation, npc_animation, tsps_style, sound]
+            entry = [attack_type, animation, npc_animation, tsps_style, sound]
+            if attack_type == "range":
+                ranged_style = "rapid" if style.get("rapid") else (
+                    "longrange" if tsps_style == "defensive" else "accurate"
+                )
+                entry.append(ranged_style)
+            by_child[child] = entry
         if by_child:
             interfaces[name] = [category, by_child]
 

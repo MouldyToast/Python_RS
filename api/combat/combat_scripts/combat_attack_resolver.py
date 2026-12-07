@@ -26,7 +26,7 @@ import logging
 
 from api.combat.combat_commons import (
     AttackStyle, AttackType, CombatAttack, CombatStance,
-    MagicAttackStyle, MeleeAttackStyle, MeleeAttackType,
+    MagicAttackStyle, MeleeAttackStyle, MeleeAttackType, RANGED_CATEGORIES,
     RangedAttackStyle, RangedAttackType, Spellbook,
     VARBIT_AUTOCAST_DEFMODE, VARBIT_AUTOCAST_SET, VARBIT_AUTOCAST_SPELL,
 )
@@ -45,6 +45,12 @@ _MELEE_XP_STYLES = {
     "aggressive": AttackStyle.AggressiveMelee,
     "controlled": AttackStyle.ControlledMelee,
     "defensive": AttackStyle.DefensiveMelee,
+}
+_RANGED_ATTACK_TYPES = {"light": AttackType.Light, "standard": AttackType.Standard, "heavy": AttackType.Heavy}
+_RANGED_XP_STYLES = {
+    "accurate": AttackStyle.AccurateRanged,
+    "rapid": AttackStyle.RapidRanged,
+    "longrange": AttackStyle.LongrangeRanged,
 }
 
 # ---------------------------------------------------------------------------
@@ -116,6 +122,8 @@ def get_attack_type(session, equipment):
     (OpenRune AttackTypes.get)."""
     weapon = session.worn[WEARPOS_RIGHTHAND]
     stance = session.varps.get_varp(VARP_COM_MODE)
+    if weapon and equipment.weapon_fx(weapon[0]).category in RANGED_CATEGORIES:
+        return _RANGED_ATTACK_TYPES[equipment.ranged_fight_style(weapon[0], stance).attack_type]
     style = equipment.melee_fight_style(weapon[0], stance) if weapon else None
     if style is not None:
         return _MELEE_ATTACK_TYPES[style.attack_type]
@@ -128,6 +136,8 @@ def get_attack_style(session, equipment):
     (OpenRune AttackStyles.get)."""
     weapon = session.worn[WEARPOS_RIGHTHAND]
     stance = session.varps.get_varp(VARP_COM_MODE)
+    if weapon and equipment.weapon_fx(weapon[0]).category in RANGED_CATEGORIES:
+        return _RANGED_XP_STYLES[equipment.ranged_fight_style(weapon[0], stance).name]
     style = equipment.melee_fight_style(weapon[0], stance) if weapon else None
     if style is not None:
         return _MELEE_XP_STYLES[style.xp_style]

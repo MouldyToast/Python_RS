@@ -47,7 +47,7 @@ from engine.game.step_validator import can_travel
 from api.combat.combat_commons import (
     ANIM_PRIO_ATTACK, ANIM_PRIO_DEFEND, CombatAttack, FACE_RESET,
     HitType, LONGRANGE_RANGE_BONUS, MAX_ATTACK_RANGE, MSG_NO_AMMO,
-    NPC_ATTACK_RANGE, PendingHit, RANGED_CATEGORIES, RANGED_STANCES,
+    NPC_ATTACK_RANGE, PendingHit, RANGED_CATEGORIES,
     VARBIT_AUTOCAST_SET, VARBIT_AUTOCAST_SPELL, cancel,
 )
 from api.combat.combat_weapon.ascension_crossbows import (
@@ -418,9 +418,9 @@ def _player_attack_mode(equipment, autocast_slot_to_child, session, st):
         rng = equipment.param(wid, PARAM_ATTACKRANGE, 0) if wid else 0
         return ("magic", min(MAX_ATTACK_RANGE, max(1, rng)))
     if fx.category in RANGED_CATEGORIES:
-        com_mode = session.varps.get_varp(43)
+        style = equipment.ranged_fight_style(wid, session.varps.get_varp(43))
         rng = fx.attack_range
-        if RANGED_STANCES.get(com_mode & 3, "accurate") == "longrange":
+        if style.name == "longrange":
             rng += LONGRANGE_RANGE_BONUS
         return ("ranged", min(MAX_ATTACK_RANGE, rng))
     return ("melee", NPC_ATTACK_RANGE)
@@ -457,8 +457,7 @@ def _registry_weapon_attack(equipment, session, st, npc, weapon,
     wid = weapon[0] if weapon is not None else None
     fx = equipment.weapon_fx(wid)
     com_mode = session.varps.get_varp(43)
-    rapid = (ranged and
-             RANGED_STANCES.get(com_mode & 3, "accurate") == "rapid")
+    rapid = ranged and equipment.ranged_fight_style(wid, com_mode).name == "rapid"
     st.action_delay = tick + (max(1, fx.speed - 1) if rapid
                               else fx.speed)
     combat_attack = resolve_combat_attack(
@@ -693,19 +692,6 @@ def _mes(session, text):
 # now live in api/combat/combat_manager/ranged_ammo.py)
 # ------------------------------------------------------------------
 
-def _get_ranged_attack_type(equipment, session):
-    """Derive the RangedAttackType string ("light"/"standard"/"heavy")
-    from the weapon — OpenRune resolves from weapon category + stance.
-    Returns "standard" for most bows, "heavy" for crossbows."""
-    weapon = session.worn[WEARPOS_RIGHTHAND]
-    wid = weapon[0] if weapon is not None else None
-    fx = equipment.weapon_fx(wid)
-    cat = fx.category if fx else None
-    if cat in ("Crossbow",):
-        return "heavy"
-    return "standard"
-
-
 def swing_ranged(equipment, npc_combat, session, st, npc, tick):
     """One ranged swing — rsmod PvNCombat.attackRanged transcription:
     ammo gate (quiver item with a proj_travel), weapon anim + sound,
@@ -722,10 +708,8 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick):
     wid = weapon[0] if weapon is not None else None
     ascension = wid == ASCENSION_CROSSBOWS
     fx = equipment.weapon_fx(wid)
-    com_mode = session.varps.get_varp(43)
-    if ascension and com_mode & 3 not in RANGED_STANCES:
-        com_mode = 0
-    rstyle = RANGED_STANCES.get(com_mode & 3, "accurate")
+    style = equipment.ranged_fight_style(wid, session.varps.get_varp(43))
+    rstyle = style.name
 
     quiver = session.worn[WEARPOS_QUIVER]
     thrown = fx.category == "Thrown"
@@ -750,11 +734,11 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick):
     attack_rate = max(1, fx.speed - 1) if rstyle == "rapid" \
         else fx.speed
     st.action_delay = tick + attack_rate
-    sequence = equipment.weapon_attack_animation(wid, com_mode, "range", against_npc=True)
+    sequence = equipment.weapon_attack_animation(wid, style.child, "range", against_npc=True)
     if ascension:
         sequence = shot_animation(st, sequence)
     _play_player_anim(session, st, sequence, ANIM_PRIO_ATTACK)
-    _synth_sound(session, fx.sounds[com_mode & 3])
+    _synth_sound(session, style.launch_sound)
     double_shot = wid in _DOUBLE_SHOT_WEAPONS
     if double_shot:
         # Swap in the double_<ammo>_arrow_launch variant, as the spec
@@ -803,9 +787,8 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick):
         _acc = getattr(npc_combat, '_pvn_ranged_accuracy', None)
         _mhit = getattr(npc_combat, '_pvn_ranged_max_hit', None)
         if _acc is not None and _mhit is not None:
-            _atype = _get_ranged_attack_type(equipment, session)
-            _max = _mhit.get_max_hit(session, npc, _atype, rstyle)
-            if _acc.roll_ranged_accuracy(session, npc, _atype, rstyle):
+            _max = _mhit.get_max_hit(session, npc, style.attack_type, rstyle)
+            if _acc.roll_ranged_accuracy(session, npc, style.attack_type, rstyle):
                 return _max, random.randint(0, _max), True
             return _max, 0, False
         # INTERIM — bare formulas, no weapon passives

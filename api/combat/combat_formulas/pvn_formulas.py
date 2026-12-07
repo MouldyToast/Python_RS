@@ -976,7 +976,7 @@ class RangedAccuracyOperations:
         return modified
 
     @staticmethod
-    def calculate_effective_ranged(session):
+    def calculate_effective_ranged(session, attack_style):
         """RangedAccuracyOperations.calculateEffectiveRanged — visible
         ranged, prayer, style, void bonuses.
 
@@ -986,11 +986,8 @@ class RangedAccuracyOperations:
         if no prayer active).
         Void: ranger helm + top + robe + gloves = 1.1 (regular or
         elite — no distinction for accuracy)."""
-        from api.combat.combat_commons import RANGED_STANCES
         vis_level = session.stats[STAT_RANGED][0]
-        com_mode = session.varps.get_varp(43)
-        rstyle = RANGED_STANCES.get(com_mode & 3, "accurate")
-        style_bonus = 11 if rstyle == "accurate" else 8
+        style_bonus = 11 if attack_style == "accurate" else 8
         prayer_pct = ranged_attack_prayer_pct(session)
         void_bonus = RangedAccuracyOperations._offensive_void_bonus(session)
         effective = vis_level * prayer_pct // 100
@@ -1087,7 +1084,7 @@ class PvNRangedAccuracy:
 
         base_attack_roll = self.compute_attack_roll(
             session, target_magic, target_distance,
-            ranged_attrs, npc_attrs)
+            ranged_attrs, npc_attrs, attack_style)
         attack_roll = int(base_attack_roll * special_multiplier)
 
         amascut_lvl = session.varps.get_varbit(
@@ -1108,9 +1105,9 @@ class PvNRangedAccuracy:
         return calculate_hit_chance(attack_roll, defence_roll)
 
     def compute_attack_roll(self, session, target_magic, target_distance,
-                            ranged_attributes, npc_attributes):
+                            ranged_attributes, npc_attributes, attack_style):
         effective = RangedAccuracyOperations.calculate_effective_ranged(
-            session)
+            session, attack_style)
         bonuses = worn_bonuses(self.equipment, session)
         ranged_bonus = bonuses[PARAM_ATTACK_RANGED]
         attack_roll = effective * (ranged_bonus + 64)
@@ -1248,14 +1245,11 @@ class RangedMaxHitOperations:
         return modified
 
     @staticmethod
-    def calculate_effective_ranged(session):
+    def calculate_effective_ranged(session, attack_style):
         """Effective ranged for max-hit — same effective level as
         accuracy, separate void bonus (damage side: elite 1.125)."""
-        from api.combat.combat_commons import RANGED_STANCES
         vis_level = session.stats[STAT_RANGED][0]
-        com_mode = session.varps.get_varp(43)
-        rstyle = RANGED_STANCES.get(com_mode & 3, "accurate")
-        style_bonus = 11 if rstyle == "accurate" else 8
+        style_bonus = 11 if attack_style == "accurate" else 8
         prayer_pct = ranged_strength_prayer_pct(session)
         void_bonus = RangedMaxHitOperations._void_bonus(session)
         effective = vis_level * prayer_pct // 100
@@ -1330,7 +1324,7 @@ class PvNRangedMaxHit:
             npc_def, curr_hp, max_hp, slayer_task,
             in_toa=_player_in_toa(session))
 
-        base_max = self.compute_base_max_hit(session)
+        base_max = self.compute_base_max_hit(session, attack_style)
         modified = RangedMaxHitOperations.modify_base_damage(
             base_max, target_magic, ranged_attrs, npc_attrs)
 
@@ -1347,11 +1341,11 @@ class PvNRangedMaxHit:
 
         return modified
 
-    def compute_base_max_hit(self, session):
+    def compute_base_max_hit(self, session, attack_style):
         """PlayerRangedMaxHit.calculateBaseDamage — effective ranged
         with damage-side void, times (ranged_strength + 64)."""
         effective = RangedMaxHitOperations.calculate_effective_ranged(
-            session)
+            session, attack_style)
         bonuses = worn_bonuses(self.equipment, session)
         ranged_str = bonuses[PARAM_RANGED_STRENGTH]
         return (effective * (ranged_str + 64) + 320) // 640

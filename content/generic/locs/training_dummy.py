@@ -169,16 +169,16 @@ class TrainingDummyScript(PluginScript):
         formula when the service isn't attached — the same fallback
         order swing_ranged uses."""
         try:
-            from api.combat.combat_commons import RANGED_STANCES
-            rstyle = RANGED_STANCES.get(com_mode & 3, "accurate")
+            from api.combat.combat_weapon.combat_equipment import WEARPOS_RIGHTHAND
+
+            weapon = session.worn[WEARPOS_RIGHTHAND]
+            style = self.equipment.ranged_fight_style(weapon[0] if weapon else None, com_mode)
+            rstyle = style.name
             svc = getattr(self.server.combat_system.npc_combat,
                           "_pvn_ranged_max_hit", None)
             if svc is not None:
-                from api.combat.combat_scripts.combat_pvn import (
-                    _get_ranged_attack_type)
-                atype = _get_ranged_attack_type(self.equipment, session)
                 return (svc.get_max_hit(session, self._ref_target(),
-                                        atype, rstyle),
+                                        style.attack_type, rstyle),
                         f"ranged/{rstyle}")
             from api.combat.combat_formulas.combat_formulas import (
                 player_ranged_max_hit)

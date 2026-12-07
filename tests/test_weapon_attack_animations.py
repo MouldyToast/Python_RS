@@ -1,12 +1,15 @@
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 from api.combat.combat_commons import AttackStyle, AttackType
 from api.combat.combat_scripts.combat_attack_resolver import get_attack_style, get_attack_type
 from api.combat.combat_scripts.combat_nvp import _player_block_anim
+from api.combat.combat_formulas.pvn_formulas import RangedAccuracyOperations, RangedMaxHitOperations
 from api.combat.combat_weapon.combat_equipment import EquipmentDefs
 from api.parsers.entity_defs import _parse_config_dump
+from api.stats.stats import STAT_RANGED
 
 
 class WeaponAttackAnimationTests(unittest.TestCase):
@@ -33,6 +36,32 @@ class WeaponAttackAnimationTests(unittest.TestCase):
         self.assertEqual(self.equipment.weapon_attack_animation(9185, 3, "range", against_npc=False), 4230)
         # Crossbows do not have a style on button two.
         self.assertEqual(self.equipment.weapon_attack_animation(9185, 2, "range", against_npc=True), 422)
+
+    def test_shared_crossbow_style_resolves_slot_and_launch_sound(self):
+        session = SimpleNamespace(worn=[None] * 14, varps=SimpleNamespace(get_varp=lambda _: 3))
+        session.worn[3] = (9185, 1)
+        longrange = self.equipment.ranged_fight_style(9185, 3)
+        self.assertEqual(tuple(longrange), (3, "longrange", "heavy", 2695))
+        self.assertEqual(get_attack_type(session, self.equipment), AttackType.Heavy)
+        self.assertEqual(get_attack_style(session, self.equipment), AttackStyle.LongrangeRanged)
+        accurate = self.equipment.ranged_fight_style(9185, 2)
+        self.assertEqual(tuple(accurate), (0, "accurate", "heavy", 2695))
+        self.assertEqual(self.equipment.weapon_attack_animation(9185, accurate.child, "range", against_npc=True),
+                         7552)
+
+    def test_ranged_profiles_supply_dart_and_venator_launch_sounds(self):
+        self.assertEqual(tuple(self.equipment.ranged_fight_style(806, 1)), (1, "rapid", "light", 2696))
+        self.assertEqual(tuple(self.equipment.ranged_fight_style(27610, 3)), (3, "longrange", "standard", 6797))
+
+    def test_ranged_formulas_use_the_resolved_style(self):
+        session = SimpleNamespace(stats={STAT_RANGED: (99, 0)}, worn=[None] * 14)
+        with (
+            patch("api.combat.combat_formulas.pvn_formulas.ranged_attack_prayer_pct", return_value=100),
+            patch("api.combat.combat_formulas.pvn_formulas.ranged_strength_prayer_pct", return_value=100),
+        ):
+            for operations in (RangedAccuracyOperations, RangedMaxHitOperations):
+                self.assertEqual(operations.calculate_effective_ranged(session, "accurate"), 110)
+                self.assertEqual(operations.calculate_effective_ranged(session, "rapid"), 107)
 
     def test_ranged_item_override_wins_over_bow_profile(self):
         self.assertEqual(self.equipment.weapon_attack_animation(27610, 3, "range", against_npc=True), 9858)
