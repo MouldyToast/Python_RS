@@ -496,8 +496,8 @@ def _swing(equipment, npc_combat, session, st, npc, tick):
     st.action_delay = tick + attack_rate
 
     # 2. Player attack anim + sound (OpenRune playWeaponFx).
-    _play_player_anim(session, st,
-                           fx.anims[com_mode & 3], ANIM_PRIO_ATTACK)
+    sequence = equipment.weapon_attack_animation(wid, com_mode, atype, against_npc=True)
+    _play_player_anim(session, st, sequence, ANIM_PRIO_ATTACK)
     _synth_sound(session, fx.sounds[com_mode & 3])
 
     # 3. Queue NPC retaliation (OpenRune queueCombatRetaliate,
@@ -740,8 +740,8 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick):
     attack_rate = max(1, fx.speed - 1) if rstyle == "rapid" \
         else fx.speed
     st.action_delay = tick + attack_rate
-    _play_player_anim(session, st,
-                           fx.anims[com_mode & 3], ANIM_PRIO_ATTACK)
+    sequence = equipment.weapon_attack_animation(wid, com_mode, "range", against_npc=True)
+    _play_player_anim(session, st, sequence, ANIM_PRIO_ATTACK)
     _synth_sound(session, fx.sounds[com_mode & 3])
     double_shot = wid in _DOUBLE_SHOT_WEAPONS
     if double_shot:

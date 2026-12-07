@@ -74,6 +74,7 @@ from api.player.worn.equipment_checks import (
     is_elite_void_robe, is_elite_void_top, is_tumekens_shadow,
     is_void_gloves, is_void_mage_helm,
 )
+from api.combat.combat_weapon.weapon_attack_animations import attack_animation, weapon_category
 from api.combat.combat_weapon.weapon_attack_data import WEAPON_ATTACK_DATA
 from api.combat.combat_weapon.ammo_projectile_data import AMMO_PROJECTILE_DATA
 
@@ -159,6 +160,12 @@ WEAPON_CATEGORY_IDS = {
     "StabSword": 17, "Staff": 18, "Thrown": 19, "Whip": 20,
     "BladedStaff": 21, "Banner": 22, "GodSword": 23, "PoweredStaff": 24,
     "Bludgeon": 27, "Bulwark": 28,
+}
+# The ordinary melee swing supports these categories without an item-specific
+# attack method, ammo definition, or reach rule.
+_GENERIC_MELEE_CATEGORIES = {
+    category_id: name for name, category_id in WEAPON_CATEGORY_IDS.items()
+    if category_id in (1, 2, 4, 9, 10, 11, 13, 16, 17, 20, 27)
 }
 WEAPON_CATEGORY_TEXT = {    # display names differing from the key
     "SlashSword": "Slash Sword", "TwoHandedSword": "2h sword",
@@ -330,9 +337,9 @@ class EquipmentDefs:
             sounds = UNARMED_SOUNDS
             block = UNARMED_BLOCK_ANIM
             speed = self.param(obj_id, PARAM_ATTACKRATE, 0)
-            if speed <= 0:
-                speed = DEFAULT_ATTACKRATE
-            category = "Unarmed"
+            category = (_GENERIC_MELEE_CATEGORIES.get(weapon_category(obj_id), "Unarmed")
+                        if speed > 0 else "Unarmed")
+            speed = speed if speed > 0 else DEFAULT_ATTACKRATE
             proj = None
             attack_range = 1
         fx = WeaponFx(anims=anims, sounds=sounds, block_anim=block,
@@ -340,6 +347,17 @@ class EquipmentDefs:
                       proj_anim=proj, attack_range=attack_range)
         self._fx_cache[obj_id] = fx
         return fx
+
+    def weapon_attack_animation(self, obj_id, com_mode, attack_type, *, against_npc):
+        """Select the animation for the same combat button used by the swing."""
+        fx = self.weapon_fx(obj_id)
+        child = com_mode & 3
+        if obj_id is not None:
+            seq = attack_animation(obj_id, WEAPON_CATEGORY_IDS.get(fx.category),
+                                   child, attack_type, against_npc)
+            if seq is not None:
+                return seq
+        return fx.anims[child]
 
     def ammo_fx(self, obj_id):
         """(travel_spot, launch_spot) for a quiver item — from
