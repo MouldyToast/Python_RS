@@ -83,6 +83,10 @@ ASSETS = {
     "/rs/config/floortype/FloorTypeLoader.js": ("rs/config/floortype/FloorTypeLoader.js", "text/javascript; charset=utf-8"),
     "/rs/config/player/PlayerDesignColors.json": ("rs/config/player/PlayerDesignColors.json", "application/json; charset=utf-8"),
     "/rs/cache/loader/Dat2CacheLoaderFactory.js": ("rs/cache/loader/Dat2CacheLoaderFactory.js", "text/javascript; charset=utf-8"),
+    "/rs/config/EntityOps.js": ("rs/config/EntityOps.js", "text/javascript; charset=utf-8"),
+    "/rs/config/objtype/ObjStackability.js": ("rs/config/objtype/ObjStackability.js", "text/javascript; charset=utf-8"),
+    "/rs/config/objtype/ObjType.js": ("rs/config/objtype/ObjType.js", "text/javascript; charset=utf-8"),
+    "/rs/config/objtype/ObjTypeLoader.js": ("rs/config/objtype/ObjTypeLoader.js", "text/javascript; charset=utf-8"),
     "/rs/config/idktype/IdkTypeLoader.js": ("rs/config/idktype/IdkTypeLoader.js", "text/javascript; charset=utf-8"),
     "/rs/config/idktype/IdkType.js": ("rs/config/idktype/IdkType.js", "text/javascript; charset=utf-8"),
     "/rs/config/player/PlayerModelLoader.js": ("rs/config/player/PlayerModelLoader.js", "text/javascript; charset=utf-8"),
@@ -641,7 +645,7 @@ class CacheScenes:
             self.animation_indices.update({
                 0: self.animation_archives.frame_index.group_file_ids,
                 1: self.animation_archives.base_index.group_file_ids,
-                2: {g: config.group_file_ids[g] for g in (1, 3, 4, 6, 9, 12)},
+                2: {g: config.group_file_ids[g] for g in (1, 3, 4, 6, 9, 10, 12)},
                 22: self.animation_archives.skeletal_index.group_file_ids,
             })
         finally:
@@ -705,7 +709,7 @@ class CacheScenes:
         from web.player_animation import encode
 
         indices = self.animation_indices.copy()
-        indices[2] = {g: files for g, files in indices[2].items() if g != 3}
+        indices[2] = {g: files for g, files in indices[2].items() if g not in (3, 10)}
         sprites = {int.from_bytes(record[:2], "big") for record in self.builder.texture_defs.values()}
         indices[8] = {g: files for g, files in indices[8].items() if g in sprites}
         return encode(indices)

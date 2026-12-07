@@ -1,4 +1,4 @@
-import { renderMesh } from "../../model/ModelData.js";
+import { ModelData, renderMesh } from "../../model/ModelData.js";
 import palettes from "./PlayerDesignColors.json" with {type: "json"};
 
 // PlayerComposition recolours the merged kit and equipment model before lighting.
@@ -20,43 +20,155 @@ export function applyBodyColors(mesh, colors) {
     }
 }
 
+const compositionSlotToKitPart = {4: 2, 6: 3, 7: 5, 8: 0, 9: 4, 10: 6, 11: 1};
+const equipmentSlots = new Set([0, 1, 2, 3, 4, 5, 7, 9, 10]);
+const defaultMaleKits = [0, 10, 18, 26, 33, 36, 42];
+
+function capeLayerByPriority(priorities) {
+    const upper = [...new Set(priorities)].filter(p => p > 2).sort((a, b) => a - b);
+    const first = upper.length === 3 ? 4 : upper.length > 3 ? 5 : 6;
+    return new Map(upper.map((p, i) => [p, upper.length === 1 ? 7 :
+        Math.round(first + i * (7 - first) / (upper.length - 1))]));
+}
+
+function renderLayers(parts) {
+    const torso = parts.filter(part => part.layer === null);
+    const perFace = parts.some(({model}) => model.faceRenderPriorities) ||
+        new Set(parts.map(({model}) => model.priority)).size > 1;
+    const priorities = new Set();
+    for (const {model} of torso) {
+        for (const p of model.faceRenderPriorities ?? [perFace ? model.priority : 0]) priorities.add(p);
+    }
+    const ordered = [...priorities].sort((a, b) => a - b);
+    const torsoLayers = new Map(ordered.map((p, i) => [p, i === ordered.length - 1 ? 3 : Math.min(i, 2)]));
+    return parts.map(({model, layer, cape}) => {
+        const priorities = model.faceRenderPriorities;
+        const layers = new Uint8Array(model.faceCount);
+        if (cape && priorities) {
+            const bands = capeLayerByPriority(priorities);
+            return layers.map((_, i) => bands.get(priorities[i]) ?? 0);
+        }
+        if (layer !== null) return layers.fill(layer);
+        return layers.map((_, i) => torsoLayers.get(priorities?.[i] ?? (perFace ? model.priority : 0)));
+    });
+}
+
 export class PlayerModelLoader {
-    constructor(idkTypeLoader, modelLoader) {
+    constructor(idkTypeLoader, modelLoader, objTypeLoader) {
         this.idkTypeLoader = idkTypeLoader;
         this.modelLoader = modelLoader;
+        this.objTypeLoader = objTypeLoader;
+        this.defaultKitsCache = new Map();
     }
 
-    async buildStaticModel(kits, colors) {
-        const parts = await Promise.all(kits.map(async (id, part) => {
+    async getDefaultKitsForGender(gender) {
+        if (this.defaultKitsCache.has(gender)) return this.defaultKitsCache.get(gender);
+        const defaults = Array(7).fill(-1);
+        let head = -1, jaw = -1;
+        for (const id of await this.idkTypeLoader.ids()) {
             const kit = await this.idkTypeLoader.load(id);
+            const part = kit.bodyPartyId - 7 * gender;
+            if (part >= 0 && part < 7 && !kit.nonSelectable && defaults[part] < 0) defaults[part] = id;
+            if (part === 0 && id > 0 && head < 0) head = id;
+            if (part === 1 && jaw < 0) jaw = id;
+        }
+        if (defaults[0] <= 0 && head >= 0) defaults[0] = head;
+        if (defaults[1] < 0) defaults[1] = jaw;
+        if (gender === 1) defaults[1] = 296;
+        this.defaultKitsCache.set(gender, defaults);
+        return defaults;
+    }
+
+    async kitModels(kits) {
+        const parts = await Promise.all(kits.map(async (id, part) => {
+            if (id < 0) return [];
+            const kit = await this.idkTypeLoader.load(id);
+            if (!kit) return [];
             return Promise.all(kit.modelIds.map(async modelId => {
                 const model = await this.modelLoader.getModel(modelId);
+                if (!model) throw new Error("Missing kit model " + modelId);
                 for (const [from, to] of kit.recolors) model.recolor(from, to);
                 for (const [from, to] of kit.retextures) model.retexture(from, to);
-                const mesh = renderMesh(model);
-                applyBodyColors(mesh, colors);
-                if (part !== 2) mesh.renderLayer = part >= 5 ? 0 : 7;
-                return mesh;
+                return {model, layer: part === 2 ? null : part >= 5 ? 0 : 7};
             }));
         }));
-        const torso = parts[2];
-        const meshes = parts.flat();
-        const perFace = meshes.some(mesh => mesh.facePriorities) ||
-            new Set(meshes.map(mesh => mesh.priority ?? 0)).size > 1;
-        const priorities = new Set();
-        for (const mesh of torso) {
-            const faces = Object.values(mesh.facePriorities ?? {});
-            for (const priority of faces) priorities.add(priority);
-            if (faces.length < mesh.faces.length / 4)
-                priorities.add(perFace && !mesh.facePriorities ? mesh.priority ?? 0 : 0);
+        return parts.flat();
+    }
+
+    async buildStaticModel(kits = defaultMaleKits, colors = []) {
+        const parts = await this.kitModels(kits);
+        const layers = renderLayers(parts);
+        return parts.map(({model, layer}, i) => {
+            const mesh = renderMesh(model);
+            applyBodyColors(mesh, colors);
+            if (layer === null) mesh.faceRenderLayers = layers[i];
+            else mesh.renderLayer = layer;
+            return mesh;
+        });
+    }
+
+    async wornModels({obj, slot, cape}, gender) {
+        const ids = gender ? [obj.femaleModel, obj.femaleModel1, obj.femaleModel2]
+            : [obj.maleModel, obj.maleModel1, obj.maleModel2];
+        return Promise.all(ids.filter(id => id >= 0).map(async id => {
+            const model = await this.modelLoader.getModel(id);
+            if (!model) throw new Error("Missing worn model " + id);
+            if (obj.resizeX !== 128 || obj.resizeY !== 128 || obj.resizeZ !== 128)
+                model.resize(obj.resizeX, obj.resizeY, obj.resizeZ);
+            for (const [i, from] of (obj.recolorFrom ?? []).entries()) model.recolor(from, obj.recolorTo[i]);
+            for (const [i, from] of (obj.retextureFrom ?? []).entries()) model.retexture(from, obj.retextureTo[i]);
+            const offsets = gender ? [obj.womanwearXOff, obj.womanwearYOff, obj.womanwearZOff]
+                : [obj.manwearXOff, obj.manwearYOff, obj.manwearZOff];
+            if (offsets.some(Boolean)) model.translate(...offsets);
+            return {model, cape, layer: [4, 7, 10].includes(slot) ? 0 : slot === 2 ? 5 : 7};
+        }));
+    }
+
+    async buildStaticModelFromEquipment(key) {
+        const [equipment, genderText, kitText, colorText] = key.split("~");
+        const gender = Number(genderText ?? 0);
+        const kits = kitText ? kitText.split(",").map(Number) : defaultMaleKits.slice();
+        const colors = colorText?.split(",").map(Number) ?? [];
+        const ids = equipment === "default" ? [] : equipment.split(",").map(Number);
+        const objects = await Promise.all(ids.map(id => id >= 0 ? this.objTypeLoader.load(id) : undefined));
+        const hidden = new Set();
+        const extras = [];
+        for (const [composition, obj] of objects.entries()) {
+            if (!obj) continue;
+            for (const slot of [obj.wearPos2, obj.wearPos3]) {
+                if (slot in compositionSlotToKitPart) hidden.add(compositionSlotToKitPart[slot]);
+            }
+            let slot = obj.params?.get(1564) ?? obj.wearPos;
+            if (!equipmentSlots.has(slot) && ![11, 12, 13].includes(slot)) slot = composition;
+            if ([6, 8, 11].includes(composition)) {
+                hidden.add(compositionSlotToKitPart[composition]);
+                slot = 11;
+            } else {
+                if (!equipmentSlots.has(slot)) continue;
+                if ([4, 7, 9, 10].includes(slot)) hidden.add(compositionSlotToKitPart[slot]);
+            }
+            const order = slot === 2 ? 4 : slot === 4 ? 2 : slot;
+            extras.push({obj, slot, order, cape: composition === 1});
         }
-        const ordered = [...priorities].sort((a, b) => a - b);
-        const layers = new Map(ordered.map((p, i) => [p, i === ordered.length - 1 ? 3 : Math.min(i, 2)]));
-        for (const mesh of torso) {
-            mesh.renderLayer = layers.get(perFace && !mesh.facePriorities ? mesh.priority ?? 0 : 0) ?? 0;
-            mesh.faceRenderLayers = Object.fromEntries(Object.entries(mesh.facePriorities ?? {})
-                .map(([face, p]) => [face, layers.get(p)]));
+        for (let part = 0; part < kits.length; part++) {
+            if (hidden.has(part)) kits[part] = -1;
+            else if (kits[part] < 0) kits[part] = (await this.getDefaultKitsForGender(gender))[part];
         }
-        return meshes;
+        extras.sort((a, b) => a.order - b.order);
+        const [body, worn] = await Promise.all([
+            this.kitModels(kits),
+            Promise.all(extras.map(extra => this.wornModels(extra, gender))),
+        ]);
+        const parts = body.concat(worn.flat());
+        const merged = ModelData.merge(parts.map(part => part.model), parts.length);
+        const mesh = renderMesh(merged, true);
+        mesh.faceRenderLayers = new Uint8Array(merged.faceCount);
+        let offset = 0;
+        for (const layers of renderLayers(parts)) {
+            mesh.faceRenderLayers.set(layers, offset);
+            offset += layers.length;
+        }
+        applyBodyColors(mesh, colors);
+        return mesh;
     }
 }

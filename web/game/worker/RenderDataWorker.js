@@ -8,7 +8,7 @@ import { GroupCache } from "../../rs/cache/CacheIndex.js";
 import { renderMesh } from "../../rs/model/ModelData.js";
 import { ArchiveSeqTypeLoader } from "../../rs/config/seqtype/SeqTypeLoader.js";
 import { ArchiveNpcTypeLoader } from "../../rs/config/npctype/NpcTypeLoader.js";
-import { applyBodyColors, PlayerModelLoader } from "../../rs/config/player/PlayerModelLoader.js";
+import { PlayerModelLoader } from "../../rs/config/player/PlayerModelLoader.js";
 import { NpcModelLoader } from "../../rs/config/npctype/NpcModelLoader.js";
 import { createCacheAnimationLoaders } from "../../rs/model/seq/SeqFrameLoader.js";
 import { DynamicNpcAnimLoader } from "../../render/npc/DynamicNpcAnimLoader.js";
@@ -250,7 +250,7 @@ function initWorker(cache, instances, textureIds, configGroups) {
     workerState.sceneBuilder = cache?.[5] && new SceneBuilder(factory.getMapFileLoader(), factory.getLocTypeLoader(), new LocModelLoader(modelLoader, { ...animationLoaders, seqTypeLoader }));
     npcAnimLoader = new DynamicNpcAnimLoader(animationLoaders, transparentTextures);
     workerState.textureIds = cache?.[9]?.[0];
-    workerState.playerModelLoader = cache && new PlayerModelLoader(factory.getIdkTypeLoader(), modelLoader);
+    workerState.playerModelLoader = cache && new PlayerModelLoader(factory.getIdkTypeLoader(), modelLoader, factory.getObjTypeLoader());
     textureLoader = factory?.getTextureLoader();
     npcModelLoader = cache ? new NpcModelLoader(modelLoader, new ArchiveNpcTypeLoader(configIndex)) : undefined;
 }
@@ -269,7 +269,7 @@ const worker = {
         let result;
         let transfer = [];
         if (operation === "default-avatar") {
-            result = await workerState.playerModelLoader.buildStaticModel([0, 10, 18, 26, 33, 36, 42], [0, 0, 0, 0, 0]);
+            result = await workerState.playerModelLoader.buildStaticModel();
         } else if (operation === "instance-terrain") {
             if (!workerState.sceneBuilder) throw new Error("Instance terrain requires cache 2777.");
             const state = {...workerState, floorMaterials: await workerState.floorMaterialsLoader.get(0)};
@@ -339,18 +339,17 @@ const worker = {
                 if (npcModelLoader && npcType !== undefined) {
                     model = await readNpcModel(npcType);
                     if (!model) return;
+                } else if (workerState.playerModelLoader) {
+                    const mesh = await workerState.playerModelLoader.buildStaticModelFromEquipment(equipment);
+                    signal.throwIfAborted();
+                    const ids = new Set(Object.values(mesh.materials).map(material => material[0]));
+                    model = {meshes: [mesh], ...await loadMaterials(ids)};
                 } else {
                     const url = operation === "npc-model" ? `/scene/npc/${payload.type}/model.json` : `/scene/player/${equipment}.json`;
-                    const clientColors = operation === "worn-player" && npcType === undefined && !!npcModelLoader;
-                    const response = await fetch(clientColors ? url + "?bodyColors=client&textures=index9" : url, {signal});
+                    const response = await fetch(url, {signal});
                     if (response.status === 404) return;
                     if (!response.ok) throw new Error("Actor model is unavailable.");
                     model = await response.json();
-                    if (model.sourceTextureIds) Object.assign(model, await loadMaterials(model.sourceTextureIds));
-                    if (clientColors && model.applyBodyColors) {
-                        const colors = equipment.split("~")[3]?.split(",").map(Number) ?? [];
-                        for (const mesh of model.meshes) applyBodyColors(mesh, colors);
-                    }
                 }
                 if (signal.aborted) return;
             } catch (error) {

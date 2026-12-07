@@ -1,3 +1,4 @@
+import { ArchiveObjTypeLoader } from "../../config/objtype/ObjTypeLoader.js";
 import { CacheIndex } from "../CacheIndex.js";
 import { ArchiveIdkTypeLoader } from "../../config/idktype/IdkTypeLoader.js";
 import { ArchiveLocTypeLoader } from "../../config/loctype/LocTypeLoader.js";
@@ -14,6 +15,10 @@ export class Dat2CacheLoaderFactory {
 
     getIdkTypeLoader() {
         return this.idkTypeLoader ??= new ArchiveIdkTypeLoader(this.configIndex);
+    }
+
+    getObjTypeLoader() {
+        return this.objTypeLoader ??= new ArchiveObjTypeLoader(this.configIndex);
     }
 
     getLocTypeLoader() {

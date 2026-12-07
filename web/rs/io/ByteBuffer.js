@@ -46,6 +46,8 @@ export class ByteBuffer {
         return value;
     }
     readString() {
-        while (this.readUnsignedByte() !== 0) { /* skip unused debug name */ }
+        let value = "";
+        for (let byte; (byte = this.readUnsignedByte()) !== 0;) value += String.fromCharCode(byte);
+        return value;
     }
 }

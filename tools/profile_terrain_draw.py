@@ -111,6 +111,12 @@ def renderer_probe(route):
     marker = "function animate(now) {"
     assert source.count(marker) == 1
     source = source.replace(marker, """
+        window.capturePlayer = key => {
+            const base = playerRenderer.resolveRenderableAppearance(local);
+            if (base?.appearance !== key) return;
+            draw(1000);
+            return canvas.toDataURL();
+        };
         window.npcOwnerCapture = () => {
             const bundles = [...installedNpcBundles()].filter(b => b.instances.some(n => n.id === 7));
             if (bundles.length !== 1 || !bundles[0].template.buffer) return;
@@ -304,6 +310,32 @@ def capture(cache, output, chromium, smooth_terrain=False):
         assert not any(re.match(r"/scene/\d+/\d+\.json", url) for url in requests)
         assert "/scene/cache/2777/5/12850.bin" in requests
         assert "/scene/cache/2777/7/1610.bin" in requests
+        # Rune platebody 1127 hides the torso and arms. Fire cape 6570 supplies
+        # textured faces. Compare the two appearances at the same draw time.
+        from io import BytesIO
+        from PIL import Image, ImageChops
+        gear = "1163,6570,1725,4151,1127,1187,-1,1079,-1,7462,11840,-1"
+        def equip(key):
+            page.evaluate("""key => client.renderer.update({id:0, x:3212, z:3204, level:0, equipment:key})""", key)
+            page.wait_for_function("key => !!capturePlayer(key)", arg=key, timeout=120_000)
+
+        equip("default")
+        equip(gear)
+        # Take all frames in one task so streamed scenery cannot change between draws.
+        urls = page.evaluate("""gear => ["default", gear, "default"].map(key => {
+            client.renderer.update({id:0, x:3212, z:3204, level:0, equipment:key});
+            return capturePlayer(key);
+        })""", gear)
+        player_frames = []
+        for url in urls:
+            png = base64.b64decode(url.split(",")[1])
+            (output / f"player-{len(player_frames)}.png").write_bytes(png)
+            player_frames.append(Image.open(BytesIO(png)).convert("RGB"))
+        assert ImageChops.difference(player_frames[0], player_frames[1]).getbbox(), "Equipment did not change visible pixels"
+        assert not ImageChops.difference(player_frames[0], player_frames[2]).getbbox(), "Unequipping failed to restore the player"
+        assert "/scene/cache/2777/2/10.bin" in requests
+        assert not any(re.match(r"/scene/player/(?:default|[-0-9,]+)(?:~|\.json)", url) for url in requests)
+
         for name, rotation, tile in [("ordinary", None, [3212,3202]), ("instance", 0, [3212,3202]),
                                     ("rotated", 1, [3210,3203]), ("returned", None, [3212,3202])]:
             if name != "ordinary":
@@ -326,8 +358,6 @@ def capture(cache, output, chromium, smooth_terrain=False):
 
         fire = encode_rebuild_region_v2(3212, 3204, fireplace_chunk)
         packet = {"type": "rebuild_region", "bytes": base64.b64encode(fire).decode()}
-        from PIL import Image, ImageChops
-        from io import BytesIO
         previous = None
         for stage in ("installed", "replaced"):
             page.evaluate("""async p => {
