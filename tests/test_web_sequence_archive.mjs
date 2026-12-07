@@ -36,10 +36,15 @@ test("first player sample gets its definition synchronously and requests only th
     const requested = [];
     t.mock.method(globalThis, "fetch", async url => {
         requested.push(url);
-        return Response.json({ frames: { 2: [0, []] }, bases: [[[], []]] });
+        assert.equal(url, "/scene/cache/2777/0/7.dat2");
+        return new Response(storedContainer(Uint8Array.of(0, 0, 0)));
     });
+    const {Dat2SeqFrameLoader} = await import("../web/rs/model/seq/SeqFrameLoader.js");
+    const {CacheIndex} = await import("../web/rs/cache/CacheIndex.js");
+    const base = {load: async baseId => ({baseId, types: [], labels: []})};
+    const native = {seqFrameLoader: new Dat2SeqFrameLoader(new CacheIndex(0, {7: [2]}), base)};
     const ready = Promise.withResolvers();
-    const loaders = createPlayerSequenceLoaders(new AbortController().signal, ready.resolve, archive);
+    const loaders = createPlayerSequenceLoaders(new AbortController().signal, ready.resolve, archive, native);
     const type = loaders.seqTypeLoader.load(819);
     assert.equal(type, archive.load(819));
     assert.equal(archive.load(820), undefined);
@@ -47,7 +52,7 @@ test("first player sample gets its definition synchronously and requests only th
     assert.equal(loaders.seqFrameLoader.load(type.frameIds[0]), undefined);
     await ready.promise;
     assert.equal(loaders.seqFrameLoader.load(type.frameIds[0]).baseId, 0);
-    assert.deepEqual(requested, ["/scene/player/frames/7.json"]);
+    assert.deepEqual(requested, ["/scene/cache/2777/0/7.dat2"]);
 });
 
 test("native frame maps retry a failed base and make sibling frames immediately drawable", async t => {

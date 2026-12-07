@@ -1,15 +1,14 @@
 import { GroupCache } from "../../cache/CacheIndex.js";
 import { Dat2SeqFrame } from "./SeqFrame.js";
-import { SkeletalSeq } from "../skeletal/SkeletalSeq.js";
 
 // Keep the synchronous draw interface while a sparse cache group is pending.
 export function createPlayerSequenceLoaders(signal, scheduleDraw, archiveSeqTypeLoader, native) {
-    function assetLoader(directory, capacity, decode = value => value, source) {
+    function assetLoader(source, capacity) {
         const entries = new Map();
         return {
             load(id) {
-                if (signal.aborted) return;
-                const resident = source?.getLoaded(id);
+                if (signal.aborted || !source) return;
+                const resident = source.getLoaded(id);
                 if (resident !== undefined) return resident;
                 const previous = entries.get(id);
                 if (previous && !(previous.retryAt <= performance.now())) {
@@ -23,14 +22,7 @@ export function createPlayerSequenceLoaders(signal, scheduleDraw, archiveSeqType
                 entries.set(id, entry);
                 void (async () => {
                     try {
-                        if (source) {
-                            entry.value = await source.load(id);
-                            return;
-                        }
-                        const response = await fetch(`/scene/player/${directory}/${id}.json`, { signal });
-                        if (response.status === 404) return;
-                        if (!response.ok) throw new Error(response.statusText);
-                        entry.value = decode(await response.json());
+                        entry.value = await source.load(id);
                     } catch {
                         entry.retryAt = performance.now() + 3000;
                     } finally {
@@ -45,29 +37,11 @@ export function createPlayerSequenceLoaders(signal, scheduleDraw, archiveSeqType
             },
         };
     }
-    const seqTypeLoader = archiveSeqTypeLoader ?? assetLoader("seq", 256);
-    if (native) return {
-        seqTypeLoader,
-        seqFrameLoader: assetLoader(null, 512, undefined, native.seqFrameLoader),
-        skeletalSeqLoader: assetLoader(null, 48, undefined, native.skeletalSeqLoader),
+    return {
+        seqTypeLoader: archiveSeqTypeLoader,
+        seqFrameLoader: assetLoader(native?.seqFrameLoader, 512),
+        skeletalSeqLoader: assetLoader(native?.skeletalSeqLoader, 48),
     };
-    const frameMaps = assetLoader("frames", 128);
-    const seqFrameLoader = {
-        load(frameId) {
-            const archive = frameMaps.load(frameId >>> 16);
-            return decodeSeqFrame(archive, frameId);
-        },
-    };
-    const skeletalSeqLoader = assetLoader("skeletal", 48, record => new SkeletalSeq(record));
-    return { seqTypeLoader, seqFrameLoader, skeletalSeqLoader };
-}
-
-export function decodeSeqFrame(archive, frameId) {
-    const frame = archive?.frames[frameId & 0xffff];
-    if (!frame) return;
-    const [baseId, transforms] = frame;
-    const [types, labels] = archive.bases[baseId];
-    return { baseId, types, labels, transforms };
 }
 
 export class Dat2SeqFrameLoader {

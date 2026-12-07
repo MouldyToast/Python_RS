@@ -45,7 +45,7 @@ export function createPlayerAnimController(seqTypeLoader) {
     function sampleMovement(actor, now) {
         const anim = actor.anim ?? DEFAULT_ANIM;
         const seqId = movementSequence(actor, now, anim);
-        const sequence = seqId >= 0 ? seqTypeLoader.load(seqId) : undefined;
+        const sequence = seqId >= 0 ? seqTypeLoader?.load(seqId) : undefined;
         const previous = states.get(actor.id);
         const clock = Math.floor(now / CLIENT_CYCLE_MS);
         const state = previous && previous.name === actor.name ? previous :
@@ -106,7 +106,7 @@ export function createPlayerAnimController(seqTypeLoader) {
                     state.start = Math.floor((event.receivedAt ?? now) / CLIENT_CYCLE_MS) +
                         event.delay - Math.floor(event.age);
                 }
-                const sequence = seqTypeLoader.load(event.seqId);
+                const sequence = seqTypeLoader?.load(event.seqId);
                 if (sequence) {
                     state.stamp = event.stamp;
                     const previous = state.active;

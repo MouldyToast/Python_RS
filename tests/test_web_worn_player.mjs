@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { createPlayerRenderer } from "../web/render/player/PlayerRenderer.js";
+import { SkeletalSeq } from "../web/rs/model/skeletal/SkeletalSeq.js";
 import { actorBounds } from "../web/scene.js";
 import { moveActor } from "../web/scene_actor.js";
 
@@ -23,12 +24,18 @@ const mesh = {
     materials: { 0: [1, 0, 1, 2] }, renderLayer: 7,
 };
 
-function rendererFixture(poseTexture) {
+const translatedFrame = {baseId: 1, types: [1], labels: [[0]], transforms: [[0, [16, 0, 0]]]};
+function rendererFixture(poseTexture, {sequences = {}, frame, skeletal} = {}) {
     const requests = new Map();
     const uploads = [];
     const released = [];
     const defaultPlayer = { buffer: "bootstrap" };
     const renderer = createPlayerRenderer({
+        seqTypeLoader: {load: id => sequences[id]},
+        cacheAnimationLoaders: {
+            seqFrameLoader: {getLoaded() {}, load: async id => frame?.(id)},
+            skeletalSeqLoader: {getLoaded() {}, load: async id => skeletal?.(id)},
+        },
         worker: {
             queueLoad(operation, { equipment, type }, signal) {
                 assert.equal(operation, type === undefined ? "worn-player" : "npc-model");
@@ -90,23 +97,18 @@ test("local and observed players hold the last base through rapid swaps and shar
     assert.equal(released.length, 2);
 });
 
-test("a streaming frame draws the new rest mesh, then shares a GPU or requested CPU pose", async t => {
+test("a streaming frame draws the new rest mesh, then shares a GPU or requested CPU pose", async () => {
     const pendingFrames = Promise.withResolvers();
     const requests = [];
-    t.mock.method(globalThis, "fetch", url => {
-        requests.push(url);
-        if (url.includes("/seq/")) {
-            return Promise.resolve(Response.json({ frameLengths: [10, 10], frameIds: [7 << 16, 8 << 16],
-                frameStep: 1, maxLoops: null }));
-        }
-        return pendingFrames.promise;
-    });
     const submittedRows = [];
     const { renderer, uploads, finish } = rendererFixture({
         preparePoses(poses) {
             submittedRows.push([...poses.values()]);
             return new Map([...poses.keys()].map(key => [key, 0]));
         },
+    }, {
+        sequences: {808: {frameLengths: [10, 10], frameIds: [7 << 16, 8 << 16], frameStep: 1, maxLoops: null}},
+        frame(id) { requests.push(id); return pendingFrames.promise; },
     });
     const local = { id: 0, name: "Local", equipment: "first" };
     const remote = { id: 1, name: "Remote", equipment: "first" };
@@ -120,10 +122,8 @@ test("a streaming frame draws the new rest mesh, then shares a GPU or requested 
     assert.equal(draw(20).get(local), base);
     assert.equal(draw(20).get(remote), base);
     assert.equal(uploads.length, 1);
-    pendingFrames.resolve(Response.json({
-        bases: { 10: [[2, 5], [[0], [1]]] },
-        frames: { 0: [10, [[0, [0, 16, 0]], [1, [10, 0, 0]]]] },
-    }));
+    pendingFrames.resolve({baseId: 10, types: [2, 5], labels: [[0], [1]],
+        transforms: [[0, [0, 16, 0]], [1, [10, 0, 0]]]});
     await new Promise(resolve => setImmediate(resolve));
     const posed = draw(40);
     assert.equal(posed.get(local), posed.get(remote));
@@ -145,31 +145,24 @@ test("a streaming frame draws the new rest mesh, then shares a GPU or requested 
     assert.equal(draw(100).get(local), posedCpu.get(local));
     assert.equal(uploads.length, 3);
     assert.equal(actorBounds(uploads.at(-1).geometry).hasAlpha, true);
-    assert.deepEqual(requests, ["/scene/player/seq/808.json", "/scene/player/frames/7.json"]);
+    assert.deepEqual(requests, [7 << 16]);
     draw(240);
-    assert.deepEqual(requests.slice(2), ["/scene/player/frames/8.json"]);
+    assert.deepEqual(requests.slice(1), [8 << 16]);
     renderer.dispose();
 });
 
-test("skeletal movement samples stream independently and share their CPU geometry", async t => {
+test("skeletal movement samples stream independently and share their CPU geometry", async () => {
     const id = (7 << 16) | 3;
     const pending = Promise.withResolvers();
     const requests = [];
-    t.mock.method(globalThis, "fetch", url => {
-        requests.push(url);
-        if (url.endsWith("/seq/200.json")) {
-            return Promise.resolve(Response.json({
-                skeletalId: id, skeletalDuration: 3, frameStep: 2, maxLoops: 2,
-            }));
-        }
-        assert.equal(url, `/scene/player/skeletal/${id}.json`);
-        return pending.promise;
-    });
     const { renderer, uploads, finish } = rendererFixture({
         preparePoses(poses) {
             assert.equal(poses.size, 0);
             return new Map();
         },
+    }, {
+        sequences: {200: {skeletalId: id, skeletalDuration: 3, frameStep: 2, maxLoops: 2}},
+        skeletal(key) { requests.push(key); return pending.promise; },
     });
     const anim = [200];
     const local = { id: 0, name: "Local", equipment: "first", anim };
@@ -184,7 +177,7 @@ test("skeletal movement samples stream independently and share their CPU geometr
 
     const identity = [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0];
     const curve = values => [false, values.map((value, tick) => [tick, value, 1, 0, 1, 0])];
-    pending.resolve(Response.json({
+    pending.resolve(new SkeletalSeq({
         parents: [-1, 0],
         defaults: [[0, 0, 0, 0, 0, 0, 1, 1, 1], [0, 0, 0, 0, 0, 0, 1, 1, 1]],
         inverseBind: [identity, identity],
@@ -210,16 +203,14 @@ test("skeletal movement samples stream independently and share their CPU geometr
     assert.equal(draw(60).get(local), posed.get(local)); // loop tail
     draw(80);
     assert.notEqual(draw(100).get(local), posed.get(local)); // reset at maxLoops
-    assert.deepEqual(requests, ["/scene/player/seq/200.json", `/scene/player/skeletal/${id}.json`]);
+    assert.deepEqual(requests, [id]);
     renderer.dispose();
 });
 
-test("action hand models respect delay, cancellation and late base completion for both players", async t => {
-    t.mock.method(globalThis, "fetch", async url => Response.json(url.includes("/frames/") ? { frames: {}, bases: {} } : {
-        frameIds: [1], frameLengths: [4], frameStep: 0, maxLoops: null,
-        leftHandItem: 0, rightHandItem: 815,
-    }));
-    const { renderer, finish, requests } = rendererFixture();
+test("action hand models respect delay, cancellation and late base completion for both players", async () => {
+    const { renderer, finish, requests } = rendererFixture(undefined, {sequences: {
+        621: {frameIds: [1], frameLengths: [4], frameStep: 0, maxLoops: null, leftHandItem: 0, rightHandItem: 815},
+    }});
     const equipment = "-1,-1,-1,4151,-1,8844,-1,-1,-1,-1,-1,-1";
     const holding = "-1,-1,-1,303,-1,-1,-1,-1,-1,-1,-1,-1";
     const action = { stamp: 1, seqId: 621, delay: 1, age: 0 };
@@ -262,15 +253,11 @@ test("players with identical gear keep distinct designs during stationary update
     renderer.dispose();
 });
 
-test("transformed players animate server actions on the NPC base and ignore hand items", async t => {
-    t.mock.method(globalThis, "fetch", async url => {
-        if (url.endsWith("/seq/422.json")) return Response.json({
-            frameIds: [7 << 16], frameLengths: [5], frameStep: 0, rightHandItem: 815,
-        });
-        assert.ok(url.endsWith("/frames/7.json"));
-        return Response.json({ bases: { 1: [[1], [[0]]] }, frames: { 0: [1, [[0, [16, 0, 0]]]] } });
+test("transformed players animate server actions on the NPC base and ignore hand items", async () => {
+    const { renderer, finish, requests, uploads } = rendererFixture(undefined, {
+        sequences: {422: {frameIds: [7 << 16], frameLengths: [5], frameStep: 0, rightHandItem: 815}},
+        frame: () => translatedFrame,
     });
-    const { renderer, finish, requests, uploads } = rendererFixture();
     const players = [0, 1].map(id => ({ id, npcTransformationId: 3010, anim: [-1],
         action: { stamp: 1, seqId: 422, delay: 0, age: 0 } }));
     const draw = () => renderer.preparePoses(players, 0);
@@ -289,11 +276,11 @@ test("transformed players animate server actions on the NPC base and ignore hand
     renderer.dispose();
 });
 
-test("ordinary NPC combat poses belong to the attacking instance and expire after playback", async t => {
-    t.mock.method(globalThis, "fetch", async url => Response.json(url.endsWith("/seq/5849.json")
-        ? { frameIds: [7 << 16], frameLengths: [5], frameStep: 0, maxLoops: null }
-        : { bases: { 1: [[1], [[0]]] }, frames: { 0: [1, [[0, [16, 0, 0]]]] } }));
-    const { renderer, finish, uploads } = rendererFixture();
+test("ordinary NPC combat poses belong to the attacking instance and expire after playback", async () => {
+    const { renderer, finish, uploads } = rendererFixture(undefined, {
+        sequences: {5849: {frameIds: [7 << 16], frameLengths: [5], frameStep: 0, maxLoops: null}},
+        frame: () => translatedFrame,
+    });
     const { moveNpc, updateNpcClient } = await import("../web/game/movement/NpcClientTick.js");
     const attacker = moveNpc(undefined, { id: 10, type: 2790, modelType: 2790, x: 0, z: 0,
         rotation: 0, turnSpeed: 32, seqType: {frameIds: [7 << 16], frameLengths: [5], frameStep: 0},
@@ -317,11 +304,11 @@ test("ordinary NPC combat poses belong to the attacking instance and expire afte
     renderer.dispose();
 });
 
-test("a masked NPC action waits for the requested movement partner", async t => {
+test("a masked NPC action waits for the requested movement partner", async () => {
     const pending = Promise.withResolvers();
-    const frameArchive = () => Response.json({bases: {1: [[1], [[0]]]}, frames: {0: [1, [[0, [16, 0, 0]]]]}});
-    t.mock.method(globalThis, "fetch", url => url.endsWith("/frames/8.json") ? pending.promise : frameArchive());
-    const { renderer, finish, uploads } = rendererFixture();
+    const { renderer, finish, uploads } = rendererFixture(undefined, {
+        frame: id => id === (8 << 16) ? pending.promise : translatedFrame,
+    });
     const npc = { spawn: {}, modelType: 2790, movementSet: new Map([["idle", 5852]]),
         movementTrack: {seqId: 5848, type: {frameIds: [8 << 16]}, frameIndex: 0},
         sequenceTrack: {seqId: 5849, type: {frameIds: [7 << 16], masks: [1]}, frameIndex: 0} };
@@ -331,7 +318,7 @@ test("a masked NPC action waits for the requested movement partner", async t => 
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(renderer.npcActions.getFrameGeometry(npc, 20), base);
     assert.equal(uploads.length, 1);
-    pending.resolve(frameArchive());
+    pending.resolve(translatedFrame);
     await new Promise(resolve => setImmediate(resolve));
     assert.notEqual(renderer.npcActions.getFrameGeometry(npc, 40), base);
     assert.equal(uploads.length, 2);
