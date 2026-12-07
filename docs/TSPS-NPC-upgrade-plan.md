@@ -10,8 +10,15 @@ Use revision **243** and cache **2777**. Follow the caller, callee and execution
 
 ## Instance scenery and scene updates
 
-- [ ] Verify ordinary animated scenery texture coordinates across orientations against the pinned model loader.
+Ordinary animated scenery carries SD triangle UVs from
+`LocModelLoader.getModelAnimated` through `ModelData.light` and
+`TextureMapper.computeTextureCoords` to the indexed frame draw. The pinned
+TSPS mapper agreed with cache-2777 location IDs 198, 199, 1778, 2842, 3240,
+3434 and 3567 over 36 combinations of models and orientations. Chromium drew
+two distinct frames of millstones 1778 at (3166, 3306, plane 1) using only
+cache groups for the animation. [TSPS TextureMapper](https://github.com/RSPSApp/tsps/blob/50f1ef12fb128611b8d75fec26337095021cef22/client/rs/model/TextureMapper.ts)
 
+- [ ] Verify ordinary textured rest-to-animation transitions and trace any complex texture projections used by revision 243.
 - [ ] Extend static submission beyond opaque, untextured shape 10. Cover textured and translucent batches, other shapes, wall offsets and bridge visibility.
 - [ ] Finish textured animated scenery groups, including UVs. Verify texture coordinates and playback across instance replacement.
 - [ ] Complete destination overrides, dynamic location updates, floor collision and bridge linking. Check upper-plane surfaces, cutouts, picking, culling and footprints.

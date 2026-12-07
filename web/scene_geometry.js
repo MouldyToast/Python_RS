@@ -159,6 +159,7 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null,
                 const mesh = pose ? {
                     ...restMesh,
                     posedColors: pose.faceColors?.[modelIndex],
+                    posedUvs: pose.faceUvs?.[modelIndex],
                     faceOpacities: { ...restMesh.faceOpacities, ...pose.faceOpacities?.[modelIndex] },
                 } : restMesh;
                 const mirrored = type.mirror || (shape === 2 && orientation >= 4);
@@ -299,10 +300,13 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null,
                 const faceVertices = translucent ? [] : vertices;
                 const layer = layers.get(textureId) ?? -1;
                 const face = [a, b, c];
-                const uvs = layer < 0 ? [[0, 0], [0, 0], [0, 0]] :
+                const uvOffset = i / 4 * 6;
+                const modelUvs = layer >= 0 && Number.isFinite(mesh.posedUvs?.[uvOffset]) ? mesh.posedUvs : undefined;
+                const uvs = modelUvs ? undefined : layer < 0 ? [[0, 0], [0, 0], [0, 0]] :
                     textureCoordinates(restPoints, face, material.slice(1), mirrored);
                 const faceStart = faceVertices.length;
-                for (const vertex of vertexOrder) {
+                for (let corner = 0; corner < 3; corner++) {
+                    const vertex = vertexOrder[corner];
                     const index = face[vertex];
                     const light = lighting(i / 4, index / 3);
                     const textureShade = clampModelLight(light) / 128;
@@ -311,8 +315,10 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null,
                     const shade = layer < 0 ? [-1 - (constantShade ? 128 : litHsl), 0, 0]
                         : [textureShade, textureShade, textureShade];
                     const packedLayer = layer + (transparentTextures ? compressPriority(priority) : priority & 7) / 8 + (255 - opacity) / 2048;
+                    const u = modelUvs ? modelUvs[uvOffset + corner * 2] : uvs[vertex][0];
+                    const v = modelUvs ? modelUvs[uvOffset + corner * 2 + 1] : uvs[vertex][1];
                     faceVertices.push(points[index], contouredY?.[index / 3] ?? points[index + 1],
-                        points[index + 2], ...shade, ...uvs[vertex], packedLayer);
+                        points[index + 2], ...shade, u, v, packedLayer);
                 }
                 if (doubleSided) {
                     for (const offset of [18, 9, 0]) {

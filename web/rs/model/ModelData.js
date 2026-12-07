@@ -2,6 +2,7 @@
 import { ByteBuffer } from "../io/ByteBuffer.js";
 
 import { Model } from "./Model.js";
+import { computeTextureCoords } from "./TextureMapper.js";
 
 export class ModelData extends Model {
     static mergeNormals(first, second, offsetX, offsetY, offsetZ, hideOccludedFaces) {
@@ -1765,7 +1766,8 @@ export class ModelData extends Model {
         }
         // Keep the geometry and texture mappings for the instance upload stage.
         const {normals, faceNormals, mergedNormals, ...geometry} = this;
-        return Object.assign(new Model(), geometry, {faceColors1, faceColors2, faceColors3});
+        return Object.assign(new Model(), geometry, {faceColors1, faceColors2, faceColors3,
+            uvs: computeTextureCoords(this)});
     }
 
     rotate90() {

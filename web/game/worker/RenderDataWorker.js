@@ -237,6 +237,7 @@ async function sceneryAnimations({ scene, level, layers, heights, locations, scr
             const poses = new Map(orientations.map((orientation, i) => [orientation, {
                 prepared, oriented, vertices: decoded[i][poseIndex], faceColors: orientationTracks[i].faceColors?.[poseIndex],
                 faceOpacities: orientationTracks[i].faceOpacities?.[poseIndex],
+                faceUvs: orientationTracks[i].faceUvs,
             }]));
             return makeGeometry(scene, level, layers, buildHeight, index, poses, transparentTextures, vertexGround);
         });

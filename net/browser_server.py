@@ -102,6 +102,7 @@ ASSETS = {
     "/rs/cache/Archive.js": ("rs/cache/Archive.js", "text/javascript; charset=utf-8"),
     "/rs/cache/CacheIndex.js": ("rs/cache/CacheIndex.js", "text/javascript; charset=utf-8"),
     "/rs/model/ModelData.js": ("rs/model/ModelData.js", "text/javascript; charset=utf-8"),
+    "/rs/model/TextureMapper.js": ("rs/model/TextureMapper.js", "text/javascript; charset=utf-8"),
     "/rs/model/ModelLoader.js": ("rs/model/ModelLoader.js", "text/javascript; charset=utf-8"),
     "/rs/config/npctype/NpcModelLoader.js": ("rs/config/npctype/NpcModelLoader.js", "text/javascript; charset=utf-8"),
     "/rs/config/npctype/NpcType.js": ("rs/config/npctype/NpcType.js", "text/javascript; charset=utf-8"),

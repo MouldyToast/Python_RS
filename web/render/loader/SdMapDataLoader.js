@@ -99,6 +99,7 @@ export async function loadOrdinaryLocTrack(builder, id, shape, orientation, seqI
     if (!count) return;
     const durations = [], poses = [], poseIndices = [], faceOpacities = [], faceColors = [];
     const unique = new Map();
+    let faceUvs;
     for (let frame = 0; frame < count; frame++) {
         durations.push(20 * (skeletal ? 1 : Math.max(1, sequence.frameLengths[frame])));
         const key = skeletal ? frame : sequence.frameIds[frame];
@@ -107,6 +108,15 @@ export async function loadOrdinaryLocTrack(builder, id, shape, orientation, seqI
             if (!model) return;
             const parts = model.sourceParts ?? [{faceCount: model.faceCount}];
             const pose = [], alphas = [], colors = [];
+            if (!faceUvs) {
+                let start = 0;
+                faceUvs = parts.map(({faceCount}) => {
+                    const end = start + faceCount * 6;
+                    const uvs = model.uvs?.subarray(start, end);
+                    start = end;
+                    return uvs;
+                });
+            }
             let face = 0;
             for (const part of parts) {
                 const count = part.vertices?.length ?? model.verticesCount;
@@ -133,7 +143,7 @@ export async function loadOrdinaryLocTrack(builder, id, shape, orientation, seqI
         poseIndices.push(unique.get(key));
     }
     const looping = sequence.frameStep > 0 && sequence.frameStep <= count;
-    return {seqId, seqRandomStart, modelIds, durations, poses, poseIndices, faceOpacities, faceColors,
+    return {seqId, seqRandomStart, modelIds, durations, poses, poseIndices, faceOpacities, faceColors, faceUvs,
         poseSpace: "oriented", looping, loopStart: looping ? count - sequence.frameStep : 0};
 }
 

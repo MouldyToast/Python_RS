@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { makeGeometry, resolveScenery } from "../web/scene_geometry.js";
+import { loadOrdinaryLocTrack } from "../web/render/loader/SdMapDataLoader.js";
+import { LocModelLoader } from "../web/rs/config/loctype/LocModelLoader.js";
+import { ModelData, renderMesh } from "../web/rs/model/ModelData.js";
 
 test("scenery worker keeps the placement index when decoding packed skeletal alpha poses", async t => {
     const mesh = {
@@ -126,5 +129,39 @@ test("mirrored scenery reverses winding and keeps UVs on their original vertices
         assert.deepEqual(Array.from(mirrored.slice(start, start + 3)),
             [regular[original], regular[original + 1], -1 - regular[original + 2]]);
         assert.deepEqual(mirrored.slice(start + 6, start + 9), regular.slice(original + 6, original + 9));
+    }
+});
+
+test("native mirrored animation submits the lit model's UVs in rendered face order", async () => {
+    function createModel() {
+        return Object.assign(new ModelData(), {
+            verticesCount: 3, usedVertexCount: 3, faceCount: 1,
+            verticesX: Int32Array.of(0, 128, 0), verticesY: Int32Array.of(0, 0, 0),
+            verticesZ: Int32Array.of(0, 0, 128),
+            indices1: Int32Array.of(0), indices2: Int32Array.of(1), indices3: Int32Array.of(2),
+            faceTextures: Int16Array.of(3), faceColors: Uint16Array.of(5400),
+        });
+    }
+    const type = {id: 1, models: {10: [1]}, isRotated: true};
+    const loader = new LocModelLoader({getModel: async () => createModel()}, {
+        seqTypeLoader: {get: async () => ({frameIds: [0], frameLengths: [1], frameStep: 1})},
+        seqFrameLoader: {load: async () => undefined},
+    });
+    const builder = {locTypeLoader: {init: async () => {}, load: () => type}, locModelLoader: loader};
+    const scene = {
+        planes: [{locations: []}],
+        models: {1: renderMesh(createModel())},
+        types: {1: {width: 1, length: 1, resize: [128, 128, 128], offset: [0, 0, 0],
+            recolor: {}, retexture: {}, mirror: true, seqId: 1}},
+    };
+    for (let rotation = 0; rotation < 4; rotation++) {
+        scene.planes[0].locations[0] = [1, 31, 31, 10, rotation, [1]];
+        const track = await loadOrdinaryLocTrack(builder, 1, 10, rotation, 1, true);
+        const poses = new Map([[rotation, {
+            oriented: true, prepared: true, vertices: track.poses[0], faceUvs: track.faceUvs,
+        }]]);
+        const {geometry} = makeGeometry(scene, 0, new Map([[3, 0]]), () => 0, 0, poses);
+        assert.deepEqual([6, 15, 24].flatMap(i => [geometry[i], geometry[i + 1]]),
+            [0, 0, 1, 0, 0, 1]);
     }
 });
