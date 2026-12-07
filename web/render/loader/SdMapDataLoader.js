@@ -144,7 +144,7 @@ export async function loadOrdinaryLocTrack(builder, id, shape, orientation, seqI
     }
     const looping = sequence.frameStep > 0 && sequence.frameStep <= count;
     return {seqId, seqRandomStart, modelIds, durations, poses, poseIndices, faceOpacities, faceColors, faceUvs,
-        poseSpace: "oriented", looping, loopStart: looping ? count - sequence.frameStep : 0};
+        looping, loopStart: looping ? count - sequence.frameStep : 0};
 }
 
 async function addLocAnimationFrames(sceneBuf, loader, entity, type, signal, smooth) {

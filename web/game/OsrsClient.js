@@ -83,12 +83,12 @@ export class OsrsClient {
         ]) : [];
         const hasNpcModel = npcTypeLoader && (id => npcTypeHasModel(npcTypeLoader.load(id)));
         await worker.initCache(indices, [], manifest.transparentTextureIds, groups);
-        const rendererAssets = indices && {
+        const rendererAssets = manifest.source === "cache" && indices ? {
             textureIds: indices[9][0], textureSize: 128,
             avatar: await worker.queueLoad("default-avatar", {}),
-        };
+        } : undefined;
         return {rendererAssets, spriteCache: this.getSpriteCache(manifest), configGroups: groups, animationIndices: indices, seqTypeLoader: sequences,
-            mapFileIndex: indices && new Dat2MapIndex(indices[5]),
+            mapFileIndex: manifest.source === "cache" && indices ? new Dat2MapIndex(indices[5]) : undefined,
             cacheAnimationLoaders: factory && {
                 seqFrameLoader: factory.getSeqFrameLoader(), skeletalSeqLoader: factory.getSkeletalSeqLoader(),
             }, hasNpcModel, npcTypeLoader};

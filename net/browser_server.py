@@ -698,7 +698,8 @@ class CacheScenes:
             **({} if worker else {"components": self.builder.underlay_components}))))
         self.instance_loc_types = lru_cache(maxsize=1)(lambda: encode(self._location_metadata[1]))
         self.loc_sizes = lru_cache(maxsize=1)(lambda: encode(self._location_metadata[0]))
-        self.live_index_data = lru_cache(maxsize=1)(lambda: encode(dict(self.cache_metadata, indices=self.animation_indices, binaryNames=self.binary_names, spriteNames=self.sprite_names)))
+        self.browser_indices = dict(indices=self.animation_indices, binaryNames=self.binary_names, spriteNames=self.sprite_names)
+        self.live_index_data = lru_cache(maxsize=1)(lambda: encode(dict(self.cache_metadata, **self.browser_indices)))
         self.animation_index_data = lru_cache(maxsize=1)(self._legacy_indices)
         self.npc_definition = lru_cache(maxsize=256)(self._npc_definition)
         self.actor_texture = lru_cache(maxsize=64)(self._actor_texture)
@@ -1350,7 +1351,7 @@ class CacheScenes:
         return response
 
 
-def handle_http(connection, request, scene_dir=None):
+def handle_http(connection, request, scene_dir=None, cache_scenes=None):
     try:
         path = urlsplit(request.path).path
     except ValueError:
@@ -1370,6 +1371,11 @@ def handle_http(connection, request, scene_dir=None):
         body = source.read_text(encoding="utf-8")
     except FileNotFoundError:
         return connection.respond(HTTPStatus.NOT_FOUND, "Not found.\n")
+    if (cache_scenes and path == "/scene/manifest.json" and
+            "indices" in parse_qs(urlsplit(request.path).query, keep_blank_values=True)):
+        manifest = json.loads(body)
+        manifest.update(cache_scenes.browser_indices)
+        body = json.dumps(manifest, separators=(",", ":"))
     response = connection.respond(HTTPStatus.OK, body)
     del response.headers["Content-Type"]
     response.headers["Content-Type"] = content_type
@@ -1425,10 +1431,10 @@ async def serve_browser(port, upstream_port, modulus, scene_dir=None, game=None,
             return await cache_scenes.respond_title_asset(connection, cache_scenes.title_sprite,
                                                          "p11_full" if archive == 13 else name, archive)
         if cache_scenes and path.startswith("/scene/"):
-            live_animation_asset = path.startswith(("/scene/npc/", "/scene/loc/", "/scene/player/"))
-            if scene_dir is None or live_animation_asset:
+            cache_asset = path.startswith(("/scene/cache/", "/scene/npc/", "/scene/loc/", "/scene/player/"))
+            if scene_dir is None or cache_asset:
                 return await cache_scenes.respond(connection, request)
-        return handle_http(connection, request, scene_dir)
+        return handle_http(connection, request, scene_dir, cache_scenes)
 
     origins = [f"http://localhost:{port}", f"http://127.0.0.1:{port}"]
     try:

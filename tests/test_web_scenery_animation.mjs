@@ -3,10 +3,11 @@ import test from "node:test";
 
 import { makeGeometry, resolveScenery } from "../web/scene_geometry.js";
 import { loadOrdinaryLocTrack } from "../web/render/loader/SdMapDataLoader.js";
+import { Dat2CacheLoaderFactory } from "../web/rs/cache/loader/Dat2CacheLoaderFactory.js";
 import { LocModelLoader } from "../web/rs/config/loctype/LocModelLoader.js";
 import { ModelData, renderMesh } from "../web/rs/model/ModelData.js";
 
-test("scenery worker keeps the placement index when decoding packed skeletal alpha poses", async t => {
+test("scenery worker keeps the placement index when submitting native alpha poses", async t => {
     const mesh = {
         vertices: [0, 0, 0, 128, 0, 0, 0, -128, 0],
         faces: [0, 1, 2, 0],
@@ -26,28 +27,23 @@ test("scenery worker keeps the placement index when decoding packed skeletal alp
         },
     };
     const rest = makeGeometry(scene, 0, new Map(), () => 0, 1);
-    const packed = Buffer.alloc(mesh.vertices.length * 4);
-    [35, 1, 17, 128, 0, 0, 0, -128, 0].forEach((value, index) => packed.writeFloatLE(value, index * 4));
-    const track = {
-        seqId: 478,
-        modelIds: [1],
-        durations: [120, 140],
-        poses: [[packed.toString("base64")]],
-        poseEncoding: "f32le",
-        poseSpace: "scenery-bind",
-        poseIndices: [0, 0],
-        faceOpacities: [[{ 0: 128 }]],
-        loopStart: 0,
-        looping: true,
-    };
-    t.mock.method(globalThis, "fetch", async url => {
-        assert.equal(url, "/scene/loc/2/10/animations.json?orientation=1");
-        return Response.json(track);
-    });
+    t.mock.method(Dat2CacheLoaderFactory.prototype, "getLocTypeLoader", () => ({
+        init: async () => {}, load: () => ({models: {10: [1]}, contourGroundType: 1}),
+    }));
+    t.mock.method(Dat2CacheLoaderFactory.prototype, "getSeqTypeLoader", () => ({
+        get: async () => ({frameIds: [7, 7], frameLengths: [6, 7], frameStep: 2}),
+    }));
+    t.mock.method(LocModelLoader.prototype, "getModelAnimated", async () => ({
+        verticesCount: 3, faceCount: 1, verticesX: [17, 0, 0], verticesY: [1, 0, -128],
+        verticesZ: [-35, -128, 0], faceAlphas: Int8Array.of(-128), faceColors: Uint16Array.of(0),
+    }));
     let message;
     globalThis.self = { postMessage: result => { message = result; } };
     t.after(() => { delete globalThis.self; });
     await import("../web/game/worker/RenderDataWorker.js");
+    await self.onmessage({data: {id: 0, operation: "initCache",
+        payload: {cache: {2: {}, 5: {}, 9: {}}, transparentTextureIds: []}}});
+    assert.ifError(message.error);
     await self.onmessage({ data: {
         id: 1,
         operation: "load",

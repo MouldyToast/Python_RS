@@ -57,17 +57,6 @@ function decodeActorTextures(textures = {}, size) {
 
 const actors = new Map();
 
-function decodePose(pose, encoding) {
-    if (encoding === undefined) return pose;
-    if (encoding !== "f32le") throw new Error("Unsupported skeletal pose encoding.");
-    return pose.map(values => {
-        const data = Uint8Array.from(atob(values), character => character.charCodeAt(0));
-        if (data.byteLength % 4) throw new Error("Invalid skeletal pose data.");
-        const view = new DataView(data.buffer);
-        return Float32Array.from({ length: data.byteLength / 4 }, (_, index) => view.getFloat32(index * 4, true));
-    });
-}
-
 let npcAnimLoader = new DynamicNpcAnimLoader();
 
 let npcModelLoader, squareModels;
@@ -118,20 +107,12 @@ async function buildNpcStaticModel(type, actor, textureSize, layers, transfer, s
 
 const sceneryTracks = new Map();
 
-function readSceneryTrack(id, shape, variantId, orientation, type, native) {
+function readSceneryTrack(id, shape, orientation, source) {
     const modelShape = shape === 11 ? 10 : shape >= 5 && shape <= 8 ? 4 : shape;
-    const [scaleX, , scaleZ] = type.resize;
-    const [offsetX, , offsetZ] = type.offset;
-    const basis = offsetX || offsetZ ? orientation : orientation & (scaleX === scaleZ ? 4 : 5);
-    const path = variantId === undefined ? `${id}/${modelShape}` : `${id}/${modelShape}/${variantId}`;
-    const key = native ? `native/${path}/${orientation}/${native.seqId}` : `${path}/animations.json${basis ? `?orientation=${basis}` : ""}`;
+    const key = [id, modelShape, orientation, source.seqId, source.seqRandomStart].join(",");
     if (sceneryTracks.has(key)) return sceneryTracks.get(key);
-    const request = (native ? loadOrdinaryLocTrack(workerState.sceneBuilder, variantId ?? id, modelShape,
-        orientation, native.seqId, native.seqRandomStart) : fetch(`/scene/loc/${key}`).then(response => {
-        if (response.status === 404) return null;
-        if (!response.ok) throw new Error("Scenery animation is unavailable.");
-        return response.json();
-    })).catch(error => {
+    const request = loadOrdinaryLocTrack(workerState.sceneBuilder, id, modelShape,
+        orientation, source.seqId, source.seqRandomStart).catch(error => {
         if (sceneryTracks.get(key) === request) sceneryTracks.delete(key);
         throw error;
     });
@@ -159,7 +140,8 @@ async function sceneryAnimations({ scene, level, layers, heights, locations, scr
     const tracks = [];
     const groups = new Map();
     const locTypes = workerState.sceneBuilder?.locTypeLoader;
-    if (locTypes) await locTypes.init();
+    if (!locTypes) return tracks;
+    await locTypes.init();
     const flat = () => 0;
     // The shader samples interpolated heights inside the square's six-tile border.
     // Enclose every corner contributing to any pose before frustum culling.
@@ -189,9 +171,7 @@ async function sceneryAnimations({ scene, level, layers, heights, locations, scr
         const orientations = sceneryOrientations(shape, angle);
         const source = ownSequence != null ? type : scene.types[baseId];
         const key = [baseId, tileX, tileZ, shape, angle, mapLevel, source.seqId].join(",");
-        const parent = scene.types[baseId] ?? type;
-        const vertexGround = locTypes ? locTypes.load(baseId)?.contourGroundType > 0 :
-            Boolean(parent.contourGround || parent.contourLimit);
+        const vertexGround = locTypes.load(baseId)?.contourGroundType > 0;
         const groundPlane = vertexGround ? mapLevel : undefined;
         const buildHeight = vertexGround ? flat : height;
         const groupKey = [id, shape, angle, source.seqId, vertexGround, ...models].join(",");
@@ -203,10 +183,7 @@ async function sceneryAnimations({ scene, level, layers, heights, locations, scr
             tracks.push({...group.track, ...range, bounds, offset, groundPlane, key, randomStart: source.seqRandomStart});
             continue;
         }
-        const native = workerState.sceneBuilder ? source : undefined;
-        const requestTrack = orientation => (ownSequence != null
-            ? readSceneryTrack(id, shape, undefined, orientation, type, native)
-            : readSceneryTrack(baseId, shape, id, orientation, type, native)).catch(() => null);
+        const requestTrack = orientation => readSceneryTrack(id, shape, orientation, source).catch(() => null);
         const track = await requestTrack(orientations[0]);
         if (!track || track.seqId !== (ownSequence ?? scene.types[baseId].seqId)) continue;
         const { durations, loopStart, looping, seqRandomStart } = track;
@@ -216,25 +193,19 @@ async function sceneryAnimations({ scene, level, layers, heights, locations, scr
             durations.some(duration => !Number.isFinite(duration) || duration <= 0) ||
             !Number.isInteger(loopStart) || loopStart < 0 || loopStart >= durations.length) continue;
 
-        const oriented = track.poseSpace === "oriented";
-        const prepared = oriented || track.poseSpace === "scenery-bind";
         const orientationTracks = await Promise.all(orientations.map((orientation, i) =>
-            prepared && i > 0 ? requestTrack(orientation) : track));
+            i === 0 ? track : requestTrack(orientation)));
         if (orientationTracks.some(other => !other || other.seqId !== track.seqId ||
-            other.poseSpace !== track.poseSpace || other.poses.length !== track.poses.length ||
+            other.poses.length !== track.poses.length ||
             models.length !== other.modelIds.length || models.some((model, i) => model !== other.modelIds[i]))) continue;
-        const poseBuffers = new Map();
-        const decoded = orientationTracks.map(other => {
-            if (!poseBuffers.has(other)) poseBuffers.set(other, other.poses.map(pose => decodePose(pose, other.poseEncoding)));
-            return poseBuffers.get(other);
-        });
+        const decoded = orientationTracks.map(other => other.poses);
         if (decoded.some(poses => poses.some(pose => pose.length !== models.length ||
             pose.some((vertices, i) => vertices.length !== scene.models[models[i]].vertices.length)))) continue;
 
         const rest = makeGeometry(scene, level, layers, buildHeight, index, null, transparentTextures, vertexGround);
         const frames = track.poses.map((_, poseIndex) => {
             const poses = new Map(orientations.map((orientation, i) => [orientation, {
-                prepared, oriented, vertices: decoded[i][poseIndex], faceColors: orientationTracks[i].faceColors?.[poseIndex],
+                prepared: true, oriented: true, vertices: decoded[i][poseIndex], faceColors: orientationTracks[i].faceColors?.[poseIndex],
                 faceOpacities: orientationTracks[i].faceOpacities?.[poseIndex],
                 faceUvs: orientationTracks[i].faceUvs,
             }]));
