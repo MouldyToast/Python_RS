@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createTerrainCache, terrainCacheKey } from "../web/terrain_cache.js";
+import { cacheKey, createMapSquareCache, terrainCacheKey } from "../web/game/worker/MapSquareCache.js";
 
 test("terrain cache keys track mesh inputs and canonicalize map ordering", async () => {
     const input = {
@@ -26,7 +26,16 @@ test("terrain cache keys track mesh inputs and canonicalize map ordering", async
 });
 
 test("terrain cache is optional when IndexedDB is unavailable", async () => {
-    const cache = createTerrainCache(null);
+    const cache = createMapSquareCache(null);
     assert.equal(await cache.get("square"), undefined);
     await cache.put("square", { geometry: new Float32Array([1, 2, 3]) });
+});
+
+test("only ordinary cache 2777 squares use the coordinate key", () => {
+    assert.equal(cacheKey({square: [50, 50]}), "square:243:2777:v1:50,50");
+    assert.notEqual(cacheKey({square: [50, 50]}), cacheKey({square: [50, 51]}));
+    for (const input of [{url: "/scene/export.json"}, {square: [50, 50], embedTextures: true},
+        {square: [50, 256]}, {square: [50, 50.5]}, {square: "50"}]) {
+        assert.equal(cacheKey(input), undefined);
+    }
 });

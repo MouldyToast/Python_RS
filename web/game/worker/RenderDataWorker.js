@@ -12,7 +12,7 @@ import { DynamicNpcAnimLoader } from "../../render/npc/DynamicNpcAnimLoader.js";
 import { SceneBuffer, buildNpcGeometry, indexTerrain } from "../../render/buffer/SceneBuffer.js";
 import { SCENE_BORDER_SIZE, loadOrdinaryLocTrack, SdMapDataLoader, instanceTerrainSquares, squareNpcInstances, loadHeightMapTextureData } from "../../render/loader/SdMapDataLoader.js";
 import { makeGeometry, sceneryOrientations, squareHeight } from "../../scene_geometry.js";
-import { createTerrainCache, terrainCacheKey } from "../../terrain_cache.js";
+import { cacheKey, createMapSquareCache, terrainCacheKey } from "./MapSquareCache.js";
 
 function textureLevels(data, size) {
     // Mip preparation mutates and transfers its input. Keep the cached layer reusable.
@@ -227,7 +227,7 @@ async function sceneryAnimations({ scene, level, layers, heights, locations, scr
 
 const mapBuilds = new Map();
 
-const terrainCache = createTerrainCache();
+const mapSquareCache = createMapSquareCache();
 
 let npcInstances;
 const mapDataLoader = new SdMapDataLoader();
@@ -296,7 +296,7 @@ export const renderDataWorker = {
             let key;
             try {
                 key = await terrainCacheKey(payload);
-                result = await terrainCache.get(key);
+                result = await mapSquareCache.get(key);
             } catch {
                 // Storage is optional. Build the square normally on cache errors.
             }
@@ -307,7 +307,7 @@ export const renderDataWorker = {
                 result.scrollBounds = scrollingGeometryBounds(result.geometry, scrollingLayers);
                 indexTerrain(result);
                 if (key) {
-                    try { await terrainCache.put(key, result); } catch {}
+                    try { await mapSquareCache.put(key, result); } catch {}
                 }
             }
             const { heightMapSquares } = payload;
@@ -383,8 +383,14 @@ export const renderDataWorker = {
             if (!model.animated) actors.delete(payload.actor);
         } else if (operation === "square") {
             const { url, required } = payload;
+            const key = workerState.sceneBuilder && cacheKey(payload);
 
             try {
+                if (key) {
+                    try { result = await mapSquareCache.get(key); } catch {}
+                    signal.throwIfAborted();
+                    if (result) return {result, transfer};
+                }
                 if (payload.square) {
                     result = await mapDataLoader.load(workerState, {mapX: payload.square[0], mapY: payload.square[1]}, signal);
                 } else {
@@ -454,6 +460,9 @@ export const renderDataWorker = {
                         Object.assign(result, payload.embedTextures ? await loadMaterials(ids) : await textureLoader.squareMaterials(ids));
                         delete result.sourceTextureIds;
                     }
+                }
+                if (key && result && !signal.aborted) {
+                    try { await mapSquareCache.put(key, result); } catch {}
                 }
                 if (signal.aborted) return;
             } catch (error) {

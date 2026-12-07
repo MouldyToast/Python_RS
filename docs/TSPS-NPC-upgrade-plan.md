@@ -66,6 +66,12 @@ login resizing and drew the damage sprite, health bar and digit from the
 cache with an exported map attached. The Python title and combat overlay
 asset routes are retired. [TSPS login asset loader](https://github.com/RSPSApp/tsps/blob/50f1ef12fb128611b8d75fec26337095021cef22/client/game/login/renderer/assets.ts) · [TSPS hitsplat sprites](https://github.com/RSPSApp/tsps/blob/50f1ef12fb128611b8d75fec26337095021cef22/client/ui/devoverlay/HitsplatOverlay.ts)
 
+Ordinary cache-2777 squares check the worker's `MapSquareCache` in IndexedDB
+before requesting and decoding DAT2 groups. A miss saves the complete decoded
+square, including all loc variants. The geometry cache still keys its entries
+on the resolved scenery, plane, texture layers, and neighboring heights.
+[TSPS map-square cache](https://github.com/RSPSApp/tsps/blob/50f1ef12fb128611b8d75fec26337095021cef22/client/game/worker/MapSquareCache.ts)
+
 - [ ] Compare phased loading in `OsrsClient.initCache`, sparse DAT2/JS5 retries, chunk distribution and persistence. Check asset availability before sign-in and on cold first use.
 - [ ] Trace worker job ownership, invalidation and cancellation for custom definitions, items, models, custom and sampled animations, minimap, world-map tiles and sprite/texture export.
-- [ ] Check pending-square reuse across grid generations, square-cache keys, instance refresh on cache hits, server scene-base grids, far-only detail, instance grids and separate indexed geometry sources. Coordinate view-distance changes with the terrain plan.
+- [ ] Check pending-square reuse across grid generations, instance refresh on cache hits, server scene-base grids, far-only detail, instance grids and separate indexed geometry sources. Coordinate view-distance changes with the terrain plan.

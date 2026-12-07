@@ -1,17 +1,26 @@
 // Bump the format when the worker's geometry or lighting output changes.
-const CACHE_VERSION = 26;
+const TERRAIN_FORMAT = 26;
+// Bump when decoded ordinary squares or their worker inputs change.
+const CACHE_FORMAT = 1;
 const MAX_BYTES = 256 * 1024 * 1024;
 const encoder = new TextEncoder();
 
 export async function terrainCacheKey({ scene, level, layers, heights, scrollingLayers }) {
     const input = JSON.stringify([
-        CACHE_VERSION, scene, level,
+        TERRAIN_FORMAT, scene, level,
         [...layers].sort(([a], [b]) => a - b),
         [...heights].sort(([a], [b]) => a.localeCompare(b)),
         [...scrollingLayers].sort((a, b) => a - b),
     ]);
     const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(input)));
     return Array.from(hash, byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
+// Ordinary squares contain all loc variants. The renderer applies live vars later.
+export function cacheKey({ square, embedTextures }) {
+    if (embedTextures || !Array.isArray(square) || square.length !== 2 ||
+        !square.every(coord => Number.isInteger(coord) && coord >= 0 && coord <= 255)) return;
+    return `square:243:2777:v${CACHE_FORMAT}:${square.join(",")}`;
 }
 
 function requestResult(request) {
@@ -21,7 +30,7 @@ function requestResult(request) {
     });
 }
 
-export function createTerrainCache(storage = globalThis.indexedDB, maxBytes = MAX_BYTES) {
+export function createMapSquareCache(storage = globalThis.indexedDB, maxBytes = MAX_BYTES) {
     let opening;
     function open() {
         if (!storage) return Promise.resolve();
@@ -57,11 +66,13 @@ export function createTerrainCache(storage = globalThis.indexedDB, maxBytes = MA
             return result?.mesh;
         },
         async put(key, mesh) {
-            const { geometry, terrainVertices, floor, indices, ...metadata } = mesh;
-            const bytes = geometry.byteLength + (terrainVertices?.byteLength ?? 0) + (floor?.byteLength ?? 0) + (indices?.byteLength ?? 0) + encoder.encode(JSON.stringify(metadata)).byteLength;
-            if (bytes > maxBytes) return;
             const db = await open();
             if (!db) return;
+            const { geometry, terrainVertices, floor, indices, ...metadata } = mesh;
+            const bytes = (geometry?.byteLength ?? 0) + (terrainVertices?.byteLength ?? 0) +
+                (floor?.byteLength ?? 0) + (indices?.byteLength ?? 0) +
+                encoder.encode(JSON.stringify(metadata)).byteLength;
+            if (bytes > maxBytes) return;
             const tx = db.transaction(["meshes", "sizes"], "readwrite");
             const meshes = tx.objectStore("meshes"), sizes = tx.objectStore("sizes");
             const entries = (await requestResult(sizes.getAll()))
@@ -75,7 +86,11 @@ export function createTerrainCache(storage = globalThis.indexedDB, maxBytes = MA
             }
             meshes.put({ mesh, usage: { bytes } }, key);
             sizes.put({ key, bytes, used: Date.now() });
-            // put() clones the mesh before the worker transfers its buffers.
+            // put() clones the data before the worker transfers its buffers.
+            await new Promise((resolve, reject) => {
+                tx.oncomplete = resolve;
+                tx.onabort = () => reject(tx.error);
+            });
         },
     };
 }
