@@ -232,13 +232,15 @@ test("Scene.light visits tile order, hides same-plane seam faces and retains upp
 test("instance loader resolves the observer's multiloc and preserves sequence provenance", async () => {
     const { ArchiveLocTypeLoader } = await import("../web/rs/config/loctype/LocTypeLoader.js");
     const { LocEntity } = await import("../web/rs/scene/entity/LocEntity.js");
-    const types = new ArchiveLocTypeLoader();
-    types.types = {
-        // Cache 2777 maps varbit 607 to two variants with no sequence of their own.
-        34813: {transformVarbit: 607, transforms: [28914, 29090, -1], seqId: 2714},
-        10: {transformVarp: 12, transforms: [-1, 11], seqId: 20},
-        11: {seqId: 21, seqRandomStart: false},
-    };
+    const files = new Map([
+        // Varbit 607 selects 28914 or 29090. Both inherit sequence 2714.
+        [34813, Uint8Array.of(77, 2, 95, 255, 255, 1, 112, 242, 113, 162, 24, 10, 154, 0)],
+        [28914, Uint8Array.of(0)], [29090, Uint8Array.of(0)], [23131, Uint8Array.of(0)],
+        [10, Uint8Array.of(92, 255, 255, 0, 12, 0, 11, 0, 255, 255, 24, 0, 20, 0)],
+        [11, Uint8Array.of(24, 0, 21, 89, 0)],
+    ]);
+    const types = new ArchiveLocTypeLoader({getArchive: async () => files});
+    await types.init();
     const resolve = async (id, seqOverride, sceneryVars) => {
         const parent = types.load(id);
         const scene = {locations: [{models: [new LocEntity(id, 10, 2, 1, 3, 4,
@@ -268,14 +270,16 @@ test("resolved rest models use the selected gate, parent footprint and map heigh
     const {ArchiveLocTypeLoader} = await import("../web/rs/config/loctype/LocTypeLoader.js");
     const {LocEntity} = await import("../web/rs/scene/entity/LocEntity.js");
     const {addLocEntities} = await import("../web/render/loader/SdMapDataLoader.js");
-    const loader = new ArchiveLocTypeLoader();
-    loader.types = {
-        44598: {transformVarp: 273, transforms: [44052,44050], sizeX: 2},
-        44052: {name: "Gate", models: {0:[1509]}, sizeX: 5},
-        44050: {actions: ["Open"], models: {0:[1509]}},
-        1: {transformVarp: 1, transforms: [2,-1]}, 2: {models: {0:[42]}},
-        3: {name: "Gate", models: {0:[42]}, seqId: 52},
-    };
+    const files = new Map([
+        [44598, Uint8Array.of(92, 255, 255, 1, 17, 172, 18, 0, 172, 20, 14, 2, 0)],
+        [44052, Uint8Array.of(2, ...new TextEncoder().encode("Gate"), 0, 1, 1, 5, 229, 0, 14, 5, 0)],
+        [44050, Uint8Array.of(30, ...new TextEncoder().encode("Open"), 0, 1, 1, 5, 229, 0, 0)],
+        [1, Uint8Array.of(77, 255, 255, 0, 1, 0, 0, 2, 0)],
+        [2, Uint8Array.of(1, 1, 0, 42, 0, 0)],
+        [3, Uint8Array.of(2, ...new TextEncoder().encode("Gate"), 0, 1, 1, 0, 42, 0, 24, 0, 52, 0)],
+    ]);
+    const loader = new ArchiveLocTypeLoader({getArchive: async () => files});
+    await loader.init();
     const scene = new Scene(4,16,16);
     for (let x = 0; x <= 16; x++) scene.tileHeights[1][x].fill(-x * 8);
     const entities = [44598,1,3].map(id => new LocEntity(id,0,0,1,4,5,id === 3 ? 52 : -1,true));

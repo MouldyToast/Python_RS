@@ -1,13 +1,12 @@
 const locText = new TextDecoder("windows-1252");
 
 export class LocType {
-    constructor(id, fields) {
+    constructor(id) {
         this.id = id;
         this.sizeX = this.sizeY = 1;
         this.seqId = this.transformVarbit = this.transformVarp = -1;
         this.seqRandomStart = true;
         this.clipped = true;
-        Object.assign(this, fields);
     }
 
     decodeOpcode(op, b) {
