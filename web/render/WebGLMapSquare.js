@@ -64,6 +64,7 @@ export class WebGLMapSquare {
         this.translucentLocations = data.translucentLocations;
         this.scrollBounds = data.scrollBounds;
         this.sceneryAnimations = [];
+        this.opaqueRanges = [[this.terrainEnd, this.opaqueEnd - this.terrainEnd]];
         this.locBuffers = new Map();
         this.locTracks = [];
         this.sceneryStarts = new Map(data.animatedLocations.length ? existing?.sceneryStarts : undefined);
@@ -90,7 +91,47 @@ export class WebGLMapSquare {
         }
     }
 
+    installSceneryAnimations(tracks) {
+        const ranges = [];
+        const alphaStarts = new Set();
+        const buffers = [];
+        let start = this.terrainEnd;
+        let bytes = 0;
+        try {
+            for (const track of tracks) {
+                if (track.opaqueCount) {
+                    if (track.opaqueStart > start) ranges.push([start, track.opaqueStart - start]);
+                    start = track.opaqueStart + track.opaqueCount;
+                }
+                if (track.translucentCount) alphaStarts.add(track.translucentStart);
+                const frames = [...track.frames, track.rest];
+                const ends = [...track.frameOpaqueEnds, track.restOpaqueEnd];
+                const packed = new Float32Array(frames.reduce((sum, frame) => sum + frame.length, 0));
+                let offset = 0;
+                track.frames = frames.map((frame, i) => {
+                    packed.set(frame, offset);
+                    const range = [[offset, ends[i]], [offset + ends[i], frame.length - ends[i]]];
+                    offset += frame.length;
+                    return range;
+                });
+                delete track.rest;
+                track.buffer = this.host.createBuffer(packed);
+                buffers.push(track.buffer);
+                bytes += packed.byteLength;
+            }
+        } catch (error) {
+            for (const buffer of buffers) this.host.releaseBuffer(buffer);
+            throw error;
+        }
+        if (start < this.opaqueEnd) ranges.push([start, this.opaqueEnd - start]);
+        this.opaqueRanges = ranges;
+        this.translucentLocations = this.translucentLocations.filter(range => !alphaStarts.has(range.start));
+        this.sceneryAnimations = tracks;
+        return bytes;
+    }
+
     delete(replacement) {
+        for (const track of this.sceneryAnimations) this.host.releaseBuffer(track.buffer);
         for (const buffer of this.locBuffers.values()) this.host.releaseBuffer(buffer);
         if (this.indexBuffer) this.host.gl.deleteBuffer(this.indexBuffer);
         if (this.terrainBuffer) this.host.releaseBuffer(this.terrainBuffer);

@@ -670,11 +670,8 @@ function drawScene(canvas, center, assets, position, readSquare, signal, worker,
                 void worker.queueLoad("scenery-animations", { scene: animationScene, level, layers: nextLayers, heights,
                     locations: animatedLocations, scrollingLayers }, signal).then(tracks => {
                     if (signal.aborted || terrain.get(key) !== square) return;
-                    const animationBytes = tracks.reduce((bytes, track) =>
-                        bytes + track.rest.byteLength + track.frames.reduce((sum, frame) => sum + frame.byteLength, 0), 0);
-                    mapManager.addMeshBytes(key, square, animationBytes);
                     const now = performance.now();
-                    square.sceneryAnimations = tracks.map(track => {
+                    const animations = tracks.map(track => {
                         const previousStart = square.sceneryStarts.get(track.key);
                         const timeline = animationTrack(track.durations, track.loopStart, null, []);
                         let phase = 0;
@@ -683,8 +680,10 @@ function drawScene(canvas, center, assets, position, readSquare, signal, worker,
                             phase = track.durations.slice(0, index).reduce((sum, duration) => sum + duration, 0) +
                                 Math.random() * track.durations[index];
                         }
-                        return { ...track, timeline, started: previousStart ?? now - phase, shown: -1 };
+                        return { ...track, timeline, started: previousStart ?? now - phase };
                     });
+                    const bytes = square.installSceneryAnimations(animations);
+                    mapManager.addMeshBytes(key, square, bytes);
                     square.sceneryStarts = new Map(square.sceneryAnimations.map(track => [track.key, track.started]));
                     for (const { bounds, usesScrollingTexture } of tracks) {
                         if (usesScrollingTexture && !square.scrollBounds) square.scrollBounds = structuredClone(bounds);
@@ -1131,22 +1130,22 @@ function drawScene(canvas, center, assets, position, readSquare, signal, worker,
                 const pose = active ? samplePose(track.timeline, elapsed) : null;
                 const index = pose?.index ?? -1;
                 if (pose) nextSceneryFrame = Math.min(nextSceneryFrame, now + pose.remaining);
-                if (index === track.shown) continue;
-                const data = index === -1 ? track.rest : track.frames[track.poseIndices[index]];
-                gl.bindBuffer(gl.ARRAY_BUFFER, square.buffer);
-                const stride = Float32Array.BYTES_PER_ELEMENT;
-                if (track.opaqueCount) gl.bufferSubData(gl.ARRAY_BUFFER, track.opaqueStart * stride,
-                    data, 0, track.opaqueCount);
-                if (track.translucentCount) gl.bufferSubData(gl.ARRAY_BUFFER,
-                    (square.opaqueEnd + track.translucentStart) * stride, data, track.opaqueCount,
-                    track.translucentCount);
-                track.shown = index;
+                const frame = track.frames[index < 0 ? track.frames.length - 1 : track.poseIndices[index]];
+                const [[first, count], [alphaFirst, alphaCount]] = frame;
+                gl.uniform3f(offsetUniform, offsetX, 0, offsetZ);
+                if (count) drawBuffer(track.buffer, count, first);
+                if (alphaCount) {
+                    const center = track.bounds.min.map((v, axis) => (v + track.bounds.max[axis]) / 2);
+                    translucentDraws.push({buffer: track.buffer, offsetX, offsetZ, start: alphaFirst, count: alphaCount,
+                        depth: view.matrix[3] * (offsetX + center[0]) + view.matrix[7] * center[1] +
+                            view.matrix[11] * (offsetZ + center[2])});
+                }
             }
             gl.uniform3f(offsetUniform, offsetX, 0, offsetZ);
             gl.bindVertexArray(layouts.get(square.terrainBuffer));
             if (square.indexCount) gl.drawElements(gl.TRIANGLES, square.indexCount, gl.UNSIGNED_INT, 0);
-            if (square.opaqueEnd > square.terrainEnd) {
-                drawBuffer(square.buffer, square.opaqueEnd - square.terrainEnd, square.terrainEnd);
+            for (const [start, count] of square.opaqueRanges) {
+                if (count) drawBuffer(square.buffer, count, start);
             }
             for (const { start, count, center: [cx, cy, cz] } of square.translucentLocations) {
                 // Clip W is the depth along the camera's forward axis. Its translation

@@ -160,7 +160,7 @@ async function sceneryAnimations({ scene, level, layers, heights, locations, scr
     const height = (u, v, mapLevel = level) => squareHeight(heights, mapLevel, x + u, z + v, scene);
     const tracks = [];
     for (const range of locations) {
-        const { index, opaqueCount, translucentCount } = range;
+        const { index } = range;
         const [id, tileX, tileZ, shape, angle, models, baseId = id, mapLevel = level] = scene.planes[level].locations[index];
         const type = scene.types[id];
         const ownSequence = type.seqId;
@@ -194,16 +194,14 @@ async function sceneryAnimations({ scene, level, layers, heights, locations, scr
         if (decoded.some(poses => poses.some(pose => pose.length !== models.length ||
             pose.some((vertices, i) => vertices.length !== scene.models[models[i]].vertices.length)))) continue;
 
-        const rest = makeGeometry(scene, level, layers, height, index);
+        const rest = makeGeometry(scene, level, layers, height, index, null, transparentTextures);
         const frames = track.poses.map((_, poseIndex) => {
             const poses = new Map(orientations.map((orientation, i) => [orientation, {
                 prepared, oriented, vertices: decoded[i][poseIndex], faceColors: orientationTracks[i].faceColors?.[poseIndex],
                 faceOpacities: orientationTracks[i].faceOpacities?.[poseIndex],
             }]));
-            return makeGeometry(scene, level, layers, height, index, poses);
+            return makeGeometry(scene, level, layers, height, index, poses, transparentTextures);
         });
-        if (frames.some(frame => frame.opaqueEnd !== opaqueCount ||
-            frame.geometry.length !== opaqueCount + translucentCount)) continue;
         // Every pose, including the static fallback, must remain visible at the frustum edge.
         const bounds = rest.bounds;
         for (const frame of frames) {
@@ -213,7 +211,8 @@ async function sceneryAnimations({ scene, level, layers, heights, locations, scr
             }
         }
         tracks.push({ ...range, durations, loopStart, looping, poseIndices, randomStart: seqRandomStart, bounds,
-            rest: rest.geometry, usesScrollingTexture: scrollingGeometryBounds(rest.geometry, scrollingLayers) !== null,
+            rest: rest.geometry, restOpaqueEnd: rest.opaqueEnd, frameOpaqueEnds: frames.map(frame => frame.opaqueEnd),
+            usesScrollingTexture: scrollingGeometryBounds(rest.geometry, scrollingLayers) !== null,
             key: `${baseId},${tileX},${tileZ},${shape},${angle},${mapLevel},${track.seqId}`,
             frames: frames.map(frame => frame.geometry) });
     }

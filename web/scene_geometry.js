@@ -86,7 +86,7 @@ export function sceneryOrientations(shape, angle) {
     }
 }
 
-export function makeGeometry(scene, level, layers, height, onlyPlacement = null, animationPoses = null) {
+export function makeGeometry(scene, level, layers, height, onlyPlacement = null, animationPoses = null, transparentTextures) {
     const { locations } = scene.planes[level];
     const vertices = [];
     const cornerSamplers = new Map();
@@ -279,17 +279,14 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null,
         const doubleSided = shape >= 12 && shape <= 21;
         const opaqueStart = vertices.length;
         const translucentStart = translucentVertices.length;
+        const translucentFaces = [];
         for (const { mesh, restMesh, points, restPoints, mirrored, lighting, contouredY, hidden } of parts) {
-            const translucentFaces = [];
             // TSPS ModelData.mirror swaps the first and third face indices after reflecting Z.
             const vertexOrder = mirrored ? [2, 1, 0] : [0, 1, 2];
             for (let i = 0; i < mesh.faces.length; i += 4) {
                 if (mesh.hiddenFaces?.[i / 4] || hidden?.has(i / 4)) continue;
                 const priority = mesh.facePriorities?.[i / 4] ?? 0;
                 const opacity = mesh.faceOpacities?.[i / 4] ?? 255;
-                // Animated alpha faces keep their buffer range even at full opacity.
-                const translucent = opacity < 255 || (animated && mesh.hasFaceSkins);
-                const faceVertices = translucent ? [] : vertices;
                 const a = mesh.faces[i] * 3, b = mesh.faces[i + 1] * 3, c = mesh.faces[i + 2] * 3;
                 const color = mesh.faces[i + 3];
                 const packed = mesh.posedColors ? mesh.posedColors[i / 4] & 0xffff : type.recolor[color] ?? color;
@@ -297,6 +294,9 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null,
                 const constantShade = color === 128 && restMesh.faceOpacities?.[i / 4] === 2;
                 const material = mesh.materials[i / 4];
                 const textureId = material && (type.retexture[material[0]] ?? material[0]);
+                const translucent = opacity < 255 || (transparentTextures
+                    ? transparentTextures.has(textureId) : animated && mesh.hasFaceSkins);
+                const faceVertices = translucent ? [] : vertices;
                 const layer = layers.get(textureId) ?? -1;
                 const face = [a, b, c];
                 const uvs = layer < 0 ? [[0, 0], [0, 0], [0, 0]] :
@@ -322,9 +322,9 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null,
                 }
                 if (translucent) translucentFaces.push({ priority, vertices: faceVertices });
             }
-            translucentFaces.sort((a, b) => a.priority - b.priority);
-            for (const face of translucentFaces) translucentVertices.push(...face.vertices);
         }
+        translucentFaces.sort((a, b) => a.priority - b.priority);
+        for (const face of translucentFaces) translucentVertices.push(...face.vertices);
         const count = translucentVertices.length - translucentStart;
         if (onlyPlacement === null && animated && (vertices.length > opaqueStart || count)) {
             animatedLocations.push({ index, opaqueStart, opaqueCount: vertices.length - opaqueStart,

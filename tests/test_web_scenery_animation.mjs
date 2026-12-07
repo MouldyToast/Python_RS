@@ -55,6 +55,8 @@ test("scenery worker keeps the placement index when decoding packed skeletal alp
         },
     } } });
     const [animation] = message.result;
+    assert.equal(animation.restOpaqueEnd, 27);
+    assert.deepEqual(animation.frameOpaqueEnds, [0]);
     assert.equal(animation.index, 1);
     assert.deepEqual(animation.poseIndices, [0, 0]);
     assert.equal(animation.frames.length, 1);

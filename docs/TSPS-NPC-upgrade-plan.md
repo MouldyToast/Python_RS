@@ -10,7 +10,7 @@ Use revision **243** and cache **2777**. Follow the caller, callee and execution
 
 ## Instance scenery and scene updates
 
-- [ ] Replace ordinary animated placement buffers with TSPS per-frame opaque and alpha draw ranges. Preserve merged-model vertex and face order, UVs and priority sorting.
+- [ ] Share ordinary animated model frames across placements using the TSPS indexed SceneBuffer and placement transforms. Verify textured UVs and ground contours across orientations.
 
 - [ ] Extend static submission beyond opaque, untextured shape 10. Cover textured and translucent batches, other shapes, wall offsets and bridge visibility.
 - [ ] Finish textured animated scenery groups, including UVs. Verify texture coordinates and playback across instance replacement.

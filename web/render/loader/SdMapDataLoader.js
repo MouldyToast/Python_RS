@@ -122,7 +122,7 @@ export async function loadOrdinaryLocTrack(builder, id, shape, orientation, seqI
                 const end = face + part.faceCount;
                 colors.push(model.faceColors.subarray(face, end));
                 alphas.push(model.faceAlphas && Uint8Array.from(model.faceAlphas.subarray(face, end),
-                    alpha => Math.min(255, 256 - (alpha & 255))));
+                    alpha => Math.min(255, 256 - (alpha === -1 ? 253 : alpha & 255))));
                 face = end;
             }
             unique.set(key, poses.length);

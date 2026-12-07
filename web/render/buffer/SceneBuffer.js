@@ -291,7 +291,7 @@ export class SceneBuffer {
 }
 
 // Keep the expanded floor for ray picking. Only unique terrain vertices are uploaded.
-// Scenery stays contiguous because its animation tracks write vertex ranges in place.
+// Scenery offsets below are relative to the remaining placement buffer.
 export function indexTerrain(mesh) {
     const floor = mesh.geometry.slice(0, mesh.terrainEnd);
     const indices = new Uint32Array(floor.length / 9);
