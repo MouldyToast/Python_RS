@@ -86,7 +86,7 @@ export function sceneryOrientations(shape, angle) {
     }
 }
 
-export function makeGeometry(scene, level, layers, height, onlyPlacement = null, animationPoses = null, transparentTextures) {
+export function makeGeometry(scene, level, layers, height, onlyPlacement = null, animationPoses = null, transparentTextures, vertexGround = false) {
     const { locations } = scene.planes[level];
     const vertices = [];
     const cornerSamplers = new Map();
@@ -141,7 +141,7 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null,
             cornerHeight(x, z + 1) + cornerHeight(x + 1, z + 1)) / 4) - base * 128 : 0;
         const [scaleX, scaleY, scaleZ] = type.resize;
         const [offsetX, offsetY, offsetZ] = type.offset;
-        const contourLimit = type.contourLimit ?? 0;
+        const contourLimit = vertexGround ? 0 : type.contourLimit ?? 0;
         for (const orientation of sceneryOrientations(shape, angle)) {
             const pose = animationPoses?.get(orientation);
             let minModelY = 0;
@@ -202,7 +202,7 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null,
                 const points = pose ? placeVertices(pose.vertices[modelIndex], pose.prepared) : placeVertices(mesh.vertices);
                 const restPoints = pose ? placeVertices(restMesh.vertices) : points;
                 const lighting = sceneryModelLights(restMesh, restPoints, mirrored, type.ambient, type.contrast, shared);
-                const contouredY = type.contourGround || contourLimit ? new Float64Array(points.length / 3) : null;
+                const contouredY = !vertexGround && (type.contourGround || contourLimit) ? new Float64Array(points.length / 3) : null;
                 if (contouredY) {
                     for (let i = 0; i < points.length; i += 3) {
                         contouredY[i / 3] = points[i + 1];

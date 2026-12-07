@@ -12,7 +12,7 @@ import { PlayerModelLoader } from "../../rs/config/player/PlayerModelLoader.js";
 import { NpcModelLoader } from "../../rs/config/npctype/NpcModelLoader.js";
 import { DynamicNpcAnimLoader } from "../../render/npc/DynamicNpcAnimLoader.js";
 import { SceneBuffer, buildNpcGeometry, indexTerrain } from "../../render/buffer/SceneBuffer.js";
-import { loadOrdinaryLocTrack, SdMapDataLoader, instanceTerrainSquares, squareNpcInstances, loadHeightMapTextureData } from "../../render/loader/SdMapDataLoader.js";
+import { SCENE_BORDER_SIZE, loadOrdinaryLocTrack, SdMapDataLoader, instanceTerrainSquares, squareNpcInstances, loadHeightMapTextureData } from "../../render/loader/SdMapDataLoader.js";
 import { makeGeometry, sceneryOrientations, squareHeight } from "../../scene_geometry.js";
 import { createTerrainCache, terrainCacheKey } from "../../terrain_cache.js";
 
@@ -160,6 +160,29 @@ async function sceneryAnimations({ scene, level, layers, heights, locations, scr
     const height = (u, v, mapLevel = level) => squareHeight(heights, mapLevel, x + u, z + v, scene);
     const tracks = [];
     const groups = new Map();
+    const locTypes = workerState.sceneBuilder?.locTypeLoader;
+    if (locTypes) await locTypes.init();
+    const flat = () => 0;
+    // The shader samples interpolated heights inside the square's six-tile border.
+    // Enclose every corner contributing to any pose before frustum culling.
+    function placedBounds(model, offset, plane) {
+        const min = model.min.map((v, axis) => v + offset[axis]);
+        const max = model.max.map((v, axis) => v + offset[axis]);
+        if (plane !== undefined) {
+            let low = Infinity, high = -Infinity;
+            const clampTile = v => Math.max(-SCENE_BORDER_SIZE, Math.min(63 + SCENE_BORDER_SIZE, v));
+            for (let u = clampTile(Math.floor(min[0] + 32)); u <= clampTile(Math.ceil(max[0] + 32)); u++) {
+                for (let v = clampTile(Math.floor(min[2] + 32)); v <= clampTile(Math.ceil(max[2] + 32)); v++) {
+                    const h = Math.trunc(height(u, v, plane) * 16) / 16;
+                    low = Math.min(low, h);
+                    high = Math.max(high, h);
+                }
+            }
+            min[1] += low;
+            max[1] += high;
+        }
+        return {min, max};
+    }
     for (const range of locations) {
         const { index } = range;
         const [id, tileX, tileZ, shape, angle, models, baseId = id, mapLevel = level] = scene.planes[level].locations[index];
@@ -168,18 +191,18 @@ async function sceneryAnimations({ scene, level, layers, heights, locations, scr
         const orientations = sceneryOrientations(shape, angle);
         const source = ownSequence != null ? type : scene.types[baseId];
         const key = [baseId, tileX, tileZ, shape, angle, mapLevel, source.seqId].join(",");
-        // Ground contours bake tile-specific heights into individual vertices.
-        const groupKey = !type.contourGround && !type.contourLimit
-            ? [id, shape, angle, source.seqId, ...models].join(",") : undefined;
+        const parent = scene.types[baseId] ?? type;
+        const vertexGround = locTypes ? locTypes.load(baseId)?.contourGroundType > 0 :
+            Boolean(parent.contourGround || parent.contourLimit);
+        const groundPlane = vertexGround ? mapLevel : undefined;
+        const buildHeight = vertexGround ? flat : height;
+        const groupKey = [id, shape, angle, source.seqId, vertexGround, ...models].join(",");
         const group = groups.get(groupKey);
         if (group) {
-            const rest = makeGeometry(scene, level, layers, height, index, null, transparentTextures);
+            const rest = makeGeometry(scene, level, layers, buildHeight, index, null, transparentTextures, vertexGround);
             const offset = rest.bounds.min.map((value, axis) => value - group.origin[axis]);
-            const bounds = {};
-            for (const end of ["min", "max"]) {
-                bounds[end] = group.track.bounds[end].map((value, axis) => value + offset[axis]);
-            }
-            tracks.push({...group.track, ...range, bounds, offset, key, randomStart: source.seqRandomStart});
+            const bounds = placedBounds(group.bounds, offset, groundPlane);
+            tracks.push({...group.track, ...range, bounds, offset, groundPlane, key, randomStart: source.seqRandomStart});
             continue;
         }
         const native = workerState.sceneBuilder ? source : undefined;
@@ -210,13 +233,13 @@ async function sceneryAnimations({ scene, level, layers, heights, locations, scr
         if (decoded.some(poses => poses.some(pose => pose.length !== models.length ||
             pose.some((vertices, i) => vertices.length !== scene.models[models[i]].vertices.length)))) continue;
 
-        const rest = makeGeometry(scene, level, layers, height, index, null, transparentTextures);
+        const rest = makeGeometry(scene, level, layers, buildHeight, index, null, transparentTextures, vertexGround);
         const frames = track.poses.map((_, poseIndex) => {
             const poses = new Map(orientations.map((orientation, i) => [orientation, {
                 prepared, oriented, vertices: decoded[i][poseIndex], faceColors: orientationTracks[i].faceColors?.[poseIndex],
                 faceOpacities: orientationTracks[i].faceOpacities?.[poseIndex],
             }]));
-            return makeGeometry(scene, level, layers, height, index, poses, transparentTextures);
+            return makeGeometry(scene, level, layers, buildHeight, index, poses, transparentTextures, vertexGround);
         });
         // Every pose, including the static fallback, must remain visible at the frustum edge.
         const origin = rest.bounds.min.slice();
@@ -227,12 +250,13 @@ async function sceneryAnimations({ scene, level, layers, heights, locations, scr
                 bounds.max[axis] = Math.max(bounds.max[axis], frame.bounds.max[axis]);
             }
         }
-        tracks.push({ ...range, durations, loopStart, looping, poseIndices, randomStart: seqRandomStart, bounds,
+        tracks.push({ ...range, durations, loopStart, looping, poseIndices, randomStart: seqRandomStart, groundPlane,
+            bounds: placedBounds(bounds, [0, 0, 0], groundPlane),
             geometry: SceneBuffer.indexAnimationFrames([...frames, rest]),
             usesScrollingTexture: scrollingGeometryBounds(rest.geometry, scrollingLayers) !== null,
             key, offset: [0, 0, 0],
         });
-        if (groupKey !== undefined) groups.set(groupKey, {origin, track: tracks.at(-1)});
+        groups.set(groupKey, {origin, bounds, track: tracks.at(-1)});
     }
     return tracks;
 }

@@ -13,12 +13,13 @@ test("scenery worker keeps the placement index when decoding packed skeletal alp
     const scene = {
         square: [0, 0],
         planes: [{
+            heights: Int16Array.from({length: 4096}, (_, tile) => (tile >> 6) >= 6 ? 256 : 0),
             locations: [[1, 1, 1, 10, 0, [1]], [2, 2, 1, 10, 1, [1]], [2, 7, 1, 10, 1, [1]]],
         }],
         models: { 1: mesh },
         types: {
             1: { width: 1, length: 1, resize: [128, 128, 128], offset: [0, 0, 0], recolor: {} },
-            2: { width: 1, length: 1, resize: [64, 128, 256], offset: [7, 3, -5], recolor: {}, seqId: 478 },
+            2: { width: 1, length: 1, resize: [64, 128, 256], offset: [7, 3, -5], recolor: {}, seqId: 478, contourGround: true },
         },
     };
     const rest = makeGeometry(scene, 0, new Map(), () => 0, 1);
@@ -49,14 +50,17 @@ test("scenery worker keeps the placement index when decoding packed skeletal alp
         operation: "load",
         payload: {loader: "scenery-animations", input: {
             scene, level: 0, layers: new Map(), heights: new Map([
-                ["0,0", { planes: [{ heights: Array(4096).fill(0) }] }],
+                ["0,0", scene],
             ]),
             locations: [1, 2].map(index => ({index, opaqueCount: rest.opaqueEnd, translucentCount: rest.geometry.length})),
         },
     } } });
+    assert.ifError(message.error);
     const [animation, repeated] = message.result;
     assert.equal(repeated.geometry, animation.geometry);
     assert.deepEqual(repeated.offset, [5, 0, 0]);
+    assert.equal(repeated.groundPlane, 0);
+    assert.equal(repeated.bounds.min[1] - animation.bounds.min[1], 2);
     assert.notEqual(repeated.key, animation.key);
     const {vertices, indices, ranges} = animation.geometry;
     assert.deepEqual(ranges, [[[0, 0, 1], [0, 3, 1]], [[12, 3, 1], [24, 0, 1]]]);

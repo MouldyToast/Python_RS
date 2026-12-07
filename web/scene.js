@@ -53,6 +53,7 @@ in vec4 playerPlacement;
 in vec3 playerGrounding;
 uniform mat4 viewProjection;
 uniform vec3 offset;
+uniform int locGroundLayer;
 uniform vec2 facing;
 uniform highp sampler2D playerPoseTexture;
 uniform int playerPoseRow;
@@ -107,6 +108,10 @@ void main() {
     opacity = (isPacked ? float((c >> 9u) & 255u) : 255.0 - mod(faceBits, 256.0)) / 255.0;
 
     if (actorKind == 0) {
+        if (locGroundLayer > 0) {
+            vec2 localXZ = (oriented.xz + actorOffset.xz - mapOrigin.xz) * 128.0;
+            oriented.y += getHeightInterp(localXZ, uint(locGroundLayer - 1)) / 128.0;
+        }
         gl_Position = viewProjection * vec4(oriented + actorOffset, 1.0);
         float bias = priority * 0.001;
         if (bias > 0.0 && gl_Position.w > bias) {
@@ -719,6 +724,7 @@ function drawScene(canvas, center, assets, position, readSquare, signal, worker,
     const elevationUniform = gl.getUniformLocation(program, "actorElevation");
     gl.uniform1i(gl.getUniformLocation(program, "u_heightMap"), 2);
     gl.uniform1i(gl.getUniformLocation(program, "u_sceneBorderSize"), SCENE_BORDER_SIZE);
+    const locGroundLayer = gl.getUniformLocation(program, "locGroundLayer");
     const offsetUniform = gl.getUniformLocation(program, "offset");
     const facingUniform = gl.getUniformLocation(program, "facing");
     const playerPoseRowUniform = gl.getUniformLocation(program, "playerPoseRow");
@@ -1135,13 +1141,18 @@ function drawScene(canvas, center, assets, position, readSquare, signal, worker,
                 const [dx, dy, dz] = track.offset;
                 gl.uniform3f(offsetUniform, offsetX + dx, dy, offsetZ + dz);
                 if (count) {
+                    if (track.groundPlane !== undefined) {
+                        bindActorSquare(square);
+                        gl.uniform1i(locGroundLayer, track.groundPlane + 1);
+                    }
                     gl.bindVertexArray(layouts.get(track.buffer));
                     gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_INT, first);
+                    if (track.groundPlane !== undefined) gl.uniform1i(locGroundLayer, 0);
                 }
                 if (alphaCount) {
                     const center = track.bounds.min.map((v, axis) => (v + track.bounds.max[axis]) / 2);
                     translucentDraws.push({buffer: track.buffer, offsetX: offsetX + dx, offsetY: dy, offsetZ: offsetZ + dz,
-                        start: alphaFirst, count: alphaCount, indexed: true,
+                        start: alphaFirst, count: alphaCount, indexed: true, square, groundPlane: track.groundPlane,
                         depth: view.matrix[3] * (offsetX + center[0]) + view.matrix[7] * center[1] +
                             view.matrix[11] * (offsetZ + center[2])});
                 }
@@ -1219,7 +1230,7 @@ function drawScene(canvas, center, assets, position, readSquare, signal, worker,
             translucentDraws.sort((a, b) => b.depth - a.depth);
             gl.enable(gl.BLEND);
             gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-            for (const { buffer, offsetX, offsetY = 0, offsetZ, start, count, draw, writeDepth, indexed } of translucentDraws) {
+            for (const { buffer, offsetX, offsetY = 0, offsetZ, start, count, draw, writeDepth, indexed, square, groundPlane } of translucentDraws) {
                 if (draw) {
                     gl.depthMask(!!writeDepth);
                     draw();
@@ -1228,8 +1239,13 @@ function drawScene(canvas, center, assets, position, readSquare, signal, worker,
                     gl.uniform2f(facingUniform, 1, 0);
                     gl.uniform3f(offsetUniform, offsetX, offsetY, offsetZ);
                     if (indexed) {
+                        if (groundPlane !== undefined) {
+                            bindActorSquare(square);
+                            gl.uniform1i(locGroundLayer, groundPlane + 1);
+                        }
                         gl.bindVertexArray(layouts.get(buffer));
                         gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_INT, start);
+                        if (groundPlane !== undefined) gl.uniform1i(locGroundLayer, 0);
                     } else drawBuffer(buffer, count, start);
                 }
             }
