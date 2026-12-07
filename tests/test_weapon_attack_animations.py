@@ -4,9 +4,10 @@ import unittest
 from unittest.mock import Mock, patch
 
 from api.combat.combat_commons import AttackStyle, AttackType, CombatState
+from api.combat.combat_manager.ranged_ammo import check_ammo
 from api.combat.combat_scripts.combat_attack_resolver import get_attack_style, get_attack_type
 from api.combat.combat_scripts.combat_nvp import _player_block_anim
-from api.combat.combat_scripts.combat_pvn import _player_attack_mode, handle_attack_click
+from api.combat.combat_scripts.combat_pvn import _player_attack_mode, handle_attack_click, swing_ranged
 from api.combat.combat_formulas.pvn_formulas import RangedAccuracyOperations, RangedMaxHitOperations
 from api.combat.combat_weapon.combat_equipment import EquipmentDefs, WEARPOS_QUIVER, WEARPOS_RIGHTHAND
 from api.inv_plugin.combat_equipment_ops import _update_combat_tab
@@ -54,6 +55,92 @@ class WeaponAttackAnimationTests(unittest.TestCase):
     def test_ranged_profiles_supply_dart_and_venator_launch_sounds(self):
         self.assertEqual(tuple(self.equipment.ranged_fight_style(806, 1)), (1, "rapid", "light", 2696))
         self.assertEqual(tuple(self.equipment.ranged_fight_style(27610, 3)), (3, "longrange", "standard", 6797))
+
+    def test_imported_melee_categories_use_the_tab_and_fight_type(self):
+        for item, category, sound in (
+            (20785, 2, 2567),  # LMS dragon warhammer
+            (30597, 2, 2567),  # Bronze collection staff has no cache attack rate
+            (9044, 13, 2556),  # Legacy Pharaoh's sceptre when already worn
+        ):
+            session = SimpleNamespace(worn=[None] * 14, varps=Mock(get_varp=lambda _: 3))
+            session.worn[WEARPOS_RIGHTHAND] = (item, 1)
+            context = SimpleNamespace(equipment=self.equipment, varbit_weapon_category=357,
+                                      comp_combat_title=None, comp_combat_category=None)
+            with self.subTest(item=item):
+                _update_combat_tab(context, session)
+                session.varps.set_varbit.assert_called_once_with(357, category)
+                self.assertEqual(get_attack_type(session, self.equipment), AttackType.Crush)
+                self.assertEqual(get_attack_style(session, self.equipment), AttackStyle.DefensiveMelee)
+                self.assertEqual(self.equipment.weapon_attack_animation(item, 3, "crush", against_npc=True), 401)
+                self.assertEqual(self.equipment.melee_attack_sound(item, 3), sound)
+                self.assertEqual(self.equipment.weapon_fx(item).speed, 6)
+        for item in (4962, 9045, 16176):
+            self.assertEqual(self.equipment.weapon_fx(item).category, "Unarmed")
+
+    def test_shortbow_registrations_apply_tsps_ammo_limits(self):
+        for weapon, accepted, rejected in (
+            (20401, 20600, 21326),  # LMS yew and LMS rune arrows
+            (20403, 20388, 892),    # LMS maple and LMS adamant arrows
+            (20558, 21326, 11212),
+            (28794, 21334, 11212),  # Poisoned amethyst arrows
+            (30434, 11212, 9144),
+            (30436, 33595, 9144),
+            (33245, 33595, 9144),
+        ):
+            with self.subTest(weapon=weapon), patch("api.combat.combat_manager.ranged_ammo._msg"):
+                self.assertTrue(check_ammo(self.equipment, None, weapon, (accepted, 1)))
+                self.assertFalse(check_ammo(self.equipment, None, weapon, (rejected, 1)))
+                self.assertFalse(check_ammo(self.equipment, None, weapon, None))
+                self.assertIsNotNone(self.equipment.ammo_fx(accepted)[0])
+        with patch("api.combat.combat_manager.ranged_ammo._msg") as message:
+            self.assertFalse(check_ammo(self.equipment, None, 16888, (882, 1)))
+            message.assert_called_once_with(None, "Your crystal bow has no charges left.")
+
+    def test_shortbow_tab_can_exist_without_a_ranged_registration(self):
+        for item in (28540, 31133):
+            self.assertEqual(self.equipment.combat_tab_category(item), "Bow")
+            self.assertEqual(self.equipment.weapon_fx(item).category, "Unarmed")
+
+    def test_migrated_shortbow_swing_uses_the_registered_profile(self):
+        for weapon, ammo, distance, mode, animation, cooldown, shot, delay in (
+            (20403, 20388, 2, 1, 426, 3, (13, 41, 56, 16, 64), 2),
+            (28794, 21326, 9, 3, 426, 4, (1384, 41, 91, 16, 64), 4),
+            (30436, 11212, 8, 3, 426, 5, (2291, 31, 62, 255, 11), 3),
+        ):
+            session = SimpleNamespace(
+                username="archer", player_index=0, cur_x=3200, cur_z=3200,
+                varps=Mock(get_varp=lambda _: mode, get_varbit=lambda _: 0), worn=[None] * 14,
+            )
+            session.worn[WEARPOS_RIGHTHAND] = (weapon, 1)
+            session.worn[WEARPOS_QUIVER] = (ammo, 1)
+            state = CombatState()
+            npc = SimpleNamespace(index=1, type_id=1, size=1, level=0, cur_x=3200 + distance,
+                                  cur_z=3200, hp=10, name="Target", last_combat=0, retaliate_queue=[])
+            npc_combat = Mock()
+            npc_combat._pvn_ranged_max_hit.get_max_hit.return_value = 1
+            npc_combat._pvn_ranged_accuracy.roll_ranged_accuracy.return_value = False
+            path = "api.combat.combat_scripts.combat_pvn."
+            with (
+                self.subTest(weapon=weapon),
+                patch(path + "_play_player_anim") as animate,
+                patch(path + "_play_npc_anim"),
+                patch(path + "_synth_sound"),
+                patch(path + "_send_player_spotanim"),
+                patch(path + "_broadcast_proj_anim") as broadcast,
+                patch(path + "add_ranged_xp"),
+                patch("api.player_output.output._send_inv"),
+                patch("api.combat.combat_manager.ranged_ammo.random.randint", return_value=1),
+            ):
+                expected_range = self.equipment.weapon_fx(weapon).attack_range + (2 if mode == 3 else 0)
+                self.assertEqual(_player_attack_mode(self.equipment, {}, session, state), ("ranged", expected_range))
+                self.assertTrue(swing_ranged(self.equipment, npc_combat, session, state, npc, 100))
+                self.assertEqual(animate.call_args.args[2], animation)
+                projectile = broadcast.call_args.args[1]
+                self.assertEqual((projectile.spotanim, projectile.start_time, projectile.end_time,
+                                  projectile.angle, projectile.progress), shot)
+                self.assertEqual(state.pending_hits[0].delay, delay)
+                self.assertEqual(state.action_delay, 100 + cooldown)
+                self.assertIsNone(session.worn[WEARPOS_QUIVER])
 
     def test_sunlight_crossbow_attack_click(self):
         # TSPS CombatFactory -> RangedData -> RangedCombatMethod, using

@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from api.combat.combat_weapon.ascension_crossbows import ASCENSION_CROSSBOWS
+from api.combat.weapon_profile import VENATOR_BOW_ALIASES
 
 
 WEAPON_ATTACKS_PATH = Path(__file__).resolve().parents[3] / "data" / "tsps_weapon_attacks.json"
@@ -102,8 +103,9 @@ def ranged_fight_style(item_id, category, child, fallback_sound):
         return None
     interface = _weapon_attacks()[0][item_id][0]
     attack_type, sound = _RANGED_PROFILES.get(interface, ("standard", fallback_sound))
+    profile_item = VENATOR_BOW_ALIASES.get(item_id, item_id)
     return RangedFightStyle(child, style.ranged_style, attack_type,
-                            _ITEM_LAUNCH_SOUNDS.get(item_id, sound))
+                            _ITEM_LAUNCH_SOUNDS.get(profile_item, sound))
 
 
 def block_animation(item_id):

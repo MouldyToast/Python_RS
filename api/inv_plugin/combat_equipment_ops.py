@@ -547,9 +547,9 @@ def _update_combat_tab(ctx, session):
     from api.player_output.interfaces import build_if_set_text
     from net.protocol_defs_r243 import ServerProt
     weapon = session.worn[WEARPOS_RIGHTHAND]
-    fx = ctx.equipment.weapon_fx(weapon[0] if weapon else None)
-    cat_id = WEAPON_CATEGORY_IDS.get(fx.category, 0)
-    cat_text = WEAPON_CATEGORY_TEXT.get(fx.category, fx.category)
+    category = ctx.equipment.combat_tab_category(weapon[0] if weapon else None)
+    cat_id = WEAPON_CATEGORY_IDS.get(category, 0)
+    cat_text = WEAPON_CATEGORY_TEXT.get(category, category)
     if ctx.varbit_weapon_category is not None:
         session.varps.set_varbit(ctx.varbit_weapon_category, cat_id)
     if ctx.comp_combat_title is not None:

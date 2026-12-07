@@ -62,7 +62,7 @@ from api.combat.combat_weapon.combat_equipment import (
 from api.npc.combat_npc_defs import _ensure_npc_hp, ranged_defence_bonus
 from api.combat.combat_manager.ranged_ammo import check_ammo, consume_ammo
 from api.combat.ranged.ranged_data import RANGED_WEAPONS
-from api.combat.weapon_profile import standard_ranged_hit_delay
+from api.combat.weapon_profile import shortbow_shot_profile, standard_ranged_hit_delay
 from api.player_output.output import (
     _msg, _play_npc_anim, _play_player_anim, _send_player_spotanim,
     _broadcast_proj_anim, _synth_sound,
@@ -723,6 +723,14 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick):
         from api.player_output.output import _msg
         _msg(session, MSG_NO_AMMO)          # rsmod attemptAmmoUsage
         return False                        # R6: stopCombat
+    profile = shortbow_shot_profile(wid) if fx.category == "Bow" and wid in RANGED_WEAPONS else None
+    launch_height = SPOT_LAUNCH_HEIGHT
+    if profile is not None:
+        cfg = profile.projectile
+        launch_height = profile.launch_height
+        if profile.travel_graphic is not None:
+            travel = profile.travel_graphic
+            launch = profile.launch_graphic
 
     # Set attack delay BEFORE the swing body (OpenRune
     # PvNCombat.attackRanged: setNextAttackDelay runs first).
@@ -746,14 +754,16 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick):
             launch = _ap.double_id
     if launch is not None:
         _send_player_spotanim(session, launch,
-                              height=SPOT_LAUNCH_HEIGHT, delay=0)
+                              height=launch_height, delay=0)
 
     size = npc.size
     nx = min(max(session.cur_x, npc.cur_x), npc.cur_x + size - 1)
     nz = min(max(session.cur_z, npc.cur_z), npc.cur_z + size - 1)
     dist = max(abs(session.cur_x - nx), abs(session.cur_z - nz))
     end_time = proj_end_time(cfg, dist)
-    if fx.category == "Crossbow" and wid in RANGED_WEAPONS:
+    if profile is not None:
+        hit_delay = profile.hit_delay(dist) + 1
+    elif fx.category == "Crossbow" and wid in RANGED_WEAPONS:
         # TSPS CombatFactory.hitProcessingDelay adds one tick for an NPC target.
         hit_delay = standard_ranged_hit_delay(dist) + 1
     else:

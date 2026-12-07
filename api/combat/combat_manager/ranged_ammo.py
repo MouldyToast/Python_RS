@@ -22,7 +22,9 @@ import random
 from api.combat.combat_commons import AMMO_BREAK_SIDES
 from api.combat.combat_weapon.ascension_crossbows import ASCENSION_BOLT_PROJECTILES, ASCENSION_CROSSBOWS
 from api.combat.combat_weapon.combat_equipment import INV_WORN
-from api.combat.ranged.ranged_data import RANGED_WEAPONS
+from api.combat.ranged.ranged_data import (
+    EMPTY_CRYSTAL_BOW_COPIES, RANGED_WEAPONS, ammunition_base_id,
+)
 from api.player_output.output import _msg
 from engine.game.ground_obj import get_ground_objs
 
@@ -71,8 +73,13 @@ def check_ammo(equipment, session, weapon_id, ammo):
     Validation and messaging only — no ammo is consumed. `ammo` is the
     worn tuple (obj_id, count) or None.
     """
+    if weapon_id in EMPTY_CRYSTAL_BOW_COPIES:
+        _msg(session, "Your crystal bow has no charges left.")
+        return False
+
     wcat = _obj_category(equipment, weapon_id)
-    if wcat not in (CAT_CROSSBOW, CAT_BOW, CAT_BALLISTA):
+    ranged_weapon = RANGED_WEAPONS.get(weapon_id)
+    if ranged_weapon is None and wcat not in (CAT_CROSSBOW, CAT_BOW, CAT_BALLISTA):
         return True             # thrown / blowpipe / chargebow — no gate
 
     if ammo is None or ammo[1] <= 0:
@@ -82,11 +89,11 @@ def check_ammo(equipment, session, weapon_id, ammo):
         return False
 
     ammo_id = ammo[0]
-    ranged_weapon = RANGED_WEAPONS.get(weapon_id)
     if ranged_weapon is not None:
-        if ammo_id in ranged_weapon.ammunition_ids:
+        if ammunition_base_id(ammo_id) in ranged_weapon.ammunition_ids:
             return True
-        _msg(session, "You can't use that ammo with your crossbow.")
+        weapon = "crossbow" if ranged_weapon.projectile_type == "bolt" else "bow"
+        _msg(session, f"You can't use that ammo with your {weapon}.")
         return False
 
     acat = _obj_category(equipment, ammo_id)

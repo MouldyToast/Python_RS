@@ -81,7 +81,9 @@ from api.combat.combat_weapon.weapon_attack_animations import (
 )
 from api.combat.combat_weapon.weapon_attack_data import WEAPON_ATTACK_DATA
 from api.combat.combat_weapon.ammo_projectile_data import AMMO_PROJECTILE_DATA
-from api.combat.ranged.ranged_data import AMMUNITION, RANGED_WEAPONS
+from api.combat.ranged.ranged_data import (
+    AMMUNITION, EMPTY_CRYSTAL_BOW_COPIES, RANGED_WEAPONS, ammunition_base_id,
+)
 from api.combat.weapon_profile import ranged_attack_distance
 
 logger = logging.getLogger("rsprox.combat")
@@ -363,12 +365,23 @@ class EquipmentDefs:
             speed = speed if speed > 0 else DEFAULT_ATTACKRATE
             proj = None
             attack_range = 1
-            if imported_category == WEAPON_CATEGORY_IDS["Crossbow"] and obj_id in RANGED_WEAPONS:
-                category = "Crossbow"
-                proj = "bolt"
+        interface = weapon_interface(obj_id)
+        if interface in ("WARHAMMER", "POLESTAFF") and d is not None and d.iops:
+            # The interface is independent of the cache's optional speed
+            # param and of the legacy row (including LMS warhammer copies).
+            imported = _MELEE_CATEGORIES_WITH_IMPORTED_STYLES[weapon_category(obj_id)]
+            if category != imported:
+                category = imported
+                speed = self.param(obj_id, PARAM_ATTACKRATE, 0) or 6
+        ranged_weapon = RANGED_WEAPONS.get(obj_id)
+        if ranged_weapon is not None:
+            category = "Crossbow" if ranged_weapon.projectile_type == "bolt" else "Bow"
+            proj = ranged_weapon.projectile_type
+        elif obj_id in EMPTY_CRYSTAL_BOW_COPIES:
+            category = "Bow"
         if category in RANGED_CATEGORIES:
             attack_range = ranged_attack_distance(
-                obj_id, weapon_interface(obj_id), self.param(obj_id, PARAM_ATTACKRANGE))
+                obj_id, interface, self.param(obj_id, PARAM_ATTACKRANGE))
         imported_block = block_animation(obj_id)
         fx = WeaponFx(anims=anims, sounds=sounds,
                       block_anim=block if imported_block is None else imported_block,
@@ -388,12 +401,20 @@ class EquipmentDefs:
                 return seq
         return fx.anims[child]
 
+    def combat_tab_category(self, obj_id):
+        """WeaponInterfaceManager assigns the tab independently of attack routing."""
+        # Both item definitions declare SHORTBOW, but RangedWeapon.getFor
+        # has no entry or alias for these variants at the TSPS pin.
+        if obj_id in (28540, 31133) and weapon_interface(obj_id) == "SHORTBOW":
+            return "Bow"
+        return self.weapon_fx(obj_id).category
+
     def ammo_fx(self, obj_id):
         """(travel_spot, launch_spot) for a quiver item — from
         ammo_projectile_data.py.  -1 in the data -> None here."""
         if obj_id in ASCENSION_BOLT_PROJECTILES:
             return ASCENSION_BOLT_PROJECTILES[obj_id], None
-        ammunition = AMMUNITION.get(obj_id)
+        ammunition = AMMUNITION.get(ammunition_base_id(obj_id))
         if ammunition is not None:
             return ammunition.projectile_id, ammunition.launch_graphic
         d = self.defs.objs.get(obj_id)
