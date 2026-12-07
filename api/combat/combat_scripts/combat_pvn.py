@@ -46,7 +46,7 @@ from engine.game.step_validator import can_travel
 
 from api.combat.combat_commons import (
     ANIM_PRIO_ATTACK, ANIM_PRIO_DEFEND, CombatAttack, FACE_RESET,
-    HitType, LONGRANGE_RANGE_BONUS, MAX_ATTACK_RANGE, MSG_NO_AMMO,
+    HitType, MAX_ATTACK_RANGE, MSG_NO_AMMO,
     NPC_ATTACK_RANGE, PendingHit, RANGED_CATEGORIES,
     VARBIT_AUTOCAST_SET, VARBIT_AUTOCAST_SPELL, cancel,
 )
@@ -389,10 +389,8 @@ def handle_cast_click(npc_combat, session, info, tick=0, bus=None,
 
 def _player_attack_mode(equipment, autocast_slot_to_child, session, st):
     """('melee'|'ranged'|'magic', attack_range). Spell range is the
-    strikes' param_2268 = 10; ranged range is the weapon's
-    objs.toml range value (+2 on Longrange, capped at 10 — rsmod
-    PlayerCommons.weaponAttackRange); melee reach is the exclusive
-    rectangle (range value unused)."""
+    strikes' param_2268 = 10. Ranged reach comes from the weapon's profile
+    and selected style. Melee reach uses the exclusive rectangle."""
     # Manual spell selection (OPNPCT click) wins over autocast
     if st.cast_spell is not None:
         return ("magic", SPELL_ATTACK_RANGE)
@@ -412,17 +410,16 @@ def _player_attack_mode(equipment, autocast_slot_to_child, session, st):
     # weaponAttackRange -> params.attackrange; vanilla param 13 —
     # empirically grounded: shortbow param_13=7, tumekens_shadow
     # param_13=8, matching their live ranges).
-    from api.combat.combat_scripts.combat_attack_resolver import get_attack_type
+    from api.combat.combat_scripts.combat_attack_resolver import (
+        get_attack_style, get_attack_type, weapon_attack_range,
+    )
     atk_type = get_attack_type(session, equipment)
     if atk_type is not None and atk_type.is_magic:
         rng = equipment.param(wid, PARAM_ATTACKRANGE, 0) if wid else 0
         return ("magic", min(MAX_ATTACK_RANGE, max(1, rng)))
     if fx.category in RANGED_CATEGORIES:
-        style = equipment.ranged_fight_style(wid, session.varps.get_varp(43))
-        rng = fx.attack_range
-        if style.name == "longrange":
-            rng += LONGRANGE_RANGE_BONUS
-        return ("ranged", min(MAX_ATTACK_RANGE, rng))
+        style = get_attack_style(session, equipment)
+        return ("ranged", weapon_attack_range(session, equipment, style))
     return ("melee", NPC_ATTACK_RANGE)
 
 

@@ -25,7 +25,7 @@ __all__ = [
 import logging
 
 from api.combat.combat_commons import (
-    AttackStyle, AttackType, CombatAttack, CombatStance,
+    AttackStyle, AttackType, CombatAttack, CombatStance, LONGRANGE_RANGE_BONUS, MAX_ATTACK_RANGE,
     MagicAttackStyle, MeleeAttackStyle, MeleeAttackType, RANGED_CATEGORIES,
     RangedAttackStyle, RangedAttackType, Spellbook,
     VARBIT_AUTOCAST_DEFMODE, VARBIT_AUTOCAST_SET, VARBIT_AUTOCAST_SPELL,
@@ -37,7 +37,6 @@ from api.combat.combat_manager.magic_rune_manager import VARBIT_SPELLBOOK
 logger = logging.getLogger("rsprox.combat")
 
 VARP_COM_MODE = 43           # varp.com_mode (combat stance 0..3)
-MAX_ATTACK_RANGE = 10        # OpenRune CombatCommons.kt
 MAGIC_ATTACK_RANGE = MAX_ATTACK_RANGE
 _MELEE_ATTACK_TYPES = {"stab": AttackType.Stab, "slash": AttackType.Slash, "crush": AttackType.Crush}
 _MELEE_XP_STYLES = {
@@ -187,7 +186,7 @@ def weapon_attack_range(session, equipment, style):
     if weapon is not None:
         rng = equipment.weapon_fx(weapon[0]).attack_range
         if style is AttackStyle.LongrangeRanged:
-            rng += 2
+            rng += LONGRANGE_RANGE_BONUS
     return min(MAX_ATTACK_RANGE, max(1, rng))
 
 

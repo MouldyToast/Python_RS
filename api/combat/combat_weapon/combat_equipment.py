@@ -76,7 +76,7 @@ from api.player.worn.equipment_checks import (
 )
 from api.combat.combat_weapon.ascension_crossbows import ASCENSION_BOLT_PROJECTILES, ASCENSION_CROSSBOWS
 from api.combat.combat_weapon.weapon_attack_animations import (
-    RangedFightStyle, attack_animation, block_animation, ranged_fight_style,
+    RangedFightStyle, attack_animation, block_animation, ranged_attack_distance, ranged_fight_style,
     weapon_category, weapon_fight_style,
 )
 from api.combat.combat_weapon.weapon_attack_data import WEAPON_ATTACK_DATA
@@ -151,7 +151,7 @@ PARAM_MAGIC_DAMAGE = 299    # ITEM magic damage in 0.1% units (occult
 from api.combat.combat_commons import (
     DEFAULT_ATTACKRATE, UNARMED_ANIMS, UNARMED_BLOCK_ANIM,
     UNARMED_SOUNDS,
-    RANGED_STANCES,
+    RANGED_CATEGORIES, RANGED_STANCES,
 )
 
 # Weapon categories (rsmod engine/game/type/obj/WeaponCategory.kt —
@@ -331,7 +331,7 @@ class EquipmentDefs:
             fx = WeaponFx(
                 sounds=(2695,) * 4, category="Crossbow", proj_anim="bolt",
                 speed=self.param(obj_id, PARAM_ATTACKRATE, 3),
-                attack_range=self.param(obj_id, PARAM_ATTACKRANGE, 6),
+                attack_range=ranged_attack_distance(obj_id, self.param(obj_id, PARAM_ATTACKRANGE)),
             )
             self._fx_cache[obj_id] = fx
             return fx
@@ -359,6 +359,8 @@ class EquipmentDefs:
             speed = speed if speed > 0 else DEFAULT_ATTACKRATE
             proj = None
             attack_range = 1
+        if category in RANGED_CATEGORIES:
+            attack_range = ranged_attack_distance(obj_id, self.param(obj_id, PARAM_ATTACKRANGE))
         imported_block = block_animation(obj_id)
         fx = WeaponFx(anims=anims, sounds=sounds,
                       block_anim=block if imported_block is None else imported_block,
