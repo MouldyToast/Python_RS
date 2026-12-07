@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 import subprocess
 
-from api.combat.combat_commons.bas_anim_data import WEAPON_STANCES_PATH
+from api.combat.combat_commons.bas_anim_data import DEFAULT_BAS, WEAPON_STANCES_PATH
 from api.parsers.entity_defs import _parse_config_dump
 
 
@@ -32,10 +32,7 @@ def import_stances(rows, objects, sequence_ids):
         if name in ("", "null") or name != row["name"].strip().casefold():
             skipped["name mismatch or unnamed"] += 1
             continue
-        if not any(field in row for field in STANCE_FIELDS):
-            skipped["no stance"] += 1
-            continue
-        stance = tuple(row.get(field) for field in STANCE_FIELDS)
+        stance = tuple(row.get(field, DEFAULT_BAS[slot]) for field, slot in zip(STANCE_FIELDS, (0, 2, 6)))
         if any(type(seq) is not int or not 0 <= seq < 65535 or seq not in sequence_ids for seq in stance):
             raise ValueError(f"TSPS weapon {item_id} has an invalid revision-243 stance: {stance}")
         stances[item_id] = stance

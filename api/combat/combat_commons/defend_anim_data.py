@@ -368,7 +368,7 @@ DEFEND_ANIMS = {
 
 
 def resolve_defend_anim(righthand_id, lefthand_id):
-    """Use the off-hand block first and keep legacy values for sparse TSPS rows."""
+    """Use the off-hand block first and fall back for items absent from TSPS."""
     for item_id in (lefthand_id, righthand_id):
         if item_id is not None:
             anim = block_animation(item_id)

@@ -17,7 +17,8 @@ class PlayerRenderLayerTests(unittest.TestCase):
             34717: (15118, 823, 15119, 820, 821, 822, 15121),  # uncharged
             27021: (9460, 823, 9461, 820, 821, 822, 9459),     # Colossal blade
             28338: (10169, 823, 10170, 820, 821, 822, 11170), # Soulreaper axe
-            3695: (6657, 6661, 6658, 6659, 6662, 6663, 6660), # legacy pet rock stance
+            3695: (808, 823, 819, 820, 821, 822, 824),         # TSPS default pet rock stance
+            10010: (813, 1209, 1205, 1206, 1207, 1208, 1210), # legacy insect net (no TSPS row)
             None: (808, 823, 819, 820, 821, 822, 824),         # unequipped
         }
         for weapon, expected in cases.items():

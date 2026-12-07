@@ -65,4 +65,4 @@ class WeaponAttackAnimationTests(unittest.TestCase):
         session.worn[5] = (12954, 1)
         self.assertEqual(_player_block_anim(self.equipment, session), 4177)
         session.worn[5] = (1187, 1)
-        self.assertEqual(_player_block_anim(self.equipment, session), 1156)
+        self.assertEqual(_player_block_anim(self.equipment, session), 424)

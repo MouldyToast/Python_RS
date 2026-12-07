@@ -49,6 +49,9 @@ def import_attacks(rows, styles, objects, cache_categories, sequence_ids, sounds
             if cache_attack != attack_type:
                 skipped["fight styles without a matching rev243 attack type"] += 1
                 continue
+            tsps_style = style["style"].lower()
+            if xp_style is not None and xp_style != tsps_style:
+                raise ValueError(f"Revision-243 XP style mismatch for {fight_type}: {xp_style} != {tsps_style}")
             animation = style["animation"]
             npc_animation = style.get("npcAnimation", animation)
             if not all(seq > 0 and seq in sequence_ids for seq in (animation, npc_animation)):
@@ -59,8 +62,7 @@ def import_attacks(rows, styles, objects, cache_categories, sequence_ids, sounds
             sound = sounds.get(style["sound"], sounds["WEAPON"])
             if sound not in synth_ids:
                 sound = None
-            by_child[child] = [attack_type, animation, npc_animation,
-                               xp_style or style["style"].lower(), sound]
+            by_child[child] = [attack_type, animation, npc_animation, tsps_style, sound]
         if by_child:
             interfaces[name] = [category, by_child]
 
@@ -74,10 +76,9 @@ def import_attacks(rows, styles, objects, cache_categories, sequence_ids, sounds
                 item.name.strip().casefold() != row["name"].strip().casefold()):
             continue
         block = row.get("blockAnim", 424)
-        if block not in (-1, 424):
-            if block not in sequence_ids:
-                raise ValueError(f"Invalid revision-243 block sequence on {item.id}: {block}")
-            blocks[item.id] = block
+        if block not in sequence_ids:
+            raise ValueError(f"Invalid revision-243 block sequence on {item.id}: {block}")
+        blocks[item.id] = block
         if item.raw["wearpos"] != "righthand" or interface not in interfaces:
             continue
         attack = row.get("attackAnim", -1)
@@ -125,7 +126,7 @@ def main():
               f'  }},\n  "items": {{\n{section(items)}\n'
               f'  }},\n  "blocks": {{\n{section(blocks)}\n  }}\n}}\n')
     print(f"{len(items)} items across {len(interfaces)} verified weapon interfaces.")
-    print(f"{len(blocks)} explicit non-default block animations.")
+    print(f"{len(blocks)} block animations including TSPS defaults.")
     for reason, count in sorted(skipped.items()):
         print(f"Skipped {count} {reason}.")
     if args.check:
