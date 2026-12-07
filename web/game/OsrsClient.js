@@ -1,3 +1,11 @@
+import { Dat2MapIndex } from "../rs/map/MapFileIndex.js";
+import { SpriteTextureLoader } from "../rs/texture/SpriteTextureLoader.js";
+import { createCacheAnimationLoaders } from "../rs/model/seq/SeqFrameLoader.js";
+import { Archive } from "../rs/cache/Archive.js";
+import { CacheIndex } from "../rs/cache/CacheIndex.js";
+import { canUseSharedArrayBuffer } from "./Caches.js";
+import { ArchiveNpcTypeLoader } from "../rs/config/npctype/NpcTypeLoader.js";
+import { ArchiveSeqTypeLoader } from "../rs/config/seqtype/SeqTypeLoader.js";
 import { registerHitsplat, registerNpcHealthBarUpdate } from "../render/render/overlays4.js";
 import { ClientState } from "./ClientState.js";
 import { decodeServerPacket } from "../network/packet/ServerBinaryDecoder.js";
@@ -10,12 +18,45 @@ import { moveNpc } from "./movement/NpcClientTick.js";
 
 const spawnDirection = [6, 5, 3, 0, 1, 2, 4, 7];
 
+async function loadGroup(index, id) {
+    const bytes = await CacheIndex.fetchGroup(index, id);
+    if (!canUseSharedArrayBuffer()) return bytes;
+    const shared = new Uint8Array(new SharedArrayBuffer(bytes.byteLength));
+    shared.set(bytes);
+    return shared;
+}
+
 export class OsrsClient {
     constructor(npcEcs = new NpcEcs()) {
         this.clientState = new ClientState();
         this.npcEcs = npcEcs;
         this.npcDecoders = new Map();
         this.npcTypes = new Map();
+    }
+
+    async initCache(manifest, worker) {
+        const indices = manifest.indices;
+        const [sequenceBytes, npcBytes, textureBytes] = indices ? await Promise.all([
+            loadGroup(2, 12), loadGroup(2, 9), loadGroup(9, 0),
+        ]) : [];
+        const groups = indices && {9: npcBytes, 12: sequenceBytes, textureBytes};
+        if (indices) {
+            const definitions = Archive.decode(indices[9][0], textureBytes);
+            manifest.transparentTextureIds = indices[9][0].filter(id => SpriteTextureLoader.isTransparent(definitions.get(id)));
+        }
+        const sequences = indices && new ArchiveSeqTypeLoader(Archive.decode(indices[2][12], sequenceBytes));
+        let hasNpcModel;
+        if (indices) {
+            hasNpcModel = ArchiveNpcTypeLoader.modelEligibility(Archive.decode(indices[2][9], npcBytes));
+        }
+        await worker.initCache(indices, [], manifest.transparentTextureIds, groups);
+        const rendererAssets = indices && {
+            textureIds: indices[9][0], textureSize: 128,
+            avatar: await worker.queueLoad("default-avatar", {}),
+        };
+        return {rendererAssets, configGroups: groups, animationIndices: indices, seqTypeLoader: sequences,
+            mapFileIndex: indices && new Dat2MapIndex(indices[5]),
+            cacheAnimationLoaders: indices && createCacheAnimationLoaders(indices), hasNpcModel};
     }
 
     setRenderer(renderer) {

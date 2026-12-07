@@ -312,13 +312,16 @@ def blend_underlay_corners(size, material_at, components):
     return corners
 
 
+def validate_cache(cache):
+    for archive, expected in REFERENCE_HASHES.items():
+        reference = cache.read_group(255, archive)
+        if reference is None or hashlib.sha256(reference).hexdigest() != expected:
+            raise ValueError(f"Archive {archive} does not match OpenRS2 cache {CACHE_ID}")
+
+
 class SceneBuilder:
     def __init__(self, cache):
-        for archive, expected in REFERENCE_HASHES.items():
-            reference = cache.read_group(255, archive)
-            if reference is None or hashlib.sha256(reference).hexdigest() != expected:
-                raise ValueError(f"Archive {archive} does not match OpenRS2 cache {CACHE_ID}")
-
+        validate_cache(cache)
         self.map_index = ArchiveIndex.parse(cache, 5)
         config_index = ArchiveIndex.parse(cache, 2)
         self.cache_dir = cache.cache_dir

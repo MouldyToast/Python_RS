@@ -1,17 +1,14 @@
-import { SpriteTextureLoader } from "../../rs/texture/SpriteTextureLoader.js";
+import { Dat2CacheLoaderFactory } from "../../rs/cache/loader/Dat2CacheLoaderFactory.js";
 import { LocModelLoader } from "../../rs/config/loctype/LocModelLoader.js";
-import { ArchiveLocTypeLoader } from "../../rs/config/loctype/LocTypeLoader.js";
 import { loadFloorMaterials } from "../../rs/config/floortype/FloorTypeLoader.js";
 import { SceneBuilder } from "../../rs/scene/SceneBuilder.js";
-import { MapFileLoader } from "../../rs/map/MapFileLoader.js";
 import { runWithSparseRetry } from "./SparseRetry.js";
 import { NpcPoseJob } from "./NpcPoseJob.js";
-import { CacheIndex, GroupCache } from "../../rs/cache/CacheIndex.js";
+import { GroupCache } from "../../rs/cache/CacheIndex.js";
 import { renderMesh } from "../../rs/model/ModelData.js";
-import { IndexModelLoader } from "../../rs/model/ModelLoader.js";
 import { ArchiveSeqTypeLoader } from "../../rs/config/seqtype/SeqTypeLoader.js";
 import { ArchiveNpcTypeLoader } from "../../rs/config/npctype/NpcTypeLoader.js";
-import { applyBodyColors } from "../../rs/config/player/PlayerModelLoader.js";
+import { applyBodyColors, PlayerModelLoader } from "../../rs/config/player/PlayerModelLoader.js";
 import { NpcModelLoader } from "../../rs/config/npctype/NpcModelLoader.js";
 import { createCacheAnimationLoaders } from "../../rs/model/seq/SeqFrameLoader.js";
 import { DynamicNpcAnimLoader } from "../../render/npc/DynamicNpcAnimLoader.js";
@@ -224,7 +221,7 @@ const mapBuilds = new Map();
 const terrainCache = createTerrainCache();
 
 let npcInstances;
-const instanceLoader = new SdMapDataLoader();
+const mapDataLoader = new SdMapDataLoader();
 const workerState = {actors, readNpcModel, scenePasses: 0,
     get npcAnimLoader() { return npcAnimLoader; }};
 let npcPoses = new NpcPoseJob(workerState);
@@ -239,19 +236,22 @@ function initWorker(cache, instances, textureIds, configGroups) {
     sceneryTracks.clear();
     npcInstances = instances;
     workerState.modelIndex = cache?.[7];
-    const modelLoader = cache && new IndexModelLoader(new CacheIndex(7, cache[7]));
+    const factory = cache && new Dat2CacheLoaderFactory(cache, configGroups);
+    const modelLoader = factory?.getModelLoader();
     squareModels = cache && new GroupCache(async id => {
         const model = await modelLoader.getModel(id);
         if (!model) throw new Error("Missing square model " + id);
         return renderMesh(model);
     }, 512);
     const animationLoaders = cache && createCacheAnimationLoaders(cache);
-    const configIndex = cache && new CacheIndex(2, cache[2], configGroups);
+    const configIndex = factory?.configIndex;
     workerState.floorMaterialsLoader = new GroupCache(() => loadFloorMaterials(configIndex), 1);
     const seqTypeLoader = configIndex && ArchiveSeqTypeLoader.fromIndex(configIndex);
-    workerState.sceneBuilder = cache?.[5] && new SceneBuilder(new MapFileLoader(new CacheIndex(5, cache[5])), new ArchiveLocTypeLoader(configIndex), new LocModelLoader(modelLoader, { ...animationLoaders, seqTypeLoader }));
+    workerState.sceneBuilder = cache?.[5] && new SceneBuilder(factory.getMapFileLoader(), factory.getLocTypeLoader(), new LocModelLoader(modelLoader, { ...animationLoaders, seqTypeLoader }));
     npcAnimLoader = new DynamicNpcAnimLoader(animationLoaders, transparentTextures);
-    textureLoader = cache && new SpriteTextureLoader(new CacheIndex(9, cache[9]), new CacheIndex(8, cache[8]));
+    workerState.textureIds = cache?.[9]?.[0];
+    workerState.playerModelLoader = cache && new PlayerModelLoader(factory.getIdkTypeLoader(), modelLoader);
+    textureLoader = factory?.getTextureLoader();
     npcModelLoader = cache ? new NpcModelLoader(modelLoader, new ArchiveNpcTypeLoader(configIndex)) : undefined;
 }
 
@@ -268,11 +268,13 @@ const worker = {
     async load(operation, payload, signal) {
         let result;
         let transfer = [];
-        if (operation === "instance-terrain") {
+        if (operation === "default-avatar") {
+            result = await workerState.playerModelLoader.buildStaticModel([0, 10, 18, 26, 33, 36, 42], [0, 0, 0, 0, 0]);
+        } else if (operation === "instance-terrain") {
             if (!workerState.sceneBuilder) throw new Error("Instance terrain requires cache 2777.");
             const state = {...workerState, floorMaterials: await workerState.floorMaterialsLoader.get(0)};
             signal.throwIfAborted();
-            const scene = await instanceLoader.load(state, payload, signal);
+            const scene = await mapDataLoader.load(state, payload, signal);
             result = await instanceTerrainSquares(scene, payload.instance, signal, textureLoader);
         } else if (operation === "terrain") {
             const { scene, level, layers, heights, textures, textureSize, scrollingLayers } = payload;
@@ -376,9 +378,14 @@ const worker = {
             const { url, required } = payload;
 
             try {
-                const response = await fetch(url, { signal: signal });
-                if (response.ok) {
-                    result = await response.json();
+                if (payload.square) {
+                    result = await mapDataLoader.load(workerState, {mapX: payload.square[0], mapY: payload.square[1]}, signal);
+                } else {
+                    const response = await fetch(url, {signal});
+                    if (response.ok) result = await response.json();
+                    else if (required || response.status !== 404) throw new Error("Scene assets are unavailable.");
+                }
+                if (result) {
                     if (result.workerTerrain) {
                         const materials = await workerState.floorMaterialsLoader.get(0);
                         await workerState.sceneBuilder.buildSquareTerrain(result, materials, signal);
@@ -439,7 +446,7 @@ const worker = {
                         Object.assign(result, await textureLoader.squareMaterials(result.sourceTextureIds));
                         delete result.sourceTextureIds;
                     }
-                } else if (required || response.status !== 404) throw new Error("Scene assets are unavailable.");
+                }
                 if (signal.aborted) return;
             } catch (error) {
                 if (signal.aborted) return;

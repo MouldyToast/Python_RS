@@ -84,7 +84,7 @@ async function prepareClient() {
         startupAssets = await prepareSceneClient(canvas, (step, message) => {
             loadingProgress.value = step;
             loadingStatus.textContent = message;
-        });
+        }, osrsClient);
         loadingProgress.value = 3;
         login.show("title");
     } catch (error) {

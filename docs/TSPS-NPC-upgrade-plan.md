@@ -16,7 +16,7 @@ Use revision **243** and cache **2777**. Follow the caller, callee and execution
 
 ## Actor models and movement
 
-- [ ] Finish worn-player composition in the worker. Kit selection, item-specific substitutions and mesh assembly still depend on Python. Check transformed-player actions when changing the shared loaders.
+- [ ] Finish worn-player composition in the worker. Move the skinned base used by `PlayerRenderer.loadBaseForAppearance` and its equipment substitutions, kit overrides and merged animation labels into `PlayerModelLoader`. Check transformed-player actions when changing the shared loaders.
 - [ ] Track the remaining Python bind-mesh consumers in `CacheScenes` for static NPC JSON, skinned models and baked animations. Preserve compatibility while moving live consumers.
 - [ ] Compare player corner traversal and animation timing with pinned TSPS. Use the two-leg run from (3223,3218) via (3224,3218) to (3224,3217) to check speed and continuous run-pose selection for local and observed players.
 

@@ -5,22 +5,27 @@ import asyncio
 import gc
 import logging
 from pathlib import Path
-from time import perf_counter
 
 from config import create_directories
 from main import setup_logging, start_server
-from net.browser_server import CacheScenes, serve_browser
+from net.browser_server import serve_browser
 from net.crypto import get_modulus_hex
 
-logger = logging.getLogger(__name__)
+
+def validate_cache_directory(path):
+    from api.cache.cache_store import CacheStore
+    from web.export_scene import validate_cache
+
+    cache = CacheStore(path)
+    try:
+        validate_cache(cache)
+    finally:
+        cache.close()
 
 
 async def run(cache, port, scene_dir, asset_workers=2):
     create_directories()
-    started_at = perf_counter()
-    logger.info("Validating WebGL cache and loading scene definitions from %s", cache)
-    scene_builder = await asyncio.to_thread(CacheScenes.prepare_builder, cache)
-    logger.info("WebGL cache prepared in %.2f s", perf_counter() - started_at)
+    await asyncio.to_thread(validate_cache_directory, cache)
     server = await start_server(str(cache))
     if not server:
         return
@@ -33,7 +38,6 @@ async def run(cache, port, scene_dir, asset_workers=2):
         async with serve_browser(
             port, server.port, int(get_modulus_hex(server.rsa_key), 16),
             scene_dir, server.game, cache_dir=cache, asset_workers=asset_workers,
-            scene_builder=scene_builder,
         ) as browser:
             await browser.wait_closed()
     finally:

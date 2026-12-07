@@ -15,7 +15,7 @@ class BrowserCacheStartupTests(unittest.IsolatedAsyncioTestCase):
     async def test_invalid_cache_never_starts_native_listener(self):
         with (
             patch.object(launcher, "create_directories"),
-            patch.object(launcher.CacheScenes, "prepare_builder", side_effect=ValueError("wrong cache")),
+            patch.object(launcher, "validate_cache_directory", side_effect=ValueError("wrong cache")),
             patch.object(launcher, "start_server", new_callable=AsyncMock) as start_server,
         ):
             with self.assertRaisesRegex(ValueError, "wrong cache"):
@@ -24,7 +24,6 @@ class BrowserCacheStartupTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_native_server_and_browser_start_after_cache_preparation(self):
         stages = []
-        builder = object()
         server = SimpleNamespace(
             port=43594, rsa_key=object(), stop=AsyncMock(),
             game=SimpleNamespace(_players={}, account_saving_service=Mock()),
@@ -32,21 +31,20 @@ class BrowserCacheStartupTests(unittest.IsolatedAsyncioTestCase):
 
         def prepare(cache):
             stages.append("cache")
-            return builder
 
         async def start(cache):
             stages.append("native")
             return server
 
         @asynccontextmanager
-        async def browser(*args, scene_builder, **kwargs):
-            self.assertIs(scene_builder, builder)
+        async def browser(*args, **kwargs):
+            self.assertNotIn("scene_builder", kwargs)
             stages.append("browser")
             yield SimpleNamespace(wait_closed=AsyncMock())
 
         with (
             patch.object(launcher, "create_directories"),
-            patch.object(launcher.CacheScenes, "prepare_builder", side_effect=prepare),
+            patch.object(launcher, "validate_cache_directory", side_effect=prepare),
             patch.object(launcher, "start_server", side_effect=start),
             patch.object(launcher, "serve_browser", browser),
             patch.object(launcher, "get_modulus_hex", return_value="1234"),

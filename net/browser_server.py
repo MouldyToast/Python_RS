@@ -5,7 +5,7 @@ import base64
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
-from functools import lru_cache
+from functools import cached_property, lru_cache
 import gzip
 from threading import Lock, local
 from http import HTTPStatus
@@ -16,7 +16,7 @@ import re
 import sqlite3
 import struct
 from time import monotonic, perf_counter
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 import zlib
 
 from websockets.asyncio.server import serve
@@ -82,6 +82,9 @@ ASSETS = {
     "/rs/config/floortype/OverlayFloorType.js": ("rs/config/floortype/OverlayFloorType.js", "text/javascript; charset=utf-8"),
     "/rs/config/floortype/FloorTypeLoader.js": ("rs/config/floortype/FloorTypeLoader.js", "text/javascript; charset=utf-8"),
     "/rs/config/player/PlayerDesignColors.json": ("rs/config/player/PlayerDesignColors.json", "application/json; charset=utf-8"),
+    "/rs/cache/loader/Dat2CacheLoaderFactory.js": ("rs/cache/loader/Dat2CacheLoaderFactory.js", "text/javascript; charset=utf-8"),
+    "/rs/config/idktype/IdkTypeLoader.js": ("rs/config/idktype/IdkTypeLoader.js", "text/javascript; charset=utf-8"),
+    "/rs/config/idktype/IdkType.js": ("rs/config/idktype/IdkType.js", "text/javascript; charset=utf-8"),
     "/rs/config/player/PlayerModelLoader.js": ("rs/config/player/PlayerModelLoader.js", "text/javascript; charset=utf-8"),
     "/rs/config/player/PlayerAppearance.js": ("rs/config/player/PlayerAppearance.js", "text/javascript; charset=utf-8"),
     "/rs/config/player/Equipment.js": ("rs/config/player/Equipment.js", "text/javascript; charset=utf-8"),
@@ -550,28 +553,17 @@ class CacheScenes:
         finally:
             cache.close()
 
-    def __init__(self, cache_dir, npc_types, *, asset_path=None, workers=2, builder=None):
-        from api.cache.cache_store import ArchiveIndex, CacheStore
-        from web.asset_cache import AssetCache, asset_namespace
-        from web.cache_animation import AnimationArchives
-        from web.export_scene import CACHE_ID, REVISION, SCHEMA
+    @cached_property
+    def builder(self):
+        return self.prepare_builder(self.cache_dir)
+
+    @cached_property
+    def _location_metadata(self):
         from web.cache_location import decode_location_model
 
-        self.cache_dir = Path(cache_dir)
-        self.npc_types = npc_types
-        self.open_cache = CacheStore
-        self.builder = builder if builder is not None else self.prepare_builder(self.cache_dir)
-        cache = self.open_cache(self.cache_dir)
-        try:
-            self.animation_archives = AnimationArchives.load(cache)
-            model_index = ArchiveIndex.parse(cache, 7)
-            config_files = ArchiveIndex.parse(cache, 2).group_file_ids
-        finally:
-            cache.close()
-        varbits, varps = set(), set()
         sizes = {}
         instance_types = {}
-        for loc_id, definition in self.builder.loc_defs.items():
+        for loc_id, definition in self.loc_defs.items():
             loc = decode_location_model(definition)
             if (loc["width"], loc["length"]) != (1, 1):
                 sizes[loc_id] = (loc["width"], loc["length"])
@@ -611,16 +603,44 @@ class CacheScenes:
                 fields["transformVarp"] = -1 if multiloc["varp"] is None else multiloc["varp"]
             if fields:
                 instance_types[loc_id] = fields
-            if multiloc is None:
-                continue
-            if multiloc["varbit"] is not None:
-                varbits.add(multiloc["varbit"])
-            elif multiloc["varp"] is not None:
-                varps.add(multiloc["varp"])
+        return sizes, instance_types
+
+    def __init__(self, cache_dir, npc_types, *, asset_path=None, workers=2):
+        from api.cache.cache_store import ArchiveIndex, CacheStore
+        from web.asset_cache import AssetCache, asset_namespace
+        from web.cache_animation import AnimationArchives
+        from web.cache_location import decode_location_model
+        from web.export_scene import CACHE_ID, REVISION, SCHEMA, read_group, validate_cache
+
+        self.cache_dir = Path(cache_dir)
+        self.npc_types = npc_types
+        self.open_cache = CacheStore
+        cache = self.open_cache(self.cache_dir)
+        try:
+            validate_cache(cache)
+            self.animation_archives = AnimationArchives.load(cache)
+            config = self.animation_archives.config_index
+            self.loc_defs = read_group(cache, 2, config, 6)
+            self.animation_indices = {i: ArchiveIndex.parse(cache, i).group_file_ids for i in (5, 7, 8, 9)}
+            self.animation_indices.update({
+                0: self.animation_archives.frame_index.group_file_ids,
+                1: self.animation_archives.base_index.group_file_ids,
+                2: {g: config.group_file_ids[g] for g in (1, 3, 4, 6, 9, 12)},
+                22: self.animation_archives.skeletal_index.group_file_ids,
+            })
+        finally:
+            cache.close()
+        # These selectors determine which observer-specific values the bridge sends.
+        varbits, varps = set(), set()
+        for definition in self.loc_defs.values():
+            multiloc = decode_location_model(definition)["multiloc"]
+            if multiloc:
+                if multiloc["varbit"] is not None:
+                    varbits.add(multiloc["varbit"])
+                elif multiloc["varp"] is not None:
+                    varps.add(multiloc["varp"])
         self.scenery_selectors = sorted(varbits), sorted(varps)
-        self.manifest = json.dumps({"schema": SCHEMA, "revision": REVISION,
-                                    "cache": CACHE_ID, "source": "cache",
-                                    "transparentTextureIds": self.builder.transparent_texture_ids})
+        self.cache_metadata = dict(schema=SCHEMA, revision=REVISION, cache=CACHE_ID, source="cache")
         self.worker_state = local()
         self.build_slots = asyncio.Semaphore(workers)
         self.inflight = {}
@@ -653,16 +673,10 @@ class CacheScenes:
         self.floor_materials = lru_cache(maxsize=1)(lambda worker=False: encode(dict(
             underlays=self.builder.underlays, overlays=self.builder.overlays,
             **({} if worker else {"components": self.builder.underlay_components}))))
-        self.instance_loc_types = lru_cache(maxsize=1)(lambda: encode(instance_types))
-        self.loc_sizes = lru_cache(maxsize=1)(lambda: encode(sizes))
-        archives = self.animation_archives
-        self.animation_indices = {0: archives.frame_index.group_file_ids, 1: archives.base_index.group_file_ids,
-                                  2: {group: config_files[group] for group in (1, 4, 6, 9, 12)}, 5: self.builder.map_index.group_file_ids, 7: model_index.group_file_ids, 22: archives.skeletal_index.group_file_ids}
-        sprite_ids = {int.from_bytes(record[:2], "big") for record in self.builder.texture_defs.values()}
-        self.animation_indices[8] = {group: files for group, files in self.builder.sprite_index.group_file_ids.items()
-                                     if group in sprite_ids}
-        self.animation_indices[9] = {0: sorted(self.builder.texture_defs)}
-        self.animation_index_data = lru_cache(maxsize=1)(lambda: encode(self.animation_indices))
+        self.instance_loc_types = lru_cache(maxsize=1)(lambda: encode(self._location_metadata[1]))
+        self.loc_sizes = lru_cache(maxsize=1)(lambda: encode(self._location_metadata[0]))
+        self.live_index_data = lru_cache(maxsize=1)(lambda: encode(dict(self.cache_metadata, indices=self.animation_indices)))
+        self.animation_index_data = lru_cache(maxsize=1)(self._legacy_indices)
         self.npc_definition = lru_cache(maxsize=256)(self._npc_definition)
         self.actor_texture = lru_cache(maxsize=64)(self._actor_texture)
         self.animation_group = lru_cache(maxsize=128)(self._animation_group)
@@ -677,6 +691,18 @@ class CacheScenes:
         self.title_background = lru_cache(maxsize=1)(self._load_title_background)
         self.title_sprite = lru_cache(maxsize=32)(self._load_title_sprite)
         self.executor = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="web-assets")
+
+    def _legacy_manifest(self):
+        return json.dumps(dict(self.cache_metadata, transparentTextureIds=self.builder.transparent_texture_ids))
+
+    def _legacy_indices(self):
+        from web.player_animation import encode
+
+        indices = self.animation_indices.copy()
+        indices[2] = {g: files for g, files in indices[2].items() if g != 3}
+        sprites = {int.from_bytes(record[:2], "big") for record in self.builder.texture_defs.values()}
+        indices[8] = {g: files for g, files in indices[8].items() if g in sprites}
+        return encode(indices)
 
     def _cached_asset(self, key, build, *args):
         if self.disk_cache is None:
@@ -827,17 +853,17 @@ class CacheScenes:
         from web.cache_animation import decode_sequence
         from web.cache_location import decode_location_model
 
-        raw = self.builder.loc_defs.get(loc_id)
+        raw = self.loc_defs.get(loc_id)
         if raw is None:
             return None
         loc = decode_location_model(raw)
         model_type = loc
         if variant_id is not None:
             multiloc = loc["multiloc"]
-            if (multiloc is None or variant_id not in self.builder.loc_defs or
+            if (multiloc is None or variant_id not in self.loc_defs or
                     (variant_id != multiloc["fallback"] and variant_id not in multiloc["variants"])):
                 return None
-            model_type = decode_location_model(self.builder.loc_defs[variant_id])
+            model_type = decode_location_model(self.loc_defs[variant_id])
         sequence_type = model_type if model_type["seqId"] is not None else loc
         seq_id = sequence_type["seqId"]
         model_ids = model_type["models"].get(model_shape)
@@ -1146,8 +1172,8 @@ class CacheScenes:
         url = urlsplit(request.path)
         path = url.path
         group_match = re.fullmatch(r"/scene/cache/2777/(0|1|2|5|7|8|9|22)/([0-9]{1,10})\.bin", path)
-        if path == "/scene/manifest.json":
-            response = connection.respond(HTTPStatus.OK, self.manifest)
+        if path == "/scene/manifest.json" and "indices" not in parse_qs(url.query, keep_blank_values=True):
+            response = connection.respond(HTTPStatus.OK, await self.get(self._legacy_manifest))
         else:
             map_match = re.fullmatch(r"/scene/([0-9]{1,3})/([0-9]{1,3})\.json", path)
             npc_match = re.fullmatch(r"/scene/npc/([0-9]{1,5})(?:-([0-9]{1,5}))?(/animations)?\.json", path)
@@ -1163,7 +1189,10 @@ class CacheScenes:
             npc_model_match = re.fullmatch(r"/scene/npc/([0-9]{1,5})/model\.json", path)
             definition_match = re.fullmatch(r"/scene/npc/([0-9]{1,5})(?:-([0-9]{1,5}))?/definition\.json", path)
             texture_match = re.fullmatch(r"/scene/npc/texture/([0-9]{1,5})\.json", path)
-            if definition_match:
+            if path == "/scene/manifest.json":
+                builder = self.live_index_data
+                coords = ()
+            elif definition_match:
                 builder = self.npc_definition
                 coords = tuple(int(v) for v in definition_match.groups() if v is not None)
             elif texture_match:
@@ -1302,12 +1331,12 @@ def handle_http(connection, request, scene_dir=None):
 
 @asynccontextmanager
 async def serve_browser(port, upstream_port, modulus, scene_dir=None, game=None, *,
-                        cache_dir=None, asset_workers=2, scene_builder=None):
+                        cache_dir=None, asset_workers=2):
     cache_scenes = None
     if cache_dir:
         cache_scenes = await asyncio.to_thread(
             CacheScenes, cache_dir, game.npc_world.npc_types,
-            workers=asset_workers, builder=scene_builder,
+            workers=asset_workers,
         )
     async def handler(ws):
         await handle_browser(ws, upstream_port, modulus, game,

@@ -1,3 +1,4 @@
+import { OsrsClient } from "./game/OsrsClient.js";
 import { loadInstanceScene, clearInstance } from "./render/render/instance.js";
 import { NpcInstanceFlushController } from "./game/npc/NpcInstanceFlushController.js";
 import { usesNpcPriorityPass, getNpcPriorityGeometry, getPainterIndices, drawNpcPriorityPass } from "./render/npc/NpcPriorityPass.js";
@@ -8,12 +9,6 @@ import { shouldRenderNpcFromMap, shouldRenderPlayerIndex } from "./render/render
 import { initTextures } from "./render/render/textures/setup.js";
 import { resolveUnbatchedNpcGeometry } from "./render/render/anim/npc2.js";
 import { createPlayerDrawBatch } from "./render/player/PlayerDrawBatch.js";
-import { createCacheAnimationLoaders } from "./rs/model/seq/SeqFrameLoader.js";
-import { Archive } from "./rs/cache/Archive.js";
-import { CacheIndex } from "./rs/cache/CacheIndex.js";
-import { canUseSharedArrayBuffer } from "./game/Caches.js";
-import { ArchiveNpcTypeLoader } from "./rs/config/npctype/NpcTypeLoader.js";
-import { ArchiveSeqTypeLoader } from "./rs/config/seqtype/SeqTypeLoader.js";
 import { createPlayerRenderer } from "./render/player/PlayerRenderer.js";
 import { createPlayerPoseTexture } from "./render/player/PlayerPoseTexture.js";
 import { sampleActorStandingHeightForWorldTile } from "./game/scene/BridgeHeightSampler.js";
@@ -212,6 +207,7 @@ let seqTypeLoader;
 let cacheAnimationLoaders;
 let animationIndices;
 let configGroups;
+let mapFileIndex;
 let startupWorker;
 const startupPrograms = new WeakMap();
 
@@ -220,17 +216,9 @@ function createSceneWorker(signal) {
     return RenderDataWorkerPool.create(size, signal);
 }
 
-async function loadConfigGroup(id) {
-    const bytes = await CacheIndex.fetchGroup(2, id);
-    if (!canUseSharedArrayBuffer()) return bytes;
-    const shared = new Uint8Array(new SharedArrayBuffer(bytes.byteLength));
-    shared.set(bytes);
-    return shared;
-}
-
-export async function prepareSceneClient(canvas, report) {
+export async function prepareSceneClient(canvas, report, client = new OsrsClient()) {
     report(1, "Checking scene assets…");
-    const manifest = await readJson("/scene/manifest.json");
+    const manifest = await readJson("/scene/manifest.json?indices");
     if (manifest.schema !== 5 || manifest.revision !== 243 || manifest.cache !== 2777) {
         throw new Error("Scene assets must use the revision-243 cache.");
     }
@@ -242,23 +230,8 @@ export async function prepareSceneClient(canvas, report) {
     let program, hasNpcModel;
     try {
         program = makeProgram(gl);
-        const [sequenceBytes, npcBytes, indices, assets] = await Promise.all([
-            manifest.source === "cache" ? loadConfigGroup(12) : undefined,
-            manifest.source === "cache" ? loadConfigGroup(9) : undefined,
-            manifest.source === "cache" ? readJson("/scene/player/animation-indices.json") : undefined,
-            manifest.source === "cache" ? readJson("/scene/renderer-assets.json") : undefined,
-        ]);
-        const groups = indices && {9: npcBytes, 12: sequenceBytes};
-        const sequences = indices && new ArchiveSeqTypeLoader(Archive.decode(indices[2][12], sequenceBytes));
-        if (indices) {
-            hasNpcModel = ArchiveNpcTypeLoader.modelEligibility(Archive.decode(indices[2][9], npcBytes));
-        }
-        await worker.initCache(indices, [], manifest.transparentTextureIds, groups);
-        rendererAssets = assets;
-        configGroups = groups;
-        animationIndices = indices;
-        cacheAnimationLoaders = indices && createCacheAnimationLoaders(indices);
-        seqTypeLoader = sequences;
+        ({rendererAssets, configGroups, animationIndices, mapFileIndex, cacheAnimationLoaders,
+            seqTypeLoader, hasNpcModel} = await client.initCache(manifest, worker));
     } catch (error) {
         if (program) gl.deleteProgram(program);
         worker.terminate();
@@ -272,9 +245,7 @@ export async function prepareSceneClient(canvas, report) {
 
 // Instance destinations can have no terrain group in the map index.
 export function hasLoginMapSquare(position) {
-    if (!animationIndices?.[5]) return true;
-    const region = ((position.x >> 6) << 8) | (position.z >> 6);
-    return Object.hasOwn(animationIndices[5], region);
+    return !mapFileIndex || mapFileIndex.getTerrainArchiveId(position.x >> 6, position.z >> 6) !== -1;
 }
 
 export async function loadScene(canvas, position, signal, sceneryVars, npcEcs, clientState) {
@@ -292,8 +263,12 @@ export async function loadScene(canvas, position, signal, sceneryVars, npcEcs, c
             if (required) throw new Error(`Map square ${mx}, ${mz} has no export.`);
             return undefined;
         }
-        const url = fromCache ? `/scene/${mx}/${mz}.json?scene=worker` : `/scene/${entry.file}`;
-        const scene = await loadMap(() => worker.queueLoad("square", { url, required }, requestSignal), requestSignal);
+        if (fromCache && mapFileIndex.getTerrainArchiveId(mx, mz) === -1) {
+            if (required) throw new Error(`Map square ${mx}, ${mz} has no terrain.`);
+            return undefined;
+        }
+        const input = fromCache ? {square: [mx, mz]} : {url: `/scene/${entry.file}`, required};
+        const scene = await loadMap(() => worker.queueLoad("square", input, requestSignal), requestSignal);
         if (!scene) return undefined;
         if (scene.schema !== 5 || scene.revision !== 243 || scene.size !== 64 ||
             scene.square?.[0] !== mx || scene.square?.[1] !== mz) {

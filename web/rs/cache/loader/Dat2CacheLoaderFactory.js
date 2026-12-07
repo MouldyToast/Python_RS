@@ -1,0 +1,35 @@
+import { CacheIndex } from "../CacheIndex.js";
+import { ArchiveIdkTypeLoader } from "../../config/idktype/IdkTypeLoader.js";
+import { ArchiveLocTypeLoader } from "../../config/loctype/LocTypeLoader.js";
+import { MapFileLoader } from "../../map/MapFileLoader.js";
+import { IndexModelLoader } from "../../model/ModelLoader.js";
+import { SpriteTextureLoader } from "../../texture/SpriteTextureLoader.js";
+
+export class Dat2CacheLoaderFactory {
+    constructor(indices, configGroups) {
+        this.indices = indices;
+        this.configIndex = new CacheIndex(2, indices[2], configGroups);
+        this.textureBytes = configGroups?.textureBytes;
+    }
+
+    getIdkTypeLoader() {
+        return this.idkTypeLoader ??= new ArchiveIdkTypeLoader(this.configIndex);
+    }
+
+    getLocTypeLoader() {
+        return this.locTypeLoader ??= new ArchiveLocTypeLoader(this.configIndex);
+    }
+
+    getMapFileLoader() {
+        return this.mapFileLoader ??= new MapFileLoader(new CacheIndex(5, this.indices[5]));
+    }
+
+    getModelLoader() {
+        return this.modelLoader ??= new IndexModelLoader(new CacheIndex(7, this.indices[7]));
+    }
+
+    getTextureLoader() {
+        return this.textureLoader ??= new SpriteTextureLoader(
+            new CacheIndex(9, this.indices[9], {0: this.textureBytes}), new CacheIndex(8, this.indices[8]));
+    }
+}

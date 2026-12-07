@@ -36,7 +36,10 @@ def cache_server(cache, requests=None):
             finally:
                 store.close()
             game = SimpleNamespace(npc_world=SimpleNamespace(npc_types=npc_types))
-            with patch.object(CacheScenes, "respond", audit):
+            with (
+                patch.object(CacheScenes, "respond", audit),
+                patch("web.export_scene.SceneBuilder.__init__", side_effect=AssertionError("Live renderer constructed the exporter")),
+            ):
                 async with serve_browser(0, 0, 1, cache_dir=cache, game=game) as server:
                     stopped = asyncio.Event()
                     ready.set_result((server.sockets[0].getsockname()[1], asyncio.get_running_loop(), stopped))
@@ -283,7 +286,7 @@ def capture(cache, output, chromium, smooth_terrain=False):
         page.on("pageerror", lambda error: print(error, flush=True))
         page.on("console", lambda msg: print(msg.text, flush=True) if msg.type in ("error", "warning") else None)
         page.route("**/scene.js", renderer_probe)
-        page.goto(f"http://127.0.0.1:{port}/scene/manifest.json?smoothTerrain={int(smooth_terrain)}")
+        page.goto(f"http://127.0.0.1:{port}/scene/manifest.json?indices&smoothTerrain={int(smooth_terrain)}")
         page.evaluate("""async () => {
             document.body.innerHTML='<canvas style="width:800px;height:600px"></canvas>';
             const {prepareSceneClient,loadScene} = await import('/scene.js');
@@ -298,7 +301,8 @@ def capture(cache, output, chromium, smooth_terrain=False):
             client.setRenderer(renderer);
             await renderer.waitForInitialWorld();
         }""")
-        assert "/scene/50/50.json?scene=worker" in requests
+        assert not any(re.match(r"/scene/\d+/\d+\.json", url) for url in requests)
+        assert "/scene/cache/2777/5/12850.bin" in requests
         assert "/scene/cache/2777/7/1610.bin" in requests
         for name, rotation, tile in [("ordinary", None, [3212,3202]), ("instance", 0, [3212,3202]),
                                     ("rotated", 1, [3210,3203]), ("returned", None, [3212,3202])]:

@@ -201,6 +201,15 @@ export async function addLocEntities(scene, builder, vars = {}, signal, transpar
 
 export class SdMapDataLoader {
     async load(state, input, signal) {
+        if (!input.instance) {
+            const square = {schema: 5, revision: 243, square: [input.mapX, input.mapY], size: 64,
+                planes: Array.from({length: 4}, () => ({locations: []})), types: {},
+                textureIds: state.textureIds, textureSize: 128, sourceTextureIds: [],
+                workerLocs: true, workerShadows: true};
+            const materials = await state.floorMaterialsLoader.get(0);
+            await state.sceneBuilder.buildSquareTerrain(square, materials, signal);
+            return square;
+        }
         const steps = state.sceneBuilder.buildInstanceSceneSteps(input.instance.templateChunks, signal, state.floorMaterials);
         let deadline = performance.now() + 8;
         for (;;) {

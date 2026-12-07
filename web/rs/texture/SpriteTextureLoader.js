@@ -6,6 +6,8 @@ const size = 128;
 
 // Worker-local rev 243 simplified definitions, archive 9 group 0.
 export class SpriteTextureLoader {
+    static isTransparent(definition) { return !definition[4]; }
+
     constructor(textureIndex, spriteIndex) {
         this.definitions = new GroupCache(async id => {
             const definitions = await textureIndex.getArchive(0);
@@ -14,7 +16,7 @@ export class SpriteTextureLoader {
             if (definition.length !== 7) throw Error("Invalid revision 243 texture " + id);
             const spriteId = definition[0] * 256 + definition[1];
             const [u,v] = scrollDirections[definition[5]] ?? scrollDirections[0];
-            return {spriteId, opaque: Boolean(definition[4]), scroll: [u * definition[6], v * definition[6]]};
+            return {spriteId, opaque: !SpriteTextureLoader.isTransparent(definition), scroll: [u * definition[6], v * definition[6]]};
         }, 256);
         this.textures = new GroupCache(async id => {
             const definition = await this.definitions.get(id);
