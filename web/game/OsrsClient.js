@@ -5,7 +5,6 @@ import { Archive } from "../rs/cache/Archive.js";
 import { CacheIndex } from "../rs/cache/CacheIndex.js";
 import { canUseSharedArrayBuffer } from "./Caches.js";
 import { ArchiveNpcTypeLoader } from "../rs/config/npctype/NpcTypeLoader.js";
-import { ArchiveSeqTypeLoader } from "../rs/config/seqtype/SeqTypeLoader.js";
 import { registerHitsplat, registerNpcHealthBarUpdate } from "../render/render/overlays4.js";
 import { ClientState } from "./ClientState.js";
 import { decodeServerPacket } from "../network/packet/ServerBinaryDecoder.js";
@@ -44,7 +43,8 @@ export class OsrsClient {
             const definitions = Archive.decode(indices[9][0], textureBytes);
             manifest.transparentTextureIds = indices[9][0].filter(id => SpriteTextureLoader.isTransparent(definitions.get(id)));
         }
-        const sequences = indices && new ArchiveSeqTypeLoader(Archive.decode(indices[2][12], sequenceBytes));
+        const factory = indices && new Dat2CacheLoaderFactory(indices, groups);
+        const sequences = factory && await factory.getSeqTypeLoader().init();
         let hasNpcModel;
         if (indices) {
             hasNpcModel = ArchiveNpcTypeLoader.modelEligibility(Archive.decode(indices[2][9], npcBytes));
@@ -54,7 +54,6 @@ export class OsrsClient {
             textureIds: indices[9][0], textureSize: 128,
             avatar: await worker.queueLoad("default-avatar", {}),
         };
-        const factory = indices && new Dat2CacheLoaderFactory(indices, groups);
         return {rendererAssets, configGroups: groups, animationIndices: indices, seqTypeLoader: sequences,
             mapFileIndex: indices && new Dat2MapIndex(indices[5]),
             cacheAnimationLoaders: factory && {

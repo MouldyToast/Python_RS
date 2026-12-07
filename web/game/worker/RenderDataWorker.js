@@ -6,7 +6,6 @@ import { runWithSparseRetry } from "./SparseRetry.js";
 import { NpcPoseJob } from "./NpcPoseJob.js";
 import { GroupCache } from "../../rs/cache/CacheIndex.js";
 import { renderMesh } from "../../rs/model/ModelData.js";
-import { ArchiveSeqTypeLoader } from "../../rs/config/seqtype/SeqTypeLoader.js";
 import { ArchiveNpcTypeLoader } from "../../rs/config/npctype/NpcTypeLoader.js";
 import { PlayerModelLoader } from "../../rs/config/player/PlayerModelLoader.js";
 import { NpcModelLoader } from "../../rs/config/npctype/NpcModelLoader.js";
@@ -293,7 +292,7 @@ function initWorker(cache, instances, textureIds, configGroups) {
     };
     const configIndex = factory?.configIndex;
     workerState.floorMaterialsLoader = new GroupCache(() => loadFloorMaterials(configIndex), 1);
-    const seqTypeLoader = configIndex && ArchiveSeqTypeLoader.fromIndex(configIndex);
+    const seqTypeLoader = factory?.getSeqTypeLoader();
     workerState.sceneBuilder = cache?.[5] && new SceneBuilder(factory.getMapFileLoader(), factory.getLocTypeLoader(), new LocModelLoader(modelLoader, { ...animationLoaders, seqTypeLoader }));
     npcAnimLoader = new DynamicNpcAnimLoader(animationLoaders, transparentTextures);
     workerState.textureIds = cache?.[9]?.[0];

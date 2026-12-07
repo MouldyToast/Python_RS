@@ -561,13 +561,27 @@ class CacheScenes:
     def builder(self):
         return self.prepare_builder(self.cache_dir)
 
+    @property
+    def animation_archives(self):
+        # Only compatibility responses need Python sequence records.
+        from web.cache_animation import AnimationArchives
+
+        with self._animation_lock:
+            if self._animation_archives is None:
+                cache = self.open_cache(self.cache_dir)
+                try:
+                    self._animation_archives = AnimationArchives.from_indices(cache, self._animation_tables)
+                finally:
+                    cache.close()
+            return self._animation_archives
+
     @cached_property
     def loc_defs(self):
         from web.export_scene import read_group
 
         cache = self.open_cache(self.cache_dir)
         try:
-            return read_group(cache, 2, self.animation_archives.config_index, 6)
+            return read_group(cache, 2, self._animation_tables[2], 6)
         finally:
             cache.close()
 
@@ -622,7 +636,6 @@ class CacheScenes:
     def __init__(self, cache_dir, npc_types, *, asset_path=None, workers=2, map_loader=None):
         from api.cache.cache_store import ArchiveIndex, CacheStore
         from web.asset_cache import AssetCache, asset_namespace
-        from web.cache_animation import AnimationArchives
         from web.export_scene import CACHE_ID, REVISION, SCHEMA, validate_cache
 
         self.cache_dir = Path(cache_dir)
@@ -631,8 +644,10 @@ class CacheScenes:
         cache = self.open_cache(self.cache_dir)
         try:
             validate_cache(cache)
-            self.animation_archives = AnimationArchives.load(cache)
-            config = self.animation_archives.config_index
+            self._animation_lock = Lock()
+            self._animation_archives = None
+            self._animation_tables = {i: ArchiveIndex.parse(cache, i) for i in (0, 1, 2, 22)}
+            config = self._animation_tables[2]
             if map_loader is None:
                 # Standalone compatibility/profiling servers have no game map loader.
                 from engine.map.map_loader import load_loc_types
@@ -643,10 +658,10 @@ class CacheScenes:
                 self.scenery_selectors = map_loader.scenery_selectors
             self.animation_indices = {i: ArchiveIndex.parse(cache, i).group_file_ids for i in (5, 7, 8, 9)}
             self.animation_indices.update({
-                0: self.animation_archives.frame_index.group_file_ids,
-                1: self.animation_archives.base_index.group_file_ids,
+                0: self._animation_tables[0].group_file_ids,
+                1: self._animation_tables[1].group_file_ids,
                 2: {g: config.group_file_ids[g] for g in (1, 3, 4, 6, 9, 10, 12)},
-                22: self.animation_archives.skeletal_index.group_file_ids,
+                22: self._animation_tables[22].group_file_ids,
             })
         finally:
             cache.close()
@@ -1054,7 +1069,7 @@ class CacheScenes:
 
         cache = self.open_cache(self.cache_dir)
         try:
-            config = self.animation_archives.config_index
+            config = self._animation_tables[2]
             return read_group(cache, 2, config, 3), read_group(cache, 2, config, 10)
         finally:
             cache.close()

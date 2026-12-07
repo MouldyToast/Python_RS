@@ -8,15 +8,19 @@ export class ArchiveSeqTypeLoader {
     }
 
     static fromIndex(index) {
-        let archive;
-        return {async get(id) {
-            if (!archive) {
-                const files = await index.getArchive(12);
-                if (!files) return;
-                archive ??= new ArchiveSeqTypeLoader(files);
-            }
-            return archive.load(id);
-        }};
+        const loader = new ArchiveSeqTypeLoader();
+        loader.index = index;
+        return loader;
+    }
+
+    async init() {
+        this.records ??= await this.index.getArchive(12);
+        return this;
+    }
+
+    async get(id) {
+        if (!this.records) await this.init();
+        if (this.records) return this.load(id);
     }
 
     load(id) {

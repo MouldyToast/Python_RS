@@ -178,14 +178,12 @@ class AnimationArchives:
 
     @classmethod
     def load(cls, cache):
-        config_index = ArchiveIndex.parse(cache, 2)
-        return cls(
-            config_index,
-            ArchiveIndex.parse(cache, 0),
-            ArchiveIndex.parse(cache, 1),
-            MappingProxyType(read_group(cache, 2, config_index, 12)),
-            ArchiveIndex.parse(cache, 22),
-        )
+        return cls.from_indices(cache, {i: ArchiveIndex.parse(cache, i) for i in (0, 1, 2, 22)})
+
+    @classmethod
+    def from_indices(cls, cache, indices):
+        return cls(indices[2], indices[0], indices[1],
+                   MappingProxyType(read_group(cache, 2, indices[2], 12)), indices[22])
 
 
 def bake_animations(cache, meshes, sequence_ids, *, optional=False, compact=False, archives=None, animate_faces=False, location=False):
