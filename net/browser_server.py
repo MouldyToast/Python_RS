@@ -580,7 +580,7 @@ class CacheScenes:
 
     @cached_property
     def loc_defs(self):
-        from web.export_scene import read_group
+        from api.cache.cache_store import read_group_files as read_group
 
         cache = self.open_cache(self.cache_dir)
         try:
@@ -638,8 +638,7 @@ class CacheScenes:
 
     def __init__(self, cache_dir, npc_types, *, asset_path=None, workers=2, map_loader=None):
         from api.cache.cache_store import ArchiveIndex, CacheStore
-        from web.asset_cache import AssetCache, asset_namespace
-        from web.export_scene import CACHE_ID, REVISION, SCHEMA, validate_cache
+        from web.cache_transport import CACHE_ID, REVISION, SCHEMA, validate_cache
 
         self.cache_dir = Path(cache_dir)
         self.npc_types = npc_types
@@ -679,31 +678,13 @@ class CacheScenes:
         self.build_slots = asyncio.Semaphore(workers)
         self.inflight = {}
         self.disk_lock = Lock()
-        self.disk_cache = None
-        root = WEB_ROOT.parent
-        sources = [WEB_ROOT / name for name in (
-            "export_scene.py", "cache_mesh.py", "cache_location.py",
-            "cache_animation.py", "cache_skeletal.py", "player_model.py",
-            "player_animation.py", "rs/config/player/PlayerDesignColors.json",
-        )]
-        sources.extend(root / path for path in (
-            "api/cache/cache_store.py", "engine/game/obj_type_decoder.py",
-            "api/combat/combat_commons/bas_anim_data.py", "engine/map/map_loader.py", "engine/game/npc_type_decoder.py", "net/player_info.py",
-        ))
-        try:
-            path = RSPROX_HOME / "browser-assets.sqlite3" if asset_path is None else asset_path
-            self.disk_cache = AssetCache(path, asset_namespace(self.cache_dir, [Path(__file__), *sources]))
-        except (OSError, sqlite3.Error):
-            logger.warning("Browser disk asset cache is unavailable; using memory cache", exc_info=True)
+        self.asset_path = RSPROX_HOME / "browser-assets.sqlite3" if asset_path is None else asset_path
         self.build = lru_cache(maxsize=16)(self._cached_square)
         self.build_npc = lru_cache(maxsize=128)(self._cached_npc)
         self.npc_animations = lru_cache(maxsize=32)(self._cached_npc_animations)
-        from web.player_animation import sequence_definition
-        self.npc_sequence = lru_cache(maxsize=256)(lambda seq_id: sequence_definition(self.animation_archives, seq_id))
-        from web.player_animation import encode
-        from web.export_scene import TEXTURE_SIZE
-        self.renderer_assets = lru_cache(maxsize=1)(lambda: encode(dict(
-            avatar=self.builder.avatar, textureSize=TEXTURE_SIZE, textureIds=sorted(self.builder.texture_defs))))
+        self.npc_sequence = lru_cache(maxsize=256)(self._npc_sequence)
+        from web.cache_transport import encode
+        self.renderer_assets = lru_cache(maxsize=1)(self._renderer_assets)
         self.floor_materials = lru_cache(maxsize=1)(lambda worker=False: encode(dict(
             underlays=self.builder.underlays, overlays=self.builder.overlays,
             **({} if worker else {"components": self.builder.underlay_components}))))
@@ -726,11 +707,43 @@ class CacheScenes:
         self.title_sprite = lru_cache(maxsize=32)(self._load_title_sprite)
         self.executor = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="web-assets")
 
+    def _npc_sequence(self, seq_id):
+        from web.player_animation import sequence_definition
+
+        return sequence_definition(self.animation_archives, seq_id)
+
+    def _renderer_assets(self):
+        from web.cache_transport import encode
+        from web.export_scene import TEXTURE_SIZE
+
+        return encode(dict(avatar=self.builder.avatar, textureSize=TEXTURE_SIZE,
+                           textureIds=sorted(self.builder.texture_defs)))
+
+    @cached_property
+    def disk_cache(self):
+        from web.asset_cache import AssetCache, asset_namespace
+
+        root = WEB_ROOT.parent
+        sources = [WEB_ROOT / name for name in (
+            "cache_transport.py", "export_scene.py", "cache_mesh.py", "cache_location.py",
+            "cache_animation.py", "cache_skeletal.py", "player_model.py",
+            "player_animation.py", "rs/config/player/PlayerDesignColors.json",
+        )]
+        sources.extend(root / path for path in (
+            "api/cache/cache_store.py", "engine/game/obj_type_decoder.py",
+            "api/combat/combat_commons/bas_anim_data.py", "engine/map/map_loader.py", "engine/game/npc_type_decoder.py", "net/player_info.py",
+        ))
+        try:
+            return AssetCache(self.asset_path, asset_namespace(self.cache_dir, [Path(__file__), *sources]))
+        except (OSError, sqlite3.Error):
+            logger.warning("Browser disk asset cache is unavailable; using memory cache", exc_info=True)
+            return None
+
     def _legacy_manifest(self):
         return json.dumps(dict(self.cache_metadata, transparentTextureIds=self.builder.transparent_texture_ids))
 
     def _legacy_indices(self):
-        from web.player_animation import encode
+        from web.cache_transport import encode
 
         indices = self.animation_indices.copy()
         indices.pop(10)
@@ -742,11 +755,13 @@ class CacheScenes:
         return encode(indices)
 
     def _cached_asset(self, key, build, *args):
-        if self.disk_cache is None:
+        with self.disk_lock:
+            disk_cache = self.disk_cache
+        if disk_cache is None:
             return build(*args)
         try:
             with self.disk_lock:
-                asset = self.disk_cache.get(key)
+                asset = disk_cache.get(key)
         except sqlite3.Error:
             logger.warning("Could not read browser disk asset cache", exc_info=True)
             asset = None
@@ -756,14 +771,14 @@ class CacheScenes:
         if asset is not None:
             try:
                 with self.disk_lock:
-                    self.disk_cache.put(key, asset)
+                    disk_cache.put(key, asset)
             except sqlite3.Error:
                 logger.warning("Could not write browser disk asset cache", exc_info=True)
         return asset
 
     def _load_title_background(self):
         from api.cache.cache_store import ArchiveIndex, name_hash
-        from web.export_scene import read_group
+        from api.cache.cache_store import read_group_files as read_group
 
         cache = self.open_cache(self.cache_dir)
         try:
@@ -789,7 +804,7 @@ class CacheScenes:
 
     def _load_title_sprite(self, name, archive=8):
         from api.cache.cache_store import ArchiveIndex, name_hash
-        from web.export_scene import read_group
+        from api.cache.cache_store import read_group_files as read_group
 
         cache = self.open_cache(self.cache_dir)
         try:
@@ -820,7 +835,7 @@ class CacheScenes:
 
     def _worker_square(self, x, z):
         from web.export_scene import REVISION, SCHEMA, SQUARE_SIZE, TEXTURE_SIZE
-        from web.player_animation import encode
+        from web.cache_transport import encode
 
         if 0 not in self.builder.map_index.group_file_ids.get((x << 8) | z, ()):
             return None
@@ -958,7 +973,7 @@ class CacheScenes:
             cache.close()
 
     def _npc_definition(self, type_id, parent_id=None):
-        from web.player_animation import encode
+        from web.cache_transport import encode
 
         npc, movement = self._npc_render_types(type_id, parent_id)
         if npc is None:
@@ -969,7 +984,7 @@ class CacheScenes:
                            scale=[npc.resize_h, npc.resize_v], ambient=npc.ambient, contrast=npc.contrast))
 
     def _actor_texture(self, texture_id):
-        from web.player_animation import encode
+        from web.cache_transport import encode
 
         if not hasattr(self.worker_state, "builder"):
             self.worker_state.builder = self.builder.fork()
@@ -1003,7 +1018,7 @@ class CacheScenes:
         return gzip.compress(data, compresslevel=3, mtime=0)
 
     def _sequence_archive(self):
-        from web.player_animation import encode
+        from web.cache_transport import encode
 
         return encode({seq_id: base64.b64encode(record).decode("ascii")
                        for seq_id, record in self.animation_archives.sequences.items()})
@@ -1077,7 +1092,7 @@ class CacheScenes:
                                   self._worn_player, equipment, gender, kits, colors, indexed_textures)
 
     def _read_player_configs(self):
-        from web.export_scene import read_group
+        from api.cache.cache_store import read_group_files as read_group
 
         cache = self.open_cache(self.cache_dir)
         try:
@@ -1114,7 +1129,7 @@ class CacheScenes:
     def _encode_actor_model(self, cache, mesh, *, indexed_textures=False, **attributes):
         textures = {material[0] for material in mesh["materials"].values()}
         if indexed_textures:
-            from web.player_animation import encode
+            from web.cache_transport import encode
             return encode(dict(meshes=[mesh], sourceTextureIds=sorted(textures), **attributes))
         if not hasattr(self.worker_state, "builder"):
             self.worker_state.builder = self.builder.fork()

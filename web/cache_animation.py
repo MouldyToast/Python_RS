@@ -14,10 +14,9 @@ import math
 import struct
 from types import MappingProxyType
 
-from api.cache.cache_store import ArchiveIndex
+from api.cache.cache_store import ArchiveIndex, read_group_files as read_group
 from web.cache_mesh import DeltaReader, face_transparency_to_alpha
 from web.cache_skeletal import SkeletalPose, skin_mesh
-from web.export_scene import read_group
 
 logger = logging.getLogger(__name__)
 

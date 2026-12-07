@@ -1,15 +1,10 @@
 """Revision 243 cache transport for the browser's player sequence and frame loaders."""
 
-import gzip
-import json
+from web.cache_transport import encode
 
 from web.cache_animation import decode_sequence, frame_transforms, skeleton
 from web.cache_skeletal import read_bind_pose, read_curve_keys
-from web.export_scene import read_group
-
-
-def encode(data):
-    return gzip.compress(json.dumps(data, separators=(",", ":")).encode(), compresslevel=3, mtime=0)
+from api.cache.cache_store import read_group_files as read_group
 
 
 def sequence_definition(archives, sequence_id):

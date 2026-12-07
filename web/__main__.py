@@ -14,7 +14,7 @@ from net.crypto import get_modulus_hex
 
 def validate_cache_directory(path):
     from api.cache.cache_store import CacheStore
-    from web.export_scene import validate_cache
+    from web.cache_transport import validate_cache
 
     cache = CacheStore(path)
     try:

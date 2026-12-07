@@ -533,3 +533,12 @@ def split_group_files(data, file_ids):
             data_pos += prev_len
 
     return {fid: bytes(d) for fid, d in file_data.items()}
+
+
+def read_group_files(cache, archive, index, group):
+    raw = cache.read_group(archive, group)
+    data = decompress(raw) if raw else None
+    file_ids = index.group_file_ids.get(group)
+    if data is None or not file_ids:
+        raise ValueError(f"Cache archive {archive} group {group} is missing or unreadable")
+    return split_group_files(data, file_ids)

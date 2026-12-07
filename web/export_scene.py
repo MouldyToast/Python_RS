@@ -14,7 +14,8 @@ from pathlib import Path
 import re
 import struct
 
-from api.cache.cache_store import ArchiveIndex, CacheStore, decompress, split_group_files
+from api.cache.cache_store import ArchiveIndex, CacheStore, decompress, read_group_files as read_group
+from web.cache_transport import CACHE_ID, REVISION, SCHEMA, validate_cache
 from engine.map.map_loader import decode_locs
 from web.cache_location import decode_location_model
 from net.player_info import PlayerInfoState
@@ -22,18 +23,7 @@ from web.cache_mesh import decode_mesh
 
 logger = logging.getLogger(__name__)
 
-CACHE_ID = 2777
-REVISION = 243
-SCHEMA = 5
 SQUARE_SIZE = 64
-# Reference tables identify the configuration and map archives used by this exporter.
-REFERENCE_HASHES = {
-    2: "0b0bd6f8e941cfaf1f3edaec1e699d1ade4f0159851acff3fa599d2e2e34c836",
-    5: "efa688004f7899f4c567200c889383347bc50b245b3f10ba5276cf8aa10171e1",
-    7: "c58f5b6ebe42183d9ab605584536fe4694901d89485b51850258794d020e75eb",
-    8: "9632dc99be0cde049687bcf6ee571b59ccf1695925adf5b23a88833aa0cb06f2",
-    9: "2f67cfd882e5d3e45e2b18c3214bd5aae310cf41c93a5501251e7a1e56238086",
-}
 
 
 def noise(x, z):
@@ -132,15 +122,6 @@ def texture_layer(definition, sprite_data):
     if len(definition) != 7:
         raise ValueError("Expected a revision-243 texture definition")
     return base64.b64encode(sprite_rgba(sprite_data, bool(definition[4]))).decode("ascii")
-
-
-def read_group(cache, archive, index, group):
-    raw = cache.read_group(archive, group)
-    data = decompress(raw) if raw else None
-    file_ids = index.group_file_ids.get(group)
-    if data is None or not file_ids:
-        raise ValueError(f"Cache archive {archive} group {group} is missing or unreadable")
-    return split_group_files(data, file_ids)
 
 
 def floor_material(data, *, overlay):
@@ -310,13 +291,6 @@ def blend_underlay_corners(size, material_at, components):
             )
             corners.append(pack_hsl(int(256 * hue / multiplier), sat // count, light // count))
     return corners
-
-
-def validate_cache(cache):
-    for archive, expected in REFERENCE_HASHES.items():
-        reference = cache.read_group(255, archive)
-        if reference is None or hashlib.sha256(reference).hexdigest() != expected:
-            raise ValueError(f"Archive {archive} does not match OpenRS2 cache {CACHE_ID}")
 
 
 class SceneBuilder:
