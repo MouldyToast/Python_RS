@@ -21,6 +21,21 @@ function interpolateCorners([sw, se, ne, nw], s, t) {
     return (sw * (1 - s) + se * s) * (1 - t) + (nw * (1 - s) + ne * s) * t;
 }
 
+export function uncoveredShorelineFaces(faces, plane, tile, heights, upperHeights, layers) {
+    if (plane.present?.[tile] === 0) return faces;
+    const [color, texture, shape, rotation] = plane.overlays[tile] ?? [null, null, -1, 0];
+    const authoredFaces = TILE_FACES[shape + 1][rotation].filter(face => face.overlay
+        ? color != null || layers.has(texture)
+        : plane.colors[tile] != null || layers.has(plane.floorTextures[tile]));
+
+    // FarScene submits forced-ground faces at level zero. Keep a coplanar
+    // authored face as the sole surface when it already fills the water cutout.
+    return faces.filter(face => !authoredFaces.some(authored =>
+        face.corners.every(corner => authored.corners.includes(corner)) &&
+        face.samples.every(([s, t]) =>
+            interpolateCorners(heights, s, t) === interpolateCorners(upperHeights, s, t))));
+}
+
 // TSPS's shoreline pass takes colours from nearby authored dry faces on the same plane.
 export function nearestBankColor(px, pz, y, plane, lights, height, mapLevel, terrainCornerColor) {
     let best;

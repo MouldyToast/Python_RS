@@ -152,19 +152,25 @@ def renderer_probe(route):
             window.traceKey = key;
             return {...loc, key, loc:true, first:square.terrainEnd/9 + loc.first};
         };
-        window.tileRange = ([x,y]) => {
+        window.tileRange = ([x,y], waterFaces = 0) => {
             const key = [x >> 6,y >> 6].join(",");
             const floor = drawnMeshes().get(key).floor;
             const hits = [];
+            let water = 0;
             for (let i=0; i<floor.length; i+=27) {
                 const cx = Math.floor(32 + (floor[i]+floor[i+9]+floor[i+18])/3);
                 const cy = Math.floor(32 + (floor[i+2]+floor[i+11]+floor[i+20])/3);
-                if (cx === (x&63) && cy === (y&63)) hits.push(i/9);
+                if (cx !== (x&63) || cy !== (y&63)) continue;
+                if (waterFaces && floor[i+8] >= 0) water++;
+                else hits.push(i/9);
             }
-            if (hits.length !== 2 || hits[1] !== hits[0]+3) throw Error("Tile faces: "+hits);
+            const expected = waterFaces ? 3 - waterFaces : 2;
+            if (water !== waterFaces || hits.length !== expected || hits.some((start,i)=>start !== hits[0]+i*3))
+                throw Error("Tile faces: "+hits+"; textured: "+water);
+            if (waterFaces) Object.assign(controls.orbit, {yaw:0,pitch:1.56,distance:6});
             const square = drawnMeshes().get(key);
             window.traceKey = key;
-            return {key, first:hits[0], count:6, indexOffsetBytes:hits[0]*4,
+            return {key, first:hits[0], count:hits.length*3, indexOffsetBytes:hits[0]*4,
                 batchIndices:square.indexCount, terrainUploadBytes:square.terrainBytes+square.indexCount*4};
         };
         window.timeDraw = async () => {
@@ -203,8 +209,8 @@ def renderer_probe(route):
     route.fulfill(response=response, body=source)
 
 
-def capture_tile(page, output, name, tile, rotation=None):
-    tile_range = (page.evaluate("tile => tileRange(tile)", tile) if rotation is None else
+def capture_tile(page, output, name, tile, rotation=None, water_faces=0):
+    tile_range = (page.evaluate("([tile,water]) => tileRange(tile,water)", [tile, water_faces]) if rotation is None else
                   page.evaluate("([tile,rot]) => locRange(tile,rot)", [tile, rotation]))
     result = page.evaluate("""range => {
         const frames = [null, range, null].map(window.captureTile);
@@ -226,8 +232,8 @@ def capture_tile(page, output, name, tile, rotation=None):
         (output / f"{name}-{state}.png").write_bytes(image)
         if state == "drawn":
             result["sha256"] = sha256(image).hexdigest()
-    if name == "ordinary" and result["nearWhite"]:
-        raise AssertionError(f"Grass fixture has {result['nearWhite']} near-white pixels")
+    if (name == "ordinary" or water_faces) and result["nearWhite"]:
+        raise AssertionError(f"{name} has {result['nearWhite']} near-white pixels")
     if not result["count"]:
         raise RuntimeError("Suppressing the selected draw range did not change the frame")
     timing = page.evaluate("timeDraw()")
@@ -282,31 +288,36 @@ def capture_cold_instance(browser, port, output, requests, smooth_terrain):
     page.close()
 
 
+def open_terrain_page(browser, port, smooth_terrain, tile):
+    page = browser.new_page()
+    page.on("pageerror", lambda error: print(error, flush=True))
+    page.on("console", lambda msg: print(msg.text, flush=True) if msg.type in ("error", "warning") else None)
+    page.route("**/scene.js", renderer_probe)
+    page.goto(f"http://127.0.0.1:{port}/scene/manifest.json?indices&smoothTerrain={int(smooth_terrain)}")
+    page.evaluate("""async ([x,z]) => {
+        document.body.innerHTML='<canvas style="width:800px;height:600px"></canvas>';
+        const {prepareSceneClient,loadScene} = await import('/scene.js');
+        const {OsrsClient} = await import('/game/OsrsClient.js');
+        const canvas = document.querySelector("#map") ?? document.querySelector("canvas");
+        window.client = new OsrsClient();
+        await prepareSceneClient(canvas, () => {});
+        const renderer = await loadScene(canvas, {x,z,level:0},
+            new AbortController().signal, {}, client.npcEcs);
+        const load = renderer.loadInstanceScene.bind(renderer);
+        renderer.loadInstanceScene = (...args) => window.pendingInstall = load(...args);
+        client.setRenderer(renderer);
+        await renderer.waitForInitialWorld();
+    }""", tile)
+    return page
+
+
 def capture(cache, output, chromium, smooth_terrain=False):
     output.mkdir(exist_ok=True, parents=True)
     requests = []
     with cache_server(cache, requests) as port, sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=chromium,
             args=["--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
-        page = browser.new_page()
-        page.on("pageerror", lambda error: print(error, flush=True))
-        page.on("console", lambda msg: print(msg.text, flush=True) if msg.type in ("error", "warning") else None)
-        page.route("**/scene.js", renderer_probe)
-        page.goto(f"http://127.0.0.1:{port}/scene/manifest.json?indices&smoothTerrain={int(smooth_terrain)}")
-        page.evaluate("""async () => {
-            document.body.innerHTML='<canvas style="width:800px;height:600px"></canvas>';
-            const {prepareSceneClient,loadScene} = await import('/scene.js');
-            const {OsrsClient} = await import('/game/OsrsClient.js');
-            const canvas = document.querySelector("#map") ?? document.querySelector("canvas");
-            window.client = new OsrsClient();
-            await prepareSceneClient(canvas, () => {});
-            const renderer = await loadScene(canvas, {x:3212,z:3204,level:0},
-                new AbortController().signal, {}, client.npcEcs);
-            const load = renderer.loadInstanceScene.bind(renderer);
-            renderer.loadInstanceScene = (...args) => window.pendingInstall = load(...args);
-            client.setRenderer(renderer);
-            await renderer.waitForInitialWorld();
-        }""")
+        page = open_terrain_page(browser, port, smooth_terrain, [3212, 3204])
         assert not any(re.match(r"/scene/\d+/\d+\.json", url) for url in requests)
         assert "/scene/cache/2777/5/12850.bin" in requests
         assert "/scene/cache/2777/7/1610.bin" in requests
@@ -417,6 +428,10 @@ def capture(cache, output, chromium, smooth_terrain=False):
                 pixel != (0,0,0) for pixel in difference.getdata()))),flush=True)
         page.close()
         capture_cold_instance(browser, port, output, requests, smooth_terrain)
+        for tile, water_faces in [([3247, 3165], 2), ([3228, 3272], 1)]:
+            page = open_terrain_page(browser, port, smooth_terrain, tile)
+            capture_tile(page, output, f"shoreline-{tile[0]}-{tile[1]}", tile, water_faces=water_faces)
+            page.close()
         legacy_metadata = {"/scene/player/animation-indices.json", "/scene/renderer-assets.json",
                            "/scene/loc/instance-types.json", "/scene/loc/sizes.json", "/scene/floor-materials.json"}
         assert not legacy_metadata.intersection(requests)

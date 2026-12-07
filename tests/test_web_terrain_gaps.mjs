@@ -3,6 +3,8 @@ import test from "node:test";
 
 import { makeGeometry } from "../web/scene_geometry.js";
 import { findSceneryCutouts } from "../web/render/loader/HdTerrainGaps.js";
+import { OverlayFloorType } from "../web/rs/config/floortype/OverlayFloorType.js";
+import { adjustHslLight } from "../web/rs/util/ColorUtil.js";
 
 const x = 21;
 const z = 15;
@@ -51,15 +53,35 @@ test("shaped water takes dry bank colours while retaining its water triangles", 
     ground.overlays[tile - 64] = [0x6d5b2b, null, 0, 0];
     ground.colors[tile - 1] = 0x654d0b;
     ground.colors[tile + 1] = 0x654d0b;
-    upper.overlays[tile] = [0x6d5b2b, null, 10, 1];
-    upper.renderFlags[tile] = 8;
-
     const triangles = tileTriangles([ground, upper], new Map([[1, 0]]));
-    assert.equal(triangles.length, 9);
+    assert.equal(triangles.length, 6);
     assert.equal(triangles.filter(triangle => triangle[8] === 0).length, 3);
     assert.ok(triangles.every(triangle => !isBlack(triangle)));
-    assert.equal(tileTriangles([ground, upper], new Map(), 1).length, 0);
 });
+
+for (const [worldX, worldZ, waterShape, bankShape, waterFaces, bankFaces] of [
+    [3247, 3165, 4, 2, 2, 1],
+    [3228, 3272, 3, 5, 1, 2],
+]) {
+    test(`cache 2777 shoreline shapes at ${worldX},${worldZ} retain the authored bank`, () => {
+        const ground = plane();
+        const bank = plane();
+        // Both cache tiles use texture 1 on plane 0 and forced-ground overlay 21 on plane 1.
+        const bankColor = 0x6d5b2b;
+        ground.overlays[tile] = [null, 1, waterShape, 0];
+        ground.overlays[tile - 64] = [bankColor, null, 0, 0];
+        bank.overlays[tile] = [bankColor, null, bankShape, 0];
+        bank.renderFlags[tile] = 8;
+        const layers = new Map([[1, 0]]);
+        const triangles = tileTriangles([ground, bank], layers);
+        assert.equal(triangles.length, waterFaces + bankFaces);
+        const dry = triangles.filter(triangle => triangle[8] === -1);
+        assert.equal(dry.length, bankFaces);
+        const hsl = adjustHslLight(OverlayFloorType.packedHsl(bankColor), 84);
+        assert.ok(dry.every(triangle => [3, 12, 21].every(i => triangle[i] === -1 - hsl)));
+        assert.equal(tileTriangles([ground, bank], layers, 1).length, 0);
+    });
+}
 
 test("an empty ground tile still receives a black cap", () => {
     const triangles = tileTriangles([plane()]);

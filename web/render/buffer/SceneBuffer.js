@@ -1,6 +1,6 @@
 import { VertexBuffer } from "./VertexBuffer.js";
 import { OverlayFloorType } from "../../rs/config/floortype/OverlayFloorType.js";
-import { addHdTerrainGapTile, terrainGapFaces, nearestBankColor, isShoreline, findSceneryCutouts, linkedWaterFillsGap } from "../loader/HdTerrainGaps.js";
+import { addHdTerrainGapTile, terrainGapFaces, nearestBankColor, isShoreline, findSceneryCutouts, linkedWaterFillsGap, uncoveredShorelineFaces } from "../loader/HdTerrainGaps.js";
 import { TILE_FACES, underlayVertexHsl } from "../../rs/scene/SceneTileModel.js";
 import { adjustHslLight, clampModelLight, faceColor } from "../../rs/util/ColorUtil.js";
 import { newDrawRange } from "../DrawRange.js";
@@ -220,11 +220,18 @@ export class SceneBuffer {
                     }
 
                     const tileHeights = [h00, h10, h11, h01];
-                    const shadeAt = isShoreline(shape, colors[tile], floorTextures[tile], overlayTexture)
+                    const shoreline = isShoreline(shape, colors[tile], floorTextures[tile], overlayTexture);
+                    let gaps = terrainGapFaces(shape, rotation, hiddenFaces, hasFloor);
+                    if (mapLevel === 0 && forcedGround && shoreline && gaps.length) {
+                        const upperHeight = cornerSamplers.get(1);
+                        const upperHeights = [upperHeight(x, z), upperHeight(x + 1, z),
+                            upperHeight(x + 1, z + 1), upperHeight(x, z + 1)];
+                        gaps = uncoveredShorelineFaces(gaps, scene.planes[1], tile, tileHeights, upperHeights, layers);
+                    }
+                    const shadeAt = shoreline
                         ? (px, pz, y) => nearestBankColor(px, pz, y, scene.planes[mapLevel], lights, height, mapLevel, terrainCornerColor)
                         : undefined;
-                    addHdTerrainGapTile(gapVertices, x, z, tileHeights,
-                        terrainGapFaces(shape, rotation, hiddenFaces, hasFloor), shadeAt);
+                    addHdTerrainGapTile(gapVertices, x, z, tileHeights, gaps, shadeAt);
                 }
             }
             cornerSamplers.set(mapLevel, (x, z) => x >= -1 && x <= 65 && z >= -1 && z <= 65
