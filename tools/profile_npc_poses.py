@@ -360,12 +360,11 @@ async def profile(args):
                             while (ms := await page.evaluate("window.poseProbe.ms")) is None:
                                 await asyncio.sleep(0.1)
                         if args.lava_dragon:
-                            from api.cache.cache_store import ArchiveIndex, CacheStore
-                            from web.export_scene import read_group
+                            from api.cache.cache_store import ArchiveIndex, CacheStore, read_group_files
                             layers = await page.evaluate("window.poseProbe.textureLayers")
                             store = CacheStore(args.cache)
                             try:
-                                defs = read_group(store, 9, ArchiveIndex.parse(store, 9), 0)
+                                defs = read_group_files(store, 9, ArchiveIndex.parse(store, 9), 0)
                             finally:
                                 store.close()
                             required = {(8, int.from_bytes(defs[i][:2], "big")) for i, _ in layers} | {(9, 0)}

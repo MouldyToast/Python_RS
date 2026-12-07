@@ -8,6 +8,7 @@ import json
 from hashlib import sha256
 from pathlib import Path
 import re
+import sys
 from threading import Thread
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -38,7 +39,9 @@ def cache_server(cache, requests=None):
             game = SimpleNamespace(npc_world=SimpleNamespace(npc_types=npc_types))
             with (
                 patch.object(CacheScenes, "respond", audit),
-                patch("web.export_scene.SceneBuilder.__init__", side_effect=AssertionError("Live renderer constructed the exporter")),
+                patch.dict(sys.modules, {name: None for name in (
+                    "web.export_scene", "web.cache_animation", "web.player_animation", "web.asset_cache",
+                )}),
             ):
                 async with serve_browser(0, 0, 1, cache_dir=cache, game=game) as server:
                     stopped = asyncio.Event()
