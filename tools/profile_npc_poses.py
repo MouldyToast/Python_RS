@@ -7,6 +7,7 @@ import argparse
 import asyncio
 from contextlib import nullcontext, suppress
 from pathlib import Path
+import re
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -301,7 +302,7 @@ async def profile(args):
 
     login = patch.object(AccountLoader, "load", load_at_boundary) if args.cross_square else nullcontext()
     texture_groups, legacy_textures = set(), set()
-    raw_group, json_texture = CacheScenes._cache_group, CacheScenes._actor_texture
+    raw_group = CacheScenes._cache_group
 
     def record_group(scenes, archive, group):
         result = raw_group(scenes, archive, group)
@@ -309,13 +310,13 @@ async def profile(args):
             texture_groups.add((archive, group))
         return result
 
-    def record_texture(scenes, texture):
-        legacy_textures.add(texture)
-        return json_texture(scenes, texture)
+    def record_texture(request):
+        match = re.search(r"/scene/npc/texture/(\d+)\.json", request.url)
+        if match:
+            legacy_textures.add(int(match[1]))
 
     with (patch.object(NpcWorld, "prepare_updates", prepare_updates), login,
-          patch.object(CacheScenes, "_cache_group", record_group),
-          patch.object(CacheScenes, "_actor_texture", record_texture)):
+          patch.object(CacheScenes, "_cache_group", record_group)):
         server = asyncio.create_task(run(args.cache, args.port, None))
         try:
             async with async_playwright() as playwright:
@@ -323,6 +324,7 @@ async def profile(args):
                     "--enable-unsafe-swiftshader", "--use-angle=swiftshader", "--disable-dev-shm-usage",
                 ])
                 page = await browser.new_page(viewport={"width": 640, "height": 480})
+                page.on("request", record_texture)
                 await page.route("**/app.js", observe)
                 await page.route("**/scene.js", observe)
                 if args.paired_combat:

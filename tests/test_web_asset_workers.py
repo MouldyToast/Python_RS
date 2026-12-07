@@ -53,11 +53,11 @@ class BrowserAssetWorkerTests(unittest.IsolatedAsyncioTestCase):
 
         payload = b'{"terrain":[]}'
         encoded = gzip.compress(payload)
-        scenes.build = lambda x, z: encoded
+        scenes.live_index_data = lambda: encoded
         connection = SimpleNamespace(respond=lambda status, body: SimpleNamespace(
             status=status, body=body, headers=Headers({"Content-Length": str(len(body))}),
         ))
-        request = SimpleNamespace(path="/scene/50/50.json", headers=Headers())
+        request = SimpleNamespace(path="/scene/manifest.json?indices", headers=Headers())
         threads = []
         decompress = gzip.decompress
 
@@ -70,7 +70,7 @@ class BrowserAssetWorkerTests(unittest.IsolatedAsyncioTestCase):
             request.headers["Accept-Encoding"] = "gzip"
             compressed = await scenes.respond(connection, request)
 
-        self.assertEqual(identity.status, 200)
+        self.assertEqual(identity.status_code, 200)
         self.assertEqual(identity.body, payload)
         self.assertEqual(identity.headers["Content-Length"], str(len(payload)))
         self.assertNotIn("Content-Encoding", identity.headers)
@@ -78,6 +78,18 @@ class BrowserAssetWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(compressed.headers["Content-Encoding"], "gzip")
         self.assertEqual(len(threads), 1)
         self.assertNotEqual(threads[0], get_ident())
+
+    async def test_retired_json_asset_requests_do_not_start_builds(self):
+        scenes = CacheScenes.__new__(CacheScenes)
+        scenes.player_sequence = scenes.player_frame_map = scenes.player_skeletal_sequence = None
+        connection = SimpleNamespace(respond=lambda status, body: SimpleNamespace(status_code=status))
+        for path in ("/scene/50/50.json", "/scene/renderer-assets.json", "/scene/floor-materials.json",
+                     "/scene/loc/instance-types.json", "/scene/loc/24970/10/animations.json",
+                     "/scene/npc/2790/model.json", "/scene/npc/2790/animations.json",
+                     "/scene/npc/texture/42.json", "/scene/player/default.json"):
+            with self.subTest(path=path):
+                response = await scenes.respond(connection, SimpleNamespace(path=path, headers=Headers()))
+                self.assertEqual(response.status_code, 404)
 
     def test_scene_builder_workers_share_definitions_and_isolate_caches(self):
         template = SceneBuilder.__new__(SceneBuilder)

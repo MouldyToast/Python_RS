@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, Mock, patch
 from engine.game.movement import process_movement
 from engine.game.npc_type_decoder import NpcTypeData, decode_npc
 from engine.routefinder.collision_map import CollisionFlagMap
-from net.browser_server import CacheScenes, browser_player_position, relay_ticks
+from net.browser_server import browser_player_position, relay_ticks
 from net.rebuild_r243 import encode_rebuild_normal_v2, encode_rebuild_region_v2
 from net.native_client_r243 import npc_build_base
 from net.player_info import PlayerInfoState
@@ -280,12 +280,6 @@ assert.equal(client.clientState.instanceTemplateChunks, null);
         self.assertEqual(hidden["npcBaseTypes"]["1"], {"size": 2, "turnSpeed": parent.turn_speed})
         self.assertEqual(default["npcs"][0]["type"], 3)
         self.assertNotIn("assetType", default["npcs"][0])
-
-        scenes = CacheScenes.__new__(CacheScenes)
-        scenes.npc_types = game.npc_world.npc_types
-        self.assertEqual(scenes._npc_render_types(2, 1), (form, parent))
-        self.assertEqual(scenes._npc_render_types(3), (None, None))
-        self.assertEqual(scenes._npc_render_types(3, 1), (None, None))
 
     async def test_two_observer_morph_preserves_in_flight_npc_path(self):
         types = {

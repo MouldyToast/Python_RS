@@ -46,6 +46,12 @@ matched all 2,372 browser-accessible Bzip2 groups against Python and compared
 85 raw-route fixtures across all three compression types in Chromium.
 [TSPS Container](https://github.com/RSPSApp/tsps/blob/50f1ef12fb128611b8d75fec26337095021cef22/client/rs/cache/Container.ts)
 
+The live server serves cache groups instead of generating map, scenery
+animation, or actor model JSON. This removes the browser server's dependency
+on `web/export_scene.py` and retires `web/asset_cache.py`. Offline exports
+still use `python -m web.export_scene`, and the viewer can serve those files
+with `--scene-dir`. [TSPS render worker](https://github.com/RSPSApp/tsps/blob/50f1ef12fb128611b8d75fec26337095021cef22/client/game/worker/RenderDataWorker.ts)
+
 - [ ] Compare phased loading in `OsrsClient.initCache`, sparse DAT2/JS5 retries, chunk distribution and persistence. Check asset availability before sign-in and on cold first use.
 - [ ] Trace worker job ownership, invalidation and cancellation for custom definitions, items, models, custom and sampled animations, minimap, world-map tiles and sprite/texture export.
 - [ ] Check pending-square reuse across grid generations, square-cache keys, instance refresh on cache hits, server scene-base grids, far-only detail, instance grids and separate indexed geometry sources. Coordinate view-distance changes with the terrain plan.

@@ -5,15 +5,14 @@ import base64
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
-from functools import cached_property, lru_cache
+from functools import lru_cache
 import gzip
-from threading import Lock, local
+from threading import Lock
 from http import HTTPStatus
 import json
 import logging
 from pathlib import Path
 import re
-import sqlite3
 import struct
 from time import monotonic, perf_counter
 from urllib.parse import parse_qs, urlsplit
@@ -24,7 +23,7 @@ from websockets.exceptions import ConnectionClosed
 from websockets.datastructures import Headers
 from websockets.http11 import Response
 
-from api.combat.combat_commons.bas_anim_data import WEAPON_STANCES_PATH, resolve_bas
+from api.combat.combat_commons.bas_anim_data import resolve_bas
 from config import CURRENT_REVISION, RSPROX_HOME
 from engine.game.inv import INV_INVENTORY
 from engine.game.zone_updates import zone_key
@@ -561,22 +560,7 @@ def npc_movement_sequences(npc):
 
 
 class CacheScenes:
-    """Build browser assets off the game loop, coalescing duplicate requests."""
-
-    @staticmethod
-    def prepare_builder(cache_dir):
-        from api.cache.cache_store import CacheStore
-        from web.export_scene import SceneBuilder
-
-        cache = CacheStore(cache_dir)
-        try:
-            return SceneBuilder(cache)
-        finally:
-            cache.close()
-
-    @cached_property
-    def builder(self):
-        return self.prepare_builder(self.cache_dir)
+    """Read browser cache assets off the game loop, coalescing duplicate requests."""
 
     @property
     def animation_archives(self):
@@ -592,70 +576,11 @@ class CacheScenes:
                     cache.close()
             return self._animation_archives
 
-    @cached_property
-    def loc_defs(self):
-        from api.cache.cache_store import read_group_files as read_group
-
-        cache = self.open_cache(self.cache_dir)
-        try:
-            return read_group(cache, 2, self._animation_tables[2], 6)
-        finally:
-            cache.close()
-
-    @cached_property
-    def _location_metadata(self):
-        from web.cache_location import decode_location_model
-
-        sizes = {}
-        instance_types = {}
-        for loc_id, definition in self.loc_defs.items():
-            loc = decode_location_model(definition)
-            if (loc["width"], loc["length"]) != (1, 1):
-                sizes[loc_id] = (loc["width"], loc["length"])
-            multiloc = loc["multiloc"]
-            fields = {}
-            if loc["name"]:
-                fields["name"] = loc["name"]
-            if any(loc["actions"]):
-                fields["actions"] = loc["actions"]
-            if loc["models"]:
-                fields["models"] = loc["models"]
-                if loc["contourGroundType"]:
-                    fields["contourGroundType"] = loc["contourGroundType"]
-                    fields["contourGroundParam"] = loc["contourLimit"]
-                for key in ("ambient", "contrast", "mergeNormals"):
-                    if loc[key]:
-                        fields[key] = loc[key]
-                if loc["mirror"]:
-                    fields["isRotated"] = True
-                for key in ("recolor", "retexture"):
-                    if loc[key]:
-                        fields[key] = list(loc[key].items())
-                if loc["resize"] != [128, 128, 128]:
-                    fields["resize"] = loc["resize"]
-                if loc["offset"] != [0, 0, 0]:
-                    fields["offset"] = loc["offset"]
-            if loc_id in sizes:
-                fields["sizeX"], fields["sizeY"] = sizes[loc_id]
-            if loc["seqId"] is not None:
-                fields["seqId"] = loc["seqId"]
-            if not loc["seqRandomStart"]:
-                fields["seqRandomStart"] = False
-            if multiloc is not None:
-                targets = [*multiloc["variants"], multiloc["fallback"]]
-                fields["transforms"] = [-1 if target is None else target for target in targets]
-                fields["transformVarbit"] = -1 if multiloc["varbit"] is None else multiloc["varbit"]
-                fields["transformVarp"] = -1 if multiloc["varp"] is None else multiloc["varp"]
-            if fields:
-                instance_types[loc_id] = fields
-        return sizes, instance_types
-
-    def __init__(self, cache_dir, npc_types, *, asset_path=None, workers=2, map_loader=None):
+    def __init__(self, cache_dir, *, workers=2, map_loader=None):
         from api.cache.cache_store import ArchiveIndex, CacheStore
         from web.cache_transport import CACHE_ID, REVISION, SCHEMA, validate_cache
 
         self.cache_dir = Path(cache_dir)
-        self.npc_types = npc_types
         self.open_cache = CacheStore
         cache = self.open_cache(self.cache_dir)
         try:
@@ -688,36 +613,16 @@ class CacheScenes:
         finally:
             cache.close()
         self.cache_metadata = dict(schema=SCHEMA, revision=REVISION, cache=CACHE_ID, source="cache")
-        self.worker_state = local()
         self.build_slots = asyncio.Semaphore(workers)
         self.inflight = {}
-        self.disk_lock = Lock()
-        self.asset_path = RSPROX_HOME / "browser-assets.sqlite3" if asset_path is None else asset_path
-        self.build = lru_cache(maxsize=16)(self._cached_square)
-        self.build_npc = lru_cache(maxsize=128)(self._cached_npc)
-        self.npc_animations = lru_cache(maxsize=32)(self._cached_npc_animations)
         self.npc_sequence = lru_cache(maxsize=256)(self._npc_sequence)
         from web.cache_transport import encode
-        self.renderer_assets = lru_cache(maxsize=1)(self._renderer_assets)
-        self.floor_materials = lru_cache(maxsize=1)(lambda worker=False: encode(dict(
-            underlays=self.builder.underlays, overlays=self.builder.overlays,
-            **({} if worker else {"components": self.builder.underlay_components}))))
-        self.instance_loc_types = lru_cache(maxsize=1)(lambda: encode(self._location_metadata[1]))
-        self.loc_sizes = lru_cache(maxsize=1)(lambda: encode(self._location_metadata[0]))
         self.browser_indices = dict(indices=self.animation_indices, binaryNames=self.binary_names, spriteNames=self.sprite_names)
         self.live_index_data = lru_cache(maxsize=1)(lambda: encode(dict(self.cache_metadata, **self.browser_indices)))
-        self.animation_index_data = lru_cache(maxsize=1)(self._legacy_indices)
-        self.npc_definition = lru_cache(maxsize=256)(self._npc_definition)
-        self.actor_texture = lru_cache(maxsize=64)(self._actor_texture)
         self.cache_group = lru_cache(maxsize=128)(self._cache_group)
-        self.sequence_archive = lru_cache(maxsize=1)(self._sequence_archive)
-        self.player_sequence = lru_cache(maxsize=256)(self._cached_player_sequence)
-        self.player_frame_map = lru_cache(maxsize=128)(self._cached_player_frame_map)
-        self.player_skeletal_sequence = lru_cache(maxsize=48)(self._cached_player_skeletal_sequence)
-        self.player_configs = lru_cache(maxsize=1)(self._read_player_configs)
-        self.npc_model = lru_cache(maxsize=24)(self._skinned_npc_model)
-        self.worn_players = lru_cache(maxsize=24)(self._cached_worn_player)
-        self.loc_animations = lru_cache(maxsize=32)(self._cached_loc_animations)
+        self.player_sequence = lru_cache(maxsize=256)(self._player_sequence)
+        self.player_frame_map = lru_cache(maxsize=128)(self._player_frame_map)
+        self.player_skeletal_sequence = lru_cache(maxsize=48)(self._player_skeletal_sequence)
         self.title_background = lru_cache(maxsize=1)(self._load_title_background)
         self.title_sprite = lru_cache(maxsize=32)(self._load_title_sprite)
         self.executor = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="web-assets")
@@ -726,72 +631,6 @@ class CacheScenes:
         from web.player_animation import sequence_definition
 
         return sequence_definition(self.animation_archives, seq_id)
-
-    def _renderer_assets(self):
-        from web.cache_transport import encode
-        from web.export_scene import TEXTURE_SIZE
-
-        return encode(dict(avatar=self.builder.avatar, textureSize=TEXTURE_SIZE,
-                           textureIds=sorted(self.builder.texture_defs)))
-
-    @cached_property
-    def disk_cache(self):
-        from web.asset_cache import AssetCache, asset_namespace
-
-        root = WEB_ROOT.parent
-        sources = [WEB_ROOT / name for name in (
-            "cache_transport.py", "export_scene.py", "cache_mesh.py", "cache_location.py",
-            "cache_animation.py", "cache_skeletal.py", "player_model.py",
-            "player_animation.py", "rs/config/player/PlayerDesignColors.json",
-        )]
-        sources.extend(root / path for path in (
-            "api/cache/cache_store.py", "engine/game/obj_type_decoder.py",
-            "api/combat/combat_commons/bas_anim_data.py", "engine/map/map_loader.py", "engine/game/npc_type_decoder.py", "net/player_info.py",
-        ))
-        try:
-            return AssetCache(self.asset_path, asset_namespace(
-                self.cache_dir, [Path(__file__), WEAPON_STANCES_PATH, *sources],
-            ))
-        except (OSError, sqlite3.Error):
-            logger.warning("Browser disk asset cache is unavailable; using memory cache", exc_info=True)
-            return None
-
-    def _legacy_manifest(self):
-        return json.dumps(dict(self.cache_metadata, transparentTextureIds=self.builder.transparent_texture_ids))
-
-    def _legacy_indices(self):
-        from web.cache_transport import encode
-
-        indices = self.animation_indices.copy()
-        indices.pop(10)
-        indices.pop(13)
-        indices.pop(17)
-        indices[2] = {g: files for g, files in indices[2].items() if g not in (3, 10)}
-        sprites = {int.from_bytes(record[:2], "big") for record in self.builder.texture_defs.values()}
-        indices[8] = {g: files for g, files in indices[8].items() if g in sprites}
-        return encode(indices)
-
-    def _cached_asset(self, key, build, *args):
-        with self.disk_lock:
-            disk_cache = self.disk_cache
-        if disk_cache is None:
-            return build(*args)
-        try:
-            with self.disk_lock:
-                asset = disk_cache.get(key)
-        except sqlite3.Error:
-            logger.warning("Could not read browser disk asset cache", exc_info=True)
-            asset = None
-        if asset is not None:
-            return asset
-        asset = build(*args)
-        if asset is not None:
-            try:
-                with self.disk_lock:
-                    disk_cache.put(key, asset)
-            except sqlite3.Error:
-                logger.warning("Could not write browser disk asset cache", exc_info=True)
-        return asset
 
     def _load_title_background(self):
         from api.cache.cache_store import ArchiveIndex, name_hash
@@ -850,168 +689,6 @@ class CacheScenes:
             "X-Content-Type-Options": "nosniff",
         }), data)
 
-    def _worker_square(self, x, z):
-        from web.export_scene import REVISION, SCHEMA, SQUARE_SIZE, TEXTURE_SIZE
-        from web.cache_transport import encode
-
-        if 0 not in self.builder.map_index.group_file_ids.get((x << 8) | z, ()):
-            return None
-        return encode(dict(schema=SCHEMA, revision=REVISION, square=[x, z], size=SQUARE_SIZE,
-                           planes=[{"locations": []} for _ in range(4)], types={}, textureSize=TEXTURE_SIZE,
-                           sourceTextureIds=[], textureIds=sorted(self.builder.texture_defs), avatar=self.builder.avatar,
-                           workerTerrain=True, workerLocs=True, workerShadows=True))
-
-    def _cached_square(self, x, z, indexed_models=False, indexed_textures=False, worker_blend=False, worker_terrain=False, worker_locs=False):
-        if worker_locs:
-            return self._cached_asset(f"square-worker-locs:{x}:{z}", self._build, x, z, True, True, False, True, True)
-        if worker_terrain:
-            return self._cached_asset(f"square-worker-terrain:{x}:{z}", self._build, x, z, True, True, False, True)
-        if worker_blend:
-            return self._cached_asset(f"square-native-floors:{x}:{z}", self._build, x, z, True, True, True)
-        if indexed_textures:
-            return self._cached_asset(f"square-index7-textures:{x}:{z}", self._build, x, z, True, True)
-        if indexed_models:
-            return self._cached_asset(f"square-index7:{x}:{z}", self._build, x, z, True)
-        return self._cached_asset(f"square:{x}:{z}", self._build, x, z)
-
-    def _npc_render_types(self, type_id, parent_id=None):
-        npc = self.npc_types.get(type_id)
-        if npc is None or not npc.has_model:
-            return None, None
-        if parent_id is None:
-            return npc, npc
-        parent = self.npc_types.get(parent_id)
-        if parent is None or parent.multi_npc is None or not npc_uses_parent_sequences(npc):
-            return None, None
-        pending = [parent]
-        seen = {parent_id}
-        while pending:
-            node = pending.pop()
-            for child in (*node.multi_npc, node.multi_npc_default):
-                if child == type_id:
-                    return npc, parent
-                if child in seen:
-                    continue
-                seen.add(child)
-                child_type = self.npc_types.get(child)
-                if child_type is not None and child_type.multi_npc is not None:
-                    pending.append(child_type)
-        return None, None
-
-    def _cached_npc(self, type_id, parent_id=None):
-        npc, movement_type = self._npc_render_types(type_id, parent_id)
-        if npc is None:
-            return None
-        sequences = npc_movement_sequences(movement_type)
-        fields = (npc.models, npc.size, npc.resize_h, npc.resize_v, npc.recol_s, npc.recol_d, npc.ambient, npc.contrast,
-                  sequences)
-        key = f"npc:v2:{type_id}:" + json.dumps(fields, separators=(",", ":"))
-        return self._cached_asset(key, self._build_npc, npc, sequences)
-
-    def _cached_npc_animations(self, type_id, parent_id=None):
-        npc, movement_type = self._npc_render_types(type_id, parent_id)
-        if npc is None:
-            return None
-        sequences = npc_movement_sequences(movement_type)
-        if not sequences:
-            return None
-        fields = json.dumps((npc.models, sequences), separators=(",", ":"))
-        return self._cached_asset(f"npc-animations:v2:{type_id}:{fields}", self._npc_animations, npc, sequences)
-
-    def _cached_loc_animations(self, loc_id, model_shape, variant_id=None, orientation=0):
-        from web.cache_animation import decode_sequence
-        from web.cache_location import decode_location_model
-
-        raw = self.loc_defs.get(loc_id)
-        if raw is None:
-            return None
-        loc = decode_location_model(raw)
-        model_type = loc
-        if variant_id is not None:
-            multiloc = loc["multiloc"]
-            if (multiloc is None or variant_id not in self.loc_defs or
-                    (variant_id != multiloc["fallback"] and variant_id not in multiloc["variants"])):
-                return None
-            model_type = decode_location_model(self.loc_defs[variant_id])
-        sequence_type = model_type if model_type["seqId"] is not None else loc
-        seq_id = sequence_type["seqId"]
-        model_ids = model_type["models"].get(model_shape)
-        if seq_id is None or not model_ids:
-            return None
-        sequence = self.animation_archives.sequences.get(seq_id)
-        if not sequence:
-            return None
-        skeletal = decode_sequence(sequence)[3] >= 0
-        if skeletal:
-            scale_x, _, scale_z = model_type["resize"]
-            offset_x, _, offset_z = model_type["offset"]
-            # With no horizontal offset the inverse rotation cancels yaw except for a possible scale swap.
-            if not (offset_x or offset_z):
-                orientation &= 4 if scale_x == scale_z else 5
-            bind = (model_type, model_shape, orientation)
-        else:
-            orientation = 0
-            bind = None
-        key = f"loc-animations:{loc_id}:{model_shape}:{variant_id}:{orientation}"
-        return self._cached_asset(key, self._loc_animations, sequence_type, model_ids, bind)
-
-    def _loc_animations(self, loc, model_ids, bind=None):
-        from web.cache_animation import bake_animations
-        from web.cache_skeletal import scenery_bind_mesh
-        from web.export_scene import load_mesh
-
-        cache = self.open_cache(self.cache_dir)
-        try:
-            meshes = []
-            included_ids = []
-            for model_id in model_ids:
-                try:
-                    mesh = load_mesh(cache, model_id, include_skins=True)
-                except (ValueError, IndexError, struct.error):
-                    continue
-                meshes.append(mesh)
-                included_ids.append(model_id)
-            if not any(mesh["skins"] or mesh.get("faceSkins") or mesh.get("boneWeights") for mesh in meshes):
-                return None
-            if bind is not None:
-                meshes = [scenery_bind_mesh(mesh, *bind) for mesh in meshes]
-            seq_id = loc["seqId"]
-            animation = bake_animations(
-                cache, meshes, (("scenery", seq_id),), optional=True, compact=True,
-                archives=self.animation_archives, animate_faces=True, location=True,
-            ).get("scenery")
-            if animation is None:
-                return None
-            data = {"seqId": seq_id, "seqRandomStart": loc["seqRandomStart"], "modelIds": included_ids, **animation}
-            if bind is not None:
-                data["poseSpace"] = "scenery-bind"
-            return gzip.compress(json.dumps(data, separators=(",", ":")).encode(), compresslevel=3, mtime=0)
-        finally:
-            cache.close()
-
-    def _npc_definition(self, type_id, parent_id=None):
-        from web.cache_transport import encode
-
-        npc, movement = self._npc_render_types(type_id, parent_id)
-        if npc is None:
-            return None
-        return encode(dict(modelIds=npc.models, recolorFrom=npc.recol_s, recolorTo=npc.recol_d,
-                           retextureFrom=npc.retex_s, retextureTo=npc.retex_d, size=npc.size,
-                           footprintSize=npc.footprint_size, animated=bool(npc_movement_sequences(movement)),
-                           scale=[npc.resize_h, npc.resize_v], ambient=npc.ambient, contrast=npc.contrast))
-
-    def _actor_texture(self, texture_id):
-        from web.cache_transport import encode
-
-        if not hasattr(self.worker_state, "builder"):
-            self.worker_state.builder = self.builder.fork()
-        cache = self.open_cache(self.cache_dir)
-        try:
-            textures, scrolls = self.worker_state.builder.materials(cache, {texture_id})
-            return encode(dict(textures=textures, textureScrolls=scrolls))
-        finally:
-            cache.close()
-
     def _cache_group(self, index, group):
         if group not in self.animation_indices[index]:
             return None
@@ -1024,20 +701,10 @@ class CacheScenes:
             raise ValueError("Missing indexed cache group")
         return raw
 
-    def _sequence_archive(self):
-        from web.cache_transport import encode
-
-        return encode({seq_id: base64.b64encode(record).decode("ascii")
-                       for seq_id, record in self.animation_archives.sequences.items()})
-
-    def _cached_player_sequence(self, sequence_id):
+    def _player_sequence(self, sequence_id):
         from web.player_animation import player_sequence
 
-        return self._cached_asset(f"player-seq:v3:{sequence_id}", player_sequence,
-                                  self.animation_archives, sequence_id)
-
-    def _cached_player_frame_map(self, group):
-        return self._cached_asset(f"player-frame-map:{group}", self._player_frame_map, group)
+        return player_sequence(self.animation_archives, sequence_id)
 
     def _player_frame_map(self, group):
         from web.player_animation import player_frame_map
@@ -1048,141 +715,12 @@ class CacheScenes:
         finally:
             cache.close()
 
-    def _cached_player_skeletal_sequence(self, skeletal_id):
-        return self._cached_asset(f"player-skeletal:{skeletal_id}", self._player_skeletal_sequence, skeletal_id)
-
     def _player_skeletal_sequence(self, skeletal_id):
         from web.player_animation import player_skeletal_sequence
 
         cache = self.open_cache(self.cache_dir)
         try:
             return player_skeletal_sequence(cache, self.animation_archives, skeletal_id)
-        finally:
-            cache.close()
-
-    @staticmethod
-    def _legacy_npc_mesh(cache, npc, *, include_skins=False):
-        """Build a bind mesh for clients using the expanded JSON asset routes."""
-        from web.export_scene import load_mesh
-        from web.player_model import merge_player_meshes, recolor_mesh, retexture_mesh
-
-        if npc is None or not npc.has_model:
-            return None
-        parts = []
-        for model_id in npc.models:
-            part = load_mesh(cache, model_id, include_skins=include_skins)
-            parts.append(part)
-        mesh = merge_player_meshes(parts, include_skins=include_skins, authored_layers=False)
-        for src, dst in zip(npc.recol_s, npc.recol_d):
-            recolor_mesh(mesh, {src: dst})
-        for src, dst in zip(npc.retex_s, npc.retex_d):
-            retexture_mesh(mesh, {src: dst})
-        return mesh
-
-    def _skinned_npc_model(self, type_id):
-        npc = self.npc_types.get(type_id)
-        if npc is None:
-            return None
-        cache = self.open_cache(self.cache_dir)
-        try:
-            mesh = self._legacy_npc_mesh(cache, npc, include_skins=True)
-            if mesh is None:
-                return None
-            return self._encode_actor_model(cache, mesh, scale=[npc.resize_h, npc.resize_v],
-                                             ambient=npc.ambient, contrast=npc.contrast)
-        finally:
-            cache.close()
-
-    def _cached_worn_player(self, equipment, gender=0, kits=PlayerInfoState.DEFAULT_IDENTKIT,
-                            colors=PlayerInfoState.DEFAULT_COLORS, indexed_textures=False):
-        return self._cached_asset(f"worn-player:{equipment}:{gender}:{kits}:{colors}:{indexed_textures}",
-                                  self._worn_player, equipment, gender, kits, colors, indexed_textures)
-
-    def _read_player_configs(self):
-        from api.cache.cache_store import read_group_files as read_group
-
-        cache = self.open_cache(self.cache_dir)
-        try:
-            config = self._animation_tables[2]
-            return read_group(cache, 2, config, 3), read_group(cache, 2, config, 10)
-        finally:
-            cache.close()
-
-    def _worn_player(self, equipment, gender, kit_ids, colors, indexed_textures=False):
-        from engine.game.obj_type_decoder import decode_obj
-        from web.export_scene import player_model
-        from web.player_model import merge_player_meshes
-
-        cache = self.open_cache(self.cache_dir)
-        try:
-            kits, objects = self.player_configs()
-            worn = []
-            for slot, item in enumerate(equipment):
-                if item < 0 or item not in objects:
-                    continue
-                obj = decode_obj(item, objects[item])
-                if obj.boughttemplate >= 0 and obj.boughtlink in objects:
-                    original = decode_obj(obj.boughtlink, objects[obj.boughtlink])
-                    obj.manwear, obj.womanwear = original.manwear, original.womanwear
-                    obj.recolor, obj.retexture = original.recolor, original.retexture
-                worn.append((slot, obj))
-            parts = player_model(cache, kits, kit_ids, worn, gender=gender, colors=colors, include_skins=True)
-            return self._encode_actor_model(cache, merge_player_meshes(parts, include_skins=True),
-                                            indexed_textures=indexed_textures,
-                                            **({"applyBodyColors": True} if colors is None else {}))
-        finally:
-            cache.close()
-
-    def _encode_actor_model(self, cache, mesh, *, indexed_textures=False, **attributes):
-        textures = {material[0] for material in mesh["materials"].values()}
-        if indexed_textures:
-            from web.cache_transport import encode
-            return encode(dict(meshes=[mesh], sourceTextureIds=sorted(textures), **attributes))
-        if not hasattr(self.worker_state, "builder"):
-            self.worker_state.builder = self.builder.fork()
-        layers, scrolls = self.worker_state.builder.materials(cache, textures)
-        data = {"meshes": [mesh], "textures": layers, "textureScrolls": scrolls, **attributes}
-        return gzip.compress(json.dumps(data, separators=(",", ":")).encode(), compresslevel=3, mtime=0)
-
-    def _build(self, x, z, indexed_models=False, indexed_textures=False, worker_blend=False, worker_terrain=False, worker_locs=False):
-        if not hasattr(self.worker_state, "builder"):
-            self.worker_state.builder = self.builder.fork()
-        cache = self.open_cache(self.cache_dir)
-        try:
-            data = self.worker_state.builder.build(cache, x, z, indexed_models=indexed_models,
-                                                   indexed_textures=indexed_textures, worker_blend=worker_blend,
-                                                   worker_terrain=worker_terrain, worker_locs=worker_locs)
-            return gzip.compress(data, compresslevel=3, mtime=0) if data is not None else None
-        finally:
-            cache.close()
-
-    def _npc_animations(self, npc, sequences):
-        from web.cache_animation import bake_animations
-
-        cache = self.open_cache(self.cache_dir)
-        try:
-            mesh = self._legacy_npc_mesh(cache, npc, include_skins=True)
-            if mesh is None or not (any(i >= 0 for i in mesh["skins"]) or
-                                    any(i >= 0 for i in mesh["faceSkins"]) or any(mesh["boneWeights"])):
-                return None
-            data = bake_animations(cache, [mesh], sequences, optional=True, compact=True,
-                                   archives=self.animation_archives, animate_faces=True)
-            if not data:
-                return None
-            return gzip.compress(json.dumps(data, separators=(",", ":")).encode(),
-                                 compresslevel=3, mtime=0)
-        finally:
-            cache.close()
-
-    def _build_npc(self, npc, sequences):
-        cache = self.open_cache(self.cache_dir)
-        try:
-            mesh = self._legacy_npc_mesh(cache, npc, include_skins=bool(sequences))
-            if mesh is None:
-                return None
-            return self._encode_actor_model(cache, mesh, size=npc.size, footprintSize=npc.footprint_size,
-                                            scale=[npc.resize_h, npc.resize_v], ambient=npc.ambient,
-                                            contrast=npc.contrast, animated=bool(sequences))
         finally:
             cache.close()
 
@@ -1245,119 +783,43 @@ class CacheScenes:
                 "Cache-Control": "private, max-age=86400",
                 "X-Content-Type-Options": "nosniff",
             }), body)
-        if path == "/scene/manifest.json" and "indices" not in parse_qs(url.query, keep_blank_values=True):
-            response = connection.respond(HTTPStatus.OK, await self.get(self._legacy_manifest))
+        if path == "/scene/manifest.json":
+            builder, coords = self.live_index_data, ()
         else:
-            map_match = re.fullmatch(r"/scene/([0-9]{1,3})/([0-9]{1,3})\.json", path)
-            npc_match = re.fullmatch(r"/scene/npc/([0-9]{1,5})(?:-([0-9]{1,5}))?(/animations)?\.json", path)
-            loc_match = re.fullmatch(r"/scene/loc/([0-9]{1,8})/([0-9]{1,2})(?:/([0-9]{1,8}))?/animations\.json", path)
-            player_match = re.fullmatch(
-                r"/scene/player/(default|(?:-1|[0-9]{1,5})(?:,(?:-1|[0-9]{1,5})){11})"
-                r"(?:~([01])~((?:-1|[0-9]{1,5})(?:,(?:-1|[0-9]{1,5})){6})"
-                r"~([0-9]{1,3}(?:,[0-9]{1,3}){4}))?\.json", path)
-            sequence_match = re.fullmatch(r"/scene/player/seq/([0-9]{1,5})\.json", path)
-            frame_map_match = re.fullmatch(r"/scene/player/frames/([0-9]{1,5})\.json", path)
-            skeletal_match = re.fullmatch(r"/scene/player/skeletal/([0-9]{1,10})\.json", path)
-            transform_match = re.fullmatch(r"/scene/player/npc-([0-9]{1,5})\.json", path)
-            npc_model_match = re.fullmatch(r"/scene/npc/([0-9]{1,5})/model\.json", path)
-            definition_match = re.fullmatch(r"/scene/npc/([0-9]{1,5})(?:-([0-9]{1,5}))?/definition\.json", path)
-            texture_match = re.fullmatch(r"/scene/npc/texture/([0-9]{1,5})\.json", path)
-            if path == "/scene/manifest.json":
-                builder = self.live_index_data
-                coords = ()
-            elif definition_match:
-                builder = self.npc_definition
-                coords = tuple(int(v) for v in definition_match.groups() if v is not None)
-            elif texture_match:
-                builder = self.actor_texture
-                coords = (int(texture_match[1]),)
-            elif npc_model_match or transform_match:
-                builder = self.npc_model
-                coords = (int((npc_model_match or transform_match)[1]),)
-            elif player_match:
-                builder = self.worn_players
-                equipment = () if player_match[1] == "default" else tuple(map(int, player_match[1].split(",")))
-                gender = int(player_match[2] or 0)
-                kits = tuple(map(int, player_match[3].split(","))) if player_match[3] else PlayerInfoState.DEFAULT_IDENTKIT
-                colors = tuple(map(int, player_match[4].split(","))) if player_match[4] else PlayerInfoState.DEFAULT_COLORS
-                indexed = url.query == "bodyColors=client&textures=index9"
-                coords = (equipment, gender, kits, None if indexed or url.query == "bodyColors=client" else colors, indexed)
-            elif path == "/scene/renderer-assets.json":
-                builder = self.renderer_assets
-                coords = ()
-            elif path == "/scene/floor-materials.json":
-                builder = self.floor_materials
-                coords = (url.query == "blend=worker",)
-            elif path == "/scene/loc/instance-types.json":
-                builder = self.instance_loc_types
-                coords = ()
-            elif path == "/scene/loc/sizes.json":
-                builder = self.loc_sizes
-                coords = ()
-            elif path == "/scene/player/animation-indices.json":
-                builder = self.animation_index_data
-                coords = ()
-            elif path == "/scene/player/sequence-archive.json":
-                builder = self.sequence_archive
-                coords = ()
-            elif sequence_match:
-                builder = self.player_sequence
-                coords = (int(sequence_match[1]),)
-            elif frame_map_match:
-                builder = self.player_frame_map
-                coords = (int(frame_map_match[1]),)
-            elif skeletal_match:
-                builder = self.player_skeletal_sequence
-                coords = (int(skeletal_match[1]),)
-            elif npc_match:
-                builder = self.npc_animations if npc_match[3] else self.build_npc
-                coords = tuple(int(value) for value in npc_match.groups()[:2] if value is not None)
-            elif loc_match:
-                builder = self.loc_animations
-                loc_id, model_shape, variant = loc_match.groups()
-                orientation = re.fullmatch(r"orientation=([0-7])", url.query)
-                if url.query and orientation is None:
-                    return connection.respond(HTTPStatus.BAD_REQUEST, "Invalid scenery orientation.\n")
-                coords = (int(loc_id), int(model_shape), int(variant) if variant is not None else None,
-                          int(orientation[1]) if orientation else 0)
-            elif map_match and all(int(value) <= 255 for value in map_match.groups()):
-                builder = self.build
-                coords = tuple(map(int, map_match.groups()))
-                if url.query == "scene=worker":
-                    builder = self._worker_square
-                elif url.query == "models=index7&textures=index9&terrain=worker&locs=worker":
-                    coords += (True, True, False, True, True)
-                elif url.query == "models=index7&textures=index9&terrain=worker":
-                    coords += (True, True, False, True)
-                elif url.query == "models=index7&textures=index9&blend=worker":
-                    coords += (True, True, True)
-                elif url.query == "models=index7&textures=index9":
-                    coords += (True, True)
-                elif url.query == "models=index7":
-                    coords += (True,)
+            routes = (
+                (r"/scene/player/seq/([0-9]{1,5})\.json", self.player_sequence),
+                (r"/scene/player/frames/([0-9]{1,5})\.json", self.player_frame_map),
+                (r"/scene/player/skeletal/([0-9]{1,10})\.json", self.player_skeletal_sequence),
+            )
+            # These are used only by the export viewer's sequence fallback.
+            for pattern, builder in routes:
+                match = re.fullmatch(pattern, path)
+                if match:
+                    coords = (int(match[1]),)
+                    break
             else:
                 return connection.respond(HTTPStatus.NOT_FOUND, "Asset not found.\n")
-            accepts_gzip = any(value.strip() == "gzip"
-                               for value in request.headers.get("Accept-Encoding", "").split(","))
-            try:
-                encoded = await self.get(builder, *coords)
-                if encoded is None:
-                    return connection.respond(HTTPStatus.NOT_FOUND, "Asset not found.\n")
-                body = encoded if accepts_gzip else await self.get(gzip.decompress, encoded)
-            except (OSError, EOFError, ValueError, IndexError, KeyError, struct.error, zlib.error):
-                logger.exception("Could not prepare scene asset %s", path)
-                return connection.respond(HTTPStatus.INTERNAL_SERVER_ERROR, "Asset could not be prepared.\n")
-            response = connection.respond(HTTPStatus.OK, "")
-            response.body = body
-            del response.headers["Content-Length"]
-            response.headers["Content-Length"] = str(len(body))
-            response.headers["Vary"] = "Accept-Encoding"
-            if accepts_gzip:
-                response.headers["Content-Encoding"] = "gzip"
-        response.headers["Content-Type"] = "application/json; charset=utf-8"
-        response.headers["Cache-Control"] = "no-store"
-        response.headers["X-Content-Type-Options"] = "nosniff"
-        return response
+
+        accepts_gzip = any(value.strip() == "gzip"
+                           for value in request.headers.get("Accept-Encoding", "").split(","))
+        try:
+            encoded = await self.get(builder, *coords)
+            if encoded is None:
+                return connection.respond(HTTPStatus.NOT_FOUND, "Asset not found.\n")
+            body = encoded if accepts_gzip else await self.get(gzip.decompress, encoded)
+        except (OSError, EOFError, ValueError, IndexError, KeyError, struct.error, zlib.error):
+            logger.exception("Could not prepare scene asset %s", path)
+            return connection.respond(HTTPStatus.INTERNAL_SERVER_ERROR, "Asset could not be prepared.\n")
+        headers = Headers({
+            "Content-Type": "application/json; charset=utf-8",
+            "Content-Length": str(len(body)),
+            "Vary": "Accept-Encoding",
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+        })
+        if accepts_gzip:
+            headers["Content-Encoding"] = "gzip"
+        return Response(HTTPStatus.OK, HTTPStatus.OK.phrase, headers, body)
 
 
 def handle_http(connection, request, scene_dir=None, cache_scenes=None):
@@ -1411,7 +873,7 @@ async def serve_browser(port, upstream_port, modulus, scene_dir=None, game=None,
     cache_scenes = None
     if cache_dir:
         cache_scenes = await asyncio.to_thread(
-            CacheScenes, cache_dir, game.npc_world.npc_types,
+            CacheScenes, cache_dir,
             workers=asset_workers, map_loader=getattr(game, "map_loader", None),
         )
     async def handler(ws):
@@ -1441,7 +903,7 @@ async def serve_browser(port, upstream_port, modulus, scene_dir=None, game=None,
             return await cache_scenes.respond_title_asset(connection, cache_scenes.title_sprite,
                                                          "p11_full" if archive == 13 else name, archive)
         if cache_scenes and path.startswith("/scene/"):
-            cache_asset = path.startswith(("/scene/cache/", "/scene/npc/", "/scene/loc/", "/scene/player/"))
+            cache_asset = path.startswith(("/scene/cache/", "/scene/player/"))
             if scene_dir is None or cache_asset:
                 return await cache_scenes.respond(connection, request)
         return handle_http(connection, request, scene_dir, cache_scenes)

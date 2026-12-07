@@ -40,7 +40,7 @@ def cache_server(cache, requests=None):
             with (
                 patch.object(CacheScenes, "respond", audit),
                 patch.dict(sys.modules, {name: None for name in (
-                    "web.export_scene", "web.cache_animation", "web.player_animation", "web.asset_cache",
+                    "web.export_scene", "web.cache_animation", "web.player_animation",
                 )}),
             ):
                 async with serve_browser(0, 0, 1, cache_dir=cache, game=game) as server:
