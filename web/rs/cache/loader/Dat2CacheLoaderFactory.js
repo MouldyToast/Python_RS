@@ -1,3 +1,6 @@
+import { Dat2SeqFrameLoader } from "../../model/seq/SeqFrameLoader.js";
+import { IndexSeqBaseLoader } from "../../model/seq/SeqBaseLoader.js";
+import { IndexSkeletalSeqLoader } from "../../model/skeletal/SkeletalSeqLoader.js";
 import { ArchiveObjTypeLoader } from "../../config/objtype/ObjTypeLoader.js";
 import { CacheIndex } from "../CacheIndex.js";
 import { ArchiveIdkTypeLoader } from "../../config/idktype/IdkTypeLoader.js";
@@ -27,6 +30,20 @@ export class Dat2CacheLoaderFactory {
 
     getMapFileLoader() {
         return this.mapFileLoader ??= new MapFileLoader(new CacheIndex(5, this.indices[5]));
+    }
+
+    getSeqBaseLoader() {
+        return this.seqBaseLoader ??= new IndexSeqBaseLoader(new CacheIndex(1, this.indices[1]));
+    }
+
+    getSeqFrameLoader() {
+        return this.seqFrameLoader ??= new Dat2SeqFrameLoader(
+            new CacheIndex(0, this.indices[0]), this.getSeqBaseLoader());
+    }
+
+    getSkeletalSeqLoader() {
+        return this.skeletalSeqLoader ??= new IndexSkeletalSeqLoader(
+            new CacheIndex(22, this.indices[22]), this.getSeqBaseLoader());
     }
 
     getModelLoader() {

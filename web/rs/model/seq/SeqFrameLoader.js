@@ -1,7 +1,5 @@
-import { CacheIndex, GroupCache } from "../../cache/CacheIndex.js";
+import { GroupCache } from "../../cache/CacheIndex.js";
 import { Dat2SeqFrame } from "./SeqFrame.js";
-import { IndexSeqBaseLoader } from "./SeqBaseLoader.js";
-import { IndexSkeletalSeqLoader } from "../skeletal/SkeletalSeqLoader.js";
 import { SkeletalSeq } from "../skeletal/SkeletalSeq.js";
 
 // Keep the synchronous draw interface while a sparse cache group is pending.
@@ -86,12 +84,4 @@ export class Dat2SeqFrameLoader {
     }
     getLoaded(id) { return this.frameMaps.entries.get(id >>> 16)?.get(id & 65535); }
     async load(id) { return (await this.frameMaps.get(id >>> 16))?.get(id & 65535); }
-}
-
-export function createCacheAnimationLoaders(indices) {
-    const base = new IndexSeqBaseLoader(new CacheIndex(1, indices[1]));
-    return {
-        seqFrameLoader: new Dat2SeqFrameLoader(new CacheIndex(0, indices[0]), base),
-        skeletalSeqLoader: new IndexSkeletalSeqLoader(new CacheIndex(22, indices[22]), base),
-    };
 }

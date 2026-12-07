@@ -10,7 +10,6 @@ import { ArchiveSeqTypeLoader } from "../../rs/config/seqtype/SeqTypeLoader.js";
 import { ArchiveNpcTypeLoader } from "../../rs/config/npctype/NpcTypeLoader.js";
 import { PlayerModelLoader } from "../../rs/config/player/PlayerModelLoader.js";
 import { NpcModelLoader } from "../../rs/config/npctype/NpcModelLoader.js";
-import { createCacheAnimationLoaders } from "../../rs/model/seq/SeqFrameLoader.js";
 import { DynamicNpcAnimLoader } from "../../render/npc/DynamicNpcAnimLoader.js";
 import { buildNpcGeometry, indexTerrain } from "../../render/buffer/SceneBuffer.js";
 import { SdMapDataLoader, instanceTerrainSquares, squareNpcInstances, loadHeightMapTextureData } from "../../render/loader/SdMapDataLoader.js";
@@ -243,7 +242,9 @@ function initWorker(cache, instances, textureIds, configGroups) {
         if (!model) throw new Error("Missing square model " + id);
         return renderMesh(model);
     }, 512);
-    const animationLoaders = cache && createCacheAnimationLoaders(cache);
+    const animationLoaders = factory && {
+        seqFrameLoader: factory.getSeqFrameLoader(), skeletalSeqLoader: factory.getSkeletalSeqLoader(),
+    };
     const configIndex = factory?.configIndex;
     workerState.floorMaterialsLoader = new GroupCache(() => loadFloorMaterials(configIndex), 1);
     const seqTypeLoader = configIndex && ArchiveSeqTypeLoader.fromIndex(configIndex);

@@ -24,7 +24,7 @@ test("first player sample gets its definition synchronously and requests only th
 });
 
 test("native frame maps retry a failed base and make sibling frames immediately drawable", async t => {
-    const { createCacheAnimationLoaders } = await import("../web/rs/model/seq/SeqFrameLoader.js");
+    const { Dat2CacheLoaderFactory } = await import("../web/rs/cache/loader/Dat2CacheLoaderFactory.js");
     // Two three-byte frames followed by the DAT2 single-chunk size deltas.
     const frames = Uint8Array.of(0, 2, 0, 0, 2, 0, 0, 0, 0, 3, 0, 0, 0, 0, 1);
     let groups = 0, bases = 0;
@@ -37,7 +37,10 @@ test("native frame maps retry a failed base and make sibling frames immediately 
         if (++bases === 1) return new Response(null, { status: 503 });
         return new Response(Uint8Array.of(0));
     });
-    const native = createCacheAnimationLoaders({ 0: { 9: [1, 3] }, 1: { 2: [0] }, 22: {} });
+    const factory = new Dat2CacheLoaderFactory({ 0: { 9: [1, 3] }, 1: { 2: [0] }, 22: {} });
+    const native = { seqFrameLoader: factory.getSeqFrameLoader(), skeletalSeqLoader: factory.getSkeletalSeqLoader() };
+    assert.equal(native.seqFrameLoader, factory.getSeqFrameLoader());
+    assert.equal(native.skeletalSeqLoader, factory.getSkeletalSeqLoader());
     const id = (9 << 16) + 1;
     await assert.rejects(native.seqFrameLoader.load(id), /503/);
     assert.equal(native.seqFrameLoader.getLoaded(id), undefined);

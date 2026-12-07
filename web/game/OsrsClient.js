@@ -1,6 +1,6 @@
 import { Dat2MapIndex } from "../rs/map/MapFileIndex.js";
 import { SpriteTextureLoader } from "../rs/texture/SpriteTextureLoader.js";
-import { createCacheAnimationLoaders } from "../rs/model/seq/SeqFrameLoader.js";
+import { Dat2CacheLoaderFactory } from "../rs/cache/loader/Dat2CacheLoaderFactory.js";
 import { Archive } from "../rs/cache/Archive.js";
 import { CacheIndex } from "../rs/cache/CacheIndex.js";
 import { canUseSharedArrayBuffer } from "./Caches.js";
@@ -54,9 +54,12 @@ export class OsrsClient {
             textureIds: indices[9][0], textureSize: 128,
             avatar: await worker.queueLoad("default-avatar", {}),
         };
+        const factory = indices && new Dat2CacheLoaderFactory(indices, groups);
         return {rendererAssets, configGroups: groups, animationIndices: indices, seqTypeLoader: sequences,
             mapFileIndex: indices && new Dat2MapIndex(indices[5]),
-            cacheAnimationLoaders: indices && createCacheAnimationLoaders(indices), hasNpcModel};
+            cacheAnimationLoaders: factory && {
+                seqFrameLoader: factory.getSeqFrameLoader(), skeletalSeqLoader: factory.getSkeletalSeqLoader(),
+            }, hasNpcModel};
     }
 
     setRenderer(renderer) {
