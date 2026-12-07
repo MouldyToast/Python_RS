@@ -1,3 +1,7 @@
+import { GameStateMachine } from "./state/GameStateMachine.js";
+import { SidebarStore } from "./sidebar/SidebarStore.js";
+import { createBrowserSidebarPersistence } from "./sidebar/BrowserSidebarPersistence.js";
+import { RuneLite } from "../runelite/client/RuneLite.js";
 import { GraphicsDefaults } from "../rs/config/defaults/GraphicsDefaults.js";
 import { Dat2MapIndex } from "../rs/map/MapFileIndex.js";
 import { SpriteTextureLoader } from "../rs/texture/SpriteTextureLoader.js";
@@ -28,6 +32,16 @@ async function loadGroup(index, id) {
 
 export class OsrsClient {
     constructor(npcEcs = new NpcEcs()) {
+        this.stateMachine = new GameStateMachine();
+        this.resetSession(npcEcs);
+    }
+
+    startRuneLite() {
+        this.sidebar = new SidebarStore(createBrowserSidebarPersistence("osrs.sidebar.v1"));
+        this.runeLite = RuneLite.start(this);
+    }
+
+    resetSession(npcEcs = new NpcEcs()) {
         this.clientState = new ClientState();
         this.npcEcs = npcEcs;
         this.npcDecoders = new Map();

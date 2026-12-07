@@ -1,6 +1,7 @@
 import { OsrsClient } from "./game/OsrsClient.js";
 import { WebGLOsrsRenderer } from "./render/WebGLOsrsRenderer.js";
-import { Canvas } from "./ui/Canvas.js";
+import { GameContainer } from "./game/GameContainer.js";
+import { GameState } from "./game/login/GameState.js";
 import { hasLoginMapSquare, loadClientManifest, loadScene, prepareSceneClient } from "./scene.js";
 
 import { createLoginRenderer } from "./game/login/LoginRenderer.js";
@@ -12,7 +13,9 @@ const renderer = new WebGLOsrsRenderer();
 const { canvas } = renderer;
 canvas.id = "map";
 canvas.setAttribute("aria-label", "Game view");
-Canvas(session.querySelector(".game-canvas-stage"), renderer);
+const osrsClient = new OsrsClient();
+osrsClient.startRuneLite();
+GameContainer(document.querySelector(".game-container-root"), osrsClient, renderer);
 
 let connection;
 let returnToTitle = false;
@@ -23,7 +26,6 @@ let sceneKey;
 let currentPosition;
 let visiblePlayers = [];
 let visibleNpcs = new Map();
-let osrsClient = new OsrsClient();
 let sceneryVars = {};
 let walking = false;
 let enteringScene;
@@ -45,6 +47,7 @@ const loadingStatus = document.querySelector("#client-loading-status");
 const clientLoading = document.querySelector("#client-loading");
 
 async function prepareClient() {
+    osrsClient.stateMachine.transition(GameState.LOADING);
     try {
         await osrsClient.runPhasedLoading(await manifestRequest, login);
         startupAssets = await prepareSceneClient(renderer, (step, message) => {
@@ -53,6 +56,7 @@ async function prepareClient() {
         }, osrsClient, manifestRequest);
         loadingProgress.value = 3;
         login.show("title");
+        osrsClient.stateMachine.transition(GameState.LOGIN_SCREEN);
     } catch (error) {
         loadingStatus.textContent = error.message;
         loadingProgress.hidden = true;
@@ -76,6 +80,7 @@ async function enterWhenReady() {
     }
     login.hide();
     session.hidden = false;
+    osrsClient.stateMachine.transition(GameState.LOGGED_IN);
     canvas.focus();
 }
 
@@ -137,6 +142,7 @@ function startLogin(credentials, remember) {
         onClose: failure => closeSession(socket, failure),
     });
     connection = socket;
+    osrsClient.stateMachine.transition(GameState.CONNECTING);
     login.show("connecting", "Connecting to server…");
 }
 
@@ -148,7 +154,8 @@ function stampForcedMovement(position, receivedAt) {
 function handleGameMessage(message, remember) {
     switch (message.type) {
         case "login_ok":
-            osrsClient = new OsrsClient();
+            osrsClient.resetSession();
+            osrsClient.stateMachine.transition(GameState.LOADING_GAME);
             osrsClient.npcEcs.hasNpcModel = startupAssets?.hasNpcModel;
             osrsClient.npcEcs.npcTypeLoader = startupAssets?.npcTypeLoader;
             saveRememberedUsername(message.username, remember);
@@ -195,6 +202,7 @@ function handleGameMessage(message, remember) {
                 sceneryVars = message.sceneryVars;
                 currentScene?.updateScenery(sceneryVars);
             }
+            osrsClient.runeLite.postGameTick();
             break;
         }
     }
@@ -217,6 +225,7 @@ function closeSession(socket, failure) {
     walking = false;
     enteringScene = undefined;
     session.hidden = true;
+    osrsClient.stateMachine.transition(GameState.LOGIN_SCREEN);
     if (returnToTitle) login.show("title");
     else login.show(wasPlaying ? "title" : "form", failure || sceneFailure || "Disconnected from Python_RS.");
 }

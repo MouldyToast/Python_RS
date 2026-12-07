@@ -5,7 +5,6 @@
     background: #121514;
 }
 body { min-height: 100vh; margin: 0; display: grid; place-items: center; }
-main { box-sizing: border-box; width: min(100%, 30rem); padding: 2rem; }
 h1, h2, p { margin: 0; }
 h1 { font-size: 2rem; letter-spacing: -.035em; }
 h2 { font-size: 1.25rem; margin-bottom: 1rem; }
@@ -15,15 +14,10 @@ input { width: 100%; border: 1px solid #54615a; background: #202725; margin-bott
 button { color: #141914; background: #c5dcae; border: 1px solid transparent; font-weight: 650; cursor: pointer; }
 button:disabled { opacity: .65; cursor: wait; }
 :focus-visible { outline: 2px solid #d5ebc3; outline-offset: 3px; }
-body:has(#login:not([hidden])) { min-height: 100svh; }
-main:has(#login:not([hidden])) {
-    width: 100%;
-    padding: 0;
-}
 #login {
-    position: relative;
+    position: absolute;
+    inset: 0;
     isolation: isolate;
-    height: 100svh;
     overflow: hidden;
     background: #000;
 }

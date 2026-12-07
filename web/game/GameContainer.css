@@ -7,8 +7,9 @@
     background: #000;
 }
 
-.game-container-root[hidden] {
+.game-canvas-shell[hidden] {
     /* Keep the canvas measurable while the starting scene is prepared. */
+    display: block;
     visibility: hidden;
 }
 

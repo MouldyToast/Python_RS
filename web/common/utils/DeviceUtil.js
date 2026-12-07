@@ -35,3 +35,8 @@ export function getCanvasCssSize(canvas) {
         height: rect.height || canvas.clientHeight || canvas.offsetHeight,
     };
 }
+
+export function prefersMobileGameframe() {
+    return isMobileMode || /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+        (navigator.userAgent.includes("Macintosh") && navigator.maxTouchPoints > 1);
+}

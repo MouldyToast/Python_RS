@@ -1,0 +1,262 @@
+/* Adapted from TSPS. See web/runelite/LICENSE-TSPS. */
+/* The plugin hub: its list, the on/off switch, and a plugin's settings view, after RuneLite's
+   PluginListPanel and PluginListItem. Colours and fonts are Sidebar.css's variables. */
+
+/* Plugin hub list (PluginListPanel / PluginListItem) */
+.rl-plugin-list {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-height: 0;
+}
+
+/* IconTextField: 30 high, DARKER_GRAY, the search icon in a 30 wide cell, a red clear button. */
+.rl-plugin-search-bar {
+    padding: 10px 10px 0;
+}
+
+.rl-plugin-search {
+    display: flex;
+    align-items: center;
+    height: 30px;
+    background: var(--rl-darker-gray);
+    cursor: text;
+}
+
+.rl-plugin-search:hover {
+    background: var(--rl-dark-gray-hover);
+}
+
+.rl-plugin-search-icon {
+    flex: 0 0 30px;
+    width: 24px;
+    height: 24px;
+    object-fit: none;
+    image-rendering: pixelated;
+}
+
+.rl-plugin-search input {
+    flex: 1 1 auto;
+    min-width: 0;
+    height: 100%;
+    padding: 0 0 0 4px;
+    border: none;
+    background: none;
+    color: var(--rl-text);
+    outline: none;
+}
+
+.rl-plugin-search input::selection {
+    background: var(--rl-orange-soft);
+}
+
+.rl-plugin-search input::-webkit-search-cancel-button {
+    display: none;
+}
+
+.rl-plugin-search:focus-within {
+    box-shadow: inset 0 -1px var(--rl-orange);
+}
+
+.rl-plugin-search-clear {
+    flex: 0 0 30px;
+    height: 100%;
+    padding: 0;
+    border: none;
+    background: none;
+    color: var(--rl-error);
+    cursor: pointer;
+}
+
+.rl-plugin-search-clear:hover {
+    color: #ff9696;
+}
+
+/* Rows: 20 high, 5 apart, inside a 8/10/10/10 border. */
+.rl-plugin-list-items {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    padding: 8px 10px 10px;
+}
+
+.rl-plugin-item {
+    display: flex;
+    flex-direction: column;
+    flex: 0 0 auto;
+}
+
+.rl-plugin-item-row {
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    height: 20px;
+}
+
+.rl-plugin-item-pin {
+    flex: 0 0 21px;
+    height: 20px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border: none;
+    background: none;
+    cursor: pointer;
+}
+
+.rl-plugin-item-pin img {
+    image-rendering: pixelated;
+    /* The unpinned star: RuneLite's grayscale copy at 0.77 luminance. */
+    filter: grayscale(1) brightness(0.77);
+}
+
+.rl-plugin-item-pin.on img {
+    filter: none;
+}
+
+.rl-plugin-item-name {
+    flex: 1 1 auto;
+    min-width: 0;
+    padding: 0;
+    border: none;
+    background: none;
+    color: var(--rl-text);
+    text-align: left;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+button.rl-plugin-item-name {
+    cursor: pointer;
+}
+
+.rl-plugin-item-name:hover {
+    color: var(--rl-orange);
+}
+
+.rl-plugin-item-failure {
+    padding-left: 24px;
+    font-family: var(--rl-font-small);
+    color: var(--rl-error);
+}
+
+.rl-plugin-item-buttons {
+    flex: 0 0 50px;
+    display: grid;
+    grid-template-columns: 25px 25px;
+    height: 20px;
+}
+
+.rl-plugin-item-cog,
+.rl-switch {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border: none;
+    background: none;
+    cursor: pointer;
+}
+
+.rl-plugin-item-cog img,
+.rl-switch img {
+    image-rendering: pixelated;
+}
+
+/* RuneLite's icon buttons: the icon at 0.7 alpha while hovered. */
+.rl-plugin-item-pin:hover img,
+.rl-plugin-item-cog:hover img,
+.rl-switch:hover img {
+    opacity: 0.7;
+}
+
+/* Off: the "on" switch in grayscale at 0.61 luminance, flipped so the knob is on the left. */
+.rl-switch:not(.on) img {
+    filter: grayscale(1) brightness(0.61);
+    transform: scaleX(-1);
+}
+
+.rl-switch:focus-visible,
+.rl-plugin-item-pin:focus-visible,
+.rl-plugin-item-cog:focus-visible,
+.rl-plugin-item-name:focus-visible,
+.rl-plugin-config-back:focus-visible {
+    outline: 1px solid var(--rl-orange);
+    outline-offset: -1px;
+}
+
+/* One plugin's settings (PluginConfigView) */
+.rl-plugin-config {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-height: 0;
+}
+
+.rl-plugin-config-header {
+    display: flex;
+    align-items: center;
+    /* ConfigPanel's topPanel: EmptyBorder(10, 10, 10, 10), a 22 wide back button. */
+    padding: 10px;
+}
+
+.rl-plugin-config-back {
+    width: 22px;
+    height: 16px;
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border: none;
+    background: none;
+    color: var(--rl-light-gray);
+    cursor: pointer;
+}
+
+.rl-plugin-config-back:hover {
+    color: var(--rl-orange);
+}
+
+.rl-plugin-config-back svg {
+    width: 10px;
+    height: 16px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+.rl-plugin-config-title {
+    flex: 1 1 auto;
+    min-width: 0;
+    color: var(--rl-text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* ConfigPanel's mainPanel: EmptyBorder(8, 10, 10, 10). */
+.rl-plugin-config-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    padding: 8px 10px 10px;
+}
+
+/* "Reset" and "Back" below the settings, full width and stacked as RuneLite's. */
+.rl-plugin-config-buttons {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+}
+
+.rl-plugin-config-buttons .rl-sidebar-text-button {
+    height: 22px;
+    padding: 0;
+    border-color: #171717;
+}

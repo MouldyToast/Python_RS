@@ -6,64 +6,65 @@
     <title>Python_RS</title>
     <link rel="stylesheet" href="/style.css">
     <link rel="stylesheet" href="/game/GameContainer.css">
+    <link rel="stylesheet" href="/game/sidebar/Sidebar.css">
+    <link rel="stylesheet" href="/game/sidebar/SidebarPanels.css">
+    <link rel="stylesheet" href="/game/sidebar/PluginHub.css">
     <script type="module" src="/app.js"></script>
 </head>
 <body>
-<main>
-    <section id="login" aria-label="Login">
-        <div class="title-landscape" aria-hidden="true"></div>
-        <div id="login-title" hidden></div>
-        <div class="title-content">
-            <div class="title-panel">
-                <div id="client-loading">
-                    <h2>Python_RS is loading</h2>
-                    <div class="client-progress">
-                        <progress max="3" value="0" aria-label="Client preparation"></progress>
-                        <p id="client-loading-status" role="status">Loading title assets…</p>
-                    </div>
-                </div>
-                <div id="title-actions" hidden>
-                    <h2>Welcome to Python_RS</h2>
-                    <div class="title-buttons">
-                        <button id="new-user" type="button">New User</button>
-                        <button id="play" type="button">Existing User</button>
-                    </div>
-                </div>
-                <form id="login-form" hidden>
-                    <h2 id="login-form-title">Sign in</h2>
-                    <fieldset>
-                        <div class="title-field">
-                            <label for="username">Username</label>
-                            <input id="username" name="username" autocomplete="username" maxlength="20" required>
+<main class="game-container-root">
+    <div class="game-viewport">
+        <section id="session" class="game-canvas-shell" aria-label="Game" hidden>
+            <div class="game-canvas-stage"></div>
+        </section>
+        <section id="login" aria-label="Login">
+            <div class="title-landscape" aria-hidden="true"></div>
+            <div id="login-title" hidden></div>
+            <div class="title-content">
+                <div class="title-panel">
+                    <div id="client-loading">
+                        <h2>Python_RS is loading</h2>
+                        <div class="client-progress">
+                            <progress max="3" value="0" aria-label="Client preparation"></progress>
+                            <p id="client-loading-status" role="status">Loading title assets…</p>
                         </div>
-                        <div class="title-field">
-                            <label for="password">Password</label>
-                            <input id="password" name="password" type="password" autocomplete="current-password" required>
-                        </div>
-                        <label class="remember"><input id="remember" name="remember" type="checkbox"> Remember username</label>
-                        <p class="first-login" hidden>Your first sign-in creates your account.</p>
+                    </div>
+                    <div id="title-actions" hidden>
+                        <h2>Welcome to Python_RS</h2>
                         <div class="title-buttons">
-                            <button type="submit">Login</button>
-                            <button id="login-back" type="button">Cancel</button>
+                            <button id="new-user" type="button">New User</button>
+                            <button id="play" type="button">Existing User</button>
                         </div>
-                    </fieldset>
-                </form>
-                <div id="login-connecting" tabindex="-1" hidden>
-                    <h2 id="connecting-status" role="status"></h2>
-                    <p>Username: <span id="connecting-username"></span></p>
-                    <p>Password: <span aria-label="hidden">*****</span></p>
+                    </div>
+                    <form id="login-form" hidden>
+                        <h2 id="login-form-title">Sign in</h2>
+                        <fieldset>
+                            <div class="title-field">
+                                <label for="username">Username</label>
+                                <input id="username" name="username" autocomplete="username" maxlength="20" required>
+                            </div>
+                            <div class="title-field">
+                                <label for="password">Password</label>
+                                <input id="password" name="password" type="password" autocomplete="current-password" required>
+                            </div>
+                            <label class="remember"><input id="remember" name="remember" type="checkbox"> Remember username</label>
+                            <p class="first-login" hidden>Your first sign-in creates your account.</p>
+                            <div class="title-buttons">
+                                <button type="submit">Login</button>
+                                <button id="login-back" type="button">Cancel</button>
+                            </div>
+                        </fieldset>
+                    </form>
+                    <div id="login-connecting" tabindex="-1" hidden>
+                        <h2 id="connecting-status" role="status"></h2>
+                        <p>Username: <span id="connecting-username"></span></p>
+                        <p>Password: <span aria-label="hidden">*****</span></p>
+                    </div>
                 </div>
+                <p id="status" role="status"></p>
             </div>
-            <p id="status" role="status"></p>
-        </div>
-    </section>
-    <section id="session" class="game-container-root" aria-label="Game" hidden>
-        <div class="game-viewport">
-            <div class="game-canvas-shell">
-                <div class="game-canvas-stage"></div>
-            </div>
-        </div>
-    </section>
+        </section>
+    </div>
 </main>
 </body>
 </html>

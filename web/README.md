@@ -42,6 +42,12 @@ The preview uses cache heights, floor colors and terrain textures. Floor underla
 
 Offline scene export remains available for development. Start `python -m web --cache PATH --scene-dir EXPORT_PATH` to use pre-exported map squares with cache-backed login and actor assets. The title screen requires the binary, sprite, and font indices from cache 2777. Source cache assets and generated scene files are excluded from this ZIP. Unsupported model formats can leave individual objects unavailable.
 
+## Sidebar plugins
+
+The sidebar appears when the title screen is ready. Configuration exposes client settings and plugin controls, and Notes saves locally. `Ctrl+F11` collapses or restores the whole sidebar. `Ctrl+F12` closes or reopens the last plugin panel.
+
+Plugins use the shared `ClientToolbar`. Register a `NavigationButton` in `startUp()` and remove the same button in `shutDown()`. Its `panel` factory returns a DOM `element` and can return a `dispose` callback to clean up panel subscriptions. Plugin state lives across login transitions. The sidebar uses TSPS's dock and overlay breakpoints and resizes the existing game canvas.
+
 ## Development milestones
 
 | Milestone | Work | Acceptance check |

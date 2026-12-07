@@ -1,0 +1,69 @@
+.rl-sidebar-panel-content,
+.rl-plugin-list {
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px;
+}
+
+.rl-sidebar-panel-content {
+    flex: 1;
+    overflow: auto;
+}
+
+.rl-sidebar-notes-input {
+    flex: 1;
+    min-height: 0;
+    padding: 6px;
+    resize: none;
+}
+
+.rl-sidebar :is(input:not([type="checkbox"]), select, textarea) {
+    box-sizing: border-box;
+    width: 100%;
+    margin: 0;
+    padding: 4px;
+    border: 1px solid var(--rl-medium-gray);
+    border-radius: 0;
+    background: var(--rl-darker-gray);
+    color: var(--rl-text);
+}
+
+.rl-sidebar input[type="checkbox"] {
+    width: auto;
+    margin: 0;
+    accent-color: var(--rl-orange);
+}
+
+.rl-sidebar-panel button {
+    padding: 3px 5px;
+    border: 0;
+    border-radius: 0;
+    background: var(--rl-hover);
+    color: var(--rl-text);
+}
+
+.rl-sidebar-panel h2 {
+    font-size: 1em;
+    margin: 0;
+}
+
+.rl-config-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
+    padding: 6px 0;
+}
+
+.rl-config-warning {
+    color: var(--rl-orange);
+    font-size: .8em;
+}
+
+.rl-sidebar-scrollable {
+    min-height: 0;
+    overflow-y: auto;
+}

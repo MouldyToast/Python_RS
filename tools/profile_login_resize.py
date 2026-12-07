@@ -38,6 +38,7 @@ def check_title(browser, port, device_scale):
         print(f"Browser error: {error}", flush=True)
     page.on("pageerror", report_error)
     page.add_init_script("""
+        localStorage.setItem("osrs.sidebar.v1", JSON.stringify({ collapsed: true }));
         const originalFetch = window.fetch;
         const startup = new Promise(resolve => { window.releaseLoginStartup = resolve; });
         window.fetch = async function (resource, ...args) {
@@ -95,6 +96,7 @@ def check_mobile(browser, port):
         viewport={"width": 390, "height": 700}, device_scale_factor=2,
         is_mobile=True, has_touch=True,
     )
+    page.add_init_script('localStorage.setItem("osrs.sidebar.v1", JSON.stringify({ collapsed: true }));')
     page.goto(f"http://127.0.0.1:{port}/?mobile=1")
     page.locator("#play").wait_for(state="visible", timeout=120_000)
     page.locator("#play").tap()
