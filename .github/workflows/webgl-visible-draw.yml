@@ -20,6 +20,7 @@ on:
       - .github/workflows/webgl-visible-draw.yml
       - tools/profile_npc_poses.py
       - tools/profile_terrain_draw.py
+      - tools/profile_login_resize.py
       - web/scene.js
       - tools/requirements-visible-draw.txt
 
