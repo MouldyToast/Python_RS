@@ -22,6 +22,8 @@ Use revision **243** and cache **2777**. Follow the caller, callee and execution
 
 ## Shared cache and map streaming
 
+- [ ] Move live named login sprite and font lookups to the browser cache loaders. Check raw group selection and decoded glyph and sprite parity on cache 2777.
+
 - [ ] Compare phased loading in `OsrsClient.initCache`, sparse DAT2/JS5 retries, chunk distribution and persistence. Check asset availability before sign-in and on cold first use.
 - [ ] Trace worker job ownership, invalidation and cancellation for custom definitions, items, models, custom and sampled animations, minimap, world-map tiles and sprite/texture export.
 - [ ] Check pending-square reuse across grid generations, square-cache keys, instance refresh on cache hits, server scene-base grids, far-only detail, instance grids and separate indexed geometry sources. Coordinate view-distance changes with the terrain plan.

@@ -1,27 +1,50 @@
+import { CacheIndex } from "../../../rs/cache/CacheIndex.js";
 import { startTitleFlames } from "./flames.js";
 import { decodeIndexedSprites, spriteImage } from "../../../rs/sprite/SpriteLoader.js";
 
-export async function loadTitleBackground(root) {
-    const image = new Image();
-    image.className = "title-cache-art";
-    image.alt = "";
-    image.src = "/title/background";
+const TITLE_ART_NAMES = ["titlewide.png", "titlewide.jpg", "title.jpg"];
+
+async function loadCacheTitleBackground(index) {
+    const name = TITLE_ART_NAMES.find(candidate => index.getArchiveId(candidate) !== -1);
+    if (!name) return;
+    const file = (await index.getArchive(index.getArchiveId(name)))?.get(0);
+    if (!file) return;
+    const type = name.endsWith(".png") ? "image/png" : "image/jpeg";
+    const half = await createImageBitmap(new Blob([file], {type}));
     try {
-        await image.decode();
-    } catch {
-        throw new Error("Could not load the rev 243 title background.");
+        return mirrorTitleArt(half);
+    } finally {
+        half.close();
     }
-    // The binary index contains the left half, including the shared center column.
+}
+
+function mirrorTitleArt(half) {
     const art = document.createElement("canvas");
-    art.className = image.className;
-    art.width = image.naturalWidth * 2 - 1;
-    art.height = image.naturalHeight;
+    art.className = "title-cache-art";
+    art.width = (half.naturalWidth ?? half.width) * 2 - 1;
+    art.height = half.naturalHeight ?? half.height;
     const context = art.getContext("2d");
     if (!context) throw new Error("Could not draw the rev 243 title background.");
-    context.drawImage(image, 0, 0);
+    context.drawImage(half, 0, 0);
     context.translate(art.width, 0);
     context.scale(-1, 1);
-    context.drawImage(image, 0, 0);
+    context.drawImage(half, 0, 0);
+    return art;
+}
+
+export async function loadTitleBackground(root, manifestRequest) {
+    const manifest = await manifestRequest;
+    let art;
+    if (manifest?.indices?.[10] && manifest.binaryNames) {
+        const binary = new CacheIndex(10, manifest.indices[10], undefined, manifest.binaryNames);
+        art = await loadCacheTitleBackground(binary);
+        if (!art) throw new Error("Rev 243 title art is missing from the binary index.");
+    } else {
+        const half = new Image();
+        half.src = "/title/background";
+        await half.decode();
+        art = mirrorTitleArt(half);
+    }
     root.querySelector(".title-landscape").replaceChildren(art);
     return art;
 }

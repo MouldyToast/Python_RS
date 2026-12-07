@@ -657,6 +657,9 @@ class CacheScenes:
             else:
                 self.scenery_selectors = map_loader.scenery_selectors
             self.animation_indices = {i: ArchiveIndex.parse(cache, i).group_file_ids for i in (5, 7, 8, 9)}
+            binary = ArchiveIndex.parse(cache, 10)
+            self.binary_names = binary.name_to_group
+            self.animation_indices[10] = binary.group_file_ids
             self.animation_indices.update({
                 0: self._animation_tables[0].group_file_ids,
                 1: self._animation_tables[1].group_file_ids,
@@ -700,7 +703,7 @@ class CacheScenes:
             **({} if worker else {"components": self.builder.underlay_components}))))
         self.instance_loc_types = lru_cache(maxsize=1)(lambda: encode(self._location_metadata[1]))
         self.loc_sizes = lru_cache(maxsize=1)(lambda: encode(self._location_metadata[0]))
-        self.live_index_data = lru_cache(maxsize=1)(lambda: encode(dict(self.cache_metadata, indices=self.animation_indices)))
+        self.live_index_data = lru_cache(maxsize=1)(lambda: encode(dict(self.cache_metadata, indices=self.animation_indices, binaryNames=self.binary_names)))
         self.animation_index_data = lru_cache(maxsize=1)(self._legacy_indices)
         self.npc_definition = lru_cache(maxsize=256)(self._npc_definition)
         self.actor_texture = lru_cache(maxsize=64)(self._actor_texture)
@@ -724,6 +727,7 @@ class CacheScenes:
         from web.player_animation import encode
 
         indices = self.animation_indices.copy()
+        indices.pop(10)
         indices[2] = {g: files for g, files in indices[2].items() if g not in (3, 10)}
         sprites = {int.from_bytes(record[:2], "big") for record in self.builder.texture_defs.values()}
         indices[8] = {g: files for g, files in indices[8].items() if g in sprites}
@@ -1196,7 +1200,7 @@ class CacheScenes:
     async def respond(self, connection, request):
         url = urlsplit(request.path)
         path = url.path
-        group_match = re.fullmatch(r"/scene/cache/2777/(0|1|2|5|7|8|9|22)/([0-9]{1,10})\.bin", path)
+        group_match = re.fullmatch(r"/scene/cache/2777/(0|1|2|5|7|8|9|10|22)/([0-9]{1,10})\.bin", path)
         if path == "/scene/manifest.json" and "indices" not in parse_qs(url.query, keep_blank_values=True):
             response = connection.respond(HTTPStatus.OK, await self.get(self._legacy_manifest))
         else:

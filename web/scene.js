@@ -221,13 +221,18 @@ function createSceneWorker(signal) {
     return RenderDataWorkerPool.create(size, signal);
 }
 
-export async function prepareSceneClient(canvas, report, client = new OsrsClient()) {
-    report(1, "Checking scene assets…");
+export async function loadClientManifest() {
     const manifest = await readJson("/scene/manifest.json?indices");
     if (manifest.schema !== 5 || manifest.revision !== 243 || manifest.cache !== 2777) {
         throw new Error("Scene assets must use the revision-243 cache.");
     }
 
+    return manifest;
+}
+
+export async function prepareSceneClient(canvas, report, client = new OsrsClient(), manifestRequest) {
+    report(1, "Checking scene assets…");
+    const manifest = await (manifestRequest ?? loadClientManifest());
     report(2, "Starting renderer and workers…");
     const gl = canvas.getContext("webgl2", { antialias: true });
     if (!gl) throw new Error("WebGL 2 is unavailable.");

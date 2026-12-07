@@ -33,12 +33,19 @@ export class CacheIndex {
         return new Uint8Array(await response.arrayBuffer());
     }
 
-    constructor(index, fileIds, preloaded) {
+    constructor(index, fileIds, preloaded, names) {
+        this.names = names;
         this.groups = new GroupCache(async id => {
             if (!fileIds[id]) return;
             const bytes = preloaded?.[id] ?? await CacheIndex.fetchGroup(index, id);
             return Archive.decode(fileIds[id], bytes);
         }, 128);
     }
+    getArchiveId(name) {
+        let hash = 0;
+        for (const character of name.toLowerCase()) hash = (Math.imul(hash, 31) + character.charCodeAt(0)) | 0;
+        return this.names?.[hash] ?? -1;
+    }
+
     getArchive(id) { return this.groups.get(id); }
 }

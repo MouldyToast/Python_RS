@@ -4,9 +4,9 @@ import { SHOW_CLIENT_LOGO } from "./renderer/constants.js";
 import { attachResizeObserver } from "./renderer/render/titleScene.js";
 import { loadTitleBackground, loadTitleFlames, loadTitleLogo, loadTitleSprites } from "./renderer/assets.js";
 
-export function createLoginRenderer(root, { onSubmit, onCancel }) {
+export function createLoginRenderer(root, { onSubmit, onCancel, manifestRequest }) {
     const title = attachResizeObserver(root);
-    const background = loadTitleBackground(root).then(image => {
+    const background = loadTitleBackground(root, manifestRequest).then(image => {
         title.setBackground(image);
         return image;
     });

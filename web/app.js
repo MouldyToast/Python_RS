@@ -1,5 +1,5 @@
 import { OsrsClient } from "./game/OsrsClient.js";
-import { hasLoginMapSquare, loadScene, prepareSceneClient } from "./scene.js";
+import { hasLoginMapSquare, loadClientManifest, loadScene, prepareSceneClient } from "./scene.js";
 
 import { createLoginRenderer } from "./game/login/LoginRenderer.js";
 import { saveRememberedUsername } from "./game/login/LoginState.js";
@@ -69,7 +69,9 @@ function returnToStart() {
     connection?.close();
 }
 
+const manifestRequest = loadClientManifest();
 const login = createLoginRenderer(document.querySelector("#login"), {
+    manifestRequest,
     onSubmit: startLogin,
     onCancel: returnToStart,
 });
@@ -84,7 +86,7 @@ async function prepareClient() {
         startupAssets = await prepareSceneClient(canvas, (step, message) => {
             loadingProgress.value = step;
             loadingStatus.textContent = message;
-        }, osrsClient);
+        }, osrsClient, manifestRequest);
         loadingProgress.value = 3;
         login.show("title");
     } catch (error) {
