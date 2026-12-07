@@ -10,6 +10,8 @@ Use revision **243** and cache **2777**. Follow the caller, callee and execution
 
 ## Instance scenery and scene updates
 
+- [ ] Move ordinary multi-model animated locations from Python animation tracks to TSPS merged-model draw ranges. Migrate the ordinary single-model buffer adapter to those ranges, including animated face colours and opaque/alpha routing.
+
 - [ ] Extend static submission beyond opaque, untextured shape 10. Cover textured and translucent batches, other shapes, wall offsets and bridge visibility.
 - [ ] Finish textured animated scenery groups, including UVs. Verify texture coordinates and playback across instance replacement.
 - [ ] Complete destination overrides, dynamic location updates, floor collision and bridge linking. Check upper-plane surfaces, cutouts, picking, culling and footprints.

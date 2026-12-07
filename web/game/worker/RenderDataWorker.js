@@ -12,7 +12,7 @@ import { PlayerModelLoader } from "../../rs/config/player/PlayerModelLoader.js";
 import { NpcModelLoader } from "../../rs/config/npctype/NpcModelLoader.js";
 import { DynamicNpcAnimLoader } from "../../render/npc/DynamicNpcAnimLoader.js";
 import { buildNpcGeometry, indexTerrain } from "../../render/buffer/SceneBuffer.js";
-import { SdMapDataLoader, instanceTerrainSquares, squareNpcInstances, loadHeightMapTextureData } from "../../render/loader/SdMapDataLoader.js";
+import { loadOrdinaryLocTrack, SdMapDataLoader, instanceTerrainSquares, squareNpcInstances, loadHeightMapTextureData } from "../../render/loader/SdMapDataLoader.js";
 import { makeGeometry, sceneryOrientations, squareHeight } from "../../scene_geometry.js";
 import { createTerrainCache, terrainCacheKey } from "../../terrain_cache.js";
 
@@ -120,19 +120,20 @@ async function buildNpcStaticModel(type, actor, textureSize, layers, transfer, s
 
 const sceneryTracks = new Map();
 
-function readSceneryTrack(id, shape, variantId, orientation, type) {
+function readSceneryTrack(id, shape, variantId, orientation, type, native) {
     const modelShape = shape === 11 ? 10 : shape >= 5 && shape <= 8 ? 4 : shape;
     const [scaleX, , scaleZ] = type.resize;
     const [offsetX, , offsetZ] = type.offset;
     const basis = offsetX || offsetZ ? orientation : orientation & (scaleX === scaleZ ? 4 : 5);
     const path = variantId === undefined ? `${id}/${modelShape}` : `${id}/${modelShape}/${variantId}`;
-    const key = `${path}/animations.json${basis ? `?orientation=${basis}` : ""}`;
+    const key = native ? `native/${path}/${orientation}/${native.seqId}` : `${path}/animations.json${basis ? `?orientation=${basis}` : ""}`;
     if (sceneryTracks.has(key)) return sceneryTracks.get(key);
-    const request = fetch(`/scene/loc/${key}`).then(response => {
+    const request = (native ? loadOrdinaryLocTrack(workerState.sceneBuilder, variantId ?? id, modelShape,
+        orientation, native.seqId, native.seqRandomStart) : fetch(`/scene/loc/${key}`).then(response => {
         if (response.status === 404) return null;
         if (!response.ok) throw new Error("Scenery animation is unavailable.");
         return response.json();
-    }).catch(error => {
+    })).catch(error => {
         if (sceneryTracks.get(key) === request) sceneryTracks.delete(key);
         throw error;
     });
@@ -164,9 +165,11 @@ async function sceneryAnimations({ scene, level, layers, heights, locations, scr
         const type = scene.types[id];
         const ownSequence = type.seqId;
         const orientations = sceneryOrientations(shape, angle);
+        const source = ownSequence != null ? type : scene.types[baseId];
+        const native = workerState.sceneBuilder && models.length === 1 ? source : undefined;
         const requestTrack = orientation => (ownSequence != null
-            ? readSceneryTrack(id, shape, undefined, orientation, type)
-            : readSceneryTrack(baseId, shape, id, orientation, type)).catch(() => null);
+            ? readSceneryTrack(id, shape, undefined, orientation, type, native)
+            : readSceneryTrack(baseId, shape, id, orientation, type, native)).catch(() => null);
         const track = await requestTrack(orientations[0]);
         if (!track || track.seqId !== (ownSequence ?? scene.types[baseId].seqId)) continue;
         const { durations, loopStart, looping, seqRandomStart } = track;
@@ -176,7 +179,8 @@ async function sceneryAnimations({ scene, level, layers, heights, locations, scr
             durations.some(duration => !Number.isFinite(duration) || duration <= 0) ||
             !Number.isInteger(loopStart) || loopStart < 0 || loopStart >= durations.length) continue;
 
-        const prepared = track.poseSpace === "scenery-bind";
+        const oriented = track.poseSpace === "oriented";
+        const prepared = oriented || track.poseSpace === "scenery-bind";
         const orientationTracks = await Promise.all(orientations.map((orientation, i) =>
             prepared && i > 0 ? requestTrack(orientation) : track));
         if (orientationTracks.some(other => !other || other.seqId !== track.seqId ||
@@ -193,7 +197,7 @@ async function sceneryAnimations({ scene, level, layers, heights, locations, scr
         const rest = makeGeometry(scene, level, layers, height, index);
         const frames = track.poses.map((_, poseIndex) => {
             const poses = new Map(orientations.map((orientation, i) => [orientation, {
-                prepared, vertices: decoded[i][poseIndex], faceOpacities: orientationTracks[i].faceOpacities?.[poseIndex],
+                prepared, oriented, vertices: decoded[i][poseIndex], faceOpacities: orientationTracks[i].faceOpacities?.[poseIndex],
             }]));
             return makeGeometry(scene, level, layers, height, index, poses);
         });

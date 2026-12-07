@@ -175,7 +175,7 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null,
                                 Math.floor((mz - mx) * DIAGONAL_ROTATION) - 45,
                             ];
                         }
-                        switch (orientation % 4) {
+                        switch (prepared && pose.oriented ? 0 : orientation % 4) {
                             case 1: [mx, mz] = [mz, -mx]; break;
                             case 2: [mx, mz] = [-mx, -mz]; break;
                             case 3: [mx, mz] = [-mz, mx]; break;

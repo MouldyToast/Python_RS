@@ -85,6 +85,44 @@ function defaultLocSequence(type) {
     return type.seqId !== -1 ? type.seqId : type.randomSeqIds?.[0] ?? -1;
 }
 
+// The ordinary-square buffer still indexes each source mesh separately.
+export async function loadOrdinaryLocTrack(builder, id, shape, orientation, seqId, seqRandomStart) {
+    await builder.locTypeLoader.init();
+    const type = builder.locTypeLoader.load(id);
+    const modelIds = type?.models?.[shape];
+    if (modelIds?.length !== 1) return;
+    const loader = builder.locModelLoader;
+    const sequence = await loader.seqTypeLoader.get(seqId);
+    if (!sequence) return;
+    const skeletal = sequence.skeletalId >= 0;
+    const count = skeletal ? sequence.skeletalDuration : sequence.frameIds?.length;
+    if (!count) return;
+    const durations = [], poses = [], poseIndices = [], faceOpacities = [];
+    const unique = new Map();
+    for (let frame = 0; frame < count; frame++) {
+        durations.push(20 * (skeletal ? 1 : Math.max(1, sequence.frameLengths[frame])));
+        const key = skeletal ? frame : sequence.frameIds[frame];
+        if (!unique.has(key)) {
+            const model = await loader.getModelAnimated(type, shape, orientation, seqId, frame);
+            if (!model) return;
+            const vertices = new Float32Array(model.verticesCount * 3);
+            for (let i = 0; i < model.verticesCount; i++) {
+                vertices[i * 3] = model.verticesX[i];
+                vertices[i * 3 + 1] = model.verticesY[i];
+                vertices[i * 3 + 2] = model.verticesZ[i];
+            }
+            unique.set(key, poses.length);
+            poses.push([vertices]);
+            faceOpacities.push([model.faceAlphas ? Uint8Array.from(model.faceAlphas,
+                alpha => Math.min(255, 256 - (alpha & 255))) : undefined]);
+        }
+        poseIndices.push(unique.get(key));
+    }
+    const looping = sequence.frameStep > 0 && sequence.frameStep <= count;
+    return {seqId, seqRandomStart, modelIds, durations, poses, poseIndices, faceOpacities,
+        poseSpace: "oriented", looping, loopStart: looping ? count - sequence.frameStep : 0};
+}
+
 async function addLocAnimationFrames(sceneBuf, loader, entity, type, signal, smooth) {
     const sequence = await loader.seqTypeLoader.get(entity.seqId);
     if (!sequence) return;
