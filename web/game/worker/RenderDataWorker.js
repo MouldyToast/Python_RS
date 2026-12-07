@@ -166,7 +166,7 @@ async function sceneryAnimations({ scene, level, layers, heights, locations, scr
         const ownSequence = type.seqId;
         const orientations = sceneryOrientations(shape, angle);
         const source = ownSequence != null ? type : scene.types[baseId];
-        const native = workerState.sceneBuilder && models.length === 1 ? source : undefined;
+        const native = workerState.sceneBuilder ? source : undefined;
         const requestTrack = orientation => (ownSequence != null
             ? readSceneryTrack(id, shape, undefined, orientation, type, native)
             : readSceneryTrack(baseId, shape, id, orientation, type, native)).catch(() => null);
@@ -197,7 +197,8 @@ async function sceneryAnimations({ scene, level, layers, heights, locations, scr
         const rest = makeGeometry(scene, level, layers, height, index);
         const frames = track.poses.map((_, poseIndex) => {
             const poses = new Map(orientations.map((orientation, i) => [orientation, {
-                prepared, oriented, vertices: decoded[i][poseIndex], faceOpacities: orientationTracks[i].faceOpacities?.[poseIndex],
+                prepared, oriented, vertices: decoded[i][poseIndex], faceColors: orientationTracks[i].faceColors?.[poseIndex],
+                faceOpacities: orientationTracks[i].faceOpacities?.[poseIndex],
             }]));
             return makeGeometry(scene, level, layers, height, index, poses);
         });

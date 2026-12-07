@@ -12,7 +12,7 @@ export class LocModelLoader {
         this.animationBases = new WeakMap();
     }
 
-    async getLocModelData(locType, type, rotation) {
+    async getLocModelData(locType, type, rotation, retainParts = false) {
         const ids = locType.models?.[type];
         if (!ids?.length) return;
         const mirrored = locType.isRotated || (type === 2 && rotation > 3);
@@ -22,7 +22,7 @@ export class LocModelLoader {
             return part;
         }));
         if (parts.some(part => !part)) return;
-        const model = parts.length === 1 ? parts[0] : ModelData.merge(parts, parts.length);
+        const model = parts.length === 1 ? parts[0] : ModelData.merge(parts, parts.length, retainParts);
         const diagonalDecoration = type === 4 && rotation > 3;
         if (diagonalDecoration) {
             model.rotate(256);
@@ -68,7 +68,7 @@ export class LocModelLoader {
         const key = (locType.id * 64 + type) * 8 + rotation;
         let model = this.modelCache.get(key);
         if (!model) {
-            const data = await this.getLocModelData(locType, type, rotation);
+            const data = await this.getLocModelData(locType, type, rotation, true);
             if (!data) return;
             model = Model.copyAnimated(data.light(64 + (locType.ambient ?? 0),
                 768 + (locType.contrast ?? 0), -50, -10, -50));

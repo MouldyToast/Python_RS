@@ -90,14 +90,14 @@ export async function loadOrdinaryLocTrack(builder, id, shape, orientation, seqI
     await builder.locTypeLoader.init();
     const type = builder.locTypeLoader.load(id);
     const modelIds = type?.models?.[shape];
-    if (modelIds?.length !== 1) return;
+    if (!modelIds?.length) return;
     const loader = builder.locModelLoader;
     const sequence = await loader.seqTypeLoader.get(seqId);
     if (!sequence) return;
     const skeletal = sequence.skeletalId >= 0;
     const count = skeletal ? sequence.skeletalDuration : sequence.frameIds?.length;
     if (!count) return;
-    const durations = [], poses = [], poseIndices = [], faceOpacities = [];
+    const durations = [], poses = [], poseIndices = [], faceOpacities = [], faceColors = [];
     const unique = new Map();
     for (let frame = 0; frame < count; frame++) {
         durations.push(20 * (skeletal ? 1 : Math.max(1, sequence.frameLengths[frame])));
@@ -105,21 +105,35 @@ export async function loadOrdinaryLocTrack(builder, id, shape, orientation, seqI
         if (!unique.has(key)) {
             const model = await loader.getModelAnimated(type, shape, orientation, seqId, frame);
             if (!model) return;
-            const vertices = new Float32Array(model.verticesCount * 3);
-            for (let i = 0; i < model.verticesCount; i++) {
-                vertices[i * 3] = model.verticesX[i];
-                vertices[i * 3 + 1] = model.verticesY[i];
-                vertices[i * 3 + 2] = model.verticesZ[i];
+            const parts = model.sourceParts ?? [{faceCount: model.faceCount}];
+            const pose = [], alphas = [], colors = [];
+            let face = 0;
+            for (const part of parts) {
+                const count = part.vertices?.length ?? model.verticesCount;
+                const vertices = new Float32Array(count * 3);
+                for (let i = 0; i < count; i++) {
+                    const vertex = part.vertices?.[i] ?? i;
+                    if (vertex < 0) continue; // No face or texture references this source vertex.
+                    vertices[i * 3] = model.verticesX[vertex];
+                    vertices[i * 3 + 1] = model.verticesY[vertex];
+                    vertices[i * 3 + 2] = model.verticesZ[vertex];
+                }
+                pose.push(vertices);
+                const end = face + part.faceCount;
+                colors.push(model.faceColors.subarray(face, end));
+                alphas.push(model.faceAlphas && Uint8Array.from(model.faceAlphas.subarray(face, end),
+                    alpha => Math.min(255, 256 - (alpha & 255))));
+                face = end;
             }
             unique.set(key, poses.length);
-            poses.push([vertices]);
-            faceOpacities.push([model.faceAlphas ? Uint8Array.from(model.faceAlphas,
-                alpha => Math.min(255, 256 - (alpha & 255))) : undefined]);
+            poses.push(pose);
+            faceOpacities.push(alphas);
+            faceColors.push(colors);
         }
         poseIndices.push(unique.get(key));
     }
     const looping = sequence.frameStep > 0 && sequence.frameStep <= count;
-    return {seqId, seqRandomStart, modelIds, durations, poses, poseIndices, faceOpacities,
+    return {seqId, seqRandomStart, modelIds, durations, poses, poseIndices, faceOpacities, faceColors,
         poseSpace: "oriented", looping, loopStart: looping ? count - sequence.frameStep : 0};
 }
 

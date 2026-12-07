@@ -49,9 +49,9 @@ export class ModelData extends Model {
         }
     }
 
-    static merge(models, count) {
+    static merge(models, count, retainParts = false) {
         const model = new ModelData();
-        model.merge(models, count);
+        model.merge(models, count, retainParts);
         return model;
     }
 
@@ -71,7 +71,7 @@ export class ModelData extends Model {
         this.isBoundsCalculated = false;
     }
 
-    merge(models, count) {
+    merge(models, count, retainParts = false) {
         this.version = 12;
         this.verticesCount = 0;
         this.faceCount = 0;
@@ -169,11 +169,14 @@ export class ModelData extends Model {
         this.faceCount = 0;
         this.textureFaceCount = 0;
 
+        if (retainParts) this.sourceParts = [];
         for(let i = 0; i < count; i++) {
             const model = models[i];
             if(!model) {
                 continue;
             }
+            const vertices = retainParts ? new Int32Array(model.verticesCount).fill(-1) : undefined;
+            if (retainParts) this.sourceParts.push({vertices, faceCount: model.faceCount});
             for(let f = 0; f < model.faceCount; f++) {
                 if(hasRenderTypes && model.faceRenderTypes && this.faceRenderTypes) {
                     this.faceRenderTypes[this.faceCount] = model.faceRenderTypes[f];
@@ -217,9 +220,9 @@ export class ModelData extends Model {
                 }
 
                 this.faceColors[this.faceCount] = model.faceColors[f];
-                this.indices1[this.faceCount] = this.copyVertex(model, model.indices1[f]);
-                this.indices2[this.faceCount] = this.copyVertex(model, model.indices2[f]);
-                this.indices3[this.faceCount] = this.copyVertex(model, model.indices3[f]);
+                this.indices1[this.faceCount] = this.copyVertex(model, model.indices1[f], vertices);
+                this.indices2[this.faceCount] = this.copyVertex(model, model.indices2[f], vertices);
+                this.indices3[this.faceCount] = this.copyVertex(model, model.indices3[f], vertices);
                 this.faceCount++;
             }
 
@@ -229,16 +232,13 @@ export class ModelData extends Model {
                 if(type === 0) {
                     this.textureMappingP[this.textureFaceCount] = this.copyVertex(
                         model,
-                        model.textureMappingP[f],
-);
+                        model.textureMappingP[f], vertices);
                     this.textureMappingM[this.textureFaceCount] = this.copyVertex(
                         model,
-                        model.textureMappingM[f],
-);
+                        model.textureMappingM[f], vertices);
                     this.textureMappingN[this.textureFaceCount] = this.copyVertex(
                         model,
-                        model.textureMappingN[f],
-);
+                        model.textureMappingN[f], vertices);
                 }
                 if(type >= 1 && type <= 3) {
                     this.textureMappingP[this.textureFaceCount] = model.textureMappingP[f];
@@ -264,7 +264,8 @@ export class ModelData extends Model {
         this.usedVertexCount = this.verticesCount;
     }
 
-    copyVertex(model, index) {
+    copyVertex(model, index, vertices) {
+        if (vertices && vertices[index] >= 0) return vertices[index];
         let newVertexCount = -1;
         const vertX = model.verticesX[index];
         const vertY = model.verticesY[index];
@@ -299,6 +300,7 @@ export class ModelData extends Model {
             newVertexCount = this.verticesCount++;
         }
 
+        if (vertices) vertices[index] = newVertexCount;
         return newVertexCount;
     }
 

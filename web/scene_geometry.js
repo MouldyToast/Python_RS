@@ -158,6 +158,7 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null,
                 const restMesh = source.models[modelId];
                 const mesh = pose ? {
                     ...restMesh,
+                    posedColors: pose.faceColors?.[modelIndex],
                     faceOpacities: { ...restMesh.faceOpacities, ...pose.faceOpacities?.[modelIndex] },
                 } : restMesh;
                 const mirrored = type.mirror || (shape === 2 && orientation >= 4);
@@ -291,7 +292,7 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null,
                 const faceVertices = translucent ? [] : vertices;
                 const a = mesh.faces[i] * 3, b = mesh.faces[i + 1] * 3, c = mesh.faces[i + 2] * 3;
                 const color = mesh.faces[i + 3];
-                const packed = type.recolor[color] ?? color;
+                const packed = mesh.posedColors ? mesh.posedColors[i / 4] & 0xffff : type.recolor[color] ?? color;
                 // Cache alpha 254 is TSPS render type 3 for untextured faces.
                 const constantShade = color === 128 && restMesh.faceOpacities?.[i / 4] === 2;
                 const material = mesh.materials[i / 4];
