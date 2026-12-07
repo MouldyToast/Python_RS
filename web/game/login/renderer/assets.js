@@ -1,6 +1,8 @@
 import { CacheIndex } from "../../../rs/cache/CacheIndex.js";
 import { startTitleFlames } from "./flames.js";
-import { decodeIndexedSprites, spriteImage } from "../../../rs/sprite/SpriteLoader.js";
+import { BitmapFont } from "../../../rs/font/BitmapFont.js";
+import { loadTitleFont } from "./font.js";
+import { SpriteLoader, decodeIndexedSprites, spriteImage } from "../../../rs/sprite/SpriteLoader.js";
 
 const TITLE_ART_NAMES = ["titlewide.png", "titlewide.jpg", "title.jpg"];
 
@@ -49,15 +51,34 @@ export async function loadTitleBackground(root, manifestRequest) {
     return art;
 }
 
-async function loadSprites(name) {
+export async function loadFonts(root, cache) {
+    if (!cache) return loadTitleFont(root);
+    const font = await BitmapFont.tryLoad(cache, 496);
+    if (!font) throw new Error("Rev 243 title font is missing.");
+    return loadTitleFont(root, font);
+}
+
+async function loadSprites(name, index) {
+    if (index) {
+        const id = index.getArchiveId(name);
+        if (id !== -1) return await SpriteLoader.loadIntoIndexedSprites(index, id) ?? [];
+        const frames = [];
+        for (let i = 0; ; i++) {
+            const frameId = index.getArchiveId(name + "," + i);
+            if (frameId === -1) return frames;
+            const frame = await SpriteLoader.loadIntoIndexedSprite(index, frameId);
+            if (!frame) return [];
+            frames.push(frame);
+        }
+    }
     const response = await fetch(`/title/sprite/${name}`);
     if (response.status === 404) return [];
     if (!response.ok) throw new Error("Title sprite unavailable.");
     return decodeIndexedSprites(await response.arrayBuffer());
 }
 
-export async function loadTitleLogo(root) {
-    const [logo] = await loadSprites("logo").catch(() => []);
+export async function loadTitleLogo(root, index) {
+    const [logo] = await loadSprites("logo", index).catch(() => []);
     if (!logo) return;
     const image = document.createElement("img");
     image.alt = "";
@@ -94,12 +115,12 @@ async function loadFlamePalettes() {
     if (response.ok) return decodeFlamePalettes(await response.arrayBuffer());
 }
 
-export async function loadTitleFlames(root, background) {
+export async function loadTitleFlames(root, background, index) {
     const [art, packedRunes, palettes] = await Promise.all([
-        background, loadSprites("runes"), loadFlamePalettes(),
+        background, loadSprites("runes", index), loadFlamePalettes(),
     ]);
     let runes = packedRunes;
-    if (!runes.length) {
+    if (!index && !runes.length) {
         const frames = await Promise.all(Array.from({ length: 12 }, (_, frame) => loadSprites(`runes,${frame}`)));
         runes = frames.flat();
     }
@@ -107,12 +128,13 @@ export async function loadTitleFlames(root, background) {
     startTitleFlames(root, art, runes, palettes);
 }
 
-async function loadCheckboxSprites(root) {
+async function loadCheckboxSprites(root, index) {
     const frames = [0, 2, 4, 6];
-    let sprites = await Promise.all(frames.map(async frame =>
+    let sprites;
+    if (!index) sprites = await Promise.all(frames.map(async frame =>
         (await loadSprites(`options_radio_buttons,${frame}`))[0]));
-    if (sprites.some(sprite => !sprite)) {
-        const packed = await loadSprites("options_radio_buttons");
+    if (!sprites || sprites.some(sprite => !sprite)) {
+        const packed = await loadSprites("options_radio_buttons", index);
         sprites = frames.map(frame => packed[frame]);
         if (sprites.some(sprite => !sprite)) throw new Error("Rev 243 title checkbox sprites are missing.");
     }
@@ -122,8 +144,8 @@ async function loadCheckboxSprites(root) {
     root.classList.add("title-check-sprites");
 }
 
-async function loadTitleSprite(root, name, property) {
-    const [sprite] = await loadSprites(name);
+async function loadTitleSprite(root, name, property, index) {
+    const [sprite] = await loadSprites(name, index);
     if (!sprite) throw new Error(`Rev 243 title sprite "${name}" is missing.`);
     root.style.setProperty(`--${property}`, `url("${spriteImage(sprite)}")`);
     root.style.setProperty(`--${property}-width`, `${sprite.width}px`);
@@ -131,10 +153,10 @@ async function loadTitleSprite(root, name, property) {
     root.classList.add(property);
 }
 
-export async function loadTitleSprites(root) {
+export async function loadTitleSprites(root, index) {
     await Promise.all([
-        loadTitleSprite(root, "titlebox", "title-panel-sprite"),
-        loadTitleSprite(root, "titlebutton", "title-button-sprite"),
-        loadCheckboxSprites(root),
+        loadTitleSprite(root, "titlebox", "title-panel-sprite", index),
+        loadTitleSprite(root, "titlebutton", "title-button-sprite", index),
+        loadCheckboxSprites(root, index),
     ]);
 }

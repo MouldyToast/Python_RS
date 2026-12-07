@@ -30,9 +30,12 @@ function paintLabel(canvas, text, glyphs, advances, color) {
     return true;
 }
 
-export async function loadTitleFont(root) {
-    const [sprites, metrics] = await Promise.all([readFontAsset("glyphs"), readFontAsset("metrics")]);
-    const glyphs = decodeIndexedSprites(sprites);
+export async function loadTitleFont(root, font) {
+    if (!font) {
+        const [sprites, metrics] = await Promise.all([readFontAsset("glyphs"), readFontAsset("metrics")]);
+        font = {glyphs: decodeIndexedSprites(sprites), metrics};
+    }
+    const {glyphs, metrics} = font;
     const advances = new Uint8Array(metrics);
     if (glyphs.length !== 256 || advances.length !== 257) throw new Error("Rev 243 title font is invalid.");
 

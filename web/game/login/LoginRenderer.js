@@ -1,8 +1,8 @@
-import { loadTitleFont } from "./renderer/font.js";
+import { CacheIndex } from "../../rs/cache/CacheIndex.js";
 import { loadRememberedUsername } from "./LoginState.js";
 import { SHOW_CLIENT_LOGO } from "./renderer/constants.js";
 import { attachResizeObserver } from "./renderer/render/titleScene.js";
-import { loadTitleBackground, loadTitleFlames, loadTitleLogo, loadTitleSprites } from "./renderer/assets.js";
+import { loadFonts, loadTitleBackground, loadTitleFlames, loadTitleLogo, loadTitleSprites } from "./renderer/assets.js";
 
 export function createLoginRenderer(root, { onSubmit, onCancel, manifestRequest }) {
     const title = attachResizeObserver(root);
@@ -10,12 +10,18 @@ export function createLoginRenderer(root, { onSubmit, onCancel, manifestRequest 
         title.setBackground(image);
         return image;
     });
-    const ready = Promise.all([
-        loadTitleFlames(root, background),
-        loadTitleSprites(root).then(title.draw),
-        loadTitleFont(root),
-        SHOW_CLIENT_LOGO ? loadTitleLogo(root) : undefined,
-    ]);
+    const ready = Promise.resolve(manifestRequest).then(manifest => {
+        const cache = manifest?.spriteNames && manifest.indices?.[13] && {
+            sprites: new CacheIndex(8, manifest.indices[8], undefined, manifest.spriteNames),
+            fonts: new CacheIndex(13, manifest.indices[13]),
+        };
+        return Promise.all([
+            loadTitleFlames(root, background, cache?.sprites),
+            loadTitleSprites(root, cache?.sprites).then(title.draw),
+            loadFonts(root, cache),
+            SHOW_CLIENT_LOGO ? loadTitleLogo(root, cache?.sprites) : undefined,
+        ]);
+    });
     const loading = root.querySelector("#client-loading");
     const form = root.querySelector("#login-form");
     const titleActions = root.querySelector("#title-actions");

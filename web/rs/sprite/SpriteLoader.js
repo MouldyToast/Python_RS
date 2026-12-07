@@ -1,3 +1,14 @@
+export class SpriteLoader {
+    static async loadIntoIndexedSprites(index, id) {
+        const file = (await index.getArchive(id))?.get(0);
+        return file && decodeIndexedSprites(file);
+    }
+
+    static async loadIntoIndexedSprite(index, id) {
+        return (await this.loadIntoIndexedSprites(index, id))?.[0];
+    }
+}
+
 export function decodeIndexedSprites(data, opaque = false) {
     const view = ArrayBuffer.isView(data) ? new DataView(data.buffer, data.byteOffset, data.byteLength) : new DataView(data);
     if (view.byteLength < 7) throw new Error("Truncated sprite group.");

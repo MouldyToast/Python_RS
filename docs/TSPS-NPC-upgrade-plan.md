@@ -22,7 +22,7 @@ Use revision **243** and cache **2777**. Follow the caller, callee and execution
 
 ## Shared cache and map streaming
 
-- [ ] Move live named login sprite and font lookups to the browser cache loaders. Check raw group selection and decoded glyph and sprite parity on cache 2777.
+- [ ] Move login flame palette lookup to GraphicsDefaults and trace the remaining combat-overlay sprite and font lookups through their TSPS owners.
 
 - [ ] Compare phased loading in `OsrsClient.initCache`, sparse DAT2/JS5 retries, chunk distribution and persistence. Check asset availability before sign-in and on cold first use.
 - [ ] Trace worker job ownership, invalidation and cancellation for custom definitions, items, models, custom and sampled animations, minimap, world-map tiles and sprite/texture export.
