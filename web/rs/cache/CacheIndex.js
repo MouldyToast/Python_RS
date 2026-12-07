@@ -1,4 +1,6 @@
 import { Archive } from "./Archive.js";
+import { Container } from "./Container.js";
+import { ByteBuffer } from "../io/ByteBuffer.js";
 
 export class GroupCache {
     constructor(load, capacity) {
@@ -28,9 +30,10 @@ export class GroupCache {
 
 export class CacheIndex {
     static async fetchGroup(index, id) {
-        const response = await fetch(`/scene/cache/2777/${index}/${id}.bin`);
+        const response = await fetch(`/scene/cache/2777/${index}/${id}.dat2`);
         if (!response.ok) throw new Error(`Cache group ${index}/${id}: ${response.status}`);
-        return new Uint8Array(await response.arrayBuffer());
+        const buffer = new ByteBuffer(new Uint8Array(await response.arrayBuffer()));
+        return (await Container.decode(buffer)).data;
     }
 
     constructor(index, fileIds, preloaded, names) {

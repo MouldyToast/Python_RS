@@ -4,6 +4,12 @@ export class ByteBuffer {
         this.offset = 0;
     }
     readUnsignedByte() { return this.data.getUint8(this.offset++); }
+    readUnsignedBytes(length) {
+        if (length < 0 || this.offset + length > this.data.byteLength) throw new RangeError("Invalid byte range");
+        const result = new Uint8Array(this.data.buffer, this.data.byteOffset + this.offset, length);
+        this.offset += length;
+        return result;
+    }
     readByte() { return this.data.getInt8(this.offset++); }
     readUnsignedShort() {
         const value = this.data.getUint16(this.offset);

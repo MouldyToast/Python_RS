@@ -322,8 +322,8 @@ def capture(cache, output, chromium, smooth_terrain=False):
             args=["--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
         page = open_terrain_page(browser, port, smooth_terrain, [3212, 3204])
         assert not any(re.match(r"/scene/\d+/\d+\.json", url) for url in requests)
-        assert "/scene/cache/2777/5/12850.bin" in requests
-        assert "/scene/cache/2777/7/1610.bin" in requests
+        assert "/scene/cache/2777/5/12850.dat2" in requests
+        assert "/scene/cache/2777/7/1610.dat2" in requests
         # Rune platebody 1127 hides the torso and arms. Fire cape 6570 supplies
         # textured faces. Compare the two appearances at the same draw time.
         from io import BytesIO
@@ -347,7 +347,7 @@ def capture(cache, output, chromium, smooth_terrain=False):
             player_frames.append(Image.open(BytesIO(png)).convert("RGB"))
         assert ImageChops.difference(player_frames[0], player_frames[1]).getbbox(), "Equipment did not change visible pixels"
         assert not ImageChops.difference(player_frames[0], player_frames[2]).getbbox(), "Unequipping failed to restore the player"
-        assert "/scene/cache/2777/2/10.bin" in requests
+        assert "/scene/cache/2777/2/10.dat2" in requests
         assert not any(re.match(r"/scene/player/(?:default|[-0-9,]+)(?:~|\.json)", url) for url in requests)
 
         for name, rotation, tile in [("ordinary", None, [3212,3202]), ("instance", 0, [3212,3202]),

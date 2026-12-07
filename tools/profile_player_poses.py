@@ -56,7 +56,7 @@ async def observe(route):
                     const skeletal = sample.skeletalId !== undefined;
                     const groupId = (skeletal ? sample.skeletalId : sample.frameId) >>> 16;
                     stage = p.stages[sample.seqId] ??= {selected: performance.now(), seq: sample.seqId,
-                        firstGroup: `/scene/cache/2777/${skeletal ? 22 : 0}/${groupId}.bin`};
+                        firstGroup: `/scene/cache/2777/${skeletal ? 22 : 0}/${groupId}.dat2`};
                 }
             }
             """ + marker + """

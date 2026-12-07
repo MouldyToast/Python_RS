@@ -301,7 +301,7 @@ async def profile(args):
 
     login = patch.object(AccountLoader, "load", load_at_boundary) if args.cross_square else nullcontext()
     texture_groups, legacy_textures = set(), set()
-    raw_group, json_texture = CacheScenes._animation_group, CacheScenes._actor_texture
+    raw_group, json_texture = CacheScenes._cache_group, CacheScenes._actor_texture
 
     def record_group(scenes, archive, group):
         result = raw_group(scenes, archive, group)
@@ -314,7 +314,7 @@ async def profile(args):
         return json_texture(scenes, texture)
 
     with (patch.object(NpcWorld, "prepare_updates", prepare_updates), login,
-          patch.object(CacheScenes, "_animation_group", record_group),
+          patch.object(CacheScenes, "_cache_group", record_group),
           patch.object(CacheScenes, "_actor_texture", record_texture)):
         server = asyncio.create_task(run(args.cache, args.port, None))
         try:

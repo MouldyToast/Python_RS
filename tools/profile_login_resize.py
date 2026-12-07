@@ -38,7 +38,7 @@ def check_title(browser, port, device_scale):
         const originalFetch = window.fetch;
         const startup = new Promise(resolve => { window.releaseLoginStartup = resolve; });
         window.fetch = async function (resource, ...args) {
-            if (new URL(resource, location.href).pathname === '/scene/cache/2777/2/12.bin') await startup;
+            if (new URL(resource, location.href).pathname === '/scene/cache/2777/2/12.dat2') await startup;
             return originalFetch.call(window, resource, ...args);
         };
     """)

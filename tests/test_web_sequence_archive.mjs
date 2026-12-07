@@ -1,7 +1,34 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { gzipSync } from "node:zlib";
 import { ArchiveSeqTypeLoader } from "../web/rs/config/seqtype/SeqTypeLoader.js";
+import { ByteBuffer } from "../web/rs/io/ByteBuffer.js";
+import { Container } from "../web/rs/cache/Container.js";
 import { createPlayerSequenceLoaders } from "../web/rs/model/seq/SeqFrameLoader.js";
+
+function storedContainer(data) {
+    const header = Buffer.alloc(5);
+    header.writeUInt32BE(data.length, 1);
+    return Buffer.concat([header, data, Uint8Array.of(0, 1)]);
+}
+
+test("DAT2 container decoding respects payload boundaries and checks decompressed lengths", async () => {
+    const data = Uint8Array.of(1, 2, 3, 4);
+    const stored = storedContainer(data);
+    const subview = Buffer.concat([Uint8Array.of(0xff), stored]).subarray(1);
+    assert.deepEqual((await Container.decode(new ByteBuffer(subview))).data, data);
+    await assert.rejects(Container.decode(new ByteBuffer(stored.subarray(0, 8))), /Invalid byte range/);
+
+    const gzip = gzipSync(data);
+    const header = Buffer.alloc(9);
+    header[0] = 2;
+    header.writeUInt32BE(gzip.length, 1);
+    header.writeUInt32BE(data.length, 5);
+    const container = Buffer.concat([header, gzip, Uint8Array.of(0, 1)]);
+    assert.deepEqual((await Container.decode(new ByteBuffer(container))).data, data);
+    container.writeUInt32BE(data.length + 1, 5);
+    await assert.rejects(Container.decode(new ByteBuffer(container)), /Cache container size mismatch/);
+});
 
 test("first player sample gets its definition synchronously and requests only the frame group", async t => {
     const records = { 819: Buffer.from([1, 0, 1, 0, 4, 0, 2, 0, 7, 0]).toString("base64") };
@@ -29,13 +56,13 @@ test("native frame maps retry a failed base and make sibling frames immediately 
     const frames = Uint8Array.of(0, 2, 0, 0, 2, 0, 0, 0, 0, 3, 0, 0, 0, 0, 1);
     let groups = 0, bases = 0;
     t.mock.method(globalThis, "fetch", async path => {
-        if (path === "/scene/cache/2777/0/9.bin") {
+        if (path === "/scene/cache/2777/0/9.dat2") {
             groups++;
-            return new Response(frames);
+            return new Response(storedContainer(frames));
         }
-        assert.equal(path, "/scene/cache/2777/1/2.bin");
+        assert.equal(path, "/scene/cache/2777/1/2.dat2");
         if (++bases === 1) return new Response(null, { status: 503 });
-        return new Response(Uint8Array.of(0));
+        return new Response(storedContainer(Uint8Array.of(0)));
     });
     const factory = new Dat2CacheLoaderFactory({ 0: { 9: [1, 3] }, 1: { 2: [0] }, 22: {} });
     const native = { seqFrameLoader: factory.getSeqFrameLoader(), skeletalSeqLoader: factory.getSkeletalSeqLoader() };
@@ -65,9 +92,9 @@ test("worker retries group 12 and shares decoded definitions across concurrent r
     const { CacheIndex } = await import("../web/rs/cache/CacheIndex.js");
     let requests = 0;
     t.mock.method(globalThis, "fetch", async url => {
-        assert.equal(url, "/scene/cache/2777/2/12.bin");
+        assert.equal(url, "/scene/cache/2777/2/12.dat2");
         if (++requests === 1) return new Response(null, {status: 503});
-        return new Response(Uint8Array.of(13, 0, 1, 0, 2, 15, 0, 3, 0, 9, 17, 1, 4, 0));
+        return new Response(storedContainer(Uint8Array.of(13, 0, 1, 0, 2, 15, 0, 3, 0, 9, 17, 1, 4, 0)));
     });
     const loader = ArchiveSeqTypeLoader.fromIndex(new CacheIndex(2, {12: [123]}));
     await assert.rejects(loader.get(123), /503/);

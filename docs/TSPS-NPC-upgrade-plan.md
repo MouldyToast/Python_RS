@@ -37,7 +37,15 @@ this client. [TSPS movement sequence resolver](https://github.com/RSPSApp/tsps/b
 
 ## Shared cache and map streaming
 
+Browser cache requests now serve the original DAT2 record, including its
+container header, from the `.dat2` endpoint. `CacheIndex` decodes it through
+`Container` before handing archive data to `Archive.decode`. Stored payloads
+use a typed-array view, Bzip2 uses the same Foxglove/libbzip2 WASM build as
+TSPS, and gzip uses the browser's decompression stream. Cache 2777 checks
+matched all 2,372 browser-accessible Bzip2 groups against Python and compared
+85 raw-route fixtures across all three compression types in Chromium.
+[TSPS Container](https://github.com/RSPSApp/tsps/blob/50f1ef12fb128611b8d75fec26337095021cef22/client/rs/cache/Container.ts)
+
 - [ ] Compare phased loading in `OsrsClient.initCache`, sparse DAT2/JS5 retries, chunk distribution and persistence. Check asset availability before sign-in and on cold first use.
-- [ ] Move live cache-group decompression from the Python HTTP adapter to the browser's `Container` decode path. Cache 2777 exposes stored, Bzip2 and gzip groups to the client.
 - [ ] Trace worker job ownership, invalidation and cancellation for custom definitions, items, models, custom and sampled animations, minimap, world-map tiles and sprite/texture export.
 - [ ] Check pending-square reuse across grid generations, square-cache keys, instance refresh on cache hits, server scene-base grids, far-only detail, instance grids and separate indexed geometry sources. Coordinate view-distance changes with the terrain plan.

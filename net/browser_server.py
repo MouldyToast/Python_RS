@@ -101,6 +101,12 @@ ASSETS = {
     "/rs/model/seq/FrameInterpolation.js": ("rs/model/seq/FrameInterpolation.js", "text/javascript; charset=utf-8"),
     "/rs/cache/Archive.js": ("rs/cache/Archive.js", "text/javascript; charset=utf-8"),
     "/rs/cache/CacheIndex.js": ("rs/cache/CacheIndex.js", "text/javascript; charset=utf-8"),
+    "/rs/cache/Container.js": ("rs/cache/Container.js", "text/javascript; charset=utf-8"),
+    "/rs/compression/CompressionType.js": ("rs/compression/CompressionType.js", "text/javascript; charset=utf-8"),
+    "/rs/compression/Bzip2.js": ("rs/compression/Bzip2.js", "text/javascript; charset=utf-8"),
+    "/rs/compression/Gzip.js": ("rs/compression/Gzip.js", "text/javascript; charset=utf-8"),
+    "/rs/compression/wasm-bz2/module.js": ("rs/compression/wasm-bz2/module.js", "text/javascript; charset=utf-8"),
+    "/rs/compression/wasm-bz2/module.wasm": ("rs/compression/wasm-bz2/module.wasm", "application/wasm"),
     "/rs/model/ModelData.js": ("rs/model/ModelData.js", "text/javascript; charset=utf-8"),
     "/rs/model/TextureMapper.js": ("rs/model/TextureMapper.js", "text/javascript; charset=utf-8"),
     "/rs/model/ModelLoader.js": ("rs/model/ModelLoader.js", "text/javascript; charset=utf-8"),
@@ -703,7 +709,7 @@ class CacheScenes:
         self.animation_index_data = lru_cache(maxsize=1)(self._legacy_indices)
         self.npc_definition = lru_cache(maxsize=256)(self._npc_definition)
         self.actor_texture = lru_cache(maxsize=64)(self._actor_texture)
-        self.animation_group = lru_cache(maxsize=128)(self._animation_group)
+        self.cache_group = lru_cache(maxsize=128)(self._cache_group)
         self.sequence_archive = lru_cache(maxsize=1)(self._sequence_archive)
         self.player_sequence = lru_cache(maxsize=256)(self._cached_player_sequence)
         self.player_frame_map = lru_cache(maxsize=128)(self._cached_player_frame_map)
@@ -1004,9 +1010,7 @@ class CacheScenes:
         finally:
             cache.close()
 
-    def _animation_group(self, index, group):
-        from api.cache.cache_store import decompress
-
+    def _cache_group(self, index, group):
         if group not in self.animation_indices[index]:
             return None
         cache = self.open_cache(self.cache_dir)
@@ -1015,16 +1019,8 @@ class CacheScenes:
         finally:
             cache.close()
         if not raw:
-            raise ValueError("Missing indexed animation group")
-        if raw[0] == 2:
-            size = struct.unpack_from(">I", raw, 1)[0]
-            if len(raw) < 9 + size:
-                raise ValueError("Incomplete gzip cache container")
-            return raw[9:9 + size]
-        data = decompress(raw)
-        if data is None:
-            raise ValueError("Invalid animation group container")
-        return gzip.compress(data, compresslevel=3, mtime=0)
+            raise ValueError("Missing indexed cache group")
+        return raw
 
     def _sequence_archive(self):
         from web.cache_transport import encode
@@ -1232,7 +1228,21 @@ class CacheScenes:
     async def respond(self, connection, request):
         url = urlsplit(request.path)
         path = url.path
-        group_match = re.fullmatch(r"/scene/cache/2777/(0|1|2|5|7|8|9|10|13|17|22)/([0-9]{1,10})\.bin", path)
+        group_match = re.fullmatch(r"/scene/cache/2777/(0|1|2|5|7|8|9|10|13|17|22)/([0-9]{1,10})\.dat2", path)
+        if group_match:
+            try:
+                body = await self.get(self.cache_group, *map(int, group_match.groups()))
+            except (OSError, EOFError, ValueError, struct.error):
+                logger.exception("Could not read cache group %s", path)
+                return connection.respond(HTTPStatus.INTERNAL_SERVER_ERROR, "Cache group could not be read.\n")
+            if body is None:
+                return connection.respond(HTTPStatus.NOT_FOUND, "Cache group not found.\n")
+            return Response(HTTPStatus.OK, HTTPStatus.OK.phrase, Headers({
+                "Content-Type": "application/octet-stream",
+                "Content-Length": str(len(body)),
+                "Cache-Control": "private, max-age=86400",
+                "X-Content-Type-Options": "nosniff",
+            }), body)
         if path == "/scene/manifest.json" and "indices" not in parse_qs(url.query, keep_blank_values=True):
             response = connection.respond(HTTPStatus.OK, await self.get(self._legacy_manifest))
         else:
@@ -1259,9 +1269,6 @@ class CacheScenes:
             elif texture_match:
                 builder = self.actor_texture
                 coords = (int(texture_match[1]),)
-            elif group_match:
-                builder = self.animation_group
-                coords = tuple(map(int, group_match.groups()))
             elif npc_model_match or transform_match:
                 builder = self.npc_model
                 coords = (int((npc_model_match or transform_match)[1]),)
@@ -1345,8 +1352,8 @@ class CacheScenes:
             response.headers["Vary"] = "Accept-Encoding"
             if accepts_gzip:
                 response.headers["Content-Encoding"] = "gzip"
-        response.headers["Content-Type"] = "application/octet-stream" if group_match else "application/json; charset=utf-8"
-        response.headers["Cache-Control"] = "private, max-age=86400" if group_match else "no-store"
+        response.headers["Content-Type"] = "application/json; charset=utf-8"
+        response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
         return response
 
@@ -1368,17 +1375,18 @@ def handle_http(connection, request, scene_dir=None, cache_scenes=None):
     else:
         return connection.respond(HTTPStatus.NOT_FOUND, "Not found.\n")
     try:
-        body = source.read_text(encoding="utf-8")
+        body = source.read_bytes()
     except FileNotFoundError:
         return connection.respond(HTTPStatus.NOT_FOUND, "Not found.\n")
     if (cache_scenes and path == "/scene/manifest.json" and
             "indices" in parse_qs(urlsplit(request.path).query, keep_blank_values=True)):
         manifest = json.loads(body)
         manifest.update(cache_scenes.browser_indices)
-        body = json.dumps(manifest, separators=(",", ":"))
-    response = connection.respond(HTTPStatus.OK, body)
-    del response.headers["Content-Type"]
-    response.headers["Content-Type"] = content_type
+        body = json.dumps(manifest, separators=(",", ":")).encode("utf-8")
+    response = Response(HTTPStatus.OK, HTTPStatus.OK.phrase, Headers({
+        "Content-Type": content_type,
+        "Content-Length": str(len(body)),
+    }), body)
     response.headers["Cache-Control"] = "no-store"
     response.headers["X-Content-Type-Options"] = "nosniff"
     # Match the TSPS static host's worker isolation policy.
@@ -1389,7 +1397,7 @@ def handle_http(connection, request, scene_dir=None, cache_scenes=None):
     if re.search(r"(Chrome|Chromium|Edg|OPR)/", agent) and not re.search(r"CriOS|FxiOS|EdgiOS", agent):
         response.headers["Cross-Origin-Embedder-Policy"] = "require-corp"
     response.headers["Content-Security-Policy"] = (
-        "default-src 'self'; img-src 'self' data:; object-src 'none'; "
+        "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' data:; object-src 'none'; "
         "base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
     )
     return response
