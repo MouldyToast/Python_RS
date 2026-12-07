@@ -39,3 +39,28 @@ test("only ordinary cache 2777 squares use the coordinate key", () => {
         assert.equal(cacheKey(input), undefined);
     }
 });
+
+test("ordinary geometry keys identify the source squares and resolved rendering inputs", async () => {
+    const squares = [[50, 50], [50, 51], [51, 50]].map(square => cacheKey({square}));
+    const input = {
+        source: {squares, variantKey: "[100,101]"},
+        scene: {smoothTerrain: false, models: {toJSON() { throw Error("models should not be serialized"); }}},
+        level: 0,
+        layers: new Map([[3, 1], [2, 0]]),
+        scrollingLayers: new Set([3, 1]),
+    };
+    const key = await terrainCacheKey(input);
+    assert.equal(key, await terrainCacheKey({...input, layers: new Map([[2, 0], [3, 1]]),
+        scrollingLayers: new Set([1, 3])}));
+    for (const change of [
+        {source: {...input.source, squares: squares.slice(0, -1)}},
+        {source: {...input.source, squares: [squares[0], squares[2], squares[1]]}},
+        {source: {...input.source, variantKey: "[101,100]"}},
+        {scene: {...input.scene, smoothTerrain: true}},
+        {level: 1},
+        {layers: new Map([[3, 0], [2, 1]])},
+        {scrollingLayers: new Set([3])},
+    ]) {
+        assert.notEqual(key, await terrainCacheKey({...input, ...change}));
+    }
+});

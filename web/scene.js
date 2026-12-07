@@ -631,7 +631,7 @@ function drawScene(canvas, center, assets, position, readSquare, signal, worker,
                 !(template.retryAt > performance.now())) npcTypes.push(instances[0].type);
         }
         const { input, result: built } = queueLoadMap(worker, {
-            key, scene, level, plane, neighbors, edgeChanged: existing?.edge !== edge, borderScenery,
+            key, scene, level, plane, variantKey, neighbors, edgeChanged: existing?.edge !== edge, borderScenery,
             layers, assignMaterial, textureIdIndexMap, textureSize, npcTypes, smoothTerrain,
         }, windowSignal);
         const staticFrames = npcTypes.map(type => {

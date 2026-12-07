@@ -5,13 +5,16 @@ const CACHE_FORMAT = 1;
 const MAX_BYTES = 256 * 1024 * 1024;
 const encoder = new TextEncoder();
 
-export async function terrainCacheKey({ scene, level, layers, heights, scrollingLayers }) {
-    const input = JSON.stringify([
-        TERRAIN_FORMAT, scene, level,
-        [...layers].sort(([a], [b]) => a - b),
-        [...heights].sort(([a], [b]) => a.localeCompare(b)),
-        [...scrollingLayers].sort((a, b) => a - b),
-    ]);
+export async function terrainCacheKey({ scene, level, layers, heights, scrollingLayers, source }) {
+    const textureLayers = [...layers].sort(([a], [b]) => a - b);
+    const scrolling = [...scrollingLayers].sort((a, b) => a - b);
+    if (source) {
+        // Fixed cache 2777 source squares make their meshes and height borders reproducible.
+        return `terrain:${JSON.stringify([TERRAIN_FORMAT, source.squares, level,
+            scene.smoothTerrain, source.variantKey, textureLayers, scrolling])}`;
+    }
+    const input = JSON.stringify([TERRAIN_FORMAT, scene, level, textureLayers,
+        [...heights].sort(([a], [b]) => a.localeCompare(b)), scrolling]);
     const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(input)));
     return Array.from(hash, byte => byte.toString(16).padStart(2, "0")).join("");
 }

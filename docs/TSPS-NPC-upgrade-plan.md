@@ -68,8 +68,10 @@ asset routes are retired. [TSPS login asset loader](https://github.com/RSPSApp/t
 
 Ordinary cache-2777 squares check the worker's `MapSquareCache` in IndexedDB
 before requesting and decoding DAT2 groups. A miss saves the complete decoded
-square, including all loc variants. The geometry cache still keys its entries
-on the resolved scenery, plane, texture layers, and neighboring heights.
+square, including all loc variants. For ordinary maps, the geometry cache uses
+the source square identities, resolved loc variants, plane, smooth terrain mode,
+and texture layers. Instance and exported squares use keys derived from
+their geometry inputs.
 [TSPS map-square cache](https://github.com/RSPSApp/tsps/blob/50f1ef12fb128611b8d75fec26337095021cef22/client/game/worker/MapSquareCache.ts)
 
 - [ ] Compare phased loading in `OsrsClient.initCache`, sparse DAT2/JS5 retries, chunk distribution and persistence. Check asset availability before sign-in and on cold first use.

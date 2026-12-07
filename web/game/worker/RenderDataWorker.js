@@ -389,14 +389,19 @@ export const renderDataWorker = {
                 if (key) {
                     try { result = await mapSquareCache.get(key); } catch {}
                     signal.throwIfAborted();
-                    if (result) return {result, transfer};
+                    if (result) {
+                        result.sourceCacheKey = key;
+                        return {result, transfer};
+                    }
                 }
                 if (payload.square) {
                     result = await mapDataLoader.load(workerState, {mapX: payload.square[0], mapY: payload.square[1]}, signal);
                 } else {
                     const response = await fetch(url, {signal});
-                    if (response.ok) result = await response.json();
-                    else if (required || response.status !== 404) throw new Error("Scene assets are unavailable.");
+                    if (response.ok) {
+                        result = await response.json();
+                        delete result?.sourceCacheKey;
+                    } else if (required || response.status !== 404) throw new Error("Scene assets are unavailable.");
                 }
                 if (result) {
                     if (result.workerTerrain) {
@@ -462,6 +467,7 @@ export const renderDataWorker = {
                     }
                 }
                 if (key && result && !signal.aborted) {
+                    result.sourceCacheKey = key;
                     try { await mapSquareCache.put(key, result); } catch {}
                 }
                 if (signal.aborted) return;

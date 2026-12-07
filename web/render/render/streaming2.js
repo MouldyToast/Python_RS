@@ -2,7 +2,7 @@ import { collectBorderScenery } from "../../rs/scene/SceneNormals.js";
 import { loadMap } from "../../game/MapManager.js";
 
 export function queueLoadMap(workerPool, {
-    key, scene, level, plane, neighbors, edgeChanged, borderScenery,
+    key, scene, level, plane, variantKey, neighbors, edgeChanged, borderScenery,
     layers, assignMaterial, textureIdIndexMap, textureSize, npcTypes, smoothTerrain = false,
 }, signal) {
     const textures = [];
@@ -38,7 +38,11 @@ export function queueLoadMap(workerPool, {
         const layer = nextLayers.get(Number(id));
         if (layer !== undefined) scrollingLayers.add(layer);
     }
+    // Use a compact key only when the core and each present neighbor come from cache 2777.
+    const squares = [scene, ...neighbors.filter(Boolean)].map(square => square.sourceCacheKey);
+    const source = squares.every(Boolean) ? { squares, variantKey } : undefined;
     const input = {
+        source,
         scene: { square: scene.square, planes, types: scene.types, models: scene.models, normalBorders, smoothTerrain },
         level, layers: nextLayers, heights, heightMapSquares, textures, textureSize, scrollingLayers, npcTypes,
     };
