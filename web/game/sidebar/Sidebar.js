@@ -4,13 +4,17 @@ import { SidebarTooltip } from "./SidebarTooltip.js";
 import { sidebarShortcut, togglePanel } from "./sidebarShortcuts.js";
 import { useSidebarMode } from "./useSidebarMode.js";
 
-export function Sidebar(host, { toolbar, store, configManager, readMobileGameframe }) {
+export function Sidebar(host, { toolbar, store, configManager, mobile }) {
     const root = document.createElement("div");
-    const detachTooltips = SidebarTooltip(root);
+    const rail = SidebarRail(button => {
+        button.onClick?.();
+        if (button.panel) store.toggle(button.tooltip);
+    });
+    root.append(rail.element);
+    let detachTooltips;
     let layout;
     let panel;
     let open;
-    let rail;
 
     function updateLayout() {
         const { mode, mobile, largeIcons } = layout;
@@ -23,7 +27,7 @@ export function Sidebar(host, { toolbar, store, configManager, readMobileGamefra
     function render() {
         const { selected, collapsed } = store.getState();
         const buttons = toolbar.getNavigations();
-        const next = !collapsed && buttons.find(button => button.tooltip === selected && button.panel);
+        const next = collapsed ? undefined : buttons.find(button => button.tooltip === selected && button.panel);
         if (next !== open) {
             panel?.dispose?.();
             panel?.element.remove();
@@ -32,22 +36,20 @@ export function Sidebar(host, { toolbar, store, configManager, readMobileGamefra
             if (panel) root.prepend(panel.element);
         }
         if (collapsed) {
+            detachTooltips?.();
+            detachTooltips = undefined;
             root.remove();
             return;
         }
-        const focused = rail?.contains(document.activeElement) && document.activeElement.getAttribute("aria-label");
-        rail?.remove();
-        rail = SidebarRail(buttons, open?.tooltip, button => {
-            button.onClick?.();
-            if (button.panel) store.toggle(button.tooltip);
-        });
-        root.append(rail);
-        if (root.parentElement !== host) host.append(root);
+        rail.update(buttons, open?.tooltip);
+        if (root.parentElement !== host) {
+            host.append(root);
+            detachTooltips = SidebarTooltip(root);
+        }
         updateLayout();
-        if (focused) Array.from(rail.children).find(button => button.getAttribute("aria-label") === focused)?.focus();
     }
 
-    const detachMode = useSidebarMode(configManager, readMobileGameframe, state => {
+    const sidebarMode = useSidebarMode(configManager, mobile, state => {
         layout = state;
         updateLayout();
     });
@@ -75,15 +77,18 @@ export function Sidebar(host, { toolbar, store, configManager, readMobileGamefra
     window.addEventListener("keydown", onShortcut, true);
     window.addEventListener("keydown", onEscape);
     render();
-    return () => {
-        panel?.dispose?.();
-        detachTooltips();
-        detachMode();
-        unsubscribeToolbar();
-        unsubscribeStore();
-        unsubscribeOpen();
-        window.removeEventListener("keydown", onShortcut, true);
-        window.removeEventListener("keydown", onEscape);
-        root.remove();
+    return {
+        setMobile: sidebarMode.setMobile,
+        dispose() {
+            panel?.dispose?.();
+            detachTooltips?.();
+            sidebarMode.dispose();
+            unsubscribeToolbar();
+            unsubscribeStore();
+            unsubscribeOpen();
+            window.removeEventListener("keydown", onShortcut, true);
+            window.removeEventListener("keydown", onEscape);
+            root.remove();
+        },
     };
 }

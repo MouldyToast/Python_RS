@@ -48,6 +48,8 @@ The sidebar appears when the title screen is ready. Configuration exposes client
 
 Plugins use the shared `ClientToolbar`. Register a `NavigationButton` in `startUp()` and remove the same button in `shutDown()`. Its `panel` factory returns a DOM `element` and can return a `dispose` callback to clean up panel subscriptions. Plugin state lives across login transitions. The sidebar uses TSPS's dock and overlay breakpoints and resizes the existing game canvas.
 
+The sidebar follows TSPS commit `50f1ef12f`. `OsrsClient` starts the RuneLite runtime, `GameContainer` watches game state and responsive gameframe changes, and `Sidebar` subscribes to the toolbar, panel state, and sidebar settings. Run `python -m tools.profile_sidebar --cache PATH --chromium CHROMIUM` to verify the title-to-world lifecycle, docking, keyboard and pointer controls, configuration, and device emulation in Chromium.
+
 ## Development milestones
 
 | Milestone | Work | Acceptance check |

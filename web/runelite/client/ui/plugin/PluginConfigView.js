@@ -41,7 +41,6 @@ export function PluginConfigView({ name, description, descriptor, configManager,
 
     const body = document.createElement("div");
     body.className = "rl-sidebar-scrollable rl-plugin-config-body";
-    const config = ConfigPanel(descriptor, configManager);
     const footer = document.createElement("div");
     footer.className = "rl-plugin-config-buttons";
     footer.append(action("Reset", "rl-sidebar-text-button", () => {
@@ -49,7 +48,8 @@ export function PluginConfigView({ name, description, descriptor, configManager,
         configManager.setDefaultConfiguration(descriptor, true);
         onReset?.();
     }), action("Back", "rl-sidebar-text-button", onBack));
-    body.append(config.element, footer);
+    const config = ConfigPanel({ descriptor, configManager, footer });
+    body.append(config.element);
     element.append(header, body);
 
     return {

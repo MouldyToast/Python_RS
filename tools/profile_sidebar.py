@@ -1,0 +1,134 @@
+"""Verify the TSPS sidebar lifecycle, input, and viewport against cache 2777."""
+import argparse
+import json
+from pathlib import Path
+from playwright.sync_api import sync_playwright, expect
+from tools.profile_terrain_draw import cache_server
+
+HOME = {"x": 3212, "z": 3204, "level": 0}
+
+
+def check_sidebar(cache, chromium):
+    with cache_server(cache) as port, sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=chromium, args=[
+            "--use-angle=swiftshader", "--enable-unsafe-swiftshader",
+        ])
+        page = browser.new_page(viewport={"width": 1280, "height": 800}, device_scale_factor=1.25)
+        errors, sockets, walks = [], [], []
+        page.on("pageerror", lambda err: errors.append(str(err)))
+        page.on("response", lambda res: errors.append(f"{res.status} {res.url}") if res.status >= 400 else None)
+        page.add_init_script("""
+            const fetchAsset = window.fetch;
+            const hold = new Promise(resolve => window.releaseStartup = resolve);
+            window.fetch = async (resource, ...args) => {
+                if (new URL(resource, location.href).pathname === '/scene/cache/2777/2/12.dat2') await hold;
+                return fetchAsset(resource, ...args);
+            };
+        """)
+        def connect(socket):
+            sockets.append(socket)
+            def message(raw):
+                payload = json.loads(raw)
+                if payload["type"] == "login":
+                    socket.send(json.dumps(dict(type="login_ok", username="Sidebar", position=HOME, walking=True)))
+                elif payload["type"] == "walk":
+                    walks.append(payload)
+            socket.on_message(message)
+            socket.send(json.dumps(dict(type="welcome", protocol=1, revision=243)))
+        page.route_web_socket("**/game", connect)
+        page.goto(f"http://127.0.0.1:{port}/")
+        assert page.locator(".rl-sidebar").count() == 0
+        page.evaluate("releaseStartup()")
+        page.locator("#play").wait_for(timeout=120_000)
+        config = page.get_by_role("button", name="Configuration", exact=True)
+        note_button = page.get_by_role("button", name="Notes", exact=True)
+        notes = page.get_by_role("textbox", name="Notes", exact=True)
+        def viewport_width(expected):
+            page.wait_for_function("expected => document.querySelector('.game-viewport').clientWidth === expected", arg=expected)
+            assert page.evaluate("document.documentElement.scrollWidth === innerWidth")
+        viewport_width(1254)
+        note_button.hover()
+        expect(page.get_by_role("tooltip")).to_have_text("Notes")
+        note_button.evaluate("button => window.firstNotesButton = button")
+        note_button.click()
+        assert note_button.evaluate("button => button === window.firstNotesButton")
+        notes.fill("Saved from the title screen.")
+        viewport_width(1012)
+        page.locator("#play").click()
+        page.locator("#username").fill("Sidebar")
+        page.locator("#password").fill("sidebar-fixture")
+        page.locator("[type=submit]").click()
+        page.locator("#session").wait_for(timeout=120_000)
+        expect(notes).to_have_value("Saved from the title screen.")
+        for width, expected_width in ((1033, 765), (1032, 1006), (390, 364), (1280, 1012)):
+            page.set_viewport_size(dict(width=width, height=760))
+            viewport_width(expected_width)
+            page.wait_for_function("width => document.querySelector('#map').width === width", arg=int(expected_width * 1.25 + .5))
+        page.mouse.click(500, 380)
+        page.wait_for_timeout(250)
+        assert len(walks) == 1, walks
+        viewport = page.locator(".game-viewport")
+        edge = viewport.bounding_box()["width"]
+        page.mouse.move(edge - 10, 30)
+        arrow = page.get_by_role("button", name="Close sidebar")
+        expect(arrow).to_have_css("opacity", "1")
+        arrow.click()
+        viewport_width(1280)
+        assert not notes.is_visible()
+        page.keyboard.press("Control+F11")
+        expect(notes).to_have_value("Saved from the title screen.")
+        page.keyboard.press("Control+F12")
+        assert not notes.is_visible()
+        page.keyboard.press("Control+F12")
+        expect(notes).to_have_value("Saved from the title screen.")
+        config.click()
+        search = page.get_by_role("searchbox", name="Search plugins")
+        search.fill("not found")
+        expect(page.get_by_text("No plugins match", exact=False)).to_be_visible()
+        page.get_by_role("button", name="Clear search").click()
+        expect(search).to_have_value("")
+        search.fill("persistent local")
+        page.keyboard.press("Escape")
+        expect(search).to_have_value("")
+        expect(search).to_be_visible()
+        page.get_by_role("switch", name="Disable Notes").click()
+        assert page.locator(".rl-sidebar-rail").get_by_role("button", name="Notes").count() == 0
+        page.get_by_role("switch", name="Enable Notes").click()
+        page.get_by_role("button", name="Python_RS", exact=True).click()
+        page.get_by_label("Sidebar panels").select_option(label="Overlay")
+        viewport_width(1254)
+        page.get_by_label("Large sidebar icons").check()
+        viewport_width(1241)
+        page.get_by_label("Sidebar panels").select_option(label="Docked")
+        viewport_width(999)
+        page.locator(".rl-sidebar-rail").get_by_role("button", name="Notes").click()
+        expect(notes).to_have_value("Saved from the title screen.")
+        sockets[-1].close()
+        page.locator("#play").wait_for()
+        expect(notes).to_have_value("Saved from the title screen.")
+        page.reload()
+        page.evaluate("releaseStartup()")
+        page.locator("#play").wait_for(timeout=120_000)
+        expect(notes).to_have_value("Saved from the title screen.")
+        viewport_width(999)
+        # Leaving device emulation must restore desktop docking without refreshing.
+        cdp = page.context.new_cdp_session(page)
+        ua = page.evaluate("navigator.userAgent")
+        cdp.send("Emulation.setUserAgentOverride", {"userAgent": "Mozilla/5.0 (Linux; Android 14) Mobile"})
+        page.set_viewport_size({"width": 1279, "height": 760})
+        viewport_width(1243)
+        expect(page.locator(".rl-sidebar.mobile.overlay")).to_be_visible()
+        cdp.send("Emulation.setUserAgentOverride", {"userAgent": ua})
+        page.set_viewport_size({"width": 1280, "height": 760})
+        viewport_width(999)
+        expect(page.locator(".rl-sidebar.docked.large-icons")).to_be_visible()
+        assert not errors, errors
+        print("Sidebar passed from title through login, docking, overlay, tile picking, shortcuts, config, and reload.", flush=True)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--cache", type=Path, required=True)
+    parser.add_argument("--chromium")
+    args = parser.parse_args()
+    check_sidebar(args.cache, args.chromium)

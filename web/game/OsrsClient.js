@@ -31,14 +31,13 @@ async function loadGroup(index, id) {
 }
 
 export class OsrsClient {
-    constructor(npcEcs = new NpcEcs()) {
+    constructor(npcEcs = new NpcEcs(), { startRuneLite = false } = {}) {
         this.stateMachine = new GameStateMachine();
         this.resetSession(npcEcs);
-    }
-
-    startRuneLite() {
-        this.sidebar = new SidebarStore(createBrowserSidebarPersistence("osrs.sidebar.v1"));
-        this.runeLite = RuneLite.start(this);
+        if (startRuneLite) {
+            this.sidebar = new SidebarStore(createBrowserSidebarPersistence("osrs.sidebar.v1"));
+            this.runeLite = RuneLite.start(this);
+        }
     }
 
     resetSession(npcEcs = new NpcEcs()) {

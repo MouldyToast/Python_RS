@@ -8,11 +8,11 @@ body { min-height: 100vh; margin: 0; display: grid; place-items: center; }
 h1, h2, p { margin: 0; }
 h1 { font-size: 2rem; letter-spacing: -.035em; }
 h2 { font-size: 1.25rem; margin-bottom: 1rem; }
-form { display: grid; gap: .55rem; }
-input, button { box-sizing: border-box; font: inherit; padding: .68rem .85rem; border-radius: .35rem; }
-input { width: 100%; border: 1px solid #54615a; background: #202725; margin-bottom: .65rem; }
-button { color: #141914; background: #c5dcae; border: 1px solid transparent; font-weight: 650; cursor: pointer; }
-button:disabled { opacity: .65; cursor: wait; }
+:where(#login) form { display: grid; gap: .55rem; }
+:where(#login) :is(input, button) { box-sizing: border-box; font: inherit; padding: .68rem .85rem; border-radius: .35rem; }
+:where(#login) input { width: 100%; border: 1px solid #54615a; background: #202725; margin-bottom: .65rem; }
+:where(#login) button { color: #141914; background: #c5dcae; border: 1px solid transparent; font-weight: 650; cursor: pointer; }
+:where(#login) button:disabled { opacity: .65; cursor: wait; }
 :focus-visible { outline: 2px solid #d5ebc3; outline-offset: 3px; }
 #login {
     position: absolute;
@@ -130,7 +130,7 @@ button:disabled { opacity: .65; cursor: wait; }
     height: var(--title-button-sprite-height, 40px);
     padding: 0;
 }
-#login-form { display: block; }
+#login-:where(#login) form { display: block; }
 #login-form fieldset { margin: 0; padding: 0; border: 0; min-inline-size: 0; }
 #login-form h2, #connecting-status { left: 382px; top: 196px; }
 .title-field, #login-connecting p {

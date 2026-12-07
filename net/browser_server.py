@@ -198,6 +198,8 @@ ASSETS = {
     "/game/sidebar/sidebarShortcuts.js": ("game/sidebar/sidebarShortcuts.js", "text/javascript; charset=utf-8"),
     "/game/sidebar/useSidebarMode.js": ("game/sidebar/useSidebarMode.js", "text/javascript; charset=utf-8"),
     "/game/state/GameStateMachine.js": ("game/state/GameStateMachine.js", "text/javascript; charset=utf-8"),
+    "/game/useResponsiveGameframe.js": ("game/useResponsiveGameframe.js", "text/javascript; charset=utf-8"),
+    "/network/serverConnection/timing.js": ("network/serverConnection/timing.js", "text/javascript; charset=utf-8"),
     "/game/useSubscribedGameState.js": ("game/useSubscribedGameState.js", "text/javascript; charset=utf-8"),
     "/runelite/config_edit_icon.png": ("public/runelite/config_edit_icon.png", "image/png"),
     "/runelite/config_icon.png": ("public/runelite/config_icon.png", "image/png"),

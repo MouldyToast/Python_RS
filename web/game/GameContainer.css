@@ -4,6 +4,7 @@
     display: flex;
     width: 100%;
     height: 100dvh;
+    overflow: hidden;
     background: #000;
 }
 
@@ -16,9 +17,21 @@
 .game-viewport {
     position: relative;
     flex: 1 1 auto;
+    min-width: 765px;
+    min-height: 503px;
+    overflow: hidden;
+}
+
+.game-viewport-mobile {
     min-width: 0;
     min-height: 0;
-    overflow: hidden;
+}
+
+@media (max-width: 764px), (max-height: 502px) {
+    .game-viewport {
+        min-width: 0;
+        min-height: 0;
+    }
 }
 
 .game-canvas-shell {

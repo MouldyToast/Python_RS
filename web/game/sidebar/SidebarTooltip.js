@@ -44,11 +44,9 @@ export function attachSidebarTooltips(element, show) {
         next.setAttribute("title", "");
         x = event.clientX;
         y = event.clientY;
-        timer = window.setTimeout(() => show({
-                text,
-                x,
-                y
-            }), TOOLTIP_DELAY_MS);
+        timer = window.setTimeout(() => {
+            if (element.isConnected && element.contains(target)) show({ text, x, y });
+        }, TOOLTIP_DELAY_MS);
     };
     const onMove = (event) => {
         x = event.clientX;

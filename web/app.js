@@ -7,14 +7,14 @@ import { hasLoginMapSquare, loadClientManifest, loadScene, prepareSceneClient } 
 import { createLoginRenderer } from "./game/login/LoginRenderer.js";
 import { saveRememberedUsername } from "./game/login/LoginState.js";
 import { sendLogin } from "./network/serverConnection/login.js";
+import { notifyTick } from "./network/serverConnection/timing.js";
 
 const session = document.querySelector("#session");
 const renderer = new WebGLOsrsRenderer();
 const { canvas } = renderer;
 canvas.id = "map";
 canvas.setAttribute("aria-label", "Game view");
-const osrsClient = new OsrsClient();
-osrsClient.startRuneLite();
+const osrsClient = new OsrsClient(undefined, { startRuneLite: true });
 GameContainer(document.querySelector(".game-container-root"), osrsClient, renderer);
 
 let connection;
@@ -202,7 +202,7 @@ function handleGameMessage(message, remember) {
                 sceneryVars = message.sceneryVars;
                 currentScene?.updateScenery(sceneryVars);
             }
-            osrsClient.runeLite.postGameTick();
+            notifyTick(message.tick, receivedAt);
             break;
         }
     }

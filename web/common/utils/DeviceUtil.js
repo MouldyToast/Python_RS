@@ -22,7 +22,8 @@ export function checkSafari() {
 export const isSafari = checkSafari();
 
 const mobile = typeof location !== "undefined" ? new URLSearchParams(location.search).get("mobile") : null;
-export const isMobileMode = /Android/i.test(userAgent) || isIos || mobile === "1" || mobile === "true";
+export const forceMobileMode = mobile === "1" || mobile === "true";
+export const isMobileMode = /Android/i.test(userAgent) || isIos || forceMobileMode;
 
 const hasCoarsePointer = touchPoints > 0 && typeof matchMedia === "function" &&
     matchMedia("(pointer: coarse)").matches;
@@ -37,6 +38,8 @@ export function getCanvasCssSize(canvas) {
 }
 
 export function prefersMobileGameframe() {
-    return isMobileMode || /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
-        (navigator.userAgent.includes("Macintosh") && navigator.maxTouchPoints > 1);
+    const agent = typeof navigator !== "undefined" ? navigator.userAgent : "";
+    const mobileBrowser = /Android|iPhone|iPad|iPod/i.test(agent) ||
+        (agent.includes("Macintosh") && navigator.maxTouchPoints > 1);
+    return forceMobileMode || mobileBrowser;
 }
