@@ -1,11 +1,3 @@
-import { decodeIndexedSprites } from "../../../rs/sprite/SpriteLoader.js";
-
-async function readFontAsset(name) {
-    const response = await fetch(`/title/font/${name}`);
-    if (!response.ok) throw new Error("Cache title font unavailable.");
-    return response.arrayBuffer();
-}
-
 function paintLabel(canvas, text, glyphs, advances, color) {
     const codes = Array.from(text, char => char === "…" ? 133 : char.codePointAt(0));
     if (!codes.length || codes.some(code => code > 255 || !advances[code])) return false;
@@ -30,13 +22,7 @@ function paintLabel(canvas, text, glyphs, advances, color) {
     return true;
 }
 
-export async function loadTitleFont(root, font) {
-    if (!font) {
-        const [sprites, metrics] = await Promise.all([readFontAsset("glyphs"), readFontAsset("metrics")]);
-        font = {glyphs: decodeIndexedSprites(sprites), metrics};
-    }
-    const {glyphs, metrics} = font;
-    const advances = new Uint8Array(metrics);
+export function loadTitleFont(root, {glyphs, metrics: advances}) {
     if (glyphs.length !== 256 || advances.length !== 257) throw new Error("Rev 243 title font is invalid.");
 
     for (const label of root.querySelectorAll("#client-loading h2, #client-loading-status, #title-actions h2, #login-form h2, #connecting-status, .title-buttons button")) {

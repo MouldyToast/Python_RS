@@ -2,6 +2,7 @@
 import argparse
 import json
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from playwright.sync_api import sync_playwright
 
@@ -30,6 +31,8 @@ def check_title(browser, port, device_scale):
     page = browser.new_page(viewport={"width": 800, "height": 600}, device_scale_factor=device_scale)
     errors = []
     messages = []
+    requests = set()
+    page.on("request", lambda request: requests.add(urlsplit(request.url).path))
     def report_error(error):
         errors.append(str(error))
         print(f"Browser error: {error}", flush=True)
@@ -58,6 +61,9 @@ def check_title(browser, port, device_scale):
     page.evaluate("releaseLoginStartup()")
     page.locator("#play").wait_for(state="visible", timeout=120_000)
     page.locator(".title-cache-fire").wait_for(state="visible")
+    title_groups = {(10, 3), (17, 3), (8, 499), (8, 500), (8, 501), (8, 496), (13, 496)}
+    assert all(f"/scene/cache/2777/{index}/{group}.dat2" in requests for index, group in title_groups), requests
+    assert not any(path.startswith("/title/") for path in requests), requests
     resize(page, 800, 600, "#title-actions")
     fire = page.locator(".title-cache-fire").bounding_box()
     assert fire["x"] == -5 and fire["y"] == 48, fire

@@ -83,12 +83,12 @@ export function createLoginRenderer(root, { onSubmit, onCancel }) {
             title.setBackground(background);
         },
         loadLogoImage(cache) {
-            if (SHOW_CLIENT_LOGO) return loadTitleLogo(root, cache?.sprites);
+            if (SHOW_CLIENT_LOGO) return loadTitleLogo(root, cache.sprites);
         },
         loadTitleSprites(cache, palettes) {
             return Promise.all([
-                loadTitleSprites(root, cache?.sprites).then(title.draw),
-                loadTitleFlames(root, background, cache?.sprites, palettes),
+                loadTitleSprites(root, cache.sprites).then(title.draw),
+                loadTitleFlames(root, background, cache.sprites, palettes),
             ]);
         },
         loadFonts(cache) { return loadFonts(root, cache); },

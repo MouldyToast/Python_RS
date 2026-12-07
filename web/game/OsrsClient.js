@@ -1,5 +1,4 @@
 import { GraphicsDefaults } from "../rs/config/defaults/GraphicsDefaults.js";
-import { ByteBuffer } from "../rs/io/ByteBuffer.js";
 import { Dat2MapIndex } from "../rs/map/MapFileIndex.js";
 import { SpriteTextureLoader } from "../rs/texture/SpriteTextureLoader.js";
 import { Dat2CacheLoaderFactory } from "../rs/cache/loader/Dat2CacheLoaderFactory.js";
@@ -38,7 +37,7 @@ export class OsrsClient {
     getSpriteCache(manifest) {
         if (this.spriteCacheManifest === manifest) return this.spriteCache;
         this.spriteCacheManifest = manifest;
-        this.spriteCache = manifest?.spriteNames && manifest.indices?.[13] && {
+        this.spriteCache = manifest?.spriteNames && manifest.indices?.[8] && manifest.indices[13] && {
             sprites: new CacheIndex(8, manifest.indices[8], undefined, manifest.spriteNames),
             fonts: new CacheIndex(13, manifest.indices[13]),
         };
@@ -47,18 +46,12 @@ export class OsrsClient {
 
     async runPhasedLoading(manifest, loginRenderer) {
         const cache = this.getSpriteCache(manifest);
+        if (!cache) throw new Error("Cache 2777's sprite and font indices are required for the title screen.");
         await loginRenderer.loadTitleBackground(manifest);
         await loginRenderer.loadLogoImage(cache);
         try {
-            if (manifest?.indices?.[17]) {
+            if (manifest.indices[17]) {
                 this.graphicsDefaults = await GraphicsDefaults.load(new CacheIndex(17, manifest.indices[17]));
-            } else {
-                const response = await fetch("/title/graphics-defaults");
-                if (response.ok) {
-                    const defaults = new GraphicsDefaults();
-                    defaults.decode(new ByteBuffer(new Uint8Array(await response.arrayBuffer())));
-                    this.graphicsDefaults = defaults;
-                }
             }
         } catch (error) {
             console.warn("Failed to load GraphicsDefaults", error);

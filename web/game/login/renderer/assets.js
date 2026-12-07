@@ -2,7 +2,7 @@ import { CacheIndex } from "../../../rs/cache/CacheIndex.js";
 import { startTitleFlames } from "./flames.js";
 import { BitmapFont } from "../../../rs/font/BitmapFont.js";
 import { loadTitleFont } from "./font.js";
-import { SpriteLoader, decodeIndexedSprites, spriteImage } from "../../../rs/sprite/SpriteLoader.js";
+import { SpriteLoader, spriteImage } from "../../../rs/sprite/SpriteLoader.js";
 
 const TITLE_ART_NAMES = ["titlewide.png", "titlewide.jpg", "title.jpg"];
 
@@ -23,8 +23,8 @@ async function loadCacheTitleBackground(index) {
 function mirrorTitleArt(half) {
     const art = document.createElement("canvas");
     art.className = "title-cache-art";
-    art.width = (half.naturalWidth ?? half.width) * 2 - 1;
-    art.height = half.naturalHeight ?? half.height;
+    art.width = half.width * 2 - 1;
+    art.height = half.height;
     const context = art.getContext("2d");
     if (!context) throw new Error("Could not draw the rev 243 title background.");
     context.drawImage(half, 0, 0);
@@ -34,47 +34,34 @@ function mirrorTitleArt(half) {
     return art;
 }
 
-export async function loadTitleBackground(root, manifestRequest) {
-    const manifest = await manifestRequest;
-    let art;
-    if (manifest?.indices?.[10] && manifest.binaryNames) {
-        const binary = new CacheIndex(10, manifest.indices[10], undefined, manifest.binaryNames);
-        art = await loadCacheTitleBackground(binary);
-        if (!art) throw new Error("Rev 243 title art is missing from the binary index.");
-    } else {
-        const half = new Image();
-        half.src = "/title/background";
-        await half.decode();
-        art = mirrorTitleArt(half);
+export async function loadTitleBackground(root, manifest) {
+    if (!manifest?.indices?.[10] || !manifest.binaryNames) {
+        throw new Error("Cache 2777's binary index is required for the title screen.");
     }
+    const binary = new CacheIndex(10, manifest.indices[10], undefined, manifest.binaryNames);
+    const art = await loadCacheTitleBackground(binary);
+    if (!art) throw new Error("Rev 243 title art is missing from the binary index.");
     root.querySelector(".title-landscape").replaceChildren(art);
     return art;
 }
 
 export async function loadFonts(root, cache) {
-    if (!cache) return loadTitleFont(root);
     const font = await BitmapFont.tryLoad(cache, 496);
     if (!font) throw new Error("Rev 243 title font is missing.");
     return loadTitleFont(root, font);
 }
 
 async function loadSprites(name, index) {
-    if (index) {
-        const id = index.getArchiveId(name);
-        if (id !== -1) return await SpriteLoader.loadIntoIndexedSprites(index, id) ?? [];
-        const frames = [];
-        for (let i = 0; ; i++) {
-            const frameId = index.getArchiveId(name + "," + i);
-            if (frameId === -1) return frames;
-            const frame = await SpriteLoader.loadIntoIndexedSprite(index, frameId);
-            if (!frame) return [];
-            frames.push(frame);
-        }
+    const id = index.getArchiveId(name);
+    if (id !== -1) return await SpriteLoader.loadIntoIndexedSprites(index, id) ?? [];
+    const frames = [];
+    for (let i = 0; ; i++) {
+        const frameId = index.getArchiveId(name + "," + i);
+        if (frameId === -1) return frames;
+        const frame = await SpriteLoader.loadIntoIndexedSprite(index, frameId);
+        if (!frame) return [];
+        frames.push(frame);
     }
-    const response = await fetch(`/title/sprite/${name}`);
-    if (response.status === 404) return [];
-    if (!response.ok) throw new Error("Title sprite unavailable.");
-    return decodeIndexedSprites(await response.arrayBuffer());
 }
 
 export async function loadTitleLogo(root, index) {
@@ -89,26 +76,15 @@ export async function loadTitleLogo(root, index) {
 }
 
 export async function loadTitleFlames(root, background, index, palettes) {
-    const [art, packedRunes] = await Promise.all([background, loadSprites("runes", index)]);
-    let runes = packedRunes;
-    if (!index && !runes.length) {
-        const frames = await Promise.all(Array.from({ length: 12 }, (_, frame) => loadSprites(`runes,${frame}`)));
-        runes = frames.flat();
-    }
+    const runes = await loadSprites("runes", index);
     if (!runes.length) throw new Error("Rev 243 title rune sprites are missing.");
-    startTitleFlames(root, art, runes, palettes);
+    startTitleFlames(root, background, runes, palettes);
 }
 
 async function loadCheckboxSprites(root, index) {
-    const frames = [0, 2, 4, 6];
-    let sprites;
-    if (!index) sprites = await Promise.all(frames.map(async frame =>
-        (await loadSprites(`options_radio_buttons,${frame}`))[0]));
-    if (!sprites || sprites.some(sprite => !sprite)) {
-        const packed = await loadSprites("options_radio_buttons", index);
-        sprites = frames.map(frame => packed[frame]);
-        if (sprites.some(sprite => !sprite)) throw new Error("Rev 243 title checkbox sprites are missing.");
-    }
+    const frames = await loadSprites("options_radio_buttons", index);
+    const sprites = [0, 2, 4, 6].map(frame => frames[frame]);
+    if (sprites.some(sprite => !sprite)) throw new Error("Rev 243 title checkbox sprites are missing.");
     for (const [index, state] of ["unchecked", "checked", "unchecked-hover", "checked-hover"].entries()) {
         root.style.setProperty(`--title-check-${state}`, `url("${spriteImage(sprites[index])}")`);
     }

@@ -1,4 +1,4 @@
-import { SpriteLoader, decodeIndexedSprites } from "../../rs/sprite/SpriteLoader.js";
+import { SpriteLoader } from "../../rs/sprite/SpriteLoader.js";
 
 // A screen-space quad. Cropping the full bar clips its UVs and its geometry together.
 const vertex = `#version 300 es
@@ -50,27 +50,19 @@ export function projectOverlay(matrix, x, y, z, width, height) {
 export function createOverlay(gl, signal, scheduleDraw, cache) {
     const groups = new Map(), textures = [];
     let program, rect, fraction, opacity;
-    async function read(name) {
-        const response = await fetch("/scene/overlay/" + name, {signal});
-        if (!response.ok) throw Error("Overlay asset " + name + ": " + response.status);
-        return response.arrayBuffer();
-    }
     async function load(name, loadFont) {
         let sprites, metrics;
-        if (cache && loadFont) {
+        if (loadFont) {
             const font = await loadFont(cache);
             if (!font) return;
             sprites = font.glyphs;
             metrics = font.metrics;
-        } else if (cache) {
+        } else {
             const id = cache.sprites.getArchiveId(name);
             if (id < 0) return;
             const sprite = await SpriteLoader.loadIntoIndexedSprite(cache.sprites, id);
             if (!sprite) return;
             sprites = [sprite];
-        } else {
-            sprites = decodeIndexedSprites(await read(name));
-            if (loadFont) metrics = new Uint8Array(await read("p11_metrics"));
         }
         for (const [index, frame] of sprites.entries()) {
             if (metrics && (index < 48 || index > 57)) continue;
@@ -83,6 +75,7 @@ export function createOverlay(gl, signal, scheduleDraw, cache) {
     const images = [];
     return {
         sprite(name, frame = 0, loadFont) {
+            if (!cache || signal.aborted) return;
             if (!groups.has(name)) {
                 groups.set(name, null);
                 load(name, loadFont).catch(error => {

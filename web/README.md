@@ -32,9 +32,7 @@ Nearby players appear according to the native `PLAYER_INFO` observer set. NPCs u
 
 The preview uses cache heights, floor colors and terrain textures. Floor underlays blend across neighbouring tiles and map squares. Floor overlays use cached shapes and rotations. Older pre-exported scenes still load with their original floor colours. Animated water, advanced model texture projections and terrain contouring remain separate work.
 
-The previous `python -m net.browser_server` command still starts a separate login and scene viewer. Use `python -m web --cache PATH` for click-to-walk.
-
-Offline scene export remains available for development. Explicitly pass `--scene-dir` to use pre-exported assets. Source cache assets and generated scene files are excluded from this ZIP. Unsupported model formats can leave individual objects unavailable.
+Offline scene export remains available for development. Start `python -m web --cache PATH --scene-dir EXPORT_PATH` to use pre-exported map squares with cache-backed login and actor assets. The title screen requires the binary, sprite, and font indices from cache 2777. Source cache assets and generated scene files are excluded from this ZIP. Unsupported model formats can leave individual objects unavailable.
 
 ## Ground items and backpack
 

@@ -57,6 +57,13 @@ on `web/export_scene.py` and retires `web/asset_cache.py`. Offline exports
 still use `python -m web.export_scene`, and the viewer can serve those files
 with `--scene-dir`. [TSPS render worker](https://github.com/RSPSApp/tsps/blob/50f1ef12fb128611b8d75fec26337095021cef22/client/game/worker/RenderDataWorker.ts)
 
+Login art, graphics defaults, title sprites and bitmap fonts load through
+cache indices 10, 17, 8 and 13. Combat overlay sprites and digits use the
+same resident sprite and font indices. Chromium verified desktop and mobile
+login resizing and drew the damage sprite, health bar and digit from the
+cache with an exported map attached. The Python title and combat overlay
+asset routes are retired. [TSPS login asset loader](https://github.com/RSPSApp/tsps/blob/50f1ef12fb128611b8d75fec26337095021cef22/client/game/login/renderer/assets.ts) · [TSPS hitsplat sprites](https://github.com/RSPSApp/tsps/blob/50f1ef12fb128611b8d75fec26337095021cef22/client/ui/devoverlay/HitsplatOverlay.ts)
+
 - [ ] Compare phased loading in `OsrsClient.initCache`, sparse DAT2/JS5 retries, chunk distribution and persistence. Check asset availability before sign-in and on cold first use.
 - [ ] Trace worker job ownership, invalidation and cancellation for custom definitions, items, models, custom and sampled animations, minimap, world-map tiles and sprite/texture export.
 - [ ] Check pending-square reuse across grid generations, square-cache keys, instance refresh on cache hits, server scene-base grids, far-only detail, instance grids and separate indexed geometry sources. Coordinate view-distance changes with the terrain plan.

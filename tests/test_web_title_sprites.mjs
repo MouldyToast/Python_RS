@@ -29,18 +29,22 @@ test("indexed title sprites retain frame offsets, column order, and alpha", () =
 test("title art mirrors the cache half around one shared center column", async t => {
     const { loadTitleBackground } = await import("../web/game/login/renderer/assets.js");
     const transforms = [];
+    const bitmap = {width: 545, height: 671, close: () => transforms.push(["close"])};
     const canvas = {
         getContext: () => ({
-            drawImage: (image, x, y) => transforms.push(["draw", image.src, x, y]),
+            drawImage: (image, x, y) => {
+                assert.equal(image, bitmap);
+                transforms.push(["draw", x, y]);
+            },
             translate: (x, y) => transforms.push(["translate", x, y]),
             scale: (x, y) => transforms.push(["scale", x, y]),
         }),
     };
     const globals = {
-        Image: class {
-            naturalWidth = 545;
-            naturalHeight = 671;
-            async decode() {}
+        createImageBitmap: async blob => {
+            assert.equal(blob.type, "image/png");
+            assert.deepEqual(new Uint8Array(await blob.arrayBuffer()), Uint8Array.of(42));
+            return bitmap;
         },
         document: { createElement: () => canvas },
     };
@@ -49,14 +53,22 @@ test("title art mirrors the cache half around one shared center column", async t
         t.after(() => { delete globalThis[name]; });
     }
     const landscape = { replaceChildren: art => assert.equal(art, canvas) };
+    t.mock.method(globalThis, "fetch", async path => {
+        assert.equal(path, "/scene/cache/2777/10/3.dat2");
+        return new Response(Uint8Array.of(0, 0, 0, 0, 1, 42));
+    });
 
-    await loadTitleBackground({ querySelector: () => landscape });
+    await loadTitleBackground({ querySelector: () => landscape }, {
+        indices: {10: {3: [0]}},
+        binaryNames: {"-314772762": 3}, // titlewide.png in cache 2777
+    });
 
     assert.deepEqual([canvas.width, canvas.height], [1089, 671]);
     assert.deepEqual(transforms, [
-        ["draw", "/title/background", 0, 0],
+        ["draw", 0, 0],
         ["translate", 1089, 0],
         ["scale", -1, 1],
-        ["draw", "/title/background", 0, 0],
+        ["draw", 0, 0],
+        ["close"],
     ]);
 });

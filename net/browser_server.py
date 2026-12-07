@@ -551,66 +551,7 @@ class CacheScenes:
         self.browser_indices = dict(indices=self.cache_indices, binaryNames=self.binary_names, spriteNames=self.sprite_names)
         self.live_index_data = lru_cache(maxsize=1)(lambda: encode(dict(self.cache_metadata, **self.browser_indices)))
         self.cache_group = lru_cache(maxsize=128)(self._cache_group)
-        self.title_background = lru_cache(maxsize=1)(self._load_title_background)
-        self.title_sprite = lru_cache(maxsize=32)(self._load_title_sprite)
         self.executor = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="web-assets")
-
-    def _load_title_background(self):
-        from api.cache.cache_store import ArchiveIndex, name_hash
-        from api.cache.cache_store import read_group_files as read_group
-
-        cache = self.open_cache(self.cache_dir)
-        try:
-            index = ArchiveIndex.parse(cache, 10)
-            for name, content_type, signature in (
-                ("titlewide.png", "image/png", b"\x89PNG\r\n\x1a\n"),
-                ("titlewide.jpg", "image/jpeg", b"\xff\xd8\xff"),
-                ("title.jpg", "image/jpeg", b"\xff\xd8\xff"),
-            ):
-                group = index.name_to_group.get(name_hash(name))
-                if group is None:
-                    continue
-                try:
-                    image = read_group(cache, 10, index, group).get(0)
-                except (EOFError, ValueError, IndexError, struct.error, zlib.error):
-                    logger.warning("Could not decode cache title group %s", name)
-                    continue
-                if image and image.startswith(signature):
-                    return content_type, image
-            return None
-        finally:
-            cache.close()
-
-    def _load_title_sprite(self, name, archive=8):
-        from api.cache.cache_store import ArchiveIndex, name_hash
-        from api.cache.cache_store import read_group_files as read_group
-
-        cache = self.open_cache(self.cache_dir)
-        try:
-            index = ArchiveIndex.parse(cache, archive)
-            group = name if isinstance(name, int) else index.name_to_group.get(name_hash(name))
-            if group not in index.group_file_ids:
-                return None
-            sprite = read_group(cache, archive, index, group).get(0)
-            return ("application/octet-stream", sprite) if sprite else None
-        finally:
-            cache.close()
-
-    async def respond_title_asset(self, connection, builder, *args):
-        try:
-            asset = await self.get(builder, *args)
-        except (OSError, EOFError, ValueError, IndexError, KeyError, struct.error, zlib.error):
-            logger.exception("Could not load a cache title asset")
-            return connection.respond(HTTPStatus.INTERNAL_SERVER_ERROR, "Title asset could not be loaded.\n")
-        if asset is None:
-            return connection.respond(HTTPStatus.NOT_FOUND, "Title asset not found.\n")
-        content_type, data = asset
-        return Response(HTTPStatus.OK, HTTPStatus.OK.phrase, Headers({
-            "Content-Type": content_type,
-            "Content-Length": str(len(data)),
-            "Cache-Control": "no-cache",
-            "X-Content-Type-Options": "nosniff",
-        }), data)
 
     def _cache_group(self, index, group):
         if group not in self.cache_indices[index]:
@@ -769,22 +710,6 @@ async def serve_browser(port, upstream_port, modulus, scene_dir=None, game=None,
             path = urlsplit(request.path).path
         except ValueError:
             return handle_http(connection, request, scene_dir)
-        if cache_scenes and path == "/title/background":
-            return await cache_scenes.respond_title_asset(connection, cache_scenes.title_background)
-        title_sprite = re.fullmatch(r"/title/sprite/(logo|titlebox|titlebutton|runes(?:,(?:[0-9]|1[01]))?|options_radio_buttons(?:,[0246])?)", path)
-        if cache_scenes and title_sprite:
-            return await cache_scenes.respond_title_asset(connection, cache_scenes.title_sprite, title_sprite[1])
-        if cache_scenes and path == "/title/graphics-defaults":
-            return await cache_scenes.respond_title_asset(connection, cache_scenes.title_sprite, 3, 17)
-        if cache_scenes and path in ("/title/font/glyphs", "/title/font/metrics"):
-            archive = 8 if path.endswith("/glyphs") else 13
-            return await cache_scenes.respond_title_asset(connection, cache_scenes.title_sprite, 496, archive)
-        overlay = re.fullmatch(r"/scene/overlay/(hitmark,(?:0|1|22|23)|hitmark_blocked|standard_health_(?:30|40),[01]|p11_full|p11_metrics)", path)
-        if cache_scenes and overlay:
-            name = overlay[1]
-            archive = 13 if name == "p11_metrics" else 8
-            return await cache_scenes.respond_title_asset(connection, cache_scenes.title_sprite,
-                                                         "p11_full" if archive == 13 else name, archive)
         if cache_scenes and path.startswith("/scene/"):
             cache_asset = path.startswith("/scene/cache/")
             if scene_dir is None or cache_asset:
