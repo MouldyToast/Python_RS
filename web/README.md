@@ -1,6 +1,6 @@
 # Python_RS browser client
 
-The standalone page signs in to Python_RS and shows the server-confirmed login tile, live tick count, and a WebGL preview of textured terrain and static models when the matching map square is present in cache 2777. It uses the revision-243 native login and movement packets. With browser mode enabled, the same Python process publishes the session position when the native tick finishes.
+The standalone page signs in to Python_RS and renders the world in a WebGL canvas that fills the available browser viewport. It uses the revision-243 native login and movement packets. With browser mode enabled, the same Python process publishes the session position when the native tick finishes.
 
 ## Run locally
 
@@ -24,7 +24,7 @@ py -V:3.15t -m web --cache ".runelite-offline/cache"
 
 Pass `--asset-workers 1` for serial delivery and `--profile-assets` to log Python queue and worker times in milliseconds.
 
-Open [http://localhost:8080](http://localhost:8080) and sign in with a test account. Click the ground to move. Ctrl-click sends the native movement modifier, which temporarily inverts the server’s run mode. The browser sends a tile and the avatar only moves when Python_RS reports a new position. Sign out closes the native connection.
+Open [http://localhost:8080](http://localhost:8080) and sign in with a test account. Click the ground to move. Ctrl-click sends the native movement modifier, which temporarily inverts the server’s run mode. The browser sends a tile and the avatar only moves when Python_RS reports a new position. Close or reload the page to end the browser session.
 
 Browser mode reads scene data from the same extracted cache 2777 you pass to Python_RS. It builds your current square and nearby squares on demand and fetches new neighbors as the server confirms crossings. The browser can reuse terrain geometry from IndexedDB.
 
@@ -42,20 +42,15 @@ The preview uses cache heights, floor colors and terrain textures. Floor underla
 
 Offline scene export remains available for development. Start `python -m web --cache PATH --scene-dir EXPORT_PATH` to use pre-exported map squares with cache-backed login and actor assets. The title screen requires the binary, sprite, and font indices from cache 2777. Source cache assets and generated scene files are excluded from this ZIP. Unsupported model formats can leave individual objects unavailable.
 
-## Ground items and backpack
-
-The Ground items panel lists public items and your own private items in the visible zones. Choose **Take** on an item to send the native `OPOBJ3_V2` interaction. The backpack panel shows the server's confirmed contents. Ground items appear in the panel, and the backpack currently supports viewing only.
-
-
 ## Development milestones
 
 | Milestone | Work | Acceptance check |
 | --- | --- | --- |
-| Standalone login | Serve the page, authenticate using the existing server, return the confirmed tile and session ticks. | Chromium signs in, shows a live clock, signs out, rejects a wrong password, and can sign back in. |
+| Standalone login | Serve the page, authenticate using the existing server, and enter the world. | Chromium signs in, resizes the game viewport, disconnects on reload, rejects a wrong password, and can sign back in. |
 | Load revision-243 assets | Python serves cache 2777 groups and the browser builds terrain and static models square by square. | The page can build the square containing Lumbridge (50, 50) from cache groups. |
 | Draw the login scene | Fetch assets after the server returns the saved tile. The WebGL terrain preview selects the square from the saved tile. Terrain and static models use exported texture sprites. Draw the default avatar from identity kit meshes and follow the confirmed tile. Add worn models and equipment-specific animations next. Keep asset download and scene loading separate from the session lifecycle. | Browser renders the square selected by the real session and reports missing assets without dropping the session. |
 | Walk across a scene boundary | Walk clicks use the existing native movement input. The in-process browser endpoint reads the authoritative tile at tick completion. Neighboring squares stream from the local cache as the player crosses boundaries. | Browser clicks produce correct walking, blocked tiles stay blocked, and the avatar stays in sync when a neighboring square loads. |
-| Add visible gameplay | Players, NPCs, and ground items use the native visibility sets. Ground item pickup updates the backpack panel. Add scene item meshes, inventory actions and equipment one domain at a time. Reuse the current server-side visibility and interaction rules. | Two browser sessions and one native session can observe the same actors and world changes. Disconnects release player slots and persist normally. |
+| Add visible gameplay | Players and NPCs use the native visibility sets. Add ground item meshes, inventory actions and equipment one domain at a time. Reuse the current server-side visibility and interaction rules. | Two browser sessions and one native session can observe the same actors and world changes. Disconnects release player slots and persist normally. |
 
 The page and server currently use version 1 of a small JSON WebSocket contract. Asset versioning should be independent of this protocol. Keep revision 243 in the manifest and publish assets separately from the Python tick loop. Cache data stays outside source and distributable ZIPs.
 

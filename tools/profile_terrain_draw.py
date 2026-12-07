@@ -296,13 +296,19 @@ def open_terrain_page(browser, port, smooth_terrain, tile):
     page.route("**/scene.js", renderer_probe)
     page.goto(f"http://127.0.0.1:{port}/scene/manifest.json?indices&smoothTerrain={int(smooth_terrain)}")
     page.evaluate("""async ([x,z]) => {
-        document.body.innerHTML='<canvas style="width:800px;height:600px"></canvas>';
+        document.body.innerHTML = '<div id="game-host"></div>';
         const {prepareSceneClient,loadScene} = await import('/scene.js');
         const {OsrsClient} = await import('/game/OsrsClient.js');
-        const canvas = document.querySelector("#map") ?? document.querySelector("canvas");
+        const {WebGLOsrsRenderer} = await import('/render/WebGLOsrsRenderer.js');
+        const {Canvas} = await import('/ui/Canvas.js');
+        const host = document.querySelector("#game-host");
+        host.style.width = "800px";
+        host.style.height = "600px";
+        const viewport = new WebGLOsrsRenderer();
+        Canvas(host, viewport);
         window.client = new OsrsClient();
-        await prepareSceneClient(canvas, () => {});
-        const renderer = await loadScene(canvas, {x,z,level:0},
+        await prepareSceneClient(viewport, () => {});
+        const renderer = await loadScene(viewport, {x,z,level:0},
             new AbortController().signal, {}, client.npcEcs);
         const load = renderer.loadInstanceScene.bind(renderer);
         renderer.loadInstanceScene = (...args) => window.pendingInstall = load(...args);

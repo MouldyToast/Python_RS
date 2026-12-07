@@ -23,3 +23,15 @@ export const isSafari = checkSafari();
 
 const mobile = typeof location !== "undefined" ? new URLSearchParams(location.search).get("mobile") : null;
 export const isMobileMode = /Android/i.test(userAgent) || isIos || mobile === "1" || mobile === "true";
+
+const hasCoarsePointer = touchPoints > 0 && typeof matchMedia === "function" &&
+    matchMedia("(pointer: coarse)").matches;
+export const isHandheldDevice = isMobileMode || isIos || hasCoarsePointer;
+
+export function getCanvasCssSize(canvas) {
+    const rect = canvas.getBoundingClientRect();
+    return {
+        width: rect.width || canvas.clientWidth || canvas.offsetWidth,
+        height: rect.height || canvas.clientHeight || canvas.offsetHeight,
+    };
+}

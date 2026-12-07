@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Python_RS</title>
     <link rel="stylesheet" href="/style.css">
+    <link rel="stylesheet" href="/game/GameContainer.css">
     <script type="module" src="/app.js"></script>
 </head>
 <body>
@@ -56,29 +57,12 @@
             <p id="status" role="status"></p>
         </div>
     </section>
-    <section id="session" aria-labelledby="character" hidden>
-        <h2 id="character" tabindex="-1"></h2>
-        <dl>
-            <div><dt>Current tile</dt><dd id="position"></dd></div>
-            <div><dt>Session ticks</dt><dd id="ticks"></dd></div>
-        </dl>
-        <figure id="scene-preview">
-            <canvas id="map" aria-label="Game view"></canvas>
-            <figcaption id="scene-status" role="status"></figcaption>
-            <p id="camera-controls">Middle-drag to orbit and tilt. Scroll to zoom.</p>
-        </figure>
-        <div id="items" hidden>
-            <section aria-labelledby="ground-title">
-                <h3 id="ground-title">Ground items</h3>
-                <ul id="ground-items"></ul>
-                <p id="item-notice" role="status"></p>
-            </section>
-            <section aria-labelledby="backpack-title">
-                <h3 id="backpack-title">Backpack</h3>
-                <ul id="backpack"></ul>
-            </section>
+    <section id="session" class="game-container-root" aria-label="Game" hidden>
+        <div class="game-viewport">
+            <div class="game-canvas-shell">
+                <div class="game-canvas-stage"></div>
+            </div>
         </div>
-        <button id="disconnect" type="button">Sign out</button>
     </section>
 </main>
 </body>

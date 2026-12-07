@@ -231,11 +231,11 @@ export async function loadClientManifest() {
     return manifest;
 }
 
-export async function prepareSceneClient(canvas, report, client = new OsrsClient(), manifestRequest) {
+export async function prepareSceneClient(renderer, report, client = new OsrsClient(), manifestRequest) {
     report(1, "Checking scene assets…");
     const manifest = await (manifestRequest ?? loadClientManifest());
     report(2, "Starting renderer and workers…");
-    const gl = canvas.getContext("webgl2", { antialias: true });
+    const gl = renderer.canvas.getContext("webgl2", { antialias: true });
     if (!gl) throw new Error("WebGL 2 is unavailable.");
     const worker = createSceneWorker(new AbortController().signal);
     let program, hasNpcModel, npcTypeLoader;
@@ -259,7 +259,7 @@ export function hasLoginMapSquare(position) {
     return !mapFileIndex || mapFileIndex.getTerrainArchiveId(position.x >> 6, position.z >> 6) !== -1;
 }
 
-export async function loadScene(canvas, position, signal, sceneryVars, npcEcs, clientState) {
+export async function loadScene(renderer, position, signal, sceneryVars, npcEcs, clientState) {
     signal.throwIfAborted();
     const x = Math.floor(position.x / 64);
     const z = Math.floor(position.z / 64);
@@ -290,7 +290,7 @@ export async function loadScene(canvas, position, signal, sceneryVars, npcEcs, c
     try {
         const center = rendererAssets ? undefined : await readSquare(x, z, true, signal);
         signal.throwIfAborted();
-        return drawScene(canvas, center, rendererAssets ?? center, position, readSquare, signal, worker, sceneryVars, npcEcs, clientState);
+        return drawScene(renderer, center, rendererAssets ?? center, position, readSquare, signal, worker, sceneryVars, npcEcs, clientState);
     } catch (error) {
         worker.terminate();
         throw error;
@@ -434,7 +434,8 @@ export function sceneUploadQueue(requestFrame = requestAnimationFrame, cancelFra
     };
 }
 
-function drawScene(canvas, center, assets, position, readSquare, signal, worker, sceneryVars, npcEcs, clientState) {
+function drawScene(renderer, center, assets, position, readSquare, signal, worker, sceneryVars, npcEcs, clientState) {
+    const { canvas } = renderer;
     const baseX = (position.x >> 6) * 64, baseZ = (position.z >> 6) * 64;
     const level = position.level;
     const heightAt = (x, z, fallback, mapLevel) => squareHeight(drawnSources(), mapLevel, x, z, fallback);
@@ -1262,6 +1263,7 @@ function drawScene(canvas, center, assets, position, readSquare, signal, worker,
     }
 
     function animate(now) {
+        renderer.forceResize();
         frame = undefined;
         const { animatedTextureVisible, interpolatingNpc, nextSceneryFrame } = draw(now);
         playerRenderer.endFrame();
@@ -1278,15 +1280,8 @@ function drawScene(canvas, center, assets, position, readSquare, signal, worker,
         if (frame === undefined) frame = requestAnimationFrame(animate);
     }
 
-    const resize = () => {
-        const ratio = Math.min(window.devicePixelRatio, 2);
-        canvas.width = Math.max(1, Math.round(canvas.clientWidth * ratio));
-        canvas.height = Math.max(1, Math.round(canvas.clientHeight * ratio));
-        scheduleDraw();
-    };
-    resize();
-    const observer = new ResizeObserver(resize);
-    observer.observe(canvas);
+    renderer.canvasResizeListeners.add(scheduleDraw);
+    scheduleDraw();
     playerRenderer.update(local, players);
     let sceneChanged = Promise.withResolvers();
     function changeScene() {
@@ -1459,7 +1454,7 @@ function drawScene(canvas, center, assets, position, readSquare, signal, worker,
             controls.dispose();
             clearTimeout(idleTimer);
             if (frame !== undefined) cancelAnimationFrame(frame);
-            observer.disconnect();
+            renderer.canvasResizeListeners.delete(scheduleDraw);
             mapManager.dispose();
             combatOverlay.dispose();
             releaseBuffer(avatarBuffer);

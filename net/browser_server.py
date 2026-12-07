@@ -176,6 +176,11 @@ ASSETS = {
     "/game/worker/SparseRetry.js": ("game/worker/SparseRetry.js", "text/javascript; charset=utf-8"),
     "/game/worker/RenderDataWorker.js": ("game/worker/RenderDataWorker.js", "text/javascript; charset=utf-8"),
     "/game/worker/RenderDataWorkerPool.js": ("game/worker/RenderDataWorkerPool.js", "text/javascript; charset=utf-8"),
+    "/game/GameContainer.css": ("game/GameContainer.css", "text/css; charset=utf-8"),
+    "/game/render/Renderer.js": ("game/render/Renderer.js", "text/javascript; charset=utf-8"),
+    "/render/WebGLOsrsRenderer.js": ("render/WebGLOsrsRenderer.js", "text/javascript; charset=utf-8"),
+    "/render/render/quality.js": ("render/render/quality.js", "text/javascript; charset=utf-8"),
+    "/ui/Canvas.js": ("ui/Canvas.js", "text/javascript; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
 }
 LOGIN_ERRORS = {

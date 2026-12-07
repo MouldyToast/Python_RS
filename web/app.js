@@ -1,4 +1,6 @@
 import { OsrsClient } from "./game/OsrsClient.js";
+import { WebGLOsrsRenderer } from "./render/WebGLOsrsRenderer.js";
+import { Canvas } from "./ui/Canvas.js";
 import { hasLoginMapSquare, loadClientManifest, loadScene, prepareSceneClient } from "./scene.js";
 
 import { createLoginRenderer } from "./game/login/LoginRenderer.js";
@@ -6,48 +8,11 @@ import { saveRememberedUsername } from "./game/login/LoginState.js";
 import { sendLogin } from "./network/serverConnection/login.js";
 
 const session = document.querySelector("#session");
-const character = document.querySelector("#character");
-const position = document.querySelector("#position");
-const ticks = document.querySelector("#ticks");
-const canvas = document.querySelector("#map");
-const sceneStatus = document.querySelector("#scene-status");
-const itemPanels = document.querySelector("#items");
-const groundItems = document.querySelector("#ground-items");
-const backpack = document.querySelector("#backpack");
-const itemNotice = document.querySelector("#item-notice");
-const listKeys = new WeakMap();
-
-function renderItems(list, entries, onGround) {
-    const key = JSON.stringify(entries);
-    if (listKeys.get(list) === key) return;
-    listKeys.set(list, key);
-    const rows = entries.map(item => {
-        const row = document.createElement("li");
-        const name = `${item.name}${item.count > 1 ? ` × ${item.count}` : ""}`;
-        const label = document.createElement("span");
-        label.textContent = onGround ? `${name} · ${item.x}, ${item.z}` : `${item.slot}. ${name}`;
-        row.append(label);
-        if (onGround && item.take) {
-            const button = document.createElement("button");
-            button.type = "button";
-            button.textContent = "Take";
-            button.setAttribute("aria-label", `Take ${item.name} at ${item.x}, ${item.z}`);
-            button.addEventListener("click", () => {
-                if (connection?.readyState !== WebSocket.OPEN) return;
-                itemNotice.textContent = "";
-                connection.send(JSON.stringify({ type: "take", uid: item.uid }));
-            });
-            row.append(button);
-        }
-        return row;
-    });
-    if (!rows.length) {
-        const empty = document.createElement("li");
-        empty.textContent = onGround ? "No ground items in view." : "Your backpack is empty.";
-        rows.push(empty);
-    }
-    list.replaceChildren(...rows);
-}
+const renderer = new WebGLOsrsRenderer();
+const { canvas } = renderer;
+canvas.id = "map";
+canvas.setAttribute("aria-label", "Game view");
+Canvas(session.querySelector(".game-canvas-stage"), renderer);
 
 let connection;
 let returnToTitle = false;
@@ -82,7 +47,7 @@ const clientLoading = document.querySelector("#client-loading");
 async function prepareClient() {
     try {
         await osrsClient.runPhasedLoading(await manifestRequest, login);
-        startupAssets = await prepareSceneClient(canvas, (step, message) => {
+        startupAssets = await prepareSceneClient(renderer, (step, message) => {
             loadingProgress.value = step;
             loadingStatus.textContent = message;
         }, osrsClient, manifestRequest);
@@ -111,7 +76,7 @@ async function enterWhenReady() {
     }
     login.hide();
     session.hidden = false;
-    character.focus();
+    canvas.focus();
 }
 
 function positionKey({ x, z, level }) {
@@ -120,7 +85,6 @@ function positionKey({ x, z, level }) {
 
 async function showPosition(next, receivedAt = performance.now()) {
     currentPosition = next;
-    position.textContent = `${next.x}, ${next.z} · Plane ${next.level}`;
     const key = positionKey(next);
     if (currentScene?.covers(next) || key === sceneKey) {
         currentScene?.update(next, receivedAt);
@@ -134,10 +98,8 @@ async function showPosition(next, receivedAt = performance.now()) {
     sceneKey = key;
     const controller = new AbortController();
     pendingScene = controller;
-    canvas.hidden = false;
-    sceneStatus.textContent = "Loading terrain…";
     try {
-        const loaded = await loadScene(canvas, next, controller.signal, sceneryVars, osrsClient.npcEcs, osrsClient.clientState);
+        const loaded = await loadScene(renderer, next, controller.signal, sceneryVars, osrsClient.npcEcs, osrsClient.clientState);
         if (controller.signal.aborted) {
             loaded.dispose();
             return;
@@ -149,15 +111,12 @@ async function showPosition(next, receivedAt = performance.now()) {
         loaded.updateNpcs(visibleNpcs);
         loaded.updateScenery(sceneryVars);
         void enterWhenReady();
-        sceneStatus.textContent = walking ? "Click the ground to walk." : "Terrain and static models from cache 2777.";
     } catch (error) {
         if (controller.signal.aborted) return;
-        canvas.hidden = true;
-        sceneStatus.textContent = error.message;
-        if (session.hidden) {
-            sceneFailure = `Could not prepare the starting world. ${error.message}`;
-            connection?.close();
-        }
+        sceneFailure = `Could not prepare the world. ${error.message}`;
+        connection?.close();
+    } finally {
+        if (pendingScene === controller) pendingScene = undefined;
     }
 }
 
@@ -193,21 +152,14 @@ function handleGameMessage(message, remember) {
             osrsClient.npcEcs.hasNpcModel = startupAssets?.hasNpcModel;
             osrsClient.npcEcs.npcTypeLoader = startupAssets?.npcTypeLoader;
             saveRememberedUsername(message.username, remember);
-            character.textContent = message.username;
             walking = message.walking === true;
             sceneryVars = message.sceneryVars ?? {};
-            itemPanels.hidden = !walking;
-            itemNotice.textContent = "";
-            renderItems(groundItems, [], true);
-            renderItems(backpack, [], false);
-            ticks.textContent = "0";
             login.setStatus("Entering the world…");
             currentPosition = message.position;
             if (hasLoginMapSquare(currentPosition)) void showPosition(currentPosition);
             break;
         case "tick": {
             const receivedAt = performance.now();
-            ticks.textContent = message.tick;
             if (message.position) currentPosition = stampForcedMovement(message.position, receivedAt);
             if (message.players) {
                 visiblePlayers = message.players.map(player => stampForcedMovement(player, receivedAt));
@@ -243,13 +195,8 @@ function handleGameMessage(message, remember) {
                 sceneryVars = message.sceneryVars;
                 currentScene?.updateScenery(sceneryVars);
             }
-            if (message.groundItems) renderItems(groundItems, message.groundItems, true);
-            if (message.inventory) renderItems(backpack, message.inventory, false);
             break;
         }
-        case "item_notice":
-            itemNotice.textContent = message.message;
-            break;
     }
 }
 
@@ -258,6 +205,7 @@ function closeSession(socket, failure) {
     connection = undefined;
     const wasPlaying = !session.hidden;
     pendingScene?.abort();
+    pendingScene = undefined;
     osrsClient.setRenderer(undefined);
     currentScene?.dispose();
     currentScene = undefined;
@@ -272,5 +220,3 @@ function closeSession(socket, failure) {
     if (returnToTitle) login.show("title");
     else login.show(wasPlaying ? "title" : "form", failure || sceneFailure || "Disconnected from Python_RS.");
 }
-
-document.querySelector("#disconnect").addEventListener("click", returnToStart);
