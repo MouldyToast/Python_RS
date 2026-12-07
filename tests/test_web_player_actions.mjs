@@ -1,7 +1,25 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { createPlayerAnimController } from "../web/game/PlayerAnimController.js";
 import { moveActor } from "../web/scene_actor.js";
+
+test("the Venator bow uses its imported turn and sideways walk sequences", () => {
+    const data = JSON.parse(readFileSync(new URL("../data/tsps_weapon_stances.json", import.meta.url), "utf8"));
+    const controller = createPlayerAnimController({
+        load: id => ({ frameIds: [id], frameLengths: [5], frameStep: 0, maxLoops: null }),
+    });
+    const player = { id: 1, anim: data.stances[27610], ends: 0, heading: 0 };
+    assert.equal(controller.sample(player, 0).seqId, 9857);
+
+    const turning = { ...player, turn: Math.PI / 2, turnFrom: 0, turnStarted: 0, turnEnds: 320 };
+    assert.equal(controller.sample(turning, 20).seqId, 9863);
+    assert.equal(controller.sample(turning, 320).seqId, 9857);
+
+    const walking = { ...player, ends: 600, gait: "walk", moveHeading: 0 };
+    assert.equal(controller.sample({ ...walking, heading: -Math.PI / 2 }, 340).seqId, 9861);
+    assert.equal(controller.sample({ ...walking, heading: Math.PI / 2 }, 360).seqId, 9862);
+});
 
 test("stationary action snapshots play once after their delay and return to movement", () => {
     const movement = { frameIds: [1], frameLengths: [5], frameStep: 0, maxLoops: null };

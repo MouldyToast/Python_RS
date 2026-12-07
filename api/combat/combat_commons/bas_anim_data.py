@@ -1,7 +1,7 @@
 """
 bas_anim_data.py - per-weapon base animation set (idle/walk/run).
 
-TSPS stand/walk/run values are verified against the revision-243 dump.
+TSPS idle, turn, directional walk and run values are verified against the revision-243 dump.
 The older OpenRune item table supplies stances for items without a TSPS row.
 
 The server sends these 7 seq IDs in the player appearance block
@@ -244,9 +244,7 @@ def resolve_bas(righthand_id):
         return DEFAULT_BAS
     stance = _tsps_weapon_stances().get(righthand_id)
     if stance is not None:
-        stand, walk, run = stance
-        # TSPS PlayerSession.createPlayerView uses the human turn sequences.
-        return (stand, DEFAULT_BAS[1], walk, *DEFAULT_BAS[3:6], run)
+        return stance
 
     idx = _WEAPON_BAS.get(righthand_id)
     if idx is None:

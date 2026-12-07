@@ -13,7 +13,11 @@ from api.parsers.entity_defs import _parse_config_dump
 DUMPS = WEAPON_STANCES_PATH.parent / "osrs-dumps"
 TSPS_REVISION = "50f1ef12fb128611b8d75fec26337095021cef22"
 TSPS_SOURCE = "server/data/definitions/item-gameplay.json"
-STANCE_FIELDS = ("standAnim", "walkAnim", "runAnim")
+# PlayerAppearance sequence order: idle, stand turn, forward, back, left, right, run.
+# The TSPS CW field maps to walk-left (Venator's _stepleft), CCW to walk-right.
+STANCE_FIELDS = (
+    "standAnim", "standTurnAnim", "walkAnim", "turn180Anim", "turn90CWAnim", "turn90CCWAnim", "runAnim",
+)
 
 
 def import_stances(rows, objects, sequence_ids):
@@ -32,7 +36,7 @@ def import_stances(rows, objects, sequence_ids):
         if name in ("", "null") or name != row["name"].strip().casefold():
             skipped["name mismatch or unnamed"] += 1
             continue
-        stance = tuple(row.get(field, DEFAULT_BAS[slot]) for field, slot in zip(STANCE_FIELDS, (0, 2, 6)))
+        stance = tuple(row.get(field, default) for field, default in zip(STANCE_FIELDS, DEFAULT_BAS))
         if any(type(seq) is not int or not 0 <= seq < 65535 or seq not in sequence_ids for seq in stance):
             raise ValueError(f"TSPS weapon {item_id} has an invalid revision-243 stance: {stance}")
         stances[item_id] = stance

@@ -12,12 +12,13 @@ class PlayerRenderLayerTests(unittest.TestCase):
         info = PlayerInfoState(1, "StanceTest")
         session = SimpleNamespace(player_info_state=info, cur_x=0, cur_z=0, cur_level=0)
         cases = {
-            34681: (15110, 823, 15111, 820, 821, 822, 15112),  # Ascension crossbows
+            34681: (15110, 823, 15111, 820, 821, 821, 15112),  # Ascension crossbows
             34715: (15118, 823, 15119, 820, 821, 822, 15121),  # Obligator
             34717: (15118, 823, 15119, 820, 821, 822, 15121),  # uncharged
-            27021: (9460, 823, 9461, 820, 821, 822, 9459),     # Colossal blade
-            28338: (10169, 823, 10170, 820, 821, 822, 11170), # Soulreaper axe
-            3695: (808, 823, 819, 820, 821, 822, 824),         # TSPS default pet rock stance
+            27021: (9460, 9461, 9461, 9461, 9461, 9461, 9459),       # Colossal blade
+            27610: (9857, 9863, 9859, 9859, 9861, 9862, 9860),       # Venator bow
+            28338: (10169, 10170, 10170, 10170, 10170, 10170, 11170), # Soulreaper axe
+            3695: (808, 823, 819, 820, 821, 821, 824),                # pet rock
             10010: (813, 1209, 1205, 1206, 1207, 1208, 1210), # legacy insect net (no TSPS row)
             None: (808, 823, 819, 820, 821, 822, 824),         # unequipped
         }
@@ -32,7 +33,7 @@ class PlayerRenderLayerTests(unittest.TestCase):
         info.worn_objs[3] = 34681
         info.set_bas_override({0: 4193, 2: 4194})
         self.assertEqual(browser_player_position(session, 0)["anim"],
-                         [4193, 823, 4194, 820, 821, 822, 15112])
+                         [4193, 823, 4194, 820, 821, 821, 15112])
 
     def test_native_appearance_and_browser_snapshot_share_the_design(self):
         from types import SimpleNamespace
