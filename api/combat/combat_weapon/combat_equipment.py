@@ -161,17 +161,19 @@ WEAPON_CATEGORY_IDS = {
     "StabSword": 17, "Staff": 18, "Thrown": 19, "Whip": 20,
     "BladedStaff": 21, "Banner": 22, "GodSword": 23, "PoweredStaff": 24,
     "Bludgeon": 27, "Bulwark": 28,
+    "ExtendingChainmace": 36,
 }
-# The ordinary melee swing supports these categories without an item-specific
-# attack method, ammo definition, or reach rule.
-_GENERIC_MELEE_CATEGORIES = {
+# Melee categories that can use imported weapon types with the existing
+# melee swing or a registered weapon implementation.
+_MELEE_CATEGORIES_WITH_IMPORTED_STYLES = {
     category_id: name for name, category_id in WEAPON_CATEGORY_IDS.items()
-    if category_id in (1, 2, 4, 9, 10, 11, 13, 16, 17, 20, 27)
+    if category_id in (1, 2, 4, 9, 10, 11, 13, 16, 17, 20, 27, 36)
 }
 WEAPON_CATEGORY_TEXT = {    # display names differing from the key
     "SlashSword": "Slash Sword", "TwoHandedSword": "2h sword",
     "StabSword": "Stab Sword", "GodSword": "2h sword",
     "BladedStaff": "Bladed Staff", "PoweredStaff": "Powered Staff",
+    "ExtendingChainmace": "Extending Chain Mace",
 }
 
 # Per-category (attack_type, attack_style) for each of the 4 stances
@@ -198,6 +200,7 @@ CATEGORY_STANCES = {
     "GodSword":       (("slash", "accurate"), ("slash", "aggressive"), ("crush", "aggressive"), ("slash", "defensive")),
     "Bludgeon":       (("crush", "aggressive"), ("crush", "aggressive"), ("crush", "aggressive"), None),
     "Bulwark":        (("crush", "accurate"), None, None, None),
+    "ExtendingChainmace": (("crush", "accurate"), ("crush", "aggressive"), ("crush", "aggressive"), None),
     # non-melee categories — no melee stances:
     "Bow": (None,) * 4, "Crossbow": (None,) * 4, "Thrown": (None,) * 4,
     "Chinchompas": (None,) * 4, "Gun": (None,) * 4, "Salamander": (None,) * 4,
@@ -346,7 +349,7 @@ class EquipmentDefs:
             sounds = UNARMED_SOUNDS
             block = UNARMED_BLOCK_ANIM
             speed = self.param(obj_id, PARAM_ATTACKRATE, 0)
-            category = (_GENERIC_MELEE_CATEGORIES.get(weapon_category(obj_id), "Unarmed")
+            category = (_MELEE_CATEGORIES_WITH_IMPORTED_STYLES.get(weapon_category(obj_id), "Unarmed")
                         if speed > 0 else "Unarmed")
             speed = speed if speed > 0 else DEFAULT_ATTACKRATE
             proj = None

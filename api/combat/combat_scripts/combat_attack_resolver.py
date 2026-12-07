@@ -74,6 +74,8 @@ def _unpack(packed, stance, bits):
 def resolve_attack_type(category_id, stance):
     """AttackType for a weapon category + combat stance (0..3), or
     None (OpenRune AttackTypes.resolve)."""
+    if category_id == WEAPON_CATEGORY_IDS["ExtendingChainmace"]:
+        return AttackType.Crush
     packed = _WEAPON_ATTACK_TYPES.get(category_id)
     if packed is None:
         return None
@@ -83,6 +85,8 @@ def resolve_attack_type(category_id, stance):
 def resolve_attack_style(category_id, stance):
     """AttackStyle for a weapon category + combat stance (0..3), or
     None (OpenRune AttackStyles.resolve)."""
+    if category_id == WEAPON_CATEGORY_IDS["ExtendingChainmace"]:
+        return AttackStyle.AggressiveMelee if stance & 3 in (1, 2) else AttackStyle.AccurateMelee
     packed = _WEAPON_ATTACK_STYLES.get(category_id)
     if packed is None:
         return None

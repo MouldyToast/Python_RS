@@ -34,6 +34,6 @@ class WeaponAttackAnimationTests(unittest.TestCase):
     def test_ranged_item_override_wins_over_bow_profile(self):
         self.assertEqual(self.equipment.weapon_attack_animation(27610, 3, "range", against_npc=True), 9858)
 
-    def test_unsupported_category_keeps_existing_combat_path(self):
-        self.assertEqual(self.equipment.weapon_fx(34715).category, "Unarmed")
-        self.assertEqual(self.equipment.weapon_attack_animation(34715, 0, "crush", against_npc=True), 422)
+    def test_obligator_has_its_revision_243_weapon_category(self):
+        self.assertEqual(self.equipment.weapon_fx(34715).category, "ExtendingChainmace")
+        self.assertEqual(self.equipment.weapon_attack_animation(34715, 0, "crush", against_npc=True), 15123)

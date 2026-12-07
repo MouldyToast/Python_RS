@@ -22,6 +22,7 @@ UNARMED_BLOCK_ANIM = 424
 
 # {obj_id: defend_seq_id}
 DEFEND_ANIMS = {
+    34715: 15133, 34717: 15133,  # Obligator (charged and uncharged)
     # seq.human_ddagger_hack (377)
     19912: 377,  # zombie_head
     # seq.human_ddagger_block (378)

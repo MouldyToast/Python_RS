@@ -503,6 +503,13 @@ def _swing(equipment, npc_combat, session, st, npc, tick):
     _play_player_anim(session, st, sequence, ANIM_PRIO_ATTACK)
     _synth_sound(session, fx.sounds[com_mode & 3])
 
+    queue_melee_swing(equipment, npc_combat, session, st, npc, tick, atype, style)
+    return True
+
+
+def queue_melee_swing(equipment, npc_combat, session, st, npc, tick, atype, style,
+                      *, rolls=1, damage_percent=100):
+    """Roll a melee hit and queue the target's normal defend and retaliation."""
     # 3. Queue NPC retaliation (OpenRune queueCombatRetaliate,
     #    delay=1 — fires the tick the hit lands).
     defs = npc_combat.get(npc.type_id)
@@ -535,10 +542,9 @@ def _swing(equipment, npc_combat, session, st, npc, tick):
         bonuses[PARAM_MELEE_STRENGTH],
         melee_strength_prayer_pct(session))
 
-    if random.random() < hit_chance(atk_roll, def_roll):
-        damage = random.randint(0, max_hit)
-    else:
-        damage = 0
+    chance = hit_chance(atk_roll, def_roll)
+    damage = max(random.randint(0, max_hit) if random.random() < chance else 0
+                 for _ in range(rolls)) * damage_percent // 100
 
     # 6. Grant combat XP (OpenRune giveCombatXp — at swing time,
     #    capped to the target's remaining HP).
@@ -549,13 +555,11 @@ def _swing(equipment, npc_combat, session, st, npc, tick):
         target_index=npc.index, damage=damage, delay=1,
         hit_type=HitType.MELEE, source_index=session.player_index))
 
-    logger.info(f"[{session.username}] swing {equipment.name(wid) if wid else 'unarmed'}"
-                f" ({atype}/{style}) vs {npc.name}: "
+    logger.info(f"[{session.username}] swing ({atype}/{style}) vs {npc.name}: "
                 f"atk={atk_roll} def={def_roll} "
-                f"p={hit_chance(atk_roll, def_roll):.3f} "
+                f"p={chance:.3f} "
                 f"max={max_hit} dmg={damage} "
                 f"next_swing=tick {st.action_delay}")
-    return True                     # R6: continueCombat
 
 
 # ------------------------------------------------------------------
