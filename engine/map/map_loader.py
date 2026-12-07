@@ -122,7 +122,7 @@ def decode_locs(data):
 # LocType config loader — ported from rsmod LocTypeDecoder.kt
 # ============================================================================
 
-def _decode_loc_type(data):
+def _decode_loc_type(data, selectors=None):
     """
     Decode a single loc type definition. Returns a dict with
     collision-relevant fields only:
@@ -218,6 +218,12 @@ def _decode_loc_type(data):
         elif code == 75:
             pos += 1  # raiseObject
         elif code in (77, 92, 97, 98):
+            if selectors is not None:
+                varbit, varp = struct.unpack_from(">HH", data, pos)
+                if varbit != 65535:
+                    selectors[0].add(varbit)
+                elif varp != 65535:
+                    selectors[1].add(varp)
             pos += 4  # transformVarbit and transformVarp
             loc_id_size = 3 if code in (97, 98) else 2
             if code in (92, 98):
@@ -273,7 +279,7 @@ def _decode_loc_type(data):
     }
 
 
-def load_loc_types(cache):
+def load_loc_types(cache, selectors=None):
     """
     Load all LocType configs from cache archive 2, group 6.
     Returns {loc_id: {width, length, block_walk, block_range, break_route_finding}}.
@@ -303,7 +309,7 @@ def load_loc_types(cache):
     loc_types = {}
     for file_id, file_data in files.items():
         if file_data:
-            loc_types[file_id] = _decode_loc_type(file_data)
+            loc_types[file_id] = _decode_loc_type(file_data, selectors)
 
     logger.info(f"Loaded {len(loc_types)} loc type configs")
     return loc_types
@@ -324,6 +330,7 @@ class GameMapLoader:
         self._xtea_store = xtea_store
         self._maps_index = ArchiveIndex.parse(cache, 5)  # archive 5 = MAPS
         self._loc_types = None  # lazy load
+        self._scenery_selectors = set(), set()
         self._loaded_squares = set()
         self.collision = CollisionFlagMap()
         # Static loc index: (abs_x, abs_z, level) → {id, shape, angle}
@@ -344,8 +351,14 @@ class GameMapLoader:
 
     def _ensure_loc_types(self):
         if self._loc_types is None:
-            self._loc_types = load_loc_types(self._cache)
+            self._loc_types = load_loc_types(self._cache, self._scenery_selectors)
         return self._loc_types
+
+    @property
+    def scenery_selectors(self):
+        self._ensure_loc_types()
+        varbits, varps = self._scenery_selectors
+        return sorted(varbits), sorted(varps)
 
     def _get_loc_type(self, loc_id):
         types = self._ensure_loc_types()

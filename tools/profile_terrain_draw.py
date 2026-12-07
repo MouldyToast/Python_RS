@@ -387,6 +387,11 @@ def capture(cache, output, chromium, smooth_terrain=False):
                 pixel != (0,0,0) for pixel in difference.getdata()))),flush=True)
         page.close()
         capture_cold_instance(browser, port, output, requests, smooth_terrain)
+        legacy_metadata = {"/scene/player/animation-indices.json", "/scene/renderer-assets.json",
+                           "/scene/loc/instance-types.json", "/scene/loc/sizes.json", "/scene/floor-materials.json"}
+        assert not legacy_metadata.intersection(requests)
+        assert not any(re.match(r"/scene/\d+/\d+\.json", url) for url in requests)
+
 
 
 

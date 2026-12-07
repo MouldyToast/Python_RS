@@ -558,6 +558,16 @@ class CacheScenes:
         return self.prepare_builder(self.cache_dir)
 
     @cached_property
+    def loc_defs(self):
+        from web.export_scene import read_group
+
+        cache = self.open_cache(self.cache_dir)
+        try:
+            return read_group(cache, 2, self.animation_archives.config_index, 6)
+        finally:
+            cache.close()
+
+    @cached_property
     def _location_metadata(self):
         from web.cache_location import decode_location_model
 
@@ -605,12 +615,11 @@ class CacheScenes:
                 instance_types[loc_id] = fields
         return sizes, instance_types
 
-    def __init__(self, cache_dir, npc_types, *, asset_path=None, workers=2):
+    def __init__(self, cache_dir, npc_types, *, asset_path=None, workers=2, map_loader=None):
         from api.cache.cache_store import ArchiveIndex, CacheStore
         from web.asset_cache import AssetCache, asset_namespace
         from web.cache_animation import AnimationArchives
-        from web.cache_location import decode_location_model
-        from web.export_scene import CACHE_ID, REVISION, SCHEMA, read_group, validate_cache
+        from web.export_scene import CACHE_ID, REVISION, SCHEMA, validate_cache
 
         self.cache_dir = Path(cache_dir)
         self.npc_types = npc_types
@@ -620,7 +629,14 @@ class CacheScenes:
             validate_cache(cache)
             self.animation_archives = AnimationArchives.load(cache)
             config = self.animation_archives.config_index
-            self.loc_defs = read_group(cache, 2, config, 6)
+            if map_loader is None:
+                # Standalone compatibility/profiling servers have no game map loader.
+                from engine.map.map_loader import load_loc_types
+                varbits, varps = set(), set()
+                load_loc_types(cache, (varbits, varps))
+                self.scenery_selectors = sorted(varbits), sorted(varps)
+            else:
+                self.scenery_selectors = map_loader.scenery_selectors
             self.animation_indices = {i: ArchiveIndex.parse(cache, i).group_file_ids for i in (5, 7, 8, 9)}
             self.animation_indices.update({
                 0: self.animation_archives.frame_index.group_file_ids,
@@ -630,16 +646,6 @@ class CacheScenes:
             })
         finally:
             cache.close()
-        # These selectors determine which observer-specific values the bridge sends.
-        varbits, varps = set(), set()
-        for definition in self.loc_defs.values():
-            multiloc = decode_location_model(definition)["multiloc"]
-            if multiloc:
-                if multiloc["varbit"] is not None:
-                    varbits.add(multiloc["varbit"])
-                elif multiloc["varp"] is not None:
-                    varps.add(multiloc["varp"])
-        self.scenery_selectors = sorted(varbits), sorted(varps)
         self.cache_metadata = dict(schema=SCHEMA, revision=REVISION, cache=CACHE_ID, source="cache")
         self.worker_state = local()
         self.build_slots = asyncio.Semaphore(workers)
@@ -1336,7 +1342,7 @@ async def serve_browser(port, upstream_port, modulus, scene_dir=None, game=None,
     if cache_dir:
         cache_scenes = await asyncio.to_thread(
             CacheScenes, cache_dir, game.npc_world.npc_types,
-            workers=asset_workers,
+            workers=asset_workers, map_loader=getattr(game, "map_loader", None),
         )
     async def handler(ws):
         await handle_browser(ws, upstream_port, modulus, game,
