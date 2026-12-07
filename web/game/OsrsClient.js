@@ -1,3 +1,5 @@
+import { GraphicsDefaults } from "../rs/config/defaults/GraphicsDefaults.js";
+import { ByteBuffer } from "../rs/io/ByteBuffer.js";
 import { Dat2MapIndex } from "../rs/map/MapFileIndex.js";
 import { SpriteTextureLoader } from "../rs/texture/SpriteTextureLoader.js";
 import { Dat2CacheLoaderFactory } from "../rs/cache/loader/Dat2CacheLoaderFactory.js";
@@ -31,6 +33,31 @@ export class OsrsClient {
         this.npcEcs = npcEcs;
         this.npcDecoders = new Map();
         this.npcTypes = new Map();
+    }
+
+    async runPhasedLoading(manifest, loginRenderer) {
+        const cache = manifest?.spriteNames && manifest.indices?.[13] && {
+            sprites: new CacheIndex(8, manifest.indices[8], undefined, manifest.spriteNames),
+            fonts: new CacheIndex(13, manifest.indices[13]),
+        };
+        await loginRenderer.loadTitleBackground(manifest);
+        await loginRenderer.loadLogoImage(cache);
+        try {
+            if (manifest?.indices?.[17]) {
+                this.graphicsDefaults = await GraphicsDefaults.load(new CacheIndex(17, manifest.indices[17]));
+            } else {
+                const response = await fetch("/title/graphics-defaults");
+                if (response.ok) {
+                    const defaults = new GraphicsDefaults();
+                    defaults.decode(new ByteBuffer(new Uint8Array(await response.arrayBuffer())));
+                    this.graphicsDefaults = defaults;
+                }
+            }
+        } catch (error) {
+            console.warn("Failed to load GraphicsDefaults", error);
+        }
+        await loginRenderer.loadTitleSprites(cache, this.graphicsDefaults?.flamePalettes);
+        await loginRenderer.loadFonts(cache);
     }
 
     async initCache(manifest, worker) {

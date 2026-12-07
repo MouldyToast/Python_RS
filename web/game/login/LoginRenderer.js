@@ -1,27 +1,11 @@
-import { CacheIndex } from "../../rs/cache/CacheIndex.js";
 import { loadRememberedUsername } from "./LoginState.js";
 import { SHOW_CLIENT_LOGO } from "./renderer/constants.js";
 import { attachResizeObserver } from "./renderer/render/titleScene.js";
 import { loadFonts, loadTitleBackground, loadTitleFlames, loadTitleLogo, loadTitleSprites } from "./renderer/assets.js";
 
-export function createLoginRenderer(root, { onSubmit, onCancel, manifestRequest }) {
+export function createLoginRenderer(root, { onSubmit, onCancel }) {
     const title = attachResizeObserver(root);
-    const background = loadTitleBackground(root, manifestRequest).then(image => {
-        title.setBackground(image);
-        return image;
-    });
-    const ready = Promise.resolve(manifestRequest).then(manifest => {
-        const cache = manifest?.spriteNames && manifest.indices?.[13] && {
-            sprites: new CacheIndex(8, manifest.indices[8], undefined, manifest.spriteNames),
-            fonts: new CacheIndex(13, manifest.indices[13]),
-        };
-        return Promise.all([
-            loadTitleFlames(root, background, cache?.sprites),
-            loadTitleSprites(root, cache?.sprites).then(title.draw),
-            loadFonts(root, cache),
-            SHOW_CLIENT_LOGO ? loadTitleLogo(root, cache?.sprites) : undefined,
-        ]);
-    });
+    let background;
     const loading = root.querySelector("#client-loading");
     const form = root.querySelector("#login-form");
     const titleActions = root.querySelector("#title-actions");
@@ -94,7 +78,20 @@ export function createLoginRenderer(root, { onSubmit, onCancel, manifestRequest 
     });
 
     return {
-        ready,
+        async loadTitleBackground(manifest) {
+            background = await loadTitleBackground(root, manifest);
+            title.setBackground(background);
+        },
+        loadLogoImage(cache) {
+            if (SHOW_CLIENT_LOGO) return loadTitleLogo(root, cache?.sprites);
+        },
+        loadTitleSprites(cache, palettes) {
+            return Promise.all([
+                loadTitleSprites(root, cache?.sprites).then(title.draw),
+                loadTitleFlames(root, background, cache?.sprites, palettes),
+            ]);
+        },
+        loadFonts(cache) { return loadFonts(root, cache); },
         show,
         setStatus,
         hide() { root.hidden = true; },

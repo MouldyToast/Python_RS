@@ -88,37 +88,8 @@ export async function loadTitleLogo(root, index) {
     container.hidden = false;
 }
 
-export function decodeFlamePalettes(buffer) {
-    const bytes = new Uint8Array(buffer);
-    let offset = 0;
-    while (offset < bytes.length) {
-        const opcode = bytes[offset++];
-        if (opcode === 0) return;
-        if (opcode === 1) {
-            offset += 3;
-        } else if (opcode === 2 || opcode === 6) {
-            const count = opcode === 6 ? 12 : 11;
-            for (let i = 0; i < count && offset < bytes.length; i++) {
-                offset += bytes[offset] & 128 ? 4 : 2;
-            }
-        } else if (opcode === 3 && offset + 45 <= bytes.length) {
-            return Array.from({ length: 3 }, () => Array.from({ length: 5 }, () =>
-                (bytes[offset++] << 16) | (bytes[offset++] << 8) | bytes[offset++]));
-        } else {
-            return;
-        }
-    }
-}
-
-async function loadFlamePalettes() {
-    const response = await fetch("/title/graphics-defaults");
-    if (response.ok) return decodeFlamePalettes(await response.arrayBuffer());
-}
-
-export async function loadTitleFlames(root, background, index) {
-    const [art, packedRunes, palettes] = await Promise.all([
-        background, loadSprites("runes", index), loadFlamePalettes(),
-    ]);
+export async function loadTitleFlames(root, background, index, palettes) {
+    const [art, packedRunes] = await Promise.all([background, loadSprites("runes", index)]);
     let runes = packedRunes;
     if (!index && !runes.length) {
         const frames = await Promise.all(Array.from({ length: 12 }, (_, frame) => loadSprites(`runes,${frame}`)));

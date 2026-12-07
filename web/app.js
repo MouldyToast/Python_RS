@@ -71,7 +71,6 @@ function returnToStart() {
 
 const manifestRequest = loadClientManifest();
 const login = createLoginRenderer(document.querySelector("#login"), {
-    manifestRequest,
     onSubmit: startLogin,
     onCancel: returnToStart,
 });
@@ -82,7 +81,7 @@ const clientLoading = document.querySelector("#client-loading");
 
 async function prepareClient() {
     try {
-        await login.ready;
+        await osrsClient.runPhasedLoading(await manifestRequest, login);
         startupAssets = await prepareSceneClient(canvas, (step, message) => {
             loadingProgress.value = step;
             loadingStatus.textContent = message;

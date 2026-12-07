@@ -10,6 +10,11 @@ export class ByteBuffer {
         this.offset += 2;
         return value;
     }
+    readBigSmart() {
+        if (this.data.getInt8(this.offset) < 0) return this.readInt() & 0x7fffffff;
+        const value = this.readUnsignedShort();
+        return value === 32767 ? -1 : value;
+    }
     readMedium() {
         return (this.readUnsignedByte() << 16) | (this.readUnsignedByte() << 8) | this.readUnsignedByte();
     }

@@ -64,6 +64,8 @@ ASSETS = {
     "/game/login/renderer/layout/updateLayout.js": ("game/login/renderer/layout/updateLayout.js", "text/javascript; charset=utf-8"),
     "/game/login/renderer/render/titleScene.js": ("game/login/renderer/render/titleScene.js", "text/javascript; charset=utf-8"),
     "/rs/texture/SpriteTextureLoader.js": ("rs/texture/SpriteTextureLoader.js", "text/javascript; charset=utf-8"),
+    "/rs/config/defaults/DefaultsGroup.js": ("rs/config/defaults/DefaultsGroup.js", "text/javascript; charset=utf-8"),
+    "/rs/config/defaults/GraphicsDefaults.js": ("rs/config/defaults/GraphicsDefaults.js", "text/javascript; charset=utf-8"),
     "/rs/font/BitmapFont.js": ("rs/font/BitmapFont.js", "text/javascript; charset=utf-8"),
     "/rs/sprite/SpriteLoader.js": ("rs/sprite/SpriteLoader.js", "text/javascript; charset=utf-8"),
     "/game/login/LoginState.js": ("game/login/LoginState.js", "text/javascript; charset=utf-8"),
@@ -657,7 +659,7 @@ class CacheScenes:
                 self.scenery_selectors = sorted(varbits), sorted(varps)
             else:
                 self.scenery_selectors = map_loader.scenery_selectors
-            self.animation_indices = {i: ArchiveIndex.parse(cache, i).group_file_ids for i in (5, 7, 9, 13)}
+            self.animation_indices = {i: ArchiveIndex.parse(cache, i).group_file_ids for i in (5, 7, 9, 13, 17)}
             sprites = ArchiveIndex.parse(cache, 8)
             self.sprite_names = sprites.name_to_group
             self.animation_indices[8] = sprites.group_file_ids
@@ -733,6 +735,7 @@ class CacheScenes:
         indices = self.animation_indices.copy()
         indices.pop(10)
         indices.pop(13)
+        indices.pop(17)
         indices[2] = {g: files for g, files in indices[2].items() if g not in (3, 10)}
         sprites = {int.from_bytes(record[:2], "big") for record in self.builder.texture_defs.values()}
         indices[8] = {g: files for g, files in indices[8].items() if g in sprites}
@@ -1205,7 +1208,7 @@ class CacheScenes:
     async def respond(self, connection, request):
         url = urlsplit(request.path)
         path = url.path
-        group_match = re.fullmatch(r"/scene/cache/2777/(0|1|2|5|7|8|9|10|13|22)/([0-9]{1,10})\.bin", path)
+        group_match = re.fullmatch(r"/scene/cache/2777/(0|1|2|5|7|8|9|10|13|17|22)/([0-9]{1,10})\.bin", path)
         if path == "/scene/manifest.json" and "indices" not in parse_qs(url.query, keep_blank_values=True):
             response = connection.respond(HTTPStatus.OK, await self.get(self._legacy_manifest))
         else:
