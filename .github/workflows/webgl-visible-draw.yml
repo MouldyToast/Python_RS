@@ -6,6 +6,7 @@ on:
       scenario:
         description: Renderer scenario
         type: choice
+        required: true
         default: lava-dragon
         options:
           - lava-dragon
@@ -14,15 +15,6 @@ on:
           - cross-square
           - terrain
           - login-resize
-  push:
-    branches: [rev243_WebGL]
-    paths:
-      - .github/workflows/webgl-visible-draw.yml
-      - tools/profile_npc_poses.py
-      - tools/profile_terrain_draw.py
-      - tools/profile_login_resize.py
-      - web/scene.js
-      - tools/requirements-visible-draw.txt
 
 permissions:
   contents: read
@@ -58,21 +50,21 @@ jobs:
       - name: Supply region keys for the game cache
         run: cp .runelite-offline/cache/xtea.json "$RUNNER_TEMP/openrs2-2777/cache/xtea.json"
       - name: Verify terrain pixels
-        if: github.event_name == 'push' || inputs.scenario == 'terrain'
+        if: inputs.scenario == 'terrain'
         run: python -u -m tools.profile_terrain_draw --cache "$RUNNER_TEMP/openrs2-2777/cache" --output terrain-captures
       - uses: actions/upload-artifact@v4
-        if: always() && (github.event_name == 'push' || inputs.scenario == 'terrain')
+        if: always() && inputs.scenario == 'terrain'
         with:
           name: terrain-captures
           path: terrain-captures/
           if-no-files-found: ignore
       - name: Verify login resize
-        if: github.event_name == 'push' || inputs.scenario == 'login-resize'
+        if: inputs.scenario == 'login-resize'
         run: python -u -m tools.profile_login_resize --cache "$RUNNER_TEMP/openrs2-2777/cache"
       - name: Run visible-draw profiler
         if: inputs.scenario != 'terrain' && inputs.scenario != 'login-resize'
         env:
-          SCENARIO: ${{ inputs.scenario || 'lava-dragon' }}
+          SCENARIO: ${{ inputs.scenario }}
         run: |
           case "$SCENARIO" in
             cow) args=() ;;
@@ -82,8 +74,8 @@ jobs:
           set -o pipefail
           python -u -m tools.profile_npc_poses --draw-timeout 120 --cache "$RUNNER_TEMP/openrs2-2777/cache" "${args[@]}" 2>&1 | tee visible-draw.log
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && inputs.scenario != 'terrain' && inputs.scenario != 'login-resize'
         with:
-          name: visible-draw-${{ inputs.scenario || 'lava-dragon' }}
+          name: visible-draw-${{ inputs.scenario }}
           path: visible-draw.log
           if-no-files-found: ignore

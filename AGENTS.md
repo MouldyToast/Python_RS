@@ -62,10 +62,14 @@ item and proceed to the next verified difference.
 ## Verification and delivery
 
 Run the smallest test that proves the change. Use focused tests for packet
-decoding, movement and actor state. When a claim depends on a rendered frame,
-visibility or timing, run the `WebGL visible draw` GitHub Actions workflow on
-the commit being verified. Choose a scenario that exercises the changed path,
-wait for completion and include the run link.
+decoding, movement and actor state. For visual changes, verify the affected
+scene in game or with the relevant local profiler when available. Record the
+reproduction and what was observed.
+
+Use the manual `WebGL visible draw` GitHub Actions workflow when the user asks
+for it or when the change needs a repeatable CI capture or benchmark that local
+verification cannot provide. Select the scenario for the changed path and link
+the run when used. Routine fixes can ship after the relevant local verification.
 
 Update the affected plan item and remove completed tasks from the active list.
 Push verified changes to `rev243_WebGL`. Report the pushed commit, what was
