@@ -2,23 +2,37 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { actorGeometry } from "../web/scene_geometry.js";
 
+import { NpcModelLoader } from "../web/rs/config/npctype/NpcModelLoader.js";
+import { Dat2CacheLoaderFactory } from "../web/rs/cache/loader/Dat2CacheLoaderFactory.js";
+
+async function initCache() {
+    await self.onmessage({data: {id: 0, operation: "initCache",
+        payload: {cache: {2: {}, 9: {}}, transparentTextureIds: []}}});
+}
+
 test("NPC bind, walking poses and action geometry share the scene texture layer and UVs", async t => {
     const vertices = [0, 0, 0, 128, 0, 0, 0, -128, 0];
     const mesh = { vertices, skins: [0, 0, 0], faces: [0, 1, 2, 200], materials: { 0: [17, 0, 1, 2] } };
-    const model = { meshes: [mesh], animated: true, textures: { 17: "/////w==" }, textureScrolls: { 17: [0, -2] } };
+    const model = { meshes: [mesh], animated: true };
     const requests = [];
-    t.mock.method(globalThis, "fetch", async url => {
-        requests.push(url);
-        if (url === "/scene/player/frames/3.json") {
-            return Response.json({ bases: { 1: [[1], [[0]]] }, frames: { 5: [1, [[0, [12, 0, 0]]]] } });
-        }
-        assert.ok([`/scene/npc/488.json`, `/scene/npc/488/model.json`].includes(url));
-        return Response.json(model);
+    t.mock.method(NpcModelLoader.prototype, "getModel", async type => {
+        requests.push(type);
+        return model;
     });
+    t.mock.method(Dat2CacheLoaderFactory.prototype, "getTextureLoader", () => ({
+        getTexture: async id => ({id, rgba: Uint8Array.of(255,255,255,255), scroll: [0,-2]}),
+    }));
+    t.mock.method(Dat2CacheLoaderFactory.prototype, "getSeqFrameLoader", () => ({
+        load: async id => {
+            assert.equal(id, 3 * 65536 + 5);
+            return {baseId: 1, types: [1], labels: [[0]], transforms: [[0, [12,0,0]]]};
+        },
+    }));
     let reply;
     globalThis.self = { postMessage: message => { reply = message; } };
     t.after(() => { delete globalThis.self; });
     await import("../web/game/worker/RenderDataWorker.js");
+    await initCache();
     async function request(operation, payload) {
         await self.onmessage({ data: operation === "npc-poses"
             ? { id: 1, operation: "loadNpcPose", payload }
@@ -56,8 +70,7 @@ test("NPC bind, walking poses and action geometry share the scene texture layer 
             indices: [0], frameIds: [3 * 65536 + 5]});
         assert.deepEqual(material(posed), material(reference));
     }
-    assert.deepEqual(requests.slice(before), ["/scene/npc/488.json"]);
-    assert.equal(requests.filter(url => url.includes("/frames/")).length, 1);
+    assert.deepEqual(requests.slice(before), [type]);
 });
 
 test("the scene allocates a reserved layer followed by SD textures in archive order", async () => {
@@ -78,14 +91,15 @@ test("the scene allocates a reserved layer followed by SD textures in archive or
 test("populated terrain returns static opaque and alpha ranges and isolates failed types", async t => {
     const vertices = [0, 0, 0, 128, 0, 0, 0, -128, 0];
     const mesh = { vertices, faces: [0, 1, 2, 100, 2, 1, 0, 200], faceOpacities: { 0: 128 } };
-    t.mock.method(globalThis, "fetch", async url => {
-        if (url === "/scene/npc/1.json") throw new Error("group unavailable");
-        return Response.json({ meshes: [mesh], textures: {}, size: 1 });
+    t.mock.method(NpcModelLoader.prototype, "getModel", async type => {
+        if (type === 1) throw new Error("group unavailable");
+        return {meshes: [{...mesh, materials: {}}], size: 1};
     });
     let message;
     globalThis.self = { postMessage: reply => { message = reply; } };
     t.after(() => { delete globalThis.self; });
     await import("../web/game/worker/RenderDataWorker.js?populated");
+    await initCache();
     const plane = { heights: Array(4096).fill(0), colors: Array(4096).fill(null),
         floorTextures: {}, overlays: {}, renderFlags: {}, locations: [] };
     const payload = { scene: { square: [50, 50], planes: [plane] }, level: 0, layers: new Map(),

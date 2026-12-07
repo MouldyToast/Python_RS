@@ -59,7 +59,7 @@ const actors = new Map();
 
 let npcAnimLoader = new DynamicNpcAnimLoader();
 
-let npcModelLoader, squareModels;
+let squareModels;
 let transparentTextures = new Set();
 let textureLoader;
 
@@ -74,16 +74,10 @@ async function loadMaterials(ids) {
 }
 
 async function readNpcModel(type, withTextures = true) {
-    if (npcModelLoader) {
-        const model = await npcModelLoader.getModel(type);
-        if (!model) return;
-        const ids = withTextures ? new Set(Object.values(model.meshes[0].materials).map(material => material[0])) : [];
-        return { ...model, ...await loadMaterials(ids) };
-    }
-    const response = await fetch(`/scene/npc/${type}.json`);
-    if (response.status === 404) return;
-    if (!response.ok) throw new Error("NPC assets are unavailable.");
-    return response.json();
+    const model = await workerState.npcModelLoader?.getModel(type);
+    if (!model) return;
+    const ids = withTextures ? new Set(Object.values(model.meshes[0].materials).map(material => material[0])) : [];
+    return { ...model, ...await loadMaterials(ids) };
 }
 
 async function buildNpcStaticModel(type, actor, textureSize, layers, transfer, signal) {
@@ -269,7 +263,7 @@ function initWorker(cache, instances, textureIds, configGroups) {
     workerState.textureIds = cache?.[9]?.[0];
     workerState.playerModelLoader = cache && new PlayerModelLoader(factory.getIdkTypeLoader(), modelLoader, factory.getObjTypeLoader());
     textureLoader = factory?.getTextureLoader();
-    npcModelLoader = cache ? new NpcModelLoader(modelLoader, factory.getNpcTypeLoader()) : undefined;
+    workerState.npcModelLoader = cache ? new NpcModelLoader(modelLoader, factory.getNpcTypeLoader()) : undefined;
 }
 
 const worker = {
@@ -353,20 +347,15 @@ const worker = {
             let model;
             try {
                 const npcType = operation === "npc-model" ? payload.type : equipment.match(/^npc-(\d+)$/)?.[1];
-                if (npcModelLoader && npcType !== undefined) {
+                if (npcType !== undefined) {
                     model = await readNpcModel(npcType);
                     if (!model) return;
-                } else if (workerState.playerModelLoader) {
+                } else {
+                    if (!workerState.playerModelLoader) return;
                     const mesh = await workerState.playerModelLoader.buildStaticModelFromEquipment(equipment);
                     signal.throwIfAborted();
                     const ids = new Set(Object.values(mesh.materials).map(material => material[0]));
                     model = {meshes: [mesh], ...await loadMaterials(ids)};
-                } else {
-                    const url = operation === "npc-model" ? `/scene/npc/${payload.type}/model.json` : `/scene/player/${equipment}.json`;
-                    const response = await fetch(url, {signal});
-                    if (response.status === 404) return;
-                    if (!response.ok) throw new Error("Actor model is unavailable.");
-                    model = await response.json();
                 }
                 if (signal.aborted) return;
             } catch (error) {
