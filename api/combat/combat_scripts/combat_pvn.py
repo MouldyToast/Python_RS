@@ -61,6 +61,8 @@ from api.combat.combat_weapon.combat_equipment import (
 )
 from api.npc.combat_npc_defs import _ensure_npc_hp, ranged_defence_bonus
 from api.combat.combat_manager.ranged_ammo import check_ammo, consume_ammo
+from api.combat.ranged.ranged_data import RANGED_WEAPONS
+from api.combat.weapon_profile import standard_ranged_hit_delay
 from api.player_output.output import (
     _msg, _play_npc_anim, _play_player_anim, _send_player_spotanim,
     _broadcast_proj_anim, _synth_sound,
@@ -711,17 +713,15 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick):
     quiver = session.worn[WEARPOS_QUIVER]
     thrown = fx.category == "Thrown"
     ammo = weapon if thrown else quiver
+    # Validate compatibility before looking up projectile graphics.
+    if not check_ammo(equipment, session, wid, ammo):
+        return False
     travel, launch = (equipment.ammo_fx(ammo[0])
                       if ammo is not None else (None, None))
     cfg = PROJ_BY_NAME.get(fx.proj_anim)
-    if ammo is None or travel is None or cfg is None:
+    if ammo is None or ammo[1] <= 0 or travel is None or cfg is None:
         from api.player_output.output import _msg
         _msg(session, MSG_NO_AMMO)          # rsmod attemptAmmoUsage
-        return False                        # R6: stopCombat
-
-    # rsmod PvNCombat: attemptAmmoUsage before the swing body. Messages
-    # itself; a bow must not fire bolts.
-    if not check_ammo(equipment, session, wid, ammo):
         return False                        # R6: stopCombat
 
     # Set attack delay BEFORE the swing body (OpenRune
@@ -735,7 +735,6 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick):
     if ascension:
         sequence = shot_animation(st, sequence)
     _play_player_anim(session, st, sequence, ANIM_PRIO_ATTACK)
-    _synth_sound(session, style.launch_sound)
     double_shot = wid in _DOUBLE_SHOT_WEAPONS
     if double_shot:
         # Swap in the double_<ammo>_arrow_launch variant, as the spec
@@ -754,7 +753,11 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick):
     nz = min(max(session.cur_z, npc.cur_z), npc.cur_z + size - 1)
     dist = max(abs(session.cur_x - nx), abs(session.cur_z - nz))
     end_time = proj_end_time(cfg, dist)
-    hit_delay = proj_hit_delay(end_time)
+    if fx.category == "Crossbow" and wid in RANGED_WEAPONS:
+        # TSPS CombatFactory.hitProcessingDelay adds one tick for an NPC target.
+        hit_delay = standard_ranged_hit_delay(dist) + 1
+    else:
+        hit_delay = proj_hit_delay(end_time)
     projectile = ProjAnim.from_type(
         cfg,
         spotanim=travel,
@@ -765,10 +768,8 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick):
         end_coord=(npc.level, npc.cur_x, npc.cur_z),
     )
     _broadcast_proj_anim(session, projectile)
+    _synth_sound(session, style.launch_sound)
     ammo_slot = WEARPOS_RIGHTHAND if thrown else WEARPOS_QUIVER
-    if not ascension:
-        consume_ammo(session, npc, ammo_slot)
-
     defs = npc_combat.get(npc.type_id)
 
     # --- PvN ranged formula services (attribute pipeline) ---
@@ -809,12 +810,12 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick):
     on_land = None
     if ascension:
         damage, on_land = roll_bolt_effect(session, npc, ammo[0], max_hit, accurate, damage, hit_delay)
-        # TSPS rolls the hit while the fired bolt is still equipped.
-        consume_ammo(session, npc, ammo_slot)
     add_ranged_xp(session, rstyle, min(damage, npc.hp))
     st.pending_hits.append(PendingHit(
         target_index=npc.index, damage=damage, delay=hit_delay,
         hit_type=HitType.RANGED, source_index=session.player_index, on_land=on_land))
+    # TSPS RangedCombatMethod.finished pays for the shot after rolling it.
+    consume_ammo(session, npc, ammo_slot)
 
     # Second arrow. Same delay as the first, so both splats land on one
     # tick and stack (npc.hitsplats is a list; npc_info writes limit=4).
@@ -834,13 +835,12 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick):
             end_coord=(npc.level, npc.cur_x, npc.cur_z),
         )
         _broadcast_proj_anim(session, projectile)
-        consume_ammo(session, npc,
-                     WEARPOS_RIGHTHAND if thrown else WEARPOS_QUIVER)
         _max2, damage2, _accurate2 = _roll_shot()
         add_ranged_xp(session, rstyle, min(damage2, npc.hp))
         st.pending_hits.append(PendingHit(
             target_index=npc.index, damage=damage2, delay=hit_delay,
             hit_type=HitType.RANGED, source_index=session.player_index))
+        consume_ammo(session, npc, ammo_slot)
         logger.info(f"[{session.username}]   2nd arrow: dmg={damage2}")
     # R4 — OpenRune NpcExtensions.queueCombatRetaliate: queue on NPC entity
     npc.retaliate_queue.append((session.player_index, tick + hit_delay))

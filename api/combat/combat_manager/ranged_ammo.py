@@ -22,6 +22,7 @@ import random
 from api.combat.combat_commons import AMMO_BREAK_SIDES
 from api.combat.combat_weapon.ascension_crossbows import ASCENSION_BOLT_PROJECTILES, ASCENSION_CROSSBOWS
 from api.combat.combat_weapon.combat_equipment import INV_WORN
+from api.combat.ranged.ranged_data import RANGED_WEAPONS
 from api.player_output.output import _msg
 from engine.game.ground_obj import get_ground_objs
 
@@ -74,13 +75,20 @@ def check_ammo(equipment, session, weapon_id, ammo):
     if wcat not in (CAT_CROSSBOW, CAT_BOW, CAT_BALLISTA):
         return True             # thrown / blowpipe / chargebow — no gate
 
-    if ammo is None:
+    if ammo is None or ammo[1] <= 0:
         _msg(session, "There are no javelins in your quiver."
              if wcat == CAT_BALLISTA
              else "There is no ammo left in your quiver.")
         return False
 
     ammo_id = ammo[0]
+    ranged_weapon = RANGED_WEAPONS.get(weapon_id)
+    if ranged_weapon is not None:
+        if ammo_id in ranged_weapon.ammunition_ids:
+            return True
+        _msg(session, "You can't use that ammo with your crossbow.")
+        return False
+
     acat = _obj_category(equipment, ammo_id)
 
     if wcat == CAT_BALLISTA:

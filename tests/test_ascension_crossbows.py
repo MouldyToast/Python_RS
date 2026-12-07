@@ -61,7 +61,7 @@ class AscensionCrossbowTests(unittest.TestCase):
             patch("api.combat.combat_scripts.combat_pvn._broadcast_proj_anim") as projectile,
             patch("api.combat.combat_scripts.combat_pvn._play_npc_anim"),
             patch("api.combat.combat_scripts.combat_pvn.add_ranged_xp"),
-            patch("api.player_output.output._msg"),
+            patch("api.combat.combat_manager.ranged_ammo._msg") as message,
             patch("api.player_output.output._send_inv"),
             patch("api.combat.combat_manager.ranged_ammo.random.randint", return_value=1),
         ):
@@ -75,6 +75,7 @@ class AscensionCrossbowTests(unittest.TestCase):
         self.assertEqual([c.args[1] for c in sound.call_args_list], [2695, 2695])
         self.assertEqual([c.args[1].spotanim for c in projectile.call_args_list], [4437, 4437])
         self.assertEqual([hit.target_index for hit in state.pending_hits], [1, 2])
+        message.assert_called_once_with(session, "There is no ammo left in your quiver.")
 
     def test_diamond_can_proc_on_a_miss_and_onyx_requires_accuracy(self):
         session, npc = Mock(), SimpleNamespace(index=1, defn=None)

@@ -58,8 +58,6 @@ from api.combat.combat_formulas.prayer_bonuses import (
 )
 from api.combat.combat_manager.ranged_ammo import consume_ammo
 from api.npc.combat_npc_defs import ranged_defence_bonus
-from api.combat.combat_scripts.combat_pvn import (
-)
 from content.combat.spec_attack_registry import (
     get_ammo_projectile, get_spec,
 )

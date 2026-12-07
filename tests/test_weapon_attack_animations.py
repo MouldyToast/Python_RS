@@ -1,14 +1,15 @@
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from api.combat.combat_commons import AttackStyle, AttackType, CombatState
 from api.combat.combat_scripts.combat_attack_resolver import get_attack_style, get_attack_type
 from api.combat.combat_scripts.combat_nvp import _player_block_anim
-from api.combat.combat_scripts.combat_pvn import _player_attack_mode
+from api.combat.combat_scripts.combat_pvn import _player_attack_mode, handle_attack_click
 from api.combat.combat_formulas.pvn_formulas import RangedAccuracyOperations, RangedMaxHitOperations
-from api.combat.combat_weapon.combat_equipment import EquipmentDefs
+from api.combat.combat_weapon.combat_equipment import EquipmentDefs, WEARPOS_QUIVER, WEARPOS_RIGHTHAND
+from api.inv_plugin.combat_equipment_ops import _update_combat_tab
 from api.parsers.entity_defs import _parse_config_dump
 from api.stats.stats import STAT_RANGED
 
@@ -53,6 +54,95 @@ class WeaponAttackAnimationTests(unittest.TestCase):
     def test_ranged_profiles_supply_dart_and_venator_launch_sounds(self):
         self.assertEqual(tuple(self.equipment.ranged_fight_style(806, 1)), (1, "rapid", "light", 2696))
         self.assertEqual(tuple(self.equipment.ranged_fight_style(27610, 3)), (3, "longrange", "standard", 6797))
+
+    def test_sunlight_crossbow_attack_click(self):
+        # TSPS CombatFactory -> RangedData -> RangedCombatMethod, using
+        # cache 2777 crossbow 28869 and bolts 28872 and 28878.
+        for child, distance, ammo, cooldown, hit_delay in (
+            (1, 8, (28872, 1), 3, 3),
+            (3, 10, (28878, 2), 4, 4),
+            (1, 8, (9144, 1), None, None),   # Runite bolts
+            (1, 8, (22947, 1), None, None),  # Blessing without a projectile
+            (1, 8, (28872, 0), None, None),
+            (1, 8, None, None, None),
+        ):
+            with self.subTest(child=child, ammo=ammo):
+                npc = SimpleNamespace(index=3, type_id=1, name="Target", size=1, hp=50, level=0,
+                                      cur_x=3200 + distance, cur_z=3200, retaliate_queue=[], last_combat=0)
+                session = SimpleNamespace(
+                    username="hunter", player_index=0, cur_x=3200, cur_z=3200, cur_level=0, target_x=-1,
+                    worn=[None] * 14, combat=CombatState(target_index=npc.index),
+                    varps=SimpleNamespace(get_varp=lambda varp: child if varp == 43 else 0,
+                                          get_varbit=lambda _: 0, set_varbit=Mock()),
+                    player_info_state=Mock(),
+                )
+                session.worn[WEARPOS_RIGHTHAND] = (28869, 1)
+                session.worn[WEARPOS_QUIVER] = ammo
+                context = SimpleNamespace(equipment=self.equipment, varbit_weapon_category=357,
+                                          comp_combat_title=None, comp_combat_category=None)
+                _update_combat_tab(context, session)
+                session.varps.set_varbit.assert_called_once_with(357, 5)
+                self.assertEqual(_player_attack_mode(self.equipment, {}, session, session.combat),
+                                 ("ranged", distance))
+
+                server = SimpleNamespace(npc_world=SimpleNamespace(collision=None),
+                                         weapon_registry=SimpleNamespace(get_ranged=lambda _: None))
+
+                def max_hit(*_):
+                    self.assertEqual(session.worn[WEARPOS_QUIVER], ammo)
+                    return 1
+
+                npc_combat = SimpleNamespace(
+                    get=lambda _: SimpleNamespace(block_anim=424),
+                    _pvn_ranged_accuracy=SimpleNamespace(roll_ranged_accuracy=lambda *_: True),
+                    _pvn_ranged_max_hit=SimpleNamespace(get_max_hit=Mock(side_effect=max_hit)),
+                )
+                path = "api.combat.combat_scripts.combat_pvn."
+                with (
+                    patch(path + "_broadcast_proj_anim") as broadcast,
+                    patch(path + "_send_player_spotanim") as launch,
+                    patch(path + "_play_player_anim") as animate,
+                    patch(path + "_play_npc_anim"),
+                    patch(path + "_synth_sound") as sound,
+                    patch(path + "add_ranged_xp") as xp,
+                    patch("api.combat.combat_manager.ranged_ammo._msg") as message,
+                    patch("api.combat.combat_manager.ranged_ammo.random.randint", return_value=1),
+                    patch("api.player_output.output._send_inv") as send_inv,
+                ):
+                    handle_attack_click(npc_combat, self.equipment, {}, {}, server, session,
+                                        {"npc": npc}, tick=100)
+
+                launch.assert_not_called()
+                if cooldown is None:
+                    animate.assert_not_called()
+                    sound.assert_not_called()
+                    send_inv.assert_not_called()
+                    broadcast.assert_not_called()
+                    self.assertEqual(session.worn[WEARPOS_QUIVER], ammo)
+                    self.assertEqual(session.combat.pending_hits, [])
+                    self.assertEqual(session.combat.action_delay, 0)
+                    self.assertIsNone(session.combat.target_index)
+                    expected = ("There is no ammo left in your quiver." if ammo is None or not ammo[1]
+                                else "You can't use that ammo with your crossbow.")
+                    message.assert_called_once_with(session, expected)
+                    continue
+
+                message.assert_not_called()
+                animate.assert_called_once()
+                self.assertEqual(animate.call_args.args[2], 7552)
+                sound.assert_called_once_with(session, 2695)
+                send_inv.assert_called_once()
+                broadcast.assert_called_once()
+                projectile = broadcast.call_args.args[1]
+                self.assertEqual(projectile.spotanim, 27)
+                self.assertEqual((projectile.start_height, projectile.end_height), (155, 146))
+                self.assertEqual((projectile.start_time, projectile.end_time), (41, 46 + 5 * distance))
+                self.assertEqual(session.combat.action_delay, 100 + cooldown)
+                self.assertEqual(len(session.combat.pending_hits), 1)
+                self.assertEqual(session.combat.pending_hits[0].delay, hit_delay)
+                self.assertEqual(session.worn[WEARPOS_QUIVER], (ammo[0], 1) if ammo[1] == 2 else None)
+                xp.assert_called_once()
+                self.assertEqual(xp.call_args.args[1], "rapid" if child == 1 else "longrange")
 
     def test_pvn_range_uses_item_cache_and_interface_in_order(self):
         for item, base, longrange in (

@@ -76,11 +76,13 @@ from api.player.worn.equipment_checks import (
 )
 from api.combat.combat_weapon.ascension_crossbows import ASCENSION_BOLT_PROJECTILES, ASCENSION_CROSSBOWS
 from api.combat.combat_weapon.weapon_attack_animations import (
-    RangedFightStyle, attack_animation, block_animation, ranged_attack_distance, ranged_fight_style,
-    weapon_category, weapon_fight_style,
+    RangedFightStyle, attack_animation, block_animation, ranged_fight_style,
+    weapon_category, weapon_fight_style, weapon_interface,
 )
 from api.combat.combat_weapon.weapon_attack_data import WEAPON_ATTACK_DATA
 from api.combat.combat_weapon.ammo_projectile_data import AMMO_PROJECTILE_DATA
+from api.combat.ranged.ranged_data import AMMUNITION, RANGED_WEAPONS
+from api.combat.weapon_profile import ranged_attack_distance
 
 logger = logging.getLogger("rsprox.combat")
 
@@ -331,7 +333,8 @@ class EquipmentDefs:
             fx = WeaponFx(
                 sounds=(2695,) * 4, category="Crossbow", proj_anim="bolt",
                 speed=self.param(obj_id, PARAM_ATTACKRATE, 3),
-                attack_range=ranged_attack_distance(obj_id, self.param(obj_id, PARAM_ATTACKRANGE)),
+                attack_range=ranged_attack_distance(
+                    obj_id, weapon_interface(obj_id), self.param(obj_id, PARAM_ATTACKRANGE)),
             )
             self._fx_cache[obj_id] = fx
             return fx
@@ -354,13 +357,18 @@ class EquipmentDefs:
             sounds = UNARMED_SOUNDS
             block = UNARMED_BLOCK_ANIM
             speed = self.param(obj_id, PARAM_ATTACKRATE, 0)
-            category = (_MELEE_CATEGORIES_WITH_IMPORTED_STYLES.get(weapon_category(obj_id), "Unarmed")
+            imported_category = weapon_category(obj_id)
+            category = (_MELEE_CATEGORIES_WITH_IMPORTED_STYLES.get(imported_category, "Unarmed")
                         if speed > 0 else "Unarmed")
             speed = speed if speed > 0 else DEFAULT_ATTACKRATE
             proj = None
             attack_range = 1
+            if imported_category == WEAPON_CATEGORY_IDS["Crossbow"] and obj_id in RANGED_WEAPONS:
+                category = "Crossbow"
+                proj = "bolt"
         if category in RANGED_CATEGORIES:
-            attack_range = ranged_attack_distance(obj_id, self.param(obj_id, PARAM_ATTACKRANGE))
+            attack_range = ranged_attack_distance(
+                obj_id, weapon_interface(obj_id), self.param(obj_id, PARAM_ATTACKRANGE))
         imported_block = block_animation(obj_id)
         fx = WeaponFx(anims=anims, sounds=sounds,
                       block_anim=block if imported_block is None else imported_block,
@@ -385,6 +393,9 @@ class EquipmentDefs:
         ammo_projectile_data.py.  -1 in the data -> None here."""
         if obj_id in ASCENSION_BOLT_PROJECTILES:
             return ASCENSION_BOLT_PROJECTILES[obj_id], None
+        ammunition = AMMUNITION.get(obj_id)
+        if ammunition is not None:
+            return ammunition.projectile_id, ammunition.launch_graphic
         d = self.defs.objs.get(obj_id)
         row = AMMO_PROJECTILE_DATA.get(d.sym_name) if d is not None else None
         if row is None:
