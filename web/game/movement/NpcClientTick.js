@@ -59,7 +59,7 @@ export function resolveNpcMovementSequence(actor) {
     if (actor.movementTrack?.seqId !== seqId) {
         actor.movementTrack = { seqId, frameIndex: 0, animTick: 0, loopCount: 0 };
     }
-    actor.movementTrack.type = actor.seqTypes.get(seqId);
+    if (seqId >= 0) actor.movementTrack.type ??= actor.seqTypeLoader?.load(seqId);
     actor.movementName = name;
 }
 

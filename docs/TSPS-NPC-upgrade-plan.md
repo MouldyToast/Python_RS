@@ -30,8 +30,13 @@ group 9 and sequence group 12. It follows the visible form and uses the
 parent's set when the visible form defines neither idle nor walk. Cache 2777
 matches the prior server results for 17,004 NPC definitions and 3,501
 parent/form pairs, including Gertrude 7284 inheriting idle 808 and walk 819
-from 3500. The login capability suppresses Python movement-set payloads for
-this client. [TSPS movement sequence resolver](https://github.com/RSPSApp/tsps/blob/50f1ef12fb128611b8d75fec26337095021cef22/client/render/render/anim/npc.ts)
+from 3500. Browser ticks carry action IDs and timing. The client resolves the
+definitions and movement sets directly from the cache. [TSPS movement sequence resolver](https://github.com/RSPSApp/tsps/blob/50f1ef12fb128611b8d75fec26337095021cef22/client/render/render/anim/npc.ts)
+
+Player and NPC animation reads follow the cache loader factory through
+`SeqTypeLoader`, `SeqFrameLoader` and `SkeletalSeqLoader` in live and exported
+scene mode with cache 2777 attached. The Python sequence JSON endpoints and
+the three Python animation modules have been retired. [TSPS render worker](https://github.com/RSPSApp/tsps/blob/50f1ef12fb128611b8d75fec26337095021cef22/client/game/worker/RenderDataWorker.ts)
 
 - [ ] Compare player corner traversal and animation timing with pinned TSPS. Use the two-leg run from (3223,3218) via (3224,3218) to (3224,3217) to check speed and continuous run-pose selection for local and observed players.
 

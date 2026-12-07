@@ -407,7 +407,7 @@ for (const observer of [0,1]) {
     const decoder = new NpcUpdateDecoder(), client = new OsrsClient();
     const ecs = client.npcEcs;
     client.npcTypes.set(2790, {size:2});
-    ecs.seqTypes.set(42, {priority:0, frameIds:[1], frameLengths:[50]});
+    ecs.seqTypeLoader = {load: id => id === 42 ? {priority:0, frameIds:[1], frameLengths:[50]} : undefined};
     let actor, identity, sequence;
     const center = tile => tile * 128 + 2 * 64;
     for (const [tick,row] of ticks.entries()) {
@@ -475,7 +475,7 @@ import assert from 'node:assert/strict';
 import {OsrsClient} from './web/game/OsrsClient.js';
 const client = new OsrsClient(), ecs = client.npcEcs;
 client.npcTypes.set(14709, {size:5,turnSpeed:32});
-for (const id of [10,11]) ecs.seqTypes.set(id,{frameIds:[1],frameLengths:[10]});
+ecs.seqTypeLoader = {load: id => [10,11].includes(id) ? {frameIds:[1],frameLengths:[10]} : undefined};
 const packets = JSON.parse(process.argv[1]);
 function receive(index) {
     client.applyNpcInfo(packets[index], 2000, 8); // all four packets in one delivery

@@ -81,12 +81,12 @@ class BrowserAssetWorkerTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_retired_json_asset_requests_do_not_start_builds(self):
         scenes = CacheScenes.__new__(CacheScenes)
-        scenes.player_sequence = scenes.player_frame_map = scenes.player_skeletal_sequence = None
         connection = SimpleNamespace(respond=lambda status, body: SimpleNamespace(status_code=status))
         for path in ("/scene/50/50.json", "/scene/renderer-assets.json", "/scene/floor-materials.json",
                      "/scene/loc/instance-types.json", "/scene/loc/24970/10/animations.json",
                      "/scene/npc/2790/model.json", "/scene/npc/2790/animations.json",
-                     "/scene/npc/texture/42.json", "/scene/player/default.json"):
+                     "/scene/npc/texture/42.json", "/scene/player/default.json", "/scene/player/seq/808.json",
+                     "/scene/player/frames/7.json", "/scene/player/skeletal/65538.json"):
             with self.subTest(path=path):
                 response = await scenes.respond(connection, SimpleNamespace(path=path, headers=Headers()))
                 self.assertEqual(response.status_code, 404)

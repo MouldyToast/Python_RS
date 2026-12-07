@@ -7,7 +7,6 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from functools import lru_cache
 import gzip
-from threading import Lock
 from http import HTTPStatus
 import json
 import logging
@@ -316,8 +315,8 @@ def browser_npc_slots(session, game, views):
                     break
 
 
-async def relay_ticks(ws, native, session=None, game=None, selectors=None, previous_vars=None, npc_sequence=None,
-                      *, has_sequence_archive=False, has_npc_archive=False, has_npc_movement_archive=False):
+async def relay_ticks(ws, native, session=None, game=None, selectors=None, previous_vars=None,
+                      *, has_npc_archive=False):
     """Drain native output and let the page show a live server connection."""
     tick = 0
     world = level = 0
@@ -325,8 +324,6 @@ async def relay_ticks(ws, native, session=None, game=None, selectors=None, previ
     origins = {}
     views = {}
     server_packets = []
-    sent_sequences = set()
-    sent_movement_sets = set()
     while True:
         opcode, payload = await native.receive()
         if opcode == ServerProt.SET_ACTIVE_WORLD_V2[0]:
@@ -405,27 +402,6 @@ async def relay_ticks(ws, native, session=None, game=None, selectors=None, previ
                             stamp, sequence, delay = action
                             entry["action"] = {"stamp": stamp, "seqId": -1 if sequence == 65535 else sequence,
                                                "delay": delay, "age": max(0, (now - stamp) * 50)}
-                        needed = []
-                        if not has_npc_movement_archive:
-                            movement_type = npc_type
-                            if npc_type.id != type_id and npc_uses_parent_sequences(npc_type):
-                                entry["assetType"] = f"{npc_type.id}-{type_id}"
-                                movement_type = base_type
-                            asset_type = entry.get("assetType", npc_type.id)
-                            if npc_sequence and asset_type not in sent_movement_sets:
-                                movement_set = dict(npc_movement_sequences(movement_type))
-                                data.setdefault("npcMovementSets", {})[asset_type] = movement_set
-                                sent_movement_sets.add(asset_type)
-                                if not has_sequence_archive:
-                                    needed.extend(movement_set.values())
-                        if not has_sequence_archive and action and entry["action"]["seqId"] >= 0:
-                            needed.append(entry["action"]["seqId"])
-                        for seq_id in needed:
-                            if npc_sequence and seq_id not in sent_sequences:
-                                definition = npc_sequence(seq_id)
-                                if definition:
-                                    data.setdefault("npcSequences", {})[seq_id] = definition
-                                sent_sequences.add(seq_id)
                         if view:
                             entry["worldViewId"] = view
                         npcs.append(entry)
@@ -460,10 +436,7 @@ async def authenticate(ws, upstream_port, modulus):
     if not password or not password.isprintable():
         raise ValueError("Enter a valid password.")
     native = await NativeClientR243.connect("127.0.0.1", upstream_port, modulus, username, password)
-    has_sequence_archive = message.get("hasSequenceArchive") is True
-    has_npc_archive = message.get("hasNpcArchive") is True
-    has_npc_movement_archive = has_sequence_archive and has_npc_archive and message.get("hasNpcMovementArchive") is True
-    return native, username, has_sequence_archive, has_npc_archive, has_npc_movement_archive
+    return native, username, message.get("hasNpcArchive") is True
 
 
 async def relay_input(ws, native, session, game):
@@ -495,14 +468,13 @@ async def relay_input(ws, native, session, game):
             await native.opobj3_v2(item.obj_id, item.x, item.z)
 
 
-async def handle_browser(ws, upstream_port, modulus, game=None, selectors=None, npc_sequence=None):
+async def handle_browser(ws, upstream_port, modulus, game=None, selectors=None):
     native = None
     tasks = set()
     try:
         await send(ws, "welcome", protocol=1, revision=CURRENT_REVISION)
         try:
-            native, username, has_sequence_archive, has_npc_archive, has_npc_movement_archive = await authenticate(
-                ws, upstream_port, modulus)
+            native, username, has_npc_archive = await authenticate(ws, upstream_port, modulus)
             x, z, level = await asyncio.wait_for(native.initial_position(), 10)
         except LoginRejected as exc:
             await send(ws, "login_error", message=LOGIN_ERRORS.get(exc.code, f"Game login failed ({exc.code})."))
@@ -525,9 +497,7 @@ async def handle_browser(ws, upstream_port, modulus, game=None, selectors=None, 
         await send(ws, "login_ok", username=username, position=position,
                    walking=session is not None, sceneryVars=initial_vars)
         tasks = {asyncio.create_task(relay_ticks(
-                     ws, native, session, game, selectors, initial_vars, npc_sequence,
-                     has_sequence_archive=has_sequence_archive, has_npc_archive=has_npc_archive,
-                     has_npc_movement_archive=has_npc_movement_archive)),
+                     ws, native, session, game, selectors, initial_vars, has_npc_archive=has_npc_archive)),
                  asyncio.create_task(relay_input(ws, native, session, game))}
         done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
         for task in done:
@@ -543,38 +513,8 @@ async def handle_browser(ws, upstream_port, modulus, game=None, selectors=None, 
 
 
 
-def npc_uses_parent_sequences(npc):
-    return all(not 0 <= sequence < 0xffff for sequence in (npc.ready_anim, npc.walk_anim))
-
-
-def npc_movement_sequences(npc):
-    sequences = (
-        ("idle", npc.ready_anim), ("walk", npc.walk_anim), ("run", npc.run_anim),
-        ("walkBack", npc.walk_back_anim), ("walkLeft", npc.walk_left_anim), ("walkRight", npc.walk_right_anim),
-        ("runBack", npc.run_turn_back_anim), ("runLeft", npc.run_turn_left_anim), ("runRight", npc.run_turn_right_anim),
-        ("crawl", npc.crawl_anim), ("crawlBack", npc.crawl_turn_back_anim),
-        ("crawlLeft", npc.crawl_turn_left_anim), ("crawlRight", npc.crawl_turn_right_anim),
-        ("turnLeft", npc.turn_left_anim), ("turnRight", npc.turn_right_anim),
-    )
-    return tuple((name, seq) for name, seq in sequences if 0 <= seq < 0xffff)
-
-
 class CacheScenes:
     """Read browser cache assets off the game loop, coalescing duplicate requests."""
-
-    @property
-    def animation_archives(self):
-        # Only compatibility responses need Python sequence records.
-        from web.cache_animation import AnimationArchives
-
-        with self._animation_lock:
-            if self._animation_archives is None:
-                cache = self.open_cache(self.cache_dir)
-                try:
-                    self._animation_archives = AnimationArchives.from_indices(cache, self._animation_tables)
-                finally:
-                    cache.close()
-            return self._animation_archives
 
     def __init__(self, cache_dir, *, workers=2, map_loader=None):
         from api.cache.cache_store import ArchiveIndex, CacheStore
@@ -585,10 +525,6 @@ class CacheScenes:
         cache = self.open_cache(self.cache_dir)
         try:
             validate_cache(cache)
-            self._animation_lock = Lock()
-            self._animation_archives = None
-            self._animation_tables = {i: ArchiveIndex.parse(cache, i) for i in (0, 1, 2, 22)}
-            config = self._animation_tables[2]
             if map_loader is None:
                 # Standalone compatibility/profiling servers have no game map loader.
                 from engine.map.map_loader import load_loc_types
@@ -597,40 +533,27 @@ class CacheScenes:
                 self.scenery_selectors = sorted(varbits), sorted(varps)
             else:
                 self.scenery_selectors = map_loader.scenery_selectors
-            self.animation_indices = {i: ArchiveIndex.parse(cache, i).group_file_ids for i in (5, 7, 9, 13, 17)}
+            indices = {i: ArchiveIndex.parse(cache, i).group_file_ids for i in (0, 1, 2, 5, 7, 9, 13, 17, 22)}
+            indices[2] = {g: indices[2][g] for g in (1, 3, 4, 6, 9, 10, 12)}
             sprites = ArchiveIndex.parse(cache, 8)
             self.sprite_names = sprites.name_to_group
-            self.animation_indices[8] = sprites.group_file_ids
+            indices[8] = sprites.group_file_ids
             binary = ArchiveIndex.parse(cache, 10)
             self.binary_names = binary.name_to_group
-            self.animation_indices[10] = binary.group_file_ids
-            self.animation_indices.update({
-                0: self._animation_tables[0].group_file_ids,
-                1: self._animation_tables[1].group_file_ids,
-                2: {g: config.group_file_ids[g] for g in (1, 3, 4, 6, 9, 10, 12)},
-                22: self._animation_tables[22].group_file_ids,
-            })
+            indices[10] = binary.group_file_ids
         finally:
             cache.close()
+        self.cache_indices = indices
         self.cache_metadata = dict(schema=SCHEMA, revision=REVISION, cache=CACHE_ID, source="cache")
         self.build_slots = asyncio.Semaphore(workers)
         self.inflight = {}
-        self.npc_sequence = lru_cache(maxsize=256)(self._npc_sequence)
         from web.cache_transport import encode
-        self.browser_indices = dict(indices=self.animation_indices, binaryNames=self.binary_names, spriteNames=self.sprite_names)
+        self.browser_indices = dict(indices=self.cache_indices, binaryNames=self.binary_names, spriteNames=self.sprite_names)
         self.live_index_data = lru_cache(maxsize=1)(lambda: encode(dict(self.cache_metadata, **self.browser_indices)))
         self.cache_group = lru_cache(maxsize=128)(self._cache_group)
-        self.player_sequence = lru_cache(maxsize=256)(self._player_sequence)
-        self.player_frame_map = lru_cache(maxsize=128)(self._player_frame_map)
-        self.player_skeletal_sequence = lru_cache(maxsize=48)(self._player_skeletal_sequence)
         self.title_background = lru_cache(maxsize=1)(self._load_title_background)
         self.title_sprite = lru_cache(maxsize=32)(self._load_title_sprite)
         self.executor = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="web-assets")
-
-    def _npc_sequence(self, seq_id):
-        from web.player_animation import sequence_definition
-
-        return sequence_definition(self.animation_archives, seq_id)
 
     def _load_title_background(self):
         from api.cache.cache_store import ArchiveIndex, name_hash
@@ -690,7 +613,7 @@ class CacheScenes:
         }), data)
 
     def _cache_group(self, index, group):
-        if group not in self.animation_indices[index]:
+        if group not in self.cache_indices[index]:
             return None
         cache = self.open_cache(self.cache_dir)
         try:
@@ -700,29 +623,6 @@ class CacheScenes:
         if not raw:
             raise ValueError("Missing indexed cache group")
         return raw
-
-    def _player_sequence(self, sequence_id):
-        from web.player_animation import player_sequence
-
-        return player_sequence(self.animation_archives, sequence_id)
-
-    def _player_frame_map(self, group):
-        from web.player_animation import player_frame_map
-
-        cache = self.open_cache(self.cache_dir)
-        try:
-            return player_frame_map(cache, self.animation_archives, group)
-        finally:
-            cache.close()
-
-    def _player_skeletal_sequence(self, skeletal_id):
-        from web.player_animation import player_skeletal_sequence
-
-        cache = self.open_cache(self.cache_dir)
-        try:
-            return player_skeletal_sequence(cache, self.animation_archives, skeletal_id)
-        finally:
-            cache.close()
 
     async def _build_asset(self, builder, args):
         queued_at = perf_counter()
@@ -783,29 +683,13 @@ class CacheScenes:
                 "Cache-Control": "private, max-age=86400",
                 "X-Content-Type-Options": "nosniff",
             }), body)
-        if path == "/scene/manifest.json":
-            builder, coords = self.live_index_data, ()
-        else:
-            routes = (
-                (r"/scene/player/seq/([0-9]{1,5})\.json", self.player_sequence),
-                (r"/scene/player/frames/([0-9]{1,5})\.json", self.player_frame_map),
-                (r"/scene/player/skeletal/([0-9]{1,10})\.json", self.player_skeletal_sequence),
-            )
-            # These are used only by the export viewer's sequence fallback.
-            for pattern, builder in routes:
-                match = re.fullmatch(pattern, path)
-                if match:
-                    coords = (int(match[1]),)
-                    break
-            else:
-                return connection.respond(HTTPStatus.NOT_FOUND, "Asset not found.\n")
+        if path != "/scene/manifest.json":
+            return connection.respond(HTTPStatus.NOT_FOUND, "Asset not found.\n")
 
         accepts_gzip = any(value.strip() == "gzip"
                            for value in request.headers.get("Accept-Encoding", "").split(","))
         try:
-            encoded = await self.get(builder, *coords)
-            if encoded is None:
-                return connection.respond(HTTPStatus.NOT_FOUND, "Asset not found.\n")
+            encoded = await self.get(self.live_index_data)
             body = encoded if accepts_gzip else await self.get(gzip.decompress, encoded)
         except (OSError, EOFError, ValueError, IndexError, KeyError, struct.error, zlib.error):
             logger.exception("Could not prepare scene asset %s", path)
@@ -878,8 +762,7 @@ async def serve_browser(port, upstream_port, modulus, scene_dir=None, game=None,
         )
     async def handler(ws):
         await handle_browser(ws, upstream_port, modulus, game,
-                             cache_scenes.scenery_selectors if cache_scenes else None,
-                             cache_scenes.npc_sequence if cache_scenes else None)
+                             cache_scenes.scenery_selectors if cache_scenes else None)
 
     async def process_request(connection, request):
         try:
@@ -903,7 +786,7 @@ async def serve_browser(port, upstream_port, modulus, scene_dir=None, game=None,
             return await cache_scenes.respond_title_asset(connection, cache_scenes.title_sprite,
                                                          "p11_full" if archive == 13 else name, archive)
         if cache_scenes and path.startswith("/scene/"):
-            cache_asset = path.startswith(("/scene/cache/", "/scene/player/"))
+            cache_asset = path.startswith("/scene/cache/")
             if scene_dir is None or cache_asset:
                 return await cache_scenes.respond(connection, request)
         return handle_http(connection, request, scene_dir, cache_scenes)

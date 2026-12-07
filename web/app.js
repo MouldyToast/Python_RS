@@ -172,9 +172,7 @@ function startLogin(credentials, remember) {
     returnToTitle = false;
     sceneFailure = "";
     const socket = sendLogin(credentials, {
-        hasSequenceArchive: !!startupAssets?.seqTypeLoader,
         hasNpcArchive: !!startupAssets?.hasNpcModel,
-        hasNpcMovementArchive: !!(startupAssets?.npcTypeLoader && startupAssets?.seqTypeLoader),
         onMessage: message => handleGameMessage(message, remember),
         onStatus: login.setStatus,
         onClose: failure => closeSession(socket, failure),
@@ -217,12 +215,6 @@ function handleGameMessage(message, remember) {
             }
             const npcEcs = osrsClient.npcEcs;
             npcEcs.seqTypeLoader = startupAssets?.seqTypeLoader ?? currentScene?.seqTypeLoader;
-            for (const [id, definition] of Object.entries(message.npcSequences ?? {})) {
-                npcEcs.seqTypes.set(Number(id), definition);
-            }
-            for (const [type, set] of Object.entries(message.npcMovementSets ?? {})) {
-                npcEcs.setMovementSet(type, set);
-            }
             if (message.npcs) {
                 if (currentScene) {
                     currentScene.advanceNpcs(receivedAt);

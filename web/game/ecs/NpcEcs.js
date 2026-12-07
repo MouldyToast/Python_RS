@@ -10,19 +10,7 @@ export function npcActorId(slot, view = -1) {
 export class NpcEcs {
     constructor() {
         this.actors = new Map();
-        this.seqTypes = new Map();
         this.movementSets = new Map();
-    }
-
-    setMovementSet(type, sequences) {
-        const set = new Map(Object.entries(sequences).filter(([, id]) => id >= 0));
-        this.movementSets.set(type, set);
-        for (const id of set.values()) {
-            if (this.seqTypes.has(id)) continue;
-            const definition = this.seqTypeLoader?.load(id);
-            if (definition) this.seqTypes.set(id, definition);
-        }
-        return set;
     }
 
     removeForNpcInfo(frame, despawn) {
@@ -47,7 +35,7 @@ export class NpcEcs {
 
     handleServerSequence(id, seqId, delay, cycle) {
         const actor = this.actors.get(id);
-        actor.seqType = this.seqTypes.get(seqId) ?? this.seqTypeLoader?.load(seqId);
+        actor.seqType = this.seqTypeLoader?.load(seqId);
         applyServerSequence(actor, seqId, delay, cycle);
         actor.sequenceStamp = actor.action.stamp;
     }
@@ -59,20 +47,23 @@ export class NpcEcs {
             const state = this.actors.get(id);
             if (!state || state.baseType !== entry.baseType) continue;
             const native = this.npcTypeLoader && resolveNpcMovementSequenceIds(this.npcTypeLoader, entry.type, entry.baseType);
-            const assetType = native ? native.assetType : entry.assetType;
+            const assetType = native?.assetType;
             const movementKey = String(assetType ?? entry.type);
-            const movementSet = this.movementSets.get(movementKey) ??
-                (native && this.setMovementSet(movementKey, native.sequences));
+            let movementSet = this.movementSets.get(movementKey);
+            if (native && !movementSet) {
+                movementSet = new Map(Object.entries(native.sequences).filter(([, id]) => id >= 0));
+                this.movementSets.set(movementKey, movementSet);
+            }
             const actor = { ...state, ...entry, id, interactionIndex: state.interactionIndex,
                 worldViewId: state.worldViewId, assetType, footprintSize: entry.footprintSize,
                 hasModel: entry.hasModel ?? this.hasNpcModel?.(entry.type), drawPriority: entry.drawPriority, action: state.action,
                 turnSpeed: entry.turnSpeed ?? state.turnSpeed,
                 movementSet,
-                seqTypes: this.seqTypes };
+                seqTypeLoader: this.seqTypeLoader };
             // A newly observed actor can already have an action from before its add.
             const track = actor.sequenceTrack;
             if (track && !track.type) {
-                track.type = this.seqTypes.get(track.seqId) ?? this.seqTypeLoader?.load(track.seqId);
+                track.type = this.seqTypeLoader?.load(track.seqId);
                 if (track.type) {
                     for (let t = track.startCycle + 1; actor.sequenceTrack && t <= actor.rotationCycle; t++) {
                         advanceSequence(actor, t);
@@ -83,7 +74,7 @@ export class NpcEcs {
                 actor.sequenceStamp !== entry.action.stamp))) {
                 actor.action = { ...entry.action, receivedAt: now };
                 actor.seqType = entry.action.seqId >= 0
-                    ? this.seqTypes.get(entry.action.seqId) ?? this.seqTypeLoader?.load(entry.action.seqId) : undefined;
+                    ? this.seqTypeLoader?.load(entry.action.seqId) : undefined;
                 const start = Math.floor(now / 20) - Math.floor(entry.action.age ?? 0);
                 if (handleServerSequence(actor, start)) {
                     for (let t = start + 1; actor.sequenceTrack && t <= Math.floor(now / 20); t++) {

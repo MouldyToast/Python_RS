@@ -39,9 +39,7 @@ def cache_server(cache, requests=None):
             game = SimpleNamespace(npc_world=SimpleNamespace(npc_types=npc_types))
             with (
                 patch.object(CacheScenes, "respond", audit),
-                patch.dict(sys.modules, {name: None for name in (
-                    "web.export_scene", "web.cache_animation", "web.player_animation",
-                )}),
+                patch.dict(sys.modules, {"web.export_scene": None}),
             ):
                 async with serve_browser(0, 0, 1, cache_dir=cache, game=game) as server:
                     stopped = asyncio.Event()
@@ -349,6 +347,8 @@ def capture(cache, output, chromium, smooth_terrain=False):
         assert not ImageChops.difference(player_frames[0], player_frames[2]).getbbox(), "Unequipping failed to restore the player"
         assert "/scene/cache/2777/2/10.dat2" in requests
         assert not any(re.match(r"/scene/player/(?:default|[-0-9,]+)(?:~|\.json)", url) for url in requests)
+        assert not any(url.startswith(("/scene/player/seq/", "/scene/player/frames/", "/scene/player/skeletal/"))
+                       for url in requests)
 
         for name, rotation, tile in [("ordinary", None, [3212,3202]), ("instance", 0, [3212,3202]),
                                     ("rotated", 1, [3210,3203]), ("returned", None, [3212,3202])]:

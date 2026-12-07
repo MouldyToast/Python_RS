@@ -30,11 +30,9 @@ export class ArchiveSeqTypeLoader {
             this.types.set(id, value);
             return value;
         }
-        const record = this.records instanceof Map ? this.records.get(id) : this.records[id];
-        if (record == null) return;
-        const bytes = typeof record === "string"
-            ? Uint8Array.from(atob(record), character => character.charCodeAt(0)) : record;
-        const buffer = new ByteBuffer(bytes);
+        const record = this.records?.get(id);
+        if (!record) return;
+        const buffer = new ByteBuffer(record);
         const type = new SeqType(id);
         while (buffer.offset < buffer.data.byteLength) {
             const opcode = buffer.readUnsignedByte();

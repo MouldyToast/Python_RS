@@ -38,7 +38,7 @@ test("idle and walk reset on sequence ID change and keep phase when they share a
     const seq = {frameIds:[10,11], frameLengths:[4,4], frameStep:2, looping:false};
     for (const walkId of [1, 2]) {
         const spawn = {id:2854, x:5, z:7, size:1, rotation:1536, turnSpeed:0, stepId:0, steps:[],
-            seqTypes:new Map([[1,seq],[2,seq]]), movementSet:new Map([["idle",1],["walk",walkId]])};
+            seqTypeLoader:{load: () => seq}, movementSet:new Map([["idle",1],["walk",walkId]])};
         let npc = moveNpc(undefined, spawn, 0);
         const tick = t => updateNpcClient(npc, {}, new Map(), new Map(), t * 20);
         tick(3);
@@ -55,9 +55,9 @@ test("idle and walk reset on sequence ID change and keep phase when they share a
 
 test("an unseen NPC reaches the same counters as a drawn NPC across a batch of client cycles", () => {
     const spawn = {x:9, z:10, size:1, rotation:0, turnSpeed:32, stepId:0, steps:[],
-        movementSet:new Map([["idle",1]]), seqTypes:new Map([[1, {
+        movementSet:new Map([["idle",1]]), seqTypeLoader:{load: () => ({
             frameIds:[11,12,13], frameLengths:[0,2,1], looping:true, frameStep:2, maxLoops:3,
-        }]])};
+        })}};
     const drawn = moveNpc(undefined, {...spawn, id:10}, 0);
     const unseen = moveNpc(undefined, {...spawn, id:99}, 0);
     for (let cycle = 1; cycle <= 43; cycle++) {
