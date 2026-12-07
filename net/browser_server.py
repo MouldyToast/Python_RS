@@ -312,7 +312,7 @@ def browser_npc_slots(session, game, views):
 
 
 async def relay_ticks(ws, native, session=None, game=None, selectors=None, previous_vars=None, npc_sequence=None,
-                      *, has_sequence_archive=False, has_npc_archive=False):
+                      *, has_sequence_archive=False, has_npc_archive=False, has_npc_movement_archive=False):
     """Drain native output and let the page show a live server connection."""
     tick = 0
     world = level = 0
@@ -400,18 +400,19 @@ async def relay_ticks(ws, native, session=None, game=None, selectors=None, previ
                             stamp, sequence, delay = action
                             entry["action"] = {"stamp": stamp, "seqId": -1 if sequence == 65535 else sequence,
                                                "delay": delay, "age": max(0, (now - stamp) * 50)}
-                        movement_type = npc_type
-                        if npc_type.id != type_id and npc_uses_parent_sequences(npc_type):
-                            entry["assetType"] = f"{npc_type.id}-{type_id}"
-                            movement_type = base_type
-                        asset_type = entry.get("assetType", npc_type.id)
                         needed = []
-                        if npc_sequence and asset_type not in sent_movement_sets:
-                            movement_set = dict(npc_movement_sequences(movement_type))
-                            data.setdefault("npcMovementSets", {})[asset_type] = movement_set
-                            sent_movement_sets.add(asset_type)
-                            if not has_sequence_archive:
-                                needed.extend(movement_set.values())
+                        if not has_npc_movement_archive:
+                            movement_type = npc_type
+                            if npc_type.id != type_id and npc_uses_parent_sequences(npc_type):
+                                entry["assetType"] = f"{npc_type.id}-{type_id}"
+                                movement_type = base_type
+                            asset_type = entry.get("assetType", npc_type.id)
+                            if npc_sequence and asset_type not in sent_movement_sets:
+                                movement_set = dict(npc_movement_sequences(movement_type))
+                                data.setdefault("npcMovementSets", {})[asset_type] = movement_set
+                                sent_movement_sets.add(asset_type)
+                                if not has_sequence_archive:
+                                    needed.extend(movement_set.values())
                         if not has_sequence_archive and action and entry["action"]["seqId"] >= 0:
                             needed.append(entry["action"]["seqId"])
                         for seq_id in needed:
@@ -454,7 +455,10 @@ async def authenticate(ws, upstream_port, modulus):
     if not password or not password.isprintable():
         raise ValueError("Enter a valid password.")
     native = await NativeClientR243.connect("127.0.0.1", upstream_port, modulus, username, password)
-    return native, username, message.get("hasSequenceArchive") is True, message.get("hasNpcArchive") is True
+    has_sequence_archive = message.get("hasSequenceArchive") is True
+    has_npc_archive = message.get("hasNpcArchive") is True
+    has_npc_movement_archive = has_sequence_archive and has_npc_archive and message.get("hasNpcMovementArchive") is True
+    return native, username, has_sequence_archive, has_npc_archive, has_npc_movement_archive
 
 
 async def relay_input(ws, native, session, game):
@@ -492,7 +496,8 @@ async def handle_browser(ws, upstream_port, modulus, game=None, selectors=None, 
     try:
         await send(ws, "welcome", protocol=1, revision=CURRENT_REVISION)
         try:
-            native, username, has_sequence_archive, has_npc_archive = await authenticate(ws, upstream_port, modulus)
+            native, username, has_sequence_archive, has_npc_archive, has_npc_movement_archive = await authenticate(
+                ws, upstream_port, modulus)
             x, z, level = await asyncio.wait_for(native.initial_position(), 10)
         except LoginRejected as exc:
             await send(ws, "login_error", message=LOGIN_ERRORS.get(exc.code, f"Game login failed ({exc.code})."))
@@ -514,8 +519,10 @@ async def handle_browser(ws, upstream_port, modulus, game=None, selectors=None, 
                     else {"x": x, "z": z, "level": level})
         await send(ws, "login_ok", username=username, position=position,
                    walking=session is not None, sceneryVars=initial_vars)
-        tasks = {asyncio.create_task(relay_ticks(ws, native, session, game, selectors, initial_vars, npc_sequence,
-                                                     has_sequence_archive=has_sequence_archive, has_npc_archive=has_npc_archive)),
+        tasks = {asyncio.create_task(relay_ticks(
+                     ws, native, session, game, selectors, initial_vars, npc_sequence,
+                     has_sequence_archive=has_sequence_archive, has_npc_archive=has_npc_archive,
+                     has_npc_movement_archive=has_npc_movement_archive)),
                  asyncio.create_task(relay_input(ws, native, session, game))}
         done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
         for task in done:

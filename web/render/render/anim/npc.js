@@ -1,5 +1,15 @@
 import { NpcPoseHistory } from "../../npc/AsyncNpcPoseCache.js";
 import { sampleNpcAction } from "./npc2.js";
+import { getNpcMovementSeqSet } from "../../../rs/config/npctype/NpcType.js";
+
+export function resolveNpcMovementSequenceIds(npcTypeLoader, typeId, baseTypeId) {
+    const visible = npcTypeLoader.load(typeId);
+    if (!visible) return;
+    const parent = typeId !== baseTypeId ? npcTypeLoader.load(baseTypeId) : undefined;
+    const sequences = getNpcMovementSeqSet(visible, parent);
+    const assetType = sequences === parent?.sequences ? `${typeId}-${baseTypeId}` : undefined;
+    return {assetType, sequences};
+}
 
 export function shouldLayerNpcMovementSequence(action, movementSeqId, idleSeqId) {
     if (action.seqId < 0 || !(movementSeqId >= 0) || movementSeqId === idleSeqId) return false;

@@ -25,10 +25,19 @@ cache groups for the animation. [TSPS TextureMapper](https://github.com/RSPSApp/
 
 ## Actor models and movement
 
+The cache-backed client selects NPC movement sequences from resident config
+group 9 and sequence group 12. It follows the visible form and uses the
+parent's set when the visible form defines neither idle nor walk. Cache 2777
+matches the prior server results for 17,004 NPC definitions and 3,501
+parent/form pairs, including Gertrude 7284 inheriting idle 808 and walk 819
+from 3500. The login capability suppresses Python movement-set payloads for
+this client. [TSPS movement sequence resolver](https://github.com/RSPSApp/tsps/blob/50f1ef12fb128611b8d75fec26337095021cef22/client/render/render/anim/npc.ts)
+
 - [ ] Compare player corner traversal and animation timing with pinned TSPS. Use the two-leg run from (3223,3218) via (3224,3218) to (3224,3217) to check speed and continuous run-pose selection for local and observed players.
 
 ## Shared cache and map streaming
 
 - [ ] Compare phased loading in `OsrsClient.initCache`, sparse DAT2/JS5 retries, chunk distribution and persistence. Check asset availability before sign-in and on cold first use.
+- [ ] Move live cache-group decompression from the Python HTTP adapter to the browser's `Container` decode path. Cache 2777 exposes stored, Bzip2 and gzip groups to the client.
 - [ ] Trace worker job ownership, invalidation and cancellation for custom definitions, items, models, custom and sampled animations, minimap, world-map tiles and sprite/texture export.
 - [ ] Check pending-square reuse across grid generations, square-cache keys, instance refresh on cache hits, server scene-base grids, far-only detail, instance grids and separate indexed geometry sources. Coordinate view-distance changes with the terrain plan.

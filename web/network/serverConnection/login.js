@@ -1,4 +1,4 @@
-export function sendLogin({ username, password }, { onMessage, onStatus, onClose, hasSequenceArchive, hasNpcArchive }) {
+export function sendLogin({ username, password }, { onMessage, onStatus, onClose, hasSequenceArchive, hasNpcArchive, hasNpcMovementArchive }) {
     const endpoint = new URL("/game", window.location.href);
     endpoint.protocol = endpoint.protocol === "https:" ? "wss:" : "ws:";
     const socket = new WebSocket(endpoint);
@@ -14,7 +14,7 @@ export function sendLogin({ username, password }, { onMessage, onStatus, onClose
                     socket.close();
                     return;
                 }
-                socket.send(JSON.stringify({ type: "login", username, password, hasSequenceArchive, hasNpcArchive }));
+                socket.send(JSON.stringify({ type: "login", username, password, hasSequenceArchive, hasNpcArchive, hasNpcMovementArchive }));
                 password = "";
                 onStatus("Signing in…");
                 break;

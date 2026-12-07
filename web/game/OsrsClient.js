@@ -6,7 +6,7 @@ import { Dat2CacheLoaderFactory } from "../rs/cache/loader/Dat2CacheLoaderFactor
 import { Archive } from "../rs/cache/Archive.js";
 import { CacheIndex } from "../rs/cache/CacheIndex.js";
 import { canUseSharedArrayBuffer } from "./Caches.js";
-import { ArchiveNpcTypeLoader } from "../rs/config/npctype/NpcTypeLoader.js";
+import { npcTypeHasModel } from "../rs/config/npctype/NpcType.js";
 import { registerHitsplat, registerNpcHealthBarUpdate } from "../render/render/overlays4.js";
 import { ClientState } from "./ClientState.js";
 import { decodeServerPacket } from "../network/packet/ServerBinaryDecoder.js";
@@ -78,11 +78,10 @@ export class OsrsClient {
             manifest.transparentTextureIds = indices[9][0].filter(id => SpriteTextureLoader.isTransparent(definitions.get(id)));
         }
         const factory = indices && new Dat2CacheLoaderFactory(indices, groups);
-        const sequences = factory && await factory.getSeqTypeLoader().init();
-        let hasNpcModel;
-        if (indices) {
-            hasNpcModel = ArchiveNpcTypeLoader.modelEligibility(Archive.decode(indices[2][9], npcBytes));
-        }
+        const [sequences, npcTypeLoader] = factory ? await Promise.all([
+            factory.getSeqTypeLoader().init(), factory.getNpcTypeLoader().init(),
+        ]) : [];
+        const hasNpcModel = npcTypeLoader && (id => npcTypeHasModel(npcTypeLoader.load(id)));
         await worker.initCache(indices, [], manifest.transparentTextureIds, groups);
         const rendererAssets = indices && {
             textureIds: indices[9][0], textureSize: 128,
@@ -92,7 +91,7 @@ export class OsrsClient {
             mapFileIndex: indices && new Dat2MapIndex(indices[5]),
             cacheAnimationLoaders: factory && {
                 seqFrameLoader: factory.getSeqFrameLoader(), skeletalSeqLoader: factory.getSkeletalSeqLoader(),
-            }, hasNpcModel};
+            }, hasNpcModel, npcTypeLoader};
     }
 
     setRenderer(renderer) {

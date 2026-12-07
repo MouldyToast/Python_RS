@@ -6,7 +6,6 @@ import { runWithSparseRetry } from "./SparseRetry.js";
 import { NpcPoseJob } from "./NpcPoseJob.js";
 import { GroupCache } from "../../rs/cache/CacheIndex.js";
 import { renderMesh } from "../../rs/model/ModelData.js";
-import { ArchiveNpcTypeLoader } from "../../rs/config/npctype/NpcTypeLoader.js";
 import { PlayerModelLoader } from "../../rs/config/player/PlayerModelLoader.js";
 import { NpcModelLoader } from "../../rs/config/npctype/NpcModelLoader.js";
 import { DynamicNpcAnimLoader } from "../../render/npc/DynamicNpcAnimLoader.js";
@@ -299,7 +298,7 @@ function initWorker(cache, instances, textureIds, configGroups) {
     workerState.textureIds = cache?.[9]?.[0];
     workerState.playerModelLoader = cache && new PlayerModelLoader(factory.getIdkTypeLoader(), modelLoader, factory.getObjTypeLoader());
     textureLoader = factory?.getTextureLoader();
-    npcModelLoader = cache ? new NpcModelLoader(modelLoader, new ArchiveNpcTypeLoader(configIndex)) : undefined;
+    npcModelLoader = cache ? new NpcModelLoader(modelLoader, factory.getNpcTypeLoader()) : undefined;
 }
 
 const worker = {

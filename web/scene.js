@@ -238,11 +238,11 @@ export async function prepareSceneClient(canvas, report, client = new OsrsClient
     const gl = canvas.getContext("webgl2", { antialias: true });
     if (!gl) throw new Error("WebGL 2 is unavailable.");
     const worker = createSceneWorker(new AbortController().signal);
-    let program, hasNpcModel;
+    let program, hasNpcModel, npcTypeLoader;
     try {
         program = makeProgram(gl);
         ({rendererAssets, spriteCache, configGroups, animationIndices, mapFileIndex, cacheAnimationLoaders,
-            seqTypeLoader, hasNpcModel} = await client.initCache(manifest, worker));
+            seqTypeLoader, hasNpcModel, npcTypeLoader} = await client.initCache(manifest, worker));
     } catch (error) {
         if (program) gl.deleteProgram(program);
         worker.terminate();
@@ -251,7 +251,7 @@ export async function prepareSceneClient(canvas, report, client = new OsrsClient
     clientManifest = manifest;
     startupWorker = worker;
     startupPrograms.set(gl, program);
-    return {seqTypeLoader, hasNpcModel};
+    return {seqTypeLoader, hasNpcModel, npcTypeLoader};
 }
 
 // Instance destinations can have no terrain group in the map index.

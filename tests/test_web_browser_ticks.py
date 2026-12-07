@@ -239,7 +239,7 @@ assert.equal(client.clientState.instanceTemplateChunks, null);
             npc_world=SimpleNamespace(npc_types={1: parent, 2: form, 3: fallback}, get=world_npc),
             ground_objs=SimpleNamespace(_by_uid={}),
         )
-        for has_archive in (False, True):
+        for has_archive, has_movement_archive in ((False, False), (True, False), (True, True)):
             values = iter([0, 1, 2])
             socket.send.reset_mock()
             native = SimpleNamespace(receive=AsyncMock(side_effect=[
@@ -248,10 +248,17 @@ assert.equal(client.clientState.instanceTemplateChunks, null);
             ]))
             sequence = Mock(side_effect=lambda i: {"id": i})
             await relay_ticks(socket, native, session, game, npc_sequence=sequence,
-                              has_sequence_archive=has_archive, has_npc_archive=has_archive)
+                              has_sequence_archive=has_archive, has_npc_archive=has_archive,
+                              has_npc_movement_archive=has_movement_archive)
             _, selected, hidden, default = (json.loads(call.args[0]) for call in socket.send.await_args_list)
-            self.assertEqual(selected["npcMovementSets"]["2-1"], {"idle": 10})
-            self.assertEqual(default["npcMovementSets"]["3"], {"idle": 11})
+            if has_movement_archive:
+                self.assertNotIn("assetType", selected["npcs"][0])
+                for payload in (selected, hidden, default):
+                    self.assertNotIn("npcMovementSets", payload)
+            else:
+                self.assertEqual(selected["npcs"][0]["assetType"], "2-1")
+                self.assertEqual(selected["npcMovementSets"]["2-1"], {"idle": 10})
+                self.assertEqual(default["npcMovementSets"]["3"], {"idle": 11})
             if has_archive:
                 self.assertNotIn("hasModel", default["npcs"][0])
                 sequence.assert_not_called()
@@ -269,7 +276,6 @@ assert.equal(client.clientState.instanceTemplateChunks, null);
         self.assertEqual(selected["npcs"][0]["footprintSize"], 75)
         self.assertEqual(default["npcs"][0]["drawPriority"], 2)
         self.assertEqual(selected["npcs"][0]["type"], 2)
-        self.assertEqual(selected["npcs"][0]["assetType"], "2-1")
         self.assertEqual(hidden["npcs"], [])
         self.assertEqual(hidden["npcBaseTypes"]["1"], {"size": 2, "turnSpeed": parent.turn_speed})
         self.assertEqual(default["npcs"][0]["type"], 3)

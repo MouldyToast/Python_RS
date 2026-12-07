@@ -1,4 +1,5 @@
 import { stepNpcSequenceTrack } from "../../render/render/anim/npc2.js";
+import { resolveNpcMovementSequenceIds } from "../../render/render/anim/npc.js";
 import { stepNpcMovement } from "../movement/NpcMovementSync.js";
 import { resolveNpcMovementSequence, updateNpcRotation } from "../movement/NpcClientTick.js";
 
@@ -14,13 +15,14 @@ export class NpcEcs {
     }
 
     setMovementSet(type, sequences) {
-        const set = new Map(Object.entries(sequences));
+        const set = new Map(Object.entries(sequences).filter(([, id]) => id >= 0));
         this.movementSets.set(type, set);
         for (const id of set.values()) {
             if (this.seqTypes.has(id)) continue;
             const definition = this.seqTypeLoader?.load(id);
             if (definition) this.seqTypes.set(id, definition);
         }
+        return set;
     }
 
     removeForNpcInfo(frame, despawn) {
@@ -56,11 +58,16 @@ export class NpcEcs {
             const id = npcActorId(entry.id, entry.worldViewId);
             const state = this.actors.get(id);
             if (!state || state.baseType !== entry.baseType) continue;
+            const native = this.npcTypeLoader && resolveNpcMovementSequenceIds(this.npcTypeLoader, entry.type, entry.baseType);
+            const assetType = native ? native.assetType : entry.assetType;
+            const movementKey = String(assetType ?? entry.type);
+            const movementSet = this.movementSets.get(movementKey) ??
+                (native && this.setMovementSet(movementKey, native.sequences));
             const actor = { ...state, ...entry, id, interactionIndex: state.interactionIndex,
-                worldViewId: state.worldViewId, assetType: entry.assetType, footprintSize: entry.footprintSize,
+                worldViewId: state.worldViewId, assetType, footprintSize: entry.footprintSize,
                 hasModel: entry.hasModel ?? this.hasNpcModel?.(entry.type), drawPriority: entry.drawPriority, action: state.action,
                 turnSpeed: entry.turnSpeed ?? state.turnSpeed,
-                movementSet: this.movementSets.get(String(entry.assetType ?? entry.type)),
+                movementSet,
                 seqTypes: this.seqTypes };
             // A newly observed actor can already have an action from before its add.
             const track = actor.sequenceTrack;
@@ -88,7 +95,7 @@ export class NpcEcs {
                 actor.action = { ...actor.action, age: (now - actor.action.receivedAt) / 20 + (actor.action.age ?? 0),
                     receivedAt: now };
             }
-            if (!actor.movementTrack) resolveNpcMovementSequence(actor);
+            if (!actor.movementTrack || movementSet !== state.movementSet) resolveNpcMovementSequence(actor);
             this.actors.set(id, actor);
             visible.push(actor);
         }

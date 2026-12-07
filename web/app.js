@@ -174,6 +174,7 @@ function startLogin(credentials, remember) {
     const socket = sendLogin(credentials, {
         hasSequenceArchive: !!startupAssets?.seqTypeLoader,
         hasNpcArchive: !!startupAssets?.hasNpcModel,
+        hasNpcMovementArchive: !!(startupAssets?.npcTypeLoader && startupAssets?.seqTypeLoader),
         onMessage: message => handleGameMessage(message, remember),
         onStatus: login.setStatus,
         onClose: failure => closeSession(socket, failure),
@@ -192,6 +193,7 @@ function handleGameMessage(message, remember) {
         case "login_ok":
             osrsClient = new OsrsClient();
             osrsClient.npcEcs.hasNpcModel = startupAssets?.hasNpcModel;
+            osrsClient.npcEcs.npcTypeLoader = startupAssets?.npcTypeLoader;
             saveRememberedUsername(message.username, remember);
             character.textContent = message.username;
             walking = message.walking === true;

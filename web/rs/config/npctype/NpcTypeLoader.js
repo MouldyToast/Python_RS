@@ -4,10 +4,15 @@ import { NpcType, getNpcMovementSeqSet, npcTypeHasModel } from "./NpcType.js";
 
 export class ArchiveNpcTypeLoader {
     constructor(index) {
-        this.types = new GroupCache(async id => {
-            const file = (await index.getArchive(9))?.get(id);
-            return ArchiveNpcTypeLoader.decode(file);
-        }, 256);
+        this.index = index;
+        this.types = new GroupCache(async id =>
+            ArchiveNpcTypeLoader.decode((await index.getArchive(9))?.get(id)), 256);
+    }
+
+    async init() {
+        this.files ??= await this.index.getArchive(9);
+        if (!this.files) throw new Error("NPC type archive is unavailable.");
+        return this;
     }
 
     static decode(file) {
@@ -18,17 +23,15 @@ export class ArchiveNpcTypeLoader {
         return type;
     }
 
-    static modelEligibility(files) {
-        const eligibility = new Map();
-        return id => {
-            if (!eligibility.has(id)) {
-                eligibility.set(id, npcTypeHasModel(ArchiveNpcTypeLoader.decode(files.get(id))));
-            }
-            return eligibility.get(id);
-        };
+    load(id) {
+        if (!this.files) return this.types.get(id);
+        const {entries, capacity} = this.types;
+        if (!entries.has(id)) {
+            entries.set(id, ArchiveNpcTypeLoader.decode(this.files.get(id)));
+            if (entries.size > capacity) entries.delete(entries.keys().next().value);
+        }
+        return entries.get(id);
     }
-
-    load(id) { return this.types.get(id); }
 
     async containsForm(parent, id) {
         const pending = [...(parent.transforms ?? [])];

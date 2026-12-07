@@ -6,6 +6,7 @@ import { ArchiveObjTypeLoader } from "../../config/objtype/ObjTypeLoader.js";
 import { CacheIndex } from "../CacheIndex.js";
 import { ArchiveIdkTypeLoader } from "../../config/idktype/IdkTypeLoader.js";
 import { ArchiveLocTypeLoader } from "../../config/loctype/LocTypeLoader.js";
+import { ArchiveNpcTypeLoader } from "../../config/npctype/NpcTypeLoader.js";
 import { MapFileLoader } from "../../map/MapFileLoader.js";
 import { IndexModelLoader } from "../../model/ModelLoader.js";
 import { SpriteTextureLoader } from "../../texture/SpriteTextureLoader.js";
@@ -27,6 +28,10 @@ export class Dat2CacheLoaderFactory {
 
     getLocTypeLoader() {
         return this.locTypeLoader ??= new ArchiveLocTypeLoader(this.configIndex);
+    }
+
+    getNpcTypeLoader() {
+        return this.npcTypeLoader ??= new ArchiveNpcTypeLoader(this.configIndex);
     }
 
     getMapFileLoader() {
