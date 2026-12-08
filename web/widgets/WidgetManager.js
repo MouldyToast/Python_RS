@@ -21,7 +21,19 @@ export class WidgetManager {
         this.widgetFlagsOverrides = new Map();
         this.dynamicUidNextByGroup = new Map();
         this.layoutDirty = false;
+        this.minimapState = 0;
     }
+
+    setMinimapState(state) {
+        const next = Math.max(0, Math.min(7, state | 0));
+        if (next === this.minimapState) return;
+        this.minimapState = next;
+        this.invalidateWidgetRender();
+    }
+
+    isMinimapMapVisible() { return this.minimapState !== 2 && this.minimapState !== 5; }
+    isMinimapCompassVisible() { return this.minimapState < 3; }
+    isMinimapClickable() { return this.minimapState === 0 || this.minimapState === 3; }
 
     async setRootInterface(groupId, runOnLoad = true) {
         const rootRequest = Symbol();

@@ -70,6 +70,16 @@ export function installOrbit(canvas, redraw) {
     }, { signal, passive: false });
     return {
         orbit,
+        getCameraAngles() {
+            return {pitch: Math.floor(128 + orbit.pitch * 510 / Math.PI),
+                yaw: Math.round((orbit.yaw - Math.PI) * 1024 / Math.PI) & 2047};
+        },
+        setCameraAngles(pitch, yaw) {
+            const angle = Math.max(128, Math.min(383, pitch));
+            if (angle !== this.getCameraAngles().pitch) orbit.pitch = (angle - 128) * Math.PI / 510;
+            orbit.yaw = Math.PI + (yaw & 2047) * Math.PI / 1024;
+            redraw();
+        },
         dispose() {
             if (drag && canvas.hasPointerCapture(drag.id)) canvas.releasePointerCapture(drag.id);
             controller.abort();

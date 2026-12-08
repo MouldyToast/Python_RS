@@ -139,7 +139,8 @@ export class SceneBuilder {
                     const underlay = materials.underlays[scene.tileUnderlays[level][x][y] - 1];
                     const overlay = materials.overlays[(scene.tileOverlays[level][x][y] & 32767) - 1];
                     if (!underlay && !overlay) continue;
-                    tiles.set(x * scene.sizeY + y, {underlay, overlay, shape: scene.tileShapes[level][x][y],
+                    tiles.set(x * scene.sizeY + y, {underlay, overlay,
+                        secondary: materials.secondaryColors?.[(scene.tileOverlays[level][x][y] & 32767) - 1], shape: scene.tileShapes[level][x][y],
                         rotation: scene.tileRotations[level][x][y]});
                 }
             }
@@ -203,7 +204,8 @@ export class SceneBuilder {
                         textures.add(underlay[1]);
                     }
                     if (overlay) {
-                        plane.overlays[tile] = [...overlay, scene.tileShapes[level][x][y], scene.tileRotations[level][x][y]];
+                        plane.overlays[tile] = [...overlay, scene.tileShapes[level][x][y], scene.tileRotations[level][x][y],
+                            materials.secondaryColors?.[(scene.tileOverlays[level][x][y] & 32767) - 1]];
                         if (overlay[1] != null) textures.add(overlay[1]);
                     }
                 }
@@ -292,6 +294,9 @@ export class SceneBuilder {
             const shape = locModelShape(type);
             const models = select(loc, shape);
             const placement = [id, x, y, type, rotation, models];
+            if (type <= 3 || type === 9 || type === 22 || loc.mapSceneId >= 0) {
+                (square.planes[level].minimapLocs ??= []).push([id, x, y, type, rotation]);
+            }
             if (loc.transforms) {
                 const variants = {};
                 for (const target of loc.transforms) {

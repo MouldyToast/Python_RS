@@ -27,6 +27,7 @@ export class NpcType {
     actions = new Array(5);
     combatLevel = -1;
     isInteractable = true;
+    drawMapDot = true;
     isFollower = false;
     lowPriorityFollowerOps = false;
     entityOps = new EntityOps();
@@ -57,6 +58,8 @@ export class NpcType {
         } else if (op >= 30 && op <= 34) {
             const action = b.readString();
             if (action.toLowerCase() !== "hidden") this.actions[op - 30] = action;
+        } else if (op === 93) {
+            this.drawMapDot = false;
         } else if (op === 95) {
             this.combatLevel = b.readUnsignedShort();
         } else if (op === 107) {
@@ -123,7 +126,7 @@ export class NpcType {
             b.readUnsignedShort();
         } else if ([200, 201, 202, 205, 206, 207, 208, 209, 212].includes(op)) {
             b.readUnsignedByte();
-        } else if (![93, 99, 109, 111, 130, 145, 147, 210].includes(op)) {
+        } else if (![99, 109, 111, 130, 145, 147, 210].includes(op)) {
             throw new Error("Unknown revision 243 NPC opcode " + op);
         }
     }

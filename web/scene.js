@@ -1,3 +1,4 @@
+import { publishMinimapView, registerMinimapData } from "./render/render/minimap.js";
 import { GroundItemMeshes } from "./render/render/draw3.js";
 import { buildNpcModelHighlightTriangles } from "./render/render/interact/highlight2.js";
 import { OsrsClient } from "./game/OsrsClient.js";
@@ -619,7 +620,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         const variantKey = JSON.stringify([sceneryKey, scene.locRevision, neighbors.map(s => s?.locRevision), overrides]);
         const locAnimationOverrides = new Map(overrides
             .map(loc => [`${loc.x},${loc.y},${loc.level},${loc.shape},${loc.rotation}`, loc]));
-        return {key, scene, level, plane, neighbors, edge, variantKey, locAnimationOverrides,
+        return {key, scene, level, plane, neighbors, edge, variantKey, locAnimationOverrides, minimapVars: sceneryVars,
             borderScenery, layers, assignMaterial, textureIdIndexMap, textureSize, smoothTerrain};
     }
 
@@ -672,6 +673,8 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         for (const [id, levels] of data.textures) uploadMaterial(id, levels, scene.textureScrolls);
         const bytes = loadLocMap(square, data, locUpdate, instance ? scene.locAnimations ?? [] : undefined,
             level, installLocAnimations);
+        registerMinimapData(square, data);
+        if (data.minimapIcons) renderer.osrsClient?.onWidgetRender?.();
         if (locUpdate !== "door") square.locGeometryRevision = (square.locGeometryRevision ?? 0) + 1;
         square.locAnimationOverrides = build.locAnimationOverrides;
         // Keep the resident terrain edge. A later terrain stream can install newly loaded borders.
@@ -729,6 +732,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             if (!await queueStreamMapData(uploadHost, data, current, playerChunkReady) || !current()) return;
             square = new WebGLMapSquare(uploadHost, data, existing);
             Object.assign(square, { x, z, edge, variantKey, locAnimationOverrides });
+            registerMinimapData(square, data);
             if (data.sceneryTracks?.length) {
                 square.bytes += installLocAnimations(square, data.sceneryTracks);
                 square.updateLocBounds();
@@ -1208,6 +1212,8 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         updateInteractionRotation(local, npcs, now);
         for (const player of players.values()) updateInteractionRotation(player, npcs, now);
         const position = actorPosition(local, now);
+        publishMinimapView(renderer, drawnMeshes(), position, level, Math.PI - controls.orbit.yaw,
+            players, npcEcs, now, instanceHost.instanceTerrain?.minimapMap);
         const x = position.x - baseX, z = position.z - baseZ;
         const y = groundY(position.x, position.z, footprintHalf(playerFootprint(local, now)));
         const target = [x - 31.5, y + 0.75, z - 31.5];
@@ -1462,6 +1468,9 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
     }
     if (!clientState?.inInstance) mapManager.update(position);
     return {
+        get minimapView() { return renderer.minimapView; },
+        getCameraAngles() { return controls.getCameraAngles(); },
+        setCameraAngles(pitch, yaw) { controls.setCameraAngles(pitch, yaw); },
         setNpcOwnerClient(client) {
             instanceHost.osrsClient = client;
         },
@@ -1621,6 +1630,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             if (frame !== undefined) cancelAnimationFrame(frame);
             renderer.canvasResizeListeners.delete(scheduleDraw);
             if (renderer.mapManager === mapManager) {
+                renderer.minimapView = undefined;
                 renderer.refreshLocGeometry = undefined;
                 renderer.setMapManager(undefined);
             }

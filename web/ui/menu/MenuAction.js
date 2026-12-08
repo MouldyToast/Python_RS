@@ -28,6 +28,8 @@ export function menuAction(entry, {client, socket}, ctrl) {
     switch (entry.opcode) {
         case MenuOpcode.WalkHere:
             sendWalk(socket, entry.tile, ctrl);
+            client.clientState.destination = entry.tile;
+            client.onWidgetRender?.();
             break;
         case MenuOpcode.ExamineObject:
             sendLocExamine(socket, entry.targetId);

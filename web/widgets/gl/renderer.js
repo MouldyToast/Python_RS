@@ -4,11 +4,13 @@ uniform vec4 rect;
 uniform vec2 viewport;
 uniform float angle;
 out vec2 uv;
+out vec2 screenPos;
 void main() {
     uv = vec2(gl_VertexID & 1, gl_VertexID >> 1);
     vec2 point = (uv - .5) * rect.zw;
     float c = cos(angle), s = sin(angle);
     vec2 pixel = rect.xy + rect.zw * .5 + mat2(c,s,-s,c) * point;
+    screenPos = pixel;
     gl_Position = vec4(pixel / viewport * vec2(2., -2.) + vec2(-1., 1.), 0., 1.);
 }`;
 
@@ -18,9 +20,18 @@ uniform sampler2D image;
 uniform vec4 tint;
 uniform bool textured;
 uniform vec2 flip;
+uniform sampler2D maskImage;
+uniform vec4 maskBounds;
+uniform bool masked;
 in vec2 uv;
+in vec2 screenPos;
 out vec4 color;
 void main() {
+    if (masked) {
+        vec2 m = (screenPos - maskBounds.xy) / maskBounds.zw;
+        if (any(lessThan(m, vec2(0.))) || any(greaterThanEqual(m, vec2(1.))) ||
+            texture(maskImage, m).a > .5) discard;
+    }
     color = tint * (textured ? texture(image, mix(uv, 1. - uv, flip)) : vec4(1.));
 }`;
 
@@ -39,7 +50,7 @@ export class GLRenderer {
         }
         gl.linkProgram(program);
         if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program));
-        this.locations = Object.fromEntries(["rect", "viewport", "angle", "tint", "textured", "flip"]
+        this.locations = Object.fromEntries(["rect", "viewport", "angle", "tint", "textured", "flip", "masked", "maskImage", "maskBounds"]
             .map(key => [key, gl.getUniformLocation(program, key)]));
         this.white = this.texture(new ImageData(new Uint8ClampedArray([255, 255, 255, 255]), 1, 1));
     }
@@ -55,8 +66,20 @@ export class GLRenderer {
         gl.enable(gl.BLEND);
         gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
         gl.uniform2f(locations.viewport, width, height);
+        this.setMask();
         this.scaleX = gl.canvas.width / width;
         this.scaleY = gl.canvas.height / height;
+    }
+
+    setMask(mask) {
+        const {gl, locations} = this;
+        gl.uniform1i(locations.masked, Number(Boolean(mask)));
+        if (!mask) return;
+        gl.uniform1i(locations.maskImage, 1);
+        gl.uniform4f(locations.maskBounds, mask.x, mask.y, mask.width, mask.height);
+        gl.activeTexture(gl.TEXTURE1);
+        gl.bindTexture(gl.TEXTURE_2D, mask.texture);
+        gl.activeTexture(gl.TEXTURE0);
     }
 
     clip({x0, y0, x1, y1}) {

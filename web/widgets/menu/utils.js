@@ -25,7 +25,7 @@ export function deriveMenuEntriesForWidget(manager, widget, selection, shiftClic
     const flags = manager.getWidgetFlags(widget);
     const mask = manager.getWidgetOpMask(widget) | (flags >>> 1);
     const priority = widget.targetPriority ?? 4;
-    const entries = (widget.actions ?? []).flatMap((option, index) => option && (mask & (1 << index))
+    const entries = (widget.actions ?? []).flatMap((option, index) => option && (widget.onOp || (mask & (1 << index)))
         ? [{option, op: index + 1, lowPriority: index > priority, subOptions: getWidgetSubOptions(widget, index)}]
         : []);
     const verb = widget.targetVerb?.trim();

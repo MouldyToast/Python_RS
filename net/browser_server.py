@@ -38,6 +38,11 @@ asset_logger = logger.getChild("assets")
 
 WEB_ROOT = Path(__file__).resolve().parents[1] / "web"
 ASSETS = {
+    "/game/scene/minimapProjection.js": ("game/scene/minimapProjection.js", "text/javascript; charset=utf-8"),
+    "/game/worker/MinimapData.js": ("game/worker/MinimapData.js", "text/javascript; charset=utf-8"),
+    "/rs/map/MinimapImageRenderer.js": ("rs/map/MinimapImageRenderer.js", "text/javascript; charset=utf-8"),
+    "/render/render/minimap.js": ("render/render/minimap.js", "text/javascript; charset=utf-8"),
+    "/widgets/gl/MinimapRenderer.js": ("widgets/gl/MinimapRenderer.js", "text/javascript; charset=utf-8"),
     "/rs/scene/ObjSurfaceHeights.js": ("rs/scene/ObjSurfaceHeights.js", "text/javascript; charset=utf-8"),
     "/game/data/ground/GroundItemStore.js": ("game/data/ground/GroundItemStore.js", "text/javascript; charset=utf-8"),
     "/render/render/draw3.js": ("render/render/draw3.js", "text/javascript; charset=utf-8"),
@@ -130,6 +135,9 @@ ASSETS = {
     "/game/widgets/input/widgetClickInput.js": ("game/widgets/input/widgetClickInput.js", "text/javascript; charset=utf-8"),
     "/game/widgets/input/widgetKeyboardInput.js": ("game/widgets/input/widgetKeyboardInput.js", "text/javascript; charset=utf-8"),
     "/game/widgets/input/widgetHoldInput.js": ("game/widgets/input/widgetHoldInput.js", "text/javascript; charset=utf-8"),
+    "/rs/config/meltype/MapElementType.js": ("rs/config/meltype/MapElementType.js", "text/javascript; charset=utf-8"),
+    "/rs/config/meltype/MapElementTypeLoader.js": ("rs/config/meltype/MapElementTypeLoader.js", "text/javascript; charset=utf-8"),
+    "/game/widgets/input/widgetMinimapWheelInput.js": ("game/widgets/input/widgetMinimapWheelInput.js", "text/javascript; charset=utf-8"),
     "/game/widgets/input/widgetScrollWheelInput.js": ("game/widgets/input/widgetScrollWheelInput.js", "text/javascript; charset=utf-8"),
     "/game/widgets/input/widgetShortcutInput.js": ("game/widgets/input/widgetShortcutInput.js", "text/javascript; charset=utf-8"),
     "/network/serverConnection/outgoing/widgets.js": ("network/serverConnection/outgoing/widgets.js", "text/javascript; charset=utf-8"),
@@ -527,6 +535,7 @@ _UI_PACKET_TYPES = {
     ServerProt.HIDENPCOPS[0]: "hide_npc_ops",
     ServerProt.HIDEOBJOPS[0]: "hide_obj_ops",
     ServerProt.SET_PLAYER_OP[0]: "set_player_op",
+    ServerProt.SET_MAP_FLAG_V2[0]: "set_map_flag_v2",
     ServerProt.CHAT_FILTER_SETTINGS[0]: "chat_filter_settings",
     ServerProt.CHAT_FILTER_SETTINGS_PRIVATECHAT[0]: "chat_filter_private",
     ServerProt.IF_OPENTOP[0]: "if_open_top",

@@ -1,4 +1,9 @@
 export function handleInboundWorld(client, type, payload) {
+    if (type === "destination") {
+        client.clientState.destination = payload;
+        client.onWidgetRender?.();
+        return true;
+    }
     if (type === "set_player_op") {
         client.clientState.playerOptions.set(payload.slot, payload);
         return true;

@@ -72,6 +72,10 @@ export function renderWidgetTreeGL(renderer, root, options) {
         renderer.clip(clip);
         const alpha = dragging && widget.dragRenderBehaviour !== 1
             ? 0.5 : (255 - (widget.transparency ?? widget.opacity ?? 0)) / 255;
+        if (widget.contentType === 1338 || widget.contentType === 1339) {
+            options.drawMinimap?.(widget, x, y);
+            return;
+        }
         switch (widget.type) {
             case 0: {
                 const childX = x - (widget.scrollX ?? 0), childY = y - (widget.scrollY ?? 0);

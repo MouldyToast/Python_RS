@@ -77,7 +77,6 @@ export function registerClientOps(handlers) {
         [Opcodes.SETSHOWMOUSECROSS, "showMouseCross"],
         [Opcodes.SETSHOWLOADINGMESSAGES, "showLoadingMessages"],
         [Opcodes.SETFEEDBACKSHOWPOPUPTEXT, "feedbackShowPopupText"],
-        [Opcodes.MINIMAP_SETZOOMABLE, "minimapZoomable"],
         [Opcodes.MOUSECAM, "mouseCam"],
         [Opcodes.RENDERSELF, "renderSelf"],
         [Opcodes.SETFOLLOWEROPSLOWPRIORITY, "followerOpsLowPriority"],
@@ -86,6 +85,12 @@ export function registerClientOps(handlers) {
         const [, ripple] = ctx.takeInts(2);
         ctx.feedbackShowRipple = ripple === 1;
     });
+    handlers.set(Opcodes.CAM_FORCEANGLE, ctx => {
+        const [pitch, yaw] = ctx.takeInts(2);
+        ctx.context.setCameraAngles?.(pitch, yaw);
+    });
+    handlers.set(Opcodes.CAM_GETANGLE_XA, ctx => ctx.pushInt(ctx.context.getCameraAngles?.()?.pitch ?? 128));
+    handlers.set(Opcodes.CAM_GETANGLE_YA, ctx => ctx.pushInt(ctx.context.getCameraAngles?.()?.yaw ?? 0));
     handlers.set(Opcodes.CAM_SETFOLLOWHEIGHT, ctx => {
         ctx.cameraFollowHeight = Math.max(0, ctx.popInt());
     });
@@ -145,8 +150,9 @@ export function registerClientOps(handlers) {
         ctx.pushInt(243);
         ctx.pushInt(0);
     });
-    handlers.set(Opcodes.MINIMAP_GETZOOM, ctx => ctx.pushInt(ctx.minimapZoom ?? 0));
-    handlers.set(Opcodes.MINIMAP_SETZOOM, ctx => { ctx.minimapZoom = ctx.popInt(); });
+    handlers.set(Opcodes.MINIMAP_SETZOOMABLE, ctx => { const enabled = ctx.popInt() === 1; ctx.context.setMinimapZoomable?.(enabled); });
+    handlers.set(Opcodes.MINIMAP_GETZOOM, ctx => ctx.pushInt(ctx.context.getMinimapZoom?.() ?? 4));
+    handlers.set(Opcodes.MINIMAP_SETZOOM, ctx => { const zoom = ctx.popInt(); ctx.context.setMinimapZoom?.(zoom); });
     handlers.set(Opcodes.IDLETIMER_GET, ctx => ctx.pushInt(ctx.context.getIdleTimerRemainingMs?.() ?? 0x7fffffff));
     handlers.set(Opcodes.TRANSLATIONS_SET, ctx => {
         const text = ctx.popString(), key = ctx.popString();

@@ -1,3 +1,7 @@
+import { GraphicsDefaults } from "../../rs/config/defaults/GraphicsDefaults.js";
+import { ArchiveMapElementTypeLoader } from "../../rs/config/meltype/MapElementTypeLoader.js";
+import {MinimapImageRenderer} from "../../rs/map/MinimapImageRenderer.js";
+import {SpriteLoader} from "../../rs/sprite/SpriteLoader.js";
 import { ObjModelLoader } from "../../rs/config/objtype/ObjModelLoader.js";
 import { buildGroundItemGeometry } from "../../render/ground/GroundItemMeshBuilder.js";
 import { BuildSteps } from "../../common/utils/BuildSteps.js";
@@ -17,7 +21,7 @@ import { NpcModelLoader } from "../../rs/config/npctype/NpcModelLoader.js";
 import { DynamicNpcAnimLoader } from "../../render/npc/DynamicNpcAnimLoader.js";
 import { GfxCache } from "../../render/gfx/GfxCache.js";
 import { SceneBuffer, buildNpcGeometry } from "../../render/buffer/SceneBuffer.js";
-import { SCENE_BORDER_SIZE, loadOrdinaryLocTrack, SdMapDataLoader, applySquareLocs, instanceTerrainSquares, squareNpcInstances, scrollingGeometryBounds } from "../../render/loader/SdMapDataLoader.js";
+import { SCENE_BORDER_SIZE, loadInstanceMinimapData, loadMinimapData, loadOrdinaryLocTrack, SdMapDataLoader, applySquareLocs, instanceTerrainSquares, squareNpcInstances, scrollingGeometryBounds } from "../../render/loader/SdMapDataLoader.js";
 import { makeGeometry, resolveScenery, sceneryOrientations, squareHeight } from "../../scene_geometry.js";
 import { cacheKey, createMapSquareCache, terrainCacheKey } from "./MapSquareCache.js";
 
@@ -291,6 +295,7 @@ async function loadSquareLocs(scene, {locUpdates, locRevision}, signal) {
     await loadSquareLocModels(locs, selections, signal, residentMaterials);
     const materials = await textureLoader.squareMaterials(locs.sourceTextureIds);
     return {locRevision, locations: locs.planes.map(plane => plane.locations),
+        minimapLocs: locs.planes.map(plane => plane.minimapLocs),
         types: locs.types, models: locs.models, modelIds, ...materials};
 }
 
@@ -336,6 +341,11 @@ function initWorker(cache, instances, textureIds, configGroups, fetchGroup) {
     workerState.textureIds = cache?.[9]?.[0];
     workerState.playerModelLoader = cache && new PlayerModelLoader(factory.getIdkTypeLoader(), modelLoader, factory.getObjTypeLoader());
     textureLoader = factory?.getTextureLoader();
+    workerState.mapElementTypeLoader = factory && new ArchiveMapElementTypeLoader(factory.configIndex);
+    workerState.minimapImageRenderer = factory && new MinimapImageRenderer(factory.getLocTypeLoader(), async () => {
+        const defaults = cache[17] && await GraphicsDefaults.load(factory.createIndex(17));
+        return SpriteLoader.loadIntoIndexedSprites(factory.createIndex(8), defaults?.mapScenes ?? 317);
+    }, textureLoader);
     workerState.npcModelLoader = cache ? new NpcModelLoader(modelLoader, factory.getNpcTypeLoader()) : undefined;
 }
 
@@ -384,7 +394,12 @@ export const renderDataWorker = {
             const state = {...workerState, floorMaterials: payload.locUpdate ? undefined : await workerState.floorMaterialsLoader.get(0)};
             signal.throwIfAborted();
             const scene = await mapDataLoader.load(state, payload, signal);
-            result = await instanceTerrainSquares(scene, payload.instance, signal, textureLoader, payload.locUpdate, transparentTextures);
+            const squares = await instanceTerrainSquares(scene, payload.instance, signal, textureLoader, payload.locUpdate, transparentTextures);
+            result = payload.locUpdate ? squares : {
+                squares,
+                minimapMap: await runWithSparseRetry(workerState,
+                    () => loadInstanceMinimapData(workerState, scene, payload), signal),
+            };
         } else if (operation === "terrain") {
             const {locSourceUpdate} = payload;
             let locSource, sceneryKey;
@@ -427,6 +442,12 @@ export const renderDataWorker = {
             // TSPS persists the finished square, including its animated loc groups.
             if (!payload.instance && result.animatedLocations?.length && !result.sceneryTracks) {
                 result.sceneryTracks = await sceneryAnimations({...payload, locations: result.animatedLocations}, signal);
+            }
+            if (locUpdate !== "door" && (!payload.instance || locUpdate) &&
+                !result.minimapIcons && workerState.sceneBuilder) {
+                Object.assign(result, await runWithSparseRetry(workerState,
+                    () => loadMinimapData(workerState, payload, !result.minimapBlobs && !payload.instance), signal));
+                signal.throwIfAborted();
             }
             if (key && (meshMiss || (source && heightMapMiss))) {
                 // Instance and exported geometry keys do not cover the height map's surface materials.

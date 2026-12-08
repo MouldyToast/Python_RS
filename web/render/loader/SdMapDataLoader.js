@@ -1,3 +1,4 @@
+import {loadMinimapBlob} from "../../game/worker/MinimapData.js";
 import { collectObjSurfaceHeights, createObjSurfaceHeights, isObjSurface, setObjSurfaceHeight } from "../../rs/scene/ObjSurfaceHeights.js";
 import { VarManager } from "../../rs/config/vartype/VarManager.js";
 import { EXCLUDED_SEQUENCES } from "../../game/plugins/animationsmoothing/exclusions.js";
@@ -21,6 +22,65 @@ import { TILE_FLAG_BRIDGE } from "../../game/scene/TileRenderFlags.js";
 
 const MAP_SQUARE_SIZE = 64;
 const UNITS_TILE_HEIGHT_BASIS = 8;
+
+function extractMinimapIcons(plane, locTypes, elements, values) {
+    const vars = VarManager.fromSceneryVars(values ?? {});
+    const icons = new Map();
+    for (const [id, localX, localY, type] of plane?.minimapLocs ?? plane?.locPlacements ?? []) {
+        if (type !== 22) continue;
+        let loc = locTypes.load(id);
+        if (loc?.transforms) loc = loc.transform(vars, locTypes);
+        if (!(loc?.mapFunctionId >= 0)) continue;
+        const element = elements.load(loc.mapFunctionId);
+        if (element?.minimapVisible && element.spriteId >= 0) {
+            const key = `${localX},${localY}`;
+            if (!icons.has(key)) icons.set(key, {localX, localY, spriteId: element.spriteId});
+        }
+    }
+    return [...icons.values()];
+}
+
+export async function loadMinimapData(state, {scene, neighbors, level, instance, minimapVars, locUpdate}, imageMissing) {
+    const locTypes = state.sceneBuilder.locTypeLoader;
+    await Promise.all([locTypes.init(), state.mapElementTypeLoader.init()]);
+    const minimapIcons = scene.planes.map(plane => extractMinimapIcons(plane, locTypes, state.mapElementTypeLoader, minimapVars));
+    const result = {minimapIcons};
+    if (imageMissing && !locUpdate) {
+        result.minimapBlobs = [];
+        for (const plane of instance ? [0, 1, 2, 3] : [level]) {
+            result.minimapBlobs[plane] = await loadMinimapBlob(state.minimapImageRenderer, scene, plane, neighbors);
+        }
+    }
+    return result;
+}
+
+export async function loadInstanceMinimapData(state, scene, input) {
+    const size = scene.sizeX;
+    const planes = scene.tileModels.map(({tiles, blended}, level) => {
+        const plane = {colors: [], overlays: {}, underlayCorners: [], renderFlags: {}, locPlacements: []};
+        for (const [index, model] of tiles) {
+            const x = Math.floor(index / size), y = index % size;
+            if (model.underlay) {
+                plane.colors[index] = model.underlay[0];
+                plane.underlayCorners[x * (size + 1) + y] = blended[x][y];
+            }
+            if (model.overlay) plane.overlays[index] = [...model.overlay, model.shape, model.rotation, model.secondary];
+        }
+        for (let x = 0; x < size; x++) {
+            for (let y = 0; y < size; y++) {
+                const flags = scene.tileRenderFlags[level][x][y];
+                if (flags) plane.renderFlags[x * size + y] = flags;
+            }
+        }
+        return plane;
+    });
+    for (const {id, x, y, level, type, rotation} of scene.locations) {
+        planes[level].locPlacements.push([id, x, y, type, rotation]);
+    }
+    const {regionX, regionY} = input.instance;
+    return {size, x: (regionX - 6) * 8, z: (regionY - 6) * 8,
+        ...await loadMinimapData(state, {scene: {size, planes}, instance: true, minimapVars: input.sceneryVars}, true)};
+}
 
 export const SCENE_BORDER_SIZE = 6;
 export const HEIGHT_MAP_SIZE = MAP_SQUARE_SIZE + SCENE_BORDER_SIZE * 2;
@@ -386,7 +446,8 @@ export function buildTileLocData(scene) {
 export function applySquareLocs(scene, locs) {
     const models = Object.fromEntries(locs.modelIds.map(id => [id, locs.models[id] ?? scene.models[id]]));
     return {...scene, locRevision: locs.locRevision, sourceCacheKey: undefined,
-        planes: scene.planes.map((plane, level) => ({...plane, locations: locs.locations[level]})),
+        planes: scene.planes.map((plane, level) => ({...plane, locations: locs.locations[level],
+            minimapLocs: locs.minimapLocs?.[level]})),
         types: locs.types, models,
         textures: {...scene.textures, ...locs.textures},
         textureScrolls: {...scene.textureScrolls, ...locs.textureScrolls}};
@@ -554,7 +615,7 @@ export async function instanceTerrainSquares(scene, instance, signal, textureLoa
                             plane.colors[i] = under[0];
                             if (under[1] != null) plane.floorTextures[i] = under[1];
                         }
-                        if (over) plane.overlays[i] = [...over, model.shape, model.rotation];
+                        if (over) plane.overlays[i] = [...over, model.shape, model.rotation, model.secondary];
                         if (under?.[1] != null) textureIds.add(under[1]);
                         if (over?.[1] != null) textureIds.add(over[1]);
                     }

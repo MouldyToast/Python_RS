@@ -17,7 +17,7 @@ function material(rgb, textureId) {
 
 export async function loadFloorMaterials(index) {
     const [underlayFiles, overlayFiles] = await Promise.all([index.getArchive(1), index.getArchive(4)]);
-    const underlays = {}, overlays = {}, components = {};
+    const underlays = {}, overlays = {}, components = {}, secondaryColors = {};
     for (const [id, data] of underlayFiles) {
         const type = decodeFloor(UnderlayFloorType, data);
         const entry = material(type.rgbColor, type.textureId);
@@ -29,6 +29,7 @@ export async function loadFloorMaterials(index) {
     for (const [id, data] of overlayFiles) {
         const type = decodeFloor(OverlayFloorType, data);
         overlays[id] = material(type.primaryRgb, type.textureId);
+        if (type.secondaryRgb !== -1) secondaryColors[id] = type.secondaryRgb;
     }
-    return {underlays, overlays, components};
+    return {underlays, overlays, components, secondaryColors};
 }

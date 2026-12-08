@@ -19,6 +19,6 @@ export function processWidgetPressInput(overlay, event, interaction, x, y) {
 export function processWidgetClickInput(overlay, event, manager, handleAction) {
     if (event.button !== 0) return;
     const widget = findWidgetAtPoint(overlay, event, node =>
-        node.actions?.[0] && ((manager.getWidgetOpMask(node) | (manager.getWidgetFlags(node) >>> 1)) & 1));
+        node.actions?.[0] && (node.onOp || ((manager.getWidgetOpMask(node) | (manager.getWidgetFlags(node) >>> 1)) & 1)));
     if (widget) handleAction(widget, 1);
 }

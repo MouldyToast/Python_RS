@@ -1,3 +1,6 @@
+import { menuAction } from "../../ui/menu/MenuAction.js";
+import { MenuOpcode } from "../../ui/menu/MenuState.js";
+import { processWidgetMinimapWheelInput } from "./input/widgetMinimapWheelInput.js";
 import { CHATBOX_INPUT_UID } from "../../widgets/gl/chatbox.js";
 import { getWidgetScrollWheelInput, processWidgetScrollWheelInput } from "./input/widgetScrollWheelInput.js";
 // Route pointer and shortcut operations into the same TSPS-style action path.
@@ -28,6 +31,8 @@ export class WidgetInputController {
         };
         const inventoryItem = event => findWidgetAtPoint(overlay, event, widget =>
             widget.groupId === INVENTORY_GROUP_ID && widget.itemId >= 0 && !widget.hidden);
+        const contextWidget = event => inventoryItem(event) ?? findWidgetAtPoint(overlay, event,
+            node => node.onOp && node.actions?.some(Boolean));
         const inventoryEntries = (widget, event) => {
             const {selectedItem, shiftClickDrop} = client.clientState;
             const shiftClickObjType = !selectedItem && shiftClickDrop && event.shiftKey && widget.itemId >= 0
@@ -80,6 +85,10 @@ export class WidgetInputController {
         };
         overlay.canvas.addEventListener("pointerdown", event => {
             interaction.suppressClick = false;
+            if (event.button === 1 && !overlay.menu && overlay.minimap?.clickGeometry?.contains(...point(event))) {
+                client.setMinimapZoom(4);
+                return;
+            }
             if (event.button !== 0) return;
             if (overlay.menu) {
                 const menu = overlay.menu;
@@ -96,6 +105,17 @@ export class WidgetInputController {
                     handleAction(menu.widget, choice.op, choice.opSubIndex, choice.target ?? menu.target);
                 } else client.clearItemSelection();
                 setMenu(undefined);
+                return;
+            }
+            const hasWidgetAction = findWidgetAtPoint(overlay, event, node =>
+                node.actions?.some(Boolean) || node.onClick || node.onMouseRepeat);
+            const tile = !hasWidgetAction && overlay.minimap?.clickGeometry?.tileAt(...point(event));
+            if (tile && tile.x >= 0 && tile.x < 16384 && tile.y >= 0 && tile.y < 16384) {
+                const socket = getSocket();
+                if (socket?.readyState === WebSocket.OPEN) {
+                    menuAction({opcode: MenuOpcode.WalkHere, tile}, {client, socket}, event.ctrlKey);
+                    interaction.suppressClick = true;
+                }
                 return;
             }
             if (findWidgetAtPoint(overlay, event, node => node.uid === CHATBOX_INPUT_UID)) {
@@ -137,9 +157,9 @@ export class WidgetInputController {
         });
         overlay.canvas.addEventListener("contextmenu", event => {
             if (overlay.menu && !overlay.menu.widget) return;
-            const item = inventoryItem(event);
-            if (!item) return;
-            openMenu(item, inventoryEntries(item, event), ...point(event));
+            const widget = contextWidget(event);
+            if (!widget) return;
+            openMenu(widget, inventoryEntries(widget, event), ...point(event));
         });
         const host = overlay.canvas.parentElement;
         host.addEventListener("pointermove", event => {
@@ -162,6 +182,7 @@ export class WidgetInputController {
                 overlay.requestRender();
                 return;
             }
+            if (processWidgetMinimapWheelInput(client, overlay, event, x, y)) return;
             const {blocked, listeners} = getWidgetScrollWheelInput(client, overlay.hitRects, x, y);
             if (!blocked) return;
             event.preventDefault();

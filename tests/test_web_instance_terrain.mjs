@@ -360,7 +360,7 @@ test("replacing an instance keeps the installed mesh until all new squares are r
     const building = new Promise(resolve => { reachedSecond = resolve; });
     const host = {
         workerPool: {async queueLoad(_, {instance}) {
-            return new Map(instance.templateChunks.map(key => [key, {hasTemplate: true}]));
+            return {squares: new Map(instance.templateChunks.map(key => [key, {hasTemplate: true}]))};
         }},
         async installSquare(key, square, current, signal, ready, instance) {
             if (key === "second") {
@@ -394,7 +394,7 @@ test("refreshing an instance accepts a usable build and discards a late older bu
     const template = [];
     const builds = Array.from({length: 3}, () => loadInstanceScene(host, template, 804, 4));
     await new Promise(resolve => setTimeout(resolve, 0));
-    function finish(index) { requests[index](new Map([[index, {hasTemplate: true}]])); }
+    function finish(index) { requests[index]({squares: new Map([[index, {hasTemplate: true}]])}); }
     finish(0);
     await builds[0];
     assert.equal(await host.instance.ready.promise, true);

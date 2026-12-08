@@ -1,9 +1,11 @@
 // Widget overlay lifecycle adapted from TSPS. See web/LICENSE-cache-model-reader.
+import { MinimapRenderer } from "../../widgets/gl/MinimapRenderer.js";
 import { renderWidgetTreeGL } from "../../widgets/gl/widgetsGl/renderWidgetTree.js";
 import { CHATBOX_GROUP_ID, CHATBOX_INPUT_UID, CHATBOX_PANE, PM_CHAT_PANE } from "../../widgets/gl/chatbox.js";
 import { drawWidgetMenu } from "../../widgets/gl/choose-option.js";
 import { MOUSEOVER_COMPONENT, SIDE_MENU_UID, WELCOME_SCREEN_GROUP_ID } from "../../game/OsrsClient.js";
 
+const MAP_CONTAINER = (161 << 16) | 95;
 const SIDE_PANELS = (161 << 16) | 75;
 
 export class WidgetsOverlay {
@@ -14,6 +16,7 @@ export class WidgetsOverlay {
         this.textures = textures;
         this.models = models;
         this.client = client;
+        this.minimap = new MinimapRenderer(renderer, textures, this.requestRender);
         this.hitRects = [];
     }
 
@@ -24,6 +27,7 @@ export class WidgetsOverlay {
             this.requestRender();
         } else {
             this.menu = undefined;
+            this.minimap.reset();
             cancelAnimationFrame(this.frame);
             this.frame = undefined;
             this.hitRects = [];
@@ -46,8 +50,11 @@ export class WidgetsOverlay {
         if (this.renderCanvas.height !== bufferHeight) this.renderCanvas.height = bufferHeight;
         manager.ensureLayout();
         this.renderer.begin(width, height);
+        this.minimap.geometry = this.minimap.clickGeometry = undefined;
+        const view = this.client.renderer?.minimapView;
         const hitRects = [];
         const options = {manager, textures: this.textures, models: this.models, hitRects,
+            drawMinimap: (widget, x, y) => this.minimap.draw(widget, x, y, view, (this.client.minimapZoom ?? 4) / 4, manager, this.client),
             objTypeLoader: this.client.cs2Types?.objTypeLoader, selectedItem: this.client.clientState.selectedItem,
             clip: {x0: 0, y0: 0, x1: width, y1: height}};
         if (manager.rootInterface === WELCOME_SCREEN_GROUP_ID) {
@@ -77,13 +84,16 @@ export class WidgetsOverlay {
             this.textures.getFont(496);
             draw(SIDE_MENU_UID, drag);
             const sideRectCount = hitRects.length;
+            draw(MAP_CONTAINER);
+            const mapRectCount = hitRects.length;
             draw(CHATBOX_PANE);
             draw(PM_CHAT_PANE);
             for (const [index, {widget, x0, y0, x1, y1}] of hitRects.entries()) {
                 const capturesSide = index < sideRectCount && (widget.noClickThrough || widget.onOp || widget.onClick);
                 const capturesChat = widget.groupId === CHATBOX_GROUP_ID &&
                     (widget.noClickThrough || widget.isScrollBar || widget.uid === CHATBOX_INPUT_UID);
-                if (capturesSide || capturesChat) paths.push(`M${x0} ${y0}h${x1 - x0}v${y1 - y0}h${x0 - x1}z`);
+                const capturesMap = index >= sideRectCount && index < mapRectCount && (widget.noClickThrough || widget.onOp || widget.onClick);
+                if (capturesSide || capturesMap || capturesChat) paths.push(`M${x0} ${y0}h${x1 - x0}v${y1 - y0}h${x0 - x1}z`);
             }
             if (this.client.widgetPointer && !this.menu) draw(MOUSEOVER_COMPONENT, false);
             if (this.menu) {

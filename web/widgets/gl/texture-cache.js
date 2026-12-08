@@ -2,16 +2,16 @@
 import { BitmapFont, decodeFontMetrics } from "../../rs/font/BitmapFont.js";
 import { SpriteLoader } from "../../rs/sprite/SpriteLoader.js";
 
-function spriteCanvas(sprite, glyph = false) {
+function spriteCanvas(sprite, glyph = false, frame = glyph) {
     const canvas = document.createElement("canvas");
-    canvas.width = glyph ? sprite.frameWidth : sprite.width;
-    canvas.height = glyph ? sprite.frameHeight : sprite.height;
+    canvas.width = frame ? sprite.frameWidth : sprite.width;
+    canvas.height = frame ? sprite.frameHeight : sprite.height;
     const pixels = new Uint8ClampedArray(sprite.pixels);
     if (glyph) {
         for (let i = 0; i < pixels.length; i += 4) pixels.fill(255, i, i + 3);
     }
     canvas.getContext("2d").putImageData(new ImageData(pixels, sprite.frameWidth, sprite.frameHeight),
-        glyph ? 0 : sprite.x, glyph ? 0 : sprite.y);
+        frame ? 0 : sprite.x, frame ? 0 : sprite.y);
     return canvas;
 }
 
@@ -21,6 +21,8 @@ export class TextureCache {
         this.cache = cache;
         this.requestRender = requestRender;
         this.sprites = new Map();
+        this.spriteMasks = new Map();
+        this.spriteGroups = new Map();
         this.fonts = new Map();
         this.itemIcons = itemIcons;
         this.itemTextures = new Map();
@@ -45,6 +47,47 @@ export class TextureCache {
             if (sprite?.frameWidth && sprite.frameHeight) {
                 return {texture: this.renderer.texture(spriteCanvas(sprite)), width: sprite.width, height: sprite.height};
             }
+        });
+    }
+
+    getSpriteGroupFrame(name, frame) {
+        const id = this.cache.sprites.getArchiveId(name);
+        const sprites = this.load(this.spriteGroups, id, async () => {
+            const group = await SpriteLoader.loadIntoIndexedSprites(this.cache.sprites, id);
+            return group?.map(sprite => ({
+                texture: this.renderer.texture(spriteCanvas(sprite, false, true)),
+                width: sprite.frameWidth, height: sprite.frameHeight,
+            }));
+        });
+        return sprites?.[frame];
+    }
+
+    getWidgetSpriteMaskById(id) {
+        return this.load(this.spriteMasks, id, async () => {
+            const sprite = await SpriteLoader.loadIntoIndexedSprite(this.cache.sprites, id);
+            if (!sprite) return;
+            const canvas = spriteCanvas(sprite);
+            const {width, height} = canvas;
+            const {data} = canvas.getContext("2d").getImageData(0, 0, width, height);
+            const xStarts = new Int32Array(height), xWidths = new Int32Array(height);
+            for (let row = 0; row < height; row++) {
+                let start = 0, end = width;
+                for (let x = 0; x < width; x++) {
+                    if (data[(row * width + x) * 4 + 3] === 0) {
+                        start = x;
+                        break;
+                    }
+                }
+                for (let x = width - 1; x >= start; x--) {
+                    if (data[(row * width + x) * 4 + 3] === 0) {
+                        end = x + 1;
+                        break;
+                    }
+                }
+                xStarts[row] = start;
+                xWidths[row] = end - start;
+            }
+            return {texture: this.renderer.texture(canvas), width, height, xStarts, xWidths};
         });
     }
 

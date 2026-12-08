@@ -26,7 +26,7 @@ export async function loadInstanceScene(host, templateChunks, regionX, regionY) 
         if (!current()) return;
         const locUpdates = host.getLocUpdates?.();
         instance.sampledLocUpdates = true;
-        const sources = await host.workerPool.queueLoad("instance-terrain", {
+        const {squares: sources, minimapMap} = await host.workerPool.queueLoad("instance-terrain", {
             instance: {templateChunks, regionX, regionY}, sceneryVars: host.sceneryVars, locUpdates,
         }, signal);
         for (const [key, square] of sources) {
@@ -34,7 +34,7 @@ export async function loadInstanceScene(host, templateChunks, regionX, regionY) 
             if (square.hasTemplate) await host.installSquare(key, square, current, signal, true, {sources, meshes, locAnimationOverrides: locUpdates?.locAnimationOverrides});
         }
         if (!current()) return;
-        replaceSceneWithInstance(host, instance, build, sources, meshes);
+        replaceSceneWithInstance(host, instance, build, sources, meshes, minimapMap);
         installed = true;
     } catch (error) {
         if (current()) throw error;
@@ -117,6 +117,15 @@ export async function scheduleInstanceLocUpdate(host, batch) {
         }));
         const failed = work.find(item => item.status === "rejected");
         if (failed && current()) throw failed.reason;
+        if (group === "loc" && current() && displayed.minimapMap) {
+            const map = displayed.minimapMap;
+            map.minimapIcons = Array.from({length: 4}, (_, level) =>
+                [...displayed.meshes.values()].flatMap(square =>
+                    (square.minimapIcons?.[level] ?? []).map(icon => ({
+                        ...icon, localX: square.x - map.x + icon.localX, localY: square.z - map.z + icon.localY,
+                    }))));
+            host.osrsClient?.onWidgetRender?.();
+        }
     } catch (error) {
         if (current()) throw error;
     } finally {
@@ -124,14 +133,14 @@ export async function scheduleInstanceLocUpdate(host, batch) {
     }
 }
 
-function replaceSceneWithInstance(host, instance, build, sources, meshes) {
+function replaceSceneWithInstance(host, instance, build, sources, meshes, minimapMap) {
     for (const [key, square] of meshes) {
         const previous = host.instanceTerrain?.meshes.get(key);
         if (!previous?.locTracks?.length) continue;
         LocAnimated.carryOver(previous.locTracks, square.locTracks);
     }
     releaseMeshes(host.instanceTerrain?.meshes);
-    host.instanceTerrain = {sources, meshes};
+    host.instanceTerrain = {sources, meshes, minimapMap};
     if (host.onLocAnimationReady) {
         for (const square of meshes.values()) host.onLocAnimationReady(square.locAnimationOverrides.values());
     }

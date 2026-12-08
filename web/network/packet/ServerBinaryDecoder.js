@@ -201,6 +201,12 @@ export function decodeServerPacket(type, bytes, context) {
         requireLength(bytes, 1);
         return {type: "chat_filter_settings", payload: {privateChatMode: bytes[0]}};
     }
+    if (type === "set_map_flag_v2") {
+        requireLength(bytes, 4);
+        const coordinate = new ByteBuffer(bytes).readInt();
+        return {type: "destination", payload: coordinate === -1 ? undefined :
+            {x: (coordinate >>> 14) & 0x3fff, y: coordinate & 0x3fff, level: (coordinate >>> 28) & 3}};
+    }
     if (type === "message_game") return {type, payload: decodeMessageGame(bytes)};
     const scenery = decodeScenery(type, bytes, context);
     if (scenery) return scenery;

@@ -55,6 +55,7 @@ class WelcomeLoginTests(unittest.TestCase):
                             await page.locator("#session:not([hidden])").wait_for(timeout=60000)
                             self.assertFalse(trace["welcome"])
                             self.assertNotIn(378, trace["roots"])
+                            await self.verify_minimap(page, trace)
                             session = next(iter(server.game._players.values()))
                             await self.verify_side_frame(page, session)
                             await self.verify_chatbox(page)
@@ -90,6 +91,10 @@ class WelcomeLoginTests(unittest.TestCase):
                                     }
                                 }""")
                                 if action == "play":
+                                    self.assertTrue(await page.evaluate("""() => {
+                                        const overlay = window.testWidgetsOverlay();
+                                        return overlay.client.renderer.minimapView.maps.length > 0 && !overlay.minimap.clickGeometry;
+                                    }"""))
                                     self.assertEqual(await page.evaluate("""() =>
                                         window.testCurrentScene().testLocAnimation(24970, 3205, 3221)?.seqId"""), 478)
                                     for _ in range(20):
@@ -117,6 +122,7 @@ class WelcomeLoginTests(unittest.TestCase):
                                 self.assertEqual(trace["roots"], [161, 378, 161])
                                 self.assertEqual(trace["actions"], [child])
                                 if action == "play":
+                                    await self.verify_minimap(page, trace)
                                     session = next(iter(server.game._players.values()))
                                     await page.set_viewport_size({"width": 1120, "height": 680})
                                     await self.verify_side_frame(page, session)
@@ -262,6 +268,25 @@ class WelcomeLoginTests(unittest.TestCase):
         await assert_selected(1)
         await page.keyboard.press("Escape")
         await assert_selected(3)
+
+    async def verify_minimap(self, page, trace):
+        await page.wait_for_function("""() => {
+            const overlay = window.testWidgetsOverlay();
+            return overlay.minimap.clickGeometry && [...overlay.minimap.tiles.values()].some(entry => entry.texture);
+        }""", timeout=60000)
+        target = await page.evaluate("""() => {
+            const overlay = window.testWidgetsOverlay();
+            const geometry = overlay.minimap.clickGeometry;
+            const {left, top} = overlay.canvas.getBoundingClientRect();
+            const point = geometry.project(0, 0);
+            return {screen: [left + point.x, top + point.y], tile: geometry.tileAt(point.x, point.y)};
+        }""")
+        await page.mouse.click(*target["screen"])
+        for _ in range(50):
+            if trace["walks"]:
+                break
+            await asyncio.sleep(0.05)
+        self.assertIn(target["tile"], trace["walks"])
 
     async def verify_chatbox(self, page):
         # No varp packet after Welcome -> Play is required to install the cache's tab actions.
@@ -610,7 +635,7 @@ class WelcomeLoginTests(unittest.TestCase):
     @staticmethod
     async def login(browser, port, *, mobile=False, hold_world=False):
         page = await browser.new_page(viewport={"width": 1000, "height": 640})
-        trace = {"roots": [], "actions": [], "widgetPackets": [], "itemUses": []}
+        trace = {"roots": [], "actions": [], "widgetPackets": [], "itemUses": [], "walks": []}
 
         def received(payload):
             message = json.loads(payload)
@@ -630,6 +655,8 @@ class WelcomeLoginTests(unittest.TestCase):
                 trace["widgetPackets"].append(message)
             elif message["type"] == "inventory_use_on":
                 trace["itemUses"].append(message)
+            elif message["type"] == "walk":
+                trace["walks"].append({"x": message["x"], "y": message["z"]})
 
         def watch_connection(connection):
             connection.on("framereceived", received)

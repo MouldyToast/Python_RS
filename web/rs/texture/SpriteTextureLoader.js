@@ -20,7 +20,7 @@ export class SpriteTextureLoader {
             if (definition.length !== 7) throw Error("Invalid revision 243 texture " + id);
             const spriteId = definition[0] * 256 + definition[1];
             const [u,v] = scrollDirections[definition[5]] ?? scrollDirections[0];
-            return {spriteId, opaque: !SpriteTextureLoader.isTransparent(definition), scroll: [u * definition[6], v * definition[6]]};
+            return {spriteId, averageHsl: definition[2] * 256 + definition[3], opaque: !SpriteTextureLoader.isTransparent(definition), scroll: [u * definition[6], v * definition[6]]};
         }, 256);
         this.textures = new GroupCache(async id => {
             const definition = await this.definitions.get(id);
@@ -56,6 +56,8 @@ export class SpriteTextureLoader {
         }
         return {textures, textureScrolls};
     }
+
+    async getAverageHsl(id) { return (await this.definitions.get(id))?.averageHsl ?? 0; }
 
     getTexture(id) { return this.textures.get(id); }
 }

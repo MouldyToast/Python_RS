@@ -4,7 +4,7 @@ export class LocType {
     constructor(id) {
         this.id = id;
         this.sizeX = this.sizeY = 1;
-        this.seqId = this.transformVarbit = this.transformVarp = -1;
+        this.seqId = this.transformVarbit = this.transformVarp = this.mapSceneId = this.mapFunctionId = -1;
         this.seqRandomStart = true;
         this.clipped = true;
         this.clipType = 2;
@@ -89,7 +89,9 @@ export class LocType {
                 else b.offset += 4;
             }
         } else if ([69, 91, 95, 96].includes(op)) b.offset++;
-        else if ([61, 68, 82, 200].includes(op)) b.offset += 2;
+        else if (op === 68) this.mapSceneId = b.readUnsignedShort();
+        else if (op === 82) this.mapFunctionId = b.readUnsignedShort();
+        else if ([61, 200].includes(op)) b.offset += 2;
         else if (op === 78) b.offset += 4;
         else if (op === 93) b.offset += 6;
         else if (![17, 18, 23, 27, 73, 74, 90].includes(op)) {

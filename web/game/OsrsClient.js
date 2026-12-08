@@ -52,6 +52,8 @@ export const BACKPACK_INVENTORY_ID = 93;
 export const RESIZABLE_GAMEFRAME_GROUP_ID = 161;
 export const MOUSEOVER_COMPONENT = (RESIZABLE_GAMEFRAME_GROUP_ID << 16) | 37;
 export const SIDE_MENU_UID = (RESIZABLE_GAMEFRAME_GROUP_ID << 16) | 97;
+const MINIMAP_STATE = 6719;
+const TOPLEVEL_TEMP = 1021;
 const VARP_WILDERNESS_STATISTICS = 1105;
 const VARP_COM_MODE = 43;
 const VARP_LASTCASTSPELL = 108;
@@ -132,6 +134,8 @@ export class OsrsClient {
         this.widgetStats = new Map();
         this.widgetListenerErrors = new Set();
         this.nativeCombatMode = 0;
+        this.minimapZoom = 4;
+        this.minimapZoomEnabled = false;
         this.widgetPointer = undefined;
         this.menuActiveSimpleEntries = [];
         this.menuHoverSignature = "";
@@ -171,6 +175,15 @@ export class OsrsClient {
 
     setSceneryVars(vars) {
         this.varManager = VarManager.fromSceneryVars(vars);
+    }
+
+    setMinimapZoom(zoom) {
+        this.minimapZoom = Math.max(2, Math.min(8, zoom));
+        this.onWidgetRender?.();
+    }
+
+    applyMinimapWheelZoom(deltaY) {
+        this.setMinimapZoom((this.minimapZoom ?? 4) - Math.sign(deltaY) * 0.25);
     }
 
     async initCache(manifest, worker) {
@@ -213,6 +226,7 @@ export class OsrsClient {
 
     initCs2(factory, spriteCache) {
         const widgetManager = this.widgetManager = new WidgetManager(new WidgetLoader(factory.createIndex(3)));
+        widgetManager.compassSpriteId = this.graphicsDefaults?.compass ?? -1;
         this.clientScripts = new ClientScriptLoader(factory.createIndex(12));
         this.widgetTransmitProcessor = new WidgetTransmitProcessor(widgetManager,
             (...args) => this.runWidgetListener(...args));
@@ -242,6 +256,14 @@ export class OsrsClient {
             getWidgetPointer: () => this.widgetPointer,
             getMinMenuSnapshot: () => minMenuSnapshot(this),
             isMinMenuOpen: () => !!this.getOpenMenu?.(),
+            getCameraAngles: () => this.renderer?.getCameraAngles(),
+            setCameraAngles: (pitch, yaw) => this.renderer?.setCameraAngles(pitch, yaw),
+            getMinimapZoom: () => this.minimapZoom ?? 4,
+            setMinimapZoom: zoom => { if (this.minimapZoomEnabled) this.setMinimapZoom(zoom); },
+            setMinimapZoomable: enabled => {
+                this.minimapZoomEnabled = enabled;
+                this.setMinimapZoom(4);
+            },
             setShiftClickDrop: enabled => { this.clientState.shiftClickDrop = enabled; },
             countTextLines: (text, fontId, width) => countTextLines(text, fonts.get(fontId), width),
             measureParagraphWidth: (text, fontId, width) => measureParagraphWidth(text, fonts.get(fontId), width),
@@ -284,7 +306,10 @@ export class OsrsClient {
 
     createVarManager(loader) {
         const varManager = new VarManager(loader);
-        varManager.onVarpChange = id => this.widgetTransmitProcessor.recordVarpChange(id);
+        varManager.onVarpChange = id => {
+            this.widgetTransmitProcessor.recordVarpChange(id);
+            if (id === TOPLEVEL_TEMP) this.widgetManager?.setMinimapState(varManager.getVarbit(MINIMAP_STATE));
+        };
         return varManager;
     }
 
@@ -742,6 +767,7 @@ export class OsrsClient {
         if (type === "varp_reset") {
             return this.enqueueWidgetWork(() => {
                 this.nativeCombatMode = 0;
+                this.widgetManager?.setMinimapState(0);
                 this.clientState.shiftClickDrop = false;
                 this.cs2Vm?.varManager.resetVarps();
                 if (this.cs2Vm && this.widgetManager.rootInterface === RESIZABLE_GAMEFRAME_GROUP_ID) {
