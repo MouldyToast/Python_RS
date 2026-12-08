@@ -464,6 +464,8 @@ def if_close(session, bus=None):
     We have no coroutine system; clearing pending callbacks covers the
     same ground as cancelActiveCoroutine. Production tasks are also
     cancelled — they are the closest analogue to weak queues."""
+    if bus is not None:
+        bus.publish_unbound("dialog_close", session=session)
     _cancel_active_dialog(session)
     # weakQueueList.clear() — production tasks are our weak-queue analogue
     from api.skills.production_task import cancel_others

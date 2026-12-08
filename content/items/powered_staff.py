@@ -45,7 +45,7 @@ def take_plain(inv, obj_id, amount):
         amount -= take
 
 
-def refund_resources(inv, server, refunds):
+def refunds_fit(inv, refunds):
     """Check all stackable refunds before adding any of them."""
     stacks = {}
     for item in inv:
@@ -53,7 +53,11 @@ def refund_resources(inv, server, refunds):
             stacks.setdefault(item[0], item[1])
     if sum(obj_id not in stacks for obj_id, _ in refunds) > inv.free_space():
         return False
-    if any(stacks.get(obj_id, 0) + count > 0x7fffffff for obj_id, count in refunds):
+    return all(stacks.get(obj_id, 0) + count <= 0x7fffffff for obj_id, count in refunds)
+
+
+def refund_resources(inv, server, refunds):
+    if not refunds_fit(inv, refunds):
         return False
     for obj_id, count in refunds:
         inv_add(inv, server, obj_id, count)
@@ -64,7 +68,11 @@ class PoweredStaff(MagicWeapon):
     owns_attack_delay = True
     attack_range = 7
     attack_speed = 4
+    projectile = PROJECTILE
+    cast_sound = 178
     cast_height = 92
+    impact_sound = 1460
+    impact_at_landing = False
     impact_height = 92
     full_ids = ()
     warning_interval = 0
@@ -100,12 +108,23 @@ class PoweredStaff(MagicWeapon):
         left = remaining - 1
         updated = self.with_charges(staff, left)
         session.worn[WEARPOS_RIGHTHAND] = updated
+        self.charge_used(session)
         if updated[0] != staff[0]:
             after_equipment_change(self.server.combat_system.equip_ctx, session, preserve_special=True)
         if left == 0:
             mes(session, self.ran_out_message)
         elif self.warning_interval and left % self.warning_interval == 0:
             mes(session, f"Your {self.name} has {left:,} charges left.")
+
+    def charge_used(self, session):
+        pass
+
+    def base_max_hit(self, session):
+        return max(self.minimum_max_hit, session.stats[STAT_MAGIC][0] // 3 + self.max_hit_offset)
+
+    def hit_delay(self, distance, end):
+        # TSPS PoweredStaff.ticksFor plus CombatFactory's NPC processing tick.
+        return (end + 29) // 30 + 1
 
     def roll_accurate_hit(self, session, target, maximum):
         return self.manager.roll_staff_max_hit(session, target, maximum), False
@@ -126,34 +145,40 @@ class PoweredStaff(MagicWeapon):
         self.manager.set_next_attack_delay(state, tick, self.attack_speed)
         _play_player_anim(session, state, self.cast_animation, ANIM_PRIO_ATTACK)
         _send_player_spotanim(session, self.cast_graphic, height=self.cast_height)
-        self.send_sound(session, session.cur_x, session.cur_z, session.cur_level, 178)
-        end = proj_end_time(PROJECTILE, max(1, edge_distance(session, target)))
-        launch = create_projectile(session, target, PROJECTILE, spotanim=self.travel_graphic, end_time=end)
+        if self.cast_sound is not None:
+            self.send_sound(session, session.cur_x, session.cur_z, session.cur_level, self.cast_sound)
+        distance = edge_distance(session, target)
+        end = proj_end_time(self.projectile, max(1, distance))
+        launch = create_projectile(session, target, self.projectile, spotanim=self.travel_graphic, end_time=end)
         _broadcast_proj_anim(session, launch, target=target)
 
         accurate = self.manager.roll_staff_accuracy(session, target, attack.style)
         damage, proc = 0, False
         graphic, height = SPOT_FAILEDSPELL_IMPACT, SPOT_IMPACT_HEIGHT
         if accurate:
-            maximum = max(self.minimum_max_hit, session.stats[STAT_MAGIC][0] // 3 + self.max_hit_offset)
-            damage, proc = self.roll_accurate_hit(session, target, maximum)
+            damage, proc = self.roll_accurate_hit(session, target, self.base_max_hit(session))
             damage = min(target.hp, damage)
             graphic = self.proc_graphic if proc else self.impact_graphic
             height = self.cast_height if proc else self.impact_height
-        _send_npc_spotanim(session, target.index, graphic, height=height, delay=end)
-        self.send_sound(session, target.cur_x, target.cur_z, target.level,
-                        1460 if accurate else SYNTH_SPELLFAIL, end)
+        sound = self.impact_sound if accurate else SYNTH_SPELLFAIL
+        if not self.impact_at_landing:
+            _send_npc_spotanim(session, target.index, graphic, height=height, delay=end)
+            self.send_sound(session, target.cur_x, target.cur_z, target.level, sound, end)
         if accurate:
             award_xp = add_magic_defensive_xp if attack.style is MagicAttackStyle.Longrange else add_magic_xp
             award_xp(session, damage)
 
         def landed(caster, _state, npc, applied, landing_tick):
+            if self.impact_at_landing and caster.hp > 0 and npc.hp > 0:
+                _send_npc_spotanim(caster, npc.index, graphic, height=height)
+                for observer in _observers_of(npc.cur_x, npc.cur_z, npc.level):
+                    _send_sound_area_to(observer, sound, npc.cur_x, npc.cur_z, npc.level,
+                                        range_tiles=10, drop_off=0)
             if accurate and caster.hp > 0:
                 self.on_hit_landed(caster, npc, applied, landing_tick, proc)
 
-        # TSPS PoweredStaff.ticksFor plus CombatFactory's NPC processing tick.
         self.manager.queue_magic_hit(
-            session, state, target, damage, end, (end + 29) // 30 + 1, tick=tick,
+            session, state, target, damage, end, self.hit_delay(distance, end), tick=tick,
             on_land=landed, target_life=(target, target.spawn_generation), splash=not accurate,
         )
         return self.manager.continue_combat(session)

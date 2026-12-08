@@ -168,6 +168,13 @@ def equip_from_inv(ctx, session, inv_slot):
         _msg(session, "You can't wear that.")
         return
 
+    bus = getattr(ctx.server, "bus", None)
+    if bus is not None:
+        result = {"allow": True}
+        bus.publish("can_equip", obj_id, session=session, item=obj, result=result)
+        if not result["allow"]:
+            return
+
     # conflict slots to clear (rsmod: wearpos2/3 unless client-only;
     # + RightHand when equipping to LeftHand over a 2h weapon)
     unequip_wearpos = []

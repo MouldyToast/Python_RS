@@ -11,6 +11,7 @@ from api.parsers.entity_defs import _parse_config_dump
 from api.stats.stats import STAT_MAGIC
 from content.items.sanguinesti_staff import SanguinestiStaffPlugin
 from content.items.trident import TridentPlugin
+from content.items.warped_sceptre import CHARGED, UNCHARGED, WarpedSceptrePlugin
 from engine.events.event_bus import EventBus
 from engine.game.inv import _get_inv
 from engine.game.item import item_meta, item_stack
@@ -26,6 +27,7 @@ class PoweredStaffTests(unittest.TestCase):
         self.registry = WeaponRegistry()
         self.manager = Mock(roll_staff_accuracy=Mock(return_value=True),
                             roll_staff_max_hit=Mock(return_value=10),
+                            calculate_staff_max_hit=Mock(return_value=24),
                             continue_combat=Mock(return_value=True))
         self.server = SimpleNamespace(
             weapon_repo=WeaponRepository(self.registry), weapon_registry=self.registry,
@@ -34,10 +36,11 @@ class PoweredStaffTests(unittest.TestCase):
         self.bus = EventBus()
         TridentPlugin().startup(self.bus, self.server)
         SanguinestiStaffPlugin().startup(self.bus, self.server)
+        WarpedSceptrePlugin().startup(self.bus, self.server)
         self.player = SimpleNamespace(
             combat=CombatState(), worn=[None] * 14, invs={}, hp=80,
             stats={STAT_MAGIC: (99, 0)}, player_index=1, cur_x=3210, cur_z=3200, cur_level=0,
-            varps=Mock(get_varp=lambda key: 3 if key == 43 else 0, get_varbit=Mock(return_value=1)),
+            varps=Mock(flush_changed=lambda: (), get_varp=lambda key: 3 if key == 43 else 0, get_varbit=Mock(return_value=1)),
         )
         self.target = SimpleNamespace(
             cur_x=3201, cur_z=3200, size=3, level=0, index=7,
@@ -104,6 +107,45 @@ class PoweredStaffTests(unittest.TestCase):
             self.assertEqual(player.worn[3], (25733, 1))
             self.assertFalse(self.swing())
             self.assertIn("no charges", message.call_args.args[1])
+            self.manager.queue_magic_hit.assert_called_once()
+
+    def test_warped_last_charge_keeps_cast_and_uses_magic_hit_delay(self):
+        player = self.player
+        player.worn[3] = item_stack(CHARGED, 1, {"warped-sceptre": 1})
+        self.assertEqual(_player_attack_mode(self.equipment, {}, player, player.combat, self.registry),
+                         ("magic", 9))
+        module = "content.items.powered_staff."
+        with (patch(module + "after_equipment_change"),
+              patch(module + "_play_player_anim") as animate,
+              patch(module + "_send_player_spotanim") as start,
+              patch(module + "_broadcast_proj_anim") as flight,
+              patch(module + "_send_npc_spotanim") as impact,
+              patch(module + "_synth_sound") as synth,
+              patch(module + "add_magic_defensive_xp"),
+              patch(module + "mes"),
+              patch("content.items.warped_sceptre.randint", return_value=0) as roll):
+            self.assertTrue(self.swing())
+            self.assertEqual(player.worn[3], (UNCHARGED, 1))
+            player.varps.set_varbit.assert_called_once_with(16155, 0)
+            self.manager.calculate_staff_max_hit.assert_called_once_with(player, self.target, 24)
+            roll.assert_called_once_with(0, 24)
+            self.manager.set_next_attack_delay.assert_called_once_with(player.combat, 100, 4)
+            self.assertEqual(animate.call_args.args[2], 10500)
+            start.assert_called_once_with(player, 2567, height=100)
+            shot = flight.call_args.args[1]
+            self.assertEqual(
+                (shot.spotanim, shot.start_time, shot.end_time, shot.start_height, shot.end_height,
+                 shot.angle, shot.progress, shot.source_index, shot.end_coord),
+                (2569, 51, 116, 172, 124, 16, 64, 0, (0, 3202, 3201)),
+            )
+            impact.assert_not_called()
+            synth.assert_not_called()
+            queued = self.manager.queue_magic_hit.call_args
+            self.assertEqual(queued.args[-3:], (1, 116, 3))
+            self.assertEqual(queued.kwargs["target_life"], (self.target, 4))
+            queued.kwargs["on_land"](player, player.combat, self.target, 1, 103)
+            impact.assert_called_once_with(player, 7, 2568, height=0)
+            self.assertFalse(self.swing())
             self.manager.queue_magic_hit.assert_called_once()
 
     def test_seas_charge_and_refund_keep_coins_spent_and_preserve_metadata(self):
