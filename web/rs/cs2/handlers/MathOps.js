@@ -4,6 +4,10 @@ const isIntBit = bit => bit >= 0 && bit < 32;
 
 
 export function registerMathOps(handlers) {
+    handlers.set(Opcodes.POW, ctx => {
+        const [base, exponent] = ctx.takeInts(2);
+        ctx.pushInt(base ? Math.max(-2147483648, Math.min(2147483647, Math.pow(base, exponent))) : 0);
+    });
     handlers.set(Opcodes.ADD, (ctx) => {
         const b = ctx.intStack[--ctx.intStackSize];
         const a = ctx.intStack[--ctx.intStackSize];

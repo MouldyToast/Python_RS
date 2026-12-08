@@ -59,6 +59,8 @@ ASSETS = {
     "/network/packet/ServerBinaryDecoder.js": ("network/packet/ServerBinaryDecoder.js", "text/javascript; charset=utf-8"),
     "/game/widgets/input/widgetPrimaryAction.js": ("game/widgets/input/widgetPrimaryAction.js", "text/javascript; charset=utf-8"),
     "/widgets/gl/choose-option.js": ("widgets/gl/choose-option.js", "text/javascript; charset=utf-8"),
+    "/rs/cs2/SocialSort.js": ("rs/cs2/SocialSort.js", "text/javascript; charset=utf-8"),
+    "/rs/cs2/StringCollation.js": ("rs/cs2/StringCollation.js", "text/javascript; charset=utf-8"),
     "/rs/cs2/ChatHistory.js": ("rs/cs2/ChatHistory.js", "text/javascript; charset=utf-8"),
     "/network/serverConnection/handlers/inboundUi.js": ("network/serverConnection/handlers/inboundUi.js", "text/javascript; charset=utf-8"),
     "/widgets/gl/chatbox.js": ("widgets/gl/chatbox.js", "text/javascript; charset=utf-8"),
@@ -96,6 +98,8 @@ ASSETS = {
     "/rs/cs2/Cs2Vm.js": ("rs/cs2/Cs2Vm.js", "text/javascript; charset=utf-8"),
     "/rs/cs2/Opcodes.js": ("rs/cs2/Opcodes.js", "text/javascript; charset=utf-8"),
     "/rs/cs2/handlers/ChatOps.js": ("rs/cs2/handlers/ChatOps.js", "text/javascript; charset=utf-8"),
+    "/rs/cs2/handlers/ClanOps.js": ("rs/cs2/handlers/ClanOps.js", "text/javascript; charset=utf-8"),
+    "/rs/cs2/handlers/SocialOps.js": ("rs/cs2/handlers/SocialOps.js", "text/javascript; charset=utf-8"),
     "/rs/cs2/handlers/ClientOps.js": ("rs/cs2/handlers/ClientOps.js", "text/javascript; charset=utf-8"),
     "/rs/cs2/handlers/ConfigOps.js": ("rs/cs2/handlers/ConfigOps.js", "text/javascript; charset=utf-8"),
     "/rs/cs2/handlers/CoreOps.js": ("rs/cs2/handlers/CoreOps.js", "text/javascript; charset=utf-8"),
@@ -499,6 +503,8 @@ _SCENERY_PACKET_TYPES = {
 
 _UI_PACKET_TYPES = {
     ServerProt.MESSAGE_GAME[0]: "message_game",
+    ServerProt.CHAT_FILTER_SETTINGS[0]: "chat_filter_settings",
+    ServerProt.CHAT_FILTER_SETTINGS_PRIVATECHAT[0]: "chat_filter_private",
     ServerProt.IF_OPENTOP[0]: "if_open_top",
     ServerProt.IF_OPENSUB[0]: "if_open_sub",
     ServerProt.IF_CLOSESUB[0]: "if_close_sub",

@@ -1,9 +1,37 @@
 // Adapted from TSPS 50f1ef12f. See web/LICENSE-cache-model-reader.
+import { compareStringsOsrs } from "../StringCollation.js";
 import { Opcodes } from "../Opcodes.js";
 const operandText = value => value === null ? "null" : value ?? "";
 
 
 export function registerStringOps(handlers) {
+    handlers.set(Opcodes.SUBSTRING, ctx => {
+        const [start, end] = ctx.takeInts(2);
+        const text = ctx.popString();
+        if (typeof text !== "string" || start < 0 || end > text.length || start > end) throw new Error("Invalid substring bounds");
+        ctx.pushString(text.substring(start, end));
+    });
+    handlers.set(Opcodes.APPEND_CHAR, ctx => ctx.pushString(operandText(ctx.popString()) + String.fromCharCode(ctx.popInt())));
+    handlers.set(Opcodes.TEXT_SWITCH, ctx => {
+        const second = ctx.popString(), first = ctx.popString();
+        ctx.pushString(ctx.popInt() === 1 ? first : second);
+    });
+    handlers.set(Opcodes.COMPARE, ctx => {
+        const right = ctx.popString() ?? "";
+        ctx.pushInt(Math.sign(compareStringsOsrs(ctx.popString() ?? "", right)));
+    });
+    handlers.set(Opcodes.APPEND, ctx => {
+        const right = operandText(ctx.popString());
+        ctx.pushString(operandText(ctx.popString()) + right);
+    });
+    handlers.set(Opcodes.LOWERCASE, ctx => ctx.pushString((ctx.popString() ?? "").toLowerCase()));
+    handlers.set(Opcodes.REMOVETAGS, ctx => ctx.pushString((ctx.popString() ?? "").replace(/<[^>]*>/g, "")));
+    handlers.set(Opcodes.ESCAPE, ctx => ctx.pushString((ctx.popString() ?? "").replace(/[<>@]/g,
+        ch => ({"<": "<lt>", ">": "<gt>", "@": "<at>"})[ch])));
+    handlers.set(Opcodes.STRING_INDEXOF_STRING, ctx => {
+        const needle = ctx.popString() ?? "";
+        ctx.pushInt((ctx.popString() ?? "").indexOf(needle, ctx.popInt()));
+    });
     handlers.set(Opcodes.PARAHEIGHT, ctx => {
         const fontId = ctx.popInt(), width = ctx.popInt();
         const text = ctx.popString();

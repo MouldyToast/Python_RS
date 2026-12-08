@@ -41,3 +41,57 @@ assert.equal(vm.popInt(), latest);
 """
         subprocess.run(["node", "--input-type=module", "-e", script, json.dumps(scripts)],
                        cwd=Path(__file__).resolve().parents[1], check=True)
+
+    def test_chatbox_init_and_rebuild_from_cache(self):
+        from playwright.sync_api import sync_playwright
+        from tools.profile_terrain_draw import cache_server
+
+        cache = Path(os.environ["PYTHON_RS_CACHE_2777"])
+        with cache_server(cache) as port, sync_playwright() as playwright:
+            browser = playwright.chromium.launch(
+                executable_path=os.environ.get("PYTHON_RS_CHROMIUM"),
+                args=["--no-sandbox", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
+            )
+            try:
+                page = browser.new_page()
+                page.goto(f"http://127.0.0.1:{port}/")
+                result = page.evaluate("""async () => {
+                    const { OsrsClient } = await import("/game/OsrsClient.js");
+                    const manifest = await (await fetch("/scene/manifest.json")).json();
+                    const client = new OsrsClient();
+                    client.localPlayerName = "Local player";
+                    await client.initCache(manifest, {initCache() {}, queueLoad() {}});
+                    let cycle = 100;
+                    client.cs2Vm.context.getClientClock = () => cycle;
+                    const manager = client.widgetManager;
+                    manager.resize(1000, 640);
+                    await client.handleWidgetPayload({action:"set_root", groupId:161});
+                    client.cs2Vm.varManager.setVarbit(4608, 1);
+                    await client.handleWidgetPayload({action:"open_sub", targetUid:(161 << 16) | 96, groupId:162, mode:1});
+                    await client.handleWidgetPayload({action:"open_sub", targetUid:(161 << 16) | 93, groupId:163, mode:1});
+                    client.stopClientTickLoop();
+
+                    const chatbox = manager.getWidgetByUid(162 << 16);
+                    const area = manager.getWidgetByUid((162 << 16) | 59);
+                    const findText = phrase => area.children.find(widget => !widget.hidden && widget.text?.includes(phrase));
+                    cycle++;
+                    await client.applyServerPacket({type:"message_game", bytes:btoa("\\0\\0It's a Tree.\\0")});
+                    client.addGameMessage("A public message", 2, "Other player");
+                    await client.widgetTransmitProcessor.processWidgetTransmits();
+                    cycle++;
+                    await client.widgetTransmitProcessor.processWidgetTimers();
+                    return {
+                        chatTransmit: chatbox.onChatTransmit,
+                        friendTransmit: chatbox.onFriendTransmit,
+                        clanTransmit: !!chatbox.onClanTransmit,
+                        examineFont: findText("It's a Tree.")?.fontId,
+                        publicLine: !!findText("A public message"),
+                        pmMounted: manager.interfaceParents.get((161 << 16) | 93)?.group,
+                    };
+                }""")
+                self.assertEqual(result, {
+                    "chatTransmit": [663], "friendTransmit": [663], "clanTransmit": True,
+                    "examineFont": 495, "publicLine": True, "pmMounted": 163,
+                })
+            finally:
+                browser.close()

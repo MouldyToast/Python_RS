@@ -1,6 +1,6 @@
 import { handleInboundUi } from "../network/serverConnection/handlers/inboundUi.js";
 import { ChatHistoryStore } from "../rs/cs2/ChatHistory.js";
-import { CHATBOX_GROUP_ID, CHATBOX_PANE } from "../widgets/gl/chatbox.js";
+import { CHATBOX_GROUP_ID, CHATBOX_PANE, PM_CHAT_GROUP_ID, PM_CHAT_PANE } from "../widgets/gl/chatbox.js";
 import { handleInboundWorld } from "../network/serverConnection/handlers/inboundWorld.js";
 import { sendInventoryUseOn } from "../network/serverConnection/outgoing/inventoryChat.js";
 import { VARBIT_COMBATLEVEL_TRANSMIT, VARC_COMBAT_LEVEL } from "../common/vars.js";
@@ -126,7 +126,10 @@ export class OsrsClient {
         this.nativeCombatMode = 0;
         this.widgetPointer = undefined;
         this.widgetTransmitProcessor?.clear();
-        if (this.cs2Vm) this.cs2Vm.context.varManager = this.createVarManager(this.cs2Types?.varBitTypeLoader);
+        if (this.cs2Vm) {
+            Object.assign(this.cs2Vm.context, {publicChatMode: 0, privateChatMode: 0, tradeChatMode: 0, messageFilter: ""});
+            this.cs2Vm.context.varManager = this.createVarManager(this.cs2Types?.varBitTypeLoader);
+        }
     }
 
     getSpriteCache(manifest) {
@@ -210,6 +213,7 @@ export class OsrsClient {
             getInventorySize: id => this.widgetInventorySizes.get(id),
             getStat: id => this.widgetStats.get(id),
             getChatHistory: () => this.chatHistory,
+            getLocalPlayerName: () => this.localPlayerName,
             getPlayerPosition: this.getPlayerPosition,
             getWidgetPointer: () => this.widgetPointer,
             setShiftClickDrop: enabled => { this.clientState.shiftClickDrop = enabled; },
@@ -227,12 +231,13 @@ export class OsrsClient {
             if (!scriptIds.length) return new Map();
             const [, scripts] = await Promise.all([this.prepareCs2Types(), this.clientScripts.loadScriptTree(scriptIds)]);
             const groupId = widgets.values().next().value?.groupId;
-            if (groupId === COMBAT_OPTIONS_GROUP_ID || groupId === AUTOCAST_GROUP_ID) {
+            if (groupId === COMBAT_OPTIONS_GROUP_ID || groupId === AUTOCAST_GROUP_ID ||
+                groupId === CHATBOX_GROUP_ID || groupId === PM_CHAT_GROUP_ID) {
                 if (groupId === COMBAT_OPTIONS_GROUP_ID) this.cs2Vm.context.dbRepository = await factory.getDbRepository();
                 if (!spriteCache) return scripts;
                 const ids = new Set([...widgets.values()].map(widget => widget.fontId).filter(id => id >= 0));
                 // The mouseover scripts also measure p11_full and p12_full.
-                ids.add(494).add(495);
+                ids.add(494).add(495).add(496);
                 await Promise.all([...ids].map(async id => {
                     if (fonts.has(id)) return;
                     const font = await BitmapFont.tryLoad(spriteCache, id);
@@ -384,7 +389,14 @@ export class OsrsClient {
         }
         if (payload.action === "open_sub") {
             if (payload.targetUid === CHATBOX_PANE && payload.groupId === CHATBOX_GROUP_ID) {
-                await manager.openSubInterface(payload.targetUid, payload.groupId, payload.mode, false);
+                // chatbox_init can rebuild pm_chat before its native mount arrives.
+                await manager.loadGroupForCs2Lookup(PM_CHAT_GROUP_ID);
+                const group = await manager.openSubInterface(payload.targetUid, payload.groupId, payload.mode);
+                if (group) this.startClientTickLoop();
+                return;
+            }
+            if (payload.targetUid === PM_CHAT_PANE && payload.groupId === PM_CHAT_GROUP_ID) {
+                await manager.openSubInterface(payload.targetUid, payload.groupId, payload.mode);
                 return;
             }
             const combatPane = payload.targetUid === COMBAT_OPTIONS_PANE &&
@@ -589,6 +601,12 @@ export class OsrsClient {
             if ((x >> 3) === (zone.x >> 3) && (y >> 3) === (zone.y >> 3)) this.locOpFlags.delete(key);
         }
         this.worldRenderer?.clearLocUpdates(zone);
+    }
+
+    applyChatFilter(modes) {
+        if (!this.cs2Vm) return;
+        Object.assign(this.cs2Vm.context, modes);
+        this.widgetTransmitProcessor.markChatTransmit();
     }
 
     addGameMessage(text, type = 0, from = "") {

@@ -1,6 +1,6 @@
 // Widget overlay lifecycle adapted from TSPS. See web/LICENSE-cache-model-reader.
 import { renderWidgetTreeGL } from "../../widgets/gl/widgetsGl/renderWidgetTree.js";
-import { drawGameMessages } from "../../widgets/gl/chatbox.js";
+import { CHATBOX_GROUP_ID, CHATBOX_PANE, PM_CHAT_PANE } from "../../widgets/gl/chatbox.js";
 import { drawWidgetMenu } from "../../widgets/gl/choose-option.js";
 import { COMBAT_OPTIONS_PANE, COMBAT_OPTIONS_STONE, INVENTORY_PANE, INVENTORY_STONE, WELCOME_SCREEN_GROUP_ID } from "../../game/OsrsClient.js";
 
@@ -97,7 +97,14 @@ export class WidgetsOverlay {
                     this.canvas.dataset.activeGroup = group;
                 }
             }
-            drawGameMessages(this.renderer, manager, this.textures, this.client.chatHistory, options.clip);
+            draw(CHATBOX_PANE, false);
+            draw(PM_CHAT_PANE, false);
+            for (const {widget, x0, y0, x1, y1} of hitRects) {
+                if (widget.groupId === CHATBOX_GROUP_ID && widget.noClickThrough) {
+                    const w = x1 - x0, h = y1 - y0;
+                    paths.push(`M${x0} ${y0}h${w}v${h}h-${w}z`);
+                }
+            }
             if (this.menu) {
                 const {widget, itemId, x, y, width, height} = this.menu;
                 if (widget && (manager.getWidgetByUid(widget.uid) !== widget || manager.isEffectivelyHidden(widget.uid) ||

@@ -1,5 +1,7 @@
 // Adapted from TSPS 50f1ef12f. See web/LICENSE-cache-model-reader.
 import { registerChatOps } from "./ChatOps.js";
+import { registerClanOps } from "./ClanOps.js";
+import { registerSocialOps } from "./SocialOps.js";
 import { registerClientOps } from "./ClientOps.js";
 import { registerConfigOps } from "./ConfigOps.js";
 import { registerCoreOps } from "./CoreOps.js";
@@ -20,6 +22,8 @@ export function createOpcodeHandlers() {
     registerDbOps(handlers);
     registerClientOps(handlers);
     registerChatOps(handlers);
+    registerClanOps(handlers);
+    registerSocialOps(handlers);
     registerWidgetOps(handlers);
     registerWidgetEventOps(handlers);
     return handlers;

@@ -181,6 +181,14 @@ function decodeMessageGame(bytes) {
 }
 
 export function decodeServerPacket(type, bytes, context) {
+    if (type === "chat_filter_settings") {
+        requireLength(bytes, 2);
+        return {type: "chat_filter_settings", payload: {publicChatMode: (-bytes[0]) & 255, tradeChatMode: bytes[1]}};
+    }
+    if (type === "chat_filter_private") {
+        requireLength(bytes, 1);
+        return {type: "chat_filter_settings", payload: {privateChatMode: bytes[0]}};
+    }
     if (type === "message_game") return {type, payload: decodeMessageGame(bytes)};
     const scenery = decodeScenery(type, bytes, context);
     if (scenery) return scenery;

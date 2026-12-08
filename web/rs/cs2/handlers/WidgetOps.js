@@ -57,6 +57,28 @@ function setProperty(ctx, widget, name, value) {
     }
 }
 
+function setScrollPosition(ctx, widget) {
+    const [x, y] = ctx.takeInts(2);
+    if (!widget) return;
+    ctx.widgetManager.ensureLayout();
+    setProperty(ctx, widget, "scrollX", Math.max(0, Math.min(x, (widget.scrollWidth ?? 0) - (widget.width ?? 0))));
+    setProperty(ctx, widget, "scrollY", Math.max(0, Math.min(y, (widget.scrollHeight ?? 0) - (widget.height ?? 0))));
+}
+
+function setScrollSize(ctx, widget) {
+    const [width, height] = ctx.takeInts(2);
+    if (!widget) return;
+    Object.assign(widget, {scrollWidth: width, scrollHeight: height});
+    ctx.widgetManager.invalidateWidgetLayout(widget);
+}
+
+function setTextAlignment(ctx, widget) {
+    const [xTextAlignment, yTextAlignment, lineHeight] = ctx.takeInts(3);
+    if (!widget) return;
+    Object.assign(widget, {xTextAlignment, yTextAlignment, lineHeight});
+    ctx.widgetManager.invalidateWidgetRender(widget);
+}
+
 function getLayout(ctx, widget, property) {
     ctx.widgetManager.ensureLayout();
     return widget?.[property] ?? 0;
@@ -124,13 +146,13 @@ export function registerWidgetOps(handlers) {
     handlers.set(Opcodes.CC_SETTEXTSHADOW, (ctx, intOp) => {
         setProperty(ctx, getTargetWidget(ctx, intOp), "textShadowed", ctx.popInt() === 1);
     });
-    handlers.set(Opcodes.CC_SETTEXTALIGN, (ctx, intOp) => {
-        const [xTextAlignment, yTextAlignment, lineHeight] = ctx.takeInts(3);
-        const widget = getTargetWidget(ctx, intOp);
-        if (!widget) return;
-        Object.assign(widget, {xTextAlignment, yTextAlignment, lineHeight});
-        ctx.widgetManager.invalidateWidgetRender(widget);
-    });
+    handlers.set(Opcodes.CC_SETTEXTALIGN, (ctx, intOp) => setTextAlignment(ctx, getTargetWidget(ctx, intOp)));
+    handlers.set(Opcodes.IF_SETTEXTALIGN, ctx => setTextAlignment(ctx, getWidgetFromStack(ctx)));
+    handlers.set(Opcodes.IF_SETTEXTFONT, ctx => setProperty(ctx, getWidgetFromStack(ctx), "fontId", ctx.popInt()));
+    handlers.set(Opcodes.IF_SETTEXTSHADOW, ctx => setProperty(ctx, getWidgetFromStack(ctx), "textShadowed", ctx.popInt() === 1));
+    handlers.set(Opcodes.IF_SETTARGETVERB, ctx => setProperty(ctx, getWidgetFromStack(ctx), "targetVerb", ctx.popString()));
+    handlers.set(Opcodes.IF_SETGRAPHICSHADOW, ctx => setProperty(ctx, getWidgetFromStack(ctx), "graphicShadow", ctx.popInt()));
+    handlers.set(Opcodes.IF_SETTRANS, ctx => setProperty(ctx, getWidgetFromStack(ctx), "transparency", ctx.popInt()));
     handlers.set(Opcodes.CC_FIND, (ctx, intOp) => {
         const [uid, childIndex] = ctx.takeInts(2);
         const parent = ctx.widgetManager.getWidgetByUid(uid);
@@ -178,10 +200,24 @@ export function registerWidgetOps(handlers) {
     handlers.set(Opcodes.IF_SETHIDE, ctx => setHidden(ctx, getWidgetFromStack(ctx)));
 
     handlers.set(Opcodes.IF_GETHIDE, ctx => ctx.pushInt(getWidgetFromStack(ctx)?.hidden ? 1 : 0));
+    for (const [opcode, property] of [
+        [Opcodes.IF_GETSCROLLX, "scrollX"], [Opcodes.IF_GETSCROLLY, "scrollY"],
+        [Opcodes.IF_GETSCROLLWIDTH, "scrollWidth"], [Opcodes.IF_GETSCROLLHEIGHT, "scrollHeight"],
+    ]) handlers.set(opcode, ctx => ctx.pushInt(getLayout(ctx, getWidgetFromStack(ctx), property)));
+    handlers.set(Opcodes.IF_GETTEXT, ctx => ctx.pushString(getWidgetFromStack(ctx)?.text ?? ""));
+    handlers.set(Opcodes.IF_SETCOLOUR, ctx => setWidgetColor(ctx, getWidgetFromStack(ctx)));
+    handlers.set(Opcodes.CC_SETSCROLLSIZE, (ctx, intOp) => setScrollSize(ctx, getTargetWidget(ctx, intOp)));
+    handlers.set(Opcodes.IF_SETSCROLLSIZE, ctx => setScrollSize(ctx, getWidgetFromStack(ctx)));
+    handlers.set(Opcodes.CC_SETNOSCROLLTHROUGH, (ctx, intOp) =>
+        setProperty(ctx, getTargetWidget(ctx, intOp), "noScrollThrough", ctx.popInt() === 1));
+    handlers.set(Opcodes.IF_SETNOSCROLLTHROUGH, ctx =>
+        setProperty(ctx, getWidgetFromStack(ctx), "noScrollThrough", ctx.popInt() === 1));
     handlers.set(Opcodes.IF_GETX, ctx => ctx.pushInt(getLayout(ctx, getWidgetFromStack(ctx), "x")));
     handlers.set(Opcodes.IF_GETY, ctx => ctx.pushInt(getLayout(ctx, getWidgetFromStack(ctx), "y")));
     handlers.set(Opcodes.IF_GETWIDTH, ctx => ctx.pushInt(getLayout(ctx, getWidgetFromStack(ctx), "width")));
     handlers.set(Opcodes.IF_GETHEIGHT, ctx => ctx.pushInt(getLayout(ctx, getWidgetFromStack(ctx), "height")));
+    handlers.set(Opcodes.CC_GETX, (ctx, intOp) => ctx.pushInt(getLayout(ctx, getTargetWidget(ctx, intOp), "x")));
+    handlers.set(Opcodes.CC_GETY, (ctx, intOp) => ctx.pushInt(getLayout(ctx, getTargetWidget(ctx, intOp), "y")));
     handlers.set(Opcodes.CC_GETWIDTH, (ctx, intOp) => ctx.pushInt(getLayout(ctx, getTargetWidget(ctx, intOp), "width")));
     handlers.set(Opcodes.CC_GETHEIGHT, (ctx, intOp) => ctx.pushInt(getLayout(ctx, getTargetWidget(ctx, intOp), "height")));
     handlers.set(Opcodes.IF_GETLAYER, ctx => ctx.pushInt(getWidgetFromStack(ctx)?.parentUid ?? -1));
@@ -196,6 +232,15 @@ export function registerWidgetOps(handlers) {
         ctx.pushInt(widget ? widget.modelZoom ?? 100 : 0);
     });
     handlers.set(Opcodes.IF_GETTOP, ctx => ctx.pushInt(ctx.widgetManager.rootInterface));
+    handlers.set(Opcodes.IF_PARAM, ctx => {
+        const [paramId, uid, childIndex] = ctx.takeInts(3);
+        const parent = ctx.widgetManager.getWidgetByUid(uid);
+        const widget = childIndex === -1 ? parent : parent?.children?.[childIndex];
+        if (!widget) throw new Error(`Missing widget ${uid}:${childIndex} for IF_PARAM`);
+        const value = getWidgetParamValue(ctx, widget, paramId);
+        if (typeof value === "string") ctx.pushString(value);
+        else ctx.pushInt(value);
+    });
     handlers.set(Opcodes.IF_HASSUB, ctx => ctx.pushInt(ctx.widgetManager.interfaceParents.has(ctx.popInt()) ? 1 : 0));
 
     handlers.set(Opcodes.IF_SETTEXT, ctx => setProperty(ctx, getWidgetFromStack(ctx), "text", ctx.popString()));
@@ -248,6 +293,25 @@ export function registerWidgetOps(handlers) {
             setProperty(ctx, getTargetWidget(ctx, intOp), "targetPriority", priority === -1 ? 4 : priority - 1);
         }
     });
+    handlers.set(Opcodes.CC_SETDRAGGABLE, (ctx, intOp) => {
+        const [parentUid, childIndex] = ctx.takeInts(2);
+        const widget = getTargetWidget(ctx, intOp);
+        const parent = ctx.widgetManager.getWidgetByUid(parentUid);
+        if (widget) {
+            widget.isDraggable = true;
+            widget.dragRenderArea = parent?.children?.[childIndex] ?? parent;
+        }
+    });
+    handlers.set(Opcodes.CC_SETDRAGGABLEBEHAVIOR, (ctx, intOp) => {
+        const widget = getTargetWidget(ctx, intOp), behavior = ctx.popInt();
+        if (widget) {
+            widget.dragRenderBehaviour = behavior;
+            widget.isScrollBar = behavior === 1;
+        }
+    });
+    handlers.set(Opcodes.CC_SETSCROLLPOS, (ctx, intOp) => setScrollPosition(ctx, getTargetWidget(ctx, intOp)));
+    handlers.set(Opcodes.IF_SETSCROLLPOS, ctx => setScrollPosition(ctx, getWidgetFromStack(ctx)));
+    handlers.set(Opcodes.IF_SETOPBASE, ctx => setProperty(ctx, getWidgetFromStack(ctx), "opBase", ctx.popString()));
     handlers.set(Opcodes.CC_SETOPBASE, (ctx, intOp) =>
         setProperty(ctx, getTargetWidget(ctx, intOp), "opBase", ctx.popString()));
     handlers.set(Opcodes.CC_SETTARGETVERB, (ctx, intOp) =>

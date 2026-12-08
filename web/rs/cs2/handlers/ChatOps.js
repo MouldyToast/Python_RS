@@ -1,4 +1,5 @@
 // The revision 243 chatbox consumes four integers and four strings per history lookup.
+import { listHasPlayer } from "../SocialSort.js";
 import { Opcodes } from "../Opcodes.js";
 
 function pushHistory(ctx, identifier, message) {
@@ -7,12 +8,24 @@ function pushHistory(ctx, identifier, message) {
     ctx.pushString(message?.sender ?? "");
     ctx.pushString(message?.prefix ?? "");
     ctx.pushString(message?.text ?? "");
-    ctx.pushInt(0); // Friend and ignore lists are not populated in the browser.
+    const sender = message?.sender;
+    const {friendList, ignoreList} = ctx.context;
+    const senderStatus = listHasPlayer(friendList, sender) ? 1 : listHasPlayer(ignoreList, sender) ? 2 : 0;
+    ctx.pushInt(senderStatus);
     ctx.pushString(""); // Timestamp display defaults to off.
     ctx.pushInt(message ? Math.floor(message.timestamp / 1000) : 0);
 }
 
 export function registerChatOps(handlers) {
+    handlers.set(Opcodes.CHAT_GETTIMESTAMPS, ctx => ctx.pushInt(ctx.context.chatTimestampMode ?? 0));
+    handlers.set(Opcodes.CHAT_PLAYERNAME, ctx => ctx.pushString(ctx.context.getLocalPlayerName?.() ?? ""));
+    handlers.set(Opcodes.CHAT_SETMESSAGEFILTER, ctx => {
+        ctx.context.messageFilter = ctx.popString().toLowerCase().trim();
+    });
+    handlers.set(Opcodes.CHAT_GETMESSAGEFILTER, ctx => ctx.pushString(ctx.context.messageFilter ?? ""));
+    handlers.set(Opcodes.CHAT_GETFILTER_PUBLIC, ctx => ctx.pushInt(ctx.context.publicChatMode ?? 0));
+    handlers.set(Opcodes.CHAT_GETFILTER_PRIVATE, ctx => ctx.pushInt(ctx.context.privateChatMode ?? 0));
+    handlers.set(Opcodes.CHAT_GETFILTER_TRADE, ctx => ctx.pushInt(ctx.context.tradeChatMode ?? 0));
     const historyByTypeAndLine = ctx => {
         const [type, line] = ctx.takeInts(2);
         const message = ctx.context.getChatHistory?.()?.getFullByTypeAndLine(type, line);

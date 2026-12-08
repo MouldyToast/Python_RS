@@ -5,7 +5,14 @@ const getTargetWidget = (ctx, intOp) => intOp === 1 ? ctx.dotWidget : ctx.active
 
 export function registerWidgetEventOps(handlers) {
     for (const [opcode, event] of [
+        [Opcodes.CC_SETONKEY, "onKey"],
+        [Opcodes.CC_SETONFRIENDTRANSMIT, "onFriendTransmit"],
+        [Opcodes.CC_SETONCLANTRANSMIT, "onClanTransmit"],
+        [Opcodes.CC_SETONCLANSETTINGSTRANSMIT, "onClanSettingsTransmit"],
+        [Opcodes.CC_SETONMISCTRANSMIT, "onMiscTransmit"],
         [Opcodes.CC_SETONCHATTRANSMIT, "onChatTransmit"],
+        [Opcodes.CC_SETONHOLD, "onHold"],
+        [Opcodes.CC_SETONSCROLLWHEEL, "onScroll"],
         [Opcodes.CC_SETONDRAG, "onDrag"],
         [Opcodes.CC_SETONDRAGCOMPLETE, "onDragComplete"],
         [Opcodes.CC_SETONMOUSEREPEAT, "onMouseRepeat"],
@@ -14,6 +21,11 @@ export function registerWidgetEventOps(handlers) {
     ]) {
         handlers.set(opcode, (ctx, intOp) => ctx.setEventHandler(getTargetWidget(ctx, intOp), event));
     }
+    handlers.set(Opcodes.IF_SETONKEY, ctx => ctx.setEventHandlerByUid("onKey"));
+    handlers.set(Opcodes.IF_SETONFRIENDTRANSMIT, ctx => ctx.setEventHandlerByUid("onFriendTransmit"));
+    handlers.set(Opcodes.IF_SETONCLANTRANSMIT, ctx => ctx.setEventHandlerByUid("onClanTransmit"));
+    handlers.set(Opcodes.IF_SETONCLANSETTINGSTRANSMIT, ctx => ctx.setEventHandlerByUid("onClanSettingsTransmit"));
+    handlers.set(Opcodes.IF_SETONMISCTRANSMIT, ctx => ctx.setEventHandlerByUid("onMiscTransmit"));
     handlers.set(Opcodes.IF_SETONCHATTRANSMIT, ctx => ctx.setEventHandlerByUid("onChatTransmit"));
     handlers.set(Opcodes.IF_SETONKEYDOWN, ctx => ctx.setEventHandlerByUid("onKeyDown"));
     handlers.set(Opcodes.IF_SETONKEYUP, ctx => ctx.setEventHandlerByUid("onKeyUp"));
@@ -51,6 +63,8 @@ export function registerWidgetEventOps(handlers) {
         ctx.setEventHandler(getTargetWidget(ctx, intOp), "onTimer");
     });
 
+    handlers.set(Opcodes.IF_SETONSCROLLWHEEL, ctx => ctx.setEventHandlerByUid("onScroll"));
+    handlers.set(Opcodes.IF_SETONMOUSEOVER, ctx => ctx.setEventHandlerByUid("onMouseOver"));
     handlers.set(Opcodes.IF_SETONCLICK, (ctx) => {
         ctx.setEventHandlerByUid("onClick");
     });

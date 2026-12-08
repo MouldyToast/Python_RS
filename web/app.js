@@ -248,6 +248,7 @@ function handleGameMessage(message, remember) {
     switch (message.type) {
         case "login_ok":
             osrsClient.resetSession();
+            osrsClient.localPlayerName = message.username;
             osrsClient.stateMachine.transition(GameState.LOADING_GAME);
             osrsClient.npcEcs.hasNpcModel = startupAssets?.hasNpcModel;
             osrsClient.npcEcs.npcTypeLoader = startupAssets?.npcTypeLoader;

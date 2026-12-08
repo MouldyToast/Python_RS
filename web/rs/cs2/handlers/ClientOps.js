@@ -62,6 +62,7 @@ export function registerClientOps(handlers) {
     });
     handlers.set(Opcodes.MINIMENU_ISOPEN, ctx => ctx.pushInt(0));
     handlers.set(Opcodes.MINIMENU_NUMOPS, ctx => ctx.pushInt(0));
+    handlers.set(Opcodes.REBOOTTIMER, ctx => ctx.pushInt(ctx.context.rebootTimer ?? 0));
     handlers.set(Opcodes.CLIENTCLOCK, (ctx) => {
         ctx.pushInt(ctx.getClientClock());
     });
