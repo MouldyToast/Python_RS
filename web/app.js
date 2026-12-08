@@ -189,6 +189,7 @@ async function showPosition(next, receivedAt = performance.now()) {
         loaded.update(currentPosition);
         loaded.updatePlayers(visiblePlayers);
         loaded.updateNpcs(visibleNpcs);
+        loaded.refreshGroundItemMeshes(osrsClient.groundItems);
         loaded.updateScenery(sceneryVars);
         void enterWhenReady();
     } catch (error) {
@@ -281,6 +282,7 @@ function handleGameMessage(message, remember) {
             if (message.position) currentPosition = stampForcedMovement(message.position, receivedAt);
             if (message.players) {
                 visiblePlayers = message.players.map(player => stampForcedMovement(player, receivedAt));
+                osrsClient.visiblePlayers = new Map(visiblePlayers.map(player => [player.id, player]));
                 currentScene?.updatePlayers(visiblePlayers, receivedAt);
             }
             const npcEcs = osrsClient.npcEcs;
@@ -314,6 +316,7 @@ function handleGameMessage(message, remember) {
                 osrsClient.setSceneryVars(sceneryVars);
                 currentScene?.updateScenery(sceneryVars);
             }
+            if (message.groundItems) osrsClient.updateGroundItems(message.groundItems);
             notifyTick(message.tick, receivedAt);
             break;
         }

@@ -109,7 +109,7 @@ export class SceneBuffer {
         }
     }
 
-    addDoorLoc(model, offsetX, height, offsetZ, vertices, alphaVertices, textureIds) {
+    addModel(model, offsetX, height, offsetZ, vertices, alphaVertices, textureIds) {
         const ys = model.contourVerticesY ?? model.verticesY;
         for (const [translucent, target] of [[false, vertices], [true, alphaVertices]]) {
             for (const face of getModelFacesFiltered(model, this.transparentTextures, translucent)) {

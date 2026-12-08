@@ -14,3 +14,15 @@ export function sendNpcOption(socket, index, op, ctrl) {
 export function sendNpcExamine(socket, index) {
     socket.send(JSON.stringify({type: "npc_examine", index}));
 }
+
+export function sendGroundItemOption(socket, uid, op, ctrl) {
+    socket.send(JSON.stringify({type: "obj_interact", uid, op, ctrl}));
+}
+
+export function sendGroundItemExamine(socket, uid) {
+    socket.send(JSON.stringify({type: "obj_examine", uid}));
+}
+
+export function sendPlayerOption(socket, index, op, ctrl) {
+    socket.send(JSON.stringify({type: "player_interact", index, op, ctrl}));
+}

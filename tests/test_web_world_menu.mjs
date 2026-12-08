@@ -152,3 +152,54 @@ test("a world hover publishes the same menu as a click and discards an outdated 
     await checkInteractions(host);
     assert.deepEqual(client.menuActiveSimpleEntries, []);
 });
+
+test("ground pile menu uses native value, per-stack masks and Take's third slot", async () => {
+    const {GroundItemStore} = await import("../web/game/data/ground/GroundItemStore.js");
+    const {MenuOpcode} = await import("../web/ui/menu/MenuState.js");
+    const groundItems = new GroundItemStore();
+    groundItems.types.set(995, {name: "Coins", price: 1, stackability: 1, groundActions: []});
+    groundItems.types.set(946, {name: "Knife", price: 6, groundActions: []});
+    const tile = {x: 3225, y: 3224, plane: 0};
+    groundItems.update([
+        {uid: 1, itemId: 946, count: 1, x: tile.x, z: tile.y, level: 0, opFlags: 0},
+        {uid: 2, itemId: 995, count: 100, x: tile.x, z: tile.y, level: 0, opFlags: 4},
+    ]);
+    const coin = {interactType: InteractType.OBJ, tileX: tile.x, tileY: tile.y, plane: 0};
+    const client = {groundItems, clientState: {}};
+    const menu = buildWorldMenuEntries(client, [coin, coin], tile);
+    assert.deepEqual(menu.map(e => [e.option, e.stackId]), [
+        ["Take", 2], ["Walk here", undefined], ["Examine", 2], ["Examine", 1], ["Cancel", undefined],
+    ]);
+    const primary = chooseDefaultMenuEntry(menu, {});
+    assert.equal(primary.opcode, MenuOpcode.GroundItemFirstOption + 2);
+    assert.equal(primary.actionIndex, 2);
+    client.clientState.hideObjOps = true;
+    assert.equal(chooseDefaultMenuEntry(buildWorldMenuEntries(client, [coin], tile), {}).option, "Walk here");
+});
+
+test("player rows keep revision-243 slots and let Walk here outrank low-priority options", async () => {
+    const {MenuOpcode} = await import("../web/ui/menu/MenuState.js");
+    const {menuAction} = await import("../web/ui/menu/MenuAction.js");
+    const {worldEntriesToSimple} = await import("../web/ui/menu/MenuBridge.js");
+    const player = {id: 22, name: "Other player", combatLevel: 14, level: 0};
+    const client = {localPlayerCombatLevel: 3, visiblePlayers: new Map([[22, player]]),
+        clientState: {playerOptions: new Map([
+            [2, {option: "", priority: false}],
+            [3, {option: "Follow", priority: false}],
+            [4, {option: "Trade with", priority: false}],
+            [8, {option: "Report", priority: false}],
+        ])}};
+    const hit = {interactType: InteractType.NPC, playerServerId: 22, player, tileX: 3225, tileY: 3224};
+    const tile = {x: 3225, y: 3224, plane: 0};
+    const entries = worldEntriesToSimple(buildWorldMenuEntries(client, [hit], tile), 3);
+    assert.deepEqual(entries.map(e => e.option), ["Walk here", "Follow", "Trade with", "Report", "Cancel"]);
+    assert.equal(entries[0].opcode, MenuOpcode.WalkHere);
+    assert.match(entries[0].target, /Other player.*level-14/);
+    const sent = [];
+    const socket = {send: data => sent.push(JSON.parse(data))};
+    menuAction(entries[2], {client, socket}, true);
+    assert.deepEqual(sent, [{type: "player_interact", index: 22, op: 4, ctrl: true}]);
+    client.visiblePlayers.delete(22);
+    menuAction(entries[1], {client, socket}, false);
+    assert.equal(sent.length, 1);
+});

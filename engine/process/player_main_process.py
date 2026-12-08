@@ -43,6 +43,18 @@ class PlayerMainProcess:
         # NPC, loc, and obj interactions all run through it — the
         # dispatcher constructs an InteractionState for each.
         from engine.interact.interaction_processor import process_interaction
+        target = getattr(session, "follow_target", None)
+        if target is not None:
+            if (not target.logged_in or target.cur_level != session.cur_level
+                    or target.player_index not in session.player_info_state._high_res_set):
+                from engine.game.movement import clear_route
+                session.follow_target = None
+                clear_route(session)
+            elif (session.target_x, session.target_z) != (target.cur_x, target.cur_z):
+                from engine.interact.interaction_dispatcher import InteractionDispatcher
+                from engine.game.player_queue import is_delayed
+                if not is_delayed(session):
+                    InteractionDispatcher._walk_adjacent(session, target.cur_x, target.cur_z)
         process_interaction(session, self.map_loader, self.bus, tick)
 
         # --- Player death countdown, regeneration, and poison ---

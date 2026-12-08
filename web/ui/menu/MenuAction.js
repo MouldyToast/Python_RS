@@ -1,11 +1,30 @@
 import { sendWalk } from "../../network/serverConnection/outgoing/movement.js";
-import { sendLocExamine, sendLocInteract, sendNpcExamine, sendNpcOption } from "../../network/serverConnection/outgoing/interact.js";
+import { sendLocExamine, sendLocInteract, sendNpcExamine, sendNpcOption, sendGroundItemOption, sendGroundItemExamine, sendPlayerOption } from "../../network/serverConnection/outgoing/interact.js";
 import { MenuTargetType } from "../../rs/MenuEntry.js";
 import { MenuOpcode } from "./MenuState.js";
 
 export function menuAction(entry, {client, socket}, ctrl) {
     if (entry.targetType === MenuTargetType.NPC &&
         client.npcEcs.actors.get(entry.npcEcsId)?.spawn !== entry.spawn) return;
+    if (entry.targetType === MenuTargetType.PLAYER) {
+        if (client.visiblePlayers.get(entry.targetId)?.name !== entry.playerName) return;
+        if (entry.opcode >= MenuOpcode.PlayerFirstOption && entry.opcode <= MenuOpcode.PlayerEighthOption) {
+            sendPlayerOption(socket, entry.targetId, entry.actionIndex + 1, ctrl);
+            return;
+        }
+    }
+    if (entry.targetType === MenuTargetType.OBJ) {
+        const stack = client.groundItems.getStackById(entry.stackId);
+        if (!stack || stack.itemId !== entry.targetId) return;
+        if (entry.opcode === MenuOpcode.ExamineGroundItem) {
+            sendGroundItemExamine(socket, stack.id);
+            return;
+        }
+        if (entry.actionIndex !== undefined && stack.opFlags & (1 << entry.actionIndex)) {
+            sendGroundItemOption(socket, stack.id, entry.actionIndex + 1, ctrl);
+            return;
+        }
+    }
     switch (entry.opcode) {
         case MenuOpcode.WalkHere:
             sendWalk(socket, entry.tile, ctrl);
@@ -16,6 +35,8 @@ export function menuAction(entry, {client, socket}, ctrl) {
         case MenuOpcode.ExamineNpc:
             sendNpcExamine(socket, entry.npcServerId);
             break;
+        case MenuOpcode.ItemUseOnPlayer:
+        case MenuOpcode.ItemUseOnGroundItem:
         case MenuOpcode.ItemUseOnNpc:
         case MenuOpcode.ItemUseOnGameObject:
             client.useSelectedItemOnFromMenu({...entry, ctrl}, socket);

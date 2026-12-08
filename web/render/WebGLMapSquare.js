@@ -1,3 +1,4 @@
+import { objSurfaceHeightAt } from "../rs/scene/ObjSurfaceHeights.js";
 import { LocAnimated } from "./loc/LocAnimated.js";
 import { animationTrack } from "../scene_actor.js";
 import { MapGeometryUpload } from "./MapGeometryUpload.js";
@@ -117,6 +118,7 @@ export class WebGLMapSquare {
     }
 
     refreshLocSceneMetadata(data) {
+        this.objSurfaceHeights = data.objSurfaceHeights ?? this.objSurfaceHeights;
         this.tileRenderFlags = data.tileRenderFlags;
         this.bridgeSurfaceFlags = data.bridgeSurfaceFlags;
         this.tilePresenceByLevel = data.tilePresenceByLevel;
@@ -124,7 +126,7 @@ export class WebGLMapSquare {
         this.tileLocIdsByLevel = data.tileLocIdsByLevel;
         this.tileLocTypeRotByLevel = data.tileLocTypeRotByLevel;
         this.tileBytes = [this.tileRenderFlags, this.bridgeSurfaceFlags, this.tilePresenceByLevel,
-            this.tileLocOffsetsByLevel, this.tileLocIdsByLevel, this.tileLocTypeRotByLevel]
+            this.tileLocOffsetsByLevel, this.tileLocIdsByLevel, this.tileLocTypeRotByLevel, this.objSurfaceHeights]
             .flat().reduce((total, array) => total + (array?.byteLength ?? 0), 0);
     }
 
@@ -224,6 +226,10 @@ export class WebGLMapSquare {
     // These separate scratch buffers stay aligned and are reused on the next query.
     getLocIdsAtLocal(level, localX, localY) {
         return this.getLocDataAtLocal(level, localX, localY, this.tileLocIdsByLevel, this.locIdsAtLocalBuffer);
+    }
+
+    getObjSurfaceHeight(level, x, z) {
+        return objSurfaceHeightAt(this.objSurfaceHeights, level, x, z);
     }
 
     getLocTypeRotsAtLocal(level, localX, localY) {

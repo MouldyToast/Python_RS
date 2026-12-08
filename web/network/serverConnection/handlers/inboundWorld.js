@@ -1,4 +1,12 @@
 export function handleInboundWorld(client, type, payload) {
+    if (type === "set_player_op") {
+        client.clientState.playerOptions.set(payload.slot, payload);
+        return true;
+    }
+    if (type === "hide_obj_ops") {
+        client.clientState.hideObjOps = payload.hidden;
+        return true;
+    }
     if (type === "hide_npc_ops") {
         client.clientState.hideNpcOps = payload.hidden;
         return true;

@@ -140,6 +140,9 @@ class InteractionDispatcher:
                     f"component {info['component'] >> 16}:"
                     f"{info['component'] & 0xFFFF}")
             return True
+        if packet_name.startswith("OPPLAYER") and packet_name[-1].isdigit():
+            self._handle_player(session, int(packet_name[-1]), info)
+            return True
         if packet_name == "OPPLAYERT":
             target = (self.players or {}).get(info["index"])
             if target is None or target is session:
@@ -179,6 +182,28 @@ class InteractionDispatcher:
         else:
             self._handle_locobj(session, kind, op, info)
         return True
+
+    def _handle_player(self, session, op, info):
+        index = info["index"]
+        target = (self.players or {}).get(index)
+        if (target is None or target is session or not target.logged_in or not target.fully_ready
+                or target.cur_level != session.cur_level
+                or index not in session.player_info_state._high_res_set):
+            return
+        logger.info("[%s] OPPLAYER%s %s (index %s)", session.username, op, target.username, index)
+        if self.bus is not None and self.bus.publish("player_op", op, session=session, target=target, info=info):
+            return
+        if op == 3:  # Follow
+            from api.player_output.ui_api import clear_pending_action
+            from api.combat.combat_commons import cancel
+            clear_pending_action(session, self.bus)
+            cancel(session)
+            session.follow_target = target
+            self._walk_adjacent(session, target.cur_x, target.cur_z)
+        elif op == 4:
+            self.send_message(session, "Trading is currently unavailable.")
+        elif op == 8:
+            self.send_message(session, "Player reporting is currently unavailable.")
 
     def _handle_npc(self, session, op, info):
         """Queue an NPC action for the interaction processor."""

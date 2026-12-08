@@ -32,7 +32,7 @@ test("terrain cache is optional when IndexedDB is unavailable", async () => {
 });
 
 test("only ordinary cache 2777 squares use the coordinate key", () => {
-    assert.equal(cacheKey({square: [50, 50]}), "square:243:2777:v3:50,50");
+    assert.equal(cacheKey({square: [50, 50]}), "square:243:2777:v4:50,50");
     assert.notEqual(cacheKey({square: [50, 50]}), cacheKey({square: [50, 51]}));
     for (const input of [{url: "/scene/export.json"}, {square: [50, 50], embedTextures: true},
         {square: [50, 256]}, {square: [50, 50.5]}, {square: "50"}]) {

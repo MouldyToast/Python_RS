@@ -480,3 +480,4 @@ def clear_pending_action(session, bus=None):
     Closes modals, cancels dialogs, and clears the interaction."""
     if_close(session, bus)
     session.interaction = None
+    session.follow_target = None

@@ -299,6 +299,30 @@ def decode_opplayert(payload):
     }
 
 
+# RSProx v243 OpPlayer1Decoder through OpPlayer8Decoder. A leading ctrl
+# field is distinguished by width, leaving the slot in ClientProt.
+OPPLAYER_FIELDS = (
+    ("g1", "g2_alt3"), ("g1_alt3", "g2_alt3"),
+    ("g2_alt3", "g1_alt1"), ("g2_alt2", "g1_alt2"),
+    ("g2_alt3", "g1"), ("g2_alt3", "g1_alt1"),
+    ("g1_alt3", "g2_alt3"), ("g1", "g2_alt2"),
+)
+
+
+def player_option_decoder(fields):
+    def decode(payload):
+        buf = JagBuf(payload)
+        info = {}
+        for field in fields:
+            value = getattr(buf, field)()
+            if field.startswith("g1"):
+                info["ctrl"] = value == 1
+            else:
+                info["index"] = value
+        return info
+    return decode
+
+
 # Route each decoded wire variant to its existing gameplay operation.
 INTERACTION_PACKETS = {
     ClientProt.OPLOC1_V2[0]: ("OPLOC1_V2", decode_oploc1_v2),
@@ -331,3 +355,8 @@ INTERACTION_PACKETS = {
     ClientProt.OPOBJT[0]: ("OPOBJT", decode_opobjt),
     ClientProt.OPPLAYERT[0]: ("OPPLAYERT", decode_opplayert),
 }
+
+
+for _op, _fields in enumerate(OPPLAYER_FIELDS, 1):
+    _name = f"OPPLAYER{_op}"
+    INTERACTION_PACKETS[getattr(ClientProt, _name)[0]] = (_name, player_option_decoder(_fields))

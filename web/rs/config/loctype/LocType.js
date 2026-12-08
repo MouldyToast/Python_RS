@@ -7,6 +7,7 @@ export class LocType {
         this.seqId = this.transformVarbit = this.transformVarp = -1;
         this.seqRandomStart = true;
         this.clipped = true;
+        this.clipType = 2;
         this.decorDisplacement = 16;
         this.isInteractive = -1;
     }
@@ -37,6 +38,9 @@ export class LocType {
             if (op >= 30) (this.actions ??= [null, null, null, null, null])[op - 30] = value.toLowerCase() === "hidden" ? null : value;
         } else if (op === 14) this.sizeX = b.readUnsignedByte();
         else if (op === 15) this.sizeY = b.readUnsignedByte();
+        else if (op === 17) this.clipType = 0;
+        else if (op === 27) this.clipType = 1;
+        else if (op === 75) this.supportItems = b.readUnsignedByte() === 1;
         else if (op === 19) this.isInteractive = b.readUnsignedByte();
         else if (op === 21) this.contourGroundType = 1;
         else if (op === 22) this.mergeNormals = true;
@@ -84,7 +88,7 @@ export class LocType {
                 if (string) b.readString();
                 else b.offset += 4;
             }
-        } else if ([69, 75, 91, 95, 96].includes(op)) b.offset++;
+        } else if ([69, 91, 95, 96].includes(op)) b.offset++;
         else if ([61, 68, 82, 200].includes(op)) b.offset += 2;
         else if (op === 78) b.offset += 4;
         else if (op === 93) b.offset += 6;
@@ -94,6 +98,7 @@ export class LocType {
     }
 
     post() {
+        this.supportItems ??= this.clipType !== 0;
         if (this.isInteractive === -1) this.isInteractive = Number(this.isTargetable());
     }
 
@@ -111,7 +116,7 @@ export class LocType {
             contourLimit: this.contourGroundParam ?? 0, ambient: this.ambient ?? 0, contrast: this.contrast ?? 0,
             multiloc: this.transforms ? {varbit: nullable(this.transformVarbit), varp: nullable(this.transformVarp),
                 variants: this.transforms.slice(0, -1).map(nullable), fallback: nullable(this.transforms.at(-1))} : null,
-            seqId: nullable(this.seqId), seqRandomStart: this.seqRandomStart, mergeNormals: !!this.mergeNormals};
+            supportItems: this.supportItems, seqId: nullable(this.seqId), seqRandomStart: this.seqRandomStart, mergeNormals: !!this.mergeNormals};
     }
 
     transform(vars, loader) {

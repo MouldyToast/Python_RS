@@ -56,6 +56,29 @@ class WorldMenuWireTests(IsolatedAsyncioTestCase):
                          {"index": 0x1234, "sub": 7, "obj": 946, "component": 149 << 16, "ctrl": True})
 
 
+    async def test_revision_243_ground_and_player_option_wire(self):
+        client = SimpleNamespace(_writer=Mock(drain=AsyncMock()), _outbound=Mock())
+        for op in range(1, 6):
+            await NativeClientR243.opobj(client, op, 995, 3225, 3224, ctrl=True)
+            packet, payload = client._outbound.send_raw.call_args.args
+            self.assertEqual(packet, getattr(ClientProt, f"OPOBJ{op}_V2"))
+            self.assertEqual(len(payload), packet[1])
+            self.assertEqual(INTERACTION_PACKETS[packet[0]][1](payload),
+                             {"id": 995, "x": 3225, "z": 3224, "subop": 0, "ctrl": True})
+        await NativeClientR243.examine_obj(client, 995, 3225, 3224)
+        packet, payload = client._outbound.send_raw.call_args.args
+        self.assertEqual(packet, ClientProt.OPOBJ6)
+        self.assertEqual(INTERACTION_PACKETS[packet[0]][1](payload),
+                         {"type_id": 995, "x": 3225, "z": 3224})
+        for op, encoded in enumerate(("01a301", "7fa301", "a30181", "01a3ff",
+                                       "a30101", "a30181", "7fa301", "0101a3"), start=1):
+            await NativeClientR243.opplayer(client, op, 0x123, ctrl=True)
+            packet, payload = client._outbound.send_raw.call_args.args
+            self.assertEqual(packet, getattr(ClientProt, f"OPPLAYER{op}"))
+            self.assertEqual(payload.hex(), encoded)
+            self.assertEqual(INTERACTION_PACKETS[packet[0]][1](payload), {"index": 0x123, "ctrl": True})
+
+
 @skipUnless(os.environ.get("PYTHON_RS_CACHE_2777"), "Set PYTHON_RS_CACHE_2777")
 class CacheMouseoverTests(TestCase):
     def test_mouseover_script_builds_both_labels_and_respects_menu_and_settings(self):

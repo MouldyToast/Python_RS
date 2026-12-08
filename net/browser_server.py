@@ -38,6 +38,11 @@ asset_logger = logger.getChild("assets")
 
 WEB_ROOT = Path(__file__).resolve().parents[1] / "web"
 ASSETS = {
+    "/rs/scene/ObjSurfaceHeights.js": ("rs/scene/ObjSurfaceHeights.js", "text/javascript; charset=utf-8"),
+    "/game/data/ground/GroundItemStore.js": ("game/data/ground/GroundItemStore.js", "text/javascript; charset=utf-8"),
+    "/render/render/draw3.js": ("render/render/draw3.js", "text/javascript; charset=utf-8"),
+    "/render/ground/GroundItemMeshBuilder.js": ("render/ground/GroundItemMeshBuilder.js", "text/javascript; charset=utf-8"),
+    "/render/render/interact/playerMenu.js": ("render/render/interact/playerMenu.js", "text/javascript; charset=utf-8"),
     "/rs/cs2/minimenu.js": ("rs/cs2/minimenu.js", "text/javascript; charset=utf-8"),
     "/render/loc/LocAnimated.js": ("render/loc/LocAnimated.js", "text/javascript; charset=utf-8"),
     "/render/render/locs.js": ("render/render/locs.js", "text/javascript; charset=utf-8"),
@@ -388,8 +393,9 @@ def visible_ground_items(game, session):
         definition = game.entity_defs.objs.get(item.obj_id)
         primary_take = not definition or (definition.ops.get(3) or "Take").casefold() == "take"
         target = registry.find_visible(item.obj_id, item.x, item.z, item.level, session.username)
-        yield {"uid": item.uid, "name": obj_name(game, item.obj_id), "count": item.count,
-               "x": item.x, "z": item.z, "take": primary_take and target is item}
+        yield {"uid": item.uid, "itemId": item.obj_id, "name": obj_name(game, item.obj_id),
+               "count": item.count, "x": item.x, "z": item.z, "level": item.level,
+               "opFlags": item.op_flags, "take": primary_take and target is item}
 
 
 def scenery_vars(varps, selectors):
@@ -424,6 +430,7 @@ def resolve_npc_type(type_id, npc_types, varps):
 def browser_player_position(session, now, game=None, observer=None):
     position = {"x": session.cur_x, "z": session.cur_z, "level": session.cur_level}
     position["serverId"] = getattr(session, "player_index", None)
+    position["combatLevel"] = getattr(session.player_info_state, "combat_level", 3)
     if observer is None:
         values = getattr(getattr(session, "varps", None), "varps", {})
         target = values.get(1075, -1)  # revision 243 playertarget
@@ -518,6 +525,8 @@ _SCENERY_PACKET_TYPES = {
 _UI_PACKET_TYPES = {
     ServerProt.MESSAGE_GAME[0]: "message_game",
     ServerProt.HIDENPCOPS[0]: "hide_npc_ops",
+    ServerProt.HIDEOBJOPS[0]: "hide_obj_ops",
+    ServerProt.SET_PLAYER_OP[0]: "set_player_op",
     ServerProt.CHAT_FILTER_SETTINGS[0]: "chat_filter_settings",
     ServerProt.CHAT_FILTER_SETTINGS_PRIVATECHAT[0]: "chat_filter_private",
     ServerProt.IF_OPENTOP[0]: "if_open_top",
@@ -699,6 +708,24 @@ def visible_browser_npc(session, game, index):
     return game.npc_world.get(index)
 
 
+def visible_browser_obj(session, game, uid):
+    if type(uid) is not int:
+        return None
+    registry = game.ground_objs
+    item = registry._by_uid.get(uid)
+    if (item is None or not registry.is_visible(item, session.cur_level, session.username)
+            or zone_key(item.x, item.z, item.level) not in session.visible_zone_keys):
+        return None
+    return item
+
+
+def visible_browser_player(session, game, index):
+    if type(index) is not int or index == session.player_index or index not in session.player_info_state._high_res_set:
+        return None
+    target = game._players.get(index)
+    return target if target is not None and target.logged_in and target.fully_ready else None
+
+
 async def relay_input(ws, native, session, game):
     async for raw in ws:
         if session is None or not isinstance(raw, str):
@@ -783,6 +810,18 @@ async def relay_input(ws, native, session, game):
                 item = backpack[source] if backpack is not None and source < len(backpack) else None
                 if visible_browser_npc(session, game, index) is not None and item and item[0] == source_item:
                     await native.opnpct(149 << 16, source, source_item, index, ctrl=target.get("ctrl") is True)
+            elif target.get("kind") in ("obj", "player"):
+                backpack = session.invs.get(INV_INVENTORY)
+                item = backpack[source] if backpack is not None and source < len(backpack) else None
+                if not item or item[0] != source_item:
+                    continue
+                ctrl = target.get("ctrl") is True
+                if target["kind"] == "obj":
+                    ground = visible_browser_obj(session, game, target.get("uid"))
+                    if ground is not None:
+                        await native.opobjt(149 << 16, source, source_item, ground.obj_id, ground.x, ground.z, ctrl=ctrl)
+                elif visible_browser_player(session, game, target.get("index")) is not None:
+                    await native.opplayert(149 << 16, source, source_item, target["index"], ctrl=ctrl)
             elif target.get("kind") == "loc":
                 tile = target.get("tile")
                 if not isinstance(tile, dict):
@@ -839,6 +878,21 @@ async def relay_input(ws, native, session, game):
                 npc_type = resolve_npc_type(npc.type_id, game.npc_world.npc_types, session.varps)
                 if npc_type is not None:
                     await native.examine_npc(npc_type.id)
+        elif message.get("type") == "obj_interact":
+            item = visible_browser_obj(session, game, message.get("uid"))
+            op = message.get("op")
+            if (item is not None and type(op) is int and 1 <= op <= 5
+                    and item.op_flags & (1 << (op - 1))
+                    and game.ground_objs.find_visible(item.obj_id, item.x, item.z, item.level, session.username) is item):
+                await native.opobj(op, item.obj_id, item.x, item.z, ctrl=message.get("ctrl") is True)
+        elif message.get("type") == "obj_examine":
+            item = visible_browser_obj(session, game, message.get("uid"))
+            if item is not None:
+                await native.examine_obj(item.obj_id, item.x, item.z)
+        elif message.get("type") == "player_interact":
+            index, op = message.get("index"), message.get("op")
+            if type(op) is int and 1 <= op <= 8 and visible_browser_player(session, game, index) is not None:
+                await native.opplayer(op, index, ctrl=message.get("ctrl") is True)
         elif message.get("type") == "walk":
             x, z = message.get("x"), message.get("z")
             if type(x) is int and type(z) is int and 0 <= x < 16384 and 0 <= z < 16384:

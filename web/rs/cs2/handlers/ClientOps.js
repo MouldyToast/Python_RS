@@ -122,12 +122,17 @@ export function registerClientOps(handlers) {
             ctx.context.modelHighlights?.[kind]?.clear(slot);
         });
     }
+    handlers.set(Opcodes.HIGHLIGHT_LOCTYPE_OFF, ctx => {
+        const [id, slot] = ctx.takeInts(2);
+        ctx.context.modelHighlights?.locType?.set(slot, id, 0, false);
+    });
     handlers.set(Opcodes.HIGHLIGHT_OBJTYPE_ON, ctx => ctx.takeInts(2));
     handlers.set(Opcodes.HIGHLIGHT_OBJTYPE_OFF, ctx => ctx.takeInts(2));
     handlers.set(Opcodes.HIGHLIGHT_OBJTYPE_GET, ctx => {
         ctx.takeInts(2);
         ctx.pushInt(0);
     });
+    handlers.set(Opcodes.HIGHLIGHT_GROUP_SETUP, ctx => ctx.takeInts(5));
     handlers.set(Opcodes.HIGHLIGHT_TILE_CLEAR, ctx => {
         const slot = ctx.popInt();
         ctx.context.clearTileHighlights?.(slot);
@@ -178,6 +183,8 @@ export function registerClientOps(handlers) {
     });
     handlers.set(Opcodes.MINIMENU_ISOPEN, ctx => ctx.pushInt(ctx.context.isMinMenuOpen?.() ? 1 : 0));
     handlers.set(Opcodes.MINIMENU_FINDCOMPONENT, ctx => ctx.pushInt(getMinMenuSnapshot(ctx)?.hasComponentHover ? 1 : 0));
+    handlers.set(Opcodes.MINIMENU_FINDOBJ, ctx => ctx.pushInt(getMinMenuSnapshot(ctx)?.type === 4 ? 1 : 0));
+    handlers.set(Opcodes.MINIMENU_FINDPLAYER, ctx => ctx.pushInt(getMinMenuSnapshot(ctx)?.type === 6 ? 1 : 0));
     handlers.set(Opcodes.MINIMENU_NUMOPS, ctx => ctx.pushInt(getMinMenuSnapshot(ctx)?.numOps ?? 0));
     handlers.set(Opcodes.REBOOTTIMER, ctx => ctx.pushInt(ctx.context.rebootTimer ?? 0));
     handlers.set(Opcodes.CLIENTCLOCK, (ctx) => {

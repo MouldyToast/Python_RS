@@ -3,7 +3,8 @@ import { MenuTargetType } from "../../../rs/MenuEntry.js";
 import { MenuOpcode } from "../../../ui/menu/MenuState.js";
 import { chooseDefaultMenuEntry, normalizeMenuEntries } from "../../../ui/menu/MenuEngine.js";
 import { getNpcMenuActions, NPC_MENU_OPCODES } from "../../../game/menu/WorldMenuBuilder.js";
-import { worldEntriesToSimple } from "../../../ui/menu/MenuBridge.js";
+import { buildPlayerActionEntries } from "./playerMenu.js";
+import { osrsTargetLabel, worldEntriesToSimple } from "../../../ui/menu/MenuBridge.js";
 import { menuAction } from "../../../ui/menu/MenuAction.js";
 
 const locOpcodes = [MenuOpcode.GameObjectFirstOption, MenuOpcode.GameObjectSecondOption,
@@ -59,24 +60,103 @@ function addNpcMenuEntries(client, entries, hit) {
     if (!followerLowPriority) entries.push(examine);
 }
 
+function addGroundItemMenuEntries(client, entries, hit) {
+    const {tileX: x, tileY: y, plane} = hit;
+    const {selectedItem, selectedSpell, hideObjOps} = client.clientState;
+    const vars = client.cs2Vm?.varManager;
+    for (const stack of client.groundItems.getPileAt(x, y, plane).reverse()) {
+        const type = client.groundItems.types.get(stack.itemId);
+        if (!type?.name || type.name === "null") continue;
+        const target = {targetType: MenuTargetType.OBJ, targetId: stack.itemId, stackId: stack.id,
+            target: type.name, tile: {x, y, plane}};
+        if (selectedSpell) continue;
+        if (selectedItem && !hideObjOps) {
+            entries.push({...target, option: "Use", opcode: MenuOpcode.ItemUseOnGroundItem, itemName: selectedItem.name});
+            continue;
+        }
+        if (!hideObjOps) {
+            for (let actionIndex = 4; actionIndex >= 0; actionIndex--) {
+                if (!(stack.opFlags & (1 << actionIndex))) continue;
+                const option = type.entityOps?.opName(actionIndex, type.groundActions[actionIndex], vars) ||
+                    (actionIndex === 2 ? "Take" : "");
+                if (option) entries.push({...target, option, actionIndex, opcode: MenuOpcode.GroundItemFirstOption + actionIndex});
+            }
+        }
+        entries.push({...target, option: "Examine", opcode: MenuOpcode.ExamineGroundItem});
+    }
+}
+
+function addPlayerMenuEntries(client, entries, hit, walk) {
+    const {player, playerServerId} = hit;
+    if (client.visiblePlayers?.get(playerServerId)?.name !== player.name) return;
+    const target = {targetType: MenuTargetType.PLAYER, targetId: playerServerId, playerName: player.name, target: player.name,
+        targetLevel: player.combatLevel, tile: {x: hit.tileX, y: hit.tileY, plane: player.level}};
+    const {selectedItem, selectedSpell} = client.clientState;
+    if (selectedSpell) return;
+    if (selectedItem) {
+        entries.push({...target, option: "Use", opcode: MenuOpcode.ItemUseOnPlayer, itemName: selectedItem.name});
+        return;
+    }
+    if (walk) walk.target = osrsTargetLabel(target, client.localPlayerCombatLevel);
+    entries.push(...buildPlayerActionEntries(client, target));
+}
+
 export function buildWorldMenuEntries(client, hits, tile, showWalkHere = !!tile) {
     const {selectedItem, selectedSpell} = client.clientState;
     const entries = [{option: "Cancel", opcode: MenuOpcode.Cancel, targetType: MenuTargetType.NONE}];
     if (showWalkHere && !selectedItem && !selectedSpell) {
         entries.push({option: "Walk here", opcode: MenuOpcode.WalkHere, targetType: MenuTargetType.NONE, tile});
     }
+    const walk = entries.find(entry => entry.opcode === MenuOpcode.WalkHere);
     const locIds = new Set();
     const npcIds = new Set();
+    const objTiles = new Set();
+    const playerIds = new Set();
+    const activeCombatTarget = client.getPlayerPosition?.()?.combatTargetPlayerIndex;
+    let deferredPlayer;
+    const addPlayer = hit => {
+        if (playerIds.has(hit.playerServerId)) return;
+        playerIds.add(hit.playerServerId);
+        if (hit.playerServerId === activeCombatTarget) deferredPlayer = hit;
+        else addPlayerMenuEntries(client, entries, hit, walk);
+    };
+    const addNpc = hit => {
+        if (npcIds.has(hit.npcEcsId)) return;
+        npcIds.add(hit.npcEcsId);
+        addNpcMenuEntries(client, entries, hit);
+    };
     // Insert farthest first so the frontmost loc's primary action ends up at the top.
     for (let i = hits.length - 1; i >= 0; i--) {
         const hit = hits[i];
+        if (hit.playerServerId !== undefined) {
+            if (playerIds.has(hit.playerServerId)) continue;
+            const stack = hit.stackedActors ?? [];
+            for (const actor of stack) {
+                if (actor.npcEcsId !== undefined && actor.drawPriority !== 0) addNpc(actor);
+            }
+            for (const actor of stack) {
+                if (actor.playerServerId !== undefined && actor.playerServerId !== hit.playerServerId) addPlayer(actor);
+            }
+            addPlayer(hit);
+            for (const actor of stack) {
+                if (actor.npcEcsId !== undefined && actor.drawPriority === 0) addNpc(actor);
+            }
+            continue;
+        }
+        if (hit.interactType === InteractType.OBJ) {
+            const key = `${hit.tileX},${hit.tileY},${hit.plane}`;
+            if (!objTiles.has(key)) addGroundItemMenuEntries(client, entries, hit);
+            objTiles.add(key);
+            continue;
+        }
         if (hit.interactType === InteractType.NPC) {
             if (npcIds.has(hit.npcEcsId)) continue;
-            for (const npc of [...(hit.stackedNpcs ?? []), hit]) {
-                if (npcIds.has(npc.npcEcsId)) continue;
-                npcIds.add(npc.npcEcsId);
-                addNpcMenuEntries(client, entries, npc);
+            for (const npc of hit.stackedNpcs ?? []) addNpc(npc);
+            if (hit.drawPriority !== 0) addNpc(hit);
+            for (const actor of hit.stackedActors ?? []) {
+                if (actor.playerServerId !== undefined) addPlayer(actor);
             }
+            if (hit.drawPriority === 0) addNpc(hit);
             continue;
         }
         if (hit.interactType !== InteractType.LOC || !hit.name || hit.name === "null") continue;
@@ -99,6 +179,7 @@ export function buildWorldMenuEntries(client, hits, tile, showWalkHere = !!tile)
         }
         entries.push({...target, option: "Examine", opcode: MenuOpcode.ExamineObject});
     }
+    if (deferredPlayer) addPlayerMenuEntries(client, entries, deferredPlayer, walk);
     return normalizeMenuEntries(entries);
 }
 

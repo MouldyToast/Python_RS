@@ -11,6 +11,15 @@ import { MAX_LEVELS } from "./TileSurface.js";
 
 const MODEL_WORLD_SCALE = 1 / 128;
 const LOC_SEARCH_RANGE = 6;
+const PLAYER_PICK_HALF_SIZE = 40 / 128;
+
+function addStackedActor(stacks, hit, x, z, level) {
+    if (x % 1 !== 0.5 || z % 1 !== 0.5) return;
+    const key = `${x},${z},${level}`;
+    if (!stacks.has(key)) stacks.set(key, []);
+    stacks.get(key).push(hit);
+    hit.stackKey = key;
+}
 
 function mouseFrame(ray, focalPx) {
     const [ox, oy, oz] = ray.eye;
@@ -71,6 +80,7 @@ export class SceneRaycaster {
         // Cache 2777 model and pose reads complete asynchronously after this snapshot.
         const resolvedLocTypes = new Map();
         const hits = [];
+        const actorStacks = new Map();
         const npcsByMap = this.npcCandidatesProvider?.();
         const {visibleMaps, visibleMapCount} = this.mapManager;
         for (let i = 0; i < visibleMapCount; i++) {
@@ -79,8 +89,13 @@ export class SceneRaycaster {
             const span = square.getLocalTileSpan();
             const box = rayIntersectsBox(ray, [x, -1000, z], [x + span, 1000, z + span]);
             if (!box) continue;
-            this.traverseMapTiles(square, ray, box, basePlane, resolvedLocTypes, candidates);
-            this.collectNpcHitsForMap(square, ray, frame, npcsByMap?.get(square), hits, basePlane);
+            this.traverseMapTiles(square, ray, box, basePlane, resolvedLocTypes, candidates, hits);
+            this.collectNpcHitsForMap(square, ray, frame, npcsByMap?.get(square), hits, basePlane, actorStacks);
+        }
+        this.collectPlayerHits(ray, basePlane, hits, actorStacks);
+        for (const hit of hits) {
+            const stack = actorStacks.get(hit.stackKey);
+            if (stack?.length > 1) hit.stackedActors = stack;
         }
         const locHits = await Promise.all(candidates.map(async ({square, locType, parts, hit}) => {
             let t;
@@ -99,7 +114,34 @@ export class SceneRaycaster {
         return hits;
     }
 
-    collectNpcHitsForMap(square, ray, frame, candidates, hits, basePlane) {
+    collectPlayerHits(ray, basePlane, hits, actorStacks) {
+        const players = this.playerCandidatesProvider?.() ?? [];
+        for (const {player, x, z, ground, height} of players) {
+            if (player.level !== basePlane) continue;
+            const box = rayIntersectsBox(ray, [x - PLAYER_PICK_HALF_SIZE, ground, z - PLAYER_PICK_HALF_SIZE],
+                [x + PLAYER_PICK_HALF_SIZE, ground + Math.max(0.5, height), z + PLAYER_PICK_HALF_SIZE]);
+            const hit = {interactType: InteractType.NPC, playerServerId: player.id,
+                player, tileX: Math.floor(x), tileY: Math.floor(z)};
+            addStackedActor(actorStacks, hit, x, z, player.level);
+            if (box) hits.push({...hit, t: box.tMin});
+        }
+    }
+
+    collectObjHits(square, ray, x, z, plane, hits) {
+        const baseX = square.getRenderBaseTileX(), baseZ = square.getRenderBaseTileY();
+        const worldX = baseX + x, worldZ = baseZ + z;
+        const stacks = this.osrsClient.groundItems?.getStacksAt(worldX, worldZ, plane);
+        if (!stacks?.length) return;
+        const heightPlane = resolveHeightSamplePlaneForLocal(square, plane, x, z);
+        const height = this.sampleHeightAt(worldX + 0.5, worldZ + 0.5, plane, square) +
+            (square.getObjSurfaceHeight?.(heightPlane, x, z) ?? 0) / 128;
+        const box = rayIntersectsBox(ray, [worldX, height - 0.1, worldZ], [worldX + 1, height + 0.2, worldZ + 1]);
+        if (!box) return;
+        for (const stack of stacks) hits.push({t: box.tMin, interactType: InteractType.OBJ,
+            interactId: stack.id, mapId: square.id, tileX: worldX, tileY: worldZ, plane});
+    }
+
+    collectNpcHitsForMap(square, ray, frame, candidates, hits, basePlane, actorStacks) {
         if (!candidates?.length) return;
         const loader = this.osrsClient.npcEcs.npcTypeLoader;
         const targets = [];
@@ -110,12 +152,14 @@ export class SceneRaycaster {
             // type in NpcEcs.visibleNpcs. Use that form for both picking and Examine.
             const npcType = loader?.load(npc.modelType);
             if (!npcTypeHasModel(npcType)) continue;
-            targets.push({...candidate, hit: {
+            const hit = {
                 interactType: InteractType.NPC, interactId: npc.baseType,
                 mapId: square.id, npcServerId: npc.id, npcEcsId: npc.id,
-                spawn: npc.spawn, npcType, npcLevel: npc.level,
+                spawn: npc.spawn, npcType, npcLevel: npc.level, drawPriority: npc.drawPriority,
                 tileX: Math.floor(worldX), tileY: Math.floor(worldZ),
-            }});
+            };
+            if (npc.size === 1) addStackedActor(actorStacks, hit, worldX, worldZ, npc.level);
+            targets.push({...candidate, hit});
         }
         for (const {npc, worldX, worldZ, ground, height, triangles, hit} of targets) {
             const size = Math.max(1, npc.size);
@@ -138,10 +182,7 @@ export class SceneRaycaster {
                 }
             }
             if (t === undefined) continue;
-            const stackedNpcs = size === 1 && worldX % 1 === 0.5 && worldZ % 1 === 0.5
-                ? targets.filter(other => other.hit !== hit && other.npc.size === 1 &&
-                    other.worldX === worldX && other.worldZ === worldZ).map(other => other.hit)
-                : [];
+            const stackedNpcs = (actorStacks.get(hit.stackKey) ?? []).filter(other => other !== hit);
             hits.push({...hit, t, stackedNpcs});
         }
     }
@@ -185,7 +226,7 @@ export class SceneRaycaster {
         return Number.isFinite(best) ? best : undefined;
     }
 
-    traverseMapTiles(square, ray, {tMin, tMax}, basePlane, resolvedLocTypes, candidates) {
+    traverseMapTiles(square, ray, {tMin, tMax}, basePlane, resolvedLocTypes, candidates, hits) {
         const span = square.getLocalTileSpan();
         const clampTile = value => Math.min(span - 1, Math.max(0, Math.floor(value)));
         const x0 = ray.eye[0] - square.getRenderBaseTileX() + tMin * ray.direction[0];
@@ -200,6 +241,7 @@ export class SceneRaycaster {
         let nextZ = dz ? (stepZ > 0 ? z + 1 - z0 : z0 - z) * deltaZ : Infinity;
         const visited = new Uint8Array(MAX_LEVELS * span * span);
         for (let step = 0; step <= span * 2 + 2; step++) {
+            this.collectObjHits(square, ray, x, z, basePlane, hits);
             this.collectTileHits(square, x, z, basePlane, visited, resolvedLocTypes, candidates);
             if (x === endX && z === endZ) break;
             if (nextX < nextZ) {

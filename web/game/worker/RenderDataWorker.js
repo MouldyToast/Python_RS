@@ -1,3 +1,5 @@
+import { ObjModelLoader } from "../../rs/config/objtype/ObjModelLoader.js";
+import { buildGroundItemGeometry } from "../../render/ground/GroundItemMeshBuilder.js";
 import { BuildSteps } from "../../common/utils/BuildSteps.js";
 import { scenerySequence } from "../../rs/scene/LocPacketAnimation.js";
 import { wallDecorationOffset } from "../../rs/scene/WallDecorationOffset.js";
@@ -326,6 +328,8 @@ function initWorker(cache, instances, textureIds, configGroups, fetchGroup) {
     const configIndex = factory?.configIndex;
     workerState.floorMaterialsLoader = new GroupCache(() => loadFloorMaterials(configIndex), 1);
     const seqTypeLoader = factory?.getSeqTypeLoader();
+    workerState.objTypeLoader = factory?.getObjTypeLoader();
+    workerState.objModelLoader = factory && new ObjModelLoader(modelLoader);
     workerState.gfxCache = factory && new GfxCache(factory);
     workerState.sceneBuilder = cache?.[5] && new SceneBuilder(factory.getMapFileLoader(), factory.getLocTypeLoader(), new LocModelLoader(modelLoader, { ...animationLoaders, seqTypeLoader }));
     npcAnimLoader = new DynamicNpcAnimLoader(animationLoaders, transparentTextures);
@@ -352,6 +356,19 @@ export const renderDataWorker = {
         let transfer = [];
         if (operation === "default-avatar") {
             result = await workerState.playerModelLoader.buildStaticModel();
+        } else if (operation === "ground-item") {
+            const loader = workerState.objTypeLoader;
+            const obj = await loader?.load(payload.id);
+            const form = await obj?.getCountObj(loader, payload.quantity);
+            const model = form && await workerState.objModelLoader.getModel(form);
+            signal.throwIfAborted();
+            if (model) {
+                const {geometry, opaqueEnd, textureIds} = buildGroundItemGeometry(model, transparentTextures);
+                const {textures, textureScrolls} = await loadMaterials(textureIds);
+                const decoded = decodeActorTextures(textures, payload.textureSize);
+                result = {geometry, opaqueEnd, textures: decoded, textureScrolls};
+                transfer = [geometry.buffer, ...decoded.flatMap(([, levels]) => levels.map(pixels => pixels.buffer))];
+            }
         } else if (operation === "spot-animation") {
             result = await workerState.gfxCache?.load(payload.id);
             signal.throwIfAborted();
@@ -425,8 +442,8 @@ export const renderDataWorker = {
                 result.doors?.geometry].filter(Boolean).map(array => array.buffer);
             transfer.push(
                 ...[result.tileRenderFlags, result.bridgeSurfaceFlags, result.tilePresenceByLevel,
-                    result.tileLocOffsetsByLevel, result.tileLocIdsByLevel, result.tileLocTypeRotByLevel]
-                    .flat().map(array => array.buffer),
+                    result.tileLocOffsetsByLevel, result.tileLocIdsByLevel, result.tileLocTypeRotByLevel, result.objSurfaceHeights]
+                    .flat().filter(Boolean).map(array => array.buffer),
                 ...result.textures.flatMap(([, levels]) => levels.map(pixels => pixels.buffer)));
             transfer.push(...new Set(result.sceneryTracks?.flatMap(track => track.geometry
                 ? [track.geometry.vertices.buffer, track.geometry.indices.buffer] : [])));

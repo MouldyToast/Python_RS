@@ -24,6 +24,16 @@ export function combatLevelColorTag(targetLevel, localPlayerLevel) {
 }
 
 export function osrsTargetLabel(entry, localPlayerCombatLevel) {
+    if (entry.targetType === MenuTargetType.OBJ) {
+        const target = `<col=ff9040>${entry.target}</col>`;
+        return entry.itemName ? `<col=ff9040>${entry.itemName}</col><col=ffffff> -> </col>${target}` : target;
+    }
+    if (entry.targetType === MenuTargetType.PLAYER) {
+        const level = entry.targetLevel;
+        const suffix = level > 0 ? `${combatLevelColorTag(level, localPlayerCombatLevel)}  (level-${level})</col>` : "";
+        const target = `<col=ffffff>${entry.target}</col>${suffix}`;
+        return entry.itemName ? `<col=ff9040>${entry.itemName}</col><col=ffffff> -> </col>${target}` : target;
+    }
     if (entry.targetType === MenuTargetType.LOC) {
         if (entry.opcode === MenuOpcode.ItemUseOnGameObject) {
             return `<col=ff9040>${entry.itemName}</col><col=ffffff> -> </col><col=00ffff>${entry.locName}</col>`;

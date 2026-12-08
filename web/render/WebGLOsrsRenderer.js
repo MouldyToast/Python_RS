@@ -38,11 +38,14 @@ export class WebGLOsrsRenderer extends Renderer {
         return getLocUpdates(this, mapX, mapY);
     }
 
-    setMapManager(mapManager, scheduleDraw, npcCandidatesProvider) {
+    setMapManager(mapManager, scheduleDraw, npcCandidatesProvider, playerCandidatesProvider) {
         this.sceneRaycaster?.clearCache();
         this.mapManager = mapManager;
         this.sceneRaycaster = mapManager && new SceneRaycaster(mapManager, this.osrsClient);
-        if (this.sceneRaycaster) this.sceneRaycaster.npcCandidatesProvider = npcCandidatesProvider;
+        if (this.sceneRaycaster) {
+            this.sceneRaycaster.npcCandidatesProvider = npcCandidatesProvider;
+            this.sceneRaycaster.playerCandidatesProvider = playerCandidatesProvider;
+        }
         this.scheduleInteractionFrame = scheduleDraw;
         this.interactionView = undefined;
         this.inputManager?.clearInteraction();

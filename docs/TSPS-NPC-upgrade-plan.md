@@ -26,6 +26,20 @@ cursor box, mouseover setting and Choose Option suppression.
 [TSPS minimenu snapshot](https://github.com/RSPSApp/tsps/blob/50f1ef12fb128611b8d75fec26337095021cef22/client/rs/cs2/minimenu.ts) ·
 [TSPS mouse-following timers](https://github.com/RSPSApp/tsps/blob/50f1ef12fb128611b8d75fec26337095021cef22/client/game/widgets/WidgetTransmitProcessor.ts)
 
+World player and ground-item hover share the same raycast, menu builder and
+action dispatcher. The ground store resolves the top of each pile before
+`draw3` rebuilds changed map meshes with cache models, quantity variants and
+location support heights. Item menu entries follow the reverse pile order and
+honour server action masks. Player entries use TSPS ordering with the
+revision-243 `SET_PLAYER_OP` slots advertised by the server. Follow is slot 3,
+Trade with is slot 4, and Report is slot 8. Chromium with cache 2777 drew a
+Coins pile, verified the stock tooltip, sent Examine and Take, and checked
+the player tooltip, menu and Follow against a second live client. Trade and
+Report reach the native dispatcher and require their server services.
+[TSPS ground store](https://github.com/RSPSApp/tsps/blob/50f1ef12fb128611b8d75fec26337095021cef22/client/game/data/ground/GroundItemStore.ts) ·
+[TSPS ground draw](https://github.com/RSPSApp/tsps/blob/50f1ef12fb128611b8d75fec26337095021cef22/client/render/render/draw3.ts) ·
+[TSPS player menu](https://github.com/RSPSApp/tsps/blob/50f1ef12fb128611b8d75fec26337095021cef22/client/render/render/interact/playerMenu.ts)
+
 - [ ] **Next NPC change — overhead speech.** Connect the emitted text block to its live browser consumer. Verify display lifetime and clearing on removal or slot reuse.
 - [ ] Trace head icons, spot-animation slots, timed tint/fade, base-animation overrides, model/type customisation and world-view fields from revision-243 producers through `OsrsClient.applyNpcBlocksBinary`. Check receipt order, start and end cycles, clearing and observer visibility.
 - [ ] Review live hitsplat and headbar placement against the NPC’s ground anchor and model height. Verify the cow defend/death fallback during a live forced miss.

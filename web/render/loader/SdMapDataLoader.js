@@ -1,3 +1,4 @@
+import { collectObjSurfaceHeights, createObjSurfaceHeights, isObjSurface, setObjSurfaceHeight } from "../../rs/scene/ObjSurfaceHeights.js";
 import { VarManager } from "../../rs/config/vartype/VarManager.js";
 import { EXCLUDED_SEQUENCES } from "../../game/plugins/animationsmoothing/exclusions.js";
 import { ModelHashBuffer, getMeshSignature, getModelSignature } from "../buffer/ModelHashBuffer.js";
@@ -449,6 +450,7 @@ export class SdMapDataLoader {
         const [x, z] = scene.square.map(value => value * MAP_SQUARE_SIZE);
         const height = (u, v, mapLevel = level) => squareHeight(heights, mapLevel, x + u, z + v, scene);
         const result = buildTileLocData(scene);
+        if (locUpdate !== "door") result.objSurfaceHeights = collectObjSurfaceHeights(scene);
         const packByChunk = locUpdate === "loc" && !instance
             ? (buffer, models, addModel) => addSceneModelsByChunk(this.modelHashBuf, buffer, models, addModel, layers,
                 this.sceneChunkCache, getMapSquareId(...scene.square), signal)
@@ -558,7 +560,8 @@ export async function instanceTerrainSquares(scene, instance, signal, textureLoa
                     }
                 }
             }
-            const square = {square:[mx,my], hasTemplate, planes, textures:{}, textureScrolls:{}, types:{}, models:{}};
+            const square = {square:[mx,my], hasTemplate, planes, textures:{}, textureScrolls:{}, types:{}, models:{},
+                objSurfaceHeights: createObjSurfaceHeights()};
             squares.set(square.square.join(","), square);
             if (!locUpdate) Object.assign(square, await textureLoader.squareMaterials(textureIds));
         }
@@ -594,6 +597,22 @@ export async function instanceTerrainSquares(scene, instance, signal, textureLoa
                 if (model) models.push({model, door});
             }
         }
+        if (type?.supportItems && isObjSurface(loc.type) && loc.seqOverride === undefined) {
+            let height = 0;
+            for (const part of loc.models) {
+                const model = scene.staticModels.get(part.modelKey);
+                if (model) for (const y of model.verticesY) height = Math.max(height, -y);
+            }
+            const width = loc.type === 10 || loc.type === 11 ? loc.sizeX : 1;
+            const depth = loc.type === 10 || loc.type === 11 ? loc.sizeY : 1;
+            for (let dx = 0; dx < width; dx++) {
+                for (let dz = 0; dz < depth; dz++) {
+                    const tx = x + dx, tz = z + dz;
+                    const surface = squares.get(`${tx >> 6},${tz >> 6}`);
+                    if (surface) setObjSurfaceHeight(surface.objSurfaceHeights, loc.heightLevel, tx & 63, tz & 63, height);
+                }
+            }
+        }
         const offsetX = loc.entityX + (originX - square.square[0] * 64) * 128;
         const offsetZ = loc.entityZ + (originY - square.square[1] * 64) * 128;
         const vertices = [], doors = [], alpha = [];
@@ -601,7 +620,7 @@ export async function instanceTerrainSquares(scene, instance, signal, textureLoa
             if (door) {
                 const textures = doorTextures.get(key) ?? new Set();
                 doorTextures.set(key, textures);
-                sceneBuf.addDoorLoc(model, offsetX, loc.centerHeight, offsetZ, doors, alpha, textures);
+                sceneBuf.addModel(model, offsetX, loc.centerHeight, offsetZ, doors, alpha, textures);
             } else if (loc.type === 10) {
                 sceneBuf.addOpaqueLoc(model, offsetX, loc.centerHeight, offsetZ, vertices);
             }

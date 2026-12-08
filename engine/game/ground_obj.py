@@ -49,6 +49,7 @@ class GroundObj:
     despawn_tick: int = -1    # absolute tick; -1 = permanent
     uid: int = -1
     meta: dict | None = None
+    op_flags: int = 0xFF
 
     @property
     def coord_key(self):
@@ -72,7 +73,7 @@ class GroundObjRegistry:
     # ---- storage ----------------------------------------------------
 
     def add(self, obj_id, count, x, z, level=0,
-            receiver="", despawn_ticks=-1, tick=0, *, meta=None):
+            receiver="", despawn_ticks=-1, tick=0, *, meta=None, op_flags=0xFF):
         """Create a ground item, store it, return the GroundObj.
 
         despawn_ticks is RELATIVE (ticks from now); stored absolute.
@@ -82,7 +83,7 @@ class GroundObjRegistry:
             obj_id=obj_id, count=count, x=x, z=z, level=level,
             receiver=receiver, spawn_tick=tick,
             despawn_tick=(tick + despawn_ticks) if despawn_ticks >= 0 else -1,
-            uid=self._next_uid, meta=meta,
+            uid=self._next_uid, meta=meta, op_flags=op_flags,
         )
         self._next_uid += 1
         self._objs.setdefault(gobj.coord_key, []).append(gobj)
@@ -237,7 +238,7 @@ class GroundObjRegistry:
         server agree on expiry."""
         gobj = self.add(obj_id, count, x, z, level=level,
                         receiver=receiver, despawn_ticks=despawn_ticks,
-                        tick=tick, meta=meta)
+                        tick=tick, meta=meta, op_flags=op_flags)
         wire_despawn = despawn_ticks if despawn_ticks >= 0 else 0xFFFF
         for session in self._iter_sessions(session_or_players):
             self.send_obj_add(session, obj_id, count, x, z, level=level,

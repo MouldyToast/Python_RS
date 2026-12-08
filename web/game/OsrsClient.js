@@ -1,3 +1,4 @@
+import { GroundItemStore } from "./data/ground/GroundItemStore.js";
 import { minMenuSnapshot } from "../rs/cs2/minimenu.js";
 import { MenuTargetType } from "../rs/MenuEntry.js";
 import { normalizePublicChatTextOsrs } from "../rs/chat/ChatText.js";
@@ -104,6 +105,8 @@ export class OsrsClient {
         this.npcEcs = npcEcs;
         this.npcDecoders = new Map();
         this.npcTypes = new Map();
+        this.groundItems = new GroundItemStore();
+        this.visiblePlayers = new Map();
         this.localPlayerCombatLevel = 3;
     }
 
@@ -562,15 +565,37 @@ export class OsrsClient {
             .catch(error => console.warn("Could not prepare instance terrain", error));
     }
 
+    updateGroundItems(snapshot) {
+        const store = this.groundItems;
+        store.update(snapshot);
+        this.renderer?.refreshGroundItemMeshes?.(store);
+        for (const {itemId} of store.getAllStacks()) {
+            if (store.types.has(itemId)) continue;
+            store.types.set(itemId, undefined);
+            void this.cs2Factory?.getObjTypeLoader().load(itemId).then(type => {
+                if (this.groundItems !== store) return;
+                store.types.set(itemId, type);
+                this.renderer?.refreshGroundItemMeshes?.(store);
+            }).catch(error => {
+                store.types.delete(itemId);
+                console.warn("Could not load ground item definition", itemId, error);
+            });
+        }
+    }
+
     useSelectedItemOnFromMenu(entry, socket) {
         const selection = this.clientState.selectedItem;
         const items = this.widgetInventories.get(BACKPACK_INVENTORY_ID);
         if (entry && selection && items?.[selection.slot]?.itemId === selection.itemId) {
+            let target;
+            switch (entry.targetType) {
+                case MenuTargetType.NPC: target = {kind: "npc", index: entry.npcServerId}; break;
+                case MenuTargetType.PLAYER: target = {kind: "player", index: entry.targetId}; break;
+                case MenuTargetType.OBJ: target = {kind: "obj", uid: entry.stackId}; break;
+                default: target = {kind: "loc", id: entry.targetId, tile: {x: entry.tile.x, y: entry.tile.y}};
+            }
             sendInventoryUseOn(socket, {
-                slot: selection.slot, itemId: selection.itemId,
-                target: entry.targetType === MenuTargetType.NPC
-                    ? {kind: "npc", index: entry.npcServerId, ctrl: entry.ctrl}
-                    : {kind: "loc", id: entry.targetId, tile: {x: entry.tile.x, y: entry.tile.y}, ctrl: entry.ctrl},
+                slot: selection.slot, itemId: selection.itemId, target: {...target, ctrl: entry.ctrl},
             });
         }
         this.clearItemSelection();

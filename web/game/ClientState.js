@@ -7,6 +7,7 @@ export class ClientState {
     projectileManager = new ProjectileManager();
     gfxManager = new GfxManager();
     shiftClickDrop = false;
+    playerOptions = new Map();
 
     clearItemSelection() {
         this.selectedItem = undefined;

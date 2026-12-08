@@ -155,13 +155,82 @@ class NativeClientR243:
         await self._writer.drain()
 
     async def opobj3_v2(self, obj_id, x, z):
+        await self.opobj(3, obj_id, x, z)
+
+    async def opobj(self, op, obj_id, x, z, *, ctrl=False):
         payload = JagBuf()
-        payload.p2_alt2(x)
-        payload.p1(0)  # Ctrl
-        payload.p2(obj_id)
-        payload.p1(0)  # sub-op
-        payload.p2_alt1(z)
-        self._writer.write(self._outbound.send_raw(ClientProt.OPOBJ3_V2, payload.to_bytes()))
+        modifier = int(ctrl)
+        packet = getattr(ClientProt, f"OPOBJ{op}_V2")
+        if op == 1:
+            payload.p2_alt2(x)
+            payload.p1_alt1(0)
+            payload.p2(z)
+            payload.p1_alt3(modifier)
+            payload.p2(obj_id)
+        elif op == 2:
+            payload.p2_alt3(x)
+            payload.p1_alt1(modifier)
+            payload.p2(z)
+            payload.p2_alt2(obj_id)
+            payload.p1_alt2(0)
+        elif op == 3:
+            payload.p2_alt2(x)
+            payload.p1(modifier)
+            payload.p2(obj_id)
+            payload.p1(0)
+            payload.p2_alt1(z)
+        elif op == 4:
+            payload.p1_alt1(modifier)
+            payload.p2_alt3(x)
+            payload.p1_alt1(0)
+            payload.p2_alt1(obj_id)
+            payload.p2_alt2(z)
+        elif op == 5:
+            payload.p1_alt1(0)
+            payload.p1(modifier)
+            payload.p2(x)
+            payload.p2(obj_id)
+            payload.p2(z)
+        self._writer.write(self._outbound.send_raw(packet, payload.to_bytes()))
+        await self._writer.drain()
+
+    async def examine_obj(self, obj_id, x, z):
+        payload = JagBuf()
+        payload.p2_alt3(x)
+        payload.p2_alt3(z)
+        payload.p2_alt1(obj_id)
+        self._writer.write(self._outbound.send_raw(ClientProt.OPOBJ6, payload.to_bytes()))
+        await self._writer.drain()
+
+    async def opobjt(self, uid, slot, item_id, obj_id, x, z, *, ctrl=False):
+        payload = JagBuf()
+        payload.p2_alt2(z)
+        payload.p2_alt3(item_id)
+        payload.p2_alt3(x)
+        payload.p1_alt3(int(ctrl))
+        payload.p2(slot)
+        payload.p4(uid)
+        payload.p2_alt3(obj_id)
+        self._writer.write(self._outbound.send_raw(ClientProt.OPOBJT, payload.to_bytes()))
+        await self._writer.drain()
+
+    async def opplayer(self, op, index, *, ctrl=False):
+        from net.interaction_codecs_r243 import OPPLAYER_FIELDS
+
+        payload = JagBuf()
+        for field in OPPLAYER_FIELDS[op - 1]:
+            getattr(payload, "p" + field[1:])(int(ctrl) if field.startswith("g1") else index)
+        self._writer.write(self._outbound.send_raw(getattr(ClientProt, f"OPPLAYER{op}"), payload.to_bytes()))
+        await self._writer.drain()
+
+    async def opplayert(self, uid, slot, item_id, index, *, ctrl=False):
+        payload = JagBuf()
+        payload.p2(slot)
+        payload.p4(uid)
+        payload.p2_alt1(index)
+        payload.p2_alt3(item_id)
+        payload.p1_alt3(int(ctrl))
+        self._writer.write(self._outbound.send_raw(ClientProt.OPPLAYERT, payload.to_bytes()))
         await self._writer.drain()
 
     async def opnpc(self, op, index, *, ctrl=False):

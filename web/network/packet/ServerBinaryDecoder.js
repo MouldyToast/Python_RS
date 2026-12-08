@@ -90,6 +90,15 @@ function decodeWidgetOrVarp(type, bytes) {
             if (reader.offset !== bytes.length) throw new RangeError("Trailing RUNCLIENTSCRIPT bytes");
             return {type: "widget", payload: {action: "run_script", scriptId, args}};
         }
+        case "set_player_op": {
+            const reader = new ByteBuffer(bytes);
+            const slot = (128 - reader.readUnsignedByte()) & 255;
+            const option = reader.readString();
+            const priority = reader.readUnsignedByte() === 127;
+            if (reader.offset !== bytes.length || slot < 1 || slot > 8) throw new RangeError("Invalid SET_PLAYER_OP");
+            return {type, payload: {slot, option: option === "null" ? "" : option, priority}};
+        }
+        case "hide_obj_ops":
         case "hide_npc_ops":
             requireLength(bytes, 1);
             return {type, payload: {hidden: bytes[0] === 1}};

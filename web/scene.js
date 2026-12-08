@@ -1,3 +1,4 @@
+import { GroundItemMeshes } from "./render/render/draw3.js";
 import { buildNpcModelHighlightTriangles } from "./render/render/interact/highlight2.js";
 import { OsrsClient } from "./game/OsrsClient.js";
 import { loadInstanceScene, scheduleInstanceLocUpdate, clearInstance } from "./render/render/instance.js";
@@ -840,6 +841,8 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         new Set(clientManifest.transparentTextureIds),
         { assign: assignMaterial, upload: uploadMaterials, layers },
         geometry => uploadHost.createBuffer(geometry), releaseBuffer, scheduleDraw);
+    const groundItems = new GroundItemMeshes({worker, signal, textureSize, assignMaterial, uploadMaterials,
+        upload: geometry => uploadHost.createBuffer(geometry), release: releaseBuffer, scheduleDraw});
     const projectileRenderer = new ProjectileRenderer(spotAnimCache);
     const gfxRenderer = new GfxRenderer(spotAnimCache);
 
@@ -1286,6 +1289,21 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
                     offsetZ:offsetZ+z, start:alphaFirst*9, count:alphaCount*9,
                     depth:view.matrix[3]*(offsetX+x)+view.matrix[7]*y+view.matrix[11]*(offsetZ+z)});
             }
+            groundItems.rebuildGroundItemsForMap(square, local.level, (mesh, stack) => {
+                const {x, y, level: rawPlane} = stack.tile;
+                const localX = x - square.x, localZ = y - square.z;
+                const plane = resolveHeightSamplePlaneForLocal(square, rawPlane, localX, localZ);
+                const surface = square.getObjSurfaceHeight(plane, localX, localZ);
+                const ground = groundY(x, y, 0, rawPlane) + surface / 128;
+                const offsetX = x - baseX - 31.5, offsetZ = y - baseZ - 31.5;
+                gl.uniform3f(offsetUniform, offsetX, ground, offsetZ);
+                if (mesh.opaqueEnd) drawBuffer(mesh.buffer, mesh.opaqueEnd);
+                if (mesh.opaqueEnd < mesh.count) {
+                    translucentDraws.push({buffer: mesh.buffer, offsetX, offsetY: ground, offsetZ,
+                        start: mesh.opaqueEnd, count: mesh.count - mesh.opaqueEnd,
+                        depth: view.matrix[3] * offsetX + view.matrix[7] * ground + view.matrix[11] * offsetZ});
+                }
+            });
             animatedTextureVisible ||= square.scrollBounds !== null &&
                 squareInFrustum(planes, square.scrollBounds, offsetX, offsetZ);
         }
@@ -1363,6 +1381,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         frame = undefined;
         const { animatedTextureVisible, interpolatingNpc, nextSceneryFrame } = draw(now);
         spotAnimCache.endFrame();
+        groundItems.endFrame();
         playerRenderer.endFrame();
         if (interpolatingNpc || animatedTextureVisible || projectileManager.projectiles.size || gfxManager.npcs.size || gfxManager.players.size || now <= local.ends ||
             [...players.values(), ...npcs.values()].some(actor => now <= actor.ends || now < actor.turnEnds)) {
@@ -1403,7 +1422,22 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         return byMap;
     }
 
-    renderer.setMapManager(mapManager, scheduleDraw, npcCandidates);
+    function playerCandidates() {
+        const visible = new Set(mapManager.visibleMaps);
+        const candidates = [];
+        for (const player of players.values()) {
+            const at = actorPosition(player, interactionTime);
+            const x = at.x + 0.5, z = at.z + 0.5;
+            if (!visible.has(mapManager.getMapForWorldTile(x, z))) continue;
+            const half = footprintHalf(playerFootprint(player, interactionTime));
+            const ground = groundY(at.x, at.z, half, player.level) +
+                ((half > 0 ? 0 : ACTOR_GROUND_CLEARANCE_MODEL_UNITS) + (player.elevation ?? 0)) / 128;
+            candidates.push({player, x, z, ground, height: 1.8});
+        }
+        return candidates;
+    }
+
+    renderer.setMapManager(mapManager, scheduleDraw, npcCandidates, playerCandidates);
     renderer.refreshLocGeometry = batch => {
         if (disposed) return;
         if (instanceHost.instance) {
@@ -1498,6 +1532,10 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
                     .catch(error => console.warn("Could not refresh instance scenery", error));
             } else mapManager.update(local, true);
         },
+        refreshGroundItemMeshes(store) {
+            groundItems.updateGroundItemMeshes(store.getAllStacks(), store.types);
+            scheduleDraw();
+        },
         updatePlayers(visible, now = performance.now()) {
             const next = new Map(visible.map(player => {
                 const previous = players.get(player.id);
@@ -1591,6 +1629,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             releaseBuffer(avatarBuffer);
             playerRenderer.dispose();
             spotAnimCache.dispose();
+            groundItems.dispose();
             poseTexture.dispose();
             playerDrawBatch.dispose();
             if (painterBuffer) gl.deleteBuffer(painterBuffer);

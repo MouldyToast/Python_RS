@@ -1,7 +1,7 @@
 // Bump the format when the worker's geometry or lighting output changes.
 const TERRAIN_FORMAT = 33;
 // Bump when decoded ordinary squares or their worker inputs change.
-const CACHE_FORMAT = 3;
+const CACHE_FORMAT = 4;
 const MAX_BYTES = 256 * 1024 * 1024;
 const encoder = new TextEncoder();
 
