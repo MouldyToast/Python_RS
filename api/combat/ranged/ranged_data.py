@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 
 from content.items.eclipse_atlatl import ATLATL_DARTS
+from content.items.tonalztics_of_ralos import RALOS_IDS
 
 
 @dataclass(frozen=True)
@@ -49,6 +50,7 @@ AMMUNITION = {
     33595: Ammunition(1120, 1116),  # Seeking dragon arrow
     33716: Ammunition(3987, 3989),  # Blisterwood stake
     **dict.fromkeys(ATLATL_DARTS.values(), Ammunition(2795)),
+    **dict.fromkeys(RALOS_IDS, Ammunition(2729)),
 }
 
 _ARROW_VARIANTS = {
@@ -98,6 +100,8 @@ RANGED_WEAPONS = {
     ROSEWOOD_BLOWPIPE: RangedWeapon(frozenset(DART_AMMUNITION), "blowpipe"),
     **{weapon: RangedWeapon(frozenset({dart}), "arrow")
        for weapon, dart in ATLATL_DARTS.items()},
+    **{weapon: RangedWeapon(frozenset({weapon}), "thrown", spends_ammo=False)
+       for weapon in RALOS_IDS},
 }
 
 # Item definitions with a Dart tab and no RangedWeapon registration at the pin.

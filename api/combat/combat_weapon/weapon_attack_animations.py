@@ -8,6 +8,7 @@ from typing import NamedTuple
 from api.combat.combat_weapon.ascension_crossbows import ASCENSION_CROSSBOWS
 from api.combat.weapon_profile import VENATOR_BOW_ALIASES
 from content.items.eclipse_atlatl import ATLATL_DARTS
+from content.items.tonalztics_of_ralos import CHARGED as RALOS_CHARGED, UNCHARGED as RALOS_UNCHARGED
 
 
 WEAPON_ATTACKS_PATH = Path(__file__).resolve().parents[3] / "data" / "tsps_weapon_attacks.json"
@@ -17,6 +18,7 @@ _ITEM_PROFILES = {
     ASCENSION_CROSSBOWS: (15113, 15114), 11959: (7618, 7618),
     33716: (7617, 7617), 30374: (11938, 11938),
     **dict.fromkeys(ATLATL_DARTS, (11057, 11057)),
+    RALOS_UNCHARGED: (10922, 10922), RALOS_CHARGED: (10923, 10923),
 }
 _TYPE_PROFILES = {
     "SHORTBOW": (426, 426),

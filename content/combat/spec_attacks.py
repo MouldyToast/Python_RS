@@ -64,7 +64,9 @@ from content.combat.spec_attack_registry import (
     get_ammo_projectile, get_spec,
 )
 from content.combat.specials import eclipse_atlatl as eclipse_special
+from content.combat.specials import tonalztics_of_ralos as division_special
 from content.items.eclipse_atlatl import ATLATL_DARTS
+from content.items.tonalztics_of_ralos import RALOS_IDS
 
 logger = logging.getLogger("rsprox.combat.spec")
 
@@ -145,6 +147,8 @@ def try_spec_attack(server, equipment, npc_combat, session, st, npc,
         return None  # weapon has no spec registered
 
     spec, energy = result
+    if weapon_id in RALOS_IDS and st.cast_spell is not None:
+        return None
     if weapon_id in ATLATL_DARTS:
         if st.cast_spell is not None:
             return None
@@ -1124,4 +1128,5 @@ def _snapshot(server, equipment, npc_combat, session, st, npc,
 CUSTOM_HANDLERS["Descent of Darkness"] = _dark_bow  # dbow ammo-variant
 CUSTOM_HANDLERS["Toxic Siphon"] = _blowpipe    # blowpipe: heal 50%
 CUSTOM_HANDLERS["Rapid Burst"] = _rapid_burst
+CUSTOM_HANDLERS["Division"] = division_special.attack
 CUSTOM_HANDLERS["Snapshot"] = _snapshot        # msb: prayer-less dmg

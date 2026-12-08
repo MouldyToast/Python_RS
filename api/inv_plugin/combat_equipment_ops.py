@@ -440,14 +440,14 @@ def _on_destroy_confirm(session, child, sub, ctx):
 _AUTOCAST_CATEGORIES = {"Staff", "BladedStaff"}
 
 
-def after_equipment_change(ctx, session):
+def after_equipment_change(ctx, session, *, preserve_special=False):
     _send_both_invs(session)
     _update_appearance(ctx, session)
     _update_combat_tab(ctx, session)
     _load_saved_magic_autocast(ctx, session)
     # OpenRune WearposScript.disableSpecialAttack: clear armed spec
     # when weapon changes (prevents cross-weapon spec exploits).
-    if session.varps.get_varp(301):  # varp sa_attack
+    if not preserve_special and session.varps.get_varp(301):  # varp sa_attack
         session.varps.set_varp(301, 0)
     # Broadcast the change (script_dsl on_wearpos_change subscribers
     # — runecrafting tiara varbits). Published BEFORE the flush so

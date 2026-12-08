@@ -77,7 +77,7 @@ SPEC_TYPES: dict[str, SpecType] = {
     "Crystalline Severance": SpecType(name="Crystalline Severance", seq_id=426, player_spotanim_id=1888, projectile_spotanim_id=1887),
     "Descent of Darkness": SpecType(name="Descent of Darkness", damage_mult=1.3, hit_count=2, seq_id=426, player_spotanim_id=1111, target_spotanim_id=1103, projectile_spotanim_id=1101, attack_synth_id=3731, impact_synth_id=3737, min_hit=5),
     "Disrupt": SpecType(name="Disrupt", effects=("guaranteed_hit",), seq_id=11275, player_spotanim_id=2834, target_spotanim_id=2363),
-    "Division": SpecType(name="Division", effects=("defence_drain",), seq_id=10914, target_spotanim_id=2731, projectile_spotanim_id=2727),
+    "Division": SpecType(name="Division", accuracy_mult=1.5, effects=("defence_drain",)),
     "Duality": SpecType(name="Duality", hit_count=2, effects=("double_hit",), seq_id=8291, projectile_spotanim_id=699),
     "Echo slash": SpecType(name="Echo slash", accuracy_mult=2.0, effects=("all_godsword_effects",), seq_id=11893),
     "Eclipse": SpecType(name="Eclipse", accuracy_mult=1.5, effects=("consume_burn",), seq_id=11060, player_spotanim_id=2797, target_spotanim_id=2798),

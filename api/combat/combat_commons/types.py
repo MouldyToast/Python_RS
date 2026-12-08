@@ -233,6 +233,8 @@ class PendingHit:
                                 # semantics for freeze/drain/heal.
     venom_target: tuple | None = None  # NPC and life captured at launch
     target_life: tuple | None = None   # Fired hit cannot land on a reused slot
+    extra_splats: tuple[int, ...] = ()
+    on_splats_land: Optional[Callable] = None
 
 
 @dataclass

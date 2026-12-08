@@ -56,8 +56,12 @@ def apply_pending_hits(server, npc_combat, seq_durations,
             fired_at, generation = hit.target_life
             if npc is not fired_at or npc.spawn_generation != generation:
                 continue
-        applied = land_hit(
-            npc_combat, seq_durations, session, st, npc, hit.damage)
+        if hit.extra_splats:
+            splats = _land_splats(npc_combat, seq_durations, session, st, npc,
+                                  (hit.damage, *hit.extra_splats))
+        else:
+            splats = (land_hit(npc_combat, seq_durations, session, st, npc, hit.damage),)
+        applied = sum(splats)
         if toxins is not None and hit.venom_target is not None and applied > 0 and not npc.dead:
             fired_at, generation = hit.venom_target
             if npc is fired_at and npc.spawn_generation == generation:
@@ -71,6 +75,11 @@ def apply_pending_hits(server, npc_combat, seq_durations,
             except Exception:
                 logger.exception(f"on_land callback failed "
                                  f"(npc {npc.index})")
+        if hit.on_splats_land is not None:
+            try:
+                hit.on_splats_land(session, npc, splats)
+            except Exception:
+                logger.exception("on_splats_land callback failed (npc %s)", npc.index)
     st.pending_hits = remaining
 
 
@@ -81,27 +90,32 @@ def land_hit(npc_combat, seq_durations, session, st, npc, damage, *, toxin_hitma
     SOUND plays here at landing (playDefendSound), but the defend
     ANIM played back at swing time (PlayerAttackManager.
     queueMeleeHit -> combatPlayDefendAnim) - see combat_pvn._swing."""
+    return _land_splats(npc_combat, seq_durations, session, st, npc, (damage,),
+                        toxin_hitmark=toxin_hitmark)[0]
+
+
+def _land_splats(npc_combat, seq_durations, session, st, npc, rolls, *, toxin_hitmark=None):
+    """Apply every splat of one PendingHit before running its after-hit effects."""
     _ensure_npc_hp(npc_combat, npc)
     encounter = encounter_registry.current(npc)
-    if toxin_hitmark is None and getattr(session, "god_mode", False):
-        damage = npc.hp
-    elif encounter is not None:
-        damage = (0 if encounter.invulnerable
-                  else int(damage * encounter.damage_scale))
-    damage = min(damage, npc.hp)
-    npc.hp -= damage
+    applied = []
+    for damage in rolls:
+        if toxin_hitmark is None and getattr(session, "god_mode", False):
+            damage = npc.hp
+        elif encounter is not None:
+            damage = 0 if encounter.invulnerable else int(damage * encounter.damage_scale)
+        damage = min(damage, npc.hp)
+        npc.hp -= damage
+        applied.append(damage)
+        splat = (toxin_hitmark or HITMARK_REGULAR_DAMAGE) if damage > 0 else HITMARK_ZERO_DAMAGE
+        # The NPC_INFO hitsplat value is a Smart1or2, even on high-HP targets.
+        npc.hitsplats.append((splat, min(damage, 0x7FFF), 0))
     # Instance damage attribution (Wave 4) - no-op unless the NPC
     # belongs to an instance session.
     from api.instances.instance_manager import get_instance_manager
     _inst_mgr = get_instance_manager()
     if _inst_mgr is not None and toxin_hitmark is None and session is not None:
-        _inst_mgr.record_damage(npc, session, damage)
-    splat = (toxin_hitmark or HITMARK_REGULAR_DAMAGE) if damage > 0 else HITMARK_ZERO_DAMAGE
-    # Display value only - the hp subtraction above already used the
-    # real damage. The NPC_INFO hitsplat value is a Smart1or2 (hard
-    # max 0x7FFF); god mode's damage=npc.hp exceeded it on the
-    # 50000hp test dummy and the encode error tore the session down.
-    npc.hitsplats.append((splat, min(damage, 0x7FFF), 0))
+        _inst_mgr.record_damage(npc, session, sum(applied))
     fill = npc.hp * HEADBAR_SEGMENTS // npc.max_hp
     npc.headbar = (HEADBAR_HEALTH_30, fill)
     defs = npc_combat.get(npc.type_id)
@@ -110,4 +124,4 @@ def land_hit(npc_combat, seq_durations, session, st, npc, damage, *, toxin_hitma
         start_death(npc_combat, seq_durations, session, st, npc, defs)
     elif toxin_hitmark is None and session is not None:
         _synth_sound(session, defs.defend_sound)
-    return damage
+    return tuple(applied)

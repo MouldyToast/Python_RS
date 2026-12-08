@@ -1048,16 +1048,16 @@ class PvNRangedAccuracy:
 
     # -- roll wrapper --------------------------------------------------------
     def roll_ranged_accuracy(self, session, target, attack_type,
-                             attack_style, special_multiplier=1.0):
+                             attack_style, special_multiplier=1.0, *, defence_level=None):
         """True if the shot hits — AccuracyFormulae.isSuccessfulHit."""
         hit_chance = self.get_hit_chance(
             session, target, attack_type, attack_style,
-            special_multiplier)
+            special_multiplier, defence_level=defence_level)
         return is_successful_hit(hit_chance, self.random)
 
     # -- getHitChance --------------------------------------------------------
     def get_hit_chance(self, session, target, attack_type, attack_style,
-                       special_multiplier=1.0):
+                       special_multiplier=1.0, *, defence_level=None):
         """PvNRangedAccuracy.getHitChance — full pipeline."""
         npc_def = self._npc_type(target)
         defs = self.npc_combat.get(target.type_id)
@@ -1091,7 +1091,8 @@ class PvNRangedAccuracy:
 
         amascut_lvl = session.varps.get_varbit(
             _VARBIT_TOA_CLIENT_RAID_LEVEL)
-        defence_level = npc_effective_level(target, defs, "defence")
+        if defence_level is None:
+            defence_level = npc_effective_level(target, defs, "defence")
         defence_roll = self.compute_defence_roll(
             defs, amascut_lvl, npc_attrs, attack_type, defence_level=defence_level)
 

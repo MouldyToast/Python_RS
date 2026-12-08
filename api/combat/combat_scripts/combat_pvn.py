@@ -65,6 +65,8 @@ from api.combat.ranged.blowpipe import BlowpipeState, DARTS, PIPES, spend_shot
 from api.combat.ranged.ranged_data import DART_AMMUNITION, RANGED_WEAPONS
 from api.combat.weapon_profile import registered_shot_profile
 from content.items.eclipse_atlatl import ATLATL_DARTS, impact_effect as atlatl_impact
+from content.items import tonalztics_of_ralos as ralos
+from content.combat.specials import tonalztics_of_ralos as division_special
 from api.player_output.output import (
     _msg, _play_npc_anim, _play_player_anim, _send_player_spotanim,
     _broadcast_proj_anim, _synth_sound,
@@ -152,6 +154,10 @@ def handle_attack_click(npc_combat, equipment, autocast_slot_to_child,
                     f"(slot {npc.index}, hp {npc.hp}/{npc.max_hp})")
 
     npc.last_targeted_tick = tick  # freezes wander
+    weapon = session.worn[WEARPOS_RIGHTHAND]
+    if weapon is not None and weapon[0] == ralos.CHARGED:
+        equip_ctx = getattr(getattr(server, "combat_system", None), "equip_ctx", None)
+        ralos.normalize_weapon(session, WEARPOS_RIGHTHAND, equip_ctx)
 
     # ── Determine attack mode and range ──
     mode, attack_range = _player_attack_mode(
@@ -410,7 +416,8 @@ def _player_attack_mode(equipment, autocast_slot_to_child, session, st):
     # magic_attack's resolve_autocast_spell now validates/clears any
     # unresolvable autocast id itself.
     ac_slot = session.varps.get_varbit(VARBIT_AUTOCAST_SPELL)
-    if wid not in ATLATL_DARTS and ac_slot > 0 and session.varps.get_varbit(VARBIT_AUTOCAST_SET):
+    if wid not in ATLATL_DARTS and wid not in ralos.RALOS_IDS \
+            and ac_slot > 0 and session.varps.get_varbit(VARBIT_AUTOCAST_SET):
         return ("magic", SPELL_ATTACK_RANGE)
     fx = equipment.weapon_fx(wid)
     # Magic-typed weapon (powered staff) with no spell: attacks with
@@ -698,7 +705,7 @@ def _mes(session, text):
 # ------------------------------------------------------------------
 
 def swing_ranged(equipment, npc_combat, session, st, npc, tick, *, equip_ctx=None,
-                 pipe_special=False, rapid_burst=None, burns=None):
+                 pipe_special=False, rapid_burst=None, burns=None, division=None):
     """One ranged swing — rsmod PvNCombat.attackRanged transcription:
     ammo gate (quiver item with a proj_travel), weapon anim + sound,
     launch spotanim on the shooter at height 96, projectile, ammo
@@ -711,9 +718,13 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick, *, equip_ctx=Non
     (queueRangedHit: retaliationDelay defaults to hitDelay), and
     the target's defend anim at clientDelay."""
     weapon = session.worn[WEARPOS_RIGHTHAND]
+    if weapon is not None and weapon[0] == ralos.CHARGED:
+        weapon = ralos.normalize_weapon(session, WEARPOS_RIGHTHAND, equip_ctx)
     wid = weapon[0] if weapon is not None else None
     ascension = wid == ASCENSION_CROSSBOWS
     atlatl = wid in ATLATL_DARTS
+    ralos_shot = wid in ralos.RALOS_IDS
+    charged_throw = wid == ralos.CHARGED
     fx = equipment.weapon_fx(wid)
     style = equipment.ranged_fight_style(wid, session.varps.get_varp(43))
     rstyle = style.name
@@ -788,7 +799,11 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick, *, equip_ctx=Non
     end_time = 60 if pipe_special else proj_end_time(cfg, dist)
     if profile is not None:
         # TSPS CombatFactory.hitProcessingDelay adds one tick for an NPC target.
-        hit_delay = profile.hit_delay(dist) + 1
+        hit_distance = dist
+        if ralos_shot:
+            # The item method uses tile-to-tile timing for its hits.
+            hit_distance = max(abs(session.cur_x - npc.cur_x), abs(session.cur_z - npc.cur_z))
+        hit_delay = profile.hit_delay(hit_distance) + 1
     else:
         hit_delay = proj_hit_delay(end_time)
     projectile = ProjAnim.from_type(
@@ -805,6 +820,8 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick, *, equip_ctx=Non
     if rapid_burst is not None:
         _play_player_anim(session, st, rapid_burst.seq_id, ANIM_PRIO_ATTACK)
         _send_player_spotanim(session, rapid_burst.player_spotanim_id)
+    if division is not None:
+        division_special.play_special(session, st, charged_throw)
     if pipe_special:
         _synth_sound(session, 800)
     ammo_slot = WEARPOS_RIGHTHAND if thrown else WEARPOS_QUIVER
@@ -824,14 +841,20 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick, *, equip_ctx=Non
     if rapid_burst is not None:
         accuracy_multiplier = rapid_burst.accuracy_mult
         damage_multiplier = rapid_burst.damage_mult
+    if division is not None:
+        accuracy_multiplier = division.accuracy_mult
 
-    def _roll_shot():
+    def _roll_shot(projected_defence=None):
         _acc = getattr(npc_combat, '_pvn_ranged_accuracy', None)
         _mhit = getattr(npc_combat, '_pvn_ranged_max_hit', None)
         if _acc is not None and _mhit is not None:
             strength = {"special_multiplier": damage_multiplier} if damage_multiplier != 1 else {}
             accuracy = {"special_multiplier": accuracy_multiplier} if accuracy_multiplier != 1 else {}
+            if projected_defence is not None:
+                accuracy["defence_level"] = projected_defence
             _max = _mhit.get_max_hit(session, npc, style.attack_type, rstyle, **strength)
+            if ralos_shot:
+                _max = _max * 3 // 4
             if _acc.roll_ranged_accuracy(session, npc, style.attack_type, rstyle, **accuracy):
                 return _max, random.randint(0, _max), True
             return _max, 0, False
@@ -842,21 +865,30 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick, *, equip_ctx=Non
             bonuses[PARAM_ATTACK_RANGED],
             ranged_attack_prayer_pct(session))
         from engine.game.npc_world import npc_effective_level
-        def_roll = npc_defence_roll(
-            npc_effective_level(npc, defs, "defence"), ranged_defence_bonus(defs, style.attack_type))
+        defence = (npc_effective_level(npc, defs, "defence")
+                   if projected_defence is None else projected_defence)
+        def_roll = npc_defence_roll(defence, ranged_defence_bonus(defs, style.attack_type))
         _max = player_ranged_max_hit(
             session.stats[STAT_STRENGTH if atlatl else STAT_RANGED][0], rstyle,
             bonuses[PARAM_MELEE_STRENGTH if atlatl else PARAM_RANGED_STRENGTH],
             ranged_strength_prayer_pct(session))
         atk_roll = int(atk_roll * accuracy_multiplier)
         _max = int(_max * damage_multiplier)
+        if ralos_shot:
+            _max = _max * 3 // 4
         if random.random() < hit_chance(atk_roll, def_roll):
             return _max, random.randint(0, _max), True
         return _max, 0, False
 
     max_hit, damage, accurate = _roll_shot()
-    if rapid_burst is not None:
+    if rapid_burst is not None or ralos_shot:
         damage = min(damage, npc.hp)
+    extra_splats = ()
+    if charged_throw:
+        defence = division_special.projected_defence(npc, defs, damage) if division else None
+        _, second_damage, second_accurate = _roll_shot(defence)
+        extra_splats = (min(second_damage, npc.hp - damage),)
+        accurate = accurate or second_accurate
     on_land = None
     if ascension:
         damage, on_land = roll_bolt_effect(session, npc, ammo[0], max_hit, accurate, damage, hit_delay)
@@ -868,14 +900,16 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick, *, equip_ctx=Non
         def on_land(session, _state, _npc, _applied, _tick):
             from content.consumables.consumables import _heal
             _heal(session, heal)
-    add_ranged_xp(session, rstyle, min(damage, npc.hp))
+    add_ranged_xp(session, rstyle, min(damage, npc.hp) + sum(extra_splats))
     venom_target = ((npc, getattr(npc, "spawn_generation", 0))
                     if pipe is not None and pipe.venomous and accurate and damage > 0 else None)
     st.pending_hits.append(PendingHit(
         target_index=npc.index, damage=damage, delay=hit_delay,
         hit_type=HitType.RANGED, source_index=session.player_index, on_land=on_land,
         venom_target=venom_target,
-        target_life=(npc, npc.spawn_generation) if atlatl else None))
+        target_life=(npc, npc.spawn_generation) if atlatl or ralos_shot else None,
+        extra_splats=extra_splats,
+        on_splats_land=division_special.impact_effect(npc_combat, accurate) if division else None))
     if rapid_burst is not None:
         # PendingHit reveals Rapid Burst's second roll one tick after the first.
         _, next_damage, _ = _roll_shot()
@@ -888,6 +922,8 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick, *, equip_ctx=Non
     ready = True
     if pipe is not None:
         ready = spend_shot(session, WEARPOS_RIGHTHAND, weapon, equip_ctx=equip_ctx)
+    elif ralos_shot:
+        ralos.spend_shot(session, WEARPOS_RIGHTHAND, weapon, equip_ctx)
     elif quiver_pipe or atlatl:
         spend_quiver_shot(session, npc, ammo_slot, tick + hit_delay)
         ready = check_ammo(equipment, session, wid, session.worn[ammo_slot])
