@@ -14,8 +14,9 @@ const SIDE_TABS = [
 ];
 
 export class WidgetsOverlay {
-    constructor(canvas, renderer, textures, models, client) {
+    constructor(canvas, renderCanvas, renderer, textures, models, client) {
         this.canvas = canvas;
+        this.renderCanvas = renderCanvas;
         this.renderer = renderer;
         this.textures = textures;
         this.models = models;
@@ -24,7 +25,7 @@ export class WidgetsOverlay {
     }
 
     setVisible(visible, focus = false) {
-        this.canvas.hidden = !visible;
+        this.canvas.hidden = this.renderCanvas.hidden = !visible;
         if (visible) {
             if (focus) this.canvas.focus();
             this.requestRender();
@@ -48,8 +49,8 @@ export class WidgetsOverlay {
         if (!width || !height) return;
         const scale = window.devicePixelRatio || 1;
         const bufferWidth = Math.round(width * scale), bufferHeight = Math.round(height * scale);
-        if (this.canvas.width !== bufferWidth) this.canvas.width = bufferWidth;
-        if (this.canvas.height !== bufferHeight) this.canvas.height = bufferHeight;
+        if (this.renderCanvas.width !== bufferWidth) this.renderCanvas.width = bufferWidth;
+        if (this.renderCanvas.height !== bufferHeight) this.renderCanvas.height = bufferHeight;
         manager.ensureLayout();
         this.renderer.begin(width, height);
         const hitRects = [];
@@ -121,7 +122,7 @@ export class WidgetsOverlay {
                     drawWidgetMenu(this.renderer, this.textures, this.menu);
                 }
             }
-            // Keep the unused world area interactive when only the tab button is visible.
+            // Restrict pointer capture to widget regions while the render canvas draws the full interface.
             this.canvas.style.clipPath = paths.length ? `path("${paths.join(" ")}")` : "inset(100%)";
         }
         this.hitRects = hitRects;

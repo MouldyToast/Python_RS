@@ -13,14 +13,19 @@ export function createWidgetsOverlay(host, client, manifest) {
     canvas.tabIndex = 0;
     canvas.hidden = true;
     canvas.setAttribute("aria-label", "Game interfaces");
-    const renderer = new GLRenderer(canvas);
+    // TSPS treats widget rendering and world hit testing independently.
+    const renderCanvas = document.createElement("canvas");
+    renderCanvas.className = "widget-overlay-render";
+    renderCanvas.hidden = true;
+    renderCanvas.setAttribute("aria-hidden", "true");
+    const renderer = new GLRenderer(renderCanvas);
     const redraw = () => overlay.requestRender();
     const modelLoader = new IndexModelLoader(new CacheIndex(7, manifest.indices[7]));
     const itemIcons = new ItemIconRenderer(modelLoader, client.cs2Factory.getTextureLoader());
     const textures = new TextureCache(renderer, client.getSpriteCache(manifest), redraw, itemIcons);
     const models = new Model2DRenderer(modelLoader, renderer, redraw);
-    const overlay = new WidgetsOverlay(canvas, renderer, textures, models, client);
-    host.append(canvas);
+    const overlay = new WidgetsOverlay(canvas, renderCanvas, renderer, textures, models, client);
+    host.append(renderCanvas, canvas);
     new ResizeObserver(redraw).observe(canvas);
     return overlay;
 }

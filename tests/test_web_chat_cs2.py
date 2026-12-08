@@ -1,5 +1,6 @@
 """Exercise the actual revision-243 chat history selector from cache 2777."""
 from base64 import b64encode
+from io import BytesIO
 import json
 import os
 from pathlib import Path
@@ -127,6 +128,7 @@ assert.equal(vm.popInt(), latest);
                 browser.close()
 
     def test_chatbox_scrollbar_pointer_input_from_cache(self):
+        from PIL import Image
         from playwright.sync_api import sync_playwright
         from tools.profile_terrain_draw import cache_server
 
@@ -140,13 +142,11 @@ assert.equal(vm.popInt(), latest);
                 page = browser.new_page(viewport={"width": 1000, "height": 640})
                 url = f"http://127.0.0.1:{port}/"
                 page.route(url, lambda route: route.fulfill(content_type="text/html", body="""
-                    <style>
-                        body { margin: 0 }
-                        #stage { position: relative; width: 1000px; height: 640px; }
-                        canvas { display: block; touch-action: none; }
-                        .widget-overlay { position: absolute; inset: 0; width: 100%; height: 100%; }
-                    </style>
-                    <div id="stage"><canvas id="world" width="1000" height="640"></canvas></div>
+                    <link rel="stylesheet" href="/game/GameContainer.css">
+                    <style>body { margin: 0; background: #200020; }</style>
+                    <div class="game-canvas-stage" id="stage" style="width:1000px;height:640px">
+                        <canvas id="world" width="1000" height="640"></canvas>
+                    </div>
                 """))
                 page.goto(url)
                 points = page.evaluate("""async () => {
@@ -184,11 +184,25 @@ assert.equal(vm.popInt(), latest);
                         return [(rect.x0 + rect.x1) / 2, (rect.y0 + rect.y1) / 2];
                     };
                     window.scrollState = () => ({y: area.scrollY, thumb: bar.children[1].y});
+                    window.visibleChatLine = text => {
+                        const rect = overlay.hitRects.find(r => r.widget.parentUid === area.uid &&
+                            r.widget.text?.includes(text));
+                        if (!rect || !overlay.textures.fonts.get(495)) return null;
+                        return {x: rect.x0, y: rect.y0, width: Math.min(200, rect.x1 - rect.x0), height: rect.y1 - rect.y0};
+                    };
                     window.thumbPoint = () => point(bar.children[1]);
                     window.worldWheel = 0;
                     world.addEventListener("wheel", () => window.worldWheel++);
                     return {area: point(area), up: point(bar.children[4]), initial: scrollState()};
                 }""")
+                def assert_drawn_line(message):
+                    clip = page.wait_for_function("message => visibleChatLine(message)", arg=message).json_value()
+                    self.assertTrue(page.evaluate("({x, y}) => document.elementFromPoint(x + 28, y + 6)?.id === 'world'", clip))
+                    pixels = Image.open(BytesIO(page.screenshot(clip=clip))).convert("RGB")
+                    self.assertTrue(any(color == (255, 255, 255) for _, color in pixels.getcolors(10_000)))
+
+                assert_drawn_line("Scroll test line 29")
+                self.assertIsNone(page.evaluate("visibleChatLine('Scroll test line 0')"))
                 page.mouse.move(*points["area"])
                 page.mouse.wheel(0, -200)
                 page.wait_for_function("initial => scrollState().y === initial.y - 45 && scrollState().thumb < initial.thumb",
@@ -210,6 +224,7 @@ assert.equal(vm.popInt(), latest);
 
                 page.mouse.click(points["up"][0], points["up"][1] + 13)
                 page.wait_for_function("scrollState().y === 0 && scrollState().thumb === 16")
+                assert_drawn_line("Scroll test line 0")
                 thumb_x, thumb_y = page.evaluate("thumbPoint()")
                 page.mouse.move(thumb_x, thumb_y)
                 page.mouse.down()

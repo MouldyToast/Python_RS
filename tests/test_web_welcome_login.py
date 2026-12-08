@@ -139,10 +139,21 @@ class WelcomeLoginTests(unittest.TestCase):
             return input.text.includes("Chat after mount") && client.cs2Vm.varManager.getVarcString(335) === "Chat after mount";
         }""")
         await page.keyboard.press("Enter")
-        await page.wait_for_function("""() => {
-            const client = window.testWidgetsOverlay().client;
-            return client.chatHistory.getMessagesOfType(2).some(line => line.text === "Chat after mount");
+        line = await page.wait_for_function("""() => {
+            const overlay = window.testWidgetsOverlay();
+            const history = overlay.client.chatHistory.getMessagesOfType(2);
+            if (!history.some(line => line.text === "Chat after mount")) return;
+            const rect = overlay.hitRects.find(r => r.widget.parentUid === ((162 << 16) | 59) &&
+                r.widget.text?.includes("Chat after mount"));
+            if (!rect) return;
+            const {left, top} = overlay.canvas.getBoundingClientRect();
+            return {x: left + rect.x0, y: top + rect.y0, width: 100, height: rect.y1 - rect.y0};
         }""")
+        from PIL import Image
+        clip = await line.json_value()
+        pixels = Image.open(BytesIO(await page.screenshot(clip=clip))).convert("RGB")
+        self.assertTrue(any(count and blue > 240 and abs(red - 144) < 5 and abs(green - 144) < 5
+                            for count, (red, green, blue) in pixels.getcolors(10_000)))
 
     async def verify_inventory_clicks(self, page, session, trace, loc_world):
         inventory = page.locator("canvas.widget-overlay[data-active-group='149']:not([hidden])")

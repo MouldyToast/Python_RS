@@ -50,7 +50,7 @@
     touch-action: none;
 }
 
-.game-canvas-stage .widget-overlay {
+.game-canvas-stage :is(.widget-overlay, .widget-overlay-render) {
     position: absolute;
     inset: 0;
     width: 100%;
@@ -58,6 +58,10 @@
     outline: none;
 }
 
-.game-canvas-stage .widget-overlay[hidden] {
+.game-canvas-stage .widget-overlay-render {
+    pointer-events: none;
+}
+
+.game-canvas-stage :is(.widget-overlay, .widget-overlay-render)[hidden] {
     display: none;
 }
