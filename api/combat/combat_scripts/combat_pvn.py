@@ -66,6 +66,7 @@ from api.combat.ranged.ranged_data import DART_AMMUNITION, RANGED_WEAPONS
 from api.combat.weapon_profile import registered_shot_profile
 from content.items.eclipse_atlatl import ATLATL_DARTS, impact_effect as atlatl_impact
 from content.items import tonalztics_of_ralos as ralos
+from content.items import zoryas_tome
 from content.combat.specials import tonalztics_of_ralos as division_special
 from api.player_output.output import (
     _msg, _play_npc_anim, _play_player_anim, _send_player_spotanim,
@@ -263,7 +264,7 @@ def handle_attack_click(npc_combat, equipment, autocast_slot_to_child,
     # delay is set inside try_spec_attack (same as OpenRune — delay
     # applies even if the spec fails a condition check).
     ok = None
-    if session.varps.get_varp(301):  # varp sa_attack != 0
+    if session.varps.get_varp(301) and (weapon is None or weapon[0] not in zoryas_tome.TOME_IDS):
         from content.combat.spec_attacks import try_spec_attack
         spec_result = try_spec_attack(
             server, equipment, npc_combat, session, st, npc, mode, tick)
@@ -410,6 +411,8 @@ def _player_attack_mode(equipment, autocast_slot_to_child, session, st):
     wid = weapon[0] if weapon is not None else None
     if wid in ATLATL_DARTS and session.varps.get_varp(301):
         return ("magic", 1)
+    if wid in zoryas_tome.TOME_IDS:
+        return ("magic", zoryas_tome.ATTACK_RANGE + (2 if session.varps.get_varp(43) & 3 == 3 else 0))
     # Autocast: rsmod PlayerCommons.attackRange — autocastEnabled &&
     # autocastSpell > 0 -> MAGIC_ATTACK_RANGE. The old
     # `child in ELEMENTAL_SPELLS` filter predates the spell registry;
@@ -617,8 +620,9 @@ def attack_magic_staff(server, session, st, npc, combat_attack, tick):
     WeaponRegistry dispatch; powered staves without a registered
     MagicWeapon stop combat with the official message. (Special
     attack hooks land with the specials port.)"""
-    st.action_delay = tick + MAGIC_STAFF_ATTACK_RATE
     impl = server.weapon_registry.get_magic(combat_attack.weapon)
+    if impl is None or not impl.owns_attack_delay:
+        st.action_delay = tick + MAGIC_STAFF_ATTACK_RATE
     if impl is not None:
         return impl.attack(session, npc, combat_attack, tick=tick)
     cancel(session)
@@ -630,6 +634,14 @@ def magic_attack(server, equipment, session, st, npc, tick):
     """attack_loop adapter for mode == "magic". Returns the R6 bool,
     or None when the attack layer is unavailable (caller stops combat;
     the legacy swing_magic fallback was retired at S4)."""
+    weapon = session.worn[WEARPOS_RIGHTHAND]
+    if st.cast_spell is None and weapon and weapon[0] in zoryas_tome.TOME_IDS:
+        from api.combat.combat_scripts.combat_attack_resolver import get_attack_style
+        from api.combat.combat_commons import MagicAttackStyle
+        style = MagicAttackStyle.from_style(get_attack_style(session, equipment))
+        attack = CombatAttack.Staff(weapon, style or MagicAttackStyle.Accurate)
+        return attack_magic_staff(server, session, st, npc, attack, tick)
+
     registry = getattr(server, "magic_spell_registry", None)
     rune_manager = getattr(server, "magic_rune_manager", None)
     attack_registry = getattr(server, "spell_attack_registry", None)

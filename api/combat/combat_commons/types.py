@@ -233,6 +233,7 @@ class PendingHit:
                                 # semantics for freeze/drain/heal.
     venom_target: tuple | None = None  # NPC and life captured at launch
     target_life: tuple | None = None   # Fired hit cannot land on a reused slot
+    splash: bool = False            # Resolve magic effects without a damage splat
     extra_splats: tuple[int, ...] = ()
     on_splats_land: Optional[Callable] = None
 
@@ -275,6 +276,7 @@ class CombatState:
     # --- Real player death (Session C) ---
     dying_ticks: int = -1
     cast_spell: int = None
+    zoryas_flow: object = None
 
 
 def cancel(session):

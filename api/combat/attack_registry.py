@@ -128,6 +128,8 @@ class RangedWeapon(Weapon):
 class MagicWeapon(Weapon):
     """Handles CombatAttack.Staff (powered staves)."""
 
+    owns_attack_delay = False
+
 
 def _obj_id(obj):
     if obj is None:

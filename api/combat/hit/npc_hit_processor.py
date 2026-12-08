@@ -56,7 +56,9 @@ def apply_pending_hits(server, npc_combat, seq_durations,
             fired_at, generation = hit.target_life
             if npc is not fired_at or npc.spawn_generation != generation:
                 continue
-        if hit.extra_splats:
+        if hit.splash:
+            splats = (0,)
+        elif hit.extra_splats:
             splats = _land_splats(npc_combat, seq_durations, session, st, npc,
                                   (hit.damage, *hit.extra_splats))
         else:

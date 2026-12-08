@@ -221,7 +221,8 @@ class SpellAttackManager:
     # -- hit queueing (PlayerAttackManager.queueMagicHit/queueSplashHit) -----
     def queue_magic_hit(self, session, st, target, spell_obj, damage,
                         client_delay, hit_delay=None,
-                        retaliation_delay=None, tick=0, on_land=None):
+                        retaliation_delay=None, tick=0, on_land=None,
+                        *, target_life=None, splash=False):
         """Queue a NON-SPLASH magic hit + retaliation + defend anim.
         Retaliation is queued alongside the hit (OpenRune queues it
         before the hit for death-mechanic ordering). `on_land` is the
@@ -237,7 +238,7 @@ class SpellAttackManager:
         st.pending_hits.append(PendingHit(
             target_index=target.index, damage=damage, delay=hit_delay,
             hit_type=HitType.MAGIC, source_index=session.player_index,
-            on_land=on_land))
+            on_land=on_land, target_life=target_life, splash=splash))
         target.aggressive_player = session.player_index
         target.last_combat = max(target.last_combat, tick)
         defs = self.npc_combat.get(target.type_id)
@@ -368,10 +369,11 @@ class WeaponAttackManager:
             proj if proj is not None else PROJ_MAGIC_SPELL)
 
     def queue_magic_hit(self, session, st, target, damage, client_delay,
-                        hit_delay=None, tick=0):
+                        hit_delay=None, tick=0, *, on_land=None, target_life=None, splash=False):
         return self._sam.queue_magic_hit(
             session, st, target, spell_obj=None, damage=damage,
-            client_delay=client_delay, hit_delay=hit_delay, tick=tick)
+            client_delay=client_delay, hit_delay=hit_delay, tick=tick, on_land=on_land,
+            target_life=target_life, splash=splash)
 
     def queue_splash_hit(self, session, st, target, client_delay,
                          hit_delay=None, tick=0):

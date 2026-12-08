@@ -87,6 +87,7 @@ from api.combat.ranged.ranged_data import (
     UNREGISTERED_DART_INTERFACES, ammunition_base_id,
 )
 from api.combat.weapon_profile import ITEM_ATTACK_SPEEDS, ranged_attack_distance
+from content.items.zoryas_tome import TOME_IDS, ATTACK_RANGE as TOME_RANGE
 
 logger = logging.getLogger("rsprox.combat")
 
@@ -387,11 +388,14 @@ class EquipmentDefs:
             proj = None
         elif obj_id in EMPTY_CRYSTAL_BOW_COPIES:
             category = "Bow"
+        elif obj_id in TOME_IDS:
+            category = "PoweredStaff"
+            attack_range = TOME_RANGE
         if category in RANGED_CATEGORIES:
             attack_range = ranged_attack_distance(
                 obj_id, interface, self.param(obj_id, PARAM_ATTACKRANGE))
         speed = ITEM_ATTACK_SPEEDS.get(obj_id, speed)
-        imported_block = block_animation(obj_id)
+        imported_block = 15141 if obj_id in TOME_IDS else block_animation(obj_id)
         fx = WeaponFx(anims=anims, sounds=sounds,
                       block_anim=block if imported_block is None else imported_block,
                       speed=speed, category=category,
