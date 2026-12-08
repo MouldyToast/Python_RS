@@ -707,13 +707,21 @@ async def relay_input(ws, native, session, game):
                 continue
             text, chat_type, colour, effect = (payload.get(key) for key in ("text", "chatType", "colorId", "effectId"))
             pattern = payload.get("pattern", [])
-            codec = PlayerInfoState.huffman
-            if (codec is None or not isinstance(text, str) or not text.strip() or len(text) > 80
+            if (not isinstance(text, str) or not text.strip() or len(text) > 80
                     or not all(32 <= ord(char) <= 126 or 160 <= ord(char) <= 255 for char in text)
                     or not all(type(value) is int for value in (chat_type, colour, effect))
                     or chat_type != 0 or not 0 <= colour <= 20 or not 0 <= effect <= 5
                     or not isinstance(pattern, list) or len(pattern) != max(0, colour - 12)
                     or not all(type(value) is int and 0 <= value <= 35 for value in pattern)):
+                continue
+            # TSPS routes the :: prefix to the command dispatcher before public chat.
+            if text.startswith("::"):
+                command = text[2:].strip()
+                if command:
+                    await native.client_cheat(command)
+                continue
+            codec = PlayerInfoState.huffman
+            if codec is None:
                 continue
             try:
                 encoded = codec.encode(text)

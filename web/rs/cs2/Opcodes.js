@@ -159,6 +159,7 @@ export const Opcodes = Object.freeze({
     IF_SETTARGETVERB: 2306,
     IF_SETGRAPHICSHADOW: 2117,
     IF_PARAM: 2703,
+    DOCHEAT: 5020,
     CHAT_GETTIMESTAMPS: 5025,
     COMPARE: 4107,
     MES: 3100,

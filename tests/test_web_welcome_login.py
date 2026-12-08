@@ -155,6 +155,16 @@ class WelcomeLoginTests(unittest.TestCase):
         self.assertTrue(any(count and blue > 240 and abs(red - 144) < 5 and abs(green - 144) < 5
                             for count, (red, green, blue) in pixels.getcolors(10_000)))
 
+        await page.keyboard.type("::pos")
+        await page.keyboard.press("Enter")
+        await page.wait_for_function("""() => {
+            const {client, hitRects} = window.testWidgetsOverlay();
+            return client.cs2Vm.varManager.getVarcString(335) === "" &&
+                hitRects.some(({widget}) => widget.parentUid === ((162 << 16) | 59) &&
+                    widget.text?.includes("Position: (")) &&
+                !client.chatHistory.getMessagesOfType(2).some(line => line.text === "::pos");
+        }""")
+
     async def verify_inventory_clicks(self, page, session, trace, loc_world):
         inventory = page.locator("canvas.widget-overlay[data-active-group='149']:not([hidden])")
         await inventory.wait_for(timeout=60000)

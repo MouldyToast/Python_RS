@@ -90,6 +90,10 @@ assert.equal(vm.popInt(), latest);
                     await input("Backspace", 8);
                     const draft = client.cs2Vm.varManager.getVarcString(335);
                     await input("Enter", 13);
+                    for (const command of ['::msg "a command"', "::bank"]) {
+                        for (const ch of command) await input(ch, ch.toUpperCase().charCodeAt(0));
+                        await input("Enter", 13);
+                    }
                     await client.applyServerPacket({type:"player_public_chat",
                         messages:[{name:"Other player", text:"hello <img=1>"}]});
 
@@ -121,8 +125,13 @@ assert.equal(vm.popInt(), latest);
                     "chatTransmit": [663], "friendTransmit": [663], "clanTransmit": True,
                     "examineFont": 495, "publicLine": True, "pmMounted": 163,
                     "normalizedLine": True, "draft": "pattern1z:wave:hello ", "draftAfterSend": "",
-                    "sent": [{"type": "chat", "payload": {"text": "hello", "colorId": 14, "effectId": 1,
-                              "pattern": [1, 35], "messageType": "public", "chatType": 0}}],
+                    "sent": [
+                        {"type": "chat", "payload": {"text": "hello", "colorId": 14, "effectId": 1,
+                                                     "pattern": [1, 35], "messageType": "public", "chatType": 0}},
+                        *({"type": "chat", "payload": {"text": text, "colorId": 0, "effectId": 0,
+                                                      "messageType": "public", "chatType": 0}}
+                          for text in ('::msg "a command"', "::bank")),
+                    ],
                 })
             finally:
                 browser.close()

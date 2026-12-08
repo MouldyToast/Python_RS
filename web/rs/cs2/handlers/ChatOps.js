@@ -26,6 +26,11 @@ export function registerChatOps(handlers) {
             ctx.varManager.setVarcString(335, "");
         }
     });
+    handlers.set(Opcodes.DOCHEAT, ctx => {
+        const command = ctx.popString()?.trim();
+        // Script 73 strips the prefix. TSPS restores it for the command route through chat.
+        if (command) ctx.context.sendChat?.("::" + command, "public", 0);
+    });
     handlers.set(Opcodes.CHAT_GETTIMESTAMPS, ctx => ctx.pushInt(ctx.context.chatTimestampMode ?? 0));
     handlers.set(Opcodes.CHAT_PLAYERNAME, ctx => ctx.pushString(ctx.context.getLocalPlayerName?.() ?? ""));
     handlers.set(Opcodes.CHAT_SETMESSAGEFILTER, ctx => {

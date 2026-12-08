@@ -2,11 +2,22 @@ import { GroupCache } from "../../rs/cache/CacheIndex.js";
 import { parseScriptFromBytes } from "../../rs/cs2/Script.js";
 import { Opcodes } from "../../rs/cs2/Opcodes.js";
 
+const CHAT_INPUT_SCRIPT_ID = 73;
+
 export class ClientScriptLoader {
     constructor(scriptIndex) {
         this.scripts = new GroupCache(async id => {
             const file = (await scriptIndex.getArchive(id))?.get(0);
-            return file ? parseScriptFromBytes(id, file) : null;
+            if (!file) return null;
+            const script = parseScriptFromBytes(id, file);
+            if (id === CHAT_INPUT_SCRIPT_ID) {
+                const bankCheck = script.stringOperands.indexOf("::bank");
+                // Like TSPS, keep ::bank on the DOCHEAT path instead of broadcasting the cache joke.
+                if (bankCheck >= 0 && script.instructions[bankCheck + 4] === Opcodes.IF_ICMPEQ) {
+                    script.intOperands[bankCheck + 4] = 0;
+                }
+            }
+            return script;
         }, 128);
     }
 

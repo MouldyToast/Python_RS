@@ -132,6 +132,13 @@ class NativeClientR243:
         packed = int.from_bytes(payload[:4], "big") >> 2
         return (packed >> 14) & 0x3FFF, packed & 0x3FFF, packed >> 28
 
+    async def client_cheat(self, command):
+        payload = JagBuf()
+        payload.pjstr(command)
+        payload.p1(0)  # Executed command, not an autocomplete request.
+        self._writer.write(self._outbound.send_raw(ClientProt.CLIENT_CHEAT, payload.to_bytes()))
+        await self._writer.drain()
+
     async def message_public(self, chat_type, colour, effect, pattern, encoded_text):
         payload = bytes((chat_type, colour, effect, *pattern)) + encoded_text
         self._writer.write(self._outbound.send_raw(ClientProt.MESSAGE_PUBLIC, payload))
