@@ -144,7 +144,7 @@ export async function loadOrdinaryLocTrack(builder, id, shape, orientation, seqI
         poseIndices.push(unique.get(key));
     }
     const looping = sequence.frameStep > 0 && sequence.frameStep <= count;
-    return {seqId, seqRandomStart, modelIds, durations, poses, poseIndices, faceOpacities, faceColors, faceUvs,
+    return {seqId, seqRandomStart, modelIds, durations, poses, poseIndices, faceOpacities, faceColors, faceUvs, skeletal,
         looping, loopStart: looping ? count - sequence.frameStep : 0};
 }
 

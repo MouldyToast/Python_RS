@@ -67,4 +67,6 @@ Inventory item submenus follow TSPS `widgets/menu/utils`, `ui/menu/MenuBridge`, 
 
 Inventory item use on static scenery follows TSPS `SceneRaycaster`, `render/interact/check` and `OsrsClient.useSelectedItemOnFromMenu`. The worker keeps the placed model faces and original loc anchor. The raycaster visits tile columns and tests the five-pixel-padded projected face bounds, then sorts hits front-to-back. A primary click sends the base loc ID and tile with the selected Inventory item and slot through revision-243 `OPLOCT_V2` (108). The native walk-to path rechecks the selected item on arrival.
 
-Animated scenery, instance maps, the world context menu, and item use on NPCs, players and ground items remain open. Other tabs, root layouts and the shared tooltip display remain open.
+Ordinary animated scenery uses the installed loc animation tracked at its original map anchor. `SceneRaycaster.getLocModelMesh` uses the displayed frame for legacy animations, frame zero for active skeletal sequences, and the rest model when a sequence finishes, following TSPS. The renderer keeps CPU access to the indexed pose vertices for interactive locs. The picker applies the same placement offset and vertex grounding as the WebGL draw. Cache 2777 verification uses the ordinary Lumbridge fireplace (24970 at 3205,3221).
+
+Instance maps, the world context menu, and item use on NPCs, players and ground items remain open. Other tabs, root layouts and the shared tooltip display remain open.

@@ -66,6 +66,7 @@ export class WebGLMapSquare {
         this.translucentLocations = data.translucentLocations;
         this.scrollBounds = data.scrollBounds;
         this.sceneryAnimations = [];
+        this.animatedLocTiles = new Map();
         this.opaqueRanges = [[this.terrainEnd, this.opaqueEnd - this.terrainEnd]];
         this.locBuffers = new Map();
         this.locTracks = [];
@@ -98,6 +99,7 @@ export class WebGLMapSquare {
         const ranges = [];
         const alphaStarts = new Set();
         const groups = new Map();
+        const animatedLocTiles = new Map();
         let start = this.terrainEnd;
         let bytes = 0;
         try {
@@ -118,6 +120,16 @@ export class WebGLMapSquare {
                 }
                 track.buffer = group.buffer;
                 track.frames = geometry.ranges;
+                if (track.pickLoc) {
+                    if (!group.pickGeometry) {
+                        group.pickGeometry = geometry;
+                        bytes += geometry.vertices.byteLength + geometry.indices.byteLength;
+                    }
+                    track.pickGeometry = group.pickGeometry;
+                    const key = track.pickLoc.x * 64 + track.pickLoc.z;
+                    if (!animatedLocTiles.has(key)) animatedLocTiles.set(key, []);
+                    animatedLocTiles.get(key).push(track);
+                }
                 delete track.geometry;
             }
         } catch (error) {
@@ -132,6 +144,7 @@ export class WebGLMapSquare {
         this.translucentLocations = this.translucentLocations.filter(range => !alphaStarts.has(range.start));
         this.sceneryBuffers = Array.from(groups.values());
         this.sceneryAnimations = tracks;
+        this.animatedLocTiles = animatedLocTiles;
         return bytes;
     }
 

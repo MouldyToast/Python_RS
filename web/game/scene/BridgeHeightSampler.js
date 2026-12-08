@@ -40,3 +40,18 @@ export function sampleActorStandingHeightForWorldTile(square, plane, worldX, wor
     }
     return height / 16;
 }
+
+// Same two diagonals and units as getHeightInterp in the scenery shader.
+export function sampleLocVertexHeight(data, plane, x, z) {
+    const tx = Math.floor(x), tz = Math.floor(z);
+    const u = x - tx, v = z - tz;
+    const sw = texel(data, plane, tx, tz);
+    const se = texel(data, plane, tx + 1, tz);
+    const nw = texel(data, plane, tx, tz + 1);
+    const ne = texel(data, plane, tx + 1, tz + 1);
+    const h0 = u + v <= 1 ? sw + (se - sw) * u + (nw - sw) * v
+        : ne + (nw - ne) * (1 - u) + (se - ne) * (1 - v);
+    const h1 = u <= v ? sw + (nw - sw) * v + (ne - nw) * u
+        : sw + (se - sw) * u + (ne - se) * v;
+    return Math.max(h0, h1) / 16;
+}

@@ -212,6 +212,39 @@ class WelcomeLoginTests(unittest.TestCase):
         }}, trace["itemUses"])
         await page.wait_for_function("() => !window.testWidgetsOverlay().client.clientState.selectedItem")
 
+        from engine.game.teleport import telejump
+
+        # The ordinary cache 2777 placement, outside the instance fireplace fixture.
+        telejump(session, 3208, 3220, 0)
+        await page.mouse.click(*points["946"], button="right")
+        await page.mouse.click(*use)
+        await page.wait_for_function("() => window.testWidgetsOverlay().client.clientState.selectedItem?.itemId === 946")
+        fireplace = await page.wait_for_function("""() => {
+            const scene = window.testCurrentScene();
+            const canvas = document.querySelector("#map");
+            if (!scene) return;
+            const {left, top, width, height} = canvas.getBoundingClientRect();
+            for (let dy = 175; dy < height - 100; dy += 10) {
+                for (let dx = 240; dx < width - 220; dx += 10) {
+                    const x = left + dx, y = top + dy;
+                    if (document.elementFromPoint(x, y) !== canvas) continue;
+                    const hit = scene.locsAt(x, y)[0];
+                    if (hit?.interactId === 24970 && hit.tileX === 3205 && hit.tileY === 3221) return [x, y];
+                }
+            }
+        }""", timeout=30000)
+        with self.assertLogs("rsprox.interact", level="INFO") as logs:
+            await page.mouse.click(*(await fireplace.json_value()))
+            for _ in range(30):
+                if logs.output:
+                    break
+                await asyncio.sleep(0.1)
+        self.assertTrue(any("(loc 24970)" in line and "@ (3205,3221)" in line for line in logs.output), logs.output)
+        self.assertIn({"type": "inventory_use_on", "payload": {
+            "slot": 1, "itemId": 946, "target": {"kind": "loc", "id": 24970,
+                "tile": {"x": 3205, "y": 3221}, "ctrl": False},
+        }}, trace["itemUses"])
+
     @staticmethod
     def local_port():
         with socket.socket() as listener:

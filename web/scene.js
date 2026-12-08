@@ -1219,6 +1219,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
                 const active = track.looping || elapsed < track.timeline.duration;
                 const pose = active ? samplePose(track.timeline, elapsed) : null;
                 const index = pose?.index ?? -1;
+                track.frame = index;
                 if (pose) nextSceneryFrame = Math.min(nextSceneryFrame, now + pose.remaining);
                 const frame = track.frames[index < 0 ? track.frames.length - 1 : track.poseIndices[index]];
                 const [[first, count], [alphaFirst, alphaCount]] = frame;

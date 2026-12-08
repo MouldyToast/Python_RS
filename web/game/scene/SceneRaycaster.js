@@ -2,6 +2,7 @@
 // Scene geometry is already rotated, contoured and placed in square space.
 import { rayIntersectsBox } from "../math/Raycast.js";
 import { InteractType } from "../../render/InteractType.js";
+import { sampleLocVertexHeight } from "./BridgeHeightSampler.js";
 
 const MAP_TILE_SPAN = 64;
 const HALF_SQUARE = MAP_TILE_SPAN / 2;
@@ -42,6 +43,7 @@ function paddedFaceDepth(projected, pad, a) {
 
 export class SceneRaycaster {
     projected = new Float32Array(0);
+    animatedLocMeshes = new WeakMap();
 
     raycast(ray, squares, baseX, baseZ, focalPx) {
         const length = Math.hypot(...ray.direction);
@@ -49,7 +51,7 @@ export class SceneRaycaster {
         const direction = ray.direction.map(value => value / length);
         const hits = [];
         for (const square of squares) {
-            if (!square.locPickTiles?.size) continue;
+            if (!square.locPickTiles?.size && !square.animatedLocTiles?.size) continue;
             const local = {
                 eye: [ray.eye[0] + baseX - square.x, ray.eye[1], ray.eye[2] + baseZ - square.z],
                 direction, near: ray.near * length, far: ray.far * length,
@@ -93,19 +95,70 @@ export class SceneRaycaster {
                 const index = anchorX * MAP_TILE_SPAN + anchorZ;
                 if (visited[index]) continue;
                 visited[index] = 1;
-                for (const loc of square.locPickTiles.get(index) ?? []) {
-                    const t = this.intersectLocModel(square.locPickVertices, loc, ray, frame);
-                    if (t === undefined) continue;
-                    hits.push({t, interactType: InteractType.LOC, interactId: loc.id, name: loc.name,
-                        tileX: square.x + anchorX, tileY: square.z + anchorZ,
-                        locLevel: loc.level, locTypeRot: loc.shape | (loc.rotation << 6)});
+                for (const loc of square.locPickTiles?.get(index) ?? []) {
+                    this.collectLocHit(square, loc, square.locPickVertices, ray, frame, hits);
+                }
+                for (const track of square.animatedLocTiles?.get(index) ?? []) {
+                    if (!rayIntersectsBox(ray, track.bounds.min, track.bounds.max)) continue;
+                    const mesh = this.getLocModelMesh(square, track);
+                    if (mesh) this.collectLocHit(square, mesh, mesh.vertices, ray, frame, hits);
                 }
             }
         }
     }
 
+    collectLocHit(square, loc, vertices, ray, frame, hits) {
+        const t = this.intersectLocModel(vertices, loc, ray, frame);
+        if (t === undefined) return;
+        hits.push({t, interactType: InteractType.LOC, interactId: loc.id, name: loc.name,
+            tileX: square.x + loc.x, tileY: square.z + loc.z,
+            locLevel: loc.level, locTypeRot: loc.shape | (loc.rotation << 6)});
+    }
+
+    getLocModelMesh(square, track) {
+        // TSPS uses the displayed legacy frame and the first frame for a skeletal sequence.
+        // Before the first draw the animation starts at frame zero; a finished sequence uses rest.
+        const frame = track.frame === -1 ? track.frames.length - 1
+            : track.poseIndices[track.skeletal ? 0 : (track.frame ?? 0)];
+        const ranges = track.frames[frame];
+        if (!ranges) return;
+        const cached = this.animatedLocMeshes.get(track);
+        if (cached?.frame === frame) return cached;
+
+        const {vertices: packed, indices} = track.pickGeometry;
+        const vertices = new Float32Array((ranges[0][1] + ranges[1][1]) * 3);
+        const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
+        const [dx, dy, dz] = track.offset;
+        let end = 0;
+        for (const [first, count] of ranges) {
+            const start = first / Uint32Array.BYTES_PER_ELEMENT;
+            for (let i = start; i < start + count; i++) {
+                const word = indices[i] * 3;
+                const x = ((packed[word] >>> 17) - 16384) / 128 - HALF_SQUARE + dx;
+                let y = ((packed[word + 1] & 32767) - 16384) / 128 - 1.5 + dy;
+                const z = ((packed[word + 2] >>> 17) - 16384) / 128 - HALF_SQUARE + dz;
+                if (track.groundPlane !== undefined) {
+                    y += sampleLocVertexHeight(square.heightMapTextureData, track.groundPlane,
+                        x + HALF_SQUARE, z + HALF_SQUARE);
+                }
+                vertices[end] = x;
+                vertices[end + 1] = y;
+                vertices[end + 2] = z;
+                for (let axis = 0; axis < 3; axis++) {
+                    const value = vertices[end + axis];
+                    min[axis] = Math.min(min[axis], value);
+                    max[axis] = Math.max(max[axis], value);
+                }
+                end += 3;
+            }
+        }
+        const mesh = {...track.pickLoc, frame, vertices, start: 0, count: vertices.length, min, max};
+        this.animatedLocMeshes.set(track, mesh);
+        return mesh;
+    }
+
     intersectLocModel(vertices, loc, ray, frame) {
-        if (!rayIntersectsBox(ray, loc.min, loc.max)) return;
+        if (!loc.count || !rayIntersectsBox(ray, loc.min, loc.max)) return;
         const {start, count} = loc;
         if (this.projected.length < count) this.projected = new Float32Array(count);
         projectToMouseFrame(frame, vertices, start, count, this.projected);

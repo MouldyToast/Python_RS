@@ -150,6 +150,9 @@ async function sceneryAnimations({ scene, level, layers, heights, locations, scr
         const [id, tileX, tileZ, shape, angle, models, baseId = id, mapLevel = level] = scene.planes[level].locations[index];
         const type = scene.types[id];
         const ownSequence = type.seqId;
+        const pickLoc = type.interactive && type.name && type.name !== "null"
+            ? {id: baseId, x: tileX, z: tileZ, level: mapLevel, shape, rotation: angle, name: type.name}
+            : undefined;
         const orientations = sceneryOrientations(shape, angle);
         const source = ownSequence != null ? type : scene.types[baseId];
         const key = [baseId, tileX, tileZ, shape, angle, mapLevel, source.seqId].join(",");
@@ -162,7 +165,7 @@ async function sceneryAnimations({ scene, level, layers, heights, locations, scr
             const rest = makeGeometry(scene, level, layers, buildHeight, index, null, transparentTextures, vertexGround);
             const offset = rest.bounds.min.map((value, axis) => value - group.origin[axis]);
             const bounds = placedBounds(group.bounds, offset, groundPlane);
-            tracks.push({...group.track, ...range, bounds, offset, groundPlane, key, randomStart: source.seqRandomStart});
+            tracks.push({...group.track, ...range, bounds, offset, groundPlane, key, pickLoc, randomStart: source.seqRandomStart});
             continue;
         }
         const requestTrack = orientation => readSceneryTrack(id, shape, orientation, source).catch(() => null);
@@ -202,7 +205,7 @@ async function sceneryAnimations({ scene, level, layers, heights, locations, scr
                 bounds.max[axis] = Math.max(bounds.max[axis], frame.bounds.max[axis]);
             }
         }
-        tracks.push({ ...range, durations, loopStart, looping, poseIndices, randomStart: seqRandomStart, groundPlane,
+        tracks.push({ ...range, durations, loopStart, looping, poseIndices, randomStart: seqRandomStart, groundPlane, pickLoc, skeletal: track.skeletal,
             bounds: placedBounds(bounds, [0, 0, 0], groundPlane),
             geometry: SceneBuffer.indexAnimationFrames([...frames, rest]),
             usesScrollingTexture: scrollingGeometryBounds(rest.geometry, scrollingLayers) !== null,
