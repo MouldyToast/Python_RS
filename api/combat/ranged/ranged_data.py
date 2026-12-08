@@ -114,6 +114,8 @@ _YEW_ARROWS = _MAPLE_ARROWS | {892, 78}
 _MAGIC_ARROWS = _YEW_ARROWS | {4160, 21326}
 _DRAGON_ARROWS = _MAGIC_ARROWS | {11212, 33595}
 
+SCORCHING_BOW = 29591
+
 # TSPS also lists 31584, which is a non-wearable placeholder in cache 2777.
 ROSEWOOD_BLOWPIPE = 31583
 
@@ -126,6 +128,7 @@ RANGED_WEAPONS = {
     20558: RangedWeapon(_MAGIC_ARROWS, "arrow"),
     28794: RangedWeapon(_MAGIC_ARROWS, "arrow"),  # Bone shortbow
     28869: RangedWeapon(frozenset({28872, 28878}), "bolt"),
+    SCORCHING_BOW: RangedWeapon(_DRAGON_ARROWS, "arrow"),
     30434: RangedWeapon(_DRAGON_ARROWS, "arrow"),
     30436: RangedWeapon(_DRAGON_ARROWS, "arrow"),
     33245: RangedWeapon(_DRAGON_ARROWS, "arrow"),  # Nature's recurve

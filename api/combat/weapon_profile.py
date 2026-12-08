@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 
 from api.combat.combat_weapon.ascension_crossbows import ASCENSION_CROSSBOWS
-from api.combat.ranged.ranged_data import EMPTY_CRYSTAL_BOW_COPIES
+from api.combat.ranged.ranged_data import EMPTY_CRYSTAL_BOW_COPIES, SCORCHING_BOW
 from engine.game.proj_types import PROJ_ARROW, PROJ_BOLT, PROJ_THROWN, ProjAnimType
 from content.items import kings_barrage
 from content.items.eclipse_atlatl import ATLATL_DARTS
@@ -35,7 +35,34 @@ def uses_melee_strength(item_id):
     return item_id in ATLATL_DARTS
 
 
-ITEM_ATTACK_SPEEDS = dict.fromkeys(ATLATL_DARTS, 4)
+ITEM_ATTACK_SPEEDS = {**dict.fromkeys(ATLATL_DARTS, 4), SCORCHING_BOW: 5}
+
+
+_RANGED_PROFILES = {
+    "SHORTBOW": ("standard", 2702),
+    "LONGBOW": ("standard", 2700),
+    "CROSSBOW": ("heavy", 2695),
+    "KARILS_CROSSBOW": ("heavy", 2695),
+    "BALLISTA": ("heavy", 2695),
+    "BLOWPIPE": ("light", 2696),
+    "KNIFE": ("light", 2696),
+    "DART": ("light", 2696),
+    "JAVELIN": ("heavy", 2696),
+    "OBBY_RINGS": ("standard", 2696),
+    "THROWNAXE": ("light", 2702),  # RangedCombatMethod's default launch sound
+    "CHINCHOMPA": ("heavy", 2696),
+}
+_ITEM_LAUNCH_SOUNDS = {
+    27610: 6797, 27612: 6797,  # Venator bow
+    SCORCHING_BOW: 2702,
+    **dict.fromkeys(ATLATL_DARTS, 2696),
+}
+
+
+def ranged_launch_profile(item_id, interface, fallback_sound):
+    defence_type, sound = _RANGED_PROFILES.get(interface, ("standard", fallback_sound))
+    profile_item = VENATOR_BOW_ALIASES.get(item_id, item_id)
+    return defence_type, _ITEM_LAUNCH_SOUNDS.get(profile_item, sound)
 
 
 def bolt_effect_chance_multiplier(item_id, interface):

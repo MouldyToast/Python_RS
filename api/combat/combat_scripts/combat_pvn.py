@@ -63,7 +63,9 @@ from api.combat.combat_weapon.combat_equipment import (
 from api.npc.combat_npc_defs import _ensure_npc_hp, ranged_defence_bonus
 from api.combat.combat_manager.ranged_ammo import check_ammo, consume_ammo, spend_quiver_shot
 from api.combat.ranged.blowpipe import BlowpipeState, DARTS, PIPES, spend_shot
-from api.combat.ranged.ranged_data import CROSSBOW_WEAPONS, DART_AMMUNITION, RANGED_WEAPONS
+from api.combat.ranged.ranged_data import (
+    CROSSBOW_WEAPONS, DART_AMMUNITION, RANGED_WEAPONS, SCORCHING_BOW,
+)
 from api.combat.weapon_profile import bolt_effect_chance_multiplier, registered_shot_profile
 from content.combat.enchanted_bolts import roll_bolt_effect
 from content.items.eclipse_atlatl import ATLATL_DARTS, impact_effect as atlatl_impact
@@ -947,7 +949,7 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick, *, equip_ctx=Non
         ready = spend_shot(session, WEARPOS_RIGHTHAND, weapon, equip_ctx=equip_ctx)
     elif ralos_shot:
         ralos.spend_shot(session, WEARPOS_RIGHTHAND, weapon, equip_ctx)
-    elif wid in CROSSBOW_WEAPONS:
+    elif wid in CROSSBOW_WEAPONS or wid == SCORCHING_BOW:
         # An empty quiver is reported when the next swing checks ammunition.
         spend_quiver_shot(session, npc, ammo_slot, tick + hit_delay)
     elif quiver_pipe or atlatl:

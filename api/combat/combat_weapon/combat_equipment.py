@@ -384,6 +384,9 @@ class EquipmentDefs:
             if category != imported:
                 category = imported
                 speed = self.param(obj_id, PARAM_ATTACKRATE, 0) or 6
+        if interface == "BANNER" and d is not None and d.iops.get(2) in ("Wield", "Equip"):
+            category = "Banner"
+            speed = self.param(obj_id, PARAM_ATTACKRATE, 0) or 5
         ranged_weapon = RANGED_WEAPONS.get(obj_id)
         if ranged_weapon is not None:
             category = _RANGED_CATEGORY_BY_PROJECTILE[ranged_weapon.projectile_type]

@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from api.combat.combat_weapon.ascension_crossbows import ASCENSION_CROSSBOWS
-from api.combat.weapon_profile import VENATOR_BOW_ALIASES
+from api.combat.weapon_profile import ranged_launch_profile
 from content.items import kings_barrage
 from content.items.eclipse_atlatl import ATLATL_DARTS
 from content.items.tonalztics_of_ralos import CHARGED as RALOS_CHARGED, UNCHARGED as RALOS_UNCHARGED
@@ -32,25 +32,6 @@ _TYPE_PROFILES = {
     "JAVELIN": (929, 929),
     "WHIP": (1658, 1658),
     "DARK_BOW": (426, 426),
-}
-# Normal ranged shot profile fields from TSPS WeaponProfile.ts.
-_RANGED_PROFILES = {
-    "SHORTBOW": ("standard", 2702),
-    "LONGBOW": ("standard", 2700),
-    "CROSSBOW": ("heavy", 2695),
-    "KARILS_CROSSBOW": ("heavy", 2695),
-    "BALLISTA": ("heavy", 2695),
-    "BLOWPIPE": ("light", 2696),
-    "KNIFE": ("light", 2696),
-    "DART": ("light", 2696),
-    "JAVELIN": ("heavy", 2696),
-    "OBBY_RINGS": ("standard", 2696),
-    "THROWNAXE": ("light", 2702),  # RangedCombatMethod's default launch sound
-    "CHINCHOMPA": ("heavy", 2696),
-}
-_ITEM_LAUNCH_SOUNDS = {
-    27610: 6797, 27612: 6797,  # Venator bow
-    **dict.fromkeys(ATLATL_DARTS, 2696),
 }
 
 class FightStyle(NamedTuple):
@@ -112,10 +93,8 @@ def ranged_fight_style(item_id, category, child, fallback_sound):
     if style is None or style.ranged_style is None:
         return None
     interface = _weapon_attacks()[0][item_id][0]
-    attack_type, sound = _RANGED_PROFILES.get(interface, ("standard", fallback_sound))
-    profile_item = VENATOR_BOW_ALIASES.get(item_id, item_id)
-    return RangedFightStyle(child, style.ranged_style, attack_type,
-                            _ITEM_LAUNCH_SOUNDS.get(profile_item, sound))
+    attack_type, sound = ranged_launch_profile(item_id, interface, fallback_sound)
+    return RangedFightStyle(child, style.ranged_style, attack_type, sound)
 
 
 def block_animation(item_id):

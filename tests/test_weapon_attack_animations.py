@@ -82,6 +82,50 @@ class WeaponAttackAnimationTests(unittest.TestCase):
         for item in (4962, 9045, 16176):
             self.assertEqual(self.equipment.weapon_fx(item).category, "Unarmed")
 
+    def test_wieldable_banners_use_all_four_tsps_fight_types(self):
+        styles = (
+            (0, "stab", AttackType.Stab, AttackStyle.AccurateMelee, 1428, 2549),
+            (1, "slash", AttackType.Slash, AttackStyle.AggressiveMelee, 1428, 2548),
+            (2, "crush", AttackType.Crush, AttackStyle.ControlledMelee, 1428, 2547),
+            (3, "stab", AttackType.Stab, AttackStyle.DefensiveMelee, 1429, 2549),
+        )
+        for item in (25056, 25822, 28702, 30430, 33299):
+            session = SimpleNamespace(worn=[None] * 14, varps=Mock())
+            session.worn[WEARPOS_RIGHTHAND] = (item, 1)
+            context = SimpleNamespace(equipment=self.equipment, varbit_weapon_category=357,
+                                      comp_combat_title=None, comp_combat_category=None)
+            _update_combat_tab(context, session)
+            session.varps.set_varbit.assert_called_once_with(357, 25)
+            self.assertEqual(self.equipment.weapon_fx(item).speed, 5)
+            for child, attack_type, bonus_type, xp_style, animation, sound in styles:
+                with self.subTest(item=item, child=child):
+                    session.varps.get_varp.return_value = child
+                    self.assertEqual(get_attack_type(session, self.equipment), bonus_type)
+                    self.assertEqual(get_attack_style(session, self.equipment), xp_style)
+                    self.assertEqual(self.equipment.weapon_attack_animation(
+                        item, child, attack_type, against_npc=True), animation)
+                    self.assertEqual(self.equipment.melee_attack_sound(item, child), sound)
+
+    def test_scorching_bow_uses_quiver_arrows_and_its_own_launch_sound(self):
+        session = SimpleNamespace(worn=[None] * 14, varps=Mock(get_varbit=lambda _: 0))
+        weapon = 29591
+        session.worn[WEARPOS_RIGHTHAND] = (weapon, 1)
+        self.assertEqual(self.equipment.combat_tab_category(weapon), "Bow")
+        self.assertEqual(self.equipment.weapon_fx(weapon).speed, 5)
+        for child, xp_style in ((0, AttackStyle.AccurateRanged), (1, AttackStyle.RapidRanged),
+                                (3, AttackStyle.LongrangeRanged)):
+            session.varps.get_varp.return_value = child
+            self.assertEqual(get_attack_style(session, self.equipment), xp_style)
+            self.assertEqual(_player_attack_mode(self.equipment, {}, session, CombatState()), ("ranged", 10))
+            self.assertEqual(self.equipment.weapon_attack_animation(
+                weapon, child, "range", against_npc=True), 426)
+            self.assertEqual(self.equipment.ranged_fight_style(weapon, child).launch_sound, 2702)
+        for arrow in (882, 4160, 21334, 11212, 33595):
+            self.assertTrue(check_ammo(self.equipment, session, weapon, (arrow, 1)))
+        with patch("api.combat.combat_manager.ranged_ammo._msg"):
+            self.assertFalse(check_ammo(self.equipment, session, weapon, (9140, 1)))
+            self.assertFalse(check_ammo(self.equipment, session, weapon, None))
+
     def test_shortbow_registrations_apply_tsps_ammo_limits(self):
         for weapon, accepted, rejected in (
             (20401, 20600, 21326),  # LMS yew and LMS rune arrows
