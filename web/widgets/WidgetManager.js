@@ -54,18 +54,20 @@ export class WidgetManager {
         return { groupId, widgets, childrenByParent, scripts, runOnLoad, initialized: false, renderVersion: 0 };
     }
 
-    async openSubInterface(targetUid, groupId, type) {
+    async openSubInterface(targetUid, groupId, type, runOnLoad = true) {
         const rootRequest = this.rootRequest;
         const target = this.getWidgetByUid(targetUid);
         if (!target) return;
-        const instance = await this.loadGroupInstance(groupId);
+        const instance = await this.loadGroupInstance(groupId, runOnLoad);
         if (this.rootRequest !== rootRequest || !instance) return;
         this.closeSubInterface(targetUid);
         this.groups.set(groupId, instance);
         this.interfaceParents.set(targetUid, {group: groupId, type});
         this.layoutRoot();
         instance.initialized = true;
-        for (const widget of this.getAllGroupRoots(groupId)) this.triggerOnLoad(widget);
+        if (runOnLoad) {
+            for (const widget of this.getAllGroupRoots(groupId)) this.triggerOnLoad(widget);
+        }
         this.layoutRoot();
         this.invalidateWidgetRender();
         return instance;

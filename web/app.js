@@ -10,6 +10,7 @@ import { sendLogin } from "./network/serverConnection/login.js";
 import { notifyTick } from "./network/serverConnection/timing.js";
 import { createWidgetsOverlay } from "./widgets/gl/widgetsOverlayFactory.js";
 import { openChooseOption } from "./widgets/gl/choose-option.js";
+import { CHATBOX_PANE } from "./widgets/gl/chatbox.js";
 import { InputManager } from "./game/InputManager.js";
 import { WidgetInputController } from "./game/widgets/WidgetInputController.js";
 
@@ -125,7 +126,7 @@ function updateWidgetsOverlay() {
     }
     const mounts = osrsClient.widgetManager?.interfaceParents;
     const hasSideTab = mounts?.has(COMBAT_OPTIONS_PANE) || mounts?.has(INVENTORY_PANE);
-    if (worldReady && !welcomePending && (hasSideTab || widgetsOverlay?.menu)) getWidgetsOverlay().setVisible(true);
+    if (worldReady && !welcomePending && (hasSideTab || mounts?.has(CHATBOX_PANE) || widgetsOverlay?.menu)) getWidgetsOverlay().setVisible(true);
     else widgetsOverlay?.setVisible(false);
 }
 

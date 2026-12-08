@@ -1,5 +1,6 @@
 // Widget overlay lifecycle adapted from TSPS. See web/LICENSE-cache-model-reader.
 import { renderWidgetTreeGL } from "../../widgets/gl/widgetsGl/renderWidgetTree.js";
+import { drawGameMessages } from "../../widgets/gl/chatbox.js";
 import { drawWidgetMenu } from "../../widgets/gl/choose-option.js";
 import { COMBAT_OPTIONS_PANE, COMBAT_OPTIONS_STONE, INVENTORY_PANE, INVENTORY_STONE, WELCOME_SCREEN_GROUP_ID } from "../../game/OsrsClient.js";
 
@@ -96,6 +97,7 @@ export class WidgetsOverlay {
                     this.canvas.dataset.activeGroup = group;
                 }
             }
+            drawGameMessages(this.renderer, manager, this.textures, this.client.chatHistory, options.clip);
             if (this.menu) {
                 const {widget, itemId, x, y, width, height} = this.menu;
                 if (widget && (manager.getWidgetByUid(widget.uid) !== widget || manager.isEffectivelyHidden(widget.uid) ||

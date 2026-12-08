@@ -1,3 +1,6 @@
+import { handleInboundUi } from "../network/serverConnection/handlers/inboundUi.js";
+import { ChatHistoryStore } from "../rs/cs2/ChatHistory.js";
+import { CHATBOX_GROUP_ID, CHATBOX_PANE } from "../widgets/gl/chatbox.js";
 import { handleInboundWorld } from "../network/serverConnection/handlers/inboundWorld.js";
 import { sendInventoryUseOn } from "../network/serverConnection/outgoing/inventoryChat.js";
 import { VARBIT_COMBATLEVEL_TRANSMIT, VARC_COMBAT_LEVEL } from "../common/vars.js";
@@ -106,6 +109,7 @@ export class OsrsClient {
         this.serverRootInterface = -1;
         this.cs2Session = Symbol();
         this.widgetPacketQueue = Promise.resolve();
+        this.chatHistory = new ChatHistoryStore();
         this.widgetInventories = new Map();
         this.widgetInventorySizes = new Map();
         this.confirmedBackpack = [];
@@ -372,6 +376,10 @@ export class OsrsClient {
             return;
         }
         if (payload.action === "open_sub") {
+            if (payload.targetUid === CHATBOX_PANE && payload.groupId === CHATBOX_GROUP_ID) {
+                await manager.openSubInterface(payload.targetUid, payload.groupId, payload.mode, false);
+                return;
+            }
             const combatPane = payload.targetUid === COMBAT_OPTIONS_PANE &&
                 (payload.groupId === COMBAT_OPTIONS_GROUP_ID || payload.groupId === AUTOCAST_GROUP_ID);
             const inventoryPane = payload.targetUid === INVENTORY_PANE && payload.groupId === INVENTORY_GROUP_ID;
@@ -576,6 +584,11 @@ export class OsrsClient {
         this.worldRenderer?.clearLocUpdates(zone);
     }
 
+    addGameMessage(text, type = 0, from = "") {
+        this.chatHistory.addMessage(type, text, from);
+        this.widgetManager?.invalidateWidgetRender();
+    }
+
     applyServerPacket(packet, receivedAt, tick) {
         if (!packet.type) return this.applyNpcInfo(packet, receivedAt, tick);
         const bytes = Uint8Array.from(atob(packet.bytes), ch => ch.charCodeAt(0));
@@ -583,8 +596,8 @@ export class OsrsClient {
             buildBase: packet.buildBase, zone: this.locZone,
         });
         if (handleInboundWorld(this, type, payload)) return;
-        if (type === "widget") return this.enqueueWidgetWork(() => this.handleWidgetPayload(payload));
-        if (type === "inventory") return this.enqueueWidgetWork(() => this.applyInventoryUpdate(payload));
+        const uiWork = handleInboundUi(this, type, payload);
+        if (uiWork) return uiWork;
         if (type === "stat") return this.enqueueWidgetWork(() => {
             this.widgetStats.set(payload.id, {...payload, baseLevel: getLevelForXp(payload.xp)});
             this.widgetTransmitProcessor?.changedStats.add(payload.id);

@@ -162,7 +162,26 @@ function decodeScenery(type, bytes, {buildBase, zone} = {}) {
     return {type: "loc_add_change", payload: {...payload, locId, opFlags, ops}};
 }
 
+const messageText = new TextDecoder("windows-1252");
+
+function decodeMessageGame(bytes) {
+    const reader = new ByteBuffer(bytes);
+    const readText = () => {
+        const start = reader.offset;
+        reader.readString();
+        return messageText.decode(bytes.subarray(start, reader.offset - 1));
+    };
+    const chatType = reader.readUnsignedSmart();
+    const hasName = reader.readUnsignedByte();
+    if (hasName > 1) throw new RangeError("Invalid MESSAGE_GAME name flag");
+    const from = hasName ? readText() : "";
+    const text = readText();
+    if (reader.offset !== bytes.length) throw new RangeError("Trailing MESSAGE_GAME bytes");
+    return {chatType, from, text};
+}
+
 export function decodeServerPacket(type, bytes, context) {
+    if (type === "message_game") return {type, payload: decodeMessageGame(bytes)};
     const scenery = decodeScenery(type, bytes, context);
     if (scenery) return scenery;
     const widgetOrVarp = decodeWidgetOrVarp(type, bytes);

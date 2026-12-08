@@ -10,7 +10,7 @@ from engine.game.movement import process_movement
 from engine.game.proj_types import PROJ_BOLT, ProjAnim
 from api.player_output.interfaces import build_if_open_top, build_if_set_events_v2, build_if_set_text
 from api.player_output.output import (
-    _broadcast_proj_anim, _build_runclientscript, _send_npc_spotanim, _send_player_spotanim, _synth_sound,
+    _broadcast_proj_anim, _build_message_game, _build_runclientscript, _send_npc_spotanim, _send_player_spotanim, _synth_sound,
 )
 from engine.game.npc_type_decoder import NpcTypeData, decode_npc
 from engine.routefinder.collision_map import CollisionFlagMap
@@ -37,6 +37,7 @@ class BrowserTickTests(unittest.IsolatedAsyncioTestCase):
             (ServerProt.IF_OPENTOP[0], build_if_open_top(378)),
             (ServerProt.IF_SETEVENTS_V2[0], build_if_set_events_v2(378, 72, -1, 257, 0x120400, 0x80000001)),
             (ServerProt.IF_SETTEXT[0], build_if_set_text(378, 6, "Café")),
+            (ServerProt.MESSAGE_GAME[0], _build_message_game("A café table.")),
             (ServerProt.RUNCLIENTSCRIPT[0], _build_runclientscript(1207, -7, "é", 123, "end")),
         ]
         socket = SimpleNamespace(send=AsyncMock())
@@ -58,6 +59,7 @@ assert.deepEqual(decoded, [
     { type: "widget", payload: { action: "set_flags_range", uid: (378 << 16) | 72, fromSlot: -1,
         toSlot: 257, flags: 0x120400, opMask: 0x80000001 | 0 } },
     { type: "widget", payload: { action: "set_text", uid: (378 << 16) | 6, text: "Café" } },
+    { type: "message_game", payload: { chatType: 0, from: "", text: "A café table." } },
     { type: "widget", payload: { action: "run_script", scriptId: 1207, args: [-7, "é", 123, "end"] } },
 ]);
 """

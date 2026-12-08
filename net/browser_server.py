@@ -59,6 +59,9 @@ ASSETS = {
     "/network/packet/ServerBinaryDecoder.js": ("network/packet/ServerBinaryDecoder.js", "text/javascript; charset=utf-8"),
     "/game/widgets/input/widgetPrimaryAction.js": ("game/widgets/input/widgetPrimaryAction.js", "text/javascript; charset=utf-8"),
     "/widgets/gl/choose-option.js": ("widgets/gl/choose-option.js", "text/javascript; charset=utf-8"),
+    "/rs/cs2/ChatHistory.js": ("rs/cs2/ChatHistory.js", "text/javascript; charset=utf-8"),
+    "/network/serverConnection/handlers/inboundUi.js": ("network/serverConnection/handlers/inboundUi.js", "text/javascript; charset=utf-8"),
+    "/widgets/gl/chatbox.js": ("widgets/gl/chatbox.js", "text/javascript; charset=utf-8"),
     "/game/InputManager.js": ("game/InputManager.js", "text/javascript; charset=utf-8"),
     "/rs/MenuEntry.js": ("rs/MenuEntry.js", "text/javascript; charset=utf-8"),
     "/ui/menu/MenuAction.js": ("ui/menu/MenuAction.js", "text/javascript; charset=utf-8"),
@@ -493,7 +496,8 @@ _SCENERY_PACKET_TYPES = {
     ServerProt.LOC_ANIM[0]: "loc_anim",
 }
 
-_WIDGET_AND_VARP_PACKET_TYPES = {
+_UI_PACKET_TYPES = {
+    ServerProt.MESSAGE_GAME[0]: "message_game",
     ServerProt.IF_OPENTOP[0]: "if_open_top",
     ServerProt.IF_OPENSUB[0]: "if_open_sub",
     ServerProt.IF_CLOSESUB[0]: "if_close_sub",
@@ -528,9 +532,9 @@ async def relay_ticks(ws, native, session=None, game=None, selectors=None, previ
                 "bytes": base64.b64encode(payload).decode("ascii"),
                 "buildBase": base,
             })
-        elif opcode in _WIDGET_AND_VARP_PACKET_TYPES:
+        elif opcode in _UI_PACKET_TYPES:
             server_packets.append({
-                "type": _WIDGET_AND_VARP_PACKET_TYPES[opcode],
+                "type": _UI_PACKET_TYPES[opcode],
                 "bytes": base64.b64encode(payload).decode("ascii"),
             })
         elif world == 0 and opcode in (ServerProt.REBUILD_NORMAL_V2[0], ServerProt.REBUILD_REGION_V2[0]):
