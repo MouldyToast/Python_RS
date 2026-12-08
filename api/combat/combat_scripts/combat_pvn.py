@@ -60,9 +60,9 @@ from api.combat.combat_weapon.combat_equipment import (
     worn_bonuses,
 )
 from api.npc.combat_npc_defs import _ensure_npc_hp, ranged_defence_bonus
-from api.combat.combat_manager.ranged_ammo import check_ammo, consume_ammo
+from api.combat.combat_manager.ranged_ammo import check_ammo, consume_ammo, spend_quiver_shot
 from api.combat.ranged.blowpipe import BlowpipeState, DARTS, PIPES, spend_shot
-from api.combat.ranged.ranged_data import RANGED_WEAPONS
+from api.combat.ranged.ranged_data import DART_AMMUNITION, RANGED_WEAPONS
 from api.combat.weapon_profile import registered_shot_profile
 from api.player_output.output import (
     _msg, _play_npc_anim, _play_player_anim, _send_player_spotanim,
@@ -693,7 +693,8 @@ def _mes(session, text):
 # now live in api/combat/combat_manager/ranged_ammo.py)
 # ------------------------------------------------------------------
 
-def swing_ranged(equipment, npc_combat, session, st, npc, tick, *, equip_ctx=None, pipe_special=False):
+def swing_ranged(equipment, npc_combat, session, st, npc, tick, *, equip_ctx=None,
+                 pipe_special=False, rapid_burst=None):
     """One ranged swing — rsmod PvNCombat.attackRanged transcription:
     ammo gate (quiver item with a proj_travel), weapon anim + sound,
     launch spotanim on the shooter at height 96, projectile, ammo
@@ -713,13 +714,14 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick, *, equip_ctx=Non
     rstyle = style.name
 
     quiver = session.worn[WEARPOS_QUIVER]
-    thrown = fx.category == "Thrown"
+    ranged_weapon = RANGED_WEAPONS.get(wid)
+    quiver_pipe = ranged_weapon is not None and ranged_weapon.projectile_type == "blowpipe"
+    thrown = fx.category == "Thrown" and not quiver_pipe
     ammo = weapon if thrown else quiver
     # Validate compatibility before looking up projectile graphics.
     if not check_ammo(equipment, session, wid, ammo):
         return False
     pipe = PIPES.get(wid)
-    ranged_weapon = RANGED_WEAPONS.get(wid)
     profile = None
     launch_height = SPOT_LAUNCH_HEIGHT
     if pipe is not None:
@@ -729,6 +731,10 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick, *, equip_ctx=Non
         cfg = profile.projectile
         if pipe_special:
             cfg = cfg._replace(start_height=160, end_height=140, delay=40)
+    elif quiver_pipe:
+        profile = registered_shot_profile(wid, "blowpipe")
+        travel, launch = DART_AMMUNITION[ammo[0]].projectile_id, None
+        cfg = profile.projectile
     else:
         travel, launch = (equipment.ammo_fx(ammo[0])
                           if ammo is not None else (None, None))
@@ -791,6 +797,9 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick, *, equip_ctx=Non
     )
     _broadcast_proj_anim(session, projectile)
     _synth_sound(session, style.launch_sound)
+    if rapid_burst is not None:
+        _play_player_anim(session, st, rapid_burst.seq_id, ANIM_PRIO_ATTACK)
+        _send_player_spotanim(session, rapid_burst.player_spotanim_id)
     if pipe_special:
         _synth_sound(session, 800)
     ammo_slot = WEARPOS_RIGHTHAND if thrown else WEARPOS_QUIVER
@@ -805,12 +814,18 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick, *, equip_ctx=Non
     # Lifted into a closure so a double-shot weapon can roll each arrow
     # independently without duplicating the branch. Single-shot weapons
     # call it exactly once, as before.
+    accuracy_multiplier = 2.0 if pipe_special else 1.0
+    damage_multiplier = 1.5 if pipe_special else 1.0
+    if rapid_burst is not None:
+        accuracy_multiplier = rapid_burst.accuracy_mult
+        damage_multiplier = rapid_burst.damage_mult
+
     def _roll_shot():
         _acc = getattr(npc_combat, '_pvn_ranged_accuracy', None)
         _mhit = getattr(npc_combat, '_pvn_ranged_max_hit', None)
         if _acc is not None and _mhit is not None:
-            strength = {"special_multiplier": 1.5} if pipe_special else {}
-            accuracy = {"special_multiplier": 2.0} if pipe_special else {}
+            strength = {"special_multiplier": damage_multiplier} if damage_multiplier != 1 else {}
+            accuracy = {"special_multiplier": accuracy_multiplier} if accuracy_multiplier != 1 else {}
             _max = _mhit.get_max_hit(session, npc, style.attack_type, rstyle, **strength)
             if _acc.roll_ranged_accuracy(session, npc, style.attack_type, rstyle, **accuracy):
                 return _max, random.randint(0, _max), True
@@ -828,14 +843,15 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick, *, equip_ctx=Non
             session.stats[STAT_RANGED][0], rstyle,
             bonuses[PARAM_RANGED_STRENGTH],
             ranged_strength_prayer_pct(session))
-        if pipe_special:
-            atk_roll *= 2
-            _max = _max * 3 // 2
+        atk_roll = int(atk_roll * accuracy_multiplier)
+        _max = int(_max * damage_multiplier)
         if random.random() < hit_chance(atk_roll, def_roll):
             return _max, random.randint(0, _max), True
         return _max, 0, False
 
     max_hit, damage, accurate = _roll_shot()
+    if rapid_burst is not None:
+        damage = min(damage, npc.hp)
     on_land = None
     if ascension:
         damage, on_land = roll_bolt_effect(session, npc, ammo[0], max_hit, accurate, damage, hit_delay)
@@ -852,10 +868,21 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick, *, equip_ctx=Non
         target_index=npc.index, damage=damage, delay=hit_delay,
         hit_type=HitType.RANGED, source_index=session.player_index, on_land=on_land,
         venom_target=venom_target))
+    if rapid_burst is not None:
+        # PendingHit reveals Rapid Burst's second roll one tick after the first.
+        _, next_damage, _ = _roll_shot()
+        next_damage = min(next_damage, npc.hp - damage)
+        add_ranged_xp(session, rstyle, next_damage)
+        st.pending_hits.append(PendingHit(
+            target_index=npc.index, damage=next_damage, delay=hit_delay + 1,
+            hit_type=HitType.RANGED, source_index=session.player_index))
     # TSPS RangedCombatMethod.finished pays for the shot after rolling it.
     ready = True
     if pipe is not None:
         ready = spend_shot(session, WEARPOS_RIGHTHAND, weapon, equip_ctx=equip_ctx)
+    elif quiver_pipe:
+        spend_quiver_shot(session, npc, ammo_slot, tick + hit_delay)
+        ready = check_ammo(equipment, session, wid, session.worn[ammo_slot])
     elif ranged_weapon is None or ranged_weapon.spends_ammo:
         consume_ammo(session, npc, ammo_slot, equip_ctx=equip_ctx)
 

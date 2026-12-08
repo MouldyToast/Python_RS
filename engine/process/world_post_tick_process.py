@@ -15,5 +15,5 @@ class WorldPostTickProcess:
         self.loc_world.process_reverts(tick, active)
         ground_objs = get_ground_objs()
         if ground_objs is not None:
-            ground_objs.tick(tick)
+            ground_objs.tick(tick, active)
         return npc_updates

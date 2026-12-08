@@ -67,6 +67,7 @@ class GroundObjRegistry:
         self._objs = {}       # (x, z, level) → [GroundObj, ...]
         self._by_uid = {}     # uid → GroundObj (fast removal)
         self._next_uid = 0
+        self._scheduled_drops = []
 
     # ---- storage ----------------------------------------------------
 
@@ -131,11 +132,16 @@ class GroundObjRegistry:
         """Drop all registry state inside a rectangle (inclusive).
         No packets — used when instance regions are freed and no
         observer remains.  Returns the removed GroundObjs."""
+        def in_area(x, z, lvl):
+            return x_min <= x <= x_max and z_min <= z <= z_max and (level is None or lvl == level)
+
+        self._scheduled_drops = [
+            drop for drop in self._scheduled_drops if not in_area(*drop.coord_key)
+        ]
         removed = []
         for key in list(self._objs):
             x, z, lvl = key
-            if x_min <= x <= x_max and z_min <= z <= z_max \
-                    and (level is None or lvl == level):
+            if in_area(x, z, lvl):
                 removed.extend(self._objs[key])
         for gobj in removed:
             self.delete(gobj)
@@ -144,14 +150,29 @@ class GroundObjRegistry:
                         f"({x_min},{z_min})..({x_max},{z_max})")
         return removed
 
-    def tick(self, current_tick):
-        """Expire items past their despawn_tick.  Called once per game
+    def schedule_drop(self, tick, receiver, obj_id, x, z, level, meta):
+        self._scheduled_drops.append(GroundObj(
+            obj_id, 1, x, z, level=level, receiver=receiver, spawn_tick=tick, meta=meta))
+
+    def tick(self, current_tick, active=()):
+        """Publish due drops and expire items past their despawn_tick. Called once per game
         tick (game_cycle postTick, beside loc_world.process_reverts —
         rsmod entityLifecycle → objRepo.processDurations).
 
         No OBJ_DEL is sent: the client received the same
         timeUntilDespawn in OBJ_ADD and despawns the item itself on
-        the matching tick.  This only reconciles server state."""
+        the matching tick."""
+        waiting = []
+        for drop in self._scheduled_drops:
+            if drop.spawn_tick > current_tick:
+                waiting.append(drop)
+                continue
+            observers = [session for session in active
+                         if session.username == drop.receiver and session.cur_level == drop.level]
+            self.spawn_and_send(observers, drop.obj_id, drop.count, drop.x, drop.z,
+                                level=drop.level, receiver=drop.receiver,
+                                tick=current_tick, meta=drop.meta)
+        self._scheduled_drops = waiting
         expired = [g for g in self._by_uid.values()
                    if g.despawn_tick >= 0 and current_tick >= g.despawn_tick]
         for gobj in expired:

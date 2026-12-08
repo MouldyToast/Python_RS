@@ -22,12 +22,14 @@ import random
 from api.combat.combat_commons import AMMO_BREAK_SIDES
 from api.combat.combat_weapon.ascension_crossbows import ASCENSION_BOLT_PROJECTILES, ASCENSION_CROSSBOWS
 from api.combat.combat_weapon.combat_equipment import INV_WORN, WEARPOS_RIGHTHAND
+from api.combat.ranged.ammo_recovery import avas_recovery
 from api.combat.ranged.blowpipe import PIPES, readiness_message
 from api.combat.ranged.ranged_data import (
-    EMPTY_CRYSTAL_BOW_COPIES, LOADED_BLOWPIPES, RANGED_WEAPONS, ammunition_base_id,
+    EMPTY_CRYSTAL_BOW_COPIES, RANGED_WEAPONS, ammunition_base_id,
 )
 from api.player_output.output import _msg
 from engine.game.ground_obj import get_ground_objs
+from engine.game.item import item_meta, item_stack
 
 # ── Ammo compatibility ─────────────────────────────────────────────
 # rsmod RangedAmmunition.attemptAmmoUsage. Category/param ids from
@@ -83,10 +85,6 @@ def check_ammo(equipment, session, weapon_id, ammo):
             _msg(session, message)
             return False
         return True
-    if weapon_id in LOADED_BLOWPIPES:
-        _msg(session, f"You must load darts into the {equipment.name(weapon_id)}.")
-        return False
-
     wcat = _obj_category(equipment, weapon_id)
     ranged_weapon = RANGED_WEAPONS.get(weapon_id)
     if ranged_weapon is not None and ranged_weapon.projectile_type == "thrown":
@@ -105,7 +103,8 @@ def check_ammo(equipment, session, weapon_id, ammo):
 
     ammo_id = ammo[0]
     if ranged_weapon is not None:
-        if ammunition_base_id(ammo_id) in ranged_weapon.ammunition_ids:
+        base_id = ammo_id if ranged_weapon.projectile_type == "blowpipe" else ammunition_base_id(ammo_id)
+        if base_id in ranged_weapon.ammunition_ids:
             return True
         weapon = "crossbow" if ranged_weapon.projectile_type == "bolt" else "bow"
         _msg(session, f"You can't use that ammo with your {weapon}.")
@@ -166,3 +165,20 @@ def consume_ammo(session, npc, wearpos, *, equip_ctx=None):
     if random.randint(0, AMMO_BREAK_SIDES - 1) == 0:
         get_ground_objs().spawn_and_send(session, obj_id, 1,
                                          npc.cur_x, npc.cur_z)
+
+
+def spend_quiver_shot(session, npc, wearpos, landing_tick):
+    """CombatFactory.decrementAmmo for Rosewood's quiver-fed shot."""
+    from api.player_output.output import _send_inv
+
+    roll = random.randrange(100)
+    if roll >= 100 - avas_recovery(session.worn[1], session.worn[4]):
+        return
+    item = session.worn[wearpos]
+    obj_id, count = item
+    meta = item_meta(item)
+    session.worn[wearpos] = item_stack(obj_id, count - 1, meta) if count > 1 else None
+    _send_inv(session, INV_WORN, session.worn)
+    if roll >= 20:
+        get_ground_objs().schedule_drop(
+            landing_tick, session.username, obj_id, npc.cur_x, npc.cur_z, npc.level, meta)

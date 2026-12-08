@@ -64,7 +64,10 @@ _VENATOR_SHOT = RangedShotProfile(
 )
 
 
-_REGISTERED_SHOTS = {"arrow": _SHORTBOW_SHOT, "bolt": _CROSSBOW_SHOT, "thrown": _DART_SHOT}
+_REGISTERED_SHOTS = {
+    "arrow": _SHORTBOW_SHOT, "bolt": _CROSSBOW_SHOT, "thrown": _DART_SHOT,
+    "blowpipe": _DART_SHOT,
+}
 _ITEM_SHOTS = {**dict.fromkeys(VENATOR_BOW_ALIASES, _VENATOR_SHOT), 33716: _STAKE_SHOT}
 
 

@@ -4,6 +4,7 @@ from dataclasses import dataclass
 import random
 
 from api.combat.ranged.ammo_recovery import avas_recovery
+from api.combat.ranged.ranged_data import DART_AMMUNITION
 from engine.game.item import item_meta, item_stack
 
 LIMIT = 16383
@@ -12,15 +13,11 @@ STATE_KEY = "toxic-blowpipe"
 
 # Base darts in ToxicBlowpipe.plugin.js, with the RangedData.ts projectile.
 DARTS = {
-    806: (1, 226),
-    807: (2, 227),
-    808: (3, 228),
-    3093: (6, 34),
-    809: (9, 229),
-    810: (17, 230),
-    811: (26, 231),
-    25849: (28, 1936),
-    11230: (35, 1122),
+    item_id: (strength, DART_AMMUNITION[item_id].projectile_id)
+    for item_id, strength in (
+        (806, 1), (807, 2), (808, 3), (3093, 6), (809, 9),
+        (810, 17), (811, 26), (25849, 28), (11230, 35),
+    )
 }
 
 

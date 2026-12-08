@@ -113,7 +113,7 @@ SPEC_TYPES: dict[str, SpecType] = {
     "Puncture": SpecType(name="Puncture", accuracy_mult=1.15, damage_mult=1.15, hit_count=2, effects=("double_hit",), seq_id=1062, player_spotanim_id=252),
     "Quick Smash": SpecType(name="Quick Smash", effects=("instant",), seq_id=1667, player_spotanim_id=340),
     "Rampage": SpecType(name="Rampage", effects=("stat_drain",), seq_id=1056, attack_synth_id=2538),
-    "Rapid Burst": SpecType(name="Rapid Burst", accuracy_mult=0.8, damage_mult=1.1, hit_count=2, effects=("double_hit",), seq_id=13145, projectile_spotanim_id=3486),
+    "Rapid Burst": SpecType(name="Rapid Burst", accuracy_mult=0.8, damage_mult=1.1, hit_count=2, effects=("double_hit",), seq_id=13145, player_spotanim_id=3486),
     "Retainer": SpecType(name="Retainer", seq_id=8010),
     "Rock Knocker": SpecType(name="Rock Knocker", effects=("skilling_boost",), seq_id=7138, attack_synth_id=2655),
     "Sanctuary": SpecType(name="Sanctuary", effects=("defence_drain",), seq_id=1057),

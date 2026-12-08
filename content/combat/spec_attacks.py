@@ -57,7 +57,8 @@ from api.combat.combat_formulas.prayer_bonuses import (
     ranged_attack_prayer_pct, ranged_strength_prayer_pct,
 )
 from api.combat.combat_manager.ranged_ammo import check_ammo, consume_ammo
-from api.combat.ranged.ranged_data import LOADED_BLOWPIPES
+from api.combat.ranged.blowpipe import PIPES
+from api.combat.ranged.ranged_data import ROSEWOOD_BLOWPIPE
 from api.npc.combat_npc_defs import ranged_defence_bonus
 from content.combat.spec_attack_registry import (
     get_ammo_projectile, get_spec,
@@ -142,8 +143,9 @@ def try_spec_attack(server, equipment, npc_combat, session, st, npc,
         return None  # weapon has no spec registered
 
     spec, energy = result
-    if weapon_id in LOADED_BLOWPIPES and not check_ammo(equipment, session, weapon_id, None):
-        return False
+    if weapon_id in PIPES or weapon_id == ROSEWOOD_BLOWPIPE:
+        if not check_ammo(equipment, session, weapon_id, session.worn[WEARPOS_QUIVER]):
+            return False
 
     # ── Disarm spec immediately ──
     # OpenRune PvNCombat.kt:74-76: specialAttackType = None before the
@@ -1080,6 +1082,12 @@ def _blowpipe(server, equipment, npc_combat, session, st, npc,
                         equip_ctx=equip_ctx, pipe_special=True)
 
 
+def _rapid_burst(server, equipment, npc_combat, session, st, npc,
+                 spec, weapon_id, tick):
+    from api.combat.combat_scripts.combat_pvn import swing_ranged
+    return swing_ranged(equipment, npc_combat, session, st, npc, tick, rapid_burst=spec)
+
+
 # ═══════════════════════════════════════════════════════════════════════
 # MSB(i) — Snapshot: two arrows, same-tick hits (generic double), BUT
 # with the wiki-documented damage quirk: the special's max hit ignores
@@ -1104,4 +1112,5 @@ def _snapshot(server, equipment, npc_combat, session, st, npc,
 
 CUSTOM_HANDLERS["Descent of Darkness"] = _dark_bow  # dbow ammo-variant
 CUSTOM_HANDLERS["Toxic Siphon"] = _blowpipe    # blowpipe: heal 50%
+CUSTOM_HANDLERS["Rapid Burst"] = _rapid_burst
 CUSTOM_HANDLERS["Snapshot"] = _snapshot        # msb: prayer-less dmg

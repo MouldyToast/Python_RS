@@ -16,6 +16,19 @@ class RangedWeapon:
     spends_ammo: bool = True
 
 
+DART_AMMUNITION = {
+    806: Ammunition(226, 232),
+    807: Ammunition(227, 233),
+    808: Ammunition(228, 234),
+    3093: Ammunition(34, 273),
+    809: Ammunition(229, 235),
+    810: Ammunition(230, 236),
+    811: Ammunition(231, 237),
+    25849: Ammunition(1936, 1937),
+    11230: Ammunition(1122, 1123),
+}
+
+
 AMMUNITION = {
     78: Ammunition(16, 25),  # Ice arrow
     882: Ammunition(10, 19),
@@ -27,7 +40,7 @@ AMMUNITION = {
     4160: Ammunition(326, 325),  # Broad arrows
     11212: Ammunition(1120, 1116),
     21326: Ammunition(1384, 1385),
-    25849: Ammunition(1936, 1937),  # Amethyst dart
+    25849: DART_AMMUNITION[25849],
     28773: Ammunition(41, 48),      # Sage's axe
     28872: Ammunition(27),  # Sunlight antler bolts
     28878: Ammunition(27),  # Moonlight antler bolts
@@ -62,6 +75,9 @@ _YEW_ARROWS = _MAPLE_ARROWS | {892, 78}
 _MAGIC_ARROWS = _YEW_ARROWS | {4160, 21326}
 _DRAGON_ARROWS = _MAGIC_ARROWS | {11212, 33595}
 
+# TSPS also lists 31584, which is a non-wearable placeholder in cache 2777.
+ROSEWOOD_BLOWPIPE = 31583
+
 # The LMS copies inherit ammo compatibility through Items.LastManStanding.
 # Echo Venator's two forms alias the matching Venator forms in its plugin.
 RANGED_WEAPONS = {
@@ -76,14 +92,11 @@ RANGED_WEAPONS = {
     **dict.fromkeys(_AMETHYST_DARTS, RangedWeapon(frozenset({25849}), "thrown")),
     28773: RangedWeapon(frozenset({28773}), "thrown", spends_ammo=False),
     33716: RangedWeapon(frozenset({33716}), "thrown"),
+    ROSEWOOD_BLOWPIPE: RangedWeapon(frozenset(DART_AMMUNITION), "blowpipe"),
 }
 
 # Item definitions with a Dart tab and no RangedWeapon registration at the pin.
 UNREGISTERED_DART_INTERFACES = frozenset({732, 818, 29305, 33790})
-
-# Active pipes resolve loaded ammunition separately from the weapon item.
-# The ToxicBlowpipe plugin owns the first three, while Rosewood is in core.
-LOADED_BLOWPIPES = frozenset({12926, 28688, 30374, 31583})
 
 # CrystalBow.ts treats New crystal bow as empty. These two rev-243 copies
 # expose Wield and have no attack bonuses, attack rate, or charge stage.
