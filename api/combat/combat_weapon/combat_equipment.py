@@ -82,6 +82,7 @@ from api.combat.combat_weapon.weapon_attack_animations import (
 from api.combat.combat_weapon.weapon_attack_data import WEAPON_ATTACK_DATA
 from api.combat.combat_weapon.ammo_projectile_data import AMMO_PROJECTILE_DATA
 from api.combat.ranged.blowpipe import BlowpipeState, DARTS, PIPES
+from api.combat.ranged.crystal_bow import INACTIVE_BOW_OF_FAERDHINEN
 from api.combat.ranged.ranged_data import (
     AMMUNITION, EMPTY_CRYSTAL_BOW_COPIES, RANGED_WEAPONS, ROSEWOOD_BLOWPIPE,
     UNREGISTERED_DART_INTERFACES, ammunition_base_id,
@@ -426,7 +427,7 @@ class EquipmentDefs:
         """WeaponInterfaceManager assigns the tab independently of attack routing."""
         interface = weapon_interface(obj_id)
         # These variants still have a tab when RangedWeapon.getFor has no entry.
-        if obj_id in (28540, 31133) and interface == "SHORTBOW":
+        if obj_id == INACTIVE_BOW_OF_FAERDHINEN or (obj_id in (28540, 31133) and interface == "SHORTBOW"):
             return "Bow"
         if interface == "BLOWPIPE" or obj_id in UNREGISTERED_DART_INTERFACES:
             return "Thrown"
@@ -533,8 +534,10 @@ def _ignore_quiver_bonuses(equipment, session):
     if weapon[0] == ROSEWOOD_BLOWPIPE:
         return False
     ranged_weapon = RANGED_WEAPONS.get(weapon[0])
-    if (weapon[0] in PIPES
-            or ranged_weapon is not None and ranged_weapon.projectile_type == "thrown"):
+    if weapon[0] in PIPES:
+        return True
+    if ranged_weapon is not None and (ranged_weapon.projectile_type == "thrown"
+                                      or ranged_weapon.uses_weapon_slot_ammo(weapon[0])):
         return True
     d = equipment.defs.objs.get(weapon[0])
     return (d is not None

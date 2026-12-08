@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 
+from api.combat.ranged.crystal_bow import CORRUPTED_FAERDHINEN_ARROWS
 from content.items.eclipse_atlatl import ATLATL_DARTS
 from content.items.kings_barrage import KINGS_BARRAGE
 from content.items.tonalztics_of_ralos import RALOS_IDS
@@ -18,6 +19,9 @@ class RangedWeapon:
     ammunition_ids: frozenset[int]
     projectile_type: str
     spends_ammo: bool = True
+
+    def uses_weapon_slot_ammo(self, weapon_id):
+        return self.ammunition_ids == {weapon_id}
 
 
 DART_AMMUNITION = {
@@ -67,6 +71,7 @@ AMMUNITION = {
     28878: Ammunition(27),  # Moonlight antler bolts
     33595: Ammunition(1120, 1116),  # Seeking dragon arrow
     33716: Ammunition(3987, 3989),  # Blisterwood stake
+    **{bow: Ammunition(*graphics) for bow, graphics in CORRUPTED_FAERDHINEN_ARROWS.items()},
     **dict.fromkeys(ATLATL_DARTS.values(), Ammunition(2795)),
     **dict.fromkeys(RALOS_IDS, Ammunition(2729)),
     **dict.fromkeys(_DRAGON_CROSSBOW_BOLTS, Ammunition(27)),
@@ -132,6 +137,8 @@ RANGED_WEAPONS = {
     30434: RangedWeapon(_DRAGON_ARROWS, "arrow"),
     30436: RangedWeapon(_DRAGON_ARROWS, "arrow"),
     33245: RangedWeapon(_DRAGON_ARROWS, "arrow"),  # Nature's recurve
+    **{bow: RangedWeapon(frozenset({bow}), "arrow", spends_ammo=False)
+       for bow in CORRUPTED_FAERDHINEN_ARROWS},
     **dict.fromkeys(_AMETHYST_DARTS, RangedWeapon(frozenset({25849}), "thrown")),
     28773: RangedWeapon(frozenset({28773}), "thrown", spends_ammo=False),
     33716: RangedWeapon(frozenset({33716}), "thrown"),

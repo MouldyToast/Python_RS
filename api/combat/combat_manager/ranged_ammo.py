@@ -87,7 +87,8 @@ def check_ammo(equipment, session, weapon_id, ammo):
         return True
     wcat = _obj_category(equipment, weapon_id)
     ranged_weapon = RANGED_WEAPONS.get(weapon_id)
-    if ranged_weapon is not None and ranged_weapon.projectile_type == "thrown":
+    if ranged_weapon is not None and (ranged_weapon.projectile_type == "thrown"
+                                      or ranged_weapon.uses_weapon_slot_ammo(weapon_id)):
         if ammo is not None and ammo[0] == weapon_id and ammo[1] > 0:
             return True
         _msg(session, "You don't have the required amount of ammunition to fire that.")

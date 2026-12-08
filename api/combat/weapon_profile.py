@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 
 from api.combat.combat_weapon.ascension_crossbows import ASCENSION_CROSSBOWS
+from api.combat.ranged.crystal_bow import CORRUPTED_FAERDHINEN_ARROWS
 from api.combat.ranged.ranged_data import EMPTY_CRYSTAL_BOW_COPIES, SCORCHING_BOW
 from engine.game.proj_types import PROJ_ARROW, PROJ_BOLT, PROJ_THROWN, ProjAnimType
 from content.items import kings_barrage
@@ -35,7 +36,11 @@ def uses_melee_strength(item_id):
     return item_id in ATLATL_DARTS
 
 
-ITEM_ATTACK_SPEEDS = {**dict.fromkeys(ATLATL_DARTS, 4), SCORCHING_BOW: 5}
+ITEM_ATTACK_SPEEDS = {
+    **dict.fromkeys(ATLATL_DARTS, 4),
+    **dict.fromkeys(CORRUPTED_FAERDHINEN_ARROWS, 5),
+    SCORCHING_BOW: 5,
+}
 
 
 _RANGED_PROFILES = {
@@ -55,6 +60,7 @@ _RANGED_PROFILES = {
 _ITEM_LAUNCH_SOUNDS = {
     27610: 6797, 27612: 6797,  # Venator bow
     SCORCHING_BOW: 2702,
+    **dict.fromkeys(CORRUPTED_FAERDHINEN_ARROWS, 2702),
     **dict.fromkeys(ATLATL_DARTS, 2696),
 }
 

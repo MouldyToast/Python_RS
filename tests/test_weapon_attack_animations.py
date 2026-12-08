@@ -15,6 +15,7 @@ from api.combat.combat_weapon.combat_equipment import (
 from content.combat.spec_attacks import _ranged_setup, try_spec_attack
 from api.inv_plugin.combat_equipment_ops import _update_combat_tab
 from api.parsers.entity_defs import _parse_config_dump
+from api.player.worn.equipment_checks import is_crystal_bow
 from api.stats.stats import STAT_RANGED
 from engine.game.ground_obj import GroundObjRegistry
 from engine.game.item import item_stack
@@ -125,6 +126,54 @@ class WeaponAttackAnimationTests(unittest.TestCase):
         with patch("api.combat.combat_manager.ranged_ammo._msg"):
             self.assertFalse(check_ammo(self.equipment, session, weapon, (9140, 1)))
             self.assertFalse(check_ammo(self.equipment, session, weapon, None))
+
+    def test_corrupted_faerdhinen_bows_generate_arrows_without_spending_ammo(self):
+        for bow, quiver, child, travel, launch, speed in (
+            (27187, None, 1, 1887, 1888, 4),
+            (33021, (11212, 1), 3, 1922, 1923, 5),
+        ):
+            session = SimpleNamespace(
+                username="archer", player_index=0, cur_x=3200, cur_z=3200,
+                varps=Mock(get_varp=lambda _: child, get_varbit=lambda _: 0), worn=[None] * 14,
+            )
+            session.worn[WEARPOS_RIGHTHAND] = (bow, 1)
+            session.worn[WEARPOS_QUIVER] = quiver
+            state = CombatState()
+            npc = SimpleNamespace(index=1, type_id=1, size=1, level=0, cur_x=3210,
+                                  cur_z=3200, hp=10, name="Target", last_combat=0, retaliate_queue=[])
+            npc_combat = Mock()
+            npc_combat._pvn_ranged_max_hit.get_max_hit.return_value = 1
+            npc_combat._pvn_ranged_accuracy.roll_ranged_accuracy.return_value = False
+            path = "api.combat.combat_scripts.combat_pvn."
+            with (
+                self.subTest(bow=bow),
+                patch(path + "_play_player_anim") as animate,
+                patch(path + "_play_npc_anim"),
+                patch(path + "_send_player_spotanim") as spotanim,
+                patch(path + "_synth_sound") as sound,
+                patch(path + "_broadcast_proj_anim") as broadcast,
+                patch(path + "add_ranged_xp"),
+                patch(path + "consume_ammo") as spend,
+                patch(path + "spend_quiver_shot") as spend_quiver,
+            ):
+                self.assertTrue(is_crystal_bow(session.worn[WEARPOS_RIGHTHAND]))
+                self.assertEqual(worn_bonuses(self.equipment, session)[PARAM_RANGED_STRENGTH], 106)
+                self.assertEqual(self.equipment.combat_tab_category(bow), "Bow")
+                self.assertEqual(_player_attack_mode(self.equipment, {}, session, state), ("ranged", 10))
+                self.assertTrue(swing_ranged(self.equipment, npc_combat, session, state, npc, 100))
+                self.assertEqual(animate.call_args.args[2], 426)
+                self.assertEqual(broadcast.call_args.args[1].spotanim, travel)
+                spotanim.assert_called_once_with(session, launch, height=100, delay=0)
+                sound.assert_called_once_with(session, 2702)
+                self.assertEqual(state.pending_hits[0].delay, 4)
+                self.assertEqual(state.action_delay, 100 + speed)
+                self.assertEqual(session.worn[WEARPOS_RIGHTHAND], (bow, 1))
+                self.assertEqual(session.worn[WEARPOS_QUIVER], quiver)
+                spend.assert_not_called()
+                spend_quiver.assert_not_called()
+
+        self.assertEqual(self.equipment.combat_tab_category(25862), "Bow")
+        self.assertEqual(self.equipment.weapon_fx(25862).category, "Unarmed")
 
     def test_shortbow_registrations_apply_tsps_ammo_limits(self):
         for weapon, accepted, rejected in (

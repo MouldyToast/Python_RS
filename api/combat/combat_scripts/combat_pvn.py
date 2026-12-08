@@ -749,7 +749,8 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick, *, equip_ctx=Non
     ranged_weapon = RANGED_WEAPONS.get(wid)
     quiver_pipe = ranged_weapon is not None and ranged_weapon.projectile_type == "blowpipe"
     thrown = fx.category == "Thrown" and not quiver_pipe
-    ammo = weapon if thrown else quiver
+    weapon_slot_ammo = thrown or (ranged_weapon is not None and ranged_weapon.uses_weapon_slot_ammo(wid))
+    ammo = weapon if weapon_slot_ammo else quiver
     # Validate compatibility before looking up projectile graphics.
     if not check_ammo(equipment, session, wid, ammo):
         return False
@@ -842,7 +843,7 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick, *, equip_ctx=Non
         division_special.play_special(session, st, charged_throw)
     if pipe_special:
         _synth_sound(session, 800)
-    ammo_slot = WEARPOS_RIGHTHAND if thrown else WEARPOS_QUIVER
+    ammo_slot = WEARPOS_RIGHTHAND if weapon_slot_ammo else WEARPOS_QUIVER
     defs = npc_combat.get(npc.type_id)
 
     # --- PvN ranged formula services (attribute pipeline) ---
