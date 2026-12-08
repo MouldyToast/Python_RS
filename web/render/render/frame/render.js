@@ -1,6 +1,7 @@
 export function checkFrameInteractions(host, view, baseX, baseZ, rawPlane) {
     host.interactionView = {view, baseX, baseZ, rawPlane};
     host.checkInteractions();
+    host.osrsClient?.runMouseFollowingTimers();
 }
 
 // Clear only the presented world framebuffer while the widget overlay is above it.

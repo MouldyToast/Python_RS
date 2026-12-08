@@ -211,3 +211,17 @@ test("NPC picking uses pose bounds, stable fishing footprints and same-plane sta
     assert.equal(hit.npcType.id, 3106);
     assert.deepEqual(hit.stackedNpcs.map(npc => npc.npcServerId), [89]);
 });
+
+test("a hover uses resident loc geometry while a click can wait for the model", async () => {
+    let finish;
+    const cold = new Promise(resolve => {finish = resolve;});
+    const {picker} = pickerFor(sourceScene([[42, 32, 36, 10, 0]]),
+        {42: {id: 42, actions: ["Open"]}}, () => cold);
+    const ray = {eye: [3232.5, -1, 3232], direction: [0, 0, 1], near: 0.25, far: 40};
+    const hover = {...options, waitForLocMeshes: false};
+    assert.deepEqual(await picker.raycast(ray, hover), []);
+    const clicking = picker.raycast(ray, options);
+    finish(model());
+    assert.equal((await clicking)[0].interactId, 42);
+    assert.equal((await picker.raycast(ray, hover))[0].interactId, 42);
+});

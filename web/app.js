@@ -28,6 +28,7 @@ const osrsClient = new OsrsClient(undefined, {
         width: canvas.clientWidth || window.innerWidth,
         height: canvas.clientHeight || window.innerHeight,
     }),
+    getOpenMenu: () => widgetsOverlay?.menu,
     onWidgetRootChanged: showWidgetRoot,
     onWidgetRender: updateWidgetsOverlay,
 });

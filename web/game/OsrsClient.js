@@ -1,3 +1,4 @@
+import { minMenuSnapshot } from "../rs/cs2/minimenu.js";
 import { MenuTargetType } from "../rs/MenuEntry.js";
 import { normalizePublicChatTextOsrs } from "../rs/chat/ChatText.js";
 import { handleInboundUi } from "../network/serverConnection/handlers/inboundUi.js";
@@ -47,6 +48,7 @@ export const AUTOCAST_GROUP_ID = 201;
 export const INVENTORY_GROUP_ID = 149;
 export const BACKPACK_INVENTORY_ID = 93;
 const RESIZABLE_GAMEFRAME_GROUP_ID = 161;
+export const MOUSEOVER_COMPONENT = (RESIZABLE_GAMEFRAME_GROUP_ID << 16) | 37;
 export const COMBAT_OPTIONS_PANE = (RESIZABLE_GAMEFRAME_GROUP_ID << 16) | 76;
 const VARP_WILDERNESS_STATISTICS = 1105;
 const VARP_COM_MODE = 43;
@@ -81,9 +83,10 @@ async function loadGroup(index, id) {
 }
 
 export class OsrsClient {
-    constructor(npcEcs = new NpcEcs(), { startRuneLite = false, getPlayerPosition, getWidgetViewport, onWidgetRootChanged, onWidgetRender } = {}) {
+    constructor(npcEcs = new NpcEcs(), { startRuneLite = false, getPlayerPosition, getWidgetViewport, getOpenMenu, onWidgetRootChanged, onWidgetRender } = {}) {
         this.stateMachine = new GameStateMachine();
         this.getWidgetViewport = getWidgetViewport;
+        this.getOpenMenu = getOpenMenu;
         this.getPlayerPosition = getPlayerPosition;
         this.onWidgetRootChanged = onWidgetRootChanged;
         this.onWidgetRender = onWidgetRender;
@@ -128,6 +131,9 @@ export class OsrsClient {
         this.widgetStats = new Map();
         this.nativeCombatMode = 0;
         this.widgetPointer = undefined;
+        this.menuActiveSimpleEntries = [];
+        this.menuHoverSignature = "";
+        this.mouseFollowingTimerWork = undefined;
         this.widgetTransmitProcessor?.clear();
         if (this.cs2Vm) {
             Object.assign(this.cs2Vm.context, {publicChatMode: 0, privateChatMode: 0, tradeChatMode: 0, messageFilter: ""});
@@ -209,6 +215,15 @@ export class OsrsClient {
         this.widgetTransmitProcessor = new WidgetTransmitProcessor(widgetManager,
             (...args) => this.executeScriptListener(...args));
         const fonts = new Map();
+        const loadFonts = async ids => {
+            if (!spriteCache) return;
+            await Promise.all([...ids].map(async id => {
+                if (fonts.has(id)) return;
+                const font = await BitmapFont.tryLoad(spriteCache, id);
+                if (font) fonts.set(id, decodeFontMetrics(font.metrics, font.glyphs));
+            }));
+        };
+        this.prepareMouseOverFonts = () => loadFonts([494, 495, 496]);
         this.cs2Vm = new Cs2Vm({
             widgetManager,
             varManager: this.createVarManager(),
@@ -221,6 +236,8 @@ export class OsrsClient {
             getPlayerPosition: this.getPlayerPosition,
             setDragSource: (...args) => this.widgetInteraction?.setDragSource(...args),
             getWidgetPointer: () => this.widgetPointer,
+            getMinMenuSnapshot: () => minMenuSnapshot(this),
+            isMinMenuOpen: () => !!this.getOpenMenu?.(),
             setShiftClickDrop: enabled => { this.clientState.shiftClickDrop = enabled; },
             countTextLines: (text, fontId, width) => countTextLines(text, fonts.get(fontId), width),
             measureParagraphWidth: (text, fontId, width) => measureParagraphWidth(text, fonts.get(fontId), width),
@@ -239,15 +256,8 @@ export class OsrsClient {
             if (groupId === COMBAT_OPTIONS_GROUP_ID || groupId === AUTOCAST_GROUP_ID ||
                 groupId === CHATBOX_GROUP_ID || groupId === PM_CHAT_GROUP_ID) {
                 if (groupId === COMBAT_OPTIONS_GROUP_ID) this.cs2Vm.context.dbRepository = await factory.getDbRepository();
-                if (!spriteCache) return scripts;
                 const ids = new Set([...widgets.values()].map(widget => widget.fontId).filter(id => id >= 0));
-                // The mouseover scripts also measure p11_full and p12_full.
-                ids.add(494).add(495).add(496);
-                await Promise.all([...ids].map(async id => {
-                    if (fonts.has(id)) return;
-                    const font = await BitmapFont.tryLoad(spriteCache, id);
-                    if (font) fonts.set(id, decodeFontMetrics(font.metrics, font.glyphs));
-                }));
+                await loadFonts(ids.add(494).add(495).add(496));
             }
             return scripts;
         };
@@ -450,6 +460,41 @@ export class OsrsClient {
             }
             if (widget) manager.invalidateWidgetRender(widget);
         }
+    }
+
+    setWorldMenuEntries(entries) {
+        if (!entries.length && !this.menuActiveSimpleEntries.length) return;
+        this.menuActiveSimpleEntries = entries;
+        const signature = JSON.stringify(entries.map(({option, target, targetType}) => [option, target, targetType]));
+        if (this.menuHoverSignature === signature) return;
+        this.menuHoverSignature = signature;
+        this.runMouseFollowingTimers();
+    }
+
+    runMouseFollowingTimers() {
+        if (this.mouseFollowingTimerWork || !this.widgetManager?.root?.initialized) return;
+        const processor = this.widgetTransmitProcessor;
+        if (!processor.updateMouseFollowingInput(this.widgetPointer, this.menuHoverSignature, this.getOpenMenu?.())) return;
+        const pending = this.enqueueWidgetWork(async () => {
+            const widget = this.widgetManager.getWidgetByUid(MOUSEOVER_COMPONENT);
+            if (!this.widgetPointer || !widget) {
+                this.onWidgetRender?.();
+                return;
+            }
+            if (!widget.onTimer?.length) {
+                // The stock toplevel redraw invokes mouseover_ops. Initialise its
+                // timer on the first pointer pass for the currently mounted frame.
+                await this.prepareMouseOverFonts();
+                if (this.widgetPointer && this.widgetManager.getWidgetByUid(MOUSEOVER_COMPONENT) === widget) {
+                    await this.runClientScript(4725, []);
+                }
+                return;
+            }
+            await processor.runMouseFollowingTimers(widget);
+        }).catch(() => {}).finally(() => {
+            if (this.mouseFollowingTimerWork === pending) this.mouseFollowingTimerWork = undefined;
+        });
+        this.mouseFollowingTimerWork = pending;
     }
 
     startClientTickLoop() {

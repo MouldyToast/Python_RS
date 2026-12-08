@@ -37,6 +37,7 @@ asset_logger = logger.getChild("assets")
 
 WEB_ROOT = Path(__file__).resolve().parents[1] / "web"
 ASSETS = {
+    "/rs/cs2/minimenu.js": ("rs/cs2/minimenu.js", "text/javascript; charset=utf-8"),
     "/render/loc/LocAnimated.js": ("render/loc/LocAnimated.js", "text/javascript; charset=utf-8"),
     "/render/render/locs.js": ("render/render/locs.js", "text/javascript; charset=utf-8"),
     "/render/render/locs2.js": ("render/render/locs2.js", "text/javascript; charset=utf-8"),

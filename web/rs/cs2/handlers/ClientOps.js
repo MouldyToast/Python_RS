@@ -56,14 +56,16 @@ export function registerClientOps(handlers) {
     handlers.set(Opcodes.MAP_MEMBERS, ctx => ctx.pushInt(ctx.context.membersWorld === false ? 0 : 1));
     handlers.set(Opcodes.MOUSE_GETX, ctx => ctx.pushInt(Math.floor(ctx.context.getWidgetPointer?.()?.x ?? -1)));
     handlers.set(Opcodes.MOUSE_GETY, ctx => ctx.pushInt(Math.floor(ctx.context.getWidgetPointer?.()?.y ?? -1)));
-    // Empty snapshot while the gameframe has no CS2 minimenu.
-    handlers.set(Opcodes.MINIMENU_TYPE, ctx => ctx.pushInt(0));
+    const getMinMenuSnapshot = ctx => ctx.context.getMinMenuSnapshot?.();
+    handlers.set(Opcodes.MINIMENU_TYPE, ctx => ctx.pushInt(getMinMenuSnapshot(ctx)?.type ?? 0));
     handlers.set(Opcodes.MINIMENU_ENTRY, ctx => {
-        ctx.pushString("");
-        ctx.pushString("");
+        const snapshot = getMinMenuSnapshot(ctx);
+        ctx.pushString(snapshot?.option ?? "");
+        ctx.pushString(snapshot?.target ?? "");
     });
-    handlers.set(Opcodes.MINIMENU_ISOPEN, ctx => ctx.pushInt(0));
-    handlers.set(Opcodes.MINIMENU_NUMOPS, ctx => ctx.pushInt(0));
+    handlers.set(Opcodes.MINIMENU_ISOPEN, ctx => ctx.pushInt(ctx.context.isMinMenuOpen?.() ? 1 : 0));
+    handlers.set(Opcodes.MINIMENU_FINDCOMPONENT, ctx => ctx.pushInt(getMinMenuSnapshot(ctx)?.hasComponentHover ? 1 : 0));
+    handlers.set(Opcodes.MINIMENU_NUMOPS, ctx => ctx.pushInt(getMinMenuSnapshot(ctx)?.numOps ?? 0));
     handlers.set(Opcodes.REBOOTTIMER, ctx => ctx.pushInt(ctx.context.rebootTimer ?? 0));
     handlers.set(Opcodes.CLIENTCLOCK, (ctx) => {
         ctx.pushInt(ctx.getClientClock());

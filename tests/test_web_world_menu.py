@@ -1,7 +1,9 @@
 """Verify the browser bridge encodes world menu actions for revision 243."""
 
+import os
+from pathlib import Path
 from types import SimpleNamespace
-from unittest import IsolatedAsyncioTestCase
+from unittest import IsolatedAsyncioTestCase, TestCase, skipUnless
 from unittest.mock import AsyncMock, Mock
 
 from net.interaction_codecs_r243 import INTERACTION_PACKETS
@@ -52,3 +54,56 @@ class WorldMenuWireTests(IsolatedAsyncioTestCase):
         self.assertEqual(len(payload), opcode[1])
         self.assertEqual(INTERACTION_PACKETS[opcode[0]][1](payload),
                          {"index": 0x1234, "sub": 7, "obj": 946, "component": 149 << 16, "ctrl": True})
+
+
+@skipUnless(os.environ.get("PYTHON_RS_CACHE_2777"), "Set PYTHON_RS_CACHE_2777")
+class CacheMouseoverTests(TestCase):
+    def test_mouseover_script_builds_both_labels_and_respects_menu_and_settings(self):
+        from playwright.sync_api import sync_playwright
+        from tools.profile_terrain_draw import cache_server
+
+        with cache_server(Path(os.environ["PYTHON_RS_CACHE_2777"])) as port, sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=os.environ.get("PYTHON_RS_CHROMIUM"))
+            try:
+                page = browser.new_page()
+                url = f"http://127.0.0.1:{port}/"
+                page.route(url, lambda route: route.fulfill(content_type="text/html", body="<main></main>"))
+                page.goto(url)
+                result = page.evaluate("""async () => {
+                    const {OsrsClient, MOUSEOVER_COMPONENT} = await import("/game/OsrsClient.js");
+                    const manifest = await (await fetch("/scene/manifest.json")).json();
+                    let open;
+                    const client = new OsrsClient(undefined, {getOpenMenu: () => open});
+                    await client.initCache(manifest, {initCache() {}, queueLoad() {}});
+                    client.widgetManager.resize(1000, 640);
+                    await client.handleWidgetPayload({action:"set_root", groupId:161});
+                    client.widgetPointer = {x: 400, y: 280};
+                    client.menuActiveSimpleEntries = [
+                        {option:"Open", target:"<col=00ffff>Door</col>", targetType:3},
+                        {option:"Walk here"}, {option:"Examine"}, {option:"Cancel"},
+                    ];
+                    const widget = client.widgetManager.getWidgetByUid(MOUSEOVER_COMPONENT);
+                    const text = () => (widget.children ?? []).filter(w => w.type === 4).map(w => [w.fontId, w.text, w.width]);
+                    await client.prepareMouseOverFonts();
+                    await client.runClientScript(4725, []);
+                    client.widgetManager.ensureLayout();
+                    const labels = text();
+                    client.cs2Vm.varManager.setVarbit(10035, 1);
+                    await client.widgetTransmitProcessor.runMouseFollowingTimers(widget);
+                    client.widgetManager.ensureLayout();
+                    const withoutCorner = text();
+                    open = {};
+                    await client.widgetTransmitProcessor.runMouseFollowingTimers(widget);
+                    return {timer: widget.onTimer, labels, withoutCorner, whileOpen: text()};
+                }""")
+            finally:
+                browser.close()
+        self.assertEqual(result["timer"], [4725])
+        self.assertEqual([label[:2] for label in result["labels"]], [
+            [496, "Open <col=00ffff>Door</col></col> / 2 more options"],
+            [495, "Open <col=00ffff>Door</col>"],
+            [494, "+2 options"],
+        ])
+        self.assertTrue(all(width > 0 for _, _, width in result["labels"]))
+        self.assertEqual(result["withoutCorner"], result["labels"][1:])
+        self.assertEqual(result["whileOpen"], [])

@@ -8,7 +8,7 @@ import { WidgetInteractionController } from "./WidgetInteractionController.js";
 import { sendInventoryMove } from "../../network/serverConnection/outgoing/widgets.js";
 import { INVENTORY_GROUP_ID } from "../OsrsClient.js";
 import { getPrimaryWidgetAction } from "./input/widgetPrimaryAction.js";
-import { deriveMenuEntriesForWidget } from "../../widgets/menu/utils.js";
+import { deriveMenuEntriesForWidget, getWidgetTargetLabel } from "../../widgets/menu/utils.js";
 import { openWidgetMenu, scrollWidgetMenu, updateWidgetMenuHover, widgetMenuEntryAt } from "../../widgets/gl/choose-option.js";
 import { widgetEntriesToSimple } from "../../ui/menu/MenuBridge.js";
 
@@ -30,9 +30,23 @@ export class WidgetInputController {
             widget.groupId === INVENTORY_GROUP_ID && widget.itemId >= 0 && !widget.hidden);
         const inventoryEntries = (widget, event) => {
             const {selectedItem, shiftClickDrop} = client.clientState;
-            const shiftClickObjType = !selectedItem && shiftClickDrop && event.shiftKey
+            const shiftClickObjType = !selectedItem && shiftClickDrop && event.shiftKey && widget.itemId >= 0
                 ? client.cs2Types?.objTypeLoader.load(widget.itemId) : undefined;
             return deriveMenuEntriesForWidget(manager(), widget, selectedItem, shiftClickObjType);
+        };
+        client.getComponentMenu = () => {
+            const pointer = input.pointer;
+            if (!client.widgetPointer || !pointer || pointer.world) return;
+            let entries = [];
+            const widget = findWidgetAtPoint(overlay, pointer, node => {
+                entries = inventoryEntries(node, pointer);
+                return entries.length > 0;
+            });
+            if (!widget) return {};
+            const primary = getPrimaryWidgetAction(entries) ?? entries[0];
+            const name = getWidgetTargetLabel(widget);
+            return {option: primary.option, target: primary.target ?? (name ? `<col=ff9040>${name}</col>` : ""),
+                numOps: entries.length};
         };
         const font = () => overlay.textures.getFont(496);
         let submenuTimer;
@@ -198,14 +212,14 @@ export class WidgetInputController {
         };
         overlay.canvas.addEventListener("pointermove", event => {
             const [x, y] = point(event);
-            client.widgetPointer = {x, y};
+            if (!input.pointer) client.widgetPointer = {x, y};
             if (interaction.move(event, x, y)) return;
             if (overlay.menu) return;
             onHover(findWidgetAtPoint(overlay, event,
                 widget => widget.onMouseOver || widget.onMouseRepeat || widget.onMouseLeave));
         });
         overlay.canvas.addEventListener("pointerleave", () => {
-            client.widgetPointer = undefined;
+            if (!input.pointer) client.widgetPointer = undefined;
             onHover(undefined);
         });
     }

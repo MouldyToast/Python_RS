@@ -3,7 +3,7 @@ import { MenuTargetType } from "../../../rs/MenuEntry.js";
 import { MenuOpcode } from "../../../ui/menu/MenuState.js";
 import { chooseDefaultMenuEntry, normalizeMenuEntries } from "../../../ui/menu/MenuEngine.js";
 import { getNpcMenuActions, NPC_MENU_OPCODES } from "../../../game/menu/WorldMenuBuilder.js";
-import { osrsTargetLabel } from "../../../ui/menu/MenuBridge.js";
+import { worldEntriesToSimple } from "../../../ui/menu/MenuBridge.js";
 import { menuAction } from "../../../ui/menu/MenuAction.js";
 
 const locOpcodes = [MenuOpcode.GameObjectFirstOption, MenuOpcode.GameObjectSecondOption,
@@ -59,10 +59,10 @@ function addNpcMenuEntries(client, entries, hit) {
     if (!followerLowPriority) entries.push(examine);
 }
 
-export function buildWorldMenuEntries(client, hits, tile) {
+export function buildWorldMenuEntries(client, hits, tile, showWalkHere = !!tile) {
     const {selectedItem, selectedSpell} = client.clientState;
     const entries = [{option: "Cancel", opcode: MenuOpcode.Cancel, targetType: MenuTargetType.NONE}];
-    if (tile && !selectedItem && !selectedSpell) {
+    if (showWalkHere && !selectedItem && !selectedSpell) {
         entries.push({option: "Walk here", opcode: MenuOpcode.WalkHere, targetType: MenuTargetType.NONE, tile});
     }
     const locIds = new Set();
@@ -87,7 +87,7 @@ export function buildWorldMenuEntries(client, hits, tile) {
             tile: {x: hit.tileX, y: hit.tileY, plane: hit.locLevel}};
         if (selectedItem) {
             entries.push({...target, option: "Use", opcode: MenuOpcode.ItemUseOnGameObject,
-                target: `${selectedItem.name} -> ${hit.name}`});
+                itemName: selectedItem.name, locName: hit.name});
             continue;
         }
         if (selectedSpell) continue;
@@ -105,7 +105,7 @@ export function buildWorldMenuEntries(client, hits, tile) {
 export async function checkInteractions(host) {
     const input = host.inputManager;
     const click = input?.consumeInteraction();
-    if (!click) return;
+    if (!click) return checkHover(host, input);
 
     const raycaster = host.sceneRaycaster;
     const maps = host.mapManager?.renderMeshes;
@@ -129,8 +129,8 @@ export async function checkInteractions(host) {
 
     const entries = buildWorldMenuEntries(client, hits, tile);
     if (click.picked || (client.settings?.leftClickOpensMenu && entries.length > 2)) {
-        host.openWorldMenu(entries.map(entry => ({
-            ...entry, target: osrsTargetLabel(entry, client.localPlayerCombatLevel),
+        host.openWorldMenu(worldEntriesToSimple(entries, client.localPlayerCombatLevel).map(entry => ({
+            ...entry,
             onClick: event => {
                 if (isCurrent()) menuAction(entry, click, event.ctrlKey);
             },
@@ -142,4 +142,53 @@ export async function checkInteractions(host) {
     });
     if (entry) menuAction(entry, click, click.ctrlKey);
     else if (click.selectedItem) client.clearItemSelection();
+}
+
+
+const lastPassInputs = new WeakMap();
+
+async function checkHover(host, input) {
+    const client = host.osrsClient;
+    if (!client) return;
+    const pointer = input?.getWorldPointer?.();
+    const menuOpen = !!client.getOpenMenu?.();
+    if (!pointer || menuOpen) {
+        lastPassInputs.delete(host);
+        client.setWorldMenuEntries([]);
+        return;
+    }
+    const raycaster = host.sceneRaycaster;
+    if (!raycaster || host.pendingHover || host.pendingInteractionClick) return;
+    const ray = host.screenToRay(pointer.clientX, pointer.clientY);
+    if (!ray) {
+        client.setWorldMenuEntries([]);
+        return;
+    }
+
+    // TSPS skips repeated work for an unchanged pointer, camera and client cycle.
+    const cycle = Math.floor(performance.now() / 20);
+    const maps = host.mapManager?.renderMeshes;
+    const plane = host.getPlayerRawPlane();
+    const {selectedItem, selectedSpell} = client.clientState;
+    const projection = [...ray.eye, ...ray.direction, ray.focalPx, ray.near, ray.far];
+    const last = lastPassInputs.get(host);
+    if (last?.pointer === pointer && last.cycle === cycle && last.maps === maps &&
+        last.plane === plane && last.selectedItem === selectedItem && last.selectedSpell === selectedSpell &&
+        projection.every((value, axis) => value === last.projection[axis])) return;
+    const pass = {pointer, cycle, maps, plane, selectedItem, selectedSpell, projection};
+    lastPassInputs.set(host, pass);
+    host.pendingHover = pass;
+    try {
+        const hits = await raycaster.raycast(ray, {maxHits: 1000, basePlane: plane, focalPx: ray.focalPx, waitForLocMeshes: false});
+        if (host.pendingHover !== pass || lastPassInputs.get(host) !== pass ||
+            host.sceneRaycaster !== raycaster || host.mapManager?.renderMeshes !== maps ||
+            host.getPlayerRawPlane() !== plane || input.getWorldPointer() !== pointer ||
+            client.getOpenMenu?.() || client.clientState.selectedItem !== selectedItem ||
+            client.clientState.selectedSpell !== selectedSpell) return;
+        // The display-only Walk here row counts even when the ray has no destination tile.
+        const entries = buildWorldMenuEntries(client, hits, undefined, true);
+        client.setWorldMenuEntries(worldEntriesToSimple(entries, client.localPlayerCombatLevel));
+    } finally {
+        if (host.pendingHover === pass) host.pendingHover = undefined;
+    }
 }

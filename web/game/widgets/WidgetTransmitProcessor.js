@@ -1,4 +1,6 @@
 // Timer, chat and var-transmit paths adapted from TSPS 50f1ef12f. See web/LICENSE-cache-model-reader.
+const MOUSE_FOLLOWING_TIMERS = new Set([4725]);
+
 export class WidgetTransmitProcessor {
     constructor(widgetManager, executeScriptListener) {
         this.widgetManager = widgetManager;
@@ -10,6 +12,7 @@ export class WidgetTransmitProcessor {
         this.pendingByGroup = new WeakMap();
         this.lastChatCycleByWidget = new WeakMap();
         this.chatCycle = 0;
+        this.mouseFollowingInput = undefined;
         this.clearChanges();
     }
 
@@ -83,6 +86,22 @@ export class WidgetTransmitProcessor {
         }
         if (pending.size) {
             return this.runListeners(group, "onChatTransmit", widget => pending.has(widget) && visible(widget));
+        }
+    }
+
+    updateMouseFollowingInput(pointer, menuSignature, menu) {
+        const last = this.mouseFollowingInput;
+        const root = this.widgetManager.root;
+        if (last?.pointer === pointer && last?.menuSignature === menuSignature &&
+            last?.menu === menu && last?.root === root) return false;
+        this.mouseFollowingInput = {pointer, menuSignature, menu, root};
+        return true;
+    }
+
+    async runMouseFollowingTimers(widget) {
+        const args = widget.onTimer;
+        if (MOUSE_FOLLOWING_TIMERS.has(args?.[0]) && !this.widgetManager.isEffectivelyHidden(widget.uid)) {
+            await this.executeScriptListener(widget, args, undefined, undefined, "onTimer");
         }
     }
 

@@ -105,6 +105,30 @@ export class InputManager {
     wheelNotchCounter = new WheelNotchCounter();
 
     constructor(canvas, client, getSocket, isWorldAvailable, closeMenu, requestFrame) {
+        const stage = canvas.parentElement ?? canvas;
+        const setPointer = event => {
+            if (!client || !isWorldAvailable?.() || event.pointerType === "touch") return;
+            const {clientX, clientY, shiftKey} = event;
+            const {left, top} = canvas.getBoundingClientRect();
+            const world = event.target === canvas;
+            const previous = this.pointer;
+            if (previous?.clientX === clientX && previous.clientY === clientY &&
+                previous.world === world && previous.shiftKey === shiftKey) return;
+            this.pointer = {clientX, clientY, world, shiftKey};
+            client.widgetPointer = {x: clientX - left, y: clientY - top};
+            requestFrame();
+        };
+        stage.addEventListener("pointermove", setPointer);
+        stage.addEventListener("pointerover", setPointer);
+        stage.addEventListener("pointerleave", () => {
+            this.pointer = undefined;
+            if (client) client.widgetPointer = undefined;
+            requestFrame();
+        });
+        this.getWorldPointer = () => {
+            if (!isWorldAvailable?.() || !client?.widgetPointer || !this.pointer?.world) return;
+            return this.pointer;
+        };
         const capture = (event, picked) => {
             const socket = getSocket();
             if (!isWorldAvailable() || socket?.readyState !== WebSocket.OPEN) return;

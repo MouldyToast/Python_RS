@@ -46,6 +46,7 @@ function paddedFaceDepth(projected, pad, a, b, c) {
 export class SceneRaycaster {
     projected = new Float32Array(0);
     locModelMeshCache = new Map();
+    readyLocModelMeshes = new WeakMap();
     animatedLocIndex = new WeakMap();
 
     constructor(mapManager, osrsClient) {
@@ -59,7 +60,7 @@ export class SceneRaycaster {
         this.interactLocModelLoader = undefined;
     }
 
-    async raycast(ray, {focalPx, maxHits = Infinity, basePlane}) {
+    async raycast(ray, {focalPx, maxHits = Infinity, basePlane, waitForLocMeshes = true}) {
         const length = Math.hypot(...ray.direction);
         if (!length) return [];
         ray = {eye: ray.eye, direction: ray.direction.map(value => value / length),
@@ -84,7 +85,10 @@ export class SceneRaycaster {
         const locHits = await Promise.all(candidates.map(async ({square, locType, parts, hit}) => {
             let t;
             for (const {mesh, entityX, entityZ, groundY} of parts) {
-                const depth = this.intersectLocModel(ray, frame, await mesh, entityX, entityZ, groundY);
+                // Like TSPS's streamed model provider, a hover uses resident meshes.
+                // A click can still wait for a cold model or pose to resolve.
+                const model = waitForLocMeshes ? await mesh : this.readyLocModelMeshes.get(mesh);
+                const depth = this.intersectLocModel(ray, frame, model, entityX, entityZ, groundY);
                 if (depth !== undefined && (t === undefined || depth < t)) t = depth;
             }
             if (!square.deleted && t !== undefined) return {...hit, t, name: locType.name, actions: locType.actions};
@@ -357,7 +361,8 @@ export class SceneRaycaster {
         const request = loader.getModelAnimated(locType, modelType, modelRotation, seqId, seqFrame)
             .then(model => {
                 const mesh = this.buildLocModelMesh(model);
-                if (!mesh && this.locModelMeshCache.get(key) === request) this.locModelMeshCache.delete(key);
+                if (mesh) this.readyLocModelMeshes.set(request, mesh);
+                else if (this.locModelMeshCache.get(key) === request) this.locModelMeshCache.delete(key);
                 return mesh;
             })
             .catch(error => {

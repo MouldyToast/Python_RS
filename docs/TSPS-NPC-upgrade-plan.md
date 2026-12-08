@@ -16,6 +16,16 @@ through `OPNPC2_V2`, and the NPC retaliated. [TSPS raycaster](https://github.com
 [TSPS menu caller](https://github.com/RSPSApp/tsps/blob/50f1ef12fb128611b8d75fec26337095021cef22/client/render/render/interact/check.ts) ·
 [TSPS action dispatch](https://github.com/RSPSApp/tsps/blob/50f1ef12fb128611b8d75fec26337095021cef22/client/ui/menu/MenuAction.ts)
 
+World hover runs through the same menu builder as clicks. The rendered frame
+refreshes the active menu using the live pointer and resident scene models.
+`MINIMENU_ENTRY`, `MINIMENU_TYPE` and `MINIMENU_NUMOPS` expose that menu to
+cache scripts 4725–4728. Root 161 draws its stock mouseover component (161:37)
+with the cache fonts and option counts. Cache 2777 checks cover the corner label,
+cursor box, mouseover setting and Choose Option suppression.
+[TSPS frame interaction](https://github.com/RSPSApp/tsps/blob/50f1ef12fb128611b8d75fec26337095021cef22/client/render/render/frame/render.ts) ·
+[TSPS minimenu snapshot](https://github.com/RSPSApp/tsps/blob/50f1ef12fb128611b8d75fec26337095021cef22/client/rs/cs2/minimenu.ts) ·
+[TSPS mouse-following timers](https://github.com/RSPSApp/tsps/blob/50f1ef12fb128611b8d75fec26337095021cef22/client/game/widgets/WidgetTransmitProcessor.ts)
+
 - [ ] **Next NPC change — overhead speech.** Connect the emitted text block to its live browser consumer. Verify display lifetime and clearing on removal or slot reuse.
 - [ ] Trace head icons, spot-animation slots, timed tint/fade, base-animation overrides, model/type customisation and world-view fields from revision-243 producers through `OsrsClient.applyNpcBlocksBinary`. Check receipt order, start and end cycles, clearing and observer visibility.
 - [ ] Review live hitsplat and headbar placement against the NPC’s ground anchor and model height. Verify the cow defend/death fallback during a live forced miss.

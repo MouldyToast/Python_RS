@@ -114,3 +114,41 @@ test("NPC canvas clicks dispatch the cache option slot and pinned Examine reject
     examine.onClick({});
     assert.deepEqual(sent, []);
 });
+
+test("a world hover publishes the same menu as a click and discards an outdated pick", async () => {
+    const {minMenuSnapshot} = await import("../web/rs/cs2/minimenu.js");
+    const client = {
+        clientState: {}, menuActiveSimpleEntries: [],
+        setWorldMenuEntries(entries) { this.menuActiveSimpleEntries = entries; },
+    };
+    let pointer = {clientX: 20, clientY: 20};
+    let resolveHits;
+    const host = {
+        osrsClient: client,
+        inputManager: {consumeInteraction() {}, getWorldPointer: () => pointer},
+        screenToRay: () => ({eye: [0, 0, 0], direction: [1, 0, 0], near: 0, far: 10, focalPx: 512}),
+        sceneRaycaster: {raycast: () => new Promise(resolve => {resolveHits = resolve;})},
+        getPlayerRawPlane: () => 0,
+    };
+
+    const stale = checkInteractions(host);
+    pointer = {clientX: 30, clientY: 40};
+    resolveHits([hit]);
+    await stale;
+    assert.deepEqual(client.menuActiveSimpleEntries, []);
+
+    const pending = checkInteractions(host);
+    resolveHits([hit]);
+    await pending;
+    assert.deepEqual(minMenuSnapshot(client), {
+        option: "Open", target: "<col=00ffff>Door</col>", numOps: 4, type: 3, hasComponentHover: false,
+    });
+
+    client.getComponentMenu = () => ({option: "Wield", target: "<col=ff9040>Sword</col>", numOps: 3});
+    assert.deepEqual(minMenuSnapshot(client), {
+        option: "Wield", target: "<col=ff9040>Sword</col>", numOps: 3, type: 7, hasComponentHover: true,
+    });
+    pointer = undefined;
+    await checkInteractions(host);
+    assert.deepEqual(client.menuActiveSimpleEntries, []);
+});

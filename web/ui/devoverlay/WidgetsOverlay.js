@@ -2,7 +2,7 @@
 import { renderWidgetTreeGL } from "../../widgets/gl/widgetsGl/renderWidgetTree.js";
 import { CHATBOX_GROUP_ID, CHATBOX_INPUT_UID, CHATBOX_PANE, PM_CHAT_PANE } from "../../widgets/gl/chatbox.js";
 import { drawWidgetMenu } from "../../widgets/gl/choose-option.js";
-import { COMBAT_OPTIONS_PANE, COMBAT_OPTIONS_STONE, INVENTORY_PANE, INVENTORY_STONE, WELCOME_SCREEN_GROUP_ID } from "../../game/OsrsClient.js";
+import { COMBAT_OPTIONS_PANE, COMBAT_OPTIONS_STONE, INVENTORY_PANE, INVENTORY_STONE, MOUSEOVER_COMPONENT, WELCOME_SCREEN_GROUP_ID } from "../../game/OsrsClient.js";
 
 // Cache 2777 toplevel_osrs_stretch:side_background.
 const SIDE_BACKGROUND = (161 << 16) | 38;
@@ -108,6 +108,7 @@ export class WidgetsOverlay {
                     paths.push(`M${x0} ${y0}h${w}v${h}h-${w}z`);
                 }
             }
+            if (this.client.widgetPointer && !this.menu) draw(MOUSEOVER_COMPONENT, false);
             if (this.menu) {
                 const {widget, itemId, x, y, width, height} = this.menu;
                 if (widget && (manager.getWidgetByUid(widget.uid) !== widget || manager.isEffectivelyHidden(widget.uid) ||

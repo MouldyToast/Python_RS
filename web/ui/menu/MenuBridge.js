@@ -24,6 +24,12 @@ export function combatLevelColorTag(targetLevel, localPlayerLevel) {
 }
 
 export function osrsTargetLabel(entry, localPlayerCombatLevel) {
+    if (entry.targetType === MenuTargetType.LOC) {
+        if (entry.opcode === MenuOpcode.ItemUseOnGameObject) {
+            return `<col=ff9040>${entry.itemName}</col><col=ffffff> -> </col><col=00ffff>${entry.locName}</col>`;
+        }
+        return `<col=00ffff>${entry.target}</col>`;
+    }
     if (entry.targetType !== MenuTargetType.NPC) return entry.target;
     const level = entry.targetLevel;
     const suffix = level > 0
@@ -33,4 +39,9 @@ export function osrsTargetLabel(entry, localPlayerCombatLevel) {
         return `<col=ff9040>${itemName}</col><col=ffffff> -> </col><col=ffff00>${npcName}</col>${suffix}`;
     }
     return `<col=ffff00>${entry.target}</col>${suffix}`;
+}
+
+
+export function worldEntriesToSimple(entries, localPlayerCombatLevel) {
+    return entries.map(entry => ({...entry, target: osrsTargetLabel(entry, localPlayerCombatLevel)}));
 }

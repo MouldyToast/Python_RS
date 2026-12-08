@@ -48,6 +48,8 @@ export class WebGLOsrsRenderer extends Renderer {
         this.inputManager?.clearInteraction();
         this.closeWorldMenu?.();
         this.pendingInteractionClick = undefined;
+        this.pendingHover = undefined;
+        this.osrsClient?.setWorldMenuEntries([]);
     }
 
     screenToRay(mouseX, mouseY) {
