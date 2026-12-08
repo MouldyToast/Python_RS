@@ -58,6 +58,8 @@ const COMBAT_OPTIONS_TAB = 0;
 export const COMBAT_OPTIONS_STONE = (RESIZABLE_GAMEFRAME_GROUP_ID << 16) | 59;
 const WELCOME_BANNER_SCRIPT = 1207;
 const CLIENT_TICK_MS = 20;
+const VARP_CHAT_FILTER_ASSIST = 1055;
+const SHIFT_CLICK_SETUP_SCRIPT = 7431;
 
 function inventorySignature(items) {
     return Array.from(items, item => `${item?.itemId ?? -1}:${item?.count ?? 0}`).join(",");
@@ -104,6 +106,7 @@ export class OsrsClient {
         this.widgetInventorySizes = new Map();
         this.confirmedBackpack = [];
         this.clientState?.clearItemSelection();
+        if (this.clientState) this.clientState.shiftClickDrop = false;
         this.pendingInventoryMovePredictions = [];
         this.widgetStats = new Map();
         this.nativeCombatMode = 0;
@@ -181,6 +184,7 @@ export class OsrsClient {
             getStat: id => this.widgetStats.get(id),
             getPlayerPosition: this.getPlayerPosition,
             getWidgetPointer: () => this.widgetPointer,
+            setShiftClickDrop: enabled => { this.clientState.shiftClickDrop = enabled; },
             countTextLines: (text, fontId, width) => countTextLines(text, fonts.get(fontId), width),
             measureParagraphWidth: (text, fontId, width) => measureParagraphWidth(text, fonts.get(fontId), width),
             getClientClock: () => Math.floor(performance.now() / 20),
@@ -342,6 +346,7 @@ export class OsrsClient {
             if (size) manager.resize(size.width, size.height);
             const root = await manager.setRootInterface(payload.groupId, payload.groupId === WELCOME_SCREEN_GROUP_ID);
             if (!root) return;
+            if (payload.groupId === RESIZABLE_GAMEFRAME_GROUP_ID) await this.runClientScript(SHIFT_CLICK_SETUP_SCRIPT, []);
             await this.widgetTransmitProcessor.triggerInitialVarTransmitForGroup(payload.groupId);
             if (root === manager.root) {
                 this.onWidgetRootChanged?.(payload.groupId);
@@ -518,7 +523,7 @@ export class OsrsClient {
             if (payload.id <= SkillId.Magic) this.updateCombatLevel();
         });
         if (type === "varp") {
-            return this.enqueueWidgetWork(() => {
+            return this.enqueueWidgetWork(async () => {
                 const vars = this.cs2Vm?.varManager;
                 if (!vars) return;
                 if (payload.varpId === VARP_COM_MODE) this.nativeCombatMode = payload.value;
@@ -528,12 +533,17 @@ export class OsrsClient {
                     const autocasting = (vars.getVarp(VARP_LASTCASTSPELL) & 1) !== 0;
                     vars.setVarp(VARP_COM_MODE, autocasting ? COM_MODE_AUTOCAST : this.nativeCombatMode);
                 }
+                if (payload.varpId === VARP_CHAT_FILTER_ASSIST &&
+                    this.widgetManager.rootInterface === RESIZABLE_GAMEFRAME_GROUP_ID) {
+                    await this.runClientScript(SHIFT_CLICK_SETUP_SCRIPT, []);
+                }
                 if (payload.varpId === VARP_WILDERNESS_STATISTICS) this.updateCombatLevel();
             });
         }
         if (type === "varp_reset") {
             return this.enqueueWidgetWork(() => {
                 this.nativeCombatMode = 0;
+                this.clientState.shiftClickDrop = false;
                 this.cs2Vm?.varManager.resetVarps();
                 this.widgetTransmitProcessor?.clear();
             });

@@ -27,7 +27,14 @@ export function registerClientOps(handlers) {
         const key = ctx.popInt();
         ctx.pushInt(ctx.context.isKeyHeld?.(key) ? 1 : 0);
     });
-    handlers.set(Opcodes.GETTAPTODROP, ctx => ctx.pushInt(0));
+    handlers.set(Opcodes.SETSHIFTCLICKDROP, ctx => {
+        const enabled = ctx.popInt() === 1;
+        ctx.context.setShiftClickDrop?.(enabled);
+    });
+    handlers.set(Opcodes.SETSIMULATEDSHIFTACTIVE, ctx => {
+        ctx.simulatedShiftActive = ctx.popInt() === 1;
+    });
+    handlers.set(Opcodes.GETTAPTODROP, ctx => ctx.pushInt(ctx.simulatedShiftActive ? 1 : 0));
     handlers.set(Opcodes.INV_TOTAL, ctx => {
         const itemId = ctx.popInt(), id = ctx.popInt();
         let count = 0;

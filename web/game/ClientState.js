@@ -6,6 +6,7 @@ export class ClientState {
     instanceTemplateChunks = null;
     projectileManager = new ProjectileManager();
     gfxManager = new GfxManager();
+    shiftClickDrop = false;
 
     clearItemSelection() {
         this.selectedItem = undefined;

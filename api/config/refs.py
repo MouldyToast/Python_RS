@@ -620,6 +620,7 @@ class varps:
 class varbits:
     """Player varbits (osrs-dumps/symbols/varbit.sym)."""
     # settings
+    desktop_shiftclickdrop_enabled  = 11556
     option_acceptaid                = 4180
     option_areasounds_saved         = 12428
     option_master_volume_saved      = 14817

@@ -24,7 +24,12 @@ export class WidgetInputController {
         };
         const inventoryItem = event => findWidgetAtPoint(overlay, event, widget =>
             widget.groupId === INVENTORY_GROUP_ID && widget.itemId >= 0 && !widget.hidden);
-        const inventoryEntries = widget => deriveMenuEntriesForWidget(manager(), widget, client.clientState.selectedItem);
+        const inventoryEntries = (widget, event) => {
+            const {selectedItem, shiftClickDrop} = client.clientState;
+            const shiftClickObjType = !selectedItem && shiftClickDrop && event.shiftKey
+                ? client.cs2Types?.objTypeLoader.load(widget.itemId) : undefined;
+            return deriveMenuEntriesForWidget(manager(), widget, selectedItem, shiftClickObjType);
+        };
         const setMenu = menu => {
             overlay.menu = menu;
             overlay.requestRender();
@@ -44,7 +49,7 @@ export class WidgetInputController {
             if (event.button !== 0 || overlay.menu) return;
             const item = inventoryItem(event);
             if (!item) return;
-            const entries = inventoryEntries(item);
+            const entries = inventoryEntries(item, event);
             const [x, y] = point(event);
             const itemId = item.itemId;
             const selection = client.clientState.selectedItem;
@@ -73,7 +78,7 @@ export class WidgetInputController {
             }
             const item = inventoryItem(event);
             if (item) {
-                useItem(item, inventoryEntries(item), ...point(event));
+                useItem(item, inventoryEntries(item, event), ...point(event));
                 return;
             }
             if (client.clientState.selectedItem) {
@@ -86,7 +91,7 @@ export class WidgetInputController {
             const item = inventoryItem(event);
             if (!item) return;
             event.preventDefault();
-            openMenu(item, inventoryEntries(item), ...point(event));
+            openMenu(item, inventoryEntries(item, event), ...point(event));
         });
         overlay.canvas.parentElement.addEventListener("pointerdown", event => {
             if (event.target === overlay.canvas) return;

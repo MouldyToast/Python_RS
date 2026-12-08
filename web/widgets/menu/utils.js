@@ -3,7 +3,16 @@ export function getWidgetTargetLabel(widget) {
     return (widget.opBase || widget.dataText || "").replace(/<[^>]*>/g, "").trim();
 }
 
-export function deriveMenuEntriesForWidget(manager, widget, selection) {
+const INVENTORY_OBJ_OP_WIDGET_OPS = [2, 3, 4, 6, 7];
+
+function applyShiftClickDrop(entries, objType) {
+    const op = INVENTORY_OBJ_OP_WIDGET_OPS[objType?.getShiftClickIndex()];
+    const at = entries.findIndex(entry => entry.op === op);
+    if (at < 0) return entries;
+    return [{...entries[at], lowPriority: false}, ...entries.slice(0, at), ...entries.slice(at + 1)];
+}
+
+export function deriveMenuEntriesForWidget(manager, widget, selection, shiftClickObjType) {
     if (selection) {
         const target = getWidgetTargetLabel(widget);
         return target ? [{option: "Use", op: 0, target: `${selection.name} -> ${target}`}] : [];
@@ -20,5 +29,5 @@ export function deriveMenuEntriesForWidget(manager, widget, selection) {
         const after = entries.findIndex(entry => entry.lowPriority);
         entries.splice(after < 0 ? entries.length : after, 0, {option: verb, op: 0});
     }
-    return entries;
+    return shiftClickObjType ? applyShiftClickDrop(entries, shiftClickObjType) : entries;
 }

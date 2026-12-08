@@ -16,6 +16,7 @@ from api.player_output.interfaces import (
 from api.player_output.output import _send_inv, _send_inv_partial
 from engine.process.player_input_process import PlayerInputProcess
 from net.native_client_r243 import NativeClientR243
+from net.packet_framing import JagBuf
 from net.protocol_defs_r243 import ClientProt
 
 
@@ -90,7 +91,13 @@ class InventoryTests(TestCase):
 
         # Native inv 93 feeds 149:0 at 161:79. Script 6007 creates the slots;
         # 6010 and 6011 update them, with ops enabled per child by IF_SETEVENTS.
-        items = [(1323, 1), (995, 1500), (1324, 1)] + [None] * 25
+        items = [(1323, 1), (995, 1500), (1324, 1), None, (2957, 1)] + [None] * 23
+        enabled = JagBuf()
+        enabled.p4_alt3(1 << 17)
+        enabled.p2_alt2(1055)
+        disabled = JagBuf()
+        disabled.p4_alt3(0)
+        disabled.p2_alt2(1055)
         with patch("api.player_output.output._send") as capture:
             _send_inv(None, 93, items)
             full = packet("update_inv_full", capture.call_args.args[2])
@@ -119,6 +126,7 @@ class InventoryTests(TestCase):
                     const { WidgetActionRouter } = await import("/game/widgets/WidgetActionRouter.js");
                     const { ItemIconRenderer } = await import("/ui/item/ItemIconRenderer.js");
                     const { completeInventoryDrag } = await import("/game/widgets/input/widgetReleaseInput.js");
+                    const { getPrimaryWidgetAction } = await import("/game/widgets/input/widgetPrimaryAction.js");
                     const { deriveMenuEntriesForWidget } = await import("/widgets/menu/utils.js");
                     const manifest = await (await fetch("/scene/manifest.json")).json();
                     const client = new OsrsClient();
@@ -154,6 +162,14 @@ class InventoryTests(TestCase):
                     await router.handleWidgetAction(weapon, 3);
                     await router.handleWidgetAction(coins, 7);
                     const menu = deriveMenuEntriesForWidget(manager, weapon).map(entry => entry.option);
+                    const shiftAction = widget => getPrimaryWidgetAction(deriveMenuEntriesForWidget(
+                        manager, widget, client.clientState.selectedItem,
+                        client.clientState.shiftClickDrop ? client.cs2Types.objTypeLoader.load(widget.itemId) : undefined));
+                    await send("shiftOn");
+                    const shifted = [shiftAction(weapon).option, shiftAction(weapon).op,
+                        shiftAction(children[4]).option, shiftAction(children[4]).op];
+                    await send("shiftOff");
+                    const shiftDisabled = shiftAction(weapon).option;
                     await router.handleWidgetAction(weapon, 0);
                     const selected = client.clientState.selectedItem?.itemId;
                     const targetingMenu = deriveMenuEntriesForWidget(manager, coins, client.clientState.selectedItem);
@@ -195,12 +211,14 @@ class InventoryTests(TestCase):
                     await client.widgetTransmitProcessor.processWidgetTransmits();
                     const corrected = [children[0].hidden, children[2].hidden, children[3].itemId];
                     return {empty, state, sprites, sent, hiddenAfterUpdate, moves, during, after, rejected, corrected,
-                        menu, selected, targetingMenu, cancelled, consumed, invalidated};
+                        menu, selected, targetingMenu, cancelled, consumed, invalidated, shifted, shiftDisabled};
                 }""", {
                     "root": packet("if_open_top", build_if_open_top(161)),
                     "inventory": packet("if_open_sub", build_if_open_sub(149, 161, 79)),
                     "flags": packet("if_set_events_v2", build_if_set_events_from_mask(
                         149, 0, start=0, end=27, mask=inventory_events_mask(IfEvent))),
+                    "shiftOn": packet("varp_large", enabled.to_bytes()),
+                    "shiftOff": packet("varp_large", disabled.to_bytes()),
                     "full": full,
                     "partial": partial,
                     "firstSwap": first_swap,
@@ -214,6 +232,8 @@ class InventoryTests(TestCase):
         self.assertEqual(result["sprites"], [[36, 32, True, False], [36, 32, True, True], [36, 32, True, True]])
         self.assertLess(result["menu"].index("Wield"), result["menu"].index("Use"))
         self.assertLess(result["menu"].index("Use"), result["menu"].index("Drop"))
+        self.assertEqual(result["shifted"], ["Drop", 7, "Fill", 6])
+        self.assertEqual(result["shiftDisabled"], "Wield")
         self.assertEqual(result["selected"], 1323)
         self.assertEqual(result["targetingMenu"], [{"option": "Use", "op": 0, "target": "Iron scimitar -> Coins"}])
         self.assertTrue(result["cancelled"])

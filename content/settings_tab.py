@@ -160,6 +160,8 @@ class SettingsTabPlugin(PluginScript):
             on_if_button_id(bus, *comp, toggle)
 
         def settings_login(session, send, **_):
+            # TSPS setting 51 defaults on. Saved varps are restored after this baseline.
+            session.varps.set_varbit(varbits.desktop_shiftclickdrop_enabled, 1)
             # Sensible audio defaults so the sliders start non-zero.
             # The client applies these varps to its actual mixers.
             for vid, default in ((varps.option_master_volume, 100),

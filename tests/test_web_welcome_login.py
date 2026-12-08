@@ -57,7 +57,7 @@ class WelcomeLoginTests(unittest.TestCase):
                             self.assertNotIn(378, trace["roots"])
                             session = next(iter(server.game._players.values()))
                             backpack = get_inv(session, INV_INVENTORY)
-                            backpack[0:3] = [(1323, 1), (946, 1), (1511, 1)]
+                            backpack[0:4] = [(1323, 1), (946, 1), (1511, 1), (385, 1)]
                             await self.disconnect(page, server)
 
                             for action, child in (("play", 72), ("escape", 3)):
@@ -105,8 +105,8 @@ class WelcomeLoginTests(unittest.TestCase):
         slots = await page.wait_for_function("""() => {
             const overlay = window.testWidgetsOverlay();
             const hits = overlay.hitRects.filter(({widget}) =>
-                widget.groupId === 149 && [1323, 946, 1511].includes(widget.itemId));
-            if (hits.length !== 3) return;
+                widget.groupId === 149 && [1323, 946, 1511, 385].includes(widget.itemId));
+            if (hits.length !== 4) return;
             const {left, top} = overlay.canvas.getBoundingClientRect();
             return Object.fromEntries(hits.map(({widget, x0, y0, x1, y1}) =>
                 [widget.itemId, [left + (x0 + x1) / 2, top + (y0 + y1) / 2]]));
@@ -136,6 +136,20 @@ class WelcomeLoginTests(unittest.TestCase):
             await asyncio.sleep(0.1)
         self.assertEqual(getattr(session, "pending_fletch_menu", (None,))[0], "log_cut", trace)
 
+        await page.keyboard.down("Shift")
+        await page.mouse.click(*points["385"], button="right")
+        await page.wait_for_function("() => window.testWidgetsOverlay().menu?.entries[0]?.option === 'Drop'", timeout=5000)
+        await page.keyboard.press("Escape")
+        await page.mouse.click(*points["385"])
+        await page.keyboard.up("Shift")
+        for _ in range(30):
+            if session.debug_inv[3] is None:
+                break
+            await asyncio.sleep(0.1)
+        self.assertIsNone(session.debug_inv[3], trace)
+        self.assertIn({"uid": 149 << 16, "op": 7, "slot": 3, "itemId": 385, "type": "widget_action"},
+                      trace["widgetPackets"])
+
     @staticmethod
     def local_port():
         with socket.socket() as listener:
@@ -153,7 +167,7 @@ class WelcomeLoginTests(unittest.TestCase):
     @staticmethod
     async def login(browser, port, *, mobile=False):
         page = await browser.new_page(viewport={"width": 1000, "height": 640})
-        trace = {"roots": [], "actions": []}
+        trace = {"roots": [], "actions": [], "widgetPackets": []}
 
         def received(payload):
             message = json.loads(payload)
@@ -168,6 +182,7 @@ class WelcomeLoginTests(unittest.TestCase):
             message = json.loads(payload)
             if message["type"] == "widget_action":
                 trace["actions"].append(message["uid"] & 65535)
+                trace["widgetPackets"].append(message)
 
         def watch_connection(connection):
             connection.on("framereceived", received)
