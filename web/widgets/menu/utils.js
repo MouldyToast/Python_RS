@@ -12,6 +12,11 @@ function applyShiftClickDrop(entries, objType) {
     return [{...entries[at], lowPriority: false}, ...entries.slice(0, at), ...entries.slice(at + 1)];
 }
 
+function getWidgetSubOptions(widget, index) {
+    const options = widget.submenuActions?.[index]?.map(option => option?.trim() ?? "");
+    return options?.some(Boolean) ? options : undefined;
+}
+
 export function deriveMenuEntriesForWidget(manager, widget, selection, shiftClickObjType) {
     if (selection) {
         const target = getWidgetTargetLabel(widget);
@@ -21,7 +26,7 @@ export function deriveMenuEntriesForWidget(manager, widget, selection, shiftClic
     const mask = manager.getWidgetOpMask(widget) | (flags >>> 1);
     const priority = widget.targetPriority ?? 4;
     const entries = widget.actions.flatMap((option, index) => option && (mask & (1 << index))
-        ? [{option, op: index + 1, lowPriority: index > priority}]
+        ? [{option, op: index + 1, lowPriority: index > priority, subOptions: getWidgetSubOptions(widget, index)}]
         : []);
     const verb = widget.targetVerb?.trim();
     if (verb && ((flags >>> 11) & 0x3f) &&

@@ -7,7 +7,8 @@ import { sendInventoryMove } from "../../network/serverConnection/outgoing/widge
 import { INVENTORY_GROUP_ID } from "../OsrsClient.js";
 import { getPrimaryWidgetAction } from "./input/widgetPrimaryAction.js";
 import { deriveMenuEntriesForWidget } from "../../widgets/menu/utils.js";
-import { openWidgetMenu, widgetMenuRow } from "../../widgets/gl/choose-option.js";
+import { openWidgetMenu, scrollWidgetMenu, updateWidgetMenuHover, widgetMenuEntryAt } from "../../widgets/gl/choose-option.js";
+import { widgetEntriesToSimple } from "../../ui/menu/MenuBridge.js";
 
 export class WidgetInputController {
     constructor(client, overlay, getSocket) {
@@ -30,14 +31,30 @@ export class WidgetInputController {
                 ? client.cs2Types?.objTypeLoader.load(widget.itemId) : undefined;
             return deriveMenuEntriesForWidget(manager(), widget, selectedItem, shiftClickObjType);
         };
+        const font = () => overlay.textures.getFont(496);
+        let submenuTimer;
         const setMenu = menu => {
+            clearTimeout(submenuTimer);
             overlay.menu = menu;
             overlay.requestRender();
         };
         const openMenu = (widget, entries, x, y) => {
             if (!entries.length) return;
-            const menu = openWidgetMenu(overlay.canvas, widget, entries, overlay.textures.getFont(496), x, y);
+            const menu = openWidgetMenu(overlay.canvas, widget, widgetEntriesToSimple(entries), font(), x, y);
             setMenu({...menu, itemId: widget.itemId, selection: client.clientState.selectedItem});
+        };
+        const hoverMenu = (x, y) => {
+            const menu = overlay.menu;
+            if (!menu) return;
+            clearTimeout(submenuTimer);
+            const now = performance.now();
+            if (!updateWidgetMenuHover(overlay.canvas, menu, font(), x, y, now)) setMenu(undefined);
+            else if (menu.pendingRow !== undefined) {
+                submenuTimer = setTimeout(() => {
+                    if (overlay.menu === menu) hoverMenu(x, y);
+                }, Math.max(0, menu.openAt - now));
+            }
+            overlay.requestRender();
         };
         const useItem = (item, entries, x, y) => {
             const primary = getPrimaryWidgetAction(entries);
@@ -46,7 +63,19 @@ export class WidgetInputController {
         };
         overlay.canvas.addEventListener("pointerdown", event => {
             interaction.suppressClick = false;
-            if (event.button !== 0 || overlay.menu) return;
+            if (event.button !== 0) return;
+            if (overlay.menu) {
+                const menu = overlay.menu;
+                const choice = widgetMenuEntryAt(menu, ...point(event));
+                overlay.canvas.setPointerCapture(event.pointerId);
+                interaction.suppressClick = true;
+                if (choice?.op !== undefined && menu.widget.itemId === menu.itemId &&
+                    menu.selection === client.clientState.selectedItem) {
+                    handleAction(menu.widget, choice.op, choice.opSubIndex, choice.target ?? menu.target);
+                } else client.clearItemSelection();
+                setMenu(undefined);
+                return;
+            }
             const item = inventoryItem(event);
             if (!item) return;
             const entries = inventoryEntries(item, event);
@@ -67,15 +96,6 @@ export class WidgetInputController {
                 interaction.suppressClick = false;
                 return;
             }
-            if (overlay.menu) {
-                const menu = overlay.menu;
-                const choice = menu.entries[widgetMenuRow(menu, ...point(event))];
-                setMenu(undefined);
-                if (choice && menu.widget.itemId === menu.itemId && menu.selection === client.clientState.selectedItem) {
-                    handleAction(menu.widget, choice.op);
-                } else client.clearItemSelection();
-                return;
-            }
             const item = inventoryItem(event);
             if (item) {
                 useItem(item, inventoryEntries(item, event), ...point(event));
@@ -93,7 +113,20 @@ export class WidgetInputController {
             event.preventDefault();
             openMenu(item, inventoryEntries(item, event), ...point(event));
         });
-        overlay.canvas.parentElement.addEventListener("pointerdown", event => {
+        const host = overlay.canvas.parentElement;
+        host.addEventListener("pointermove", event => {
+            if (overlay.menu) hoverMenu(...point(event));
+        });
+        host.addEventListener("pointerleave", () => {
+            if (overlay.menu) setMenu(undefined);
+        });
+        overlay.canvas.addEventListener("wheel", event => {
+            if (overlay.menu && scrollWidgetMenu(overlay.menu, ...point(event), event.deltaY)) {
+                event.preventDefault();
+                overlay.requestRender();
+            }
+        }, {passive: false});
+        host.addEventListener("pointerdown", event => {
             if (event.target === overlay.canvas) return;
             if (overlay.menu) setMenu(undefined);
             if (event.button === 0) client.clearItemSelection();
@@ -123,11 +156,7 @@ export class WidgetInputController {
             const [x, y] = point(event);
             client.widgetPointer = {x, y};
             if (interaction.move(event, x, y)) return;
-            if (overlay.menu) {
-                overlay.menu.hovered = widgetMenuRow(overlay.menu, x, y);
-                overlay.requestRender();
-                return;
-            }
+            if (overlay.menu) return;
             onHover(findWidgetAtPoint(overlay, event,
                 widget => widget.onMouseOver || widget.onMouseRepeat || widget.onMouseLeave));
         });

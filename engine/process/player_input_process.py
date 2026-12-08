@@ -305,13 +305,19 @@ class PlayerInputProcess:
         button_op = info.get("op", -1)
         if obj_id < 0 or button_op < 0:
             return
+        slot, subop = info["sub"], info["subop"]
+        if (info["interface_id"], info["component_id"]) == (149, 0):
+            inventory = session.invs.get(INV_INVENTORY)
+            item = inventory[slot] if inventory is not None and 0 <= slot < len(inventory) else None
+            if item is None or item[0] != obj_id or not 0 <= subop < 20:
+                return
         iop = BUTTON_OP_TO_HELD_OP.get(button_op, -1)
         if iop < 0:
             return
         self.bus.publish(
             "if_subop", EventBus.compose_key(obj_id, iop),
             session=session, obj=obj_id, op=iop,
-            subop=info.get("subop", -1) + 1, sub=info.get("sub", -1))
+            subop=subop + 1, sub=slot)
 
     def _handle_if_buttond(self, session, info):
         """Inventory drag reorder (rsmod IfButtonD -> InvButtonDrag).

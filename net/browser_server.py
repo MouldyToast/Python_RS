@@ -48,6 +48,7 @@ ASSETS = {
     "/network/packet/ServerBinaryDecoder.js": ("network/packet/ServerBinaryDecoder.js", "text/javascript; charset=utf-8"),
     "/game/widgets/input/widgetPrimaryAction.js": ("game/widgets/input/widgetPrimaryAction.js", "text/javascript; charset=utf-8"),
     "/widgets/gl/choose-option.js": ("widgets/gl/choose-option.js", "text/javascript; charset=utf-8"),
+    "/ui/menu/MenuBridge.js": ("ui/menu/MenuBridge.js", "text/javascript; charset=utf-8"),
     "/common/vars.js": ("common/vars.js", "text/javascript; charset=utf-8"),
     "/common/instance/InstanceTypes.js": ("common/instance/InstanceTypes.js", "text/javascript; charset=utf-8"),
     "/game/OsrsClient.js": ("game/OsrsClient.js", "text/javascript; charset=utf-8"),
@@ -669,13 +670,19 @@ async def relay_input(ws, native, session, game):
             slot = message.get("slot", -1)
             if type(uid) is not int or type(op) is not int or type(slot) is not int:
                 continue
+            sub_op_id = message.get("subOpId", 0)
+            if type(sub_op_id) is not int or not 0 <= sub_op_id <= 20:
+                continue
             if uid == (149 << 16) and op in (2, 3, 4, 6, 7, 10) and session.ui.contains_overlay(149):
                 item_id = message.get("itemId")
                 # Native input validates the item in packet order, including after a queued swap.
                 if type(item_id) is int and 0 <= item_id < 65535 and 0 <= slot < 28:
-                    await native.if_buttonx(uid, op, slot, item_id)
+                    if sub_op_id == 0:
+                        await native.if_buttonx(uid, op, slot, item_id)
+                    elif op != 10:
+                        await native.if_subop(uid, op, slot, item_id, sub_op_id)
                 continue
-            if op != 1:
+            if op != 1 or sub_op_id:
                 continue
             if (slot == -1
                     and uid in ((593 << 16) | child for child in (6, 10, 14, 18, 23, 28, 32, 41, 57, 67))

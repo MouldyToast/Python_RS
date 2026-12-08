@@ -57,7 +57,7 @@ class WelcomeLoginTests(unittest.TestCase):
                             self.assertNotIn(378, trace["roots"])
                             session = next(iter(server.game._players.values()))
                             backpack = get_inv(session, INV_INVENTORY)
-                            backpack[0:4] = [(1323, 1), (946, 1), (1511, 1), (385, 1)]
+                            backpack[0:5] = [(1323, 1), (946, 1), (1511, 1), (385, 1), (13280, 1)]
                             await self.disconnect(page, server)
 
                             for action, child in (("play", 72), ("escape", 3)):
@@ -105,8 +105,8 @@ class WelcomeLoginTests(unittest.TestCase):
         slots = await page.wait_for_function("""() => {
             const overlay = window.testWidgetsOverlay();
             const hits = overlay.hitRects.filter(({widget}) =>
-                widget.groupId === 149 && [1323, 946, 1511, 385].includes(widget.itemId));
-            if (hits.length !== 4) return;
+                widget.groupId === 149 && [1323, 946, 1511, 385, 13280].includes(widget.itemId));
+            if (hits.length !== 5) return;
             const {left, top} = overlay.canvas.getBoundingClientRect();
             return Object.fromEntries(hits.map(({widget, x0, y0, x1, y1}) =>
                 [widget.itemId, [left + (x0 + x1) / 2, top + (y0 + y1) / 2]]));
@@ -149,6 +149,32 @@ class WelcomeLoginTests(unittest.TestCase):
         self.assertIsNone(session.debug_inv[3], trace)
         self.assertIn({"uid": 149 << 16, "op": 7, "slot": 3, "itemId": 385, "type": "widget_action"},
                       trace["widgetPackets"])
+
+        await page.mouse.click(*points["13280"], button="right")
+        parent = await page.evaluate("""() => {
+            const menu = window.testWidgetsOverlay().menu;
+            const row = menu.entries.findIndex(entry => entry.option === "Features");
+            return [menu.x + menu.width / 2, menu.y + 19 + row * 15 + 6];
+        }""")
+        await page.mouse.move(*parent)
+        submenu = await page.wait_for_function("""() => {
+            const menu = window.testWidgetsOverlay().menu;
+            const sub = menu?.submenu;
+            if (!sub) return;
+            const row = sub.entries.findIndex(entry => entry.option === "Search");
+            if (row < 0) return;
+            return {flipped: sub.x < menu.x, point: [sub.x + sub.width / 2, sub.y + 19 + row * 15 + 6]};
+        }""", timeout=5000)
+        result = await submenu.json_value()
+        self.assertTrue(result["flipped"])
+        await page.mouse.click(*result["point"])
+        for _ in range(30):
+            if any(item and item[0] == 9174 for item in session.debug_inv):
+                break
+            await asyncio.sleep(0.1)
+        self.assertTrue(any(item and item[0] == 9174 for item in session.debug_inv), trace)
+        self.assertIn({"uid": 149 << 16, "op": 6, "slot": 4, "itemId": 13280, "subOpId": 1,
+                       "type": "widget_action"}, trace["widgetPackets"])
 
     @staticmethod
     def local_port():

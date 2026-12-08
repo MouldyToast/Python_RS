@@ -102,6 +102,10 @@ export class WidgetsOverlay {
                     widget.itemId !== itemId) this.menu = undefined;
                 else {
                     paths.push(`M${x} ${y}h${width}v${height}h-${width}z`);
+                    if (this.menu.submenu) {
+                        const sub = this.menu.submenu;
+                        paths.push(`M${sub.x} ${sub.y}h${sub.width}v${sub.height}h-${sub.width}z`);
+                    }
                     this.renderer.clip(options.clip);
                     drawWidgetMenu(this.renderer, this.textures, this.menu);
                 }

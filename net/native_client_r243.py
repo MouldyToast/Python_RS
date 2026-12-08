@@ -157,6 +157,11 @@ class NativeClientR243:
         self._writer.write(self._outbound.send_raw(ClientProt.IF_BUTTONX, payload))
         await self._writer.drain()
 
+    async def if_subop(self, uid, op, slot, item_id, sub_op_id):
+        payload = struct.pack(">IHHBB", uid, slot, item_id, op, sub_op_id - 1)
+        self._writer.write(self._outbound.send_raw(ClientProt.IF_SUBOP, payload))
+        await self._writer.drain()
+
     async def if_buttond(self, uid, source_slot, target_slot, source_item, target_item):
         payload = JagBuf()
         payload.p4_alt3(uid)

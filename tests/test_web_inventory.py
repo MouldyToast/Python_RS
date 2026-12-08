@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock, Mock, patch
 
 from api.combat.combat_weapon.combat_equipment import inventory_events_mask
 from api.player_output.interfaces import (
-    IfEvent, build_if_open_sub, build_if_open_top, build_if_set_events_from_mask, decode_if_buttond, decode_if_buttont,
+    IfEvent, build_if_open_sub, build_if_open_top, build_if_set_events_from_mask, decode_if_buttond, decode_if_buttont, decode_if_subop,
 )
 from api.player_output.output import _send_inv, _send_inv_partial
 from engine.process.player_input_process import PlayerInputProcess
@@ -53,6 +53,22 @@ class InventoryInputTests(TestCase):
         dispatcher._handle_if_buttond(session, {**fields, "tgt_obj": 995})
         self.assertEqual(inventory, [(995, 700), (1323, 1)])
 
+    def test_native_inventory_subop_checks_the_slot_before_dispatch(self):
+        inventory = [(13280, 1)]
+        session = SimpleNamespace(invs={93: inventory})
+        bus = Mock()
+        dispatcher = PlayerInputProcess(None, None, bus, None, None)
+        info = {"interface_id": 149, "component_id": 0, "sub": 0,
+                "obj": 13280, "op": 6, "subop": 3}
+        dispatcher._handle_if_subop(session, info)
+        args, kwargs = bus.publish.call_args
+        self.assertEqual(args[0], "if_subop")
+        self.assertEqual(kwargs, {"session": session, "obj": 13280, "op": 4, "subop": 4, "sub": 0})
+        bus.reset_mock()
+        inventory[0] = (995, 1)
+        dispatcher._handle_if_subop(session, info)
+        bus.publish.assert_not_called()
+
 
 class InventoryWireTests(IsolatedAsyncioTestCase):
     async def test_if_buttond_revision_243_field_order(self):
@@ -77,6 +93,16 @@ class InventoryWireTests(IsolatedAsyncioTestCase):
             "tgt_interface": 149, "tgt_component": 0, "tgt_sub": 7, "tgt_obj": 1511,
         })
 
+    async def test_if_subop_revision_243_field_order(self):
+        client = SimpleNamespace(_writer=Mock(drain=AsyncMock()), _outbound=Mock())
+        await NativeClientR243.if_subop(client, 149 << 16, 6, 4, 13280, 4)
+        opcode, payload = client._outbound.send_raw.call_args.args
+        self.assertEqual(opcode, ClientProt.IF_SUBOP)
+        self.assertEqual(payload.hex(), "00950000000433e00603")
+        self.assertEqual(decode_if_subop(payload), {
+            "interface_id": 149, "component_id": 0, "sub": 4, "obj": 13280, "op": 6, "subop": 3,
+        })
+
 
 @skipUnless(os.environ.get("PYTHON_RS_CACHE_2777"), "Set PYTHON_RS_CACHE_2777 for cache-backed verification")
 class InventoryTests(TestCase):
@@ -91,7 +117,7 @@ class InventoryTests(TestCase):
 
         # Native inv 93 feeds 149:0 at 161:79. Script 6007 creates the slots;
         # 6010 and 6011 update them, with ops enabled per child by IF_SETEVENTS.
-        items = [(1323, 1), (995, 1500), (1324, 1), None, (2957, 1)] + [None] * 23
+        items = [(1323, 1), (995, 1500), (1324, 1), None, (2957, 1), (13280, 1)] + [None] * 22
         enabled = JagBuf()
         enabled.p4_alt3(1 << 17)
         enabled.p2_alt2(1055)
@@ -127,6 +153,7 @@ class InventoryTests(TestCase):
                     const { ItemIconRenderer } = await import("/ui/item/ItemIconRenderer.js");
                     const { completeInventoryDrag } = await import("/game/widgets/input/widgetReleaseInput.js");
                     const { getPrimaryWidgetAction } = await import("/game/widgets/input/widgetPrimaryAction.js");
+                    const { widgetEntriesToSimple } = await import("/ui/menu/MenuBridge.js");
                     const { deriveMenuEntriesForWidget } = await import("/widgets/menu/utils.js");
                     const manifest = await (await fetch("/scene/manifest.json")).json();
                     const client = new OsrsClient();
@@ -161,6 +188,12 @@ class InventoryTests(TestCase):
                     }));
                     await router.handleWidgetAction(weapon, 3);
                     await router.handleWidgetAction(coins, 7);
+                    const cape = children[5];
+                    const capeEntries = widgetEntriesToSimple(deriveMenuEntriesForWidget(manager, cape));
+                    const features = capeEntries.find(entry => entry.option === "Features").subEntries;
+                    const indexed = widgetEntriesToSimple([{op: 6, subOptions: ["First", "", "Third"]}])[0].subEntries;
+                    const stamina = features.find(entry => entry.option === "Stamina Boost");
+                    await router.handleWidgetAction(cape, stamina.op, stamina.opSubIndex);
                     const menu = deriveMenuEntriesForWidget(manager, weapon).map(entry => entry.option);
                     const shiftAction = widget => getPrimaryWidgetAction(deriveMenuEntriesForWidget(
                         manager, widget, client.clientState.selectedItem,
@@ -211,7 +244,7 @@ class InventoryTests(TestCase):
                     await client.widgetTransmitProcessor.processWidgetTransmits();
                     const corrected = [children[0].hidden, children[2].hidden, children[3].itemId];
                     return {empty, state, sprites, sent, hiddenAfterUpdate, moves, during, after, rejected, corrected,
-                        menu, selected, targetingMenu, cancelled, consumed, invalidated, shifted, shiftDisabled};
+                        menu, selected, targetingMenu, cancelled, consumed, invalidated, shifted, shiftDisabled, indexed, stamina};
                 }""", {
                     "root": packet("if_open_top", build_if_open_top(161)),
                     "inventory": packet("if_open_sub", build_if_open_sub(149, 161, 79)),
@@ -232,6 +265,8 @@ class InventoryTests(TestCase):
         self.assertEqual(result["sprites"], [[36, 32, True, False], [36, 32, True, True], [36, 32, True, True]])
         self.assertLess(result["menu"].index("Wield"), result["menu"].index("Use"))
         self.assertLess(result["menu"].index("Use"), result["menu"].index("Drop"))
+        self.assertEqual([entry["opSubIndex"] for entry in result["indexed"]], [1, 3])
+        self.assertEqual(result["stamina"], {"option": "Stamina Boost", "target": "", "op": 6, "opSubIndex": 4})
         self.assertEqual(result["shifted"], ["Drop", 7, "Fill", 6])
         self.assertEqual(result["shiftDisabled"], "Wield")
         self.assertEqual(result["selected"], 1323)
@@ -242,6 +277,7 @@ class InventoryTests(TestCase):
         self.assertEqual(result["sent"], [
             {"type": "widget_action", "uid": 149 << 16, "slot": 0, "op": 3, "itemId": 1323},
             {"type": "widget_action", "uid": 149 << 16, "slot": 1, "op": 7, "itemId": 995},
+            {"type": "widget_action", "uid": 149 << 16, "slot": 5, "op": 6, "itemId": 13280, "subOpId": 4},
             {"type": "inventory_use_on", "payload": {
                 "slot": 0, "itemId": 1323, "target": {"kind": "inv", "slot": 1, "itemId": 995},
             }},
