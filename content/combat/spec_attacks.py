@@ -1068,29 +1068,16 @@ def _dark_bow(server, equipment, npc_combat, session, st, npc,
 
 
 # ═══════════════════════════════════════════════════════════════════════
-# Blowpipe — Toxic Siphon: 2× acc, 1.5× dmg (spec fields), heal 50%
-# of the ROLLED damage rounded down — wiki: heals on the would-have-
-# hit even when the target dies with less hp remaining (SGS-style),
-# so the heal is NOT capped to the target's hp and applies at swing.
+# Toxic Siphon uses the blowpipe's loaded dart and rolls before paying
+# the shot's costs. TSPS heals for half the rolled damage on impact.
 # ═══════════════════════════════════════════════════════════════════════
 
 def _blowpipe(server, equipment, npc_combat, session, st, npc,
               spec, weapon_id, tick):
-    total = _generic_ranged_core(equipment, npc_combat, session, st,
-                                 npc, spec, weapon_id, tick)
-    if total is None:
-        return False
-    if total > 0:
-        heal = total // 2
-        new_hp = min(session.max_hp, session.hp + heal)
-        if new_hp > session.hp:
-            session.hp = new_hp
-            _, centi = session.stats[STAT_HITPOINTS]
-            _send_stat(session, STAT_HITPOINTS, session.hp,
-                       centi // 100)
-        logger.info(f"[{session.username}] Toxic Siphon heal: "
-                    f"+{heal} (dmg={total})")
-    return True
+    from api.combat.combat_scripts.combat_pvn import swing_ranged
+    equip_ctx = getattr(getattr(server, "combat_system", None), "equip_ctx", None)
+    return swing_ranged(equipment, npc_combat, session, st, npc, tick,
+                        equip_ctx=equip_ctx, pipe_special=True)
 
 
 # ═══════════════════════════════════════════════════════════════════════

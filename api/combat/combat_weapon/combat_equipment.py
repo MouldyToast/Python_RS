@@ -81,6 +81,7 @@ from api.combat.combat_weapon.weapon_attack_animations import (
 )
 from api.combat.combat_weapon.weapon_attack_data import WEAPON_ATTACK_DATA
 from api.combat.combat_weapon.ammo_projectile_data import AMMO_PROJECTILE_DATA
+from api.combat.ranged.blowpipe import BlowpipeState, DARTS, PIPES
 from api.combat.ranged.ranged_data import (
     AMMUNITION, EMPTY_CRYSTAL_BOW_COPIES, LOADED_BLOWPIPES, RANGED_WEAPONS,
     UNREGISTERED_DART_INTERFACES, ammunition_base_id,
@@ -379,7 +380,7 @@ class EquipmentDefs:
         if ranged_weapon is not None:
             category = _RANGED_CATEGORY_BY_PROJECTILE[ranged_weapon.projectile_type]
             proj = ranged_weapon.projectile_type
-        elif obj_id in LOADED_BLOWPIPES:
+        elif obj_id in PIPES or obj_id in LOADED_BLOWPIPES:
             category = "Thrown"
             proj = None
         elif obj_id in EMPTY_CRYSTAL_BOW_COPIES:
@@ -515,7 +516,7 @@ def _ignore_quiver_bonuses(equipment, session):
     if weapon is None:
         return False
     ranged_weapon = RANGED_WEAPONS.get(weapon[0])
-    if (weapon[0] in LOADED_BLOWPIPES
+    if (weapon[0] in PIPES or weapon[0] in LOADED_BLOWPIPES
             or ranged_weapon is not None and ranged_weapon.projectile_type == "thrown"):
         return True
     d = equipment.defs.objs.get(weapon[0])
@@ -538,7 +539,14 @@ def worn_bonuses(equipment, session):
             continue
         if skip_quiver and wearpos == WEARPOS_QUIVER:
             continue
-        for p, v in equipment.bonuses(item[0]).items():
+        bonuses = equipment.bonuses(item[0])
+        pipe = PIPES.get(item[0]) if wearpos == WEARPOS_RIGHTHAND else None
+        if pipe is not None:
+            state = BlowpipeState.read(item)
+            if state.ready(pipe):
+                bonuses[PARAM_ATTACK_RANGED] = pipe.attack_bonus
+                bonuses[PARAM_RANGED_STRENGTH] = pipe.strength_bonus + DARTS[state.dart_id][0]
+        for p, v in bonuses.items():
             totals[p] += v
         totals[PARAM_RANGED_STRENGTH] += equipment.param(
             item[0], PARAM_ADDITIVE_RANGED_STRENGTH)

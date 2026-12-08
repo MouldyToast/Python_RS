@@ -48,6 +48,7 @@ class GroundObj:
     spawn_tick: int = 0
     despawn_tick: int = -1    # absolute tick; -1 = permanent
     uid: int = -1
+    meta: dict | None = None
 
     @property
     def coord_key(self):
@@ -70,7 +71,7 @@ class GroundObjRegistry:
     # ---- storage ----------------------------------------------------
 
     def add(self, obj_id, count, x, z, level=0,
-            receiver="", despawn_ticks=-1, tick=0):
+            receiver="", despawn_ticks=-1, tick=0, *, meta=None):
         """Create a ground item, store it, return the GroundObj.
 
         despawn_ticks is RELATIVE (ticks from now); stored absolute.
@@ -80,7 +81,7 @@ class GroundObjRegistry:
             obj_id=obj_id, count=count, x=x, z=z, level=level,
             receiver=receiver, spawn_tick=tick,
             despawn_tick=(tick + despawn_ticks) if despawn_ticks >= 0 else -1,
-            uid=self._next_uid,
+            uid=self._next_uid, meta=meta,
         )
         self._next_uid += 1
         self._objs.setdefault(gobj.coord_key, []).append(gobj)
@@ -209,13 +210,13 @@ class GroundObjRegistry:
 
     def spawn_and_send(self, session_or_players, obj_id, count,
                        x, z, level=0, receiver="",
-                       despawn_ticks=-1, tick=0, op_flags=0xFF):
+                       despawn_ticks=-1, tick=0, op_flags=0xFF, *, meta=None):
         """Add to registry + send OBJ_ADD to the specified players.
         The wire despawn matches the registry despawn so client and
         server agree on expiry."""
         gobj = self.add(obj_id, count, x, z, level=level,
                         receiver=receiver, despawn_ticks=despawn_ticks,
-                        tick=tick)
+                        tick=tick, meta=meta)
         wire_despawn = despawn_ticks if despawn_ticks >= 0 else 0xFFFF
         for session in self._iter_sessions(session_or_players):
             self.send_obj_add(session, obj_id, count, x, z, level=level,

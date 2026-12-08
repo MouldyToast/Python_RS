@@ -22,6 +22,7 @@ wired in Sitting S-C) stand.
 """
 
 from engine.game.inv import get_inv
+from engine.game.item import item_stack
 from api.account.character.character_data import (
     CharacterAutocastData,
     CharacterCoreData,
@@ -128,7 +129,7 @@ class CharacterApplier:
             inv = get_inv(session, data.inv_id)
             inv.clear()
             for row in data.rows:
-                inv[row.slot] = (row.obj, row.count)
+                inv[row.slot] = item_stack(row.obj, row.count, row.meta)
 
     def _apply_autocast(self, session, seg):
         if seg.saved is not None:

@@ -138,6 +138,8 @@ class Player:
         """Segment-shaped, plain-JSON-serializable snapshot of exactly
         the entity_persistent set. Keys are the manifest field names;
         values mirror the CharacterDataStage segments."""
+        from engine.game.item import save_item
+
         stats_rows = None
         if self.stats is not None:
             stats_rows = [
@@ -152,7 +154,7 @@ class Player:
         if self.invs:
             inv_rows = [
                 {"type": inv_id,
-                 "objs": [{"slot": i, "obj": entry[0], "count": entry[1]}
+                 "objs": [save_item(i, entry)
                           for i, entry in enumerate(inv)
                           if entry is not None]}
                 for inv_id, inv in sorted(self.invs.items())

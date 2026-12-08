@@ -52,6 +52,7 @@ from api.player.worn.equipment_checks import (
 )
 from api.player_output.output import _flush_varps, _msg, _send
 from engine.game.inv import INV_INVENTORY
+from engine.game.item import item_meta
 from api.combat.combat_weapon.combat_equipment import (
     BUTTON_OP_EXAMINE, BUTTON_OP_TO_HELD_OP,
     WEAPON_CATEGORY_IDS, WEAPON_CATEGORY_TEXT,
@@ -159,7 +160,8 @@ def equip_from_inv(ctx, session, inv_slot):
     shield goes on). Stat requirements are skipped on this offline
     sandbox (::master exists); documented simplification."""
     inv = _inv(session)
-    obj_id, count = inv[inv_slot]
+    obj = inv[inv_slot]
+    obj_id, count = obj
     name = ctx.equipment.name(obj_id)
     wp1, wp2, wp3 = ctx.equipment.wearpos(obj_id)
     if wp1 is None:
@@ -197,7 +199,7 @@ def equip_from_inv(ctx, session, inv_slot):
     # --- transaction ---
     inv[inv_slot] = None
     displaced = session.worn[wp1]
-    session.worn[wp1] = (obj_id, count)
+    session.worn[wp1] = obj
     if displaced is not None:
         from engine.game.inv import _stackable_ids
         if (displaced[0] == obj_id
@@ -324,12 +326,13 @@ def drop_from_inv(ctx, session, inv_slot):
     tile (engine/game/ground_obj owns the wire — same path as
     death drops and ::obj, so Take can find it) + inv update."""
     inv = _inv(session)
-    obj_id, count = inv[inv_slot]
+    obj = inv[inv_slot]
+    obj_id, count = obj
     inv[inv_slot] = None
     from engine.game.ground_obj import get_ground_objs
     get_ground_objs().spawn_and_send(
         session, obj_id, count, session.cur_x, session.cur_z,
-        tick=getattr(ctx.server, "tick", 0))
+        level=session.cur_level, tick=getattr(ctx.server, "tick", 0), meta=item_meta(obj))
     from api.player_output.output import _send_inv, _synth_sound
     _send_inv(session, INV_INVENTORY, inv)
     _synth_sound(session, 2739)   # put_down (rsmod synth.sym)

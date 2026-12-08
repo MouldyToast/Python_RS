@@ -78,6 +78,7 @@ class InvRow:
     slot: int
     obj: int
     count: int
+    meta: dict | None = None
 
 
 @dataclass
@@ -193,7 +194,7 @@ def _inv_rows(rows, inv_id):
             raise ValueError(
                 f"inv {inv_id} row slot {slot} outside container "
                 f"(0..{size - 1})")
-        out.append(InvRow(slot=slot, obj=row["obj"], count=row["count"]))
+        out.append(InvRow(slot=slot, obj=row["obj"], count=row["count"], meta=row.get("meta")))
     return out
 
 

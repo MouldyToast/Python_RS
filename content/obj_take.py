@@ -53,7 +53,9 @@ class ObjTakePlugin(PluginScript):
 
         # 2. Inventory space (stack-aware).
         inv = _get_inv(session)
-        if not inv_has_space(inv, self.server, gobj.obj_id, gobj.count):
+        can_fit = (inv.has_free_space() if gobj.meta else
+                   inv_has_space(inv, self.server, gobj.obj_id, gobj.count))
+        if not can_fit:
             _msg(session, MSG_INVSPACE)
             return
 
@@ -66,7 +68,7 @@ class ObjTakePlugin(PluginScript):
             return
 
         # 4. Add to inventory + resync.
-        placed = inv_add(inv, self.server, gobj.obj_id, gobj.count)
+        placed = inv_add(inv, self.server, gobj.obj_id, gobj.count, meta=gobj.meta)
         inv_send(session, inv)
         logger.info(f"[{session.username}] take obj {gobj.obj_id} "
                     f"x{placed} @ ({x},{z},{level})")

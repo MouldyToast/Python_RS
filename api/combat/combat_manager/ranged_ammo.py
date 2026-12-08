@@ -22,6 +22,7 @@ import random
 from api.combat.combat_commons import AMMO_BREAK_SIDES
 from api.combat.combat_weapon.ascension_crossbows import ASCENSION_BOLT_PROJECTILES, ASCENSION_CROSSBOWS
 from api.combat.combat_weapon.combat_equipment import INV_WORN, WEARPOS_RIGHTHAND
+from api.combat.ranged.blowpipe import PIPES, readiness_message
 from api.combat.ranged.ranged_data import (
     EMPTY_CRYSTAL_BOW_COPIES, LOADED_BLOWPIPES, RANGED_WEAPONS, ammunition_base_id,
 )
@@ -76,13 +77,14 @@ def check_ammo(equipment, session, weapon_id, ammo):
     if weapon_id in EMPTY_CRYSTAL_BOW_COPIES:
         _msg(session, "Your crystal bow has no charges left.")
         return False
+    if weapon_id in PIPES:
+        message = readiness_message(session.worn[WEARPOS_RIGHTHAND])
+        if message is not None:
+            _msg(session, message)
+            return False
+        return True
     if weapon_id in LOADED_BLOWPIPES:
-        # No loaded-ammo state exists for these items in Python_RS yet.
-        # TSPS's resolver requires darts inside the pipe, never in its slot.
-        if weapon_id in (12926, 28688):
-            _msg(session, "You must recharge your Toxic blowpipe using some Zulrah scales.")
-        else:
-            _msg(session, f"You must load darts into the {equipment.name(weapon_id)}.")
+        _msg(session, f"You must load darts into the {equipment.name(weapon_id)}.")
         return False
 
     wcat = _obj_category(equipment, weapon_id)

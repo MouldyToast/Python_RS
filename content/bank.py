@@ -72,6 +72,7 @@ Coal bag, if1 bit 5	Its storage isn't in the cache at all. Needs a chosen contai
 import logging
 
 from engine.events.event_bus import PluginScript
+from engine.game.item import item_meta
 from engine.game.inv import (INV_BANK, INV_GROUP_STORAGE,
                              INV_INVENTORY, INV_LOOTING_BAG,
                              INV_PLAYER_TEMP, INV_WORN,
@@ -1738,7 +1739,7 @@ def _bank_slot_for(bank, banked_id, capacity, placeholder_id=None):
     return free
 
 
-def _bank_place(session, server, bank, banked_id, capacity):
+def _bank_place(session, server, bank, banked_id, capacity, *, separate=False):
     """Slot for a deposit of banked_id, opening one if the selected
     tab has no room.  [rsmod invDeposit's prioritySlot + rightShift]
 
@@ -1766,8 +1767,8 @@ def _bank_place(session, server, bank, banked_id, capacity):
     ph_id = _placeholder_for(server, banked_id)
     for i in range(bank.size):
         entry = bank[i]
-        if entry is not None and (entry[0] == banked_id
-                                  or entry[0] == ph_id):
+        if entry is not None and (entry[0] == ph_id or (
+                not separate and entry[0] == banked_id and not item_meta(entry))):
             return i
 
     if bank.occupied_space() >= capacity:
@@ -1811,6 +1812,21 @@ def deposit(session, server, slot, count):
     total = sum(s[1] for s in backpack if s is not None and s[0] == obj_id)
     count = min(count, total)
     if count < 1:
+        return
+
+    if any(s is not None and s[0] == obj_id and item_meta(s) for s in backpack):
+        order = [slot] + [i for i in range(backpack.size) if i != slot]
+        for i in order:
+            if count <= 0:
+                break
+            entry = backpack[i]
+            if entry is not None and entry[0] == obj_id:
+                if not _deposit_one(session, server, backpack, i):
+                    break
+                count -= entry[1]
+        inv_send(session, backpack)
+        inv_send(session, bank)
+        _refresh_side_ops(session, server)
         return
 
     banked_id = _uncert(server, obj_id)
@@ -1893,7 +1909,8 @@ def deposit_all(session, server, from_inv):
             continue
         obj_id, count = entry
         banked_id = _uncert(server, obj_id)
-        target = _bank_place(session, server, bank, banked_id, capacity)
+        target = _bank_place(session, server, bank, banked_id, capacity,
+                             separate=bool(item_meta(entry)))
         if target is None:
             no_space = True
             break
@@ -1902,7 +1919,7 @@ def deposit_all(session, server, from_inv):
         if have + count > _ALL:
             no_space = True
             break
-        bank[target] = (banked_id, have + count)
+        bank[target] = entry if item_meta(entry) else (banked_id, have + count)
         from_inv[slot] = None
         moved_any = True
 
@@ -2136,7 +2153,7 @@ def withdraw(session, server, slot, count, placehold=False):
     # fits whole or not at all.
     want_notes = bool(session.varps.get_varbit(VARBIT_WITHDRAW_NOTES))
     give_id = obj_id
-    if want_notes:
+    if want_notes and not item_meta(entry):
         cert_id = _cert(server, obj_id)
         if cert_id is not None:
             give_id = cert_id
@@ -2151,7 +2168,7 @@ def withdraw(session, server, slot, count, placehold=False):
 
     # inv_add already implements "take what fits": stackables merge or
     # claim one free slot, non-stackables fill one slot each and stop.
-    moved = inv_add(backpack, server, give_id, count)
+    moved = inv_add(backpack, server, give_id, count, meta=item_meta(entry))
 
     if moved < 1:
         mes(session, "You don't have enough inventory space.")
@@ -2484,7 +2501,7 @@ def _deposit_one(session, server, from_inv, slot):
     banked_id = _uncert(server, obj_id)
     bank = get_inv(session, INV_BANK)
     target = _bank_place(session, server, bank, banked_id,
-                         bank_capacity(session))
+                         bank_capacity(session), separate=bool(item_meta(entry)))
     if target is None:
         mes(session, "You don't have enough space in your bank account.")
         return False
@@ -2494,7 +2511,7 @@ def _deposit_one(session, server, from_inv, slot):
         mes(session, "You already have a full stack of that item "
                      "in the bank.")
         return False
-    bank[target] = (banked_id, have + count)
+    bank[target] = entry if item_meta(entry) else (banked_id, have + count)
     from_inv[slot] = None
     return True
 
@@ -3642,7 +3659,7 @@ def _group_send(session, storage, backpack):
     session.varps.set_varp(VARP_GROUP_COUNT, storage.occupied_space())
 
 
-def _group_place(session, server, storage, banked_id):
+def _group_place(session, server, storage, banked_id, *, separate=False):
     """First slot that can take `banked_id`.  No tabs, no placeholders,
     no fillers — group storage has none of the three, so this is the
     whole of _bank_place's job here.
@@ -3652,7 +3669,8 @@ def _group_place(session, server, storage, banked_id):
     """
     for i in range(GROUP_STORAGE_SLOTS):
         entry = storage[i]
-        if entry is not None and entry[0] == banked_id:
+        if (not separate and entry is not None and entry[0] == banked_id
+                and not item_meta(entry)):
             return i
     for i in range(GROUP_STORAGE_SLOTS):
         if storage[i] is None:
@@ -3689,7 +3707,7 @@ def _group_withdraw(session, server, slot, count):
 
     want_notes = bool(session.varps.get_varbit(VARBIT_WITHDRAW_NOTES))
     give_id = obj_id
-    if want_notes:
+    if want_notes and not item_meta(entry):
         cert_id = _cert(server, obj_id)
         if cert_id is not None:
             give_id = cert_id
@@ -3700,7 +3718,7 @@ def _group_withdraw(session, server, slot, count):
         mes(session, "You don't have enough inventory space.")
         return
 
-    moved = inv_add(backpack, server, give_id, count)
+    moved = inv_add(backpack, server, give_id, count, meta=item_meta(entry))
     if moved < 1:
         mes(session, "You don't have enough inventory space.")
         return
@@ -3740,6 +3758,27 @@ def _group_deposit(session, server, slot, count):
                 if s is not None and s[0] == obj_id)
     count = min(count, total)
     if count < 1:
+        return
+
+    if any(s is not None and s[0] == obj_id and item_meta(s) for s in backpack):
+        order = [slot] + [i for i in range(backpack.size) if i != slot]
+        for i in order:
+            if count <= 0:
+                break
+            entry = backpack[i]
+            if entry is None or entry[0] != obj_id:
+                continue
+            target = _group_place(session, server, storage, obj_id, separate=bool(item_meta(entry)))
+            if target is None:
+                mes(session, "You don't have enough space in your group storage.")
+                break
+            if item_meta(entry) or storage[target] is None:
+                storage[target] = entry
+            else:
+                storage[target] = (obj_id, storage[target][1] + entry[1])
+            backpack[i] = None
+            count -= entry[1]
+        _group_send(session, storage, backpack)
         return
 
     banked_id = _uncert(server, obj_id)

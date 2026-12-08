@@ -43,6 +43,8 @@ __all__ = [
 import logging
 from pathlib import Path
 
+from engine.game.item import item_meta, item_stack
+
 logger = logging.getLogger("rsprox.inv")
 
 
@@ -199,7 +201,7 @@ class Inv:
                     f"container ({self.size} -> {len(self.slots)})")
             self.modified.update(range(*i.indices(self.size)))
             return
-        if self.slots[i] != value:
+        if self.slots[i] != value or item_meta(self.slots[i]) != item_meta(value):
             self.slots[i] = value
             self.modified.add(i)
 
@@ -352,7 +354,7 @@ def _stackable_ids(server):
 # it today will silently get "normal" behaviour.
 # ───────────────────────────────────────────────────────────────
 
-def inv_add(inv, server, obj_id, count=1):
+def inv_add(inv, server, obj_id, count=1, *, meta=None):
     """Add item(s) to a container. Stackables merge into an existing
     stack (or claim one free slot); non-stackables take one slot each.
     Returns the number actually added (0 if full).
@@ -363,9 +365,15 @@ def inv_add(inv, server, obj_id, count=1):
     InvStackType.Always, and Inventory.count() reads
     `singleStack = type.stack == Always || objType.isStackable`.
     Inert until INV_STACK has an entry."""
+    if meta:
+        free = inv.first_free()
+        if free is None or count != 1:
+            return 0
+        inv[free] = item_stack(obj_id, count, meta)
+        return count
     if inv.stack == "always" or obj_id in _stackable_ids(server):
         for i, slot in enumerate(inv):
-            if slot is not None and slot[0] == obj_id:
+            if slot is not None and slot[0] == obj_id and not item_meta(slot):
                 inv[i] = (obj_id, slot[1] + count)
                 return count
         free = inv.first_free()

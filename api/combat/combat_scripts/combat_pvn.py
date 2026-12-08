@@ -61,6 +61,7 @@ from api.combat.combat_weapon.combat_equipment import (
 )
 from api.npc.combat_npc_defs import _ensure_npc_hp, ranged_defence_bonus
 from api.combat.combat_manager.ranged_ammo import check_ammo, consume_ammo
+from api.combat.ranged.blowpipe import BlowpipeState, DARTS, PIPES, spend_shot
 from api.combat.ranged.ranged_data import RANGED_WEAPONS
 from api.combat.weapon_profile import registered_shot_profile
 from api.player_output.output import (
@@ -692,7 +693,7 @@ def _mes(session, text):
 # now live in api/combat/combat_manager/ranged_ammo.py)
 # ------------------------------------------------------------------
 
-def swing_ranged(equipment, npc_combat, session, st, npc, tick, *, equip_ctx=None):
+def swing_ranged(equipment, npc_combat, session, st, npc, tick, *, equip_ctx=None, pipe_special=False):
     """One ranged swing — rsmod PvNCombat.attackRanged transcription:
     ammo gate (quiver item with a proj_travel), weapon anim + sound,
     launch spotanim on the shooter at height 96, projectile, ammo
@@ -717,23 +718,31 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick, *, equip_ctx=Non
     # Validate compatibility before looking up projectile graphics.
     if not check_ammo(equipment, session, wid, ammo):
         return False
-    travel, launch = (equipment.ammo_fx(ammo[0])
-                      if ammo is not None else (None, None))
-    cfg = PROJ_BY_NAME.get(fx.proj_anim)
-    if ammo is None or ammo[1] <= 0 or travel is None or cfg is None:
-        from api.player_output.output import _msg
-        _msg(session, MSG_NO_AMMO)          # rsmod attemptAmmoUsage
-        return False                        # R6: stopCombat
+    pipe = PIPES.get(wid)
     ranged_weapon = RANGED_WEAPONS.get(wid)
-    profile = (registered_shot_profile(wid, ranged_weapon.projectile_type)
-               if ranged_weapon is not None else None)
+    profile = None
     launch_height = SPOT_LAUNCH_HEIGHT
-    if profile is not None:
+    if pipe is not None:
+        profile = registered_shot_profile(wid, "thrown")
+        travel = DARTS[BlowpipeState.read(weapon).dart_id][1]
+        launch = None
         cfg = profile.projectile
-        launch_height = profile.launch_height
-        if profile.travel_graphic is not None:
-            travel = profile.travel_graphic
-            launch = profile.launch_graphic
+        if pipe_special:
+            cfg = cfg._replace(start_height=160, end_height=140, delay=40)
+    else:
+        travel, launch = (equipment.ammo_fx(ammo[0])
+                          if ammo is not None else (None, None))
+        cfg = PROJ_BY_NAME.get(fx.proj_anim)
+        if ammo is None or ammo[1] <= 0 or travel is None or cfg is None:
+            _msg(session, MSG_NO_AMMO)
+            return False
+        if ranged_weapon is not None:
+            profile = registered_shot_profile(wid, ranged_weapon.projectile_type)
+            cfg = profile.projectile
+            launch_height = profile.launch_height
+            if profile.travel_graphic is not None:
+                travel = profile.travel_graphic
+                launch = profile.launch_graphic
 
     # Set attack delay BEFORE the swing body (OpenRune
     # PvNCombat.attackRanged: setNextAttackDelay runs first).
@@ -743,7 +752,9 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick, *, equip_ctx=Non
         else fx.speed
     st.action_delay = tick + attack_rate
     sequence = equipment.weapon_attack_animation(wid, style.child, "range", against_npc=True)
-    if ascension:
+    if pipe_special:
+        sequence = 876
+    elif ascension:
         sequence = shot_animation(st, sequence)
     _play_player_anim(session, st, sequence, ANIM_PRIO_ATTACK)
     double_shot = wid in _DOUBLE_SHOT_WEAPONS
@@ -763,7 +774,7 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick, *, equip_ctx=Non
     nx = min(max(session.cur_x, npc.cur_x), npc.cur_x + size - 1)
     nz = min(max(session.cur_z, npc.cur_z), npc.cur_z + size - 1)
     dist = max(abs(session.cur_x - nx), abs(session.cur_z - nz))
-    end_time = proj_end_time(cfg, dist)
+    end_time = 60 if pipe_special else proj_end_time(cfg, dist)
     if profile is not None:
         # TSPS CombatFactory.hitProcessingDelay adds one tick for an NPC target.
         hit_delay = profile.hit_delay(dist) + 1
@@ -780,6 +791,8 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick, *, equip_ctx=Non
     )
     _broadcast_proj_anim(session, projectile)
     _synth_sound(session, style.launch_sound)
+    if pipe_special:
+        _synth_sound(session, 800)
     ammo_slot = WEARPOS_RIGHTHAND if thrown else WEARPOS_QUIVER
     defs = npc_combat.get(npc.type_id)
 
@@ -796,8 +809,10 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick, *, equip_ctx=Non
         _acc = getattr(npc_combat, '_pvn_ranged_accuracy', None)
         _mhit = getattr(npc_combat, '_pvn_ranged_max_hit', None)
         if _acc is not None and _mhit is not None:
-            _max = _mhit.get_max_hit(session, npc, style.attack_type, rstyle)
-            if _acc.roll_ranged_accuracy(session, npc, style.attack_type, rstyle):
+            strength = {"special_multiplier": 1.5} if pipe_special else {}
+            accuracy = {"special_multiplier": 2.0} if pipe_special else {}
+            _max = _mhit.get_max_hit(session, npc, style.attack_type, rstyle, **strength)
+            if _acc.roll_ranged_accuracy(session, npc, style.attack_type, rstyle, **accuracy):
                 return _max, random.randint(0, _max), True
             return _max, 0, False
         # INTERIM — bare formulas, no weapon passives
@@ -813,6 +828,9 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick, *, equip_ctx=Non
             session.stats[STAT_RANGED][0], rstyle,
             bonuses[PARAM_RANGED_STRENGTH],
             ranged_strength_prayer_pct(session))
+        if pipe_special:
+            atk_roll *= 2
+            _max = _max * 3 // 2
         if random.random() < hit_chance(atk_roll, def_roll):
             return _max, random.randint(0, _max), True
         return _max, 0, False
@@ -821,12 +839,21 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick, *, equip_ctx=Non
     on_land = None
     if ascension:
         damage, on_land = roll_bolt_effect(session, npc, ammo[0], max_hit, accurate, damage, hit_delay)
+    if pipe_special and accurate and damage >= 2:
+        heal = damage // 2
+
+        def on_land(session, _state, _npc, _applied, _tick):
+            from content.consumables.consumables import _heal
+            _heal(session, heal)
     add_ranged_xp(session, rstyle, min(damage, npc.hp))
     st.pending_hits.append(PendingHit(
         target_index=npc.index, damage=damage, delay=hit_delay,
         hit_type=HitType.RANGED, source_index=session.player_index, on_land=on_land))
     # TSPS RangedCombatMethod.finished pays for the shot after rolling it.
-    if ranged_weapon is None or ranged_weapon.spends_ammo:
+    ready = True
+    if pipe is not None:
+        ready = spend_shot(session, WEARPOS_RIGHTHAND, weapon, equip_ctx=equip_ctx)
+    elif ranged_weapon is None or ranged_weapon.spends_ammo:
         consume_ammo(session, npc, ammo_slot, equip_ctx=equip_ctx)
 
     # Second arrow. Same delay as the first, so both splats land on one
@@ -866,7 +893,7 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick, *, equip_ctx=Non
                 f"{equipment.name(wid)} ({rstyle}) vs "
                 f"{npc.name}: dist={dist} hitDelay={hit_delay}t "
                 f"max={max_hit} dmg={damage}")
-    return True                     # R6: continueCombat
+    return ready
 
 _swing_ranged = swing_ranged
 

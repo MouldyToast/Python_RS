@@ -12,7 +12,7 @@ from api.combat.weapon_profile import VENATOR_BOW_ALIASES
 WEAPON_ATTACKS_PATH = Path(__file__).resolve().parents[3] / "data" / "tsps_weapon_attacks.json"
 
 # Overrides from TSPS WeaponProfile.ts that differ from the shared style.
-_ITEM_PROFILES = {ASCENSION_CROSSBOWS: (15113, 15114), 11959: (7618, 7618), 33716: (7617, 7617)}
+_ITEM_PROFILES = {ASCENSION_CROSSBOWS: (15113, 15114), 11959: (7618, 7618), 33716: (7617, 7617), 30374: (11938, 11938)}
 _TYPE_PROFILES = {
     "SHORTBOW": (426, 426),
     "LONGBOW": (426, 426),
