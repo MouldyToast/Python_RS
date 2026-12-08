@@ -1,5 +1,6 @@
 // World map lifecycle and projection adapted from TSPS 50f1ef12f.
 import { WorldMapState } from "../../rs/map/WorldMapArea.js";
+import { WorldMapImageCache } from "./WorldMapImageCache.js";
 import { WorldMapCompositeTextures } from "./WorldMapCompositeTexture.js";
 import { applyPendingWorldMapDrag, resetWorldMapDrag } from "./WorldMapInput.js";
 
@@ -8,10 +9,11 @@ export const WORLD_MAP_TARGET_UID = (161 << 16) | 18;
 export const ORBS_TARGET_UID = (161 << 16) | 33;
 
 export class WorldMapController {
-    constructor(index, requestRender) {
+    constructor(index, requestRender, worker) {
         this.index = index;
         this.requestRender = requestRender;
         this.worldMapState = WorldMapState.empty();
+        if (worker) this.imageCache = new WorldMapImageCache(worker, requestRender);
         this.compositeTextures = new WorldMapCompositeTextures(index, requestRender);
     }
 

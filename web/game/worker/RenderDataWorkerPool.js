@@ -69,6 +69,7 @@ export class RenderDataWorkerPool {
     npcPoseWorkers = new Map();
     npcPoseRequests = new Set();
     npcPoseGeneration = 0;
+    worldMapEpoch = 0;
     disposed = false;
 
     get npcPoseConcurrency() { return Math.max(1, Math.min(2, this.size)); }
@@ -78,6 +79,7 @@ export class RenderDataWorkerPool {
     }
 
     initCache(cache, npcInstances = [], transparentTextureIds = [], configGroups) {
+        const worldMapEpoch = ++this.worldMapEpoch;
         this.npcPoseGeneration++;
         for (const cancel of this.npcPoseRequests) cancel();
         this.npcPoseWorkers.clear();
@@ -86,7 +88,20 @@ export class RenderDataWorkerPool {
             job.signal?.removeEventListener("abort", job.cancel);
             job.reject(new DOMException("Cache replaced", "AbortError"));
         }
-        return this.runAll(worker => worker.request("initCache", {cache, npcInstances, transparentTextureIds, configGroups}));
+        return this.runAll(worker => worker.request("initCache", {cache, npcInstances, transparentTextureIds, configGroups, worldMapEpoch}));
+    }
+
+    async loadWorldMapTile(input) {
+        if (this.disposed) return;
+        const epoch = this.worldMapEpoch;
+        // Overlap geography and ground reads without creating a decoded cache on every worker.
+        const tile = await this.workers[0].worker.request("loadWorldMapTile", {...input, epoch});
+        if (!this.disposed && epoch === this.worldMapEpoch) return tile;
+    }
+
+    cancelWorldMapTiles() {
+        if (this.disposed) return;
+        void this.workers[0].worker.request("cancelWorldMapTiles", ++this.worldMapEpoch).catch(() => {});
     }
 
     setNpcInstances(instances) {

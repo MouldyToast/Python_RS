@@ -17,7 +17,7 @@ export class WorldMapCompositeTextures {
                 if (!bytes) return;
                 const image = await createImageBitmap(new Blob([bytes]));
                 try {
-                    this.loaded.set(area.id, renderer.texture(image));
+                    this.loaded.set(area.id, renderer.texture(image, true));
                     this.onLoaded();
                 } finally {
                     image.close();

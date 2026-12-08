@@ -1,3 +1,4 @@
+import { getWorldMapRetainedSquares } from "../../../game/worldMap/WorldMapImageCache.js";
 import { getWorldMapFlashTexture } from "./worldMapLabels.js";
 import { unpackWorldMapCoord } from "../../../rs/map/WorldMapArea.js";
 // IF3 draw order, clipping and supported draw types adapted from TSPS.
@@ -170,18 +171,42 @@ function drawWorldMap(worldMap, renderer, textures, widget, x, y) {
     const overview = widget.contentType === 1401;
     if (!overview) state.setDisplaySize(width, height);
     const texture = worldMap.getWorldMapCompositeTexture(renderer);
-    if (!texture) return;
-
-    const {minX, maxX, minY, maxY} = area.getBounds();
+    const bounds = area.getBounds();
+    const {minX, maxX, minY, maxY} = bounds;
     const spanX = maxX + 1 - minX, spanY = maxY + 1 - minY;
     const scale = state.getZoomScale();
     if (!overview) {
-        renderer.drawQuad(texture, x + width / 2 + (minX - state.displayX) * scale,
-            y + height / 2 - (maxY + 1 - state.displayY) * scale, spanX * scale, spanY * scale);
+        const displayX = state.displayX | 0, displayY = state.displayY | 0;
+        const projectX = tileX => x + width / 2 + (tileX - displayX) * scale;
+        const projectY = tileY => y + height / 2 - (tileY - displayY) * scale;
+        const imageCache = worldMap.imageCache;
+        const targetScale = state.getTargetZoomScale();
+        const level = area.origin.plane;
+        const retained = imageCache && getWorldMapRetainedSquares(bounds, displayX, displayY, width, height, targetScale, level);
+        const pendingLimit = imageCache?.retainWorldMapImageTiles(area, retained, scale, targetScale);
+        if (texture) renderer.drawQuad(texture, projectX(minX), projectY(maxY + 1), spanX * scale, spanY * scale);
+        if (imageCache) {
+            const visible = getWorldMapRetainedSquares(bounds, displayX, displayY, width, height, scale, level, 64);
+            const farthest = visible.at(-1)?.distance ?? 0;
+            for (const square of visible) {
+                const tile = imageCache.getWorldMapImageSource(area, square, scale, farthest - square.distance);
+                if (!tile) continue;
+                if (!tile.texture) {
+                    const pixels = new Uint8ClampedArray(tile.pixels.buffer, tile.pixels.byteOffset, tile.pixels.byteLength);
+                    tile.texture = renderer.texture(new ImageData(pixels, tile.width, tile.height), true);
+                    tile.gl = renderer.gl;
+                    delete tile.pixels;
+                }
+                renderer.drawQuad(tile.texture, projectX(square.mapX * 64), projectY(square.mapY * 64 + 64),
+                    64 * scale, 64 * scale);
+            }
+            if (targetScale === scale) imageCache.prefetchWorldMapImageTiles(area, visible, scale, pendingLimit);
+        }
         drawWorldMapIcons(worldMap, renderer, textures, x, y, width, height, scale);
         return;
     }
 
+    if (!texture) return;
     renderer.drawQuad(texture, x, y, width, height);
     const boxWidth = state.displayWidth / spanX * width, boxHeight = state.displayHeight / spanY * height;
     const left = x + (state.displayX - minX) / spanX * width - boxWidth / 2;

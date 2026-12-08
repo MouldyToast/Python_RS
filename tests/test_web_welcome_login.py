@@ -303,6 +303,12 @@ class WelcomeLoginTests(unittest.TestCase):
             return overlay.client.worldMap.worldMapState.isLoaded() &&
                 overlay.hitRects.some(r => r.widget.groupId === 595 && r.widget.contentType === 1400);
         }""", timeout=60000)
+        await page.wait_for_function("""() => {
+            const map = window.testWidgetsOverlay().client.worldMap;
+            const size = Math.ceil(map.worldMapState.getTargetZoomScale());
+            const tile = map.imageCache.worldMapImageTiles.get(`0:50:50:0:${size}`);
+            return tile?.texture && tile.width === size * 64 && tile.height === size * 64;
+        }""", timeout=60000)
         self.assertTrue(any(action["uid"] == ((160 << 16) | 55) and action["op"] == 2
                             for action in trace["widgetPackets"]))
         await page.keyboard.press("Escape")

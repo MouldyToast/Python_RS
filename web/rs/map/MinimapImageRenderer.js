@@ -60,10 +60,17 @@ export class MinimapImageRenderer {
         this.textureLoader = textureLoader;
     }
 
+    getMapScenes() {
+        return this.mapScenes ??= this.loadMapScenes().then(sprites => sprites ?? []).catch(error => {
+            this.mapScenes = undefined;
+            throw error;
+        });
+    }
+
     async renderMinimap(square, level, neighbors = []) {
         const size = square.size ?? 64, width = size * 4;
         const pixels = new Int32Array(width * width).fill(1);
-        const mapScenes = this.mapScenes ??= (await this.loadMapScenes()) ?? [];
+        const mapScenes = await this.getMapScenes();
         const overlayColors = new Map();
         const plane = square.planes[level], above = square.planes[level + 1];
         for (const source of [plane, above]) {

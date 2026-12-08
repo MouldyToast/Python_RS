@@ -116,6 +116,7 @@ export class OsrsClient {
 
     resetWidgetSession() {
         this.stopClientTickLoop();
+        this.worldMap?.imageCache?.clearWorldMapImages();
         this.widgetManager?.clear();
         this.serverRootInterface = -1;
         this.cs2Session = Symbol();
@@ -190,7 +191,8 @@ export class OsrsClient {
 
     async initCache(manifest, worker) {
         const indices = manifest.indices;
-        this.worldMap = new WorldMapController(indices?.[19] && new CacheIndex(19, indices[19]), () => this.onWidgetRender?.());
+        this.worldMap = new WorldMapController(indices?.[19] && new CacheIndex(19, indices[19]),
+            () => this.onWidgetRender?.(), indices?.[18] && indices[19] && indices[20] ? worker : undefined);
         if (indices?.[4]) this.soundEffectSystem = new SoundEffectSystem(new SoundEffectLoader(new CacheIndex(4, indices[4])));
         const [sequenceBytes, npcBytes, textureBytes] = indices ? await Promise.all([
             loadGroup(2, 12), loadGroup(2, 9), loadGroup(9, 0),
@@ -465,7 +467,10 @@ export class OsrsClient {
             return;
         }
         if (payload.action === "close_sub") {
-            if (payload.targetUid === WORLD_MAP_TARGET_UID) this.worldMap?.cancelInput();
+            if (payload.targetUid === WORLD_MAP_TARGET_UID) {
+                this.worldMap?.cancelInput();
+                this.worldMap?.imageCache?.cancelLoads();
+            }
             if (payload.targetUid === INVENTORY_PANE) this.clearItemSelection();
             await manager.closeSubInterface(payload.targetUid);
             return;

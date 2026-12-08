@@ -13,6 +13,7 @@ import { LocModelLoader } from "../../rs/config/loctype/LocModelLoader.js";
 import { loadFloorMaterials } from "../../rs/config/floortype/FloorTypeLoader.js";
 import { SceneBuilder } from "../../rs/scene/SceneBuilder.js";
 import { runWithSparseRetry } from "./SparseRetry.js";
+import { WorldMapTileJob } from "./WorldMapTileJob.js";
 import { NpcPoseJob } from "./NpcPoseJob.js";
 import { GroupCache } from "../../rs/cache/CacheIndex.js";
 import { renderMesh } from "../../rs/model/ModelData.js";
@@ -308,6 +309,8 @@ const mapDataLoader = new SdMapDataLoader();
 const workerState = {actors, readNpcModel, scenePasses: 0,
     get npcAnimLoader() { return npcAnimLoader; }};
 let npcPoses = new NpcPoseJob(workerState);
+let worldMapTiles;
+let worldMapEpoch = 0;
 
 function initWorker(cache, instances, textureIds, configGroups, fetchGroup) {
     transparentTextures = new Set(textureIds);
@@ -346,11 +349,21 @@ function initWorker(cache, instances, textureIds, configGroups, fetchGroup) {
         const defaults = cache[17] && await GraphicsDefaults.load(factory.createIndex(17));
         return SpriteLoader.loadIntoIndexedSprites(factory.createIndex(8), defaults?.mapScenes ?? 317);
     }, textureLoader);
+    worldMapTiles?.dispose();
+    worldMapTiles = cache?.[18] && cache[19] && cache[20] ? new WorldMapTileJob(factory, workerState, worldMapEpoch) : undefined;
     workerState.npcModelLoader = cache ? new NpcModelLoader(modelLoader, factory.getNpcTypeLoader()) : undefined;
 }
 
 export const renderDataWorker = {
     cancelLoad(id) { mapBuilds.get(id)?.abort(); },
+    cancelWorldMapTiles(epoch) {
+        worldMapEpoch = epoch;
+        worldMapTiles?.cancel(epoch);
+    },
+    async loadWorldMapTile(input) {
+        const tile = await worldMapTiles?.load(input);
+        return tile && {result: tile, transfer: [tile.pixels.buffer]};
+    },
     initCache(cache, instances, textureIds, configGroups, fetchGroup) {
         initWorker(cache, instances, textureIds, configGroups, fetchGroup);
     },
@@ -604,8 +617,13 @@ if (typeof self !== "undefined") self.onmessage = async ({data: {id, operation, 
     try {
         let reply;
         switch (operation) {
-            case "initCache": renderDataWorker.initCache(payload.cache, payload.npcInstances, payload.transparentTextureIds, payload.configGroups); break;
+            case "initCache":
+                worldMapEpoch = payload.worldMapEpoch;
+                renderDataWorker.initCache(payload.cache, payload.npcInstances, payload.transparentTextureIds, payload.configGroups);
+                break;
             case "setNpcInstances": renderDataWorker.setNpcInstances(payload); break;
+            case "cancelWorldMapTiles": renderDataWorker.cancelWorldMapTiles(payload); break;
+            case "loadWorldMapTile": reply = await renderDataWorker.loadWorldMapTile(payload); break;
             case "loadNpcPose": reply = await renderDataWorker.loadNpcPose(payload); break;
             case "load": {
                 const controller = new AbortController();
