@@ -65,6 +65,8 @@ from content.combat.spec_attack_registry import (
 )
 from content.combat.specials import eclipse_atlatl as eclipse_special
 from content.combat.specials import tonalztics_of_ralos as division_special
+from content.combat.specials.armadyl_crossbow import ARMADYL_EYE
+from content.combat.specials.zaryte_crossbow import EVOKE
 from content.items.eclipse_atlatl import ATLATL_DARTS
 from content.items.tonalztics_of_ralos import RALOS_IDS
 
@@ -119,6 +121,7 @@ WEAPON_ANIM_OVERRIDES: dict[int, dict] = {
 #                             st, npc, spec, weapon_id, tick) -> bool]
 # Populated after the handler function definitions (bottom of file).
 CUSTOM_HANDLERS: dict[str, object] = {}
+_CROSSBOW_SPECIALS = {"Armadyl Eye": ARMADYL_EYE, "Evoke": EVOKE}
 
 
 # ═══════════════════════════════════════════════════════════════════════
@@ -147,6 +150,12 @@ def try_spec_attack(server, equipment, npc_combat, session, st, npc,
         return None  # weapon has no spec registered
 
     spec, energy = result
+    crossbow = _CROSSBOW_SPECIALS.get(spec.name)
+    if crossbow is not None:
+        if st.cast_spell is not None:
+            return None
+        if not check_ammo(equipment, session, weapon_id, session.worn[WEARPOS_QUIVER]):
+            return False
     if weapon_id in RALOS_IDS and st.cast_spell is not None:
         return None
     if weapon_id in ATLATL_DARTS:
@@ -161,16 +170,25 @@ def try_spec_attack(server, equipment, npc_combat, session, st, npc,
     # ── Disarm spec immediately ──
     # OpenRune PvNCombat.kt:74-76: specialAttackType = None before the
     # spec body runs, even if it fails the energy check.
-    session.varps.set_varp(VARP_SA_ATTACK, 0)
+    if crossbow is None:
+        session.varps.set_varp(VARP_SA_ATTACK, 0)
 
     # ── Energy check ──
     # OpenRune PlayerCommons.kt:143-148
     current = session.varps.get_varp(VARP_SA_ENERGY)
     if current < energy:
+        if crossbow is not None:
+            session.varps.set_varp(VARP_SA_ATTACK, 0)
         _msg(session, "You don't have enough power left.")
         logger.info(f"[{session.username}] spec '{spec.name}' FAILED: "
                     f"energy {current}/{energy}")
         return False
+
+    if crossbow is not None:
+        result = crossbow.attack(equipment, npc_combat, session, st, npc, spec,
+                                 weapon_id, tick, current - energy)
+        session.varps.set_varp(VARP_SA_ATTACK, 0)
+        return result
 
     if weapon_id in ATLATL_DARTS:
         return eclipse_special.attack(server, equipment, npc_combat, session, st,

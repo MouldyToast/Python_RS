@@ -169,7 +169,7 @@ def consume_ammo(session, npc, wearpos, *, equip_ctx=None):
                                          npc.cur_x, npc.cur_z)
 
 
-def spend_quiver_shot(session, npc, wearpos, landing_tick):
+def spend_quiver_shot(session, npc, wearpos, landing_tick=None):
     """CombatFactory.decrementAmmo for registered quiver-fed shots."""
     from api.player_output.output import _send_inv
 
@@ -182,5 +182,10 @@ def spend_quiver_shot(session, npc, wearpos, landing_tick):
     session.worn[wearpos] = item_stack(obj_id, count - 1, meta) if count > 1 else None
     _send_inv(session, INV_WORN, session.worn)
     if roll >= 20:
-        get_ground_objs().schedule_drop(
-            landing_tick, session.username, obj_id, npc.cur_x, npc.cur_z, npc.level, meta)
+        ground = get_ground_objs()
+        if landing_tick is None:
+            ground.spawn_and_send(session, obj_id, 1, npc.cur_x, npc.cur_z,
+                                  level=npc.level, receiver=session.username, meta=meta)
+        else:
+            ground.schedule_drop(landing_tick, session.username, obj_id,
+                                 npc.cur_x, npc.cur_z, npc.level, meta)

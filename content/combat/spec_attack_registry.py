@@ -30,6 +30,9 @@ Install path: content/combat/spec_attack_registry.py
 """
 from dataclasses import dataclass
 
+from content.combat.specials.armadyl_crossbow import ARMADYL_EYE
+from content.combat.specials.zaryte_crossbow import EVOKE
+
 @dataclass(frozen=True)
 class SpecType:
     name: str
@@ -59,7 +62,11 @@ class SpecType:
 SPEC_TYPES: dict[str, SpecType] = {
     "Abyssal Puncture": SpecType(name="Abyssal Puncture", accuracy_mult=1.25, damage_mult=0.85, hit_count=2, effects=("guaranteed_hit",), seq_id=3300, target_spotanim_id=1283),
     "Annihilate": SpecType(name="Annihilate", damage_mult=1.2, effects=("aoe",), seq_id=427),
-    "Armadyl Eye": SpecType(name="Armadyl Eye", accuracy_mult=2.0, effects=("guaranteed_bolt_proc",), seq_id=427, player_spotanim_id=301),
+    "Armadyl Eye": SpecType(
+        name="Armadyl Eye", accuracy_mult=2.0, effects=("double_bolt_proc_chance",),
+        seq_id=ARMADYL_EYE.sequence, projectile_spotanim_id=ARMADYL_EYE.projectile,
+        attack_synth_id=ARMADYL_EYE.sound,
+    ),
     "Backstab": SpecType(name="Backstab", effects=("defence_drain",), seq_id=4198, player_spotanim_id=704),
     "Bear Down": SpecType(name="Bear Down", accuracy_mult=2.0, effects=("damage_over_time", "prevent_run", "stat_drain",), seq_id=9962, player_spotanim_id=2341, target_spotanim_id=2342),
     "Behead": SpecType(name="Behead", effects=("heal", "scaling_stacks",), seq_id=10173, player_spotanim_id=2430),
@@ -84,7 +91,10 @@ SPEC_TYPES: dict[str, SpecType] = {
     "Energy Drain": SpecType(name="Energy Drain", accuracy_mult=1.25, effects=("energy_drain", "stat_drain",), seq_id=1658, player_spotanim_id=341),
     "Entice": SpecType(name="Entice", effects=("team_accuracy_buff",), seq_id=12150, player_spotanim_id=3282, target_spotanim_id=3283),
     "Eviscerate": SpecType(name="Eviscerate", accuracy_mult=1.5, effects=("true_max_hit",), seq_id=11222, player_spotanim_id=2833),
-    "Evoke": SpecType(name="Evoke", accuracy_mult=2.0, effects=("guaranteed_hit", "guaranteed_bolt_proc",), seq_id=9168),
+    "Evoke": SpecType(
+        name="Evoke", accuracy_mult=2.0, effects=("guaranteed_bolt_proc_on_accurate_hit",),
+        seq_id=EVOKE.sequence, projectile_spotanim_id=EVOKE.projectile, attack_synth_id=EVOKE.sound,
+    ),
     "Explosive Shatter": SpecType(name="Explosive Shatter", effects=("instant",), seq_id=13761, player_spotanim_id=3750, target_spotanim_id=3752, projectile_spotanim_id=3751),
     "Favour of the War God": SpecType(name="Favour of the War God", effects=("disable_prayers", "bypass_prayer",), seq_id=6147),
     "Feint": SpecType(name="Feint", damage_mult=1.2, effects=("defence_reduction",), seq_id=7525),

@@ -1048,16 +1048,16 @@ class PvNRangedAccuracy:
 
     # -- roll wrapper --------------------------------------------------------
     def roll_ranged_accuracy(self, session, target, attack_type,
-                             attack_style, special_multiplier=1.0, *, defence_level=None):
+                             attack_style, special_multiplier=1.0, *, defence_level=None, bonuses=None):
         """True if the shot hits — AccuracyFormulae.isSuccessfulHit."""
         hit_chance = self.get_hit_chance(
             session, target, attack_type, attack_style,
-            special_multiplier, defence_level=defence_level)
+            special_multiplier, defence_level=defence_level, bonuses=bonuses)
         return is_successful_hit(hit_chance, self.random)
 
     # -- getHitChance --------------------------------------------------------
     def get_hit_chance(self, session, target, attack_type, attack_style,
-                       special_multiplier=1.0, *, defence_level=None):
+                       special_multiplier=1.0, *, defence_level=None, bonuses=None):
         """PvNRangedAccuracy.getHitChance — full pipeline."""
         npc_def = self._npc_type(target)
         defs = self.npc_combat.get(target.type_id)
@@ -1086,7 +1086,7 @@ class PvNRangedAccuracy:
 
         base_attack_roll = self.compute_attack_roll(
             session, target_magic, target_distance,
-            ranged_attrs, npc_attrs, attack_style)
+            ranged_attrs, npc_attrs, attack_style, bonuses=bonuses)
         attack_roll = int(base_attack_roll * special_multiplier)
 
         amascut_lvl = session.varps.get_varbit(
@@ -1099,10 +1099,11 @@ class PvNRangedAccuracy:
         return calculate_hit_chance(attack_roll, defence_roll)
 
     def compute_attack_roll(self, session, target_magic, target_distance,
-                            ranged_attributes, npc_attributes, attack_style):
+                            ranged_attributes, npc_attributes, attack_style, *, bonuses=None):
         effective = RangedAccuracyOperations.calculate_effective_ranged(
             session, attack_style)
-        bonuses = worn_bonuses(self.equipment, session)
+        if bonuses is None:
+            bonuses = worn_bonuses(self.equipment, session)
         ranged_bonus = bonuses[PARAM_ATTACK_RANGED]
         attack_roll = effective * (ranged_bonus + 64)
         return RangedAccuracyOperations.modify_attack_roll(
@@ -1299,7 +1300,7 @@ class PvNRangedMaxHit:
 
     # -- getMaxHit -----------------------------------------------------------
     def get_max_hit(self, session, target, attack_type, attack_style,
-                    special_multiplier=1.0):
+                    special_multiplier=1.0, *, bonuses=None):
         """PvNRangedMaxHit.getMaxHit — returns the final max hit
         (int) after all modifiers."""
         npc_def = self._npc_type(target)
@@ -1317,7 +1318,7 @@ class PvNRangedMaxHit:
             npc_def, curr_hp, max_hp, slayer_task,
             in_toa=_player_in_toa(session))
 
-        base_max = self.compute_base_max_hit(session, attack_style)
+        base_max = self.compute_base_max_hit(session, attack_style, bonuses=bonuses)
         modified = RangedMaxHitOperations.modify_base_damage(
             base_max, target_magic, ranged_attrs, npc_attrs)
 
@@ -1334,13 +1335,14 @@ class PvNRangedMaxHit:
 
         return modified
 
-    def compute_base_max_hit(self, session, attack_style):
+    def compute_base_max_hit(self, session, attack_style, *, bonuses=None):
         """PlayerRangedMaxHit.calculateBaseDamage — effective ranged
         with damage-side void, times (ranged_strength + 64)."""
         weapon = session.worn[WEARPOS_RIGHTHAND]
         melee_strength = weapon is not None and uses_melee_strength(weapon[0])
         effective = RangedMaxHitOperations.calculate_effective_ranged(
             session, attack_style, STAT_STRENGTH if melee_strength else STAT_RANGED)
-        bonuses = worn_bonuses(self.equipment, session)
+        if bonuses is None:
+            bonuses = worn_bonuses(self.equipment, session)
         strength = bonuses[PARAM_MELEE_STRENGTH if melee_strength else PARAM_RANGED_STRENGTH]
         return (effective * (strength + 64) + 320) // 640

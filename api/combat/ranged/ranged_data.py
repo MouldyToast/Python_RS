@@ -45,8 +45,8 @@ _DRAGON_CROSSBOW_BOLTS = frozenset({
 })
 CROSSBOW_WEAPONS = {
     **dict.fromkeys((837, 767, 11165, 11167), RangedWeapon(_BRONZE_BOLTS, "bolt")),
-    # 33460 inherits the real dragon crossbow's ammo via the LMS item alias.
-    **dict.fromkeys((21902, 28053, 33460, KINGS_BARRAGE),
+    # LMS armadyl, dragon and zaryte copies inherit the original ammo list.
+    **dict.fromkeys((11785, 23611, 21902, 28053, 33460, 26374, 27186, KINGS_BARRAGE),
                     RangedWeapon(_DRAGON_CROSSBOW_BOLTS, "bolt")),
 }
 

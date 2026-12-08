@@ -50,7 +50,7 @@ def _clear_mind(npc_defs):
 
 
 def roll_bolt_effect(equipment, npc_defs, session, npc, weapon_id, ammo_id,
-                     max_hit, accurate, damage, chance_multiplier):
+                     max_hit, accurate, damage, chance_multiplier, *, guaranteed_on_accuracy=False):
     """Roll after base damage and before the target's HP cap."""
     unchanged = BoltHit(damage)
     if chance_multiplier == 0:
@@ -62,10 +62,11 @@ def roll_bolt_effect(equipment, npc_defs, session, npc, weapon_id, ammo_id,
     chance = bolt["chance"]["npc"] * chance_multiplier
     if not chance:
         return unchanged
-    if session.varps.get_varbit(_KANDARIN_HARD_COMPLETE) == 1:
-        chance *= 1.1
-    if random.random() >= chance:
-        return unchanged
+    if not (guaranteed_on_accuracy and accurate):
+        if session.varps.get_varbit(_KANDARIN_HARD_COMPLETE) == 1:
+            chance *= 1.1
+        if random.random() >= chance:
+            return unchanged
 
     effect = bolt["effect"]
     zaryte = weapon_id in _ZARYTE_CROSSBOWS
