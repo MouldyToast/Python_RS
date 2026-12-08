@@ -486,6 +486,7 @@ class PlayerLoginProcess:
         loaded_save = None
         if self.account_loader is not None:
             loaded_save = self.account_loader.load(session.username)
+        session.login_is_new = loaded_save is None
         if loaded_save is not None:
             login_x = loaded_save.get("cur_x", 3222)
             login_z = loaded_save.get("cur_z", 3218)

@@ -265,6 +265,13 @@ class PlayerInputProcess:
 
     def _handle_if_button(self, session, interface_id, component_id, op, sub=-1):
         """Route interface button clicks via the event bus."""
+        from content.interfaces import welcome_screen
+
+        if interface_id == welcome_screen.ROOT:
+            if not welcome_screen.play(session, component_id, op, sub):
+                return
+            component_id = welcome_screen.PLAY
+            self.bus.publish_unbound("gameframe_ready", session=session)
         packed = (interface_id << 16) | component_id
         self.bus.publish("if_button", packed,
                          session=session, op=op, sub=sub)

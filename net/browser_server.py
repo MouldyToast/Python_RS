@@ -24,6 +24,7 @@ from websockets.http11 import Response
 
 from api.combat.combat_commons.bas_anim_data import resolve_bas
 from config import CURRENT_REVISION, RSPROX_HOME
+from content.interfaces import welcome_screen
 from engine.game.inv import INV_INVENTORY
 from engine.game.zone_updates import zone_key
 from net.worldentity_info import tracked_world_views
@@ -69,6 +70,19 @@ ASSETS = {
     "/rs/cs2/handlers/index.js": ("rs/cs2/handlers/index.js", "text/javascript; charset=utf-8"),
     "/rs/cs2/Script.js": ("rs/cs2/Script.js", "text/javascript; charset=utf-8"),
     "/game/widgets/WidgetTransmitProcessor.js": ("game/widgets/WidgetTransmitProcessor.js", "text/javascript; charset=utf-8"),
+    "/game/widgets/WidgetActionRouter.js": ("game/widgets/WidgetActionRouter.js", "text/javascript; charset=utf-8"),
+    "/game/widgets/WidgetInputController.js": ("game/widgets/WidgetInputController.js", "text/javascript; charset=utf-8"),
+    "/game/widgets/input/widgetClickInput.js": ("game/widgets/input/widgetClickInput.js", "text/javascript; charset=utf-8"),
+    "/game/widgets/input/widgetShortcutInput.js": ("game/widgets/input/widgetShortcutInput.js", "text/javascript; charset=utf-8"),
+    "/network/serverConnection/outgoing/widgets.js": ("network/serverConnection/outgoing/widgets.js", "text/javascript; charset=utf-8"),
+    "/render/render/frame/render.js": ("render/render/frame/render.js", "text/javascript; charset=utf-8"),
+    "/ui/devoverlay/WidgetsOverlay.js": ("ui/devoverlay/WidgetsOverlay.js", "text/javascript; charset=utf-8"),
+    "/ui/model/Model2DRenderer.js": ("ui/model/Model2DRenderer.js", "text/javascript; charset=utf-8"),
+    "/widgets/components/TextRenderer.js": ("widgets/components/TextRenderer.js", "text/javascript; charset=utf-8"),
+    "/widgets/gl/renderer.js": ("widgets/gl/renderer.js", "text/javascript; charset=utf-8"),
+    "/widgets/gl/texture-cache.js": ("widgets/gl/texture-cache.js", "text/javascript; charset=utf-8"),
+    "/widgets/gl/widgetsGl/renderWidgetTree.js": ("widgets/gl/widgetsGl/renderWidgetTree.js", "text/javascript; charset=utf-8"),
+    "/widgets/gl/widgetsOverlayFactory.js": ("widgets/gl/widgetsOverlayFactory.js", "text/javascript; charset=utf-8"),
     "/widgets/WidgetItemModel.js": ("widgets/WidgetItemModel.js", "text/javascript; charset=utf-8"),
     "/widgets/WidgetLoader.js": ("widgets/WidgetLoader.js", "text/javascript; charset=utf-8"),
     "/widgets/WidgetManager.js": ("widgets/WidgetManager.js", "text/javascript; charset=utf-8"),
@@ -500,6 +514,9 @@ async def relay_ticks(ws, native, session=None, game=None, selectors=None, previ
             })
         if opcode == ServerProt.SERVER_TICK_END[0]:
             tick += 1
+            if tick == 1 and getattr(session, "browser_welcome_pending", False):
+                # The initial native root, mounts and account vars precede this tick.
+                welcome_screen.show_welcome_screen(session)
             data = {"tick": tick}
             if server_packets:
                 data["serverPackets"] = server_packets
@@ -579,7 +596,7 @@ async def authenticate(ws, upstream_port, modulus):
     if not password or not password.isprintable():
         raise ValueError("Enter a valid password.")
     native = await NativeClientR243.connect("127.0.0.1", upstream_port, modulus, username, password)
-    return native, username, message.get("hasNpcArchive") is True
+    return native, username, message.get("hasNpcArchive") is True, message.get("mobile") is True
 
 
 async def relay_input(ws, native, session, game):
@@ -591,6 +608,14 @@ async def relay_input(ws, native, session, game):
         except ValueError:
             continue
         if not isinstance(message, dict):
+            continue
+        if welcome_screen.awaiting_play(session):
+            if message.get("type") == "widget_action":
+                uid, op = message.get("uid"), message.get("op")
+                if (type(uid) is int and type(op) is int and op == 1
+                        and uid in ((welcome_screen.ROOT << 16) | child for child in
+                                    (welcome_screen.PLAY, welcome_screen.ESCAPE, welcome_screen.BANNER))):
+                    await native.if_buttonx(uid, op)
             continue
         if message.get("type") == "walk":
             x, z = message.get("x"), message.get("z")
@@ -617,7 +642,7 @@ async def handle_browser(ws, upstream_port, modulus, game=None, selectors=None):
     try:
         await send(ws, "welcome", protocol=1, revision=CURRENT_REVISION)
         try:
-            native, username, has_npc_archive = await authenticate(ws, upstream_port, modulus)
+            native, username, has_npc_archive, mobile = await authenticate(ws, upstream_port, modulus)
             x, z, level = await asyncio.wait_for(native.initial_position(), 10)
         except LoginRejected as exc:
             await send(ws, "login_error", message=LOGIN_ERRORS.get(exc.code, f"Game login failed ({exc.code})."))
@@ -637,8 +662,11 @@ async def handle_browser(ws, upstream_port, modulus, game=None, selectors=None):
         initial_vars = scenery_vars(session.varps, selectors) if session is not None and selectors is not None else None
         position = (browser_player_position(session, monotonic(), game) if session is not None
                     else {"x": x, "z": z, "level": level})
+        show_welcome = welcome_screen.should_show(session, position, mobile)
+        if show_welcome:
+            session.browser_welcome_pending = True
         await send(ws, "login_ok", username=username, position=position,
-                   walking=session is not None, sceneryVars=initial_vars)
+                   walking=session is not None, sceneryVars=initial_vars, welcomeScreen=show_welcome)
         tasks = {asyncio.create_task(relay_ticks(
                      ws, native, session, game, selectors, initial_vars, has_npc_archive=has_npc_archive)),
                  asyncio.create_task(relay_input(ws, native, session, game))}

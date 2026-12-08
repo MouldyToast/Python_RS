@@ -1,3 +1,5 @@
+import { isMobileMode } from "../../common/utils/DeviceUtil.js";
+
 export function sendLogin({ username, password }, { onMessage, onStatus, onClose, hasNpcArchive }) {
     const endpoint = new URL("/game", window.location.href);
     endpoint.protocol = endpoint.protocol === "https:" ? "wss:" : "ws:";
@@ -14,7 +16,7 @@ export function sendLogin({ username, password }, { onMessage, onStatus, onClose
                     socket.close();
                     return;
                 }
-                socket.send(JSON.stringify({ type: "login", username, password, hasNpcArchive }));
+                socket.send(JSON.stringify({ type: "login", username, password, hasNpcArchive, mobile: isMobileMode }));
                 password = "";
                 onStatus("Signing in…");
                 break;

@@ -1,4 +1,4 @@
-import { OsrsClient } from "./game/OsrsClient.js";
+import { OsrsClient, WELCOME_SCREEN_GROUP_ID } from "./game/OsrsClient.js";
 import { WebGLOsrsRenderer } from "./render/WebGLOsrsRenderer.js";
 import { GameContainer } from "./game/GameContainer.js";
 import { GameState } from "./game/login/GameState.js";
@@ -8,6 +8,8 @@ import { createLoginRenderer } from "./game/login/LoginRenderer.js";
 import { saveRememberedUsername } from "./game/login/LoginState.js";
 import { sendLogin } from "./network/serverConnection/login.js";
 import { notifyTick } from "./network/serverConnection/timing.js";
+import { createWidgetsOverlay } from "./widgets/gl/widgetsOverlayFactory.js";
+import { WidgetInputController } from "./game/widgets/WidgetInputController.js";
 
 const session = document.querySelector("#session");
 const renderer = new WebGLOsrsRenderer();
@@ -20,6 +22,8 @@ const osrsClient = new OsrsClient(undefined, {
         width: canvas.clientWidth || window.innerWidth,
         height: canvas.clientHeight || window.innerHeight,
     }),
+    onWidgetRootChanged: showWidgetRoot,
+    onWidgetRender: () => widgetsOverlay?.requestRender(),
 });
 GameContainer(document.querySelector(".game-container-root"), osrsClient, renderer);
 
@@ -36,6 +40,11 @@ let sceneryVars = {};
 let walking = false;
 let enteringScene;
 let sceneFailure;
+let clientManifest;
+let widgetsOverlay;
+let welcomePending = false;
+let welcomeShown = false;
+let worldReady = false;
 
 function returnToStart() {
     returnToTitle = true;
@@ -55,7 +64,8 @@ const clientLoading = document.querySelector("#client-loading");
 async function prepareClient() {
     osrsClient.stateMachine.transition(GameState.LOADING);
     try {
-        await osrsClient.runPhasedLoading(await manifestRequest, login);
+        clientManifest = await manifestRequest;
+        await osrsClient.runPhasedLoading(clientManifest, login);
         startupAssets = await prepareSceneClient(renderer, (step, message) => {
             loadingProgress.value = step;
             loadingStatus.textContent = message;
@@ -75,7 +85,7 @@ void prepareClient();
 async function enterWhenReady() {
     const scene = currentScene;
     const socket = connection;
-    if (!session.hidden || !scene || enteringScene === scene) return;
+    if (worldReady || !scene || enteringScene === scene) return;
     enteringScene = scene;
     const ready = await scene.waitForInitialWorld();
     if (connection !== socket || currentScene !== scene || socket.readyState !== WebSocket.OPEN) return;
@@ -84,10 +94,47 @@ async function enterWhenReady() {
         socket.close();
         return;
     }
+    worldReady = true;
+    presentWorldIfReady();
+}
+
+function presentWorldIfReady() {
+    if (!worldReady || welcomePending) return;
     login.hide();
     session.hidden = false;
     osrsClient.stateMachine.transition(GameState.LOGGED_IN);
     canvas.focus();
+}
+
+function showWidgetRoot(groupId) {
+    if (groupId === WELCOME_SCREEN_GROUP_ID) {
+        if (!widgetsOverlay) {
+            try {
+                widgetsOverlay = createWidgetsOverlay(session.querySelector(".game-canvas-stage"), osrsClient, clientManifest);
+                new WidgetInputController(osrsClient, widgetsOverlay, () => connection);
+            } catch (error) {
+                sceneFailure = `Could not open the welcome screen. ${error.message}`;
+                connection?.close();
+                return;
+            }
+        }
+        welcomeShown = true;
+        renderer.worldImageMasked = true;
+        login.hide();
+        session.hidden = false;
+        widgetsOverlay.setVisible(true);
+        return;
+    }
+    if (!welcomeShown) return;
+    welcomeShown = welcomePending = false;
+    widgetsOverlay.setVisible(false);
+    renderer.worldImageMasked = false;
+    currentScene?.requestEffectDraw();
+    if (!worldReady) {
+        session.hidden = true;
+        login.show("connecting", "Entering the world…");
+    }
+    presentWorldIfReady();
 }
 
 function positionKey({ x, z, level }) {
@@ -132,7 +179,7 @@ async function showPosition(next, receivedAt = performance.now()) {
 }
 
 canvas.addEventListener("click", (event) => {
-    if (session.hidden || !walking || connection?.readyState !== WebSocket.OPEN) return;
+    if (session.hidden || welcomePending || !walking || connection?.readyState !== WebSocket.OPEN) return;
     const tile = currentScene?.tileAt(event.clientX, event.clientY);
     if (tile) connection.send(JSON.stringify({ type: "walk", ...tile, ctrl: event.ctrlKey }));
 });
@@ -167,6 +214,8 @@ function handleGameMessage(message, remember) {
             osrsClient.npcEcs.npcTypeLoader = startupAssets?.npcTypeLoader;
             saveRememberedUsername(message.username, remember);
             walking = message.walking === true;
+            welcomePending = message.welcomeScreen === true;
+            renderer.worldImageMasked = welcomePending;
             sceneryVars = message.sceneryVars ?? {};
             login.setStatus("Entering the world…");
             currentPosition = message.position;
@@ -219,8 +268,11 @@ function closeSession(socket, failure) {
     if (connection !== socket) return;
     osrsClient.soundEffectSystem?.clear();
     osrsClient.resetWidgetSession();
+    widgetsOverlay?.setVisible(false);
+    renderer.worldImageMasked = false;
+    welcomeShown = welcomePending = worldReady = false;
     connection = undefined;
-    const wasPlaying = !session.hidden;
+    const wasPlaying = osrsClient.stateMachine.getState() === GameState.LOGGED_IN;
     pendingScene?.abort();
     pendingScene = undefined;
     osrsClient.setRenderer(undefined);

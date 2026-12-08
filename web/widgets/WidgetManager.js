@@ -82,6 +82,7 @@ export class WidgetManager {
         if (!this.root || width <= 0 || height <= 0) return;
         if (this.root.initialized) this.layoutRoot();
         else this.initializeRoot();
+        this.invalidateWidgetRender();
     }
 
     layoutRoot() {

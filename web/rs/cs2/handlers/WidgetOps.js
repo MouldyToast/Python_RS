@@ -13,7 +13,8 @@ const getWidgetFromStack = ctx => ctx.widgetManager.getWidgetByUid(ctx.popInt())
 
 function setPosition(ctx, widget) {
     const [rawX, rawY, xPositionMode, yPositionMode] = ctx.takeInts(4);
-    if (widget) {
+    if (widget && (widget.rawX !== rawX || widget.rawY !== rawY ||
+        widget.xPositionMode !== xPositionMode || widget.yPositionMode !== yPositionMode)) {
         Object.assign(widget, {rawX, rawY, xPositionMode, yPositionMode});
         ctx.widgetManager.invalidateWidgetLayout(widget);
     }
@@ -21,7 +22,8 @@ function setPosition(ctx, widget) {
 
 function setSize(ctx, widget) {
     const [rawWidth, rawHeight, widthMode, heightMode] = ctx.takeInts(4);
-    if (widget) {
+    if (widget && (widget.rawWidth !== rawWidth || widget.rawHeight !== rawHeight ||
+        widget.widthMode !== widthMode || widget.heightMode !== heightMode)) {
         Object.assign(widget, {rawWidth, rawHeight, widthMode, heightMode});
         ctx.widgetManager.invalidateWidgetLayout(widget);
     }

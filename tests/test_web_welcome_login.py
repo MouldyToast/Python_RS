@@ -1,0 +1,138 @@
+"""Exercise welcome login through the real WebGL and native revision-243 servers."""
+import asyncio
+import base64
+from io import BytesIO
+import json
+import logging
+import os
+from pathlib import Path
+import socket
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+
+@unittest.skipUnless(os.environ.get("PYTHON_RS_CACHE_2777"), "Set PYTHON_RS_CACHE_2777 to run the cache-backed test")
+class WelcomeLoginTests(unittest.TestCase):
+    def test_live_login_play_escape_and_bypasses(self):
+        asyncio.run(self.verify_login())
+
+    async def verify_login(self):
+        from PIL import Image
+        from playwright.async_api import async_playwright
+
+        import config
+        from content.grand_exchange import ge_price_manager
+        from game_server import OsrsServer
+        from net.browser_server import serve_browser
+        from net.crypto import get_modulus_hex
+
+        cache = Path(os.environ["PYTHON_RS_CACHE_2777"])
+        logger = logging.getLogger("websockets.server")
+        self.addCleanup(logger.setLevel, logger.level)
+        logger.setLevel(logging.CRITICAL)
+        with TemporaryDirectory(prefix="pythonrs-welcome-") as directory:
+            temp = Path(directory)
+            with patch.object(config, "SAVES_DIR", temp / "players"), patch.object(
+                ge_price_manager, "PRICE_FILE", str(temp / "ge_prices.json"),
+            ):
+                server = OsrsServer(cache, host="127.0.0.1", port=0, rsa_key_path=temp / "rsa.pem")
+                await server.start()
+                try:
+                    native_port = server._server.sockets[0].getsockname()[1]
+                    browser_port = self.local_port()
+                    async with serve_browser(
+                        browser_port, native_port, int(get_modulus_hex(server.rsa_key), 16),
+                        game=server.game, cache_dir=cache,
+                    ), async_playwright() as playwright:
+                        browser = await playwright.chromium.launch(
+                            executable_path=os.environ.get("PYTHON_RS_CHROMIUM"),
+                            args=["--no-sandbox", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
+                        )
+                        try:
+                            page, trace = await self.login(browser, browser_port)
+                            await page.locator("#session:not([hidden])").wait_for(timeout=60000)
+                            self.assertFalse(trace["welcome"])
+                            self.assertNotIn(378, trace["roots"])
+                            await self.disconnect(page, server)
+
+                            for action, child in (("play", 72), ("escape", 3)):
+                                page, trace = await self.login(browser, browser_port)
+                                overlay = page.locator("canvas.widget-overlay[data-root='378']:not([hidden])")
+                                await overlay.wait_for(timeout=60000)
+                                self.assertTrue(trace["welcome"])
+                                self.assertEqual(trace["roots"][:2], [161, 378])
+                                if action == "play":
+                                    for _ in range(20):
+                                        pixels = Image.open(BytesIO(await page.screenshot(timeout=5000))).convert("RGB")
+                                        r, g, b = pixels.getpixel((590, 357))
+                                        if r > g + 12 and r > b + 12:
+                                            break
+                                        await asyncio.sleep(0.1)
+                                    self.assertEqual(pixels.getpixel((8, 550)), (0, 0, 0))
+                                    # The cache's red Play button is drawn over the masked world.
+                                    self.assertGreater(r, g + 12)
+                                    self.assertGreater(r, b + 12)
+                                    await overlay.click(position={"x": 500, "y": 330}, click_count=2)
+                                else:
+                                    await page.keyboard.press("Escape")
+                                await overlay.wait_for(state="hidden", timeout=20000)
+                                await page.locator("#session:not([hidden])").wait_for(timeout=60000)
+                                self.assertEqual(trace["roots"], [161, 378, 161])
+                                self.assertEqual(trace["actions"], [child])
+                                await self.disconnect(page, server)
+
+                            page, trace = await self.login(browser, browser_port, mobile=True)
+                            await page.locator("#session:not([hidden])").wait_for(timeout=60000)
+                            self.assertFalse(trace["welcome"])
+                            self.assertNotIn(378, trace["roots"])
+                            await self.disconnect(page, server)
+                        finally:
+                            await browser.close()
+                finally:
+                    await server.stop()
+
+    @staticmethod
+    def local_port():
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            return listener.getsockname()[1]
+
+    async def disconnect(self, page, server):
+        await page.close()
+        for _ in range(40):
+            if not server.game._players:
+                return
+            await asyncio.sleep(0.2)
+        self.fail("Browser account did not disconnect")
+
+    @staticmethod
+    async def login(browser, port, *, mobile=False):
+        page = await browser.new_page(viewport={"width": 1000, "height": 640})
+        trace = {"roots": [], "actions": []}
+
+        def received(payload):
+            message = json.loads(payload)
+            if message["type"] == "login_ok":
+                trace["welcome"] = message["welcomeScreen"]
+            for packet in message.get("serverPackets", []):
+                if packet.get("type") == "if_open_top":
+                    low, high = base64.b64decode(packet["bytes"])
+                    trace["roots"].append((high << 8) | ((low - 128) & 255))
+
+        def sent(payload):
+            message = json.loads(payload)
+            if message["type"] == "widget_action":
+                trace["actions"].append(message["uid"] & 65535)
+
+        def watch_connection(connection):
+            connection.on("framereceived", received)
+            connection.on("framesent", sent)
+
+        page.on("websocket", watch_connection)
+        await page.goto(f"http://127.0.0.1:{port}/" + ("?mobile=1" if mobile else ""))
+        await page.locator("#play").click(timeout=60000)
+        await page.locator("#username").fill("welcome test")
+        await page.locator("#password").fill("local-test-1234")
+        await page.locator("#login-form button[type=submit]").click()
+        return page, trace

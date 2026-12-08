@@ -30,7 +30,7 @@ import { VarManager } from "../rs/config/vartype/VarManager.js";
 import { WidgetTransmitProcessor } from "./widgets/WidgetTransmitProcessor.js";
 
 const spawnDirection = [6, 5, 3, 0, 1, 2, 4, 7];
-const WELCOME_SCREEN_GROUP_ID = 378;
+export const WELCOME_SCREEN_GROUP_ID = 378;
 const WELCOME_BANNER_SCRIPT = 1207;
 const CLIENT_TICK_MS = 20;
 
@@ -43,9 +43,11 @@ async function loadGroup(index, id) {
 }
 
 export class OsrsClient {
-    constructor(npcEcs = new NpcEcs(), { startRuneLite = false, getWidgetViewport } = {}) {
+    constructor(npcEcs = new NpcEcs(), { startRuneLite = false, getWidgetViewport, onWidgetRootChanged, onWidgetRender } = {}) {
         this.stateMachine = new GameStateMachine();
         this.getWidgetViewport = getWidgetViewport;
+        this.onWidgetRootChanged = onWidgetRootChanged;
+        this.onWidgetRender = onWidgetRender;
         this.resetSession(npcEcs);
         if (startRuneLite) {
             this.sidebar = new SidebarStore(createBrowserSidebarPersistence("osrs.sidebar.v1"));
@@ -199,8 +201,15 @@ export class OsrsClient {
 
     enqueueWidgetWork(work) {
         const session = this.cs2Session;
-        const pending = this.widgetPacketQueue.then(() => {
-            if (session === this.cs2Session) return work();
+        const pending = this.widgetPacketQueue.then(async () => {
+            if (session !== this.cs2Session) return;
+            const root = this.widgetManager?.root;
+            const version = root?.renderVersion;
+            const result = await work();
+            const updated = this.widgetManager?.root;
+            if (session === this.cs2Session && updated &&
+                (root !== updated || version !== updated.renderVersion)) this.onWidgetRender?.();
+            return result;
         });
         this.widgetPacketQueue = pending.catch(error => {
             if (session === this.cs2Session) console.warn("Widget update failed", error);
@@ -217,6 +226,7 @@ export class OsrsClient {
             // The browser widget runtime currently supports the welcome root.
             if (payload.groupId !== WELCOME_SCREEN_GROUP_ID) {
                 manager.clear();
+                this.onWidgetRootChanged?.(payload.groupId);
                 return;
             }
             const size = this.getWidgetViewport?.();
@@ -224,7 +234,10 @@ export class OsrsClient {
             const root = await manager.setRootInterface(payload.groupId);
             if (!root) return;
             await this.widgetTransmitProcessor.triggerInitialVarTransmitForGroup(payload.groupId);
-            if (root === manager.root) this.startClientTickLoop();
+            if (root === manager.root) {
+                this.onWidgetRootChanged?.(payload.groupId);
+                this.startClientTickLoop();
+            }
             return;
         }
         if (manager.root?.groupId !== WELCOME_SCREEN_GROUP_ID) return;

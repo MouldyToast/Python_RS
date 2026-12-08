@@ -2,13 +2,13 @@
 
 Use revision 243 and cache 2777. The pinned reference is [TSPS 50f1ef12f](https://github.com/RSPSApp/tsps/tree/50f1ef12fb128611b8d75fec26337095021cef22). Browser startup creates the widgets and CS2 loaders through `OsrsClient.initCache`. Interface and script groups and the VM's config definitions use the binary cache transport.
 
-## Call chain and remaining work
+## Call chain
 
 | Operation | Pinned TSPS callers and owners | Python_RS integration |
 | --- | --- | --- |
-| Bootstrap and welcome root | `server/src/main/typescript/elvarg/net/NetworkBuilder.ts` emits login and calls `sendPlayerBootstrap`. `server/plugins/interface/WelcomeScreen.plugin.js` queues `showWelcomeScreen`, sends root 378, then the Play flag, message of the week, banner flag and script 1207. The plugin bypasses new accounts, bots, mobile and Wilderness logins. | Add the browser-session welcome sequence after the synchronous bootstrap in `engine/process/player_login_process.py` using the existing server API and the active `python -m web` transport. Carry status and mounts from the gameframe bootstrap into the root transition. |
-| Present and interact | `client/widgets/gl/widgetsOverlayFactory.ts:createWidgetsOverlay` wires the manager to `client/ui/devoverlay/WidgetsOverlay.ts`. `client/render/render/frame/render.ts` clears the presented world image for root 378 and continues applying map data. `client/game/widgets/WidgetInputController.ts` uses `input/widgetClickInput.ts` and `input/widgetShortcutInput.ts`, which call the common widget action routing in `OsrsClient` and `WidgetActionRouter.ts`. | Add the separate widget pass and frame mask under the matching paths. Keep `app.js` scene preparation and `MapManager` readiness independent from the root lifetime. Port the widget action sender under `web/network/serverConnection/outgoing/widgets.js`. |
-| Restore | `NetworkBuilder.ts` emits `player:widget-action` before dispatch. `WelcomeScreen.escape` converts the Escape component operation to Play; `play` consumes visibility, sends `encodeGameframeBootstrap`, then emits `gameframe:ready`. | Route through `engine/process/player_input_process.py:_handle_if_button` and the existing event bus after current-root and option validation. Replay the normal gameframe bootstrap for Play and Escape, preserving the existing scene build. |
+| Bootstrap and welcome root | `NetworkBuilder.ts` sends the normal bootstrap before `WelcomeScreen.plugin.js` opens root 378, sets the Play flag and message of the week, then sets the banner flag and runs script 1207. | `net/browser_server.py` schedules `content/interfaces/welcome_screen.py` at the first native tick boundary. New accounts and mobile or geographical Wilderness logins bypass the sequence. Native logins use their existing bootstrap. |
+| Present and interact | `widgetsOverlayFactory.ts` wires `WidgetsOverlay.ts` to the tree renderer. The frame renderer clears the world image for root 378 as scene work continues. The click and shortcut handlers share `WidgetActionRouter.ts`. | The matching JavaScript modules draw root 378 in a separate WebGL pass and apply cache-defined Escape bindings and hit rectangles. The scene's final color is masked under the overlay while the normal readiness wait continues. |
+| Restore | `WelcomeScreen.escape` converts Escape into Play. The Play handler consumes visibility, restores the gameframe bootstrap and emits `gameframe:ready`. | The bridge sends a revision-243 `IF_BUTTONX`. `player_input_process.py` validates the welcome action, restores the root and existing mounts once, and publishes Play for either component. The client reveals the ready scene on the gameframe root packet. |
 
 ### Revision 243 packet boundary
 
@@ -35,6 +35,8 @@ Use revision 243 and cache 2777. The pinned reference is [TSPS 50f1ef12f](https:
 
 The active browser relay preserves native packet order. `ServerBinaryDecoder.js` decodes root, text, flags, script arguments and varps. `OsrsClient` queues those updates through the asynchronous root and script loads while world packets continue independently. Its root-open path runs initial varp callbacks and starts the 20 ms timer and transmit passes. The Chromium test delays the root load and checks that following updates apply after opening. Also covered are initial varps, script and timer cancellation on reset, and the non-widget gameframe root transition. Widget execution through packets currently targets group 378 and its banner script.
 
-## Acceptance
+## Live verification
 
-Verify desktop first and returning logins, reference bypasses, immediate and delayed Play, Escape, repeated clicks, disconnect and reconnect. In Chromium verify that root 378 stays visible and interactive while the world image is masked and map work progresses. Confirm the gameframe arrives through the same action path for both Play and Escape and reuses the prepared scene.
+`tests/test_web_welcome_login.py` boots the real native and browser servers with isolated saves. With cache 2777 it checks first-login and mobile bypass, a returning desktop login, a painted cache Play button on a black world frame, duplicate click suppression, Escape, and the native root sequence `161 → 378 → 161` after both actions.
+
+The widget port covers the IF3 draw types used by the welcome group. Widget model previews handle the welcome group's untextured models. The ordinary gameframe continues through the existing browser world and sidebar UI. The banner uses cache sprite 1104 and its Play operation.

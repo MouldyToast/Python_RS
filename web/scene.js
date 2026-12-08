@@ -1,5 +1,6 @@
 import { OsrsClient } from "./game/OsrsClient.js";
 import { loadInstanceScene, clearInstance } from "./render/render/instance.js";
+import { maskWorldImage } from "./render/render/frame/render.js";
 import { NpcInstanceFlushController } from "./game/npc/NpcInstanceFlushController.js";
 import { usesNpcPriorityPass, getNpcPriorityGeometry, getPainterIndices, drawNpcPriorityPass } from "./render/npc/NpcPriorityPass.js";
 import { isMapWithinRenderDistance } from "./render/render/draw2.js";
@@ -1334,6 +1335,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             gl.disable(gl.BLEND);
         }
         combatOverlay.flush(program, canvas.width, canvas.height);
+        if (renderer.worldImageMasked) maskWorldImage(gl);
         return { animatedTextureVisible, interpolatingNpc, nextSceneryFrame };
     }
 
