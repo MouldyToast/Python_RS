@@ -2,6 +2,7 @@ import { BitStream } from "../../game/sync/BitStream.js";
 import { deriveRegionsFromTemplates } from "../../common/instance/InstanceTypes.js";
 
 export function decodeServerPacket(type, bytes) {
+    if (type === "projectile") return { type, payload: decodeProjectile(bytes) };
     const reader = new BitStream(bytes);
     const readZoneX = () => (reader.byte() << 8) | ((reader.byte() - 128) & 255);
     if (type === "rebuild_normal") {
@@ -23,4 +24,34 @@ export function decodeServerPacket(type, bytes) {
         Array.from({ length: 4 }, () => reader.signed(32)));
     const mapRegions = deriveRegionsFromTemplates(templateChunks);
     return { type, payload: { regionX, regionY, forceReload, templateChunks, xteaKeys, mapRegions } };
+}
+
+function decodeProjectile(bytes) {
+    if (bytes.length !== 27) throw new RangeError("Invalid rev 243 PROJANIM_SPECIFIC_V4 length");
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const unadd = index => (bytes[index] - 128) & 255;
+    const altShort = index => (bytes[index + 1] << 8) | unadd(index);
+    const actor = raw => raw === 0 ? undefined : {
+        kind: raw & 0x800000 ? "player" : "npc",
+        serverId: raw & 0x800000 ? 0xffffff - raw : raw - 1,
+    };
+    const endpoint = (coordinate, actorRef) => ({
+        tileX: (coordinate >>> 14) & 0x3fff,
+        tileY: coordinate & 0x3fff,
+        plane: coordinate >>> 28,
+        actor: actorRef,
+    });
+    return {
+        projectileId: altShort(14),
+        source: endpoint(view.getUint32(4),
+            actor(bytes[18] | (bytes[19] << 8) | (bytes[20] << 16))),
+        target: endpoint(view.getUint32(0, true),
+            actor((bytes[9] << 16) | bytes[10] | (bytes[11] << 8))),
+        sourceHeight: altShort(16),
+        endHeight: altShort(23),
+        slope: unadd(8),
+        startPos: (bytes[25] << 8) | unadd(26),
+        startCycleOffset: view.getUint16(12),
+        endCycleOffset: altShort(21),
+    };
 }

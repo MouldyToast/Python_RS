@@ -10,6 +10,8 @@ import { initTextures } from "./render/render/textures/setup.js";
 import { resolveUnbatchedNpcGeometry } from "./render/render/anim/npc2.js";
 import { createPlayerDrawBatch } from "./render/player/PlayerDrawBatch.js";
 import { createPlayerRenderer } from "./render/player/PlayerRenderer.js";
+import { ProjectileRenderer } from "./render/projectiles/ProjectileRenderer.js";
+import { ProjectileManager } from "./render/projectiles/ProjectileManager.js";
 import { createPlayerPoseTexture } from "./render/player/PlayerPoseTexture.js";
 import { sampleActorStandingHeightForWorldTile } from "./game/scene/BridgeHeightSampler.js";
 import { footprintHalf, npcFootprint, playerFootprint } from "./game/scene/ActorFootprint.js";
@@ -55,6 +57,7 @@ uniform mat4 viewProjection;
 uniform vec3 offset;
 uniform int locGroundLayer;
 uniform vec2 facing;
+uniform vec2 projectilePitch;
 uniform highp sampler2D playerPoseTexture;
 uniform int playerPoseRow;
 uniform bool playerInstanced;
@@ -98,6 +101,8 @@ void main() {
     uint plane = playerInstanced ? uint(playerGrounding.x) : actorPlane;
     float footprint = playerInstanced ? playerGrounding.y : actorFootprintHalf;
     float elevation = playerInstanced ? playerGrounding.z : actorElevation;
+    position.yz = mat2(projectilePitch.x, projectilePitch.y,
+                       -projectilePitch.y, projectilePitch.x) * position.yz;
     vec3 oriented = vec3(position.x * actorFacing.x - position.z * actorFacing.y, position.y,
                          position.x * actorFacing.y + position.z * actorFacing.x);
     // Three priority bits followed by eight transparency bits fit within
@@ -734,6 +739,8 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
     const locGroundLayer = gl.getUniformLocation(program, "locGroundLayer");
     const offsetUniform = gl.getUniformLocation(program, "offset");
     const facingUniform = gl.getUniformLocation(program, "facing");
+    const projectilePitchUniform = gl.getUniformLocation(program, "projectilePitch");
+    gl.uniform2f(projectilePitchUniform, 1, 0);
     const playerPoseRowUniform = gl.getUniformLocation(program, "playerPoseRow");
     const poseTexture = createPlayerPoseTexture(gl, gl.getUniformLocation(program, "playerPoseTexture"));
     const playerDrawBatch = createPlayerDrawBatch(gl, program);
@@ -801,6 +808,11 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         transparentTextures: new Set(clientManifest.transparentTextureIds),
         assignMaterial, uploadMaterials, poseTexture, scheduleDraw, getResidentNpcMovement: npcPoses.getResident,
     });
+    const projectileManager = clientState?.projectileManager ?? new ProjectileManager();
+    const projectileRenderer = new ProjectileRenderer(worker, signal, textureSize,
+        new Set(clientManifest.transparentTextureIds),
+        { assign: assignMaterial, upload: uploadMaterials, layers },
+        geometry => uploadHost.createBuffer(geometry), releaseBuffer, scheduleDraw);
 
     function placeActor(offset, heading, planes, first, second = first) {
         if (planes && !actorInFrustum(planes, offset, actorBufferBounds.get(first),
@@ -1069,15 +1081,15 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         }
     }
 
-    function groundY(x, z, halfSize) {
+    function groundY(x, z, halfSize, plane = level) {
         const tileX = Math.floor(x + 0.5), tileZ = Math.floor(z + 0.5);
         const u = x + 0.5 - tileX, v = z + 0.5 - tileZ;
         const square = drawnSources().get(`${tileX >> 6},${tileZ >> 6}`);
-        const mapLevel = resolveHeightSamplePlaneForLocal(square, level, tileX & 63, tileZ & 63);
+        const mapLevel = resolveHeightSamplePlaneForLocal(square, plane, tileX & 63, tileZ & 63);
         const mesh = drawnMeshes().get(`${tileX >> 6},${tileZ >> 6}`);
         if (mesh && square) {
             return TERRAIN_Y_ORIGIN + sampleActorStandingHeightForWorldTile(mesh, mapLevel,
-                x + 0.5, z + 0.5, halfSize) + ACTOR_GROUND_CLEARANCE_MODEL_UNITS / 128;
+                x + 0.5, z + 0.5, halfSize) + (halfSize > 0 ? ACTOR_GROUND_CLEARANCE_MODEL_UNITS / 128 : 0);
         }
         const fallback = square ?? center;
         if (!fallback) return TERRAIN_Y_ORIGIN;
@@ -1090,6 +1102,35 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
 
     function advanceNpcs(now) {
         npcEcs.updateClient(local, players, now);
+    }
+
+    function drawProjectiles(now, translucentDraws) {
+        const resolve = ({ tileX, tileY, plane, actor }, cycle) => {
+            const entity = actor?.kind === "npc" ? npcs.get(actor.serverId) :
+                actor && (actor.serverId === local.serverId ? local : players.get(actor.serverId));
+            if (entity?.level === plane) {
+                const at = actorPosition(entity, cycle * 20);
+                const center = ((entity.size ?? 1) - 1) / 2;
+                tileX = at.x + center;
+                tileY = at.z + center;
+            }
+            return {
+                x: (tileX + 0.5) * 128, y: (tileY + 0.5) * 128,
+                ground: -groundY(tileX, tileY, 0, plane) * 128,
+            };
+        };
+        projectileRenderer.drawFrame(projectileManager, now, {
+            resolve, level, baseX, baseZ, matrix: view.matrix, translucentDraws,
+            drawPass(projectile, model, pose, offset, start, end, alphaPass) {
+                gl.uniform3f(offsetUniform, ...offset);
+                gl.uniform2f(facingUniform, Math.cos(pose.yaw), -Math.sin(pose.yaw));
+                gl.uniform2f(projectilePitchUniform, Math.cos(pose.pitch), Math.sin(pose.pitch));
+                gl.uniform1i(actorAlphaPassUniform, alphaPass);
+                drawBuffer(model.buffer, end - start, start);
+                gl.uniform1i(actorAlphaPassUniform, 0);
+                gl.uniform2f(projectilePitchUniform, 1, 0);
+            },
+        });
     }
 
     function draw(now) {
@@ -1233,6 +1274,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
                 }
             }
         }
+        drawProjectiles(now, translucentDraws);
         if (translucentDraws.length) {
             translucentDraws.sort((a, b) => b.depth - a.depth);
             gl.enable(gl.BLEND);
@@ -1266,8 +1308,9 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         renderer.forceResize();
         frame = undefined;
         const { animatedTextureVisible, interpolatingNpc, nextSceneryFrame } = draw(now);
+        projectileRenderer.endFrame();
         playerRenderer.endFrame();
-        if (interpolatingNpc || animatedTextureVisible || now <= local.ends ||
+        if (interpolatingNpc || animatedTextureVisible || projectileManager.projectiles.size || now <= local.ends ||
             [...players.values(), ...npcs.values()].some(actor => now <= actor.ends || now < actor.turnEnds)) {
             scheduleDraw();
             return;
@@ -1374,6 +1417,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         },
         seqTypeLoader: playerRenderer.seqTypeLoader,
         advanceNpcs,
+        requestProjectileDraw: scheduleDraw,
         updateNpcs(visible, now = performance.now()) {
             const next = new Map();
             const types = new Set();
@@ -1459,6 +1503,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             combatOverlay.dispose();
             releaseBuffer(avatarBuffer);
             playerRenderer.dispose();
+            projectileRenderer.dispose();
             poseTexture.dispose();
             playerDrawBatch.dispose();
             if (painterBuffer) gl.deleteBuffer(painterBuffer);

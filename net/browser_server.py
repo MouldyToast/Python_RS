@@ -171,6 +171,12 @@ ASSETS = {
     "/ui/devoverlay/HealthBarOverlay.js": ("ui/devoverlay/HealthBarOverlay.js", "text/javascript; charset=utf-8"),
     "/render/render/overlays2.js": ("render/render/overlays2.js", "text/javascript; charset=utf-8"),
     "/render/render/overlays4.js": ("render/render/overlays4.js", "text/javascript; charset=utf-8"),
+    "/render/gfx/GfxCache.js": ("render/gfx/GfxCache.js", "text/javascript; charset=utf-8"),
+    "/render/projectiles/Projectile.js": ("render/projectiles/Projectile.js", "text/javascript; charset=utf-8"),
+    "/render/projectiles/ProjectileManager.js": ("render/projectiles/ProjectileManager.js", "text/javascript; charset=utf-8"),
+    "/render/projectiles/ProjectileRenderer.js": ("render/projectiles/ProjectileRenderer.js", "text/javascript; charset=utf-8"),
+    "/rs/config/spotanimtype/SpotAnimType.js": ("rs/config/spotanimtype/SpotAnimType.js", "text/javascript; charset=utf-8"),
+    "/rs/config/spotanimtype/SpotAnimTypeLoader.js": ("rs/config/spotanimtype/SpotAnimTypeLoader.js", "text/javascript; charset=utf-8"),
     "/game/worker/MapSquareCache.js": ("game/worker/MapSquareCache.js", "text/javascript; charset=utf-8"),
     "/game/worker/NpcPoseJob.js": ("game/worker/NpcPoseJob.js", "text/javascript; charset=utf-8"),
     "/game/worker/SparseRetry.js": ("game/worker/SparseRetry.js", "text/javascript; charset=utf-8"),
@@ -411,6 +417,11 @@ async def relay_ticks(ws, native, session=None, game=None, selectors=None, previ
             server_packets.append({"resetWorldView": world})
         elif opcode == ServerProt.SET_NPC_UPDATE_ORIGIN[0]:
             origins[world] = tuple(payload)
+        elif world == 0 and opcode == ServerProt.PROJANIM_SPECIFIC_V4[0]:
+            server_packets.append({
+                "type": "projectile",
+                "bytes": base64.b64encode(payload).decode("ascii"),
+            })
         elif opcode in (ServerProt.NPC_INFO_SMALL_V6[0], ServerProt.NPC_INFO_LARGE_V6[0]):
             x, z = origins.get(world, (0, 0))
             if world == 0:
@@ -602,7 +613,7 @@ class CacheScenes:
             else:
                 self.scenery_selectors = map_loader.scenery_selectors
             indices = {i: ArchiveIndex.parse(cache, i).group_file_ids for i in (0, 1, 2, 5, 7, 9, 13, 17, 22)}
-            indices[2] = {g: indices[2][g] for g in (1, 3, 4, 6, 9, 10, 12)}
+            indices[2] = {g: indices[2][g] for g in (1, 3, 4, 6, 9, 10, 12, 13)}
             sprites = ArchiveIndex.parse(cache, 8)
             self.sprite_names = sprites.name_to_group
             indices[8] = sprites.group_file_ids

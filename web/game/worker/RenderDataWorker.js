@@ -9,6 +9,7 @@ import { renderMesh } from "../../rs/model/ModelData.js";
 import { PlayerModelLoader } from "../../rs/config/player/PlayerModelLoader.js";
 import { NpcModelLoader } from "../../rs/config/npctype/NpcModelLoader.js";
 import { DynamicNpcAnimLoader } from "../../render/npc/DynamicNpcAnimLoader.js";
+import { GfxCache } from "../../render/gfx/GfxCache.js";
 import { SceneBuffer, buildNpcGeometry } from "../../render/buffer/SceneBuffer.js";
 import { SCENE_BORDER_SIZE, loadOrdinaryLocTrack, SdMapDataLoader, instanceTerrainSquares, squareNpcInstances, scrollingGeometryBounds } from "../../render/loader/SdMapDataLoader.js";
 import { makeGeometry, sceneryOrientations, squareHeight } from "../../scene_geometry.js";
@@ -245,6 +246,7 @@ function initWorker(cache, instances, textureIds, configGroups, fetchGroup) {
     const configIndex = factory?.configIndex;
     workerState.floorMaterialsLoader = new GroupCache(() => loadFloorMaterials(configIndex), 1);
     const seqTypeLoader = factory?.getSeqTypeLoader();
+    workerState.gfxCache = factory && new GfxCache(factory);
     workerState.sceneBuilder = cache?.[5] && new SceneBuilder(factory.getMapFileLoader(), factory.getLocTypeLoader(), new LocModelLoader(modelLoader, { ...animationLoaders, seqTypeLoader }));
     npcAnimLoader = new DynamicNpcAnimLoader(animationLoaders, transparentTextures);
     workerState.textureIds = cache?.[9]?.[0];
@@ -270,6 +272,16 @@ export const renderDataWorker = {
         let transfer = [];
         if (operation === "default-avatar") {
             result = await workerState.playerModelLoader.buildStaticModel();
+        } else if (operation === "spot-animation") {
+            result = await workerState.gfxCache?.load(payload.id);
+            signal.throwIfAborted();
+            if (result) {
+                const ids = new Set(Object.values(result.rest.materials).map(([id]) => id));
+                const { textures, textureScrolls } = await loadMaterials(ids);
+                result.textures = decodeActorTextures(textures, payload.textureSize);
+                result.textureScrolls = textureScrolls;
+                transfer = result.textures.flatMap(([, levels]) => levels.map(pixels => pixels.buffer));
+            }
         } else if (operation === "instance-terrain") {
             if (!workerState.sceneBuilder) throw new Error("Instance terrain requires cache 2777.");
             const state = {...workerState, floorMaterials: await workerState.floorMaterialsLoader.get(0)};

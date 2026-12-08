@@ -136,6 +136,11 @@ export class OsrsClient {
         if (!packet.type) return this.applyNpcInfo(packet, receivedAt, tick);
         const bytes = Uint8Array.from(atob(packet.bytes), ch => ch.charCodeAt(0));
         const { type, payload } = decodeServerPacket(packet.type, bytes);
+        if (type === "projectile") {
+            this.clientState.projectileManager.launch(payload, receivedAt);
+            this.renderer?.requestProjectileDraw?.();
+            return;
+        }
         const wasInInstance = this.clientState.inInstance;
         this.clientState.regionX = payload.regionX;
         this.clientState.regionY = payload.regionY;

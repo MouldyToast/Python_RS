@@ -7,6 +7,8 @@ import unittest
 from unittest.mock import AsyncMock, patch
 
 from engine.game.movement import process_movement
+from engine.game.proj_types import PROJ_BOLT, ProjAnim
+from api.player_output.output import _broadcast_proj_anim
 from engine.game.npc_type_decoder import NpcTypeData, decode_npc
 from engine.routefinder.collision_map import CollisionFlagMap
 from net.browser_server import browser_player_position, relay_ticks
@@ -17,6 +19,67 @@ from net.protocol_defs_r243 import ServerProt
 
 
 class BrowserTickTests(unittest.IsolatedAsyncioTestCase):
+    async def test_projectile_reaches_client_with_rev243_actor_and_flight_fields(self):
+        observer = SimpleNamespace(cur_level=2)
+        projectile = ProjAnim.from_type(
+            PROJ_BOLT._replace(start_height=176, progress=72), spotanim=1995,
+            end_time=75, source_index=-142, target_index=512, start_coord=(2, 3222, 3218),
+            end_coord=(1, 3226, 3220),
+        )
+        with patch("api.player_output.output._observers_of", return_value=(observer,)), \
+             patch("api.player_output.output._send") as write:
+            _broadcast_proj_anim(observer, projectile)
+        payload = write.call_args.args[2]
+        socket = SimpleNamespace(send=AsyncMock())
+        native = SimpleNamespace(receive=AsyncMock(side_effect=[
+            (ServerProt.PROJANIM_SPECIFIC_V4[0], payload),
+            (ServerProt.SERVER_TICK_END[0], b""),
+            (ServerProt.LOGOUT[0], b""),
+        ]))
+        await relay_ticks(socket, native)
+        data = json.loads(socket.send.await_args.args[0])
+        script = """
+import assert from 'node:assert/strict';
+import { OsrsClient } from './web/game/OsrsClient.js';
+const client = new OsrsClient();
+let redraws = 0;
+client.renderer = {requestProjectileDraw: () => redraws++};
+client.applyServerPacket(JSON.parse(process.argv[1]).serverPackets[0], 2000, 1);
+const manager = client.clientState.projectileManager;
+const [projectile] = manager.projectiles;
+assert.equal(redraws, 1);
+assert.deepEqual(projectile.launch, {
+    projectileId:1995,
+    source:{tileX:3222,tileY:3218,plane:2,actor:{kind:'player',serverId:141}},
+    target:{tileX:3226,tileY:3220,plane:1,actor:{kind:'npc',serverId:511}},
+    sourceHeight:176,endHeight:146,slope:5,startPos:72,startCycleOffset:41,endCycleOffset:75,
+});
+const resolve = e => ({x:(e.tileX + .5)*128,y:(e.tileY + .5)*128,ground:0});
+assert.equal([...manager.update(140 * 20, resolve)][0].pose, undefined);
+const [start] = manager.update(141 * 20, resolve);
+assert.ok(Math.abs(start.pose.x - ((3222.5 * 128) + 72 * 4 / Math.hypot(4, 2))) < 1e-6);
+assert.equal(start.pose.z, -176);
+const [end] = manager.update(175.99999 * 20, resolve);
+assert.ok(Math.abs(end.pose.x - 3226.5 * 128) < .01);
+assert.ok(Math.abs(end.pose.z + 146) < .01);
+assert.deepEqual([...manager.update(176 * 20, resolve)], []);
+
+manager.launch(projectile.launch, 2000);
+const moving = (endpoint, tick) => {
+    const position = resolve(endpoint);
+    if (endpoint.actor.kind === 'player') position.y += tick <= 141 ? 16 : 300;
+    else if (tick > 145) position.y += 128;
+    return position;
+};
+const [movingStart] = manager.update(141 * 20, moving);
+const [next] = manager.update(142 * 20, moving);
+assert.ok(next.pose.y - movingStart.pose.y < 128, 'the shot detaches from the shooter at launch');
+const [movingEnd] = manager.update(175.99999 * 20, moving);
+assert.ok(Math.abs(movingEnd.pose.y - (3220.5 * 128 + 128)) < .01, 'the shot follows its target');
+"""
+        subprocess.run(["node", "--input-type=module", "-e", script, json.dumps(data)],
+                       cwd=Path(__file__).resolve().parents[1], check=True)
+
     def test_confirmed_run_corner_is_browser_only(self):
         collision = CollisionFlagMap()
         collision.set(3223, 3217, 0, 0x20100)
