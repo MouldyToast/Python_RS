@@ -15,6 +15,7 @@ from api.player_output.interfaces import (
 )
 from api.player_output.output import _send_inv, _send_inv_partial
 from engine.process.player_input_process import PlayerInputProcess
+from net.interaction_codecs_r243 import decode_oploct_v2
 from net.native_client_r243 import NativeClientR243
 from net.packet_framing import JagBuf
 from net.protocol_defs_r243 import ClientProt
@@ -101,6 +102,17 @@ class InventoryWireTests(IsolatedAsyncioTestCase):
         self.assertEqual(payload.hex(), "00950000000433e00603")
         self.assertEqual(decode_if_subop(payload), {
             "interface_id": 149, "component_id": 0, "sub": 4, "obj": 13280, "op": 6, "subop": 3,
+        })
+
+    async def test_oploct_v2_keeps_placement_id_and_inventory_slot(self):
+        client = SimpleNamespace(_writer=Mock(drain=AsyncMock()), _outbound=Mock())
+        await NativeClientR243.oploct_v2(client, 149 << 16, 1, 946, 70000, 3222, 3218, ctrl=True)
+        opcode, payload = client._outbound.send_raw.call_args.args
+        self.assertEqual(opcode, ClientProt.OPLOCT_V2)
+        self.assertEqual(len(payload), 16)
+        self.assertEqual(decode_oploct_v2(payload), {
+            "component": 149 << 16, "sub": 1, "obj": 946, "id": 70000,
+            "x": 3222, "z": 3218, "ctrl": True,
         })
 
 

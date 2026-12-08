@@ -176,6 +176,42 @@ class WelcomeLoginTests(unittest.TestCase):
         self.assertIn({"uid": 149 << 16, "op": 6, "slot": 4, "itemId": 13280, "subOpId": 1,
                        "type": "widget_action"}, trace["widgetPackets"])
 
+        await page.mouse.click(*points["946"], button="right")
+        await page.mouse.click(*use)
+        await page.wait_for_function("() => window.testWidgetsOverlay().client.clientState.selectedItem?.itemId === 946")
+        target = await page.wait_for_function("""([playerX, playerZ]) => {
+            const scene = window.testCurrentScene();
+            const canvas = document.querySelector("#map");
+            if (!scene) return;
+            const {left, top, width, height} = canvas.getBoundingClientRect();
+            for (let dy = 80; dy < height - 60; dy += 20) {
+                for (let dx = 80; dx < width - 220; dx += 20) {
+                    const x = left + dx, y = top + dy;
+                    if (document.elementFromPoint(x, y) !== canvas) continue;
+                    const hit = scene.locsAt(x, y)[0];
+                    if (hit && hit.locLevel === 0 && Math.max(Math.abs(hit.tileX - playerX),
+                                                             Math.abs(hit.tileY - playerZ)) <= 12) {
+                        return {point: [x, y], hit};
+                    }
+                }
+            }
+        }""", arg=[session.cur_x, session.cur_z], timeout=15000)
+        loc = await target.json_value()
+        hit = loc["hit"]
+        with self.assertLogs("rsprox.interact", level="INFO") as logs:
+            await page.mouse.click(*loc["point"])
+            for _ in range(30):
+                if logs.output:
+                    break
+                await asyncio.sleep(0.1)
+        self.assertTrue(any(f"(loc {hit['interactId']})" in line and
+                            f"@ ({hit['tileX']},{hit['tileY']})" in line for line in logs.output), logs.output)
+        self.assertIn({"type": "inventory_use_on", "payload": {
+            "slot": 1, "itemId": 946, "target": {"kind": "loc", "id": hit["interactId"],
+                "tile": {"x": hit["tileX"], "y": hit["tileY"]}, "ctrl": False},
+        }}, trace["itemUses"])
+        await page.wait_for_function("() => !window.testWidgetsOverlay().client.clientState.selectedItem")
+
     @staticmethod
     def local_port():
         with socket.socket() as listener:
@@ -193,7 +229,7 @@ class WelcomeLoginTests(unittest.TestCase):
     @staticmethod
     async def login(browser, port, *, mobile=False):
         page = await browser.new_page(viewport={"width": 1000, "height": 640})
-        trace = {"roots": [], "actions": [], "widgetPackets": []}
+        trace = {"roots": [], "actions": [], "widgetPackets": [], "itemUses": []}
 
         def received(payload):
             message = json.loads(payload)
@@ -209,6 +245,8 @@ class WelcomeLoginTests(unittest.TestCase):
             if message["type"] == "widget_action":
                 trace["actions"].append(message["uid"] & 65535)
                 trace["widgetPackets"].append(message)
+            elif message["type"] == "inventory_use_on":
+                trace["itemUses"].append(message)
 
         def watch_connection(connection):
             connection.on("framereceived", received)
@@ -219,6 +257,7 @@ class WelcomeLoginTests(unittest.TestCase):
         async def expose_overlay(route):
             response = await route.fetch()
             body = await response.text() + "\nwindow.testWidgetsOverlay = () => widgetsOverlay;"
+            body += "\nwindow.testCurrentScene = () => currentScene;"
             await route.fulfill(response=response, body=body)
 
         await page.route("**/app.js", expose_overlay)

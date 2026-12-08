@@ -152,6 +152,18 @@ class NativeClientR243:
         self._writer.write(self._outbound.send_raw(ClientProt.OPOBJ3_V2, payload.to_bytes()))
         await self._writer.drain()
 
+    async def oploct_v2(self, uid, slot, item_id, loc_id, x, z, *, ctrl=False):
+        payload = JagBuf()
+        payload.p2_alt1(z)
+        payload.p4_alt1(uid)
+        payload.p2(item_id)
+        payload.p1_alt2(int(ctrl))
+        payload.p2_alt3(slot)
+        payload.p2_alt1(x)
+        payload.p3_alt2(loc_id)
+        self._writer.write(self._outbound.send_raw(ClientProt.OPLOCT_V2, payload.to_bytes()))
+        await self._writer.drain()
+
     async def if_buttonx(self, uid, op, slot=-1, item_id=-1):
         payload = struct.pack(">IHHB", uid, slot & 0xFFFF, item_id & 0xFFFF, op)
         self._writer.write(self._outbound.send_raw(ClientProt.IF_BUTTONX, payload))

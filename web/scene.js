@@ -32,6 +32,7 @@ import { RenderDataWorkerPool } from "./game/worker/RenderDataWorkerPool.js";
 import { cancelPendingMapUploads, queueStreamMapData } from "./render/render/streaming.js";
 import { queueLoadMap } from "./render/render/streaming2.js";
 import { MapManager, loadMap } from "./game/MapManager.js";
+import { SceneRaycaster } from "./game/scene/SceneRaycaster.js";
 import { cameraView, installOrbit, PROJECTION_DEPTH_OFFSET } from "./camera.js";
 
 const TEXTURES_PER_UPLOAD = 4;
@@ -475,6 +476,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
     });
     const { terrain, recentSquares } = mapManager;
     const instanceHost = { workerPool: worker, sceneryVars, installSquare, scheduleDraw };
+    const sceneRaycaster = new SceneRaycaster();
     const drawnMeshes = () => instanceHost.instanceTerrain?.meshes ?? terrain;
     const drawnSources = () => instanceHost.instanceTerrain?.sources ?? mapManager.squares;
     const borderScenery = new WeakMap();
@@ -1504,6 +1506,19 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             }
             if (changed) scheduleDraw();
             loadVisibleNpcModels();
+        },
+        locsAt(clientX, clientY) {
+            if (!view || instanceHost.instanceTerrain) return [];
+            const {left, top, width, height} = canvas.getBoundingClientRect();
+            if (!width || !height) return [];
+            const ray = view.ray((clientX - left) / width * 2 - 1, 1 - (clientY - top) / height * 2);
+            const visible = [];
+            for (const [key, square] of drawnMeshes()) {
+                if (!drawnSources().has(key) || Math.abs(position.x - square.x - 32) > 66 ||
+                    Math.abs(position.z - square.z - 32) > 66) continue;
+                visible.push(square);
+            }
+            return sceneRaycaster.raycast(ray, visible, baseX, baseZ, view.focal * height / 2);
         },
         tileAt(clientX, clientY) {
             const rect = canvas.getBoundingClientRect();

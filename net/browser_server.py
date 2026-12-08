@@ -37,6 +37,10 @@ asset_logger = logger.getChild("assets")
 
 WEB_ROOT = Path(__file__).resolve().parents[1] / "web"
 ASSETS = {
+    "/render/render/interact/check.js": ("render/render/interact/check.js", "text/javascript; charset=utf-8"),
+    "/render/InteractType.js": ("render/InteractType.js", "text/javascript; charset=utf-8"),
+    "/game/scene/SceneRaycaster.js": ("game/scene/SceneRaycaster.js", "text/javascript; charset=utf-8"),
+    "/game/math/Raycast.js": ("game/math/Raycast.js", "text/javascript; charset=utf-8"),
     "/": ("index.html", "text/html; charset=utf-8"),
     "/game/utils/rotation.js": ("game/utils/rotation.js", "text/javascript; charset=utf-8"),
     "/game/movement/NpcMovementSync.js": ("game/movement/NpcMovementSync.js", "text/javascript; charset=utf-8"),
@@ -655,15 +659,26 @@ async def relay_input(ws, native, session, game):
         if message.get("type") == "inventory_use_on":
             payload = message.get("payload")
             target = payload.get("target") if isinstance(payload, dict) else None
-            if not isinstance(target, dict) or target.get("kind") != "inv":
+            if not isinstance(target, dict) or not session.ui.contains_overlay(149):
                 continue
             source, source_item = payload.get("slot"), payload.get("itemId")
-            dest, dest_item = target.get("slot"), target.get("itemId")
-            if (all(type(value) is int for value in (source, dest, source_item, dest_item))
-                    and 0 <= source < 28 and 0 <= dest < 28 and source != dest
-                    and 0 <= source_item < 65535 and 0 <= dest_item < 65535
-                    and session.ui.contains_overlay(149)):
-                await native.if_buttont(149 << 16, source, dest, source_item, dest_item)
+            if (type(source) is not int or type(source_item) is not int
+                    or not 0 <= source < 28 or not 0 <= source_item < 65535):
+                continue
+            if target.get("kind") == "inv":
+                dest, dest_item = target.get("slot"), target.get("itemId")
+                if (type(dest) is int and type(dest_item) is int
+                        and 0 <= dest < 28 and dest != source and 0 <= dest_item < 65535):
+                    await native.if_buttont(149 << 16, source, dest, source_item, dest_item)
+            elif target.get("kind") == "loc":
+                tile = target.get("tile")
+                if not isinstance(tile, dict):
+                    continue
+                loc_id, x, z = target.get("id"), tile.get("x"), tile.get("y")
+                if (all(type(value) is int for value in (loc_id, x, z))
+                        and 0 <= loc_id < 0xFFFFFF and 0 <= x < 16384 and 0 <= z < 16384):
+                    await native.oploct_v2(149 << 16, source, source_item, loc_id, x, z,
+                                           ctrl=target.get("ctrl") is True)
             continue
         if message.get("type") == "widget_action":
             uid, op = message.get("uid"), message.get("op")

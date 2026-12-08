@@ -1,3 +1,4 @@
+import { getLocUseEntry } from "./render/render/interact/check.js";
 import { OsrsClient, COMBAT_OPTIONS_PANE, INVENTORY_PANE, WELCOME_SCREEN_GROUP_ID } from "./game/OsrsClient.js";
 import { WebGLOsrsRenderer } from "./render/WebGLOsrsRenderer.js";
 import { GameContainer } from "./game/GameContainer.js";
@@ -198,6 +199,12 @@ async function showPosition(next, receivedAt = performance.now()) {
 
 canvas.addEventListener("click", (event) => {
     if (session.hidden || welcomePending || !walking || connection?.readyState !== WebSocket.OPEN) return;
+    const selectedItem = osrsClient.clientState.selectedItem;
+    if (selectedItem) {
+        const entry = getLocUseEntry(currentScene, event, selectedItem);
+        osrsClient.useSelectedItemOnFromMenu(entry, connection);
+        return;
+    }
     const tile = currentScene?.tileAt(event.clientX, event.clientY);
     if (tile) connection.send(JSON.stringify({ type: "walk", ...tile, ctrl: event.ctrlKey }));
 });

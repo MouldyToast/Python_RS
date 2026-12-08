@@ -61,6 +61,8 @@ export class WebGLMapSquare {
         this.indexCount = data.indices?.length ?? 0;
         this.opaqueEnd = data.opaqueEnd;
         this.staticLocRanges = data.staticLocRanges;
+        this.locPickVertices = data.locPickVertices;
+        this.locPickTiles = data.locPickTiles;
         this.translucentLocations = data.translucentLocations;
         this.scrollBounds = data.scrollBounds;
         this.sceneryAnimations = [];
@@ -82,7 +84,8 @@ export class WebGLMapSquare {
                 ? data.heightMapTextureData : existing.heightMapTextureData;
             this.heightMapTexture = data.heightMapTextureData.length
                 ? createHeightMapTexture(host.gl, data.heightMapTextureData) : existing.heightMapTexture;
-            this.bytes = this.terrainBytes + (data.indices?.byteLength ?? 0) + data.geometry.byteLength + data.floor.byteLength + this.heightMapTextureData.byteLength * 2;
+            this.bytes = this.terrainBytes + (data.indices?.byteLength ?? 0) + data.geometry.byteLength + data.floor.byteLength +
+                this.heightMapTextureData.byteLength * 2 + (data.locPickVertices?.byteLength ?? 0);
         } catch (error) {
             if (this.indexBuffer) host.gl.deleteBuffer(this.indexBuffer);
             if (this.terrainBuffer) host.releaseBuffer(this.terrainBuffer);

@@ -1,3 +1,4 @@
+import { sendInventoryUseOn } from "../network/serverConnection/outgoing/inventoryChat.js";
 import { VARBIT_COMBATLEVEL_TRANSMIT, VARC_COMBAT_LEVEL } from "../common/vars.js";
 import { GameStateMachine } from "./state/GameStateMachine.js";
 import { SidebarStore } from "./sidebar/SidebarStore.js";
@@ -459,6 +460,18 @@ export class OsrsClient {
         const state = this.clientState;
         this.renderer?.loadInstanceScene(state.instanceTemplateChunks, state.regionX, state.regionY)
             .catch(error => console.warn("Could not prepare instance terrain", error));
+    }
+
+    useSelectedItemOnFromMenu(entry, socket) {
+        const selection = this.clientState.selectedItem;
+        const items = this.widgetInventories.get(BACKPACK_INVENTORY_ID);
+        if (entry && selection && items?.[selection.slot]?.itemId === selection.itemId) {
+            sendInventoryUseOn(socket, {
+                slot: selection.slot, itemId: selection.itemId,
+                target: {kind: "loc", id: entry.targetId, tile: entry.tile, ctrl: entry.ctrl},
+            });
+        }
+        this.clearItemSelection();
     }
 
     clearItemSelection() {

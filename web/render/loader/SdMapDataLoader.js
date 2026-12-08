@@ -275,11 +275,40 @@ export function scrollingGeometryBounds(geometry, scrollingLayers) {
     return min[0] === Infinity ? null : { min, max };
 }
 
+// Retain only XYZ for interactive static faces; GPU render buffers still own material data.
+function buildLocPickGeometry(mesh) {
+    const {geometry, opaqueEnd, locPickRanges} = mesh;
+    const vertices = new Float32Array(locPickRanges.reduce((length, loc) =>
+        length + (loc.opaqueCount + loc.translucentCount) / 3, 0));
+    const tiles = new Map();
+    let end = 0;
+    for (const {opaqueStart, opaqueCount, translucentStart, translucentCount, ...loc} of locPickRanges) {
+        const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
+        const start = end;
+        for (const [first, count] of [[opaqueStart, opaqueCount], [opaqueEnd + translucentStart, translucentCount]]) {
+            for (let vertex = first; vertex < first + count; vertex += 9) {
+                for (let axis = 0; axis < 3; axis++) {
+                    const value = vertices[end++] = geometry[vertex + axis];
+                    min[axis] = Math.min(min[axis], value);
+                    max[axis] = Math.max(max[axis], value);
+                }
+            }
+        }
+        const key = loc.x * MAP_SQUARE_SIZE + loc.z;
+        if (!tiles.has(key)) tiles.set(key, []);
+        tiles.get(key).push({...loc, start, count: end - start, min, max});
+    }
+    delete mesh.locPickRanges;
+    mesh.locPickVertices = vertices;
+    mesh.locPickTiles = tiles;
+}
+
 export class SdMapDataLoader {
     buildGeometry({ scene, level, layers, heights, scrollingLayers }) {
         const [x, z] = scene.square.map(value => value * MAP_SQUARE_SIZE);
         const result = makeGeometry(scene, level, layers,
             (u, v, mapLevel = level) => squareHeight(heights, mapLevel, x + u, z + v, scene));
+        buildLocPickGeometry(result);
         result.scrollBounds = scrollingGeometryBounds(result.geometry, scrollingLayers);
         indexTerrain(result);
         return result;

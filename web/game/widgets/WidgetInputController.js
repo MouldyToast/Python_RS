@@ -129,7 +129,7 @@ export class WidgetInputController {
         host.addEventListener("pointerdown", event => {
             if (event.target === overlay.canvas) return;
             if (overlay.menu) setMenu(undefined);
-            if (event.button === 0) client.clearItemSelection();
+            // A world click consumes the selection after the scene resolves its target.
         }, true);
         overlay.canvas.addEventListener("keydown", event => {
             if (event.key === "Escape" && overlay.menu) {

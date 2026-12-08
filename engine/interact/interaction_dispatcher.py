@@ -2,11 +2,20 @@
 
 import logging
 
+from engine.game.inv import INV_INVENTORY
 from net.interaction_codecs_r243 import INTERACTION_PACKETS
 
 logger = logging.getLogger("rsprox.interact")
 
 _NPC_REACH_SHAPE = -2
+_INVENTORY_COMPONENT = 149 << 16
+
+
+def _inventory_target_source_matches(session, info):
+    inventory = session.invs.get(INV_INVENTORY)
+    slot = info["sub"]
+    item = inventory[slot] if inventory is not None and 0 <= slot < len(inventory) else None
+    return item is not None and item[0] == info["obj"]
 
 
 class InteractionDispatcher:
@@ -109,6 +118,8 @@ class InteractionDispatcher:
             return True
         if packet_name in ("OPLOCT_V1", "OPLOCT_V2"):
             # Item-on-loc uses the same walk-to and arrival handling as loc clicks.
+            if info["component"] == _INVENTORY_COMPONENT and not _inventory_target_source_matches(session, info):
+                return True
             info.update(subop=0, op="t")
             self._handle_locobj(session, "loc", "t", info)
             return True
@@ -407,6 +418,12 @@ class InteractionDispatcher:
             target_is_present = None
             if kind == "loc":
                 target_is_present = self._loc_presence_check(session, info)
+                if op == "t" and info.get("component") == _INVENTORY_COMPONENT:
+                    loc_is_present = target_is_present
+
+                    def target_is_present():
+                        return (_inventory_target_source_matches(session, info)
+                                and (loc_is_present is None or loc_is_present()))
             elif self.ground_objs is not None:
                 registry = self.ground_objs
                 target = registry.find_visible(

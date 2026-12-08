@@ -12,7 +12,7 @@ class LocInteractionLivenessTest(unittest.TestCase):
     def setUp(self):
         self.x, self.z, self.level = 3201, 3200, 0
         self.world = LocWorld(Mock(), {})
-        self.dispatcher = InteractionDispatcher(SimpleNamespace(locs={}), None)
+        self.dispatcher = InteractionDispatcher(SimpleNamespace(locs={}, objs={}), None)
         self.dispatcher.loc_world = self.world
         self.dispatcher.bus = Mock()
         self.session = SimpleNamespace(
@@ -42,6 +42,22 @@ class LocInteractionLivenessTest(unittest.TestCase):
         self.world._changes[self.x, self.z, self.level, 2] = {
             "id": 43, "shape": 10, "angle": 0,
         }
+
+        self.process()
+        self.dispatcher.bus.publish.assert_not_called()
+
+    def test_inventory_item_moved_during_walk_cancels_item_on_loc(self):
+        self.world.loc_angles[self.x, self.z, self.level, 42] = (10, 0)
+        self.session.invs = {93: [(946, 1), None]}
+        info = {"id": 42, "x": self.x, "z": self.z, "subop": 0,
+                "component": 149 << 16, "sub": 0, "obj": 946}
+        with (
+            patch.object(self.dispatcher, "_walk_to_loc"),
+            patch("api.player_output.ui_api.clear_pending_action"),
+        ):
+            self.dispatcher._handle_locobj(self.session, "loc", "t", info)
+        self.assertIsNotNone(self.session.interaction)
+        self.session.invs[93][:] = [None, (946, 1)]
 
         self.process()
         self.dispatcher.bus.publish.assert_not_called()

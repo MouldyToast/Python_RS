@@ -7,6 +7,7 @@ export class LocType {
         this.seqId = this.transformVarbit = this.transformVarp = -1;
         this.seqRandomStart = true;
         this.clipped = true;
+        this.isInteractive = -1;
     }
 
     decodeOpcode(op, b) {
@@ -31,9 +32,10 @@ export class LocType {
             const value = locText.decode(new Uint8Array(
                 b.data.buffer, b.data.byteOffset + start, b.offset - start - 1));
             if (op === 2) this.name = value;
-            if (op >= 30) (this.actions ??= [null, null, null, null, null])[op - 30] = value;
+            if (op >= 30) (this.actions ??= [null, null, null, null, null])[op - 30] = value.toLowerCase() === "hidden" ? null : value;
         } else if (op === 14) this.sizeX = b.readUnsignedByte();
         else if (op === 15) this.sizeY = b.readUnsignedByte();
+        else if (op === 19) this.isInteractive = b.readUnsignedByte();
         else if (op === 21) this.contourGroundType = 1;
         else if (op === 22) this.mergeNormals = true;
         else if (op === 24) {
@@ -80,7 +82,7 @@ export class LocType {
                 if (string) b.readString();
                 else b.offset += 4;
             }
-        } else if ([19, 69, 75, 91, 95, 96].includes(op)) b.offset++;
+        } else if ([69, 75, 91, 95, 96].includes(op)) b.offset++;
         else if ([61, 68, 82, 200].includes(op)) b.offset += 2;
         else if (op === 78) b.offset += 4;
         else if (op === 93) b.offset += 6;
@@ -91,7 +93,9 @@ export class LocType {
 
     squareType() {
         const nullable = id => id === -1 ? null : id;
-        return {width: this.sizeX, length: this.sizeY, resize: this.resize ?? [128, 128, 128],
+        const hasActions = this.actions?.some(Boolean);
+        const interactive = this.isInteractive < 0 ? !!(this.models?.[10] || hasActions) : this.isInteractive === 1;
+        return {name: this.name, interactive: interactive || !!hasActions, width: this.sizeX, length: this.sizeY, resize: this.resize ?? [128, 128, 128],
             offset: this.offset ?? [0, 0, 0], recolor: Object.fromEntries(this.recolor ?? []),
             retexture: Object.fromEntries(this.retexture ?? []), mirror: !!this.isRotated,
             decorDisplacement: this.decorDisplacement ?? 16, contourGround: this.contourGroundType === 1,

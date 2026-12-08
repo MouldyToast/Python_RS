@@ -104,6 +104,7 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null,
     const translucentVertices = [];
     const translucentLocations = [];
     const animatedLocations = [];
+    const locPickRanges = [];
     const wallDisplacements = new Map();
     const diagonalWalls = new Map();
     for (const [id, x, z, shape, rotation, , baseId = id, mapLevel = level] of locations) {
@@ -336,6 +337,12 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null,
             animatedLocations.push({ index, opaqueStart, opaqueCount: vertices.length - opaqueStart,
                 translucentStart, translucentCount: count });
         }
+        if (onlyPlacement === null && !animated && type.interactive && type.name && type.name !== "null" &&
+            (vertices.length > opaqueStart || count)) {
+            const [, x, z, , rotation, , id = placement[0], mapLevel = level] = placement;
+            locPickRanges.push({id, x, z, level: mapLevel, shape, rotation, name: type.name, opaqueStart,
+                opaqueCount: vertices.length - opaqueStart, translucentStart, translucentCount: count});
+        }
         if (count) {
             const center = [0, 0, 0];
             for (let i = translucentStart; i < translucentVertices.length; i += 9) {
@@ -356,7 +363,7 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null,
             max[axis] = Math.max(max[axis], value);
         }
     }
-    return { geometry, terrainEnd, opaqueEnd, staticLocRanges, translucentLocations, animatedLocations, bounds: geometry.length ? { min, max } : null };
+    return { geometry, terrainEnd, opaqueEnd, staticLocRanges, translucentLocations, animatedLocations, locPickRanges, bounds: geometry.length ? { min, max } : null };
 }
 
 const actorLights = new WeakMap();

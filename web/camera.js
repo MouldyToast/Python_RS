@@ -27,6 +27,7 @@ export function cameraView(orbit, target, aspect) {
     ]);
     return {
         matrix,
+        focal: FOCAL,
         ray(x, y) {
             // The forward component is one, so distances are view-space depths.
             const direction = forward.map((value, i) => value + right[i] * x / fx + up[i] * y / FOCAL);
