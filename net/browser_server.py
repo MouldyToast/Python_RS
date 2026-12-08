@@ -47,6 +47,11 @@ ASSETS = {
     "/network/packet/ServerBinaryDecoder.js": ("network/packet/ServerBinaryDecoder.js", "text/javascript; charset=utf-8"),
     "/common/instance/InstanceTypes.js": ("common/instance/InstanceTypes.js", "text/javascript; charset=utf-8"),
     "/game/OsrsClient.js": ("game/OsrsClient.js", "text/javascript; charset=utf-8"),
+    "/game/cs2/ClientScriptLoader.js": ("game/cs2/ClientScriptLoader.js", "text/javascript; charset=utf-8"),
+    "/rs/cs2/Script.js": ("rs/cs2/Script.js", "text/javascript; charset=utf-8"),
+    "/widgets/WidgetLoader.js": ("widgets/WidgetLoader.js", "text/javascript; charset=utf-8"),
+    "/widgets/WidgetManager.js": ("widgets/WidgetManager.js", "text/javascript; charset=utf-8"),
+    "/widgets/layout/WidgetLayout.js": ("widgets/layout/WidgetLayout.js", "text/javascript; charset=utf-8"),
     "/game/ecs/NpcEcs.js": ("game/ecs/NpcEcs.js", "text/javascript; charset=utf-8"),
     "/game/sync/BitStream.js": ("game/sync/BitStream.js", "text/javascript; charset=utf-8"),
     "/game/sync/NpcExactMove.js": ("game/sync/NpcExactMove.js", "text/javascript; charset=utf-8"),
@@ -629,7 +634,7 @@ class CacheScenes:
                 self.scenery_selectors = sorted(varbits), sorted(varps)
             else:
                 self.scenery_selectors = map_loader.scenery_selectors
-            indices = {i: ArchiveIndex.parse(cache, i).group_file_ids for i in (0, 1, 2, 4, 5, 7, 9, 13, 17, 22)}
+            indices = {i: ArchiveIndex.parse(cache, i).group_file_ids for i in (0, 1, 2, 3, 4, 5, 7, 9, 12, 13, 17, 22)}
             indices[2] = {g: indices[2][g] for g in (1, 3, 4, 6, 9, 10, 12, 13)}
             sprites = ArchiveIndex.parse(cache, 8)
             self.sprite_names = sprites.name_to_group
@@ -705,8 +710,8 @@ class CacheScenes:
     async def respond(self, connection, request):
         url = urlsplit(request.path)
         path = url.path
-        group_match = re.fullmatch(r"/scene/cache/2777/(0|1|2|4|5|7|8|9|10|13|17|22)/([0-9]{1,10})\.dat2", path)
-        if group_match:
+        group_match = re.fullmatch(r"/scene/cache/2777/([0-9]{1,2})/([0-9]{1,10})\.dat2", path)
+        if group_match and int(group_match[1]) in self.cache_indices:
             try:
                 body = await self.get(self.cache_group, *map(int, group_match.groups()))
             except (OSError, EOFError, ValueError, struct.error):

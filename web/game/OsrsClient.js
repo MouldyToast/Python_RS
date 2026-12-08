@@ -22,6 +22,9 @@ import { moveNpc } from "./movement/NpcClientTick.js";
 import { applyNpcSpecificEffect } from "./sync/NpcSpecificEffects.js";
 import { SoundEffectLoader } from "../rs/audio/SoundEffectLoader.js";
 import { SoundEffectSystem } from "./audio/SoundEffectSystem.js";
+import { ClientScriptLoader } from "./cs2/ClientScriptLoader.js";
+import { WidgetLoader } from "../widgets/WidgetLoader.js";
+import { WidgetManager } from "../widgets/WidgetManager.js";
 
 const spawnDirection = [6, 5, 3, 0, 1, 2, 4, 7];
 
@@ -45,6 +48,7 @@ export class OsrsClient {
 
     resetSession(npcEcs = new NpcEcs()) {
         this.soundEffectSystem?.clear();
+        this.widgetManager?.clear();
         this.clientState = new ClientState();
         this.npcEcs = npcEcs;
         this.npcDecoders = new Map();
@@ -89,6 +93,8 @@ export class OsrsClient {
             manifest.transparentTextureIds = SpriteTextureLoader.getTransparentTextureIds(definitions);
         }
         const factory = indices && new Dat2CacheLoaderFactory(indices, groups);
+        if (indices?.[3]) this.widgetManager = new WidgetManager(new WidgetLoader(factory.createIndex(3)));
+        if (indices?.[12]) this.clientScripts = new ClientScriptLoader(factory.createIndex(12));
         const [sequences, npcTypeLoader] = factory ? await Promise.all([
             factory.getSeqTypeLoader().init(), factory.getNpcTypeLoader().init(),
         ]) : [];
