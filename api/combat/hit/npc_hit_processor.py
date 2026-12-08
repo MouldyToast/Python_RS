@@ -68,6 +68,8 @@ def apply_pending_hits(server, npc_combat, seq_durations,
             fired_at, generation = hit.venom_target
             if npc is fired_at and npc.spawn_generation == generation:
                 toxins.try_blowpipe_venom(npc, session, tick)
+        if toxins is not None and hit.poison_severity:
+            toxins.apply(npc, session, tick, hit.poison_severity)
         if hit.on_land is not None:
             # Exception-safe: a broken effect callback must not stop
             # the remaining hits from landing (same rationale as the

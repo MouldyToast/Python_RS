@@ -38,6 +38,13 @@ def uses_melee_strength(item_id):
 ITEM_ATTACK_SPEEDS = dict.fromkeys(ATLATL_DARTS, 4)
 
 
+def bolt_effect_chance_multiplier(item_id, interface):
+    """TSPS crossbow profiles opt into bolt effects; Ascension halves their chance."""
+    if item_id == ASCENSION_CROSSBOWS:
+        return 0.5
+    return 1 if interface == "CROSSBOW" else 0
+
+
 def ranged_attack_distance(item_id, interface, cache_distance):
     item_distance = _RANGED_ITEM_DISTANCES.get(item_id)
     if item_distance is not None:

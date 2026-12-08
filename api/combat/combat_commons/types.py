@@ -236,6 +236,7 @@ class PendingHit:
     splash: bool = False            # Resolve magic effects without a damage splat
     extra_splats: tuple[int, ...] = ()
     on_splats_land: Optional[Callable] = None
+    poison_severity: int = 0        # Enchanted bolt poison, in severity points
 
 
 @dataclass

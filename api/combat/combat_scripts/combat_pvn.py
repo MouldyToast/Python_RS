@@ -51,8 +51,9 @@ from api.combat.combat_commons import (
     VARBIT_AUTOCAST_SET, VARBIT_AUTOCAST_SPELL, cancel,
 )
 from api.combat.combat_weapon.ascension_crossbows import (
-    ASCENSION_CROSSBOWS, roll_bolt_effect, shot_animation,
+    ASCENSION_CROSSBOWS, shot_animation,
 )
+from api.combat.combat_weapon.weapon_attack_animations import weapon_interface
 from api.combat.combat_weapon.combat_equipment import (
     PARAM_ATTACK_CRUSH, PARAM_ATTACK_RANGED,
     PARAM_ATTACK_SLASH, PARAM_ATTACK_STAB, PARAM_MELEE_STRENGTH,
@@ -63,7 +64,8 @@ from api.npc.combat_npc_defs import _ensure_npc_hp, ranged_defence_bonus
 from api.combat.combat_manager.ranged_ammo import check_ammo, consume_ammo, spend_quiver_shot
 from api.combat.ranged.blowpipe import BlowpipeState, DARTS, PIPES, spend_shot
 from api.combat.ranged.ranged_data import CROSSBOW_WEAPONS, DART_AMMUNITION, RANGED_WEAPONS
-from api.combat.weapon_profile import registered_shot_profile
+from api.combat.weapon_profile import bolt_effect_chance_multiplier, registered_shot_profile
+from content.combat.enchanted_bolts import roll_bolt_effect
 from content.items.eclipse_atlatl import ATLATL_DARTS, impact_effect as atlatl_impact
 from content.items import tonalztics_of_ralos as ralos
 from content.items import zoryas_tome
@@ -904,8 +906,14 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick, *, equip_ctx=Non
         extra_splats = (min(second_damage, npc.hp - damage),)
         accurate = accurate or second_accurate
     on_land = None
-    if ascension:
-        damage, on_land = roll_bolt_effect(session, npc, ammo[0], max_hit, accurate, damage, hit_delay)
+    poison_severity = 0
+    bind_hit_to_target = atlatl or ralos_shot
+    bolt_chance = bolt_effect_chance_multiplier(wid, weapon_interface(wid))
+    if bolt_chance and ammo_slot == WEARPOS_QUIVER:
+        damage, on_land, poison_severity = roll_bolt_effect(
+            equipment, npc_combat, session, npc, wid, ammo[0], max_hit, accurate, damage, bolt_chance)
+        damage = min(damage, npc.hp)
+        bind_hit_to_target = on_land is not None or poison_severity > 0
     if atlatl and accurate:
         on_land = atlatl_impact(session, burns)
     if pipe_special and accurate and damage >= 2:
@@ -921,7 +929,8 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick, *, equip_ctx=Non
         target_index=npc.index, damage=damage, delay=hit_delay,
         hit_type=HitType.RANGED, source_index=session.player_index, on_land=on_land,
         venom_target=venom_target,
-        target_life=(npc, npc.spawn_generation) if atlatl or ralos_shot else None,
+        target_life=(npc, npc.spawn_generation) if bind_hit_to_target else None,
+        poison_severity=poison_severity,
         extra_splats=extra_splats,
         on_splats_land=division_special.impact_effect(npc_combat, accurate) if division else None))
     if rapid_burst is not None:

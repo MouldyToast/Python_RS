@@ -6,9 +6,10 @@ from unittest.mock import Mock, patch
 from api.combat.combat_commons.types import CombatState
 from api.combat.combat_manager.ranged_ammo import check_ammo
 from api.combat.combat_scripts.combat_pvn import _player_attack_mode, swing_ranged
-from api.combat.combat_weapon.ascension_crossbows import roll_bolt_effect
 from api.combat.combat_weapon.combat_equipment import EquipmentDefs, WEARPOS_QUIVER, WEARPOS_RIGHTHAND
+from api.combat.weapon_profile import bolt_effect_chance_multiplier
 from api.parsers.entity_defs import _parse_config_dump
+from content.combat.enchanted_bolts import BoltHit, roll_bolt_effect
 
 
 class AscensionCrossbowTests(unittest.TestCase):
@@ -78,22 +79,28 @@ class AscensionCrossbowTests(unittest.TestCase):
         message.assert_called_once_with(session, "There is no ammo left in your quiver.")
 
     def test_diamond_can_proc_on_a_miss_and_onyx_requires_accuracy(self):
-        session, npc = Mock(), SimpleNamespace(index=1, defn=None)
-        module = "api.combat.combat_weapon.ascension_crossbows"
+        session, npc = Mock(), SimpleNamespace(index=1, type_id=2854)
+        module = "content.combat.enchanted_bolts"
+        chance = bolt_effect_chance_multiplier(34681, "CROSSBOW")
+
+        def roll(ammo, accurate=False, damage=0):
+            return roll_bolt_effect(self.equipment, None, session, npc, 34681, ammo,
+                                    20, accurate, damage, chance)
+
         with (
             patch(f"{module}.random.random", return_value=0.04),
             patch(f"{module}.random.randint", side_effect=lambda low, high: high),
             patch(f"{module}._send_npc_spotanim") as graphic,
             patch(f"{module}._synth_sound"),
-            patch("content.consumables.consumables._heal") as heal,
+            patch(f"{module}._heal") as heal,
         ):
-            self.assertEqual(roll_bolt_effect(session, npc, 34696, 20, False, 0, 3), (23, None))
-            graphic.assert_called_once_with(session, 1, 758, delay=3)
-            self.assertEqual(roll_bolt_effect(session, npc, 34708, 20, False, 0, 3), (0, None))
-            damage, on_land = roll_bolt_effect(session, npc, 34708, 20, True, 5, 3)
-            self.assertEqual(damage, 24)
+            self.assertEqual(roll(34696), BoltHit(23))
+            graphic.assert_called_once_with(session, 1, 758)
+            self.assertEqual(roll(34708), BoltHit(0))
+            bolt = roll(34708, True, 5)
+            self.assertEqual(bolt.damage, 24)
             heal.assert_not_called()
-            on_land(session, None, npc, 11, 3)
+            bolt.on_land(session, None, npc, 11, 3)
             heal.assert_called_once_with(session, 2)
-            npc.defn = SimpleNamespace(param_int=lambda _: 1)
-            self.assertEqual(roll_bolt_effect(session, npc, 34708, 20, True, 5, 3), (5, None))
+            npc.type_id = 2  # Aberrant spectre is undead in the TSPS monster dump.
+            self.assertEqual(roll(34708, True, 5), BoltHit(5))

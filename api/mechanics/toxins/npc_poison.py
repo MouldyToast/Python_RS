@@ -33,16 +33,21 @@ class NpcToxins:
         """TSPS ToxicBlowpipe.handleAfterHitEffects uses an inclusive 0..3 roll."""
         if random.randrange(4) != 0:
             return False
+        return self.apply(npc, session, tick, VENOM_START_DAMAGE, venom=True)
+
+    def apply(self, npc, session, tick, severity, *, venom=False):
+        """Apply poison severity or venom damage using the target's immunity."""
         current = self._active.get(npc.index)
         if current and (current.npc is not npc or current.generation != npc.spawn_generation):
             current = None
         if npc.dead or (current and current.venom):
             return False
         poison_immune, venom_immune = npc_toxin_immunities()
-        venom = npc.type_id not in venom_immune
+        if venom and npc.type_id in venom_immune:
+            venom = False
+            severity *= 5
         if not venom and npc.type_id in poison_immune:
             return False
-        severity = VENOM_START_DAMAGE if venom else VENOM_START_DAMAGE * 5
         if current:
             if venom or severity > current.severity:
                 current.venom = venom

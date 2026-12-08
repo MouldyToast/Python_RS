@@ -152,6 +152,7 @@ class WeaponAttackAnimationTests(unittest.TestCase):
                 patch("api.player_output.output._send_inv"),
                 patch("api.combat.combat_manager.ranged_ammo._msg") as message,
                 patch("api.combat.combat_manager.ranged_ammo.random.randrange", return_value=0),
+                patch("content.combat.enchanted_bolts.random", Mock(random=lambda: 1.0)),
             ):
                 self.assertEqual(self.equipment.combat_tab_category(weapon), "Crossbow")
                 self.assertEqual(_player_attack_mode(self.equipment, {}, session, state), ("ranged", reach))
