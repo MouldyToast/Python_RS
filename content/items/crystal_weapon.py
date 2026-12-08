@@ -34,16 +34,29 @@ class CrystalWeapon:
         used = self._saved(item).get("used")
         return max(0, used) if type(used) is int else 0
 
-    def with_charges(self, item, charges, used):
+    def _with_state(self, item, obj_id, charges, used):
         meta = dict(item_meta(item) or {})
         meta[self.charges_key] = {"charges": charges, "used": used}
-        return item_stack(self.charged if charges > 0 else self.inactive, item[1], meta)
+        return item_stack(obj_id, item[1], meta)
+
+    def with_charges(self, item, charges, used):
+        return self._with_state(item, self.charged if charges > 0 else self.inactive, charges, used)
 
     def use_charge(self, session, item):
         left = max(0, self.charges_of(item) - 1)
         if left and left % WARNING_STEP == 0:
             _msg(session, f"<col=ff0000>Your {self.name} has {left} charges remaining.</col>")
-        return self.with_charges(item, left, self.used_of(item) + 1)
+        return self._with_state(item, self.charged, left, self.used_of(item) + 1)
+
+    def finish_depletion(self, session, slot, spent, equip_ctx):
+        """Apply the inactive item after the charged attack has been queued."""
+        if session.worn[slot] is not spent or self.charges_of(spent):
+            return False
+        session.worn[slot] = self.with_charges(spent, 0, self.used_of(spent))
+        if equip_ctx is not None:
+            from api.inv_plugin.combat_equipment_ops import after_equipment_change
+            after_equipment_change(equip_ctx, session, preserve_special=True)
+        return True
 
     def check(self, session, slot=None, wearpos=None, **_):
         item = session.worn[wearpos] if wearpos is not None else _get_inv(session)[slot]

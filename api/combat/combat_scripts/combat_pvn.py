@@ -70,7 +70,7 @@ from api.combat.ranged.ranged_data import (
 from api.combat.weapon_profile import bolt_effect_chance_multiplier, registered_shot_profile
 from content.combat.enchanted_bolts import roll_bolt_effect
 from content.items.eclipse_atlatl import ATLATL_DARTS, impact_effect as atlatl_impact
-from content.items import bow_of_faerdhinen
+from content.items import blade_of_saeldor, bow_of_faerdhinen
 from content.items import tonalztics_of_ralos as ralos
 from content.items import zoryas_tome
 from content.combat.specials import tonalztics_of_ralos as division_special
@@ -310,7 +310,9 @@ def handle_attack_click(npc_combat, equipment, autocast_slot_to_child,
                                              weapon, specialized, tick,
                                              ranged=False)
             else:
-                ok = _swing(equipment, npc_combat, session, st, npc, tick)
+                combat_system = getattr(server, "combat_system", None)
+                equip_ctx = getattr(combat_system, "equip_ctx", None)
+                ok = _swing(equipment, npc_combat, session, st, npc, tick, equip_ctx=equip_ctx)
 
     if not ok:
         # Stop combat (R6 stop: manual cast one-shot, rune-out, or a
@@ -492,7 +494,7 @@ def _registry_weapon_attack(equipment, session, st, npc, weapon,
 # melee swing
 # ------------------------------------------------------------------
 
-def _swing(equipment, npc_combat, session, st, npc, tick):
+def _swing(equipment, npc_combat, session, st, npc, tick, *, equip_ctx=None):
     """One melee swing — OpenRune PvNCombat.attackMelee transcription.
 
     Sequence (matching OpenRune exactly):
@@ -518,12 +520,22 @@ def _swing(equipment, npc_combat, session, st, npc, tick):
     attack_rate = fx.speed
     st.action_delay = tick + attack_rate
 
-    # 2. Player attack anim + sound (OpenRune playWeaponFx).
-    sequence = equipment.weapon_attack_animation(wid, com_mode, atype, against_npc=True)
-    _play_player_anim(session, st, sequence, ANIM_PRIO_ATTACK)
-    _synth_sound(session, equipment.melee_attack_sound(wid, com_mode))
+    # TSPS BladeOfSaeldor spends at attack-started, with the blade
+    # still charged for the animation and hit roll.
+    spent_blade = None
+    if wid == blade_of_saeldor.BLADE.charged:
+        spent_blade = blade_of_saeldor.start_swing(session, WEARPOS_RIGHTHAND, weapon)
 
-    queue_melee_swing(equipment, npc_combat, session, st, npc, tick, atype, style)
+    try:
+        # 2. Player attack anim + sound (OpenRune playWeaponFx).
+        sequence = equipment.weapon_attack_animation(wid, com_mode, atype, against_npc=True)
+        _play_player_anim(session, st, sequence, ANIM_PRIO_ATTACK)
+        _synth_sound(session, equipment.melee_attack_sound(wid, com_mode))
+
+        queue_melee_swing(equipment, npc_combat, session, st, npc, tick, atype, style)
+    finally:
+        if spent_blade is not None:
+            blade_of_saeldor.BLADE.finish_depletion(session, WEARPOS_RIGHTHAND, spent_blade, equip_ctx)
     return True
 
 

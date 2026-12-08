@@ -17,14 +17,9 @@ def finish_shot(session, slot, fired_item, equip_ctx):
     """Pay after the hit roll. An inactive bow cannot renew the ranged attack."""
     if session.worn[slot] is not fired_item:
         return False
-    updated = BOW.use_charge(session, fired_item)
-    session.worn[slot] = updated
-    if updated[0] == BOW_OF_FAERDHINEN:
-        return True
-    if equip_ctx is not None:
-        from api.inv_plugin.combat_equipment_ops import after_equipment_change
-        after_equipment_change(equip_ctx, session, preserve_special=True)
-    return False
+    spent = BOW.use_charge(session, fired_item)
+    session.worn[slot] = spent
+    return not BOW.finish_depletion(session, slot, spent, equip_ctx)
 
 
 class BowOfFaerdhinenPlugin(PluginScript):

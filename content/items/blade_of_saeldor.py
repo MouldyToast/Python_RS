@@ -1,0 +1,23 @@
+"""Melee charge payment from TSPS BladeOfSaeldor.plugin.js."""
+
+from content.items.crystal_weapon import CrystalWeapon
+from engine.events.event_bus import PluginScript
+
+BLADE = CrystalWeapon(
+    name="blade of Saeldor",
+    charged=23995,
+    inactive=23997,
+    charges_key="blade-of-saeldor:charges",
+    used_per_percent=1000,
+)
+
+
+def start_swing(session, slot, weapon):
+    spent = BLADE.use_charge(session, weapon)
+    session.worn[slot] = spent
+    return spent
+
+
+class BladeOfSaeldorPlugin(PluginScript):
+    def startup(self, bus, server):
+        BLADE.attach(bus)

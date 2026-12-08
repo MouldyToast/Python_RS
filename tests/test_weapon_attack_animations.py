@@ -7,10 +7,11 @@ from api.combat.combat_commons import AttackStyle, AttackType, CombatState
 from api.combat.combat_manager.ranged_ammo import check_ammo
 from api.combat.combat_scripts.combat_attack_resolver import get_attack_style, get_attack_type
 from api.combat.combat_scripts.combat_nvp import _player_block_anim
-from api.combat.combat_scripts.combat_pvn import _player_attack_mode, handle_attack_click, swing_ranged
+from api.combat.combat_scripts.combat_pvn import _player_attack_mode, _swing, handle_attack_click, swing_ranged
 from api.combat.combat_formulas.pvn_formulas import RangedAccuracyOperations, RangedMaxHitOperations
 from api.combat.combat_weapon.combat_equipment import (
-    EquipmentDefs, PARAM_RANGED_STRENGTH, WEARPOS_QUIVER, WEARPOS_RIGHTHAND, worn_bonuses,
+    EquipmentDefs, PARAM_ATTACK_SLASH, PARAM_RANGED_STRENGTH, WEARPOS_QUIVER,
+    WEARPOS_RIGHTHAND, worn_bonuses,
 )
 from content.combat.spec_attacks import _ranged_setup, try_spec_attack
 from api.inv_plugin.combat_equipment_ops import _update_combat_tab
@@ -18,6 +19,7 @@ from api.parsers.entity_defs import _parse_config_dump
 from api.player.worn.equipment_checks import is_crystal_bow
 from api.stats.stats import STAT_RANGED
 from engine.game.ground_obj import GroundObjRegistry
+from content.items.blade_of_saeldor import BLADE
 from content.items.bow_of_faerdhinen import BOW
 from engine.game.item import item_meta, item_stack
 
@@ -192,6 +194,55 @@ class WeaponAttackAnimationTests(unittest.TestCase):
 
         self.assertEqual(self.equipment.combat_tab_category(25862), "Bow")
         self.assertEqual(self.equipment.weapon_fx(25862).category, "Unarmed")
+
+    def test_saeldor_spends_before_the_roll_and_converts_after_queuing(self):
+        session = SimpleNamespace(
+            worn=[None] * 14, varps=Mock(get_varp=lambda _: 1),
+            username="swordsman", player_index=0, stats=[[99]] * 24,
+        )
+        session.worn[WEARPOS_RIGHTHAND] = BLADE.with_charges((BLADE.charged, 1), 1, 999)
+        npc = SimpleNamespace(index=1, type_id=1, last_combat=0, hp=10,
+                              name="Target", retaliate_queue=[])
+        npc_combat = Mock()
+        state = CombatState()
+        context = object()
+        module = "api.combat.combat_scripts.combat_pvn."
+
+        def miss(*_args):
+            blade = session.worn[WEARPOS_RIGHTHAND]
+            self.assertEqual(blade[0], BLADE.charged)
+            self.assertEqual(BLADE.charges_of(blade), 0)
+            self.assertEqual(worn_bonuses(self.equipment, session)[PARAM_ATTACK_SLASH], 100)
+            return 0
+
+        def refresh_after_hit(*_args, **_kwargs):
+            self.assertEqual(session.worn[WEARPOS_RIGHTHAND][0], BLADE.inactive)
+            self.assertEqual(len(state.pending_hits), 1)
+            self.assertEqual(state.pending_hits[0].damage, 0)
+
+        with (
+            patch(module + "_play_player_anim") as animate,
+            patch(module + "_play_npc_anim"),
+            patch(module + "_synth_sound") as sound,
+            patch(module + "add_combat_xp"),
+            patch(module + "melee_attack_prayer_pct", return_value=0),
+            patch(module + "melee_strength_prayer_pct", return_value=0),
+            patch(module + "npc_defence_roll", return_value=1),
+            patch(module + "hit_chance", side_effect=miss),
+            patch("engine.game.npc_world.npc_effective_level", return_value=1),
+            patch("api.inv_plugin.combat_equipment_ops.after_equipment_change",
+                  side_effect=refresh_after_hit) as refresh,
+        ):
+            self.assertTrue(_swing(self.equipment, npc_combat, session, state, npc, 100,
+                                   equip_ctx=context))
+            self.assertEqual(state.action_delay, 104)
+            self.assertEqual(animate.call_args.args[2], 390)
+            self.assertEqual(sound.call_args.args[1], 2500)
+            self.assertEqual(self.equipment.combat_tab_category(BLADE.inactive), "SlashSword")
+            refresh.assert_called_once_with(context, session, preserve_special=True)
+        blade = session.worn[WEARPOS_RIGHTHAND]
+        self.assertEqual(item_meta(blade)[BLADE.charges_key], {"charges": 0, "used": 1000})
+        self.assertEqual(worn_bonuses(self.equipment, session)[PARAM_ATTACK_SLASH], 0)
 
     def test_shortbow_registrations_apply_tsps_ammo_limits(self):
         for weapon, accepted, rejected in (
