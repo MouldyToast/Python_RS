@@ -107,10 +107,10 @@ export function updateWidgetMenuHover(canvas, menu, font, x, y, now = performanc
     return true;
 }
 
-export function scrollWidgetMenu(menu, x, y, delta) {
+export function scrollWidgetMenu(menu, x, y, rotation) {
     const level = contains(menu.submenu, x, y) ? menu.submenu : menu;
-    if (!contains(level, x, y) || !level.scrollMax || !delta) return false;
-    level.scroll = Math.max(0, Math.min(level.scrollMax, level.scroll + Math.sign(delta)));
+    if (!contains(level, x, y) || !level.scrollMax) return false;
+    level.scroll = Math.max(0, Math.min(level.scrollMax, level.scroll + rotation));
     level.hovered = widgetMenuRow(level, x, y);
     return true;
 }

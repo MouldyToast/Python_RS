@@ -10,6 +10,12 @@ export function findWidgetAtPoint(overlay, event, matches) {
     }
 }
 
+export function processWidgetPressInput(overlay, event, interaction, x, y) {
+    const widget = findWidgetAtPoint(overlay, event, node =>
+        node.onHold || node.onClick || (node.isDraggable && node.onDrag));
+    if (widget) interaction.press(event, widget, x, y);
+}
+
 export function processWidgetClickInput(overlay, event, manager, handleAction) {
     if (event.button !== 0) return;
     const widget = findWidgetAtPoint(overlay, event, node =>

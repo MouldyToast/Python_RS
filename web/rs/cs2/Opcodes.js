@@ -163,6 +163,7 @@ export const Opcodes = Object.freeze({
     COMPARE: 4107,
     MES: 3100,
     MES_TYPED: 3102,
+    CC_DRAGPICKUP: 3109,
     SOUND_SYNTH: 3200,
     CLIENTCLOCK: 3300,
     COORDX: 3309,

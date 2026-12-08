@@ -119,3 +119,101 @@ assert.equal(vm.popInt(), latest);
                 })
             finally:
                 browser.close()
+
+    def test_chatbox_scrollbar_pointer_input_from_cache(self):
+        from playwright.sync_api import sync_playwright
+        from tools.profile_terrain_draw import cache_server
+
+        cache = Path(os.environ["PYTHON_RS_CACHE_2777"])
+        with cache_server(cache) as port, sync_playwright() as playwright:
+            browser = playwright.chromium.launch(
+                executable_path=os.environ.get("PYTHON_RS_CHROMIUM"),
+                args=["--no-sandbox", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
+            )
+            try:
+                page = browser.new_page(viewport={"width": 1000, "height": 640})
+                url = f"http://127.0.0.1:{port}/"
+                page.route(url, lambda route: route.fulfill(content_type="text/html", body="""
+                    <style>
+                        body { margin: 0 }
+                        #stage { position: relative; width: 1000px; height: 640px; }
+                        canvas { display: block; touch-action: none; }
+                        .widget-overlay { position: absolute; inset: 0; width: 100%; height: 100%; }
+                    </style>
+                    <div id="stage"><canvas id="world" width="1000" height="640"></canvas></div>
+                """))
+                page.goto(url)
+                points = page.evaluate("""async () => {
+                    const {OsrsClient} = await import("/game/OsrsClient.js");
+                    const {InputManager} = await import("/game/InputManager.js");
+                    const {WidgetInputController} = await import("/game/widgets/WidgetInputController.js");
+                    const {createWidgetsOverlay} = await import("/widgets/gl/widgetsOverlayFactory.js");
+                    const manifest = await (await fetch("/scene/manifest.json")).json();
+                    const client = new OsrsClient();
+                    await client.initCache(manifest, {initCache() {}, queueLoad() {}});
+                    const manager = client.widgetManager;
+                    manager.resize(1000, 640);
+                    await client.handleWidgetPayload({action:"set_root", groupId:161});
+                    client.cs2Vm.varManager.setVarbit(4608, 1);
+                    await client.handleWidgetPayload({action:"open_sub", targetUid:(161 << 16) | 96, groupId:162, mode:1});
+                    await client.handleWidgetPayload({action:"open_sub", targetUid:(161 << 16) | 93, groupId:163, mode:1});
+                    client.stopClientTickLoop();
+                    let cycle = 100;
+                    client.cs2Vm.context.getClientClock = () => cycle;
+                    for (let i = 0; i < 30; i++) client.addGameMessage("Scroll test line " + i);
+                    await client.widgetTransmitProcessor.processWidgetTransmits();
+                    cycle++;
+                    await client.widgetTransmitProcessor.processWidgetTimers();
+
+                    const world = document.querySelector("#world");
+                    const overlay = createWidgetsOverlay(document.querySelector("#stage"), client, manifest);
+                    new WidgetInputController(client, overlay, () => undefined, new InputManager(world));
+                    client.onWidgetRender = overlay.requestRender;
+                    overlay.setVisible(true);
+                    overlay.draw();
+                    const area = manager.getWidgetByUid((162 << 16) | 59);
+                    const bar = manager.getWidgetByUid((162 << 16) | 560);
+                    const point = widget => {
+                        const rect = overlay.hitRects.find(hit => hit.widget === widget);
+                        return [(rect.x0 + rect.x1) / 2, (rect.y0 + rect.y1) / 2];
+                    };
+                    window.scrollState = () => ({y: area.scrollY, thumb: bar.children[1].y});
+                    window.thumbPoint = () => point(bar.children[1]);
+                    window.worldWheel = 0;
+                    world.addEventListener("wheel", () => window.worldWheel++);
+                    return {area: point(area), up: point(bar.children[4]), initial: scrollState()};
+                }""")
+                page.mouse.move(*points["area"])
+                page.mouse.wheel(0, -200)
+                page.wait_for_function("initial => scrollState().y === initial.y - 45 && scrollState().thumb < initial.thumb",
+                                       arg=points["initial"])
+                self.assertEqual(page.evaluate("worldWheel"), 0)
+                scrolled = page.evaluate("scrollState().y")
+                x, y = points["area"]
+                page.dispatch_event("#world", "wheel", {
+                    "clientX": x, "clientY": y, "deltaMode": 1, "deltaY": -6,
+                    "bubbles": True, "cancelable": True,
+                })
+                page.wait_for_function("scrolled => scrollState().y === scrolled - 90", arg=scrolled)
+                self.assertEqual(page.evaluate("worldWheel"), 0)
+                scrolled = page.evaluate("scrollState().y")
+                page.mouse.move(*points["up"])
+                page.mouse.down()
+                page.wait_for_function("scrolled => scrollState().y <= scrolled - 12", arg=scrolled)
+                page.mouse.up()
+
+                page.mouse.click(points["up"][0], points["up"][1] + 13)
+                page.wait_for_function("scrollState().y === 0 && scrollState().thumb === 16")
+                thumb_x, thumb_y = page.evaluate("thumbPoint()")
+                page.mouse.move(thumb_x, thumb_y)
+                page.mouse.down()
+                page.mouse.move(thumb_x, thumb_y + 24, steps=5)
+                page.wait_for_function("scrollState().y > 0")
+                page.mouse.up()
+                page.wait_for_function("scrollState().thumb > 16")
+
+                page.mouse.move(600, 250)
+                page.mouse.wheel(0, 100)
+                page.wait_for_function("worldWheel === 1")
+            finally:
+                browser.close()

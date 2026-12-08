@@ -69,7 +69,7 @@ export class WidgetsOverlay {
                 const widget = manager.getWidgetByUid(uid);
                 if (!widget || manager.isEffectivelyHidden(uid)) return;
                 const origin = manager.getWidgetOffset(widget);
-                const drag = uid === INVENTORY_PANE && this.drag &&
+                const drag = manager.interfaceParents.get(uid)?.group === this.drag?.widget.groupId && this.drag &&
                     manager.getWidgetByUid(this.drag.widget.uid) === this.drag.widget &&
                     !manager.isEffectivelyHidden(this.drag.widget.uid) ? this.drag : undefined;
                 renderWidgetTreeGL(this.renderer, widget, {...options, origin, drag});
@@ -100,7 +100,7 @@ export class WidgetsOverlay {
             draw(CHATBOX_PANE, false);
             draw(PM_CHAT_PANE, false);
             for (const {widget, x0, y0, x1, y1} of hitRects) {
-                if (widget.groupId === CHATBOX_GROUP_ID && widget.noClickThrough) {
+                if (widget.groupId === CHATBOX_GROUP_ID && (widget.noClickThrough || widget.isScrollBar)) {
                     const w = x1 - x0, h = y1 - y0;
                     paths.push(`M${x0} ${y0}h${w}v${h}h-${w}z`);
                 }

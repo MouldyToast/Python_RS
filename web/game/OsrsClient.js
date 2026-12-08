@@ -217,6 +217,7 @@ export class OsrsClient {
             getChatHistory: () => this.chatHistory,
             getLocalPlayerName: () => this.localPlayerName,
             getPlayerPosition: this.getPlayerPosition,
+            setDragSource: (...args) => this.widgetInteraction?.setDragSource(...args),
             getWidgetPointer: () => this.widgetPointer,
             setShiftClickDrop: enabled => { this.clientState.shiftClickDrop = enabled; },
             countTextLines: (text, fontId, width) => countTextLines(text, fonts.get(fontId), width),

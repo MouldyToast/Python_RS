@@ -1,5 +1,6 @@
+import { getWidgetScrollWheelInput, processWidgetScrollWheelInput } from "./input/widgetScrollWheelInput.js";
 // Route pointer and shortcut operations into the same TSPS-style action path.
-import { findWidgetAtPoint, processWidgetClickInput } from "./input/widgetClickInput.js";
+import { findWidgetAtPoint, processWidgetClickInput, processWidgetPressInput } from "./input/widgetClickInput.js";
 import { processWidgetShortcutInput } from "./input/widgetShortcutInput.js";
 import { WidgetActionRouter } from "./WidgetActionRouter.js";
 import { WidgetInteractionController } from "./WidgetInteractionController.js";
@@ -11,10 +12,11 @@ import { openWidgetMenu, scrollWidgetMenu, updateWidgetMenuHover, widgetMenuEntr
 import { widgetEntriesToSimple } from "../../ui/menu/MenuBridge.js";
 
 export class WidgetInputController {
-    constructor(client, overlay, getSocket) {
+    constructor(client, overlay, getSocket, input) {
         const router = new WidgetActionRouter(client, getSocket);
         const interaction = new WidgetInteractionController(client, overlay,
             (...args) => sendInventoryMove(getSocket(), ...args));
+        client.widgetInteraction = interaction;
         const manager = () => client.widgetManager;
         const handleAction = (...args) => {
             void router.handleWidgetAction(...args).catch(error => console.warn("Widget action failed", error));
@@ -82,9 +84,12 @@ export class WidgetInputController {
                 return;
             }
             const item = inventoryItem(event);
-            if (!item) return;
-            const entries = inventoryEntries(item, event);
             const [x, y] = point(event);
+            if (!item) {
+                processWidgetPressInput(overlay, event, interaction, x, y);
+                return;
+            }
+            const entries = inventoryEntries(item, event);
             const itemId = item.itemId;
             const selection = client.clientState.selectedItem;
             interaction.pickUp(event, item, x, y, () => {
@@ -129,12 +134,38 @@ export class WidgetInputController {
         host.addEventListener("pointerleave", () => {
             if (overlay.menu) setMenu(undefined);
         });
-        overlay.canvas.addEventListener("wheel", event => {
-            if (overlay.menu && scrollWidgetMenu(overlay.menu, ...point(event), event.deltaY)) {
+        let wheelFrame;
+        let wheelNotches = 0;
+        let wheelListeners;
+        let wheelSession;
+        host.addEventListener("wheel", event => {
+            if (overlay.canvas.hidden || !event.deltaY) return;
+            const [x, y] = point(event);
+            const notches = input.wheelNotchCounter.addEvent(event, performance.now());
+            if (overlay.menu && scrollWidgetMenu(overlay.menu, x, y, notches)) {
                 event.preventDefault();
+                event.stopPropagation();
                 overlay.requestRender();
+                return;
             }
-        }, {passive: false});
+            const {blocked, listeners} = getWidgetScrollWheelInput(client, overlay.hitRects, x, y);
+            if (!blocked) return;
+            event.preventDefault();
+            event.stopPropagation();
+            if (wheelSession !== client.cs2Session) wheelNotches = 0;
+            wheelSession = client.cs2Session;
+            wheelNotches += notches;
+            wheelListeners = listeners;
+            if (wheelFrame !== undefined) return;
+            wheelFrame = requestAnimationFrame(() => {
+                const steps = wheelNotches, current = wheelListeners;
+                wheelNotches = 0;
+                wheelFrame = undefined;
+                if (wheelSession === client.cs2Session) {
+                    void client.enqueueWidgetWork(() => processWidgetScrollWheelInput(client, current, steps)).catch(() => {});
+                }
+            });
+        }, {capture: true, passive: false});
         host.addEventListener("pointerdown", event => {
             if (event.target === overlay.canvas) return;
             if (overlay.menu?.widget) setMenu(undefined);

@@ -41,3 +41,12 @@ export function completeInventoryDrag(client, drag, position, {x, y}, target, se
         else await client.refreshInventoryWidgets();
     });
 }
+
+export function completeWidgetDrag(client, drag, position, pointer, parent, send, hit) {
+    if (drag.click) return completeInventoryDrag(client, drag, position, pointer, parent, send, hit);
+    const {widget} = drag;
+    return client.enqueueWidgetWork(() => client.executeScriptListener(widget, widget.onDragComplete, {
+        mouseX: Math.trunc(position.x - drag.parent.x + (drag.parent.widget.scrollX ?? 0)),
+        mouseY: Math.trunc(position.y - drag.parent.y + (drag.parent.widget.scrollY ?? 0)),
+    }, undefined, "onDragComplete"));
+}

@@ -302,6 +302,11 @@ export function registerWidgetOps(handlers) {
             widget.dragRenderArea = parent?.children?.[childIndex] ?? parent;
         }
     });
+    handlers.set(Opcodes.CC_DRAGPICKUP, (ctx, intOp) => {
+        const [x, y] = ctx.takeInts(2);
+        const widget = getTargetWidget(ctx, intOp);
+        if (widget) ctx.context.setDragSource?.(widget, x, y);
+    });
     handlers.set(Opcodes.CC_SETDRAGGABLEBEHAVIOR, (ctx, intOp) => {
         const widget = getTargetWidget(ctx, intOp), behavior = ctx.popInt();
         if (widget) {
