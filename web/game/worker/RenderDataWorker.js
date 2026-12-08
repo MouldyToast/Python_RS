@@ -398,7 +398,9 @@ export const renderDataWorker = {
             if (!model.animated) actors.delete(payload.actor);
         } else if (operation === "square") {
             const { url, required } = payload;
-            const key = workerState.sceneBuilder && cacheKey(payload);
+            const updates = payload.locUpdates;
+            const changedLocs = updates?.extraLocs.length || updates?.locOverrides.length;
+            const key = !changedLocs && workerState.sceneBuilder && cacheKey(payload);
 
             try {
                 if (key) {
@@ -434,7 +436,7 @@ export const renderDataWorker = {
                         await builder.locTypeLoader.init(signal);
                         const data = await builder.mapFileLoader.getLocData(...result.square);
                         signal.throwIfAborted();
-                        selections = builder.decodeLocs(result, data, workerState.modelIndex);
+                        selections = builder.decodeLocs(result, data, workerState.modelIndex, updates);
                         if (result.workerShadows) {
                             await builder.buildSquareShadows(result, signal);
                             delete result.workerShadows;

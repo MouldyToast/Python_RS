@@ -243,6 +243,7 @@ export async function loadClientManifest() {
 
 export async function prepareSceneClient(renderer, report, client = new OsrsClient(), manifestRequest) {
     renderer.osrsClient = client;
+    client.worldRenderer = renderer;
     report(1, "Checking scene assets…");
     const manifest = await (manifestRequest ?? loadClientManifest());
     report(2, "Starting renderer and workers…");
@@ -289,13 +290,16 @@ export async function loadScene(renderer, position, signal, sceneryVars, npcEcs,
             if (required) throw new Error(`Map square ${mx}, ${mz} has no terrain.`);
             return undefined;
         }
-        const input = fromCache ? {square: [mx, mz]} : {url: `/scene/${entry.file}`, required};
+        const locRevision = renderer.locMapRevisions.get(`${mx},${mz}`) ?? 0;
+        const locUpdates = renderer.getLocUpdates(mx, mz);
+        const input = fromCache ? {square: [mx, mz], locUpdates} : {url: `/scene/${entry.file}`, required};
         const scene = await loadMap(() => worker.queueLoad("square", input, requestSignal), requestSignal);
         if (!scene) return undefined;
         if (scene.schema !== 5 || scene.revision !== 243 || scene.size !== 64 ||
             scene.square?.[0] !== mx || scene.square?.[1] !== mz) {
             throw new Error(`Scene export does not match map square ${mx}, ${mz}.`);
         }
+        scene.locRevision = locRevision;
         return scene;
     }
     try {
@@ -474,9 +478,11 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         signal, parallelism: worker.size, readSquare, installSquare,
         releaseMesh: (mesh, replacement) => mesh.delete(replacement),
         onDraw: scheduleDraw,
+        getLocRevision: key => renderer.locMapRevisions.get(key) ?? 0,
     });
     const { terrain, recentSquares } = mapManager;
-    const instanceHost = { workerPool: worker, sceneryVars, installSquare, scheduleDraw };
+    const instanceHost = { workerPool: worker, sceneryVars, installSquare, scheduleDraw,
+        getLocUpdates: () => renderer.getLocUpdates() };
     const drawnMeshes = () => instanceHost.instanceTerrain?.meshes ?? terrain;
     const drawnSources = () => instanceHost.instanceTerrain?.sources ?? mapManager.squares;
     const borderScenery = new WeakMap();
@@ -633,7 +639,8 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             .map(([dx, dz]) => (instance?.sources ?? recentSquares).get(`${mx + dx},${mz + dz}`));
         const edge = neighbors.reduce((mask, neighbor, index) => mask | (Number(!!neighbor) << index), 0);
         const existing = (instance?.meshes ?? terrain).get(key);
-        const { plane, variantKey } = resolveScenery(scene, level, sceneryVars);
+        const { plane, variantKey: sceneryKey } = resolveScenery(scene, level, sceneryVars);
+        const variantKey = JSON.stringify([sceneryKey, scene.locRevision, neighbors.map(s => s?.locRevision)]);
         // Face visibility can change in either direction as border squares enter or leave.
         if (existing?.variantKey === variantKey && existing.edge === edge) return;
 
@@ -1335,6 +1342,17 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
     }
 
     renderer.setMapManager(mapManager, scheduleDraw);
+    renderer.refreshLocGeometry = () => {
+        if (disposed) return;
+        if (instanceHost.instance) {
+            const {templateChunks, regionX, regionY} = instanceHost.instance;
+            // The initial instance request is deferred until this packet batch completes.
+            if (instanceHost.instance.sampledLocUpdates) {
+                void loadInstanceScene(instanceHost, templateChunks, regionX, regionY)
+                    .catch(error => console.warn("Could not refresh instance locs", error));
+            }
+        } else mapManager.update(local, true);
+    };
     renderer.canvasResizeListeners.add(scheduleDraw);
     scheduleDraw();
     playerRenderer.update(local, players);
@@ -1513,7 +1531,10 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             clearTimeout(idleTimer);
             if (frame !== undefined) cancelAnimationFrame(frame);
             renderer.canvasResizeListeners.delete(scheduleDraw);
-            if (renderer.mapManager === mapManager) renderer.setMapManager(undefined);
+            if (renderer.mapManager === mapManager) {
+                renderer.refreshLocGeometry = undefined;
+                renderer.setMapManager(undefined);
+            }
             mapManager.dispose();
             combatOverlay.dispose();
             releaseBuffer(avatarBuffer);

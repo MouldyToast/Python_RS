@@ -1,0 +1,18 @@
+export function handleInboundWorld(client, type, payload) {
+    if (type === "loc_without_zone") return true;
+    if (type === "zone_partial" || type === "zone_full") {
+        client.locZone = payload;
+        if (type === "zone_full") client.onZoneFullFollows(payload);
+        return true;
+    }
+    if (type === "loc_add_change") {
+        client.onLocAddChange(payload.locId, payload.tile, payload.level,
+            payload.shape, payload.rotation, payload.opFlags);
+        return true;
+    }
+    if (type === "loc_del") {
+        client.onLocDel(payload.tile, payload.level, payload.shape, payload.rotation);
+        return true;
+    }
+    return false;
+}

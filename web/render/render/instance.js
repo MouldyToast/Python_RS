@@ -18,8 +18,10 @@ export async function loadInstanceScene(host, templateChunks, regionX, regionY) 
     try {
         await new Promise(resolve => setTimeout(resolve, 0));
         if (!current()) return;
+        const locUpdates = host.getLocUpdates?.();
+        instance.sampledLocUpdates = true;
         const sources = await host.workerPool.queueLoad("instance-terrain", {
-            instance: {templateChunks, regionX, regionY}, sceneryVars: host.sceneryVars,
+            instance: {templateChunks, regionX, regionY}, sceneryVars: host.sceneryVars, locUpdates,
         }, signal);
         for (const [key, square] of sources) {
             if (!current()) return;

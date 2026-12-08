@@ -37,6 +37,10 @@ asset_logger = logger.getChild("assets")
 
 WEB_ROOT = Path(__file__).resolve().parents[1] / "web"
 ASSETS = {
+    "/render/render/locs.js": ("render/render/locs.js", "text/javascript; charset=utf-8"),
+    "/render/render/locs2.js": ("render/render/locs2.js", "text/javascript; charset=utf-8"),
+    "/rs/scene/LocOverride.js": ("rs/scene/LocOverride.js", "text/javascript; charset=utf-8"),
+    "/network/serverConnection/handlers/inboundWorld.js": ("network/serverConnection/handlers/inboundWorld.js", "text/javascript; charset=utf-8"),
     "/render/render/interact/check.js": ("render/render/interact/check.js", "text/javascript; charset=utf-8"),
     "/render/render/interact/menu2.js": ("render/render/interact/menu2.js", "text/javascript; charset=utf-8"),
     "/render/InteractType.js": ("render/InteractType.js", "text/javascript; charset=utf-8"),
@@ -472,6 +476,14 @@ _EFFECT_PACKET_TYPES = {
     ServerProt.PLAYER_SPOTANIM_SPECIFIC[0]: "player_spot",
 }
 
+_SCENERY_PACKET_TYPES = {
+    ServerProt.UPDATE_ZONE_PARTIAL_FOLLOWS[0]: "zone_partial",
+    ServerProt.UPDATE_ZONE_FULL_FOLLOWS[0]: "zone_full",
+    ServerProt.LOC_ADD_CHANGE_V2[0]: "loc_add_change_v2",
+    ServerProt.LOC_ADD_CHANGE_V3[0]: "loc_add_change_v3",
+    ServerProt.LOC_DEL[0]: "loc_del",
+}
+
 _WIDGET_AND_VARP_PACKET_TYPES = {
     ServerProt.IF_OPENTOP[0]: "if_open_top",
     ServerProt.IF_OPENSUB[0]: "if_open_sub",
@@ -501,6 +513,12 @@ async def relay_ticks(ws, native, session=None, game=None, selectors=None, previ
         opcode, payload = await native.receive()
         if opcode == ServerProt.SET_ACTIVE_WORLD_V2[0]:
             world, level = struct.unpack(">HB", payload)
+        elif world == 0 and base is not None and opcode in _SCENERY_PACKET_TYPES:
+            server_packets.append({
+                "type": _SCENERY_PACKET_TYPES[opcode],
+                "bytes": base64.b64encode(payload).decode("ascii"),
+                "buildBase": base,
+            })
         elif opcode in _WIDGET_AND_VARP_PACKET_TYPES:
             server_packets.append({
                 "type": _WIDGET_AND_VARP_PACKET_TYPES[opcode],

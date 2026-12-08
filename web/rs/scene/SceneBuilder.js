@@ -1,3 +1,4 @@
+import { isLocSuppressed, locOverridesBySlot } from "./LocOverride.js";
 import { LocEntity } from "./entity/LocEntity.js";
 import { preparedLocSequence } from "./LocPacketAnimation.js";
 import { GroupCache } from "../cache/CacheIndex.js";
@@ -46,10 +47,11 @@ export class SceneBuilder {
             return Math.min(30, model.getXZRadius() >> 2);
         }, 2048);
     }
-    async *buildInstanceSceneSteps(templateChunks, signal, floorMaterials) {
+    async *buildInstanceSceneSteps(templateChunks, signal, floorMaterials, locUpdates = {}, baseX = 0, baseY = 0) {
         const archives = await this.loadInstanceRegionArchives(templateChunks, signal);
         const scene = new Scene(PLANE_COUNT, INSTANCE_SIZE, INSTANCE_SIZE);
         const terrainRowOffsets = new Map();
+        const overrides = locOverridesBySlot(locUpdates, baseX, baseY);
         for (let plane = 0; plane < PLANE_COUNT; plane++) {
             for (let cx = 0; cx < INSTANCE_CHUNK_COUNT; cx++) {
                 for (let cy = 0; cy < INSTANCE_CHUNK_COUNT; cy++) {
@@ -88,7 +90,7 @@ export class SceneBuilder {
                 }
             }
         }
-        if ([...archives.values()].some(archive => archive.loc?.length)) {
+        if (overrides.added.size || [...archives.values()].some(archive => archive.loc?.length)) {
             await this.locTypeLoader.init(signal);
             for (let plane = 0; plane < PLANE_COUNT; plane++) {
                 for (let cx = 0; cx < INSTANCE_CHUNK_COUNT; cx++) {
@@ -102,9 +104,20 @@ export class SceneBuilder {
                         const loc = archives.get(regionId)?.loc;
                         if (loc?.length) await this.decodeInstanceLocs(scene, loc, plane, cx * CHUNK_SIZE,
                             cy * CHUNK_SIZE, source.plane, (source.chunkX & 7) * CHUNK_SIZE,
-                            (source.chunkY & 7) * CHUNK_SIZE, source.rotation, signal);
+                            (source.chunkY & 7) * CHUNK_SIZE, source.rotation, signal, overrides);
                     }
                 }
+            }
+        }
+        for (const loc of overrides.added.values()) {
+            const x = loc.x - baseX, y = loc.y - baseY;
+            if (x <= 0 || y <= 0 || x >= scene.sizeX - 1 || y >= scene.sizeY - 1 ||
+                !this.locTypeLoader.load(loc.locId)) continue;
+            const bridge = !!(scene.tileRenderFlags[1][x][y] & 2);
+            const level = loc.level + Number(bridge);
+            if (level < scene.tileHeights.length) {
+                await this.addLoc(scene, level, x, y, loc.locId, loc.shape, loc.rotation, loc.level);
+                scene.locations.at(-1).added = true;
             }
         }
         yield;
@@ -246,7 +259,7 @@ export class SceneBuilder {
         return colors;
     }
 
-    decodeLocs(square, data, modelIndex) {
+    decodeLocs(square, data, modelIndex, locUpdates = {}) {
         const ids = new Set();
         const selections = new Map();
         const select = (loc, shape) => {
@@ -260,7 +273,18 @@ export class SceneBuilder {
             }
             return selections.get(key).models;
         };
-        for (const [id, x, y, level, type, rotation] of locationRecords(data)) {
+        const overrides = locOverridesBySlot(locUpdates, (square.square?.[0] ?? 0) * 64, (square.square?.[1] ?? 0) * 64);
+        const placements = [...locationRecords(data)].filter(([id, x, y, level, shape, rotation]) => {
+            const bridge = !!(square.planes[1]?.renderFlags?.[x * 64 + y] & 2);
+            return !isLocSuppressed(overrides, id, x, y, level - Number(bridge), shape, rotation);
+        });
+        for (const loc of overrides.added.values()) {
+            const x = loc.x & 63, y = loc.y & 63;
+            const bridge = !!(square.planes[1]?.renderFlags?.[x * 64 + y] & 2);
+            const level = loc.level + Number(bridge);
+            if (square.planes[level]) placements.push([loc.locId, x, y, level, loc.shape, loc.rotation]);
+        }
+        for (const [id, x, y, level, type, rotation] of placements) {
             const loc = this.locTypeLoader.load(id);
             if (!loc) continue;
             const shape = locModelShape(type);
@@ -327,7 +351,7 @@ export class SceneBuilder {
     }
 
     async decodeInstanceLocs(scene, data, targetPlane, chunkSceneX, chunkSceneY, sourcePlane,
-                       sourceChunkX, sourceChunkY, rotation, signal) {
+                       sourceChunkX, sourceChunkY, rotation, signal, overrides) {
         const buffer = new ByteBuffer(data);
         let id = -1;
         let idDelta;
@@ -347,9 +371,11 @@ export class SceneBuilder {
                 const sceneY = chunkSceneY + rotateObjectChunkY(x, y, rotation, sizeX, sizeY, orientation);
                 if (sceneX <= 0 || sceneX >= scene.sizeX - 1 || sceneY <= 0 || sceneY >= scene.sizeY - 1) continue;
                 const collisionLevel = scene.tileRenderFlags[1][sceneX][sceneY] & 2 ? targetPlane - 1 : targetPlane;
+                const shape = attributes >> 2, targetRotation = (orientation + rotation) & 3;
+                if (overrides && isLocSuppressed(overrides, id, sceneX, sceneY, collisionLevel,
+                    shape, targetRotation, true)) continue;
                 signal?.throwIfAborted();
-                await this.addLoc(scene, targetPlane, sceneX, sceneY, id, attributes >> 2,
-                    (orientation + rotation) & 3, collisionLevel);
+                await this.addLoc(scene, targetPlane, sceneX, sceneY, id, shape, targetRotation, collisionLevel);
             }
         }
     }

@@ -108,7 +108,56 @@ function decodeWidgetOrVarp(type, bytes) {
     }
 }
 
-export function decodeServerPacket(type, bytes) {
+function decodeScenery(type, bytes, {buildBase, zone} = {}) {
+    const unneg = byte => (-byte) & 255;
+    const unsub = byte => (128 - byte) & 255;
+    const signed = byte => (byte << 24) >> 24;
+    if (type === "zone_partial" || type === "zone_full") {
+        requireLength(bytes, 3);
+        if (!buildBase) throw new RangeError("Missing revision-243 zone base");
+        const full = type === "zone_full";
+        return {type, payload: {
+            level: full ? unneg(bytes[2]) : unadd(bytes[0]),
+            x: buildBase[0] + signed(unadd(bytes[1])),
+            y: buildBase[1] + signed(full ? unneg(bytes[0]) : unsub(bytes[2])),
+        }};
+    }
+    if (type !== "loc_del" && type !== "loc_add_change_v2" && type !== "loc_add_change_v3") return;
+    if (!zone) return {type: "loc_without_zone"};
+    const reader = new ByteBuffer(bytes);
+    const read = () => reader.readUnsignedByte();
+    const ops = [];
+    let locId, opFlags, coord, props;
+    if (type === "loc_del") {
+        requireLength(bytes, 2);
+        props = read();
+        coord = unneg(read());
+    } else if (type === "loc_add_change_v2") {
+        opFlags = unsub(read());
+        const count = unadd(read());
+        for (let i = 0; i < count; i++) ops.push([unadd(read()), reader.readString()]);
+        const low = read();
+        locId = low | (read() << 8);
+        coord = read();
+        props = read();
+    } else {
+        props = unadd(read());
+        coord = unsub(read());
+        const count = unneg(read());
+        for (let i = 0; i < count; i++) ops.push([unsub(read()), reader.readString()]);
+        opFlags = unneg(read());
+        locId = reader.readMedium();
+    }
+    if (reader.offset !== bytes.length) throw new RangeError("Invalid loc payload");
+    const payload = {tile: {x: zone.x + ((coord >> 4) & 7), y: zone.y + (coord & 7)},
+        level: zone.level, shape: (props >> 2) & 31, rotation: props & 3};
+    if (type === "loc_del") return {type, payload};
+    return {type: "loc_add_change", payload: {...payload, locId, opFlags, ops}};
+}
+
+export function decodeServerPacket(type, bytes, context) {
+    const scenery = decodeScenery(type, bytes, context);
+    if (scenery) return scenery;
     const widgetOrVarp = decodeWidgetOrVarp(type, bytes);
     if (widgetOrVarp) return widgetOrVarp;
     if (type === "projectile") return { type, payload: decodeProjectile(bytes) };

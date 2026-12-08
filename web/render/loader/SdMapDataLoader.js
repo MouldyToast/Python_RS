@@ -398,7 +398,9 @@ export class SdMapDataLoader {
             await state.sceneBuilder.buildSquareTerrain(square, materials, signal);
             return square;
         }
-        const steps = state.sceneBuilder.buildInstanceSceneSteps(input.instance.templateChunks, signal, state.floorMaterials);
+        const {templateChunks, regionX, regionY} = input.instance;
+        const steps = state.sceneBuilder.buildInstanceSceneSteps(templateChunks, signal, state.floorMaterials,
+            input.locUpdates, (regionX - 6) * 8, (regionY - 6) * 8);
         let deadline = performance.now() + 8;
         for (;;) {
             signal?.throwIfAborted();
@@ -472,6 +474,7 @@ export async function instanceTerrainSquares(scene, instance, signal, textureLoa
     for (const loc of scene.locations ?? []) {
         const x = originX + loc.x, z = originY + loc.y;
         const square = squares.get([x >> 6, z >> 6].join(","));
+        if (loc.added) square.hasTemplate = true;
         const plane = square.planes[loc.level];
         (plane.locPlacements ??= []).push([loc.id, x & 63, z & 63, loc.type, loc.rotation, [], undefined, loc.sizeX, loc.sizeY]);
         if (loc.type !== 10) continue;

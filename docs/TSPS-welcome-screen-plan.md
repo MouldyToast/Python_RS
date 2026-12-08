@@ -81,10 +81,14 @@ From the anchor query, pinned TSPS calls `SceneRaycaster.getResolvedLocType`, `L
 
 `OsrsClient.initCache` provides the cache loaders. Python_RS’s cache reads are asynchronous, so the interaction pass captures the click ray, form and frame before requesting missing meshes. A superseded click or scene replacement invalidates the pending dispatch. Chromium with cache 2777 verifies that varbit 1766 resolves Draynor’s rift 11355 to form 11354 and that sequence 3174 frame 5 differs from frame zero. Focused tests cover the parent footprint, the drawn ID lookup, double decorations, completed animations and stale clicks.
 
+Live add and delete follow the pinned `network/serverConnection/handlers/inboundWorld.ts` → `OsrsClient.onLocAddChange/onLocDel` → `WebGLOsrsRenderer` → `render/render/locs.ts` and `locs2.ts` path. The renderer keeps added locs and removed cache slots and passes both into the scene build. Ordinary replacements match shape and rotation. Instance replacements match the template shape across rotations. Replaying the same add preserves the replacement state. A native zone reset clears that zone before the persistent replay, and the deferred initial instance build sees updates from the rebuild batch.
+
+The browser relay takes the revision-243 root-world build base from the native login or rebuild. It forwards `UPDATE_ZONE_PARTIAL_FOLLOWS` (42), `UPDATE_ZONE_FULL_FOLLOWS` (112), both add forms (4 and 43), and `LOC_DEL` (15) in native order. The zone and loc offsets are decoded in `ServerBinaryDecoder` using the producers in `engine/game/loc_world.py`. Modified squares bypass the source-square cache. Rebuilds consume the same updated placements for geometry and the installed picking index. Chromium with cache 2777 verified native add and delete of Flower 1187 at (3208, 3219), including a Knife click through native dispatch. The same run verified a persistent Flower replay in the first installed instance scene after a rebuild.
+
 Open parity gaps for this path
 
 - Port instance ownership through `doInstanceSceneBuild` and `replaceSceneWithInstance`. Instance metadata currently travels through the existing 64-tile sections. Verify the full instance span, wall and decoration models, cross-boundary footprints, and animation carry-over in the replacement path.
-- Port live loc add, delete and forced animation updates, including updates that arrive with a rebuild.
+- Port forced location animation through `onLocAnim`, including sequence overrides, the prepared-animation path, and rest or default animation after expiry. Deck world entities still need their own loc update routing.
 - TSPS builds and prioritizes world menu entries in the interaction pass. Python_RS handles only the selected-item scenery branch and its revision-243 dispatch. World menus, other target kinds, and TSPS fog and distance filtering remain open.
 
 

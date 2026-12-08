@@ -46,13 +46,17 @@ function windowSquares(x, z) {
     return candidates.sort((a, b) => a.distance - b.distance || a.offset - b.offset);
 }
 
-async function readWindow(candidates, readSquare, loaded, signal, foreground) {
-    const squares = await Promise.all(candidates.map(({ mx, mz }) =>
-        loaded.get(`${mx},${mz}`) ?? readSquare(mx, mz, false, signal).catch(error => {
+async function readWindow(candidates, readSquare, loaded, signal, foreground, getLocRevision) {
+    const squares = await Promise.all(candidates.map(({ mx, mz }) => {
+        const key = `${mx},${mz}`;
+        const existing = loaded.get(key);
+        if (existing && (existing.locRevision ?? 0) === getLocRevision(key)) return existing;
+        return readSquare(mx, mz, false, signal).catch(error => {
             if (foreground || error.name === "AbortError") throw error;
             console.warn(`Map square ${mx},${mz} could not be loaded`, error);
             return undefined;
-        })));
+        });
+    }));
     return new Map(squares.filter(Boolean).map(square => [square.square.join(","), square]));
 }
 
@@ -60,10 +64,11 @@ export class MapManager {
     static SCENE_READY_RANGE_TILES = 25;
     static RENDER_DISTANCE_TILES = 25;
 
-    constructor(center, { signal, parallelism, readSquare, installSquare, releaseMesh, onDraw }) {
+    constructor(center, { signal, parallelism, readSquare, installSquare, releaseMesh, onDraw, getLocRevision = () => 0 }) {
         this.signal = signal;
         this.parallelism = parallelism;
         this.readSquare = readSquare;
+        this.getLocRevision = getLocRevision;
         this.installSquare = installSquare;
         this.releaseMesh = releaseMesh;
         this.onDraw = onDraw;
@@ -153,7 +158,7 @@ export class MapManager {
     }
 
     download(candidates, foreground = false) {
-        return readWindow(candidates, this.readSquare, this.recentSquares, AbortSignal.any([this.signal, this.windowController.signal]), foreground);
+        return readWindow(candidates, this.readSquare, this.recentSquares, AbortSignal.any([this.signal, this.windowController.signal]), foreground, this.getLocRevision);
     }
 
     async buildWindow(incoming, current) {

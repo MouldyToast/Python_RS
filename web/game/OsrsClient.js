@@ -1,3 +1,4 @@
+import { handleInboundWorld } from "../network/serverConnection/handlers/inboundWorld.js";
 import { sendInventoryUseOn } from "../network/serverConnection/outgoing/inventoryChat.js";
 import { VARBIT_COMBATLEVEL_TRANSMIT, VARC_COMBAT_LEVEL } from "../common/vars.js";
 import { GameStateMachine } from "./state/GameStateMachine.js";
@@ -92,6 +93,7 @@ export class OsrsClient {
         this.soundEffectSystem?.clear();
         this.resetWidgetSession();
         this.clientState = new ClientState();
+        this.clearLocUpdates();
         this.setSceneryVars({});
         this.npcEcs = npcEcs;
         this.npcDecoders = new Map();
@@ -538,10 +540,45 @@ export class OsrsClient {
         this.widgetTransmitProcessor?.changedInventories.add(payload.id);
     }
 
+    clearLocUpdates() {
+        this.locZone = undefined;
+        this.locOpFlags = new Map();
+        this.worldRenderer?.clearLocUpdates();
+    }
+
+    onLocAddChange(locId, tile, level, shape, rotation, opFlags) {
+        this.clearLocOpFlags(tile);
+        this.locOpFlags.set(`${tile.x}|${tile.y}|${locId}`, opFlags);
+        this.worldRenderer?.onLocAddChange(locId, tile, level, shape, rotation);
+    }
+
+    onLocDel(tile, level, shape, rotation) {
+        this.clearLocOpFlags(tile);
+        this.worldRenderer?.onLocDel(tile, level, shape, rotation);
+    }
+
+    clearLocOpFlags(tile) {
+        const prefix = `${tile.x}|${tile.y}|`;
+        for (const key of this.locOpFlags.keys()) {
+            if (key.startsWith(prefix)) this.locOpFlags.delete(key);
+        }
+    }
+
+    onZoneFullFollows(zone) {
+        for (const key of this.locOpFlags.keys()) {
+            const [x, y] = key.split("|").map(Number);
+            if ((x >> 3) === (zone.x >> 3) && (y >> 3) === (zone.y >> 3)) this.locOpFlags.delete(key);
+        }
+        this.worldRenderer?.clearLocUpdates(zone);
+    }
+
     applyServerPacket(packet, receivedAt, tick) {
         if (!packet.type) return this.applyNpcInfo(packet, receivedAt, tick);
         const bytes = Uint8Array.from(atob(packet.bytes), ch => ch.charCodeAt(0));
-        const { type, payload } = decodeServerPacket(packet.type, bytes);
+        const { type, payload } = decodeServerPacket(packet.type, bytes, {
+            buildBase: packet.buildBase, zone: this.locZone,
+        });
+        if (handleInboundWorld(this, type, payload)) return;
         if (type === "widget") return this.enqueueWidgetWork(() => this.handleWidgetPayload(payload));
         if (type === "inventory") return this.enqueueWidgetWork(() => this.applyInventoryUpdate(payload));
         if (type === "stat") return this.enqueueWidgetWork(() => {
@@ -594,6 +631,7 @@ export class OsrsClient {
             void this.soundEffectSystem?.playSoundEffect(payload.soundId, payload, receivedAt);
             return;
         }
+        this.clearLocUpdates();
         const wasInInstance = this.clientState.inInstance;
         this.clientState.regionX = payload.regionX;
         this.clientState.regionY = payload.regionY;

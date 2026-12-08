@@ -297,6 +297,7 @@ function closeSession(socket, failure) {
     if (connection !== socket) return;
     osrsClient.soundEffectSystem?.clear();
     osrsClient.resetWidgetSession();
+    osrsClient.clearLocUpdates();
     widgetsOverlay?.setVisible(false);
     renderer.worldImageMasked = false;
     welcomeShown = welcomePending = worldReady = false;

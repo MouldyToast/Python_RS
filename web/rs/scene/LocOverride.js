@@ -1,0 +1,24 @@
+function slotKey(x, y, level, shape) {
+    return `${x},${y},${level},${shape}`;
+}
+
+export function locOverridesBySlot({extraLocs = [], locOverrides = []}, baseX, baseY) {
+    const added = new Map();
+    const removed = new Map();
+    const key = (loc) => slotKey(loc.x - baseX, loc.y - baseY, loc.level, loc.shape);
+    for (const loc of extraLocs) added.set(key(loc), loc);
+    for (const loc of locOverrides) {
+        const slot = key(loc);
+        if (!removed.has(slot)) removed.set(slot, []);
+        removed.get(slot).push(loc);
+    }
+    return {added, removed};
+}
+
+export function isLocSuppressed({added, removed}, id, x, y, level, shape, rotation, instance = false) {
+    const key = slotKey(x, y, level, shape);
+    const replacement = added.get(key);
+    if (replacement && (instance || replacement.replacedRotations.includes(rotation))) return true;
+    return removed.get(key)?.some(loc => loc.rotation === rotation &&
+        (loc.locId === undefined || loc.locId === id)) ?? false;
+}

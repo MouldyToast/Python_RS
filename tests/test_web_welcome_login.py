@@ -86,7 +86,7 @@ class WelcomeLoginTests(unittest.TestCase):
                                 self.assertEqual(trace["actions"], [child])
                                 if action == "play":
                                     session = next(iter(server.game._players.values()))
-                                    await self.verify_inventory_clicks(page, session, trace)
+                                    await self.verify_inventory_clicks(page, session, trace, server.game.loc_world)
                                 await self.disconnect(page, server)
 
                             page, trace = await self.login(browser, browser_port, mobile=True)
@@ -99,7 +99,7 @@ class WelcomeLoginTests(unittest.TestCase):
                 finally:
                     await server.stop()
 
-    async def verify_inventory_clicks(self, page, session, trace):
+    async def verify_inventory_clicks(self, page, session, trace, loc_world):
         inventory = page.locator("canvas.widget-overlay[data-active-group='149']:not([hidden])")
         await inventory.wait_for(timeout=60000)
         slots = await page.wait_for_function("""() => {
@@ -238,6 +238,30 @@ class WelcomeLoginTests(unittest.TestCase):
 
         from engine.game.teleport import telejump
 
+        # Native loc add/delete updates replace the installed tile metadata and pickable model.
+        telejump(session, 3208, 3220, 0)
+        loc_world.place_loc(3208, 3219, 0, 1187, 10, 2)
+        await page.wait_for_function("""() => window.testCurrentScene()?.testLocAnchors(3208, 3219)
+            ?.base.some(([id, packed]) => id === 1187 && packed === 138)""", timeout=40000)
+        point = await self.wait_for_scenery(page,
+            "([id, x, z]) => window.testCurrentScene()?.testLocPoint(id, x, z)",
+            [1187, 3208, 3219], timeout=30)
+        await page.mouse.click(*points["946"], button="right")
+        await page.mouse.click(*use)
+        await page.wait_for_function("() => window.testWidgetsOverlay().client.clientState.selectedItem?.itemId === 946")
+        with self.assertLogs("rsprox.interact", level="INFO") as logs:
+            await page.mouse.click(*point)
+            for _ in range(30):
+                if logs.output:
+                    break
+                await asyncio.sleep(0.1)
+        self.assertTrue(any("(loc 1187)" in line and "@ (3208,3219)" in line for line in logs.output), logs.output)
+        loc_world.remove_loc(3208, 3219, 0, 1187, 10, 2)
+        await page.wait_for_function("""() => {
+            const tile = window.testCurrentScene()?.testLocAnchors(3208, 3219);
+            return !!tile && !tile.base.some(([id]) => id === 1187);
+        }""", timeout=40000)
+
         # The ordinary cache 2777 placement, outside the instance fireplace fixture.
         telejump(session, 3208, 3220, 0)
         await page.mouse.click(*points["946"], button="right")
@@ -264,7 +288,12 @@ class WelcomeLoginTests(unittest.TestCase):
             (0, 0, 0, 401, 400, 0, 1),  # Flower 1187, rotated SW anchor (3, 1).
             (1, 0, 0, 400, 402, 0, 1),  # Fireplace 24970, rotated SW anchor (5, 2).
         ], 2, 1)
+        # Persistent replay follows the instance rebuild in the native update batch.
+        loc_world.place_loc(region.base_x + 6, region.base_z + 3, 0, 1187, 10, 2)
         telejump(session, region.base_x + 7, region.base_z + 4, 0)
+        await page.wait_for_function("""([x, z]) => window.testCurrentScene()?.testLocAnchors(x, z)
+            ?.base.some(([id, packed]) => id === 1187 && packed === 138)""",
+            arg=[region.base_x + 6, region.base_z + 3], timeout=40000)
         for loc_id, local_x, local_z in ((1187, 3, 1), (24970, 13, 2)):
             x, z = region.base_x + local_x, region.base_z + local_z
             await page.mouse.click(*points["946"], button="right")

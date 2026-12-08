@@ -1,3 +1,5 @@
+import { clearLocUpdates, getLocUpdates, onLocAddChange } from "./render/locs.js";
+import { onLocDel } from "./render/locs2.js";
 import { SceneRaycaster } from "../game/scene/SceneRaycaster.js";
 import { checkInteractions } from "./render/interact/check.js";
 import { screenToRay } from "./render/interact/menu2.js";
@@ -5,6 +7,27 @@ import { Renderer } from "../game/render/Renderer.js";
 import { getCanvasResolutionScale } from "./render/quality.js";
 
 export class WebGLOsrsRenderer extends Renderer {
+    addedLocs = new Map();
+    locOverrides = new Map();
+    locMapRevisions = new Map();
+    locRevision = 0;
+
+    onLocAddChange(locId, tile, level, shape, rotation) {
+        onLocAddChange(this, locId, tile, level, shape, rotation);
+    }
+
+    onLocDel(tile, level, shape, rotation) {
+        onLocDel(this, tile, level, shape, rotation);
+    }
+
+    clearLocUpdates(zone) {
+        clearLocUpdates(this, zone);
+    }
+
+    getLocUpdates(mapX, mapY) {
+        return getLocUpdates(this, mapX, mapY);
+    }
+
     setMapManager(mapManager, scheduleDraw) {
         this.sceneRaycaster?.clearCache();
         this.mapManager = mapManager;
