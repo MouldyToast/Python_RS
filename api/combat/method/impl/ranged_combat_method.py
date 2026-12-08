@@ -53,12 +53,12 @@ def ranged_launches(source, target, profiles, travel, distance, hit_distance, *,
     ), hit_delay
 
 
-def roll_ranged_hits(equipment, npc_combat, session, npc, defs, style, spec, hits, *,
-                     bonuses=None, max_hit_override=None):
-    """Roll each projectile independently with the active special's modifiers."""
-    acc_mult = spec.accuracy_mult if spec.accuracy_mult else 1.0
-    dmg_mult = spec.damage_mult if spec.damage_mult else 1.0
-    guaranteed = spec.accuracy_mult == -1
+def roll_ranged_hits(equipment, npc_combat, session, npc, defs, style, spec=None, hits=1, *,
+                     bonuses=None, max_hit_override=None, damage_ratio=(1, 1)):
+    """Roll each projectile independently with the weapon method's damage modifiers."""
+    acc_mult = (spec.accuracy_mult or 1.0) if spec is not None else 1.0
+    dmg_mult = (spec.damage_mult or 1.0) if spec is not None else 1.0
+    guaranteed = acc_mult == -1
     accuracy = getattr(npc_combat, "_pvn_ranged_accuracy", None)
     max_hit_service = getattr(npc_combat, "_pvn_ranged_max_hit", None)
     rstyle = style.name
@@ -78,6 +78,8 @@ def roll_ranged_hits(equipment, npc_combat, session, npc, defs, style, spec, hit
             bonuses[PARAM_RANGED_STRENGTH],
             ranged_strength_prayer_pct(session)) * dmg_mult)
 
+    numerator, denominator = damage_ratio
+    max_hit = max_hit * numerator // denominator
     rolled = []
     for _ in range(hits):
         if guaranteed:
@@ -97,7 +99,7 @@ def roll_ranged_hits(equipment, npc_combat, session, npc, defs, style, spec, hit
             hit = random.random() < hit_chance(atk_roll, def_roll)
         if hit:
             damage = random.randint(0, max_hit)
-            if spec.min_hit is not None and damage < spec.min_hit:
+            if spec is not None and spec.min_hit is not None and damage < spec.min_hit:
                 damage = spec.min_hit
         else:
             damage = 0
@@ -105,7 +107,7 @@ def roll_ranged_hits(equipment, npc_combat, session, npc, defs, style, spec, hit
     return rolled
 
 
-def queue_special_hits(session, state, npc, defs, style, tick, rolled, delays):
+def queue_ranged_hits(session, state, npc, defs, style, tick, rolled, delays):
     """Queue a hit per projectile and bind it to the NPC life that was fired on."""
 
     def block(_player, combat, target, _applied, _tick):

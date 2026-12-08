@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from api.combat.combat_weapon.ascension_crossbows import ASCENSION_CROSSBOWS
-from api.combat.weapon_profile import ranged_launch_profile
+from api.combat.weapon_profile import VENATOR_BOW_ALIASES, ranged_launch_profile
 from content.items import kings_barrage
 from content.items.eclipse_atlatl import ATLATL_DARTS
 from content.items.tonalztics_of_ralos import CHARGED as RALOS_CHARGED, UNCHARGED as RALOS_UNCHARGED
@@ -55,6 +55,7 @@ def _weapon_attacks():
     with WEAPON_ATTACKS_PATH.open(encoding="utf-8") as source:
         data = json.load(source)
     items = {int(item): row for item, row in data["items"].items()}
+    items.update({alias: items[base] for alias, base in VENATOR_BOW_ALIASES.items()})
     interfaces = {
         name: (category, {int(child): FightStyle(*style) for child, style in styles.items()})
         for name, (category, styles) in data["interfaces"].items()

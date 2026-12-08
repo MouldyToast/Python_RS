@@ -482,7 +482,7 @@ class WeaponAttackAnimationTests(unittest.TestCase):
         for weapon, ammo, distance, mode, animation, cooldown, shot, delay in (
             (20403, 20388, 2, 1, 426, 3, (13, 41, 56, 16, 64), 2),
             (28794, 21326, 9, 3, 426, 4, (1384, 41, 91, 16, 64), 4),
-            (30436, 11212, 8, 3, 426, 5, (2291, 31, 62, 255, 11), 3),
+            (30436, 11212, 8, 3, 9858, 5, (2291, 31, 62, 255, 11), 3),
         ):
             session = SimpleNamespace(
                 username="archer", player_index=0, cur_x=3200, cur_z=3200,
@@ -507,6 +507,7 @@ class WeaponAttackAnimationTests(unittest.TestCase):
                 patch(path + "add_ranged_xp"),
                 patch("api.player_output.output._send_inv"),
                 patch("api.combat.combat_manager.ranged_ammo.random.randint", return_value=1),
+                patch("api.combat.combat_manager.ranged_ammo.random.randrange", return_value=0),
             ):
                 expected_range = self.equipment.weapon_fx(weapon).attack_range + (2 if mode == 3 else 0)
                 self.assertEqual(_player_attack_mode(self.equipment, {}, session, state), ("ranged", expected_range))

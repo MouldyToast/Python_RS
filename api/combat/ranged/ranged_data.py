@@ -135,6 +135,14 @@ _DRAGON_ARROWS = _MAGIC_ARROWS | {11212, 33595}
 DARK_BOW_WEAPONS = frozenset({11235, 12765, 12766, 12767, 12768, 20408, 27853, 29599, 29611})
 BALLISTA_WEAPONS = frozenset({19478, 19481, 23630, 26712, 27188, 33800})
 
+VENATOR_BOW = 27610
+VENATOR_BOW_UNCHARGED = 27612
+ECHO_VENATOR_BOW = 30434
+ECHO_VENATOR_BOW_UNCHARGED = 30436
+VENATOR_BOWS = frozenset({
+    VENATOR_BOW, VENATOR_BOW_UNCHARGED, ECHO_VENATOR_BOW, ECHO_VENATOR_BOW_UNCHARGED,
+})
+
 SCORCHING_BOW = 29591
 
 # TSPS also lists 31584, which is a non-wearable placeholder in cache 2777.
@@ -154,8 +162,7 @@ RANGED_WEAPONS = {
     28794: RangedWeapon(_MAGIC_ARROWS, "arrow"),  # Bone shortbow
     28869: RangedWeapon(frozenset({28872, 28878}), "bolt"),
     SCORCHING_BOW: RangedWeapon(_DRAGON_ARROWS, "arrow"),
-    30434: RangedWeapon(_DRAGON_ARROWS, "arrow"),
-    30436: RangedWeapon(_DRAGON_ARROWS, "arrow"),
+    **dict.fromkeys(VENATOR_BOWS, RangedWeapon(_DRAGON_ARROWS, "arrow")),
     33245: RangedWeapon(_DRAGON_ARROWS, "arrow"),  # Nature's recurve
     **{bow: RangedWeapon(frozenset({bow}), "arrow", spends_ammo=False)
        for bow in BOW_OF_FAERDHINEN_ARROWS},

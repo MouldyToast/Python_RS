@@ -3,7 +3,7 @@
 from api.combat.combat_commons import ANIM_PRIO_ATTACK
 from api.combat.combat_manager.ranged_ammo import check_ammo, spend_quiver_shot
 from api.combat.combat_weapon.combat_equipment import WEARPOS_QUIVER, worn_bonuses
-from api.combat.method.impl.ranged_combat_method import queue_special_hits, ranged_launches, roll_ranged_hits
+from api.combat.method.impl.ranged_combat_method import queue_ranged_hits, ranged_launches, roll_ranged_hits
 from api.combat.weapon_profile import ranged_profile
 from api.player_output.output import _broadcast_proj_anim, _play_player_anim, _send_npc_spotanim, _synth_sound
 from engine.game.projectile import tile_distance
@@ -39,5 +39,5 @@ def attack(equipment, npc_combat, session, state, npc, spec, weapon_id, tick, en
 
     defs = npc_combat.get(npc.type_id)
     rolled = roll_ranged_hits(equipment, npc_combat, session, npc, defs, style, spec, 1, bonuses=bonuses)
-    queue_special_hits(session, state, npc, defs, style, tick, rolled, (delay,))
+    queue_ranged_hits(session, state, npc, defs, style, tick, rolled, (delay,))
     return True

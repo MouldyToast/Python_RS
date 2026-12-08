@@ -3,7 +3,7 @@
 from api.combat.combat_commons import ANIM_PRIO_ATTACK, MSG_NO_AMMO
 from api.combat.combat_manager.ranged_ammo import check_ammo, spend_quiver_shot
 from api.combat.combat_weapon.combat_equipment import PARAM_RANGED_STRENGTH, WEARPOS_QUIVER
-from api.combat.method.impl.ranged_combat_method import queue_special_hits, roll_ranged_hits
+from api.combat.method.impl.ranged_combat_method import queue_ranged_hits, roll_ranged_hits
 from api.player_output.output import (
     _broadcast_proj_anim, _msg, _play_player_anim, _send_player_spotanim, _synth_sound,
 )
@@ -63,5 +63,5 @@ def attack(equipment, npc_combat, session, state, npc, spec, weapon_id, tick, en
     # Snapshot subtracts the NPC processing tick from PendingHit's delay;
     # CombatFactory adds it back, so the queued delay is exactly ceil(end / 30).
     delays = [(end + 29) // 30 for end in ends]
-    queue_special_hits(session, state, npc, defs, style, tick, rolled, delays)
+    queue_ranged_hits(session, state, npc, defs, style, tick, rolled, delays)
     return True

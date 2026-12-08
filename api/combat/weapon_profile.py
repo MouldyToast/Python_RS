@@ -4,14 +4,20 @@ from dataclasses import dataclass
 
 from api.combat.combat_weapon.ascension_crossbows import ASCENSION_CROSSBOWS
 from api.combat.ranged.crystal_bow import BOW_OF_FAERDHINEN_ARROWS
-from api.combat.ranged.ranged_data import EMPTY_CRYSTAL_BOW_COPIES, SCORCHING_BOW
+from api.combat.ranged.ranged_data import (
+    ECHO_VENATOR_BOW, ECHO_VENATOR_BOW_UNCHARGED, EMPTY_CRYSTAL_BOW_COPIES,
+    SCORCHING_BOW, VENATOR_BOW, VENATOR_BOWS, VENATOR_BOW_UNCHARGED,
+)
 from engine.game.proj_types import PROJ_ARROW, PROJ_BOLT, PROJ_THROWN, ProjAnimType
 from content.items import kings_barrage
 from content.items.eclipse_atlatl import ATLATL_DARTS
 from content.items.tonalztics_of_ralos import RALOS_IDS
 
 
-VENATOR_BOW_ALIASES = {30434: 27610, 30436: 27612}
+VENATOR_BOW_ALIASES = {
+    ECHO_VENATOR_BOW: VENATOR_BOW,
+    ECHO_VENATOR_BOW_UNCHARGED: VENATOR_BOW_UNCHARGED,
+}
 
 # WeaponProfile.ts interface reach. The item overrides also include the
 # loaded EclipseAtlatl and Weapons.Gauntlet profiles.
@@ -59,7 +65,7 @@ _RANGED_PROFILES = {
     "CHINCHOMPA": ("heavy", 2696),
 }
 _ITEM_LAUNCH_SOUNDS = {
-    27610: 6797, 27612: 6797,  # Venator bow
+    VENATOR_BOW: 6797, VENATOR_BOW_UNCHARGED: 6797,
     SCORCHING_BOW: 2702,
     **dict.fromkeys(BOW_OF_FAERDHINEN_ARROWS, 2702),
     **dict.fromkeys(ATLATL_DARTS, 2696),
@@ -141,7 +147,7 @@ _REGISTERED_SHOTS = {
     "blowpipe": _DART_SHOT,
 }
 _ITEM_SHOTS = {
-    **dict.fromkeys(VENATOR_BOW_ALIASES, _VENATOR_SHOT),
+    **dict.fromkeys(VENATOR_BOWS, _VENATOR_SHOT),
     **dict.fromkeys(ATLATL_DARTS, RangedShotProfile(PROJ_ARROW, 100, travel_graphic=2795)),
     **dict.fromkeys(RALOS_IDS, RangedShotProfile(
         _THROWN_PROJECTILE, 100, hit_distance_offset=0)),

@@ -65,7 +65,7 @@ from api.combat.combat_manager.ranged_ammo import check_ammo, consume_ammo, spen
 from api.combat.ranged.blowpipe import BlowpipeState, DARTS, PIPES, spend_shot
 from api.combat.ranged.crystal_bow import BOW_OF_FAERDHINEN
 from api.combat.ranged.ranged_data import (
-    BALLISTA_WEAPONS, CROSSBOW_WEAPONS, DARK_BOW_WEAPONS, DART_AMMUNITION,
+    BALLISTA_WEAPONS, CROSSBOW_WEAPONS, DARK_BOW_WEAPONS, DART_AMMUNITION, VENATOR_BOWS,
     RANGED_WEAPONS, SCORCHING_BOW,
 )
 from api.combat.combat_position import edge_distance
@@ -746,7 +746,7 @@ def _mes(session, text):
 # ------------------------------------------------------------------
 
 def swing_ranged(equipment, npc_combat, session, st, npc, tick, *, equip_ctx=None,
-                 pipe_special=False, rapid_burst=None, burns=None, division=None):
+                 pipe_special=False, rapid_burst=None, burns=None, division=None, after_hits=None):
     """Validate ammo, launch the ranged attack, queue its hits, and pay for the shots."""
     weapon = session.worn[WEARPOS_RIGHTHAND]
     if weapon is not None and weapon[0] == ralos.CHARGED:
@@ -909,7 +909,7 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick, *, equip_ctx=Non
         accurate = accurate or second_accurate
     on_land = None
     poison_severity = 0
-    bind_hit_to_target = atlatl or ralos_shot
+    bind_hit_to_target = atlatl or ralos_shot or after_hits is not None
     bolt_chance = bolt_effect_chance_multiplier(wid, interface)
     if bolt_chance and ammo_slot == WEARPOS_QUIVER:
         damage, on_land, poison_severity = roll_bolt_effect(
@@ -950,6 +950,9 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick, *, equip_ctx=Non
             target_index=npc.index, damage=next_damage, delay=next_delay,
             hit_type=HitType.RANGED, source_index=session.player_index))
 
+    if after_hits is not None:
+        after_hits(session, st, npc, style, tick, end_time, hit_delay)
+
     # TSPS RangedCombatMethod.finished pays for the shot after rolling it.
     ready = True
     if pipe is not None:
@@ -959,7 +962,7 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick, *, equip_ctx=Non
     elif wid in DARK_BOW_WEAPONS or wid in BALLISTA_WEAPONS:
         landing_tick = tick + max(delay for _, delay in launches)
         spend_quiver_shot(session, npc, ammo_slot, landing_tick, amount=shot_count)
-    elif wid in CROSSBOW_WEAPONS or wid == SCORCHING_BOW:
+    elif wid in CROSSBOW_WEAPONS or wid in VENATOR_BOWS or wid == SCORCHING_BOW:
         # An empty quiver is reported when the next swing checks ammunition.
         spend_quiver_shot(session, npc, ammo_slot, tick + hit_delay)
     elif quiver_pipe or atlatl:
