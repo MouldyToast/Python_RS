@@ -1,5 +1,5 @@
 import { OsrsClient } from "./game/OsrsClient.js";
-import { loadInstanceScene, clearInstance } from "./render/render/instance.js";
+import { loadInstanceScene, scheduleInstanceLocUpdate, clearInstance } from "./render/render/instance.js";
 import { checkFrameInteractions, maskWorldImage } from "./render/render/frame/render.js";
 import { NpcInstanceFlushController } from "./game/npc/NpcInstanceFlushController.js";
 import { usesNpcPriorityPass, getNpcPriorityGeometry, getPainterIndices, drawNpcPriorityPass } from "./render/npc/NpcPriorityPass.js";
@@ -495,7 +495,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         getLocRevision: key => renderer.locMapRevisions.get(key) ?? 0,
     });
     const { terrain, recentSquares } = mapManager;
-    const instanceHost = { workerPool: worker, sceneryVars, installSquare, scheduleDraw,
+    const instanceHost = { workerPool: worker, sceneryVars, installSquare, reloadLocGeometry, scheduleDraw,
         getLocUpdates: () => renderer.getLocUpdates(),
         onLocAnimationReady: overrides => renderer.onLocAnimationReady(overrides) };
     const drawnMeshes = () => instanceHost.instanceTerrain?.meshes ?? terrain;
@@ -683,8 +683,8 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         return data ? square.refreshLocGeometry(data, animations) : square.installSceneryAnimations(animations);
     }
 
-    async function reloadLocGeometry(key, scene, current, signal, square, locUpdate) {
-        const build = squareBuildInput(key, scene);
+    async function reloadLocGeometry(key, scene, current, signal, square, locUpdate, instance) {
+        const build = squareBuildInput(key, scene, instance);
         const {result} = queueLoadMap(worker, {...build, locUpdate, npcTypes: [],
             residentAnimations: new Set(square.sceneryAnimations.map(track => track.geometryKey))}, signal);
         const data = await result;
@@ -692,12 +692,14 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             await uploadMaterials(data.textures, scene.textureScrolls, current);
             if (!current() || !await queueStreamMapData(uploadHost, data, current, true) || !current()) return;
             const bytes = locUpdate === "door" ? square.refreshDoorGeometry(data)
-                : installLocAnimations(square, data.sceneryTracks ?? [], data);
+                : instance ? square.refreshLocGeometry(data, [], scene.locAnimations ?? [], level)
+                    : installLocAnimations(square, data.sceneryTracks ?? [], data);
             if (locUpdate !== "door") square.locGeometryRevision = (square.locGeometryRevision ?? 0) + 1;
             square.locAnimationOverrides = build.locAnimationOverrides;
             // Keep the resident terrain edge. A later terrain stream can install newly loaded borders.
             if (square.edge === build.edge) square.variantKey = build.variantKey;
-            mapManager.addMeshBytes(key, square, bytes);
+            if (instance) square.bytes += bytes;
+            else mapManager.addMeshBytes(key, square, bytes);
             renderer.onLocAnimationReady(build.locAnimationOverrides.values());
             scheduleDraw();
         } finally {
@@ -766,7 +768,8 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
                 square.updateLocBounds();
             }
             if (instance) {
-                square.installInstanceLocTracks(scene.locAnimations ?? [], level);
+                square.bytes += square.installInstanceLocTracks(scene.locAnimations ?? [], level);
+                square.updateLocBounds();
                 instance.meshes.set(key, square);
             } else {
                 getSquareNpcBundles(scene);
@@ -1430,12 +1433,8 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
     renderer.refreshLocGeometry = batch => {
         if (disposed) return;
         if (instanceHost.instance) {
-            const {templateChunks, regionX, regionY} = instanceHost.instance;
-            // The initial instance request is deferred until this packet batch completes.
-            if (instanceHost.instance.sampledLocUpdates) {
-                void loadInstanceScene(instanceHost, templateChunks, regionX, regionY)
-                    .catch(error => console.warn("Could not refresh instance locs", error));
-            }
+            void scheduleInstanceLocUpdate(instanceHost, batch)
+                .catch(error => console.warn("Could not refresh instance locs", error));
         } else {
             for (const [key, request] of batch) {
                 void mapManager.reloadLocGeometry(key, request, key => renderer.locReloadVersions.get(key),

@@ -16,6 +16,20 @@ export class LocAnimated {
         return track;
     }
 
+    static carryOver(previous, next) {
+        const byLoc = new Map(previous.filter(track => track.started !== undefined)
+            .map(track => [track.geometryKey ?? track.key, track]));
+        for (const track of next) {
+            const old = byLoc.get(track.geometryKey ?? track.key);
+            if (!old) continue;
+            track.started = old.started;
+            if (old.frame === undefined) continue;
+            track.frame = old.frame;
+            const frame = track.sourceFrames?.[track.frame] ?? track.frame;
+            for (const loc of track.locsAnimated ?? []) loc.frame = frame;
+        }
+    }
+
     static update(track, now) {
         const elapsed = now - track.started;
         const pose = track.started !== undefined && (track.looping || elapsed < track.timeline.duration)

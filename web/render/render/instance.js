@@ -1,14 +1,20 @@
+import { LocAnimated } from "../loc/LocAnimated.js";
+
 // An instance owns its destination meshes as a unit until the next scene installs.
 export async function loadInstanceScene(host, templateChunks, regionX, regionY) {
     let instance = host.instance;
     if (!instance || instance.templateChunks !== templateChunks ||
         instance.regionX !== regionX || instance.regionY !== regionY) {
+        clearTimeout(instance?.locRebuildTimer);
         instance?.controller.abort();
         instance?.ready.resolve(false);
         instance = {templateChunks, regionX, regionY, controller: new AbortController(),
             started: 0, applied: 0, pending: 0, ready: Promise.withResolvers()};
         host.instance = instance;
     }
+    instance.locReload?.controller.abort();
+    clearTimeout(instance.locRebuildTimer);
+    instance.locRebuildTimer = undefined;
     const build = ++instance.started;
     instance.pending++;
     const signal = instance.controller.signal;
@@ -38,12 +44,91 @@ export async function loadInstanceScene(host, templateChunks, regionX, regionY) 
     }
 }
 
+function scheduleInstanceLocRebuild(host, instance) {
+    clearTimeout(instance.locRebuildTimer);
+    instance.locRebuildTimer = setTimeout(() => {
+        instance.locRebuildTimer = undefined;
+        if (host.instance !== instance) return;
+        const {templateChunks, regionX, regionY} = instance;
+        void loadInstanceScene(host, templateChunks, regionX, regionY)
+            .catch(error => console.warn("Could not rebuild instance locs", error));
+    }, 100);
+}
+
+export async function scheduleInstanceLocUpdate(host, batch) {
+    const instance = host.instance;
+    // The initial build samples the entire packet batch after the rebuild packet.
+    if (!instance?.sampledLocUpdates) return;
+    const displayed = host.instanceTerrain;
+    const groups = new Set([...batch.values()].map(request => request.group));
+    const previous = instance.locReload;
+    if (previous) {
+        groups.add(previous.group);
+        previous.controller.abort();
+    }
+    const group = groups.size === 1 ? groups.values().next().value : "full";
+    if (group === "full" || !instance.applied || !displayed?.meshes.size ||
+        instance.pending || instance.locRebuildTimer !== undefined) {
+        scheduleInstanceLocRebuild(host, instance);
+        return;
+    }
+
+    const controller = new AbortController();
+    const pending = {controller, group};
+    instance.locReload = pending;
+    const signal = AbortSignal.any([instance.controller.signal, controller.signal]);
+    const current = () => !signal.aborted && host.instanceTerrain === displayed;
+    const {templateChunks, regionX, regionY} = instance;
+    const locUpdates = host.getLocUpdates?.();
+    try {
+        const residentAnimations = group === "loc" ? new Set([...displayed.meshes.values()]
+            .flatMap(square => square.locTracks.map(track => track.geometryKey))) : undefined;
+        const updates = await host.workerPool.queueLoad("instance-terrain", {
+            instance: {templateChunks, regionX, regionY}, sceneryVars: host.sceneryVars,
+            locUpdates, locUpdate: group, residentAnimations,
+        }, signal);
+        if (!current()) return;
+        for (const [key, update] of updates) {
+            if (update.hasTemplate && !displayed.meshes.has(key)) {
+                scheduleInstanceLocRebuild(host, instance);
+                return;
+            }
+        }
+        const sources = new Map(displayed.sources);
+        for (const [key, update] of updates) {
+            const source = displayed.sources.get(key);
+            sources.set(key, {...source,
+                planes: source.planes.map((plane, level) => ({...plane,
+                    locPlacements: update.planes[level].locPlacements ?? [],
+                    staticLocs: [
+                        ...(plane.staticLocs ?? []).filter(loc => !!loc.door !== (group === "door")),
+                        ...(update.planes[level].staticLocs ?? []),
+                    ],
+                })),
+                locAnimations: group === "loc" ? update.locAnimations : source.locAnimations,
+                textures: {...source.textures, ...update.textures},
+                textureScrolls: {...source.textureScrolls, ...update.textureScrolls},
+            });
+        }
+        const work = await Promise.allSettled([...displayed.meshes].map(async ([key, square]) => {
+            await host.reloadLocGeometry(key, sources.get(key), current, signal, square, group,
+                {sources, locAnimationOverrides: locUpdates?.locAnimationOverrides});
+            if (current()) displayed.sources.set(key, sources.get(key));
+        }));
+        const failed = work.find(item => item.status === "rejected");
+        if (failed && current()) throw failed.reason;
+    } catch (error) {
+        if (current()) throw error;
+    } finally {
+        if (instance.locReload === pending) instance.locReload = undefined;
+    }
+}
+
 function replaceSceneWithInstance(host, instance, build, sources, meshes) {
     for (const [key, square] of meshes) {
         const previous = host.instanceTerrain?.meshes.get(key);
         if (!previous?.locTracks?.length) continue;
-        const starts = new Map(previous.locTracks.map(track => [track.key, track.started]));
-        for (const track of square.locTracks) track.started = starts.get(track.key) ?? track.started;
+        LocAnimated.carryOver(previous.locTracks, square.locTracks);
     }
     releaseMeshes(host.instanceTerrain?.meshes);
     host.instanceTerrain = {sources, meshes};
@@ -61,6 +146,7 @@ function releaseMeshes(meshes) {
 }
 
 export function clearInstance(host) {
+    clearTimeout(host.instance?.locRebuildTimer);
     host.instance?.controller.abort();
     host.instance?.ready.resolve(false);
     host.instance = undefined;

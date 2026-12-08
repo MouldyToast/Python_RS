@@ -47,7 +47,7 @@ export class SceneBuilder {
             return Math.min(30, model.getXZRadius() >> 2);
         }, 2048);
     }
-    async *buildInstanceSceneSteps(templateChunks, signal, floorMaterials, locUpdates = {}, baseX = 0, baseY = 0) {
+    async *buildInstanceSceneSteps(templateChunks, signal, floorMaterials, locUpdates = {}, baseX = 0, baseY = 0, locUpdate) {
         const archives = await this.loadInstanceRegionArchives(templateChunks, signal);
         const scene = new Scene(PLANE_COUNT, INSTANCE_SIZE, INSTANCE_SIZE);
         const terrainRowOffsets = new Map();
@@ -104,7 +104,7 @@ export class SceneBuilder {
                         const loc = archives.get(regionId)?.loc;
                         if (loc?.length) await this.decodeInstanceLocs(scene, loc, plane, cx * CHUNK_SIZE,
                             cy * CHUNK_SIZE, source.plane, (source.chunkX & 7) * CHUNK_SIZE,
-                            (source.chunkY & 7) * CHUNK_SIZE, source.rotation, signal, overrides);
+                            (source.chunkY & 7) * CHUNK_SIZE, source.rotation, signal, overrides, locUpdate);
                     }
                 }
             }
@@ -118,16 +118,16 @@ export class SceneBuilder {
             if (level < scene.tileHeights.length) {
                 const seqId = getLocAnimationOverride(overrides, loc.locId, x, y, loc.level, loc.shape, loc.rotation);
                 await this.addLoc(scene, level, x, y, loc.locId, loc.shape, loc.rotation, loc.level,
-                    seqId, seqId === undefined ? undefined : false);
+                    seqId, seqId === undefined ? undefined : false, level, locUpdate === "door");
                 scene.locations.at(-1).added = true;
             }
         }
         yield;
-        if (floorMaterials) {
+        if (floorMaterials && !locUpdate) {
             this.addTileModels(scene, floorMaterials);
             yield;
         }
-        scene.light(-50, -10, -50);
+        if (locUpdate !== "door") scene.light(-50, -10, -50);
         return scene;
     }
     addTileModels(scene, materials) {
@@ -353,7 +353,7 @@ export class SceneBuilder {
     }
 
     async decodeInstanceLocs(scene, data, targetPlane, chunkSceneX, chunkSceneY, sourcePlane,
-                       sourceChunkX, sourceChunkY, rotation, signal, overrides) {
+                       sourceChunkX, sourceChunkY, rotation, signal, overrides, locUpdate) {
         const buffer = new ByteBuffer(data);
         let id = -1;
         let idDelta;
@@ -380,12 +380,12 @@ export class SceneBuilder {
                 const seqId = overrides && getLocAnimationOverride(overrides, id, sceneX, sceneY, collisionLevel,
                     shape, targetRotation);
                 await this.addLoc(scene, targetPlane, sceneX, sceneY, id, shape, targetRotation, collisionLevel,
-                    seqId, seqId === undefined ? undefined : false);
+                    seqId, seqId === undefined ? undefined : false, targetPlane, locUpdate === "door");
             }
         }
     }
 
-    async addLoc(scene, level, x, y, id, type, rotation, collisionLevel, seqOverride, seqRandomStartOverride, heightLevel = level) {
+    async addLoc(scene, level, x, y, id, type, rotation, collisionLevel, seqOverride, seqRandomStartOverride, heightLevel = level, entitiesOnly = false) {
         const locType = this.locTypeLoader.load(id);
         const sizeX = rotation & 1 ? locType.sizeY : locType.sizeX;
         const sizeY = rotation & 1 ? locType.sizeX : locType.sizeY;
@@ -422,7 +422,7 @@ export class SceneBuilder {
         }
         const seqId = seqOverride ?? locType.seqId ?? -1;
         const seqRandomStart = seqRandomStartOverride ?? locType.seqRandomStart ?? true;
-        const isEntity = seqId !== -1 || (seqOverride === undefined && preparedLocSequence(id, type) !== undefined) ||
+        const isEntity = entitiesOnly || seqId !== -1 || (seqOverride === undefined && preparedLocSequence(id, type) !== undefined) ||
             locType.transforms !== undefined;
         const models = [];
         const entityX = (x << 7) + (sizeX << 6), entityZ = (y << 7) + (sizeY << 6);

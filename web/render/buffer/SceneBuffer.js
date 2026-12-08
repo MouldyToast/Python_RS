@@ -95,7 +95,31 @@ export class SceneBuffer {
         }
     }
 
-    constructor(transparentTextures) {
+    addDoorLoc(model, offsetX, height, offsetZ, vertices, alphaVertices, textureIds) {
+        const ys = model.contourVerticesY ?? model.verticesY;
+        for (const [translucent, target] of [[false, vertices], [true, alphaVertices]]) {
+            for (const face of getModelFacesFiltered(model, this.transparentTextures, translucent)) {
+                const texture = model.faceTextures?.[face] ?? -1;
+                if (texture >= 0) textureIds.add(texture);
+                const priority = model.faceRenderLayers?.[face] ?? model.faceRenderPriorities?.[face] ?? model.priority ?? 0;
+                const opacity = (model.faceAlphas?.[face] ?? 0) & 255;
+                const layer = texture + (priority & 7) / 8 + opacity / 2048;
+                const flat = model.faceColors3[face] === -1;
+                for (let corner = 0; corner < 3; corner++) {
+                    const i = [model.indices1, model.indices2, model.indices3][corner][face];
+                    const color = (flat ? model.faceColors1 : [model.faceColors1, model.faceColors2, model.faceColors3][corner])[face];
+                    const shade = texture < 0 ? -1 - (color & 65535) : clampModelLight(color) / 128;
+                    const uv = face * 6 + corner * 2;
+                    target.push((offsetX + model.verticesX[i]) / 128 - 32,
+                        -(height + ys[i]) / 128 - 1.5, (offsetZ + model.verticesZ[i]) / 128 - 32,
+                        shade, texture < 0 ? 0 : shade, texture < 0 ? 0 : shade,
+                        model.uvs?.[uv] ?? 0, model.uvs?.[uv + 1] ?? 0, layer);
+                }
+            }
+        }
+    }
+
+    constructor(transparentTextures = new Set()) {
         this.transparentTextures = transparentTextures;
         this.indices = [];
         this.models = [];

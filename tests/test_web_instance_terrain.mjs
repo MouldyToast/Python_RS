@@ -3,7 +3,7 @@ import { SdMapDataLoader } from "../web/render/loader/SdMapDataLoader.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { SceneBuilder } from "../web/rs/scene/SceneBuilder.js";
-import { loadInstanceScene, clearInstance } from "../web/render/render/instance.js";
+import { loadInstanceScene, scheduleInstanceLocUpdate, clearInstance } from "../web/render/render/instance.js";
 
 test("source rows, plane, rotated overlays and relative destination heights", async () => {
     const bytes = [];
@@ -404,4 +404,90 @@ test("refreshing an instance accepts a usable build and discards a late older bu
     await builds[1];
     assert.deepEqual(installed, [[0], [2]]);
     assert.deepEqual(released, [0]);
+});
+
+test("instance loc reloads keep the installed square and discard superseded worker data", async () => {
+    const key = "50,50";
+    const heights = new Int32Array(4096);
+    const door = {door: true};
+    const loc = {};
+    const source = {planes: [{heights, staticLocs: [door, loc]}]};
+    const square = {locTracks: [{geometryKey: "fire"}], delete() {}};
+    const request = [];
+    const installs = [];
+    const host = {
+        instance: {applied: 1, pending: 0, sampledLocUpdates: true, controller: new AbortController(), ready: Promise.withResolvers()},
+        instanceTerrain: {sources: new Map([[key, source]]), meshes: new Map([[key, square]])},
+        workerPool: {queueLoad(operation, input, signal) {
+            const result = Promise.withResolvers();
+            request.push({operation, input, signal, result});
+            return result.promise;
+        }},
+        reloadLocGeometry(key, source, current, signal, mesh, group) {
+            assert(current());
+            installs.push({key, source, mesh, group});
+        },
+    };
+    const batch = new Map([[key, {group: "loc"}]]);
+    const stale = scheduleInstanceLocUpdate(host, batch);
+    const current = scheduleInstanceLocUpdate(host, batch);
+    assert(request[0].signal.aborted);
+    assert.deepEqual([...request[1].input.residentAnimations], ["fire"]);
+    assert.equal(request[1].input.locUpdate, "loc");
+    const replacement = {};
+    request[1].result.resolve(new Map([[key, {planes: [{staticLocs: [replacement]}]}]]));
+    await current;
+    request[0].result.resolve(new Map([[key, {planes: [{staticLocs: [loc]}]}]]));
+    await stale;
+    assert.equal(installs.length, 1);
+    assert.equal(installs[0].mesh, square);
+    assert.equal(installs[0].source.planes[0].heights, heights);
+    assert.deepEqual(installs[0].source.planes[0].staticLocs, [door, replacement]);
+
+    const leaving = scheduleInstanceLocUpdate(host, batch);
+    clearInstance(host);
+    request[2].result.resolve(new Map());
+    await leaving;
+    assert(request[2].signal.aborted);
+    assert.equal(installs.length, 1);
+});
+
+test("instance loc animation refresh retains resident poses and releases removed groups", async () => {
+    const {WebGLMapSquare} = await import("../web/render/WebGLMapSquare.js");
+    const {LocAnimated} = await import("../web/render/loc/LocAnimated.js");
+    const released = [];
+    const host = {createBuffer: () => ({}), releaseBuffer: buffer => released.push(buffer)};
+    const square = Object.assign(Object.create(WebGLMapSquare.prototype),
+        {host, locTracks: [], locBuffers: new Map(), sceneryAnimations: []});
+    const packed = () => ({vertices: new Float32Array(9), frames: [], durations: [40, 60], looping: true,
+        loopStart: 0, min: [0, 0, 0], max: [1, 1, 1]});
+    const animation = geometryKey => ({geometryKey, packed: packed(), level: 0, offset: [0, 0, 0],
+        locsAnimated: [{id: 24970, seqId: 478, frame: 0}]});
+    square.installInstanceLocTracks([animation("fire"), animation("removed")], 0);
+    const [fire, removed] = square.locTracks;
+    const {started} = fire;
+    LocAnimated.update(fire, started + 1);
+    const frame = fire.frame;
+    square.installInstanceLocTracks([{geometryKey: "fire", resident: true}], 0);
+    assert.equal(square.locTracks[0], fire);
+    assert.equal(square.locTracks[0].started, started);
+    assert.deepEqual(released, [removed.buffer]);
+    LocAnimated.update(fire, started + 41);
+    assert.notEqual(square.locsAnimated[0].frame, frame);
+});
+
+test("a mixed instance loc batch waits for the full rebuild and is cancelled on exit", async t => {
+    t.mock.timers.enable({apis: ["setTimeout"]});
+    const host = {
+        instance: {applied: 1, pending: 0, sampledLocUpdates: true,
+            controller: new AbortController(), ready: Promise.withResolvers()},
+        instanceTerrain: {meshes: new Map([["50,50", {delete() {}}]])},
+        workerPool: {queueLoad() { assert.fail("a cancelled instance rebuild reached the worker"); }},
+    };
+    const batch = new Map([["50,50", {group: "loc"}], ["51,50", {group: "door"}]]);
+    await scheduleInstanceLocUpdate(host, batch);
+    assert.notEqual(host.instance.locRebuildTimer, undefined);
+    assert.equal(host.instance.locReload, undefined);
+    clearInstance(host);
+    t.mock.timers.tick(200);
 });

@@ -99,14 +99,36 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null,
     }
     const terrainEnd = vertices.length;
     const staticLocRanges = [];
-    if (onlyPlacement === null && locGroup !== "door") {
-        for (const {vertices: packed, ...placement} of scene.planes[level].staticLocs ?? []) {
-            staticLocRanges.push({...placement, first: (vertices.length - terrainEnd) / 9, count: packed.length / 9});
-            for (const value of packed) vertices.push(value);
-        }
-    }
     const translucentVertices = [];
     const translucentLocations = [];
+    const appendStatic = (target, packed, door) => {
+        if (!door) {
+            for (const value of packed) target.push(value);
+            return;
+        }
+        for (let i = 0; i < packed.length; i += 9) {
+            const encoded = packed[i + 8];
+            const texture = Math.floor(encoded);
+            target.push(...packed.subarray(i, i + 8),
+                texture >= 0 ? (layers.get(texture) ?? -1) + encoded - texture : encoded);
+        }
+    };
+    if (onlyPlacement === null) {
+        for (const {vertices: packed, alpha, door, ...placement} of scene.planes[level].staticLocs ?? []) {
+            if (locGroup !== "all" && !!door !== (locGroup === "door")) continue;
+            staticLocRanges.push({...placement, first: (vertices.length - terrainEnd) / 9, count: packed.length / 9});
+            appendStatic(vertices, packed, door);
+            if (alpha?.length) {
+                const start = translucentVertices.length;
+                appendStatic(translucentVertices, alpha, door);
+                const center = [0, 0, 0];
+                for (let i = 0; i < alpha.length; i += 9) {
+                    for (let axis = 0; axis < 3; axis++) center[axis] += alpha[i + axis];
+                }
+                translucentLocations.push({start, count: alpha.length, center: center.map(sum => sum * 9 / alpha.length)});
+            }
+        }
+    }
     const animatedLocations = [];
     const belongsToGroup = ([id, , , , , , , , seqOverride]) => locGroup === "all" ||
         (!(seqOverride >= 0) && isDoorLocType(scene.types[id])) === (locGroup === "door");

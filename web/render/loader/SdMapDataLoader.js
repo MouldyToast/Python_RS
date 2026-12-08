@@ -195,7 +195,7 @@ async function addLocAnimationFrames(sceneBuf, loader, entity, type, signal, smo
     return { frames, framesAlpha: framesAlpha.some(range => range[1]) ? framesAlpha : undefined, baseFrame, skeletal, sourceFrames, frameLengths: lengths, frameStep: sequence.frameStep > 0 && sequence.frameStep <= count ? lengths.length - starts[count - sequence.frameStep] : -1 };
 }
 
-export async function addLocEntities(scene, builder, vars = {}, signal, transparentTextures = new Set(), smooth = false) {
+export async function addLocEntities(scene, builder, vars = {}, signal, transparentTextures = new Set(), smooth = false, {locUpdate, residentAnimations} = {}) {
     const loader = builder.locTypeLoader;
     const varManager = VarManager.fromSceneryVars(vars);
     scene.sceneModels = [];
@@ -203,6 +203,7 @@ export async function addLocEntities(scene, builder, vars = {}, signal, transpar
     const sceneBuf = new SceneBuffer(transparentTextures);
     const resolved = [];
     const groups = new Map();
+    scene.residentLocAnimations = [];
     for (const placement of scene.locations) {
         for (const entity of placement.models) {
             if (!(entity instanceof LocEntity)) continue;
@@ -225,7 +226,8 @@ export async function addLocEntities(scene, builder, vars = {}, signal, transpar
                 animatedEntity = new LocEntity(entity.id, entity.type, entity.rotation, entity.level,
                     entity.tileX, entity.tileY, prepared, false);
             }
-            const isDoor = isDoorLocType(type);
+            const isDoor = animatedEntity.seqId === -1 && isDoorLocType(type);
+            if ((locUpdate === "door" && !isDoor) || (locUpdate === "loc" && isDoor)) continue;
             if ((isDoor || animatedEntity.seqId === -1) && type.models?.[entity.type]?.length) {
                 const swap = entity.rotation === 1 || entity.rotation === 3;
                 const width = swap ? parent.sizeY : parent.sizeX;
@@ -252,6 +254,11 @@ export async function addLocEntities(scene, builder, vars = {}, signal, transpar
             resolved.push(loc);
             if (!isDoor && animatedEntity.seqId !== -1 && type.models?.[entity.type]?.length) {
                 const key = [type.id, entity.type, entity.rotation, animatedEntity.seqId].join(",");
+                loc.geometryKey = [placement.x, placement.y, placement.level, entity.id, key].join(",");
+                if (residentAnimations?.has(loc.geometryKey)) {
+                    scene.residentLocAnimations.push(loc);
+                    continue;
+                }
                 let group = groups.get(key);
                 if (!group) {
                     const anim = await addLocAnimationFrames(sceneBuf, builder.locModelLoader, animatedEntity, type, signal, smooth);
@@ -412,14 +419,15 @@ export class SdMapDataLoader {
         }
         const {templateChunks, regionX, regionY} = input.instance;
         const steps = state.sceneBuilder.buildInstanceSceneSteps(templateChunks, signal, state.floorMaterials,
-            input.locUpdates, (regionX - 6) * 8, (regionY - 6) * 8);
+            input.locUpdates, (regionX - 6) * 8, (regionY - 6) * 8, input.locUpdate);
         let deadline = performance.now() + 8;
         for (;;) {
             signal?.throwIfAborted();
             const step = await steps.next();
             if (step.done) {
                 const scene = step.value;
-                scene.locEntities = await addLocEntities(scene, state.sceneBuilder, input.sceneryVars, signal, state.transparentTextures, true);
+                scene.locEntities = await addLocEntities(scene, state.sceneBuilder, input.sceneryVars, signal, state.transparentTextures, true, input);
+                scene.locTypeLoader = state.sceneBuilder.locTypeLoader;
                 return scene;
             }
             if (performance.now() >= deadline) {
@@ -432,7 +440,7 @@ export class SdMapDataLoader {
 
 // Adapt the destination grid to the same square geometry input as ordinary terrain.
 // Heights and blended corner colours can cross both chunk and square boundaries.
-export async function instanceTerrainSquares(scene, instance, signal, textureLoader) {
+export async function instanceTerrainSquares(scene, instance, signal, textureLoader, locUpdate, transparentTextures) {
     const originX = (instance.regionX - 6) * 8, originY = (instance.regionY - 6) * 8;
     const squares = new Map();
     for (let mx = originX >> 6; mx <= (originX + scene.sizeX - 1) >> 6; mx++) {
@@ -440,6 +448,10 @@ export async function instanceTerrainSquares(scene, instance, signal, textureLoa
             const planes = [], textureIds = new Set();
             let hasTemplate = false;
             for (let level = 0; level < scene.tileHeights.length; level++) {
+                if (locUpdate) {
+                    planes.push({});
+                    continue;
+                }
                 const plane = {present: new Uint8Array(4096), heights: new Int32Array(4096), colors: Array(4096).fill(null),
                     underlayCorners: Array(4225).fill(null), overlays: {}, floorTextures: {},
                     renderFlags: {}, locations: [], shadowCorners: []};
@@ -479,57 +491,88 @@ export async function instanceTerrainSquares(scene, instance, signal, textureLoa
             }
             const square = {square:[mx,my], hasTemplate, planes, textures:{}, textureScrolls:{}, types:{}, models:{}};
             squares.set(square.square.join(","), square);
-            Object.assign(square, await textureLoader.squareMaterials(textureIds));
+            if (!locUpdate) Object.assign(square, await textureLoader.squareMaterials(textureIds));
         }
     }
-    const sceneBuf = new SceneBuffer();
-    const stoppedModels = new Map();
-    for (const {placement, model} of [...(scene.sceneModels ?? []), ...(scene.doorSceneModels ?? [])]) {
-        if (placement.seqOverride === -1) {
-            const models = stoppedModels.get(placement) ?? [];
-            models.push(model);
-            stoppedModels.set(placement, models);
+    const sceneBuf = new SceneBuffer(transparentTextures);
+    const resolvedModels = new Map();
+    for (const [door, records] of [[false, scene.sceneModels], [true, scene.doorSceneModels]]) {
+        for (const {placement, model} of records ?? []) {
+            if (!door && placement.seqOverride !== -1) continue;
+            const models = resolvedModels.get(placement) ?? [];
+            models.push({model, door});
+            resolvedModels.set(placement, models);
         }
     }
+    const doorTextures = new Map();
     for (const loc of scene.locations ?? []) {
+        signal?.throwIfAborted();
         const x = originX + loc.x, z = originY + loc.y;
-        const square = squares.get([x >> 6, z >> 6].join(","));
+        const key = [x >> 6, z >> 6].join(",");
+        const square = squares.get(key);
         if (loc.added) square.hasTemplate = true;
         const plane = square.planes[loc.level];
         (plane.locPlacements ??= []).push([loc.id, x & 63, z & 63, loc.type, loc.rotation, [], undefined, loc.sizeX, loc.sizeY]);
-        if (loc.type !== 10) continue;
-        const vertices = [];
-        for (const part of loc.models) {
-            const model = scene.staticModels.get(part.modelKey);
-            if (model) sceneBuf.addOpaqueLoc(model, loc.entityX + (originX - square.square[0] * 64) * 128,
-                loc.centerHeight, loc.entityZ + (originY - square.square[1] * 64) * 128, vertices);
+        const type = scene.locTypeLoader?.load(loc.id);
+        const door = !(loc.seqOverride >= 0) && type && isDoorLocType(type);
+        const models = (resolvedModels.get(loc) ?? []).slice();
+        if ((door && locUpdate !== "loc") || (loc.type === 10 && !door && locUpdate !== "door")) {
+            for (const part of loc.models) {
+                let model = scene.staticModels.get(part.modelKey);
+                if (door && model && !model.faceColors3) {
+                    model = model.light(model.ambient, model.contrast, -50, -10, -50);
+                }
+                if (model) models.push({model, door});
+            }
         }
-        for (const model of stoppedModels.get(loc) ?? []) {
-            sceneBuf.addOpaqueLoc(model, loc.entityX + (originX - square.square[0] * 64) * 128,
-                loc.centerHeight, loc.entityZ + (originY - square.square[1] * 64) * 128, vertices);
+        const offsetX = loc.entityX + (originX - square.square[0] * 64) * 128;
+        const offsetZ = loc.entityZ + (originY - square.square[1] * 64) * 128;
+        const vertices = [], doors = [], alpha = [];
+        for (const {model, door} of models) {
+            if (door) {
+                const textures = doorTextures.get(key) ?? new Set();
+                doorTextures.set(key, textures);
+                sceneBuf.addDoorLoc(model, offsetX, loc.centerHeight, offsetZ, doors, alpha, textures);
+            } else if (loc.type === 10) {
+                sceneBuf.addOpaqueLoc(model, offsetX, loc.centerHeight, offsetZ, vertices);
+            }
         }
+        const placement = {id: loc.id, x, z, rotation: loc.rotation, sizeX: loc.sizeX, sizeY: loc.sizeY, shape: loc.type};
         if (vertices.length) {
-            (plane.staticLocs ??= []).push({id: loc.id, x, z, rotation: loc.rotation,
-                sizeX: loc.sizeX, sizeY: loc.sizeY, shape: loc.type,
-                vertices: Float32Array.from(vertices)});
+            (plane.staticLocs ??= []).push({...placement, vertices: Float32Array.from(vertices)});
         }
+        if (doors.length || alpha.length) {
+            (plane.staticLocs ??= []).push({...placement, door: true,
+                vertices: Float32Array.from(doors), alpha: Float32Array.from(alpha)});
+        }
+    }
+    for (const [key, ids] of doorTextures) {
+        const square = squares.get(key);
+        const materials = await textureLoader.squareMaterials(ids);
+        Object.assign(square.textures, materials.textures);
+        Object.assign(square.textureScrolls, materials.textureScrolls);
+    }
+    for (const {placement, geometryKey} of scene.residentLocAnimations ?? []) {
+        const x = originX + placement.x, z = originY + placement.y;
+        const square = squares.get([x >> 6, z >> 6].join(","));
+        (square.locAnimations ??= []).push({geometryKey, resident: true});
     }
     for (const {anim, locs} of scene.locAnimatedGroups ?? []) {
         const packed = sceneBuf.packLocFrames(scene.locAnimationGeometry, anim);
         if (!packed) continue;
-        for (const {placement, entity, interactId, preparedOrigin} of locs) {
+        for (const {placement, entity, interactId, preparedOrigin, geometryKey} of locs) {
             const x = originX + placement.x, z = originY + placement.y;
             const square = squares.get([x >> 6, z >> 6].join(","));
             const group = square.locAnimations ??= [];
             const localX = x & 63, localZ = z & 63;
             const rawLevel = placement.level;
-            const flags = square.planes[1].renderFlags[localX * 64 + localZ];
+            const flags = scene.tileRenderFlags[1][placement.x][placement.y];
             const level = Math.max(0, rawLevel - Number(!!(flags & TILE_FLAG_BRIDGE)));
             const locAnimated = {id: interactId, level, seqId: entity.seqId, frame: 0, skeletal: anim.skeletal,
                 x: (localX << 7) + (placement.sizeX << 6), y: (localZ << 7) + (placement.sizeY << 6)};
             const prepared = preparedOrigin && {tileX: localX, tileY: localZ, shape: placement.type,
                 rotation: placement.rotation, locId: placement.id};
-            group.push({packed, level: rawLevel, id: entity.id, locsAnimated: [locAnimated],
+            group.push({packed, geometryKey, level: rawLevel, id: entity.id, locsAnimated: [locAnimated],
                 preparedOrigin: prepared, sourceFrames: anim.sourceFrames,
                 key: [x,z,placement.level,entity.id,entity.type,entity.rotation,entity.seqId].join(","),
                 offset: [(x & 63) + placement.sizeX / 2 - 32, -placement.centerHeight / 128 - 1.5,
