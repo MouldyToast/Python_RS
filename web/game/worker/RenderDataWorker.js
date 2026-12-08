@@ -290,7 +290,7 @@ export const renderDataWorker = {
             const state = {...workerState, floorMaterials: await workerState.floorMaterialsLoader.get(0)};
             signal.throwIfAborted();
             const scene = await mapDataLoader.load(state, payload, signal);
-            result = await instanceTerrainSquares(scene, payload.instance, signal, textureLoader);
+            result = await instanceTerrainSquares(scene, payload.instance, signal, textureLoader, state.sceneBuilder.locTypeLoader);
         } else if (operation === "terrain") {
             const { scene, level, layers, textures, textureSize, heightMapSquares, source } = payload;
             const instances = npcInstances;

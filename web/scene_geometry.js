@@ -95,16 +95,21 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null,
     }
     const terrainEnd = vertices.length;
     const staticLocRanges = [];
+    const locPickRanges = [];
     if (onlyPlacement === null) {
-        for (const {vertices: packed, ...placement} of scene.planes[level].staticLocs ?? []) {
+        for (const {vertices: packed, pickName, ...placement} of scene.planes[level].staticLocs ?? []) {
             staticLocRanges.push({...placement, first: (vertices.length - terrainEnd) / 9, count: packed.length / 9});
+            if (pickName) {
+                locPickRanges.push({id: placement.id, name: pickName, x: placement.x & 63, z: placement.z & 63,
+                    level, shape: placement.shape, rotation: placement.rotation, opaqueStart: vertices.length,
+                    opaqueCount: packed.length, translucentStart: 0, translucentCount: 0});
+            }
             for (const value of packed) vertices.push(value);
         }
     }
     const translucentVertices = [];
     const translucentLocations = [];
     const animatedLocations = [];
-    const locPickRanges = [];
     const wallDisplacements = new Map();
     const diagonalWalls = new Map();
     for (const [id, x, z, shape, rotation, , baseId = id, mapLevel = level] of locations) {

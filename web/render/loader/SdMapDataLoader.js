@@ -151,7 +151,8 @@ export async function loadOrdinaryLocTrack(builder, id, shape, orientation, seqI
 async function addLocAnimationFrames(sceneBuf, loader, entity, type, signal, smooth) {
     const sequence = await loader.seqTypeLoader.get(entity.seqId);
     if (!sequence) return;
-    const count = sequence.skeletalId >= 0 ? sequence.skeletalDuration : sequence.frameIds?.length;
+    const skeletal = sequence.skeletalId >= 0;
+    const count = skeletal ? sequence.skeletalDuration : sequence.frameIds?.length;
     if (!count) return;
     const frames = [], framesAlpha = [];
     const doubleSided = isRoofLocModelType(entity.type);
@@ -187,7 +188,7 @@ async function addLocAnimationFrames(sceneBuf, loader, entity, type, signal, smo
             append(rest);
         }
     }
-    return { frames, framesAlpha: framesAlpha.some(range => range[1]) ? framesAlpha : undefined, baseFrame, frameLengths: lengths, frameStep: sequence.frameStep > 0 && sequence.frameStep <= count ? lengths.length - starts[count - sequence.frameStep] : -1 };
+    return { frames, framesAlpha: framesAlpha.some(range => range[1]) ? framesAlpha : undefined, baseFrame, skeletal, frameLengths: lengths, frameStep: sequence.frameStep > 0 && sequence.frameStep <= count ? lengths.length - starts[count - sequence.frameStep] : -1 };
 }
 
 export async function addLocEntities(scene, builder, vars = {}, signal, transparentTextures = new Set(), smooth = false) {
@@ -241,7 +242,7 @@ export async function addLocEntities(scene, builder, vars = {}, signal, transpar
                         groundConforming: type.contourGroundType > 0, forceMerge: type.contourGroundType > 1});
                 }
             }
-            const loc = {placement, entity: animatedEntity, interactId: type.id, preparedOrigin: prepared === undefined
+            const loc = {placement, entity: animatedEntity, interactId: type.id, pickName: locPickName(type), preparedOrigin: prepared === undefined
                 ? undefined : {tileX: entity.tileX, tileY: entity.tileY, shape: entity.type}};
             resolved.push(loc);
             if (!isDoor && animatedEntity.seqId !== -1 && type.models?.[entity.type]?.length) {
@@ -347,9 +348,13 @@ export class SdMapDataLoader {
     }
 }
 
+function locPickName(type) {
+    return type?.isTargetable?.() && type.name && type.name !== "null" ? type.name : undefined;
+}
+
 // Adapt the destination grid to the same square geometry input as ordinary terrain.
 // Heights and blended corner colours can cross both chunk and square boundaries.
-export async function instanceTerrainSquares(scene, instance, signal, textureLoader) {
+export async function instanceTerrainSquares(scene, instance, signal, textureLoader, locTypeLoader) {
     const originX = (instance.regionX - 6) * 8, originY = (instance.regionY - 6) * 8;
     const squares = new Map();
     for (let mx = originX >> 6; mx <= (originX + scene.sizeX - 1) >> 6; mx++) {
@@ -413,17 +418,20 @@ export async function instanceTerrainSquares(scene, instance, signal, textureLoa
         if (vertices.length) {
             const plane = square.planes[loc.level];
             (plane.staticLocs ??= []).push({id: loc.id, x, z, rotation: loc.rotation,
-                sizeX: loc.sizeX, sizeY: loc.sizeY, vertices: Float32Array.from(vertices)});
+                sizeX: loc.sizeX, sizeY: loc.sizeY, shape: loc.type,
+                pickName: locPickName(locTypeLoader?.load(loc.id)), vertices: Float32Array.from(vertices)});
         }
     }
     for (const {anim, locs} of scene.locAnimatedGroups ?? []) {
         const packed = sceneBuf.packLocFrames(scene.locAnimationGeometry, anim);
         if (!packed) continue;
-        for (const {placement, entity} of locs) {
+        for (const {placement, entity, pickName} of locs) {
             const x = originX + placement.x, z = originY + placement.y;
             const square = squares.get([x >> 6, z >> 6].join(","));
             const group = square.locAnimations ??= [];
-            group.push({packed, level: placement.level, id: entity.id,
+            const pickLoc = pickName && {id: entity.id, x: x & 63, z: z & 63, level: placement.level,
+                shape: placement.type, rotation: placement.rotation, name: pickName};
+            group.push({packed, level: placement.level, id: entity.id, pickLoc, skeletal: anim.skeletal,
                 key: [x,z,placement.level,entity.id,entity.type,entity.rotation,entity.seqId].join(","),
                 offset: [(x & 63) + placement.sizeX / 2 - 32, -placement.centerHeight / 128 - 1.5,
                     (z & 63) + placement.sizeY / 2 - 32], randomStart: entity.seqRandomStart});

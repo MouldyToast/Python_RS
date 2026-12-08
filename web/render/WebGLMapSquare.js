@@ -1,3 +1,4 @@
+import { animationTrack } from "../scene_actor.js";
 import { MapGeometryUpload } from "./MapGeometryUpload.js";
 import { HEIGHT_MAP_LAYERS } from "../game/scene/TileSurface.js";
 import { HEIGHT_MAP_SIZE } from "./loader/SdMapDataLoader.js";
@@ -24,6 +25,12 @@ export function createHeightMapTexture(gl, heightMapTextureData) {
         gl.activeTexture(gl.TEXTURE0);
     }
     return texture;
+}
+
+function indexAnimatedLoc(tiles, track) {
+    const key = track.pickLoc.x * 64 + track.pickLoc.z;
+    if (!tiles.has(key)) tiles.set(key, []);
+    tiles.get(key).push(track);
 }
 
 export class WebGLMapSquare {
@@ -126,9 +133,7 @@ export class WebGLMapSquare {
                         bytes += geometry.vertices.byteLength + geometry.indices.byteLength;
                     }
                     track.pickGeometry = group.pickGeometry;
-                    const key = track.pickLoc.x * 64 + track.pickLoc.z;
-                    if (!animatedLocTiles.has(key)) animatedLocTiles.set(key, []);
-                    animatedLocTiles.get(key).push(track);
+                    indexAnimatedLoc(animatedLocTiles, track);
                 }
                 delete track.geometry;
             }
@@ -146,6 +151,36 @@ export class WebGLMapSquare {
         this.sceneryAnimations = tracks;
         this.animatedLocTiles = animatedLocTiles;
         return bytes;
+    }
+
+    installInstanceLocTracks(locations, level) {
+        for (const loc of locations) {
+            const {packed, ...placement} = loc;
+            if (placement.level !== level || !packed.vertices.length) continue;
+            if (!this.locBuffers.has(packed)) {
+                this.locBuffers.set(packed, this.host.createBuffer(packed.vertices));
+                this.bytes += packed.vertices.byteLength * 2;
+            }
+            const bounds = {
+                min: packed.min.map((value, axis) => value + loc.offset[axis]),
+                max: packed.max.map((value, axis) => value + loc.offset[axis]),
+            };
+            this.bounds ??= {min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity]};
+            for (let axis = 0; axis < 3; axis++) {
+                this.bounds.min[axis] = Math.min(this.bounds.min[axis], bounds.min[axis]);
+                this.bounds.max[axis] = Math.max(this.bounds.max[axis], bounds.max[axis]);
+            }
+            const timeline = animationTrack(packed.durations, packed.loopStart, null, []);
+            const phase = packed.looping && loc.randomStart ? Math.random() * timeline.duration : 0;
+            const track = {...placement, bounds, frames: packed.frames, looping: packed.looping,
+                baseFrame: packed.baseFrame, timeline, started: performance.now() - phase,
+                buffer: this.locBuffers.get(packed)};
+            if (track.pickLoc) {
+                track.pickGeometry = packed;
+                indexAnimatedLoc(this.animatedLocTiles, track);
+            }
+            this.locTracks.push(track);
+        }
     }
 
     delete(replacement) {

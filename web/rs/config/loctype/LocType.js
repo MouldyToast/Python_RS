@@ -91,11 +91,14 @@ export class LocType {
         }
     }
 
+    isTargetable() {
+        return this.isInteractive === 1 || (this.isInteractive < 0 && !!this.models?.[10]) ||
+            !!this.actions?.some(Boolean);
+    }
+
     squareType() {
         const nullable = id => id === -1 ? null : id;
-        const hasActions = this.actions?.some(Boolean);
-        const interactive = this.isInteractive < 0 ? !!(this.models?.[10] || hasActions) : this.isInteractive === 1;
-        return {name: this.name, interactive: interactive || !!hasActions, width: this.sizeX, length: this.sizeY, resize: this.resize ?? [128, 128, 128],
+        return {name: this.name, interactive: this.isTargetable(), width: this.sizeX, length: this.sizeY, resize: this.resize ?? [128, 128, 128],
             offset: this.offset ?? [0, 0, 0], recolor: Object.fromEntries(this.recolor ?? []),
             retexture: Object.fromEntries(this.retexture ?? []), mirror: !!this.isRotated,
             decorDisplacement: this.decorDisplacement ?? 16, contourGround: this.contourGroundType === 1,

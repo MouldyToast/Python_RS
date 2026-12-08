@@ -60,3 +60,25 @@ test("animated loc picks share the displayed legacy frame, skeletal first frame,
     assert.equal(click(7.2)[0].tileY, 3238);
     assert.equal(click(3.2).length, 0);
 });
+
+test("instance loc animation uses float frames in the destination map square", () => {
+    const track = {
+        pickLoc: {id: 24970, x: 5, z: 2, level: 0, rotation: 1, shape: 10, name: "Fireplace"},
+        pickGeometry: {vertices: Float32Array.from([
+            0, 0, 0, -1, 0, 0, 0, 0, -1,
+            1, 0, 0, -1, 0, 0, 0, 0, -1,
+            0, 1, 0, -1, 0, 0, 0, 0, -1,
+        ])},
+        frames: [[[0, 3], [3, 0]]], frame: 0,
+        offset: [-27, 2, -26], bounds: {min: [-27, 2, -26], max: [-26, 3, -26]},
+    };
+    const square = {x: 6400, z: 64, animatedLocTiles: new Map([[5 * 64 + 2, [track]]])};
+    const picker = new SceneRaycaster();
+    const ray = {eye: [-26.75, 2.25, -29], direction: [0, 0, 1], near: 0.25, far: 50};
+    assert.deepEqual(picker.raycast(ray, [square], 6400, 64, 512), [{
+        t: 3, interactType: 1, interactId: 24970, name: "Fireplace", tileX: 6405, tileY: 66,
+        locLevel: 0, locTypeRot: 74,
+    }]);
+    track.frame = -1;
+    assert.deepEqual(picker.raycast(ray, [square], 6400, 64, 512), []);
+});

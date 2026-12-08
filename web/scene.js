@@ -477,6 +477,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
     const { terrain, recentSquares } = mapManager;
     const instanceHost = { workerPool: worker, sceneryVars, installSquare, scheduleDraw };
     const sceneRaycaster = new SceneRaycaster();
+    const visibleLocSquares = [];
     const drawnMeshes = () => instanceHost.instanceTerrain?.meshes ?? terrain;
     const drawnSources = () => instanceHost.instanceTerrain?.sources ?? mapManager.squares;
     const borderScenery = new WeakMap();
@@ -663,24 +664,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             square = new WebGLMapSquare(uploadHost, data, existing);
             Object.assign(square, { x, z, edge, variantKey });
             if (instance) {
-                for (const loc of scene.locAnimations ?? []) {
-                    if (loc.level !== level || !loc.packed.vertices.length) continue;
-                    const {packed, ...placement} = loc;
-                    if (!square.locBuffers.has(packed)) {
-                        square.locBuffers.set(packed, uploadHost.createBuffer(packed.vertices));
-                        square.bytes += packed.vertices.byteLength;
-                    }
-                    square.bounds ??= {min:[Infinity, Infinity, Infinity], max:[-Infinity, -Infinity, -Infinity]};
-                    for (let axis = 0; axis < 3; axis++) {
-                        square.bounds.min[axis] = Math.min(square.bounds.min[axis], loc.offset[axis] + packed.min[axis]);
-                        square.bounds.max[axis] = Math.max(square.bounds.max[axis], loc.offset[axis] + packed.max[axis]);
-                    }
-                    const timeline = animationTrack(packed.durations, packed.loopStart, null, []);
-                    const phase = packed.looping && loc.randomStart ? Math.random() * timeline.duration : 0;
-                    square.locTracks.push({...placement, frames: packed.frames, looping: packed.looping,
-                        baseFrame: packed.baseFrame, timeline, started: performance.now() - phase,
-                        buffer: square.locBuffers.get(packed)});
-                }
+                square.installInstanceLocTracks(scene.locAnimations ?? [], level);
                 instance.meshes.set(key, square);
             } else {
                 getSquareNpcBundles(scene);
@@ -1206,12 +1190,14 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             gl.bindTexture(gl.TEXTURE_2D_ARRAY, firstSquare.heightMapTexture);
             gl.activeTexture(gl.TEXTURE0);
         }
+        visibleLocSquares.length = 0;
         for (const [key, square] of drawnMeshes()) {
             if (!drawnSources().has(key)) continue;
             if (Math.abs(position.x - square.x - 32) > 66 ||
                 Math.abs(position.z - square.z - 32) > 66) continue;
             const offsetX = square.x - baseX, offsetZ = square.z - baseZ;
             if (!square.bounds || !squareInFrustum(planes, square.bounds, offsetX, offsetZ)) continue;
+            visibleLocSquares.push(square);
             for (const track of square.sceneryAnimations) {
                 if (!squareInFrustum(planes, track.bounds, offsetX, offsetZ)) continue;
                 // Time keeps advancing offscreen, so the first upload on re-entry is the current pose.
@@ -1259,6 +1245,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             for (const track of square.locTracks) {
                 const elapsed = now - track.started;
                 const pose = track.looping || elapsed < track.timeline.duration ? samplePose(track.timeline, elapsed) : null;
+                track.frame = pose?.index ?? -1;
                 const frame = track.frames[pose?.index ?? track.baseFrame];
                 if (!frame) continue;
                 if (pose) nextSceneryFrame = Math.min(nextSceneryFrame, now + pose.remaining);
@@ -1509,17 +1496,11 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             loadVisibleNpcModels();
         },
         locsAt(clientX, clientY) {
-            if (!view || instanceHost.instanceTerrain) return [];
+            if (!view) return [];
             const {left, top, width, height} = canvas.getBoundingClientRect();
             if (!width || !height) return [];
             const ray = view.ray((clientX - left) / width * 2 - 1, 1 - (clientY - top) / height * 2);
-            const visible = [];
-            for (const [key, square] of drawnMeshes()) {
-                if (!drawnSources().has(key) || Math.abs(position.x - square.x - 32) > 66 ||
-                    Math.abs(position.z - square.z - 32) > 66) continue;
-                visible.push(square);
-            }
-            return sceneRaycaster.raycast(ray, visible, baseX, baseZ, view.focal * height / 2);
+            return sceneRaycaster.raycast(ray, visibleLocSquares, baseX, baseZ, view.focal * height / 2);
         },
         tileAt(clientX, clientY) {
             const rect = canvas.getBoundingClientRect();

@@ -195,7 +195,7 @@ class WelcomeLoginTests(unittest.TestCase):
                     }
                 }
             }
-        }""", arg=[session.cur_x, session.cur_z], timeout=15000)
+        }""", arg=[session.cur_x, session.cur_z], timeout=15000, polling=200)
         loc = await target.json_value()
         hit = loc["hit"]
         with self.assertLogs("rsprox.interact", level="INFO") as logs:
@@ -219,20 +219,9 @@ class WelcomeLoginTests(unittest.TestCase):
         await page.mouse.click(*points["946"], button="right")
         await page.mouse.click(*use)
         await page.wait_for_function("() => window.testWidgetsOverlay().client.clientState.selectedItem?.itemId === 946")
-        fireplace = await page.wait_for_function("""() => {
-            const scene = window.testCurrentScene();
-            const canvas = document.querySelector("#map");
-            if (!scene) return;
-            const {left, top, width, height} = canvas.getBoundingClientRect();
-            for (let dy = 175; dy < height - 100; dy += 10) {
-                for (let dx = 240; dx < width - 220; dx += 10) {
-                    const x = left + dx, y = top + dy;
-                    if (document.elementFromPoint(x, y) !== canvas) continue;
-                    const hit = scene.locsAt(x, y)[0];
-                    if (hit?.interactId === 24970 && hit.tileX === 3205 && hit.tileY === 3221) return [x, y];
-                }
-            }
-        }""", timeout=30000)
+        fireplace = await page.wait_for_function(
+            "([id, x, z]) => window.testCurrentScene()?.testLocPoint(id, x, z)",
+            arg=[24970, 3205, 3221], timeout=30000, polling=200)
         with self.assertLogs("rsprox.interact", level="INFO") as logs:
             await page.mouse.click(*(await fireplace.json_value()))
             for _ in range(30):
@@ -244,6 +233,35 @@ class WelcomeLoginTests(unittest.TestCase):
             "slot": 1, "itemId": 946, "target": {"kind": "loc", "id": 24970,
                 "tile": {"x": 3205, "y": 3221}, "ctrl": False},
         }}, trace["itemUses"])
+
+        from api.instances.instance_region import get_region_manager
+
+        region = get_region_manager().allocate_zoned([
+            (0, 0, 0, 401, 400, 0, 1),  # Flower 1187, rotated SW anchor (3, 1).
+            (1, 0, 0, 400, 402, 0, 1),  # Fireplace 24970, rotated SW anchor (5, 2).
+        ], 2, 1)
+        telejump(session, region.base_x + 7, region.base_z + 4, 0)
+        for loc_id, local_x, local_z in ((1187, 3, 1), (24970, 13, 2)):
+            x, z = region.base_x + local_x, region.base_z + local_z
+            await page.mouse.click(*points["946"], button="right")
+            await page.mouse.click(*use)
+            await page.wait_for_function("() => window.testWidgetsOverlay().client.clientState.selectedItem?.itemId === 946")
+            point = await page.wait_for_function(
+                "([id, x, z]) => window.testCurrentScene()?.testLocPoint(id, x, z)",
+                arg=[loc_id, x, z], timeout=40000, polling=200)
+            with self.assertLogs("rsprox.interact", level="INFO") as logs:
+                await page.mouse.click(*(await point.json_value()))
+                for _ in range(30):
+                    if logs.output:
+                        break
+                    await asyncio.sleep(0.1)
+            self.assertTrue(any(f"(loc {loc_id})" in line and f"@ ({x},{z})" in line for line in logs.output),
+                            logs.output)
+            self.assertIn({"type": "inventory_use_on", "payload": {
+                "slot": 1, "itemId": 946, "target": {"kind": "loc", "id": loc_id,
+                    "tile": {"x": x, "y": z}, "ctrl": False},
+            }}, trace["itemUses"])
+        telejump(session, 3222, 3218, 0)
 
     @staticmethod
     def local_port():
@@ -293,6 +311,37 @@ class WelcomeLoginTests(unittest.TestCase):
             body += "\nwindow.testCurrentScene = () => currentScene;"
             await route.fulfill(response=response, body=body)
 
+        async def expose_loc_projection(route):
+            response = await route.fetch()
+            body = (await response.text()).replace("        locsAt(clientX, clientY) {", """
+        testLocPoint(id, worldX, worldZ) {
+            if (!view) return;
+            const square = drawnMeshes().get(`${worldX >> 6},${worldZ >> 6}`);
+            if (!square) return;
+            const key = (worldX & 63) * 64 + (worldZ & 63);
+            const track = square.animatedLocTiles.get(key)?.find(t => t.pickLoc.id === id);
+            const loc = track ? sceneRaycaster.getLocModelMesh(square, track) :
+                square.locPickTiles.get(key)?.find(l => l.id === id);
+            if (!loc) return;
+            const vertices = track ? loc.vertices : square.locPickVertices;
+            const {left, top, width, height} = canvas.getBoundingClientRect();
+            for (let i = loc.start; i < loc.start + loc.count; i += 9) {
+                const center = [0, 1, 2].map(j =>
+                    (vertices[i + j] + vertices[i + j + 3] + vertices[i + j + 6]) / 3);
+                const point = projectOverlay(view.matrix, center[0] + square.x - baseX, center[1],
+                    center[2] + square.z - baseZ, width, height);
+                if (!point) continue;
+                const x = point[0] + left, y = point[1] + top;
+                if (document.elementFromPoint(x, y) !== canvas) continue;
+                const hit = this.locsAt(x, y)[0];
+                if (hit?.interactId === id && hit.tileX === worldX && hit.tileY === worldZ) return [x, y];
+            }
+        },
+        locsAt(clientX, clientY) {
+            """, 1)
+            await route.fulfill(response=response, body=body)
+
+        await page.route("**/scene.js", expose_loc_projection)
         await page.route("**/app.js", expose_overlay)
         await page.goto(f"http://127.0.0.1:{port}/" + ("?mobile=1" if mobile else ""))
         await page.locator("#play").click(timeout=60000)

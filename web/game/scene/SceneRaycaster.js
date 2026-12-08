@@ -1,4 +1,4 @@
-// Ordinary scenery branch of TSPS SceneRaycaster.ts.
+// Scenery branch of TSPS SceneRaycaster.ts.
 // Scene geometry is already rotated, contoured and placed in square space.
 import { rayIntersectsBox } from "../math/Raycast.js";
 import { InteractType } from "../../render/InteractType.js";
@@ -118,25 +118,29 @@ export class SceneRaycaster {
     getLocModelMesh(square, track) {
         // TSPS uses the displayed legacy frame and the first frame for a skeletal sequence.
         // Before the first draw the animation starts at frame zero; a finished sequence uses rest.
-        const frame = track.frame === -1 ? track.frames.length - 1
-            : track.poseIndices[track.skeletal ? 0 : (track.frame ?? 0)];
+        const {vertices: modelVertices, indices} = track.pickGeometry;
+        const displayed = track.skeletal ? 0 : (track.frame ?? 0);
+        const frame = track.frame === -1 ? (indices ? track.frames.length - 1 : track.baseFrame)
+            : (track.poseIndices?.[displayed] ?? displayed);
         const ranges = track.frames[frame];
         if (!ranges) return;
         const cached = this.animatedLocMeshes.get(track);
         if (cached?.frame === frame) return cached;
 
-        const {vertices: packed, indices} = track.pickGeometry;
         const vertices = new Float32Array((ranges[0][1] + ranges[1][1]) * 3);
         const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
         const [dx, dy, dz] = track.offset;
         let end = 0;
         for (const [first, count] of ranges) {
-            const start = first / Uint32Array.BYTES_PER_ELEMENT;
+            const start = indices ? first / Uint32Array.BYTES_PER_ELEMENT : first;
             for (let i = start; i < start + count; i++) {
-                const word = indices[i] * 3;
-                const x = ((packed[word] >>> 17) - 16384) / 128 - HALF_SQUARE + dx;
-                let y = ((packed[word + 1] & 32767) - 16384) / 128 - 1.5 + dy;
-                const z = ((packed[word + 2] >>> 17) - 16384) / 128 - HALF_SQUARE + dz;
+                const word = indices ? indices[i] * 3 : i * 9;
+                const x = dx + (indices
+                    ? ((modelVertices[word] >>> 17) - 16384) / 128 - HALF_SQUARE : modelVertices[word]);
+                let y = dy + (indices
+                    ? ((modelVertices[word + 1] & 32767) - 16384) / 128 - 1.5 : modelVertices[word + 1]);
+                const z = dz + (indices
+                    ? ((modelVertices[word + 2] >>> 17) - 16384) / 128 - HALF_SQUARE : modelVertices[word + 2]);
                 if (track.groundPlane !== undefined) {
                     y += sampleLocVertexHeight(square.heightMapTextureData, track.groundPlane,
                         x + HALF_SQUARE, z + HALF_SQUARE);
