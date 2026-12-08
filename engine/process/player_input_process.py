@@ -321,11 +321,9 @@ class PlayerInputProcess:
         in content/equipment_tab.py). The inventory:items path below is
         the fallback; any other unregistered component pair stays
         decode-log-only, same policy as IF_SUBOP.
-        Swap semantics: inv 93 has no insert mode. The resend keeps
-        the server authoritative if the client's optimistic move
-        raced a server-side inventory change. Slot-content
-        verification against sel_obj/tgt_obj is skipped (rsmod
-        verifies; offline single-writer makes it redundant)."""
+        Swap semantics: inv 93 has no insert mode. Check both item
+        IDs and resend the authoritative inventory even if a move
+        raced a server-side inventory change."""
         from engine.events.event_bus import EventBus
         sel_packed = (info["sel_interface"] << 16) | info["sel_component"]
         tgt_packed = (info["tgt_interface"] << 16) | info["tgt_component"]
@@ -357,10 +355,12 @@ class PlayerInputProcess:
         if not (0 <= sel < len(inv) and 0 <= tgt < len(inv)) \
                 or sel == tgt:
             return
-        inv[sel], inv[tgt] = inv[tgt], inv[sel]
+        source, target = inv[sel], inv[tgt]
+        target_matches = info["tgt_obj"] == target[0] if target is not None else info["tgt_obj"] in (-1, 6512)
+        if source is not None and info["sel_obj"] == source[0] and target_matches:
+            inv[sel], inv[tgt] = target, source
+            logger.debug(f"[{session.username}] inv drag: slot {sel} <-> {tgt}")
         _send_inv(session, INV_INVENTORY, inv)
-        logger.debug(f"[{session.username}] inv drag: "
-                     f"slot {sel} <-> {tgt}")
 
     def _handle_if_buttont(self, session, info):
         """Route IF_BUTTONT (use component on component — spell/item

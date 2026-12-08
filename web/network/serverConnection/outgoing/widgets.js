@@ -6,3 +6,9 @@ export function sendWidgetAction(socket, uid, op, slot = -1, itemId = -1) {
     socket.send(JSON.stringify(action));
     return true;
 }
+
+export function sendInventoryMove(socket, from, to, sourceItem, targetItem) {
+    if (socket?.readyState !== WebSocket.OPEN) return false;
+    socket.send(JSON.stringify({type: "inventory_move", from, to, sourceItem, targetItem}));
+    return true;
+}

@@ -6,13 +6,16 @@ import os
 from pathlib import Path
 import struct
 from types import SimpleNamespace
-from unittest import TestCase, skipUnless
-from unittest.mock import Mock, patch
+from unittest import IsolatedAsyncioTestCase, TestCase, skipUnless
+from unittest.mock import AsyncMock, Mock, patch
 
 from api.combat.combat_weapon.combat_equipment import inventory_events_mask
-from api.player_output.interfaces import IfEvent, build_if_open_sub, build_if_open_top, build_if_set_events_from_mask
+from api.player_output.interfaces import (
+    IfEvent, build_if_open_sub, build_if_open_top, build_if_set_events_from_mask, decode_if_buttond,
+)
 from api.player_output.output import _send_inv, _send_inv_partial
 from engine.process.player_input_process import PlayerInputProcess
+from net.native_client_r243 import NativeClientR243
 from net.protocol_defs_r243 import ClientProt
 
 
@@ -33,6 +36,34 @@ class InventoryInputTests(TestCase):
         inventory[0] = (995, 1)
         dispatcher._handle_client_packet(session, ClientProt.IF_BUTTONX[0], payload)
         dispatcher._handle_if_button.assert_not_called()
+
+    @patch("api.player_output.output._send_inv")
+    def test_native_drag_rechecks_source_and_target_then_resends_snapshot(self, send_inv):
+        inventory = [(1323, 1), (995, 700)]
+        session = SimpleNamespace(username="test", invs={93: inventory})
+        dispatcher = PlayerInputProcess(None, None, Mock(publish=lambda *args, **kwargs: False), None, None)
+        fields = {
+            "sel_interface": 149, "sel_component": 0, "sel_sub": 0, "sel_obj": 1323,
+            "tgt_interface": 149, "tgt_component": 0, "tgt_sub": 1, "tgt_obj": -1,
+        }
+        dispatcher._handle_if_buttond(session, fields)
+        self.assertEqual(inventory, [(1323, 1), (995, 700)])
+        send_inv.assert_called_once_with(session, 93, inventory)
+        dispatcher._handle_if_buttond(session, {**fields, "tgt_obj": 995})
+        self.assertEqual(inventory, [(995, 700), (1323, 1)])
+
+
+class InventoryDragWireTests(IsolatedAsyncioTestCase):
+    async def test_if_buttond_revision_243_field_order(self):
+        client = SimpleNamespace(_writer=Mock(drain=AsyncMock()), _outbound=Mock())
+        await NativeClientR243.if_buttond(client, 149 << 16, 2, 7, 1323, -1)
+        opcode, payload = client._outbound.send_raw.call_args.args
+        self.assertEqual(opcode, ClientProt.IF_BUTTOND)
+        self.assertEqual(len(payload), 16)
+        self.assertEqual(decode_if_buttond(payload), {
+            "sel_interface": 149, "sel_component": 0, "sel_sub": 2, "sel_obj": 1323,
+            "tgt_interface": 149, "tgt_component": 0, "tgt_sub": 7, "tgt_obj": -1,
+        })
 
 
 @skipUnless(os.environ.get("PYTHON_RS_CACHE_2777"), "Set PYTHON_RS_CACHE_2777 for cache-backed verification")
@@ -55,6 +86,15 @@ class InventoryTests(TestCase):
             items[0] = None
             _send_inv_partial(None, 93, items, [0])
             partial = packet("update_inv_partial", capture.call_args.args[2])
+            items[0], items[1] = items[1], items[0]
+            _send_inv(None, 93, items)
+            first_swap = packet("update_inv_full", capture.call_args.args[2])
+            items[3], items[0] = items[0], items[3]
+            _send_inv(None, 93, items)
+            second_swap = packet("update_inv_full", capture.call_args.args[2])
+            items[2] = None
+            _send_inv_partial(None, 93, items, [2])
+            intervening = packet("update_inv_partial", capture.call_args.args[2])
         with cache_server(cache) as port, sync_playwright() as playwright:
             browser = playwright.chromium.launch(
                 executable_path=os.environ.get("PYTHON_RS_CHROMIUM"),
@@ -67,6 +107,7 @@ class InventoryTests(TestCase):
                     const { OsrsClient } = await import("/game/OsrsClient.js");
                     const { WidgetActionRouter } = await import("/game/widgets/WidgetActionRouter.js");
                     const { ItemIconRenderer } = await import("/ui/item/ItemIconRenderer.js");
+                    const { completeInventoryDrag } = await import("/game/widgets/input/widgetReleaseInput.js");
                     const manifest = await (await fetch("/scene/manifest.json")).json();
                     const client = new OsrsClient();
                     await client.initCache(manifest, {initCache() {}, queueLoad() {}});
@@ -102,7 +143,33 @@ class InventoryTests(TestCase):
                     await router.handleWidgetAction(coins, 7);
                     await send("partial");
                     await client.widgetTransmitProcessor.processWidgetTransmits();
-                    return {empty, state, sprites, sent, hiddenAfterUpdate: weapon.hidden};
+                    const hiddenAfterUpdate = weapon.hidden;
+                    const parent = {x: 0, y: 0, widget: grid};
+                    const moves = [];
+                    const drag = async (from, to) => {
+                        const widget = children[from];
+                        await client.executeScriptListener(widget, widget.onDrag);
+                        const item = children[to];
+                        await completeInventoryDrag(client, {
+                            parent, widget, itemId: widget.itemId, count: widget.itemQuantity,
+                        }, {x: 0, y: 0}, {x: item.x + 5, y: item.y + 5}, parent,
+                        (...args) => { moves.push(args); return true; });
+                    };
+                    await drag(1, 0);
+                    await drag(0, 3);
+                    await send("firstSwap");
+                    const during = [children[0].hidden, children[3].itemId, client.pendingInventoryMovePredictions.length];
+                    await send("secondSwap");
+                    const after = [children[0].hidden, children[3].itemId, client.pendingInventoryMovePredictions.length];
+                    await drag(3, 0);
+                    await send("secondSwap");
+                    await client.widgetTransmitProcessor.processWidgetTransmits();
+                    const rejected = [children[0].hidden, children[3].itemId, client.pendingInventoryMovePredictions.length];
+                    await drag(3, 0);
+                    await send("intervening");
+                    await client.widgetTransmitProcessor.processWidgetTransmits();
+                    const corrected = [children[0].hidden, children[2].hidden, children[3].itemId];
+                    return {empty, state, sprites, sent, hiddenAfterUpdate, moves, during, after, rejected, corrected};
                 }""", {
                     "root": packet("if_open_top", build_if_open_top(161)),
                     "inventory": packet("if_open_sub", build_if_open_sub(149, 161, 79)),
@@ -110,6 +177,9 @@ class InventoryTests(TestCase):
                         149, 0, start=0, end=27, mask=inventory_events_mask(IfEvent))),
                     "full": full,
                     "partial": partial,
+                    "firstSwap": first_swap,
+                    "secondSwap": second_swap,
+                    "intervening": intervening,
                 })
             finally:
                 browser.close()
@@ -121,3 +191,8 @@ class InventoryTests(TestCase):
             {"type": "widget_action", "uid": 149 << 16, "slot": 1, "op": 7, "itemId": 995},
         ])
         self.assertTrue(result["hiddenAfterUpdate"])
+        self.assertEqual(result["moves"], [[1, 0, 995, -1], [0, 3, 995, -1], [3, 0, 995, -1], [3, 0, 995, -1]])
+        self.assertEqual(result["during"], [True, 995, 1])
+        self.assertEqual(result["after"], [True, 995, 0])
+        self.assertEqual(result["rejected"], [True, 995, 0])
+        self.assertEqual(result["corrected"], [True, True, 995])

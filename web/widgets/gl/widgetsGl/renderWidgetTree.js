@@ -59,15 +59,18 @@ function drawRectangle(renderer, widget, x, y, width, height, alpha) {
 export function renderWidgetTreeGL(renderer, root, options) {
     const {manager, textures, models, hitRects} = options;
 
-    function draw(widget, parentX, parentY, parentClip) {
+    function draw(widget, parentX, parentY, parentClip, dragging = false) {
         if (widget.hidden) return;
         const {width, height} = widget;
         const x = parentX + widget.x, y = parentY + widget.y;
         const clip = intersect(parentClip, {x0: x, y0: y, x1: x + width, y1: y + height});
         if (clip.x1 <= clip.x0 || clip.y1 <= clip.y0) return;
-        hitRects.push({widget, ...clip});
+        if (!dragging) {
+            hitRects.push({widget, x, y, ...clip});
+            if (options.drag?.widget === widget) return;
+        }
         renderer.clip(clip);
-        const alpha = (255 - (widget.transparency ?? widget.opacity ?? 0)) / 255;
+        const alpha = dragging ? 0.5 : (255 - (widget.transparency ?? widget.opacity ?? 0)) / 255;
         switch (widget.type) {
             case 0: {
                 const childX = x - (widget.scrollX ?? 0), childY = y - (widget.scrollY ?? 0);
@@ -107,4 +110,6 @@ export function renderWidgetTreeGL(renderer, root, options) {
         }
     }
     draw(root, options.origin?.x ?? 0, options.origin?.y ?? 0, options.clip);
+    const drag = options.drag;
+    if (drag) draw(drag.widget, drag.x - drag.widget.x, drag.y - drag.widget.y, options.clip, true);
 }

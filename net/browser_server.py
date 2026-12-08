@@ -25,7 +25,7 @@ from websockets.http11 import Response
 from api.combat.combat_commons.bas_anim_data import resolve_bas
 from config import CURRENT_REVISION, RSPROX_HOME
 from content.interfaces import welcome_screen
-from engine.game.inv import INV_INVENTORY, get_inv
+from engine.game.inv import INV_INVENTORY
 from engine.game.zone_updates import zone_key
 from net.worldentity_info import tracked_world_views
 from net.player_info import PlayerInfoState
@@ -85,6 +85,9 @@ ASSETS = {
     "/rs/cs2/Script.js": ("rs/cs2/Script.js", "text/javascript; charset=utf-8"),
     "/game/widgets/WidgetTransmitProcessor.js": ("game/widgets/WidgetTransmitProcessor.js", "text/javascript; charset=utf-8"),
     "/game/widgets/WidgetActionRouter.js": ("game/widgets/WidgetActionRouter.js", "text/javascript; charset=utf-8"),
+    "/game/widgets/WidgetInteractionController.js": ("game/widgets/WidgetInteractionController.js", "text/javascript; charset=utf-8"),
+    "/game/widgets/input/widgetDragInput.js": ("game/widgets/input/widgetDragInput.js", "text/javascript; charset=utf-8"),
+    "/game/widgets/input/widgetReleaseInput.js": ("game/widgets/input/widgetReleaseInput.js", "text/javascript; charset=utf-8"),
     "/game/widgets/WidgetInputController.js": ("game/widgets/WidgetInputController.js", "text/javascript; charset=utf-8"),
     "/game/widgets/input/widgetClickInput.js": ("game/widgets/input/widgetClickInput.js", "text/javascript; charset=utf-8"),
     "/game/widgets/input/widgetShortcutInput.js": ("game/widgets/input/widgetShortcutInput.js", "text/javascript; charset=utf-8"),
@@ -636,6 +639,15 @@ async def relay_input(ws, native, session, game):
                                     (welcome_screen.PLAY, welcome_screen.ESCAPE, welcome_screen.BANNER))):
                     await native.if_buttonx(uid, op)
             continue
+        if message.get("type") == "inventory_move":
+            source, target = message.get("from"), message.get("to")
+            source_item, target_item = message.get("sourceItem"), message.get("targetItem")
+            if (all(type(value) is int for value in (source, target, source_item, target_item))
+                    and 0 <= source < 28 and 0 <= target < 28 and source != target
+                    and 0 <= source_item < 65535 and -1 <= target_item < 65535
+                    and session.ui.contains_overlay(149)):
+                await native.if_buttond(149 << 16, source, target, source_item, target_item)
+            continue
         if message.get("type") == "widget_action":
             uid, op = message.get("uid"), message.get("op")
             slot = message.get("slot", -1)
@@ -643,11 +655,9 @@ async def relay_input(ws, native, session, game):
                 continue
             if uid == (149 << 16) and op in (2, 3, 4, 6, 7, 10) and session.ui.contains_overlay(149):
                 item_id = message.get("itemId")
-                inventory = get_inv(session, INV_INVENTORY)
-                if type(item_id) is int and 0 <= slot < len(inventory):
-                    item = inventory[slot]
-                    if item is not None and item[0] == item_id:
-                        await native.if_buttonx(uid, op, slot, item_id)
+                # Native input validates the item in packet order, including after a queued swap.
+                if type(item_id) is int and 0 <= item_id < 65535 and 0 <= slot < 28:
+                    await native.if_buttonx(uid, op, slot, item_id)
                 continue
             if op != 1:
                 continue

@@ -86,6 +86,14 @@ function findNestedDynamicChild(widget, childIndex) {
 }
 
 export function registerWidgetOps(handlers) {
+    handlers.set(Opcodes.CC_GETINVOBJECT, (ctx, intOp) => {
+        const widget = getTargetWidget(ctx, intOp);
+        ctx.pushInt(widget?.itemId ?? -1);
+    });
+    handlers.set(Opcodes.CC_GETINVCOUNT, (ctx, intOp) => {
+        const widget = getTargetWidget(ctx, intOp);
+        ctx.pushInt(widget?.itemId >= 0 ? widget.itemQuantity ?? 0 : 0);
+    });
     handlers.set(Opcodes.IF_FIND_CHILD, (ctx, intOp) => {
         const value2Type = ctx.popInt(), value1Type = ctx.popInt();
         const value2 = popValueByScriptVarType(ctx, value2Type), param2 = ctx.popInt();

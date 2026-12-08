@@ -53,6 +53,8 @@ export const Opcodes = Object.freeze({
     CC_GETTEXT: 1602,
     CC_GETMODELZOOM: 1605,
     CC_GETID: 1702,
+    CC_GETINVOBJECT: 1700,
+    CC_GETINVCOUNT: 1701,
     IF_SETPOSITION: 2000,
     IF_SETSIZE: 2001,
     IF_SETHIDE: 2003,

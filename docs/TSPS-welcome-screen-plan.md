@@ -55,4 +55,8 @@ Autocast uses components 593:23 and 593:28 and replaces 593 with group 201 in th
 
 The resizable gameframe also mounts Inventory (group 149) at 161:79. Cache script 6007 creates the 28 slots from the inventory definition. Scripts 6010 and 6011 update them on inventory and varp transmits. The JavaScript port of TSPS `ItemIconRenderer` renders revision-243 item models, including count variants and note overlays. The server validates the item ID and slot before forwarding the revision-243 `IF_BUTTONX` used by Wield, Drop, and other native held operations.
 
-Inventory drag and reorder, item targeting, shift-click, and submenu actions remain open, along with other tabs and root layouts and the shared tooltip display.
+Inventory reordering follows the TSPS drag and release handlers. Script 6007 sets the drag dead time and movement threshold, 6063 shows the empty slots during the drag, and 6013 finishes the drop and hides empty slots again. The overlay draws the dragged item above the inventory at half opacity. A short click keeps the operation chosen at pickup. A drop outside the grid cancels the move.
+
+The browser predicts a valid swap after the release listener and sends the source and target slot and item IDs through revision-243 `IF_BUTTOND` (14). The native handler checks both slots and returns the full backpack even if an item changed before the drop. Matching snapshots confirm predictions in order. An intervening authoritative update corrects the displayed inventory.
+
+Item targeting, shift-click, and submenu actions remain open, along with other tabs and root layouts and the shared tooltip display.

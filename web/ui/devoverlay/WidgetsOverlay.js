@@ -67,7 +67,10 @@ export class WidgetsOverlay {
                 const widget = manager.getWidgetByUid(uid);
                 if (!widget || manager.isEffectivelyHidden(uid)) return;
                 const origin = manager.getWidgetOffset(widget);
-                renderWidgetTreeGL(this.renderer, widget, {...options, origin});
+                const drag = uid === INVENTORY_PANE && this.drag &&
+                    manager.getWidgetByUid(this.drag.widget.uid) === this.drag.widget &&
+                    !manager.isEffectivelyHidden(this.drag.widget.uid) ? this.drag : undefined;
+                renderWidgetTreeGL(this.renderer, widget, {...options, origin, drag});
                 if (pointerRegion) {
                     const x = origin.x + widget.x, y = origin.y + widget.y;
                     paths.push(`M${x} ${y}h${widget.width}v${widget.height}h-${widget.width}z`);

@@ -38,6 +38,7 @@ export const WELCOME_SCREEN_GROUP_ID = 378;
 export const COMBAT_OPTIONS_GROUP_ID = 593;
 export const AUTOCAST_GROUP_ID = 201;
 export const INVENTORY_GROUP_ID = 149;
+const BACKPACK_INVENTORY_ID = 93;
 const RESIZABLE_GAMEFRAME_GROUP_ID = 161;
 export const COMBAT_OPTIONS_PANE = (RESIZABLE_GAMEFRAME_GROUP_ID << 16) | 76;
 const VARP_WILDERNESS_STATISTICS = 1105;
@@ -57,6 +58,10 @@ const COMBAT_OPTIONS_TAB = 0;
 export const COMBAT_OPTIONS_STONE = (RESIZABLE_GAMEFRAME_GROUP_ID << 16) | 59;
 const WELCOME_BANNER_SCRIPT = 1207;
 const CLIENT_TICK_MS = 20;
+
+function inventorySignature(items) {
+    return Array.from(items, item => `${item?.itemId ?? -1}:${item?.count ?? 0}`).join(",");
+}
 
 async function loadGroup(index, id) {
     const bytes = await CacheIndex.fetchGroup(index, id);
@@ -97,6 +102,8 @@ export class OsrsClient {
         this.widgetPacketQueue = Promise.resolve();
         this.widgetInventories = new Map();
         this.widgetInventorySizes = new Map();
+        this.confirmedBackpack = [];
+        this.pendingInventoryMovePredictions = [];
         this.widgetStats = new Map();
         this.nativeCombatMode = 0;
         this.widgetPointer = undefined;
@@ -445,18 +452,51 @@ export class OsrsClient {
             .catch(error => console.warn("Could not prepare instance terrain", error));
     }
 
+    async refreshInventoryWidgets() {
+        this.widgetTransmitProcessor.changedInventories.add(BACKPACK_INVENTORY_ID);
+        await this.widgetTransmitProcessor.processWidgetTransmits();
+        // A native drag-complete listener also runs when there is no inventory delta.
+        this.widgetManager.invalidateWidgetRender();
+    }
+
+    async handleInventorySlotMove(from, to) {
+        const items = this.widgetInventories.get(BACKPACK_INVENTORY_ID).slice();
+        const source = items[from], target = items[to];
+        items[to] = {...source, slot: to};
+        items[from] = target ? {...target, slot: from} : undefined;
+        this.widgetInventories.set(BACKPACK_INVENTORY_ID, items);
+        this.pendingInventoryMovePredictions.push(inventorySignature(items));
+        await this.refreshInventoryWidgets();
+    }
+
+    applyInventoryUpdate(payload) {
+        const full = payload.size !== undefined;
+        const backpack = payload.id === BACKPACK_INVENTORY_ID;
+        const previous = backpack ? this.confirmedBackpack : this.widgetInventories.get(payload.id);
+        const items = full ? new Array(payload.size) : (previous ?? []).slice();
+        for (const entry of payload.entries) items[entry.slot] = entry;
+        if (full) this.widgetInventorySizes.set(payload.id, payload.size);
+        if (backpack) this.confirmedBackpack = items;
+        if (backpack && this.pendingInventoryMovePredictions.length) {
+            const pending = this.pendingInventoryMovePredictions;
+            const matched = full ? pending.indexOf(inventorySignature(items)) : -1;
+            if (matched >= 0) {
+                pending.splice(0, matched + 1);
+                return;
+            }
+            // A server-side change or rejected move takes precedence over predictions.
+            pending.length = 0;
+        }
+        this.widgetInventories.set(payload.id, items);
+        this.widgetTransmitProcessor?.changedInventories.add(payload.id);
+    }
+
     applyServerPacket(packet, receivedAt, tick) {
         if (!packet.type) return this.applyNpcInfo(packet, receivedAt, tick);
         const bytes = Uint8Array.from(atob(packet.bytes), ch => ch.charCodeAt(0));
         const { type, payload } = decodeServerPacket(packet.type, bytes);
         if (type === "widget") return this.enqueueWidgetWork(() => this.handleWidgetPayload(payload));
-        if (type === "inventory") return this.enqueueWidgetWork(() => {
-            const items = payload.size === undefined ? this.widgetInventories.get(payload.id) ?? [] : new Array(payload.size);
-            if (payload.size !== undefined) this.widgetInventorySizes.set(payload.id, payload.size);
-            for (const entry of payload.entries) items[entry.slot] = entry;
-            this.widgetInventories.set(payload.id, items);
-            this.widgetTransmitProcessor?.changedInventories.add(payload.id);
-        });
+        if (type === "inventory") return this.enqueueWidgetWork(() => this.applyInventoryUpdate(payload));
         if (type === "stat") return this.enqueueWidgetWork(() => {
             this.widgetStats.set(payload.id, {...payload, baseLevel: getLevelForXp(payload.xp)});
             this.widgetTransmitProcessor?.changedStats.add(payload.id);
