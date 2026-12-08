@@ -24,10 +24,12 @@ from api.combat.combat_weapon.ascension_crossbows import ASCENSION_BOLT_PROJECTI
 from api.combat.combat_weapon.combat_equipment import INV_WORN, WEARPOS_RIGHTHAND
 from api.combat.ranged.ammo_recovery import avas_recovery
 from api.combat.ranged.blowpipe import PIPES, readiness_message
+from api.combat.ranged.crystal_bow import BOW_OF_FAERDHINEN
 from api.combat.ranged.ranged_data import (
     EMPTY_CRYSTAL_BOW_COPIES, RANGED_WEAPONS, ammunition_base_id,
 )
 from api.player_output.output import _msg
+from content.items.bow_of_faerdhinen import BOW
 from engine.game.ground_obj import get_ground_objs
 from engine.game.item import item_meta, item_stack
 
@@ -85,6 +87,8 @@ def check_ammo(equipment, session, weapon_id, ammo):
             _msg(session, message)
             return False
         return True
+    if weapon_id == BOW_OF_FAERDHINEN and not BOW.charges_of(ammo):
+        return False
     wcat = _obj_category(equipment, weapon_id)
     ranged_weapon = RANGED_WEAPONS.get(weapon_id)
     if ranged_weapon is not None and (ranged_weapon.projectile_type == "thrown"

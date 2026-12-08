@@ -63,12 +63,14 @@ from api.combat.combat_weapon.combat_equipment import (
 from api.npc.combat_npc_defs import _ensure_npc_hp, ranged_defence_bonus
 from api.combat.combat_manager.ranged_ammo import check_ammo, consume_ammo, spend_quiver_shot
 from api.combat.ranged.blowpipe import BlowpipeState, DARTS, PIPES, spend_shot
+from api.combat.ranged.crystal_bow import BOW_OF_FAERDHINEN
 from api.combat.ranged.ranged_data import (
     CROSSBOW_WEAPONS, DART_AMMUNITION, RANGED_WEAPONS, SCORCHING_BOW,
 )
 from api.combat.weapon_profile import bolt_effect_chance_multiplier, registered_shot_profile
 from content.combat.enchanted_bolts import roll_bolt_effect
 from content.items.eclipse_atlatl import ATLATL_DARTS, impact_effect as atlatl_impact
+from content.items import bow_of_faerdhinen
 from content.items import tonalztics_of_ralos as ralos
 from content.items import zoryas_tome
 from content.combat.specials import tonalztics_of_ralos as division_special
@@ -996,6 +998,8 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick, *, equip_ctx=Non
                 f"{equipment.name(wid)} ({rstyle}) vs "
                 f"{npc.name}: dist={dist} hitDelay={hit_delay}t "
                 f"max={max_hit} dmg={damage}")
+    if wid == BOW_OF_FAERDHINEN:
+        return bow_of_faerdhinen.finish_shot(session, WEARPOS_RIGHTHAND, weapon, equip_ctx)
     return ready
 
 _swing_ranged = swing_ranged

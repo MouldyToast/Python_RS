@@ -1,9 +1,11 @@
 """Crystal weapon projectile definitions from TSPS ranged/CrystalBow.ts."""
 
 INACTIVE_BOW_OF_FAERDHINEN = 25862
+BOW_OF_FAERDHINEN = 25865
 
-# Corrupted bows make their own arrows. Each entry is (travel, launch).
-CORRUPTED_FAERDHINEN_ARROWS = {
+# The bows make their own arrows. Each entry is (travel, launch).
+BOW_OF_FAERDHINEN_ARROWS = {
+    BOW_OF_FAERDHINEN: (1887, 1888),
     27187: (1887, 1888),  # Bounty Hunter
     25867: (1922, 1923),
     25884: (1924, 1925),  # Ithell

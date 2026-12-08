@@ -18,7 +18,8 @@ from api.parsers.entity_defs import _parse_config_dump
 from api.player.worn.equipment_checks import is_crystal_bow
 from api.stats.stats import STAT_RANGED
 from engine.game.ground_obj import GroundObjRegistry
-from engine.game.item import item_stack
+from content.items.bow_of_faerdhinen import BOW
+from engine.game.item import item_meta, item_stack
 
 
 class WeaponAttackAnimationTests(unittest.TestCase):
@@ -127,23 +128,31 @@ class WeaponAttackAnimationTests(unittest.TestCase):
             self.assertFalse(check_ammo(self.equipment, session, weapon, (9140, 1)))
             self.assertFalse(check_ammo(self.equipment, session, weapon, None))
 
-    def test_corrupted_faerdhinen_bows_generate_arrows_without_spending_ammo(self):
-        for bow, quiver, child, travel, launch, speed in (
-            (27187, None, 1, 1887, 1888, 4),
-            (33021, (11212, 1), 3, 1922, 1923, 5),
+    def test_faerdhinen_bows_use_the_weapon_slot_and_pay_after_the_roll(self):
+        for bow, quiver, child, travel, launch, speed, final_charge in (
+            (27187, None, 1, 1887, 1888, 4, False),
+            (33021, (11212, 1), 3, 1922, 1923, 5, False),
+            (25865, (11212, 1), 1, 1887, 1888, 4, True),
         ):
             session = SimpleNamespace(
                 username="archer", player_index=0, cur_x=3200, cur_z=3200,
                 varps=Mock(get_varp=lambda _: child, get_varbit=lambda _: 0), worn=[None] * 14,
             )
-            session.worn[WEARPOS_RIGHTHAND] = (bow, 1)
+            weapon = (bow, 1)
+            if final_charge:
+                weapon = BOW.with_charges(item_stack(bow, 1, {"test": True}), 1, 1999)
+            session.worn[WEARPOS_RIGHTHAND] = weapon
             session.worn[WEARPOS_QUIVER] = quiver
             state = CombatState()
             npc = SimpleNamespace(index=1, type_id=1, size=1, level=0, cur_x=3210,
                                   cur_z=3200, hp=10, name="Target", last_combat=0, retaliate_queue=[])
             npc_combat = Mock()
             npc_combat._pvn_ranged_max_hit.get_max_hit.return_value = 1
-            npc_combat._pvn_ranged_accuracy.roll_ranged_accuracy.return_value = False
+            def roll_accuracy(*_args, **_kwargs):
+                self.assertIs(session.worn[WEARPOS_RIGHTHAND], weapon)
+                return False
+
+            npc_combat._pvn_ranged_accuracy.roll_ranged_accuracy.side_effect = roll_accuracy
             path = "api.combat.combat_scripts.combat_pvn."
             with (
                 self.subTest(bow=bow),
@@ -160,14 +169,23 @@ class WeaponAttackAnimationTests(unittest.TestCase):
                 self.assertEqual(worn_bonuses(self.equipment, session)[PARAM_RANGED_STRENGTH], 106)
                 self.assertEqual(self.equipment.combat_tab_category(bow), "Bow")
                 self.assertEqual(_player_attack_mode(self.equipment, {}, session, state), ("ranged", 10))
-                self.assertTrue(swing_ranged(self.equipment, npc_combat, session, state, npc, 100))
+                self.assertEqual(swing_ranged(self.equipment, npc_combat, session, state, npc, 100),
+                                 not final_charge)
                 self.assertEqual(animate.call_args.args[2], 426)
                 self.assertEqual(broadcast.call_args.args[1].spotanim, travel)
                 spotanim.assert_called_once_with(session, launch, height=100, delay=0)
                 sound.assert_called_once_with(session, 2702)
                 self.assertEqual(state.pending_hits[0].delay, 4)
                 self.assertEqual(state.action_delay, 100 + speed)
-                self.assertEqual(session.worn[WEARPOS_RIGHTHAND], (bow, 1))
+                if final_charge:
+                    inactive = session.worn[WEARPOS_RIGHTHAND]
+                    self.assertEqual(inactive, (25862, 1))
+                    self.assertEqual(item_meta(inactive), {
+                        BOW.charges_key: {"charges": 0, "used": 2000},
+                        "test": True,
+                    })
+                else:
+                    self.assertIs(session.worn[WEARPOS_RIGHTHAND], weapon)
                 self.assertEqual(session.worn[WEARPOS_QUIVER], quiver)
                 spend.assert_not_called()
                 spend_quiver.assert_not_called()

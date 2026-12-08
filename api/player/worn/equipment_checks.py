@@ -12,7 +12,7 @@ symbols/obj.sym (names in comments are the cache sym names — OpenRune
 resolves the identical names through its own cache table).
 """
 
-from api.combat.ranged.crystal_bow import CORRUPTED_FAERDHINEN_ARROWS
+from api.combat.ranged.crystal_bow import BOW_OF_FAERDHINEN_ARROWS
 
 __all__ = [
     "is_ahrim_set",
@@ -60,8 +60,7 @@ _TWISTED_BOWS = frozenset({
 # --- Crystal bow / Bow of Faerdhinen (all charged variants) ---
 _CRYSTAL_BOWS = frozenset({
     23983,  # crystal_bow
-    25865,  # bow_of_faerdhinen
-    *CORRUPTED_FAERDHINEN_ARROWS,
+    *BOW_OF_FAERDHINEN_ARROWS,
 })
 
 # --- Crystal armour (active variants only — inactive can't attack) ---
