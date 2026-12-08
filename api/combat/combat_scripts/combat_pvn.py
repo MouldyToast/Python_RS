@@ -55,8 +55,7 @@ from api.combat.combat_weapon.ascension_crossbows import (
 )
 from api.combat.combat_weapon.weapon_attack_animations import weapon_interface
 from api.combat.combat_weapon.combat_equipment import (
-    PARAM_ATTACK_CRUSH, PARAM_ATTACK_RANGED,
-    PARAM_ATTACK_SLASH, PARAM_ATTACK_STAB, PARAM_MELEE_STRENGTH,
+    PARAM_ATTACK_RANGED, PARAM_MELEE_STRENGTH,
     PARAM_RANGED_STRENGTH, WEARPOS_QUIVER, WEARPOS_RIGHTHAND,
     worn_bonuses,
 )
@@ -69,6 +68,7 @@ from api.combat.ranged.ranged_data import (
     RANGED_WEAPONS, SCORCHING_BOW,
 )
 from api.combat.combat_position import edge_distance
+from api.combat.method.impl.melee_combat_method import melee_rolls
 from api.combat.method.impl.ranged_combat_method import ranged_launches, start_graphic
 from api.combat.weapon_profile import bolt_effect_chance_multiplier, ranged_profile
 from content.combat.enchanted_bolts import roll_bolt_effect
@@ -82,17 +82,16 @@ from api.player_output.output import (
     _broadcast_proj_anim, _synth_sound,
 )
 from api.stats.stats import (
-    STAT_ATTACK, STAT_MAGIC, STAT_RANGED, STAT_STRENGTH,
+    STAT_MAGIC, STAT_RANGED, STAT_STRENGTH,
     add_combat_xp, add_ranged_xp,
 )
 from api.combat.combat_formulas.combat_formulas import (
-    hit_chance, melee_attack_roll, melee_max_hit,
+    hit_chance,
     npc_defence_roll, player_ranged_attack_roll, player_ranged_max_hit,
 )
 from engine.routefinder.reach_strategy import bounds_collide, melee_reached
 from engine.game.movement import clear_route, set_route
 from api.combat.combat_formulas.prayer_bonuses import (
-    melee_attack_prayer_pct, melee_strength_prayer_pct,
     ranged_attack_prayer_pct, ranged_strength_prayer_pct,
 )
 from api.combat.combat_weapon.combat_equipment import PARAM_ATTACKRANGE
@@ -565,21 +564,7 @@ def queue_melee_swing(equipment, npc_combat, session, st, npc, tick, atype, styl
     _play_npc_anim(st, npc, defs.block_anim, ANIM_PRIO_DEFEND)
 
     # 5. Roll accuracy + damage.
-    bonuses = worn_bonuses(equipment, session)
-    att_bonus = bonuses[{"stab": PARAM_ATTACK_STAB,
-                         "slash": PARAM_ATTACK_SLASH,
-                         "crush": PARAM_ATTACK_CRUSH}[atype]]
-    atk_roll = melee_attack_roll(
-        session.stats[STAT_ATTACK][0], style, att_bonus,
-        melee_attack_prayer_pct(session))
-    from engine.game.npc_world import npc_effective_level
-    def_roll = npc_defence_roll(
-        npc_effective_level(npc, defs, "defence"),
-        defs.defence_bonus(atype))
-    max_hit = melee_max_hit(
-        session.stats[STAT_STRENGTH][0], style,
-        bonuses[PARAM_MELEE_STRENGTH],
-        melee_strength_prayer_pct(session))
+    atk_roll, def_roll, max_hit = melee_rolls(equipment, session, npc, defs, atype, style)
 
     chance = hit_chance(atk_roll, def_roll)
     damage = max(random.randint(0, max_hit) if random.random() < chance else 0
