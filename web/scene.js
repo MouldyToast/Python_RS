@@ -1,11 +1,12 @@
 import { OsrsClient } from "./game/OsrsClient.js";
 import { loadInstanceScene, clearInstance } from "./render/render/instance.js";
-import { maskWorldImage } from "./render/render/frame/render.js";
+import { checkFrameInteractions, maskWorldImage } from "./render/render/frame/render.js";
 import { NpcInstanceFlushController } from "./game/npc/NpcInstanceFlushController.js";
 import { usesNpcPriorityPass, getNpcPriorityGeometry, getPainterIndices, drawNpcPriorityPass } from "./render/npc/NpcPriorityPass.js";
 import { isMapWithinRenderDistance } from "./render/render/draw2.js";
 import { createOverlay, projectOverlay } from "./ui/devoverlay/Overlay.js";
 import { drawNpcCombatOverlays, ensureActorTileSelectionForFrame } from "./render/render/overlays4.js";
+import { updateAnimatedLocs } from "./render/render/tick.js";
 import { shouldRenderNpcFromMap, shouldRenderPlayerIndex } from "./render/render/tick2.js";
 import { initTextures } from "./render/render/textures/setup.js";
 import { resolveUnbatchedNpcGeometry } from "./render/render/anim/npc2.js";
@@ -24,7 +25,7 @@ import { SCENE_BORDER_SIZE, squareNpcInstances, createNpcRenderBundles } from ".
 import { HEIGHT_MAP_GLSL } from "./render/shaders/includes/height-map.js";
 import { WebGLMapSquare } from "./render/WebGLMapSquare.js";
 import {
-    actorHeading, actorPosition, animationTrack, movePlayer, updateInteractionRotation, samplePose,
+    actorHeading, actorPosition, animationTrack, movePlayer, updateInteractionRotation,
 } from "./scene_actor.js";
 import { createNpcPoseCache } from "./render/npc/AsyncNpcPoseCache.js";
 import { actorGeometry, resolveScenery, squareHeight } from "./scene_geometry.js";
@@ -32,7 +33,6 @@ import { RenderDataWorkerPool } from "./game/worker/RenderDataWorkerPool.js";
 import { cancelPendingMapUploads, queueStreamMapData } from "./render/render/streaming.js";
 import { queueLoadMap } from "./render/render/streaming2.js";
 import { MapManager, loadMap } from "./game/MapManager.js";
-import { SceneRaycaster } from "./game/scene/SceneRaycaster.js";
 import { cameraView, installOrbit, PROJECTION_DEPTH_OFFSET } from "./camera.js";
 
 const TEXTURES_PER_UPLOAD = 4;
@@ -476,8 +476,6 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
     });
     const { terrain, recentSquares } = mapManager;
     const instanceHost = { workerPool: worker, sceneryVars, installSquare, scheduleDraw };
-    const sceneRaycaster = new SceneRaycaster();
-    const visibleLocSquares = [];
     const drawnMeshes = () => instanceHost.instanceTerrain?.meshes ?? terrain;
     const drawnSources = () => instanceHost.instanceTerrain?.sources ?? mapManager.squares;
     const borderScenery = new WeakMap();
@@ -1179,8 +1177,11 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         gl.uniform1f(texturePhaseUniform, (now % 2560) / 2560);
         gl.uniform2f(facingUniform, 1, 0);
         const planes = frustumPlanes(view.matrix);
+        mapManager.updateVisibleMaps(drawnSources(), drawnMeshes(), position.x, position.z,
+            square => squareInFrustum(planes, square.bounds, square.x - baseX, square.z - baseZ));
+        const nextSceneryFrame = updateAnimatedLocs(renderer, now);
+        checkFrameInteractions(renderer, view, baseX, baseZ);
         let animatedTextureVisible = false;
-        let nextSceneryFrame = Infinity;
         const translucentDraws = [];
         // Keep back-face culling enabled for terrain and actor draws.
         gl.enable(gl.CULL_FACE);
@@ -1190,23 +1191,11 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             gl.bindTexture(gl.TEXTURE_2D_ARRAY, firstSquare.heightMapTexture);
             gl.activeTexture(gl.TEXTURE0);
         }
-        visibleLocSquares.length = 0;
-        for (const [key, square] of drawnMeshes()) {
-            if (!drawnSources().has(key)) continue;
-            if (Math.abs(position.x - square.x - 32) > 66 ||
-                Math.abs(position.z - square.z - 32) > 66) continue;
+        for (const square of mapManager.visibleMaps) {
             const offsetX = square.x - baseX, offsetZ = square.z - baseZ;
-            if (!square.bounds || !squareInFrustum(planes, square.bounds, offsetX, offsetZ)) continue;
-            visibleLocSquares.push(square);
             for (const track of square.sceneryAnimations) {
                 if (!squareInFrustum(planes, track.bounds, offsetX, offsetZ)) continue;
-                // Time keeps advancing offscreen, so the first upload on re-entry is the current pose.
-                const elapsed = now - track.started;
-                const active = track.looping || elapsed < track.timeline.duration;
-                const pose = active ? samplePose(track.timeline, elapsed) : null;
-                const index = pose?.index ?? -1;
-                track.frame = index;
-                if (pose) nextSceneryFrame = Math.min(nextSceneryFrame, now + pose.remaining);
+                const index = track.frame;
                 const frame = track.frames[index < 0 ? track.frames.length - 1 : track.poseIndices[index]];
                 const [[first, count], [alphaFirst, alphaCount]] = frame;
                 const [dx, dy, dz] = track.offset;
@@ -1243,12 +1232,8 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
                     start: square.opaqueEnd + start, count });
             }
             for (const track of square.locTracks) {
-                const elapsed = now - track.started;
-                const pose = track.looping || elapsed < track.timeline.duration ? samplePose(track.timeline, elapsed) : null;
-                track.frame = pose?.index ?? -1;
-                const frame = track.frames[pose?.index ?? track.baseFrame];
+                const frame = track.frames[track.frame < 0 ? track.baseFrame : track.frame];
                 if (!frame) continue;
-                if (pose) nextSceneryFrame = Math.min(nextSceneryFrame, now + pose.remaining);
                 const [x,y,z] = track.offset;
                 const [[first,count],[alphaFirst,alphaCount]] = frame;
                 gl.uniform3f(offsetUniform, offsetX+x, y, offsetZ+z);
@@ -1348,6 +1333,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         if (frame === undefined) frame = requestAnimationFrame(animate);
     }
 
+    renderer.setMapManager(mapManager, scheduleDraw);
     renderer.canvasResizeListeners.add(scheduleDraw);
     scheduleDraw();
     playerRenderer.update(local, players);
@@ -1495,13 +1481,6 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             if (changed) scheduleDraw();
             loadVisibleNpcModels();
         },
-        locsAt(clientX, clientY) {
-            if (!view) return [];
-            const {left, top, width, height} = canvas.getBoundingClientRect();
-            if (!width || !height) return [];
-            const ray = view.ray((clientX - left) / width * 2 - 1, 1 - (clientY - top) / height * 2);
-            return sceneRaycaster.raycast(ray, visibleLocSquares, baseX, baseZ, view.focal * height / 2);
-        },
         tileAt(clientX, clientY) {
             const rect = canvas.getBoundingClientRect();
             const px = (clientX - rect.left) / rect.width * 2 - 1;
@@ -1533,6 +1512,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             clearTimeout(idleTimer);
             if (frame !== undefined) cancelAnimationFrame(frame);
             renderer.canvasResizeListeners.delete(scheduleDraw);
+            if (renderer.mapManager === mapManager) renderer.setMapManager(undefined);
             mapManager.dispose();
             combatOverlay.dispose();
             releaseBuffer(avatarBuffer);

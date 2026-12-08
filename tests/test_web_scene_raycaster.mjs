@@ -1,8 +1,35 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { SceneRaycaster } from "../web/game/scene/SceneRaycaster.js";
+import { cameraView } from "../web/camera.js";
+import { screenToRay } from "../web/render/render/interact/menu2.js";
+import { MapManager } from "../web/game/MapManager.js";
+import { WebGLMapSquare } from "../web/render/WebGLMapSquare.js";
 import { SceneBuffer } from "../web/render/buffer/SceneBuffer.js";
 import { HEIGHT_MAP_SIZE } from "../web/render/loader/SdMapDataLoader.js";
+
+function pickerFor(data) {
+    const square = Object.assign(Object.create(WebGLMapSquare.prototype), data);
+    const mapManager = new MapManager(undefined, {});
+    mapManager.visibleMaps.push(square);
+    mapManager.visibleMapCount = 1;
+    return new SceneRaycaster(mapManager);
+}
+
+const options = {focalPx: 512};
+
+test("screenToRay projects into world space without moving the renderer camera", () => {
+    const view = cameraView({yaw: 0, pitch: 0, distance: 25}, [1, 2, 3], 2);
+    const host = {
+        canvas: {getBoundingClientRect: () => ({left: 10, top: 20, width: 200, height: 100})},
+        interactionView: {view, baseX: 6400, baseZ: 64},
+    };
+    const [x, y, z] = view.ray(0, 0).eye;
+    const expected = [x + 6432, y, z + 96];
+    assert.deepEqual(screenToRay(host, 110, 70).eye, expected);
+    assert.deepEqual(screenToRay(host, 110, 70).eye, expected);
+    assert.deepEqual(view.ray(0, 0).eye, [x, y, z]);
+});
 
 test("scenery picking uses padded face bounds, returns anchors and sorts front-to-back", () => {
     const square = {
@@ -19,13 +46,17 @@ test("scenery picking uses padded face bounds, returns anchors and sorts front-t
                 min: [2, -1, 6], max: [5, 2, 6], start: 9, count: 9}]],
         ]),
     };
-    const raycaster = new SceneRaycaster();
+    const raycaster = pickerFor(square);
     // The ray crosses the bounding rectangles outside both triangles.
-    const ray = {eye: [4.5, 1.5, 0], direction: [0, 0, 1], near: 0.25, far: 50};
-    const hits = raycaster.raycast(ray, [square], 3200, 3200, 512);
+    const ray = {eye: [3236.5, 1.5, 3232], direction: [0, 0, 1], near: 0.25, far: 50};
+    const hits = raycaster.raycast(ray, options);
     assert.deepEqual(hits.map(({interactId, tileX, tileY, locTypeRot}) => [interactId, tileX, tileY, locTypeRot]),
         [[43, 3232, 3238, 10], [42, 3232, 3236, 74]]);
-    assert.deepEqual(raycaster.raycast({...ray, eye: [8, 1.5, 0]}, [square], 3200, 3200, 512), []);
+    assert.deepEqual(raycaster.raycast(ray, {...options, maxHits: 1}), [hits[0]]);
+    raycaster.mapManager.visibleMapCount = 0;
+    assert.deepEqual(raycaster.raycast(ray, options), []);
+    raycaster.mapManager.visibleMapCount = 1;
+    assert.deepEqual(raycaster.raycast({...ray, eye: [3240, 1.5, 3232]}, options), []);
 });
 
 test("animated loc picks share the displayed legacy frame, skeletal first frame, and rest", () => {
@@ -46,9 +77,9 @@ test("animated loc picks share the displayed legacy frame, skeletal first frame,
     };
     const square = {x: 3200, z: 3200, animatedLocTiles: new Map([[36 * 64 + 38, [track]]]),
         heightMapTextureData: new Int16Array(HEIGHT_MAP_SIZE ** 2).fill(32)};
-    const picker = new SceneRaycaster();
-    const click = x => picker.raycast({eye: [x, 2.25, 0], direction: [0, 0, 1], near: 0.25, far: 50},
-        [square], 3200, 3200, 512);
+    const picker = pickerFor(square);
+    const click = x => picker.raycast({eye: [3232 + x, 2.25, 3232], direction: [0, 0, 1], near: 0.25, far: 50},
+        options);
     assert.equal(click(3.2)[0].interactId, 24970);
     track.frame = 1;
     assert.equal(click(3.2).length, 0);
@@ -73,12 +104,12 @@ test("instance loc animation uses float frames in the destination map square", (
         offset: [-27, 2, -26], bounds: {min: [-27, 2, -26], max: [-26, 3, -26]},
     };
     const square = {x: 6400, z: 64, animatedLocTiles: new Map([[5 * 64 + 2, [track]]])};
-    const picker = new SceneRaycaster();
-    const ray = {eye: [-26.75, 2.25, -29], direction: [0, 0, 1], near: 0.25, far: 50};
-    assert.deepEqual(picker.raycast(ray, [square], 6400, 64, 512), [{
+    const picker = pickerFor(square);
+    const ray = {eye: [6405.25, 2.25, 67], direction: [0, 0, 1], near: 0.25, far: 50};
+    assert.deepEqual(picker.raycast(ray, options), [{
         t: 3, interactType: 1, interactId: 24970, name: "Fireplace", tileX: 6405, tileY: 66,
         locLevel: 0, locTypeRot: 74,
     }]);
     track.frame = -1;
-    assert.deepEqual(picker.raycast(ray, [square], 6400, 64, 512), []);
+    assert.deepEqual(picker.raycast(ray, options), []);
 });

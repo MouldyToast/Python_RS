@@ -1,12 +1,26 @@
-// TSPS loc-use entry from scene hits. The world canvas invokes the primary entry.
-export function getLocUseEntry(scene, event, selectedItem) {
-    const hit = scene?.locsAt(event.clientX, event.clientY)[0];
-    if (!hit) return;
-    return {
+import { InteractType } from "../../InteractType.js";
+
+export function checkInteractions(host) {
+    const click = host.interactionClick;
+    host.interactionClick = undefined;
+    if (!click || click.socket.readyState !== WebSocket.OPEN ||
+        click.client.clientState.selectedItem !== click.selectedItem) return;
+
+    const ray = host.screenToRay(click.clientX, click.clientY);
+    const hits = ray ? host.sceneRaycaster.raycast(ray, {maxHits: 1000, focalPx: ray.focalPx}) : [];
+    const hit = hits.find(hit => hit.interactType === InteractType.LOC);
+    if (!hit) {
+        click.client.clearItemSelection();
+        return;
+    }
+
+    const menuEntry = {
         option: "Use",
-        targetName: `${selectedItem.name} -> ${hit.name}`,
         targetId: hit.interactId,
+        targetName: `${click.selectedItem.name} -> ${hit.name}`,
         tile: {x: hit.tileX, y: hit.tileY},
-        ctrl: event.ctrlKey,
+        ctrl: click.ctrlKey,
+        onClick: entry => click.client.useSelectedItemOnFromMenu(entry, click.socket),
     };
+    menuEntry.onClick(menuEntry);
 }

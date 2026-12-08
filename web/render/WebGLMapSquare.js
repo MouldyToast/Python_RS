@@ -1,4 +1,4 @@
-import { animationTrack } from "../scene_actor.js";
+import { animationTrack, samplePose } from "../scene_actor.js";
 import { MapGeometryUpload } from "./MapGeometryUpload.js";
 import { HEIGHT_MAP_LAYERS } from "../game/scene/TileSurface.js";
 import { HEIGHT_MAP_SIZE } from "./loader/SdMapDataLoader.js";
@@ -102,6 +102,14 @@ export class WebGLMapSquare {
         }
     }
 
+    getRenderBaseTileX() {
+        return this.x;
+    }
+
+    getRenderBaseTileY() {
+        return this.z;
+    }
+
     installSceneryAnimations(tracks) {
         const ranges = [];
         const alphaStarts = new Set();
@@ -181,6 +189,20 @@ export class WebGLMapSquare {
             }
             this.locTracks.push(track);
         }
+    }
+
+    updateAnimatedLocs(now) {
+        let nextFrame = Infinity;
+        for (const tracks of [this.sceneryAnimations, this.locTracks]) {
+            for (const track of tracks) {
+                const elapsed = now - track.started;
+                const pose = track.looping || elapsed < track.timeline.duration
+                    ? samplePose(track.timeline, elapsed) : null;
+                track.frame = pose?.index ?? -1;
+                if (pose) nextFrame = Math.min(nextFrame, now + pose.remaining);
+            }
+        }
+        return nextFrame;
     }
 
     delete(replacement) {

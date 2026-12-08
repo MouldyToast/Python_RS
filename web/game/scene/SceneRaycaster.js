@@ -45,21 +45,30 @@ export class SceneRaycaster {
     projected = new Float32Array(0);
     animatedLocMeshes = new WeakMap();
 
-    raycast(ray, squares, baseX, baseZ, focalPx) {
+    constructor(mapManager) {
+        this.mapManager = mapManager;
+    }
+
+    raycast(ray, {focalPx, maxHits = Infinity}) {
         const length = Math.hypot(...ray.direction);
         if (!length) return [];
         const direction = ray.direction.map(value => value / length);
         const hits = [];
-        for (const square of squares) {
+        const {visibleMaps, visibleMapCount} = this.mapManager;
+        for (let i = 0; i < visibleMapCount; i++) {
+            const square = visibleMaps[i];
             if (!square.locPickTiles?.size && !square.animatedLocTiles?.size) continue;
             const local = {
-                eye: [ray.eye[0] + baseX - square.x, ray.eye[1], ray.eye[2] + baseZ - square.z],
+                eye: [ray.eye[0] - square.getRenderBaseTileX() - HALF_SQUARE, ray.eye[1],
+                    ray.eye[2] - square.getRenderBaseTileY() - HALF_SQUARE],
                 direction, near: ray.near * length, far: ray.far * length,
             };
             const box = rayIntersectsBox(local, [-HALF_SQUARE, -1000, -HALF_SQUARE], [HALF_SQUARE, 1000, HALF_SQUARE]);
             if (box) this.traverseMapTiles(square, local, box, mouseFrame(local, focalPx), hits);
         }
-        return hits.sort((a, b) => a.t - b.t);
+        hits.sort((a, b) => a.t - b.t);
+        if (hits.length > maxHits) hits.length = maxHits;
+        return hits;
     }
 
     traverseMapTiles(square, ray, {tMin, tMax}, frame, hits) {
@@ -111,7 +120,7 @@ export class SceneRaycaster {
         const t = this.intersectLocModel(vertices, loc, ray, frame);
         if (t === undefined) return;
         hits.push({t, interactType: InteractType.LOC, interactId: loc.id, name: loc.name,
-            tileX: square.x + loc.x, tileY: square.z + loc.z,
+            tileX: square.getRenderBaseTileX() + loc.x, tileY: square.getRenderBaseTileY() + loc.z,
             locLevel: loc.level, locTypeRot: loc.shape | (loc.rotation << 6)});
     }
 

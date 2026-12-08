@@ -1,3 +1,8 @@
+export function checkFrameInteractions(host, view, baseX, baseZ) {
+    host.interactionView = {view, baseX, baseZ};
+    host.checkInteractions();
+}
+
 // Clear only the presented world framebuffer while the widget overlay is above it.
 export function maskWorldImage(gl) {
     const scissor = gl.isEnabled(gl.SCISSOR_TEST);

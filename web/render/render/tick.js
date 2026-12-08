@@ -1,3 +1,11 @@
+export function updateAnimatedLocs(host, now) {
+    let nextFrame = Infinity;
+    for (const map of host.mapManager.visibleMaps) {
+        nextFrame = Math.min(nextFrame, map.updateAnimatedLocs(now));
+    }
+    return nextFrame;
+}
+
 export function getActorTileSelectionKey(tileX, tileY, plane) {
     return ((plane & 3) * 0x40000000 + (tileX & 0x7fff) * 0x8000 + (tileY & 0x7fff)) >>> 0;
 }

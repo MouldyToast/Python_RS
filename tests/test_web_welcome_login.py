@@ -188,7 +188,7 @@ class WelcomeLoginTests(unittest.TestCase):
                 for (let dx = 80; dx < width - 220; dx += 20) {
                     const x = left + dx, y = top + dy;
                     if (document.elementFromPoint(x, y) !== canvas) continue;
-                    const hit = scene.locsAt(x, y)[0];
+                    const hit = scene.testLocsAt(x, y)[0];
                     if (hit && hit.locLevel === 0 && Math.max(Math.abs(hit.tileX - playerX),
                                                              Math.abs(hit.tileY - playerZ)) <= 12) {
                         return {point: [x, y], hit};
@@ -313,14 +313,18 @@ class WelcomeLoginTests(unittest.TestCase):
 
         async def expose_loc_projection(route):
             response = await route.fetch()
-            body = (await response.text()).replace("        locsAt(clientX, clientY) {", """
+            body = (await response.text()).replace("        tileAt(clientX, clientY) {", """
+        testLocsAt(clientX, clientY) {
+            const ray = renderer.screenToRay(clientX, clientY);
+            return ray ? renderer.sceneRaycaster.raycast(ray, {focalPx: ray.focalPx}) : [];
+        },
         testLocPoint(id, worldX, worldZ) {
             if (!view) return;
             const square = drawnMeshes().get(`${worldX >> 6},${worldZ >> 6}`);
             if (!square) return;
             const key = (worldX & 63) * 64 + (worldZ & 63);
             const track = square.animatedLocTiles.get(key)?.find(t => t.pickLoc.id === id);
-            const loc = track ? sceneRaycaster.getLocModelMesh(square, track) :
+            const loc = track ? renderer.sceneRaycaster.getLocModelMesh(square, track) :
                 square.locPickTiles.get(key)?.find(l => l.id === id);
             if (!loc) return;
             const vertices = track ? loc.vertices : square.locPickVertices;
@@ -333,11 +337,11 @@ class WelcomeLoginTests(unittest.TestCase):
                 if (!point) continue;
                 const x = point[0] + left, y = point[1] + top;
                 if (document.elementFromPoint(x, y) !== canvas) continue;
-                const hit = this.locsAt(x, y)[0];
+                const hit = this.testLocsAt(x, y)[0];
                 if (hit?.interactId === id && hit.tileX === worldX && hit.tileY === worldZ) return [x, y];
             }
         },
-        locsAt(clientX, clientY) {
+        tileAt(clientX, clientY) {
             """, 1)
             await route.fulfill(response=response, body=body)
 

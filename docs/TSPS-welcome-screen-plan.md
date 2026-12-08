@@ -71,4 +71,14 @@ Ordinary animated scenery uses the installed loc animation tracked at its origin
 
 Instance scenery targets use the rebuilt map's destination placement, as in TSPS `WebGLMapSquare.getRenderBaseTileX/Y` and `SceneRaycaster`. The instance loader passes the rotated anchor into the static and animated loc pick indexes when the square installs. The raycaster reads the render mesh used in the instance, including its current legacy frame or skeletal frame-zero policy, and sends the destination coordinates through the existing `OPLOCT_V2` path. Cache 2777 coverage uses a rotated Flower (1187) and Fireplace (24970) in a server-allocated instance. Coverage follows the instance renderer's existing subset of static and animated loc models.
 
+### Scenery interaction parity
+
+The renderer updates `MapManager.visibleMaps`, advances the installed loc frames through `render/render/tick` and `WebGLMapSquare.updateAnimatedLocs`, then invokes `WebGLOsrsRenderer.checkInteractions` from the frame before drawing. `render/render/interact/check` converts the captured click through `menu2.screenToRay`, reads the world-space hits from `SceneRaycaster` and invokes the Use entry. `OsrsClient.useSelectedItemOnFromMenu` dispatches it through the revision-243 browser transport. The raycaster gets the destination origin from `WebGLMapSquare` for both ordinary and rebuilt squares.
+
+Open parity gaps for this path
+
+- TSPS queries `WebGLMapSquare.getLocIdsAtLocal` and `getLocTypeRotsAtLocal` by interaction plane, resolves the multiloc at pick time, and loads the posed model through `LocModelLoader.getModelAnimated`. Python_RS still uses worker-built pick geometry and placement records derived from the renderer. Port the per-plane anchor query, bridge-aware plane resolution, late multiloc resolution and model-loader path together.
+- TSPS builds and prioritizes world menu entries in the interaction pass. Python_RS handles only the selected-item scenery branch and its revision-243 dispatch. World menus, other target kinds, and TSPS fog and distance filtering remain open.
+
+
 The world context menu and item use on NPCs, players and ground items remain open. Other tabs, root layouts and the shared tooltip display remain open.

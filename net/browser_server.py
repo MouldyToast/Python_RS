@@ -38,6 +38,7 @@ asset_logger = logger.getChild("assets")
 WEB_ROOT = Path(__file__).resolve().parents[1] / "web"
 ASSETS = {
     "/render/render/interact/check.js": ("render/render/interact/check.js", "text/javascript; charset=utf-8"),
+    "/render/render/interact/menu2.js": ("render/render/interact/menu2.js", "text/javascript; charset=utf-8"),
     "/render/InteractType.js": ("render/InteractType.js", "text/javascript; charset=utf-8"),
     "/game/scene/SceneRaycaster.js": ("game/scene/SceneRaycaster.js", "text/javascript; charset=utf-8"),
     "/game/math/Raycast.js": ("game/math/Raycast.js", "text/javascript; charset=utf-8"),

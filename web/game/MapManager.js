@@ -72,6 +72,8 @@ export class MapManager {
         this.recentSquares = new Map(this.squares);
     }
 
+    visibleMaps = [];
+    visibleMapCount = 0;
     terrain = new Map();
     terrainBytes = 0;
     targetMapKeys = new Set();
@@ -115,6 +117,16 @@ export class MapManager {
             visible.push({key, distance: dx * dx + dz * dz});
         }
         return visible.sort((a, b) => a.distance - b.distance).map(square => square.key);
+    }
+
+    updateVisibleMaps(sources, meshes, playerX, playerZ, isInFrustum) {
+        this.visibleMapCount = 0;
+        for (const [key, map] of meshes) {
+            if (!sources.has(key)) continue;
+            if (Math.abs(playerX - map.x - 32) > 66 || Math.abs(playerZ - map.z - 32) > 66) continue;
+            if (map.bounds && isInFrustum(map)) this.visibleMaps[this.visibleMapCount++] = map;
+        }
+        this.visibleMaps.length = this.visibleMapCount;
     }
 
     retainSquare(key, square) {
@@ -263,6 +275,7 @@ export class MapManager {
         this.windowController?.abort();
         this.pendingWindow = undefined;
         for (const mesh of this.terrain.values()) this.releaseMesh(mesh);
+        this.visibleMaps.length = this.visibleMapCount = 0;
         this.terrain.clear();
         this.recentSquares.clear();
         this.squares.clear();
