@@ -846,9 +846,12 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick, *, equip_ctx=Non
             from content.consumables.consumables import _heal
             _heal(session, heal)
     add_ranged_xp(session, rstyle, min(damage, npc.hp))
+    venom_target = ((npc, getattr(npc, "spawn_generation", 0))
+                    if pipe is not None and pipe.venomous and accurate and damage > 0 else None)
     st.pending_hits.append(PendingHit(
         target_index=npc.index, damage=damage, delay=hit_delay,
-        hit_type=HitType.RANGED, source_index=session.player_index, on_land=on_land))
+        hit_type=HitType.RANGED, source_index=session.player_index, on_land=on_land,
+        venom_target=venom_target))
     # TSPS RangedCombatMethod.finished pays for the shot after rolling it.
     ready = True
     if pipe is not None:

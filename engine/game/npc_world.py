@@ -131,6 +131,7 @@ class Npc:
     hp: int = 0                 # current hitpoints (0 = uninitialized)
     max_hp: int = 0             # NpcCombatDef.hitpoints once engaged
     dead: bool = False          # playing death anim / awaiting respawn
+    spawn_generation: int = 0   # distinguishes lives of a reused NPC object
     drops_loot: bool = True
     hitsplats: list = field(default_factory=list)
         # one-shot [(hitmark_type, value, delay), ...] - encoded by the
@@ -554,6 +555,7 @@ class NpcWorld:
             npc.cur_x = npc.spawn_x
             npc.cur_z = npc.spawn_z
             npc.dead = False
+            npc.spawn_generation += 1
             if npc.max_hp > 0:
                 npc.hp = npc.max_hp
             npc.levels = None           # reset drained stats to base

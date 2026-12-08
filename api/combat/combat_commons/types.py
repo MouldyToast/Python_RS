@@ -231,6 +231,7 @@ class PendingHit:
                                 # hits (target dead/despawned before
                                 # landing) — OSRS landing-time
                                 # semantics for freeze/drain/heal.
+    venom_target: tuple | None = None  # NPC and life captured at launch
 
 
 @dataclass

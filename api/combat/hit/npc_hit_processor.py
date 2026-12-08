@@ -34,7 +34,7 @@ logger = logging.getLogger("rsprox.combat")
 
 
 def apply_pending_hits(server, npc_combat, seq_durations,
-                       session, st, tick=0):
+                       session, st, tick=0, *, toxins=None):
     """Tick down pending hits; land when delay reaches 0.
 
     on_land sitting: a hit's on_land callback (landing-time effects -
@@ -54,6 +54,10 @@ def apply_pending_hits(server, npc_combat, seq_durations,
             continue                # target despawned/dying - hit fizzles
         applied = land_hit(
             npc_combat, seq_durations, session, st, npc, hit.damage)
+        if toxins is not None and hit.venom_target is not None and applied > 0 and not npc.dead:
+            fired_at, generation = hit.venom_target
+            if npc is fired_at and npc.spawn_generation == generation:
+                toxins.try_blowpipe_venom(npc, session, tick)
         if hit.on_land is not None:
             # Exception-safe: a broken effect callback must not stop
             # the remaining hits from landing (same rationale as the
@@ -66,7 +70,7 @@ def apply_pending_hits(server, npc_combat, seq_durations,
     st.pending_hits = remaining
 
 
-def land_hit(npc_combat, seq_durations, session, st, npc, damage):
+def land_hit(npc_combat, seq_durations, session, st, npc, damage, *, toxin_hitmark=None):
     """Damage application + hitsplat + headbar + defend sound.
     rsmod StandardNpcHitProcessor: splat 16 for damage, 12 for a
     zero (miss); headbar fill computed AFTER damage; the defend
@@ -75,7 +79,7 @@ def land_hit(npc_combat, seq_durations, session, st, npc, damage):
     queueMeleeHit -> combatPlayDefendAnim) - see combat_pvn._swing."""
     _ensure_npc_hp(npc_combat, npc)
     encounter = encounter_registry.current(npc)
-    if getattr(session, "god_mode", False):
+    if toxin_hitmark is None and getattr(session, "god_mode", False):
         damage = npc.hp
     elif encounter is not None:
         damage = (0 if encounter.invulnerable
@@ -86,9 +90,9 @@ def land_hit(npc_combat, seq_durations, session, st, npc, damage):
     # belongs to an instance session.
     from api.instances.instance_manager import get_instance_manager
     _inst_mgr = get_instance_manager()
-    if _inst_mgr is not None:
+    if _inst_mgr is not None and toxin_hitmark is None and session is not None:
         _inst_mgr.record_damage(npc, session, damage)
-    splat = HITMARK_REGULAR_DAMAGE if damage > 0 else HITMARK_ZERO_DAMAGE
+    splat = (toxin_hitmark or HITMARK_REGULAR_DAMAGE) if damage > 0 else HITMARK_ZERO_DAMAGE
     # Display value only - the hp subtraction above already used the
     # real damage. The NPC_INFO hitsplat value is a Smart1or2 (hard
     # max 0x7FFF); god mode's damage=npc.hp exceeded it on the
@@ -100,6 +104,6 @@ def land_hit(npc_combat, seq_durations, session, st, npc, damage):
 
     if npc.hp <= 0:
         start_death(npc_combat, seq_durations, session, st, npc, defs)
-    else:
+    elif toxin_hitmark is None and session is not None:
         _synth_sound(session, defs.defend_sound)
     return damage

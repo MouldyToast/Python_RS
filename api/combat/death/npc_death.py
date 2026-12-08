@@ -50,14 +50,16 @@ def start_death(npc_combat, seq_durations, session, st, npc, defs):
     from api.bosses.runtime.encounter_registry import encounter_registry
     encounter_registry.remove(npc.index)
     _play_npc_anim(st, npc, defs.death_anim, ANIM_PRIO_DEATH)
-    _synth_sound(session, defs.death_sound)
+    if session is not None:
+        _synth_sound(session, defs.death_sound)
     ticks = seq_durations.get(defs.death_anim)
     st.deaths.append([npc, ticks])
-    if st.target_index == npc.index:
+    if session is not None and st.target_index == npc.index:
         st.target_index = None
         session.player_info_state.set_face_entity(FACE_RESET)
     _npc_disengage(st, npc, face_reset=False)  # avatar despawns
-    logger.info(f"[{session.username}] {npc.name} dies "
+    source_name = getattr(session, "username", "world")
+    logger.info(f"[{source_name}] {npc.name} dies "
                 f"(death anim {defs.death_anim}, {ticks} ticks, "
                 f"drop obj {defs.drop_obj}, "
                 f"respawn {defs.respawn_ticks} ticks)")
@@ -72,7 +74,7 @@ def process_deaths(server, npc_combat, session, st):
             continue
         npc = entry[0]
         defs = npc_combat.get(npc.type_id)
-        if getattr(npc, "drops_loot", True):
+        if session is not None and getattr(npc, "drops_loot", True):
             spawn_death_drops(session, npc, defs, server)
         server.npc_world.despawn(npc, defs.respawn_ticks)
         # npc_death - death finalized (drops spawned, despawn queued).

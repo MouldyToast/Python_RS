@@ -4,6 +4,7 @@ import unittest
 from unittest.mock import AsyncMock, Mock, call, patch
 
 from api.combat.combat import CombatSystem
+from api.mechanics.toxins.npc_poison import NpcToxins
 from api.combat.combat_commons.types import (
     ANIM_PRIO_ATTACK, ANIM_PRIO_DEFEND, CombatState, PendingHit,
 )
@@ -37,6 +38,7 @@ class NpcCombatCycleTest(unittest.IsolatedAsyncioTestCase):
         )
         self.bus = EventBus()
         self.combat = CombatSystem.__new__(CombatSystem)
+        self.combat.npc_toxins = NpcToxins()
         self.combat.server = SimpleNamespace(
             npc_world=self.npc_world, combat_system=self.combat, bus=self.bus,
         )

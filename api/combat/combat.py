@@ -125,6 +125,7 @@ from api.combat.combat_scripts.combat_nvp import (
 from api.combat.death.npc_death import process_deaths
 from api.combat.death.player_death import process_dying
 from api.combat.hit.npc_hit_processor import apply_pending_hits
+from api.mechanics.toxins.npc_poison import NpcToxins
 from api.combat.hit.player_hit_processor import apply_incoming_hits
 from api.stats.player_regen import player_regen
 
@@ -288,6 +289,7 @@ class CombatSystem:
 
     def __init__(self, server):
         self.server = server
+        self.npc_toxins = NpcToxins()
         self.defs = server.entity_defs
         loader = getattr(server, "dumps_loader", None)
         self.loader = loader
@@ -489,11 +491,16 @@ class CombatSystem:
                 process_aggression(self.server, self.npc_combat, session, st, tick)
                 process_retaliates(self.server, self.npc_combat, session, st, tick)
                 apply_pending_hits(self.server, self.npc_combat,
-                                   self.seq_durations, session, st, tick)
+                                   self.seq_durations, session, st, tick, toxins=self.npc_toxins)
             except Exception:
                 logger.exception("NPC combat queue failed for %s", session.username)
                 continue
             ready.append((session, st))
+
+        try:
+            self.npc_toxins.process(self.server, self.npc_combat, self.seq_durations, sessions, tick)
+        except Exception:
+            logger.exception("NPC toxin phase failed")
 
         for session, st in ready:
             if st.dying_ticks >= 0 or not getattr(session, "logged_in", True):

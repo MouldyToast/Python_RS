@@ -30,6 +30,7 @@ class Blowpipe:
     charged: int
     name: str
     uses_scales: bool
+    venomous: bool
     attack_bonus: int
     strength_bonus: int
 
@@ -37,9 +38,9 @@ class Blowpipe:
 PIPES = {
     item_id: pipe
     for pipe in (
-        Blowpipe(12924, 12926, "Toxic blowpipe", True, 30, 20),
-        Blowpipe(28687, 28688, "Toxic blowpipe", True, 30, 20),
-        Blowpipe(30373, 30374, "Drygore blowpipe", False, 50, 10),
+        Blowpipe(12924, 12926, "Toxic blowpipe", True, True, 30, 20),
+        Blowpipe(28687, 28688, "Toxic blowpipe", True, True, 30, 20),
+        Blowpipe(30373, 30374, "Drygore blowpipe", False, False, 50, 10),
     )
     for item_id in (pipe.empty, pipe.charged)
 }
