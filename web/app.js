@@ -77,6 +77,7 @@ async function prepareClient() {
             loadingProgress.value = step;
             loadingStatus.textContent = message;
         }, osrsClient, manifestRequest);
+        getWidgetsOverlay();
         loadingProgress.value = 3;
         login.show("title");
         osrsClient.stateMachine.transition(GameState.LOGIN_SCREEN);

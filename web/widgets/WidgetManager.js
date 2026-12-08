@@ -15,10 +15,11 @@ export class WidgetManager {
         this.root = undefined;
         this.interfaceParents = new Map();
         this.groups = new Map();
+        this.loadedGroups = new Map();
         this.lookupGroups = new Map();
         this.textMacros = new Map();
         this.widgetFlagsOverrides = new Map();
-        this.nextDynamicId = 0xffff;
+        this.dynamicUidNextByGroup = new Map();
         this.layoutDirty = false;
     }
 
@@ -28,14 +29,16 @@ export class WidgetManager {
         this.rootInterface = groupId;
         this.root = undefined;
         this.interfaceParents.clear();
+        // TSPS keeps decoded groups across root changes. Only the active
+        // root and mounts take part in widget timers, transmits and input.
         this.groups.clear();
-        this.lookupGroups.clear();
         this.widgetFlagsOverrides.clear();
-        this.nextDynamicId = 0xffff;
-        const instance = await this.loadGroupInstance(groupId, runOnLoad);
+        const instance = await this.prepareGroupForOpen(groupId, runOnLoad);
         if (this.rootRequest !== rootRequest || !instance) return;
         this.root = instance;
-        this.groups.set(groupId, instance);
+        instance.runOnLoad = runOnLoad;
+        instance.initialized = false;
+        this.activateGroup(instance);
         this.resize(this.canvasWidth, this.canvasHeight);
         return instance;
     }
@@ -55,22 +58,31 @@ export class WidgetManager {
         return { groupId, widgets, childrenByParent, scripts, runOnLoad, initialized: false, renderVersion: 0 };
     }
 
+    async prepareGroupForOpen(groupId, runOnLoad) {
+        const instance = this.loadedGroups.get(groupId) ?? this.lookupGroups.get(groupId);
+        if (!instance) return this.loadGroupInstance(groupId, runOnLoad);
+        if (runOnLoad && !instance.scripts) instance.scripts = await this.prepareOnLoad?.(instance.widgets);
+        return instance;
+    }
+
+    activateGroup(instance) {
+        const {groupId} = instance;
+        this.lookupGroups.delete(groupId);
+        this.loadedGroups.set(groupId, instance);
+        this.groups.set(groupId, instance);
+    }
+
     async openSubInterface(targetUid, groupId, type, runOnLoad = true) {
         const rootRequest = this.rootRequest;
         const target = this.getWidgetByUid(targetUid);
         if (!target) return;
-        // An IF_ lookup and the eventual open use the same decoded widgets, as in TSPS.
         const existing = this.interfaceParents.get(targetUid);
-        const retained = existing?.group === groupId && this.groups.get(groupId);
-        const lookup = retained || this.lookupGroups.get(groupId);
-        const instance = lookup ?? await this.loadGroupInstance(groupId, runOnLoad);
-        const scripts = lookup && runOnLoad ? await this.prepareOnLoad?.(lookup.widgets) : instance?.scripts;
+        const instance = await this.prepareGroupForOpen(groupId, runOnLoad);
         if (this.rootRequest !== rootRequest || !instance) return;
-        await this.closeSubInterface(targetUid, !retained);
+        await this.closeSubInterface(targetUid, existing?.group !== groupId);
         if (this.rootRequest !== rootRequest) return;
-        this.lookupGroups.delete(groupId);
-        instance.scripts = scripts;
-        this.groups.set(groupId, instance);
+        instance.runOnLoad = runOnLoad;
+        this.activateGroup(instance);
         this.interfaceParents.set(targetUid, {group: groupId, type});
         this.layoutRoot();
         instance.initialized = true;
@@ -94,8 +106,14 @@ export class WidgetManager {
             if (target >>> 16 === parent.group) await this.closeSubInterface(target);
             if (request !== this.rootRequest) return;
         }
-        if (unload) this.groups.delete(parent.group);
         this.interfaceParents.delete(uid);
+        if (parent.group !== this.rootInterface && ![...this.interfaceParents.values()].some(other => other.group === parent.group)) {
+            this.groups.delete(parent.group);
+            if (unload) {
+                this.loadedGroups.delete(parent.group);
+                this.dynamicUidNextByGroup.delete(parent.group);
+            }
+        }
         for (const key of this.widgetFlagsOverrides.keys()) {
             if (Number(key.split(":", 1)[0]) >>> 16 === parent.group) this.widgetFlagsOverrides.delete(key);
         }
@@ -127,11 +145,11 @@ export class WidgetManager {
 
     getWidgetByUid(uid) {
         const groupId = uid >>> 16;
-        return (this.groups.get(groupId) ?? this.lookupGroups.get(groupId))?.widgets.get(uid);
+        return (this.loadedGroups.get(groupId) ?? this.lookupGroups.get(groupId))?.widgets.get(uid);
     }
 
     async loadGroupForCs2Lookup(groupId) {
-        if (this.groups.has(groupId) || this.lookupGroups.has(groupId)) return;
+        if (this.loadedGroups.has(groupId) || this.lookupGroups.has(groupId)) return;
         const request = this.rootRequest;
         const group = await this.loadGroupInstance(groupId, false);
         if (request === this.rootRequest && group) this.lookupGroups.set(groupId, group);
@@ -200,16 +218,25 @@ export class WidgetManager {
         if (this.layoutDirty) this.layoutRoot();
     }
 
+    allocateDynamicUid(groupId, widgets) {
+        let next = this.dynamicUidNextByGroup.get(groupId) ?? 0x8000;
+        for (let i = 0; i < 0x8000; i++) {
+            const uid = (groupId << 16) | next;
+            next = next === 0xffff ? 0x8000 : next + 1;
+            if (!widgets.has(uid)) {
+                this.dynamicUidNextByGroup.set(groupId, next);
+                return uid;
+            }
+        }
+        throw new Error("Dynamic widget IDs exhausted");
+    }
+
     createChild(parent, type, childIndex) {
         if (!parent || childIndex < 0 || childIndex > 0xffff) {
             throw new Error("Invalid dynamic widget");
         }
-        const widgets = (this.groups.get(parent.groupId) ?? this.lookupGroups.get(parent.groupId)).widgets;
-        let uid;
-        do {
-            if (this.nextDynamicId < 0) throw new Error("Dynamic widget IDs exhausted");
-            uid = (parent.groupId << 16) | this.nextDynamicId--;
-        } while (widgets.has(uid));
+        const widgets = (this.loadedGroups.get(parent.groupId) ?? this.lookupGroups.get(parent.groupId)).widgets;
+        const uid = this.allocateDynamicUid(parent.groupId, widgets);
 
         const children = parent.children ??= [];
         if (children[childIndex]) this.unregisterWidgetTree(children[childIndex]);
@@ -232,7 +259,7 @@ export class WidgetManager {
         for (const child of widget.children ?? []) {
             if (child) this.unregisterWidgetTree(child);
         }
-        (this.groups.get(widget.groupId) ?? this.lookupGroups.get(widget.groupId)).widgets.delete(widget.uid);
+        (this.loadedGroups.get(widget.groupId) ?? this.lookupGroups.get(widget.groupId)).widgets.delete(widget.uid);
     }
 
     deleteAllChildren(widget) {

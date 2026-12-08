@@ -262,7 +262,6 @@ export class OsrsClient {
                 this.prepareCs2Types(), this.clientScripts.loadScriptTree(scriptIds), factory.getDbRepository(),
             ]);
             this.cs2Vm.context.dbRepository = repository;
-            if (groupId === RESIZABLE_GAMEFRAME_GROUP_ID) this.configureDesktopGameframe();
             if (spriteCache) {
                 const ids = new Set([...widgets.values()].map(widget => widget.fontId).filter(id => id >= 0));
                 await loadFonts(ids.add(494).add(495).add(496));
@@ -405,6 +404,12 @@ export class OsrsClient {
             }
             const size = this.getWidgetViewport?.();
             if (size) manager.resize(size.width, size.height);
+            if (payload.groupId === RESIZABLE_GAMEFRAME_GROUP_ID) {
+                const session = this.cs2Session;
+                await this.prepareCs2Types();
+                if (session !== this.cs2Session) return;
+                this.configureDesktopGameframe();
+            }
             const root = await manager.setRootInterface(payload.groupId);
             if (!root) return;
             await manager.triggerOnResize(root);
@@ -454,10 +459,12 @@ export class OsrsClient {
     }
 
     runMouseFollowingTimers() {
-        if (this.mouseFollowingTimerWork || !this.widgetManager?.root?.initialized) return;
+        const root = this.widgetManager?.root;
+        if (this.mouseFollowingTimerWork || !root?.initialized || root.groupId !== RESIZABLE_GAMEFRAME_GROUP_ID) return;
         const processor = this.widgetTransmitProcessor;
         if (!processor.updateMouseFollowingInput(this.widgetPointer, this.menuHoverSignature, this.getOpenMenu?.())) return;
         const pending = this.enqueueWidgetWork(async () => {
+            if (this.widgetManager.root !== root) return;
             const widget = this.widgetManager.getWidgetByUid(MOUSEOVER_COMPONENT);
             if (!this.widgetPointer || !widget) {
                 this.onWidgetRender?.();
@@ -467,7 +474,8 @@ export class OsrsClient {
                 // The stock toplevel redraw invokes mouseover_ops. Initialise its
                 // timer on the first pointer pass for the currently mounted frame.
                 await this.prepareMouseOverFonts();
-                if (this.widgetPointer && this.widgetManager.getWidgetByUid(MOUSEOVER_COMPONENT) === widget) {
+                if (this.widgetManager.root === root && this.widgetPointer &&
+                    this.widgetManager.getWidgetByUid(MOUSEOVER_COMPONENT) === widget) {
                     await this.runClientScript(4725, []);
                 }
                 return;

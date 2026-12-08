@@ -16,6 +16,10 @@ Pinned TSPS `OsrsClient` starts `prepareInitialScene` on the first local player 
 
 Python_RS waits for the resident scene before exposing root 378. Play and Escape keep the same scene and game container while the restored root and chat mounts initialize. The title renderer stays hidden after Welcome becomes active.
 
+The initial TSPS bootstrap mounts the gameframe, spellbook, inventory and equipment, and sends the skill snapshot, run energy and prayer state before Welcome. Python_RS already sends its native bootstrap before root 378. TSPS keeps loaded widget instances in `WidgetManager.setRootInterface`, then replays root and mount listeners as the gameframe is restored. Python_RS retains those instances and their prepared onLoad scripts in the session, while removing their active mounts and clearing root-specific flags. Explicit closes and session resets still discard the relevant runtime groups.
+
+TSPS also initializes widget and item-icon rendering during cache startup. Python_RS constructs its widget overlay at that same stage. TSPS's `SdMapDataLoader` packs animated loc groups alongside the initial square; Python_RS now includes ordinary scenery tracks in the same worker result and installs them before the starting square is ready. The IndexedDB square contains those packed tracks so a cache hit can reuse the finished geometry and animation data. Existing instance builds already carry their animation tracks with their placement data.
+
 ### Revision 243 packet boundary
 
 | Packet | Revision 243 producer or consumer |

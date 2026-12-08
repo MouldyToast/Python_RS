@@ -78,6 +78,9 @@ class WelcomeLoginTests(unittest.TestCase):
                                 self.assertEqual(trace["roots"][:2], [161, 378])
                                 await page.evaluate("""() => {
                                     window.testWelcomeScene = window.testCurrentScene();
+                                    const manager = window.testWidgetsOverlay().client.widgetManager;
+                                    window.testPreparedGameframe = manager.loadedGroups.get(161);
+                                    window.testPreparedChatbox = manager.loadedGroups.get(162);
                                     window.testLoginVisibilityChanges = [];
                                     const observer = new MutationObserver(changes => {
                                         window.testLoginVisibilityChanges.push(...changes.map(change => change.target.id));
@@ -87,6 +90,8 @@ class WelcomeLoginTests(unittest.TestCase):
                                     }
                                 }""")
                                 if action == "play":
+                                    self.assertEqual(await page.evaluate("""() =>
+                                        window.testCurrentScene().testLocAnimation(24970, 3205, 3221)?.seqId"""), 478)
                                     for _ in range(20):
                                         pixels = Image.open(BytesIO(await page.screenshot(timeout=20000))).convert("RGB")
                                         r, g, b = pixels.getpixel((590, 357))
@@ -104,6 +109,11 @@ class WelcomeLoginTests(unittest.TestCase):
                                 await page.wait_for_function("() => !window.testWorldImageMasked()")
                                 self.assertTrue(await page.evaluate("() => window.testWelcomeScene === window.testCurrentScene()"))
                                 self.assertEqual(await page.evaluate("() => window.testLoginVisibilityChanges"), [])
+                                self.assertTrue(await page.evaluate("""() => {
+                                    const manager = window.testWidgetsOverlay().client.widgetManager;
+                                    return manager.root === window.testPreparedGameframe &&
+                                        manager.groups.get(162) === window.testPreparedChatbox;
+                                }"""))
                                 self.assertEqual(trace["roots"], [161, 378, 161])
                                 self.assertEqual(trace["actions"], [child])
                                 if action == "play":

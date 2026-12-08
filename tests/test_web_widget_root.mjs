@@ -56,3 +56,44 @@ test("clearing a session discards a pending root even when its group is reopened
     assert.equal((await current).groupId, 378);
     assert.equal(manager.getWidgetByUid(rootUid).uid, rootUid);
 });
+
+test("Welcome keeps prepared gameframe groups and runs the open listeners on replay", async () => {
+    const loads = [];
+    const prepares = [];
+    const opens = [];
+    const top = 161 << 16;
+    const pane = top | 1;
+    const chat = 162 << 16;
+    const manager = new WidgetManager({loadWidgetGroup: async id => {
+        loads.push(id);
+        const uid = id << 16;
+        const root = {uid, groupId: id, parentUid: -1, type: 0, onLoad: [id]};
+        const widgets = new Map([[uid, root]]);
+        if (id === 161) widgets.set(pane, {uid: pane, groupId: 161, parentUid: top, type: 0});
+        return {root, widgets};
+    }});
+    manager.prepareOnLoad = async widgets => {
+        prepares.push(widgets.values().next().value.groupId);
+        return new Map();
+    };
+    manager.onLoadListener = id => opens.push(id);
+    manager.resize(1000, 640);
+    const gameframe = await manager.setRootInterface(161);
+    const chatbox = await manager.openSubInterface(pane, 162, 1);
+
+    await manager.setRootInterface(378);
+    assert.deepEqual([...manager.groups.keys()], [378]);
+    assert.equal(manager.interfaceParents.size, 0);
+    assert.equal(manager.getWidgetByUid(chat), chatbox.widgets.get(chat));
+
+    assert.equal(await manager.setRootInterface(161), gameframe);
+    assert.equal(await manager.openSubInterface(pane, 162, 1), chatbox);
+    assert.deepEqual(loads, [161, 162, 378]);
+    assert.deepEqual(prepares, [161, 162, 378]);
+    assert.deepEqual(opens, [161, 162, 378, 161, 162]);
+
+    await manager.closeSubInterface(pane);
+    assert.equal(manager.getWidgetByUid(chat), undefined);
+    manager.clear();
+    assert.equal(manager.getWidgetByUid(top), undefined);
+});

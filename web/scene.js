@@ -703,8 +703,8 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             if (template && !template.buffer && !template.loading && !template.missing &&
                 !(template.retryAt > performance.now())) npcTypes.push(instances[0].type);
         }
-        const { input, result: built } = queueLoadMap(worker, {
-            ...build, edgeChanged: existing?.edge !== edge, npcTypes,
+        const {result: built} = queueLoadMap(worker, {
+            ...build, edgeChanged: existing?.edge !== edge, instance: !!instance, npcTypes,
         }, windowSignal);
         const staticFrames = npcTypes.map(type => {
             const entry = npcMeshes.get(type);
@@ -713,18 +713,8 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             return loadNpc(type, entry, built.then(square => square.npcModels.get(type)));
         });
         const data = await built;
-        const {animatedLocations} = data;
-        const animationScene = animatedLocations.length && {
-            scene: input.scene, layers: input.layers, heights: input.heights,
-            scrollingLayers: input.scrollingLayers, level, locations: animatedLocations,
-        };
-        // A full stream replacement can race a loc reload at a map boundary.
-        // Keep the previous square visible until both its geometry and its poses are ready.
-        const animations = existing && !instance && animationScene
-            ? worker.queueLoad("scenery-animations", animationScene, windowSignal) : undefined;
-        let tracks;
         try {
-            [tracks] = await Promise.all([animations, uploadMaterials(data.textures, scene.textureScrolls, current), ...staticFrames]);
+            await Promise.all([uploadMaterials(data.textures, scene.textureScrolls, current), ...staticFrames]);
         } catch (error) {
             if (current()) throw error;
         }
@@ -738,8 +728,8 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             if (!await queueStreamMapData(uploadHost, data, current, playerChunkReady) || !current()) return;
             square = new WebGLMapSquare(uploadHost, data, existing);
             Object.assign(square, { x, z, edge, variantKey, locAnimationOverrides });
-            if (tracks) {
-                square.bytes += installLocAnimations(square, tracks);
+            if (data.sceneryTracks?.length) {
+                square.bytes += installLocAnimations(square, data.sceneryTracks);
                 square.updateLocBounds();
             }
             if (instance) {
@@ -752,27 +742,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             }
             installed = true;
             if (!instance) loadVisibleNpcModels();
-            if (!instance) {
-                const ready = animationScene && !tracks ? [...locAnimationOverrides.values()].filter(loc => loc.seqId < 0)
-                    : locAnimationOverrides.values();
-                renderer.onLocAnimationReady(ready);
-            }
-            if (animationScene && !tracks && !instance) {
-                void worker.queueLoad("scenery-animations", animationScene, signal).then(tracks => {
-                    if (signal.aborted || terrain.get(key) !== square) return;
-                    if (square.locGeometryRevision) return;
-                    const bytes = installLocAnimations(square, tracks);
-                    mapManager.addMeshBytes(key, square, bytes);
-                    square.updateLocBounds();
-                    scheduleDraw();
-                }).catch(error => {
-                    if (!signal.aborted) console.warn("Could not prepare scenery animations", error);
-                }).finally(() => {
-                    if (!signal.aborted && terrain.get(key) === square) {
-                        renderer.onLocAnimationReady(locAnimationOverrides.values());
-                    }
-                });
-            }
+            if (!instance) renderer.onLocAnimationReady(locAnimationOverrides.values());
         } finally {
             WebGLMapSquare.cancelPreparedLoad(data);
             if (!installed) square?.delete(existing);
