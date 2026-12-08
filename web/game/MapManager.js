@@ -292,12 +292,8 @@ export class MapManager {
             this.terrain.get(key) === square && getVersion(key) === request.revision;
         try {
             const resident = this.recentSquares.get(key) ?? this.squares.get(key);
-            const [mx, mz] = resident.square;
-            const source = resident.locRevision === this.getLocRevision(key)
-                ? resident : await this.readSquare(mx, mz, true, signal, resident);
+            const source = await install(key, resident, current, signal, square, group, this.getLocRevision(key));
             if (!current() || !source) return;
-            await install(key, source, current, signal, square, group);
-            if (!current()) return;
             this.retainSquare(key, source);
             this.squares.set(key, source);
             if (this.activeSquares.has(key)) this.activeSquares.set(key, source);

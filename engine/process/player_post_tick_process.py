@@ -20,6 +20,7 @@ Runs four player phases after world post-tick:
 import logging
 
 from net.player_info import build_tick_packets
+from net.protocol_defs_r243 import ServerProt
 from net.worldentity_info import build_worldentity_packets, select_boats
 from api.npc.npc_info import encode_npc_info_for
 
@@ -94,7 +95,7 @@ class PlayerPostTickProcess:
     async def process_post_tick(self, active, tick, npc_updates):
         """Encode & send for each session, then run the zone processor:
         transient flush to tracked visible zones, plus reset+persistent
-        replay for zones that just became visible
+        replay for zones that just became visible. End the tick after both
         (PlayerZoneUpdateProcessor.kt)."""
         for session in active:
             if not session.logged_in:
@@ -104,6 +105,8 @@ class PlayerPostTickProcess:
                 if not session.logged_in:
                     continue
                 self.zone_processor.process(session)
+                session.writer.write(session.packet_writer.send_raw(
+                    ServerProt.SERVER_TICK_END, b"", context=f"LOOP_TICK#{tick}:TICK_END"))
                 transport = session.writer.transport
                 if transport.get_write_buffer_size() > MAX_PENDING_OUTPUT_BYTES:
                     self.logout_process.queue_logout(session, reason="output_buffer_full")
@@ -155,6 +158,7 @@ class PlayerPostTickProcess:
                                              root_x, root_z, root_level),
                 worldentity_packets=build_worldentity_packets(session),
                 root_rebuild=root_rebuild,
+                include_tick_end=False,
             )
             session.writer.write(tick_data)
             session.ticks_sent += 1

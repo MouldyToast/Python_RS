@@ -1,3 +1,4 @@
+import { LOC_RELOAD_FLUSH_DELAY_MS } from "./constants.js";
 import { LocAnimated } from "../loc/LocAnimated.js";
 import { preparedLocSequence } from "../../rs/scene/LocPacketAnimation.js";
 import { clearLocAnimation, locGeometryGroup, locKey, scheduleLocGeometryUpdate } from "./locs.js";
@@ -104,12 +105,11 @@ export function scheduleLocReload(host, x, y, group = "loc") {
     const revision = (versions.get(key) ?? 0) + 1;
     versions.set(key, revision);
     pending.set(key, {revision, group: previous && previous.group !== group ? "full" : group});
-    if (host.locRefreshScheduled) return;
-    host.locRefreshScheduled = true;
-    queueMicrotask(() => {
-        host.locRefreshScheduled = false;
+    if (host.pendingLocReloadFlushTimer !== undefined) return;
+    host.pendingLocReloadFlushTimer = setTimeout(() => {
+        host.pendingLocReloadFlushTimer = undefined;
         const batch = new Map(pending);
         pending.clear();
         host.refreshLocGeometry?.(batch);
-    });
+    }, LOC_RELOAD_FLUSH_DELAY_MS);
 }

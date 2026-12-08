@@ -5,6 +5,8 @@ import { handleInboundWorld } from "../web/network/serverConnection/handlers/inb
 import { clearLocUpdates, getLocUpdates, onLocAddChange } from "../web/render/render/locs.js";
 import { LocAnimated } from "../web/render/loc/LocAnimated.js";
 import { WebGLMapSquare } from "../web/render/WebGLMapSquare.js";
+import { LOC_RELOAD_FLUSH_DELAY_MS } from "../web/render/render/constants.js";
+import { beginLocReloadBatch } from "../web/render/render/map.js";
 import { MapManager } from "../web/game/MapManager.js";
 import { animationTrack } from "../web/scene_actor.js";
 import { getLocAnimationDurationMs, onLocAnim, onLocAnimationReady, onLocDel } from "../web/render/render/locs2.js";
@@ -29,7 +31,8 @@ test("revision 243 zone envelopes and both loc-add formats follow the native pro
     assert.equal(decode("loc_anim", [219,171,127,255], zone).payload.animId, -1);
 });
 
-test("replayed add preserves the cache replacement, and a delete restores the other cache loc", async () => {
+test("replayed add preserves the cache replacement, and a delete restores the other cache loc", t => {
+    t.mock.timers.enable({apis: ["setTimeout"]});
     let rebuilds = 0;
     const host = {addedLocs: new Map(), locOverrides: new Map(), locMapRevisions: new Map(),
         locAnimationOverrides: new Map(), locAnimTimers: new Map(),
@@ -52,7 +55,7 @@ test("replayed add preserves the cache replacement, and a delete restores the ot
     assert.equal(suppresses(999, 3), true);
     assert.equal(suppresses(999, 1), false);
     assert.equal(suppresses(999, 1, true), true);
-    await Promise.resolve();
+    t.mock.timers.tick(LOC_RELOAD_FLUSH_DELAY_MS);
     assert.equal(rebuilds, 1);
 
     handleInboundWorld(client, "loc_del", add);
@@ -60,7 +63,7 @@ test("replayed add preserves the cache replacement, and a delete restores the ot
     assert.equal(suppresses(0, 3), true);
     handleInboundWorld(client, "zone_full", zone);
     assert.equal(suppresses(0, 3), false);
-    await Promise.resolve();
+    t.mock.timers.tick(LOC_RELOAD_FLUSH_DELAY_MS);
     assert.equal(rebuilds, 2);
 });
 
@@ -118,7 +121,8 @@ test("forced sequence overrides preserve removals and only expire their own requ
     clearLocUpdates(host);
 });
 
-test("door and tree packets queue geometry only for their own squares", async () => {
+test("door and tree packets queue geometry only for their own squares", t => {
+    t.mock.timers.enable({apis: ["setTimeout"]});
     const batches = [];
     const types = new Map([[1, {name: "Door", seqId: -1}], [2, {name: "Tree", seqId: -1}],
         [3, {name: "Tree stump", seqId: -1}]]);
@@ -129,13 +133,13 @@ test("door and tree packets queue geometry only for their own squares", async ()
     const tree = {x: 3266, y: 3201};
     onLocAddChange(host, 1, door, 0, 0, 0);
     onLocAddChange(host, 2, tree, 0, 10, 0);
-    await Promise.resolve();
+    t.mock.timers.tick(LOC_RELOAD_FLUSH_DELAY_MS);
     batches.length = 0;
     onLocDel(host, door, 0, 0, 0);
     onLocAddChange(host, 1, door, 0, 0, 1);
     onLocDel(host, tree, 0, 10, 0);
     onLocAddChange(host, 3, tree, 0, 10, 0);
-    await Promise.resolve();
+    t.mock.timers.tick(LOC_RELOAD_FLUSH_DELAY_MS);
     assert.equal(batches.length, 1);
     assert.deepEqual([...batches[0]].map(([id, request]) => [id, request.group]),
         [["50,50", "door"], ["51,50", "loc"]]);
@@ -176,25 +180,53 @@ test("only the latest locally queued geometry update can publish", async () => {
     const untouched = {};
     let revision = 1;
     let finishRead;
-    let pendingReads = 0;
     const source = {square: [50, 50], locRevision: 0};
     const manager = new MapManager(source, {signal: new AbortController().signal,
-        getLocRevision: () => revision, onDraw: () => {},
-        readSquare: (x, y, required, signal, resident) => {
-            assert.deepEqual([x, y, required, resident], [50, 50, true, source]);
-            if (++pendingReads === 1) return new Promise(resolve => {finishRead = resolve;});
-            return {...source, locRevision: revision};
-        }});
+        getLocRevision: () => revision, onDraw: () => {}});
     manager.terrain.set("50,50", square);
     manager.terrain.set("51,50", untouched);
     const installs = [];
-    const install = (id, changed, current, signal, mesh, group) => installs.push([changed.locRevision, mesh, group]);
+    const install = async (id, resident, current, signal, mesh, group, locRevision) => {
+        assert.equal(resident, source);
+        if (locRevision === 1) await new Promise(resolve => {finishRead = resolve;});
+        if (current()) {
+            installs.push([locRevision, mesh, group]);
+            return {...resident, locRevision};
+        }
+    };
     const first = manager.reloadLocGeometry("50,50", {revision, group: "door"}, () => revision, install);
     revision++;
     await manager.reloadLocGeometry("50,50", {revision, group: "loc"}, () => revision, install);
-    finishRead({...source, locRevision: 1});
+    finishRead();
     await first;
     assert.deepEqual(installs, [[2, square, "full"]]);
     assert.equal(manager.terrain.get("51,50"), untouched);
     assert.equal(manager.squares.get("50,50").locRevision, 2);
+});
+
+test("loc batch installs together after every square is ready", async () => {
+    const slow = Promise.withResolvers();
+    const fastReady = Promise.withResolvers();
+    const nextFrame = Promise.withResolvers();
+    const frameRequested = Promise.withResolvers();
+    const installs = [];
+    const pending = beginLocReloadBatch(new Map([["51,50", "door"], ["50,50", "door"]]),
+        async (key, group, beforeApply) => {
+            if (key === "50,50") await slow.promise;
+            const apply = beforeApply();
+            if (key === "51,50") fastReady.resolve();
+            await apply;
+            installs.push([key, group]);
+        }, () => {
+            frameRequested.resolve();
+            return nextFrame.promise;
+        });
+    await fastReady.promise;
+    assert.deepEqual(installs, []);
+    slow.resolve();
+    await frameRequested.promise;
+    assert.deepEqual(installs, []);
+    nextFrame.resolve();
+    await pending;
+    assert.deepEqual(installs, [["50,50", "door"], ["51,50", "door"]]);
 });

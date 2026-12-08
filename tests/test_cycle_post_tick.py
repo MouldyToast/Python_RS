@@ -26,6 +26,7 @@ class CyclePostTickTest(unittest.IsolatedAsyncioTestCase):
         player.player_info_state = Mock(
             clear_pending=lambda: calls.append("player_cleanup"))
         player.writer = Mock()
+        player.packet_writer = Mock()
         player.writer.transport.get_write_buffer_size.return_value = 0
         npc_world = Mock(
             prepare_updates=lambda: calls.append("prepare_npcs"),
@@ -78,7 +79,10 @@ class CyclePostTickTest(unittest.IsolatedAsyncioTestCase):
             writer=output.writer, packet_writer=Mock(),
         )
         player.writer.transport.get_write_buffer_size.return_value = 0
-        player.packet_writer.send_raw.return_value = b"rebuild"
+        def encode_packet(prot, payload, **kwargs):
+            return b"tick-end" if prot == ServerProt.SERVER_TICK_END else b"rebuild"
+
+        player.packet_writer.send_raw.side_effect = encode_packet
 
         loc_world = LocWorld(Mock(), {})
         loc_world.schedule_revert(
@@ -113,16 +117,16 @@ class CyclePostTickTest(unittest.IsolatedAsyncioTestCase):
         post_tick = "engine.process.player_post_tick_process"
         with (
             patch(f"{post_tick}.encode_npc_info_for", side_effect=actors),
-            patch(f"{post_tick}.build_tick_packets", return_value=b"actors"),
+            patch(f"{post_tick}.build_tick_packets", return_value=b"actors") as build_tick,
             patch(f"{post_tick}.build_worldentity_packets"),
             patch("engine.game.loc_world._send_zone_reset_to", output.zone_reset),
             patch("engine.game.loc_world._send_loc_add_to", output.loc_replay),
         ):
             await cycle.run_cycle()
 
-        player.packet_writer.send_raw.assert_called_once()
-        self.assertEqual(player.packet_writer.send_raw.call_args.args[0],
-                         ServerProt.REBUILD_NORMAL_V2)
+        self.assertFalse(build_tick.call_args.kwargs["include_tick_end"])
+        self.assertEqual([entry.args[0] for entry in player.packet_writer.send_raw.call_args_list],
+                         [ServerProt.REBUILD_NORMAL_V2, ServerProt.SERVER_TICK_END])
         map_loader.load_area.assert_called_once_with(x, z, radius=80)
         self.assertEqual(player.ticks_sent, 1)
         calls = output.mock_calls
@@ -133,6 +137,8 @@ class CyclePostTickTest(unittest.IsolatedAsyncioTestCase):
         output.loc_replay.assert_called_once_with(player, 42, x, z, 0, 10, 0)
         self.assertLess(calls.index(call.zone_reset(player, x, z, 0)),
                         calls.index(call.loc_replay(player, 42, x, z, 0, 10, 0)))
+        self.assertLess(calls.index(call.loc_replay(player, 42, x, z, 0, 10, 0)),
+                        calls.index(call.writer.write(b"tick-end")))
 
     async def test_observers_share_prepared_npc_updates_for_one_cycle(self):
         x, z = 3200, 3200

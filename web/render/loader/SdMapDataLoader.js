@@ -379,6 +379,15 @@ export function buildTileLocData(scene) {
         tileLocOffsetsByLevel, tileLocIdsByLevel, tileLocTypeRotByLevel};
 }
 
+export function applySquareLocs(scene, locs) {
+    const models = Object.fromEntries(locs.modelIds.map(id => [id, locs.models[id] ?? scene.models[id]]));
+    return {...scene, locRevision: locs.locRevision, sourceCacheKey: undefined,
+        planes: scene.planes.map((plane, level) => ({...plane, locations: locs.locations[level]})),
+        types: locs.types, models,
+        textures: {...scene.textures, ...locs.textures},
+        textureScrolls: {...scene.textureScrolls, ...locs.textureScrolls}};
+}
+
 export class SdMapDataLoader {
     buildGeometry({scene, level, layers, heights, scrollingLayers, locUpdate}) {
         const [x, z] = scene.square.map(value => value * MAP_SQUARE_SIZE);

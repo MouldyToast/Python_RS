@@ -14,8 +14,8 @@ import { NpcModelLoader } from "../../rs/config/npctype/NpcModelLoader.js";
 import { DynamicNpcAnimLoader } from "../../render/npc/DynamicNpcAnimLoader.js";
 import { GfxCache } from "../../render/gfx/GfxCache.js";
 import { SceneBuffer, buildNpcGeometry } from "../../render/buffer/SceneBuffer.js";
-import { SCENE_BORDER_SIZE, loadOrdinaryLocTrack, SdMapDataLoader, instanceTerrainSquares, squareNpcInstances, scrollingGeometryBounds } from "../../render/loader/SdMapDataLoader.js";
-import { makeGeometry, sceneryOrientations, squareHeight } from "../../scene_geometry.js";
+import { SCENE_BORDER_SIZE, loadOrdinaryLocTrack, SdMapDataLoader, applySquareLocs, instanceTerrainSquares, squareNpcInstances, scrollingGeometryBounds } from "../../render/loader/SdMapDataLoader.js";
+import { makeGeometry, resolveScenery, sceneryOrientations, squareHeight } from "../../scene_geometry.js";
 import { cacheKey, createMapSquareCache, terrainCacheKey } from "./MapSquareCache.js";
 
 function textureLevels(data, size) {
@@ -270,6 +270,23 @@ async function loadSquareLocModels(square, selections, signal, residentMaterials
     square.sourceTextureIds = square.textureIds.filter(id => textures.has(id));
 }
 
+async function loadSquareLocs(scene, {locUpdates, locRevision}, signal) {
+    const builder = workerState.sceneBuilder;
+    await builder.locTypeLoader.init(signal);
+    const bytes = await builder.mapFileLoader.getLocData(...scene.square);
+    signal.throwIfAborted();
+    const locs = {square: scene.square, planes: scene.planes.map(({renderFlags}) => ({renderFlags, locations: []})),
+        types: {}, sourceTextureIds: [], textureIds: workerState.textureIds};
+    const selections = builder.decodeLocs(locs, bytes, workerState.modelIndex, locUpdates);
+    const modelIds = locs.modelIds;
+    const residentMaterials = Object.fromEntries(Object.entries(scene.models).map(([id, model]) =>
+        [id, new Set(Object.values(model.materials).map(face => face[0]))]));
+    await loadSquareLocModels(locs, selections, signal, residentMaterials);
+    const materials = await textureLoader.squareMaterials(locs.sourceTextureIds);
+    return {locRevision, locations: locs.planes.map(plane => plane.locations),
+        types: locs.types, models: locs.models, modelIds, ...materials};
+}
+
 const mapBuilds = new Map();
 
 const mapSquareCache = createMapSquareCache();
@@ -346,6 +363,27 @@ export const renderDataWorker = {
             const scene = await mapDataLoader.load(state, payload, signal);
             result = await instanceTerrainSquares(scene, payload.instance, signal, textureLoader, payload.locUpdate, transparentTextures);
         } else if (operation === "terrain") {
+            const {locSourceUpdate} = payload;
+            let locSource, sceneryKey;
+            if (locSourceUpdate) {
+                locSource = await runWithSparseRetry(workerState,
+                    () => loadSquareLocs(payload.scene, locSourceUpdate, signal), signal);
+                const scene = applySquareLocs(payload.scene, locSource);
+                const {plane, variantKey} = resolveScenery(scene, payload.level, locSourceUpdate.sceneryVars,
+                    locSourceUpdate.locUpdates.locAnimationOverrides);
+                scene.planes[payload.level] = {...plane, locPlacements: scene.planes[payload.level].locations};
+                sceneryKey = variantKey;
+                for (const [key, data] of Object.entries(locSource.textures)) {
+                    const id = Number(key);
+                    if (!payload.layers.has(id)) continue;
+                    if (!locSourceUpdate.loadedTextureIds.has(id)) payload.textures.push([id, data]);
+                }
+                for (const key of Object.keys(locSource.textureScrolls)) {
+                    const layer = payload.layers.get(Number(key));
+                    if (layer !== undefined) payload.scrollingLayers.add(layer);
+                }
+                payload = {...payload, scene};
+            }
             const { scene, level, layers, textures, textureSize, heightMapSquares, source, locUpdate } = payload;
             const instances = locUpdate ? undefined : npcInstances;
             let key;
@@ -384,6 +422,7 @@ export const renderDataWorker = {
                 transfer.push(...new Set(result.sceneryTracks.flatMap(track => track.geometry
                     ? [track.geometry.vertices.buffer, track.geometry.indices.buffer] : [])));
             }
+            if (locSource) Object.assign(result, {locSource, sceneryKey});
             result.npcModels = new Map();
             const squareTypes = instances && new Set(
                 squareNpcInstances(instances, ...scene.square, level).map(instance => instance.type));
@@ -444,19 +483,6 @@ export const renderDataWorker = {
             result = buildNpcGeometry(model.meshes, model.scale, model, transparentTextures);
             transfer = [result.geometry.buffer];
             if (!model.animated) actors.delete(payload.actor);
-        } else if (operation === "square-locs") {
-            const {square, renderFlags, residentMaterials} = payload;
-            const builder = workerState.sceneBuilder;
-            await builder.locTypeLoader.init(signal);
-            const bytes = await builder.mapFileLoader.getLocData(...square);
-            signal.throwIfAborted();
-            result = {square, planes: renderFlags.map(renderFlags => ({renderFlags, locations: []})),
-                types: {}, sourceTextureIds: [], textureIds: workerState.textureIds};
-            const selections = builder.decodeLocs(result, bytes, workerState.modelIndex, payload.locUpdates);
-            const modelIds = result.modelIds;
-            await loadSquareLocModels(result, selections, signal, residentMaterials);
-            const materials = await textureLoader.squareMaterials(result.sourceTextureIds);
-            result = {locations: result.planes.map(plane => plane.locations), types: result.types, models: result.models, modelIds, ...materials};
         } else if (operation === "square") {
             const { url, required } = payload;
             const updates = payload.locUpdates;

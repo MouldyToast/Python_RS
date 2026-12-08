@@ -1157,7 +1157,7 @@ def build_tick_packets(writer, player_info_state, coord_x, coord_z, level=0,
                         tick_context: str = "TICK",
                         npc_info=None,
                         worldentity_packets=None,
-                        root_rebuild=None):
+                        root_rebuild=None, *, include_tick_end=True):
     """npc_info: optional (payload, ServerProt) pair from
     npc_info.encode_npc_info_for(). None keeps the empty-world packet.
     worldentity_packets: optional list of (ServerProt, payload, context)
@@ -1167,7 +1167,8 @@ def build_tick_packets(writer, player_info_state, coord_x, coord_z, level=0,
     root_rebuild: optional (tile_x, tile_z) — mid-sail root
     recentre (sailing SL4). Encodes REBUILD_NORMAL_V2 in the
     capture slot: after this tick's root SET_ACTIVE_WORLD,
-    before SET_NPC_UPDATE_ORIGIN."""
+    before SET_NPC_UPDATE_ORIGIN. The live cycle writes the tick end
+    after its zone output."""
     packets = bytearray()
     logger.info(
         f"[{tick_context}] build_tick_packets start "
@@ -1354,8 +1355,9 @@ def build_tick_packets(writer, player_info_state, coord_x, coord_z, level=0,
                         context=f"{tick_context}:SET_ACTIVE_WORLD_ROOT"))
 
     # 6. SERVER_TICK_END
-    packets.extend(writer.send_raw(ServerProt.SERVER_TICK_END, b"",
-                                    context=f"{tick_context}:TICK_END"))
+    if include_tick_end:
+        packets.extend(writer.send_raw(ServerProt.SERVER_TICK_END, b"",
+                                       context=f"{tick_context}:TICK_END"))
 
     return bytes(packets)
 
