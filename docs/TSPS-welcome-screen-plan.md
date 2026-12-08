@@ -8,7 +8,7 @@ Use revision 243 and cache 2777. The pinned reference is [TSPS 50f1ef12f](https:
 | --- | --- | --- |
 | Bootstrap and welcome root | `NetworkBuilder.ts` sends the normal bootstrap before `WelcomeScreen.plugin.js` opens root 378, sets the Play flag and message of the week, then sets the banner flag and runs script 1207. | `net/browser_server.py` schedules `content/interfaces/welcome_screen.py` at the first native tick boundary. New accounts and mobile or geographical Wilderness logins bypass the sequence. Native logins use their existing bootstrap. |
 | Present and interact | `widgetsOverlayFactory.ts` wires `WidgetsOverlay.ts` to the tree renderer. The frame renderer clears the world image for root 378 as scene work continues. The click and shortcut handlers share `WidgetActionRouter.ts`. | The matching JavaScript modules draw root 378 in a separate WebGL pass and apply cache-defined Escape bindings and hit rectangles. The scene's final color is masked under the overlay while the normal readiness wait continues. |
-| Restore | `WelcomeScreen.escape` converts Escape into Play. The Play handler consumes visibility, restores the gameframe bootstrap and emits `gameframe:ready`. | The bridge sends a revision-243 `IF_BUTTONX`. `player_input_process.py` validates the welcome action, restores the root and existing mounts once, and publishes Play for either component. The client reveals the ready scene on the gameframe root packet. |
+| Restore | `WelcomeScreen.escape` converts Escape into Play. The Play handler consumes visibility, restores the gameframe mounts and flags through `encodeGameframeBootstrap`, then emits `gameframe:ready`. | The bridge sends a revision-243 `IF_BUTTONX`. `player_input_process.py` validates the welcome action, restores the root and existing mounts and reissues the revision-243 component grants, then publishes Play for either component. The client reveals the ready scene on the gameframe root packet. |
 
 ### Revision 243 packet boundary
 
@@ -37,7 +37,7 @@ The active browser relay preserves native packet order. `ServerBinaryDecoder.js`
 
 ## Live verification
 
-`tests/test_web_welcome_login.py` boots the real native and browser servers with isolated saves. With cache 2777 it checks first-login and mobile bypass, a returning desktop login, a painted cache Play button on a black world frame, duplicate click suppression, Escape, and the native root sequence `161 → 378 → 161` after both actions.
+`tests/test_web_welcome_login.py` boots the real native and browser servers with isolated saves. With cache 2777 it checks first-login and mobile bypass, a returning desktop login, a painted cache Play button on a black world frame, duplicate click suppression, Escape, and the native root sequence `161 → 378 → 161` after both actions. It also verifies that a returning account can equip an item and use Knife on Logs after the gameframe is restored.
 
 The widget port covers the IF3 draw types used by the welcome group. Widget model previews handle the welcome group's untextured models. The banner uses cache sprite 1104 and its Play operation.
 

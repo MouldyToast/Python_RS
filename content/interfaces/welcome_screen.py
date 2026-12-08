@@ -2,7 +2,8 @@
 from itertools import groupby
 
 from api.player_output.interfaces import (
-    IF_MODAL, IF_OVERLAY, IfEvent, build_if_open_sub, build_if_open_top, unpack_combined,
+    IF_MODAL, IF_OVERLAY, IfEvent, build_if_open_sub, build_if_open_top,
+    encode_gameframe_flags, unpack_combined,
 )
 from api.player_output.ui_api import _send_now, _set_text, if_set_events, run_client_script
 from net.protocol_defs_r243 import ServerProt
@@ -73,6 +74,10 @@ def play(session, component, op, sub):
             _send_now(session, ServerProt.IF_OPENSUB,
                       build_if_open_sub(group, parent, child, mount_type),
                       f"IF_OPENSUB({group} -> {parent}:{child})")
+
+    # TSPS encodeGameframeBootstrap sends encodeGameframeFlags after the mounts.
+    for payload, description in encode_gameframe_flags():
+        _send_now(session, ServerProt.IF_SETEVENTS_V2, payload, description)
 
     for group_events in ui.events.values():
         ordered = sorted(group_events.items())

@@ -394,6 +394,18 @@ def build_if_set_events_from_mask(interface_id: int, component_id: int,
                                   start, end, events1, events2)
 
 
+def encode_gameframe_flags():
+    """Yield revision-243 component grants for login and gameframe restoration."""
+    from api.config.refs import build_component_events
+    from api.parsers.component_names import COMPONENT_EVENTS
+
+    for (interface, component), (start, end, mask) in sorted(
+            build_component_events(extra=COMPONENT_EVENTS).items()):
+        component_name = f"{interface}:{component}"
+        yield (build_if_set_events_from_mask(interface, component, start, end, mask),
+               f"IF_SETEVENTS({component_name} {component_name})")
+
+
 # --- IF_SETOBJECT (opcode 52, size 10) ---
 
 def build_if_set_object(interface_id: int, component_id: int,

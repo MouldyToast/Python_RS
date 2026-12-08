@@ -34,8 +34,10 @@ from net.player_info import build_tick_packets
 from net.packet_framing import JagBuf as _JagBuf
 from api.npc.npc_info import NpcInfoState
 from api.account.character.quest_completion_varps import QUEST_COMPLETION_VARPS
-from api.player_output.interfaces import InterfaceState, IfEvent
-from api.player_output.interfaces import build_if_open_top, build_if_set_events_from_mask
+from api.player_output.interfaces import (
+    InterfaceState, IfEvent, build_if_open_top, build_if_set_events_from_mask,
+    encode_gameframe_flags,
+)
 from engine.game.varbits import PlayerVarps, _to_i32
 from engine.game.movement import sync_run_varp_login, _sync_run_varp
 
@@ -237,18 +239,9 @@ def send_login_packets(session, bus=None, *, write=None):
     payload = build_if_set_events_from_mask(239, 11, start=0, end=4095, mask=music_events)
     _send(ServerProt.IF_SETEVENTS_V2, payload, "IF_SETEVENTS(239:11 music:jukebox ops1-5)")
 
-    # 4c. IF_SETEVENTS — declared in api/config/refs.py (_EVENT_TABLE),
-    #     merged with the runtime-sized ranges plugins still register in
-    #     COMPONENT_EVENTS (inventory/worn slots, emote grid, prayer
-    #     filter menu — their extents depend on live inventory size).
-    from api.parsers.component_names import COMPONENT_EVENTS
-    from api.config.refs import build_component_events
-    _events = build_component_events(extra=COMPONENT_EVENTS)
-    for (ev_iface, ev_comp), (start, end, mask) in sorted(_events.items()):
-        ev_payload = build_if_set_events_from_mask(ev_iface, ev_comp, start=start, end=end, mask=mask)
-        comp_name = f"{ev_iface}:{ev_comp}"
-        _send(ServerProt.IF_SETEVENTS_V2, ev_payload,
-              f"IF_SETEVENTS({ev_iface}:{ev_comp} {comp_name})")
+    # 4c. Component grants follow the interface mounts, as at welcome restore.
+    for payload, description in encode_gameframe_flags():
+        _send(ServerProt.IF_SETEVENTS_V2, payload, description)
 
     # 4d. player_login event — combat tab title texts + special
     #     energy, journal nested questlist sub (629:43), emote unlock

@@ -23,6 +23,7 @@ class WelcomeLoginTests(unittest.TestCase):
 
         import config
         from content.grand_exchange import ge_price_manager
+        from engine.game.inv import INV_INVENTORY, get_inv
         from game_server import OsrsServer
         from net.browser_server import serve_browser
         from net.crypto import get_modulus_hex
@@ -54,6 +55,9 @@ class WelcomeLoginTests(unittest.TestCase):
                             await page.locator("#session:not([hidden])").wait_for(timeout=60000)
                             self.assertFalse(trace["welcome"])
                             self.assertNotIn(378, trace["roots"])
+                            session = next(iter(server.game._players.values()))
+                            backpack = get_inv(session, INV_INVENTORY)
+                            backpack[0:3] = [(1323, 1), (946, 1), (1511, 1)]
                             await self.disconnect(page, server)
 
                             for action, child in (("play", 72), ("escape", 3)):
@@ -80,6 +84,9 @@ class WelcomeLoginTests(unittest.TestCase):
                                 await page.locator("#session:not([hidden])").wait_for(timeout=60000)
                                 self.assertEqual(trace["roots"], [161, 378, 161])
                                 self.assertEqual(trace["actions"], [child])
+                                if action == "play":
+                                    session = next(iter(server.game._players.values()))
+                                    await self.verify_inventory_clicks(page, session, trace)
                                 await self.disconnect(page, server)
 
                             page, trace = await self.login(browser, browser_port, mobile=True)
@@ -91,6 +98,43 @@ class WelcomeLoginTests(unittest.TestCase):
                             await browser.close()
                 finally:
                     await server.stop()
+
+    async def verify_inventory_clicks(self, page, session, trace):
+        inventory = page.locator("canvas.widget-overlay[data-active-group='149']:not([hidden])")
+        await inventory.wait_for(timeout=60000)
+        slots = await page.wait_for_function("""() => {
+            const overlay = window.testWidgetsOverlay();
+            const hits = overlay.hitRects.filter(({widget}) =>
+                widget.groupId === 149 && [1323, 946, 1511].includes(widget.itemId));
+            if (hits.length !== 3) return;
+            const {left, top} = overlay.canvas.getBoundingClientRect();
+            return Object.fromEntries(hits.map(({widget, x0, y0, x1, y1}) =>
+                [widget.itemId, [left + (x0 + x1) / 2, top + (y0 + y1) / 2]]));
+        }""")
+        points = await slots.json_value()
+        await page.mouse.click(*points["1323"])
+        for _ in range(30):
+            if session.worn[3] and session.worn[3][0] == 1323:
+                break
+            await asyncio.sleep(0.1)
+        self.assertEqual(session.worn[3], (1323, 1), trace)
+        await page.mouse.click(*points["946"], button="right")
+        use = await page.evaluate("""() => {
+            const menu = window.testWidgetsOverlay().menu;
+            const row = menu?.entries.findIndex(entry => entry.option === "Use");
+            if (!(row >= 0)) return null;
+            return [menu.x + menu.width / 2, menu.y + 19 + row * 15 + 6];
+        }""")
+        self.assertIsNotNone(use)
+        await page.mouse.click(*use)
+        await page.wait_for_function("() => window.testWidgetsOverlay().client.clientState.selectedItem?.itemId === 946")
+        await asyncio.sleep(0.06)  # TSPS ignores a target from the click that entered selection.
+        await page.mouse.click(*points["1511"])
+        for _ in range(30):
+            if getattr(session, "pending_fletch_menu", None):
+                break
+            await asyncio.sleep(0.1)
+        self.assertEqual(getattr(session, "pending_fletch_menu", (None,))[0], "log_cut", trace)
 
     @staticmethod
     def local_port():
@@ -130,6 +174,13 @@ class WelcomeLoginTests(unittest.TestCase):
             connection.on("framesent", sent)
 
         page.on("websocket", watch_connection)
+
+        async def expose_overlay(route):
+            response = await route.fetch()
+            body = await response.text() + "\nwindow.testWidgetsOverlay = () => widgetsOverlay;"
+            await route.fulfill(response=response, body=body)
+
+        await page.route("**/app.js", expose_overlay)
         await page.goto(f"http://127.0.0.1:{port}/" + ("?mobile=1" if mobile else ""))
         await page.locator("#play").click(timeout=60000)
         await page.locator("#username").fill("welcome test")
