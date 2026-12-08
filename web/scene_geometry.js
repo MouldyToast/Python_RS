@@ -1,3 +1,4 @@
+import { finishBuild } from "./common/utils/BuildSteps.js";
 import { isDoorLocType } from "./render/loc/SceneLocs.js";
 import { getLocAnimationOverride, locOverridesBySlot } from "./rs/scene/LocOverride.js";
 import { scenerySequence } from "./rs/scene/LocPacketAnimation.js";
@@ -89,13 +90,18 @@ export function sceneryOrientations(shape, angle) {
     }
 }
 
-export function makeGeometry(scene, level, layers, height, onlyPlacement = null, animationPoses = null, transparentTextures,
-    vertexGround = false, {includeTerrain = true, locGroup = "all"} = {}) {
+export function makeGeometry(...args) {
+    return finishBuild(makeGeometrySteps(...args));
+}
+
+export function* makeGeometrySteps(scene, level, layers, height, onlyPlacement = null, animationPoses = null, transparentTextures,
+    vertexGround = false, {includeTerrain = true, locGroup = "all", packByChunk} = {}) {
     const { locations } = scene.planes[level];
+    const buffer = new SceneBuffer();
     const vertices = [];
     const cornerSamplers = new Map();
     if (onlyPlacement === null && includeTerrain) {
-        new SceneBuffer().addTerrain(scene, level, layers, height, vertices, cornerSamplers);
+        buffer.addTerrain(scene, level, layers, height, vertices, cornerSamplers);
     }
     const terrainEnd = vertices.length;
     const staticLocRanges = [];
@@ -260,13 +266,14 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null,
                 parts.push({
                     mesh, restMesh, points, restPoints, mirrored, contouredY, orientation, mergeYShift,
                     normals: shared ? lighting : null,
-                    lighting: lighting.light,
+                    lights: lighting,
                     hidden: shared ? new Set() : null,
                 });
             }
         }
         return {
-            parts, type, animated, x, z, level: mapLevel, floor: shape === 22, corner: shape === 2,
+            parts, type, animated, x, z, level: mapLevel, sceneX: cx * 128, sceneZ: cz * 128,
+            floor: shape === 22, corner: shape === 2,
             width: shape === 10 || shape === 11 ? width : 1,
             length: shape === 10 || shape === 11 ? length : 1,
         };
@@ -300,16 +307,20 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null,
         }
     }
 
-    for (const [index, placement] of locations.entries()) {
-        if (onlyPlacement !== null ? index !== onlyPlacement : !belongsToGroup(placement)) continue;
-        const { parts, type, animated } = sharedPlacements.get(index) ?? preparePlacement(placement);
-        // TSPS emits the underside of roof locs as a second winding.
-        const shape = placement[3];
-        const doubleSided = shape >= 12 && shape <= 21;
+    function* sceneModels() {
+        for (const [index, placement] of locations.entries()) {
+            if (onlyPlacement !== null ? index !== onlyPlacement : !belongsToGroup(placement)) continue;
+            const model = sharedPlacements.get(index) ?? preparePlacement(placement);
+            yield {...model, index, placement, doubleSided: placement[3] >= 12 && placement[3] <= 21};
+        }
+    }
+
+    function addSceneModel(model, index, {vertices, translucentVertices, animatedLocations, translucentLocations}) {
+        const {parts, type, animated, doubleSided} = model;
         const opaqueStart = vertices.length;
         const translucentStart = translucentVertices.length;
         const translucentFaces = [];
-        for (const { mesh, restMesh, points, restPoints, mirrored, lighting, contouredY, hidden } of parts) {
+        for (const { mesh, restMesh, points, restPoints, mirrored, lights, contouredY, hidden } of parts) {
             // TSPS ModelData.mirror swaps the first and third face indices after reflecting Z.
             const vertexOrder = mirrored ? [2, 1, 0] : [0, 1, 2];
             for (let i = 0; i < mesh.faces.length; i += 4) {
@@ -336,7 +347,7 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null,
                 for (let corner = 0; corner < 3; corner++) {
                     const vertex = vertexOrder[corner];
                     const index = face[vertex];
-                    const light = lighting(i / 4, index / 3);
+                    const light = lights.light(i / 4, index / 3);
                     const textureShade = clampModelLight(light) / 128;
                     const litHsl = adjustHslLight(packed, light);
                     // A negative red component marks packed HSL in the existing colour slot.
@@ -372,19 +383,14 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null,
             translucentLocations.push({ start: translucentStart, count, center: center.map(sum => sum * 9 / count) });
         }
     }
-    const opaqueEnd = vertices.length;
-    const geometry = new Float32Array(opaqueEnd + translucentVertices.length);
-    geometry.set(vertices);
-    geometry.set(translucentVertices, opaqueEnd);
-    const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
-    for (let vertex = 0; vertex < geometry.length; vertex += 9) {
-        for (let axis = 0; axis < 3; axis++) {
-            const value = geometry[vertex + axis];
-            min[axis] = Math.min(min[axis], value);
-            max[axis] = Math.max(max[axis], value);
-        }
+    if (packByChunk) {
+        yield* packByChunk(buffer, sceneModels(), addSceneModel);
+    } else {
+        const output = {vertices, translucentVertices, animatedLocations, translucentLocations};
+        for (const model of sceneModels()) addSceneModel(model, model.index, output);
     }
-    return { geometry, terrainEnd, opaqueEnd, staticLocRanges, translucentLocations, animatedLocations, bounds: geometry.length ? { min, max } : null };
+    const packed = buffer.packScenery(vertices, translucentVertices, animatedLocations, translucentLocations);
+    return {...packed, terrainEnd, staticLocRanges, translucentLocations, animatedLocations};
 }
 
 const actorLights = new WeakMap();

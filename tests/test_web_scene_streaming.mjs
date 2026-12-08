@@ -148,3 +148,29 @@ test("cancelling a queued map never dispatches it to a busy worker", async () =>
     assert.deepEqual(calls, [1]);
     pool.terminate();
 });
+
+test("ordinary loc-only builds stay on the first worker while other builds can use the pool", async () => {
+    const jobs = [];
+    const pool = new RenderDataWorkerPool(2, new AbortController().signal, () => {
+        const worker = {};
+        worker.request = (_operation, payload) => {
+            const job = Promise.withResolvers();
+            jobs.push({worker, input: payload.input, resolve: job.resolve});
+            return job.promise;
+        };
+        worker.dispose = () => {};
+        return worker;
+    });
+    const busy = pool.queueLoad("terrain", {});
+    const refresh = pool.queueLoad("terrain", {locUpdate: "loc"});
+    assert.equal(jobs.length, 1);
+    const instance = pool.queueLoad("terrain", {locUpdate: "loc", instance: true});
+    assert.notEqual(jobs[0].worker, jobs[1].worker);
+    jobs[0].resolve();
+    jobs[1].resolve();
+    await Promise.all([busy, instance]);
+    assert.equal(jobs[2].worker, jobs[0].worker);
+    jobs[2].resolve();
+    await refresh;
+    pool.terminate();
+});

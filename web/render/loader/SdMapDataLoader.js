@@ -1,7 +1,10 @@
 import { VarManager } from "../../rs/config/vartype/VarManager.js";
 import { EXCLUDED_SEQUENCES } from "../../game/plugins/animationsmoothing/exclusions.js";
+import { ModelHashBuffer, getMeshSignature, getModelSignature } from "../buffer/ModelHashBuffer.js";
+import { SceneChunkCache } from "./SceneChunkCache.js";
 import { SceneBuffer, indexTerrain } from "../buffer/SceneBuffer.js";
-import { makeGeometry, squareHeight } from "../../scene_geometry.js";
+import { finishBuild } from "../../common/utils/BuildSteps.js";
+import { makeGeometry, makeGeometrySteps, squareHeight } from "../../scene_geometry.js";
 import { NULL_DRAW_RANGE } from "../DrawRange.js";
 import { isRoofLocModelType, isDoorLocType } from "../loc/SceneLocs.js";
 import { LocEntity } from "../../rs/scene/entity/LocEntity.js";
@@ -388,14 +391,71 @@ export function applySquareLocs(scene, locs) {
         textureScrolls: {...scene.textureScrolls, ...locs.textureScrolls}};
 }
 
+/**
+ * Like TSPS, pack in 8x8 chunks after scene models have their final lighting.
+ * One square keeps only the fragments from its latest loc-only build.
+ */
+export function* addSceneModelsByChunk(hashBuffer, sceneBuffer, sceneModels, addSceneModel, layers, cache, squareId, signal) {
+    const textureSlots = JSON.stringify([...layers]);
+    const byChunk = new Map();
+    for (const model of sceneModels) {
+        const key = (Math.floor(model.sceneX / 1024) + 16) * 64 + Math.floor(model.sceneZ / 1024) + 16;
+        if (!byChunk.has(key)) byChunk.set(key, []);
+        byChunk.get(key).push(model);
+    }
+
+    const meshSignatures = new Map();
+    const previous = cache.chunksOf(squareId);
+    const next = new Map();
+    for (const [key, models] of byChunk) {
+        yield;
+        signal?.throwIfAborted();
+        const parts = [textureSlots];
+        for (const model of models) {
+            const {type, placement, sceneX, sceneZ, animated, doubleSided} = model;
+            parts.push(JSON.stringify([placement, sceneX, sceneZ, animated, doubleSided, type.recolor, type.retexture]));
+            for (const part of model.parts) {
+                let meshSignature = meshSignatures.get(part.mesh);
+                if (meshSignature === undefined) {
+                    meshSignature = getMeshSignature(hashBuffer, part.mesh);
+                    meshSignatures.set(part.mesh, meshSignature);
+                }
+                parts.push(`${meshSignature},${getModelSignature(hashBuffer, part)}`);
+            }
+        }
+        const signature = parts.join(";");
+        const stored = previous?.get(key);
+        let fragment = stored?.signature === signature ? stored.fragment : undefined;
+        if (!fragment) {
+            const output = {vertices: [], translucentVertices: [], animatedLocations: [], translucentLocations: []};
+            models.forEach((model, index) => addSceneModel(model, index, output));
+            fragment = SceneBuffer.toFragment(output);
+        }
+        next.set(key, {signature, fragment});
+        sceneBuffer.appendFragment(fragment, models.map(model => model.index));
+    }
+    cache.store(squareId, next);
+}
+
 export class SdMapDataLoader {
-    buildGeometry({scene, level, layers, heights, scrollingLayers, locUpdate}) {
+    sceneChunkCache = new SceneChunkCache();
+    modelHashBuf = new ModelHashBuffer();
+
+    buildGeometry(input, signal) {
+        return finishBuild(this.buildGeometrySteps(input, signal));
+    }
+
+    *buildGeometrySteps({scene, level, layers, heights, scrollingLayers, locUpdate, instance}, signal) {
         const [x, z] = scene.square.map(value => value * MAP_SQUARE_SIZE);
         const height = (u, v, mapLevel = level) => squareHeight(heights, mapLevel, x + u, z + v, scene);
         const result = buildTileLocData(scene);
+        const packByChunk = locUpdate === "loc" && !instance
+            ? (buffer, models, addModel) => addSceneModelsByChunk(this.modelHashBuf, buffer, models, addModel, layers,
+                this.sceneChunkCache, getMapSquareId(...scene.square), signal)
+            : undefined;
         if (locUpdate !== "door") {
-            Object.assign(result, makeGeometry(scene, level, layers, height, null, null, undefined, false,
-                {includeTerrain: !locUpdate, locGroup: "loc"}));
+            Object.assign(result, yield* makeGeometrySteps(scene, level, layers, height, null, null, undefined, false,
+                {includeTerrain: !locUpdate, locGroup: "loc", packByChunk}));
             result.scrollBounds = scrollingGeometryBounds(result.geometry.subarray(result.terrainEnd), scrollingLayers);
             if (!locUpdate) {
                 result.terrainBounds = result.bounds;

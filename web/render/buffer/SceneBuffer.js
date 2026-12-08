@@ -74,6 +74,20 @@ export function getModelFacesFiltered(model, transparentTextures, transparent) {
     return faces;
 }
 
+function geometryBounds(...ranges) {
+    const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
+    for (const range of ranges) {
+        for (let vertex = 0; vertex < range.length; vertex += 9) {
+            for (let axis = 0; axis < 3; axis++) {
+                const value = range[vertex + axis];
+                min[axis] = Math.min(min[axis], value);
+                max[axis] = Math.max(max[axis], value);
+            }
+        }
+    }
+    return min[0] === Infinity ? null : {min, max};
+}
+
 // Keep the native corner attributes with each span until instance vertex packing.
 export class SceneBuffer {
     // Shape-10 native locs already carry their orientation and per-corner lighting.
@@ -124,6 +138,51 @@ export class SceneBuffer {
         this.indices = [];
         this.models = [];
         this.vertexCount = 0;
+    }
+
+    static toFragment({vertices, translucentVertices, animatedLocations, translucentLocations}) {
+        const opaque = Float32Array.from(vertices);
+        const alpha = Float32Array.from(translucentVertices);
+        return {opaque, alpha, animatedLocations, translucentLocations,
+            bounds: geometryBounds(opaque, alpha), byteLength: opaque.byteLength + alpha.byteLength};
+    }
+
+    appendFragment(fragment, placementIndices) {
+        (this.sceneryFragments ??= []).push({fragment, placementIndices});
+    }
+
+    packScenery(vertices, translucentVertices, animatedLocations, translucentLocations) {
+        const fragments = this.sceneryFragments ?? [];
+        const opaqueEnd = fragments.reduce((end, {fragment}) => end + fragment.opaque.length, vertices.length);
+        const alphaLength = fragments.reduce((end, {fragment}) => end + fragment.alpha.length, translucentVertices.length);
+        // The upload owns its buffer. Transferring it must not detach cached fragments.
+        const geometry = new Float32Array(opaqueEnd + alphaLength);
+        geometry.set(vertices);
+        geometry.set(translucentVertices, opaqueEnd);
+        let bounds = geometryBounds(geometry.subarray(0, vertices.length),
+            geometry.subarray(opaqueEnd, opaqueEnd + translucentVertices.length));
+        let opaqueStart = vertices.length, alphaStart = translucentVertices.length;
+        for (const {fragment, placementIndices} of fragments) {
+            geometry.set(fragment.opaque, opaqueStart);
+            geometry.set(fragment.alpha, opaqueEnd + alphaStart);
+            if (fragment.bounds) {
+                if (!bounds) bounds = {min: [...fragment.bounds.min], max: [...fragment.bounds.max]};
+                else for (let axis = 0; axis < 3; axis++) {
+                    bounds.min[axis] = Math.min(bounds.min[axis], fragment.bounds.min[axis]);
+                    bounds.max[axis] = Math.max(bounds.max[axis], fragment.bounds.max[axis]);
+                }
+            }
+            for (const range of fragment.animatedLocations) {
+                animatedLocations.push({...range, index: placementIndices[range.index],
+                    opaqueStart: range.opaqueStart + opaqueStart, translucentStart: range.translucentStart + alphaStart});
+            }
+            for (const range of fragment.translucentLocations) {
+                translucentLocations.push({...range, start: range.start + alphaStart});
+            }
+            opaqueStart += fragment.opaque.length;
+            alphaStart += fragment.alpha.length;
+        }
+        return {geometry, opaqueEnd, bounds};
     }
 
     addTerrain(scene, level, layers, height, vertices, cornerSamplers) {

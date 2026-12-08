@@ -98,7 +98,9 @@ export class RenderDataWorkerPool {
         if (this.disposed) return;
         for (const descriptor of this.workers) {
             if (descriptor.pending || this.npcPoseWorkers.has(descriptor)) continue;
-            const i = this.queue.findIndex(job => {
+            const pinned = this.queue.findIndex(job => job.worker === descriptor);
+            const i = pinned >= 0 ? pinned : this.queue.findIndex(job => {
+                if (job.worker) return false;
                 const owner = this.actors.get(job.actor);
                 return !owner || owner === descriptor;
             });
@@ -121,8 +123,11 @@ export class RenderDataWorkerPool {
         if (this.disposed || signal?.aborted)
             return Promise.reject(signal?.reason ?? new DOMException("Scene closed", "AbortError"));
         const actor = loader === "forget-actor" ? input : input?.actor;
+        // The first worker owns the last packed fragments for ordinary loc-only rebuilds.
+        const worker = loader === "terrain" && input?.locUpdate === "loc" && !input.instance
+            ? this.workers[0] : undefined;
         return new Promise((resolve, reject) => {
-            const job = { loader, input, actor, signal, resolve, reject };
+            const job = { loader, input, actor, worker, signal, resolve, reject };
             job.cancel = () => {
                 this.queue.splice(this.queue.indexOf(job), 1);
                 reject(signal.reason);

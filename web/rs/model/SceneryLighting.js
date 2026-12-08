@@ -49,8 +49,11 @@ export function sceneryModelLights(mesh, points, mirrored, ambient = 0, contrast
 
     const merged = shared ? projected.slice() : projected;
     const mergedCounts = shared ? counts.slice() : counts;
+    const vertexLight = vertex => base + (merged[vertex] / (intensity * mergedCounts[vertex]) | 0);
     return {
         counts,
+        faceLights,
+        vertexLight,
         add(index, other, otherIndex) {
             merged[index] += other.projected[otherIndex];
             mergedCounts[index] += other.counts[otherIndex];
@@ -58,7 +61,7 @@ export function sceneryModelLights(mesh, points, mirrored, ambient = 0, contrast
         projected,
         light(face, vertex) {
             if (mesh.flatFaces?.[face]) return faceLights[face];
-            return base + (merged[vertex] / (intensity * mergedCounts[vertex]) | 0);
+            return vertexLight(vertex);
         },
     };
 }

@@ -657,7 +657,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             }
         }
         const build = squareBuildInput(key, scene, instance, locSourceUpdate);
-        const {result} = queueLoadMap(worker, {...build, locUpdate, locSourceUpdate, npcTypes: [],
+        const {result} = queueLoadMap(worker, {...build, locUpdate, locSourceUpdate, instance: !!instance, npcTypes: [],
             residentAnimations: new Set(square.sceneryAnimations.map(track => track.geometryKey))}, signal);
         const data = await result;
         if (!current()) return;

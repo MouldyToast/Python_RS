@@ -1,3 +1,4 @@
+import { BuildSteps } from "../../common/utils/BuildSteps.js";
 import { scenerySequence } from "../../rs/scene/LocPacketAnimation.js";
 import { wallDecorationOffset } from "../../rs/scene/WallDecorationOffset.js";
 import { TILE_FLAG_BRIDGE } from "../scene/TileRenderFlags.js";
@@ -305,6 +306,7 @@ function initWorker(cache, instances, textureIds, configGroups, fetchGroup) {
     npcPoses.dispose();
     npcPoses = new NpcPoseJob(workerState);
     sceneryTracks.clear();
+    mapDataLoader.sceneChunkCache.clear();
     npcInstances = instances;
     workerState.modelIndex = cache?.[7];
     const factory = cache && new Dat2CacheLoaderFactory(cache, configGroups, fetchGroup);
@@ -397,7 +399,8 @@ export const renderDataWorker = {
             }
             signal.throwIfAborted();
             const meshMiss = !result;
-            result ??= await runWithSparseRetry(workerState, () => mapDataLoader.buildGeometry(payload), signal);
+            result ??= await runWithSparseRetry(workerState,
+                () => new BuildSteps(signal).run(mapDataLoader.buildGeometrySteps(payload, signal)), signal);
             const heightMapMiss = heightMapSquares && !result.heightMapTextureData;
             if (heightMapMiss) result.heightMapTextureData = mapDataLoader.buildHeightMapTexture(payload);
             if (key && (meshMiss || (source && heightMapMiss))) {
