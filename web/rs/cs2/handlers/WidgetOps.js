@@ -11,6 +11,27 @@ function setTargetWidget(ctx, intOp, widget) {
 
 const getWidgetFromStack = ctx => ctx.widgetManager.getWidgetByUid(ctx.popInt());
 
+function popValueByScriptVarType(ctx, type) {
+    if (type === -1) return null;
+    if (type === 0) return ctx.popInt();
+    if (type === 2) return ctx.popString();
+    throw new Error("Invalid component parameter type");
+}
+
+function getWidgetParamValue(ctx, widget, paramId) {
+    const param = ctx.paramTypeLoader?.load(paramId);
+    return widget.params?.get(paramId) ?? (param?.isString() ? param.defaultString ?? "" : param?.defaultInt ?? 0);
+}
+
+function allDynamicChildren(widget, children = []) {
+    for (const child of widget?.children ?? []) {
+        if (!child) continue;
+        children.push(child);
+        allDynamicChildren(child, children);
+    }
+    return children;
+}
+
 function setPosition(ctx, widget) {
     const [rawX, rawY, xPositionMode, yPositionMode] = ctx.takeInts(4);
     if (widget && (widget.rawX !== rawX || widget.rawY !== rawY ||
@@ -51,6 +72,17 @@ function findNestedDynamicChild(widget, childIndex) {
 }
 
 export function registerWidgetOps(handlers) {
+    handlers.set(Opcodes.IF_FIND_CHILD, (ctx, intOp) => {
+        const value2Type = ctx.popInt(), value1Type = ctx.popInt();
+        const value2 = popValueByScriptVarType(ctx, value2Type), param2 = ctx.popInt();
+        const value1 = popValueByScriptVarType(ctx, value1Type), param1 = ctx.popInt();
+        const parent = getWidgetFromStack(ctx);
+        const children = allDynamicChildren(parent).sort((a, b) => a.childIndex - b.childIndex);
+        const found = children.find(child => (param1 < 0 || getWidgetParamValue(ctx, child, param1) === value1) &&
+            (param2 < 0 || getWidgetParamValue(ctx, child, param2) === value2));
+        if (found) setTargetWidget(ctx, intOp, found);
+        ctx.pushInt(found ? 1 : 0);
+    });
     handlers.set(Opcodes.CC_SETCOLOUR, (ctx, intOp) => setWidgetColor(ctx, getTargetWidget(ctx, intOp)));
     handlers.set(Opcodes.IF_SETCOLOUR, ctx => setWidgetColor(ctx, getWidgetFromStack(ctx)));
     handlers.set(Opcodes.CC_SETFILL, (ctx, intOp) => {

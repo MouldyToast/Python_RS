@@ -200,6 +200,10 @@ canvas.addEventListener("click", (event) => {
     if (tile) connection.send(JSON.stringify({ type: "walk", ...tile, ctrl: event.ctrlKey }));
 });
 
+session.addEventListener("keydown", event => {
+    if (!session.hidden && !welcomePending && !welcomeShown && worldReady) osrsClient.handleSidePanelHotkey(event);
+});
+
 function startLogin(credentials, remember) {
     osrsClient.soundEffectSystem?.unlock();
     if (connection) return;

@@ -55,6 +55,7 @@ class CombatOptionsTests(TestCase):
                 page.goto(f"http://127.0.0.1:{port}/")
                 result = page.evaluate("""async packets => {
                     const { OsrsClient } = await import("/game/OsrsClient.js");
+                    const { WidgetActionRouter } = await import("/game/widgets/WidgetActionRouter.js");
                     const manifest = await (await fetch("/scene/manifest.json")).json();
                     const client = new OsrsClient();
                     await client.initCache(manifest, {initCache() {}, queueLoad() {}});
@@ -62,6 +63,10 @@ class CombatOptionsTests(TestCase):
                     manager.resize(1000, 640);
                     const send = key => client.applyServerPacket(packets[key], performance.now(), 1);
                     const widget = child => manager.getWidgetByUid((593 << 16) | child);
+                    const pane = (161 << 16) | 76;
+                    const stone = manager.getWidgetByUid.bind(manager, (161 << 16) | 59);
+                    const active = () => [client.cs2Vm.varManager.getVarcInt(171),
+                        manager.isEffectivelyHidden(pane), stone().spriteId, stone().actions[0]];
                     const read = () => [
                         widget(3).text,
                         [6, 10, 14, 18].flatMap(id => widget(id).hidden ? [] : [widget(id + 3).text]),
@@ -69,13 +74,27 @@ class CombatOptionsTests(TestCase):
                     ];
                     await Promise.all([send("root"), send("mount")]);
                     client.stopClientTickLoop();
+                    const tabs = [active()];
+                    const router = new WidgetActionRouter(client, () => undefined);
+                    const clickTab = () => router.handleWidgetAction(stone(), 1);
+                    await clickTab();
+                    tabs.push(active());
+                    await clickTab();
+                    tabs.push(active());
                     const states = [read()];
                     const transmit = () => client.widgetTransmitProcessor.processWidgetTransmits();
                     await Promise.all([send("scimitar"), send("swordCategory")]);
                     await transmit();
                     states.push(read());
+                    client.handleSidePanelHotkey({key: "Escape", preventDefault() {}});
+                    await client.widgetPacketQueue;
+                    tabs.push(active());
                     await Promise.all([send("shortbow"), send("bowCategory"), send("stat")]);
                     await transmit();
+                    const hiddenState = read();
+                    await clickTab();
+                    await transmit();
+                    tabs.push(active());
                     states.push(read());
                     await send("retaliateOff");
                     await transmit();
@@ -87,6 +106,8 @@ class CombatOptionsTests(TestCase):
                     await send("close");
                     return {
                         states,
+                        tabs,
+                        hiddenState,
                         stat: client.widgetStats.get(0),
                         closed: !widget(3) && !manager.interfaceParents.has((161 << 16) | 76),
                     };
@@ -109,5 +130,13 @@ class CombatOptionsTests(TestCase):
             ["Shortbow", ["Accurate", "Rapid", "Longrange"], "Auto Retaliate<br>(On)"],
             ["Shortbow", ["Accurate", "Rapid", "Longrange"], "Auto Retaliate<br>(Off)"],
         ])
+        self.assertEqual(result["tabs"], [
+            [3, True, -1, "Combat Options"],
+            [0, False, 1026, "Combat Options"],
+            [0, False, 1026, "Combat Options"],
+            [3, True, -1, "Combat Options"],
+            [0, False, 1026, "Combat Options"],
+        ])
+        self.assertEqual(result["hiddenState"], result["states"][1])
         self.assertEqual(result["stat"], {"id": 0, "xp": 1154, "level": 15, "baseLevel": 10, "invisibleBoost": 3})
         self.assertTrue(result["closed"])

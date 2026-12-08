@@ -7,6 +7,11 @@ export class WidgetTransmitProcessor {
     }
 
     clear() {
+        this.pendingByGroup = new WeakMap();
+        this.clearChanges();
+    }
+
+    clearChanges() {
         this.changedVarps = [];
         this.overflow = false;
         this.changedInventories = new Set();
@@ -31,18 +36,32 @@ export class WidgetTransmitProcessor {
         const root = this.widgetManager.root;
         if (!root?.initialized) return;
         const {changedVarps, overflow, changedInventories, changedStats} = this;
-        this.clear();
+        this.clearChanges();
         const visible = widget => !this.widgetManager.isEffectivelyHidden(widget.uid);
         const intersects = (triggers, values) => !triggers?.length || triggers.some(id => values.has(id));
-        const changed = new Set(changedVarps);
+        const hosts = new Map([...this.widgetManager.interfaceParents].map(([uid, parent]) => [parent.group, uid]));
         for (const group of this.widgetManager.groups.values()) {
             if (this.widgetManager.root !== root) return;
-            if (changed.size) await this.runListeners(group, "onVarTransmit", widget =>
-                visible(widget) && (overflow || intersects(widget.varTransmitTriggers, changed)));
-            if (changedInventories.size) await this.runListeners(group, "onInvTransmit", widget =>
-                visible(widget) && intersects(widget.invTransmitTriggers, changedInventories));
-            if (changedStats.size) await this.runListeners(group, "onStatTransmit", widget =>
-                visible(widget) && intersects(widget.statTransmitTriggers, changedStats));
+            const pending = this.pendingByGroup.get(group);
+            if (!pending && !changedVarps.length && !changedInventories.size && !changedStats.size) continue;
+            const varps = new Set([...(pending?.varps ?? []), ...changedVarps]);
+            const inventories = new Set([...(pending?.inventories ?? []), ...changedInventories]);
+            const stats = new Set([...(pending?.stats ?? []), ...changedStats]);
+            const varpCount = overflow ? 33 : Math.min(33, (pending?.varpCount ?? 0) + changedVarps.length);
+            const refreshVarps = varpCount > 32;
+            const host = hosts.get(group.groupId);
+            // TSPS leaves a hidden mount's transmit cursors untouched until it is visible.
+            if (host !== undefined && this.widgetManager.isEffectivelyHidden(host)) {
+                this.pendingByGroup.set(group, {varps: refreshVarps ? new Set() : varps, inventories, stats, varpCount});
+                continue;
+            }
+            this.pendingByGroup.delete(group);
+            if (varps.size || refreshVarps) await this.runListeners(group, "onVarTransmit", widget =>
+                visible(widget) && (refreshVarps || intersects(widget.varTransmitTriggers, varps)));
+            if (inventories.size) await this.runListeners(group, "onInvTransmit", widget =>
+                visible(widget) && intersects(widget.invTransmitTriggers, inventories));
+            if (stats.size) await this.runListeners(group, "onStatTransmit", widget =>
+                visible(widget) && intersects(widget.statTransmitTriggers, stats));
         }
     }
 

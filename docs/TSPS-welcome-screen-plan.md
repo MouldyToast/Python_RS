@@ -43,4 +43,6 @@ The widget port covers the IF3 draw types used by the welcome group. Widget mode
 
 The resizable root 161 also mounts Combat Options (group 593) at component 76 when the gameframe opens. The port follows TSPS `WidgetManager.openSubInterface`, `WidgetTransmitProcessor` and `WidgetActionRouter`. Cache scripts 7592, 7593 and 7603 read worn inventory 94 and DB table 78 to determine the weapon name, stance labels and icons. Stance and auto-retaliate operations use the existing revision-243 `IF_BUTTONX` path. `tests/test_web_combat_options.py` verifies the mount, unarmed and equipped styles, live inventory and varp updates, and close with cache 2777.
 
-Gameframe tab selection, other root layouts, the shared tooltip display, combat-level display, special attack and autocast remain open.
+For root 161, Combat Options uses cache stone 161:59 and icon 161:66. The Combat Options portion of script 901 installs the button's onOp using name enum 1141. Scripts 912 and 914 use display enum 1130 to enable and select the tab. As in TSPS `OsrsClient.switchToTab`, Escape selects Inventory, and clicking the selected Combat Options tab again keeps it open in this layout. Reopening the pane processes inventory and varp changes received while it was hidden.
+
+The Inventory panel, other tabs and root layouts, the shared tooltip display, combat-level display, special attack and autocast remain open.

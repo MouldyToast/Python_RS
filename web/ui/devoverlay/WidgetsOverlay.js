@@ -1,9 +1,10 @@
 // Widget overlay lifecycle adapted from TSPS. See web/LICENSE-cache-model-reader.
 import { renderWidgetTreeGL } from "../../widgets/gl/widgetsGl/renderWidgetTree.js";
-import { COMBAT_OPTIONS_GROUP_ID, WELCOME_SCREEN_GROUP_ID } from "../../game/OsrsClient.js";
+import { COMBAT_OPTIONS_GROUP_ID, COMBAT_OPTIONS_STONE, WELCOME_SCREEN_GROUP_ID } from "../../game/OsrsClient.js";
 
 // Cache 2777 toplevel_osrs_stretch:side_background.
 const SIDE_BACKGROUND = (161 << 16) | 38;
+const COMBAT_OPTIONS_ICON = (161 << 16) | 66;
 
 export class WidgetsOverlay {
     constructor(canvas, renderer, textures, models, client) {
@@ -48,18 +49,37 @@ export class WidgetsOverlay {
             objTypeLoader: this.client.cs2Types?.objTypeLoader, clip: {x0: 0, y0: 0, x1: width, y1: height}};
         if (manager.rootInterface === WELCOME_SCREEN_GROUP_ID) {
             this.canvas.style.clipPath = "";
+            delete this.canvas.dataset.mountedGroup;
+            delete this.canvas.dataset.activeGroup;
             for (const root of manager.getAllGroupRoots(manager.rootInterface)) renderWidgetTreeGL(this.renderer, root, options);
         } else {
             const mount = [...manager.interfaceParents].find(([, parent]) => parent.group === COMBAT_OPTIONS_GROUP_ID);
-            const background = manager.getWidgetByUid(SIDE_BACKGROUND);
-            if (!mount || !background) return;
-            const panel = manager.getWidgetByUid(mount[0]);
-            const origin = manager.getWidgetOffset(background);
-            const x = origin.x + background.x, y = origin.y + background.y;
-            this.canvas.style.clipPath = `inset(${y}px ${width - x - background.width}px ${height - y - background.height}px ${x}px)`;
-            renderWidgetTreeGL(this.renderer, background, {...options, origin});
-            renderWidgetTreeGL(this.renderer, panel, {...options, origin: manager.getWidgetOffset(panel)});
-            this.canvas.dataset.mountedGroup = String(mount[1].group);
+            const paths = [];
+            const draw = (uid, pointerRegion) => {
+                const widget = manager.getWidgetByUid(uid);
+                if (!widget || manager.isEffectivelyHidden(uid)) return;
+                const origin = manager.getWidgetOffset(widget);
+                renderWidgetTreeGL(this.renderer, widget, {...options, origin});
+                if (pointerRegion) {
+                    const x = origin.x + widget.x, y = origin.y + widget.y;
+                    paths.push(`M${x} ${y}h${widget.width}v${widget.height}h-${widget.width}z`);
+                }
+            };
+            if (mount) {
+                const active = !manager.isEffectivelyHidden(mount[0]);
+                if (active) draw(SIDE_BACKGROUND, true);
+                draw(COMBAT_OPTIONS_STONE, true);
+                draw(COMBAT_OPTIONS_ICON, false);
+                this.canvas.dataset.mountedGroup = String(mount[1].group);
+                if (active) {
+                    draw(mount[0], false);
+                    this.canvas.dataset.activeGroup = String(mount[1].group);
+                } else {
+                    delete this.canvas.dataset.activeGroup;
+                }
+            }
+            // Keep the unused world area interactive when only the tab button is visible.
+            this.canvas.style.clipPath = paths.length ? `path("${paths.join(" ")}")` : "inset(100%)";
         }
         this.hitRects = hitRects;
         this.canvas.dataset.root = String(manager.rootInterface);

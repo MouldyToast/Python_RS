@@ -15,6 +15,7 @@ export class WidgetManager {
         this.root = undefined;
         this.interfaceParents = new Map();
         this.groups = new Map();
+        this.lookupGroups = new Map();
         this.widgetFlagsOverrides = new Map();
         this.nextDynamicId = 0xffff;
         this.layoutDirty = false;
@@ -27,6 +28,7 @@ export class WidgetManager {
         this.root = undefined;
         this.interfaceParents.clear();
         this.groups.clear();
+        this.lookupGroups.clear();
         this.widgetFlagsOverrides.clear();
         this.nextDynamicId = 0xffff;
         const instance = await this.loadGroupInstance(groupId, runOnLoad);
@@ -81,7 +83,15 @@ export class WidgetManager {
     }
 
     getWidgetByUid(uid) {
-        return this.groups.get(uid >>> 16)?.widgets.get(uid);
+        const groupId = uid >>> 16;
+        return (this.groups.get(groupId) ?? this.lookupGroups.get(groupId))?.widgets.get(uid);
+    }
+
+    async loadGroupForCs2Lookup(groupId) {
+        if (this.groups.has(groupId) || this.lookupGroups.has(groupId)) return;
+        const request = this.rootRequest;
+        const group = await this.loadGroupInstance(groupId, false);
+        if (request === this.rootRequest && group) this.lookupGroups.set(groupId, group);
     }
 
     setWidgetFlagsByKey(id, childIndex, flags, opMask) {

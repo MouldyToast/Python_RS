@@ -25,7 +25,7 @@ import { SoundEffectSystem } from "./audio/SoundEffectSystem.js";
 import { ClientScriptLoader } from "./cs2/ClientScriptLoader.js";
 import { WidgetLoader } from "../widgets/WidgetLoader.js";
 import { WidgetManager } from "../widgets/WidgetManager.js";
-import { Cs2Vm } from "../rs/cs2/Cs2Vm.js";
+import { Cs2Vm, ScriptArgMagic } from "../rs/cs2/Cs2Vm.js";
 import { VarManager } from "../rs/config/vartype/VarManager.js";
 import { WidgetTransmitProcessor } from "./widgets/WidgetTransmitProcessor.js";
 import { BitmapFont, decodeFontMetrics } from "../rs/font/BitmapFont.js";
@@ -36,6 +36,15 @@ const spawnDirection = [6, 5, 3, 0, 1, 2, 4, 7];
 export const WELCOME_SCREEN_GROUP_ID = 378;
 export const COMBAT_OPTIONS_GROUP_ID = 593;
 const RESIZABLE_GAMEFRAME_GROUP_ID = 161;
+const DEFAULT_DISPLAY_ENUM = 1130;
+const VARC_ACTIVE_TAB = 171;
+const TAB_SWITCH_SCRIPT = 914;
+const TAB_OPEN_SCRIPT = 71;
+const SIDE_BUTTONS_ENABLE_SCRIPT = 912;
+const INVENTORY_TAB = 3;
+const VARBIT_HOTKEY_CANNOT_CLOSE_SIDEPANEL = 4611;
+const COMBAT_OPTIONS_TAB = 0;
+export const COMBAT_OPTIONS_STONE = (RESIZABLE_GAMEFRAME_GROUP_ID << 16) | 59;
 const WELCOME_BANNER_SCRIPT = 1207;
 const CLIENT_TICK_MS = 20;
 
@@ -226,6 +235,37 @@ export class OsrsClient {
         return true;
     }
 
+    switchToTab(tab, closesOpenTab = true) {
+        return closesOpenTab
+            ? this.runClientScript(TAB_SWITCH_SCRIPT, [1, DEFAULT_DISPLAY_ENUM, tab])
+            : this.runClientScript(TAB_OPEN_SCRIPT, [DEFAULT_DISPLAY_ENUM, tab, 0, 0]);
+    }
+
+    handleSidePanelHotkey(event) {
+        if (event.key !== "Escape" || event.repeat || !this.widgetManager.groups.has(COMBAT_OPTIONS_GROUP_ID)) return;
+        const keepsPanelOpen = this.cs2Vm.varManager.getVarbit(VARBIT_HOTKEY_CANNOT_CLOSE_SIDEPANEL) === 1;
+        event.preventDefault();
+        void this.enqueueWidgetWork(() => this.switchToTab(INVENTORY_TAB, !keepsPanelOpen)).catch(() => {});
+    }
+
+    async initializeSideButtons(root) {
+        const manager = this.widgetManager;
+        const stone = manager.getWidgetByUid(COMBAT_OPTIONS_STONE);
+        // Script 916 installs a listener on osm_hotkeys:universe even in the desktop frame.
+        await manager.loadGroupForCs2Lookup(892);
+        if (manager.root !== root) return;
+        const varManager = this.cs2Vm.varManager;
+        if (!stone.onOp) {
+            if (varManager.getVarcInt(VARC_ACTIVE_TAB) <= 0) varManager.setVarcInt(VARC_ACTIVE_TAB, INVENTORY_TAB);
+            const label = this.cs2Types.enumTypeLoader.load(1141);
+            // The Combat Options slice of cache script 901's side-button loop.
+            stone.actions[0] = label.stringValues[label.keys.indexOf(COMBAT_OPTIONS_TAB)];
+            stone.onOp = [TAB_SWITCH_SCRIPT, ScriptArgMagic.OP_INDEX, DEFAULT_DISPLAY_ENUM, COMBAT_OPTIONS_TAB];
+        }
+        await this.runClientScript(SIDE_BUTTONS_ENABLE_SCRIPT, [DEFAULT_DISPLAY_ENUM]);
+        await this.switchToTab(varManager.getVarcInt(VARC_ACTIVE_TAB), false);
+    }
+
     enqueueWidgetWork(work) {
         const session = this.cs2Session;
         const pending = this.widgetPacketQueue.then(async () => {
@@ -269,11 +309,9 @@ export class OsrsClient {
         }
         if (payload.action === "open_sub") {
             if (manager.rootInterface === RESIZABLE_GAMEFRAME_GROUP_ID && payload.groupId === COMBAT_OPTIONS_GROUP_ID) {
-                const host = manager.getWidgetByUid(payload.targetUid);
-                // This port shows the Combat Options host before the tab selector is available.
-                if (host) host.hidden = host.isHidden = false;
                 const group = await manager.openSubInterface(payload.targetUid, payload.groupId, payload.mode);
                 if (group && manager.groups.get(group.groupId) === group) {
+                    await this.initializeSideButtons(manager.root);
                     await this.widgetTransmitProcessor.triggerInitialVarTransmitForGroup(group.groupId);
                     if (manager.groups.get(group.groupId) === group) this.startClientTickLoop();
                 }
@@ -283,7 +321,9 @@ export class OsrsClient {
             return;
         }
         if (payload.action === "close_sub") {
+            const combat = manager.interfaceParents.get(payload.targetUid)?.group === COMBAT_OPTIONS_GROUP_ID;
             manager.closeSubInterface(payload.targetUid);
+            if (combat) await this.runClientScript(SIDE_BUTTONS_ENABLE_SCRIPT, [DEFAULT_DISPLAY_ENUM]);
             return;
         }
         if (payload.action === "run_script") {

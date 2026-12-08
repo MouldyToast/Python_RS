@@ -38,6 +38,7 @@ export const Opcodes = Object.freeze({
     CC_CREATESIBLING: 107,
     CC_FIND: 200,
     IF_FIND: 201,
+    IF_FIND_CHILD: 210,
     CC_SETPOSITION: 1000,
     CC_SETSIZE: 1001,
     CC_SETNOCLICKTHROUGH: 1005,
