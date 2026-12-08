@@ -1,3 +1,4 @@
+import { isDoorLocType } from "./render/loc/SceneLocs.js";
 import { getLocAnimationOverride, locOverridesBySlot } from "./rs/scene/LocOverride.js";
 import { scenerySequence } from "./rs/scene/LocPacketAnimation.js";
 import { compressPriority } from "./render/buffer/VertexBuffer.js";
@@ -88,16 +89,17 @@ export function sceneryOrientations(shape, angle) {
     }
 }
 
-export function makeGeometry(scene, level, layers, height, onlyPlacement = null, animationPoses = null, transparentTextures, vertexGround = false) {
+export function makeGeometry(scene, level, layers, height, onlyPlacement = null, animationPoses = null, transparentTextures,
+    vertexGround = false, {includeTerrain = true, locGroup = "all"} = {}) {
     const { locations } = scene.planes[level];
     const vertices = [];
     const cornerSamplers = new Map();
-    if (onlyPlacement === null) {
+    if (onlyPlacement === null && includeTerrain) {
         new SceneBuffer().addTerrain(scene, level, layers, height, vertices, cornerSamplers);
     }
     const terrainEnd = vertices.length;
     const staticLocRanges = [];
-    if (onlyPlacement === null) {
+    if (onlyPlacement === null && locGroup !== "door") {
         for (const {vertices: packed, ...placement} of scene.planes[level].staticLocs ?? []) {
             staticLocRanges.push({...placement, first: (vertices.length - terrainEnd) / 9, count: packed.length / 9});
             for (const value of packed) vertices.push(value);
@@ -106,6 +108,8 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null,
     const translucentVertices = [];
     const translucentLocations = [];
     const animatedLocations = [];
+    const belongsToGroup = ([id, , , , , , , , seqOverride]) => locGroup === "all" ||
+        (!(seqOverride >= 0) && isDoorLocType(scene.types[id])) === (locGroup === "door");
     const wallDisplacements = new Map();
     const diagonalWalls = new Map();
     for (const [id, x, z, shape, rotation, , baseId = id, mapLevel = level] of locations) {
@@ -253,7 +257,7 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null,
         }
 
         for (const [index, placement] of locations.entries()) {
-            if (sharesNormals(placement)) sharedPlacements.set(index, preparePlacement(placement, true));
+            if (belongsToGroup(placement) && sharesNormals(placement)) sharedPlacements.set(index, preparePlacement(placement, true));
         }
         if (sharedPlacements.size) {
             const neighbors = [...sharedPlacements.values()];
@@ -264,7 +268,7 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null,
                     // Visible placements already appear in the resolved list.
                     if (sceneryVisibleOnLevel(scene, level, mapLevel, x * 64 + z)) continue;
                     const placement = [id, x, z, shape, angle, models, id, mapLevel];
-                    if (sharesNormals(placement)) neighbors.push(preparePlacement(placement, true));
+                    if (belongsToGroup(placement) && sharesNormals(placement)) neighbors.push(preparePlacement(placement, true));
                 }
             }
             for (const border of scene.normalBorders ?? []) {
@@ -275,7 +279,7 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null,
     }
 
     for (const [index, placement] of locations.entries()) {
-        if (onlyPlacement !== null && index !== onlyPlacement) continue;
+        if (onlyPlacement !== null ? index !== onlyPlacement : !belongsToGroup(placement)) continue;
         const { parts, type, animated } = sharedPlacements.get(index) ?? preparePlacement(placement);
         // TSPS emits the underside of roof locs as a second winding.
         const shape = placement[3];
@@ -334,7 +338,7 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null,
         translucentFaces.sort((a, b) => a.priority - b.priority);
         for (const face of translucentFaces) translucentVertices.push(...face.vertices);
         const count = translucentVertices.length - translucentStart;
-        if (onlyPlacement === null && animated && (vertices.length > opaqueStart || count)) {
+        if (onlyPlacement === null && locGroup !== "door" && animated && (vertices.length > opaqueStart || count)) {
             animatedLocations.push({ index, opaqueStart, opaqueCount: vertices.length - opaqueStart,
                 translucentStart, translucentCount: count });
         }

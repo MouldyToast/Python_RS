@@ -104,7 +104,7 @@ export class LocType {
 
     squareType() {
         const nullable = id => id === -1 ? null : id;
-        return {name: this.name, interactive: this.isTargetable(), width: this.sizeX, length: this.sizeY, resize: this.resize ?? [128, 128, 128],
+        return {name: this.name, actions: this.actions, interactive: this.isTargetable(), width: this.sizeX, length: this.sizeY, resize: this.resize ?? [128, 128, 128],
             offset: this.offset ?? [0, 0, 0], recolor: Object.fromEntries(this.recolor ?? []),
             retexture: Object.fromEntries(this.retexture ?? []), mirror: !!this.isRotated,
             decorDisplacement: this.decorDisplacement ?? 16, contourGround: this.contourGroundType === 1,

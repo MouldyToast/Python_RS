@@ -1,3 +1,6 @@
+import { isDoorLoc } from "../loc/SceneLocs.js";
+import { scheduleLocReload } from "./locs2.js";
+
 // The renderer owns the dynamic placements and the cache slots they suppress.
 export function locKey(x, y, level, shape) {
     return `${x},${y},${level},${shape}`;
@@ -9,24 +12,24 @@ export function onLocAddChange(host, locId, tile, level, shape, rotation) {
     const existing = host.addedLocs.get(key);
     if (existing?.locId === locId && existing.rotation === rotation) return;
 
-    clearLocAnimation(host, x, y, level, shape, existing?.rotation ?? rotation);
+    const animation = clearLocAnimation(host, x, y, level, shape, existing?.rotation ?? rotation);
     const replacedRotations = Array.from(new Set([...(existing?.replacedRotations ?? []), rotation]));
     host.addedLocs.set(key, {x, y, level, shape, rotation, locId, replacedRotations});
-    scheduleLocGeometryUpdate(host, x, y);
+    const group = locGeometryGroup(host, locId);
+    const removedGroup = existing && locGeometryGroup(host, existing.locId);
+    scheduleLocGeometryUpdate(host, x, y, animation?.geometryGroup === "full" ||
+        (removedGroup && removedGroup !== group) ? "full" : group);
 }
 
-export function scheduleLocGeometryUpdate(host, x, y) {
+export function locGeometryGroup(host, id) {
+    const loader = host.osrsClient?.locTypeLoader;
+    const type = id === undefined ? undefined : loader?.load(id);
+    return type ? (isDoorLoc(type, host.osrsClient.varManager, loader) ? "door" : "loc") : "full";
+}
+
+export function scheduleLocGeometryUpdate(host, x, y, group) {
     host.locMapRevisions.set(`${x >> 6},${y >> 6}`, ++host.locRevision);
-    scheduleLocRefresh(host);
-}
-
-export function scheduleLocRefresh(host) {
-    if (host.locRefreshScheduled) return;
-    host.locRefreshScheduled = true;
-    queueMicrotask(() => {
-        host.locRefreshScheduled = false;
-        host.refreshLocGeometry?.();
-    });
+    scheduleLocReload(host, x, y, group);
 }
 
 export function getLocUpdates(host, mapX, mapY) {
@@ -42,7 +45,9 @@ export function clearLocAnimation(host, x, y, level, shape, rotation) {
     const key = `${locKey(x, y, level, shape)},${rotation}`;
     clearTimeout(host.locAnimTimers.get(key));
     host.locAnimTimers.delete(key);
+    const override = host.locAnimationOverrides.get(key);
     host.locAnimationOverrides.delete(key);
+    return override;
 }
 
 export function clearLocUpdates(host, zone) {
@@ -55,8 +60,8 @@ export function clearLocUpdates(host, zone) {
             if (store === host.locAnimationOverrides) {
                 clearTimeout(host.locAnimTimers.get(key));
                 host.locAnimTimers.delete(key);
-                scheduleLocRefresh(host);
-            } else scheduleLocGeometryUpdate(host, loc.x, loc.y);
+                scheduleLocReload(host, loc.x, loc.y, loc.geometryGroup);
+            } else scheduleLocGeometryUpdate(host, loc.x, loc.y, locGeometryGroup(host, loc.locId));
         }
     }
 }

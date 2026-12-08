@@ -77,6 +77,7 @@ export class MapManager {
         this.recentSquares = new Map(this.squares);
     }
 
+    pendingLocReloads = new Map();
     visibleMaps = [];
     visibleMapCount = 0;
     terrain = new Map();
@@ -188,6 +189,11 @@ export class MapManager {
         const failed = results.find(result => result.status === "rejected");
         if (failed) throw failed.reason;
         if (!current()) return;
+        for (const [key, source] of incoming) {
+            if ((source.locRevision ?? 0) === this.getLocRevision(key)) continue;
+            const refreshed = this.recentSquares.get(key);
+            if (refreshed?.locRevision === this.getLocRevision(key)) incoming.set(key, refreshed);
+        }
         this.gridTransitionPending = false;
         this.activeSquares = incoming;
         this.squares = incoming;
@@ -241,6 +247,8 @@ export class MapManager {
     }
 
     suspend() {
+        for (const {controller} of this.pendingLocReloads.values()) controller.abort();
+        this.pendingLocReloads.clear();
         this.gridRevision++;
         this.pendingWindow = undefined;
         this.windowKey = undefined;
@@ -265,6 +273,42 @@ export class MapManager {
         void this.prepareWindows();
     }
 
+    async reloadLocGeometry(key, request, getVersion, install, next) {
+        const square = this.terrain.get(key);
+        if (!square || !this.squares.has(key)) {
+            // An in-flight initial build may already have captured older loc data.
+            if (this.targetMapKeys.has(key) || this.windowKey === key) this.update(next, true);
+            return;
+        }
+
+        const previous = this.pendingLocReloads.get(key);
+        previous?.controller.abort();
+        const controller = new AbortController();
+        const group = previous && previous.group !== request.group ? "full" : request.group;
+        const pending = {controller, group};
+        this.pendingLocReloads.set(key, pending);
+        const signal = AbortSignal.any([controller.signal, this.signal]);
+        const current = () => !signal.aborted && !this.disposed && this.squares.has(key) &&
+            this.terrain.get(key) === square && getVersion(key) === request.revision;
+        try {
+            const resident = this.recentSquares.get(key) ?? this.squares.get(key);
+            const [mx, mz] = resident.square;
+            const source = resident.locRevision === this.getLocRevision(key)
+                ? resident : await this.readSquare(mx, mz, true, signal, resident);
+            if (!current() || !source) return;
+            await install(key, source, current, signal, square, group);
+            if (!current()) return;
+            this.retainSquare(key, source);
+            this.squares.set(key, source);
+            if (this.activeSquares.has(key)) this.activeSquares.set(key, source);
+            this.onDraw();
+        } catch (error) {
+            if (current()) throw error;
+        } finally {
+            if (this.pendingLocReloads.get(key) === pending) this.pendingLocReloads.delete(key);
+        }
+    }
+
     setMesh(key, mesh) {
         const existing = this.terrain.get(key);
         if (existing) this.releaseMesh(existing, mesh);
@@ -284,6 +328,8 @@ export class MapManager {
         this.initialWindow.resolve(false);
         this.windowController?.abort();
         this.pendingWindow = undefined;
+        for (const {controller} of this.pendingLocReloads.values()) controller.abort();
+        this.pendingLocReloads.clear();
         for (const mesh of this.terrain.values()) this.releaseMesh(mesh);
         this.visibleMaps.length = this.visibleMapCount = 0;
         this.terrain.clear();

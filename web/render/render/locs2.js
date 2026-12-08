@@ -1,6 +1,6 @@
 import { LocAnimated } from "../loc/LocAnimated.js";
 import { preparedLocSequence } from "../../rs/scene/LocPacketAnimation.js";
-import { clearLocAnimation, locKey, scheduleLocGeometryUpdate, scheduleLocRefresh } from "./locs.js";
+import { clearLocAnimation, locGeometryGroup, locKey, scheduleLocGeometryUpdate } from "./locs.js";
 
 export function onLocDel(host, tile, level, shape, rotation) {
     const {x, y} = tile;
@@ -17,13 +17,14 @@ export function onLocDel(host, tile, level, shape, rotation) {
         if (index >= 0) removedId = ids[index];
     }
     const overrideKey = `${key},${rotation},${removedId ?? -1}`;
-    const animated = host.locAnimationOverrides.has(`${key},${rotation}`);
+    const animated = host.locAnimationOverrides.get(`${key},${rotation}`);
     if (!added && !animated && host.locOverrides.has(overrideKey)) return;
     clearLocAnimation(host, x, y, level, shape, rotation);
     host.addedLocs.delete(key);
     // Only hide the added loc's own static replay. Its replaced cache slots return.
     host.locOverrides.set(overrideKey, {x, y, level, shape, rotation, locId: removedId});
-    scheduleLocGeometryUpdate(host, x, y);
+    scheduleLocGeometryUpdate(host, x, y, animated?.geometryGroup === "full"
+        ? "full" : locGeometryGroup(host, removedId));
 }
 
 export function onLocAnim(host, tile, level, shape, rotation, animId) {
@@ -47,7 +48,7 @@ export function onLocAnim(host, tile, level, shape, rotation, animId) {
             map.sceneryStarts.set(track.key, track.started);
             if (previous) {
                 clearLocAnimation(host, x, y, level, shape, rotation);
-                scheduleLocRefresh(host);
+                scheduleLocReload(host, x, y, previous.geometryGroup);
             }
             host.scheduleInteractionFrame?.();
             return;
@@ -65,10 +66,11 @@ export function onLocAnim(host, tile, level, shape, rotation, animId) {
     clearLocAnimation(host, x, y, level, shape, rotation);
     const sequence = host.osrsClient?.seqTypeLoader?.load(animId);
     const duration = (sequence?.frameStep ?? -1) > 0 ? undefined : getLocAnimationDurationMs(sequence);
-    const override = {x, y, level, shape, rotation, seqId: animId, duration,
+    const geometryGroup = locGeometryGroup(host, locId) === "loc" ? "loc" : "full";
+    const override = {x, y, level, shape, rotation, seqId: animId, duration, geometryGroup,
         locId: addedId};
     host.locAnimationOverrides.set(key, override);
-    scheduleLocRefresh(host);
+    scheduleLocReload(host, x, y, override.geometryGroup);
 }
 
 export function onLocAnimationReady(host, overrides) {
@@ -82,7 +84,7 @@ export function onLocAnimationReady(host, overrides) {
         const timer = setTimeout(() => {
             if (host.locAnimationOverrides.get(key) !== override) return;
             clearLocAnimation(host, x, y, level, shape, rotation);
-            scheduleLocRefresh(host);
+            scheduleLocReload(host, x, y, override.geometryGroup);
         }, override.duration);
         host.locAnimTimers.set(key, timer);
     }
@@ -92,4 +94,22 @@ export function getLocAnimationDurationMs(sequence) {
     const cycles = sequence?.skeletalId >= 0 ? Math.max(1, sequence.skeletalDuration | 0)
         : sequence?.frameLengths?.reduce((total, length) => total + Math.max(1, length | 0), 0) ?? 0;
     return cycles > 0 ? Math.max(600, Math.min(10000, cycles * 20 + 120)) : 2400;
+}
+
+export function scheduleLocReload(host, x, y, group = "loc") {
+    const key = `${x >> 6},${y >> 6}`;
+    const pending = host.pendingLocReloadMaps ??= new Map();
+    const versions = host.locReloadVersions ??= new Map();
+    const previous = pending.get(key);
+    const revision = (versions.get(key) ?? 0) + 1;
+    versions.set(key, revision);
+    pending.set(key, {revision, group: previous && previous.group !== group ? "full" : group});
+    if (host.locRefreshScheduled) return;
+    host.locRefreshScheduled = true;
+    queueMicrotask(() => {
+        host.locRefreshScheduled = false;
+        const batch = new Map(pending);
+        pending.clear();
+        host.refreshLocGeometry?.(batch);
+    });
 }

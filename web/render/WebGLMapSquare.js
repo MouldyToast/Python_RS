@@ -29,6 +29,15 @@ export function createHeightMapTexture(gl, heightMapTextureData) {
     return texture;
 }
 
+function mergeBounds(...bounds) {
+    const present = bounds.filter(Boolean);
+    if (!present.length) return null;
+    return {
+        min: [0, 1, 2].map(axis => Math.min(...present.map(bounds => bounds.min[axis]))),
+        max: [0, 1, 2].map(axis => Math.max(...present.map(bounds => bounds.max[axis]))),
+    };
+}
+
 export class WebGLMapSquare {
     static pendingGeometry = new Map();
     locIdsAtLocalBuffer = [];
@@ -36,12 +45,11 @@ export class WebGLMapSquare {
     interactionPlane = -1;
 
     static prepareLoad(host, data) {
-        const geometry = data.geometry;
-        if (geometry.byteLength + (data.terrainVertices?.byteLength ?? 0) <= MapGeometryUpload.FRAME_BYTES) return true;
+        const sources = [data.geometry, data.doors?.geometry].filter(Boolean).map(data => ({data}));
+        if (data.terrainVertices?.length) sources.push({data: data.terrainVertices, packed: true});
+        if (sources.reduce((bytes, source) => bytes + source.data.byteLength, 0) <= MapGeometryUpload.FRAME_BYTES) return true;
         let upload = this.pendingGeometry.get(data);
         if (!upload) {
-            const sources = [{data: geometry}];
-            if (data.terrainVertices?.length) sources.push({data: data.terrainVertices, packed: true});
             upload = new MapGeometryUpload(sources,
                 source => host.createBuffer(source.data.byteLength, source.packed), host.writeBuffer, host.releaseBuffer);
             this.pendingGeometry.set(data, upload);
@@ -67,14 +75,13 @@ export class WebGLMapSquare {
         this.indexCount = data.indices?.length ?? 0;
         this.opaqueEnd = data.opaqueEnd;
         this.staticLocRanges = data.staticLocRanges;
-        this.tileRenderFlags = data.tileRenderFlags;
-        this.bridgeSurfaceFlags = data.bridgeSurfaceFlags;
-        this.tilePresenceByLevel = data.tilePresenceByLevel;
-        this.tileLocOffsetsByLevel = data.tileLocOffsetsByLevel;
-        this.tileLocIdsByLevel = data.tileLocIdsByLevel;
-        this.tileLocTypeRotByLevel = data.tileLocTypeRotByLevel;
+        this.refreshLocSceneMetadata(data);
+        this.terrainBounds = data.terrainBounds;
+        this.terrainScrollBounds = data.terrainScrollBounds;
+        this.locBounds = data.bounds;
+        this.locBytes = data.geometry.byteLength;
         this.translucentLocations = data.translucentLocations;
-        this.scrollBounds = data.scrollBounds;
+        this.locScrollBounds = data.scrollBounds;
         this.sceneryAnimations = [];
         this.locsAnimated = [];
         this.opaqueRanges = [[this.terrainEnd, this.opaqueEnd - this.terrainEnd]];
@@ -84,11 +91,10 @@ export class WebGLMapSquare {
         for (const track of existing?.sceneryAnimations ?? []) {
             if (track.frame === -1) this.sceneryStarts.delete(track.key);
         }
-        const upload = WebGLMapSquare.pendingGeometry.get(data);
-        const prepared = upload?.take();
-        WebGLMapSquare.pendingGeometry.delete(data);
+        const prepared = WebGLMapSquare.takePreparedLoad(data);
         this.buffer = prepared?.get(data.geometry) ?? host.createBuffer(data.geometry);
         try {
+            if (data.doors) this.doors = this.createDoorGeometry(data.doors, prepared);
             this.terrainBytes = data.terrainVertices?.byteLength ?? 0;
             if (this.indexCount) {
                 this.terrainBuffer = prepared?.get(data.terrainVertices) ?? host.createBuffer(data.terrainVertices, true);
@@ -98,17 +104,95 @@ export class WebGLMapSquare {
                 ? data.heightMapTextureData : existing.heightMapTextureData;
             this.heightMapTexture = data.heightMapTextureData.length
                 ? createHeightMapTexture(host.gl, data.heightMapTextureData) : existing.heightMapTexture;
-            const tileBytes = [this.tileRenderFlags, this.bridgeSurfaceFlags, this.tilePresenceByLevel,
-                this.tileLocOffsetsByLevel, this.tileLocIdsByLevel, this.tileLocTypeRotByLevel]
-                .flat().reduce((total, array) => total + (array?.byteLength ?? 0), 0);
-            this.bytes = tileBytes + this.terrainBytes + (data.indices?.byteLength ?? 0) + data.geometry.byteLength + data.floor.byteLength +
-                this.heightMapTextureData.byteLength * 2;
+            this.bytes = this.tileBytes + this.terrainBytes + (data.indices?.byteLength ?? 0) + this.locBytes +
+                (this.doors?.bytes ?? 0) + data.floor.byteLength + this.heightMapTextureData.byteLength * 2;
+            this.updateLocBounds();
         } catch (error) {
             if (this.indexBuffer) host.gl.deleteBuffer(this.indexBuffer);
             if (this.terrainBuffer) host.releaseBuffer(this.terrainBuffer);
+            if (this.doors?.buffer) host.releaseBuffer(this.doors.buffer);
             host.releaseBuffer(this.buffer);
             throw error;
         }
+    }
+
+    refreshLocSceneMetadata(data) {
+        this.tileRenderFlags = data.tileRenderFlags;
+        this.bridgeSurfaceFlags = data.bridgeSurfaceFlags;
+        this.tilePresenceByLevel = data.tilePresenceByLevel;
+        this.tileLocOffsetsByLevel = data.tileLocOffsetsByLevel;
+        this.tileLocIdsByLevel = data.tileLocIdsByLevel;
+        this.tileLocTypeRotByLevel = data.tileLocTypeRotByLevel;
+        this.tileBytes = [this.tileRenderFlags, this.bridgeSurfaceFlags, this.tilePresenceByLevel,
+            this.tileLocOffsetsByLevel, this.tileLocIdsByLevel, this.tileLocTypeRotByLevel]
+            .flat().reduce((total, array) => total + (array?.byteLength ?? 0), 0);
+    }
+
+    createDoorGeometry(doors, prepared) {
+        const {geometry, ...ranges} = doors;
+        return {...ranges, bytes: geometry.byteLength,
+            buffer: prepared?.get(geometry) ?? (geometry.length ? this.host.createBuffer(geometry) : undefined)};
+    }
+
+    updateLocBounds() {
+        this.bounds = mergeBounds(this.terrainBounds, this.locBounds, this.doors?.bounds,
+            ...this.sceneryAnimations.map(track => track.bounds));
+        this.scrollBounds = mergeBounds(this.terrainScrollBounds, this.locScrollBounds, this.doors?.scrollBounds,
+            ...this.sceneryAnimations.filter(track => track.usesScrollingTexture).map(track => track.bounds));
+    }
+
+    refreshDoorGeometry(data) {
+        const prepared = WebGLMapSquare.takePreparedLoad(data);
+        const doors = this.createDoorGeometry(data.doors, prepared);
+        const previous = this.doors;
+        const tileBytes = this.tileBytes;
+        this.doors = doors;
+        this.refreshLocSceneMetadata(data);
+        this.updateLocBounds();
+        if (previous?.buffer) this.host.releaseBuffer(previous.buffer);
+        return doors.bytes - (previous?.bytes ?? 0) + this.tileBytes - tileBytes;
+    }
+
+    refreshLocGeometry(data, tracks) {
+        const prepared = WebGLMapSquare.takePreparedLoad(data);
+        let buffer, doors;
+        let delta;
+        try {
+            buffer = prepared?.get(data.geometry) ?? this.host.createBuffer(data.geometry);
+            if (data.doors) doors = this.createDoorGeometry(data.doors, prepared);
+            delta = this.installSceneryAnimations(tracks, data);
+        } catch (error) {
+            if (buffer) this.host.releaseBuffer(buffer);
+            const doorBuffer = doors?.buffer ?? prepared?.get(data.doors?.geometry);
+            if (doorBuffer) this.host.releaseBuffer(doorBuffer);
+            throw error;
+        }
+
+        const previousBuffer = this.buffer;
+        const tileBytes = this.tileBytes;
+        this.buffer = buffer;
+        delta += data.geometry.byteLength - this.locBytes;
+        this.locBytes = data.geometry.byteLength;
+        this.terrainEnd = data.terrainEnd;
+        this.opaqueEnd = data.opaqueEnd;
+        this.staticLocRanges = data.staticLocRanges;
+        this.locBounds = data.bounds;
+        this.locScrollBounds = data.scrollBounds;
+        if (doors) {
+            delta += doors.bytes - (this.doors?.bytes ?? 0);
+            if (this.doors?.buffer) this.host.releaseBuffer(this.doors.buffer);
+            this.doors = doors;
+        }
+        this.refreshLocSceneMetadata(data);
+        this.updateLocBounds();
+        this.host.releaseBuffer(previousBuffer);
+        return delta + this.tileBytes - tileBytes;
+    }
+
+    static takePreparedLoad(data) {
+        const prepared = this.pendingGeometry.get(data)?.take();
+        this.pendingGeometry.delete(data);
+        return prepared;
     }
 
     get id() {
@@ -159,11 +243,13 @@ export class WebGLMapSquare {
         return this.z;
     }
 
-    installSceneryAnimations(tracks) {
+    installSceneryAnimations(tracks, data = this) {
         const ranges = [];
         const alphaStarts = new Set();
         const groups = new Map();
-        let start = this.terrainEnd;
+        const previous = new Set(this.sceneryBuffers);
+        const used = new Set();
+        let start = data.terrainEnd;
         let bytes = 0;
         try {
             for (const track of tracks) {
@@ -173,16 +259,18 @@ export class WebGLMapSquare {
                 }
                 if (track.translucentCount) alphaStarts.add(track.translucentStart);
                 const geometry = track.geometry;
-                let group = groups.get(geometry);
+                let group = track.group ?? groups.get(geometry);
                 if (!group) {
                     const buffer = this.host.createBuffer(geometry.vertices, true);
-                    group = {buffer};
+                    group = {buffer, bytes: geometry.vertices.byteLength + geometry.indices.byteLength};
                     groups.set(geometry, group);
                     group.indexBuffer = this.host.createIndexBuffer(buffer, geometry.indices);
-                    bytes += geometry.vertices.byteLength + geometry.indices.byteLength;
+                    bytes += group.bytes;
                 }
+                used.add(group);
+                track.group = group;
                 track.buffer = group.buffer;
-                track.frames = geometry.ranges;
+                if (geometry) track.frames = geometry.ranges;
                 delete track.geometry;
             }
         } catch (error) {
@@ -192,12 +280,19 @@ export class WebGLMapSquare {
             }
             throw error;
         }
-        if (start < this.opaqueEnd) ranges.push([start, this.opaqueEnd - start]);
+        if (start < data.opaqueEnd) ranges.push([start, data.opaqueEnd - start]);
         this.opaqueRanges = ranges;
-        this.translucentLocations = this.translucentLocations.filter(range => !alphaStarts.has(range.start));
-        this.sceneryBuffers = Array.from(groups.values());
+        this.translucentLocations = data.translucentLocations.filter(range => !alphaStarts.has(range.start));
+        for (const group of previous) {
+            if (used.has(group)) continue;
+            this.host.gl.deleteBuffer(group.indexBuffer);
+            this.host.releaseBuffer(group.buffer);
+            bytes -= group.bytes;
+        }
+        this.sceneryBuffers = [...used];
         this.sceneryAnimations = tracks;
         this.locsAnimated = tracks.flatMap(track => track.locsAnimated ?? []);
+        this.sceneryStarts = new Map(tracks.map(track => [track.key, track.started]));
         return bytes;
     }
 
@@ -248,6 +343,7 @@ export class WebGLMapSquare {
         if (this.indexBuffer) this.host.gl.deleteBuffer(this.indexBuffer);
         if (this.terrainBuffer) this.host.releaseBuffer(this.terrainBuffer);
         this.host.releaseBuffer(this.buffer);
+        if (this.doors?.buffer) this.host.releaseBuffer(this.doors.buffer);
         if (this.heightMapTexture !== replacement?.heightMapTexture)
             this.host.gl.deleteTexture(this.heightMapTexture);
     }

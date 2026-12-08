@@ -119,7 +119,7 @@ function readSceneryTrack(id, shape, orientation, source) {
     return request;
 }
 
-async function sceneryAnimations({ scene, level, layers, heights, locations, scrollingLayers }) {
+async function sceneryAnimations({scene, level, layers, heights, locations, scrollingLayers, residentAnimations}) {
     const [x, z] = scene.square.map(value => value * 64);
     const height = (u, v, mapLevel = level) => squareHeight(heights, mapLevel, x + u, z + v, scene);
     const tracks = [];
@@ -173,13 +173,18 @@ async function sceneryAnimations({ scene, level, layers, heights, locations, scr
         const groundPlane = vertexGround ? mapLevel : undefined;
         const buildHeight = vertexGround ? flat : height;
         const groupKey = [id, shape, angle, source.seqId, vertexGround, ...models].join(",");
+        const geometryKey = [key, id, displacement, vertexGround, ...models].join(",");
+        if (residentAnimations?.has(geometryKey)) {
+            tracks.push({...range, key, geometryKey, resident: true});
+            continue;
+        }
         const group = groups.get(groupKey);
         if (group) {
             const rest = makeGeometry(scene, level, layers, buildHeight, index, null, transparentTextures, vertexGround);
             const offset = rest.bounds.min.map((value, axis) => value - group.origin[axis]);
             const bounds = placedBounds(group.bounds, offset, groundPlane);
             const {skeletal, seqId} = group.track.locsAnimated[0];
-            tracks.push({...group.track, ...range, bounds, offset, groundPlane, key,
+            tracks.push({...group.track, ...range, bounds, offset, groundPlane, key, geometryKey,
                 locsAnimated: locsAnimated.map(loc => ({...loc, skeletal, seqId})), randomStart: source.seqRandomStart, preparedOrigin});
             continue;
         }
@@ -225,11 +230,44 @@ async function sceneryAnimations({ scene, level, layers, heights, locations, scr
             bounds: placedBounds(bounds, [0, 0, 0], groundPlane),
             geometry: SceneBuffer.indexAnimationFrames([...frames, rest]),
             usesScrollingTexture: scrollingGeometryBounds(rest.geometry, scrollingLayers) !== null,
-            key, offset: [0, 0, 0],
+            key, geometryKey, offset: [0, 0, 0],
         });
         groups.set(groupKey, {origin, bounds, track: tracks.at(-1)});
     }
     return tracks;
+}
+
+async function loadSquareLocModels(square, selections, signal, residentMaterials = {}) {
+    const ids = (square.modelIds ?? []).filter(id => !Object.hasOwn(residentMaterials, id));
+    square.models = {};
+    let next = 0;
+    const loadModels = async () => {
+        while (next < ids.length) {
+            signal.throwIfAborted();
+            const id = ids[next++];
+            try {
+                square.models[id] = await squareModels.get(id);
+            } catch (error) {
+                next = ids.length;
+                throw error;
+            }
+        }
+    };
+    await Promise.all(Array.from({length: Math.min(ids.length, 8)}, loadModels));
+    delete square.modelIds;
+    if (!selections) return;
+    const textures = new Set(square.sourceTextureIds);
+    const meshTextures = new Map();
+    for (const {models, retexture} of selections.values()) {
+        for (const id of models) {
+            if (!meshTextures.has(id)) {
+                meshTextures.set(id, residentMaterials[id] ??
+                    new Set(Object.values(square.models[id].materials).map(face => face[0])));
+            }
+            for (const texture of meshTextures.get(id)) textures.add(retexture[texture] ?? texture);
+        }
+    }
+    square.sourceTextureIds = square.textureIds.filter(id => textures.has(id));
 }
 
 const mapBuilds = new Map();
@@ -308,12 +346,14 @@ export const renderDataWorker = {
             const scene = await mapDataLoader.load(state, payload, signal);
             result = await instanceTerrainSquares(scene, payload.instance, signal, textureLoader);
         } else if (operation === "terrain") {
-            const { scene, level, layers, textures, textureSize, heightMapSquares, source } = payload;
-            const instances = npcInstances;
+            const { scene, level, layers, textures, textureSize, heightMapSquares, source, locUpdate } = payload;
+            const instances = locUpdate ? undefined : npcInstances;
             let key;
             try {
-                key = await terrainCacheKey(payload);
-                result = await mapSquareCache.get(key);
+                if (!locUpdate) {
+                    key = await terrainCacheKey(payload);
+                    result = await mapSquareCache.get(key);
+                }
             } catch {
                 // Storage is optional. Build the square normally on cache errors.
             }
@@ -332,11 +372,18 @@ export const renderDataWorker = {
                 const rgba = data ?? (await textureLoader.getTexture(id)).rgba;
                 return [id, textureLevels(rgba, textureSize)];
             }));
-            transfer = [result.geometry.buffer, result.terrainVertices.buffer, result.indices.buffer, result.floor.buffer, result.heightMapTextureData.buffer,
+            transfer = [result.geometry, result.terrainVertices, result.indices, result.floor, result.heightMapTextureData,
+                result.doors?.geometry].filter(Boolean).map(array => array.buffer);
+            transfer.push(
                 ...[result.tileRenderFlags, result.bridgeSurfaceFlags, result.tilePresenceByLevel,
                     result.tileLocOffsetsByLevel, result.tileLocIdsByLevel, result.tileLocTypeRotByLevel]
                     .flat().map(array => array.buffer),
-                ...result.textures.flatMap(([, levels]) => levels.map(pixels => pixels.buffer))];
+                ...result.textures.flatMap(([, levels]) => levels.map(pixels => pixels.buffer)));
+            if (locUpdate && result.animatedLocations?.length) {
+                result.sceneryTracks = await sceneryAnimations({...payload, locations: result.animatedLocations});
+                transfer.push(...new Set(result.sceneryTracks.flatMap(track => track.geometry
+                    ? [track.geometry.vertices.buffer, track.geometry.indices.buffer] : [])));
+            }
             result.npcModels = new Map();
             const squareTypes = instances && new Set(
                 squareNpcInstances(instances, ...scene.square, level).map(instance => instance.type));
@@ -397,6 +444,19 @@ export const renderDataWorker = {
             result = buildNpcGeometry(model.meshes, model.scale, model, transparentTextures);
             transfer = [result.geometry.buffer];
             if (!model.animated) actors.delete(payload.actor);
+        } else if (operation === "square-locs") {
+            const {square, renderFlags, residentMaterials} = payload;
+            const builder = workerState.sceneBuilder;
+            await builder.locTypeLoader.init(signal);
+            const bytes = await builder.mapFileLoader.getLocData(...square);
+            signal.throwIfAborted();
+            result = {square, planes: renderFlags.map(renderFlags => ({renderFlags, locations: []})),
+                types: {}, sourceTextureIds: [], textureIds: workerState.textureIds};
+            const selections = builder.decodeLocs(result, bytes, workerState.modelIndex, payload.locUpdates);
+            const modelIds = result.modelIds;
+            await loadSquareLocModels(result, selections, signal, residentMaterials);
+            const materials = await textureLoader.squareMaterials(result.sourceTextureIds);
+            result = {locations: result.planes.map(plane => plane.locations), types: result.types, models: result.models, modelIds, ...materials};
         } else if (operation === "square") {
             const { url, required } = payload;
             const updates = payload.locUpdates;
@@ -444,40 +504,7 @@ export const renderDataWorker = {
                         }
                         delete result.workerLocs;
                     }
-                    if (result.modelIds) {
-                        const ids = result.modelIds;
-                        result.models = {};
-                        // Bound simultaneous DAT2 requests and stop issuing them on window cancellation.
-                        const models = squareModels;
-                        let next = 0;
-                        const loadModels = async () => {
-                            while (next < ids.length) {
-                                signal.throwIfAborted();
-                                const id = ids[next++];
-                                try {
-                                    result.models[id] = await models.get(id);
-                                } catch (error) {
-                                    next = ids.length;
-                                    throw error;
-                                }
-                            }
-                        };
-                        await Promise.all(Array.from({length: Math.min(ids.length, 8)}, loadModels));
-                        delete result.modelIds;
-                    }
-                    if (selections) {
-                        const textures = new Set(result.sourceTextureIds);
-                        const meshTextures = new Map();
-                        for (const {models, retexture} of selections.values()) {
-                            for (const id of models) {
-                                if (!meshTextures.has(id)) {
-                                    meshTextures.set(id, new Set(Object.values(result.models[id].materials).map(face => face[0])));
-                                }
-                                for (const texture of meshTextures.get(id)) textures.add(retexture[texture] ?? texture);
-                            }
-                        }
-                        result.sourceTextureIds = result.textureIds.filter(id => textures.has(id));
-                    }
+                    if (result.modelIds) await loadSquareLocModels(result, selections, signal);
                     if (result.sourceTextureIds) {
                         const ids = result.sourceTextureIds;
                         Object.assign(result, payload.embedTextures ? await loadMaterials(ids) : await textureLoader.squareMaterials(ids));

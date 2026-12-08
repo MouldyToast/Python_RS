@@ -373,13 +373,25 @@ export function buildTileLocData(scene) {
 }
 
 export class SdMapDataLoader {
-    buildGeometry({ scene, level, layers, heights, scrollingLayers }) {
+    buildGeometry({scene, level, layers, heights, scrollingLayers, locUpdate}) {
         const [x, z] = scene.square.map(value => value * MAP_SQUARE_SIZE);
-        const result = makeGeometry(scene, level, layers,
-            (u, v, mapLevel = level) => squareHeight(heights, mapLevel, x + u, z + v, scene));
-        Object.assign(result, buildTileLocData(scene));
-        result.scrollBounds = scrollingGeometryBounds(result.geometry, scrollingLayers);
-        indexTerrain(result);
+        const height = (u, v, mapLevel = level) => squareHeight(heights, mapLevel, x + u, z + v, scene);
+        const result = buildTileLocData(scene);
+        if (locUpdate !== "door") {
+            Object.assign(result, makeGeometry(scene, level, layers, height, null, null, undefined, false,
+                {includeTerrain: !locUpdate, locGroup: "loc"}));
+            result.scrollBounds = scrollingGeometryBounds(result.geometry.subarray(result.terrainEnd), scrollingLayers);
+            if (!locUpdate) {
+                result.terrainBounds = result.bounds;
+                result.terrainScrollBounds = scrollingGeometryBounds(result.geometry.subarray(0, result.terrainEnd), scrollingLayers);
+                indexTerrain(result);
+            }
+        }
+        if (locUpdate !== "loc") {
+            result.doors = makeGeometry(scene, level, layers, height, null, null, undefined, false,
+                {includeTerrain: false, locGroup: "door"});
+            result.doors.scrollBounds = scrollingGeometryBounds(result.doors.geometry, scrollingLayers);
+        }
         return result;
     }
 

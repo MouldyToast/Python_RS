@@ -97,3 +97,7 @@ Open parity gaps for this path
 
 
 The world context menu and item use on NPCs, players and ground items remain open. Other tabs, root layouts and the shared tooltip display remain open.
+
+Door and gathering content call `engine/game/loc_world.py:swap_loc`. The browser receives the ordered delete and add through the zone stream. In pinned TSPS, `locs.ts:scheduleLocGeometryUpdate` selects the door or scenery group, `locs2.ts:scheduleLocReload` versions the square request, and `streaming2.ts` sends the selected groups to the loader. `map.ts:loadMapData` commits them to the existing `WebGLMapSquare` through its geometry refresh methods. Ordinary Python_RS squares follow that path. A mixed batch refreshes both groups. The resident terrain and NPC resources stay installed, and unchanged scenery keeps its prepared animation buffers and playback position. Picking data is committed with the new geometry.
+
+Cache 2777 worker checks rotated Door 1535 and replaced Tree 1276 with stump 1342 in Lumbridge square (50, 50). They checked the updated placements, the absence of a terrain payload, and reuse of Fireplace 24970's animation geometry. Focused tests verify the newest request wins and the fireplace time continues across both update paths. Verification ran without drawing. Instance loc updates still use the existing instance rebuild path.

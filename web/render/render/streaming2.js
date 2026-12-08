@@ -3,7 +3,7 @@ import { loadMap } from "../../game/MapManager.js";
 
 export function queueLoadMap(workerPool, {
     key, scene, level, plane, variantKey, neighbors, edgeChanged, borderScenery,
-    layers, assignMaterial, textureIdIndexMap, textureSize, npcTypes, smoothTerrain = false,
+    layers, assignMaterial, textureIdIndexMap, textureSize, npcTypes, smoothTerrain = false, locUpdate, residentAnimations,
 }, signal) {
     const textures = [];
     for (const [id, data] of Object.entries(scene.textures)) {
@@ -44,7 +44,7 @@ export function queueLoadMap(workerPool, {
     const input = {
         source,
         scene: { square: scene.square, planes, types: scene.types, models: scene.models, normalBorders, smoothTerrain },
-        level, layers: nextLayers, heights, heightMapSquares, textures, textureSize, scrollingLayers, npcTypes,
+        level, layers: nextLayers, heights, heightMapSquares, textures, textureSize, scrollingLayers, npcTypes, locUpdate, residentAnimations,
     };
     return { input, result: loadMap(() => workerPool.queueLoad("terrain", input, signal), signal) };
 }
