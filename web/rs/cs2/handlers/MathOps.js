@@ -1,0 +1,87 @@
+// Adapted from TSPS 50f1ef12f. See web/LICENSE-cache-model-reader.
+import { Opcodes } from "../Opcodes.js";
+const isIntBit = bit => bit >= 0 && bit < 32;
+
+
+export function registerMathOps(handlers) {
+    handlers.set(Opcodes.ADD, (ctx) => {
+        const b = ctx.intStack[--ctx.intStackSize];
+        const a = ctx.intStack[--ctx.intStackSize];
+        ctx.pushInt(a + b);
+    });
+
+    handlers.set(Opcodes.SUB, (ctx) => {
+        const b = ctx.intStack[--ctx.intStackSize];
+        const a = ctx.intStack[--ctx.intStackSize];
+        ctx.pushInt(a - b);
+    });
+
+    handlers.set(Opcodes.MULTIPLY, (ctx) => {
+        const b = ctx.intStack[--ctx.intStackSize];
+        const a = ctx.intStack[--ctx.intStackSize];
+        ctx.pushInt(Math.imul(a, b));
+    });
+
+    handlers.set(Opcodes.DIV, (ctx) => {
+        const b = ctx.intStack[--ctx.intStackSize];
+        const a = ctx.intStack[--ctx.intStackSize];
+        if (b === 0) {
+            throw new Error("RuntimeException");
+        }
+        ctx.pushInt((a / b) | 0);
+    });
+
+    handlers.set(Opcodes.MOD, (ctx) => {
+        const b = ctx.intStack[--ctx.intStackSize];
+        const a = ctx.intStack[--ctx.intStackSize];
+        if (b === 0) {
+            throw new Error("RuntimeException");
+        }
+        ctx.pushInt(a % b);
+    });
+
+    handlers.set(Opcodes.SETBIT, (ctx) => {
+        const bit = ctx.intStack[--ctx.intStackSize];
+        const value = ctx.intStack[--ctx.intStackSize];
+        // A bit index outside 0-31 leaves the value as it is.
+        ctx.pushInt(isIntBit(bit) ? value | (1 << bit) : value);
+    });
+
+    handlers.set(Opcodes.CLEARBIT, (ctx) => {
+        const bit = ctx.intStack[--ctx.intStackSize];
+        const value = ctx.intStack[--ctx.intStackSize];
+        ctx.pushInt(isIntBit(bit) ? value & ~(1 << bit) : value);
+    });
+
+    handlers.set(Opcodes.TESTBIT, (ctx) => {
+        const bit = ctx.intStack[--ctx.intStackSize];
+        const value = ctx.intStack[--ctx.intStackSize];
+        ctx.pushInt(isIntBit(bit) && (value & (1 << bit)) !== 0 ? 1 : 0);
+    });
+
+    handlers.set(Opcodes.MIN, (ctx) => {
+        const b = ctx.intStack[--ctx.intStackSize];
+        const a = ctx.intStack[--ctx.intStackSize];
+        ctx.pushInt(Math.min(a, b));
+    });
+
+    handlers.set(Opcodes.MAX, (ctx) => {
+        const b = ctx.intStack[--ctx.intStackSize];
+        const a = ctx.intStack[--ctx.intStackSize];
+        ctx.pushInt(Math.max(a, b));
+    });
+
+    handlers.set(Opcodes.SCALE, (ctx) => {
+        // OSRS original: (c * a) / b using 64-bit arithmetic
+        // Stack order: a (bottom), b, c (top)
+        const c = ctx.intStack[--ctx.intStackSize];
+        const b = ctx.intStack[--ctx.intStackSize];
+        const a = ctx.intStack[--ctx.intStackSize];
+        if (b === 0) {
+            throw new Error("RuntimeException");
+        }
+        // Use BigInt for 64-bit precision like OSRS uses long
+        const result = Number((BigInt(c) * BigInt(a)) / BigInt(b));
+        ctx.pushInt(result | 0);
+    });
+}

@@ -1,0 +1,29 @@
+// Cache lookup paths adapted from TSPS 50f1ef12f. See web/LICENSE-cache-model-reader.
+import { Opcodes } from "../Opcodes.js";
+
+export function registerConfigOps(handlers) {
+    handlers.set(Opcodes.STRUCT_PARAM, ctx => {
+        const paramId = ctx.intStack[--ctx.intStackSize];
+        const structId = ctx.intStack[--ctx.intStackSize];
+        const param = ctx.paramTypeLoader.load(paramId);
+        const value = ctx.structTypeLoader.load(structId)?.params?.get(paramId);
+        if (param?.isString()) ctx.pushString(typeof value === "string" ? value : param.defaultString || "");
+        else ctx.pushInt(typeof value === "number" ? value : param?.defaultInt ?? 0);
+    });
+
+    handlers.set(Opcodes.ENUM, ctx => {
+        const key = ctx.intStack[--ctx.intStackSize];
+        const enumId = ctx.intStack[--ctx.intStackSize];
+        const outputType = ctx.intStack[--ctx.intStackSize];
+        ctx.intStackSize--; // Input type.
+        const type = ctx.enumTypeLoader.load(enumId);
+        const index = type?.keys?.indexOf(key) ?? -1;
+        if (outputType === 115) ctx.pushString(type?.stringValues?.[index] ?? type?.defaultString ?? "null");
+        else ctx.pushInt(type?.intValues?.[index] ?? type?.defaultInt ?? 0);
+    });
+
+    handlers.set(Opcodes.ENUM_GETOUTPUTCOUNT, ctx => {
+        const id = ctx.intStack[--ctx.intStackSize];
+        ctx.pushInt(ctx.enumTypeLoader.load(id)?.outputCount ?? 0);
+    });
+}

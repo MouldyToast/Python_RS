@@ -1,5 +1,6 @@
 // Adapted from TSPS 50f1ef12f. See web/LICENSE-cache-model-reader.
 import { ByteBuffer } from "../io/ByteBuffer.js";
+import { Opcodes } from "./Opcodes.js";
 
 export class Script {
     id = -1;
@@ -16,16 +17,6 @@ export class Script {
     localLongCount = 0;
     switches = null;
 }
-
-export const Opcodes = {
-    SCONST: 3,
-    RETURN: 21,
-    POP_INT: 38,
-    POP_OBJECT: 39,
-    LCONST: 61,
-    POP_LONG: 62,
-    PUSH_NULL: 63,
-};
 
 export function parseScriptFromBytes(id, data) {
     const def = new Script();

@@ -11,6 +11,11 @@ import { ArchiveSpotAnimTypeLoader } from "../../config/spotanimtype/SpotAnimTyp
 import { MapFileLoader } from "../../map/MapFileLoader.js";
 import { IndexModelLoader } from "../../model/ModelLoader.js";
 import { SpriteTextureLoader } from "../../texture/SpriteTextureLoader.js";
+import { ArchiveTypeLoader } from "../../config/TypeLoader.js";
+import { EnumType } from "../../config/enumtype/EnumType.js";
+import { ParamType } from "../../config/paramtype/ParamType.js";
+import { StructType } from "../../config/structtype/StructType.js";
+import { VarBitType } from "../../config/vartype/bit/VarBitType.js";
 
 export class Dat2CacheLoaderFactory {
     constructor(indices, configGroups, fetchGroup) {
@@ -73,5 +78,18 @@ export class Dat2CacheLoaderFactory {
     getTextureLoader() {
         return this.textureLoader ??= new SpriteTextureLoader(
             this.createIndex(9, {0: this.textureBytes}), this.createIndex(8));
+    }
+
+    async getCs2TypeLoaders() {
+        const [enums, objects, params, varbits, structs] = await Promise.all(
+            [8, 10, 11, 14, 34].map(group => this.configIndex.getArchive(group)));
+        const objectLoader = this.getObjTypeLoader();
+        return {
+            enumTypeLoader: new ArchiveTypeLoader(EnumType, enums),
+            paramTypeLoader: new ArchiveTypeLoader(ParamType, params),
+            varBitTypeLoader: new ArchiveTypeLoader(VarBitType, varbits),
+            structTypeLoader: new ArchiveTypeLoader(StructType, structs),
+            objTypeLoader: {load: id => objectLoader.resolve(objects, id)},
+        };
     }
 }

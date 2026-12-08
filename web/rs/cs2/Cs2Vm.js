@@ -1,0 +1,199 @@
+// Adapted from TSPS 50f1ef12f. See web/LICENSE-cache-model-reader.
+import { Opcodes } from "./Opcodes.js";
+import { createOpcodeHandlers } from "./handlers/index.js";
+
+export const ScriptArgMagic = Object.freeze({
+    MOUSE_X: -2147483647,
+    MOUSE_Y: -2147483646,
+    WIDGET_ID: -2147483645,
+    OP_INDEX: -2147483644,
+    WIDGET_CHILD_INDEX: -2147483643,
+    DRAG_TARGET_ID: -2147483642,
+    DRAG_TARGET_CHILD_INDEX: -2147483641,
+    KEY_TYPED: -2147483640,
+    KEY_PRESSED: -2147483639,
+    OP_SUBINDEX: -2147483638,
+});
+
+export const EVENT_OPBASE = "event_opbase";
+const componentId = widget => widget?.id ?? widget?.uid ?? -1;
+const handlers = createOpcodeHandlers();
+
+function frame(script, intArgs, objectArgs, longArgs) {
+    const localInts = new Int32Array(script.localIntCount);
+    const localObjects = new Array(script.localObjCount).fill(null);
+    const localLongs = new BigInt64Array(script.localLongCount);
+    localInts.set(intArgs);
+    localLongs.set(longArgs);
+    if (objectArgs.length > localObjects.length) throw new RangeError("Too many CS2 object arguments");
+    for (let index = 0; index < objectArgs.length; index++) localObjects[index] = objectArgs[index];
+    return {script, pc: 0, localInts, localObjects, localLongs};
+}
+
+export class Cs2Vm {
+    static MAX_OPCOUNT = 500000;
+    static MAX_CALL_DEPTH = 50;
+
+    constructor(context) {
+        this.context = context;
+    }
+
+    get widgetManager() { return this.context.widgetManager; }
+    get varManager() { return this.context.varManager; }
+    get paramTypeLoader() { return this.context.paramTypeLoader; }
+    get structTypeLoader() { return this.context.structTypeLoader; }
+    get enumTypeLoader() { return this.context.enumTypeLoader; }
+    get canvasWidth() { return this.widgetManager.canvasWidth; }
+    get canvasHeight() { return this.widgetManager.canvasHeight; }
+    getClientClock() { return this.context.getClientClock?.() ?? 0; }
+    playSoundEffect(id, delay, repeats) { this.context.playSoundEffect?.(id, delay, repeats); }
+
+    pushInt(value) { this.intStack[this.intStackSize++] = value | 0; }
+    pushString(value) { this.stringStack[this.stringStackSize++] = value; }
+    popInt() { return this.takeInts(1)[0]; }
+
+    takeInts(count) {
+        if (count < 0 || count > this.intStackSize) throw new RangeError("CS2 integer stack underflow");
+        const end = this.intStackSize;
+        this.intStackSize -= count;
+        return this.intStack.slice(this.intStackSize, end);
+    }
+
+    popString() {
+        if (this.stringStackSize <= 0) throw new RangeError("CS2 object stack underflow");
+        return this.stringStack[--this.stringStackSize];
+    }
+
+    runScriptEvent(event, loadScript = this.context.loadScript) {
+        const [scriptId, ...args] = event.args ?? [];
+        if (!Number.isInteger(scriptId) || scriptId <= 0) return false;
+        const script = loadScript(scriptId);
+        if (!script) return false;
+
+        const values = {
+            [ScriptArgMagic.MOUSE_X]: event.mouseX ?? 0,
+            [ScriptArgMagic.MOUSE_Y]: event.mouseY ?? 0,
+            [ScriptArgMagic.WIDGET_ID]: componentId(event.widget),
+            [ScriptArgMagic.OP_INDEX]: event.opIndex ?? 0,
+            [ScriptArgMagic.WIDGET_CHILD_INDEX]: event.widget?.childIndex ?? -1,
+            [ScriptArgMagic.DRAG_TARGET_ID]: componentId(event.dragTarget),
+            [ScriptArgMagic.DRAG_TARGET_CHILD_INDEX]: event.dragTarget?.childIndex ?? -1,
+            [ScriptArgMagic.KEY_TYPED]: event.keyTyped ?? 0,
+            [ScriptArgMagic.KEY_PRESSED]: event.keyPressed ?? 0,
+            [ScriptArgMagic.OP_SUBINDEX]: event.opSubIndex ?? 0,
+        };
+        const intArgs = [], objectArgs = [];
+        for (const arg of args) {
+            if (typeof arg === "number") intArgs.push(values[arg] ?? arg);
+            else objectArgs.push(arg === EVENT_OPBASE ? event.targetName ?? "" : arg);
+        }
+
+        const {activeWidget, dotWidget} = this;
+        this.activeWidget = this.dotWidget = event.widget;
+        try {
+            this.run(script, intArgs, objectArgs, Cs2Vm.MAX_OPCOUNT, [], loadScript);
+            return true;
+        } finally {
+            this.activeWidget = activeWidget;
+            this.dotWidget = dotWidget;
+        }
+    }
+
+    run(script, intArgs = [], objectArgs = [], maxOpcount = Cs2Vm.MAX_OPCOUNT, longArgs = [],
+        loadScript = this.context.loadScript) {
+        this.intStack = [];
+        this.stringStack = [];
+        this.longStack = [];
+        this.intStackSize = this.stringStackSize = this.longStackSize = 0;
+        try {
+            this.executeInternal(script, intArgs, objectArgs, longArgs, maxOpcount, loadScript);
+        } finally {
+            this.widgetManager.ensureLayout();
+        }
+    }
+
+    executeInternal(script, intArgs, objectArgs, longArgs, maxOpcount, loadScript) {
+        const callStack = [];
+        let current = frame(script, intArgs, objectArgs, longArgs);
+        for (let count = 0; count < maxOpcount; count++) {
+            const {script: running, localInts, localObjects, localLongs} = current;
+            const pc = current.pc++;
+            if (pc >= running.instructions.length || pc < 0) throw new Error(`CS2 script ${running.id} left its instruction range at ${pc}`);
+            const opcode = running.instructions[pc];
+            const operand = running.intOperands[pc];
+            try {
+                switch (opcode) {
+                    case Opcodes.ILOAD: this.pushInt(localInts[operand]); break;
+                    case Opcodes.ISTORE: localInts[operand] = this.popInt(); break;
+                    case Opcodes.OLOAD: this.pushString(localObjects[operand]); break;
+                    case Opcodes.OSTORE: localObjects[operand] = this.popString(); break;
+                    case Opcodes.LCONST: this.longStack[this.longStackSize++] = running.longOperands[pc]; break;
+                    case Opcodes.POP_LONG: this.longStackSize--; break;
+                    case Opcodes.LLOAD: this.longStack[this.longStackSize++] = localLongs[operand]; break;
+                    case Opcodes.LSTORE: localLongs[operand] = this.longStack[--this.longStackSize]; break;
+                    case Opcodes.SWITCH: {
+                        const key = this.popInt();
+                        current.pc += running.switches?.[operand]?.get(key) ?? 0;
+                        break;
+                    }
+                    case Opcodes.INVOKE: {
+                        const callee = loadScript(operand);
+                        if (!callee) throw new Error(`Missing callee ${operand}`);
+                        if (callStack.length >= Cs2Vm.MAX_CALL_DEPTH) throw new Error("CS2 call stack overflow");
+                        const ints = this.takeInts(callee.intArgCount);
+                        const objectEnd = this.stringStackSize;
+                        const longEnd = this.longStackSize;
+                        this.stringStackSize -= callee.objArgCount;
+                        this.longStackSize -= callee.longArgCount;
+                        callStack.push(current);
+                        current = frame(callee, ints, this.stringStack.slice(this.stringStackSize, objectEnd),
+                            this.longStack.slice(this.longStackSize, longEnd));
+                        break;
+                    }
+                    default: {
+                        const handler = handlers.get(opcode);
+                        if (!handler) throw new Error(`Unsupported opcode ${opcode}`);
+                        const result = handler(this, operand, running.stringOperands[pc]);
+                        if (result?.return) {
+                            if (!callStack.length) return;
+                            current = callStack.pop();
+                        } else {
+                            current.pc += result?.jump ?? 0;
+                        }
+                    }
+                }
+                if (this.intStackSize < 0 || this.stringStackSize < 0 || this.longStackSize < 0) {
+                    throw new RangeError("CS2 stack underflow");
+                }
+            } catch (error) {
+                throw new Error(`CS2 script ${running.id} at instruction ${pc} (opcode ${opcode}): ${error.message}`, {cause: error});
+            }
+        }
+        throw new Error(`CS2 script ${script.id} exceeded ${maxOpcount} instructions`);
+    }
+
+    setEventHandlerByUid(eventType) {
+        this.setEventHandler(this.widgetManager.getWidgetByUid(this.popInt()), eventType);
+    }
+
+    setEventHandler(widget, eventType) {
+        if (!widget) throw new Error(`Missing widget for ${eventType}`);
+        let signature = this.popString();
+        if (typeof signature !== "string") throw new Error("Invalid widget listener signature");
+        let triggers;
+        if (signature.endsWith("Y")) {
+            triggers = this.takeInts(this.popInt());
+            signature = signature.slice(0, -1);
+        }
+
+        const args = new Array(signature.length + 1);
+        for (let index = signature.length - 1; index >= 0; index--) {
+            args[index + 1] = "sWX".includes(signature[index]) ? this.popString() : this.popInt();
+        }
+        const scriptId = args[0] = this.popInt();
+        widget.hasListener = true;
+        widget[eventType] = scriptId === -1 ? null : args;
+        if (eventType === "onVarTransmit") widget.varTransmitTriggers = triggers?.length ? triggers : undefined;
+        this.widgetManager.invalidateWidgetRender(widget);
+    }
+}

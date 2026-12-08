@@ -25,6 +25,9 @@ import { SoundEffectSystem } from "./audio/SoundEffectSystem.js";
 import { ClientScriptLoader } from "./cs2/ClientScriptLoader.js";
 import { WidgetLoader } from "../widgets/WidgetLoader.js";
 import { WidgetManager } from "../widgets/WidgetManager.js";
+import { Cs2Vm } from "../rs/cs2/Cs2Vm.js";
+import { VarManager } from "../rs/config/vartype/VarManager.js";
+import { WidgetTransmitProcessor } from "./widgets/WidgetTransmitProcessor.js";
 
 const spawnDirection = [6, 5, 3, 0, 1, 2, 4, 7];
 
@@ -49,6 +52,9 @@ export class OsrsClient {
     resetSession(npcEcs = new NpcEcs()) {
         this.soundEffectSystem?.clear();
         this.widgetManager?.clear();
+        this.cs2Session = Symbol();
+        this.widgetTransmitProcessor?.clear();
+        if (this.cs2Vm) this.cs2Vm.context.varManager = this.createVarManager(this.cs2Types?.varBitTypeLoader);
         this.clientState = new ClientState();
         this.npcEcs = npcEcs;
         this.npcDecoders = new Map();
@@ -93,8 +99,7 @@ export class OsrsClient {
             manifest.transparentTextureIds = SpriteTextureLoader.getTransparentTextureIds(definitions);
         }
         const factory = indices && new Dat2CacheLoaderFactory(indices, groups);
-        if (indices?.[3]) this.widgetManager = new WidgetManager(new WidgetLoader(factory.createIndex(3)));
-        if (indices?.[12]) this.clientScripts = new ClientScriptLoader(factory.createIndex(12));
+        if (indices?.[3] && indices?.[12]) this.initCs2(factory);
         const [sequences, npcTypeLoader] = factory ? await Promise.all([
             factory.getSeqTypeLoader().init(), factory.getNpcTypeLoader().init(),
         ]) : [];
@@ -109,6 +114,76 @@ export class OsrsClient {
             cacheAnimationLoaders: factory && {
                 seqFrameLoader: factory.getSeqFrameLoader(), skeletalSeqLoader: factory.getSkeletalSeqLoader(),
             }, hasNpcModel, npcTypeLoader};
+    }
+
+    initCs2(factory) {
+        const widgetManager = this.widgetManager = new WidgetManager(new WidgetLoader(factory.createIndex(3)));
+        this.clientScripts = new ClientScriptLoader(factory.createIndex(12));
+        this.widgetTransmitProcessor = new WidgetTransmitProcessor(widgetManager,
+            (...args) => this.executeScriptListener(...args));
+        this.cs2Vm = new Cs2Vm({
+            widgetManager,
+            varManager: this.createVarManager(),
+            getClientClock: () => Math.floor(performance.now() / 20),
+            playSoundEffect: (soundId, delay, repeats) =>
+                void this.soundEffectSystem?.playSoundEffect(soundId, {delay, loops: repeats + 1}, performance.now()),
+        });
+        this.cs2Types = undefined;
+        this.cs2TypeRequest = undefined;
+        this.cs2Factory = factory;
+        widgetManager.prepareOnLoad = async widgets => {
+            const scriptIds = [...widgets.values()].map(widget => widget.onLoad?.[0]).filter(id => id > 0);
+            if (!scriptIds.length) return new Map();
+            const [, scripts] = await Promise.all([this.prepareCs2Types(), this.clientScripts.loadScriptTree(scriptIds)]);
+            return scripts;
+        };
+        widgetManager.onLoadListener = (_id, widget) => this.executeWidgetOnLoad(widget);
+    }
+
+    createVarManager(loader) {
+        const varManager = new VarManager(loader);
+        varManager.onVarpChange = id => this.widgetTransmitProcessor.recordVarpChange(id);
+        return varManager;
+    }
+
+    async prepareCs2Types() {
+        if (this.cs2Types) return;
+        this.cs2TypeRequest ??= this.cs2Factory.getCs2TypeLoaders().catch(error => {
+            this.cs2TypeRequest = undefined;
+            throw error;
+        });
+        this.cs2Types = await this.cs2TypeRequest;
+        Object.assign(this.cs2Vm.context, this.cs2Types);
+        this.cs2Vm.varManager.varBitTypeLoader = this.cs2Types.varBitTypeLoader;
+    }
+
+    executeWidgetOnLoad(widget) {
+        return this.executeScriptListener(widget, widget.onLoad, undefined, this.widgetManager.root.scripts);
+    }
+
+    executeScriptListener(widget, args, eventContext, scripts, eventType) {
+        if (scripts) return this.cs2Vm.runScriptEvent({...eventContext, widget, args}, id => scripts.get(id));
+        if (!(args?.[0] > 0)) return Promise.resolve(false);
+        return this.clientScripts.loadScriptTree([args[0]]).then(loaded => {
+            if (this.widgetManager.getWidgetByUid(widget.uid) !== widget ||
+                (eventType && widget[eventType] !== args)) return false;
+            return this.executeScriptListener(widget, args, eventContext, loaded);
+        });
+    }
+
+    async runClientScript(scriptId, args) {
+        const session = this.cs2Session;
+        const root = this.widgetManager.rootRequest;
+        const [, scripts] = await Promise.all([this.prepareCs2Types(), this.clientScripts.loadScriptTree([scriptId])]);
+        if (session !== this.cs2Session || root !== this.widgetManager.rootRequest) return false;
+        const ints = [], objects = [], longs = [];
+        for (const arg of args) {
+            if (typeof arg === "number") ints.push(arg);
+            else if (typeof arg === "bigint") longs.push(arg);
+            else objects.push(arg);
+        }
+        this.cs2Vm.run(scripts.get(scriptId), ints, objects, Cs2Vm.MAX_OPCOUNT, longs, id => scripts.get(id));
+        return true;
     }
 
     setRenderer(renderer) {

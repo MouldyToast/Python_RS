@@ -1,0 +1,46 @@
+// Adapted from TSPS 50f1ef12f. See web/LICENSE-cache-model-reader.
+import { Opcodes } from "../Opcodes.js";
+const getTargetWidget = (ctx, intOp) => intOp === 1 ? ctx.dotWidget : ctx.activeWidget;
+
+
+export function registerWidgetEventOps(handlers) {
+    handlers.set(Opcodes.CC_SETONCLICK, (ctx, intOp) => {
+        ctx.setEventHandler(getTargetWidget(ctx, intOp), "onClick");
+    });
+
+    handlers.set(Opcodes.CC_SETONTIMER, (ctx, intOp) => {
+        ctx.setEventHandler(getTargetWidget(ctx, intOp), "onTimer");
+    });
+
+    handlers.set(Opcodes.IF_SETONCLICK, (ctx) => {
+        ctx.setEventHandlerByUid("onClick");
+    });
+
+    handlers.set(Opcodes.IF_SETONMOUSELEAVE, (ctx) => {
+        ctx.setEventHandlerByUid("onMouseLeave");
+    });
+
+    handlers.set(Opcodes.IF_SETONVARTRANSMIT, (ctx) => {
+        ctx.setEventHandlerByUid("onVarTransmit");
+    });
+
+    handlers.set(Opcodes.IF_SETONTIMER, (ctx) => {
+        ctx.setEventHandlerByUid("onTimer");
+    });
+
+    handlers.set(Opcodes.IF_SETONOP, (ctx) => {
+        ctx.setEventHandlerByUid("onOp");
+    });
+
+    handlers.set(Opcodes.IF_SETONMOUSEREPEAT, (ctx) => {
+        ctx.setEventHandlerByUid("onMouseRepeat");
+    });
+
+    handlers.set(Opcodes.IF_SETONSUBCHANGE, (ctx) => {
+        ctx.setEventHandlerByUid("onSubChange");
+    });
+
+    handlers.set(Opcodes.IF_SETONRESIZE, (ctx) => {
+        ctx.setEventHandlerByUid("onResize");
+    });
+}

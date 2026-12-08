@@ -13,6 +13,9 @@ export class WidgetManager {
         this.rootInterface = -1;
         this.rootRequest = undefined;
         this.root = undefined;
+        this.interfaceParents = new Map();
+        this.nextDynamicId = 0xffff;
+        this.layoutDirty = false;
     }
 
     async setRootInterface(groupId) {
@@ -20,6 +23,8 @@ export class WidgetManager {
         this.rootRequest = rootRequest;
         this.rootInterface = groupId;
         this.root = undefined;
+        this.interfaceParents.clear();
+        this.nextDynamicId = 0xffff;
         const decoded = await this.loader.loadWidgetGroup(groupId);
         if (this.rootRequest !== rootRequest || !decoded) return;
 
@@ -30,7 +35,10 @@ export class WidgetManager {
             if (!children) childrenByParent.set(widget.parentUid, children = []);
             children.push(widget);
         }
-        this.root = { groupId, widgets, childrenByParent, initialized: false };
+        const onLoad = this.prepareOnLoad?.(widgets);
+        const scripts = onLoad && await onLoad;
+        if (this.rootRequest !== rootRequest) return;
+        this.root = { groupId, widgets, childrenByParent, scripts, initialized: false, renderVersion: 0 };
         this.resize(this.canvasWidth, this.canvasHeight);
         return this.root;
     }
@@ -56,10 +64,74 @@ export class WidgetManager {
     }
 
     layoutRoot() {
+        this.layoutDirty = false;
         const getStaticChildren = uid => this.getStaticChildrenByParentUid(uid);
         for (const widget of this.getAllGroupRoots(this.rootInterface)) {
             layoutWidgets(widget, this.canvasWidth, this.canvasHeight, getStaticChildren);
         }
+    }
+
+    invalidateWidgetLayout(widget) {
+        this.layoutDirty = true;
+        this.invalidateWidgetRender(widget);
+    }
+
+    invalidateWidgetRender() {
+        if (this.root) this.root.renderVersion++;
+    }
+
+    ensureLayout() {
+        if (this.layoutDirty) this.layoutRoot();
+    }
+
+    createChild(parent, type, childIndex) {
+        if (!parent || childIndex < 0 || childIndex > 0xffff) {
+            throw new Error("Invalid dynamic widget");
+        }
+        const widgets = this.root.widgets;
+        let uid;
+        do {
+            if (this.nextDynamicId < 0) throw new Error("Dynamic widget IDs exhausted");
+            uid = (parent.groupId << 16) | this.nextDynamicId--;
+        } while (widgets.has(uid));
+
+        const children = parent.children ??= [];
+        if (children[childIndex]) this.unregisterWidgetTree(children[childIndex]);
+        const widget = {
+            uid, id: parent.id ?? parent.uid, parentUid: parent.uid, groupId: parent.groupId,
+            childIndex, fileId: -1, type, isIf3: true, hidden: false, isHidden: false,
+            rawX: 0, rawY: 0, rawWidth: 0, rawHeight: 0,
+            scrollX: 0, scrollY: 0, scrollWidth: 0, scrollHeight: 0,
+            itemId: -1, itemQuantity: 0, modelFrame: 0, modelFrameCycle: 0,
+            color: 0, textColor: 0, filled: false, transparency: 0, spriteId: -1,
+            actions: [],
+        };
+        children[childIndex] = widget;
+        widgets.set(uid, widget);
+        this.invalidateWidgetLayout(parent);
+        return widget;
+    }
+
+    unregisterWidgetTree(widget) {
+        for (const child of widget.children ?? []) {
+            if (child) this.unregisterWidgetTree(child);
+        }
+        this.root.widgets.delete(widget.uid);
+    }
+
+    deleteAllChildren(widget) {
+        for (const child of widget.children ?? []) {
+            if (child) this.unregisterWidgetTree(child);
+        }
+        widget.children = null;
+        this.invalidateWidgetLayout(widget);
+    }
+
+    isEffectivelyHidden(uid) {
+        for (let widget = this.getWidgetByUid(uid); widget; widget = this.getWidgetByUid(widget.parentUid)) {
+            if (widget.hidden) return true;
+        }
+        return false;
     }
 
     initializeRoot() {
