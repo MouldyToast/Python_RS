@@ -4,8 +4,11 @@ import { rayIntersectsBox } from "../math/Raycast.js";
 import { InteractType } from "../../render/InteractType.js";
 import { sampleLocVertexHeight } from "./BridgeHeightSampler.js";
 
-const MAP_TILE_SPAN = 64;
-const HALF_SQUARE = MAP_TILE_SPAN / 2;
+import { resolveInteractionPlaneForLocal } from "./PlaneResolver.js";
+import { hasBridgeColumnLocal } from "./TileRenderFlags.js";
+import { MAX_LEVELS } from "./TileSurface.js";
+
+const HALF_SQUARE = 32;
 const LOC_SEARCH_RANGE = 6;
 
 function mouseFrame(ray, focalPx) {
@@ -49,7 +52,7 @@ export class SceneRaycaster {
         this.mapManager = mapManager;
     }
 
-    raycast(ray, {focalPx, maxHits = Infinity}) {
+    raycast(ray, {focalPx, maxHits = Infinity, basePlane}) {
         const length = Math.hypot(...ray.direction);
         if (!length) return [];
         const direction = ray.direction.map(value => value / length);
@@ -58,23 +61,25 @@ export class SceneRaycaster {
         for (let i = 0; i < visibleMapCount; i++) {
             const square = visibleMaps[i];
             if (!square.locPickTiles?.size && !square.animatedLocTiles?.size) continue;
+            const halfSpan = square.getLocalTileSpan() / 2;
             const local = {
-                eye: [ray.eye[0] - square.getRenderBaseTileX() - HALF_SQUARE, ray.eye[1],
-                    ray.eye[2] - square.getRenderBaseTileY() - HALF_SQUARE],
+                eye: [ray.eye[0] - square.getRenderBaseTileX() - halfSpan, ray.eye[1],
+                    ray.eye[2] - square.getRenderBaseTileY() - halfSpan],
                 direction, near: ray.near * length, far: ray.far * length,
             };
-            const box = rayIntersectsBox(local, [-HALF_SQUARE, -1000, -HALF_SQUARE], [HALF_SQUARE, 1000, HALF_SQUARE]);
-            if (box) this.traverseMapTiles(square, local, box, mouseFrame(local, focalPx), hits);
+            const box = rayIntersectsBox(local, [-halfSpan, -1000, -halfSpan], [halfSpan, 1000, halfSpan]);
+            if (box) this.traverseMapTiles(square, local, box, mouseFrame(local, focalPx), basePlane, hits);
         }
         hits.sort((a, b) => a.t - b.t);
         if (hits.length > maxHits) hits.length = maxHits;
         return hits;
     }
 
-    traverseMapTiles(square, ray, {tMin, tMax}, frame, hits) {
-        const clampTile = value => Math.min(MAP_TILE_SPAN - 1, Math.max(0, Math.floor(value)));
-        const x0 = HALF_SQUARE + ray.eye[0] + tMin * ray.direction[0];
-        const z0 = HALF_SQUARE + ray.eye[2] + tMin * ray.direction[2];
+    traverseMapTiles(square, ray, {tMin, tMax}, frame, basePlane, hits) {
+        const span = square.getLocalTileSpan();
+        const clampTile = value => Math.min(span - 1, Math.max(0, Math.floor(value)));
+        const x0 = span / 2 + ray.eye[0] + tMin * ray.direction[0];
+        const z0 = span / 2 + ray.eye[2] + tMin * ray.direction[2];
         const dx = (tMax - tMin) * ray.direction[0], dz = (tMax - tMin) * ray.direction[2];
         let x = clampTile(x0), z = clampTile(z0);
         const endX = clampTile(x0 + dx), endZ = clampTile(z0 + dz);
@@ -83,9 +88,9 @@ export class SceneRaycaster {
         const deltaZ = dz ? Math.abs(1 / dz) : Infinity;
         let nextX = dx ? (stepX > 0 ? x + 1 - x0 : x0 - x) * deltaX : Infinity;
         let nextZ = dz ? (stepZ > 0 ? z + 1 - z0 : z0 - z) * deltaZ : Infinity;
-        const visited = new Uint8Array(MAP_TILE_SPAN * MAP_TILE_SPAN);
-        for (let step = 0; step <= MAP_TILE_SPAN * 2 + 2; step++) {
-            this.collectTileHits(square, ray, frame, x, z, visited, hits);
+        const visited = new Uint8Array(MAX_LEVELS * span * span);
+        for (let step = 0; step <= span * 2 + 2; step++) {
+            this.collectTileHits(square, ray, frame, x, z, basePlane, visited, hits);
             if (x === endX && z === endZ) break;
             if (nextX < nextZ) {
                 x += stepX;
@@ -94,34 +99,57 @@ export class SceneRaycaster {
                 z += stepZ;
                 nextZ += deltaZ;
             }
-            if (x < 0 || x >= MAP_TILE_SPAN || z < 0 || z >= MAP_TILE_SPAN) break;
+            if (x < 0 || x >= span || z < 0 || z >= span) break;
         }
     }
 
-    collectTileHits(square, ray, frame, x, z, visited, hits) {
-        for (let anchorX = Math.max(0, x - LOC_SEARCH_RANGE); anchorX <= Math.min(63, x + LOC_SEARCH_RANGE); anchorX++) {
-            for (let anchorZ = Math.max(0, z - LOC_SEARCH_RANGE); anchorZ <= Math.min(63, z + LOC_SEARCH_RANGE); anchorZ++) {
-                const index = anchorX * MAP_TILE_SPAN + anchorZ;
-                if (visited[index]) continue;
-                visited[index] = 1;
-                for (const loc of square.locPickTiles?.get(index) ?? []) {
-                    this.collectLocHit(square, loc, square.locPickVertices, ray, frame, hits);
-                }
-                for (const track of square.animatedLocTiles?.get(index) ?? []) {
-                    if (!rayIntersectsBox(ray, track.bounds.min, track.bounds.max)) continue;
-                    const mesh = this.getLocModelMesh(square, track);
-                    if (mesh) this.collectLocHit(square, mesh, mesh.vertices, ray, frame, hits);
+    collectTileHits(square, ray, frame, x, z, basePlane, visited, hits) {
+        const span = square.getLocalTileSpan();
+        const effectivePlane = square.interactionPlane >= 0 ? square.interactionPlane : basePlane;
+        const interactionLevel = typeof effectivePlane === "number"
+            ? resolveInteractionPlaneForLocal(square, effectivePlane, x, z) : undefined;
+        const startPlane = interactionLevel ?? 0;
+        const endPlane = (interactionLevel ?? (MAX_LEVELS - 1)) + 1;
+        for (let level = startPlane; level < endPlane; level++) {
+            for (let anchorX = Math.max(0, x - LOC_SEARCH_RANGE); anchorX <= Math.min(span - 1, x + LOC_SEARCH_RANGE); anchorX++) {
+                for (let anchorZ = Math.max(0, z - LOC_SEARCH_RANGE); anchorZ <= Math.min(span - 1, z + LOC_SEARCH_RANGE); anchorZ++) {
+                    const visitKey = (level * span + anchorX) * span + anchorZ;
+                    if (visited[visitKey]) continue;
+                    visited[visitKey] = 1;
+
+                    const ids = square.getLocIdsAtLocal(level, anchorX, anchorZ);
+                    if (!ids.length) continue;
+                    const typeRots = square.getLocTypeRotsAtLocal(level, anchorX, anchorZ);
+                    // The current mesh provider keys its placed faces by source plane.
+                    const sourceLevel = level + Number(hasBridgeColumnLocal(square, anchorX, anchorZ));
+                    const tile = anchorX * span + anchorZ;
+                    const staticLocs = square.locPickTiles?.get(tile) ?? [];
+                    const animatedLocs = square.animatedLocTiles?.get(tile) ?? [];
+                    for (let i = 0; i < ids.length; i++) {
+                        const id = ids[i], packed = typeRots[i];
+                        const matches = loc => loc.id === id && loc.level === sourceLevel &&
+                            (loc.shape | (loc.rotation << 6)) === packed;
+                        const track = animatedLocs.find(loc => matches(loc.pickLoc));
+                        if (track) {
+                            if (!rayIntersectsBox(ray, track.bounds.min, track.bounds.max)) continue;
+                            const mesh = this.getLocModelMesh(square, track);
+                            if (mesh) this.collectLocHit(square, mesh, mesh.vertices, level, ray, frame, hits);
+                        } else {
+                            const loc = staticLocs.find(matches);
+                            if (loc) this.collectLocHit(square, loc, square.locPickVertices, level, ray, frame, hits);
+                        }
+                    }
                 }
             }
         }
     }
 
-    collectLocHit(square, loc, vertices, ray, frame, hits) {
+    collectLocHit(square, loc, vertices, level, ray, frame, hits) {
         const t = this.intersectLocModel(vertices, loc, ray, frame);
         if (t === undefined) return;
-        hits.push({t, interactType: InteractType.LOC, interactId: loc.id, name: loc.name,
+        hits.push({t, interactType: InteractType.LOC, interactId: loc.id, mapId: square.id, name: loc.name,
             tileX: square.getRenderBaseTileX() + loc.x, tileY: square.getRenderBaseTileY() + loc.z,
-            locLevel: loc.level, locTypeRot: loc.shape | (loc.rotation << 6)});
+            locLevel: level, locTypeRot: loc.shape | (loc.rotation << 6)});
     }
 
     getLocModelMesh(square, track) {

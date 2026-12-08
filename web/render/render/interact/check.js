@@ -7,7 +7,7 @@ export function checkInteractions(host) {
         click.client.clientState.selectedItem !== click.selectedItem) return;
 
     const ray = host.screenToRay(click.clientX, click.clientY);
-    const hits = ray ? host.sceneRaycaster.raycast(ray, {maxHits: 1000, focalPx: ray.focalPx}) : [];
+    const hits = ray ? host.sceneRaycaster.raycast(ray, {maxHits: 1000, basePlane: host.getPlayerRawPlane(), focalPx: ray.focalPx}) : [];
     const hit = hits.find(hit => hit.interactType === InteractType.LOC);
     if (!hit) {
         click.client.clearItemSelection();

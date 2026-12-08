@@ -6,17 +6,27 @@ import { screenToRay } from "../web/render/render/interact/menu2.js";
 import { MapManager } from "../web/game/MapManager.js";
 import { WebGLMapSquare } from "../web/render/WebGLMapSquare.js";
 import { SceneBuffer } from "../web/render/buffer/SceneBuffer.js";
-import { HEIGHT_MAP_SIZE } from "../web/render/loader/SdMapDataLoader.js";
+import { buildTileLocData, HEIGHT_MAP_SIZE } from "../web/render/loader/SdMapDataLoader.js";
 
-function pickerFor(data) {
-    const square = Object.assign(Object.create(WebGLMapSquare.prototype), data);
+function pickerFor(data, scene) {
+    const square = Object.assign(Object.create(WebGLMapSquare.prototype), {
+        locIdsAtLocalBuffer: [], locTypeRotsAtLocalBuffer: [],
+    }, buildTileLocData(scene), data);
     const mapManager = new MapManager(undefined, {});
     mapManager.visibleMaps.push(square);
     mapManager.visibleMapCount = 1;
     return new SceneRaycaster(mapManager);
 }
 
-const options = {focalPx: 512};
+const options = {basePlane: 0, focalPx: 512};
+
+function sourceScene(levelZeroLocs, ...upperPlanes) {
+    return {
+        types: {},
+        planes: [{locations: levelZeroLocs}, ...Array.from({length: 3}, (_, i) =>
+            ({locations: [], ...upperPlanes[i]}))],
+    };
+}
 
 test("screenToRay projects into world space without moving the renderer camera", () => {
     const view = cameraView({yaw: 0, pitch: 0, distance: 25}, [1, 2, 3], 2);
@@ -46,7 +56,7 @@ test("scenery picking uses padded face bounds, returns anchors and sorts front-t
                 min: [2, -1, 6], max: [5, 2, 6], start: 9, count: 9}]],
         ]),
     };
-    const raycaster = pickerFor(square);
+    const raycaster = pickerFor(square, sourceScene([[42, 32, 36, 10, 1], [43, 32, 38, 10, 0]]));
     // The ray crosses the bounding rectangles outside both triangles.
     const ray = {eye: [3236.5, 1.5, 3232], direction: [0, 0, 1], near: 0.25, far: 50};
     const hits = raycaster.raycast(ray, options);
@@ -77,7 +87,7 @@ test("animated loc picks share the displayed legacy frame, skeletal first frame,
     };
     const square = {x: 3200, z: 3200, animatedLocTiles: new Map([[36 * 64 + 38, [track]]]),
         heightMapTextureData: new Int16Array(HEIGHT_MAP_SIZE ** 2).fill(32)};
-    const picker = pickerFor(square);
+    const picker = pickerFor(square, sourceScene([[24970, 36, 38, 10, 0]]));
     const click = x => picker.raycast({eye: [3232 + x, 2.25, 3232], direction: [0, 0, 1], near: 0.25, far: 50},
         options);
     assert.equal(click(3.2)[0].interactId, 24970);
@@ -104,12 +114,53 @@ test("instance loc animation uses float frames in the destination map square", (
         offset: [-27, 2, -26], bounds: {min: [-27, 2, -26], max: [-26, 3, -26]},
     };
     const square = {x: 6400, z: 64, animatedLocTiles: new Map([[5 * 64 + 2, [track]]])};
-    const picker = pickerFor(square);
+    const picker = pickerFor(square, sourceScene([[24970, 5, 2, 10, 1]]));
     const ray = {eye: [6405.25, 2.25, 67], direction: [0, 0, 1], near: 0.25, far: 50};
     assert.deepEqual(picker.raycast(ray, options), [{
-        t: 3, interactType: 1, interactId: 24970, name: "Fireplace", tileX: 6405, tileY: 66,
+        t: 3, interactType: 1, interactId: 24970, mapId: 25601, name: "Fireplace", tileX: 6405, tileY: 66,
         locLevel: 0, locTypeRot: 74,
     }]);
     track.frame = -1;
     assert.deepEqual(picker.raycast(ray, options), []);
+});
+
+test("scene placement index keeps tile slot order, source rotation, origins and loc zero", () => {
+    const scene = sourceScene([
+        [7, 4, 9, 10, 1], [0, 4, 9, 22, 0], [2, 4, 9, 8, 2], [1, 4, 9, 2, 3],
+        [7, 4, 9, 10, 1],
+    ]);
+    scene.types[7] = {width: 2, length: 3};
+    const picker = pickerFor({}, scene);
+    const [square] = picker.mapManager.visibleMaps;
+    assert.deepEqual(square.getLocIdsAtLocal(0, 4, 9), [1, 2, 0, 7]);
+    assert.deepEqual(square.getLocTypeRotsAtLocal(0, 4, 9), [194, 136, 22, 74]);
+    assert.deepEqual(square.getLocIdsAtLocal(0, 6, 10), []);
+    assert.equal(square.tilePresenceByLevel[0][10 * 64 + 6], 1);
+    assert.deepEqual(square.getLocIdsAtLocal(0, 4, 64), []);
+});
+
+test("interaction plane uses the crossed tile, bridge surface and raw player plane", () => {
+    const x = 36, z = 38, tile = x * 64 + z;
+    const model = (id, level) => ({id, level, x, z, shape: 10, rotation: 0, start: 0, count: 9,
+        min: [2, -1, 6.5], max: [5, 2, 6.5]});
+    const scene = sourceScene([[0, x, z, 10, 0]],
+        {locations: [[1, x, z, 10, 0]], renderFlags: {[tile]: 2}},
+        {locations: [[2, x, z, 10, 0]]});
+    const picker = pickerFor({
+        x: 3200, z: 3200,
+        locPickVertices: Float32Array.from([2, -1, 6.5, 5, -1, 6.5, 2, 2, 6.5]),
+        locPickTiles: new Map([[tile, [model(0, 0), model(1, 1), model(2, 2)]]]),
+    }, scene);
+    const [square] = picker.mapManager.visibleMaps;
+    const ray = {eye: [3236.5, 1.5, 3238], direction: [0, 0, 1], near: 0.25, far: 0.75};
+    assert.equal(square.isBridgeSurface(0, x, z), true);
+    assert.deepEqual(square.getLocIdsAtLocal(0, x, z), [1]);
+    assert.deepEqual(picker.raycast(ray, options).map(hit => [hit.interactId, hit.locLevel]), [[1, 0]]);
+    assert.deepEqual(picker.raycast(ray, {...options, basePlane: 1}).map(hit => [hit.interactId, hit.locLevel]), [[2, 1]]);
+    // A bridge flag without a surface at the crossed tile promotes plane zero.
+    square.bridgeSurfaceFlags[0][tile] = 0;
+    assert.deepEqual(picker.raycast(ray, options).map(hit => [hit.interactId, hit.locLevel]), [[2, 1]]);
+    square.bridgeSurfaceFlags[0][tile] = 1;
+    square.interactionPlane = 1;
+    assert.deepEqual(picker.raycast(ray, options).map(hit => [hit.interactId, hit.locLevel]), [[2, 1]]);
 });

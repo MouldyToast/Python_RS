@@ -12,6 +12,8 @@ import {
     HEIGHT_MAP_LAYERS, MAX_LEVELS, TILE_SURFACE_NONE, TILE_SURFACE_PLAIN, TILE_SURFACE_SHAPED,
 } from "../../game/scene/TileSurface.js";
 
+import { TILE_FLAG_BRIDGE } from "../../game/scene/TileRenderFlags.js";
+
 const MAP_SQUARE_SIZE = 64;
 const UNITS_TILE_HEIGHT_BASIS = 8;
 
@@ -276,6 +278,97 @@ export function scrollingGeometryBounds(geometry, scrollingLayers) {
     return min[0] === Infinity ? null : { min, max };
 }
 
+// The square adapter stores source planes. Read the same tile slots that
+// Scene.setLinkBelow exposes in TSPS before flattening the locs at their origins.
+export function buildTileLocData(scene) {
+    const span = MAP_SQUARE_SIZE;
+    const tileCount = span * span;
+    const tileRenderFlags = scene.planes.map(plane => {
+        const flags = new Uint8Array(tileCount);
+        for (const [tile, value] of Object.entries(plane.renderFlags ?? {})) flags[tile] = value;
+        return flags;
+    });
+    const tiles = scene.planes.map(() => new Map());
+    const tileAt = (level, tile) => {
+        const plane = tiles[level];
+        if (!plane.has(tile)) plane.set(tile, {locs: []});
+        return plane.get(tile);
+    };
+    for (const [level, plane] of scene.planes.entries()) {
+        for (const placement of plane.locPlacements ?? plane.locations) {
+            const [id, x, y, shape, rotation, , , width = 1, length = 1] = placement;
+            if (id < 0) continue;
+            const index = x * span + y;
+            const loc = {id, packed: (shape & 63) | ((rotation & 3) << 6)};
+            const tile = tileAt(level, index);
+            if (shape <= 3) tile.wall = loc;
+            else if (shape <= 8) tile.wallDecoration = loc;
+            else if (shape === 22) tile.floorDecoration = loc;
+            else tile.locs.push(loc);
+
+            const type = scene.types[id];
+            // Only normal and diagonal normal locs occupy multiple scene tiles.
+            const sizeX = shape === 10 || shape === 11 ? (rotation & 1 ? type?.length : type?.width) ?? width : 1;
+            const sizeY = shape === 10 || shape === 11 ? (rotation & 1 ? type?.width : type?.length) ?? length : 1;
+            const startLevel = shape === 22 ? level : 0;
+            for (let sx = x; sx < Math.min(span, x + sizeX); sx++) {
+                for (let sy = y; sy < Math.min(span, y + sizeY); sy++) {
+                    for (let l = startLevel; l <= level; l++) tileAt(l, sx * span + sy);
+                }
+            }
+        }
+    }
+
+    const tilePresenceByLevel = [];
+    const tileLocOffsetsByLevel = [];
+    const tileLocIdsByLevel = [];
+    const tileLocTypeRotByLevel = [];
+    const bridgeSurfaceFlags = [];
+    for (let level = 0; level < MAX_LEVELS; level++) {
+        const present = new Uint8Array(tileCount);
+        const surfaces = new Uint8Array(tileCount);
+        const offsets = new Uint32Array(tileCount + 1);
+        const ids = [], typeRots = [];
+        for (let y = 0; y < span; y++) {
+            for (let x = 0; x < span; x++) {
+                const index = x * span + y;
+                const out = y * span + x;
+                const bridge = (tileRenderFlags[1][index] & TILE_FLAG_BRIDGE) !== 0;
+                const sourceLevel = level + Number(bridge);
+                const plane = scene.planes[sourceLevel];
+                const tile = tiles[sourceLevel]?.get(index);
+                const hasTile = !!tile || plane?.colors?.[index] != null ||
+                    plane?.floorTextures?.[index] != null || plane?.overlays?.[index] != null;
+                surfaces[index] = Number(level === 0 && bridge && hasTile);
+                present[out] = Number(hasTile || (level === 0 && bridge));
+                offsets[out] = ids.length;
+                if (!tile) continue;
+                for (const loc of [tile.wall, tile.wallDecoration, tile.floorDecoration, ...tile.locs]) {
+                    if (!loc) continue;
+                    let duplicate = false;
+                    for (let i = offsets[out]; i < ids.length; i++) {
+                        if (ids[i] === loc.id && typeRots[i] === loc.packed) {
+                            duplicate = true;
+                            break;
+                        }
+                    }
+                    if (duplicate) continue;
+                    ids.push(loc.id);
+                    typeRots.push(loc.packed);
+                }
+            }
+        }
+        offsets[tileCount] = ids.length;
+        tileLocOffsetsByLevel.push(offsets);
+        tileLocIdsByLevel.push(Int32Array.from(ids));
+        tileLocTypeRotByLevel.push(Uint8Array.from(typeRots));
+        tilePresenceByLevel.push(present);
+        bridgeSurfaceFlags.push(surfaces);
+    }
+    return {tileRenderFlags, bridgeSurfaceFlags, tilePresenceByLevel,
+        tileLocOffsetsByLevel, tileLocIdsByLevel, tileLocTypeRotByLevel};
+}
+
 // Retain only XYZ for interactive static faces; GPU render buffers still own material data.
 function buildLocPickGeometry(mesh) {
     const {geometry, opaqueEnd, locPickRanges} = mesh;
@@ -309,6 +402,7 @@ export class SdMapDataLoader {
         const [x, z] = scene.square.map(value => value * MAP_SQUARE_SIZE);
         const result = makeGeometry(scene, level, layers,
             (u, v, mapLevel = level) => squareHeight(heights, mapLevel, x + u, z + v, scene));
+        Object.assign(result, buildTileLocData(scene));
         buildLocPickGeometry(result);
         result.scrollBounds = scrollingGeometryBounds(result.geometry, scrollingLayers);
         indexTerrain(result);
@@ -406,9 +500,11 @@ export async function instanceTerrainSquares(scene, instance, signal, textureLoa
     }
     const sceneBuf = new SceneBuffer();
     for (const loc of scene.locations ?? []) {
-        if (loc.type !== 10) continue;
         const x = originX + loc.x, z = originY + loc.y;
         const square = squares.get([x >> 6, z >> 6].join(","));
+        const plane = square.planes[loc.level];
+        (plane.locPlacements ??= []).push([loc.id, x & 63, z & 63, loc.type, loc.rotation, [], undefined, loc.sizeX, loc.sizeY]);
+        if (loc.type !== 10) continue;
         const vertices = [];
         for (const part of loc.models) {
             const model = scene.staticModels.get(part.modelKey);
@@ -416,7 +512,6 @@ export async function instanceTerrainSquares(scene, instance, signal, textureLoa
                 loc.centerHeight, loc.entityZ + (originY - square.square[1] * 64) * 128, vertices);
         }
         if (vertices.length) {
-            const plane = square.planes[loc.level];
             (plane.staticLocs ??= []).push({id: loc.id, x, z, rotation: loc.rotation,
                 sizeX: loc.sizeX, sizeY: loc.sizeY, shape: loc.type,
                 pickName: locPickName(locTypeLoader?.load(loc.id)), vertices: Float32Array.from(vertices)});

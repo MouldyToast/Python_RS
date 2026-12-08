@@ -25,6 +25,10 @@ export class WebGLOsrsRenderer extends Renderer {
         return screenToRay(this, mouseX, mouseY);
     }
 
+    getPlayerRawPlane() {
+        return this.interactionView?.rawPlane | 0;
+    }
+
     checkInteractions() {
         checkInteractions(this);
     }

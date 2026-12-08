@@ -318,6 +318,9 @@ export const renderDataWorker = {
             }));
             transfer = [result.geometry.buffer, result.terrainVertices.buffer, result.indices.buffer, result.floor.buffer, result.heightMapTextureData.buffer,
                 result.locPickVertices.buffer,
+                ...[result.tileRenderFlags, result.bridgeSurfaceFlags, result.tilePresenceByLevel,
+                    result.tileLocOffsetsByLevel, result.tileLocIdsByLevel, result.tileLocTypeRotByLevel]
+                    .flat().map(array => array.buffer),
                 ...result.textures.flatMap(([, levels]) => levels.map(pixels => pixels.buffer))];
             result.npcModels = new Map();
             const squareTypes = instances && new Set(

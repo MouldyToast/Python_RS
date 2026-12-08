@@ -1,5 +1,6 @@
 import { animationTrack, samplePose } from "../scene_actor.js";
 import { MapGeometryUpload } from "./MapGeometryUpload.js";
+import { getMapSquareId } from "../rs/map/MapFileIndex.js";
 import { HEIGHT_MAP_LAYERS } from "../game/scene/TileSurface.js";
 import { HEIGHT_MAP_SIZE } from "./loader/SdMapDataLoader.js";
 
@@ -35,6 +36,9 @@ function indexAnimatedLoc(tiles, track) {
 
 export class WebGLMapSquare {
     static pendingGeometry = new Map();
+    locIdsAtLocalBuffer = [];
+    locTypeRotsAtLocalBuffer = [];
+    interactionPlane = -1;
 
     static prepareLoad(host, data) {
         const geometry = data.geometry;
@@ -70,6 +74,12 @@ export class WebGLMapSquare {
         this.staticLocRanges = data.staticLocRanges;
         this.locPickVertices = data.locPickVertices;
         this.locPickTiles = data.locPickTiles;
+        this.tileRenderFlags = data.tileRenderFlags;
+        this.bridgeSurfaceFlags = data.bridgeSurfaceFlags;
+        this.tilePresenceByLevel = data.tilePresenceByLevel;
+        this.tileLocOffsetsByLevel = data.tileLocOffsetsByLevel;
+        this.tileLocIdsByLevel = data.tileLocIdsByLevel;
+        this.tileLocTypeRotByLevel = data.tileLocTypeRotByLevel;
         this.translucentLocations = data.translucentLocations;
         this.scrollBounds = data.scrollBounds;
         this.sceneryAnimations = [];
@@ -92,7 +102,10 @@ export class WebGLMapSquare {
                 ? data.heightMapTextureData : existing.heightMapTextureData;
             this.heightMapTexture = data.heightMapTextureData.length
                 ? createHeightMapTexture(host.gl, data.heightMapTextureData) : existing.heightMapTexture;
-            this.bytes = this.terrainBytes + (data.indices?.byteLength ?? 0) + data.geometry.byteLength + data.floor.byteLength +
+            const tileBytes = [this.tileRenderFlags, this.bridgeSurfaceFlags, this.tilePresenceByLevel,
+                this.tileLocOffsetsByLevel, this.tileLocIdsByLevel, this.tileLocTypeRotByLevel]
+                .flat().reduce((total, array) => total + (array?.byteLength ?? 0), 0);
+            this.bytes = tileBytes + this.terrainBytes + (data.indices?.byteLength ?? 0) + data.geometry.byteLength + data.floor.byteLength +
                 this.heightMapTextureData.byteLength * 2 + (data.locPickVertices?.byteLength ?? 0);
         } catch (error) {
             if (this.indexBuffer) host.gl.deleteBuffer(this.indexBuffer);
@@ -100,6 +113,46 @@ export class WebGLMapSquare {
             host.releaseBuffer(this.buffer);
             throw error;
         }
+    }
+
+    get id() {
+        return getMapSquareId(this.x >> 6, this.z >> 6);
+    }
+
+    getLocalTileSpan() {
+        return 64;
+    }
+
+    getTileRenderFlag(level, tileX, tileY) {
+        const span = this.getLocalTileSpan();
+        if (tileX < 0 || tileY < 0 || tileX >= span || tileY >= span) return 0;
+        return this.tileRenderFlags?.[level]?.[tileX * span + tileY] ?? 0;
+    }
+
+    isBridgeSurface(level, tileX, tileY) {
+        const span = this.getLocalTileSpan();
+        if (tileX < 0 || tileY < 0 || tileX >= span || tileY >= span) return false;
+        return !!this.bridgeSurfaceFlags?.[level]?.[tileX * span + tileY];
+    }
+
+    // These separate scratch buffers stay aligned and are reused on the next query.
+    getLocIdsAtLocal(level, localX, localY) {
+        return this.getLocDataAtLocal(level, localX, localY, this.tileLocIdsByLevel, this.locIdsAtLocalBuffer);
+    }
+
+    getLocTypeRotsAtLocal(level, localX, localY) {
+        return this.getLocDataAtLocal(level, localX, localY, this.tileLocTypeRotByLevel, this.locTypeRotsAtLocalBuffer);
+    }
+
+    getLocDataAtLocal(level, localX, localY, data, out) {
+        out.length = 0;
+        const span = this.getLocalTileSpan();
+        const offsets = this.tileLocOffsetsByLevel?.[level];
+        if (!offsets || localX < 0 || localY < 0 || localX >= span || localY >= span) return out;
+        const index = (localY | 0) * span + (localX | 0);
+        const values = data[level];
+        for (let i = offsets[index]; i < offsets[index + 1]; i++) out.push(values[i]);
+        return out;
     }
 
     getRenderBaseTileX() {

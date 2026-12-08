@@ -112,6 +112,12 @@ class WelcomeLoginTests(unittest.TestCase):
                 [widget.itemId, [left + (x0 + x1) / 2, top + (y0 + y1) / 2]]));
         }""")
         points = await slots.json_value()
+
+        # Cache 2777 places pier rail 814 and floor decoration 799 on source plane 1.
+        pier = await page.wait_for_function(
+            "([x, z]) => window.testCurrentScene()?.testLocAnchors(x, z)",
+            arg=[3231, 3261], timeout=15000)
+        self.assertEqual(await pier.json_value(), {"bridgeSurface": True, "base": [[814, 192], [799, 214]]})
         await page.mouse.click(*points["1323"])
         for _ in range(30):
             if session.worn[3] and session.worn[3][0] == 1323:
@@ -314,9 +320,17 @@ class WelcomeLoginTests(unittest.TestCase):
         async def expose_loc_projection(route):
             response = await route.fetch()
             body = (await response.text()).replace("        tileAt(clientX, clientY) {", """
+        testLocAnchors(worldX, worldZ) {
+            const square = drawnMeshes().get(`${worldX >> 6},${worldZ >> 6}`);
+            if (!square) return;
+            const x = worldX - square.getRenderBaseTileX(), z = worldZ - square.getRenderBaseTileY();
+            const typeRots = square.getLocTypeRotsAtLocal(0, x, z);
+            return {bridgeSurface: square.isBridgeSurface(0, x, z),
+                base: square.getLocIdsAtLocal(0, x, z).map((id, i) => [id, typeRots[i]])};
+        },
         testLocsAt(clientX, clientY) {
             const ray = renderer.screenToRay(clientX, clientY);
-            return ray ? renderer.sceneRaycaster.raycast(ray, {focalPx: ray.focalPx}) : [];
+            return ray ? renderer.sceneRaycaster.raycast(ray, {basePlane: renderer.getPlayerRawPlane(), focalPx: ray.focalPx}) : [];
         },
         testLocPoint(id, worldX, worldZ) {
             if (!view) return;

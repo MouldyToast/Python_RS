@@ -32,7 +32,7 @@ export function queueLoadMap(workerPool, {
         if (border) normalBorders.push(border);
     }
     const planes = scene.planes.slice();
-    planes[level] = plane;
+    planes[level] = { ...plane, locPlacements: plane.locPlacements ?? scene.planes[level].locations };
     const scrollingLayers = new Set();
     for (const id of Object.keys(scene.textureScrolls ?? {})) {
         const layer = nextLayers.get(Number(id));

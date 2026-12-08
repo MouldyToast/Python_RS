@@ -1180,7 +1180,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         mapManager.updateVisibleMaps(drawnSources(), drawnMeshes(), position.x, position.z,
             square => squareInFrustum(planes, square.bounds, square.x - baseX, square.z - baseZ));
         const nextSceneryFrame = updateAnimatedLocs(renderer, now);
-        checkFrameInteractions(renderer, view, baseX, baseZ);
+        checkFrameInteractions(renderer, view, baseX, baseZ, local.level);
         let animatedTextureVisible = false;
         const translucentDraws = [];
         // Keep back-face culling enabled for terrain and actor draws.

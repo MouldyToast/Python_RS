@@ -1,5 +1,5 @@
-export function checkFrameInteractions(host, view, baseX, baseZ) {
-    host.interactionView = {view, baseX, baseZ};
+export function checkFrameInteractions(host, view, baseX, baseZ, rawPlane) {
+    host.interactionView = {view, baseX, baseZ, rawPlane};
     host.checkInteractions();
 }
 
