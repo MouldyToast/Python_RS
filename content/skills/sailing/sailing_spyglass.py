@@ -801,37 +801,16 @@ _SPYGLASS_DESC = (
 
 def _on_spyglass_examine(session, slot=-1, obj_id=-1, op=-1, **_):
     """held_op3 on spyglass → description objectbox."""
-    from api.player_output.ui_api import (
-        _open_sub, if_set_events, SUB_MODAL,
-    )
-    from api.player_output.interfaces import (
-        build_if_set_text, build_if_set_object,
-        build_if_set_events_from_mask, IfEvent,
-    )
+    from api.player_output.dialogs import item_statement
 
-    # Set busy while the objectbox is showing
     _set_varbit(session, VB_BUSY, 1)
     _flush(session)
 
-    # Open objectbox on chatmodal
-    run_client_script(session, 2379)  # toplevel_chatbox_resetbackground
-    _open_sub(session, 193, 162, 567, SUB_MODAL, "spyglass_objectbox")
+    def finish():
+        _set_varbit(session, VB_BUSY, 0)
+        _flush(session)
 
-    # Configure objectbox
-    run_client_script(session, 2868, "Click here to continue")
-    _pkt(session, ServerProt.IF_SETEVENTS_V2,
-         build_if_set_events_from_mask(193, 0, 0, 1, IfEvent.PauseButton),
-         "OBJECTBOX_EVENTS")
-    _pkt(session, ServerProt.IF_SETOBJECT,
-         build_if_set_object(193, 1, OBJ_SPYGLASS, 400),
-         "OBJECTBOX_ITEM")
-    _pkt(session, ServerProt.IF_SETTEXT,
-         build_if_set_text(193, 2, _SPYGLASS_DESC),
-         "OBJECTBOX_TEXT")
-
-    # The resume_pausebutton handler needs to clear busy.
-    # Store a flag so the generic pausebutton handler knows.
-    session._spyglass_objectbox_pending = True
+    item_statement(session, OBJ_SPYGLASS, _SPYGLASS_DESC, finish, announce=False)
 
 
 # ═══════════════════════════════════════════════════════════════════

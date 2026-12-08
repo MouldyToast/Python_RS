@@ -148,7 +148,7 @@ class components:
     autocast_info                                      = Comp( 201,    2, "autocast:info")
 
     # --- chatbox (162) ---
-    chatbox_chatmodal                                  = Comp( 162,  567, "chatbox:chatmodal")
+    chatbox_chatmodal                                  = Comp( 162,  568, "chatbox:chatmodal")
 
     # --- chatmenu (219) ---
     chatmenu_options                                   = Comp( 219,    1, "chatmenu:options")

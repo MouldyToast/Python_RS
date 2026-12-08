@@ -390,6 +390,7 @@ _PENDING_DIALOG_ATTRS = (
     # dialogs.py
     "pending_choice_input",
     "pending_mesbox_callback",
+    "pending_item_statement",
     "pending_string_input",
     # ui_api.py (count_dialog / confirm_overlay)
     "pending_count_input",
@@ -438,7 +439,7 @@ def if_close_modals(session, bus=None):
     the chatbox:chatmodal slot AND the mainmodal/sidemodal slots, then
     fire if_close events for any tracked open modal interfaces.
 
-    The chatbox slot is frame-independent (always 162:567); the modal
+    The chatbox slot is frame-independent (always 162:568); the modal
     slots go through translate_target for gameframe translation."""
     # chatbox:chatmodal — chatmenu (219), skillmulti (270), mesbox, etc.
     _close_sub(session, *components.chatbox_chatmodal, "ifClose")

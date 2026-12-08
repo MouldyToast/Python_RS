@@ -11,10 +11,11 @@ from api.combat.ranged.ranged_data import (
 )
 from api.inv_plugin.combat_equipment_ops import after_equipment_change
 from api.npc.combat_npc_defs import _ensure_npc_hp
+from api.player_output.dialogs import choice_dialog, item_statement, mesbox
 from api.player_output.output import _broadcast_proj_anim, _synth_sound
 from api.player_output.ui_api import count_dialog, mes
 from api.script.script_dsl import on_op_held, on_op_held_u, on_op_worn
-from engine.events.event_bus import PluginScript
+from engine.events.event_bus import EventBus, PluginScript
 from engine.game.inv import _get_inv, inv_add, inv_count, inv_remove, inv_send
 from engine.game.item import item_meta, item_stack
 from engine.game.proj_types import ProjAnimType
@@ -23,6 +24,10 @@ from engine.game.projectile import create_projectile
 MAX_CHARGES = 50_000
 CHARGES_KEY = "venator-bow:charges"
 ESSENCE = 27616
+SHARD = 27614
+SHARDS_PER_BOW = 5
+CREATE_SOUND = 6647
+NUMBER_WORDS = ("zero", "one", "two", "three", "four", "five")
 CHARGED = {VENATOR_BOW: VENATOR_BOW_UNCHARGED, ECHO_VENATOR_BOW: ECHO_VENATOR_BOW_UNCHARGED}
 UNCHARGED = {empty: full for full, empty in CHARGED.items()}
 BOUNCE_RADIUS = 2
@@ -157,15 +162,20 @@ class VenatorBow(RangedWeapon):
 
 class VenatorBowPlugin(PluginScript):
     def startup(self, bus, server):
+        from content.bank import BANK_ITEM_OP_EVENT, OP_CONFIGURE_CHARGES
+
         self.server = server
         method = VenatorBow(server)
         for obj_id in VENATOR_BOWS:
             on_op_held_u(bus, obj_id, ESSENCE, self.charge)
+            bus.subscribe(BANK_ITEM_OP_EVENT, EventBus.compose_key(obj_id, OP_CONFIGURE_CHARGES),
+                          self.bank_item_op)
             if obj_id in CHARGED:
                 server.weapon_repo.register(obj_id, method)
                 on_op_held(bus, 3, obj_id, self.check)
                 on_op_worn(bus, 2, obj_id, self.check)
                 on_op_held(bus, 5, obj_id, self.uncharge)
+        on_op_held(bus, 1, SHARD, self.combine_shards)
 
     @staticmethod
     def check(session, slot=None, wearpos=None, **_):
@@ -191,8 +201,9 @@ class VenatorBowPlugin(PluginScript):
             current = charges(bow) + used
             inv[first_slot] = with_charges(bow, current)
             inv_send(session, inv)
-            mes(session, f"You use {used:,} ancient essence to charge your venator bow. "
-                         f"It now has <col=ff0000>{current:,}</col> charges.")
+            item_statement(session, inv[first_slot][0],
+                           f"You use {used:,} ancient essence to charge your venator bow. "
+                           f"It now has <col=ff0000>{current:,}</col> charges.")
 
         most = min(room, inv_count(inv, ESSENCE))
         count_dialog(session, f"How many charges do you wish to add to your venator bow? (0 - {most:,})", submit)
@@ -210,4 +221,68 @@ class VenatorBowPlugin(PluginScript):
             return
         inv[slot] = with_charges(bow, 0)
         inv_send(session, inv)
-        mes(session, f"You uncharge your venator bow, regaining {amount:,} ancient essence.")
+        item_statement(session, inv[slot][0],
+                       f"You uncharge your venator bow, regaining {amount:,} ancient essence.")
+
+    def bank_item_op(self, session, bank, slot, item):
+        from content.bank import is_bank_open
+
+        if not is_bank_open(session):
+            return
+        if item[1] != 1:
+            mes(session, "You can only configure one venator bow at a time.")
+            return
+        most = min(MAX_CHARGES, charges(item) + inv_count(bank, ESSENCE))
+        count_dialog(session, f"How many charges do you want your venator bow to have? (0 - {most:,})",
+                     lambda wanted: self.configure_charges(session, bank, item, wanted))
+
+    def configure_charges(self, session, bank, bow, wanted):
+        from content.bank import add_banked_item, is_bank_open, remove_banked_item
+
+        if not is_bank_open(session) or not any(item is bow for item in bank):
+            return
+        current = charges(bow)
+        target = min(wanted, MAX_CHARGES, current + inv_count(bank, ESSENCE))
+        if target < 0 or target == current:
+            return
+        if target > current:
+            remove_banked_item(session, bank, ESSENCE, target - current)
+        elif not add_banked_item(session, self.server, bank, ESSENCE, current - target):
+            mes(session, "You don't have enough space in your bank account.")
+            return
+
+        # Essence may empty a numbered tab or add a new slot ahead of the bow.
+        slot = next(index for index, item in enumerate(bank) if item is bow)
+        bank[slot] = with_charges(bow, target)
+        inv_send(session, bank)
+        mes(session, charge_message(target))
+
+    def combine_shards(self, session, **_):
+        inv = _get_inv(session)
+        missing = SHARDS_PER_BOW - inv_count(inv, SHARD)
+        if missing > 0:
+            mesbox(session, f"Creating a venator bow requires five venator shards. "
+                            f"You need {NUMBER_WORDS[missing]} more.", None)
+            return
+
+        def confirm(choice):
+            if choice == 1:
+                self.create_bow(session, inv)
+
+        mesbox(session, "Do you wish to use five venator shards to create a venator bow?"
+                        "<br>This process is non-reversible.",
+               lambda: choice_dialog(session, "Do you wish to create a venator bow?", ("Yes.", "No."), confirm))
+
+    def create_bow(self, session, inv):
+        if inv_count(inv, SHARD) < SHARDS_PER_BOW:
+            return
+        first = next(item for item in inv if item is not None and item[0] == SHARD)
+        if not inv.has_free_space() and first[1] > SHARDS_PER_BOW:
+            mes(session, "You don't have enough inventory space.")
+            return
+        inv_remove(inv, SHARD, SHARDS_PER_BOW)
+        inv_add(inv, self.server, VENATOR_BOW_UNCHARGED)
+        inv_send(session, inv)
+        _synth_sound(session, CREATE_SOUND)
+        item_statement(session, VENATOR_BOW_UNCHARGED,
+                       "You use five venator shards to create a venator bow.")

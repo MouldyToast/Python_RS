@@ -8,13 +8,13 @@ one pending dialog of each kind per session; a new dialog replaces it.
 
 Choice menu wire (rsmod ifChoice, verified against rev-239 symbols):
   1. RUNCLIENTSCRIPT 2379            — topLevelChatboxResetBackground
-  2. IF_OPENSUB 219 → (162,567)      — chatmenu into chatbox:chatmodal,
+  2. IF_OPENSUB 219 → (162,568)      — chatmenu into chatbox:chatmodal,
                                        Modal
   3. RUNCLIENTSCRIPT 58              — chatboxMultiInit(title, "a|b|c")
   4. IF_SETEVENTS 219:1 subs 1..N    — PauseButton (bit 0)
   5. reply RESUME_PAUSEBUTTON (12)   — g4Alt1 combinedId + g2Alt3 sub
                                        (sub = 1-based pick)
-  6. close (162,567), invoke callback(sub)
+  6. close (162,568), invoke callback(sub)
 
 String input wire (rsmod stringDialog):
   1. RUNCLIENTSCRIPT 110             — mesLayerMode9(title, 0)
@@ -51,6 +51,14 @@ from api.player_output.output import _flush_varps
 # Openers
 # ----------------------------------------------------------------------
 
+def _show_chatmodal(session):
+    from api.player_output.interfaces import build_if_set_hide
+    from api.player_output.output import _send
+    from net.protocol_defs_r243 import ServerProt
+
+    _send(session, ServerProt.IF_SETHIDE, build_if_set_hide(*CHAT_MODAL, False), "chatmodal")
+
+
 def choice_dialog(session, title, options, callback):
     """Chatbox choice menu.  callback(pick) with pick 1-based, matching
     the client's sub index (and OpenRune's choiceN return values)."""
@@ -59,13 +67,14 @@ def choice_dialog(session, title, options, callback):
 
     # Unclamp the chat modal slot (rsmod ifOpenChat:
     # chatModalUnclamp = modal_infinitewidthandheight). Varbit 10670;
-    # client proc chat_onsetupchange resizes 162:567 from the clamped
+    # client proc chat_onsetupchange resizes 162:568 from the clamped
     # 479x96 to the full chatbox, so the menu centers and 5 options
     # fit. Without it the menu renders low/right and overflows.
     session.varps.set_varbit(VARBIT_CHATMODAL_UNCLAMP, 1)
     _flush_varps(session)
 
     run_client_script(session, CS2_CHATBOX_RESET_BACKGROUND)
+    _show_chatmodal(session)
     _open_sub(session, CHATMENU_INTERFACE, CHAT_MODAL[0], CHAT_MODAL[1],
               SUB_MODAL, "chatmenu")
     # Force the chat-layout proc (cs2 924 = ~chat_onsetupchange). On
@@ -100,6 +109,9 @@ def mesbox(session, text, callback):
     from api.player_output.ui_api import (_open_sub, SUB_MODAL,
                                           if_set_text, if_set_events,
                                           run_client_script)
+    session.varps.set_varbit(VARBIT_CHATMODAL_UNCLAMP, 0)
+    _flush_varps(session)
+    _show_chatmodal(session)
     _open_sub(session, MESSAGEBOX_INTERFACE,
               CHAT_MODAL[0], CHAT_MODAL[1], SUB_MODAL, "messagebox")
     if_set_text(session, MESSAGEBOX_TEXT, text)
@@ -124,6 +136,48 @@ def _mesbox_continue(session, child, sub):
             logger.exception(f"[{session.username}] mesbox callback failed")
 
 
+OBJECTBOX_INTERFACE = 193
+OBJECTBOX_UNIVERSE = (OBJECTBOX_INTERFACE, 0)
+OBJECTBOX_ITEM = (OBJECTBOX_INTERFACE, 1)
+OBJECTBOX_TEXT = (OBJECTBOX_INTERFACE, 2)
+CS2_OBJBOX_SETBUTTONS = 2868
+ITEM_STATEMENT_ZOOM = 400
+
+
+def item_statement(session, item_id, text, callback=None, *, announce=True):
+    """Open TSPS ItemStatementDialogue's revision-243 item and text box."""
+    from api.player_output.interfaces import build_if_set_object
+    from api.player_output.output import _send
+    from api.player_output.ui_api import SUB_MODAL, _open_sub, if_set_events, if_set_text, mes, run_client_script
+    from net.protocol_defs_r243 import ServerProt
+
+    if announce:
+        mes(session, text)
+    session.varps.set_varbit(VARBIT_CHATMODAL_UNCLAMP, 0)
+    _flush_varps(session)
+    _show_chatmodal(session)
+    _open_sub(session, OBJECTBOX_INTERFACE, *CHAT_MODAL, SUB_MODAL, "objectbox")
+    run_client_script(session, CS2_OBJBOX_SETBUTTONS, "Click here to continue")
+    if_set_events(session, OBJECTBOX_UNIVERSE, 0, 1, EV_PAUSEBUTTON)
+    _send(session, ServerProt.IF_SETOBJECT,
+          build_if_set_object(*OBJECTBOX_ITEM, item_id, ITEM_STATEMENT_ZOOM), "objectbox item")
+    if_set_text(session, OBJECTBOX_TEXT, text)
+    session.pending_item_statement = (callback,)
+
+
+def _item_statement_continue(session, child, sub):
+    from api.player_output.ui_api import _close_sub
+
+    pending = getattr(session, "pending_item_statement", None)
+    if child != OBJECTBOX_UNIVERSE[1] or pending is None:
+        return
+    session.pending_item_statement = None
+    _close_sub(session, *CHAT_MODAL, "objectbox")
+    (callback,) = pending
+    if callback is not None:
+        callback()
+
+
 def string_dialog(session, title, callback):
     """Chatbox text-entry.  callback(text)."""
     from api.player_output.ui_api import run_client_script
@@ -141,6 +195,7 @@ def string_dialog(session, title, callback):
 # if-chain below.  handler(session, child, sub).
 PAUSEBUTTON_HANDLERS = {}
 PAUSEBUTTON_HANDLERS[MESSAGEBOX_INTERFACE] = _mesbox_continue
+PAUSEBUTTON_HANDLERS[OBJECTBOX_INTERFACE] = _item_statement_continue
 
 
 def register_pausebutton_handler(iface_id, handler):

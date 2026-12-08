@@ -61,10 +61,6 @@ from content.skills.sailing.sailing_task_defs import (
     MSG_CARGO_DELIVER,
     MSG_TASK_REWARD,
     MSG_TASK_MASTER_THANKS,
-    IF_OBJECTBOX,
-    COMP_OBJECTBOX_ITEM,
-    COMP_OBJECTBOX_TEXT,
-    CARGO_ITEM_ZOOM,
     VP_TASKS_COMPLETED,
     VB_TASKS_COMPLETED_TODAY,
     NPC_TASK_MASTER_PORT_SARIM,
@@ -85,10 +81,8 @@ TASK_BOARD_WIDGET_STRIDE = 6
 MSG_TASK_CANCELLED = ("You have cancelled the <col=0090bc>{name}</col> "
                       "port task.")
 
-CS2_OBJBOX_SETBUTTONS   = 2868
-COMP_OBJECTBOX_CONTINUE = (193, 0)
 EV_PAUSEBUTTON          = 1 << 0
-CHAT_MODAL              = (162, 567)
+CHAT_MODAL              = (162, 568)
 
 COMP_COMBAT_TITLE       = (593, 3)
 COMP_COMBAT_CATEGORY    = (593, 5)
@@ -229,41 +223,10 @@ def _active_task_for_dock(session, dock_dbrow: int, field: str):
 # OBJECTBOX DIALOG
 # ═══════════════════════════════════════════════════════════════════
 
-def _show_objectbox(session, obj_id: int, text: str, callback=None):
-    """Open objectbox (193) on chatbox modal with item + text."""
-    from api.player_output.ui_api import (
-        _open_sub, SUB_MODAL, run_client_script, if_set_events, if_set_text,
-    )
-    from api.player_output.output import _send
-    from api.player_output.interfaces import build_if_set_object
-    from net.protocol_defs_r243 import ServerProt
+def _show_objectbox(session, obj_id, text, callback=None):
+    from api.player_output.dialogs import item_statement
 
-    run_client_script(session, 2379)  # chatbox_resetbackground (before open)
-    _open_sub(session, IF_OBJECTBOX,
-              CHAT_MODAL[0], CHAT_MODAL[1], SUB_MODAL, "objectbox")
-    run_client_script(session, CS2_OBJBOX_SETBUTTONS,
-                      "Click here to continue")
-    if_set_events(session, COMP_OBJECTBOX_CONTINUE,
-                  0, 1, EV_PAUSEBUTTON)
-    _send(session, ServerProt.IF_SETOBJECT,
-          build_if_set_object(COMP_OBJECTBOX_ITEM[0], COMP_OBJECTBOX_ITEM[1],
-                              obj_id, CARGO_ITEM_ZOOM),
-          "objectbox_item")
-    if_set_text(session, COMP_OBJECTBOX_TEXT, text)
-    session._objectbox_callback = callback
-
-
-def _on_objectbox_continue(session, child, sub):
-    """RESUME_PAUSEBUTTON for interface 193."""
-    from api.player_output.ui_api import _close_sub
-    _close_sub(session, CHAT_MODAL[0], CHAT_MODAL[1], "objectbox")
-    cb = getattr(session, "_objectbox_callback", None)
-    session._objectbox_callback = None
-    if cb is not None:
-        try:
-            cb()
-        except Exception:
-            logger.exception(f"[{session.username}] objectbox cb failed")
+    item_statement(session, obj_id, text, callback, announce=False)
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -879,7 +842,6 @@ def register_tasks(bus, server):
     bus.subscribe("loc_op1", LOC_LEDGER_DEPOSIT, _ledger_handler)
 
     # Pausebutton handlers
-    register_pausebutton_handler(IF_OBJECTBOX, _on_objectbox_continue)
     register_pausebutton_handler(IF_CHAT_LEFT, _on_chat_left_continue)
 
     logger.info(f"Sailing tasks: {len(_DOCK_BY_NOTICEBOARD)} noticeboards "

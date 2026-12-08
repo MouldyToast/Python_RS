@@ -71,8 +71,8 @@ Coal bag, if1 bit 5	Its storage isn't in the cache at all. Needs a chosen contai
 
 import logging
 
-from engine.events.event_bus import PluginScript
-from engine.game.item import item_meta
+from engine.events.event_bus import EventBus, PluginScript
+from engine.game.item import item_meta, item_stack
 from engine.game.inv import (INV_BANK, INV_GROUP_STORAGE,
                              INV_INVENTORY, INV_LOOTING_BAG,
                              INV_PLAYER_TEMP, INV_WORN,
@@ -673,9 +673,7 @@ def _ops(*nums):
 # uses cc_setop(10,"Examine") and combat_equipment_ops.BUTTON_OP_EXAMINE
 # is 10, so the numbering is 1:1.
 #
-# Ops 9 (charges) and 10 (placeholder) are out of scope for Deliverable
-# 4 — granted anyway, so the clicks are observable rather than silent.
-# An unhandled op costs one log line.
+# Configure-Charges is dispatched to the clicked item's plugin.
 _MASK_BANK_ITEMS = (_ops(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11)
                     | IfEvent.Depth2 | IfEvent.DragTarget)
 
@@ -1788,6 +1786,37 @@ def _bank_place(session, server, bank, banked_id, capacity, *, separate=False):
     return end
 
 
+def add_banked_item(session, server, bank, obj_id, amount):
+    """Add a stackable refund to its existing stack or the selected bank tab."""
+    slot = _bank_place(session, server, bank, obj_id, bank_capacity(session))
+    if slot is None:
+        return False
+    entry = bank[slot]
+    held = entry[1] if entry is not None else 0
+    if held + amount > _ALL:
+        return False
+    bank[slot] = (obj_id, held + amount)
+    return True
+
+
+def remove_banked_item(session, bank, obj_id, amount):
+    """Remove from matching stacks, keeping bank tab counts and slots packed."""
+    changes = []
+    for slot, entry in enumerate(bank):
+        if not amount:
+            break
+        if entry is None or entry[0] != obj_id:
+            continue
+        used = min(entry[1], amount)
+        amount -= used
+        left = entry[1] - used
+        changes.append((slot, item_stack(obj_id, left, item_meta(entry)) if left else None))
+    for slot, item in reversed(changes):
+        bank[slot] = item
+        if item is None:
+            _bank_slot_freed(session, bank, slot)
+
+
 def deposit(session, server, slot, count):
     """Move up to `count` of the obj in backpack `slot` into the bank.
     [rsmod BankInvScript.invDeposit]
@@ -2231,6 +2260,12 @@ VARBIT_LEAVE_PLACEHOLDERS = 3755
 # pushing Placeholder to 10 and Examine to 11.  CONFIRMED by click —
 # rsmod's mainInvOp table is a revision behind for this grid.
 OP_EXAMINE_BANK = 11
+OP_CONFIGURE_CHARGES = 9
+BANK_ITEM_OP_EVENT = "bank:item-op"
+
+
+def is_bank_open(session):
+    return IFACE_BANKMAIN in (getattr(session, "open_modal_ifaces", None) or ())
 
 
 def _on_main_op(session, server, op, sub):
@@ -2272,6 +2307,12 @@ def _on_main_op(session, server, op, sub):
             inv_send(session, bank)
         elif op == OP_FILLER_REMOVE_ALL:        # "Withdraw-All-but-1"
             _on_remove_fillers(session, server)
+        return
+
+    bus = getattr(server, "bus", None)
+    if bus is not None and bus.publish(
+            BANK_ITEM_OP_EVENT, EventBus.compose_key(entry[0], op),
+            session=session, bank=bank, slot=sub, item=entry):
         return
 
     held = entry[1]

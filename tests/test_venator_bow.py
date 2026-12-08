@@ -9,9 +9,10 @@ from api.combat.combat_scripts.combat_pvn import _registry_weapon_attack, swing_
 from api.combat.combat_weapon.combat_equipment import EquipmentDefs
 from api.combat.weapon_profile import ranged_profile
 from api.parsers.entity_defs import _parse_config_dump
+from content import bank as banking
 from content.items import venator_bow as venator
 from engine.events.event_bus import EventBus
-from engine.game.inv import _get_inv
+from engine.game.inv import INV_BANK, _get_inv, get_inv
 from engine.game.item import item_meta, item_stack
 
 
@@ -43,6 +44,7 @@ class VenatorBowTests(unittest.TestCase):
             npc_world=Mock(npcs_in_range=Mock(return_value=[self.primary, self.secondary, self.other])),
         )
         self.bus = EventBus()
+        self.server.bus = self.bus
         venator.VenatorBowPlugin().startup(self.bus, self.server)
 
     @staticmethod
@@ -131,6 +133,7 @@ class VenatorBowTests(unittest.TestCase):
         key = EventBus.compose_key(venator.ECHO_VENATOR_BOW_UNCHARGED, venator.ESSENCE)
         module = "content.items.venator_bow."
         with (patch(module + "count_dialog") as prompt, patch(module + "mes"), patch(module + "inv_send"),
+              patch(module + "item_statement") as dialog,
               patch("engine.game.inv._stackable_ids", return_value={venator.ESSENCE})):
             self.assertTrue(self.bus.publish("held_u", key, session=self.player, first_slot=0))
             prompt.call_args.args[2](4)
@@ -140,3 +143,91 @@ class VenatorBowTests(unittest.TestCase):
             self.assertTrue(self.bus.publish("held_op5", venator.ECHO_VENATOR_BOW, session=self.player, slot=0))
         self.assertEqual(inv[0], (venator.ECHO_VENATOR_BOW_UNCHARGED, 1))
         self.assertEqual(inv[1], (venator.ESSENCE, 6))
+        self.assertEqual([call.args[1] for call in dialog.call_args_list],
+                         [venator.ECHO_VENATOR_BOW, venator.ECHO_VENATOR_BOW_UNCHARGED])
+
+    def test_bank_configuration_uses_banked_essence_and_zero_refunds(self):
+        bank = get_inv(self.player, INV_BANK)
+        self.player.open_modal_ifaces = [banking.IFACE_BANKMAIN]
+        self.player.varps.get_varbit = Mock(return_value=0)
+        bank[:2] = [(venator.ESSENCE, 4),
+                    item_stack(venator.ECHO_VENATOR_BOW, 1, {venator.CHARGES_KEY: 2, "copy": 3})]
+        inv = _get_inv(self.player)
+        inv[0] = (venator.ESSENCE, 20)
+        module = "content.items.venator_bow."
+        with (patch(module + "count_dialog") as prompt, patch(module + "mes"), patch(module + "inv_send")):
+            banking._on_main_op(self.player, self.server, banking.OP_CONFIGURE_CHARGES, 1)
+            self.assertIn("(0 - 6)", prompt.call_args.args[1])
+            prompt.call_args.args[2](100)
+            self.assertEqual(venator.charges(bank[0]), 6)
+            self.assertEqual(item_meta(bank[0])["copy"], 3)
+            self.assertIsNone(bank[1])
+
+            banking._on_main_op(self.player, self.server, banking.OP_CONFIGURE_CHARGES, 0)
+            prompt.call_args.args[2](0)
+        self.assertEqual(bank[0][0], venator.ECHO_VENATOR_BOW_UNCHARGED)
+        self.assertEqual(item_meta(bank[0]), {"copy": 3})
+        self.assertEqual(bank[1], (venator.ESSENCE, 6))
+        self.assertEqual(inv[0], (venator.ESSENCE, 20))
+
+    def test_bank_prompt_refuses_stacks_and_stale_bows(self):
+        bank = get_inv(self.player, INV_BANK)
+        self.player.open_modal_ifaces = [banking.IFACE_BANKMAIN]
+        bank[:2] = [(venator.VENATOR_BOW_UNCHARGED, 2), (venator.ESSENCE, 5)]
+        module = "content.items.venator_bow."
+        with patch(module + "count_dialog") as prompt, patch(module + "mes") as message:
+            banking._on_main_op(self.player, self.server, banking.OP_CONFIGURE_CHARGES, 0)
+            prompt.assert_not_called()
+            self.assertIn("one venator bow", message.call_args.args[1])
+            original = item_stack(venator.VENATOR_BOW_UNCHARGED, 1, {"copy": 8})
+            bank[0] = original
+            banking._on_main_op(self.player, self.server, banking.OP_CONFIGURE_CHARGES, 0)
+            resume = prompt.call_args.args[2]
+            bank[0] = item_stack(venator.VENATOR_BOW_UNCHARGED, 1, {"copy": 9})
+            resume(5)
+            self.assertEqual(bank[1], (venator.ESSENCE, 5))
+            bank[0] = original
+            self.player.open_modal_ifaces = []
+            resume(5)
+        self.assertEqual(bank[1], (venator.ESSENCE, 5))
+        self.assertEqual(venator.charges(bank[0]), 0)
+
+    def test_shards_require_confirmation_and_a_slot_for_the_bow(self):
+        inv = _get_inv(self.player)
+        inv[:] = [(995, 1)] * inv.size
+        inv[0] = (venator.SHARD, 6)
+        module = "content.items.venator_bow."
+        with (patch(module + "mesbox") as warning, patch(module + "choice_dialog") as chooser,
+              patch(module + "mes") as message, patch(module + "inv_send"),
+              patch(module + "_synth_sound") as sound, patch(module + "item_statement") as result,
+              patch("engine.game.inv._stackable_ids", return_value={venator.SHARD})):
+            self.assertTrue(self.bus.publish("held_op1", venator.SHARD, session=self.player))
+            warning.call_args.args[2]()
+            confirm = chooser.call_args.args[3]
+            confirm(2)
+            self.assertEqual(inv[0], (venator.SHARD, 6))
+            confirm(1)
+            self.assertEqual(inv[0], (venator.SHARD, 6))
+            message.assert_called_once()
+            sound.assert_not_called()
+            self.assertTrue(self.bus.publish("held_op1", venator.SHARD, session=self.player))
+            warning.call_args.args[2]()
+            inv[0] = (venator.SHARD, 5)
+            chooser.call_args.args[3](1)
+            self.assertEqual(inv[0], (venator.VENATOR_BOW_UNCHARGED, 1))
+            sound.assert_called_once_with(self.player, 6647)
+            self.assertEqual(result.call_args.args[1], venator.VENATOR_BOW_UNCHARGED)
+
+    def test_full_bank_refuses_refund_without_dropping_charges(self):
+        bank = get_inv(self.player, INV_BANK)
+        self.player.open_modal_ifaces = [banking.IFACE_BANKMAIN]
+        self.player.bank_capacity = 1
+        bow = item_stack(venator.VENATOR_BOW, 1, {venator.CHARGES_KEY: 3})
+        bank[0] = bow
+        module = "content.items.venator_bow."
+        with patch(module + "count_dialog") as prompt, patch(module + "mes") as message:
+            banking._on_main_op(self.player, self.server, banking.OP_CONFIGURE_CHARGES, 0)
+            prompt.call_args.args[2](0)
+            self.assertIn("enough space", message.call_args.args[1])
+        self.assertIs(bank[0], bow)
+        self.assertEqual(bank.occupied_space(), 1)
