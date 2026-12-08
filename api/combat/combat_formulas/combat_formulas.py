@@ -184,13 +184,14 @@ def player_magic_attack_roll(visible_magic, attack_bonus):
     return (visible_magic + STYLE_MAGIC_SPELL) * (attack_bonus + 64)
 
 
-def npc_magic_defence_roll(defs):
+def npc_magic_defence_roll(defs, npc=None):
     """rsmod PvNMagicAccuracy.computeDefenceRoll (lines 180-195): NPCs
     defend spells with their MAGIC level (the
     magic_defence_uses_defence_level custom param has no cache data —
     every NPC uses magic here, documented), the usual (level + 9)
     effective, times (defence_magic param_8 + 64)."""
-    return npc_defence_roll(defs.magic, defs.def_magic)
+    from api.npc.combat_npc_defs import magic_defence_bonus
+    return npc_defence_roll(defs.magic, magic_defence_bonus(defs, npc))
 
 
 # ===========================================================================

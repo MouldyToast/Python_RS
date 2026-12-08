@@ -171,6 +171,9 @@ class Npc:
     # "use base stats". Reset to None on respawn.
     # Keys: "attack", "strength", "defence", "magic", "ranged"
     levels: dict = None
+    defence_bonus_overrides: dict = field(default_factory=dict)
+    soul_rend_base_magic_defence: int | None = None
+    soul_rend_damage: int = 0
     # NPC freeze state (Ancient Magicks ice spells, bind/snare/
     # entangle, ZGS Ice Cleave). Absolute tick values; 0 = clear.
     # Post-freeze immunity is IMPLICIT (frozen_until +
@@ -559,6 +562,9 @@ class NpcWorld:
             if npc.max_hp > 0:
                 npc.hp = npc.max_hp
             npc.levels = None           # reset drained stats to base
+            npc.defence_bonus_overrides.clear()
+            npc.soul_rend_base_magic_defence = None
+            npc.soul_rend_damage = 0
             npc.frozen_until = 0        # clear freeze + immunity
             npc.freeze_immune_until = 0
             npc.target_index = None     # respawn with a clean combat slate

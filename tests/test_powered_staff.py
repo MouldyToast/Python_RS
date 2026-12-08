@@ -9,12 +9,16 @@ from api.combat.combat_scripts.combat_pvn import _player_attack_mode, magic_atta
 from api.combat.combat_weapon.combat_equipment import EquipmentDefs
 from api.parsers.entity_defs import _parse_config_dump
 from api.stats.stats import STAT_MAGIC
+from api.npc.combat_npc_defs import magic_defence_bonus
+from content.combat.spec_attacks import try_spec_attack
+from content.items import eye_of_ayak as eye
 from content.items.sanguinesti_staff import SanguinestiStaffPlugin
 from content.items.trident import TridentPlugin
 from content.items.warped_sceptre import CHARGED, UNCHARGED, WarpedSceptrePlugin
 from engine.events.event_bus import EventBus
 from engine.game.inv import _get_inv
 from engine.game.item import item_meta, item_stack
+from engine.game.npc_world import Npc, NpcWorld
 
 
 class PoweredStaffTests(unittest.TestCase):
@@ -37,6 +41,7 @@ class PoweredStaffTests(unittest.TestCase):
         TridentPlugin().startup(self.bus, self.server)
         SanguinestiStaffPlugin().startup(self.bus, self.server)
         WarpedSceptrePlugin().startup(self.bus, self.server)
+        eye.EyeOfAyakPlugin().startup(self.bus, self.server)
         self.player = SimpleNamespace(
             combat=CombatState(), worn=[None] * 14, invs={}, hp=80,
             stats={STAT_MAGIC: (99, 0)}, player_index=1, cur_x=3210, cur_z=3200, cur_level=0,
@@ -147,6 +152,112 @@ class PoweredStaffTests(unittest.TestCase):
             impact.assert_called_once_with(player, 7, 2568, height=0)
             self.assertFalse(self.swing())
             self.manager.queue_magic_hit.assert_called_once()
+
+    def test_eye_of_ayak_last_charge_uses_footprint_timing_and_clears_material(self):
+        player = self.player
+        player.worn[3] = item_stack(eye.CHARGED, 1, {
+            "eye-of-ayak-charges": 1, eye.MATERIAL_KEY: "tears",
+        })
+        method = self.registry.get_magic(eye.CHARGED)
+        self.assertEqual(method.projectile_end(1), 53)
+        self.assertEqual(_player_attack_mode(self.equipment, {}, player, player.combat, self.registry),
+                         ("magic", 8))
+        shared = "content.items.powered_staff."
+        with (patch(shared + "after_equipment_change"),
+              patch(shared + "_play_player_anim") as anim,
+              patch(shared + "_send_player_spotanim") as cast,
+              patch(shared + "_broadcast_proj_anim") as flight,
+              patch(shared + "_send_npc_spotanim") as impact,
+              patch(shared + "_synth_sound") as sound,
+              patch(shared + "add_magic_defensive_xp"),
+              patch(shared + "mes"),
+              patch("content.items.eye_of_ayak.randint", return_value=0)):
+            self.assertTrue(self.swing())
+            queued = self.manager.queue_magic_hit.call_args
+            self.assertEqual(queued.args[-3:], (1, 81, 4))
+            self.assertTrue(queued.kwargs["defend_on_impact"])
+            queued.kwargs["on_land"](player, player.combat, self.target, 1, 104)
+        self.assertEqual(anim.call_args.args[2], 12397)
+        cast.assert_called_once_with(player, 3366, height=0)
+        impact.assert_called_once_with(player, 7, 3368, height=124, delay=81)
+        self.assertEqual(sound.call_args.args, (player, 3533))
+        shot = flight.call_args.args[1]
+        self.assertEqual((shot.spotanim, shot.start_time, shot.end_time, shot.start_height,
+                          shot.end_height, shot.angle, shot.progress), (3367, 51, 81, 172, 124, 16, 64))
+        self.assertEqual(player.worn[3], (eye.UNCHARGED, 1))
+        self.assertIsNone(item_meta(player.worn[3]))
+        player.varps.set_varbit.assert_called_once_with(eye.CHARGES_VARBIT, 0)
+
+    def test_soul_rend_uses_applied_damage_and_keeps_other_defence_overrides(self):
+        player = self.player
+        player.worn[3] = item_stack(eye.CHARGED, 1, {"eye-of-ayak-charges": 1})
+        player.varps.get_varp = lambda key: {43: 3, 300: 1000, 301: 1}.get(key, 0)
+        target = Npc(7, 17, None, 3201, 3200, 0, hp=15, max_hp=15, spawn_generation=4)
+        target.defence_bonus_overrides = {"slash": 9, "magic": 5}
+        defs = SimpleNamespace(def_magic=20)
+        npc_combat = Mock(get=Mock(return_value=defs))
+        special = "content.combat.specials.eye_of_ayak."
+        with (patch("content.items.powered_staff.after_equipment_change"),
+              patch("content.items.powered_staff.mes"),
+              patch("content.items.eye_of_ayak.randint", return_value=10),
+              patch(special + "_play_player_anim") as anim,
+              patch(special + "_send_player_spotanim") as cast,
+              patch(special + "_send_npc_spotanim") as impact,
+              patch(special + "_synth_sound") as sound,
+              patch(special + "add_magic_defensive_xp")):
+            self.assertTrue(try_spec_attack(
+                self.server, self.equipment, npc_combat, player, player.combat, target, "magic", 100))
+            player.varps.set_varp.assert_any_call(300, 500)
+            self.assertEqual(target.defence_bonus_overrides["magic"], 5)
+            self.assertEqual([call.kwargs["delay"] for call in sound.call_args_list], [21, 81, 108, 122])
+            queued = self.manager.queue_magic_hit.call_args
+            self.assertEqual(queued.args[-3:], (10, 0, 6))
+            self.assertTrue(queued.kwargs["defend_on_impact"])
+            self.assertEqual(queued.kwargs["target_life"], (target, 4))
+            queued.kwargs["on_land"](player, player.combat, target, 2, 106)
+            self.assertEqual(magic_defence_bonus(defs, target), 3)
+            queued.kwargs["on_land"](player, player.combat, target, 7, 106)
+            self.assertEqual(target.defence_bonus_overrides, {"slash": 9, "magic": 0})
+            self.assertEqual(sound.call_args.args, (player, 3533))
+        self.manager.roll_staff_accuracy.assert_called_once_with(player, target, MagicAttackStyle.Longrange, 2.0)
+        self.manager.calculate_staff_max_hit.assert_called_once_with(player, target, 27, 1.3)
+        self.assertEqual(anim.call_args.args[2], 12394)
+        cast.assert_called_once_with(player, 3364)
+        impact.assert_called_once_with(player, 7, 3365)
+        self.assertEqual(player.worn[3], (eye.UNCHARGED, 1))
+
+        world = NpcWorld()
+        world.despawn(target, 1)
+        world.tick = 1
+        world._process_respawns()
+        self.assertIs(world.get(target.index), target)
+        self.assertEqual(target.spawn_generation, 5)
+        self.assertEqual(magic_defence_bonus(defs, target), 20)
+        self.assertIsNone(target.soul_rend_base_magic_defence)
+        self.assertEqual(target.soul_rend_damage, 0)
+
+    def test_eye_of_ayak_cannot_mix_materials_and_refunds_the_original_recipe(self):
+        player = self.player
+        inv = _get_inv(player)
+        inv[:4] = [(eye.UNCHARGED, 1), (eye.DEMON_TEAR, 5), (560, 10), (562, 5)]
+        module = "content.items.eye_of_ayak."
+        with (patch(module + "count_dialog") as prompt,
+              patch(module + "choice_dialog") as choice,
+              patch(module + "mes") as message,
+              patch(module + "inv_send"),
+              patch("engine.game.inv._stackable_ids", return_value={eye.DEMON_TEAR, 560, 562})):
+            self.bus.publish("held_u", EventBus.compose_key(eye.UNCHARGED, 560),
+                             session=player, first_slot=0, second_slot=2)
+            prompt.call_args.args[2](3)
+            self.assertEqual(item_meta(inv[0])[eye.MATERIAL_KEY], "runes")
+            self.assertEqual(inv[2:4], [(560, 4), (562, 2)])
+            self.bus.publish("held_u", EventBus.compose_key(eye.CHARGED, eye.DEMON_TEAR),
+                             session=player, first_slot=0, second_slot=1)
+            prompt.assert_called_once()
+            self.assertIn("fully uncharge", message.call_args.args[1])
+            self.bus.publish("held_op4", eye.CHARGED, session=player, slot=0)
+            choice.call_args.args[3](1)
+        self.assertEqual(inv[:4], [(eye.UNCHARGED, 1), (eye.DEMON_TEAR, 5), (560, 10), (562, 5)])
 
     def test_seas_charge_and_refund_keep_coins_spent_and_preserve_metadata(self):
         player = self.player

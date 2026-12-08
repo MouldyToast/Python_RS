@@ -167,7 +167,7 @@ class SpellAttackManager:
         atk_roll = player_magic_attack_roll(
             session.stats[STAT_MAGIC][0], bonuses[PARAM_ATTACK_MAGIC])
         defs = self.npc_combat.get(target.type_id)
-        def_roll = npc_magic_defence_roll(defs)
+        def_roll = npc_magic_defence_roll(defs, target)
         return random.random() < hit_chance(atk_roll, def_roll)
 
     def roll_splash(self, session, target, attack, cast_result):
@@ -225,7 +225,7 @@ class SpellAttackManager:
     def queue_magic_hit(self, session, st, target, spell_obj, damage,
                         client_delay, hit_delay=None,
                         retaliation_delay=None, tick=0, on_land=None,
-                        *, target_life=None, splash=False):
+                        *, target_life=None, splash=False, defend_on_impact=False):
         """Queue a NON-SPLASH magic hit + retaliation + defend anim.
         Retaliation is queued alongside the hit (OpenRune queues it
         before the hit for death-mechanic ordering). `on_land` is the
@@ -241,12 +241,12 @@ class SpellAttackManager:
         st.pending_hits.append(PendingHit(
             target_index=target.index, damage=damage, delay=hit_delay,
             hit_type=HitType.MAGIC, source_index=session.player_index,
-            on_land=on_land, target_life=target_life, splash=splash))
+            on_land=on_land, target_life=target_life, splash=splash, defend_on_impact=defend_on_impact))
         target.aggressive_player = session.player_index
         target.last_combat = max(target.last_combat, tick)
-        defs = self.npc_combat.get(target.type_id)
-        _play_npc_anim(st, target, defs.block_anim, ANIM_PRIO_DEFEND,
-                       delay=client_delay)
+        if not defend_on_impact:
+            defs = self.npc_combat.get(target.type_id)
+            _play_npc_anim(st, target, defs.block_anim, ANIM_PRIO_DEFEND, delay=client_delay)
         return hit_delay
 
     def queue_splash_hit(self, session, st, target, spell_obj,
@@ -341,7 +341,7 @@ class WeaponAttackManager:
             bonuses[PARAM_ATTACK_MAGIC]) * multiplier)
         atk_roll = int(atk_roll * final_multiplier)
         defs = self.npc_combat.get(target.type_id)
-        def_roll = npc_magic_defence_roll(defs)
+        def_roll = npc_magic_defence_roll(defs, target)
         return random.random() < hit_chance(atk_roll, def_roll)
 
     def roll_staff_splash(self, session, target, attack_style=None,
@@ -373,11 +373,12 @@ class WeaponAttackManager:
             proj if proj is not None else PROJ_MAGIC_SPELL)
 
     def queue_magic_hit(self, session, st, target, damage, client_delay,
-                        hit_delay=None, tick=0, *, on_land=None, target_life=None, splash=False):
+                        hit_delay=None, tick=0, *, on_land=None, target_life=None, splash=False,
+                        defend_on_impact=False):
         return self._sam.queue_magic_hit(
             session, st, target, spell_obj=None, damage=damage,
             client_delay=client_delay, hit_delay=hit_delay, tick=tick, on_land=on_land,
-            target_life=target_life, splash=splash)
+            target_life=target_life, splash=splash, defend_on_impact=defend_on_impact)
 
     def queue_splash_hit(self, session, st, target, client_delay,
                          hit_delay=None, tick=0):

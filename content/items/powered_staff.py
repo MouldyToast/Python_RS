@@ -74,6 +74,8 @@ class PoweredStaff(MagicWeapon):
     cast_height = 92
     impact_sound = 1460
     impact_at_landing = False
+    land_sound = None
+    defend_on_impact = False
     impact_height = 92
     full_ids = ()
     warning_interval = 0
@@ -136,6 +138,12 @@ class PoweredStaff(MagicWeapon):
     def roll_accurate_hit(self, session, target, maximum):
         return self.manager.roll_staff_max_hit(session, target, maximum), False
 
+    def projectile_end(self, distance):
+        return proj_end_time(self.projectile, max(1, distance))
+
+    def send_impact_sound(self, session, target, sound, delay):
+        self.send_sound(session, target.cur_x, target.cur_z, target.level, sound, delay)
+
     def on_hit_landed(self, caster, target, damage, tick, proc):
         pass
 
@@ -147,7 +155,7 @@ class PoweredStaff(MagicWeapon):
         if play_sound and self.cast_sound is not None:
             self.send_sound(session, session.cur_x, session.cur_z, session.cur_level, self.cast_sound)
         distance = edge_distance(session, target)
-        end = proj_end_time(self.projectile, max(1, distance))
+        end = self.projectile_end(distance)
         launch = create_projectile(session, target, self.projectile, spotanim=self.travel_graphic, end_time=end)
         _broadcast_proj_anim(session, launch, target=target)
 
@@ -177,7 +185,7 @@ class PoweredStaff(MagicWeapon):
         sound = self.impact_sound if accurate else SYNTH_SPELLFAIL
         if not self.impact_at_landing:
             _send_npc_spotanim(session, target.index, graphic, height=height, delay=end)
-            self.send_sound(session, target.cur_x, target.cur_z, target.level, sound, end)
+            self.send_impact_sound(session, target, sound, end)
         if accurate:
             award_xp = add_magic_defensive_xp if attack.style is MagicAttackStyle.Longrange else add_magic_xp
             award_xp(session, damage)
@@ -190,12 +198,15 @@ class PoweredStaff(MagicWeapon):
                     for observer in _observers_of(npc.cur_x, npc.cur_z, npc.level):
                         _send_sound_area_to(observer, sound, npc.cur_x, npc.cur_z, npc.level,
                                             range_tiles=10, drop_off=0)
+            if self.land_sound is not None and caster.hp > 0:
+                _synth_sound(caster, self.land_sound)
             if accurate and caster.hp > 0:
                 self.on_hit_landed(caster, npc, applied, landing_tick, proc)
 
         self.manager.queue_magic_hit(
             session, state, target, damage, end, self.hit_delay(distance, end), tick=tick,
             on_land=landed, target_life=(target, target.spawn_generation), splash=not accurate,
+            defend_on_impact=self.defend_on_impact,
         )
         return self.manager.continue_combat(session)
 

@@ -78,7 +78,7 @@ __all__ = [
     "scale",
 ]
 
-from api.npc.combat_npc_defs import ranged_defence_bonus
+from api.npc.combat_npc_defs import magic_defence_bonus, ranged_defence_bonus
 from api.stats.stats import STAT_MAGIC, STAT_RANGED, STAT_STRENGTH
 from api.combat.weapon_profile import uses_melee_strength
 from api.combat.combat_commons import MagicAttackStyle
@@ -487,7 +487,7 @@ class PvNMagicAccuracy:
             npc_def=npc_def,
             target_defence=npc_effective_level(target, defs, "defence"),
             target_magic=npc_effective_level(target, defs, "magic"),
-            defence_bonus=defs.def_magic,
+            defence_bonus=magic_defence_bonus(defs, target),
             amascut_invocation_lvl=session.varps.get_varbit(
                 _VARBIT_TOA_CLIENT_RAID_LEVEL),
             npc_attributes=npc_attributes)
@@ -534,7 +534,7 @@ class PvNMagicAccuracy:
             npc_def=npc_def,
             target_defence=npc_effective_level(target, defs, "defence"),
             target_magic=npc_effective_level(target, defs, "magic"),
-            defence_bonus=defs.def_magic,
+            defence_bonus=magic_defence_bonus(defs, target),
             amascut_invocation_lvl=session.varps.get_varbit(
                 _VARBIT_TOA_CLIENT_RAID_LEVEL),
             npc_attributes=npc_attributes)

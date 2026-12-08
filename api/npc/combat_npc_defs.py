@@ -71,6 +71,11 @@ def _npc_ranged_defence():
             for group in groups for npc_id in group["npcIds"]}
 
 
+def magic_defence_bonus(defs, npc=None):
+    override = (getattr(npc, "defence_bonus_overrides", None) or {}).get("magic")
+    return defs.def_magic if override is None else override
+
+
 def ranged_defence_bonus(defs, attack_type):
     """Read the selected NPC ranged defence, with standard as the fallback."""
     if attack_type == "light":

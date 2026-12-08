@@ -237,6 +237,7 @@ class PendingHit:
     extra_splats: tuple[int, ...] = ()
     on_splats_land: Optional[Callable] = None
     poison_severity: int = 0        # Enchanted bolt poison, in severity points
+    defend_on_impact: bool = False
 
 
 @dataclass

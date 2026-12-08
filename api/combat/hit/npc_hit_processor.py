@@ -23,12 +23,12 @@ import logging
 
 from api.bosses.runtime.encounter_registry import encounter_registry
 from api.combat.combat_commons import (
-    HEADBAR_HEALTH_30, HEADBAR_SEGMENTS, HITMARK_REGULAR_DAMAGE,
+    ANIM_PRIO_DEFEND, HEADBAR_HEALTH_30, HEADBAR_SEGMENTS, HITMARK_REGULAR_DAMAGE,
     HITMARK_ZERO_DAMAGE,
 )
 from api.combat.death.npc_death import start_death
 from api.npc.combat_npc_defs import _ensure_npc_hp
-from api.player_output.output import _synth_sound
+from api.player_output.output import _play_npc_anim, _synth_sound
 
 logger = logging.getLogger("rsprox.combat")
 
@@ -56,6 +56,10 @@ def apply_pending_hits(server, npc_combat, seq_durations,
             fired_at, generation = hit.target_life
             if npc is not fired_at or npc.spawn_generation != generation:
                 continue
+        if hit.defend_on_impact and npc.hp > hit.damage:
+            block_anim = npc_combat.get(npc.type_id).block_anim
+            if block_anim >= 0:
+                _play_npc_anim(st, npc, block_anim, ANIM_PRIO_DEFEND)
         if hit.splash:
             splats = (0,)
         elif hit.extra_splats:

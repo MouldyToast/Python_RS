@@ -914,6 +914,8 @@ WEAPON_ATTACK_DATA = {
     "vc_rat_pole_6": ((1428, 1428, -1, 1428), (2566, 2566, -1, 2566), 1429, 5, "Blunt", None, 0),
     "venator_bow": ((9858, 9858, -1, 9858), (2693, 2693, -1, 2693), 424, 5, "Bow", "arrow", 6),
     "venator_bow_uncharged": ((9858, 9858, -1, 9858), (2693, 2693, -1, 2693), 424, 5, "Bow", "arrow", 6),
+    "eye_of_ayak": ((-1,) * 4, (-1,) * 4, 420, 3, "PoweredStaff", None, 6),
+    "eye_of_ayak_uncharged": ((-1,) * 4, (-1,) * 4, 420, 3, "PoweredStaff", None, 6),
     "warped_sceptre": ((-1,) * 4, (-1,) * 4, 420, 4, "PoweredStaff", None, 7),
     "warped_sceptre_uncharged": ((-1,) * 4, (-1,) * 4, 420, 4, "PoweredStaff", None, 7),
     "verzik_special_weapon": ((1167, 1167, -1, 1167), (178, 178, -1, 178), 420, 0, "PoweredStaff", None, 7),

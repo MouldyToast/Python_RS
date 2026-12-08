@@ -59,7 +59,7 @@ from api.combat.ranged.blowpipe import PIPES
 from api.combat.ranged.ranged_data import ROSEWOOD_BLOWPIPE
 from api.combat.method.impl.ranged_combat_method import roll_ranged_hits
 from content.combat.spec_attack_registry import get_spec
-from content.combat.specials import accursed_sceptre, ballista, dark_bow, magic_shortbow
+from content.combat.specials import accursed_sceptre, ballista, dark_bow, eye_of_ayak, magic_shortbow
 from content.combat.specials import eclipse_atlatl as eclipse_special
 from content.combat.specials import tonalztics_of_ralos as division_special
 from content.combat.specials.armadyl_crossbow import ARMADYL_EYE
@@ -119,6 +119,7 @@ WEAPON_ANIM_OVERRIDES: dict[int, dict] = {
 # Populated after the handler function definitions (bottom of file).
 CUSTOM_HANDLERS: dict[str, object] = {}
 _QUIVER_SPECIALS = {ballista.SPECIAL_NAME: ballista, magic_shortbow.SPECIAL_NAME: magic_shortbow}
+_POWERED_STAFF_SPECIALS = {accursed_sceptre.SPECIAL_NAME: accursed_sceptre, eye_of_ayak.SPECIAL_NAME: eye_of_ayak}
 _CROSSBOW_SPECIALS = {"Armadyl Eye": ARMADYL_EYE, "Evoke": EVOKE}
 
 
@@ -148,7 +149,8 @@ def try_spec_attack(server, equipment, npc_combat, session, st, npc,
         return None  # weapon has no spec registered
 
     spec, energy = result
-    if spec.name == accursed_sceptre.SPECIAL_NAME:
+    powered_staff_special = _POWERED_STAFF_SPECIALS.get(spec.name)
+    if powered_staff_special is not None:
         if st.cast_spell is not None:
             return None
         session.varps.set_varp(VARP_SA_ATTACK, 0)
@@ -156,7 +158,7 @@ def try_spec_attack(server, equipment, npc_combat, session, st, npc,
         if current < energy:
             _msg(session, "You don't have enough power left.")
             return False
-        return accursed_sceptre.attack(
+        return powered_staff_special.attack(
             server, equipment, npc_combat, session, st, npc, weapon, tick, current - energy)
     quiver_special = _QUIVER_SPECIALS.get(spec.name)
     if quiver_special is not None:
