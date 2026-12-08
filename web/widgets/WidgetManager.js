@@ -58,9 +58,14 @@ export class WidgetManager {
         const rootRequest = this.rootRequest;
         const target = this.getWidgetByUid(targetUid);
         if (!target) return;
-        const instance = await this.loadGroupInstance(groupId, runOnLoad);
+        // An IF_ lookup and the eventual open use the same decoded widgets, as in TSPS.
+        const lookup = this.lookupGroups.get(groupId);
+        const instance = lookup ?? await this.loadGroupInstance(groupId, runOnLoad);
+        const scripts = lookup && runOnLoad ? await this.prepareOnLoad?.(lookup.widgets) : instance?.scripts;
         if (this.rootRequest !== rootRequest || !instance) return;
         this.closeSubInterface(targetUid);
+        this.lookupGroups.delete(groupId);
+        instance.scripts = scripts;
         this.groups.set(groupId, instance);
         this.interfaceParents.set(targetUid, {group: groupId, type});
         this.layoutRoot();

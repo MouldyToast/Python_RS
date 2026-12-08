@@ -391,15 +391,16 @@ export class OsrsClient {
             return;
         }
         if (payload.action === "open_sub") {
-            if (payload.targetUid === CHATBOX_PANE && payload.groupId === CHATBOX_GROUP_ID) {
-                // chatbox_init can rebuild pm_chat before its native mount arrives.
-                await manager.loadGroupForCs2Lookup(PM_CHAT_GROUP_ID);
+            const chatbox = payload.targetUid === CHATBOX_PANE && payload.groupId === CHATBOX_GROUP_ID;
+            const pmChat = payload.targetUid === PM_CHAT_PANE && payload.groupId === PM_CHAT_GROUP_ID;
+            if (chatbox || pmChat) {
+                // Like TSPS's lazy IF_ lookup, make pm_chat available while chatbox_init runs.
+                if (chatbox) await manager.loadGroupForCs2Lookup(PM_CHAT_GROUP_ID);
                 const group = await manager.openSubInterface(payload.targetUid, payload.groupId, payload.mode);
-                if (group) this.startClientTickLoop();
-                return;
-            }
-            if (payload.targetUid === PM_CHAT_PANE && payload.groupId === PM_CHAT_GROUP_ID) {
-                await manager.openSubInterface(payload.targetUid, payload.groupId, payload.mode);
+                if (group) {
+                    await this.widgetTransmitProcessor.triggerInitialVarTransmitForGroup(group.groupId);
+                    if (manager.groups.get(group.groupId) === group) this.startClientTickLoop();
+                }
                 return;
             }
             const combatPane = payload.targetUid === COMBAT_OPTIONS_PANE &&

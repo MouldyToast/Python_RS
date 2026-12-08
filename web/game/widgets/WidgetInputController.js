@@ -1,3 +1,4 @@
+import { CHATBOX_INPUT_UID } from "../../widgets/gl/chatbox.js";
 import { getWidgetScrollWheelInput, processWidgetScrollWheelInput } from "./input/widgetScrollWheelInput.js";
 // Route pointer and shortcut operations into the same TSPS-style action path.
 import { findWidgetAtPoint, processWidgetClickInput, processWidgetPressInput } from "./input/widgetClickInput.js";
@@ -82,6 +83,9 @@ export class WidgetInputController {
                 } else client.clearItemSelection();
                 setMenu(undefined);
                 return;
+            }
+            if (findWidgetAtPoint(overlay, event, node => node.uid === CHATBOX_INPUT_UID)) {
+                overlay.canvas.focus({preventScroll: true});
             }
             const item = inventoryItem(event);
             const [x, y] = point(event);

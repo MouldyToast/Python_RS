@@ -10,7 +10,7 @@ import { sendLogin } from "./network/serverConnection/login.js";
 import { notifyTick } from "./network/serverConnection/timing.js";
 import { createWidgetsOverlay } from "./widgets/gl/widgetsOverlayFactory.js";
 import { openChooseOption } from "./widgets/gl/choose-option.js";
-import { CHATBOX_PANE } from "./widgets/gl/chatbox.js";
+import { CHATBOX_GROUP_ID, CHATBOX_PANE, PM_CHAT_GROUP_ID, PM_CHAT_PANE } from "./widgets/gl/chatbox.js";
 import { sendChat } from "./network/serverConnection/outgoing/inventoryChat.js";
 import { processWidgetKeyboardInput } from "./game/widgets/input/widgetKeyboardInput.js";
 import { InputManager } from "./game/InputManager.js";
@@ -50,6 +50,7 @@ let clientManifest;
 let widgetsOverlay;
 let welcomePending = false;
 let welcomeShown = false;
+let restoringGameframe = false;
 let worldReady = false;
 
 function returnToStart() {
@@ -101,16 +102,23 @@ async function enterWhenReady() {
         return;
     }
     worldReady = true;
-    presentWorldIfReady();
+    updateWidgetsOverlay();
 }
 
 function presentWorldIfReady() {
-    if (!worldReady || welcomePending) return;
+    if (!worldReady || (welcomePending && !restoringGameframe) ||
+        osrsClient.stateMachine.getState() === GameState.LOGGED_IN) return;
+    const mounts = osrsClient.widgetManager?.interfaceParents;
+    if (mounts?.get(CHATBOX_PANE)?.group !== CHATBOX_GROUP_ID ||
+        mounts?.get(PM_CHAT_PANE)?.group !== PM_CHAT_GROUP_ID) return;
+
+    welcomePending = restoringGameframe = false;
+    renderer.worldImageMasked = false;
+    currentScene?.requestEffectDraw();
     login.hide();
     session.hidden = false;
     osrsClient.stateMachine.transition(GameState.LOGGED_IN);
     canvas.focus();
-    updateWidgetsOverlay();
 }
 
 function getWidgetsOverlay() {
@@ -126,9 +134,11 @@ function updateWidgetsOverlay() {
         widgetsOverlay?.requestRender();
         return;
     }
+    presentWorldIfReady();
     const mounts = osrsClient.widgetManager?.interfaceParents;
     const hasSideTab = mounts?.has(COMBAT_OPTIONS_PANE) || mounts?.has(INVENTORY_PANE);
-    if (worldReady && !welcomePending && (hasSideTab || mounts?.has(CHATBOX_PANE) || widgetsOverlay?.menu)) getWidgetsOverlay().setVisible(true);
+    if (osrsClient.stateMachine.getState() === GameState.LOGGED_IN &&
+        (hasSideTab || mounts?.has(CHATBOX_PANE) || widgetsOverlay?.menu)) getWidgetsOverlay().setVisible(true);
     else widgetsOverlay?.setVisible(false);
 }
 
@@ -149,15 +159,11 @@ function showWidgetRoot(groupId) {
         return;
     }
     if (!welcomeShown) return;
-    welcomeShown = welcomePending = false;
+    welcomeShown = false;
+    restoringGameframe = true;
     widgetsOverlay.setVisible(false);
-    renderer.worldImageMasked = false;
-    currentScene?.requestEffectDraw();
-    if (!worldReady) {
-        session.hidden = true;
-        login.show("connecting", "Entering the world…");
-    }
-    presentWorldIfReady();
+    session.hidden = true;
+    login.show("connecting", "Entering the world…");
 }
 
 function positionKey({ x, z, level }) {
@@ -323,7 +329,7 @@ function closeSession(socket, failure) {
     osrsClient.clearLocUpdates();
     widgetsOverlay?.setVisible(false);
     renderer.worldImageMasked = false;
-    welcomeShown = welcomePending = worldReady = false;
+    welcomeShown = welcomePending = restoringGameframe = worldReady = false;
     connection = undefined;
     const wasPlaying = osrsClient.stateMachine.getState() === GameState.LOGGED_IN;
     pendingScene?.abort();

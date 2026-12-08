@@ -55,6 +55,7 @@ class WelcomeLoginTests(unittest.TestCase):
                             await page.locator("#session:not([hidden])").wait_for(timeout=60000)
                             self.assertFalse(trace["welcome"])
                             self.assertNotIn(378, trace["roots"])
+                            await self.verify_chatbox(page)
                             session = next(iter(server.game._players.values()))
                             backpack = get_inv(session, INV_INVENTORY)
                             backpack[0:5] = [(1323, 1), (946, 1), (1511, 1), (385, 1), (13280, 1)]
@@ -86,6 +87,7 @@ class WelcomeLoginTests(unittest.TestCase):
                                 self.assertEqual(trace["actions"], [child])
                                 if action == "play":
                                     session = next(iter(server.game._players.values()))
+                                    await self.verify_chatbox(page)
                                     await self.verify_inventory_clicks(page, session, trace, server.game.loc_world)
                                 await self.disconnect(page, server)
 
@@ -98,6 +100,49 @@ class WelcomeLoginTests(unittest.TestCase):
                             await browser.close()
                 finally:
                     await server.stop()
+
+    async def verify_chatbox(self, page):
+        # No varp packet after Welcome -> Play is required to install the cache's tab actions.
+        await page.locator("canvas.widget-overlay[data-root='161']:not([hidden])").wait_for(timeout=60000)
+        points = await page.evaluate("""() => {
+            const overlay = window.testWidgetsOverlay();
+            const {left, top} = overlay.canvas.getBoundingClientRect();
+            return [7, 4, 58].map(child => {
+                const rect = overlay.hitRects.find(r => r.widget.uid === ((162 << 16) | child));
+                return [left + (rect.x0 + rect.x1) / 2, top + (rect.y0 + rect.y1) / 2];
+            });
+        }""")
+        self.assertEqual(await page.evaluate("""() => {
+            const {widgetManager: manager} = window.testWidgetsOverlay().client;
+            return manager.getWidgetByUid((162 << 16) | 7).onOp?.[0];
+        }"""), 175)
+        await page.wait_for_function("""() => {
+            const {client: {widgetManager: manager}, textures} = window.testWidgetsOverlay();
+            const background = manager.getWidgetByUid((162 << 16) | 37).children?.[0];
+            const tab = manager.getWidgetByUid((162 << 16) | 8);
+            const thumb = manager.getWidgetByUid((162 << 16) | 560).children?.[1];
+            return background && (background.type === 3 || textures.sprites.get(background.spriteId)) &&
+                textures.sprites.get(tab.spriteId) && textures.sprites.get(thumb?.spriteId) && textures.fonts.get(495);
+        }""", timeout=15000)
+        await page.mouse.click(*points[0])
+        await page.wait_for_function("() => window.testWidgetsOverlay().client.cs2Vm.varManager.getVarcInt(41) === 1")
+        await page.mouse.click(*points[1])
+        await page.wait_for_function("() => window.testWidgetsOverlay().client.cs2Vm.varManager.getVarcInt(41) === 0")
+        self.assertTrue(await page.evaluate(
+            "point => document.elementFromPoint(...point)?.classList.contains('widget-overlay')", points[2]))
+        await page.mouse.click(*points[2])
+        self.assertTrue(await page.evaluate("() => document.activeElement === window.testWidgetsOverlay().canvas"))
+        await page.keyboard.type("Chat after mount")
+        await page.wait_for_function("""() => {
+            const client = window.testWidgetsOverlay().client;
+            const input = client.widgetManager.getWidgetByUid((162 << 16) | 58);
+            return input.text.includes("Chat after mount") && client.cs2Vm.varManager.getVarcString(335) === "Chat after mount";
+        }""")
+        await page.keyboard.press("Enter")
+        await page.wait_for_function("""() => {
+            const client = window.testWidgetsOverlay().client;
+            return client.chatHistory.getMessagesOfType(2).some(line => line.text === "Chat after mount");
+        }""")
 
     async def verify_inventory_clicks(self, page, session, trace, loc_world):
         inventory = page.locator("canvas.widget-overlay[data-active-group='149']:not([hidden])")

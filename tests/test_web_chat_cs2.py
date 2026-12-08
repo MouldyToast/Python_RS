@@ -71,7 +71,10 @@ assert.equal(vm.popInt(), latest);
                     await client.handleWidgetPayload({action:"set_root", groupId:161});
                     client.cs2Vm.varManager.setVarbit(4608, 1);
                     await client.handleWidgetPayload({action:"open_sub", targetUid:(161 << 16) | 96, groupId:162, mode:1});
+                    const gameTabOnOp = manager.getWidgetByUid((162 << 16) | 7).onOp;
+                    const pmLookup = manager.getWidgetByUid(163 << 16);
                     await client.handleWidgetPayload({action:"open_sub", targetUid:(161 << 16) | 93, groupId:163, mode:1});
+                    const pmUsesLookup = pmLookup === manager.getWidgetByUid(163 << 16);
                     client.stopClientTickLoop();
 
                     const chatbox = manager.getWidgetByUid(162 << 16);
@@ -98,6 +101,8 @@ assert.equal(vm.popInt(), latest);
                     cycle++;
                     await client.widgetTransmitProcessor.processWidgetTimers();
                     return {
+                        gameTabOnOp,
+                        pmUsesLookup,
                         chatTransmit: chatbox.onChatTransmit,
                         friendTransmit: chatbox.onFriendTransmit,
                         clanTransmit: !!chatbox.onClanTransmit,
@@ -111,6 +116,7 @@ assert.equal(vm.popInt(), latest);
                     };
                 }""")
                 self.assertEqual(result, {
+                    "gameTabOnOp": [175, -2147483644, 1], "pmUsesLookup": True,
                     "chatTransmit": [663], "friendTransmit": [663], "clanTransmit": True,
                     "examineFont": 495, "publicLine": True, "pmMounted": 163,
                     "normalizedLine": True, "draft": "pattern1z:wave:hello ", "draftAfterSend": "",
