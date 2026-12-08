@@ -60,9 +60,10 @@ export class TextureCache {
         });
     }
 
-    getItemIconById(widget, objLoader) {
+    getItemIconById(widget, objLoader, selected) {
         const {itemId, itemQuantity = 1, borderType = 0, graphicShadow = 0, itemQuantityMode = 2} = widget;
-        const key = [itemId, itemQuantity, borderType, graphicShadow, itemQuantityMode].join(":");
+        const outline = selected ? Math.max(2, borderType) : borderType;
+        const key = [itemId, itemQuantity, outline, graphicShadow, itemQuantityMode].join(":");
         let entry = this.itemTextures.get(key);
         if (!entry) {
             if (this.itemTextures.size >= 256) {
@@ -74,7 +75,7 @@ export class TextureCache {
             entry = {};
             this.itemTextures.set(key, entry);
             this.itemIcons.renderToCanvas(objLoader, itemId, itemQuantity, {
-                outline: borderType, shadow: graphicShadow, quantityMode: itemQuantityMode,
+                outline, shadow: graphicShadow, quantityMode: itemQuantityMode,
             }).then(icon => {
                 if (!icon || this.itemTextures.get(key) !== entry) return;
                 entry.texture = this.renderer.texture(icon.canvas);

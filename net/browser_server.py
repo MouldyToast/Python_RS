@@ -85,6 +85,8 @@ ASSETS = {
     "/rs/cs2/Script.js": ("rs/cs2/Script.js", "text/javascript; charset=utf-8"),
     "/game/widgets/WidgetTransmitProcessor.js": ("game/widgets/WidgetTransmitProcessor.js", "text/javascript; charset=utf-8"),
     "/game/widgets/WidgetActionRouter.js": ("game/widgets/WidgetActionRouter.js", "text/javascript; charset=utf-8"),
+    "/game/widgets/widgetActionHandlers.js": ("game/widgets/widgetActionHandlers.js", "text/javascript; charset=utf-8"),
+    "/widgets/menu/utils.js": ("widgets/menu/utils.js", "text/javascript; charset=utf-8"),
     "/game/widgets/WidgetInteractionController.js": ("game/widgets/WidgetInteractionController.js", "text/javascript; charset=utf-8"),
     "/game/widgets/input/widgetDragInput.js": ("game/widgets/input/widgetDragInput.js", "text/javascript; charset=utf-8"),
     "/game/widgets/input/widgetReleaseInput.js": ("game/widgets/input/widgetReleaseInput.js", "text/javascript; charset=utf-8"),
@@ -92,6 +94,7 @@ ASSETS = {
     "/game/widgets/input/widgetClickInput.js": ("game/widgets/input/widgetClickInput.js", "text/javascript; charset=utf-8"),
     "/game/widgets/input/widgetShortcutInput.js": ("game/widgets/input/widgetShortcutInput.js", "text/javascript; charset=utf-8"),
     "/network/serverConnection/outgoing/widgets.js": ("network/serverConnection/outgoing/widgets.js", "text/javascript; charset=utf-8"),
+    "/network/serverConnection/outgoing/inventoryChat.js": ("network/serverConnection/outgoing/inventoryChat.js", "text/javascript; charset=utf-8"),
     "/render/render/frame/render.js": ("render/render/frame/render.js", "text/javascript; charset=utf-8"),
     "/ui/devoverlay/WidgetsOverlay.js": ("ui/devoverlay/WidgetsOverlay.js", "text/javascript; charset=utf-8"),
     "/ui/model/Model2DRenderer.js": ("ui/model/Model2DRenderer.js", "text/javascript; charset=utf-8"),
@@ -647,6 +650,19 @@ async def relay_input(ws, native, session, game):
                     and 0 <= source_item < 65535 and -1 <= target_item < 65535
                     and session.ui.contains_overlay(149)):
                 await native.if_buttond(149 << 16, source, target, source_item, target_item)
+            continue
+        if message.get("type") == "inventory_use_on":
+            payload = message.get("payload")
+            target = payload.get("target") if isinstance(payload, dict) else None
+            if not isinstance(target, dict) or target.get("kind") != "inv":
+                continue
+            source, source_item = payload.get("slot"), payload.get("itemId")
+            dest, dest_item = target.get("slot"), target.get("itemId")
+            if (all(type(value) is int for value in (source, dest, source_item, dest_item))
+                    and 0 <= source < 28 and 0 <= dest < 28 and source != dest
+                    and 0 <= source_item < 65535 and 0 <= dest_item < 65535
+                    and session.ui.contains_overlay(149)):
+                await native.if_buttont(149 << 16, source, dest, source_item, dest_item)
             continue
         if message.get("type") == "widget_action":
             uid, op = message.get("uid"), message.get("op")

@@ -59,4 +59,6 @@ Inventory reordering follows the TSPS drag and release handlers. Script 6007 set
 
 The browser predicts a valid swap after the release listener and sends the source and target slot and item IDs through revision-243 `IF_BUTTOND` (14). The native handler checks both slots and returns the full backpack even if an item changed before the drop. Matching snapshots confirm predictions in order. An intervening authoritative update corrects the displayed inventory.
 
-Item targeting, shift-click, and submenu actions remain open, along with other tabs and root layouts and the shared tooltip display.
+Inventory item-on-item use follows TSPS `widgets/menu/utils` through `widgetPrimaryAction`, `WidgetActionRouter` and `widgetActionHandlers`. Cache script 6011 supplies the Use verb and target priority. Use enters shared client selection state and draws the selected item with outline level 2. While selected, the target offers only Use and Cancel. Clicking the source again cancels, and using another item sends both slots and item IDs via revision-243 `IF_BUTTONT` (95). The native handler validates both slots before emitting the held-item event. Verified in Chromium with cache 2777 by using Knife on Logs and observing the server open the fletching menu.
+
+Inventory item use on world entities, shift-click and submenu actions remain open, along with other tabs and root layouts and the shared tooltip display.

@@ -168,6 +168,17 @@ class NativeClientR243:
         self._writer.write(self._outbound.send_raw(ClientProt.IF_BUTTOND, payload.to_bytes()))
         await self._writer.drain()
 
+    async def if_buttont(self, uid, source_slot, target_slot, source_item, target_item):
+        payload = JagBuf()
+        payload.p2_alt3(target_slot)
+        payload.p4_alt1(uid)
+        payload.p2_alt1(source_slot)
+        payload.p4(uid)
+        payload.p2(target_item)
+        payload.p2(source_item)
+        self._writer.write(self._outbound.send_raw(ClientProt.IF_BUTTONT, payload.to_bytes()))
+        await self._writer.drain()
+
     async def close(self):
         self._writer.close()
         await self._writer.wait_closed()

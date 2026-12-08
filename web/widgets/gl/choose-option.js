@@ -1,12 +1,13 @@
 // Inventory operations use the TSPS Choose Option colours and row spacing.
+import { getWidgetTargetLabel } from "../menu/utils.js";
 import { drawWrappedTextGL, measureParagraphWidth } from "../components/TextRenderer.js";
 
 const ROW_HEIGHT = 15;
 const HEADER_HEIGHT = 19;
 
 export function openWidgetMenu(canvas, widget, entries, font, x, y) {
-    const target = (widget.opBase ?? widget.dataText ?? "").replace(/<[^>]*>/g, "");
-    const labels = ["Choose Option", ...entries.map(entry => `${entry.option} ${target}`)];
+    const target = getWidgetTargetLabel(widget);
+    const labels = ["Choose Option", ...entries.map(entry => `${entry.option} ${entry.target ?? target}`)];
     const width = Math.min(canvas.clientWidth,
         8 + Math.max(...labels.map(label => font ? measureParagraphWidth(label, font, Infinity) : label.length * 7)));
     const height = HEADER_HEIGHT + (entries.length + 1) * ROW_HEIGHT + 2;
@@ -39,8 +40,8 @@ export function drawWidgetMenu(renderer, textures, menu) {
     rect(width - 2, 19, 1, height - 20, 0);
     rect(1, height - 2, width - 2, 1, 0);
     write("Choose Option", -1, 0x5d5447);
-    menu.entries.forEach(({option}, row) => {
-        write(`${option} <col=ff9040>${menu.target}</col>`, row, row === menu.hovered ? 0xffff00 : 0xffffff);
+    menu.entries.forEach(({option, target = menu.target}, row) => {
+        write(`${option} <col=ff9040>${target}</col>`, row, row === menu.hovered ? 0xffff00 : 0xffffff);
     });
     write("Cancel", menu.entries.length, menu.hovered === menu.entries.length ? 0xffff00 : 0xffffff);
 }

@@ -53,7 +53,8 @@ export class WidgetsOverlay {
         this.renderer.begin(width, height);
         const hitRects = [];
         const options = {manager, textures: this.textures, models: this.models, hitRects,
-            objTypeLoader: this.client.cs2Types?.objTypeLoader, clip: {x0: 0, y0: 0, x1: width, y1: height}};
+            objTypeLoader: this.client.cs2Types?.objTypeLoader, selectedItem: this.client.clientState.selectedItem,
+            clip: {x0: 0, y0: 0, x1: width, y1: height}};
         if (manager.rootInterface === WELCOME_SCREEN_GROUP_ID) {
             this.menu = undefined;
             this.canvas.style.clipPath = "";

@@ -6,8 +6,8 @@ const intersect = (a, b) => ({
     x1: Math.min(a.x1, b.x1), y1: Math.min(a.y1, b.y1),
 });
 
-function drawItemIcon(renderer, textures, widget, objTypeLoader, x, y, width, height, alpha) {
-    const icon = textures.getItemIconById(widget, objTypeLoader);
+function drawItemIcon(renderer, textures, widget, objTypeLoader, x, y, width, height, alpha, selected) {
+    const icon = textures.getItemIconById(widget, objTypeLoader, selected);
     if (!icon) return;
     renderer.drawQuad(icon.texture, x, y, width, height, 0xffffff, alpha);
     const font = icon.showQuantity && textures.getFont(494);
@@ -92,7 +92,10 @@ export function renderWidgetTreeGL(renderer, root, options) {
             }
             case 5:
                 if (widget.itemId >= 0 && options.objTypeLoader) {
-                    drawItemIcon(renderer, textures, widget, options.objTypeLoader, x, y, width, height, alpha);
+                    const selection = options.selectedItem;
+                    const selected = selection?.widget === widget.parentUid &&
+                        selection.slot === widget.childIndex && selection.itemId === widget.itemId;
+                    drawItemIcon(renderer, textures, widget, options.objTypeLoader, x, y, width, height, alpha, selected);
                 } else {
                     drawSprite(renderer, textures, widget, x, y, width, height, alpha);
                 }

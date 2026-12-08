@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock, Mock, patch
 
 from api.combat.combat_weapon.combat_equipment import inventory_events_mask
 from api.player_output.interfaces import (
-    IfEvent, build_if_open_sub, build_if_open_top, build_if_set_events_from_mask, decode_if_buttond,
+    IfEvent, build_if_open_sub, build_if_open_top, build_if_set_events_from_mask, decode_if_buttond, decode_if_buttont,
 )
 from api.player_output.output import _send_inv, _send_inv_partial
 from engine.process.player_input_process import PlayerInputProcess
@@ -53,7 +53,7 @@ class InventoryInputTests(TestCase):
         self.assertEqual(inventory, [(995, 700), (1323, 1)])
 
 
-class InventoryDragWireTests(IsolatedAsyncioTestCase):
+class InventoryWireTests(IsolatedAsyncioTestCase):
     async def test_if_buttond_revision_243_field_order(self):
         client = SimpleNamespace(_writer=Mock(drain=AsyncMock()), _outbound=Mock())
         await NativeClientR243.if_buttond(client, 149 << 16, 2, 7, 1323, -1)
@@ -63,6 +63,17 @@ class InventoryDragWireTests(IsolatedAsyncioTestCase):
         self.assertEqual(decode_if_buttond(payload), {
             "sel_interface": 149, "sel_component": 0, "sel_sub": 2, "sel_obj": 1323,
             "tgt_interface": 149, "tgt_component": 0, "tgt_sub": 7, "tgt_obj": -1,
+        })
+
+    async def test_if_buttont_revision_243_field_order(self):
+        client = SimpleNamespace(_writer=Mock(drain=AsyncMock()), _outbound=Mock())
+        await NativeClientR243.if_buttont(client, 149 << 16, 2, 7, 946, 1511)
+        opcode, payload = client._outbound.send_raw.call_args.args
+        self.assertEqual(opcode, ClientProt.IF_BUTTONT)
+        self.assertEqual(payload.hex(), "87000000950002000095000005e703b2")
+        self.assertEqual(decode_if_buttont(payload), {
+            "sel_interface": 149, "sel_component": 0, "sel_sub": 2, "sel_obj": 946,
+            "tgt_interface": 149, "tgt_component": 0, "tgt_sub": 7, "tgt_obj": 1511,
         })
 
 
@@ -108,6 +119,7 @@ class InventoryTests(TestCase):
                     const { WidgetActionRouter } = await import("/game/widgets/WidgetActionRouter.js");
                     const { ItemIconRenderer } = await import("/ui/item/ItemIconRenderer.js");
                     const { completeInventoryDrag } = await import("/game/widgets/input/widgetReleaseInput.js");
+                    const { deriveMenuEntriesForWidget } = await import("/widgets/menu/utils.js");
                     const manifest = await (await fetch("/scene/manifest.json")).json();
                     const client = new OsrsClient();
                     await client.initCache(manifest, {initCache() {}, queueLoad() {}});
@@ -141,7 +153,20 @@ class InventoryTests(TestCase):
                     }));
                     await router.handleWidgetAction(weapon, 3);
                     await router.handleWidgetAction(coins, 7);
+                    const menu = deriveMenuEntriesForWidget(manager, weapon).map(entry => entry.option);
+                    await router.handleWidgetAction(weapon, 0);
+                    const selected = client.clientState.selectedItem?.itemId;
+                    const targetingMenu = deriveMenuEntriesForWidget(manager, coins, client.clientState.selectedItem);
+                    client.clientState.selectedItem.enteredAt -= 50;
+                    await router.handleWidgetAction(weapon, 0);
+                    const cancelled = !client.clientState.selectedItem;
+                    await router.handleWidgetAction(weapon, 0);
+                    client.clientState.selectedItem.enteredAt -= 50;
+                    await router.handleWidgetAction(coins, 0);
+                    const consumed = !client.clientState.selectedItem;
+                    await router.handleWidgetAction(weapon, 0);
                     await send("partial");
+                    const invalidated = !client.clientState.selectedItem;
                     await client.widgetTransmitProcessor.processWidgetTransmits();
                     const hiddenAfterUpdate = weapon.hidden;
                     const parent = {x: 0, y: 0, widget: grid};
@@ -169,7 +194,8 @@ class InventoryTests(TestCase):
                     await send("intervening");
                     await client.widgetTransmitProcessor.processWidgetTransmits();
                     const corrected = [children[0].hidden, children[2].hidden, children[3].itemId];
-                    return {empty, state, sprites, sent, hiddenAfterUpdate, moves, during, after, rejected, corrected};
+                    return {empty, state, sprites, sent, hiddenAfterUpdate, moves, during, after, rejected, corrected,
+                        menu, selected, targetingMenu, cancelled, consumed, invalidated};
                 }""", {
                     "root": packet("if_open_top", build_if_open_top(161)),
                     "inventory": packet("if_open_sub", build_if_open_sub(149, 161, 79)),
@@ -186,9 +212,19 @@ class InventoryTests(TestCase):
         self.assertTrue(result["empty"])
         self.assertEqual(result["state"], [16, 8, "Wield", 1500, 1324])
         self.assertEqual(result["sprites"], [[36, 32, True, False], [36, 32, True, True], [36, 32, True, True]])
+        self.assertLess(result["menu"].index("Wield"), result["menu"].index("Use"))
+        self.assertLess(result["menu"].index("Use"), result["menu"].index("Drop"))
+        self.assertEqual(result["selected"], 1323)
+        self.assertEqual(result["targetingMenu"], [{"option": "Use", "op": 0, "target": "Iron scimitar -> Coins"}])
+        self.assertTrue(result["cancelled"])
+        self.assertTrue(result["consumed"])
+        self.assertTrue(result["invalidated"])
         self.assertEqual(result["sent"], [
             {"type": "widget_action", "uid": 149 << 16, "slot": 0, "op": 3, "itemId": 1323},
             {"type": "widget_action", "uid": 149 << 16, "slot": 1, "op": 7, "itemId": 995},
+            {"type": "inventory_use_on", "payload": {
+                "slot": 0, "itemId": 1323, "target": {"kind": "inv", "slot": 1, "itemId": 995},
+            }},
         ])
         self.assertTrue(result["hiddenAfterUpdate"])
         self.assertEqual(result["moves"], [[1, 0, 995, -1], [0, 3, 995, -1], [3, 0, 995, -1], [3, 0, 995, -1]])

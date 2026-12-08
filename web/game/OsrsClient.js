@@ -38,7 +38,7 @@ export const WELCOME_SCREEN_GROUP_ID = 378;
 export const COMBAT_OPTIONS_GROUP_ID = 593;
 export const AUTOCAST_GROUP_ID = 201;
 export const INVENTORY_GROUP_ID = 149;
-const BACKPACK_INVENTORY_ID = 93;
+export const BACKPACK_INVENTORY_ID = 93;
 const RESIZABLE_GAMEFRAME_GROUP_ID = 161;
 export const COMBAT_OPTIONS_PANE = (RESIZABLE_GAMEFRAME_GROUP_ID << 16) | 76;
 const VARP_WILDERNESS_STATISTICS = 1105;
@@ -103,6 +103,7 @@ export class OsrsClient {
         this.widgetInventories = new Map();
         this.widgetInventorySizes = new Map();
         this.confirmedBackpack = [];
+        this.clientState?.clearItemSelection();
         this.pendingInventoryMovePredictions = [];
         this.widgetStats = new Map();
         this.nativeCombatMode = 0;
@@ -328,6 +329,7 @@ export class OsrsClient {
         const manager = this.widgetManager;
         if (!manager) return;
         if (payload.action === "set_root") {
+            this.clearItemSelection();
             this.stopClientTickLoop();
             this.serverRootInterface = payload.groupId;
             // The resizable gameframe is loaded for the Combat Options host.
@@ -359,11 +361,13 @@ export class OsrsClient {
                     if (manager.groups.get(group.groupId) === group) this.startClientTickLoop();
                 }
             } else if (manager.interfaceParents.has(payload.targetUid)) {
+                if (payload.targetUid === INVENTORY_PANE) this.clearItemSelection();
                 manager.closeSubInterface(payload.targetUid);
             }
             return;
         }
         if (payload.action === "close_sub") {
+            if (payload.targetUid === INVENTORY_PANE) this.clearItemSelection();
             const sidePanel = (payload.targetUid === COMBAT_OPTIONS_PANE || payload.targetUid === INVENTORY_PANE) &&
                 manager.interfaceParents.has(payload.targetUid);
             manager.closeSubInterface(payload.targetUid);
@@ -452,6 +456,13 @@ export class OsrsClient {
             .catch(error => console.warn("Could not prepare instance terrain", error));
     }
 
+    clearItemSelection() {
+        if (!this.clientState.selectedItem) return;
+        this.clientState.clearItemSelection();
+        this.widgetManager?.invalidateWidgetRender();
+        this.onWidgetRender?.();
+    }
+
     async refreshInventoryWidgets() {
         this.widgetTransmitProcessor.changedInventories.add(BACKPACK_INVENTORY_ID);
         await this.widgetTransmitProcessor.processWidgetTransmits();
@@ -465,6 +476,8 @@ export class OsrsClient {
         items[to] = {...source, slot: to};
         items[from] = target ? {...target, slot: from} : undefined;
         this.widgetInventories.set(BACKPACK_INVENTORY_ID, items);
+        const selected = this.clientState.selectedItem;
+        if (selected && (selected.slot === from || selected.slot === to)) this.clearItemSelection();
         this.pendingInventoryMovePredictions.push(inventorySignature(items));
         await this.refreshInventoryWidgets();
     }
@@ -488,6 +501,8 @@ export class OsrsClient {
             pending.length = 0;
         }
         this.widgetInventories.set(payload.id, items);
+        const selected = this.clientState.selectedItem;
+        if (backpack && selected && items[selected.slot]?.itemId !== selected.itemId) this.clearItemSelection();
         this.widgetTransmitProcessor?.changedInventories.add(payload.id);
     }
 

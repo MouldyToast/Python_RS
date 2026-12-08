@@ -1,4 +1,5 @@
 // Cache completion precedes the inventory prediction, as in TSPS widgetReleaseInput.ts.
+import { BACKPACK_INVENTORY_ID } from "../../OsrsClient.js";
 import { DRAG_TARGET } from "./widgetDragInput.js";
 
 function resolveInventoryDropTargetSlot(manager, parent, x, y) {
@@ -23,7 +24,7 @@ export function completeInventoryDrag(client, drag, position, {x, y}, target, se
         const drop = target && (hit?.parentUid === parent.uid
             ? hit : resolveInventoryDropTargetSlot(manager, target, x, y));
         const from = widget.childIndex, to = drop?.childIndex;
-        const items = client.widgetInventories.get(93);
+        const items = client.widgetInventories.get(BACKPACK_INVENTORY_ID);
         const sourceItem = items?.[from]?.itemId ?? -1;
         const targetItem = items?.[to]?.itemId ?? -1;
         const current = !manager.isEffectivelyHidden(parent.uid) && sourceItem === drag.itemId &&
