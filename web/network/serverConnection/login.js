@@ -1,5 +1,9 @@
 import { isMobileMode } from "../../common/utils/DeviceUtil.js";
 
+export function sendLogout(socket) {
+    if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({type: "logout", payload: {}}));
+}
+
 export function sendLogin({ username, password }, { onMessage, onStatus, onClose, hasNpcArchive }) {
     const endpoint = new URL("/game", window.location.href);
     endpoint.protocol = endpoint.protocol === "https:" ? "wss:" : "ws:";

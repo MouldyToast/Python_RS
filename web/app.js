@@ -7,7 +7,7 @@ import { hasLoginMapSquare, loadClientManifest, loadScene, prepareSceneClient } 
 
 import { createLoginRenderer } from "./game/login/LoginRenderer.js";
 import { saveRememberedUsername } from "./game/login/LoginState.js";
-import { sendLogin } from "./network/serverConnection/login.js";
+import { sendLogin, sendLogout } from "./network/serverConnection/login.js";
 import { notifyTick } from "./network/serverConnection/timing.js";
 import { createWidgetsOverlay } from "./widgets/gl/widgetsOverlayFactory.js";
 import { openChooseOption } from "./widgets/gl/choose-option.js";
@@ -220,6 +220,7 @@ renderer.inputManager = new InputManager(canvas, osrsClient, () => connection,
 
 osrsClient.sendChat = (...args) => sendChat(connection, ...args);
 osrsClient.closeModal = () => sendCloseModal(connection);
+osrsClient.requestLogout = () => sendLogout(connection);
 
 session.addEventListener("keydown", event => {
     if (event.key === "Escape" && renderer.closeWorldMenu()) return;
@@ -255,6 +256,9 @@ function stampForcedMovement(position, receivedAt) {
 
 function handleGameMessage(message, remember) {
     switch (message.type) {
+        case "logout_response":
+            if (message.payload.success) returnToTitle = true;
+            break;
         case "login_ok":
             osrsClient.resetSession();
             osrsClient.localPlayerName = message.username;

@@ -60,6 +60,7 @@ class WelcomeLoginTests(unittest.TestCase):
                             await self.verify_chatbox(page)
                             backpack = get_inv(session, INV_INVENTORY)
                             backpack[0:5] = [(1323, 1), (946, 1), (1511, 1), (385, 1), (13280, 1)]
+                            await self.verify_logout(page, server, session, trace)
                             await self.disconnect(page, server)
 
                             for action, child in (("play", 72), ("escape", 3)):
@@ -122,6 +123,37 @@ class WelcomeLoginTests(unittest.TestCase):
                             await browser.close()
                 finally:
                     await server.stop()
+
+    async def verify_logout(self, page, server, session, trace):
+        async def point(group, child):
+            handle = await page.wait_for_function("""([group, child]) => {
+                const overlay = window.testWidgetsOverlay();
+                const rect = overlay?.hitRects.find(hit => hit.widget.uid === ((group << 16) | child));
+                if (!rect) return;
+                const {left, top} = overlay.canvas.getBoundingClientRect();
+                return [left + (rect.x0 + rect.x1) / 2, top + (rect.y0 + rect.y1) / 2];
+            }""", arg=[group, child])
+            return await handle.json_value()
+
+        await page.mouse.click(*(await point(161, 46)))
+        logout = await point(182, 8)
+        session.combat.last_combat = server.game.tick
+        await page.mouse.click(*logout)
+        await page.wait_for_function("""() => window.testWidgetsOverlay().client.chatHistory.getMessagesOfType(0)
+            .some(line => line.text === "You can't log out until 10 seconds after the end of combat.")""")
+        self.assertTrue(session.logged_in)
+        self.assertNotIn("logout_response", trace)
+
+        available_tick = session.combat.last_combat + 16
+        async with asyncio.timeout(15):
+            while server.game.tick < available_tick:
+                await asyncio.sleep(0.1)
+        await page.mouse.click(*logout)
+        await page.locator("#session").wait_for(state="hidden")
+        self.assertEqual(trace["logout_response"], {"success": True})
+        self.assertTrue(await page.locator("#login").is_visible())
+        self.assertEqual(await page.locator("#status").text_content(), "")
+        self.assertEqual(await page.evaluate("() => window.testWidgetRoot()"), -1)
 
     async def verify_side_frame(self, page, session):
         from api.player_output.interfaces import IF_MODAL, build_if_close_sub, build_if_open_sub
@@ -574,6 +606,8 @@ class WelcomeLoginTests(unittest.TestCase):
             message = json.loads(payload)
             if message["type"] == "login_ok":
                 trace["welcome"] = message["welcomeScreen"]
+            elif message["type"] == "logout_response":
+                trace["logout_response"] = message["payload"]
             for packet in message.get("serverPackets", []):
                 if packet.get("type") == "if_open_top":
                     low, high = base64.b64decode(packet["bytes"])

@@ -1,13 +1,10 @@
 """
 content/logout_tab.py — logout button + world switcher.
 
-Phase 4 of the event-bus migration. Ported verbatim from
-tab_content._install_logout().
-
 OpenRune equivalent: content/interfaces/logout-tab/ (LogoutTabScript).
 
 LOGOUT (no payload) tells the client to return to the
-login screen; the server then tears the session down. World switcher
+login screen and the logout process saves and removes the session. World switcher
 opens worldswitcher (69) into the sidemodal as a Modal — OpenRune
 ifOpenSide.
 """
@@ -16,13 +13,14 @@ import logging
 
 from engine.events.event_bus import PluginScript
 from api.script.script_dsl import on_if_button_id
-from api.player_output.ui_api import _send_now
 from api.config.refs import components, interfaces
-from api.player_output.ui_api import if_open_side, if_close_sub
+from api.player_output.ui_api import _send_now, if_close_sub, if_open_side, mes
+from net.protocol_defs_r243 import ServerProt
 
 logger = logging.getLogger("rsprox.tabs")
 
 IFACE_WORLDSWITCHER = interfaces.worldswitcher
+LOGOUT_COMBAT_TICKS = 16  # TSPS Player.LOGOUT_COMBAT_TICKS
 
 
 class LogoutTabPlugin(PluginScript):
@@ -34,9 +32,14 @@ class LogoutTabPlugin(PluginScript):
         sidemodal = components.toplevel_osrs_stretch_sidemodal
 
         def do_logout(session, op, sub=-1, **_):
-            from net.protocol_defs_r243 import ServerProt
+            if op != 1 or sub != -1:
+                return
+            last_combat = session.combat.last_combat
+            if last_combat > 0 and server.tick - last_combat < LOGOUT_COMBAT_TICKS:
+                mes(session, "You can't log out until 10 seconds after the end of combat.")
+                return
             _send_now(session, ServerProt.LOGOUT, b"", "LOGOUT")
-            session.logged_in = False   # read loop tears the session down
+            server.logout_process.queue_logout(session, reason="logout")
             logger.info(f"[{session.username}] logout requested")
 
         comp = components.logout_logout

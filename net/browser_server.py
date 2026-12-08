@@ -23,6 +23,7 @@ from websockets.datastructures import Headers
 from websockets.http11 import Response
 
 from api.combat.combat_commons.bas_anim_data import resolve_bas
+from api.config.refs import components
 from config import CURRENT_REVISION, RSPROX_HOME
 from content.interfaces import welcome_screen
 from engine.game.inv import INV_INVENTORY
@@ -667,7 +668,7 @@ async def relay_ticks(ws, native, session=None, game=None, selectors=None, previ
                 ]
             await send(ws, "tick", **data)
         elif opcode in (ServerProt.LOGOUT[0], ServerProt.LOGOUT_WITHREASON[0]):
-            return
+            return opcode == ServerProt.LOGOUT[0]
 
 
 async def authenticate(ws, upstream_port, modulus):
@@ -715,6 +716,11 @@ async def relay_input(ws, native, session, game):
                         and uid in ((welcome_screen.ROOT << 16) | child for child in
                                     (welcome_screen.PLAY, welcome_screen.ESCAPE, welcome_screen.BANNER))):
                     await native.if_buttonx(uid, op)
+            continue
+        if message.get("type") == "logout":
+            comp = components.logout_logout
+            if session.ui.contains_overlay(comp[0]):
+                await native.if_buttonx((comp[0] << 16) | comp[1], 1)
             continue
         if message.get("type") == "close_modal":
             await native.close_modal()
@@ -887,12 +893,14 @@ async def handle_browser(ws, upstream_port, modulus, game=None, selectors=None):
             session.browser_welcome_pending = True
         await send(ws, "login_ok", username=username, position=position,
                    walking=session is not None, sceneryVars=initial_vars, welcomeScreen=show_welcome)
-        tasks = {asyncio.create_task(relay_ticks(
-                     ws, native, session, game, selectors, initial_vars, has_npc_archive=has_npc_archive)),
+        tick_relay = asyncio.create_task(relay_ticks(
+            ws, native, session, game, selectors, initial_vars, has_npc_archive=has_npc_archive))
+        tasks = {tick_relay,
                  asyncio.create_task(relay_input(ws, native, session, game))}
         done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
         for task in done:
-            task.result()
+            if task.result() and task is tick_relay:
+                await send(ws, "logout_response", payload={"success": True})
     except (ConnectionClosed, EOFError, OSError):
         logger.debug("Browser session ended")
     finally:

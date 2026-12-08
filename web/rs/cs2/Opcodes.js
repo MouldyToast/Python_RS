@@ -165,6 +165,7 @@ export const Opcodes = Object.freeze({
     MES: 3100,
     MES_TYPED: 3102,
     IF_CLOSE: 3103,
+    LOGOUT: 5630,
     CC_DRAGPICKUP: 3109,
     SOUND_SYNTH: 3200,
     CAM_SETFOLLOWHEIGHT: 5530,

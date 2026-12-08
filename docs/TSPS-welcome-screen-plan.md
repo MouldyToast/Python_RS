@@ -105,7 +105,7 @@ Python_RS mounts Quests (399) inside Journal shell 629 at 629:43, where TSPS ope
 | Chat Channel | 43 | 50 | 83 | 7 | Shell, channel switching and live channel snapshots |
 | Account | 44 | 51 | 84 | 109 | Account data and button actions |
 | Friends | 45 | 52 | 85 | 429 | Friend and ignore snapshots, status and actions |
-| Logout | 46 | 53 | 86 | 182 | Logout action and session teardown |
+| Logout | 46 | 53 | 86 | 182 | World Switcher actions |
 | Settings | 47 | 54 | 87 | 116 | Settings defaults, persistence and script updates |
 | Emotes | 48 | 55 | 88 | 216 | Unlock state, emote grid grants and action handling |
 | Music | 49 | 56 | 89 | 239 | Unlock state, track menu and playback control |
@@ -122,11 +122,17 @@ The native login fixture ran in Chromium with cache 2777 at 1000 × 640 on first
 
 The live fixture passed the Welcome Play and Escape transitions, Inventory actions after Play, and chat typing, painted history and command feedback on both logins. The focused Combat Options, Inventory, welcome CS2 and chat CS2 suites also passed. The chat checks cover scrolling and pointer pass-through to the world. The Node widget-root and world-menu checks passed.
 
+### Logout action
+
+The cache's Logout control at 182:8 runs `logout_op` (970) through the shared `WidgetActionRouter`. CS2 opcode 5630 calls the client's logout callback, and `network/serverConnection/login` sends a logout request. This follows pinned TSPS through `OsrsClient.performLogout`, `sendLogout`, and the server's tick-time logout decision. The Python_RS bridge translates the request to revision-243 `IF_BUTTONX` (36), using op 1 and the absent slot and item sentinels. The native button handler checks the same 16-tick combat window and sends the refusal as `MESSAGE_GAME` (119). On approval it sends `LOGOUT` (85) and queues the native save and removal phase. The browser receives the approval and clears the session on socket close before returning to the title screen.
+
+The cache-2777 Chromium fixture clicks the Logout stone and the existing cache button. It checks the combat refusal, retries after the combat window, and checks server approval, cleared widgets and a clean return to the title screen.
+
 ### Remaining tab work
 
 For each open tab, trace the first missing update or action through its pinned TSPS handler and the revision-243 native producer or dispatcher. Test one real state update while the pane is hidden and verify it on reopening. Keep the native login and Welcome mount order and use the shared widget path for tooltips, actions and rendering.
 
-The browser relay currently forwards the Welcome, Inventory, Combat Options and autocast widget operations. Wire the other tabs' actions through their native grants and validated dispatchers as each tab is ported. Script 876 reaches the enhanced highlighting setup, where script 6687 still calls unsupported opcode 7040. The side frame, cache selection and tab mounts use the root lifecycle independently of that enhanced feature.
+The browser relay forwards the Welcome, Inventory, Combat Options and autocast widget operations, along with the cache's logout request. Wire the other tabs' actions through their native grants and validated dispatchers as each tab is ported. Script 876 reaches the enhanced highlighting setup, where script 6687 still calls unsupported opcode 7040. The side frame, cache selection and tab mounts use the root lifecycle independently of that enhanced feature.
 
 ### Scenery interaction parity
 

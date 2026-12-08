@@ -231,6 +231,7 @@ export class OsrsClient {
             getStat: id => this.widgetStats.get(id),
             sendChat: (...args) => this.sendChat?.(...args),
             closeModal: () => this.closeModal?.(),
+            requestLogout: () => this.requestLogout?.(),
             getChatHistory: () => this.chatHistory,
             getLocalPlayerName: () => this.localPlayerName,
             getPlayerPosition: this.getPlayerPosition,
