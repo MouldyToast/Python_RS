@@ -101,6 +101,82 @@ class WeaponAttackAnimationTests(unittest.TestCase):
             self.assertFalse(check_ammo(self.equipment, None, 16888, (882, 1)))
             message.assert_called_once_with(None, "Your crystal bow has no charges left.")
 
+    def test_wieldable_staff_variants_get_the_imported_tab_and_style(self):
+        for item, category, speed, first_type in (
+            (20553, "Staff", 5, AttackType.Crush),
+            (20556, "Staff", 5, AttackType.Crush),
+            (20560, "Staff", 5, AttackType.Crush),
+            (30070, "Staff", 5, AttackType.Crush),
+            (33035, "BladedStaff", 4, AttackType.Stab),
+            (33036, "BladedStaff", 4, AttackType.Stab),
+        ):
+            with self.subTest(item=item):
+                session = SimpleNamespace(worn=[None] * 14, varps=Mock(get_varp=lambda _: 0))
+                session.worn[WEARPOS_RIGHTHAND] = (item, 1)
+                self.assertEqual(self.equipment.combat_tab_category(item), category)
+                self.assertEqual(self.equipment.weapon_fx(item).speed, speed)
+                self.assertEqual(get_attack_type(session, self.equipment), first_type)
+                self.assertEqual(get_attack_style(session, self.equipment), AttackStyle.AccurateMelee)
+                self.assertEqual(self.equipment.melee_attack_sound(item, 0), 2556)
+        for item in (4866, 4938, 30574):
+            self.assertEqual(self.equipment.weapon_fx(item).category, "Unarmed")
+
+    def test_crossbow_registrations_select_ammunition_and_fire_their_profiles(self):
+        for weapon, ammo, distance, reach, sequence, expected, delay in (
+            (11165, 877, 4, 7, 7552, (27, 66, 155, 146, 11), 3),
+            (11167, 877, 4, 7, 7552, (27, 66, 155, 146, 11), 3),
+            (28053, 21905, 7, 9, 7552, (27, 81, 155, 146, 11), 3),
+            (33460, 27192, 7, 9, 7552, (27, 81, 155, 146, 11), 3),
+            (33251, 21946, 9, 10, 7555, (3738, 105, 145, 124, 70), 4),
+        ):
+            session = SimpleNamespace(
+                username="archer", player_index=0, cur_x=3200, cur_z=3200,
+                varps=Mock(get_varp=lambda _: 3, get_varbit=lambda _: 0), worn=[None] * 14,
+            )
+            session.worn[WEARPOS_RIGHTHAND] = (weapon, 1)
+            session.worn[WEARPOS_QUIVER] = (ammo, 1)
+            state = CombatState()
+            npc = SimpleNamespace(index=1, type_id=1, size=1, level=0, cur_x=3200 + distance,
+                                  cur_z=3200, hp=10, name="Target", last_combat=0, retaliate_queue=[])
+            npc_combat = Mock()
+            npc_combat._pvn_ranged_max_hit.get_max_hit.return_value = 1
+            npc_combat._pvn_ranged_accuracy.roll_ranged_accuracy.return_value = False
+            module = "api.combat.combat_scripts.combat_pvn."
+            with (
+                self.subTest(weapon=weapon),
+                patch(module + "_play_player_anim") as animate,
+                patch(module + "_play_npc_anim"),
+                patch(module + "_synth_sound") as sound,
+                patch(module + "_broadcast_proj_anim") as broadcast,
+                patch(module + "add_ranged_xp"),
+                patch("api.player_output.output._send_inv"),
+                patch("api.combat.combat_manager.ranged_ammo._msg") as message,
+                patch("api.combat.combat_manager.ranged_ammo.random.randrange", return_value=0),
+            ):
+                self.assertEqual(self.equipment.combat_tab_category(weapon), "Crossbow")
+                self.assertEqual(_player_attack_mode(self.equipment, {}, session, state), ("ranged", reach))
+                self.assertEqual(get_attack_type(session, self.equipment), AttackType.Heavy)
+                self.assertFalse(check_ammo(self.equipment, session, weapon, (882, 1)))
+                if weapon in (11165, 11167):
+                    self.assertFalse(check_ammo(self.equipment, session, weapon, (9140, 1)))
+                    self.assertTrue(check_ammo(self.equipment, session, weapon, (6062, 1)))
+                else:
+                    self.assertTrue(check_ammo(self.equipment, session, weapon, (21316, 1)))
+                    self.assertTrue(check_ammo(self.equipment, session, weapon, (21928, 1)))
+                message.reset_mock()
+                self.assertTrue(swing_ranged(self.equipment, npc_combat, session, state, npc, 100))
+                self.assertEqual(animate.call_args.args[2], sequence)
+                projectile = broadcast.call_args.args[1]
+                self.assertEqual((projectile.spotanim, projectile.end_time, projectile.start_height,
+                                  projectile.end_height, projectile.progress), expected)
+                sound.assert_called_once_with(session, 2695)
+                self.assertEqual(state.pending_hits[0].delay, delay)
+                self.assertEqual(state.action_delay, 106)
+                self.assertIsNone(session.worn[WEARPOS_QUIVER])
+                message.assert_not_called()
+                self.assertFalse(check_ammo(self.equipment, None, weapon, None))
+                message.assert_called_once_with(None, "There is no ammo left in your quiver.")
+
     def test_shortbow_tab_can_exist_without_a_ranged_registration(self):
         for item in (28540, 31133):
             self.assertEqual(self.equipment.combat_tab_category(item), "Bow")

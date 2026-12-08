@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 
 from content.items.eclipse_atlatl import ATLATL_DARTS
+from content.items.kings_barrage import KINGS_BARRAGE
 from content.items.tonalztics_of_ralos import RALOS_IDS
 
 
@@ -31,6 +32,23 @@ DART_AMMUNITION = {
     11230: Ammunition(1122, 1123),
 }
 
+# RangedData's crossbow and dragon crossbow ammo lists.
+_BRONZE_BOLTS = frozenset({877})
+_DRAGON_CROSSBOW_BOLTS = frozenset({
+    877, 879, 880, 881,                     # bronze, opal, pearl and barbed
+    *range(9139, 9146),                     # blurite through silver
+    *range(9236, 9246),                     # enchanted standard gemstone bolts
+    *range(9335, 9343),                     # tipped standard gemstone bolts
+    11875, 21905,                           # broad and dragon
+    *range(21932, 21951, 2),                # enchanted dragon bolts
+    *range(21955, 21974, 2),                # tipped dragon bolts
+})
+CROSSBOW_WEAPONS = {
+    **dict.fromkeys((837, 767, 11165, 11167), RangedWeapon(_BRONZE_BOLTS, "bolt")),
+    # 33460 inherits the real dragon crossbow's ammo via the LMS item alias.
+    **dict.fromkeys((21902, 28053, 33460, KINGS_BARRAGE),
+                    RangedWeapon(_DRAGON_CROSSBOW_BOLTS, "bolt")),
+}
 
 AMMUNITION = {
     78: Ammunition(16, 25),  # Ice arrow
@@ -51,6 +69,7 @@ AMMUNITION = {
     33716: Ammunition(3987, 3989),  # Blisterwood stake
     **dict.fromkeys(ATLATL_DARTS.values(), Ammunition(2795)),
     **dict.fromkeys(RALOS_IDS, Ammunition(2729)),
+    **dict.fromkeys(_DRAGON_CROSSBOW_BOLTS, Ammunition(27)),
 }
 
 _ARROW_VARIANTS = {
@@ -69,6 +88,21 @@ _AMMUNITION_ALIASES = {
 }
 _AMETHYST_DARTS = (25849, 25851, 25855, 25857)
 _AMMUNITION_ALIASES.update(dict.fromkeys(_AMETHYST_DARTS[1:], 25849))
+_AMMUNITION_ALIASES.update({
+    **dict.fromkeys((878, 6061, 6062), 877),
+    **dict.fromkeys((9286, 9293, 9300), 9139),
+    **dict.fromkeys((9287, 9294, 9301), 9140),
+    **dict.fromkeys((9288, 9295, 9302), 9141),
+    **dict.fromkeys((9289, 9296, 9303), 9142),
+    **dict.fromkeys((9290, 9297, 9304), 9143),
+    **dict.fromkeys((9291, 9298, 9305), 9144),
+    **dict.fromkeys((9292, 9299, 9306), 9145),
+    **dict.fromkeys((21924, 21926, 21928), 21905),
+    21316: 11875,  # Amethyst broad bolts
+    23649: 9243,   # LMS diamond bolts (e)
+    27192: 21932,  # LMS opal dragon bolts (e)
+    30696: 21905,  # Castle Wars bolts
+})
 
 
 def ammunition_base_id(item_id):
@@ -86,6 +120,7 @@ ROSEWOOD_BLOWPIPE = 31583
 # The LMS copies inherit ammo compatibility through Items.LastManStanding.
 # Echo Venator's two forms alias the matching Venator forms in its plugin.
 RANGED_WEAPONS = {
+    **CROSSBOW_WEAPONS,
     20401: RangedWeapon(_YEW_ARROWS, "arrow"),
     20403: RangedWeapon(_MAPLE_ARROWS, "arrow"),
     20558: RangedWeapon(_MAGIC_ARROWS, "arrow"),

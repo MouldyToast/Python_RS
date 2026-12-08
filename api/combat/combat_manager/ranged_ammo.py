@@ -106,7 +106,9 @@ def check_ammo(equipment, session, weapon_id, ammo):
         base_id = ammo_id if ranged_weapon.projectile_type == "blowpipe" else ammunition_base_id(ammo_id)
         if base_id in ranged_weapon.ammunition_ids:
             return True
-        weapon = "crossbow" if ranged_weapon.projectile_type == "bolt" else "bow"
+        definition = equipment.defs.objs.get(weapon_id)
+        name = definition.name.lower() if definition and definition.name else ""
+        weapon = "crossbow" if "crossbow" in name or "ballista" in name else "bow"
         _msg(session, f"You can't use that ammo with your {weapon}.")
         return False
 

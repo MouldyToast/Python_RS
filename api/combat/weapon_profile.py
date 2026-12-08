@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from api.combat.combat_weapon.ascension_crossbows import ASCENSION_CROSSBOWS
 from api.combat.ranged.ranged_data import EMPTY_CRYSTAL_BOW_COPIES
 from engine.game.proj_types import PROJ_ARROW, PROJ_BOLT, PROJ_THROWN, ProjAnimType
+from content.items import kings_barrage
 from content.items.eclipse_atlatl import ATLATL_DARTS
 from content.items.tonalztics_of_ralos import RALOS_IDS
 
@@ -55,6 +56,7 @@ class RangedShotProfile:
     hit_base: int = 1
     hit_distance_offset: int = 3
     hit_divisor: int = 6
+    landing_offset: int | None = None
 
     def hit_delay(self, distance):
         return self.hit_base + (self.hit_distance_offset + distance) // self.hit_divisor
@@ -83,6 +85,9 @@ _ITEM_SHOTS = {
     **dict.fromkeys(ATLATL_DARTS, RangedShotProfile(PROJ_ARROW, 100, travel_graphic=2795)),
     **dict.fromkeys(RALOS_IDS, RangedShotProfile(
         _THROWN_PROJECTILE, 100, hit_distance_offset=0)),
+    kings_barrage.KINGS_BARRAGE: RangedShotProfile(
+        kings_barrage.PROJECTILE, 96, travel_graphic=kings_barrage.PROJECTILE_ID,
+        landing_offset=kings_barrage.LANDING_OFFSET),
     33716: _STAKE_SHOT,
 }
 

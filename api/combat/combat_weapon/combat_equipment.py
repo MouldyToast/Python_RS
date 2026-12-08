@@ -178,7 +178,7 @@ WEAPON_CATEGORY_IDS = {
 # melee swing or a registered weapon implementation.
 _MELEE_CATEGORIES_WITH_IMPORTED_STYLES = {
     category_id: name for name, category_id in WEAPON_CATEGORY_IDS.items()
-    if category_id in (1, 2, 4, 9, 10, 11, 13, 15, 16, 17, 18, 20, 25, 27, 30, 36)
+    if category_id in (1, 2, 4, 9, 10, 11, 13, 15, 16, 17, 18, 20, 21, 25, 27, 30, 36)
 }
 _RANGED_CATEGORY_BY_PROJECTILE = {
     "arrow": "Bow", "bolt": "Crossbow", "thrown": "Thrown", "blowpipe": "Thrown",
@@ -372,6 +372,11 @@ class EquipmentDefs:
             proj = None
             attack_range = 1
         interface = weapon_interface(obj_id)
+        if interface in ("STAFF", "BLADED_STAFF") and d is not None and d.iops.get(2) == "Wield":
+            imported = _MELEE_CATEGORIES_WITH_IMPORTED_STYLES[weapon_category(obj_id)]
+            if category != imported:
+                category = imported
+                speed = self.param(obj_id, PARAM_ATTACKRATE, 0) or (5 if interface == "STAFF" else 4)
         if interface in ("WARHAMMER", "POLESTAFF") and d is not None and d.iops:
             # The interface is independent of the cache's optional speed
             # param and of the legacy row (including LMS warhammer copies).

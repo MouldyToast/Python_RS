@@ -7,6 +7,7 @@ from typing import NamedTuple
 
 from api.combat.combat_weapon.ascension_crossbows import ASCENSION_CROSSBOWS
 from api.combat.weapon_profile import VENATOR_BOW_ALIASES
+from content.items import kings_barrage
 from content.items.eclipse_atlatl import ATLATL_DARTS
 from content.items.tonalztics_of_ralos import CHARGED as RALOS_CHARGED, UNCHARGED as RALOS_UNCHARGED
 
@@ -19,6 +20,7 @@ _ITEM_PROFILES = {
     33716: (7617, 7617), 30374: (11938, 11938),
     **dict.fromkeys(ATLATL_DARTS, (11057, 11057)),
     RALOS_UNCHARGED: (10922, 10922), RALOS_CHARGED: (10923, 10923),
+    kings_barrage.KINGS_BARRAGE: kings_barrage.ATTACK_ANIMATIONS,
 }
 _TYPE_PROFILES = {
     "SHORTBOW": (426, 426),

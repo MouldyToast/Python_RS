@@ -62,7 +62,7 @@ from api.combat.combat_weapon.combat_equipment import (
 from api.npc.combat_npc_defs import _ensure_npc_hp, ranged_defence_bonus
 from api.combat.combat_manager.ranged_ammo import check_ammo, consume_ammo, spend_quiver_shot
 from api.combat.ranged.blowpipe import BlowpipeState, DARTS, PIPES, spend_shot
-from api.combat.ranged.ranged_data import DART_AMMUNITION, RANGED_WEAPONS
+from api.combat.ranged.ranged_data import CROSSBOW_WEAPONS, DART_AMMUNITION, RANGED_WEAPONS
 from api.combat.weapon_profile import registered_shot_profile
 from content.items.eclipse_atlatl import ATLATL_DARTS, impact_effect as atlatl_impact
 from content.items import tonalztics_of_ralos as ralos
@@ -816,6 +816,8 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick, *, equip_ctx=Non
             # The item method uses tile-to-tile timing for its hits.
             hit_distance = max(abs(session.cur_x - npc.cur_x), abs(session.cur_z - npc.cur_z))
         hit_delay = profile.hit_delay(hit_distance) + 1
+        if profile.landing_offset is not None:
+            end_time = profile.landing_offset + 30 * (hit_delay - 1)
     else:
         hit_delay = proj_hit_delay(end_time)
     projectile = ProjAnim.from_type(
@@ -936,6 +938,9 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick, *, equip_ctx=Non
         ready = spend_shot(session, WEARPOS_RIGHTHAND, weapon, equip_ctx=equip_ctx)
     elif ralos_shot:
         ralos.spend_shot(session, WEARPOS_RIGHTHAND, weapon, equip_ctx)
+    elif wid in CROSSBOW_WEAPONS:
+        # An empty quiver is reported when the next swing checks ammunition.
+        spend_quiver_shot(session, npc, ammo_slot, tick + hit_delay)
     elif quiver_pipe or atlatl:
         spend_quiver_shot(session, npc, ammo_slot, tick + hit_delay)
         ready = check_ammo(equipment, session, wid, session.worn[ammo_slot])
