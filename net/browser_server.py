@@ -171,6 +171,17 @@ ASSETS = {
     "/ui/devoverlay/HealthBarOverlay.js": ("ui/devoverlay/HealthBarOverlay.js", "text/javascript; charset=utf-8"),
     "/render/render/overlays2.js": ("render/render/overlays2.js", "text/javascript; charset=utf-8"),
     "/render/render/overlays4.js": ("render/render/overlays4.js", "text/javascript; charset=utf-8"),
+    "/game/audio/SoundEffectSystem.js": ("game/audio/SoundEffectSystem.js", "text/javascript; charset=utf-8"),
+    "/game/audio/audioContext.js": ("game/audio/audioContext.js", "text/javascript; charset=utf-8"),
+    "/game/sync/NpcSpecificEffects.js": ("game/sync/NpcSpecificEffects.js", "text/javascript; charset=utf-8"),
+    "/render/gfx/GfxManager.js": ("render/gfx/GfxManager.js", "text/javascript; charset=utf-8"),
+    "/render/gfx/GfxRenderer.js": ("render/gfx/GfxRenderer.js", "text/javascript; charset=utf-8"),
+    "/render/gfx/SpotAnimGpuCache.js": ("render/gfx/SpotAnimGpuCache.js", "text/javascript; charset=utf-8"),
+    "/rs/audio/SoundEffectLoader.js": ("rs/audio/SoundEffectLoader.js", "text/javascript; charset=utf-8"),
+    "/rs/audio/legacy/AudioFilter.js": ("rs/audio/legacy/AudioFilter.js", "text/javascript; charset=utf-8"),
+    "/rs/audio/legacy/Instrument.js": ("rs/audio/legacy/Instrument.js", "text/javascript; charset=utf-8"),
+    "/rs/audio/legacy/SoundEffect.js": ("rs/audio/legacy/SoundEffect.js", "text/javascript; charset=utf-8"),
+    "/rs/audio/legacy/SoundEnvelope.js": ("rs/audio/legacy/SoundEnvelope.js", "text/javascript; charset=utf-8"),
     "/render/gfx/GfxCache.js": ("render/gfx/GfxCache.js", "text/javascript; charset=utf-8"),
     "/render/projectiles/Projectile.js": ("render/projectiles/Projectile.js", "text/javascript; charset=utf-8"),
     "/render/projectiles/ProjectileManager.js": ("render/projectiles/ProjectileManager.js", "text/javascript; charset=utf-8"),
@@ -422,6 +433,12 @@ async def relay_ticks(ws, native, session=None, game=None, selectors=None, previ
                 "type": "projectile",
                 "bytes": base64.b64encode(payload).decode("ascii"),
             })
+        elif opcode == ServerProt.SYNTH_SOUND[0] or (
+                world == 0 and opcode == ServerProt.NPC_SPOTANIM_SPECIFIC[0]):
+            server_packets.append({
+                "type": "sound" if opcode == ServerProt.SYNTH_SOUND[0] else "npc_spot",
+                "bytes": base64.b64encode(payload).decode("ascii"),
+            })
         elif opcode in (ServerProt.NPC_INFO_SMALL_V6[0], ServerProt.NPC_INFO_LARGE_V6[0]):
             x, z = origins.get(world, (0, 0))
             if world == 0:
@@ -612,7 +629,7 @@ class CacheScenes:
                 self.scenery_selectors = sorted(varbits), sorted(varps)
             else:
                 self.scenery_selectors = map_loader.scenery_selectors
-            indices = {i: ArchiveIndex.parse(cache, i).group_file_ids for i in (0, 1, 2, 5, 7, 9, 13, 17, 22)}
+            indices = {i: ArchiveIndex.parse(cache, i).group_file_ids for i in (0, 1, 2, 4, 5, 7, 9, 13, 17, 22)}
             indices[2] = {g: indices[2][g] for g in (1, 3, 4, 6, 9, 10, 12, 13)}
             sprites = ArchiveIndex.parse(cache, 8)
             self.sprite_names = sprites.name_to_group
@@ -688,7 +705,7 @@ class CacheScenes:
     async def respond(self, connection, request):
         url = urlsplit(request.path)
         path = url.path
-        group_match = re.fullmatch(r"/scene/cache/2777/(0|1|2|5|7|8|9|10|13|17|22)/([0-9]{1,10})\.dat2", path)
+        group_match = re.fullmatch(r"/scene/cache/2777/(0|1|2|4|5|7|8|9|10|13|17|22)/([0-9]{1,10})\.dat2", path)
         if group_match:
             try:
                 body = await self.get(self.cache_group, *map(int, group_match.groups()))

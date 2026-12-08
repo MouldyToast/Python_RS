@@ -12,6 +12,9 @@ import { createPlayerDrawBatch } from "./render/player/PlayerDrawBatch.js";
 import { createPlayerRenderer } from "./render/player/PlayerRenderer.js";
 import { ProjectileRenderer } from "./render/projectiles/ProjectileRenderer.js";
 import { ProjectileManager } from "./render/projectiles/ProjectileManager.js";
+import { GfxManager } from "./render/gfx/GfxManager.js";
+import { GfxRenderer } from "./render/gfx/GfxRenderer.js";
+import { SpotAnimGpuCache } from "./render/gfx/SpotAnimGpuCache.js";
 import { createPlayerPoseTexture } from "./render/player/PlayerPoseTexture.js";
 import { sampleActorStandingHeightForWorldTile } from "./game/scene/BridgeHeightSampler.js";
 import { footprintHalf, npcFootprint, playerFootprint } from "./game/scene/ActorFootprint.js";
@@ -809,10 +812,13 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         assignMaterial, uploadMaterials, poseTexture, scheduleDraw, getResidentNpcMovement: npcPoses.getResident,
     });
     const projectileManager = clientState?.projectileManager ?? new ProjectileManager();
-    const projectileRenderer = new ProjectileRenderer(worker, signal, textureSize,
+    const gfxManager = clientState?.gfxManager ?? new GfxManager();
+    const spotAnimCache = new SpotAnimGpuCache(worker, signal, textureSize,
         new Set(clientManifest.transparentTextureIds),
         { assign: assignMaterial, upload: uploadMaterials, layers },
         geometry => uploadHost.createBuffer(geometry), releaseBuffer, scheduleDraw);
+    const projectileRenderer = new ProjectileRenderer(spotAnimCache);
+    const gfxRenderer = new GfxRenderer(spotAnimCache);
 
     function placeActor(offset, heading, planes, first, second = first) {
         if (planes && !actorInFrustum(planes, offset, actorBufferBounds.get(first),
@@ -1104,7 +1110,16 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         npcEcs.updateClient(local, players, now);
     }
 
-    function drawProjectiles(now, translucentDraws) {
+    function drawEffects(now, translucentDraws) {
+        function drawPass(visual, model, pose, offset, start, end, alphaPass) {
+            gl.uniform3f(offsetUniform, ...offset);
+            gl.uniform2f(facingUniform, Math.cos(pose.yaw), -Math.sin(pose.yaw));
+            gl.uniform2f(projectilePitchUniform, Math.cos(pose.pitch), Math.sin(pose.pitch));
+            gl.uniform1i(actorAlphaPassUniform, alphaPass);
+            drawBuffer(model.buffer, end - start, start);
+            gl.uniform1i(actorAlphaPassUniform, 0);
+            gl.uniform2f(projectilePitchUniform, 1, 0);
+        }
         const resolve = ({ tileX, tileY, plane, actor }, cycle) => {
             const entity = actor?.kind === "npc" ? npcs.get(actor.serverId) :
                 actor && (actor.serverId === local.serverId ? local : players.get(actor.serverId));
@@ -1120,15 +1135,16 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             };
         };
         projectileRenderer.drawFrame(projectileManager, now, {
-            resolve, level, baseX, baseZ, matrix: view.matrix, translucentDraws,
-            drawPass(projectile, model, pose, offset, start, end, alphaPass) {
-                gl.uniform3f(offsetUniform, ...offset);
-                gl.uniform2f(facingUniform, Math.cos(pose.yaw), -Math.sin(pose.yaw));
-                gl.uniform2f(projectilePitchUniform, Math.cos(pose.pitch), Math.sin(pose.pitch));
-                gl.uniform1i(actorAlphaPassUniform, alphaPass);
-                drawBuffer(model.buffer, end - start, start);
-                gl.uniform1i(actorAlphaPassUniform, 0);
-                gl.uniform2f(projectilePitchUniform, 1, 0);
+            resolve, level, baseX, baseZ, matrix: view.matrix, translucentDraws, drawPass,
+        });
+        gfxRenderer.drawFrame(gfxManager, now, {
+            actors: npcEcs.actors, matrix: view.matrix, translucentDraws, drawPass,
+            position(actor, height) {
+                const npc = npcs.get(actor.id);
+                if (!npc || npc.level !== level) return;
+                const center = ((npc.size ?? 1) - 1) / 2;
+                const at = actorPosition(npc, now), x = at.x + center, z = at.z + center;
+                return [x - baseX - 31.5, groundY(x, z, 0) + height / 128, z - baseZ - 31.5];
             },
         });
     }
@@ -1274,7 +1290,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
                 }
             }
         }
-        drawProjectiles(now, translucentDraws);
+        drawEffects(now, translucentDraws);
         if (translucentDraws.length) {
             translucentDraws.sort((a, b) => b.depth - a.depth);
             gl.enable(gl.BLEND);
@@ -1308,9 +1324,9 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         renderer.forceResize();
         frame = undefined;
         const { animatedTextureVisible, interpolatingNpc, nextSceneryFrame } = draw(now);
-        projectileRenderer.endFrame();
+        spotAnimCache.endFrame();
         playerRenderer.endFrame();
-        if (interpolatingNpc || animatedTextureVisible || projectileManager.projectiles.size || now <= local.ends ||
+        if (interpolatingNpc || animatedTextureVisible || projectileManager.projectiles.size || gfxManager.npcs.size || now <= local.ends ||
             [...players.values(), ...npcs.values()].some(actor => now <= actor.ends || now < actor.turnEnds)) {
             scheduleDraw();
             return;
@@ -1418,6 +1434,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         seqTypeLoader: playerRenderer.seqTypeLoader,
         advanceNpcs,
         requestProjectileDraw: scheduleDraw,
+        requestEffectDraw: scheduleDraw,
         updateNpcs(visible, now = performance.now()) {
             const next = new Map();
             const types = new Set();
@@ -1503,7 +1520,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             combatOverlay.dispose();
             releaseBuffer(avatarBuffer);
             playerRenderer.dispose();
-            projectileRenderer.dispose();
+            spotAnimCache.dispose();
             poseTexture.dispose();
             playerDrawBatch.dispose();
             if (painterBuffer) gl.deleteBuffer(painterBuffer);

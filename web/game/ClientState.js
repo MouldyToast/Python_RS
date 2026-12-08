@@ -1,7 +1,9 @@
 import { ProjectileManager } from "../render/projectiles/ProjectileManager.js";
+import { GfxManager } from "../render/gfx/GfxManager.js";
 
 export class ClientState {
     inInstance = false;
     instanceTemplateChunks = null;
     projectileManager = new ProjectileManager();
+    gfxManager = new GfxManager();
 }

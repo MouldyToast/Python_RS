@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, patch
 
 from engine.game.movement import process_movement
 from engine.game.proj_types import PROJ_BOLT, ProjAnim
-from api.player_output.output import _broadcast_proj_anim
+from api.player_output.output import _broadcast_proj_anim, _send_npc_spotanim, _synth_sound
 from engine.game.npc_type_decoder import NpcTypeData, decode_npc
 from engine.routefinder.collision_map import CollisionFlagMap
 from net.browser_server import browser_player_position, relay_ticks
@@ -19,6 +19,46 @@ from net.protocol_defs_r243 import ServerProt
 
 
 class BrowserTickTests(unittest.IsolatedAsyncioTestCase):
+    async def test_bolt_graphic_and_sound_packets_keep_slots_and_client_cycle_delays(self):
+        observer = SimpleNamespace(cur_x=3222, cur_z=3218, cur_level=0)
+        with patch("api.player_output.output._observers_of", return_value=(observer,)), \
+             patch("api.player_output.output._send") as write:
+            _send_npc_spotanim(observer, 511, 754, height=128, delay=2, slot=5)
+            _send_npc_spotanim(observer, 511, 758, slot=0)
+            _synth_sound(observer, 2911, loops=1, delay=2)
+        packets = [(call.args[1][0], call.args[2]) for call in write.call_args_list]
+        socket = SimpleNamespace(send=AsyncMock())
+        native = SimpleNamespace(receive=AsyncMock(side_effect=[
+            *packets, (ServerProt.SERVER_TICK_END[0], b""), (ServerProt.LOGOUT[0], b""),
+        ]))
+        await relay_ticks(socket, native)
+        data = json.loads(socket.send.await_args.args[0])
+        script = """
+import assert from 'node:assert/strict';
+import { OsrsClient } from './web/game/OsrsClient.js';
+const client = new OsrsClient();
+const actor = {id:511,spawn:{}};
+client.npcEcs.actors.set(actor.id, actor);
+const sounds = [];
+client.soundEffectSystem = {playSoundEffect: (...args) => sounds.push(args)};
+for (const packet of JSON.parse(process.argv[1]).serverPackets) client.applyServerPacket(packet, 2000, 1);
+const manager = client.clientState.gfxManager;
+const active = manager.npcs.get(511).slots;
+assert.deepEqual(active.get(5), { spotId:754,height:128,startCycle:102 });
+assert.deepEqual(active.get(0), { spotId:758,height:0,startCycle:100 });
+assert.deepEqual(sounds, [[2911,{soundId:2911,loops:1,delay:2},2000]]);
+const cache = { prepare: (id,age) => age >= 4 ? null : age < 0 ? undefined : id };
+const frame = now => [...manager.update(now, client.npcEcs.actors, cache)].map(draw => draw.model);
+assert.deepEqual(frame(2000), [758]);
+assert.deepEqual(frame(2040), [754,758]);
+assert.deepEqual(frame(2080), [754]);
+client.despawnNpcBinary(511);
+client.npcEcs.actors.set(511, {id:511,spawn:{}});
+assert.deepEqual(frame(2090), []);
+"""
+        subprocess.run(["node", "--input-type=module", "-e", script, json.dumps(data)],
+                       cwd=Path(__file__).resolve().parents[1], check=True)
+
     async def test_projectile_reaches_client_with_rev243_actor_and_flight_fields(self):
         observer = SimpleNamespace(cur_level=2)
         projectile = ProjAnim.from_type(

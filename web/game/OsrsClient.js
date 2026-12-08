@@ -19,6 +19,9 @@ import { applyNpcExactMove } from "./sync/NpcExactMove.js";
 import { applyNpcFaceTile } from "./sync/NpcFaceTile.js";
 import { NpcUpdateDecoder } from "./sync/NpcUpdateDecoder.js";
 import { moveNpc } from "./movement/NpcClientTick.js";
+import { applyNpcSpecificEffect } from "./sync/NpcSpecificEffects.js";
+import { SoundEffectLoader } from "../rs/audio/SoundEffectLoader.js";
+import { SoundEffectSystem } from "./audio/SoundEffectSystem.js";
 
 const spawnDirection = [6, 5, 3, 0, 1, 2, 4, 7];
 
@@ -41,6 +44,7 @@ export class OsrsClient {
     }
 
     resetSession(npcEcs = new NpcEcs()) {
+        this.soundEffectSystem?.clear();
         this.clientState = new ClientState();
         this.npcEcs = npcEcs;
         this.npcDecoders = new Map();
@@ -75,6 +79,7 @@ export class OsrsClient {
 
     async initCache(manifest, worker) {
         const indices = manifest.indices;
+        if (indices?.[4]) this.soundEffectSystem = new SoundEffectSystem(new SoundEffectLoader(new CacheIndex(4, indices[4])));
         const [sequenceBytes, npcBytes, textureBytes] = indices ? await Promise.all([
             loadGroup(2, 12), loadGroup(2, 9), loadGroup(9, 0),
         ]) : [];
@@ -141,6 +146,15 @@ export class OsrsClient {
             this.renderer?.requestProjectileDraw?.();
             return;
         }
+        if (type === "npc_spot") {
+            applyNpcSpecificEffect(this.npcEcs, this.clientState.gfxManager, payload, Math.floor(receivedAt / 20));
+            this.renderer?.requestEffectDraw?.();
+            return;
+        }
+        if (type === "sound") {
+            void this.soundEffectSystem?.playSoundEffect(payload.soundId, payload, receivedAt);
+            return;
+        }
         const wasInInstance = this.clientState.inInstance;
         this.clientState.regionX = payload.regionX;
         this.clientState.regionY = payload.regionY;
@@ -176,6 +190,7 @@ export class OsrsClient {
     }
 
     despawnNpcBinary(id) {
+        this.clientState.gfxManager.clearNpc(id);
         const overlays = this.npcEcs.actors.get(id)?.combatOverlays;
         if (overlays) {
             overlays.hits.length = 0;

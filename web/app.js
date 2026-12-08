@@ -132,6 +132,7 @@ canvas.addEventListener("click", (event) => {
 });
 
 function startLogin(credentials, remember) {
+    osrsClient.soundEffectSystem?.unlock();
     if (connection) return;
     returnToTitle = false;
     sceneFailure = "";
@@ -210,6 +211,7 @@ function handleGameMessage(message, remember) {
 
 function closeSession(socket, failure) {
     if (connection !== socket) return;
+    osrsClient.soundEffectSystem?.clear();
     connection = undefined;
     const wasPlaying = !session.hidden;
     pendingScene?.abort();
