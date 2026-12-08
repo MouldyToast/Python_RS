@@ -1,4 +1,8 @@
 export function handleInboundWorld(client, type, payload) {
+    if (type === "hide_npc_ops") {
+        client.clientState.hideNpcOps = payload.hidden;
+        return true;
+    }
     if (type === "loc_without_zone") return true;
     if (type === "zone_partial" || type === "zone_full") {
         client.locZone = payload;

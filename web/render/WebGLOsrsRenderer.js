@@ -38,10 +38,11 @@ export class WebGLOsrsRenderer extends Renderer {
         return getLocUpdates(this, mapX, mapY);
     }
 
-    setMapManager(mapManager, scheduleDraw) {
+    setMapManager(mapManager, scheduleDraw, npcCandidatesProvider) {
         this.sceneRaycaster?.clearCache();
         this.mapManager = mapManager;
         this.sceneRaycaster = mapManager && new SceneRaycaster(mapManager, this.osrsClient);
+        if (this.sceneRaycaster) this.sceneRaycaster.npcCandidatesProvider = npcCandidatesProvider;
         this.scheduleInteractionFrame = scheduleDraw;
         this.interactionView = undefined;
         this.inputManager?.clearInteraction();
@@ -62,7 +63,7 @@ export class WebGLOsrsRenderer extends Renderer {
     }
 
     checkInteractions() {
-        void checkInteractions(this).catch(error => console.warn("Could not pick scenery", error));
+        void checkInteractions(this).catch(error => console.warn("Could not pick world targets", error));
     }
 
     getCanvasResolutionScale(cssWidth, cssHeight) {

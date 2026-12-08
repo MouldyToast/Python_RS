@@ -10,7 +10,8 @@ const SUBMENU_SWITCH_STATIONARY_MS = 160;
 
 function entryText(entry, target) {
     const name = entry.target ?? target;
-    return entry.option + (name ? ` <col=ff9040>${name}</col>` : "") +
+    const label = name?.startsWith("<col=") ? name : name && `<col=ff9040>${name}</col>`;
+    return entry.option + (label ? ` ${label}` : "") +
         (entry.subEntries?.length ? " <gt>" : "");
 }
 

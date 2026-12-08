@@ -90,6 +90,9 @@ function decodeWidgetOrVarp(type, bytes) {
             if (reader.offset !== bytes.length) throw new RangeError("Trailing RUNCLIENTSCRIPT bytes");
             return {type: "widget", payload: {action: "run_script", scriptId, args}};
         }
+        case "hide_npc_ops":
+            requireLength(bytes, 1);
+            return {type, payload: {hidden: bytes[0] === 1}};
         case "varp_small":
             requireLength(bytes, 3);
             return {type: "varp", payload: {

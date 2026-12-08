@@ -164,6 +164,55 @@ class NativeClientR243:
         self._writer.write(self._outbound.send_raw(ClientProt.OPOBJ3_V2, payload.to_bytes()))
         await self._writer.drain()
 
+    async def opnpc(self, op, index, *, ctrl=False):
+        payload = JagBuf()
+        modifier = int(ctrl)
+        if op == 1:
+            packet = ClientProt.OPNPC1_V2
+            payload.p1_alt3(modifier)
+            payload.p2_alt3(index)
+            payload.p1_alt1(0)
+        elif op == 2:
+            packet = ClientProt.OPNPC2_V2
+            payload.p1_alt1(0)
+            payload.p2_alt1(index)
+            payload.p1_alt2(modifier)
+        elif op == 3:
+            packet = ClientProt.OPNPC3_V2
+            payload.p1_alt1(modifier)
+            payload.p1_alt3(0)
+            payload.p2_alt3(index)
+        elif op == 4:
+            packet = ClientProt.OPNPC4_V2
+            payload.p1_alt2(0)
+            payload.p1(modifier)
+            payload.p2_alt3(index)
+        elif op == 5:
+            packet = ClientProt.OPNPC5_V2
+            payload.p1_alt2(0)
+            payload.p2_alt3(index)
+            payload.p1_alt2(modifier)
+        else:
+            raise ValueError("NPC option must be between 1 and 5")
+        self._writer.write(self._outbound.send_raw(packet, payload.to_bytes()))
+        await self._writer.drain()
+
+    async def examine_npc(self, type_id):
+        payload = JagBuf()
+        payload.p2_alt3(type_id)
+        self._writer.write(self._outbound.send_raw(ClientProt.OPNPC6, payload.to_bytes()))
+        await self._writer.drain()
+
+    async def opnpct(self, uid, slot, item_id, index, *, ctrl=False):
+        payload = JagBuf()
+        payload.p2_alt1(index)
+        payload.p2_alt1(slot)
+        payload.p1_alt3(int(ctrl))
+        payload.p4(uid)
+        payload.p2(item_id)
+        self._writer.write(self._outbound.send_raw(ClientProt.OPNPCT, payload.to_bytes()))
+        await self._writer.drain()
+
     async def oploc(self, op, loc_id, x, z, *, ctrl=False):
         # The V3 packets carry the full revision-243 loc ID.
         payload = JagBuf()

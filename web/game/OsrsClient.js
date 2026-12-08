@@ -1,3 +1,4 @@
+import { MenuTargetType } from "../rs/MenuEntry.js";
 import { normalizePublicChatTextOsrs } from "../rs/chat/ChatText.js";
 import { handleInboundUi } from "../network/serverConnection/handlers/inboundUi.js";
 import { ChatHistoryStore } from "../rs/cs2/ChatHistory.js";
@@ -102,6 +103,7 @@ export class OsrsClient {
         this.npcEcs = npcEcs;
         this.npcDecoders = new Map();
         this.npcTypes = new Map();
+        this.localPlayerCombatLevel = 3;
     }
 
     resetWidgetSession() {
@@ -279,6 +281,7 @@ export class OsrsClient {
         const range = 0.325 * Math.floor(getBase(SkillId.Ranged) * 1.5);
         const mage = 0.325 * Math.floor(getBase(SkillId.Magic) * 1.5);
         const level = Math.min(126, Math.max(3, Math.floor(base + Math.max(melee, range, mage))));
+        this.localPlayerCombatLevel = level;
         this.cs2Vm.varManager.setVarcInt(VARC_COMBAT_LEVEL, level);
         this.cs2Vm.varManager.setVarbit(VARBIT_COMBATLEVEL_TRANSMIT, level);
     }
@@ -515,7 +518,9 @@ export class OsrsClient {
         if (entry && selection && items?.[selection.slot]?.itemId === selection.itemId) {
             sendInventoryUseOn(socket, {
                 slot: selection.slot, itemId: selection.itemId,
-                target: {kind: "loc", id: entry.targetId, tile: {x: entry.tile.x, y: entry.tile.y}, ctrl: entry.ctrl},
+                target: entry.targetType === MenuTargetType.NPC
+                    ? {kind: "npc", index: entry.npcServerId, ctrl: entry.ctrl}
+                    : {kind: "loc", id: entry.targetId, tile: {x: entry.tile.x, y: entry.tile.y}, ctrl: entry.ctrl},
             });
         }
         this.clearItemSelection();
@@ -760,6 +765,7 @@ export class OsrsClient {
         const actor = { ...previous };
         this.npcEcs.actors.set(id, actor);
         const cycle = Math.floor(receivedAt / 20);
+        if (block.visibleOps !== undefined) actor.visibleOps = block.visibleOps;
         for (const hit of block.hitsplats ?? []) registerHitsplat(actor, hit, cycle);
         for (const bar of block.healthBars ?? []) registerNpcHealthBarUpdate(actor, bar, cycle);
         if (block.exactMove) applyNpcExactMove(this.npcEcs, id, block.exactMove);

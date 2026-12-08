@@ -6,7 +6,7 @@ export class ArchiveNpcTypeLoader {
     constructor(index) {
         this.index = index;
         this.types = new GroupCache(async id =>
-            ArchiveNpcTypeLoader.decode((await index.getArchive(9))?.get(id)), 256);
+            ArchiveNpcTypeLoader.decode((await index.getArchive(9))?.get(id), id), 256);
     }
 
     async init() {
@@ -15,10 +15,11 @@ export class ArchiveNpcTypeLoader {
         return this;
     }
 
-    static decode(file) {
+    static decode(file, id) {
         if (!file) return;
         const buffer = new ByteBuffer(file);
         const type = new NpcType();
+        type.id = id;
         for (let op; (op = buffer.readUnsignedByte()) !== 0;) type.decodeOpcode(op, buffer);
         return type;
     }
@@ -27,7 +28,7 @@ export class ArchiveNpcTypeLoader {
         if (!this.files) return this.types.get(id);
         const {entries, capacity} = this.types;
         if (!entries.has(id)) {
-            entries.set(id, ArchiveNpcTypeLoader.decode(this.files.get(id)));
+            entries.set(id, ArchiveNpcTypeLoader.decode(this.files.get(id), id));
             if (entries.size > capacity) entries.delete(entries.keys().next().value);
         }
         return entries.get(id);

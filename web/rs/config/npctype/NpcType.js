@@ -1,3 +1,5 @@
+import { EntityOps } from "../EntityOps.js";
+
 export function npcTypeHasModel(type) {
     const ids = type?.modelIds;
     return !!ids && ids.length > 0 && ids.every(id => id >= 0);
@@ -21,6 +23,13 @@ export function getNpcMovementSeqSet(visible, parent) {
 }
 
 export class NpcType {
+    name = "null";
+    actions = new Array(5);
+    combatLevel = -1;
+    isInteractable = true;
+    isFollower = false;
+    lowPriorityFollowerOps = false;
+    entityOps = new EntityOps();
     modelIds = [];
     recolorFrom = [];
     recolorTo = [];
@@ -41,8 +50,21 @@ export class NpcType {
             const ids = Array.from({length: b.readUnsignedByte()}, () =>
                 op >= 61 ? b.readInt() : b.readUnsignedShort());
             if (op === 1 || op === 61) this.modelIds = ids;
-        } else if (op === 2 || op === 3 || (op >= 30 && op <= 34)) {
+        } else if (op === 2) {
+            this.name = b.readString();
+        } else if (op === 3) {
             b.readString();
+        } else if (op >= 30 && op <= 34) {
+            const action = b.readString();
+            if (action.toLowerCase() !== "hidden") this.actions[op - 30] = action;
+        } else if (op === 95) {
+            this.combatLevel = b.readUnsignedShort();
+        } else if (op === 107) {
+            this.isInteractable = false;
+        } else if (op === 122) {
+            this.isFollower = true;
+        } else if (op === 123) {
+            this.lowPriorityFollowerOps = true;
         } else if (op === 12) {
             this.size = b.readUnsignedByte();
         } else if (op === 40 || op === 41) {
@@ -82,22 +104,26 @@ export class NpcType {
                 if (string) b.readString();
                 else b.readInt();
             }
-        } else if (op >= 251 && op <= 253) {
-            b.readUnsignedByte();
-            if (op === 251) b.readUnsignedByte();
-            else {
-                if (op === 253) b.readUnsignedShort();
-                b.offset += 12;
-            }
-            b.readString();
+        } else if (op === 251) {
+            const index = b.readUnsignedByte();
+            const subId = b.readUnsignedByte();
+            this.entityOps.addSubOp(index, subId, b.readString());
+        } else if (op === 252 || op === 253) {
+            const index = b.readUnsignedByte();
+            const subId = op === 253 ? b.readUnsignedShort() : undefined;
+            const varpId = b.readUnsignedShort(), varbitId = b.readUnsignedShort();
+            const min = b.readInt(), max = b.readInt(), name = b.readString();
+            const condition = {varpId, varbitId, min, max, name};
+            if (op === 252) this.entityOps.addConditionalOp(index, condition);
+            else this.entityOps.addConditionalSubOp(index, subId, condition);
         } else if (op === 203) {
             const count = b.readUnsignedByte() + 1;
             b.offset += count * 5;
-        } else if ([18, 42, 44, 45, 74, 75, 76, 77, 78, 79, 95, 103, 124, 204, 211, 213, 214, 215, 216].includes(op)) {
+        } else if ([18, 42, 44, 45, 74, 75, 76, 77, 78, 79, 103, 124, 204, 211, 213, 214, 215, 216].includes(op)) {
             b.readUnsignedShort();
         } else if ([200, 201, 202, 205, 206, 207, 208, 209, 212].includes(op)) {
             b.readUnsignedByte();
-        } else if (![93, 99, 107, 109, 111, 122, 123, 130, 145, 147, 210].includes(op)) {
+        } else if (![93, 99, 109, 111, 130, 145, 147, 210].includes(op)) {
             throw new Error("Unknown revision 243 NPC opcode " + op);
         }
     }

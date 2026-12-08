@@ -1,4 +1,4 @@
-// Scenery branch of TSPS SceneRaycaster.ts.
+// World picking follows TSPS SceneRaycaster.ts.
 import { rayIntersectsBox } from "../math/Raycast.js";
 import { InteractType } from "../../render/InteractType.js";
 import { sampleLocVertexHeight } from "./BridgeHeightSampler.js";
@@ -6,6 +6,7 @@ import { sampleLocVertexHeight } from "./BridgeHeightSampler.js";
 import { resolveHeightSamplePlaneForLocal, resolveInteractionPlaneForLocal } from "./PlaneResolver.js";
 import { LocModelLoader } from "../../rs/config/loctype/LocModelLoader.js";
 import { wallDecorationOffset } from "../../rs/scene/WallDecorationOffset.js";
+import { npcTypeHasModel } from "../../rs/config/npctype/NpcType.js";
 import { MAX_LEVELS } from "./TileSurface.js";
 
 const MODEL_WORLD_SCALE = 1 / 128;
@@ -68,25 +69,116 @@ export class SceneRaycaster {
         // Resolve forms, placement and animation frames synchronously at the click.
         // Cache 2777 model and pose reads complete asynchronously after this snapshot.
         const resolvedLocTypes = new Map();
+        const hits = [];
+        const npcsByMap = this.npcCandidatesProvider?.();
         const {visibleMaps, visibleMapCount} = this.mapManager;
         for (let i = 0; i < visibleMapCount; i++) {
             const square = visibleMaps[i];
             const x = square.getRenderBaseTileX(), z = square.getRenderBaseTileY();
             const span = square.getLocalTileSpan();
             const box = rayIntersectsBox(ray, [x, -1000, z], [x + span, 1000, z + span]);
-            if (box) this.traverseMapTiles(square, ray, box, basePlane, resolvedLocTypes, candidates);
+            if (!box) continue;
+            this.traverseMapTiles(square, ray, box, basePlane, resolvedLocTypes, candidates);
+            this.collectNpcHitsForMap(square, ray, frame, npcsByMap?.get(square), hits, basePlane);
         }
-        const hits = (await Promise.all(candidates.map(async ({square, locType, parts, hit}) => {
+        const locHits = await Promise.all(candidates.map(async ({square, locType, parts, hit}) => {
             let t;
             for (const {mesh, entityX, entityZ, groundY} of parts) {
                 const depth = this.intersectLocModel(ray, frame, await mesh, entityX, entityZ, groundY);
                 if (depth !== undefined && (t === undefined || depth < t)) t = depth;
             }
             if (!square.deleted && t !== undefined) return {...hit, t, name: locType.name, actions: locType.actions};
-        }))).filter(Boolean);
+        }));
+        hits.push(...locHits.filter(Boolean));
         hits.sort((a, b) => a.t - b.t);
         if (hits.length > maxHits) hits.length = maxHits;
         return hits;
+    }
+
+    collectNpcHitsForMap(square, ray, frame, candidates, hits, basePlane) {
+        if (!candidates?.length) return;
+        const loader = this.osrsClient.npcEcs.npcTypeLoader;
+        const targets = [];
+        for (const candidate of candidates) {
+            const {npc, worldX, worldZ} = candidate;
+            if (npc.level !== basePlane) continue;
+            // The binary NPC state is joined to the server's per-observer resolved
+            // type in NpcEcs.visibleNpcs. Use that form for both picking and Examine.
+            const npcType = loader?.load(npc.modelType);
+            if (!npcTypeHasModel(npcType)) continue;
+            targets.push({...candidate, hit: {
+                interactType: InteractType.NPC, interactId: npc.baseType,
+                mapId: square.id, npcServerId: npc.id, npcEcsId: npc.id,
+                spawn: npc.spawn, npcType, npcLevel: npc.level,
+                tileX: Math.floor(worldX), tileY: Math.floor(worldZ),
+            }});
+        }
+        for (const {npc, worldX, worldZ, ground, height, triangles, hit} of targets) {
+            const size = Math.max(1, npc.size);
+            const reach = size * 0.5 + height;
+            if (!rayIntersectsBox(ray, [worldX - reach, ground - 0.5, worldZ - reach],
+                [worldX + reach, ground + height * 1.5 + 0.5, worldZ + reach])) continue;
+
+            let t;
+            if (hit.npcType.name.toLowerCase().includes("fishing spot")) {
+                t = this.intersectFishingSpot(ray, worldX, worldZ, ground, height, size);
+            } else {
+                const points = triangles();
+                if (points?.length >= 3) {
+                    t = this.intersectNpcModel(ray, frame, points, size === 1);
+                } else {
+                    // TSPS uses the footprint while the posed model is streaming.
+                    const half = Math.max(0.32, size * 0.42);
+                    t = rayIntersectsBox(ray, [worldX - half, ground + 0.05, worldZ - half],
+                        [worldX + half, ground + Math.max(0.5, height), worldZ + half])?.tMin;
+                }
+            }
+            if (t === undefined) continue;
+            const stackedNpcs = size === 1 && worldX % 1 === 0.5 && worldZ % 1 === 0.5
+                ? targets.filter(other => other.hit !== hit && other.npc.size === 1 &&
+                    other.worldX === worldX && other.worldZ === worldZ).map(other => other.hit)
+                : [];
+            hits.push({...hit, t, stackedNpcs});
+        }
+    }
+
+    intersectFishingSpot(ray, x, z, ground, height, size) {
+        const half = Math.max(0.5, size * 0.5);
+        return rayIntersectsBox(ray, [x - half, ground - 0.05, z - half],
+            [x + half, ground + Math.max(0.5, height), z + half])?.tMin;
+    }
+
+    intersectNpcModel(ray, frame, triangles, boxOnly) {
+        let minX = Infinity, minY = Infinity, minZ = Infinity;
+        let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+        for (const [x, y, z] of triangles) {
+            minX = Math.min(minX, x);
+            minY = Math.min(minY, y);
+            minZ = Math.min(minZ, z);
+            maxX = Math.max(maxX, x);
+            maxY = Math.max(maxY, y);
+            maxZ = Math.max(maxZ, z);
+        }
+        const pad = boxOnly ? 8 * MODEL_WORLD_SCALE : 0;
+        const halfX = Math.max((maxX - minX) / 2, 32 * MODEL_WORLD_SCALE) + pad;
+        const halfZ = Math.max((maxZ - minZ) / 2, 32 * MODEL_WORLD_SCALE) + pad;
+        const midX = (minX + maxX) / 2, midZ = (minZ + maxZ) / 2;
+        const box = rayIntersectsBox(ray, [midX - halfX, minY, midZ - halfZ],
+            [midX + halfX, maxY, midZ + halfZ]);
+        if (!box || boxOnly) return box?.tMin;
+
+        const count = triangles.length;
+        if (this.projected.length < count * 3) this.projected = new Float32Array(count * 3);
+        for (let i = 0; i < count; i++) {
+            projectToMouseFrame(frame, ...triangles[i], this.projected, i * 3);
+        }
+        let best = Infinity;
+        for (let i = 0; i + 2 < count; i += 3) {
+            const a = i * 3;
+            const t = paddedFaceDepth(this.projected, frame.pad, a, a + 3, a + 6);
+            if (t !== undefined && t >= ray.near && t <= ray.far) best = Math.min(best, t);
+        }
+        return Number.isFinite(best) ? best : undefined;
     }
 
     traverseMapTiles(square, ray, {tMin, tMax}, basePlane, resolvedLocTypes, candidates) {

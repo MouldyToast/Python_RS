@@ -184,3 +184,30 @@ test("pending scenery picks ignore a replaced scene and preserve the selected it
     assert.equal(host.pendingInteractionClick, undefined);
     assert.equal(client.clientState.selectedItem, item);
 });
+
+test("NPC picking uses pose bounds, stable fishing footprints and same-plane stacked actors", async () => {
+    const {picker, square, client} = pickerFor(sourceScene([]), {}, async () => undefined);
+    const types = {
+        3106: {id: 3106, name: "Man", modelIds: [215]},
+        1515: {id: 1515, name: "Fishing spot", modelIds: [530]},
+        1: {id: 1, name: "Hidden spawn", modelIds: []},
+    };
+    client.npcEcs = {npcTypeLoader: {load: id => types[id]}};
+    const man = {npc: {id: 87, baseType: 3107, modelType: 3106, size: 1, level: 0, spawn: {}},
+        worldX: 3232.5, worldZ: 3238.5, ground: 0, height: 1.5,
+        triangles: () => [[3232.5, 0, 3238.5], [3232.6, 1.4, 3238.5], [3232.4, 1.4, 3238.5]]};
+    const stacked = {...man, npc: {...man.npc, id: 89}, triangles: () => []};
+    const upstairs = {...man, npc: {...man.npc, id: 86, level: 1}};
+    const invisible = {...man, npc: {...man.npc, id: 85, modelType: 1}};
+    const fish = {...man, npc: {...man.npc, id: 88, baseType: 1515, modelType: 1515},
+        worldZ: 3240.5, triangles: () => assert.fail("fishing spot must keep its spawn footprint")};
+    picker.npcCandidatesProvider = () => new Map([[square, [man, stacked, upstairs, invisible, fish]]]);
+
+    const ray = {eye: [3232.8, 0.9, 3232], direction: [0, 0, 1], near: 0.25, far: 40};
+    const hits = await picker.raycast(ray, options);
+    assert.deepEqual(hits.map(hit => hit.npcServerId), [89, 87, 88]);
+    const hit = hits.find(hit => hit.npcServerId === 87);
+    assert.equal(hit.interactId, 3107);
+    assert.equal(hit.npcType.id, 3106);
+    assert.deepEqual(hit.stackedNpcs.map(npc => npc.npcServerId), [89]);
+});

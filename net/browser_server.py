@@ -42,6 +42,8 @@ ASSETS = {
     "/render/render/locs2.js": ("render/render/locs2.js", "text/javascript; charset=utf-8"),
     "/rs/scene/LocOverride.js": ("rs/scene/LocOverride.js", "text/javascript; charset=utf-8"),
     "/network/serverConnection/handlers/inboundWorld.js": ("network/serverConnection/handlers/inboundWorld.js", "text/javascript; charset=utf-8"),
+    "/render/render/interact/highlight2.js": ("render/render/interact/highlight2.js", "text/javascript; charset=utf-8"),
+    "/game/menu/WorldMenuBuilder.js": ("game/menu/WorldMenuBuilder.js", "text/javascript; charset=utf-8"),
     "/render/render/interact/check.js": ("render/render/interact/check.js", "text/javascript; charset=utf-8"),
     "/render/render/interact/menu2.js": ("render/render/interact/menu2.js", "text/javascript; charset=utf-8"),
     "/render/InteractType.js": ("render/InteractType.js", "text/javascript; charset=utf-8"),
@@ -510,6 +512,7 @@ _SCENERY_PACKET_TYPES = {
 
 _UI_PACKET_TYPES = {
     ServerProt.MESSAGE_GAME[0]: "message_game",
+    ServerProt.HIDENPCOPS[0]: "hide_npc_ops",
     ServerProt.CHAT_FILTER_SETTINGS[0]: "chat_filter_settings",
     ServerProt.CHAT_FILTER_SETTINGS_PRIVATECHAT[0]: "chat_filter_private",
     ServerProt.IF_OPENTOP[0]: "if_open_top",
@@ -685,6 +688,12 @@ async def authenticate(ws, upstream_port, modulus):
     return native, username, message.get("hasNpcArchive") is True, message.get("mobile") is True
 
 
+def visible_browser_npc(session, game, index):
+    if type(index) is not int or not 0 < index < 65535 or index not in session.npc_info_state.high_res:
+        return None
+    return game.npc_world.get(index)
+
+
 async def relay_input(ws, native, session, game):
     async for raw in ws:
         if session is None or not isinstance(raw, str):
@@ -755,6 +764,12 @@ async def relay_input(ws, native, session, game):
                 if (type(dest) is int and type(dest_item) is int
                         and 0 <= dest < 28 and dest != source and 0 <= dest_item < 65535):
                     await native.if_buttont(149 << 16, source, dest, source_item, dest_item)
+            elif target.get("kind") == "npc":
+                index = target.get("index")
+                backpack = session.invs.get(INV_INVENTORY)
+                item = backpack[source] if backpack is not None and source < len(backpack) else None
+                if visible_browser_npc(session, game, index) is not None and item and item[0] == source_item:
+                    await native.opnpct(149 << 16, source, source_item, index, ctrl=target.get("ctrl") is True)
             elif target.get("kind") == "loc":
                 tile = target.get("tile")
                 if not isinstance(tile, dict):
@@ -801,6 +816,16 @@ async def relay_input(ws, native, session, game):
             loc_id = message.get("id")
             if type(loc_id) is int and 0 <= loc_id < 0xFFFFFF:
                 await native.examine_loc(loc_id)
+        elif message.get("type") == "npc_interact":
+            index, op = message.get("index"), message.get("op")
+            if type(op) is int and 1 <= op <= 5 and visible_browser_npc(session, game, index) is not None:
+                await native.opnpc(op, index, ctrl=message.get("ctrl") is True)
+        elif message.get("type") == "npc_examine":
+            npc = visible_browser_npc(session, game, message.get("index"))
+            if npc is not None:
+                npc_type = resolve_npc_type(npc.type_id, game.npc_world.npc_types, session.varps)
+                if npc_type is not None:
+                    await native.examine_npc(npc_type.id)
         elif message.get("type") == "walk":
             x, z = message.get("x"), message.get("z")
             if type(x) is int and type(z) is int and 0 <= x < 16384 and 0 <= z < 16384:

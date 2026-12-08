@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { EntityOps } from "../web/rs/config/EntityOps.js";
 import { InputManager } from "../web/game/InputManager.js";
 import { InteractType } from "../web/render/InteractType.js";
 import { buildWorldMenuEntries, checkInteractions } from "../web/render/render/interact/check.js";
@@ -50,4 +51,66 @@ test("a right-click pins terrain and loc entries, and a primary click uses the l
     canvas.dispatchEvent(Object.assign(new Event("click"), {ctrlKey: true}));
     await checkInteractions(host);
     assert.deepEqual(sent.pop(), {type: "loc_interact", id: 1535, op: 1, x: 3226, z: 3223, ctrl: true});
+});
+
+test("NPC actions use TSPS order, attack priority and revision-243 visible operation bits", () => {
+    const spawn = {};
+    const actor = {spawn};
+    const client = {clientState: {}, npcEcs: {actors: new Map([[87, actor]])}, localPlayerCombatLevel: 3};
+    const npc = {interactType: InteractType.NPC, npcEcsId: 87, npcServerId: 87, spawn,
+        npcType: {id: 3106, name: "Man", isInteractable: true, combatLevel: 2,
+            actions: ["Talk-to", "Attack", "Pickpocket"], entityOps: new EntityOps()},
+        npcLevel: 0, tileX: 3224, tileY: 3223};
+    const walk = {x: 3224, y: 3223, plane: 0};
+    const build = () => buildWorldMenuEntries(client, [npc], walk);
+    assert.deepEqual(build().map(row => row.option), ["Attack", "Talk-to", "Pickpocket", "Walk here", "Examine", "Cancel"]);
+    npc.npcType.combatLevel = 10;
+    assert.equal(chooseDefaultMenuEntry(build(), {}).option, "Talk-to");
+    assert.deepEqual(build().map(row => row.option), ["Talk-to", "Pickpocket", "Walk here", "Examine", "Attack", "Cancel"]);
+
+    actor.visibleOps = 1 << 2;
+    npc.npcType.entityOps.addConditionalOp(2, {varpId: 12, varbitId: 65535, min: 1, max: 1, name: "Steal"});
+    client.cs2Vm = {varManager: {getVarp: id => Number(id === 12)}};
+    assert.equal(chooseDefaultMenuEntry(build(), {}).actionIndex, 2);
+    assert.equal(chooseDefaultMenuEntry(build(), {}).option, "Steal");
+    client.clientState.hideNpcOps = true;
+    assert.deepEqual(build().map(row => row.option), ["Walk here", "Examine", "Cancel"]);
+    client.clientState.hideNpcOps = false;
+    client.clientState.selectedItem = {name: "Knife"};
+    assert.deepEqual(build().map(row => row.option), ["Use", "Cancel"]);
+    client.npcEcs.actors.set(87, {spawn: {}});
+    assert.deepEqual(build().map(row => row.option), ["Cancel"]);
+});
+
+test("NPC canvas clicks dispatch the cache option slot and pinned Examine rejects a reused slot", async () => {
+    const spawn = {};
+    const npc = {interactType: InteractType.NPC, npcEcsId: 87, npcServerId: 87, spawn,
+        npcType: {id: 3106, name: "Man", isInteractable: true, combatLevel: 2,
+            actions: ["Talk-to", null, "Pickpocket"]},
+        npcLevel: 0, tileX: 3224, tileY: 3223};
+    const canvas = new EventTarget();
+    const sent = [];
+    const socket = {readyState: WebSocket.OPEN, send: text => sent.push(JSON.parse(text))};
+    const client = {clientState: {}, npcEcs: {actors: new Map([[87, {spawn}]])}};
+    const inputManager = new InputManager(canvas, client, () => socket, () => true, () => false, () => {});
+    let entries;
+    const host = {
+        inputManager, computeTileAt: () => ({x: 3224, y: 3223}), screenToRay: () => ({focalPx: 512}),
+        sceneRaycaster: {raycast: async () => [npc]}, getPlayerRawPlane: () => 0,
+        openWorldMenu: rows => { entries = rows; },
+    };
+    canvas.dispatchEvent(new Event("click"));
+    await checkInteractions(host);
+    assert.deepEqual(sent.pop(), {type: "npc_interact", index: 87, op: 1});
+
+    canvas.dispatchEvent(new Event("contextmenu", {cancelable: true}));
+    await checkInteractions(host);
+    entries.find(row => row.option === "Pickpocket").onClick({ctrlKey: true});
+    assert.deepEqual(sent.pop(), {type: "npc_interact", index: 87, op: 3, ctrl: true});
+    const examine = entries.find(row => row.option === "Examine");
+    examine.onClick({});
+    assert.deepEqual(sent.pop(), {type: "npc_examine", index: 87});
+    client.npcEcs.actors.set(87, {spawn: {}});
+    examine.onClick({});
+    assert.deepEqual(sent, []);
 });

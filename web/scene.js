@@ -1,3 +1,4 @@
+import { buildNpcModelHighlightTriangles } from "./render/render/interact/highlight2.js";
 import { OsrsClient } from "./game/OsrsClient.js";
 import { loadInstanceScene, scheduleInstanceLocUpdate, clearInstance } from "./render/render/instance.js";
 import { checkFrameInteractions, maskWorldImage } from "./render/render/frame/render.js";
@@ -452,6 +453,8 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
     const borderScenery = new WeakMap();
     const layouts = new Map();
     const actorBufferBounds = new WeakMap();
+    const npcGeometry = new WeakMap();
+    const displayedNpcPoses = new WeakMap();
     const playerLabels = new Map();
     const playerBatchLayouts = new Map();
     const labelAttribute = gl.getAttribLocation(program, "vertexLabel");
@@ -503,6 +506,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
     function uploadActor(buffer, geometry, labels, opaqueEnd, npcType) {
         const painter = usesNpcPriorityPass(npcType) && opaqueEnd > 0 ? getNpcPriorityGeometry(geometry, opaqueEnd) : undefined;
         actorBufferBounds.set(buffer, { ...actorBounds(geometry), opaqueEnd, painter });
+        if (npcType !== undefined) npcGeometry.set(buffer, geometry);
         upload(buffer, geometry);
         if (labels) {
             const labelBuffer = gl.createBuffer();
@@ -516,6 +520,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
     }
 
     function releaseBuffer(buffer) {
+        npcGeometry.delete(buffer);
         gl.deleteVertexArray(layouts.get(buffer));
         layouts.delete(buffer);
         if (playerBatchLayouts.has(buffer)) {
@@ -925,6 +930,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
 
         function drawPose(layout, first) {
             const bounds = actorBufferBounds.get(first);
+            if (npcMesh) displayedNpcPoses.set(actor.spawn, first);
             const opaqueEnd = first === npcMesh?.buffer ? npcMesh.opaqueEnd : bounds.opaqueEnd;
             const splitAlpha = opaqueEnd === undefined ? bounds.hasAlpha : opaqueEnd < count;
             if (splitAlpha) {
@@ -1222,8 +1228,10 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         }
     }
 
+    let interactionTime;
     function draw(now) {
         advanceNpcs(now);
+        interactionTime = now;
         updateInteractionRotation(local, npcs, now);
         for (const player of players.values()) updateInteractionRotation(player, npcs, now);
         const position = actorPosition(local, now);
@@ -1399,7 +1407,33 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         if (frame === undefined) frame = requestAnimationFrame(animate);
     }
 
-    renderer.setMapManager(mapManager, scheduleDraw);
+    function npcCandidates() {
+        const byMap = new Map();
+        for (const npc of npcs.values()) {
+            const active = npcEcs.actors.get(npc.id);
+            if (active?.spawn !== npc.spawn || npc.level !== local.level || (npc.worldViewId ?? -1) >= 0) continue;
+            const at = actorPosition(npc, interactionTime);
+            const center = (npc.size - 1) / 2;
+            const worldX = at.x + center + 0.5, worldZ = at.z + center + 0.5;
+            const map = mapManager.getMapForWorldTile(worldX, worldZ);
+            if (!map) continue;
+            const buffer = displayedNpcPoses.get(npc.spawn);
+            const halfSize = footprintHalf(npcFootprint(npc));
+            const ground = groundY(worldX - 0.5, worldZ - 0.5, halfSize, npc.level) +
+                ((halfSize > 0 ? 0 : ACTOR_GROUND_CLEARANCE_MODEL_UNITS) + (npc.elevation ?? 0)) / 128;
+            const geometry = npcGeometry.get(buffer);
+            const candidate = {npc, worldX, worldZ, ground,
+                height: actorBufferBounds.get(npcMeshes.get(npc.type)?.buffer)?.top ?? 200 / 128,
+                triangles: () => buildNpcModelHighlightTriangles(geometry, worldX, ground, worldZ,
+                    actorHeading(npc, interactionTime))};
+            const entries = byMap.get(map);
+            if (entries) entries.push(candidate);
+            else byMap.set(map, [candidate]);
+        }
+        return byMap;
+    }
+
+    renderer.setMapManager(mapManager, scheduleDraw, npcCandidates);
     renderer.refreshLocGeometry = batch => {
         if (disposed) return;
         if (instanceHost.instance) {

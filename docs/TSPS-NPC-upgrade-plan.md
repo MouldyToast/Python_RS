@@ -4,7 +4,19 @@ Use revision **243** and cache **2777**. Follow the caller, callee and execution
 
 ## NPC updates and combat overlays
 
-- [ ] **Next NPC change — overhead speech.** Connect the emitted text block to its live browser consumer. Verify display lifetime and clearing on removal or slot reuse. Connect emitted interaction options separately.
+NPC clicks follow the frame interaction pass through `SceneRaycaster.collectNpcHitsForMap`,
+`addNpcMenuEntries`, and `MenuAction`. Cache 2777 supplies names, action slots,
+combat levels, and conditional options. Ordinary actions use the NPC's observer
+slot in revision-243 `OPNPC1_V2` through `OPNPC5_V2`. Examine resolves the
+observer's current NPC type and sends `OPNPC6`. The browser consumes the
+`NPC_INFO` visibility mask, and a pinned menu checks the actor's spawn before
+dispatching. In Chromium with cache 2777, right-click Examine on Lumbridge Man
+3107 returned its examine text. Left-click Attack on Man 3108 entered combat
+through `OPNPC2_V2`, and the NPC retaliated. [TSPS raycaster](https://github.com/RSPSApp/tsps/blob/50f1ef12fb128611b8d75fec26337095021cef22/client/game/scene/SceneRaycaster.ts) ·
+[TSPS menu caller](https://github.com/RSPSApp/tsps/blob/50f1ef12fb128611b8d75fec26337095021cef22/client/render/render/interact/check.ts) ·
+[TSPS action dispatch](https://github.com/RSPSApp/tsps/blob/50f1ef12fb128611b8d75fec26337095021cef22/client/ui/menu/MenuAction.ts)
+
+- [ ] **Next NPC change — overhead speech.** Connect the emitted text block to its live browser consumer. Verify display lifetime and clearing on removal or slot reuse.
 - [ ] Trace head icons, spot-animation slots, timed tint/fade, base-animation overrides, model/type customisation and world-view fields from revision-243 producers through `OsrsClient.applyNpcBlocksBinary`. Check receipt order, start and end cycles, clearing and observer visibility.
 - [ ] Review live hitsplat and headbar placement against the NPC’s ground anchor and model height. Verify the cow defend/death fallback during a live forced miss.
 

@@ -6,3 +6,11 @@ export function sendLocInteract(socket, entry, ctrl) {
 export function sendLocExamine(socket, id) {
     socket.send(JSON.stringify({type: "loc_examine", id}));
 }
+
+export function sendNpcOption(socket, index, op, ctrl) {
+    socket.send(JSON.stringify({type: "npc_interact", index, op, ctrl}));
+}
+
+export function sendNpcExamine(socket, index) {
+    socket.send(JSON.stringify({type: "npc_examine", index}));
+}
