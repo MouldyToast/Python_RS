@@ -17,6 +17,15 @@ function pushHistory(ctx, identifier, message) {
 }
 
 export function registerChatOps(handlers) {
+    handlers.set(Opcodes.CHAT_SENDPUBLIC, ctx => {
+        const message = ctx.popString();
+        const chatType = ctx.popInt();
+        const text = chatType === 2 && message?.startsWith("/") ? message.slice(1) : message;
+        if (text?.trim()) {
+            ctx.context.sendChat?.(text, chatType === 2 ? "friends_chat" : "public", chatType);
+            ctx.varManager.setVarcString(335, "");
+        }
+    });
     handlers.set(Opcodes.CHAT_GETTIMESTAMPS, ctx => ctx.pushInt(ctx.context.chatTimestampMode ?? 0));
     handlers.set(Opcodes.CHAT_PLAYERNAME, ctx => ctx.pushString(ctx.context.getLocalPlayerName?.() ?? ""));
     handlers.set(Opcodes.CHAT_SETMESSAGEFILTER, ctx => {

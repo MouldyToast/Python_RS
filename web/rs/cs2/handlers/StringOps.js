@@ -28,6 +28,17 @@ export function registerStringOps(handlers) {
     handlers.set(Opcodes.REMOVETAGS, ctx => ctx.pushString((ctx.popString() ?? "").replace(/<[^>]*>/g, "")));
     handlers.set(Opcodes.ESCAPE, ctx => ctx.pushString((ctx.popString() ?? "").replace(/[<>@]/g,
         ch => ({"<": "<lt>", ">": "<gt>", "@": "<at>"})[ch])));
+    handlers.set(Opcodes.CHAR_ISPRINTABLE, ctx => {
+        const ch = ctx.popInt();
+        ctx.pushInt(Number((ch >= 32 && ch <= 126) || (ch >= 160 && ch <= 255) ||
+            [0x20ac, 0x152, 0x2014, 0x153, 0x178].includes(ch)));
+    });
+    handlers.set(Opcodes.CHAR_ISALPHANUMERIC, ctx => ctx.pushInt(Number(/^[a-zA-Z0-9]$/.test(String.fromCharCode(ctx.popInt())))));
+    handlers.set(Opcodes.CHAR_ISNUMERIC, ctx => ctx.pushInt(Number(/^[0-9]$/.test(String.fromCharCode(ctx.popInt())))));
+    handlers.set(Opcodes.STRING_INDEXOF_CHAR, ctx => {
+        const ch = ctx.popInt();
+        ctx.pushInt((ctx.popString() ?? "").indexOf(String.fromCharCode(ch)));
+    });
     handlers.set(Opcodes.STRING_INDEXOF_STRING, ctx => {
         const needle = ctx.popString() ?? "";
         ctx.pushInt((ctx.popString() ?? "").indexOf(needle, ctx.popInt()));

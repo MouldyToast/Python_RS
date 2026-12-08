@@ -132,6 +132,11 @@ class NativeClientR243:
         packed = int.from_bytes(payload[:4], "big") >> 2
         return (packed >> 14) & 0x3FFF, packed & 0x3FFF, packed >> 28
 
+    async def message_public(self, chat_type, colour, effect, pattern, encoded_text):
+        payload = bytes((chat_type, colour, effect, *pattern)) + encoded_text
+        self._writer.write(self._outbound.send_raw(ClientProt.MESSAGE_PUBLIC, payload))
+        await self._writer.drain()
+
     async def move_gameclick(self, x, z, *, ctrl=False):
         if not (0 <= x < 16384 and 0 <= z < 16384):
             raise ValueError("Movement target is outside the native coordinate range")

@@ -66,6 +66,8 @@ class PlayerInfoState:
         self.local_index = local_player_index
         self.stationary = bytearray(PROTOCOL_CAPACITY)
         self.tick_count = 0
+        # Browser observers consume the confirmed CHAT blocks at the matching PLAYER_INFO packet.
+        self.browser_chat_updates = None
         self.username = username
         self.npc_transformation = None
         self.gender = 0
@@ -966,6 +968,13 @@ class PlayerInfoState:
             else:
                 self._write_other_extended_info(buf, idx)
 
+    def _record_browser_chat(self, player, flags):
+        if self.browser_chat_updates is not None and flags & self._EXT_CHAT:
+            self.browser_chat_updates.setdefault(self.tick_count, []).append({
+                "name": player.username,
+                "text": player.pending_chat[0],
+            })
+
     def _write_local_extended_info(self, buf):
         blocks = {}
         if self.needs_appearance:
@@ -992,6 +1001,7 @@ class PlayerInfoState:
         flags, payload = self._assemble_ext(blocks)
         self._write_flag_bytes(buf, flags)
         buf.pdata(payload)
+        self._record_browser_chat(self, flags)
 
     def _write_other_extended_info(self, buf, idx):
         """Write extended info for ANOTHER player by copying their
@@ -1029,8 +1039,11 @@ class PlayerInfoState:
         elif other._ext_tick_flags:
             self._write_flag_bytes(buf, other._ext_tick_flags)
             buf.pdata(other._ext_tick_data)
+            flags = other._ext_tick_flags
         else:
             buf.p1(0)
+            return
+        self._record_browser_chat(other, flags)
 
     def _write_flag_bytes(self, buf, flag):
         """Write the 1-3 flag bytes for a content flag set, adding the

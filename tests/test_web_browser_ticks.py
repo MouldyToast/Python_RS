@@ -18,11 +18,35 @@ from net.browser_server import browser_player_position, relay_ticks
 from net.rebuild_r243 import encode_rebuild_normal_v2, encode_rebuild_region_v2
 from net.native_client_r243 import npc_build_base
 from net.packet_framing import JagBuf
+from net.huffman import HuffmanCodec
 from net.player_info import PlayerInfoState
+from net.player_registry import PlayerRegistry
 from net.protocol_defs_r243 import ServerProt
 
 
 class BrowserTickTests(unittest.IsolatedAsyncioTestCase):
+    def test_public_chat_projection_follows_native_observer_visibility(self):
+        registry = PlayerRegistry()
+        sender, nearby, distant = (
+            PlayerInfoState(index, name, registry)
+            for index, name in enumerate(("Sender", "Nearby", "Distant"), start=1)
+        )
+        for player, x in ((sender, 3222), (nearby, 3223), (distant, 3400)):
+            player._cur_x, player._cur_z, player._cur_level = x, 3218, 0
+            registry.register(player.local_index, player)
+            player.browser_chat_updates = {}
+        with patch.object(PlayerInfoState, "huffman", HuffmanCodec(bytes([8] * 256))):
+            sender.set_chat("Café!", colour=14, effect=1, pattern=b"\x01\x23")
+            for player in (sender, nearby, distant):
+                player.prepare_tick()
+            for player in (sender, nearby, distant):
+                player.encode_tick()
+            sender.clear_pending()
+            expected = {1: [{"name": "Sender", "text": "Café!"}]}
+            self.assertEqual(sender.browser_chat_updates, expected)
+            self.assertEqual(nearby.browser_chat_updates, expected)
+            self.assertEqual(distant.browser_chat_updates, {})
+
     async def test_widget_packets_preserve_native_order_and_revision_243_fields(self):
         small = JagBuf()
         small.p1_alt1(-45)

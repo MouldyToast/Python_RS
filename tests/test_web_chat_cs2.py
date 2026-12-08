@@ -57,6 +57,9 @@ assert.equal(vm.popInt(), latest);
                 page.goto(f"http://127.0.0.1:{port}/")
                 result = page.evaluate("""async () => {
                     const { OsrsClient } = await import("/game/OsrsClient.js");
+                    const { InputManager } = await import("/game/InputManager.js");
+                    const { processWidgetKeyboardInput } = await import("/game/widgets/input/widgetKeyboardInput.js");
+                    const { sendChat } = await import("/network/serverConnection/outgoing/inventoryChat.js");
                     const manifest = await (await fetch("/scene/manifest.json")).json();
                     const client = new OsrsClient();
                     client.localPlayerName = "Local player";
@@ -72,6 +75,20 @@ assert.equal(vm.popInt(), latest);
                     client.stopClientTickLoop();
 
                     const chatbox = manager.getWidgetByUid(162 << 16);
+                    const sent = [];
+                    const socket = {readyState: WebSocket.OPEN, send: packet => sent.push(JSON.parse(packet))};
+                    client.sendChat = (...args) => sendChat(socket, ...args);
+                    const inputManager = new InputManager(document.createElement("canvas"));
+                    const input = (key, keyCode) => processWidgetKeyboardInput(client,
+                        inputManager.keyDown(new KeyboardEvent("keydown", {key, keyCode, cancelable: true})));
+                    client.cs2Vm.varManager.setVarbit(8119, 1);
+                    for (const ch of "pattern1z:wave:hello X") await input(ch, ch.toUpperCase().charCodeAt(0));
+                    await input("Backspace", 8);
+                    const draft = client.cs2Vm.varManager.getVarcString(335);
+                    await input("Enter", 13);
+                    await client.applyServerPacket({type:"player_public_chat",
+                        messages:[{name:"Other player", text:"hello <img=1>"}]});
+
                     const area = manager.getWidgetByUid((162 << 16) | 59);
                     const findText = phrase => area.children.find(widget => !widget.hidden && widget.text?.includes(phrase));
                     cycle++;
@@ -86,12 +103,19 @@ assert.equal(vm.popInt(), latest);
                         clanTransmit: !!chatbox.onClanTransmit,
                         examineFont: findText("It's a Tree.")?.fontId,
                         publicLine: !!findText("A public message"),
+                        normalizedLine: !!findText("Hello <lt>img=1<gt>"),
+                        draft,
+                        draftAfterSend: client.cs2Vm.varManager.getVarcString(335),
+                        sent,
                         pmMounted: manager.interfaceParents.get((161 << 16) | 93)?.group,
                     };
                 }""")
                 self.assertEqual(result, {
                     "chatTransmit": [663], "friendTransmit": [663], "clanTransmit": True,
                     "examineFont": 495, "publicLine": True, "pmMounted": 163,
+                    "normalizedLine": True, "draft": "pattern1z:wave:hello ", "draftAfterSend": "",
+                    "sent": [{"type": "chat", "payload": {"text": "hello", "colorId": 14, "effectId": 1,
+                              "pattern": [1, 35], "messageType": "public", "chatType": 0}}],
                 })
             finally:
                 browser.close()

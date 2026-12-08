@@ -51,6 +51,8 @@ export function registerClientOps(handlers) {
         const skillId = ctx.popInt();
         ctx.pushInt(ctx.context.getStat?.(skillId)?.baseLevel ?? 1);
     });
+    handlers.set(Opcodes.STAFFMODLEVEL, ctx => ctx.pushInt(0));
+    handlers.set(Opcodes.MOBILE_KEYBOARDHIDE, ctx => ctx.context.hideMobileKeyboard?.());
     handlers.set(Opcodes.MAP_MEMBERS, ctx => ctx.pushInt(ctx.context.membersWorld === false ? 0 : 1));
     handlers.set(Opcodes.MOUSE_GETX, ctx => ctx.pushInt(Math.floor(ctx.context.getWidgetPointer?.()?.x ?? -1)));
     handlers.set(Opcodes.MOUSE_GETY, ctx => ctx.pushInt(Math.floor(ctx.context.getWidgetPointer?.()?.y ?? -1)));

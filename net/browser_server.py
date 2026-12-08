@@ -119,6 +119,7 @@ ASSETS = {
     "/game/widgets/input/widgetReleaseInput.js": ("game/widgets/input/widgetReleaseInput.js", "text/javascript; charset=utf-8"),
     "/game/widgets/WidgetInputController.js": ("game/widgets/WidgetInputController.js", "text/javascript; charset=utf-8"),
     "/game/widgets/input/widgetClickInput.js": ("game/widgets/input/widgetClickInput.js", "text/javascript; charset=utf-8"),
+    "/game/widgets/input/widgetKeyboardInput.js": ("game/widgets/input/widgetKeyboardInput.js", "text/javascript; charset=utf-8"),
     "/game/widgets/input/widgetShortcutInput.js": ("game/widgets/input/widgetShortcutInput.js", "text/javascript; charset=utf-8"),
     "/network/serverConnection/outgoing/widgets.js": ("network/serverConnection/outgoing/widgets.js", "text/javascript; charset=utf-8"),
     "/network/serverConnection/outgoing/inventoryChat.js": ("network/serverConnection/outgoing/inventoryChat.js", "text/javascript; charset=utf-8"),
@@ -184,6 +185,7 @@ ASSETS = {
     "/rs/model/skeletal/SkeletalSeq.js": ("rs/model/skeletal/SkeletalSeq.js", "text/javascript; charset=utf-8"),
     "/rs/model/skeletal/Curve.js": ("rs/model/skeletal/Curve.js", "text/javascript; charset=utf-8"),
     "/rs/model/seq/FrameInterpolation.js": ("rs/model/seq/FrameInterpolation.js", "text/javascript; charset=utf-8"),
+    "/rs/chat/ChatText.js": ("rs/chat/ChatText.js", "text/javascript; charset=utf-8"),
     "/rs/cache/Archive.js": ("rs/cache/Archive.js", "text/javascript; charset=utf-8"),
     "/rs/cache/CacheIndex.js": ("rs/cache/CacheIndex.js", "text/javascript; charset=utf-8"),
     "/rs/cache/Container.js": ("rs/cache/Container.js", "text/javascript; charset=utf-8"),
@@ -249,6 +251,7 @@ ASSETS = {
     "/rs/map/MapFileLoader.js": ("rs/map/MapFileLoader.js", "text/javascript; charset=utf-8"),
     "/rs/map/MapFileIndex.js": ("rs/map/MapFileIndex.js", "text/javascript; charset=utf-8"),
     "/game/MapManager.js": ("game/MapManager.js", "text/javascript; charset=utf-8"),
+    "/common/chat/chatFormatting.js": ("common/chat/chatFormatting.js", "text/javascript; charset=utf-8"),
     "/common/utils/DeviceUtil.js": ("common/utils/DeviceUtil.js", "text/javascript; charset=utf-8"),
     "/game/Caches.js": ("game/Caches.js", "text/javascript; charset=utf-8"),
     "/render/render/tick.js": ("render/render/tick.js", "text/javascript; charset=utf-8"),
@@ -526,6 +529,7 @@ async def relay_ticks(ws, native, session=None, game=None, selectors=None, previ
     tick = 0
     world = level = 0
     base = getattr(native, "npc_build_base", None)
+    player_info_tick = 0
     origins = {}
     views = {}
     server_packets = []
@@ -551,6 +555,13 @@ async def relay_ticks(ws, native, session=None, game=None, selectors=None, previ
                 "type": "rebuild_region" if instanced else "rebuild_normal",
                 "bytes": base64.b64encode(payload).decode("ascii"),
             })
+        elif opcode == ServerProt.PLAYER_INFO[0]:
+            player_info_tick += 1
+            chat_updates = None if session is None else session.player_info_state.browser_chat_updates
+            if chat_updates is not None:
+                messages = chat_updates.pop(player_info_tick, None)
+                if messages:
+                    server_packets.append({"type": "player_public_chat", "messages": messages})
         elif opcode == ServerProt.WORLDENTITY_INFO_V7[0]:
             current = tracked_world_views(payload, views)
             for removed in views.keys() - current.keys():
@@ -688,6 +699,27 @@ async def relay_input(ws, native, session, game):
                                     (welcome_screen.PLAY, welcome_screen.ESCAPE, welcome_screen.BANNER))):
                     await native.if_buttonx(uid, op)
             continue
+        if message.get("type") == "chat":
+            payload = message.get("payload")
+            if not isinstance(payload, dict) or payload.get("messageType") != "public":
+                continue
+            text, chat_type, colour, effect = (payload.get(key) for key in ("text", "chatType", "colorId", "effectId"))
+            pattern = payload.get("pattern", [])
+            codec = PlayerInfoState.huffman
+            if (codec is None or not isinstance(text, str) or not text.strip() or len(text) > 80
+                    or not all(32 <= ord(char) <= 126 or 160 <= ord(char) <= 255 for char in text)
+                    or not all(type(value) is int for value in (chat_type, colour, effect))
+                    or chat_type != 0 or not 0 <= colour <= 20 or not 0 <= effect <= 5
+                    or not isinstance(pattern, list) or len(pattern) != max(0, colour - 12)
+                    or not all(type(value) is int and 0 <= value <= 35 for value in pattern)):
+                continue
+            try:
+                encoded = codec.encode(text)
+            except ValueError:
+                continue
+            if 3 + len(pattern) + len(encoded) <= 255:
+                await native.message_public(chat_type, colour, effect, pattern, encoded)
+            continue
         if message.get("type") == "inventory_move":
             source, target = message.get("from"), message.get("to")
             source_item, target_item = message.get("sourceItem"), message.get("targetItem")
@@ -777,6 +809,7 @@ async def relay_input(ws, native, session, game):
 
 
 async def handle_browser(ws, upstream_port, modulus, game=None, selectors=None):
+    session = None
     native = None
     tasks = set()
     try:
@@ -797,8 +830,11 @@ async def handle_browser(ws, upstream_port, modulus, game=None, selectors=None):
 
         session = game._players.get(native.player_index) if game is not None else None
         if game is not None and (session is None or session.username != username):
+            session = None
             await send(ws, "login_error", message="Could not bind the browser to the game session.")
             return
+        if session is not None:
+            session.player_info_state.browser_chat_updates = {}
         initial_vars = scenery_vars(session.varps, selectors) if session is not None and selectors is not None else None
         position = (browser_player_position(session, monotonic(), game) if session is not None
                     else {"x": x, "z": z, "level": level})
@@ -819,6 +855,8 @@ async def handle_browser(ws, upstream_port, modulus, game=None, selectors=None):
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+        if session is not None:
+            session.player_info_state.browser_chat_updates = None
         if native is not None:
             await asyncio.gather(native.close(), return_exceptions=True)
 

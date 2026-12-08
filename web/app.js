@@ -11,6 +11,8 @@ import { notifyTick } from "./network/serverConnection/timing.js";
 import { createWidgetsOverlay } from "./widgets/gl/widgetsOverlayFactory.js";
 import { openChooseOption } from "./widgets/gl/choose-option.js";
 import { CHATBOX_PANE } from "./widgets/gl/chatbox.js";
+import { sendChat } from "./network/serverConnection/outgoing/inventoryChat.js";
+import { processWidgetKeyboardInput } from "./game/widgets/input/widgetKeyboardInput.js";
 import { InputManager } from "./game/InputManager.js";
 import { WidgetInputController } from "./game/widgets/WidgetInputController.js";
 
@@ -218,9 +220,17 @@ renderer.inputManager = new InputManager(canvas, osrsClient, () => connection,
     () => !session.hidden && !welcomePending && walking, renderer.closeWorldMenu,
     () => renderer.scheduleInteractionFrame?.());
 
+osrsClient.sendChat = (...args) => sendChat(connection, ...args);
+
 session.addEventListener("keydown", event => {
     if (event.key === "Escape" && renderer.closeWorldMenu()) return;
-    if (!session.hidden && !welcomePending && !welcomeShown && worldReady) osrsClient.handleSidePanelHotkey(event);
+    if (session.hidden || welcomePending || welcomeShown || !worldReady) return;
+    osrsClient.handleSidePanelHotkey(event);
+    if (event.target !== canvas && event.target !== widgetsOverlay?.canvas) return;
+    const keyEvents = renderer.inputManager.keyDown(event);
+    if (keyEvents.length) {
+        void osrsClient.enqueueWidgetWork(() => processWidgetKeyboardInput(osrsClient, keyEvents)).catch(() => {});
+    }
 });
 
 function startLogin(credentials, remember) {

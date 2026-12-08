@@ -1,3 +1,4 @@
+import { normalizePublicChatTextOsrs } from "../rs/chat/ChatText.js";
 import { handleInboundUi } from "../network/serverConnection/handlers/inboundUi.js";
 import { ChatHistoryStore } from "../rs/cs2/ChatHistory.js";
 import { CHATBOX_GROUP_ID, CHATBOX_PANE, PM_CHAT_GROUP_ID, PM_CHAT_PANE } from "../widgets/gl/chatbox.js";
@@ -212,6 +213,7 @@ export class OsrsClient {
             getInventory: id => this.widgetInventories.get(id),
             getInventorySize: id => this.widgetInventorySizes.get(id),
             getStat: id => this.widgetStats.get(id),
+            sendChat: (...args) => this.sendChat?.(...args),
             getChatHistory: () => this.chatHistory,
             getLocalPlayerName: () => this.localPlayerName,
             getPlayerPosition: this.getPlayerPosition,
@@ -614,6 +616,14 @@ export class OsrsClient {
     }
 
     applyServerPacket(packet, receivedAt, tick) {
+        if (packet.type === "player_public_chat") {
+            return this.enqueueWidgetWork(() => {
+                for (const {name, text} of packet.messages) {
+                    const normalized = normalizePublicChatTextOsrs(text);
+                    if (normalized) this.addGameMessage(normalized, 2, name);
+                }
+            });
+        }
         if (!packet.type) return this.applyNpcInfo(packet, receivedAt, tick);
         const bytes = Uint8Array.from(atob(packet.bytes), ch => ch.charCodeAt(0));
         const { type, payload } = decodeServerPacket(packet.type, bytes, {
