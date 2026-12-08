@@ -427,6 +427,9 @@ def _player_attack_mode(equipment, autocast_slot_to_child, session, st, weapon_r
     if wid in zoryas_tome.TOME_IDS or wid in tumekens_shadow.WEAPON_IDS:
         powered_staff = zoryas_tome if wid in zoryas_tome.TOME_IDS else tumekens_shadow
         return ("magic", powered_staff.ATTACK_RANGE + (2 if session.varps.get_varp(43) & 3 == 3 else 0))
+    from content.combat.specials.accursed_sceptre import is_armed, attack_distance
+    if is_armed(session, wid):
+        return "magic", attack_distance(session, equipment, wid)
     # Autocast: rsmod PlayerCommons.attackRange — autocastEnabled &&
     # autocastSpell > 0 -> MAGIC_ATTACK_RANGE. The old
     # `child in ELEMENTAL_SPELLS` filter predates the spell registry;
@@ -618,7 +621,11 @@ def attack_magic_spell(server, session, st, npc, combat_attack, tick):
     st.action_delay = tick + MAGIC_SPELL_ATTACK_RATE
     impl = server.spell_attack_registry.get(combat_attack.spell.obj)
     if impl is not None:
-        return impl.attack(session, npc, combat_attack, tick=tick)
+        from content.items.accursed_sceptre import finish_spell_cast
+        try:
+            return impl.attack(session, npc, combat_attack, tick=tick)
+        finally:
+            finish_spell_cast(session)
     # All magic spell attacks must be registered in SpellAttackRegistry.
     cancel(session)
     _mes(session, MSG_SPELL_UNREGISTERED)

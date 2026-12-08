@@ -98,8 +98,6 @@ _ANCIENT_WEAPON_SYMS = (
     "ancient_sceptre_smoke", "ancient_sceptre_shadow",
     "ancient_sceptre_blood_trouver", "ancient_sceptre_ice_trouver",
     "ancient_sceptre_smoke_trouver", "ancient_sceptre_shadow_trouver",
-    "wild_cave_sceptre_charged", "wild_cave_sceptre_charged_recol",
-    "wild_cave_accursed_charged", "wild_cave_accursed_charged_recol",
     "barrows_ahrim_weapon", "barrows_ahrim_weapon_100",
     "barrows_ahrim_weapon_75", "barrows_ahrim_weapon_50",
     "barrows_ahrim_weapon_25", "barrows_ahrim_weapon_ornament",

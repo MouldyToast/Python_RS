@@ -316,10 +316,6 @@ class MagicAccuracyOperations:
                 percent *= 2
             modified = scale(modified, 100 + percent, 100)
 
-        if (SpellAttr.RevenantWeapon in spell_attributes
-                and NpcAttr.Revenant in npc_attributes):
-            modified = scale(modified, 3, 2)
-
         # Note (OpenRune): wiki says Tome of water is +10% vs npcs; the
         # dps calculator uses 20% and includes bind spells — aligned
         # with the calculator like every other value here.
@@ -368,10 +364,6 @@ class MagicAccuracyOperations:
 
         if apply_black_mask_mod:
             modified = scale(modified, 23, 20)
-
-        if (StaffAttr.RevenantWeapon in staff_attributes
-                and NpcAttr.Revenant in npc_attributes):
-            modified = scale(modified, 3, 2)
 
         return modified
 
@@ -466,9 +458,9 @@ class PvNMagicAccuracy:
         return is_successful_hit(hit_chance, self.random)
 
     def roll_staff_accuracy(self, session, target, attack_style,
-                            special_multiplier):
+                            special_multiplier, final_multiplier=1.0):
         hit_chance = self.get_staff_hit_chance(
-            session, target, attack_style, special_multiplier)
+            session, target, attack_style, special_multiplier, final_multiplier)
         return is_successful_hit(hit_chance, self.random)
 
     # -- getSpellHitChance ----------------------------------------------------
@@ -503,6 +495,9 @@ class PvNMagicAccuracy:
             base_defence_roll,
             SpellAttr.BrimstonePassive in spell_attributes)
 
+        from content.items.accursed_sceptre import passive_staff
+        if passive_staff(session, target):
+            attack_roll = scale(attack_roll, 3, 2)
         return calculate_hit_chance(attack_roll, defence_roll)
 
     def compute_spell_attack_roll(self, session, target_weakness_percent,
@@ -518,7 +513,7 @@ class PvNMagicAccuracy:
 
     # -- getStaffHitChance ----------------------------------------------------
     def get_staff_hit_chance(self, session, target, attack_style,
-                             special_multiplier):
+                             special_multiplier, final_multiplier=1.0):
         npc_def = self._npc_type(target)
         defs = self.npc_combat.get(target.type_id)
         curr_hp, max_hp = self._target_hp(target, defs)
@@ -533,7 +528,7 @@ class PvNMagicAccuracy:
         base_attack_roll = self.compute_staff_attack_roll(
             session, attack_style, staff_attributes, npc_attributes)
         from engine.game.npc_world import npc_effective_level
-        attack_roll = int(base_attack_roll * special_multiplier)
+        attack_roll = int(int(base_attack_roll * special_multiplier) * final_multiplier)
 
         base_defence_roll = self.compute_defence_roll(
             npc_def=npc_def,
@@ -658,10 +653,6 @@ class MagicMaxHitOperations:
             elif SpellAttr.DragonHunterCrossbow in spell_attributes:
                 modified = scale(modified, 5, 4)
 
-        if (SpellAttr.RevenantWeapon in spell_attributes
-                and NpcAttr.Wilderness in npc_attributes):
-            modified = scale(modified, 3, 2)
-
         return modified
 
     @staticmethod
@@ -752,10 +743,6 @@ class MagicMaxHitOperations:
         if apply_black_mask_mod:
             modified = scale(modified, 23, 20)
 
-        if (StaffAttr.RevenantWeapon in staff_attributes
-                and NpcAttr.Wilderness in npc_attributes):
-            modified = scale(modified, 3, 2)
-
         return modified
 
     @staticmethod
@@ -818,13 +805,17 @@ class PvNMagicMaxHit:
 
         modified_damage = self.compute_spell_modified_damage(
             session, base_max_hit, spell_attributes, npc_attributes)
-        return MagicMaxHitOperations.modify_spell_damage_range(
+        minimum, maximum = MagicMaxHitOperations.modify_spell_damage_range(
             modified_damage=modified_damage,
             base_damage=base_max_hit,
             attack_rate=attack_rate,
             target_weakness_percent=weakness_percent,
             spell_attributes=spell_attributes,
             npc_attributes=npc_attributes)
+        from content.items.accursed_sceptre import passive_staff
+        if passive_staff(session, target):
+            maximum = scale(maximum, 3, 2)
+        return minimum, maximum
 
     def compute_spell_modified_damage(self, session, base_damage,
                                       spell_attributes, npc_attributes):

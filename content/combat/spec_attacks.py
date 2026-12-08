@@ -59,7 +59,7 @@ from api.combat.ranged.blowpipe import PIPES
 from api.combat.ranged.ranged_data import ROSEWOOD_BLOWPIPE
 from api.combat.method.impl.ranged_combat_method import roll_ranged_hits
 from content.combat.spec_attack_registry import get_spec
-from content.combat.specials import ballista, dark_bow, magic_shortbow
+from content.combat.specials import accursed_sceptre, ballista, dark_bow, magic_shortbow
 from content.combat.specials import eclipse_atlatl as eclipse_special
 from content.combat.specials import tonalztics_of_ralos as division_special
 from content.combat.specials.armadyl_crossbow import ARMADYL_EYE
@@ -148,6 +148,16 @@ def try_spec_attack(server, equipment, npc_combat, session, st, npc,
         return None  # weapon has no spec registered
 
     spec, energy = result
+    if spec.name == accursed_sceptre.SPECIAL_NAME:
+        if st.cast_spell is not None:
+            return None
+        session.varps.set_varp(VARP_SA_ATTACK, 0)
+        current = session.varps.get_varp(VARP_SA_ENERGY)
+        if current < energy:
+            _msg(session, "You don't have enough power left.")
+            return False
+        return accursed_sceptre.attack(
+            server, equipment, npc_combat, session, st, npc, weapon, tick, current - energy)
     quiver_special = _QUIVER_SPECIALS.get(spec.name)
     if quiver_special is not None:
         if st.cast_spell is not None:

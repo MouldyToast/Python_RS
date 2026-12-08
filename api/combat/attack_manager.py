@@ -99,7 +99,7 @@ class SpellAttackManager:
         self.max_hit = max_hit      # PvNMagicMaxHit (None = INTERIM)
 
     # -- casting (OpenRune attemptCast / giveCastXp) -----------------------
-    def attempt_cast(self, session, attack):
+    def attempt_cast(self, session, attack, target=None, tick=0):
         """Check and CONSUME requirements for attack.spell via
         MagicRuneManager.attempt_cast. On failure combat is stopped
         (mirroring OpenRune); on success the cast xp is granted.
@@ -108,6 +108,9 @@ class SpellAttackManager:
         if cast_result.is_failure:
             self.stop_combat(session)
             return cast_result
+        if target is not None:
+            from content.items.accursed_sceptre import spell_cast
+            spell_cast(session, target, tick)
         self.give_cast_xp(session, attack)
         return cast_result
 
@@ -322,13 +325,13 @@ class WeaponAttackManager:
 
     # -- accuracy / max hit (Phase 6 services, INTERIM fallback) ---------------
     def roll_staff_accuracy(self, session, target, attack_style=None,
-                            multiplier=1.0):
+                            multiplier=1.0, *, final_multiplier=1.0):
         """PvNMagicAccuracy.rollStaffAccuracy (attack_style =
         CombatAttack.Staff.style, multiplier = specialMultiplier);
         INTERIM roll when the service is unavailable."""
         if self.accuracy is not None:
             return self.accuracy.roll_staff_accuracy(
-                session, target, attack_style, multiplier)
+                session, target, attack_style, multiplier, final_multiplier)
         from api.combat.combat_weapon.combat_equipment import (
             PARAM_ATTACK_MAGIC, worn_bonuses,
         )
@@ -336,6 +339,7 @@ class WeaponAttackManager:
         atk_roll = int(player_magic_attack_roll(
             session.stats[STAT_MAGIC][0],
             bonuses[PARAM_ATTACK_MAGIC]) * multiplier)
+        atk_roll = int(atk_roll * final_multiplier)
         defs = self.npc_combat.get(target.type_id)
         def_roll = npc_magic_defence_roll(defs)
         return random.random() < hit_chance(atk_roll, def_roll)

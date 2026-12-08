@@ -347,7 +347,9 @@ def drop_from_inv(ctx, session, inv_slot):
                 f"{ctx.equipment.name(obj_id)} x{count}")
 
 
-def _confirm_destroy(ctx, session, slot, obj_id, count):
+def _confirm_destroy(ctx, session, slot, obj_id, count, *,
+                     title="Are you sure you want to destroy this item?",
+                     note="This action cannot be undone.", confirm=None):
     """Open the confirmdestroy dialog (interface 584) as a chat modal.
 
     OpenRune: HeldDropOp.attemptDestroy -> Dialogue.destroyWarning ->
@@ -373,13 +375,11 @@ def _confirm_destroy(ctx, session, slot, obj_id, count):
     IFACE_CONFIRMDESTROY = 584
     COMP_UNIVERSE = (584, 0)
     CS2_CONFIRMDESTROY_INIT = 814
-    TITLE = "Are you sure you want to destroy this item?"
-    DESC = "This action cannot be undone."
 
     # Stash the pending destroy so the pausebutton handler knows what
     # to delete.  Replaces any previous pending (only one dialog at a
     # time).
-    session.pending_destroy = (slot, obj_id, count)
+    session.pending_destroy = (slot, obj_id, _inv(session)[slot], confirm)
 
     # Open the chat modal — same sequence as choice_dialog in
     # dialogs.py.
@@ -392,7 +392,7 @@ def _confirm_destroy(ctx, session, slot, obj_id, count):
 
     # CS2 814: confirmdestroy_init(obj, count, header, message)
     run_client_script(session, CS2_CONFIRMDESTROY_INIT,
-                      obj_id, count, TITLE, DESC)
+                      obj_id, count, title, note)
 
     # Grant PauseButton events on universe children 0 (No) and 1 (Yes)
     if_set_events(session, COMP_UNIVERSE, 0, 1, EV_PAUSEBUTTON)
@@ -423,13 +423,16 @@ def _on_destroy_confirm(session, child, sub, ctx):
     if sub != 1 or pending is None:
         return   # No / dismissed / stale
 
-    slot, obj_id, count = pending
+    slot, obj_id, item, confirm = pending
     inv = _inv(session)
-    if not (0 <= slot < len(inv)) or inv[slot] is None:
-        return   # slot changed between open and confirm
-    cur_id, cur_count = inv[slot]
-    if cur_id != obj_id:
-        return   # item moved / swapped
+    if confirm is not None:
+        owned_slot = next((index for index, held in enumerate(inv) if held is item), None)
+        if owned_slot is not None:
+            confirm(session, inv, owned_slot, item)
+        return
+    if not (0 <= slot < len(inv)) or inv[slot] is None or inv[slot][0] != obj_id:
+        return
+    _, cur_count = inv[slot]
 
     # Destroy: remove from inv, NO ground item.
     inv[slot] = None

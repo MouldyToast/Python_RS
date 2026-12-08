@@ -70,12 +70,15 @@ class PoweredStaff(MagicWeapon):
     attack_speed = 4
     projectile = PROJECTILE
     cast_sound = 178
+    cast_graphic = None
     cast_height = 92
     impact_sound = 1460
     impact_at_landing = False
     impact_height = 92
     full_ids = ()
     warning_interval = 0
+    swap_when_empty = True
+    ran_out_message = None
 
     def __init__(self, server):
         self.server = server
@@ -101,7 +104,8 @@ class PoweredStaff(MagicWeapon):
             obj_id = self.charged_by_uncharged[uncharged_id]
         else:
             meta.pop(self.charges_key, None)
-            obj_id = uncharged_id
+            if self.swap_when_empty:
+                obj_id = uncharged_id
         return item_stack(obj_id, item[1], meta)
 
     def use_charge(self, session, staff, remaining):
@@ -111,7 +115,7 @@ class PoweredStaff(MagicWeapon):
         self.charge_used(session)
         if updated[0] != staff[0]:
             after_equipment_change(self.server.combat_system.equip_ctx, session, preserve_special=True)
-        if left == 0:
+        if left == 0 and self.ran_out_message:
             mes(session, self.ran_out_message)
         elif self.warning_interval and left % self.warning_interval == 0:
             mes(session, f"Your {self.name} has {left:,} charges left.")
@@ -126,11 +130,28 @@ class PoweredStaff(MagicWeapon):
         # TSPS PoweredStaff.ticksFor plus CombatFactory's NPC processing tick.
         return (end + 29) // 30 + 1
 
+    def roll_accuracy(self, session, target, style):
+        return self.manager.roll_staff_accuracy(session, target, style)
+
     def roll_accurate_hit(self, session, target, maximum):
         return self.manager.roll_staff_max_hit(session, target, maximum), False
 
     def on_hit_landed(self, caster, target, damage, tick, proc):
         pass
+
+    def start_cast(self, session, target, *, play_sound=True):
+        state = session.combat
+        _play_player_anim(session, state, self.cast_animation, ANIM_PRIO_ATTACK)
+        if self.cast_graphic is not None:
+            _send_player_spotanim(session, self.cast_graphic, height=self.cast_height)
+        if play_sound and self.cast_sound is not None:
+            self.send_sound(session, session.cur_x, session.cur_z, session.cur_level, self.cast_sound)
+        distance = edge_distance(session, target)
+        end = proj_end_time(self.projectile, max(1, distance))
+        launch = create_projectile(session, target, self.projectile, spotanim=self.travel_graphic, end_time=end)
+        _broadcast_proj_anim(session, launch, target=target)
+
+        return distance, end
 
     def attack(self, session, target, attack, tick=0):
         staff = session.worn[WEARPOS_RIGHTHAND]
@@ -143,16 +164,9 @@ class PoweredStaff(MagicWeapon):
         self.use_charge(session, staff, remaining)
         state = session.combat
         self.manager.set_next_attack_delay(state, tick, self.attack_speed)
-        _play_player_anim(session, state, self.cast_animation, ANIM_PRIO_ATTACK)
-        _send_player_spotanim(session, self.cast_graphic, height=self.cast_height)
-        if self.cast_sound is not None:
-            self.send_sound(session, session.cur_x, session.cur_z, session.cur_level, self.cast_sound)
-        distance = edge_distance(session, target)
-        end = proj_end_time(self.projectile, max(1, distance))
-        launch = create_projectile(session, target, self.projectile, spotanim=self.travel_graphic, end_time=end)
-        _broadcast_proj_anim(session, launch, target=target)
+        distance, end = self.start_cast(session, target)
 
-        accurate = self.manager.roll_staff_accuracy(session, target, attack.style)
+        accurate = self.roll_accuracy(session, target, attack.style)
         damage, proc = 0, False
         graphic, height = SPOT_FAILEDSPELL_IMPACT, SPOT_IMPACT_HEIGHT
         if accurate:
@@ -170,10 +184,12 @@ class PoweredStaff(MagicWeapon):
 
         def landed(caster, _state, npc, applied, landing_tick):
             if self.impact_at_landing and caster.hp > 0 and npc.hp > 0:
-                _send_npc_spotanim(caster, npc.index, graphic, height=height)
-                for observer in _observers_of(npc.cur_x, npc.cur_z, npc.level):
-                    _send_sound_area_to(observer, sound, npc.cur_x, npc.cur_z, npc.level,
-                                        range_tiles=10, drop_off=0)
+                if graphic is not None:
+                    _send_npc_spotanim(caster, npc.index, graphic, height=height)
+                if sound is not None:
+                    for observer in _observers_of(npc.cur_x, npc.cur_z, npc.level):
+                        _send_sound_area_to(observer, sound, npc.cur_x, npc.cur_z, npc.level,
+                                            range_tiles=10, drop_off=0)
             if accurate and caster.hp > 0:
                 self.on_hit_landed(caster, npc, applied, landing_tick, proc)
 

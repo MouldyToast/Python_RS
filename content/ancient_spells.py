@@ -246,7 +246,7 @@ class AncientSpellAttack(SpellAttack):
         manager = self.manager
         st = session.combat
 
-        cast_result = manager.attempt_cast(session, attack)
+        cast_result = manager.attempt_cast(session, attack, target, tick)
         if cast_result.is_failure:
             # Combat already stopped inside attempt_cast.
             return False
@@ -426,7 +426,7 @@ class BindSpellAttack(SpellAttack):
             manager.stop_combat(session)
             return False
 
-        cast_result = manager.attempt_cast(session, attack)
+        cast_result = manager.attempt_cast(session, attack, target, tick)
         if cast_result.is_failure:
             return False
 

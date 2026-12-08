@@ -290,7 +290,6 @@ class CombatSpellAttributes(Enum):
     DragonHunterWand = auto()
     DragonHunterLance = auto()
     DragonHunterCrossbow = auto()
-    RevenantWeapon = auto()
     WaterTome = auto()
     EarthTome = auto()
     FireTome = auto()
@@ -310,7 +309,6 @@ class CombatStaffAttributes(Enum):
     ForinthrySurge = auto()
     BlackMaskI = auto()
     TumekensShadow = auto()
-    RevenantWeapon = auto()
     BrimstonePassive = auto()
 
 
@@ -328,13 +326,6 @@ _PURGING_STAFF = 29594          # purging_staff
 _TOME_OF_WATER = 25574          # tome_of_water
 _TOME_OF_EARTH = 30064          # tome_of_earth
 _TOME_OF_FIRE = 20714           # tome_of_fire
-
-_REVENANT_WEAPONS = frozenset({
-    27665,  # wild_cave_accursed_charged (Accursed sceptre)
-    27679,  # wild_cave_accursed_charged_recol
-    22555,  # wild_cave_sceptre_charged (Viggora's chainmace family)
-    27788,  # wild_cave_sceptre_charged_recol
-})
 
 # Buff varbits (osrs-dumps symbols/varbit.sym — vanilla):
 _VARBIT_MARK_OF_DARKNESS = 12406    # buff_mark_of_darkness_disabled
@@ -424,8 +415,6 @@ class CombatMagicAttributeCollector:
             attributes.add(CombatSpellAttributes.DragonHunterLance)
         elif is_dragon_hunter_crossbow(weapon):
             attributes.add(CombatSpellAttributes.DragonHunterCrossbow)
-        elif weapon_id in _REVENANT_WEAPONS:
-            attributes.add(CombatSpellAttributes.RevenantWeapon)
         elif weapon_id == _PURGING_STAFF:
             attributes.add(CombatSpellAttributes.PurgingStaff)
 
@@ -466,8 +455,6 @@ class CombatMagicAttributeCollector:
         weapon = session.worn[WEARPOS_RIGHTHAND]
         if is_tumekens_shadow(weapon):
             attributes.add(CombatStaffAttributes.TumekensShadow)
-        elif _item_id(weapon) in _REVENANT_WEAPONS:
-            attributes.add(CombatStaffAttributes.RevenantWeapon)
 
         return attributes
 
