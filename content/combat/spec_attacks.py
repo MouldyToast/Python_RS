@@ -59,7 +59,7 @@ from api.combat.ranged.blowpipe import PIPES
 from api.combat.ranged.ranged_data import ROSEWOOD_BLOWPIPE
 from api.combat.method.impl.ranged_combat_method import roll_ranged_hits
 from content.combat.spec_attack_registry import get_spec
-from content.combat.specials import accursed_sceptre, ballista, dark_bow, eye_of_ayak, magic_shortbow, osmumtens_fang
+from content.combat.specials import accursed_sceptre, ballista, dark_bow, eye_of_ayak, magic_shortbow, osmumtens_fang, soulreaper_axe
 from content.combat.specials import eclipse_atlatl as eclipse_special
 from content.combat.specials import tonalztics_of_ralos as division_special
 from content.combat.specials.armadyl_crossbow import ARMADYL_EYE
@@ -149,6 +149,8 @@ def try_spec_attack(server, equipment, npc_combat, session, st, npc,
         return None  # weapon has no spec registered
 
     spec, energy = result
+    if spec.name == soulreaper_axe.SPECIAL_NAME and (mode != "melee" or st.cast_spell is not None):
+        return None
     if spec.name == osmumtens_fang.SPECIAL_NAME and st.cast_spell is not None:
         return None
     powered_staff_special = _POWERED_STAFF_SPECIALS.get(spec.name)
@@ -947,3 +949,4 @@ CUSTOM_HANDLERS["Toxic Siphon"] = _blowpipe    # blowpipe: heal 50%
 CUSTOM_HANDLERS["Rapid Burst"] = _rapid_burst
 CUSTOM_HANDLERS["Division"] = division_special.attack
 CUSTOM_HANDLERS[osmumtens_fang.SPECIAL_NAME] = osmumtens_fang.attack
+CUSTOM_HANDLERS[soulreaper_axe.SPECIAL_NAME] = soulreaper_axe.attack

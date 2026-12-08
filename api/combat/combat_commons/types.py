@@ -279,6 +279,8 @@ class CombatState:
     dying_ticks: int = -1
     cast_spell: int = None
     zoryas_flow: object = None
+    soulreaper_stacks: int = 0
+    soulreaper_decay_tick: int = 0
 
 
 def cancel(session):

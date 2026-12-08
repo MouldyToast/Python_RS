@@ -9,7 +9,7 @@ from api.stats.stats import STAT_ATTACK, STAT_STRENGTH
 from engine.game.npc_world import npc_effective_level
 
 
-def melee_rolls(equipment, session, npc, defs, attack_type, style):
+def melee_rolls(equipment, session, npc, defs, attack_type, style, *, strength_percent_bonus=0):
     bonuses = worn_bonuses(equipment, session)
     attack_bonus = bonuses[{"stab": PARAM_ATTACK_STAB, "slash": PARAM_ATTACK_SLASH,
                             "crush": PARAM_ATTACK_CRUSH}[attack_type]]
@@ -19,6 +19,6 @@ def melee_rolls(equipment, session, npc, defs, attack_type, style):
     defence = npc_defence_roll(npc_effective_level(npc, defs, "defence"), defs.defence_bonus(attack_type))
     maximum = melee_max_hit(
         session.stats[STAT_STRENGTH][0], style, bonuses[PARAM_MELEE_STRENGTH],
-        melee_strength_prayer_pct(session),
+        melee_strength_prayer_pct(session) + strength_percent_bonus,
     )
     return attack, defence, maximum

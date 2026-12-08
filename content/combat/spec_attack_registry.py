@@ -30,6 +30,7 @@ Install path: content/combat/spec_attack_registry.py
 """
 from dataclasses import dataclass
 
+from content.combat.specials import soulreaper_axe
 from content.combat.specials.armadyl_crossbow import ARMADYL_EYE
 from content.combat.specials.zaryte_crossbow import EVOKE
 
@@ -69,7 +70,7 @@ SPEC_TYPES: dict[str, SpecType] = {
     ),
     "Backstab": SpecType(name="Backstab", effects=("defence_drain",), seq_id=4198, player_spotanim_id=704),
     "Bear Down": SpecType(name="Bear Down", accuracy_mult=2.0, effects=("damage_over_time", "prevent_run", "stat_drain",), seq_id=9962, player_spotanim_id=2341, target_spotanim_id=2342),
-    "Behead": SpecType(name="Behead", effects=("heal", "scaling_stacks",), seq_id=10173, player_spotanim_id=2430),
+    "Behead": SpecType(name="Behead"),
     "Binding Tentacle": SpecType(name="Binding Tentacle", effects=("poison",), seq_id=1658, player_spotanim_id=1283),
     "Blood Sacrifice": SpecType(name="Blood Sacrifice", accuracy_mult=2.0, damage_mult=1.1, seq_id=9171, player_spotanim_id=1996, target_spotanim_id=754),
     "Blood infusion": SpecType(name="Blood infusion", accuracy_mult=1.25, damage_mult=1.25, effects=("guaranteed_hit", "self_damage", "set_effect_proc",), seq_id=10990, player_spotanim_id=2792, attack_synth_id=7917),
@@ -185,8 +186,7 @@ WEAPON_SPECS: dict[int, tuple[str, int]] = {
     # Bear Down
     27660: ("Bear Down", 500),  # wild_cave_ursine_charged
     # Behead
-    28338: ("Behead", 1),  # soulreaper
-    33335: ("Behead", 1),  # soulreaper_axe_orn
+    **dict.fromkeys(soulreaper_axe.AXE_IDS, (soulreaper_axe.SPECIAL_NAME, 0)),
     # Binding Tentacle
     12006: ("Binding Tentacle", 500),  # abyssal_tentacle
     26484: ("Binding Tentacle", 500),  # league_3_whip_tentacle

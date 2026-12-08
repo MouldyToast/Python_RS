@@ -74,6 +74,7 @@ from api.combat.weapon_profile import bolt_effect_chance_multiplier, ranged_prof
 from content.combat.enchanted_bolts import roll_bolt_effect
 from content.items.eclipse_atlatl import ATLATL_DARTS, impact_effect as atlatl_impact
 from content.combat.effects import osmumtens_fang
+from content.combat.specials import soulreaper_axe
 from content.items import blade_of_saeldor, bow_of_faerdhinen
 from content.items import tonalztics_of_ralos as ralos
 from content.items import tumekens_shadow, zoryas_tome
@@ -550,7 +551,7 @@ def _swing(equipment, npc_combat, session, st, npc, tick, *, equip_ctx=None):
 
 
 def queue_melee_swing(equipment, npc_combat, session, st, npc, tick, atype, style,
-                      *, rolls=1, damage_percent=100, eviscerate=False):
+                      *, rolls=1, damage_percent=100, eviscerate=False, behead_stacks=None):
     """Roll a melee hit and queue the target's normal defend and retaliation."""
     # 3. Queue NPC retaliation (OpenRune queueCombatRetaliate,
     #    delay=1 — fires the tick the hit lands).
@@ -568,13 +569,22 @@ def queue_melee_swing(equipment, npc_combat, session, st, npc, tick, atype, styl
     _play_npc_anim(st, npc, defs.block_anim, ANIM_PRIO_DEFEND)
 
     # 5. Roll accuracy + damage.
-    atk_roll, def_roll, max_hit = melee_rolls(equipment, session, npc, defs, atype, style)
+    soulreaper = soulreaper_axe.wields_axe(session)
+    strength_percent_bonus = (soulreaper_axe.strength_percent_bonus(session, behead_stacks is not None)
+                              if soulreaper else 0)
+    atk_roll, def_roll, max_hit = melee_rolls(
+        equipment, session, npc, defs, atype, style, strength_percent_bonus=strength_percent_bonus,
+    )
 
     chance = hit_chance(atk_roll, def_roll)
     fang = osmumtens_fang.fang_wielder(equipment, session)
     if fang:
         damage = osmumtens_fang.roll_damage(
             session, atype, atk_roll, def_roll, max_hit, eviscerate=eviscerate)
+        damage = min(npc.hp, damage)
+    elif soulreaper:
+        damage = soulreaper_axe.roll_damage(atk_roll, def_roll, max_hit, behead_stacks)
+        soulreaper_axe.after_hit_rolled(session, tick, behead_stacks is not None)
         damage = min(npc.hp, damage)
     else:
         damage = max(random.randint(0, max_hit) if random.random() < chance else 0
@@ -588,7 +598,7 @@ def queue_melee_swing(equipment, npc_combat, session, st, npc, tick, atype, styl
     st.pending_hits.append(PendingHit(
         target_index=npc.index, damage=damage, delay=1,
         hit_type=HitType.MELEE, source_index=session.player_index,
-        target_life=(npc, npc.spawn_generation) if fang else None))
+        target_life=(npc, npc.spawn_generation) if fang or soulreaper else None))
 
     logger.info(f"[{session.username}] swing ({atype}/{style}) vs {npc.name}: "
                 f"atk={atk_roll} def={def_roll} "
