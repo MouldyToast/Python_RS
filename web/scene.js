@@ -242,6 +242,7 @@ export async function loadClientManifest() {
 }
 
 export async function prepareSceneClient(renderer, report, client = new OsrsClient(), manifestRequest) {
+    renderer.osrsClient = client;
     report(1, "Checking scene assets…");
     const manifest = await (manifestRequest ?? loadClientManifest());
     report(2, "Starting renderer and workers…");

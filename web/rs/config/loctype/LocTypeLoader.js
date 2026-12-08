@@ -18,6 +18,7 @@ export class ArchiveLocTypeLoader {
             const type = new LocType(id);
             const b = new ByteBuffer(this.files.get(id));
             for (let op; (op = b.readUnsignedByte()) !== 0;) type.decodeOpcode(op, b);
+            type.post();
             this.decoded.set(id, type);
         }
         return this.decoded.get(id);

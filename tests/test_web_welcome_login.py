@@ -118,6 +118,25 @@ class WelcomeLoginTests(unittest.TestCase):
             "([x, z]) => window.testCurrentScene()?.testLocAnchors(x, z)",
             arg=[3231, 3261], timeout=15000)
         self.assertEqual(await pier.json_value(), {"bridgeSurface": True, "base": [[814, 192], [799, 214]]})
+
+        # TSPS multiloc-animation-pick fixture, using the real cache 2777 records.
+        self.assertEqual(await page.evaluate("""() => window.testCurrentScene().testLocRaycaster()
+            .getResolvedLocType(11355, new Map()).id"""), 11355)
+        session.varps.set_varbit(1766, 1)
+        await page.wait_for_function("""() => window.testCurrentScene()?.testLocRaycaster()
+            .getResolvedLocType(11355, new Map())?.id === 11354""")
+        model = await page.evaluate("""async () => {
+            const picker = window.testCurrentScene().testLocRaycaster();
+            const type = picker.getResolvedLocType(11355, new Map());
+            const first = await picker.getLocModelMesh(type, 10, 0);
+            const posed = await picker.getLocModelMesh(type, 10, 0, {seqId: type.seqId, frame: 5});
+            return {sequence: type.seqId, faces: posed?.faceCount,
+                moved: !!first && posed?.verticesY.some((y, i) => y !== first.verticesY[i])};
+        }""")
+        self.assertEqual(model["sequence"], 3174)
+        self.assertGreater(model["faces"], 0)
+        self.assertTrue(model["moved"])
+        session.varps.set_varbit(1766, 0)
         await page.mouse.click(*points["1323"])
         for _ in range(30):
             if session.worn[3] and session.worn[3][0] == 1323:
@@ -185,7 +204,7 @@ class WelcomeLoginTests(unittest.TestCase):
         await page.mouse.click(*points["946"], button="right")
         await page.mouse.click(*use)
         await page.wait_for_function("() => window.testWidgetsOverlay().client.clientState.selectedItem?.itemId === 946")
-        target = await page.wait_for_function("""([playerX, playerZ]) => {
+        loc = await self.wait_for_scenery(page, """async ([playerX, playerZ]) => {
             const scene = window.testCurrentScene();
             const canvas = document.querySelector("#map");
             if (!scene) return;
@@ -194,15 +213,14 @@ class WelcomeLoginTests(unittest.TestCase):
                 for (let dx = 80; dx < width - 220; dx += 20) {
                     const x = left + dx, y = top + dy;
                     if (document.elementFromPoint(x, y) !== canvas) continue;
-                    const hit = scene.testLocsAt(x, y)[0];
+                    const [hit] = await scene.testLocsAt(x, y);
                     if (hit && hit.locLevel === 0 && Math.max(Math.abs(hit.tileX - playerX),
                                                              Math.abs(hit.tileY - playerZ)) <= 12) {
                         return {point: [x, y], hit};
                     }
                 }
             }
-        }""", arg=[session.cur_x, session.cur_z], timeout=15000, polling=200)
-        loc = await target.json_value()
+        }""", [session.cur_x, session.cur_z], timeout=15)
         hit = loc["hit"]
         with self.assertLogs("rsprox.interact", level="INFO") as logs:
             await page.mouse.click(*loc["point"])
@@ -225,11 +243,11 @@ class WelcomeLoginTests(unittest.TestCase):
         await page.mouse.click(*points["946"], button="right")
         await page.mouse.click(*use)
         await page.wait_for_function("() => window.testWidgetsOverlay().client.clientState.selectedItem?.itemId === 946")
-        fireplace = await page.wait_for_function(
+        fireplace = await self.wait_for_scenery(page,
             "([id, x, z]) => window.testCurrentScene()?.testLocPoint(id, x, z)",
-            arg=[24970, 3205, 3221], timeout=30000, polling=200)
+            [24970, 3205, 3221], timeout=30)
         with self.assertLogs("rsprox.interact", level="INFO") as logs:
-            await page.mouse.click(*(await fireplace.json_value()))
+            await page.mouse.click(*fireplace)
             for _ in range(30):
                 if logs.output:
                     break
@@ -252,11 +270,11 @@ class WelcomeLoginTests(unittest.TestCase):
             await page.mouse.click(*points["946"], button="right")
             await page.mouse.click(*use)
             await page.wait_for_function("() => window.testWidgetsOverlay().client.clientState.selectedItem?.itemId === 946")
-            point = await page.wait_for_function(
+            point = await self.wait_for_scenery(page,
                 "([id, x, z]) => window.testCurrentScene()?.testLocPoint(id, x, z)",
-                arg=[loc_id, x, z], timeout=40000, polling=200)
+                [loc_id, x, z], timeout=40)
             with self.assertLogs("rsprox.interact", level="INFO") as logs:
-                await page.mouse.click(*(await point.json_value()))
+                await page.mouse.click(*point)
                 for _ in range(30):
                     if logs.output:
                         break
@@ -268,6 +286,14 @@ class WelcomeLoginTests(unittest.TestCase):
                     "tile": {"x": x, "y": z}, "ctrl": False},
             }}, trace["itemUses"])
         telejump(session, 3222, 3218, 0)
+
+    async def wait_for_scenery(self, page, expression, args, timeout):
+        async with asyncio.timeout(timeout):
+            while True:
+                result = await page.evaluate(expression, args)
+                if result is not None:
+                    return result
+                await asyncio.sleep(0.2)
 
     @staticmethod
     def local_port():
@@ -332,27 +358,37 @@ class WelcomeLoginTests(unittest.TestCase):
             const ray = renderer.screenToRay(clientX, clientY);
             return ray ? renderer.sceneRaycaster.raycast(ray, {basePlane: renderer.getPlayerRawPlane(), focalPx: ray.focalPx}) : [];
         },
-        testLocPoint(id, worldX, worldZ) {
+        testLocRaycaster() { return renderer.sceneRaycaster; },
+        async testLocPoint(id, worldX, worldZ) {
             if (!view) return;
             const square = drawnMeshes().get(`${worldX >> 6},${worldZ >> 6}`);
             if (!square) return;
-            const key = (worldX & 63) * 64 + (worldZ & 63);
-            const track = square.animatedLocTiles.get(key)?.find(t => t.pickLoc.id === id);
-            const loc = track ? renderer.sceneRaycaster.getLocModelMesh(square, track) :
-                square.locPickTiles.get(key)?.find(l => l.id === id);
+            const x = worldX - square.getRenderBaseTileX(), z = worldZ - square.getRenderBaseTileY();
+            const raycaster = renderer.sceneRaycaster;
+            const candidates = [];
+            raycaster.collectTileHits(square, x, z, renderer.getPlayerRawPlane(),
+                new Uint8Array(4 * 64 * 64), new Map(), candidates);
+            const loc = candidates.find(({hit}) => hit.interactId === id && hit.tileX === worldX && hit.tileY === worldZ);
             if (!loc) return;
-            const vertices = track ? loc.vertices : square.locPickVertices;
             const {left, top, width, height} = canvas.getBoundingClientRect();
-            for (let i = loc.start; i < loc.start + loc.count; i += 9) {
-                const center = [0, 1, 2].map(j =>
-                    (vertices[i + j] + vertices[i + j + 3] + vertices[i + j + 6]) / 3);
-                const point = projectOverlay(view.matrix, center[0] + square.x - baseX, center[1],
-                    center[2] + square.z - baseZ, width, height);
-                if (!point) continue;
-                const x = point[0] + left, y = point[1] + top;
-                if (document.elementFromPoint(x, y) !== canvas) continue;
-                const hit = this.testLocsAt(x, y)[0];
-                if (hit?.interactId === id && hit.tileX === worldX && hit.tileY === worldZ) return [x, y];
+            for (const {mesh, entityX, entityZ, groundY} of loc.parts) {
+                const model = await mesh;
+                if (!model) continue;
+                const {indices1, indices2, indices3, verticesX, verticesY, verticesZ} = model;
+                for (let i = 0; i < model.faceCount; i++) {
+                    if (model.faceColors3?.[i] === -2) continue;
+                    const indices = [indices1[i], indices2[i], indices3[i]];
+                    const mean = coords => indices.reduce((sum, vertex) => sum + coords[vertex], 0) / 3;
+                    const point = projectOverlay(view.matrix,
+                        (entityX + mean(verticesX)) / 128 - baseX - 32,
+                        groundY - mean(verticesY) / 128,
+                        (entityZ + mean(verticesZ)) / 128 - baseZ - 32, width, height);
+                    if (!point) continue;
+                    const x = point[0] + left, y = point[1] + top;
+                    if (document.elementFromPoint(x, y) !== canvas) continue;
+                    const [hit] = await this.testLocsAt(x, y);
+                    if (hit?.interactId === id && hit.tileX === worldX && hit.tileY === worldZ) return [x, y];
+                }
             }
         },
         tileAt(clientX, clientY) {

@@ -119,7 +119,12 @@ export class MapManager {
         return visible.sort((a, b) => a.distance - b.distance).map(square => square.key);
     }
 
+    getMapForWorldTile(x, z) {
+        return this.renderMeshes?.get(`${Math.floor(x / 64)},${Math.floor(z / 64)}`);
+    }
+
     updateVisibleMaps(sources, meshes, playerX, playerZ, isInFrustum) {
+        this.renderMeshes = meshes;
         this.visibleMapCount = 0;
         for (const [key, map] of meshes) {
             if (!sources.has(key)) continue;

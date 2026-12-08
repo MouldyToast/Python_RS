@@ -150,6 +150,12 @@ export class LocModelLoader {
         return model;
     }
 
+    clearCache() {
+        this.entityCache.clear();
+        this.modelCache.clear();
+        this.animationBases = new WeakMap();
+    }
+
     async buildModel(locType, type, rotation) {
         const model = await this.getLocModelData(locType, type, rotation);
         if (model && type === 10 && rotation > 3) {

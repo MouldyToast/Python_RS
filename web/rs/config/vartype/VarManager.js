@@ -7,6 +7,13 @@ export class VarManager {
         this.varcStrings = new Map();
     }
 
+    static fromSceneryVars({varbits, varps}) {
+        return {
+            getVarbit: id => varbits?.[id] ?? 0,
+            getVarp: id => varps?.[id] ?? 0,
+        };
+    }
+
     getVarp(id) {
         return this.values.get(id) ?? 0;
     }

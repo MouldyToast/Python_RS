@@ -92,6 +92,7 @@ export class OsrsClient {
         this.soundEffectSystem?.clear();
         this.resetWidgetSession();
         this.clientState = new ClientState();
+        this.setSceneryVars({});
         this.npcEcs = npcEcs;
         this.npcDecoders = new Map();
         this.npcTypes = new Map();
@@ -142,6 +143,10 @@ export class OsrsClient {
         await loginRenderer.loadFonts(cache);
     }
 
+    setSceneryVars(vars) {
+        this.varManager = VarManager.fromSceneryVars(vars);
+    }
+
     async initCache(manifest, worker) {
         const indices = manifest.indices;
         if (indices?.[4]) this.soundEffectSystem = new SoundEffectSystem(new SoundEffectLoader(new CacheIndex(4, indices[4])));
@@ -158,6 +163,15 @@ export class OsrsClient {
         const [sequences, npcTypeLoader] = factory ? await Promise.all([
             factory.getSeqTypeLoader().init(), factory.getNpcTypeLoader().init(),
         ]) : [];
+        if (factory) {
+            this.locTypeLoader = factory.getLocTypeLoader();
+            await this.locTypeLoader.init();
+            this.modelLoader = factory.getModelLoader();
+            this.textureLoader = factory.getTextureLoader();
+            this.seqTypeLoader = sequences;
+            this.seqFrameLoader = factory.getSeqFrameLoader();
+            this.skeletalSeqLoader = factory.getSkeletalSeqLoader();
+        }
         const hasNpcModel = npcTypeLoader && (id => npcTypeHasModel(npcTypeLoader.load(id)));
         await worker.initCache(indices, [], manifest.transparentTextureIds, groups);
         const rendererAssets = manifest.source === "cache" && indices ? {

@@ -1,5 +1,5 @@
 // Bump the format when the worker's geometry or lighting output changes.
-const TERRAIN_FORMAT = 29;
+const TERRAIN_FORMAT = 30;
 // Bump when decoded ordinary squares or their worker inputs change.
 const CACHE_FORMAT = 2;
 const MAX_BYTES = 256 * 1024 * 1024;
@@ -71,15 +71,14 @@ export function createMapSquareCache(storage = globalThis.indexedDB, maxBytes = 
         async put(key, mesh) {
             const db = await open();
             if (!db) return;
-            const { geometry, terrainVertices, floor, indices, heightMapTextureData, locPickVertices, locPickTiles,
+            const { geometry, terrainVertices, floor, indices, heightMapTextureData,
                 tileRenderFlags, bridgeSurfaceFlags, tilePresenceByLevel, tileLocOffsetsByLevel,
                 tileLocIdsByLevel, tileLocTypeRotByLevel, ...metadata } = mesh;
             const tileBytes = [tileRenderFlags, bridgeSurfaceFlags, tilePresenceByLevel, tileLocOffsetsByLevel,
                 tileLocIdsByLevel, tileLocTypeRotByLevel].flat().reduce((total, array) => total + (array?.byteLength ?? 0), 0);
             const bytes = tileBytes + (geometry?.byteLength ?? 0) + (terrainVertices?.byteLength ?? 0) +
                 (floor?.byteLength ?? 0) + (indices?.byteLength ?? 0) +
-                (heightMapTextureData?.byteLength ?? 0) + (locPickVertices?.byteLength ?? 0) +
-                (locPickTiles ? encoder.encode(JSON.stringify([...locPickTiles])).byteLength : 0) + encoder.encode(JSON.stringify(metadata)).byteLength;
+                (heightMapTextureData?.byteLength ?? 0) + encoder.encode(JSON.stringify(metadata)).byteLength;
             if (bytes > maxBytes) return;
             const tx = db.transaction(["meshes", "sizes"], "readwrite");
             const meshes = tx.objectStore("meshes"), sizes = tx.objectStore("sizes");

@@ -6,15 +6,18 @@ import { getCanvasResolutionScale } from "./render/quality.js";
 
 export class WebGLOsrsRenderer extends Renderer {
     setMapManager(mapManager, scheduleDraw) {
+        this.sceneRaycaster?.clearCache();
         this.mapManager = mapManager;
-        this.sceneRaycaster = mapManager && new SceneRaycaster(mapManager);
+        this.sceneRaycaster = mapManager && new SceneRaycaster(mapManager, this.osrsClient);
         this.scheduleInteractionFrame = scheduleDraw;
         this.interactionView = undefined;
         this.interactionClick = undefined;
+        this.pendingInteractionClick = undefined;
     }
 
     queueInteractionClick(event, client, socket) {
         if (!this.scheduleInteractionFrame) return;
+        this.pendingInteractionClick = undefined;
         const {clientX, clientY, ctrlKey} = event;
         this.interactionClick = {clientX, clientY, ctrlKey, client, socket,
             selectedItem: client.clientState.selectedItem};
@@ -30,7 +33,7 @@ export class WebGLOsrsRenderer extends Renderer {
     }
 
     checkInteractions() {
-        checkInteractions(this);
+        void checkInteractions(this).catch(error => console.warn("Could not pick scenery", error));
     }
 
     getCanvasResolutionScale(cssWidth, cssHeight) {

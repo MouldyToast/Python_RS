@@ -95,15 +95,9 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null,
     }
     const terrainEnd = vertices.length;
     const staticLocRanges = [];
-    const locPickRanges = [];
     if (onlyPlacement === null) {
-        for (const {vertices: packed, pickName, ...placement} of scene.planes[level].staticLocs ?? []) {
+        for (const {vertices: packed, ...placement} of scene.planes[level].staticLocs ?? []) {
             staticLocRanges.push({...placement, first: (vertices.length - terrainEnd) / 9, count: packed.length / 9});
-            if (pickName) {
-                locPickRanges.push({id: placement.id, name: pickName, x: placement.x & 63, z: placement.z & 63,
-                    level, shape: placement.shape, rotation: placement.rotation, opaqueStart: vertices.length,
-                    opaqueCount: packed.length, translucentStart: 0, translucentCount: 0});
-            }
             for (const value of packed) vertices.push(value);
         }
     }
@@ -342,12 +336,6 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null,
             animatedLocations.push({ index, opaqueStart, opaqueCount: vertices.length - opaqueStart,
                 translucentStart, translucentCount: count });
         }
-        if (onlyPlacement === null && !animated && type.interactive && type.name && type.name !== "null" &&
-            (vertices.length > opaqueStart || count)) {
-            const [, x, z, , rotation, , id = placement[0], mapLevel = level] = placement;
-            locPickRanges.push({id, x, z, level: mapLevel, shape, rotation, name: type.name, opaqueStart,
-                opaqueCount: vertices.length - opaqueStart, translucentStart, translucentCount: count});
-        }
         if (count) {
             const center = [0, 0, 0];
             for (let i = translucentStart; i < translucentVertices.length; i += 9) {
@@ -368,7 +356,7 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null,
             max[axis] = Math.max(max[axis], value);
         }
     }
-    return { geometry, terrainEnd, opaqueEnd, staticLocRanges, translucentLocations, animatedLocations, locPickRanges, bounds: geometry.length ? { min, max } : null };
+    return { geometry, terrainEnd, opaqueEnd, staticLocRanges, translucentLocations, animatedLocations, bounds: geometry.length ? { min, max } : null };
 }
 
 const actorLights = new WeakMap();

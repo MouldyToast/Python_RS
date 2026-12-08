@@ -244,6 +244,7 @@ function handleGameMessage(message, remember) {
             welcomePending = message.welcomeScreen === true;
             renderer.worldImageMasked = welcomePending;
             sceneryVars = message.sceneryVars ?? {};
+            osrsClient.setSceneryVars(sceneryVars);
             login.setStatus("Entering the world…");
             currentPosition = message.position;
             if (hasLoginMapSquare(currentPosition)) void showPosition(currentPosition);
@@ -283,6 +284,7 @@ function handleGameMessage(message, remember) {
             }
             if (message.sceneryVars) {
                 sceneryVars = message.sceneryVars;
+                osrsClient.setSceneryVars(sceneryVars);
                 currentScene?.updateScenery(sceneryVars);
             }
             notifyTick(message.tick, receivedAt);

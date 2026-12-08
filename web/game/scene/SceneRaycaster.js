@@ -1,14 +1,14 @@
 // Scenery branch of TSPS SceneRaycaster.ts.
-// Scene geometry is already rotated, contoured and placed in square space.
 import { rayIntersectsBox } from "../math/Raycast.js";
 import { InteractType } from "../../render/InteractType.js";
 import { sampleLocVertexHeight } from "./BridgeHeightSampler.js";
 
-import { resolveInteractionPlaneForLocal } from "./PlaneResolver.js";
-import { hasBridgeColumnLocal } from "./TileRenderFlags.js";
+import { resolveHeightSamplePlaneForLocal, resolveInteractionPlaneForLocal } from "./PlaneResolver.js";
+import { LocModelLoader } from "../../rs/config/loctype/LocModelLoader.js";
+import { wallDecorationOffset } from "../../rs/scene/WallDecorationOffset.js";
 import { MAX_LEVELS } from "./TileSurface.js";
 
-const HALF_SQUARE = 32;
+const MODEL_WORLD_SCALE = 1 / 128;
 const LOC_SEARCH_RANGE = 6;
 
 function mouseFrame(ray, focalPx) {
@@ -21,23 +21,21 @@ function mouseFrame(ray, focalPx) {
         ux: -rz * dy, uy: rz * dx - rx * dz, uz: rx * dy, pad: 5 / focalPx};
 }
 
-function projectToMouseFrame(frame, vertices, start, count, out) {
+function projectToMouseFrame(frame, x, y, z, out, index) {
     const {ox, oy, oz, dx, dy, dz, rx, rz, ux, uy, uz} = frame;
-    for (let i = 0; i < count; i += 3) {
-        const x = vertices[start + i] - ox;
-        const y = vertices[start + i + 1] - oy;
-        const z = vertices[start + i + 2] - oz;
-        const depth = x * dx + y * dy + z * dz;
-        out[i] = (x * rx + z * rz) / depth;
-        out[i + 1] = (x * ux + y * uy + z * uz) / depth;
-        out[i + 2] = depth;
-    }
+    x -= ox;
+    y -= oy;
+    z -= oz;
+    const depth = x * dx + y * dy + z * dz;
+    out[index] = (x * rx + z * rz) / depth;
+    out[index + 1] = (x * ux + y * uy + z * uz) / depth;
+    out[index + 2] = depth;
 }
 
-function paddedFaceDepth(projected, pad, a) {
+function paddedFaceDepth(projected, pad, a, b, c) {
     const ax = projected[a], ay = projected[a + 1], az = projected[a + 2];
-    const bx = projected[a + 3], by = projected[a + 4], bz = projected[a + 5];
-    const cx = projected[a + 6], cy = projected[a + 7], cz = projected[a + 8];
+    const bx = projected[b], by = projected[b + 1], bz = projected[b + 2];
+    const cx = projected[c], cy = projected[c + 1], cz = projected[c + 2];
     if (az <= 0 || bz <= 0 || cz <= 0 ||
         Math.min(ax, bx, cx) > pad || Math.max(ax, bx, cx) < -pad ||
         Math.min(ay, by, cy) > pad || Math.max(ay, by, cy) < -pad) return;
@@ -46,40 +44,56 @@ function paddedFaceDepth(projected, pad, a) {
 
 export class SceneRaycaster {
     projected = new Float32Array(0);
-    animatedLocMeshes = new WeakMap();
+    locModelMeshCache = new Map();
+    animatedLocIndex = new WeakMap();
 
-    constructor(mapManager) {
+    constructor(mapManager, osrsClient) {
         this.mapManager = mapManager;
+        this.osrsClient = osrsClient;
     }
 
-    raycast(ray, {focalPx, maxHits = Infinity, basePlane}) {
+    clearCache() {
+        this.locModelMeshCache.clear();
+        this.interactLocModelLoader?.clearCache();
+        this.interactLocModelLoader = undefined;
+    }
+
+    async raycast(ray, {focalPx, maxHits = Infinity, basePlane}) {
         const length = Math.hypot(...ray.direction);
         if (!length) return [];
-        const direction = ray.direction.map(value => value / length);
-        const hits = [];
+        ray = {eye: ray.eye, direction: ray.direction.map(value => value / length),
+            near: ray.near * length, far: ray.far * length};
+        const frame = mouseFrame(ray, focalPx);
+        const candidates = [];
+        // Resolve forms, placement and animation frames synchronously at the click.
+        // Cache 2777 model and pose reads complete asynchronously after this snapshot.
+        const resolvedLocTypes = new Map();
         const {visibleMaps, visibleMapCount} = this.mapManager;
         for (let i = 0; i < visibleMapCount; i++) {
             const square = visibleMaps[i];
-            if (!square.locPickTiles?.size && !square.animatedLocTiles?.size) continue;
-            const halfSpan = square.getLocalTileSpan() / 2;
-            const local = {
-                eye: [ray.eye[0] - square.getRenderBaseTileX() - halfSpan, ray.eye[1],
-                    ray.eye[2] - square.getRenderBaseTileY() - halfSpan],
-                direction, near: ray.near * length, far: ray.far * length,
-            };
-            const box = rayIntersectsBox(local, [-halfSpan, -1000, -halfSpan], [halfSpan, 1000, halfSpan]);
-            if (box) this.traverseMapTiles(square, local, box, mouseFrame(local, focalPx), basePlane, hits);
+            const x = square.getRenderBaseTileX(), z = square.getRenderBaseTileY();
+            const span = square.getLocalTileSpan();
+            const box = rayIntersectsBox(ray, [x, -1000, z], [x + span, 1000, z + span]);
+            if (box) this.traverseMapTiles(square, ray, box, basePlane, resolvedLocTypes, candidates);
         }
+        const hits = (await Promise.all(candidates.map(async ({square, locType, parts, hit}) => {
+            let t;
+            for (const {mesh, entityX, entityZ, groundY} of parts) {
+                const depth = this.intersectLocModel(ray, frame, await mesh, entityX, entityZ, groundY);
+                if (depth !== undefined && (t === undefined || depth < t)) t = depth;
+            }
+            if (!square.deleted && t !== undefined) return {...hit, t, name: locType.name};
+        }))).filter(Boolean);
         hits.sort((a, b) => a.t - b.t);
         if (hits.length > maxHits) hits.length = maxHits;
         return hits;
     }
 
-    traverseMapTiles(square, ray, {tMin, tMax}, frame, basePlane, hits) {
+    traverseMapTiles(square, ray, {tMin, tMax}, basePlane, resolvedLocTypes, candidates) {
         const span = square.getLocalTileSpan();
         const clampTile = value => Math.min(span - 1, Math.max(0, Math.floor(value)));
-        const x0 = span / 2 + ray.eye[0] + tMin * ray.direction[0];
-        const z0 = span / 2 + ray.eye[2] + tMin * ray.direction[2];
+        const x0 = ray.eye[0] - square.getRenderBaseTileX() + tMin * ray.direction[0];
+        const z0 = ray.eye[2] - square.getRenderBaseTileY() + tMin * ray.direction[2];
         const dx = (tMax - tMin) * ray.direction[0], dz = (tMax - tMin) * ray.direction[2];
         let x = clampTile(x0), z = clampTile(z0);
         const endX = clampTile(x0 + dx), endZ = clampTile(z0 + dz);
@@ -90,7 +104,7 @@ export class SceneRaycaster {
         let nextZ = dz ? (stepZ > 0 ? z + 1 - z0 : z0 - z) * deltaZ : Infinity;
         const visited = new Uint8Array(MAX_LEVELS * span * span);
         for (let step = 0; step <= span * 2 + 2; step++) {
-            this.collectTileHits(square, ray, frame, x, z, basePlane, visited, hits);
+            this.collectTileHits(square, x, z, basePlane, visited, resolvedLocTypes, candidates);
             if (x === endX && z === endZ) break;
             if (nextX < nextZ) {
                 x += stepX;
@@ -103,8 +117,9 @@ export class SceneRaycaster {
         }
     }
 
-    collectTileHits(square, ray, frame, x, z, basePlane, visited, hits) {
+    collectTileHits(square, x, z, basePlane, visited, resolvedLocTypes, candidates) {
         const span = square.getLocalTileSpan();
+        const baseX = square.getRenderBaseTileX(), baseZ = square.getRenderBaseTileY();
         const effectivePlane = square.interactionPlane >= 0 ? square.interactionPlane : basePlane;
         const interactionLevel = typeof effectivePlane === "number"
             ? resolveInteractionPlaneForLocal(square, effectivePlane, x, z) : undefined;
@@ -120,94 +135,189 @@ export class SceneRaycaster {
                     const ids = square.getLocIdsAtLocal(level, anchorX, anchorZ);
                     if (!ids.length) continue;
                     const typeRots = square.getLocTypeRotsAtLocal(level, anchorX, anchorZ);
-                    // The current mesh provider keys its placed faces by source plane.
-                    const sourceLevel = level + Number(hasBridgeColumnLocal(square, anchorX, anchorZ));
-                    const tile = anchorX * span + anchorZ;
-                    const staticLocs = square.locPickTiles?.get(tile) ?? [];
-                    const animatedLocs = square.animatedLocTiles?.get(tile) ?? [];
+                    const worldX = baseX + anchorX, worldZ = baseZ + anchorZ;
                     for (let i = 0; i < ids.length; i++) {
-                        const id = ids[i], packed = typeRots[i];
-                        const matches = loc => loc.id === id && loc.level === sourceLevel &&
-                            (loc.shape | (loc.rotation << 6)) === packed;
-                        const track = animatedLocs.find(loc => matches(loc.pickLoc));
-                        if (track) {
-                            if (!rayIntersectsBox(ray, track.bounds.min, track.bounds.max)) continue;
-                            const mesh = this.getLocModelMesh(square, track);
-                            if (mesh) this.collectLocHit(square, mesh, mesh.vertices, level, ray, frame, hits);
-                        } else {
-                            const loc = staticLocs.find(matches);
-                            if (loc) this.collectLocHit(square, loc, square.locPickVertices, level, ray, frame, hits);
+                        const id = ids[i];
+                        const locType = this.getResolvedLocType(id, resolvedLocTypes);
+                        if (!locType || !this.isLocTypeInteractive(locType)) continue;
+
+                        const packed = typeRots[i] ?? 10;
+                        const {modelType, rawRotation, modelRotation} = this.decodeLocModelTypeRotation(packed);
+                        const placed = this.osrsClient.locTypeLoader.load(id) ?? locType;
+                        let sizeX = Math.max(1, placed.sizeX ?? 1);
+                        let sizeZ = Math.max(1, placed.sizeY ?? 1);
+                        if (rawRotation & 1) [sizeX, sizeZ] = [sizeZ, sizeX];
+
+                        const groundY = this.sampleHeightAt(worldX + sizeX / 2, worldZ + sizeZ / 2, level, square);
+                        const tileCenterX = (worldX << 7) + (sizeX << 6);
+                        const tileCenterZ = (worldZ << 7) + (sizeZ << 6);
+                        let entityX = tileCenterX, entityZ = tileCenterZ;
+                        const rawType = packed & 63;
+                        if (rawType === 5 || rawType === 6 || rawType === 8) {
+                            const wall = typeRots.findIndex(value => (value & 63) <= 3);
+                            const displacement = wall < 0 ? 16
+                                : this.osrsClient.locTypeLoader.load(ids[wall])?.decorDisplacement ?? 16;
+                            const [dx, dz] = wallDecorationOffset(rawType, rawRotation, displacement);
+                            entityX += dx;
+                            entityZ += dz;
                         }
+
+                        const partAt = (x, z, rotation) => {
+                            const animated = this.animatedLocAt(square, id, level,
+                                x - (baseX << 7), z - (baseZ << 7), locType.id);
+                            return {entityX: x, entityZ: z, groundY,
+                                mesh: this.getLocModelMesh(locType, modelType, rotation, animated)};
+                        };
+                        const parts = [partAt(entityX, entityZ, modelRotation)];
+                        if (rawType === 8) parts.push(partAt(tileCenterX, tileCenterZ, ((rawRotation + 2) & 3) + 4));
+                        candidates.push({square, locType, parts, hit: {
+                            interactType: InteractType.LOC, interactId: id, mapId: square.id,
+                            tileX: worldX, tileY: worldZ, locLevel: level, locTypeRot: packed,
+                        }});
                     }
                 }
             }
         }
     }
 
-    collectLocHit(square, loc, vertices, level, ray, frame, hits) {
-        const t = this.intersectLocModel(vertices, loc, ray, frame);
-        if (t === undefined) return;
-        hits.push({t, interactType: InteractType.LOC, interactId: loc.id, mapId: square.id, name: loc.name,
-            tileX: square.getRenderBaseTileX() + loc.x, tileY: square.getRenderBaseTileY() + loc.z,
-            locLevel: level, locTypeRot: loc.shape | (loc.rotation << 6)});
+    getResolvedLocType(id, resolvedLocTypes) {
+        if (resolvedLocTypes.has(id)) return resolvedLocTypes.get(id);
+        const {locTypeLoader, varManager} = this.osrsClient;
+        let type;
+        try {
+            type = locTypeLoader?.load(id);
+            if (type?.transforms) type = type.transform(varManager, locTypeLoader) ?? type;
+        } catch {
+            type = undefined;
+        }
+        resolvedLocTypes.set(id, type);
+        return type;
     }
 
-    getLocModelMesh(square, track) {
-        // TSPS uses the displayed legacy frame and the first frame for a skeletal sequence.
-        // Before the first draw the animation starts at frame zero; a finished sequence uses rest.
-        const {vertices: modelVertices, indices} = track.pickGeometry;
-        const displayed = track.skeletal ? 0 : (track.frame ?? 0);
-        const frame = track.frame === -1 ? (indices ? track.frames.length - 1 : track.baseFrame)
-            : (track.poseIndices?.[displayed] ?? displayed);
-        const ranges = track.frames[frame];
-        if (!ranges) return;
-        const cached = this.animatedLocMeshes.get(track);
-        if (cached?.frame === frame) return cached;
+    isLocTypeInteractive(type) {
+        return type.isInteractive === 1 || !!type.actions?.some(action => action?.length > 0);
+    }
 
-        const vertices = new Float32Array((ranges[0][1] + ranges[1][1]) * 3);
-        const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
-        const [dx, dy, dz] = track.offset;
-        let end = 0;
-        for (const [first, count] of ranges) {
-            const start = indices ? first / Uint32Array.BYTES_PER_ELEMENT : first;
-            for (let i = start; i < start + count; i++) {
-                const word = indices ? indices[i] * 3 : i * 9;
-                const x = dx + (indices
-                    ? ((modelVertices[word] >>> 17) - 16384) / 128 - HALF_SQUARE : modelVertices[word]);
-                let y = dy + (indices
-                    ? ((modelVertices[word + 1] & 32767) - 16384) / 128 - 1.5 : modelVertices[word + 1]);
-                const z = dz + (indices
-                    ? ((modelVertices[word + 2] >>> 17) - 16384) / 128 - HALF_SQUARE : modelVertices[word + 2]);
-                if (track.groundPlane !== undefined) {
-                    y += sampleLocVertexHeight(square.heightMapTextureData, track.groundPlane,
-                        x + HALF_SQUARE, z + HALF_SQUARE);
-                }
-                vertices[end] = x;
-                vertices[end + 1] = y;
-                vertices[end + 2] = z;
-                for (let axis = 0; axis < 3; axis++) {
-                    const value = vertices[end + axis];
-                    min[axis] = Math.min(min[axis], value);
-                    max[axis] = Math.max(max[axis], value);
-                }
-                end += 3;
+    decodeLocModelTypeRotation(packed) {
+        const rawType = packed & 63;
+        const rawRotation = (packed >> 6) & 3;
+        let modelType = rawType, modelRotation = rawRotation;
+        if (rawType === 11) {
+            modelType = 10;
+            modelRotation = rawRotation + 4;
+        }
+        if (rawType >= 5 && rawType <= 8) {
+            modelType = 4;
+            if (rawType === 7) modelRotation = ((rawRotation + 2) & 3) + 4;
+            else if (rawType !== 5) modelRotation = rawRotation + 4;
+        }
+        return {modelType, rawRotation, modelRotation};
+    }
+
+    sampleHeightAt(worldX, worldZ, basePlane, fallback) {
+        const map = this.mapManager.getMapForWorldTile(worldX, worldZ) ?? fallback;
+        const x = worldX - map.getRenderBaseTileX(), z = worldZ - map.getRenderBaseTileY();
+        const effectivePlane = map.interactionPlane >= 0 ? map.interactionPlane : basePlane;
+        const plane = resolveHeightSamplePlaneForLocal(map, effectivePlane, Math.floor(x), Math.floor(z));
+        return -1.5 + sampleLocVertexHeight(map.heightMapTextureData, plane, x, z);
+    }
+
+    getInteractLocModelLoader() {
+        if (this.interactLocModelLoader) return this.interactLocModelLoader;
+        const {modelLoader, locTypeLoader, textureLoader, seqTypeLoader, seqFrameLoader, skeletalSeqLoader} = this.osrsClient;
+        if (!modelLoader || !locTypeLoader || !textureLoader || !seqTypeLoader || !seqFrameLoader) return;
+        return this.interactLocModelLoader = new LocModelLoader(modelLoader,
+            {seqTypeLoader, seqFrameLoader, skeletalSeqLoader});
+    }
+
+    animatedLocAt(map, id, level, x, z, drawnId = id) {
+        const animated = map.locsAnimated;
+        if (!animated?.length) return;
+        let index = this.animatedLocIndex.get(animated);
+        if (!index) {
+            index = new Map();
+            for (const loc of animated) {
+                const key = `${loc.id}|${loc.x}|${loc.y}`;
+                const matches = index.get(key);
+                if (matches) matches.push(loc);
+                else index.set(key, [loc]);
+            }
+            this.animatedLocIndex.set(animated, index);
+        }
+        const matches = index.get(`${id}|${x}|${z}`) ?? index.get(`${drawnId}|${x}|${z}`);
+        return matches?.find(loc => loc.level === level) ?? matches?.[0];
+    }
+
+    getLocModelMesh(locType, modelType, modelRotation, animated) {
+        const seqId = animated ? (animated.frame === -1 ? -1 : animated.seqId) : locType.seqId ?? -1;
+        const seqFrame = seqId === -1 ? -1 : animated && !animated.skeletal ? animated.frame : 0;
+        const key = `${locType.id}|${modelType}|${modelRotation}|${seqId}|${seqFrame}`;
+        const cached = this.locModelMeshCache.get(key);
+        if (cached) return cached;
+        const loader = this.getInteractLocModelLoader();
+        if (!loader) return;
+        const request = loader.getModelAnimated(locType, modelType, modelRotation, seqId, seqFrame)
+            .then(model => {
+                const mesh = this.buildLocModelMesh(model);
+                if (!mesh && this.locModelMeshCache.get(key) === request) this.locModelMeshCache.delete(key);
+                return mesh;
+            })
+            .catch(error => {
+                if (this.locModelMeshCache.get(key) === request) this.locModelMeshCache.delete(key);
+                console.warn("Could not load loc model for picking", key, error);
+            });
+        this.locModelMeshCache.set(key, request);
+        if (this.locModelMeshCache.size > 1024) this.locModelMeshCache.delete(this.locModelMeshCache.keys().next().value);
+        return request;
+    }
+
+    buildLocModelMesh(model) {
+        if (!model?.verticesCount) return;
+        const {verticesX, verticesY, verticesZ, indices1, indices2, indices3, faceColors3} = model;
+        const faceCount = Math.min(model.faceCount, indices1.length, indices2.length, indices3.length);
+        if (!faceCount) return;
+        const axes = [verticesX, verticesY, verticesZ];
+        const min = axes.map(axis => axis[0]), max = min.slice();
+        for (let i = 1; i < model.verticesCount; i++) {
+            for (let axis = 0; axis < 3; axis++) {
+                const value = axes[axis][i];
+                min[axis] = Math.min(min[axis], value);
+                max[axis] = Math.max(max[axis], value);
             }
         }
-        const mesh = {...track.pickLoc, frame, vertices, start: 0, count: vertices.length, min, max};
-        this.animatedLocMeshes.set(track, mesh);
-        return mesh;
+        return {verticesX, verticesY, verticesZ, indices1, indices2, indices3, faceColors3, faceCount, min, max};
     }
 
-    intersectLocModel(vertices, loc, ray, frame) {
-        if (!loc.count || !rayIntersectsBox(ray, loc.min, loc.max)) return;
-        const {start, count} = loc;
-        if (this.projected.length < count) this.projected = new Float32Array(count);
-        projectToMouseFrame(frame, vertices, start, count, this.projected);
-        let best = ray.far;
-        for (let face = 0; face < count; face += 9) {
-            const depth = paddedFaceDepth(this.projected, frame.pad, face);
-            if (depth !== undefined && depth < best) best = depth;
+    intersectLocModel(ray, frame, mesh, entityX, entityZ, groundY) {
+        if (!mesh) return;
+        const x = entityX * MODEL_WORLD_SCALE, z = entityZ * MODEL_WORLD_SCALE;
+        // The browser renderer's world uses positive-up Y. Models are negative-up.
+        const min = [x + mesh.min[0] * MODEL_WORLD_SCALE, groundY - mesh.max[1] * MODEL_WORLD_SCALE,
+            z + mesh.min[2] * MODEL_WORLD_SCALE];
+        const max = [x + mesh.max[0] * MODEL_WORLD_SCALE, groundY - mesh.min[1] * MODEL_WORLD_SCALE,
+            z + mesh.max[2] * MODEL_WORLD_SCALE];
+        const box = rayIntersectsBox(ray, min, max);
+        if (!box) return;
+
+        const {verticesX, verticesY, verticesZ, indices1, indices2, indices3, faceColors3, faceCount} = mesh;
+        const count = verticesX.length;
+        if (this.projected.length < count * 3) this.projected = new Float32Array(count * 3);
+        for (let i = 0; i < count; i++) {
+            projectToMouseFrame(frame, x + verticesX[i] * MODEL_WORLD_SCALE,
+                groundY - verticesY[i] * MODEL_WORLD_SCALE, z + verticesZ[i] * MODEL_WORLD_SCALE,
+                this.projected, i * 3);
         }
-        return best < ray.far ? best : undefined;
+        let best = Infinity;
+        let hasVisibleFace = false;
+        for (let i = 0; i < faceCount; i++) {
+            if (faceColors3?.[i] === -2) continue;
+            hasVisibleFace = true;
+            const a = indices1[i], b = indices2[i], c = indices3[i];
+            if (a < 0 || b < 0 || c < 0 || a >= count || b >= count || c >= count) continue;
+            const t = paddedFaceDepth(this.projected, frame.pad, a * 3, b * 3, c * 3);
+            if (t !== undefined && t <= ray.far && t < best) best = t;
+        }
+        if (!hasVisibleFace) return box.tMin;
+        return Number.isFinite(best) ? best : undefined;
     }
 }

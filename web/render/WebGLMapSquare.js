@@ -28,12 +28,6 @@ export function createHeightMapTexture(gl, heightMapTextureData) {
     return texture;
 }
 
-function indexAnimatedLoc(tiles, track) {
-    const key = track.pickLoc.x * 64 + track.pickLoc.z;
-    if (!tiles.has(key)) tiles.set(key, []);
-    tiles.get(key).push(track);
-}
-
 export class WebGLMapSquare {
     static pendingGeometry = new Map();
     locIdsAtLocalBuffer = [];
@@ -72,8 +66,6 @@ export class WebGLMapSquare {
         this.indexCount = data.indices?.length ?? 0;
         this.opaqueEnd = data.opaqueEnd;
         this.staticLocRanges = data.staticLocRanges;
-        this.locPickVertices = data.locPickVertices;
-        this.locPickTiles = data.locPickTiles;
         this.tileRenderFlags = data.tileRenderFlags;
         this.bridgeSurfaceFlags = data.bridgeSurfaceFlags;
         this.tilePresenceByLevel = data.tilePresenceByLevel;
@@ -83,7 +75,7 @@ export class WebGLMapSquare {
         this.translucentLocations = data.translucentLocations;
         this.scrollBounds = data.scrollBounds;
         this.sceneryAnimations = [];
-        this.animatedLocTiles = new Map();
+        this.locsAnimated = [];
         this.opaqueRanges = [[this.terrainEnd, this.opaqueEnd - this.terrainEnd]];
         this.locBuffers = new Map();
         this.locTracks = [];
@@ -106,7 +98,7 @@ export class WebGLMapSquare {
                 this.tileLocOffsetsByLevel, this.tileLocIdsByLevel, this.tileLocTypeRotByLevel]
                 .flat().reduce((total, array) => total + (array?.byteLength ?? 0), 0);
             this.bytes = tileBytes + this.terrainBytes + (data.indices?.byteLength ?? 0) + data.geometry.byteLength + data.floor.byteLength +
-                this.heightMapTextureData.byteLength * 2 + (data.locPickVertices?.byteLength ?? 0);
+                this.heightMapTextureData.byteLength * 2;
         } catch (error) {
             if (this.indexBuffer) host.gl.deleteBuffer(this.indexBuffer);
             if (this.terrainBuffer) host.releaseBuffer(this.terrainBuffer);
@@ -167,7 +159,6 @@ export class WebGLMapSquare {
         const ranges = [];
         const alphaStarts = new Set();
         const groups = new Map();
-        const animatedLocTiles = new Map();
         let start = this.terrainEnd;
         let bytes = 0;
         try {
@@ -188,14 +179,6 @@ export class WebGLMapSquare {
                 }
                 track.buffer = group.buffer;
                 track.frames = geometry.ranges;
-                if (track.pickLoc) {
-                    if (!group.pickGeometry) {
-                        group.pickGeometry = geometry;
-                        bytes += geometry.vertices.byteLength + geometry.indices.byteLength;
-                    }
-                    track.pickGeometry = group.pickGeometry;
-                    indexAnimatedLoc(animatedLocTiles, track);
-                }
                 delete track.geometry;
             }
         } catch (error) {
@@ -210,7 +193,7 @@ export class WebGLMapSquare {
         this.translucentLocations = this.translucentLocations.filter(range => !alphaStarts.has(range.start));
         this.sceneryBuffers = Array.from(groups.values());
         this.sceneryAnimations = tracks;
-        this.animatedLocTiles = animatedLocTiles;
+        this.locsAnimated = tracks.flatMap(track => track.locsAnimated ?? []);
         return bytes;
     }
 
@@ -236,10 +219,7 @@ export class WebGLMapSquare {
             const track = {...placement, bounds, frames: packed.frames, looping: packed.looping,
                 baseFrame: packed.baseFrame, timeline, started: performance.now() - phase,
                 buffer: this.locBuffers.get(packed)};
-            if (track.pickLoc) {
-                track.pickGeometry = packed;
-                indexAnimatedLoc(this.animatedLocTiles, track);
-            }
+            this.locsAnimated.push(...(track.locsAnimated ?? []));
             this.locTracks.push(track);
         }
     }
@@ -252,6 +232,8 @@ export class WebGLMapSquare {
                 const pose = track.looping || elapsed < track.timeline.duration
                     ? samplePose(track.timeline, elapsed) : null;
                 track.frame = pose?.index ?? -1;
+                const sourceFrame = track.sourceFrames?.[track.frame] ?? track.frame;
+                for (const loc of track.locsAnimated ?? []) loc.frame = sourceFrame;
                 if (pose) nextFrame = Math.min(nextFrame, now + pose.remaining);
             }
         }
@@ -259,6 +241,7 @@ export class WebGLMapSquare {
     }
 
     delete(replacement) {
+        this.deleted = true;
         for (const group of this.sceneryBuffers ?? []) {
             this.host.gl.deleteBuffer(group.indexBuffer);
             this.host.releaseBuffer(group.buffer);

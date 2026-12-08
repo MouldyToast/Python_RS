@@ -1,3 +1,5 @@
+import { wallDecorationOffset } from "../../rs/scene/WallDecorationOffset.js";
+import { TILE_FLAG_BRIDGE } from "../scene/TileRenderFlags.js";
 import { Dat2CacheLoaderFactory } from "../../rs/cache/loader/Dat2CacheLoaderFactory.js";
 import { LocModelLoader } from "../../rs/config/loctype/LocModelLoader.js";
 import { loadFloorMaterials } from "../../rs/config/floortype/FloorTypeLoader.js";
@@ -125,6 +127,10 @@ async function sceneryAnimations({ scene, level, layers, heights, locations, scr
     if (!locTypes) return tracks;
     await locTypes.init();
     const flat = () => 0;
+    const walls = new Map();
+    for (const [id, x, z, shape, , , placed = id, plane = level] of scene.planes[level].locations) {
+        if (shape <= 3) walls.set((plane * 64 + x) * 64 + z, scene.types[placed]?.decorDisplacement ?? 16);
+    }
     // The shader samples interpolated heights inside the square's six-tile border.
     // Enclose every corner contributing to any pose before frustum culling.
     function placedBounds(model, offset, plane) {
@@ -150,11 +156,17 @@ async function sceneryAnimations({ scene, level, layers, heights, locations, scr
         const [id, tileX, tileZ, shape, angle, models, baseId = id, mapLevel = level] = scene.planes[level].locations[index];
         const type = scene.types[id];
         const ownSequence = type.seqId;
-        const pickLoc = type.interactive && type.name && type.name !== "null"
-            ? {id: baseId, x: tileX, z: tileZ, level: mapLevel, shape, rotation: angle, name: type.name}
-            : undefined;
+        const placed = scene.types[baseId];
+        const [sizeX, sizeZ] = angle & 1 ? [placed.length, placed.width] : [placed.width, placed.length];
+        const displacement = walls.get((mapLevel * 64 + tileX) * 64 + tileZ) ?? 16;
+        const [dx, dz] = wallDecorationOffset(shape, angle, displacement);
+        const flags = scene.planes[1]?.renderFlags?.[tileX * 64 + tileZ];
+        const x = (tileX << 7) + ((sizeX ?? 1) << 6), y = (tileZ << 7) + ((sizeZ ?? 1) << 6);
+        const locAnimated = {id, x: x + dx, y: y + dz,
+            level: Math.max(0, mapLevel - Number(!!(flags & TILE_FLAG_BRIDGE))), frame: 0};
+        const locsAnimated = shape === 8 ? [locAnimated, {...locAnimated, x, y}] : [locAnimated];
         const orientations = sceneryOrientations(shape, angle);
-        const source = ownSequence != null ? type : scene.types[baseId];
+        const source = ownSequence != null ? type : placed;
         const key = [baseId, tileX, tileZ, shape, angle, mapLevel, source.seqId].join(",");
         const vertexGround = locTypes.load(baseId)?.contourGroundType > 0;
         const groundPlane = vertexGround ? mapLevel : undefined;
@@ -165,7 +177,9 @@ async function sceneryAnimations({ scene, level, layers, heights, locations, scr
             const rest = makeGeometry(scene, level, layers, buildHeight, index, null, transparentTextures, vertexGround);
             const offset = rest.bounds.min.map((value, axis) => value - group.origin[axis]);
             const bounds = placedBounds(group.bounds, offset, groundPlane);
-            tracks.push({...group.track, ...range, bounds, offset, groundPlane, key, pickLoc, randomStart: source.seqRandomStart});
+            const {skeletal, seqId} = group.track.locsAnimated[0];
+            tracks.push({...group.track, ...range, bounds, offset, groundPlane, key,
+                locsAnimated: locsAnimated.map(loc => ({...loc, skeletal, seqId})), randomStart: source.seqRandomStart});
             continue;
         }
         const requestTrack = orientation => readSceneryTrack(id, shape, orientation, source).catch(() => null);
@@ -205,7 +219,8 @@ async function sceneryAnimations({ scene, level, layers, heights, locations, scr
                 bounds.max[axis] = Math.max(bounds.max[axis], frame.bounds.max[axis]);
             }
         }
-        tracks.push({ ...range, durations, loopStart, looping, poseIndices, randomStart: seqRandomStart, groundPlane, pickLoc, skeletal: track.skeletal,
+        tracks.push({ ...range, durations, loopStart, looping, poseIndices, randomStart: seqRandomStart, groundPlane,
+            locsAnimated: locsAnimated.map(loc => ({...loc, skeletal: track.skeletal, seqId: track.seqId})),
             bounds: placedBounds(bounds, [0, 0, 0], groundPlane),
             geometry: SceneBuffer.indexAnimationFrames([...frames, rest]),
             usesScrollingTexture: scrollingGeometryBounds(rest.geometry, scrollingLayers) !== null,
@@ -290,7 +305,7 @@ export const renderDataWorker = {
             const state = {...workerState, floorMaterials: await workerState.floorMaterialsLoader.get(0)};
             signal.throwIfAborted();
             const scene = await mapDataLoader.load(state, payload, signal);
-            result = await instanceTerrainSquares(scene, payload.instance, signal, textureLoader, state.sceneBuilder.locTypeLoader);
+            result = await instanceTerrainSquares(scene, payload.instance, signal, textureLoader);
         } else if (operation === "terrain") {
             const { scene, level, layers, textures, textureSize, heightMapSquares, source } = payload;
             const instances = npcInstances;
@@ -317,7 +332,6 @@ export const renderDataWorker = {
                 return [id, textureLevels(rgba, textureSize)];
             }));
             transfer = [result.geometry.buffer, result.terrainVertices.buffer, result.indices.buffer, result.floor.buffer, result.heightMapTextureData.buffer,
-                result.locPickVertices.buffer,
                 ...[result.tileRenderFlags, result.bridgeSurfaceFlags, result.tilePresenceByLevel,
                     result.tileLocOffsetsByLevel, result.tileLocIdsByLevel, result.tileLocTypeRotByLevel]
                     .flat().map(array => array.buffer),

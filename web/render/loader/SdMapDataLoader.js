@@ -1,3 +1,4 @@
+import { VarManager } from "../../rs/config/vartype/VarManager.js";
 import { EXCLUDED_SEQUENCES } from "../../game/plugins/animationsmoothing/exclusions.js";
 import { SceneBuffer, indexTerrain } from "../buffer/SceneBuffer.js";
 import { makeGeometry, squareHeight } from "../../scene_geometry.js";
@@ -162,7 +163,7 @@ async function addLocAnimationFrames(sceneBuf, loader, entity, type, signal, smo
         frames.push(model ? sceneBuf.addModelAnimFrame(model, false, undefined, doubleSided) : NULL_DRAW_RANGE);
         framesAlpha.push(model ? sceneBuf.addModelAnimFrame(model, true, undefined, doubleSided) : NULL_DRAW_RANGE);
     }
-    const lengths = [], starts = [];
+    const lengths = [], starts = [], sourceFrames = [];
     let deadline = performance.now() + 8;
     for (let frame = 0; frame < count; frame++) {
         signal?.throwIfAborted();
@@ -173,6 +174,7 @@ async function addLocAnimationFrames(sceneBuf, loader, entity, type, signal, smo
             !EXCLUDED_SEQUENCES.has(entity.seqId) ? Math.min(length, 4) : 1;
         for (let step = 0; step < steps; step++) {
             const cycle = Math.round(step * length / steps);
+            sourceFrames.push(frame);
             lengths.push(Math.round((step + 1) * length / steps) - cycle);
             append(await loader.getModelAnimated(type, entity.type, entity.rotation, entity.seqId, frame,
                 undefined, cycle / length, next));
@@ -190,11 +192,12 @@ async function addLocAnimationFrames(sceneBuf, loader, entity, type, signal, smo
             append(rest);
         }
     }
-    return { frames, framesAlpha: framesAlpha.some(range => range[1]) ? framesAlpha : undefined, baseFrame, skeletal, frameLengths: lengths, frameStep: sequence.frameStep > 0 && sequence.frameStep <= count ? lengths.length - starts[count - sequence.frameStep] : -1 };
+    return { frames, framesAlpha: framesAlpha.some(range => range[1]) ? framesAlpha : undefined, baseFrame, skeletal, sourceFrames, frameLengths: lengths, frameStep: sequence.frameStep > 0 && sequence.frameStep <= count ? lengths.length - starts[count - sequence.frameStep] : -1 };
 }
 
 export async function addLocEntities(scene, builder, vars = {}, signal, transparentTextures = new Set(), smooth = false) {
     const loader = builder.locTypeLoader;
+    const varManager = VarManager.fromSceneryVars(vars);
     scene.sceneModels = [];
     scene.doorSceneModels = [];
     const sceneBuf = new SceneBuffer(transparentTextures);
@@ -208,7 +211,7 @@ export async function addLocEntities(scene, builder, vars = {}, signal, transpar
             let type = parent;
             let animatedEntity = entity;
             if (parent.transforms) {
-                type = parent.transform(vars, loader);
+                type = parent.transform(varManager, loader);
                 if (!type) continue;
                 const source = defaultLocSequence(type) !== -1 ? type : parent;
                 animatedEntity = new LocEntity(entity.id, entity.type, entity.rotation, entity.level,
@@ -244,7 +247,7 @@ export async function addLocEntities(scene, builder, vars = {}, signal, transpar
                         groundConforming: type.contourGroundType > 0, forceMerge: type.contourGroundType > 1});
                 }
             }
-            const loc = {placement, entity: animatedEntity, interactId: type.id, pickName: locPickName(type), preparedOrigin: prepared === undefined
+            const loc = {placement, entity: animatedEntity, interactId: type.id, preparedOrigin: prepared === undefined
                 ? undefined : {tileX: entity.tileX, tileY: entity.tileY, shape: entity.type}};
             resolved.push(loc);
             if (!isDoor && animatedEntity.seqId !== -1 && type.models?.[entity.type]?.length) {
@@ -333,7 +336,7 @@ export function buildTileLocData(scene) {
             for (let x = 0; x < span; x++) {
                 const index = x * span + y;
                 const out = y * span + x;
-                const bridge = (tileRenderFlags[1][index] & TILE_FLAG_BRIDGE) !== 0;
+                const bridge = (tileRenderFlags[1]?.[index] & TILE_FLAG_BRIDGE) !== 0;
                 const sourceLevel = level + Number(bridge);
                 const plane = scene.planes[sourceLevel];
                 const tile = tiles[sourceLevel]?.get(index);
@@ -369,41 +372,12 @@ export function buildTileLocData(scene) {
         tileLocOffsetsByLevel, tileLocIdsByLevel, tileLocTypeRotByLevel};
 }
 
-// Retain only XYZ for interactive static faces; GPU render buffers still own material data.
-function buildLocPickGeometry(mesh) {
-    const {geometry, opaqueEnd, locPickRanges} = mesh;
-    const vertices = new Float32Array(locPickRanges.reduce((length, loc) =>
-        length + (loc.opaqueCount + loc.translucentCount) / 3, 0));
-    const tiles = new Map();
-    let end = 0;
-    for (const {opaqueStart, opaqueCount, translucentStart, translucentCount, ...loc} of locPickRanges) {
-        const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
-        const start = end;
-        for (const [first, count] of [[opaqueStart, opaqueCount], [opaqueEnd + translucentStart, translucentCount]]) {
-            for (let vertex = first; vertex < first + count; vertex += 9) {
-                for (let axis = 0; axis < 3; axis++) {
-                    const value = vertices[end++] = geometry[vertex + axis];
-                    min[axis] = Math.min(min[axis], value);
-                    max[axis] = Math.max(max[axis], value);
-                }
-            }
-        }
-        const key = loc.x * MAP_SQUARE_SIZE + loc.z;
-        if (!tiles.has(key)) tiles.set(key, []);
-        tiles.get(key).push({...loc, start, count: end - start, min, max});
-    }
-    delete mesh.locPickRanges;
-    mesh.locPickVertices = vertices;
-    mesh.locPickTiles = tiles;
-}
-
 export class SdMapDataLoader {
     buildGeometry({ scene, level, layers, heights, scrollingLayers }) {
         const [x, z] = scene.square.map(value => value * MAP_SQUARE_SIZE);
         const result = makeGeometry(scene, level, layers,
             (u, v, mapLevel = level) => squareHeight(heights, mapLevel, x + u, z + v, scene));
         Object.assign(result, buildTileLocData(scene));
-        buildLocPickGeometry(result);
         result.scrollBounds = scrollingGeometryBounds(result.geometry, scrollingLayers);
         indexTerrain(result);
         return result;
@@ -442,13 +416,9 @@ export class SdMapDataLoader {
     }
 }
 
-function locPickName(type) {
-    return type?.isTargetable?.() && type.name && type.name !== "null" ? type.name : undefined;
-}
-
 // Adapt the destination grid to the same square geometry input as ordinary terrain.
 // Heights and blended corner colours can cross both chunk and square boundaries.
-export async function instanceTerrainSquares(scene, instance, signal, textureLoader, locTypeLoader) {
+export async function instanceTerrainSquares(scene, instance, signal, textureLoader) {
     const originX = (instance.regionX - 6) * 8, originY = (instance.regionY - 6) * 8;
     const squares = new Map();
     for (let mx = originX >> 6; mx <= (originX + scene.sizeX - 1) >> 6; mx++) {
@@ -514,19 +484,23 @@ export async function instanceTerrainSquares(scene, instance, signal, textureLoa
         if (vertices.length) {
             (plane.staticLocs ??= []).push({id: loc.id, x, z, rotation: loc.rotation,
                 sizeX: loc.sizeX, sizeY: loc.sizeY, shape: loc.type,
-                pickName: locPickName(locTypeLoader?.load(loc.id)), vertices: Float32Array.from(vertices)});
+                vertices: Float32Array.from(vertices)});
         }
     }
     for (const {anim, locs} of scene.locAnimatedGroups ?? []) {
         const packed = sceneBuf.packLocFrames(scene.locAnimationGeometry, anim);
         if (!packed) continue;
-        for (const {placement, entity, pickName} of locs) {
+        for (const {placement, entity, interactId} of locs) {
             const x = originX + placement.x, z = originY + placement.y;
             const square = squares.get([x >> 6, z >> 6].join(","));
             const group = square.locAnimations ??= [];
-            const pickLoc = pickName && {id: entity.id, x: x & 63, z: z & 63, level: placement.level,
-                shape: placement.type, rotation: placement.rotation, name: pickName};
-            group.push({packed, level: placement.level, id: entity.id, pickLoc, skeletal: anim.skeletal,
+            const localX = x & 63, localZ = z & 63;
+            const rawLevel = placement.level;
+            const flags = square.planes[1].renderFlags[localX * 64 + localZ];
+            const level = Math.max(0, rawLevel - Number(!!(flags & TILE_FLAG_BRIDGE)));
+            const locAnimated = {id: interactId, level, seqId: entity.seqId, frame: 0, skeletal: anim.skeletal,
+                x: (localX << 7) + (placement.sizeX << 6), y: (localZ << 7) + (placement.sizeY << 6)};
+            group.push({packed, level: rawLevel, id: entity.id, locsAnimated: [locAnimated], sourceFrames: anim.sourceFrames,
                 key: [x,z,placement.level,entity.id,entity.type,entity.rotation,entity.seqId].join(","),
                 offset: [(x & 63) + placement.sizeX / 2 - 32, -placement.centerHeight / 128 - 1.5,
                     (z & 63) + placement.sizeY / 2 - 32], randomStart: entity.seqRandomStart});

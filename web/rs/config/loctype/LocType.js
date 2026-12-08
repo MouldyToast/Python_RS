@@ -7,6 +7,7 @@ export class LocType {
         this.seqId = this.transformVarbit = this.transformVarp = -1;
         this.seqRandomStart = true;
         this.clipped = true;
+        this.decorDisplacement = 16;
         this.isInteractive = -1;
     }
 
@@ -22,6 +23,7 @@ export class LocType {
             for (let n = 0; n < count; n++) {
                 const id = op >= 6 ? b.readInt() : b.readUnsignedShort();
                 const shape = typed ? b.readUnsignedByte() : 10;
+                this.firstModelType ??= shape;
                 // Typed definitions select the first matching shape. Untyped parts merge.
                 if (typed) this.models[shape] ??= [id];
                 else (this.models[10] ??= []).push(id);
@@ -91,8 +93,12 @@ export class LocType {
         }
     }
 
+    post() {
+        if (this.isInteractive === -1) this.isInteractive = Number(this.isTargetable());
+    }
+
     isTargetable() {
-        return this.isInteractive === 1 || (this.isInteractive < 0 && !!this.models?.[10]) ||
+        return this.isInteractive === 1 || (this.isInteractive < 0 && this.firstModelType === 10) ||
             !!this.actions?.some(Boolean);
     }
 
@@ -111,8 +117,8 @@ export class LocType {
     transform(vars, loader) {
         if (!this.transforms) return;
         let index = -1;
-        if (this.transformVarbit !== -1) index = vars.varbits?.[this.transformVarbit] ?? 0;
-        else if (this.transformVarp !== -1) index = vars.varps?.[this.transformVarp] ?? 0;
+        if (this.transformVarbit !== -1) index = vars.getVarbit(this.transformVarbit);
+        else if (this.transformVarp !== -1) index = vars.getVarp(this.transformVarp);
         const last = this.transforms.length - 1;
         const id = index >= 0 && index < last && this.transforms[index] !== -1
             ? this.transforms[index] : this.transforms[last];
