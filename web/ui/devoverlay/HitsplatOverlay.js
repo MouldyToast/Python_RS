@@ -4,7 +4,7 @@ import { BitmapFont } from "../../rs/font/BitmapFont.js";
 const loadDigits = cache => BitmapFont.tryLoad(cache, 494);
 
 // Default revision-243 transforms, including green hitmarks 65 → 68 and 66 → 69.
-const styles = new Map([[12,0], [16,1], [11,22], [15,23], [65,2], [66,36]]);
+const styles = new Map([[12,0], [16,1], [11,22], [15,23], [65,2], [66,36], [74,41]]);
 const offsets = [[0,0],[0,-20],[-15,-10],[15,-10]];
 
 export function drawHitsplat(draw, hit, slot, x, y) {

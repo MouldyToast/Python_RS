@@ -7,12 +7,17 @@ from typing import NamedTuple
 
 from api.combat.combat_weapon.ascension_crossbows import ASCENSION_CROSSBOWS
 from api.combat.weapon_profile import VENATOR_BOW_ALIASES
+from content.items.eclipse_atlatl import ATLATL_DARTS
 
 
 WEAPON_ATTACKS_PATH = Path(__file__).resolve().parents[3] / "data" / "tsps_weapon_attacks.json"
 
 # Overrides from TSPS WeaponProfile.ts that differ from the shared style.
-_ITEM_PROFILES = {ASCENSION_CROSSBOWS: (15113, 15114), 11959: (7618, 7618), 33716: (7617, 7617), 30374: (11938, 11938)}
+_ITEM_PROFILES = {
+    ASCENSION_CROSSBOWS: (15113, 15114), 11959: (7618, 7618),
+    33716: (7617, 7617), 30374: (11938, 11938),
+    **dict.fromkeys(ATLATL_DARTS, (11057, 11057)),
+}
 _TYPE_PROFILES = {
     "SHORTBOW": (426, 426),
     "LONGBOW": (426, 426),
@@ -41,6 +46,7 @@ _RANGED_PROFILES = {
 }
 _ITEM_LAUNCH_SOUNDS = {
     27610: 6797, 27612: 6797,  # Venator bow
+    **dict.fromkeys(ATLATL_DARTS, 2696),
 }
 
 class FightStyle(NamedTuple):

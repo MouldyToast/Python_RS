@@ -79,7 +79,8 @@ __all__ = [
 ]
 
 from api.npc.combat_npc_defs import ranged_defence_bonus
-from api.stats.stats import STAT_MAGIC, STAT_RANGED
+from api.stats.stats import STAT_MAGIC, STAT_RANGED, STAT_STRENGTH
+from api.combat.weapon_profile import uses_melee_strength
 from api.combat.combat_commons import MagicAttackStyle
 from api.combat.combat_formulas.combat_attributes import (
     CombatNpcAttributes as NpcAttr,
@@ -89,7 +90,7 @@ from api.combat.combat_formulas.combat_attributes import (
     PARAM_ELEMENTAL_WEAKNESS_PERCENT,
 )
 from api.combat.combat_weapon.combat_equipment import (
-    PARAM_ATTACK_RANGED, PARAM_RANGED_STRENGTH, WEARPOS_HANDS,
+    PARAM_ATTACK_RANGED, PARAM_MELEE_STRENGTH, PARAM_RANGED_STRENGTH, WEARPOS_HANDS,
     WEARPOS_HAT, WEARPOS_LEGS, WEARPOS_RIGHTHAND, WEARPOS_TORSO,
     magic_damage_bonus_base, offensive_magic_bonus,
     offensive_magic_bonus_raw, worn_bonuses,
@@ -1236,10 +1237,10 @@ class RangedMaxHitOperations:
         return modified
 
     @staticmethod
-    def calculate_effective_ranged(session, attack_style):
+    def calculate_effective_ranged(session, attack_style, damage_stat=STAT_RANGED):
         """Effective ranged for max-hit — same effective level as
         accuracy, separate void bonus (damage side: elite 1.125)."""
-        vis_level = session.stats[STAT_RANGED][0]
+        vis_level = session.stats[damage_stat][0]
         style_bonus = 11 if attack_style == "accurate" else 8
         prayer_pct = ranged_strength_prayer_pct(session)
         void_bonus = RangedMaxHitOperations._void_bonus(session)
@@ -1335,8 +1336,10 @@ class PvNRangedMaxHit:
     def compute_base_max_hit(self, session, attack_style):
         """PlayerRangedMaxHit.calculateBaseDamage — effective ranged
         with damage-side void, times (ranged_strength + 64)."""
+        weapon = session.worn[WEARPOS_RIGHTHAND]
+        melee_strength = weapon is not None and uses_melee_strength(weapon[0])
         effective = RangedMaxHitOperations.calculate_effective_ranged(
-            session, attack_style)
+            session, attack_style, STAT_STRENGTH if melee_strength else STAT_RANGED)
         bonuses = worn_bonuses(self.equipment, session)
-        ranged_str = bonuses[PARAM_RANGED_STRENGTH]
-        return (effective * (ranged_str + 64) + 320) // 640
+        strength = bonuses[PARAM_MELEE_STRENGTH if melee_strength else PARAM_RANGED_STRENGTH]
+        return (effective * (strength + 64) + 320) // 640

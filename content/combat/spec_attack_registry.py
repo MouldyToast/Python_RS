@@ -80,7 +80,7 @@ SPEC_TYPES: dict[str, SpecType] = {
     "Division": SpecType(name="Division", effects=("defence_drain",), seq_id=10914, target_spotanim_id=2731, projectile_spotanim_id=2727),
     "Duality": SpecType(name="Duality", hit_count=2, effects=("double_hit",), seq_id=8291, projectile_spotanim_id=699),
     "Echo slash": SpecType(name="Echo slash", accuracy_mult=2.0, effects=("all_godsword_effects",), seq_id=11893),
-    "Eclipse": SpecType(name="Eclipse", accuracy_mult=1.5, effects=("consume_burn",), seq_id=11060, player_spotanim_id=2794, target_spotanim_id=2798, projectile_spotanim_id=2795, attack_synth_id=8642),
+    "Eclipse": SpecType(name="Eclipse", accuracy_mult=1.5, effects=("consume_burn",), seq_id=11060, player_spotanim_id=2797, target_spotanim_id=2798),
     "Energy Drain": SpecType(name="Energy Drain", accuracy_mult=1.25, effects=("energy_drain", "stat_drain",), seq_id=1658, player_spotanim_id=341),
     "Entice": SpecType(name="Entice", effects=("team_accuracy_buff",), seq_id=12150, player_spotanim_id=3282, target_spotanim_id=3283),
     "Eviscerate": SpecType(name="Eviscerate", accuracy_mult=1.5, effects=("true_max_hit",), seq_id=11222, player_spotanim_id=2833),

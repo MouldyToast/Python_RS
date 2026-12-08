@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from api.combat.combat_weapon.ascension_crossbows import ASCENSION_CROSSBOWS
 from api.combat.ranged.ranged_data import EMPTY_CRYSTAL_BOW_COPIES
 from engine.game.proj_types import PROJ_ARROW, PROJ_BOLT, PROJ_THROWN, ProjAnimType
+from content.items.eclipse_atlatl import ATLATL_DARTS
 
 
 VENATOR_BOW_ALIASES = {30434: 27610, 30436: 27612}
@@ -18,13 +19,21 @@ _RANGED_INTERFACE_DISTANCES = {
 }
 _RANGED_ITEM_DISTANCES = {
     ASCENSION_CROSSBOWS: 6,
-    29000: 6, 29851: 6,  # Eclipse atlatl
+    **dict.fromkeys(ATLATL_DARTS, 6),
     # CrystalBow.ts uses 10 for the static and degrading bows.
     **dict.fromkeys((*range(4214, 4224), *range(11748, 11759),
                      4212, 23983, 23985, 24123, *EMPTY_CRYSTAL_BOW_COPIES), 10),
     # Regular and corrupted Gauntlet bows.
     **dict.fromkeys((23855, 23856, 23857, 23901, 23902, 23903), 10),
 }
+
+
+def uses_melee_strength(item_id):
+    """WeaponProfiles.rangedDamageSource for the Eclipse atlatl."""
+    return item_id in ATLATL_DARTS
+
+
+ITEM_ATTACK_SPEEDS = dict.fromkeys(ATLATL_DARTS, 4)
 
 
 def ranged_attack_distance(item_id, interface, cache_distance):
@@ -68,7 +77,11 @@ _REGISTERED_SHOTS = {
     "arrow": _SHORTBOW_SHOT, "bolt": _CROSSBOW_SHOT, "thrown": _DART_SHOT,
     "blowpipe": _DART_SHOT,
 }
-_ITEM_SHOTS = {**dict.fromkeys(VENATOR_BOW_ALIASES, _VENATOR_SHOT), 33716: _STAKE_SHOT}
+_ITEM_SHOTS = {
+    **dict.fromkeys(VENATOR_BOW_ALIASES, _VENATOR_SHOT),
+    **dict.fromkeys(ATLATL_DARTS, RangedShotProfile(PROJ_ARROW, 100, travel_graphic=2795)),
+    33716: _STAKE_SHOT,
+}
 
 
 def registered_shot_profile(item_id, projectile_type):

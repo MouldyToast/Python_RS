@@ -63,6 +63,8 @@ from api.npc.combat_npc_defs import ranged_defence_bonus
 from content.combat.spec_attack_registry import (
     get_ammo_projectile, get_spec,
 )
+from content.combat.specials import eclipse_atlatl as eclipse_special
+from content.items.eclipse_atlatl import ATLATL_DARTS
 
 logger = logging.getLogger("rsprox.combat.spec")
 
@@ -143,6 +145,11 @@ def try_spec_attack(server, equipment, npc_combat, session, st, npc,
         return None  # weapon has no spec registered
 
     spec, energy = result
+    if weapon_id in ATLATL_DARTS:
+        if st.cast_spell is not None:
+            return None
+        if not eclipse_special.can_attack(session):
+            return False
     if weapon_id in PIPES or weapon_id == ROSEWOOD_BLOWPIPE:
         if not check_ammo(equipment, session, weapon_id, session.worn[WEARPOS_QUIVER]):
             return False
@@ -160,6 +167,10 @@ def try_spec_attack(server, equipment, npc_combat, session, st, npc,
         logger.info(f"[{session.username}] spec '{spec.name}' FAILED: "
                     f"energy {current}/{energy}")
         return False
+
+    if weapon_id in ATLATL_DARTS:
+        return eclipse_special.attack(server, equipment, npc_combat, session, st,
+                                      npc, spec, weapon_id, tick, current - energy)
 
     # ── Deduct energy ──
     # OpenRune deducts after the spec body returns True; we deduct

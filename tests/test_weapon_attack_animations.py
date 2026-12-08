@@ -371,7 +371,7 @@ class WeaponAttackAnimationTests(unittest.TestCase):
 
     def test_pvn_range_uses_item_cache_and_interface_in_order(self):
         for item, base, longrange in (
-            (29000, 6, 8),  # Atlatl profile overrides cache range 5
+            (29000, 6, 8),  # Eclipse atlatl item profile
             (4214, 10, 10),  # Crystal bow item profile with absent cache range
             (27610, 6, 8),  # Venator cache range overrides shortbow profile
             (9185, 7, 9),  # Rune crossbow
@@ -381,7 +381,8 @@ class WeaponAttackAnimationTests(unittest.TestCase):
                 with self.subTest(item=item, child=child):
                     session = SimpleNamespace(
                         worn=[None] * 14,
-                        varps=SimpleNamespace(get_varp=lambda _: child, get_varbit=lambda _: 0),
+                        varps=SimpleNamespace(get_varp=lambda varp: child if varp == 43 else 0,
+                                              get_varbit=lambda _: 0),
                     )
                     session.worn[3] = (item, 1)
                     self.assertEqual(

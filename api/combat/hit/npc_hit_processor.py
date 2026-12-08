@@ -52,6 +52,10 @@ def apply_pending_hits(server, npc_combat, seq_durations,
         npc = world.get(hit.target_index)
         if npc is None or npc.dead:
             continue                # target despawned/dying - hit fizzles
+        if hit.target_life is not None:
+            fired_at, generation = hit.target_life
+            if npc is not fired_at or npc.spawn_generation != generation:
+                continue
         applied = land_hit(
             npc_combat, seq_durations, session, st, npc, hit.damage)
         if toxins is not None and hit.venom_target is not None and applied > 0 and not npc.dead:

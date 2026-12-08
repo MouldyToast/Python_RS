@@ -232,6 +232,7 @@ class PendingHit:
                                 # landing) — OSRS landing-time
                                 # semantics for freeze/drain/heal.
     venom_target: tuple | None = None  # NPC and life captured at launch
+    target_life: tuple | None = None   # Fired hit cannot land on a reused slot
 
 
 @dataclass

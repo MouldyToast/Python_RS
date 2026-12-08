@@ -64,6 +64,7 @@ from api.combat.combat_manager.ranged_ammo import check_ammo, consume_ammo, spen
 from api.combat.ranged.blowpipe import BlowpipeState, DARTS, PIPES, spend_shot
 from api.combat.ranged.ranged_data import DART_AMMUNITION, RANGED_WEAPONS
 from api.combat.weapon_profile import registered_shot_profile
+from content.items.eclipse_atlatl import ATLATL_DARTS, impact_effect as atlatl_impact
 from api.player_output.output import (
     _msg, _play_npc_anim, _play_player_anim, _send_player_spotanim,
     _broadcast_proj_anim, _synth_sound,
@@ -281,9 +282,10 @@ def handle_attack_click(npc_combat, equipment, autocast_slot_to_child,
                                              weapon, specialized, tick,
                                              ranged=True)
             else:
-                equip_ctx = getattr(getattr(server, "combat_system", None), "equip_ctx", None)
+                combat_system = getattr(server, "combat_system", None)
+                equip_ctx = getattr(combat_system, "equip_ctx", None)
                 ok = swing_ranged(equipment, npc_combat, session, st, npc,
-                                  tick, equip_ctx=equip_ctx)
+                                  tick, equip_ctx=equip_ctx, burns=getattr(combat_system, "burns", None))
         else:
             # Registry check first: a registered MeleeWeapon overrides
             # the default swing (OpenRune PvNCombat.attackMelee:
@@ -398,16 +400,18 @@ def _player_attack_mode(equipment, autocast_slot_to_child, session, st):
     # Manual spell selection (OPNPCT click) wins over autocast
     if st.cast_spell is not None:
         return ("magic", SPELL_ATTACK_RANGE)
+    weapon = session.worn[WEARPOS_RIGHTHAND]
+    wid = weapon[0] if weapon is not None else None
+    if wid in ATLATL_DARTS and session.varps.get_varp(301):
+        return ("magic", 1)
     # Autocast: rsmod PlayerCommons.attackRange — autocastEnabled &&
     # autocastSpell > 0 -> MAGIC_ATTACK_RANGE. The old
     # `child in ELEMENTAL_SPELLS` filter predates the spell registry;
     # magic_attack's resolve_autocast_spell now validates/clears any
     # unresolvable autocast id itself.
     ac_slot = session.varps.get_varbit(VARBIT_AUTOCAST_SPELL)
-    if ac_slot > 0 and session.varps.get_varbit(VARBIT_AUTOCAST_SET):
+    if wid not in ATLATL_DARTS and ac_slot > 0 and session.varps.get_varbit(VARBIT_AUTOCAST_SET):
         return ("magic", SPELL_ATTACK_RANGE)
-    weapon = session.worn[WEARPOS_RIGHTHAND]
-    wid = weapon[0] if weapon is not None else None
     fx = equipment.weapon_fx(wid)
     # Magic-typed weapon (powered staff) with no spell: attacks with
     # CombatAttack.Staff at the weapon's attackrange (PlayerCommons.
@@ -694,7 +698,7 @@ def _mes(session, text):
 # ------------------------------------------------------------------
 
 def swing_ranged(equipment, npc_combat, session, st, npc, tick, *, equip_ctx=None,
-                 pipe_special=False, rapid_burst=None):
+                 pipe_special=False, rapid_burst=None, burns=None):
     """One ranged swing — rsmod PvNCombat.attackRanged transcription:
     ammo gate (quiver item with a proj_travel), weapon anim + sound,
     launch spotanim on the shooter at height 96, projectile, ammo
@@ -709,6 +713,7 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick, *, equip_ctx=Non
     weapon = session.worn[WEARPOS_RIGHTHAND]
     wid = weapon[0] if weapon is not None else None
     ascension = wid == ASCENSION_CROSSBOWS
+    atlatl = wid in ATLATL_DARTS
     fx = equipment.weapon_fx(wid)
     style = equipment.ranged_fight_style(wid, session.varps.get_varp(43))
     rstyle = style.name
@@ -840,8 +845,8 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick, *, equip_ctx=Non
         def_roll = npc_defence_roll(
             npc_effective_level(npc, defs, "defence"), ranged_defence_bonus(defs, style.attack_type))
         _max = player_ranged_max_hit(
-            session.stats[STAT_RANGED][0], rstyle,
-            bonuses[PARAM_RANGED_STRENGTH],
+            session.stats[STAT_STRENGTH if atlatl else STAT_RANGED][0], rstyle,
+            bonuses[PARAM_MELEE_STRENGTH if atlatl else PARAM_RANGED_STRENGTH],
             ranged_strength_prayer_pct(session))
         atk_roll = int(atk_roll * accuracy_multiplier)
         _max = int(_max * damage_multiplier)
@@ -855,6 +860,8 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick, *, equip_ctx=Non
     on_land = None
     if ascension:
         damage, on_land = roll_bolt_effect(session, npc, ammo[0], max_hit, accurate, damage, hit_delay)
+    if atlatl and accurate:
+        on_land = atlatl_impact(session, burns)
     if pipe_special and accurate and damage >= 2:
         heal = damage // 2
 
@@ -867,7 +874,8 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick, *, equip_ctx=Non
     st.pending_hits.append(PendingHit(
         target_index=npc.index, damage=damage, delay=hit_delay,
         hit_type=HitType.RANGED, source_index=session.player_index, on_land=on_land,
-        venom_target=venom_target))
+        venom_target=venom_target,
+        target_life=(npc, npc.spawn_generation) if atlatl else None))
     if rapid_burst is not None:
         # PendingHit reveals Rapid Burst's second roll one tick after the first.
         _, next_damage, _ = _roll_shot()
@@ -880,7 +888,7 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick, *, equip_ctx=Non
     ready = True
     if pipe is not None:
         ready = spend_shot(session, WEARPOS_RIGHTHAND, weapon, equip_ctx=equip_ctx)
-    elif quiver_pipe:
+    elif quiver_pipe or atlatl:
         spend_quiver_shot(session, npc, ammo_slot, tick + hit_delay)
         ready = check_ammo(equipment, session, wid, session.worn[ammo_slot])
     elif ranged_weapon is None or ranged_weapon.spends_ammo:

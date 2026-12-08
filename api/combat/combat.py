@@ -126,6 +126,7 @@ from api.combat.death.npc_death import process_deaths
 from api.combat.death.player_death import process_dying
 from api.combat.hit.npc_hit_processor import apply_pending_hits
 from api.mechanics.toxins.npc_poison import NpcToxins
+from content.combat.burns import NpcBurns
 from api.combat.hit.player_hit_processor import apply_incoming_hits
 from api.stats.player_regen import player_regen
 
@@ -290,6 +291,7 @@ class CombatSystem:
     def __init__(self, server):
         self.server = server
         self.npc_toxins = NpcToxins()
+        self.burns = NpcBurns()
         self.defs = server.entity_defs
         loader = getattr(server, "dumps_loader", None)
         self.loader = loader
@@ -480,6 +482,12 @@ class CombatSystem:
         process_poison(session, st, tick)
     def process_npc_main(self, sessions, tick):
         """Finish due NPC queues before any NPC can chase or swing."""
+        # TSPS World runs the burn task before the NPCs resolve ordinary hits.
+        try:
+            self.burns.process(self.server, self.npc_combat, self.seq_durations, sessions, tick)
+        except Exception:
+            logger.exception("NPC burn phase failed")
+
         ready = []
         for session in sessions:
             st = getattr(session, "combat", None)

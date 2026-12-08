@@ -86,7 +86,7 @@ from api.combat.ranged.ranged_data import (
     AMMUNITION, EMPTY_CRYSTAL_BOW_COPIES, RANGED_WEAPONS, ROSEWOOD_BLOWPIPE,
     UNREGISTERED_DART_INTERFACES, ammunition_base_id,
 )
-from api.combat.weapon_profile import ranged_attack_distance
+from api.combat.weapon_profile import ITEM_ATTACK_SPEEDS, ranged_attack_distance
 
 logger = logging.getLogger("rsprox.combat")
 
@@ -390,6 +390,7 @@ class EquipmentDefs:
         if category in RANGED_CATEGORIES:
             attack_range = ranged_attack_distance(
                 obj_id, interface, self.param(obj_id, PARAM_ATTACKRANGE))
+        speed = ITEM_ATTACK_SPEEDS.get(obj_id, speed)
         imported_block = block_animation(obj_id)
         fx = WeaponFx(anims=anims, sounds=sounds,
                       block_anim=block if imported_block is None else imported_block,

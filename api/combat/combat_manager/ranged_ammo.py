@@ -168,7 +168,7 @@ def consume_ammo(session, npc, wearpos, *, equip_ctx=None):
 
 
 def spend_quiver_shot(session, npc, wearpos, landing_tick):
-    """CombatFactory.decrementAmmo for Rosewood's quiver-fed shot."""
+    """CombatFactory.decrementAmmo for registered quiver-fed shots."""
     from api.player_output.output import _send_inv
 
     roll = random.randrange(100)
