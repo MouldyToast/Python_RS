@@ -1,0 +1,145 @@
+from pathlib import Path
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock, patch
+
+from api.combat.attack_registry import WeaponRegistry, WeaponRepository
+from api.combat.combat_commons import CombatState, MagicAttackStyle
+from api.combat.combat_scripts.combat_pvn import _player_attack_mode, magic_attack
+from api.combat.combat_weapon.combat_equipment import EquipmentDefs
+from api.parsers.entity_defs import _parse_config_dump
+from api.stats.stats import STAT_MAGIC
+from content.items.sanguinesti_staff import SanguinestiStaffPlugin
+from content.items.trident import TridentPlugin
+from engine.events.event_bus import EventBus
+from engine.game.inv import _get_inv
+from engine.game.item import item_meta, item_stack
+
+
+class PoweredStaffTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        dump = Path(__file__).resolve().parents[1] / "data/osrs-dumps/config/dump.obj"
+        cls.equipment = EquipmentDefs(SimpleNamespace(objs=_parse_config_dump(dump)))
+
+    def setUp(self):
+        self.registry = WeaponRegistry()
+        self.manager = Mock(roll_staff_accuracy=Mock(return_value=True),
+                            roll_staff_max_hit=Mock(return_value=10),
+                            continue_combat=Mock(return_value=True))
+        self.server = SimpleNamespace(
+            weapon_repo=WeaponRepository(self.registry), weapon_registry=self.registry,
+            weapon_attack_manager=self.manager, combat_system=Mock(),
+        )
+        self.bus = EventBus()
+        TridentPlugin().startup(self.bus, self.server)
+        SanguinestiStaffPlugin().startup(self.bus, self.server)
+        self.player = SimpleNamespace(
+            combat=CombatState(), worn=[None] * 14, invs={}, hp=80,
+            stats={STAT_MAGIC: (99, 0)}, player_index=1, cur_x=3210, cur_z=3200, cur_level=0,
+            varps=Mock(get_varp=lambda key: 3 if key == 43 else 0, get_varbit=Mock(return_value=1)),
+        )
+        self.target = SimpleNamespace(
+            cur_x=3201, cur_z=3200, size=3, level=0, index=7,
+            hp=15, dead=False, spawn_generation=4,
+        )
+
+    def swing(self):
+        player = self.player
+        return magic_attack(self.server, self.equipment, player, player.combat, self.target, 100)
+
+    def test_full_seas_dispatches_before_autocast_and_preserves_the_other_copy(self):
+        player = self.player
+        player.worn[3] = (33323, 1)
+        backpack = _get_inv(player)
+        backpack[0] = (33323, 1)
+        self.assertEqual(_player_attack_mode(self.equipment, {}, player, player.combat, self.registry),
+                         ("magic", 9))
+        module = "content.items.powered_staff."
+        with (patch(module + "after_equipment_change"),
+              patch(module + "_play_player_anim"),
+              patch(module + "_send_player_spotanim"),
+              patch(module + "_synth_sound"),
+              patch(module + "_broadcast_proj_anim") as flight,
+              patch(module + "_send_npc_spotanim") as impact,
+              patch(module + "add_magic_defensive_xp")):
+            self.assertTrue(self.swing())
+        shot = flight.call_args.args[1]
+        self.assertEqual(
+            (shot.spotanim, shot.start_time, shot.end_time, shot.start_height, shot.end_height,
+             shot.angle, shot.progress, shot.source_index, shot.end_coord),
+            (1252, 51, 116, 92, 60, 16, 64, 0, (0, 3202, 3201)),
+        )
+        impact.assert_called_once_with(player, 7, 1253, height=92, delay=116)
+        self.manager.roll_staff_accuracy.assert_called_once_with(player, self.target, MagicAttackStyle.Longrange)
+        self.manager.roll_staff_max_hit.assert_called_once_with(player, self.target, 28)
+        self.assertEqual(self.manager.queue_magic_hit.call_args.args[-3:], (10, 116, 5))
+        self.assertEqual(player.worn[3], (33322, 1))
+        self.assertEqual(item_meta(player.worn[3]), {"trident-charges": 2499})
+        self.assertEqual(self.registry.get_magic(33323).charges_of(backpack[0]), 2500)
+
+    def test_sanguinesti_last_charge_procs_using_landed_damage(self):
+        player = self.player
+        player.worn[3] = item_stack(25731, 1, {"sanguinesti-staff-charges": 1})
+        module = "content.items.powered_staff."
+        sang = "content.items.sanguinesti_staff."
+        with (patch(module + "after_equipment_change") as refresh,
+              patch(module + "mes") as message,
+              patch(module + "_play_player_anim"),
+              patch(module + "_send_player_spotanim"),
+              patch(module + "_synth_sound"),
+              patch(module + "_broadcast_proj_anim"),
+              patch(module + "_send_npc_spotanim") as impact,
+              patch(module + "add_magic_defensive_xp"),
+              patch(sang + "random", return_value=0.1),
+              patch(sang + "_heal") as heal):
+            self.assertTrue(self.swing())
+            heal.assert_not_called()
+            queued = self.manager.queue_magic_hit.call_args
+            self.assertEqual(queued.args[-3:], (15, 116, 5))
+            queued.kwargs["on_land"](player, player.combat, self.target, 7, 105)
+            heal.assert_called_once_with(player, 3)
+            impact.assert_called_once_with(player, 7, 1542, height=92, delay=116)
+            refresh.assert_called_once()
+            self.assertEqual(player.worn[3], (25733, 1))
+            self.assertFalse(self.swing())
+            self.assertIn("no charges", message.call_args.args[1])
+            self.manager.queue_magic_hit.assert_called_once()
+
+    def test_seas_charge_and_refund_keep_coins_spent_and_preserve_metadata(self):
+        player = self.player
+        inv = _get_inv(player)
+        inv[:5] = [item_stack(33434, 1, {"custom": True}), (560, 3), (562, 2), (554, 17), (995, 21)]
+        event = EventBus.compose_key(33434, 560)
+        with (patch("content.items.trident.inv_send"), patch("content.items.trident.mes"),
+              patch("engine.game.inv._stackable_ids", return_value={560, 562, 554})):
+            self.assertTrue(self.bus.publish("held_u", event, session=player, first_slot=0, second_slot=1))
+            self.assertEqual(inv[0][0], 33322)
+            self.assertEqual(item_meta(inv[0]), {"custom": True, "trident-charges": 2})
+            self.assertEqual(inv[4], (995, 1))
+            self.assertTrue(self.bus.publish("held_op4", 33322, session=player, slot=0))
+        self.assertEqual(inv[0][0], 33434)
+        self.assertEqual(item_meta(inv[0]), {"custom": True})
+        self.assertEqual(sorted(item for item in inv if item and item[0] != 33434),
+                         [(554, 17), (560, 3), (562, 2), (995, 1)])
+
+    def test_sanguinesti_prompt_rechecks_slot_and_available_runes(self):
+        player = self.player
+        inv = _get_inv(player)
+        staff = (22481, 1)
+        inv[:2] = [staff, (565, 8)]
+        module = "content.items.sanguinesti_staff."
+        with (patch(module + "count_dialog") as prompt,
+              patch(module + "inv_send"), patch(module + "mes")):
+            self.assertTrue(self.bus.publish("held_op3", 22481, session=player, slot=0))
+            apply_charges = prompt.call_args.args[2]
+            inv[0] = (25733, 1)
+            apply_charges(4)
+            self.assertEqual(inv[1], (565, 8))
+            inv[0] = staff
+            self.assertTrue(self.bus.publish("held_op3", 22481, session=player, slot=0))
+            inv[1] = (565, 5)
+            prompt.call_args.args[2](9)
+        self.assertEqual(inv[0][0], 22323)
+        self.assertEqual(item_meta(inv[0]), {"sanguinesti-staff-charges": 2})
+        self.assertEqual(inv[1], (565, 1))

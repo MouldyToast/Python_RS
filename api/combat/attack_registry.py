@@ -129,6 +129,7 @@ class MagicWeapon(Weapon):
     """Handles CombatAttack.Staff (powered staves)."""
 
     owns_attack_delay = False
+    attack_range = None
 
 
 def _obj_id(obj):

@@ -170,7 +170,7 @@ def handle_attack_click(npc_combat, equipment, autocast_slot_to_child,
 
     # ── Determine attack mode and range ──
     mode, attack_range = _player_attack_mode(
-        equipment, autocast_slot_to_child, session, st)
+        equipment, autocast_slot_to_child, session, st, getattr(server, "weapon_registry", None))
 
     # ── Tell the interaction processor our range ──
     # Bare assignment, NOT set_ap_range: rsmod PvNCombatScript.
@@ -410,7 +410,7 @@ def handle_cast_click(npc_combat, session, info, tick=0, bus=None,
 # attack mode
 # ------------------------------------------------------------------
 
-def _player_attack_mode(equipment, autocast_slot_to_child, session, st):
+def _player_attack_mode(equipment, autocast_slot_to_child, session, st, weapon_registry=None):
     """('melee'|'ranged'|'magic', attack_range). Spell range is the
     strikes' param_2268 = 10. Ranged reach comes from the weapon's profile
     and selected style. Melee reach uses the exclusive rectangle."""
@@ -421,6 +421,10 @@ def _player_attack_mode(equipment, autocast_slot_to_child, session, st):
     wid = weapon[0] if weapon is not None else None
     if wid in ATLATL_DARTS and session.varps.get_varp(301):
         return ("magic", 1)
+    get_magic = getattr(weapon_registry, "get_magic", None)
+    staff = get_magic(weapon) if get_magic is not None else None
+    if staff is not None and staff.attack_range is not None:
+        return ("magic", staff.attack_range + (2 if session.varps.get_varp(43) & 3 == 3 else 0))
     if wid in zoryas_tome.TOME_IDS or wid in tumekens_shadow.WEAPON_IDS:
         powered_staff = zoryas_tome if wid in zoryas_tome.TOME_IDS else tumekens_shadow
         return ("magic", powered_staff.ATTACK_RANGE + (2 if session.varps.get_varp(43) & 3 == 3 else 0))
@@ -656,7 +660,11 @@ def magic_attack(server, equipment, session, st, npc, tick):
     or None when the attack layer is unavailable (caller stops combat;
     the legacy swing_magic fallback was retired at S4)."""
     weapon = session.worn[WEARPOS_RIGHTHAND]
-    if st.cast_spell is None and weapon and weapon[0] in zoryas_tome.TOME_IDS | tumekens_shadow.WEAPON_IDS:
+    weapon_registry = getattr(server, "weapon_registry", None)
+    get_magic = getattr(weapon_registry, "get_magic", None)
+    staff = get_magic(weapon) if get_magic is not None else None
+    if st.cast_spell is None and weapon and (
+            staff is not None or weapon[0] in zoryas_tome.TOME_IDS | tumekens_shadow.WEAPON_IDS):
         from api.combat.combat_scripts.combat_attack_resolver import get_attack_style
         from api.combat.combat_commons import MagicAttackStyle
         style = MagicAttackStyle.from_style(get_attack_style(session, equipment))

@@ -100,7 +100,7 @@ class TrainingDummyScript(PluginScript):
                     _player_attack_mode)
                 mode, _rng = _player_attack_mode(
                     self.equipment, cs.autocast_slot_to_child,
-                    session, st)
+                    session, st, getattr(self.server, "weapon_registry", None))
             except Exception:
                 logger.exception("dummy: mode detection failed — "
                                  "reporting melee")

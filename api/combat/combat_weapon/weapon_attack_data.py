@@ -989,3 +989,11 @@ WEAPON_ATTACK_DATA = {
     "zuriels_staff": ((414, 414, -1, 414), (2555, 2555, -1, 2555), 415, 5, "Staff", None, 0),
     "zuriels_staff_bh": ((414, 414, -1, 414), (2555, 2555, -1, 2555), 415, 5, "Staff", None, 0),
 }
+
+# Demonic variants added after the base table. They keep the powered-staff
+# combat tab and styles of the corresponding unornamented Trident.
+for _trident in (
+    "tots", "tots_charged", "tots_uncharged", "tots_i_charged", "tots_i_uncharged",
+    "toxic_tots_charged", "toxic_tots_uncharged", "toxic_tots_i_charged", "toxic_tots_i_uncharged",
+):
+    WEAPON_ATTACK_DATA[f"{_trident}_orn"] = WEAPON_ATTACK_DATA[_trident]
