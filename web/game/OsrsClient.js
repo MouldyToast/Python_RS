@@ -178,6 +178,7 @@ export class OsrsClient {
 
     setSceneryVars(vars) {
         this.varManager = VarManager.fromSceneryVars(vars);
+        this.worldMap?.setVars(vars);
     }
 
     setMinimapZoom(zoom) {

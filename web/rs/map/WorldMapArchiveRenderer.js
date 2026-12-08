@@ -316,10 +316,10 @@ export class WorldMapArchiveRenderer {
         }
         const width = scale * TILE_COUNT;
         const pixels = new Int32Array(width * width);
-        const region = this.loadGeography(source, data0, data1, geography);
-        if (data0) this.drawMapData0(pixels, width, region[0], scaleHandler, groundColors, area.backgroundColor);
-        else this.drawMapData1(pixels, width, region, scaleHandler, groundColors, area.backgroundColor);
-        return {pixels: this.convertRgbToRgba(pixels), width, height: width};
+        const {entries, icons} = this.loadGeography(source, data0, data1, geography);
+        if (data0) this.drawMapData0(pixels, width, entries[0], scaleHandler, groundColors, area.backgroundColor);
+        else this.drawMapData1(pixels, width, entries, scaleHandler, groundColors, area.backgroundColor);
+        return {pixels: this.convertRgbToRgba(pixels), width, height: width, icons};
     }
 
     loadGeography(source, data0, data1, geography) {
@@ -328,13 +328,16 @@ export class WorldMapArchiveRenderer {
         if (cached) {
             this.decodedRegions.delete(key);
             this.decodedRegions.set(key, cached);
-            return cached.entries;
+            return cached;
         }
         const entries = data0 ? [{...data0}] : data1.map(entry => ({...entry}));
         if (data0) decodeHeaderlessGeography(entries[0], geography);
         else decodeHeaderlessChunkRegion(entries, geography);
+        const icons = [];
         let bytes = 0;
         for (const data of entries) {
+            if (data.kind === 0) this.buildIcons(icons, data, 0, 0, 64, 64);
+            else this.buildIcons(icons, data, data.chunkX * 8, data.chunkY * 8, 8, 8);
             bytes += data.floorUnderlayIds.byteLength;
             for (const arrays of [data.floorOverlayIds, data.overlayShapes, data.overlayRotations]) {
                 for (const values of arrays) bytes += values.byteLength;
@@ -344,14 +347,70 @@ export class WorldMapArchiveRenderer {
                 for (const row of plane) if (row) bytes += 32 + row.length * 48;
             }
         }
-        this.decodedRegions.set(key, {entries, bytes});
+        const decoded = {entries, icons, bytes};
+        this.decodedRegions.set(key, decoded);
         this.decodedRegionBytes += bytes;
         for (const [id, region] of this.decodedRegions) {
             if (this.decodedRegions.size <= 16 && this.decodedRegionBytes <= 8 * 1024 * 1024) break;
             this.decodedRegions.delete(id);
             this.decodedRegionBytes -= region.bytes;
         }
-        return entries;
+        return decoded;
+    }
+
+    buildIcons(icons, data, startX, startY, width, height) {
+        for (let tileX = startX; tileX < startX + width; tileX++) {
+            tileLoop: for (let tileY = startY; tileY < startY + height; tileY++) {
+                const index = getTileIndex(tileX, tileY);
+                for (let plane = 0; plane < data.planes; plane++) {
+                    for (const decoration of data.decorations[plane][index] ?? []) {
+                        const elementId = this.resolveMapIconId(this.options.locTypeLoader.load(decoration.objectDefinitionId));
+                        if (elementId === -1) continue;
+                        const icon = this.createLocIcon(data, elementId, plane, tileX, tileY);
+                        if (icon) icons.push(icon);
+                        continue tileLoop;
+                    }
+                }
+            }
+        }
+    }
+
+    resolveMapIconId(locType) {
+        if (!locType) return -1;
+        if (!locType.transforms) return locType.mapFunctionId;
+        const {varManager, locTypeLoader} = this.options;
+        const transformed = varManager && locType.transform(varManager, locTypeLoader);
+        if (transformed && transformed.mapFunctionId !== -1) return transformed.mapFunctionId;
+        for (const transformId of locType.transforms) {
+            if (transformId === -1) continue;
+            const candidate = locTypeLoader.load(transformId);
+            if (candidate && candidate.mapFunctionId !== -1) return candidate.mapFunctionId;
+        }
+        return -1;
+    }
+
+    createLocIcon(data, elementId, plane, tileX, tileY) {
+        const metadata = this.options.mapElementTypeLoader?.load(elementId);
+        if (metadata?.worldMapVisible === false) return;
+        return {
+            localX: tileX & 63,
+            localY: tileY & 63,
+            elementId,
+            category: metadata?.category ?? -1,
+            spriteId: metadata?.spriteId ?? -1,
+            worldMapVisible: metadata?.worldMapVisible,
+            name: metadata?.name,
+            textColor: metadata?.textColor,
+            textSize: metadata?.textSize,
+            horizontalAlignment: metadata?.horizontalAlignment,
+            verticalAlignment: metadata?.verticalAlignment,
+            sourcePlane: plane + data.minPlane,
+            sourceX: data.regionXLow * 64 + tileX + (data.chunkXLow ?? 0) * 8,
+            sourceY: data.regionYLow * 64 + tileY + (data.chunkYLow ?? 0) * 8,
+            displayPlane: plane,
+            displayX: data.regionX * 64 + tileX,
+            displayY: data.regionY * 64 + tileY,
+        };
     }
 
     async loadMaterials() {
@@ -359,7 +418,8 @@ export class WorldMapArchiveRenderer {
         const [, { overlays, secondaryColors }, mapScenes] = await Promise.all([
             locTypeLoader.init(),
             floorMaterialsLoader.get(0),
-            loadMapScenes()
+            loadMapScenes(),
+            this.options.mapElementTypeLoader?.init(),
         ]);
         this.mapScenes = mapScenes ?? [];
         const palette = buildPalette(0.8, 0, 512);

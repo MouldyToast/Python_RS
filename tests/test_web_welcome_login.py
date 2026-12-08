@@ -307,7 +307,11 @@ class WelcomeLoginTests(unittest.TestCase):
             const map = window.testWidgetsOverlay().client.worldMap;
             const size = Math.ceil(map.worldMapState.getTargetZoomScale());
             const tile = map.imageCache.worldMapImageTiles.get(`0:50:50:0:${size}`);
-            return tile?.texture && tile.width === size * 64 && tile.height === size * 64;
+            if (!tile?.texture || tile.width !== size * 64 || tile.height !== size * 64) return false;
+            // Cache 2777 Lumbridge geography emits element 41 at 3205,3215.
+            const entries = map.worldMapState.tileIconsByAreaTile.get(0)?.values();
+            return [...(entries ?? [])].some(icons => icons.some(icon =>
+                icon.element === 41 && icon.spriteId === 1487 && icon.displayCoord === ((3205 << 14) | 3215)));
         }""", timeout=60000)
         self.assertTrue(any(action["uid"] == ((160 << 16) | 55) and action["op"] == 2
                             for action in trace["widgetPackets"]))

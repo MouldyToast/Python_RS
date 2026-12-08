@@ -1,5 +1,6 @@
 // World map lifecycle and projection adapted from TSPS 50f1ef12f.
 import { WorldMapState } from "../../rs/map/WorldMapArea.js";
+import { getWorldMapIcons } from "./WorldMapTileIcons.js";
 import { WorldMapImageCache } from "./WorldMapImageCache.js";
 import { WorldMapCompositeTextures } from "./WorldMapCompositeTexture.js";
 import { applyPendingWorldMapDrag, resetWorldMapDrag } from "./WorldMapInput.js";
@@ -13,7 +14,9 @@ export class WorldMapController {
         this.index = index;
         this.requestRender = requestRender;
         this.worldMapState = WorldMapState.empty();
-        if (worker) this.imageCache = new WorldMapImageCache(worker, requestRender);
+        this.worker = worker;
+        this.worldMapIconCache = new Map();
+        if (worker) this.imageCache = new WorldMapImageCache(worker, this);
         this.compositeTextures = new WorldMapCompositeTextures(index, requestRender);
     }
 
@@ -37,6 +40,14 @@ export class WorldMapController {
     cycle() {
         applyPendingWorldMapDrag(this, this.requestRender);
         if (this.worldMapState.cycle()) this.requestRender();
+    }
+
+    setVars(vars) {
+        this.worker?.setVars?.(vars)?.catch(error => console.warn("Could not update world map vars", error));
+    }
+
+    getWorldMapIcons(mapX, mapY, level) {
+        return getWorldMapIcons(this, mapX, mapY, level);
     }
 
     getWorldMapCompositeTexture(renderer) {

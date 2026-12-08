@@ -149,6 +149,7 @@ ASSETS = {
     "/widgets/components/TextRenderer.js": ("widgets/components/TextRenderer.js", "text/javascript; charset=utf-8"),
     "/widgets/gl/renderer.js": ("widgets/gl/renderer.js", "text/javascript; charset=utf-8"),
     "/widgets/gl/texture-cache.js": ("widgets/gl/texture-cache.js", "text/javascript; charset=utf-8"),
+    "/game/worldMap/WorldMapTileIcons.js": ("game/worldMap/WorldMapTileIcons.js", "text/javascript; charset=utf-8"),
     "/game/worldMap/WorldMapImageCache.js": ("game/worldMap/WorldMapImageCache.js", "text/javascript; charset=utf-8"),
     "/game/worldMap/WorldMapController.js": ("game/worldMap/WorldMapController.js", "text/javascript; charset=utf-8"),
     "/game/worldMap/WorldMapCompositeTexture.js": ("game/worldMap/WorldMapCompositeTexture.js", "text/javascript; charset=utf-8"),

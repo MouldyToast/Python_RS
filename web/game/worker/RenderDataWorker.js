@@ -360,6 +360,7 @@ export const renderDataWorker = {
         worldMapEpoch = epoch;
         worldMapTiles?.cancel(epoch);
     },
+    setVars(vars) { worldMapTiles?.setVars(vars); },
     async loadWorldMapTile(input) {
         const tile = await worldMapTiles?.load(input);
         return tile && {result: tile, transfer: [tile.pixels.buffer]};
@@ -623,6 +624,7 @@ if (typeof self !== "undefined") self.onmessage = async ({data: {id, operation, 
                 break;
             case "setNpcInstances": renderDataWorker.setNpcInstances(payload); break;
             case "cancelWorldMapTiles": renderDataWorker.cancelWorldMapTiles(payload); break;
+            case "setVars": renderDataWorker.setVars(payload); break;
             case "loadWorldMapTile": reply = await renderDataWorker.loadWorldMapTile(payload); break;
             case "loadNpcPose": reply = await renderDataWorker.loadNpcPose(payload); break;
             case "load": {

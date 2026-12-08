@@ -34,9 +34,9 @@ export function getWorldMapRetainedSquares(bounds, displayX, displayY, width, he
 }
 
 export class WorldMapImageCache {
-    constructor(worker, scheduleRepaint) {
+    constructor(worker, worldMap) {
         this.worker = worker;
-        this.scheduleRepaint = scheduleRepaint;
+        this.worldMap = worldMap;
         this.worldMapImageTiles = new Map();
         this.pending = new Set();
         this.failed = new Map();
@@ -56,6 +56,8 @@ export class WorldMapImageCache {
     clearWorldMapImages() {
         this.cancelLoads();
         for (const key of this.worldMapImageTiles.keys()) this.evict(key);
+        this.worldMap.worldMapState.clearTileIcons();
+        this.worldMap.worldMapIconCache.clear();
     }
 
     findBestCachedImageId(areaId, {mapX, mapY, level}, scale) {
@@ -141,12 +143,16 @@ export class WorldMapImageCache {
         this.failed.delete(key);
         void this.worker.loadWorldMapTile({area: {id: area.id, backgroundColor: area.backgroundColor}, mapX, mapY,
             pixelsPerTile: size}).then(tile => {
-            if (epoch !== this.epoch) return;
+            const state = this.worldMap.worldMapState;
+            if (epoch !== this.epoch || state.currentArea?.id !== area.id) return;
             if (tile) {
                 const now = performance.now();
-                const bytes = tile.pixels.byteLength;
-                this.worldMapImageTiles.set(key, {...tile, size, bytes, access: now, drawnAt: -Infinity});
+                const {icons, ...raster} = tile;
+                const bytes = raster.pixels.byteLength;
+                this.worldMapImageTiles.set(key, {...raster, size, bytes, access: now, drawnAt: -Infinity});
                 this.bytes += bytes;
+                state.setTileIcons(mapX, mapY, level, icons ?? []);
+                this.worldMap.worldMapIconCache.delete(`${area.id}:${mapX}:${mapY}:${level}`);
                 this.prune();
             } else this.rememberFailed(key);
         }).catch(error => {
@@ -156,7 +162,7 @@ export class WorldMapImageCache {
         }).finally(() => {
             if (epoch !== this.epoch) return;
             this.pending.delete(key);
-            this.scheduleRepaint();
+            this.worldMap.requestRender();
         });
         return true;
     }
@@ -181,5 +187,12 @@ export class WorldMapImageCache {
         if (tile.texture) tile.gl.deleteTexture(tile.texture);
         this.bytes -= tile.bytes;
         this.worldMapImageTiles.delete(key);
+        const squareKey = key.slice(0, key.lastIndexOf(":"));
+        for (let size = 1; size <= 8; size++) {
+            if (this.worldMapImageTiles.has(`${squareKey}:${size}`)) return;
+        }
+        const [areaId, mapX, mapY, level] = squareKey.split(":").map(Number);
+        this.worldMap.worldMapState.removeTileIcons(mapX, mapY, level, areaId);
+        this.worldMap.worldMapIconCache.delete(squareKey);
     }
 }

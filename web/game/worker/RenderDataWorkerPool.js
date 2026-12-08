@@ -91,6 +91,10 @@ export class RenderDataWorkerPool {
         return this.runAll(worker => worker.request("initCache", {cache, npcInstances, transparentTextureIds, configGroups, worldMapEpoch}));
     }
 
+    setVars(vars) {
+        if (!this.disposed) return this.workers[0].worker.request("setVars", vars);
+    }
+
     async loadWorldMapTile(input) {
         if (this.disposed) return;
         const epoch = this.worldMapEpoch;

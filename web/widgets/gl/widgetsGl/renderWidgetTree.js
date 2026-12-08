@@ -1,6 +1,5 @@
 import { getWorldMapRetainedSquares } from "../../../game/worldMap/WorldMapImageCache.js";
-import { getWorldMapFlashTexture } from "./worldMapLabels.js";
-import { unpackWorldMapCoord } from "../../../rs/map/WorldMapArea.js";
+import { drawWorldMapLabelGL, getWorldMapFlashTexture } from "./worldMapLabels.js";
 // IF3 draw order, clipping and supported draw types adapted from TSPS.
 import { drawWrappedTextGL } from "../../components/TextRenderer.js";
 
@@ -133,33 +132,33 @@ export function renderWidgetTreeGL(renderer, root, options) {
     if (drag) draw(drag.widget, drag.x - drag.widget.x, drag.y - drag.widget.y, options.clip, true);
 }
 
-function drawWorldMapIcons(worldMap, renderer, textures, x, y, width, height, scale) {
+function drawWorldMapIcons(worldMap, renderer, textures, squares, projectX, projectY, scale) {
     const state = worldMap.worldMapState;
     if (!state.elementsEnabled) return;
-    const left = state.displayX - width / (2 * scale), right = state.displayX + width / (2 * scale);
-    const bottom = state.displayY - height / (2 * scale), top = state.displayY + height / (2 * scale);
-    const plane = state.currentArea.origin.plane;
-    for (let mx = Math.floor(left / 64); mx <= Math.floor(right / 64); mx++) {
-        for (let my = Math.floor(bottom / 64); my <= Math.floor(top / 64); my++) {
-            for (const icon of state.getIconsForTile(mx, my, plane)) {
-                const element = worldMap.mapElementTypeLoader?.load(icon.element);
-                if (!element?.worldMapVisible || !state.isCategoryEnabled(element.category) ||
-                    !state.isElementEnabled(icon.element)) continue;
-                const point = unpackWorldMapCoord(state.getIconDisplayCoord(icon));
-                const px = x + width / 2 + (point.x + 0.5 - state.displayX) * scale;
-                const py = y + height / 2 - (point.y + 0.5 - state.displayY) * scale;
-                if (state.shouldFlashIcon(icon)) {
-                    const flash = getWorldMapFlashTexture(renderer);
-                    if (flash) renderer.drawQuad(flash, px - 15, py - 15, 30, 30);
-                }
-                const sprite = textures.getWidgetSpriteById(element.spriteId);
-                if (!sprite) continue;
-                const offsetX = [sprite.width / 2, 0, sprite.width][element.horizontalAlignment];
-                const offsetY = [sprite.height / 2, sprite.height, 0][element.verticalAlignment];
+    const labels = [];
+    for (const {mapX, mapY, level} of squares) {
+        for (const icon of worldMap.getWorldMapIcons(mapX, mapY, level)) {
+            const {elementId, category, spriteId} = icon;
+            if (icon.worldMapVisible === false || !state.isElementEnabled(elementId) ||
+                (category >= 0 && !state.isCategoryEnabled(category))) continue;
+            const px = projectX(icon.displayX + 0.5), py = projectY(icon.displayY + 0.5);
+            if (state.shouldFlashIcon({element: elementId, category})) {
+                const flash = getWorldMapFlashTexture(renderer);
+                if (flash) renderer.drawQuad(flash, px - 15, py - 15, 30, 30);
+            }
+            const sprite = textures.getWidgetSpriteById(spriteId);
+            if (sprite) {
+                const offsetX = [sprite.width / 2, 0, sprite.width][icon.horizontalAlignment ?? 0];
+                const offsetY = [sprite.height / 2, sprite.height, 0][icon.verticalAlignment ?? 0];
                 renderer.drawQuad(sprite.texture, px - offsetX, py - offsetY, sprite.width, sprite.height);
+            }
+            const textSize = icon.textSize ?? 0;
+            if (icon.name && scale >= (textSize === 0 ? 3 : textSize === 1 ? 2 : 0)) {
+                labels.push({icon, px, py});
             }
         }
     }
+    for (const {icon, px, py} of labels) drawWorldMapLabelGL(renderer, textures, icon, px, py);
 }
 
 function drawWorldMap(worldMap, renderer, textures, widget, x, y) {
@@ -185,8 +184,8 @@ function drawWorldMap(worldMap, renderer, textures, widget, x, y) {
         const retained = imageCache && getWorldMapRetainedSquares(bounds, displayX, displayY, width, height, targetScale, level);
         const pendingLimit = imageCache?.retainWorldMapImageTiles(area, retained, scale, targetScale);
         if (texture) renderer.drawQuad(texture, projectX(minX), projectY(maxY + 1), spanX * scale, spanY * scale);
+        const visible = getWorldMapRetainedSquares(bounds, displayX, displayY, width, height, scale, level, 64);
         if (imageCache) {
-            const visible = getWorldMapRetainedSquares(bounds, displayX, displayY, width, height, scale, level, 64);
             const farthest = visible.at(-1)?.distance ?? 0;
             for (const square of visible) {
                 const tile = imageCache.getWorldMapImageSource(area, square, scale, farthest - square.distance);
@@ -202,7 +201,7 @@ function drawWorldMap(worldMap, renderer, textures, widget, x, y) {
             }
             if (targetScale === scale) imageCache.prefetchWorldMapImageTiles(area, visible, scale, pendingLimit);
         }
-        drawWorldMapIcons(worldMap, renderer, textures, x, y, width, height, scale);
+        drawWorldMapIcons(worldMap, renderer, textures, visible, projectX, projectY, scale);
         return;
     }
 
