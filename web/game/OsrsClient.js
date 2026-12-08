@@ -37,7 +37,7 @@ import { WidgetLoader } from "../widgets/WidgetLoader.js";
 import { WidgetManager } from "../widgets/WidgetManager.js";
 import { Cs2Vm } from "../rs/cs2/Cs2Vm.js";
 import { VarManager } from "../rs/config/vartype/VarManager.js";
-import { escapeLeavesSidePanel } from "./widgets/input/widgetKeyboardInput.js";
+import { escapeLeavesSidePanel, prepareWidgetKeyListeners } from "./widgets/input/widgetKeyboardInput.js";
 import { WidgetTransmitProcessor } from "./widgets/WidgetTransmitProcessor.js";
 import { BitmapFont, decodeFontMetrics } from "../rs/font/BitmapFont.js";
 import { getLevelForXp, SkillId } from "../rs/skill/skills.js";
@@ -418,6 +418,7 @@ export class OsrsClient {
             await manager.triggerOnResize(root);
             if (payload.groupId === RESIZABLE_GAMEFRAME_GROUP_ID) await this.runClientScript(SHIFT_CLICK_SETUP_SCRIPT, []);
             await this.widgetTransmitProcessor.triggerInitialVarTransmitForGroup(payload.groupId);
+            await prepareWidgetKeyListeners(root, this.clientScripts).catch(() => {});
             if (root === manager.root) {
                 this.onWidgetRootChanged?.(payload.groupId);
                 if (payload.groupId === WELCOME_SCREEN_GROUP_ID) this.startClientTickLoop();
@@ -501,6 +502,7 @@ export class OsrsClient {
         const group = await manager.openSubInterface(payload.targetUid, payload.groupId, payload.mode);
         if (!group) return;
         await this.widgetTransmitProcessor.triggerInitialVarTransmitForGroup(group.groupId);
+        await prepareWidgetKeyListeners(group, this.clientScripts).catch(() => {});
         if (manager.groups.get(group.groupId) === group) this.startClientTickLoop();
     }
 

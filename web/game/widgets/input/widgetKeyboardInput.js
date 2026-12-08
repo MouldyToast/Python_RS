@@ -11,6 +11,17 @@ export function hasOpenModal(manager) {
     return [...manager.interfaceParents.values()].some(parent => parent.type === 0 || parent.type === 3);
 }
 
+export async function prepareWidgetKeyListeners(group, loader, ids) {
+    const scripts = group.keyScripts ??= new Map();
+    const listeners = ids ?? [...group.widgets.values()].map(widget => widget.onKey?.[0]);
+    const missing = [...new Set(listeners.filter(id => id > 0 && !scripts.has(id)))];
+    if (!missing.length) return scripts;
+    // The browser's cache reads are asynchronous. Keep the resolved CS2
+    // dependencies with the widget group so a key can run without cache I/O.
+    for (const [id, script] of await loader.loadScriptTree(missing)) scripts.set(id, script);
+    return scripts;
+}
+
 // The manager's mounted groups exclude interfaces loaded solely for CS2 lookup.
 export async function processWidgetKeyboardInput(client, keyEvents) {
     const manager = client.widgetManager;
@@ -29,8 +40,17 @@ export async function processWidgetKeyboardInput(client, keyEvents) {
     }
     for (const keyEvent of keyEvents) {
         for (const widget of widgets.values()) {
-            if (manager.getWidgetByUid(widget.uid) !== widget || !widget.onKey) continue;
-            await client.runWidgetListener(widget, widget.onKey, keyEvent, undefined, "onKey");
+            const group = manager.groups.get(widget.groupId);
+            const listener = widget.onKey;
+            if (group?.widgets.get(widget.uid) !== widget || !(listener?.[0] > 0)) continue;
+            let scripts = group.keyScripts;
+            if (!scripts?.has(listener[0])) {
+                scripts = await prepareWidgetKeyListeners(group, client.clientScripts, [listener[0]]).catch(() => undefined);
+                if (manager.groups.get(widget.groupId) !== group || group.widgets.get(widget.uid) !== widget ||
+                    widget.onKey !== listener) continue;
+            }
+            const result = client.runWidgetListener(widget, listener, keyEvent, scripts, "onKey");
+            if (result instanceof Promise) await result;
         }
     }
 }

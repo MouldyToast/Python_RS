@@ -86,8 +86,20 @@ assert.equal(vm.popInt(), latest);
                     const input = (key, keyCode) => processWidgetKeyboardInput(client,
                         inputManager.keyDown(new KeyboardEvent("keydown", {key, keyCode, cancelable: true})));
                     client.cs2Vm.varManager.setVarbit(8119, 1);
+                    const loadTree = client.clientScripts.loadScriptTree.bind(client.clientScripts);
+                    const keyScripts = new Set([...manager.groups.values()].flatMap(group =>
+                        [...group.widgets.values()].map(widget => widget.onKey?.[0]).filter(id => id > 0)));
+                    let typingScriptRequests = 0;
+                    client.clientScripts.loadScriptTree = ids => {
+                        if (ids.some(id => keyScripts.has(id))) typingScriptRequests++;
+                        return loadTree(ids);
+                    };
+                    // A mounted key handler keeps its dependencies even if
+                    // unrelated scripts fill the loader's 128-entry cache.
+                    client.clientScripts.scripts.entries.clear();
                     for (const ch of "pattern1z:wave:hello X") await input(ch, ch.toUpperCase().charCodeAt(0));
                     await input("Backspace", 8);
+                    const keyScriptRequests = typingScriptRequests;
                     const draft = client.cs2Vm.varManager.getVarcString(335);
                     await input("Enter", 13);
                     for (const command of ['::msg "a command"', "::bank"]) {
@@ -106,7 +118,7 @@ assert.equal(vm.popInt(), latest);
                     cycle++;
                     await client.widgetTransmitProcessor.processWidgetTimers();
                     return {
-                        gameTabOnOp,
+                        gameTabOnOp, keyScriptRequests,
                         pmUsesLookup,
                         chatTransmit: chatbox.onChatTransmit,
                         friendTransmit: chatbox.onFriendTransmit,
@@ -121,7 +133,7 @@ assert.equal(vm.popInt(), latest);
                     };
                 }""")
                 self.assertEqual(result, {
-                    "gameTabOnOp": [175, -2147483644, 1], "pmUsesLookup": True,
+                    "gameTabOnOp": [175, -2147483644, 1], "pmUsesLookup": True, "keyScriptRequests": 0,
                     "chatTransmit": [663], "friendTransmit": [663], "clanTransmit": True,
                     "examineFont": 495, "publicLine": True, "pmMounted": 163,
                     "normalizedLine": True, "draft": "pattern1z:wave:hello ", "draftAfterSend": "",
