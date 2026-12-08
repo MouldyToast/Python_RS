@@ -174,23 +174,31 @@ def consume_ammo(session, npc, wearpos, *, equip_ctx=None):
                                          npc.cur_x, npc.cur_z)
 
 
-def spend_quiver_shot(session, npc, wearpos, landing_tick=None):
+def spend_quiver_shot(session, npc, wearpos, landing_tick=None, *, amount=1):
     """CombatFactory.decrementAmmo for registered quiver-fed shots."""
     from api.player_output.output import _send_inv
 
-    roll = random.randrange(100)
-    if roll >= 100 - avas_recovery(session.worn[1], session.worn[4]):
-        return
+    recovery = avas_recovery(session.worn[1], session.worn[4])
     item = session.worn[wearpos]
-    obj_id, count = item
+    obj_id, count = item[:2]
+    paid = dropped = 0
+    for _ in range(min(amount, count)):
+        roll = random.randrange(100)
+        if roll < 100 - recovery:
+            paid += 1
+            dropped += roll >= 20
+    if not paid:
+        return
+
     meta = item_meta(item)
-    session.worn[wearpos] = item_stack(obj_id, count - 1, meta) if count > 1 else None
+    remaining = count - paid
+    session.worn[wearpos] = item_stack(obj_id, remaining, meta) if remaining else None
     _send_inv(session, INV_WORN, session.worn)
-    if roll >= 20:
+    if dropped:
         ground = get_ground_objs()
         if landing_tick is None:
-            ground.spawn_and_send(session, obj_id, 1, npc.cur_x, npc.cur_z,
+            ground.spawn_and_send(session, obj_id, dropped, npc.cur_x, npc.cur_z,
                                   level=npc.level, receiver=session.username, meta=meta)
         else:
-            ground.schedule_drop(landing_tick, session.username, obj_id,
-                                 npc.cur_x, npc.cur_z, npc.level, meta)
+            ground.schedule_drop(landing_tick, session.username, obj_id, npc.cur_x, npc.cur_z,
+                                 npc.level, meta, count=dropped)

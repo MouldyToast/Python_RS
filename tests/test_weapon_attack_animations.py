@@ -674,3 +674,64 @@ class WeaponAttackAnimationTests(unittest.TestCase):
         self.assertEqual(_player_block_anim(self.equipment, session), 4177)
         session.worn[5] = (1187, 1)
         self.assertEqual(_player_block_anim(self.equipment, session), 424)
+
+    def test_dark_bow_and_ballista_use_profile_flights_and_pay_after_hits(self):
+        path = "api.combat.combat_scripts.combat_pvn."
+        for weapon, ammo, count, launch_id, synth_id, expected in (
+            (11235, 882, 2, 1104, 2700,
+             [(10, 163, 146, 41, 81, 16, 64, 3), (10, 192, 124, 41, 125, 16, 64, 5)]),
+            (12765, 882, 1, 19, 3734, [(10, 163, 146, 41, 81, 16, 64, 3)]),
+            (19481, 19486, 1, None, 2695, [(1301, 155, 177, 42, 65, 14, 120, 4)]),
+        ):
+            with self.subTest(weapon=weapon, count=count):
+                state = CombatState()
+                session = SimpleNamespace(
+                    worn=[None] * 14, username="Archer", player_index=5,
+                    cur_x=3210, cur_z=3200, cur_level=0,
+                    varps=SimpleNamespace(get_varp=lambda _: 0),
+                )
+                session.worn[WEARPOS_RIGHTHAND] = (weapon, 1)
+                session.worn[WEARPOS_QUIVER] = (ammo, count)
+                npc = SimpleNamespace(
+                    cur_x=3201, cur_z=3200, level=0, size=3, index=7, type_id=1,
+                    name="Target", hp=100, retaliate_queue=[], last_combat=0, spawn_generation=1,
+                )
+                npc_combat = Mock()
+                npc_combat.get.return_value.block_anim = 0
+                npc_combat._pvn_ranged_max_hit.get_max_hit.return_value = 10
+
+                def check_roll(*args, **kwargs):
+                    self.assertEqual(session.worn[WEARPOS_QUIVER], (ammo, count))
+                    return True
+
+                npc_combat._pvn_ranged_accuracy.roll_ranged_accuracy.side_effect = check_roll
+                ground = GroundObjRegistry()
+                with (
+                    patch(path + "_broadcast_proj_anim") as broadcast,
+                    patch(path + "_send_player_spotanim") as graphic,
+                    patch(path + "_synth_sound") as sound,
+                    patch(path + "_play_player_anim"),
+                    patch(path + "_play_npc_anim"),
+                    patch(path + "add_ranged_xp"),
+                    patch("api.player_output.output._send_inv"),
+                    patch("api.combat.combat_manager.ranged_ammo.get_ground_objs", return_value=ground),
+                    patch("api.combat.combat_manager.ranged_ammo.random.randrange", return_value=20),
+                ):
+                    self.assertTrue(swing_ranged(self.equipment, npc_combat, session, state, npc, 100))
+                self.assertEqual(npc_combat._pvn_ranged_accuracy.roll_ranged_accuracy.call_count, len(expected))
+                self.assertIsNone(session.worn[WEARPOS_QUIVER])
+                sound.assert_called_once_with(session, synth_id)
+                if launch_id is None:
+                    graphic.assert_not_called()
+                else:
+                    graphic.assert_called_once_with(session, launch_id, height=100, delay=0)
+                self.assertEqual(len(broadcast.call_args_list), len(expected))
+                self.assertEqual(len(state.pending_hits), len(expected))
+                for call, hit, fields in zip(broadcast.call_args_list, state.pending_hits, expected):
+                    shot = call.args[1]
+                    self.assertEqual((shot.spotanim, shot.start_height, shot.end_height, shot.start_time,
+                                      shot.end_time, shot.angle, shot.progress, hit.delay), fields)
+                    self.assertEqual((shot.source_index, shot.target_index), (0, 8))
+                    self.assertEqual((shot.start_coord, shot.end_coord), ((0, 3210, 3200), (0, 3202, 3201)))
+                drop, = ground._scheduled_drops
+                self.assertEqual((drop.count, drop.spawn_tick), (count, 100 + expected[-1][-1]))

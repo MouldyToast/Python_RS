@@ -46,6 +46,7 @@ ITEM_ATTACK_SPEEDS = {
 _RANGED_PROFILES = {
     "SHORTBOW": ("standard", 2702),
     "LONGBOW": ("standard", 2700),
+    "DARK_BOW": ("standard", 2700),
     "CROSSBOW": ("heavy", 2695),
     "KARILS_CROSSBOW": ("heavy", 2695),
     "BALLISTA": ("heavy", 2695),
@@ -97,13 +98,32 @@ class RangedShotProfile:
     hit_distance_offset: int = 3
     hit_divisor: int = 6
     landing_offset: int | None = None
+    speed: int | None = None
 
     def hit_delay(self, distance):
         return self.hit_base + (self.hit_distance_offset + distance) // self.hit_divisor
 
+    def projectile_end(self, distance, landing_ticks):
+        if self.landing_offset is not None:
+            return self.landing_offset + 30 * landing_ticks
+        projectile = self.projectile
+        if projectile.step_multiplier is not None:
+            return projectile.delay + projectile.length_adjustment + projectile.step_multiplier * distance
+        return self.speed if self.speed is not None else projectile.delay + 1
+
 
 _SHORTBOW_SHOT = RangedShotProfile(PROJ_ARROW._replace(angle=16, progress=64), 100)
 _CROSSBOW_SHOT = RangedShotProfile(PROJ_BOLT, 96)
+_DARK_BOW_SECOND_SHOT = RangedShotProfile(
+    ProjAnimType(start_height=192, end_height=124, delay=41, angle=16,
+                length_adjustment=14, progress=64, step_multiplier=10),
+    100, hit_distance_offset=2, hit_divisor=3,
+)
+_BALLISTA_SHOT = RangedShotProfile(
+    ProjAnimType(start_height=155, end_height=177, delay=42, angle=14,
+                length_adjustment=2, progress=120, step_multiplier=3),
+    100, hit_base=2, hit_distance_offset=1,
+)
 _THROWN_PROJECTILE = PROJ_THROWN._replace(angle=16, progress=64)
 _DART_SHOT = RangedShotProfile(_THROWN_PROJECTILE._replace(start_height=142), 100,
                                hit_distance_offset=0)
@@ -132,5 +152,32 @@ _ITEM_SHOTS = {
 }
 
 
-def registered_shot_profile(item_id, projectile_type):
-    return _ITEM_SHOTS.get(item_id, _REGISTERED_SHOTS[projectile_type])
+@dataclass(frozen=True)
+class RangedWeaponProfile:
+    shots: tuple[RangedShotProfile, ...]
+    ammo_required: int = 1
+    double_start_graphic: bool = False
+    single_fire_sound: int | None = None
+
+
+_INTERFACE_SHOTS = {
+    "SHORTBOW": RangedWeaponProfile((_SHORTBOW_SHOT,)),
+    "LONGBOW": RangedWeaponProfile((_SHORTBOW_SHOT,)),
+    "CROSSBOW": RangedWeaponProfile((_CROSSBOW_SHOT,)),
+    "DARK_BOW": RangedWeaponProfile(
+        (_SHORTBOW_SHOT, _DARK_BOW_SECOND_SHOT), ammo_required=2,
+        double_start_graphic=True, single_fire_sound=3734,
+    ),
+    "BALLISTA": RangedWeaponProfile((_BALLISTA_SHOT,)),
+}
+
+
+def ranged_profile(item_id, interface, projectile_type=None):
+    item_profile = _ITEM_SHOTS.get(item_id)
+    if item_profile is not None:
+        return RangedWeaponProfile((item_profile,))
+    profile = _INTERFACE_SHOTS.get(interface)
+    if profile is not None:
+        return profile
+    registered = _REGISTERED_SHOTS.get(projectile_type)
+    return RangedWeaponProfile((registered,)) if registered is not None else None

@@ -12,6 +12,7 @@ from content.items.tonalztics_of_ralos import RALOS_IDS
 class Ammunition:
     projectile_id: int
     launch_graphic: int | None = None
+    double_launch_graphic: int | None = None
 
 
 @dataclass(frozen=True)
@@ -54,22 +55,31 @@ CROSSBOW_WEAPONS = {
                     RangedWeapon(_DRAGON_CROSSBOW_BOLTS, "bolt")),
 }
 
+_JAVELINS = {
+    **{825 + i: Ammunition(200 + i) for i in range(6)},
+    21318: Ammunition(1386),
+    19484: Ammunition(1301),
+}
+
+
 AMMUNITION = {
-    78: Ammunition(16, 25),  # Ice arrow
-    882: Ammunition(10, 19),
-    884: Ammunition(9, 18),
-    886: Ammunition(11, 20),
-    888: Ammunition(12, 21),
-    890: Ammunition(13, 22),
-    892: Ammunition(15, 24),
-    4160: Ammunition(326, 325),  # Broad arrows
-    11212: Ammunition(1120, 1116),
+    **_JAVELINS,
+    33801: Ammunition(3806),  # Silvthrill javelin
+    78: Ammunition(16, 25, 1110),  # Ice arrow
+    882: Ammunition(10, 19, 1104),
+    884: Ammunition(9, 18, 1105),
+    886: Ammunition(11, 20, 1106),
+    888: Ammunition(12, 21, 1107),
+    890: Ammunition(13, 22, 1108),
+    892: Ammunition(15, 24, 1109),
+    4160: Ammunition(326, 325, 1112),  # Broad arrows
+    11212: Ammunition(1120, 1116, 1111),
     21326: Ammunition(1384, 1385),
     25849: DART_AMMUNITION[25849],
     28773: Ammunition(41, 48),      # Sage's axe
     28872: Ammunition(27),  # Sunlight antler bolts
     28878: Ammunition(27),  # Moonlight antler bolts
-    33595: Ammunition(1120, 1116),  # Seeking dragon arrow
+    33595: Ammunition(1120, 1116, 1111),  # Seeking dragon arrow
     33716: Ammunition(3987, 3989),  # Blisterwood stake
     **{bow: Ammunition(*graphics) for bow, graphics in BOW_OF_FAERDHINEN_ARROWS.items()},
     **dict.fromkeys(ATLATL_DARTS.values(), Ammunition(2795)),
@@ -94,6 +104,9 @@ _AMMUNITION_ALIASES = {
 _AMETHYST_DARTS = (25849, 25851, 25855, 25857)
 _AMMUNITION_ALIASES.update(dict.fromkeys(_AMETHYST_DARTS[1:], 25849))
 _AMMUNITION_ALIASES.update({
+    **{variant + i: 825 + i for variant in (831, 5642, 5648) for i in range(6)},
+    **dict.fromkeys((21320, 21322, 21324), 21318),
+    **dict.fromkeys((19486, 19488, 19490), 19484),
     **dict.fromkeys((878, 6061, 6062), 877),
     **dict.fromkeys((9286, 9293, 9300), 9139),
     **dict.fromkeys((9287, 9294, 9301), 9140),
@@ -119,6 +132,9 @@ _YEW_ARROWS = _MAPLE_ARROWS | {892, 78}
 _MAGIC_ARROWS = _YEW_ARROWS | {4160, 21326}
 _DRAGON_ARROWS = _MAGIC_ARROWS | {11212, 33595}
 
+DARK_BOW_WEAPONS = frozenset({11235, 12765, 12766, 12767, 12768, 20408, 27853, 29599, 29611})
+BALLISTA_WEAPONS = frozenset({19478, 19481, 23630, 26712, 27188, 33800})
+
 SCORCHING_BOW = 29591
 
 # TSPS also lists 31584, which is a non-wearable placeholder in cache 2777.
@@ -128,6 +144,10 @@ ROSEWOOD_BLOWPIPE = 31583
 # Echo Venator's two forms alias the matching Venator forms in its plugin.
 RANGED_WEAPONS = {
     **CROSSBOW_WEAPONS,
+    **dict.fromkeys(DARK_BOW_WEAPONS, RangedWeapon(_DRAGON_ARROWS - {4160}, "arrow")),
+    # The legacy special still uses the bolt preset. Normal flights use the Ballista interface.
+    **dict.fromkeys(BALLISTA_WEAPONS - {33800}, RangedWeapon(frozenset(_JAVELINS), "bolt")),
+    33800: RangedWeapon(frozenset({33801}), "bolt"),
     20401: RangedWeapon(_YEW_ARROWS, "arrow"),
     20403: RangedWeapon(_MAPLE_ARROWS, "arrow"),
     20558: RangedWeapon(_MAGIC_ARROWS, "arrow"),

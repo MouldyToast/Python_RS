@@ -150,9 +150,9 @@ class GroundObjRegistry:
                         f"({x_min},{z_min})..({x_max},{z_max})")
         return removed
 
-    def schedule_drop(self, tick, receiver, obj_id, x, z, level, meta):
+    def schedule_drop(self, tick, receiver, obj_id, x, z, level, meta, *, count=1):
         self._scheduled_drops.append(GroundObj(
-            obj_id, 1, x, z, level=level, receiver=receiver, spawn_tick=tick, meta=meta))
+            obj_id, count, x, z, level=level, receiver=receiver, spawn_tick=tick, meta=meta))
 
     def tick(self, current_tick, active=()):
         """Publish due drops and expire items past their despawn_tick. Called once per game

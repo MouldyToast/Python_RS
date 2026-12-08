@@ -246,7 +246,7 @@ def _send_proj_anim(session, travel_spot, cfg, end_time,
     _broadcast_proj_anim(session, projectile)
 
 
-def _broadcast_proj_anim(session, projectile):
+def _broadcast_proj_anim(session, projectile, *, target=None):
     """Broadcast PROJANIM_SPECIFIC_V4 to observers of the launch tile."""
     from net.packet_framing import JagBuf
     from net.protocol_defs_r243 import ServerProt
@@ -267,7 +267,12 @@ def _broadcast_proj_anim(session, projectile):
     # Visibility uses the acting session's plane.
     _, src_x, src_z = projectile.start_coord
     observers = _observers_of(src_x, src_z, session.cur_level)
-    for observer in observers or (session,):
+    recipients = observers or (session,)
+    if target is not None:
+        from engine.game.projectile import visible_to
+
+        recipients = (observer for observer in recipients if visible_to(observer, projectile, target))
+    for observer in recipients:
         _send(observer, ServerProt.PROJANIM_SPECIFIC_V4, payload,
               f"PROJANIM(spot {projectile.spotanim})")
 

@@ -65,9 +65,13 @@ from api.combat.combat_manager.ranged_ammo import check_ammo, consume_ammo, spen
 from api.combat.ranged.blowpipe import BlowpipeState, DARTS, PIPES, spend_shot
 from api.combat.ranged.crystal_bow import BOW_OF_FAERDHINEN
 from api.combat.ranged.ranged_data import (
-    CROSSBOW_WEAPONS, DART_AMMUNITION, RANGED_WEAPONS, SCORCHING_BOW,
+    BALLISTA_WEAPONS, CROSSBOW_WEAPONS, DARK_BOW_WEAPONS, DART_AMMUNITION,
+    RANGED_WEAPONS, SCORCHING_BOW,
 )
-from api.combat.weapon_profile import bolt_effect_chance_multiplier, registered_shot_profile
+from api.combat.method.impl.ranged_combat_method import (
+    edge_distance, ranged_launches, start_graphic,
+)
+from api.combat.weapon_profile import bolt_effect_chance_multiplier, ranged_profile
 from content.combat.enchanted_bolts import roll_bolt_effect
 from content.items.eclipse_atlatl import ATLATL_DARTS, impact_effect as atlatl_impact
 from content.items import blade_of_saeldor, bow_of_faerdhinen
@@ -97,8 +101,7 @@ from api.combat.combat_scripts.spells_fx_data import (
     MSG_LOW_MAGIC, SPELL_ATTACK_RANGE,
 )
 from engine.game.proj_types import (
-    ProjAnim,
-    PROJ_BY_NAME, SPOT_LAUNCH_HEIGHT, proj_end_time, proj_hit_delay,
+    PROJ_BY_NAME, SPOT_LAUNCH_HEIGHT,
 )
 from api.combat.attack_manager import (
     MAGIC_SPELL_ATTACK_RATE, MAGIC_STAFF_ATTACK_RATE,
@@ -736,17 +739,7 @@ def _mes(session, text):
 
 def swing_ranged(equipment, npc_combat, session, st, npc, tick, *, equip_ctx=None,
                  pipe_special=False, rapid_burst=None, burns=None, division=None):
-    """One ranged swing — rsmod PvNCombat.attackRanged transcription:
-    ammo gate (quiver item with a proj_travel), weapon anim + sound,
-    launch spotanim on the shooter at height 96, projectile, ammo
-    consumed (1-in-5 lands at the target's tile —
-    RangedAmmoManager.useAmmo:141 randomBoolean(5), the ground drop
-    spawned immediately rather than at arrival, documented), rolls
-    vs the NPC's defence_ranged, XP at swing on capped damage
-    (Accurate/Rapid ranged x4, Longrange ranged x2 + def x2, hp
-    x1.33), the hit + retaliation queued at the flight delay
-    (queueRangedHit: retaliationDelay defaults to hitDelay), and
-    the target's defend anim at clientDelay."""
+    """Validate ammo, launch the ranged attack, queue its hits, and pay for the shots."""
     weapon = session.worn[WEARPOS_RIGHTHAND]
     if weapon is not None and weapon[0] == ralos.CHARGED:
         weapon = ralos.normalize_weapon(session, WEARPOS_RIGHTHAND, equip_ctx)
@@ -769,33 +762,40 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick, *, equip_ctx=Non
     if not check_ammo(equipment, session, wid, ammo):
         return False
     pipe = PIPES.get(wid)
-    profile = None
+    interface = weapon_interface(wid)
+    projectile_type = ranged_weapon.projectile_type if ranged_weapon is not None else None
+    weapon_profile = ranged_profile(wid, interface, "thrown" if pipe is not None else projectile_type)
+    shot_count = 1
+    profiles = ()
+    if weapon_profile is not None:
+        profiles = weapon_profile.shots
+        if weapon_profile.ammo_required > 1:
+            shot_count = min(weapon_profile.ammo_required, ammo[1])
+            profiles = profiles[:shot_count]
+    profile = profiles[0] if profiles else None
+    legacy_projectile = None
     launch_height = SPOT_LAUNCH_HEIGHT
     if pipe is not None:
-        profile = registered_shot_profile(wid, "thrown")
         travel = DARTS[BlowpipeState.read(weapon).dart_id][1]
         launch = None
-        cfg = profile.projectile
-        if pipe_special:
-            cfg = cfg._replace(start_height=160, end_height=140, delay=40)
     elif quiver_pipe:
-        profile = registered_shot_profile(wid, "blowpipe")
         travel, launch = DART_AMMUNITION[ammo[0]].projectile_id, None
-        cfg = profile.projectile
     else:
-        travel, launch = (equipment.ammo_fx(ammo[0])
-                          if ammo is not None else (None, None))
-        cfg = PROJ_BY_NAME.get(fx.proj_anim)
-        if ammo is None or ammo[1] <= 0 or travel is None or cfg is None:
+        if ammo is None or ammo[1] <= 0:
             _msg(session, MSG_NO_AMMO)
             return False
-        if ranged_weapon is not None:
-            profile = registered_shot_profile(wid, ranged_weapon.projectile_type)
-            cfg = profile.projectile
+        travel, launch = equipment.ammo_fx(ammo[0])
+        if profile is not None:
             launch_height = profile.launch_height
             if profile.travel_graphic is not None:
-                travel = profile.travel_graphic
-                launch = profile.launch_graphic
+                travel, launch = profile.travel_graphic, profile.launch_graphic
+            if weapon_profile.double_start_graphic and shot_count > 1:
+                launch = start_graphic(ammo[0], launch)
+        else:
+            legacy_projectile = PROJ_BY_NAME.get(fx.proj_anim)
+        if travel is None or (profile is None and legacy_projectile is None):
+            _msg(session, MSG_NO_AMMO)
+            return False
 
     # Set attack delay BEFORE the swing body (OpenRune
     # PvNCombat.attackRanged: setNextAttackDelay runs first).
@@ -810,46 +810,25 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick, *, equip_ctx=Non
     elif ascension:
         sequence = shot_animation(st, sequence)
     _play_player_anim(session, st, sequence, ANIM_PRIO_ATTACK)
-    double_shot = wid in _DOUBLE_SHOT_WEAPONS
-    if double_shot:
-        # Swap in the double_<ammo>_arrow_launch variant, as the spec
-        # path does. Falls back to the single graphic if this ammo has
-        # no double variant.
-        from content.combat.spec_attack_registry import get_ammo_projectile
-        _ap = get_ammo_projectile(ammo[0])
-        if _ap is not None and _ap.double_id is not None:
-            launch = _ap.double_id
     if launch is not None:
-        _send_player_spotanim(session, launch,
-                              height=launch_height, delay=0)
+        _send_player_spotanim(session, launch, height=launch_height, delay=0)
 
-    size = npc.size
-    nx = min(max(session.cur_x, npc.cur_x), npc.cur_x + size - 1)
-    nz = min(max(session.cur_z, npc.cur_z), npc.cur_z + size - 1)
-    dist = max(abs(session.cur_x - nx), abs(session.cur_z - nz))
-    end_time = 60 if pipe_special else proj_end_time(cfg, dist)
-    if profile is not None:
-        # TSPS CombatFactory.hitProcessingDelay adds one tick for an NPC target.
-        hit_distance = dist
-        if ralos_shot:
-            # The item method uses tile-to-tile timing for its hits.
-            hit_distance = max(abs(session.cur_x - npc.cur_x), abs(session.cur_z - npc.cur_z))
-        hit_delay = profile.hit_delay(hit_distance) + 1
-        if profile.landing_offset is not None:
-            end_time = profile.landing_offset + 30 * (hit_delay - 1)
-    else:
-        hit_delay = proj_hit_delay(end_time)
-    projectile = ProjAnim.from_type(
-        cfg,
-        spotanim=travel,
-        end_time=end_time,
-        source_index=-(session.player_index + 1),
-        target_index=npc.index + 1,
-        start_coord=(npc.level, session.cur_x, session.cur_z),
-        end_coord=(npc.level, npc.cur_x, npc.cur_z),
-    )
-    _broadcast_proj_anim(session, projectile)
-    _synth_sound(session, style.launch_sound)
+    dist = edge_distance(session, npc)
+    # Ralos uses tile-to-tile timing for its hits.
+    hit_distance = max(abs(session.cur_x - npc.cur_x), abs(session.cur_z - npc.cur_z)) if ralos_shot else dist
+    launches = tuple(ranged_launches(
+        session, npc, profiles, travel, dist, hit_distance,
+        legacy_projectile=legacy_projectile, pipe_special=pipe_special,
+    ))
+    for projectile, _ in launches:
+        if profiles and not pipe_special:
+            _broadcast_proj_anim(session, projectile, target=npc)
+        else:
+            _broadcast_proj_anim(session, projectile)
+    first_projectile, hit_delay = launches[0]
+    end_time = first_projectile.end_time
+    sound = weapon_profile.single_fire_sound if weapon_profile is not None and shot_count == 1 else None
+    _synth_sound(session, style.launch_sound if sound is None else sound)
     if rapid_burst is not None:
         _play_player_anim(session, st, rapid_burst.seq_id, ANIM_PRIO_ATTACK)
         _send_player_spotanim(session, rapid_burst.player_spotanim_id)
@@ -866,9 +845,7 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick, *, equip_ctx=Non
     # modifiers (T-bow, DHC, crystal set, etc.).  INTERIM fallback:
     # bare formula functions (no weapon passives).
     #
-    # Lifted into a closure so a double-shot weapon can roll each arrow
-    # independently without duplicating the branch. Single-shot weapons
-    # call it exactly once, as before.
+    # Each arrow rolls with the ammunition still equipped.
     accuracy_multiplier = 2.0 if pipe_special else 1.0
     damage_multiplier = 1.5 if pipe_special else 1.0
     if rapid_burst is not None:
@@ -925,7 +902,7 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick, *, equip_ctx=Non
     on_land = None
     poison_severity = 0
     bind_hit_to_target = atlatl or ralos_shot
-    bolt_chance = bolt_effect_chance_multiplier(wid, weapon_interface(wid))
+    bolt_chance = bolt_effect_chance_multiplier(wid, interface)
     if bolt_chance and ammo_slot == WEARPOS_QUIVER:
         damage, on_land, poison_severity = roll_bolt_effect(
             equipment, npc_combat, session, npc, wid, ammo[0], max_hit, accurate, damage, bolt_chance)
@@ -958,12 +935,22 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick, *, equip_ctx=Non
         st.pending_hits.append(PendingHit(
             target_index=npc.index, damage=next_damage, delay=hit_delay + 1,
             hit_type=HitType.RANGED, source_index=session.player_index))
+    for _, next_delay in launches[1:]:
+        _, next_damage, _ = _roll_shot()
+        add_ranged_xp(session, rstyle, min(next_damage, npc.hp))
+        st.pending_hits.append(PendingHit(
+            target_index=npc.index, damage=next_damage, delay=next_delay,
+            hit_type=HitType.RANGED, source_index=session.player_index))
+
     # TSPS RangedCombatMethod.finished pays for the shot after rolling it.
     ready = True
     if pipe is not None:
         ready = spend_shot(session, WEARPOS_RIGHTHAND, weapon, equip_ctx=equip_ctx)
     elif ralos_shot:
         ralos.spend_shot(session, WEARPOS_RIGHTHAND, weapon, equip_ctx)
+    elif wid in DARK_BOW_WEAPONS or wid in BALLISTA_WEAPONS:
+        landing_tick = tick + max(delay for _, delay in launches)
+        spend_quiver_shot(session, npc, ammo_slot, landing_tick, amount=shot_count)
     elif wid in CROSSBOW_WEAPONS or wid == SCORCHING_BOW:
         # An empty quiver is reported when the next swing checks ammunition.
         spend_quiver_shot(session, npc, ammo_slot, tick + hit_delay)
@@ -973,31 +960,6 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick, *, equip_ctx=Non
     elif ranged_weapon is None or ranged_weapon.spends_ammo:
         consume_ammo(session, npc, ammo_slot, equip_ctx=equip_ctx)
 
-    # Second arrow. Same delay as the first, so both splats land on one
-    # tick and stack (npc.hitsplats is a list; npc_info writes limit=4).
-    # The projectile is offset a few client cycles purely so the two
-    # arrows are visibly distinct in flight.
-    if double_shot and session.worn[
-            WEARPOS_RIGHTHAND if thrown else WEARPOS_QUIVER] is not None:
-        _cfg2 = (cfg[0], cfg[1], cfg[2] + _DOUBLE_SHOT_VISUAL_STAGGER) \
-            + tuple(cfg[3:])
-        projectile = ProjAnim.from_type(
-            _cfg2,
-            spotanim=travel,
-            end_time=proj_end_time(_cfg2, dist),
-            source_index=-(session.player_index + 1),
-            target_index=npc.index + 1,
-            start_coord=(npc.level, session.cur_x, session.cur_z),
-            end_coord=(npc.level, npc.cur_x, npc.cur_z),
-        )
-        _broadcast_proj_anim(session, projectile)
-        _max2, damage2, _accurate2 = _roll_shot()
-        add_ranged_xp(session, rstyle, min(damage2, npc.hp))
-        st.pending_hits.append(PendingHit(
-            target_index=npc.index, damage=damage2, delay=hit_delay,
-            hit_type=HitType.RANGED, source_index=session.player_index))
-        consume_ammo(session, npc, ammo_slot)
-        logger.info(f"[{session.username}]   2nd arrow: dmg={damage2}")
     # R4 — OpenRune NpcExtensions.queueCombatRetaliate: queue on NPC entity
     npc.retaliate_queue.append((session.player_index, tick + hit_delay))
     st.engaged_npcs.add(npc.index)  # ensure process_retaliates scans it
@@ -1015,23 +977,3 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick, *, equip_ctx=Non
     return ready
 
 _swing_ranged = swing_ranged
-
-
-# Weapons that fire twice on a NORMAL attack (not just the spec). The
-# dark bow is the only one in OSRS — hence the darkbow_doublefire synth
-# and the double_<ammo>_arrow_launch spotanim family (1104-1114).
-# Two arrows consumed, two independent rolls, both landing on the same
-# tick so the hitsplats stack.
-_DOUBLE_SHOT_WEAPONS = frozenset((
-    11235,   # darkbow
-    12765,   # darkbow_green
-    12766,   # darkbow_blue
-    12767,   # darkbow_yellow
-    12768,   # darkbow_white
-    27853,   # bh_darkbow_imbue
-))
-
-# Client cycles between the two arrows leaving the bow. Cosmetic only —
-# the hits land together regardless. Matches the spec path's
-# _DBOW_VISUAL_STAGGER.
-_DOUBLE_SHOT_VISUAL_STAGGER = 6
