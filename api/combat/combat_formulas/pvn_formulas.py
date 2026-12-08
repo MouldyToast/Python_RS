@@ -92,8 +92,7 @@ from api.combat.combat_formulas.combat_attributes import (
 from api.combat.combat_weapon.combat_equipment import (
     PARAM_ATTACK_RANGED, PARAM_MELEE_STRENGTH, PARAM_RANGED_STRENGTH, WEARPOS_HANDS,
     WEARPOS_HAT, WEARPOS_LEGS, WEARPOS_RIGHTHAND, WEARPOS_TORSO,
-    magic_damage_bonus_base, offensive_magic_bonus,
-    offensive_magic_bonus_raw, worn_bonuses,
+    magic_damage_bonus_base, offensive_magic_bonus, worn_bonuses,
 )
 from api.combat.combat_formulas.prayer_bonuses import (
     ranged_attack_prayer_pct, ranged_strength_prayer_pct,
@@ -554,17 +553,8 @@ class PvNMagicAccuracy:
                                   staff_attributes, npc_attributes):
         effective_magic = MagicAccuracyOperations.calculate_effective_magic(
             session, attack_style)
-        # Tumeken's Shadow: resolve the correct multiplier here so the
-        # +64 constant in calculate_base_attack_roll isn't inflated.
-        # Normal path uses the pre-multiplied offensive_magic_bonus;
-        # Tumeken's re-derives from the raw bonus with 3x (normal) or
-        # 4x (Amascut/ToA).  Closes the OpenRune WornBonuses TODO.
-        if StaffAttr.TumekensShadow in staff_attributes:
-            raw = offensive_magic_bonus_raw(self.equipment, session)
-            mult = 4 if NpcAttr.Amascut in npc_attributes else 3
-            magic_bonus = int(raw * mult)
-        else:
-            magic_bonus = offensive_magic_bonus(self.equipment, session)
+        # TSPS TumekensShadow.shadowBonuses scales the worn bonus before the accuracy roll.
+        magic_bonus = offensive_magic_bonus(self.equipment, session)
         attack_roll = PlayerMagicAccuracy.calculate_base_attack_roll(
             effective_magic, magic_bonus)
         return MagicAccuracyOperations.modify_staff_attack_roll(
@@ -730,14 +720,14 @@ class MagicMaxHitOperations:
     @staticmethod
     def modify_staff_base_damage(base_damage, source_base_magic_dmg_bonus,
                                  source_magic_prayer_bonus, staff_attributes,
-                                 npc_attributes):
+                                 npc_attributes, *, in_toa=False):
         modified = base_damage
 
         modified_magic_dmg_bonus = source_base_magic_dmg_bonus
 
         if StaffAttr.TumekensShadow in staff_attributes:
-            multiplier = 4 if NpcAttr.Amascut in npc_attributes else 3
-            modified_magic_dmg_bonus *= multiplier
+            from content.items.tumekens_shadow import scaled_damage_bonus
+            modified_magic_dmg_bonus = scaled_damage_bonus(modified_magic_dmg_bonus, in_toa)
 
         apply_black_mask_mod = False
 
@@ -877,7 +867,7 @@ class PvNMagicMaxHit:
             source_base_magic_dmg_bonus=magic_dmg_bonus,
             source_magic_prayer_bonus=prayer_dmg_bonus,
             staff_attributes=staff_attributes,
-            npc_attributes=npc_attributes)
+            npc_attributes=npc_attributes, in_toa=_player_in_toa(session))
 
 
 # ===========================================================================

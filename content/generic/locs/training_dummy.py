@@ -239,8 +239,8 @@ class TrainingDummyScript(PluginScript):
             from api.player.worn.equipment_checks import (
                 is_tumekens_shadow)
             if weapon is not None and is_tumekens_shadow(weapon):
-                from content.powered_staves import _tumeken_max_hit
-                base = _tumeken_max_hit(session.stats[STAT_MAGIC][0])
+                from content.items.tumekens_shadow import base_max_hit
+                base = base_max_hit(session.stats[STAT_MAGIC][0])
                 return (svc.get_staff_max_hit(
                             session, self._ref_target(), base, 1.0),
                         "magic/staff")

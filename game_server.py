@@ -876,7 +876,7 @@ class GameServer:
         # Attack layer (OpenRune SpellAttackRegistry / WeaponRegistry +
         # managers). Registries are empty at boot — content plugins
         # register implementations at startup (elemental_spells,
-        # powered_staves).
+        # powered staff item plugins).
         from api.combat.attack_registry import (
             SpellAttackRegistry, SpellAttackRepository, WeaponRegistry,
             WeaponRepository)
@@ -974,16 +974,10 @@ class GameServer:
             logger.warning("autocast_weapons not initialized — "
                            "magic services unavailable")
 
-        # Obj charge storage (OpenRune ObjChargeManager +
-        # CombatChargeManager). Varobj bit-ranges and variant pairs
-        # mirror OpenRune's server raw-cache data (varobjbit.toml /
-        # items.toml charged_variant/uncharged_variant params).
+        # Item plugins register the charge fields and variant pairs they own.
         from api.obj_charges.obj_charges import CombatChargeManager, ObjChargeManager
         self.obj_charges = ObjChargeManager(
             equip_ctx=getattr(self.combat_system, "equip_ctx", None))
-        self.obj_charges.register_varobj("tumeken_charges", 0, 14)
-        self.obj_charges.register_variants(charged=27275,
-                                           uncharged=27277)
         self.combat_charges = CombatChargeManager(self.obj_charges)
 
         # Pass EventBus to interaction dispatcher so it can publish events

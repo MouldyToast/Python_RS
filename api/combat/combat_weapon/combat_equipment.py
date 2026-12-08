@@ -591,14 +591,12 @@ def offensive_magic_bonus_raw(equipment, session):
 
 
 def offensive_magic_bonus(equipment, session):
-    """WornBonuses.offensiveMagicBonus: sum of worn attack_magic
-    (param 3), tripled (int-truncated) while wielding Tumeken's shadow
-    — the shadow's accuracy multiplier lives HERE in OpenRune, not in
-    the accuracy formulas (its damage multiplier is separate, applied
-    in MagicMaxHitOperations.modifyStaffBaseDamage)."""
+    """Apply the Shadow's equipment accuracy multiplier inside or outside ToA."""
     total = offensive_magic_bonus_raw(equipment, session)
     if is_tumekens_shadow(session.worn[WEARPOS_RIGHTHAND]):
-        total = int(total * 3.0)
+        from api.combat.combat_formulas.pvn_formulas import _player_in_toa
+        from content.items.tumekens_shadow import bonus_multiplier
+        total *= bonus_multiplier(_player_in_toa(session))
     return total
 
 

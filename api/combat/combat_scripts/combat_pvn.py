@@ -68,15 +68,14 @@ from api.combat.ranged.ranged_data import (
     BALLISTA_WEAPONS, CROSSBOW_WEAPONS, DARK_BOW_WEAPONS, DART_AMMUNITION,
     RANGED_WEAPONS, SCORCHING_BOW,
 )
-from api.combat.method.impl.ranged_combat_method import (
-    edge_distance, ranged_launches, start_graphic,
-)
+from api.combat.combat_position import edge_distance
+from api.combat.method.impl.ranged_combat_method import ranged_launches, start_graphic
 from api.combat.weapon_profile import bolt_effect_chance_multiplier, ranged_profile
 from content.combat.enchanted_bolts import roll_bolt_effect
 from content.items.eclipse_atlatl import ATLATL_DARTS, impact_effect as atlatl_impact
 from content.items import blade_of_saeldor, bow_of_faerdhinen
 from content.items import tonalztics_of_ralos as ralos
-from content.items import zoryas_tome
+from content.items import tumekens_shadow, zoryas_tome
 from content.combat.specials import tonalztics_of_ralos as division_special
 from api.player_output.output import (
     _msg, _play_npc_anim, _play_player_anim, _send_player_spotanim,
@@ -422,8 +421,9 @@ def _player_attack_mode(equipment, autocast_slot_to_child, session, st):
     wid = weapon[0] if weapon is not None else None
     if wid in ATLATL_DARTS and session.varps.get_varp(301):
         return ("magic", 1)
-    if wid in zoryas_tome.TOME_IDS:
-        return ("magic", zoryas_tome.ATTACK_RANGE + (2 if session.varps.get_varp(43) & 3 == 3 else 0))
+    if wid in zoryas_tome.TOME_IDS or wid in tumekens_shadow.WEAPON_IDS:
+        powered_staff = zoryas_tome if wid in zoryas_tome.TOME_IDS else tumekens_shadow
+        return ("magic", powered_staff.ATTACK_RANGE + (2 if session.varps.get_varp(43) & 3 == 3 else 0))
     # Autocast: rsmod PlayerCommons.attackRange — autocastEnabled &&
     # autocastSpell > 0 -> MAGIC_ATTACK_RANGE. The old
     # `child in ELEMENTAL_SPELLS` filter predates the spell registry;
@@ -656,12 +656,12 @@ def magic_attack(server, equipment, session, st, npc, tick):
     or None when the attack layer is unavailable (caller stops combat;
     the legacy swing_magic fallback was retired at S4)."""
     weapon = session.worn[WEARPOS_RIGHTHAND]
-    if st.cast_spell is None and weapon and weapon[0] in zoryas_tome.TOME_IDS:
+    if st.cast_spell is None and weapon and weapon[0] in zoryas_tome.TOME_IDS | tumekens_shadow.WEAPON_IDS:
         from api.combat.combat_scripts.combat_attack_resolver import get_attack_style
         from api.combat.combat_commons import MagicAttackStyle
         style = MagicAttackStyle.from_style(get_attack_style(session, equipment))
-        attack = CombatAttack.Staff(weapon, style or MagicAttackStyle.Accurate)
-        return attack_magic_staff(server, session, st, npc, attack, tick)
+        staff_attack = CombatAttack.Staff(weapon, style or MagicAttackStyle.Accurate)
+        return attack_magic_staff(server, session, st, npc, staff_attack, tick)
 
     registry = getattr(server, "magic_spell_registry", None)
     rune_manager = getattr(server, "magic_rune_manager", None)

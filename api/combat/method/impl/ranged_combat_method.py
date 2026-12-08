@@ -12,13 +12,6 @@ def start_graphic(ammo_id, launch):
     return launch
 
 
-def edge_distance(source, target):
-    size = max(1, target.size)
-    dx = max(0, target.cur_x - source.cur_x, source.cur_x - (target.cur_x + size - 1))
-    dz = max(0, target.cur_z - source.cur_z, source.cur_z - (target.cur_z + size - 1))
-    return max(dx, dz)
-
-
 def ranged_launches(source, target, profiles, travel, distance, hit_distance, *,
                     legacy_projectile=None, pipe_special=False):
     """Yield flight packets and their hit delays, including NPC processing."""

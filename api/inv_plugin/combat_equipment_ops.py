@@ -44,7 +44,7 @@ from api.combat.combat_weapon.combat_equipment import (
     PARAM_MELEE_STRENGTH, PARAM_PRAYER_BONUS, PARAM_RANGED_STRENGTH,
     WEARPOS_HAT, WEARPOS_LEFTHAND, WEARPOS_LEGS,
     WEARPOS_RIGHTHAND, WEARPOS_TORSO,
-    magic_damage_bonus_base, worn_bonuses,
+    magic_damage_bonus_base, offensive_magic_bonus, worn_bonuses,
 )
 from api.player.worn.equipment_checks import (
     is_tumekens_shadow, is_virtus_mask, is_virtus_robe_bottom,
@@ -579,9 +579,11 @@ def equipment_bonus_texts(ctx, session):
     # --- Magic DMG % (OpenRune WornBonuses.calculate display logic) ---
     # Base: param-299 sum in 0.1% units (includes elite mage void +50).
     base_tenths = magic_damage_bonus_base(ctx.equipment, session)
-    # Tumeken's shadow visual ×3 (ToA ×4 is an OpenRune TODO; mirrored as ×3).
     if is_tumekens_shadow(weapon):
-        base_tenths *= 3
+        from api.combat.combat_formulas.pvn_formulas import _player_in_toa
+        from content.items.tumekens_shadow import scaled_damage_bonus
+        b[PARAM_ATTACK_MAGIC] = offensive_magic_bonus(ctx.equipment, session)
+        base_tenths = scaled_damage_bonus(base_tenths, _player_in_toa(session))
     # Virtus additive: +3% per piece, untripled, always shown regardless
     # of the Ancients-only combat restriction.
     virtus_add = 0
