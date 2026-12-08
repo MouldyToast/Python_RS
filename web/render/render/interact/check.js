@@ -47,10 +47,9 @@ export async function checkInteractions(host) {
 
     const raycaster = host.sceneRaycaster;
     const maps = host.mapManager?.renderMeshes;
-    const revision = host.locRevision;
     const {client, socket} = click;
     const isCurrent = () => input.interaction === click && host.sceneRaycaster === raycaster &&
-        host.mapManager?.renderMeshes === maps && host.locRevision === revision &&
+        host.mapManager?.renderMeshes === maps &&
         socket.readyState === WebSocket.OPEN && client.clientState.selectedItem === click.selectedItem &&
         client.clientState.selectedSpell === click.selectedSpell;
     if (!isCurrent()) return;

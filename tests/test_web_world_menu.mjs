@@ -34,7 +34,7 @@ test("a right-click pins terrain and loc entries, and a primary click uses the l
     let walk = {x: 3224, y: 3221};
     let entries;
     const host = {
-        inputManager, computeTileAt: () => walk, screenToRay: () => ({focalPx: 512}),
+        inputManager, locRevision: 1, computeTileAt: () => walk, screenToRay: () => ({focalPx: 512}),
         sceneRaycaster: {raycast: async () => [hit]}, getPlayerRawPlane: () => 0,
         openWorldMenu: rows => {entries = rows;},
     };
@@ -44,6 +44,7 @@ test("a right-click pins terrain and loc entries, and a primary click uses the l
     await checkInteractions(host);
     assert.equal(sent.length, 0);
     walk = {x: 10, y: 20};
+    host.locRevision++;
     entries.find(row => row.option === "Walk here").onClick({ctrlKey: true});
     assert.deepEqual(sent.pop(), {type: "walk", x: 3224, z: 3221, ctrl: true});
     canvas.dispatchEvent(Object.assign(new Event("click"), {ctrlKey: true}));
