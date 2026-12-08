@@ -152,8 +152,8 @@ class NativeClientR243:
         self._writer.write(self._outbound.send_raw(ClientProt.OPOBJ3_V2, payload.to_bytes()))
         await self._writer.drain()
 
-    async def if_buttonx(self, uid, op):
-        payload = struct.pack(">IHHB", uid, 65535, 65535, op)
+    async def if_buttonx(self, uid, op, slot=-1):
+        payload = struct.pack(">IHHB", uid, slot & 0xFFFF, 65535, op)
         self._writer.write(self._outbound.send_raw(ClientProt.IF_BUTTONX, payload))
         await self._writer.drain()
 

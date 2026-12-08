@@ -33,7 +33,7 @@ Use revision 243 and cache 2777. The pinned reference is [TSPS 50f1ef12f](https:
 
 `tests/test_web_cs2_welcome.py` uses Chromium and cache 2777 through the browser HTTP server. It verifies script 312 sets the Play label and Escape shortcut, script 4220 changes the loading spinner model's zoom, varps 261 and 1781 update the last-login and inbox text, and script 1207 sets the cache banner and removes the spinner children. It also checks Play hover, mouse leave, the Play opcode's sound callback, and cancellation of a pending event on session reset.
 
-The active browser relay preserves native packet order. `ServerBinaryDecoder.js` decodes root, text, flags, script arguments and varps. `OsrsClient` queues those updates through the asynchronous root and script loads while world packets continue independently. Its root-open path runs initial varp callbacks and starts the 20 ms timer and transmit passes. The Chromium test delays the root load and checks that following updates apply after opening. Also covered are initial varps, script and timer cancellation on reset, and the non-widget gameframe root transition. Widget execution through packets currently targets group 378 and its banner script.
+The active browser relay preserves native packet order. `ServerBinaryDecoder.js` decodes root, text, flags, script arguments and varps. `OsrsClient` queues those updates through the asynchronous root and script loads while world packets continue independently. Its root-open path runs initial varp callbacks and starts the 20 ms timer and transmit passes. The Chromium test delays the root load and checks that following updates apply after opening. Also covered are initial varps, script and timer cancellation on reset, and the gameframe root transition.
 
 ## Live verification
 
@@ -45,4 +45,10 @@ The resizable root 161 also mounts Combat Options (group 593) at component 76 wh
 
 For root 161, Combat Options uses cache stone 161:59 and icon 161:66. The Combat Options portion of script 901 installs the button's onOp using name enum 1141. Scripts 912 and 914 use display enum 1130 to enable and select the tab. As in TSPS `OsrsClient.switchToTab`, Escape selects Inventory, and clicking the selected Combat Options tab again keeps it open in this layout. Reopening the pane processes inventory and varp changes received while it was hidden.
 
-The Inventory panel, other tabs and root layouts, the shared tooltip display, combat-level display, special attack and autocast remain open.
+Combat level follows the TSPS `OsrsClient` skill subscription. Revision-243 stat updates carry XP and current level. The client derives base levels from XP, calculates combat level, and writes varc 52 and varbit 13027. Cache script 7593 updates component 593:4 on the wilderness-statistics varp transmit.
+
+Special Attack uses cache scripts 327, 187 and 189. Enum 906 and worn slots 3 and 5 determine which bars draw. Varps 300 and 301 drive the displayed energy and armed colour. The browser routes the single bar (593:41) and main-hand bar (593:57) to the existing native special handler.
+
+Autocast uses components 593:23 and 593:28 and replaces 593 with group 201 in the same pane. Script 235 runs on load and builds the picker via script 2098, selector varp 664 and spell enum 1986. `WidgetActionRouter` forwards the dynamic spell slot on 201:1 through revision-243 `IF_BUTTONX`. The server validates the spell and restores Combat Options. Cancel uses slot 0 and preserves the previous selection, as in TSPS `Autocasting.handleWidgetAction`. The browser publishes the TSPS autocast mode (4) while varp 108 indicates an active spell. Selecting a melee stance clears the spell and restores the native stance.
+
+The Inventory panel, other tabs and root layouts, the shared tooltip display, and server-side offhand special activation remain open.

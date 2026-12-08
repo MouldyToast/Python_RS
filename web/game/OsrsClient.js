@@ -1,3 +1,4 @@
+import { VARBIT_COMBATLEVEL_TRANSMIT, VARC_COMBAT_LEVEL } from "../common/vars.js";
 import { GameStateMachine } from "./state/GameStateMachine.js";
 import { SidebarStore } from "./sidebar/SidebarStore.js";
 import { createBrowserSidebarPersistence } from "./sidebar/BrowserSidebarPersistence.js";
@@ -29,13 +30,19 @@ import { Cs2Vm, ScriptArgMagic } from "../rs/cs2/Cs2Vm.js";
 import { VarManager } from "../rs/config/vartype/VarManager.js";
 import { WidgetTransmitProcessor } from "./widgets/WidgetTransmitProcessor.js";
 import { BitmapFont, decodeFontMetrics } from "../rs/font/BitmapFont.js";
-import { getLevelForXp } from "../rs/skill/skills.js";
+import { getLevelForXp, SkillId } from "../rs/skill/skills.js";
 import { countTextLines, measureParagraphWidth } from "../widgets/components/TextRenderer.js";
 
 const spawnDirection = [6, 5, 3, 0, 1, 2, 4, 7];
 export const WELCOME_SCREEN_GROUP_ID = 378;
 export const COMBAT_OPTIONS_GROUP_ID = 593;
+export const AUTOCAST_GROUP_ID = 201;
 const RESIZABLE_GAMEFRAME_GROUP_ID = 161;
+export const COMBAT_OPTIONS_PANE = (RESIZABLE_GAMEFRAME_GROUP_ID << 16) | 76;
+const VARP_WILDERNESS_STATISTICS = 1105;
+const VARP_COM_MODE = 43;
+const VARP_LASTCASTSPELL = 108;
+const COM_MODE_AUTOCAST = 4;
 const DEFAULT_DISPLAY_ENUM = 1130;
 const VARC_ACTIVE_TAB = 171;
 const TAB_SWITCH_SCRIPT = 914;
@@ -57,9 +64,10 @@ async function loadGroup(index, id) {
 }
 
 export class OsrsClient {
-    constructor(npcEcs = new NpcEcs(), { startRuneLite = false, getWidgetViewport, onWidgetRootChanged, onWidgetRender } = {}) {
+    constructor(npcEcs = new NpcEcs(), { startRuneLite = false, getPlayerPosition, getWidgetViewport, onWidgetRootChanged, onWidgetRender } = {}) {
         this.stateMachine = new GameStateMachine();
         this.getWidgetViewport = getWidgetViewport;
+        this.getPlayerPosition = getPlayerPosition;
         this.onWidgetRootChanged = onWidgetRootChanged;
         this.onWidgetRender = onWidgetRender;
         this.resetSession(npcEcs);
@@ -86,6 +94,7 @@ export class OsrsClient {
         this.widgetPacketQueue = Promise.resolve();
         this.widgetInventories = new Map();
         this.widgetStats = new Map();
+        this.nativeCombatMode = 0;
         this.widgetPointer = undefined;
         this.widgetTransmitProcessor?.clear();
         if (this.cs2Vm) this.cs2Vm.context.varManager = this.createVarManager(this.cs2Types?.varBitTypeLoader);
@@ -157,6 +166,7 @@ export class OsrsClient {
             varManager: this.createVarManager(),
             getInventory: id => this.widgetInventories.get(id),
             getStat: id => this.widgetStats.get(id),
+            getPlayerPosition: this.getPlayerPosition,
             getWidgetPointer: () => this.widgetPointer,
             countTextLines: (text, fontId, width) => countTextLines(text, fonts.get(fontId), width),
             measureParagraphWidth: (text, fontId, width) => measureParagraphWidth(text, fonts.get(fontId), width),
@@ -171,8 +181,9 @@ export class OsrsClient {
             const scriptIds = [...widgets.values()].map(widget => widget.onLoad?.[0]).filter(id => id > 0);
             if (!scriptIds.length) return new Map();
             const [, scripts] = await Promise.all([this.prepareCs2Types(), this.clientScripts.loadScriptTree(scriptIds)]);
-            if ([...widgets.values()].some(widget => widget.groupId === COMBAT_OPTIONS_GROUP_ID)) {
-                this.cs2Vm.context.dbRepository = await factory.getDbRepository();
+            const groupId = widgets.values().next().value?.groupId;
+            if (groupId === COMBAT_OPTIONS_GROUP_ID || groupId === AUTOCAST_GROUP_ID) {
+                if (groupId === COMBAT_OPTIONS_GROUP_ID) this.cs2Vm.context.dbRepository = await factory.getDbRepository();
                 if (!spriteCache) return scripts;
                 const ids = new Set([...widgets.values()].map(widget => widget.fontId).filter(id => id >= 0));
                 // The mouseover scripts also measure p11_full and p12_full.
@@ -203,6 +214,20 @@ export class OsrsClient {
         this.cs2Types = await this.cs2TypeRequest;
         Object.assign(this.cs2Vm.context, this.cs2Types);
         this.cs2Vm.varManager.varBitTypeLoader = this.cs2Types.varBitTypeLoader;
+        this.updateCombatLevel();
+    }
+
+    updateCombatLevel() {
+        if (!this.cs2Vm || !this.widgetStats.size) return;
+        const getBase = id => this.widgetStats.get(id)?.baseLevel ?? 1;
+        const base = 0.25 * (getBase(SkillId.Defence) + getBase(SkillId.Hitpoints) +
+            Math.floor(getBase(SkillId.Prayer) / 2));
+        const melee = 0.325 * (getBase(SkillId.Attack) + getBase(SkillId.Strength));
+        const range = 0.325 * Math.floor(getBase(SkillId.Ranged) * 1.5);
+        const mage = 0.325 * Math.floor(getBase(SkillId.Magic) * 1.5);
+        const level = Math.min(126, Math.max(3, Math.floor(base + Math.max(melee, range, mage))));
+        this.cs2Vm.varManager.setVarcInt(VARC_COMBAT_LEVEL, level);
+        this.cs2Vm.varManager.setVarbit(VARBIT_COMBATLEVEL_TRANSMIT, level);
     }
 
     executeWidgetOnLoad(widget) {
@@ -242,7 +267,7 @@ export class OsrsClient {
     }
 
     handleSidePanelHotkey(event) {
-        if (event.key !== "Escape" || event.repeat || !this.widgetManager.groups.has(COMBAT_OPTIONS_GROUP_ID)) return;
+        if (event.key !== "Escape" || event.repeat || !this.widgetManager.interfaceParents.has(COMBAT_OPTIONS_PANE)) return;
         const keepsPanelOpen = this.cs2Vm.varManager.getVarbit(VARBIT_HOTKEY_CANNOT_CLOSE_SIDEPANEL) === 1;
         event.preventDefault();
         void this.enqueueWidgetWork(() => this.switchToTab(INVENTORY_TAB, !keepsPanelOpen)).catch(() => {});
@@ -308,7 +333,8 @@ export class OsrsClient {
             return;
         }
         if (payload.action === "open_sub") {
-            if (manager.rootInterface === RESIZABLE_GAMEFRAME_GROUP_ID && payload.groupId === COMBAT_OPTIONS_GROUP_ID) {
+            if (payload.targetUid === COMBAT_OPTIONS_PANE &&
+                (payload.groupId === COMBAT_OPTIONS_GROUP_ID || payload.groupId === AUTOCAST_GROUP_ID)) {
                 const group = await manager.openSubInterface(payload.targetUid, payload.groupId, payload.mode);
                 if (group && manager.groups.get(group.groupId) === group) {
                     await this.initializeSideButtons(manager.root);
@@ -321,7 +347,7 @@ export class OsrsClient {
             return;
         }
         if (payload.action === "close_sub") {
-            const combat = manager.interfaceParents.get(payload.targetUid)?.group === COMBAT_OPTIONS_GROUP_ID;
+            const combat = payload.targetUid === COMBAT_OPTIONS_PANE && manager.interfaceParents.has(payload.targetUid);
             manager.closeSubInterface(payload.targetUid);
             if (combat) await this.runClientScript(SIDE_BUTTONS_ENABLE_SCRIPT, [DEFAULT_DISPLAY_ENUM]);
             return;
@@ -333,7 +359,8 @@ export class OsrsClient {
             return;
         }
         const groupId = payload.uid >>> 16;
-        if (!manager.groups.has(groupId) || (groupId !== WELCOME_SCREEN_GROUP_ID && groupId !== COMBAT_OPTIONS_GROUP_ID)) return;
+        if (!manager.groups.has(groupId) ||
+            (groupId !== WELCOME_SCREEN_GROUP_ID && groupId !== COMBAT_OPTIONS_GROUP_ID && groupId !== AUTOCAST_GROUP_ID)) return;
         const widget = manager.getWidgetByUid(payload.uid);
         if (payload.action === "set_text" && widget) {
             widget.text = payload.text;
@@ -420,12 +447,25 @@ export class OsrsClient {
         if (type === "stat") return this.enqueueWidgetWork(() => {
             this.widgetStats.set(payload.id, {...payload, baseLevel: getLevelForXp(payload.xp)});
             this.widgetTransmitProcessor?.changedStats.add(payload.id);
+            if (payload.id <= SkillId.Magic) this.updateCombatLevel();
         });
         if (type === "varp") {
-            return this.enqueueWidgetWork(() => this.cs2Vm?.varManager.setVarp(payload.varpId, payload.value));
+            return this.enqueueWidgetWork(() => {
+                const vars = this.cs2Vm?.varManager;
+                if (!vars) return;
+                if (payload.varpId === VARP_COM_MODE) this.nativeCombatMode = payload.value;
+                else vars.setVarp(payload.varpId, payload.value);
+                if (payload.varpId === VARP_COM_MODE || payload.varpId === VARP_LASTCASTSPELL) {
+                    // Python_RS retains the melee stance in varp 43 while casting.
+                    const autocasting = (vars.getVarp(VARP_LASTCASTSPELL) & 1) !== 0;
+                    vars.setVarp(VARP_COM_MODE, autocasting ? COM_MODE_AUTOCAST : this.nativeCombatMode);
+                }
+                if (payload.varpId === VARP_WILDERNESS_STATISTICS) this.updateCombatLevel();
+            });
         }
         if (type === "varp_reset") {
             return this.enqueueWidgetWork(() => {
+                this.nativeCombatMode = 0;
                 this.cs2Vm?.varManager.resetVarps();
                 this.widgetTransmitProcessor?.clear();
             });

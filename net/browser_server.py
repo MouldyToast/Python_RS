@@ -46,6 +46,7 @@ ASSETS = {
     "/game/npc/NpcInstanceFlushController.js": ("game/npc/NpcInstanceFlushController.js", "text/javascript; charset=utf-8"),
     "/game/ClientState.js": ("game/ClientState.js", "text/javascript; charset=utf-8"),
     "/network/packet/ServerBinaryDecoder.js": ("network/packet/ServerBinaryDecoder.js", "text/javascript; charset=utf-8"),
+    "/common/vars.js": ("common/vars.js", "text/javascript; charset=utf-8"),
     "/common/instance/InstanceTypes.js": ("common/instance/InstanceTypes.js", "text/javascript; charset=utf-8"),
     "/game/OsrsClient.js": ("game/OsrsClient.js", "text/javascript; charset=utf-8"),
     "/game/cs2/ClientScriptLoader.js": ("game/cs2/ClientScriptLoader.js", "text/javascript; charset=utf-8"),
@@ -630,10 +631,15 @@ async def relay_input(ws, native, session, game):
             continue
         if message.get("type") == "widget_action":
             uid, op = message.get("uid"), message.get("op")
-            if (type(uid) is int and type(op) is int and op == 1
-                    and uid in ((593 << 16) | child for child in (6, 10, 14, 18, 32))
+            slot = message.get("slot", -1)
+            if type(uid) is not int or type(op) is not int or op != 1 or type(slot) is not int:
+                continue
+            if (slot == -1
+                    and uid in ((593 << 16) | child for child in (6, 10, 14, 18, 23, 28, 32, 41, 57))
                     and session.ui.contains_overlay(593)):
                 await native.if_buttonx(uid, op)
+            elif uid == ((201 << 16) | 1) and 0 <= slot <= 58 and session.ui.contains_overlay(201):
+                await native.if_buttonx(uid, op, slot)
             continue
         if message.get("type") == "walk":
             x, z = message.get("x"), message.get("z")

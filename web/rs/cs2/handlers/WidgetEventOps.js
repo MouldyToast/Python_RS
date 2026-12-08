@@ -22,6 +22,18 @@ export function registerWidgetEventOps(handlers) {
         ctx.setEventHandler(getTargetWidget(ctx, intOp), "onOp");
     });
 
+    handlers.set(Opcodes.CC_SETONVARTRANSMIT, (ctx, intOp) => {
+        ctx.setEventHandler(getTargetWidget(ctx, intOp), "onVarTransmit");
+    });
+
+    handlers.set(Opcodes.CC_SETONINVTRANSMIT, (ctx, intOp) => {
+        ctx.setEventHandler(getTargetWidget(ctx, intOp), "onInvTransmit");
+    });
+
+    handlers.set(Opcodes.CC_SETONSTATTRANSMIT, (ctx, intOp) => {
+        ctx.setEventHandler(getTargetWidget(ctx, intOp), "onStatTransmit");
+    });
+
     handlers.set(Opcodes.CC_SETONTIMER, (ctx, intOp) => {
         ctx.setEventHandler(getTargetWidget(ctx, intOp), "onTimer");
     });

@@ -7,8 +7,11 @@ from pathlib import Path
 from unittest import TestCase, skipUnless
 from unittest.mock import patch
 
-from api.player_output.interfaces import build_if_close_sub, build_if_open_sub, build_if_open_top
+from api.player_output.interfaces import (
+    build_if_close_sub, build_if_open_sub, build_if_open_top, build_if_set_events_v2,
+)
 from api.player_output.output import _build_update_stat, _send_inv, _send_inv_partial
+from api.stats.stats import xp_for_level
 from net.packet_framing import JagBuf
 
 
@@ -18,9 +21,13 @@ def packet(kind, payload):
 
 def varp(id, value):
     payload = JagBuf()
-    payload.p1_alt1(value)
-    payload.p2_alt3(id)
-    return packet("varp_small", payload.to_bytes())
+    if -128 <= value <= 127:
+        payload.p1_alt1(value)
+        payload.p2_alt3(id)
+        return packet("varp_small", payload.to_bytes())
+    payload.p4_alt3(value)
+    payload.p2_alt2(id)
+    return packet("varp_large", payload.to_bytes())
 
 
 @skipUnless(os.environ.get("PYTHON_RS_CACHE_2777"), "Set PYTHON_RS_CACHE_2777 to run the cache-backed test")
@@ -44,6 +51,12 @@ class CombatOptionsTests(TestCase):
             worn[3] = (841, 1)
             _send_inv_partial(None, 94, worn, [3])
             shortbow = packet("update_inv_partial", capture.call_args.args[2])
+            worn[3] = (5698, 1)
+            _send_inv_partial(None, 94, worn, [3])
+            dagger = packet("update_inv_partial", capture.call_args.args[2])
+            worn[3] = (1381, 1)
+            _send_inv_partial(None, 94, worn, [3])
+            staff = packet("update_inv_partial", capture.call_args.args[2])
 
         with cache_server(cache) as port, sync_playwright() as playwright:
             browser = playwright.chromium.launch(
@@ -75,7 +88,11 @@ class CombatOptionsTests(TestCase):
                     await Promise.all([send("root"), send("mount")]);
                     client.stopClientTickLoop();
                     const tabs = [active()];
-                    const router = new WidgetActionRouter(client, () => undefined);
+                    const sent = [];
+                    const router = new WidgetActionRouter(client, () => ({
+                        readyState: WebSocket.OPEN,
+                        send: json => sent.push(JSON.parse(json)),
+                    }));
                     const clickTab = () => router.handleWidgetAction(stone(), 1);
                     await clickTab();
                     tabs.push(active());
@@ -103,12 +120,39 @@ class CombatOptionsTests(TestCase):
                     const retaliate = widget(32);
                     await client.executeScriptListener(retaliate, retaliate.onMouseRepeat);
                     await client.widgetTransmitProcessor.processWidgetTimers();
+                    await Promise.all([send("hitpoints"), send("magic"), send("dagger"), send("specialEnergy")]);
+                    await transmit();
+                    const combatLevel = widget(4).text;
+                    const special = [widget(38).hidden, widget(45).text, widget(45).textColor];
+                    await router.handleWidgetAction(widget(41), 1);
+                    await send("specialArmed");
+                    await transmit();
+                    special.push(widget(45).textColor);
+                    await Promise.all([send("staff"), send("staffCategory"), send("selector"), send("picker"), send("spellFlags")]);
+                    client.stopClientTickLoop();
+                    const spells = manager.getWidgetByUid((201 << 16) | 1).children;
+                    await client.executeScriptListener(spells[1], spells[1].onMouseOver);
+                    const picker = [spells[0].actions[0], spells[1].actions[0],
+                        manager.getWidgetByUid((201 << 16) | 2).children[1].text];
+                    await router.handleWidgetAction(spells[1], 1);
+                    await router.handleWidgetAction(spells[0], 1);
+                    await send("mount");
+                    client.stopClientTickLoop();
+                    await Promise.all([send("selectedSpell"), send("defensive")]);
+                    await transmit();
+                    const selectedIcon = widget(25).spriteId;
+                    const castingMode = client.cs2Vm.varManager.getVarp(43);
+                    await send("clearSpell");
+                    await transmit();
+                    const restoredMode = client.cs2Vm.varManager.getVarp(43);
                     await send("close");
                     return {
                         states,
                         tabs,
                         hiddenState,
                         stat: client.widgetStats.get(0),
+                        combatLevel, special, picker, selectedIcon, castingMode, restoredMode,
+                        actions: sent.filter(action => action.uid >>> 16 !== 161),
                         closed: !widget(3) && !manager.interfaceParents.has((161 << 16) | 76),
                     };
                 }""", {
@@ -121,6 +165,19 @@ class CombatOptionsTests(TestCase):
                     "bowCategory": varp(843, 3),
                     "retaliateOff": varp(172, 1),
                     "stat": packet("update_stat", _build_update_stat(0, 15, 1154, 3)),
+                    "hitpoints": packet("update_stat", _build_update_stat(3, 10, xp_for_level(10))),
+                    "magic": packet("update_stat", _build_update_stat(6, 67, xp_for_level(60))),
+                    "dagger": dagger,
+                    "specialEnergy": varp(300, 650),
+                    "specialArmed": varp(301, 1),
+                    "staff": staff,
+                    "staffCategory": varp(843, 18),
+                    "selector": varp(664, -1),
+                    "picker": packet("if_open_sub", build_if_open_sub(201, 161, 76)),
+                    "spellFlags": packet("if_set_events_v2", build_if_set_events_v2(201, 1, 0, 58, 2, 1)),
+                    "selectedSpell": varp(108, 3),
+                    "defensive": varp(439, 256),
+                    "clearSpell": varp(108, 0),
                 })
             finally:
                 browser.close()
@@ -139,4 +196,14 @@ class CombatOptionsTests(TestCase):
         ])
         self.assertEqual(result["hiddenState"], result["states"][1])
         self.assertEqual(result["stat"], {"id": 0, "xp": 1154, "level": 15, "baseLevel": 10, "invisibleBoost": 3})
+        self.assertEqual(result["combatLevel"], "Combat Lvl: 32")
+        self.assertEqual(result["special"], [False, "Special Attack: 65%", 16, 16776960])
+        self.assertEqual(result["picker"], ["Cancel", "Wind Strike", "Level 1: Wind Strike"])
+        self.assertEqual(result["selectedIcon"], 65)
+        self.assertEqual((result["castingMode"], result["restoredMode"]), (4, 0))
+        self.assertEqual(result["actions"], [
+            {"type": "widget_action", "uid": (593 << 16) | 41, "op": 1, "slot": -1},
+            {"type": "widget_action", "uid": (201 << 16) | 1, "op": 1, "slot": 1},
+            {"type": "widget_action", "uid": (201 << 16) | 1, "op": 1, "slot": 0},
+        ])
         self.assertTrue(result["closed"])

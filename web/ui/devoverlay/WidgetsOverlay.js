@@ -1,6 +1,6 @@
 // Widget overlay lifecycle adapted from TSPS. See web/LICENSE-cache-model-reader.
 import { renderWidgetTreeGL } from "../../widgets/gl/widgetsGl/renderWidgetTree.js";
-import { COMBAT_OPTIONS_GROUP_ID, COMBAT_OPTIONS_STONE, WELCOME_SCREEN_GROUP_ID } from "../../game/OsrsClient.js";
+import { COMBAT_OPTIONS_PANE, COMBAT_OPTIONS_STONE, WELCOME_SCREEN_GROUP_ID } from "../../game/OsrsClient.js";
 
 // Cache 2777 toplevel_osrs_stretch:side_background.
 const SIDE_BACKGROUND = (161 << 16) | 38;
@@ -53,7 +53,7 @@ export class WidgetsOverlay {
             delete this.canvas.dataset.activeGroup;
             for (const root of manager.getAllGroupRoots(manager.rootInterface)) renderWidgetTreeGL(this.renderer, root, options);
         } else {
-            const mount = [...manager.interfaceParents].find(([, parent]) => parent.group === COMBAT_OPTIONS_GROUP_ID);
+            const mount = manager.interfaceParents.get(COMBAT_OPTIONS_PANE);
             const paths = [];
             const draw = (uid, pointerRegion) => {
                 const widget = manager.getWidgetByUid(uid);
@@ -66,14 +66,14 @@ export class WidgetsOverlay {
                 }
             };
             if (mount) {
-                const active = !manager.isEffectivelyHidden(mount[0]);
+                const active = !manager.isEffectivelyHidden(COMBAT_OPTIONS_PANE);
                 if (active) draw(SIDE_BACKGROUND, true);
                 draw(COMBAT_OPTIONS_STONE, true);
                 draw(COMBAT_OPTIONS_ICON, false);
-                this.canvas.dataset.mountedGroup = String(mount[1].group);
+                this.canvas.dataset.mountedGroup = String(mount.group);
                 if (active) {
-                    draw(mount[0], false);
-                    this.canvas.dataset.activeGroup = String(mount[1].group);
+                    draw(COMBAT_OPTIONS_PANE, false);
+                    this.canvas.dataset.activeGroup = String(mount.group);
                 } else {
                     delete this.canvas.dataset.activeGroup;
                 }

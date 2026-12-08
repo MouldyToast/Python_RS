@@ -24,7 +24,7 @@ export class WidgetActionRouter {
             const mask = manager.getWidgetOpMask(widget);
             const legacy = (manager.getWidgetFlags(widget) >>> 1) & 0x3ff;
             if ((mask || legacy) & (1 << (op - 1))) {
-                sent = sendWidgetAction(this.getSocket(), widget.id ?? widget.uid, op);
+                sent = sendWidgetAction(this.getSocket(), widget.id ?? widget.uid, op, widget.childIndex ?? -1);
             }
         } finally {
             if (!sent && this.pendingRoot === root) this.pendingRoot = undefined;

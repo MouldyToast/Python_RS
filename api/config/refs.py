@@ -163,7 +163,8 @@ class components:
     combat_interface_autocast_defensive                = Comp( 593,   23, "combat_interface:autocast_defensive")
     combat_interface_autocast_normal                   = Comp( 593,   28, "combat_interface:autocast_normal")
     combat_interface_retaliate                         = Comp( 593,   32, "combat_interface:retaliate")
-    combat_interface_special_attack                    = Comp( 593,   39, "combat_interface:special_attack")
+    combat_interface_special_attack                    = Comp( 593,   41, "combat_interface:special_attack")
+    combat_interface_special_attack_mainhand           = Comp( 593,   57, "combat_interface:special_attack_mainhand")
 
     # --- emote (216) ---
     emote_contents                                     = Comp( 216,    2, "emote:contents")

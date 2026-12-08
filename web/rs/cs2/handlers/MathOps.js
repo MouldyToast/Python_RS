@@ -31,6 +31,13 @@ export function registerMathOps(handlers) {
         ctx.pushInt((a / b) | 0);
     });
 
+    handlers.set(Opcodes.INTERPOLATE, ctx => {
+        const [a, b, c, d, e] = ctx.takeInts(5);
+        const denominator = (d - c) | 0;
+        if (denominator === 0) throw new Error("INTERPOLATE divide by zero");
+        ctx.pushInt(a + (Math.imul(b - a, e - c) / denominator | 0));
+    });
+
     handlers.set(Opcodes.MOD, (ctx) => {
         const b = ctx.intStack[--ctx.intStackSize];
         const a = ctx.intStack[--ctx.intStackSize];

@@ -131,6 +131,10 @@ class CombatTabPlugin(PluginScript):
         # ── stance buttons 593:0..3 → varp com_mode ────────────────
         def make_stance(value):
             def stance(session, op, sub=-1, _v=value, **_):
+                if session.varps.get_varbit(VARBIT_AUTOCAST_SET):
+                    if aw is not None:
+                        aw.reset(session, session.worn[WEARPOS_RIGHTHAND])
+                    _clear_active_autocast(session)
                 session.varps.set_varp(varp_com_mode, _v)
                 logger.info(f"[{session.username}] combat stance → {_v}")
             stance.__name__ = f"combat_stance_{value}"
@@ -160,6 +164,8 @@ class CombatTabPlugin(PluginScript):
         on_if_button_id(bus, *components.combat_interface_retaliate,
                         retaliate)
         on_if_button_id(bus, *components.combat_interface_special_attack,
+                        special)
+        on_if_button_id(bus, *components.combat_interface_special_attack_mainhand,
                         special)
         on_if_button_id(bus, *components.orbs_specbutton, special)
 
@@ -225,13 +231,15 @@ class CombatTabPlugin(PluginScript):
             """Wire mechanics: open 201 on side0, populate grid, enable
             ops (unchanged from Phase 4)."""
             from net.protocol_defs_r243 import ServerProt
-            from api.player_output.output import _build_runclientscript
+            from api.player_output.output import _build_runclientscript, _flush_varps
             gf = getattr(session, '_gameframe', None)
             side0_default = components.toplevel_osrs_stretch_side0.child
             toplevel = (gf.toplevel_id if gf
                         else interfaces.toplevel_osrs_stretch)
             side0 = gf.tab_slots.get(0, side0_default) if gf else side0_default
             session.varps.set_varp(VARP_SPITFIRE_COORD, spitfire_obj)
+            _flush_varps(session)
+            session.ui.open_overlay(interfaces.autocast, toplevel, side0)
             _send_now(session, ServerProt.IF_OPENSUB,
                       build_if_open_sub(interfaces.autocast, toplevel,
                                         side0, SUB_OVERLAY),
@@ -256,6 +264,7 @@ class CombatTabPlugin(PluginScript):
             toplevel = (gf.toplevel_id if gf
                         else interfaces.toplevel_osrs_stretch)
             side0 = gf.tab_slots.get(0, side0_default) if gf else side0_default
+            session.ui.open_overlay(interfaces.combat_interface, toplevel, side0)
             _send_now(session, ServerProt.IF_OPENSUB,
                       build_if_open_sub(interfaces.combat_interface, toplevel,
                                         side0, SUB_OVERLAY),
@@ -304,13 +313,7 @@ class CombatTabPlugin(PluginScript):
             """CombatTabScript.cancelAutocastSelection."""
             session._autocast_defensive = None
             _restore_combat_tab(session)
-            if validated:
-                weapon = session.worn[WEARPOS_RIGHTHAND]
-                varbits = aw.get_var_bits_for(weapon)
-                if varbits is not None:
-                    aw.reset(session, varbits)
-            _clear_active_autocast(session)
-            logger.info(f"[{session.username}] autocast cancelled")
+            logger.info(f"[{session.username}] autocast picker closed")
 
         def _autocast_select(session, op, sub=-1, **_):
             """CombatTabScript.selectAutocastSpell(event) — Op1 only,

@@ -1,4 +1,14 @@
 // Adapted from TSPS 50f1ef12f. See web/LICENSE-cache-model-reader.
+export const SkillId = Object.freeze({
+    Attack: 0,
+    Defence: 1,
+    Strength: 2,
+    Hitpoints: 3,
+    Ranged: 4,
+    Prayer: 5,
+    Magic: 6,
+});
+
 const MAX_REAL_LEVEL = 99;
 const MAX_XP = 200_000_000;
 const XP_TABLE = new Array(MAX_REAL_LEVEL + 1).fill(0);

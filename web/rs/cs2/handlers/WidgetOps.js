@@ -62,6 +62,20 @@ function getLayout(ctx, widget, property) {
     return widget?.[property] ?? 0;
 }
 
+function setHidden(ctx, widget) {
+    const hidden = ctx.popInt() === 1;
+    setProperty(ctx, widget, "hidden", hidden);
+    if (widget) widget.isHidden = hidden;
+}
+
+function setOp(ctx, widget) {
+    const index = ctx.popInt(), text = ctx.popString();
+    if (widget && index >= 1 && index <= 10) {
+        (widget.actions ??= [])[index - 1] = text;
+        ctx.widgetManager.invalidateWidgetRender(widget);
+    }
+}
+
 function findNestedDynamicChild(widget, childIndex) {
     for (const child of widget?.children ?? []) {
         if (!child) continue;
@@ -152,12 +166,8 @@ export function registerWidgetOps(handlers) {
     handlers.set(Opcodes.CC_SETSIZE, (ctx, intOp) => setSize(ctx, getTargetWidget(ctx, intOp)));
     handlers.set(Opcodes.IF_SETSIZE, ctx => setSize(ctx, getWidgetFromStack(ctx)));
 
-    handlers.set(Opcodes.IF_SETHIDE, ctx => {
-        const widget = getWidgetFromStack(ctx);
-        const hidden = ctx.popInt() === 1;
-        setProperty(ctx, widget, "hidden", hidden);
-        if (widget) widget.isHidden = hidden;
-    });
+    handlers.set(Opcodes.CC_SETHIDE, (ctx, intOp) => setHidden(ctx, getTargetWidget(ctx, intOp)));
+    handlers.set(Opcodes.IF_SETHIDE, ctx => setHidden(ctx, getWidgetFromStack(ctx)));
 
     handlers.set(Opcodes.IF_GETHIDE, ctx => ctx.pushInt(getWidgetFromStack(ctx)?.hidden ? 1 : 0));
     handlers.set(Opcodes.IF_GETX, ctx => ctx.pushInt(getLayout(ctx, getWidgetFromStack(ctx), "x")));
@@ -216,15 +226,8 @@ export function registerWidgetOps(handlers) {
         }
     });
 
-    handlers.set(Opcodes.IF_SETOP, ctx => {
-        const widget = getWidgetFromStack(ctx);
-        const index = ctx.popInt();
-        const text = ctx.popString();
-        if (widget && index >= 1 && index <= 10) {
-            (widget.actions ??= [])[index - 1] = text;
-            ctx.widgetManager.invalidateWidgetRender(widget);
-        }
-    });
+    handlers.set(Opcodes.CC_SETOP, (ctx, intOp) => setOp(ctx, getTargetWidget(ctx, intOp)));
+    handlers.set(Opcodes.IF_SETOP, ctx => setOp(ctx, getWidgetFromStack(ctx)));
 
     handlers.set(Opcodes.IF_CLEAROPS, ctx => {
         const widget = getWidgetFromStack(ctx);

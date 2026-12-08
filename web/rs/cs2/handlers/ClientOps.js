@@ -46,6 +46,11 @@ export function registerClientOps(handlers) {
         ctx.pushInt(ctx.getClientClock());
     });
 
+    handlers.set(Opcodes.COORD, ctx => {
+        const position = ctx.context.getPlayerPosition?.();
+        ctx.pushInt(position ? (position.level << 28) | (position.x << 14) | position.z : -1);
+    });
+
     handlers.set(Opcodes.COORDX, (ctx) => {
         const packed = ctx.intStack[--ctx.intStackSize];
         ctx.pushInt((packed >> 14) & 0x3fff);
@@ -55,6 +60,8 @@ export function registerClientOps(handlers) {
         const packed = ctx.intStack[--ctx.intStackSize];
         ctx.pushInt(packed & 0x3fff);
     });
+
+    handlers.set(Opcodes.COORDZ, ctx => ctx.pushInt((ctx.popInt() >> 28) & 3));
 
     handlers.set(Opcodes.GETWINDOWMODE, (ctx) => {
         // Fixed mode is a property of the active gameframe, so the root wins over
