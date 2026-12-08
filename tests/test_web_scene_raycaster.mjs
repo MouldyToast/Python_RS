@@ -172,7 +172,10 @@ test("pending scenery picks ignore a replaced scene and preserve the selected it
         mapManager: {renderMeshes: new Map()},
         screenToRay: () => ({focalPx: 512}),
         getPlayerRawPlane: () => 0,
-        interactionClick: {socket: {readyState: WebSocket.OPEN}, client, selectedItem: item},
+        inputManager: {
+            interaction: {socket: {readyState: WebSocket.OPEN}, client, selectedItem: item},
+            consumeInteraction() {return this.interaction;},
+        },
     };
     const checked = checkInteractions(host);
     host.mapManager.renderMeshes = new Map();

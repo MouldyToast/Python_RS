@@ -82,7 +82,7 @@ export class SceneRaycaster {
                 const depth = this.intersectLocModel(ray, frame, await mesh, entityX, entityZ, groundY);
                 if (depth !== undefined && (t === undefined || depth < t)) t = depth;
             }
-            if (!square.deleted && t !== undefined) return {...hit, t, name: locType.name};
+            if (!square.deleted && t !== undefined) return {...hit, t, name: locType.name, actions: locType.actions};
         }))).filter(Boolean);
         hits.sort((a, b) => a.t - b.t);
         if (hits.length > maxHits) hits.length = maxHits;

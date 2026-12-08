@@ -9,6 +9,8 @@ import { saveRememberedUsername } from "./game/login/LoginState.js";
 import { sendLogin } from "./network/serverConnection/login.js";
 import { notifyTick } from "./network/serverConnection/timing.js";
 import { createWidgetsOverlay } from "./widgets/gl/widgetsOverlayFactory.js";
+import { openChooseOption } from "./widgets/gl/choose-option.js";
+import { InputManager } from "./game/InputManager.js";
 import { WidgetInputController } from "./game/widgets/WidgetInputController.js";
 
 const session = document.querySelector("#session");
@@ -123,7 +125,7 @@ function updateWidgetsOverlay() {
     }
     const mounts = osrsClient.widgetManager?.interfaceParents;
     const hasSideTab = mounts?.has(COMBAT_OPTIONS_PANE) || mounts?.has(INVENTORY_PANE);
-    if (worldReady && !welcomePending && hasSideTab) getWidgetsOverlay().setVisible(true);
+    if (worldReady && !welcomePending && (hasSideTab || widgetsOverlay?.menu)) getWidgetsOverlay().setVisible(true);
     else widgetsOverlay?.setVisible(false);
 }
 
@@ -196,18 +198,27 @@ async function showPosition(next, receivedAt = performance.now()) {
     }
 }
 
-canvas.addEventListener("click", (event) => {
-    if (session.hidden || welcomePending || !walking || connection?.readyState !== WebSocket.OPEN) return;
-    const selectedItem = osrsClient.clientState.selectedItem;
-    if (selectedItem) {
-        renderer.queueInteractionClick(event, osrsClient, connection);
-        return;
-    }
-    const tile = currentScene?.tileAt(event.clientX, event.clientY);
-    if (tile) connection.send(JSON.stringify({ type: "walk", ...tile, ctrl: event.ctrlKey }));
-});
+renderer.closeWorldMenu = () => {
+    if (!widgetsOverlay?.menu || widgetsOverlay.menu.widget) return false;
+    widgetsOverlay.menu = undefined;
+    updateWidgetsOverlay();
+    return true;
+};
+renderer.openWorldMenu = (entries, click) => {
+    const overlay = getWidgetsOverlay();
+    const {left, top} = overlay.canvas.getBoundingClientRect();
+    overlay.setVisible(true);
+    overlay.menu = openChooseOption(overlay.canvas, entries, overlay.textures.getFont(496),
+        click.clientX - left, click.clientY - top);
+    overlay.requestRender();
+};
+
+renderer.inputManager = new InputManager(canvas, osrsClient, () => connection,
+    () => !session.hidden && !welcomePending && walking, renderer.closeWorldMenu,
+    () => renderer.scheduleInteractionFrame?.());
 
 session.addEventListener("keydown", event => {
+    if (event.key === "Escape" && renderer.closeWorldMenu()) return;
     if (!session.hidden && !welcomePending && !welcomeShown && worldReady) osrsClient.handleSidePanelHotkey(event);
 });
 

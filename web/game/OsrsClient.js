@@ -484,7 +484,7 @@ export class OsrsClient {
         if (entry && selection && items?.[selection.slot]?.itemId === selection.itemId) {
             sendInventoryUseOn(socket, {
                 slot: selection.slot, itemId: selection.itemId,
-                target: {kind: "loc", id: entry.targetId, tile: entry.tile, ctrl: entry.ctrl},
+                target: {kind: "loc", id: entry.targetId, tile: {x: entry.tile.x, y: entry.tile.y}, ctrl: entry.ctrl},
             });
         }
         this.clearItemSelection();

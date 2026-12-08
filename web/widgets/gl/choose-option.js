@@ -27,11 +27,14 @@ function menuSize(canvas, header, entries, target, font, cancel) {
 }
 
 export function openWidgetMenu(canvas, widget, entries, font, x, y) {
-    const target = getWidgetTargetLabel(widget);
+    return {...openChooseOption(canvas, entries, font, x, y, getWidgetTargetLabel(widget), true), widget};
+}
+
+export function openChooseOption(canvas, entries, font, x, y, target = "", cancel = false) {
     const header = "Choose Option";
-    const size = menuSize(canvas, header, entries, target, font, true);
+    const size = menuSize(canvas, header, entries, target, font, cancel);
     return {
-        ...size, widget, entries, target, header, cancel: true,
+        ...size, entries, target, header, cancel,
         x: Math.max(0, Math.min(canvas.clientWidth - size.width, Math.round(x - size.width / 2))),
         y: Math.max(0, Math.min(canvas.clientHeight - size.height, Math.round(y))),
     };

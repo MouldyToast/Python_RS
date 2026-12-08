@@ -59,6 +59,13 @@ ASSETS = {
     "/network/packet/ServerBinaryDecoder.js": ("network/packet/ServerBinaryDecoder.js", "text/javascript; charset=utf-8"),
     "/game/widgets/input/widgetPrimaryAction.js": ("game/widgets/input/widgetPrimaryAction.js", "text/javascript; charset=utf-8"),
     "/widgets/gl/choose-option.js": ("widgets/gl/choose-option.js", "text/javascript; charset=utf-8"),
+    "/game/InputManager.js": ("game/InputManager.js", "text/javascript; charset=utf-8"),
+    "/rs/MenuEntry.js": ("rs/MenuEntry.js", "text/javascript; charset=utf-8"),
+    "/ui/menu/MenuAction.js": ("ui/menu/MenuAction.js", "text/javascript; charset=utf-8"),
+    "/ui/menu/MenuEngine.js": ("ui/menu/MenuEngine.js", "text/javascript; charset=utf-8"),
+    "/ui/menu/MenuState.js": ("ui/menu/MenuState.js", "text/javascript; charset=utf-8"),
+    "/network/serverConnection/outgoing/interact.js": ("network/serverConnection/outgoing/interact.js", "text/javascript; charset=utf-8"),
+    "/network/serverConnection/outgoing/movement.js": ("network/serverConnection/outgoing/movement.js", "text/javascript; charset=utf-8"),
     "/ui/menu/MenuBridge.js": ("ui/menu/MenuBridge.js", "text/javascript; charset=utf-8"),
     "/common/vars.js": ("common/vars.js", "text/javascript; charset=utf-8"),
     "/common/instance/InstanceTypes.js": ("common/instance/InstanceTypes.js", "text/javascript; charset=utf-8"),
@@ -729,7 +736,17 @@ async def relay_input(ws, native, session, game):
             elif uid == ((201 << 16) | 1) and 0 <= slot <= 58 and session.ui.contains_overlay(201):
                 await native.if_buttonx(uid, op, slot)
             continue
-        if message.get("type") == "walk":
+        if message.get("type") == "loc_interact":
+            loc_id, op, x, z = (message.get(field) for field in ("id", "op", "x", "z"))
+            if (all(type(value) is int for value in (loc_id, op, x, z))
+                    and 0 <= loc_id < 0xFFFFFF and 1 <= op <= 5
+                    and 0 <= x < 16384 and 0 <= z < 16384):
+                await native.oploc(op, loc_id, x, z, ctrl=message.get("ctrl") is True)
+        elif message.get("type") == "loc_examine":
+            loc_id = message.get("id")
+            if type(loc_id) is int and 0 <= loc_id < 0xFFFFFF:
+                await native.examine_loc(loc_id)
+        elif message.get("type") == "walk":
             x, z = message.get("x"), message.get("z")
             if type(x) is int and type(z) is int and 0 <= x < 16384 and 0 <= z < 16384:
                 await native.move_gameclick(x, z, ctrl=message.get("ctrl") is True)

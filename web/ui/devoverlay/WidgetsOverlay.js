@@ -98,8 +98,8 @@ export class WidgetsOverlay {
             }
             if (this.menu) {
                 const {widget, itemId, x, y, width, height} = this.menu;
-                if (manager.getWidgetByUid(widget.uid) !== widget || manager.isEffectivelyHidden(widget.uid) ||
-                    widget.itemId !== itemId) this.menu = undefined;
+                if (widget && (manager.getWidgetByUid(widget.uid) !== widget || manager.isEffectivelyHidden(widget.uid) ||
+                    widget.itemId !== itemId)) this.menu = undefined;
                 else {
                     paths.push(`M${x} ${y}h${width}v${height}h-${width}z`);
                     if (this.menu.submenu) {

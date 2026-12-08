@@ -152,6 +152,56 @@ class NativeClientR243:
         self._writer.write(self._outbound.send_raw(ClientProt.OPOBJ3_V2, payload.to_bytes()))
         await self._writer.drain()
 
+    async def oploc(self, op, loc_id, x, z, *, ctrl=False):
+        # The V3 packets carry the full revision-243 loc ID.
+        payload = JagBuf()
+        modifier = int(ctrl)
+        if op == 1:
+            packet = ClientProt.OPLOC1_V3
+            payload.p1_alt3(0)
+            payload.p2(x)
+            payload.p3(loc_id)
+            payload.p1(modifier)
+            payload.p2_alt3(z)
+        elif op == 2:
+            packet = ClientProt.OPLOC2_V3
+            payload.p2_alt2(z)
+            payload.p3(loc_id)
+            payload.p2_alt1(x)
+            payload.p1_alt1(0)
+            payload.p1_alt3(modifier)
+        elif op == 3:
+            packet = ClientProt.OPLOC3_V3
+            payload.p1_alt2(0)
+            payload.p2_alt3(x)
+            payload.p2(z)
+            payload.p1(modifier)
+            payload.p3_alt3(loc_id)
+        elif op == 4:
+            packet = ClientProt.OPLOC4_V3
+            payload.p3_alt3(loc_id)
+            payload.p2(x)
+            payload.p1_alt2(modifier)
+            payload.p2_alt3(z)
+            payload.p1_alt1(0)
+        elif op == 5:
+            packet = ClientProt.OPLOC5_V3
+            payload.p2_alt1(x)
+            payload.p1_alt2(modifier)
+            payload.p3_alt3(loc_id)
+            payload.p1_alt3(0)
+            payload.p2_alt2(z)
+        else:
+            raise ValueError("Scenery option must be between 1 and 5")
+        self._writer.write(self._outbound.send_raw(packet, payload.to_bytes()))
+        await self._writer.drain()
+
+    async def examine_loc(self, loc_id):
+        payload = JagBuf()
+        payload.p3_alt2(loc_id)
+        self._writer.write(self._outbound.send_raw(ClientProt.OPLOC6_V2, payload.to_bytes()))
+        await self._writer.drain()
+
     async def oploct_v2(self, uid, slot, item_id, loc_id, x, z, *, ctrl=False):
         payload = JagBuf()
         payload.p2_alt1(z)

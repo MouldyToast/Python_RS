@@ -92,11 +92,11 @@ Ordinary animation overrides reuse decoded square placements. A finite override 
 Open parity gaps for this path
 
 - Port instance ownership through `doInstanceSceneBuild` and `replaceSceneWithInstance`. Instance metadata currently travels through the existing 64-tile sections. Verify the full instance span, wall and decoration models, cross-boundary footprints, and animation carry-over in the replacement path.
-- Port instance loc-only geometry updates and route deck world entity locs and their animations through their owning scenes.
-- TSPS builds and prioritizes world menu entries in the interaction pass. Python_RS handles only the selected-item scenery branch and its revision-243 dispatch. World menus, other target kinds, and TSPS fog and distance filtering remain open.
+- Route deck world entity locs and their animations through their owning scenes.
+- Add actor and ground-item menu entries, spell targeting, fog and distance filtering, and specialised loc submenus and warp actions.
 
 
-The world context menu and item use on NPCs, players and ground items remain open. Other tabs, root layouts and the shared tooltip display remain open.
+Item use on NPCs, players and ground items remains open. Other tabs, root layouts and the shared tooltip display remain open.
 
 Door and gathering content call `engine/game/loc_world.py:swap_loc`. The browser receives the ordered delete and add through the zone stream. In pinned TSPS, `locs.ts:scheduleLocGeometryUpdate` selects the door or scenery group, `locs2.ts:scheduleLocReload` versions the square request, and `streaming2.ts` sends the selected groups to the loader. `map.ts:loadMapData` commits them to the existing `WebGLMapSquare` through its geometry refresh methods. Ordinary Python_RS squares follow that path. A mixed batch refreshes both groups. The resident terrain and NPC resources stay installed, and unchanged scenery keeps its prepared animation buffers and playback position. Picking data is committed with the new geometry.
 
@@ -106,3 +106,8 @@ Cache 2777 worker checks rotated Door 1535 and replaced Tree 1276 with stump 134
 Instance swaps follow pinned TSPS `instance.ts:scheduleInstanceLocUpdate` through `streaming2.ts`, `SdMapDataLoader.ts` and the existing `WebGLMapSquare` geometry refresh methods. A door-only refresh reads template placements without loading their ordinary models. A loc-only refresh keeps neighbour lighting and reuses resident animation poses. The instance keeps its terrain, height map, NPC ownership and other geometry group during either refresh. Mixed groups and updates during a pending full build use TSPS's deferred full rebuild path. Python_RS still partitions the 104-tile instance into resident 64-tile squares.
 
 A cache-2777 worker check transplanted rotated Lumbridge chunks to an instance, replaced Door 1535 with 1536 at (6431, 3221) and Tree 1276 with stump 1342 at (6417, 3245), and checked the installed loc table and buffer ownership without drawing. Fireplace 24970 kept its pose buffer and advanced across both swaps. Focused tests exercise superseded worker results, exit during a reload, and release of removed animation groups.
+
+
+The shared world-input path follows pinned TSPS `game/InputManager.ts` → `render/render/frame/render.ts` → `render/render/interact/check.ts` → `menu2.ts`, `ui/menu/MenuEngine.ts` and `MenuAction.ts`. The scene canvas supplies primary and menu pick input while the widget overlay captures widget input. The frame captures the terrain tile and reads the posed loc hits. Entries use the live form's name and actions, the server's loc option flags, and the original placed loc ID and anchor. Menu order follows TSPS's reverse insertion and low-priority opcode pass. Option five stays under Walk here. The Choose Option renderer holds the captured entries until the menu closes, and the action sends the captured coordinates.
+
+`outgoing/movement.js` uses the existing revision-243 `MOVE_GAMECLICK` route. `outgoing/interact.js` uses the browser relay and native `OPLOC1_V3` through `OPLOC5_V3`, or `OPLOC6_V2` for Examine. The native dispatcher owns walk-to and action validation. The browser still needs game-message presentation for the native Examine response.

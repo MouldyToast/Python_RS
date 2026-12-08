@@ -69,6 +69,11 @@ export class WidgetInputController {
                 const choice = widgetMenuEntryAt(menu, ...point(event));
                 overlay.canvas.setPointerCapture(event.pointerId);
                 interaction.suppressClick = true;
+                if (!menu.widget) {
+                    setMenu(undefined);
+                    choice?.onClick?.(event);
+                    return;
+                }
                 if (choice?.op !== undefined && menu.widget.itemId === menu.itemId &&
                     menu.selection === client.clientState.selectedItem) {
                     handleAction(menu.widget, choice.op, choice.opSubIndex, choice.target ?? menu.target);
@@ -108,6 +113,10 @@ export class WidgetInputController {
             processWidgetClickInput(overlay, event, manager(), handleAction);
         });
         overlay.canvas.addEventListener("contextmenu", event => {
+            if (overlay.menu && !overlay.menu.widget) {
+                event.preventDefault();
+                return;
+            }
             const item = inventoryItem(event);
             if (!item) return;
             event.preventDefault();
@@ -128,7 +137,7 @@ export class WidgetInputController {
         }, {passive: false});
         host.addEventListener("pointerdown", event => {
             if (event.target === overlay.canvas) return;
-            if (overlay.menu) setMenu(undefined);
+            if (overlay.menu?.widget) setMenu(undefined);
             // A world click consumes the selection after the scene resolves its target.
         }, true);
         overlay.canvas.addEventListener("keydown", event => {
