@@ -136,13 +136,9 @@ export class WidgetInputController {
             processWidgetClickInput(overlay, event, manager(), handleAction);
         });
         overlay.canvas.addEventListener("contextmenu", event => {
-            if (overlay.menu && !overlay.menu.widget) {
-                event.preventDefault();
-                return;
-            }
+            if (overlay.menu && !overlay.menu.widget) return;
             const item = inventoryItem(event);
             if (!item) return;
-            event.preventDefault();
             openMenu(item, inventoryEntries(item, event), ...point(event));
         });
         const host = overlay.canvas.parentElement;

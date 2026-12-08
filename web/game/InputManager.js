@@ -106,6 +106,10 @@ export class InputManager {
 
     constructor(canvas, client, getSocket, isWorldAvailable, closeMenu, requestFrame) {
         const stage = canvas.parentElement ?? canvas;
+        // TSPS suppresses the native menu on its single canvas, which also receives
+        // widget and title input. Python_RS layers those surfaces inside the viewport.
+        const viewport = stage.closest?.(".game-viewport") ?? stage;
+        viewport.addEventListener("contextmenu", this.onContextMenu, {capture: true});
         const setPointer = event => {
             if (!client || !isWorldAvailable?.() || event.pointerType === "touch") return;
             const {clientX, clientY, shiftKey} = event;
@@ -132,7 +136,6 @@ export class InputManager {
         const capture = (event, picked) => {
             const socket = getSocket();
             if (!isWorldAvailable() || socket?.readyState !== WebSocket.OPEN) return;
-            if (picked) event.preventDefault();
             this.clearInteraction();
             if (closeMenu() && !picked) return;
             const {clientX, clientY, ctrlKey} = event;
@@ -143,6 +146,10 @@ export class InputManager {
         canvas.addEventListener("click", event => capture(event, false));
         canvas.addEventListener("contextmenu", event => capture(event, true));
     }
+
+    onContextMenu = event => {
+        event.preventDefault();
+    };
 
     keyDown(event) {
         if (event.isComposing || event.defaultPrevented ||

@@ -153,8 +153,11 @@ assert.equal(vm.popInt(), latest);
                 page.route(url, lambda route: route.fulfill(content_type="text/html", body="""
                     <link rel="stylesheet" href="/game/GameContainer.css">
                     <style>body { margin: 0; background: #200020; }</style>
-                    <div class="game-canvas-stage" id="stage" style="width:1000px;height:640px">
-                        <canvas id="world" width="1000" height="640"></canvas>
+                    <div class="game-viewport">
+                        <div class="game-canvas-stage" id="stage" style="width:1000px;height:640px">
+                            <canvas id="world" width="1000" height="640"></canvas>
+                        </div>
+                        <canvas id="title" width="20" height="20" style="position:absolute;top:0;right:0"></canvas>
                     </div>
                 """))
                 page.goto(url)
@@ -182,7 +185,8 @@ assert.equal(vm.popInt(), latest);
 
                     const world = document.querySelector("#world");
                     const overlay = createWidgetsOverlay(document.querySelector("#stage"), client, manifest);
-                    new WidgetInputController(client, overlay, () => undefined, new InputManager(world));
+                    new WidgetInputController(client, overlay, () => undefined,
+                        new InputManager(world, client, () => undefined, () => false));
                     client.onWidgetRender = overlay.requestRender;
                     overlay.setVisible(true);
                     overlay.draw();
@@ -202,8 +206,23 @@ assert.equal(vm.popInt(), latest);
                     window.thumbPoint = () => point(bar.children[1]);
                     window.worldWheel = 0;
                     world.addEventListener("wheel", () => window.worldWheel++);
-                    return {area: point(area), up: point(bar.children[4]), initial: scrollState()};
+                    window.contextClicks = [];
+                    document.addEventListener("contextmenu", event => contextClicks.push({
+                        prevented: event.defaultPrevented,
+                        surface: event.target === overlay.canvas ? "widget" : event.target.id,
+                    }));
+                    return {area: point(area), up: point(bar.children[4]), initial: scrollState(),
+                        input: point(manager.getWidgetByUid((162 << 16) | 58))};
                 }""")
+                page.mouse.click(*points["input"], button="right")
+                page.mouse.click(750, 250, button="right")
+                page.mouse.click(990, 10, button="right")
+                self.assertEqual(page.evaluate("contextClicks"), [
+                    {"prevented": True, "surface": "widget"},
+                    {"prevented": True, "surface": "world"},
+                    {"prevented": True, "surface": "title"},
+                ])
+
                 def assert_drawn_line(message):
                     clip = page.wait_for_function("message => visibleChatLine(message)", arg=message).json_value()
                     self.assertTrue(page.evaluate("({x, y}) => document.elementFromPoint(x + 28, y + 6)?.id === 'world'", clip))
