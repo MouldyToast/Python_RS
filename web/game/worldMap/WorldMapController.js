@@ -27,7 +27,7 @@ export class WorldMapController {
     }
 
     cancelInput() {
-        this.pointerId = undefined;
+        this.pointerId = this.lastWorldMapClick = undefined;
         resetWorldMapDrag(this);
         this.pendingWorldMapDragDisplayX = this.pendingWorldMapDragDisplayY = undefined;
     }

@@ -226,4 +226,6 @@ Pinned TSPS `NetworkBuilder.ts` routes world-map orb operation 2 through `Packet
 
 With cache 2777, the live Chromium fixture opened the panel from the orb, zoomed by button and wheel, dragged unobstructed map ground, recentered from the overview, and closed with Escape and the frame X. The cache-backed widget fixture checked Ctrl+M, area-list opening, Lumbridge search submission and legend flashing. The login test covers the native orb and Escape packet round trip.
 
-Outstanding world-map parity includes the worker geography/ground raster and dynamic per-square icons, plugin icon interactions, and staff click-to-teleport. The browser's native fullscreen gameframe transition is also outside the floating-panel route used by pinned TSPS.
+The browser uses the TSPS world-map coordinate projection and requires a double-click on the main map surface to teleport. The relay checks the native login's staff level and the map's open state before forwarding revision 243 `CLICKWORLDMAP` to the existing teleport handler. A focused cache 2777 run without rendering verified the destination tile and checked that single clicks, slow click pairs, drags and control clicks do not teleport.
+
+Outstanding world-map parity includes the worker geography/ground raster and dynamic per-square icons, and plugin icon interactions. The browser's native fullscreen gameframe transition is also outside the floating-panel route used by pinned TSPS.

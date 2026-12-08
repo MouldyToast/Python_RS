@@ -1,5 +1,5 @@
 import { WORLD_MAP_GROUP_ID } from "../worldMap/WorldMapController.js";
-import { handleWorldMapDragInput } from "../worldMap/WorldMapInput.js";
+import { finishWorldMapClick, handleWorldMapDragInput } from "../worldMap/WorldMapInput.js";
 import { menuAction } from "../../ui/menu/MenuAction.js";
 import { MenuOpcode } from "../../ui/menu/MenuState.js";
 import { processWidgetMinimapWheelInput } from "./input/widgetMinimapWheelInput.js";
@@ -31,6 +31,13 @@ export class WidgetInputController {
         const point = event => {
             const bounds = overlay.canvas.getBoundingClientRect();
             return [event.clientX - bounds.left, event.clientY - bounds.top];
+        };
+        const worldMapHit = event => {
+            const control = findWidgetAtPoint(overlay, event, node =>
+                node.groupId === WORLD_MAP_GROUP_ID && (node.onClick || node.onClickRepeat || node.onOp));
+            if (overlay.menu || control) return;
+            const widget = findWidgetAtPoint(overlay, event, node => node.contentType === 1400);
+            if (widget) return overlay.hitRects.find(hit => hit.widget === widget);
         };
         const inventoryItem = event => findWidgetAtPoint(overlay, event, widget =>
             widget.groupId === INVENTORY_GROUP_ID && widget.itemId >= 0 && !widget.hidden);
@@ -110,11 +117,9 @@ export class WidgetInputController {
                 setMenu(undefined);
                 return;
             }
-            const overlayControl = findWidgetAtPoint(overlay, event, node =>
-                node.groupId === WORLD_MAP_GROUP_ID && (node.onClick || node.onClickRepeat || node.onOp));
-            const mapHit = !overlayControl && findWidgetAtPoint(overlay, event, node => node.contentType === 1400);
-            if (mapHit && client.worldMap?.worldMapState.isLoaded()) {
+            if (worldMapHit(event) && client.worldMap?.worldMapState.isLoaded()) {
                 client.worldMap.pointerId = event.pointerId;
+                client.worldMap.worldMapPressTime = event.timeStamp;
                 handleWorldMapDragInput(client.worldMap, ...point(event), true, true);
                 overlay.canvas.setPointerCapture(event.pointerId);
                 overlay.canvas.focus({preventScroll: true});
@@ -149,9 +154,12 @@ export class WidgetInputController {
                     selection === client.clientState.selectedItem && !manager().isEffectivelyHidden(item.uid)) useItem(item, entries, x, y);
             });
         });
-        const endMapDrag = event => {
+        const endMapDrag = (event, cancelled = false) => {
             if (event.pointerId !== client.worldMap?.pointerId) return;
-            handleWorldMapDragInput(client.worldMap, ...point(event), false, false);
+            const [x, y] = point(event);
+            finishWorldMapClick(client.worldMap, cancelled ? undefined : worldMapHit(event),
+                x, y, event.timeStamp, getSocket());
+            handleWorldMapDragInput(client.worldMap, x, y, false, false);
             client.worldMap.pointerId = undefined;
         };
         overlay.canvas.addEventListener("pointerup", event => {
@@ -160,7 +168,7 @@ export class WidgetInputController {
         });
         for (const type of ["pointercancel", "lostpointercapture"]) {
             overlay.canvas.addEventListener(type, event => {
-                endMapDrag(event);
+                endMapDrag(event, true);
                 interaction.release(event.pointerId, ...point(event), true);
             });
         }
@@ -227,6 +235,9 @@ export class WidgetInputController {
             });
         }, {capture: true, passive: false});
         host.addEventListener("pointerdown", event => {
+            if (client.worldMap && (event.button !== 0 || event.target !== overlay.canvas || !worldMapHit(event))) {
+                client.worldMap.lastWorldMapClick = undefined;
+            }
             if (event.target === overlay.canvas) return;
             if (overlay.menu?.widget) setMenu(undefined);
             // A world click consumes the selection after the scene resolves its target.

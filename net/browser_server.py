@@ -760,6 +760,12 @@ async def relay_input(ws, native, session, game):
                                     (welcome_screen.PLAY, welcome_screen.ESCAPE, welcome_screen.BANNER))):
                     await native.if_buttonx(uid, op)
             continue
+        if message.get("type") == "world_map_click":
+            coordinate = message.get("coordinate")
+            if (native.staff_mod_level == 2 and worldmap.is_open(session)
+                    and type(coordinate) is int and 0 <= coordinate <= 0x3FFFFFFF):
+                await native.clickworldmap(coordinate)
+            continue
         if message.get("type") == "logout":
             comp = components.logout_logout
             if session.ui.contains_overlay(comp[0]):

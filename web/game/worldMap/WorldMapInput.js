@@ -1,4 +1,38 @@
+import { packWorldMapCoord } from "../../rs/map/WorldMapArea.js";
+
+const CLICK_WINDOW_MS = 500;
+const CLICK_SLOP = 5;
+
+export function resolveWorldMapClickCoord(state, hit, mouseX, mouseY) {
+    const {worldMapState} = state;
+    const {widget, x, y, x0, y0, x1, y1} = hit;
+    if (!worldMapState.isLoaded() || mouseX < x0 || mouseX >= x1 || mouseY < y0 || mouseY >= y1) return;
+    const scale = worldMapState.getZoomScale();
+    const displayX = Math.trunc((worldMapState.displayX | 0) + (mouseX - x - widget.width / 2) / scale);
+    const displayY = Math.trunc((worldMapState.displayY | 0) - (mouseY - y - widget.height / 2) / scale);
+    return worldMapState.currentArea?.coord(displayX, displayY);
+}
+
+export function finishWorldMapClick(state, hit, x, y, now, socket) {
+    const previous = state.lastWorldMapClick;
+    state.lastWorldMapClick = undefined;
+    if (!hit || state.worldMapPressTime === undefined || now - state.worldMapPressTime > CLICK_WINDOW_MS ||
+        Math.abs(x - state.worldMapDragStartMouseX) > CLICK_SLOP ||
+        Math.abs(y - state.worldMapDragStartMouseY) > CLICK_SLOP) return;
+    const coord = resolveWorldMapClickCoord(state, hit, x, y);
+    if (!coord) return;
+    if (!previous || previous.widget !== hit.widget || now - previous.time > CLICK_WINDOW_MS ||
+        Math.abs(x - previous.x) > CLICK_SLOP || Math.abs(y - previous.y) > CLICK_SLOP) {
+        state.lastWorldMapClick = {widget: hit.widget, time: now, x, y};
+        return;
+    }
+    if (socket?.readyState === WebSocket.OPEN) {
+        socket.send(JSON.stringify({type: "world_map_click", coordinate: packWorldMapCoord(coord)}));
+    }
+}
+
 export function resetWorldMapDrag(state) {
+    state.worldMapPressTime = undefined;
     state.worldMapDragStartMouseX = -1;
     state.worldMapDragStartMouseY = -1;
     state.worldMapDragStartDisplayX = 0;
@@ -22,6 +56,9 @@ export function handleWorldMapDragInput(state, mouseX, mouseY, isNewClick, isHol
     }
     const deltaX = (mouseX | 0) - state.worldMapDragStartMouseX;
     const deltaY = (mouseY | 0) - state.worldMapDragStartMouseY;
+    if (Math.abs(deltaX) > CLICK_SLOP || Math.abs(deltaY) > CLICK_SLOP) {
+        state.worldMapPressTime = state.lastWorldMapClick = undefined;
+    }
     if (deltaX === 0 && deltaY === 0 && state.pendingWorldMapDragDisplayX === undefined &&
         state.worldMapState.displayX === state.worldMapDragStartDisplayX &&
         state.worldMapState.displayY === state.worldMapDragStartDisplayY) return;

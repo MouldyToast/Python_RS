@@ -49,13 +49,14 @@ class LoginRejected(ConnectionError):
 class NativeClientR243:
     """One upstream connection. Call receive serially from one consumer."""
 
-    def __init__(self, reader, writer, seeds, player_index):
+    def __init__(self, reader, writer, seeds, player_index, staff_mod_level=0):
         self._reader = reader
         self._writer = writer
         self._outbound = PacketWriter(IsaacRandom(seeds))
         self._inbound = IsaacRandom([(seed + 50) & 0xFFFFFFFF for seed in seeds])
         self._sizes = ServerProt.get_size_by_opcode()
         self.player_index = player_index
+        self.staff_mod_level = staff_mod_level
 
     @classmethod
     async def connect(cls, host, port, modulus, username, password, *, timeout=10):
@@ -100,7 +101,7 @@ class NativeClientR243:
             player_index = int.from_bytes(response[8:10], "big")
             if not 0 < player_index < PROTOCOL_CAPACITY:
                 raise ConnectionError("Invalid local player index")
-            return cls(reader, writer, seeds, player_index)
+            return cls(reader, writer, seeds, player_index, staff_mod_level=response[6])
 
         try:
             return await asyncio.wait_for(login(), timeout)
@@ -142,6 +143,12 @@ class NativeClientR243:
     async def message_public(self, chat_type, colour, effect, pattern, encoded_text):
         payload = bytes((chat_type, colour, effect, *pattern)) + encoded_text
         self._writer.write(self._outbound.send_raw(ClientProt.MESSAGE_PUBLIC, payload))
+        await self._writer.drain()
+
+    async def clickworldmap(self, coordinate):
+        payload = JagBuf()
+        payload.p4_alt3(coordinate)
+        self._writer.write(self._outbound.send_raw(ClientProt.CLICKWORLDMAP, payload.to_bytes()))
         await self._writer.drain()
 
     async def move_gameclick(self, x, z, *, ctrl=False):
