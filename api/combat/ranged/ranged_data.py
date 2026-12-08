@@ -145,7 +145,7 @@ ROSEWOOD_BLOWPIPE = 31583
 RANGED_WEAPONS = {
     **CROSSBOW_WEAPONS,
     **dict.fromkeys(DARK_BOW_WEAPONS, RangedWeapon(_DRAGON_ARROWS - {4160}, "arrow")),
-    # The legacy special still uses the bolt preset. Normal flights use the Ballista interface.
+    # Ballista flights override the bolt preset through the Ballista interface profile.
     **dict.fromkeys(BALLISTA_WEAPONS - {33800}, RangedWeapon(frozenset(_JAVELINS), "bolt")),
     33800: RangedWeapon(frozenset({33801}), "bolt"),
     20401: RangedWeapon(_YEW_ARROWS, "arrow"),

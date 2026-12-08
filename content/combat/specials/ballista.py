@@ -1,0 +1,43 @@
+"""Concentrated Shot from TSPS Ballista.SpecialAttack.js."""
+
+from api.combat.combat_commons import ANIM_PRIO_ATTACK
+from api.combat.combat_manager.ranged_ammo import check_ammo, spend_quiver_shot
+from api.combat.combat_weapon.combat_equipment import WEARPOS_QUIVER, worn_bonuses
+from api.combat.method.impl.ranged_combat_method import queue_special_hits, ranged_launches, roll_ranged_hits
+from api.combat.weapon_profile import ranged_profile
+from api.player_output.output import _broadcast_proj_anim, _play_player_anim, _send_npc_spotanim, _synth_sound
+from engine.game.projectile import tile_distance
+
+
+SPECIAL_NAME = "Concentrated Shot"
+
+
+def can_attack(equipment, session, weapon_id):
+    return check_ammo(equipment, session, weapon_id, session.worn[WEARPOS_QUIVER])
+
+
+def attack(equipment, npc_combat, session, state, npc, spec, weapon_id, tick, energy_after):
+    ammo = session.worn[WEARPOS_QUIVER]
+    style = equipment.ranged_fight_style(weapon_id, session.varps.get_varp(43))
+    state.action_delay = tick + max(1, equipment.weapon_fx(weapon_id).speed - (style.name == "rapid"))
+    bonuses = worn_bonuses(equipment, session)
+
+    session.varps.set_varp(300, energy_after)
+    _play_player_anim(session, state, spec.seq_id, ANIM_PRIO_ATTACK)
+    _synth_sound(session, spec.attack_synth_id)
+
+    shot = ranged_profile(weapon_id, "BALLISTA").shots[0]
+    travel, _ = equipment.ammo_fx(ammo[0])
+    # CombatPosition.projectileDistance measures between the actors' tiles.
+    distance = tile_distance(session.cur_x, session.cur_z, npc.cur_x, npc.cur_z)
+    projectile, delay = next(ranged_launches(
+        session, npc, (shot,), shot.travel_graphic or travel or 205, distance, distance,
+    ))
+    _broadcast_proj_anim(session, projectile, target=npc)
+    _send_npc_spotanim(session, npc.index, spec.target_spotanim_id, height=177, delay=projectile.end_time)
+    spend_quiver_shot(session, npc, WEARPOS_QUIVER)
+
+    defs = npc_combat.get(npc.type_id)
+    rolled = roll_ranged_hits(equipment, npc_combat, session, npc, defs, style, spec, 1, bonuses=bonuses)
+    queue_special_hits(session, state, npc, defs, style, tick, rolled, (delay,))
+    return True

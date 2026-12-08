@@ -5,9 +5,11 @@ from random import randint
 from time import monotonic
 
 from api.combat.attack_registry import MagicWeapon
-from api.combat.combat_commons import ANIM_PRIO_ATTACK, MagicAttackStyle, SYNTH_SPELLFAIL
+from api.combat.combat_commons import ANIM_PRIO_ATTACK, MagicAttackStyle, SYNTH_SPELLFAIL, cancel
+from api.combat.combat_position import edge_distance
 from api.player_output.output import (
-    _flush_varps, _msg, _observers_of, _play_player_anim, _send_npc_spotanim, _send_player_spotanim,
+    _broadcast_proj_anim, _flush_varps, _msg, _observers_of, _play_player_anim,
+    _send_npc_spotanim, _send_player_spotanim,
 )
 from api.script.script_dsl import on_op_held, on_op_held_u, on_op_worn
 from api.stats.stats import add_magic_defensive_xp, add_magic_xp
@@ -15,7 +17,8 @@ from engine.events.event_bus import PluginScript
 from engine.game.inv import _get_inv, inv_add, inv_count, inv_send
 from engine.game.item import item_meta, item_stack
 from engine.game.loc_world import _send_sound_area_to
-from engine.game.proj_types import SPOT_FAILEDSPELL_IMPACT, SPOT_IMPACT_HEIGHT
+from engine.game.proj_types import PROJ_MAGIC_SPELL, SPOT_FAILEDSPELL_IMPACT, SPOT_IMPACT_HEIGHT, proj_end_time
+from engine.game.projectile import create_projectile
 
 CHARGED = 34725
 UNCHARGED = 34727
@@ -80,6 +83,7 @@ class ZoryasTome(MagicWeapon):
         remaining = charges(tome)
         if tome is None or tome[0] != CHARGED or not remaining:
             _msg(session, NO_CHARGES)
+            cancel(session)
             return False
 
         session.worn[3] = with_charges(tome, remaining - 1)
@@ -105,11 +109,16 @@ class ZoryasTome(MagicWeapon):
         female = session.player_info_state.gender == 1
         _play_player_anim(session, state, female_anim if female else anim, ANIM_PRIO_ATTACK)
         _send_player_spotanim(session, female_start if female else start, height=100)
-        client_delay, _ = self.manager.spawn_projectile(session, target, travel)
-        dx = max(0, target.cur_x - session.cur_x, session.cur_x - (target.cur_x + target.size - 1))
-        dz = max(0, target.cur_z - session.cur_z, session.cur_z - (target.cur_z + target.size - 1))
-        # MagicCombatMethod.hitDelay plus NPC processing order.
-        delay = 2 + (1 + max(dx, dz)) // 3
+        distance = edge_distance(session, target)
+        # TSPS Projectile.getTiming normalizes the tome's 0/20, 43/31 spell shape.
+        projectile = create_projectile(
+            session, target, PROJ_MAGIC_SPELL, spotanim=travel,
+            end_time=proj_end_time(PROJ_MAGIC_SPELL, distance),
+        )
+        _broadcast_proj_anim(session, projectile, target=target)
+        # The tome's own hits method uses MagicCombatMethod.hitDelay and resolves
+        # its impact when the hit lands, independently of the flight's end cycle.
+        delay = 2 + (1 + distance) // 3
         boosted = special or buffed
         accurate = self.manager.roll_staff_accuracy(session, target, attack.style, 2.5 if boosted else 1.0)
         damage = 0
@@ -134,7 +143,7 @@ class ZoryasTome(MagicWeapon):
                 combat.zoryas_flow = Flow(5 if active_flow(combat, now) else 3, now + 30)
 
         self.manager.queue_magic_hit(
-            session, state, target, damage, client_delay, delay, tick=tick,
+            session, state, target, damage, projectile.end_time, delay, tick=tick,
             on_land=resolve, target_life=(target, target.spawn_generation), splash=not accurate,
         )
         return True

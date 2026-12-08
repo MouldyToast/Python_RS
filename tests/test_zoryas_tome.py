@@ -29,8 +29,7 @@ class ZoryasTomeTest(unittest.TestCase):
         self.player.worn[3] = tome.with_charges(item_stack(tome.UNCHARGED, 1, {"copy": 7}), 2)
         self.npc = SimpleNamespace(index=1, size=2, cur_x=3198, cur_z=3200, level=0, hp=50,
                                    dead=False, spawn_generation=1)
-        self.manager = Mock(spawn_projectile=Mock(return_value=(56, 2)),
-                            roll_staff_accuracy=Mock(return_value=True),
+        self.manager = Mock(roll_staff_accuracy=Mock(return_value=True),
                             calculate_staff_max_hit=Mock(return_value=28))
         self.server = SimpleNamespace(weapon_attack_manager=self.manager)
         self.weapon = tome.ZoryasTome(self.server)
@@ -42,6 +41,7 @@ class ZoryasTomeTest(unittest.TestCase):
         with (
             patch(module + "_play_player_anim") as anim,
             patch(module + "_send_player_spotanim") as start,
+            patch(module + "_broadcast_proj_anim") as launch,
             patch(module + "_send_npc_spotanim") as impact,
             patch(module + "_flush_varps"),
             patch(module + "_msg"),
@@ -60,7 +60,15 @@ class ZoryasTomeTest(unittest.TestCase):
             self.manager.calculate_staff_max_hit.assert_called_with(self.player, self.npc, 18, 1.6)
             xp.assert_called_with(self.player, 1)
             hit = self.manager.queue_magic_hit.call_args
-            self.assertEqual(hit.args[-1], 2)
+            self.assertEqual(hit.args[-2:], (56, 2))
+            shot = launch.call_args.args[1]
+            self.assertEqual(
+                (shot.spotanim, shot.start_time, shot.end_time, shot.start_height,
+                 shot.end_height, shot.angle, shot.progress, shot.source_index, shot.target_index),
+                (4428, 51, 56, 172, 124, 16, 64, 0, 2),
+            )
+            self.assertEqual(shot.end_coord, (0, 3198, 3200))
+            impact.assert_not_called()
             self.assertFalse(hit.kwargs["splash"])
             hit.kwargs["on_land"](self.player, state, self.npc, 0, 12)
             impact.assert_called_with(self.player, self.npc.index, 4430)
@@ -71,6 +79,7 @@ class ZoryasTomeTest(unittest.TestCase):
             self.assertEqual(self.player.worn[3][0], tome.UNCHARGED)
             self.assertEqual(self.player.worn[3].meta, {"copy": 7})
             self.assertEqual(anim.call_args.args[2], 15146)
+            self.assertEqual(launch.call_args.args[1].spotanim, 4427)
             self.assertEqual(state.zoryas_flow.attacks, 2)
             self.assertIsNone(tome.active_flow(state, 130))
             self.assertFalse(self.weapon.attack(self.player, self.npc, attack, 15))
@@ -83,6 +92,7 @@ class ZoryasTomeTest(unittest.TestCase):
         with (
             patch(module + "_play_player_anim"), patch(module + "_send_player_spotanim"),
             patch(module + "_send_npc_spotanim"), patch(module + "_observers_of", return_value=[]),
+            patch(module + "_broadcast_proj_anim"),
             patch(module + "_flush_varps"), patch(module + "_msg"), patch(module + "refresh_worn"),
             patch(module + "add_magic_xp"), patch(module + "monotonic", return_value=110),
         ):

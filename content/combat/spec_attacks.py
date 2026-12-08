@@ -29,8 +29,8 @@ from api.combat.combat_commons import (
     PendingHit,
 )
 from api.combat.combat_weapon.combat_equipment import (
-    PARAM_ATTACK_CRUSH, PARAM_ATTACK_RANGED, PARAM_ATTACK_SLASH,
-    PARAM_ATTACK_STAB, PARAM_MELEE_STRENGTH, PARAM_RANGED_STRENGTH,
+    PARAM_ATTACK_CRUSH, PARAM_ATTACK_SLASH,
+    PARAM_ATTACK_STAB, PARAM_MELEE_STRENGTH,
     WEARPOS_QUIVER, WEARPOS_RIGHTHAND,
     worn_bonuses,
 )
@@ -39,7 +39,7 @@ from api.player_output.output import (
     _send_player_spotanim, _send_npc_spotanim, _synth_sound,
 )
 from api.stats.stats import (
-    STAT_ATTACK, STAT_RANGED, STAT_STRENGTH, STAT_HITPOINTS,
+    STAT_ATTACK, STAT_STRENGTH, STAT_HITPOINTS,
     STAT_PRAYER, _send_stat, add_combat_xp, add_ranged_xp,
 )
 from engine.game.npc_world import (
@@ -50,18 +50,16 @@ from engine.game.proj_types import (
 )
 from api.combat.combat_formulas.combat_formulas import (
     hit_chance, melee_attack_roll, melee_max_hit, npc_defence_roll,
-    player_ranged_attack_roll, player_ranged_max_hit,
 )
 from api.combat.combat_formulas.prayer_bonuses import (
     melee_attack_prayer_pct, melee_strength_prayer_pct,
-    ranged_attack_prayer_pct, ranged_strength_prayer_pct,
 )
 from api.combat.combat_manager.ranged_ammo import check_ammo, consume_ammo
 from api.combat.ranged.blowpipe import PIPES
 from api.combat.ranged.ranged_data import ROSEWOOD_BLOWPIPE
-from api.npc.combat_npc_defs import ranged_defence_bonus
+from api.combat.method.impl.ranged_combat_method import roll_ranged_hits
 from content.combat.spec_attack_registry import get_spec
-from content.combat.specials import dark_bow
+from content.combat.specials import ballista, dark_bow, magic_shortbow
 from content.combat.specials import eclipse_atlatl as eclipse_special
 from content.combat.specials import tonalztics_of_ralos as division_special
 from content.combat.specials.armadyl_crossbow import ARMADYL_EYE
@@ -120,6 +118,7 @@ WEAPON_ANIM_OVERRIDES: dict[int, dict] = {
 #                             st, npc, spec, weapon_id, tick) -> bool]
 # Populated after the handler function definitions (bottom of file).
 CUSTOM_HANDLERS: dict[str, object] = {}
+_QUIVER_SPECIALS = {ballista.SPECIAL_NAME: ballista, magic_shortbow.SPECIAL_NAME: magic_shortbow}
 _CROSSBOW_SPECIALS = {"Armadyl Eye": ARMADYL_EYE, "Evoke": EVOKE}
 
 
@@ -149,6 +148,12 @@ def try_spec_attack(server, equipment, npc_combat, session, st, npc,
         return None  # weapon has no spec registered
 
     spec, energy = result
+    quiver_special = _QUIVER_SPECIALS.get(spec.name)
+    if quiver_special is not None:
+        if st.cast_spell is not None:
+            return None
+        if not quiver_special.can_attack(equipment, session, weapon_id):
+            return False
     crossbow = _CROSSBOW_SPECIALS.get(spec.name)
     if crossbow is not None:
         if st.cast_spell is not None:
@@ -157,6 +162,7 @@ def try_spec_attack(server, equipment, npc_combat, session, st, npc,
             return False
     if spec.name == dark_bow.SPECIAL_NAME and not dark_bow.can_attack(equipment, session, weapon_id):
         return False
+    owns_start = quiver_special or crossbow
     if weapon_id in RALOS_IDS and st.cast_spell is not None:
         return None
     if weapon_id in ATLATL_DARTS:
@@ -168,26 +174,24 @@ def try_spec_attack(server, equipment, npc_combat, session, st, npc,
         if not check_ammo(equipment, session, weapon_id, session.worn[WEARPOS_QUIVER]):
             return False
 
-    # ── Disarm spec immediately ──
-    # OpenRune PvNCombat.kt:74-76: specialAttackType = None before the
-    # spec body runs, even if it fails the energy check.
-    if crossbow is None:
+    # Dedicated TSPS methods stay armed through their hit rolls.
+    if owns_start is None:
         session.varps.set_varp(VARP_SA_ATTACK, 0)
 
     # ── Energy check ──
     # OpenRune PlayerCommons.kt:143-148
     current = session.varps.get_varp(VARP_SA_ENERGY)
     if current < energy:
-        if crossbow is not None:
+        if owns_start is not None:
             session.varps.set_varp(VARP_SA_ATTACK, 0)
         _msg(session, "You don't have enough power left.")
         logger.info(f"[{session.username}] spec '{spec.name}' FAILED: "
                     f"energy {current}/{energy}")
         return False
 
-    if crossbow is not None:
-        result = crossbow.attack(equipment, npc_combat, session, st, npc, spec,
-                                 weapon_id, tick, current - energy)
+    if owns_start is not None:
+        result = owns_start.attack(equipment, npc_combat, session, st, npc, spec,
+                                   weapon_id, tick, current - energy)
         session.varps.set_varp(VARP_SA_ATTACK, 0)
         return result
 
@@ -221,10 +225,7 @@ def try_spec_attack(server, equipment, npc_combat, session, st, npc,
         return custom(server, equipment, npc_combat, session, st,
                       npc, spec, weapon_id, tick)
 
-    # Sitting 3: generic ranged pipeline. Registry hit_count doubles
-    # are handled generically, so Snapshot / Duality / Concentrated
-    # Shot need no custom handler — they only appear in CUSTOM_HANDLERS
-    # when they carry a quirk (Snapshot's prayer-less damage).
+    # Ranged specials without their own method use the generic pipeline.
     if mode == "ranged":
         return _generic_ranged_spec(equipment, npc_combat, session,
                                     st, npc, spec, weapon_id, tick)
@@ -449,11 +450,7 @@ def _finish_melee_hit(equipment, session, st, npc, weapon_id, damage,
 #
 # Registry hit_count is honored: hit_count=2 specs fire two projectiles
 # with INDEPENDENT accuracy+damage rolls, consuming one ammo per hit.
-# Both hits land on the SAME tick (msb wiki: "can hit three times in
-# one game tick" — the two spec arrows + a regular shot), with a small
-# visual-only stagger on the second projectile. This makes Snapshot
-# (msb), Duality (dragon knife), and Concentrated Shot (ballista) pure
-# Tier 1 — no handler functions.
+# The legacy double-shot path keeps its visual stagger and shared hit delay.
 #
 # Unlike _generic_melee_core (which leaves XP + hit queueing to the
 # caller), _generic_ranged_core runs the WHOLE pipeline including XP
@@ -509,12 +506,10 @@ def _spawn_ranged_proj(session, npc, travel, cfg, offset=0):
 
 
 def _generic_ranged_core(equipment, npc_combat, session, st, npc,
-                         spec, weapon_id, tick, max_hit_override=None):
+                         spec, weapon_id, tick):
     """Full ranged spec pipeline (anim → projectiles → ammo → rolls
     → fx → XP → hit queue → retaliation). Returns the total ROLLED
-    damage across all hits, or None when the shot couldn't fire.
-    `max_hit_override` replaces the service/INTERIM max hit (Snapshot's
-    prayer-less damage quirk)."""
+    damage across all hits, or None when the shot couldn't fire."""
     setup = _ranged_setup(equipment, session, weapon_id)
     if setup is None:
         _msg(session, MSG_NO_AMMO)
@@ -563,52 +558,8 @@ def _generic_ranged_core(equipment, npc_combat, session, st, npc,
     for _ in range(hits):
         consume_ammo(session, npc, ammo_slot)
 
-    # 5-7. rolls — services with special_multiplier, INTERIM fallback
-    acc_mult = spec.accuracy_mult if spec.accuracy_mult else 1.0
-    dmg_mult = spec.damage_mult if spec.damage_mult else 1.0
-    guaranteed = spec.accuracy_mult == -1
     defs = npc_combat.get(npc.type_id)
-    _acc = getattr(npc_combat, '_pvn_ranged_accuracy', None)
-    _mhit = getattr(npc_combat, '_pvn_ranged_max_hit', None)
-    _atype = style.attack_type
-
-    if max_hit_override is not None:
-        max_hit = max_hit_override
-    elif _mhit is not None:
-        max_hit = _mhit.get_max_hit(session, npc, _atype, rstyle,
-                                    special_multiplier=dmg_mult)
-    else:
-        bonuses = worn_bonuses(equipment, session)
-        max_hit = int(player_ranged_max_hit(
-            session.stats[STAT_RANGED][0], rstyle,
-            bonuses[PARAM_RANGED_STRENGTH],
-            ranged_strength_prayer_pct(session)) * dmg_mult)
-
-    rolled = []
-    for _ in range(hits):
-        if guaranteed:
-            hit = True
-        elif _acc is not None:
-            hit = _acc.roll_ranged_accuracy(
-                session, npc, _atype, rstyle,
-                special_multiplier=acc_mult)
-        else:
-            bonuses = worn_bonuses(equipment, session)
-            atk_roll = int(player_ranged_attack_roll(
-                session.stats[STAT_RANGED][0], rstyle,
-                bonuses[PARAM_ATTACK_RANGED],
-                ranged_attack_prayer_pct(session)) * acc_mult)
-            def_roll = npc_defence_roll(
-                npc_effective_level(npc, defs, "defence"),
-                ranged_defence_bonus(defs, _atype))
-            hit = random.random() < hit_chance(atk_roll, def_roll)
-        if hit:
-            damage = random.randint(0, max_hit)
-            if spec.min_hit is not None and damage < spec.min_hit:
-                damage = spec.min_hit
-        else:
-            damage = 0
-        rolled.append(damage)
+    rolled = roll_ranged_hits(equipment, npc_combat, session, npc, defs, style, spec, hits)
 
     # 8-9. target fx at impact (once, on any damaging hit)
     if any(rolled):
@@ -636,7 +587,7 @@ def _generic_ranged_core(equipment, npc_combat, session, st, npc,
     total = sum(rolled)
     logger.info(f"[{session.username}] spec '{spec.name}' (ranged/"
                 f"{rstyle}) vs {npc.name}: hits={rolled} "
-                f"max={max_hit} hitDelay={hit_delay}t")
+                f"hitDelay={hit_delay}t")
     return total
 
 
@@ -977,30 +928,7 @@ def _rapid_burst(server, equipment, npc_combat, session, st, npc,
     return swing_ranged(equipment, npc_combat, session, st, npc, tick, rapid_burst=spec)
 
 
-# ═══════════════════════════════════════════════════════════════════════
-# MSB(i) — Snapshot: two arrows, same-tick hits (generic double), BUT
-# with the wiki-documented damage quirk: the special's max hit ignores
-# ranged prayers and the slayer helm — which is exactly the bare
-# player_ranged_max_hit formula at base prayer pct (100). Accuracy keeps
-# prayers (and the service pipeline) as normal.
-# ═══════════════════════════════════════════════════════════════════════
-
-def _snapshot(server, equipment, npc_combat, session, st, npc,
-              spec, weapon_id, tick):
-    com_mode = session.varps.get_varp(43)
-    rstyle = equipment.ranged_fight_style(weapon_id, com_mode).name
-    bonuses = worn_bonuses(equipment, session)
-    prayerless_max = player_ranged_max_hit(
-        session.stats[STAT_RANGED][0], rstyle,
-        bonuses[PARAM_RANGED_STRENGTH], 100)   # prayer pct: base 100
-    total = _generic_ranged_core(equipment, npc_combat, session, st,
-                                 npc, spec, weapon_id, tick,
-                                 max_hit_override=prayerless_max)
-    return total is not None
-
-
 CUSTOM_HANDLERS[dark_bow.SPECIAL_NAME] = dark_bow.attack
 CUSTOM_HANDLERS["Toxic Siphon"] = _blowpipe    # blowpipe: heal 50%
 CUSTOM_HANDLERS["Rapid Burst"] = _rapid_burst
 CUSTOM_HANDLERS["Division"] = division_special.attack
-CUSTOM_HANDLERS["Snapshot"] = _snapshot        # msb: prayer-less dmg
