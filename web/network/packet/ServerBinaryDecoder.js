@@ -1,7 +1,74 @@
 import { BitStream } from "../../game/sync/BitStream.js";
 import { deriveRegionsFromTemplates } from "../../common/instance/InstanceTypes.js";
+import { ByteBuffer } from "../../rs/io/ByteBuffer.js";
+
+const unadd = byte => (byte - 128) & 255;
+const slotIndex = value => value === 65535 ? -1 : value;
+
+function requireLength(bytes, length) {
+    if (bytes.length !== length) throw new RangeError(`Invalid revision-243 packet length (expected ${length})`);
+}
+
+function decodeWidgetOrVarp(type, bytes) {
+    switch (type) {
+        case "if_open_top":
+            requireLength(bytes, 2);
+            return {type: "widget", payload: {action: "set_root", groupId: (bytes[1] << 8) | unadd(bytes[0])}};
+        case "if_set_text": {
+            const reader = new ByteBuffer(bytes);
+            const uid = reader.readInt();
+            const text = reader.readString();
+            if (reader.offset !== bytes.length) throw new RangeError("Trailing IF_SETTEXT bytes");
+            return {type: "widget", payload: {action: "set_text", uid, text}};
+        }
+        case "if_set_events_v2": {
+            requireLength(bytes, 16);
+            const view = new DataView(bytes.buffer, bytes.byteOffset, 16);
+            return {type: "widget", payload: {
+                action: "set_flags_range",
+                flags: (bytes[2] << 24) | (bytes[3] << 16) | (bytes[0] << 8) | bytes[1],
+                fromSlot: slotIndex((bytes[4] << 8) | unadd(bytes[5])),
+                uid: view.getInt32(6, true),
+                toSlot: slotIndex(view.getUint16(10, true)),
+                opMask: view.getInt32(12, true),
+            }};
+        }
+        case "run_client_script": {
+            const reader = new ByteBuffer(bytes);
+            const descriptor = reader.readString();
+            const args = new Array(descriptor.length);
+            for (let index = args.length - 1; index >= 0; index--) {
+                switch (descriptor[index]) {
+                    case "s": args[index] = reader.readString(); break;
+                    case "i": args[index] = reader.readInt(); break;
+                    default: throw new Error(`Unknown RUNCLIENTSCRIPT argument type ${descriptor[index]}`);
+                }
+            }
+            const scriptId = reader.readInt();
+            if (reader.offset !== bytes.length) throw new RangeError("Trailing RUNCLIENTSCRIPT bytes");
+            return {type: "widget", payload: {action: "run_script", scriptId, args}};
+        }
+        case "varp_small":
+            requireLength(bytes, 3);
+            return {type: "varp", payload: {
+                varpId: (bytes[2] << 8) | unadd(bytes[1]),
+                value: (unadd(bytes[0]) << 24) >> 24,
+            }};
+        case "varp_large":
+            requireLength(bytes, 6);
+            return {type: "varp", payload: {
+                varpId: (bytes[4] << 8) | unadd(bytes[5]),
+                value: (bytes[1] << 24) | (bytes[0] << 16) | (bytes[3] << 8) | bytes[2],
+            }};
+        case "varp_reset":
+            requireLength(bytes, 0);
+            return {type, payload: {}};
+    }
+}
 
 export function decodeServerPacket(type, bytes) {
+    const widgetOrVarp = decodeWidgetOrVarp(type, bytes);
+    if (widgetOrVarp) return widgetOrVarp;
     if (type === "projectile") return { type, payload: decodeProjectile(bytes) };
     if (type === "npc_spot" || type === "player_spot" || type === "sound") {
         const length = type === "sound" ? 5 : 9;

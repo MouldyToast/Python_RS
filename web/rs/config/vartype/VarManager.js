@@ -11,6 +11,10 @@ export class VarManager {
         return this.values.get(id) ?? 0;
     }
 
+    resetVarps() {
+        this.values.clear();
+    }
+
     setVarp(id, value) {
         const old = this.getVarp(id);
         value |= 0;

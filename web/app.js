@@ -14,7 +14,13 @@ const renderer = new WebGLOsrsRenderer();
 const { canvas } = renderer;
 canvas.id = "map";
 canvas.setAttribute("aria-label", "Game view");
-const osrsClient = new OsrsClient(undefined, { startRuneLite: true });
+const osrsClient = new OsrsClient(undefined, {
+    startRuneLite: true,
+    getWidgetViewport: () => ({
+        width: canvas.clientWidth || window.innerWidth,
+        height: canvas.clientHeight || window.innerHeight,
+    }),
+});
 GameContainer(document.querySelector(".game-container-root"), osrsClient, renderer);
 
 let connection;
@@ -212,6 +218,7 @@ function handleGameMessage(message, remember) {
 function closeSession(socket, failure) {
     if (connection !== socket) return;
     osrsClient.soundEffectSystem?.clear();
+    osrsClient.resetWidgetSession();
     connection = undefined;
     const wasPlaying = !session.hidden;
     pendingScene?.abort();

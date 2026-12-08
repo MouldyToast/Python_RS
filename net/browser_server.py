@@ -430,6 +430,16 @@ _EFFECT_PACKET_TYPES = {
     ServerProt.PLAYER_SPOTANIM_SPECIFIC[0]: "player_spot",
 }
 
+_WIDGET_AND_VARP_PACKET_TYPES = {
+    ServerProt.IF_OPENTOP[0]: "if_open_top",
+    ServerProt.IF_SETTEXT[0]: "if_set_text",
+    ServerProt.IF_SETEVENTS_V2[0]: "if_set_events_v2",
+    ServerProt.RUNCLIENTSCRIPT[0]: "run_client_script",
+    ServerProt.VARP_SMALL[0]: "varp_small",
+    ServerProt.VARP_LARGE[0]: "varp_large",
+    ServerProt.VARP_RESET[0]: "varp_reset",
+}
+
 
 async def relay_ticks(ws, native, session=None, game=None, selectors=None, previous_vars=None,
                       *, has_npc_archive=False):
@@ -444,6 +454,11 @@ async def relay_ticks(ws, native, session=None, game=None, selectors=None, previ
         opcode, payload = await native.receive()
         if opcode == ServerProt.SET_ACTIVE_WORLD_V2[0]:
             world, level = struct.unpack(">HB", payload)
+        elif opcode in _WIDGET_AND_VARP_PACKET_TYPES:
+            server_packets.append({
+                "type": _WIDGET_AND_VARP_PACKET_TYPES[opcode],
+                "bytes": base64.b64encode(payload).decode("ascii"),
+            })
         elif world == 0 and opcode in (ServerProt.REBUILD_NORMAL_V2[0], ServerProt.REBUILD_REGION_V2[0]):
             instanced = opcode == ServerProt.REBUILD_REGION_V2[0]
             base = npc_build_base(payload, instanced=instanced)

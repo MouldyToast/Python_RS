@@ -30,6 +30,9 @@ import { VarManager } from "../rs/config/vartype/VarManager.js";
 import { WidgetTransmitProcessor } from "./widgets/WidgetTransmitProcessor.js";
 
 const spawnDirection = [6, 5, 3, 0, 1, 2, 4, 7];
+const WELCOME_SCREEN_GROUP_ID = 378;
+const WELCOME_BANNER_SCRIPT = 1207;
+const CLIENT_TICK_MS = 20;
 
 async function loadGroup(index, id) {
     const bytes = await CacheIndex.fetchGroup(index, id);
@@ -40,8 +43,9 @@ async function loadGroup(index, id) {
 }
 
 export class OsrsClient {
-    constructor(npcEcs = new NpcEcs(), { startRuneLite = false } = {}) {
+    constructor(npcEcs = new NpcEcs(), { startRuneLite = false, getWidgetViewport } = {}) {
         this.stateMachine = new GameStateMachine();
+        this.getWidgetViewport = getWidgetViewport;
         this.resetSession(npcEcs);
         if (startRuneLite) {
             this.sidebar = new SidebarStore(createBrowserSidebarPersistence("osrs.sidebar.v1"));
@@ -51,14 +55,21 @@ export class OsrsClient {
 
     resetSession(npcEcs = new NpcEcs()) {
         this.soundEffectSystem?.clear();
-        this.widgetManager?.clear();
-        this.cs2Session = Symbol();
-        this.widgetTransmitProcessor?.clear();
-        if (this.cs2Vm) this.cs2Vm.context.varManager = this.createVarManager(this.cs2Types?.varBitTypeLoader);
+        this.resetWidgetSession();
         this.clientState = new ClientState();
         this.npcEcs = npcEcs;
         this.npcDecoders = new Map();
         this.npcTypes = new Map();
+    }
+
+    resetWidgetSession() {
+        this.stopClientTickLoop();
+        this.widgetManager?.clear();
+        this.serverRootInterface = -1;
+        this.cs2Session = Symbol();
+        this.widgetPacketQueue = Promise.resolve();
+        this.widgetTransmitProcessor?.clear();
+        if (this.cs2Vm) this.cs2Vm.context.varManager = this.createVarManager(this.cs2Types?.varBitTypeLoader);
     }
 
     getSpriteCache(manifest) {
@@ -186,6 +197,82 @@ export class OsrsClient {
         return true;
     }
 
+    enqueueWidgetWork(work) {
+        const session = this.cs2Session;
+        const pending = this.widgetPacketQueue.then(() => {
+            if (session === this.cs2Session) return work();
+        });
+        this.widgetPacketQueue = pending.catch(error => {
+            if (session === this.cs2Session) console.warn("Widget update failed", error);
+        });
+        return pending;
+    }
+
+    async handleWidgetPayload(payload) {
+        const manager = this.widgetManager;
+        if (!manager) return;
+        if (payload.action === "set_root") {
+            this.stopClientTickLoop();
+            this.serverRootInterface = payload.groupId;
+            // The browser widget runtime currently supports the welcome root.
+            if (payload.groupId !== WELCOME_SCREEN_GROUP_ID) {
+                manager.clear();
+                return;
+            }
+            const size = this.getWidgetViewport?.();
+            if (size) manager.resize(size.width, size.height);
+            const root = await manager.setRootInterface(payload.groupId);
+            if (!root) return;
+            await this.widgetTransmitProcessor.triggerInitialVarTransmitForGroup(payload.groupId);
+            if (root === manager.root) this.startClientTickLoop();
+            return;
+        }
+        if (manager.root?.groupId !== WELCOME_SCREEN_GROUP_ID) return;
+        if (payload.action === "run_script") {
+            if (payload.scriptId === WELCOME_BANNER_SCRIPT) await this.runClientScript(payload.scriptId, payload.args);
+            return;
+        }
+        if (payload.uid >>> 16 !== manager.rootInterface) return;
+        const widget = manager.getWidgetByUid(payload.uid);
+        if (payload.action === "set_text" && widget) {
+            widget.text = payload.text;
+            manager.invalidateWidgetRender(widget);
+        } else if (payload.action === "set_flags_range") {
+            for (let child = payload.fromSlot; child <= payload.toSlot; child++) {
+                manager.setWidgetFlagsByKey(payload.uid, child, payload.flags, payload.opMask);
+            }
+            if (widget) manager.invalidateWidgetRender(widget);
+        }
+    }
+
+    startClientTickLoop() {
+        if (this.widgetTickLoop) return;
+        const loop = this.widgetTickLoop = {};
+        const step = async () => {
+            try {
+                await this.enqueueWidgetWork(async () => {
+                    if (this.widgetTickLoop !== loop) return;
+                    const size = this.getWidgetViewport?.();
+                    const manager = this.widgetManager;
+                    if (size && (size.width !== manager.canvasWidth || size.height !== manager.canvasHeight)) {
+                        manager.resize(size.width, size.height);
+                    }
+                    await this.widgetTransmitProcessor.processWidgetTransmits();
+                    if (this.widgetTickLoop === loop) await this.widgetTransmitProcessor.processWidgetTimers();
+                });
+            } catch {
+                // enqueueWidgetWork reports script errors and leaves the queue usable.
+            }
+            if (this.widgetTickLoop === loop) loop.timeout = setTimeout(step, CLIENT_TICK_MS);
+        };
+        loop.timeout = setTimeout(step, CLIENT_TICK_MS);
+    }
+
+    stopClientTickLoop() {
+        clearTimeout(this.widgetTickLoop?.timeout);
+        this.widgetTickLoop = undefined;
+    }
+
     setRenderer(renderer) {
         this.renderer?.setNpcOwnerClient?.(undefined);
         this.renderer = renderer;
@@ -222,6 +309,16 @@ export class OsrsClient {
         if (!packet.type) return this.applyNpcInfo(packet, receivedAt, tick);
         const bytes = Uint8Array.from(atob(packet.bytes), ch => ch.charCodeAt(0));
         const { type, payload } = decodeServerPacket(packet.type, bytes);
+        if (type === "widget") return this.enqueueWidgetWork(() => this.handleWidgetPayload(payload));
+        if (type === "varp") {
+            return this.enqueueWidgetWork(() => this.cs2Vm?.varManager.setVarp(payload.varpId, payload.value));
+        }
+        if (type === "varp_reset") {
+            return this.enqueueWidgetWork(() => {
+                this.cs2Vm?.varManager.resetVarps();
+                this.widgetTransmitProcessor?.clear();
+            });
+        }
         if (type === "projectile") {
             this.clientState.projectileManager.launch(payload, receivedAt, this.renderer?.resolveProjectileEndpoint);
             this.renderer?.requestProjectileDraw?.();

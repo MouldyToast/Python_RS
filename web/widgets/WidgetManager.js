@@ -14,6 +14,7 @@ export class WidgetManager {
         this.rootRequest = undefined;
         this.root = undefined;
         this.interfaceParents = new Map();
+        this.widgetFlagsOverrides = new Map();
         this.nextDynamicId = 0xffff;
         this.layoutDirty = false;
     }
@@ -24,6 +25,7 @@ export class WidgetManager {
         this.rootInterface = groupId;
         this.root = undefined;
         this.interfaceParents.clear();
+        this.widgetFlagsOverrides.clear();
         this.nextDynamicId = 0xffff;
         const decoded = await this.loader.loadWidgetGroup(groupId);
         if (this.rootRequest !== rootRequest || !decoded) return;
@@ -45,6 +47,25 @@ export class WidgetManager {
 
     getWidgetByUid(uid) {
         return this.root?.widgets.get(uid);
+    }
+
+    setWidgetFlagsByKey(id, childIndex, flags, opMask) {
+        // The revision-243 op mask also supplies the legacy bits for ops 1–10.
+        this.widgetFlagsOverrides.set(`${id}:${childIndex}`, {
+            flags: (flags & ~0x7fe) | ((opMask & 0x3ff) << 1),
+            opMask,
+        });
+    }
+
+    getWidgetFlags(widget) {
+        if (!widget) return 0;
+        return this.widgetFlagsOverrides.get(`${widget.id ?? widget.uid}:${widget.childIndex ?? -1}`)?.flags ??
+            widget.flags ?? 0;
+    }
+
+    getWidgetOpMask(widget) {
+        if (!widget) return 0;
+        return this.widgetFlagsOverrides.get(`${widget.id ?? widget.uid}:${widget.childIndex ?? -1}`)?.opMask ?? 0;
     }
 
     getStaticChildrenByParentUid(uid) {

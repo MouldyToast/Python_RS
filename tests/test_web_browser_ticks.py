@@ -8,19 +8,62 @@ from unittest.mock import AsyncMock, patch
 
 from engine.game.movement import process_movement
 from engine.game.proj_types import PROJ_BOLT, ProjAnim
+from api.player_output.interfaces import build_if_open_top, build_if_set_events_v2, build_if_set_text
 from api.player_output.output import (
-    _broadcast_proj_anim, _send_npc_spotanim, _send_player_spotanim, _synth_sound,
+    _broadcast_proj_anim, _build_runclientscript, _send_npc_spotanim, _send_player_spotanim, _synth_sound,
 )
 from engine.game.npc_type_decoder import NpcTypeData, decode_npc
 from engine.routefinder.collision_map import CollisionFlagMap
 from net.browser_server import browser_player_position, relay_ticks
 from net.rebuild_r243 import encode_rebuild_normal_v2, encode_rebuild_region_v2
 from net.native_client_r243 import npc_build_base
+from net.packet_framing import JagBuf
 from net.player_info import PlayerInfoState
 from net.protocol_defs_r243 import ServerProt
 
 
 class BrowserTickTests(unittest.IsolatedAsyncioTestCase):
+    async def test_widget_packets_preserve_native_order_and_revision_243_fields(self):
+        small = JagBuf()
+        small.p1_alt1(-45)
+        small.p2_alt3(261)
+        large = JagBuf()
+        large.p4_alt3(-0x1234567)
+        large.p2_alt2(1781)
+        packets = [
+            (ServerProt.VARP_RESET[0], b""),
+            (ServerProt.VARP_SMALL[0], small.to_bytes()),
+            (ServerProt.VARP_LARGE[0], large.to_bytes()),
+            (ServerProt.IF_OPENTOP[0], build_if_open_top(378)),
+            (ServerProt.IF_SETEVENTS_V2[0], build_if_set_events_v2(378, 72, -1, 257, 0x120400, 0x80000001)),
+            (ServerProt.IF_SETTEXT[0], build_if_set_text(378, 6, "Café")),
+            (ServerProt.RUNCLIENTSCRIPT[0], _build_runclientscript(1207, -7, "é", 123, "end")),
+        ]
+        socket = SimpleNamespace(send=AsyncMock())
+        native = SimpleNamespace(receive=AsyncMock(side_effect=[
+            *packets, (ServerProt.SERVER_TICK_END[0], b""), (ServerProt.LOGOUT[0], b""),
+        ]))
+        await relay_ticks(socket, native)
+        tick = json.loads(socket.send.await_args.args[0])
+        script = """
+import assert from "node:assert/strict";
+import { decodeServerPacket } from "./web/network/packet/ServerBinaryDecoder.js";
+const packets = JSON.parse(process.argv[1]).serverPackets;
+const decoded = packets.map(({type, bytes}) => decodeServerPacket(type, Buffer.from(bytes, "base64")));
+assert.deepEqual(decoded, [
+    { type: "varp_reset", payload: {} },
+    { type: "varp", payload: { varpId: 261, value: -45 } },
+    { type: "varp", payload: { varpId: 1781, value: -0x1234567 } },
+    { type: "widget", payload: { action: "set_root", groupId: 378 } },
+    { type: "widget", payload: { action: "set_flags_range", uid: (378 << 16) | 72, fromSlot: -1,
+        toSlot: 257, flags: 0x120400, opMask: 0x80000001 | 0 } },
+    { type: "widget", payload: { action: "set_text", uid: (378 << 16) | 6, text: "Café" } },
+    { type: "widget", payload: { action: "run_script", scriptId: 1207, args: [-7, "é", 123, "end"] } },
+]);
+"""
+        subprocess.run(["node", "--input-type=module", "-e", script, json.dumps(tick)],
+                       cwd=Path(__file__).resolve().parents[1], check=True)
+
     async def test_bolt_graphic_and_sound_packets_keep_slots_and_client_cycle_delays(self):
         observer = SimpleNamespace(cur_x=3222, cur_z=3218, cur_level=0, player_index=1)
         with patch("api.player_output.output._observers_of", return_value=(observer,)), \
