@@ -216,4 +216,14 @@ Chatbox commands follow TSPS script 73 → `ChatOps.DOCHEAT` (5020) → `sendCha
 
 Chromium with cache 2777 exercised the first login and Welcome → Play. The fixture checked a 256×256 worker PNG, clicked through the cache mask and observed the projected walk target, rejected the same click in state 1, and ran the compass menu and Look North. The Welcome root leaves the map prepared in the scene while the minimap is offscreen.
 
-The instance worker generates one image per plane at the instance scene origin. That image installs with the complete set of destination meshes. A cache 2777 Chromium fixture with a template chunk checked one 416×416 image per plane for the 104-tile scene. Remaining parity work includes hint-arrow overlays and the separate orbs and world-map interactions. Social dot variants depend on the player and social data supplied by the browser session and still need live verification.
+The instance worker generates one image per plane at the instance scene origin. That image installs with the complete set of destination meshes. A cache 2777 Chromium fixture with a template chunk checked one 416×416 image per plane for the 104-tile scene. Remaining minimap parity work includes hint-arrow overlays and the data-orb behaviors beyond the world-map control. Social dot variants depend on the player and social data supplied by the browser session and still need live verification.
+
+## Revision 243 floating world-map controls
+
+Pinned TSPS `NetworkBuilder.ts` routes world-map orb operation 2 through `PacketSender.toggleWorldMap`, which sends the player marker and mounts group 595 under the gameframe's floater. Python_RS uses the existing native revision 243 handlers. The browser forwards operation 2 on orb `160:55` and the close/legend operations on `595:4`, `595:38`, and `595:24` through `IF_BUTTONX`. Group 595's cache on-load script 1707 creates the controls. The browser uses the shared widget event, operation, and shortcut paths.
+
+`WorldMapArea.js` reads cache 2777's index 19 details and composite-map records. `WorldMapController.js` publishes that state to `WorldMapOps.js` and applies the pending drag before the zoom and position cycle, as in TSPS. The main and overview surfaces are cache clientcodes 1400 and 1401 in `renderWidgetTree.js`. The map uses the area's composite PNG and static cache icons. Wheel zoom, overview presses, legend actions and the area selector use the cache's CS2 listeners.
+
+With cache 2777, the live Chromium fixture opened the panel from the orb, zoomed by button and wheel, dragged unobstructed map ground, recentered from the overview, and closed with Escape and the frame X. The cache-backed widget fixture checked Ctrl+M, area-list opening, Lumbridge search submission and legend flashing. The login test covers the native orb and Escape packet round trip.
+
+Outstanding world-map parity includes the worker geography/ground raster and dynamic per-square icons, plugin icon interactions, and staff click-to-teleport. The browser's native fullscreen gameframe transition is also outside the floating-panel route used by pinned TSPS.

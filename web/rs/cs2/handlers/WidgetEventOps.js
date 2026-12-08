@@ -68,6 +68,7 @@ export function registerWidgetEventOps(handlers) {
         ctx.setEventHandler(getTargetWidget(ctx, intOp), "onTimer");
     });
 
+    handlers.set(Opcodes.IF_SETONCLICKREPEAT, ctx => ctx.setEventHandlerByUid("onClickRepeat"));
     handlers.set(Opcodes.IF_SETONSCROLLWHEEL, ctx => ctx.setEventHandlerByUid("onScroll"));
     handlers.set(Opcodes.IF_SETONMOUSEOVER, ctx => ctx.setEventHandlerByUid("onMouseOver"));
     handlers.set(Opcodes.IF_SETONCLICK, (ctx) => {

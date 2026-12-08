@@ -5,6 +5,8 @@ import { CHATBOX_GROUP_ID, CHATBOX_INPUT_UID, CHATBOX_PANE, PM_CHAT_PANE } from 
 import { drawWidgetMenu } from "../../widgets/gl/choose-option.js";
 import { MOUSEOVER_COMPONENT, SIDE_MENU_UID, WELCOME_SCREEN_GROUP_ID } from "../../game/OsrsClient.js";
 
+import { WORLD_MAP_GROUP_ID, WORLD_MAP_TARGET_UID } from "../../game/worldMap/WorldMapController.js";
+
 const MAP_CONTAINER = (161 << 16) | 95;
 const SIDE_PANELS = (161 << 16) | 75;
 
@@ -54,6 +56,7 @@ export class WidgetsOverlay {
         const view = this.client.renderer?.minimapView;
         const hitRects = [];
         const options = {manager, textures: this.textures, models: this.models, hitRects,
+            worldMap: this.client.worldMap,
             drawMinimap: (widget, x, y) => this.minimap.draw(widget, x, y, view, (this.client.minimapZoom ?? 4) / 4, manager, this.client),
             objTypeLoader: this.client.cs2Types?.objTypeLoader, selectedItem: this.client.clientState.selectedItem,
             clip: {x0: 0, y0: 0, x1: width, y1: height}};
@@ -88,12 +91,13 @@ export class WidgetsOverlay {
             const mapRectCount = hitRects.length;
             draw(CHATBOX_PANE);
             draw(PM_CHAT_PANE);
+            draw(WORLD_MAP_TARGET_UID);
             for (const [index, {widget, x0, y0, x1, y1}] of hitRects.entries()) {
                 const capturesSide = index < sideRectCount && (widget.noClickThrough || widget.onOp || widget.onClick);
                 const capturesChat = widget.groupId === CHATBOX_GROUP_ID &&
                     (widget.noClickThrough || widget.isScrollBar || widget.uid === CHATBOX_INPUT_UID);
                 const capturesMap = index >= sideRectCount && index < mapRectCount && (widget.noClickThrough || widget.onOp || widget.onClick);
-                if (capturesSide || capturesMap || capturesChat) paths.push(`M${x0} ${y0}h${x1 - x0}v${y1 - y0}h${x0 - x1}z`);
+                if (capturesSide || capturesMap || capturesChat || (widget.groupId === WORLD_MAP_GROUP_ID && (widget.noClickThrough || widget.onOp || widget.onClick))) paths.push(`M${x0} ${y0}h${x1 - x0}v${y1 - y0}h${x0 - x1}z`);
             }
             if (this.client.widgetPointer && !this.menu) draw(MOUSEOVER_COMPONENT, false);
             if (this.menu) {

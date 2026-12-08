@@ -31,7 +31,7 @@ export class WidgetInteractionController {
 
     press(event, widget, x, y) {
         if (this.held || this.pendingPress) return;
-        if (widget.onHold) {
+        if (widget.onHold || widget.onClickRepeat) {
             this.held = {widget, x, y, pointerId: event.pointerId, lastHoldCycle: cycle() - 1};
             this.overlay.canvas.setPointerCapture(event.pointerId);
             this.update();

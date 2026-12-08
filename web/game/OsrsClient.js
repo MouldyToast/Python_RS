@@ -12,6 +12,8 @@ import { GameStateMachine } from "./state/GameStateMachine.js";
 import { SidebarStore } from "./sidebar/SidebarStore.js";
 import { createBrowserSidebarPersistence } from "./sidebar/BrowserSidebarPersistence.js";
 import { RuneLite } from "../runelite/client/RuneLite.js";
+import { WorldMapController, WORLD_MAP_GROUP_ID, WORLD_MAP_TARGET_UID, ORBS_TARGET_UID } from "./worldMap/WorldMapController.js";
+import { ArchiveMapElementTypeLoader } from "../rs/config/meltype/MapElementTypeLoader.js";
 import { GraphicsDefaults } from "../rs/config/defaults/GraphicsDefaults.js";
 import { Dat2MapIndex } from "../rs/map/MapFileIndex.js";
 import { SpriteTextureLoader } from "../rs/texture/SpriteTextureLoader.js";
@@ -188,6 +190,7 @@ export class OsrsClient {
 
     async initCache(manifest, worker) {
         const indices = manifest.indices;
+        this.worldMap = new WorldMapController(indices?.[19] && new CacheIndex(19, indices[19]), () => this.onWidgetRender?.());
         if (indices?.[4]) this.soundEffectSystem = new SoundEffectSystem(new SoundEffectLoader(new CacheIndex(4, indices[4])));
         const [sequenceBytes, npcBytes, textureBytes] = indices ? await Promise.all([
             loadGroup(2, 12), loadGroup(2, 9), loadGroup(9, 0),
@@ -225,6 +228,7 @@ export class OsrsClient {
     }
 
     initCs2(factory, spriteCache) {
+        this.worldMap.mapElementTypeLoader = new ArchiveMapElementTypeLoader(factory.configIndex);
         const widgetManager = this.widgetManager = new WidgetManager(new WidgetLoader(factory.createIndex(3)));
         widgetManager.compassSpriteId = this.graphicsDefaults?.compass ?? -1;
         this.clientScripts = new ClientScriptLoader(factory.createIndex(12));
@@ -250,6 +254,12 @@ export class OsrsClient {
             closeModal: () => this.closeModal?.(),
             requestLogout: () => this.requestLogout?.(),
             getChatHistory: () => this.chatHistory,
+            isKeyHeld: key => key === 82 && !!this.widgetKeyControlDown,
+            triggerWidgetOp: (widget, op) => this.triggerWidgetOp?.(widget, op),
+            worldMapState: this.worldMap?.worldMapState,
+            getPlayerPlane: () => this.getPlayerPosition?.()?.level,
+            getPlayerLocalX: () => this.getPlayerPosition?.()?.x,
+            getPlayerLocalY: () => this.getPlayerPosition?.()?.z,
             getLocalPlayerName: () => this.localPlayerName,
             getPlayerPosition: this.getPlayerPosition,
             setDragSource: (...args) => this.widgetInteraction?.setDragSource(...args),
@@ -455,13 +465,14 @@ export class OsrsClient {
             return;
         }
         if (payload.action === "close_sub") {
+            if (payload.targetUid === WORLD_MAP_TARGET_UID) this.worldMap?.cancelInput();
             if (payload.targetUid === INVENTORY_PANE) this.clearItemSelection();
             await manager.closeSubInterface(payload.targetUid);
             return;
         }
         if (payload.action === "run_script") {
             if ((manager.rootInterface === WELCOME_SCREEN_GROUP_ID && payload.scriptId === WELCOME_BANNER_SCRIPT) ||
-                (manager.rootInterface === RESIZABLE_GAMEFRAME_GROUP_ID && payload.scriptId === 876)) {
+                (manager.rootInterface === RESIZABLE_GAMEFRAME_GROUP_ID && [876, 1749].includes(payload.scriptId))) {
                 await this.runClientScript(payload.scriptId, payload.args);
             }
             return;
@@ -520,9 +531,16 @@ export class OsrsClient {
         const manager = this.widgetManager;
         const target = manager.getWidgetByUid(payload.targetUid);
         if (!target || !manager.groups.has(target.groupId)) return;
-        // This overlay owns the side frame and the two chat surfaces of root 161.
+        const isWorldMap = target.uid === WORLD_MAP_TARGET_UID && payload.groupId === WORLD_MAP_GROUP_ID;
+        const isOrbs = target.uid === ORBS_TARGET_UID && [160, 895].includes(payload.groupId);
+        if (isWorldMap && this.worldMap) {
+            this.worldMap.cancelInput();
+            const state = await this.worldMap.load();
+            this.cs2Vm.context.worldMapState = state;
+            this.cs2Vm.context.mapElementTypeLoader = this.worldMap.mapElementTypeLoader;
+        }
         if (target.groupId === RESIZABLE_GAMEFRAME_GROUP_ID && target.uid !== CHATBOX_PANE &&
-            target.uid !== PM_CHAT_PANE && !manager.isDescendantOf(target, SIDE_MENU_UID)) return;
+            target.uid !== PM_CHAT_PANE && !isWorldMap && !isOrbs && !manager.isDescendantOf(target, SIDE_MENU_UID)) return;
         if (payload.targetUid === INVENTORY_PANE && payload.groupId !== INVENTORY_GROUP_ID) this.clearItemSelection();
         const group = await manager.openSubInterface(payload.targetUid, payload.groupId, payload.mode);
         if (!group) return;
@@ -538,6 +556,7 @@ export class OsrsClient {
             try {
                 await this.enqueueWidgetWork(async () => {
                     if (this.widgetTickLoop !== loop) return;
+                    if (this.widgetManager?.interfaceParents.has(WORLD_MAP_TARGET_UID)) this.worldMap?.cycle();
                     const size = this.getWidgetViewport?.();
                     const manager = this.widgetManager;
                     if (size && (size.width !== manager.canvasWidth || size.height !== manager.canvasHeight)) {

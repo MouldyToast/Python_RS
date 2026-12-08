@@ -1,3 +1,5 @@
+import { getWorldMapFlashTexture } from "./worldMapLabels.js";
+import { unpackWorldMapCoord } from "../../../rs/map/WorldMapArea.js";
 // IF3 draw order, clipping and supported draw types adapted from TSPS.
 import { drawWrappedTextGL } from "../../components/TextRenderer.js";
 
@@ -72,6 +74,10 @@ export function renderWidgetTreeGL(renderer, root, options) {
         renderer.clip(clip);
         const alpha = dragging && widget.dragRenderBehaviour !== 1
             ? 0.5 : (255 - (widget.transparency ?? widget.opacity ?? 0)) / 255;
+        if (widget.contentType === 1400 || widget.contentType === 1401) {
+            if (options.worldMap) drawWorldMap(options.worldMap, renderer, textures, widget, x, y);
+            return;
+        }
         if (widget.contentType === 1338 || widget.contentType === 1339) {
             options.drawMinimap?.(widget, x, y);
             return;
@@ -124,4 +130,64 @@ export function renderWidgetTreeGL(renderer, root, options) {
     draw(root, options.origin?.x ?? 0, options.origin?.y ?? 0, options.clip);
     const drag = options.drag;
     if (drag) draw(drag.widget, drag.x - drag.widget.x, drag.y - drag.widget.y, options.clip, true);
+}
+
+function drawWorldMapIcons(worldMap, renderer, textures, x, y, width, height, scale) {
+    const state = worldMap.worldMapState;
+    if (!state.elementsEnabled) return;
+    const left = state.displayX - width / (2 * scale), right = state.displayX + width / (2 * scale);
+    const bottom = state.displayY - height / (2 * scale), top = state.displayY + height / (2 * scale);
+    const plane = state.currentArea.origin.plane;
+    for (let mx = Math.floor(left / 64); mx <= Math.floor(right / 64); mx++) {
+        for (let my = Math.floor(bottom / 64); my <= Math.floor(top / 64); my++) {
+            for (const icon of state.getIconsForTile(mx, my, plane)) {
+                const element = worldMap.mapElementTypeLoader?.load(icon.element);
+                if (!element?.worldMapVisible || !state.isCategoryEnabled(element.category) ||
+                    !state.isElementEnabled(icon.element)) continue;
+                const point = unpackWorldMapCoord(state.getIconDisplayCoord(icon));
+                const px = x + width / 2 + (point.x + 0.5 - state.displayX) * scale;
+                const py = y + height / 2 - (point.y + 0.5 - state.displayY) * scale;
+                if (state.shouldFlashIcon(icon)) {
+                    const flash = getWorldMapFlashTexture(renderer);
+                    if (flash) renderer.drawQuad(flash, px - 15, py - 15, 30, 30);
+                }
+                const sprite = textures.getWidgetSpriteById(element.spriteId);
+                if (!sprite) continue;
+                const offsetX = [sprite.width / 2, 0, sprite.width][element.horizontalAlignment];
+                const offsetY = [sprite.height / 2, sprite.height, 0][element.verticalAlignment];
+                renderer.drawQuad(sprite.texture, px - offsetX, py - offsetY, sprite.width, sprite.height);
+            }
+        }
+    }
+}
+
+function drawWorldMap(worldMap, renderer, textures, widget, x, y) {
+    const state = worldMap.worldMapState;
+    const area = state.currentArea;
+    const {width, height} = widget;
+    if (!area) return;
+    renderer.drawQuad(null, x, y, width, height, area.backgroundColor);
+    const overview = widget.contentType === 1401;
+    if (!overview) state.setDisplaySize(width, height);
+    const texture = worldMap.getWorldMapCompositeTexture(renderer);
+    if (!texture) return;
+
+    const {minX, maxX, minY, maxY} = area.getBounds();
+    const spanX = maxX + 1 - minX, spanY = maxY + 1 - minY;
+    const scale = state.getZoomScale();
+    if (!overview) {
+        renderer.drawQuad(texture, x + width / 2 + (minX - state.displayX) * scale,
+            y + height / 2 - (maxY + 1 - state.displayY) * scale, spanX * scale, spanY * scale);
+        drawWorldMapIcons(worldMap, renderer, textures, x, y, width, height, scale);
+        return;
+    }
+
+    renderer.drawQuad(texture, x, y, width, height);
+    const boxWidth = state.displayWidth / spanX * width, boxHeight = state.displayHeight / spanY * height;
+    const left = x + (state.displayX - minX) / spanX * width - boxWidth / 2;
+    const top = y + (maxY + 1 - state.displayY) / spanY * height - boxHeight / 2;
+    renderer.drawQuad(null, left, top, boxWidth, 1, 0xff0000);
+    renderer.drawQuad(null, left, top + boxHeight - 1, boxWidth, 1, 0xff0000);
+    renderer.drawQuad(null, left, top, 1, boxHeight, 0xff0000);
+    renderer.drawQuad(null, left + boxWidth - 1, top, 1, boxHeight, 0xff0000);
 }

@@ -56,6 +56,7 @@ class WelcomeLoginTests(unittest.TestCase):
                             self.assertFalse(trace["welcome"])
                             self.assertNotIn(378, trace["roots"])
                             await self.verify_minimap(page, trace)
+                            await self.verify_world_map_open_and_escape(page, trace)
                             session = next(iter(server.game._players.values()))
                             await self.verify_side_frame(page, session)
                             await self.verify_chatbox(page)
@@ -287,6 +288,27 @@ class WelcomeLoginTests(unittest.TestCase):
                 break
             await asyncio.sleep(0.05)
         self.assertIn(target["tile"], trace["walks"])
+
+    async def verify_world_map_open_and_escape(self, page, trace):
+        orb = await page.wait_for_function("""() => {
+            const overlay = window.testWidgetsOverlay();
+            const hit = overlay.hitRects.find(r => r.widget.uid === ((160 << 16) | 55));
+            if (!hit) return;
+            const {left, top} = overlay.canvas.getBoundingClientRect();
+            return [left + (hit.x0 + hit.x1) / 2, top + (hit.y0 + hit.y1) / 2];
+        }""")
+        await page.mouse.click(*await orb.json_value())
+        await page.wait_for_function("""() => {
+            const overlay = window.testWidgetsOverlay();
+            return overlay.client.worldMap.worldMapState.isLoaded() &&
+                overlay.hitRects.some(r => r.widget.groupId === 595 && r.widget.contentType === 1400);
+        }""", timeout=60000)
+        self.assertTrue(any(action["uid"] == ((160 << 16) | 55) and action["op"] == 2
+                            for action in trace["widgetPackets"]))
+        await page.keyboard.press("Escape")
+        await page.wait_for_function("() => !window.testWidgetsOverlay().client.widgetManager.groups.has(595)")
+        self.assertTrue(any(action["uid"] == ((595 << 16) | 4) and action["op"] == 1
+                            for action in trace["widgetPackets"]))
 
     async def verify_chatbox(self, page):
         # No varp packet after Welcome -> Play is required to install the cache's tab actions.

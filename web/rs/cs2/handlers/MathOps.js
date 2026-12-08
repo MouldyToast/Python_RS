@@ -51,6 +51,8 @@ export function registerMathOps(handlers) {
         ctx.pushInt(a % b);
     });
 
+    handlers.set(Opcodes.OR, ctx => { const [a, b] = ctx.takeInts(2); ctx.pushInt(a | b); });
+
     handlers.set(Opcodes.SETBIT, (ctx) => {
         const bit = ctx.intStack[--ctx.intStackSize];
         const value = ctx.intStack[--ctx.intStackSize];

@@ -226,7 +226,7 @@ osrsClient.requestLogout = () => sendLogout(connection);
 
 session.addEventListener("keydown", event => {
     if (event.key === "Escape" && renderer.closeWorldMenu()) return;
-    if (session.hidden || welcomePending || !worldReady) return;
+    if (event.defaultPrevented || session.hidden || welcomePending || !worldReady) return;
     osrsClient.handleSidePanelHotkey(event);
     if (event.target !== canvas && event.target !== widgetsOverlay?.canvas) return;
     const keyEvents = renderer.inputManager.keyDown(event);

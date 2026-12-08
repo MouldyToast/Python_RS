@@ -11,6 +11,17 @@ function getSafeBounds(ctx) {
 
 
 export function registerClientOps(handlers) {
+    handlers.set(Opcodes.SETKEYINPUTMODE_ALL, ctx => { ctx.widgetKeyInputMode = 0; });
+    handlers.set(Opcodes.SETKEYINPUTMODE_NONE, ctx => { ctx.widgetKeyInputMode = 1; });
+    handlers.set(Opcodes.SETKEYINPUTMODE_INTERFACE, ctx => {
+        ctx.widgetKeyInputMode = 2;
+        ctx.widgetKeyInputTarget = ctx.popInt();
+    });
+    handlers.set(Opcodes.SETKEYINPUTMODE_ACTIVECOMPONENT, (ctx, intOp) => {
+        const widget = intOp === 1 ? ctx.dotWidget : ctx.activeWidget;
+        ctx.widgetKeyInputMode = 3;
+        ctx.widgetKeyInputTarget = widget?.id ?? widget?.uid ?? -1;
+    });
     handlers.set(Opcodes.INV_GETOBJ, ctx => {
         const slot = ctx.popInt(), id = ctx.popInt();
         ctx.pushInt(ctx.context.getInventory?.(id)?.[slot]?.itemId ?? -1);
@@ -202,6 +213,10 @@ export function registerClientOps(handlers) {
         ctx.pushInt(position ? (position.level << 28) | (position.x << 14) | position.z : -1);
     });
 
+    handlers.set(Opcodes.MOVECOORD, ctx => {
+        const [packed, x, plane, y] = ctx.takeInts(4);
+        ctx.pushInt(packed + ((plane << 28) | (x << 14) | y));
+    });
     handlers.set(Opcodes.COORDX, (ctx) => {
         const packed = ctx.intStack[--ctx.intStackSize];
         ctx.pushInt((packed >> 14) & 0x3fff);

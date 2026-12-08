@@ -25,6 +25,7 @@ from websockets.http11 import Response
 from api.combat.combat_commons.bas_anim_data import resolve_bas
 from api.config.refs import components
 from config import CURRENT_REVISION, RSPROX_HOME
+from content import worldmap
 from content.interfaces import welcome_screen
 from engine.game.inv import INV_INVENTORY
 from engine.game.zone_updates import zone_key
@@ -148,6 +149,12 @@ ASSETS = {
     "/widgets/components/TextRenderer.js": ("widgets/components/TextRenderer.js", "text/javascript; charset=utf-8"),
     "/widgets/gl/renderer.js": ("widgets/gl/renderer.js", "text/javascript; charset=utf-8"),
     "/widgets/gl/texture-cache.js": ("widgets/gl/texture-cache.js", "text/javascript; charset=utf-8"),
+    "/game/worldMap/WorldMapController.js": ("game/worldMap/WorldMapController.js", "text/javascript; charset=utf-8"),
+    "/game/worldMap/WorldMapCompositeTexture.js": ("game/worldMap/WorldMapCompositeTexture.js", "text/javascript; charset=utf-8"),
+    "/game/worldMap/WorldMapInput.js": ("game/worldMap/WorldMapInput.js", "text/javascript; charset=utf-8"),
+    "/rs/map/WorldMapArea.js": ("rs/map/WorldMapArea.js", "text/javascript; charset=utf-8"),
+    "/rs/cs2/handlers/WorldMapOps.js": ("rs/cs2/handlers/WorldMapOps.js", "text/javascript; charset=utf-8"),
+    "/widgets/gl/widgetsGl/worldMapLabels.js": ("widgets/gl/widgetsGl/worldMapLabels.js", "text/javascript; charset=utf-8"),
     "/widgets/gl/widgetsGl/renderWidgetTree.js": ("widgets/gl/widgetsGl/renderWidgetTree.js", "text/javascript; charset=utf-8"),
     "/widgets/gl/widgetsOverlayFactory.js": ("widgets/gl/widgetsOverlayFactory.js", "text/javascript; charset=utf-8"),
     "/widgets/WidgetItemModel.js": ("widgets/WidgetItemModel.js", "text/javascript; charset=utf-8"),
@@ -858,6 +865,21 @@ async def relay_input(ws, native, session, game):
                     elif op != 10:
                         await native.if_subop(uid, op, slot, item_id, sub_op_id)
                 continue
+            if slot == -1 and sub_op_id == 0:
+                if op == 2 and any(
+                    uid == ((comp[0] << 16) | comp[1]) and session.ui.contains_overlay(comp[0])
+                    for comp in (components.orbs_worldmap, components.orbs_nomap_worldmap) if comp is not None
+                ):
+                    await native.if_buttonx(uid, op)
+                    continue
+                # The native world-map plugin tracks its floater separately from the login overlays.
+                if op == 1 and worldmap.is_open(session) and any(
+                    uid == ((comp[0] << 16) | comp[1])
+                    for comp in (components.worldmap_close, components.worldmap_esckey, components.worldmap_key_toggle)
+                    if comp is not None
+                ):
+                    await native.if_buttonx(uid, op)
+                    continue
             if op != 1 or sub_op_id:
                 continue
             if (slot == -1
@@ -999,8 +1021,8 @@ class CacheScenes:
                 self.scenery_selectors = sorted(varbits), sorted(varps)
             else:
                 self.scenery_selectors = map_loader.scenery_selectors
-            indices = {i: ArchiveIndex.parse(cache, i).group_file_ids for i in (0, 1, 2, 3, 4, 5, 7, 9, 12, 13, 17, 22)}
-            indices[2] = {g: indices[2][g] for g in (1, 3, 4, 5, 6, 8, 9, 10, 11, 12, 13, 14, 34, 38, 39)}
+            indices = {i: ArchiveIndex.parse(cache, i).group_file_ids for i in (0, 1, 2, 3, 4, 5, 7, 9, 12, 13, 17, 19, 22)}
+            indices[2] = {g: indices[2][g] for g in (1, 3, 4, 5, 6, 8, 9, 10, 11, 12, 13, 14, 34, 35, 38, 39)}
             sprites = ArchiveIndex.parse(cache, 8)
             self.sprite_names = sprites.name_to_group
             indices[8] = sprites.group_file_ids

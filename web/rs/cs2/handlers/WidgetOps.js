@@ -199,6 +199,7 @@ export function registerWidgetOps(handlers) {
     handlers.set(Opcodes.CC_SETHIDE, (ctx, intOp) => setHidden(ctx, getTargetWidget(ctx, intOp)));
     handlers.set(Opcodes.IF_SETHIDE, ctx => setHidden(ctx, getWidgetFromStack(ctx)));
 
+    handlers.set(Opcodes.CC_GETHIDE, (ctx, intOp) => ctx.pushInt(getTargetWidget(ctx, intOp)?.hidden ? 1 : 0));
     handlers.set(Opcodes.IF_GETHIDE, ctx => ctx.pushInt(getWidgetFromStack(ctx)?.hidden ? 1 : 0));
     for (const [opcode, property] of [
         [Opcodes.IF_GETSCROLLX, "scrollX"], [Opcodes.IF_GETSCROLLY, "scrollY"],
@@ -271,6 +272,25 @@ export function registerWidgetOps(handlers) {
     });
     handlers.set(Opcodes.CC_SETNOCLICKTHROUGH, (ctx, intOp) => {
         setProperty(ctx, getTargetWidget(ctx, intOp), "noClickThrough", ctx.popInt() === 1);
+    });
+
+    handlers.set(Opcodes.CC_SETLINEWID, (ctx, intOp) => setProperty(ctx, getTargetWidget(ctx, intOp), "lineWidth", ctx.popInt()));
+
+    handlers.set(Opcodes.CC_SET2DANGLE, (ctx, intOp) => setProperty(ctx, getTargetWidget(ctx, intOp), "spriteAngle", ctx.popInt()));
+    handlers.set(Opcodes.CC_SETMODEL, (ctx, intOp) => {
+        const modelId = ctx.popInt();
+        const widget = getTargetWidget(ctx, intOp);
+        if (!widget) return;
+        Object.assign(widget, {modelId, modelType: 1, npcHeadId: undefined});
+        ctx.widgetManager.invalidateWidgetRender(widget);
+    });
+    handlers.set(Opcodes.IF_SETPARAM, ctx => {
+        const [uid, childIndex, type] = ctx.takeInts(3);
+        const value = popValueByScriptVarType(ctx, type), id = ctx.popInt();
+        const parent = ctx.widgetManager.getWidgetByUid(uid);
+        const widget = childIndex === -1 ? parent : parent?.children?.[childIndex];
+        if (!widget) throw new Error("Invalid component");
+        (widget.params ??= new Map()).set(id, value);
     });
 
     handlers.set(Opcodes.CC_SETMODELANGLE, (ctx, intOp) => {
@@ -358,6 +378,17 @@ export function registerWidgetOps(handlers) {
         }
         const entries = (widget.submenuActions ??= [])[op - 1] ??= [];
         entries[sub - 1] = text;
+    });
+    handlers.set(Opcodes.IF_GETOP, ctx => {
+        const widget = getWidgetFromStack(ctx), opIndex = ctx.popInt();
+        ctx.pushString(widget?.actions?.[opIndex - 1] ?? "");
+    });
+    handlers.set(Opcodes.IF_TRIGGEROP, ctx => {
+        const [uid, slot, op] = ctx.takeInts(3);
+        const parent = ctx.widgetManager.getWidgetByUid(uid);
+        const widget = slot === -1 ? parent : parent?.children?.[slot] ?? findNestedDynamicChild(parent, slot);
+        if (!widget || op < 1 || op > 10) throw new Error("Invalid widget operation");
+        ctx.context.triggerWidgetOp?.(widget, op);
     });
     handlers.set(Opcodes.CC_GETOP, (ctx, intOp) => {
         const op = ctx.popInt();

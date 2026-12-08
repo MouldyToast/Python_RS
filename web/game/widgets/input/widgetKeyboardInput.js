@@ -35,12 +35,22 @@ export async function processWidgetKeyboardInput(client, keyEvents) {
     const widgets = new Map();
     for (const group of manager.groups.values()) {
         for (const widget of group.widgets.values()) {
-            if (widget.onKey && !manager.isEffectivelyHidden(widget.uid)) widgets.set(widget.uid, widget);
+            if ((widget.onKey || widget.onKeyDown) && !manager.isEffectivelyHidden(widget.uid)) widgets.set(widget.uid, widget);
         }
     }
     for (const keyEvent of keyEvents) {
         for (const widget of widgets.values()) {
             const group = manager.groups.get(widget.groupId);
+            if (keyEvent.keyTyped >= 0 && widget.onKeyDown) {
+                client.widgetKeyControlDown = keyEvent.ctrlKey;
+                try {
+                    await client.executeScriptListener(widget, widget.onKeyDown, {
+                        keyTyped: keyEvent.keyTyped, keyPressed: keyEvent.keyTyped,
+                    }, undefined, "onKeyDown");
+                } finally {
+                    client.widgetKeyControlDown = false;
+                }
+            }
             const listener = widget.onKey;
             if (group?.widgets.get(widget.uid) !== widget || !(listener?.[0] > 0)) continue;
             let scripts = group.keyScripts;

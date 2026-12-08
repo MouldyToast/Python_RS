@@ -1,3 +1,5 @@
+import { WORLD_MAP_GROUP_ID } from "../worldMap/WorldMapController.js";
+import { handleWorldMapDragInput } from "../worldMap/WorldMapInput.js";
 import { menuAction } from "../../ui/menu/MenuAction.js";
 import { MenuOpcode } from "../../ui/menu/MenuState.js";
 import { processWidgetMinimapWheelInput } from "./input/widgetMinimapWheelInput.js";
@@ -25,6 +27,7 @@ export class WidgetInputController {
         const handleAction = (...args) => {
             void router.handleWidgetAction(...args).catch(error => console.warn("Widget action failed", error));
         };
+        client.triggerWidgetOp = handleAction;
         const point = event => {
             const bounds = overlay.canvas.getBoundingClientRect();
             return [event.clientX - bounds.left, event.clientY - bounds.top];
@@ -107,6 +110,17 @@ export class WidgetInputController {
                 setMenu(undefined);
                 return;
             }
+            const overlayControl = findWidgetAtPoint(overlay, event, node =>
+                node.groupId === WORLD_MAP_GROUP_ID && (node.onClick || node.onClickRepeat || node.onOp));
+            const mapHit = !overlayControl && findWidgetAtPoint(overlay, event, node => node.contentType === 1400);
+            if (mapHit && client.worldMap?.worldMapState.isLoaded()) {
+                client.worldMap.pointerId = event.pointerId;
+                handleWorldMapDragInput(client.worldMap, ...point(event), true, true);
+                overlay.canvas.setPointerCapture(event.pointerId);
+                overlay.canvas.focus({preventScroll: true});
+                interaction.suppressClick = true;
+                return;
+            }
             const hasWidgetAction = findWidgetAtPoint(overlay, event, node =>
                 node.actions?.some(Boolean) || node.onClick || node.onMouseRepeat);
             const tile = !hasWidgetAction && overlay.minimap?.clickGeometry?.tileAt(...point(event));
@@ -135,9 +149,20 @@ export class WidgetInputController {
                     selection === client.clientState.selectedItem && !manager().isEffectivelyHidden(item.uid)) useItem(item, entries, x, y);
             });
         });
-        overlay.canvas.addEventListener("pointerup", event => interaction.release(event.pointerId, ...point(event)));
+        const endMapDrag = event => {
+            if (event.pointerId !== client.worldMap?.pointerId) return;
+            handleWorldMapDragInput(client.worldMap, ...point(event), false, false);
+            client.worldMap.pointerId = undefined;
+        };
+        overlay.canvas.addEventListener("pointerup", event => {
+            endMapDrag(event);
+            interaction.release(event.pointerId, ...point(event));
+        });
         for (const type of ["pointercancel", "lostpointercapture"]) {
-            overlay.canvas.addEventListener(type, event => interaction.release(event.pointerId, ...point(event), true));
+            overlay.canvas.addEventListener(type, event => {
+                endMapDrag(event);
+                interaction.release(event.pointerId, ...point(event), true);
+            });
         }
         overlay.canvas.addEventListener("click", event => {
             if (interaction.suppressClick) {
@@ -206,14 +231,14 @@ export class WidgetInputController {
             if (overlay.menu?.widget) setMenu(undefined);
             // A world click consumes the selection after the scene resolves its target.
         }, true);
-        overlay.canvas.addEventListener("keydown", event => {
+        host.addEventListener("keydown", event => {
             if (event.key === "Escape" && overlay.menu) {
                 event.stopPropagation();
                 setMenu(undefined);
                 client.clearItemSelection();
                 return;
             }
-            processWidgetShortcutInput(manager(), event, handleAction);
+            processWidgetShortcutInput(manager(), event, handleAction, client.cs2Vm);
         });
 
         const onHover = widget => {
@@ -230,6 +255,10 @@ export class WidgetInputController {
         overlay.canvas.addEventListener("pointermove", event => {
             const [x, y] = point(event);
             if (!input.pointer) client.widgetPointer = {x, y};
+            if (event.pointerId === client.worldMap?.pointerId) {
+                handleWorldMapDragInput(client.worldMap, x, y, false, true);
+                return;
+            }
             if (interaction.move(event, x, y)) return;
             if (overlay.menu) return;
             onHover(findWidgetAtPoint(overlay, event,

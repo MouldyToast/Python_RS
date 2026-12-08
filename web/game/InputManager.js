@@ -158,7 +158,7 @@ export class InputManager {
         const char = !event.ctrlKey && !event.altKey && !event.metaKey && event.key.length === 1
             ? event.key.charCodeAt(0) : 0;
         const events = [];
-        if (key !== -1 && (key === 83 || char < 32)) events.push({keyTyped: key, keyPressed: 0});
+        if (key !== -1 && (key === 83 || char < 32)) events.push({keyTyped: key, keyPressed: 0, ctrlKey: event.ctrlKey});
         if (char >= 32) events.push({keyTyped: -1, keyPressed: char});
         if (events.length) event.preventDefault();
         return events;

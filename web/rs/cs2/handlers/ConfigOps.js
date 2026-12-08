@@ -2,6 +2,16 @@
 import { Opcodes } from "../Opcodes.js";
 
 export function registerConfigOps(handlers) {
+    handlers.set(Opcodes.MEC_TEXT, ctx => {
+        const id = ctx.popInt();
+        ctx.pushString(ctx.context.mapElementTypeLoader?.load(id)?.name ?? "");
+    });
+    for (const [opcode, field, fallback] of [
+        [Opcodes.MEC_TEXTSIZE, "textSize", 0], [Opcodes.MEC_CATEGORY, "category", -1], [Opcodes.MEC_SPRITE, "spriteId", -1],
+    ]) handlers.set(opcode, ctx => {
+        const id = ctx.popInt();
+        ctx.pushInt(ctx.context.mapElementTypeLoader?.load(id)?.[field] ?? fallback);
+    });
     handlers.set(Opcodes.OC_IOP, ctx => {
         const op = ctx.popInt(), itemId = ctx.popInt();
         ctx.pushString(ctx.context.objTypeLoader?.load(itemId)?.inventoryActions?.[op - 1] ?? "");

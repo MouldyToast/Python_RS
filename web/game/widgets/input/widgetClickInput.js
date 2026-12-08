@@ -1,3 +1,6 @@
+import { deriveMenuEntriesForWidget } from "../../../widgets/menu/utils.js";
+import { getPrimaryWidgetAction } from "./widgetPrimaryAction.js";
+
 // Widget operations are picked from the rendered, clipped tree in reverse paint order.
 export function findWidgetAtPoint(overlay, event, matches) {
     const bounds = overlay.canvas.getBoundingClientRect();
@@ -12,13 +15,16 @@ export function findWidgetAtPoint(overlay, event, matches) {
 
 export function processWidgetPressInput(overlay, event, interaction, x, y) {
     const widget = findWidgetAtPoint(overlay, event, node =>
-        node.onHold || node.onClick || (node.isDraggable && node.onDrag));
+        node.onHold || node.onClickRepeat || node.onClick || (node.isDraggable && node.onDrag));
     if (widget) interaction.press(event, widget, x, y);
 }
 
 export function processWidgetClickInput(overlay, event, manager, handleAction) {
     if (event.button !== 0) return;
-    const widget = findWidgetAtPoint(overlay, event, node =>
-        node.actions?.[0] && (node.onOp || ((manager.getWidgetOpMask(node) | (manager.getWidgetFlags(node) >>> 1)) & 1)));
-    if (widget) handleAction(widget, 1);
+    let primary;
+    const widget = findWidgetAtPoint(overlay, event, node => {
+        primary = getPrimaryWidgetAction(deriveMenuEntriesForWidget(manager, node));
+        return !!primary;
+    });
+    if (widget) handleAction(widget, primary.op);
 }
