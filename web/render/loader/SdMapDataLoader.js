@@ -185,7 +185,7 @@ async function addLocAnimationFrames(sceneBuf, loader, entity, type, signal, smo
         }
     }
     let baseFrame;
-    if (sequence.frameStep <= 0) {
+    if (sequence.frameStep <= 0 || preparedLocSequence(entity.id, entity.type) === entity.seqId) {
         const rest = await loader.getModelAnimated(type, entity.type, entity.rotation, -1, 0);
         if (rest) {
             baseFrame = frames.length;
@@ -243,7 +243,7 @@ export async function addLocEntities(scene, builder, vars = {}, signal, transpar
                         entityX: (x << 7) + (width << 6), entityY: sceneHeight, entityZ: (y << 7) + (length << 6)});
                 if (model) {
                     const target = isDoor ? scene.doorSceneModels : scene.sceneModels;
-                    target.push({entity, model, interactId: type.id, sceneHeight,
+                    target.push({entity, placement, model, interactId: type.id, sceneHeight,
                         groundConforming: type.contourGroundType > 0, forceMerge: type.contourGroundType > 1});
                 }
             }
@@ -471,6 +471,14 @@ export async function instanceTerrainSquares(scene, instance, signal, textureLoa
         }
     }
     const sceneBuf = new SceneBuffer();
+    const stoppedModels = new Map();
+    for (const {placement, model} of [...(scene.sceneModels ?? []), ...(scene.doorSceneModels ?? [])]) {
+        if (placement.seqOverride === -1) {
+            const models = stoppedModels.get(placement) ?? [];
+            models.push(model);
+            stoppedModels.set(placement, models);
+        }
+    }
     for (const loc of scene.locations ?? []) {
         const x = originX + loc.x, z = originY + loc.y;
         const square = squares.get([x >> 6, z >> 6].join(","));
@@ -484,6 +492,10 @@ export async function instanceTerrainSquares(scene, instance, signal, textureLoa
             if (model) sceneBuf.addOpaqueLoc(model, loc.entityX + (originX - square.square[0] * 64) * 128,
                 loc.centerHeight, loc.entityZ + (originY - square.square[1] * 64) * 128, vertices);
         }
+        for (const model of stoppedModels.get(loc) ?? []) {
+            sceneBuf.addOpaqueLoc(model, loc.entityX + (originX - square.square[0] * 64) * 128,
+                loc.centerHeight, loc.entityZ + (originY - square.square[1] * 64) * 128, vertices);
+        }
         if (vertices.length) {
             (plane.staticLocs ??= []).push({id: loc.id, x, z, rotation: loc.rotation,
                 sizeX: loc.sizeX, sizeY: loc.sizeY, shape: loc.type,
@@ -493,7 +505,7 @@ export async function instanceTerrainSquares(scene, instance, signal, textureLoa
     for (const {anim, locs} of scene.locAnimatedGroups ?? []) {
         const packed = sceneBuf.packLocFrames(scene.locAnimationGeometry, anim);
         if (!packed) continue;
-        for (const {placement, entity, interactId} of locs) {
+        for (const {placement, entity, interactId, preparedOrigin} of locs) {
             const x = originX + placement.x, z = originY + placement.y;
             const square = squares.get([x >> 6, z >> 6].join(","));
             const group = square.locAnimations ??= [];
@@ -503,7 +515,10 @@ export async function instanceTerrainSquares(scene, instance, signal, textureLoa
             const level = Math.max(0, rawLevel - Number(!!(flags & TILE_FLAG_BRIDGE)));
             const locAnimated = {id: interactId, level, seqId: entity.seqId, frame: 0, skeletal: anim.skeletal,
                 x: (localX << 7) + (placement.sizeX << 6), y: (localZ << 7) + (placement.sizeY << 6)};
-            group.push({packed, level: rawLevel, id: entity.id, locsAnimated: [locAnimated], sourceFrames: anim.sourceFrames,
+            const prepared = preparedOrigin && {tileX: localX, tileY: localZ, shape: placement.type,
+                rotation: placement.rotation, locId: placement.id};
+            group.push({packed, level: rawLevel, id: entity.id, locsAnimated: [locAnimated],
+                preparedOrigin: prepared, sourceFrames: anim.sourceFrames,
                 key: [x,z,placement.level,entity.id,entity.type,entity.rotation,entity.seqId].join(","),
                 offset: [(x & 63) + placement.sizeX / 2 - 32, -placement.centerHeight / 128 - 1.5,
                     (z & 63) + placement.sizeY / 2 - 32], randomStart: entity.seqRandomStart});

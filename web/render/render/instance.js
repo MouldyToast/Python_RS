@@ -25,7 +25,7 @@ export async function loadInstanceScene(host, templateChunks, regionX, regionY) 
         }, signal);
         for (const [key, square] of sources) {
             if (!current()) return;
-            if (square.hasTemplate) await host.installSquare(key, square, current, signal, true, {sources, meshes});
+            if (square.hasTemplate) await host.installSquare(key, square, current, signal, true, {sources, meshes, locAnimationOverrides: locUpdates?.locAnimationOverrides});
         }
         if (!current()) return;
         replaceSceneWithInstance(host, instance, build, sources, meshes);
@@ -47,6 +47,9 @@ function replaceSceneWithInstance(host, instance, build, sources, meshes) {
     }
     releaseMeshes(host.instanceTerrain?.meshes);
     host.instanceTerrain = {sources, meshes};
+    if (host.onLocAnimationReady) {
+        for (const square of meshes.values()) host.onLocAnimationReady(square.locAnimationOverrides.values());
+    }
     host.osrsClient?.rehomeNpcs();
     instance.applied = build;
     instance.ready.resolve(true);

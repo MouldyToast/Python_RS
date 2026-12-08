@@ -1,4 +1,6 @@
-import { locKey, scheduleLocGeometryUpdate } from "./locs.js";
+import { LocAnimated } from "../loc/LocAnimated.js";
+import { preparedLocSequence } from "../../rs/scene/LocPacketAnimation.js";
+import { clearLocAnimation, locKey, scheduleLocGeometryUpdate, scheduleLocRefresh } from "./locs.js";
 
 export function onLocDel(host, tile, level, shape, rotation) {
     const {x, y} = tile;
@@ -15,9 +17,79 @@ export function onLocDel(host, tile, level, shape, rotation) {
         if (index >= 0) removedId = ids[index];
     }
     const overrideKey = `${key},${rotation},${removedId ?? -1}`;
-    if (!added && host.locOverrides.has(overrideKey)) return;
+    const animated = host.locAnimationOverrides.has(`${key},${rotation}`);
+    if (!added && !animated && host.locOverrides.has(overrideKey)) return;
+    clearLocAnimation(host, x, y, level, shape, rotation);
     host.addedLocs.delete(key);
     // Only hide the added loc's own static replay. Its replaced cache slots return.
     host.locOverrides.set(overrideKey, {x, y, level, shape, rotation, locId: removedId});
     scheduleLocGeometryUpdate(host, x, y);
+}
+
+export function onLocAnim(host, tile, level, shape, rotation, animId) {
+    const {x, y} = tile;
+    const slot = locKey(x, y, level, shape);
+    const added = host.addedLocs.get(slot);
+    const map = host.mapManager?.getMapForWorldTile(x, y);
+    let locId = added?.rotation === rotation ? added.locId : undefined;
+    if (locId === undefined && map) {
+        const localX = x - map.getRenderBaseTileX(), localY = y - map.getRenderBaseTileY();
+        const index = map.getLocTypeRotsAtLocal(level, localX, localY).indexOf(shape | (rotation << 6));
+        if (index >= 0) locId = map.getLocIdsAtLocal(level, localX, localY)[index];
+    }
+    // There is no loc id in revision 243's zoned LOC_ANIM.
+    const key = `${slot},${rotation}`;
+    const previous = host.locAnimationOverrides.get(key);
+    if (animId >= 0 && preparedLocSequence(locId, shape) === animId) {
+        const track = LocAnimated.playPrepared(map?.sceneryAnimations, tile, locId, level, shape, rotation, animId,
+            performance.now() - 20);
+        if (track) {
+            map.sceneryStarts.set(track.key, track.started);
+            if (previous) {
+                clearLocAnimation(host, x, y, level, shape, rotation);
+                scheduleLocRefresh(host);
+            }
+            host.scheduleInteractionFrame?.();
+            return;
+        }
+    }
+    const addedId = added?.rotation === rotation ? added.locId : undefined;
+    if (previous?.seqId === animId && previous.locId === addedId) {
+        if (host.locAnimTimers.has(key)) {
+            clearTimeout(host.locAnimTimers.get(key));
+            host.locAnimTimers.delete(key);
+            onLocAnimationReady(host, [previous]);
+        }
+        return;
+    }
+    clearLocAnimation(host, x, y, level, shape, rotation);
+    const sequence = host.osrsClient?.seqTypeLoader?.load(animId);
+    const duration = (sequence?.frameStep ?? -1) > 0 ? undefined : getLocAnimationDurationMs(sequence);
+    const override = {x, y, level, shape, rotation, seqId: animId, duration,
+        locId: addedId};
+    host.locAnimationOverrides.set(key, override);
+    scheduleLocRefresh(host);
+}
+
+export function onLocAnimationReady(host, overrides) {
+    for (const override of overrides) {
+        if (override.duration === undefined) continue;
+        const {x, y, level, shape, rotation} = override;
+        const key = `${locKey(x, y, level, shape)},${rotation}`;
+        if (host.locAnimationOverrides.get(key) !== override || host.locAnimTimers.has(key)) continue;
+        // The native packet can arrive while this mesh is still queued for cache reads.
+        // Give the sequence its playback window from installation.
+        const timer = setTimeout(() => {
+            if (host.locAnimationOverrides.get(key) !== override) return;
+            clearLocAnimation(host, x, y, level, shape, rotation);
+            scheduleLocRefresh(host);
+        }, override.duration);
+        host.locAnimTimers.set(key, timer);
+    }
+}
+
+export function getLocAnimationDurationMs(sequence) {
+    const cycles = sequence?.skeletalId >= 0 ? Math.max(1, sequence.skeletalDuration | 0)
+        : sequence?.frameLengths?.reduce((total, length) => total + Math.max(1, length | 0), 0) ?? 0;
+    return cycles > 0 ? Math.max(600, Math.min(10000, cycles * 20 + 120)) : 2400;
 }

@@ -482,7 +482,8 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
     });
     const { terrain, recentSquares } = mapManager;
     const instanceHost = { workerPool: worker, sceneryVars, installSquare, scheduleDraw,
-        getLocUpdates: () => renderer.getLocUpdates() };
+        getLocUpdates: () => renderer.getLocUpdates(),
+        onLocAnimationReady: overrides => renderer.onLocAnimationReady(overrides) };
     const drawnMeshes = () => instanceHost.instanceTerrain?.meshes ?? terrain;
     const drawnSources = () => instanceHost.instanceTerrain?.sources ?? mapManager.squares;
     const borderScenery = new WeakMap();
@@ -639,8 +640,11 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             .map(([dx, dz]) => (instance?.sources ?? recentSquares).get(`${mx + dx},${mz + dz}`));
         const edge = neighbors.reduce((mask, neighbor, index) => mask | (Number(!!neighbor) << index), 0);
         const existing = (instance?.meshes ?? terrain).get(key);
-        const { plane, variantKey: sceneryKey } = resolveScenery(scene, level, sceneryVars);
-        const variantKey = JSON.stringify([sceneryKey, scene.locRevision, neighbors.map(s => s?.locRevision)]);
+        const overrides = instance
+            ? (instance.locAnimationOverrides ?? []).filter(loc => (loc.x >> 6) === mx && (loc.y >> 6) === mz)
+            : renderer.getLocUpdates(mx, mz).locAnimationOverrides;
+        const { plane, variantKey: sceneryKey } = resolveScenery(scene, level, sceneryVars, instance ? [] : overrides);
+        const variantKey = JSON.stringify([sceneryKey, scene.locRevision, neighbors.map(s => s?.locRevision), overrides]);
         // Face visibility can change in either direction as border squares enter or leave.
         if (existing?.variantKey === variantKey && existing.edge === edge) return;
 
@@ -668,7 +672,9 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         try {
             if (!await queueStreamMapData(uploadHost, data, current, playerChunkReady) || !current()) return;
             square = new WebGLMapSquare(uploadHost, data, existing);
-            Object.assign(square, { x, z, edge, variantKey });
+            const locAnimationOverrides = new Map(overrides
+                .map(loc => [`${loc.x},${loc.y},${loc.level},${loc.shape},${loc.rotation}`, loc]));
+            Object.assign(square, { x, z, edge, variantKey, locAnimationOverrides });
             if (instance) {
                 square.installInstanceLocTracks(scene.locAnimations ?? [], level);
                 instance.meshes.set(key, square);
@@ -678,6 +684,11 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             }
             installed = true;
             if (!instance) loadVisibleNpcModels();
+            if (!instance) {
+                const ready = animatedLocations.length ? [...locAnimationOverrides.values()].filter(loc => loc.seqId < 0)
+                    : locAnimationOverrides.values();
+                renderer.onLocAnimationReady(ready);
+            }
             if (animatedLocations.length) {
                 const { scene: animationScene, layers: nextLayers, heights, scrollingLayers } = input;
                 void worker.queueLoad("scenery-animations", { scene: animationScene, level, layers: nextLayers, heights,
@@ -693,7 +704,8 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
                             phase = track.durations.slice(0, index).reduce((sum, duration) => sum + duration, 0) +
                                 Math.random() * track.durations[index];
                         }
-                        return { ...track, timeline, started: previousStart ?? now - phase };
+                        return {...track, timeline, started: previousStart ??
+                            (track.preparedOrigin ? undefined : now - phase)};
                     });
                     const bytes = square.installSceneryAnimations(animations);
                     mapManager.addMeshBytes(key, square, bytes);
@@ -712,6 +724,10 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
                     scheduleDraw();
                 }).catch(error => {
                     if (!signal.aborted) console.warn("Could not prepare scenery animations", error);
+                }).finally(() => {
+                    if (!signal.aborted && terrain.get(key) === square) {
+                        renderer.onLocAnimationReady(locAnimationOverrides.values());
+                    }
                 });
             }
         } finally {

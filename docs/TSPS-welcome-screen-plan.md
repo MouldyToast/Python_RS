@@ -85,10 +85,14 @@ Live add and delete follow the pinned `network/serverConnection/handlers/inbound
 
 The browser relay takes the revision-243 root-world build base from the native login or rebuild. It forwards `UPDATE_ZONE_PARTIAL_FOLLOWS` (42), `UPDATE_ZONE_FULL_FOLLOWS` (112), both add forms (4 and 43), and `LOC_DEL` (15) in native order. The zone and loc offsets are decoded in `ServerBinaryDecoder` using the producers in `engine/game/loc_world.py`. Modified squares bypass the source-square cache. Rebuilds consume the same updated placements for geometry and the installed picking index. Chromium with cache 2777 verified native add and delete of Flower 1187 at (3208, 3219), including a Knife click through native dispatch. The same run verified a persistent Flower replay in the first installed instance scene after a rebuild.
 
+Forced root-world animation follows `inboundWorld.ts` → `OsrsClient.onLocAnim` → `WebGLOsrsRenderer` → `render/render/locs2.ts` and `render/loc/LocAnimated.ts`. Native `LOC_ANIM` (26) encodes a zone coordinate, shape, rotation and a sequence, so the browser matches the slot when the packet arrives without a loc ID. The prepared rope sequence 497 for locs 23131 and 23132 stays at rest until the exact slot receives the packet. The other sequences pass through loc overrides into rendering and picking. Sequence -1 displays the rest model and a looping override persists until changed or reset.
+
+Ordinary animation overrides reuse decoded square placements. A finite override gets its playback window from WebGL installation because the browser can finish cache reads and geometry asynchronously after the packet. Instance overrides use the existing instance rebuild path. The byte fixtures cover the native producer's field order and the -1 sentinel. Focused tests cover exact prepared slot matching, one-shot expiry, and overrides on the placed multiloc before its form is resolved. Chromium with cache 2777 verified sequence 497 on a spawned rope 23131 without a square rebuild, stopping and restoring Fireplace 24970 at (3205, 3221), and forcing sequence 478 on the rotated Fireplace in an instance.
+
 Open parity gaps for this path
 
 - Port instance ownership through `doInstanceSceneBuild` and `replaceSceneWithInstance`. Instance metadata currently travels through the existing 64-tile sections. Verify the full instance span, wall and decoration models, cross-boundary footprints, and animation carry-over in the replacement path.
-- Port forced location animation through `onLocAnim`, including sequence overrides, the prepared-animation path, and rest or default animation after expiry. Deck world entities still need their own loc update routing.
+- Port instance loc-only geometry updates and route deck world entity locs and their animations through their owning scenes.
 - TSPS builds and prioritizes world menu entries in the interaction pass. Python_RS handles only the selected-item scenery branch and its revision-243 dispatch. World menus, other target kinds, and TSPS fog and distance filtering remain open.
 
 

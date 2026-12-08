@@ -557,6 +557,10 @@ export class OsrsClient {
         this.worldRenderer?.onLocDel(tile, level, shape, rotation);
     }
 
+    onLocAnim(tile, level, shape, rotation, animId) {
+        this.worldRenderer?.onLocAnim(tile, level, shape, rotation, animId);
+    }
+
     clearLocOpFlags(tile) {
         const prefix = `${tile.x}|${tile.y}|`;
         for (const key of this.locOpFlags.keys()) {

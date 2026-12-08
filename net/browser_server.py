@@ -37,6 +37,7 @@ asset_logger = logger.getChild("assets")
 
 WEB_ROOT = Path(__file__).resolve().parents[1] / "web"
 ASSETS = {
+    "/render/loc/LocAnimated.js": ("render/loc/LocAnimated.js", "text/javascript; charset=utf-8"),
     "/render/render/locs.js": ("render/render/locs.js", "text/javascript; charset=utf-8"),
     "/render/render/locs2.js": ("render/render/locs2.js", "text/javascript; charset=utf-8"),
     "/rs/scene/LocOverride.js": ("rs/scene/LocOverride.js", "text/javascript; charset=utf-8"),
@@ -482,6 +483,7 @@ _SCENERY_PACKET_TYPES = {
     ServerProt.LOC_ADD_CHANGE_V2[0]: "loc_add_change_v2",
     ServerProt.LOC_ADD_CHANGE_V3[0]: "loc_add_change_v3",
     ServerProt.LOC_DEL[0]: "loc_del",
+    ServerProt.LOC_ANIM[0]: "loc_anim",
 }
 
 _WIDGET_AND_VARP_PACKET_TYPES = {

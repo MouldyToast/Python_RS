@@ -1,3 +1,5 @@
+import { getLocAnimationOverride, locOverridesBySlot } from "./rs/scene/LocOverride.js";
+import { scenerySequence } from "./rs/scene/LocPacketAnimation.js";
 import { compressPriority } from "./render/buffer/VertexBuffer.js";
 import { sceneryModelLights } from "./rs/model/SceneryLighting.js";
 import { mergeSceneNormals, scenerySharesNormals } from "./rs/scene/SceneNormals.js";
@@ -114,7 +116,7 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null,
     }
     function preparePlacement(placement, shared = false, source = scene) {
         const parts = [];
-        const [id, x, z, shape, angle, modelIds, baseId = id, mapLevel = level] = placement;
+        const [id, x, z, shape, angle, modelIds, baseId = id, mapLevel = level, seqOverride] = placement;
         const cornerHeight = cornerSamplers.get(mapLevel) ?? ((x, z) => height(x, z, mapLevel));
         const type = source.types[id];
         const footprint = source.types[baseId] ?? type;
@@ -129,7 +131,7 @@ export function makeGeometry(scene, level, layers, height, onlyPlacement = null,
             cx += (dx + nx + sx) / 128;
             cz += (dz + nz + sz) / 128;
         }
-        const animated = (type.seqId ?? footprint.seqId) != null;
+        const animated = scenerySequence(baseId, shape, type, footprint, seqOverride).seqId >= 0;
         // Sample the grid points around the center of the rotated footprint.
         const west = x + Math.floor(width / 2), east = x + Math.ceil(width / 2);
         const south = z + Math.floor(length / 2), north = z + Math.ceil(length / 2);
@@ -434,7 +436,10 @@ function sceneryVisibleOnLevel(scene, level, mapLevel, tile) {
     return mapLevel === level ? level === 0 || !bridge : bridge && mapLevel === level + 1;
 }
 
-export function resolveScenery(scene, level, { varbits = {}, varps = {} }) {
+export function resolveScenery(scene, level, {varbits = {}, varps = {}}, locAnimationOverrides = []) {
+    const overrides = locAnimationOverrides.length
+        ? locOverridesBySlot({locAnimationOverrides}, scene.square[0] * 64, scene.square[1] * 64)
+        : undefined;
     const plane = scene.planes[level];
     const variants = [];
     const locations = [];
@@ -442,9 +447,14 @@ export function resolveScenery(scene, level, { varbits = {}, varps = {} }) {
         [level, level + 1].filter(mapLevel => mapLevel < scene.planes.length);
     for (const mapLevel of mapLevels) {
         for (const [id, x, z, shape, angle, baseModels, models] of scene.planes[mapLevel].locations) {
-            if (!sceneryVisibleOnLevel(scene, level, mapLevel, x * 64 + z)) continue;
+            const tile = x * 64 + z;
+            if (!sceneryVisibleOnLevel(scene, level, mapLevel, tile)) continue;
+            const bridge = !!(scene.planes[1]?.renderFlags?.[tile] & 2);
+            const seqOverride = overrides && getLocAnimationOverride(overrides, id, x, z,
+                mapLevel - Number(bridge), shape, angle);
             if (!models) {
                 locations.push([id, x, z, shape, angle, baseModels, id, mapLevel]);
+                if (seqOverride !== undefined) locations.at(-1).push(seqOverride);
                 continue;
             }
             const { varbit, varp, variants: choices, fallback } = scene.types[id].multiloc;
@@ -452,7 +462,10 @@ export function resolveScenery(scene, level, { varbits = {}, varps = {} }) {
             const target = choices[index] ?? fallback;
             variants.push(target);
             const modelIds = models[target];
-            if (modelIds?.length) locations.push([target, x, z, shape, angle, modelIds, id, mapLevel]);
+            if (modelIds?.length) {
+                locations.push([target, x, z, shape, angle, modelIds, id, mapLevel]);
+                if (seqOverride !== undefined) locations.at(-1).push(seqOverride);
+            }
         }
     }
     return { plane: { ...plane, locations }, variantKey: JSON.stringify(variants) };

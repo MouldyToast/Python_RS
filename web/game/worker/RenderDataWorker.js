@@ -1,3 +1,4 @@
+import { scenerySequence } from "../../rs/scene/LocPacketAnimation.js";
 import { wallDecorationOffset } from "../../rs/scene/WallDecorationOffset.js";
 import { TILE_FLAG_BRIDGE } from "../scene/TileRenderFlags.js";
 import { Dat2CacheLoaderFactory } from "../../rs/cache/loader/Dat2CacheLoaderFactory.js";
@@ -153,9 +154,8 @@ async function sceneryAnimations({ scene, level, layers, heights, locations, scr
     }
     for (const range of locations) {
         const { index } = range;
-        const [id, tileX, tileZ, shape, angle, models, baseId = id, mapLevel = level] = scene.planes[level].locations[index];
+        const [id, tileX, tileZ, shape, angle, models, baseId = id, mapLevel = level, seqOverride] = scene.planes[level].locations[index];
         const type = scene.types[id];
-        const ownSequence = type.seqId;
         const placed = scene.types[baseId];
         const [sizeX, sizeZ] = angle & 1 ? [placed.length, placed.width] : [placed.width, placed.length];
         const displacement = walls.get((mapLevel * 64 + tileX) * 64 + tileZ) ?? 16;
@@ -166,7 +166,8 @@ async function sceneryAnimations({ scene, level, layers, heights, locations, scr
             level: Math.max(0, mapLevel - Number(!!(flags & TILE_FLAG_BRIDGE))), frame: 0};
         const locsAnimated = shape === 8 ? [locAnimated, {...locAnimated, x, y}] : [locAnimated];
         const orientations = sceneryOrientations(shape, angle);
-        const source = ownSequence != null ? type : placed;
+        const source = scenerySequence(baseId, shape, type, placed, seqOverride);
+        const preparedOrigin = source.prepared ? {tileX, tileY: tileZ, shape, rotation: angle, locId: baseId} : undefined;
         const key = [baseId, tileX, tileZ, shape, angle, mapLevel, source.seqId].join(",");
         const vertexGround = locTypes.load(baseId)?.contourGroundType > 0;
         const groundPlane = vertexGround ? mapLevel : undefined;
@@ -179,12 +180,12 @@ async function sceneryAnimations({ scene, level, layers, heights, locations, scr
             const bounds = placedBounds(group.bounds, offset, groundPlane);
             const {skeletal, seqId} = group.track.locsAnimated[0];
             tracks.push({...group.track, ...range, bounds, offset, groundPlane, key,
-                locsAnimated: locsAnimated.map(loc => ({...loc, skeletal, seqId})), randomStart: source.seqRandomStart});
+                locsAnimated: locsAnimated.map(loc => ({...loc, skeletal, seqId})), randomStart: source.seqRandomStart, preparedOrigin});
             continue;
         }
         const requestTrack = orientation => readSceneryTrack(id, shape, orientation, source).catch(() => null);
         const track = await requestTrack(orientations[0]);
-        if (!track || track.seqId !== (ownSequence ?? scene.types[baseId].seqId)) continue;
+        if (!track || track.seqId !== source.seqId) continue;
         const { durations, loopStart, looping, seqRandomStart } = track;
         const { poseIndices = durations.map((_, frame) => frame) } = track;
         if (!durations.length || poseIndices.length !== durations.length ||
@@ -219,7 +220,7 @@ async function sceneryAnimations({ scene, level, layers, heights, locations, scr
                 bounds.max[axis] = Math.max(bounds.max[axis], frame.bounds.max[axis]);
             }
         }
-        tracks.push({ ...range, durations, loopStart, looping, poseIndices, randomStart: seqRandomStart, groundPlane,
+        tracks.push({ ...range, durations, loopStart, looping, poseIndices, randomStart: seqRandomStart, groundPlane, preparedOrigin,
             locsAnimated: locsAnimated.map(loc => ({...loc, skeletal: track.skeletal, seqId: track.seqId})),
             bounds: placedBounds(bounds, [0, 0, 0], groundPlane),
             geometry: SceneBuffer.indexAnimationFrames([...frames, rest]),
@@ -399,7 +400,7 @@ export const renderDataWorker = {
         } else if (operation === "square") {
             const { url, required } = payload;
             const updates = payload.locUpdates;
-            const changedLocs = updates?.extraLocs.length || updates?.locOverrides.length;
+            const changedLocs = updates?.extraLocs?.length || updates?.locOverrides?.length;
             const key = !changedLocs && workerState.sceneBuilder && cacheKey(payload);
 
             try {

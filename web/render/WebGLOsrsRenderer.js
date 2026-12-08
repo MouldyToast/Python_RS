@@ -1,5 +1,5 @@
 import { clearLocUpdates, getLocUpdates, onLocAddChange } from "./render/locs.js";
-import { onLocDel } from "./render/locs2.js";
+import { onLocAnim, onLocAnimationReady, onLocDel } from "./render/locs2.js";
 import { SceneRaycaster } from "../game/scene/SceneRaycaster.js";
 import { checkInteractions } from "./render/interact/check.js";
 import { screenToRay } from "./render/interact/menu2.js";
@@ -9,6 +9,8 @@ import { getCanvasResolutionScale } from "./render/quality.js";
 export class WebGLOsrsRenderer extends Renderer {
     addedLocs = new Map();
     locOverrides = new Map();
+    locAnimationOverrides = new Map();
+    locAnimTimers = new Map();
     locMapRevisions = new Map();
     locRevision = 0;
 
@@ -18,6 +20,14 @@ export class WebGLOsrsRenderer extends Renderer {
 
     onLocDel(tile, level, shape, rotation) {
         onLocDel(this, tile, level, shape, rotation);
+    }
+
+    onLocAnim(tile, level, shape, rotation, animId) {
+        onLocAnim(this, tile, level, shape, rotation, animId);
+    }
+
+    onLocAnimationReady(overrides) {
+        onLocAnimationReady(this, overrides);
     }
 
     clearLocUpdates(zone) {

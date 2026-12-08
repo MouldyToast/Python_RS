@@ -236,6 +236,7 @@ class WelcomeLoginTests(unittest.TestCase):
         }}, trace["itemUses"])
         await page.wait_for_function("() => !window.testWidgetsOverlay().client.clientState.selectedItem")
 
+        from engine.game.loc_world import send_loc_anim
         from engine.game.teleport import telejump
 
         # Native loc add/delete updates replace the installed tile metadata and pickable model.
@@ -262,6 +263,23 @@ class WelcomeLoginTests(unittest.TestCase):
             return !!tile && !tile.base.some(([id]) => id === 1187);
         }""", timeout=40000)
 
+        # TSPS prepares this cache rope's sequence, then starts it on the exact wire slot.
+        loc_world.place_loc(3208, 3219, 0, 23131, 10, 0)
+        resting = await page.wait_for_function("""() => {
+            const loc = window.testCurrentScene()?.testLocAnimation(23131, 3208, 3219);
+            return loc?.prepared && loc.frame === -1 && loc;
+        }""", timeout=35000)
+        resting = await resting.json_value()
+        send_loc_anim(3208, 3219, 0, 10, 0, 497)
+        playing = await page.wait_for_function("""() => {
+            const loc = window.testCurrentScene()?.testLocAnimation(23131, 3208, 3219);
+            return loc?.seqId === 497 && loc.frame > 0 && loc;
+        }""", timeout=10000)
+        self.assertEqual((await playing.json_value())["variantKey"], resting["variantKey"])
+        await page.wait_for_function("""() => window.testCurrentScene()
+            ?.testLocAnimation(23131, 3208, 3219)?.frame === -1""", timeout=15000)
+        loc_world.remove_loc(3208, 3219, 0, 23131, 10, 0)
+
         # The ordinary cache 2777 placement, outside the instance fireplace fixture.
         telejump(session, 3208, 3220, 0)
         await page.mouse.click(*points["946"], button="right")
@@ -281,6 +299,19 @@ class WelcomeLoginTests(unittest.TestCase):
             "slot": 1, "itemId": 946, "target": {"kind": "loc", "id": 24970,
                 "tile": {"x": 3205, "y": 3221}, "ctrl": False},
         }}, trace["itemUses"])
+
+        # The normal rebuild path can stop a default animation and restore it.
+        shapes = await page.evaluate("() => window.testCurrentScene().testLocAnchors(3205, 3221).base")
+        packed = next(packed for loc_id, packed in shapes if loc_id == 24970)
+        send_loc_anim(3205, 3221, 0, packed & 63, packed >> 6, -1)
+        await page.wait_for_function("""() => {
+            const loc = window.testCurrentScene()?.testLocAnimation(24970, 3205, 3221);
+            return loc?.override === -1 && loc.frame === -1;
+        }""", timeout=35000)
+        await page.wait_for_function("""() => {
+            const loc = window.testCurrentScene()?.testLocAnimation(24970, 3205, 3221);
+            return loc?.override === null && loc.seqId === 478 && loc.frame >= 0;
+        }""", timeout=30000)
 
         from api.instances.instance_region import get_region_manager
 
@@ -314,6 +345,16 @@ class WelcomeLoginTests(unittest.TestCase):
                 "slot": 1, "itemId": 946, "target": {"kind": "loc", "id": loc_id,
                     "tile": {"x": x, "y": z}, "ctrl": False},
             }}, trace["itemUses"])
+        # Apply a looping sequence to the rotated destination slot in the instance.
+        # Cache 2777's source rotation is rotated by the template, as in the pick index.
+        x, z = region.base_x + 13, region.base_z + 2
+        shapes = await page.evaluate("([x, z]) => window.testCurrentScene().testLocAnchors(x, z).base", [x, z])
+        packed = next(packed for loc_id, packed in shapes if loc_id == 24970)
+        send_loc_anim(x, z, 0, packed & 63, packed >> 6, 478)
+        await page.wait_for_function("""([x, z]) => {
+            const loc = window.testCurrentScene()?.testLocAnimation(24970, x, z);
+            return loc?.override === 478 && loc.seqId === 478 && loc.frame >= 0;
+        }""", arg=[x, z], timeout=35000)
         telejump(session, 3222, 3218, 0)
 
     async def wait_for_scenery(self, page, expression, args, timeout):
@@ -386,6 +427,18 @@ class WelcomeLoginTests(unittest.TestCase):
         testLocsAt(clientX, clientY) {
             const ray = renderer.screenToRay(clientX, clientY);
             return ray ? renderer.sceneRaycaster.raycast(ray, {basePlane: renderer.getPlayerRawPlane(), focalPx: ray.focalPx}) : [];
+        },
+        testLocAnimation(id, worldX, worldZ) {
+            const square = drawnMeshes().get(`${worldX >> 6},${worldZ >> 6}`);
+            if (!square) return;
+            const prefix = `${id},${worldX & 63},${worldZ & 63},`;
+            const instancePrefix = `${worldX},${worldZ},`;
+            const track = square.sceneryAnimations.find(track => track.key.startsWith(prefix)) ??
+                square.locTracks.find(track => track.id === id && track.key.startsWith(instancePrefix));
+            const override = Array.from(square.locAnimationOverrides.values()).find(loc =>
+                loc.x === worldX && loc.y === worldZ);
+            return {frame: track?.frame ?? -1, seqId: track?.locsAnimated[0].seqId ?? -1,
+                prepared: !!track?.preparedOrigin, override: override?.seqId ?? null, variantKey: square.variantKey};
         },
         testLocRaycaster() { return renderer.sceneRaycaster; },
         async testLocPoint(id, worldX, worldZ) {

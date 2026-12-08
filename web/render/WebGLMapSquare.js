@@ -1,4 +1,5 @@
-import { animationTrack, samplePose } from "../scene_actor.js";
+import { LocAnimated } from "./loc/LocAnimated.js";
+import { animationTrack } from "../scene_actor.js";
 import { MapGeometryUpload } from "./MapGeometryUpload.js";
 import { getMapSquareId } from "../rs/map/MapFileIndex.js";
 import { HEIGHT_MAP_LAYERS } from "../game/scene/TileSurface.js";
@@ -80,6 +81,9 @@ export class WebGLMapSquare {
         this.locBuffers = new Map();
         this.locTracks = [];
         this.sceneryStarts = new Map(data.animatedLocations.length ? existing?.sceneryStarts : undefined);
+        for (const track of existing?.sceneryAnimations ?? []) {
+            if (track.frame === -1) this.sceneryStarts.delete(track.key);
+        }
         const upload = WebGLMapSquare.pendingGeometry.get(data);
         const prepared = upload?.take();
         WebGLMapSquare.pendingGeometry.delete(data);
@@ -217,7 +221,7 @@ export class WebGLMapSquare {
             const timeline = animationTrack(packed.durations, packed.loopStart, null, []);
             const phase = packed.looping && loc.randomStart ? Math.random() * timeline.duration : 0;
             const track = {...placement, bounds, frames: packed.frames, looping: packed.looping,
-                baseFrame: packed.baseFrame, timeline, started: performance.now() - phase,
+                baseFrame: packed.baseFrame, timeline, started: loc.preparedOrigin ? undefined : performance.now() - phase,
                 buffer: this.locBuffers.get(packed)};
             this.locsAnimated.push(...(track.locsAnimated ?? []));
             this.locTracks.push(track);
@@ -228,13 +232,7 @@ export class WebGLMapSquare {
         let nextFrame = Infinity;
         for (const tracks of [this.sceneryAnimations, this.locTracks]) {
             for (const track of tracks) {
-                const elapsed = now - track.started;
-                const pose = track.looping || elapsed < track.timeline.duration
-                    ? samplePose(track.timeline, elapsed) : null;
-                track.frame = pose?.index ?? -1;
-                const sourceFrame = track.sourceFrames?.[track.frame] ?? track.frame;
-                for (const loc of track.locsAnimated ?? []) loc.frame = sourceFrame;
-                if (pose) nextFrame = Math.min(nextFrame, now + pose.remaining);
+                nextFrame = Math.min(nextFrame, LocAnimated.update(track, now));
             }
         }
         return nextFrame;

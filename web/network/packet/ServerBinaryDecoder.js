@@ -122,16 +122,22 @@ function decodeScenery(type, bytes, {buildBase, zone} = {}) {
             y: buildBase[1] + signed(full ? unneg(bytes[0]) : unsub(bytes[2])),
         }};
     }
-    if (type !== "loc_del" && type !== "loc_add_change_v2" && type !== "loc_add_change_v3") return;
+    if (type !== "loc_del" && type !== "loc_anim" && type !== "loc_add_change_v2" && type !== "loc_add_change_v3") return;
     if (!zone) return {type: "loc_without_zone"};
     const reader = new ByteBuffer(bytes);
     const read = () => reader.readUnsignedByte();
     const ops = [];
-    let locId, opFlags, coord, props;
+    let locId, opFlags, coord, props, animId;
     if (type === "loc_del") {
         requireLength(bytes, 2);
         props = read();
         coord = unneg(read());
+    } else if (type === "loc_anim") {
+        requireLength(bytes, 4);
+        coord = unneg(read());
+        props = unadd(read());
+        const low = unadd(read());
+        animId = slotIndex(low | (read() << 8));
     } else if (type === "loc_add_change_v2") {
         opFlags = unsub(read());
         const count = unadd(read());
@@ -152,6 +158,7 @@ function decodeScenery(type, bytes, {buildBase, zone} = {}) {
     const payload = {tile: {x: zone.x + ((coord >> 4) & 7), y: zone.y + (coord & 7)},
         level: zone.level, shape: (props >> 2) & 31, rotation: props & 3};
     if (type === "loc_del") return {type, payload};
+    if (type === "loc_anim") return {type, payload: {...payload, animId}};
     return {type: "loc_add_change", payload: {...payload, locId, opFlags, ops}};
 }
 

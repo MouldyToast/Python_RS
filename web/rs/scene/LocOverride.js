@@ -2,7 +2,7 @@ function slotKey(x, y, level, shape) {
     return `${x},${y},${level},${shape}`;
 }
 
-export function locOverridesBySlot({extraLocs = [], locOverrides = []}, baseX, baseY) {
+export function locOverridesBySlot({extraLocs = [], locOverrides = [], locAnimationOverrides = []}, baseX, baseY) {
     const added = new Map();
     const removed = new Map();
     const key = (loc) => slotKey(loc.x - baseX, loc.y - baseY, loc.level, loc.shape);
@@ -12,7 +12,8 @@ export function locOverridesBySlot({extraLocs = [], locOverrides = []}, baseX, b
         if (!removed.has(slot)) removed.set(slot, []);
         removed.get(slot).push(loc);
     }
-    return {added, removed};
+    const animations = new Map(locAnimationOverrides.map(loc => [`${key(loc)},${loc.rotation}`, loc]));
+    return {added, removed, animations};
 }
 
 export function isLocSuppressed({added, removed}, id, x, y, level, shape, rotation, instance = false) {
@@ -21,4 +22,10 @@ export function isLocSuppressed({added, removed}, id, x, y, level, shape, rotati
     if (replacement && (instance || replacement.replacedRotations.includes(rotation))) return true;
     return removed.get(key)?.some(loc => loc.rotation === rotation &&
         (loc.locId === undefined || loc.locId === id)) ?? false;
+}
+
+
+export function getLocAnimationOverride({animations}, id, x, y, level, shape, rotation) {
+    const record = animations.get(`${slotKey(x, y, level, shape)},${rotation}`);
+    if (record && (record.locId === undefined || record.locId === id)) return record.seqId;
 }

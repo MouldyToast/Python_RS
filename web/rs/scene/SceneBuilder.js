@@ -1,4 +1,4 @@
-import { isLocSuppressed, locOverridesBySlot } from "./LocOverride.js";
+import { getLocAnimationOverride, isLocSuppressed, locOverridesBySlot } from "./LocOverride.js";
 import { LocEntity } from "./entity/LocEntity.js";
 import { preparedLocSequence } from "./LocPacketAnimation.js";
 import { GroupCache } from "../cache/CacheIndex.js";
@@ -116,7 +116,9 @@ export class SceneBuilder {
             const bridge = !!(scene.tileRenderFlags[1][x][y] & 2);
             const level = loc.level + Number(bridge);
             if (level < scene.tileHeights.length) {
-                await this.addLoc(scene, level, x, y, loc.locId, loc.shape, loc.rotation, loc.level);
+                const seqId = getLocAnimationOverride(overrides, loc.locId, x, y, loc.level, loc.shape, loc.rotation);
+                await this.addLoc(scene, level, x, y, loc.locId, loc.shape, loc.rotation, loc.level,
+                    seqId, seqId === undefined ? undefined : false);
                 scene.locations.at(-1).added = true;
             }
         }
@@ -375,7 +377,10 @@ export class SceneBuilder {
                 if (overrides && isLocSuppressed(overrides, id, sceneX, sceneY, collisionLevel,
                     shape, targetRotation, true)) continue;
                 signal?.throwIfAborted();
-                await this.addLoc(scene, targetPlane, sceneX, sceneY, id, shape, targetRotation, collisionLevel);
+                const seqId = overrides && getLocAnimationOverride(overrides, id, sceneX, sceneY, collisionLevel,
+                    shape, targetRotation);
+                await this.addLoc(scene, targetPlane, sceneX, sceneY, id, shape, targetRotation, collisionLevel,
+                    seqId, seqId === undefined ? undefined : false);
             }
         }
     }
@@ -417,7 +422,7 @@ export class SceneBuilder {
         }
         const seqId = seqOverride ?? locType.seqId ?? -1;
         const seqRandomStart = seqRandomStartOverride ?? locType.seqRandomStart ?? true;
-        const isEntity = seqId !== -1 || preparedLocSequence(id, type) !== undefined ||
+        const isEntity = seqId !== -1 || (seqOverride === undefined && preparedLocSequence(id, type) !== undefined) ||
             locType.transforms !== undefined;
         const models = [];
         const entityX = (x << 7) + (sizeX << 6), entityZ = (y << 7) + (sizeY << 6);
@@ -442,7 +447,7 @@ export class SceneBuilder {
             models.push(part);
         }
         scene.locations.push({
-            id, level, x, y, type, rotation, collisionLevel, heightLevel, centerHeight,
+            id, level, x, y, type, rotation, collisionLevel, heightLevel, centerHeight, seqOverride,
             entityX, entityZ, sizeX, sizeY,
             models,
         });

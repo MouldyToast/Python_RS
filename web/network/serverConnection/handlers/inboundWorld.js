@@ -14,5 +14,9 @@ export function handleInboundWorld(client, type, payload) {
         client.onLocDel(payload.tile, payload.level, payload.shape, payload.rotation);
         return true;
     }
+    if (type === "loc_anim") {
+        client.onLocAnim(payload.tile, payload.level, payload.shape, payload.rotation, payload.animId);
+        return true;
+    }
     return false;
 }

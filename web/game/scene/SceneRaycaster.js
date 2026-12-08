@@ -163,8 +163,14 @@ export class SceneRaycaster {
                         }
 
                         const partAt = (x, z, rotation) => {
-                            const animated = this.animatedLocAt(square, id, level,
+                            let animated = this.animatedLocAt(square, id, level,
                                 x - (baseX << 7), z - (baseZ << 7), locType.id);
+                            if (!animated) {
+                                const override = square.locAnimationOverrides?.get(`${worldX},${worldZ},${level},${rawType},${rawRotation}`);
+                                if (override && (override.locId === undefined || override.locId === id)) {
+                                    animated = {seqId: override.seqId, frame: 0};
+                                }
+                            }
                             return {entityX: x, entityZ: z, groundY,
                                 mesh: this.getLocModelMesh(locType, modelType, rotation, animated)};
                         };

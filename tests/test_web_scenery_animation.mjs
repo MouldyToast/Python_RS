@@ -92,6 +92,24 @@ test("ground-level scenery includes a forced flame at its original height", () =
     assert.equal(result.geometry[1], 240 / 128 - 1.5);
 });
 
+test("a forced sequence matches the placed multiloc slot before resolving the drawn form", () => {
+    const scene = {
+        square: [50, 50],
+        planes: [{locations: [
+            [24970, 5, 21, 10, 0, [], {77: [2261]}],
+            [24970, 5, 21, 10, 1, [], {77: [2261]}],
+        ]}],
+        types: {24970: {multiloc: {varbit: 17, varp: null, variants: [77], fallback: null}}},
+    };
+    const override = {x: 3205, y: 3221, level: 0, shape: 10, rotation: 0, locId: 24970, seqId: -1};
+    const {plane} = resolveScenery(scene, 0, {}, [override]);
+    assert.deepEqual(plane.locations, [
+        [77, 5, 21, 10, 0, [2261], 24970, 0, -1],
+        [77, 5, 21, 10, 1, [2261], 24970, 0],
+    ]);
+    assert.equal(scene.planes[0].locations[0].length, 7);
+});
+
 test("roof scenery emits both windings for the culled scenery pass", () => {
     const scene = {
         planes: [{ locations: [[1, 1, 1, 12, 0, [1]], [1, 1, 1, 10, 0, [1]]] }],
