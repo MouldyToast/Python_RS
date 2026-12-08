@@ -551,7 +551,7 @@ def _swing(equipment, npc_combat, session, st, npc, tick, *, equip_ctx=None):
 
 
 def queue_melee_swing(equipment, npc_combat, session, st, npc, tick, atype, style,
-                      *, rolls=1, damage_percent=100, eviscerate=False, behead_stacks=None):
+                      *, rolls=1, damage_percent=100, eviscerate=False, behead_stacks=None, bind_target=False):
     """Roll a melee hit and queue the target's normal defend and retaliation."""
     # 3. Queue NPC retaliation (OpenRune queueCombatRetaliate,
     #    delay=1 — fires the tick the hit lands).
@@ -598,7 +598,7 @@ def queue_melee_swing(equipment, npc_combat, session, st, npc, tick, atype, styl
     st.pending_hits.append(PendingHit(
         target_index=npc.index, damage=damage, delay=1,
         hit_type=HitType.MELEE, source_index=session.player_index,
-        target_life=(npc, npc.spawn_generation) if fang or soulreaper else None))
+        target_life=(npc, npc.spawn_generation) if bind_target or fang or soulreaper else None))
 
     logger.info(f"[{session.username}] swing ({atype}/{style}) vs {npc.name}: "
                 f"atk={atk_roll} def={def_roll} "

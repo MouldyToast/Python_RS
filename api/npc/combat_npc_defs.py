@@ -71,6 +71,11 @@ def _npc_ranged_defence():
             for group in groups for npc_id in group["npcIds"]}
 
 
+def melee_defence_bonus(defs, npc, attack_type):
+    override = (getattr(npc, "defence_bonus_overrides", None) or {}).get(attack_type)
+    return defs.defence_bonus(attack_type) if override is None else override
+
+
 def magic_defence_bonus(defs, npc=None):
     override = (getattr(npc, "defence_bonus_overrides", None) or {}).get("magic")
     return defs.def_magic if override is None else override

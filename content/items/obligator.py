@@ -5,23 +5,71 @@ from api.combat.attack_registry import MeleeWeapon
 from api.combat.combat_commons import ANIM_PRIO_ATTACK
 from api.combat.combat_scripts.combat_pvn import queue_melee_swing
 from api.combat.combat_weapon.combat_equipment import WEARPOS_RIGHTHAND
-from api.npc.combat_npc_defs import _ensure_npc_hp
+from api.inv_plugin.combat_equipment_ops import after_equipment_change
+from api.npc.combat_npc_defs import _ensure_npc_hp, melee_defence_bonus
 from api.player_output.output import _play_player_anim, _send_player_spotanim, _synth_sound
 from api.player_output.ui_api import mes
-from api.script.script_dsl import on_op_held, on_op_held_u, on_op_worn
+from api.script.script_dsl import on_op_held, on_op_held_u, on_op_worn, on_player_login
+from content.items.powered_staff import PRESET_TEXT, plain_amount, refund_resources, restricted, take_plain
 from engine.events.event_bus import PluginScript
-from engine.game.inv import _get_inv, inv_add, inv_count, inv_has_space, inv_remove, inv_send
+from engine.game.inv import INV_INVENTORY, INV_WORN, _get_inv, inv_count, inv_send
+from engine.game.item import item_meta, item_stack
 
 
 OBLIGATOR = 34715
 UNCHARGED = 34717
-VAROBJ = "obligator_charges"
+CHARGES_KEY = "obligator-charges"
+LEGACY_CHARGES_KEY = "obligator_charges"
 MAX_CHARGES = 20_000
 BATCH_CHARGES = 30
 MATERIALS = {34669: 1, 561: 60, 560: 60}  # Ascension shard, nature runes, death runes
 THRUST_ANIMS = (15123, 15131)
 SMASH_ANIMS = (15122, 15130)
 THRUST_SPOTS = {False: (4424, 4426), True: (4423, 4425)}
+
+
+def charges(item):
+    value = (item_meta(item) or {}).get(CHARGES_KEY)
+    return min(MAX_CHARGES, max(0, value)) if type(value) is int else 0
+
+
+def with_charges(item, count):
+    count = min(MAX_CHARGES, max(0, count))
+    meta = dict(item_meta(item) or {})
+    if count:
+        meta[CHARGES_KEY] = count
+    else:
+        meta.pop(CHARGES_KEY, None)
+    return item_stack(OBLIGATOR if count else UNCHARGED, item[1], meta)
+
+
+def migrate_legacy_charges(session, **_):
+    """Attach the old shared balance once, preferring the worn weapon."""
+    legacy = session.obj_charges
+    if not legacy:
+        return
+    count = legacy.get(LEGACY_CHARGES_KEY, 0)
+    if type(count) is not int or count <= 0:
+        legacy.pop(LEGACY_CHARGES_KEY, None)
+        return
+
+    order = (INV_WORN, INV_INVENTORY, *sorted(session.invs.keys() - {INV_WORN, INV_INVENTORY}))
+    for inv_id in order:
+        inv = session.invs.get(inv_id)
+        if inv is None or inv.scope != "perm":
+            continue
+        for slot, item in enumerate(inv):
+            if item is None or item[0] != OBLIGATOR or CHARGES_KEY in (item_meta(item) or {}):
+                continue
+            if item[1] > 1:
+                free = inv.first_free()
+                if free is None:
+                    continue
+                inv[free] = item_stack(OBLIGATOR, item[1] - 1, item_meta(item))
+                item = item_stack(OBLIGATOR, 1, item_meta(item))
+            inv[slot] = with_charges(item, count)
+            legacy.pop(LEGACY_CHARGES_KEY)
+            return
 
 
 def _footprint(npc):
@@ -42,9 +90,11 @@ def _secondaries(world, session, primary):
         if npc.index != primary.index and not npc.dead
         and (npc.max_hp <= 0 or npc.hp > 0) and npc.defn is not None
         and any(op.lower() == "attack" for op in npc.defn.ops.values() if op)
-        and npc_in_multiway(npc, session) and not tiles.isdisjoint(_footprint(npc))
+        and not tiles.isdisjoint(_footprint(npc)) and npc_in_multiway(npc, session)
     ]
-    return sorted(candidates, key=lambda npc: max(abs(npc.cur_x - tx), abs(npc.cur_z - tz)))[:2]
+    return sorted(candidates, key=lambda npc: (
+        max(abs(npc.cur_x - tx), abs(npc.cur_z - tz)), npc.index,
+    ))[:2]
 
 
 class Obligator(MeleeWeapon):
@@ -60,8 +110,8 @@ class Obligator(MeleeWeapon):
         mode = session.varps.get_varp(43) & 3
         sex = session.player_info_state.gender
         smash = mode == 2
-        charged = (not smash and weapon[0] == OBLIGATOR
-                   and server.obj_charges.get_charges(session, weapon, VAROBJ) > 0)
+        count = charges(weapon)
+        charged = not smash and count > 0
         if smash:
             combat.action_delay = tick + 3
         anims = SMASH_ANIMS if smash else THRUST_ANIMS
@@ -79,23 +129,26 @@ class Obligator(MeleeWeapon):
             rolls, damage_percent = 1, 100
             if charged:
                 defs = npc_combat.get(npc.type_id)
-                crush = defs.defence_bonus("crush")
-                rolls = 2 + sum(defs.defence_bonus(kind) > crush for kind in ("stab", "slash"))
+                crush = melee_defence_bonus(defs, npc, "crush")
+                rolls = 2 + sum(melee_defence_bonus(defs, npc, kind) > crush
+                                for kind in ("stab", "slash"))
                 damage_percent = 100 + 20 * (min(npc.size, 3) - 1)
             queue_melee_swing(equipment, npc_combat, session, combat, npc, tick,
-                              "crush", style, rolls=rolls, damage_percent=damage_percent)
+                              "crush", style, rolls=rolls, damage_percent=damage_percent,
+                              bind_target=True)
 
-        if charged and server.combat_charges.attempt_detract_weapon(session, VAROBJ).fully_uncharged:
-            mes(session, "Your Obligator has run out of charges.")
+        if charged and session.worn[WEARPOS_RIGHTHAND] is weapon:
+            session.worn[WEARPOS_RIGHTHAND] = with_charges(weapon, count - 1)
+            if count == 1:
+                after_equipment_change(server.combat_system.equip_ctx, session, preserve_special=True)
+                mes(session, "Your Obligator has run out of charges.")
         return True
 
 
 class ObligatorPlugin(PluginScript):
     def startup(self, bus, server):
         self.server = server
-        self.charges = server.obj_charges
-        self.charges.register_varobj(VAROBJ, 0, 14)
-        self.charges.register_variants(OBLIGATOR, UNCHARGED)
+        on_player_login(bus, migrate_legacy_charges)
         method = Obligator(server)
         for weapon in (OBLIGATOR, UNCHARGED):
             server.weapon_repo.register(weapon, method)
@@ -112,31 +165,29 @@ class ObligatorPlugin(PluginScript):
     def _charge_option(session, **_):
         mes(session, "Use an ascension shard, 60 nature runes and 60 death runes on the Obligator to charge it.")
 
-    def _charge(self, session, first_slot=-1, **_):
+    def _charge(self, session, first_slot, second_slot, **_):
         inv = _get_inv(session)
-        item = inv[first_slot] if 0 <= first_slot < len(inv) else None
-        if item is None or item[0] not in (OBLIGATOR, UNCHARGED):
+        item = inv[first_slot]
+        if restricted(inv[second_slot]):
+            mes(session, PRESET_TEXT)
             return
-        current = self.charges.get_charges(session, item, VAROBJ)
-        # The current inventory stores no instance vars. Keep one charged
-        # Obligator per character rather than mixing charge pools.
-        if item[0] == UNCHARGED and current:
-            mes(session, "You already have a charged Obligator.")
-            return
+        current = charges(item)
         room = (MAX_CHARGES - current) // BATCH_CHARGES
-        if room == 0:
+        if not room:
             mes(session, "Your Obligator cannot hold any more charges.")
             return
-        batches = min(room, *(inv_count(inv, obj) // amount for obj, amount in MATERIALS.items()))
-        if batches == 0:
-            mes(session, "You need an ascension shard, 60 nature runes and 60 death runes for 30 charges.")
+        batches = min(room, *(plain_amount(inv, obj) // amount for obj, amount in MATERIALS.items()))
+        if not batches:
+            if all(inv_count(inv, obj) >= amount for obj, amount in MATERIALS.items()):
+                mes(session, PRESET_TEXT)
+            else:
+                mes(session, "You need an ascension shard, 60 nature runes and 60 death runes for 30 charges.")
             return
         for obj, amount in MATERIALS.items():
-            inv_remove(inv, obj, amount * batches)
+            take_plain(inv, obj, amount * batches)
         added = batches * BATCH_CHARGES
-        self.charges.add_charges(session, inv, first_slot, added, VAROBJ, MAX_CHARGES)
-        if item[0] == OBLIGATOR:
-            inv_send(session, inv)
+        inv[first_slot] = with_charges(item, current + added)
+        inv_send(session, inv)
         mes(session, f"You add {added} charges to your Obligator.")
 
     def _check_held(self, session, slot=-1, **_):
@@ -148,26 +199,22 @@ class ObligatorPlugin(PluginScript):
         self._check(session, session.worn[WEARPOS_RIGHTHAND])
 
     def _check(self, session, item):
-        count = self.charges.get_charges(session, item, VAROBJ)
+        count = charges(item)
         mes(session, f"Your Obligator has {count:,} charges left.")
 
     def _uncharge(self, session, slot=-1, **_):
         inv = _get_inv(session)
         if not (0 <= slot < len(inv)) or not inv[slot] or inv[slot][0] != OBLIGATOR:
             return
-        left = self.charges.get_charges(session, inv[slot], VAROBJ)
+        left = charges(inv[slot])
         if left == 0:
             mes(session, "Your Obligator has no charges to remove.")
             return
-        refunds = {obj: left * amount // BATCH_CHARGES for obj, amount in MATERIALS.items()}
-        refunds = {obj: amount for obj, amount in refunds.items() if amount}
-        new_stacks = sum(not inv_count(inv, obj) for obj in refunds)
-        if new_stacks > sum(item is None for item in inv) or any(
-            not inv_has_space(inv, self.server, obj, amount) for obj, amount in refunds.items()
-        ):
+        refunds = [(obj, left * amount // BATCH_CHARGES) for obj, amount in MATERIALS.items()
+                   if left * amount >= BATCH_CHARGES]
+        if not refund_resources(inv, self.server, refunds):
             mes(session, "Your inventory is too full to hold the shards and runes.")
             return
-        for obj, amount in refunds.items():
-            inv_add(inv, self.server, obj, amount)
-        self.charges.remove_all_charges(session, inv, slot, VAROBJ)
+        inv[slot] = with_charges(inv[slot], 0)
+        inv_send(session, inv)
         mes(session, "You uncharge your Obligator, regaining its ascension shards and runes.")
