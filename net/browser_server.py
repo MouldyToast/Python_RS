@@ -49,6 +49,12 @@ ASSETS = {
     "/common/instance/InstanceTypes.js": ("common/instance/InstanceTypes.js", "text/javascript; charset=utf-8"),
     "/game/OsrsClient.js": ("game/OsrsClient.js", "text/javascript; charset=utf-8"),
     "/game/cs2/ClientScriptLoader.js": ("game/cs2/ClientScriptLoader.js", "text/javascript; charset=utf-8"),
+    "/rs/config/db/DbRepository.js": ("rs/config/db/DbRepository.js", "text/javascript; charset=utf-8"),
+    "/rs/config/db/DbRowLoader.js": ("rs/config/db/DbRowLoader.js", "text/javascript; charset=utf-8"),
+    "/rs/config/db/DbTableLoader.js": ("rs/config/db/DbTableLoader.js", "text/javascript; charset=utf-8"),
+    "/rs/config/db/ScriptVarType.js": ("rs/config/db/ScriptVarType.js", "text/javascript; charset=utf-8"),
+    "/rs/cs2/handlers/DbOps.js": ("rs/cs2/handlers/DbOps.js", "text/javascript; charset=utf-8"),
+    "/rs/skill/skills.js": ("rs/skill/skills.js", "text/javascript; charset=utf-8"),
     "/rs/config/Type.js": ("rs/config/Type.js", "text/javascript; charset=utf-8"),
     "/rs/config/TypeLoader.js": ("rs/config/TypeLoader.js", "text/javascript; charset=utf-8"),
     "/rs/config/enumtype/EnumType.js": ("rs/config/enumtype/EnumType.js", "text/javascript; charset=utf-8"),
@@ -446,12 +452,17 @@ _EFFECT_PACKET_TYPES = {
 
 _WIDGET_AND_VARP_PACKET_TYPES = {
     ServerProt.IF_OPENTOP[0]: "if_open_top",
+    ServerProt.IF_OPENSUB[0]: "if_open_sub",
+    ServerProt.IF_CLOSESUB[0]: "if_close_sub",
     ServerProt.IF_SETTEXT[0]: "if_set_text",
     ServerProt.IF_SETEVENTS_V2[0]: "if_set_events_v2",
     ServerProt.RUNCLIENTSCRIPT[0]: "run_client_script",
     ServerProt.VARP_SMALL[0]: "varp_small",
     ServerProt.VARP_LARGE[0]: "varp_large",
     ServerProt.VARP_RESET[0]: "varp_reset",
+    ServerProt.UPDATE_INV_FULL[0]: "update_inv_full",
+    ServerProt.UPDATE_INV_PARTIAL[0]: "update_inv_partial",
+    ServerProt.UPDATE_STAT_V2[0]: "update_stat",
 }
 
 
@@ -617,6 +628,13 @@ async def relay_input(ws, native, session, game):
                                     (welcome_screen.PLAY, welcome_screen.ESCAPE, welcome_screen.BANNER))):
                     await native.if_buttonx(uid, op)
             continue
+        if message.get("type") == "widget_action":
+            uid, op = message.get("uid"), message.get("op")
+            if (type(uid) is int and type(op) is int and op == 1
+                    and uid in ((593 << 16) | child for child in (6, 10, 14, 18, 32))
+                    and session.ui.contains_overlay(593)):
+                await native.if_buttonx(uid, op)
+            continue
         if message.get("type") == "walk":
             x, z = message.get("x"), message.get("z")
             if type(x) is int and type(z) is int and 0 <= x < 16384 and 0 <= z < 16384:
@@ -707,7 +725,7 @@ class CacheScenes:
             else:
                 self.scenery_selectors = map_loader.scenery_selectors
             indices = {i: ArchiveIndex.parse(cache, i).group_file_ids for i in (0, 1, 2, 3, 4, 5, 7, 9, 12, 13, 17, 22)}
-            indices[2] = {g: indices[2][g] for g in (1, 3, 4, 6, 8, 9, 10, 11, 12, 13, 14, 34)}
+            indices[2] = {g: indices[2][g] for g in (1, 3, 4, 6, 8, 9, 10, 11, 12, 13, 14, 34, 38, 39)}
             sprites = ArchiveIndex.parse(cache, 8)
             self.sprite_names = sprites.name_to_group
             indices[8] = sprites.group_file_ids

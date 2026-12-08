@@ -56,6 +56,15 @@ export class ByteBuffer {
         this.offset += 4;
         return value;
     }
+    readVarInt2() {
+        let value = 0;
+        for (let shift = 0; shift < 32; shift += 7) {
+            const byte = this.readUnsignedByte();
+            value |= (byte & 127) << shift;
+            if (byte < 128) return value;
+        }
+        throw new RangeError("Invalid packed integer");
+    }
     readString() {
         let value = "";
         for (let byte; (byte = this.readUnsignedByte()) !== 0;) value += String.fromCharCode(byte);

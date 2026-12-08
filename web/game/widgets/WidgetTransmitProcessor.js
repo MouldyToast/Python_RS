@@ -9,6 +9,8 @@ export class WidgetTransmitProcessor {
     clear() {
         this.changedVarps = [];
         this.overflow = false;
+        this.changedInventories = new Set();
+        this.changedStats = new Set();
     }
 
     recordVarpChange(id) {
@@ -20,26 +22,37 @@ export class WidgetTransmitProcessor {
     }
 
     triggerInitialVarTransmitForGroup(groupId) {
-        const root = this.widgetManager.root;
-        if (root?.groupId !== groupId) return;
-        return this.runListeners(root, "onVarTransmit", widget => widget.varTransmitTriggers?.length > 0);
+        const group = this.widgetManager.groups.get(groupId);
+        if (!group) return;
+        return this.runListeners(group, "onVarTransmit", widget => widget.varTransmitTriggers?.length > 0);
     }
 
     async processWidgetTransmits() {
         const root = this.widgetManager.root;
-        if (!root?.initialized || !this.changedVarps.length) return;
-        const {changedVarps, overflow} = this;
+        if (!root?.initialized) return;
+        const {changedVarps, overflow, changedInventories, changedStats} = this;
         this.clear();
-        await this.runListeners(root, "onVarTransmit", widget => {
-            if (this.widgetManager.isEffectivelyHidden(widget.uid)) return false;
-            const triggers = widget.varTransmitTriggers;
-            return overflow || !triggers?.length || triggers.some(id => changedVarps.includes(id));
-        });
+        const visible = widget => !this.widgetManager.isEffectivelyHidden(widget.uid);
+        const intersects = (triggers, values) => !triggers?.length || triggers.some(id => values.has(id));
+        const changed = new Set(changedVarps);
+        for (const group of this.widgetManager.groups.values()) {
+            if (this.widgetManager.root !== root) return;
+            if (changed.size) await this.runListeners(group, "onVarTransmit", widget =>
+                visible(widget) && (overflow || intersects(widget.varTransmitTriggers, changed)));
+            if (changedInventories.size) await this.runListeners(group, "onInvTransmit", widget =>
+                visible(widget) && intersects(widget.invTransmitTriggers, changedInventories));
+            if (changedStats.size) await this.runListeners(group, "onStatTransmit", widget =>
+                visible(widget) && intersects(widget.statTransmitTriggers, changedStats));
+        }
     }
 
-    processWidgetTimers() {
+    async processWidgetTimers() {
         const root = this.widgetManager.root;
-        if (root?.initialized) return this.runListeners(root, "onTimer", widget => !this.widgetManager.isEffectivelyHidden(widget.uid));
+        if (!root?.initialized) return;
+        for (const group of this.widgetManager.groups.values()) {
+            if (this.widgetManager.root !== root) return;
+            await this.runListeners(group, "onTimer", widget => !this.widgetManager.isEffectivelyHidden(widget.uid));
+        }
     }
 
     async runListeners(root, eventType, includesWidget) {
@@ -49,7 +62,7 @@ export class WidgetTransmitProcessor {
             if (args?.[0] > 0 && includesWidget(widget)) events.push({widget, args});
         }
         for (const {widget, args} of events) {
-            if (root !== this.widgetManager.root) return;
+            if (root !== this.widgetManager.groups.get(root.groupId)) return;
             if (widget[eventType] !== args || this.widgetManager.getWidgetByUid(widget.uid) !== widget ||
                 !includesWidget(widget)) continue;
             await this.executeScriptListener(widget, args, undefined, undefined, eventType);

@@ -4,8 +4,22 @@ const getTargetWidget = (ctx, intOp) => intOp === 1 ? ctx.dotWidget : ctx.active
 
 
 export function registerWidgetEventOps(handlers) {
+    handlers.set(Opcodes.IF_SETONINVTRANSMIT, ctx => ctx.setEventHandlerByUid("onInvTransmit"));
+    handlers.set(Opcodes.IF_SETONSTATTRANSMIT, ctx => ctx.setEventHandlerByUid("onStatTransmit"));
     handlers.set(Opcodes.CC_SETONCLICK, (ctx, intOp) => {
         ctx.setEventHandler(getTargetWidget(ctx, intOp), "onClick");
+    });
+
+    handlers.set(Opcodes.CC_SETONMOUSEOVER, (ctx, intOp) => {
+        ctx.setEventHandler(getTargetWidget(ctx, intOp), "onMouseOver");
+    });
+
+    handlers.set(Opcodes.CC_SETONMOUSELEAVE, (ctx, intOp) => {
+        ctx.setEventHandler(getTargetWidget(ctx, intOp), "onMouseLeave");
+    });
+
+    handlers.set(Opcodes.CC_SETONOP, (ctx, intOp) => {
+        ctx.setEventHandler(getTargetWidget(ctx, intOp), "onOp");
     });
 
     handlers.set(Opcodes.CC_SETONTIMER, (ctx, intOp) => {

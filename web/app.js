@@ -1,4 +1,4 @@
-import { OsrsClient, WELCOME_SCREEN_GROUP_ID } from "./game/OsrsClient.js";
+import { OsrsClient, COMBAT_OPTIONS_GROUP_ID, WELCOME_SCREEN_GROUP_ID } from "./game/OsrsClient.js";
 import { WebGLOsrsRenderer } from "./render/WebGLOsrsRenderer.js";
 import { GameContainer } from "./game/GameContainer.js";
 import { GameState } from "./game/login/GameState.js";
@@ -23,7 +23,7 @@ const osrsClient = new OsrsClient(undefined, {
         height: canvas.clientHeight || window.innerHeight,
     }),
     onWidgetRootChanged: showWidgetRoot,
-    onWidgetRender: () => widgetsOverlay?.requestRender(),
+    onWidgetRender: updateWidgetsOverlay,
 });
 GameContainer(document.querySelector(".game-container-root"), osrsClient, renderer);
 
@@ -104,25 +104,41 @@ function presentWorldIfReady() {
     session.hidden = false;
     osrsClient.stateMachine.transition(GameState.LOGGED_IN);
     canvas.focus();
+    updateWidgetsOverlay();
+}
+
+function getWidgetsOverlay() {
+    if (!widgetsOverlay) {
+        widgetsOverlay = createWidgetsOverlay(session.querySelector(".game-canvas-stage"), osrsClient, clientManifest);
+        new WidgetInputController(osrsClient, widgetsOverlay, () => connection);
+    }
+    return widgetsOverlay;
+}
+
+function updateWidgetsOverlay() {
+    if (welcomeShown) {
+        widgetsOverlay?.requestRender();
+        return;
+    }
+    const hasCombatTab = osrsClient.widgetManager?.groups.has(COMBAT_OPTIONS_GROUP_ID);
+    if (worldReady && !welcomePending && hasCombatTab) getWidgetsOverlay().setVisible(true);
+    else widgetsOverlay?.setVisible(false);
 }
 
 function showWidgetRoot(groupId) {
     if (groupId === WELCOME_SCREEN_GROUP_ID) {
-        if (!widgetsOverlay) {
-            try {
-                widgetsOverlay = createWidgetsOverlay(session.querySelector(".game-canvas-stage"), osrsClient, clientManifest);
-                new WidgetInputController(osrsClient, widgetsOverlay, () => connection);
-            } catch (error) {
-                sceneFailure = `Could not open the welcome screen. ${error.message}`;
-                connection?.close();
-                return;
-            }
+        try {
+            getWidgetsOverlay();
+        } catch (error) {
+            sceneFailure = `Could not open the welcome screen. ${error.message}`;
+            connection?.close();
+            return;
         }
         welcomeShown = true;
         renderer.worldImageMasked = true;
         login.hide();
         session.hidden = false;
-        widgetsOverlay.setVisible(true);
+        widgetsOverlay.setVisible(true, true);
         return;
     }
     if (!welcomeShown) return;

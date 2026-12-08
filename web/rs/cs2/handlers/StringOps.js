@@ -4,6 +4,16 @@ const operandText = value => value === null ? "null" : value ?? "";
 
 
 export function registerStringOps(handlers) {
+    handlers.set(Opcodes.PARAHEIGHT, ctx => {
+        const fontId = ctx.popInt(), width = ctx.popInt();
+        const text = ctx.popString();
+        ctx.pushInt(ctx.context.countTextLines?.(text, fontId, width) ?? 0);
+    });
+    handlers.set(Opcodes.PARAWIDTH, ctx => {
+        const fontId = ctx.popInt(), width = ctx.popInt();
+        const text = ctx.popString();
+        ctx.pushInt(ctx.context.measureParagraphWidth?.(text, fontId, width) ?? 0);
+    });
     handlers.set(Opcodes.JOIN_STRING, (ctx, intOp) => {
         const count = intOp;
         // PERF: Use array join pattern instead of O(n²) string concatenation

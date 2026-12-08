@@ -2,6 +2,21 @@
 import { Opcodes } from "../Opcodes.js";
 
 export function registerConfigOps(handlers) {
+    handlers.set(Opcodes.OC_NAME, ctx => {
+        const itemId = ctx.popInt();
+        ctx.pushString(ctx.context.objTypeLoader?.load(itemId)?.name ?? "null");
+    });
+    handlers.set(Opcodes.OC_MEMBERS, ctx => {
+        const itemId = ctx.popInt();
+        ctx.pushInt(ctx.context.objTypeLoader?.load(itemId)?.isMembers ? 1 : 0);
+    });
+    handlers.set(Opcodes.OC_PARAM, ctx => {
+        const paramId = ctx.popInt(), itemId = ctx.popInt();
+        const param = ctx.paramTypeLoader.load(paramId);
+        const value = ctx.context.objTypeLoader?.load(itemId)?.params?.get(paramId);
+        if (param?.isString()) ctx.pushString(typeof value === "string" ? value : param.defaultString || "");
+        else ctx.pushInt(typeof value === "number" ? value : param?.defaultInt ?? 0);
+    });
     handlers.set(Opcodes.STRUCT_PARAM, ctx => {
         const paramId = ctx.intStack[--ctx.intStackSize];
         const structId = ctx.intStack[--ctx.intStackSize];

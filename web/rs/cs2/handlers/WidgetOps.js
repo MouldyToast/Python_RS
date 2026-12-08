@@ -51,6 +51,32 @@ function findNestedDynamicChild(widget, childIndex) {
 }
 
 export function registerWidgetOps(handlers) {
+    handlers.set(Opcodes.CC_SETCOLOUR, (ctx, intOp) => setWidgetColor(ctx, getTargetWidget(ctx, intOp)));
+    handlers.set(Opcodes.IF_SETCOLOUR, ctx => setWidgetColor(ctx, getWidgetFromStack(ctx)));
+    handlers.set(Opcodes.CC_SETFILL, (ctx, intOp) => {
+        setProperty(ctx, getTargetWidget(ctx, intOp), "filled", ctx.popInt() === 1);
+    });
+    handlers.set(Opcodes.CC_SETTRANS, (ctx, intOp) => {
+        setProperty(ctx, getTargetWidget(ctx, intOp), "transparency", ctx.popInt());
+    });
+    handlers.set(Opcodes.CC_SETGRAPHIC, (ctx, intOp) => {
+        setProperty(ctx, getTargetWidget(ctx, intOp), "spriteId", ctx.popInt());
+    });
+    handlers.set(Opcodes.CC_SETTILING, (ctx, intOp) => {
+        setProperty(ctx, getTargetWidget(ctx, intOp), "spriteTiling", ctx.popInt() === 1);
+    });
+    handlers.set(Opcodes.CC_SETTEXT, (ctx, intOp) => setProperty(ctx, getTargetWidget(ctx, intOp), "text", ctx.popString()));
+    handlers.set(Opcodes.CC_SETTEXTFONT, (ctx, intOp) => setProperty(ctx, getTargetWidget(ctx, intOp), "fontId", ctx.popInt()));
+    handlers.set(Opcodes.CC_SETTEXTSHADOW, (ctx, intOp) => {
+        setProperty(ctx, getTargetWidget(ctx, intOp), "textShadowed", ctx.popInt() === 1);
+    });
+    handlers.set(Opcodes.CC_SETTEXTALIGN, (ctx, intOp) => {
+        const [xTextAlignment, yTextAlignment, lineHeight] = ctx.takeInts(3);
+        const widget = getTargetWidget(ctx, intOp);
+        if (!widget) return;
+        Object.assign(widget, {xTextAlignment, yTextAlignment, lineHeight});
+        ctx.widgetManager.invalidateWidgetRender(widget);
+    });
     handlers.set(Opcodes.CC_FIND, (ctx, intOp) => {
         const [uid, childIndex] = ctx.takeInts(2);
         const parent = ctx.widgetManager.getWidgetByUid(uid);
@@ -186,4 +212,10 @@ export function registerWidgetOps(handlers) {
             widget.hasKeyBindings = keys.some(Boolean);
         }
     });
+}
+
+function setWidgetColor(ctx, widget) {
+    const color = ctx.popInt();
+    setProperty(ctx, widget, "textColor", color);
+    if (widget) widget.color = color;
 }

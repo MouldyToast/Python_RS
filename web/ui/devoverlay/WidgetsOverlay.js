@@ -1,5 +1,9 @@
 // Widget overlay lifecycle adapted from TSPS. See web/LICENSE-cache-model-reader.
 import { renderWidgetTreeGL } from "../../widgets/gl/widgetsGl/renderWidgetTree.js";
+import { COMBAT_OPTIONS_GROUP_ID, WELCOME_SCREEN_GROUP_ID } from "../../game/OsrsClient.js";
+
+// Cache 2777 toplevel_osrs_stretch:side_background.
+const SIDE_BACKGROUND = (161 << 16) | 38;
 
 export class WidgetsOverlay {
     constructor(canvas, renderer, textures, models, client) {
@@ -11,10 +15,10 @@ export class WidgetsOverlay {
         this.hitRects = [];
     }
 
-    setVisible(visible) {
+    setVisible(visible, focus = false) {
         this.canvas.hidden = !visible;
         if (visible) {
-            this.canvas.focus();
+            if (focus) this.canvas.focus();
             this.requestRender();
         } else {
             cancelAnimationFrame(this.frame);
@@ -42,7 +46,21 @@ export class WidgetsOverlay {
         const hitRects = [];
         const options = {manager, textures: this.textures, models: this.models, hitRects,
             objTypeLoader: this.client.cs2Types?.objTypeLoader, clip: {x0: 0, y0: 0, x1: width, y1: height}};
-        for (const root of manager.getAllGroupRoots(manager.rootInterface)) renderWidgetTreeGL(this.renderer, root, options);
+        if (manager.rootInterface === WELCOME_SCREEN_GROUP_ID) {
+            this.canvas.style.clipPath = "";
+            for (const root of manager.getAllGroupRoots(manager.rootInterface)) renderWidgetTreeGL(this.renderer, root, options);
+        } else {
+            const mount = [...manager.interfaceParents].find(([, parent]) => parent.group === COMBAT_OPTIONS_GROUP_ID);
+            const background = manager.getWidgetByUid(SIDE_BACKGROUND);
+            if (!mount || !background) return;
+            const panel = manager.getWidgetByUid(mount[0]);
+            const origin = manager.getWidgetOffset(background);
+            const x = origin.x + background.x, y = origin.y + background.y;
+            this.canvas.style.clipPath = `inset(${y}px ${width - x - background.width}px ${height - y - background.height}px ${x}px)`;
+            renderWidgetTreeGL(this.renderer, background, {...options, origin});
+            renderWidgetTreeGL(this.renderer, panel, {...options, origin: manager.getWidgetOffset(panel)});
+            this.canvas.dataset.mountedGroup = String(mount[1].group);
+        }
         this.hitRects = hitRects;
         this.canvas.dataset.root = String(manager.rootInterface);
     };

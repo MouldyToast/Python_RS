@@ -14,22 +14,32 @@ export class WidgetManager {
         this.rootRequest = undefined;
         this.root = undefined;
         this.interfaceParents = new Map();
+        this.groups = new Map();
         this.widgetFlagsOverrides = new Map();
         this.nextDynamicId = 0xffff;
         this.layoutDirty = false;
     }
 
-    async setRootInterface(groupId) {
+    async setRootInterface(groupId, runOnLoad = true) {
         const rootRequest = Symbol();
         this.rootRequest = rootRequest;
         this.rootInterface = groupId;
         this.root = undefined;
         this.interfaceParents.clear();
+        this.groups.clear();
         this.widgetFlagsOverrides.clear();
         this.nextDynamicId = 0xffff;
-        const decoded = await this.loader.loadWidgetGroup(groupId);
-        if (this.rootRequest !== rootRequest || !decoded) return;
+        const instance = await this.loadGroupInstance(groupId, runOnLoad);
+        if (this.rootRequest !== rootRequest || !instance) return;
+        this.root = instance;
+        this.groups.set(groupId, instance);
+        this.resize(this.canvasWidth, this.canvasHeight);
+        return instance;
+    }
 
+    async loadGroupInstance(groupId, runOnLoad = true) {
+        const decoded = await this.loader.loadWidgetGroup(groupId);
+        if (!decoded) return;
         const { widgets } = structuredClone(decoded);
         const childrenByParent = new Map();
         for (const widget of widgets.values()) {
@@ -37,16 +47,41 @@ export class WidgetManager {
             if (!children) childrenByParent.set(widget.parentUid, children = []);
             children.push(widget);
         }
-        const onLoad = this.prepareOnLoad?.(widgets);
+        const onLoad = runOnLoad && this.prepareOnLoad?.(widgets);
         const scripts = onLoad && await onLoad;
-        if (this.rootRequest !== rootRequest) return;
-        this.root = { groupId, widgets, childrenByParent, scripts, initialized: false, renderVersion: 0 };
-        this.resize(this.canvasWidth, this.canvasHeight);
-        return this.root;
+        return { groupId, widgets, childrenByParent, scripts, runOnLoad, initialized: false, renderVersion: 0 };
+    }
+
+    async openSubInterface(targetUid, groupId, type) {
+        const rootRequest = this.rootRequest;
+        const target = this.getWidgetByUid(targetUid);
+        if (!target) return;
+        const instance = await this.loadGroupInstance(groupId);
+        if (this.rootRequest !== rootRequest || !instance) return;
+        this.closeSubInterface(targetUid);
+        this.groups.set(groupId, instance);
+        this.interfaceParents.set(targetUid, {group: groupId, type});
+        this.layoutRoot();
+        instance.initialized = true;
+        for (const widget of this.getAllGroupRoots(groupId)) this.triggerOnLoad(widget);
+        this.layoutRoot();
+        this.invalidateWidgetRender();
+        return instance;
+    }
+
+    closeSubInterface(uid) {
+        const parent = this.interfaceParents.get(uid);
+        if (!parent) return;
+        this.groups.delete(parent.group);
+        this.interfaceParents.delete(uid);
+        for (const key of this.widgetFlagsOverrides.keys()) {
+            if (Number(key.split(":", 1)[0]) >>> 16 === parent.group) this.widgetFlagsOverrides.delete(key);
+        }
+        this.invalidateWidgetRender();
     }
 
     getWidgetByUid(uid) {
-        return this.root?.widgets.get(uid);
+        return this.groups.get(uid >>> 16)?.widgets.get(uid);
     }
 
     setWidgetFlagsByKey(id, childIndex, flags, opMask) {
@@ -69,11 +104,11 @@ export class WidgetManager {
     }
 
     getStaticChildrenByParentUid(uid) {
-        return this.root?.childrenByParent.get(uid) ?? [];
+        return this.groups.get(uid >>> 16)?.childrenByParent.get(uid) ?? [];
     }
 
     getAllGroupRoots(groupId) {
-        return this.root?.groupId === groupId ? this.getStaticChildrenByParentUid(-1) : [];
+        return this.groups.get(groupId)?.childrenByParent.get(-1) ?? [];
     }
 
     resize(width, height) {
@@ -90,6 +125,12 @@ export class WidgetManager {
         const getStaticChildren = uid => this.getStaticChildrenByParentUid(uid);
         for (const widget of this.getAllGroupRoots(this.rootInterface)) {
             layoutWidgets(widget, this.canvasWidth, this.canvasHeight, getStaticChildren);
+        }
+        for (const [uid, {group}] of this.interfaceParents) {
+            const target = this.getWidgetByUid(uid);
+            for (const widget of this.getAllGroupRoots(group)) {
+                layoutWidgets(widget, target.scrollWidth || target.width, target.scrollHeight || target.height, getStaticChildren);
+            }
         }
     }
 
@@ -110,7 +151,7 @@ export class WidgetManager {
         if (!parent || childIndex < 0 || childIndex > 0xffff) {
             throw new Error("Invalid dynamic widget");
         }
-        const widgets = this.root.widgets;
+        const widgets = this.groups.get(parent.groupId).widgets;
         let uid;
         do {
             if (this.nextDynamicId < 0) throw new Error("Dynamic widget IDs exhausted");
@@ -138,7 +179,7 @@ export class WidgetManager {
         for (const child of widget.children ?? []) {
             if (child) this.unregisterWidgetTree(child);
         }
-        this.root.widgets.delete(widget.uid);
+        this.groups.get(widget.groupId).widgets.delete(widget.uid);
     }
 
     deleteAllChildren(widget) {
@@ -152,14 +193,30 @@ export class WidgetManager {
     isEffectivelyHidden(uid) {
         for (let widget = this.getWidgetByUid(uid); widget; widget = this.getWidgetByUid(widget.parentUid)) {
             if (widget.hidden) return true;
+            if (widget.parentUid === -1) {
+                for (const [targetUid, parent] of this.interfaceParents) {
+                    if (parent.group === widget.groupId) return this.isEffectivelyHidden(targetUid);
+                }
+            }
         }
         return false;
+    }
+
+    getWidgetOffset(widget) {
+        let x = 0, y = 0;
+        for (let parent = this.getWidgetByUid(widget.parentUid); parent; parent = this.getWidgetByUid(parent.parentUid)) {
+            x += parent.x - (parent.scrollX ?? 0);
+            y += parent.y - (parent.scrollY ?? 0);
+        }
+        return {x, y};
     }
 
     initializeRoot() {
         this.root.initialized = true;
         this.layoutRoot();
-        for (const widget of this.getAllGroupRoots(this.rootInterface)) this.triggerOnLoad(widget);
+        if (this.root.runOnLoad) {
+            for (const widget of this.getAllGroupRoots(this.rootInterface)) this.triggerOnLoad(widget);
+        }
         this.layoutRoot();
     }
 

@@ -50,6 +50,10 @@ export function renderWidgetTreeGL(renderer, root, options) {
                 const childX = x - (widget.scrollX ?? 0), childY = y - (widget.scrollY ?? 0);
                 for (const child of manager.getStaticChildrenByParentUid(widget.uid)) draw(child, childX, childY, clip);
                 for (const child of widget.children ?? []) if (child) draw(child, childX, childY, clip);
+                const mounted = manager.interfaceParents.get(widget.uid);
+                if (mounted) {
+                    for (const root of manager.getAllGroupRoots(mounted.group)) draw(root, childX, childY, clip);
+                }
                 break;
             }
             case 3:
@@ -75,5 +79,5 @@ export function renderWidgetTreeGL(renderer, root, options) {
             }
         }
     }
-    draw(root, 0, 0, options.clip);
+    draw(root, options.origin?.x ?? 0, options.origin?.y ?? 0, options.clip);
 }

@@ -127,6 +127,30 @@ export class Cs2Vm {
                     case Opcodes.ISTORE: localInts[operand] = this.popInt(); break;
                     case Opcodes.OLOAD: this.pushString(localObjects[operand]); break;
                     case Opcodes.OSTORE: localObjects[operand] = this.popString(); break;
+                    case Opcodes.DEFINE_ARRAY: {
+                        const length = this.popInt();
+                        const type = operand & 65535;
+                        if (length < 0 || length > 100000) throw new RangeError("Invalid CS2 array length");
+                        localObjects[operand >>> 16] = new Array(length).fill(type === 115 ? "" :
+                            type === 105 || type === 49 ? 0 : -1);
+                        break;
+                    }
+                    case Opcodes.GET_ARRAY_INT: {
+                        const index = this.popInt(), array = localObjects[operand];
+                        if (!Array.isArray(array) || index < 0 || index >= array.length) throw new RangeError("Invalid CS2 array index");
+                        if (typeof array[index] === "number") this.pushInt(array[index]);
+                        else this.pushString(array[index]);
+                        break;
+                    }
+                    case Opcodes.SET_ARRAY_INT: {
+                        const array = localObjects[operand];
+                        if (!Array.isArray(array)) throw new TypeError("Missing CS2 array");
+                        const value = typeof array[0] === "number" ? this.popInt() : this.popString();
+                        const index = this.popInt();
+                        if (index < 0 || index >= array.length) throw new RangeError("Invalid CS2 array index");
+                        array[index] = value;
+                        break;
+                    }
                     case Opcodes.LCONST: this.longStack[this.longStackSize++] = running.longOperands[pc]; break;
                     case Opcodes.POP_LONG: this.longStackSize--; break;
                     case Opcodes.LLOAD: this.longStack[this.longStackSize++] = localLongs[operand]; break;
@@ -194,6 +218,8 @@ export class Cs2Vm {
         widget.hasListener = true;
         widget[eventType] = scriptId === -1 ? null : args;
         if (eventType === "onVarTransmit") widget.varTransmitTriggers = triggers?.length ? triggers : undefined;
+        if (eventType === "onInvTransmit") widget.invTransmitTriggers = triggers?.length ? triggers : undefined;
+        if (eventType === "onStatTransmit") widget.statTransmitTriggers = triggers?.length ? triggers : undefined;
         this.widgetManager.invalidateWidgetRender(widget);
     }
 }

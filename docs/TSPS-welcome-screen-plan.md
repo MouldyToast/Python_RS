@@ -39,4 +39,8 @@ The active browser relay preserves native packet order. `ServerBinaryDecoder.js`
 
 `tests/test_web_welcome_login.py` boots the real native and browser servers with isolated saves. With cache 2777 it checks first-login and mobile bypass, a returning desktop login, a painted cache Play button on a black world frame, duplicate click suppression, Escape, and the native root sequence `161 → 378 → 161` after both actions.
 
-The widget port covers the IF3 draw types used by the welcome group. Widget model previews handle the welcome group's untextured models. The ordinary gameframe continues through the existing browser world and sidebar UI. The banner uses cache sprite 1104 and its Play operation.
+The widget port covers the IF3 draw types used by the welcome group. Widget model previews handle the welcome group's untextured models. The banner uses cache sprite 1104 and its Play operation.
+
+The resizable root 161 also mounts Combat Options (group 593) at component 76 when the gameframe opens. The port follows TSPS `WidgetManager.openSubInterface`, `WidgetTransmitProcessor` and `WidgetActionRouter`. Cache scripts 7592, 7593 and 7603 read worn inventory 94 and DB table 78 to determine the weapon name, stance labels and icons. Stance and auto-retaliate operations use the existing revision-243 `IF_BUTTONX` path. `tests/test_web_combat_options.py` verifies the mount, unarmed and equipped styles, live inventory and varp updates, and close with cache 2777.
+
+Gameframe tab selection, other root layouts, the shared tooltip display, combat-level display, special attack and autocast remain open.

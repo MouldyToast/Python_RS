@@ -11,6 +11,37 @@ function getSafeBounds(ctx) {
 
 
 export function registerClientOps(handlers) {
+    handlers.set(Opcodes.INV_GETOBJ, ctx => {
+        const slot = ctx.popInt(), id = ctx.popInt();
+        ctx.pushInt(ctx.context.getInventory?.(id)?.[slot]?.itemId ?? -1);
+    });
+    handlers.set(Opcodes.INV_TOTAL, ctx => {
+        const itemId = ctx.popInt(), id = ctx.popInt();
+        let count = 0;
+        for (const item of ctx.context.getInventory?.(id) ?? []) {
+            if (item?.itemId === itemId) count += item.count;
+        }
+        ctx.pushInt(count);
+    });
+    handlers.set(Opcodes.STAT, ctx => {
+        const skillId = ctx.popInt();
+        ctx.pushInt(ctx.context.getStat?.(skillId)?.level ?? 1);
+    });
+    handlers.set(Opcodes.STAT_BASE, ctx => {
+        const skillId = ctx.popInt();
+        ctx.pushInt(ctx.context.getStat?.(skillId)?.baseLevel ?? 1);
+    });
+    handlers.set(Opcodes.MAP_MEMBERS, ctx => ctx.pushInt(ctx.context.membersWorld === false ? 0 : 1));
+    handlers.set(Opcodes.MOUSE_GETX, ctx => ctx.pushInt(Math.floor(ctx.context.getWidgetPointer?.()?.x ?? -1)));
+    handlers.set(Opcodes.MOUSE_GETY, ctx => ctx.pushInt(Math.floor(ctx.context.getWidgetPointer?.()?.y ?? -1)));
+    // Empty snapshot while the gameframe has no CS2 minimenu.
+    handlers.set(Opcodes.MINIMENU_TYPE, ctx => ctx.pushInt(0));
+    handlers.set(Opcodes.MINIMENU_ENTRY, ctx => {
+        ctx.pushString("");
+        ctx.pushString("");
+    });
+    handlers.set(Opcodes.MINIMENU_ISOPEN, ctx => ctx.pushInt(0));
+    handlers.set(Opcodes.MINIMENU_NUMOPS, ctx => ctx.pushInt(0));
     handlers.set(Opcodes.CLIENTCLOCK, (ctx) => {
         ctx.pushInt(ctx.getClientClock());
     });

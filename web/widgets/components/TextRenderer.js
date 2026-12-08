@@ -49,10 +49,9 @@ function widthOf(line, font) {
     return width;
 }
 
-export function drawWrappedTextGL(renderer, font, widget, x, y, width, height) {
-    const lineHeight = widget.lineHeight || font.ascent;
-    const lines = parseLines(widget.text, widget.textColor);
-    if (height >= lineHeight + font.maxAscent + font.maxDescent || height >= 2 * lineHeight) {
+function wrapText(text, color, width, font, autoWrap) {
+    const lines = parseLines(text, color);
+    if (autoWrap) {
         for (let index = 0; index < lines.length; index++) {
             const line = lines[index];
             if (widthOf(line, font) <= width) continue;
@@ -64,6 +63,23 @@ export function drawWrappedTextGL(renderer, font, widget, x, y, width, height) {
             if (space >= 0) lines.splice(index, 1, line.slice(0, space), line.slice(space + 1));
         }
     }
+    return lines;
+}
+
+export function countTextLines(text, font, width) {
+    if (!text) return 0;
+    return font ? wrapText(text, 0, width, font, true).length : parseLines(text, 0).length;
+}
+
+export function measureParagraphWidth(text, font, width) {
+    if (!text || !font) return 0;
+    return Math.max(...wrapText(text, 0, width, font, true).map(line => widthOf(line, font)));
+}
+
+export function drawWrappedTextGL(renderer, font, widget, x, y, width, height) {
+    const lineHeight = widget.lineHeight || font.ascent;
+    const lines = wrapText(widget.text, widget.textColor, width, font,
+        height >= lineHeight + font.maxAscent + font.maxDescent || height >= 2 * lineHeight);
     const endSpace = height - font.maxAscent - font.maxDescent - lineHeight * (lines.length - 1);
     const align = (mode, space) => mode === 1 ? Math.trunc(space / 2) : mode === 2 ? space : 0;
     let baseline = y + font.maxAscent + align(widget.yTextAlignment, endSpace);

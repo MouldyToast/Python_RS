@@ -24,8 +24,15 @@ export class WidgetInputController {
                 if (widget[event]) await client.executeScriptListener(widget, widget[event], undefined, undefined, event);
             }).catch(() => {});
         };
-        overlay.canvas.addEventListener("pointermove", event => onHover(findWidgetAtPoint(overlay, event,
-            widget => widget.onMouseOver || widget.onMouseRepeat || widget.onMouseLeave)));
-        overlay.canvas.addEventListener("pointerleave", () => onHover(undefined));
+        overlay.canvas.addEventListener("pointermove", event => {
+            const bounds = overlay.canvas.getBoundingClientRect();
+            client.widgetPointer = {x: event.clientX - bounds.left, y: event.clientY - bounds.top};
+            onHover(findWidgetAtPoint(overlay, event,
+                widget => widget.onMouseOver || widget.onMouseRepeat || widget.onMouseLeave));
+        });
+        overlay.canvas.addEventListener("pointerleave", () => {
+            client.widgetPointer = undefined;
+            onHover(undefined);
+        });
     }
 }

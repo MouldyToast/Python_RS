@@ -14,6 +14,48 @@ function decodeWidgetOrVarp(type, bytes) {
         case "if_open_top":
             requireLength(bytes, 2);
             return {type: "widget", payload: {action: "set_root", groupId: (bytes[1] << 8) | unadd(bytes[0])}};
+        case "if_open_sub": {
+            requireLength(bytes, 7);
+            const reader = new ByteBuffer(bytes);
+            return {type: "widget", payload: {action: "open_sub", groupId: reader.readUnsignedShort(),
+                targetUid: reader.readInt(), mode: (128 - reader.readUnsignedByte()) & 255}};
+        }
+        case "if_close_sub":
+            requireLength(bytes, 4);
+            return {type: "widget", payload: {action: "close_sub", targetUid: new ByteBuffer(bytes).readInt()}};
+        case "update_inv_full":
+        case "update_inv_partial": {
+            const reader = new ByteBuffer(bytes);
+            const other = reader.readInt() < -70000;
+            const id = reader.readUnsignedShort() + (other ? 32768 : 0);
+            const full = type === "update_inv_full";
+            const size = full ? reader.readUnsignedShort() : undefined;
+            const entries = [];
+            while (reader.offset < bytes.length && (!full || entries.length < size)) {
+                const slot = full ? entries.length : reader.readUnsignedSmart();
+                let count, itemId;
+                if (full) {
+                    count = (-reader.readUnsignedByte()) & 255;
+                    if (count === 255) count = reader.readInt() >>> 0;
+                    const low = unadd(reader.readUnsignedByte());
+                    itemId = ((reader.readUnsignedByte() << 8) | low) - 1;
+                } else {
+                    itemId = reader.readUnsignedShort() - 1;
+                    count = itemId < 0 ? 0 : reader.readUnsignedByte();
+                    if (count === 255) count = reader.readInt() >>> 0;
+                }
+                entries.push({slot, itemId, count});
+            }
+            if (reader.offset !== bytes.length || (full && entries.length !== size)) throw new RangeError("Invalid inventory payload");
+            return {type: "inventory", payload: {id, entries, size}};
+        }
+        case "update_stat": {
+            requireLength(bytes, 7);
+            const reader = new ByteBuffer(bytes);
+            return {type: "stat", payload: {id: (128 - reader.readUnsignedByte()) & 255,
+                xp: reader.readInt() >>> 0, invisibleBoost: (128 - reader.readUnsignedByte()) & 255,
+                level: (-reader.readUnsignedByte()) & 255}};
+        }
         case "if_set_text": {
             const reader = new ByteBuffer(bytes);
             const uid = reader.readInt();

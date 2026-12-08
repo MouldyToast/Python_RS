@@ -1,5 +1,6 @@
 // Dispatch onOp before the server operation, as in TSPS.
 import { sendWidgetAction } from "../../network/serverConnection/outgoing/widgets.js";
+import { WELCOME_SCREEN_GROUP_ID } from "../OsrsClient.js";
 
 export class WidgetActionRouter {
     constructor(client, getSocket) {
@@ -11,10 +12,14 @@ export class WidgetActionRouter {
         const manager = this.client.widgetManager;
         const root = manager.root;
         if (!root || root === this.pendingRoot || manager.isEffectivelyHidden(widget.uid)) return;
-        this.pendingRoot = root;
+        const dismissesRoot = root.groupId === WELCOME_SCREEN_GROUP_ID;
+        if (dismissesRoot) this.pendingRoot = root;
         let sent = false;
         try {
-            if (widget.onOp) await this.client.executeScriptListener(widget, widget.onOp, {opIndex: op}, undefined, "onOp");
+            if (widget.onOp) {
+                await this.client.enqueueWidgetWork(() =>
+                    this.client.executeScriptListener(widget, widget.onOp, {opIndex: op}, undefined, "onOp"));
+            }
             if (manager.root !== root || manager.getWidgetByUid(widget.uid) !== widget) return;
             const mask = manager.getWidgetOpMask(widget);
             const legacy = (manager.getWidgetFlags(widget) >>> 1) & 0x3ff;

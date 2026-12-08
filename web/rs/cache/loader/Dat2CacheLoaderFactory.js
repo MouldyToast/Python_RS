@@ -12,6 +12,7 @@ import { MapFileLoader } from "../../map/MapFileLoader.js";
 import { IndexModelLoader } from "../../model/ModelLoader.js";
 import { SpriteTextureLoader } from "../../texture/SpriteTextureLoader.js";
 import { ArchiveTypeLoader } from "../../config/TypeLoader.js";
+import { DbRepository } from "../../config/db/DbRepository.js";
 import { EnumType } from "../../config/enumtype/EnumType.js";
 import { ParamType } from "../../config/paramtype/ParamType.js";
 import { StructType } from "../../config/structtype/StructType.js";
@@ -91,5 +92,9 @@ export class Dat2CacheLoaderFactory {
             structTypeLoader: new ArchiveTypeLoader(StructType, structs),
             objTypeLoader: {load: id => objectLoader.resolve(objects, id)},
         };
+    }
+
+    getDbRepository() {
+        return this.dbRepository ??= DbRepository.load(this.configIndex);
     }
 }
