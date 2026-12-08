@@ -49,6 +49,8 @@ Combat level follows the TSPS `OsrsClient` skill subscription. Revision-243 stat
 
 Special Attack uses cache scripts 327, 187 and 189. Enum 906 and worn slots 3 and 5 determine which bars draw. Varps 300 and 301 drive the displayed energy and armed colour. The browser routes the single bar (593:41) and main-hand bar (593:57) to the existing native special handler.
 
+Rondache uses the offhand button 593:67 in the dual-bar layout and the ordinary special button 593:41 when the shield supplies the only special. The server paths follow TSPS `Rondache.EquipmentEffects.js`, `Rondache.SpecialAttack.js` and `CombatSpecial.activate`. The NPC hit processor credits damage prevented by Rondache after protection prayers and before the HP cap, up to 20 charges in varbit 16438. Shield Slam validates the engaged NPC and melee reach, spends all charges, plays sequence 15108 and spot animation 4422, and queues the hit for the next tick. The offhand action preserves special energy, the main-hand armed state and the normal attack delay.
+
 Autocast uses components 593:23 and 593:28 and replaces 593 with group 201 in the same pane. Script 235 runs on load and builds the picker via script 2098, selector varp 664 and spell enum 1986. `WidgetActionRouter` forwards the dynamic spell slot on 201:1 through revision-243 `IF_BUTTONX`. The server validates the spell and restores Combat Options. Cancel uses slot 0 and preserves the previous selection, as in TSPS `Autocasting.handleWidgetAction`. The browser publishes the TSPS autocast mode (4) while varp 108 indicates an active spell. Selecting a melee stance clears the spell and restores the native stance.
 
-The Inventory panel, other tabs and root layouts, the shared tooltip display, and server-side offhand special activation remain open.
+The Inventory panel, other tabs and root layouts, and the shared tooltip display remain open.

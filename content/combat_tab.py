@@ -40,6 +40,10 @@ from api.combat.combat_weapon.combat_equipment import WEARPOS_RIGHTHAND
 from api.combat.combat_scripts.combat_attack_resolver import spellbook as ac_spellbook
 from api.combat.combat_commons import Spellbook
 from api.player_output.ui_api import mes
+from content.combat.effects.rondache import wears_rondache
+from content.combat.specials import rondache
+from content.combat.spec_attack_registry import get_spec
+from content.items.zoryas_tome import TOME_IDS
 
 logger = logging.getLogger("rsprox.tabs")
 
@@ -161,13 +165,28 @@ class CombatTabPlugin(PluginScript):
             logger.info(f"[{session.username}] special attack armed → "
                         f"{0 if cur else 1}")
 
+        def shield_slam(session, op, sub=-1, **_):
+            if op == 1:
+                rondache.activate(server, session)
+
+        def primary_special(session, op, sub=-1, **_):
+            # TSPS CombatSpecial.assign prefers the weapon before the shield.
+            if wears_rondache(session):
+                weapon = session.worn[WEARPOS_RIGHTHAND]
+                if weapon is None or (weapon[0] not in TOME_IDS and get_spec(weapon[0]) is None):
+                    shield_slam(session, op, sub)
+                    return
+            special(session, op, sub)
+
         on_if_button_id(bus, *components.combat_interface_retaliate,
                         retaliate)
         on_if_button_id(bus, *components.combat_interface_special_attack,
-                        special)
+                        primary_special)
         on_if_button_id(bus, *components.combat_interface_special_attack_mainhand,
                         special)
-        on_if_button_id(bus, *components.orbs_specbutton, special)
+        on_if_button_id(bus, *components.combat_interface_special_attack_offhand,
+                        shield_slam)
+        on_if_button_id(bus, *components.orbs_specbutton, primary_special)
 
         # ── autocast picker (Phase 5e — CombatTabScript.kt flow) ───
         # openAutocastSelection / selectAutocastSpell /

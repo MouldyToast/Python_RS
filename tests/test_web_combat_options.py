@@ -57,6 +57,9 @@ class CombatOptionsTests(TestCase):
             worn[3] = (1381, 1)
             _send_inv_partial(None, 94, worn, [3])
             staff = packet("update_inv_partial", capture.call_args.args[2])
+            worn[3], worn[5] = (5698, 1), (34719, 1)
+            _send_inv(None, 94, worn)
+            dual_special = packet("update_inv_full", capture.call_args.args[2])
 
         with cache_server(cache) as port, sync_playwright() as playwright:
             browser = playwright.chromium.launch(
@@ -145,13 +148,17 @@ class CombatOptionsTests(TestCase):
                     await send("clearSpell");
                     await transmit();
                     const restoredMode = client.cs2Vm.varManager.getVarp(43);
+                    await Promise.all([send("dualSpecial"), send("shieldCharges")]);
+                    await transmit();
+                    const shieldBar = [manager.isEffectivelyHidden(widget(67).uid), widget(72).text];
+                    await router.handleWidgetAction(widget(67), 1);
                     await send("close");
                     return {
                         states,
                         tabs,
                         hiddenState,
                         stat: client.widgetStats.get(0),
-                        combatLevel, special, picker, selectedIcon, castingMode, restoredMode,
+                        combatLevel, special, picker, selectedIcon, castingMode, restoredMode, shieldBar,
                         actions: sent.filter(action => action.uid >>> 16 !== 161),
                         closed: !widget(3) && !manager.interfaceParents.has((161 << 16) | 76),
                     };
@@ -178,6 +185,8 @@ class CombatOptionsTests(TestCase):
                     "selectedSpell": varp(108, 3),
                     "defensive": varp(439, 256),
                     "clearSpell": varp(108, 0),
+                    "dualSpecial": dual_special,
+                    "shieldCharges": varp(5925, 20 << 4),
                 })
             finally:
                 browser.close()
@@ -201,9 +210,11 @@ class CombatOptionsTests(TestCase):
         self.assertEqual(result["picker"], ["Cancel", "Wind Strike", "Level 1: Wind Strike"])
         self.assertEqual(result["selectedIcon"], 65)
         self.assertEqual((result["castingMode"], result["restoredMode"]), (4, 0))
+        self.assertEqual(result["shieldBar"], [False, "20/20"])
         self.assertEqual(result["actions"], [
             {"type": "widget_action", "uid": (593 << 16) | 41, "op": 1, "slot": -1},
             {"type": "widget_action", "uid": (201 << 16) | 1, "op": 1, "slot": 1},
             {"type": "widget_action", "uid": (201 << 16) | 1, "op": 1, "slot": 0},
+            {"type": "widget_action", "uid": (593 << 16) | 67, "op": 1, "slot": -1},
         ])
         self.assertTrue(result["closed"])

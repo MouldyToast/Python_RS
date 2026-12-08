@@ -31,6 +31,7 @@ from api.combat.combat_formulas.prayer_bonuses import (
 from api.combat.death.player_death import player_death
 from api.player_output.output import _synth_sound
 from api.stats.stats import STAT_HITPOINTS
+from content.combat.effects.rondache import apply_rondache
 
 # Protection prayers vs NPCs (rsmod StandardPlayerHitModifier:
 # isFromPlayer=false -> 100% reduction). TYPELESS is deliberately
@@ -72,7 +73,7 @@ def apply_incoming_hits(server, session, st, tick):
         if _pv is not None and session.varps.get_varbit(_pv):
             hit.damage = 0
         damage = 0 if getattr(session, "god_mode", False) \
-            else min(hit.damage, session.hp)
+            else min(apply_rondache(session, hit.damage), session.hp)
         session.hp -= damage
         pis = session.player_info_state
         splat = (HITMARK_REGULAR_DAMAGE if damage > 0

@@ -635,7 +635,7 @@ async def relay_input(ws, native, session, game):
             if type(uid) is not int or type(op) is not int or op != 1 or type(slot) is not int:
                 continue
             if (slot == -1
-                    and uid in ((593 << 16) | child for child in (6, 10, 14, 18, 23, 28, 32, 41, 57))
+                    and uid in ((593 << 16) | child for child in (6, 10, 14, 18, 23, 28, 32, 41, 57, 67))
                     and session.ui.contains_overlay(593)):
                 await native.if_buttonx(uid, op)
             elif uid == ((201 << 16) | 1) and 0 <= slot <= 58 and session.ui.contains_overlay(201):
