@@ -1,0 +1,42 @@
+// The revision 243 chatbox consumes four integers and four strings per history lookup.
+import { Opcodes } from "../Opcodes.js";
+
+function pushHistory(ctx, identifier, message) {
+    ctx.pushInt(identifier ?? -1);
+    ctx.pushInt(message?.cycle ?? 0);
+    ctx.pushString(message?.sender ?? "");
+    ctx.pushString(message?.prefix ?? "");
+    ctx.pushString(message?.text ?? "");
+    ctx.pushInt(0); // Friend and ignore lists are not populated in the browser.
+    ctx.pushString(""); // Timestamp display defaults to off.
+    ctx.pushInt(message ? Math.floor(message.timestamp / 1000) : 0);
+}
+
+export function registerChatOps(handlers) {
+    const historyByTypeAndLine = ctx => {
+        const [type, line] = ctx.takeInts(2);
+        const message = ctx.context.getChatHistory?.()?.getFullByTypeAndLine(type, line);
+        pushHistory(ctx, message?.uid, message);
+    };
+    const historyByUid = ctx => {
+        const uid = ctx.popInt();
+        const message = ctx.context.getChatHistory?.()?.getByUid(uid);
+        pushHistory(ctx, message?.type, message);
+    };
+    handlers.set(Opcodes.CHAT_GETHISTORY_BYTYPEANDLINE, historyByTypeAndLine);
+    handlers.set(Opcodes.CHAT_GETHISTORYEX_BYTYPEANDLINE, historyByTypeAndLine);
+    handlers.set(Opcodes.CHAT_GETHISTORY_BYUID, historyByUid);
+    handlers.set(Opcodes.CHAT_GETHISTORYEX_BYUID, historyByUid);
+    handlers.set(Opcodes.CHAT_GETHISTORYLENGTH, ctx => {
+        const type = ctx.popInt();
+        ctx.pushInt(ctx.context.getChatHistory?.()?.getLength(type) ?? 0);
+    });
+    handlers.set(Opcodes.CHAT_GETNEXTUID, ctx => {
+        const uid = ctx.popInt();
+        ctx.pushInt(ctx.context.getChatHistory?.()?.getNextUid(uid) ?? -1);
+    });
+    handlers.set(Opcodes.CHAT_GETPREVUID, ctx => {
+        const uid = ctx.popInt();
+        ctx.pushInt(ctx.context.getChatHistory?.()?.getPrevUid(uid) ?? -1);
+    });
+}

@@ -1,4 +1,4 @@
-// Timer and var-transmit paths adapted from TSPS 50f1ef12f. See web/LICENSE-cache-model-reader.
+// Timer, chat and var-transmit paths adapted from TSPS 50f1ef12f. See web/LICENSE-cache-model-reader.
 export class WidgetTransmitProcessor {
     constructor(widgetManager, executeScriptListener) {
         this.widgetManager = widgetManager;
@@ -8,6 +8,8 @@ export class WidgetTransmitProcessor {
 
     clear() {
         this.pendingByGroup = new WeakMap();
+        this.lastChatCycleByWidget = new WeakMap();
+        this.chatCycle = 0;
         this.clearChanges();
     }
 
@@ -16,6 +18,10 @@ export class WidgetTransmitProcessor {
         this.overflow = false;
         this.changedInventories = new Set();
         this.changedStats = new Set();
+    }
+
+    markChatTransmit() {
+        this.chatCycle++;
     }
 
     recordVarpChange(id) {
@@ -35,13 +41,16 @@ export class WidgetTransmitProcessor {
     async processWidgetTransmits() {
         const root = this.widgetManager.root;
         if (!root?.initialized) return;
-        const {changedVarps, overflow, changedInventories, changedStats} = this;
+        const {changedVarps, overflow, changedInventories, changedStats, chatCycle} = this;
         this.clearChanges();
         const visible = widget => !this.widgetManager.isEffectivelyHidden(widget.uid);
         const intersects = (triggers, values) => !triggers?.length || triggers.some(id => values.has(id));
         const hosts = new Map([...this.widgetManager.interfaceParents].map(([uid, parent]) => [parent.group, uid]));
         for (const group of this.widgetManager.groups.values()) {
             if (this.widgetManager.root !== root) return;
+            const chat = chatCycle && this.processChatTransmit(group, chatCycle, visible);
+            if (chat) await chat;
+            if (this.widgetManager.root !== root || this.widgetManager.groups.get(group.groupId) !== group) continue;
             const pending = this.pendingByGroup.get(group);
             if (!pending && !changedVarps.length && !changedInventories.size && !changedStats.size) continue;
             const varps = new Set([...(pending?.varps ?? []), ...changedVarps]);
@@ -62,6 +71,18 @@ export class WidgetTransmitProcessor {
                 visible(widget) && intersects(widget.invTransmitTriggers, inventories));
             if (stats.size) await this.runListeners(group, "onStatTransmit", widget =>
                 visible(widget) && intersects(widget.statTransmitTriggers, stats));
+        }
+    }
+
+    processChatTransmit(group, chatCycle, visible) {
+        const pending = new Set();
+        for (const widget of group.widgets.values()) {
+            if ((this.lastChatCycleByWidget.get(widget) ?? 0) >= chatCycle || !visible(widget)) continue;
+            this.lastChatCycleByWidget.set(widget, chatCycle);
+            if (widget.onChatTransmit?.[0] > 0) pending.add(widget);
+        }
+        if (pending.size) {
+            return this.runListeners(group, "onChatTransmit", widget => pending.has(widget) && visible(widget));
         }
     }
 

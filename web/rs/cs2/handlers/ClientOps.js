@@ -129,6 +129,12 @@ export function registerClientOps(handlers) {
 
     handlers.set(Opcodes.MES, ctx => {
         const text = ctx.stringStack[--ctx.stringStackSize];
-        ctx.addChatMessage?.(0, text);
+        ctx.context.getChatHistory?.()?.addMessage(0, text);
+    });
+
+    handlers.set(Opcodes.MES_TYPED, ctx => {
+        const text = ctx.stringStack[--ctx.stringStackSize];
+        const type = ctx.popInt();
+        ctx.context.getChatHistory?.()?.addMessage(type, text);
     });
 }

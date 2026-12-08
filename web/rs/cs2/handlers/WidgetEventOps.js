@@ -5,6 +5,7 @@ const getTargetWidget = (ctx, intOp) => intOp === 1 ? ctx.dotWidget : ctx.active
 
 export function registerWidgetEventOps(handlers) {
     for (const [opcode, event] of [
+        [Opcodes.CC_SETONCHATTRANSMIT, "onChatTransmit"],
         [Opcodes.CC_SETONDRAG, "onDrag"],
         [Opcodes.CC_SETONDRAGCOMPLETE, "onDragComplete"],
         [Opcodes.CC_SETONMOUSEREPEAT, "onMouseRepeat"],
@@ -13,6 +14,7 @@ export function registerWidgetEventOps(handlers) {
     ]) {
         handlers.set(opcode, (ctx, intOp) => ctx.setEventHandler(getTargetWidget(ctx, intOp), event));
     }
+    handlers.set(Opcodes.IF_SETONCHATTRANSMIT, ctx => ctx.setEventHandlerByUid("onChatTransmit"));
     handlers.set(Opcodes.IF_SETONKEYDOWN, ctx => ctx.setEventHandlerByUid("onKeyDown"));
     handlers.set(Opcodes.IF_SETONKEYUP, ctx => ctx.setEventHandlerByUid("onKeyUp"));
     handlers.set(Opcodes.IF_SETONINVTRANSMIT, ctx => ctx.setEventHandlerByUid("onInvTransmit"));

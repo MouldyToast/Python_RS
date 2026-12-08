@@ -45,3 +45,69 @@ test("ordered server game messages reach session history and redraw the mounted 
     client.resetWidgetSession();
     assert.equal(client.chatHistory.getMessagesOfType(0).length, 0);
 });
+
+test("CS2 chat listeners coalesce a batch and catch up when a hidden widget becomes visible", async () => {
+    const {WidgetTransmitProcessor} = await import("../web/game/widgets/WidgetTransmitProcessor.js");
+    const {Cs2Vm} = await import("../web/rs/cs2/Cs2Vm.js");
+    const {Opcodes} = await import("../web/rs/cs2/Opcodes.js");
+    const client = new OsrsClient();
+    const widget = {uid: (162 << 16), groupId: 162, hidden: true};
+    const group = {groupId: 162, widgets: new Map([[widget.uid, widget]])};
+    const manager = client.widgetManager = {
+        root: {initialized: true, renderVersion: 0},
+        groups: new Map([[162, group]]),
+        interfaceParents: new Map(),
+        getWidgetByUid: uid => group.widgets.get(uid),
+        isEffectivelyHidden: () => widget.hidden,
+        ensureLayout() {},
+        invalidateWidgetRender() { this.root.renderVersion++; },
+    };
+    const vm = new Cs2Vm({widgetManager: manager, getChatHistory: () => client.chatHistory});
+    const bind = {
+        id: -1, localIntCount: 0, localObjCount: 0, localLongCount: 0,
+        instructions: [Opcodes.ICONST, Opcodes.SCONST, Opcodes.ICONST, Opcodes.IF_SETONCHATTRANSMIT, Opcodes.RETURN],
+        intOperands: [663, 0, widget.uid, 0, 0],
+        stringOperands: [null, ""],
+    };
+    vm.run(bind);
+    assert.deepEqual(widget.onChatTransmit, [663]);
+
+    const messagesSeen = [];
+    client.widgetTransmitProcessor = new WidgetTransmitProcessor(manager, (target, args, context, scripts, eventType) => {
+        assert.equal(target, widget);
+        assert.deepEqual(args, [663]);
+        assert.equal(eventType, "onChatTransmit");
+        messagesSeen.push(client.chatHistory.getLength(0));
+        if (messagesSeen.length === 1) client.addGameMessage("Added during the listener");
+    });
+    for (const message of ["First", "Second"]) {
+        const payload = Buffer.concat([Buffer.from([0, 0]), Buffer.from(message), Buffer.from([0])]);
+        await client.applyServerPacket({type: "message_game", bytes: payload.toString("base64")});
+    }
+    const {widgetTransmitProcessor: processor} = client;
+    await processor.processWidgetTransmits();
+    assert.deepEqual(messagesSeen, []);
+    widget.hidden = false;
+    await processor.processWidgetTransmits();
+    assert.deepEqual(messagesSeen, [2]);
+    await processor.processWidgetTransmits();
+    await processor.processWidgetTransmits();
+    assert.deepEqual(messagesSeen, [2, 3]);
+});
+
+test("chat history walks across types and evicts only the oldest line in a full type", async () => {
+    const {ChatHistoryStore} = await import("../web/rs/cs2/ChatHistory.js");
+    const history = new ChatHistoryStore(() => 123);
+    const evicted = history.addMessage(0, "Old game message");
+    const other = history.addMessage(5, "Other type");
+    let newest;
+    for (let i = 0; i < 100; i++) newest = history.addMessage(0, String(i));
+    assert.equal(history.getLength(0), 100);
+    assert.equal(history.getByUid(evicted), undefined);
+    assert.equal(history.getLength(5), 1);
+    assert.equal(history.getPrevUid(other), -1);
+    assert.equal(history.getNextUid(other), other + 1);
+    assert.equal(history.getPrevUid(newest), newest - 1);
+    assert.equal(history.getFullByTypeAndLine(0, 0).uid, newest);
+    assert.equal(history.getFullByTypeAndLine(0, 100), undefined);
+});

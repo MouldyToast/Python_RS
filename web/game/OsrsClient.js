@@ -109,7 +109,13 @@ export class OsrsClient {
         this.serverRootInterface = -1;
         this.cs2Session = Symbol();
         this.widgetPacketQueue = Promise.resolve();
-        this.chatHistory = new ChatHistoryStore();
+        this.chatHistory = new ChatHistoryStore(
+            () => this.cs2Vm?.getClientClock() ?? Math.floor(performance.now() / 20),
+            () => {
+                this.widgetTransmitProcessor?.markChatTransmit();
+                this.widgetManager?.invalidateWidgetRender();
+            },
+        );
         this.widgetInventories = new Map();
         this.widgetInventorySizes = new Map();
         this.confirmedBackpack = [];
@@ -203,6 +209,7 @@ export class OsrsClient {
             getInventory: id => this.widgetInventories.get(id),
             getInventorySize: id => this.widgetInventorySizes.get(id),
             getStat: id => this.widgetStats.get(id),
+            getChatHistory: () => this.chatHistory,
             getPlayerPosition: this.getPlayerPosition,
             getWidgetPointer: () => this.widgetPointer,
             setShiftClickDrop: enabled => { this.clientState.shiftClickDrop = enabled; },
@@ -586,7 +593,6 @@ export class OsrsClient {
 
     addGameMessage(text, type = 0, from = "") {
         this.chatHistory.addMessage(type, text, from);
-        this.widgetManager?.invalidateWidgetRender();
     }
 
     applyServerPacket(packet, receivedAt, tick) {

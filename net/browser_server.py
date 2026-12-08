@@ -95,6 +95,7 @@ ASSETS = {
     "/rs/cs2/ClientType.js": ("rs/cs2/ClientType.js", "text/javascript; charset=utf-8"),
     "/rs/cs2/Cs2Vm.js": ("rs/cs2/Cs2Vm.js", "text/javascript; charset=utf-8"),
     "/rs/cs2/Opcodes.js": ("rs/cs2/Opcodes.js", "text/javascript; charset=utf-8"),
+    "/rs/cs2/handlers/ChatOps.js": ("rs/cs2/handlers/ChatOps.js", "text/javascript; charset=utf-8"),
     "/rs/cs2/handlers/ClientOps.js": ("rs/cs2/handlers/ClientOps.js", "text/javascript; charset=utf-8"),
     "/rs/cs2/handlers/ConfigOps.js": ("rs/cs2/handlers/ConfigOps.js", "text/javascript; charset=utf-8"),
     "/rs/cs2/handlers/CoreOps.js": ("rs/cs2/handlers/CoreOps.js", "text/javascript; charset=utf-8"),
