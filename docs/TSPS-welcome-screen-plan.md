@@ -10,6 +10,12 @@ Use revision 243 and cache 2777. The pinned reference is [TSPS 50f1ef12f](https:
 | Present and interact | `widgetsOverlayFactory.ts` wires `WidgetsOverlay.ts` to the tree renderer. The frame renderer clears the world image for root 378 as scene work continues. The click and shortcut handlers share `WidgetActionRouter.ts`. | The matching JavaScript modules draw root 378 in a separate WebGL pass and apply cache-defined Escape bindings and hit rectangles. The scene's final color is masked under the overlay while the normal readiness wait continues. |
 | Restore | `WelcomeScreen.escape` converts Escape into Play. The Play handler consumes visibility, restores the gameframe mounts and flags through `encodeGameframeBootstrap`, then emits `gameframe:ready`. | The bridge sends a revision-243 `IF_BUTTONX`. `player_input_process.py` validates the welcome action, restores the root and existing mounts and reissues the revision-243 component grants, then publishes Play for either component. The client reveals the ready scene after the restored root and both chat mounts have initialized. |
 
+### World preparation and Play
+
+Pinned TSPS `OsrsClient` starts `prepareInitialScene` on the first local player sync. `camera2.markMapDataLoaded` completes the loading requirement once the map grid and player ground are valid. The game frame then presents root 378 over the live, masked scene. `WelcomeScreen.play` restores the gameframe root and mounts on the same session.
+
+Python_RS waits for the resident scene before exposing root 378. Play and Escape keep the same scene and game container while the restored root and chat mounts initialize. The title renderer stays hidden after Welcome becomes active.
+
 ### Revision 243 packet boundary
 
 | Packet | Revision 243 producer or consumer |

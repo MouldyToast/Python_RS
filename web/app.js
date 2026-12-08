@@ -30,7 +30,7 @@ const osrsClient = new OsrsClient(undefined, {
         height: canvas.clientHeight || window.innerHeight,
     }),
     getOpenMenu: () => widgetsOverlay?.menu,
-    onWidgetRootChanged: showWidgetRoot,
+    onWidgetRootChanged: updateWidgetsOverlay,
     onWidgetRender: updateWidgetsOverlay,
 });
 GameContainer(document.querySelector(".game-container-root"), osrsClient, renderer);
@@ -51,8 +51,6 @@ let sceneFailure;
 let clientManifest;
 let widgetsOverlay;
 let welcomePending = false;
-let welcomeShown = false;
-let restoringGameframe = false;
 let worldReady = false;
 
 function returnToStart() {
@@ -107,20 +105,12 @@ async function enterWhenReady() {
     updateWidgetsOverlay();
 }
 
-function presentWorldIfReady() {
-    if (!worldReady || (welcomePending && !restoringGameframe) ||
-        osrsClient.stateMachine.getState() === GameState.LOGGED_IN) return;
-    const mounts = osrsClient.widgetManager?.interfaceParents;
-    if (mounts?.get(CHATBOX_PANE)?.group !== CHATBOX_GROUP_ID ||
-        mounts?.get(PM_CHAT_PANE)?.group !== PM_CHAT_GROUP_ID) return;
-
-    welcomePending = restoringGameframe = false;
-    renderer.worldImageMasked = false;
-    currentScene?.requestEffectDraw();
-    login.hide();
-    session.hidden = false;
-    osrsClient.stateMachine.transition(GameState.LOGGED_IN);
-    canvas.focus();
+function presentGame() {
+    if (osrsClient.stateMachine.getState() !== GameState.LOGGED_IN) {
+        login.hide();
+        session.hidden = false;
+        osrsClient.stateMachine.transition(GameState.LOGGED_IN);
+    }
 }
 
 function getWidgetsOverlay() {
@@ -132,39 +122,40 @@ function getWidgetsOverlay() {
 }
 
 function updateWidgetsOverlay() {
-    if (welcomeShown) {
-        widgetsOverlay?.requestRender();
-        return;
-    }
-    presentWorldIfReady();
-    const hasGameframe = osrsClient.widgetManager?.rootInterface === RESIZABLE_GAMEFRAME_GROUP_ID;
-    if (osrsClient.stateMachine.getState() === GameState.LOGGED_IN &&
-        (hasGameframe || widgetsOverlay?.menu)) getWidgetsOverlay().setVisible(true);
-    else widgetsOverlay?.setVisible(false);
-}
-
-function showWidgetRoot(groupId) {
-    if (groupId === WELCOME_SCREEN_GROUP_ID) {
+    if (!worldReady) return;
+    const manager = osrsClient.widgetManager;
+    const loggedIn = osrsClient.stateMachine.getState() === GameState.LOGGED_IN;
+    if (manager?.rootInterface === WELCOME_SCREEN_GROUP_ID) {
         try {
-            getWidgetsOverlay();
+            const overlay = getWidgetsOverlay();
+            presentGame();
+            overlay.setVisible(true, !loggedIn);
         } catch (error) {
             sceneFailure = `Could not open the welcome screen. ${error.message}`;
             connection?.close();
-            return;
         }
-        welcomeShown = true;
-        renderer.worldImageMasked = true;
-        login.hide();
-        session.hidden = false;
-        widgetsOverlay.setVisible(true, true);
         return;
     }
-    if (!welcomeShown) return;
-    welcomeShown = false;
-    restoringGameframe = true;
-    widgetsOverlay.setVisible(false);
-    session.hidden = true;
-    login.show("connecting", "Entering the world…");
+
+    const hasGameframe = manager?.rootInterface === RESIZABLE_GAMEFRAME_GROUP_ID;
+    if (welcomePending && !loggedIn) return; // Wait for the server's Welcome root.
+    if (welcomePending || !loggedIn) {
+        const mounts = manager?.interfaceParents;
+        if (!hasGameframe || mounts?.get(CHATBOX_PANE)?.group !== CHATBOX_GROUP_ID ||
+            mounts?.get(PM_CHAT_PANE)?.group !== PM_CHAT_GROUP_ID) {
+            widgetsOverlay?.setVisible(false);
+            return;
+        }
+        // The restored gameframe mounts arrive asynchronously. Keep the same
+        // game surface and masked scene until the bootstrap can be presented.
+        welcomePending = false;
+        renderer.worldImageMasked = false;
+        currentScene?.requestEffectDraw();
+        presentGame();
+        canvas.focus();
+    }
+    if (hasGameframe || widgetsOverlay?.menu) getWidgetsOverlay().setVisible(true);
+    else widgetsOverlay?.setVisible(false);
 }
 
 function positionKey({ x, z, level }) {
@@ -232,7 +223,7 @@ osrsClient.closeModal = () => sendCloseModal(connection);
 
 session.addEventListener("keydown", event => {
     if (event.key === "Escape" && renderer.closeWorldMenu()) return;
-    if (session.hidden || welcomePending || welcomeShown || !worldReady) return;
+    if (session.hidden || welcomePending || !worldReady) return;
     osrsClient.handleSidePanelHotkey(event);
     if (event.target !== canvas && event.target !== widgetsOverlay?.canvas) return;
     const keyEvents = renderer.inputManager.keyDown(event);
@@ -331,7 +322,7 @@ function closeSession(socket, failure) {
     osrsClient.clearLocUpdates();
     widgetsOverlay?.setVisible(false);
     renderer.worldImageMasked = false;
-    welcomeShown = welcomePending = restoringGameframe = worldReady = false;
+    welcomePending = worldReady = false;
     connection = undefined;
     const wasPlaying = osrsClient.stateMachine.getState() === GameState.LOGGED_IN;
     pendingScene?.abort();

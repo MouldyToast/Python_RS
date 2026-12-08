@@ -63,11 +63,28 @@ class WelcomeLoginTests(unittest.TestCase):
                             await self.disconnect(page, server)
 
                             for action, child in (("play", 72), ("escape", 3)):
-                                page, trace = await self.login(browser, browser_port)
+                                page, trace = await self.login(browser, browser_port, hold_world=action == "play")
                                 overlay = page.locator("canvas.widget-overlay[data-root='378']:not([hidden])")
+                                if action == "play":
+                                    await page.wait_for_function("""() => window.testReleaseWorld &&
+                                        window.testWidgetRoot() === 378""", timeout=60000)
+                                    self.assertTrue(await page.locator("#login").is_visible())
+                                    self.assertEqual(await overlay.count(), 0)
+                                    await page.evaluate("() => window.testReleaseWorld()")
                                 await overlay.wait_for(timeout=60000)
+                                self.assertEqual(await page.evaluate("() => window.testGameState()"), 30)
                                 self.assertTrue(trace["welcome"])
                                 self.assertEqual(trace["roots"][:2], [161, 378])
+                                await page.evaluate("""() => {
+                                    window.testWelcomeScene = window.testCurrentScene();
+                                    window.testLoginVisibilityChanges = [];
+                                    const observer = new MutationObserver(changes => {
+                                        window.testLoginVisibilityChanges.push(...changes.map(change => change.target.id));
+                                    });
+                                    for (const id of ["login", "session"]) {
+                                        observer.observe(document.getElementById(id), {attributeFilter: ["hidden"]});
+                                    }
+                                }""")
                                 if action == "play":
                                     for _ in range(20):
                                         pixels = Image.open(BytesIO(await page.screenshot(timeout=20000))).convert("RGB")
@@ -82,8 +99,10 @@ class WelcomeLoginTests(unittest.TestCase):
                                     await overlay.click(position={"x": 500, "y": 330}, click_count=2)
                                 else:
                                     await page.keyboard.press("Escape")
-                                await overlay.wait_for(state="hidden", timeout=20000)
-                                await page.locator("#session:not([hidden])").wait_for(timeout=60000)
+                                await page.locator("canvas.widget-overlay[data-root='161']:not([hidden])").wait_for(timeout=60000)
+                                await page.wait_for_function("() => !window.testWorldImageMasked()")
+                                self.assertTrue(await page.evaluate("() => window.testWelcomeScene === window.testCurrentScene()"))
+                                self.assertEqual(await page.evaluate("() => window.testLoginVisibilityChanges"), [])
                                 self.assertEqual(trace["roots"], [161, 378, 161])
                                 self.assertEqual(trace["actions"], [child])
                                 if action == "play":
@@ -547,7 +566,7 @@ class WelcomeLoginTests(unittest.TestCase):
         self.fail("Browser account did not disconnect")
 
     @staticmethod
-    async def login(browser, port, *, mobile=False):
+    async def login(browser, port, *, mobile=False, hold_world=False):
         page = await browser.new_page(viewport={"width": 1000, "height": 640})
         trace = {"roots": [], "actions": [], "widgetPackets": [], "itemUses": []}
 
@@ -578,6 +597,9 @@ class WelcomeLoginTests(unittest.TestCase):
             response = await route.fetch()
             body = await response.text() + "\nwindow.testWidgetsOverlay = () => widgetsOverlay;"
             body += "\nwindow.testCurrentScene = () => currentScene;"
+            body += "\nwindow.testWidgetRoot = () => osrsClient.widgetManager?.rootInterface;"
+            body += "\nwindow.testGameState = () => osrsClient.stateMachine.getState();"
+            body += "\nwindow.testWorldImageMasked = () => renderer.worldImageMasked;"
             await route.fulfill(response=response, body=body)
 
         async def expose_loc_projection(route):
@@ -642,6 +664,9 @@ class WelcomeLoginTests(unittest.TestCase):
         },
         tileAt(clientX, clientY) {
             """, 1)
+            if hold_world:
+                body = body.replace("async waitForInitialWorld() {", """async waitForInitialWorld() {
+                    await new Promise(resolve => { window.testReleaseWorld = resolve; });""", 1)
             await route.fulfill(response=response, body=body)
 
         await page.route("**/scene.js", expose_loc_projection)
