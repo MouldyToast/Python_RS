@@ -60,9 +60,8 @@ from api.combat.combat_manager.ranged_ammo import check_ammo, consume_ammo
 from api.combat.ranged.blowpipe import PIPES
 from api.combat.ranged.ranged_data import ROSEWOOD_BLOWPIPE
 from api.npc.combat_npc_defs import ranged_defence_bonus
-from content.combat.spec_attack_registry import (
-    get_ammo_projectile, get_spec,
-)
+from content.combat.spec_attack_registry import get_spec
+from content.combat.specials import dark_bow
 from content.combat.specials import eclipse_atlatl as eclipse_special
 from content.combat.specials import tonalztics_of_ralos as division_special
 from content.combat.specials.armadyl_crossbow import ARMADYL_EYE
@@ -156,6 +155,8 @@ def try_spec_attack(server, equipment, npc_combat, session, st, npc,
             return None
         if not check_ammo(equipment, session, weapon_id, session.worn[WEARPOS_QUIVER]):
             return False
+    if spec.name == dark_bow.SPECIAL_NAME and not dark_bow.can_attack(equipment, session, weapon_id):
+        return False
     if weapon_id in RALOS_IDS and st.cast_spell is not None:
         return None
     if weapon_id in ATLATL_DARTS:
@@ -452,9 +453,7 @@ def _finish_melee_hit(equipment, session, st, npc, weapon_id, damage,
 # one game tick" — the two spec arrows + a regular shot), with a small
 # visual-only stagger on the second projectile. This makes Snapshot
 # (msb), Duality (dragon knife), and Concentrated Shot (ballista) pure
-# Tier 1 — no handler functions. The dark bow overrides the stagger so
-# its hitsplats land 1 tick apart (wiki: not simultaneous on the
-# regular bow).
+# Tier 1 — no handler functions.
 #
 # Unlike _generic_melee_core (which leaves XP + hit queueing to the
 # caller), _generic_ranged_core runs the WHOLE pipeline including XP
@@ -467,18 +466,6 @@ def _finish_melee_hit(equipment, session, st, npc, weapon_id, damage,
 _DOUBLE_VISUAL_STAGGER = 10     # client cycles between double-shot
                                 # projectiles — visual only, hits land
                                 # on the first projectile's tick
-# Dark bow: visual offset and hit timing are set independently. The old
-# single _DBOW_STAGGER = 30 did both jobs, and 30 cycles is a whole tick
-# — the arrows launched 600ms apart, far wider than live.
-_DBOW_VISUAL_STAGGER = 6        # client cycles (~120ms) between the two
-                                # arrows leaving the bow — cosmetic only
-_DBOW_HIT_TICK_GAP = 0          # both arrows land on the SAME tick, so the
-                                # two hitsplats stack and are both visible —
-                                # same as claws (4) and DDS (2). The engine
-                                # renders up to 4 at once (npc_info writes
-                                # limit=4 per hitmark). The flight visual is
-                                # independent; _DBOW_VISUAL_STAGGER controls
-                                # how far apart the arrows leave the bow.
 
 
 def _ranged_setup(equipment, session, weapon_id):
@@ -972,137 +959,6 @@ CUSTOM_HANDLERS["Ice Cleave"] = _zgs           # ZGS: freeze on hit
 
 
 # ═══════════════════════════════════════════════════════════════════════
-# Dark bow — two arrows, ammo-variant spec (wiki-verified):
-#   dragon arrows → "Descent of Dragons": 1.5× max, min 8/arrow,
-#     CAP 48/arrow, dragon-head projectile (1099) + impact (1100)
-#   anything else → "Descent of Darkness": 1.3× max, min 5/arrow,
-#     smoke projectile (1101) + impact (1103)
-# The per-arrow minimum is GUARANTEED — it lands even when the
-# accuracy roll fails ("have to pass regular accuracy check to be able
-# to deal more than their minimum guaranteed hit"). Each arrow rolls
-# accuracy independently, and the two hitsplats land 1 tick apart.
-# Launch spotanim comes from the ammo's double_id (per-metal double-
-# arrow launch graphics — the registry SpecType's 1111 is the DRAGON
-# double launch, wrong for the generic variant).
-# ═══════════════════════════════════════════════════════════════════════
-
-DRAGON_ARROW_IDS = {11212, 11227, 11228, 11229}
-                                # dragon_arrow (+p/p+/p++), obj.sym
-
-# (mult, min_hit, cap, travel_spot, impact_spot) — spotanim.sym:
-# darkbow_dragon_head_flying_projanim/impact, darkbow_generic_smoke_
-# arrow_flight, darkbow_smoke_arrow_impact
-_DBOW_DRAGON = (1.5, 8, 48, 1099, 1100)
-_DBOW_OTHER = (1.3, 5, None, 1101, 1103)
-
-
-def _dark_bow(server, equipment, npc_combat, session, st, npc,
-              spec, weapon_id, tick):
-    setup = _ranged_setup(equipment, session, weapon_id)
-    if setup is None:
-        _msg(session, MSG_NO_AMMO)
-        return False
-    if setup is False:
-        return False                # wrong ammo — check_ammo messaged
-    fx, style, ammo_slot, ammo, travel, launch, cfg = setup
-    rstyle = style.name
-    if ammo[1] < 2:
-        _msg(session, MSG_NO_AMMO)      # both specs fire two arrows
-        return False
-
-    ammo_id = ammo[0]
-    mult, min_hit, cap, proj, impact = (
-        _DBOW_DRAGON if ammo_id in DRAGON_ARROW_IDS else _DBOW_OTHER)
-    variant = ("Descent of Dragons" if ammo_id in DRAGON_ARROW_IDS
-               else "Descent of Darkness")
-
-    # anim + double-arrow launch glow + spec sound
-    _play_player_anim(session, st, spec.seq_id, ANIM_PRIO_ATTACK)
-    ammo_proj = get_ammo_projectile(ammo_id)
-    launch_spot = (ammo_proj.double_id
-                   if ammo_proj is not None
-                   and ammo_proj.double_id is not None else launch)
-    if launch_spot is not None:
-        _send_player_spotanim(session, launch_spot,
-                              height=SPOT_LAUNCH_HEIGHT, delay=0)
-    if spec.attack_synth_id is not None:
-        _synth_sound(session, spec.attack_synth_id)
-
-    # Two projectiles. The second is offset by a few client cycles so the
-    # dragon heads fly close together as they do live; its hitsplat tick
-    # is set explicitly rather than being inferred from the flight time,
-    # which is what forced the old full-tick launch gap.
-    end1, hd1 = _spawn_ranged_proj(session, npc, proj, cfg)
-    end2, _ = _spawn_ranged_proj(session, npc, proj, cfg,
-                                 offset=_DBOW_VISUAL_STAGGER)
-    hd2 = hd1 + _DBOW_HIT_TICK_GAP
-    consume_ammo(session, npc, ammo_slot)
-    consume_ammo(session, npc, ammo_slot)
-
-    defs = npc_combat.get(npc.type_id)
-    _acc = getattr(npc_combat, '_pvn_ranged_accuracy', None)
-    _mhit = getattr(npc_combat, '_pvn_ranged_max_hit', None)
-    _atype = style.attack_type
-
-    if _mhit is not None:
-        max_hit = _mhit.get_max_hit(session, npc, _atype, rstyle,
-                                    special_multiplier=mult)
-    else:
-        bonuses = worn_bonuses(equipment, session)
-        max_hit = int(player_ranged_max_hit(
-            session.stats[STAT_RANGED][0], rstyle,
-            bonuses[PARAM_RANGED_STRENGTH],
-            ranged_strength_prayer_pct(session)) * mult)
-
-    rolled = []
-    for _ in range(2):
-        if _acc is not None:
-            hit = _acc.roll_ranged_accuracy(session, npc, _atype,
-                                            rstyle)
-        else:
-            bonuses = worn_bonuses(equipment, session)
-            atk_roll = player_ranged_attack_roll(
-                session.stats[STAT_RANGED][0], rstyle,
-                bonuses[PARAM_ATTACK_RANGED],
-                ranged_attack_prayer_pct(session))
-            def_roll = npc_defence_roll(
-                npc_effective_level(npc, defs, "defence"),
-                ranged_defence_bonus(defs, _atype))
-            hit = random.random() < hit_chance(atk_roll, def_roll)
-        if hit:
-            damage = max(min_hit, random.randint(0, max_hit))
-            if cap is not None:
-                damage = min(damage, cap)
-        else:
-            damage = min_hit            # guaranteed even on a miss
-        rolled.append(damage)
-
-    for damage, end, hd in ((rolled[0], end1, hd1),
-                            (rolled[1], end2, hd2)):
-        if damage > 0:
-            _send_npc_spotanim(session, npc.index, impact, delay=end)
-        add_ranged_xp(session, rstyle, min(damage, npc.hp))
-        st.pending_hits.append(PendingHit(
-            target_index=npc.index, damage=damage, delay=hd,
-            hit_type=HitType.RANGED, source_index=session.player_index))
-    if spec.impact_synth_id is not None:
-        _synth_sound(session, spec.impact_synth_id, delay=end1)
-
-    npc.retaliate_queue.append((session.player_index, tick + hd1))
-    st.engaged_npcs.add(npc.index)
-    npc.aggressive_player = session.player_index
-    npc.last_combat = max(npc.last_combat, tick)
-    _play_npc_anim(st, npc, defs.block_anim, ANIM_PRIO_DEFEND,
-                   delay=end1)
-
-    logger.info(f"[{session.username}] spec '{variant}' vs "
-                f"{npc.name}: hits={rolled} max={max_hit} "
-                f"(min {min_hit}/arrow"
-                f"{', cap ' + str(cap) if cap else ''})")
-    return True
-
-
-# ═══════════════════════════════════════════════════════════════════════
 # Toxic Siphon uses the blowpipe's loaded dart and rolls before paying
 # the shot's costs. TSPS heals for half the rolled damage on impact.
 # ═══════════════════════════════════════════════════════════════════════
@@ -1143,7 +999,7 @@ def _snapshot(server, equipment, npc_combat, session, st, npc,
     return total is not None
 
 
-CUSTOM_HANDLERS["Descent of Darkness"] = _dark_bow  # dbow ammo-variant
+CUSTOM_HANDLERS[dark_bow.SPECIAL_NAME] = dark_bow.attack
 CUSTOM_HANDLERS["Toxic Siphon"] = _blowpipe    # blowpipe: heal 50%
 CUSTOM_HANDLERS["Rapid Burst"] = _rapid_burst
 CUSTOM_HANDLERS["Division"] = division_special.attack

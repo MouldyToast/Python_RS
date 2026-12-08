@@ -1110,6 +1110,27 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         npcEcs.updateClient(local, players, now);
     }
 
+    function playerById(id) {
+        return local.serverId === id ? local : players.get(id);
+    }
+
+    function resolveProjectileEndpoint({ tileX, tileY, plane, actor }, cycle, actorOnly = false) {
+        const entity = actor?.kind === "npc" ? npcs.get(actor.serverId) :
+            actor && playerById(actor.serverId);
+        if (entity) {
+            const at = actorPosition(entity, cycle * 20);
+            const center = ((entity.size ?? 1) - 1) / 2;
+            tileX = at.x + center;
+            tileY = at.z + center;
+        } else if (actorOnly) {
+            return undefined;
+        }
+        return {
+            x: (tileX + 0.5) * 128, y: (tileY + 0.5) * 128,
+            ground: (TERRAIN_Y_ORIGIN - groundY(tileX, tileY, 0, plane)) * 128,
+        };
+    }
+
     function drawEffects(now, translucentDraws) {
         function drawPass(visual, model, pose, offset, start, end, alphaPass) {
             gl.uniform3f(offsetUniform, ...offset);
@@ -1120,25 +1141,21 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             gl.uniform1i(actorAlphaPassUniform, 0);
             gl.uniform2f(projectilePitchUniform, 1, 0);
         }
-        const resolve = ({ tileX, tileY, plane, actor }, cycle) => {
-            const entity = actor?.kind === "npc" ? npcs.get(actor.serverId) :
-                actor && (actor.serverId === local.serverId ? local : players.get(actor.serverId));
-            if (entity?.level === plane) {
-                const at = actorPosition(entity, cycle * 20);
-                const center = ((entity.size ?? 1) - 1) / 2;
-                tileX = at.x + center;
-                tileY = at.z + center;
-            }
-            return {
-                x: (tileX + 0.5) * 128, y: (tileY + 0.5) * 128,
-                ground: -groundY(tileX, tileY, 0, plane) * 128,
-            };
-        };
         projectileRenderer.drawFrame(projectileManager, now, {
-            resolve, level, baseX, baseZ, matrix: view.matrix, translucentDraws, drawPass,
+            resolve: resolveProjectileEndpoint, level, baseX, baseZ, heightOrigin: TERRAIN_Y_ORIGIN,
+            matrix: view.matrix, translucentDraws, drawPass,
         });
         gfxRenderer.drawFrame(gfxManager, now, {
-            actors: npcEcs.actors, matrix: view.matrix, translucentDraws, drawPass,
+            actors: npcEcs.actors, matrix: view.matrix, translucentDraws, drawPass, playerById,
+            playerPlacement(player, height) {
+                if (player.level !== level) return;
+                const { x, z } = actorPosition(player, now);
+                const ground = groundY(x, z, footprintHalf(playerFootprint(player, now)));
+                return {
+                    offset: [x - baseX - 31.5, ground + height / 128, z - baseZ - 31.5],
+                    yaw: -actorHeading(player, now),
+                };
+            },
             position(actor, height) {
                 const npc = npcs.get(actor.id);
                 if (!npc || npc.level !== level) return;
@@ -1326,7 +1343,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         const { animatedTextureVisible, interpolatingNpc, nextSceneryFrame } = draw(now);
         spotAnimCache.endFrame();
         playerRenderer.endFrame();
-        if (interpolatingNpc || animatedTextureVisible || projectileManager.projectiles.size || gfxManager.npcs.size || now <= local.ends ||
+        if (interpolatingNpc || animatedTextureVisible || projectileManager.projectiles.size || gfxManager.npcs.size || gfxManager.players.size || now <= local.ends ||
             [...players.values(), ...npcs.values()].some(actor => now <= actor.ends || now < actor.turnEnds)) {
             scheduleDraw();
             return;
@@ -1433,6 +1450,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         },
         seqTypeLoader: playerRenderer.seqTypeLoader,
         advanceNpcs,
+        resolveProjectileEndpoint,
         requestProjectileDraw: scheduleDraw,
         requestEffectDraw: scheduleDraw,
         updateNpcs(visible, now = performance.now()) {

@@ -3,12 +3,20 @@ import { deriveRegionsFromTemplates } from "../../common/instance/InstanceTypes.
 
 export function decodeServerPacket(type, bytes) {
     if (type === "projectile") return { type, payload: decodeProjectile(bytes) };
-    if (type === "npc_spot" || type === "sound") {
-        const length = type === "npc_spot" ? 9 : 5;
+    if (type === "npc_spot" || type === "player_spot" || type === "sound") {
+        const length = type === "sound" ? 5 : 9;
         if (bytes.length !== length) throw new RangeError("Invalid rev 243 effect packet length");
         const view = new DataView(bytes.buffer, bytes.byteOffset, length);
         if (type === "sound") {
             return { type, payload: { soundId: view.getUint16(0), loops: bytes[2], delay: view.getUint16(3) } };
+        }
+        if (type === "player_spot") {
+            const id = view.getUint16(1, true);
+            return { type, payload: {
+                index: view.getUint16(7, true), id: id === 65535 ? -1 : id,
+                height: view.getUint16(3, true), delay: view.getUint16(5, true),
+                slot: (128 - bytes[0]) & 255,
+            } };
         }
         return { type, payload: {
             index: ((bytes[0] - 128) & 255) | (bytes[1] << 8),

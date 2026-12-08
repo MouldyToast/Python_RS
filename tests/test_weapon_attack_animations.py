@@ -735,3 +735,51 @@ class WeaponAttackAnimationTests(unittest.TestCase):
                     self.assertEqual((shot.start_coord, shot.end_coord), ((0, 3210, 3200), (0, 3202, 3201)))
                 drop, = ground._scheduled_drops
                 self.assertEqual((drop.count, drop.spawn_tick), (count, 100 + expected[-1][-1]))
+
+    def test_dark_bow_special_sends_each_arrow_inside_its_effect(self):
+        path = "content.combat.specials.dark_bow."
+        for ammo, effect, travel, launch, impact in (
+            (882, 1101, 10, 1104, 1103),
+            (11228, 1099, 1120, 1111, 1100),
+        ):
+            with self.subTest(ammo=ammo):
+                state = CombatState()
+                varps = {43: 0, 300: 1000, 301: 1}
+                session = SimpleNamespace(
+                    worn=[None] * 14, username="Archer", player_index=5,
+                    cur_x=3210, cur_z=3200, cur_level=0,
+                    varps=SimpleNamespace(get_varp=varps.get, set_varp=varps.__setitem__),
+                )
+                session.worn[WEARPOS_RIGHTHAND] = (11235, 1)
+                session.worn[WEARPOS_QUIVER] = (ammo, 2)
+                npc = SimpleNamespace(cur_x=3203, cur_z=3200, level=0, size=3,
+                                      index=7, type_id=1, name="Target", hp=100,
+                                      retaliate_queue=[], last_combat=0)
+                npc_combat = Mock()
+                npc_combat.get.return_value.block_anim = 0
+                npc_combat._pvn_ranged_accuracy.roll_ranged_accuracy.return_value = False
+                npc_combat._pvn_ranged_max_hit.get_max_hit.return_value = 15
+                with (
+                    patch(path + "_broadcast_proj_anim") as broadcast,
+                    patch(path + "_send_player_spotanim") as graphic,
+                    patch(path + "_send_npc_spotanim") as finish,
+                    patch(path + "_synth_sound"),
+                    patch(path + "_play_player_anim"),
+                    patch(path + "_play_npc_anim"),
+                    patch(path + "add_ranged_xp"),
+                    patch("api.player_output.output._send_inv"),
+                    patch("api.combat.combat_manager.ranged_ammo.random.randrange", return_value=0),
+                ):
+                    self.assertTrue(try_spec_attack(None, self.equipment, npc_combat, session, state, npc, "ranged", 100))
+                shots = [call.args[1] for call in broadcast.call_args_list]
+                self.assertEqual([(shot.spotanim, shot.angle, shot.end_time) for shot in shots],
+                                 [(effect, 5, 81), (travel, 5, 81), (effect, 25, 125), (travel, 25, 125)])
+                for shot in shots:
+                    self.assertEqual((shot.start_time, shot.progress, shot.start_height, shot.end_height),
+                                     (41, 11, 160, 144))
+                    self.assertEqual((shot.source_index, shot.target_index, shot.end_coord), (0, 8, (0, 3204, 3201)))
+                graphic.assert_called_once_with(session, launch, height=96, delay=0, slot=1)
+                finish.assert_called_once_with(session, 7, impact, height=96, delay=125)
+                self.assertEqual([hit.delay for hit in state.pending_hits], [3, 5])
+                self.assertIsNone(session.worn[WEARPOS_QUIVER])
+                self.assertEqual(varps[300], 450)

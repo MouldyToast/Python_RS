@@ -223,12 +223,17 @@ export class OsrsClient {
         const bytes = Uint8Array.from(atob(packet.bytes), ch => ch.charCodeAt(0));
         const { type, payload } = decodeServerPacket(packet.type, bytes);
         if (type === "projectile") {
-            this.clientState.projectileManager.launch(payload, receivedAt);
+            this.clientState.projectileManager.launch(payload, receivedAt, this.renderer?.resolveProjectileEndpoint);
             this.renderer?.requestProjectileDraw?.();
             return;
         }
         if (type === "npc_spot") {
             applyNpcSpecificEffect(this.npcEcs, this.clientState.gfxManager, payload, Math.floor(receivedAt / 20));
+            this.renderer?.requestEffectDraw?.();
+            return;
+        }
+        if (type === "player_spot") {
+            this.clientState.gfxManager.spawnAttachedToPlayer(payload, Math.floor(receivedAt / 20));
             this.renderer?.requestEffectDraw?.();
             return;
         }

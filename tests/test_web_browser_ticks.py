@@ -8,7 +8,9 @@ from unittest.mock import AsyncMock, patch
 
 from engine.game.movement import process_movement
 from engine.game.proj_types import PROJ_BOLT, ProjAnim
-from api.player_output.output import _broadcast_proj_anim, _send_npc_spotanim, _synth_sound
+from api.player_output.output import (
+    _broadcast_proj_anim, _send_npc_spotanim, _send_player_spotanim, _synth_sound,
+)
 from engine.game.npc_type_decoder import NpcTypeData, decode_npc
 from engine.routefinder.collision_map import CollisionFlagMap
 from net.browser_server import browser_player_position, relay_ticks
@@ -20,11 +22,12 @@ from net.protocol_defs_r243 import ServerProt
 
 class BrowserTickTests(unittest.IsolatedAsyncioTestCase):
     async def test_bolt_graphic_and_sound_packets_keep_slots_and_client_cycle_delays(self):
-        observer = SimpleNamespace(cur_x=3222, cur_z=3218, cur_level=0)
+        observer = SimpleNamespace(cur_x=3222, cur_z=3218, cur_level=0, player_index=1)
         with patch("api.player_output.output._observers_of", return_value=(observer,)), \
              patch("api.player_output.output._send") as write:
             _send_npc_spotanim(observer, 511, 754, height=128, delay=2, slot=5)
             _send_npc_spotanim(observer, 511, 758, slot=0)
+            _send_player_spotanim(observer, 1104, height=96, delay=2, slot=1)
             _synth_sound(observer, 2911, loops=1, delay=2)
         packets = [(call.args[1][0], call.args[2]) for call in write.call_args_list]
         socket = SimpleNamespace(send=AsyncMock())
@@ -46,6 +49,7 @@ const manager = client.clientState.gfxManager;
 const active = manager.npcs.get(511).slots;
 assert.deepEqual(active.get(5), { spotId:754,height:128,startCycle:102 });
 assert.deepEqual(active.get(0), { spotId:758,height:0,startCycle:100 });
+assert.deepEqual(manager.players.get(1).slots.get(1), {spotId:1104,height:96,startCycle:102});
 assert.deepEqual(sounds, [[2911,{soundId:2911,loops:1,delay:2},2000]]);
 const cache = { prepare: (id,age) => age >= 4 ? null : age < 0 ? undefined : id };
 const frame = now => [...manager.update(now, client.npcEcs.actors, cache)].map(draw => draw.model);
@@ -95,27 +99,30 @@ assert.deepEqual(projectile.launch, {
     sourceHeight:176,endHeight:146,slope:5,startPos:72,startCycleOffset:41,endCycleOffset:75,
 });
 const resolve = e => ({x:(e.tileX + .5)*128,y:(e.tileY + .5)*128,ground:0});
-assert.equal([...manager.update(140 * 20, resolve)][0].pose, undefined);
+assert.equal([...manager.update(140 * 20, resolve)][0].active, false);
 const [start] = manager.update(141 * 20, resolve);
-assert.ok(Math.abs(start.pose.x - ((3222.5 * 128) + 72 * 4 / Math.hypot(4, 2))) < 1e-6);
-assert.equal(start.pose.z, -176);
-const [end] = manager.update(175.99999 * 20, resolve);
-assert.ok(Math.abs(end.pose.x - 3226.5 * 128) < .01);
-assert.ok(Math.abs(end.pose.z + 146) < .01);
+assert.equal(start.active, true);
+assert.ok(Math.abs(projectile.currentX - ((3222.5 * 128) + 72 * 4 / Math.hypot(4, 2))) < 1e-6);
+assert.equal(projectile.currentZ, -176);
 assert.deepEqual([...manager.update(176 * 20, resolve)], []);
-
-manager.launch(projectile.launch, 2000);
+assert.ok(Math.abs(projectile.currentX - 3226.5 * 128) < .01);
+assert.ok(Math.abs(projectile.currentZ + 146) < .01);
 const moving = (endpoint, tick) => {
     const position = resolve(endpoint);
-    if (endpoint.actor.kind === 'player') position.y += tick <= 141 ? 16 : 300;
-    else if (tick > 145) position.y += 128;
+    if (endpoint.actor?.kind === 'player') position.y += tick <= 141 ? 16 : 300;
+    if (endpoint.actor?.kind === 'npc' && tick > 145) position.y += 128;
     return position;
 };
+manager.launch(projectile.launch, 2000, moving);
 const [movingStart] = manager.update(141 * 20, moving);
-const [next] = manager.update(142 * 20, moving);
-assert.ok(next.pose.y - movingStart.pose.y < 128, 'the shot detaches from the shooter at launch');
-const [movingEnd] = manager.update(175.99999 * 20, moving);
-assert.ok(Math.abs(movingEnd.pose.y - (3220.5 * 128 + 128)) < .01, 'the shot follows its target');
+const shot = movingStart.projectile;
+const launchY = shot.getSource().y;
+// The first fractional frame detaches the shot before the next integer boundary.
+[...manager.update(141.5 * 20, moving)];
+[...manager.update(142 * 20, moving)];
+assert.equal(shot.getSource().y, launchY, 'the shot detaches from the shooter');
+assert.deepEqual([...manager.update(176 * 20, moving)], []);
+assert.ok(Math.abs(shot.currentY - (3220.5 * 128 + 128)) < .01, 'the shot follows its target');
 """
         subprocess.run(["node", "--input-type=module", "-e", script, json.dumps(data)],
                        cwd=Path(__file__).resolve().parents[1], check=True)

@@ -424,6 +424,13 @@ def browser_npc_slots(session, game, views):
                     break
 
 
+_EFFECT_PACKET_TYPES = {
+    ServerProt.SYNTH_SOUND[0]: "sound",
+    ServerProt.NPC_SPOTANIM_SPECIFIC[0]: "npc_spot",
+    ServerProt.PLAYER_SPOTANIM_SPECIFIC[0]: "player_spot",
+}
+
+
 async def relay_ticks(ws, native, session=None, game=None, selectors=None, previous_vars=None,
                       *, has_npc_archive=False):
     """Drain native output and let the page show a live server connection."""
@@ -459,10 +466,11 @@ async def relay_ticks(ws, native, session=None, game=None, selectors=None, previ
                 "type": "projectile",
                 "bytes": base64.b64encode(payload).decode("ascii"),
             })
-        elif opcode == ServerProt.SYNTH_SOUND[0] or (
-                world == 0 and opcode == ServerProt.NPC_SPOTANIM_SPECIFIC[0]):
+        elif opcode == ServerProt.SYNTH_SOUND[0] or (world == 0 and opcode in (
+                ServerProt.NPC_SPOTANIM_SPECIFIC[0], ServerProt.PLAYER_SPOTANIM_SPECIFIC[0])):
+            packet_type = _EFFECT_PACKET_TYPES[opcode]
             server_packets.append({
-                "type": "sound" if opcode == ServerProt.SYNTH_SOUND[0] else "npc_spot",
+                "type": packet_type,
                 "bytes": base64.b64encode(payload).decode("ascii"),
             })
         elif opcode in (ServerProt.NPC_INFO_SMALL_V6[0], ServerProt.NPC_INFO_LARGE_V6[0]):
