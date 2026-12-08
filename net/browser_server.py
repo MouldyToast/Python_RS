@@ -716,6 +716,9 @@ async def relay_input(ws, native, session, game):
                                     (welcome_screen.PLAY, welcome_screen.ESCAPE, welcome_screen.BANNER))):
                     await native.if_buttonx(uid, op)
             continue
+        if message.get("type") == "close_modal":
+            await native.close_modal()
+            continue
         if message.get("type") == "chat":
             payload = message.get("payload")
             if not isinstance(payload, dict) or payload.get("messageType") != "public":

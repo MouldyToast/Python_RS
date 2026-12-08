@@ -13,3 +13,7 @@ export function sendInventoryMove(socket, from, to, sourceItem, targetItem) {
     socket.send(JSON.stringify({type: "inventory_move", from, to, sourceItem, targetItem}));
     return true;
 }
+
+export function sendCloseModal(socket) {
+    if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({type: "close_modal"}));
+}

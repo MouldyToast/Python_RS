@@ -5,6 +5,7 @@ const getTargetWidget = (ctx, intOp) => intOp === 1 ? ctx.dotWidget : ctx.active
 
 export function registerWidgetEventOps(handlers) {
     for (const [opcode, event] of [
+        [Opcodes.CC_SETONMAPPOST, "onMapPost"],
         [Opcodes.CC_SETONKEY, "onKey"],
         [Opcodes.CC_SETONFRIENDTRANSMIT, "onFriendTransmit"],
         [Opcodes.CC_SETONCLANTRANSMIT, "onClanTransmit"],
@@ -21,6 +22,10 @@ export function registerWidgetEventOps(handlers) {
     ]) {
         handlers.set(opcode, (ctx, intOp) => ctx.setEventHandler(getTargetWidget(ctx, intOp), event));
     }
+    handlers.set(Opcodes.IF_SETONDRAGCOMPLETE, ctx => ctx.setEventHandlerByUid("onDragComplete"));
+    handlers.set(Opcodes.IF_SETONDRAG, ctx => ctx.setEventHandlerByUid("onDrag"));
+    handlers.set(Opcodes.IF_SETONTARGETLEAVE, ctx => ctx.setEventHandlerByUid("onTargetLeave"));
+    handlers.set(Opcodes.IF_SETONTARGETENTER, ctx => ctx.setEventHandlerByUid("onTargetEnter"));
     handlers.set(Opcodes.IF_SETONKEY, ctx => ctx.setEventHandlerByUid("onKey"));
     handlers.set(Opcodes.IF_SETONFRIENDTRANSMIT, ctx => ctx.setEventHandlerByUid("onFriendTransmit"));
     handlers.set(Opcodes.IF_SETONCLANTRANSMIT, ctx => ctx.setEventHandlerByUid("onClanTransmit"));

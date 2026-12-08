@@ -1,4 +1,5 @@
-import { OsrsClient, COMBAT_OPTIONS_PANE, INVENTORY_PANE, WELCOME_SCREEN_GROUP_ID } from "./game/OsrsClient.js";
+import { sendCloseModal } from "./network/serverConnection/outgoing/widgets.js";
+import { OsrsClient, RESIZABLE_GAMEFRAME_GROUP_ID, WELCOME_SCREEN_GROUP_ID } from "./game/OsrsClient.js";
 import { WebGLOsrsRenderer } from "./render/WebGLOsrsRenderer.js";
 import { GameContainer } from "./game/GameContainer.js";
 import { GameState } from "./game/login/GameState.js";
@@ -136,10 +137,9 @@ function updateWidgetsOverlay() {
         return;
     }
     presentWorldIfReady();
-    const mounts = osrsClient.widgetManager?.interfaceParents;
-    const hasSideTab = mounts?.has(COMBAT_OPTIONS_PANE) || mounts?.has(INVENTORY_PANE);
+    const hasGameframe = osrsClient.widgetManager?.rootInterface === RESIZABLE_GAMEFRAME_GROUP_ID;
     if (osrsClient.stateMachine.getState() === GameState.LOGGED_IN &&
-        (hasSideTab || mounts?.has(CHATBOX_PANE) || widgetsOverlay?.menu)) getWidgetsOverlay().setVisible(true);
+        (hasGameframe || widgetsOverlay?.menu)) getWidgetsOverlay().setVisible(true);
     else widgetsOverlay?.setVisible(false);
 }
 
@@ -228,6 +228,7 @@ renderer.inputManager = new InputManager(canvas, osrsClient, () => connection,
     () => renderer.scheduleInteractionFrame?.());
 
 osrsClient.sendChat = (...args) => sendChat(connection, ...args);
+osrsClient.closeModal = () => sendCloseModal(connection);
 
 session.addEventListener("keydown", event => {
     if (event.key === "Escape" && renderer.closeWorldMenu()) return;

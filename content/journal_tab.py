@@ -89,6 +89,7 @@ class JournalTabPlugin(PluginScript):
             # side2 slot.
             from net.protocol_defs_r243 import ServerProt
             session.varps.set_varbit(vb_tab, 1)
+            session.ui.open_overlay(IFACE_QUESTLIST, *tab_container)
             send(ServerProt.IF_OPENSUB,
                  build_if_open_sub(IFACE_QUESTLIST, tab_container[0],
                                    tab_container[1], SUB_OVERLAY),

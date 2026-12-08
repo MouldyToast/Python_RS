@@ -12,12 +12,14 @@ export class DbRepository {
     constructor(rowFiles, tableFiles) {
         this.tables = new Map();
         this.rowsByTable = new Map();
+        this.rowsById = new Map();
         for (const [id, file] of tableFiles) this.tables.set(id, loadDbTable(id, new ByteBuffer(file)));
         for (const [id, file] of rowFiles) {
             const row = loadDbRow(id, new ByteBuffer(file));
             let rows = this.rowsByTable.get(row.tableId);
             if (!rows) this.rowsByTable.set(row.tableId, rows = new Map());
             rows.set(id, row);
+            this.rowsById.set(id, row);
         }
     }
 

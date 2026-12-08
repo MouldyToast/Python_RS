@@ -34,8 +34,9 @@ import { SoundEffectSystem } from "./audio/SoundEffectSystem.js";
 import { ClientScriptLoader } from "./cs2/ClientScriptLoader.js";
 import { WidgetLoader } from "../widgets/WidgetLoader.js";
 import { WidgetManager } from "../widgets/WidgetManager.js";
-import { Cs2Vm, ScriptArgMagic } from "../rs/cs2/Cs2Vm.js";
+import { Cs2Vm } from "../rs/cs2/Cs2Vm.js";
 import { VarManager } from "../rs/config/vartype/VarManager.js";
+import { escapeLeavesSidePanel } from "./widgets/input/widgetKeyboardInput.js";
 import { WidgetTransmitProcessor } from "./widgets/WidgetTransmitProcessor.js";
 import { BitmapFont, decodeFontMetrics } from "../rs/font/BitmapFont.js";
 import { getLevelForXp, SkillId } from "../rs/skill/skills.js";
@@ -47,24 +48,21 @@ export const COMBAT_OPTIONS_GROUP_ID = 593;
 export const AUTOCAST_GROUP_ID = 201;
 export const INVENTORY_GROUP_ID = 149;
 export const BACKPACK_INVENTORY_ID = 93;
-const RESIZABLE_GAMEFRAME_GROUP_ID = 161;
+export const RESIZABLE_GAMEFRAME_GROUP_ID = 161;
 export const MOUSEOVER_COMPONENT = (RESIZABLE_GAMEFRAME_GROUP_ID << 16) | 37;
-export const COMBAT_OPTIONS_PANE = (RESIZABLE_GAMEFRAME_GROUP_ID << 16) | 76;
+export const SIDE_MENU_UID = (RESIZABLE_GAMEFRAME_GROUP_ID << 16) | 97;
 const VARP_WILDERNESS_STATISTICS = 1105;
 const VARP_COM_MODE = 43;
 const VARP_LASTCASTSPELL = 108;
 const COM_MODE_AUTOCAST = 4;
 export const INVENTORY_PANE = (RESIZABLE_GAMEFRAME_GROUP_ID << 16) | 79;
-export const INVENTORY_STONE = (RESIZABLE_GAMEFRAME_GROUP_ID << 16) | 62;
 const DEFAULT_DISPLAY_ENUM = 1130;
-const VARC_ACTIVE_TAB = 171;
+const VARBIT_POPOUT_OPEN = 13090;
+const VARBIT_POPOUT_PANEL_DESKTOP_DISABLED = 13982;
 const TAB_SWITCH_SCRIPT = 914;
 const TAB_OPEN_SCRIPT = 71;
-const SIDE_BUTTONS_ENABLE_SCRIPT = 912;
 const INVENTORY_TAB = 3;
 const VARBIT_HOTKEY_CANNOT_CLOSE_SIDEPANEL = 4611;
-const COMBAT_OPTIONS_TAB = 0;
-export const COMBAT_OPTIONS_STONE = (RESIZABLE_GAMEFRAME_GROUP_ID << 16) | 59;
 const WELCOME_BANNER_SCRIPT = 1207;
 const CLIENT_TICK_MS = 20;
 const VARP_CHAT_FILTER_ASSIST = 1055;
@@ -129,6 +127,7 @@ export class OsrsClient {
         if (this.clientState) this.clientState.shiftClickDrop = false;
         this.pendingInventoryMovePredictions = [];
         this.widgetStats = new Map();
+        this.widgetListenerErrors = new Set();
         this.nativeCombatMode = 0;
         this.widgetPointer = undefined;
         this.menuActiveSimpleEntries = [];
@@ -213,7 +212,7 @@ export class OsrsClient {
         const widgetManager = this.widgetManager = new WidgetManager(new WidgetLoader(factory.createIndex(3)));
         this.clientScripts = new ClientScriptLoader(factory.createIndex(12));
         this.widgetTransmitProcessor = new WidgetTransmitProcessor(widgetManager,
-            (...args) => this.executeScriptListener(...args));
+            (...args) => this.runWidgetListener(...args));
         const fonts = new Map();
         const loadFonts = async ids => {
             if (!spriteCache) return;
@@ -231,6 +230,7 @@ export class OsrsClient {
             getInventorySize: id => this.widgetInventorySizes.get(id),
             getStat: id => this.widgetStats.get(id),
             sendChat: (...args) => this.sendChat?.(...args),
+            closeModal: () => this.closeModal?.(),
             getChatHistory: () => this.chatHistory,
             getLocalPlayerName: () => this.localPlayerName,
             getPlayerPosition: this.getPlayerPosition,
@@ -251,17 +251,32 @@ export class OsrsClient {
         widgetManager.prepareOnLoad = async widgets => {
             const scriptIds = [...widgets.values()].map(widget => widget.onLoad?.[0]).filter(id => id > 0);
             if (!scriptIds.length) return new Map();
-            const [, scripts] = await Promise.all([this.prepareCs2Types(), this.clientScripts.loadScriptTree(scriptIds)]);
             const groupId = widgets.values().next().value?.groupId;
-            if (groupId === COMBAT_OPTIONS_GROUP_ID || groupId === AUTOCAST_GROUP_ID ||
-                groupId === CHATBOX_GROUP_ID || groupId === PM_CHAT_GROUP_ID) {
-                if (groupId === COMBAT_OPTIONS_GROUP_ID) this.cs2Vm.context.dbRepository = await factory.getDbRepository();
+            // Root scripts can address these widgets before the corresponding native mounts.
+            if (groupId === RESIZABLE_GAMEFRAME_GROUP_ID) {
+                await Promise.all([CHATBOX_GROUP_ID, PM_CHAT_GROUP_ID, 109, 116, 728, 892, 896]
+                    .map(id => widgetManager.loadGroupForCs2Lookup(id)));
+            }
+            const [, scripts, repository] = await Promise.all([
+                this.prepareCs2Types(), this.clientScripts.loadScriptTree(scriptIds), factory.getDbRepository(),
+            ]);
+            this.cs2Vm.context.dbRepository = repository;
+            if (groupId === RESIZABLE_GAMEFRAME_GROUP_ID) this.configureDesktopGameframe();
+            if (spriteCache) {
                 const ids = new Set([...widgets.values()].map(widget => widget.fontId).filter(id => id >= 0));
                 await loadFonts(ids.add(494).add(495).add(496));
             }
             return scripts;
         };
         widgetManager.onLoadListener = (_id, widget) => this.executeWidgetOnLoad(widget);
+        widgetManager.onResizeListener = group => this.widgetTransmitProcessor.runListeners(group, "onResize", () => true);
+        widgetManager.onSubChangeListener = group => this.widgetTransmitProcessor.runListeners(group, "onSubChange", () => true);
+    }
+
+    configureDesktopGameframe() {
+        const vars = this.cs2Vm.varManager;
+        vars.setVarbit(VARBIT_POPOUT_PANEL_DESKTOP_DISABLED, 1);
+        vars.setVarbit(VARBIT_POPOUT_OPEN, 0);
     }
 
     createVarManager(loader) {
@@ -297,8 +312,25 @@ export class OsrsClient {
     }
 
     executeWidgetOnLoad(widget) {
-        return this.executeScriptListener(widget, widget.onLoad, undefined,
+        return this.runWidgetListener(widget, widget.onLoad, undefined,
             this.widgetManager.groups.get(widget.groupId)?.scripts);
+    }
+
+    runWidgetListener(widget, args, eventContext, scripts, eventType) {
+        const report = error => {
+            const message = `${widget.groupId}:${widget.fileId} listener ${args?.[0]}: ${error.message}`;
+            if (!this.widgetListenerErrors.has(message)) {
+                this.widgetListenerErrors.add(message);
+                console.warn(message);
+            }
+            return false;
+        };
+        try {
+            const result = this.executeScriptListener(widget, args, eventContext, scripts, eventType);
+            return result instanceof Promise ? result.catch(report) : result;
+        } catch (error) {
+            return report(error);
+        }
     }
 
     executeScriptListener(widget, args, eventContext, scripts, eventType) {
@@ -333,31 +365,11 @@ export class OsrsClient {
     }
 
     handleSidePanelHotkey(event) {
-        if (event.key !== "Escape" || event.repeat || !(this.widgetManager.interfaceParents.has(COMBAT_OPTIONS_PANE) ||
-            this.widgetManager.interfaceParents.has(INVENTORY_PANE))) return;
+        if (event.key !== "Escape" || event.repeat || this.widgetManager.rootInterface !== RESIZABLE_GAMEFRAME_GROUP_ID ||
+            escapeLeavesSidePanel(this)) return;
         const keepsPanelOpen = this.cs2Vm.varManager.getVarbit(VARBIT_HOTKEY_CANNOT_CLOSE_SIDEPANEL) === 1;
         event.preventDefault();
         void this.enqueueWidgetWork(() => this.switchToTab(INVENTORY_TAB, !keepsPanelOpen)).catch(() => {});
-    }
-
-    async initializeSideButtons(root) {
-        const manager = this.widgetManager;
-        // Script 916 installs a listener on osm_hotkeys:universe even in the desktop frame.
-        await manager.loadGroupForCs2Lookup(892);
-        if (manager.root !== root) return;
-        const varManager = this.cs2Vm.varManager;
-        if (!manager.getWidgetByUid(COMBAT_OPTIONS_STONE).onOp && varManager.getVarcInt(VARC_ACTIVE_TAB) <= 0) {
-            varManager.setVarcInt(VARC_ACTIVE_TAB, INVENTORY_TAB);
-        }
-        const labels = this.cs2Types.enumTypeLoader.load(1141);
-        for (const [tab, uid] of [[COMBAT_OPTIONS_TAB, COMBAT_OPTIONS_STONE], [INVENTORY_TAB, INVENTORY_STONE]]) {
-            const stone = manager.getWidgetByUid(uid);
-            if (stone.onOp) continue;
-            stone.actions[0] = labels.stringValues[labels.keys.indexOf(tab)];
-            stone.onOp = [TAB_SWITCH_SCRIPT, ScriptArgMagic.OP_INDEX, DEFAULT_DISPLAY_ENUM, tab];
-        }
-        await this.runClientScript(SIDE_BUTTONS_ENABLE_SCRIPT, [DEFAULT_DISPLAY_ENUM]);
-        await this.switchToTab(varManager.getVarcInt(VARC_ACTIVE_TAB), false);
     }
 
     enqueueWidgetWork(work) {
@@ -385,7 +397,6 @@ export class OsrsClient {
             this.clearItemSelection();
             this.stopClientTickLoop();
             this.serverRootInterface = payload.groupId;
-            // The resizable gameframe is loaded for the Combat Options host.
             if (payload.groupId !== WELCOME_SCREEN_GROUP_ID && payload.groupId !== RESIZABLE_GAMEFRAME_GROUP_ID) {
                 manager.clear();
                 this.onWidgetRootChanged?.(payload.groupId);
@@ -393,8 +404,9 @@ export class OsrsClient {
             }
             const size = this.getWidgetViewport?.();
             if (size) manager.resize(size.width, size.height);
-            const root = await manager.setRootInterface(payload.groupId, payload.groupId === WELCOME_SCREEN_GROUP_ID);
+            const root = await manager.setRootInterface(payload.groupId);
             if (!root) return;
+            await manager.triggerOnResize(root);
             if (payload.groupId === RESIZABLE_GAMEFRAME_GROUP_ID) await this.runClientScript(SHIFT_CLICK_SETUP_SCRIPT, []);
             await this.widgetTransmitProcessor.triggerInitialVarTransmitForGroup(payload.groupId);
             if (root === manager.root) {
@@ -404,52 +416,21 @@ export class OsrsClient {
             return;
         }
         if (payload.action === "open_sub") {
-            const chatbox = payload.targetUid === CHATBOX_PANE && payload.groupId === CHATBOX_GROUP_ID;
-            const pmChat = payload.targetUid === PM_CHAT_PANE && payload.groupId === PM_CHAT_GROUP_ID;
-            if (chatbox || pmChat) {
-                // Like TSPS's lazy IF_ lookup, make pm_chat available while chatbox_init runs.
-                if (chatbox) await manager.loadGroupForCs2Lookup(PM_CHAT_GROUP_ID);
-                const group = await manager.openSubInterface(payload.targetUid, payload.groupId, payload.mode);
-                if (group) {
-                    await this.widgetTransmitProcessor.triggerInitialVarTransmitForGroup(group.groupId);
-                    if (manager.groups.get(group.groupId) === group) this.startClientTickLoop();
-                }
-                return;
-            }
-            const combatPane = payload.targetUid === COMBAT_OPTIONS_PANE &&
-                (payload.groupId === COMBAT_OPTIONS_GROUP_ID || payload.groupId === AUTOCAST_GROUP_ID);
-            const inventoryPane = payload.targetUid === INVENTORY_PANE && payload.groupId === INVENTORY_GROUP_ID;
-            if (combatPane || inventoryPane) {
-                const group = await manager.openSubInterface(payload.targetUid, payload.groupId, payload.mode);
-                if (group && manager.groups.get(group.groupId) === group) {
-                    await this.initializeSideButtons(manager.root);
-                    await this.widgetTransmitProcessor.triggerInitialVarTransmitForGroup(group.groupId);
-                    if (manager.groups.get(group.groupId) === group) this.startClientTickLoop();
-                }
-            } else if (manager.interfaceParents.has(payload.targetUid)) {
-                if (payload.targetUid === INVENTORY_PANE) this.clearItemSelection();
-                manager.closeSubInterface(payload.targetUid);
-            }
+            await this.mountSubInterface(payload);
             return;
         }
         if (payload.action === "close_sub") {
             if (payload.targetUid === INVENTORY_PANE) this.clearItemSelection();
-            const sidePanel = (payload.targetUid === COMBAT_OPTIONS_PANE || payload.targetUid === INVENTORY_PANE) &&
-                manager.interfaceParents.has(payload.targetUid);
-            manager.closeSubInterface(payload.targetUid);
-            if (sidePanel) await this.runClientScript(SIDE_BUTTONS_ENABLE_SCRIPT, [DEFAULT_DISPLAY_ENUM]);
+            await manager.closeSubInterface(payload.targetUid);
             return;
         }
         if (payload.action === "run_script") {
-            if (manager.rootInterface === WELCOME_SCREEN_GROUP_ID && payload.scriptId === WELCOME_BANNER_SCRIPT) {
+            if ((manager.rootInterface === WELCOME_SCREEN_GROUP_ID && payload.scriptId === WELCOME_BANNER_SCRIPT) ||
+                (manager.rootInterface === RESIZABLE_GAMEFRAME_GROUP_ID && payload.scriptId === 876)) {
                 await this.runClientScript(payload.scriptId, payload.args);
             }
             return;
         }
-        const groupId = payload.uid >>> 16;
-        if (!manager.groups.has(groupId) ||
-            (groupId !== WELCOME_SCREEN_GROUP_ID && groupId !== COMBAT_OPTIONS_GROUP_ID && groupId !== AUTOCAST_GROUP_ID &&
-                groupId !== INVENTORY_GROUP_ID)) return;
         const widget = manager.getWidgetByUid(payload.uid);
         if (payload.action === "set_text" && widget) {
             widget.text = payload.text;
@@ -497,6 +478,20 @@ export class OsrsClient {
         this.mouseFollowingTimerWork = pending;
     }
 
+    async mountSubInterface(payload) {
+        const manager = this.widgetManager;
+        const target = manager.getWidgetByUid(payload.targetUid);
+        if (!target || !manager.groups.has(target.groupId)) return;
+        // This overlay owns the side frame and the two chat surfaces of root 161.
+        if (target.groupId === RESIZABLE_GAMEFRAME_GROUP_ID && target.uid !== CHATBOX_PANE &&
+            target.uid !== PM_CHAT_PANE && !manager.isDescendantOf(target, SIDE_MENU_UID)) return;
+        if (payload.targetUid === INVENTORY_PANE && payload.groupId !== INVENTORY_GROUP_ID) this.clearItemSelection();
+        const group = await manager.openSubInterface(payload.targetUid, payload.groupId, payload.mode);
+        if (!group) return;
+        await this.widgetTransmitProcessor.triggerInitialVarTransmitForGroup(group.groupId);
+        if (manager.groups.get(group.groupId) === group) this.startClientTickLoop();
+    }
+
     startClientTickLoop() {
         if (this.widgetTickLoop) return;
         const loop = this.widgetTickLoop = {};
@@ -508,6 +503,7 @@ export class OsrsClient {
                     const manager = this.widgetManager;
                     if (size && (size.width !== manager.canvasWidth || size.height !== manager.canvasHeight)) {
                         manager.resize(size.width, size.height);
+                        await manager.triggerOnResize(manager.root);
                     }
                     await this.widgetTransmitProcessor.processWidgetTransmits();
                     if (this.widgetTickLoop === loop) await this.widgetTransmitProcessor.processWidgetTimers();
@@ -712,6 +708,9 @@ export class OsrsClient {
                 this.nativeCombatMode = 0;
                 this.clientState.shiftClickDrop = false;
                 this.cs2Vm?.varManager.resetVarps();
+                if (this.cs2Vm && this.widgetManager.rootInterface === RESIZABLE_GAMEFRAME_GROUP_ID) {
+                    this.configureDesktopGameframe();
+                }
                 this.widgetTransmitProcessor?.clear();
             });
         }

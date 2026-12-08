@@ -241,10 +241,25 @@ export function registerWidgetOps(handlers) {
         if (typeof value === "string") ctx.pushString(value);
         else ctx.pushInt(value);
     });
+    handlers.set(Opcodes.IF_SETDRAGGABLE, ctx => {
+        const widget = getWidgetFromStack(ctx);
+        const [parentUid, childIndex] = ctx.takeInts(2);
+        const parent = ctx.widgetManager.getWidgetByUid(parentUid);
+        if (widget) {
+            widget.isDraggable = true;
+            widget.dragRenderArea = parent?.children?.[childIndex] ?? parent;
+        }
+    });
+    handlers.set(Opcodes.IF_SETDRAGDEADTIME, ctx => setProperty(ctx, getWidgetFromStack(ctx), "dragThreshold", ctx.popInt()));
+    handlers.set(Opcodes.IF_SETDRAGDEADZONE, ctx => setProperty(ctx, getWidgetFromStack(ctx), "dragZoneSize", ctx.popInt()));
+    handlers.set(Opcodes.IF_SETPINCH, ctx => setProperty(ctx, getWidgetFromStack(ctx), "pinch", ctx.popInt() === 1));
+    handlers.set(Opcodes.IF_SETCLICKMASK, ctx => setProperty(ctx, getWidgetFromStack(ctx), "clickMask", ctx.popInt()));
+    handlers.set(Opcodes.IF_GETTARGETMASK, ctx => ctx.pushInt((ctx.widgetManager.getWidgetFlags(getWidgetFromStack(ctx)) >>> 11) & 63));
     handlers.set(Opcodes.IF_HASSUB, ctx => ctx.pushInt(ctx.widgetManager.interfaceParents.has(ctx.popInt()) ? 1 : 0));
 
     handlers.set(Opcodes.IF_SETTEXT, ctx => setProperty(ctx, getWidgetFromStack(ctx), "text", ctx.popString()));
     handlers.set(Opcodes.IF_SETGRAPHIC, ctx => setProperty(ctx, getWidgetFromStack(ctx), "spriteId", ctx.popInt()));
+    handlers.set(Opcodes.IF_SETOUTLINE, ctx => setProperty(ctx, getWidgetFromStack(ctx), "borderType", ctx.popInt()));
     handlers.set(Opcodes.IF_SETTRANS, ctx => {
         const widget = getWidgetFromStack(ctx);
         const transparency = ctx.popInt();
@@ -268,16 +283,18 @@ export function registerWidgetOps(handlers) {
         }
     });
 
-    handlers.set(Opcodes.CC_SETOBJECT, (ctx, intOp) => {
+    const setObject = (ctx, intOp, itemQuantityMode) => {
         const [itemId, amount] = ctx.takeInts(2);
         const widget = getTargetWidget(ctx, intOp);
         if (widget) {
-            Object.assign(widget, {itemId, itemQuantity: amount, itemAmount: amount, itemQuantityMode: 2});
+            Object.assign(widget, {itemId, itemQuantity: amount, itemAmount: amount, itemQuantityMode});
             const obj = ctx.context.objTypeLoader?.load(itemId);
             if (obj) initializeWidgetItemModel(widget, obj);
             ctx.widgetManager.invalidateWidgetRender(widget);
         }
-    });
+    };
+    handlers.set(Opcodes.CC_SETOBJECT, (ctx, intOp) => setObject(ctx, intOp, 2));
+    handlers.set(Opcodes.CC_SETOBJECT_NONUM, (ctx, intOp) => setObject(ctx, intOp, 0));
 
     for (const [opcode, property] of [
         [Opcodes.CC_SETOUTLINE, "borderType"],

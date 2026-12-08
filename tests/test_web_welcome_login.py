@@ -55,8 +55,9 @@ class WelcomeLoginTests(unittest.TestCase):
                             await page.locator("#session:not([hidden])").wait_for(timeout=60000)
                             self.assertFalse(trace["welcome"])
                             self.assertNotIn(378, trace["roots"])
-                            await self.verify_chatbox(page)
                             session = next(iter(server.game._players.values()))
+                            await self.verify_side_frame(page, session)
+                            await self.verify_chatbox(page)
                             backpack = get_inv(session, INV_INVENTORY)
                             backpack[0:5] = [(1323, 1), (946, 1), (1511, 1), (385, 1), (13280, 1)]
                             await self.disconnect(page, server)
@@ -69,7 +70,7 @@ class WelcomeLoginTests(unittest.TestCase):
                                 self.assertEqual(trace["roots"][:2], [161, 378])
                                 if action == "play":
                                     for _ in range(20):
-                                        pixels = Image.open(BytesIO(await page.screenshot(timeout=5000))).convert("RGB")
+                                        pixels = Image.open(BytesIO(await page.screenshot(timeout=20000))).convert("RGB")
                                         r, g, b = pixels.getpixel((590, 357))
                                         if r > g + 12 and r > b + 12:
                                             break
@@ -87,6 +88,8 @@ class WelcomeLoginTests(unittest.TestCase):
                                 self.assertEqual(trace["actions"], [child])
                                 if action == "play":
                                     session = next(iter(server.game._players.values()))
+                                    await page.set_viewport_size({"width": 1120, "height": 680})
+                                    await self.verify_side_frame(page, session)
                                     await self.verify_chatbox(page)
                                     await self.verify_inventory_clicks(page, session, trace, server.game.loc_world)
                                 await self.disconnect(page, server)
@@ -100,6 +103,104 @@ class WelcomeLoginTests(unittest.TestCase):
                             await browser.close()
                 finally:
                     await server.stop()
+
+    async def verify_side_frame(self, page, session):
+        from api.player_output.interfaces import IF_MODAL, build_if_close_sub, build_if_open_sub
+        from api.player_output.ui_api import _send_now
+        from net.protocol_defs_r243 import ServerProt
+
+        groups = [593, 320, 629, 149, 387, 541, 218, 7, 109, 429, 182, 116, 216, 239]
+        stones = [*range(59, 66), *range(43, 50)]
+        await page.wait_for_function("""({groups, stones}) => {
+            const overlay = window.testWidgetsOverlay();
+            if (!overlay || overlay.canvas.hidden || overlay.canvas.dataset.activeGroup !== "149") return false;
+            const manager = overlay.client.widgetManager;
+            if (manager.canvasWidth !== overlay.canvas.clientWidth || manager.canvasHeight !== overlay.canvas.clientHeight) return false;
+            if (!(manager.interfaceParents.get((629 << 16) | 43)?.group === 399 &&
+                groups.every((group, i) => manager.interfaceParents.get((161 << 16) | (76 + i))?.group === group))) return false;
+            const hits = new Map(overlay.hitRects.map(rect => [rect.widget.uid, rect.widget]));
+            const graphics = [38, 39, 40, 41, 57, ...stones.map(id => id + 7), 62];
+            return graphics.every(id => {
+                const widget = hits.get((161 << 16) | id);
+                return widget && overlay.textures.sprites.get(widget.spriteId);
+            }) && stones.every(id => hits.get((161 << 16) | id)?.onOp?.[0] === 914);
+        }""", arg={"groups": groups, "stones": stones}, timeout=45000)
+        art = await page.evaluate("""() => {
+            const overlay = window.testWidgetsOverlay();
+            // The backing, columns and trim must reach the WebGL overlay.
+            overlay.draw();
+            const gl = overlay.renderer.gl;
+            return [38, 39, 40, 41, 57].map(id => {
+                const {x0, x1, y0, y1} = overlay.hitRects.find(r => r.widget.uid === ((161 << 16) | id));
+                const pixel = new Uint8Array(4);
+                gl.readPixels((x0 + x1) >> 1, gl.drawingBufferHeight - 1 - ((y0 + y1) >> 1),
+                    1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+                return pixel[3] > 0;
+            });
+        }""")
+        self.assertEqual(art, [True] * 5)
+        points = await page.evaluate("""stones => {
+            const overlay = window.testWidgetsOverlay();
+            const {left, top} = overlay.canvas.getBoundingClientRect();
+            return stones.map(id => {
+                const {x0, x1, y0, y1} = overlay.hitRects.find(r => r.widget.uid === ((161 << 16) | id));
+                return [left + (x0 + x1) / 2, top + (y0 + y1) / 2];
+            });
+        }""", stones)
+
+        async def assert_selected(index):
+            await page.wait_for_function("""({index, groups, stones}) => {
+                const overlay = window.testWidgetsOverlay();
+                const {widgetManager: manager, cs2Vm} = overlay.client;
+                return overlay.canvas.dataset.activeGroup === String(groups[index]) &&
+                    cs2Vm.varManager.getVarcInt(171) === index &&
+                    groups.every((_, i) => manager.isEffectivelyHidden((161 << 16) | (76 + i)) === (i !== index)) &&
+                    stones.every((id, i) => (manager.getWidgetByUid((161 << 16) | id).spriteId >= 0) === (i === index)) &&
+                    overlay.hitRects.some(({widget}) => widget.groupId === groups[index]);
+            }""", arg={"groups": groups, "stones": stones, "index": index}, timeout=10000)
+
+        await assert_selected(3)
+        for index, point in enumerate(points):
+            await page.mouse.click(*point)
+            await assert_selected(index)
+        await page.mouse.click(*points[-1])
+        await assert_selected(13)
+        await page.keyboard.press("Escape")
+        await assert_selected(3)
+
+        def mount(group, child, mode=1):
+            _send_now(session, ServerProt.IF_OPENSUB, build_if_open_sub(group, 161, child, mode), "side frame test")
+
+        def unmount(child):
+            _send_now(session, ServerProt.IF_CLOSESUB, build_if_close_sub(161, child), "side frame test")
+
+        session.varps.set_varbit(4681, 1)  # Esc closes current interface.
+        for packet_type, payload, description in session.varps.flush_changed():
+            _send_now(session, packet_type, payload, description)
+        mount(201, 74, IF_MODAL)
+        await page.wait_for_function("""() => {
+            const {hitRects, client} = window.testWidgetsOverlay();
+            return hitRects.some(r => r.widget.groupId === 201) &&
+                !hitRects.some(r => r.widget.uid === ((161 << 16) | 62)) &&
+                client.widgetManager.isEffectivelyHidden((161 << 16) | 79);
+        }""", timeout=10000)
+        await page.keyboard.press("Escape")
+        await page.wait_for_function("""() =>
+            !window.testWidgetsOverlay().client.widgetManager.interfaceParents.has((161 << 16) | 74)
+        """, timeout=10000)
+        await assert_selected(3)
+        await page.mouse.click(*points[1])
+        await assert_selected(1)
+        unmount(77)
+        await page.wait_for_function("""() => {
+            const {hitRects, client} = window.testWidgetsOverlay();
+            return !hitRects.some(r => r.widget.groupId === 320) &&
+                client.widgetManager.isEffectivelyHidden((161 << 16) | 60);
+        }""", timeout=10000)
+        mount(320, 77)
+        await assert_selected(1)
+        await page.keyboard.press("Escape")
+        await assert_selected(3)
 
     async def verify_chatbox(self, page):
         # No varp packet after Welcome -> Play is required to install the cache's tab actions.

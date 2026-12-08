@@ -16,6 +16,7 @@ export class WidgetManager {
         this.interfaceParents = new Map();
         this.groups = new Map();
         this.lookupGroups = new Map();
+        this.textMacros = new Map();
         this.widgetFlagsOverrides = new Map();
         this.nextDynamicId = 0xffff;
         this.layoutDirty = false;
@@ -59,11 +60,14 @@ export class WidgetManager {
         const target = this.getWidgetByUid(targetUid);
         if (!target) return;
         // An IF_ lookup and the eventual open use the same decoded widgets, as in TSPS.
-        const lookup = this.lookupGroups.get(groupId);
+        const existing = this.interfaceParents.get(targetUid);
+        const retained = existing?.group === groupId && this.groups.get(groupId);
+        const lookup = retained || this.lookupGroups.get(groupId);
         const instance = lookup ?? await this.loadGroupInstance(groupId, runOnLoad);
         const scripts = lookup && runOnLoad ? await this.prepareOnLoad?.(lookup.widgets) : instance?.scripts;
         if (this.rootRequest !== rootRequest || !instance) return;
-        this.closeSubInterface(targetUid);
+        await this.closeSubInterface(targetUid, !retained);
+        if (this.rootRequest !== rootRequest) return;
         this.lookupGroups.delete(groupId);
         instance.scripts = scripts;
         this.groups.set(groupId, instance);
@@ -74,19 +78,51 @@ export class WidgetManager {
             for (const widget of this.getAllGroupRoots(groupId)) this.triggerOnLoad(widget);
         }
         this.layoutRoot();
+        await this.triggerOnResize(instance);
+        if (this.rootRequest !== rootRequest) return;
+        await this.triggerOnSubChange();
+        if (this.rootRequest !== rootRequest) return;
         this.invalidateWidgetRender();
         return instance;
     }
 
-    closeSubInterface(uid) {
+    async closeSubInterface(uid, unload = true) {
         const parent = this.interfaceParents.get(uid);
         if (!parent) return;
-        this.groups.delete(parent.group);
+        const request = this.rootRequest;
+        for (const target of [...this.interfaceParents.keys()]) {
+            if (target >>> 16 === parent.group) await this.closeSubInterface(target);
+            if (request !== this.rootRequest) return;
+        }
+        if (unload) this.groups.delete(parent.group);
         this.interfaceParents.delete(uid);
         for (const key of this.widgetFlagsOverrides.keys()) {
             if (Number(key.split(":", 1)[0]) >>> 16 === parent.group) this.widgetFlagsOverrides.delete(key);
         }
         this.invalidateWidgetRender();
+        await this.triggerOnSubChange();
+    }
+
+    async triggerOnSubChange() {
+        const root = this.root;
+        for (const group of this.groups.values()) {
+            if (this.root !== root) return;
+            await this.onSubChangeListener?.(group);
+        }
+        this.ensureLayout();
+    }
+
+    async triggerOnResize(group) {
+        if (!group) return;
+        await this.onResizeListener?.(group);
+        this.ensureLayout();
+    }
+
+    isDescendantOf(widget, ancestorUid) {
+        for (let node = widget; node; node = this.getWidgetByUid(node.parentUid)) {
+            if (node.uid === ancestorUid) return true;
+        }
+        return false;
     }
 
     getWidgetByUid(uid) {
@@ -168,7 +204,7 @@ export class WidgetManager {
         if (!parent || childIndex < 0 || childIndex > 0xffff) {
             throw new Error("Invalid dynamic widget");
         }
-        const widgets = this.groups.get(parent.groupId).widgets;
+        const widgets = (this.groups.get(parent.groupId) ?? this.lookupGroups.get(parent.groupId)).widgets;
         let uid;
         do {
             if (this.nextDynamicId < 0) throw new Error("Dynamic widget IDs exhausted");
@@ -196,7 +232,7 @@ export class WidgetManager {
         for (const child of widget.children ?? []) {
             if (child) this.unregisterWidgetTree(child);
         }
-        this.groups.get(widget.groupId).widgets.delete(widget.uid);
+        (this.groups.get(widget.groupId) ?? this.lookupGroups.get(widget.groupId)).widgets.delete(widget.uid);
     }
 
     deleteAllChildren(widget) {

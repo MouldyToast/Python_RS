@@ -51,6 +51,118 @@ export function registerClientOps(handlers) {
         const skillId = ctx.popInt();
         ctx.pushInt(ctx.context.getStat?.(skillId)?.baseLevel ?? 1);
     });
+    handlers.set(Opcodes.IF_CLOSE, ctx => ctx.context.closeModal?.());
+    handlers.set(Opcodes.STAT_XP, ctx => ctx.pushInt(ctx.context.getStat?.(ctx.popInt())?.xp ?? 0));
+    handlers.set(Opcodes.MAP_WORLD, ctx => ctx.pushInt(301));
+    handlers.set(Opcodes.RUNENERGY_VISIBLE, ctx => ctx.pushInt(Math.floor((ctx.context.getRunEnergy?.() ?? 10000) / 100)));
+    handlers.set(Opcodes.VIEWPORT_GETEFFECTIVESIZE, ctx => {
+        // The world uses the full canvas in the resizable layout.
+        ctx.pushInt(ctx.canvasWidth);
+        ctx.pushInt(ctx.canvasHeight);
+    });
+    handlers.set(Opcodes.VIEWPORT_CLAMPFOV, ctx => {
+        ctx.viewportClampFov = ctx.takeInts(4);
+    });
+    handlers.set(Opcodes.VIEWPORT_SETFOV, ctx => {
+        ctx.viewportFov = ctx.takeInts(2);
+    });
+    handlers.set(Opcodes.VIEWPORT_GETFOV, ctx => {
+        const [near, far] = ctx.viewportFov ?? [256, 256];
+        ctx.pushInt(near);
+        ctx.pushInt(far);
+    });
+    for (const [opcode, key] of [
+        [Opcodes.SETSHOWMOUSEOVERTEXT, "showMouseOverText"],
+        [Opcodes.SETSHOWMOUSECROSS, "showMouseCross"],
+        [Opcodes.SETSHOWLOADINGMESSAGES, "showLoadingMessages"],
+        [Opcodes.SETFEEDBACKSHOWPOPUPTEXT, "feedbackShowPopupText"],
+        [Opcodes.MINIMAP_SETZOOMABLE, "minimapZoomable"],
+        [Opcodes.MOUSECAM, "mouseCam"],
+        [Opcodes.RENDERSELF, "renderSelf"],
+        [Opcodes.SETFOLLOWEROPSLOWPRIORITY, "followerOpsLowPriority"],
+    ]) handlers.set(opcode, ctx => { ctx[key] = ctx.popInt() === 1; });
+    handlers.set(Opcodes.SETFEEDBACKSPRITE, ctx => {
+        const [, ripple] = ctx.takeInts(2);
+        ctx.feedbackShowRipple = ripple === 1;
+    });
+    handlers.set(Opcodes.CAM_SETFOLLOWHEIGHT, ctx => {
+        ctx.cameraFollowHeight = Math.max(0, ctx.popInt());
+    });
+    // The desktop sidebar lives outside the canvas, as in TSPS.
+    handlers.set(Opcodes.SIDEBAR_SETWIDTH, ctx => ctx.takeInts(2));
+    handlers.set(Opcodes.SIDEBAR_CLEARWIDTH, ctx => ctx.popInt());
+    // Like TSPS, enhanced client menu slots are separate from the native menu.
+    handlers.set(Opcodes.CLIENTOP_PLAYER_DEL, ctx => ctx.popInt());
+    handlers.set(Opcodes.CLIENTOP_TILE_SET, ctx => { ctx.takeInts(2); ctx.popString(); });
+    handlers.set(Opcodes.CLIENTOP_TILE_DEL, ctx => ctx.popInt());
+    // Enhanced highlighting settings can be initialized before the scene has highlight consumers.
+    for (const [opcode, kind] of [
+        [Opcodes.HIGHLIGHT_NPC_SETUP, "npc"],
+        [Opcodes.HIGHLIGHT_NPCTYPE_SETUP, "npcType"],
+        [Opcodes.HIGHLIGHT_LOC_SETUP, "loc"],
+        [Opcodes.HIGHLIGHT_LOCTYPE_SETUP, "locType"],
+        [Opcodes.HIGHLIGHT_OBJ_SETUP, "obj"],
+        [Opcodes.HIGHLIGHT_OBJTYPE_SETUP, "objType"],
+        [Opcodes.HIGHLIGHT_PLAYER_SETUP, "player"],
+    ]) handlers.set(opcode, ctx => {
+        const settings = ctx.takeInts(5);
+        ctx.context.modelHighlights?.[kind]?.configure(...settings);
+    });
+    for (const [kind, on, clear] of [
+        ["npcType", Opcodes.HIGHLIGHT_NPCTYPE_ON, Opcodes.HIGHLIGHT_NPCTYPE_CLEAR],
+        ["locType", Opcodes.HIGHLIGHT_LOCTYPE_ON, Opcodes.HIGHLIGHT_LOCTYPE_CLEAR],
+    ]) {
+        handlers.set(on, ctx => {
+            const [id, slot] = ctx.takeInts(2);
+            ctx.context.modelHighlights?.[kind]?.set(slot, id, 0, true);
+        });
+        handlers.set(clear, ctx => {
+            const slot = ctx.popInt();
+            ctx.context.modelHighlights?.[kind]?.clear(slot);
+        });
+    }
+    handlers.set(Opcodes.HIGHLIGHT_OBJTYPE_ON, ctx => ctx.takeInts(2));
+    handlers.set(Opcodes.HIGHLIGHT_OBJTYPE_OFF, ctx => ctx.takeInts(2));
+    handlers.set(Opcodes.HIGHLIGHT_OBJTYPE_GET, ctx => {
+        ctx.takeInts(2);
+        ctx.pushInt(0);
+    });
+    handlers.set(Opcodes.HIGHLIGHT_TILE_CLEAR, ctx => {
+        const slot = ctx.popInt();
+        ctx.context.clearTileHighlights?.(slot);
+    });
+    handlers.set(Opcodes.HIGHLIGHT_TILE_SETUP, ctx => {
+        const [slot, color, thickness, alphaPercent, flags] = ctx.takeInts(5);
+        ctx.context.configureTileHighlight?.(slot, color >= 0 ? color : undefined, thickness, alphaPercent, flags);
+    });
+    handlers.set(Opcodes.CLIENT_VERSION, ctx => {
+        ctx.pushInt(243);
+        ctx.pushInt(0);
+    });
+    handlers.set(Opcodes.MINIMAP_GETZOOM, ctx => ctx.pushInt(ctx.minimapZoom ?? 0));
+    handlers.set(Opcodes.MINIMAP_SETZOOM, ctx => { ctx.minimapZoom = ctx.popInt(); });
+    handlers.set(Opcodes.IDLETIMER_GET, ctx => ctx.pushInt(ctx.context.getIdleTimerRemainingMs?.() ?? 0x7fffffff));
+    handlers.set(Opcodes.TRANSLATIONS_SET, ctx => {
+        const text = ctx.popString(), key = ctx.popString();
+        ctx.widgetManager.textMacros.set(key, text);
+        ctx.widgetManager.invalidateWidgetRender();
+    });
+    handlers.set(Opcodes.TRANSLATIONS_CLEAR, ctx => {
+        ctx.widgetManager.textMacros.clear();
+        ctx.widgetManager.invalidateWidgetRender();
+    });
+    handlers.set(Opcodes.GAMEOPTION_SET, ctx => {
+        const [id, value] = ctx.takeInts(2);
+        (ctx.gameOptions ??= new Map()).set(id, value);
+    });
+    handlers.set(Opcodes.DEVICEOPTION_SET, ctx => {
+        const [id, value] = ctx.takeInts(2);
+        (ctx.deviceOptions ??= new Map()).set(id, value);
+    });
+    handlers.set(Opcodes.DEVICEOPTION_GET, ctx => {
+        const id = ctx.popInt();
+        ctx.pushInt(ctx.deviceOptions?.get(id) ?? 0);
+    });
     handlers.set(Opcodes.STAFFMODLEVEL, ctx => ctx.pushInt(0));
     handlers.set(Opcodes.MOBILE_KEYBOARDHIDE, ctx => ctx.context.hideMobileKeyboard?.());
     handlers.set(Opcodes.MAP_MEMBERS, ctx => ctx.pushInt(ctx.context.membersWorld === false ? 0 : 1));

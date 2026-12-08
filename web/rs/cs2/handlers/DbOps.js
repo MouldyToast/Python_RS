@@ -29,6 +29,20 @@ export function registerDbOps(handlers) {
         ctx.pushInt(ctx.dbRows.length);
     });
     handlers.set(Opcodes.DB_FINDNEXT, ctx => ctx.pushInt(ctx.dbRows?.[ctx.dbIndex++] ?? -1));
+    handlers.set(Opcodes.DB_FINDALL_WITH_COUNT, ctx => {
+        const table = ctx.popInt();
+        ctx.dbRows = [...(ctx.context.dbRepository.getRows(table)?.keys() ?? [])];
+        ctx.dbIndex = 0;
+        ctx.pushInt(ctx.dbRows.length);
+    });
+    handlers.set(Opcodes.DB_GETROW, ctx => {
+        const index = ctx.popInt();
+        ctx.pushInt(ctx.dbRows?.[index] ?? -1);
+    });
+    handlers.set(Opcodes.DB_GETROWTABLE, ctx => {
+        const row = ctx.popInt();
+        ctx.pushInt(ctx.context.dbRepository.rowsById.get(row)?.tableId ?? -1);
+    });
     handlers.set(Opcodes.DB_GETFIELDCOUNT, ctx => {
         const field = ctx.popInt(), row = ctx.popInt();
         const column = ctx.context.dbRepository.getColumn(tableOf(field), columnOf(field), row);

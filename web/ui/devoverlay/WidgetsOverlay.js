@@ -2,16 +2,9 @@
 import { renderWidgetTreeGL } from "../../widgets/gl/widgetsGl/renderWidgetTree.js";
 import { CHATBOX_GROUP_ID, CHATBOX_INPUT_UID, CHATBOX_PANE, PM_CHAT_PANE } from "../../widgets/gl/chatbox.js";
 import { drawWidgetMenu } from "../../widgets/gl/choose-option.js";
-import { COMBAT_OPTIONS_PANE, COMBAT_OPTIONS_STONE, INVENTORY_PANE, INVENTORY_STONE, MOUSEOVER_COMPONENT, WELCOME_SCREEN_GROUP_ID } from "../../game/OsrsClient.js";
+import { MOUSEOVER_COMPONENT, SIDE_MENU_UID, WELCOME_SCREEN_GROUP_ID } from "../../game/OsrsClient.js";
 
-// Cache 2777 toplevel_osrs_stretch:side_background.
-const SIDE_BACKGROUND = (161 << 16) | 38;
-const COMBAT_OPTIONS_ICON = (161 << 16) | 66;
-const INVENTORY_ICON = (161 << 16) | 69;
-const SIDE_TABS = [
-    [COMBAT_OPTIONS_PANE, COMBAT_OPTIONS_STONE, COMBAT_OPTIONS_ICON],
-    [INVENTORY_PANE, INVENTORY_STONE, INVENTORY_ICON],
-];
+const SIDE_PANELS = (161 << 16) | 75;
 
 export class WidgetsOverlay {
     constructor(canvas, renderCanvas, renderer, textures, models, client) {
@@ -66,47 +59,31 @@ export class WidgetsOverlay {
         } else {
 
             const paths = [];
-            const draw = (uid, pointerRegion) => {
+            const draw = (uid, drag) => {
                 const widget = manager.getWidgetByUid(uid);
                 if (!widget || manager.isEffectivelyHidden(uid)) return;
-                const origin = manager.getWidgetOffset(widget);
-                const drag = manager.interfaceParents.get(uid)?.group === this.drag?.widget.groupId && this.drag &&
-                    manager.getWidgetByUid(this.drag.widget.uid) === this.drag.widget &&
-                    !manager.isEffectivelyHidden(this.drag.widget.uid) ? this.drag : undefined;
-                renderWidgetTreeGL(this.renderer, widget, {...options, origin, drag});
-                if (pointerRegion) {
-                    const x = origin.x + widget.x, y = origin.y + widget.y;
-                    paths.push(`M${x} ${y}h${widget.width}v${widget.height}h-${widget.width}z`);
-                }
+                renderWidgetTreeGL(this.renderer, widget, {...options, origin: manager.getWidgetOffset(widget), drag});
             };
-            const tabs = SIDE_TABS.filter(([pane]) => manager.interfaceParents.has(pane));
-            if (manager.interfaceParents.has(INVENTORY_PANE)) this.textures.getFont(496);
-            const active = tabs.find(([pane]) => !manager.isEffectivelyHidden(pane));
+            const drag = this.drag && manager.getWidgetByUid(this.drag.widget.uid) === this.drag.widget &&
+                !manager.isEffectivelyHidden(this.drag.widget.uid) ? this.drag : undefined;
+            const activePane = manager.getStaticChildrenByParentUid(SIDE_PANELS).find(widget =>
+                manager.interfaceParents.has(widget.uid) && !manager.isEffectivelyHidden(widget.uid));
+            const activeGroup = manager.interfaceParents.get(activePane?.uid)?.group;
             delete this.canvas.dataset.activeGroup;
             delete this.canvas.dataset.mountedGroup;
-            if (tabs.length) {
-                const [pane] = active ?? tabs[0];
-                const group = String(manager.interfaceParents.get(pane).group);
-                this.canvas.dataset.mountedGroup = group;
-                if (active) draw(SIDE_BACKGROUND, true);
-                for (const [, stone, icon] of tabs) {
-                    draw(stone, true);
-                    draw(icon, false);
-                }
-                if (active) {
-                    draw(pane, false);
-                    this.canvas.dataset.activeGroup = group;
-                }
+            if (activeGroup !== undefined) {
+                this.canvas.dataset.activeGroup = this.canvas.dataset.mountedGroup = String(activeGroup);
             }
-            draw(CHATBOX_PANE, false);
-            draw(PM_CHAT_PANE, false);
-            for (const {widget, x0, y0, x1, y1} of hitRects) {
-                // TSPS only lets the transparent message area pass clicks through to the world.
-                if (widget.groupId === CHATBOX_GROUP_ID &&
-                    (widget.noClickThrough || widget.isScrollBar || widget.uid === CHATBOX_INPUT_UID)) {
-                    const w = x1 - x0, h = y1 - y0;
-                    paths.push(`M${x0} ${y0}h${w}v${h}h-${w}z`);
-                }
+            this.textures.getFont(496);
+            draw(SIDE_MENU_UID, drag);
+            const sideRectCount = hitRects.length;
+            draw(CHATBOX_PANE);
+            draw(PM_CHAT_PANE);
+            for (const [index, {widget, x0, y0, x1, y1}] of hitRects.entries()) {
+                const capturesSide = index < sideRectCount && (widget.noClickThrough || widget.onOp || widget.onClick);
+                const capturesChat = widget.groupId === CHATBOX_GROUP_ID &&
+                    (widget.noClickThrough || widget.isScrollBar || widget.uid === CHATBOX_INPUT_UID);
+                if (capturesSide || capturesChat) paths.push(`M${x0} ${y0}h${x1 - x0}v${y1 - y0}h${x0 - x1}z`);
             }
             if (this.client.widgetPointer && !this.menu) draw(MOUSEOVER_COMPONENT, false);
             if (this.menu) {

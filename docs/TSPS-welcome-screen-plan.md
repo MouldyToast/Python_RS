@@ -19,6 +19,7 @@ Use revision 243 and cache 2777. The pinned reference is [TSPS 50f1ef12f](https:
 | `IF_SETEVENTS_V2` (46) | `build_if_set_events_v2` writes `p4_alt2(events1)`, `p2_alt2(start)`, little-endian component ID, `p2_alt1(end)`, and little-endian events2. Resolve first-op permission using `IfEvent` and the native client mask split. |
 | `RUNCLIENTSCRIPT` (86) | Use the revision-243 `run_client_script` API and decode its descriptor and arguments at the browser boundary. Banner script 1207 has four int arguments and one object argument in cache 2777. |
 | `IF_BUTTONX` (36) | `decode_if_buttonx` reads big-endian packed component ID, two unsigned shorts (65535 for absent sub or object), and an unsigned op byte. TSPS's outgoing button-op IDs require adaptation at this boundary. |
+| `CLOSE_MODAL` (7) | The browser sends the empty native packet when Escape closes a modal. `player_input_process.py` routes it to `if_close`, which emits the native `IF_CLOSESUB` packets. |
 | `VARP_SMALL` (83), `VARP_LARGE` (90), `VARP_RESET` (73) | `PlayerVarps.flush` writes `p1_alt1(value) + p2_alt3(id)` or `p4_alt3(value) + p2_alt2(id)`. The empty reset packet clears varp storage without firing listeners. |
 
 ### Cache inputs for the VM and overlay
@@ -43,7 +44,7 @@ The widget port covers the IF3 draw types used by the welcome group. Widget mode
 
 The resizable root 161 also mounts Combat Options (group 593) at component 76 when the gameframe opens. The port follows TSPS `WidgetManager.openSubInterface`, `WidgetTransmitProcessor` and `WidgetActionRouter`. Cache scripts 7592, 7593 and 7603 read worn inventory 94 and DB table 78 to determine the weapon name, stance labels and icons. Stance and auto-retaliate operations use the existing revision-243 `IF_BUTTONX` path. `tests/test_web_combat_options.py` verifies the mount, unarmed and equipped styles, live inventory and varp updates, and close with cache 2777.
 
-For root 161, Combat Options uses cache stone 161:59 and icon 161:66. The current two-stone initializer mirrors script 901's button binding for Combat Options using name enum 1141. Scripts 912 and 914 use display enum 1130 to enable and select the tab. As in TSPS `OsrsClient.switchToTab`, Escape selects Inventory, and clicking the selected Combat Options tab again keeps it open in this layout. Reopening the pane processes inventory and varp changes received while it was hidden.
+For root 161, Combat Options uses cache stone 161:59 and icon 161:66. The shared root lifecycle binds this control along with the other thirteen stones. Escape selects Inventory, and clicking the selected Combat Options tab again keeps it open in this layout. Reopening the pane processes inventory and varp changes received while it was hidden.
 
 Combat level follows the TSPS `OsrsClient` skill subscription. Revision-243 stat updates carry XP and current level. The client derives base levels from XP, calculates combat level, and writes varc 52 and varbit 13027. Cache script 7593 updates component 593:4 on the wilderness-statistics varp transmit.
 
@@ -71,31 +72,31 @@ Ordinary animated scenery uses the installed loc animation tracked at its origin
 
 Instance scenery targets use the rebuilt map's destination placement, as in TSPS `WebGLMapSquare.getRenderBaseTileX/Y` and `SceneRaycaster`. The instance loader supplies the rotated destination placements to the square's shared loc index. The raycaster uses the installed instance animation state with the same legacy-frame and skeletal-frame-zero rules, and sends the destination coordinates through the existing `OPLOCT_V2` path. Cache 2777 coverage uses a rotated Flower (1187) and Fireplace (24970) in a server-allocated instance. Coverage follows the instance renderer's existing subset of static and animated loc models.
 
-## Open handover for the stone tabs and outer gameframe
+## Stock resizable side frame and tab handover
 
-**First milestone.** Show the complete stock resizable side frame with both rows of stones and icons. Each visible stone should select its real cache-backed pane through the shared widget path. Once the full frame works, finish the tabs one at a time. Use revision 243, cache 2777 and TSPS commit `50f1ef12fb128611b8d75fec26337095021cef22`. The current baseline is `a471715` on `rev243_WebGL`.
+Use revision 243, cache 2777 and [TSPS 50f1ef12f](https://github.com/RSPSApp/tsps/tree/50f1ef12fb128611b8d75fec26337095021cef22). Root 161 now runs the cache's complete side-frame lifecycle and renders the stock two-row side panel. The native packet order and the default group for each tab are documented below.
 
-Python_RS already sends the native top-level side mounts from `api/config/gameframe_loader.py` through `engine/process/player_login_process.py`. The browser accepts Combat Options and its autocast replacement plus Inventory in `OsrsClient.handleWidgetPayload`. `initializeSideButtons` supplies script 901's button bindings for only those two stones. `WidgetsOverlay.SIDE_TABS` draws only their stones and icons, the selected pane and backing 161:38. The outer columns, top and bottom trim, and other stones are in cache group 161. Cache 2777 contains every configured native side group and the frame sprites 897 and 1173–1176.
+| Path | Pinned TSPS caller and consumer | Python_RS revision-243 path |
+| --- | --- | --- |
+| Login and Welcome | `NetworkBuilder` and `WelcomeScreen.plugin.js` call `encodeGameframeBootstrap`. It sends the root, parent mounts, nested Journal and Chat Channel mounts, flags, then 876. | `player_login_process.py` sends the native gameframe mounts, grants, login plugin packets and scripts. `welcome_screen.play` replays the tracked mounts and grants while keeping the initialized native varps. `ServerBinaryDecoder` queues the existing root, open, close, flags and script packets through `inboundUi` and `OsrsClient`. |
+| Lifecycle | `OsrsClient.mountSubInterface` calls `WidgetManager.openSubInterface`: mount and lay out, run onLoad, lay out again, run resize and subchange, then initial var transmit. | The matching modules process root 161 onLoad 901 and its listeners. The root callback 903 calls 908 and 912 on both open and close, using `IF_HASSUB` to enable stones and icons. A lookup group promotes into the native mount, a same-group reopen retains widgets, and closing a parent recursively closes nested mounts. |
+| Rendering | `WidgetsOverlay` draws widget roots through `renderWidgetTreeGL`, visiting static children, dynamic children and mounted roots in order. | The overlay draws the cache's 161:34 gameframe's 161:97 side-menu subtree, including backing 38, columns 39–40, trim 41 and 57, rows 42 and 58, and content container 73. It keeps paint independent of pointer capture. Script-set capture flags cover the frame, while the transparent chat history still draws through the separate render canvas. |
+| Selection | `WidgetActionRouter` runs onOp before checking the widget's transmit flags. `OsrsClient.switchToTab` shares the same script path with Escape. | Script 901 uses display enum 1130 and enums 1137, 1138, 1139 and 1141 for panes, stones, icons and labels. The stone's 914 → 71 → 916 path selects a single pane, changes varc 171 and applies the cache-selected sprite. Script 1213 handles the side modal. Component actions still use the native revision-243 flag mask and `IF_BUTTONX`. |
 
-### Shared setup before tab-specific work
-
-1. **Preserve the login order.** Trace TSPS `NetworkBuilder` → `encodeGameframeBootstrap` → root open → parent and nested mounts → `encodeGameframeFlags` → login script 876. Welcome Play sends the same TSPS bootstrap. Keep the existing revision-243 producers and browser packet order, including Python_RS's varp initialization. Add the missing browser consumers where needed. Trace inventory, stats, text, varps and flags from their native producers to the mounted group before implementing each tab's behavior. [TSPS bootstrap](https://github.com/RSPSApp/tsps/blob/50f1ef12fb128611b8d75fec26337095021cef22/server/src/main/typescript/elvarg/net/protocol/ClientProtocol.ts#L2795)
-2. **Run the cache root lifecycle.** Root 161's control widget at 161:0 runs `toplevel_init` (901) with display enum 1130. Use enum 1137 for panes, 1138 for stones, 1139 for icons and 1141 for operation labels. Replace the two-stone binding workaround once the traced part of 901 and its callees run through shared CS2. In TSPS `OsrsClient.mountSubInterface` calls `WidgetManager.openSubInterface`, which mounts, lays out, runs onLoad, lays out again, runs resize, and dispatches subchange. The client applies post-scripts if supplied and runs the group's initial var transmit. Use the actual subchange path on both open and close. Cache listener 903 calls proc 908 and then 912, which reads `if_hassub` to enable each stone and icon. Preserve lookup group promotion, loaded widget state where TSPS retains it, and fresh initial transmits where the reference remounts. [TSPS widget manager](https://github.com/RSPSApp/tsps/blob/50f1ef12fb128611b8d75fec26337095021cef22/client/widgets/WidgetManager.ts#L2064)
-3. **Render the stock tree.** Follow TSPS `WidgetsOverlay` → `renderWidgetTreeGL` through static children, dynamic children and mounted groups. For this milestone the target subtree is `gameframe` 161:34 → `side_menu` 161:97. Render backing 38, columns 39–40, bottom trim 41, the bottom stone row 42, top trim 57, top stone row 58, and the content container 73 with its modal and side panels. Let decoded coordinates, cache sprite fields, draw order, and script visibility control the result. Keep pointer capture separate from the render surface so transparent gaps and chat click-through continue to work. Replace the hard-coded two-tab draw list when the stock subtree is ready. [TSPS overlay](https://github.com/RSPSApp/tsps/blob/50f1ef12fb128611b8d75fec26337095021cef22/client/ui/devoverlay/WidgetsOverlay.ts#L1098)
-4. **Share selection and input.** Route stones from the shared widget hit test and action router to 914 → 71 → 916. Follow `toplevel_side_hideshow` (1213) for side modal visibility. Use cache-selected graphics and the active-tab varc to distinguish selected and unselected stones. Verify repeat clicks, Escape, missing mounts and later remounts against TSPS. Cache-only tab selection works through onOp. Pane controls that send packets still use native component grants and validation. [TSPS client mount and input](https://github.com/RSPSApp/tsps/blob/50f1ef12fb128611b8d75fec26337095021cef22/client/game/OsrsClient.ts#L1706)
+Python_RS mounts Quests (399) inside Journal shell 629 at 629:43, where TSPS opens Summary (712) by default. The Journal login plugin registers its nested mount in the native UI state so the existing Welcome replay restores it after the parent shell. Python_RS mounts group 7 directly at 161:83. TSPS uses a group 707 shell with group 7 nested at 707:7. The native direct mount is visible and leaves the shell and channel switch workflow for the tab-specific pass.
 
 ### Resizable root 161 tab map
 
-| Tab | Stone | Icon | Pane | Current native group | Open work after the shared frame |
+| Tab | Stone | Icon | Pane | Visible native group | Open tab-specific work |
 | --- | --- | --- | --- | --- | --- |
-| Combat Options | 59 | 66 | 76 | 593, autocast 201 | Preserve stance, special and autocast regression coverage |
-| Skills | 60 | 67 | 77 | 320 | Stat and XP transmits, tooltips and actions |
-| Journal | 61 | 68 | 78 | 629 | Verify nested content at 629:43 and journal tab switching |
-| Inventory | 62 | 69 | 79 | 149 | Preserve item models, drag, menus and Use regression coverage |
-| Worn Equipment | 63 | 70 | 80 | 387 | Worn slots, models and equipment operations |
+| Combat Options | 59 | 66 | 76 | 593, autocast 201 | Existing stance, special and autocast paths covered |
+| Skills | 60 | 67 | 77 | 320 | Skill tooltips and guide actions |
+| Journal | 61 | 68 | 78 | 629 + 399 | Summary and Tasks, page switching, quest detail actions |
+| Inventory | 62 | 69 | 79 | 149 | Existing item models, drag, menus and Use paths covered |
+| Worn Equipment | 63 | 70 | 80 | 387 | Equipment operations and the equipment-statistics and price-checker windows |
 | Prayer | 64 | 71 | 81 | 541 | Levels, points, prayer toggles and widget flags |
 | Magic | 65 | 72 | 82 | 218 | Spellbook selector, availability and targeting |
-| Chat Channel | 43 | 50 | 83 | 7 | Reconcile the native group with TSPS's 707 shell mounting group 7 at 707:7 |
+| Chat Channel | 43 | 50 | 83 | 7 | Shell, channel switching and live channel snapshots |
 | Account | 44 | 51 | 84 | 109 | Account data and button actions |
 | Friends | 45 | 52 | 85 | 429 | Friend and ignore snapshots, status and actions |
 | Logout | 46 | 53 | 86 | 182 | Logout action and session teardown |
@@ -103,13 +104,23 @@ Python_RS already sends the native top-level side mounts from `api/config/gamefr
 | Emotes | 48 | 55 | 88 | 216 | Unlock state, emote grid grants and action handling |
 | Music | 49 | 56 | 89 | 239 | Unlock state, track menu and playback control |
 
-The table lists child IDs on root 161. Icon frames come from the cache widget definitions. For example, Account uses `side_icons,22` and Friends uses `side_icons,8`. TSPS mounts summary 712 at Journal's 629:43 during bootstrap. Trace Python_RS's existing nested Journal producer before copying that preference. Verify group IDs and flags again before implementing either nested pane.
+The table lists child IDs on root 161. The cache supplies icon frames and active variants. Journal, Chat Channel, Prayer and Magic can also change labels and icons through the root var-transmit script.
 
-### Completion checks
+The Skills cache listener now reads XP through `STAT_XP`. A Chromium cache-2777 packet check sent Attack XP 1154 and a current level of 15 while Skills was hidden. On reopening, the two cache-generated labels showed current level 15 and base level 10.
 
-- **Frame milestone.** In Chromium through `python -m web` with cache 2777, capture the full frame at first login and after Welcome → Play. Check both icon rows, trim, backdrop and selected stone at desktop widths. Visit every mounted pane, verify a single active pane, then exercise Escape, a side modal, an unmount and a remount. Report any pane whose opening still fails or whose functionality remains pending.
-- **Per-tab milestone.** Start with the native state needed to populate the selected pane, then trace the first missing action through its TSPS widget handler and the revision-243 server handler. Cover at least one real update while the pane is hidden and check correct state when it reopens. Keep achievements, account settings, and social features with their own existing owners.
-- **Regression checks.** Run `node --test tests/test_web_widget_root.mjs` and the focused Combat Options, welcome/login and chat tests with cache 2777. Verify that the stock frame keeps Inventory actions, chat rendering and scrolling, world clicks outside UI, and the existing login transition. Update this table as each tab ships. Push verified changes to `rev243_WebGL`.
+Worn Equipment reads worn inventory 94 through `wear_updateslot`. A second Chromium check equipped item 1323 while the pane was hidden. Opening it showed the item in the weapon slot and the cache's Remove option, with `IF_SETOUTLINE` handled by the shared widget opcode module.
+
+### Shared frame verification
+
+The native login fixture ran in Chromium with cache 2777 at 1000 × 640 on first login and 1120 × 680 after Welcome → Play. Both runs painted the backing, columns and trim, loaded both rows of icon textures and clicked all 14 stones. Each click showed its mounted group, with one visible pane and one selected stone. Both runs kept Music open on a repeat click, selected Inventory on Escape, closed a side modal through native `CLOSE_MODAL`, and restored Skills after a native close and remount.
+
+The live fixture passed the Welcome Play and Escape transitions, Inventory actions after Play, and chat typing, painted history and command feedback on both logins. The focused Combat Options, Inventory, welcome CS2 and chat CS2 suites also passed. The chat checks cover scrolling and pointer pass-through to the world. The Node widget-root and world-menu checks passed.
+
+### Remaining tab work
+
+For each open tab, trace the first missing update or action through its pinned TSPS handler and the revision-243 native producer or dispatcher. Test one real state update while the pane is hidden and verify it on reopening. Keep the native login and Welcome mount order and use the shared widget path for tooltips, actions and rendering.
+
+The browser relay currently forwards the Welcome, Inventory, Combat Options and autocast widget operations. Wire the other tabs' actions through their native grants and validated dispatchers as each tab is ported. Script 876 reaches the enhanced highlighting setup, where script 6687 still calls unsupported opcode 7040. The side frame, cache selection and tab mounts use the root lifecycle independently of that enhanced feature.
 
 ### Scenery interaction parity
 
@@ -136,7 +147,7 @@ Open parity gaps for this path
 - Add actor and ground-item menu entries, spell targeting, fog and distance filtering, and specialised loc submenus and warp actions.
 
 
-Item use on NPCs, players and ground items remains open. Other tabs, root layouts and the shared tooltip display remain open.
+Item use on NPCs, players and ground items remains open. Tab-specific actions, other root layouts and the shared tooltip display remain open.
 
 Door and gathering content call `engine/game/loc_world.py:swap_loc`. The browser receives the ordered delete and add through the zone stream. In pinned TSPS, `locs.ts:scheduleLocGeometryUpdate` selects the door or scenery group, `locs2.ts:scheduleLocReload` versions the square request, and `streaming2.ts` sends the selected groups to the loader. `map.ts:loadMapData` commits them to the existing `WebGLMapSquare` through its geometry refresh methods. Ordinary Python_RS squares follow that path. A mixed batch refreshes both groups. The resident terrain and NPC resources stay installed, and unchanged scenery keeps its prepared animation buffers and playback position. Picking data is committed with the new geometry.
 

@@ -88,7 +88,11 @@ export function renderWidgetTreeGL(renderer, root, options) {
                 break;
             case 4: {
                 const font = widget.text && textures.getFont(widget.fontId);
-                if (font) drawWrappedTextGL(renderer, font, widget, x, y, width, height);
+                if (font) {
+                    const macros = manager.textMacros;
+                    const text = macros?.size ? widget.text.replace(/@([^@]+)@/g, (tag, key) => macros.get(key) ?? tag) : widget.text;
+                    drawWrappedTextGL(renderer, font, text === widget.text ? widget : {...widget, text}, x, y, width, height);
+                }
                 break;
             }
             case 5:
