@@ -10,8 +10,9 @@ export class ProjectileRenderer {
             if (!model || !active) continue;
             const { x, y, z } = projectile.getPosition();
             const { yaw, pitch } = projectile.getRotation();
-            // TSPS WebGL packs pitch in seven bits before applying pitch, then yaw.
-            const pose = { yaw: yaw * RS_TO_RADIANS, pitch: (pitch & 0x7f0) * RS_TO_RADIANS };
+            // Keep TSPS's packed pitch precision. Geometry has already flipped cache Y,
+            // so the model's pitch rotates in the opposite direction in the draw shader.
+            const pose = { yaw: yaw * RS_TO_RADIANS, pitch: -(pitch & 0x7f0) * RS_TO_RADIANS };
             const offset = [x / 128 - baseX - 32, heightOrigin - z / 128, y / 128 - baseZ - 32];
             if (model.opaqueEnd) drawPass(projectile, model, pose, offset, 0, model.opaqueEnd, 0);
             if (model.opaqueEnd < model.count) {
