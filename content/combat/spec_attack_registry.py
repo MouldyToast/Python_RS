@@ -90,7 +90,7 @@ SPEC_TYPES: dict[str, SpecType] = {
     "Eclipse": SpecType(name="Eclipse", accuracy_mult=1.5, effects=("consume_burn",), seq_id=11060, player_spotanim_id=2797, target_spotanim_id=2798),
     "Energy Drain": SpecType(name="Energy Drain", accuracy_mult=1.25, effects=("energy_drain", "stat_drain",), seq_id=1658, player_spotanim_id=341),
     "Entice": SpecType(name="Entice", effects=("team_accuracy_buff",), seq_id=12150, player_spotanim_id=3282, target_spotanim_id=3283),
-    "Eviscerate": SpecType(name="Eviscerate", accuracy_mult=1.5, effects=("true_max_hit",), seq_id=11222, player_spotanim_id=2833),
+    "Eviscerate": SpecType(name="Eviscerate", accuracy_mult=1.5, seq_id=11222, player_spotanim_id=2833),
     "Evoke": SpecType(
         name="Evoke", accuracy_mult=2.0, effects=("guaranteed_bolt_proc_on_accurate_hit",),
         seq_id=EVOKE.sequence, projectile_spotanim_id=EVOKE.projectile, attack_synth_id=EVOKE.sound,
