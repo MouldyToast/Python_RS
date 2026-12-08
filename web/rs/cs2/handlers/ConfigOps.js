@@ -2,6 +2,19 @@
 import { Opcodes } from "../Opcodes.js";
 
 export function registerConfigOps(handlers) {
+    handlers.set(Opcodes.OC_IOP, ctx => {
+        const op = ctx.popInt(), itemId = ctx.popInt();
+        ctx.pushString(ctx.context.objTypeLoader?.load(itemId)?.inventoryActions?.[op - 1] ?? "");
+    });
+    handlers.set(Opcodes.OC_ISUBOP, ctx => {
+        const sub = ctx.popInt(), op = ctx.popInt(), itemId = ctx.popInt();
+        ctx.pushString(ctx.context.objTypeLoader?.load(itemId)?.subops?.[op - 1]?.[sub - 1] ?? "");
+    });
+    handlers.set(Opcodes.OC_SHIFTCLICKIOP, ctx => {
+        const itemId = ctx.popInt();
+        const index = ctx.context.objTypeLoader?.load(itemId)?.getShiftClickIndex() ?? -1;
+        ctx.pushInt(index < 0 ? -1 : index + 1);
+    });
     handlers.set(Opcodes.OC_NAME, ctx => {
         const itemId = ctx.popInt();
         ctx.pushString(ctx.context.objTypeLoader?.load(itemId)?.name ?? "null");

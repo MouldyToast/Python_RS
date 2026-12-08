@@ -5,6 +5,7 @@ import { WidgetsOverlay } from "../../ui/devoverlay/WidgetsOverlay.js";
 import { Model2DRenderer } from "../../ui/model/Model2DRenderer.js";
 import { CacheIndex } from "../../rs/cache/CacheIndex.js";
 import { IndexModelLoader } from "../../rs/model/ModelLoader.js";
+import { ItemIconRenderer } from "../../ui/item/ItemIconRenderer.js";
 
 export function createWidgetsOverlay(host, client, manifest) {
     const canvas = document.createElement("canvas");
@@ -14,8 +15,9 @@ export function createWidgetsOverlay(host, client, manifest) {
     canvas.setAttribute("aria-label", "Game interfaces");
     const renderer = new GLRenderer(canvas);
     const redraw = () => overlay.requestRender();
-    const textures = new TextureCache(renderer, client.getSpriteCache(manifest), redraw);
     const modelLoader = new IndexModelLoader(new CacheIndex(7, manifest.indices[7]));
+    const itemIcons = new ItemIconRenderer(modelLoader, client.cs2Factory.getTextureLoader());
+    const textures = new TextureCache(renderer, client.getSpriteCache(manifest), redraw, itemIcons);
     const models = new Model2DRenderer(modelLoader, renderer, redraw);
     const overlay = new WidgetsOverlay(canvas, renderer, textures, models, client);
     host.append(canvas);

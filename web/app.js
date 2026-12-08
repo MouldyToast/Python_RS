@@ -1,4 +1,4 @@
-import { OsrsClient, COMBAT_OPTIONS_PANE, WELCOME_SCREEN_GROUP_ID } from "./game/OsrsClient.js";
+import { OsrsClient, COMBAT_OPTIONS_PANE, INVENTORY_PANE, WELCOME_SCREEN_GROUP_ID } from "./game/OsrsClient.js";
 import { WebGLOsrsRenderer } from "./render/WebGLOsrsRenderer.js";
 import { GameContainer } from "./game/GameContainer.js";
 import { GameState } from "./game/login/GameState.js";
@@ -121,8 +121,9 @@ function updateWidgetsOverlay() {
         widgetsOverlay?.requestRender();
         return;
     }
-    const hasCombatTab = osrsClient.widgetManager?.interfaceParents.has(COMBAT_OPTIONS_PANE);
-    if (worldReady && !welcomePending && hasCombatTab) getWidgetsOverlay().setVisible(true);
+    const mounts = osrsClient.widgetManager?.interfaceParents;
+    const hasSideTab = mounts?.has(COMBAT_OPTIONS_PANE) || mounts?.has(INVENTORY_PANE);
+    if (worldReady && !welcomePending && hasSideTab) getWidgetsOverlay().setVisible(true);
     else widgetsOverlay?.setVisible(false);
 }
 

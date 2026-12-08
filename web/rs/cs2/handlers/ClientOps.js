@@ -15,6 +15,19 @@ export function registerClientOps(handlers) {
         const slot = ctx.popInt(), id = ctx.popInt();
         ctx.pushInt(ctx.context.getInventory?.(id)?.[slot]?.itemId ?? -1);
     });
+    handlers.set(Opcodes.INV_GETNUM, ctx => {
+        const slot = ctx.popInt(), id = ctx.popInt();
+        ctx.pushInt(ctx.context.getInventory?.(id)?.[slot]?.count ?? 0);
+    });
+    handlers.set(Opcodes.INV_SIZE, ctx => {
+        const id = ctx.popInt();
+        ctx.pushInt(ctx.context.getInventorySize?.(id) ?? ctx.context.invTypeLoader?.load(id)?.size ?? 0);
+    });
+    handlers.set(Opcodes.KEYHELD, ctx => {
+        const key = ctx.popInt();
+        ctx.pushInt(ctx.context.isKeyHeld?.(key) ? 1 : 0);
+    });
+    handlers.set(Opcodes.GETTAPTODROP, ctx => ctx.pushInt(0));
     handlers.set(Opcodes.INV_TOTAL, ctx => {
         const itemId = ctx.popInt(), id = ctx.popInt();
         let count = 0;

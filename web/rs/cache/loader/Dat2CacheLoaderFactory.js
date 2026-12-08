@@ -13,6 +13,7 @@ import { IndexModelLoader } from "../../model/ModelLoader.js";
 import { SpriteTextureLoader } from "../../texture/SpriteTextureLoader.js";
 import { ArchiveTypeLoader } from "../../config/TypeLoader.js";
 import { DbRepository } from "../../config/db/DbRepository.js";
+import { InvType } from "../../config/invtype/InvType.js";
 import { EnumType } from "../../config/enumtype/EnumType.js";
 import { ParamType } from "../../config/paramtype/ParamType.js";
 import { StructType } from "../../config/structtype/StructType.js";
@@ -82,10 +83,11 @@ export class Dat2CacheLoaderFactory {
     }
 
     async getCs2TypeLoaders() {
-        const [enums, objects, params, varbits, structs] = await Promise.all(
-            [8, 10, 11, 14, 34].map(group => this.configIndex.getArchive(group)));
+        const [inventories, enums, objects, params, varbits, structs] = await Promise.all(
+            [5, 8, 10, 11, 14, 34].map(group => this.configIndex.getArchive(group)));
         const objectLoader = this.getObjTypeLoader();
         return {
+            invTypeLoader: new ArchiveTypeLoader(InvType, inventories),
             enumTypeLoader: new ArchiveTypeLoader(EnumType, enums),
             paramTypeLoader: new ArchiveTypeLoader(ParamType, params),
             varBitTypeLoader: new ArchiveTypeLoader(VarBitType, varbits),

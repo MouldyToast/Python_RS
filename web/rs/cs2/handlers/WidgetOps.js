@@ -226,6 +226,49 @@ export function registerWidgetOps(handlers) {
         }
     });
 
+    for (const [opcode, property] of [
+        [Opcodes.CC_SETOUTLINE, "borderType"],
+        [Opcodes.CC_SETGRAPHICSHADOW, "graphicShadow"],
+        [Opcodes.CC_SETDRAGDEADZONE, "dragZoneSize"],
+        [Opcodes.CC_SETDRAGDEADTIME, "dragThreshold"],
+    ]) {
+        handlers.set(opcode, (ctx, intOp) => setProperty(ctx, getTargetWidget(ctx, intOp), property, ctx.popInt()));
+    }
+    handlers.set(Opcodes.CC_SETTARGETPRIORITY, (ctx, intOp) => {
+        const priority = ctx.popInt();
+        if (priority === -1 || (priority >= 1 && priority <= 32)) {
+            setProperty(ctx, getTargetWidget(ctx, intOp), "targetPriority", priority === -1 ? 4 : priority - 1);
+        }
+    });
+    handlers.set(Opcodes.CC_SETOPBASE, (ctx, intOp) =>
+        setProperty(ctx, getTargetWidget(ctx, intOp), "opBase", ctx.popString()));
+    handlers.set(Opcodes.CC_SETTARGETVERB, (ctx, intOp) =>
+        setProperty(ctx, getTargetWidget(ctx, intOp), "targetVerb", ctx.popString()));
+    handlers.set(Opcodes.CC_CLEAROPS, (ctx, intOp) => {
+        const widget = getTargetWidget(ctx, intOp);
+        if (widget) {
+            widget.actions = [];
+            widget.submenuActions = null;
+            ctx.widgetManager.invalidateWidgetRender(widget);
+        }
+    });
+    handlers.set(Opcodes.CC_SETOPSUBMENU, (ctx, intOp) => {
+        const [op, sub] = ctx.takeInts(2);
+        const text = ctx.popString();
+        const widget = getTargetWidget(ctx, intOp);
+        if (!widget || op < 1 || op > 10 || sub < 1 || sub > 20) return;
+        if (!text) {
+            const entries = widget.submenuActions?.[op - 1];
+            if (entries) entries[sub - 1] = undefined;
+            return;
+        }
+        const entries = (widget.submenuActions ??= [])[op - 1] ??= [];
+        entries[sub - 1] = text;
+    });
+    handlers.set(Opcodes.CC_GETOP, (ctx, intOp) => {
+        const op = ctx.popInt();
+        ctx.pushString(getTargetWidget(ctx, intOp)?.actions?.[op - 1] ?? "");
+    });
     handlers.set(Opcodes.CC_SETOP, (ctx, intOp) => setOp(ctx, getTargetWidget(ctx, intOp)));
     handlers.set(Opcodes.IF_SETOP, ctx => setOp(ctx, getWidgetFromStack(ctx)));
 

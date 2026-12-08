@@ -53,4 +53,6 @@ Rondache uses the offhand button 593:67 in the dual-bar layout and the ordinary 
 
 Autocast uses components 593:23 and 593:28 and replaces 593 with group 201 in the same pane. Script 235 runs on load and builds the picker via script 2098, selector varp 664 and spell enum 1986. `WidgetActionRouter` forwards the dynamic spell slot on 201:1 through revision-243 `IF_BUTTONX`. The server validates the spell and restores Combat Options. Cancel uses slot 0 and preserves the previous selection, as in TSPS `Autocasting.handleWidgetAction`. The browser publishes the TSPS autocast mode (4) while varp 108 indicates an active spell. Selecting a melee stance clears the spell and restores the native stance.
 
-The Inventory panel, other tabs and root layouts, and the shared tooltip display remain open.
+The resizable gameframe also mounts Inventory (group 149) at 161:79. Cache script 6007 creates the 28 slots from the inventory definition. Scripts 6010 and 6011 update them on inventory and varp transmits. The JavaScript port of TSPS `ItemIconRenderer` renders revision-243 item models, including count variants and note overlays. The server validates the item ID and slot before forwarding the revision-243 `IF_BUTTONX` used by Wield, Drop, and other native held operations.
+
+Inventory drag and reorder, item targeting, shift-click, and submenu actions remain open, along with other tabs and root layouts and the shared tooltip display.

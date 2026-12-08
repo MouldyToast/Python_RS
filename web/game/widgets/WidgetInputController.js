@@ -2,6 +2,9 @@
 import { findWidgetAtPoint, processWidgetClickInput } from "./input/widgetClickInput.js";
 import { processWidgetShortcutInput } from "./input/widgetShortcutInput.js";
 import { WidgetActionRouter } from "./WidgetActionRouter.js";
+import { INVENTORY_GROUP_ID } from "../OsrsClient.js";
+import { getInventoryOperations } from "./input/widgetPrimaryAction.js";
+import { openWidgetMenu, widgetMenuRow } from "../../widgets/gl/choose-option.js";
 
 export class WidgetInputController {
     constructor(client, overlay, getSocket) {
@@ -10,8 +13,56 @@ export class WidgetInputController {
         const handleAction = (...args) => {
             void router.handleWidgetAction(...args).catch(error => console.warn("Widget action failed", error));
         };
-        overlay.canvas.addEventListener("click", event => processWidgetClickInput(overlay, event, manager(), handleAction));
-        overlay.canvas.addEventListener("keydown", event => processWidgetShortcutInput(manager(), event, handleAction));
+        const point = event => {
+            const bounds = overlay.canvas.getBoundingClientRect();
+            return [event.clientX - bounds.left, event.clientY - bounds.top];
+        };
+        const inventoryItem = event => findWidgetAtPoint(overlay, event, widget =>
+            widget.groupId === INVENTORY_GROUP_ID && widget.itemId >= 0 && !widget.hidden);
+        const setMenu = menu => {
+            overlay.menu = menu;
+            overlay.requestRender();
+        };
+        const openMenu = (event, widget, entries) => {
+            if (!entries.length) return;
+            const menu = openWidgetMenu(overlay.canvas, widget, entries, overlay.textures.getFont(496), ...point(event));
+            setMenu({...menu, itemId: widget.itemId});
+        };
+        overlay.canvas.addEventListener("click", event => {
+            if (overlay.menu) {
+                const menu = overlay.menu;
+                const choice = menu.entries[widgetMenuRow(menu, ...point(event))];
+                setMenu(undefined);
+                if (choice && menu.widget.itemId === menu.itemId) handleAction(menu.widget, choice.op);
+                return;
+            }
+            const item = inventoryItem(event);
+            if (item) {
+                const entries = getInventoryOperations(manager(), item);
+                const primary = entries.find(entry => !entry.lowPriority);
+                if (primary) handleAction(item, primary.op);
+                else openMenu(event, item, entries);
+                return;
+            }
+            processWidgetClickInput(overlay, event, manager(), handleAction);
+        });
+        overlay.canvas.addEventListener("contextmenu", event => {
+            const item = inventoryItem(event);
+            if (!item) return;
+            event.preventDefault();
+            openMenu(event, item, getInventoryOperations(manager(), item));
+        });
+        overlay.canvas.parentElement.addEventListener("pointerdown", event => {
+            if (overlay.menu && event.target !== overlay.canvas) setMenu(undefined);
+        }, true);
+        overlay.canvas.addEventListener("keydown", event => {
+            if (event.key === "Escape" && overlay.menu) {
+                event.stopPropagation();
+                setMenu(undefined);
+                return;
+            }
+            processWidgetShortcutInput(manager(), event, handleAction);
+        });
 
         const onHover = widget => {
             const previous = this.hovered;
@@ -25,8 +76,13 @@ export class WidgetInputController {
             }).catch(() => {});
         };
         overlay.canvas.addEventListener("pointermove", event => {
-            const bounds = overlay.canvas.getBoundingClientRect();
-            client.widgetPointer = {x: event.clientX - bounds.left, y: event.clientY - bounds.top};
+            const [x, y] = point(event);
+            client.widgetPointer = {x, y};
+            if (overlay.menu) {
+                overlay.menu.hovered = widgetMenuRow(overlay.menu, x, y);
+                overlay.requestRender();
+                return;
+            }
             onHover(findWidgetAtPoint(overlay, event,
                 widget => widget.onMouseOver || widget.onMouseRepeat || widget.onMouseLeave));
         });

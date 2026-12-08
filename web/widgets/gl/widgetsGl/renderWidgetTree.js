@@ -6,6 +6,29 @@ const intersect = (a, b) => ({
     x1: Math.min(a.x1, b.x1), y1: Math.min(a.y1, b.y1),
 });
 
+function drawItemIcon(renderer, textures, widget, objTypeLoader, x, y, width, height, alpha) {
+    const icon = textures.getItemIconById(widget, objTypeLoader);
+    if (!icon) return;
+    renderer.drawQuad(icon.texture, x, y, width, height, 0xffffff, alpha);
+    const font = icon.showQuantity && textures.getFont(494);
+    if (!font) return;
+    // TSPS item sprites use a yellow count, white thousands or green millions.
+    const count = widget.itemQuantity;
+    const [text, color] = count < 100_000 ? [String(count), 0xffff00] :
+        count < 10_000_000 ? [`${Math.floor(count / 1000)}K`, 0xffffff] :
+        [`${Math.floor(count / 1_000_000)}M`, 0x00ff80];
+    let pen = x;
+    for (const character of text) {
+        const code = character.charCodeAt(0), glyph = font.glyphs[code];
+        if (glyph?.texture) {
+            const gx = pen + glyph.x, gy = y + 9 - font.ascent + glyph.y;
+            renderer.drawQuad(glyph.texture, gx + 1, gy + 1, glyph.frameWidth, glyph.frameHeight, 1, alpha);
+            renderer.drawQuad(glyph.texture, gx, gy, glyph.frameWidth, glyph.frameHeight, color, alpha);
+        }
+        pen += font.advances[code];
+    }
+}
+
 function drawSprite(renderer, textures, widget, x, y, width, height, alpha) {
     const sprite = textures.getWidgetSpriteById(widget.spriteId ?? -1);
     if (!sprite) return;
@@ -65,7 +88,11 @@ export function renderWidgetTreeGL(renderer, root, options) {
                 break;
             }
             case 5:
-                drawSprite(renderer, textures, widget, x, y, width, height, alpha);
+                if (widget.itemId >= 0 && options.objTypeLoader) {
+                    drawItemIcon(renderer, textures, widget, options.objTypeLoader, x, y, width, height, alpha);
+                } else {
+                    drawSprite(renderer, textures, widget, x, y, width, height, alpha);
+                }
                 break;
             case 6: {
                 const itemModel = widget.itemId >= 0 ? options.objTypeLoader?.load(widget.itemId)?.model : undefined;

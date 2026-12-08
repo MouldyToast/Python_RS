@@ -11,6 +11,7 @@ from api.player_output.interfaces import (
     decode_if_button, decode_if_buttonx, decode_if_subop,
     decode_if_buttond, decode_if_buttont,
 )
+from engine.game.inv import INV_INVENTORY
 logger = logging.getLogger("rsprox.input")
 
 MAX_PACKETS_PER_CYCLE = 100
@@ -132,6 +133,13 @@ class PlayerInputProcess:
             self._handle_if_button(session, info['interface_id'], info['component_id'], 1)
         elif opcode == ClientProt.IF_BUTTONX[0]:
             info = decode_if_buttonx(payload)
+            if (info["interface_id"], info["component_id"]) == (149, 0) and info["obj"] >= 0:
+                # A preceding operation in the input queue may have changed the slot.
+                inventory = session.invs.get(INV_INVENTORY)
+                slot = info["sub"]
+                item = inventory[slot] if inventory is not None and 0 <= slot < len(inventory) else None
+                if item is None or item[0] != info["obj"]:
+                    return
             name = self.comp_names.fmt(info['interface_id'], info['component_id'])
             logger.debug(
                 f"[{session.username}] IF_BUTTONX: {name} "

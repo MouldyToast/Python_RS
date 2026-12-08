@@ -1,10 +1,16 @@
 // Widget overlay lifecycle adapted from TSPS. See web/LICENSE-cache-model-reader.
 import { renderWidgetTreeGL } from "../../widgets/gl/widgetsGl/renderWidgetTree.js";
-import { COMBAT_OPTIONS_PANE, COMBAT_OPTIONS_STONE, WELCOME_SCREEN_GROUP_ID } from "../../game/OsrsClient.js";
+import { drawWidgetMenu } from "../../widgets/gl/choose-option.js";
+import { COMBAT_OPTIONS_PANE, COMBAT_OPTIONS_STONE, INVENTORY_PANE, INVENTORY_STONE, WELCOME_SCREEN_GROUP_ID } from "../../game/OsrsClient.js";
 
 // Cache 2777 toplevel_osrs_stretch:side_background.
 const SIDE_BACKGROUND = (161 << 16) | 38;
 const COMBAT_OPTIONS_ICON = (161 << 16) | 66;
+const INVENTORY_ICON = (161 << 16) | 69;
+const SIDE_TABS = [
+    [COMBAT_OPTIONS_PANE, COMBAT_OPTIONS_STONE, COMBAT_OPTIONS_ICON],
+    [INVENTORY_PANE, INVENTORY_STONE, INVENTORY_ICON],
+];
 
 export class WidgetsOverlay {
     constructor(canvas, renderer, textures, models, client) {
@@ -22,6 +28,7 @@ export class WidgetsOverlay {
             if (focus) this.canvas.focus();
             this.requestRender();
         } else {
+            this.menu = undefined;
             cancelAnimationFrame(this.frame);
             this.frame = undefined;
             this.hitRects = [];
@@ -48,12 +55,13 @@ export class WidgetsOverlay {
         const options = {manager, textures: this.textures, models: this.models, hitRects,
             objTypeLoader: this.client.cs2Types?.objTypeLoader, clip: {x0: 0, y0: 0, x1: width, y1: height}};
         if (manager.rootInterface === WELCOME_SCREEN_GROUP_ID) {
+            this.menu = undefined;
             this.canvas.style.clipPath = "";
             delete this.canvas.dataset.mountedGroup;
             delete this.canvas.dataset.activeGroup;
             for (const root of manager.getAllGroupRoots(manager.rootInterface)) renderWidgetTreeGL(this.renderer, root, options);
         } else {
-            const mount = manager.interfaceParents.get(COMBAT_OPTIONS_PANE);
+
             const paths = [];
             const draw = (uid, pointerRegion) => {
                 const widget = manager.getWidgetByUid(uid);
@@ -65,17 +73,33 @@ export class WidgetsOverlay {
                     paths.push(`M${x} ${y}h${widget.width}v${widget.height}h-${widget.width}z`);
                 }
             };
-            if (mount) {
-                const active = !manager.isEffectivelyHidden(COMBAT_OPTIONS_PANE);
+            const tabs = SIDE_TABS.filter(([pane]) => manager.interfaceParents.has(pane));
+            if (manager.interfaceParents.has(INVENTORY_PANE)) this.textures.getFont(496);
+            const active = tabs.find(([pane]) => !manager.isEffectivelyHidden(pane));
+            delete this.canvas.dataset.activeGroup;
+            delete this.canvas.dataset.mountedGroup;
+            if (tabs.length) {
+                const [pane] = active ?? tabs[0];
+                const group = String(manager.interfaceParents.get(pane).group);
+                this.canvas.dataset.mountedGroup = group;
                 if (active) draw(SIDE_BACKGROUND, true);
-                draw(COMBAT_OPTIONS_STONE, true);
-                draw(COMBAT_OPTIONS_ICON, false);
-                this.canvas.dataset.mountedGroup = String(mount.group);
+                for (const [, stone, icon] of tabs) {
+                    draw(stone, true);
+                    draw(icon, false);
+                }
                 if (active) {
-                    draw(COMBAT_OPTIONS_PANE, false);
-                    this.canvas.dataset.activeGroup = String(mount.group);
-                } else {
-                    delete this.canvas.dataset.activeGroup;
+                    draw(pane, false);
+                    this.canvas.dataset.activeGroup = group;
+                }
+            }
+            if (this.menu) {
+                const {widget, itemId, x, y, width, height} = this.menu;
+                if (manager.getWidgetByUid(widget.uid) !== widget || manager.isEffectivelyHidden(widget.uid) ||
+                    widget.itemId !== itemId) this.menu = undefined;
+                else {
+                    paths.push(`M${x} ${y}h${width}v${height}h-${width}z`);
+                    this.renderer.clip(options.clip);
+                    drawWidgetMenu(this.renderer, this.textures, this.menu);
                 }
             }
             // Keep the unused world area interactive when only the tab button is visible.

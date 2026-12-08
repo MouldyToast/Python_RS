@@ -37,12 +37,15 @@ const spawnDirection = [6, 5, 3, 0, 1, 2, 4, 7];
 export const WELCOME_SCREEN_GROUP_ID = 378;
 export const COMBAT_OPTIONS_GROUP_ID = 593;
 export const AUTOCAST_GROUP_ID = 201;
+export const INVENTORY_GROUP_ID = 149;
 const RESIZABLE_GAMEFRAME_GROUP_ID = 161;
 export const COMBAT_OPTIONS_PANE = (RESIZABLE_GAMEFRAME_GROUP_ID << 16) | 76;
 const VARP_WILDERNESS_STATISTICS = 1105;
 const VARP_COM_MODE = 43;
 const VARP_LASTCASTSPELL = 108;
 const COM_MODE_AUTOCAST = 4;
+export const INVENTORY_PANE = (RESIZABLE_GAMEFRAME_GROUP_ID << 16) | 79;
+export const INVENTORY_STONE = (RESIZABLE_GAMEFRAME_GROUP_ID << 16) | 62;
 const DEFAULT_DISPLAY_ENUM = 1130;
 const VARC_ACTIVE_TAB = 171;
 const TAB_SWITCH_SCRIPT = 914;
@@ -93,6 +96,7 @@ export class OsrsClient {
         this.cs2Session = Symbol();
         this.widgetPacketQueue = Promise.resolve();
         this.widgetInventories = new Map();
+        this.widgetInventorySizes = new Map();
         this.widgetStats = new Map();
         this.nativeCombatMode = 0;
         this.widgetPointer = undefined;
@@ -165,6 +169,7 @@ export class OsrsClient {
             widgetManager,
             varManager: this.createVarManager(),
             getInventory: id => this.widgetInventories.get(id),
+            getInventorySize: id => this.widgetInventorySizes.get(id),
             getStat: id => this.widgetStats.get(id),
             getPlayerPosition: this.getPlayerPosition,
             getWidgetPointer: () => this.widgetPointer,
@@ -267,7 +272,8 @@ export class OsrsClient {
     }
 
     handleSidePanelHotkey(event) {
-        if (event.key !== "Escape" || event.repeat || !this.widgetManager.interfaceParents.has(COMBAT_OPTIONS_PANE)) return;
+        if (event.key !== "Escape" || event.repeat || !(this.widgetManager.interfaceParents.has(COMBAT_OPTIONS_PANE) ||
+            this.widgetManager.interfaceParents.has(INVENTORY_PANE))) return;
         const keepsPanelOpen = this.cs2Vm.varManager.getVarbit(VARBIT_HOTKEY_CANNOT_CLOSE_SIDEPANEL) === 1;
         event.preventDefault();
         void this.enqueueWidgetWork(() => this.switchToTab(INVENTORY_TAB, !keepsPanelOpen)).catch(() => {});
@@ -275,17 +281,19 @@ export class OsrsClient {
 
     async initializeSideButtons(root) {
         const manager = this.widgetManager;
-        const stone = manager.getWidgetByUid(COMBAT_OPTIONS_STONE);
         // Script 916 installs a listener on osm_hotkeys:universe even in the desktop frame.
         await manager.loadGroupForCs2Lookup(892);
         if (manager.root !== root) return;
         const varManager = this.cs2Vm.varManager;
-        if (!stone.onOp) {
-            if (varManager.getVarcInt(VARC_ACTIVE_TAB) <= 0) varManager.setVarcInt(VARC_ACTIVE_TAB, INVENTORY_TAB);
-            const label = this.cs2Types.enumTypeLoader.load(1141);
-            // The Combat Options slice of cache script 901's side-button loop.
-            stone.actions[0] = label.stringValues[label.keys.indexOf(COMBAT_OPTIONS_TAB)];
-            stone.onOp = [TAB_SWITCH_SCRIPT, ScriptArgMagic.OP_INDEX, DEFAULT_DISPLAY_ENUM, COMBAT_OPTIONS_TAB];
+        if (!manager.getWidgetByUid(COMBAT_OPTIONS_STONE).onOp && varManager.getVarcInt(VARC_ACTIVE_TAB) <= 0) {
+            varManager.setVarcInt(VARC_ACTIVE_TAB, INVENTORY_TAB);
+        }
+        const labels = this.cs2Types.enumTypeLoader.load(1141);
+        for (const [tab, uid] of [[COMBAT_OPTIONS_TAB, COMBAT_OPTIONS_STONE], [INVENTORY_TAB, INVENTORY_STONE]]) {
+            const stone = manager.getWidgetByUid(uid);
+            if (stone.onOp) continue;
+            stone.actions[0] = labels.stringValues[labels.keys.indexOf(tab)];
+            stone.onOp = [TAB_SWITCH_SCRIPT, ScriptArgMagic.OP_INDEX, DEFAULT_DISPLAY_ENUM, tab];
         }
         await this.runClientScript(SIDE_BUTTONS_ENABLE_SCRIPT, [DEFAULT_DISPLAY_ENUM]);
         await this.switchToTab(varManager.getVarcInt(VARC_ACTIVE_TAB), false);
@@ -333,8 +341,10 @@ export class OsrsClient {
             return;
         }
         if (payload.action === "open_sub") {
-            if (payload.targetUid === COMBAT_OPTIONS_PANE &&
-                (payload.groupId === COMBAT_OPTIONS_GROUP_ID || payload.groupId === AUTOCAST_GROUP_ID)) {
+            const combatPane = payload.targetUid === COMBAT_OPTIONS_PANE &&
+                (payload.groupId === COMBAT_OPTIONS_GROUP_ID || payload.groupId === AUTOCAST_GROUP_ID);
+            const inventoryPane = payload.targetUid === INVENTORY_PANE && payload.groupId === INVENTORY_GROUP_ID;
+            if (combatPane || inventoryPane) {
                 const group = await manager.openSubInterface(payload.targetUid, payload.groupId, payload.mode);
                 if (group && manager.groups.get(group.groupId) === group) {
                     await this.initializeSideButtons(manager.root);
@@ -347,9 +357,10 @@ export class OsrsClient {
             return;
         }
         if (payload.action === "close_sub") {
-            const combat = payload.targetUid === COMBAT_OPTIONS_PANE && manager.interfaceParents.has(payload.targetUid);
+            const sidePanel = (payload.targetUid === COMBAT_OPTIONS_PANE || payload.targetUid === INVENTORY_PANE) &&
+                manager.interfaceParents.has(payload.targetUid);
             manager.closeSubInterface(payload.targetUid);
-            if (combat) await this.runClientScript(SIDE_BUTTONS_ENABLE_SCRIPT, [DEFAULT_DISPLAY_ENUM]);
+            if (sidePanel) await this.runClientScript(SIDE_BUTTONS_ENABLE_SCRIPT, [DEFAULT_DISPLAY_ENUM]);
             return;
         }
         if (payload.action === "run_script") {
@@ -360,7 +371,8 @@ export class OsrsClient {
         }
         const groupId = payload.uid >>> 16;
         if (!manager.groups.has(groupId) ||
-            (groupId !== WELCOME_SCREEN_GROUP_ID && groupId !== COMBAT_OPTIONS_GROUP_ID && groupId !== AUTOCAST_GROUP_ID)) return;
+            (groupId !== WELCOME_SCREEN_GROUP_ID && groupId !== COMBAT_OPTIONS_GROUP_ID && groupId !== AUTOCAST_GROUP_ID &&
+                groupId !== INVENTORY_GROUP_ID)) return;
         const widget = manager.getWidgetByUid(payload.uid);
         if (payload.action === "set_text" && widget) {
             widget.text = payload.text;
@@ -440,6 +452,7 @@ export class OsrsClient {
         if (type === "widget") return this.enqueueWidgetWork(() => this.handleWidgetPayload(payload));
         if (type === "inventory") return this.enqueueWidgetWork(() => {
             const items = payload.size === undefined ? this.widgetInventories.get(payload.id) ?? [] : new Array(payload.size);
+            if (payload.size !== undefined) this.widgetInventorySizes.set(payload.id, payload.size);
             for (const entry of payload.entries) items[entry.slot] = entry;
             this.widgetInventories.set(payload.id, items);
             this.widgetTransmitProcessor?.changedInventories.add(payload.id);

@@ -25,7 +25,7 @@ from websockets.http11 import Response
 from api.combat.combat_commons.bas_anim_data import resolve_bas
 from config import CURRENT_REVISION, RSPROX_HOME
 from content.interfaces import welcome_screen
-from engine.game.inv import INV_INVENTORY
+from engine.game.inv import INV_INVENTORY, get_inv
 from engine.game.zone_updates import zone_key
 from net.worldentity_info import tracked_world_views
 from net.player_info import PlayerInfoState
@@ -46,6 +46,8 @@ ASSETS = {
     "/game/npc/NpcInstanceFlushController.js": ("game/npc/NpcInstanceFlushController.js", "text/javascript; charset=utf-8"),
     "/game/ClientState.js": ("game/ClientState.js", "text/javascript; charset=utf-8"),
     "/network/packet/ServerBinaryDecoder.js": ("network/packet/ServerBinaryDecoder.js", "text/javascript; charset=utf-8"),
+    "/game/widgets/input/widgetPrimaryAction.js": ("game/widgets/input/widgetPrimaryAction.js", "text/javascript; charset=utf-8"),
+    "/widgets/gl/choose-option.js": ("widgets/gl/choose-option.js", "text/javascript; charset=utf-8"),
     "/common/vars.js": ("common/vars.js", "text/javascript; charset=utf-8"),
     "/common/instance/InstanceTypes.js": ("common/instance/InstanceTypes.js", "text/javascript; charset=utf-8"),
     "/game/OsrsClient.js": ("game/OsrsClient.js", "text/javascript; charset=utf-8"),
@@ -56,6 +58,11 @@ ASSETS = {
     "/rs/config/db/ScriptVarType.js": ("rs/config/db/ScriptVarType.js", "text/javascript; charset=utf-8"),
     "/rs/cs2/handlers/DbOps.js": ("rs/cs2/handlers/DbOps.js", "text/javascript; charset=utf-8"),
     "/rs/skill/skills.js": ("rs/skill/skills.js", "text/javascript; charset=utf-8"),
+    "/rs/config/invtype/InvType.js": ("rs/config/invtype/InvType.js", "text/javascript; charset=utf-8"),
+    "/rs/MathConstants.js": ("rs/MathConstants.js", "text/javascript; charset=utf-8"),
+    "/rs/config/objtype/ObjModelLoader.js": ("rs/config/objtype/ObjModelLoader.js", "text/javascript; charset=utf-8"),
+    "/rs/sprite/SpritePixels.js": ("rs/sprite/SpritePixels.js", "text/javascript; charset=utf-8"),
+    "/ui/item/ItemIconRenderer.js": ("ui/item/ItemIconRenderer.js", "text/javascript; charset=utf-8"),
     "/rs/config/Type.js": ("rs/config/Type.js", "text/javascript; charset=utf-8"),
     "/rs/config/TypeLoader.js": ("rs/config/TypeLoader.js", "text/javascript; charset=utf-8"),
     "/rs/config/enumtype/EnumType.js": ("rs/config/enumtype/EnumType.js", "text/javascript; charset=utf-8"),
@@ -632,7 +639,17 @@ async def relay_input(ws, native, session, game):
         if message.get("type") == "widget_action":
             uid, op = message.get("uid"), message.get("op")
             slot = message.get("slot", -1)
-            if type(uid) is not int or type(op) is not int or op != 1 or type(slot) is not int:
+            if type(uid) is not int or type(op) is not int or type(slot) is not int:
+                continue
+            if uid == (149 << 16) and op in (2, 3, 4, 6, 7, 10) and session.ui.contains_overlay(149):
+                item_id = message.get("itemId")
+                inventory = get_inv(session, INV_INVENTORY)
+                if type(item_id) is int and 0 <= slot < len(inventory):
+                    item = inventory[slot]
+                    if item is not None and item[0] == item_id:
+                        await native.if_buttonx(uid, op, slot, item_id)
+                continue
+            if op != 1:
                 continue
             if (slot == -1
                     and uid in ((593 << 16) | child for child in (6, 10, 14, 18, 23, 28, 32, 41, 57, 67))
@@ -731,7 +748,7 @@ class CacheScenes:
             else:
                 self.scenery_selectors = map_loader.scenery_selectors
             indices = {i: ArchiveIndex.parse(cache, i).group_file_ids for i in (0, 1, 2, 3, 4, 5, 7, 9, 12, 13, 17, 22)}
-            indices[2] = {g: indices[2][g] for g in (1, 3, 4, 6, 8, 9, 10, 11, 12, 13, 14, 34, 38, 39)}
+            indices[2] = {g: indices[2][g] for g in (1, 3, 4, 5, 6, 8, 9, 10, 11, 12, 13, 14, 34, 38, 39)}
             sprites = ArchiveIndex.parse(cache, 8)
             self.sprite_names = sprites.name_to_group
             indices[8] = sprites.group_file_ids
