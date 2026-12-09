@@ -113,6 +113,7 @@ export class OsrsClient {
         this.setSceneryVars({});
         this.npcEcs = npcEcs;
         this.npcDecoders = new Map();
+        for (const id of this.activeWorldEntityIds ?? []) this.worldRenderer?.clearWorldEntityLocs(id);
         this.worldViewManager = new WorldViewManager();
         this.activeWorldEntityIds = [];
         this.npcTypes = new Map();
@@ -902,12 +903,13 @@ export class OsrsClient {
         }
         if (!packet.type) return this.applyNpcInfo(packet, receivedAt, tick);
         const bytes = Uint8Array.from(atob(packet.bytes), ch => ch.charCodeAt(0));
+        const worldView = this.worldViewManager.getWorldView(packet.worldViewId);
         const { type, payload } = decodeServerPacket(packet.type, bytes, {
-            buildBase: packet.buildBase, zone: this.locZone,
+            buildBase: packet.buildBase, zone: packet.worldViewId === undefined ? this.locZone : worldView?.locZone,
             worldViewId: packet.worldViewId,
             configId: packet.configId, sizeX: packet.sizeX, sizeZ: packet.sizeZ,
         });
-        if (handleInboundWorld(this, type, payload)) return;
+        if (handleInboundWorld(this, type, payload, worldView)) return;
         const uiWork = handleInboundUi(this, type, payload);
         if (uiWork) return uiWork;
         if (type === "stat") return this.enqueueWidgetWork(() => {
@@ -1020,6 +1022,7 @@ export class OsrsClient {
 
     despawnWorldEntity(entityIndex) {
         this.clearWorldViewNpcs(entityIndex);
+        this.worldRenderer?.clearWorldEntityLocs(entityIndex);
         this.worldViewManager.removeWorldView(entityIndex);
     }
 

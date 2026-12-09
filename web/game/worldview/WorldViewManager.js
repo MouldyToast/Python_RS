@@ -8,8 +8,9 @@ export class WorldViewManager {
         const entity = this.getWorldEntity(entityIndex) ?? new WorldEntity(entityIndex);
         entity.configId = configId;
         this.worldEntities.set(entityIndex, entity);
+        const view = this.getWorldView(entityIndex);
         this.worldViews.set(entityIndex, {
-            id: entityIndex, baseX, baseY, templateChunks, mapRegions,
+            id: entityIndex, baseX, baseY, templateChunks, mapRegions, locZone: view?.locZone,
             sizeX: sizeX * 8, sizeY: sizeZ * 8,
         });
     }

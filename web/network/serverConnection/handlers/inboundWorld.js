@@ -1,4 +1,4 @@
-export function handleInboundWorld(client, type, payload) {
+export function handleInboundWorld(client, type, payload, worldView) {
     if (type === "world_entity_info") {
         client.handleWorldEntityInfo(payload);
         return true;
@@ -25,6 +25,11 @@ export function handleInboundWorld(client, type, payload) {
         return true;
     }
     if (type === "loc_without_zone") return true;
+    if (worldView) {
+        if (type === "zone_partial" || type === "zone_full") worldView.locZone = payload;
+        client.worldRenderer?.applyWorldEntityLoc(worldView.id, type, payload);
+        return true;
+    }
     if (type === "zone_partial" || type === "zone_full") {
         client.locZone = payload;
         if (type === "zone_full") client.onZoneFullFollows(payload);

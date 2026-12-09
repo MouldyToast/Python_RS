@@ -1,3 +1,4 @@
+import { applyWorldEntityLoc, clearWorldEntityLocs } from "./render/worldEntity.js";
 import { disposeStartup, initCache } from "./render/init/cache.js";
 import { initOverlays } from "./render/init/overlays.js";
 import { clearLocUpdates, getLocUpdates, onLocAddChange } from "./render/locs.js";
@@ -15,6 +16,15 @@ export class WebGLOsrsRenderer extends Renderer {
     locAnimTimers = new Map();
     locMapRevisions = new Map();
     locRevision = 0;
+    worldEntityLocs = new Map();
+
+    applyWorldEntityLoc(entityIndex, type, payload) {
+        applyWorldEntityLoc(this, entityIndex, type, payload);
+    }
+
+    clearWorldEntityLocs(entityIndex) {
+        clearWorldEntityLocs(this, entityIndex);
+    }
 
     initCache() {
         initCache(this);

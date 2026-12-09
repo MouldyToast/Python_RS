@@ -504,9 +504,10 @@ for (const [i, stream] of streams.entries()) {
         subprocess.run(["node", "--input-type=module", "-e", script, json.dumps(streams)],
                        check=True, cwd=Path(__file__).resolve().parents[1])
 
-    async def test_boat_npc_packets_isolate_reused_slots_and_drop_departed_views(self):
+    async def test_boat_packets_isolate_deck_locs_and_reused_npc_slots(self):
         from api.npc.npc_info import encode_npc_info_we_add
         from content.skills.sailing.sailing_defs import RAFT_TYPE
+        from engine.game.loc_world import _build_zone_full_header_at, build_loc_add_change
         from net.worldentity_info import encode_rebuild_worldentity_v4, encode_worldentity_info
 
         raft = RAFT_TYPE
@@ -529,13 +530,18 @@ for (const [i, stream] of streams.entries()) {
         deck = encode_rebuild_worldentity_v4(
             *raft.subscene_base, *raft.subscene_size,
             zone_lookup=lambda x, z, plane: (*raft.template_zone, plane, 0))
+        base_x, base_z = raft.subscene_base
+        deck_zone = _build_zone_full_header_at(base_x, base_z, base_x, base_z, 1)
         events = [end, (info, encode_npc_info_we_add(slot, 42, 0, 0)),
                   (membership, encode_worldentity_info([], [boat(5), boat(6)], 400, 400))]
         for view in [5, 6]:
+            loc_prot, loc_payload = build_loc_add_change(59550 + view, base_x + 3, base_z + 4, 10, 1)
             events.extend([(ServerProt.SET_ACTIVE_WORLD_V2[0], bytes([0,view,1])),
                            (ServerProt.SET_NPC_UPDATE_ORIGIN[0], bytes(2)),
                            (ServerProt.REBUILD_WORLDENTITY_V4[0], deck),
-                           (info, encode_npc_info_we_add(slot, raft.hp_npc_id, *raft.hp_npc_pos[:2]))])
+                           (info, encode_npc_info_we_add(slot, raft.hp_npc_id, *raft.hp_npc_pos[:2])),
+                           (ServerProt.UPDATE_ZONE_FULL_FOLLOWS[0], deck_zone),
+                           (loc_prot[0], loc_payload)])
         events.extend([(ServerProt.SET_ACTIVE_WORLD_V2[0], bytes(3)), end,
                        (membership, encode_worldentity_info([{"op":0},{"op":2,"dx":200}],[],0,0)), end,
                        (membership, encode_worldentity_info([],[],0,0)), end,
@@ -547,12 +553,29 @@ for (const [i, stream] of streams.entries()) {
         script = """
 import assert from 'node:assert/strict';
 import { OsrsClient } from './web/game/OsrsClient.js';
+import { applyWorldEntityLoc, clearWorldEntityLocs } from './web/render/render/worldEntity.js';
 const client = new OsrsClient();
+const worldRenderer = {osrsClient: client, worldEntityLocs: new Map()};
+worldRenderer.applyWorldEntityLoc = (...args) => applyWorldEntityLoc(worldRenderer, ...args);
+worldRenderer.clearWorldEntityLocs = id => clearWorldEntityLocs(worldRenderer, id);
+client.worldRenderer = worldRenderer;
 const ecs = client.npcEcs, decoders = client.npcDecoders;
 let root, secondBoat;
 for (const [i,tick] of JSON.parse(process.argv[1]).entries()) {
     for (const packet of tick.serverPackets) client.applyServerPacket(packet,i*600,i);
     const views = client.worldViewManager;
+    assert.deepEqual([...worldRenderer.worldEntityLocs.keys()], [[5,6],[6],[]][i]);
+    assert.equal(client.locZone, undefined);
+    if (i === 0) {
+        assert.deepEqual(tick.serverPackets.slice(0,7).map(p=>p.type),
+            ["rebuild_worldentity","rebuild_worldentity","world_entity_info",
+             "zone_full","loc_add_change_v2","zone_full","loc_add_change_v2"]);
+        for (const id of [5,6]) {
+            const loc = worldRenderer.worldEntityLocs.get(id).addedLocs.get("3843,6460,1,10");
+            assert.equal(loc.locId, 59550 + id);
+            assert.equal(loc.rotation, 1);
+        }
+    }
     assert.deepEqual(client.activeWorldEntityIds, [[5,6],[6],[]][i]);
     if (i === 0) {
         assert.deepEqual(tick.serverPackets.slice(0,2).map(p=>p.type),

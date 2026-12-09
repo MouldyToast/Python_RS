@@ -52,6 +52,7 @@ ASSETS = {
     "/rs/cs2/minimenu.js": ("rs/cs2/minimenu.js", "text/javascript; charset=utf-8"),
     "/render/loc/LocAnimated.js": ("render/loc/LocAnimated.js", "text/javascript; charset=utf-8"),
     "/render/render/locs.js": ("render/render/locs.js", "text/javascript; charset=utf-8"),
+    "/render/render/worldEntity.js": ("render/render/worldEntity.js", "text/javascript; charset=utf-8"),
     "/render/render/locs2.js": ("render/render/locs2.js", "text/javascript; charset=utf-8"),
     "/rs/scene/LocOverride.js": ("rs/scene/LocOverride.js", "text/javascript; charset=utf-8"),
     "/network/serverConnection/handlers/inboundWorld.js": ("network/serverConnection/handlers/inboundWorld.js", "text/javascript; charset=utf-8"),
@@ -608,17 +609,24 @@ async def relay_ticks(ws, native, session=None, game=None, selectors=None, previ
     origins = {}
     views = {}
     world_entity_rebuilds = []
+    world_entity_infos = []
+    world_entity_scenery = []
+    deck_bases = {}
     server_packets = []
     while True:
         opcode, payload = await native.receive()
         if opcode == ServerProt.SET_ACTIVE_WORLD_V2[0]:
             world, level = struct.unpack(">HB", payload)
-        elif world == 0 and base is not None and opcode in _SCENERY_PACKET_TYPES:
-            server_packets.append({
-                "type": _SCENERY_PACKET_TYPES[opcode],
-                "bytes": base64.b64encode(payload).decode("ascii"),
-                "buildBase": base,
-            })
+        elif opcode in _SCENERY_PACKET_TYPES:
+            build_base = deck_bases.get(world) if world else base
+            if build_base is not None:
+                packets = world_entity_scenery if world else server_packets
+                packets.append({
+                    "type": _SCENERY_PACKET_TYPES[opcode],
+                    "bytes": base64.b64encode(payload).decode("ascii"),
+                    "buildBase": build_base,
+                    **({"worldViewId": world} if world else {}),
+                })
         elif opcode in _UI_PACKET_TYPES:
             server_packets.append({
                 "type": _UI_PACKET_TYPES[opcode],
@@ -642,14 +650,16 @@ async def relay_ticks(ws, native, session=None, game=None, selectors=None, previ
             current = tracked_world_views(payload, views)
             for removed in views.keys() - current.keys():
                 origins.pop(removed, None)
+                deck_bases.pop(removed, None)
             views = current
-            server_packets.append({
+            world_entity_infos.append({
                 "type": "world_entity_info",
                 "bytes": base64.b64encode(payload).decode("ascii"),
                 "buildBase": base,
             })
         elif world and opcode == ServerProt.REBUILD_WORLDENTITY_V4[0]:
             config_id, size_x, size_z = views[world]
+            deck_bases[world] = struct.unpack_from(">HH", payload)
             world_entity_rebuilds.append({
                 "type": "rebuild_worldentity",
                 "configId": config_id,
@@ -688,10 +698,14 @@ async def relay_ticks(ws, native, session=None, game=None, selectors=None, previ
                 # The initial native root, mounts and account vars precede this tick.
                 welcome_screen.show_welcome_screen(session)
             data = {"tick": tick}
-            if world_entity_rebuilds or server_packets:
-                # TSPS creates deck views before registering their spawns or syncing actors.
-                data["serverPackets"] = world_entity_rebuilds + server_packets
+            if world_entity_rebuilds or world_entity_infos or world_entity_scenery or server_packets:
+                # TSPS sends the deck, its placement, then its locs before actor sync.
+                data["serverPackets"] = (
+                    world_entity_rebuilds + world_entity_infos + world_entity_scenery + server_packets
+                )
                 world_entity_rebuilds = []
+                world_entity_infos = []
+                world_entity_scenery = []
                 server_packets = []
             if session is not None:
                 if selectors is not None:
