@@ -985,6 +985,8 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
 
     let interactionTime;
     function draw(now) {
+        const cycle = now / 20;
+        renderer.osrsClient.worldViewManager.interpolateEntities(Math.floor(cycle), cycle % 1);
         advanceNpcs(now);
         interactionTime = now;
         updateInteractionRotation(local, npcs, now);

@@ -1,4 +1,12 @@
 export function handleInboundWorld(client, type, payload) {
+    if (type === "world_entity_info") {
+        client.handleWorldEntityInfo(payload);
+        return true;
+    }
+    if (type === "rebuild_worldentity") {
+        client.handleRebuildWorldEntity(payload);
+        return true;
+    }
     if (type === "destination") {
         client.clientState.destination = payload;
         client.onWidgetRender?.();

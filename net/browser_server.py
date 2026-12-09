@@ -551,7 +551,7 @@ def browser_npc_slots(session, game, views):
             yield 0, index, npc.type_id, npc
     if views:
         from content.skills.sailing.sailing_defs import BOAT_TYPES
-        for view, type_id in views.items():
+        for view, (type_id, _, _) in views.items():
             for boat in BOAT_TYPES.values():
                 if boat.we_type_id == type_id:
                     yield view, boat.hp_npc_index, boat.hp_npc_id, None
@@ -605,6 +605,7 @@ async def relay_ticks(ws, native, session=None, game=None, selectors=None, previ
     player_info_tick = 0
     origins = {}
     views = {}
+    world_entity_rebuilds = []
     server_packets = []
     while True:
         opcode, payload = await native.receive()
@@ -638,11 +639,23 @@ async def relay_ticks(ws, native, session=None, game=None, selectors=None, previ
         elif opcode == ServerProt.WORLDENTITY_INFO_V7[0]:
             current = tracked_world_views(payload, views)
             for removed in views.keys() - current.keys():
-                server_packets.append({"resetWorldView": removed})
                 origins.pop(removed, None)
             views = current
+            server_packets.append({
+                "type": "world_entity_info",
+                "bytes": base64.b64encode(payload).decode("ascii"),
+                "buildBase": base,
+            })
         elif world and opcode == ServerProt.REBUILD_WORLDENTITY_V4[0]:
-            server_packets.append({"resetWorldView": world})
+            config_id, size_x, size_z = views[world]
+            world_entity_rebuilds.append({
+                "type": "rebuild_worldentity",
+                "configId": config_id,
+                "sizeX": size_x,
+                "sizeZ": size_z,
+                "bytes": base64.b64encode(payload).decode("ascii"),
+                "worldViewId": world,
+            })
         elif opcode == ServerProt.SET_NPC_UPDATE_ORIGIN[0]:
             origins[world] = tuple(payload)
         elif world == 0 and opcode == ServerProt.PROJANIM_SPECIFIC_V4[0]:
@@ -673,8 +686,10 @@ async def relay_ticks(ws, native, session=None, game=None, selectors=None, previ
                 # The initial native root, mounts and account vars precede this tick.
                 welcome_screen.show_welcome_screen(session)
             data = {"tick": tick}
-            if server_packets:
-                data["serverPackets"] = server_packets
+            if world_entity_rebuilds or server_packets:
+                # TSPS creates deck views before registering their spawns or syncing actors.
+                data["serverPackets"] = world_entity_rebuilds + server_packets
+                world_entity_rebuilds = []
                 server_packets = []
             if session is not None:
                 if selectors is not None:

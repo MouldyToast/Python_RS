@@ -92,7 +92,7 @@ def encode_worldentity_info(highres, adds, build_zone_x, build_zone_z):
 
 
 def tracked_world_views(payload, previous):
-    """Read membership and boat types from this server's WORLDENTITY_INFO_V7."""
+    """Read membership, boat types and deck dimensions from WORLDENTITY_INFO_V7."""
     def after_coord(pos):
         widths = payload[pos]
         return pos + 1 + sum((0, 1, 2, 4)[(widths >> shift) & 3]
@@ -103,7 +103,7 @@ def tracked_world_views(payload, previous):
         raise ValueError("WORLDENTITY_INFO high-resolution count exceeds tracked views")
     retained = {}
     pos = 1
-    for view, boat_type in list(previous.items())[:count]:
+    for view, deck in list(previous.items())[:count]:
         op = payload[pos]
         pos += 1
         if op == 0:
@@ -113,10 +113,12 @@ def tracked_world_views(payload, previous):
         if payload[pos] != 0:
             raise ValueError("Unsupported world entity extended update")
         pos += 1
-        retained[view] = boat_type
+        retained[view] = deck
     while pos < len(payload):
         view = int.from_bytes(payload[pos:pos + 2], "big")
-        retained[view] = int.from_bytes(payload[pos + 4:pos + 6], "big")
+        type_id = int.from_bytes(payload[pos + 4:pos + 6], "big")
+        size = (128 - payload[pos + 6]) & 255
+        retained[view] = (type_id, size >> 4, size & 15)
         pos = after_coord(pos + 7)
     if pos != len(payload):
         raise ValueError("Truncated WORLDENTITY_INFO")

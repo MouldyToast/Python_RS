@@ -507,7 +507,7 @@ for (const [i, stream] of streams.entries()) {
     async def test_boat_npc_packets_isolate_reused_slots_and_drop_departed_views(self):
         from api.npc.npc_info import encode_npc_info_we_add
         from content.skills.sailing.sailing_defs import RAFT_TYPE
-        from net.worldentity_info import encode_worldentity_info
+        from net.worldentity_info import encode_rebuild_worldentity_v4, encode_worldentity_info
 
         raft = RAFT_TYPE
         slot = raft.hp_npc_index
@@ -526,12 +526,15 @@ for (const [i, stream] of streams.entries()) {
             return dict(index=view, type_id=raft.we_type_id, size_x=1, size_z=1,
                         priority=1, fine_x=40000, fine_z=30000, level=0, angle=128)
 
+        deck = encode_rebuild_worldentity_v4(
+            *raft.subscene_base, *raft.subscene_size,
+            zone_lookup=lambda x, z, plane: (*raft.template_zone, plane, 0))
         events = [end, (info, encode_npc_info_we_add(slot, 42, 0, 0)),
-                  (membership, encode_worldentity_info([], [boat(5), boat(6)], 0, 0))]
+                  (membership, encode_worldentity_info([], [boat(5), boat(6)], 400, 400))]
         for view in [5, 6]:
             events.extend([(ServerProt.SET_ACTIVE_WORLD_V2[0], bytes([0,view,1])),
                            (ServerProt.SET_NPC_UPDATE_ORIGIN[0], bytes(2)),
-                           (ServerProt.REBUILD_WORLDENTITY_V4[0], b""),
+                           (ServerProt.REBUILD_WORLDENTITY_V4[0], deck),
                            (info, encode_npc_info_we_add(slot, raft.hp_npc_id, *raft.hp_npc_pos[:2]))])
         events.extend([(ServerProt.SET_ACTIVE_WORLD_V2[0], bytes(3)), end,
                        (membership, encode_worldentity_info([{"op":0},{"op":2,"dx":200}],[],0,0)), end,
@@ -549,6 +552,28 @@ const ecs = client.npcEcs, decoders = client.npcDecoders;
 let root, secondBoat;
 for (const [i,tick] of JSON.parse(process.argv[1]).entries()) {
     for (const packet of tick.serverPackets) client.applyServerPacket(packet,i*600,i);
+    const views = client.worldViewManager;
+    assert.deepEqual(client.activeWorldEntityIds, [[5,6],[6],[]][i]);
+    if (i === 0) {
+        assert.deepEqual(tick.serverPackets.slice(0,2).map(p=>p.type),
+            ["rebuild_worldentity","rebuild_worldentity"]);
+        assert.deepEqual(views.getWorldEntity(6).position, {x:40000,y:0,z:30000,orientation:128});
+        const deck = views.getWorldView(6);
+        assert.deepEqual([deck.baseX,deck.baseY,deck.sizeX,deck.sizeY], [3840,6456,8,8]);
+        assert.deepEqual(deck.mapRegions, [15460]);
+        assert.equal(deck.templateChunks[1][0][0], (1 << 24) | (480 << 14) | (807 << 3));
+    } else {
+        assert.equal(views.getWorldEntity(5), undefined);
+        assert.equal(views.getWorldView(5), undefined);
+    }
+    if (i === 1) {
+        const entity = views.getWorldEntity(6);
+        assert.equal(entity.pathSteps[0].position.x, 40200);
+        views.interpolateEntities(30, 0);
+        views.interpolateEntities(63, 0);
+        assert.equal(entity.position.x, 40200);
+    }
+    if (i === 2) assert.equal(views.getWorldView(6), undefined);
     const actors = ecs.visibleNpcs(tick.npcs,i*600);
     assert.deepEqual(actors.map(a=>a.worldViewId),[[-1,5,6],[-1,6],[-1]][i]);
     assert.equal(new Set(actors.map(a=>a.id)).size,actors.length);

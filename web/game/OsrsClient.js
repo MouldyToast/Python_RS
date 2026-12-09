@@ -1,3 +1,4 @@
+import { WorldViewManager } from "./worldview/WorldViewManager.js";
 import { GroundItemStore } from "./data/ground/GroundItemStore.js";
 import { minMenuSnapshot } from "../rs/cs2/minimenu.js";
 import { MenuTargetType } from "../rs/MenuEntry.js";
@@ -112,6 +113,8 @@ export class OsrsClient {
         this.setSceneryVars({});
         this.npcEcs = npcEcs;
         this.npcDecoders = new Map();
+        this.worldViewManager = new WorldViewManager();
+        this.activeWorldEntityIds = [];
         this.npcTypes = new Map();
         this.groundItems = new GroundItemStore();
         this.visiblePlayers = new Map();
@@ -901,6 +904,8 @@ export class OsrsClient {
         const bytes = Uint8Array.from(atob(packet.bytes), ch => ch.charCodeAt(0));
         const { type, payload } = decodeServerPacket(packet.type, bytes, {
             buildBase: packet.buildBase, zone: this.locZone,
+            worldViewId: packet.worldViewId,
+            configId: packet.configId, sizeX: packet.sizeX, sizeZ: packet.sizeZ,
         });
         if (handleInboundWorld(this, type, payload)) return;
         const uiWork = handleInboundUi(this, type, payload);
@@ -970,15 +975,62 @@ export class OsrsClient {
         else if (wasInInstance || this.renderer?.instanceActive === true) this.renderer?.clearInstance();
     }
 
-    applyNpcInfo(packet, receivedAt, tick) {
-        if (packet.resetWorldView !== undefined) {
-            const view = packet.resetWorldView;
-            for (const slot of this.npcDecoders.get(view)?.npcIndices ?? []) {
-                this.despawnNpcBinary(npcActorId(slot, view));
+    handleWorldEntityInfo({oldCount, oldUpdates, newSpawns}) {
+        const previous = this.activeWorldEntityIds;
+        if (oldCount > previous.length) throw new RangeError("Invalid WORLDENTITY_INFO old count");
+        for (const id of previous.slice(oldCount)) this.despawnWorldEntity(id);
+
+        const next = [];
+        for (const [index, {updateType, positionDelta}] of oldUpdates.entries()) {
+            const id = previous[index];
+            if (updateType === 0) {
+                this.despawnWorldEntity(id);
+                continue;
             }
-            this.npcDecoders.delete(view);
-            return;
+            next.push(id);
+            const entity = this.worldViewManager.getWorldEntity(id);
+            if (entity && positionDelta) {
+                const target = entity.pendingPathStepCount ? entity.pathSteps[0].position : entity.position;
+                const position = {
+                    x: target.x + positionDelta.x,
+                    y: target.y + positionDelta.y,
+                    z: target.z + positionDelta.z,
+                    orientation: (target.orientation + positionDelta.orientation) & 2047,
+                };
+                if (updateType === 2) entity.queuePosition(position);
+                else entity.setPosition(position);
+            }
         }
+
+        for (const spawn of newSpawns) {
+            const entity = this.worldViewManager.getWorldEntity(spawn.entityIndex);
+            if (entity) {
+                entity.drawMode = spawn.drawMode;
+                entity.setPosition(spawn.position);
+            }
+            next.push(spawn.entityIndex);
+        }
+        this.activeWorldEntityIds = next;
+    }
+
+    handleRebuildWorldEntity(payload) {
+        this.worldViewManager.createWorldView(payload);
+        this.clearWorldViewNpcs(payload.entityIndex);
+    }
+
+    despawnWorldEntity(entityIndex) {
+        this.clearWorldViewNpcs(entityIndex);
+        this.worldViewManager.removeWorldView(entityIndex);
+    }
+
+    clearWorldViewNpcs(view) {
+        for (const slot of this.npcDecoders.get(view)?.npcIndices ?? []) {
+            this.despawnNpcBinary(npcActorId(slot, view));
+        }
+        this.npcDecoders.delete(view);
+    }
+
+    applyNpcInfo(packet, receivedAt, tick) {
         const view = packet.worldViewId ?? -1;
         if (!this.npcDecoders.has(view)) this.npcDecoders.set(view, new NpcUpdateDecoder());
         const bytes = Uint8Array.from(atob(packet.bytes), ch => ch.charCodeAt(0));

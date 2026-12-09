@@ -192,7 +192,64 @@ function decodeMessageGame(bytes) {
     return {chatType, from, text};
 }
 
+function readPositionDelta(reader) {
+    const packedWidths = reader.byte();
+    const readComponent = shift => {
+        const width = [0, 8, 16, 32][(packedWidths >> shift) & 3];
+        return width ? reader.signed(width) : 0;
+    };
+    return {x: readComponent(0), y: readComponent(2), z: readComponent(4), orientation: readComponent(6)};
+}
+
+// Revision 243 V7 packs both dimensions in one transformed byte and sends
+// spawn coordinates relative to the root build area.
+function decodeWorldEntityInfo(bytes, buildBase) {
+    const reader = new BitStream(bytes);
+    const oldCount = reader.byte();
+    const oldUpdates = Array.from({length: oldCount}, () => {
+        const updateType = reader.byte();
+        if (updateType > 3) throw new RangeError("Invalid WORLDENTITY_INFO update");
+        const positionDelta = updateType >= 2 ? readPositionDelta(reader) : undefined;
+        if (updateType !== 0 && reader.byte() !== 0) {
+            throw new RangeError("Unsupported WORLDENTITY_INFO update flags");
+        }
+        return {updateType, positionDelta};
+    });
+    const newSpawns = [];
+    while (reader.remaining) {
+        if (!buildBase) throw new Error("WORLDENTITY_INFO spawn requires the root build area");
+        const entityIndex = reader.readBits(16);
+        const drawMode = reader.byte();
+        if (reader.byte() !== 128) throw new RangeError("Unsupported WORLDENTITY_INFO spawn flags");
+        const configId = reader.readBits(16);
+        const size = (128 - reader.byte()) & 255;
+        const position = readPositionDelta(reader);
+        position.x += buildBase[0] * 128;
+        position.z += buildBase[1] * 128;
+        position.orientation &= 2047;
+        newSpawns.push({entityIndex, configId, drawMode, sizeX: size >> 4, sizeZ: size & 15, position});
+    }
+    return {oldCount, oldUpdates, newSpawns};
+}
+
+function decodeRebuildWorldEntity(bytes, {worldViewId, configId, sizeX, sizeZ}) {
+    const reader = new BitStream(bytes);
+    const baseX = reader.readBits(16);
+    const baseY = reader.readBits(16);
+    const mapCount = reader.readBits(16);
+    const templateChunks = Array.from({length: 4}, () =>
+        Array.from({length: sizeX}, () =>
+            Array.from({length: sizeZ}, () => reader.readBits(1) ? reader.readBits(26) : -1)));
+    const mapRegions = deriveRegionsFromTemplates(templateChunks);
+    if (reader.remaining >= 8 || mapRegions.length !== mapCount) {
+        throw new RangeError("Invalid REBUILD_WORLDENTITY templates");
+    }
+    return {entityIndex: worldViewId, configId, sizeX, sizeZ, baseX, baseY, templateChunks, mapRegions};
+}
+
 export function decodeServerPacket(type, bytes, context) {
+    if (type === "world_entity_info") return {type, payload: decodeWorldEntityInfo(bytes, context.buildBase)};
+    if (type === "rebuild_worldentity") return {type, payload: decodeRebuildWorldEntity(bytes, context)};
     if (type === "chat_filter_settings") {
         requireLength(bytes, 2);
         return {type: "chat_filter_settings", payload: {publicChatMode: (-bytes[0]) & 255, tradeChatMode: bytes[1]}};

@@ -1,0 +1,35 @@
+import { WorldEntity } from "./WorldEntity.js";
+
+export class WorldViewManager {
+    worldViews = new Map();
+    worldEntities = new Map();
+
+    createWorldView({entityIndex, configId, sizeX, sizeZ, baseX, baseY, templateChunks, mapRegions}) {
+        const entity = this.getWorldEntity(entityIndex) ?? new WorldEntity(entityIndex);
+        entity.configId = configId;
+        this.worldEntities.set(entityIndex, entity);
+        this.worldViews.set(entityIndex, {
+            id: entityIndex, baseX, baseY, templateChunks, mapRegions,
+            sizeX: sizeX * 8, sizeY: sizeZ * 8,
+        });
+    }
+
+    getWorldView(id) {
+        return this.worldViews.get(id);
+    }
+
+    getWorldEntity(entityIndex) {
+        return this.worldEntities.get(entityIndex);
+    }
+
+    removeWorldView(id) {
+        this.worldViews.delete(id);
+        this.worldEntities.delete(id);
+    }
+
+    interpolateEntities(cycle, cycleFraction) {
+        for (const entity of this.worldEntities.values()) {
+            entity.interpolatePath(cycle, cycleFraction);
+        }
+    }
+}
