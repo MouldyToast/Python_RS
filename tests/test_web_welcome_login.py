@@ -773,7 +773,7 @@ class WelcomeLoginTests(unittest.TestCase):
             await route.fulfill(response=response, body=body)
 
         await page.route("**/scene.js", expose_loc_projection)
-        await page.route("**/app.js", expose_overlay)
+        await page.route("**/game/OsrsClientApp.js", expose_overlay)
         await page.goto(f"http://127.0.0.1:{port}/" + ("?mobile=1" if mobile else ""))
         await page.locator("#play").click(timeout=60000)
         await page.locator("#username").fill("welcome test")

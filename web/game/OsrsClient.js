@@ -7,7 +7,10 @@ import { ChatHistoryStore } from "../rs/cs2/ChatHistory.js";
 import { CHATBOX_GROUP_ID, CHATBOX_PANE, PM_CHAT_GROUP_ID, PM_CHAT_PANE } from "../widgets/gl/chatbox.js";
 import { handleInboundWorld } from "../network/serverConnection/handlers/inboundWorld.js";
 import { sendInventoryUseOn } from "../network/serverConnection/outgoing/inventoryChat.js";
-import { VARBIT_COMBATLEVEL_TRANSMIT, VARC_COMBAT_LEVEL } from "../common/vars.js";
+import { VARBIT_COMBATLEVEL_TRANSMIT, VARC_COMBAT_LEVEL, VARP_SPECIAL_ENERGY } from "../common/vars.js";
+import { GameState } from "./login/GameState.js";
+import { VarcPersistence } from "./vars/VarcPersistence.js";
+import { RenderDataWorkerPool } from "./worker/RenderDataWorkerPool.js";
 import { GameStateMachine } from "./state/GameStateMachine.js";
 import { SidebarStore } from "./sidebar/SidebarStore.js";
 import { createBrowserSidebarPersistence } from "./sidebar/BrowserSidebarPersistence.js";
@@ -33,6 +36,8 @@ import { NpcUpdateDecoder } from "./sync/NpcUpdateDecoder.js";
 import { moveNpc } from "./movement/NpcClientTick.js";
 import { applyNpcSpecificEffect } from "./sync/NpcSpecificEffects.js";
 import { SoundEffectLoader } from "../rs/audio/SoundEffectLoader.js";
+import { AudioVarpController } from "./audio/AudioVarpController.js";
+import { MusicSystem } from "./audio/MusicSystem.js";
 import { SoundEffectSystem } from "./audio/SoundEffectSystem.js";
 import { ClientScriptLoader } from "./cs2/ClientScriptLoader.js";
 import { WidgetLoader } from "../widgets/WidgetLoader.js";
@@ -116,6 +121,7 @@ export class OsrsClient {
 
     resetWidgetSession() {
         this.stopClientTickLoop();
+        this.varcPersistence?.writeVarcs();
         this.worldMap?.imageCache?.clearWorldMapImages();
         this.widgetManager?.clear();
         this.serverRootInterface = -1;
@@ -146,7 +152,7 @@ export class OsrsClient {
         this.widgetTransmitProcessor?.clear();
         if (this.cs2Vm) {
             Object.assign(this.cs2Vm.context, {publicChatMode: 0, privateChatMode: 0, tradeChatMode: 0, messageFilter: ""});
-            this.cs2Vm.context.varManager = this.createVarManager(this.cs2Types?.varBitTypeLoader);
+            this.cs2Vm.context.varManager = this.createVarManager(this.cs2Types?.varBitTypeLoader ?? this.varBitTypeLoader);
         }
     }
 
@@ -160,20 +166,63 @@ export class OsrsClient {
         return this.spriteCache;
     }
 
-    async runPhasedLoading(manifest, loginRenderer) {
+    prepareLoginScreen(loginRenderer) {
+        this.loginRenderer = loginRenderer;
+        this.stateMachine.subscribe(({to}) => {
+            if (to === GameState.LOGIN_SCREEN) {
+                this.startClientTickLoop();
+                this.scheduleLoginMusicStart(100);
+            }
+            else if (to !== GameState.LOADING) {
+                clearTimeout(this.loginMusicStartTimer);
+                this.musicSystem?.stop();
+            }
+        });
+    }
+
+    setTitleMusicDisabled(disabled) {
+        if (disabled) this.musicSystem?.stop();
+        else this.scheduleLoginMusicStart(0);
+    }
+
+    scheduleLoginMusicStart(delay) {
+        clearTimeout(this.loginMusicStartTimer);
+        this.loginMusicStartTimer = setTimeout(() => {
+            if (this.stateMachine.getState() === GameState.LOGIN_SCREEN && !this.loginRenderer.titleMusicDisabled) {
+                void this.musicSystem?.playLoginMusic().catch(error => console.warn("Could not start title music", error));
+            }
+        }, delay);
+    }
+
+    async runPhasedLoading(manifest, showPhase, prepareWidgets) {
+        const login = this.loginRenderer;
         const cache = this.getSpriteCache(manifest);
         if (!cache) throw new Error("Cache 2777's sprite and font indices are required for the title screen.");
-        await loginRenderer.loadTitleBackground(manifest);
-        await loginRenderer.loadLogoImage(cache);
-        try {
-            if (manifest.indices[17]) {
-                this.graphicsDefaults = await GraphicsDefaults.load(new CacheIndex(17, manifest.indices[17]));
-            }
-        } catch (error) {
-            console.warn("Failed to load GraphicsDefaults", error);
+        await showPhase(5, "Loading title…");
+        await login.loadTitleBackground(manifest);
+        await showPhase(15, "Loading logo…");
+        await login.loadLogoImage(cache);
+        await showPhase(25, "Loading sprites…");
+        if (manifest.indices[17]) {
+            this.graphicsDefaults = await GraphicsDefaults.load(new CacheIndex(17, manifest.indices[17]));
         }
-        await loginRenderer.loadTitleSprites(cache, this.graphicsDefaults?.flamePalettes);
-        await loginRenderer.loadFonts(cache);
+        await login.loadTitleSprites(cache, this.graphicsDefaults?.flamePalettes);
+        await showPhase(35, "Loading fonts…");
+        await login.loadFonts(cache);
+
+        const result = await this.prepareCache(manifest, showPhase);
+        await showPhase(90, "Preparing interface…");
+        this.initWidgetManager(this.loaderFactory);
+        this.startClientTickLoop();
+        await this.worldRenderer.initCache();
+        await this.initCacheDependent(cache);
+        prepareWidgets();
+
+        await showPhase(95, "Loading overlays…");
+        await this.worldRenderer.initOverlays();
+        this.stateMachine.transition(GameState.LOGIN_SCREEN);
+        login.show("title");
+        return result;
     }
 
     setSceneryVars(vars) {
@@ -190,54 +239,142 @@ export class OsrsClient {
         this.setMinimapZoom((this.minimapZoom ?? 4) - Math.sign(deltaY) * 0.25);
     }
 
-    async initCache(manifest, worker) {
-        const indices = manifest.indices;
-        this.worldMap = new WorldMapController(indices?.[19] && new CacheIndex(19, indices[19]),
-            () => this.onWidgetRender?.(), indices?.[18] && indices[19] && indices[20] ? worker : undefined);
-        if (indices?.[4]) this.soundEffectSystem = new SoundEffectSystem(new SoundEffectLoader(new CacheIndex(4, indices[4])));
-        const [sequenceBytes, npcBytes, textureBytes] = indices ? await Promise.all([
-            loadGroup(2, 12), loadGroup(2, 9), loadGroup(9, 0),
-        ]) : [];
-        const groups = indices && {9: npcBytes, 12: sequenceBytes, textureBytes};
-        if (indices) {
-            const definitions = Archive.decode(indices[9][0], textureBytes);
-            manifest.transparentTextureIds = SpriteTextureLoader.getTransparentTextureIds(definitions);
+    async initCache(manifest, worker, {renderer, showPhase, prepareWidgets} = {}) {
+        this.manifest = manifest;
+        if (renderer) {
+            renderer.osrsClient = this;
+            this.worldRenderer = renderer;
         }
-        const factory = indices && new Dat2CacheLoaderFactory(indices, groups);
-        if (indices?.[3] && indices?.[12]) this.initCs2(factory, this.getSpriteCache(manifest));
+        if (!worker) worker = RenderDataWorkerPool.createForClient();
+        this.workerPool = worker;
+        this.stateMachine.transition(GameState.LOADING);
+        const workerReady = this.initWorkerCache(manifest);
+        void workerReady.catch(() => {}); // Title assets can fail before the config phase awaits this.
+        this.workerCacheReady = workerReady;
+        try {
+            if (showPhase && this.loginRenderer) return await this.runPhasedLoading(manifest, showPhase, prepareWidgets);
+            const result = await this.prepareCache(manifest);
+            if (manifest.indices?.[3] && manifest.indices[12]) {
+                this.initWidgetManager(this.loaderFactory);
+                this.initCs2(this.loaderFactory, this.getSpriteCache(manifest));
+            }
+            return result;
+        } catch (error) {
+            this.workerPool.terminate?.();
+            this.worldRenderer?.disposeStartup?.();
+            this.stopClientTickLoop();
+            this.stateMachine.transition(GameState.ERROR);
+            throw error;
+        }
+    }
+
+    async initWorkerCache(manifest) {
+        const {indices} = manifest;
+        if (!indices) {
+            await this.workerPool.initCache();
+            return;
+        }
+        const [sequenceBytes, npcBytes, textureBytes] = await Promise.all([
+            loadGroup(2, 12), loadGroup(2, 9), loadGroup(9, 0),
+        ]);
+        const groups = {9: npcBytes, 12: sequenceBytes, textureBytes};
+        const definitions = Archive.decode(indices[9][0], textureBytes);
+        manifest.transparentTextureIds = SpriteTextureLoader.getTransparentTextureIds(definitions);
+        await this.workerPool.initCache(indices, [], manifest.transparentTextureIds, groups);
+        return groups;
+    }
+
+    async prepareCache(manifest, showPhase = () => {}) {
+        const {indices} = manifest;
+        const worker = this.workerPool;
+        await showPhase(45, "Loading config…");
+        const groups = await this.workerCacheReady;
+        const factory = this.loaderFactory = indices && new Dat2CacheLoaderFactory(indices, groups);
         const [sequences, npcTypeLoader] = factory ? await Promise.all([
             factory.getSeqTypeLoader().init(), factory.getNpcTypeLoader().init(),
         ]) : [];
         if (factory) {
             this.locTypeLoader = factory.getLocTypeLoader();
             await this.locTypeLoader.init();
+            this.npcTypeLoader = npcTypeLoader;
+            this.objTypeLoader = factory.getObjTypeLoader();
+            this.idkTypeLoader = factory.getIdkTypeLoader();
+            this.spotAnimTypeLoader = factory.getSpotAnimTypeLoader();
             this.modelLoader = factory.getModelLoader();
             this.textureLoader = factory.getTextureLoader();
             this.seqTypeLoader = sequences;
             this.seqFrameLoader = factory.getSeqFrameLoader();
             this.skeletalSeqLoader = factory.getSkeletalSeqLoader();
+            this.cacheAnimationLoaders = {
+                seqFrameLoader: this.seqFrameLoader, skeletalSeqLoader: this.skeletalSeqLoader,
+            };
         }
-        const hasNpcModel = npcTypeLoader && (id => npcTypeHasModel(npcTypeLoader.load(id)));
-        await worker.initCache(indices, [], manifest.transparentTextureIds, groups);
-        const rendererAssets = manifest.source === "cache" && indices ? {
+        this.configGroups = groups;
+        this.animationIndices = indices;
+
+        await showPhase(55, "Loading sounds…");
+        if (indices?.[4]) this.soundEffectSystem = new SoundEffectSystem(new SoundEffectLoader(new CacheIndex(4, indices[4])));
+
+        if (this.loginRenderer && indices?.[6] && indices[14] && indices[15]) {
+            this.musicSystem = new MusicSystem({
+                tracks: new CacheIndex(6, indices[6], undefined, manifest.musicNames),
+                effects: new CacheIndex(4, indices[4]),
+                samples: new CacheIndex(14, indices[14]),
+                patches: new CacheIndex(15, indices[15]),
+            });
+        }
+        this.audioVarp = new AudioVarpController(this.musicSystem, this.soundEffectSystem);
+        this.audioVarp.applyMasterVolume();
+
+        await showPhase(65, "Loading variables…");
+        if (this.loginRenderer && factory) {
+            [this.varBitTypeLoader, this.varcIntTypeLoader] = await Promise.all([
+                factory.getVarBitTypeLoader(), factory.getVarcIntTypeLoader(),
+            ]);
+            this.varcPersistence ??= new VarcPersistence(() => this.cs2Vm?.varManager);
+            this.varcPersistence.bindPageLifecycle();
+            this.clientVars = this.createVarManager(this.varBitTypeLoader);
+        }
+
+        await showPhase(75, "Loading maps…");
+        this.mapFileIndex = manifest.source === "cache" && indices ? new Dat2MapIndex(indices[5]) : undefined;
+        this.worldMap = new WorldMapController(indices?.[19] && new CacheIndex(19, indices[19]),
+            () => this.onWidgetRender?.());
+        if (factory) this.worldMap.mapElementTypeLoader = new ArchiveMapElementTypeLoader(factory.configIndex);
+        if (this.loginRenderer) await this.worldMap.load();
+        this.worldMap.initArchiveRenderer(indices?.[18] && indices[19] && indices[20] ? worker : undefined);
+
+        this.rendererAssets = manifest.source === "cache" && indices ? {
             textureIds: indices[9][0], textureSize: 128,
             avatar: await worker.queueLoad("default-avatar", {}),
         } : undefined;
-        return {rendererAssets, spriteCache: this.getSpriteCache(manifest), configGroups: groups, animationIndices: indices, seqTypeLoader: sequences,
-            mapFileIndex: manifest.source === "cache" && indices ? new Dat2MapIndex(indices[5]) : undefined,
-            cacheAnimationLoaders: factory && {
-                seqFrameLoader: factory.getSeqFrameLoader(), skeletalSeqLoader: factory.getSkeletalSeqLoader(),
-            }, hasNpcModel, npcTypeLoader};
+        const hasNpcModel = npcTypeLoader && (id => npcTypeHasModel(npcTypeLoader.load(id)));
+        return {seqTypeLoader: sequences, hasNpcModel, npcTypeLoader};
     }
 
-    initCs2(factory, spriteCache) {
-        this.worldMap.mapElementTypeLoader = new ArchiveMapElementTypeLoader(factory.configIndex);
+    async initCacheDependent(spriteCache) {
+        this.initCs2(this.loaderFactory, spriteCache);
+        const [, repository] = await Promise.all([
+            this.prepareCs2Types(), this.loaderFactory.getDbRepository(),
+        ]);
+        this.cs2Vm.context.dbRepository = repository;
+    }
+
+    initWidgetManager(factory) {
         const widgetManager = this.widgetManager = new WidgetManager(new WidgetLoader(factory.createIndex(3)));
         widgetManager.compassSpriteId = this.graphicsDefaults?.compass ?? -1;
+        widgetManager.scrollbarSpriteArchiveId = this.graphicsDefaults?.scrollBars ?? -1;
         this.clientScripts = new ClientScriptLoader(factory.createIndex(12));
         this.widgetTransmitProcessor = new WidgetTransmitProcessor(widgetManager,
             (...args) => this.runWidgetListener(...args));
+    }
+
+    initCs2(factory, spriteCache) {
+        const widgetManager = this.widgetManager;
         const fonts = new Map();
+        for (const [id, font] of this.loginRenderer?.fonts ?? []) {
+            fonts.set(id, decodeFontMetrics(font.metrics, font.glyphs));
+        }
         const loadFonts = async ids => {
             if (!spriteCache) return;
             await Promise.all([...ids].map(async id => {
@@ -249,7 +386,7 @@ export class OsrsClient {
         this.prepareMouseOverFonts = () => loadFonts([494, 495, 496]);
         this.cs2Vm = new Cs2Vm({
             widgetManager,
-            varManager: this.createVarManager(),
+            varManager: this.clientVars ?? this.createVarManager(),
             getInventory: id => this.widgetInventories.get(id),
             getInventorySize: id => this.widgetInventorySizes.get(id),
             getStat: id => this.widgetStats.get(id),
@@ -260,6 +397,7 @@ export class OsrsClient {
             isKeyHeld: key => key === 82 && !!this.widgetKeyControlDown,
             triggerWidgetOp: (widget, op) => this.triggerWidgetOp?.(widget, op),
             worldMapState: this.worldMap?.worldMapState,
+            mapElementTypeLoader: this.worldMap?.mapElementTypeLoader,
             getPlayerPlane: () => this.getPlayerPosition?.()?.level,
             getPlayerLocalX: () => this.getPlayerPosition?.()?.x,
             getPlayerLocalY: () => this.getPlayerPosition?.()?.z,
@@ -318,9 +456,14 @@ export class OsrsClient {
     }
 
     createVarManager(loader) {
-        const varManager = new VarManager(loader);
+        const varManager = new VarManager(loader, this.varcIntTypeLoader);
+        this.varcPersistence?.restoreFromBrowser(varManager);
+        if (this.loginRenderer) varManager.setVarp(VARP_SPECIAL_ENERGY, 1000);
+        varManager.onVarcChange = id => {
+            if (varManager.isPersistentVarc(id)) this.varcPersistence?.markVarcsChanged();
+        };
         varManager.onVarpChange = id => {
-            this.widgetTransmitProcessor.recordVarpChange(id);
+            this.widgetTransmitProcessor?.recordVarpChange(id);
             if (id === TOPLEVEL_TEMP) this.widgetManager?.setMinimapState(varManager.getVarbit(MINIMAP_STATE));
         };
         return varManager;
@@ -569,6 +712,7 @@ export class OsrsClient {
                         manager.resize(size.width, size.height);
                         await manager.triggerOnResize(manager.root);
                     }
+                    this.varcPersistence?.tryWriteVarcs();
                     await this.widgetTransmitProcessor.processWidgetTransmits();
                     if (this.widgetTickLoop === loop) await this.widgetTransmitProcessor.processWidgetTimers();
                 });
@@ -777,6 +921,7 @@ export class OsrsClient {
                 if (!vars) return;
                 if (payload.varpId === VARP_COM_MODE) this.nativeCombatMode = payload.value;
                 else vars.setVarp(payload.varpId, payload.value);
+                this.audioVarp?.applyAudioVarpChange(payload.varpId, payload.value);
                 if (payload.varpId === VARP_COM_MODE || payload.varpId === VARP_LASTCASTSPELL) {
                     // Python_RS retains the melee stance in varp 43 while casting.
                     const autocasting = (vars.getVarp(VARP_LASTCASTSPELL) & 1) !== 0;

@@ -28,7 +28,7 @@ def instrument(source, before, replacement):
 async def observe(route):
     response = await route.fetch()
     source = await response.text()
-    if route.request.url.endswith("/app.js"):
+    if route.request.url.endswith("/game/OsrsClientApp.js"):
         token = "actors.set(npc.id,"
         source = instrument(source, token, """
             const probe = window.poseProbe;
@@ -325,7 +325,7 @@ async def profile(args):
                 ])
                 page = await browser.new_page(viewport={"width": 640, "height": 480})
                 page.on("request", record_texture)
-                await page.route("**/app.js", observe)
+                await page.route("**/game/OsrsClientApp.js", observe)
                 await page.route("**/scene.js", observe)
                 if args.paired_combat:
                     await page.route("**/render/render/anim/npc.js", observe)

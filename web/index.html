@@ -9,7 +9,7 @@
     <link rel="stylesheet" href="/game/sidebar/Sidebar.css">
     <link rel="stylesheet" href="/game/sidebar/SidebarPanels.css">
     <link rel="stylesheet" href="/game/sidebar/PluginHub.css">
-    <script type="module" src="/app.js"></script>
+    <script type="module" src="/game/OsrsClientApp.js"></script>
 </head>
 <body>
 <main class="game-container-root">
@@ -20,12 +20,13 @@
         <section id="login" aria-label="Login">
             <div class="title-landscape" aria-hidden="true"></div>
             <div id="login-title" hidden></div>
+            <button id="title-mute" type="button" aria-label="Mute title music" aria-pressed="false" hidden></button>
             <div class="title-content">
                 <div class="title-panel">
                     <div id="client-loading">
                         <h2>Python_RS is loading</h2>
                         <div class="client-progress">
-                            <progress max="3" value="0" aria-label="Client preparation"></progress>
+                            <progress max="100" value="0" aria-label="Client preparation"></progress>
                             <p id="client-loading-status" role="status">Loading title assets…</p>
                         </div>
                     </div>

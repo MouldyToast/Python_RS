@@ -170,6 +170,31 @@ ASSETS = {
     "/game/sync/NpcExactMove.js": ("game/sync/NpcExactMove.js", "text/javascript; charset=utf-8"),
     "/game/sync/NpcFaceTile.js": ("game/sync/NpcFaceTile.js", "text/javascript; charset=utf-8"),
     "/game/sync/NpcUpdateDecoder.js": ("game/sync/NpcUpdateDecoder.js", "text/javascript; charset=utf-8"),
+    "/game/OsrsClientApp.js": ("game/OsrsClientApp.js", "text/javascript; charset=utf-8"),
+    "/game/BrowserVarcsPersistence.js": ("game/BrowserVarcsPersistence.js", "text/javascript; charset=utf-8"),
+    "/game/vars/VarcPersistence.js": ("game/vars/VarcPersistence.js", "text/javascript; charset=utf-8"),
+    "/render/render/init/cache.js": ("render/render/init/cache.js", "text/javascript; charset=utf-8"),
+    "/render/render/init/overlays.js": ("render/render/init/overlays.js", "text/javascript; charset=utf-8"),
+    "/render/render/init/shaders.js": ("render/render/init/shaders.js", "text/javascript; charset=utf-8"),
+    "/rs/config/vartype/VarcIntType.js": ("rs/config/vartype/VarcIntType.js", "text/javascript; charset=utf-8"),
+    "/game/audio/MusicSystem.js": ("game/audio/MusicSystem.js", "text/javascript; charset=utf-8"),
+    "/game/audio/VorbisWasm.js": ("game/audio/VorbisWasm.js", "text/javascript; charset=utf-8"),
+    "/game/audio/music/patch/MusicPatch.js": ("game/audio/music/patch/MusicPatch.js", "text/javascript; charset=utf-8"),
+    "/game/audio/music/patch/MusicPatchNode2.js": ("game/audio/music/patch/MusicPatchNode2.js", "text/javascript; charset=utf-8"),
+    "/game/audio/music/patch/MusicTrack.js": ("game/audio/music/patch/MusicTrack.js", "text/javascript; charset=utf-8"),
+    "/game/audio/music/patch/SoundCache.js": ("game/audio/music/patch/SoundCache.js", "text/javascript; charset=utf-8"),
+    "/game/audio/music/realtime/MusicWorkletProcessor.js": ("game/audio/music/realtime/MusicWorkletProcessor.js", "text/javascript; charset=utf-8"),
+    "/game/audio/music/realtime/RealtimeMidiSynth.js": ("game/audio/music/realtime/RealtimeMidiSynth.js", "text/javascript; charset=utf-8"),
+    "/rs/audio/vorbis/VorbisBitReader.js": ("rs/audio/vorbis/VorbisBitReader.js", "text/javascript; charset=utf-8"),
+    "/rs/audio/vorbis/VorbisCodebook.js": ("rs/audio/vorbis/VorbisCodebook.js", "text/javascript; charset=utf-8"),
+    "/rs/audio/vorbis/VorbisFloor.js": ("rs/audio/vorbis/VorbisFloor.js", "text/javascript; charset=utf-8"),
+    "/rs/audio/vorbis/VorbisMapping.js": ("rs/audio/vorbis/VorbisMapping.js", "text/javascript; charset=utf-8"),
+    "/rs/audio/vorbis/VorbisResidue.js": ("rs/audio/vorbis/VorbisResidue.js", "text/javascript; charset=utf-8"),
+    "/rs/audio/vorbis/VorbisSample.js": ("rs/audio/vorbis/VorbisSample.js", "text/javascript; charset=utf-8"),
+    "/rs/audio/vorbis/VorbisUtils.js": ("rs/audio/vorbis/VorbisUtils.js", "text/javascript; charset=utf-8"),
+    "/rs/config/hitsplat/HitSplatType.js": ("rs/config/hitsplat/HitSplatType.js", "text/javascript; charset=utf-8"),
+    "/rs/config/healthbar/HealthBarDefinition.js": ("rs/config/healthbar/HealthBarDefinition.js", "text/javascript; charset=utf-8"),
+    "/game/audio/AudioVarpController.js": ("game/audio/AudioVarpController.js", "text/javascript; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/game/login/LoginRenderer.js": ("game/login/LoginRenderer.js", "text/javascript; charset=utf-8"),
     "/game/login/renderer/font.js": ("game/login/renderer/font.js", "text/javascript; charset=utf-8"),
@@ -1032,8 +1057,10 @@ class CacheScenes:
                 self.scenery_selectors = sorted(varbits), sorted(varps)
             else:
                 self.scenery_selectors = map_loader.scenery_selectors
-            indices = {i: ArchiveIndex.parse(cache, i).group_file_ids for i in (0, 1, 2, 3, 4, 5, 7, 9, 12, 13, 17, 18, 19, 20, 22)}
-            indices[2] = {g: indices[2][g] for g in (1, 3, 4, 5, 6, 8, 9, 10, 11, 12, 13, 14, 34, 35, 38, 39)}
+            indices = {i: ArchiveIndex.parse(cache, i).group_file_ids for i in (0, 1, 2, 3, 4, 5, 7, 9, 12, 13, 14, 15, 17, 18, 19, 20, 22)}
+            indices[2] = {g: indices[2][g] for g in (1, 3, 4, 5, 6, 8, 9, 10, 11, 12, 13, 14, 19, 32, 33, 34, 35, 38, 39)}
+            music = ArchiveIndex.parse(cache, 6)
+            indices[6] = music.group_file_ids
             sprites = ArchiveIndex.parse(cache, 8)
             self.sprite_names = sprites.name_to_group
             indices[8] = sprites.group_file_ids
@@ -1047,7 +1074,8 @@ class CacheScenes:
         self.build_slots = asyncio.Semaphore(workers)
         self.inflight = {}
         from web.cache_transport import encode
-        self.browser_indices = dict(indices=self.cache_indices, binaryNames=self.binary_names, spriteNames=self.sprite_names)
+        self.browser_indices = dict(indices=self.cache_indices, binaryNames=self.binary_names, spriteNames=self.sprite_names,
+                                    musicNames=music.name_to_group)
         self.live_index_data = lru_cache(maxsize=1)(lambda: encode(dict(self.cache_metadata, **self.browser_indices)))
         self.cache_group = lru_cache(maxsize=128)(self._cache_group)
         self.executor = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="web-assets")

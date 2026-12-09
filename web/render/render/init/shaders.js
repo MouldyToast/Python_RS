@@ -1,0 +1,196 @@
+import { PROJECTION_DEPTH_OFFSET } from "../../../camera.js";
+import { HEIGHT_MAP_GLSL } from "../../shaders/includes/height-map.js";
+
+export const ACTOR_GROUND_CLEARANCE_MODEL_UNITS = 10;
+
+const HSL_TO_RGB = `vec3 hslToRgb(highp int hsl) {
+    highp float hue = (float(hsl >> 10) + 0.5) / 64.0;
+    highp float saturation = (float((hsl >> 7) & 7) + 0.5) / 8.0;
+    highp float lightness = float(hsl & 127) / 128.0;
+    highp vec3 k = mod(vec3(0.0, 8.0, 4.0) + hue * 12.0, 12.0);
+    return lightness - saturation * min(lightness, 1.0 - lightness) *
+        clamp(min(k - 3.0, 9.0 - k), -1.0, 1.0);
+}`;
+const VERTEX = `#version 300 es
+layout(location=0) in highp uvec3 packedTerrain;
+in vec3 point;
+in vec3 color;
+in vec2 texCoord;
+in float texLayer;
+in float vertexLabel;
+in vec4 playerPlacement;
+in vec3 playerGrounding;
+uniform mat4 viewProjection;
+uniform vec3 offset;
+uniform int locGroundLayer;
+uniform vec2 facing;
+uniform vec2 projectilePitch;
+uniform highp sampler2D playerPoseTexture;
+uniform int playerPoseRow;
+uniform bool playerInstanced;
+uniform int actorKind;
+uniform uint actorPlane;
+uniform vec3 mapOrigin;
+uniform vec3 cameraEye;
+uniform float actorFootprintHalf;
+uniform float actorElevation;
+${HEIGHT_MAP_GLSL}
+uniform vec4 textureScrolls[128];
+uniform float texturePhase;
+centroid out highp vec2 hslScreen;
+out vec3 shade;
+out vec2 uv;
+flat out float layer;
+flat out float opacity;
+flat out float alphaCutOff;
+${HSL_TO_RGB}
+
+void main() {
+    bool isPacked = packedTerrain.z != 0u;
+    uint a = packedTerrain.x, b = packedTerrain.y, c = packedTerrain.z;
+    int hsl = int((b >> 15u) & 65535u);
+    vec3 position = point;
+    if (isPacked) {
+        position = (vec3(a >> 17u, b & 32767u, c >> 17u) - 16384.0) / 128.0 - vec3(32.0, 1.5, 32.0);
+    }
+    if (actorKind == 1 && playerPoseRow >= 0 && vertexLabel > 0.5) {
+        int base = (int(vertexLabel) - 1) * 3;
+        vec4 r0 = texelFetch(playerPoseTexture, ivec2(base, playerPoseRow), 0);
+        vec4 r1 = texelFetch(playerPoseTexture, ivec2(base + 1, playerPoseRow), 0);
+        vec4 r2 = texelFetch(playerPoseTexture, ivec2(base + 2, playerPoseRow), 0);
+        // Label matrices use cache units with Y pointing down.
+        vec3 axes = vec3(128.0, -128.0, 128.0);
+        vec4 p = vec4(point * axes, 1.0);
+        position = vec3(dot(r0, p), dot(r1, p), dot(r2, p)) / axes;
+    }
+    vec3 actorOffset = playerInstanced ? vec3(playerPlacement.x, 0.0, playerPlacement.y) : offset;
+    vec2 actorFacing = playerInstanced ? playerPlacement.zw : facing;
+    uint plane = playerInstanced ? uint(playerGrounding.x) : actorPlane;
+    float footprint = playerInstanced ? playerGrounding.y : actorFootprintHalf;
+    float elevation = playerInstanced ? playerGrounding.z : actorElevation;
+    position.yz = mat2(projectilePitch.x, projectilePitch.y,
+                       -projectilePitch.y, projectilePitch.x) * position.yz;
+    vec3 oriented = vec3(position.x * actorFacing.x - position.z * actorFacing.y, position.y,
+                         position.x * actorFacing.y + position.z * actorFacing.x);
+    // Three priority bits followed by eight transparency bits fit within
+    // the fractional layer even at the highest texture array index.
+    layer = floor(texLayer);
+    float faceBits = fract(texLayer) * 2048.0;
+    float priority = isPacked ? float((c >> 6u) & 7u) : floor(faceBits / 256.0);
+    opacity = (isPacked ? float((c >> 9u) & 255u) : 255.0 - mod(faceBits, 256.0)) / 255.0;
+
+    if (actorKind == 0) {
+        if (locGroundLayer > 0) {
+            vec2 localXZ = (oriented.xz + actorOffset.xz - mapOrigin.xz) * 128.0;
+            oriented.y += getHeightInterp(localXZ, uint(locGroundLayer - 1)) / 128.0;
+        }
+        gl_Position = viewProjection * vec4(oriented + actorOffset, 1.0);
+        float bias = priority * 0.001;
+        if (bias > 0.0 && gl_Position.w > bias) {
+            gl_Position.z += ${PROJECTION_DEPTH_OFFSET} * bias / (gl_Position.w - bias);
+        }
+    } else {
+        vec2 tilePos = (actorOffset.xz - mapOrigin.xz) * 128.0;
+        float groundOffset = ${ACTOR_GROUND_CLEARANCE_MODEL_UNITS.toFixed(1)};
+        vec3 localPos = oriented * 128.0 + vec3(tilePos.x, 0.0, tilePos.y);
+        localPos.y += getActorFootprintHeight(tilePos, plane, footprint)
+            + groundOffset + elevation;
+        vec3 worldPos = mapOrigin + localPos / 128.0;
+        vec3 eye = (cameraEye - mapOrigin) * 128.0;
+        // Clip W is forward view distance in this perspective camera.
+        vec3 forward = vec3(viewProjection[0].w, viewProjection[1].w, viewProjection[2].w);
+        float bias = priority * 0.015 + (priority == 7.0 ? 0.01 : 0.0);
+        vec3 depthOffset = forward * (bias + (actorKind == 2 ? float(plane) * 0.01 : 0.0));
+        if (actorKind == 2) {
+            // NPC priority changes view-space Z before tracing from the grounded vertex.
+            // Move the ray's effective eye by the opposite shift in cache units.
+            worldPos -= depthOffset;
+            eye += depthOffset * 128.0;
+        }
+        vec3 floorPos = actorFloorViewPos(localPos, eye, plane, groundOffset);
+        vec4 depthClip = viewProjection * vec4(mapOrigin + floorPos / 128.0 - depthOffset, 1.0);
+        gl_Position = viewProjection * vec4(worldPos, 1.0);
+        if (depthClip.w > 0.0) gl_Position.z = depthClip.z * gl_Position.w / depthClip.w;
+    }
+    // Float scenery and actors retain their existing colour attributes.
+    shade = layer < 0.0 && color.r < 0.0 ? hslToRgb(int(-1.0 - color.r)) : color;
+    hslScreen = vec2(-1.0, 1.0);
+    uv = texCoord;
+    if (isPacked) {
+        bool textured = (b >> 31u) != 0u;
+        layer = textured ? float((hsl >> 7) | int((c >> 5u & 1u) << 9u)) : -1.0;
+        shade = textured ? vec3(float(hsl & 127) / 128.0) : pow(hslToRgb(hsl), vec3(0.8));
+        hslScreen = vec2(float(hsl), 1.0) * gl_Position.w;
+        uv = 16.0 - vec2(((a >> 11u) & 63u) | ((c & 31u) << 6u), a & 2047u) / 64.0;
+    }
+    alphaCutOff = 0.5;
+    if (layer >= 0.0) {
+        int textureIndex = int(layer);
+        vec4 rates = textureScrolls[textureIndex / 2];
+        vec2 scroll = textureIndex % 2 == 0 ? rates.xy : rates.zw;
+        if (any(notEqual(scroll, vec2(0.0)))) alphaCutOff = 0.1;
+        uv += scroll * texturePhase;
+    }
+}`;
+
+const FRAGMENT = `#version 300 es
+precision highp int;
+precision mediump float;
+centroid in highp vec2 hslScreen;
+uniform bool smoothTerrain;
+in vec3 shade;
+in vec2 uv;
+flat in float layer;
+flat in float opacity;
+flat in float alphaCutOff;
+uniform highp sampler2DArray textures;
+uniform highp sampler2DArray foliageTextures;
+uniform float foliageLayer;
+uniform int actorAlphaPass;
+out vec4 pixel;
+${HSL_TO_RGB}
+
+void main() {
+    vec2 uvDx = dFdx(uv), uvDy = dFdy(uv);
+    if (opacity <= 0.0 || (actorAlphaPass == 1 && opacity < 1.0) ||
+        (actorAlphaPass == 2 && opacity >= 1.0)) discard;
+    if (layer < 0.0) {
+        if (actorAlphaPass == 3 && opacity < 0.01) discard;
+        vec3 rgb = shade;
+        if (hslScreen.x >= 0.0) {
+            if (!smoothTerrain) rgb = pow(hslToRgb(int(hslScreen.x / hslScreen.y + 0.02)), vec3(0.8));
+            rgb = round(rgb * 255.0) / 255.0;
+        }
+        pixel = vec4(rgb, opacity);
+    } else {
+        // Keep the original UV gradients on both sides of material boundaries.
+        vec4 texel = layer == foliageLayer
+            ? textureGrad(foliageTextures, vec3(uv, layer), uvDx, uvDy)
+            : textureGrad(textures, vec3(uv, layer), uvDx, uvDy);
+        if (texel.a < (actorAlphaPass == 3 ? alphaCutOff : 0.5)) discard;
+        pixel = vec4(texel.rgb * shade / texel.a, actorAlphaPass == 3 ? texel.a * opacity : opacity);
+    }
+}`;
+
+export function makeProgram(gl) {
+    const program = gl.createProgram();
+    try {
+        for (const [type, source] of [[gl.VERTEX_SHADER, VERTEX], [gl.FRAGMENT_SHADER, FRAGMENT]]) {
+            const shader = gl.createShader(type);
+            gl.shaderSource(shader, source);
+            gl.compileShader(shader);
+            if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+                gl.deleteShader(shader);
+                throw new Error("WebGL could not compile the terrain shader.");
+            }
+            gl.attachShader(program, shader);
+            gl.deleteShader(shader);
+        }
+        gl.linkProgram(program);
+        if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error("WebGL could not link the terrain shader.");
+        return program;
+    } catch (error) {
+        gl.deleteProgram(program);
+        throw error;
+    }
+}

@@ -14,10 +14,16 @@ export class WorldMapController {
         this.index = index;
         this.requestRender = requestRender;
         this.worldMapState = WorldMapState.empty();
-        this.worker = worker;
         this.worldMapIconCache = new Map();
-        if (worker) this.imageCache = new WorldMapImageCache(worker, this);
+        this.initArchiveRenderer(worker);
         this.compositeTextures = new WorldMapCompositeTextures(index, requestRender);
+    }
+
+    initArchiveRenderer(worker) {
+        this.worker = worker;
+        if (worker?.loadWorldMapTile && worker.cancelWorldMapTiles) {
+            this.imageCache = new WorldMapImageCache(worker, this);
+        }
     }
 
     load() {

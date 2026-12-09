@@ -1,7 +1,8 @@
 // Adapted from TSPS 50f1ef12f. See web/LICENSE-cache-model-reader.
 export class VarManager {
-    constructor(varBitTypeLoader) {
+    constructor(varBitTypeLoader, varcIntTypeLoader) {
         this.varBitTypeLoader = varBitTypeLoader;
+        this.varcIntTypeLoader = varcIntTypeLoader;
         this.values = new Map();
         this.varcInts = new Map();
         this.varcStrings = new Map();
@@ -49,7 +50,36 @@ export class VarManager {
     }
 
     getVarcInt(id) { return this.varcInts.get(id) ?? -1; }
-    setVarcInt(id, value) { this.varcInts.set(id, value | 0); }
+    setVarcInt(id, value) {
+        value |= 0;
+        if (this.varcInts.get(id) === value) return;
+        this.varcInts.set(id, value);
+        this.onVarcChange?.(id);
+    }
     getVarcString(id) { return this.varcStrings.get(id) ?? ""; }
-    setVarcString(id, value) { this.varcStrings.set(id, value); }
+    setVarcString(id, value) {
+        if (this.varcStrings.get(id) === value) return;
+        this.varcStrings.set(id, value);
+        this.onVarcChange?.(id);
+    }
+
+    isPersistentVarc(id) {
+        return this.varcIntTypeLoader?.load(id)?.persist === true;
+    }
+
+    restorePersistentVarcs(state) {
+        for (const [id, value] of state?.ints ?? []) {
+            if (this.isPersistentVarc(id)) this.varcInts.set(id, value);
+        }
+        for (const [id, value] of state?.strings ?? []) {
+            if (this.isPersistentVarc(id)) this.varcStrings.set(id, value);
+        }
+    }
+
+    snapshotPersistentVarcs() {
+        return {
+            ints: [...this.varcInts].filter(([id]) => this.isPersistentVarc(id)),
+            strings: [...this.varcStrings].filter(([id]) => this.isPersistentVarc(id)),
+        };
+    }
 }

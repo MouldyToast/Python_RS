@@ -7,13 +7,24 @@ export class SoundEffectSystem {
         this.loader = loader;
         this.sources = new Set();
         this.generation = 0;
+        this.volume = 1;
     }
 
     unlock() {
         const Audio = globalThis.AudioContext ?? globalThis.webkitAudioContext;
         if (!Audio) return;
-        this.context ??= new Audio();
+        if (!this.context) {
+            this.context = new Audio();
+            this.output = this.context.createGain();
+            this.output.gain.value = this.volume;
+            this.output.connect(this.context.destination);
+        }
         resumeAudioContextIfNeeded(this.context);
+    }
+
+    setVolume(volume) {
+        this.volume = volume;
+        if (this.output) this.output.gain.value = volume;
     }
 
     async playSoundEffect(soundId, { loops, delay }, receivedAt) {
@@ -40,7 +51,7 @@ export class SoundEffectSystem {
             } else channel.set(pcm);
             const source = context.createBufferSource();
             source.buffer = buffer;
-            source.connect(context.destination);
+            source.connect(this.output);
             source.onended = () => {
                 source.disconnect();
                 this.sources.delete(source);

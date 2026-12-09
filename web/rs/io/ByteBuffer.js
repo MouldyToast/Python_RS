@@ -56,6 +56,15 @@ export class ByteBuffer {
         this.offset += 4;
         return value;
     }
+    readVarInt() {
+        let value = 0;
+        for (let count = 0; count < 5; count++) {
+            const byte = this.readUnsignedByte();
+            value = (value << 7) | (byte & 127);
+            if (byte < 128) return value;
+        }
+        throw new RangeError("Invalid variable-length integer");
+    }
     readVarInt2() {
         let value = 0;
         for (let shift = 0; shift < 32; shift += 7) {

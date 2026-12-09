@@ -46,9 +46,11 @@ export async function loadTitleBackground(root, manifest) {
 }
 
 export async function loadFonts(root, cache) {
-    const font = await BitmapFont.tryLoad(cache, 496);
-    if (!font) throw new Error("Rev 243 title font is missing.");
-    return loadTitleFont(root, font);
+    const ids = [496, 494, 495];
+    const fonts = await Promise.all(ids.map(id => BitmapFont.tryLoad(cache, id)));
+    if (!fonts[0]) throw new Error("Rev 243 title font is missing.");
+    await loadTitleFont(root, fonts[0]);
+    return new Map(ids.flatMap((id, index) => fonts[index] ? [[id, fonts[index]]] : []));
 }
 
 async function loadSprites(name, index) {
@@ -62,6 +64,10 @@ async function loadSprites(name, index) {
         if (!frame) return [];
         frames.push(frame);
     }
+}
+
+export async function loadTitleMuteSprites(index) {
+    return (await loadSprites("title_mute", index)).map(spriteImage);
 }
 
 export async function loadTitleLogo(root, index) {

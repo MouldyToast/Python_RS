@@ -47,7 +47,7 @@ export function projectOverlay(matrix, x, y, z, width, height) {
     return [(1 + coord(0)/w)*width/2, (1 - coord(1)/w)*height/2];
 }
 
-export function createOverlay(gl, signal, scheduleDraw, cache) {
+export function createOverlay(gl, signal, scheduleDraw, cache, definitions) {
     const groups = new Map(), textures = [];
     let program, rect, fraction, opacity;
     async function load(name, loadFont) {
@@ -55,32 +55,75 @@ export function createOverlay(gl, signal, scheduleDraw, cache) {
         if (loadFont) {
             const font = await loadFont(cache);
             if (!font) return;
-            sprites = font.glyphs;
+            sprites = font.glyphs.slice();
             metrics = font.metrics;
         } else {
-            const id = cache.sprites.getArchiveId(name);
+            const id = typeof name === "number" ? name : cache.sprites.getArchiveId(name);
             if (id < 0) return;
             const sprite = await SpriteLoader.loadIntoIndexedSprite(cache.sprites, id);
             if (!sprite) return;
             sprites = [sprite];
         }
         for (const [index, frame] of sprites.entries()) {
-            if (metrics && (index < 48 || index > 57)) continue;
+            if (metrics && (index < 48 || index > 57)) {
+                sprites[index] = undefined;
+                continue;
+            }
             const {pixels, frameWidth:width, frameHeight:height, x, y} = frame;
             // Only the cropped sprite pixels enter the GPU texture.
             sprites[index] = {pixels, width, height, x, y, advance:metrics?.[index], ascent:metrics?.[256]};
         }
-        if (!signal.aborted) { groups.set(name, sprites); scheduleDraw(); }
+        if (!signal?.aborted) { groups.set(name, sprites); scheduleDraw?.(); }
     }
+    function bindProgram() {
+        if (!program) {
+            program = createProgram(gl);
+            rect = gl.getUniformLocation(program, "rect");
+            fraction = gl.getUniformLocation(program, "fraction");
+            opacity = gl.getUniformLocation(program, "opacity");
+            gl.useProgram(program);
+            gl.uniform1i(gl.getUniformLocation(program, "sprite"), 7);
+        } else gl.useProgram(program);
+    }
+
+    function bindTexture(sprite) {
+        if (!sprite.texture) {
+            sprite.texture = gl.createTexture();
+            textures.push(sprite.texture);
+            gl.bindTexture(gl.TEXTURE_2D, sprite.texture);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+            gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, sprite.width, sprite.height, 0,
+                gl.RGBA, gl.UNSIGNED_BYTE, sprite.pixels);
+            delete sprite.pixels;
+        } else gl.bindTexture(gl.TEXTURE_2D, sprite.texture);
+    }
+
     const images = [];
     return {
+        definitions,
+        bindScene(sceneSignal, requestDraw) {
+            signal = sceneSignal;
+            scheduleDraw = requestDraw;
+        },
+        async init(entries) {
+            await Promise.all(entries.map(([name, loadFont]) => load(name, loadFont)));
+            bindProgram();
+            gl.activeTexture(gl.TEXTURE7);
+            for (const sprites of groups.values()) {
+                for (const sprite of sprites) if (sprite?.pixels) bindTexture(sprite);
+            }
+            gl.activeTexture(gl.TEXTURE0);
+        },
         sprite(name, frame = 0, loadFont) {
-            if (!cache || signal.aborted) return;
+            if (!cache || signal?.aborted) return;
             if (!groups.has(name)) {
                 groups.set(name, null);
                 load(name, loadFont).catch(error => {
                     groups.delete(name);
-                    if (!signal.aborted) console.warn(error);
+                    if (!signal?.aborted) console.warn(error);
                 });
             }
             return groups.get(name)?.[frame];
@@ -88,14 +131,7 @@ export function createOverlay(gl, signal, scheduleDraw, cache) {
         image(sprite, x, y, crop, alpha) { images.push({sprite, x, y, crop, alpha}); },
         flush(sceneProgram, width, height) {
             if (!images.length) return;
-            if (!program) {
-                program = createProgram(gl);
-                rect = gl.getUniformLocation(program, "rect");
-                fraction = gl.getUniformLocation(program, "fraction");
-                opacity = gl.getUniformLocation(program, "opacity");
-                gl.useProgram(program);
-                gl.uniform1i(gl.getUniformLocation(program, "sprite"), 7);
-            } else gl.useProgram(program);
+            bindProgram();
             gl.bindVertexArray(null);
             gl.activeTexture(gl.TEXTURE7);
             gl.disable(gl.DEPTH_TEST);
@@ -103,18 +139,7 @@ export function createOverlay(gl, signal, scheduleDraw, cache) {
             gl.enable(gl.BLEND);
             gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
             for (const {sprite, x, y, crop, alpha} of images) {
-                if (!sprite.texture) {
-                    sprite.texture = gl.createTexture();
-                    textures.push(sprite.texture);
-                    gl.bindTexture(gl.TEXTURE_2D, sprite.texture);
-                    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-                    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-                    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-                    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-                    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, sprite.width, sprite.height, 0,
-                        gl.RGBA, gl.UNSIGNED_BYTE, sprite.pixels);
-                    delete sprite.pixels;
-                } else gl.bindTexture(gl.TEXTURE_2D, sprite.texture);
+                bindTexture(sprite);
                 gl.uniform4f(rect, 2*x/width-1, 1-2*y/height, 2*sprite.width/width, -2*sprite.height/height);
                 gl.uniform1f(fraction, crop);
                 gl.uniform1f(opacity, alpha);

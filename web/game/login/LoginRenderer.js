@@ -1,11 +1,28 @@
-import { loadRememberedUsername } from "./LoginState.js";
+import { loadRememberedUsername, loadTitleMusicSetting, saveTitleMusicSetting } from "./LoginState.js";
 import { SHOW_CLIENT_LOGO } from "./renderer/constants.js";
 import { attachResizeObserver } from "./renderer/render/titleScene.js";
-import { loadFonts, loadTitleBackground, loadTitleFlames, loadTitleLogo, loadTitleSprites } from "./renderer/assets.js";
+import { loadFonts, loadTitleBackground, loadTitleFlames, loadTitleLogo, loadTitleMuteSprites, loadTitleSprites } from "./renderer/assets.js";
 
-export function createLoginRenderer(root, { onSubmit, onCancel }) {
+export function createLoginRenderer(root, { onSubmit, onCancel, onTitleMusicChange }) {
     const title = attachResizeObserver(root);
     let background;
+    const mute = root.querySelector("#title-mute");
+    let muteSprites = [];
+    let titleMusicDisabled = loadTitleMusicSetting();
+
+    function updateMuteButton() {
+        const sprite = muteSprites[Number(titleMusicDisabled)];
+        mute.hidden = !loading.hidden || !sprite;
+        mute.setAttribute("aria-pressed", String(titleMusicDisabled));
+        if (sprite) mute.style.backgroundImage = `url("${sprite}")`;
+    }
+
+    mute.addEventListener("click", () => {
+        titleMusicDisabled = !titleMusicDisabled;
+        saveTitleMusicSetting(titleMusicDisabled);
+        updateMuteButton();
+        onTitleMusicChange?.(titleMusicDisabled);
+    });
     const loading = root.querySelector("#client-loading");
     const form = root.querySelector("#login-form");
     const titleActions = root.querySelector("#title-actions");
@@ -29,6 +46,7 @@ export function createLoginRenderer(root, { onSubmit, onCancel }) {
     function show(view, message = "") {
         root.hidden = false;
         loading.hidden = view !== "loading";
+        updateMuteButton();
         titleActions.hidden = view !== "title";
         form.hidden = view !== "form";
         connecting.hidden = view !== "connecting";
@@ -85,13 +103,15 @@ export function createLoginRenderer(root, { onSubmit, onCancel }) {
         loadLogoImage(cache) {
             if (SHOW_CLIENT_LOGO) return loadTitleLogo(root, cache.sprites);
         },
+        get titleMusicDisabled() { return titleMusicDisabled; },
         loadTitleSprites(cache, palettes) {
             return Promise.all([
                 loadTitleSprites(root, cache.sprites).then(title.draw),
                 loadTitleFlames(root, background, cache.sprites, palettes),
+                loadTitleMuteSprites(cache.sprites).then(sprites => { muteSprites = sprites; }),
             ]);
         },
-        loadFonts(cache) { return loadFonts(root, cache); },
+        async loadFonts(cache) { this.fonts = await loadFonts(root, cache); },
         show,
         setStatus,
         hide() { root.hidden = true; },

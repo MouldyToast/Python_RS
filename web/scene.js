@@ -1,3 +1,4 @@
+import { ACTOR_GROUND_CLEARANCE_MODEL_UNITS } from "./render/render/init/shaders.js";
 import { publishMinimapView, registerMinimapData } from "./render/render/minimap.js";
 import { GroundItemMeshes } from "./render/render/draw3.js";
 import { buildNpcModelHighlightTriangles } from "./render/render/interact/highlight2.js";
@@ -11,7 +12,6 @@ import { createOverlay, projectOverlay } from "./ui/devoverlay/Overlay.js";
 import { drawNpcCombatOverlays, ensureActorTileSelectionForFrame } from "./render/render/overlays4.js";
 import { updateAnimatedLocs } from "./render/render/tick.js";
 import { shouldRenderNpcFromMap, shouldRenderPlayerIndex } from "./render/render/tick2.js";
-import { initTextures } from "./render/render/textures/setup.js";
 import { resolveUnbatchedNpcGeometry } from "./render/render/anim/npc2.js";
 import { createPlayerDrawBatch } from "./render/player/PlayerDrawBatch.js";
 import { createPlayerRenderer } from "./render/player/PlayerRenderer.js";
@@ -20,269 +20,63 @@ import { ProjectileManager } from "./render/projectiles/ProjectileManager.js";
 import { GfxManager } from "./render/gfx/GfxManager.js";
 import { GfxRenderer } from "./render/gfx/GfxRenderer.js";
 import { SpotAnimGpuCache } from "./render/gfx/SpotAnimGpuCache.js";
-import { createPlayerPoseTexture } from "./render/player/PlayerPoseTexture.js";
 import { sampleActorStandingHeightForWorldTile } from "./game/scene/BridgeHeightSampler.js";
 import { footprintHalf, npcFootprint, playerFootprint } from "./game/scene/ActorFootprint.js";
 import { resolveHeightSamplePlaneForLocal } from "./game/scene/PlaneResolver.js";
 import { SCENE_BORDER_SIZE, squareNpcInstances, createNpcRenderBundles, applySquareLocs } from "./render/loader/SdMapDataLoader.js";
-import { HEIGHT_MAP_GLSL } from "./render/shaders/includes/height-map.js";
+import { initCache as initRendererCache, takeSceneResources } from "./render/render/init/cache.js";
+import { loadClientManifest } from "./game/Caches.js";
 import { WebGLMapSquare } from "./render/WebGLMapSquare.js";
 import {
     actorHeading, actorPosition, animationTrack, movePlayer, updateInteractionRotation,
 } from "./scene_actor.js";
 import { createNpcPoseCache } from "./render/npc/AsyncNpcPoseCache.js";
-import { actorGeometry, resolveScenery, squareHeight } from "./scene_geometry.js";
-import { RenderDataWorkerPool } from "./game/worker/RenderDataWorkerPool.js";
+import { resolveScenery, squareHeight } from "./scene_geometry.js";
 import { cancelPendingMapUploads, queueStreamMapData } from "./render/render/streaming.js";
 import { queueLoadMap } from "./render/render/streaming2.js";
 import { beginLocReloadBatch, loadLocMap } from "./render/render/map.js";
 import { MapManager, loadMap } from "./game/MapManager.js";
-import { cameraView, installOrbit, PROJECTION_DEPTH_OFFSET } from "./camera.js";
+import { cameraView, installOrbit } from "./camera.js";
 
 const TEXTURES_PER_UPLOAD = 4;
 const MAX_NPC_MODEL_REQUESTS = 3;
 const NPC_MODEL_RETRY_MS = 3000;
 const TREE_FOLIAGE_TEXTURE = 8;
-const ACTOR_GROUND_CLEARANCE_MODEL_UNITS = 10;
 const TERRAIN_Y_ORIGIN = -1.5;
-const HSL_TO_RGB = `vec3 hslToRgb(highp int hsl) {
-    highp float hue = (float(hsl >> 10) + 0.5) / 64.0;
-    highp float saturation = (float((hsl >> 7) & 7) + 0.5) / 8.0;
-    highp float lightness = float(hsl & 127) / 128.0;
-    highp vec3 k = mod(vec3(0.0, 8.0, 4.0) + hue * 12.0, 12.0);
-    return lightness - saturation * min(lightness, 1.0 - lightness) *
-        clamp(min(k - 3.0, 9.0 - k), -1.0, 1.0);
-}`;
-const VERTEX = `#version 300 es
-layout(location=0) in highp uvec3 packedTerrain;
-in vec3 point;
-in vec3 color;
-in vec2 texCoord;
-in float texLayer;
-in float vertexLabel;
-in vec4 playerPlacement;
-in vec3 playerGrounding;
-uniform mat4 viewProjection;
-uniform vec3 offset;
-uniform int locGroundLayer;
-uniform vec2 facing;
-uniform vec2 projectilePitch;
-uniform highp sampler2D playerPoseTexture;
-uniform int playerPoseRow;
-uniform bool playerInstanced;
-uniform int actorKind;
-uniform uint actorPlane;
-uniform vec3 mapOrigin;
-uniform vec3 cameraEye;
-uniform float actorFootprintHalf;
-uniform float actorElevation;
-${HEIGHT_MAP_GLSL}
-uniform vec4 textureScrolls[128];
-uniform float texturePhase;
-centroid out highp vec2 hslScreen;
-out vec3 shade;
-out vec2 uv;
-flat out float layer;
-flat out float opacity;
-flat out float alphaCutOff;
-${HSL_TO_RGB}
+let lastMapFileIndex;
 
-void main() {
-    bool isPacked = packedTerrain.z != 0u;
-    uint a = packedTerrain.x, b = packedTerrain.y, c = packedTerrain.z;
-    int hsl = int((b >> 15u) & 65535u);
-    vec3 position = point;
-    if (isPacked) {
-        position = (vec3(a >> 17u, b & 32767u, c >> 17u) - 16384.0) / 128.0 - vec3(32.0, 1.5, 32.0);
-    }
-    if (actorKind == 1 && playerPoseRow >= 0 && vertexLabel > 0.5) {
-        int base = (int(vertexLabel) - 1) * 3;
-        vec4 r0 = texelFetch(playerPoseTexture, ivec2(base, playerPoseRow), 0);
-        vec4 r1 = texelFetch(playerPoseTexture, ivec2(base + 1, playerPoseRow), 0);
-        vec4 r2 = texelFetch(playerPoseTexture, ivec2(base + 2, playerPoseRow), 0);
-        // Label matrices use cache units with Y pointing down.
-        vec3 axes = vec3(128.0, -128.0, 128.0);
-        vec4 p = vec4(point * axes, 1.0);
-        position = vec3(dot(r0, p), dot(r1, p), dot(r2, p)) / axes;
-    }
-    vec3 actorOffset = playerInstanced ? vec3(playerPlacement.x, 0.0, playerPlacement.y) : offset;
-    vec2 actorFacing = playerInstanced ? playerPlacement.zw : facing;
-    uint plane = playerInstanced ? uint(playerGrounding.x) : actorPlane;
-    float footprint = playerInstanced ? playerGrounding.y : actorFootprintHalf;
-    float elevation = playerInstanced ? playerGrounding.z : actorElevation;
-    position.yz = mat2(projectilePitch.x, projectilePitch.y,
-                       -projectilePitch.y, projectilePitch.x) * position.yz;
-    vec3 oriented = vec3(position.x * actorFacing.x - position.z * actorFacing.y, position.y,
-                         position.x * actorFacing.y + position.z * actorFacing.x);
-    // Three priority bits followed by eight transparency bits fit within
-    // the fractional layer even at the highest texture array index.
-    layer = floor(texLayer);
-    float faceBits = fract(texLayer) * 2048.0;
-    float priority = isPacked ? float((c >> 6u) & 7u) : floor(faceBits / 256.0);
-    opacity = (isPacked ? float((c >> 9u) & 255u) : 255.0 - mod(faceBits, 256.0)) / 255.0;
-
-    if (actorKind == 0) {
-        if (locGroundLayer > 0) {
-            vec2 localXZ = (oriented.xz + actorOffset.xz - mapOrigin.xz) * 128.0;
-            oriented.y += getHeightInterp(localXZ, uint(locGroundLayer - 1)) / 128.0;
-        }
-        gl_Position = viewProjection * vec4(oriented + actorOffset, 1.0);
-        float bias = priority * 0.001;
-        if (bias > 0.0 && gl_Position.w > bias) {
-            gl_Position.z += ${PROJECTION_DEPTH_OFFSET} * bias / (gl_Position.w - bias);
-        }
-    } else {
-        vec2 tilePos = (actorOffset.xz - mapOrigin.xz) * 128.0;
-        float groundOffset = ${ACTOR_GROUND_CLEARANCE_MODEL_UNITS.toFixed(1)};
-        vec3 localPos = oriented * 128.0 + vec3(tilePos.x, 0.0, tilePos.y);
-        localPos.y += getActorFootprintHeight(tilePos, plane, footprint)
-            + groundOffset + elevation;
-        vec3 worldPos = mapOrigin + localPos / 128.0;
-        vec3 eye = (cameraEye - mapOrigin) * 128.0;
-        // Clip W is forward view distance in this perspective camera.
-        vec3 forward = vec3(viewProjection[0].w, viewProjection[1].w, viewProjection[2].w);
-        float bias = priority * 0.015 + (priority == 7.0 ? 0.01 : 0.0);
-        vec3 depthOffset = forward * (bias + (actorKind == 2 ? float(plane) * 0.01 : 0.0));
-        if (actorKind == 2) {
-            // NPC priority changes view-space Z before tracing from the grounded vertex.
-            // Move the ray's effective eye by the opposite shift in cache units.
-            worldPos -= depthOffset;
-            eye += depthOffset * 128.0;
-        }
-        vec3 floorPos = actorFloorViewPos(localPos, eye, plane, groundOffset);
-        vec4 depthClip = viewProjection * vec4(mapOrigin + floorPos / 128.0 - depthOffset, 1.0);
-        gl_Position = viewProjection * vec4(worldPos, 1.0);
-        if (depthClip.w > 0.0) gl_Position.z = depthClip.z * gl_Position.w / depthClip.w;
-    }
-    // Float scenery and actors retain their existing colour attributes.
-    shade = layer < 0.0 && color.r < 0.0 ? hslToRgb(int(-1.0 - color.r)) : color;
-    hslScreen = vec2(-1.0, 1.0);
-    uv = texCoord;
-    if (isPacked) {
-        bool textured = (b >> 31u) != 0u;
-        layer = textured ? float((hsl >> 7) | int((c >> 5u & 1u) << 9u)) : -1.0;
-        shade = textured ? vec3(float(hsl & 127) / 128.0) : pow(hslToRgb(hsl), vec3(0.8));
-        hslScreen = vec2(float(hsl), 1.0) * gl_Position.w;
-        uv = 16.0 - vec2(((a >> 11u) & 63u) | ((c & 31u) << 6u), a & 2047u) / 64.0;
-    }
-    alphaCutOff = 0.5;
-    if (layer >= 0.0) {
-        int textureIndex = int(layer);
-        vec4 rates = textureScrolls[textureIndex / 2];
-        vec2 scroll = textureIndex % 2 == 0 ? rates.xy : rates.zw;
-        if (any(notEqual(scroll, vec2(0.0)))) alphaCutOff = 0.1;
-        uv += scroll * texturePhase;
-    }
-}`;
-
-const FRAGMENT = `#version 300 es
-precision highp int;
-precision mediump float;
-centroid in highp vec2 hslScreen;
-uniform bool smoothTerrain;
-in vec3 shade;
-in vec2 uv;
-flat in float layer;
-flat in float opacity;
-flat in float alphaCutOff;
-uniform highp sampler2DArray textures;
-uniform highp sampler2DArray foliageTextures;
-uniform float foliageLayer;
-uniform int actorAlphaPass;
-out vec4 pixel;
-${HSL_TO_RGB}
-
-void main() {
-    vec2 uvDx = dFdx(uv), uvDy = dFdy(uv);
-    if (opacity <= 0.0 || (actorAlphaPass == 1 && opacity < 1.0) ||
-        (actorAlphaPass == 2 && opacity >= 1.0)) discard;
-    if (layer < 0.0) {
-        if (actorAlphaPass == 3 && opacity < 0.01) discard;
-        vec3 rgb = shade;
-        if (hslScreen.x >= 0.0) {
-            if (!smoothTerrain) rgb = pow(hslToRgb(int(hslScreen.x / hslScreen.y + 0.02)), vec3(0.8));
-            rgb = round(rgb * 255.0) / 255.0;
-        }
-        pixel = vec4(rgb, opacity);
-    } else {
-        // Keep the original UV gradients on both sides of material boundaries.
-        vec4 texel = layer == foliageLayer
-            ? textureGrad(foliageTextures, vec3(uv, layer), uvDx, uvDy)
-            : textureGrad(textures, vec3(uv, layer), uvDx, uvDy);
-        if (texel.a < (actorAlphaPass == 3 ? alphaCutOff : 0.5)) discard;
-        pixel = vec4(texel.rgb * shade / texel.a, actorAlphaPass == 3 ? texel.a * opacity : opacity);
-    }
-}`;
-
-async function readJson(url, signal) {
-    const response = await fetch(url, { signal });
-    if (!response.ok) throw new Error("Scene assets are unavailable.");
-    return response.json();
-}
-
-let clientManifest;
-let spriteCache;
-let rendererAssets;
-let seqTypeLoader;
-let cacheAnimationLoaders;
-let animationIndices;
-let configGroups;
-let mapFileIndex;
-let startupWorker;
-const startupPrograms = new WeakMap();
-
-function createSceneWorker(signal) {
-    const size = Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 3) - 1));
-    return RenderDataWorkerPool.create(size, signal);
-}
-
-export async function loadClientManifest() {
-    const manifest = await readJson("/scene/manifest.json?indices");
-    if (manifest.schema !== 5 || manifest.revision !== 243 || manifest.cache !== 2777) {
-        throw new Error("Scene assets must use the revision-243 cache.");
-    }
-
-    return manifest;
-}
-
+// Compatibility entry point for the standalone terrain profiler.
 export async function prepareSceneClient(renderer, report, client = new OsrsClient(), manifestRequest) {
-    renderer.osrsClient = client;
-    client.worldRenderer = renderer;
     report(1, "Checking scene assets…");
     const manifest = await (manifestRequest ?? loadClientManifest());
     report(2, "Starting renderer and workers…");
-    const gl = renderer.canvas.getContext("webgl2", { antialias: true });
-    if (!gl) throw new Error("WebGL 2 is unavailable.");
-    const worker = createSceneWorker(new AbortController().signal);
-    let program, hasNpcModel, npcTypeLoader;
-    try {
-        program = makeProgram(gl);
-        ({rendererAssets, spriteCache, configGroups, animationIndices, mapFileIndex, cacheAnimationLoaders,
-            seqTypeLoader, hasNpcModel, npcTypeLoader} = await client.initCache(manifest, worker));
-    } catch (error) {
-        if (program) gl.deleteProgram(program);
-        worker.terminate();
-        throw error;
-    }
-    clientManifest = manifest;
-    startupWorker = worker;
-    startupPrograms.set(gl, program);
-    return {seqTypeLoader, hasNpcModel, npcTypeLoader};
+    const result = await client.initCache(manifest, undefined, {renderer});
+    initRendererCache(renderer);
+    lastMapFileIndex = client.mapFileIndex;
+    return result;
 }
 
 // Instance destinations can have no terrain group in the map index.
-export function hasLoginMapSquare(position) {
+export function hasLoginMapSquare(position, mapFileIndex = lastMapFileIndex) {
     return !mapFileIndex || mapFileIndex.getTerrainArchiveId(position.x >> 6, position.z >> 6) !== -1;
 }
 
-export async function loadScene(renderer, position, signal, sceneryVars, npcEcs, clientState) {
-    signal.throwIfAborted();
+export async function loadScene(renderer, position, requestSignal, sceneryVars, npcEcs, clientState) {
+    requestSignal.throwIfAborted();
+    const controller = new AbortController();
+    const {signal} = controller;
+    const cancel = () => controller.abort(requestSignal.reason);
+    requestSignal.addEventListener("abort", cancel, {once: true});
+    function disposeScene() {
+        requestSignal.removeEventListener("abort", cancel);
+        controller.abort();
+    }
     const x = Math.floor(position.x / 64);
     const z = Math.floor(position.z / 64);
-    const manifest = clientManifest;
-    const worker = startupWorker ?? createSceneWorker(signal);
-    if (!startupWorker) await worker.initCache(animationIndices, [], manifest.transparentTextureIds, configGroups);
-    startupWorker = undefined;
+    const client = renderer.osrsClient;
+    const { manifest, mapFileIndex, rendererAssets, configGroups, animationIndices, workerPool: worker } = client;
+    lastMapFileIndex = mapFileIndex;
+
     async function readSquare(mx, mz, required = false, requestSignal) {
         const entry = manifest.squares?.[`${mx},${mz}`];
         const fromCache = manifest.source === "cache";
@@ -307,11 +101,19 @@ export async function loadScene(renderer, position, signal, sceneryVars, npcEcs,
         return scene;
     }
     try {
+        // Reinitialize scene-owned jobs on the same client workers. The world-map
+        // archive renderer keeps its worker binding for the full client lifetime.
+        if (renderer.hasLoadedScene) {
+            await worker.initCache(animationIndices, [], manifest.transparentTextureIds, configGroups);
+            client.worldMap.setVars(sceneryVars);
+        }
+        renderer.hasLoadedScene = true;
         const center = rendererAssets ? undefined : await readSquare(x, z, true, signal);
         signal.throwIfAborted();
-        return drawScene(renderer, center, rendererAssets ?? center, position, readSquare, signal, worker, sceneryVars, npcEcs, clientState);
+        return drawScene(renderer, center, rendererAssets ?? center, position, readSquare, signal,
+            worker, sceneryVars, npcEcs, clientState, disposeScene);
     } catch (error) {
-        worker.terminate();
+        disposeScene();
         throw error;
     }
 }
@@ -359,29 +161,6 @@ export function actorInFrustum(planes, [offsetX, offsetY, offsetZ], first, secon
         radius * Math.hypot(x, z) >= -0.001);
 }
 
-function makeProgram(gl) {
-    const program = gl.createProgram();
-    try {
-        for (const [type, source] of [[gl.VERTEX_SHADER, VERTEX], [gl.FRAGMENT_SHADER, FRAGMENT]]) {
-            const shader = gl.createShader(type);
-            gl.shaderSource(shader, source);
-            gl.compileShader(shader);
-            if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
-                gl.deleteShader(shader);
-                throw new Error("WebGL could not compile the terrain shader.");
-            }
-            gl.attachShader(program, shader);
-            gl.deleteShader(shader);
-        }
-        gl.linkProgram(program);
-        if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error("WebGL could not link the terrain shader.");
-        return program;
-    } catch (error) {
-        gl.deleteProgram(program);
-        throw error;
-    }
-}
-
 export function sceneUploadQueue(requestFrame = requestAnimationFrame, cancelFrame = cancelAnimationFrame) {
     const ordinary = [];
     const urgent = [];
@@ -415,7 +194,7 @@ export function sceneUploadQueue(requestFrame = requestAnimationFrame, cancelFra
     };
 }
 
-function drawScene(renderer, center, assets, position, readSquare, signal, worker, sceneryVars, npcEcs, clientState) {
+function drawScene(renderer, center, assets, position, readSquare, signal, worker, sceneryVars, npcEcs, clientState, disposeScene) {
     const { canvas } = renderer;
     const baseX = (position.x >> 6) * 64, baseZ = (position.z >> 6) * 64;
     const level = position.level;
@@ -423,21 +202,19 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
     const layers = new Map();
     const textureScrolls = new Float32Array(512);
     let textureScrollsDirty = false;
-    const avatar = actorGeometry(assets.avatar);
-    const gl = canvas.getContext("webgl2", { antialias: true });
-    if (!gl) throw new Error("This browser could not start WebGL 2.");
-    const prepared = startupPrograms.get(gl);
-    startupPrograms.delete(gl);
-    const program = prepared && gl.isProgram(prepared) ? prepared : makeProgram(gl);
-    const combatOverlay = createOverlay(gl, signal, scheduleDraw, spriteCache);
+    const { manifest: clientManifest, seqTypeLoader, cacheAnimationLoaders } = renderer.osrsClient;
+    const { gl, avatar, avatarBuffer, program, poseTexture, textureIdIndexMap, texture, repeatSampler, foliageSampler } =
+        takeSceneResources(renderer, assets);
+    const combatOverlay = renderer.startupOverlay ??
+        createOverlay(gl, signal, scheduleDraw, renderer.osrsClient.getSpriteCache(clientManifest), renderer.overlayDefinitions);
+    renderer.startupOverlay = undefined;
+    combatOverlay.bindScene(signal, scheduleDraw);
     const smoothTerrain = new URLSearchParams(globalThis.location.search).get("smoothTerrain") === "1";
-    const avatarBuffer = gl.createBuffer();
     gl.useProgram(program);
     gl.uniform1i(gl.getUniformLocation(program, "smoothTerrain"), Number(smoothTerrain));
     const packedAttribute = gl.getAttribLocation(program, "packedTerrain");
     gl.vertexAttribI4ui(packedAttribute, 0, 0, 0, 0);
     const textureSize = assets.textureSize;
-    const { textureIdIndexMap, texture, repeatSampler, foliageSampler } = initTextures(gl, assets.textureIds, textureSize);
     gl.uniform1i(gl.getUniformLocation(program, "foliageTextures"), 1);
     const foliageLayerUniform = gl.getUniformLocation(program, "foliageLayer");
     const mapManager = new MapManager(center, {
@@ -773,7 +550,6 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
     const projectilePitchUniform = gl.getUniformLocation(program, "projectilePitch");
     gl.uniform2f(projectilePitchUniform, 1, 0);
     const playerPoseRowUniform = gl.getUniformLocation(program, "playerPoseRow");
-    const poseTexture = createPlayerPoseTexture(gl, gl.getUniformLocation(program, "playerPoseTexture"));
     const playerDrawBatch = createPlayerDrawBatch(gl, program);
     const actorAlphaPassUniform = gl.getUniformLocation(program, "actorAlphaPass");
     const textureScrollUniform = gl.getUniformLocation(program, "textureScrolls[0]");
@@ -1066,7 +842,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
     async function loadNpc(type, entry, built) {
         const current = () => !disposed && !signal.aborted && npcMeshes.get(type) === entry;
         try {
-            const model = await (built ?? worker.queueLoad("npc", { type, actor: entry.actor, textureSize, layers: textureIdIndexMap }));
+            const model = await (built ?? worker.queueLoad("npc", { type, actor: entry.actor, textureSize, layers: textureIdIndexMap }, signal));
             if (model?.skipped) return;
             if (model?.error) throw new Error(model.error);
             if (!current()) return;
@@ -1083,7 +859,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
                     if (layer !== undefined) entry.layers.set(id, layer);
                 }
                 [frame] = await Promise.all([
-                    model.geometry ? model : worker.queueLoad("npc-geometry", { type, actor: entry.actor, layers: entry.layers }),
+                    model.geometry ? model : worker.queueLoad("npc-geometry", { type, actor: entry.actor, layers: entry.layers }, signal),
                     uploadMaterials(model.textures, model.textureScrolls, current),
                 ]);
                 if (!current()) return;
@@ -1619,10 +1395,10 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         },
         dispose() {
             disposed = true;
+            disposeScene();
             changeScene();
             clearInstance(instanceHost);
             npcInstanceFlush.clearLocal();
-            worker.terminate();
             cancelPendingMapUploads(uploadHost);
             uploads.dispose();
             controls.dispose();

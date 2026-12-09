@@ -38,6 +38,7 @@ export class CacheIndex {
 
     constructor(index, fileIds, preloaded, names, fetchGroup = CacheIndex.fetchGroup) {
         this.names = names;
+        this.fileIds = fileIds;
         this.groups = new GroupCache(async id => {
             if (!fileIds[id]) return;
             const bytes = preloaded?.[id] ?? await fetchGroup(index, id);
@@ -51,4 +52,14 @@ export class CacheIndex {
     }
 
     getArchive(id) { return this.groups.get(id); }
+
+    getArchiveCount() { return this.archiveCount ??= Object.keys(this.fileIds).length; }
+
+    async getFile(group, file) {
+        return (await this.getArchive(group))?.get(file);
+    }
+
+    getFileSmart(id) {
+        return this.getArchiveCount() === 1 ? this.getFile(0, id) : this.getFile(id, 0);
+    }
 }

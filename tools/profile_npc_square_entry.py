@@ -17,7 +17,7 @@ from web import __main__ as web
 async def observe(route):
     response = await route.fetch()
     source = await response.text()
-    if route.request.url.endswith("/app.js"):
+    if route.request.url.endswith("/game/OsrsClientApp.js"):
         marker = "currentPosition = next;"
         source = instrument(source, marker, """
             const p = window.squareProbe;

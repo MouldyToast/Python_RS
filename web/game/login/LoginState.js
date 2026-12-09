@@ -16,3 +16,20 @@ export function saveRememberedUsername(username, remember) {
         // Sign-in still works when browser storage is unavailable.
     }
 }
+
+
+const titleMusicStorageKey = "osrs.titleMusicDisabled";
+
+export function loadTitleMusicSetting() {
+    try {
+        return localStorage.getItem(titleMusicStorageKey) === "true";
+    } catch {
+        return false;
+    }
+}
+
+export function saveTitleMusicSetting(disabled) {
+    try {
+        localStorage.setItem(titleMusicStorageKey, String(disabled));
+    } catch {}
+}

@@ -20,7 +20,7 @@ from web import __main__ as web
 async def observe(route):
     response = await route.fetch()
     source = await response.text()
-    if route.request.url.endswith("/app.js"):
+    if route.request.url.endswith("/game/OsrsClientApp.js"):
         marker = "const receivedAt = performance.now();"
         source = instrument(source, marker, marker + """
             const p = window.probe;

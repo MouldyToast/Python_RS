@@ -1,3 +1,5 @@
+import { disposeStartup, initCache } from "./render/init/cache.js";
+import { initOverlays } from "./render/init/overlays.js";
 import { clearLocUpdates, getLocUpdates, onLocAddChange } from "./render/locs.js";
 import { onLocAnim, onLocAnimationReady, onLocDel } from "./render/locs2.js";
 import { SceneRaycaster } from "../game/scene/SceneRaycaster.js";
@@ -13,6 +15,18 @@ export class WebGLOsrsRenderer extends Renderer {
     locAnimTimers = new Map();
     locMapRevisions = new Map();
     locRevision = 0;
+
+    initCache() {
+        initCache(this);
+    }
+
+    disposeStartup() {
+        disposeStartup(this);
+    }
+
+    initOverlays() {
+        return initOverlays(this);
+    }
 
     onLocAddChange(locId, tile, level, shape, rotation) {
         onLocAddChange(this, locId, tile, level, shape, rotation);

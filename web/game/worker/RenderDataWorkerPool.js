@@ -51,6 +51,11 @@ function spawnWorker(signal) {
 }
 
 export class RenderDataWorkerPool {
+    static createForClient(signal = new AbortController().signal) {
+        const size = Math.max(1, Math.min(4, (globalThis.navigator?.hardwareConcurrency || 3) - 1));
+        return this.create(size, signal);
+    }
+
     static create(size, signal) {
         return new RenderDataWorkerPool(canUseSharedArrayBuffer() ? size : 1, signal);
     }

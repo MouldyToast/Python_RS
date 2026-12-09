@@ -19,6 +19,8 @@ import { ParamType } from "../../config/paramtype/ParamType.js";
 import { StructType } from "../../config/structtype/StructType.js";
 import { VarBitType } from "../../config/vartype/bit/VarBitType.js";
 
+import { VarcIntType } from "../../config/vartype/VarcIntType.js";
+
 export class Dat2CacheLoaderFactory {
     constructor(indices, configGroups, fetchGroup) {
         this.indices = indices;
@@ -82,15 +84,26 @@ export class Dat2CacheLoaderFactory {
             this.createIndex(9, {0: this.textureBytes}), this.createIndex(8));
     }
 
+    getVarBitTypeLoader() {
+        return this.varBitLoader ??= this.configIndex.getArchive(14)
+            .then(archive => new ArchiveTypeLoader(VarBitType, archive));
+    }
+
+    getVarcIntTypeLoader() {
+        return this.varcIntLoader ??= this.configIndex.getArchive(19)
+            .then(archive => new ArchiveTypeLoader(VarcIntType, archive));
+    }
+
     async getCs2TypeLoaders() {
-        const [inventories, enums, objects, params, varbits, structs] = await Promise.all(
-            [5, 8, 10, 11, 14, 34].map(group => this.configIndex.getArchive(group)));
+        const config = [5, 8, 10, 11, 34].map(group => this.configIndex.getArchive(group));
+        const [inventories, enums, objects, params, structs, varBitTypeLoader] =
+            await Promise.all([...config, this.getVarBitTypeLoader()]);
         const objectLoader = this.getObjTypeLoader();
         return {
             invTypeLoader: new ArchiveTypeLoader(InvType, inventories),
             enumTypeLoader: new ArchiveTypeLoader(EnumType, enums),
             paramTypeLoader: new ArchiveTypeLoader(ParamType, params),
-            varBitTypeLoader: new ArchiveTypeLoader(VarBitType, varbits),
+            varBitTypeLoader,
             structTypeLoader: new ArchiveTypeLoader(StructType, structs),
             objTypeLoader: {load: id => objectLoader.resolve(objects, id)},
         };

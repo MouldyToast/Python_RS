@@ -7,10 +7,38 @@ const loadDigits = cache => BitmapFont.tryLoad(cache, 494);
 const styles = new Map([[12,0], [16,1], [11,22], [15,23], [65,2], [66,36], [74,41]]);
 const offsets = [[0,0],[0,-20],[-15,-10],[15,-10]];
 
+function resolveType(definitions, id) {
+    let type = definitions?.hitsplats.load(id);
+    const transforms = type?.multihitsplats;
+    if (transforms?.length) {
+        const vars = definitions.vars();
+        const index = type.varbitId >= 0 ? vars?.getVarbit(type.varbitId)
+            : type.varpId >= 0 ? vars?.getVarp(type.varpId) : undefined;
+        const next = index >= 0 && index < transforms.length - 1 ? transforms[index] : transforms.at(-1);
+        type = definitions.hitsplats.load(next) ?? type;
+    }
+    return type;
+}
+
+export function initHitsplatAssets(definitions, cacheFont) {
+    const spriteIds = new Set();
+    for (const id of [1, ...styles.keys()]) {
+        const definition = definitions.hitsplats.load(id);
+        for (const candidate of [id, ...definition?.multihitsplats ?? []]) {
+            const sprite = definitions.hitsplats.load(candidate)?.middleSpriteId ?? -1;
+            if (sprite >= 0) spriteIds.add(sprite);
+        }
+    }
+    return [...Array.from(spriteIds, id => [id]), ["p11_full", cacheFont ? () => cacheFont : loadDigits]];
+}
+
 export function drawHitsplat(draw, hit, slot, x, y) {
     const graphic = styles.get(hit.type);
     if (graphic === undefined && hit.type !== 1) return;
-    const background = draw.sprite(hit.type === 1 ? "hitmark_blocked" : "hitmark," + graphic);
+    const definition = resolveType(draw.definitions, hit.type);
+    const name = definition?.middleSpriteId >= 0 ? definition.middleSpriteId
+        : hit.type === 1 ? "hitmark_blocked" : "hitmark," + graphic;
+    const background = draw.sprite(name);
     if (!background) return;
     const [dx, dy] = offsets[slot];
     x = Math.round(x + dx);
