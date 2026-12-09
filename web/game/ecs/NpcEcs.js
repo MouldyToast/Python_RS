@@ -27,6 +27,16 @@ export class NpcEcs {
     setRotation(id, angle) { this.actors.get(id).rotation = angle & 2047; }
     setInteractionIndex(id, index) { this.actors.get(id).interactionIndex = index; }
 
+    setOverheadText(id, text, cycle, durationCycles = 100) {
+        const actor = this.actors.get(id);
+        if (actor) actor.overheadText = {text, endCycle: cycle + durationCycles};
+    }
+
+    getOverheadText(id, cycle) {
+        const chat = this.actors.get(id)?.overheadText;
+        if (chat?.text && cycle < chat.endCycle) return chat.text;
+    }
+
     clearSeq(id) {
         const actor = this.actors.get(id);
         actor.sequenceStamp = actor.action.stamp;

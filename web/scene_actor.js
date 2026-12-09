@@ -48,12 +48,13 @@ function turnActor(previous, desired, now, speed) {
     return { heading, turnFrom, turn, turnStarted: now, turnEnds: now + duration };
 }
 
-function updateAppearance(previous, { equipment, design, npcTransformationId, anim, action }) {
+function updateAppearance(previous, { equipment, design, npcTransformationId, headIconPrayer, anim, action }) {
     if (previous.equipment === equipment && previous.design === design &&
-        previous.npcTransformationId === npcTransformationId && previous.action?.stamp === action?.stamp &&
+        previous.npcTransformationId === npcTransformationId && previous.headIconPrayer === headIconPrayer &&
+        previous.action?.stamp === action?.stamp &&
         (previous.anim === anim || (anim && previous.anim?.length === anim.length &&
             anim.every((sequence, index) => sequence === previous.anim[index])))) return previous;
-    return { ...previous, equipment, design, npcTransformationId, anim, action };
+    return { ...previous, equipment, design, npcTransformationId, headIconPrayer, anim, action };
 }
 
 // PlayerSyncManager applies an idle face direction immediately and queues a moving one.

@@ -349,3 +349,13 @@ test("player tracks an NPC, releases the lock, and consumes a door angle once on
     updateInteractionRotation(player, npcs, 2400, false);
     assert.equal(player.heading, Math.PI);
 });
+
+
+test("stationary player snapshots update and clear the prayer head icon", async () => {
+    const {movePlayer} = await import("../web/scene_actor.js");
+    const tile = {x: 10, z: 10, level: 0};
+    const initial = movePlayer(undefined, tile, 0);
+    const praying = movePlayer(initial, {...tile, headIconPrayer: 0}, 20);
+    assert.equal(praying.headIconPrayer, 0);
+    assert.equal(movePlayer(praying, tile, 40).headIconPrayer, undefined);
+});

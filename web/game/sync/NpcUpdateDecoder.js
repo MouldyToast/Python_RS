@@ -15,10 +15,7 @@ function readBlock(s, clientCycle) {
     if (mask & ~supported) throw new Error("Unsupported NPC_INFO mask " + mask.toString(16));
     const block = {};
     if (mask & 0x800) block.visibleOps = (s.byte() - 128) & 255;
-    if (mask & 0x80) {
-        block.say = "";
-        for (let ch = s.byte(); ch; ch = s.byte()) block.say += String.fromCharCode(ch);
-    }
+    if (mask & 0x80) block.say = s.readStringCp1252NullTerminated();
     if (mask & 0x400) {
         const signed = value => (value << 24) >> 24;
         const altShort = () => ((s.byte() - 128) & 255) + 256 * s.byte();

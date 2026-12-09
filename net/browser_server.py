@@ -195,6 +195,9 @@ ASSETS = {
     "/rs/config/hitsplat/HitSplatType.js": ("rs/config/hitsplat/HitSplatType.js", "text/javascript; charset=utf-8"),
     "/rs/config/healthbar/HealthBarDefinition.js": ("rs/config/healthbar/HealthBarDefinition.js", "text/javascript; charset=utf-8"),
     "/game/audio/AudioVarpController.js": ("game/audio/AudioVarpController.js", "text/javascript; charset=utf-8"),
+    "/rs/util/StringUtil.js": ("rs/util/StringUtil.js", "text/javascript; charset=utf-8"),
+    "/ui/devoverlay/OverheadTextOverlay.js": ("ui/devoverlay/OverheadTextOverlay.js", "text/javascript; charset=utf-8"),
+    "/ui/devoverlay/OverheadPrayerOverlay.js": ("ui/devoverlay/OverheadPrayerOverlay.js", "text/javascript; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/game/login/LoginRenderer.js": ("game/login/LoginRenderer.js", "text/javascript; charset=utf-8"),
     "/game/login/renderer/font.js": ("game/login/renderer/font.js", "text/javascript; charset=utf-8"),
@@ -481,6 +484,9 @@ def browser_player_position(session, now, game=None, observer=None):
         target = values.get(1075, -1)  # revision 243 playertarget
         position["combatTargetPlayerIndex"] = -1 if target == -1 else target & 0x7ff
     info = session.player_info_state
+    prayer = getattr(info, "overhead_icon", None)
+    if prayer is not None and prayer >= 0:
+        position["headIconPrayer"] = prayer
     if getattr(info, "render_teleport", False):
         position["gait"] = "teleport"
     corner = getattr(info, "render_run_corner", None)

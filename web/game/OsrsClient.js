@@ -1042,6 +1042,7 @@ export class OsrsClient {
         this.npcEcs.actors.set(id, actor);
         const cycle = Math.floor(receivedAt / 20);
         if (block.visibleOps !== undefined) actor.visibleOps = block.visibleOps;
+        if (block.say !== undefined) this.npcEcs.setOverheadText(id, block.say, cycle);
         for (const hit of block.hitsplats ?? []) registerHitsplat(actor, hit, cycle);
         for (const bar of block.healthBars ?? []) registerNpcHealthBarUpdate(actor, bar, cycle);
         if (block.exactMove) applyNpcExactMove(this.npcEcs, id, block.exactMove);

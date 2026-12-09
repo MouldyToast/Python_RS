@@ -73,3 +73,17 @@ class PlayerRenderLayerTests(unittest.TestCase):
         self.assertTrue(appearance.startswith(b"\x01\xff\xff" + expected_slots * 2 + bytes(colors)))
         self.assertEqual(browser_player_position(session, 0)["design"],
                          "1~45,-1,56,61,67,70,79~1,2,3,4,5")
+
+
+    def test_prayer_head_icon_uses_the_native_appearance_value(self):
+        from types import SimpleNamespace
+        from net.browser_server import browser_player_position
+
+        info = PlayerInfoState(1)
+        session = SimpleNamespace(player_info_state=info, cur_x=0, cur_z=0, cur_level=0)
+        info.overhead_icon = 0
+        self.assertEqual(info._build_appearance()[2], 0)
+        self.assertEqual(browser_player_position(session, 0)["headIconPrayer"], 0)
+        info.overhead_icon = None
+        self.assertEqual(info._build_appearance()[2], 255)
+        self.assertNotIn("headIconPrayer", browser_player_position(session, 0))

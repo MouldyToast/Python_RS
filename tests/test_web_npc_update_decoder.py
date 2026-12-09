@@ -31,7 +31,7 @@ class NpcUpdateDecoderTests(unittest.TestCase):
         capture((3201, 3250))
         npc.cur_x += 1
         npc.moved, npc.move_dir = MOVE_WALK, 4
-        npc.visible_ops, npc.say_text, npc.face_index = 15, "Moo", 2
+        npc.visible_ops, npc.say_text, npc.face_index = 15, "Möö", 2
         npc.anim_id, npc.anim_delay = 5849, 3
         npc.hitsplats, npc.headbar = [(1, 140, 7)], (2, 23)
         capture((3201, 3250))
@@ -63,7 +63,7 @@ for (const frame of frames[0]) {
 }
 for (const frame of frames[1]) {
     assert.deepEqual(frame.movements, [{npcId:42,directions:[4],traversals:[1]}]);
-    assert.deepEqual(frame.updateBlocks.get(42), {visibleOps:15,say:'Moo',faceEntity:65538,
+    assert.deepEqual(frame.updateBlocks.get(42), {visibleOps:15,say:'Möö',faceEntity:65538,
         fallbackAngle:0,seq:{id:5849,delay:3},hitsplats:[{type:1,damage:140,delayCycles:7,maximum:4}],
         healthBars:[{id:2,cycleOffset:0,delayCycles:0,health:23,health2:23}]});
 }
@@ -96,6 +96,7 @@ assert.equal(replacement.spawns[0].typeId, 2791);
 
         add = packet({42: npc})
         npc.hitsplats, npc.headbar = [(16, 14, 2), (12, 0, 0)], (0, 18)
+        npc.say_text = "Moo"
         hit = packet({42: npc})
         remove = packet({})
         reuse = packet({42: npc})  # Same id and type, new spawn.
@@ -126,6 +127,11 @@ assert.deepEqual(images.filter(i=>i[0]==='p11_full').map(i=>i[1]),[49,52,48]);
 receive(remove,33); receive(reuse,34);
 const [fresh] = client.npcEcs.visibleNpcs([{id:42,type:2790,baseType:2790}],680);
 assert.notEqual(old.spawn,fresh.spawn);
+assert.equal(old.overheadText.text, "Moo");
+assert.equal(client.npcEcs.getOverheadText(42, 34), undefined);
+client.npcEcs.setOverheadText(42, "Fresh", 40);
+assert.equal(client.npcEcs.getOverheadText(42, 139), "Fresh");
+assert.equal(client.npcEcs.getOverheadText(42, 140), undefined);
 assert.deepEqual(render(fresh,34),[]);
 assert.deepEqual(render(old,34),[]);
 receive(hit,40);

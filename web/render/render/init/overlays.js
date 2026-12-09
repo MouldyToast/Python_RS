@@ -1,3 +1,5 @@
+import { OverheadPrayerOverlay } from "../../../ui/devoverlay/OverheadPrayerOverlay.js";
+import { OverheadTextOverlay } from "../../../ui/devoverlay/OverheadTextOverlay.js";
 import { ArchiveTypeLoader } from "../../../rs/config/TypeLoader.js";
 import { HitSplatType } from "../../../rs/config/hitsplat/HitSplatType.js";
 import { HealthBarDefinition } from "../../../rs/config/healthbar/HealthBarDefinition.js";
@@ -17,6 +19,12 @@ export async function initOverlays(renderer) {
         healthBars: new ArchiveTypeLoader(HealthBarDefinition, healthBars),
         vars: () => client.cs2Vm?.varManager,
     };
+    renderer.overheadPrayerOverlay = new OverheadPrayerOverlay(client.graphicsDefaults);
+    const textFont = client.loginRenderer?.fonts?.get(496);
+    if (textFont) {
+        renderer.overheadTextOverlay = new OverheadTextOverlay();
+        renderer.overheadTextOverlay.init(textFont);
+    }
     const overlay = createOverlay(resources.gl, undefined, undefined, spriteCache, definitions);
     try {
         await overlay.init([

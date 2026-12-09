@@ -86,11 +86,12 @@ export class NpcType {
         } else if (op === 101) {
             this.contrast = b.readByte();
         } else if (op === 102) {
+            this.headIconSpriteIds = [];
+            this.headIconSpriteIndices = [];
             for (let mask = b.readUnsignedByte(); mask; mask >>= 1) {
                 if (!(mask & 1)) continue;
-                if (b.data.getUint8(b.offset) >= 128) b.readInt();
-                else b.readUnsignedShort();
-                b.readUnsignedSmart();
+                this.headIconSpriteIds.push(b.readBigSmart());
+                this.headIconSpriteIndices.push(b.readUnsignedSmart() - 1);
             }
         } else if (op === 106 || op === 118) {
             this.transformVarbit = nullableShort(b);

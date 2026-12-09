@@ -57,4 +57,5 @@ export function drawNpcCombatOverlays(draw, actor, cycle, project, height) {
         const point = project(height / 2);
         if (point) drawHitsplat(draw, hit, slot, ...point);
     });
+    return barOffset ? barOffset - 2 : undefined;
 }

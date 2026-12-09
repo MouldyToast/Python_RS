@@ -22,6 +22,12 @@ export class BitStream {
 
     byte() { return this.readBits(8); }
 
+    readStringCp1252NullTerminated() {
+        const bytes = [];
+        for (let value; (value = this.byte()) !== 0;) bytes.push(value);
+        return new TextDecoder("windows-1252").decode(Uint8Array.from(bytes));
+    }
+
     smart() {
         const first = this.byte();
         return first < 128 ? first : (first - 128) * 256 + this.byte();

@@ -40,8 +40,18 @@ Report reach the native dispatcher and require their server services.
 [TSPS ground draw](https://github.com/RSPSApp/tsps/blob/50f1ef12fb128611b8d75fec26337095021cef22/client/render/render/draw3.ts) ·
 [TSPS player menu](https://github.com/RSPSApp/tsps/blob/50f1ef12fb128611b8d75fec26337095021cef22/client/render/render/interact/playerMenu.ts)
 
-- [ ] **Next NPC change — overhead speech.** Connect the emitted text block to its live browser consumer. Verify display lifetime and clearing on removal or slot reuse.
-- [ ] Trace head icons, spot-animation slots, timed tint/fade, base-animation overrides, model/type customisation and world-view fields from revision-243 producers through `OsrsClient.applyNpcBlocksBinary`. Check receipt order, start and end cycles, clearing and observer visibility.
+NPC speech follows the revision-243 `NPC_INFO` say block through
+`OsrsClient.applyNpcBlocksBinary`, `NpcEcs`, and the frame pass to
+`OverheadTextOverlay`. It uses cache font 496 and lasts 100 client cycles.
+The native-packet test covers expiry and slot reuse. `OverheadPrayerOverlay`
+uses cache opcode 102 for NPCs and the native appearance prayer icon for
+players. Chromium on cache 2777 drew NPC speech and received the head icons
+for Sigmund 991 and the local player through the live browser session.
+[TSPS frame pass](https://github.com/RSPSApp/tsps/blob/50f1ef12fb128611b8d75fec26337095021cef22/client/render/render/frame/render.ts) ·
+[TSPS overhead text](https://github.com/RSPSApp/tsps/blob/50f1ef12fb128611b8d75fec26337095021cef22/client/ui/devoverlay/OverheadTextOverlay.ts) ·
+[TSPS prayer overlays](https://github.com/RSPSApp/tsps/blob/50f1ef12fb128611b8d75fec26337095021cef22/client/ui/devoverlay/OverheadPrayerOverlay.ts)
+
+- [ ] Trace NPC head-icon overrides, spot-animation slots, timed tint/fade, base-animation overrides, model/type customisation and world-view fields from revision-243 producers through `OsrsClient.applyNpcBlocksBinary`. Check receipt order, start and end cycles, clearing and observer visibility.
 - [ ] Review live hitsplat and headbar placement against the NPC’s ground anchor and model height. Verify the cow defend/death fallback during a live forced miss.
 
 ## Instance scenery and scene updates

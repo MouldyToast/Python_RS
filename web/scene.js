@@ -4,12 +4,12 @@ import { GroundItemMeshes } from "./render/render/draw3.js";
 import { buildNpcModelHighlightTriangles } from "./render/render/interact/highlight2.js";
 import { OsrsClient } from "./game/OsrsClient.js";
 import { loadInstanceScene, scheduleInstanceLocUpdate, clearInstance } from "./render/render/instance.js";
-import { checkFrameInteractions, maskWorldImage } from "./render/render/frame/render.js";
+import { appendNpcOverlays, appendPlayerPrayer, checkFrameInteractions, maskWorldImage } from "./render/render/frame/render.js";
 import { NpcInstanceFlushController } from "./game/npc/NpcInstanceFlushController.js";
 import { usesNpcPriorityPass, getNpcPriorityGeometry, getPainterIndices, drawNpcPriorityPass } from "./render/npc/NpcPriorityPass.js";
 import { isMapWithinRenderDistance } from "./render/render/draw2.js";
 import { createOverlay, projectOverlay } from "./ui/devoverlay/Overlay.js";
-import { drawNpcCombatOverlays, ensureActorTileSelectionForFrame } from "./render/render/overlays4.js";
+import { ensureActorTileSelectionForFrame } from "./render/render/overlays4.js";
 import { updateAnimatedLocs } from "./render/render/tick.js";
 import { shouldRenderNpcFromMap, shouldRenderPlayerIndex } from "./render/render/tick2.js";
 import { resolveUnbatchedNpcGeometry } from "./render/render/anim/npc2.js";
@@ -756,7 +756,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         return animation.durations.length > 1;
     }
 
-    function drawNearbyPlayers(visiblePlayers, models, now, planes, translucentDraws) {
+    function drawNearbyPlayers(visiblePlayers, models, now, planes, translucentDraws, projectActorOverlay, icons) {
         const batches = new Map();
         for (const player of visiblePlayers) {
             const model = models.get(player);
@@ -769,6 +769,8 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             const grounding = actorGrounding(player, offset, halfSize);
             if (!grounding) continue;
             const { square } = grounding;
+            appendPlayerPrayer(icons, player, h => projectActorOverlay(offset, h),
+                actorBufferBounds.get(model.buffer)?.top ?? 200 / 128);
             let bySquare = batches.get(model);
             if (!bySquare) batches.set(model, bySquare = new Map());
             let slots = bySquare.get(square);
@@ -1098,12 +1100,21 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             visibleMaps.flatMap(getSquareNpcBundles), now);
         const visiblePlayers = nearbyPlayers.filter(player => shouldRenderPlayerIndex(selection, player));
         const playerModels = playerRenderer.preparePoses([local, ...visiblePlayers], now);
+        const npcTexts = [], overheadPrayers = [];
+        const projectActorOverlay = (offset, height) => projectOverlay(view.matrix,
+            offset[0], offset[1] + height, offset[2], canvas.width, canvas.height);
         const localModel = playerModels.get(local);
         if (localModel) {
+            const offset = [target[0], y, target[2]];
             drawActor(local, now, localModel.buffer, localModel.count,
-                [target[0], y, target[2]], undefined, undefined, translucentDraws, localModel.poseRow);
+                offset, undefined, undefined, translucentDraws, localModel.poseRow);
+            appendPlayerPrayer(overheadPrayers, local, h => projectActorOverlay(offset, h),
+                actorBufferBounds.get(localModel.buffer)?.top ?? 200 / 128);
         }
-        drawNearbyPlayers(visiblePlayers, playerModels, now, planes, translucentDraws);
+        drawNearbyPlayers(visiblePlayers, playerModels, now, planes, translucentDraws,
+            projectActorOverlay, overheadPrayers);
+        const npcTypeLoader = renderer.osrsClient.npcTypeLoader;
+        const cycle = Math.floor(now / 20);
         let interpolatingNpc = false;
         for (const square of visibleMaps) {
             if (!isMapWithinRenderDistance(square.square, playerX, playerZ, MapManager.RENDER_DISTANCE_TILES)) continue;
@@ -1115,14 +1126,16 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
                     const at = actorPosition(npc, now);
                     const x = at.x + center, z = at.z + center;
                     const offset = [x - baseX - 31.5, groundY(x, z, footprintHalf(npcFootprint(npc))), z - baseZ - 31.5];
-                    const state = npcEcs.actors.get(npc.id);
-                    if (state?.combatOverlays && state.spawn === npc.spawn) {
-                        const height = actorBufferBounds.get(mesh.buffer)?.top ?? npc.size ?? 1;
-                        drawNpcCombatOverlays(combatOverlay, state, Math.floor(now / 20),
-                            h => projectOverlay(view.matrix, offset[0], offset[1]+h, offset[2], canvas.width, canvas.height), height);
-                    }
                     if (drawActor(npc, now, mesh.buffer, mesh.count, offset, planes, mesh, translucentDraws)) {
                         interpolatingNpc = true;
+                    }
+                    const state = npcEcs.actors.get(npc.id);
+                    if (state && state.spawn === npc.spawn) {
+                        const pose = displayedNpcPoses.get(npc.spawn) ?? mesh.buffer;
+                        const height = actorBufferBounds.get(pose)?.top ?? npc.size ?? 1;
+                        appendNpcOverlays(combatOverlay, state, cycle,
+                            h => projectActorOverlay(offset, h), height, npcEcs,
+                            npcTypeLoader?.load(npc.modelType ?? npc.type), npcTexts, overheadPrayers);
                     }
                 }
             }
@@ -1153,6 +1166,8 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             }
             gl.disable(gl.BLEND);
         }
+        renderer.overheadTextOverlay?.draw(combatOverlay, npcTexts);
+        renderer.overheadPrayerOverlay?.draw(combatOverlay, overheadPrayers);
         combatOverlay.flush(program, canvas.width, canvas.height);
         if (renderer.worldImageMasked) maskWorldImage(gl);
         return { animatedTextureVisible, interpolatingNpc, nextSceneryFrame };
