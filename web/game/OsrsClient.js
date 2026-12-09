@@ -18,7 +18,6 @@ import { RuneLite } from "../runelite/client/RuneLite.js";
 import { WorldMapController, WORLD_MAP_GROUP_ID, WORLD_MAP_TARGET_UID, ORBS_TARGET_UID } from "./worldMap/WorldMapController.js";
 import { ArchiveMapElementTypeLoader } from "../rs/config/meltype/MapElementTypeLoader.js";
 import { GraphicsDefaults } from "../rs/config/defaults/GraphicsDefaults.js";
-import { Dat2MapIndex } from "../rs/map/MapFileIndex.js";
 import { SpriteTextureLoader } from "../rs/texture/SpriteTextureLoader.js";
 import { Dat2CacheLoaderFactory } from "../rs/cache/loader/Dat2CacheLoaderFactory.js";
 import { Archive } from "../rs/cache/Archive.js";
@@ -337,11 +336,12 @@ export class OsrsClient {
         }
 
         await showPhase(75, "Loading maps…");
-        this.mapFileIndex = manifest.source === "cache" && indices ? new Dat2MapIndex(indices[5]) : undefined;
+        this.mapFileIndex = manifest.source === "cache" && indices?.[5]
+            ? factory.getMapFileLoader().mapFileIndex : undefined;
         this.worldMap = new WorldMapController(indices?.[19] && new CacheIndex(19, indices[19]),
             () => this.onWidgetRender?.());
         if (factory) this.worldMap.mapElementTypeLoader = new ArchiveMapElementTypeLoader(factory.configIndex);
-        if (this.loginRenderer) await this.worldMap.load();
+        await this.worldMap.load();
         this.worldMap.initArchiveRenderer(indices?.[18] && indices[19] && indices[20] ? worker : undefined);
 
         this.rendererAssets = manifest.source === "cache" && indices ? {
@@ -682,12 +682,7 @@ export class OsrsClient {
         if (!target || !manager.groups.has(target.groupId)) return;
         const isWorldMap = target.uid === WORLD_MAP_TARGET_UID && payload.groupId === WORLD_MAP_GROUP_ID;
         const isOrbs = target.uid === ORBS_TARGET_UID && [160, 895].includes(payload.groupId);
-        if (isWorldMap && this.worldMap) {
-            this.worldMap.cancelInput();
-            const state = await this.worldMap.load();
-            this.cs2Vm.context.worldMapState = state;
-            this.cs2Vm.context.mapElementTypeLoader = this.worldMap.mapElementTypeLoader;
-        }
+        if (isWorldMap) this.worldMap?.cancelInput();
         if (target.groupId === RESIZABLE_GAMEFRAME_GROUP_ID && target.uid !== CHATBOX_PANE &&
             target.uid !== PM_CHAT_PANE && !isWorldMap && !isOrbs && !manager.isDescendantOf(target, SIDE_MENU_UID)) return;
         if (payload.targetUid === INVENTORY_PANE && payload.groupId !== INVENTORY_GROUP_ID) this.clearItemSelection();

@@ -122,6 +122,10 @@ surface-kind and height data. Instance and exported squares retain geometry
 keys derived from their inputs and build their height-map textures on request.
 [TSPS map-square cache](https://github.com/RSPSApp/tsps/blob/50f1ef12fb128611b8d75fec26337095021cef22/client/game/worker/MapSquareCache.ts)
 
-- [ ] Compare phased loading in `OsrsClient.initCache`, sparse DAT2/JS5 retries, chunk distribution and persistence. Check asset availability before sign-in and on cold first use.
+The maps phase gets the revision-243 terrain index from `MapFileLoader`, loads
+world-map areas, static icons and map-element definitions, then binds the archive
+renderer. The interface mount uses the state already supplied to CS2.
+
+- [ ] Compare sparse DAT2/JS5 retries, chunk distribution and persistence. Check asset availability on cold first use.
 - [ ] Trace worker job ownership, invalidation and cancellation for custom definitions, items, models, custom and sampled animations, minimap, world-map tiles and sprite/texture export.
 - [ ] Check pending-square reuse across grid generations, instance refresh on cache hits, server scene-base grids, far-only detail, instance grids and separate indexed geometry sources. Coordinate view-distance changes with the terrain plan.

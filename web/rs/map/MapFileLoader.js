@@ -1,8 +1,9 @@
-import { getMapSquareId } from "./MapFileIndex.js";
+import { Dat2MapIndex, getMapSquareId } from "./MapFileIndex.js";
 
 export class MapFileLoader {
     constructor(mapIndex) {
         this.mapIndex = mapIndex;
+        this.mapFileIndex = new Dat2MapIndex(mapIndex.fileIds);
     }
 
     async getTerrainData(mapX, mapY) {
