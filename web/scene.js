@@ -985,8 +985,9 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
 
     let interactionTime;
     function draw(now) {
-        const cycle = now / 20;
-        renderer.osrsClient.worldViewManager.interpolateEntities(Math.floor(cycle), cycle % 1);
+        const frameCycle = now / 20;
+        const cycle = Math.floor(frameCycle);
+        renderer.osrsClient.worldViewManager.interpolateEntities(cycle, frameCycle % 1);
         advanceNpcs(now);
         interactionTime = now;
         updateInteractionRotation(local, npcs, now);
@@ -1116,7 +1117,6 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         drawNearbyPlayers(visiblePlayers, playerModels, now, planes, translucentDraws,
             projectActorOverlay, overheadPrayers);
         const npcTypeLoader = renderer.osrsClient.npcTypeLoader;
-        const cycle = Math.floor(now / 20);
         let interpolatingNpc = false;
         for (const square of visibleMaps) {
             if (!isMapWithinRenderDistance(square.square, playerX, playerZ, MapManager.RENDER_DISTANCE_TILES)) continue;
