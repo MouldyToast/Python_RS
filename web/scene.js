@@ -77,6 +77,8 @@ export async function loadScene(renderer, position, requestSignal, sceneryVars, 
     const { manifest, mapFileIndex, rendererAssets, configGroups, animationIndices, workerPool: worker } = client;
     lastMapFileIndex = mapFileIndex;
 
+    const hasTerrain = (mx, mz) => mapFileIndex.getTerrainArchiveId(mx, mz) !== -1;
+
     async function readSquare(mx, mz, required = false, requestSignal) {
         const entry = manifest.squares?.[`${mx},${mz}`];
         const fromCache = manifest.source === "cache";
@@ -84,7 +86,7 @@ export async function loadScene(renderer, position, requestSignal, sceneryVars, 
             if (required) throw new Error(`Map square ${mx}, ${mz} has no export.`);
             return undefined;
         }
-        if (fromCache && mapFileIndex.getTerrainArchiveId(mx, mz) === -1) {
+        if (fromCache && !hasTerrain(mx, mz)) {
             if (required) throw new Error(`Map square ${mx}, ${mz} has no terrain.`);
             return undefined;
         }
@@ -111,7 +113,8 @@ export async function loadScene(renderer, position, requestSignal, sceneryVars, 
         const center = rendererAssets ? undefined : await readSquare(x, z, true, signal);
         signal.throwIfAborted();
         return drawScene(renderer, center, rendererAssets ?? center, position, readSquare, signal,
-            worker, sceneryVars, npcEcs, clientState, disposeScene);
+            worker, sceneryVars, npcEcs, clientState, disposeScene,
+            manifest.source === "cache" ? hasTerrain : undefined);
     } catch (error) {
         disposeScene();
         throw error;
@@ -194,7 +197,7 @@ export function sceneUploadQueue(requestFrame = requestAnimationFrame, cancelFra
     };
 }
 
-function drawScene(renderer, center, assets, position, readSquare, signal, worker, sceneryVars, npcEcs, clientState, disposeScene) {
+function drawScene(renderer, center, assets, position, readSquare, signal, worker, sceneryVars, npcEcs, clientState, disposeScene, hasTerrain) {
     const { canvas } = renderer;
     const baseX = (position.x >> 6) * 64, baseZ = (position.z >> 6) * 64;
     const level = position.level;
@@ -218,7 +221,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
     gl.uniform1i(gl.getUniformLocation(program, "foliageTextures"), 1);
     const foliageLayerUniform = gl.getUniformLocation(program, "foliageLayer");
     const mapManager = new MapManager(center, {
-        signal, parallelism: worker.size, readSquare, installSquare,
+        signal, parallelism: worker.size, readSquare, installSquare, hasTerrain,
         releaseMesh: (mesh, replacement) => mesh.delete(replacement),
         onDraw: scheduleDraw,
         getLocRevision: key => renderer.locMapRevisions.get(key) ?? 0,

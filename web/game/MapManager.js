@@ -64,10 +64,11 @@ export class MapManager {
     static SCENE_READY_RANGE_TILES = 25;
     static RENDER_DISTANCE_TILES = 25;
 
-    constructor(center, { signal, parallelism, readSquare, installSquare, releaseMesh, onDraw, getLocRevision = () => 0 }) {
+    constructor(center, { signal, parallelism, readSquare, installSquare, releaseMesh, onDraw, hasTerrain = () => true, getLocRevision = () => 0 }) {
         this.signal = signal;
         this.parallelism = parallelism;
         this.readSquare = readSquare;
+        this.hasTerrain = hasTerrain;
         this.getLocRevision = getLocRevision;
         this.installSquare = installSquare;
         this.releaseMesh = releaseMesh;
@@ -169,7 +170,7 @@ export class MapManager {
         const windowSignal = AbortSignal.any([this.signal, this.windowController.signal]);
         const playerKey = this.windowKey;
         const playerChunkReady = Promise.withResolvers();
-        if (this.terrain.has(playerKey)) playerChunkReady.resolve(true);
+        if (!incoming.has(playerKey) || this.terrain.has(playerKey)) playerChunkReady.resolve(true);
         const queue = incoming.entries();
         const builds = Array.from({ length: Math.min(this.parallelism, incoming.size) }, async () => {
             while (current()) {
@@ -210,14 +211,14 @@ export class MapManager {
                 this.pendingWindow = undefined;
                 const current = () => !this.disposed && !this.signal.aborted && request === this.gridRevision;
                 this.windowController = new AbortController();
-                const candidates = windowSquares(x, z);
+                const candidates = windowSquares(x, z).filter(({ mx, mz }) => this.hasTerrain(mx, mz));
                 try {
                     const foreground = this.initialReady ? candidates
                         : candidates.filter(square => this.requiresFullDetail(square.mapId));
                     const incoming = await this.download(foreground, !this.initialReady);
                     if (!current()) continue;
-                    if (!incoming.has(key)) {
-                        throw new Error("The player's map square is unavailable.");
+                    if (this.hasTerrain(getMapIndexFromTile(x), getMapIndexFromTile(z)) && !incoming.has(key)) {
+                        throw new Error(`The player's map square ${key} is unavailable.`);
                     }
                     this.targetMapKeys = new Set(incoming.keys());
                     await this.buildWindow(incoming, current);
@@ -262,7 +263,7 @@ export class MapManager {
         const mx = getMapIndexFromTile(next.x), mz = getMapIndexFromTile(next.z);
         const key = `${mx},${mz}`;
         const foreground = !this.initialReady && windowSquares(next.x, next.z)
-            .filter(square => this.requiresFullDetail(square.mapId))
+            .filter(({ mx, mz, mapId }) => this.hasTerrain(mx, mz) && this.requiresFullDetail(mapId))
             .map(({ mx, mz }) => `${mx},${mz}`).sort().join("|");
         if (!refresh && key === this.windowKey && (this.initialReady || foreground === this.initialForeground)) return;
         this.gridTransitionPending = true;

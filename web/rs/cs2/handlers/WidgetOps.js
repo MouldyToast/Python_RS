@@ -141,6 +141,15 @@ export function registerWidgetOps(handlers) {
     handlers.set(Opcodes.CC_SETTILING, (ctx, intOp) => {
         setProperty(ctx, getTargetWidget(ctx, intOp), "spriteTiling", ctx.popInt() === 1);
     });
+    for (const [ccOpcode, ifOpcode, property] of [
+        [Opcodes.CC_SETVFLIP, Opcodes.IF_SETVFLIP, "flippedV"],
+        [Opcodes.CC_SETHFLIP, Opcodes.IF_SETHFLIP, "flippedH"],
+    ]) {
+        handlers.set(ccOpcode, (ctx, intOp) =>
+            setProperty(ctx, getTargetWidget(ctx, intOp), property, ctx.popInt() === 1));
+        handlers.set(ifOpcode, ctx =>
+            setProperty(ctx, getWidgetFromStack(ctx), property, ctx.popInt() === 1));
+    }
     handlers.set(Opcodes.CC_SETTEXT, (ctx, intOp) => setProperty(ctx, getTargetWidget(ctx, intOp), "text", ctx.popString()));
     handlers.set(Opcodes.CC_SETTEXTFONT, (ctx, intOp) => setProperty(ctx, getTargetWidget(ctx, intOp), "fontId", ctx.popInt()));
     handlers.set(Opcodes.CC_SETTEXTSHADOW, (ctx, intOp) => {

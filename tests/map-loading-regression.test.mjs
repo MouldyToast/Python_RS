@@ -172,3 +172,25 @@ test("the ordinary NPC render pass includes the fourth eight-tile zone and exclu
         assert.equal(isMapWithinRenderDistance([50, 50], 3200, tile, 25), false);
     }
 });
+
+test("a cache square without terrain does not block installation of neighboring land", async () => {
+    const mapManager = new MapManager(undefined, {
+        signal: new AbortController().signal,
+        parallelism: 2,
+        hasTerrain: (mx, mz) => mx === 49 && mz === 50,
+        async readSquare(mx, mz) {
+            assert.deepEqual([mx, mz], [49, 50]);
+            return {square: [mx, mz]};
+        },
+        async installSquare(key, source, current, signal, playerChunkReady) {
+            assert.equal(await playerChunkReady, true);
+            mapManager.setMesh(key, {bytes: 0});
+        },
+        releaseMesh() {}, onDraw() {},
+    });
+
+    mapManager.update({x: 3208, z: 3232});
+    assert.equal(await mapManager.initialWindowReady, true);
+    assert.deepEqual([...mapManager.activeSquares.keys()], ["49,50"]);
+    mapManager.dispose();
+});
