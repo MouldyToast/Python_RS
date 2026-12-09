@@ -23,11 +23,17 @@ export class WidgetsOverlay {
     }
 
     setVisible(visible, focus = false) {
-        this.canvas.hidden = this.renderCanvas.hidden = !visible;
+        this.canvas.hidden = !visible;
         if (visible) {
+            if (this.presentedRoot !== this.client.widgetManager?.root) {
+                this.renderCanvas.hidden = true;
+                this.hitRects = [];
+            }
             if (focus) this.canvas.focus();
             this.requestRender();
         } else {
+            this.renderCanvas.hidden = true;
+            this.presentedRoot = undefined;
             this.menu = undefined;
             this.minimap.reset();
             cancelAnimationFrame(this.frame);
@@ -43,7 +49,8 @@ export class WidgetsOverlay {
     draw = () => {
         this.frame = undefined;
         const manager = this.client.widgetManager;
-        if (!manager?.root || this.canvas.hidden) return;
+        const root = manager?.root;
+        if (!root || this.canvas.hidden) return;
         const width = this.canvas.clientWidth, height = this.canvas.clientHeight;
         if (!width || !height) return;
         const scale = window.devicePixelRatio || 1;
@@ -119,5 +126,8 @@ export class WidgetsOverlay {
         }
         this.hitRects = hitRects;
         this.canvas.dataset.root = String(manager.rootInterface);
+        // Present the canvas after the full pass has replaced the previous root.
+        this.presentedRoot = root;
+        this.renderCanvas.hidden = false;
     };
 }
