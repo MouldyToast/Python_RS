@@ -24,7 +24,7 @@ V6_TYPE_WIDTHS = (12, 14, 17, 24)
 EMPTY_NPC_INFO = b"\x00"
 
 MAX_HIGH_RES = 250          # client updatedNpcSlot cap; count field is 8 bits
-RENDER_DISTANCE = 30
+RENDER_DISTANCE = 15
 
 
 class NpcInfoState:
