@@ -38,3 +38,4 @@ data/ge_prices.json
 data/osrs-dumps/.dumps_cache.pkl
 /saves
 data/ge_prices.json
+/saves/players

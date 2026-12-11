@@ -3,7 +3,7 @@
   "spawn_x": 3222,
   "spawn_z": 3218,
   "spawn_level": 0,
-  "cur_x": 2213,
+  "cur_x": 2203,
   "cur_z": 3056,
   "cur_level": 0,
   "running": true,
@@ -169,7 +169,7 @@
         {
           "slot": 0,
           "obj": 995,
-          "count": 9
+          "count": 3009
         },
         {
           "slot": 1,
@@ -227,6 +227,11 @@
           "count": 1
         },
         {
+          "slot": 12,
+          "obj": 12934,
+          "count": 201
+        },
+        {
           "slot": 14,
           "obj": 1511,
           "count": 1
@@ -259,7 +264,7 @@
         {
           "slot": 13,
           "obj": 34684,
-          "count": 99
+          "count": 98
         }
       ]
     }
@@ -268,10 +273,9 @@
     "1055": 268437248,
     "1306": 2,
     "173": 1,
-    "1795": 0,
     "4720": -1,
     "43": 3,
-    "1021": 268435488,
+    "1021": 268435456,
     "5060": 2048,
     "5059": 1,
     "5053": 407296,
@@ -293,6 +297,10 @@
   "obj_charges": null,
   "saved_autocast": null,
   "_autocast_defensive": null,
+  "zulrah_kill_stats": {
+    "kills": 1,
+    "best_ticks": 5
+  },
   "slayer": {
     "task": null,
     "remaining": 0,
