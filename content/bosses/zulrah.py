@@ -186,7 +186,7 @@ class ZulrahFight:
             graphic, launch, impact = (1044, 213, 224) if style == "ranged" else (1046, 162, 163)
             _synth_sound(player, launch)
             _synth_sound(player, impact, delay=90)
-            engine.run(Projectile(graphic, travel=(92, 12, 40, 0, 50, 0, 0),
+            engine.run(Projectile(graphic, travel=(368, 48, 40, 0, 50, 0, 0),
                                   hit=Hit(Accuracy(Roll(0, 41)), style)))
             hit = player.combat.incoming_hits[-1]
             hit.land_tick = tick + 3
@@ -266,7 +266,7 @@ class ZulrahFight:
             cloud = kind == "clouds"
             start = 45 if cloud and index else 40
             end = 90 if cloud and index == 0 else 120
-            travel = (92, 5, start, 10 if start == 45 else 0, end - start, 0, 0)
+            travel = (368, 20, start, 10 if start == 45 else 0, end - start, 0, 0)
             npc.face_tile(x, z)
             _send_proj_anim(self.player, 1045 if cloud else 1047, travel, end,
                            0, npc.cur_x + npc.size // 2, npc.cur_z + npc.size // 2,

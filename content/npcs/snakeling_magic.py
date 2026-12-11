@@ -24,7 +24,7 @@ spit = ability(
     sound=Sound(224),
     projectile=Projectile(
         spotanim=1230,
-        travel=(15, 16, 10, 0, 20, 92, 0),
+        travel=(60, 64, 10, 0, 20, 92, 0),
         hit=Hit(Accuracy(Roll(0, max_hit)), "magic"),
     ),
 )
