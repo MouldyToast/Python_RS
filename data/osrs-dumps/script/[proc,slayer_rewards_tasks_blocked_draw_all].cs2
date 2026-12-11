@@ -1,6 +1,6 @@
 // 9738
 [proc,slayer_rewards_tasks_blocked_draw_all](component $component0, component $component1, component $component2, component $component3, component $component4, component $component5)
-~script8086($component0);
+~cc_deleteall_reset_next_id($component0);
 if_setparam(param_2636, 3, $component0, -1);
 ~slayer_rewards_tasks_blocked_draw($component0, 1, 50, $component1, $component2, $component3, $component4, $component5);
 ~slayer_rewards_tasks_blocked_draw($component0, 2, calc(50 * 2), $component1, $component2, $component3, $component4, $component5);

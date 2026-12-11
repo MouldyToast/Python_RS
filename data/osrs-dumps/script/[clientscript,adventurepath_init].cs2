@@ -6,7 +6,7 @@ def_enum $enum = null;
 def_int $int29 = 0;
 def_int $int30 = 0;
 def_int $int31 = ~adventurepath_init($path_menu, $scrollbar_paths, $paths, $task_list, $tasks, $scrollbar_task, $task_info, $task_name, $task_description, $task_hint, $reward_list, $filters, $back, $path_reward, $tasks_done, $universe, $frame, $banner, $rewards_scrollbar, $extra_task_info, $extra_description, $extra_hint, $extra_image_text, $extra_image, $extra_task_name, $extra_link, $task_focus);
-if_setonvartransmit("script2944($int31, $path_menu, $scrollbar_paths, $paths, $task_list, $tasks, $scrollbar_task, $task_info, $task_name, $task_description, $task_hint, $reward_list, $filters, $back, $path_reward, $tasks_done, $universe, $frame, $banner, $rewards_scrollbar, $extra_task_info, $extra_description, $extra_hint, $extra_image_text, $extra_image, $extra_task_name, $extra_link, $task_focus){adventurepath_focus_trigger, adventurepath_selected_path}", $paths);
+if_setonvartransmit("adventurepath_path_init_ontransmit($int31, $path_menu, $scrollbar_paths, $paths, $task_list, $tasks, $scrollbar_task, $task_info, $task_name, $task_description, $task_hint, $reward_list, $filters, $back, $path_reward, $tasks_done, $universe, $frame, $banner, $rewards_scrollbar, $extra_task_info, $extra_description, $extra_hint, $extra_image_text, $extra_image, $extra_task_name, $extra_link, $task_focus){adventurepath_focus_trigger, adventurepath_selected_path}", $paths);
 if ($int31 > if_getheight($paths)) {
     if_setscrollsize(0, $int31, $paths);
 } else {

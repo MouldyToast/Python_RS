@@ -137,7 +137,7 @@ if ($struct6 ! null) {
     $int15 = calc($int15 + 1);
     $int16 = calc($int16 + $int18 + $int13);
     $int19 = struct_param($struct6, param_1625);
-    $string = ~script6090(0, $int19);
+    $string = ~giants_foundry_reward_shop_mould_get_keyword(0, $int19);
     if ($int19 < 0) {
         $int19 = calc(0 - $int19);
     }
@@ -152,7 +152,7 @@ if ($struct6 ! null) {
     $int15 = calc($int15 + 1);
     $int16 = calc($int16 + $int18);
     $int19 = struct_param($struct6, param_1626);
-    $string = ~script6090(1, $int19);
+    $string = ~giants_foundry_reward_shop_mould_get_keyword(1, $int19);
     if ($int19 < 0) {
         $int19 = calc(0 - $int19);
     }
@@ -167,7 +167,7 @@ if ($struct6 ! null) {
     $int15 = calc($int15 + 1);
     $int16 = calc($int16 + $int18);
     $int19 = struct_param($struct6, param_1627);
-    $string = ~script6090(2, $int19);
+    $string = ~giants_foundry_reward_shop_mould_get_keyword(2, $int19);
     if ($int19 < 0) {
         $int19 = calc(0 - $int19);
     }

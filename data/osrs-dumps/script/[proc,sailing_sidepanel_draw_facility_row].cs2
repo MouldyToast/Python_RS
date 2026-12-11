@@ -7,7 +7,7 @@ def_dbrow $dbrow19 = null;
 def_int $int20 = 6;
 def_int $int21 = calc($int2 + 2);
 def_dbrow $dbrow22 = ~sailing_sidepanel_crew_data_from_facility($int13, $int14, $boolean15);
-def_graphic $graphic = ~script8733($dbrow22, $int13, $int14, $boolean15);
+def_graphic $graphic = ~sailing_sidepanel_get_crew_sprite_including_players($dbrow22, $int13, $int14, $boolean15);
 if ($int11 = 1) {
     cc_create($component8, ^iftype_rectangle, $int0);
     if ($dbrow16 ! null) {
@@ -109,18 +109,18 @@ if (%sailing_sidepanel_shipyard_mode = 1) {
                 case sailing_sidepanel_widget_button :
                     $int0, $int1, $int20 = ~sailing_sidepanel_facility_widget_draw_button($int0, $int1, $int20, $int21, $dbrow19, $component8, $component9, $int24, $int25, $int29);
                     if ($boolean28 = true) {
-                        ~script8743($int0, $component8, $dbrow19);
+                        ~sailing_sidepanel_resolve_special($int0, $component8, $dbrow19);
                     }
                 case sailing_sidepanel_widget_button_target_npc :
                     $int0, $int1, $int20 = ~sailing_sidepanel_facility_widget_draw_button_target_npc($int0, $int1, $int20, $int21, $dbrow19, $component8, $component10, $int24);
                 case sailing_sidepanel_widget_graphic :
                     $int0, $int1, $int20 = ~sailing_sidepanel_facility_widget_draw_graphic($int0, $int1, $component9, $int20, $int21, $dbrow19, $component8, $int24, $int25);
                 case sailing_sidepanel_widget_object :
-                    $int0, $int1, $int20 = ~sailing_points_corner_update($int0, $int1, $component9, $int20, $int21, $dbrow19, $component8, $int24, $int25, $obj, $int27);
+                    $int0, $int1, $int20 = ~sailing_sidepanel_facility_widget_draw_object($int0, $int1, $component9, $int20, $int21, $dbrow19, $component8, $int24, $int25, $obj, $int27);
                 case sailing_sidepanel_widget_text :
                     $int0, $int1, $int20 = ~sailing_sidepanel_facility_widget_draw_text($int0, $int1, $component9, $int20, $int21, $dbrow19, $component8, $int24, $int25);
                     if ($boolean28 = true) {
-                        ~script8743($int0, $component8, $dbrow19);
+                        ~sailing_sidepanel_resolve_special($int0, $component8, $dbrow19);
                     }
                 case sailing_sidepanel_widget_objbutton :
                     $int0, $int1, $int20 = ~sailing_sidepanel_facility_widget_draw_objbutton($int0, $int1, $int20, $int21, $dbrow19, $component8, $component9, $int24, $int25, $obj, $int27, $int29);

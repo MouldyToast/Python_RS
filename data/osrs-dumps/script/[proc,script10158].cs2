@@ -1,3 +1,0 @@
-// 10158
-[proc,script10158]()(int)
-return(~prayer_context);

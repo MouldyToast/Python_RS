@@ -5,7 +5,7 @@ if ($component6 = null) {
     return;
 }
 def_int $int7 = 0;
-def_int $int8 = ~script8489($int0, $int1);
+def_int $int8 = ~ui_highlight_find_highlight_root_id($int0, $int1);
 if ($int8 ! -1 & cc_find($component6, $int8) = true) {
     if (cc_param(param_2377) ! $dbrow) {
         cc_delete;

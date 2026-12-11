@@ -5,7 +5,7 @@ def_int $int0 = ~private_event_world;
 if ($int0 = 1 | $int0 = 4) {
     if_sethide(false, tournament_sidepanel:controls);
     if_setop(1, "Controls", tournament_sidepanel:controls);
-    ~script1490(tournament_sidepanel:controls);
+    ~tournament_sidepanel_controlsbutton_draw(tournament_sidepanel:controls);
 } else {
     if_sethide(true, tournament_sidepanel:controls);
     if_clearops(tournament_sidepanel:controls);

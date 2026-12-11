@@ -23,7 +23,7 @@ def_int $int6 = ~v2_stone_button($echo_boss_map_button);
 if (~in_league_tutorial = true) {
     if_setonmouseleave(null, $echo_boss_map_button);
     if_setonmouserepeat(null, $echo_boss_map_button);
-    if_setonop("script7649", $echo_boss_map_button);
+    if_setonop("league_echo_boss_locate_not_available", $echo_boss_map_button);
 } else {
     if (~on_mobile = false) {
         if_setonmouseleave("league_area_echo_button_hover($echo_boss_map_button, false)", $echo_boss_map_button);

@@ -1,3 +1,0 @@
-// 10251
-[proc,script10251]()(int)
-return(%account_summary_playtime);

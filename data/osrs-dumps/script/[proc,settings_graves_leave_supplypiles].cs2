@@ -1,0 +1,3 @@
+// 4036
+[proc,settings_graves_leave_supplypiles]
+%gravestone_supplypiles_disabled = calc(1 - %gravestone_supplypiles_disabled);

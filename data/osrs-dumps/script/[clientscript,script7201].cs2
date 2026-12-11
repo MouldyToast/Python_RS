@@ -1,3 +1,0 @@
-// 7201
-[clientscript,script7201](string $string)
-mes("<$string>.");

@@ -5,7 +5,7 @@ widthmode=minus
 heightmode=minus
 xmode=abs_centre
 ymode=abs_centre
-onload=script1187(struct_784)
+onload=crm_banner_initarea(struct_784)
 
 // 65:1
 [crmspace]
@@ -47,8 +47,8 @@ height=32
 layer=crmspace
 hide=yes
 noclickthrough=yes
-onmouseover=script2809(crm_surprisepopup_side:crmclose_graphic, "close_buttons,5")
-onmouseleave=script2809(crm_surprisepopup_side:crmclose_graphic, "close_buttons,4")
+onmouseover=graphic_swapper_nomob(crm_surprisepopup_side:crmclose_graphic, "close_buttons,5")
+onmouseleave=graphic_swapper_nomob(crm_surprisepopup_side:crmclose_graphic, "close_buttons,4")
 
 // 65:5
 [crmclose_graphic]

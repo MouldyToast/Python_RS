@@ -17,10 +17,10 @@ def_string $string2 = "";
 while ($int6 < $int3) {
     $struct = enum(int, struct, $enum, calc($int6 + 1));
     if ($struct ! null) {
-        $string2 = removetags(~script3302(struct_param($struct, param_2028), "<br>", " "));
+        $string2 = removetags(~string_findandreplace_norecursion(struct_param($struct, param_2028), "<br>", " "));
         $stringarray($int6) = "- <$string2>";
     }
     $int6 = calc($int6 + 1);
 }
-$int0, $int1, $int2 = ~script8151($int0, $int1, $int2, $string0, tostring($int3), $component, string_join($stringarray, "<br><br>"), reward_increase_all_combat_masteries, "<$string0>:");
+$int0, $int1, $int2 = ~bingo_info_scroller_add_line($int0, $int1, $int2, $string0, tostring($int3), $component, string_join($stringarray, "<br><br>"), reward_increase_all_combat_masteries, "<$string0>:");
 return($int0, $int1, $int2);

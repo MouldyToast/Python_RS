@@ -1,0 +1,3 @@
+// 2075
+[proc,gs2_error](string $string)
+~debug_mes($string);

@@ -8,7 +8,7 @@ def_dbrow $dbrow2 = null;
 def_int $int = -1;
 $string2 = "<$string2><br>Ranged accuracy: <$string0><tostring(db_getfield($dbrow1, sailing_combat_facility:accuracy, 0))>";
 $string2 = "<$string2><br>Ranged strength: <$string0><tostring(db_getfield($dbrow1, sailing_combat_facility:damage, 0))>";
-$dbrow2 = ~script9035(db_getfield($dbrow1, sailing_combat_facility:ammunition_max_tier, 0));
+$dbrow2 = ~get_sailing_ammunition_by_id(db_getfield($dbrow1, sailing_combat_facility:ammunition_max_tier, 0));
 if ($dbrow2 ! null) {
     $string2 = "<$string2><br>Max ammunition tier: <$string0><oc_name(db_getfield($dbrow2, sailing_combat_facility_ammunition:ammunition_obj, 0))>s";
 }

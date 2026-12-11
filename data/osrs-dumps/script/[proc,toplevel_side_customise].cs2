@@ -11,7 +11,7 @@ if ($enum = enum_1131 | ~toplevel_is_mobile($enum) = true) {
         $component1 = enum(int, component, enum_1137, %toplevel_panel);
     }
     $component2 = enum(component, component, $enum, toplevel_pre_eoc:side_container);
-    if ((if_hassub(enum(component, component, $enum, toplevel_osrs_stretch:sidemodal)) = true | $component1 ! null & if_hassub(enum(component, component, $enum, $component1)) = true) & ~script4138 = false) {
+    if ((if_hassub(enum(component, component, $enum, toplevel_osrs_stretch:sidemodal)) = true | $component1 ! null & if_hassub(enum(component, component, $enum, $component1)) = true) & ~toplevel_hide_sidestones_and_container_check = false) {
         if_sethide(false, $component2);
     } else {
         if_sethide(true, $component2);
@@ -28,7 +28,7 @@ if ($enum = enum_1131 | ~toplevel_is_mobile($enum) = true) {
         } else {
             $int3, $int4, $setposh, $setposv = 85, 87, ^setpos_abs_right, ^setpos_abs_centre;
         }
-        if (~script7830 = 1) {
+        if (~mobile_is_panel_on_left = 1) {
             $setposh = ^setpos_abs_left;
             $int3 = 58;
         }

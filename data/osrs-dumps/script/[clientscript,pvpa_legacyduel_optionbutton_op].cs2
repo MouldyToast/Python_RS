@@ -19,7 +19,7 @@ if ($int0 = 2) {
         cc_settrans(220);
         if_setonmouserepeat(null, $component2);
         if_setonmouseleave("deltooltip($component4)", $component2);
-        if_setontimer("script5497(calc(clientclock + 20), event_com, cc_getid, $string1, $component4, ~on_mobile)", $component2);
+        if_setontimer("duel_optionbutton_resethovereffects(calc(clientclock + 20), event_com, cc_getid, $string1, $component4, ~on_mobile)", $component2);
         ~deltooltip_action($component4);
     }
 }

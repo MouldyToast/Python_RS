@@ -8,7 +8,7 @@ def_int $int7 = if_getheight($component6);
 if ($int7 = $int1) {
     return;
 }
-def_int $int8 = ~script6618($component0);
+def_int $int8 = ~toa_partydetails_determine_height($component0);
 if_setsize(484, $int8, ^setsize_abs, ^setsize_abs, $component0);
 ~scrollbar_vertical_rebuild($component3, $component2);
 ~scrollbar_vertical_rebuild($component5, $component4);

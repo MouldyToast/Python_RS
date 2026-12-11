@@ -18,7 +18,7 @@ if ($boolean = true) {
         $int11 = calc($int11 + 1);
     }
 }
-~script2603(null, $boolean, $infobutton, $filterbutton, $spelllayer, $infolayer, $glow, $filtermenu_container, $filtermenu, $tooltip, $string0, $string1);
+~magic_spellbook_bottombuttons_set(null, $boolean, $infobutton, $filterbutton, $spelllayer, $infolayer, $glow, $filtermenu_container, $filtermenu, $tooltip, $string0, $string1);
 def_int $int13 = 0;
 def_int $int14 = enum_getoutputcount(enum_1981);
 def_int $int15 = 1;

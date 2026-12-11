@@ -56,7 +56,7 @@ while ($int13 < $int12) {
             cc_setobject_nonum(db_getfield($dbrow, furniture:model_obj, 0), 1);
             cc_setop(10, "Examine");
             cc_setopbase("<col=ff9040><db_getfield($dbrow, furniture:name, 0)></col>");
-            if (~script7855($int6) = ^true) {
+            if (~poh_trophy_readbit($int6) = ^true) {
                 cc_setop(1, "Display");
                 cc_settrans(0);
                 cc_setonop("poh_costumes_opgraphic(event_op, event_com, event_comsubid, 100, 0)");

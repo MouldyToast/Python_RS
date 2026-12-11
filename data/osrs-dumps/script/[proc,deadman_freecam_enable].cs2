@@ -1,5 +1,5 @@
 // 2187
 [proc,deadman_freecam_enable]
 docheat("~freecam");
-~script2224;
+~dmm_freecam_speed_sanitise;
 setfreecamspeed(%freecam_speed, 6);

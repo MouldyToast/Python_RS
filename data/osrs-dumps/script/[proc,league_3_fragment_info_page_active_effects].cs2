@@ -15,7 +15,7 @@ $int1 = ~league_3_fragment_info_title($component, $int1, "Active Effects", "Effe
 $int5 = 40;
 $int1, $int5 = ~league_3_fragment_info_subtitle($component, $int1, $int5, "Base Effects", $int2);
 while ($int7 < 7) {
-    $int8 = ~script5791($int7);
+    $int8 = ~league_3_get_fragment_in_slot($int7);
     if ($int8 ! 0) {
         $struct = enum(int, struct, enum_4136, $int8);
         $int10 = ~league_3_fragment_get_level_for_fragment_id($int8);
@@ -68,9 +68,9 @@ $int1, $int5 = ~league_3_fragment_info_subtitle($component, $int1, $int5, "Set E
 $int7 = 1;
 while ($int7 <= enum_getoutputcount(enum_4137)) {
     $struct = enum(int, struct, enum_4137, $int7);
-    $int10 = ~script5792($int7);
+    $int10 = ~league_3_fragment_player_get_set_effect_count($int7);
     if ($int10 >= struct_param($struct, param_1468)) {
-        $int1, $int5 = ~script5785($component, $int1, $int5, $struct);
+        $int1, $int5 = ~league_3_fragment_set_effect_desc($component, $int1, $int5, $struct);
         $int11 = 0;
     }
     $int7 = calc($int7 + 1);

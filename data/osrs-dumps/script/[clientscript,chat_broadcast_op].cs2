@@ -6,7 +6,7 @@ def_enum $enum = null;
 def_component $component = null;
 if ($int0 = $int1) {
     %broadcast_cleared_time = clientclock;
-    $int3 = ~script553;
+    $int3 = ~chat_getlatestuid;
     ~rebuildchatbox($int3);
     ~rebuildpmbox($int3);
 } else if (string_length($string) > 0) {

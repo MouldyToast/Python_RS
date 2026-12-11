@@ -1,0 +1,15 @@
+// 4210
+[proc,popupintoverlay_setfader](int $int0, component $component, int $int2)
+def_int $int3 = 255;
+def_int $int4 = 150;
+def_int $int5 = 30;
+if ($int0 = 1) {
+    $int3, $int4, $int5 = $int4, $int3, 10;
+}
+if ($int2 = 1) {
+    if_settrans($int3, $component);
+    if_setontimer("popupintoverlay_fade(clientclock, $int3, $int4, $int5, event_com)", $component);
+} else {
+    if_settrans($int4, $component);
+    if_setontimer(null, $component);
+}

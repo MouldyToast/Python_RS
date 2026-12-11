@@ -3,7 +3,7 @@
 def_int $int1 = clientclock;
 def_int $int2 = -1;
 if ($boolean = true | $int1 = %chat_force_chatbox_rebuild | calc($int1 % 25) = 0) {
-    $int2 = ~script553;
+    $int2 = ~chat_getlatestuid;
     if ($int1 = %chat_force_chatbox_rebuild) {
         ~rebuildchatbox($int2);
     }

@@ -223,7 +223,7 @@ if ($graphic19 ! null) {
 } else {
     if_sethide(true, combat_interface:3);
 }
-~script7602;
+~combat_interface_review_mobile_info;
 if (%sailing_sidepanel_visible_from_combat_tab = 1) {
     if_sethide(false, combat_interface:switch_button);
     if_setposition(10, 0, ^setpos_abs_centre, ^setpos_abs_top, combat_interface:header);

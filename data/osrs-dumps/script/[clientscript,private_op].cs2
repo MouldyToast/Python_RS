@@ -4,7 +4,7 @@ def_string $string1 = removetags($string0);
 if ($int = 9) {
     %snapshot_name = $string1;
 } else if ($int = 10) {
-    ~script5344;
+    ~chat_op_crowninfo;
 } else if (friend_test($string1) = true) {
     if ($int = 7 | $int = 8) {
         if (%has_displayname_transmitter = 1) {

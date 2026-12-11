@@ -26,4 +26,4 @@ switch_int (%xpdrops_fake_6) {
         ~pvpa_stagingarea_supplies_setdarktab(2, $string3, $component6, $component7, $string0, $component0, $component1, $string1, $component2, $component3, $string2, $component4, $component5, $string3, $component6, $component7);
 }
 if_sethide(false, $component8);
-~script6294($component9, $string4);
+~pvpa_stagingarea_supplies_setmediumtab($component9, $string4);

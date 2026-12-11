@@ -15,7 +15,7 @@ def_int $int28 = -1;
 def_int $int29 = 0;
 def_int $int30 = 0;
 def_int $int31 = 0;
-if (~script3512($int1) = 0) {
+if (~adventurepath_abtest_check($int1) = 0) {
     $int1 = 1;
 }
 $enum = enum(int, enum, enum_2620, $int1);

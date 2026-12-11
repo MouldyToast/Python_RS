@@ -6,7 +6,7 @@ def_int $int6 = 0;
 def_int $int7 = 0;
 def_int $int8 = 0;
 if ($obj ! null) {
-    $obj, $int4 = ~script9910($obj, $inv, $int2);
+    $obj, $int4 = ~ge_resolve_currency_to_display($obj, $inv, $int2);
     cc_sethide(false);
     if (oc_cert($obj) ! $obj) {
         if ($int4 = 1) {

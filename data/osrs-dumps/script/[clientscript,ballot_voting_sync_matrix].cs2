@@ -15,7 +15,7 @@ if (cc_find_param(ballot:voting, param_2365, 200, param_2368, $int0) = true) {
         } else {
             cc_setparam(param_2357, $int2);
         }
-        ~script8420;
+        ~ballot_option_resync_cc;
     }
     $int2 = setbit(0, 1);
     if (cc_find_param(ballot:voting, param_2365, 202, param_2368, $int0) = true) {
@@ -26,6 +26,6 @@ if (cc_find_param(ballot:voting, param_2365, 200, param_2368, $int0) = true) {
             $int2 = setbit($int2, 2);
         }
         cc_setparam(param_2357, $int2);
-        ~script8420;
+        ~ballot_option_resync_cc;
     }
 }

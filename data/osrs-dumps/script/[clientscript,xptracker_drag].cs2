@@ -4,7 +4,7 @@ def_int $int4 = 0;
 def_int $int5 = if_getscrolly(xptracker:tracker_container);
 def_int $int6 = if_getheight(xptracker:tracker_container);
 def_int $int7 = if_getscrollheight(xptracker:tracker_container);
-~script5447($int1, $int0, $stat);
+~xptracker_start_dragged_components($int1, $int0, $stat);
 $int0 = calc($int0 - $int5);
 if (cc_find(xptracker:tracker_border, $int1) = true) {
     if ($int0 < 5) {

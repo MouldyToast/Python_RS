@@ -9,7 +9,7 @@ if ($int0 > 0) {
 def_int $int5 = calc(if_getwidth(fsw_optin:confirm) / 2 - if_getwidth(fsw_optin:c_background) / 2);
 def_int $int6 = calc(if_getheight(fsw_optin:confirm) / 2 - if_getheight(fsw_optin:c_background) / 2);
 if_setposition($int5, $int6, ^setpos_abs_left, ^setpos_abs_top, fsw_optin:c_background);
-~script5288(fsw_optin:c_background, 0, 0, 0, if_getwidth(fsw_optin:c_background), if_getheight(fsw_optin:c_background), struct_3712, 11965282);
+~rounded_panel_draw_border(fsw_optin:c_background, 0, 0, 0, if_getwidth(fsw_optin:c_background), if_getheight(fsw_optin:c_background), struct_3712, 11965282);
 if ($int1 > 0) {
     if ($int1 = 1) {
         if_settext("Finding a suitable <col=ff981f>Fresh Start World</col>...", fsw_optin:c_transfer);

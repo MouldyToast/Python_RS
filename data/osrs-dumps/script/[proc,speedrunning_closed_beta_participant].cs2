@@ -1,0 +1,9 @@
+// 6806
+[proc,speedrunning_closed_beta_participant]()(boolean)
+if (%speedrunning_beta_tester = 1) {
+    return(true);
+}
+if (staffmodlevel >= 2) {
+    return(true);
+}
+return(false);

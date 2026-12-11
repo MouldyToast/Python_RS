@@ -1,0 +1,7 @@
+// 4066
+[clientscript,tackle_box_1offbutton_reset](component $component, graphic $graphic, int $int)
+if (clientclock < $int) {
+    return;
+}
+if_setontimer(null, $component);
+~tackle_box_1offbutton_draw($component, $graphic, 0);

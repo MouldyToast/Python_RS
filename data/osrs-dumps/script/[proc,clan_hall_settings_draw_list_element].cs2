@@ -50,6 +50,6 @@ switch_int (struct_param($struct, param_1234)) {
     case 0 :
         $int7 = ~clan_hall_settings_create_toggle($component3, $int16, $int6, $int7, $struct);
     case 2 :
-        $int8 = ~script4338($component4, $int16, $int6, $int8, $struct);
+        $int8 = ~clan_hall_settings_create_number_field($component4, $int16, $int6, $int8, $struct);
 }
 return($int0, $int6, $int7, $int8, $int9);

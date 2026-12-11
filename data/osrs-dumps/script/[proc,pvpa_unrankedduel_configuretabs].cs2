@@ -7,7 +7,7 @@ def_component $component10 = null;
 def_string $string = "";
 if (%pvpa_unrankedduel_transmit_progress <= 1) {
     %xpdrops_fake_6 = -1;
-    ~script6294($component0, "Stats");
+    ~pvpa_stagingarea_supplies_setmediumtab($component0, "Stats");
     if_sethide(true, $component1);
     if_sethide(true, $component2);
     if_sethide(false, $component3);

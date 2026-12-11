@@ -83,6 +83,6 @@ height=23
 ymode=abs_centre
 layer=close_button
 graphic="close_buttons,0"
-onmouseover=script2809(event_com, "close_buttons,1")
-onmouseleave=script2809(event_com, "close_buttons,0")
+onmouseover=graphic_swapper_nomob(event_com, "close_buttons,1")
+onmouseleave=graphic_swapper_nomob(event_com, "close_buttons,0")
 

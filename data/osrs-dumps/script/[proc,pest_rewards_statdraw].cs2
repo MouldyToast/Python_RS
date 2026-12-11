@@ -27,7 +27,7 @@ if (stat_base($stat) < 25) {
     } else {
         cc_setcolour(0x00df00);
     }
-    cc_settext("<enum(stat, string, enum_680, $stat)> - <tostring(~script2786($stat))> XP");
+    cc_settext("<enum(stat, string, enum_680, $stat)> - <tostring(~pest_rewards_statxpperpoint($stat))> XP");
 }
 $int13 = calc($int13 / 3);
 $int11, $int2 = ~pest_rewards_statbuttondraw($stat, $int1, $int2, $int13, $int4, $component7, $component8, $component9, $component10, $int11, $int12);

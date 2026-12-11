@@ -63,7 +63,7 @@ switch_dbrow ($dbrow) {
             return(false);
         }
     case quest_whileguthixsleeps :
-        if (~script1788 = false) {
+        if (~warguild_entryreq = false) {
             return(false);
         }
 }

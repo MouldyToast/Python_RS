@@ -1,6 +1,6 @@
 // 441
 [clientscript,clan_option_popup](dbrow $dbrow, int $int1, component $component)
-~script4206(popupoverlay:clamp, popupoverlay:fader, popupoverlay:window, $int1, $component);
+~popupintoverlay_init(popupoverlay:clamp, popupoverlay:fader, popupoverlay:window, $int1, $component);
 if_sethide(true, popupoverlay:button_0);
 if_sethide(true, popupoverlay:button_1);
 def_string $string0 = db_getfield($dbrow, clan_setting_options_list:clan_setting_title, 0);
@@ -42,7 +42,7 @@ while ($int13 < $int14) {
     if ($int5 = 0) {
         cc_setonmouserepeat("cc_settrans(event_com, event_comsubid, 200, null)");
     }
-    cc_setonclick("script4208($int9, popupoverlay:clamp, popupoverlay:fader, popupoverlay:window, $component)");
+    cc_setonclick("popupintoverlay_selection($int9, popupoverlay:clamp, popupoverlay:fader, popupoverlay:window, $component)");
     cc_setontimer(null);
     cc_create(popupoverlay:list, ^iftype_text, $int3);
     $int3 = calc($int3 + 1);

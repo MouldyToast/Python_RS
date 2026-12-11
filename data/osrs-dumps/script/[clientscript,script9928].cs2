@@ -1,3 +1,0 @@
-// 9928
-[clientscript,script9928](dbrow $dbrow)
-sound_synth(interface_select1, 1, 0);

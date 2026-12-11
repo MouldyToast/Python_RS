@@ -16,7 +16,7 @@ def_string $string2 = "";
 def_int $int3 = 0;
 if (%has_displayname_transmitter = 1) {
     if (~league_world = true) {
-        $string2 = "<~script7776><chat_playername>";
+        $string2 = "<~clan_league_get_icon><chat_playername>";
     } else if (~speedrunning_world = true) {
         $string2 = "<img=52><chat_playername>";
     } else if (~player_is_hardcore_main = true) {
@@ -39,7 +39,7 @@ if (%has_displayname_transmitter = 1) {
             }
     }
     $string2 = append($string2, ": <$string0><$string1></col>");
-    if (~script1353(%chatinput) = true) {
+    if (~gim_chat_attempt(%chatinput) = true) {
         if ($int2 < 79) {
             $string2 = append($string2, "<$string0>*</col>");
         }
@@ -58,7 +58,7 @@ if (%has_displayname_transmitter = 1) {
     if_setonop(null, chatbox:input);
 } else {
     if (~league_world = true) {
-        $string2 = "<~script7776> You must set a name before you can chat.";
+        $string2 = "<~clan_league_get_icon> You must set a name before you can chat.";
     } else if (~speedrunning_world = true) {
         $string2 = "<"<img=52>"> You must set a name before you can chat.";
     } else if (~player_is_hardcore_main = true) {

@@ -50,27 +50,27 @@ if ($refresh ! null) {
     if_setsize($int9, $int10, ^setsize_abs, ^setsize_abs, $refresh);
     if_setposition($int11, $int12, ^setpos_abs_left, ^setpos_abs_top, $refresh);
     if_sethide(false, $refresh);
-    ~script1558($refresh, $string0, tfa_partydetails:pausebuttons, enum_6057, -1);
+    ~raids_partymenus_initbutton($refresh, $string0, tfa_partydetails:pausebuttons, enum_6057, -1);
     $int11 = calc($int11 + $int9 + $int7);
 }
 if ($action ! null) {
     if_setsize($int9, $int10, ^setsize_abs, ^setsize_abs, $action);
     if_setposition($int11, $int12, ^setpos_abs_left, ^setpos_abs_top, $action);
     if_sethide(false, $action);
-    ~script1558($action, $string1, tfa_partydetails:pausebuttons, enum_6057, -1);
+    ~raids_partymenus_initbutton($action, $string1, tfa_partydetails:pausebuttons, enum_6057, -1);
     $int11 = calc($int11 + $int9 + $int7);
 }
 if ($unblock ! null) {
     if_setsize($int9, $int10, ^setsize_abs, ^setsize_abs, $unblock);
     if_setposition($int11, $int12, ^setpos_abs_left, ^setpos_abs_top, $unblock);
     if_sethide(false, $unblock);
-    ~script1558($unblock, $string2, tfa_partydetails:pausebuttons, enum_6057, -1);
+    ~raids_partymenus_initbutton($unblock, $string2, tfa_partydetails:pausebuttons, enum_6057, -1);
     $int11 = calc($int11 + $int9 + $int7);
 }
 if ($component ! null) {
     if_setsize($int9, $int10, ^setsize_abs, ^setsize_abs, $component);
     if_setposition($int11, $int12, ^setpos_abs_left, ^setpos_abs_top, $component);
     if_sethide(false, $component);
-    ~script1558($component, $string3, tfa_partydetails:pausebuttons, enum_6057, -1);
+    ~raids_partymenus_initbutton($component, $string3, tfa_partydetails:pausebuttons, enum_6057, -1);
     $int11 = calc($int11 + $int9 + $int7);
 }

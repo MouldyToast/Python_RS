@@ -1,6 +1,6 @@
 // 4316
 [clientscript,clan_rankpopup](string $string, int $int0, int $int1, int $int2, boolean $boolean, component $component)
-~script4206(popupoverlay:clamp, popupoverlay:fader, popupoverlay:window, calc($int0 + 1), $component);
+~popupintoverlay_init(popupoverlay:clamp, popupoverlay:fader, popupoverlay:window, calc($int0 + 1), $component);
 if_sethide(true, popupoverlay:button_0);
 if_sethide(true, popupoverlay:button_1);
 ~steelborder(popupoverlay:frame, $string, 1);
@@ -37,7 +37,7 @@ while ($int12 > 0) {
         if ($int7 = 0) {
             cc_setonmouserepeat("cc_settrans(event_com, event_comsubid, 200, null)");
         }
-        cc_setonclick("script4208(calc($int9 + 1), popupoverlay:clamp, popupoverlay:fader, popupoverlay:window, $component)");
+        cc_setonclick("popupintoverlay_selection(calc($int9 + 1), popupoverlay:clamp, popupoverlay:fader, popupoverlay:window, $component)");
         cc_setontimer(null);
         cc_create(popupoverlay:list, ^iftype_text, $int5);
         $int5 = calc($int5 + 1);

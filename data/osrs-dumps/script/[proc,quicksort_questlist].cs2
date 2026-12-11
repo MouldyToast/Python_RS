@@ -15,10 +15,10 @@ def_string $string3 = "";
 def_string $string4 = "";
 while ($int5 < $int1) {
     $dbrow7 = ~get_quest_by_id($intarray($int5));
-    $string1 = tostring(~script3236($dbrow7));
+    $string1 = tostring(~questlist_sort_get_classic_category($dbrow7));
     $string3 = db_getfield($dbrow7, quest:sortname, 0);
     $dbrow8 = ~get_quest_by_id($int3);
-    $string2 = tostring(~script3236($dbrow8));
+    $string2 = tostring(~questlist_sort_get_classic_category($dbrow8));
     $string4 = db_getfield($dbrow8, quest:sortname, 0);
     if (compare("<$string1><$string3>", "<$string2><$string4>") <= 0) {
         $int6 = $intarray($int5);

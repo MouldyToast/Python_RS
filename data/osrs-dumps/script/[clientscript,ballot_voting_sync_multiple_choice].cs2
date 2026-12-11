@@ -23,6 +23,6 @@ if (cc_find_param(ballot:voting, param_2365, 200, param_2368, $int0) = true) {
         } else {
             cc_setparam(param_2357, $int3);
         }
-        ~script8420;
+        ~ballot_option_resync_cc;
     }
 }

@@ -199,7 +199,7 @@ if ($component9 ! null) {
 }
 if ($component7 ! null) {
     if_setgraphic(enum(int, graphic, enum_3841, %side_channels_tab_selected), $component7);
-    if_setonvartransmit("script5303($component7, $component9){magic_carpet_var}", $component7);
+    if_setonvartransmit("side_channel_tab_update_gim_icon_tli($component7, $component9){magic_carpet_var}", $component7);
 }
 $component9 = enum(int, component, enum_1138, 11);
 $component9 = enum(component, component, $enum, $component9);
@@ -286,10 +286,10 @@ if (~toplevel_is_mobile($enum) = true) {
     }
 }
 if ($enum ! enum_1129) {
-    if (~script4138 = true) {
-        ~script4135($enum, true);
+    if (~toplevel_hide_sidestones_and_container_check = true) {
+        ~toplevel_hide_sidestones_and_container($enum, true);
     } else {
-        ~script4135($enum, false);
+        ~toplevel_hide_sidestones_and_container($enum, false);
     }
 }
 if (~toplevel_is_mobile($enum) = true) {
@@ -361,5 +361,6 @@ if ($component2 ! null) {
     } else {
         if_sethide(true, $component2);
     }
+    ~script5052($enum);
 }
 ~ehc_worldhop_setup;

@@ -473,7 +473,7 @@ transmitop=1
 opbase=<col=ff9040>All entries</col>
 op1=Collapse
 onmouseleave=settrans(event_com, 0)
-onop=script7181
+onop=loottracker_ui_overview_collape_all
 onmouserepeat=settrans(event_com, 100)
 
 // 650:61

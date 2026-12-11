@@ -20,7 +20,7 @@ cc_input_setselectcolour(^black);
 cc_input_setselectbgcolour(^white);
 cc_settext($string);
 cc_input_setsubmitmode(1);
-cc_input_setonsubmit("script9723");
+cc_input_setonsubmit("inputfield_confirm_noop");
 cc_setnoclickthrough(true);
 $int1 = calc($int1 + 1);
 return($int1);

@@ -66,7 +66,7 @@ def_int $int26 = calc(cc_gety + cc_getheight + $int22);
 $int1 = calc($int1 + 1);
 def_int $int27 = -1;
 def_int $int28 = -1;
-$int1, $int27, $int28 = ~script8199($component0, $int1, $int2, $int26, ^setpos_abs_right, ^setpos_abs_top, $int21, calc($int23 - $int26), ^setsize_abs, ^setsize_abs);
+$int1, $int27, $int28 = ~cc_add_layer_w_scrollbar($component0, $int1, $int2, $int26, ^setpos_abs_right, ^setpos_abs_top, $int21, calc($int23 - $int26), ^setsize_abs, ^setsize_abs);
 def_int $int29 = 0;
 cc_create_child(^iftype_text, $int1);
 cc_setsize(0, 0, ^setsize_minus, ^setsize_abs);
@@ -74,7 +74,7 @@ $int1 = calc($int1 + 1);
 def_int $int30 = db_getfieldcount($dbrow, action:action_display_desc);
 def_int $int31 = 0;
 while ($int31 < $int30) {
-    $int1, $int29 = ~script8139($component0, $int1, $int29, $int22, db_getfield($dbrow, action:action_display_desc, $int31));
+    $int1, $int29 = ~bingo_tile_details_scroller_add_desc($component0, $int1, $int29, $int22, db_getfield($dbrow, action:action_display_desc, $int31));
     $int31 = calc($int31 + 1);
 }
 def_boolean $boolean32 = db_getfield($dbrow, action:action_display_show_derived_desc, 0);
@@ -86,36 +86,36 @@ def_stringarray $stringarray4 = null;
 def_int $int34 = 0;
 def_int $int35 = 0;
 if ($boolean32 = true) {
-    $objarray = ~script8244($dbrow);
+    $objarray = ~action_get_relevant_objects($dbrow);
     $int33 = array_size($objarray);
     $int31 = 0;
     if ($int33 > 0) {
         $stringarray2 = ~script8245($objarray);
         $int33 = array_size($stringarray2);
-        $int1, $int29 = ~script8139($component0, $int1, $int29, $int22, "Relevant Items (<tostring($int33)>)", "");
+        $int1, $int29 = ~bingo_tile_details_scroller_add_desc($component0, $int1, $int29, $int22, "Relevant Items (<tostring($int33)>)", "");
         while ($int31 < $int33) {
-            $int1, $int29 = ~script8139($component0, $int1, $int29, $int22, "", ~bingo_cut_members_text($stringarray2($int31)));
+            $int1, $int29 = ~bingo_tile_details_scroller_add_desc($component0, $int1, $int29, $int22, "", ~bingo_cut_members_text($stringarray2($int31)));
             $int31 = calc($int31 + 1);
         }
     }
-    $npcarray, $stringarray4 = ~script8246($dbrow);
+    $npcarray, $stringarray4 = ~action_get_relevant_npcs($dbrow);
     $int34 = array_size($npcarray);
     $int35 = array_size($stringarray4);
     if ($int34 > 0 | $int35 > 0) {
-        $int1, $int29 = ~script8139($component0, $int1, $int29, $int22, "Relevant NPCs", "");
+        $int1, $int29 = ~bingo_tile_details_scroller_add_desc($component0, $int1, $int29, $int22, "Relevant NPCs", "");
         $int31 = 0;
         while ($int31 < $int34) {
-            $int1, $int29 = ~script8139($component0, $int1, $int29, $int22, "", nc_name($npcarray($int31)));
+            $int1, $int29 = ~bingo_tile_details_scroller_add_desc($component0, $int1, $int29, $int22, "", nc_name($npcarray($int31)));
             $int31 = calc($int31 + 1);
         }
         $int31 = 0;
         while ($int31 < $int35) {
-            $int1, $int29 = ~script8139($component0, $int1, $int29, $int22, "", $stringarray4($int31));
+            $int1, $int29 = ~bingo_tile_details_scroller_add_desc($component0, $int1, $int29, $int22, "", $stringarray4($int31));
             $int31 = calc($int31 + 1);
         }
     }
 }
-~script9717($component0, $int27, $int29, -1);
+~cc_find_and_update_layer_w_scrollbar($component0, $int27, $int29, -1);
 cc_create($component0, ^iftype_text, $int1);
 cc_setsize($int20, $int22, ^setsize_abs, ^setsize_abs);
 cc_setposition($int2, $int24, ^setpos_abs_left, ^setpos_abs_top);

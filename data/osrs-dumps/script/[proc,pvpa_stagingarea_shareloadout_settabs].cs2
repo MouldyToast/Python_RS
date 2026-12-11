@@ -19,4 +19,4 @@ switch_int (%pvpa_transmit_build) {
 if_setonmouserepeat(null, $component3);
 if_setontimer(null, $component3);
 if_setonop(null, $component3);
-~script6294($component3, $string3);
+~pvpa_stagingarea_supplies_setmediumtab($component3, $string3);

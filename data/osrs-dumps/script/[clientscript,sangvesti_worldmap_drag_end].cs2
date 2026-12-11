@@ -5,4 +5,4 @@ if (clientclock < $int5) {
 }
 %castle_drakan_world_map_x = calc($int3 + 1);
 %castle_drakan_world_map_y = calc($int4 + 1);
-if_setontimer("script8594($component0, $component1, $component2, if_getwidth($component0), if_getheight($component0))", $component2);
+if_setontimer("sangvesti_worldmap_bounds_check($component0, $component1, $component2, if_getwidth($component0), if_getheight($component0))", $component2);

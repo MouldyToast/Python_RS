@@ -40,5 +40,5 @@ $component12 = hotkey_settings_new:dropdown_actions_scroller;
 def_component $btn_filter_actions = hotkey_settings_new:btn_filter_actions;
 ~dropdown_input_draw_button($btn_filter_actions, enum_5609, %actions_filter_type, 16750623);
 if_setonop("hotkey_settings_new_action_filter_draw_list($component10, $component11, $component12, $btn_filter_actions, enum_5609, 16750623)", $btn_filter_actions);
-~script2120(1);
-~script2118;
+~osm_hotkey_settings_new_draw_actions_list(1);
+~osm_hotkey_settings_new_draw_loadout_slots;

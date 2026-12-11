@@ -14,7 +14,7 @@ cc_setposition(0, 0, ^setpos_abs_centre, ^setpos_abs_centre);
 cc_setmodelangle(5, 5, 501, 234, 0, 3000);
 cc_setopbase("<col=ff9040>Noted items");
 cc_setop(1, "Toggle");
-cc_setonop("script2462");
+cc_setonop("shop_note_button_press");
 if (~on_mobile = false & %league_shop_noted_items_disabled = 1) {
     if_setonmouseover("shop_noted_button_redraw($component, true)", $component);
     if_setonmouseleave("shop_noted_button_redraw($component, false)", $component);

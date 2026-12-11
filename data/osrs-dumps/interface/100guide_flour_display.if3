@@ -294,7 +294,7 @@ layer=universe
 graphic="close_buttons,4"
 transmitop=1
 op1=Continue
-onmouseover=script2809(event_com, "close_buttons,5")
-onmouseleave=script2809(event_com, "close_buttons,4")
+onmouseover=graphic_swapper_nomob(event_com, "close_buttons,5")
+onmouseleave=graphic_swapper_nomob(event_com, "close_buttons,4")
 onop=opsound(event_op, 2)
 

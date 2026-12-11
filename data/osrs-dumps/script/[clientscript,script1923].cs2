@@ -1,4 +1,0 @@
-// 1923
-[clientscript,script1923](string $string)
-sound_synth(pillory_wrong, 1, 0);
-mes($string);

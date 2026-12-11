@@ -1,6 +1,6 @@
 // 7886
 [clientscript,canoe_location_hoverover_init](component $component0, component $component1, component $component2, component $component3, component $component4, int $int)
-if (~script7891($int) = 1) {
+if (~canoeing_can_travel_to($int) = 1) {
     if_sethide(false, $component3);
     if_sethide(false, $component4);
     if_setmodel(model_60135, $component3);

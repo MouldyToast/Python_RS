@@ -12,7 +12,7 @@ if_setgraphic($graphic0, pvptut_ui:btn_back);
 if_setonmouserepeat("graphic_swapper(event_com, $graphic1)", pvptut_ui:btn_back);
 if_setonmouseleave("graphic_swapper(event_com, $graphic0)", pvptut_ui:btn_back);
 if_setop(1, "Back", pvptut_ui:btn_back);
-if_setonop("script9917", pvptut_ui:btn_back);
+if_setonop("pvptut_ui_btn_back_click", pvptut_ui:btn_back);
 ~scrollbar_vertical(pvptut_ui:mainmenu_content_scrollbar, pvptut_ui:mainmenu_content, "scrollbar_dragger_v2,3", "scrollbar_dragger_v2,0", "scrollbar_dragger_v2,1", "scrollbar_dragger_v2,2", "scrollbar_v2,0", "scrollbar_v2,1");
 ~scrollbar_vertical(pvptut_ui:tutorial_content_scrollbar, pvptut_ui:tutorial_content, "scrollbar_dragger_v2,3", "scrollbar_dragger_v2,0", "scrollbar_dragger_v2,1", "scrollbar_dragger_v2,2", "scrollbar_v2,0", "scrollbar_v2,1");
 ~thinbox_light(pvptut_ui:tutorial_content_border, 0);

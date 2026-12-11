@@ -25,6 +25,6 @@ cc_sethide(true);
 if_sethide(true, raids_lobby_partylist:myparty);
 cc_create(raids_lobby_partylist:contents, ^iftype_rectangle, enum(component, int, enum_1538, raids_lobby_partylist:myparty));
 cc_sethide(true);
-~script1558(raids_lobby_partylist:refresh, "Refresh", raids_lobby_partylist:contents, enum_1538, -1);
+~raids_partymenus_initbutton(raids_lobby_partylist:refresh, "Refresh", raids_lobby_partylist:contents, enum_1538, -1);
 ~raids_partylist_setpartybutton;
 if_setonvartransmit("raids_partylist_setpartybutton{raids_party_groupholder}", raids_lobby_partylist:myparty);

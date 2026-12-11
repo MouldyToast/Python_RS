@@ -61,7 +61,7 @@ if ($obj35 = null) {
     } else {
         if_settext("<$string1>: <col=ff0000>Level <tostring($int32)></col>", $component23);
     }
-    $int28, $int31 = ~teletab_addingredient(~script3588, 1, $component22, $int28, $int31);
+    $int28, $int31 = ~teletab_addingredient(~teletabs_basematerial, 1, $component22, $int28, $int31);
     $int28, $int31 = ~teletab_addingredient(oc_param($obj35, param_365), oc_param($obj35, param_366), $component22, $int28, $int31);
     $int28, $int31 = ~teletab_addingredient(oc_param($obj35, param_367), oc_param($obj35, param_368), $component22, $int28, $int31);
     $int28, $int31 = ~teletab_addingredient(oc_param($obj35, param_369), oc_param($obj35, param_370), $component22, $int28, $int31);

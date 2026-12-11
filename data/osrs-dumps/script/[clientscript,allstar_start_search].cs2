@@ -7,4 +7,4 @@ if (cc_find($component, $int2) = true) {
     cc_setontimer(null);
 }
 %spectator_search_string = lowercase($string);
-~script9511;
+~allstar_sorting_player_list;

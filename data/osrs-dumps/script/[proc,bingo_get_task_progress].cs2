@@ -1,7 +1,7 @@
 // 8278
 [proc,bingo_get_task_progress](dbrow $dbrow, int $int)(int)
 if ($dbrow = null | db_getrowtable($dbrow) ! action) {
-    ~script2075("Invalid action, or Invalid action table.");
+    ~gs2_error("Invalid action, or Invalid action table.");
     return(0);
 }
 if (db_getfield($dbrow, action:custom_tracking, 0) = true) {

@@ -12,7 +12,7 @@ if (~on_mobile = true) {
 def_int $int9 = calc($int7 * $int8);
 cc_deleteall($component5);
 ~thinbox($component5, 0);
-~script4427;
+~clans_events_selection_shutdropdowns;
 if_sethide(false, $component1);
 def_int $int10 = 0;
 .cc_create($component1, ^iftype_rectangle, $int10);

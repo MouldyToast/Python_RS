@@ -6,7 +6,7 @@ def_int $int4 = struct_param($struct, param_1903);
 def_boolean $boolean5 = struct_param($struct, param_1901);
 def_int $int6 = 0;
 if ($boolean5 = true) {
-    $int6 = ~script4980($struct);
+    $int6 = ~colosseum_modifiers_get_stacks($struct);
 }
 if ($int6 = 1) {
     $string0 = append($string0, " (II)");

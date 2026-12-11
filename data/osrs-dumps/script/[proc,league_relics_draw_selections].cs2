@@ -96,7 +96,7 @@ while ($int45 < $int23) {
         cc_setposition($int29, 0, ^setpos_abs_left, ^setpos_abs_top);
         cc_setcolour(0x544b40);
     }
-    if ($enum24 ! null & ~script7692($int45) = true) {
+    if ($enum24 ! null & ~league_relic_has_picked_from_selection($int45) = true) {
         if (~league_relic_can_repick_selection($int45) = true) {
             $int31 = 1;
             cc_create($component2, ^iftype_rectangle, $int45);

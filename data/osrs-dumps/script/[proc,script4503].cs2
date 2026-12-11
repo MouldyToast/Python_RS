@@ -4,7 +4,7 @@
 if_settext($string0, chatbox:mes_text);
 ~meslayer_setinputline("");
 def_string $string1 = "";
-if_setonkey("script4504(event_keycode, event_keychar, $string1, $component1, $component2, $int3, $int4, $struct, $component6, $int7, $int8, $int9, $int10)", chatbox:mes_text2);
+if_setonkey("meslayer_onkey_client_colour_input(event_keycode, event_keychar, $string1, $component1, $component2, $int3, $int4, $struct, $component6, $int7, $int8, $int9, $int10)", chatbox:mes_text2);
 if_setondialogabort("meslayer_ondialogabort", chatbox:mes_text2);
 if (~on_mobile = true) {
     if ($int0 ! 22) {

@@ -1,0 +1,33 @@
+// 876
+[clientscript,client_setup_onlogin](int $int0, int $int1, string $string0, string $string1)
+~settings_apply_onlogin;
+~chat_history_sanitise;
+renderself(true);
+~load_formatting_macros(0);
+%toplevel_panel = -1;
+def_boolean $boolean = ~on_mobile;
+if ($boolean = true) {
+    ~mobile_setfeedbacksprite;
+}
+if (~on_enhanced_any = false) {
+    return;
+}
+~highlighting_channel_setup;
+~fishing_spot_indicator_tile_setup;
+~buff_bar_start_time_login($int0);
+~synch_always_on_top(%always_on_top);
+~helper_agility_highlight_setup;
+minimap_setzoomable(~int_to_bool(calc(1 - %minimap_zoom_lock_disabled)));
+~xptracker_login($int1, $string0, $string1);
+chat_settimestamps(%settings_chat_timestamps);
+~rebuildchatbox(~chat_getlatestuid);
+~settings_minimap_icons_at_max_zoom_login;
+minimenu_setblockmode(^opkind_shiftop, ^opmode_noshift);
+~loottracker_login;
+~settings_minimenu_login;
+~script7431;
+~osm_highlighted_npcs_tagging_login;
+~highlighting_npc_indicators_login;
+~hiscores_player_op_setup;
+~osm_highlighted_tiles_op_update;
+~script6554;

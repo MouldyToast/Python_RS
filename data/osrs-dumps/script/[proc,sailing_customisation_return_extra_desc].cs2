@@ -19,11 +19,11 @@ if ($dbtable = sailing_boat_facility) {
         case 2 :
             $string0 = ~sailing_customisation_return_extra_desc_cargo_hold($dbrow2, $string1);
         case 6 :
-            $string0 = ~script8854($dbrow2, $string1);
+            $string0 = ~sailing_customisation_return_extra_desc_innoc($dbrow2, $string1);
         case 8 :
             $string0 = ~sailing_customisation_return_extra_desc_wind_catcher($dbrow2, $string1);
         case 16 :
-            $string0 = ~script2521($dbrow2, $string1);
+            $string0 = ~sailing_customisation_return_extra_desc_ballistic_attractor($dbrow2, $string1);
         case 10 :
             $dbrow1 = db_getfield($dbrow0, sailing_boat_facility:sidepanel_layout_data, 0);
             switch_dbrow ($dbrow1) {
@@ -49,7 +49,7 @@ if ($dbtable = sailing_boat_facility) {
 }
 def_string $string2 = "";
 if ($dbrow3 ! null & db_getfield($dbrow3, sailing_boat:crew_capacity, 0) > 0) {
-    $string2 = ~script8857($dbrow0, $string1);
+    $string2 = ~sailing_customisation_get_crew_stat_requirement_desc_text($dbrow0, $string1);
 }
 if (string_length($string0) > 0 & string_length($string2) > 0) {
     $string0 = "<$string0><br><$string2>";

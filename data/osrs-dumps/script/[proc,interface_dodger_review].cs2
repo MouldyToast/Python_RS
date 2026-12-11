@@ -136,7 +136,7 @@ def_component $component46 = null;
 if ($boolean23 = true & ~toplevel_is_mobile($enum) = true) {
     $component46 = enum(component, component, $enum, toplevel_osm:side_right_tabs);
     if (testbit($int2, 1) = ^true) {
-        $int30 = ~script2519;
+        $int30 = ~osm_rightpanel_open;
     }
     if (testbit($int2, 2) = ^true) {
         $int28 = 1;
@@ -144,7 +144,7 @@ if ($boolean23 = true & ~toplevel_is_mobile($enum) = true) {
     if ($int30 = 2) {
         $int36 = calc($int36 + ~max(0, calc(if_getwidth($component46) - enum(enum, int, enum_1135, $enum))));
     } else if ($int30 = 3 | $int30 = 4) {
-        if (~script7830 = 1) {
+        if (~mobile_is_panel_on_left = 1) {
             $int36 = calc($int36 + ~max(0, calc(if_getwidth($component46) - enum(enum, int, enum_1135, $enum))));
         } else {
             $int36 = calc($int36 + ~max(0, calc(if_getwidth($component46) + if_getwidth(enum(component, component, $enum, toplevel_pre_eoc:side_container)) - enum(enum, int, enum_1135, $enum))));
@@ -318,9 +318,9 @@ if (testbit($int2, 15) = ^true & $boolean24 = true & $component39 ! null & if_ha
         $int17 = calc($int17 + 35);
     } else if ($setposh27 = ^setpos_abs_centre) {
         if ($setposv = ^setpos_abs_bottom) {
-            $boolean31 = ~if_component_overlap($component1, $int15, calc(0 - $int17), stat_boosts_hud:content, ~script8452($component39));
+            $boolean31 = ~if_component_overlap($component1, $int15, calc(0 - $int17), stat_boosts_hud:content, ~if_interfacespace_pos($component39));
         } else {
-            $boolean31 = ~if_component_overlap($component1, $int15, $int14, stat_boosts_hud:content, ~script8452($component39));
+            $boolean31 = ~if_component_overlap($component1, $int15, $int14, stat_boosts_hud:content, ~if_interfacespace_pos($component39));
         }
         if ($boolean31 = true) {
             $int17 = calc($int17 + 35);
@@ -364,7 +364,7 @@ if (testbit($int2, 11) = ^true & $component39 ! null & if_hassub($component39) =
 if (testbit($int2, 17) = ^true & %dodger_hud_to_dodge ! null & if_find(%dodger_hud_to_dodge) = true & if_gethide(%dodger_hud_to_dodge) = false) {
     $int40 = setbit($int40, 17);
     $int41 = if_getheight(%dodger_hud_to_dodge);
-    $int37 = ~script8451(%dodger_hud_to_dodge);
+    $int37 = ~if_interfacespace_pos_y(%dodger_hud_to_dodge);
     if (%dodger_hud_to_dodge_align = ^setpos_abs_left & $setposh27 = ^setpos_abs_left | %dodger_hud_to_dodge_align = ^setpos_abs_right & $setposh27 = ^setpos_abs_right | %dodger_hud_to_dodge_align = ^setpos_abs_centre & $setposh27 = ^setpos_abs_centre) {
         $int14 = calc($int14 + $int41);
         $int14 = calc($int14 + 2);
@@ -389,12 +389,12 @@ if ($boolean5 = true & $component1 ! null & $setposh27 ! ^setpos_abs_right) {
     if ($int36 <= calc($int11 - ($int15 + $int16)) & $int37 <= calc($int12 - ($int14 + $int17))) {
         if_setposition($int15, $int14, ^setpos_abs_left, ^setpos_abs_top, $component0);
         if_setsize(calc($int15 + $int16), calc($int14 + $int17), ^setsize_minus, ^setsize_minus, $component0);
-        ~script4734($component0, $int2);
+        ~dodger_moved_right_unset($component0, $int2);
     } else {
         $int15 = calc($int11 - $int36 - $int16 - $int22 - 2 * 2);
         if_setposition($int15, calc($int20 + 2), ^setpos_abs_left, ^setpos_abs_top, $component0);
         if_setsize(calc($int15 + ($int16 + $int22)), calc($int20 + $int21), ^setsize_minus, ^setsize_minus, $component0);
-        ~script4733($component0, $int2);
+        ~dodger_moved_right_set($component0, $int2);
     }
 } else {
     $int14 = calc($int14 + ~dodger_overlap_check($int2, $int40, $enum, $setposh27, $component1, $int14));

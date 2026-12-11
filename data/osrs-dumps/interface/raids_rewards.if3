@@ -79,8 +79,8 @@ layer=content
 graphic="miscgraphics,0"
 transmitop=6
 op6=Bank-all
-onmouseover=script4158(raids_rewards:bank_icon, 100)
-onmouseleave=script4158(raids_rewards:bank_icon, 0)
+onmouseover=settrans_nomob(raids_rewards:bank_icon, 100)
+onmouseleave=settrans_nomob(raids_rewards:bank_icon, 0)
 onop=opsound(event_op, 64)
 
 // 539:7
@@ -106,8 +106,8 @@ layer=content
 graphic="miscgraphics,0"
 transmitop=1
 op1=Take-all
-onmouseover=script4158(raids_rewards:inventory_icon, 100)
-onmouseleave=script4158(raids_rewards:inventory_icon, 0)
+onmouseover=settrans_nomob(raids_rewards:inventory_icon, 100)
+onmouseleave=settrans_nomob(raids_rewards:inventory_icon, 0)
 onop=opsound(event_op, 2)
 
 // 539:9
@@ -132,8 +132,8 @@ layer=content
 graphic="miscgraphics,0"
 transmitop=6
 op6=Discard-all
-onmouseover=script4158(raids_rewards:discard_icon, 100)
-onmouseleave=script4158(raids_rewards:discard_icon, 0)
+onmouseover=settrans_nomob(raids_rewards:discard_icon, 100)
+onmouseleave=settrans_nomob(raids_rewards:discard_icon, 0)
 onop=opsound(event_op, 2)
 
 // 539:11

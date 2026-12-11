@@ -1,9 +1,0 @@
-// 3988
-[proc,script3988]
-if (%chatbox_transparency = 0) {
-    return;
-}
-if (getwindowmode = ^windowmode_small) {
-    return;
-}
-%transparent_chatbox_blockclick = calc(1 - %transparent_chatbox_blockclick);

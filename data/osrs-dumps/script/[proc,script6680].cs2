@@ -1,6 +1,0 @@
-// 6680
-[proc,script6680]()(boolean)
-if (%hunter_trap_timers_disabled = 1) {
-    return(false);
-}
-return(true);

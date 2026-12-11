@@ -44,9 +44,9 @@ switch_int ($key) {
     case ^key_f12 :
         docheat("~dmm_disablespectator_request");
     case ^key_page_up :
-        ~script2222;
+        ~dmm_freecam_speed_up;
     case ^key_page_down :
-        ~script2223;
+        ~dmm_freecam_speed_down;
     case default :
         return;
 }

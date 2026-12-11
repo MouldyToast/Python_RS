@@ -6,7 +6,7 @@ if (~toplevel_is_mobile($enum) = false) {
 }
 %osm_tlidodgers_update = clientclock;
 def_component $component = enum(component, component, $enum, toplevel_osrs_stretch:mainmodal);
-def_int $int2 = ~script2519;
+def_int $int2 = ~osm_rightpanel_open;
 def_int $int3 = 0;
 def_int $int4 = if_getheight($component);
 def_int $int5 = if_getwidth($component);
@@ -21,7 +21,7 @@ if ($int4 >= $int10) {
     $int3 = 1;
 }
 def_int $int13 = calc(($int6 - $int4) / 2);
-def_int $int14 = ~script2519;
+def_int $int14 = ~osm_rightpanel_open;
 def_int $int15 = 0;
 if ($int14 = 2) {
     $int15 = 20;

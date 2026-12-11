@@ -20,7 +20,7 @@ def_int $int7 = 0;
 $int4 = ~cc_add_button($component, $int4, 0, $int5, ^setpos_abs_right, ^setpos_abs_top, 60, 30, ^setsize_abs, ^setsize_abs, struct_6265, "Hide Info");
 ~cc_set_button_states(false, 0);
 cc_setop(1, "Hide Information Panel");
-cc_setonop("script7899");
+cc_setonop("talent_tree_reopen_perm_floater");
 cc_create($component, ^iftype_text, $int4);
 cc_setsize(60, 30, ^setsize_minus, ^setsize_abs);
 cc_setposition(0, $int5, ^setpos_abs_left, ^setpos_abs_top);
@@ -45,13 +45,13 @@ def_int $int8 = 2;
 def_int $int9 = 1;
 def_int $int10 = 0;
 if (%talent_tree_selected_node_amount > 0 | %talent_points_spent > 0) {
-    $int8, $int4, $int9 = ~script9054($component, $int6, $int8, $int4, $int9);
+    $int8, $int4, $int9 = ~talent_tree_draw_pending_points_info($component, $int6, $int8, $int4, $int9);
     $int8, $int4, $int9, $int10 = ~talent_tree_draw_style_info($component, $int6, $int8, $int4, 3, $int9, $int10);
     $int8, $int4, $int9, $int10 = ~talent_tree_draw_style_info($component, $int6, $int8, $int4, 4, $int9, $int10);
     $int8, $int4, $int9, $int10 = ~talent_tree_draw_style_info($component, $int6, $int8, $int4, 5, $int9, $int10);
     $int8, $int4, $int9, $int10 = ~talent_tree_draw_style_info($component, $int6, $int8, $int4, -2, $int9, $int10);
 } else {
-    $int8, $int4, $int9 = ~script9175("No Active Pacts", 1, $component, $int6, $int8, $int4, $int9);
+    $int8, $int4, $int9 = ~talent_tree_info_panel_add_entry("No Active Pacts", 1, $component, $int6, $int8, $int4, $int9);
     $int8 = calc($int8 + 20);
 }
 $int8 = calc($int8 + 22);

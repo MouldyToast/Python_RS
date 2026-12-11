@@ -1,0 +1,3 @@
+// 3987
+[proc,settings_login_logout_notification_timeout]
+%loginlogout_permanent = calc(1 - %loginlogout_permanent);

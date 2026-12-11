@@ -1,0 +1,9 @@
+// 6077
+[proc,potionstore_get_vile_size_by_obj](enum $enum, obj $obj1)(int)
+def_int $int = 1;
+def_obj $obj3 = enum(int, namedobj, $enum, $int);
+while ($obj1 ! $obj3 & $obj3 ! null) {
+    $int = calc($int + 1);
+    $obj3 = enum(int, namedobj, $enum, $int);
+}
+return($int);

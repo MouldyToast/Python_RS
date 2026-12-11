@@ -32,7 +32,7 @@ while ($int12 < $int5) {
             if ($int9 ! 4) {
                 $int3 = 0;
             } else {
-                $int3 = ~script8815($dbrow6, $dbrow7);
+                $int3 = ~sailing_customisation_return_total_tab_facilities($dbrow6, $dbrow7);
             }
         }
         if ($int3 > 0) {

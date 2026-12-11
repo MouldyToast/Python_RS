@@ -12,9 +12,9 @@ if ($int0 = 253) {
 def_int $int1 = db_find(sailing_dock:dock_id, $int0);
 if ($int1 ! 1) {
     if ($int1 = 0) {
-        ~script2075("Sailing: No dock found with ID <tostring($int0)>.");
+        ~gs2_error("Sailing: No dock found with ID <tostring($int0)>.");
     } else {
-        ~script2075("Sailing: <tostring($int1)> docks found with ID <tostring($int0)>.");
+        ~gs2_error("Sailing: <tostring($int1)> docks found with ID <tostring($int0)>.");
     }
     return(sailing_dock_port_sarim);
 }

@@ -35,7 +35,7 @@ if ($int1 > 0) {
                 if (chat_getfilter_private = ^chatfilter_off) {
                     chat_setfilter(chat_getfilter_public, ^chatfilter_friends, chat_getfilter_trade);
                     ~redraw_chat_buttons;
-                    $int0 = ~script553;
+                    $int0 = ~chat_getlatestuid;
                     ~rebuildchatbox($int0);
                     ~rebuildpmbox($int0);
                 }
@@ -47,10 +47,10 @@ if ($int1 > 0) {
                 %chat_lastoutput = clientclock;
             }
         case 7, 19 :
-            resume_countdialog(~script9903(%meslayerinput, 0));
+            resume_countdialog(~inputstring_sanitisenumber(%meslayerinput, 0));
             %meslayermode = 0;
         case 30 :
-            resume_longdialog(~script9903(%meslayerinput, 1));
+            resume_longdialog(~inputstring_sanitisenumber(%meslayerinput, 1));
             %meslayermode = 0;
         case 8 :
             %last_namedialog = removetags(%meslayerinput);
@@ -93,7 +93,7 @@ if ($int1 > 0) {
                 $string = %meslayerinput;
             }
             chat_setmessagefilter(lowercase($string));
-            ~rebuildchatbox(~script553);
+            ~rebuildchatbox(~chat_getlatestuid);
         case 13 :
             if (%has_displayname_transmitter = 0) {
                 ~meslayer_close(1, 1, 1);

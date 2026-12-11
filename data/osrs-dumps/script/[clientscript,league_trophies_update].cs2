@@ -45,7 +45,7 @@ while ($int9 <= enum_getoutputcount($enum)) {
         }
         cc_clearops;
         $obj = enum(int, namedobj, enum_2778, $int9);
-        if ($obj = null | ~script1129($obj) = false) {
+        if ($obj = null | ~league_can_afford_trophy($obj) = false) {
             cc_sethide(true);
         } else if ($int7 = 1) {
             cc_setop(1, "Take");

@@ -7,7 +7,7 @@ if (%blast_furnace_highlights_disabled = 0) {
     highlight_loctype_on(blast_furnace_pipes6_broken, 14);
     highlight_loctype_on(blast_furnace_conveyer_cogs_broken, 14);
     highlight_loctype_on(blast_furnace_conveyer_cogs2_broken, 14);
-    if (~script6668 = true) {
+    if (~blast_furnace_has_smeltable = true) {
         highlight_loctype_on(blast_furnace_conveyer_belt_clickable, 15);
     } else {
         highlight_loctype_off(blast_furnace_conveyer_belt_clickable, 15);

@@ -4,7 +4,7 @@ type=layer
 y=18
 width=512
 height=302
-onload=script2851(21168131, tai_bwo_wannai_post:items, tai_bwo_wannai_post:close_button)
+onload=build_tbw_post_interface(21168131, tai_bwo_wannai_post:items, tai_bwo_wannai_post:close_button)
 
 // 323:1
 [com_1]

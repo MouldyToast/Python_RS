@@ -217,8 +217,8 @@ ymode=abs_centre
 layer=main
 transmitop=1
 op1=Insert
-onmouseleave=script1883(pog_coin_machine:pog_coin_display1_1_slot, "pog_slots,0", pog_coin_machine:pog_coin_display1_1_window, "pog_windows,0")
-onmouserepeat=script1883(pog_coin_machine:pog_coin_display1_1_slot, "pog_slots,1", pog_coin_machine:pog_coin_display1_1_window, "pog_windows,1")
+onmouseleave=graphic_swapper_double_nomob(pog_coin_machine:pog_coin_display1_1_slot, "pog_slots,0", pog_coin_machine:pog_coin_display1_1_window, "pog_windows,0")
+onmouserepeat=graphic_swapper_double_nomob(pog_coin_machine:pog_coin_display1_1_slot, "pog_slots,1", pog_coin_machine:pog_coin_display1_1_window, "pog_windows,1")
 
 // 848:20
 [pog_coin_set_02]
@@ -232,8 +232,8 @@ ymode=abs_centre
 layer=main
 transmitop=1
 op1=Insert
-onmouseleave=script1883(pog_coin_machine:pog_coin_display2_1_slot, "pog_slots,0", pog_coin_machine:pog_coin_display2_1_window, "pog_windows,0")
-onmouserepeat=script1883(pog_coin_machine:pog_coin_display2_1_slot, "pog_slots,1", pog_coin_machine:pog_coin_display2_1_window, "pog_windows,1")
+onmouseleave=graphic_swapper_double_nomob(pog_coin_machine:pog_coin_display2_1_slot, "pog_slots,0", pog_coin_machine:pog_coin_display2_1_window, "pog_windows,0")
+onmouserepeat=graphic_swapper_double_nomob(pog_coin_machine:pog_coin_display2_1_slot, "pog_slots,1", pog_coin_machine:pog_coin_display2_1_window, "pog_windows,1")
 
 // 848:21
 [pog_coin_set_03]
@@ -247,8 +247,8 @@ ymode=abs_centre
 layer=main
 transmitop=1
 op1=Insert
-onmouseleave=script1883(pog_coin_machine:pog_coin_display2_2_slot, "pog_slots,0", pog_coin_machine:pog_coin_display2_2_window, "pog_windows,0")
-onmouserepeat=script1883(pog_coin_machine:pog_coin_display2_2_slot, "pog_slots,1", pog_coin_machine:pog_coin_display2_2_window, "pog_windows,1")
+onmouseleave=graphic_swapper_double_nomob(pog_coin_machine:pog_coin_display2_2_slot, "pog_slots,0", pog_coin_machine:pog_coin_display2_2_window, "pog_windows,0")
+onmouserepeat=graphic_swapper_double_nomob(pog_coin_machine:pog_coin_display2_2_slot, "pog_slots,1", pog_coin_machine:pog_coin_display2_2_window, "pog_windows,1")
 
 // 848:22
 [pog_coin_examine_01]
@@ -301,8 +301,8 @@ ymode=abs_centre
 layer=main
 transmitop=1
 op1=Reset
-onmouseleave=script2809(pog_coin_machine:pog_button_1, "pog_buttons,0")
-onmouserepeat=script2809(pog_coin_machine:pog_button_1, "pog_buttons,2")
+onmouseleave=graphic_swapper_nomob(pog_coin_machine:pog_button_1, "pog_buttons,0")
+onmouserepeat=graphic_swapper_nomob(pog_coin_machine:pog_button_1, "pog_buttons,2")
 
 // 848:26
 [pog_correct]
@@ -316,8 +316,8 @@ ymode=abs_centre
 layer=main
 transmitop=1
 op1=Submit
-onmouseleave=script2809(pog_coin_machine:pog_button_2, "pog_buttons,1")
-onmouserepeat=script2809(pog_coin_machine:pog_button_2, "pog_buttons,3")
+onmouseleave=graphic_swapper_nomob(pog_coin_machine:pog_button_2, "pog_buttons,1")
+onmouserepeat=graphic_swapper_nomob(pog_coin_machine:pog_button_2, "pog_buttons,3")
 
 // 848:27
 [close]

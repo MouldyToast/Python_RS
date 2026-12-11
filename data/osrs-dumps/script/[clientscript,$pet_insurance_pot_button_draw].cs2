@@ -1,0 +1,3 @@
+// 6130
+[clientscript,$pet_insurance_pot_button_draw](int $int, component $component)
+~pet_insurance_pot_button_draw($int, $component);

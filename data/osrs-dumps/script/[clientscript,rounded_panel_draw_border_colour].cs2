@@ -1,0 +1,3 @@
+// 5287
+[clientscript,rounded_panel_draw_border_colour](component $component, int $int)
+~cc_rounded_panel_draw_border_specific($component, struct_3712, $int);

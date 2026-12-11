@@ -1,7 +1,7 @@
 // 2367
 [clientscript,stats_op](int $int0, component $component1, int $int2, component $component3, string $string0, string $string1, fontmetrics $fontmetrics)
 if ($int0 = 1 & (%osm_tooltip_stat ! $component1 | %osm_tooltip_built ! -1)) {
-    ~script2344($component1, $int2, $component3, $string0, $string1, $fontmetrics);
+    ~tooltip_2cols_build($component1, $int2, $component3, $string0, $string1, $fontmetrics);
     %osm_tooltip_stat, %osm_tooltip_built = $component1, $int2;
     return;
 }

@@ -12,13 +12,13 @@ def_int $int8 = 0;
 def_int $int9 = 0;
 def_int $int10 = 0;
 while ($int3 < 7) {
-    $int4 = ~script5791($int3);
+    $int4 = ~league_3_get_fragment_in_slot($int3);
     if ($int4 ! 0) {
         $int10 = 0;
         $struct5 = enum(int, struct, enum_4136, $int4);
         $int7 = struct_param($struct5, param_1459);
         $struct6 = enum(int, struct, enum_4137, $int7);
-        $int8 = ~script5792($int7);
+        $int8 = ~league_3_fragment_player_get_set_effect_count($int7);
         $int9 = struct_param($struct6, param_1468);
         if ($int8 >= $int9) {
             $int10 = 1;
@@ -26,7 +26,7 @@ while ($int3 < 7) {
         if ($int10 = 0) {
             $int7 = struct_param($struct5, param_1460);
             $struct6 = enum(int, struct, enum_4137, $int7);
-            $int8 = ~script5792($int7);
+            $int8 = ~league_3_fragment_player_get_set_effect_count($int7);
             $int9 = struct_param($struct6, param_1468);
             if ($int8 >= $int9) {
                 $int10 = 1;

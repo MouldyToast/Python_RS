@@ -5,4 +5,4 @@ if (%option_mouse = 1) {
 } else {
     mes("Single-tap mode enabled!");
 }
-~script3993;
+~settings_singletap_mousebutton_mode;

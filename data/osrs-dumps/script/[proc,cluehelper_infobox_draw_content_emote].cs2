@@ -44,10 +44,10 @@ if ($dbrow7 ! null) {
         if (string_length($string) > 0) {
             $int1 = ~helper_generic_add_text("...");
             if (cc_find(helper_generic:content, $int1) = true) {
-                cc_setoninvtransmit("script6483($int1, $dbrow0){inv, worn}");
+                cc_setoninvtransmit("cluehelper_infobox_update_outfit_bespoke_requirement($int1, $dbrow0){inv, worn}");
             }
         } else {
-            ~script6629($dbrow7);
+            ~cluehelper_infobox_outfit_checklist_display($dbrow7);
         }
     }
 }

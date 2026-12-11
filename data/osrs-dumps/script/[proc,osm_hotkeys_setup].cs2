@@ -35,4 +35,4 @@ if ($int6 = 1) {
 }
 $int2 = calc($int2 + if_getheight(osm_hotkeys:master_toggle));
 if_setsize(58, $int2, ^setsize_abs, ^setsize_abs, osm_hotkeys:content);
-~script7412(~toplevel_getcomponents);
+~osm_hotkeys_repos(~toplevel_getcomponents);

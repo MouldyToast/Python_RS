@@ -1,0 +1,8 @@
+// 5004
+[clientscript,huntsmans_kit_1offbutton_op](int $int, component $component, graphic $graphic)
+if ($int ! 1) {
+    return;
+}
+sound_synth(interface_select1, 1, 0);
+~huntsmans_kit_1offbutton_draw($component, $graphic, 1);
+if_setontimer("huntsmans_kit_1offbutton_reset($component, $graphic, calc(clientclock + 20))", $component);

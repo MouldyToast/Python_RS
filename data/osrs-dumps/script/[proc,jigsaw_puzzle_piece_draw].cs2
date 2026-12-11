@@ -18,7 +18,7 @@ def_int $int13 = 0;
 def_int $int14 = 0;
 if ($int4 = 1) {
     $int14 = calc(random(8) * 256);
-    $int13 = ~script7965($dbrow, $int3);
+    $int13 = ~jigsaw_piece_get_random_start_position($dbrow, $int3);
     $int3 = setbit($int3, $int13);
     $int11, $int12 = db_getfield($dbrow, jigsaw:piece_start_position, $int13);
     cc_setop(1, "Rotate");

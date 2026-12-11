@@ -3,7 +3,7 @@
 def_graphic $graphic1 = "combatboxesmed,0";
 def_graphic $graphic2 = "combatboxesmed,1";
 cc_setgraphic($graphic1);
-if (~script708 = true) {
+if (~ge_collect_anythingtocollect = true) {
     .cc_setcolour(0xff981f);
     if_setonmouserepeat("cc_graphic_swapper(event_com, cc_getid, $graphic2, null)", $component);
     if_setonmouseleave("cc_graphic_swapper(event_com, cc_getid, $graphic1, null)", $component);

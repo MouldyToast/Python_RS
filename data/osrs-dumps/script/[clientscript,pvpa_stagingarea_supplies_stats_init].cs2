@@ -28,6 +28,6 @@ def_int $int16 = 0;
 def_int $int17 = 0;
 def_int $int18 = 0;
 def_int $int19 = 0;
-$int16, $int17, $int18, $int19 = ~script6327($buildtypes);
+$int16, $int17, $int18, $int19 = ~pvpa_stagingarea_supplies_stats_drawstyles($buildtypes);
 ~pvpa_stagingarea_supplies_stats_writestyles($buildtypes, $int16, $int17, $int18, $int19, $stats_status);
 if_setonvartransmit("pvpa_stagingarea_supplies_stats_writestyles($buildtypes, $int16, $int17, $int18, $int19, $stats_status){pvpa_temp_transmit_1}", $statlist_left);

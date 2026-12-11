@@ -1,5 +1,0 @@
-// 4158
-[clientscript,script4158](component $component, int $int)
-if (~on_mobile = false) {
-    if_settrans($int, $component);
-}

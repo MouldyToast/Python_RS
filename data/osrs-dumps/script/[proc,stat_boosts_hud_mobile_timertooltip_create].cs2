@@ -10,4 +10,4 @@ if (%sbh_has_boosted_stats = 1) {
     $string2 = "<$string2>|<$string1>Boosts draining</col>";
     $string3 = "<$string3>|<$string1><~time_convert($int3, 0)></col>";
 }
-~script2344($component0, -1, $component1, $string2, $string3, p12_full);
+~tooltip_2cols_build($component0, -1, $component1, $string2, $string3, p12_full);

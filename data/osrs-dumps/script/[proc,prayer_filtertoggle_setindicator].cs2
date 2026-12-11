@@ -19,5 +19,5 @@ if ($int2 = 1) {
     cc_setgraphic("radio_buttons,6");
 }
 if ($int1 = 1) {
-    ~script2758($component, 1, %prayer_filter_blocklowtier, %prayer_filter_allowcombinedtier);
+    ~prayer_lockfilter_update($component, 1, %prayer_filter_blocklowtier, %prayer_filter_allowcombinedtier);
 }

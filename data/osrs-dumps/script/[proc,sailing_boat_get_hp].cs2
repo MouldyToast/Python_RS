@@ -12,6 +12,6 @@ switch_int ($int) {
     case 5 :
         return(%sailing_boat_5_stored_hp, %sailing_boat_5_stored_maxhp);
     case default :
-        ~script2075("Getting hp for invalid boat: <tostring($int)>.");
+        ~gs2_error("Getting hp for invalid boat: <tostring($int)>.");
         return(-1, -1);
 }

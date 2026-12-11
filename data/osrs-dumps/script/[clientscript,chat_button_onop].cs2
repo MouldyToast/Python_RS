@@ -1,6 +1,6 @@
 // 175
 [clientscript,chat_button_onop](int $int0, int $int1)
-def_int $int2 = ~script553;
+def_int $int2 = ~chat_getlatestuid;
 switch_int ($int1) {
     case 0 :
         switch_int ($int0) {

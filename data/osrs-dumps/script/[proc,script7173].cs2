@@ -14,8 +14,8 @@ if (cc_find($component, $int1) = true) {
     $int5 = cc_getblendcolour;
     $int8 = cc_getblendtrans;
     if ($int3 > 0) {
-        $int6 = ~script2906($int4, $int3);
-        $int7 = ~script2906($int5, $int3);
+        $int6 = ~mul_prevent_int_overflow($int4, $int3);
+        $int7 = ~mul_prevent_int_overflow($int5, $int3);
     } else {
         if ($int4 > 0) {
             $int6 = ^max_32bit_int;

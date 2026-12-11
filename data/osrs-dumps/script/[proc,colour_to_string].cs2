@@ -47,7 +47,7 @@ if ($int5 < 10) {
     $string2 = "<$string2><enum(int, string, enum_1402, calc($int5 - 9))>";
 }
 $string3 = "RRGGBB";
-$string3 = ~script3302($string3, "RR", $string0);
-$string3 = ~script3302($string3, "GG", $string1);
-$string3 = ~script3302($string3, "BB", $string2);
+$string3 = ~string_findandreplace_norecursion($string3, "RR", $string0);
+$string3 = ~string_findandreplace_norecursion($string3, "GG", $string1);
+$string3 = ~string_findandreplace_norecursion($string3, "BB", $string2);
 return($string3);

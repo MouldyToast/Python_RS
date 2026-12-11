@@ -7,5 +7,5 @@ def_int $int2 = -1;
 def_int $int3 = 0;
 def_string $string1 = "";
 $int0, $int1, $string0, $int2, $int3, $string1 = worldlist_start;
-$int2 = ~script7299($int0, $int2);
+$int2 = ~worldswitcher_countryoverrides($int0, $int2);
 return($int0, $int1, $string0, $int2, $int3, $string1);

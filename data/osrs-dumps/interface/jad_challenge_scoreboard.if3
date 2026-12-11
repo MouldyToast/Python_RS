@@ -39,8 +39,8 @@ width=26
 height=23
 layer=close
 graphic="close_buttons,12"
-onmouseover=script2809(jad_challenge_scoreboard:messagescroll2_close, "close_buttons,13")
-onmouseleave=script2809(jad_challenge_scoreboard:messagescroll2_close, "close_buttons,12")
+onmouseover=graphic_swapper_nomob(jad_challenge_scoreboard:messagescroll2_close, "close_buttons,13")
+onmouseleave=graphic_swapper_nomob(jad_challenge_scoreboard:messagescroll2_close, "close_buttons,12")
 
 // 35:4
 [content]

@@ -81,16 +81,16 @@ while ($int8 <= 24) {
     $int4, $int8 = $int8, calc($int8 + 1);
 }
 if ($int3 = 1) {
-    ~script1558(clans_applicants:accept, "<col=0dc10d>Accept</col>", clans_applicants:universe, enum_3806, -1);
-    ~script1558(clans_applicants:reject, "<col=ff0000>Decline</col>", clans_applicants:universe, enum_3806, -1);
+    ~raids_partymenus_initbutton(clans_applicants:accept, "<col=0dc10d>Accept</col>", clans_applicants:universe, enum_3806, -1);
+    ~raids_partymenus_initbutton(clans_applicants:reject, "<col=ff0000>Decline</col>", clans_applicants:universe, enum_3806, -1);
 } else {
-    ~script1560(clans_applicants:accept, "", true, 1);
+    ~raids_partymenus_setbutton(clans_applicants:accept, "", true, 1);
     if_setonmouserepeat(null, clans_applicants:accept);
     if_setonmouseleave(null, clans_applicants:accept);
     if_setonop(null, clans_applicants:accept);
     if_clearops(clans_applicants:accept);
     if_setontimer(null, clans_applicants:accept);
-    ~script1560(clans_applicants:reject, "", true, 1);
+    ~raids_partymenus_setbutton(clans_applicants:reject, "", true, 1);
     if_setonmouserepeat(null, clans_applicants:reject);
     if_setonmouseleave(null, clans_applicants:reject);
     if_setonop(null, clans_applicants:reject);

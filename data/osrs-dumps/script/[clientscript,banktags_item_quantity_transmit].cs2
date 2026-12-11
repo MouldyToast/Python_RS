@@ -1,7 +1,7 @@
 // 9604
 [clientscript,banktags_item_quantity_transmit](component $component, int $int)
 if (cc_find($component, $int) = true) {
-    cc_setop(1, "Withdraw-<~script2579>");
+    cc_setop(1, "Withdraw-<~bank_quantity_leftoptext>");
     if (%bank_quantity_type ! 0) {
         cc_setop(2, "Withdraw-1");
     }

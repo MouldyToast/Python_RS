@@ -11,7 +11,7 @@ if ($int2 <= 0) {
     $int2 = 100;
 }
 if (~prepot_device_ui_draw_slot($obj, $int2, 1) = true) {
-    $enum, $int5, $int6 = ~script7370($obj);
+    $enum, $int5, $int6 = ~get_potion_doselist($obj);
     if (inv_total(prepot_device_inv, $obj) > 0) {
         $boolean = true;
     } else if (%bank_currenttab = 15 & ~potionstore_get_doses($enum) > 0) {

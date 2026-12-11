@@ -12,16 +12,16 @@ def_int $int2 = 0;
 def_obj $obj = inv_getobj($inv, $int2);
 def_int $int4 = 0;
 ~ge_offers_detail_drawcollection_slot($component, $inv, $int2, $obj);
-if (~script9916($obj) = true) {
+if (~oc_is_currency($obj) = true) {
     $int4 = 1;
 }
 $int2 = 1;
 $obj = inv_getobj($inv, $int2);
-if ($obj = null | $int4 = 1 & ~script9916($obj) = true) {
+if ($obj = null | $int4 = 1 & ~oc_is_currency($obj) = true) {
     $int2 = 2;
     $obj = inv_getobj($inv, $int2);
 }
-if ($int4 = 1 & ~script9916($obj) = true) {
+if ($int4 = 1 & ~oc_is_currency($obj) = true) {
     $obj = null;
 }
 if (cc_find($component, .cc_getid) = true) {

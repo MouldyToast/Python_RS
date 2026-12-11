@@ -90,7 +90,7 @@ switch_obj ($obj) {
         if ($boolean = false) {
             return(false);
         }
-        if (~script10193($boolean, $int2, $int3, $int4) = 0) {
+        if (~prayer_zeal_status($boolean, $int2, $int3, $int4) = 0) {
             return(false);
         }
 }

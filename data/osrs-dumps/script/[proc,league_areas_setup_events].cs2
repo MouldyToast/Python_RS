@@ -1,6 +1,6 @@
 // 3660
 [proc,league_areas_setup_events](int $int0, component $component1, component $component2, component $component3, component $component4, component $component5, component $component6, component $component7, component $component8, component $component9, component $component10)
-if (~script3101($int0) = true) {
+if (~region_is_disabled($int0) = true) {
     return;
 }
 def_string $string = ~get_region_name($int0);

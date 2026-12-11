@@ -5,7 +5,7 @@ x=7
 y=7
 width=506
 height=129
-onload=script1187(struct_782)
+onload=crm_banner_initarea(struct_782)
 
 // 284:1
 [content]
@@ -34,8 +34,8 @@ hide=yes
 graphic=upgrade_membership_button
 transmitop=1
 op1=Upgrade Now
-onmouseover=script2809(event_com, upgrade_membership_button_highlight)
-onmouseleave=script2809(event_com, upgrade_membership_button)
+onmouseover=graphic_swapper_nomob(event_com, upgrade_membership_button_highlight)
+onmouseleave=graphic_swapper_nomob(event_com, upgrade_membership_button)
 onop=opsound(event_op, 2)
 
 // 284:4
@@ -65,8 +65,8 @@ height=32
 layer=content
 hide=yes
 noclickthrough=yes
-onmouseover=script2809(membership_benefits_prompt:close_graphic, "close_buttons,5")
-onmouseleave=script2809(membership_benefits_prompt:close_graphic, "close_buttons,4")
+onmouseover=graphic_swapper_nomob(membership_benefits_prompt:close_graphic, "close_buttons,5")
+onmouseleave=graphic_swapper_nomob(membership_benefits_prompt:close_graphic, "close_buttons,4")
 
 // 284:7
 [close_graphic]

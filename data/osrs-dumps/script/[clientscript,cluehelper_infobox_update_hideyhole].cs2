@@ -14,5 +14,5 @@ if ($int4 = 1) {
     $int2 = 0;
     $string = "Not built";
 }
-~script6626($string, $int2);
+~cluehelper_infobox_requirement_multistate_string_builder($string, $int2);
 ~helper_generic_update_text($int0, $string);

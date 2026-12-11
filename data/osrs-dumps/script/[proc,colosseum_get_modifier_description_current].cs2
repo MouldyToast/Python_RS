@@ -1,9 +1,9 @@
 // 4921
 [proc,colosseum_get_modifier_description_current](struct $struct)(string)
-if (~script4980($struct) = 3) {
+if (~colosseum_modifiers_get_stacks($struct) = 3) {
     return(struct_param($struct, param_1899));
 }
-if (~script4980($struct) = 2) {
+if (~colosseum_modifiers_get_stacks($struct) = 2) {
     return(struct_param($struct, param_1898));
 } else {
     return(struct_param($struct, param_1897));

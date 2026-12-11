@@ -11,9 +11,9 @@ if (%tfa_stats_tab = 0) {
 }
 ~tfa_stats_all_show_category(%tfa_stats_all_selected_category);
 ~tfa_stats_draw_resize(tfa_stats:universe, 64159748);
-~script9975(tfa_stats:title_background, struct_3714, 7496785);
+~cc_rounded_panel_draw_border_specific(tfa_stats:title_background, struct_3714, 7496785);
 ~cc_closebutton(tfa_stats:close_button, "Close", "<col=ff9040>Log</col>");
 ~tfa_stats_draw_left_tabs;
 ~tfa_stats_draw_top_tabs;
-~script10105;
+~tfa_stats_draw_content_inner_background;
 ~tfa_stats_init_show_tab;

@@ -20,13 +20,13 @@ def_int $int12 = -1;
 def_int $int13 = 0;
 switch_int ($int0) {
     case 0 :
-        $string0, $string1 = ~script7604(0);
+        $string0, $string1 = ~combat_interface_get_button_text_from_index(0);
     case 1 :
-        $string0, $string1 = ~script7604(1);
+        $string0, $string1 = ~combat_interface_get_button_text_from_index(1);
     case 2 :
-        $string0, $string1 = ~script7604(2);
+        $string0, $string1 = ~combat_interface_get_button_text_from_index(2);
     case 3 :
-        $string0, $string1 = ~script7604(3);
+        $string0, $string1 = ~combat_interface_get_button_text_from_index(3);
     case 4 :
         $string0 = "Autocast (defensive)";
         $string1 = "Select a spell to autocast.<br>Damage provides some defensive xp.";

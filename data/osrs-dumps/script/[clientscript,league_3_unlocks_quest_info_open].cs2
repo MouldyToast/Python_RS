@@ -6,7 +6,7 @@ if_sethide(false, league_3_unlocks:info_overlay);
 def_struct $struct = enum(int, struct, enum_4131, calc(%league_3_unlocks_current_selection - 1));
 def_string $string = "";
 def_int $int2 = 0;
-$string, $int2 = ~script5834($struct);
+$string, $int2 = ~league_3_get_quest_complete_list($struct);
 cc_deleteall(league_3_unlocks:info_overlay_panel);
 def_int $int3 = 0;
 $int3 = ~steelbox(league_3_unlocks:info_overlay_panel, $int3, 1);

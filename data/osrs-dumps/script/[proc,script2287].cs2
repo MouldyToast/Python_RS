@@ -1,9 +1,0 @@
-// 2287
-[proc,script2287](int $int, obj $obj)(int)
-if (~league_relic_active(struct_4716) = 0) {
-    return($int);
-}
-if ($obj = coins) {
-    return(0);
-}
-return($int);

@@ -25,8 +25,8 @@ if ($int0 ! -1) {
     cc_setop(1, "Confirm");
     cc_setopbase("<col=ff9040><$string1></col>");
     if (~on_mobile = false) {
-        cc_setonmouserepeat("script848(true, $string1, $string0, $component4)");
-        cc_setonmouseleave("script848(false, $string1, $string0, $component4)");
+        cc_setonmouserepeat("$soul_wars_rewards_confirmtext(true, $string1, $string0, $component4)");
+        cc_setonmouseleave("$soul_wars_rewards_confirmtext(false, $string1, $string0, $component4)");
     }
     cc_setonop("soul_wars_rewards_confirmop(event_op, $component2, $component3, $component4, $int6, $component7, $component8)");
 } else {

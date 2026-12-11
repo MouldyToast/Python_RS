@@ -100,7 +100,7 @@ if ($int1 = 31 & $int2 > 0 & $int2 <= $int3) {
                 while ($int21 > 0) {
                     $int21 = calc($int21 - 1);
                     if (~levelup_list_showfeature($dbrow16, $int21, $int0, $int26, -1) = true) {
-                        $dbrow23 = ~script2499($dbrow16, -1);
+                        $dbrow23 = ~skill_guide_getrenderdata($dbrow16, -1);
                         $string = ~skill_guide_generatetext($dbrow23, $int0, $boolean11, "<col=3f3f3f>", "<col=7f0000>");
                         $int20 = ~skill_guide_addentry($int0, $int26, $dbrow23, $string, $component6, $component7, $int19, $int14, $int20);
                         $dbrow22, $int14, $int21 = $dbrow16, calc($int14 + 1), 0;
@@ -135,7 +135,7 @@ if ($int1 = 31 & $int2 > 0 & $int2 <= $int3) {
                 while ($int21 > 0) {
                     $int21 = calc($int21 - 1);
                     if (~levelup_list_showfeature($dbrow16, $int21, $int0, $int26, $int1) = true) {
-                        $dbrow23 = ~script2499($dbrow16, $int1);
+                        $dbrow23 = ~skill_guide_getrenderdata($dbrow16, $int1);
                         $string = ~skill_guide_generatetext($dbrow23, $int0, $boolean11, "<col=3f3f3f>", "<col=7f0000>");
                         $int20 = ~skill_guide_addentry($int0, $int26, $dbrow23, $string, $component6, $component7, $int19, $int14, $int20);
                         $dbrow22, $int14, $int21 = $dbrow16, calc($int14 + 1), 0;

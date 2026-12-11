@@ -36,13 +36,13 @@ if ($int6 > 0 & $int4 = -2 & $int11 = -1) {
 def_int $int12 = array_size($intarray0);
 def_int $int13 = 0;
 if ($int12 > 0) {
-    $int2, $int3, $int5 = ~script9175("Active <~style_name($int4)> effects", 1, $component, $int1, $int2, $int3, $int5);
+    $int2, $int3, $int5 = ~talent_tree_info_panel_add_entry("Active <~style_name($int4)> effects", 1, $component, $int1, $int2, $int3, $int5);
 }
 def_string $string = "";
 while ($int13 < $int12) {
     $string = "<col=ffffff>-</col> <$stringarray($int13)>";
     $string = ~talent_tree_format_name($string, tostring($intarray1($int13)));
-    $int2, $int3, $int5 = ~script9175($string, 0, $component, $int1, $int2, $int3, $int5);
+    $int2, $int3, $int5 = ~talent_tree_info_panel_add_entry($string, 0, $component, $int1, $int2, $int3, $int5);
     $int13 = calc($int13 + 1);
 }
 return($int2, $int3, $int5, $int6);

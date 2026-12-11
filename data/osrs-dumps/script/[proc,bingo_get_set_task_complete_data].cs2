@@ -2,7 +2,7 @@
 [proc,bingo_get_set_task_complete_data](int $int0, int $int1, int $int2)(int)
 switch_int ($int0) {
     case default :
-        ~script2075("Looking for var index <tostring($int0)>, but we don't have it defined.");
+        ~gs2_error("Looking for var index <tostring($int0)>, but we don't have it defined.");
         return(0);
     case 0 :
         if ($int1 = 1) {

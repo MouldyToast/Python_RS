@@ -69,7 +69,7 @@ switch_int (%raids_listsort_details) {
                     cc_setop(1, "Accept");
                     cc_setop(10, "Reject");
                     cc_setopbase("<col=ff9040><.cc_gettext></col>");
-                    cc_setonop("script2330(event_op, $intarray($int4), event_com, event_comsubid, .cc_gettext, $int6)");
+                    cc_setonop("tob_partydetails_considerapplicant(event_op, $intarray($int4), event_com, event_comsubid, .cc_gettext, $int6)");
                 }
             }
             if (cc_find(tob_partydetails:applicants, calc($intarray($int4) * 20 + 2)) = true) {
@@ -118,7 +118,7 @@ switch_int (%raids_listsort_details) {
                     cc_setop(1, "Accept");
                     cc_setop(10, "Reject");
                     cc_setopbase("<col=ff9040><.cc_gettext></col>");
-                    cc_setonop("script2330(event_op, $intarray($int4), event_com, event_comsubid, .cc_gettext, $int6)");
+                    cc_setonop("tob_partydetails_considerapplicant(event_op, $intarray($int4), event_com, event_comsubid, .cc_gettext, $int6)");
                 }
             }
             if (cc_find(tob_partydetails:applicants, calc($intarray($int4) * 20 + 2)) = true) {

@@ -1,0 +1,7 @@
+// 7590
+[proc,osm_show_highlighted_tiles_set](int $int)
+if (~on_enhanced_mobile = false) {
+    return;
+}
+%settings_mobile_tile_highlights_hidden = $int;
+~osm_show_highlighted_tiles_update;

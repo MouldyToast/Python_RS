@@ -2,7 +2,7 @@
 [proc,minigames_create_button](component $component, dbrow $dbrow, int $setposh, int $int3)(int)
 cc_deleteall($component);
 def_int $int4 = 0;
-$int4 = ~script1598(db_getfield($dbrow, minigame_teleport:id, 0), 0);
+$int4 = ~grouping_minigames_req_met(db_getfield($dbrow, minigame_teleport:id, 0), 0);
 if ($int4 = 1) {
     $int4 = ~minigames_req(db_getfield($dbrow, minigame_teleport:id, 0));
 }

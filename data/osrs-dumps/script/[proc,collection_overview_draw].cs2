@@ -114,7 +114,7 @@ def_struct $struct43 = null;
 def_int $int44 = 0;
 def_int $int45 = 0;
 def_int $int46 = if_getwidth($component4);
-$struct42, $int44, $struct43, $int45 = ~script7800;
+$struct42, $int44, $struct43, $int45 = ~collection_overview_get_thresholds;
 $int28 = 0;
 if (cc_find($component4, 0) = false) {
     cc_create($component4, ^iftype_rectangle, $int28);

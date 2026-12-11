@@ -34,7 +34,7 @@ if ($int2 = 1) {
 def_string $string1 = "";
 switch_int ($int0) {
     case 3, 4 :
-        if (~script5501($string0) = true) {
+        if (~gim_clansend_message($string0) = true) {
             $string1, $string0 = ~script632($string0);
         }
         if ($int1 = 1) {

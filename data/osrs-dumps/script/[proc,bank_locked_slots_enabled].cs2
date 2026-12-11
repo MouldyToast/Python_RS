@@ -1,0 +1,12 @@
+// 7794
+[proc,bank_locked_slots_enabled](int $int)(boolean)
+if ($int ! 93) {
+    return(false);
+}
+if (%bank_side_slot_ignoreinvlocks = 1) {
+    return(false);
+}
+if (%bank_side_slot_overview = 0) {
+    return(false);
+}
+return(true);

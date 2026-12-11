@@ -40,8 +40,8 @@ xmode=abs_right
 layer=universe
 transmitop=1
 op1=Close
-onmouseover=script2809(templetrek_map:close_button_graphic, "close_buttons,5")
-onmouseleave=script2809(templetrek_map:close_button_graphic, "close_buttons,4")
+onmouseover=graphic_swapper_nomob(templetrek_map:close_button_graphic, "close_buttons,5")
+onmouseleave=graphic_swapper_nomob(templetrek_map:close_button_graphic, "close_buttons,4")
 
 // 329:4
 [close_button_graphic]
@@ -273,8 +273,8 @@ textalignv=centre
 colour=0x343412
 transmitop=1
 op1=Select
-onmouseleave=script2810(true, templetrek_map:templetrek_route_one_layer)
-onmouserepeat=script2810(false, templetrek_map:templetrek_route_one_layer)
+onmouseleave=comp_sethide_nomob(true, templetrek_map:templetrek_route_one_layer)
+onmouserepeat=comp_sethide_nomob(false, templetrek_map:templetrek_route_one_layer)
 
 // 329:22
 [templetrek_route_1_1]
@@ -327,8 +327,8 @@ textalignv=centre
 colour=0x343412
 transmitop=1
 op1=Select
-onmouseleave=script2810(true, templetrek_map:templetrek_route_two_layer)
-onmouserepeat=script2810(false, templetrek_map:templetrek_route_two_layer)
+onmouseleave=comp_sethide_nomob(true, templetrek_map:templetrek_route_two_layer)
+onmouserepeat=comp_sethide_nomob(false, templetrek_map:templetrek_route_two_layer)
 
 // 329:26
 [templetrek_route_2_1]
@@ -381,8 +381,8 @@ textalignv=centre
 colour=0x343412
 transmitop=1
 op1=Select
-onmouseleave=script2810(true, templetrek_map:templetrek_route_three_layer)
-onmouserepeat=script2810(false, templetrek_map:templetrek_route_three_layer)
+onmouseleave=comp_sethide_nomob(true, templetrek_map:templetrek_route_three_layer)
+onmouserepeat=comp_sethide_nomob(false, templetrek_map:templetrek_route_three_layer)
 
 // 329:30
 [templetrek_route_3_1]

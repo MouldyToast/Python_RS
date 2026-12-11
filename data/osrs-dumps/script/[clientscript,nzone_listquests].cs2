@@ -11,7 +11,7 @@ def_int $int5 = 0;
 def_int $int6 = 0;
 def_int $int7 = 0;
 while ($int7 <= 37) {
-    if (~script1260($int0, $int1, $int7) = true) {
+    if (~nzone_test2bit($int0, $int1, $int7) = true) {
         cc_create(nzone_lists:list, ^iftype_graphic, $int4);
         $int4 = calc($int4 + 1);
         .cc_create(nzone_lists:list, ^iftype_text, $int4);
@@ -30,7 +30,7 @@ while ($int7 <= 37) {
         .cc_settextfont(p12_full);
         .cc_settextshadow(true);
         .cc_settextalign(^settextalign_centre, ^settextalign_centre, 0);
-        if (~script1260($int2, $int3, $int7) = true) {
+        if (~nzone_test2bit($int2, $int3, $int7) = true) {
             .cc_settext(enum(int, string, enum_804, $int7));
         } else {
             .cc_settext("<str><col=8f8f8f><enum(int, string, enum_804, $int7)></col></str>");

@@ -42,7 +42,7 @@ if (if_find($tutorial_content) = true) {
     cc_setop(1, $string1);
     if ($int2 > 0) {
         $int3 = ~cc_add_button($tutorial_content, $int3, 17, 17, ^setpos_abs_left, ^setpos_abs_bottom, 120, 35, ^setsize_abs, ^setsize_abs, struct_6265, "Back");
-        cc_setonop("script8158($tutorial_content, $int2)");
+        cc_setonop("bingo_overlay_tutorial_prior_step($tutorial_content, $int2)");
         cc_setop(1, "Back");
     }
     switch_int ($int2) {

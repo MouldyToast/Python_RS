@@ -1,3 +1,0 @@
-// 6130
-[clientscript,script6130](int $int, component $component)
-~pet_insurance_pot_button_draw($int, $component);

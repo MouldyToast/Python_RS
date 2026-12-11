@@ -5,4 +5,4 @@ if (%settings_mobile_taptodrop_enabled = 1) {
 } else {
     mes("Tap-to-drop enabled!");
 }
-~script7450;
+~settings_singletap_to_drop;

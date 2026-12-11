@@ -46,17 +46,17 @@ if ($int0 = 2 & string_length($string1) > 0) {
     cc_setonop("tfa_partydetails_kickmember(event_op, %raids_count, event_com, event_comsubid, $string1, $int5)");
 }
 def_int $int7 = 0;
-$string0, $int7 = ~script10055(1, tfa_partydetails:members_name, $string0, $int2, $int7, $int4, $rgb);
-$string0, $int7 = ~script10055(2, tfa_partydetails:members_comlevel, $string0, $int2, $int7, $int4, $rgb);
-$string0, $int7 = ~script10055(3, tfa_partydetails:members_attack, $string0, $int2, $int7, $int4, $rgb);
-$string0, $int7 = ~script10055(4, tfa_partydetails:members_strength, $string0, $int2, $int7, $int4, $rgb);
-$string0, $int7 = ~script10055(5, tfa_partydetails:members_ranged, $string0, $int2, $int7, $int4, $rgb);
-$string0, $int7 = ~script10055(6, tfa_partydetails:members_magic, $string0, $int2, $int7, $int4, $rgb);
-$string0, $int7 = ~script10055(7, tfa_partydetails:members_defence, $string0, $int2, $int7, $int4, $rgb);
-$string0, $int7 = ~script10055(8, tfa_partydetails:members_hitpoints, $string0, $int2, $int7, $int4, $rgb);
-$string0, $int7 = ~script10055(9, tfa_partydetails:members_prayer, $string0, $int2, $int7, $int4, $rgb);
-$string0, $int7 = ~script10055(10, tfa_partydetails:members_completions, $string0, $int2, $int7, $int4, $rgb);
-$string0, $int7 = ~script10055(11, tfa_partydetails:members_completions_practice, $string0, $int2, $int7, $int4, $rgb);
+$string0, $int7 = ~tfa_partydetails_writememberdetails(1, tfa_partydetails:members_name, $string0, $int2, $int7, $int4, $rgb);
+$string0, $int7 = ~tfa_partydetails_writememberdetails(2, tfa_partydetails:members_comlevel, $string0, $int2, $int7, $int4, $rgb);
+$string0, $int7 = ~tfa_partydetails_writememberdetails(3, tfa_partydetails:members_attack, $string0, $int2, $int7, $int4, $rgb);
+$string0, $int7 = ~tfa_partydetails_writememberdetails(4, tfa_partydetails:members_strength, $string0, $int2, $int7, $int4, $rgb);
+$string0, $int7 = ~tfa_partydetails_writememberdetails(5, tfa_partydetails:members_ranged, $string0, $int2, $int7, $int4, $rgb);
+$string0, $int7 = ~tfa_partydetails_writememberdetails(6, tfa_partydetails:members_magic, $string0, $int2, $int7, $int4, $rgb);
+$string0, $int7 = ~tfa_partydetails_writememberdetails(7, tfa_partydetails:members_defence, $string0, $int2, $int7, $int4, $rgb);
+$string0, $int7 = ~tfa_partydetails_writememberdetails(8, tfa_partydetails:members_hitpoints, $string0, $int2, $int7, $int4, $rgb);
+$string0, $int7 = ~tfa_partydetails_writememberdetails(9, tfa_partydetails:members_prayer, $string0, $int2, $int7, $int4, $rgb);
+$string0, $int7 = ~tfa_partydetails_writememberdetails(10, tfa_partydetails:members_completions, $string0, $int2, $int7, $int4, $rgb);
+$string0, $int7 = ~tfa_partydetails_writememberdetails(11, tfa_partydetails:members_completions_practice, $string0, $int2, $int7, $int4, $rgb);
 cc_create(tfa_partydetails:members_list, ^iftype_graphic, calc($int2 + 12));
 .cc_create(tfa_partydetails:members_list, ^iftype_graphic, calc($int2 + 13));
 if ($int6 = 1) {

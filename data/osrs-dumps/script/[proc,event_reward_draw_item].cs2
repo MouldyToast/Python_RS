@@ -28,7 +28,7 @@ cc_settextfont(p12_full);
 cc_settextshadow(true);
 def_string $string0 = "";
 def_string $string1 = ",";
-def_boolean $boolean = ~script8296(%map_flags_cached);
+def_boolean $boolean = ~special_profile_world_fromflags(%map_flags_cached);
 def_int $rgb = ^white;
 def_string $string2 = "<col=ffffff>";
 if ($int7 = $int6) {
@@ -48,9 +48,9 @@ if ($int7 = $int6) {
 cc_settextalign(^settextalign_left, ^settextalign_top, 15);
 cc_setcolour($rgb);
 if ($int5 = 1) {
-    cc_settext("<int_0=<tostring($int5)>><oc_name($obj)><br>  <$string2><int_0:spacer> point</col>");
+    cc_settext("<int_0=$int5><oc_name($obj)><br>  <$string2><int_0:spacer> point</col>");
 } else {
-    cc_settext("<int_0=<tostring($int5)>><oc_name($obj)><br>  <$string2><int_0:spacer> points</col>");
+    cc_settext("<int_0=$int5><oc_name($obj)><br>  <$string2><int_0:spacer> points</col>");
 }
 $int8 = calc($int8 + 1);
 return($int8, $int9);

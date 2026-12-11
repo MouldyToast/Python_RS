@@ -12,7 +12,7 @@ switch_dbrow (%toggle_list) {
         %npc_contact_anim_toggles = togglebit(%npc_contact_anim_toggles, $int0);
         ~animation_picker_draw;
     case death_anim_toggle_list :
-        $int1 = ~script7757;
+        $int1 = ~get_death_animation_unlock_flags;
         $int2 = ~animation_picker_toggle_checks(%death_anim_toggles, $int1, $int0);
         if ($int2 ! 1) {
             return($int2);
@@ -20,7 +20,7 @@ switch_dbrow (%toggle_list) {
         %death_anim_toggles = togglebit(%death_anim_toggles, $int0);
         ~animation_picker_draw;
     case home_tele_anim_toggle_list :
-        $int1 = ~script7758;
+        $int1 = ~get_home_tele_animation_unlock_flags;
         $int2 = ~animation_picker_toggle_checks(%home_teleport_anim_toggles, $int1, $int0);
         if ($int2 ! 1) {
             return($int2);
@@ -28,7 +28,7 @@ switch_dbrow (%toggle_list) {
         %home_teleport_anim_toggles = togglebit(%home_teleport_anim_toggles, $int0);
         ~animation_picker_draw;
     case vengeance_anim_toggle_list :
-        $int1 = ~script7759;
+        $int1 = ~get_vengeance_animation_unlock_flags;
         $int2 = ~animation_picker_toggle_checks(%vengeance_anim_toggles, $int1, $int0);
         if ($int2 ! 1) {
             return($int2);
@@ -36,7 +36,7 @@ switch_dbrow (%toggle_list) {
         %vengeance_anim_toggles = togglebit(%vengeance_anim_toggles, $int0);
         ~animation_picker_draw;
     case alchemy_anim_toggle_list :
-        $int1 = ~script7760;
+        $int1 = ~get_alchemy_animation_unlock_flags;
         $int2 = ~animation_picker_toggle_checks(%alchemy_anim_toggles, $int1, $int0);
         if ($int2 ! 1) {
             return($int2);
@@ -44,7 +44,7 @@ switch_dbrow (%toggle_list) {
         %alchemy_anim_toggles = togglebit(%alchemy_anim_toggles, $int0);
         ~animation_picker_draw;
     case resurrection_cosmetic_toggle_list_zombie :
-        $int1 = ~script9533;
+        $int1 = ~get_resurrection_cosmetic_unlock_flags;
         $int2 = ~animation_picker_toggle_checks(%resurrection_cosmetic_toggles_zombie, $int1, $int0);
         if ($int2 ! 1) {
             return($int2);
@@ -52,7 +52,7 @@ switch_dbrow (%toggle_list) {
         %resurrection_cosmetic_toggles_zombie = togglebit(%resurrection_cosmetic_toggles_zombie, $int0);
         ~animation_picker_draw;
     case resurrection_cosmetic_toggle_list_skeleton :
-        $int1 = ~script9533;
+        $int1 = ~get_resurrection_cosmetic_unlock_flags;
         $int2 = ~animation_picker_toggle_checks(%resurrection_cosmetic_toggles_skeleton, $int1, $int0);
         if ($int2 ! 1) {
             return($int2);
@@ -60,7 +60,7 @@ switch_dbrow (%toggle_list) {
         %resurrection_cosmetic_toggles_skeleton = togglebit(%resurrection_cosmetic_toggles_skeleton, $int0);
         ~animation_picker_draw;
     case resurrection_cosmetic_toggle_list_ghost :
-        $int1 = ~script9533;
+        $int1 = ~get_resurrection_cosmetic_unlock_flags;
         $int2 = ~animation_picker_toggle_checks(%resurrection_cosmetic_toggles_ghost, $int1, $int0);
         if ($int2 ! 1) {
             return($int2);

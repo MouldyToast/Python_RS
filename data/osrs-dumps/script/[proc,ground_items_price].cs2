@@ -10,7 +10,7 @@ def_int $int2 = 0;
 def_boolean $boolean = true;
 if (%ground_items_price_type = 0 & stockmarket_sellable($obj) = true) {
     $int2, $long = stockmarket_value($obj);
-    $int1 = ~script9914($long);
+    $int1 = ~long_to_int_truncated($long);
     if ($int2 = 2) {
         return(max($int1, 0), true);
     } else {

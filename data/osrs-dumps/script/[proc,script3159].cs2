@@ -1,6 +1,6 @@
 // 3159
 [proc,script3159](obj $obj0)(obj)
-def_dbrow $dbrow1 = ~league_filter_value_param;
+def_dbrow $dbrow1 = ~script9463;
 if ($dbrow1 = null) {
     return($obj0);
 }

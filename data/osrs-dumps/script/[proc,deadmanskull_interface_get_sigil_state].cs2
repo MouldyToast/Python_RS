@@ -2,7 +2,7 @@
 [proc,deadmanskull_interface_get_sigil_state](struct $struct, int $int1)(int, int)
 def_int $int2 = 0;
 if ($int1 = 2) {
-    $int2 = ~script9212($struct);
+    $int2 = ~deadmanskull_interface_get_attune_sigil_state($struct);
     return($int2, $int2);
 } else {
     switch_struct ($struct) {

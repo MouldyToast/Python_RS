@@ -11,7 +11,7 @@ if ($int15 >= 0 & $boolean7 = false) {
     return($int11, $int12, $int8, $int13, $boolean0, calc($int1 + 1));
 }
 if ($boolean0 = true & ~string_isnullorempty($string0) = false) {
-    $int11, $int16, $int15, $int13 = ~script6409($string0, 0xff981f, $int15, 0, $boolean7, $int11, $int16, $int13, $int10, $component);
+    $int11, $int16, $int15, $int13 = ~cr_ui_create_content_text_inline($string0, 0xff981f, $int15, 0, $boolean7, $int11, $int16, $int13, $int10, $component);
 }
 $boolean0 = false;
 def_int $int17 = 1;
@@ -58,8 +58,8 @@ def_int $int26 = $int18;
 if ($int2 = -1) {
     $int26 = $int19;
 }
-$int11, $int16, $int15, $int13 = ~script6409($string3, ^white, $int15, $int26, $boolean7, $int11, $int16, $int13, $int10, $component);
+$int11, $int16, $int15, $int13 = ~cr_ui_create_content_text_inline($string3, ^white, $int15, $int26, $boolean7, $int11, $int16, $int13, $int10, $component);
 if ($int2 ! -1) {
-    $int11, $int16, $int15, $int13 = ~script6409($string4, ^white, $int15, $int19, $boolean7, $int11, $int16, $int13, $int10, $component);
+    $int11, $int16, $int15, $int13 = ~cr_ui_create_content_text_inline($string4, ^white, $int15, $int19, $boolean7, $int11, $int16, $int13, $int10, $component);
 }
 return($int11, $int16, $int15, $int13, $boolean0, $int1);

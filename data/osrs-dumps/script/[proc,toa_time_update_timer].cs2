@@ -7,8 +7,8 @@ $int4 = ~minmax(0, scale(60, 100, 600000), $int4);
 $int5 = ~minmax(0, scale(60, 10, 600000), $int5);
 def_string $string = "";
 if ($int2 = 0) {
-    $string = ~script4159($int4, $int3);
+    $string = ~time_convert_from_seconds($int4, $int3);
 } else {
-    $string = ~helper_questdisplay_up($int5, $int3);
+    $string = ~time_convert_from_milliseconds($int5, $int3);
 }
 if_settext($string, $component);

@@ -1,7 +1,7 @@
 // 1451
 [proc,deserialise_intarray](string $string0, intarray $intarray)(int)
 def_int $int0 = 0;
-$int0, $string0 = ~script1453($string0);
+$int0, $string0 = ~serialised_array_pop_length($string0);
 def_int $int1 = string_length($string0);
 def_int $int2 = 0;
 def_string $string2 = null;

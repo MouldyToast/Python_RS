@@ -3,9 +3,9 @@
 def_component $tab_content_1 = colosseum_reward_chest_2:tab_content_1;
 cc_deleteall($tab_content_1);
 def_int $int3 = 0;
-def_string $string0 = ~script4159(~script1776(%colosseum_last_wave_duration), 1);
-def_int $int4 = ~script1776(%colosseum_total_duration);
-def_string $string1 = ~script4159($int4, 1);
+def_string $string0 = ~time_convert_from_seconds(~cycles_to_seconds(%colosseum_last_wave_duration), 1);
+def_int $int4 = ~cycles_to_seconds(%colosseum_total_duration);
+def_string $string1 = ~time_convert_from_seconds($int4, 1);
 def_string $string2 = tostring(%colosseum_current_glory);
 if (%colosseum_current_glory = ^max_32bit_int) {
     $string2 = "Lots!";
@@ -28,7 +28,7 @@ while ($int9 < $int10) {
     $struct = enum(int, struct, enum_5312, $int9);
     if ($struct ! null & ~colosseum_get_modifier_state($struct, $int1) = true) {
         if (struct_param($struct, param_1901) = true) {
-            $int12 = ~script4980($struct);
+            $int12 = ~colosseum_modifiers_get_stacks($struct);
         } else {
             $int12 = 1;
         }

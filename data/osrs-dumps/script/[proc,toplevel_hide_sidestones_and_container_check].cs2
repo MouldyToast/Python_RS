@@ -1,0 +1,9 @@
+// 4138
+[proc,toplevel_hide_sidestones_and_container_check]()(boolean)
+if (%cutscene_status = 0) {
+    return(false);
+}
+if (%cutscene_force_sidepanel = 1) {
+    return(false);
+}
+return(true);

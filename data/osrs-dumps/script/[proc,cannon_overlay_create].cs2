@@ -22,4 +22,4 @@ cc_settextfont(p12_full);
 cc_settextalign(^settextalign_centre, ^settextalign_centre, 0);
 cc_settextshadow(true);
 cc_settext(tostring(%rockthrower));
-cc_setonvartransmit("script6677($entityoverlay, $coord, %rockthrower){rockthrower}");
+cc_setonvartransmit("cannon_overlay_update_ball_amount($entityoverlay, $coord, %rockthrower){rockthrower}");

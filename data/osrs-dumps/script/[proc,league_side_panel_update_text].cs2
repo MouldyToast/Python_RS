@@ -18,7 +18,7 @@ if ($int6 <= 0 & if_find($component1) = true) {
 def_int $int9 = -1;
 def_string $string0 = "a new Area";
 def_string $string1 = "next Area";
-def_struct $struct10 = ~script3682(0);
+def_struct $struct10 = ~league_tasks_progress_bar_target_selection(0);
 if ($struct10 ! null) {
     $int9 = struct_param($struct10, param_1010);
 } else {

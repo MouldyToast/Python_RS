@@ -36,5 +36,5 @@ if (cc_find($component, $int1) = true) {
     }
 }
 if (~on_mobile = true) {
-    ~script7827($int3);
+    ~setting_has_hotkey($int3);
 }

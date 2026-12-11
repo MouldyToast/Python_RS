@@ -153,5 +153,5 @@ if ($int3 = 1) {
     ~ballot_create_option_with_text($int8, "Skip question", 1);
     cc_setparam(param_2365, 202);
     cc_setparam(param_2368, $int0);
-    cc_setonop("script8438(event_com, event_comsubid, $int0)");
+    cc_setonop("ballot_clicked_ranked_skip(event_com, event_comsubid, $int0)");
 }

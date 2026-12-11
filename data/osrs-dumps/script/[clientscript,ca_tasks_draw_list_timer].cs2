@@ -25,7 +25,7 @@ $enumarray(3) = enum_3984;
 $enumarray(4) = enum_3985;
 $enumarray(5) = enum_3986;
 def_int $rgb = 0xff981f;
-def_int $int19 = ~script5241;
+def_int $int19 = ~ca_tasks_total_include_disabled;
 def_struct $structarray($int19);
 def_int $int20 = 0;
 def_int $int21 = 0;
@@ -61,7 +61,7 @@ if (cc_find($component2, $int13) = true) {
 }
 while ($int20 < $int19) {
     $struct = $structarray($int20);
-    $int30 = ~script4834(struct_param($struct, param_1306));
+    $int30 = ~combat_achievement_task_is_completed(struct_param($struct, param_1306));
     $int31 = struct_param($struct, param_1310);
     $string2 = struct_param($struct, param_1308);
     $string3 = struct_param($struct, param_1309);

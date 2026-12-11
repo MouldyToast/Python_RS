@@ -31,4 +31,4 @@ while ($int1 < 25) {
     cc_setgraphic($graphic);
     $int1 = calc($int1 + 1);
 }
-~script3435;
+~myq5_puzzle_display_current_numbers;

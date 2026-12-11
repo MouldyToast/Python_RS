@@ -52,8 +52,8 @@ model=model_27105
 modelzoom=400
 transmitop=1
 op1=Close
-onmouseover=script3810(event_com, model_27108)
-onmouseleave=script3810(event_com, model_27105)
+onmouseover=model_swapper_nomob(event_com, model_27108)
+onmouseleave=model_swapper_nomob(event_com, model_27105)
 onop=closebutton_click
 
 // 559:5

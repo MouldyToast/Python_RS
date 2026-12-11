@@ -1,6 +1,7 @@
 // 2584
 [clientscript,tutorial_overlay_hint](int $int)
 if_sethide(false, tutorial_overlay:hint_layer);
+~tutorial_overlay_hint_clear_extras;
 switch_int ($int) {
     case 1 :
         ~tutorial_hint_chatbox;
@@ -13,7 +14,7 @@ switch_int ($int) {
     case 5 :
         ~tutorial_hint_tinderbox;
     case 6 :
-        ~script8504;
+        ~tutorial_hint_instructor1;
     case 7 :
         ~tutorial_hint_fishing;
     case 8 :
@@ -39,7 +40,7 @@ switch_int ($int) {
     case 18 :
         ~tutorial_hint_magic;
     case 19 :
-        ~tutorial_hint_path_slothud;
+        ~tutorial_hint_casting;
     case 20 :
         ~tutorial_hint_finish;
     case 21 :
@@ -48,4 +49,8 @@ switch_int ($int) {
         ~tutorial_hint_postcombat;
     case 23 :
         ~tutorial_hint_hometeleport;
+    case 24 :
+        ~tutorial_hint_camera_zoom;
+    case 25 :
+        ~tutorial_hint_camera_rotate;
 }

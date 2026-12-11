@@ -1,0 +1,13 @@
+// 6316
+[clientscript,pvpa_stagingarea_supplies_equipment_refreshseek](boolean $boolean, component $component)
+if ($boolean = true) {
+    if (%meslayermode = 14) {
+        return;
+    }
+    ~pvpa_stagingarea_supplies_equipment_drawseek(false, $component);
+} else {
+    if (%meslayermode ! 14) {
+        return;
+    }
+    ~pvpa_stagingarea_supplies_equipment_drawseek(true, $component);
+}

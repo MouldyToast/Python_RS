@@ -17,7 +17,7 @@ if_setcolour($rgb, screenhighlight:out_of);
 if_settext("<tostring(calc(1 + %hnt_hint_step))>/<tostring(%hnt_hint_max_step)>", screenhighlight:out_of);
 def_int $int9 = 0;
 def_int $int10 = 0;
-$int9, $int10 = ~script3416($string, p12_full, 16);
+$int9, $int10 = ~hnt_textbox_size($string, p12_full, 16);
 if_setsize($int9, $int10, ^setsize_abs, ^setsize_abs, screenhighlight:information_box);
 if_setcolour($rgb, screenhighlight:information_text);
 if_settext($string, screenhighlight:information_text);

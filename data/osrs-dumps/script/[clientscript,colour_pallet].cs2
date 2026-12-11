@@ -1,6 +1,6 @@
 // 4185
 [clientscript,colour_pallet](component $component0, int $int1)
-~script4206(colour_pallet:clamp, colour_pallet:fader, colour_pallet:window, ^max_32bit_int, $component0);
+~popupintoverlay_init(colour_pallet:clamp, colour_pallet:fader, colour_pallet:window, ^max_32bit_int, $component0);
 %settings_colour_pallet_selected = $int1;
 def_struct $struct2 = enum(int, struct, enum_423, %settings_category);
 def_enum $enum = null;
@@ -228,6 +228,6 @@ if ($int37 > $int33) {
     ~scrollbar_resize($scrollbar, $component14, if_getscrolly($component14));
 }
 ~stonebutton_init("<col=ff981f>Cancel</col>", colour_pallet:cancel, p12_full, 0);
-if_setonop("script4208(^max_32bit_int, colour_pallet:clamp, colour_pallet:fader, colour_pallet:window, $component0)", colour_pallet:cancel);
+if_setonop("popupintoverlay_selection(^max_32bit_int, colour_pallet:clamp, colour_pallet:fader, colour_pallet:window, $component0)", colour_pallet:cancel);
 ~stonebutton_init("<col=0dc10d>Save</col>", colour_pallet:submit, p12_full, 0);
-if_setonop("script4208(%settings_colour_pallet_selected, colour_pallet:clamp, colour_pallet:fader, colour_pallet:window, $component0)", colour_pallet:submit);
+if_setonop("popupintoverlay_selection(%settings_colour_pallet_selected, colour_pallet:clamp, colour_pallet:fader, colour_pallet:window, $component0)", colour_pallet:submit);

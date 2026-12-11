@@ -82,7 +82,7 @@ width=205
 height=39
 xmode=abs_centre
 layer=main
-onload=script885(league_firsts:dropdown_league, event_com, league_firsts:dropdown_container, league_firsts:dropdown_box)
+onload=league_first_dropdown_init(league_firsts:dropdown_league, event_com, league_firsts:dropdown_container, league_firsts:dropdown_box)
 
 // 676:9
 [body]

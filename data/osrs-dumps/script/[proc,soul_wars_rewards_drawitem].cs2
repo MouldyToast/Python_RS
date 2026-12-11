@@ -43,14 +43,14 @@ cc_settextshadow(true);
 def_int $int17 = 16750623;
 def_int $int18 = 16776192;
 def_int $int19 = enum(int, int, $enum2, $int0);
-if ($enum1 = enum_3544 & ~script6931(3) = 1) {
+if ($enum1 = enum_3544 & ~ca_tier_reward_claimed(3) = 1) {
     $int19 = calc($int19 / 2);
 }
 def_string $string0 = "";
 def_string $string1 = ",";
 if (%soul_wars_zeal_tokens < $int19) {
     cc_setcolour(0x9f9f9f);
-    $string0 = "<int_0=<tostring($int19)>>You need <int_0:spacer> <~zeal_token_string($int19)> to claim that reward.";
+    $string0 = "<int_0=$int19>You need <int_0:spacer> <~zeal_token_string($int19)> to claim that reward.";
     .cc_setonop("soul_wars_rewards_refuse($string0, $component7, $component8, $component9, $int6, event_op, $component12, $component13)");
     $int17, $int18 = 10461087, 10461087;
 } else if (string_length(~soul_wars_rewards_metrequirements($obj)) > 0) {

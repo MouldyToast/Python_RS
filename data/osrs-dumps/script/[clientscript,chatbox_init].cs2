@@ -59,4 +59,4 @@ if_setonclick("displayname_menu_stoplistening", chatbox:chat_background);
 chat_setmessagefilter("");
 ~chatdefault_setinputline;
 ~redraw_chat_buttons;
-~rebuildchatbox(~script553);
+~rebuildchatbox(~chat_getlatestuid);

@@ -16,5 +16,5 @@ if (%bank_currenttab = 15) {
 }
 if (~on_enhanced_any = true) {
     ~banktags_headers_drawall;
-    ~script9598;
+    ~banktags_pseudo_inv_scrollsize;
 }

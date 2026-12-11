@@ -1,3 +1,0 @@
-// 3136
-[clientscript,script3136](component $attempts)
-if_setonvartransmit("vikingexile_puzzle_attempt{quest_vikingexile_temp}", $attempts);

@@ -1,6 +1,6 @@
 // 6864
 [proc,fsw_sp_optout_setup](int $int0, int $int1, string $string0, string $string1)
-if_setonresize("script6863($int0, $int1, $string0, $string1)", fsw_sp_optout:infinity);
+if_setonresize("$fsw_sp_optout_setup($int0, $int1, $string0, $string1)", fsw_sp_optout:infinity);
 ~responsive_interface_resize_fsw(fsw_sp_optout:universe, fsw_sp_optout:content);
 def_component $background = fsw_sp_optout:background;
 def_component $content = fsw_sp_optout:content;
@@ -8,9 +8,9 @@ def_component $content_background = fsw_sp_optout:content_background;
 def_int $int5 = calc(if_getwidth($background) - 40);
 if_setposition(0, 45, ^setpos_rel_centre, ^setpos_abs_top, $content);
 if_setsize($int5, 95, ^setsize_abs, ^setsize_minus, $content);
-~script5288($background, 0, 0, 0, if_getwidth($background), if_getheight($background), struct_3712, 11965282);
+~rounded_panel_draw_border($background, 0, 0, 0, if_getwidth($background), if_getheight($background), struct_3712, 11965282);
 def_int $int6 = 0;
-$int6 = ~script5288($content_background, $int6, 0, 0, if_getwidth($content_background), if_getheight($content_background), struct_3712, 11965282);
+$int6 = ~rounded_panel_draw_border($content_background, $int6, 0, 0, if_getwidth($content_background), if_getheight($content_background), struct_3712, 11965282);
 cc_create($content_background, ^iftype_rectangle, $int6);
 $int6 = calc($int6 + 1);
 cc_setposition(0, 0, ^setpos_abs_left, ^setpos_abs_top);

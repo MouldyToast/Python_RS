@@ -5,7 +5,7 @@ def_int $int3 = 0;
 def_int $int4 = 0;
 switch_int ($int2) {
     case 255 :
-        if (~script8989 = true) {
+        if (~sailing_boat_selection_no_bottles = true) {
             if (%sailing_boat_selection_type = 12) {
                 return(false, "Boat Unavailable", "<col=ff981f>You can't <$string> that boat as it is already <col=ffffff>bottled<col=ff981f>.");
             } else {
@@ -43,10 +43,10 @@ if (~sailing_boat_selection_show_retrieval_cost = true) {
     }
     $int4 = ~sailing_boat_selection_get_retrieval_cost($int0, $int1);
     if (~add_capped(inv_total(inv, coins), inv_total(bank, coins), ^max_32bit_int) < $int4) {
-        return(false, "Boat Unavailable", "<int_0=<tostring($int4)>><col=ff981f>You need <col=ffffff><int_0:spacer> coins<col=ff981f> to do that.");
+        return(false, "Boat Unavailable", "<int_0=$int4><col=ff981f>You need <col=ffffff><int_0:spacer> coins<col=ff981f> to do that.");
     }
 }
-def_int $int6 = ~script9081($int1);
+def_int $int6 = ~sailing_boat_facilities_teleport_focus_get($int1);
 def_boolean $boolean7 = ~sailing_boat_selection_requires_teleport_focus;
 def_boolean $boolean8 = ~sailing_boat_selection_requires_greater_teleport_focus;
 if (%sailing_boat_selection_teleport_dock ! null & $dbrow ! null & %sailing_boat_selection_teleport_dock = $dbrow) {

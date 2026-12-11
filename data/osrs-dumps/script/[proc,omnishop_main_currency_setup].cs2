@@ -16,6 +16,6 @@ if ($boolean4 = true) {
     $boolean5 = ~omnishop_main_currency_draw($dbrow, $int3, $int1);
 }
 if ($boolean5 = true) {
-    ~script3166($dbrow, $int3, if_getwidth($points_layer_1));
+    ~omnishop_collapsed_currency_draw($dbrow, $int3, if_getwidth($points_layer_1));
 }
 return($boolean4, $boolean5);

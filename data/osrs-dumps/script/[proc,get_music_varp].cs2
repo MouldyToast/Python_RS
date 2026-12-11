@@ -1,7 +1,7 @@
 // 7305
 [proc,get_music_varp](int $int)(int)
 if ($int > 28) {
-    ~script2075("Music - ^music_varpcount is set to <tostring(28)>, but there was an attempt to use varp <tostring($int)>.");
+    ~gs2_error("Music - ^music_varpcount is set to <tostring(28)>, but there was an attempt to use varp <tostring($int)>.");
 }
 switch_int ($int) {
     case 1 :
@@ -61,5 +61,5 @@ switch_int ($int) {
     case 28 :
         return(%musicmulti_28);
 }
-~script2075("Music - music varp <tostring($int)> was not configured correctly.");
+~gs2_error("Music - music varp <tostring($int)> was not configured correctly.");
 return(-1);

@@ -63,7 +63,7 @@ if (($enum = null | enum(obj, boolean, $enum, %ge_last_searched) = true) & ($boo
     if_setscrollpos(0, 0, chatbox:mes_layer_scrollcontents);
     if_setscrollsize(0, 0, chatbox:mes_layer_scrollcontents);
     ~scrollbar_resize(chatbox:mes_layer_scrollbar, chatbox:mes_layer_scrollcontents, 0);
-    ~script3397(5);
+    ~meslayer_model14_toggle(5);
     return(true);
 }
 return(false);

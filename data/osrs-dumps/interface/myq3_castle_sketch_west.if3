@@ -42,6 +42,6 @@ xmode=abs_centre
 ymode=abs_centre
 layer=close
 graphic="close_buttons,2"
-onmouseleave=script2809(event_com, "close_buttons,2")
-onmouserepeat=script2809(event_com, "close_buttons,3")
+onmouseleave=graphic_swapper_nomob(event_com, "close_buttons,2")
+onmouserepeat=graphic_swapper_nomob(event_com, "close_buttons,3")
 

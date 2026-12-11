@@ -39,7 +39,7 @@ while ($int9 < $int5) {
             cc_setoutline(2);
             .cc_setopbase("<col=ff9040><oc_name($obj)></col>");
             .cc_setop(1, "Examine");
-            .cc_setonop("script4169");
+            .cc_setonop("roguetrader_preplaced_onop");
         } else {
             $obj = enum(int, obj, enum_3759, ~roguetrader_tile_get($int4));
             if ($obj ! roguetrader_deselectrune) {

@@ -1,0 +1,11 @@
+// 3244
+[clientscript,ii_ee_init](component $universe, component $price, component $buy, component $confirm, component $shop_frame)
+cc_deleteall($price);
+cc_deleteall($buy);
+cc_deleteall($confirm);
+cc_deleteall($shop_frame);
+~ii_ee_items_to_buy($buy, $confirm, $shop_frame);
+~ii_ee_items_costs($price);
+~ii_ee_buy_button($confirm);
+if_setonvartransmit("ii_ee_buy_button_transmit($confirm){ii_player}", $universe);
+if_setoninvtransmit("ii_ee_items_costs($price){inv}", $universe);

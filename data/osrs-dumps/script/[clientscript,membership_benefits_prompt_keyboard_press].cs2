@@ -1,0 +1,9 @@
+// 7040
+[clientscript,membership_benefits_prompt_keyboard_press](int $key)
+if (~keypress_permit(null, null) = false) {
+    return;
+}
+if ($key ! ^key_space) {
+    return;
+}
+if_close;

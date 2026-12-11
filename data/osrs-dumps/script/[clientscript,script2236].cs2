@@ -1,5 +1,0 @@
-// 2236
-[clientscript,script2236](int $int, component $component)
-if (clientclock >= $int) {
-    ~script1490($component);
-}

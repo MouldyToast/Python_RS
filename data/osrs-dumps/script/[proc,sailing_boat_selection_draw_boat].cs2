@@ -120,6 +120,6 @@ if ($boolean20 = true) {
 $int2 = ~sailing_boat_selection_basic_info($component0, $int2, $int3, $int4, $int7, calc($int13 + 15), $rgb);
 $int4 = calc($int4 + ($int7 + (5 - 2)));
 if ($int11 = 1) {
-    $int2, $int4 = ~script8641($component0, $int2, $int3, $int5, $int4, $int15);
+    $int2, $int4 = ~sailing_boat_selection_draw_boat_collapsed_info($component0, $int2, $int3, $int5, $int4, $int15);
 }
 return($int2, $int4);

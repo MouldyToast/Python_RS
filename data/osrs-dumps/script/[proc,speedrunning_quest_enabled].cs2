@@ -10,7 +10,7 @@ switch_int (db_getfield($dbrow1, speedrun:speedrun_state, 0)) {
     case 3 :
         return(true);
     case 2 :
-        if (~script6806 = true) {
+        if (~speedrunning_closed_beta_participant = true) {
             return(true);
         }
 }

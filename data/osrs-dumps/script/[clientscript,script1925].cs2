@@ -1,5 +1,0 @@
-// 1925
-[clientscript,script1925](string $string, graphic $graphic, coord $coord, component $component)
-~script4206(popupoverlay:clamp, popupoverlay:fader, popupoverlay:window, 0, $component);
-def_int $int = ~script1928($string, $graphic, $coord, $component);
-if_setontimer("script1927($int, event_com, $string, $graphic, $coord, $component)", popupoverlay:window);

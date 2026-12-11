@@ -49,8 +49,8 @@ height=23
 graphic="close_buttons,6"
 transmitop=1
 op1=Close
-onmouseover=script2809(event_com, "close_buttons,7")
-onmouseleave=script2809(event_com, "close_buttons,6")
+onmouseover=graphic_swapper_nomob(event_com, "close_buttons,7")
+onmouseleave=graphic_swapper_nomob(event_com, "close_buttons,6")
 onop=closebutton_click
 
 // 854:5
@@ -66,8 +66,8 @@ colour=0x000000
 transmitop=1
 opbase=<col=FF981F>Chapter 1
 op1=Read
-onmouseleave=script5850(event_com, ^black)
-onmouserepeat=script5850(event_com, 0xeeeeee)
+onmouseleave=text_colour_swapper_nomob(event_com, ^black)
+onmouserepeat=text_colour_swapper_nomob(event_com, 0xeeeeee)
 
 // 854:6
 [bookmacro1b]
@@ -115,8 +115,8 @@ colour=0x000000
 transmitop=1
 opbase=<col=FF981F>Chapter 2
 op1=Read
-onmouseleave=script5850(event_com, ^black)
-onmouserepeat=script5850(event_com, 0xeeeeee)
+onmouseleave=text_colour_swapper_nomob(event_com, ^black)
+onmouserepeat=text_colour_swapper_nomob(event_com, 0xeeeeee)
 
 // 854:10
 [bookmacro1g]
@@ -164,8 +164,8 @@ colour=0x000000
 transmitop=1
 opbase=<col=FF981F>Chapter 3
 op1=Read
-onmouseleave=script5850(event_com, ^black)
-onmouserepeat=script5850(event_com, 0xeeeeee)
+onmouseleave=text_colour_swapper_nomob(event_com, ^black)
+onmouserepeat=text_colour_swapper_nomob(event_com, 0xeeeeee)
 
 // 854:14
 [bookmacro1m]

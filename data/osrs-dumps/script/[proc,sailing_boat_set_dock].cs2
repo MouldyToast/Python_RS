@@ -12,5 +12,5 @@ switch_int ($int0) {
     case 5 :
         %sailing_boat_5_port = $int1;
     case default :
-        ~script2075("Setting dock for invalid boat: <tostring($int0)>.");
+        ~gs2_error("Setting dock for invalid boat: <tostring($int0)>.");
 }

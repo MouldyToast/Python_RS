@@ -27,7 +27,7 @@ if ($graphic ! null & string_length($string0) > 0) {
 }
 $dbrow14 = ~sailing_customisation_return_built(%sailing_boat_customisation_boat_slot, $dbrow15, $int7, %sailing_boat_customisation_hotspot_id);
 if (%sailing_boat_customisation_type = 1) {
-    $int8 = ~script8815($dbrow12, $dbrow15);
+    $int8 = ~sailing_customisation_return_total_tab_facilities($dbrow12, $dbrow15);
 } else if (%sailing_boat_customisation_type = 0) {
     $int8 = ~sailing_customisation_amount($dbrow15, $int7, 0);
 }
@@ -45,11 +45,11 @@ while ($int9 < $int8) {
     if (%sailing_boat_customisation_type = 0) {
         $dbrow13 = ~sailing_customisation_return_option($dbrow15, $int7, 0, $int9);
     } else if (%sailing_boat_customisation_type = 1) {
-        $dbrow13 = ~script8816($dbrow12, $dbrow15, $int9);
+        $dbrow13 = ~sailing_customisation_return_tab_hotspot_facility($dbrow12, $dbrow15, $int9);
     }
     if ($dbrow13 ! null) {
         $int16 = ~sailing_boat_customisation_get_sailing_requirement(db_getrowtable($dbrow13), $dbrow13);
-        $int17 = ~script9073($dbrow13);
+        $int17 = ~sailing_customisation_return_custom_sort_order($dbrow13);
         $string1 = ~sailing_customisation_return_name($dbrow13);
         if ($dbrow14 = $dbrow13) {
             $string4 = "000<$string1>";

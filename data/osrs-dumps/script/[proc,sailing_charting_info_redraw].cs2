@@ -212,7 +212,7 @@ if ($int0 ! -1) {
             case sailing_charting_mermaid_guide :
                 if ($intbool = ^true) {
                     $string = "<col=0dc10d>Diving equipment";
-                } else if (~script8868 = true) {
+                } else if (~carrying_diving_equipment = true) {
                     $string = "<col=00bce6>Diving equipment";
                 } else {
                     $string = "<col=f9f9f9>Diving equipment";
@@ -277,7 +277,7 @@ if ($dbrow11 ! null) {
         $string = "<col=f9f9f9>";
     }
     if ($int17 > 0) {
-        $string = "<int_0=<tostring($int17)>><$string><int_0:spacer> ";
+        $string = "<int_0=$int17><$string><int_0:spacer> ";
     } else {
         $string = "<$string>No ";
     }

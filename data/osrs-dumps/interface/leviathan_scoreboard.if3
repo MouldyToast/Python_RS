@@ -42,8 +42,8 @@ width=26
 height=23
 layer=close
 graphic="close_buttons,6"
-onmouseover=script2809(event_com, "close_buttons,7")
-onmouseleave=script2809(event_com, "close_buttons,6")
+onmouseover=graphic_swapper_nomob(event_com, "close_buttons,7")
+onmouseleave=graphic_swapper_nomob(event_com, "close_buttons,6")
 
 // 831:4
 [content]

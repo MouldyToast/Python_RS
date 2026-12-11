@@ -1,12 +1,12 @@
 // 7350
 [proc,prepot_device_can_store](obj $obj)(boolean)
-if (~script7351($obj) = false) {
+if (~prepot_device_can_store_no_doselist($obj) = false) {
     return(false);
 }
 def_enum $enum = null;
 def_int $int2 = 0;
 def_int $int3 = 0;
-$enum, $int2, $int3 = ~script7370($obj);
+$enum, $int2, $int3 = ~get_potion_doselist($obj);
 if ($enum = null) {
     return(false);
 }

@@ -1,0 +1,9 @@
+// 4733
+[proc,dodger_moved_right_set](component $component, int $int)
+switch_component ($component) {
+    case hpbar_hud:hpdodger :
+        %dodger_tracker = setbit(%dodger_tracker, 0);
+}
+if (testbit($int, 31) = ^true) {
+    %dodger_tracker = setbit(%dodger_tracker, 1);
+}

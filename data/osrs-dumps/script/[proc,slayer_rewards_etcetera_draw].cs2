@@ -10,11 +10,11 @@ if ($int9 = 0) {
 }
 def_dbrow $dbrow = db_findnext;
 def_int $int11 = 0;
-if (~script9449 = 1) {
+if (~league_slayer_unlock_relic_active = 1) {
     $int11 = 1;
 }
 while ($dbrow ! null) {
-    if (~slayer_reward_unlocked(db_getfield($dbrow, slayer_unlock:bit, 0)) = ^false & ~script8935($dbrow, db_getfield($dbrow, slayer_unlock:bit, 0)) = false) {
+    if (~slayer_reward_unlocked(db_getfield($dbrow, slayer_unlock:bit, 0)) = ^false & ~slayer_prevent_unlock($dbrow, db_getfield($dbrow, slayer_unlock:bit, 0)) = false) {
         $int6, $int7 = calc($int6 + 1), calc($int7 + db_getfield($dbrow, slayer_unlock:cost, 0));
     }
     $dbrow = db_findnext;
@@ -39,9 +39,9 @@ if ($int6 > 0 & $int7 > 0) {
         if ($int7 < 2) {
             $int7 = 2;
         }
-        $string0 = "<int_0=<tostring($int7)>>Extend remaining <tostring($int6)> tasks: <int_0:spacer> points";
+        $string0 = "<int_0=$int7>Extend remaining <tostring($int6)> tasks: <int_0:spacer> points";
     } else {
-        $string0 = "<int_0=<tostring($int7)>>Extend remaining task: <int_0:spacer> points";
+        $string0 = "<int_0=$int7>Extend remaining task: <int_0:spacer> points";
     }
     cc_setcolour(0xff981f);
     cc_settext($string0);

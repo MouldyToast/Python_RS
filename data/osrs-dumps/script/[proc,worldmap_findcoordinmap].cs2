@@ -6,7 +6,7 @@ if ($wma = null | $coord = null) {
 if (worldmap_coordinmap($wma, $coord) = true) {
     return($coord);
 }
-if (~script2080($wma, $coord) = false) {
+if (~worldmap_findcoordinmap_ignore_other_levels($wma, $coord) = false) {
     while (coordy($coord) > 0) {
         $coord = movecoord($coord, 0, -1, 0);
         if (worldmap_coordinmap($wma, $coord) = true) {

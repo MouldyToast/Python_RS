@@ -139,4 +139,4 @@ while ($dbrow ! null) {
     $dbrow, $int4 = db_findnext, calc($int4 + 1);
 }
 ~ballot_set_window_title("Poll History: <tostring($int0)>");
-~script8313(1);
+~ballot_ui_stage(1);

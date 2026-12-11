@@ -80,14 +80,14 @@ while ($int3 < $int8) {
     }
     $int3 = calc($int3 + 1);
 }
-$int13 = ~script6758($int23, 500);
-$int14 = ~script6758($int23, 500);
-$int15 = ~script6758($int23, 500);
+$int13 = ~toa_npc_stat_modifier($int23, 500);
+$int14 = ~toa_npc_stat_modifier($int23, 500);
+$int15 = ~toa_npc_stat_modifier($int23, 500);
 def_int $int24 = 150;
 if (~league_world = true & $int23 > 600) {
     $int24 = 200;
 }
-$int16 = ~script6758($int23, $int24);
+$int16 = ~toa_npc_stat_modifier($int23, $int24);
 def_string $string4 = "Attempts Allowed:";
 if ($int9 > 0) {
     $string4 = "<$string4> <tostring($int9)>";

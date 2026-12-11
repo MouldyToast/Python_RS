@@ -3,7 +3,7 @@
 ~ballot_add_button(-100, -101, "Submit", "Submit");
 cc_setonop("ballot_voting_submit_click");
 if (if_find(ballot:voting) = true) {
-    if_setscrollsize(0, ~script8367(ballot:voting), ballot:voting);
+    if_setscrollsize(0, ~ballot_layout_all_blocks(ballot:voting), ballot:voting);
     if_setscrollpos(0, 0, ballot:voting);
 }
 ~scrollbar_default(ballot:voting_scrollbar, ballot:voting);

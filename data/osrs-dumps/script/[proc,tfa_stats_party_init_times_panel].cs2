@@ -21,7 +21,7 @@ switch_int (%responsive_current_breakpoint) {
         $int10 = calc($int9 + 75);
         $int11 = 71;
 }
-~script8086($party_panel_times);
+~cc_deleteall_reset_next_id($party_panel_times);
 def_int $int13 = db_getfield(tfa_stats_row_time, tfa_stats_row:global_max, 0);
 def_string $string = "-";
 def_int $int14 = 0;

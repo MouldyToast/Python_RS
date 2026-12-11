@@ -1,7 +1,7 @@
 // 9941
 [clientscript,pvptut_loadout_menudragging](component $component0, int $int1, obj $obj, string $string, component $component3, int $int4, int $int5, int $int6, int $int7, int $int8)
 if (cc_find($component0, $int1) = true) {
-    cc_setontimer("script9942(calc(clientclock + 1), $component0, $int1, $component3, $int4, $int5)");
+    cc_setontimer("pvptut_loadout_menuenddrag(calc(clientclock + 1), $component0, $int1, $component3, $int4, $int5)");
     if (.cc_find($component3, $int4) = true) {
         if (oc_stackable($obj) = true) {
             .cc_setobject($obj, 5000);

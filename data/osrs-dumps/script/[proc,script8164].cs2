@@ -1,3 +1,0 @@
-// 8164
-[proc,script8164](int $int)(boolean, boolean)
-return(null, null);

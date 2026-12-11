@@ -9,4 +9,4 @@ if ($int2 >= 0) {
 } else {
     ~loottracker_ui_reorder_with_new_source($string);
 }
-~script3650($string, $int1);
+~loottracker_ui_drop_view_add_new_source($string, $int1);

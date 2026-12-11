@@ -4,4 +4,4 @@
 ~deltooltip_action($component7);
 ~settings_set_slider($int0, $int1);
 def_int $int8 = ~settings_get_slider($int0);
-~script3941($int8, $component2, $component3, $int4);
+~settings_side_bobble_set_pos($int8, $component2, $component3, $int4);

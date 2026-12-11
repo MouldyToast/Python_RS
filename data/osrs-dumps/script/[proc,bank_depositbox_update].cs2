@@ -4,7 +4,7 @@ cc_deleteall($component1);
 def_int $int2 = 0;
 def_int $int3 = calc((42 - 36) * 3 - 2);
 def_int $int4 = calc((36 - 32) * 2);
-def_boolean $boolean5 = ~script7794(93);
+def_boolean $boolean5 = ~bank_locked_slots_enabled(93);
 def_int $int6 = 0;
 def_int $int7 = 0;
 def_boolean $boolean8 = false;

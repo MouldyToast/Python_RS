@@ -3,7 +3,7 @@
 def_dbrow $dbrow3 = null;
 if (db_getfieldcount($dbrow0, omnishop_shop_data:omnishop_shop_stock) > 0) {
     $dbrow3 = db_getfield($dbrow0, omnishop_shop_data:omnishop_shop_stock, $int);
-    if (~script4202($dbrow3) = true) {
+    if (~omnishop_alternate_criteria($dbrow3) = true) {
         return(db_getfield($dbrow3, omnishop_stock_data:omnishop_stock_alternateobj, 0));
     } else {
         return(db_getfield($dbrow3, omnishop_stock_data:omnishop_stock_obj, 0));

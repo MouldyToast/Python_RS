@@ -3,5 +3,5 @@
 def_int $int4 = calc(clientclock - $int3);
 if ($int4 >= 500) {
     if_setontimer(null, $component0);
-    ~script6785($component1, enum(component, int, enum_4792, $component2));
+    ~raids_partymenus_refresh($component1, enum(component, int, enum_4792, $component2));
 }

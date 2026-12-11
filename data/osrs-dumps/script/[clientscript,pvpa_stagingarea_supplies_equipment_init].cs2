@@ -63,7 +63,7 @@ if_setonclick("mes($string0)", $component5);
 if (%meslayermode = 14) {
     ~meslayer_close(1, 1, 1);
 }
-~script6315(false, $component7);
+~pvpa_stagingarea_supplies_equipment_drawseek(false, $component7);
 if_setop(1, "Seek", $component7);
 cc_deleteall($component8);
 $int13 = ~options_button_off($component8, 0);
@@ -74,7 +74,7 @@ cc_setgraphic("bankbuttons,6");
 cc_settrans(0);
 if_setonmouserepeat("cc_settrans(event_com, $int13, 60, null)", $component8);
 if_setonmouseleave("cc_settrans(event_com, $int13, 0, null)", $component8);
-if_setonop("script6317(event_op, event_com, $int13, 150, 60, 0)", $component8);
+if_setonop("pvpa_stagingarea_supplies_equipment_opseek(event_op, event_com, $int13, 150, 60, 0)", $component8);
 if_setop(1, "Wipe", $component8);
 def_int $int14 = enum_getoutputcount(enum_4390);
 def_int $intarray1($int14);

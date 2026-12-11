@@ -8,7 +8,7 @@ if (%league_task_filter_type ! 0 & %league_task_filter_type ! $int3) {
 }
 if (%league_task_filter_area ! 0) {
     if (enum(int, int, enum_3415, %league_task_filter_area) = 24) {
-        if ($int4 ! 0 & ~script3681($int4) = false) {
+        if ($int4 ! 0 & ~league_trailblazer_unlocked_area($int4) = false) {
             return(false);
         }
     } else if (enum(int, int, enum_3415, %league_task_filter_area) ! $int4) {
@@ -35,7 +35,7 @@ if ($int5 > 1) {
         return(false);
     }
 }
-if (~script3101($int4) = true) {
+if (~region_is_disabled($int4) = true) {
     return(false);
 }
 return(true);

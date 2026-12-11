@@ -1,0 +1,3 @@
+// 4009
+[proc,settings_alch_untradeable_warning]
+%alchemy_warning_untradeables = calc(1 - %alchemy_warning_untradeables);

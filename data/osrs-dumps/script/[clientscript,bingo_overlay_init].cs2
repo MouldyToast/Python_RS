@@ -14,7 +14,7 @@ if ($dbrow = null) {
     cc_setontimer("bingo_triggerop_delayed(event_com, event_comsubid)");
     return;
 }
-~script8105(%bingo_selected_grid);
+~bingo_select_grid_clamped(%bingo_selected_grid);
 %bingo_show_rewards = false;
 %bingo_lookup_phrase = "";
 def_int $int = ~bingo_get_num_tiles_per_grid(%bingo_selected_grid);

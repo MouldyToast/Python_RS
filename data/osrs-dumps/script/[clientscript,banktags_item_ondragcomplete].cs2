@@ -25,35 +25,35 @@ switch_component ($component2) {
             $int15 = calc($int3 / 8);
             if (keyheld(^key_shift_left) = true | %bank_insertmode = 1) {
                 $int11 = ~banktags_addobj(%banktags_active_tag, $obj, $int14, $int15);
-                ~script9596($int11, $obj, $int14, $int15);
+                ~banktags_pseudo_inv_draw_item($int11, $obj, $int14, $int15);
                 if_setparam(param_1851, $int11, bankmain:banktags_display_draglayer, $int3);
             } else {
-                ~script9563(%banktags_active_tag, $int1, $int14, $int15);
+                ~banktags_moveobj_to_empty(%banktags_active_tag, $int1, $int14, $int15);
                 if_setparam(param_1851, -1, bankmain:banktags_display_draglayer, $int16);
                 if_setparam(param_1851, $int10, bankmain:banktags_display_draglayer, $int3);
                 if (cc_find(bankmain:banktags_display_items, $int1) = true) {
-                    cc_setposition(~script9577($int14, $int15), ^setpos_abs_left, ^setpos_abs_top);
+                    cc_setposition(~banktags_pseudoinv_slot_to_pixel($int14, $int15), ^setpos_abs_left, ^setpos_abs_top);
                     cc_setparam(param_1849, $int14);
                     cc_setparam(param_1850, $int15);
                 }
             }
         } else {
-            ~script9562(%banktags_active_tag, $int10, $int9);
+            ~banktags_swapobjs(%banktags_active_tag, $int10, $int9);
             if_setparam(param_1851, $int9, bankmain:banktags_display_draglayer, $int16);
             if_setparam(param_1851, $int10, bankmain:banktags_display_draglayer, $int3);
             if (cc_find(bankmain:banktags_display_items, $int1) = true) {
-                cc_setposition(~script9577($int14, $int15), ^setpos_abs_left, ^setpos_abs_top);
+                cc_setposition(~banktags_pseudoinv_slot_to_pixel($int14, $int15), ^setpos_abs_left, ^setpos_abs_top);
                 cc_setparam(param_1849, $int14);
                 cc_setparam(param_1850, $int15);
             }
             if (cc_find(bankmain:banktags_display_items, $int9) = true) {
-                cc_setposition(~script9577($int12, $int13), ^setpos_abs_left, ^setpos_abs_top);
+                cc_setposition(~banktags_pseudoinv_slot_to_pixel($int12, $int13), ^setpos_abs_left, ^setpos_abs_top);
                 cc_setparam(param_1849, $int12);
                 cc_setparam(param_1850, $int13);
             }
         }
         %banktags_needs_redraw = 1;
-        ~script9595;
+        ~banktags_pseudo_inv_redraw;
     case bankmain:banktags_headers :
         $int17 = ~banktags_headers_buttonslot_get(calc(($int3 - 10) / 3 + %banktags_headers_scroll_offset));
         if ($int17 = %banktags_active_tag) {
@@ -63,7 +63,7 @@ switch_component ($component2) {
         ~banktags_movetotag($obj, $int3);
     case bankmain:items :
     case bankmain:incinerator_target :
-        if_runscript*(ifscript_1539727116, bankmain:banktags_display_draglayer, $int16)($obj);
+        if_runscript*(ifscript_581344013, bankmain:banktags_display_draglayer, $int16)($obj);
     case bankmain:storage_popup_tab :
     case default :
         return;

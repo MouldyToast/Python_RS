@@ -16,7 +16,7 @@ def_int $int8 = 0;
 def_int $int9 = 0;
 def_int $int10 = 0;
 def_boolean $boolean = false;
-def_int $int12 = ~script6396(%cr_quests_ui_expanded_states);
+def_int $int12 = ~cr_ui_get_expanded_states_start_index(%cr_quests_ui_expanded_states);
 def_int $int13 = 0;
 def_int $int14 = 0;
 while ($int14 < $int0) {

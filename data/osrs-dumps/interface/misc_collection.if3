@@ -64,7 +64,7 @@ layer=universe
 graphic="close_buttons,2"
 transmitop=1
 op1=Close
-onmouseover=script2809(event_com, "close_buttons,3")
-onmouseleave=script2809(event_com, "close_buttons,2")
+onmouseover=graphic_swapper_nomob(event_com, "close_buttons,3")
+onmouseleave=graphic_swapper_nomob(event_com, "close_buttons,2")
 onop=closebutton_click
 

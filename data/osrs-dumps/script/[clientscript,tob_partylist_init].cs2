@@ -30,7 +30,7 @@ cc_sethide(true);
 if_sethide(true, tob_partylist:filter);
 cc_create(tob_partylist:contents, ^iftype_rectangle, enum(component, int, enum_1938, tob_partylist:filter));
 cc_sethide(true);
-~script1558(tob_partylist:refresh, "Refresh", tob_partylist:contents, enum_1938, -1);
+~raids_partymenus_initbutton(tob_partylist:refresh, "Refresh", tob_partylist:contents, enum_1938, -1);
 ~tob_partylist_setpartybutton;
 ~tob_partylist_setfilterbutton;
 if_setonvartransmit("tob_partylist_setpartybutton{tob_mycontroller}", tob_partylist:myparty);

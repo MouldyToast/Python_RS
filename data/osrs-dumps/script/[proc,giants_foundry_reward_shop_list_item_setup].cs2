@@ -71,7 +71,7 @@ def_int $int21 = 7496785;
 if ($int4 = 1) {
     $int21 = 16750623;
 }
-$int0 = ~script5288($list, $int0, $int19, $int20, $int18, $int12, struct_3712, $int21);
+$int0 = ~rounded_panel_draw_border($list, $int0, $int19, $int20, $int18, $int12, struct_3712, $int21);
 cc_setop(1, "Select");
 if ($obj ! null) {
     cc_setopbase("<col=ff9040><oc_name($obj)></col>");

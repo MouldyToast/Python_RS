@@ -62,9 +62,9 @@ if ($int4 = 0) {
     } else {
         ~toa_invocations_layout_setup(0, 0);
     }
-    ~script1558(toa_partydetails:btn_presets_load, "Load", toa_partydetails:pausebuttons, enum_4792, -1);
-    ~script1558(toa_partydetails:btn_presets_save, "Save", toa_partydetails:pausebuttons, enum_4792, -1);
-    ~toa_partydetails_sliding_action;
+    ~raids_partymenus_initbutton(toa_partydetails:btn_presets_load, "Load", toa_partydetails:pausebuttons, enum_4792, -1);
+    ~raids_partymenus_initbutton(toa_partydetails:btn_presets_save, "Save", toa_partydetails:pausebuttons, enum_4792, -1);
+    ~raids_invocations_presets_build;
 } else {
     $int12 = 1;
     if_sethide(false, toa_partydetails:summary);
@@ -77,10 +77,10 @@ def_string $string1 = "";
 if ($int8 > 0) {
     $string1 = " (<tostring($int8)>)";
 }
-~script6736(toa_partydetails:members_tab, $int9, "Members", $string0, toa_partydetails:pausebuttons, enum_4792, -1);
-~script6736(toa_partydetails:applicants_tab, $int10, "Applicants", $string1, toa_partydetails:pausebuttons, enum_4792, -1);
-~script6736(toa_partydetails:invocations_tab, $int11, "Invocations", "", toa_partydetails:pausebuttons, enum_4792, -1);
-~script6736(toa_partydetails:summary_tab, $int12, "Summary", "", toa_partydetails:pausebuttons, enum_4792, -1);
+~toa_partymenus_inittab(toa_partydetails:members_tab, $int9, "Members", $string0, toa_partydetails:pausebuttons, enum_4792, -1);
+~toa_partymenus_inittab(toa_partydetails:applicants_tab, $int10, "Applicants", $string1, toa_partydetails:pausebuttons, enum_4792, -1);
+~toa_partymenus_inittab(toa_partydetails:invocations_tab, $int11, "Invocations", "", toa_partydetails:pausebuttons, enum_4792, -1);
+~toa_partymenus_inittab(toa_partydetails:summary_tab, $int12, "Summary", "", toa_partydetails:pausebuttons, enum_4792, -1);
 if_sethide(false, toa_partydetails:back);
 ~toa_partydetails_back_button(toa_partydetails:back, "Back", toa_partydetails:pausebuttons, enum_4792, -1);
 ~toa_partydetails_add_all_invocations(toa_partydetails:invocations_content, toa_partydetails:invocations_scrollbar, $int5, $int6, $int7, $int0, toa_partydetails:tooltip);

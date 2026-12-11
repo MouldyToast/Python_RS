@@ -1,21 +1,21 @@
 // 10194
 [proc,prayer_check_unlock](obj $obj, int $int1)(int)
-def_int $int2 = ~script10195($obj, $int1);
+def_int $int2 = ~prayer_override_from_context($obj, $int1);
 if ($int2 = 1) {
     return(2);
 }
 if ($int2 = 2) {
     return(1);
 }
-if (~script6551 = true) {
+if (~all_prayers_unlocked = true) {
     return(1);
 }
 switch_obj ($obj) {
     case xmas16_blue_partyhat, placeholder_xmas16_blue_partyhat :
-        if ($obj = xmas16_blue_partyhat & ~script10196 = true) {
+        if ($obj = xmas16_blue_partyhat & ~prayer_chivalry_deadman_bypass = true) {
             return(1);
         }
-        if (~script10172 = 1) {
+        if (~knight_waves_prayer_unlocked = 1) {
             return(1);
         }
     case placeholder_xmas16_green_partyhat :
@@ -39,7 +39,7 @@ switch_obj ($obj) {
             return(1);
         }
     case easter18_kindling :
-        if (%prayer_zeal_unlocked = 1 & ~script10172 = 1) {
+        if (%prayer_zeal_unlocked = 1 & ~knight_waves_prayer_unlocked = 1) {
             return(1);
         }
     case default :

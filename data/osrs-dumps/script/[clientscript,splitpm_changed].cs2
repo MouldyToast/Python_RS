@@ -1,5 +1,5 @@
 // 83
 [clientscript,splitpm_changed]
-def_int $int = ~script553;
+def_int $int = ~chat_getlatestuid;
 ~rebuildchatbox($int);
 ~rebuildpmbox($int);

@@ -1,0 +1,7 @@
+// 2449
+[proc,league_get_tutorial_completed_value]()(int)
+if (%league_type = 3) {
+    return(14);
+} else {
+    return(14);
+}

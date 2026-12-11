@@ -1,0 +1,7 @@
+// 7627
+[proc,leagues_magic_requirement_override](obj $obj)(int)
+switch_obj ($obj) {
+    case 55_high_alchemy, 21_low_alchemy :
+        return(~league_relic_active(struct_1131));
+}
+return(0);

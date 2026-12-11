@@ -13,7 +13,7 @@ if (%hpbar_hud_npc ! null) {
 } else {
     $string0 = if_gettext($component6);
 }
-~script10149($component3, $component4, $component2);
+~hp_hud_adjust_bar_heights($component3, $component4, $component2);
 def_int $int12 = 0;
 def_int $int13 = if_getwidth($component2);
 def_int $int14 = parawidth($string0, calc($int13 - 4), p11_full);

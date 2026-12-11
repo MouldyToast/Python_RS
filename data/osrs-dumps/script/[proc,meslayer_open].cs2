@@ -34,5 +34,5 @@ if (~on_mobile = true) {
 %buff_bar_dodger_update = clientclock;
 if_sethide(true, chatbox:mes_layer_hide);
 ~toplevel_chatbox_background;
-~rebuildpmbox(~script553);
+~rebuildpmbox(~chat_getlatestuid);
 ~chatdefault_setonkey(0);

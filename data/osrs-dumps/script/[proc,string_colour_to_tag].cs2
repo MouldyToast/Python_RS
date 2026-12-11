@@ -51,9 +51,9 @@ if ($int5 < 10) {
 }
 $string4 = "<col=xxyyzz>";
 if (string_length($string0) > 0) {
-    $string4 = ~script3302($string4, "col", $string0);
+    $string4 = ~string_findandreplace_norecursion($string4, "col", $string0);
 }
-$string4 = ~script3302($string4, "xx", $string1);
-$string4 = ~script3302($string4, "yy", $string2);
-$string4 = ~script3302($string4, "zz", $string3);
+$string4 = ~string_findandreplace_norecursion($string4, "xx", $string1);
+$string4 = ~string_findandreplace_norecursion($string4, "yy", $string2);
+$string4 = ~string_findandreplace_norecursion($string4, "zz", $string3);
 return($string4);

@@ -6,6 +6,6 @@ if (%minimap_zoom_lock_disabled = 1) {
 if_setposition($int5, $int4, ^setpos_abs_left, ^setpos_abs_top, $component7);
 if_setsize($int3, 16, ^setsize_abs, ^setsize_abs, $component7);
 def_int $int9 = calc($int3 - 16);
-~script7024($int2, $int8, $int3, $component0, $int1, $int4, $int5, $int6);
+~settings_slider_generic_bobble_pos($int2, $int8, $int3, $component0, $int1, $int4, $int5, $int6);
 $int2 = calc($int2 + 2);
 minimap_setzoom(~minmax(2, 8, $int2));

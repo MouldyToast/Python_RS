@@ -6,7 +6,7 @@ switch_int ($int) {
             return(0);
         }
     case 15 :
-        if (~script1599(~script1901) = false) {
+        if (~script1599(~nzone_get_quest_progress_gs2) = false) {
             return(0);
         }
 }

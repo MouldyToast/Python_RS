@@ -18,6 +18,6 @@ switch_int (calc($int / 32)) {
     case 7 :
         return(testbit(%pattern_varp, calc($int - 224)));
     case default :
-        ~script2075("Unsupported index: <tostring($int)>");
+        ~gs2_error("Unsupported index: <tostring($int)>");
 }
 return(^false);

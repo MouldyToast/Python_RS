@@ -60,7 +60,7 @@ while ($int11 < enum_getoutputcount($enum15)) {
             cc_settext($string1);
         }
     } else {
-        cc_settext(~script859($enum12));
+        cc_settext(~league_firsts_stringify_team($enum12));
         cc_settextfont(p11_full);
     }
     cc_setsize(if_getwidth($component3), 30, ^setsize_abs, ^setsize_abs);

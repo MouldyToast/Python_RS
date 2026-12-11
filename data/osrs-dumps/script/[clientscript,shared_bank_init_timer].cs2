@@ -9,4 +9,4 @@ cc_setsize($int3, $int4, ^setsize_abs, ^setsize_abs);
 cc_settextfont(p11_full);
 cc_settextalign(^settextalign_centre, ^settextalign_centre, 0);
 cc_settextshadow(true);
-~script5283($component0, $component1, $int2);
+~gim_shared_bank_timer_update($component0, $component1, $int2);

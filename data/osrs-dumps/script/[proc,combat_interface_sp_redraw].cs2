@@ -9,7 +9,7 @@ def_int $int6 = -1;
 if (map_members = false & %br_ingame = 0 | $int3 <= 0 & $int4 <= 0) {
     if_sethide(true, combat_interface:sp_attackbars_container);
     if_setsize(190, 28, ^setsize_abs, ^setsize_abs, combat_interface:category);
-    ~script7602;
+    ~combat_interface_review_mobile_info;
     return;
 }
 if (~on_mobile = true) {

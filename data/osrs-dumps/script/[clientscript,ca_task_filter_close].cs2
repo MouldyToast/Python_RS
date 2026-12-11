@@ -5,7 +5,7 @@ if ($int0 = 1 & $enum ! null & ($int1 = -1 | $int1 >= 0 & $int1 < enum_getoutput
     if ($int1 ! -1) {
         ~ca_task_setenumvar($enum, $int1);
     }
-    ~script4831;
+    ~ca_task_filter_shutdropdowns;
     if_sethide(true, $component5);
     ~ca_setup_display_hoveroff($component3, $rgb);
     if (cc_find($component3, $int4) = true) {

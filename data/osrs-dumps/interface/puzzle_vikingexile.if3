@@ -40,8 +40,8 @@ height=23
 ymode=abs_centre
 layer=close_button
 graphic="close_buttons,10"
-onmouseover=script2809(event_com, "close_buttons,11")
-onmouseleave=script2809(event_com, "close_buttons,10")
+onmouseover=graphic_swapper_nomob(event_com, "close_buttons,11")
+onmouseleave=graphic_swapper_nomob(event_com, "close_buttons,10")
 
 // 622:4
 [background]
@@ -107,8 +107,8 @@ height=27
 xmode=abs_centre
 ymode=abs_centre
 layer=input_slot_1_button
-onmouseover=script2809(puzzle_vikingexile:input_slot_1_background, "square_button,1")
-onmouseleave=script2809(puzzle_vikingexile:input_slot_1_background, "square_button,0")
+onmouseover=graphic_swapper_nomob(puzzle_vikingexile:input_slot_1_background, "square_button,1")
+onmouseleave=graphic_swapper_nomob(puzzle_vikingexile:input_slot_1_background, "square_button,0")
 
 // 622:10
 [input_slot_1_highlight]
@@ -187,8 +187,8 @@ height=27
 xmode=abs_centre
 ymode=abs_centre
 layer=input_slot_2_button
-onmouseover=script2809(puzzle_vikingexile:input_slot_2_background, "square_button,1")
-onmouseleave=script2809(puzzle_vikingexile:input_slot_2_background, "square_button,0")
+onmouseover=graphic_swapper_nomob(puzzle_vikingexile:input_slot_2_background, "square_button,1")
+onmouseleave=graphic_swapper_nomob(puzzle_vikingexile:input_slot_2_background, "square_button,0")
 
 // 622:17
 [input_slot_2_background]
@@ -254,8 +254,8 @@ height=27
 xmode=abs_centre
 ymode=abs_centre
 layer=input_slot_3_button
-onmouseover=script2809(puzzle_vikingexile:input_slot_3_background, "square_button,1")
-onmouseleave=script2809(puzzle_vikingexile:input_slot_3_background, "square_button,0")
+onmouseover=graphic_swapper_nomob(puzzle_vikingexile:input_slot_3_background, "square_button,1")
+onmouseleave=graphic_swapper_nomob(puzzle_vikingexile:input_slot_3_background, "square_button,0")
 
 // 622:23
 [input_slot_3_background]
@@ -321,8 +321,8 @@ height=27
 xmode=abs_centre
 ymode=abs_centre
 layer=input_slot_4_button
-onmouseover=script2809(puzzle_vikingexile:input_slot_4_background, "square_button,1")
-onmouseleave=script2809(puzzle_vikingexile:input_slot_4_background, "square_button,0")
+onmouseover=graphic_swapper_nomob(puzzle_vikingexile:input_slot_4_background, "square_button,1")
+onmouseleave=graphic_swapper_nomob(puzzle_vikingexile:input_slot_4_background, "square_button,0")
 
 // 622:29
 [input_slot_4_background]
@@ -385,8 +385,8 @@ width=27
 height=27
 ymode=abs_centre
 layer=input_submit_button
-onmouseover=script2809(puzzle_vikingexile:input_submit_graphic, "square_button,1")
-onmouseleave=script2809(puzzle_vikingexile:input_submit_graphic, "square_button,0")
+onmouseover=graphic_swapper_nomob(puzzle_vikingexile:input_submit_graphic, "square_button,1")
+onmouseleave=graphic_swapper_nomob(puzzle_vikingexile:input_submit_graphic, "square_button,0")
 
 // 622:35
 [input_submit_graphic]
@@ -421,7 +421,7 @@ height=239
 xmode=abs_centre
 ymode=abs_centre
 layer=content
-onload=script3136(event_com)
+onload=vikingexile_puzzle_answers_init(event_com)
 
 // 622:38
 [attempt_1]

@@ -3,7 +3,7 @@
 if ($int0 ! 1) {
     return;
 }
-if (~script8078 = true) {
+if (~genericmes_searching = true) {
     ~meslayer_close(0, 1, 1);
     ~fairyrings_sort_update($component1, $component2, $int6, 1, $component3, $component4);
     return;

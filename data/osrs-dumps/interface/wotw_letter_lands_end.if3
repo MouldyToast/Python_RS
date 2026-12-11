@@ -38,8 +38,8 @@ height=23
 xmode=abs_right
 layer=close_button
 graphic="close_buttons,6"
-onmouseover=script2809(event_com, "close_buttons,7")
-onmouseleave=script2809(event_com, "close_buttons,6")
+onmouseover=graphic_swapper_nomob(event_com, "close_buttons,7")
+onmouseleave=graphic_swapper_nomob(event_com, "close_buttons,6")
 
 // 987:4
 [background]

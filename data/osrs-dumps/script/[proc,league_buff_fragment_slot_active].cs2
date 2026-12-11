@@ -5,7 +5,7 @@ if (~league_world = false | %buff_league_relics_hidden = 1) {
 }
 switch_int (%league_type) {
     case 3 :
-        if (~script5791($int) ! 0) {
+        if (~league_3_get_fragment_in_slot($int) ! 0) {
             return(true);
         }
 }

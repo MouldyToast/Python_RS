@@ -1,8 +1,8 @@
 // 9176
 [proc,skill_guide_v2_build_overview](int $int0, int $int1)(int)
-~script8086(skill_guide_v2:overview_tabs);
-~script8086(skill_guide_v2:overview_content_1);
-~script8086(skill_guide_v2:overview_content_2);
+~cc_deleteall_reset_next_id(skill_guide_v2:overview_tabs);
+~cc_deleteall_reset_next_id(skill_guide_v2:overview_content_1);
+~cc_deleteall_reset_next_id(skill_guide_v2:overview_content_2);
 def_int $int2 = 120;
 if_setparam(param_2525, 3, skill_guide_v2:overview_tabs, -1);
 if_setparam(param_2524, 0, skill_guide_v2:overview_tabs, -1);

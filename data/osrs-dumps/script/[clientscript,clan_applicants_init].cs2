@@ -40,11 +40,11 @@ cc_create($universe, ^iftype_rectangle, enum(component, int, enum_3806, $combatl
 cc_sethide(true);
 cc_create($universe, ^iftype_rectangle, enum(component, int, enum_3806, $skilltotal));
 cc_sethide(true);
-~script1558($exit, "<col=ff0000>Back</col>", $universe, enum_3806, -1);
-~script1558($refresh, "<col=0dc10d>Refresh</col>", $universe, enum_3806, -1);
-def_int $int12 = ~script4384($recruit, $universe, $recruit, $combatlevel, $skilltotal);
-def_int $int13 = ~script4384($combatlevel, $universe, $recruit, $combatlevel, $skilltotal);
-def_int $int14 = ~script4384($skilltotal, $universe, $recruit, $combatlevel, $skilltotal);
+~raids_partymenus_initbutton($exit, "<col=ff0000>Back</col>", $universe, enum_3806, -1);
+~raids_partymenus_initbutton($refresh, "<col=0dc10d>Refresh</col>", $universe, enum_3806, -1);
+def_int $int12 = ~clan_applicants_topbutton_init($recruit, $universe, $recruit, $combatlevel, $skilltotal);
+def_int $int13 = ~clan_applicants_topbutton_init($combatlevel, $universe, $recruit, $combatlevel, $skilltotal);
+def_int $int14 = ~clan_applicants_topbutton_init($skilltotal, $universe, $recruit, $combatlevel, $skilltotal);
 if_setposition(0, 0, ^setpos_abs_left, ^setpos_abs_centre, $recruit);
 if_setposition(calc($int12 + (if_getwidth($top) - ($int12 + $int13 + $int14)) / 2), 0, ^setpos_abs_left, ^setpos_abs_centre, $combatlevel);
 if_setposition(0, 0, ^setpos_abs_right, ^setpos_abs_centre, $skilltotal);

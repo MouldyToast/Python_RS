@@ -50,9 +50,9 @@ $int2 = -10;
 while ($int7 < $int1) {
     $dbrow = ~get_quest_by_id($intarray($int7));
     if (~questdisplay_hide_quest($dbrow) = false) {
-        $int9 = ~script3236($dbrow);
+        $int9 = ~questlist_sort_get_classic_category($dbrow);
         if ($int9 ! $int8) {
-            $int5, $int2 = ~questdisplay_add_header(~script3237($dbrow), $int5, $int2, $component);
+            $int5, $int2 = ~questdisplay_add_header(~questlist_sort_get_classic_categoryname($dbrow), $int5, $int2, $component);
             $int8 = $int9;
         }
         if (cc_find($component, $intarray($int7)) = true) {

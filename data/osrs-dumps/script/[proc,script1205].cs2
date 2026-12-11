@@ -26,6 +26,6 @@ while ($int3 > 0) {
 }
 while ($int4 > 0) {
     $int4 = calc($int4 - 1);
-    ~script1188($structarray($int4));
+    ~crm_banner_initarea($structarray($int4));
 }
 return($boolean);

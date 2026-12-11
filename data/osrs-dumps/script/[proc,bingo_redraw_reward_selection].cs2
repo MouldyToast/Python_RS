@@ -13,7 +13,7 @@ def_string $string0 = "";
 if ($int2 >= 0 & $boolean = true) {
     $string0 = "Back";
 }
-def_int $int12 = ~script8130($component8, $string0);
+def_int $int12 = ~bingo_inner_overlay_shared_builder($component8, $string0);
 if ($int2 >= 0 & $boolean = true) {
     .cc_setonop("bingo_redraw_tile_details($int0, $int2, $component7, $component8, $component9)");
     cc_setonop("bingo_redraw_tile_details($int0, $int2, $component7, $component8, $component9)");
@@ -26,7 +26,7 @@ if (calc(if_getwidth($component8) - 314) > 0) {
     $int14 = calc((if_getwidth($component8) - 314) / 2);
 }
 def_int $int15 = calc((if_getheight($component8) - 260 - 30) / 2);
-$int12 = ~script5288($component8, $int12, $int14, $int15, min(314, if_getwidth($component8)), 260, struct_3712, 7496785);
+$int12 = ~rounded_panel_draw_border($component8, $int12, $int14, $int15, min(314, if_getwidth($component8)), 260, struct_3712, 7496785);
 cc_create($component8, ^iftype_text, $int12);
 cc_setsize(calc(min(314, if_getwidth($component8)) - 2 * $int13), 23, ^setsize_abs, ^setsize_abs);
 cc_setposition(0, calc($int15 + $int13), ^setpos_abs_centre, ^setpos_abs_top);
@@ -122,7 +122,7 @@ if ($int11 > 1) {
         } else {
             ~cc_set_button_states(true, 1);
         }
-        $graphic, $obj, $string2 = ~script8162($dbrow21);
+        $graphic, $obj, $string2 = ~reward_get_display_overview($dbrow21);
         cc_create_child(^iftype_graphic, $int12);
         cc_setposition(0, 0, ^setpos_abs_centre, ^setpos_abs_centre);
         ~bingo_cc_set_icon($int23, $graphic, $obj, -1);
@@ -142,7 +142,7 @@ if (%bingo_selected_reward_option = -1) {
 }
 $int23 = scale(2, 3, calc($int18 - 8));
 $dbrow21 = db_getfield($dbrow10, reward_selection:reward, %bingo_selected_reward_option);
-$graphic, $obj, $string2 = ~script8162($dbrow21);
+$graphic, $obj, $string2 = ~reward_get_display_overview($dbrow21);
 cc_create($component8, ^iftype_layer, $int12);
 cc_setposition(calc($int14 + $int13), $int17, ^setpos_abs_right, ^setpos_abs_top);
 cc_setsize(calc(($int14 + $int13) * 2 + $int19 + $int13), $int23, ^setsize_minus, ^setsize_abs);
@@ -170,20 +170,20 @@ cc_setposition($int31, 0, ^setpos_abs_left, ^setpos_abs_centre);
 ~bingo_cc_set_icon($int23, $graphic, $obj, -1);
 $int12 = calc($int12 + 1);
 cc_create_sibling(^iftype_graphic, $int12);
-$graphic, $obj, $string2 = ~script8163($dbrow21, 1);
+$graphic, $obj, $string2 = ~reward_get_display_overview_index($dbrow21, 1);
 cc_setposition($int31, 0, ^setpos_abs_right, ^setpos_abs_centre);
 ~bingo_cc_set_icon($int23, $graphic, $obj, -1);
 $int12 = calc($int12 + 1);
 def_int $int32 = -1;
 def_int $int33 = -1;
-$int12, $int32, $int33 = ~script8199($component8, $int12, calc($int14 + $int13), $int17, ^setpos_abs_right, ^setpos_abs_top, $int29, calc($int15 + 260 - $int17 - $int13 - 30), ^setsize_abs, ^setsize_abs);
+$int12, $int32, $int33 = ~cc_add_layer_w_scrollbar($component8, $int12, calc($int14 + $int13), $int17, ^setpos_abs_right, ^setpos_abs_top, $int29, calc($int15 + 260 - $int17 - $int13 - 30), ^setsize_abs, ^setsize_abs);
 def_int $int34 = 0;
 def_int $int35 = cc_getwidth;
 def_int $int36 = 0;
 if ($int5 = %bingo_selected_reward_option) {
     $int36 = 1;
 }
-def_string $string3 = ~bingo_location_keybinding($dbrow21, $int36);
+def_string $string3 = ~reward_get_display_details_text($dbrow21, $int36);
 cc_create_child(^iftype_text, $int12);
 cc_setsize(2, calc(paraheight($string3, calc($int35 - 2), p12_full) * 12 + 5), ^setsize_minus, ^setsize_abs);
 cc_setposition(1, $int34, ^setpos_abs_left, ^setpos_abs_top);
@@ -204,7 +204,7 @@ if ($int37 > 0) {
     $int38 = calc(paraheight($string3, calc($int35 - 2), p12_full) * 12);
 }
 cc_find_parent;
-~script9718($int34, $int38);
+~cc_update_layer_w_scrollbar($int34, $int38);
 $int12 = ~cc_add_button($component8, $int12, 0, calc($int15 + 260 - 22 - $int13), ^setpos_abs_centre, ^setpos_abs_top, 100, 22, ^setsize_abs, ^setsize_abs, struct_6265, "");
 if ($int4 = 1) {
     $rgb = 0xff981f;

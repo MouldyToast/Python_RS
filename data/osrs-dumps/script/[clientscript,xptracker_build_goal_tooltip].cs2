@@ -14,10 +14,10 @@ if ($int3 ! 0 & enum(int, int, enum_1162, $int3) = -1) {
     if ($int3 = 200000000) {
         $string3 = "max";
     } else {
-        $string3 = tostring(~script5537($int3));
+        $string3 = tostring(~convert_xp_to_level($int3));
     }
     $string0 = "Start:";
-    $string1 = "<int_0=<tostring($int3)>><int_0:spacer> XP (<$string3>)";
+    $string1 = "<int_0=$int3><int_0:spacer> XP (<$string3>)";
 }
 if ($int4 ! 0 & enum(int, int, enum_1162, $int4) = -1) {
     if (~string_isnullorempty($string0) = false) {
@@ -27,12 +27,12 @@ if ($int4 ! 0 & enum(int, int, enum_1162, $int4) = -1) {
     if ($int4 = 200000000) {
         $string3 = "max";
     } else {
-        $string3 = tostring(~script5537($int4));
+        $string3 = tostring(~convert_xp_to_level($int4));
     }
     $string0 = "<$string0>Goal:";
-    $string1 = "<int_0=<tostring($int4)>><$string1><int_0:spacer> XP (<$string3>)";
+    $string1 = "<int_0=$int4><$string1><int_0:spacer> XP (<$string3>)";
 }
 if (~string_isnullorempty($string0) = true | ~string_isnullorempty($string1) = true) {
     return;
 }
-~script5544($component, $int1, $string0, $string1);
+~popout_tooltip_2cols_build($component, $int1, $string0, $string1);

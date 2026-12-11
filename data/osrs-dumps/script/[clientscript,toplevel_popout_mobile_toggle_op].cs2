@@ -9,4 +9,4 @@ if (%osm_popout_state = 1) {
 }
 def_enum $enum = ~toplevel_getcomponents;
 ~toplevel_setup_popout_mobile_layout($enum);
-~script7412($enum);
+~osm_hotkeys_repos($enum);

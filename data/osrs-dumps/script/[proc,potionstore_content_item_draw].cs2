@@ -34,7 +34,7 @@ if (calc($int5 / 2 % 2) = 0) {
     $graphic = tradebacking_dark;
 }
 ~create_graphic(bankmain:potionstore_items, $int0, $graphic, $int12, calc($int2 * $int10), ^setpos_abs_left, ^setpos_abs_top, $int9, $int10, ^setsize_abs, ^setsize_abs, true);
-cc_setop(1, "Withdraw-<~script2579>");
+cc_setop(1, "Withdraw-<~bank_quantity_leftoptext>");
 if (%bank_quantity_type ! 0) {
     cc_setop(2, "Withdraw-1");
 }
@@ -94,7 +94,7 @@ $string1 = "Doses:";
 if (enum(int, namedobj, $enum, 2) = null) {
     $string1 = "Quantity:";
 }
-cc_settext("<int_0=<tostring($int6)>><$string1> <int_0:spacer>");
+cc_settext("<int_0=$int6><$string1> <int_0:spacer>");
 $int0 = calc($int0 + 1);
 if ($int4 = 1) {
     ~create_graphic(bankmain:potionstore_items, $int0, "favourite_icons,0", calc($int12 + $int9 - 16), calc($int2 * $int10 + 21), ^setpos_abs_left, ^setpos_abs_top, 13, 12, ^setsize_abs, ^setsize_abs, true);

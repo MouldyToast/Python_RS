@@ -15,7 +15,7 @@ if (%autochat_pause = 1) {
 if (chat_getfilter_public ! ^chatfilter_autochat) {
     chat_setfilter(^chatfilter_autochat, chat_getfilter_private, chat_getfilter_trade);
     ~redraw_chat_buttons;
-    ~rebuildchatbox(~script553);
+    ~rebuildchatbox(~chat_getlatestuid);
 }
 if (calc(clientclock - %chat_lastoutput) >= 150 | $boolean = true) {
     ~chat_send(%autotyper, 1, -1, 0, -1);

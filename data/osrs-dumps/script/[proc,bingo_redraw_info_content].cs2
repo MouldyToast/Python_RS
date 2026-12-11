@@ -45,7 +45,7 @@ $int1 = ~thinbox_specific($component0, $int1, calc($int2 + 6), $int10, calc($int
 $int1, $int10, $int11 = ~bingo_info_add_line($component0, $int1, $int2, $int10, $int4, $int11, "Bonus Effects", "", null, "");
 def_int $int16 = -1;
 def_int $int17 = -1;
-$int1, $int16, $int17 = ~script8199($component0, $int1, calc($int2 + 6), $int10, ^setpos_abs_left, ^setpos_abs_top, calc($int4 - 6 * 2), calc($int5 - ($int10 + 6)), ^setsize_abs, ^setsize_abs);
+$int1, $int16, $int17 = ~cc_add_layer_w_scrollbar($component0, $int1, calc($int2 + 6), $int10, ^setpos_abs_left, ^setpos_abs_top, calc($int4 - 6 * 2), calc($int5 - ($int10 + 6)), ^setsize_abs, ^setsize_abs);
 def_int $int18 = 0;
 cc_create_child(^iftype_text, $int1);
 cc_setsize(0, 0, ^setsize_minus, ^setsize_abs);
@@ -55,7 +55,7 @@ def_int $int20 = 0;
 def_string $string1 = "";
 def_int $int21 = 0;
 while ($int19 <= 24) {
-    $int20 = ~script8287($int19);
+    $int20 = ~event_get_xp_boost_percentage($int19);
     if ($int20 > 0) {
         $int21 = 1;
         if ($int19 = 0) {
@@ -63,33 +63,33 @@ while ($int19 <= 24) {
         } else {
             $string1 = "<enum(int, string, enum_108, $int19)> XP";
         }
-        $int1, $int18, $int11 = ~script8151($int1, $int18, $int11, $string1, "+<tostring($int20)>%", null, "", null, "");
+        $int1, $int18, $int11 = ~bingo_info_scroller_add_line($int1, $int18, $int11, $string1, "+<tostring($int20)>%", null, "", null, "");
     }
     $int19 = calc($int19 + 1);
 }
 if ($int21 = 0) {
-    $int1, $int18, $int11 = ~script8151($int1, $int18, $int11, "All Skills XP", "+0%", null, "", null, "");
+    $int1, $int18, $int11 = ~bingo_info_scroller_add_line($int1, $int18, $int11, "All Skills XP", "+0%", null, "", null, "");
 }
 if (calc(8 - 1) ! 0) {
-    $int1, $int18, $int11 = ~script8151($int1, $int18, $int11, "Drop Rate", "x<tostring(8)>", $component9, "Various rare items have their chance to drop increased.", null, "");
+    $int1, $int18, $int11 = ~bingo_info_scroller_add_line($int1, $int18, $int11, "Drop Rate", "x<tostring(8)>", $component9, "Various rare items have their chance to drop increased.", null, "");
 }
 if (calc(4 - 1) ! 0) {
-    $int1, $int18, $int11 = ~script8151($int1, $int18, $int11, "Minigame Points", "x<tostring(4)>", $component9, "How many points you obtain from various minigames has been increased.", null, "");
+    $int1, $int18, $int11 = ~bingo_info_scroller_add_line($int1, $int18, $int11, "Minigame Points", "x<tostring(4)>", $component9, "How many points you obtain from various minigames has been increased.", null, "");
 }
 if (calc(5 - 1) ! 0) {
-    $int1, $int18, $int11 = ~script8151($int1, $int18, $int11, "Farming Tickrate", "x<tostring(5)>", $component9, "How fast farming crops grow has been sped up.", null, "");
+    $int1, $int18, $int11 = ~bingo_info_scroller_add_line($int1, $int18, $int11, "Farming Tickrate", "x<tostring(5)>", $component9, "How fast farming crops grow has been sped up.", null, "");
 }
 if (calc(5 - 1) ! 0) {
-    $int1, $int18, $int11 = ~script8151($int1, $int18, $int11, "Slayer Points", "x<tostring(5)>", $component9, "How many slayer points you obtain from slayer tasks has been increased.", null, "");
+    $int1, $int18, $int11 = ~bingo_info_scroller_add_line($int1, $int18, $int11, "Slayer Points", "x<tostring(5)>", $component9, "How many slayer points you obtain from slayer tasks has been increased.", null, "");
 }
 if (%event_rewards_xp_sharer_group_1_active = 1) {
-    $int1, $int18, $int11 = ~script8154($int1, $int18, $int11, "Combatant", %event_rewards_xp_shared_group_1_stat_1, %event_rewards_xp_shared_group_1_stat_2, %event_rewards_xp_shared_group_1_stat_3, $component9, reward_combatant);
+    $int1, $int18, $int11 = ~bingo_info_add_xp_sharer_line($int1, $int18, $int11, "Combatant", %event_rewards_xp_shared_group_1_stat_1, %event_rewards_xp_shared_group_1_stat_2, %event_rewards_xp_shared_group_1_stat_3, $component9, reward_combatant);
 }
 if (%event_rewards_xp_sharer_group_2_active = 1) {
-    $int1, $int18, $int11 = ~script8154($int1, $int18, $int11, "Craftsman", %event_rewards_xp_shared_group_2_stat_1, %event_rewards_xp_shared_group_2_stat_2, %event_rewards_xp_shared_group_2_stat_3, $component9, reward_craftsman);
+    $int1, $int18, $int11 = ~bingo_info_add_xp_sharer_line($int1, $int18, $int11, "Craftsman", %event_rewards_xp_shared_group_2_stat_1, %event_rewards_xp_shared_group_2_stat_2, %event_rewards_xp_shared_group_2_stat_3, $component9, reward_craftsman);
 }
 if (%event_rewards_xp_sharer_group_3_active = 1) {
-    $int1, $int18, $int11 = ~script8154($int1, $int18, $int11, "Gatherer", %event_rewards_xp_shared_group_3_stat_1, %event_rewards_xp_shared_group_3_stat_2, %event_rewards_xp_shared_group_3_stat_3, $component9, reward_gatherer);
+    $int1, $int18, $int11 = ~bingo_info_add_xp_sharer_line($int1, $int18, $int11, "Gatherer", %event_rewards_xp_shared_group_3_stat_1, %event_rewards_xp_shared_group_3_stat_2, %event_rewards_xp_shared_group_3_stat_3, $component9, reward_gatherer);
 }
 if (%league_combat_mastery_melee_progress > 0) {
     $int1, $int18, $int11 = ~bingo_info_add_combat_mastery_line($int1, $int18, $int11, %league_combat_mastery_melee_progress, enum_5691, $component9);
@@ -143,11 +143,11 @@ if (array_isnull($structarray2) = false & array_size($structarray2) > 0) {
                 }
                 $dbrow27 = db_findnext;
             }
-            $int1, $int18, $int11 = ~script8151($int1, $int18, $int11, $stringarray($int23), $string1, $component9, struct_param($struct, param_880), $dbrow27, "");
+            $int1, $int18, $int11 = ~bingo_info_scroller_add_line($int1, $int18, $int11, $stringarray($int23), $string1, $component9, struct_param($struct, param_880), $dbrow27, "");
             $int23 = calc($int23 + 1);
         }
     }
 }
 cc_find_parent;
-~script9718($int18, -1);
+~cc_update_layer_w_scrollbar($int18, -1);
 return($int1);

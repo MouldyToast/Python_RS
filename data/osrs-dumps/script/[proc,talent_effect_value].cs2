@@ -176,7 +176,7 @@ switch_int ($int) {
     case 84 :
         return(%talent_thorns_double_hit);
     case default :
-        ~script2075("Missing plugin for effect type <tostring($int)>");
+        ~gs2_error("Missing plugin for effect type <tostring($int)>");
         return(0);
 }
 return(0);

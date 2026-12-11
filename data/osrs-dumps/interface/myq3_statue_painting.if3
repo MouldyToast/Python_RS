@@ -67,6 +67,6 @@ width=26
 height=23
 layer=myq3_statue_painting_close_button
 graphic="close_buttons,4"
-onmouseover=script2809(event_com, "close_buttons,5")
-onmouseleave=script2809(event_com, "close_buttons,4")
+onmouseover=graphic_swapper_nomob(event_com, "close_buttons,5")
+onmouseleave=graphic_swapper_nomob(event_com, "close_buttons,4")
 

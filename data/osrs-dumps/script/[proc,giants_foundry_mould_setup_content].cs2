@@ -28,14 +28,14 @@ switch_int (%responsive_current_breakpoint) {
         $int8 = 4;
         $int9 = 7;
 }
-$int5 = ~script5291($side_menu, $int5, 0, $int7, $int8, 0x726451, "Forte", $graphic, 16750623, $int9, null, 0, 0, 0, 0, ~is_equal(0, %giants_foundry_mould_current_tab));
+$int5 = ~rounded_panel_draw_left_tab($side_menu, $int5, 0, $int7, $int8, 0x726451, "Forte", $graphic, 16750623, $int9, null, 0, 0, 0, 0, ~is_equal(0, %giants_foundry_mould_current_tab));
 cc_setonclick("giants_foundry_mould_setup_tab_select(0)");
-$int5 = ~script5291($side_menu, $int5, 1, $int7, $int8, 0x726451, "Blades", $graphic, 16750623, $int9, null, 0, 0, 0, 0, ~is_equal(1, %giants_foundry_mould_current_tab));
+$int5 = ~rounded_panel_draw_left_tab($side_menu, $int5, 1, $int7, $int8, 0x726451, "Blades", $graphic, 16750623, $int9, null, 0, 0, 0, 0, ~is_equal(1, %giants_foundry_mould_current_tab));
 cc_setonclick("giants_foundry_mould_setup_tab_select(1)");
-$int5 = ~script5291($side_menu, $int5, 2, $int7, $int8, 0x726451, "Tips", $graphic, 16750623, $int9, null, 0, 0, 0, 0, ~is_equal(2, %giants_foundry_mould_current_tab));
+$int5 = ~rounded_panel_draw_left_tab($side_menu, $int5, 2, $int7, $int8, 0x726451, "Tips", $graphic, 16750623, $int9, null, 0, 0, 0, 0, ~is_equal(2, %giants_foundry_mould_current_tab));
 cc_setonclick("giants_foundry_mould_setup_tab_select(2)");
 ~giants_foundry_mould_setup_list;
 ~giants_foundry_mould_setup_commission;
 ~giants_foundry_mould_setup_layout;
 ~giants_foundry_mould_setup_buttons;
-~script5288($tab_panel, 0, 0, 0, if_getwidth($tab_panel), if_getheight($tab_panel), struct_3712, 7496785);
+~rounded_panel_draw_border($tab_panel, 0, 0, 0, if_getwidth($tab_panel), if_getheight($tab_panel), struct_3712, 7496785);

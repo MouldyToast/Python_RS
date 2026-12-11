@@ -17,7 +17,7 @@ switch_int (%makeover_interface_type) {
         cc_setontimer("makeover_spin(event_com, event_comsubid)");
         cc_setop(1, "Toggle");
         cc_setopbase("<col=ff9040>Spin");
-        cc_setonop("script7076");
+        cc_setonop("makeover_toggle_spinning_model");
         if_sethide(true, $component4);
     case default :
         if_sethide(false, $component4);

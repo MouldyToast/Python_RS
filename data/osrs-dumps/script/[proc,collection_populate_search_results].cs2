@@ -35,7 +35,7 @@ def_int $int22 = 0;
 def_int $int23 = 255;
 cc_deleteall($search_results);
 cc_deleteall($search_results_background);
-$string6, $namedobj19, $int20 = ~script4102;
+$string6, $namedobj19, $int20 = ~collection_display_custom_result;
 if ($namedobj19 ! null | compare($string6, "") ! 0) {
     if ($namedobj19 ! null) {
         $int16 = 12;

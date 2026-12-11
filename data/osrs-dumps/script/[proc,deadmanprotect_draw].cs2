@@ -10,7 +10,7 @@ $int4, $int5 = ~deadmanprotect_createtab(1, "deadman_deathtype,1", "PvP", $int4,
 $int4, $int5 = ~deadmanprotect_createtab(2, "deadman_deathtype,2", "Skulled", $int4, $int5, $int0, $component1, $component2, $component3);
 $int4, $int5 = ~deadmanprotect_createtab(3, "deadman_deathtype,3", "Guarded", $int4, $int5, $int0, $component1, $component2, $component3);
 def_int $int6 = ~deadman_world;
-def_int $int7 = ~script9529(%map_flags_cached);
+def_int $int7 = ~deadman_all_star_fromflag(%map_flags_cached);
 def_string $string = "";
 switch_int ($int0) {
     case 0 :

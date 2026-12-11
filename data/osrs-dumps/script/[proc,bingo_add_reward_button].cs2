@@ -70,7 +70,7 @@ while ($int25 > 0) {
         cc_setobject($objarray($int25), -1);
         cc_setgraphicshadow(0x262626);
     }
-    ~script8119($int28, $int25, $int23, $int26);
+    ~bingo_cc_set_reward_icon_pos_and_size($int28, $int25, $int23, $int26);
     $int1 = calc($int1 + 1);
 }
 return($int1, $boolean22);

@@ -28,7 +28,7 @@ while ($int4 < $int5) {
         cc_setsize($int10, $int10, ^setsize_abs, ^setsize_abs);
         $int8, $int9 = ~talent_tree_get_node_coord($dbrow11);
         cc_setposition($int8, $int9, ^setpos_abs_centre, ^setpos_abs_centre);
-        ~script9373($dbrow11);
+        ~talent_tree_update_node_size_side_effects($dbrow11);
     }
     $int4 = calc($int4 + 1);
 }

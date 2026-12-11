@@ -23,7 +23,7 @@ if (%questlist_larger_text = 1) {
 def_string $string0 = "";
 def_string $stringarray($int7);
 def_int $intarray($int7);
-def_int $int14 = ~script1411(%questlist_sort_type);
+def_int $int14 = ~questlist_sort_type_secondary(%questlist_sort_type);
 def_string $string3 = "";
 def_string $string4 = "";
 def_dbrow $dbrow = null;
@@ -53,7 +53,7 @@ while ($int9 <= $int7) {
     cc_settextalign(^settextalign_left, ^settextalign_centre, $int12);
     $string5 = ~get_quest_name($dbrow);
     cc_setopbase("<col=ff9040><$string5></col>");
-    if (~script4026($dbrow, %questlist_sort_type) = true) {
+    if (~questlist_mq_prefix($dbrow, %questlist_sort_type) = true) {
         $string5 = "MQ: <$string5>";
     }
     if ($boolean18 = true & ~speedrunning_beta_quest($dbrow) = true) {
@@ -82,16 +82,16 @@ while ($int9 <= $int7) {
     cc_setop(6, "Pin journal:");
     $int16 = ~quest_status_get($dbrow);
     $intarray(calc($int9 - 1)) = calc($int16 * $int17 + $int9);
-    $string3 = ~script2245($dbrow, $int16, %questlist_sort_type);
+    $string3 = ~questlist_sort_get_sortstring($dbrow, $int16, %questlist_sort_type);
     if ($int14 ! -1) {
-        $string4 = ~script2245($dbrow, $int16, $int14);
+        $string4 = ~questlist_sort_get_sortstring($dbrow, $int16, $int14);
     } else {
         $string4 = "";
     }
     if ($int21 = 1 & %questlist_sort_type ! 2 & $int16 = 0) {
-        $string0 = "<~script2245($dbrow, $int16, 15)><~script2245($dbrow, $int16, 14)>";
+        $string0 = "<~questlist_sort_get_sortstring($dbrow, $int16, 15)><~questlist_sort_get_sortstring($dbrow, $int16, 14)>";
     } else if ($int22 = 1 & %questlist_sort_type ! 2 & $int16 = 2) {
-        $string0 = "<~script2245($dbrow, $int16, 16)><~script2245($dbrow, $int16, 1)>";
+        $string0 = "<~questlist_sort_get_sortstring($dbrow, $int16, 16)><~questlist_sort_get_sortstring($dbrow, $int16, 1)>";
     } else {
         $string0 = "<$string3><$string4>";
     }
@@ -121,18 +121,18 @@ while ($int23 < $int7) {
     $int16 = calc($intarray($int23) / $int17);
     $dbrow = ~get_quest_by_id($int24);
     $boolean26 = ~quest_requirement_check($dbrow);
-    $boolean27 = ~script5990($dbrow);
+    $boolean27 = ~quest_recommendation_check($dbrow);
     if ($int21 = 1 & %questlist_sort_type ! 2 & $int16 = 0) {
-        $string7 = ~script2265($dbrow, $int16, 15);
+        $string7 = ~questlist_sort_get_categorystring($dbrow, $int16, 15);
     } else if ($int22 = 1 & %questlist_sort_type ! 2 & $int16 = 2) {
-        $string7 = ~script2265($dbrow, $int16, 16);
+        $string7 = ~questlist_sort_get_categorystring($dbrow, $int16, 16);
     } else {
-        $string7 = ~script2265($dbrow, $int16, %questlist_sort_type);
+        $string7 = ~questlist_sort_get_categorystring($dbrow, $int16, %questlist_sort_type);
     }
     if ($boolean18 = true & compare($string7, "In Progress") = 0) {
         $string7 = "Current Speedrun";
     }
-    $boolean28 = ~script4028($dbrow, $int16, $boolean26, $boolean27, $boolean18, $boolean19);
+    $boolean28 = ~questlist_showprogress_unavailable($dbrow, $int16, $boolean26, $boolean27, $boolean18, $boolean19);
     $boolean33 = ~quest_is_subquest($dbrow);
     if (~questlist_hide_quest($dbrow, $int16, $boolean26, $boolean27, $boolean28, $boolean18, $boolean33, $boolean34) = false) {
         if (compare($string7, $string6) ! 0 & %questlist_disable_headers = 0) {

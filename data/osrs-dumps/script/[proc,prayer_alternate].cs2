@@ -15,7 +15,7 @@ if ($dbrow = null) {
     return($obj0);
 }
 def_obj $obj3 = null;
-def_int $int4 = ~script10158;
+def_int $int4 = ~prayer_context_weak;
 switch_dbrow ($dbrow) {
     case alternate_prayer_piety :
         if (~prayer_check_unlock(easter18_kindling, $int4) = 1) {

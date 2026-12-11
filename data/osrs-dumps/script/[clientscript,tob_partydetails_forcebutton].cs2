@@ -3,4 +3,4 @@
 if (if_hassub(enum(component, component, ~toplevel_getcomponents, toplevel_osrs_stretch:mainmodal)) = false) {
     return;
 }
-~script890($component, $string, tob_partydetails:universe, enum(component, int, enum_1939, $component), false);
+~raids_partymenus_callpausebutton($component, $string, tob_partydetails:universe, enum(component, int, enum_1939, $component), false);

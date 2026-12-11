@@ -1,6 +1,0 @@
-// 6934
-[clientscript,script6934](int $int)
-if (cc_find(fsw_optin:fs_info_more_button, calc($int + 1)) = true) {
-    cc_setcolour(0xff981f);
-}
-if_setcolour(^white, fsw_optin:fs_info_more_text);

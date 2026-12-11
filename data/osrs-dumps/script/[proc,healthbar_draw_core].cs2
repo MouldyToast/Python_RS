@@ -39,7 +39,7 @@ if ($int8 > 0 & $int8 >= $int9) {
                 ~create_graphic($component, calc($int1 + 9), "healthbar_bold_4x4,19", calc(2 + $int2), $int3, ^setpos_abs_left, ^setpos_abs_top, $int15, $int11, ^setsize_abs, ^setsize_abs, true);
                 ~create_graphic($component, calc($int1 + 10), "healthbar_bold_4x4,25", calc(2 + $int2), calc($int11 + $int3), ^setpos_abs_left, ^setpos_abs_top, $int15, $int16, ^setsize_abs, ^setsize_abs, true);
                 ~create_graphic($component, calc($int1 + 11), "healthbar_bold_4x4,31", calc(2 + $int2), $int14, ^setpos_abs_left, ^setpos_abs_top, $int15, $int11, ^setsize_abs, ^setsize_abs, true);
-                if_setontimer("script7331($component, clientclock, calc($int1 + 9), calc($int1 + 10), calc($int1 + 11), $int1, calc($int1 + 3), calc($int1 + 6), $int20)", $component);
+                if_setontimer("healthbar_draw_animate_bleedout($component, clientclock, calc($int1 + 9), calc($int1 + 10), calc($int1 + 11), $int1, calc($int1 + 3), calc($int1 + 6), $int20)", $component);
                 $int1 = calc($int1 + 12);
             } else {
                 $int1 = calc($int1 + 9);
@@ -94,7 +94,7 @@ if ($int8 > 0 & $int8 >= $int9) {
             ~create_graphic($component, calc($int1 + 12), "healthbar_bold_4x4,22", $int19, $int3, ^setpos_abs_left, ^setpos_abs_top, $int18, $int11, ^setsize_abs, ^setsize_abs, true);
             ~create_graphic($component, calc($int1 + 13), "healthbar_bold_4x4,28", $int19, calc($int11 + $int3), ^setpos_abs_left, ^setpos_abs_top, $int18, $int16, ^setsize_abs, ^setsize_abs, true);
             ~create_graphic($component, calc($int1 + 14), "healthbar_bold_4x4,34", $int19, $int14, ^setpos_abs_left, ^setpos_abs_top, $int18, $int11, ^setsize_abs, ^setsize_abs, true);
-            if_setontimer("script7332($component, clientclock, calc($int1 + 12), calc($int1 + 13), calc($int1 + 14), calc($int1 + 9), calc($int1 + 10), calc($int1 + 11), $int20)", $component);
+            if_setontimer("healthbar_draw_animate_heal($component, clientclock, calc($int1 + 12), calc($int1 + 13), calc($int1 + 14), calc($int1 + 9), calc($int1 + 10), calc($int1 + 11), $int20)", $component);
             $int1 = calc($int1 + 15);
         } else {
             $int1 = calc($int1 + 12);

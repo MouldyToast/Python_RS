@@ -5,5 +5,5 @@ if (~on_mobile = false) {
     cc_setonmouseleave("deltooltip($component)");
 } else {
     cc_setop(1, $string1);
-    cc_setonop("script9966($string0)");
+    cc_setonop("pvptut_score_tooltip_mobile_info_tap($string0)");
 }

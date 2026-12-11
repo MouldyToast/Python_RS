@@ -139,7 +139,7 @@ text=A
 textalignh=centre
 textshadow=yes
 colour=0xff9933
-onvartransmit=script7051(event_com){if1}
+onvartransmit=combodoor_inttostring_transmit(event_com){if1}
 
 // 369:13
 [tribalb]
@@ -154,7 +154,7 @@ text=A
 textalignh=centre
 textshadow=yes
 colour=0xff9933
-onvartransmit=script7051(event_com){if2}
+onvartransmit=combodoor_inttostring_transmit(event_com){if2}
 
 // 369:14
 [tribalc]
@@ -169,7 +169,7 @@ text=A
 textalignh=centre
 textshadow=yes
 colour=0xff9933
-onvartransmit=script7051(event_com){if3}
+onvartransmit=combodoor_inttostring_transmit(event_com){if3}
 
 // 369:15
 [tribald]
@@ -184,7 +184,7 @@ text=A
 textalignh=centre
 textshadow=yes
 colour=0xff9933
-onvartransmit=script7051(event_com){if4}
+onvartransmit=combodoor_inttostring_transmit(event_com){if4}
 
 // 369:16
 [com_16]

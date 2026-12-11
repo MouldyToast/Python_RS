@@ -5,13 +5,13 @@ def_int $int7 = 0;
 def_int $int8 = 1;
 if (~displayname_status_poll_response = 200) {
     if (%displayname_menu_changetime > %displayname_menu_lookuptime) {
-        $int7 = ~script10232;
+        $int7 = ~displayname_changename_poll_response;
     }
     switch_int ($int7) {
         case 1 :
             $int8 = 7;
         case 200 :
-            if (~script10233 = 0) {
+            if (~displayname_changename_poll_result = 0) {
                 $int8 = 9;
             } else if (%displayname_menu_edittime > %displayname_menu_lookuptime) {
                 $int8 = 2;
@@ -22,37 +22,37 @@ if (~displayname_status_poll_response = 200) {
             if (%displayname_menu_edittime > %displayname_menu_lookuptime) {
                 $int8 = 2;
             } else {
-                $int8, $string0 = 8, ~script10234("Validation failure: ");
+                $int8, $string0 = 8, ~displayname_changename_errorfeedback("Validation failure: ");
             }
         case default :
             if (%displayname_menu_edittime > %displayname_menu_lookuptime) {
                 $int8 = 2;
             } else {
-                $int8, $string0 = 8, ~script10234("Session failure: ");
+                $int8, $string0 = 8, ~displayname_changename_errorfeedback("Session failure: ");
             }
         case 403 :
             if (%displayname_menu_edittime > %displayname_menu_lookuptime) {
                 $int8 = 2;
             } else {
-                $int8, $string0 = 8, ~script10234("Access denied: ");
+                $int8, $string0 = 8, ~displayname_changename_errorfeedback("Access denied: ");
             }
         case 409 :
             if (%displayname_menu_edittime > %displayname_menu_lookuptime) {
                 $int8 = 2;
             } else {
-                $int8, $string0 = 8, ~script10234("Permission denied: ");
+                $int8, $string0 = 8, ~displayname_changename_errorfeedback("Permission denied: ");
             }
         case 429 :
-            $int8, $string0 = 10, ~script10234("Session ended: ");
+            $int8, $string0 = 10, ~displayname_changename_errorfeedback("Session ended: ");
         case 0 :
-            switch_int (~script10227) {
+            switch_int (~displayname_checkname_poll_response) {
                 case 1 :
                     $int8 = 3;
                 case 200 :
                     if (%displayname_menu_edittime > %displayname_menu_lookuptime) {
                         $int8 = 2;
                     } else if (string_length(%displayname_menu_input) > 0) {
-                        switch_int (~script10228) {
+                        switch_int (~displayname_checkname_poll_result) {
                             case 0 :
                                 $int8 = 6;
                             case 1 :
@@ -73,30 +73,30 @@ if (~displayname_status_poll_response = 200) {
                     if (%displayname_menu_edittime > %displayname_menu_lookuptime) {
                         $int8 = 2;
                     } else {
-                        $int8, $string0 = 4, ~script10229("Validation failure: ");
+                        $int8, $string0 = 4, ~displayname_checkname_errorfeedback("Validation failure: ");
                     }
                 case default :
                     if (%displayname_menu_edittime > %displayname_menu_lookuptime) {
                         $int8 = 2;
                     } else {
-                        $int8, $string0 = 4, ~script10229("Session failure: ");
+                        $int8, $string0 = 4, ~displayname_checkname_errorfeedback("Session failure: ");
                     }
                 case 403 :
                     if (%displayname_menu_edittime > %displayname_menu_lookuptime) {
                         $int8 = 2;
-                    } else if (~script10228 = 0) {
-                        $int8, $string0 = 5, ~script10230;
+                    } else if (~displayname_checkname_poll_result = 0) {
+                        $int8, $string0 = 5, ~displayname_checkname_eligibilityfeedback;
                     } else {
-                        $int8, $string0 = 4, ~script10229("Access denied: ");
+                        $int8, $string0 = 4, ~displayname_checkname_errorfeedback("Access denied: ");
                     }
                 case 429 :
-                    $int8, $string0 = 10, ~script10229("Session ended: ");
+                    $int8, $string0 = 10, ~displayname_checkname_errorfeedback("Session ended: ");
                 case 0 :
                     $int8 = 1;
             }
     }
     if (~displayname_status_poll_duration = 0) {
-        ~script10211;
+        ~displayname_menu_queueforcelogout;
     }
 } else {
     $int8 = 10;
@@ -107,12 +107,12 @@ if (if_param(param_2357, $component6, -1) ! $int8 | if_param(param_2357, $compon
     if_setparam(param_2357, $int8, $component6, -1);
     if (%displayname_menu_remainingchecks > 0 & enum(int, boolean, enum_2730, $int8) = true) {
         if ($int8 = 1 | $int8 = 6) {
-            ~script10204(0, $component1, $int2, $int3, $component6);
+            ~displayname_menu_permittyping(0, $component1, $int2, $int3, $component6);
         } else {
-            ~script10204(1, $component1, $int2, $int3, $component6);
+            ~displayname_menu_permittyping(1, $component1, $int2, $int3, $component6);
         }
     } else {
-        ~script10203($component1, $int2, $int3);
+        ~displayname_menu_forbidtyping($component1, $int2, $int3);
     }
     switch_int ($int8) {
         case 1, 2 :
@@ -136,7 +136,7 @@ if (if_param(param_2357, $component6, -1) ! $int8 | if_param(param_2357, $compon
                 if_setontimer(null, $component6);
                 if_setonop(null, $component6);
                 ~displayname_menu_button_draw(1, "<"<col=ff0000>">Session expired</col>", p12_full, pattern_lime_dummy, $component6);
-                ~script10211;
+                ~displayname_menu_queueforcelogout;
             }
         case 3, 7 :
             if (.cc_find($component4, $int5) = true) {
@@ -173,7 +173,7 @@ if (if_param(param_2357, $component6, -1) ! $int8 | if_param(param_2357, $compon
             }
             $synth = pillory_wrong;
             if (%displayname_menu_remainingchecks = 0) {
-                ~script10211;
+                ~displayname_menu_queueforcelogout;
             }
         case 5 :
             if (.cc_find($component4, $int5) = true) {
@@ -186,7 +186,7 @@ if (if_param(param_2357, $component6, -1) ! $int8 | if_param(param_2357, $compon
             ~displayname_menu_button_draw(1, "<"<col=ff0000>">Ineligible to take name</col>", p12_full, pattern_lime_dummy, $component6);
             $synth = found_gem;
             if (%displayname_menu_remainingchecks = 0) {
-                ~script10211;
+                ~displayname_menu_queueforcelogout;
             }
         case 6 :
             if (.cc_find($component4, $int5) = true) {

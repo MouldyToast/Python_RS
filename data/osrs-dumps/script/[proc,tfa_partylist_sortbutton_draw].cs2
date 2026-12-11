@@ -13,24 +13,24 @@ if (%raids_listsort_list = $int2) {
     cc_setgraphic("sortarrows,1");
     cc_settrans(0);
     if (~on_mobile = false) {
-        if_setonmouserepeat("script10079(event_com, cc_getid, .cc_getid, 120, tfa_partylist:tooltip, $string)", $component);
-        if_setonmouseleave("script10080(event_com, cc_getid, .cc_getid, 0, tfa_partylist:tooltip)", $component);
+        if_setonmouserepeat("tfa_partymenus_sort_hover(event_com, cc_getid, .cc_getid, 120, tfa_partylist:tooltip, $string)", $component);
+        if_setonmouseleave("tfa_partymenus_sort_leave(event_com, cc_getid, .cc_getid, 0, tfa_partylist:tooltip)", $component);
     }
     if_setonclick("tfa_partylist_clicksort($int1)", $component);
 } else if (%raids_listsort_list = $int1) {
     cc_setgraphic("sortarrows,0");
     cc_settrans(0);
     if (~on_mobile = false) {
-        if_setonmouserepeat("script10079(event_com, cc_getid, .cc_getid, 120, tfa_partylist:tooltip, $string)", $component);
-        if_setonmouseleave("script10080(event_com, cc_getid, .cc_getid, 0, tfa_partylist:tooltip)", $component);
+        if_setonmouserepeat("tfa_partymenus_sort_hover(event_com, cc_getid, .cc_getid, 120, tfa_partylist:tooltip, $string)", $component);
+        if_setonmouseleave("tfa_partymenus_sort_leave(event_com, cc_getid, .cc_getid, 0, tfa_partylist:tooltip)", $component);
     }
     if_setonclick("tfa_partylist_clicksort($int2)", $component);
 } else {
     cc_setgraphic("sortarrows,0");
     cc_settrans(100);
     if (~on_mobile = false) {
-        if_setonmouserepeat("script10079(event_com, cc_getid, .cc_getid, 200, tfa_partylist:tooltip, $string)", $component);
-        if_setonmouseleave("script10080(event_com, cc_getid, .cc_getid, 100, tfa_partylist:tooltip)", $component);
+        if_setonmouserepeat("tfa_partymenus_sort_hover(event_com, cc_getid, .cc_getid, 200, tfa_partylist:tooltip, $string)", $component);
+        if_setonmouseleave("tfa_partymenus_sort_leave(event_com, cc_getid, .cc_getid, 100, tfa_partylist:tooltip)", $component);
     }
     if_setonclick("tfa_partylist_clicksort($int1)", $component);
 }

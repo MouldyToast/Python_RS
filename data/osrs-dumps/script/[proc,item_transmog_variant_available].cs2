@@ -4,13 +4,13 @@ switch_dbrow ($dbrow) {
     case hw22_treat_cauldron_0 :
         return(true);
     case hw22_treat_cauldron_1 :
-        return(~script2431(1));
+        return(~hw_communitygoal_is_state_unlocked(1));
     case hw22_treat_cauldron_2 :
-        return(~script2431(2));
+        return(~hw_communitygoal_is_state_unlocked(2));
     case hw22_treat_cauldron_3 :
-        return(~script2431(3));
+        return(~hw_communitygoal_is_state_unlocked(3));
     case hw22_treat_cauldron_4 :
-        return(~script2431(4));
+        return(~hw_communitygoal_is_state_unlocked(4));
     case hw23_spiderhat :
         return(true);
     case hw23_spiderhat_02 :

@@ -3,9 +3,9 @@
 if (~on_enhanced_any = false) {
     return;
 }
-def_int $int0 = ~script9556;
+def_int $int0 = ~banktags_existing_tag_count;
 def_int $int1 = 0;
-def_int $int2 = ~script9590;
+def_int $int2 = ~banktags_headers_find_available_height;
 def_int $int3 = 0;
 def_int $int4 = 0;
 def_int $int5 = 0;

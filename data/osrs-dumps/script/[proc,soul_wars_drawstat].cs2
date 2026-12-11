@@ -20,14 +20,14 @@ if (stat_base($stat) < 30) {
     cc_settext("<enum(stat, string, enum_680, $stat)> - Requires level <tostring(30)>");
 } else if (%soul_wars_zeal_tokens < $int16) {
     cc_setcolour(0x9f9f9f);
-    cc_settext("<enum(stat, string, enum_680, $stat)> - <tostring(calc(~script575($stat) / 10))> XP per Token");
+    cc_settext("<enum(stat, string, enum_680, $stat)> - <tostring(calc(~soul_wars_get_xp_per_zeal($stat) / 10))> XP per Token");
 } else {
     if ($int12 = $int4 | $int12 = $int5 | $int12 = $int6) {
         cc_setcolour(^white);
     } else {
         cc_setcolour(0x00df00);
     }
-    cc_settext("<enum(stat, string, enum_680, $stat)> - <tostring(calc(~script575($stat) / 10))> XP per Token");
+    cc_settext("<enum(stat, string, enum_680, $stat)> - <tostring(calc(~soul_wars_get_xp_per_zeal($stat) / 10))> XP per Token");
 }
 $int2 = calc($int2 - 32 + (36 - 25) / 2);
 $int11 = ~soul_wars_rewards_statbuttondraw($stat, $int1, $int2, 43, $int4, $component8, $component9, $component10, $int11, $int12, $component13, $component14);

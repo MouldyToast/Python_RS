@@ -1,0 +1,4 @@
+// 1923
+[clientscript,bond_package_disabledop](string $string)
+sound_synth(pillory_wrong, 1, 0);
+mes($string);

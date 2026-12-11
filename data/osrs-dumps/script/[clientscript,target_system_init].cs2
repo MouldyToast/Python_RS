@@ -50,5 +50,5 @@ $graphic14 = "fast_forward,0";
 if_setonmouseleave("graphic_swapper(event_com, $graphic14)", $target_skip);
 ~target_system_redraw($target_system, $target_hidden, $target_visible, $target_multiway, $target_wildylevel, $target_name, $target_skip, $target_hide);
 if_setonvartransmit("target_system_redraw($target_system, $target_hidden, $target_visible, $target_multiway, $target_wildylevel, $target_name, $target_skip, $target_hide){target_transmit, mobile_options_transmit}", $target_system);
-~script3148($target_pj_layer, $target_pj_time, $target_pj_text);
-if_setonvartransmit("script3147($target_pj_layer, $target_pj_time, $target_pj_text){deadman3, bh_temp_transmit, target_transmit}", $target_pj_layer);
+~target_system_bountytime_resynch($target_pj_layer, $target_pj_time, $target_pj_text);
+if_setonvartransmit("target_system_bountytime_resynch($target_pj_layer, $target_pj_time, $target_pj_text){deadman3, bh_temp_transmit, target_transmit}", $target_pj_layer);

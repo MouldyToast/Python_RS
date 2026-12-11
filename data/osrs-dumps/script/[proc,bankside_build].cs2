@@ -1,6 +1,6 @@
 // 296
 [proc,bankside_build](component $component0, component $component1, component $component2, component $component3, component $component4, component $component5, component $component6, component $component7, component $component8)
-if_setontimer("script3277(%bank_wornmode, $component0, $component1, $component2, $component3, $component4, $component5, $component6, $component7, $component8)", $component0);
+if_setontimer("bankside_checkforrebuild(%bank_wornmode, $component0, $component1, $component2, $component3, $component4, $component5, $component6, $component7, $component8)", $component0);
 cc_deleteall($component2);
 def_int $int9 = calc((42 - 36) * 3 - 2);
 def_int $int10 = calc((36 - 32) * 2);
@@ -34,7 +34,7 @@ while ($int12 > 0 & $int13 = 0) {
     }
 }
 def_int $int14 = 0;
-def_boolean $boolean15 = ~script7794(93);
+def_boolean $boolean15 = ~bank_locked_slots_enabled(93);
 def_int $int16 = 0;
 def_int $int17 = 0;
 def_boolean $boolean18 = false;

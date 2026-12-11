@@ -35,13 +35,13 @@ if (%displayname_menu_changedname = 1 | ~displayname_cancel_poll_response = 1) {
                                 mes("No sessions are available. Please try again later.");
                         }
                     case 400 :
-                        mes(~script10226("Validation failure: "));
+                        mes(~displayname_status_poll_errorfeedback("Validation failure: "));
                     case 401 :
-                        mes(~script10226("Authentication failure: "));
+                        mes(~displayname_status_poll_errorfeedback("Authentication failure: "));
                     case 429 :
-                        mes(~script10226("Session limit: "));
+                        mes(~displayname_status_poll_errorfeedback("Session limit: "));
                     case default :
-                        mes(~script10226("Unable to connect: "));
+                        mes(~displayname_status_poll_errorfeedback("Unable to connect: "));
                 }
             }
         case 1, 2 :

@@ -59,4 +59,4 @@ if ($int2 <= 0) {
     cc_settext("No eligible players were found.");
 }
 %spectator_search_string = "";
-~script9511;
+~allstar_sorting_player_list;

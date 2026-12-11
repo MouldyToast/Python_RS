@@ -6,4 +6,4 @@ if (cc_find($component0, $int) = true) {
     ~cc_set_button_states($boolean2, 0);
 }
 %bingo_show_rewards = $boolean2;
-~script8114($component3);
+~bingo_show_rewards_execute($component3);

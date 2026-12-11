@@ -17,4 +17,4 @@ if_setsize(519, $int2, ^setsize_abs, ^setsize_abs, chatbox:chatarea);
 if ($int0 ! $int2 | %chat_inittime = clientclock) {
     ~scrollbar_resize(chatbox:chatscrollbar, chatbox:scrollarea, ~max(calc(if_getscrollheight(chatbox:scrollarea) - if_getheight(chatbox:scrollarea)), 0));
 }
-~rebuildchatbox(~script553);
+~rebuildchatbox(~chat_getlatestuid);

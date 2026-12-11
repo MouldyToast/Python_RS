@@ -4,7 +4,7 @@ if ($int1 < 0 | $int1 >= 1410) {
     return;
 }
 if ($component2 = $component6) {
-    ~script1317($int1, $component0, $component6, $component7, $component8);
+    ~bankmain_incineratortarget_request($int1, $component0, $component6, $component7, $component8);
     return;
 }
 def_int $int9 = ~bank_tabforslot($int3);

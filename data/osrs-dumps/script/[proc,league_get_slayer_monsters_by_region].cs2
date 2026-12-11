@@ -1,0 +1,34 @@
+// 7754
+[proc,league_get_slayer_monsters_by_region](int $int0)(string)
+db_find(slayer_task:regions, $int0);
+def_dbrow $dbrow = db_findnext;
+def_int $int2 = -1;
+def_int $int3 = 0;
+def_string $string0 = "";
+def_string $string1 = null;
+def_int $int4 = -1;
+def_int $int5 = -1;
+def_int $int6 = -1;
+def_int $int7 = 1;
+while ($dbrow ! null) {
+    $int7 = 1;
+    $string1 = db_getfield($dbrow, slayer_task:name_uppercase, 0);
+    $int4 = max(db_getfield($dbrow, slayer_task:leagues_min_comlevel, 0), db_getfield($dbrow, slayer_task:min_comlevel, 0));
+    $int4 = max($int4, 3);
+    $int5 = db_getfield($dbrow, slayer_task:leagues_max_comlevel, 0);
+    if ($int0 ! 21) {
+        $int6 = calc(db_getfieldcount($dbrow, slayer_task:regions) - 1);
+        while ($int6 >= 0 & $int7 = 1) {
+            if (db_getfield($dbrow, slayer_task:regions, $int6) = 21) {
+                $int7 = 0;
+            }
+            $int6 = calc($int6 - 1);
+        }
+        $int6 = calc(db_getfieldcount($dbrow, slayer_task:regions) - 1);
+    }
+    if ($int7 = 1) {
+        $string0 = "<$string0>- <$string1> (<tostring($int4)> - <tostring($int5)>)<""><br>";
+    }
+    $dbrow = db_findnext;
+}
+return($string0);

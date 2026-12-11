@@ -8,5 +8,5 @@ $dbrow, $int2, $int3, $int4 = ~bingo_get_task_definition(~bingo_active_event, $i
 def_string $string = db_getfield($dbrow, action:action_name, 0);
 def_graphic $graphic = null;
 def_obj $obj = null;
-$graphic, $obj = ~script8243($dbrow);
+$graphic, $obj = ~action_get_display_graphic_or_object($dbrow);
 return($dbrow, $int2, $int3, $int4, $string, $graphic, $obj);

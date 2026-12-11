@@ -10,9 +10,9 @@ switch_int ($int2) {
                 %bank_currenttab = 0;
                 ~potionstore_button_init(bankmain:potionstore_button);
             }
-            ~script9593;
+            ~banktags_pseudo_inv_init;
         } else {
-            ~script9600;
+            ~banktags_pseudo_inv_close;
         }
     case 2 :
         if_runscript*(ifscript_477190317, bankmain:banktags_headers, $int1)(1, $int6, $int3, $int4, $int5);

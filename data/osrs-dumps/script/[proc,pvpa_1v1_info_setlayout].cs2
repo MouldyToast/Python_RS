@@ -122,7 +122,7 @@ if (cc_find($component0, 0) = true & .cc_find($component0, 1) = true) {
     $int48 = calc(%xpdrops_fake_2 + 6);
     cc_setposition($int48, %xpdrops_fake_3, ^setpos_abs_left, ^setpos_abs_top);
     .cc_setposition($int48, $int47, ^setpos_abs_left, ^setpos_abs_top);
-    ~script6350($component0, $component1, $component2, $int3, $int4, $int5, $int17, $int18, $component6, $component7, $component8, $component9, $component10);
+    ~pvpa_1v1_info_resetdraggers($component0, $component1, $component2, $int3, $int4, $int5, $int17, $int18, $component6, $component7, $component8, $component9, $component10);
 }
 if (cc_find($component0, 2) = true & .cc_find($component0, 3) = true) {
     cc_setsize(6, $int45, ^setsize_abs, ^setsize_abs);
@@ -130,19 +130,19 @@ if (cc_find($component0, 2) = true & .cc_find($component0, 3) = true) {
     $int48 = calc(%xpdrops_fake_3 + 6);
     cc_setposition(%xpdrops_fake_2, $int48, ^setpos_abs_left, ^setpos_abs_top);
     .cc_setposition($int46, $int48, ^setpos_abs_left, ^setpos_abs_top);
-    ~script6350($component0, $component1, $component2, $int3, $int4, $int5, $int17, $int18, $component6, $component7, $component8, $component9, $component10);
+    ~pvpa_1v1_info_resetdraggers($component0, $component1, $component2, $int3, $int4, $int5, $int17, $int18, $component6, $component7, $component8, $component9, $component10);
 }
 if (cc_find($component0, 4) = true & .cc_find($component0, 5) = true) {
     cc_setsize(6, 6, ^setsize_abs, ^setsize_abs);
     .cc_setsize(6, 6, ^setsize_abs, ^setsize_abs);
     cc_setposition(%xpdrops_fake_2, %xpdrops_fake_3, ^setpos_abs_left, ^setpos_abs_top);
     .cc_setposition($int46, %xpdrops_fake_3, ^setpos_abs_left, ^setpos_abs_top);
-    ~script6350($component0, $component1, $component2, $int3, $int4, $int5, $int17, $int18, $component6, $component7, $component8, $component9, $component10);
+    ~pvpa_1v1_info_resetdraggers($component0, $component1, $component2, $int3, $int4, $int5, $int17, $int18, $component6, $component7, $component8, $component9, $component10);
 }
 if (cc_find($component0, 6) = true & .cc_find($component0, 7) = true) {
     cc_setsize(6, 6, ^setsize_abs, ^setsize_abs);
     .cc_setsize(6, 6, ^setsize_abs, ^setsize_abs);
     cc_setposition(%xpdrops_fake_2, $int47, ^setpos_abs_left, ^setpos_abs_top);
     .cc_setposition($int46, $int47, ^setpos_abs_left, ^setpos_abs_top);
-    ~script6350($component0, $component1, $component2, $int3, $int4, $int5, $int17, $int18, $component6, $component7, $component8, $component9, $component10);
+    ~pvpa_1v1_info_resetdraggers($component0, $component1, $component2, $int3, $int4, $int5, $int17, $int18, $component6, $component7, $component8, $component9, $component10);
 }

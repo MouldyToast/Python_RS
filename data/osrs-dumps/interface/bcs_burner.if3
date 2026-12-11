@@ -278,8 +278,8 @@ ymode=abs_centre
 layer=sliders
 transmitop=1
 op1=Increase
-onmouseleave=script2809(bcs_burner:meter1_up_icon, "lotg_buttons,0")
-onmouserepeat=script2809(bcs_burner:meter1_up_icon, "lotg_buttons,2")
+onmouseleave=graphic_swapper_nomob(bcs_burner:meter1_up_icon, "lotg_buttons,0")
+onmouserepeat=graphic_swapper_nomob(bcs_burner:meter1_up_icon, "lotg_buttons,2")
 
 // 751:24
 [meter1_down]
@@ -293,8 +293,8 @@ ymode=abs_centre
 layer=sliders
 transmitop=1
 op1=Decrease
-onmouseleave=script2809(bcs_burner:meter1_down_icon, "lotg_buttons,1")
-onmouserepeat=script2809(bcs_burner:meter1_down_icon, "lotg_buttons,3")
+onmouseleave=graphic_swapper_nomob(bcs_burner:meter1_down_icon, "lotg_buttons,1")
+onmouserepeat=graphic_swapper_nomob(bcs_burner:meter1_down_icon, "lotg_buttons,3")
 
 // 751:25
 [meter2_up]
@@ -308,8 +308,8 @@ ymode=abs_centre
 layer=sliders
 transmitop=1
 op1=Increase
-onmouseleave=script2809(bcs_burner:meter2_up_icon, "lotg_buttons,0")
-onmouserepeat=script2809(bcs_burner:meter2_up_icon, "lotg_buttons,2")
+onmouseleave=graphic_swapper_nomob(bcs_burner:meter2_up_icon, "lotg_buttons,0")
+onmouserepeat=graphic_swapper_nomob(bcs_burner:meter2_up_icon, "lotg_buttons,2")
 
 // 751:26
 [meter2_down]
@@ -323,8 +323,8 @@ ymode=abs_centre
 layer=sliders
 transmitop=1
 op1=Decrease
-onmouseleave=script2809(bcs_burner:meter2_down_icon, "lotg_buttons,1")
-onmouserepeat=script2809(bcs_burner:meter2_down_icon, "lotg_buttons,3")
+onmouseleave=graphic_swapper_nomob(bcs_burner:meter2_down_icon, "lotg_buttons,1")
+onmouserepeat=graphic_swapper_nomob(bcs_burner:meter2_down_icon, "lotg_buttons,3")
 
 // 751:27
 [meter3_up]
@@ -338,8 +338,8 @@ ymode=abs_centre
 layer=sliders
 transmitop=1
 op1=Increase
-onmouseleave=script2809(bcs_burner:meter3_up_icon, "lotg_buttons,0")
-onmouserepeat=script2809(bcs_burner:meter3_up_icon, "lotg_buttons,2")
+onmouseleave=graphic_swapper_nomob(bcs_burner:meter3_up_icon, "lotg_buttons,0")
+onmouserepeat=graphic_swapper_nomob(bcs_burner:meter3_up_icon, "lotg_buttons,2")
 
 // 751:28
 [meter3_down]
@@ -353,8 +353,8 @@ ymode=abs_centre
 layer=sliders
 transmitop=1
 op1=Decrease
-onmouseleave=script2809(bcs_burner:meter3_down_icon, "lotg_buttons,1")
-onmouserepeat=script2809(bcs_burner:meter3_down_icon, "lotg_buttons,3")
+onmouseleave=graphic_swapper_nomob(bcs_burner:meter3_down_icon, "lotg_buttons,1")
+onmouserepeat=graphic_swapper_nomob(bcs_burner:meter3_down_icon, "lotg_buttons,3")
 
 // 751:29
 [result]

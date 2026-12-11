@@ -22,7 +22,7 @@ def_int $int15 = 0;
 def_int $int16 = 0;
 def_int $int17 = 0;
 def_component $component18 = if_getlayer($component5);
-~script8086($component18);
+~cc_deleteall_reset_next_id($component18);
 if (~orbs_show_sailing_wind = true) {
     $int7, $int8 = %sailing_sidepanel_boat_wind_charges, %sailing_sidepanel_boat_max_wind_charges;
     if ($int7 > 0) {

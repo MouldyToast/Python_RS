@@ -48,10 +48,10 @@ if ($dbrow8 ! null) {
     if (string_length($string2) > 0) {
         $int1 = ~helper_generic_add_text("...");
         if (cc_find(helper_generic:content, $int1) = true) {
-            cc_setoninvtransmit("script6483($int1, $dbrow0){inv, worn}");
+            cc_setoninvtransmit("cluehelper_infobox_update_outfit_bespoke_requirement($int1, $dbrow0){inv, worn}");
         }
     } else {
-        ~script6629($dbrow8);
+        ~cluehelper_infobox_outfit_checklist_display($dbrow8);
     }
 }
 if (~cluehelper_is_dig($dbrow0, $dbrow3) = 1) {

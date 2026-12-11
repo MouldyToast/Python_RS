@@ -1,3 +1,0 @@
-// 10301
-[clientscript,script10301](loc $loc, component $component)
-if_setlocmodel($loc, $component);

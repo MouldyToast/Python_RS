@@ -101,11 +101,11 @@ if ($component6 ! null) {
     if ($component6 = toa_partydetails:completions) {
         ~toa_partydetails_preference_init($component6, $string0, $int2, $int1);
     } else if ($component6 = toa_partydetails:invocations_open_rewards) {
-        ~script6731($component6, $string0, $component12, $string5, $int3, $int4, $int5, $int1);
+        ~raids_partymenus_open_rewards_button($component6, $string0, $component12, $string5, $int3, $int4, $int5, $int1);
     } else if ($component6 = toa_partydetails:invocations_presets) {
-        ~script350($component6, $string0, $component13, $string6, $int3, $int4, $int5, $int1);
+        ~raids_partymenus_open_presets_button($component6, $string0, $component13, $string6, $int3, $int4, $int5, $int1);
     } else {
-        ~script1558($component6, $string0, toa_partydetails:pausebuttons, enum_4792, -1);
+        ~raids_partymenus_initbutton($component6, $string0, toa_partydetails:pausebuttons, enum_4792, -1);
     }
     $int18 = calc($int18 + $int16 + $int14);
 }
@@ -119,11 +119,11 @@ if ($component7 ! null) {
     if ($component7 = toa_partydetails:completions) {
         ~toa_partydetails_preference_init($component7, $string1, $int2, $int1);
     } else if ($component7 = toa_partydetails:invocations_open_rewards) {
-        ~script6731($component7, $string1, $component12, $string5, $int3, $int4, $int5, $int1);
+        ~raids_partymenus_open_rewards_button($component7, $string1, $component12, $string5, $int3, $int4, $int5, $int1);
     } else if ($component7 = toa_partydetails:invocations_presets) {
-        ~script350($component7, $string1, $component13, $string6, $int3, $int4, $int5, $int1);
+        ~raids_partymenus_open_presets_button($component7, $string1, $component13, $string6, $int3, $int4, $int5, $int1);
     } else {
-        ~script1558($component7, $string1, toa_partydetails:pausebuttons, enum_4792, -1);
+        ~raids_partymenus_initbutton($component7, $string1, toa_partydetails:pausebuttons, enum_4792, -1);
     }
     $int18 = calc($int18 + $int16 + $int14);
 }
@@ -137,11 +137,11 @@ if ($component8 ! null) {
     if ($component8 = toa_partydetails:completions) {
         ~toa_partydetails_preference_init($component8, $string2, $int2, $int1);
     } else if ($component8 = toa_partydetails:invocations_open_rewards) {
-        ~script6731($component8, $string2, $component12, $string5, $int3, $int4, $int5, $int1);
+        ~raids_partymenus_open_rewards_button($component8, $string2, $component12, $string5, $int3, $int4, $int5, $int1);
     } else if ($component8 = toa_partydetails:invocations_presets) {
-        ~script350($component8, $string2, $component13, $string6, $int3, $int4, $int5, $int1);
+        ~raids_partymenus_open_presets_button($component8, $string2, $component13, $string6, $int3, $int4, $int5, $int1);
     } else {
-        ~script1558($component8, $string2, toa_partydetails:pausebuttons, enum_4792, -1);
+        ~raids_partymenus_initbutton($component8, $string2, toa_partydetails:pausebuttons, enum_4792, -1);
     }
     $int18 = calc($int18 + $int16 + $int14);
 }
@@ -155,11 +155,11 @@ if ($component9 ! null) {
     if ($component9 = toa_partydetails:completions) {
         ~toa_partydetails_preference_init($component9, $string3, $int2, $int1);
     } else if ($component9 = toa_partydetails:invocations_open_rewards) {
-        ~script6731($component9, $string3, $component12, $string5, $int3, $int4, $int5, $int1);
+        ~raids_partymenus_open_rewards_button($component9, $string3, $component12, $string5, $int3, $int4, $int5, $int1);
     } else if ($component9 = toa_partydetails:invocations_presets) {
-        ~script350($component9, $string3, $component13, $string6, $int3, $int4, $int5, $int1);
+        ~raids_partymenus_open_presets_button($component9, $string3, $component13, $string6, $int3, $int4, $int5, $int1);
     } else {
-        ~script1558($component9, $string3, toa_partydetails:pausebuttons, enum_4792, -1);
+        ~raids_partymenus_initbutton($component9, $string3, toa_partydetails:pausebuttons, enum_4792, -1);
     }
     $int18 = calc($int18 + $int16 + $int14);
 }

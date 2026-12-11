@@ -12,8 +12,8 @@ if ($obj ! null) {
             cc_settrans(150);
             cc_setonmouserepeat(null);
             cc_setonmouseleave(null);
-            cc_setontimer("script4897(calc(clientclock + 29), event_com, event_comsubid)");
-            .cc_setontimer("script4898(calc(clientclock + 31), $component0, event_comsubid, $component3)");
+            cc_setontimer("bankside_runepouch_loadout_afterselectingrune(calc(clientclock + 29), event_com, event_comsubid)");
+            .cc_setontimer("bankside_runepouch_loadout_closeafterselectingrune(calc(clientclock + 31), $component0, event_comsubid, $component3)");
             return;
         }
     } else {

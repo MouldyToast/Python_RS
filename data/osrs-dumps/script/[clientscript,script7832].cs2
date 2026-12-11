@@ -1,3 +1,0 @@
-// 7832
-[clientscript,script7832](int $int)
-%osm_hotkeys_dropdown = $int;

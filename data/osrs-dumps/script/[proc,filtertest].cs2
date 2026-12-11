@@ -154,7 +154,7 @@ switch_int ($chattype) {
             }
             return(true);
         }
-        if ($chattype = ^chattype_clanchat & ~script5501($string2) = true) {
+        if ($chattype = ^chattype_clanchat & ~gim_clansend_message($string2) = true) {
             if ($int1 < %group_chat_cleared_time) {
                 return(false);
             }

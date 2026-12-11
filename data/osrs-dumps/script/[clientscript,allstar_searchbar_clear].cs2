@@ -6,4 +6,4 @@ if (cc_find_param(allstar_tournament_sidepanel:searchbar, param_893, true) = tru
     cc_settext(%spectator_search_string);
     cc_setontimer(null);
 }
-~script9511;
+~allstar_sorting_player_list;

@@ -1,0 +1,9 @@
+// 6545
+[proc,cluehelper_get_server_npc_uid](int $int)(npc_uid)
+if ($int = 1) {
+    return(%cluehelper_npc_id);
+} else if ($int = 2) {
+    return(%cluehelper_npc_id2);
+} else {
+    return(%cluehelper_npc_id3);
+}

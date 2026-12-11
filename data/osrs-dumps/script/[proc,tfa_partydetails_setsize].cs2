@@ -8,6 +8,6 @@ def_int $int3 = if_getheight($component2);
 if ($int3 = $int1) {
     return;
 }
-def_int $int4 = ~script10052($component0);
+def_int $int4 = ~tfa_partydetails_determine_height($component0);
 if_setsize(484, $int4, ^setsize_abs, ^setsize_abs, $component0);
 if_setontimer("tfa_partydetails_checksize($component0, $int3)", $component0);

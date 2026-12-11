@@ -2,7 +2,7 @@
 [proc,settings_custom_check](int $int)(boolean)
 switch_int ($int) {
     case 53 :
-        if (~script3937 = false) {
+        if (~settings_deadside_custom_check = false) {
             return(false);
         }
     case default :

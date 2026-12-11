@@ -7,7 +7,7 @@ sound_synth(interface_select1, 1, 0);
 if (cc_find($component, $int2) = true) {
     cc_settrans($int5);
 }
-if_setontimer("script4244(calc(clientclock + 20), event_com, $int2, $int3, $int4, $int5)", $component);
+if_setontimer("clan_members_filter_resetfromop(calc(clientclock + 20), event_com, $int2, $int3, $int4, $int5)", $component);
 if_setonmouserepeat(null, $component);
 if_setonmouseleave(null, $component);
 if_setonop(null, $component);

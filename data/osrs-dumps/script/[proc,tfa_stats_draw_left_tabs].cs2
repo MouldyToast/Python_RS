@@ -1,6 +1,6 @@
 // 10106
 [proc,tfa_stats_draw_left_tabs]
-~script8086(tfa_stats:side_tabs_container);
+~cc_deleteall_reset_next_id(tfa_stats:side_tabs_container);
 if (%tfa_stats_tab ! 0) {
     return;
 }

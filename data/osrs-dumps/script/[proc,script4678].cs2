@@ -1,3 +1,0 @@
-// 4678
-[proc,script4678](int $int)(int)
-return(calc($int - %map_clock));

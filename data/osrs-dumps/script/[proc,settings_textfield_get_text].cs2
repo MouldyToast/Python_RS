@@ -2,9 +2,9 @@
 [proc,settings_textfield_get_text](int $int0, int $int1)(string)
 switch_int ($int0) {
     case 345 :
-        return(~script7202($int1));
+        return(~loottracker_ignorelist_items_to_single_string($int1));
     case 349 :
-        return(~script1793($int1));
+        return(~loottracker_ignorelist_sources_to_single_string($int1));
     case default :
         return(null);
 }

@@ -44,7 +44,7 @@ cc_settextalign(^settextalign_centre, ^settextalign_top, $int7);
 cc_settextshadow(true);
 cc_settext($string1);
 def_int $int12 = 0;
-$int12 = ~script5288($cancel_background, $int12, 0, 0, if_getwidth($cancel_background), if_getheight($cancel_background), struct_3712, 11965282);
+$int12 = ~rounded_panel_draw_border($cancel_background, $int12, 0, 0, if_getwidth($cancel_background), if_getheight($cancel_background), struct_3712, 11965282);
 cc_create($cancel_background, ^iftype_rectangle, $int12);
 $int12 = calc($int12 + 1);
 cc_setposition(0, 0, ^setpos_abs_left, ^setpos_abs_top);

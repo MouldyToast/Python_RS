@@ -35,7 +35,7 @@ if ($obj0 = soulreaper | $obj0 = soulreaper_axe_orn) {
 } else if ($obj0 = lithic_sceptre_charged) {
     $int14, $int15 = %lithic_sceptre_shatter_stacks, 14;
     if_settext("<$string0><tostring($int14)>/<tostring(14)>", $component4);
-} else if (~script10177($obj0) = true) {
+} else if (~is_rondache($obj0) = true) {
     $int14, $int15 = %rondache_charges, 20;
     if_settext("<$string0><tostring($int14)>/<tostring($int15)>", $component4);
 } else if (~league_relic_active(struct_4721) = 1 & $int14 < $int16 & stat(hitpoints) > 25) {
@@ -70,7 +70,7 @@ switch_obj ($obj0) {
     case lithic_sceptre_charged :
         $string1 = "<enum(obj, string, enum_1739, $obj0)> (<tostring($int14)> / <tostring(14)>)";
 }
-if (~script10177($obj0) = true) {
+if (~is_rondache($obj0) = true) {
     $string1 = "<enum(obj, string, enum_1739, $obj0)> (<tostring($int14)> / <tostring($int15)>)";
 }
 def_obj $obj19 = inv_getobj(worn, 13);
@@ -90,4 +90,4 @@ if (%option_satooltips = 0) {
 } else {
     if_setonmouserepeat(null, $component3);
 }
-~script7602;
+~combat_interface_review_mobile_info;

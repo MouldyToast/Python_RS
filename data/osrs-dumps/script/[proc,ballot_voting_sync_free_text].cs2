@@ -16,11 +16,11 @@ if_query(2, cc_getlayer, $int2);
 if_query_refine(param_2365, 400);
 if (if_query_next = true) {
     cc_settext($string);
-    ~script8450($int3, $int0, $int1, cc_getlayer, cc_getid);
+    ~ballot_inputfield_set_enabled($int3, $int0, $int1, cc_getlayer, cc_getid);
 }
 if_query(2, cc_getlayer, $int2);
 if_query_refine(param_2365, 202);
 if (if_query_next = true) {
     cc_setparam(param_2357, $int4);
-    ~script8420;
+    ~ballot_option_resync_cc;
 }

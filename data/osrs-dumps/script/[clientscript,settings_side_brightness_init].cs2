@@ -23,7 +23,7 @@ while ($int5 <= $int4) {
     cc_setfill(true);
     cc_setcolour(^white);
     cc_settrans(255);
-    cc_setonop("script439(15, $int5, $brightness_slider_bobble, $brightness_bobble_container, $int4, $tooltip)");
+    cc_setonop("settings_side_notch_no_icon_op(15, $int5, $brightness_slider_bobble, $brightness_bobble_container, $int4, $tooltip)");
     $int5 = calc($int5 + 1);
 }
-~script3941($int8, $brightness_slider_bobble, $brightness_bobble_container, $int4);
+~settings_side_bobble_set_pos($int8, $brightness_slider_bobble, $brightness_bobble_container, $int4);

@@ -68,8 +68,8 @@ layer=content
 graphic="miscgraphics,0"
 transmitop=6
 op6=Bank-all
-onmouseover=script4158(tfa_chests:bank_icon, 100)
-onmouseleave=script4158(tfa_chests:bank_icon, 0)
+onmouseover=settrans_nomob(tfa_chests:bank_icon, 100)
+onmouseleave=settrans_nomob(tfa_chests:bank_icon, 0)
 onop=opsound(event_op, 64)
 
 // 973:6
@@ -95,8 +95,8 @@ layer=content
 graphic="miscgraphics,0"
 transmitop=1
 op1=Take-all
-onmouseover=script4158(tfa_chests:inventory_icon, 100)
-onmouseleave=script4158(tfa_chests:inventory_icon, 0)
+onmouseover=settrans_nomob(tfa_chests:inventory_icon, 100)
+onmouseleave=settrans_nomob(tfa_chests:inventory_icon, 0)
 onop=opsound(event_op, 2)
 
 // 973:8
@@ -121,8 +121,8 @@ layer=content
 graphic="miscgraphics,0"
 transmitop=6
 op6=Discard-all
-onmouseover=script4158(tfa_chests:discard_icon, 100)
-onmouseleave=script4158(tfa_chests:discard_icon, 0)
+onmouseover=settrans_nomob(tfa_chests:discard_icon, 100)
+onmouseleave=settrans_nomob(tfa_chests:discard_icon, 0)
 onop=opsound(event_op, 2)
 
 // 973:10

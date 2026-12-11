@@ -12,4 +12,4 @@ while ($int1 < $int3) {
     }
     $int1 = calc($int1 + 1);
 }
-return($int2, ~script8252($int0));
+return($int2, ~bingo_get_grid_can_progress_points($int0));

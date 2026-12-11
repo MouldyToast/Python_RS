@@ -38,7 +38,7 @@ if (cc_find($component, $int5) = true) {
             cc_setonmouseover(null);
             cc_setonmouseleave(null);
         } else {
-            cc_setonmouseover("script5842(false, $component, $int5)");
+            cc_setonmouseover("cc_comp_sethide_nomob(false, $component, $int5)");
             cc_setonmouseleave("button_highlight_mouseleave_check($component, $int5)");
         }
     }

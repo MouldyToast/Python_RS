@@ -7,7 +7,7 @@ def_string $string = "Fortis Colosseum";
 ~steelborder($frame, $string, 0);
 %colosseum_reward_chest_2_tab = 0;
 def_component $tab_back = colosseum_reward_chest_2:tab_back;
-~script5288($tab_back, 0, 0, 0, if_getwidth($tab_back), if_getheight($tab_back), struct_3712, 7496785);
+~rounded_panel_draw_border($tab_back, 0, 0, 0, if_getwidth($tab_back), if_getheight($tab_back), struct_3712, 7496785);
 ~colosseum_reward_chest_2_tabs_draw;
 ~colosseum_reward_chest_2_summary_draw($int0, $int1);
 def_component $tab_content_1_mod_list_back = colosseum_reward_chest_2:tab_content_1_mod_list_back;

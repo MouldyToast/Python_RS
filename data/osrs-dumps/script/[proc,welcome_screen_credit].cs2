@@ -3,9 +3,9 @@
 def_string $string = "";
 def_int $int = 0;
 if (%account_credit > 1) {
-    $string = "<int_0=<tostring(%account_credit)>>You have <col=00ff00><int_0:spacer></col> days of membership left.";
+    $string = "<int_0=%account_credit>You have <col=00ff00><int_0:spacer></col> days of membership left.";
 } else if (%account_credit = 1) {
-    $string = "<int_0=<tostring(%account_credit)>>You have <col=00ff00><int_0:spacer></col> day of membership left.";
+    $string = "<int_0=%account_credit>You have <col=00ff00><int_0:spacer></col> day of membership left.";
 } else if (%playermember = 1) {
     $string = "You have no membership credit left.<br><br><col=ff9040>Subscribe to retain your membership status!</col>";
 } else if (%playermember = 0) {

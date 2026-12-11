@@ -23,4 +23,4 @@ while ($component ! null) {
     $int = calc($int + 1);
     $component = enum(int, component, enum_580, $int);
 }
-~rebuildpmbox(~script553);
+~rebuildpmbox(~chat_getlatestuid);

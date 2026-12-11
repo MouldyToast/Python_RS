@@ -2,9 +2,9 @@
 [clientscript,adventurepath_disable_path_message_op](component $component, int $int)
 sound_synth(interface_select1, 1, 0);
 if (%adventurepath_disable_path_message = 0) {
-    ~script3034($component, $int, 1);
+    ~adventurepaths_side_settings_transmit_set_icon($component, $int, 1);
     %adventurepath_disable_path_message = 1;
 } else {
-    ~script3034($component, $int, 0);
+    ~adventurepaths_side_settings_transmit_set_icon($component, $int, 0);
     %adventurepath_disable_path_message = 0;
 }

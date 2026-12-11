@@ -27,7 +27,7 @@ if (cc_find(trailblazer_areas:frame, $int4) = true) {
 ~league_areas_setup_events(11, $component13, $component24, $component27, $component28, $component29, $component30, $component31, $component32, $component33, $component34);
 ~league_areas_setup_events(20, $component14, $component25, $component27, $component28, $component29, $component30, $component31, $component32, $component33, $component34);
 ~league_areas_setup_events(21, $component15, $component26, $component27, $component28, $component29, $component30, $component31, $component32, $component33, $component34);
-def_struct $struct40 = ~script3682(0);
+def_struct $struct40 = ~league_tasks_progress_bar_target_selection(0);
 def_int $int41 = 0;
 def_string $string = "";
 def_int $int42 = 1;
@@ -51,7 +51,7 @@ if ($struct40 ! null) {
     if ($int41 = 0) {
         $int43 = ~league_force_region_choice($struct40);
         if ($int43 ! -1) {
-            $string = "<str_region_0=<~get_region_name($int43)>>You can now unlock <str_region_0>!";
+            $string = "<str_region_0=~get_region_name($int43)>You can now unlock <str_region_0>!";
         } else {
             $string = "You have a new area available for selection!";
         }

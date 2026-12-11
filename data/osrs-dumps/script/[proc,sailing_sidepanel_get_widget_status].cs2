@@ -41,7 +41,7 @@ def_int $int13 = 0;
 def_int $int14 = -1;
 switch_dbrow ($dbrow0) {
     case sailing_sidepanel_facility_sails :
-        if (~script9044 = true) {
+        if (~sailing_boat_facility_lockedin_sails_check = true) {
             $int4 = 0;
         }
         if ($int5 = 1 & $dbrow3 ! null) {
@@ -172,7 +172,7 @@ switch_dbrow ($dbrow0) {
             }
         } else if ($dbrow1 = sailing_sidepanel_facility_button_clear) {
             if ($int5 = 1 & $dbrow3 ! null) {
-                if (~script9053($int2) = 1) {
+                if (~sailing_boat_get_weapon_has_target($int2) = 1) {
                     $int4 = 0;
                 } else {
                     $int4 = 2;
@@ -181,7 +181,7 @@ switch_dbrow ($dbrow0) {
                 $int4 = 1;
             }
         } else if ($dbrow1 = sailing_sidepanel_facility_button_follow_target) {
-            switch_int (~script2582($int2)) {
+            switch_int (~sailing_boat_get_weapon_following_target($int2)) {
                 case 0 :
                     if ($int5 = 1 & $dbrow3 ! null) {
                         $int4 = 0;

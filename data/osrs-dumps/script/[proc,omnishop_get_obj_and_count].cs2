@@ -19,7 +19,7 @@ def_int $int10 = 0;
 def_inv $inv11 = db_getfield($dbrow0, omnishop_shop_data:omnishop_shop_inv, 0);
 if ($int3 = 1) {
     $obj6 = db_getfield($dbrow4, omnishop_stock_data:omnishop_stock_obj, 0);
-    if (~script4202($dbrow4) = true) {
+    if (~omnishop_alternate_criteria($dbrow4) = true) {
         $obj6 = db_getfield($dbrow4, omnishop_stock_data:omnishop_stock_alternateobj, 0);
     }
     if ($inv11 ! null) {

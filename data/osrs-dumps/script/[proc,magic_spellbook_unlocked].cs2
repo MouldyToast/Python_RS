@@ -1,18 +1,18 @@
 // 4131
 [proc,magic_spellbook_unlocked](obj $obj)(boolean)
-if (~script7627($obj) = 1) {
+if (~leagues_magic_requirement_override($obj) = 1) {
     return(true);
 }
-if (~script4510($obj) = false) {
+if (~magic_meets_membership_requirements($obj) = false) {
     return(false);
 }
-if (~script4128($obj) = false) {
+if (~magic_meets_quest_requirements($obj) = false) {
     return(false);
 }
-if (~script4129($obj) = false) {
+if (~magic_meets_achievement_requirements($obj) = false) {
     return(false);
 }
-if (~script5556($obj) = false) {
+if (~magic_meets_other_requirements($obj) = false) {
     return(false);
 }
 if ($obj = placeholder_caveorb4dot & (%bh_in_bh = 0 | ~target_world = false)) {

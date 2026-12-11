@@ -12,6 +12,6 @@ switch_int ($int) {
     case 5 :
         return(%sailing_boat_5_type);
     case default :
-        ~script2075("Getting boat type for invalid boat: <tostring($int)>.");
+        ~gs2_error("Getting boat type for invalid boat: <tostring($int)>.");
         return(-1);
 }

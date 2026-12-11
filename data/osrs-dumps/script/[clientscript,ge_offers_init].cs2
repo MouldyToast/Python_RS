@@ -16,5 +16,5 @@ if_setonvartransmit("ge_offers_reinit($setup, $setup_marketprice, $setup_confirm
 ~ge_offers_switchpanel($frame, $int14, $back, $index, $details, $setup, $tooltip);
 if_setonvartransmit("ge_offers_switchpanel($frame, $int14, $back, $index, $details, $setup, $tooltip){armourhitsound}", $universe);
 if_setonstocktransmit("ge_offers_switchpanel($frame, $int14, $back, $index, $details, $setup, $tooltip)", $universe);
-if_setonop("script805(event_op, -1, -1, $frame, $int14, $back, $index, $details, $setup, $tooltip)", $back);
+if_setonop("ge_offers_switchtopanel(event_op, -1, -1, $frame, $int14, $back, $index, $details, $setup, $tooltip)", $back);
 ~ge_offers_bigbutton($history, "History", 0);

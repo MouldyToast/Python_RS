@@ -3,19 +3,19 @@
 switch_int ($int1) {
     case 0 :
         if ($int0 = 1) {
-            ~script2489;
+            ~cr_module_ui_on_cr_resized;
         }
     case 1 :
         if ($int0 = 1) {
-            ~script8098($component);
+            ~bingo_floater_resized($component);
         }
     case 2 :
         if ($int0 = 1) {
-            ~script8365(-1);
+            ~ballot_reflow(-1);
         }
     case 3 :
         if ($int0 = 1) {
-            ~script3102;
+            ~talent_tree_resized;
         }
     case 4 :
         return(false);

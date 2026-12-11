@@ -104,7 +104,7 @@ width=349
 height=267
 xmode=abs_right
 layer=universe
-onload=script5286(event_com)
+onload=rounded_panel_draw_border(event_com)
 
 // 733:9
 [side_menu]

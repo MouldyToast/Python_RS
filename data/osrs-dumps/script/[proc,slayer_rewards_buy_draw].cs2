@@ -13,7 +13,7 @@ def_int $int17 = 0;
 def_int $int18 = 0;
 def_obj $obj = enum(int, namedobj, enum_840, $int18);
 def_int $int20 = 0;
-if (~script9449 = 1) {
+if (~league_slayer_unlock_relic_active = 1) {
     $int20 = 1;
 }
 while ($obj ! null) {

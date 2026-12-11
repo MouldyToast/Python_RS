@@ -3,7 +3,7 @@
 if (~league_world = false) {
     return;
 }
-def_dbrow $dbrow0 = ~league_filter_value_param;
+def_dbrow $dbrow0 = ~script9463;
 if ($dbrow0 = null) {
     return;
 }

@@ -5,7 +5,7 @@ def_graphic $graphic4 = ~get_region_shield_graphic($int);
 def_graphic $graphic5 = ~get_region_name_graphic($int);
 if_setgraphic($graphic4, $component1);
 if_setgraphic($graphic5, $component2);
-if (~script3681($int) = true) {
+if (~league_trailblazer_unlocked_area($int) = true) {
     if_setgraphic(~get_region_map_graphic($int), $component3);
 } else {
     if_setgraphic(null, $component3);

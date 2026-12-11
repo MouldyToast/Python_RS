@@ -8,7 +8,7 @@ def_int $int11 = ~sailing_boat_customisation_get_material_count(db_getrowtable($
 def_int $int12 = 0;
 def_int $int13 = 0;
 def_boolean $boolean14 = ~sailing_customisation_return_unlocked($dbrow5);
-def_boolean $boolean15 = ~script8835($dbrow5, $dbrow6);
+def_boolean $boolean15 = ~sailing_customisation_currently_built_override($dbrow5, $dbrow6);
 def_boolean $boolean16 = true;
 if ($boolean14 = false | $int11 <= 0) {
     $int8 = calc($int8 - (32 + 5) - 3);

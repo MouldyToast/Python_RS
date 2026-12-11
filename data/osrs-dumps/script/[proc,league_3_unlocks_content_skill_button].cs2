@@ -23,16 +23,16 @@ if ($int4 = 0) {
     $struct = struct_3920;
 }
 def_int $int17 = $int7;
-$int7 = ~script5288($component, $int7, $int10, $int11, $int8, $int9, $struct, struct_param($struct, param_1473));
+$int7 = ~rounded_panel_draw_border($component, $int7, $int10, $int11, $int8, $int9, $struct, struct_param($struct, param_1473));
 if ($int4 = 0) {
     cc_setop(1, "Select");
     cc_setopbase("<col=ff9040><$string></col>");
     if (~on_mobile = false) {
-        cc_setonmouseleave("script5841($component, $int17, $struct, struct_param($struct, param_1473))");
+        cc_setonmouseleave("rounded_panel_recolour_all($component, $int17, $struct, struct_param($struct, param_1473))");
         if ($int5 = 0) {
-            cc_setonmouseover("script5841($component, $int17, struct_3916, struct_param(struct_3916, param_1473))");
+            cc_setonmouseover("rounded_panel_recolour_all($component, $int17, struct_3916, struct_param(struct_3916, param_1473))");
         } else {
-            cc_setonmouseover("script5841($component, $int17, struct_3919, struct_param(struct_3919, param_1473))");
+            cc_setonmouseover("rounded_panel_recolour_all($component, $int17, struct_3919, struct_param(struct_3919, param_1473))");
         }
     }
 }

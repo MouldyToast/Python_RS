@@ -77,7 +77,7 @@ cc_settextalign(^settextalign_centre, ^settextalign_top, $int10);
 cc_settextshadow(true);
 cc_settext($string2);
 def_int $int18 = 0;
-$int18 = ~script5288($content_status_background, $int18, 0, 0, if_getwidth($content_status_background), if_getheight($content_status_background), struct_3712, 11965282);
+$int18 = ~rounded_panel_draw_border($content_status_background, $int18, 0, 0, if_getwidth($content_status_background), if_getheight($content_status_background), struct_3712, 11965282);
 cc_create($content_status_background, ^iftype_rectangle, $int18);
 $int18 = calc($int18 + 1);
 cc_setposition(0, 0, ^setpos_abs_left, ^setpos_abs_top);

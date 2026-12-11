@@ -29,7 +29,7 @@ while ($int7 < $int8) {
 if ($struct3 = null) {
     return;
 }
-~script4206(textfield_csv:clamp, textfield_csv:fader, textfield_csv:window, ^max_32bit_int, $component);
+~popupintoverlay_init(textfield_csv:clamp, textfield_csv:fader, textfield_csv:window, ^max_32bit_int, $component);
 ~steelborder(textfield_csv:frame, "Text Input - <struct_param($struct3, param_1086)>", 1);
 def_component $textfield_tab_content = textfield_csv:textfield_tab_content;
 def_int $int10 = 0;
@@ -68,6 +68,6 @@ cc_settext($string);
 cc_input_setfocus(true);
 cc_input_setcaret(string_length($string));
 ~stonebutton_init("<col=ff981f>Cancel</col>", textfield_csv:cancel, p12_full, 0);
-if_setonop("script4208(0, textfield_csv:clamp, textfield_csv:fader, textfield_csv:window, $component)", textfield_csv:cancel);
+if_setonop("popupintoverlay_selection(0, textfield_csv:clamp, textfield_csv:fader, textfield_csv:window, $component)", textfield_csv:cancel);
 ~stonebutton_init("<col=0dc10d>Save</col>", textfield_csv:submit, p12_full, 0);
 if_setonop("textfield_csv_modal_submit($component, $textfield_tab_content, $int19)", textfield_csv:submit);

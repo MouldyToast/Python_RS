@@ -11,7 +11,7 @@ def_stringarray $stringarray = array_create(string, $int3, -1);
 def_graphicarray $graphicarray = array_create(graphic, $int3, -1);
 def_objarray $objarray = array_create(obj, $int3, -1);
 while ($int4 < $int3) {
-    $graphic, $obj, $string = ~script8161($dbrow, $int4);
+    $graphic, $obj, $string = ~reward_selection_get_reward_display_overview($dbrow, $int4);
     $stringarray($int4) = $string;
     $graphicarray($int4) = $graphic;
     $objarray($int4) = $obj;

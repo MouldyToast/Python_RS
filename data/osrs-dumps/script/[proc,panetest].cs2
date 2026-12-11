@@ -33,7 +33,7 @@ switch_int (%chat_view) {
     case 5 :
         switch_int ($chattype) {
             case ^chattype_clanchat, ^chattype_clanguestchat, ^chattype_clanguestmessage, ^chattype_clancreationinvitation, ^chattype_chalreq_clanchat, 112 :
-                if (~script5501($string1) = false) {
+                if (~gim_clansend_message($string1) = false) {
                     return(true);
                 }
             case ^chattype_clanmessage :
@@ -52,7 +52,7 @@ switch_int (%chat_view) {
                 if (~is_group_iron = false) {
                     return(false);
                 }
-                if (~script5501($string1) = true) {
+                if (~gim_clansend_message($string1) = true) {
                     return(true);
                 }
                 if (~gim_notification_message($string1) = true) {

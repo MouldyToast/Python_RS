@@ -2,22 +2,22 @@
 [proc,settings_renderer_option_is_enabled](int $int)(boolean)
 switch_int ($int) {
     case 0 :
-        if (~script9748 = true) {
+        if (~settings_renderer_option_rt7_new_renderer_force_enabled = true) {
             return(false);
         }
         return(true);
     case 1 :
-        if (~script9748 = true) {
+        if (~settings_renderer_option_rt7_new_renderer_force_enabled = true) {
             return(true);
         }
-        if (~script424 = true) {
+        if (~settings_renderer_option_rt7_force_disabled = true) {
             return(false);
         }
         if (%settings_sd_beta_enabled = 1) {
             return(true);
         }
     case 2 :
-        if (~script424 = true) {
+        if (~settings_renderer_option_rt7_force_disabled = true) {
             return(false);
         }
         if (%settings_hd_beta_enabled = 1) {

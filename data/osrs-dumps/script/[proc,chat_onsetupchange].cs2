@@ -87,7 +87,7 @@ if (chat_getfilter_private ! %chat_filter_private) {
     ~chat_set_filter(3, %chat_filter_private);
 }
 ~redraw_chat_buttons;
-def_int $int7 = ~script553;
+def_int $int7 = ~chat_getlatestuid;
 ~rebuildchatbox($int7);
 ~rebuildpmbox($int7);
 ~chatdefault_setinputline;

@@ -47,14 +47,14 @@ $int1 = calc($int1 + 1);
 ~create_graphic($component, $int1, null, $int2, $int3, ^setpos_abs_left, ^setpos_abs_top, 32, 32, ^setsize_abs, ^setsize_abs, true);
 cc_settrans(128);
 if ($int6 = 1) {
-    cc_setontimer("script5796($component, $int1, 20, 0, 0)");
+    cc_setontimer("league_3_fragment_crackle($component, $int1, 20, 0, 0)");
 }
 $int1 = calc($int1 + 1);
 ~create_graphic($component, $int1, null, $int2, $int3, ^setpos_abs_left, ^setpos_abs_top, 32, 32, ^setsize_abs, ^setsize_abs, true);
 cc_settrans(128);
 cc_setvflip(true);
 if ($int6 = 1) {
-    cc_setontimer("script5796($component, $int1, 20, 0, 0)");
+    cc_setontimer("league_3_fragment_crackle($component, $int1, 20, 0, 0)");
 }
 $int1 = calc($int1 + 1);
 return($int1);

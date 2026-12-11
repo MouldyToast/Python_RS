@@ -14,4 +14,4 @@ switch_int ($int) {
     case default :
         rt7_setenabled(false);
 }
-~script7915;
+~renderer_watermark_display_update;

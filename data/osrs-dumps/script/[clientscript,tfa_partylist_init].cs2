@@ -31,7 +31,7 @@ cc_sethide(true);
 if_sethide(true, tfa_partylist:filter);
 cc_create(tfa_partylist:contents, ^iftype_rectangle, enum(component, int, enum_6059, tfa_partylist:filter));
 cc_sethide(true);
-~script1558(tfa_partylist:refresh, "Refresh", tfa_partylist:contents, enum_6059, -1);
+~raids_partymenus_initbutton(tfa_partylist:refresh, "Refresh", tfa_partylist:contents, enum_6059, -1);
 ~tfa_partylist_setpartybutton;
 ~tfa_partylist_setfilterbutton;
 if_setonvartransmit("tfa_partylist_setpartybutton{tfa_mycontroller}", tfa_partylist:myparty);

@@ -1,6 +1,6 @@
 // 5473
 [proc,add_overlaytimer_loc](loc $loc, int $int1, int $int2, int $int3, int $rgb, int $int5)
-if (~on_enhanced_any = false | ~script5476($int1, $int3) = false) {
+if (~on_enhanced_any = false | ~overlaytimer_is_player_eligible_loc($int1, $int3) = false) {
     return;
 }
 def_int $overlaytype = ^overlaytype_middle;

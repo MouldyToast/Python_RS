@@ -41,7 +41,7 @@ def_int $int25 = $int2;
 $int2 = calc($int2 + 1);
 def_string $string3 = "";
 if (struct_param($struct, param_1158) = true) {
-    $string3 = ~script2364($int22);
+    $string3 = ~settings_text_next_to_name($int22);
 }
 cc_create($component8, ^iftype_text, $int2);
 def_int $int26 = $int2;
@@ -129,7 +129,7 @@ if (struct_param($struct, param_1107) = false) {
         cc_setposition(calc($int33 + scale(calc($int36 * 2), calc(($int19 - 1) * 2), calc($int35 - 16))), $int32, ^setpos_abs_left, ^setpos_abs_top);
     }
 } else {
-    ~script3888($int22, $component7, calc($int3 - 1), $int35, $int32, $int33, $int34, $int19, $component8, $int26, $string0);
+    ~settings_slider_custom_initial_position($int22, $component7, calc($int3 - 1), $int35, $int32, $int33, $int34, $int19, $component8, $int26, $string0);
 }
 if ($boolean37 = true) {
     cc_setdraggable($component10, -1);

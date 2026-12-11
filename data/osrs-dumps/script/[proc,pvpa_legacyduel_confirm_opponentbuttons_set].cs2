@@ -14,7 +14,7 @@ if (testbit(%dueloptions, 3) = ^true) {
         ~pvpa_legacyduel_confirm_opponentbuttons_drawbutton(false, $graphic, 0, $component1);
         if_setonmouserepeat("pvpa_legacyduel_confirm_opponentbuttons_drawbutton(true, $graphic, 0, event_com)", $component1);
         if_setonmouseleave("pvpa_legacyduel_confirm_opponentbuttons_drawbutton(false, $graphic, 0, event_com)", $component1);
-        if_setonclick("script6182($component3, $component2, $component0, $component1, $component2, $component3, $component4)", $component1);
+        if_setonclick("pvpa_legacyduel_confirm_opponentbuttons_clickbutton($component3, $component2, $component0, $component1, $component2, $component3, $component4)", $component1);
     } else {
         if_sethide(true, $component2);
         if_sethide(false, $component3);
@@ -22,7 +22,7 @@ if (testbit(%dueloptions, 3) = ^true) {
         ~pvpa_legacyduel_confirm_opponentbuttons_drawbutton(false, $graphic, 0, $component0);
         if_setonmouserepeat("pvpa_legacyduel_confirm_opponentbuttons_drawbutton(true, $graphic, 0, event_com)", $component0);
         if_setonmouseleave("pvpa_legacyduel_confirm_opponentbuttons_drawbutton(false, $graphic, 0, event_com)", $component0);
-        if_setonclick("script6182($component2, $component3, $component0, $component1, $component2, $component3, $component4)", $component0);
+        if_setonclick("pvpa_legacyduel_confirm_opponentbuttons_clickbutton($component2, $component3, $component0, $component1, $component2, $component3, $component4)", $component0);
         ~pvpa_legacyduel_confirm_opponentbuttons_drawbutton(true, "side_icons,4", 0, $component1);
         if_setonmouserepeat(null, $component1);
         if_setonmouseleave(null, $component1);

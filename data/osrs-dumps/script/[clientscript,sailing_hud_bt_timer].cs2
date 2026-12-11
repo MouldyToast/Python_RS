@@ -9,5 +9,5 @@ def_int $int1 = calc($int0 / 50);
 if ($int1 > 3600) {
     if_settext("1h+", sailing_bt_hud:bt_current_time);
 } else {
-    if_settext(~script4159($int1, 1), sailing_bt_hud:bt_current_time);
+    if_settext(~time_convert_from_seconds($int1, 1), sailing_bt_hud:bt_current_time);
 }

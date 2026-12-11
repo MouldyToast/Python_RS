@@ -8,5 +8,5 @@ if (inv_total(inv, spade) > 0) {
 } else if (oc_category(%follower_obj) = category_2519 & map_members = true) {
     $int1 = 1;
 }
-def_string $string = ~script6625("A spade is required!", $int1);
+def_string $string = ~cluehelper_infobox_requirement_string_builder("A spade is required!", $int1);
 ~helper_generic_update_text($int0, $string);

@@ -7,8 +7,8 @@ if (%poll_pollrunning = 1) {
     if (%poll_playershouldvote = 1) {
         $string1 = "Vote Now";
         if_setcolour(~tob_hud_nameflasher, account:poll_button_text);
-        if_setonmouserepeat("script6379(1, event_com)", account:poll_button_text);
-        if_setonmouseleave("script6379(0, event_com)", account:poll_button_text);
+        if_setonmouserepeat("account_polls_textflasher_hover(1, event_com)", account:poll_button_text);
+        if_setonmouseleave("account_polls_textflasher_hover(0, event_com)", account:poll_button_text);
         if_setontimer("account_polls_textflasher_timer(0, event_com)", account:poll_button_text);
     } else {
         if_setcolour(0xf7f0df, account:poll_button_text);

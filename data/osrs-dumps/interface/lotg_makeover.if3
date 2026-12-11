@@ -148,9 +148,9 @@ layer=selection_list
 transmitop=1
 opbase=<col=ff9040>Goblin 1
 op1=Select
-onmouseleave=script5850(lotg_makeover:selection_1_text, 0xff981f)
+onmouseleave=text_colour_swapper_nomob(lotg_makeover:selection_1_text, 0xff981f)
 onop=lotg_goblin_radio_button(1)
-onmouserepeat=script5850(lotg_makeover:selection_1_text, ^white)
+onmouserepeat=text_colour_swapper_nomob(lotg_makeover:selection_1_text, ^white)
 
 // 739:13
 [selection_1_text]
@@ -187,9 +187,9 @@ layer=selection_list
 transmitop=1
 opbase=<col=ff9040>Goblin 2
 op1=Select
-onmouseleave=script5850(lotg_makeover:selection_2_text, 0xff981f)
+onmouseleave=text_colour_swapper_nomob(lotg_makeover:selection_2_text, 0xff981f)
 onop=lotg_goblin_radio_button(2)
-onmouserepeat=script5850(lotg_makeover:selection_2_text, ^white)
+onmouserepeat=text_colour_swapper_nomob(lotg_makeover:selection_2_text, ^white)
 
 // 739:16
 [selection_2_text]
@@ -226,9 +226,9 @@ layer=selection_list
 transmitop=1
 opbase=<col=ff9040>Goblin 3
 op1=Select
-onmouseleave=script5850(lotg_makeover:selection_3_text, 0xff981f)
+onmouseleave=text_colour_swapper_nomob(lotg_makeover:selection_3_text, 0xff981f)
 onop=lotg_goblin_radio_button(3)
-onmouserepeat=script5850(lotg_makeover:selection_3_text, ^white)
+onmouserepeat=text_colour_swapper_nomob(lotg_makeover:selection_3_text, ^white)
 
 // 739:19
 [selection_3_text]
@@ -265,9 +265,9 @@ layer=selection_list
 transmitop=1
 opbase=<col=ff9040>Goblin 4
 op1=Select
-onmouseleave=script5850(lotg_makeover:selection_4_text, 0xff981f)
+onmouseleave=text_colour_swapper_nomob(lotg_makeover:selection_4_text, 0xff981f)
 onop=lotg_goblin_radio_button(4)
-onmouserepeat=script5850(lotg_makeover:selection_4_text, ^white)
+onmouserepeat=text_colour_swapper_nomob(lotg_makeover:selection_4_text, ^white)
 
 // 739:22
 [selection_4_text]
@@ -304,9 +304,9 @@ layer=selection_list
 transmitop=1
 opbase=<col=ff9040>Goblin 5
 op1=Select
-onmouseleave=script5850(lotg_makeover:selection_5_text, 0xff981f)
+onmouseleave=text_colour_swapper_nomob(lotg_makeover:selection_5_text, 0xff981f)
 onop=lotg_goblin_radio_button(5)
-onmouserepeat=script5850(lotg_makeover:selection_5_text, ^white)
+onmouserepeat=text_colour_swapper_nomob(lotg_makeover:selection_5_text, ^white)
 
 // 739:25
 [selection_5_text]
@@ -343,9 +343,9 @@ layer=selection_list
 transmitop=1
 opbase=<col=ff9040>Goblin 6
 op1=Select
-onmouseleave=script5850(lotg_makeover:selection_6_text, 0xff981f)
+onmouseleave=text_colour_swapper_nomob(lotg_makeover:selection_6_text, 0xff981f)
 onop=lotg_goblin_radio_button(6)
-onmouserepeat=script5850(lotg_makeover:selection_6_text, ^white)
+onmouserepeat=text_colour_swapper_nomob(lotg_makeover:selection_6_text, ^white)
 
 // 739:28
 [selection_6_text]

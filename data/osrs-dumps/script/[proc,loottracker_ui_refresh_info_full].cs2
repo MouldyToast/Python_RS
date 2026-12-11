@@ -6,7 +6,7 @@ def_int $int2 = 0;
 def_int $int3 = -1;
 def_string $string = null;
 def_int $int4 = 0;
-~script7170;
+~loottracker_delete_all_info_component;
 ~loottracker_ui_ignore_list_load_items;
 ~loottracker_ui_ignore_list_load_sources;
 def_int $int5 = loottracker_sourcequery_new(0, ~min($int0, 10), 1);
@@ -17,7 +17,7 @@ while ($int2 < $int5) {
     $string = loottracker_sourcename($int3);
     $int4 = loottracker_sourcecount($string);
     if ($int4 ! 0) {
-        ~script4298($component, $string, $int3, $int4);
+        ~loottracker_ui_create_source_info_component($component, $string, $int3, $int4);
     }
     $int2 = calc($int2 + 1);
 }
@@ -28,6 +28,6 @@ while ($int2 < $int5) {
     $component = ~loottracker_get_drop_info_component($int2);
     $int6 = loottracker_sourcequery_get($int2);
     $string = loottracker_sourcedropname($int6);
-    ~script4452($component, $string, $int6);
+    ~loottracker_ui_create_drop_info_component($component, $string, $int6);
     $int2 = calc($int2 + 1);
 }

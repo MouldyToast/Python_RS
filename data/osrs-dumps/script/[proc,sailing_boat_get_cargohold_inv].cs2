@@ -12,6 +12,6 @@ switch_int ($int) {
     case 5 :
         return(sailing_boat_5_cargohold);
     case default :
-        ~script2075("Getting cargohold for invalid boat: <tostring($int)>.");
+        ~gs2_error("Getting cargohold for invalid boat: <tostring($int)>.");
         return(null);
 }

@@ -149,29 +149,29 @@ if ($int3 = 2) {
                 }
                 $int7 = calc($int7 - 1);
                 if (.cc_find($component9, $int7) = true) {
-                    $int15 = ~script6402(.cc_getx);
+                    $int15 = ~cr_ui_list_entry_description_pos_abs_to_rel(.cc_getx);
                     .cc_delete;
                 }
             }
         }
-        $int7, $int15, $int21, $int18 = ~script6409("+<tostring($int28)> more", ^white, $int21, 0, $boolean6, $int7, $int15, $int18, $int8, $component9);
+        $int7, $int15, $int21, $int18 = ~cr_ui_create_content_text_inline("+<tostring($int28)> more", ^white, $int21, 0, $boolean6, $int7, $int15, $int18, $int8, $component9);
     }
     if ($int27 > 0) {
         $int21 = calc($int21 + 1);
     }
     $int15 = 0;
 }
-$int7, $int15, $int21, $int18 = ~script6409(~cr_quests_get_reason_text($dbrow, $int5), ^white, $int21, 0, $boolean6, $int7, $int15, $int18, $int8, $component9);
+$int7, $int15, $int21, $int18 = ~cr_ui_create_content_text_inline(~cr_quests_get_reason_text($dbrow, $int5), ^white, $int21, 0, $boolean6, $int7, $int15, $int18, $int8, $component9);
 $int21 = calc($int21 + 1);
 $int15 = 0;
 if ($boolean6 = true) {
-    $int7, $int15, $int21, $int18 = ~script6409("<$string2>Location: <"</col>"><enum(int, string, enum_2096, db_getfield($dbrow, quest:location, 0))>", ^white, $int21, 0, $boolean6, $int7, $int15, $int18, $int8, $component9);
+    $int7, $int15, $int21, $int18 = ~cr_ui_create_content_text_inline("<$string2>Location: <"</col>"><enum(int, string, enum_2096, db_getfield($dbrow, quest:location, 0))>", ^white, $int21, 0, $boolean6, $int7, $int15, $int18, $int8, $component9);
     $int21 = calc($int21 + 1);
     $int15 = 0;
     if (%playermember = 0 & db_getfield($dbrow, quest:members, 0) = true) {
         $string0 = ~string_colour_to_tag(16776960, "col");
         $string0 = "<$string0>Requires membership</col>";
-        $int7, $int15, $int21, $int18 = ~script6409($string0, ^white, $int21, 0, $boolean6, $int7, $int15, $int18, $int8, $component9);
+        $int7, $int15, $int21, $int18 = ~cr_ui_create_content_text_inline($string0, ^white, $int21, 0, $boolean6, $int7, $int15, $int18, $int8, $component9);
         $int21 = calc($int21 + 1);
         $int15 = 0;
     }
@@ -192,7 +192,7 @@ if (cc_find($component9, $int32) = true) {
 if (cc_find($component10, $int33) = true) {
     if ($boolean6 = true) {
         cc_sethide(false);
-        cc_setop(1, "<str_quest_name_0=<~get_quest_name($dbrow)>>View journal <col=ff981f><str_quest_name_0></col>");
+        cc_setop(1, "<str_quest_name_0=~get_quest_name($dbrow)>View journal <col=ff981f><str_quest_name_0></col>");
         cc_setonop("cr_quests_ui_journal_button_click($dbrow, cc_getid, $component10)");
     } else {
         cc_sethide(true);

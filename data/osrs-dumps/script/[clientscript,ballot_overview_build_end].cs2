@@ -1,7 +1,7 @@
 // 8333
 [clientscript,ballot_overview_build_end]
 if (if_find(ballot:overview_contents) = true) {
-    if_setscrollsize(0, ~script8367(ballot:overview_contents), ballot:overview_scrolling);
+    if_setscrollsize(0, ~ballot_layout_all_blocks(ballot:overview_contents), ballot:overview_scrolling);
     if_setscrollpos(0, 0, ballot:overview_scrolling);
 }
 ~scrollbar_default(ballot:overview_scrollbar, ballot:overview_scrolling);

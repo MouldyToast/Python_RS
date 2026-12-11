@@ -8,7 +8,7 @@ switch_int ($int0) {
     case 2 :
         $int3 = ~v2_stone_button_out_filled($component);
     case default :
-        $int3 = ~script6387($component);
+        $int3 = ~v2_stone_button_filled_rel($component);
 }
 def_int $int5 = 32;
 def_int $int6 = 21;

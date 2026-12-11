@@ -1,8 +1,8 @@
 // 4049
 [clientscript,tackle_box_init](component $universe, component $fill, component $empty, component $items, component $scrollbar, component $1, component $5, component $x, component $all)
-~script4064($fill, "bankbuttons,0", 0);
+~tackle_box_1offbutton_draw($fill, "bankbuttons,0", 0);
 if_setop(1, "Fill", $fill);
-~script4064($empty, "bankbuttons,4", 0);
+~tackle_box_1offbutton_draw($empty, "bankbuttons,4", 0);
 if_setop(1, "Empty", $empty);
 cc_deleteall($items);
 cc_deleteall($scrollbar);

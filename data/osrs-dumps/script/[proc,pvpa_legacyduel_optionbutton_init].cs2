@@ -10,7 +10,7 @@ cc_setposition(0, 0, ^setpos_abs_right, ^setpos_abs_centre);
 cc_setfill(true);
 cc_setcolour(^white);
 def_boolean $boolean = ~on_mobile;
-~script6171($component, $string1, pvp_arena_legacyduel_options:tooltip, $boolean);
+~pvpa_legacyduel_optionbutton_sethovereffects($component, $string1, pvp_arena_legacyduel_options:tooltip, $boolean);
 if ($int = 13 & map_members = false) {
     $string0 = "<col=999999><$string0></col>";
 } else {

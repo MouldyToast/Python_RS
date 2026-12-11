@@ -51,6 +51,6 @@ switch_struct ($struct) {
         $intarray(2) = 4000;
         $intarray(1) = 2000;
     case default :
-        ~script2075("Inavlid league or missing plugin.");
+        ~gs2_error("Inavlid league or missing plugin.");
 }
 return($intarray);

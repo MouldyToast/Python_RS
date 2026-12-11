@@ -21,7 +21,7 @@ if_setonvartransmit("bank_depositbox_update($inventory, $item_background){if1, i
 ~fossil_driftnet_bottombutton_init($deposit_worn, 0, "Deposit worn items", "bankbuttons,1", "", null, null, null, null, null, null, null);
 ~fossil_driftnet_bottombutton_init($deposit_lootingbag, 0, "Empty containers", "bankbuttons,3", "", null, null, null, null, null, null, null);
 ~deposit_boxhidedepositworn;
-~script6478($lock_menu, 0);
+~bank_depositbox_lock_menubutton($lock_menu, 0);
 if_setop(1, "Deposit Lock Settings", $lock_menu);
 ~bank_side_locks_extratoggleop(2, $lock_menu);
 if_setonvartransmit("bank_side_locks_extratoggleop(2, event_com){bank_locked_slots}", $lock_menu);

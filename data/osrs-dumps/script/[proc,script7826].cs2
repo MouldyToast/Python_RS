@@ -1,4 +1,0 @@
-// 7826
-[proc,script7826]
-%settings_mobile_show_filter_stones_enabled = calc(1 - %settings_mobile_show_filter_stones_enabled);
-~chat_onsetupchange;

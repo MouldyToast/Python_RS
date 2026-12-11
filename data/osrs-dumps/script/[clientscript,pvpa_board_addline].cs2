@@ -174,8 +174,8 @@ if ($int0 >= calc(47 - 1)) {
         cc_settextfont(p12_full);
         cc_settextalign(^settextalign_centre, ^settextalign_centre, 0);
         cc_settextshadow(true);
-        ~script6225;
-        cc_setonvartransmit("script6224(event_com, event_comsubid){pvpa_recruitment_filter}");
+        ~pvpa_board_nogroupsmessage;
+        cc_setonvartransmit("pvpa_board_nogroupsmessage(event_com, event_comsubid){pvpa_recruitment_filter}");
     }
     $int0 = 0;
     while ($int0 <= 1) {

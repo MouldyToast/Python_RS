@@ -72,20 +72,20 @@ if (struct_param($struct, param_1868) = true & $boolean7 = true) {
 if (struct_param($struct, param_622) = true & $boolean8 = true) {
     $boolean1 = true;
 }
-if (struct_param($struct, param_1820) = true & ~script7043 ! 0) {
+if (struct_param($struct, param_1820) = true & ~savegame_type ! 0) {
     $boolean1 = true;
 }
 if (struct_param($struct, param_1995) = true & %tutorial < 1000 & %tutorial_2 < 1000) {
     $boolean1 = true;
 }
 if ($boolean3 = true) {
-    if (struct_param($struct, param_2640) = true & ~script9753 = true) {
+    if (struct_param($struct, param_2640) = true & ~settings_renderer_option_is_current_rt7 = true) {
         $boolean1 = true;
     }
-    if (struct_param($struct, param_2638) = true & ~script9753 = false) {
+    if (struct_param($struct, param_2638) = true & ~settings_renderer_option_is_current_rt7 = false) {
         $boolean1 = true;
     }
-    if (struct_param($struct, param_2639) = true & (~script9753 = false | ~settings_renderer_option_get_current ! 2)) {
+    if (struct_param($struct, param_2639) = true & (~settings_renderer_option_is_current_rt7 = false | ~settings_renderer_option_get_current ! 2)) {
         $boolean1 = true;
     }
 }

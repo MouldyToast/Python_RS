@@ -202,7 +202,7 @@ if ($int2 = -1) {
 } else if ($obj21 ! null) {
     if ($boolean4 = false) {
         if ($dbrow24 ! null & db_getfield($dbrow24, omnishop_stock_data:omnishop_stock_description_dynamic, 0) ! null) {
-            $string0 = ~script9103(db_getfield($dbrow24, omnishop_stock_data:omnishop_stock_description_dynamic, 0));
+            $string0 = ~omnishiop_dynamic_description(db_getfield($dbrow24, omnishop_stock_data:omnishop_stock_description_dynamic, 0));
         } else if (oc_param($obj21, param_1785) = true) {
             $string0 = "";
             cc_create($info, ^iftype_layer, $int17);

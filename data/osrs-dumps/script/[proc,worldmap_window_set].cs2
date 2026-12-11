@@ -23,7 +23,7 @@ if (cc_find($component0, 0) = true & .cc_find($component0, 1) = true) {
     $int9 = calc(%worldmap_x + 6);
     cc_setposition($int9, %worldmap_y, ^setpos_abs_left, ^setpos_abs_top);
     .cc_setposition($int9, $int8, ^setpos_abs_left, ^setpos_abs_bottom);
-    ~script1746($component0, $component1, $component2, $component3, $int4);
+    ~worldmap_window_resetdraggers($component0, $component1, $component2, $component3, $int4);
 }
 if (cc_find($component0, 2) = true & .cc_find($component0, 3) = true) {
     cc_setsize(6, $int6, ^setsize_abs, ^setsize_minus);
@@ -31,19 +31,19 @@ if (cc_find($component0, 2) = true & .cc_find($component0, 3) = true) {
     $int9 = calc(%worldmap_y + 6);
     cc_setposition(%worldmap_x, $int9, ^setpos_abs_left, ^setpos_abs_top);
     .cc_setposition($int7, $int9, ^setpos_abs_right, ^setpos_abs_top);
-    ~script1746($component0, $component1, $component2, $component3, $int4);
+    ~worldmap_window_resetdraggers($component0, $component1, $component2, $component3, $int4);
 }
 if (cc_find($component0, 4) = true & .cc_find($component0, 5) = true) {
     cc_setsize(6, 6, ^setsize_abs, ^setsize_abs);
     .cc_setsize(6, 6, ^setsize_abs, ^setsize_abs);
     cc_setposition(%worldmap_x, %worldmap_y, ^setpos_abs_left, ^setpos_abs_top);
     .cc_setposition($int7, %worldmap_y, ^setpos_abs_right, ^setpos_abs_top);
-    ~script1746($component0, $component1, $component2, $component3, $int4);
+    ~worldmap_window_resetdraggers($component0, $component1, $component2, $component3, $int4);
 }
 if (cc_find($component0, 6) = true & .cc_find($component0, 7) = true) {
     cc_setsize(6, 6, ^setsize_abs, ^setsize_abs);
     .cc_setsize(6, 6, ^setsize_abs, ^setsize_abs);
     cc_setposition(%worldmap_x, $int8, ^setpos_abs_left, ^setpos_abs_bottom);
     .cc_setposition($int7, $int8, ^setpos_abs_right, ^setpos_abs_bottom);
-    ~script1746($component0, $component1, $component2, $component3, $int4);
+    ~worldmap_window_resetdraggers($component0, $component1, $component2, $component3, $int4);
 }

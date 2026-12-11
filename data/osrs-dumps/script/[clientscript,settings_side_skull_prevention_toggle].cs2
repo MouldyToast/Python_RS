@@ -23,5 +23,5 @@ if (%skull_prevent_enabled = 1) {
 }
 if_setonmouseleave("settings_side_skull_prevention_unlock_leave($skull_prevention, $tooltip)", $skull_prevention);
 if_setonmouserepeat("settings_side_skull_prevention_unlock_repeat($skull_prevention, $tooltip)", $skull_prevention);
-if_setonop("script5526($skull_prevention, %skull_prevent_enabled, $tooltip)", $skull_prevention);
-if_setonvartransmit("script5527($skull_prevention, $tooltip){settings_varp_3}", $skull_prevention);
+if_setonop("settings_side_skull_prevention_message_toggle_op($skull_prevention, %skull_prevent_enabled, $tooltip)", $skull_prevention);
+if_setonvartransmit("settings_side_skull_prevention_message_toggle_transmit($skull_prevention, $tooltip){settings_varp_3}", $skull_prevention);

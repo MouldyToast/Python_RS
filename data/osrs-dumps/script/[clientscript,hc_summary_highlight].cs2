@@ -12,4 +12,4 @@ if (%hc_primary_highlight ! 0) {
 if (%hc_secondary_highlight ! 0) {
     cc_deleteall(hc_summary:secondary_content);
 }
-~script10286(%hc_primary_highlight, %hc_secondary_highlight);
+~hc_summary_fill_highlight_slot(%hc_primary_highlight, %hc_secondary_highlight);

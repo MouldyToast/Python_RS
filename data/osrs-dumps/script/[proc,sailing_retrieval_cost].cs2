@@ -8,5 +8,5 @@ if ($boolean2 = true) {
 if ($boolean3 = true) {
     $int5 = calc($int5 + $int4);
 }
-$int5 = calc($int5 + scale(~script7333($dbrow, ~sailing_boat_get_hull($int1, $dbrow)), 100, $int4));
+$int5 = calc($int5 + scale(~sailing_get_hull_cost_from_index($dbrow, ~sailing_boat_get_hull($int1, $dbrow)), 100, $int4));
 return($int5);

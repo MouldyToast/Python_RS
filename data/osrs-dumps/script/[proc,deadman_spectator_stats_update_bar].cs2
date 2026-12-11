@@ -6,7 +6,7 @@ def_int $int11 = 0;
 def_int $int12 = 6;
 $component9, $component3, $component4 = ~deadman_spectator_stats_get_bar_components($enum, $component3, $component4);
 if ($component9 ! null) {
-    $int10, $int11 = ~script478($int0, $int1, calc(if_getwidth($component9) - $int12));
+    $int10, $int11 = ~deadman_spectator_stats_get_bar_section_widths($int0, $int1, calc(if_getwidth($component9) - $int12));
     if_setsize($int10, $int12, ^setsize_abs, ^setsize_minus, $component3);
     if_setsize($int11, $int12, ^setsize_abs, ^setsize_minus, $component4);
     if ($int8 = 1 & $int7 = 1) {

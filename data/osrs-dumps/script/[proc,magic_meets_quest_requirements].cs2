@@ -1,0 +1,18 @@
+// 4128
+[proc,magic_meets_quest_requirements](obj $obj)(boolean)
+def_dbrow $dbrow = oc_param($obj, param_1189);
+if ($dbrow ! null) {
+    if (oc_param($obj, param_1228) = true & %br_ingame = 1) {
+        return(true);
+    }
+    if (%pvptut_active_tutorial ! null & ~instance_check(coord) = true) {
+        return(true);
+    }
+    if (~league_relic_active(struct_1132) = 1) {
+        return(true);
+    }
+    if (~quest_is_complete($dbrow) = false) {
+        return(false);
+    }
+}
+return(true);

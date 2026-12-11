@@ -9,7 +9,7 @@ def_obj $obj6 = null;
 def_string $string0 = "";
 def_string $string1 = "";
 def_int $int7 = 0;
-$string0, $obj6, $int5 = ~script4102;
+$string0, $obj6, $int5 = ~collection_display_custom_result;
 if ($int5 ! -1 | compare($string0, "") ! 0) {
     return;
 }

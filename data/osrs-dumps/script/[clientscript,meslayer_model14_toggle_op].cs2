@@ -1,0 +1,15 @@
+// 3400
+[clientscript,meslayer_model14_toggle_op]
+%disable_last_searched = calc(1 - %disable_last_searched);
+~meslayer_enter;
+def_graphic $graphic = "checkbox,1";
+def_int $int = 10;
+if (%disable_last_searched = 0) {
+    $graphic = "checkbox,2";
+}
+if (cc_find(chatbox:mes_layer_toggle, 1) = true) {
+    cc_setgraphic($graphic);
+}
+if_setonmouserepeat("meslayer_model14_toggle_over", chatbox:mes_layer_toggle);
+if_setonmouseleave("meslayer_model14_toggle_leave", chatbox:mes_layer_toggle);
+if_setonvartransmit("meslayer_model14_toggle_transmit(%disable_last_searched){score_gnomeball_game}", chatbox:mes_layer_toggle);

@@ -19,7 +19,7 @@ while ($int5 < $int6) {
     cc_create($component0, ^iftype_graphic, $int4);
     cc_setsize(14, 65, ^setsize_abs, ^setsize_abs);
     cc_setposition(calc(28 + $int5 * 14), 0, ^setpos_abs_left, ^setpos_abs_centre);
-    cc_setgraphic(~script1812(calc($int5 % 5)));
+    cc_setgraphic(~sliding_cipher_segment_graphic(calc($int5 % 5)));
     $int4 = calc($int4 + 1);
     cc_create($component0, ^iftype_text, $int4);
     cc_setsize(13, 15, ^setsize_abs, ^setsize_abs);
@@ -37,7 +37,7 @@ while ($int5 < $int6) {
     cc_setcolour(0xfdfdfd);
     cc_settextshadow(true);
     cc_settextalign(^settextalign_centre, ^settextalign_centre, 0);
-    cc_settext(enum(int, string, $enum3, ~script1813($int5, %sliding_cipher_client_value, $int6)));
+    cc_settext(enum(int, string, $enum3, ~sliding_cipher_segment_value($int5, %sliding_cipher_client_value, $int6)));
     $int4 = calc($int4 + 1);
     $int5 = calc($int5 + 1);
 }

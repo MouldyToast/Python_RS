@@ -86,7 +86,7 @@ heightmode=minus
 xmode=abs_centre
 ymode=abs_centre
 layer=tutorial_holder
-onload=script5286(event_com)
+onload=rounded_panel_draw_border(event_com)
 
 // 926:10
 [tutorial_content]

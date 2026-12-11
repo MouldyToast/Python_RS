@@ -33,7 +33,7 @@ if ($int9 ! -1) {
         $graphic8 = struct_param($struct10, param_881);
     }
 } else if (struct_param($struct7, param_2047) = true) {
-    $struct10 = ~league_relic_buff_get_other_relic($enum4, ~script7696);
+    $struct10 = ~league_relic_buff_get_other_relic($enum4, ~league_relic_repicked_tier);
     if ($struct10 ! null) {
         $graphic8 = struct_param($struct10, param_881);
     }

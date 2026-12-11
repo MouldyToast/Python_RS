@@ -1575,7 +1575,7 @@ ymode=abs_centre
 layer=menu_container
 transmitop=1
 op1=*
-onload=script1428(event_com, bankmain:sideops_toggle, bankmain:depositworn_toggle, bankmain:depositinv_toggle, bankmain:banktut_toggle)
+onload=bankmenu_littletoggles_init(event_com, bankmain:sideops_toggle, bankmain:depositworn_toggle, bankmain:depositinv_toggle, bankmain:banktut_toggle)
 
 // 12:131
 [banktut_toggle]

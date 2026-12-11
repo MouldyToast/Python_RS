@@ -2,5 +2,5 @@
 [clientscript,giants_foundry_hud_rescale]
 ~giants_foundry_hud_rescale;
 ~giants_foundry_hud_setup_temperature_sections;
-~script6117;
+~giants_foundry_hud_render_completion_sections;
 ~giants_foundry_hud_update_pointers;

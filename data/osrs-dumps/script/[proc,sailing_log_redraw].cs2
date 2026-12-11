@@ -1,6 +1,6 @@
 // 8664
 [proc,sailing_log_redraw]
-~script8665(sailing_log:infinity, sailing_log:universe, sailing_log:resize_preview);
+~sailing_log_setup_drag_handles(sailing_log:infinity, sailing_log:universe, sailing_log:resize_preview);
 ~script8666;
 ~sailing_menu_button;
 ~sailing_log_create_dropdown;

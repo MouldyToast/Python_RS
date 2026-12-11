@@ -4,4 +4,4 @@ def_string $string = "Make party";
 if (%raids_party_groupholder ! -1) {
     $string = "<col=ffff00>My party</col>";
 }
-~script1558(raids_lobby_partylist:myparty, $string, raids_lobby_partylist:contents, enum_1538, -1);
+~raids_partymenus_initbutton(raids_lobby_partylist:myparty, $string, raids_lobby_partylist:contents, enum_1538, -1);

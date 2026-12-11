@@ -1,7 +1,7 @@
 // 7221
 [proc,ground_items_add_to_vector](stringvector $stringvector, string $string, int $int)
 if (stringvector_size($stringvector) > 500) {
-    ~script7219(0, $stringvector);
+    ~ground_items_reached_vector_cap(0, $stringvector);
     return;
 }
 stringvector_addunique($stringvector, $string, false);

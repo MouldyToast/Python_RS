@@ -21,7 +21,7 @@ def_int $int15 = calc($int12 * $int13);
 cc_deleteall($component5);
 ~thinbox($component5, 0);
 if_setsize(if_getwidth($component2), 0, ^setsize_abs, ^setsize_abs, $component5);
-~script4831;
+~ca_task_filter_shutdropdowns;
 if_sethide(false, $component1);
 def_int $int16 = 0;
 .cc_create($component1, ^iftype_rectangle, $int16);

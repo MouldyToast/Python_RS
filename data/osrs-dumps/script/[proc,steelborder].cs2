@@ -21,7 +21,7 @@ if (testbit($int1, 4) = ^true) {
     }
 }
 cc_deleteall($component);
-~script191($component);
+~if_reset_next_id($component);
 ~create_graphic($component, 0, tradebacking, 0, 0, ^setpos_abs_centre, ^setpos_abs_centre, 2, 2, ^setsize_minus, ^setsize_minus, true);
 if (testbit($int1, 3) = ^true) {
     cc_settrans(120);

@@ -12,5 +12,5 @@ if ($int1 = 1) {
 }
 ~hc_summary_primary;
 ~hc_summary_secondary;
-~script10286(%hc_primary_highlight, %hc_secondary_highlight);
+~hc_summary_fill_highlight_slot(%hc_primary_highlight, %hc_secondary_highlight);
 ~hc_summary_model;

@@ -45,5 +45,5 @@ if (~rental_world = true & cc_find(tfa_stats:all_stats_tables, ~cc_table_find_ce
         cc_setopbase(db_getfield($dbrow1, tfa_stats_row:title, 0));
     }
     cc_setop(1, "DEBUG: Set values");
-    cc_setonop("script10126($dbrow0, $dbrow1, $int2)");
+    cc_setonop("debug_tfa_stats_all_set_values($dbrow0, $dbrow1, $int2)");
 }

@@ -43,8 +43,8 @@ def_string $string1 = "";
 if ($int6 > 0) {
     $string1 = " (<tostring($int6)>)";
 }
-~script10063(tfa_partydetails:members_tab, $int7, "Members", $string0, tfa_partydetails:pausebuttons, enum_6057, -1);
-~script10063(tfa_partydetails:applicants_tab, $int8, "Applicants", $string1, tfa_partydetails:pausebuttons, enum_6057, -1);
+~tfa_partymenus_inittab(tfa_partydetails:members_tab, $int7, "Members", $string0, tfa_partydetails:pausebuttons, enum_6057, -1);
+~tfa_partymenus_inittab(tfa_partydetails:applicants_tab, $int8, "Applicants", $string1, tfa_partydetails:pausebuttons, enum_6057, -1);
 ~tfa_partydetails_preference_init(tfa_partydetails:preferred_size, "Set", "Preferred Size", $int3, $int0, 0);
 ~tfa_partydetails_preference_init(tfa_partydetails:preferred_completions, "Set", "Preferred Completions", $int1, $int0, 0);
 ~tfa_partydetails_preference_init(tfa_partydetails:preferred_mode, "Set", "Mode", $int2, $int0, 1);

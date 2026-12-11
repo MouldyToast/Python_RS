@@ -34,7 +34,7 @@ switch_dbtable (db_getrowtable($dbrow0)) {
         $dbrow9, $string = db_getfield($dbrow0, sailing_boat_hull_ornament:customisation_loc_values, 0), db_getfield($dbrow0, sailing_boat_hull_ornament:name, 0);
 }
 if ($dbrow1 = null | $dbrow9 = null) {
-    ~script2075("Customisation facility (<$string>) was not given any loc angles.");
+    ~gs2_error("Customisation facility (<$string>) was not given any loc angles.");
     return($int3, $int4, $int5, $int6, $int7, $int8);
 }
 def_int $int10 = db_getfield($dbrow1, sailing_boat:type_id, 0);

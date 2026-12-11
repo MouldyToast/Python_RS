@@ -11,7 +11,7 @@ def_int $int11 = 0;
 def_component $component12 = null;
 def_int $int13 = 0;
 def_obj $obj = null;
-~script3154($component1, $component2, $component3, $component4, $component5, $component6, $component7, $component8, $string0, $string1);
+~prayer_bottombuttons_set($component1, $component2, $component3, $component4, $component5, $component6, $component7, $component8, $string0, $string1);
 while ($int13 < enum_getoutputcount($enum)) {
     $obj = ~prayer_alternate(enum(int, obj, $enum, $int13));
     $component12 = oc_param($obj, param_1751);

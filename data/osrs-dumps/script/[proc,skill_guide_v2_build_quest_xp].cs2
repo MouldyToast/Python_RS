@@ -30,6 +30,6 @@ array_reverse($dbrowarray);
 def_int $int6 = 0;
 def_int $int7 = array_size($dbrowarray);
 while ($int6 < $int7) {
-    ~script9195($component, $stat, $dbrowarray($int6), $intarray($int6), $int6);
+    ~skill_guide_v2_create_quest_xp_entry($component, $stat, $dbrowarray($int6), $intarray($int6), $int6);
     $int6 = calc($int6 + 1);
 }

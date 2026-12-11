@@ -1,3 +1,0 @@
-// 6775
-[clientscript,script6775](int $deviceoption)
-mes("Deviceoption <tostring($deviceoption)> = <tostring(calc(1 - getdeviceoption($deviceoption)))>");

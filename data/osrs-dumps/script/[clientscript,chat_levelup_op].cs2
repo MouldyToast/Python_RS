@@ -3,7 +3,7 @@
 def_int $int3 = -1;
 if ($int0 = $int1) {
     %bondif_convert_perbond_cs = clientclock;
-    $int3 = ~script553;
+    $int3 = ~chat_getlatestuid;
     ~rebuildchatbox($int3);
     ~rebuildpmbox($int3);
     if_triggerop(chatbox:chat_miscaction_click, -1, 1);

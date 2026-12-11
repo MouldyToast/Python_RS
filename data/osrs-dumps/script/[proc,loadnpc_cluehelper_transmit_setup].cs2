@@ -3,7 +3,7 @@
 if (nc_param(npc_type, param_626) ! -1) {
     ~cluehelper_uri_overlay(nc_param(npc_type, param_626));
 } else if (nc_param(npc_type, param_627) = 1) {
-    ~script6542;
+    ~cluehelper_server_attacknpc_overlay;
 } else {
     ~loadnpc_cluehelper_generic_setup;
 }

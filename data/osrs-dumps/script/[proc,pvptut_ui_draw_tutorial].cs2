@@ -91,7 +91,7 @@ if ($int13 ! 0) {
         cc_settrans(255);
         cc_sethide(false);
         cc_setop(1, $string1);
-        cc_setonop("script9928($dbrow)");
+        cc_setonop("pvptut_ui_tutorial_btn_start_click($dbrow)");
     }
     if (~pvptut_is_tutorial_complete($dbrow) = true) {
         if_sethide(false, pvptut_ui:tutorial_btn_start_complete_icon);
@@ -108,7 +108,7 @@ if ($int13 ! 0) {
                 cc_sethide(false);
                 cc_setopbase("<col=ff981f><db_getfield($dbrow, pvp_tutorial:title, 0)></col>");
                 cc_setop(1, $string0);
-                cc_setonop("script9928($dbrow)");
+                cc_setonop("pvptut_ui_tutorial_btn_start_click($dbrow)");
             } else {
                 cc_sethide(true);
             }

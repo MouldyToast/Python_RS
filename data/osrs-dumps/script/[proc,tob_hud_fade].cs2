@@ -20,7 +20,7 @@ if (cc_find(tob_hud:atmospheric, 0) = true) {
     }
 }
 if (cc_find(tob_hud:atmospheric, 1) = true & .cc_find(tob_hud:atmospheric, 2) = true) {
-    ~script2310(cc_getcolour, $int0, cc_gettrans, $int1, $boolean, $string);
+    ~tob_hud_setatmos(cc_getcolour, $int0, cc_gettrans, $int1, $boolean, $string);
 } else {
     cc_create(tob_hud:atmospheric, ^iftype_rectangle, 1);
     cc_setsize(0, 0, ^setsize_minus, ^setsize_minus);
@@ -34,5 +34,5 @@ if (cc_find(tob_hud:atmospheric, 1) = true & .cc_find(tob_hud:atmospheric, 2) = 
     .cc_settextalign(^settextalign_centre, ^settextalign_centre, 0);
     .cc_settextshadow(true);
     .cc_settextfont(quill_oblique_large);
-    ~script2310(0, $int0, 255, $int1, $boolean, $string);
+    ~tob_hud_setatmos(0, $int0, 255, $int1, $boolean, $string);
 }

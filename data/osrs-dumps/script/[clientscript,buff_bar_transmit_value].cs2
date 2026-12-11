@@ -17,14 +17,14 @@ if (cc_find($buff_listeners, $int2) = true) {
         $int6 = cc_getmodelzoom;
         cc_setmodelangle(0, 0, 0, 0, 0, $int5);
         if ($int5 ! $int6) {
-            cc_setopbase(~script5343($struct, $int5));
+            cc_setopbase(~buff_bar_top_text_formatted_string($struct, $int5));
         }
     }
     if ($int3 ! $int4) {
         if ($int3 > $int7) {
             ~buff_bar_set_processor_on_component($struct);
             if (~buff_bar_buff_has_timer($struct) = false & ~buff_bar_buff_displays_value($struct) = true) {
-                cc_settext(~script5943($struct, $int3));
+                cc_settext(~buff_bar_formatted_string($struct, $int3));
             }
         } else if ($int4 > $int7) {
             ~buff_bar_layout_redraw;

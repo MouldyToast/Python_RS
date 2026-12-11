@@ -217,5 +217,5 @@ textalignh=centre
 textalignv=bottom
 textshadow=yes
 colour=0xff981f
-onload=script6711(event_com)
+onload=clan_hall_party_chest_capacity_init(event_com)
 

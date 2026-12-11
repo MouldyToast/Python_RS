@@ -59,8 +59,8 @@ width=26
 height=23
 layer=close
 graphic="close_buttons,0"
-onmouseover=script2809(sailing_bt_statistics:messagescroll2_close, "close_buttons,1")
-onmouseleave=script2809(sailing_bt_statistics:messagescroll2_close, "close_buttons,0")
+onmouseover=graphic_swapper_nomob(sailing_bt_statistics:messagescroll2_close, "close_buttons,1")
+onmouseleave=graphic_swapper_nomob(sailing_bt_statistics:messagescroll2_close, "close_buttons,0")
 
 // 933:6
 [title]

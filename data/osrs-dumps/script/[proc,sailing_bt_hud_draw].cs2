@@ -35,7 +35,7 @@ if ($dbrow ! null) {
         if_setcolour(^white, sailing_bt_hud:bt_current_time);
     }
     if ($int6 > 0) {
-        if_settext(~script4159(calc($int6 * 60 / 100), 1), sailing_bt_hud:bt_rank_time);
+        if_settext(~time_convert_from_seconds(calc($int6 * 60 / 100), 1), sailing_bt_hud:bt_rank_time);
         if (calc($int9 - %sailing_bt_time_start) > $int6) {
             if_setcolour(0xaaaaaa, sailing_bt_hud:bt_rank_time);
         } else {
@@ -91,8 +91,8 @@ if ($dbrow ! null) {
     cc_setsize(22, 22, ^setsize_abs, ^setsize_abs);
     cc_setgraphic($graphic15);
     cc_settrans(0);
-    if_setonmouserepeat("script3440(event_com, cc_getid, $graphic16, null)", $bt_btn_icon);
-    if_setonmouseleave("script3440(event_com, cc_getid, $graphic15, null)", $bt_btn_icon);
+    if_setonmouserepeat("cc_graphic_swapper_nomob(event_com, cc_getid, $graphic16, null)", $bt_btn_icon);
+    if_setonmouseleave("cc_graphic_swapper_nomob(event_com, cc_getid, $graphic15, null)", $bt_btn_icon);
     if_setop(1, "Reset trial", sailing_bt_hud:bt_btn_reset_click);
     if_setop(2, "Quick-reset trial", sailing_bt_hud:bt_btn_reset_click);
     if_setop(3, "Exit trial", sailing_bt_hud:bt_btn_reset_click);
@@ -106,10 +106,10 @@ if ($dbrow ! null) {
     }
     if_settext($string4, sailing_bt_hud:bt_partial_text);
     if ($dbrow = sailing_bt_jubbly_jive) {
-        ~script8610(sailing_bt_hud:bt_middle_content, $string0);
+        ~sailing_bt_jubbly_jive_draw_middle(sailing_bt_hud:bt_middle_content, $string0);
         $int24 = 1;
     } else if ($dbrow = sailing_bt_gwenith_glide) {
-        ~script8612(sailing_bt_hud:bt_middle_content, $string0, $int7);
+        ~sailing_bt_gwenith_glide_draw_middle(sailing_bt_hud:bt_middle_content, $string0, $int7);
         $int24 = 1;
     }
     if (%sailing_bt_hud_compact = 1) {
@@ -124,8 +124,8 @@ if ($dbrow ! null) {
     cc_setsize(18, 18, ^setsize_abs, ^setsize_abs);
     cc_setgraphic($graphic22);
     cc_settrans(0);
-    if_setonmouserepeat("script3440(event_com, cc_getid, $graphic23, null)", $bt_btn_expand_icon);
-    if_setonmouseleave("script3440(event_com, cc_getid, $graphic22, null)", $bt_btn_expand_icon);
+    if_setonmouserepeat("cc_graphic_swapper_nomob(event_com, cc_getid, $graphic23, null)", $bt_btn_expand_icon);
+    if_setonmouseleave("cc_graphic_swapper_nomob(event_com, cc_getid, $graphic22, null)", $bt_btn_expand_icon);
     if_setop(1, $string5, $bt_btn_expand_click);
     if_setonop("sailing_hud_bt_expand_click($dbrow, $int1, $int2, $int3, $int4, $int5, $int6, $int7, $int8, $string0, $int9)", $bt_btn_expand_click);
     if (%sailing_bt_hud_compact = 1) {

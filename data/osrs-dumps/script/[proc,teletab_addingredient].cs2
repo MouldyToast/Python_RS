@@ -4,7 +4,7 @@ if ($obj = null | $int1 <= 0) {
     return($int3, $int4);
 }
 def_int $int5 = 0;
-if ($obj = ~script3588) {
+if ($obj = ~teletabs_basematerial) {
     $int5 = inv_total(inv, $obj);
 } else {
     $int5 = ~magic_runecount($obj, inv_getobj(worn, 3), inv_getobj(worn, 5));
@@ -32,5 +32,5 @@ if ($int5 >= $int1) {
     .cc_setsize(16, 16, ^setsize_abs, ^setsize_abs);
     .cc_setgraphic(cross);
 }
-cc_settext("<~magic_tostring($int5)>/<tostring($int1)>");
+cc_settext(~magic_tostring_threshold($int5, $int1));
 return($int3, calc($int4 + 1));

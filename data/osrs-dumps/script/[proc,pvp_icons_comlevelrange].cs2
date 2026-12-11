@@ -16,7 +16,7 @@ if ($int4 ! 0) {
     if ($int4 = 3 & ~private_event_world = 0) {
         $int2, $int3 = ~deadman_bracketbounds;
     } else if ($int4 = 1 & ~private_event_world = 0) {
-        $int2, $int3 = ~script7863;
+        $int2, $int3 = ~permanent_deadman_bracketbounds;
     }
 } else {
     if (~pvp_world = true) {

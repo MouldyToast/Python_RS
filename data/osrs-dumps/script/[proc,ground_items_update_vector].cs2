@@ -2,5 +2,5 @@
 [proc,ground_items_update_vector](component $component, int $int, stringvector $stringvector)
 def_string $string = "";
 if (cc_find($component, $int) = true) {
-    ~script7218(removetags(cc_gettext), $stringvector);
+    ~ground_items_csv_to_vecc(removetags(cc_gettext), $stringvector);
 }

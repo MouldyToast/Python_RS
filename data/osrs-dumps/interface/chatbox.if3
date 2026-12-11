@@ -7760,7 +7760,7 @@ xmode=abs_centre
 ymode=abs_centre
 layer=mes_layer_hide
 hide=yes
-onload=script1187(struct_783)
+onload=crm_banner_initarea(struct_783)
 
 // 162:562
 [crmspace]
@@ -7803,8 +7803,8 @@ width=32
 height=32
 layer=crmspace
 noclickthrough=yes
-onmouseover=script2809(chatbox:crmclose_graphic, "close_buttons,5")
-onmouseleave=script2809(chatbox:crmclose_graphic, "close_buttons,4")
+onmouseover=graphic_swapper_nomob(chatbox:crmclose_graphic, "close_buttons,5")
+onmouseleave=graphic_swapper_nomob(chatbox:crmclose_graphic, "close_buttons,4")
 
 // 162:566
 [crmclose_graphic]

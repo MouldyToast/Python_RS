@@ -1,0 +1,3 @@
+// 2510
+[proc,settings_combat_achievements_task_recompletion_notifications]
+%ca_task_recompletion_notifications = calc(1 - %ca_task_recompletion_notifications);

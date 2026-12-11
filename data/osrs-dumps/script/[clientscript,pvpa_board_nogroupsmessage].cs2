@@ -1,0 +1,5 @@
+// 6224
+[clientscript,pvpa_board_nogroupsmessage](component $component, int $int)
+if (cc_find($component, $int) = true) {
+    ~pvpa_board_nogroupsmessage;
+}

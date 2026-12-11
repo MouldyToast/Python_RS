@@ -1,0 +1,4 @@
+// 9381
+[clientscript,talent_tree_undo_third_confirmation]
+sound_synth(l6_mastery_undo_changes_04, 1, 0);
+~talent_tree_init(0);

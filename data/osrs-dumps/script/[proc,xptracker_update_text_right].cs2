@@ -19,7 +19,7 @@ switch_int (~xptracker_get_goal_type($stat)) {
     case 2 :
         $int5 = 0;
 }
-def_int $int6 = ~script5380($stat, $int5);
+def_int $int6 = ~xptracker_killslvl($stat, $int5);
 def_string $string2 = "  Acts>";
 if ($int6 >= 0) {
     $string2 = "  Kills>";
@@ -32,7 +32,7 @@ def_string $string3 = append(append("  XP Gained: <br>", $string2), $string1);
 if (cc_find(xptracker:tracker_text_right_desc, $int1) = true) {
     cc_settext($string3);
 }
-def_int $int7 = ~script5379($stat, $int5);
+def_int $int7 = ~xptracker_actslvl($stat, $int5);
 def_string $string4 = "Done!";
 if ($int6 >= 0) {
     $string4 = ~xptracker_xp_to_string($int6);

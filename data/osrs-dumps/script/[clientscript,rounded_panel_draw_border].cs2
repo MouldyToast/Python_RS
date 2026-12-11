@@ -1,0 +1,3 @@
+// 5286
+[clientscript,rounded_panel_draw_border](component $component)
+~cc_rounded_panel_draw_border($component);

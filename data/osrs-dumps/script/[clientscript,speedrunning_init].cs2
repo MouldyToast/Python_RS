@@ -3,7 +3,7 @@
 ~questlist_draw($list_layer, $list_container, $list_text_container, $list_scrollbar, $list, true);
 if (%latest_speedrun_panel ! null) {
     if (~speedrunning_beta_quest(%latest_speedrun_panel) = true) {
-        if_settext("<str_quest_name_0=<~get_quest_name(%latest_speedrun_panel)>><str_quest_name_0> (Beta)", $title);
+        if_settext("<str_quest_name_0=~get_quest_name(%latest_speedrun_panel)><str_quest_name_0> (Beta)", $title);
     } else {
         if_settext(~get_quest_name(%latest_speedrun_panel), $title);
     }
@@ -24,7 +24,7 @@ if_setscrollpos(0, 0, $main_content);
 if_setscrollsize(0, $int, $info_overlay_text_layer);
 if_setscrollpos(0, 0, $info_overlay_text_layer);
 ~scrollbar_vertical($info_overlay_scrollbar, $info_overlay_text_layer, "scrollbar_dragger_v2,3", "scrollbar_dragger_v2,0", "scrollbar_dragger_v2,1", "scrollbar_dragger_v2,2", "scrollbar_v2,0", "scrollbar_v2,1");
-~script5896($start_abandon_button, "Set Up Speedrun", "Abandon Speedrun");
+~speedrunning_start_abandon_button_init($start_abandon_button, "Set Up Speedrun", "Abandon Speedrun");
 ~speedrunning_button_init($journal_button, "Quest Journal");
 ~speedrunning_overlay_button_init($info_button, "Info", $info_overlay);
 ~speedrunning_overlay_button_init($stats_button, "Stats", $stats_overlay);

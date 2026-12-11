@@ -1,3 +1,0 @@
-// 4206
-[proc,script4206](component $component0, component $component1, component $component2, int $int, component $component4)
-~script612($component0, $component1, $component2, $int, $component4, 1);

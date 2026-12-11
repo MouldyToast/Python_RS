@@ -20,5 +20,5 @@ while ($enum ! null) {
     $int = calc($int + 1);
     $enum = enum(int, enum, enum_1033, $int);
 }
-~script8024($component0, $component1, $int, $component2);
+~itemsets_organise($component0, $component1, $int, $component2);
 return($int);

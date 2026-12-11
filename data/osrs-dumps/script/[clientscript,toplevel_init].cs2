@@ -23,7 +23,7 @@ if (%toplevel_panel <= 0 & enum(enum, boolean, enum_1134, $enum) = false) {
 %toplevel_mainmodal_bg_colour, %toplevel_mainmodal_bg_trans = -1, -1;
 $component3 = enum(component, component, $enum, toplevel_osrs_stretch:compassclick);
 ~toplevel_compass($component3, $enum);
-~script1044;
+~zoom_top_level_load;
 if ($enum = enum_139) {
     setshowmouseovertext(false);
     setshowmousecross(false);
@@ -63,5 +63,5 @@ if ($component4 ! null & $component5 ! null) {
 }
 ~toplevel_redraw($control, $enum);
 ~toplevel_subchange($control, $enum);
-~toplevel_sidebutton_switch(%toplevel_panel, $enum, 0);
-~script7915;
+~toplevel_sidebutton_switch(%toplevel_panel, $enum, ~int_to_bool(%osm_sidepanel_on_left));
+~renderer_watermark_display_update;

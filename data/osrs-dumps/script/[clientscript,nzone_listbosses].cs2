@@ -46,7 +46,7 @@ while ($int15 < 62) {
     $int10 = enum(int, int, enum_797, $int15);
     if ($int10 ! -1) {
         $int11 = enum(int, int, enum_803, $int10);
-        if ($int11 ! -1 & ~script1260($int0, $int1, $int11) = true) {
+        if ($int11 ! -1 & ~nzone_test2bit($int0, $int1, $int11) = true) {
             cc_create(nzone_lists:list, ^iftype_graphic, $int8);
             $int8 = calc($int8 + 1);
             cc_setsize(0, 17, ^setsize_minus, ^setsize_abs);
@@ -64,11 +64,11 @@ while ($int15 < 62) {
             .cc_settextfont(p12_full);
             .cc_settextshadow(true);
             .cc_settextalign(^settextalign_centre, ^settextalign_centre, 0);
-            if (~script1260($int2, $int3, $int11) = true) {
+            if (~nzone_test2bit($int2, $int3, $int11) = true) {
                 $string2 = enum(int, string, enum_802, $int10);
                 .cc_settext($string2);
                 if ($int6 ! -1) {
-                    $boolean = ~script1260($int4, $int5, $int11);
+                    $boolean = ~nzone_test2bit($int4, $int5, $int11);
                     if ($boolean = true) {
                         .cc_setcolour(0x8f8f8f);
                     } else {

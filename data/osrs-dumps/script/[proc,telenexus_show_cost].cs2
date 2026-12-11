@@ -123,7 +123,7 @@ cc_create($component0, ^iftype_text, $int15);
 $int15 = calc($int15 + 1);
 def_string $string = "";
 def_boolean $boolean = false;
-$boolean, $string = ~script2664($struct);
+$boolean, $string = ~telenexus_passed_reqs($struct);
 $int16 = max(150, $int16);
 def_int $int18 = calc(70 + 15 * paraheight($string, calc($int16 - 10), p12_full));
 if_setsize($int16, $int18, ^setsize_abs, ^setsize_abs, $component0);

@@ -9,7 +9,7 @@ if (oc_param($obj, param_295) = 0) {
 }
 if (stockmarket_sellable($obj) = true) {
     $int3, $long = stockmarket_value($obj);
-    $int2 = ~script9914($long);
+    $int2 = ~long_to_int_truncated($long);
     $int2 = max($int2, 0);
 }
 if ($obj = coins) {

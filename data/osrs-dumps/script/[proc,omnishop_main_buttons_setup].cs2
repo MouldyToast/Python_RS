@@ -29,7 +29,7 @@ if ($int2 >= 1 | $int2 = -1) {
 }
 def_int $int12 = calc((if_getwidth($buttons_info) - 18) / 4);
 def_int $int13 = calc(18 / 4);
-def_boolean $boolean = ~script2288;
+def_boolean $boolean = ~shop_show_noted_button;
 if ($boolean = true) {
     $int12 = calc((if_getwidth($buttons_info) - 18) / 5);
     $int13 = calc(18 / 5);

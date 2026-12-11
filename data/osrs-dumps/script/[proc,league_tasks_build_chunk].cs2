@@ -74,7 +74,7 @@ while ($int3 < $int4) {
         mes("Sorry, something went wrong. Please try again later.");
         return;
     }
-    $int24 = ~script9470($int3);
+    $int24 = ~task_tracking_get_value($int3);
     $int25 = db_getfield($dbrow, action:action_difficulty, 0);
     $string1 = ~league_task_override_name($dbrow);
     $string2 = ~league_task_override_desc($dbrow);

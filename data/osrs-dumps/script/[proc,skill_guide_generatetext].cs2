@@ -46,7 +46,7 @@ while ($int7 > 0) {
 }
 def_string $string5 = db_getfield($dbrow0, skill_features:otherreq, 0);
 if (string_length($string5) > 0) {
-    switch_boolean (~script9352($dbrow0)) {
+    switch_boolean (~skill_guide_otherreqs($dbrow0)) {
         case true :
             $string4 = $string0;
         case false :

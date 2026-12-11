@@ -143,8 +143,8 @@ while ($int9 < $int7) {
     $int9 = calc($int9 + 1);
 }
 ~opsound_interface(1);
-~script9560($int2, $objarray, $intarray6, $intarray7);
+~banktags_setallobjs($int2, $objarray, $intarray6, $intarray7);
 ~banktags_popup_stringexport_close;
 ~banktags_headers_drawall;
 %banktags_active_tag = $int2;
-~script9593;
+~banktags_pseudo_inv_init;

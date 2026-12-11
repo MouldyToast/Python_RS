@@ -1,3 +1,3 @@
 // 3026
 [clientscript,adventurepath_disable_task_message](component $component, int $int)
-~script3034($component, $int, %adventurepath_disable_task_message);
+~adventurepaths_side_settings_transmit_set_icon($component, $int, %adventurepath_disable_task_message);

@@ -11,7 +11,7 @@ if (~can_resize_interface = true) {
     ~castle_drakan_worldmap_position($component0, $component1, $int10, $int11);
     if_setop(1, "Move", $component8);
     if_setondrag("castle_drakan_worldmap_drag($component0, $component1, $component8, event_mousex, event_mousey)", $component8);
-    if_setontimer("script9663($component0, $component1, $component8, if_getwidth($component0), if_getheight($component0))", $component8);
+    if_setontimer("castle_drakan_worldmap_bounds_check($component0, $component1, $component8, if_getwidth($component0), if_getheight($component0))", $component8);
 } else {
     if_setop(1, "", $component8);
 }

@@ -1,0 +1,3 @@
+// 3136
+[clientscript,vikingexile_puzzle_answers_init](component $attempts)
+if_setonvartransmit("vikingexile_puzzle_attempt{quest_vikingexile_temp}", $attempts);

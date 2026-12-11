@@ -3,7 +3,7 @@
 %tradepartner = $string;
 def_int $int = -1;
 if (%chat_view = 6) {
-    $int = ~script553;
+    $int = ~chat_getlatestuid;
     ~rebuildchatbox($int);
     ~chatalerts($int);
 }

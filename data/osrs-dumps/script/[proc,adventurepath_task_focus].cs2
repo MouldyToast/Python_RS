@@ -14,7 +14,7 @@ if (~adventurepath_get_base_task($int2, $int4) ! $int2) {
         cc_setgraphic("adventurepath_in_focus_small,0");
         cc_setposition(0, 0, ^setpos_abs_left, ^setpos_abs_top);
     }
-    if_setonmouserepeat("script2998($component, $int1, $int2, $int4)", $component);
+    if_setonmouserepeat("adventurepath_onmouserepeat_focus_task($component, $int1, $int2, $int4)", $component);
     if_setonmouseleave("adventurepath_onmouseleave_focus_task($component, $int1, $int2, $int4)", $component);
 } else if (~adventurepath_return_task_status($int2) = ^true) {
     if (cc_find($component, calc($int3 + 9)) = true) {
@@ -30,6 +30,6 @@ if (~adventurepath_get_base_task($int2, $int4) ! $int2) {
         cc_setgraphic("adventurepath_in_focus_small,1");
         cc_setposition(0, 0, ^setpos_abs_left, ^setpos_abs_top);
     }
-    if_setonmouserepeat("script2998($component, $int1, $int2, $int4)", $component);
+    if_setonmouserepeat("adventurepath_onmouserepeat_focus_task($component, $int1, $int2, $int4)", $component);
     if_setonmouseleave("adventurepath_onmouseleave_focus_task($component, $int1, $int2, $int4)", $component);
 }

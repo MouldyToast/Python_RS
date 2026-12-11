@@ -45,7 +45,7 @@ if_setposition(calc($int3 - 1), 0, ^setpos_abs_left, ^setpos_abs_top, fsw_sp_poi
 if_setposition(calc($int3 + $int4 - 1), 0, ^setpos_abs_left, ^setpos_abs_top, fsw_sp_points:table_col_3);
 if_setposition(calc($int3 - 1), 0, ^setpos_abs_left, ^setpos_abs_top, fsw_sp_points:table_header_col_2);
 if_setposition(calc($int3 + $int4 - 1), 0, ^setpos_abs_left, ^setpos_abs_top, fsw_sp_points:table_header_col_3);
-~script5288(fsw_sp_points:table_border, 0, 0, 0, if_getwidth(fsw_sp_points:table_border), if_getheight(fsw_sp_points:table_border), struct_3712, 11965282);
+~rounded_panel_draw_border(fsw_sp_points:table_border, 0, 0, 0, if_getwidth(fsw_sp_points:table_border), if_getheight(fsw_sp_points:table_border), struct_3712, 11965282);
 def_int $int11 = 0;
 cc_create(fsw_sp_points:table_header_stretch, ^iftype_rectangle, $int11);
 $int11 = calc($int11 + 1);

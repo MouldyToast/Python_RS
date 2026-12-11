@@ -1,6 +1,6 @@
 // 773
 [proc,ge_offers_setup_init](component $component0, component $component1, component $component2)
-def_boolean $boolean = ~script5305;
+def_boolean $boolean = ~ge_onlybuysbonds;
 def_int $int4 = if_getwidth($component0);
 def_int $int5 = 3;
 def_int $int6 = calc($int4 - ($int5 + $int5));
@@ -214,7 +214,7 @@ if (%ge_price_custom > 0) {
     cc_setop(1, "");
 }
 cc_setonvartransmit("ge_offers_setup_updatestring($component0, $int30, true, \"-\"){bank_extratab}");
-cc_setonop("script5154(event_op, false)");
+cc_setonop("ge_offers_setup_xpercent_op(event_op, false)");
 cc_create($component0, ^iftype_graphic, $int15);
 def_int $int31 = $int15;
 $int15 = calc($int15 + 1);
@@ -234,7 +234,7 @@ if (%ge_price_custom > 0) {
     cc_setop(1, "");
 }
 cc_setonvartransmit("ge_offers_setup_updatestring($component0, $int31, true, \"+\"){bank_extratab}");
-cc_setonop("script5154(event_op, true)");
+cc_setonop("ge_offers_setup_xpercent_op(event_op, true)");
 def_int $int32 = 0;
 def_int $int33 = 0;
 def_int $int34 = 0;
@@ -302,7 +302,7 @@ if (cc_find($component0, $int22) = true) {
     cc_setonop("ge_offers_setup_changequantity($boolean, ^max_32bit_int, event_op, $component0, $int16, $int22, $int41, $int32, $int33, $int34, $int35, $int36, $int37, $int38, $int39, $int40, $component2, $int42, $int23)");
 }
 if (cc_find($component0, $int23) = true) {
-    cc_setonop("script5156($boolean, ^max_32bit_int, event_op, $component0, $int16, $int22, $int41, $int32, $int33, $int34, $int35, $int36, $int37, $int38, $int39, $int40, $component2, $int42, $int23)");
+    cc_setonop("ge_offers_setup_changequantity_forx($boolean, ^max_32bit_int, event_op, $component0, $int16, $int22, $int41, $int32, $int33, $int34, $int35, $int36, $int37, $int38, $int39, $int40, $component2, $int42, $int23)");
 }
 if (cc_find($component0, $int24) = true) {
     cc_setonop("ge_offers_setup_changeprice($boolean, -1, event_op, $component0, $int16, $int22, $int41, $int32, $int33, $int34, $int35, $int36, $int37, $int38, $int39, $int40, $component2, $int42, $int23)");

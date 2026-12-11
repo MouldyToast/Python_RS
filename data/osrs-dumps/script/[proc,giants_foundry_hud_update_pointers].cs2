@@ -28,7 +28,7 @@ if_setposition($int12, -1, ^setpos_abs_left, ^setpos_abs_bottom, $temperature_po
 $int12 = scale(%giants_foundry_preform_completion, 1000, $int11);
 if_setposition($int12, -1, ^setpos_abs_left, ^setpos_abs_bottom, $completion_pointer);
 def_int $int13 = ~giants_foundry_section_count;
-def_int $int14 = ~script6120;
+def_int $int14 = ~giants_foundry_working_section;
 if (%giants_foundry_preform_completion >= 1000) {
     if_sethide(true, $completion_bar_highlight);
     if_sethide(false, $completion_bar_cover);
@@ -46,19 +46,19 @@ if_setposition($int12, 1, ^setpos_abs_left, ^setpos_abs_top, $completion_bar_hig
 if_setsize($int15, 2, ^setsize_abs, ^setsize_minus, $completion_bar_highlight);
 def_int $int17 = 0;
 def_int $int18 = 0;
-$int17, $int18 = ~script6121(0);
+$int17, $int18 = ~giants_foundry_working_temperature(0);
 if (%giants_foundry_preform_temperature >= $int17 & %giants_foundry_preform_temperature <= calc($int17 + $int18)) {
     if_sethide(false, $hammer_bar_highlight);
 } else {
     if_sethide(true, $hammer_bar_highlight);
 }
-$int17, $int18 = ~script6121(1);
+$int17, $int18 = ~giants_foundry_working_temperature(1);
 if (%giants_foundry_preform_temperature >= $int17 & %giants_foundry_preform_temperature <= calc($int17 + $int18)) {
     if_sethide(false, $grind_bar_highlight);
 } else {
     if_sethide(true, $grind_bar_highlight);
 }
-$int17, $int18 = ~script6121(2);
+$int17, $int18 = ~giants_foundry_working_temperature(2);
 if (%giants_foundry_preform_temperature >= $int17 & %giants_foundry_preform_temperature <= calc($int17 + $int18)) {
     if_sethide(false, $polish_bar_highlight);
 } else {

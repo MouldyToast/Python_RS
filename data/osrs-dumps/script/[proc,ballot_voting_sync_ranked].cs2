@@ -37,5 +37,5 @@ if (cc_find_param($component, param_2365, 202, param_2368, $int11) = true) {
         $int10 = setbit($int10, 2);
     }
     cc_setparam(param_2357, $int10);
-    ~script8420;
+    ~ballot_option_resync_cc;
 }

@@ -25,7 +25,7 @@ while ($int0 <= 24) {
         ~xptracker_close_stat($stat);
         ~xptracker_reset_xp_data(null, 0, $int1);
     } else if ($int1 ! $int3) {
-        ~script5458($stat, calc($int1 - $int3));
+        ~xptracker_set_new_xp_entry($stat, calc($int1 - $int3));
         ~xptracker_set_lastxp(null, calc($int1 - $int3 + ~xptracker_get_lastxp(null)));
         ~xptracker_set_lastxp($stat, $int1);
         if (~xptracker_get_id($stat) < 0) {

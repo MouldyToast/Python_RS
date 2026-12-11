@@ -6,11 +6,11 @@ if (cc_find($component1, $int) = true) {
 }
 switch_int (%settings_selected_setting) {
     case 345 :
-        ~script7203($string);
+        ~loottracker_ignorelist_items_from_csv_string($string);
         ~loottracker_ui_redraw_display_full;
     case 349 :
-        ~script1794($string);
+        ~loottracker_ignorelist_sources_from_csv_string($string);
         ~loottracker_ui_redraw_display_full;
     case default :
 }
-~script4209(1, textfield_csv:clamp, textfield_csv:fader, textfield_csv:window, $component0);
+~popupintoverlay_selection(1, textfield_csv:clamp, textfield_csv:fader, textfield_csv:window, $component0);

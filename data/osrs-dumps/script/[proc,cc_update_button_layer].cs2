@@ -8,7 +8,7 @@ def_int $int2 = cc_getid;
 def_int $int3 = cc_query(1);
 def_int $int4 = -1;
 while (if_query_next = true) {
-    ~script8189($struct, cc_param(param_2348));
+    ~cc_configure_button_layer_com($struct, cc_param(param_2348));
 }
 cc_find($component, $int2);
 cc_setparam(param_2347, $struct);

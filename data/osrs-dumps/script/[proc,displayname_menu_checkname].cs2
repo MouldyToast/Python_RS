@@ -11,13 +11,13 @@ while ($int2 > 0 & string_indexof_string(" _-", substring(%displayname_menu_inpu
     $int2, $int3 = $int3, calc($int3 - 1);
 }
 if (cc_find($component, $int1) = true) {
-    ~script10205;
+    ~displayname_menu_updatetypedname;
 }
 if ($int2 > 0) {
     if ($int2 > 12) {
         %displayname_menu_input = substring(%displayname_menu_input, 0, 12);
     }
-    if (compare(~script10223(removetags(chat_playername)), ~script10223(removetags(%displayname_menu_input))) ! 0) {
+    if (compare(~displayname_consistentspaces(removetags(chat_playername)), ~displayname_consistentspaces(removetags(%displayname_menu_input))) ! 0) {
         displaynames_check(%displayname_menu_input);
         %displayname_menu_lookuptime, %displayname_menu_countchecks = clientclock, calc(%displayname_menu_countchecks + 1);
     } else {

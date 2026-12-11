@@ -26,7 +26,7 @@ switch_int ($int) {
                 mes("The game cannot process your Ban request now. Please reconnect to the clan's channel.");
             }
         } else {
-            ~script5344;
+            ~chat_op_crowninfo;
         }
     case default :
         if (friend_test($string1) = true) {

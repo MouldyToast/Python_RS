@@ -15,4 +15,4 @@ cc_setcolour(^white);
 cc_setfill(true);
 cc_setsize(0, 0, ^setsize_minus, ^setsize_minus);
 cc_setparam(param_2357, $int);
-~script8420;
+~ballot_option_resync_cc;

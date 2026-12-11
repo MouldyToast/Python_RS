@@ -27,7 +27,7 @@ if ($int1 ! 0 & cc_find($component2, 0) = true) {
         if (%tfa_client_spectate_mode = 2) {
             if_setopbase("<col=ff9040><$string></col>", $component2);
             if_setop(1, "Spectate", $component2);
-            if_setonop("script10040($int0, 1)", $component2);
+            if_setonop("tfa_hud_playerstatus_op($int0, 1)", $component2);
         }
     } else {
         if (.cc_find($component3, 0) = true) {
@@ -45,7 +45,7 @@ if ($int1 ! 0 & cc_find($component2, 0) = true) {
                 if (%tfa_client_spectate_mode ! 0) {
                     if_setopbase("<col=ff9040><$string></col>", $component2);
                     if_setop(1, "Spectate", $component2);
-                    if_setonop("script10040($int0, 1)", $component2);
+                    if_setonop("tfa_hud_playerstatus_op($int0, 1)", $component2);
                 }
             }
         }

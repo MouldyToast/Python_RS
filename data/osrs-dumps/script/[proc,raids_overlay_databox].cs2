@@ -5,7 +5,7 @@ def_string $string1 = ~tostring_spacer(%raids_client_partyscore, ",");
 def_string $string2 = "<chat_playername>:";
 def_string $string3 = "";
 def_string $string4 = "Time:";
-def_string $string5 = ~script2275(%raids_timer);
+def_string $string5 = ~tostring_cycles_hms(%raids_timer);
 if (%raids_playerscore < 2000000000) {
     $string3 = ~tostring_spacer(%raids_playerscore, ",");
 } else {

@@ -7,7 +7,7 @@ def_int $int3 = calc((36 - 32) * 2);
 def_int $int4 = 0;
 def_obj $obj = null;
 def_int $int6 = 0;
-def_boolean $boolean7 = ~script7794(93);
+def_boolean $boolean7 = ~bank_locked_slots_enabled(93);
 def_boolean $boolean8 = false;
 def_int $int9 = 0;
 def_int $int10 = 0;
@@ -43,7 +43,7 @@ while ($int4 < inv_size(inv)) {
         cc_setobject(blankobject, 1);
     }
     $boolean8 = ~bank_side_locked_slot($int4);
-    if (~script7795 = true) {
+    if (~bank_locked_slots_optionvisible = true) {
         if ($boolean8 = true) {
             cc_setop(9, "Unlock-slot");
             cc_sethide(false);

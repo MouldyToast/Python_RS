@@ -63,9 +63,9 @@ while ($int15 < 13) {
         if ($dbrow12 ! null & db_getrowtable($dbrow12) = sailing_sidepanel_facility) {
             $dbrowarray($int15) = $dbrow12;
             if (%sailing_sidepanel_shipyard_mode = 1) {
-                $intarray1($int15) = ~script9489(%sailing_boat_spawned, $int15);
+                $intarray1($int15) = ~sailing_sidepanel_facility_get_storedorder(%sailing_boat_spawned, $int15);
             } else {
-                $intarray1($int15) = ~script9487($int15);
+                $intarray1($int15) = ~sailing_sidepanel_facility_get_transmittedorder($int15);
             }
             if (db_getfield($dbrow12, sailing_sidepanel_facility:linked_facility, 0) ! null) {
                 $int14 = calc($int15 + 1);

@@ -1,3 +1,0 @@
-// 3991
-[proc,script3991]
-%followerops_deprioritised = calc(1 - %followerops_deprioritised);

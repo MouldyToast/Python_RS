@@ -14,7 +14,7 @@ if ($int0 = 1) {
         case default :
             if_settext("<$string0> <col=8f8f8f>v</col> <$string1>", pvp_arena_1v1_info:details);
     }
-    if_setontimer("script6358(calc(clientclock + 250), event_com)", pvp_arena_1v1_info:details);
+    if_setontimer("pvpa_1v1_info_wipedetails(calc(clientclock + 250), event_com)", pvp_arena_1v1_info:details);
 }
 if (cc_find($component, $int2) = true) {
     cc_settrans($int5);

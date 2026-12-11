@@ -16,7 +16,7 @@ if (%displayname_menu_remainingchecks > 0 & enum(int, boolean, enum_2730, if_par
             %displayname_menu_input, %displayname_menu_edittime = $string, clientclock;
         }
         if (cc_find($component2, $int4) = true) {
-            ~script10205;
+            ~displayname_menu_updatetypedname;
         }
     }
 }

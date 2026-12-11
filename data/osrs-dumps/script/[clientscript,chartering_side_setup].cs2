@@ -15,7 +15,7 @@ def_int $int6 = 0;
 def_int $int7 = 0;
 def_int $int8 = 0;
 def_int $int9 = 0;
-def_dbrow $dbrow10 = ~script7334(coord);
+def_dbrow $dbrow10 = ~chartering_whichport(coord);
 while ($int4 < $int3) {
     $dbrow5 = db_find_get($int4);
     if ($dbrow5 ! null) {

@@ -33,6 +33,6 @@ if ($int0 >= 6) {
 }
 def_int $int1 = calc(clientclock + 30);
 if_setmodelanim(ui_vardorvis_qte_background_spawn01, vardorvis_qte:background_gradient);
-if_setontimer("script1818(vardorvis_qte:background_gradient, ui_vardorvis_qte_background_idle01, $int1)", vardorvis_qte:background_gradient);
+if_setontimer("vardorvis_idle_anim(vardorvis_qte:background_gradient, ui_vardorvis_qte_background_idle01, $int1)", vardorvis_qte:background_gradient);
 if_setmodelanim(ui_vardorvis_qte_tentacles_spawn01, vardorvis_qte:foreground_tentacles);
-if_setontimer("script1818(vardorvis_qte:foreground_tentacles, ui_vardorvis_qte_tentacles_idle01, $int1)", vardorvis_qte:foreground_tentacles);
+if_setontimer("vardorvis_idle_anim(vardorvis_qte:foreground_tentacles, ui_vardorvis_qte_tentacles_idle01, $int1)", vardorvis_qte:foreground_tentacles);

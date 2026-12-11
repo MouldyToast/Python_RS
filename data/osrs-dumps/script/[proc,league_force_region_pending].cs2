@@ -1,6 +1,6 @@
 // 9472
 [proc,league_force_region_pending]()(int)
-if (~script7650 = 0) {
+if (~league_trailblazer_area_unlockable = 0) {
     return(-1);
 }
 def_int $int = -1;

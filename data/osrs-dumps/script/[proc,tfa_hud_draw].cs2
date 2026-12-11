@@ -20,7 +20,7 @@ if (%tfa_client_hideplayers = 1) {
 if_setsize(120, 35, ^setsize_abs, ^setsize_abs, $component19);
 if_setposition(if_getx($component1), calc(3 + if_getheight($component19)), ^setpos_abs_left, ^setpos_abs_top, $component1);
 if_setsize(calc(~max(if_getwidth($component1), if_getwidth($component19)) + 2), calc(if_getheight($component1) + if_getheight($component19) + 6), ^setsize_abs, ^setsize_abs, $component0);
-~script8086($component0);
+~cc_deleteall_reset_next_id($component0);
 def_int $int22 = calc(if_getheight($component0) + 2);
 def_int $int23 = 0;
 def_int $int24 = 0;
@@ -31,7 +31,7 @@ if (%tfa_client_spectate_mode ! 0) {
     cc_setposition(0, $int22, ^setpos_abs_left, ^setpos_abs_top);
     cc_setop(1, "Spectate");
     cc_setopbase("<col=ff9040>Room");
-    cc_setonop("script10040(-1, 1)");
+    cc_setonop("tfa_hud_playerstatus_op(-1, 1)");
     cc_create_child(^iftype_graphic, ~if_use_next_id($component0));
     cc_setsize(34, 34, ^setsize_abs, ^setsize_abs);
     cc_setposition(0, 0, ^setpos_abs_centre, ^setpos_abs_centre);
@@ -89,7 +89,7 @@ if (%tfa_client_num_external_spectators > 0) {
         if_setonmouserepeat("tooltip_mouserepeat($component20, -1, $component18, \"Spectators\", 25, 256)", $component20);
         if_setonmouseleave("deltooltip($component18)", $component20);
     }
-    ~script8086($component20);
+    ~cc_deleteall_reset_next_id($component20);
     cc_create($component20, ^iftype_graphic, ~if_use_next_id($component20));
     cc_setsize(17, 17, ^setsize_abs, ^setsize_abs);
     cc_setposition(2, 0, ^setpos_abs_left, ^setpos_abs_top);

@@ -76,13 +76,13 @@ if ($int10 = 0) {
     cc_settextalign(^settextalign_centre, ^settextalign_centre, 13);
     cc_settextshadow(true);
 } else {
-    $int12, $int13, $int14 = ~script8762($int12, $int13, $int14, $component2, $component1, $dbrow, -1, 0x595046, 0);
+    $int12, $int13, $int14 = ~sailing_sidepanel_draw_crew_assignation_row($int12, $int13, $int14, $component2, $component1, $dbrow, -1, 0x595046, 0);
     while ($int16 < $int10 & $int17 < 5) {
         if (~sailing_sidepanel_crew_get_slot($int17) ! 0) {
             if (calc($int16 % 2) = 0) {
-                $int12, $int13, $int14 = ~script8762($int12, $int13, $int14, $component2, $component1, $dbrow, $int17, 0x4e453a, 0);
+                $int12, $int13, $int14 = ~sailing_sidepanel_draw_crew_assignation_row($int12, $int13, $int14, $component2, $component1, $dbrow, $int17, 0x4e453a, 0);
             } else {
-                $int12, $int13, $int14 = ~script8762($int12, $int13, $int14, $component2, $component1, $dbrow, $int17, 0x595046, 0);
+                $int12, $int13, $int14 = ~sailing_sidepanel_draw_crew_assignation_row($int12, $int13, $int14, $component2, $component1, $dbrow, $int17, 0x595046, 0);
             }
             $int16 = calc($int16 + 1);
         }

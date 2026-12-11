@@ -38,7 +38,7 @@ while ($int12 < 10) {
     $component8 = enum(int, component, enum_1298, $int12);
     $component7 = enum(int, component, enum_1299, $int12);
     if (string_length($string0) > 0) {
-        if (string_indexof_string(~script7125(lowercase(if_gettext($component6)), ":"), $string0, 0) ! -1) {
+        if (string_indexof_string(~string_remove_all_occurances(lowercase(if_gettext($component6)), ":"), $string0, 0) ! -1) {
             $int14 = 1;
         } else {
             $int14 = 0;
@@ -86,7 +86,7 @@ while ($dbrow ! null) {
     $component15 = db_getfield($dbrow, fairyring:text_component, 0);
     if ($component15 ! null) {
         if (string_length($string0) > 0) {
-            if (string_indexof_string(~script7125(lowercase(if_gettext($component15)), ":"), $string0, 0) ! -1) {
+            if (string_indexof_string(~string_remove_all_occurances(lowercase(if_gettext($component15)), ":"), $string0, 0) ! -1) {
                 $int14 = 1;
             } else {
                 $int14 = 0;
@@ -148,7 +148,7 @@ while ($int18 < $int16) {
 }
 $string2 = if_gettext(fairyrings_log:hideout);
 if (string_length($string0) > 0) {
-    if (string_indexof_string(~script7125(lowercase(if_gettext(fairyrings_log:hideout)), ":"), $string0, 0) ! -1) {
+    if (string_indexof_string(~string_remove_all_occurances(lowercase(if_gettext(fairyrings_log:hideout)), ":"), $string0, 0) ! -1) {
         $int14 = 1;
     } else {
         $int14 = 0;

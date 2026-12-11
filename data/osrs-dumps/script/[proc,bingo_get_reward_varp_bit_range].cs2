@@ -2,7 +2,7 @@
 [proc,bingo_get_reward_varp_bit_range](int $int0, int $int1, int $int2)(int)
 switch_int ($int0) {
     case default :
-        ~script2075("Undefined $varp index: <tostring($int0)>");
+        ~gs2_error("Undefined $varp index: <tostring($int0)>");
         return(-1);
     case 0 :
         return(~getbit_range(%bingo_rewards_perm_0, $int1, $int2));

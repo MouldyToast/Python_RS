@@ -2,7 +2,7 @@
 [proc,sailing_boat_bottle_get_boat_id](int $int)(int)
 switch_int ($int) {
     case default :
-        ~script2075("Invalid $boat_slot_id input. $boat_slot_id was <tostring($int)> but should be between 1 and <tostring(calc(5 - 1))>.");
+        ~gs2_error("Invalid $boat_slot_id input. $boat_slot_id was <tostring($int)> but should be between 1 and <tostring(calc(5 - 1))>.");
         return(-1);
     case 1 :
         return(%varplayerbit_19453);

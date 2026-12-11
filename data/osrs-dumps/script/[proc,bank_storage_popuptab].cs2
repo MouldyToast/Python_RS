@@ -61,7 +61,7 @@ switch_int ($int8) {
         }
         ~bank_popuptab_frame($storage_popup_tab_frame);
         cc_deleteall($popup_button_out);
-        $int11 = ~script9228($popup_button_out, $int11);
+        $int11 = ~accordion_button_off($popup_button_out, $int11);
         cc_create($popup_button_out, ^iftype_graphic, $int11);
         cc_setsize(32, 32, ^setsize_abs, ^setsize_abs);
         cc_setposition(0, 5, ^setpos_abs_centre, ^setpos_abs_centre);

@@ -10,7 +10,7 @@ cc_setobject_nonum($obj, 1);
 cc_setop(1, "Check");
 cc_setopbase("<col=ff9040><oc_name($obj)></col>");
 def_string $string = "";
-if (~script3516($obj) = true) {
+if (~deathkeep_row_imbued($obj) = true) {
     cc_setoutline(2);
     $string = "<oc_name($obj)>: You'll protect a downgraded version of this item.";
 } else {

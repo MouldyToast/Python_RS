@@ -1,0 +1,6 @@
+// 1976
+[clientscript,osm_reopen_chat](component $component, enum $enum)
+if (if_hassub(enum(component, component, $enum, toplevel_osrs_stretch:mainmodal)) = false) {
+    ~osm_showchat;
+    if_setontimer(null, $component);
+}

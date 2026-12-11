@@ -1,0 +1,5 @@
+// 6785
+[proc,raids_partymenus_refresh](component $component, int $int)
+if (cc_find($component, $int) = true) {
+    cc_resume_pausebutton;
+}

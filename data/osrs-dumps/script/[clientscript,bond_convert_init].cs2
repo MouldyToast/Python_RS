@@ -1,6 +1,6 @@
 // 1139
 [clientscript,bond_convert_init](component $universe, component $clamp, component $fader, component $window, component $contents, component $right, component $a, component $b, component $c, component $d, component $e, component $cancel, component $accept)
-~script4206($clamp, $fader, $window, 0, bond_management:popup);
+~popupintoverlay_init($clamp, $fader, $window, 0, bond_management:popup);
 cc_deleteall($contents);
 cc_create($contents, ^iftype_text, 0);
 cc_setsize(calc(if_getwidth(if_getlayer($right)) + 5), 0, ^setsize_minus, ^setsize_minus);
@@ -100,7 +100,7 @@ if_setsize($int22, $int22, ^setsize_abs, ^setsize_abs, $e);
 ~stonebutton_init("+5", $d, p12_full, 1);
 ~stonebutton_init("All", $e, p12_full, 1);
 $int15 = calc($int15 + $int22 + 8);
-$string0, $string1 = "Cost:", "<int_0=<tostring(^max_32bit_int)>><int_0:spacer> coins";
+$string0, $string1 = "Cost:", "<int_0=^max_32bit_int><int_0:spacer> coins";
 $int16, $int22 = parawidth($string0, $int13, p12_full), calc(parawidth($string1, $int13, b12_full) + 10);
 cc_create($right, ^iftype_text, $int14);
 $int14 = calc($int14 + 1);
@@ -147,5 +147,5 @@ $int17 = calc($int13 - $int16 * 2);
 def_int $int24 = calc(($int17 + 2) / 3);
 ~stonebutton_init($string0, $cancel, p12_full, 1);
 ~stonebutton_init($string1, $accept, p12_full, 1);
-if_setonop("script4208(0, $clamp, $fader, $window, bond_management:popup)", $cancel);
+if_setonop("popupintoverlay_selection(0, $clamp, $fader, $window, bond_management:popup)", $cancel);
 ~bond_convert_setup(1, $clamp, $fader, $window, bond_management:popup, $right, $int19, $int20, $int21, $int23, $a, $b, $c, $d, $e, $cancel, $accept, $int24);

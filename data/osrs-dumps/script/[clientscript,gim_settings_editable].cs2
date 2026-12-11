@@ -40,7 +40,7 @@ if ($int1 = 1) {
         $string2 = "Change";
     }
     if_setop(1, $string2, $component);
-    ~script5512($component, $int4, 40, 180);
+    ~gim_settings_editable_activeproperties($component, $int4, 40, 180);
 } else {
     if_clearops($component);
     if_setonop(null, $component);

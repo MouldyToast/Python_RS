@@ -8,7 +8,7 @@ if_sethide(true, sailing_customisation:loading);
 cc_deleteall($facility_click_layer);
 cc_deleteall($facility_container_backing);
 cc_deleteall($facility_border);
-~script5288($facility_container_backing, 0, 0, 0, if_getwidth($facility_container_backing), if_getheight($facility_container_backing), struct_3712, 7496785);
+~rounded_panel_draw_border($facility_container_backing, 0, 0, 0, if_getwidth($facility_container_backing), if_getheight($facility_container_backing), struct_3712, 7496785);
 ~thinbox_light($facility_border, 0);
 if (%sailing_boat_customisation_boat = null) {
     ~error("Boat type passed into the customisation interface was null.");

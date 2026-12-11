@@ -40,7 +40,7 @@ switch_int ($int6) {
         } else if ($int1 = 0) {
             $int4 = 0;
             $string = enum(int, string, $enum, $int1);
-            $string = ~script3302($string, "XXX", tostring(~script3930));
+            $string = ~string_findandreplace_norecursion($string, "XXX", tostring(~settings_game_render_scaling_get_default));
         }
     case 502 :
         if ($int1 = -1) {

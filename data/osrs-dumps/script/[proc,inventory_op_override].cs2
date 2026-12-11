@@ -41,7 +41,7 @@ if (map_members = true | oc_members($obj) = 0) {
                 }
             }
         case rcu_pouch_small :
-            if (~rcu_pouch_checkop(%small_essence_pouch, ~script3198, %small_essence_pouch_type) = true) {
+            if (~rcu_pouch_checkop(%small_essence_pouch, ~rcu_pouch_small_capacity, %small_essence_pouch_type) = true) {
                 if ($int = 1) {
                     $string = "Fill";
                 } else if ($int = 3) {

@@ -9,7 +9,7 @@ while ($dbrow ! null) {
     $int2 = db_getfield($dbrow, region_data:region_id, 0);
     $component3 = db_getfield($dbrow, region_data:name_component, 0);
     $component4 = db_getfield($dbrow, region_data:shield_component, 0);
-    if (~script3101($int2) = true) {
+    if (~region_is_disabled($int2) = true) {
         if ($component3 ! null) {
             if_sethide(true, $component3);
         }

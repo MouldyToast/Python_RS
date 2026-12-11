@@ -1,3 +1,0 @@
-// 8162
-[proc,script8162](dbrow $dbrow)(graphic, obj, string)
-return(~script8163($dbrow, 0));

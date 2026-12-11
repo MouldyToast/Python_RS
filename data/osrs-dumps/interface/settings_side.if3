@@ -1286,7 +1286,7 @@ ymode=abs_centre
 layer=areasounds_holder
 noclickthrough=yes
 onmouseleave=deltooltip(settings_side:tooltip)
-onmouserepeat=settings_side_runmode_spellbook_hud_fade_out(event_com, settings_side:tooltip)
+onmouserepeat=settings_side_sound_area_volume_tooltip(event_com, settings_side:tooltip)
 
 // 116:127
 [zoom28]
@@ -1387,7 +1387,7 @@ xmode=abs_centre
 layer=areasounds_bobble_container
 graphic="settings_slider,8"
 onmouseleave=deltooltip(settings_side:tooltip)
-onmouserepeat=settings_side_runmode_spellbook_hud_fade_out(event_com, settings_side:tooltip)
+onmouserepeat=settings_side_sound_area_volume_tooltip(event_com, settings_side:tooltip)
 
 // 116:138
 [areasound_icon]

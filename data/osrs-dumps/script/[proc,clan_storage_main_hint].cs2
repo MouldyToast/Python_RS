@@ -11,7 +11,7 @@ if (%clan_affinitystatus = 3 & activeclansettings_find_affined(^clantype_clan) =
         if (activeclansettings_getaffinedrank($int1) >= $int2) {
             if_settext("Withdraw from the coffer:", $component);
         } else {
-            $string, $graphic = ~script4302($int2);
+            $string, $graphic = ~clan_rank_datafortier($int2);
             if_settext("<col=ff0000>'<$string>' rank is required:</col>", $component);
         }
     } else {

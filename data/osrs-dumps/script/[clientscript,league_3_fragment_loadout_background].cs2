@@ -16,7 +16,7 @@ while ($int3 < 7) {
         $int5 = 3025698;
         $struct = struct_3714;
     }
-    $int4 = ~script5288($loadout_background, $int4, calc($int3 * 50), 0, 38, 38, $struct, $int5);
+    $int4 = ~rounded_panel_draw_border($loadout_background, $int4, calc($int3 * 50), 0, 38, 38, $struct, $int5);
     $int3 = calc($int3 + 1);
 }
 $int3 = 0;
@@ -58,7 +58,7 @@ while ($int3 < 7) {
                 $graphic = "league_3_numerals,13";
         }
     }
-    $int4 = ~script5288($loadout_background, $int4, calc($int3 * 50 + 9), 37, 20, 14, struct_3712, $int5);
+    $int4 = ~rounded_panel_draw_border($loadout_background, $int4, calc($int3 * 50 + 9), 37, 20, 14, struct_3712, $int5);
     ~create_graphic($loadout_background, $int4, $graphic, calc($int3 * 50 + 11), 40, ^setpos_abs_left, ^setpos_abs_top, 16, 8, ^setsize_abs, ^setsize_abs, true);
     $int4 = calc($int4 + 1);
     $int3 = calc($int3 + 1);
@@ -80,7 +80,7 @@ while ($int3 < 6) {
     if (calc($int1 - 1) > $int3) {
         cc_setsize(32, 4, ^setsize_abs, ^setsize_abs);
     } else if (calc($int1 - 1) = $int3) {
-        cc_setsize(scale(~script5787, 32), 4, ^setsize_abs, ^setsize_abs);
+        cc_setsize(scale(~league_3_fragment_loadout_get_xp_to_next_slot, 32), 4, ^setsize_abs, ^setsize_abs);
     } else {
         cc_setsize(0, 4, ^setsize_abs, ^setsize_abs);
     }

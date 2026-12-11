@@ -2,7 +2,7 @@
 [proc,bingo_get_set_task_data](int $int0, int $int1, int $int2)(int)
 switch_int ($int0) {
     case default :
-        ~script2075("Bingo expecting data for task id <tostring($int0)> but it doesn't have a variable attached to it.");
+        ~gs2_error("Bingo expecting data for task id <tostring($int0)> but it doesn't have a variable attached to it.");
     case 0 :
         if ($int1 = 1) {
             %bingo_challenge_progress_0 = $int2;

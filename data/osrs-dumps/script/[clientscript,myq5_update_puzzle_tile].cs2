@@ -31,5 +31,5 @@ if (cc_find($component, $int0) = true) {
     }
     cc_setgraphic($graphic);
     cc_settrans($int4);
-    ~script3435;
+    ~myq5_puzzle_display_current_numbers;
 }

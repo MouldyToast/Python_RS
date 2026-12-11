@@ -1,0 +1,5 @@
+// 1925
+[clientscript,bond_package_binary_init](string $string, graphic $graphic, coord $coord, component $component)
+~popupintoverlay_init(popupoverlay:clamp, popupoverlay:fader, popupoverlay:window, 0, $component);
+def_int $int = ~bond_package_binary_draw($string, $graphic, $coord, $component);
+if_setontimer("bond_package_binary_redraw($int, event_com, $string, $graphic, $coord, $component)", popupoverlay:window);

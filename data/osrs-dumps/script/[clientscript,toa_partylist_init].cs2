@@ -31,7 +31,7 @@ cc_sethide(true);
 if_sethide(true, toa_partylist:filter);
 cc_create(toa_partylist:contents, ^iftype_rectangle, enum(component, int, enum_4794, toa_partylist:filter));
 cc_sethide(true);
-~script1558(toa_partylist:refresh, "Refresh", toa_partylist:contents, enum_4794, -1);
+~raids_partymenus_initbutton(toa_partylist:refresh, "Refresh", toa_partylist:contents, enum_4794, -1);
 ~toa_partylist_setpartybutton;
 ~toa_partylist_setfilterbutton;
 if_setonvartransmit("toa_partylist_setpartybutton{toa_mycontroller}", toa_partylist:myparty);

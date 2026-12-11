@@ -6,7 +6,7 @@ if (cc_find($component0, $int2) = true) {
     if ($int6 <= 0 | $int6 = ^max_32bit_int) {
         return;
     }
-    $int6 = ~script1226($int6, $int5);
+    $int6 = ~add_prevent_int_overflow($int6, $int5);
     cc_setobject(cc_getinvobject, $int6);
     if ($int4 = 1 & %option_loottracker_display_ignored_entries = 0) {
         return;

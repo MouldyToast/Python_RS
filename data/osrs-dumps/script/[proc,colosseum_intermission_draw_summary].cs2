@@ -1,10 +1,10 @@
 // 4956
 [proc,colosseum_intermission_draw_summary](component $component0, component $component1, component $component2, component $component3, int $int4, int $int5)
 def_component $modifier_scrollbar = colosseum_intermission:modifier_scrollbar;
-def_int $int7 = ~script1776(%colosseum_last_wave_duration);
-def_string $string0 = ~script4159($int7, 1);
-def_int $int8 = ~script1776(%colosseum_total_duration);
-def_string $string1 = ~script4159($int8, 1);
+def_int $int7 = ~cycles_to_seconds(%colosseum_last_wave_duration);
+def_string $string0 = ~time_convert_from_seconds($int7, 1);
+def_int $int8 = ~cycles_to_seconds(%colosseum_total_duration);
+def_string $string1 = ~time_convert_from_seconds($int8, 1);
 def_string $string2 = tostring(%colosseum_current_glory);
 if (%colosseum_current_glory = ^max_32bit_int) {
     $string2 = "Lots!";
@@ -34,7 +34,7 @@ while ($int17 < $int18) {
     $struct = enum(int, struct, enum_5312, $int17);
     if ($struct ! null & ~colosseum_get_modifier_state($struct, $int5) = true) {
         if (struct_param($struct, param_1901) = true) {
-            $int20 = ~script4980($struct);
+            $int20 = ~colosseum_modifiers_get_stacks($struct);
         } else {
             $int20 = 1;
         }

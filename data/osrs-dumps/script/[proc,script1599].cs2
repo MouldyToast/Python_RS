@@ -3,7 +3,7 @@
 def_int $int2 = 0;
 def_int $int3 = 0;
 while ($int3 <= 37) {
-    if (~script1260($int0, $int1, $int3) = true) {
+    if (~nzone_test2bit($int0, $int1, $int3) = true) {
         $int2 = calc($int2 + 1);
         if ($int2 >= 5) {
             return(true);

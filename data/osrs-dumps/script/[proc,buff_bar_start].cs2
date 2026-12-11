@@ -5,11 +5,11 @@ def_int $int2 = 0;
 $int1 = ~buff_bar_get_value($struct);
 cc_setcolour($int1);
 if (~buff_bar_buff_displays_value($struct) = true) {
-    cc_settext(~script5943($struct, $int1));
+    cc_settext(~buff_bar_formatted_string($struct, $int1));
 }
 if (struct_param($struct, param_1553) = true) {
     $int2 = ~buff_bar_get_top_value($struct);
-    cc_setopbase(~script5343($struct, $int2));
+    cc_setopbase(~buff_bar_top_text_formatted_string($struct, $int2));
 }
 ~buff_bar_set_processor_on_component($struct);
 if (~buff_bar_buff_has_timer($struct) = true) {

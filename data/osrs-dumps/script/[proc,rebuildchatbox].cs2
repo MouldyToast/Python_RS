@@ -113,11 +113,11 @@ while ($int10 ! -1 & $component ! null) {
     if (~panetest($chattype, $string19, $int15, $string21) = true & ~filtertest($chattype, $string19, ~affixtimestamp($string24, $string21, null), $string21, $int12, $int2, $string0, $int15) = true) {
         switch_int ($chattype) {
             case ^chattype_publicchat, ^chattype_modchat :
-                $int7 = ~script203(~affixtimestamp($string24, "<$string19>:", null), "<$string4><$string21></col>", $int8, $component, chatbox:scrollarea, $int1, 3, 14, $int6, ^setpos_abs_top, 103, $int3, $boolean);
+                $int7 = ~chat_setline_prefixed(~affixtimestamp($string24, "<$string19>:", null), "<$string4><$string21></col>", $int8, $component, chatbox:scrollarea, $int1, 3, 14, $int6, ^setpos_abs_top, 103, $int3, $boolean);
             case ^chattype_autotyper, ^chattype_modautotyper :
-                $int7 = ~script203(~affixtimestamp($string24, "<$string19>:", null), "<$string6><$string21></col>", $int8, $component, chatbox:scrollarea, $int1, 3, 14, $int6, ^setpos_abs_top, 103, $int3, $boolean);
+                $int7 = ~chat_setline_prefixed(~affixtimestamp($string24, "<$string19>:", null), "<$string6><$string21></col>", $int8, $component, chatbox:scrollarea, $int1, 3, 14, $int6, ^setpos_abs_top, 103, $int3, $boolean);
             case ^chattype_privatechat, ^chattype_modprivatechat :
-                $int7 = ~script203(~affixtimestamp($string24, "From <$string19>:", null), "<$string5><$string21></col>", $int8, $component, chatbox:scrollarea, $int1, 3, 14, $int6, ^setpos_abs_top, 103, $int3, $boolean);
+                $int7 = ~chat_setline_prefixed(~affixtimestamp($string24, "From <$string19>:", null), "<$string5><$string21></col>", $int8, $component, chatbox:scrollarea, $int1, 3, 14, $int6, ^setpos_abs_top, 103, $int3, $boolean);
             case ^chattype_tradereq :
                 $int7 = ~chat_setline_single(~affixtimestamp($string24, "<$string9><$string21></col>", null), $int8, $component, chatbox:scrollarea, $int1, 3, 14, $int6, ^setpos_abs_top, 103, $int3, $boolean);
             case ^chattype_loginlogoutnotification :
@@ -127,13 +127,13 @@ while ($int10 ! -1 & $component ! null) {
                     if_setontimer("chat_extrarebuildtimer(false)", chatbox:universe);
                 }
             case ^chattype_privatechatout :
-                $int7 = ~script203(~affixtimestamp($string24, "To <$string19>:", null), "<$string5><$string21></col>", $int8, $component, chatbox:scrollarea, $int1, 3, 14, $int6, ^setpos_abs_top, 103, $int3, $boolean);
+                $int7 = ~chat_setline_prefixed(~affixtimestamp($string24, "To <$string19>:", null), "<$string5><$string21></col>", $int8, $component, chatbox:scrollarea, $int1, 3, 14, $int6, ^setpos_abs_top, 103, $int3, $boolean);
             case ^chattype_chalreq_trade, ^chattype_chalreq_friendschat, ^chattype_chalreq_clanchat :
                 $int7 = ~chat_setline_single(~affixtimestamp($string24, "<$string10><$string21></col>", null), $int8, $component, chatbox:scrollarea, $int1, 3, 14, $int6, ^setpos_abs_top, 103, $int3, $boolean);
             case ^chattype_clancreationinvitation :
                 $int7 = ~chat_setline_single(~affixtimestamp($string24, "<col=1a31f2><$string21></col>", null), $int8, $component, chatbox:scrollarea, $int1, 3, 14, $int6, ^setpos_abs_top, 103, $int3, $boolean);
             case ^chattype_friendschat :
-                $int7 = ~script203(~affixtimestamp($string24, "[<$string3><$string20></col>] <$string19>:", null), "<$string7><$string21></col>", $int8, $component, chatbox:scrollarea, $int1, 3, 14, $int6, ^setpos_abs_top, 103, $int3, $boolean);
+                $int7 = ~chat_setline_prefixed(~affixtimestamp($string24, "[<$string3><$string20></col>] <$string19>:", null), "<$string7><$string21></col>", $int8, $component, chatbox:scrollarea, $int1, 3, 14, $int6, ^setpos_abs_top, 103, $int3, $boolean);
             case 111 :
                 $string25, $string21 = ~script632($string21);
                 $int7 = ~chat_setline_single(~affixtimestamp($string24, "<col=1a31f2><$string21></col>", null), $int8, $component, chatbox:scrollarea, $int1, 3, 14, $int6, ^setpos_abs_top, 103, $int3, $boolean);
@@ -141,41 +141,41 @@ while ($int10 ! -1 & $component ! null) {
                 $string25, $string21 = ~script632($string21);
                 $int7 = ~chat_setline_single(~affixtimestamp($string24, "<col=1a31f2><$string21></col>", null), $int8, $component, chatbox:scrollarea, $int1, 3, 14, $int6, ^setpos_abs_top, 103, $int3, $boolean);
             case ^chattype_clanchat :
-                if (activeclansettings_find_affined(^clantype_gim) = true & activeclanchannel_find_affined(^clantype_gim) = true & ~script5501($string21) = true) {
+                if (activeclansettings_find_affined(^clantype_gim) = true & activeclanchannel_find_affined(^clantype_gim) = true & ~gim_clansend_message($string21) = true) {
                     $string25, $string21 = ~script632($string21);
-                    $int7 = ~script4483(~affixtimestamp($string24, "[<$string2><$string20></col>]", null), null, 0, 0, "<$string19>:", "<$string12><$string21></col>", $int8, $component, chatbox:scrollarea, $int1, 3, 14, $int6, ^setpos_abs_top, 103, $int3, $boolean);
+                    $int7 = ~chat_setline_doublyprefixed(~affixtimestamp($string24, "[<$string2><$string20></col>]", null), null, 0, 0, "<$string19>:", "<$string12><$string21></col>", $int8, $component, chatbox:scrollarea, $int1, 3, 14, $int6, ^setpos_abs_top, 103, $int3, $boolean);
                 } else if (activeclansettings_find_affined(^clantype_clan) = true & activeclanchannel_find_affined(^clantype_clan) = true) {
                     $int17 = activeclansettings_getaffinedslot(removetags($string19));
                     if ($int17 ! -1) {
-                        $string23, $graphic = ~script4302(activeclansettings_getaffinedrank($int17));
+                        $string23, $graphic = ~clan_rank_datafortier(activeclansettings_getaffinedrank($int17));
                         if ($graphic ! null) {
-                            $int7 = ~script4483(~affixtimestamp($string24, "[<$string2><$string20></col>]", null), $graphic, 13, 13, "<$string19>:", "<$string8><$string21></col>", $int8, $component, chatbox:scrollarea, $int1, 3, 14, $int6, ^setpos_abs_top, 103, $int3, $boolean);
+                            $int7 = ~chat_setline_doublyprefixed(~affixtimestamp($string24, "[<$string2><$string20></col>]", null), $graphic, 13, 13, "<$string19>:", "<$string8><$string21></col>", $int8, $component, chatbox:scrollarea, $int1, 3, 14, $int6, ^setpos_abs_top, 103, $int3, $boolean);
                         } else {
-                            $int7 = ~script4483(~affixtimestamp($string24, "[<$string2><$string20></col>]", null), null, 0, 0, "<$string2><$string23></col> <$string19>:", "<$string8><$string21></col>", $int8, $component, chatbox:scrollarea, $int1, 3, 14, $int6, ^setpos_abs_top, 103, $int3, $boolean);
+                            $int7 = ~chat_setline_doublyprefixed(~affixtimestamp($string24, "[<$string2><$string20></col>]", null), null, 0, 0, "<$string2><$string23></col> <$string19>:", "<$string8><$string21></col>", $int8, $component, chatbox:scrollarea, $int1, 3, 14, $int6, ^setpos_abs_top, 103, $int3, $boolean);
                         }
                     } else {
-                        $string23, $graphic = ~script4302(-1);
-                        $int7 = ~script4483(~affixtimestamp($string24, "[<$string2><$string20></col>]", null), $graphic, 13, 13, "<$string19>:", "<$string8><$string21></col>", $int8, $component, chatbox:scrollarea, $int1, 3, 14, $int6, ^setpos_abs_top, 103, $int3, $boolean);
+                        $string23, $graphic = ~clan_rank_datafortier(-1);
+                        $int7 = ~chat_setline_doublyprefixed(~affixtimestamp($string24, "[<$string2><$string20></col>]", null), $graphic, 13, 13, "<$string19>:", "<$string8><$string21></col>", $int8, $component, chatbox:scrollarea, $int1, 3, 14, $int6, ^setpos_abs_top, 103, $int3, $boolean);
                     }
                 } else {
-                    $int7 = ~script4483(~affixtimestamp($string24, "[<$string2><$string20></col>]", null), null, 0, 0, "<$string19>:", "<$string8><$string21></col>", $int8, $component, chatbox:scrollarea, $int1, 3, 14, $int6, ^setpos_abs_top, 103, $int3, $boolean);
+                    $int7 = ~chat_setline_doublyprefixed(~affixtimestamp($string24, "[<$string2><$string20></col>]", null), null, 0, 0, "<$string19>:", "<$string8><$string21></col>", $int8, $component, chatbox:scrollarea, $int1, 3, 14, $int6, ^setpos_abs_top, 103, $int3, $boolean);
                 }
             case ^chattype_clanguestchat :
                 if (activeclansettings_find_listened = true & activeclanchannel_find_listened = true) {
                     $int17 = activeclansettings_getaffinedslot(removetags($string19));
                     if ($int17 ! -1) {
-                        $string23, $graphic = ~script4302(activeclansettings_getaffinedrank($int17));
+                        $string23, $graphic = ~clan_rank_datafortier(activeclansettings_getaffinedrank($int17));
                         if ($graphic ! null) {
-                            $int7 = ~script4483(~affixtimestamp($string24, "[<$string2><$string20></col>]", null), $graphic, 13, 13, "<$string19>:", "<$string11><$string21></col>", $int8, $component, chatbox:scrollarea, $int1, 3, 14, $int6, ^setpos_abs_top, 103, $int3, $boolean);
+                            $int7 = ~chat_setline_doublyprefixed(~affixtimestamp($string24, "[<$string2><$string20></col>]", null), $graphic, 13, 13, "<$string19>:", "<$string11><$string21></col>", $int8, $component, chatbox:scrollarea, $int1, 3, 14, $int6, ^setpos_abs_top, 103, $int3, $boolean);
                         } else {
-                            $int7 = ~script4483(~affixtimestamp($string24, "[<$string2><$string20></col>]", null), null, 0, 0, "<$string2><$string23></col> <$string19>:", "<$string11><$string21></col>", $int8, $component, chatbox:scrollarea, $int1, 3, 14, $int6, ^setpos_abs_top, 103, $int3, $boolean);
+                            $int7 = ~chat_setline_doublyprefixed(~affixtimestamp($string24, "[<$string2><$string20></col>]", null), null, 0, 0, "<$string2><$string23></col> <$string19>:", "<$string11><$string21></col>", $int8, $component, chatbox:scrollarea, $int1, 3, 14, $int6, ^setpos_abs_top, 103, $int3, $boolean);
                         }
                     } else {
-                        $string23, $graphic = ~script4302(-1);
-                        $int7 = ~script4483(~affixtimestamp($string24, "[<$string2><$string20></col>]", null), $graphic, 13, 13, "<$string19>:", "<$string11><$string21></col>", $int8, $component, chatbox:scrollarea, $int1, 3, 14, $int6, ^setpos_abs_top, 103, $int3, $boolean);
+                        $string23, $graphic = ~clan_rank_datafortier(-1);
+                        $int7 = ~chat_setline_doublyprefixed(~affixtimestamp($string24, "[<$string2><$string20></col>]", null), $graphic, 13, 13, "<$string19>:", "<$string11><$string21></col>", $int8, $component, chatbox:scrollarea, $int1, 3, 14, $int6, ^setpos_abs_top, 103, $int3, $boolean);
                     }
                 } else {
-                    $int7 = ~script4483(~affixtimestamp($string24, "[<$string2><$string20></col>]", null), null, 0, 0, "<$string19>:", "<$string11><$string21></col>", $int8, $component, chatbox:scrollarea, $int1, 3, 14, $int6, ^setpos_abs_top, 103, $int3, $boolean);
+                    $int7 = ~chat_setline_doublyprefixed(~affixtimestamp($string24, "[<$string2><$string20></col>]", null), null, 0, 0, "<$string19>:", "<$string11><$string21></col>", $int8, $component, chatbox:scrollarea, $int1, 3, 14, $int6, ^setpos_abs_top, 103, $int3, $boolean);
                 }
             case ^chattype_clanmessage :
                 if (~gim_notification_message($string21) = true) {
@@ -183,39 +183,39 @@ while ($int10 ! -1 & $component ! null) {
                     if (string_length($string21) > 0 & string_indexof_string($string21, "|", 0) ! -1) {
                         $string25, $string21 = ~script632($string21);
                     }
-                    $string21 = ~script3302($string21, "</col>", append("</col>", $string14));
+                    $string21 = ~string_findandreplace_norecursion($string21, "</col>", append("</col>", $string14));
                     if (activeclansettings_find_affined(^clantype_gim) = true) {
-                        $int7 = ~script203(~affixtimestamp($string24, "[<$string2><activeclansettings_getclanname></col>]", null), "<$string14><$string21></col>", $int8, $component, chatbox:scrollarea, $int1, 3, 14, $int6, ^setpos_abs_top, 103, $int3, $boolean);
+                        $int7 = ~chat_setline_prefixed(~affixtimestamp($string24, "[<$string2><activeclansettings_getclanname></col>]", null), "<$string14><$string21></col>", $int8, $component, chatbox:scrollarea, $int1, 3, 14, $int6, ^setpos_abs_top, 103, $int3, $boolean);
                     } else {
-                        $int7 = ~script203(~affixtimestamp($string24, "", null), "<$string14><$string21></col>", $int8, $component, chatbox:scrollarea, $int1, 3, 14, $int6, ^setpos_abs_top, 103, $int3, $boolean);
+                        $int7 = ~chat_setline_prefixed(~affixtimestamp($string24, "", null), "<$string14><$string21></col>", $int8, $component, chatbox:scrollarea, $int1, 3, 14, $int6, ^setpos_abs_top, 103, $int3, $boolean);
                     }
                 } else if (~pvpa_notification_message($string21) = true) {
                     $string19, $string21 = ~script632($string21);
                     if (activeclanchannel_find_affined(^clantype_pvpa_group) = true) {
-                        $int7 = ~script203(~affixtimestamp($string24, "[<$string2>PvP Arena</col>]", null), $string21, $int8, $component, chatbox:scrollarea, $int1, 3, 14, $int6, ^setpos_abs_top, 103, $int3, $boolean);
+                        $int7 = ~chat_setline_prefixed(~affixtimestamp($string24, "[<$string2>PvP Arena</col>]", null), $string21, $int8, $component, chatbox:scrollarea, $int1, 3, 14, $int6, ^setpos_abs_top, 103, $int3, $boolean);
                     } else {
-                        $int7 = ~script203(~affixtimestamp($string24, "", null), $string21, $int8, $component, chatbox:scrollarea, $int1, 3, 14, $int6, ^setpos_abs_top, 103, $int3, $boolean);
+                        $int7 = ~chat_setline_prefixed(~affixtimestamp($string24, "", null), $string21, $int8, $component, chatbox:scrollarea, $int1, 3, 14, $int6, ^setpos_abs_top, 103, $int3, $boolean);
                     }
                 } else {
-                    $string21 = ~script3302($string21, "</col>", append("</col>", $string13));
+                    $string21 = ~string_findandreplace_norecursion($string21, "</col>", append("</col>", $string13));
                     if (string_length($string21) > 0 & string_indexof_string($string21, "|", 0) ! -1) {
                         $string25, $string21 = ~script632($string21);
                     }
                     if (activeclanchannel_find_affined(^clantype_clan) = true) {
-                        $int7 = ~script4483(~affixtimestamp($string24, "[<$string2><activeclanchannel_getclanname></col>]", null), null, 0, 0, "", "<$string13><$string21></col>", $int8, $component, chatbox:scrollarea, $int1, 3, 14, $int6, ^setpos_abs_top, 103, $int3, $boolean);
+                        $int7 = ~chat_setline_doublyprefixed(~affixtimestamp($string24, "[<$string2><activeclanchannel_getclanname></col>]", null), null, 0, 0, "", "<$string13><$string21></col>", $int8, $component, chatbox:scrollarea, $int1, 3, 14, $int6, ^setpos_abs_top, 103, $int3, $boolean);
                     } else {
-                        $int7 = ~script4483(~affixtimestamp($string24, "", null), null, 0, 0, "", "<$string13><$string21></col>", $int8, $component, chatbox:scrollarea, $int1, 3, 14, $int6, ^setpos_abs_top, 103, $int3, $boolean);
+                        $int7 = ~chat_setline_doublyprefixed(~affixtimestamp($string24, "", null), null, 0, 0, "", "<$string13><$string21></col>", $int8, $component, chatbox:scrollarea, $int1, 3, 14, $int6, ^setpos_abs_top, 103, $int3, $boolean);
                     }
                 }
             case ^chattype_clanguestmessage :
                 if (activeclanchannel_find_listened = true) {
-                    $int7 = ~script4483(~affixtimestamp($string24, "[<$string2><activeclanchannel_getclanname></col>]", null), null, 0, 0, "", $string21, $int8, $component, chatbox:scrollarea, $int1, 3, 14, $int6, ^setpos_abs_top, 103, $int3, $boolean);
+                    $int7 = ~chat_setline_doublyprefixed(~affixtimestamp($string24, "[<$string2><activeclanchannel_getclanname></col>]", null), null, 0, 0, "", $string21, $int8, $component, chatbox:scrollarea, $int1, 3, 14, $int6, ^setpos_abs_top, 103, $int3, $boolean);
                 } else {
-                    $int7 = ~script4483(~affixtimestamp($string24, "", null), null, 0, 0, "", $string21, $int8, $component, chatbox:scrollarea, $int1, 3, 14, $int6, ^setpos_abs_top, 103, $int3, $boolean);
+                    $int7 = ~chat_setline_doublyprefixed(~affixtimestamp($string24, "", null), null, 0, 0, "", $string21, $int8, $component, chatbox:scrollarea, $int1, 3, 14, $int6, ^setpos_abs_top, 103, $int3, $boolean);
                 }
             case ^chattype_broadcast :
                 $string21, $string22, $int13 = ~chat_broadcast_parseurl($string21);
-                $int7 = ~script203(~affixtimestamp($string24, "<$string1>Broadcast:</col>", null), "<$string18><$string21></col>", $int8, $component, chatbox:scrollarea, $int1, 3, 14, $int6, ^setpos_abs_top, 103, $int3, $boolean);
+                $int7 = ~chat_setline_prefixed(~affixtimestamp($string24, "<$string1>Broadcast:</col>", null), "<$string18><$string21></col>", $int8, $component, chatbox:scrollarea, $int1, 3, 14, $int6, ^setpos_abs_top, 103, $int3, $boolean);
             case 118 :
                 $string22, $string21 = ~script632($string21);
                 $int13 = ~string_to_int($string22);
@@ -237,14 +237,14 @@ while ($int10 ! -1 & $component ! null) {
             case ^chattype_dialogue :
                 $string19, $string21 = ~script632($string21);
                 if (string_length($string19) > 0) {
-                    $int7 = ~script203(~affixtimestamp($string24, "<$string19>:", null), "<$string17><$string21></col>", $int8, $component, chatbox:scrollarea, $int1, 3, 14, $int6, ^setpos_abs_top, 103, $int3, $boolean);
+                    $int7 = ~chat_setline_prefixed(~affixtimestamp($string24, "<$string19>:", null), "<$string17><$string21></col>", $int8, $component, chatbox:scrollarea, $int1, 3, 14, $int6, ^setpos_abs_top, 103, $int3, $boolean);
                 } else {
                     $int7 = ~chat_setline_single(~affixtimestamp($string24, "<$string17><$string21></col>", null), $int8, $component, chatbox:scrollarea, $int1, 3, 14, $int6, ^setpos_abs_top, 103, $int3, $boolean);
                 }
             case 116 :
                 $string19, $string21 = ~script632($string21);
                 if (string_length($string19) > 0) {
-                    $int7 = ~script203(~affixtimestamp($string24, "<$string19>:", null), "<$string4><$string21></col>", $int8, $component, chatbox:scrollarea, $int1, 3, 14, $int6, ^setpos_abs_top, 103, $int3, $boolean);
+                    $int7 = ~chat_setline_prefixed(~affixtimestamp($string24, "<$string19>:", null), "<$string4><$string21></col>", $int8, $component, chatbox:scrollarea, $int1, 3, 14, $int6, ^setpos_abs_top, 103, $int3, $boolean);
                 } else {
                     $int7 = ~chat_setline_single(~affixtimestamp($string24, "<$string4><$string21></col>", null), $int8, $component, chatbox:scrollarea, $int1, 3, 14, $int6, ^setpos_abs_top, 103, $int3, $boolean);
                 }
@@ -267,7 +267,7 @@ while ($int10 ! -1 & $component ! null) {
                 if_setonop("chat_op(event_op, event_opbase, $chattype)", $component);
                 if_setonmouseover(null, $component);
                 if_setonmouseleave(null, $component);
-                if ($chattype ! ^chattype_clanchat & ~script2759($string19) = true) {
+                if ($chattype ! ^chattype_clanchat & ~chat_op_offercrowninfo($string19) = true) {
                     if_setop(10, "Crown Info", $component);
                 }
                 if (compare($string0, removetags($string19)) ! 0) {

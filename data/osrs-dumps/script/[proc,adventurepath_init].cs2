@@ -17,7 +17,7 @@ while ($int34 < enum_getoutputcount(enum_2618)) {
         return(0);
     }
     $int35 = struct_param($struct, param_829);
-    if (~script3512($int35) = 1) {
+    if (~adventurepath_abtest_check($int35) = 1) {
         $int28 = ~adventurepath_draw_path($component0, $component2, $int28, $struct, $int29, $int30, $int31, $int32, $int33, $component3, $component4, $component5, $component6, $component7, $component8, $component9, $component10, $component11, $component12, $component13, $component14, $int34, $component18, $component17, $component19, $component20, $component21, $component22, $component23, $component24, $component25, $component26);
         $int32 = calc($int32 + 1);
         if ($int32 >= 2) {

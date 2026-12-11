@@ -27,15 +27,15 @@ if ($key = ^key_return) {
     ~keyboard_hide;
     if ($int2 > 0) {
         if ($int3 = 1) {
-            if (~script4481("give", $int2) = true) {
+            if (~inputstring_sanitisecheat("give", $int2) = true) {
                 $int2 = string_length(%chatinput);
-            } else if (~script4481("set", $int2) = true) {
+            } else if (~inputstring_sanitisecheat("set", $int2) = true) {
                 $int2 = string_length(%chatinput);
-            } else if (~script4481("get", $int2) = true) {
+            } else if (~inputstring_sanitisecheat("get", $int2) = true) {
                 $int2 = string_length(%chatinput);
-            } else if (~script4481("tele", $int2) = true) {
+            } else if (~inputstring_sanitisecheat("tele", $int2) = true) {
                 $int2 = string_length(%chatinput);
-            } else if (~script4481("~", $int2) = true) {
+            } else if (~inputstring_sanitisecheat("~", $int2) = true) {
                 $int2 = string_length(%chatinput);
             } else {
                 $int7 = string_indexof_string(%chatinput, "::", 0);

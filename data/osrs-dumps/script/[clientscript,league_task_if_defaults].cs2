@@ -1,0 +1,7 @@
+// 2446
+[clientscript,league_task_if_defaults]
+def_component $component = enum(component, component, ~toplevel_getcomponents, toplevel_osrs_stretch:mainmodal);
+%league_tasks_width = if_getwidth($component);
+%league_tasks_height = if_getheight($component);
+%league_tasks_x = if_getx($component);
+%league_tasks_y = if_gety($component);

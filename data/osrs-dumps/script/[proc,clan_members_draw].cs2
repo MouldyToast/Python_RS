@@ -111,7 +111,7 @@ if (%clan_transmit_loadasguest = 1 & %clan_guest_affinitystatus = 3 & activeclan
                 $int10 = calc($int10 + 1);
                 cc_setsize(13, 13, ^setsize_abs, ^setsize_abs);
                 cc_setposition(calc(0 - (parawidth($string1, 512, p12_full) + 8 + 13) / 2), calc($int14 + $int13), ^setpos_abs_centre, ^setpos_abs_top);
-                $string2, $graphic = ~script4302(activeclansettings_getaffinedrank($int17));
+                $string2, $graphic = ~clan_rank_datafortier(activeclansettings_getaffinedrank($int17));
                 cc_setgraphic($graphic);
                 $int14, $int15 = calc($int14 + $int12), calc($int15 + 1);
             }
@@ -146,15 +146,15 @@ if (%clan_transmit_loadasguest = 1 & %clan_guest_affinitystatus = 3 & activeclan
             case 1 :
                 ~clan_members_showjoined($component7, $int11, $int12);
             case 2 :
-                ~script4255($component7, $int11, $int12);
+                ~clan_members_showlastseen($component7, $int11, $int12);
             case 3 :
-                ~script4259(3, $component7, $int11, $int12);
+                ~clan_members_showserverdata(3, $component7, $int11, $int12);
             case 4 :
-                ~script4259(4, $component7, $int11, $int12);
+                ~clan_members_showserverdata(4, $component7, $int11, $int12);
             case 5 :
-                ~script4261($component7, $int11, $int12);
+                ~clan_members_showhighscorelink($component7, $int11, $int12);
             case 6 :
-                ~script4262($component7, $int11, $int12);
+                ~clan_members_showexpulsion($component7, $int11, $int12);
         }
         switch_int (calc((%clan_members_column_2 + 1) % enum_getoutputcount(enum_3793))) {
             case default :
@@ -162,15 +162,15 @@ if (%clan_transmit_loadasguest = 1 & %clan_guest_affinitystatus = 3 & activeclan
             case 1 :
                 ~clan_members_showjoined($component9, $int11, $int12);
             case 2 :
-                ~script4255($component9, $int11, $int12);
+                ~clan_members_showlastseen($component9, $int11, $int12);
             case 3 :
-                ~script4259(3, $component9, $int11, $int12);
+                ~clan_members_showserverdata(3, $component9, $int11, $int12);
             case 4 :
-                ~script4259(4, $component9, $int11, $int12);
+                ~clan_members_showserverdata(4, $component9, $int11, $int12);
             case 5 :
-                ~script4261($component9, $int11, $int12);
+                ~clan_members_showhighscorelink($component9, $int11, $int12);
             case 6 :
-                ~script4262($component9, $int11, $int12);
+                ~clan_members_showexpulsion($component9, $int11, $int12);
         }
     } else {
         cc_create($component3, ^iftype_text, 0);

@@ -4,7 +4,7 @@ def_int $int3 = if_getwidth(pvp_arena_legacyduel_confirm:options_display);
 cc_deleteall(pvp_arena_legacyduel_confirm:options_display);
 def_int $int4 = 0;
 def_int $int5 = 0;
-$int4, $int5 = ~script6194($int4, $int5, $int3, "Opponent details:", $string0);
+$int4, $int5 = ~pvpa_legacyduel_confirm_drawoptionsection($int4, $int5, $int3, "Opponent details:", $string0);
 def_string $string1 = "";
 if (getbit_range($int0, 14, 27) > 0) {
     if (string_length($string1) > 0) {
@@ -27,7 +27,7 @@ if (testbit($int0, 9) = ^true) {
 if (string_length($string1) <= 0) {
     $string1 = append($string1, "No options apply.");
 }
-$int4, $int5 = ~script6194($int4, $int5, $int3, "Before the duel starts:", $string1);
+$int4, $int5 = ~pvpa_legacyduel_confirm_drawoptionsection($int4, $int5, $int3, "Before the duel starts:", $string1);
 $string1 = "";
 if (testbit($int0, 0) = ^true) {
     if (string_length($string1) > 0) {
@@ -104,7 +104,7 @@ if (testbit($int0, 17) = ^true | testbit($int0, 19) = ^true) {
 if (string_length($string1) <= 0) {
     $string1 = append($string1, "No options apply.");
 }
-$int4, $int5 = ~script6194($int4, $int5, $int3, "During the duel:", $string1);
+$int4, $int5 = ~pvpa_legacyduel_confirm_drawoptionsection($int4, $int5, $int3, "During the duel:", $string1);
 def_int $int6 = 229499867;
 def_int $int7 = 229630939;
 if (map_members = false) {
@@ -122,7 +122,7 @@ if ($int0 = $int6) {
 } else {
     $string1 = "";
 }
-$int4, $int5 = ~script6194($int4, $int5, $int3, $string1, "");
+$int4, $int5 = ~pvpa_legacyduel_confirm_drawoptionsection($int4, $int5, $int3, $string1, "");
 if_setscrollpos(0, 0, pvp_arena_legacyduel_confirm:options_display);
 if ($int5 < if_getheight(pvp_arena_legacyduel_confirm:options_display)) {
     if_setscrollsize(0, 0, pvp_arena_legacyduel_confirm:options_display);

@@ -1071,7 +1071,7 @@ xmode=abs_centre
 layer=preset_layer
 transmitop=1
 op1=Save settings
-onload=script5500(event_com, save, "Save as preset", "Save the current settings.")
+onload=duel_presetbuttons_init(event_com, save, "Save as preset", "Save the current settings.")
 
 // 755:90
 [load]
@@ -1083,7 +1083,7 @@ xmode=abs_centre
 layer=preset_layer
 transmitop=1
 op1=Load preset settings
-onload=script5500(event_com, load, "Load preset", "Load the saved preset settings.")
+onload=duel_presetbuttons_init(event_com, load, "Load preset", "Load the saved preset settings.")
 
 // 755:91
 [preset_tick]
@@ -1109,7 +1109,7 @@ xmode=abs_centre
 layer=preset_layer
 transmitop=1
 op1=Load last duel's settings
-onload=script5500(event_com, load, "Load last duel", "Load the previous duel settings.")
+onload=duel_presetbuttons_init(event_com, load, "Load last duel", "Load the previous duel settings.")
 
 // 755:93
 [last_tick]
@@ -1134,7 +1134,7 @@ height=19
 layer=preset_layer
 transmitop=1
 op1="Whip" settings
-onload=script5500(event_com, null, "Whip", "Load typical 'Whip Duel' settings. This does not enforce use of a whip.")
+onload=duel_presetbuttons_init(event_com, null, "Whip", "Load typical 'Whip Duel' settings. This does not enforce use of a whip.")
 
 // 755:95
 [whip_indicator]
@@ -1156,7 +1156,7 @@ xmode=abs_right
 layer=preset_layer
 transmitop=1
 op1="Boxing" settings
-onload=script5500(event_com, null, "Boxing", "Load typical 'Boxing Duel' settings.")
+onload=duel_presetbuttons_init(event_com, null, "Boxing", "Load typical 'Boxing Duel' settings.")
 
 // 755:97
 [box_indicator]

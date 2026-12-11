@@ -6,5 +6,5 @@ if (~on_mobile = false) {
 } else {
     cc_setop(1, $string1);
     cc_setopbase("<col=ff9040><$string2>");
-    cc_setonop("script7201($string0)");
+    cc_setonop("mm_lab_mobile_info_tap($string0)");
 }

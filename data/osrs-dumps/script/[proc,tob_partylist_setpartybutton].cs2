@@ -4,4 +4,4 @@ def_string $string = "Make party";
 if (%tob_mycontroller ! -1) {
     $string = "<col=ffff00>My party</col>";
 }
-~script1558(tob_partylist:myparty, $string, tob_partylist:contents, enum_1938, -1);
+~raids_partymenus_initbutton(tob_partylist:myparty, $string, tob_partylist:contents, enum_1938, -1);

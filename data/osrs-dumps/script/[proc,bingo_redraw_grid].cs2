@@ -9,7 +9,7 @@ def_dbrow $dbrow6 = ~bingo_active_event;
 def_int $int7 = ~bingo_get_num_tiles_per_grid(%bingo_selected_grid);
 def_int $int8 = 0;
 def_int $int9 = 0;
-$int8, $int9 = ~script8141(%bingo_selected_grid);
+$int8, $int9 = ~bingo_get_grid_cols_and_rows(%bingo_selected_grid);
 $int8 = calc($int8 + 1 + 0);
 $int9 = calc($int9 + 0 + 1);
 def_int $int10 = 2;
@@ -50,7 +50,7 @@ def_boolean $boolean36 = false;
 def_int $int37 = -1;
 def_int $int38 = min(calc($int14 - 6), calc($int15 - 12));
 while ($int18 < $int7) {
-    $int20, $int21 = ~script8142(%bingo_selected_grid, $int18);
+    $int20, $int21 = ~bingo_get_tile_col_and_row(%bingo_selected_grid, $int18);
     $int22 = ~bingo_get_task_id(%bingo_selected_grid, $int18);
     $dbrow23, $int24, $int25, $int26, $string1, $graphic, $obj = ~bingo_get_task_data($int22);
     switch_int ($int26) {

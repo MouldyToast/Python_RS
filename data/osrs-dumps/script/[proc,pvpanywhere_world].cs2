@@ -1,0 +1,6 @@
+// 2871
+[proc,pvpanywhere_world]()(boolean)
+if (~pvp_world = true | ~deadman_world ! 0) {
+    return(true);
+}
+return(false);

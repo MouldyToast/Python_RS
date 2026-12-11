@@ -16,7 +16,7 @@ if (cc_find($component5, $int6) = true) {
 def_string $string1 = "";
 if (cc_find($component10, $int12) = true) {
     if (struct_param($struct, param_1158) = true) {
-        $string1 = ~script2364($int1);
+        $string1 = ~settings_text_next_to_name($int1);
     }
     cc_settext(append($string0, $string1));
 }

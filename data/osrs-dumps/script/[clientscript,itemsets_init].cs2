@@ -21,6 +21,6 @@ cc_settextfont(p12_full);
 cc_settextshadow(true);
 cc_setcolour(0xff981f);
 cc_settextalign(^settextalign_centre, ^settextalign_centre, 0);
-if_setonop("script8021($itemlist, $scrollbar, $int4, $itemlist_no_items, $filter_button, $int5)", $filter_button);
-if_setonvartransmit("script8022($itemlist, $scrollbar, $int4, $itemlist_no_items, $filter_button, $int5){divine_potion_4}", $filter_button);
+if_setonop("itemsets_organse_op($itemlist, $scrollbar, $int4, $itemlist_no_items, $filter_button, $int5)", $filter_button);
+if_setonvartransmit("itemsets_organse_trans($itemlist, $scrollbar, $int4, $itemlist_no_items, $filter_button, $int5){divine_potion_4}", $filter_button);
 if_setoninvtransmit("itemsets_build_sets($itemlist, $scrollbar, $itemlist_no_items){inv}", $itemlist);

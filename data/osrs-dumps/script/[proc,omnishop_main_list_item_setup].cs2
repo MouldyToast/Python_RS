@@ -114,7 +114,7 @@ def_struct $struct = struct_3712;
 if ($int4 = 1) {
     $int29 = 16750623;
 }
-$int5 = ~script5288($list, $int5, $int27, $int28, $int26, $int20, $struct, $int29);
+$int5 = ~rounded_panel_draw_border($list, $int5, $int27, $int28, $int26, $int20, $struct, $int29);
 def_string $string1 = oc_param($obj7, param_1733);
 if (string_length(db_getfield($dbrow13, omnishop_stock_data:omnishop_stock_name_override, 0)) > 0) {
     $string1 = db_getfield($dbrow13, omnishop_stock_data:omnishop_stock_name_override, 0);

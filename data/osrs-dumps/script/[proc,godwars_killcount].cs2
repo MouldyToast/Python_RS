@@ -1,6 +1,6 @@
 // 341
 [proc,godwars_killcount](component $component, int $int1)
-def_int $int2 = calc(40 - ~script533);
+def_int $int2 = calc(40 - ~ca_tier_gwd_killcount_reduction);
 def_string $string = "";
 if ($int1 >= 4000) {
     $string = "Max";

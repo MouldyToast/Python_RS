@@ -1,6 +1,6 @@
 // 669
 [proc,bankmain_itemops](obj $obj)
-cc_setop(1, "Withdraw-<~script2579>");
+cc_setop(1, "Withdraw-<~bank_quantity_leftoptext>");
 if (%bank_quantity_type ! 0) {
     cc_setop(2, "Withdraw-1");
 }

@@ -7,7 +7,7 @@ widthmode=minus
 heightmode=minus
 xmode=abs_centre
 ymode=abs_centre
-onload=script3244(event_com, ii_elnocks_exchange:price, ii_elnocks_exchange:buy, ii_elnocks_exchange:confirm, ii_elnocks_exchange:shop_frame)
+onload=ii_ee_init(event_com, ii_elnocks_exchange:price, ii_elnocks_exchange:buy, ii_elnocks_exchange:confirm, ii_elnocks_exchange:shop_frame)
 
 // 540:1
 [frame]

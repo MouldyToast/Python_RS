@@ -1,3 +1,0 @@
-// 191
-[proc,script191](component $component)
-if_setparam(param_2356, 0, $component, -1);

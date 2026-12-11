@@ -1,0 +1,5 @@
+// 2224
+[proc,dmm_freecam_speed_sanitise]
+if (%freecam_speed < 3 | %freecam_speed > 12) {
+    %freecam_speed = 12;
+}

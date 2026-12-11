@@ -13,11 +13,11 @@ if (calc(^max_32bit_int - %if1) < %if2) {
     $int11 = calc(%if1 + %if2);
 }
 if ($int11 > 1) {
-    $string = append($string, "<int_0=<tostring($int11)>><br><br>You have <col=ffffff><int_0:spacer>@or4@ bonds in your <col=ffffff>inventory@or4@, <col=ffffff>bank@or4@ & <col=ffffff>bond pouch@or4@.<br>You can <col=ffffff>redeem@or4@ them below.");
+    $string = append($string, "<int_0=$int11><br><br>You have <col=ffffff><int_0:spacer>@or4@ bonds in your <col=ffffff>inventory@or4@, <col=ffffff>bank@or4@ & <col=ffffff>bond pouch@or4@.<br>You can <col=ffffff>redeem@or4@ them below.");
 } else if ($int11 = 1) {
     $string = append($string, "<br><br>You have <col=ffffff>one@or4@ bond in your <col=ffffff>inventory@or4@, <col=ffffff>bank@or4@ & <col=ffffff>bond pouch@or4@.<br>You can <col=ffffff>redeem@or4@ it below.");
 } else {
-    $string = append($string, "<int_0=<tostring(0)>><br><br>You have <col=ffffff><int_0:spacer>@or4@ bonds in your <col=ffffff>inventory@or4@, <col=ffffff>bank@or4@ & <col=ffffff>bond pouch@or4@. Visit the <col=ffffff>store@or4@ or buy bonds from <col=ffffff>other players@or4@.");
+    $string = append($string, "<int_0=0><br><br>You have <col=ffffff><int_0:spacer>@or4@ bonds in your <col=ffffff>inventory@or4@, <col=ffffff>bank@or4@ & <col=ffffff>bond pouch@or4@. Visit the <col=ffffff>store@or4@ or buy bonds from <col=ffffff>other players@or4@.");
 }
 def_int $int12 = 0;
 def_int $int13 = 0;
@@ -55,8 +55,8 @@ cc_settextalign(^settextalign_left, ^settextalign_centre, 0);
 $int12 = calc($int12 + 1);
 def_stringarray $stringarray = array_create(string, 0, 1);
 array_push($stringarray, chat_playername);
-~script8321(bond_main:dropdown, bond_main:name_selection_holder, 0, $stringarray, 16777215, "[No name set]");
+~array_dropdown_input_select_item_default(bond_main:dropdown, bond_main:name_selection_holder, 0, $stringarray, 16777215, "[No name set]");
 if_setop(1, "Select", bond_main:name_selection_holder);
-if_setonop("script464", bond_main:name_selection_holder);
+if_setonop("bonds_select_dropdown_invalid", bond_main:name_selection_holder);
 def_component $component = if_getlayer($universe);
 ~bond_main_setsize($int13, if_getheight($quantity_container), if_getheight($component), $component, $universe, $quantity_container, $redeem_options, $redeem_scrollbar);

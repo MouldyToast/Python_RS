@@ -21,7 +21,7 @@ if (~sailing_boat_customisation_check_requirements_stat($dbtable, $dbrow0, const
 }
 def_string $string1 = "";
 def_boolean $boolean = false;
-$boolean, $string1 = ~script8808($dbrow0, $dbrow1);
+$boolean, $string1 = ~sailing_boat_customisation_duplicate_facility_check($dbrow0, $dbrow1);
 if ($boolean = false) {
     return(0, $string1);
 }
@@ -41,7 +41,7 @@ def_dbrow $dbrow12 = null;
 while ($int8 < $int4) {
     $dbrow12 = ~sailing_boat_customisation_get_quest_requirement($dbtable, $dbrow0, $int8);
     if (~quest_is_complete($dbrow12) = false) {
-        return(0, "<str_quest_name_0=<~get_quest_name($dbrow12)>>You have not completed <col=ff981f><str_quest_name_0></col>, which is a requirement to build this facility.");
+        return(0, "<str_quest_name_0=~get_quest_name($dbrow12)>You have not completed <col=ff981f><str_quest_name_0></col>, which is a requirement to build this facility.");
     }
     $int8 = calc($int8 + 1);
 }

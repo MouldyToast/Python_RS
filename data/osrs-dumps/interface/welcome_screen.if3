@@ -879,8 +879,8 @@ xmode=abs_centre
 layer=top
 transmitop=1
 op1=Play
-onmouseover=script2810(false, welcome_screen:play_highlight)
-onmouseleave=script2810(true, welcome_screen:play_highlight)
+onmouseover=comp_sethide_nomob(false, welcome_screen:play_highlight)
+onmouseleave=comp_sethide_nomob(true, welcome_screen:play_highlight)
 onop=opsound(event_op, 2)
 
 // 378:73

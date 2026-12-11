@@ -1,3 +1,0 @@
-// 1504
-[clientscript,script1504]
-if_setontimer(null, messagebox:text);

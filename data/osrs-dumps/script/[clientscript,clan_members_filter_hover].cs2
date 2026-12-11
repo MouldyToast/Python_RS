@@ -4,7 +4,7 @@ if ($boolean = true) {
     if (cc_find($component, $int2) = true) {
         cc_settrans($int4);
     }
-    if_setontimer("script4242(calc(clientclock + 2), event_com, $int2, $int3)", $component);
+    if_setontimer("clan_members_filter_resetfromhover(calc(clientclock + 2), event_com, $int2, $int3)", $component);
 } else {
     if (cc_find($component, $int2) = true) {
         cc_settrans($int3);

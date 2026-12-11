@@ -1,7 +1,7 @@
 // 10200
 [proc,displayname_menu_timeoutinfo](component $component, int $int1, int $int2)
 if (cc_find($component, $int1) = true) {
-    ~script10227;
+    ~displayname_checkname_poll_response;
     ~displayname_status_poll_response;
     if (%displayname_menu_remainingchecks > 0) {
         cc_settext("Name checks:<" "><col=ffffff><tostring(%displayname_menu_remainingchecks)></col>");

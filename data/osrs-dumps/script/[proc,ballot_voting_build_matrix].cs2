@@ -1,7 +1,7 @@
 // 8424
 [proc,ballot_voting_build_matrix](int $int0, int $int1, intarray $intarray0, stringarray $stringarray1, stringarray $stringarray2, int $int2, int $int3, int $int4, int $int5, int $int6)
 def_intarray $intarray3 = ~ballot_generate_option_order($int4, array_size($stringarray1), $int5, $int6);
-def_int $int7 = calc(~script8390 % 2);
+def_int $int7 = calc(~ballot_randomseed2 % 2);
 def_int $int8 = 16750623;
 def_int $int9 = 11513775;
 def_int $int10 = setbit(0, 0);

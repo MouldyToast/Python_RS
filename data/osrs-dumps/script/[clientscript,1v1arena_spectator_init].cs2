@@ -1,6 +1,6 @@
 // 2722
 [clientscript,1v1arena_spectator_init]
-~script2224;
+~dmm_freecam_speed_sanitise;
 def_enum $enum = ~toplevel_getcomponents;
 if ($enum = null) {
     return;

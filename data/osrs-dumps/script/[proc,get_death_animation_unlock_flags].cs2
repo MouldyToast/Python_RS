@@ -1,0 +1,6 @@
+// 7757
+[proc,get_death_animation_unlock_flags]()(int)
+def_int $int = 1;
+$int = setbit_range_toint($int, %league_4_death_animation_unlocked, 1, 1);
+$int = setbit_range_toint($int, %league_5_death_animation_unlocked, 2, 2);
+return($int);

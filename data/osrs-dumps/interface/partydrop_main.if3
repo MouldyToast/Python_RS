@@ -217,5 +217,5 @@ textalignh=centre
 textalignv=bottom
 textshadow=yes
 colour=0xff981f
-onload=script2886(event_com)
+onload=party_chest_capacity_init(event_com)
 

@@ -1,6 +1,6 @@
 // 3303
 [proc,encode_for_url](string $string)(string)
-$string = ~script3302($string, "%", "%25");
+$string = ~string_findandreplace_norecursion($string, "%", "%25");
 $string = ~string_findandreplace($string, " ", "%20");
 $string = ~string_findandreplace($string, "&", "%26");
 $string = ~string_findandreplace($string, "+", "%2B");

@@ -97,7 +97,7 @@ while ($int21 < $int1) {
     if ($int11 = 1) {
         $graphic = ~pvpa_sidepanel_rankicon($int24, $int18, $int23);
     } else {
-        $string2, $graphic = ~script4302($int18);
+        $string2, $graphic = ~clan_rank_datafortier($int18);
     }
     .cc_setgraphic($graphic);
     if ($int18 <= -1) {

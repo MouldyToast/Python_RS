@@ -8,7 +8,7 @@ if (.cc_find($component2, $int3) = true) {
 def_obj $obj = inv_getobj($inv, $int0);
 def_int $int9 = 0;
 if ($obj ! null) {
-    $obj, $int9 = ~script9910($obj, $inv, $int0);
+    $obj, $int9 = ~ge_resolve_currency_to_display($obj, $inv, $int0);
     cc_sethide(false);
     cc_clearops;
     cc_setonmouserepeat("cc_graphic_swapper(event_com, $int3, $graphic7, null)");

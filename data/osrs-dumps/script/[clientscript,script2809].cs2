@@ -1,5 +1,0 @@
-// 2809
-[clientscript,script2809](component $component, graphic $graphic)
-if (~on_mobile = false) {
-    if_setgraphic($graphic, $component);
-}

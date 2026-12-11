@@ -50,6 +50,6 @@ if ($enum = enum_1132) {
     ~sailing_charting_filters_redraw;
     return;
 }
-~script8665($infinity, $universe, $resize_preview);
+~sailing_log_setup_drag_handles($infinity, $universe, $resize_preview);
 ~sailing_log_size_handler(-1, -1, $infinity, $universe);
 if_setonvartransmit("sailing_log_update_current_location{sailing_temp_transmit_no_protect_2, sailing_temp_transmit_no_protect_3}", sailing_log:location_text);

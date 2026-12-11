@@ -18,4 +18,4 @@ switch_int (%xpdrops_fake_6) {
         ~pvpa_unrankedduel_setdarktab(1, $string2, $component4, $component5, $string0, $component0, $component1, $string1, $component2, $component3, $string2, $component4, $component5);
 }
 if_sethide(false, $component6);
-~script6294($component7, $string3);
+~pvpa_stagingarea_supplies_setmediumtab($component7, $string3);
