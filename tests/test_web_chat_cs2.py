@@ -1,4 +1,4 @@
-"""Exercise the actual revision-243 chat history selector from cache 2777."""
+"""Exercise the actual revision-243 chat history selector from cache 2796."""
 from base64 import b64encode
 from io import BytesIO
 import json
@@ -10,10 +10,10 @@ import unittest
 from api.cache.cache_store import CacheStore, decompress
 
 
-@unittest.skipUnless(os.environ.get("PYTHON_RS_CACHE_2777"), "Set PYTHON_RS_CACHE_2777")
+@unittest.skipUnless(os.environ.get("PYTHON_RS_CACHE_2796"), "Set PYTHON_RS_CACHE_2796")
 class ChatScriptTests(unittest.TestCase):
     def test_history_selector_from_cache(self):
-        cache = CacheStore(Path(os.environ["PYTHON_RS_CACHE_2777"]))
+        cache = CacheStore(Path(os.environ["PYTHON_RS_CACHE_2796"]))
         try:
             scripts = {script_id: b64encode(decompress(cache.read_group(12, script_id))).decode("ascii")
                        for script_id in (553, 663, 925)}
@@ -47,7 +47,7 @@ assert.equal(vm.popInt(), latest);
         from playwright.sync_api import sync_playwright
         from tools.profile_terrain_draw import cache_server
 
-        cache = Path(os.environ["PYTHON_RS_CACHE_2777"])
+        cache = Path(os.environ["PYTHON_RS_CACHE_2796"])
         with cache_server(cache) as port, sync_playwright() as playwright:
             browser = playwright.chromium.launch(
                 executable_path=os.environ.get("PYTHON_RS_CHROMIUM"),
@@ -153,7 +153,7 @@ assert.equal(vm.popInt(), latest);
         from playwright.sync_api import sync_playwright
         from tools.profile_terrain_draw import cache_server
 
-        cache = Path(os.environ["PYTHON_RS_CACHE_2777"])
+        cache = Path(os.environ["PYTHON_RS_CACHE_2796"])
         with cache_server(cache) as port, sync_playwright() as playwright:
             browser = playwright.chromium.launch(
                 executable_path=os.environ.get("PYTHON_RS_CHROMIUM"),

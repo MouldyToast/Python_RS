@@ -1,4 +1,4 @@
-"""Run the revision-243 welcome scripts in Chromium against a local cache 2777."""
+"""Run the revision-243 welcome scripts in Chromium against a local cache 2796."""
 from base64 import b64encode
 import logging
 import os
@@ -21,13 +21,13 @@ def varp_small(id, value):
     return packet("varp_small", payload.to_bytes())
 
 
-@unittest.skipUnless(os.environ.get("PYTHON_RS_CACHE_2777"), "Set PYTHON_RS_CACHE_2777 to run the cache-backed test")
+@unittest.skipUnless(os.environ.get("PYTHON_RS_CACHE_2796"), "Set PYTHON_RS_CACHE_2796 to run the cache-backed test")
 class WelcomeScriptTests(unittest.TestCase):
     def test_welcome_scripts_from_cache(self):
         from playwright.sync_api import sync_playwright
         from tools.profile_terrain_draw import cache_server
 
-        cache = Path(os.environ["PYTHON_RS_CACHE_2777"])
+        cache = Path(os.environ["PYTHON_RS_CACHE_2796"])
         chromium = os.environ.get("PYTHON_RS_CHROMIUM")
         logger = logging.getLogger("websockets.server")
         previous_level = logger.level
@@ -45,7 +45,8 @@ class WelcomeScriptTests(unittest.TestCase):
                 result = page.evaluate("""async packets => {
                     const { OsrsClient } = await import("/game/OsrsClient.js");
                     const { CacheIndex } = await import("/rs/cache/CacheIndex.js");
-                    const manifest = await (await fetch("/scene/manifest.json")).json();
+                    const { loadClientManifest } = await import("/game/Caches.js");
+                    const manifest = await loadClientManifest();
                     const client = new OsrsClient();
                     await client.initCache(manifest, {initCache() {}, queueLoad() {}});
                     const manager = client.widgetManager;
@@ -124,7 +125,7 @@ class WelcomeScriptTests(unittest.TestCase):
             finally:
                 browser.close()
 
-        self.assertEqual(result["cache"], 2777)
+        self.assertEqual(result["cache"], 2796)
         self.assertEqual(result["playText"], "CLICK HERE TO PLAY")
         self.assertEqual(result["motw"], "Message of the week")
         self.assertEqual(result["opMask"], 1)

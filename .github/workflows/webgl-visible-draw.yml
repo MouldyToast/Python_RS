@@ -39,19 +39,19 @@ jobs:
       - uses: actions/cache@v4
         id: game-cache
         with:
-          path: ${{ runner.temp }}/openrs2-2777/cache
-          key: openrs2-2777-disk-v1
+          path: ${{ runner.temp }}/openrs2-2796/cache
+          key: openrs2-2796-disk-v1
       - name: Download revision 243 cache
         if: steps.game-cache.outputs.cache-hit != 'true'
         working-directory: ${{ runner.temp }}
         run: |
-          curl --fail --location --retry 3 --output cache.zip https://archive.openrs2.org/caches/runescape/2777/disk.zip
-          unzip -q cache.zip -d openrs2-2777
+          curl --fail --location --retry 3 --output cache.zip https://archive.openrs2.org/caches/runescape/2796/disk.zip
+          unzip -q cache.zip -d openrs2-2796
       - name: Supply region keys for the game cache
-        run: cp .runelite-offline/cache/xtea.json "$RUNNER_TEMP/openrs2-2777/cache/xtea.json"
+        run: cp .runelite-offline/cache/xtea.json "$RUNNER_TEMP/openrs2-2796/cache/xtea.json"
       - name: Verify terrain pixels
         if: inputs.scenario == 'terrain'
-        run: python -u -m tools.profile_terrain_draw --cache "$RUNNER_TEMP/openrs2-2777/cache" --output terrain-captures
+        run: python -u -m tools.profile_terrain_draw --cache "$RUNNER_TEMP/openrs2-2796/cache" --output terrain-captures
       - uses: actions/upload-artifact@v4
         if: always() && inputs.scenario == 'terrain'
         with:
@@ -60,7 +60,7 @@ jobs:
           if-no-files-found: ignore
       - name: Verify login resize
         if: inputs.scenario == 'login-resize'
-        run: python -u -m tools.profile_login_resize --cache "$RUNNER_TEMP/openrs2-2777/cache"
+        run: python -u -m tools.profile_login_resize --cache "$RUNNER_TEMP/openrs2-2796/cache"
       - name: Run visible-draw profiler
         if: inputs.scenario != 'terrain' && inputs.scenario != 'login-resize'
         env:
@@ -72,7 +72,7 @@ jobs:
             *) exit 2 ;;
           esac
           set -o pipefail
-          python -u -m tools.profile_npc_poses --draw-timeout 120 --cache "$RUNNER_TEMP/openrs2-2777/cache" "${args[@]}" 2>&1 | tee visible-draw.log
+          python -u -m tools.profile_npc_poses --draw-timeout 120 --cache "$RUNNER_TEMP/openrs2-2796/cache" "${args[@]}" 2>&1 | tee visible-draw.log
       - uses: actions/upload-artifact@v4
         if: always() && inputs.scenario != 'terrain' && inputs.scenario != 'login-resize'
         with:

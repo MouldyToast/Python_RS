@@ -12,7 +12,7 @@ import unittest
 from unittest.mock import patch
 
 
-@unittest.skipUnless(os.environ.get("PYTHON_RS_CACHE_2777"), "Set PYTHON_RS_CACHE_2777 to run the cache-backed test")
+@unittest.skipUnless(os.environ.get("PYTHON_RS_CACHE_2796"), "Set PYTHON_RS_CACHE_2796 to run the cache-backed test")
 class WelcomeLoginTests(unittest.TestCase):
     def test_live_login_play_escape_and_bypasses(self):
         asyncio.run(self.verify_login())
@@ -28,7 +28,7 @@ class WelcomeLoginTests(unittest.TestCase):
         from net.browser_server import serve_browser
         from net.crypto import get_modulus_hex
 
-        cache = Path(os.environ["PYTHON_RS_CACHE_2777"])
+        cache = Path(os.environ["PYTHON_RS_CACHE_2796"])
         logger = logging.getLogger("websockets.server")
         self.addCleanup(logger.setLevel, logger.level)
         logger.setLevel(logging.CRITICAL)

@@ -1173,7 +1173,8 @@ class CacheScenes:
     async def respond(self, connection, request):
         url = urlsplit(request.path)
         path = url.path
-        group_match = re.fullmatch(r"/scene/cache/2777/([0-9]{1,2})/([0-9]{1,10})\.dat2", path)
+        cache_id = self.cache_metadata["cache"]
+        group_match = re.fullmatch(rf"/scene/cache/{cache_id}/([0-9]{{1,2}})/([0-9]{{1,10}})\.dat2", path)
         if group_match and int(group_match[1]) in self.cache_indices:
             try:
                 body = await self.get(self.cache_group, *map(int, group_match.groups()))

@@ -1,4 +1,4 @@
-"""Exercise the TSPS widget mount and transmit path with revision-243 cache 2777."""
+"""Exercise the TSPS widget mount and transmit path with revision-243 cache 2796."""
 
 from base64 import b64encode
 import logging
@@ -30,13 +30,13 @@ def varp(id, value):
     return packet("varp_large", payload.to_bytes())
 
 
-@skipUnless(os.environ.get("PYTHON_RS_CACHE_2777"), "Set PYTHON_RS_CACHE_2777 to run the cache-backed test")
+@skipUnless(os.environ.get("PYTHON_RS_CACHE_2796"), "Set PYTHON_RS_CACHE_2796 to run the cache-backed test")
 class CombatOptionsTests(TestCase):
     def test_resizable_combat_mount_and_weapon_changes(self):
         from playwright.sync_api import sync_playwright
         from tools.profile_terrain_draw import cache_server
 
-        cache = Path(os.environ["PYTHON_RS_CACHE_2777"])
+        cache = Path(os.environ["PYTHON_RS_CACHE_2796"])
         logger = logging.getLogger("websockets.server")
         self.addCleanup(logger.setLevel, logger.level)
         logger.setLevel(logging.CRITICAL)

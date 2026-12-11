@@ -2,7 +2,7 @@
 
 ## WebGL implementation
 
-Use revision 243 and cache 2777. For WebGL client work, use
+Use revision 243 and cache 2796. For WebGL client work, use
 https://github.com/RSPSApp/tsps at commit
 50f1ef12fb128611b8d75fec26337095021cef22 as the code and logic reference.
 TSPS `client/` corresponds to Python_RS `web/`.
@@ -20,7 +20,7 @@ work. Start from the available ID, symbol, interface component, script,
 packet, or reproduction. Read the complete relevant definition and follow
 its references. The dump includes decoded definitions, interfaces, CS2
 scripts, and symbols. When a record or asset is missing from the dump,
-look it up directly in cache 2777.
+look it up directly in cache 2796.
 
 - **Interfaces and client scripts:** Trace the interface and component
   through its layout, listeners, CS2 scripts, variables, and assets.
@@ -37,7 +37,7 @@ look it up directly in cache 2777.
   through variants, equipment slots, models, animations, materials,
   and region placements.
 
-Use cache 2777 for the packed records and assets consumed at runtime.
+Use cache 2796 for the packed records and assets consumed at runtime.
 Verify raw bytes, opcodes, or asset data when changing a decoder or
 when the decoded dump leaves the behavior unclear.
 

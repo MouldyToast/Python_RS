@@ -200,7 +200,7 @@ export class OsrsClient {
     async runPhasedLoading(manifest, showPhase, prepareWidgets) {
         const login = this.loginRenderer;
         const cache = this.getSpriteCache(manifest);
-        if (!cache) throw new Error("Cache 2777's sprite and font indices are required for the title screen.");
+        if (!cache) throw new Error("Cache 2796's sprite and font indices are required for the title screen.");
         await showPhase(5, "Loading title…");
         await login.loadTitleBackground(manifest);
         await showPhase(15, "Loading logo…");

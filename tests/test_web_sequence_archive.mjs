@@ -39,7 +39,7 @@ test("first player sample gets its definition synchronously and requests only th
     const requested = [];
     t.mock.method(globalThis, "fetch", async url => {
         requested.push(url);
-        assert.equal(url, "/scene/cache/2777/0/7.dat2");
+        assert.equal(url, "/scene/cache/2796/0/7.dat2");
         return new Response(storedContainer(Uint8Array.of(0, 0, 0)));
     });
     const {Dat2SeqFrameLoader} = await import("../web/rs/model/seq/SeqFrameLoader.js");
@@ -55,7 +55,7 @@ test("first player sample gets its definition synchronously and requests only th
     assert.equal(loaders.seqFrameLoader.load(type.frameIds[0]), undefined);
     await ready.promise;
     assert.equal(loaders.seqFrameLoader.load(type.frameIds[0]).baseId, 0);
-    assert.deepEqual(requested, ["/scene/cache/2777/0/7.dat2"]);
+    assert.deepEqual(requested, ["/scene/cache/2796/0/7.dat2"]);
 });
 
 test("native frame maps retry a failed base and make sibling frames immediately drawable", async t => {
@@ -64,11 +64,11 @@ test("native frame maps retry a failed base and make sibling frames immediately 
     const frames = Uint8Array.of(0, 2, 0, 0, 2, 0, 0, 0, 0, 3, 0, 0, 0, 0, 1);
     let groups = 0, bases = 0;
     t.mock.method(globalThis, "fetch", async path => {
-        if (path === "/scene/cache/2777/0/9.dat2") {
+        if (path === "/scene/cache/2796/0/9.dat2") {
             groups++;
             return new Response(storedContainer(frames));
         }
-        assert.equal(path, "/scene/cache/2777/1/2.dat2");
+        assert.equal(path, "/scene/cache/2796/1/2.dat2");
         if (++bases === 1) return new Response(null, { status: 503 });
         return new Response(storedContainer(Uint8Array.of(0)));
     });
@@ -100,7 +100,7 @@ test("worker retries group 12 and shares decoded definitions across concurrent r
     const { CacheIndex } = await import("../web/rs/cache/CacheIndex.js");
     let requests = 0;
     t.mock.method(globalThis, "fetch", async url => {
-        assert.equal(url, "/scene/cache/2777/2/12.dat2");
+        assert.equal(url, "/scene/cache/2796/2/12.dat2");
         if (++requests === 1) return new Response(null, {status: 503});
         return new Response(storedContainer(Uint8Array.of(13, 0, 1, 0, 2, 15, 0, 3, 0, 9, 17, 1, 4, 0)));
     });

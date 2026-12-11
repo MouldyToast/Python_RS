@@ -1,4 +1,4 @@
-"""Verify the TSPS sidebar lifecycle, input, and viewport against cache 2777."""
+"""Verify the TSPS sidebar lifecycle, input, and viewport against cache 2796."""
 import argparse
 import json
 from pathlib import Path
@@ -21,7 +21,7 @@ def check_sidebar(cache, chromium):
             const fetchAsset = window.fetch;
             const hold = new Promise(resolve => window.releaseStartup = resolve);
             window.fetch = async (resource, ...args) => {
-                if (new URL(resource, location.href).pathname === '/scene/cache/2777/2/12.dat2') await hold;
+                if (new URL(resource, location.href).pathname === '/scene/cache/2796/2/12.dat2') await hold;
                 return fetchAsset(resource, ...args);
             };
         """)

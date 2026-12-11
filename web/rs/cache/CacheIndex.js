@@ -30,7 +30,7 @@ export class GroupCache {
 
 export class CacheIndex {
     static async fetchGroup(index, id, origin = "", request = fetch) {
-        const response = await request(`${origin}/scene/cache/2777/${index}/${id}.dat2`);
+        const response = await request(`${origin}/scene/cache/2796/${index}/${id}.dat2`);
         if (!response.ok) throw new Error(`Cache group ${index}/${id}: ${response.status}`);
         const buffer = new ByteBuffer(new Uint8Array(await response.arrayBuffer()));
         return (await Container.decode(buffer)).data;

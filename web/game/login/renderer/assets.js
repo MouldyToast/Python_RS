@@ -36,7 +36,7 @@ function mirrorTitleArt(half) {
 
 export async function loadTitleBackground(root, manifest) {
     if (!manifest?.indices?.[10] || !manifest.binaryNames) {
-        throw new Error("Cache 2777's binary index is required for the title screen.");
+        throw new Error("Cache 2796's binary index is required for the title screen.");
     }
     const binary = new CacheIndex(10, manifest.indices[10], undefined, manifest.binaryNames);
     const art = await loadCacheTitleBackground(binary);

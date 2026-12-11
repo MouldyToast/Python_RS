@@ -54,7 +54,7 @@ test("title art mirrors the cache half around one shared center column", async t
     }
     const landscape = { replaceChildren: art => assert.equal(art, canvas) };
     t.mock.method(globalThis, "fetch", async path => {
-        assert.equal(path, "/scene/cache/2777/10/3.dat2");
+        assert.equal(path, "/scene/cache/2796/10/3.dat2");
         return new Response(Uint8Array.of(0, 0, 0, 0, 1, 42));
     });
 

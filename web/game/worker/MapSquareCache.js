@@ -9,7 +9,7 @@ export async function terrainCacheKey({ scene, level, layers, heights, scrolling
     const textureLayers = [...layers].sort(([a], [b]) => a - b);
     const scrolling = [...scrollingLayers].sort((a, b) => a - b);
     if (source) {
-        // Fixed cache 2777 source squares make their meshes and height borders reproducible.
+        // Fixed cache 2796 source squares make their meshes and height borders reproducible.
         return `terrain:${JSON.stringify([TERRAIN_FORMAT, source.squares, level,
             scene.smoothTerrain, source.variantKey, textureLayers, scrolling])}`;
     }
@@ -23,7 +23,7 @@ export async function terrainCacheKey({ scene, level, layers, heights, scrolling
 export function cacheKey({ square, embedTextures }) {
     if (embedTextures || !Array.isArray(square) || square.length !== 2 ||
         !square.every(coord => Number.isInteger(coord) && coord >= 0 && coord <= 255)) return;
-    return `square:243:2777:v${CACHE_FORMAT}:${square.join(",")}`;
+    return `square:243:2796:v${CACHE_FORMAT}:${square.join(",")}`;
 }
 
 function requestResult(request) {

@@ -55,7 +55,7 @@ async def observe(route):
         token = "return this.disposed ? undefined : result;"
         source = instrument(source, token, """
             result.cacheGroups = performance.getEntriesByType("resource")
-                .filter(entry => entry.responseEnd >= started && entry.name.includes("/scene/cache/2777/"))
+                .filter(entry => entry.responseEnd >= started && entry.name.includes("/scene/cache/2796/"))
                 .map(entry => [new URL(entry.name).pathname.split("/").slice(-2).join("/"),
                     Math.round(entry.responseEnd - started)]);
             """ + token)
