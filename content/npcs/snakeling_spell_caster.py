@@ -2,7 +2,7 @@
 
 """Snakeling — spell caster."""
 template = "spell_caster"
-npc_ids = [2046, 15163]
+npc_ids = [15163]
 spell = "wind_blast"          # inferred: wiki max_hit=13        VERIFY
 max_hit = 13                    # wiki
 attack_rate = 3                # cache param_14
