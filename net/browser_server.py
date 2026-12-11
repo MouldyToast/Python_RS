@@ -39,6 +39,7 @@ asset_logger = logger.getChild("assets")
 
 WEB_ROOT = Path(__file__).resolve().parents[1] / "web"
 ASSETS = {
+    "/game-cache.json": ("game-cache.json", "application/json; charset=utf-8"),
     "/game/scene/minimapProjection.js": ("game/scene/minimapProjection.js", "text/javascript; charset=utf-8"),
     "/game/worker/MinimapData.js": ("game/worker/MinimapData.js", "text/javascript; charset=utf-8"),
     "/rs/map/MinimapImageRenderer.js": ("rs/map/MinimapImageRenderer.js", "text/javascript; charset=utf-8"),

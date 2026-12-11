@@ -1,5 +1,7 @@
 """Check the live revision-243 login renderer through desktop viewport changes."""
 import argparse
+from config import CURRENT_REVISION
+from web.cache_transport import CACHE_ID
 import json
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -42,13 +44,13 @@ def check_title(browser, port, device_scale):
         const originalFetch = window.fetch;
         const startup = new Promise(resolve => { window.releaseLoginStartup = resolve; });
         window.fetch = async function (resource, ...args) {
-            if (new URL(resource, location.href).pathname === '/scene/cache/2796/2/12.dat2') await startup;
+            if (new URL(resource, location.href).pathname === '/scene/cache/__CACHE_ID__/2/12.dat2') await startup;
             return originalFetch.call(window, resource, ...args);
         };
-    """)
+    """.replace("__CACHE_ID__", str(CACHE_ID)))
     def connect(socket):
         socket.on_message(lambda message: messages.append(json.loads(message)))
-        socket.send(json.dumps({"type": "welcome", "protocol": 1, "revision": 243}))
+        socket.send(json.dumps({"type": "welcome", "protocol": 1, "revision": CURRENT_REVISION}))
 
     page.route_web_socket("**/game", connect)
     page.goto(f"http://127.0.0.1:{port}/")
@@ -63,7 +65,7 @@ def check_title(browser, port, device_scale):
     page.locator("#play").wait_for(state="visible", timeout=120_000)
     page.locator(".title-cache-fire").wait_for(state="visible")
     title_groups = {(10, 3), (17, 3), (8, 499), (8, 500), (8, 501), (8, 496), (13, 496)}
-    assert all(f"/scene/cache/2796/{index}/{group}.dat2" in requests for index, group in title_groups), requests
+    assert all(f"/scene/cache/{CACHE_ID}/{index}/{group}.dat2" in requests for index, group in title_groups), requests
     assert not any(path.startswith("/title/") for path in requests), requests
     resize(page, 800, 600, "#title-actions")
     fire = page.locator(".title-cache-fire").bounding_box()

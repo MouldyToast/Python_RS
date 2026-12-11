@@ -15,6 +15,21 @@ python -m web --cache "C:\path\to\cache-2796" --browser-port 8080
 
 Startup validates the revision-243 cache against cache 2796. The browser endpoint opens after the game server starts. Browser workers build map squares and animation assets on demand from cache groups.
 
+### Updating the cache snapshot
+
+The active client revision, OpenRS2 cache ID, and reference hashes live in `web/game-cache.json`.
+Extract the new disk cache and generate the replacement JSON from the repository root.
+
+```powershell
+python -m web.cache_transport --cache "C:\path\to\new-cache" --cache-id <OPENRS2_ID>
+```
+
+Save the output to `web/game-cache.json` and refresh `data/osrs-dumps` to match the archive.
+The command defaults to the active client revision. A new protocol revision also requires
+porting and verifying packet and cache formats. For cache-backed tests, set
+`PYTHON_RS_TEST_CACHE` to the extracted cache directory.
+
+
 Python serves browser asset requests on two threads by default. With free-threaded Python 3.15 on Windows, install the dependencies for that interpreter and launch with:
 
 ```powershell

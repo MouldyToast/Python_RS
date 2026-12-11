@@ -1,3 +1,4 @@
+import gameCache from "./game-cache.json" with { type: "json" };
 import { ACTOR_GROUND_CLEARANCE_MODEL_UNITS } from "./render/render/init/shaders.js";
 import { publishMinimapView, registerMinimapData } from "./render/render/minimap.js";
 import { GroundItemMeshes } from "./render/render/draw3.js";
@@ -95,7 +96,7 @@ export async function loadScene(renderer, position, requestSignal, sceneryVars, 
         const input = fromCache ? {square: [mx, mz], locUpdates} : {url: `/scene/${entry.file}`, required};
         const scene = await loadMap(() => worker.queueLoad("square", input, requestSignal), requestSignal);
         if (!scene) return undefined;
-        if (scene.schema !== 5 || scene.revision !== 243 || scene.size !== 64 ||
+        if (scene.schema !== 5 || scene.revision !== gameCache.revision || scene.size !== 64 ||
             scene.square?.[0] !== mx || scene.square?.[1] !== mz) {
             throw new Error(`Scene export does not match map square ${mx}, ${mz}.`);
         }

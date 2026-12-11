@@ -404,7 +404,7 @@ export const renderDataWorker = {
                 transfer = result.textures.flatMap(([, levels]) => levels.map(pixels => pixels.buffer));
             }
         } else if (operation === "instance-terrain") {
-            if (!workerState.sceneBuilder) throw new Error("Instance terrain requires cache 2796.");
+            if (!workerState.sceneBuilder) throw new Error("Instance terrain requires cache-backed scene data.");
             const state = {...workerState, floorMaterials: payload.locUpdate ? undefined : await workerState.floorMaterialsLoader.get(0)};
             signal.throwIfAborted();
             const scene = await mapDataLoader.load(state, payload, signal);

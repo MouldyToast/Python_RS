@@ -1,5 +1,7 @@
 """Verify cache-2796 square and instance tile draws through the production renderer."""
 import argparse
+from config import CURRENT_REVISION
+from web.cache_transport import CACHE_ID
 import asyncio
 import base64
 from concurrent.futures import Future
@@ -261,7 +263,7 @@ def capture_cold_instance(browser, port, output, requests, smooth_terrain):
             ws.send(json.dumps(dict(type="tick", tick=1, position=destination,
                                     serverPackets=[packet("rebuild_region", rebuild)])))
         ws.on_message(login)
-        ws.send(json.dumps(dict(type="welcome", protocol=1, revision=243)))
+        ws.send(json.dumps(dict(type="welcome", protocol=1, revision=CURRENT_REVISION)))
     page.route_web_socket("**/game", connect)
     page.goto(f"http://127.0.0.1:{port}/?smoothTerrain={int(smooth_terrain)}")
     page.locator("#play").click(timeout=120_000)
@@ -326,8 +328,8 @@ def capture(cache, output, chromium, smooth_terrain=False):
             args=["--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
         page = open_terrain_page(browser, port, smooth_terrain, [3212, 3204])
         assert not any(re.match(r"/scene/\d+/\d+\.json", url) for url in requests)
-        assert "/scene/cache/2796/5/12850.dat2" in requests
-        assert "/scene/cache/2796/7/1610.dat2" in requests
+        assert f"/scene/cache/{CACHE_ID}/5/12850.dat2" in requests
+        assert f"/scene/cache/{CACHE_ID}/7/1610.dat2" in requests
         # Rune platebody 1127 hides the torso and arms. Fire cape 6570 supplies
         # textured faces. Compare the two appearances at the same draw time.
         from io import BytesIO
@@ -351,7 +353,7 @@ def capture(cache, output, chromium, smooth_terrain=False):
             player_frames.append(Image.open(BytesIO(png)).convert("RGB"))
         assert ImageChops.difference(player_frames[0], player_frames[1]).getbbox(), "Equipment did not change visible pixels"
         assert not ImageChops.difference(player_frames[0], player_frames[2]).getbbox(), "Unequipping failed to restore the player"
-        assert "/scene/cache/2796/2/10.dat2" in requests
+        assert f"/scene/cache/{CACHE_ID}/2/10.dat2" in requests
         assert not any(re.match(r"/scene/player/(?:default|[-0-9,]+)(?:~|\.json)", url) for url in requests)
         assert not any(url.startswith(("/scene/player/seq/", "/scene/player/frames/", "/scene/player/skeletal/"))
                        for url in requests)

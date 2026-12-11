@@ -1,3 +1,4 @@
+import gameCache from "../../game-cache.json" with { type: "json" };
 import {loadMinimapBlob} from "../../game/worker/MinimapData.js";
 import { collectObjSurfaceHeights, createObjSurfaceHeights, isObjSurface, setObjSurfaceHeight } from "../../rs/scene/ObjSurfaceHeights.js";
 import { VarManager } from "../../rs/config/vartype/VarManager.js";
@@ -541,7 +542,7 @@ export class SdMapDataLoader {
 
     async load(state, input, signal) {
         if (!input.instance) {
-            const square = {schema: 5, revision: 243, square: [input.mapX, input.mapY], size: 64,
+            const square = {schema: 5, revision: gameCache.revision, square: [input.mapX, input.mapY], size: 64,
                 planes: Array.from({length: 4}, () => ({locations: []})), types: {},
                 textureIds: state.textureIds, textureSize: 128, sourceTextureIds: [],
                 workerLocs: true, workerShadows: true};

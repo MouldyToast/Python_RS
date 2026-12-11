@@ -1,5 +1,6 @@
 """Verify the first visible local or observed player poses in a fresh Chromium login."""
 import argparse
+from web.cache_transport import CACHE_ID
 import asyncio
 import json
 from contextlib import AsyncExitStack, suppress
@@ -56,10 +57,10 @@ async def observe(route):
                     const skeletal = sample.skeletalId !== undefined;
                     const groupId = (skeletal ? sample.skeletalId : sample.frameId) >>> 16;
                     stage = p.stages[sample.seqId] ??= {selected: performance.now(), seq: sample.seqId,
-                        firstGroup: `/scene/cache/2796/${skeletal ? 22 : 0}/${groupId}.dat2`};
+                        firstGroup: `/scene/cache/__CACHE_ID__/${skeletal ? 22 : 0}/${groupId}.dat2`};
                 }
             }
-            """ + marker + """
+            """.replace("__CACHE_ID__", str(CACHE_ID)) + marker + """
             if (stage && group && (!["equip", "unequip"].includes(p.phase) || group.base.appearance === getCacheKey(player))) {
                 stage.ready ??= performance.now();
                 p.group = {key: group.key, stage};

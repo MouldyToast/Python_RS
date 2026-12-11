@@ -1,4 +1,6 @@
 """Run the revision-243 welcome scripts in Chromium against a local cache 2796."""
+from config import GAME_CACHE
+
 from base64 import b64encode
 import logging
 import os
@@ -21,13 +23,13 @@ def varp_small(id, value):
     return packet("varp_small", payload.to_bytes())
 
 
-@unittest.skipUnless(os.environ.get("PYTHON_RS_CACHE_2796"), "Set PYTHON_RS_CACHE_2796 to run the cache-backed test")
+@unittest.skipUnless(os.environ.get("PYTHON_RS_TEST_CACHE"), "Set PYTHON_RS_TEST_CACHE to run the cache-backed test")
 class WelcomeScriptTests(unittest.TestCase):
     def test_welcome_scripts_from_cache(self):
         from playwright.sync_api import sync_playwright
         from tools.profile_terrain_draw import cache_server
 
-        cache = Path(os.environ["PYTHON_RS_CACHE_2796"])
+        cache = Path(os.environ["PYTHON_RS_TEST_CACHE"])
         chromium = os.environ.get("PYTHON_RS_CHROMIUM")
         logger = logging.getLogger("websockets.server")
         previous_level = logger.level
@@ -125,7 +127,7 @@ class WelcomeScriptTests(unittest.TestCase):
             finally:
                 browser.close()
 
-        self.assertEqual(result["cache"], 2796)
+        self.assertEqual(result["cache"], GAME_CACHE["cache"])
         self.assertEqual(result["playText"], "CLICK HERE TO PLAY")
         self.assertEqual(result["motw"], "Message of the week")
         self.assertEqual(result["opMask"], 1)

@@ -1,3 +1,4 @@
+import gameCache from "../web/game-cache.json" with { type: "json" };
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { decodeIndexedSprites } from "../web/rs/sprite/SpriteLoader.js";
@@ -54,7 +55,7 @@ test("title art mirrors the cache half around one shared center column", async t
     }
     const landscape = { replaceChildren: art => assert.equal(art, canvas) };
     t.mock.method(globalThis, "fetch", async path => {
-        assert.equal(path, "/scene/cache/2796/10/3.dat2");
+        assert.equal(path, `/scene/cache/${gameCache.cache}/10/3.dat2`);
         return new Response(Uint8Array.of(0, 0, 0, 0, 1, 42));
     });
 

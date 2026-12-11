@@ -116,13 +116,13 @@ class InventoryWireTests(IsolatedAsyncioTestCase):
         })
 
 
-@skipUnless(os.environ.get("PYTHON_RS_CACHE_2796"), "Set PYTHON_RS_CACHE_2796 for cache-backed verification")
+@skipUnless(os.environ.get("PYTHON_RS_TEST_CACHE"), "Set PYTHON_RS_TEST_CACHE for cache-backed verification")
 class InventoryTests(TestCase):
     def test_inventory_cache_grid_transmits_and_item_sprites(self):
         from playwright.sync_api import sync_playwright
         from tools.profile_terrain_draw import cache_server
 
-        cache = Path(os.environ["PYTHON_RS_CACHE_2796"])
+        cache = Path(os.environ["PYTHON_RS_TEST_CACHE"])
         logger = logging.getLogger("websockets.server")
         self.addCleanup(logger.setLevel, logger.level)
         logger.setLevel(logging.CRITICAL)

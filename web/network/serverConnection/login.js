@@ -1,3 +1,4 @@
+import gameCache from "../../game-cache.json" with { type: "json" };
 import { isMobileMode } from "../../common/utils/DeviceUtil.js";
 
 export function sendLogout(socket) {
@@ -15,7 +16,7 @@ export function sendLogin({ username, password }, { onMessage, onStatus, onClose
         const message = JSON.parse(event.data);
         switch (message.type) {
             case "welcome":
-                if (message.protocol !== 1 || message.revision !== 243) {
+                if (message.protocol !== 1 || message.revision !== gameCache.revision) {
                     failure = "This server uses a different browser protocol or game revision.";
                     socket.close();
                     return;

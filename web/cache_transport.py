@@ -4,17 +4,11 @@ import gzip
 import hashlib
 import json
 
-from config import CURRENT_REVISION as REVISION
+from config import CURRENT_REVISION as REVISION, GAME_CACHE
 
-CACHE_ID = 2796
+CACHE_ID = GAME_CACHE["cache"]
 SCHEMA = 5
-REFERENCE_HASHES = {
-    2: "e60bc58e0824bcba3fa217eeb7c25dafbb5e6470ab7a3708a0b151a1c6cc90b4",
-    5: "b6a5770c051d88409dc9f9f5b4b60cbd7fa046425216fe12005beff6ebd546fb",
-    7: "81ffa37339d12c750cde099cf10d399dc49ad91e27b75ce4f8afa93d65c2aa42",
-    8: "17124dec13c7ec60d675c132423637f3b53ac0470e5bcdc5c89bc2382fdc0abb",
-    9: "2f67cfd882e5d3e45e2b18c3214bd5aae310cf41c93a5501251e7a1e56238086",
-}
+REFERENCE_HASHES = {int(group): digest for group, digest in GAME_CACHE["referenceHashes"].items()}
 
 
 def validate_cache(cache):
@@ -26,3 +20,34 @@ def validate_cache(cache):
 
 def encode(data):
     return gzip.compress(json.dumps(data, separators=(",", ":")).encode(), compresslevel=3, mtime=0)
+
+
+def main():
+    """Print a cache configuration from an extracted OpenRS2 disk cache."""
+    import argparse
+    from pathlib import Path
+
+    from api.cache.cache_store import CacheStore
+
+    parser = argparse.ArgumentParser(description=main.__doc__)
+    parser.add_argument("--cache", required=True, type=Path)
+    parser.add_argument("--cache-id", required=True, type=int)
+    parser.add_argument("--revision", default=REVISION, type=int)
+    args = parser.parse_args()
+
+    cache = CacheStore(args.cache)
+    try:
+        hashes = {}
+        for group in REFERENCE_HASHES:
+            reference = cache.read_group(255, group)
+            if reference is None:
+                parser.exit(1, f"Missing cache reference group 255/{group}\n")
+            hashes[group] = hashlib.sha256(reference).hexdigest()
+    finally:
+        cache.close()
+
+    print(json.dumps(dict(revision=args.revision, cache=args.cache_id, referenceHashes=hashes), indent=2))
+
+
+if __name__ == "__main__":
+    main()

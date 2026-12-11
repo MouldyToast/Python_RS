@@ -1,3 +1,4 @@
+import gameCache from "../web/game-cache.json" with { type: "json" };
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { cacheKey, createMapSquareCache, terrainCacheKey } from "../web/game/worker/MapSquareCache.js";
@@ -31,8 +32,8 @@ test("terrain cache is optional when IndexedDB is unavailable", async () => {
     await cache.put("square", { geometry: new Float32Array([1, 2, 3]) });
 });
 
-test("only ordinary cache 2796 squares use the coordinate key", () => {
-    assert.equal(cacheKey({square: [50, 50]}), "square:243:2796:v5:50,50");
+test("only ordinary cache-backed squares use the coordinate key", () => {
+    assert.equal(cacheKey({square: [50, 50]}), `square:${gameCache.revision}:${gameCache.cache}:v5:50,50`);
     assert.notEqual(cacheKey({square: [50, 50]}), cacheKey({square: [50, 51]}));
     for (const input of [{url: "/scene/export.json"}, {square: [50, 50], embedTextures: true},
         {square: [50, 256]}, {square: [50, 50.5]}, {square: "50"}]) {

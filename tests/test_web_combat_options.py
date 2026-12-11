@@ -30,13 +30,13 @@ def varp(id, value):
     return packet("varp_large", payload.to_bytes())
 
 
-@skipUnless(os.environ.get("PYTHON_RS_CACHE_2796"), "Set PYTHON_RS_CACHE_2796 to run the cache-backed test")
+@skipUnless(os.environ.get("PYTHON_RS_TEST_CACHE"), "Set PYTHON_RS_TEST_CACHE to run the cache-backed test")
 class CombatOptionsTests(TestCase):
     def test_resizable_combat_mount_and_weapon_changes(self):
         from playwright.sync_api import sync_playwright
         from tools.profile_terrain_draw import cache_server
 
-        cache = Path(os.environ["PYTHON_RS_CACHE_2796"])
+        cache = Path(os.environ["PYTHON_RS_TEST_CACHE"])
         logger = logging.getLogger("websockets.server")
         self.addCleanup(logger.setLevel, logger.level)
         logger.setLevel(logging.CRITICAL)

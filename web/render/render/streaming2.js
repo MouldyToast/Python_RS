@@ -38,7 +38,7 @@ export function queueLoadMap(workerPool, {
         const layer = nextLayers.get(Number(id));
         if (layer !== undefined) scrollingLayers.add(layer);
     }
-    // Use a compact key only when the core and each present neighbor come from cache 2796.
+    // Use a compact key only when the core and each present neighbor have a source cache key.
     const squares = [scene, ...neighbors.filter(Boolean)].map(square => square.sourceCacheKey);
     const source = squares.every(Boolean) ? { squares, variantKey } : undefined;
     const input = {

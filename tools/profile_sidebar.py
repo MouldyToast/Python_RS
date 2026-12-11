@@ -1,5 +1,7 @@
 """Verify the TSPS sidebar lifecycle, input, and viewport against cache 2796."""
 import argparse
+from config import CURRENT_REVISION
+from web.cache_transport import CACHE_ID
 import json
 from pathlib import Path
 from playwright.sync_api import sync_playwright, expect
@@ -21,10 +23,10 @@ def check_sidebar(cache, chromium):
             const fetchAsset = window.fetch;
             const hold = new Promise(resolve => window.releaseStartup = resolve);
             window.fetch = async (resource, ...args) => {
-                if (new URL(resource, location.href).pathname === '/scene/cache/2796/2/12.dat2') await hold;
+                if (new URL(resource, location.href).pathname === '/scene/cache/__CACHE_ID__/2/12.dat2') await hold;
                 return fetchAsset(resource, ...args);
             };
-        """)
+        """.replace("__CACHE_ID__", str(CACHE_ID)))
         def connect(socket):
             sockets.append(socket)
             def message(raw):
@@ -34,7 +36,7 @@ def check_sidebar(cache, chromium):
                 elif payload["type"] == "walk":
                     walks.append(payload)
             socket.on_message(message)
-            socket.send(json.dumps(dict(type="welcome", protocol=1, revision=243)))
+            socket.send(json.dumps(dict(type="welcome", protocol=1, revision=CURRENT_REVISION)))
         page.route_web_socket("**/game", connect)
         page.goto(f"http://127.0.0.1:{port}/")
         assert page.locator(".rl-sidebar").count() == 0
