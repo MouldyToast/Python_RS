@@ -216,6 +216,25 @@ export class SceneBuffer {
         return {...command, bounds};
     }
 
+    addModelGroup({chunk, spans, heightRange}, geometry, base, lod) {
+        const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
+        for (const span of spans) {
+            const selected = lod && span.lod ? span.lod : span;
+            const {bounds} = selected === span ? span : this.createDrawRange(selected, geometry, base);
+            for (let axis = 0; axis < 3; axis++) {
+                min[axis] = Math.min(min[axis], bounds.min[axis]);
+                max[axis] = Math.max(max[axis], bounds.max[axis]);
+            }
+        }
+        if (heightRange) {
+            min[1] = heightRange[0];
+            max[1] = heightRange[1];
+        }
+        // Expanded placements are already in square space, including contoured vertices.
+        const margin = 0.05;
+        return {chunk, spans, bounds: {min: min.map(value => value - margin), max: max.map(value => value + margin)}};
+    }
+
     // Rebase directly into the final upload. Alpha starts are relative to opaqueEnd.
     appendFarScenery(geometry, ranges, offset, base) {
         for (const range of ranges) {

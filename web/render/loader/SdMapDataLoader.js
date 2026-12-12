@@ -4,7 +4,7 @@ import {loadMinimapBlob} from "../../game/worker/MinimapData.js";
 import { collectObjSurfaceHeights, createObjSurfaceHeights, isObjSurface, setObjSurfaceHeight } from "../../rs/scene/ObjSurfaceHeights.js";
 import { VarManager } from "../../rs/config/vartype/VarManager.js";
 import { EXCLUDED_SEQUENCES } from "../../game/plugins/animationsmoothing/exclusions.js";
-import { ModelHashBuffer, getMeshSignature, getModelSignature } from "../buffer/ModelHashBuffer.js";
+import { ModelHashBuffer, getModelHash, getMeshSignature, getModelSignature } from "../buffer/ModelHashBuffer.js";
 import { SceneChunkCache } from "./SceneChunkCache.js";
 import { SceneBuffer, indexTerrain } from "../buffer/SceneBuffer.js";
 import { finishBuild } from "../../common/utils/BuildSteps.js";
@@ -16,7 +16,7 @@ import { compressPriority } from "../buffer/VertexBuffer.js";
 import { textureCoordinates } from "../../rs/model/TextureMapper.js";
 import { embeddedWallDecorationShift, wallDecorationNudge, wallDecorationOffset } from "../../rs/scene/WallDecorationOffset.js";
 import { NULL_DRAW_RANGE } from "../DrawRange.js";
-import { isRoofLocModelType, isDoorLocType, isLowDetail } from "../loc/SceneLocs.js";
+import { isRoofLocModelType, isDoorLocType, isLowDetail, getLocPlaneCullLevel } from "../loc/SceneLocs.js";
 import { LocEntity } from "../../rs/scene/entity/LocEntity.js";
 import { preparedLocSequence, scenerySequence } from "../../rs/scene/LocPacketAnimation.js";
 import { getMapSquareId } from "../../rs/map/MapFileIndex.js";
@@ -477,7 +477,7 @@ export function makeGeometry(...args) {
 }
 
 export function* makeGeometrySteps(scene, level, layers, height, onlyPlacement = null, animationPoses = null, transparentTextures,
-    vertexGround = false, {includeTerrain = true, locGroup = "all", packByChunk, addSceneModels, appendFarSceneModels} = {}) {
+    vertexGround = false, {includeTerrain = true, locGroup = "all", packByChunk, addSceneModels, appendFarSceneModels, minimizeDrawCalls = false, modelHashBuf = new ModelHashBuffer()} = {}) {
     const { locations } = scene.planes[level];
     const buffer = new SceneBuffer();
     const vertices = [];
@@ -581,7 +581,7 @@ export function* makeGeometrySteps(scene, level, layers, height, onlyPlacement =
                     posedUvs: pose.faceUvs?.[modelIndex],
                     faceOpacities: { ...restMesh.faceOpacities, ...pose.faceOpacities?.[modelIndex] },
                 } : restMesh;
-                const {mirrored, points, restPoints, lighting} = locModelLoader.getSceneModel(
+                const {mirrored, points, restPoints, lighting, local} = locModelLoader.getSceneModel(
                     restMesh, type, shape, orientation, origin, shared, pose, modelIndex);
                 const contouredY = !vertexGround && (type.contourGround || contourLimit) ? new Float64Array(points.length / 3) : null;
                 if (contouredY) {
@@ -610,7 +610,7 @@ export function* makeGeometrySteps(scene, level, layers, height, onlyPlacement =
                     }
                 }
                 parts.push({
-                    mesh, restMesh, points, restPoints, mirrored, contouredY, orientation, mergeYShift,
+                    mesh, restMesh, points, restPoints, local, mirrored, contouredY, orientation, mergeYShift,
                     normals: shared ? lighting : null,
                     lights: lighting,
                     hidden: shared ? new Set() : null,
@@ -620,6 +620,7 @@ export function* makeGeometrySteps(scene, level, layers, height, onlyPlacement =
         return {
             parts, type, animated, x, z, level: mapLevel, sceneX: cx * 128, sceneZ: cz * 128,
             origin,
+            planeCullLevel: source === scene ? getLocPlaneCullLevel(scene, mapLevel, x, z, shape) : mapLevel,
             lowDetail: source === scene && isLowDetail(scene.planes[mapLevel], x, z, type, shape),
             floor: shape === 22, corner: shape === 2,
             width: shape === 10 || shape === 11 ? width : 1,
@@ -655,6 +656,26 @@ export function* makeGeometrySteps(scene, level, layers, height, onlyPlacement =
         }
     }
 
+    const modelHashes = new WeakMap();
+    function sceneryCommandModel(model) {
+        const {level, planeCullLevel, sceneX, sceneZ, lowDetail, doubleSided, type, parts} = model;
+        const shape = model.placement[3];
+        const modelKey = parts.map(part => {
+            let hash = modelHashes.get(part.lights);
+            if (hash === undefined) {
+                hash = getModelHash(modelHashBuf, part, type);
+                modelHashes.set(part.lights, hash);
+            }
+            return hash;
+        }).join(",");
+        return {
+            level, planeCullLevel, lowDetail, doubleSided, modelKey,
+            chunk: [Math.floor(sceneX / 1024) * 8, Math.floor(sceneZ / 1024) * 8],
+            priority: shape === 22 ? 3 : shape >= 4 && shape <= 8 ? 10 : 1,
+            forceMerge: type.groundConforming && !type.contourGround,
+        };
+    }
+
     function* sceneModels() {
         for (const [index, placement] of locations.entries()) {
             if (onlyPlacement !== null ? index !== onlyPlacement : !belongsToGroup(placement)) continue;
@@ -669,6 +690,7 @@ export function* makeGeometrySteps(scene, level, layers, height, onlyPlacement =
         const opaqueStart = vertices.length;
         const translucentStart = translucentVertices.length;
         const translucentFaces = [];
+        const opaqueY = [Infinity, -Infinity], alphaY = [Infinity, -Infinity];
         for (const { mesh, restMesh, points, restPoints, mirrored, lights, contouredY, hidden } of parts) {
             // TSPS ModelData.mirror swaps the first and third face indices after reflecting Z.
             const vertexOrder = mirrored ? [2, 1, 0] : [0, 1, 2];
@@ -705,7 +727,14 @@ export function* makeGeometrySteps(scene, level, layers, height, onlyPlacement =
                     const packedLayer = layer + (transparentTextures ? compressPriority(priority) : priority & 7) / 8 + (255 - opacity) / 2048;
                     const u = modelUvs ? modelUvs[uvOffset + corner * 2] : uvs[vertex][0];
                     const v = modelUvs ? modelUvs[uvOffset + corner * 2 + 1] : uvs[vertex][1];
-                    faceVertices.push(points[index], contouredY?.[index / 3] ?? points[index + 1],
+                    const y = points[index + 1];
+                    if (onlyPlacement === null && !animated && !far) {
+                        const bounds = translucent ? alphaY : opaqueY;
+                        const modelY = y - model.origin[1];
+                        bounds[0] = Math.min(bounds[0], modelY);
+                        bounds[1] = Math.max(bounds[1], modelY);
+                    }
+                    faceVertices.push(points[index], contouredY?.[index / 3] ?? y,
                         points[index + 2], ...shade, u, v, packedLayer);
                 }
                 if (doubleSided) {
@@ -723,9 +752,10 @@ export function* makeGeometrySteps(scene, level, layers, height, onlyPlacement =
         const count = translucentVertices.length - translucentStart;
         const detail = onlyPlacement === null && !animated
             ? appendFarSceneModels?.(model, addSceneModel, simplified) : undefined;
+        const sceneModel = onlyPlacement === null && !animated ? sceneryCommandModel(model) : undefined;
         if (onlyPlacement === null && vertices.length > opaqueStart) {
             sceneryRanges.push({start: opaqueStart, count: vertices.length - opaqueStart,
-                chunk: detail?.chunk, farVertices: detail?.vertices});
+                chunk: detail?.chunk, farVertices: detail?.vertices, sceneModel, localY: sceneModel && opaqueY});
         }
         if (onlyPlacement === null && locGroup !== "door" && animated && (vertices.length > opaqueStart || count)) {
             animatedLocations.push({ index, opaqueStart, opaqueCount: vertices.length - opaqueStart,
@@ -737,7 +767,7 @@ export function* makeGeometrySteps(scene, level, layers, height, onlyPlacement =
                 for (let axis = 0; axis < 3; axis++) center[axis] += translucentVertices[i + axis];
             }
             translucentLocations.push({start: translucentStart, count, center: center.map(sum => sum * 9 / count),
-                chunk: detail?.chunk, farVertices: detail?.translucentVertices});
+                chunk: detail?.chunk, farVertices: detail?.translucentVertices, sceneModel, localY: sceneModel && alphaY});
         }
     }
     if (packByChunk) {
@@ -749,10 +779,83 @@ export function* makeGeometrySteps(scene, level, layers, height, onlyPlacement =
     }
     const {geometry, opaqueEnd, bounds} = buffer.packScenery(
         vertices, translucentVertices, animatedLocations, translucentLocations, sceneryRanges);
-    return {geometry, opaqueEnd, bounds, drawRanges, terrainEnd, staticLocRanges, animatedLocations,
-        sceneryRanges: sceneryRanges.map(command => buffer.createDrawRange(command, geometry)),
-        translucentLocations: translucentLocations.map(command => buffer.createDrawRange(command, geometry, opaqueEnd)),
+    const heightBounds = new Map();
+    function getHeightBounds(plane) {
+        if (!heightBounds.has(plane)) {
+            let min = Infinity, max = -Infinity;
+            for (let x = -SCENE_BORDER_SIZE; x <= MAP_SQUARE_SIZE + SCENE_BORDER_SIZE; x++) {
+                for (let z = -SCENE_BORDER_SIZE; z <= MAP_SQUARE_SIZE + SCENE_BORDER_SIZE; z++) {
+                    const y = height(x, z, plane) - 1.5;
+                    min = Math.min(min, y);
+                    max = Math.max(max, y);
+                }
+            }
+            heightBounds.set(plane, [min, max]);
+        }
+        return heightBounds.get(plane);
+    }
+    const buildDrawRanges = (commands, base) => {
+        const models = [];
+        const ranges = commands.map(({sceneModel, localY, ...command}) => {
+            const range = buffer.createDrawRange(command, geometry, base);
+            if (sceneModel) models.push({...sceneModel, localY, range});
+            return range;
+        });
+        const grouped = createModelGroups(models, buffer, geometry, base, minimizeDrawCalls, getHeightBounds);
+        const groupedRanges = new Set(models.map(model => model.range));
+        return {ranges, grouped: {...grouped, ungrouped: ranges.filter(range => !groupedRanges.has(range))}};
     };
+    const opaque = buildDrawRanges(sceneryRanges, 0);
+    const alpha = buildDrawRanges(translucentLocations, opaqueEnd);
+    return {geometry, opaqueEnd, bounds, drawRanges, terrainEnd, staticLocRanges, animatedLocations,
+        sceneryRanges: opaque.ranges, translucentLocations: alpha.ranges,
+        sceneryDrawRanges: opaque.grouped, sceneryDrawRangesAlpha: alpha.grouped,
+    };
+}
+
+const MERGE_INSTANCED_FACES = 3000;
+
+function createModelGroups(sceneModels, buffer, geometry, base, minimizeDrawCalls, getHeightBounds) {
+    const merged = new Map(), instanced = new Map(), lod = new Map(), byModel = new Map();
+    for (const model of sceneModels) {
+        const key = `${model.modelKey}:${Number(model.doubleSided)}:${model.chunk.join(":")}`;
+        const models = byModel.get(key);
+        if (models) models.push(model);
+        else byModel.set(key, [model]);
+    }
+    const add = (groups, key, model, heightRange) => {
+        const group = groups.get(key);
+        if (group) group.spans.push(model.range);
+        else groups.set(key, {chunk: model.chunk, spans: [model.range], heightRange});
+    };
+    for (const [modelKey, models] of byModel) {
+        const byPlane = new Map();
+        const instances = models.filter(model => !model.forceMerge);
+        const planeKey = model => `${model.level}:${model.planeCullLevel}`;
+        for (const model of instances) {
+            const key = planeKey(model);
+            byPlane.set(key, (byPlane.get(key) ?? 0) + 1);
+        }
+        const first = instances[0];
+        const faces = first ? first.range.count / (first.doubleSided ? 54 : 27) : 0;
+        const merge = minimizeDrawCalls || ![...byPlane.values()].some(count => count > 1) ||
+            instances.length * faces < MERGE_INSTANCED_FACES;
+        for (const model of models) {
+            const plane = planeKey(model);
+            const key = `${plane}:${model.priority}:${model.chunk.join(":")}`;
+            const mergeModel = merge || model.forceMerge || byPlane.get(plane) === 1;
+            if (mergeModel) add(merged, `${key}:${Number(model.lowDetail)}`, model);
+            else {
+                const [minHeight, maxHeight] = getHeightBounds(model.level);
+                const [minY, maxY] = model.localY;
+                add(instanced, `${modelKey}:${plane}`, model, [minHeight + minY, maxHeight + maxY]);
+            }
+            if (!model.lowDetail && (model.range.lod ?? model.range).count) add(lod, key, model);
+        }
+    }
+    const drawRanges = (groups, distant) => Array.from(groups.values(),
+        group => buffer.addModelGroup(group, geometry, base, distant));
+    return {full: [...drawRanges(instanced, false), ...drawRanges(merged, false)], lod: drawRanges(lod, true)};
 }
 
 // A rigid model has the same local vertices and lighting at each placement.
@@ -766,7 +869,7 @@ function rigidModelKey(model) {
 }
 
 // The WebGL upload stores expanded vertices. Reuse the first packed model's
-// face data while preserving placement order and independent visibility ranges.
+// face data while preserving the expanded spans consumed by the draw commands.
 function appendTranslated(target, source, start, count, dx, dy, dz) {
     for (let i = start, end = start + count; i < end; i += 9) {
         target.push(source[i] + dx, source[i + 1] + dy, source[i + 2] + dz,
@@ -784,7 +887,7 @@ export function* addSceneModels(sceneModels, addSceneModel, output, chunkLocal =
             addSceneModel(model, index, output);
             continue;
         }
-        const key = `${rigid}:${model.lowDetail}:${Math.floor(model.sceneX / 1024)}:${Math.floor(model.sceneZ / 1024)}`;
+        const key = `${rigid}:${model.level}:${model.planeCullLevel}:${model.lowDetail}:${Math.floor(model.sceneX / 1024)}:${Math.floor(model.sceneZ / 1024)}`;
         const group = groupedModels.get(key);
         if (!group) {
             yield;
@@ -804,7 +907,8 @@ export function* addSceneModels(sceneModels, addSceneModel, output, chunkLocal =
         appendTranslated(output.vertices, output.vertices, range.start, range.count, dx, dy, dz);
         const farVertices = range.farVertices && [];
         if (farVertices) appendTranslated(farVertices, range.farVertices, 0, range.farVertices.length, dx, dy, dz);
-        output.sceneryRanges.push({start, count: range.count, chunk: range.chunk, farVertices});
+        output.sceneryRanges.push({start, count: range.count, chunk: range.chunk, farVertices,
+            sceneModel: range.sceneModel, localY: range.localY});
     }
 }
 
@@ -831,8 +935,8 @@ export function* addSceneModelsByChunk(hashBuffer, sceneBuffer, sceneModels, add
         const parts = [textureSlots];
         for (const model of models) {
             const {type, placement, sceneX, sceneZ, animated, doubleSided} = model;
-            parts.push(JSON.stringify([placement, sceneX, sceneZ, animated, doubleSided, model.lowDetail,
-                type.groundConforming, type.recolor, type.retexture]));
+            parts.push(JSON.stringify([placement, sceneX, sceneZ, animated, doubleSided, model.lowDetail, model.planeCullLevel,
+                type.groundConforming, type.contourGround, type.recolor, type.retexture]));
             const rigid = rigidModelKey(model);
             if (rigid !== undefined) parts.push(model.origin.join(","));
             for (const part of model.parts) {
@@ -905,7 +1009,7 @@ export class SdMapDataLoader {
         return finishBuild(this.buildGeometrySteps(input, signal));
     }
 
-    *buildGeometrySteps({scene, level, layers, heights, scrollingLayers, locUpdate, instance}, signal) {
+    *buildGeometrySteps({scene, level, layers, heights, scrollingLayers, locUpdate, instance, minimizeDrawCalls}, signal) {
         const [x, z] = scene.square.map(value => value * MAP_SQUARE_SIZE);
         const height = (u, v, mapLevel = level) => squareHeight(heights, mapLevel, x + u, z + v, scene);
         const result = buildTileLocData(scene);
@@ -916,7 +1020,7 @@ export class SdMapDataLoader {
             : undefined;
         if (locUpdate !== "door") {
             Object.assign(result, yield* makeGeometrySteps(scene, level, layers, height, null, null, undefined, false,
-                {includeTerrain: !locUpdate, locGroup: "loc", packByChunk, addSceneModels, appendFarSceneModels}));
+                {includeTerrain: !locUpdate, locGroup: "loc", packByChunk, addSceneModels, appendFarSceneModels, minimizeDrawCalls, modelHashBuf: this.modelHashBuf}));
             result.scrollBounds = scrollingGeometryBounds(result.geometry.subarray(result.terrainEnd), scrollingLayers);
             if (!locUpdate) {
                 result.terrainBounds = result.bounds;
@@ -926,7 +1030,7 @@ export class SdMapDataLoader {
         }
         if (locUpdate !== "loc") {
             result.doors = makeGeometry(scene, level, layers, height, null, null, undefined, false,
-                {includeTerrain: false, locGroup: "door", addSceneModels, appendFarSceneModels});
+                {includeTerrain: false, locGroup: "door", addSceneModels, appendFarSceneModels, minimizeDrawCalls, modelHashBuf: this.modelHashBuf});
             result.doors.scrollBounds = scrollingGeometryBounds(result.doors.geometry, scrollingLayers);
         }
         return result;

@@ -350,7 +350,8 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         const locAnimationOverrides = new Map(overrides
             .map(loc => [`${loc.x},${loc.y},${loc.level},${loc.shape},${loc.rotation}`, loc]));
         return {key, scene, level, plane, neighbors, edge, variantKey, locAnimationOverrides, minimapVars: sceneryVars,
-            borderScenery, layers, assignMaterial, textureIdIndexMap, textureSize, smoothTerrain};
+            borderScenery, layers, assignMaterial, textureIdIndexMap, textureSize, smoothTerrain,
+            minimizeDrawCalls: !drawBackend.extension};
     }
 
     function installLocAnimations(square, tracks, data) {
@@ -1009,6 +1010,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
                 renderDistance, frustum, offsetX, offsetZ);
             const select = range => moving ? range : selectSceneryRange(range, square, cullTile, lodDistance);
             const visible = range => moving || sceneryRangeVisible(range, square, cullTile, renderDistance, inFrustum);
+            const culling = {map: square, point: cullTile, lodDistance, moving};
             for (const track of square.sceneryAnimations) {
                 if (!visible(track)) continue;
                 const index = track.frame;
@@ -1037,13 +1039,13 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             gl.bindVertexArray(layouts.get(square.terrainBuffer));
             if (square.indexCount) drawTerrain(gl, square, cullTile, renderDistance,
                 inFrustum, lodDistance);
-            const opaqueRanges = filterSceneryRanges(square, visible, select, batch);
+            const opaqueRanges = filterSceneryRanges(square, visible, select, batch, culling);
             renderGeometryPass(gl, drawBackend, layouts.get(square.buffer), opaqueRanges);
-            addLocAlphaDraws(square, view.matrix, offsetX, offsetZ, translucentDraws, visible, select, batch);
+            addLocAlphaDraws(square, view.matrix, offsetX, offsetZ, translucentDraws, visible, select, batch, culling);
             if (square.doors?.buffer) {
                 const doors = square.doors;
-                renderGeometryPass(gl, drawBackend, layouts.get(doors.buffer), filterSceneryRanges(doors, visible, select, batch));
-                addLocAlphaDraws(doors, view.matrix, offsetX, offsetZ, translucentDraws, visible, select, batch);
+                renderGeometryPass(gl, drawBackend, layouts.get(doors.buffer), filterSceneryRanges(doors, visible, select, batch, culling));
+                addLocAlphaDraws(doors, view.matrix, offsetX, offsetZ, translucentDraws, visible, select, batch, culling);
             }
             for (const track of square.locTracks) {
                 if (!visible(track)) continue;

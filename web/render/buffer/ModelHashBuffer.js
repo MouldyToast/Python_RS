@@ -65,3 +65,25 @@ export function getModelSignature(buffer, part, origin) {
     return buffer.hash([local, restPoints === points ? null : restPoints, contouredY,
         lights.faceLights, vertexLights, hidden && [...hidden], [Number(mirrored)]]);
 }
+
+
+// In the native scenery path the model identity is local to the model.
+// Placement height and post-placement contour vertices do not split a group.
+export function getModelHash(buffer, part, type) {
+    const {mesh, local, lights, mirrored} = part;
+    const faceColors = [], faceTextures = [], faceAlphas = [];
+    const shaded = [[], [], []];
+    for (let i = 0; i < mesh.faces.length; i += 4) {
+        const face = i / 4;
+        const color = mesh.faces[i + 3];
+        const texture = mesh.materials?.[face]?.[0] ?? -1;
+        faceColors.push(type.recolor?.[color] ?? color);
+        faceTextures.push(type.retexture?.[texture] ?? texture);
+        faceAlphas.push(255 - (mesh.faceOpacities?.[face] ?? 255));
+        for (let corner = 0; corner < 3; corner++) {
+            const index = mesh.faces[i + (mirrored ? 2 - corner : corner)];
+            shaded[corner].push(lights.light(face, index));
+        }
+    }
+    return buffer.hash([local, faceColors, ...shaded, faceAlphas, faceTextures]);
+}

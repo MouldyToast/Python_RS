@@ -79,6 +79,8 @@ export class WebGLMapSquare {
         this.opaqueEnd = data.opaqueEnd;
         this.staticLocRanges = data.staticLocRanges;
         this.sceneryRanges = data.sceneryRanges;
+        this.sceneryDrawRanges = data.sceneryDrawRanges;
+        this.sceneryDrawRangesAlpha = data.sceneryDrawRangesAlpha;
         this.refreshLocSceneMetadata(data);
         this.terrainBounds = data.terrainBounds;
         this.terrainScrollBounds = data.terrainScrollBounds;
@@ -169,6 +171,7 @@ export class WebGLMapSquare {
                 delta = this.installInstanceLocTracks(instanceLocations, level);
                 this.opaqueRanges = [[data.terrainEnd, data.opaqueEnd - data.terrainEnd]];
                 this.translucentLocations = data.translucentLocations;
+                this.animatedAlphaStarts = undefined;
             } else {
                 delta = this.installSceneryAnimations(tracks, data);
             }
@@ -188,6 +191,8 @@ export class WebGLMapSquare {
         this.opaqueEnd = data.opaqueEnd;
         this.staticLocRanges = data.staticLocRanges;
         this.sceneryRanges = data.sceneryRanges;
+        this.sceneryDrawRanges = data.sceneryDrawRanges;
+        this.sceneryDrawRangesAlpha = data.sceneryDrawRangesAlpha;
         this.locBounds = data.bounds;
         this.locScrollBounds = data.scrollBounds;
         if (doors) {
@@ -299,6 +304,7 @@ export class WebGLMapSquare {
         if (start < data.opaqueEnd) ranges.push([start, data.opaqueEnd - start]);
         this.opaqueRanges = ranges;
         this.translucentLocations = data.translucentLocations.filter(range => !alphaStarts.has(range.start));
+        this.animatedAlphaStarts = alphaStarts;
         for (const group of previous) {
             if (used.has(group)) continue;
             this.host.gl.deleteBuffer(group.indexBuffer);

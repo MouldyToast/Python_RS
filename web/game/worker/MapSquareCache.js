@@ -1,21 +1,21 @@
 import gameCache from "../../game-cache.json" with { type: "json" };
 // Bump the format when the worker's geometry or lighting output changes.
-const TERRAIN_FORMAT = 39; // Full builds also seed reusable scenery chunks.
+const TERRAIN_FORMAT = 40; // Resolved scenery command bounds and detail pass membership.
 // Bump when decoded ordinary squares or their worker inputs change.
 const CACHE_FORMAT = 7;
 const MAX_BYTES = 256 * 1024 * 1024;
 const encoder = new TextEncoder();
 
-export async function terrainCacheKey({ scene, level, layers, heights, scrollingLayers, source }) {
+export async function terrainCacheKey({ scene, level, layers, heights, scrollingLayers, source, minimizeDrawCalls }) {
     const textureLayers = [...layers].sort(([a], [b]) => a - b);
     const scrolling = [...scrollingLayers].sort((a, b) => a - b);
     if (source) {
         // Cache-backed source squares make their meshes and height borders reproducible.
         return `terrain:${JSON.stringify([TERRAIN_FORMAT, source.squares, level,
-            scene.smoothTerrain, source.variantKey, textureLayers, scrolling])}`;
+            scene.smoothTerrain, source.variantKey, textureLayers, scrolling, !!minimizeDrawCalls])}`;
     }
     const input = JSON.stringify([TERRAIN_FORMAT, scene, level, textureLayers,
-        [...heights].sort(([a], [b]) => a.localeCompare(b)), scrolling]);
+        [...heights].sort(([a], [b]) => a.localeCompare(b)), scrolling, !!minimizeDrawCalls]);
     const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(input)));
     return Array.from(hash, byte => byte.toString(16).padStart(2, "0")).join("");
 }

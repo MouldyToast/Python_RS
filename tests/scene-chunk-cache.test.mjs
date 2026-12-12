@@ -111,6 +111,49 @@ test("scenery filters by placement bounds and never redraws a resident animation
     assert.deepEqual(filterSceneryRanges(mesh, () => false), []);
 });
 
+test("the native scenery command submits both props when its bounds cross the cutoff", async () => {
+    const {filterSceneryRanges, addLocAlphaDraws} = await import("../web/render/render/draw2.js");
+    const {sceneryRangeVisible} = await import("../web/render/SceneryVisibility.js");
+    const input = buildInput([[1,24,1], [1,26,1], [1,32,1]]);
+    // One opaque and one alpha face in each placement.
+    input.scene.models[1] = {...model, faces: [...model.faces, ...model.faces], faceOpacities: {1:128}};
+    const loader = new SdMapDataLoader();
+    const map = {x:3200,z:3200};
+    for (const mesh of [loader.buildGeometry(input), loader.buildGeometry(input)]) {
+        assert.deepEqual(mesh.sceneryDrawRanges.full.map(range => range.spans.length), [2,1]);
+        assert.deepEqual(mesh.sceneryDrawRangesAlpha.lod.map(range => range.spans.length), [2,1]);
+        assert.equal(mesh.sceneryDrawRanges.full[0].bounds.min[0] + 32, 24.45);
+        mesh.opaqueRanges = [[0, mesh.opaqueEnd]];
+        for (const x of [3201, 3200]) {
+            // The same chunk is full at x=3201 and distant at x=3200.
+            const point = {x,y:3201};
+            const culling = {map, point, lodDistance:23};
+            const visible = range => sceneryRangeVisible(range, map, point, 25, () => true);
+            assert.equal(visible(mesh.sceneryRanges[1]), false);
+            assert.deepEqual(filterSceneryRanges(mesh, visible, undefined, undefined, culling), [[0,54]]);
+            const draws = [];
+            addLocAlphaDraws(mesh, Array(16).fill(0), 0, 0, draws, visible, undefined, () => 0, culling);
+            assert.deepEqual(draws.map(({start, count}) => [start, count]), [[mesh.opaqueEnd,27],[mesh.opaqueEnd+27,27]]);
+        }
+    }
+});
+
+test("large repeated models keep their own full command unless draws are minimized", () => {
+    const input = buildInput([[1,24,1], [1,26,1], [2,27,1]]);
+    input.scene.types[1] = {...type, contourGround:true};
+    input.scene.types[2] = type;
+    input.scene.models[1] = {...model, faces: Array.from({length:1500}, () => model.faces).flat()};
+    input.scene.models[2] = {...model, vertices: model.vertices.map(v => v / 2)};
+    input.scene.planes[0].heights[5 * 64 + 5] = 512;
+    const loader = new SdMapDataLoader();
+    const {sceneryDrawRanges} = loader.buildGeometry(input);
+    assert.deepEqual(sceneryDrawRanges.full.map(range => range.spans.length), [2,1]);
+    assert.equal(sceneryDrawRanges.full[0].bounds.max[1], 3.55);
+    assert.deepEqual(sceneryDrawRanges.lod.map(range => range.spans.length), [3]);
+    const minimized = loader.buildGeometry({...input, minimizeDrawCalls:true});
+    assert.deepEqual(minimized.sceneryDrawRanges.full.map(range => range.spans.length), [3]);
+});
+
 test("far props collapse an interior edge, preserve the shell and rebase cached ranges", async () => {
     const {selectSceneryRange} = await import("../web/render/SceneryVisibility.js");
     const loader = new SdMapDataLoader();
@@ -250,7 +293,7 @@ test("rigid model signatures are shared across chunks while placement height rem
     const pack = t.mock.method(SceneBuffer, "toFragment");
     const input = buildInput([[1,1,1], [1,9,1], [1,17,1]]);
     assertGeometry(input, loader.buildGeometry(input));
-    assert.equal(hash.mock.callCount(), 2, "one mesh signature and one lit model signature");
+    assert.equal(hash.mock.callCount(), 3, "one mesh signature, one lit model signature and one command hash");
     const heights = input.scene.planes[0].heights;
     heights[1 * 64 + 1] = 128;
     input.heights.set("50,50", {planes: input.scene.planes});

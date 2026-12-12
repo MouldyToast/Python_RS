@@ -18,6 +18,18 @@ export function isRoofLocModelType(modelType) {
     return modelType >= 12 && modelType <= 21;
 }
 
+export function getLocPlaneCullLevel(scene, originalLevel, x, z, modelType) {
+    const tile = x * 64 + z;
+    const levels = scene.planes;
+    const bridge = !!(levels[1]?.renderFlags?.[tile] & 2);
+    const level = bridge ? Math.max(0, originalLevel - 1) : originalLevel;
+    const flags = levels[level]?.renderFlags?.[tile] ?? 0;
+    const basePlaneCullLevel = flags & 8 ? 0 : bridge && level > 0 ? level - 1 : level;
+    if (!isRoofLocModelType(modelType)) return basePlaneCullLevel;
+    const baseTarget = level <= 1 ? level + 1 : level;
+    return Math.max(basePlaneCullLevel, baseTarget, originalLevel);
+}
+
 export function isLowDetail(plane, x, z, type, shape) {
     const tile = x * 64 + z;
     if (shape === 22 && type.interactive === false && type.clipType !== 1 && !type.obstructsGround) {

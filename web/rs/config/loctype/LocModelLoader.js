@@ -83,7 +83,7 @@ export class LocModelLoader {
         const restPoints = placeVertices(model.local, origin);
         const points = pose ? placeVertices(transformVertices(pose.vertices[modelIndex], type, shape,
             orientation, mirrored, pose.prepared, pose.oriented), origin) : restPoints;
-        return {points, restPoints, mirrored, lighting: model.lighting};
+        return {points, restPoints, mirrored, lighting: model.lighting, local: model.local};
     }
 
     async getLocModelData(locType, type, rotation, retainParts = false) {

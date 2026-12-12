@@ -40,12 +40,20 @@ export function drawTerrain(gl, square, point, distance, inFrustum, lodDistance 
 
 // Resident animated locs already have their own draw. Keep the gaps in the
 // static pass when combining consecutive visible placements.
-export function filterSceneryRanges(geometry, visible, select = range => range, batch) {
-    const visibility = batch?.(geometry.sceneryRanges) ?? 0;
-    if (visibility < 0) return [];
+export function filterSceneryRanges(geometry, visible, select = range => range, batch, culling) {
+    const commands = culling && geometry.sceneryDrawRanges;
+    const ranges = commands?.ungrouped ?? geometry.sceneryRanges;
+    const visibility = batch?.(ranges) ?? 0;
     const result = [];
+    const append = ({start, count}) => {
+        const last = result.at(-1);
+        if (last && last[0] + last[1] === start) last[1] += count;
+        else result.push([start, count]);
+    };
+    if (commands) drawWithRoofPlaneFilter(commands, false, visible, batch, culling, append);
+    if (visibility < 0) return result;
     let span = 0;
-    for (const range of geometry.sceneryRanges) {
+    for (const range of ranges) {
         while (span < geometry.opaqueRanges.length) {
             const [start, count] = geometry.opaqueRanges[span];
             if (range.start < start + count) break;
@@ -53,24 +61,42 @@ export function filterSceneryRanges(geometry, visible, select = range => range, 
         }
         if (span === geometry.opaqueRanges.length) break;
         if (range.start < geometry.opaqueRanges[span][0] || (!visibility && !visible(range))) continue;
-        const {start, count} = select(range);
-        if (!count) continue;
-        const last = result.at(-1);
-        if (last && last[0] + last[1] === start) last[1] += count;
-        else result.push([start, count]);
+        const selected = select(range);
+        if (selected.count) append(selected);
     }
     return result;
 }
 
-export function addLocAlphaDraws(geometry, matrix, offsetX, offsetZ, draws, visible, select, batch) {
-    const visibility = batch(geometry.translucentLocations);
-    if (visibility < 0) return;
-    for (const range of geometry.translucentLocations) {
-        if (!visibility && !visible(range)) continue;
-        const {start, count} = select(range);
-        if (!count) continue;
-        const [cx, cy, cz] = range.center;
+// TSPS filters full and distant commands independently. A command accepted
+// here submits all of its spans, even when an individual span crosses the cutoff.
+function drawWithRoofPlaneFilter(commands, alpha, visible, batch, {map, point, lodDistance, moving}, append) {
+    function drawTier(ranges, lod) {
+        const visibility = batch?.(ranges) ?? 0;
+        if (visibility < 0) return;
+        for (const range of ranges) {
+            if (!moving && useLodRange(range, map, point, lodDistance) !== lod) continue;
+            if (!visibility && !visible(range)) continue;
+            for (const span of range.spans) append(lod && span.lod ? span.lod : span, span);
+        }
+    }
+    if (alpha && !moving) drawTier(commands.lod, true);
+    drawTier(commands.full, false);
+    if (!alpha && !moving) drawTier(commands.lod, true);
+}
+
+export function addLocAlphaDraws(geometry, matrix, offsetX, offsetZ, draws, visible, select, batch, culling) {
+    const append = ({start, count}, {center: [cx, cy, cz]}) => {
         const depth = matrix[3] * (offsetX + cx) + matrix[7] * cy + matrix[11] * (offsetZ + cz);
         draws.push({buffer: geometry.buffer, offsetX, offsetZ, depth, start: geometry.opaqueEnd + start, count});
+    };
+    const commands = culling && geometry.sceneryDrawRangesAlpha;
+    if (commands) drawWithRoofPlaneFilter(commands, true, visible, batch, culling, append);
+    const ranges = commands?.ungrouped ?? geometry.translucentLocations;
+    const visibility = batch(ranges);
+    if (visibility < 0) return;
+    for (const range of ranges) {
+        if (geometry.animatedAlphaStarts?.has(range.start) || (!visibility && !visible(range))) continue;
+        const selected = select(range);
+        if (selected.count) append(selected, range);
     }
 }
