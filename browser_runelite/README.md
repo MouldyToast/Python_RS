@@ -77,6 +77,8 @@ With `?renderer=webgl2&profile=1`, the report also includes `assetFrames` and `a
 
 WebGL timings are CPU-side wall times. GPU completion and time spent posing models before the scene callbacks require separate measurements.
 
+The browser packs posed models with ordinary triangle UVs directly into the retained vertex buffer. Explicit texture mappings still use RuneLite's UV calculations. Texture preparation writes packed RGBA directly for 64- and 128-pixel textures, preserving the existing nearest-neighbour expansion and transparency.
+
 ## Browser rendering bridge
 
 | Bundled RuneLite boundary | Browser implementation |

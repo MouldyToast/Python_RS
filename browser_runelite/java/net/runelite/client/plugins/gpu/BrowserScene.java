@@ -73,7 +73,7 @@ public final class BrowserScene implements DrawCallbacks {
         client = injector.getInstance(Client.class);
         drawManager = injector.getInstance(DrawManager.class);
         renderCallbacks = injector.getInstance(RenderCallbackManager.class);
-        uploader = new SceneUploader(renderCallbacks);
+        uploader = new BrowserSceneUploader(renderCallbacks);
         timings = profile ? new AssetTimings() : null;
     }
 

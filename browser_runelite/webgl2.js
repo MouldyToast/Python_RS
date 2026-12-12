@@ -1,5 +1,6 @@
 const TEXTURE_SIZE = 128;
 const TEXTURE_LAYERS = 256;
+const LITTLE_ENDIAN = new Uint8Array(new Uint32Array([1]).buffer)[0] === 1;
 const UI_BAND_HEIGHT = 16;
 const MAX_UI_RECTS = 8;
 const DENSE_UI_RECHECK_FRAMES = 8;
@@ -137,6 +138,38 @@ function rgb(color) {
     return [(color >>> 16 & 255) / 255, (color >>> 8 & 255) / 255, (color & 255) / 255];
 }
 
+function packTexturePixel(color) {
+    if (color === 0) return 0;
+    return LITTLE_ENDIAN
+        ? 0xff000000 | ((color & 255) << 16) | (color & 0xff00) | ((color >>> 16) & 255)
+        : (color << 8) | 255;
+}
+
+function packTexturePixels(target, size, pixels) {
+    if (size === TEXTURE_SIZE) {
+        for (let i = 0; i < target.length; i++) target[i] = packTexturePixel(pixels[i]);
+    } else if (size * 2 === TEXTURE_SIZE) {
+        for (let y = 0; y < size; y++) {
+            let upper = y * 2 * TEXTURE_SIZE;
+            let lower = upper + TEXTURE_SIZE;
+            for (let x = 0; x < size; x++) {
+                const color = packTexturePixel(pixels[y * size + x]);
+                target[upper++] = color;
+                target[upper++] = color;
+                target[lower++] = color;
+                target[lower++] = color;
+            }
+        }
+    } else {
+        for (let y = 0; y < TEXTURE_SIZE; y++) {
+            const row = Math.floor(y * size / TEXTURE_SIZE) * size;
+            for (let x = 0; x < TEXTURE_SIZE; x++) {
+                target[y * TEXTURE_SIZE + x] = packTexturePixel(pixels[row + Math.floor(x * size / TEXTURE_SIZE)]);
+            }
+        }
+    }
+}
+
 export async function loadUiDiff() {
     try {
         const response = await fetch(new URL("./ui-diff.wasm", import.meta.url));
@@ -212,6 +245,7 @@ export function createWebGL2(host, uiDiff) {
     const readyLayers = new Uint32Array(TEXTURE_LAYERS / 32);
     const cameraData = new Float32Array(8);
     const textureBytes = new Uint8Array(TEXTURE_SIZE * TEXTURE_SIZE * 4);
+    const packedTexture = new Uint32Array(textureBytes.buffer);
     const clipPlanes = Array.from({ length: 4 }, () => new Float64Array(4));
     let worldFrame = 0;
     let worldDrawCalls = 0;
@@ -478,17 +512,7 @@ export function createWebGL2(host, uiDiff) {
         },
         replaceTextures,
         uploadTexture(layer, size, u, v, pixels) {
-            for (let y = 0; y < TEXTURE_SIZE; y++) {
-                const row = Math.floor(y * size / TEXTURE_SIZE) * size;
-                for (let x = 0; x < TEXTURE_SIZE; x++) {
-                    const color = pixels[row + Math.floor(x * size / TEXTURE_SIZE)];
-                    const offset = (y * TEXTURE_SIZE + x) * 4;
-                    textureBytes[offset] = color >>> 16 & 255;
-                    textureBytes[offset + 1] = color >>> 8 & 255;
-                    textureBytes[offset + 2] = color & 255;
-                    textureBytes[offset + 3] = color === 0 ? 0 : 255;
-                }
-            }
+            packTexturePixels(packedTexture, size, pixels);
             gl.activeTexture(gl.TEXTURE1);
             gl.bindTexture(gl.TEXTURE_2D_ARRAY, layers);
             gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, layer, TEXTURE_SIZE, TEXTURE_SIZE,
