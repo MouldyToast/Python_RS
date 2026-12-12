@@ -11,12 +11,15 @@ import os
 import asyncio
 import logging
 import argparse
+import gzip
 import subprocess
 import threading
 import shutil
 import socket
 import time
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from zipfile import BadZipFile, ZipFile
 
 from config import DATA_DIR
 from config import RUNELITE_HOME
@@ -59,13 +62,45 @@ def setup_logging():
 # ---------------------------------------------------------------------------
 _PLUGIN_HUB_JAR_NAME = "runelite-offline-rev239-pluginhub.jar"
 _PROJECT_DIR = Path(__file__).resolve().parent
-_JAR_CANDIDATES = [
-    _PROJECT_DIR / _PLUGIN_HUB_JAR_NAME,
-    _PROJECT_DIR / "runelite-offline.jar",
-    RUNELITE_HOME / "runelite-offline.jar",
-]
-OFFLINE_JAR = next((p for p in _JAR_CANDIDATES if p.exists()),
-                   _JAR_CANDIDATES[-1])  # fallback to legacy for error messages
+_BUNDLED_JAR = _PROJECT_DIR / "runelite-offline.jar.gz"
+
+
+def _resolve_offline_jar() -> Path:
+    project_jar = _PROJECT_DIR / _PLUGIN_HUB_JAR_NAME
+    if project_jar.is_file():
+        return project_jar
+    if not _BUNDLED_JAR.is_file():
+        legacy_jar = _PROJECT_DIR / "runelite-offline.jar"
+        return legacy_jar if legacy_jar.is_file() else RUNELITE_HOME / legacy_jar.name
+
+    cached_jar = RUNELITE_HOME / _PLUGIN_HUB_JAR_NAME
+    if cached_jar.is_file() and cached_jar.stat().st_mtime_ns >= _BUNDLED_JAR.stat().st_mtime_ns:
+        return cached_jar
+
+    logger.info("Preparing the bundled revision 239 RuneLite JAR for Plugin Hub")
+    RUNELITE_HOME.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=RUNELITE_HOME) as directory:
+        original = Path(directory) / "original.jar"
+        patched = Path(directory) / cached_jar.name
+        with gzip.open(_BUNDLED_JAR, "rb") as source, original.open("wb") as target:
+            shutil.copyfileobj(source, target)
+        properties = "net/runelite/client/runelite.properties"
+        with ZipFile(original) as source, ZipFile(patched, "w", compresslevel=4) as target:
+            settings = source.read(properties)
+            for old, new in (
+                (b"runelite.pluginhub.url=http://127.0.0.1:43600/plugins",
+                 b"runelite.pluginhub.url=https://repo.runelite.net/plugins"),
+                (b"runelite.pluginhub.version=1.12.32-SNAPSHOT", b"runelite.pluginhub.version=1.12.32"),
+            ):
+                if old not in settings:
+                    raise ValueError(f"Unexpected bundled RuneLite setting: {old.decode()}")
+                settings = settings.replace(old, new)
+            target.comment = source.comment
+            for entry in source.infolist():
+                data = settings if entry.filename == properties else source.read(entry)
+                target.writestr(entry, data, compresslevel=4)
+        patched.replace(cached_jar)
+    return cached_jar
 
 
 def _launch_runelite_offline(jav_config_url: str):
@@ -105,10 +140,16 @@ def _launch_runelite_offline(jav_config_url: str):
         logger.error("Java not found. Install Java 21 or RuneLite (which bundles a JRE).")
         return
 
-    if not OFFLINE_JAR.exists():
-        logger.error(f"Offline shaded JAR not found: {OFFLINE_JAR}")
+    try:
+        offline_jar = _resolve_offline_jar()
+    except (OSError, EOFError, BadZipFile, KeyError, ValueError) as e:
+        logger.error("Could not prepare the bundled offline RuneLite JAR: %s", e)
+        return
+
+    if not offline_jar.exists():
+        logger.error(f"Offline shaded JAR not found: {offline_jar}")
         logger.error("Build it with: cd runelite-offline && .\\gradlew.bat :client:shadowJar -x test")
-        logger.error(f"Then copy to: {OFFLINE_JAR}")
+        logger.error(f"Then copy to: {offline_jar}")
         return
 
     # --- Launch ---
@@ -117,7 +158,7 @@ def _launch_runelite_offline(jav_config_url: str):
     #   ~/.runelite-offline/sideloaded-plugins/ for plugin JARs.
     # The legacy JAR points Plugin Hub at the local game server.
     client_args = ["--developer-mode", "--disable-telemetry"]
-    if OFFLINE_JAR.name != _PLUGIN_HUB_JAR_NAME:
+    if offline_jar.name != _PLUGIN_HUB_JAR_NAME:
         client_args.append("--safe-mode")
 
     args = [
@@ -128,12 +169,12 @@ def _launch_runelite_offline(jav_config_url: str):
         "-ea",
         "--add-opens=java.base/java.net=ALL-UNNAMED",
         "--add-opens=java.base/java.io=ALL-UNNAMED",
-        "-jar", str(OFFLINE_JAR),
+        "-jar", str(offline_jar),
         f"--jav_config={jav_config_url}",
         *client_args,
     ]
 
-    logger.info(f"Launching offline RuneLite: {OFFLINE_JAR}")
+    logger.info(f"Launching offline RuneLite: {offline_jar}")
     logger.info(f"  Java: {java_exe}")
     logger.info(f"  --jav_config={jav_config_url}")
     logger.info("  %s", " ".join(client_args))
@@ -242,11 +283,6 @@ async def start_offline_services(cache_dir: str, revision: int = 239):
     # 4. Start HTTP server (jav_config + world list + gamepack)
     _http_server = HttpServer(jav_config, wl_provider, http_host, http_port)
     await _http_server.start()
-
-    # 5. JAR is pre-patched (RSA modulus + RuneLite home dir baked in).
-    #    Nothing to do at runtime — just verify it exists.
-    if not OFFLINE_JAR.exists():
-        logger.warning(f"Offline JAR not found at {OFFLINE_JAR}")
 
     # 6. Start the game server (JS5 + login + tick loop)
     cache_path = Path(cache_dir)
