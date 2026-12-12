@@ -23,8 +23,8 @@ import { NpcModelLoader } from "../../rs/config/npctype/NpcModelLoader.js";
 import { DynamicNpcAnimLoader } from "../../render/npc/DynamicNpcAnimLoader.js";
 import { GfxCache } from "../../render/gfx/GfxCache.js";
 import { SceneBuffer, buildNpcGeometry } from "../../render/buffer/SceneBuffer.js";
-import { SCENE_BORDER_SIZE, loadInstanceMinimapData, loadMinimapData, loadOrdinaryLocTrack, SdMapDataLoader, applySquareLocs, instanceTerrainSquares, squareNpcInstances, scrollingGeometryBounds } from "../../render/loader/SdMapDataLoader.js";
-import { makeGeometry, resolveScenery, sceneryOrientations, squareHeight } from "../../scene_geometry.js";
+import { SCENE_BORDER_SIZE, makeGeometry, sceneryOrientations, loadInstanceMinimapData, loadMinimapData, loadOrdinaryLocTrack, SdMapDataLoader, applySquareLocs, instanceTerrainSquares, squareNpcInstances, scrollingGeometryBounds } from "../../render/loader/SdMapDataLoader.js";
+import { resolveScenery, squareHeight } from "../../scene_geometry.js";
 import { cacheKey, createMapSquareCache, terrainCacheKey } from "./MapSquareCache.js";
 
 function textureLevels(data, size) {

@@ -2,9 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { SceneBuffer } from "../web/render/buffer/SceneBuffer.js";
-import { SdMapDataLoader } from "../web/render/loader/SdMapDataLoader.js";
+import { makeGeometry, SdMapDataLoader } from "../web/render/loader/SdMapDataLoader.js";
 import { SceneChunkCache } from "../web/render/loader/SceneChunkCache.js";
-import { makeGeometry } from "../web/scene_geometry.js";
 
 const type = {width: 1, length: 1, resize: [128, 128, 128], offset: [0, 0, 0], recolor: {}, retexture: {}};
 const model = {vertices: [0, 0, 0, 128, 0, 0, 0, -128, 128], faces: [0, 1, 2, 5400],

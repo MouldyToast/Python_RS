@@ -61,3 +61,16 @@ export function filterSceneryRanges(geometry, visible, select = range => range, 
     }
     return result;
 }
+
+export function addLocAlphaDraws(geometry, matrix, offsetX, offsetZ, draws, visible, select, batch) {
+    const visibility = batch(geometry.translucentLocations);
+    if (visibility < 0) return;
+    for (const range of geometry.translucentLocations) {
+        if (!visibility && !visible(range)) continue;
+        const {start, count} = select(range);
+        if (!count) continue;
+        const [cx, cy, cz] = range.center;
+        const depth = matrix[3] * (offsetX + cx) + matrix[7] * cy + matrix[11] * (offsetZ + cz);
+        draws.push({buffer: geometry.buffer, offsetX, offsetZ, depth, start: geometry.opaqueEnd + start, count});
+    }
+}

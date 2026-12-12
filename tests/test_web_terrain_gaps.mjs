@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { makeGeometry } from "../web/scene_geometry.js";
+import { makeGeometry } from "../web/render/loader/SdMapDataLoader.js";
 import { findSceneryCutouts } from "../web/render/loader/HdTerrainGaps.js";
 import { OverlayFloorType } from "../web/rs/config/floortype/OverlayFloorType.js";
 import { adjustHslLight } from "../web/rs/util/ColorUtil.js";

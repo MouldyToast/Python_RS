@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { makeGeometry, resolveScenery } from "../web/scene_geometry.js";
+import { makeGeometry } from "../web/render/loader/SdMapDataLoader.js";
+import { resolveScenery } from "../web/scene_geometry.js";
 import { loadOrdinaryLocTrack } from "../web/render/loader/SdMapDataLoader.js";
 import { Dat2CacheLoaderFactory } from "../web/rs/cache/loader/Dat2CacheLoaderFactory.js";
 import { LocModelLoader } from "../web/rs/config/loctype/LocModelLoader.js";

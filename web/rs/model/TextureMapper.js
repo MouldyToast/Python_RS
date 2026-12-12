@@ -50,3 +50,27 @@ export function computeTextureCoords(model) {
     }
     return uvs;
 }
+
+export function textureCoordinates(vertices, face, mapping, mirrored) {
+    const [p, m, n] = mapping.map(index => vertices.slice(index * 3, index * 3 + 3));
+    const axisU = m.map((value, axis) => value - p[axis]);
+    const axisV = n.map((value, axis) => value - p[axis]);
+    const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    const uu = dot(axisU, axisU), vv = dot(axisV, axisV), uv = dot(axisU, axisV);
+    const det = uu * vv - uv * uv;
+    if (!det) return [[0, 0], [1, 0], [0, 1]];
+    const coordinates = face.map(offset => {
+        const delta = p.map((value, axis) => vertices[offset + axis] - value);
+        const du = dot(axisU, delta), dv = dot(axisV, delta);
+        return [(du * vv - dv * uv) / det, (dv * uu - du * uv) / det];
+    });
+    // Mirroring reverses cache face order. Keep that order for seam corrections
+    // while retaining the coordinates at the corresponding rendered vertices.
+    for (const [first, second] of seamEdges) {
+        const a = mirrored ? 2 - first : first;
+        const b = mirrored ? 2 - second : second;
+        const span = coordinates[a][0] - coordinates[b][0];
+        if (span > 0.99 && span < 1.1) coordinates[a][0] = 1;
+    }
+    return coordinates;
+}

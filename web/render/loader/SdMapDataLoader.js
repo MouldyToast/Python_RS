@@ -8,11 +8,17 @@ import { ModelHashBuffer, getMeshSignature, getModelSignature } from "../buffer/
 import { SceneChunkCache } from "./SceneChunkCache.js";
 import { SceneBuffer, indexTerrain } from "../buffer/SceneBuffer.js";
 import { finishBuild } from "../../common/utils/BuildSteps.js";
-import { makeGeometry, makeGeometrySteps, squareHeight } from "../../scene_geometry.js";
+import { sceneryVisibleOnLevel, squareHeight } from "../../scene_geometry.js";
+import { LocModelLoader } from "../../rs/config/loctype/LocModelLoader.js";
+import { mergeSceneNormals, scenerySharesNormals } from "../../rs/scene/SceneNormals.js";
+import { adjustHslLight, clampModelLight } from "../../rs/util/ColorUtil.js";
+import { compressPriority } from "../buffer/VertexBuffer.js";
+import { textureCoordinates } from "../../rs/model/TextureMapper.js";
+import { embeddedWallDecorationShift, wallDecorationNudge, wallDecorationOffset } from "../../rs/scene/WallDecorationOffset.js";
 import { NULL_DRAW_RANGE } from "../DrawRange.js";
-import { isRoofLocModelType, isDoorLocType } from "../loc/SceneLocs.js";
+import { isRoofLocModelType, isDoorLocType, isLowDetail } from "../loc/SceneLocs.js";
 import { LocEntity } from "../../rs/scene/entity/LocEntity.js";
-import { preparedLocSequence } from "../../rs/scene/LocPacketAnimation.js";
+import { preparedLocSequence, scenerySequence } from "../../rs/scene/LocPacketAnimation.js";
 import { getMapSquareId } from "../../rs/map/MapFileIndex.js";
 import { npcOwnerMapId } from "../npc/NpcRenderTemplate.js";
 import { TILE_FACES } from "../../rs/scene/SceneTileModel.js";
@@ -453,6 +459,300 @@ export function applySquareLocs(scene, locs) {
         types: locs.types, models,
         textures: {...scene.textures, ...locs.textures},
         textureScrolls: {...scene.textureScrolls, ...locs.textureScrolls}};
+}
+
+export function sceneryOrientations(shape, angle) {
+    const reverse = (angle + 2) & 3;
+    switch (shape) {
+        case 2: return [angle + 4, (angle + 1) & 3];
+        case 6: return [angle + 4];
+        case 7: return [reverse + 4];
+        case 8: return [angle + 4, reverse + 4];
+        default: return [angle];
+    }
+}
+
+export function makeGeometry(...args) {
+    return finishBuild(makeGeometrySteps(...args));
+}
+
+export function* makeGeometrySteps(scene, level, layers, height, onlyPlacement = null, animationPoses = null, transparentTextures,
+    vertexGround = false, {includeTerrain = true, locGroup = "all", packByChunk, addSceneModels, appendFarSceneModels} = {}) {
+    const { locations } = scene.planes[level];
+    const buffer = new SceneBuffer();
+    const vertices = [];
+    const cornerSamplers = new Map();
+    const drawRanges = onlyPlacement === null && includeTerrain
+        ? yield* buffer.addTerrainSteps(scene, level, layers, height, vertices, cornerSamplers)
+        : [];
+    const terrainEnd = vertices.length;
+    const staticLocRanges = [];
+    const sceneryRanges = [];
+    const translucentVertices = [];
+    const translucentLocations = [];
+    const appendStatic = (target, packed, door) => {
+        if (!door) {
+            for (const value of packed) target.push(value);
+            return;
+        }
+        for (let i = 0; i < packed.length; i += 9) {
+            const encoded = packed[i + 8];
+            const texture = Math.floor(encoded);
+            target.push(...packed.subarray(i, i + 8),
+                texture >= 0 ? (layers.get(texture) ?? -1) + encoded - texture : encoded);
+        }
+    };
+    if (onlyPlacement === null) {
+        for (const {vertices: packed, alpha, door, ...placement} of scene.planes[level].staticLocs ?? []) {
+            if (locGroup !== "all" && !!door !== (locGroup === "door")) continue;
+            staticLocRanges.push({...placement, first: (vertices.length - terrainEnd) / 9, count: packed.length / 9});
+            if (packed.length) sceneryRanges.push({start: vertices.length, count: packed.length});
+            appendStatic(vertices, packed, door);
+            if (alpha?.length) {
+                const start = translucentVertices.length;
+                appendStatic(translucentVertices, alpha, door);
+                const center = [0, 0, 0];
+                for (let i = 0; i < alpha.length; i += 9) {
+                    for (let axis = 0; axis < 3; axis++) center[axis] += alpha[i + axis];
+                }
+                translucentLocations.push({start, count: alpha.length, center: center.map(sum => sum * 9 / alpha.length)});
+            }
+        }
+    }
+    const animatedLocations = [];
+    const belongsToGroup = ([id, , , , , , , , seqOverride]) => locGroup === "all" ||
+        (!(seqOverride >= 0) && isDoorLocType(scene.types[id])) === (locGroup === "door");
+    const wallDisplacements = new Map();
+    const diagonalWalls = new Map();
+    for (const [id, x, z, shape, rotation, , baseId = id, mapLevel = level] of locations) {
+        const tile = (mapLevel * 64 + x) * 64 + z;
+        const displacement = (scene.types[baseId] ?? scene.types[id]).decorDisplacement ?? 16;
+        if (shape <= 3) wallDisplacements.set(tile, displacement);
+        if (shape === 9 && !diagonalWalls.has(tile)) diagonalWalls.set(tile, { rotation, displacement });
+    }
+    const locModelLoader = new LocModelLoader();
+    function preparePlacement(placement, shared = false, source = scene) {
+        const parts = [];
+        const [id, x, z, shape, angle, modelIds, baseId = id, mapLevel = level, seqOverride] = placement;
+        const cornerHeight = cornerSamplers.get(mapLevel) ?? ((x, z) => height(x, z, mapLevel));
+        const type = source.types[id];
+        const footprint = source.types[baseId] ?? type;
+        const [width, length] = angle % 2 ? [footprint.length, footprint.width] : [footprint.width, footprint.length];
+        const centerX = x + width / 2, centerZ = z + length / 2;
+        let cx = centerX, cz = centerZ;
+        if (shape >= 4 && shape <= 8) {
+            const tile = (mapLevel * 64 + x) * 64 + z;
+            const [dx, dz] = wallDecorationOffset(shape, angle, wallDisplacements.get(tile) ?? 16);
+            const [nx, nz] = wallDecorationNudge(shape, angle);
+            const [sx, sz] = embeddedWallDecorationShift(shape, angle, diagonalWalls.get(tile));
+            cx += (dx + nx + sx) / 128;
+            cz += (dz + nz + sz) / 128;
+        }
+        const animated = scenerySequence(baseId, shape, type, footprint, seqOverride).seqId >= 0;
+        // Sample the grid points around the center of the rotated footprint.
+        const west = x + Math.floor(width / 2), east = x + Math.ceil(width / 2);
+        const south = z + Math.floor(length / 2), north = z + Math.ceil(length / 2);
+        const base = (cornerHeight(west, south) + cornerHeight(east, south) +
+            cornerHeight(west, north) + cornerHeight(east, north)) / 4;
+        // Scene.getDeltaHeight uses the placement's anchor tile even when the
+        // rendered model height is sampled at the center of a larger footprint.
+        const mergeYShift = shared ? Math.ceil(128 * (cornerHeight(x, z) + cornerHeight(x + 1, z) +
+            cornerHeight(x, z + 1) + cornerHeight(x + 1, z + 1)) / 4) - base * 128 : 0;
+        const origin = [cx - 32, base - 1.5, cz - 32];
+        const scaleY = type.resize[1], offsetY = type.offset[1];
+        const contourLimit = vertexGround ? 0 : type.contourLimit ?? 0;
+        for (const orientation of sceneryOrientations(shape, angle)) {
+            const pose = animationPoses?.get(orientation);
+            let minModelY = 0;
+            if (contourLimit) {
+                for (const [index, modelId] of modelIds.entries()) {
+                    const coordinates = pose?.vertices[index] ?? source.models[modelId].vertices;
+                    for (let i = 1; i < coordinates.length; i += 3) {
+                        const y = coordinates[i];
+                        minModelY = Math.min(minModelY, pose?.prepared ? y : Math.trunc(y * scaleY / 128) + offsetY);
+                    }
+                }
+            }
+            for (const [modelIndex, modelId] of modelIds.entries()) {
+                const restMesh = source.models[modelId];
+                const mesh = pose ? {
+                    ...restMesh,
+                    posedColors: pose.faceColors?.[modelIndex],
+                    posedUvs: pose.faceUvs?.[modelIndex],
+                    faceOpacities: { ...restMesh.faceOpacities, ...pose.faceOpacities?.[modelIndex] },
+                } : restMesh;
+                const {mirrored, points, restPoints, lighting} = locModelLoader.getSceneModel(
+                    restMesh, type, shape, orientation, origin, shared, pose, modelIndex);
+                const contouredY = !vertexGround && (type.contourGround || contourLimit) ? new Float64Array(points.length / 3) : null;
+                if (contouredY) {
+                    for (let i = 0; i < points.length; i += 3) {
+                        contouredY[i / 3] = points[i + 1];
+                        const modelY = (base - 1.5 - points[i + 1]) * 128;
+                        let weight = 1;
+                        if (contourLimit) {
+                            const ratio = ((modelY << 16) / minModelY) | 0;
+                            if (ratio >= contourLimit) continue;
+                            weight = (contourLimit - ratio) / contourLimit;
+                        }
+                        const px = points[i] + 32 - (cx - centerX);
+                        const pz = points[i + 2] + 32 - (cz - centerZ);
+                        const tileX = Math.floor(px), tileZ = Math.floor(pz);
+                        const u = px - tileX, v = pz - tileZ;
+                        // The cache renderer rounds downward at each step in its Y-down space.
+                        const south = Math.ceil(128 * (cornerHeight(tileX, tileZ) * (1 - u) +
+                            cornerHeight(tileX + 1, tileZ) * u));
+                        const north = Math.ceil(128 * (cornerHeight(tileX, tileZ + 1) * (1 - u) +
+                            cornerHeight(tileX + 1, tileZ + 1) * u));
+                        const sampled = Math.ceil(south * (1 - v) + north * v);
+                        // The contoured model stores the result as a signed integer in Y-down units.
+                        const vertexY = Math.trunc(modelY + (base * 128 - sampled) * weight);
+                        contouredY[i / 3] = base - 1.5 - vertexY / 128;
+                    }
+                }
+                parts.push({
+                    mesh, restMesh, points, restPoints, mirrored, contouredY, orientation, mergeYShift,
+                    normals: shared ? lighting : null,
+                    lights: lighting,
+                    hidden: shared ? new Set() : null,
+                });
+            }
+        }
+        return {
+            parts, type, animated, x, z, level: mapLevel, sceneX: cx * 128, sceneZ: cz * 128,
+            origin,
+            lowDetail: source === scene && isLowDetail(scene.planes[mapLevel], x, z, type, shape),
+            floor: shape === 22, corner: shape === 2,
+            width: shape === 10 || shape === 11 ? width : 1,
+            length: shape === 10 || shape === 11 ? length : 1,
+        };
+    }
+
+    const sharedPlacements = new Map();
+    if (onlyPlacement === null) {
+        function sharesNormals([id, , , shape, , , baseId = id]) {
+            return baseId === id && scenerySharesNormals(scene.types[id], shape);
+        }
+
+        for (const [index, placement] of locations.entries()) {
+            if (belongsToGroup(placement) && sharesNormals(placement)) sharedPlacements.set(index, preparePlacement(placement, true));
+        }
+        if (sharedPlacements.size) {
+            const neighbors = [...sharedPlacements.values()];
+            const adjacentLevels = new Set(neighbors.flatMap(({ level }) => [level - 1, level + 1]));
+            adjacentLevels.delete(level); // This plane has already been resolved.
+            for (const mapLevel of adjacentLevels) {
+                for (const [id, x, z, shape, angle, models] of scene.planes[mapLevel]?.locations ?? []) {
+                    // Visible placements already appear in the resolved list.
+                    if (sceneryVisibleOnLevel(scene, level, mapLevel, x * 64 + z)) continue;
+                    const placement = [id, x, z, shape, angle, models, id, mapLevel];
+                    if (belongsToGroup(placement) && sharesNormals(placement)) neighbors.push(preparePlacement(placement, true));
+                }
+            }
+            for (const border of scene.normalBorders ?? []) {
+                for (const placement of border.locations) neighbors.push(preparePlacement(placement, true, border));
+            }
+            mergeSceneNormals(neighbors);
+        }
+    }
+
+    function* sceneModels() {
+        for (const [index, placement] of locations.entries()) {
+            if (onlyPlacement !== null ? index !== onlyPlacement : !belongsToGroup(placement)) continue;
+            const model = sharedPlacements.get(index) ?? preparePlacement(placement);
+            yield {...model, index, placement, doubleSided: placement[3] >= 12 && placement[3] <= 21};
+        }
+    }
+
+    const simplified = new Map();
+    function addSceneModel(model, index, {vertices, translucentVertices, animatedLocations, translucentLocations, sceneryRanges}, far = false) {
+        const {parts, type, animated, doubleSided} = model;
+        const opaqueStart = vertices.length;
+        const translucentStart = translucentVertices.length;
+        const translucentFaces = [];
+        for (const { mesh, restMesh, points, restPoints, mirrored, lights, contouredY, hidden } of parts) {
+            // TSPS ModelData.mirror swaps the first and third face indices after reflecting Z.
+            const vertexOrder = mirrored ? [2, 1, 0] : [0, 1, 2];
+            for (let i = 0; i < mesh.faces.length; i += 4) {
+                if (mesh.hiddenFaces?.[i / 4] || hidden?.has(i / 4)) continue;
+                const priority = mesh.facePriorities?.[i / 4] ?? 0;
+                const opacity = mesh.faceOpacities?.[i / 4] ?? 255;
+                const a = mesh.faces[i] * 3, b = mesh.faces[i + 1] * 3, c = mesh.faces[i + 2] * 3;
+                const color = mesh.faces[i + 3];
+                const packed = mesh.posedColors ? mesh.posedColors[i / 4] & 0xffff : type.recolor[color] ?? color;
+                // Cache alpha 254 is TSPS render type 3 for untextured faces.
+                const constantShade = color === 128 && restMesh.faceOpacities?.[i / 4] === 2;
+                const material = mesh.materials[i / 4];
+                const textureId = material && (type.retexture[material[0]] ?? material[0]);
+                const translucent = opacity < 255 || (transparentTextures
+                    ? transparentTextures.has(textureId) : animated && mesh.hasFaceSkins);
+                const faceVertices = translucent ? [] : vertices;
+                const layer = layers.get(textureId) ?? -1;
+                const face = [a, b, c];
+                const uvOffset = i / 4 * 6;
+                const modelUvs = layer >= 0 && Number.isFinite(mesh.posedUvs?.[uvOffset]) ? mesh.posedUvs : undefined;
+                const uvs = modelUvs ? undefined : layer < 0 ? [[0, 0], [0, 0], [0, 0]] :
+                    textureCoordinates(restPoints, face, material.slice(1), mirrored);
+                const faceStart = faceVertices.length;
+                for (let corner = 0; corner < 3; corner++) {
+                    const vertex = vertexOrder[corner];
+                    const index = face[vertex];
+                    const light = lights.light(i / 4, index / 3);
+                    const textureShade = clampModelLight(light) / 128;
+                    const litHsl = adjustHslLight(packed, light);
+                    // A negative red component marks packed HSL in the existing colour slot.
+                    const shade = layer < 0 ? [-1 - (constantShade ? 128 : litHsl), 0, 0]
+                        : [textureShade, textureShade, textureShade];
+                    const packedLayer = layer + (transparentTextures ? compressPriority(priority) : priority & 7) / 8 + (255 - opacity) / 2048;
+                    const u = modelUvs ? modelUvs[uvOffset + corner * 2] : uvs[vertex][0];
+                    const v = modelUvs ? modelUvs[uvOffset + corner * 2 + 1] : uvs[vertex][1];
+                    faceVertices.push(points[index], contouredY?.[index / 3] ?? points[index + 1],
+                        points[index + 2], ...shade, u, v, packedLayer);
+                }
+                if (doubleSided) {
+                    for (const offset of [18, 9, 0]) {
+                        const start = faceStart + offset;
+                        faceVertices.push(...faceVertices.slice(start, start + 9));
+                    }
+                }
+                if (translucent) translucentFaces.push({ priority, vertices: faceVertices });
+            }
+        }
+        translucentFaces.sort((a, b) => a.priority - b.priority);
+        for (const face of translucentFaces) translucentVertices.push(...face.vertices);
+        if (far) return;
+        const count = translucentVertices.length - translucentStart;
+        const detail = onlyPlacement === null && !animated
+            ? appendFarSceneModels?.(model, addSceneModel, simplified) : undefined;
+        if (onlyPlacement === null && vertices.length > opaqueStart) {
+            sceneryRanges.push({start: opaqueStart, count: vertices.length - opaqueStart,
+                chunk: detail?.chunk, farVertices: detail?.vertices});
+        }
+        if (onlyPlacement === null && locGroup !== "door" && animated && (vertices.length > opaqueStart || count)) {
+            animatedLocations.push({ index, opaqueStart, opaqueCount: vertices.length - opaqueStart,
+                translucentStart, translucentCount: count });
+        }
+        if (count) {
+            const center = [0, 0, 0];
+            for (let i = translucentStart; i < translucentVertices.length; i += 9) {
+                for (let axis = 0; axis < 3; axis++) center[axis] += translucentVertices[i + axis];
+            }
+            translucentLocations.push({start: translucentStart, count, center: center.map(sum => sum * 9 / count),
+                chunk: detail?.chunk, farVertices: detail?.translucentVertices});
+        }
+    }
+    if (packByChunk) {
+        yield* packByChunk(buffer, sceneModels(), addSceneModel);
+    } else {
+        const output = {vertices, translucentVertices, animatedLocations, translucentLocations, sceneryRanges};
+        if (addSceneModels) yield* addSceneModels(sceneModels(), addSceneModel, output);
+        else for (const model of sceneModels()) addSceneModel(model, model.index, output);
+    }
+    const {geometry, opaqueEnd, bounds} = buffer.packScenery(
+        vertices, translucentVertices, animatedLocations, translucentLocations, sceneryRanges);
+    return {geometry, opaqueEnd, bounds, drawRanges, terrainEnd, staticLocRanges, animatedLocations,
+        sceneryRanges: sceneryRanges.map(command => buffer.createDrawRange(command, geometry)),
+        translucentLocations: translucentLocations.map(command => buffer.createDrawRange(command, geometry, opaqueEnd)),
+    };
 }
 
 // A rigid model has the same local vertices and lighting at each placement.

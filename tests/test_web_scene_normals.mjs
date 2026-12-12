@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { collectBorderScenery } from "../web/rs/scene/SceneNormals.js";
-import { makeGeometry } from "../web/scene_geometry.js";
+import { makeGeometry } from "../web/render/loader/SdMapDataLoader.js";
 import { sceneryModelLights } from "../web/rs/model/SceneryLighting.js";
 
 function geometry(first, second, { shared, secondLevel = 0, width = 1, height = () => 0 }) {

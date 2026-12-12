@@ -145,8 +145,9 @@ export class SceneBuffer {
         const opaque = Float32Array.from(vertices);
         const alpha = Float32Array.from(translucentVertices);
         let byteLength = opaque.byteLength + alpha.byteLength;
-        for (const ranges of [sceneryRanges, translucentLocations]) {
-            for (const range of ranges) {
+        for (const [commands, geometry] of [[sceneryRanges, opaque], [translucentLocations, alpha]]) {
+            for (const range of commands) {
+                range.bounds = geometryBounds(geometry.subarray(range.start, range.start + range.count));
                 if (!range.farVertices) continue;
                 range.farVertices = Float32Array.from(range.farVertices);
                 byteLength += range.farVertices.byteLength;
@@ -203,17 +204,16 @@ export class SceneBuffer {
             opaqueStart += fragment.opaque.length;
             alphaStart += fragment.alpha.length;
         }
-        for (const range of sceneryRanges) {
-            range.bounds = geometryBounds(geometry.subarray(range.start, range.start + range.count));
-        }
-        for (const range of translucentLocations) {
-            const start = opaqueEnd + range.start;
-            range.bounds = geometryBounds(geometry.subarray(start, start + range.count));
-        }
         const farStart = opaqueEnd + alphaLength;
         const alphaStartFar = this.appendFarScenery(geometry, sceneryRanges, farStart, 0);
         this.appendFarScenery(geometry, translucentLocations, alphaStartFar, opaqueEnd);
         return {geometry, opaqueEnd, bounds, sceneryRanges};
+    }
+
+    createDrawRange(command, geometry, base = 0) {
+        const start = base + command.start;
+        const bounds = command.bounds ?? geometryBounds(geometry.subarray(start, start + command.count));
+        return {...command, bounds};
     }
 
     // Rebase directly into the final upload. Alpha starts are relative to opaqueEnd.
