@@ -57,11 +57,11 @@ def setup_logging():
 # ---------------------------------------------------------------------------
 # Offline Mode — local game server, no Jagex connection
 # ---------------------------------------------------------------------------
-_PLUGIN_HUB_JAR_NAME = "runelite-offline-rev239-pluginhub.jar"
-_PROJECT_DIR = Path(__file__).resolve().parent
+# Path to the built offline shaded JAR
+# Check project-local first, then legacy ~/.runelite-offline/
+
 _JAR_CANDIDATES = [
-    _PROJECT_DIR / _PLUGIN_HUB_JAR_NAME,
-    _PROJECT_DIR / "runelite-offline.jar",
+    Path(__file__).resolve().parent / "runelite-offline.jar",
     RUNELITE_HOME / "runelite-offline.jar",
 ]
 OFFLINE_JAR = next((p for p in _JAR_CANDIDATES if p.exists()),
@@ -115,11 +115,10 @@ def _launch_runelite_offline(jav_config_url: str):
     # -ea is required for --developer-mode (RuneLite asserts assertions are on).
     # --developer-mode enables loadSideLoadPlugins() which scans
     #   ~/.runelite-offline/sideloaded-plugins/ for plugin JARs.
-    # The legacy JAR points Plugin Hub at the local game server.
-    client_args = ["--developer-mode", "--disable-telemetry"]
-    if OFFLINE_JAR.name != _PLUGIN_HUB_JAR_NAME:
-        client_args.append("--safe-mode")
-
+    # --safe-mode stays: it blocks ExternalPluginManager's network manifest
+    #   fetch and cache updates, but does NOT block the sideload path
+    #   (gated by developerMode only). loadInSafeMode defaults to true in
+    #   @PluginDescriptor, so sideloaded plugins pass through.
     args = [
         str(java_exe),
         "-Xmx768m",
@@ -130,13 +129,15 @@ def _launch_runelite_offline(jav_config_url: str):
         "--add-opens=java.base/java.io=ALL-UNNAMED",
         "-jar", str(OFFLINE_JAR),
         f"--jav_config={jav_config_url}",
-        *client_args,
+        "--safe-mode",
+        "--developer-mode",
+        "--disable-telemetry",
     ]
 
     logger.info(f"Launching offline RuneLite: {OFFLINE_JAR}")
     logger.info(f"  Java: {java_exe}")
     logger.info(f"  --jav_config={jav_config_url}")
-    logger.info("  %s", " ".join(client_args))
+    logger.info(f"  --safe-mode --developer-mode --disable-telemetry")
     try:
         proc = subprocess.Popen(
             args,
