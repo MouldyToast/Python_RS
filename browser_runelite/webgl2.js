@@ -332,6 +332,7 @@ export function createWebGL2(host, uiDiff) {
         culledDrawCalls = 0;
         let blending = false;
         let currentVao;
+        let currentBaseX, currentBaseZ;
         for (let i = 0; i < data.length; i += 6) {
             const id = data[i];
             const alpha = data[i + 1] !== 0;
@@ -360,7 +361,11 @@ export function createWebGL2(host, uiDiff) {
                 gl.bindVertexArray(part.vao);
                 currentVao = part.vao;
             }
-            gl.uniform3i(worldUniforms.base, baseX, 0, baseZ);
+            if (baseX !== currentBaseX || baseZ !== currentBaseZ) {
+                gl.uniform3i(worldUniforms.base, baseX, 0, baseZ);
+                currentBaseX = baseX;
+                currentBaseZ = baseZ;
+            }
             gl.drawArrays(gl.TRIANGLES, data[i + 4], data[i + 5]);
             worldDrawCalls++;
         }

@@ -7,12 +7,10 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.IntBuffer;
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import net.runelite.api.BufferProvider;
@@ -39,6 +37,8 @@ public final class BrowserScene implements DrawCallbacks {
     private static final int DYNAMIC = -1;
     private static final int TEXTURE_LIMIT = 256;
     private static final int DRAW_DISTANCE = 30;
+    private static final int DEFAULT_FPS = 120;
+    private static final Comparator<AlphaDraw> BACK_TO_FRONT = Comparator.comparingDouble(draw -> -draw.distance);
     private static final int ZONE_BUILDS_PER_FRAME = 12;
     private static final long ZONE_BUILD_BUDGET_NS = 4_000_000L;
 
@@ -50,7 +50,8 @@ public final class BrowserScene implements DrawCallbacks {
     private Map<Integer, Zone> zones = new HashMap<>();
     private final Set<Integer> uploadedZones = new HashSet<>();
     private final Set<Integer> invalidatedZones = new HashSet<>();
-    private final List<AlphaDraw> alphaDraws = new ArrayList<>();
+    private AlphaDraw[] alphaDraws = new AlphaDraw[128];
+    private int alphaDrawCount;
     private final int[] frameInfo = new int[14];
     private final float[] view = new float[20];
     private final double[] clipPlanes = new double[16];
@@ -94,9 +95,15 @@ public final class BrowserScene implements DrawCallbacks {
             }
             renderer.client.setDrawCallbacks(renderer);
             renderer.client.setGpuFlags(GPU | ZBUF);
+            renderer.setFrameRate(Integer.getInteger("pythonrs.browser.fps", DEFAULT_FPS));
             renderer.client.resizeCanvas();
             return true;
         });
+    }
+
+    private void setFrameRate(int fps) {
+        client.setUnlockedFpsTarget(fps);
+        client.setUnlockedFps(fps != 50);
     }
 
     private static String shader(String name) throws IOException {
@@ -353,8 +360,8 @@ public final class BrowserScene implements DrawCallbacks {
         int baseZ = zoneBase(z);
         for (Zone.AlphaModel model : zone.alphaModels) {
             if (model.level != plane || (plane > level && hiddenRoofs.contains((int) model.rid))) continue;
-            alphaDraws.add(new AlphaDraw(zoneId(x, z), baseX, baseZ, model.startpos, model.endpos,
-                distance(baseX + model.x, model.y, baseZ + model.z)));
+            queueAlpha(zoneId(x, z), baseX, baseZ, model.startpos, model.endpos,
+                distance(baseX + model.x, model.y, baseZ + model.z));
         }
     }
 
@@ -412,7 +419,7 @@ public final class BrowserScene implements DrawCallbacks {
             int next = run + stride;
             while (next < end && (packed[next + 3] >>> 24 != 0) == alpha) next += stride;
             if (alpha) {
-                alphaDraws.add(new AlphaDraw(DYNAMIC, 0, 0, run, next, distance));
+                queueAlpha(DYNAMIC, 0, 0, run, next, distance);
             } else {
                 command(DYNAMIC, false, 0, 0, run / MODEL_WORDS, (next - run) / MODEL_WORDS);
             }
@@ -463,6 +470,36 @@ public final class BrowserScene implements DrawCallbacks {
         float dy = y - cameraY;
         float dz = z - cameraZ;
         return dx * dx + dy * dy + dz * dz;
+    }
+
+    private void queueAlpha(int id, int x, int z, int start, int end, float distance) {
+        if (alphaDrawCount == alphaDraws.length) {
+            alphaDraws = Arrays.copyOf(alphaDraws, alphaDraws.length * 2);
+        }
+        AlphaDraw draw = alphaDraws[alphaDrawCount];
+        if (draw == null) {
+            draw = new AlphaDraw();
+            alphaDraws[alphaDrawCount] = draw;
+        }
+        alphaDrawCount++;
+        draw.id = id;
+        draw.x = x;
+        draw.z = z;
+        draw.start = start;
+        draw.end = end;
+        draw.distance = distance;
+    }
+
+    private void appendAlphaCommands() {
+        Arrays.sort(alphaDraws, 0, alphaDrawCount, BACK_TO_FRONT);
+        for (int i = 0; i < alphaDrawCount; i++) {
+            AlphaDraw alpha = alphaDraws[i];
+            if (alpha.id == DYNAMIC) {
+                command(DYNAMIC, true, 0, 0, alpha.start / MODEL_WORDS, (alpha.end - alpha.start) / MODEL_WORDS);
+            } else {
+                zoneCommand(alpha.id, true, alpha.x, alpha.z, alpha.start, alpha.end);
+            }
+        }
     }
 
     private void zoneCommand(int id, boolean alpha, int x, int z, int start, int end) {
@@ -537,14 +574,7 @@ public final class BrowserScene implements DrawCallbacks {
             if (hasView) uploadTextures();
 
             long alphaStart = timings == null ? 0 : System.nanoTime();
-            alphaDraws.sort(Comparator.comparingDouble(draw -> -draw.distance));
-            for (AlphaDraw alpha : alphaDraws) {
-                if (alpha.id == DYNAMIC) {
-                    command(DYNAMIC, true, 0, 0, alpha.start / MODEL_WORDS, (alpha.end - alpha.start) / MODEL_WORDS);
-                } else {
-                    zoneCommand(alpha.id, true, alpha.x, alpha.z, alpha.start, alpha.end);
-                }
-            }
+            appendAlphaCommands();
             if (timings != null) timings.alphaCommands += System.nanoTime() - alphaStart;
 
             Point position = canvas.getLocationOnScreen();
@@ -570,6 +600,7 @@ public final class BrowserScene implements DrawCallbacks {
             if (shown) {
                 drawManager.processDrawComplete(() -> null);
             } else {
+                setFrameRate(50);
                 client.setGpuFlags(0);
                 client.setDrawCallbacks(null);
                 client.resizeCanvas();
@@ -578,7 +609,7 @@ public final class BrowserScene implements DrawCallbacks {
             hasView = false;
             commands.clear();
             models.clear();
-            alphaDraws.clear();
+            alphaDrawCount = 0;
             if (timings != null) timings.clear();
         }
     }
@@ -611,20 +642,11 @@ public final class BrowserScene implements DrawCallbacks {
     }
 
     private static final class AlphaDraw {
-        final int id;
-        final int x;
-        final int z;
-        final int start;
-        final int end;
-        final float distance;
-
-        AlphaDraw(int id, int x, int z, int start, int end, float distance) {
-            this.id = id;
-            this.x = x;
-            this.z = z;
-            this.start = start;
-            this.end = end;
-            this.distance = distance;
-        }
+        int id;
+        int x;
+        int z;
+        int start;
+        int end;
+        float distance;
     }
 }

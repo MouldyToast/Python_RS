@@ -38,6 +38,7 @@ async function start() {
         ? (await import("/profile.js")).createProfile()
         : null;
     const webgl = query.get("renderer") === "webgl2";
+    const fps = query.get("fps");
     let renderNatives;
     const display = document.getElementById("display");
     if (webgl) {
@@ -81,6 +82,7 @@ async function start() {
             "jdk.net.usePlainSocketImpl=true",
             "pythonrs.browser.origin=" + location.origin,
             "runelite.pluginhub.version=1.12.32",
+            ...(webgl && fps !== null && /^\d{1,3}$/.test(fps) ? ["pythonrs.browser.fps=" + Number(fps)] : []),
         ],
         natives: {
             ...profile?.natives,

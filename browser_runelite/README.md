@@ -35,6 +35,8 @@ The page shows the current startup stage and elapsed time. If it stays black, no
 2. Open [the WebGL2 launcher](http://127.0.0.1:43600/?renderer=webgl2) in Chrome or Edge. The title screen uses the usual RuneLite display. The page reports when WebGL2 takes over after login.
 3. At Lumbridge, rotate the camera, watch an NPC animate, click to walk, and open a right-click menu. In DevTools, run `runeLiteRenderer.report()` for the rendered frame and asset counts or any fallback error.
 
+WebGL2 uses RuneLite's unlocked render clock with a 120 FPS target by default. Add `&fps=144` to set a different target, `&fps=0` to remove the client-side limit, or `&fps=50` to use the original clock. The game update interval stays at 20 ms. Browser and display refresh can limit how many rendered frames are visible.
+
 Use [WebGL2 with profiling](http://127.0.0.1:43600/?renderer=webgl2&profile=1) for a comparison against the software baseline. Each browser runs its own RuneLite and GPU context. The game connection carries the same JS5 and game traffic in both modes.
 
 ## Build with an OpenRS2 ZIP
@@ -78,6 +80,8 @@ With `?renderer=webgl2&profile=1`, the report also includes `assetFrames` and `a
 | `sceneToPresentMs` | Elapsed time from the first scene callback to frame submission. It overlaps the individual measurements above. |
 
 WebGL timings are CPU-side wall times. GPU completion and time spent posing models before the scene callbacks require separate measurements.
+
+The scene renderer reuses its translucent draw records across frames and keeps the existing back-to-front ordering, including the original order of equal-distance draws.
 
 The browser skips packing a posed model when its bounds fall entirely outside one of the four screen edges. Models that reach the viewport use the same geometry, draw order, and RuneLite UV calculations. Opaque models go straight into an opaque draw range. Texture preparation writes packed RGBA directly for 64- and 128-pixel textures, preserving the existing nearest-neighbour expansion and transparency.
 
