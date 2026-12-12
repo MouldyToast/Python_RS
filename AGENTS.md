@@ -1,11 +1,11 @@
 # Python_RS agent instructions
 
-## WebGL implementation
+## Browser renderer implementation
 
-Use the active revision and cache in `web/game-cache.json`. For WebGL client work, use
-https://github.com/RSPSApp/tsps at commit
-50f1ef12fb128611b8d75fec26337095021cef22 as the code and logic reference.
-TSPS `client/` corresponds to Python_RS `web/`.
+Use revision 243 and OpenRS2 cache 2796 as configured in `web/game-cache.json`.
+Use the latest `main` from https://github.com/RSPSApp/tsps as the code and logic
+reference. Record the TSPS commit used for each change. TSPS `client/`
+corresponds to Python_RS `web/`.
 
 Trace the actual TSPS caller and callee before changing behavior. Follow its
 module paths, filenames, symbols, ownership and execution order. Where Python_RS
@@ -41,7 +41,7 @@ Use the active cache for the packed records and assets consumed at runtime.
 Verify raw bytes, opcodes, or asset data when changing a decoder or
 when the decoded dump leaves the behavior unclear.
 
-Trace the corresponding path in pinned TSPS, from the caller that
+Trace the corresponding path in TSPS, from the caller that
 triggers the feature through the module that owns it to the consumer
 that renders it, plays it, or updates state. Follow TSPS module paths,
 filenames, symbols, ownership, and execution order. Use the

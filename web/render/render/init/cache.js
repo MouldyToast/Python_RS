@@ -1,18 +1,20 @@
 import { createPlayerPoseTexture } from "../../player/PlayerPoseTexture.js";
 import { actorGeometry } from "../../../scene_geometry.js";
 import { initTextures } from "../textures/setup.js";
+import { initCore } from "./core.js";
 import { makeProgram } from "./shaders.js";
 
 function createSceneResources(renderer, assets) {
     const gl = renderer.canvas.getContext("webgl2", { antialias: true });
     if (!gl) throw new Error("WebGL 2 is unavailable.");
+    const drawBackend = initCore(gl);
     const program = makeProgram(gl);
     const avatar = actorGeometry(assets.avatar);
     const avatarBuffer = gl.createBuffer();
     const textures = initTextures(gl, assets.textureIds, assets.textureSize);
     gl.useProgram(program);
     const poseTexture = createPlayerPoseTexture(gl, gl.getUniformLocation(program, "playerPoseTexture"));
-    return { gl, program, avatar, avatarBuffer, poseTexture, ...textures };
+    return { gl, program, avatar, avatarBuffer, poseTexture, drawBackend, ...textures };
 }
 
 export function initCache(renderer) {

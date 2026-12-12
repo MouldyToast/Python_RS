@@ -6,6 +6,7 @@ import { buildNpcModelHighlightTriangles } from "./render/render/interact/highli
 import { OsrsClient } from "./game/OsrsClient.js";
 import { loadInstanceScene, scheduleInstanceLocUpdate, clearInstance } from "./render/render/instance.js";
 import { appendNpcOverlays, appendPlayerPrayer, checkFrameInteractions, maskWorldImage } from "./render/render/frame/render.js";
+import { renderGeometryPass } from "./render/render/frame/render2.js";
 import { NpcInstanceFlushController } from "./game/npc/NpcInstanceFlushController.js";
 import { usesNpcPriorityPass, getNpcPriorityGeometry, getPainterIndices, drawNpcPriorityPass } from "./render/npc/NpcPriorityPass.js";
 import { isMapWithinRenderDistance } from "./render/render/draw2.js";
@@ -207,7 +208,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
     const textureScrolls = new Float32Array(512);
     let textureScrollsDirty = false;
     const { manifest: clientManifest, seqTypeLoader, cacheAnimationLoaders } = renderer.osrsClient;
-    const { gl, avatar, avatarBuffer, program, poseTexture, textureIdIndexMap, texture, repeatSampler, foliageSampler } =
+    const { gl, avatar, avatarBuffer, program, poseTexture, drawBackend, textureIdIndexMap, texture, repeatSampler, foliageSampler } =
         takeSceneResources(renderer, assets);
     const combatOverlay = renderer.startupOverlay ??
         createOverlay(gl, signal, scheduleDraw, renderer.osrsClient.getSpriteCache(clientManifest), renderer.overlayDefinitions);
@@ -1063,9 +1064,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             gl.uniform3f(offsetUniform, offsetX, 0, offsetZ);
             gl.bindVertexArray(layouts.get(square.terrainBuffer));
             if (square.indexCount) gl.drawElements(gl.TRIANGLES, square.indexCount, gl.UNSIGNED_INT, 0);
-            for (const [start, count] of square.opaqueRanges) {
-                if (count) drawBuffer(square.buffer, count, start);
-            }
+            renderGeometryPass(gl, drawBackend, layouts.get(square.buffer), square.opaqueRanges);
             if (square.doors?.buffer && square.doors.opaqueEnd) drawBuffer(square.doors.buffer, square.doors.opaqueEnd, 0);
             addLocAlphaDraws(square, offsetX, offsetZ, translucentDraws);
             if (square.doors?.buffer) addLocAlphaDraws(square.doors, offsetX, offsetZ, translucentDraws);

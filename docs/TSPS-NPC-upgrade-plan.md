@@ -1,6 +1,22 @@
 # Revision 243 WebGL actor upgrade plan
 
-Use revision **243** and cache **2777**. Follow the caller, callee and execution order in pinned TSPS. Its `client/` paths correspond to Python_RS `web/` paths. [Pinned TSPS source](https://github.com/RSPSApp/tsps/tree/50f1ef12fb128611b8d75fec26337095021cef22)
+Use revision **243** and cache **2796**. Follow the caller, callee and execution
+order on the latest TSPS `main` and record the commit used. Its `client/` paths
+correspond to Python_RS `web/`. The cache 2777 results below record earlier
+verification runs. [TSPS main](https://github.com/RSPSApp/tsps/tree/main)
+
+## Renderer backend
+
+TSPS `b144452e` prefers WebGPU after an adapter probe and falls back to WebGL.
+Python_RS uses WebGL2. The WebGL path batches compatible opaque scenery ranges
+through `DrawBackend`, which the renderer initialises from its core module.
+Safari and browsers without the extension submit the same ranges as single
+draws. Python_RS uses non-indexed scenery vertices for this pass.
+[TSPS initialisation](https://github.com/RSPSApp/tsps/blob/b144452e160ff2b5dd4c47161abbd3be2f096a87/client/render/render/init/core.ts#L234-L246) ·
+[TSPS draw backend](https://github.com/RSPSApp/tsps/blob/b144452e160ff2b5dd4c47161abbd3be2f096a87/client/render/DrawBackend.ts)
+
+- [ ] Port `GameRenderers` and the WebGPU world backend across the shared map worker and frame submission paths. Verify backend selection and WebGL fallback.
+- [ ] Port WebGPU NPC label posing and worker fallback through the corresponding actor modules. Measure matched Lumbridge frames with cache 2796.
 
 ## NPC updates and combat overlays
 
