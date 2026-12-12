@@ -20,7 +20,7 @@ While typing, the Hub waits for a short pause and searches its keyword index awa
 
 ### GPU (experimental)
 
-Install **GPU (experimental)** from Plugin Hub, then use its switch in the installed Plugins list. Its browser adapter uses WebGL2 and supports draw distance and fog depth. WebGL2 takes over when the game world opens. Turning the plugin off restores software rendering. The adapter targets the signed GPU (experimental) release in the revision 239 catalog. Desktop OpenGL options are outside the browser adapter.
+Install **GPU (experimental)** from Plugin Hub, then use its switch in the installed Plugins list. Its browser adapter uses WebGL2 and supports draw distance and fog depth. WebGL2 takes over when the game world opens. On the normal launcher URL, turning the plugin off restores software rendering. The `?renderer=webgl2` URL keeps WebGL2 active and uses the browser renderer's default settings when the plugin is off. The adapter targets the signed GPU (experimental) release in the revision 239 catalog. Desktop OpenGL options are outside the browser adapter.
 
 Rerun `setup_browser_runelite.py` to build the adapter into the browser bootstrap.
 

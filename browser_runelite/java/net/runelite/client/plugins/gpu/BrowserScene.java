@@ -43,6 +43,8 @@ public final class BrowserScene implements DrawCallbacks {
     private static final int ZONE_UPLOADS_PER_FRAME = 12;
 
     private static BrowserScene renderer;
+    private static boolean rendererRequestedByUrl;
+    private static boolean pluginEnabled;
 
     private final Client client;
     private final ClientThread clientThread;
@@ -84,10 +86,17 @@ public final class BrowserScene implements DrawCallbacks {
     }
 
     public static synchronized void start() throws IOException {
-        if (renderer == null) enable(null);
+        rendererRequestedByUrl = true;
+        // A plugin enabled during RuneLite startup already queued WebGL2 with its settings.
+        if (!pluginEnabled) activate(null);
     }
 
     public static synchronized boolean enable(BrowserGpuConfig config) throws IOException {
+        pluginEnabled = activate(config);
+        return pluginEnabled;
+    }
+
+    private static boolean activate(BrowserGpuConfig config) throws IOException {
         if (renderer == null) {
             Injector injector = RuneLite.getInjector();
             if (injector == null || !configure(shader("vert"), shader("frag"), shader("hsl_to_rgb"))) return false;
@@ -106,7 +115,14 @@ public final class BrowserScene implements DrawCallbacks {
     }
 
     public static synchronized void disable() {
-        if (renderer != null) renderer.queueRendererChange(false);
+        pluginEnabled = false;
+        if (renderer == null) return;
+        if (rendererRequestedByUrl && resume()) {
+            updateConfig(null);
+            renderer.queueRendererChange(true);
+        } else {
+            renderer.queueRendererChange(false);
+        }
     }
 
     private void queueRendererChange(boolean enabled) {
