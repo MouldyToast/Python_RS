@@ -1001,8 +1001,9 @@ export function* addSceneModels(sceneModels, addSceneModel, output, chunkLocal =
  * Like TSPS, pack in 8x8 chunks after scene models have their final lighting.
  * One square keeps only the fragments from its latest loc-only build.
  */
-export function* addSceneModelsByChunk(hashBuffer, sceneBuffer, sceneModels, addSceneModel, layers, cache, squareId, signal, minimizeDrawCalls, buildModels = addSceneModels, roofCutawayGeometry, allPlanes) {
-    const textureSlots = JSON.stringify([!!minimizeDrawCalls, !!roofCutawayGeometry, !!allPlanes, [...layers]]);
+export function* addSceneModelsByChunk(hashBuffer, sceneBuffer, sceneModels, addSceneModel, layers, cache, squareId, signal, minimizeDrawCalls, buildModels = addSceneModels, roofCutawayGeometry, allPlanes, transparentTextures) {
+    const textureSlots = JSON.stringify([!!minimizeDrawCalls, !!roofCutawayGeometry, !!allPlanes,
+        Array.from(layers, ([id, slot]) => [id, slot, transparentTextures?.has(id)])]);
     const byChunk = new Map();
     for (const model of sceneModels) {
         const key = (Math.floor(model.sceneX / 1024) + 16) * 64 + Math.floor(model.sceneZ / 1024) + 16;
@@ -1117,11 +1118,11 @@ export class SdMapDataLoader {
     sceneChunkCache = new SceneChunkCache();
     modelHashBuf = new ModelHashBuffer();
 
-    buildGeometry(input, signal) {
-        return finishBuild(this.buildGeometrySteps(input, signal));
+    buildGeometry(input, signal, transparentTextures) {
+        return finishBuild(this.buildGeometrySteps(input, signal, transparentTextures));
     }
 
-    *buildGeometrySteps({scene, level, layers, heights, scrollingLayers, locUpdate, instance, minimizeDrawCalls, allPlanes, roofCutawayGeometry}, signal) {
+    *buildGeometrySteps({scene, level, layers, heights, scrollingLayers, locUpdate, instance, minimizeDrawCalls, allPlanes, roofCutawayGeometry}, signal, transparentTextures) {
         const [x, z] = scene.square.map(value => value * MAP_SQUARE_SIZE);
         const height = (u, v, mapLevel = level) => squareHeight(heights, mapLevel, x + u, z + v, scene);
         const result = buildTileLocData(scene);
@@ -1137,10 +1138,10 @@ export class SdMapDataLoader {
         if (locUpdate !== "door") result.objSurfaceHeights = collectObjSurfaceHeights(scene);
         const packByChunk = !instance && locUpdate !== "door"
             ? (buffer, models, addModel, buildModels) => addSceneModelsByChunk(this.modelHashBuf, buffer, models, addModel, layers,
-                this.sceneChunkCache, getMapSquareId(...scene.square), signal, minimizeDrawCalls, buildModels, roofCutawayGeometry, allPlanes)
+                this.sceneChunkCache, getMapSquareId(...scene.square), signal, minimizeDrawCalls, buildModels, roofCutawayGeometry, allPlanes, transparentTextures)
             : undefined;
         if (locUpdate !== "door") {
-            Object.assign(result, yield* makeGeometrySteps(scene, level, layers, height, null, null, undefined, false,
+            Object.assign(result, yield* makeGeometrySteps(scene, level, layers, height, null, null, transparentTextures, false,
                 {includeTerrain: !locUpdate, locGroup: "loc", allPlanes, packByChunk, addSceneModels, appendFarSceneModels, minimizeDrawCalls, modelHashBuf: this.modelHashBuf, roofCutawayGeometry, instance}));
             result.scrollBounds = scrollingGeometryBounds(result.geometry.subarray(result.terrainEnd), scrollingLayers);
             if (!locUpdate) {
@@ -1151,7 +1152,7 @@ export class SdMapDataLoader {
             }
         }
         if (locUpdate !== "loc") {
-            result.doors = makeGeometry(scene, level, layers, height, null, null, undefined, false,
+            result.doors = makeGeometry(scene, level, layers, height, null, null, transparentTextures, false,
                 {includeTerrain: false, locGroup: "door", allPlanes, addSceneModels, appendFarSceneModels, minimizeDrawCalls, modelHashBuf: this.modelHashBuf, roofCutawayGeometry, instance});
             result.doors.scrollBounds = scrollingGeometryBounds(result.doors.geometry, scrollingLayers);
         }

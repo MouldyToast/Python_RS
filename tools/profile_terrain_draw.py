@@ -153,6 +153,25 @@ def renderer_probe(route):
             {...probeCamera, yaw: probeCamera.yaw + (yawOffset ?? 0)});
         window.fixtureMapFileIndex = renderer.osrsClient.mapFileIndex;
         window.fixtureSquareDrawnAt = (x, z) => !instanceHost.instance && mapManager.isSquareDrawnAt(x, z);
+        window.traceSceneryVisibility = async controls => {
+            const {sceneryRangeVisible, useLodRange} = await import("/render/SceneryVisibility.js");
+            const square = drawnMeshes().get("50,50");
+            if (!square || !drawnSources().has("50,50")) throw Error("The target square must be resident and active");
+            return controls.map(({chunk, vertices, alpha, x, start, end}) => {
+                const groups = alpha ? square.sceneryDrawRangesAlpha : square.sceneryDrawRanges;
+                const range = groups.lod.find(range =>
+                    range.chunk[0] === chunk[0] && range.chunk[1] === chunk[1] &&
+                    range.spans.reduce((sum, span) => sum + (span.lod ?? span).count / 9, 0) === vertices);
+                if (!range) throw Error("Missing TSPS-sized scenery range: " + JSON.stringify({chunk, vertices, alpha}));
+                const tiles = Array.from({length: end - start + 1}, (_, i) => start + i);
+                const eligible = order => order.filter(y => {
+                    const point = {x: x + 0.5, y: y + 0.5};
+                    return useLodRange(range, square, point, 23) &&
+                        sceneryRangeVisible(range, square, point, 25, () => true);
+                });
+                return {towards: eligible(tiles), away: eligible(tiles.reverse())};
+            });
+        };
         window.capturePlayer = key => {
             const base = playerRenderer.resolveRenderableAppearance(local);
             if (base?.appearance !== key) return;
@@ -434,6 +453,19 @@ def capture(cache, output, chromium, smooth_terrain=False):
         assert not any(re.match(r"/scene/\d+/\d+\.json", url) for url in requests)
         assert f"/scene/cache/{CACHE_ID}/5/12850.dat2" in requests
         assert f"/scene/cache/{CACHE_ID}/7/1610.dat2" in requests
+        # Cache 2796 and TSPS 066ce66f. Compare stock range eligibility with a
+        # resident square before camera/frustum and pixel tests. Bush 1124's
+        # transparent texture 8 must have its own bounds alongside wall 1902.
+        controls = [
+            dict(chunk=[24, 0], vertices=1659, alpha=False, x=3227, start=3173, end=3178, expected=[3176]),
+            dict(chunk=[24, 0], vertices=96, alpha=True, x=3230, start=3173, end=3178, expected=[3175, 3176]),
+            dict(chunk=[0, 40], vertices=1179, alpha=False, x=3200, start=3212, end=3218, expected=[3215, 3216]),
+            dict(chunk=[0, 40], vertices=738, alpha=True, x=3200, start=3212, end=3218, expected=[3214, 3215, 3216]),
+        ]
+        traces = page.evaluate("cases => traceSceneryVisibility(cases)", controls)
+        for case, trace in zip(controls, traces, strict=True):
+            assert trace == {"towards": case["expected"], "away": case["expected"][::-1]}, (case, trace)
+        print(json.dumps({"cache": CACHE_ID, "sceneryVisibility": traces}), flush=True)
         # Rune platebody 1127 hides the torso and arms. Fire cape 6570 supplies
         # textured faces. Compare the two appearances at the same draw time.
         from io import BytesIO

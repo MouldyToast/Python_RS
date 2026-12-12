@@ -1,6 +1,6 @@
 import gameCache from "../../game-cache.json" with { type: "json" };
 // Bump the format when the worker's geometry or lighting output changes.
-const TERRAIN_FORMAT = 43; // Shared scenery now carries model-local Y and contour modes.
+const TERRAIN_FORMAT = 44; // Scenery draw tiers use the cache texture opacity flags.
 // Bump when decoded ordinary squares or their worker inputs change.
 const CACHE_FORMAT = 7;
 const MAX_BYTES = 256 * 1024 * 1024;

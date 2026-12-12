@@ -455,7 +455,7 @@ export const renderDataWorker = {
             signal.throwIfAborted();
             const meshMiss = !result;
             result ??= await runWithSparseRetry(workerState,
-                () => new BuildSteps(signal).run(mapDataLoader.buildGeometrySteps(payload, signal)), signal);
+                () => new BuildSteps(signal).run(mapDataLoader.buildGeometrySteps(payload, signal, transparentTextures)), signal);
             if (key && meshMiss && !payload.instance) {
                 chunks = mapDataLoader.sceneChunkCache.geometryView(squareId, result.geometry, result.opaqueEnd);
             }

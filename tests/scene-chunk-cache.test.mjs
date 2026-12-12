@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { sceneryRangeVisible, useLodRange } from "../web/render/SceneryVisibility.js";
 import { SceneBuffer } from "../web/render/buffer/SceneBuffer.js";
 import { makeGeometry, SdMapDataLoader } from "../web/render/loader/SdMapDataLoader.js";
 import { SceneChunkCache } from "../web/render/loader/SceneChunkCache.js";
@@ -47,6 +48,32 @@ test("ordinary loc-only builds keep unchanged chunks and rebase alpha and animat
     const movedTexture = {...changed, layers: new Map([[3, 2]])};
     assertGeometry(movedTexture, loader.buildGeometry(movedTexture));
     assert.equal(pack.mock.callCount(), 7, "a changed texture slot invalidates each chunk");
+});
+
+test("cutout textures keep their own opaque and alpha tier bounds across cached loc builds", () => {
+    const loader = new SdMapDataLoader();
+    const input = buildInput([[1, 1, 1], [2, 1, 0]]);
+    input.scene.types[2] = {...type, retexture: {3: 8}};
+    input.scene.models[2] = model;
+    input.layers.set(8, 2);
+    const transparent = new Set([8]);
+    const map = {x: 3200, z: 3200};
+    const point = {x: 3201.5, y: 3175.5};
+    const drawTier = ({sceneryDrawRanges, sceneryDrawRangesAlpha}) => {
+        const opaque = sceneryDrawRanges.lod;
+        const alpha = sceneryDrawRangesAlpha.lod;
+        assert.equal(opaque.length, 1);
+        assert.equal(alpha.length, 1);
+        assert.equal(useLodRange(opaque[0], map, point, 23), true);
+        assert.equal(useLodRange(alpha[0], map, point, 23), true);
+        assert.equal(sceneryRangeVisible(opaque[0], map, point, 25, () => true), false);
+        assert.equal(sceneryRangeVisible(alpha[0], map, point, 25, () => true), true);
+    };
+    drawTier(loader.buildGeometry(input, undefined, transparent));
+    drawTier(loader.buildGeometry(input, undefined, transparent));
+    const opaqueOnly = loader.buildGeometry(input, undefined, new Set());
+    assert.equal(opaqueOnly.sceneryDrawRangesAlpha.lod.length, 0);
+    assert.equal(sceneryRangeVisible(opaqueOnly.sceneryDrawRanges.lod[0], map, point, 25, () => true), true);
 });
 
 test("model changes invalidate one chunk and instance builds leave the cache untouched", t => {
