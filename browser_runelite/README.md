@@ -16,6 +16,8 @@ Open the Plugins panel and click the plug icon to install from the signed RuneLi
 
 Rerun `setup_browser_runelite.py` after updating to the browser Plugin Hub optimisation. The new bootstrap searches the full verified catalog and builds RuneLite rows as they scroll into view.
 
+While typing, the Hub waits for a short pause and searches its keyword index away from Swing's event thread. Results use RuneLite's fuzzy matching and ranking, and visible rows are reused when they still match.
+
 ### Plugin Hub benchmark
 
 In one fresh Chromium session per build, open Plugin Hub and type `Bank Memory` while the same 1.12.32 catalog loads. The first request for the result's icon marks the first visible result. The test used revision 239 and cache 2615 in both builds.

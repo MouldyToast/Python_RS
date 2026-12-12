@@ -24,7 +24,8 @@ public final class PatchPluginHub implements Opcodes {
     private static final String SEARCH = "Lnet/runelite/client/ui/components/IconTextField;";
     private static final String ROW_ARGS = MANIFEST + "DisplayData;" + MANIFEST + "JarData;"
         + "Ljava/util/Collection;IZ";
-    private static final String VIEW_ARGS = "L" + FACTORY + ";" + JPANEL + JLABEL + SEARCH;
+    private static final String VIEW_FIELDS = JPANEL + JLABEL + SEARCH;
+    private static final String VIEW_ARGS = "L" + FACTORY + ";" + VIEW_FIELDS;
 
     private PatchPluginHub() { }
 
@@ -34,7 +35,7 @@ public final class PatchPluginHub implements Opcodes {
             ClassWriter writer = new ClassWriter(reader, ClassWriter.COMPUTE_MAXS);
             PanelVisitor visitor = new PanelVisitor(writer);
             reader.accept(visitor, 0);
-            if (!visitor.reload || !visitor.filter || !visitor.deactivate) {
+            if (!visitor.reload || !visitor.searchListener || !visitor.deactivate) {
                 throw new IOException("Unsupported bundled RuneLite PluginHubPanel");
             }
             Path destination = Path.of(args[1]).resolve(PANEL + ".class");
@@ -45,7 +46,7 @@ public final class PatchPluginHub implements Opcodes {
 
     private static final class PanelVisitor extends ClassVisitor {
         boolean reload;
-        boolean filter;
+        boolean searchListener;
         boolean deactivate;
 
         PanelVisitor(ClassVisitor writer) {
@@ -77,13 +78,30 @@ public final class PatchPluginHub implements Opcodes {
                 end(method, RETURN);
                 return null;
             }
-            if (name.equals("filter") && descriptor.equals("()V")) {
-                filter = true;
-                method.visitCode();
-                loadView(method);
-                method.visitMethodInsn(INVOKESTATIC, HUB, "filter", "(" + VIEW_ARGS + ")V", false);
-                end(method, RETURN);
-                return null;
+            if (name.equals("<init>")) {
+                return new MethodVisitor(ASM9, method) {
+                    @Override
+                    public void visitMethodInsn(int opcode, String owner, String name, String descriptor, boolean isInterface) {
+                        if (opcode == INVOKEINTERFACE && owner.equals("javax/swing/text/Document")
+                            && name.equals("addDocumentListener")
+                            && descriptor.equals("(Ljavax/swing/event/DocumentListener;)V")) {
+                            // Replace RuneLite's listener, which queues each keystroke behind network work.
+                            searchListener = true;
+                            mv.visitInsn(POP2);
+                        } else {
+                            super.visitMethodInsn(opcode, owner, name, descriptor, isInterface);
+                        }
+                    }
+
+                    @Override
+                    public void visitInsn(int opcode) {
+                        if (opcode == RETURN && searchListener) {
+                            loadViewFields(mv);
+                            mv.visitMethodInsn(INVOKESTATIC, HUB, "bindSearch", "(" + VIEW_FIELDS + ")V", false);
+                        }
+                        super.visitInsn(opcode);
+                    }
+                };
             }
             if (name.equals("onDeactivate") && descriptor.equals("()V")) {
                 deactivate = true;
@@ -118,6 +136,10 @@ public final class PatchPluginHub implements Opcodes {
 
     private static void loadView(MethodVisitor method) {
         method.visitVarInsn(ALOAD, 0);
+        loadViewFields(method);
+    }
+
+    private static void loadViewFields(MethodVisitor method) {
         field(method, "mainPanel", JPANEL);
         field(method, "refreshing", JLABEL);
         field(method, "searchBar", SEARCH);
