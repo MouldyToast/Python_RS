@@ -3,13 +3,12 @@ import { isDoorLocType, isLowDetail } from "./render/loc/SceneLocs.js";
 import { getLocAnimationOverride, locOverridesBySlot } from "./rs/scene/LocOverride.js";
 import { scenerySequence } from "./rs/scene/LocPacketAnimation.js";
 import { compressPriority } from "./render/buffer/VertexBuffer.js";
-import { sceneryModelLights } from "./rs/model/SceneryLighting.js";
+import { LocModelLoader } from "./rs/config/loctype/LocModelLoader.js";
 import { mergeSceneNormals, scenerySharesNormals } from "./rs/scene/SceneNormals.js";
 import { SceneBuffer } from "./render/buffer/SceneBuffer.js";
 import { adjustHslLight, clampModelLight, faceColor } from "./rs/util/ColorUtil.js";
 import { embeddedWallDecorationShift, wallDecorationNudge, wallDecorationOffset } from "./rs/scene/WallDecorationOffset.js";
 
-const DIAGONAL_ROTATION = 46340 / 65536;
 const TEXTURE_SEAM_EDGES = [[1, 0], [2, 1], [0, 2], [0, 1], [1, 2], [2, 0]];
 
 function textureCoordinates(vertices, face, mapping, mirrored) {
@@ -148,6 +147,7 @@ export function* makeGeometrySteps(scene, level, layers, height, onlyPlacement =
         if (shape <= 3) wallDisplacements.set(tile, displacement);
         if (shape === 9 && !diagonalWalls.has(tile)) diagonalWalls.set(tile, { rotation, displacement });
     }
+    const locModelLoader = new LocModelLoader();
     function preparePlacement(placement, shared = false, source = scene) {
         const parts = [];
         const [id, x, z, shape, angle, modelIds, baseId = id, mapLevel = level, seqOverride] = placement;
@@ -175,8 +175,8 @@ export function* makeGeometrySteps(scene, level, layers, height, onlyPlacement =
         // rendered model height is sampled at the center of a larger footprint.
         const mergeYShift = shared ? Math.ceil(128 * (cornerHeight(x, z) + cornerHeight(x + 1, z) +
             cornerHeight(x, z + 1) + cornerHeight(x + 1, z + 1)) / 4) - base * 128 : 0;
-        const [scaleX, scaleY, scaleZ] = type.resize;
-        const [offsetX, offsetY, offsetZ] = type.offset;
+        const origin = [cx - 32, base - 1.5, cz - 32];
+        const scaleY = type.resize[1], offsetY = type.offset[1];
         const contourLimit = vertexGround ? 0 : type.contourLimit ?? 0;
         for (const orientation of sceneryOrientations(shape, angle)) {
             const pose = animationPoses?.get(orientation);
@@ -198,47 +198,8 @@ export function* makeGeometrySteps(scene, level, layers, height, onlyPlacement =
                     posedUvs: pose.faceUvs?.[modelIndex],
                     faceOpacities: { ...restMesh.faceOpacities, ...pose.faceOpacities?.[modelIndex] },
                 } : restMesh;
-                const mirrored = type.mirror || (shape === 2 && orientation >= 4);
-                const placeVertices = (coordinates, prepared = false) => {
-                    const points = [];
-                    for (let i = 0; i < coordinates.length; i += 3) {
-                        let mx = coordinates[i];
-                        const my = coordinates[i + 1];
-                        let mz = coordinates[i + 2];
-                        if (!prepared && mirrored) mz = -mz;
-                        if (!prepared && shape >= 6 && shape <= 8) {
-                            // Diagonal decorations turn and shift before their cardinal rotation.
-                            [mx, mz] = [
-                                Math.floor((mx + mz) * DIAGONAL_ROTATION) + 45,
-                                Math.floor((mz - mx) * DIAGONAL_ROTATION) - 45,
-                            ];
-                        }
-                        switch (prepared && pose.oriented ? 0 : orientation % 4) {
-                            case 1: [mx, mz] = [mz, -mx]; break;
-                            case 2: [mx, mz] = [-mx, -mz]; break;
-                            case 3: [mx, mz] = [-mz, mx]; break;
-                        }
-                        const placedY = prepared ? my : Math.trunc(my * scaleY / 128) + offsetY;
-                        if (!prepared) {
-                            mx = Math.trunc(mx * scaleX / 128) + offsetX;
-                            mz = Math.trunc(mz * scaleZ / 128) + offsetZ;
-                        }
-                        if (shape === 11) {
-                            // Diagonal scenery reuses shape 10 models with an extra eighth turn.
-                            [mx, mz] = [
-                                Math.floor((mx + mz) * DIAGONAL_ROTATION),
-                                Math.floor((mz - mx) * DIAGONAL_ROTATION),
-                            ];
-                        }
-                        points.push(cx + mx / 128 - 32,
-                            base - placedY / 128 - 1.5,
-                            cz + mz / 128 - 32);
-                    }
-                    return points;
-                };
-                const points = pose ? placeVertices(pose.vertices[modelIndex], pose.prepared) : placeVertices(mesh.vertices);
-                const restPoints = pose ? placeVertices(restMesh.vertices) : points;
-                const lighting = sceneryModelLights(restMesh, restPoints, mirrored, type.ambient, type.contrast, shared);
+                const {mirrored, points, restPoints, lighting} = locModelLoader.getSceneModel(
+                    restMesh, type, shape, orientation, origin, shared, pose, modelIndex);
                 const contouredY = !vertexGround && (type.contourGround || contourLimit) ? new Float64Array(points.length / 3) : null;
                 if (contouredY) {
                     for (let i = 0; i < points.length; i += 3) {
@@ -275,7 +236,7 @@ export function* makeGeometrySteps(scene, level, layers, height, onlyPlacement =
         }
         return {
             parts, type, animated, x, z, level: mapLevel, sceneX: cx * 128, sceneZ: cz * 128,
-            origin: [cx - 32, base - 1.5, cz - 32],
+            origin,
             lowDetail: source === scene && isLowDetail(scene.planes[mapLevel], x, z, type, shape),
             floor: shape === 22, corner: shape === 2,
             width: shape === 10 || shape === 11 ? width : 1,

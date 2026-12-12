@@ -259,3 +259,21 @@ test("rigid model signatures are shared across chunks while placement height rem
     assert.deepEqual(updated.geometry, new SdMapDataLoader().buildGeometry(input).geometry);
     assert.equal(pack.mock.callCount(), 3 + 1 + 3);
 });
+
+test("ordinary placements share local lighting before contouring but merged normals stay independent", async () => {
+    const {LocModelLoader} = await import("../web/rs/config/loctype/LocModelLoader.js");
+    const loader = new LocModelLoader();
+    const get = (origin, rotation = 0, shared = false, definition = type) =>
+        loader.getSceneModel(model, definition, 10, rotation, origin, shared);
+    const a = get([0,0,0]), b = get([4,1,8]);
+    assert.equal(a.lighting, b.lighting);
+    assert.notEqual(a.points, b.points);
+    assert.deepEqual(b.points, a.points.map((value, i) => value + [4,1,8][i % 3]));
+    assert.notEqual(get([0,0,0], 1).lighting, a.lighting);
+    assert.notEqual(get([0,0,0], 0, false, {...type, ambient: 12}).lighting, a.lighting);
+    const merged = get([0,0,0], 0, true);
+    assert.notEqual(merged.lighting, a.lighting);
+    assert.notEqual(merged.lighting, get([0,0,0], 0, true).lighting);
+    loader.clearCache();
+    assert.notEqual(get([0,0,0]).lighting, a.lighting);
+});

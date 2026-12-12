@@ -2,6 +2,55 @@ import { copyAnimated, groupLabels } from "../../model/ModelAnimation.js";
 import { animateFrame } from "../../model/seq/FrameInterpolation.js";
 import { Model } from "../../model/Model.js";
 import { ModelData } from "../../model/ModelData.js";
+import { sceneryModelLights } from "../../model/SceneryLighting.js";
+
+const DIAGONAL_ROTATION = 46340 / 65536;
+
+function transformVertices(coordinates, type, shape, orientation, mirrored, prepared, oriented) {
+    const [scaleX, scaleY, scaleZ] = type.resize;
+    const [offsetX, offsetY, offsetZ] = type.offset;
+    const points = [];
+    for (let i = 0; i < coordinates.length; i += 3) {
+        let mx = coordinates[i];
+        const my = coordinates[i + 1];
+        let mz = coordinates[i + 2];
+        if (!prepared && mirrored) mz = -mz;
+        if (!prepared && shape >= 6 && shape <= 8) {
+            // Diagonal decorations turn and shift before their cardinal rotation.
+            [mx, mz] = [
+                Math.floor((mx + mz) * DIAGONAL_ROTATION) + 45,
+                Math.floor((mz - mx) * DIAGONAL_ROTATION) - 45,
+            ];
+        }
+        switch (prepared && oriented ? 0 : orientation % 4) {
+            case 1: [mx, mz] = [mz, -mx]; break;
+            case 2: [mx, mz] = [-mx, -mz]; break;
+            case 3: [mx, mz] = [-mz, mx]; break;
+        }
+        const placedY = prepared ? my : Math.trunc(my * scaleY / 128) + offsetY;
+        if (!prepared) {
+            mx = Math.trunc(mx * scaleX / 128) + offsetX;
+            mz = Math.trunc(mz * scaleZ / 128) + offsetZ;
+        }
+        if (shape === 11) {
+            // Diagonal scenery reuses shape 10 models with an extra eighth turn.
+            [mx, mz] = [
+                Math.floor((mx + mz) * DIAGONAL_ROTATION),
+                Math.floor((mz - mx) * DIAGONAL_ROTATION),
+            ];
+        }
+        points.push(mx / 128, -placedY / 128, mz / 128);
+    }
+    return points;
+}
+
+function placeVertices(local, origin) {
+    const points = [];
+    for (let i = 0; i < local.length; i += 3) {
+        points.push(origin[0] + local[i], origin[1] + local[i + 1], origin[2] + local[i + 2]);
+    }
+    return points;
+}
 
 export class LocModelLoader {
     constructor(modelLoader, animationLoaders = {}) {
@@ -10,6 +59,31 @@ export class LocModelLoader {
         this.entityCache = new Map();
         this.modelCache = new Map();
         this.animationBases = new WeakMap();
+    }
+
+    // Expanded square inputs carry mesh and type objects instead of cache IDs.
+    // Cache the lit rest model before applying position, contours or animation.
+    getSceneModel(mesh, type, shape, orientation, origin, shared, pose, modelIndex) {
+        const mirrored = type.mirror || (shape === 2 && orientation >= 4);
+        const key = (shape << 3) + orientation;
+        let variants;
+        if (!shared) {
+            let types = this.entityCache.get(mesh);
+            if (!types) this.entityCache.set(mesh, types = new Map());
+            variants = types.get(type);
+            if (!variants) types.set(type, variants = new Map());
+        }
+        let model = variants?.get(key);
+        if (!model) {
+            const local = transformVertices(mesh.vertices, type, shape, orientation, mirrored);
+            const lighting = sceneryModelLights(mesh, local, mirrored, type.ambient, type.contrast, shared);
+            model = {local, lighting};
+            variants?.set(key, model);
+        }
+        const restPoints = placeVertices(model.local, origin);
+        const points = pose ? placeVertices(transformVertices(pose.vertices[modelIndex], type, shape,
+            orientation, mirrored, pose.prepared, pose.oriented), origin) : restPoints;
+        return {points, restPoints, mirrored, lighting: model.lighting};
     }
 
     async getLocModelData(locType, type, rotation, retainParts = false) {
