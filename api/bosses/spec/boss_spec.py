@@ -86,3 +86,4 @@ class BossSpec:
     abilities: Mapping[str, "Effect"]
     phases: Mapping[str, PhaseSpec]
     triggers: SequenceT[TriggerSpec]
+    instance_driven: bool = False

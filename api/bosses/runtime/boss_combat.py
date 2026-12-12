@@ -53,8 +53,8 @@ from api.bosses.runtime.encounter_registry import encounter_registry
 from api.bosses.spec.boss_spec import BossSpec
 from api.bosses.spec.effect import (
     Anim, Choose, Debris, Freeze, Hit, MapSpotanim, OnEach, Parallel,
-    Poison, Projectile, Repeat, Scripted, Sequence, Sound, Spotanim, StatDrain,
-    Summon, Transmog, Whenever,
+    Poison, Projectile, Repeat, Run, Scripted, Sequence, Sound, Spotanim, StatDrain,
+    Summon, Transmog, Wait, Whenever,
 )
 
 logger = logging.getLogger("rsprox.bosses")
@@ -188,6 +188,8 @@ def _prescan_stubs(spec, source):
         if isinstance(effect, (Sequence, Parallel)):
             for e in effect.effects:
                 scan(e)
+            return
+        if spec.instance_driven and isinstance(effect, (Run, Wait)):
             return
         if not isinstance(effect, _CORE_EFFECTS):
             from api.bosses.spec.effect import Delay, _NoOp
@@ -340,6 +342,9 @@ def npc_swing_spec(equipment, session, st, npc, defs, tick, entry):
     machinery upstream is untouched (one data source, two behavior
     paths - v3.1 invariant 1)."""
     spec = entry.spec
+    if spec.instance_driven:
+        # The instance timeline owns all cadence, even when the NPC is engaged.
+        return
     encounter = encounter_registry.of(npc, entry)
     if encounter.current_phase is None:
         return

@@ -26,7 +26,8 @@ Engine adaptations (BossDeps -> canonical primitives, per the doc):
   gain the same offset in whole ticks. A Delay before a Projectile only
   shifts the accompanying FX, not the projectile packet's own start
   cycle (cfg delay is part of the flight tuple) — WARNed when it occurs;
-  no sitting-4/5 spec does it.
+  no sitting-4/5 spec does it. Instance sequences can suspend on Wait,
+  which leaves packet offsets to Delay and resumes on the instance queue.
 - queueHit -> st.incoming_hits + the legacy swing's surrounding
   invariants, in the legacy order: setAttackVars (npc.last_attack,
   npc.attacking_player, st.last_combat, st.aggressive_npc_index), the
@@ -73,8 +74,8 @@ from api.bosses.spec.damage_expr import (
     Accuracy, DamageExpr, Fixed, Max, Min, PercentOfTargetHp, Roll,
 )
 from api.bosses.spec.effect import (
-    Anim, Delay, Freeze, Hit, HitType, NoOp, Poison, Projectile, Scripted, Sequence,
-    Sound, Spotanim, StatDrain,
+    Anim, Delay, Freeze, Hit, HitType, NoOp, Poison, Projectile, Run, Scripted,
+    Sequence, Sound, Spotanim, StatDrain, Wait,
 )
 from api.bosses.spec.boss_spec import ProjectileConfig
 from api.combat.combat_commons import combat_effects, dragonfire_protection
@@ -171,6 +172,24 @@ class EffectInterpreter:
         return resolved
 
     # -- entry point ---------------------------------------------------------
+
+    def run_timed(self, effect):
+        """Interpret an instance ability, yielding server ticks at Wait effects."""
+        if isinstance(effect, Sequence):
+            for child in effect.effects:
+                yield from self.run_timed(child)
+        elif isinstance(effect, Wait):
+            yield effect.ticks
+        elif isinstance(effect, Run):
+            self.encounter.last_ability_name = effect.ability
+            self.encounter.last_ability_tick = self.tick
+            yield from self.run_timed(self.entry.spec.abilities[effect.ability])
+        elif isinstance(effect, Scripted):
+            next_effect = effect.run(self)
+            if next_effect is not None:
+                yield from self.run_timed(next_effect)
+        else:
+            self.run(effect)
 
     def run(self, effect):
         if isinstance(effect, Sequence):
@@ -273,11 +292,14 @@ class EffectInterpreter:
         hit = proj.hit
         damage, log = self._evaluate_damage(hit.damage, hit.type)
         damage, log = self._dragonfire_cap(damage, log, hit)
-        hit_delay = proj_hit_delay(end_time)
+        hit_delay = proj.hit_delay
+        if hit_delay is None:
+            hit_delay = proj_hit_delay(end_time)
         # Arrival choreography: defend anim at clientDelay (= end_time),
         # then impact-or-splash FX at the same delay (legacy order).
-        self._queue_hit(damage, hit_delay, hit.type,
-                        defend_delay=end_time)
+        queued_hit = self._queue_hit(damage, hit_delay, hit.type, defend_delay=end_time)
+        if proj.on_hit_queued is not None:
+            proj.on_hit_queued(self, queued_hit)
         if damage > 0:
             if proj.impact is not None:
                 _send_player_spotanim(session, self._rid(proj.impact),
@@ -330,12 +352,14 @@ class EffectInterpreter:
         st.last_combat = self.tick
         st.aggressive_npc_index = npc.index
         st.player_retaliate_queue.append([npc.index, self.tick + 1])
-        st.incoming_hits.append(IncomingHit(
+        hit = IncomingHit(
             source_index=npc.index, damage=damage, land_tick=self.tick + hit_delay,
-            hit_type=_ENGINE_HIT_TYPE[spec_type]))
+            hit_type=_ENGINE_HIT_TYPE[spec_type])
+        st.incoming_hits.append(hit)
         _play_player_anim(session, st,
                           _player_block_anim(self.equipment, session),
                           ANIM_PRIO_DEFEND, delay=defend_delay)
+        return hit
 
     # -- damage evaluation ------------------------------------------------------
 

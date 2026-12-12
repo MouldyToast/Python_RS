@@ -91,6 +91,12 @@ class EncounterRegistry:
         respawned NPC starts clean in its first phase."""
         self._encounters.pop(npc_index, None)
 
+    def remove_current(self, encounter):
+        """Remove the encounter only while it owns its NPC slot."""
+        index = encounter.npc.index
+        if self._encounters.get(index) is encounter:
+            self._encounters.pop(index)
+
     # -- introspection / tests --------------------------------------------
 
     def spec_count(self):

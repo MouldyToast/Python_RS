@@ -56,6 +56,7 @@ class BossEncounter:
         self.invulnerable = False
         self.damage_scale = 1.0
         self.lethal_handled = False
+        self.instance_run = None
 
         self.fired_triggers = set()
         self.fired_phase_entries = set()

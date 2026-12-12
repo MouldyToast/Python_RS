@@ -27,16 +27,18 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Mapping, Optional, Tuple, Union
 from typing import Sequence as SequenceT
-from engine.game.npc_world import Npc
-from game_server import PlayerSession
 
 from api.bosses.spec.damage_expr import DamageExpr
 from api.bosses.spec.target_expr import CurrentTarget, Self, Single, TargetExpr
 
-if TYPE_CHECKING:  # annotation-only; avoids runtime import cycles
+if TYPE_CHECKING:
+    from api.bosses.runtime.effect_interpreter import EffectInterpreter
     from api.bosses.spec.boss_spec import ProjectileConfig, TelegraphSpec
     from api.bosses.spec.condition import Condition
     from api.bosses.spec.selector import Selector
+    from api.combat.combat_commons.types import IncomingHit
+    from engine.game.npc_world import Npc
+    from game_server import PlayerSession
 
 
 class HitType(enum.Enum):
@@ -77,7 +79,7 @@ class Effect:
 
 @dataclass(frozen=True)
 class Scripted(Effect):
-    """An encounter-specific effect executed by the Python boss runtime."""
+    """An encounter callback. Timed callbacks may return a follow-up Effect."""
 
     run: Callable
 
@@ -132,6 +134,17 @@ class Delay(Effect):
 
 
 @dataclass(frozen=True)
+class Wait(Effect):
+    """Suspend an instance-driven sequence for whole server ticks."""
+
+    ticks: int
+
+    def __post_init__(self) -> None:
+        if type(self.ticks) is not int or self.ticks < 1:
+            raise ValueError("Wait requires a positive number of whole ticks.")
+
+
+@dataclass(frozen=True)
 class _NoOp(Effect):
     def __repr__(self) -> str:
         return "NoOp"
@@ -176,6 +189,8 @@ class Projectile(Effect):
     #   specs port unchanged.
     # Optional resolver called with (source NPC, target session).
     source_tile: Callable[[Npc, PlayerSession], tuple[int, int]] | None = None
+    hit_delay: int | None = None  # Server ticks, independent of client travel cycles.
+    on_hit_queued: Callable[[EffectInterpreter, IncomingHit], None] | None = None
 
     def __post_init__(self) -> None:
         if isinstance(self.travel, tuple):

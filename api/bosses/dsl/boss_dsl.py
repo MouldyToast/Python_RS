@@ -272,6 +272,7 @@ def boss(
     abilities: Optional[Mapping[str, Effect]] = None,
     phases: Optional[Mapping[str, PhaseSpec]] = None,
     triggers: SequenceT[_TriggerLike] = (),
+    instance_driven: bool = False,
 ) -> BossSpec:
     """Assemble and validate a BossSpec. Mirrors BossSpecBuilder.build().
 
@@ -314,6 +315,7 @@ def boss(
         abilities=dict(abilities or {}),
         phases=named_phases,
         triggers=tuple(trigger_specs),
+        instance_driven=instance_driven,
     )
     errors = _validate(spec)
     if errors:
@@ -341,6 +343,8 @@ def _validate(spec: BossSpec) -> List[str]:
         errors.append(f"Boss '{boss_name}' has no phases defined.")
 
     for phase_name, p in spec.phases.items():
+        if spec.instance_driven and p.entry is None:
+            errors.append(f"Instance phase '{phase_name}' requires an entry ability.")
         if p.entry is not None and p.entry not in ability_names:
             errors.append(
                 f"Phase '{phase_name}' entry ability '{p.entry}' does not exist."
