@@ -40,6 +40,10 @@ CONFIG = {
     "/rl-api/worlds.js", *HttpServer._DATA_FILE_ROUTES,
 }
 PLUGIN_HUB = "https://repo.runelite.net"
+PLUGIN_HUB_MANIFEST_ALIASES = {
+    f"/plugins/manifest/1.12.32-SNAPSHOT_{kind}.js": f"/plugins/manifest/1.12.32_{kind}.js"
+    for kind in ("full", "lite")
+}
 PLUGIN_HUB_PATH = re.compile(
     r"/plugins/(?:manifest/1\.12\.32_(?:full|lite)\.js"
     r"|jar/[A-Za-z0-9_-]+_[A-Za-z0-9_-]+\.jar"
@@ -56,6 +60,11 @@ PLUGIN_HUB_OPENER = build_opener(PluginHubRedirectHandler())
 
 
 class BrowserHandler(SimpleHTTPRequestHandler):
+    def end_headers(self):
+        if self.path.partition("?")[0] in ("/", "/boot.js"):
+            self.send_header("Cache-Control", "no-cache")
+        super().end_headers()
+
     def send_head(self):
         self.remaining = None
         if self.headers.get("Host") != f"{HOST}:{self.server.server_port}":
@@ -63,8 +72,9 @@ class BrowserHandler(SimpleHTTPRequestHandler):
             return None
 
         path = self.path.partition("?")[0]
-        if PLUGIN_HUB_PATH.fullmatch(path):
-            return self.open_plugin_hub(path)
+        hub_path = PLUGIN_HUB_MANIFEST_ALIASES.get(path, path)
+        if PLUGIN_HUB_PATH.fullmatch(hub_path):
+            return self.open_plugin_hub(hub_path)
         if path == "/rl-api/pluginhub":
             # Usage counts are optional. The browser keeps account APIs local.
             self.send_response(200)
