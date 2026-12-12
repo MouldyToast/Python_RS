@@ -5,7 +5,11 @@ self.addEventListener("activate", event => event.waitUntil(self.clients.claim())
 
 self.addEventListener("fetch", event => {
     if (event.request.url === runtimeScript) {
-        event.respondWith(patchRuntime());
+        event.respondWith(patchRuntime().catch(async error => {
+            const client = await self.clients.get(event.clientId);
+            client?.postMessage({ type: "runtime-error", message: error.message });
+            return Response.error();
+        }));
     }
 });
 

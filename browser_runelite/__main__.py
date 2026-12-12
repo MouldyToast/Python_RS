@@ -35,7 +35,7 @@ STATIC = {
 }
 CONFIG_OPENER = build_opener(ProxyHandler({}))
 CONFIG = {
-    "/jav_config.ws", "/worldlist.ws", "/config.json", "/worlds.js",
+    "/jav_config.ws", "/javconfig.ws", "/worldlist.ws", "/config.json", "/worlds.js",
     "/rl-api/worlds.js", *HttpServer._DATA_FILE_ROUTES,
 }
 

@@ -7,6 +7,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.Enumeration;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
+import net.runelite.client.ui.SplashScreen;
 
 public final class BrowserCache {
     private static byte[] data;
@@ -21,7 +22,7 @@ public final class BrowserCache {
                 String name = entry.getName();
                 name = name.substring(name.lastIndexOf('/') + 1);
                 if (name.equals("main_file_cache.dat2")) {
-                    data = readEntry(archive, entry);
+                    data = readData(archive, entry);
                 } else if (name.matches("main_file_cache\\.idx[0-9]{1,3}")) {
                     int index = Integer.parseInt(name.substring("main_file_cache.idx".length()));
                     if (index < indices.length) {
@@ -40,6 +41,23 @@ public final class BrowserCache {
         byte[] bytes = new byte[Math.toIntExact(entry.getSize())];
         try (DataInputStream input = new DataInputStream(archive.getInputStream(entry))) {
             input.readFully(bytes);
+        }
+        return bytes;
+    }
+
+    private static byte[] readData(ZipFile archive, ZipEntry entry) throws IOException {
+        int mib = 1024 * 1024;
+        int chunkSize = 8 * mib;
+        byte[] bytes = new byte[Math.toIntExact(entry.getSize())];
+        long totalMib = ((long) bytes.length + mib - 1) / mib;
+        try (DataInputStream input = new DataInputStream(archive.getInputStream(entry))) {
+            for (int offset = 0; offset < bytes.length; ) {
+                SplashScreen.browserStage("Reading the revision 239 cache (" + offset / mib
+                    + " of " + totalMib + " MiB)", false);
+                int length = Math.min(chunkSize, bytes.length - offset);
+                input.readFully(bytes, offset, length);
+                offset += length;
+            }
         }
         return bytes;
     }
