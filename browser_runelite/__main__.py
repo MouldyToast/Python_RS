@@ -173,7 +173,7 @@ async def main():
     if not (ASSETS / "cache" / "main_file_cache.dat2").is_file() or any(
         not path.is_file() for path in STATIC.values()
     ):
-        raise SystemExit("Build the browser assets first with python -m browser_runelite.build.")
+        raise SystemExit("Run setup_browser_runelite.py to prepare the browser assets first.")
 
     endpoint = f"{ORIGIN}/"
     config = JavConfig.from_file(HERE.parent / "tools" / "jav_config_cached.ws").replace_codebase(endpoint)
@@ -206,9 +206,13 @@ async def main():
         await game.stop()
 
 
-if __name__ == "__main__":
+def run():
     logging.basicConfig(level=logging.INFO)
     try:
         asyncio.run(main())
     except KeyboardInterrupt:
         pass
+
+
+if __name__ == "__main__":
+    run()

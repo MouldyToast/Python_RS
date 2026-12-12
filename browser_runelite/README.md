@@ -2,7 +2,15 @@
 
 This launcher runs the repository's revision 239 offline RuneLite JAR using CheerpJ 5.0. Python_RS serves the game and cache protocol over TCP on loopback. The browser connects through a local WebSocket bridge. A service worker installs the socket adapter before CheerpJ starts.
 
-## Build and run
+## Run from your editor
+
+1. Open `setup_browser_runelite.py` from the repository root and run it once. It uses the extracted revision 239 cache at `.runelite-offline/cache/`. If you keep the cache elsewhere, edit `CACHE_DIR` at the top of the file.
+2. Run `main_browser_runelite.py` to start Python_RS and the browser server. Leave the process running.
+3. Open [http://127.0.0.1:43600](http://127.0.0.1:43600) in Chrome or Edge.
+
+Setup needs a JDK 11 or newer on PATH and prepares the browser ZIP from the existing cache files.
+
+## Build with an OpenRS2 ZIP
 
 From the repository root, install Python 3.11+, the server's Python dependencies, a JDK 11+, and a recent Chromium browser. In particular, the browser launcher uses `websockets` and the server uses `cryptography` for login.
 

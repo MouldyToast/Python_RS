@@ -9,12 +9,13 @@ import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 from urllib.request import urlretrieve
-from zipfile import ZipFile
+from zipfile import ZIP_DEFLATED, ZipFile
 
 HERE = Path(__file__).resolve().parent
 ASSETS = HERE / "assets"
 RUNELITE = HERE.parent / "runelite-offline.jar.gz"
 ASM_URL = "https://repo.maven.apache.org/maven2/org/ow2/asm/asm/9.7.1/asm-9.7.1.jar"
+CACHE_FILE = re.compile(r"main_file_cache\.(dat2|idx[0-9]+)")
 ASM_SHA256 = "8cadd43ac5eb6d09de05faecca38b917a040bb9139c7edeb4cc81c740b713281"
 
 
@@ -23,21 +24,37 @@ def extract_cache(archive_path, cache_dir):
     with ZipFile(archive_path) as archive:
         for entry in archive.infolist():
             name = Path(entry.filename).name
-            if not re.fullmatch(r"main_file_cache\.(dat2|idx\d+)", name):
+            if not CACHE_FILE.fullmatch(name):
                 continue
             with archive.open(entry) as source, (cache_dir / name).open("xb") as target:
                 shutil.copyfileobj(source, target)
+
+
+def validate_cache(cache_dir):
     for expected in ("main_file_cache.dat2", "main_file_cache.idx255"):
         if not (cache_dir / expected).is_file():
-            raise ValueError(f"Missing {expected} in the OpenRS2 cache ZIP")
+            raise ValueError(f"Missing {expected} in the revision 239 cache")
 
 
-def build(cache_zip, asm_jar, compiler, xtea):
+def build(cache_source, asm_jar, compiler, xtea):
     ASSETS.mkdir(exist_ok=True)
     with TemporaryDirectory(dir=ASSETS) as temporary:
         stage = Path(temporary)
         cache_dir = stage / "cache"
-        extract_cache(cache_zip, cache_dir)
+        cache_zip = stage / "cache.zip"
+        if cache_source.is_dir():
+            cache_dir.mkdir()
+            for file in cache_source.iterdir():
+                if file.is_file() and CACHE_FILE.fullmatch(file.name):
+                    shutil.copyfile(file, cache_dir / file.name)
+            validate_cache(cache_dir)
+            with ZipFile(cache_zip, "w", compression=ZIP_DEFLATED) as archive:
+                for file in sorted(cache_dir.iterdir()):
+                    archive.write(file, f"cache/{file.name}")
+        else:
+            extract_cache(cache_source, cache_dir)
+            validate_cache(cache_dir)
+            shutil.copyfile(cache_source, cache_zip)
         if xtea is not None:
             shutil.copyfile(xtea, cache_dir / "xtea.json")
         if asm_jar is None:
@@ -66,7 +83,6 @@ def build(cache_zip, asm_jar, compiler, xtea):
                 if not compiled.name.startswith("PatchCache"):
                     bootstrap.write(compiled, compiled.relative_to(classes).as_posix())
 
-        shutil.copyfile(cache_zip, stage / "cache.zip")
         # Only replace the assets after compilation and cache extraction succeed.
         if (ASSETS / "cache").exists():
             shutil.rmtree(ASSETS / "cache")
