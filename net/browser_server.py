@@ -283,6 +283,7 @@ ASSETS = {
     "/game/scene/PlaneResolver.js": ("game/scene/PlaneResolver.js", "text/javascript; charset=utf-8"),
     "/game/scene/TileRenderFlags.js": ("game/scene/TileRenderFlags.js", "text/javascript; charset=utf-8"),
     "/render/shaders/includes/height-map.js": ("render/shaders/includes/height-map.js", "text/javascript; charset=utf-8"),
+    "/render/shaders/includes/multi-draw.js": ("render/shaders/includes/multi-draw.js", "text/javascript; charset=utf-8"),
     "/game/scene/BridgeHeightSampler.js": ("game/scene/BridgeHeightSampler.js", "text/javascript; charset=utf-8"),
     "/game/scene/TileSurface.js": ("game/scene/TileSurface.js", "text/javascript; charset=utf-8"),
     "/render/loader/SdMapDataLoader.js": ("render/loader/SdMapDataLoader.js", "text/javascript; charset=utf-8"),

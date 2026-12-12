@@ -117,25 +117,27 @@ def renderer_probe(route):
                 if (after < start + count) drawBuffer(square.buffer, start + count - after, after);
             }
         } else """ + marker)
-    marker = "drawSceneryCommand(layouts.get(buffer), modelInfoTexture, offsetX, offsetZ, range.native);"
+    marker = "drawSceneryCommand(layouts.get(buffer), modelInfoTexture, offsetX, offsetZ, commands);"
     assert source.count(marker) == 1
     source = source.replace(marker, """
-        const command = range.native;
-        window.nativeInstanceCount = Math.max(window.nativeInstanceCount ?? 0, command.instanceCount);
-        if (window.omit?.loc && window.omit.key === key && command.instanceCount === 1) {
-            const segment = command.segments.find(segment => segment.span.start === window.omit.first * 9);
-            if (segment) {
-                window.nativeLocSuppressed = true;
-                const end = command.offset + command.elements * 4;
-                const after = segment.offset + segment.elements * 4;
-                for (const [start, stop] of [[command.offset, segment.offset], [after, end]]) {
-                    if (stop > start) drawSceneryCommand(layouts.get(buffer), modelInfoTexture, offsetX, offsetZ,
-                        {...command, offset: start, elements: (stop - start) / 4});
-                }
-                return;
-            }
+        for (const command of commands) {
+            window.nativeInstanceCount = Math.max(window.nativeInstanceCount ?? 0, command.instanceCount);
         }
-        """ + marker)
+        const selected = commands.flatMap(command => {
+            if (!window.omit?.loc || window.omit.key !== key || command.instanceCount !== 1) return [command];
+            const segment = command.segments.find(segment => segment.span.start === window.omit.first * 9);
+            if (!segment) return [command];
+            window.nativeLocSuppressed = true;
+            const end = command.offset + command.elements * 4;
+            const after = segment.offset + segment.elements * 4;
+            return [[command.offset, segment.offset], [after, end]]
+                .filter(([start, stop]) => stop > start)
+                .map(([start, stop]) => ({...command, offset: start, elements: (stop - start) / 4}));
+        });
+        window.nativeIndexedSubmissions = (window.nativeIndexedSubmissions ?? 0)
+            + (drawBackend.supportsMultiDraw ? Number(selected.length > 0) : selected.length);
+        if (selected.length) drawSceneryCommand(layouts.get(buffer), modelInfoTexture, offsetX, offsetZ, selected);
+        """)
     source = source.replace("for (const track of square.locTracks) {", """
         for (const track of square.locTracks) {
             if (track.id === 24970 && window.hideFire) continue;
@@ -251,7 +253,12 @@ def capture_tile(page, output, name, tile, rotation=None, water_faces=0):
     tile_range = (page.evaluate("([tile,water]) => tileRange(tile,water)", [tile, water_faces]) if rotation is None else
                   page.evaluate("([tile,rot]) => locRange(tile,rot)", [tile, rotation]))
     result = page.evaluate("""range => {
-        const frames = [null, range, null].map(window.captureTile);
+        window.nativeIndexedSubmissions = 0;
+        window.nativeLocSuppressed = false;
+        window.nativeInstanceCount = 0;
+        const drawn = window.captureTile(null);
+        const nativeIndexedSubmissions = window.nativeIndexedSubmissions;
+        const frames = [drawn, window.captureTile(range), window.captureTile(null)];
         const canvas = document.querySelector("#map") ?? document.querySelector("canvas");
         let count=0, nearWhite=0, left=canvas.width, top=canvas.height, right=-1, bottom=-1;
         for (let i=0; i<frames[0].pixels.length; i+=4) {
@@ -265,9 +272,10 @@ def capture_tile(page, output, name, tile, rotation=None, water_faces=0):
         }
         const nativeLocSuppressed = window.nativeLocSuppressed ?? false;
         const nativeInstanceCount = window.nativeInstanceCount ?? 0;
+        window.nativeIndexedSubmissions = 0;
         window.nativeLocSuppressed = false;
         window.nativeInstanceCount = 0;
-        return {urls:frames.map(f=>f.url), count, nativeLocSuppressed, nativeInstanceCount, nearWhite, bounds:[left,top,right,bottom], attributes:window.terrainDrawState};
+        return {urls:frames.map(f=>f.url), count, nativeLocSuppressed, nativeInstanceCount, nativeIndexedSubmissions, nearWhite, bounds:[left,top,right,bottom], attributes:window.terrainDrawState};
     }""", tile_range)
     for state, url in zip(("drawn", "suppressed", "restored"), result.pop("urls")):
         image = base64.b64decode(url.split(",")[1])

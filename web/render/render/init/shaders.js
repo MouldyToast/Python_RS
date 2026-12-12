@@ -1,4 +1,5 @@
 import { PROJECTION_DEPTH_OFFSET } from "../../../camera.js";
+import { MULTI_DRAW_GLSL } from "../../shaders/includes/multi-draw.js";
 import { HEIGHT_MAP_GLSL } from "../../shaders/includes/height-map.js";
 
 export const ACTOR_GROUND_CLEARANCE_MODEL_UNITS = 10;
@@ -12,6 +13,9 @@ const HSL_TO_RGB = `vec3 hslToRgb(highp int hsl) {
         clamp(min(k - 3.0, 9.0 - k), -1.0, 1.0);
 }`;
 const VERTEX = `#version 300 es
+#ifdef MULTI_DRAW
+#extension GL_ANGLE_multi_draw : require
+#endif
 layout(location=0) in highp uvec3 packedTerrain;
 in vec3 point;
 in vec3 color;
@@ -25,6 +29,7 @@ uniform vec3 offset;
 uniform int locGroundLayer;
 uniform highp usampler2D u_modelInfoTexture;
 uniform int u_drawIdOffset;
+${MULTI_DRAW_GLSL}
 uniform vec2 facing;
 uniform vec2 projectilePitch;
 uniform highp sampler2D playerPoseTexture;
@@ -85,7 +90,7 @@ void main() {
 
     if (actorKind == 0) {
         if (u_drawIdOffset > 0) {
-            int drawId = u_drawIdOffset - 1;
+            int drawId = getDrawId() + u_drawIdOffset - 1;
             uint instanceOffset = texelFetch(u_modelInfoTexture, ivec2(drawId % 16, drawId / 16), 0).r;
             int index = int(instanceOffset) + gl_InstanceID;
             uvec4 modelInfo = texelFetch(u_modelInfoTexture, ivec2(index % 16, index / 16), 0);
@@ -215,6 +220,11 @@ out vec4 pixel;
 void main() {
     pixel = texelFetch(u_frame, ivec2(gl_FragCoord.xy), 0);
 }`;
+
+export function makeSceneProgram(gl, supportsMultiDraw) {
+    const vertex = supportsMultiDraw ? VERTEX.replace("#version 300 es", "#version 300 es\n#define MULTI_DRAW") : VERTEX;
+    return makeProgram(gl, vertex);
+}
 
 export function makeFrameProgram(gl) {
     return makeProgram(gl, FRAME_VERTEX, FRAME_FRAGMENT, "frame presentation");

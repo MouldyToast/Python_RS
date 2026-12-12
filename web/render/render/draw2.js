@@ -50,7 +50,8 @@ export function filterSceneryRanges(geometry, visible, select = range => range, 
         if (last && last[0] + last[1] === start) last[1] += count;
         else result.push([start, count]);
     };
-    if (commands) drawWithRoofPlaneFilter(commands, false, visible, batch, culling, append, drawNative);
+    if (commands) drawWithRoofPlaneFilter(commands, false, visible, batch, culling, append,
+        drawNative && (ranges => drawNative(ranges.map(range => range.native))));
     if (visibility < 0) return result;
     let span = 0;
     for (const range of ranges) {
@@ -73,12 +74,14 @@ function drawWithRoofPlaneFilter(commands, alpha, visible, batch, {map, point, l
     function drawTier(ranges, lod) {
         const visibility = batch?.(ranges) ?? 0;
         if (visibility < 0) return;
+        const nativeRanges = [];
         for (const range of ranges) {
             if (!moving && useLodRange(range, map, point, lodDistance) !== lod) continue;
             if (!visibility && !visible(range)) continue;
-            if (range.native && drawNative) drawNative(range);
+            if (range.native && drawNative) nativeRanges.push(range);
             else for (const span of range.spans) append(lod && span.lod ? span.lod : span, span);
         }
+        if (nativeRanges.length) drawNative(nativeRanges);
     }
     if (alpha && !moving) drawTier(commands.lod, true);
     drawTier(commands.full, false);
@@ -91,10 +94,12 @@ export function addLocAlphaDraws(geometry, matrix, offsetX, offsetZ, draws, visi
         draws.push({buffer: geometry.buffer, offsetX, offsetZ, depth, start: geometry.opaqueEnd + start, count});
     };
     const commands = culling && geometry.sceneryDrawRangesAlpha;
-    if (commands) drawWithRoofPlaneFilter(commands, true, visible, batch, culling, append, drawNative && (range => {
-        const [x, y, z] = range.bounds.min.map((value, axis) => (value + range.bounds.max[axis]) / 2);
-        const depth = matrix[3] * (offsetX + x) + matrix[7] * y + matrix[11] * (offsetZ + z);
-        draws.push({depth, writeDepth: true, draw: () => drawNative(range)});
+    if (commands) drawWithRoofPlaneFilter(commands, true, visible, batch, culling, append, drawNative && (ranges => {
+        for (const range of ranges) {
+            const [x, y, z] = range.bounds.min.map((value, axis) => (value + range.bounds.max[axis]) / 2);
+            const depth = matrix[3] * (offsetX + x) + matrix[7] * y + matrix[11] * (offsetZ + z);
+            draws.push({depth, drawNative, nativeCommand: range.native});
+        }
     }));
     const ranges = commands?.ungrouped ?? geometry.translucentLocations;
     const visibility = batch(ranges);
@@ -107,7 +112,8 @@ export function addLocAlphaDraws(geometry, matrix, offsetX, offsetZ, draws, visi
 }
 
 
-export function createSceneryDraw(gl, program, defaultTexture) {
+export function createSceneryDraw(gl, program, defaultTexture, drawBackend) {
+    drawBackend.initIndexed(program);
     const drawIdOffset = gl.getUniformLocation(program, "u_drawIdOffset");
     const offset = gl.getUniformLocation(program, "offset");
     const facing = gl.getUniformLocation(program, "facing");
@@ -115,15 +121,16 @@ export function createSceneryDraw(gl, program, defaultTexture) {
     gl.activeTexture(gl.TEXTURE4);
     gl.bindTexture(gl.TEXTURE_2D, defaultTexture);
     gl.activeTexture(gl.TEXTURE0);
-    return (layout, texture, offsetX, offsetZ, command) => {
+    return (layout, texture, offsetX, offsetZ, commands) => {
         gl.activeTexture(gl.TEXTURE4);
         gl.bindTexture(gl.TEXTURE_2D, texture);
-        gl.uniform1i(drawIdOffset, command.drawId + 1);
+        gl.uniform1i(drawIdOffset, 1);
         gl.uniform3f(offset, offsetX, 0, offsetZ);
         gl.uniform2f(facing, 1, 0);
         gl.bindVertexArray(layout);
-        gl.drawElementsInstanced(gl.TRIANGLES, command.elements, gl.UNSIGNED_INT, command.offset, command.instanceCount);
+        drawBackend.drawIndexed(commands);
         gl.uniform1i(drawIdOffset, 0);
+        gl.activeTexture(gl.TEXTURE4);
         gl.bindTexture(gl.TEXTURE_2D, defaultTexture);
         gl.activeTexture(gl.TEXTURE0);
     };
