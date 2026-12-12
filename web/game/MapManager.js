@@ -67,7 +67,7 @@ async function readWindow(candidates, readSquare, loaded, signal, foreground, ge
 
 export class MapManager {
     static SCENE_READY_RANGE_TILES = 25;
-    static RENDER_DISTANCE_TILES = 25;
+    worldEntityMapIds = new Set();
     static VIEW_JUMP_TILES = 8;
 
     constructor(center, { signal, parallelism, readSquare, installSquare, releaseMesh, onDraw, hasTerrain = () => true, getLocRevision = () => 0 }) {
@@ -133,11 +133,11 @@ export class MapManager {
             range + CHUNK_SIZE;
     }
 
-    collectRenderGridMapIds(cameraX, cameraZ, playerX, playerZ, sources = this.activeSquares, meshes = this.terrain) {
+    collectRenderGridMapIds(cameraX, cameraZ, playerX, playerZ, sources = this.activeSquares, meshes = this.terrain, renderDistance = MapManager.SCENE_READY_RANGE_TILES) {
         const visible = [];
         for (const [key, scene] of sources) {
             const [mx, mz] = scene.square;
-            if (!meshes.has(key) || !this.isMapWithin(getMapSquareId(mx, mz), MapManager.RENDER_DISTANCE_TILES, playerX, playerZ)) continue;
+            if (!meshes.has(key) || !this.isMapWithin(getMapSquareId(mx, mz), renderDistance, playerX, playerZ)) continue;
             const dx = Math.max(Math.abs(cameraX - (mx * 64 + 32)) - 32, 0);
             const dz = Math.max(Math.abs(cameraZ - (mz * 64 + 32)) - 32, 0);
             visible.push({key, distance: dx * dx + dz * dz});
@@ -149,12 +149,13 @@ export class MapManager {
         return this.renderMeshes?.get(`${Math.floor(x / 64)},${Math.floor(z / 64)}`);
     }
 
-    updateVisibleMaps(sources, meshes, playerX, playerZ, isInFrustum) {
+    updateVisibleMaps(sources, meshes, playerX, playerZ, renderDistance, inInstance, isInFrustum) {
         this.renderMeshes = meshes;
         this.visibleMapCount = 0;
         for (const [key, map] of meshes) {
             if (!sources.has(key)) continue;
-            if (Math.abs(playerX - map.x - 32) > 66 || Math.abs(playerZ - map.z - 32) > 66) continue;
+            if (!inInstance && !this.worldEntityMapIds.has(map.id) &&
+                !this.isMapWithin(map.id, renderDistance, playerX, playerZ)) continue;
             if (map.bounds && isInFrustum(map)) this.visibleMaps[this.visibleMapCount++] = map;
         }
         this.visibleMaps.length = this.visibleMapCount;

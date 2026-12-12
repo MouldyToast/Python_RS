@@ -4,9 +4,9 @@ import { GroundItemMeshes } from "./render/render/draw3.js";
 import { buildNpcModelHighlightTriangles } from "./render/render/interact/highlight2.js";
 import { loadInstanceScene, scheduleInstanceLocUpdate, clearInstance } from "./render/render/instance.js";
 import {
-    appendNpcOverlays, appendPlayerPrayer, beginSceneFrame, checkFrameInteractions, finishSceneFrame, maskWorldImage,
+    appendNpcOverlays, appendPlayerPrayer, beginSceneFrame, prepareWorldFrame, checkFrameInteractions, finishSceneFrame, maskWorldImage,
 } from "./render/render/frame/render.js";
-import { renderGeometryPass } from "./render/render/frame/render2.js";
+import { isGeometryMapVisible, renderGeometryPass } from "./render/render/frame/render2.js";
 import { NpcInstanceFlushController } from "./game/npc/NpcInstanceFlushController.js";
 import { usesNpcPriorityPass, getNpcPriorityGeometry, getPainterIndices, drawNpcPriorityPass } from "./render/npc/NpcPriorityPass.js";
 import { isMapWithinRenderDistance } from "./render/render/draw2.js";
@@ -977,8 +977,8 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         }
         gl.enable(gl.DEPTH_TEST);
         gl.depthFunc(gl.LEQUAL);
-        gl.clearColor(0.095, 0.13, 0.14, 1);
-        gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+        const {cullTile, renderDistance} = prepareWorldFrame(renderer, gl, position);
+        const {x: playerX, y: playerZ} = cullTile;
         gl.uniformMatrix4fv(cameraUniform, false, view.matrix);
         const eye = view.ray(0, 0).eye;
         gl.uniform3fv(cameraEyeUniform, eye);
@@ -991,7 +991,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         gl.uniform1f(texturePhaseUniform, (now % 2560) / 2560);
         gl.uniform2f(facingUniform, 1, 0);
         const planes = frustumPlanes(view.matrix);
-        mapManager.updateVisibleMaps(drawnSources(), drawnMeshes(), position.x, position.z,
+        mapManager.updateVisibleMaps(drawnSources(), drawnMeshes(), playerX, playerZ, renderDistance, !!instanceHost.instance,
             square => squareInFrustum(planes, square.bounds, square.x - baseX, square.z - baseZ));
         const nextSceneryFrame = updateAnimatedLocs(renderer, now);
         checkFrameInteractions(renderer, view, baseX, baseZ, local.level);
@@ -1006,6 +1006,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             gl.activeTexture(gl.TEXTURE0);
         }
         for (const square of mapManager.visibleMaps) {
+            if (!isGeometryMapVisible(mapManager, square, cullTile, renderDistance)) continue;
             const offsetX = square.x - baseX, offsetZ = square.z - baseZ;
             for (const track of square.sceneryAnimations) {
                 if (!squareInFrustum(planes, track.bounds, offsetX, offsetZ)) continue;
@@ -1068,9 +1069,8 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
                 squareInFrustum(planes, square.scrollBounds, offsetX, offsetZ);
         }
         const nearbyPlayers = [...players.values()].filter(player => player.level === level);
-        const playerX = position.x + 0.5, playerZ = position.z + 0.5;
         const visibleMaps = mapManager.collectRenderGridMapIds(eye[0] + baseX + 32, eye[2] + baseZ + 32, playerX, playerZ,
-            instanceHost.instanceTerrain?.sources ?? mapManager.activeSquares, drawnMeshes())
+            instanceHost.instanceTerrain?.sources ?? mapManager.activeSquares, drawnMeshes(), renderDistance)
             .map(key => drawnSources().get(key));
         const selection = ensureActorTileSelectionForFrame(local, nearbyPlayers, npcs,
             visibleMaps.flatMap(getSquareNpcBundles), now);
@@ -1092,7 +1092,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         const npcTypeLoader = renderer.osrsClient.npcTypeLoader;
         let interpolatingNpc = false;
         for (const square of visibleMaps) {
-            if (!isMapWithinRenderDistance(square.square, playerX, playerZ, MapManager.RENDER_DISTANCE_TILES)) continue;
+            if (!isMapWithinRenderDistance(square.square, playerX, playerZ, renderDistance)) continue;
             for (const { template: mesh, instances } of getSquareNpcBundles(square)) {
                 if (!mesh?.buffer && !mesh?.animationReady) continue;
                 for (const npc of instances) {

@@ -261,3 +261,27 @@ test("in-play transitions publish the near group before warming one offscreen sq
     mapManager.dispose();
     assert.ok(!mapManager.activeSquares.size);
 });
+
+test("world frame uses the fractional player centre and zero-padding geometry zones", async () => {
+    const {prepareWorldFrame} = await import("../web/render/render/frame/render.js");
+    const {isGeometryMapVisible} = await import("../web/render/render/frame/render2.js");
+    const manager = new MapManager(undefined, {});
+    const host = {osrsClient: {renderDistance: 25}, playerPosUni: new Float32Array(2)};
+    const gl = {
+        COLOR_BUFFER_BIT: 1, DEPTH_BUFFER_BIT: 2,
+        clearColor(...color) { assert.deepEqual(color, [0, 0, 0, 1]); },
+        clear(mask) { assert.equal(mask, 3); },
+    };
+    const map = {id: 12850, x: 3200, z: 3200, bounds: {}};
+    const grid = new Map([["50,50", map]]);
+    for (const x of [3295.25, 3295.5]) {
+        const {cullTile, renderDistance} = prepareWorldFrame(host, gl, {x, z: 3200});
+        manager.updateVisibleMaps(grid, grid, cullTile.x, cullTile.y, renderDistance, false, () => true);
+        assert.equal(manager.visibleMaps.length, 1);
+        assert.equal(isGeometryMapVisible(manager, map, cullTile, renderDistance), x < 3295.5);
+    }
+    const tile = {x: 3296, y: 3200};
+    assert.ok(isGeometryMapVisible(manager, {...map, baseWorldX: 3208}, tile, 25));
+    manager.worldEntityMapIds.add(map.id);
+    assert.ok(isGeometryMapVisible(manager, map, tile, 25));
+});

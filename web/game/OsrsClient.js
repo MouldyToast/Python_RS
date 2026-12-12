@@ -91,7 +91,10 @@ async function loadGroup(index, id) {
     return shared;
 }
 
+const DEFAULT_RENDER_DISTANCE = 25;
+
 export class OsrsClient {
+    renderDistance = DEFAULT_RENDER_DISTANCE;
     constructor(npcEcs = new NpcEcs(), {
         rendererType, startRuneLite = false, getPlayerPosition, getWidgetViewport,
         getOpenMenu, onWidgetRootChanged, onWidgetRender,

@@ -14,6 +14,7 @@ import { SceneFrameHold } from "./SceneFrameHold.js";
 import { disposeFramebuffers } from "./render/init/framebuffers.js";
 
 export class WebGLOsrsRenderer extends Renderer {
+    playerPosUni = new Float32Array(2);
     addedLocs = new Map();
     locOverrides = new Map();
     locAnimationOverrides = new Map();
