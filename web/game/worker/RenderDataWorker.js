@@ -423,7 +423,7 @@ export const renderDataWorker = {
                     () => loadSquareLocs(payload.scene, locSourceUpdate, signal), signal);
                 const scene = applySquareLocs(payload.scene, locSource);
                 const {plane, variantKey} = resolveScenery(scene, payload.level, locSourceUpdate.sceneryVars,
-                    locSourceUpdate.locUpdates.locAnimationOverrides);
+                    locSourceUpdate.locUpdates.locAnimationOverrides, payload.allPlanes);
                 scene.planes[payload.level] = {...plane, locPlacements: scene.planes[payload.level].locations};
                 sceneryKey = variantKey;
                 for (const [key, data] of Object.entries(locSource.textures)) {

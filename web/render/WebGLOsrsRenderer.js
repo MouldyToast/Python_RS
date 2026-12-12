@@ -36,6 +36,11 @@ export class WebGLOsrsRenderer extends Renderer {
         return isSupported();
     }
 
+    invalidateRoofState() {
+        this.roofPlaneLimit = undefined;
+        this.scheduleInteractionFrame?.();
+    }
+
     loadScene(position, signal, sceneryVars) {
         const { npcEcs, clientState } = this.osrsClient;
         return loadScene(this, position, signal, sceneryVars, npcEcs, clientState);

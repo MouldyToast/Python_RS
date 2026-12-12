@@ -347,13 +347,13 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             ? (instance.locAnimationOverrides ?? []).filter(loc => (loc.x >> 6) === mx && (loc.y >> 6) === mz)
             : renderer.getLocUpdates(mx, mz).locAnimationOverrides;
         const { plane, variantKey: sceneryKey } = locSourceUpdate ? {plane: scene.planes[level]}
-            : resolveScenery(scene, level, sceneryVars, instance ? [] : overrides);
+            : resolveScenery(scene, level, sceneryVars, instance ? [] : overrides, !instance);
         const variantKey = JSON.stringify([sceneryKey, scene.locRevision, neighbors.map(s => s?.locRevision), overrides]);
         const locAnimationOverrides = new Map(overrides
             .map(loc => [`${loc.x},${loc.y},${loc.level},${loc.shape},${loc.rotation}`, loc]));
         return {key, scene, level, plane, neighbors, edge, variantKey, locAnimationOverrides, minimapVars: sceneryVars,
             borderScenery, layers, assignMaterial, textureIdIndexMap, textureSize, smoothTerrain,
-            minimizeDrawCalls: !drawBackend.supportsMultiDraw, roofCutawayGeometry: renderer.roofCutawayGeometry};
+            minimizeDrawCalls: !drawBackend.supportsMultiDraw, allPlanes: !instance, roofCutawayGeometry: renderer.roofCutawayGeometry};
     }
 
     function installLocAnimations(square, tracks, data) {
@@ -993,7 +993,12 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         const planes = frustum.planes;
         mapManager.updateVisibleMaps(drawnSources(), drawnMeshes(), playerX, playerZ, renderDistance, !!instanceHost.instance,
             square => frustum.intersectsBox(square.bounds, square.x - baseX, square.z - baseZ));
-        const roofPlaneLimit = computeFrameRoofPlaneLimit(renderer, mapManager);
+        const cameraTile = {x: Math.floor(eye[0] + baseX + 32), y: Math.floor(eye[2] + baseZ + 32)};
+        const playerTile = {x: Math.floor(position.x + 0.5), y: Math.floor(position.z + 0.5)};
+        const roofPlaneLimit = renderer.roofPlaneLimit = computeFrameRoofPlaneLimit(renderer, mapManager, {
+            playerRawPlane: local.level, cameraPitch: controls.getCameraAngles().pitch,
+            cameraTile, playerTile, targetTile: playerTile,
+        });
         const nextSceneryFrame = updateAnimatedLocs(renderer, now);
         checkFrameInteractions(renderer, view, baseX, baseZ, local.level);
         let animatedTextureVisible = false;

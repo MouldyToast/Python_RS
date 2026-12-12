@@ -1,3 +1,4 @@
+import { sceneryVisibleOnLevel } from "../../scene_geometry.js";
 import { addFarTerrainChunk } from "../loader/FarScene.js";
 import { VertexBuffer } from "./VertexBuffer.js";
 import { OverlayFloorType } from "../../rs/config/floortype/OverlayFloorType.js";
@@ -264,7 +265,7 @@ export class SceneBuffer {
         // Expanded placements are already in square space, including contoured vertices.
         const margin = 0.05;
         const range = {chunk, spans, bounds: {min: min.map(value => value - margin), max: max.map(value => value + margin)}};
-        if (roofTile) Object.assign(range, {roofTile, planeCullLevel});
+        if (planeCullLevel !== undefined) Object.assign(range, {roofTile, planeCullLevel});
         if (heightRange || models.some(model => model.prepacked)) {
             range.native = this.addSceneryDrawCommand(models, geometry, base, lod, !!heightRange);
         }
@@ -366,17 +367,20 @@ export class SceneBuffer {
         return offset;
     }
 
-    *addTerrainSteps(scene, level, layers, height, vertices, cornerSamplers, roofCutawayGeometry) {
-        const { locations } = scene.planes[level];
+    *addTerrainSteps(scene, level, layers, height, vertices, cornerSamplers, roofCutawayGeometry, allPlanes, activeLevel = level) {
+        const groundLocations = level === 0 && allPlanes
+            ? scene.planes[activeLevel].locations.filter(([, x, z, , , , , sourceLevel = activeLevel]) =>
+                sceneryVisibleOnLevel(scene, 0, sourceLevel, x * 64 + z))
+            : scene.planes[level].locations;
         const bridgeFlags = scene.planes[1]?.renderFlags;
         const gapVertices = [];
         const gapRanges = [];
         const ranges = [];
         function emit(target, start, end, chunk, plane) {
             if (end === start) return;
-            target.push({offset: start / 9 * 4, elements: (end - start) / 9, chunk, batchKey: plane});
+            target.push({offset: start / 9 * 4, elements: (end - start) / 9, chunk, batchKey: plane, ...(allPlanes ? {planeCullLevel: level} : {})});
         }
-        const sceneryCutouts = level === 0 ? findSceneryCutouts(scene, locations) : null;
+        const sceneryCutouts = level === 0 ? findSceneryCutouts(scene, groundLocations) : null;
         const floorLevels = [level];
         if (floorLevels.length && level < 3 && Object.values(bridgeFlags ?? {}).some(flags => flags & (level === 0 ? 10 : 2))) {
             floorLevels.push(level + 1);
@@ -494,6 +498,7 @@ export class SceneBuffer {
                             (bridgeShape == null && (bridge.colors[tile] != null || bridge.floorTextures[tile] != null))) continue;
                     }
 
+                    if (allPlanes && level > 0) continue;
                     const tileHeights = [h00, h10, h11, h01];
                     const shoreline = isShoreline(shape, colors[tile], floorTextures[tile], overlayTexture);
                     let gaps = terrainGapFaces(shape, rotation, hiddenFaces, hasFloor);

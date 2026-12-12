@@ -6,16 +6,17 @@ const CACHE_FORMAT = 7;
 const MAX_BYTES = 256 * 1024 * 1024;
 const encoder = new TextEncoder();
 
-export async function terrainCacheKey({ scene, level, layers, heights, scrollingLayers, source, minimizeDrawCalls, roofCutawayGeometry }) {
+export async function terrainCacheKey({ scene, level, layers, heights, scrollingLayers, source, minimizeDrawCalls, allPlanes, roofCutawayGeometry }) {
     const textureLayers = [...layers].sort(([a], [b]) => a - b);
+    const planeMode = allPlanes ? ["allPlanes"] : [];
     const scrolling = [...scrollingLayers].sort((a, b) => a - b);
     if (source) {
         // Cache-backed source squares make their meshes and height borders reproducible.
         return `terrain:${JSON.stringify([TERRAIN_FORMAT, source.squares, level,
-            scene.smoothTerrain, source.variantKey, textureLayers, scrolling, !!minimizeDrawCalls, ...(roofCutawayGeometry ? ["roofCutawayGeometry"] : [])])}`;
+            scene.smoothTerrain, source.variantKey, textureLayers, scrolling, !!minimizeDrawCalls, ...planeMode, ...(roofCutawayGeometry ? ["roofCutawayGeometry"] : [])])}`;
     }
     const input = JSON.stringify([TERRAIN_FORMAT, scene, level, textureLayers,
-        [...heights].sort(([a], [b]) => a.localeCompare(b)), scrolling, !!minimizeDrawCalls, ...(roofCutawayGeometry ? ["roofCutawayGeometry"] : [])]);
+        [...heights].sort(([a], [b]) => a.localeCompare(b)), scrolling, !!minimizeDrawCalls, ...planeMode, ...(roofCutawayGeometry ? ["roofCutawayGeometry"] : [])]);
     const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(input)));
     return Array.from(hash, byte => byte.toString(16).padStart(2, "0")).join("");
 }

@@ -332,6 +332,7 @@ ASSETS = {
     "/render/loader/FarScene.js": ("render/loader/FarScene.js", "text/javascript; charset=utf-8"),
     "/network/serverConnection/handlers/inboundSync.js": ("network/serverConnection/handlers/inboundSync.js", "text/javascript; charset=utf-8"),
     "/render/RenderDistancePolicy.js": ("render/RenderDistancePolicy.js", "text/javascript; charset=utf-8"),
+    "/game/roof/RoofVisibility.js": ("game/roof/RoofVisibility.js", "text/javascript; charset=utf-8"),
     "/render/RoofCutaway.js": ("render/RoofCutaway.js", "text/javascript; charset=utf-8"),
     "/render/SceneryVisibility.js": ("render/SceneryVisibility.js", "text/javascript; charset=utf-8"),
     "/render/render/camera/roof.js": ("render/render/camera/roof.js", "text/javascript; charset=utf-8"),

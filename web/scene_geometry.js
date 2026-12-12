@@ -122,19 +122,19 @@ export function sceneryVisibleOnLevel(scene, level, mapLevel, tile) {
     return mapLevel === level ? level === 0 || !bridge : bridge && mapLevel === level + 1;
 }
 
-export function resolveScenery(scene, level, {varbits = {}, varps = {}}, locAnimationOverrides = []) {
+export function resolveScenery(scene, level, {varbits = {}, varps = {}}, locAnimationOverrides = [], allPlanes = false) {
     const overrides = locAnimationOverrides.length
         ? locOverridesBySlot({locAnimationOverrides}, scene.square[0] * 64, scene.square[1] * 64)
         : undefined;
     const plane = scene.planes[level];
     const variants = [];
     const locations = [];
-    const mapLevels = level === 0 ? scene.planes.map((_, mapLevel) => mapLevel) :
+    const mapLevels = allPlanes || level === 0 ? scene.planes.map((_, mapLevel) => mapLevel) :
         [level, level + 1].filter(mapLevel => mapLevel < scene.planes.length);
     for (const mapLevel of mapLevels) {
         for (const [id, x, z, shape, angle, baseModels, models] of scene.planes[mapLevel].locations) {
             const tile = x * 64 + z;
-            if (!sceneryVisibleOnLevel(scene, level, mapLevel, tile)) continue;
+            if (!allPlanes && !sceneryVisibleOnLevel(scene, level, mapLevel, tile)) continue;
             const bridge = !!(scene.planes[1]?.renderFlags?.[tile] & 2);
             const seqOverride = overrides && getLocAnimationOverride(overrides, id, x, z,
                 mapLevel - Number(bridge), shape, angle);

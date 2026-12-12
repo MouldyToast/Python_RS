@@ -429,3 +429,48 @@ test("roof masks cut one upper tile in both terrain and scenery draw lists", asy
     assert.equal(cutaway.revision, 2);
     assert.equal(cutaway.getMask(map), undefined);
 });
+
+test("stock roof cutoff keeps actors' logical plane and filters the loaded upper storeys", async () => {
+    const {computeRoofPlaneLimit} = await import("../web/game/roof/RoofVisibility.js");
+    const {computeTileAt} = await import("../web/render/render/interact/menu2.js");
+    const {resolveScenery} = await import("../web/scene_geometry.js");
+    const {drawTerrain, filterSceneryRanges} = await import("../web/render/render/draw2.js");
+    const input = buildInput([[1, 2, 3]]);
+    const {scene} = input;
+    Object.assign(input, {allPlanes: true, locUpdate: undefined, scrollingLayers: new Set()});
+    for (const plane of scene.planes) {
+        Object.assign(plane, {present: new Uint8Array(4096), colors: Array(4096).fill(null), floorTextures: {}, overlays: {}, renderFlags: {}});
+    }
+    scene.planes[0].present[2 * 64 + 3] = scene.planes[1].present[2 * 64 + 3] = 1;
+    scene.planes[0].colors[2 * 64 + 3] = 0x3d2b0b;
+    scene.planes[1].colors[2 * 64 + 3] = 0x3d2b0b;
+    scene.planes[1].locations = [[1, 2, 3, 12, 0, [1]]];
+    scene.planes[1].present[4 * 64 + 3] = 1;
+    scene.planes[1].colors[4 * 64 + 3] = 0x3d2b0b;
+    scene.planes[0] = resolveScenery(scene, 0, {}, [], true).plane;
+    const mesh = new SdMapDataLoader().buildGeometry(input);
+    assert.deepEqual(mesh.drawRanges.map(range => range.planeCullLevel), [0, 1]);
+    assert.deepEqual(mesh.sceneryDrawRanges.full.map(range => range.planeCullLevel), [0, 2]);
+    const point = {x: 3202, y: 3203};
+    const map = {...mesh, x: 3200, z: 3200, opaqueRanges: [[0, mesh.opaqueEnd]],
+        getRenderBaseTileX: () => 3200, getRenderBaseTileY: () => 3200,
+        getTileRenderFlag: (_plane, x, y) => x === 1 && y === 2 ? 4 : 0};
+    const manager = {getMapForWorldTile: () => map};
+    const state = {playerRawPlane: 0, cameraTile: {x: 3200, y: 3201}, playerTile: point, targetTile: point};
+    assert.equal(computeRoofPlaneLimit(manager, 3, {...state, cameraPitch: 309}), 0);
+    assert.equal(computeRoofPlaneLimit(manager, 3, {...state, cameraPitch: 310}), 3);
+    assert.equal(computeRoofPlaneLimit(manager, 3, {...state, cameraPitch: 350, playerTile: {x: 3201, y: 3202}}), 0);
+    assert.equal(computeRoofPlaneLimit(manager, 3, {...state, cameraPitch: 350, roofsHidden: true, playerRawPlane: 1}), 1);
+
+    const gl = {drawElements(_a, _b, _c, offset) { this.drawn.push(offset); }, drawn: []};
+    drawTerrain(gl, map, point, 25, () => true, 23, 0);
+    assert.deepEqual(gl.drawn, [mesh.drawRanges[0].offset]);
+    const visible = () => true;
+    const culling = {map, point, lodDistance: 23, roofPlaneLimit: 0};
+    assert.deepEqual(filterSceneryRanges(map, visible, undefined, undefined, culling), [[0, 27]]);
+    const host = {mapManager: {visibleMaps: [map], visibleMapCount: 1}, getPlayerRawPlane: () => 0, roofPlaneLimit: 0};
+    const ray = {eye: [3204.25, 5, 3203.25], direction: [0, -1, 0], near: 0, far: 10};
+    assert.equal(computeTileAt(host, ray), undefined);
+    host.roofPlaneLimit = 3;
+    assert.deepEqual(computeTileAt(host, ray), {x: 3204, y: 3203, plane: 0});
+});

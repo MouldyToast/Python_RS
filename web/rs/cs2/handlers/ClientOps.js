@@ -1,4 +1,5 @@
 // Adapted from TSPS 50f1ef12f. See web/LICENSE-cache-model-reader.
+import { VARBIT_ROOF_REMOVAL } from "../../../common/vars.js";
 import { Opcodes } from "../Opcodes.js";
 import { isMobileClient, reportedClientType } from "../ClientType.js";
 
@@ -37,6 +38,12 @@ export function registerClientOps(handlers) {
     handlers.set(Opcodes.KEYHELD, ctx => {
         const key = ctx.popInt();
         ctx.pushInt(ctx.context.isKeyHeld?.(key) ? 1 : 0);
+    });
+    handlers.set(Opcodes.GETREMOVEROOFS, ctx => ctx.pushInt(ctx.context.getRoofsHidden?.() ? 1 : 0));
+    handlers.set(Opcodes.SETREMOVEROOFS, ctx => {
+        const hidden = ctx.popInt() === 1;
+        ctx.context.setRoofsHidden?.(hidden);
+        ctx.varManager?.setVarbit(VARBIT_ROOF_REMOVAL, Number(hidden));
     });
     handlers.set(Opcodes.SETSHIFTCLICKDROP, ctx => {
         const enabled = ctx.popInt() === 1;
@@ -177,6 +184,7 @@ export function registerClientOps(handlers) {
     handlers.set(Opcodes.GAMEOPTION_SET, ctx => {
         const [id, value] = ctx.takeInts(2);
         (ctx.gameOptions ??= new Map()).set(id, value);
+        ctx.context.setGameOption?.(id, value);
     });
     handlers.set(Opcodes.DEVICEOPTION_SET, ctx => {
         const [id, value] = ctx.takeInts(2);

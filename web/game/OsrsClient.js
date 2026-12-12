@@ -8,7 +8,7 @@ import { ChatHistoryStore } from "../rs/cs2/ChatHistory.js";
 import { CHATBOX_GROUP_ID, CHATBOX_PANE, PM_CHAT_GROUP_ID, PM_CHAT_PANE } from "../widgets/gl/chatbox.js";
 import { handleInboundWorld } from "../network/serverConnection/handlers/inboundWorld.js";
 import { sendInventoryUseOn } from "../network/serverConnection/outgoing/inventoryChat.js";
-import { VARBIT_COMBATLEVEL_TRANSMIT, VARC_COMBAT_LEVEL, VARP_SPECIAL_ENERGY } from "../common/vars.js";
+import { VARBIT_COMBATLEVEL_TRANSMIT, VARBIT_ROOF_REMOVAL, VARBIT_ROOF_REMOVAL_OVERRIDE, VARC_COMBAT_LEVEL, VARP_SPECIAL_ENERGY } from "../common/vars.js";
 import { GameState } from "./login/GameState.js";
 import { createRenderer } from "./GameRenderers.js";
 import { VarcPersistence } from "./vars/VarcPersistence.js";
@@ -93,7 +93,24 @@ async function loadGroup(index, id) {
 
 const DEFAULT_RENDER_DISTANCE = 25;
 
+const GAMEOPTION_REMOVE_ROOF = 1;
+
 export class OsrsClient {
+    roofsHidden = true;
+
+    setRoofsHidden(hidden) {
+        if (this.roofsHidden === hidden) return;
+        this.roofsHidden = hidden;
+        this.worldRenderer?.invalidateRoofState?.();
+        this.widgetManager?.invalidateWidgetRender();
+    }
+
+    applyRoofSettingVars(vars) {
+        if (!vars?.varBitTypeLoader) return;
+        const override = vars.getVarbit(VARBIT_ROOF_REMOVAL_OVERRIDE);
+        this.setRoofsHidden(override > 0 ? override === 2 : vars.getVarbit(VARBIT_ROOF_REMOVAL) === 1);
+    }
+
     expandedMapLoading = 0;
     renderDistance = DEFAULT_RENDER_DISTANCE;
     lodDistance = DEFAULT_RENDER_DISTANCE - 2;
@@ -429,6 +446,11 @@ export class OsrsClient {
                 this.minimapZoomEnabled = enabled;
                 this.setMinimapZoom(4);
             },
+            getRoofsHidden: () => this.roofsHidden,
+            setRoofsHidden: hidden => this.setRoofsHidden(hidden),
+            setGameOption: (id, value) => {
+                if (id === GAMEOPTION_REMOVE_ROOF) this.setRoofsHidden(value === 1);
+            },
             setShiftClickDrop: enabled => { this.clientState.shiftClickDrop = enabled; },
             countTextLines: (text, fontId, width) => countTextLines(text, fonts.get(fontId), width),
             measureParagraphWidth: (text, fontId, width) => measureParagraphWidth(text, fonts.get(fontId), width),
@@ -478,8 +500,10 @@ export class OsrsClient {
         };
         varManager.onVarpChange = id => {
             this.widgetTransmitProcessor?.recordVarpChange(id);
+            this.applyRoofSettingVars(varManager);
             if (id === TOPLEVEL_TEMP) this.widgetManager?.setMinimapState(varManager.getVarbit(MINIMAP_STATE));
         };
+        this.applyRoofSettingVars(varManager);
         return varManager;
     }
 
@@ -492,6 +516,7 @@ export class OsrsClient {
         this.cs2Types = await this.cs2TypeRequest;
         Object.assign(this.cs2Vm.context, this.cs2Types);
         this.cs2Vm.varManager.varBitTypeLoader = this.cs2Types.varBitTypeLoader;
+        this.applyRoofSettingVars(this.cs2Vm.varManager);
         this.updateCombatLevel();
     }
 
@@ -952,6 +977,7 @@ export class OsrsClient {
                 this.widgetManager?.setMinimapState(0);
                 this.clientState.shiftClickDrop = false;
                 this.cs2Vm?.varManager.resetVarps();
+                this.applyRoofSettingVars(this.cs2Vm?.varManager);
                 if (this.cs2Vm && this.widgetManager.rootInterface === RESIZABLE_GAMEFRAME_GROUP_ID) {
                     this.configureDesktopGameframe();
                 }
