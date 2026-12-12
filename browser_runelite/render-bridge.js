@@ -1,0 +1,77 @@
+// Java calls synchronously with client-owned arrays. Consume or copy them before returning.
+export function createRenderBridge(backend, status) {
+    const prefix = "Java_net_runelite_client_plugins_gpu_BrowserScene_";
+    let failure;
+    let scene;
+    const stats = { frames: 0, worldFrames: 0, zones: 0, textures: 0, modelBytes: 0, uiBytes: 0 };
+
+    function fail(error) {
+        if (failure) return;
+        failure = error.message || String(error);
+        status.textContent = "Using software rendering. " + failure;
+        backend.hide();
+        console.error(error);
+    }
+
+    function run(action) {
+        if (failure) return false;
+        try {
+            action();
+            return true;
+        } catch (error) {
+            fail(error);
+            return false;
+        }
+    }
+
+    function selectScene(id) {
+        if (scene === id) return;
+        scene = id;
+        stats.zones = 0;
+        backend.replaceScene();
+    }
+
+    window.runeLiteRenderer = {
+        report: () => ({ ...stats, scene, backend: backend.name, failure }),
+    };
+
+    return {
+        [prefix + "configure"]: async (_lib, vertex, fragment, hsl) =>
+            run(() => backend.configure({ vertex, fragment, hsl })),
+        [prefix + "resetTextures"]: async () => run(() => {
+            stats.textures = 0;
+            backend.replaceTextures();
+        }),
+        [prefix + "texture"]: async (_lib, layer, size, u, v, pixels) => run(() => {
+            backend.uploadTexture(layer, size, u, v, pixels.subarray(0, size * size));
+            stats.textures++;
+        }),
+        [prefix + "uploadZone"]: async (_lib, sceneId, id, opaque, opaqueWords, alpha, alphaWords) => run(() => {
+            selectScene(sceneId);
+            backend.uploadZone(id, opaque.subarray(0, opaqueWords), alpha.subarray(0, alphaWords));
+            stats.zones++;
+        }),
+        [prefix + "present"]: async (_lib, info, view, commands, commandWords, models, modelWords, pixels) => run(() => {
+            const [sceneId, width, height, x, y, viewportX, viewportY, viewportWidth, viewportHeight,
+                sky, overlay, tick, hasView, drawDistance] = info;
+            selectScene(sceneId);
+            backend.draw({
+                width, height, x, y, viewportX, viewportY, viewportWidth, viewportHeight,
+                sky, overlay, tick, hasView, drawDistance,
+                projection: view.subarray(0, 16),
+                camera: view.subarray(16, 19),
+                brightness: view[19],
+                // Each command is [buffer id (-1 for dynamic), alpha, base X, base Z, first vertex, count].
+                commands: commands.subarray(0, commandWords),
+                models: models.subarray(0, modelWords),
+                ui: pixels.subarray(0, width * height),
+            });
+            stats.frames++;
+            if (hasView && stats.worldFrames++ === 0) {
+                status.textContent = "Revision 239. WebGL2 rendering active.";
+            }
+            stats.modelBytes = modelWords * 4;
+            stats.uiBytes = width * height * 4;
+        }),
+    };
+}

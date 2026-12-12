@@ -1,9 +1,19 @@
 const status = document.getElementById("status");
 
 async function start() {
-    const profile = new URLSearchParams(location.search).get("profile") === "1"
+    const query = new URLSearchParams(location.search);
+    const profile = query.get("profile") === "1"
         ? (await import("/profile.js")).createProfile()
         : null;
+    const webgl = query.get("renderer") === "webgl2";
+    let renderNatives;
+    const display = document.getElementById("display");
+    if (webgl) {
+        const [{ createRenderBridge }, { createWebGL2 }] = await Promise.all([
+            import("/render-bridge.js"), import("/webgl2.js"),
+        ]);
+        renderNatives = createRenderBridge(createWebGL2(display), status);
+    }
     profile?.mark("boot-start");
     await navigator.serviceWorker.register("/runtime-worker.js");
     await navigator.serviceWorker.ready;
@@ -27,16 +37,17 @@ async function start() {
         version: 11,
         wasmGC: false,
         javaProperties: ["jdk.net.usePlainSocketImpl=true"],
-        ...(profile && { natives: profile.natives }),
+        natives: { ...profile?.natives, ...renderNatives },
     });
     profile?.mark("runtime-ready");
-    cheerpjCreateDisplay(1060, 780);
+    cheerpjCreateDisplay(1060, 780, display);
     status.textContent = "Revision 239. Sign in when the RuneLite window is ready.";
     profile?.mark("java-main-start");
     const result = await cheerpjRunMain(
         "BrowserBoot",
         "/app/bootstrap.jar:/app/runelite.jar",
         ...(profile ? ["--browser-profile"] : []),
+        ...(webgl ? ["--browser-webgl"] : []),
         "--jav_config=" + location.origin + "/jav_config.ws",
         "--safe-mode",
         "--disable-telemetry",

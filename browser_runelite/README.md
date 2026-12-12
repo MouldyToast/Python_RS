@@ -10,6 +10,14 @@ This launcher runs the repository's revision 239 offline RuneLite JAR using Chee
 
 Setup needs a JDK 11 or newer on PATH and prepares the browser ZIP from the existing cache files.
 
+## Try WebGL2 in Lumbridge
+
+1. After updating `rev239_browser_runelite`, rerun `setup_browser_runelite.py` to rebuild the Java bootstrap. Start `main_browser_runelite.py`.
+2. Open [the WebGL2 launcher](http://127.0.0.1:43600/?renderer=webgl2) in Chrome or Edge. The title screen uses the usual RuneLite display. The page reports when WebGL2 takes over after login.
+3. At Lumbridge, rotate the camera, watch an NPC animate, click to walk, and open a right-click menu. In DevTools, run `runeLiteRenderer.report()` for the rendered frame and asset counts or any fallback error.
+
+Use [WebGL2 with profiling](http://127.0.0.1:43600/?renderer=webgl2&profile=1) for a comparison against the software baseline. Each browser runs its own RuneLite and GPU context. The game connection carries the same JS5 and game traffic in both modes.
+
 ## Build with an OpenRS2 ZIP
 
 From the repository root, install Python 3.11+, the server's Python dependencies, a JDK 11+, and a recent Chromium browser. In particular, the browser launcher uses `websockets` and the server uses `cryptography` for login.
@@ -37,12 +45,14 @@ The User Timing markers cover service worker setup, CheerpJ initialization, and 
 
 Each in-game sample reports the draw completion rate and median, 95th percentile, and maximum frame intervals over approximately two seconds, along with viewport size and camera angles. Input samples time a mouse press accepted by the client to the first draw with a changed local-player position. Use a single walk click from a standstill to associate a sample with that action. Screen presentation and game-server tick timing require their own measurements. The report stays in the page and resets on reload.
 
-## Bundled client's WebGL integration points
+## Browser rendering bridge
 
-| Bundled RuneLite boundary | What a browser renderer needs |
+| Bundled RuneLite boundary | Browser implementation |
 | --- | --- |
-| `loadScene(WorldView, Scene)` and `swapScene(Scene)` | Prepare terrain and scenery by zone and publish the new zone set when the client swaps scenes. The opaque and alpha zone callbacks carry zone coordinates, so use the scene data for the initial upload and keep static buffers resident. |
-| `preSceneDraw`, `drawDynamic`, and `drawTemp` | Apply the live camera and world-view projection and consume current model vertices, placement, and orientation. Collect the changes in Java and measure one batched handoff per frame. |
-| `draw(int)` and `drawUi` | Preserve the client's UI composition over the 3D viewport. The software `Hooks.draw` path skips its canvas blit when the GPU flag is active, so a replacement callback must account for the interface buffer and its input coordinates. |
+| `swapScene`, `drawZoneOpaque`, and `drawZoneAlpha` | The bundled `SceneUploader` packs terrain and scenery into CPU buffers. The backend uploads visible zones, retains them across frames, and replaces them on scene changes or invalidation. |
+| `preSceneDraw`, `drawDynamic`, and `drawTemp` | RuneLite supplies the current camera and posed models. Java sends the camera, draw ranges and packed dynamic vertices in one call per frame. |
+| `draw(int)` | WebGL2 composites RuneLite's interface pixels over the scene and positions the result over the same AWT canvas that receives input. |
 
-The bundled plugin creates a native OpenGL context against an AWT canvas before it registers the callbacks and sets the GPU and Z-buffer flags. A browser implementation needs its own callback and WebGL context. The first render test needs one textured zone and one model moving under the client's live camera. Measure geometry transfer bytes and time, texture uploads after warmup, and draw timing alongside the software baseline.
+`render-bridge.js` defines the backend boundary for textures, packed zone buffers, and frames. Zone vertices use RuneLite's 20-byte format. Dynamic vertices use its 24-byte format. Commands refer to vertex ranges, and the interface arrives as packed ARGB integers. The backend consumes the typed-array views before returning to Java. A WebGPU backend can accept the same data and supply its own shader and projection handling.
+
+The WebGL2 path targets the top-level world view. It orders translucent geometry by model distance, which can differ from the desktop plugin's per-face ordering. A Chromium fixture verified the bundled shader, textured geometry, moving model vertices, interface compositing, and canvas alignment through CheerpJ. A full Lumbridge login with the revision 239 cache and hardware performance measurements still need local verification.

@@ -2,13 +2,19 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.Arrays;
+import net.runelite.client.plugins.gpu.BrowserScene;
 
 public final class BrowserBoot {
     public static void main(String[] args) throws Exception {
-        boolean profile = args.length > 0 && args[0].equals("--browser-profile");
-        if (profile) {
-            args = Arrays.copyOfRange(args, 1, args.length);
+        boolean profile = false;
+        boolean webgl = false;
+        int options = 0;
+        while (options < args.length && args[options].startsWith("--browser-")) {
+            profile |= args[options].equals("--browser-profile");
+            webgl |= args[options].equals("--browser-webgl");
+            options++;
         }
+        args = Arrays.copyOfRange(args, options, args.length);
         Path home = Paths.get("/files");
         Files.createDirectories(home.resolve("Python_RS\\.runelite-offline/jagexcache/oldschool/LIVE"));
         System.setProperty("user.home", home.toString());
@@ -23,6 +29,9 @@ public final class BrowserBoot {
         net.runelite.client.RuneLite.main(args);
         if (profile) {
             BrowserProfile.start();
+        }
+        if (webgl) {
+            BrowserScene.start();
         }
     }
 }
