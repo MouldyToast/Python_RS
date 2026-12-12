@@ -1,0 +1,324 @@
+// 270:0
+[universe]
+type=layer
+width=519
+height=142
+xmode=abs_centre
+ymode=abs_centre
+
+// 270:1
+[com_1]
+type=graphic
+width=519
+height=142
+xmode=abs_centre
+ymode=abs_centre
+layer=universe
+graphic=chat_background
+
+// 270:2
+[top]
+type=layer
+x=1
+y=15
+width=480
+height=30
+xmode=abs_centre
+layer=universe
+
+// 270:3
+[text]
+type=layer
+width=100
+widthmode=minus
+heightmode=minus
+ymode=abs_centre
+layer=top
+
+// 270:4
+[instructions]
+type=text
+widthmode=minus
+heightmode=minus
+xmode=abs_centre
+ymode=abs_centre
+layer=text
+textfont=p11_full
+text=Choose a quantity, then click an item to begin.
+textalignh=centre
+textalignv=bottom
+colour=0x605048
+
+// 270:5
+[title]
+type=text
+widthmode=minus
+heightmode=minus
+xmode=abs_centre
+ymode=abs_centre
+layer=text
+textfont=b12_full
+textalignh=centre
+textalignv=top
+colour=0x403020
+
+// 270:6
+[quantities]
+type=layer
+width=100
+heightmode=minus
+xmode=abs_right
+ymode=abs_centre
+layer=top
+
+// 270:7
+[1]
+type=layer
+width=30
+height=30
+ymode=abs_centre
+layer=quantities
+
+// 270:8
+[5]
+type=layer
+width=30
+height=30
+ymode=abs_centre
+layer=quantities
+
+// 270:9
+[10]
+type=layer
+width=30
+height=30
+ymode=abs_centre
+layer=quantities
+
+// 270:10
+[other]
+type=layer
+width=30
+height=30
+ymode=abs_centre
+layer=quantities
+
+// 270:11
+[x]
+type=layer
+width=30
+height=30
+ymode=abs_centre
+layer=quantities
+
+// 270:12
+[all]
+type=layer
+width=35
+height=30
+ymode=abs_centre
+layer=quantities
+
+// 270:13
+[bottom_holder]
+type=layer
+x=1
+y=5
+width=20
+height=50
+widthmode=minus
+heightmode=minus
+xmode=abs_centre
+ymode=abs_bottom
+layer=universe
+
+// 270:14
+[bottom]
+type=layer
+widthmode=minus
+heightmode=minus
+xmode=abs_centre
+layer=bottom_holder
+
+// 270:15
+[a]
+type=layer
+width=100
+height=75
+xmode=abs_centre
+ymode=abs_centre
+layer=bottom
+
+// 270:16
+[b]
+type=layer
+width=100
+height=75
+xmode=abs_centre
+ymode=abs_centre
+layer=bottom
+
+// 270:17
+[c]
+type=layer
+width=100
+height=75
+xmode=abs_centre
+ymode=abs_centre
+layer=bottom
+
+// 270:18
+[d]
+type=layer
+width=100
+height=75
+xmode=abs_centre
+ymode=abs_centre
+layer=bottom
+
+// 270:19
+[e]
+type=layer
+width=100
+height=75
+xmode=abs_centre
+ymode=abs_centre
+layer=bottom
+
+// 270:20
+[f]
+type=layer
+width=100
+height=75
+xmode=abs_centre
+ymode=abs_centre
+layer=bottom
+
+// 270:21
+[g]
+type=layer
+width=100
+height=75
+xmode=abs_centre
+ymode=abs_centre
+layer=bottom
+
+// 270:22
+[h]
+type=layer
+width=100
+height=75
+xmode=abs_centre
+ymode=abs_centre
+layer=bottom
+
+// 270:23
+[i]
+type=layer
+width=100
+height=75
+xmode=abs_centre
+ymode=abs_centre
+layer=bottom
+
+// 270:24
+[j]
+type=layer
+width=100
+height=75
+xmode=abs_centre
+ymode=abs_centre
+layer=bottom
+
+// 270:25
+[k]
+type=layer
+width=100
+height=75
+xmode=abs_centre
+ymode=abs_centre
+layer=bottom
+
+// 270:26
+[l]
+type=layer
+width=100
+height=75
+xmode=abs_centre
+ymode=abs_centre
+layer=bottom
+
+// 270:27
+[m]
+type=layer
+width=100
+height=75
+xmode=abs_centre
+ymode=abs_centre
+layer=bottom
+
+// 270:28
+[n]
+type=layer
+width=100
+height=75
+xmode=abs_centre
+ymode=abs_centre
+layer=bottom
+
+// 270:29
+[o]
+type=layer
+width=100
+height=75
+xmode=abs_centre
+ymode=abs_centre
+layer=bottom
+
+// 270:30
+[p]
+type=layer
+width=100
+height=75
+xmode=abs_centre
+ymode=abs_centre
+layer=bottom
+
+// 270:31
+[q]
+type=layer
+width=100
+height=75
+xmode=abs_centre
+ymode=abs_centre
+layer=bottom
+
+// 270:32
+[r]
+type=layer
+width=100
+height=75
+xmode=abs_centre
+ymode=abs_centre
+layer=bottom
+
+// 270:33
+[scrollbar]
+type=layer
+x=9
+y=7
+width=16
+height=52
+heightmode=minus
+xmode=abs_right
+ymode=abs_bottom
+layer=universe
+hide=yes
+
+// 270:34
+[tooltip]
+type=layer
+width=1
+height=1
+layer=universe
+

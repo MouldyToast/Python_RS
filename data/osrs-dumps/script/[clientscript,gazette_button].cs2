@@ -1,0 +1,3 @@
+// 3360
+[clientscript,gazette_button](component $component, int $int)
+~gazette_button($component, $int);

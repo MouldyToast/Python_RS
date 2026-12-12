@@ -1,0 +1,9 @@
+// 3188
+[clientscript,league_relics_init](component $header, component $relic_available_header, component $backgrounds, component $icons, component $outlines, component $names, component $clickzones, component $view_all, component $view_all_scrollbar, component $view_one, component $confirm, component $loading, component $league_btn_menu, component $league_menu_frame, component $league_menu_overlay, component $progress_bar, component $tooltip, component $close_button)
+~leagues_close_button($close_button, false, 0);
+def_int $int = ~steelborder(league_relics:frame, "Relics", 1);
+def_component $infinity = league_relics:infinity;
+if_setontimer("responsive_interface_scaler($infinity, -1)", $infinity);
+if_setonresize("league_relics_draw_selections($header, $relic_available_header, $backgrounds, $icons, $outlines, $names, $clickzones, $view_all, $view_all_scrollbar, $view_one, $confirm, $loading, $league_btn_menu, $league_menu_frame, $league_menu_overlay, $int, 0, $progress_bar, $tooltip)", $infinity);
+~steelborder(league_relics:extra_info_frame, "", 1);
+~script7751(league_relics:extra_info_close_button, league_relics:extra_info_backing, league_relics:extra_info);

@@ -1,0 +1,3 @@
+// 882
+[clientscript,gnomeball_score](component $component)
+~gnomeball_score($component);

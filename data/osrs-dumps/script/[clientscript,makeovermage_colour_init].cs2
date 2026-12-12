@@ -1,0 +1,4 @@
+// 695
+[clientscript,makeovermage_colour_init](component $colour)
+~makeovermage_colour_update($colour);
+if_setonvartransmit("makeovermage_colour_update($colour){if2, easter_2005, hw17_variable}", $colour);

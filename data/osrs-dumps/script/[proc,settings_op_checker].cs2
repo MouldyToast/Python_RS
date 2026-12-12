@@ -1,0 +1,13 @@
+// 3956
+[proc,settings_op_checker](struct $struct, boolean $boolean)(boolean)
+~settings_op_sound($boolean);
+def_string $string = "";
+if ($boolean = false) {
+    if (~on_mobile = true & string_length(struct_param($struct, param_1117)) > 0) {
+        $string = struct_param($struct, param_1117);
+    } else {
+        $string = struct_param($struct, param_1116);
+    }
+    mes($string);
+}
+return($boolean);

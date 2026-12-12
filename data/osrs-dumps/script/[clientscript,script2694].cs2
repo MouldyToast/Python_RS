@@ -1,0 +1,9 @@
+// 2694
+[clientscript,script2694](int $int)
+if (clientclock < $int) {
+    return;
+}
+~script2692(false, false);
+if_setonmouserepeat("script2691(true, false)", tournament_supplies:loadout_apply);
+if_setonmouseleave("script2691(false, false)", tournament_supplies:loadout_apply);
+if_setonop("script2693(event_op)", tournament_supplies:loadout_apply);

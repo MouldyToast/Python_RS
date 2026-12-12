@@ -1,0 +1,6 @@
+// 1236
+[clientscript,script1236](component $discard_all, int $int)
+if ($int ! 1) {
+    return;
+}
+~script1237;

@@ -1,0 +1,3 @@
+// 2075
+[proc,script2075](string $string)
+~debug_mes($string);

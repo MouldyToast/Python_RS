@@ -1,0 +1,76 @@
+// 2245
+[proc,script2245](dbrow $dbrow, int $int1, int $int2)(string)
+def_int $int3 = 0;
+def_int $int4 = 0;
+def_int $int5 = 0;
+switch_int ($int2) {
+    case 0 :
+        return(tostring(~script3236($dbrow)));
+    case 9 :
+        return(tostring(~bool_to_int(db_getfield($dbrow, quest:members, 0))));
+    case 10 :
+        $int3 = db_getfield($dbrow, quest:type, 0);
+        if ($int3 < 0) {
+            return("**********");
+        } else {
+            return(tostring($int3));
+        }
+    case 2 :
+        $int3 = $int1;
+        if ($int3 < 0) {
+            return("**********");
+        } else {
+            return(tostring($int3));
+        }
+    case 3 :
+        $int3 = db_getfield($dbrow, quest:difficulty, 0);
+        if ($int3 < 0) {
+            return("**********");
+        } else {
+            return(tostring($int3));
+        }
+    case 4 :
+        $int3 = db_getfield($dbrow, quest:length, 0);
+        if ($int3 < 0) {
+            return("**********");
+        } else {
+            return(tostring($int3));
+        }
+    case 5 :
+        $int3 = db_getfield($dbrow, quest:series, 0);
+        if ($int3 < 0) {
+            return("XXXXXXXXXXXX");
+        } else {
+            return(enum(int, string, enum_2097, $int3));
+        }
+    case 6 :
+        $int3 = db_getfield($dbrow, quest:location, 0);
+        if ($int3 < 0) {
+            return("**********");
+        } else {
+            return(enum(int, string, enum_2096, $int3));
+        }
+    case 7 :
+        return(tostring(calc(10000 + ~max(db_getfield($dbrow, quest:requirement_combat, 0), db_getfield($dbrow, quest:recommended_combat, 0)))));
+    case 8 :
+        $int3, $int4, $int5 = db_getfield($dbrow, quest:releasedate, 0);
+        $int3, $int4 = calc(10 + $int3), calc(10 + $int4);
+        if ($int5 < 2001) {
+            return("**********");
+        } else {
+            return("<tostring($int5)><tostring($int4)><tostring($int3)>");
+        }
+    case 1 :
+        return(db_getfield($dbrow, quest:sortname, 0));
+    case 12 :
+        return("<tostring(calc(10000 + db_getfield($dbrow, quest:seriesno, 0)))><db_getfield($dbrow, quest:sortname, 0)>");
+    case 13 :
+        return(tostring(calc(10000 + db_getfield($dbrow, quest:id, 0))));
+    case 11 :
+        $int3 = db_getfield($dbrow, quest:ftue_starter, 0);
+        if ($int3 < 0) {
+            return("**********");
+        } else {
+            return(tostring($int3));
+        }
+}

@@ -1,0 +1,452 @@
+// 0
+[varclansetting_0]
+type=int
+
+// 1
+[varclansetting_1]
+type=int
+
+// 2
+[varclansetting_2]
+type=int
+
+// 3
+[varclansetting_3]
+type=int
+
+// 4
+[varclansetting_4]
+type=int
+
+// 5
+[varclansetting_5]
+type=int
+
+// 6
+[varclansetting_6]
+type=int
+
+// 7
+[varclansetting_7]
+type=int
+
+// 8
+[varclansetting_8]
+type=int
+
+// 9
+[varclansetting_9]
+type=int
+
+// 10
+[varclansetting_10]
+type=int
+
+// 11
+[varclansetting_11]
+type=int
+
+// 12
+[varclansetting_12]
+type=int
+
+// 13
+[varclansetting_13]
+type=int
+
+// 14
+[varclansetting_14]
+type=int
+
+// 15
+[varclansetting_15]
+type=int
+
+// 16
+[varclansetting_16]
+type=int
+
+// 17
+[varclansetting_17]
+type=int
+
+// 18
+[varclansetting_18]
+type=int
+
+// 19
+[varclansetting_19]
+type=int
+
+// 20
+[varclansetting_20]
+type=int
+
+// 21
+[varclansetting_21]
+type=int
+
+// 22
+[varclansetting_22]
+type=int
+
+// 23
+[varclansetting_23]
+type=int
+
+// 24
+[varclansetting_24]
+type=int
+
+// 25
+[varclansetting_25]
+type=int
+
+// 26
+[varclansetting_26]
+type=int
+
+// 27
+[varclansetting_27]
+type=int
+
+// 28
+[varclansetting_28]
+type=int
+
+// 29
+[varclansetting_29]
+type=int
+
+// 30
+[varclansetting_30]
+type=int
+
+// 31
+[varclansetting_31]
+type=int
+
+// 32
+[varclansetting_32]
+type=int
+
+// 33
+[varclansetting_33]
+type=int
+
+// 34
+[varclansetting_34]
+type=int
+
+// 35
+[varclansetting_35]
+type=int
+
+// 36
+[varclansetting_36]
+type=hash64
+
+// 37
+[varclansetting_37]
+type=int
+
+// 38
+[varclansetting_38]
+type=int
+
+// 39
+[varclansetting_39]
+type=int
+
+// 40
+[varclansetting_40]
+type=int
+
+// 41
+[varclansetting_41]
+type=int
+
+// 42
+[varclansetting_42]
+type=int
+
+// 43
+[varclansetting_43]
+type=int
+
+// 44
+[varclansetting_44]
+type=int
+
+// 45
+[varclansetting_45]
+type=int
+
+// 46
+[varclansetting_46]
+type=int
+
+// 47
+[varclansetting_47]
+type=hash64
+
+// 48
+[varclansetting_48]
+type=int
+
+// 49
+[varclansetting_49]
+type=int
+
+// 50
+[varclansetting_50]
+type=int
+
+// 51
+[varclansetting_51]
+type=int
+
+// 52
+[varclansetting_52]
+type=int
+
+// 53
+[varclansetting_53]
+type=int
+
+// 54
+[varclansetting_54]
+type=int
+
+// 55
+[varclansetting_55]
+type=int
+
+// 56
+[varclansetting_56]
+type=int
+
+// 57
+[varclansetting_57]
+type=int
+
+// 58
+[varclansetting_58]
+type=int
+
+// 59
+[varclansetting_59]
+type=int
+
+// 60
+[varclansetting_60]
+type=int
+
+// 61
+[varclansetting_61]
+type=int
+
+// 62
+[varclansetting_62]
+type=int
+
+// 63
+[varclansetting_63]
+type=int
+
+// 64
+[varclansetting_64]
+type=int
+
+// 65
+[varclansetting_65]
+type=int
+
+// 66
+[varclansetting_66]
+type=int
+
+// 67
+[varclansetting_67]
+type=int
+
+// 68
+[varclansetting_68]
+type=int
+
+// 69
+[varclansetting_69]
+type=int
+
+// 70
+[varclansetting_70]
+type=int
+
+// 71
+[varclansetting_71]
+type=int
+
+// 72
+[varclansetting_72]
+type=int
+
+// 73
+[varclansetting_73]
+type=int
+
+// 74
+[varclansetting_74]
+type=int
+
+// 75
+[varclansetting_75]
+type=int
+
+// 76
+[varclansetting_76]
+type=int
+
+// 77
+[varclansetting_77]
+type=int
+
+// 78
+[varclansetting_78]
+type=int
+
+// 79
+[varclansetting_79]
+type=int
+
+// 80
+[varclansetting_80]
+type=int
+
+// 81
+[varclansetting_81]
+type=int
+
+// 82
+[varclansetting_82]
+type=int
+
+// 83
+[varclansetting_83]
+type=int
+
+// 84
+[varclansetting_84]
+type=int
+
+// 85
+[varclansetting_85]
+type=int
+
+// 86
+[varclansetting_86]
+type=int
+
+// 87
+[varclansetting_87]
+type=int
+
+// 88
+[varclansetting_88]
+type=int
+
+// 89
+[varclansetting_89]
+type=int
+
+// 90
+[varclansetting_90]
+type=int
+
+// 91
+[varclansetting_91]
+type=int
+
+// 92
+[varclansetting_92]
+type=int
+
+// 93
+[varclansetting_93]
+type=int
+
+// 94
+[varclansetting_94]
+type=int
+
+// 95
+[varclansetting_95]
+type=int
+
+// 96
+[varclansetting_96]
+type=int
+
+// 97
+[varclansetting_97]
+type=int
+
+// 98
+[varclansetting_98]
+type=int
+
+// 99
+[varclansetting_99]
+type=int
+
+// 100
+[varclansetting_100]
+type=int
+
+// 101
+[varclansetting_101]
+type=int
+
+// 102
+[varclansetting_102]
+type=int
+
+// 103
+[varclansetting_103]
+type=int
+
+// 104
+[varclansetting_104]
+type=int
+
+// 105
+[varclansetting_105]
+type=int
+
+// 106
+[varclansetting_106]
+type=int
+
+// 107
+[varclansetting_107]
+type=int
+
+// 108
+[varclansetting_108]
+type=int
+
+// 109
+[varclansetting_109]
+type=int
+
+// 110
+[varclansetting_110]
+type=int
+
+// 111
+[varclansetting_111]
+type=int
+
+// 112
+[varclansetting_112]
+type=int
+

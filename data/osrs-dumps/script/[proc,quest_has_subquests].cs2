@@ -1,0 +1,3 @@
+// 7328
+[proc,quest_has_subquests](dbrow $dbrow)(boolean)
+return(db_getfield($dbrow, quest:has_subquests, 0));

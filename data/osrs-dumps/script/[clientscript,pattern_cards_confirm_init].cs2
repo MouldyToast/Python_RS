@@ -1,0 +1,4 @@
+// 121
+[clientscript,pattern_cards_confirm_init](component $confirm)
+~pattern_cards_confirm_update($confirm);
+if_setonvartransmit("pattern_cards_confirm_update($confirm){pattern_varp}", $confirm);

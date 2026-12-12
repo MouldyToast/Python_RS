@@ -1,0 +1,4 @@
+// 5175
+[clientscript,helper_agility_add_xp](int $int)
+%helper_agility_xp_gained = calc(%helper_agility_xp_gained + $int);
+~script5172;

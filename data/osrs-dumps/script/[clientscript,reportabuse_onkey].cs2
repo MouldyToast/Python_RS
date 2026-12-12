@@ -1,0 +1,11 @@
+// 5093
+[clientscript,reportabuse_onkey](int $key, char $char)
+if (~keypress_permit(null, reportabuse) = false) {
+    return;
+}
+if ($key = ^key_return) {
+    ~reportabuse_page_set(true);
+} else {
+    %snapshot_name = ~add_to_inputstring(%snapshot_name, 2, $key, $char);
+    ~reportabuse_name_set;
+}

@@ -1,0 +1,3 @@
+// 4565
+[clientscript,settings_npc_attack_options](component $attack_priority_npc, component $attack_priority_npc_buttons, component $dropdown_container, component $dropdown_panel, component $dropdown_scrollbar, component $tooltip, component $universe)
+~settings_side_dropdown_create($attack_priority_npc, $attack_priority_npc_buttons, $dropdown_container, $dropdown_panel, $dropdown_scrollbar, $tooltip, $universe, "NPC 'Attack' options", struct_2738);

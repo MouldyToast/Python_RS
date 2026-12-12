@@ -1,0 +1,105 @@
+// 1786
+[proc,inventory_op_override](obj $obj, int $int)(string)
+def_string $string = oc_iop($obj, $int);
+if (map_members = true | oc_members($obj) = 0) {
+    switch_obj ($obj) {
+        case tob_teleport :
+            if ($int = 3) {
+                if (%teleport_crystal_afk_mode = 1) {
+                    $string = "Disable-autotele";
+                } else {
+                    $string = "Enable-autotele";
+                }
+            }
+        case league_bankers_note :
+            if ($int = 1 & %league_reusable_protected_obj ! null) {
+                $string = "all";
+                if (%league_bankers_note_mode = 0) {
+                    if (%league_bankers_note_quantity > 0 & %league_bankers_note_quantity < 27) {
+                        $string = tostring(%league_bankers_note_quantity);
+                    }
+                    $string = "Note-<$string>";
+                } else {
+                    if (%league_bankers_unnote_quantity > 0 & %league_bankers_unnote_quantity < 27) {
+                        $string = tostring(%league_bankers_unnote_quantity);
+                    }
+                    $string = "Un-note-<$string>";
+                }
+            }
+        case mourning_teleport_crystal_5, mourning_teleport_crystal_4, mourning_teleport_crystal_3, mourning_teleport_crystal_2, mourning_teleport_crystal_1, prif_teleport_crystal :
+            if (%mourning_teleport_destination_toggle = 0) {
+                if ($int = 1) {
+                    $string = "Lletya";
+                } else if ($int = 2) {
+                    $string = "Prifddinas";
+                }
+            } else if (%mourning_teleport_destination_toggle = 1) {
+                if ($int = 1) {
+                    $string = "Prifddinas";
+                } else if ($int = 2) {
+                    $string = "Lletya";
+                }
+            }
+        case rcu_pouch_small :
+            if (~script3197(%small_essence_pouch, ~script3198, %small_essence_pouch_type) = true) {
+                if ($int = 1) {
+                    $string = "Fill";
+                } else if ($int = 3) {
+                    $string = "Empty";
+                }
+            } else if ($int = 1) {
+                $string = "Empty";
+            } else if ($int = 3) {
+                $string = "Fill";
+            }
+        case rcu_pouch_medium, rcu_pouch_medium_degrade :
+            if (~script3197(%medium_essence_pouch, ~script3670, %medium_essence_pouch_type) = true) {
+                if ($int = 1) {
+                    $string = "Fill";
+                } else if ($int = 3) {
+                    $string = "Empty";
+                }
+            } else if ($int = 1) {
+                $string = "Empty";
+            } else if ($int = 3) {
+                $string = "Fill";
+            }
+        case rcu_pouch_large, rcu_pouch_large_degrade :
+            if (~script3197(%large_essence_pouch, ~script3671, %large_essence_pouch_type) = true) {
+                if ($int = 1) {
+                    $string = "Fill";
+                } else if ($int = 3) {
+                    $string = "Empty";
+                }
+            } else if ($int = 1) {
+                $string = "Empty";
+            } else if ($int = 3) {
+                $string = "Fill";
+            }
+        case rcu_pouch_giant, rcu_pouch_giant_degrade :
+            if (~script3197(%giant_essence_pouch, ~script3695, %giant_essence_pouch_type) = true) {
+                if ($int = 1) {
+                    $string = "Fill";
+                } else if ($int = 3) {
+                    $string = "Empty";
+                }
+            } else if ($int = 1) {
+                $string = "Empty";
+            } else if ($int = 3) {
+                $string = "Fill";
+            }
+        case rcu_pouch_colossal, rcu_pouch_colossal_degrade :
+            if (~script3197(%colossal_essence_pouch, ~script4592, %colossal_essence_pouch_type) = true) {
+                if ($int = 1) {
+                    $string = "Fill";
+                } else if ($int = 3) {
+                    $string = "Empty";
+                }
+            } else if ($int = 1) {
+                $string = "Empty";
+            } else if ($int = 3) {
+                $string = "Fill";
+            }
+    }
+}
+return($string);

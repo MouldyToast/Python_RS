@@ -1,0 +1,18 @@
+// 4784
+[proc,ca_tasks_completed_tier](int $int)(int)
+switch_int ($int) {
+    case 1 :
+        return(%ca_total_tasks_completed_easy);
+    case 2 :
+        return(%ca_total_tasks_completed_medium);
+    case 3 :
+        return(%ca_total_tasks_completed_hard);
+    case 4 :
+        return(%ca_total_tasks_completed_elite);
+    case 5 :
+        return(%ca_total_tasks_completed_master);
+    case 6 :
+        return(%ca_total_tasks_completed_grandmaster);
+    case default :
+        return(-1);
+}

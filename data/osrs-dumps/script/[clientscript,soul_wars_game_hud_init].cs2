@@ -1,0 +1,5 @@
+// 361
+[clientscript,soul_wars_game_hud_init](component $universe, component $dodger, component $content, component $graveyard_west, component $graveyard_west_fill, component $graveyard_west_bar, component $obelisk, component $obelisk_fill, component $obelisk_bar, component $graveyard_east, component $graveyard_east_fill, component $graveyard_east_bar, component $activity_bar_fill)
+~interface_dodger_init($dodger, $content, setbit(52968, 16), ^setpos_abs_left, ^setpos_abs_top, false);
+if_setonvartransmit("soul_wars_game_hud_update($graveyard_west, $graveyard_west_fill, $graveyard_west_bar, $obelisk, $obelisk_fill, $obelisk_bar, $graveyard_east, $graveyard_east_fill, $graveyard_east_bar, $activity_bar_fill){soul_wars_temp_1, soul_wars_temp_2}", $universe);
+~soul_wars_game_hud_update($graveyard_west, $graveyard_west_fill, $graveyard_west_bar, $obelisk, $obelisk_fill, $obelisk_bar, $graveyard_east, $graveyard_east_fill, $graveyard_east_bar, $activity_bar_fill);

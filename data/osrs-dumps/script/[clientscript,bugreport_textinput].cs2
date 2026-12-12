@@ -1,0 +1,11 @@
+// 1905
+[clientscript,bugreport_textinput](int $int)
+def_string $string = "";
+if (~on_mobile = true) {
+    if ($int = 10223631) {
+        $string = %bugreport_desc;
+    } else if ($int = 10223637) {
+        $string = %bugreport_repro;
+    }
+    ~keyboard_show_string(0, 500, $string);
+}

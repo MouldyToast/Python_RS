@@ -1,0 +1,20 @@
+// 3331
+[clientscript,script3331](component $component, coord $coord, mapelement $mapelement)
+if ($coord = null | worldmap_isloaded = false) {
+    return;
+}
+def_wma $wma = worldmap_getmap($coord);
+if (~script1814($wma) = false) {
+    return;
+}
+def_int $int4 = -1;
+def_int $int5 = -1;
+$int4, $int5 = worldmap_getdisplayposition;
+if (worldmap_coordinmap($wma, $coord) = false) {
+    return;
+}
+if ($wma ! worldmap_getcurrentmap) {
+    worldmap_setmap($wma);
+}
+if_sethide(false, $component);
+if_setontimer("script3332($component, $coord, $mapelement, 0, $int4, $int5)", $component);

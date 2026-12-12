@@ -1,0 +1,3 @@
+// 3795
+[clientscript,script3795](component $component)
+if_setobject(%eyeglo_coin_selected, 1, $component);

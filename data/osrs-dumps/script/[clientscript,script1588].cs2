@@ -1,0 +1,5 @@
+// 1588
+[clientscript,script1588](int $int)
+if (cc_find(kill_log:streak, $int) = true) {
+    cc_settext("0");
+}

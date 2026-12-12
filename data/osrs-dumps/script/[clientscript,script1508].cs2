@@ -1,0 +1,13 @@
+// 1508
+[clientscript,script1508](string $string)
+if (string_length($string) <= 0 | compare($string, " ") = 0) {
+    %chat_background_invisible_timeout = calc(clientclock + 20);
+    ~toplevel_chatbox_background;
+    if_setontimer("script1509", messagebox:universe);
+} else {
+    if (%chat_background_invisible_timeout > clientclock) {
+        %chat_background_invisible_timeout = 0;
+        ~toplevel_chatbox_background;
+    }
+    if_setontimer(null, messagebox:universe);
+}

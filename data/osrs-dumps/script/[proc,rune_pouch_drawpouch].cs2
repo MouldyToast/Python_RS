@@ -1,0 +1,9 @@
+// 666
+[proc,rune_pouch_drawpouch](component $component)
+def_int $int = 1;
+while ($int <= 6) {
+    if (cc_find($component, calc($int - 1)) = true & .cc_find($component, calc($int + 6 - 1)) = true) {
+        ~rune_pouch_drawpouch_slot($int);
+    }
+    $int = calc($int + 1);
+}

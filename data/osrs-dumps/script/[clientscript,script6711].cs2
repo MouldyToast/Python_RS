@@ -1,0 +1,3 @@
+// 6711
+[clientscript,script6711](component $capacity)
+if_settext(tostring(216), $capacity);

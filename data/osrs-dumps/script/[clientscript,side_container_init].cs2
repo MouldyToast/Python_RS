@@ -1,0 +1,4 @@
+// 4125
+[clientscript,side_container_init](component $side_container)
+if_setonvartransmit("side_container_reload($side_container){mobile_options_transmit}", $side_container);
+~side_container_reload($side_container);

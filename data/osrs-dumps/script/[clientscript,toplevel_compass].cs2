@@ -1,0 +1,3 @@
+// 7559
+[clientscript,toplevel_compass](component $compassclick, enum $enum)
+~toplevel_compass($compassclick, $enum);

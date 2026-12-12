@@ -1,0 +1,5 @@
+// 251
+[clientscript,nzone_rewards_updatepotion](component $component, int $int, obj $obj)
+if (cc_find($component, $int) = true) {
+    ~nzone_rewards_updatepotion($obj);
+}

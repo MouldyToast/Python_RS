@@ -1,0 +1,3 @@
+// 1974
+[clientscript,mesoverlay](string $string)
+~mesoverlay_draw($string, if_getheight(mesoverlay:text), mesoverlay:text, mesoverlay:scrollbar);

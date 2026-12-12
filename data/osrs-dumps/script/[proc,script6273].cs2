@@ -1,0 +1,7 @@
+// 6273
+[proc,script6273](int $int)
+if (%if1 = $int) {
+    .cc_setgraphic("radio_buttons,2");
+} else {
+    .cc_setgraphic("radio_buttons,0");
+}

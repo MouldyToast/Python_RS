@@ -1,0 +1,18 @@
+// 76
+[proc,chatout_scrolldown]
+def_string $string = null;
+if (%chatout_readpos ! -1) {
+    %chatout_readpos = calc(%chatout_readpos + 1);
+    if (%chatout_readpos >= 20) {
+        %chatout_readpos = 0;
+    }
+    if (%chatout_readpos = %chatout_writepos) {
+        %chatinput = "";
+        %chatout_readpos = -1;
+    } else {
+        $string = ~chatout_get(%chatout_readpos);
+        if (string_length($string) > 0) {
+            %chatinput = $string;
+        }
+    }
+}

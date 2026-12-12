@@ -1,0 +1,17 @@
+// 2617
+[clientscript,magic_spellbook_targetmode](boolean $boolean, component $component, obj $obj)
+def_int $int = 0;
+if ($boolean = true) {
+    if_setoutline(2, $component);
+    if (%osm_sidepanel_on_left = 1) {
+        $int = 1;
+    }
+    if (testbit(if_gettargetmask($component), 5) = ^true) {
+        ~toplevel_sidebutton_switch(3, ~toplevel_getcomponents, $int);
+    }
+} else {
+    if_setoutline(0, $component);
+}
+if ($obj = %stored_spell) {
+    ~magic_stop_flash($obj);
+}

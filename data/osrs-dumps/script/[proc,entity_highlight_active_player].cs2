@@ -1,0 +1,11 @@
+// 5954
+[proc,entity_highlight_active_player](int $int)
+switch_int ($int) {
+    case 5, 9, 10, 11, 12 :
+        %mouseover_player_name = p_name;
+    case 4 :
+        %interact_player_name = p_name;
+    case default :
+        return;
+}
+highlight_player_on(p_name, $int);

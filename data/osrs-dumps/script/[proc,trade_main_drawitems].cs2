@@ -1,0 +1,156 @@
+// 763
+[proc,trade_main_drawitems](int $int0, int $int1, component $component2, component $component3, component $component4, component $component5, component $component6)
+if (%trade_this_player_removed = 1) {
+    if_settext("Trade modified", $component3);
+} else {
+    if_settext("", $component3);
+}
+if (%trade_other_player_removed = 1) {
+    if_settext("Trade modified", $component5);
+} else {
+    if_settext("", $component5);
+}
+def_int $intarray0(4);
+def_int $int7 = calc($int0 / 4);
+if ($int7 < 2) {
+    $int7 = 2;
+}
+def_int $int8 = calc((if_getheight($component2) - $int7 * 32) / ($int7 - 1));
+def_int $int9 = calc((if_getwidth($component2) - 12 - 4 * 36) / 3);
+$intarray0(0) = 6;
+$intarray0(1) = calc($intarray0(0) + $int9 + 36);
+$intarray0(2) = calc($intarray0(1) + $int9 + 36);
+$intarray0(3) = calc($intarray0(2) + $int9 + 36);
+def_int $intarray1($int0);
+$intarray1(0) = %slotinfo_00;
+$intarray1(1) = %slotinfo_01;
+$intarray1(2) = %slotinfo_02;
+$intarray1(3) = %slotinfo_03;
+$intarray1(4) = %slotinfo_04;
+$intarray1(5) = %slotinfo_05;
+$intarray1(6) = %slotinfo_06;
+$intarray1(7) = %slotinfo_07;
+$intarray1(8) = %slotinfo_08;
+$intarray1(9) = %slotinfo_09;
+$intarray1(10) = %slotinfo_10;
+$intarray1(11) = %slotinfo_11;
+$intarray1(12) = %slotinfo_12;
+$intarray1(13) = %slotinfo_13;
+$intarray1(14) = %slotinfo_14;
+$intarray1(15) = %slotinfo_15;
+$intarray1(16) = %slotinfo_16;
+$intarray1(17) = %slotinfo_17;
+$intarray1(18) = %slotinfo_18;
+$intarray1(19) = %slotinfo_19;
+$intarray1(20) = %slotinfo_20;
+$intarray1(21) = %slotinfo_21;
+$intarray1(22) = %slotinfo_22;
+$intarray1(23) = %slotinfo_23;
+$intarray1(24) = %slotinfo_24;
+$intarray1(25) = %slotinfo_25;
+$intarray1(26) = %slotinfo_26;
+$intarray1(27) = %slotinfo_27;
+def_obj $obj = null;
+def_int $int11 = 0;
+def_int $int12 = 0;
+def_int $int13 = 0;
+def_int $int14 = 0;
+def_int $int15 = 0;
+def_int $int16 = 0;
+while ($int16 < $int0) {
+    if (cc_find($component2, $int16) = true & .cc_find($component2, calc($int0 + $int16)) = true) {
+        $obj = inv_getobj(tradeoffer, $int16);
+        if ($obj ! null) {
+            $int11 = inv_getnum(tradeoffer, $int16);
+            cc_sethide(false);
+            cc_setobject($obj, $int11);
+            cc_setop(1, "Remove");
+            cc_setop(2, "Remove-5");
+            cc_setop(3, "Remove-10");
+            cc_setop(4, "Remove-All");
+            cc_setop(5, "Remove-X");
+            cc_setop(10, "Examine");
+            cc_setopbase("<col=ff9040><oc_name($obj)></col>");
+            ~trade_tooltip($int11, $intarray1($int16), trademain:tooltip);
+        } else {
+            cc_sethide(true);
+            cc_clearops;
+            cc_setonmouserepeat(null);
+            cc_setonmouseleave(null);
+        }
+        $int13, $int12 = calc($int16 % 4), calc($int16 / 4);
+        $int14 = $intarray0($int13);
+        $int15 = calc($int12 * (32 + $int8));
+        cc_setposition($int14, $int15, ^setpos_abs_left, ^setpos_abs_top);
+        .cc_setposition(calc($int14 + $int1), $int15, ^setpos_abs_left, ^setpos_abs_top);
+    }
+    $int16 = calc($int16 + 1);
+}
+$int9 = calc((if_getwidth($component4) - 12 - 4 * 36) / 3);
+$intarray0(0) = 6;
+$intarray0(1) = calc($intarray0(0) + $int9 + 36);
+$intarray0(2) = calc($intarray0(1) + $int9 + 36);
+$intarray0(3) = calc($intarray0(2) + $int9 + 36);
+$intarray1(0) = %slotinfo_other_00;
+$intarray1(1) = %slotinfo_other_01;
+$intarray1(2) = %slotinfo_other_02;
+$intarray1(3) = %slotinfo_other_03;
+$intarray1(4) = %slotinfo_other_04;
+$intarray1(5) = %slotinfo_other_05;
+$intarray1(6) = %slotinfo_other_06;
+$intarray1(7) = %slotinfo_other_07;
+$intarray1(8) = %slotinfo_other_08;
+$intarray1(9) = %slotinfo_other_09;
+$intarray1(10) = %slotinfo_other_10;
+$intarray1(11) = %slotinfo_other_11;
+$intarray1(12) = %slotinfo_other_12;
+$intarray1(13) = %slotinfo_other_13;
+$intarray1(14) = %slotinfo_other_14;
+$intarray1(15) = %slotinfo_other_15;
+$intarray1(16) = %slotinfo_other_16;
+$intarray1(17) = %slotinfo_other_17;
+$intarray1(18) = %slotinfo_other_18;
+$intarray1(19) = %slotinfo_other_19;
+$intarray1(20) = %slotinfo_other_20;
+$intarray1(21) = %slotinfo_other_21;
+$intarray1(22) = %slotinfo_other_22;
+$intarray1(23) = %slotinfo_other_23;
+$intarray1(24) = %slotinfo_other_24;
+$intarray1(25) = %slotinfo_other_25;
+$intarray1(26) = %slotinfo_other_26;
+$intarray1(27) = %slotinfo_other_27;
+$int16 = 0;
+while ($int16 < $int0) {
+    if (cc_find($component4, $int16) = true & .cc_find($component4, calc($int0 + $int16)) = true) {
+        $obj = invother_getobj(tradeoffer, $int16);
+        if ($obj ! null) {
+            $int11 = invother_getnum(tradeoffer, $int16);
+            cc_sethide(false);
+            cc_setobject($obj, $int11);
+            cc_setop(10, "Examine");
+            cc_setopbase("<col=ff9040><oc_name($obj)></col>");
+            ~trade_tooltip($int11, $intarray1($int16), trademain:tooltip);
+        } else {
+            cc_sethide(true);
+            cc_clearops;
+            cc_setonmouserepeat(null);
+            cc_setonmouseleave(null);
+        }
+        $int13, $int12 = calc($int16 % 4), calc($int16 / 4);
+        $int14 = $intarray0($int13);
+        $int15 = calc($int12 * (32 + $int8));
+        cc_setposition($int14, $int15, ^setpos_abs_left, ^setpos_abs_top);
+        .cc_setposition(calc($int14 + $int1), $int15, ^setpos_abs_left, ^setpos_abs_top);
+    }
+    $int16 = calc($int16 + 1);
+}
+def_int $int17 = 0;
+if (%trade_accept_delay > 0) {
+    $int17 = ~min(3, ~time_convert_seconds(%trade_accept_delay));
+    if_settext("Check offer!<br><tostring($int17)>...", $component6);
+    if_setcolour(0x666666, $component6);
+} else {
+    if_settext("Accept", $component6);
+    if_setcolour(0x00c000, $component6);
+    if_setonop(null, trademain:accept);
+}

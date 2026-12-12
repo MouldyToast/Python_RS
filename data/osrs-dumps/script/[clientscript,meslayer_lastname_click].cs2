@@ -1,0 +1,8 @@
+// 682
+[clientscript,meslayer_lastname_click](int $int, string $string)
+if (%meslayermode ! $int) {
+    return;
+}
+%meslayerinput = $string;
+~script222("");
+~meslayer_enter;

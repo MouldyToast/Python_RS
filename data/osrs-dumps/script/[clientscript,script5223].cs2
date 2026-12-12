@@ -1,0 +1,3 @@
+// 5223
+[clientscript,script5223](component $burger_btn_menu, component $burger_menu_frame, component $burger_menu_overlay, int $int)
+~script7083($burger_btn_menu, $burger_menu_frame, $burger_menu_overlay, $int);

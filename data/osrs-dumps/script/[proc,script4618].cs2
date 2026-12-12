@@ -1,0 +1,23 @@
+// 4618
+[proc,script4618]
+if (%option_audio_override ! 1) {
+    ~script7109;
+    ~script2475;
+    ~script3643;
+    ~script3644;
+}
+~script3647;
+~settings_set_draw_distance;
+if (~on_enhanced_any = false) {
+    return;
+}
+gameoption_set(^gameoption_haptic_on_op, calc(1 - %option_haptic_on_op_disabled));
+gameoption_set(^gameoption_haptic_on_drag, calc(1 - %option_haptic_on_drag_disabled));
+gameoption_set(^gameoption_haptic_on_minimenu_open, calc(1 - %option_haptic_on_minimenu_open_disabled));
+gameoption_set(^gameoption_haptic_on_minimenu_entry_hover, %option_haptic_on_minimenu_entry_hover_enabled);
+gameoption_set(^gameoption_minimenu_long_press_time, %option_minimenu_long_press_time);
+~settings_chat_timestamps;
+deviceoption_set(^deviceoption_is_sfx_8_bit, 0);
+if (~on_mobile = true & ~script7456(^deviceoption_ui_scaling) < ~script3333) {
+    ~setdeviceoption(^deviceoption_ui_scaling, 400);
+}

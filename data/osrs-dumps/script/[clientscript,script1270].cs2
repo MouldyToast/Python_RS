@@ -1,0 +1,4 @@
+// 1270
+[clientscript,script1270](component $release_placeholders, component $locks)
+~script1272($release_placeholders, $locks);
+if_setoninvtransmit("script1271($release_placeholders, $locks){bank}", $release_placeholders);

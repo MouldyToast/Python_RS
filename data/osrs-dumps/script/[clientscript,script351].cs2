@@ -1,0 +1,5 @@
+// 351
+[clientscript,script351](component $activity, int $int1)
+cc_deleteall($activity);
+def_int $int2 = ~stonepanel($int1, $activity, 0);
+~script352($activity, $int2);

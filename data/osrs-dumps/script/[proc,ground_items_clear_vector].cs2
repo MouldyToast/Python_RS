@@ -1,0 +1,7 @@
+// 7220
+[proc,ground_items_clear_vector](stringvector $stringvector, int $int)
+stringvector_clear($stringvector);
+%ground_items_string_vectors_last_updated = calc(clientclock + 1);
+if ($int = 1) {
+    ~ground_items_build;
+}

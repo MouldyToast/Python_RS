@@ -1,0 +1,20 @@
+// 1860
+[proc,script1860](int $int)(int)
+switch_int ($int) {
+    case 0 :
+        return(%dt2_warmind_cell_pos_0);
+    case 1 :
+        return(%dt2_warmind_cell_pos_1);
+    case 2 :
+        return(%dt2_warmind_cell_pos_2);
+    case 3 :
+        return(%dt2_warmind_cell_pos_3);
+    case 4 :
+        return(%dt2_warmind_cell_pos_4);
+    case 5 :
+        return(%dt2_warmind_cell_pos_5);
+    case 6 :
+        return(%dt2_warmind_cell_pos_6);
+    case 7 :
+        return(%dt2_warmind_cell_pos_7);
+}

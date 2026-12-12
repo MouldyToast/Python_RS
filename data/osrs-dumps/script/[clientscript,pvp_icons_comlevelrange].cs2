@@ -1,0 +1,4 @@
+// 5224
+[clientscript,pvp_icons_comlevelrange](int $int)
+%combatlevel_transmit = $int;
+~pvp_icons_comlevelrange(~wilderness_level);

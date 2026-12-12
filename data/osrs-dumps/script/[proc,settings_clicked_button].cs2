@@ -1,0 +1,11 @@
+// 3969
+[proc,settings_clicked_button](int $int)
+%settings_selected_setting = $int;
+switch_int ($int) {
+    case 167 :
+        ~script7028;
+    case 80 :
+        ~script3334;
+    case default :
+        return;
+}

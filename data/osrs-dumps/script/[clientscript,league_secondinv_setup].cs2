@@ -1,0 +1,9 @@
+// 3704
+[clientscript,league_secondinv_setup](int $int, string $string)
+if_settext($string, league_secondinv:title);
+def_inv $inv = league_secondinv;
+if ($int = 1) {
+    $inv = inv;
+}
+~league_secondinv_draw($inv);
+if_setoninvtransmit("league_secondinv_draw($inv){$inv}", league_secondinv:title);

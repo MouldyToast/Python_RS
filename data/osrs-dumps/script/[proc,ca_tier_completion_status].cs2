@@ -1,0 +1,18 @@
+// 4785
+[proc,ca_tier_completion_status](struct $struct)(int)
+switch_struct ($struct) {
+    case struct_3588 :
+        return(%ca_tier_status_easy);
+    case struct_3589 :
+        return(%ca_tier_status_medium);
+    case struct_3590 :
+        return(%ca_tier_status_hard);
+    case struct_3591 :
+        return(%ca_tier_status_elite);
+    case struct_3592 :
+        return(%ca_tier_status_master);
+    case struct_3593 :
+        return(%ca_tier_status_grandmaster);
+    case default :
+        return(-1);
+}

@@ -1,0 +1,4 @@
+// 6962
+[clientscript,combination_lock_init](component $confirm_button, component $close_button)
+~combination_lock_initbutton_confirm($confirm_button, "Confirm");
+~combination_lock_initbutton_close($close_button, "Close");

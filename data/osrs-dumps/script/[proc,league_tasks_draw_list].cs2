@@ -1,0 +1,134 @@
+// 3204
+[proc,league_tasks_draw_list](int $int0, int $int1, component $component2, component $component3, component $component4, component $component5, component $component6, component $component7, component $component8, component $component9, int $int10, int $int11, component $component12, component $component13, component $component14, component $component15, component $component16, component $component17, component $component18, int $int19)
+if (%league_task_menu_build_is_active = 1) {
+    return;
+} else {
+    %league_task_menu_build_is_active = 1;
+}
+if_setonresize("league_tasks_draw_list($int0, $int1, $component2, $component3, $component4, $component5, $component6, $component7, $component8, $component9, $int10, $int11, $component12, $component13, $component14, $component15, $component16, $component17, $component18, 0)", league_tasks:infinity);
+if_setonvartransmit("league_tasks_transmit($int0, $int1, $component2, $component3, $component4, $component5, $component6, $component7, $component8, $component9, $int10, $int11, $component12, $component13, $component14, $component15, $component16, $component17, $component18, %league_points_completed){league_points_completed}", league_tasks:infinity);
+if ($int19 = 1) {
+    cc_deleteall($component2);
+    cc_deleteall($component3);
+    cc_deleteall($component4);
+    cc_deleteall($component8);
+    cc_deleteall($component9);
+    cc_deleteall($component5);
+    cc_deleteall($component6);
+    cc_deleteall($component7);
+    %league_task_menu_selected_task = null;
+} else if (%league_task_menu_selected_task = null) {
+    cc_deleteall($component5);
+    cc_deleteall($component6);
+    cc_deleteall($component7);
+}
+cc_deleteall($component12);
+cc_deleteall($component13);
+def_int $int20 = 0;
+if (%league_task_menu_total_count > 0) {
+    $int20 = 1;
+}
+%league_task_menu_entry_id = 0;
+%league_task_menu_component_id = 0;
+%league_task_menu_ypos = 0;
+%league_task_menu_completed_count = 0;
+%league_task_menu_total_count = 0;
+def_int $int21 = if_getwidth(league_tasks:infinity);
+def_int $int22 = ~script1912;
+def_int $int23 = calc(if_getheight(league_tasks:infinity) - $int22);
+def_int $int24 = 0;
+def_boolean $boolean = ~on_mobile;
+if (~script7925 = false | %league_tasks_has_been_moved = 0) {
+    $int24 = 1;
+}
+def_enum $enum = ~toplevel_getcomponents;
+def_component $component27 = enum(component, component, $enum, toplevel_osrs_stretch:mainmodal);
+def_int $int28 = 512;
+def_int $int29 = 334;
+def_int $int30 = if_getx($component27);
+def_int $int31 = if_gety($component27);
+if_sethide(false, league_tasks:universe);
+if_sethide(true, league_tasks:resize_preview);
+if ($int24 = 0) {
+    $int28 = max(350, min(%league_tasks_width, $int21));
+    $int29 = max(300, min(%league_tasks_height, $int23));
+    $int30 = max(0, min(%league_tasks_x, calc($int21 - $int28)));
+    $int31 = max($int22, min(%league_tasks_y, calc($int22 + $int23 - $int29)));
+}
+if ($boolean = false) {
+    if_setposition($int30, $int31, ^setpos_abs_left, ^setpos_abs_top, league_tasks:universe);
+    if_setsize($int28, $int29, ^setsize_abs, ^setsize_abs, league_tasks:universe);
+}
+~script1785(league_tasks:content_outer);
+if ($int24 = 0) {
+    if (cc_find(league_tasks:infinity, 0) = true) {
+        cc_setsize(calc($int28 - 6 * 2), calc(if_gety(league_tasks:content_outer) - 2 * 6), ^setsize_abs, ^setsize_abs);
+        cc_setposition(calc($int30 + 6), calc($int31 + 6), ^setpos_abs_left, ^setpos_abs_top);
+        ~league_tasks_reset_handle($int22);
+    }
+    if (cc_find(league_tasks:infinity, 1) = true) {
+        cc_setsize(calc($int28 - 6 * 2), 6, ^setsize_abs, ^setsize_abs);
+        cc_setposition(calc($int30 + 6), calc($int31 + $int29 - 6), ^setpos_abs_left, ^setpos_abs_top);
+        ~league_tasks_reset_handle($int22);
+    }
+    if (cc_find(league_tasks:infinity, 2) = true) {
+        cc_setsize(6, calc($int29 - 6 * 2), ^setsize_abs, ^setsize_abs);
+        cc_setposition($int30, calc($int31 + 6), ^setpos_abs_left, ^setpos_abs_top);
+        ~league_tasks_reset_handle($int22);
+    }
+    if (cc_find(league_tasks:infinity, 3) = true) {
+        cc_setsize(6, calc($int29 - 6 * 2), ^setsize_abs, ^setsize_abs);
+        cc_setposition(calc($int30 + $int28 - 6), calc($int31 + 6), ^setpos_abs_left, ^setpos_abs_top);
+        ~league_tasks_reset_handle($int22);
+    }
+    if (cc_find(league_tasks:infinity, 4) = true) {
+        cc_setsize(6, 6, ^setsize_abs, ^setsize_abs);
+        cc_setposition($int30, $int31, ^setpos_abs_left, ^setpos_abs_top);
+        ~league_tasks_reset_handle($int22);
+    }
+    if (cc_find(league_tasks:infinity, 5) = true) {
+        cc_setsize(6, 6, ^setsize_abs, ^setsize_abs);
+        cc_setposition(calc($int30 + $int28 - 6), $int31, ^setpos_abs_left, ^setpos_abs_top);
+        ~league_tasks_reset_handle($int22);
+    }
+    if (cc_find(league_tasks:infinity, 6) = true) {
+        cc_setsize(6, 6, ^setsize_abs, ^setsize_abs);
+        cc_setposition($int30, calc($int31 + $int29 - 6), ^setpos_abs_left, ^setpos_abs_top);
+        ~league_tasks_reset_handle($int22);
+    }
+    if (cc_find(league_tasks:infinity, 7) = true) {
+        cc_setsize(6, 6, ^setsize_abs, ^setsize_abs);
+        cc_setposition(calc($int30 + $int28 - 6), calc($int31 + $int29 - 6), ^setpos_abs_left, ^setpos_abs_top);
+        ~league_tasks_reset_handle($int22);
+    }
+    if (cc_find(league_tasks:infinity, 8) = true) {
+        cc_setsize(calc($int28 - 28 - 6 * 2), 6, ^setsize_abs, ^setsize_abs);
+        cc_setposition(calc($int30 + 28 + 6), $int31, ^setpos_abs_left, ^setpos_abs_top);
+        ~league_tasks_reset_handle($int22);
+    }
+}
+def_int $int32 = 0;
+def_struct $struct = enum(int, struct, enum_2670, %league_type);
+if ($struct = null) {
+    return;
+}
+def_int $rgb = struct_param($struct, param_1027);
+~league_points_progress_bar($component15, $component16, false, false);
+~searchbar_create($component17, $component18);
+~tasks_searchbar_setup_op($int1, $component2, $component3, $component4, $component5, $component6, $component7, $component8, $component9, $int10, $int11, $component12, $component13, $component14, $component15, $component16, $component17, $component18, $rgb, 0);
+if (~in_league_tutorial = false) {
+    ~leagues_menu_button($component12, $int32, $component13, $component14);
+}
+~league_create_dropdown($component12, $component13, $component14, $int32, 1);
+if ($int20 = 0) {
+    if ($int24 = 1) {
+        ~steelborder(league_tasks:frame, "League Tasks <col=ffffff><tostring(%league_task_menu_completed_count)>/<tostring(%league_task_menu_total_count)></col>", 1);
+    } else {
+        ~steelborder(league_tasks:frame, "League Tasks <col=ffffff><tostring(%league_task_menu_completed_count)>/<tostring(%league_task_menu_total_count)></col>", 3);
+    }
+}
+if (cc_find(league_tasks:frame, 1) = true) {
+    cc_setcolour($rgb);
+}
+~script9428(300);
+if_setontimer("script9427(300)", league_tasks:tasks_list);

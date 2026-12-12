@@ -1,0 +1,9 @@
+// 905
+[clientscript,toplevel_keypress](int $key, enum $enum, boolean $boolean)
+if (if_gettop = toplevel_spectator & %spectator_toplevel_enabled = 1) {
+    ~spectator_keypress($key);
+} else if (if_gettop = toplevel_display & %deadman_worldmap_enabled = 1) {
+    ~deadman_map_keypress($key);
+} else {
+    ~toplevel_keypress($key, $enum, $boolean);
+}

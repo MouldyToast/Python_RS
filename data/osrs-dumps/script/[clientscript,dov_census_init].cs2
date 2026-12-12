@@ -1,0 +1,4 @@
+// 4868
+[clientscript,dov_census_init](component $universe, component $textleft, component $textright, component $pageleft, component $pageright)
+if_setonvartransmit("dov_census_update($textleft, $textright, $pageleft, $pageright){dov_primary}", $universe);
+~dov_census_update($textleft, $textright, $pageleft, $pageright);

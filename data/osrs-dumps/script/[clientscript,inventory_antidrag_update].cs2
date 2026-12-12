@@ -1,0 +1,9 @@
+// 6015
+[clientscript,inventory_antidrag_update](component $component, int $int)
+if (cc_find($component, $int) = true) {
+    if (~inventory_antidrag_active = true) {
+        cc_setdragdeadtime(%antidrag_delay);
+    } else {
+        cc_setdragdeadtime(6);
+    }
+}

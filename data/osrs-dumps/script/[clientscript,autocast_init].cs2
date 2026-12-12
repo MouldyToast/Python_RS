@@ -1,0 +1,4 @@
+// 235
+[clientscript,autocast_init](component $universe, component $spells, component $info)
+~autocast_setup($spells, $info);
+if_setonvartransmit("autocast_setup($spells, $info){spitfire_coord}", $universe);

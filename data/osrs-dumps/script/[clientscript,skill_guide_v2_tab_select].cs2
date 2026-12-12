@@ -1,0 +1,9 @@
+// 1906
+[clientscript,skill_guide_v2_tab_select](int $int)
+if ($int = %skill_guide_v2_current_tab) {
+    return;
+}
+sound_synth(synth_2266, 1, 0);
+%skill_guide_v2_current_tab = $int;
+if_callonresize(skill_guide_v2:infinity);
+if_setscrollpos(0, 0, skill_guide_v2:list);

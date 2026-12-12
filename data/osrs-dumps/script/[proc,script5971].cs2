@@ -1,0 +1,3 @@
+// 5971
+[proc,script5971](int $int)
+%questlist_hide_lackrecs = ~min(2, $int);
