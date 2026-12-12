@@ -25,6 +25,7 @@ import net.runelite.api.Renderable;
 import net.runelite.api.Scene;
 import net.runelite.api.Texture;
 import net.runelite.api.TextureProvider;
+import net.runelite.api.Tile;
 import net.runelite.api.TileObject;
 import net.runelite.api.hooks.DrawCallbacks;
 import net.runelite.client.RuneLite;
@@ -38,16 +39,17 @@ public final class BrowserScene implements DrawCallbacks {
     private static final int DYNAMIC = -1;
     private static final int TEXTURE_LIMIT = 256;
     private static final int DRAW_DISTANCE = 30;
-    // Increasing this limit trades a longer first frame for fewer partially populated frames.
-    private static final int ZONE_UPLOADS_PER_FRAME = 12;
+    private static final int ZONE_BUILDS_PER_FRAME = 12;
+    private static final long ZONE_BUILD_BUDGET_NS = 4_000_000L;
 
     private final Client client;
     private final DrawManager drawManager;
     private final RenderCallbackManager renderCallbacks;
     private final SceneUploader uploader;
     private final AssetTimings timings;
-    private final Map<Integer, Zone> zones = new HashMap<>();
+    private Map<Integer, Zone> zones = new HashMap<>();
     private final Set<Integer> uploadedZones = new HashSet<>();
+    private final Set<Integer> invalidatedZones = new HashSet<>();
     private final List<AlphaDraw> alphaDraws = new ArrayList<>();
     private final int[] frameInfo = new int[14];
     private final float[] view = new float[20];
@@ -56,7 +58,9 @@ public final class BrowserScene implements DrawCallbacks {
     private IntBuffer models = IntBuffer.allocate(32768);
     private Scene scene;
     private int sceneId;
+    private int sceneWorld;
     private int zoneBudget;
+    private long zoneWorkStart;
     private int minLevel;
     private int level;
     private int maxLevel;
@@ -107,6 +111,8 @@ public final class BrowserScene implements DrawCallbacks {
 
     private static native void texture(int layer, int size, int u, int v, int[] pixels);
 
+    private static native void swapZones(int sceneId, int[] remaps, int words);
+
     private static native void uploadZone(int sceneId, int id, int[] opaque, int opaqueWords,
         int[] alpha, int alphaWords);
 
@@ -122,15 +128,99 @@ public final class BrowserScene implements DrawCallbacks {
     }
 
     private void changeScene(Scene next) {
+        int world = client.getWorld();
+        IntBuffer remaps = IntBuffer.allocate(uploadedZones.size() * 2);
+        Map<Integer, Zone> retained = new HashMap<>();
+        if (scene != null && scene != next && sceneWorld == world && !scene.isInstance() && !next.isInstance()) {
+            retainZones(scene, next, retained, remaps);
+        }
         scene = next;
+        sceneWorld = world;
         sceneId++;
-        zones.clear();
+        zones = retained;
         uploadedZones.clear();
+        uploadedZones.addAll(retained.keySet());
+        invalidatedZones.clear();
+        swapZones(sceneId, remaps.array(), remaps.position());
+    }
+
+    private void retainZones(Scene previous, Scene next, Map<Integer, Zone> retained, IntBuffer remaps) {
+        int shiftX = next.getBaseX() - previous.getBaseX();
+        int shiftZ = next.getBaseY() - previous.getBaseY();
+        // Same-origin rebuilds can replace the scene without moving its base.
+        if ((shiftX == 0 && shiftZ == 0) || (shiftX & 7) != 0 || (shiftZ & 7) != 0) return;
+        Tile[][][] newTiles = next.getExtendedTiles();
+        for (int id : uploadedZones) {
+            int oldX = id >>> 16;
+            int oldZ = id & 0xffff;
+            int newX = oldX - (shiftX >> 3);
+            int newZ = oldZ - (shiftZ >> 3);
+            if (newX < 1 || newZ < 1 || (newX + 2) * 8 > newTiles[0].length
+                || (newZ + 2) * 8 > newTiles[0][0].length || !hasStableNeighbours(oldX, oldZ)) continue;
+            Map<Integer, Integer> roofChanges = matchingRoofs(previous, next, oldX * 8, oldZ * 8, newX * 8, newZ * 8);
+            if (roofChanges == null) continue;
+            Zone zone = zones.get(id);
+            if (!roofChanges.isEmpty()) zone.updateRoofs(roofChanges);
+            int newId = zoneId(newX, newZ);
+            retained.put(newId, zone);
+            remaps.put(id).put(newId);
+        }
+    }
+
+    private static Map<Integer, Integer> matchingRoofs(Scene previous, Scene next, int oldX, int oldZ, int newX, int newZ) {
+        Tile[][][] oldTiles = previous.getExtendedTiles();
+        Tile[][][] newTiles = next.getExtendedTiles();
+        int[][][] oldRoofs = previous.getRoofs();
+        int[][][] newRoofs = next.getRoofs();
+        byte[][][] oldSettings = previous.getExtendedTileSettings();
+        byte[][][] newSettings = next.getExtendedTileSettings();
+        int[][][] oldHeights = previous.getTileHeights();
+        int[][][] newHeights = next.getTileHeights();
+        Map<Integer, Integer> roofChanges = new HashMap<>();
+        Map<Integer, Integer> previousRoofIds = new HashMap<>();
+        for (int plane = 0; plane < 4; plane++) {
+            for (int dx = 0; dx <= 8; dx++) {
+                int ox = oldX + dx;
+                int nx = newX + dx;
+                if (!Arrays.equals(oldHeights[plane][ox], oldZ, oldZ + 9, newHeights[plane][nx], newZ, newZ + 9)) return null;
+                if (dx == 8) break;
+                for (int dz = 0; dz < 8; dz++) {
+                    int oz = oldZ + dz;
+                    int nz = newZ + dz;
+                    int oldRoof = oldRoofs[plane][ox][oz];
+                    int newRoof = newRoofs[plane][nx][nz];
+                    if ((oldTiles[plane][ox][oz] == null) != (newTiles[plane][nx][nz] == null)
+                        || oldSettings[plane][ox][oz] != newSettings[plane][nx][nz]
+                        || (oldRoof == 0) != (newRoof == 0)) return null;
+                    if (oldRoof == 0) continue;
+                    Integer mapped = roofChanges.putIfAbsent(oldRoof, newRoof);
+                    Integer original = previousRoofIds.putIfAbsent(newRoof, oldRoof);
+                    if ((mapped != null && mapped != newRoof) || (original != null && original != oldRoof)) return null;
+                }
+            }
+        }
+        return roofChanges;
+    }
+
+    private boolean hasStableNeighbours(int x, int z) {
+        // Blending and shadows at the old build edge can change when adjacent tiles arrive.
+        if (x == 0 || z == 0) return false;
+        for (int nx = x - 1; nx <= x + 1; nx++) {
+            for (int nz = z - 1; nz <= z + 1; nz++) {
+                int id = zoneId(nx, nz);
+                if (!uploadedZones.contains(id) || invalidatedZones.contains(id)) return false;
+            }
+        }
+        return true;
     }
 
     @Override
     public void invalidateZone(Scene target, int x, int z) {
-        if (target == scene) zones.remove(zoneId(x, z));
+        if (target == scene) {
+            int id = zoneId(x, z);
+            zones.remove(id);
+            invalidatedZones.add(id);
+        }
     }
 
     @Override
@@ -147,7 +237,8 @@ public final class BrowserScene implements DrawCallbacks {
         level = plane;
         maxLevel = Math.min(3, maxPlane);
         hiddenRoofs = hideRoofIds == null ? Set.of() : hideRoofIds;
-        zoneBudget = ZONE_UPLOADS_PER_FRAME;
+        zoneBudget = ZONE_BUILDS_PER_FRAME;
+        zoneWorkStart = 0;
         int width = client.getViewportWidth();
         int height = client.getViewportHeight();
         if (width <= 0 || height <= 0) return;
@@ -188,7 +279,14 @@ public final class BrowserScene implements DrawCallbacks {
         if (x < 0 || z < 0 || (x + 1) * 8 > scene.getExtendedTiles()[0].length
             || (z + 1) * 8 > scene.getExtendedTiles()[0][0].length) return null;
 
-        long started = timings == null ? 0 : System.nanoTime();
+        long started = System.nanoTime();
+        if (zoneWorkStart == 0) {
+            zoneWorkStart = started;
+        } else if (started - zoneWorkStart >= ZONE_BUILD_BUDGET_NS) {
+            zoneBudget = 0;
+            return null;
+        }
+        zoneBudget--;
         zone = new Zone();
         uploader.zoneSize(scene, zone, x, z);
         zone.vboO = cpuBuffer(zone.sizeO);
@@ -203,7 +301,6 @@ public final class BrowserScene implements DrawCallbacks {
         if (opaque.position() != 0 || alpha.position() != 0) {
             uploadZone(sceneId, id, opaque.array(), opaque.position(), alpha.array(), alpha.position());
             uploadedZones.add(id);
-            zoneBudget--;
         } else if (uploadedZones.remove(id)) {
             uploadZone(sceneId, id, opaque.array(), 0, alpha.array(), 0);
         }

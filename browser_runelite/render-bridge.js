@@ -5,7 +5,7 @@ export function createRenderBridge(backend, status, recordAssetFrame) {
     let scene;
     let webglZoneUploadMs = 0;
     let webglTextureUploadMs = 0;
-    const stats = { frames: 0, worldFrames: 0, zones: 0, textures: 0, modelBytes: 0, uiBytes: 0 };
+    const stats = { frames: 0, worldFrames: 0, zones: 0, zonesReused: 0, textures: 0, modelBytes: 0, uiBytes: 0 };
 
     function fail(error) {
         if (failure) return;
@@ -26,11 +26,11 @@ export function createRenderBridge(backend, status, recordAssetFrame) {
         }
     }
 
-    function selectScene(id) {
+    function selectScene(id, remaps) {
         if (scene === id) return;
         scene = id;
         stats.zones = 0;
-        backend.replaceScene();
+        stats.zonesReused = backend.replaceScene(remaps);
     }
 
     window.runeLiteRenderer = {
@@ -88,6 +88,8 @@ export function createRenderBridge(backend, status, recordAssetFrame) {
             if (recordAssetFrame) webglTextureUploadMs += performance.now() - started;
             stats.textures++;
         }),
+        [prefix + "swapZones"]: async (_lib, sceneId, remaps, words) =>
+            run(() => selectScene(sceneId, remaps.subarray(0, words))),
         [prefix + "uploadZone"]: async (_lib, sceneId, id, opaque, opaqueWords, alpha, alphaWords) => run(() => {
             selectScene(sceneId);
             const started = recordAssetFrame ? performance.now() : 0;

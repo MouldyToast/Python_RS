@@ -83,13 +83,15 @@ The browser packs posed models with ordinary triangle UVs directly into the reta
 
 | Bundled RuneLite boundary | Browser implementation |
 | --- | --- |
-| `swapScene`, `drawZoneOpaque`, and `drawZoneAlpha` | The bundled `SceneUploader` packs terrain and scenery into CPU buffers. The backend uploads visible zones, retains them across frames, and replaces them on scene changes or invalidation. |
+| `swapScene`, `drawZoneOpaque`, and `drawZoneAlpha` | The bundled `SceneUploader` packs terrain and scenery into CPU buffers. The backend keeps compatible overlapping zone buffers when the build area shifts. It repacks invalidated zones and loads new zones within a per-frame budget. |
 | `preSceneDraw`, `drawDynamic`, and `drawTemp` | RuneLite supplies the current camera and posed models. Java sends the camera, draw ranges and packed dynamic vertices in one call per frame. |
 | `draw(int)` | WebGL2 composites RuneLite's interface pixels over the scene and positions the result over the same AWT canvas that receives input. |
 
 `render-bridge.js` defines the backend boundary for textures, packed zone buffers, and frames. Zone vertices use RuneLite's 20-byte format. Dynamic vertices use its 24-byte format. Commands refer to vertex ranges, and the interface arrives as packed ARGB integers. The backend consumes the typed-array views before returning to Java. A WebGPU backend can accept the same data and supply its own shader and projection handling.
 
 WebGL2 checks each static zone's vertex bounds against the four camera edges before sending its draw calls. `runeLiteRenderer.report()` includes `worldDrawCalls` and `culledDrawCalls` for the latest frame. Dynamic models and the order of the remaining draws are preserved.
+
+`runeLiteRenderer.report()` also reports the number of zone buffers carried into the current scene (`zonesReused`) and the number of uploads since the swap (`zones`). Packing and submitting new zones stops after roughly 4 ms or 12 zone builds per frame, whichever comes first. The budget is checked between zones, so an individual expensive zone can exceed it.
 
 To compare interface uploads, use `?renderer=webgl2&profile=1` for full uploads and `?renderer=webgl2&profile=1&uiUploads=partial` for the experimental mode. Use the same viewport, camera and route in both runs. The partial mode uploads fewer pixels when changes are local and uses full uploads when the interface changes broadly. The renderer report includes `uiUploadMode`, `uiUploadBytes` for the latest frame, and `totalUiUploadBytes` since launch. Compare the byte totals over equal numbers of frames and use `runeLiteProfile.report()` for frame timing.
 

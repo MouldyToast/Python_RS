@@ -240,7 +240,7 @@ export function createWebGL2(host, uiDiff) {
     let totalUiUploadBytes = 0;
     let denseUiFrames = 0, fullUiFrames = 0;
     const uiRects = new Int32Array(MAX_UI_RECTS * 4);
-    const zones = new Map();
+    let zones = new Map();
     const animations = new Float32Array(TEXTURE_LAYERS * 2);
     const readyLayers = new Uint32Array(TEXTURE_LAYERS / 32);
     const cameraData = new Float32Array(8);
@@ -506,9 +506,20 @@ export function createWebGL2(host, uiDiff) {
             replaceTextures();
         },
         hide() { canvas.style.display = "none"; },
-        replaceScene() {
+        replaceScene(remaps) {
+            const retained = new Map();
+            if (remaps) {
+                for (let i = 0; i < remaps.length; i += 2) {
+                    const oldId = remaps[i];
+                    const zone = zones.get(oldId);
+                    if (!zone) continue;
+                    retained.set(remaps[i + 1], zone);
+                    zones.delete(oldId);
+                }
+            }
             for (const zone of zones.values()) zone.parts.forEach(release);
-            zones.clear();
+            zones = retained;
+            return retained.size;
         },
         replaceTextures,
         uploadTexture(layer, size, u, v, pixels) {
