@@ -23,6 +23,8 @@ in vec3 playerGrounding;
 uniform mat4 viewProjection;
 uniform vec3 offset;
 uniform int locGroundLayer;
+uniform highp usampler2D u_modelInfoTexture;
+uniform int u_drawIdOffset;
 uniform vec2 facing;
 uniform vec2 projectilePitch;
 uniform highp sampler2D playerPoseTexture;
@@ -80,6 +82,14 @@ void main() {
     opacity = (isPacked ? float((c >> 9u) & 255u) : 255.0 - mod(faceBits, 256.0)) / 255.0;
 
     if (actorKind == 0) {
+        if (u_drawIdOffset > 0) {
+            int drawId = u_drawIdOffset - 1;
+            uint instanceOffset = texelFetch(u_modelInfoTexture, ivec2(drawId % 16, drawId / 16), 0).r;
+            int index = int(instanceOffset) + gl_InstanceID;
+            uvec4 modelInfo = texelFetch(u_modelInfoTexture, ivec2(index % 16, index / 16), 0);
+            oriented += vec3(float(modelInfo.r & 0x3fffu), -float((modelInfo.b >> 8u) * 8u),
+                float(modelInfo.g & 0x3fffu)) / 128.0;
+        }
         if (locGroundLayer > 0) {
             vec2 localXZ = (oriented.xz + actorOffset.xz - mapOrigin.xz) * 128.0;
             oriented.y += getHeightInterp(localXZ, uint(locGroundLayer - 1)) / 128.0;

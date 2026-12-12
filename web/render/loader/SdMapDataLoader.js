@@ -503,10 +503,10 @@ export function* makeGeometrySteps(scene, level, layers, height, onlyPlacement =
         }
     };
     if (onlyPlacement === null) {
-        for (const {vertices: packed, alpha, door, ...placement} of scene.planes[level].staticLocs ?? []) {
+        for (const {vertices: packed, alpha, door, sceneModel, ...placement} of scene.planes[level].staticLocs ?? []) {
             if (locGroup !== "all" && !!door !== (locGroup === "door")) continue;
             staticLocRanges.push({...placement, first: (vertices.length - terrainEnd) / 9, count: packed.length / 9});
-            if (packed.length) sceneryRanges.push({start: vertices.length, count: packed.length});
+            if (packed.length) sceneryRanges.push({start: vertices.length, count: packed.length, sceneModel});
             appendStatic(vertices, packed, door);
             if (alpha?.length) {
                 const start = translucentVertices.length;
@@ -515,7 +515,7 @@ export function* makeGeometrySteps(scene, level, layers, height, onlyPlacement =
                 for (let i = 0; i < alpha.length; i += 9) {
                     for (let axis = 0; axis < 3; axis++) center[axis] += alpha[i + axis];
                 }
-                translucentLocations.push({start, count: alpha.length, center: center.map(sum => sum * 9 / alpha.length)});
+                translucentLocations.push({start, count: alpha.length, center: center.map(sum => sum * 9 / alpha.length), sceneModel});
             }
         }
     }
@@ -669,7 +669,8 @@ export function* makeGeometrySteps(scene, level, layers, height, onlyPlacement =
             return hash;
         }).join(",");
         return {
-            level, planeCullLevel, lowDetail, doubleSided, modelKey,
+            level, planeCullLevel, lowDetail, doubleSided, modelKey, sceneX, sceneZ, y: model.origin[1],
+            interactId: model.placement[0],
             chunk: [Math.floor(sceneX / 1024) * 8, Math.floor(sceneZ / 1024) * 8],
             priority: shape === 22 ? 3 : shape >= 4 && shape <= 8 ? 10 : 1,
             forceMerge: type.groundConforming && !type.contourGround,
@@ -807,7 +808,8 @@ export function* makeGeometrySteps(scene, level, layers, height, onlyPlacement =
     };
     const opaque = buildDrawRanges(sceneryRanges, 0);
     const alpha = buildDrawRanges(translucentLocations, opaqueEnd);
-    return {geometry, opaqueEnd, bounds, drawRanges, terrainEnd, staticLocRanges, animatedLocations,
+    const nativeScenery = buffer.buildLocGeometryData();
+    return {geometry, opaqueEnd, bounds, drawRanges, terrainEnd, staticLocRanges, animatedLocations, nativeScenery,
         sceneryRanges: opaque.ranges, translucentLocations: alpha.ranges,
         sceneryDrawRanges: opaque.grouped, sceneryDrawRangesAlpha: alpha.grouped,
     };
@@ -825,12 +827,12 @@ function createModelGroups(sceneModels, buffer, geometry, base, minimizeDrawCall
     }
     const add = (groups, key, model, heightRange) => {
         const group = groups.get(key);
-        if (group) group.spans.push(model.range);
-        else groups.set(key, {chunk: model.chunk, spans: [model.range], heightRange});
+        if (group) group.models.push(model);
+        else groups.set(key, {chunk: model.chunk, models: [model], heightRange});
     };
     for (const [modelKey, models] of byModel) {
         const byPlane = new Map();
-        const instances = models.filter(model => !model.forceMerge);
+        const instances = models.filter(model => !model.forceMerge && !model.prepacked);
         const planeKey = model => `${model.level}:${model.planeCullLevel}`;
         for (const model of instances) {
             const key = planeKey(model);
@@ -843,7 +845,7 @@ function createModelGroups(sceneModels, buffer, geometry, base, minimizeDrawCall
         for (const model of models) {
             const plane = planeKey(model);
             const key = `${plane}:${model.priority}:${model.chunk.join(":")}`;
-            const mergeModel = merge || model.forceMerge || byPlane.get(plane) === 1;
+            const mergeModel = merge || model.forceMerge || model.prepacked || byPlane.get(plane) === 1;
             if (mergeModel) add(merged, `${key}:${Number(model.lowDetail)}`, model);
             else {
                 const [minHeight, maxHeight] = getHeightBounds(model.level);
@@ -1194,11 +1196,18 @@ export async function instanceTerrainSquares(scene, instance, signal, textureLoa
             }
         }
         const placement = {id: loc.id, x, z, rotation: loc.rotation, sizeX: loc.sizeX, sizeY: loc.sizeY, shape: loc.type};
+        const sceneModel = {
+            prepacked: true, modelKey: loc.id, level: loc.heightLevel, interactId: loc.id,
+            planeCullLevel: getLocPlaneCullLevel(square, loc.heightLevel, x & 63, z & 63, loc.type),
+            priority: loc.type === 22 ? 3 : loc.type >= 4 && loc.type <= 8 ? 10 : 1,
+            lowDetail: type ? isLowDetail(plane, x & 63, z & 63, type.squareType(), loc.type) : false,
+            chunk: [Math.floor(offsetX / 1024) * 8, Math.floor(offsetZ / 1024) * 8],
+        };
         if (vertices.length) {
-            (plane.staticLocs ??= []).push({...placement, vertices: Float32Array.from(vertices)});
+            (plane.staticLocs ??= []).push({...placement, sceneModel, vertices: Float32Array.from(vertices)});
         }
         if (doors.length || alpha.length) {
-            (plane.staticLocs ??= []).push({...placement, door: true,
+            (plane.staticLocs ??= []).push({...placement, door: true, sceneModel,
                 vertices: Float32Array.from(doors), alpha: Float32Array.from(alpha)});
         }
     }

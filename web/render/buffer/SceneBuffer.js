@@ -89,6 +89,28 @@ function geometryBounds(...ranges) {
     return min[0] === Infinity ? null : {min, max};
 }
 
+// The stock model-info texture stores one header per draw, followed by the
+// instance records addressed by that header and gl_InstanceID.
+export function createModelInfoTextureData(commands) {
+    const instances = commands.reduce((count, command) => count + command.instances.length, 0);
+    const texels = commands.length + instances;
+    const textureData = new Uint16Array(Math.max(1, Math.ceil(texels / 16)) * 16 * 4);
+    let next = commands.length;
+    for (const [drawId, command] of commands.entries()) {
+        textureData[drawId * 4] = next;
+        for (const model of command.instances) {
+            const offset = next++ * 4;
+            textureData[offset] = model.sceneX | (model.level << 14);
+            textureData[offset + 1] = model.sceneZ | (2 << 14); // ContourGroundType.NONE, ground already baked.
+            textureData[offset + 2] = (model.priority & 7) | ((model.interactId >> 16) << 3) |
+                ((model.interactId === 0xffff ? 0 : 1) << 4) | (model.planeCullLevel << 6) |
+                (Math.round(model.heightOffset / 8) << 8);
+            textureData[offset + 3] = model.interactId;
+        }
+    }
+    return textureData;
+}
+
 // Keep the native corner attributes with each span until instance vertex packing.
 export class SceneBuffer {
     // Shape-10 native locs already carry their orientation and per-corner lighting.
@@ -216,7 +238,8 @@ export class SceneBuffer {
         return {...command, bounds};
     }
 
-    addModelGroup({chunk, spans, heightRange}, geometry, base, lod) {
+    addModelGroup({chunk, models, heightRange}, geometry, base, lod) {
+        const spans = models.map(model => model.range);
         const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
         for (const span of spans) {
             const selected = lod && span.lod ? span.lod : span;
@@ -232,7 +255,83 @@ export class SceneBuffer {
         }
         // Expanded placements are already in square space, including contoured vertices.
         const margin = 0.05;
-        return {chunk, spans, bounds: {min: min.map(value => value - margin), max: max.map(value => value + margin)}};
+        const range = {chunk, spans, bounds: {min: min.map(value => value - margin), max: max.map(value => value + margin)}};
+        if (heightRange || models.some(model => model.prepacked)) {
+            range.native = this.addSceneryDrawCommand(models, geometry, base, lod, !!heightRange);
+        }
+        return range;
+    }
+
+    addSceneryDrawCommand(models, geometry, base, lod, instanced) {
+        const vertices = this.sceneryVertices ??= [];
+        const indices = this.sceneryIndices ??= [];
+        const commands = this.sceneryCommands ??= [];
+        const segments = [];
+        const offset = indices.length * 4;
+        const maxHeight = instanced ? Math.max(...models.map(model => model.y)) : 0;
+        const first = models[0];
+        const modelOrigin = model => [model.sceneX / 128, model.y - maxHeight, model.sceneZ / 128];
+        const source = model => {
+            const span = lod ? model.range.lod ?? model.range : model.range;
+            return geometry.subarray(base + span.start, base + span.start + span.count);
+        };
+        const firstSource = source(first);
+        const firstOrigin = modelOrigin(first);
+        // Lighting and contouring are already baked. Only share a mesh when the
+        // GPU's instance transform reproduces every packed corner.
+        const shared = instanced && models.every(model => {
+            const heightOffset = (maxHeight - model.y) * 128;
+            if (!Number.isInteger(model.sceneX) || model.sceneX < 0 || model.sceneX >= 16384 ||
+                !Number.isInteger(model.sceneZ) || model.sceneZ < 0 || model.sceneZ >= 16384 ||
+                heightOffset < 0 || heightOffset > 2040 || heightOffset % 8 !== 0) return false;
+            if (model === first) return true;
+            const points = source(model);
+            const origin = modelOrigin(model);
+            if (points.length !== firstSource.length) return false;
+            for (let i = 0; i < points.length; i += 9) {
+                for (let axis = 0; axis < 3; axis++) {
+                    if (Math.abs(points[i + axis] - origin[axis] - (firstSource[i + axis] - firstOrigin[axis])) > 1e-6) return false;
+                }
+                for (let attr = 3; attr < 9; attr++) {
+                    if (points[i + attr] !== firstSource[i + attr]) return false;
+                }
+            }
+            return true;
+        });
+        const vertexIndices = new Map();
+        for (const model of shared ? [first] : models) {
+            const origin = shared ? firstOrigin : [0, 0, 0];
+            const data = source(model);
+            segments.push({span: model.range, offset: indices.length * 4, elements: data.length / 9});
+            for (let i = 0; i < data.length; i += 9) {
+                const vertex = [data[i] - origin[0], data[i + 1] - origin[1], data[i + 2] - origin[2],
+                    ...data.subarray(i + 3, i + 9)];
+                const key = vertex.join(",");
+                let index = vertexIndices.get(key);
+                if (index === undefined) {
+                    index = vertices.length / 9;
+                    vertices.push(...vertex);
+                    vertexIndices.set(key, index);
+                }
+                indices.push(index);
+            }
+        }
+        const instances = shared ? models.map(model => ({
+            ...model, heightOffset: (maxHeight - model.y) * 128,
+        })) : [{sceneX: 0, sceneZ: 0, heightOffset: 0, level: first.level, priority: first.priority,
+            planeCullLevel: first.planeCullLevel, interactId: 0xffff}];
+        const drawId = commands.length;
+        commands.push({instances});
+        return {drawId, offset, elements: indices.length - offset / 4, instanceCount: instances.length, segments};
+    }
+
+    buildLocGeometryData() {
+        if (!this.sceneryCommands?.length) return;
+        return {
+            vertices: Float32Array.from(this.sceneryVertices),
+            indices: Uint32Array.from(this.sceneryIndices),
+            modelTextureData: createModelInfoTextureData(this.sceneryCommands),
+        };
     }
 
     // Rebase directly into the final upload. Alpha starts are relative to opaqueEnd.

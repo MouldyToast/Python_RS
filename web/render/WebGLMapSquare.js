@@ -30,6 +30,44 @@ export function createHeightMapTexture(gl, heightMapTextureData) {
     return texture;
 }
 
+export function createModelInfoTexture(gl, data) {
+    const texture = gl.createTexture();
+    if (!texture) throw new Error("Could not allocate the scenery model-info texture.");
+    gl.activeTexture(gl.TEXTURE4);
+    const previous = gl.getParameter(gl.TEXTURE_BINDING_2D);
+    try {
+        gl.bindTexture(gl.TEXTURE_2D, texture);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16UI, 16, data.length / 64, 0, gl.RGBA_INTEGER, gl.UNSIGNED_SHORT, data);
+    } catch (error) {
+        gl.deleteTexture(texture);
+        throw error;
+    } finally {
+        gl.bindTexture(gl.TEXTURE_2D, previous);
+        gl.activeTexture(gl.TEXTURE0);
+    }
+    return texture;
+}
+
+function expandedScenery(data) {
+    if (!data?.nativeScenery) return data?.geometry;
+    const {sceneryDrawRanges, sceneryDrawRangesAlpha} = data;
+    const requiresExpanded = commands => commands.ungrouped.length ||
+        commands.full.some(range => !range.native) || commands.lod.some(range => !range.native);
+    if (requiresExpanded(sceneryDrawRanges) || requiresExpanded(sceneryDrawRangesAlpha)) return data.geometry;
+}
+
+function takePreparedBuffer(prepared, data) {
+    const buffer = prepared?.get(data);
+    prepared?.delete(data);
+    return buffer;
+}
+
+function releasePreparedBuffers(host, prepared) {
+    if (prepared) for (const buffer of prepared.values()) host.releaseBuffer(buffer);
+}
+
 function mergeBounds(...bounds) {
     const present = bounds.filter(Boolean);
     if (!present.length) return null;
@@ -46,7 +84,7 @@ export class WebGLMapSquare {
     interactionPlane = -1;
 
     static prepareLoad(host, data) {
-        const sources = [data.geometry, data.doors?.geometry].filter(Boolean).map(data => ({data}));
+        const sources = [expandedScenery(data), expandedScenery(data.doors), data.nativeScenery?.vertices, data.doors?.nativeScenery?.vertices].filter(Boolean).map(data => ({data}));
         if (data.terrainVertices?.length) sources.push({data: data.terrainVertices, packed: true});
         if (sources.reduce((bytes, source) => bytes + source.data.byteLength, 0) <= MapGeometryUpload.FRAME_BYTES) return true;
         let upload = this.pendingGeometry.get(data);
@@ -85,7 +123,8 @@ export class WebGLMapSquare {
         this.terrainBounds = data.terrainBounds;
         this.terrainScrollBounds = data.terrainScrollBounds;
         this.locBounds = data.bounds;
-        this.locBytes = data.geometry.byteLength;
+        const expanded = expandedScenery(data);
+        this.locBytes = expanded?.byteLength ?? 0;
         this.translucentLocations = data.translucentLocations;
         this.locScrollBounds = data.scrollBounds;
         this.sceneryAnimations = [];
@@ -98,12 +137,14 @@ export class WebGLMapSquare {
             if (track.frame === -1) this.sceneryStarts.delete(track.key);
         }
         const prepared = WebGLMapSquare.takePreparedLoad(data);
-        this.buffer = prepared?.get(data.geometry) ?? host.createBuffer(data.geometry);
         try {
+            if (expanded) this.buffer = takePreparedBuffer(prepared, expanded) ?? host.createBuffer(expanded);
+            this.nativeScenery = this.createSceneryGeometry(data.nativeScenery, prepared);
+            this.locBytes += this.nativeScenery?.bytes ?? 0;
             if (data.doors) this.doors = this.createDoorGeometry(data.doors, prepared);
             this.terrainBytes = data.terrainVertices?.byteLength ?? 0;
             if (this.indexCount) {
-                this.terrainBuffer = prepared?.get(data.terrainVertices) ?? host.createBuffer(data.terrainVertices, true);
+                this.terrainBuffer = takePreparedBuffer(prepared, data.terrainVertices) ?? host.createBuffer(data.terrainVertices, true);
                 this.indexBuffer = host.createIndexBuffer(this.terrainBuffer, data.indices);
             }
             this.heightMapTextureData = data.heightMapTextureData.length
@@ -116,9 +157,12 @@ export class WebGLMapSquare {
         } catch (error) {
             if (this.indexBuffer) host.gl.deleteBuffer(this.indexBuffer);
             if (this.terrainBuffer) host.releaseBuffer(this.terrainBuffer);
-            if (this.doors?.buffer) host.releaseBuffer(this.doors.buffer);
-            host.releaseBuffer(this.buffer);
+            this.deleteDoorGeometry(this.doors);
+            this.deleteSceneryGeometry(this.nativeScenery);
+            if (this.buffer) host.releaseBuffer(this.buffer);
             throw error;
+        } finally {
+            releasePreparedBuffers(host, prepared);
         }
     }
 
@@ -135,10 +179,48 @@ export class WebGLMapSquare {
             .flat().reduce((total, array) => total + (array?.byteLength ?? 0), 0);
     }
 
+    createSceneryGeometry(data, prepared) {
+        if (!data) return;
+        const {vertices, indices, modelTextureData} = data;
+        const buffer = takePreparedBuffer(prepared, vertices) ?? this.host.createBuffer(vertices);
+        let indexBuffer;
+        try {
+            indexBuffer = this.host.createIndexBuffer(buffer, indices);
+            const modelInfoTexture = createModelInfoTexture(this.host.gl, modelTextureData);
+            return {buffer, indexBuffer, modelInfoTexture,
+                bytes: vertices.byteLength + indices.byteLength + modelTextureData.byteLength};
+        } catch (error) {
+            if (indexBuffer) this.host.gl.deleteBuffer(indexBuffer);
+            this.host.releaseBuffer(buffer);
+            throw error;
+        }
+    }
+
+    deleteSceneryGeometry(scenery) {
+        if (!scenery) return;
+        this.host.releaseBuffer(scenery.buffer);
+        this.host.gl.deleteBuffer(scenery.indexBuffer);
+        this.host.gl.deleteTexture(scenery.modelInfoTexture);
+    }
+
     createDoorGeometry(doors, prepared) {
-        const {geometry, ...ranges} = doors;
-        return {...ranges, opaqueRanges: [[0, doors.opaqueEnd]], bytes: geometry.byteLength,
-            buffer: prepared?.get(geometry) ?? (geometry.length ? this.host.createBuffer(geometry) : undefined)};
+        const {geometry, nativeScenery: data, ...ranges} = doors;
+        const expanded = expandedScenery(doors);
+        const buffer = expanded?.length
+            ? takePreparedBuffer(prepared, expanded) ?? this.host.createBuffer(expanded) : undefined;
+        try {
+            const nativeScenery = this.createSceneryGeometry(data, prepared);
+            return {...ranges, buffer, nativeScenery, opaqueRanges: [[0, doors.opaqueEnd]],
+                bytes: (expanded?.byteLength ?? 0) + (nativeScenery?.bytes ?? 0)};
+        } catch (error) {
+            if (buffer) this.host.releaseBuffer(buffer);
+            throw error;
+        }
+    }
+
+    deleteDoorGeometry(doors) {
+        if (doors?.buffer) this.host.releaseBuffer(doors.buffer);
+        this.deleteSceneryGeometry(doors?.nativeScenery);
     }
 
     updateLocBounds() {
@@ -150,22 +232,29 @@ export class WebGLMapSquare {
 
     refreshDoorGeometry(data) {
         const prepared = WebGLMapSquare.takePreparedLoad(data);
-        const doors = this.createDoorGeometry(data.doors, prepared);
+        let doors;
+        try {
+            doors = this.createDoorGeometry(data.doors, prepared);
+        } finally {
+            releasePreparedBuffers(this.host, prepared);
+        }
         const previous = this.doors;
         const tileBytes = this.tileBytes;
         this.doors = doors;
         this.refreshLocSceneMetadata(data);
         this.updateLocBounds();
-        if (previous?.buffer) this.host.releaseBuffer(previous.buffer);
+        this.deleteDoorGeometry(previous);
         return doors.bytes - (previous?.bytes ?? 0) + this.tileBytes - tileBytes;
     }
 
     refreshLocGeometry(data, tracks, instanceLocations, level) {
         const prepared = WebGLMapSquare.takePreparedLoad(data);
-        let buffer, doors;
+        let buffer, doors, nativeScenery;
         let delta;
+        const expanded = expandedScenery(data);
         try {
-            buffer = prepared?.get(data.geometry) ?? this.host.createBuffer(data.geometry);
+            if (expanded) buffer = takePreparedBuffer(prepared, expanded) ?? this.host.createBuffer(expanded);
+            nativeScenery = this.createSceneryGeometry(data.nativeScenery, prepared);
             if (data.doors) doors = this.createDoorGeometry(data.doors, prepared);
             if (instanceLocations) {
                 delta = this.installInstanceLocTracks(instanceLocations, level);
@@ -177,16 +266,21 @@ export class WebGLMapSquare {
             }
         } catch (error) {
             if (buffer) this.host.releaseBuffer(buffer);
-            const doorBuffer = doors?.buffer ?? prepared?.get(data.doors?.geometry);
-            if (doorBuffer) this.host.releaseBuffer(doorBuffer);
+            this.deleteDoorGeometry(doors);
+            this.deleteSceneryGeometry(nativeScenery);
             throw error;
+        } finally {
+            releasePreparedBuffers(this.host, prepared);
         }
 
         const previousBuffer = this.buffer;
         const tileBytes = this.tileBytes;
         this.buffer = buffer;
-        delta += data.geometry.byteLength - this.locBytes;
-        this.locBytes = data.geometry.byteLength;
+        const locBytes = (expanded?.byteLength ?? 0) + (nativeScenery?.bytes ?? 0);
+        delta += locBytes - this.locBytes;
+        this.locBytes = locBytes;
+        this.deleteSceneryGeometry(this.nativeScenery);
+        this.nativeScenery = nativeScenery;
         this.terrainEnd = data.terrainEnd;
         this.opaqueEnd = data.opaqueEnd;
         this.staticLocRanges = data.staticLocRanges;
@@ -197,12 +291,12 @@ export class WebGLMapSquare {
         this.locScrollBounds = data.scrollBounds;
         if (doors) {
             delta += doors.bytes - (this.doors?.bytes ?? 0);
-            if (this.doors?.buffer) this.host.releaseBuffer(this.doors.buffer);
+            this.deleteDoorGeometry(this.doors);
             this.doors = doors;
         }
         this.refreshLocSceneMetadata(data);
         this.updateLocBounds();
-        this.host.releaseBuffer(previousBuffer);
+        if (previousBuffer) this.host.releaseBuffer(previousBuffer);
         return delta + this.tileBytes - tileBytes;
     }
 
@@ -386,8 +480,9 @@ export class WebGLMapSquare {
         for (const buffer of this.locBuffers.values()) this.host.releaseBuffer(buffer);
         if (this.indexBuffer) this.host.gl.deleteBuffer(this.indexBuffer);
         if (this.terrainBuffer) this.host.releaseBuffer(this.terrainBuffer);
-        this.host.releaseBuffer(this.buffer);
-        if (this.doors?.buffer) this.host.releaseBuffer(this.doors.buffer);
+        if (this.buffer) this.host.releaseBuffer(this.buffer);
+        this.deleteSceneryGeometry(this.nativeScenery);
+        this.deleteDoorGeometry(this.doors);
         if (this.heightMapTexture !== replacement?.heightMapTexture)
             this.host.gl.deleteTexture(this.heightMapTexture);
     }

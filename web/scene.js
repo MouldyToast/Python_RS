@@ -12,7 +12,7 @@ import { isGeometryMapVisible, renderGeometryPass } from "./render/render/frame/
 import { NpcInstanceFlushController } from "./game/npc/NpcInstanceFlushController.js";
 import { usesNpcPriorityPass, getNpcPriorityGeometry, getPainterIndices, drawNpcPriorityPass } from "./render/npc/NpcPriorityPass.js";
 import { sceneryBatchVisibility, sceneryRangeVisible, selectSceneryRange } from "./render/SceneryVisibility.js";
-import { addLocAlphaDraws, drawTerrain, filterSceneryRanges, isMapWithinRenderDistance } from "./render/render/draw2.js";
+import { addLocAlphaDraws, createSceneryDraw, drawTerrain, filterSceneryRanges, isMapWithinRenderDistance } from "./render/render/draw2.js";
 import { createOverlay, projectOverlay } from "./ui/devoverlay/Overlay.js";
 import { ensureActorTileSelectionForFrame } from "./render/render/overlays4.js";
 import { updateAnimatedLocs } from "./render/render/tick.js";
@@ -30,7 +30,7 @@ import { footprintHalf, npcFootprint, playerFootprint } from "./game/scene/Actor
 import { resolveHeightSamplePlaneForLocal } from "./game/scene/PlaneResolver.js";
 import { SCENE_BORDER_SIZE, squareNpcInstances, createNpcRenderBundles, applySquareLocs } from "./render/loader/SdMapDataLoader.js";
 import { takeSceneResources } from "./render/render/init/cache.js";
-import { WebGLMapSquare } from "./render/WebGLMapSquare.js";
+import { createModelInfoTexture, WebGLMapSquare } from "./render/WebGLMapSquare.js";
 import {
     actorHeading, actorPosition, animationTrack, movePlayer, updateInteractionRotation,
 } from "./scene_actor.js";
@@ -508,6 +508,8 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
     const elevationUniform = gl.getUniformLocation(program, "actorElevation");
     gl.uniform1i(gl.getUniformLocation(program, "u_heightMap"), 2);
     gl.uniform1i(gl.getUniformLocation(program, "u_sceneBorderSize"), SCENE_BORDER_SIZE);
+    const defaultModelInfoTexture = createModelInfoTexture(gl, new Uint16Array(64));
+    const drawSceneryCommand = createSceneryDraw(gl, program, defaultModelInfoTexture);
     const locGroundLayer = gl.getUniformLocation(program, "locGroundLayer");
     const offsetUniform = gl.getUniformLocation(program, "offset");
     const facingUniform = gl.getUniformLocation(program, "facing");
@@ -1039,13 +1041,21 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             gl.bindVertexArray(layouts.get(square.terrainBuffer));
             if (square.indexCount) drawTerrain(gl, square, cullTile, renderDistance,
                 inFrustum, lodDistance);
-            const opaqueRanges = filterSceneryRanges(square, visible, select, batch, culling);
+            const drawNativeScenery = (geometry, range) => {
+                const {buffer, modelInfoTexture} = geometry.nativeScenery;
+                drawSceneryCommand(layouts.get(buffer), modelInfoTexture, offsetX, offsetZ, range.native);
+            };
+            const opaqueRanges = filterSceneryRanges(square, visible, select, batch, culling,
+                square.nativeScenery && (range => drawNativeScenery(square, range)));
             renderGeometryPass(gl, drawBackend, layouts.get(square.buffer), opaqueRanges);
-            addLocAlphaDraws(square, view.matrix, offsetX, offsetZ, translucentDraws, visible, select, batch, culling);
-            if (square.doors?.buffer) {
+            addLocAlphaDraws(square, view.matrix, offsetX, offsetZ, translucentDraws, visible, select, batch, culling,
+                square.nativeScenery && (range => drawNativeScenery(square, range)));
+            if (square.doors?.buffer || square.doors?.nativeScenery) {
                 const doors = square.doors;
-                renderGeometryPass(gl, drawBackend, layouts.get(doors.buffer), filterSceneryRanges(doors, visible, select, batch, culling));
-                addLocAlphaDraws(doors, view.matrix, offsetX, offsetZ, translucentDraws, visible, select, batch, culling);
+                renderGeometryPass(gl, drawBackend, layouts.get(doors.buffer), filterSceneryRanges(doors, visible, select, batch, culling,
+                    doors.nativeScenery && (range => drawNativeScenery(doors, range))));
+                addLocAlphaDraws(doors, view.matrix, offsetX, offsetZ, translucentDraws, visible, select, batch, culling,
+                    doors.nativeScenery && (range => drawNativeScenery(doors, range)));
             }
             for (const track of square.locTracks) {
                 if (!visible(track)) continue;
@@ -1418,6 +1428,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             npcMeshes.clear();
             gl.deleteSampler(repeatSampler);
             gl.deleteSampler(foliageSampler);
+            gl.deleteTexture(defaultModelInfoTexture);
             gl.deleteTexture(texture);
             gl.deleteProgram(program);
         },

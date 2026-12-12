@@ -40,7 +40,7 @@ export function drawTerrain(gl, square, point, distance, inFrustum, lodDistance 
 
 // Resident animated locs already have their own draw. Keep the gaps in the
 // static pass when combining consecutive visible placements.
-export function filterSceneryRanges(geometry, visible, select = range => range, batch, culling) {
+export function filterSceneryRanges(geometry, visible, select = range => range, batch, culling, drawNative) {
     const commands = culling && geometry.sceneryDrawRanges;
     const ranges = commands?.ungrouped ?? geometry.sceneryRanges;
     const visibility = batch?.(ranges) ?? 0;
@@ -50,7 +50,7 @@ export function filterSceneryRanges(geometry, visible, select = range => range, 
         if (last && last[0] + last[1] === start) last[1] += count;
         else result.push([start, count]);
     };
-    if (commands) drawWithRoofPlaneFilter(commands, false, visible, batch, culling, append);
+    if (commands) drawWithRoofPlaneFilter(commands, false, visible, batch, culling, append, drawNative);
     if (visibility < 0) return result;
     let span = 0;
     for (const range of ranges) {
@@ -69,14 +69,15 @@ export function filterSceneryRanges(geometry, visible, select = range => range, 
 
 // TSPS filters full and distant commands independently. A command accepted
 // here submits all of its spans, even when an individual span crosses the cutoff.
-function drawWithRoofPlaneFilter(commands, alpha, visible, batch, {map, point, lodDistance, moving}, append) {
+function drawWithRoofPlaneFilter(commands, alpha, visible, batch, {map, point, lodDistance, moving}, append, drawNative) {
     function drawTier(ranges, lod) {
         const visibility = batch?.(ranges) ?? 0;
         if (visibility < 0) return;
         for (const range of ranges) {
             if (!moving && useLodRange(range, map, point, lodDistance) !== lod) continue;
             if (!visibility && !visible(range)) continue;
-            for (const span of range.spans) append(lod && span.lod ? span.lod : span, span);
+            if (range.native && drawNative) drawNative(range);
+            else for (const span of range.spans) append(lod && span.lod ? span.lod : span, span);
         }
     }
     if (alpha && !moving) drawTier(commands.lod, true);
@@ -84,13 +85,17 @@ function drawWithRoofPlaneFilter(commands, alpha, visible, batch, {map, point, l
     if (!alpha && !moving) drawTier(commands.lod, true);
 }
 
-export function addLocAlphaDraws(geometry, matrix, offsetX, offsetZ, draws, visible, select, batch, culling) {
+export function addLocAlphaDraws(geometry, matrix, offsetX, offsetZ, draws, visible, select, batch, culling, drawNative) {
     const append = ({start, count}, {center: [cx, cy, cz]}) => {
         const depth = matrix[3] * (offsetX + cx) + matrix[7] * cy + matrix[11] * (offsetZ + cz);
         draws.push({buffer: geometry.buffer, offsetX, offsetZ, depth, start: geometry.opaqueEnd + start, count});
     };
     const commands = culling && geometry.sceneryDrawRangesAlpha;
-    if (commands) drawWithRoofPlaneFilter(commands, true, visible, batch, culling, append);
+    if (commands) drawWithRoofPlaneFilter(commands, true, visible, batch, culling, append, drawNative && (range => {
+        const [x, y, z] = range.bounds.min.map((value, axis) => (value + range.bounds.max[axis]) / 2);
+        const depth = matrix[3] * (offsetX + x) + matrix[7] * y + matrix[11] * (offsetZ + z);
+        draws.push({depth, writeDepth: true, draw: () => drawNative(range)});
+    }));
     const ranges = commands?.ungrouped ?? geometry.translucentLocations;
     const visibility = batch(ranges);
     if (visibility < 0) return;
@@ -99,4 +104,27 @@ export function addLocAlphaDraws(geometry, matrix, offsetX, offsetZ, draws, visi
         const selected = select(range);
         if (selected.count) append(selected, range);
     }
+}
+
+
+export function createSceneryDraw(gl, program, defaultTexture) {
+    const drawIdOffset = gl.getUniformLocation(program, "u_drawIdOffset");
+    const offset = gl.getUniformLocation(program, "offset");
+    const facing = gl.getUniformLocation(program, "facing");
+    gl.uniform1i(gl.getUniformLocation(program, "u_modelInfoTexture"), 4);
+    gl.activeTexture(gl.TEXTURE4);
+    gl.bindTexture(gl.TEXTURE_2D, defaultTexture);
+    gl.activeTexture(gl.TEXTURE0);
+    return (layout, texture, offsetX, offsetZ, command) => {
+        gl.activeTexture(gl.TEXTURE4);
+        gl.bindTexture(gl.TEXTURE_2D, texture);
+        gl.uniform1i(drawIdOffset, command.drawId + 1);
+        gl.uniform3f(offset, offsetX, 0, offsetZ);
+        gl.uniform2f(facing, 1, 0);
+        gl.bindVertexArray(layout);
+        gl.drawElementsInstanced(gl.TRIANGLES, command.elements, gl.UNSIGNED_INT, command.offset, command.instanceCount);
+        gl.uniform1i(drawIdOffset, 0);
+        gl.bindTexture(gl.TEXTURE_2D, defaultTexture);
+        gl.activeTexture(gl.TEXTURE0);
+    };
 }

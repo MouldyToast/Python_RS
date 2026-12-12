@@ -146,12 +146,60 @@ test("large repeated models keep their own full command unless draws are minimiz
     input.scene.models[2] = {...model, vertices: model.vertices.map(v => v / 2)};
     input.scene.planes[0].heights[5 * 64 + 5] = 512;
     const loader = new SdMapDataLoader();
-    const {sceneryDrawRanges} = loader.buildGeometry(input);
+    const {sceneryDrawRanges, nativeScenery} = loader.buildGeometry(input);
     assert.deepEqual(sceneryDrawRanges.full.map(range => range.spans.length), [2,1]);
+    const command = sceneryDrawRanges.full[0].native;
+    assert.equal(command.instanceCount, 2);
+    assert.equal(command.elements, 4500, "only one repeated mesh is indexed");
+    assert.equal(new Set(nativeScenery.indices.subarray(command.offset / 4, command.offset / 4 + command.elements)).size, 6,
+        "the textured and untextured copies of each corner are each stored once");
+    const texels = nativeScenery.modelTextureData;
+    assert.equal(texels[0], 1, "draw header points to the first instance texel");
+    assert.deepEqual(Array.from(texels.slice(4, 12)), [3136, 32960, 17, 1, 3392, 32960, 17, 1]);
     assert.equal(sceneryDrawRanges.full[0].bounds.max[1], 3.55);
     assert.deepEqual(sceneryDrawRanges.lod.map(range => range.spans.length), [3]);
     const minimized = loader.buildGeometry({...input, minimizeDrawCalls:true});
     assert.deepEqual(minimized.sceneryDrawRanges.full.map(range => range.spans.length), [3]);
+});
+
+test("the model-info texture preserves rounded instance height offsets", () => {
+    const buffer = new SceneBuffer();
+    const local = [0,0,0,-5401,0,0,0,0,-1];
+    const first = [1,1,2,-5401,0,0,0,0,-1];
+    const second = [2,0.875,2,-5401,0,0,0,0,-1];
+    const model = {level: 0, planeCullLevel: 0, priority: 1, interactId: 1, sceneZ: 256};
+    const command = buffer.addSceneryDrawCommand([
+        {...model, y: 1, sceneX: 128, range: {start: 0, count: 9}},
+        {...model, y: 0.875, sceneX: 256, range: {start: 9, count: 9}},
+    ], Float32Array.from([...first, ...second]), 0, false, true);
+    assert.equal(command.instanceCount, 2);
+    const {vertices, modelTextureData} = buffer.buildLocGeometryData();
+    assert.deepEqual([...vertices], [local[0], 1, ...local.slice(2)]);
+    const [x, z, bits] = modelTextureData.subarray(8, 11);
+    assert.deepEqual([x, z & 0x3fff, (bits >> 8) * 8], [256, 256, 16]);
+});
+
+test("pre-packed instance scenery and doors use indexed full and distant commands", () => {
+    const input = buildInput([]);
+    input.locUpdate = undefined;
+    input.instance = true;
+    input.scrollingLayers = new Set();
+    for (const plane of input.scene.planes) Object.assign(plane, {colors: Array(4096).fill(null), floorTextures: {}, overlays: {}});
+    const sceneModel = {prepacked: true, modelKey: 1187, level: 0, planeCullLevel: 0,
+        priority: 1, lowDetail: false, chunk: [24, 0]};
+    const vertex = [-7,0,-31,-5401,0,0,0,0,-1];
+    const vertices = Float32Array.from([...vertex, ...vertex, ...vertex]);
+    input.scene.planes[0].staticLocs = [
+        {id:1187, vertices, sceneModel},
+        {id:1188, vertices, alpha:vertices, door:true, sceneModel},
+    ];
+    const result = new SdMapDataLoader().buildGeometry(input);
+    assert.deepEqual([...result.nativeScenery.indices], [0,0,0,1,1,1]);
+    assert.equal(result.sceneryDrawRanges.full[0].native.elements, 3);
+    assert.equal(result.sceneryDrawRanges.lod[0].native.offset, 12);
+    assert.equal(result.sceneryDrawRanges.full[0].native.segments[0].span.start, 0);
+    assert.equal(result.doors.sceneryDrawRanges.full[0].native.elements, 3);
+    assert.equal(result.doors.sceneryDrawRangesAlpha.full[0].native.elements, 3);
 });
 
 test("far props collapse an interior edge, preserve the shell and rebase cached ranges", async () => {

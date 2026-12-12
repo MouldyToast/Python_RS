@@ -117,6 +117,25 @@ def renderer_probe(route):
                 if (after < start + count) drawBuffer(square.buffer, start + count - after, after);
             }
         } else """ + marker)
+    marker = "drawSceneryCommand(layouts.get(buffer), modelInfoTexture, offsetX, offsetZ, range.native);"
+    assert source.count(marker) == 1
+    source = source.replace(marker, """
+        const command = range.native;
+        window.nativeInstanceCount = Math.max(window.nativeInstanceCount ?? 0, command.instanceCount);
+        if (window.omit?.loc && window.omit.key === key && command.instanceCount === 1) {
+            const segment = command.segments.find(segment => segment.span.start === window.omit.first * 9);
+            if (segment) {
+                window.nativeLocSuppressed = true;
+                const end = command.offset + command.elements * 4;
+                const after = segment.offset + segment.elements * 4;
+                for (const [start, stop] of [[command.offset, segment.offset], [after, end]]) {
+                    if (stop > start) drawSceneryCommand(layouts.get(buffer), modelInfoTexture, offsetX, offsetZ,
+                        {...command, offset: start, elements: (stop - start) / 4});
+                }
+                return;
+            }
+        }
+        """ + marker)
     source = source.replace("for (const track of square.locTracks) {", """
         for (const track of square.locTracks) {
             if (track.id === 24970 && window.hideFire) continue;
@@ -243,7 +262,11 @@ def capture_tile(page, output, name, tile, rotation=None, water_faces=0):
             count++; left=Math.min(left,x); top=Math.min(top,y);
             right=Math.max(right,x); bottom=Math.max(bottom,y);
         }
-        return {urls:frames.map(f=>f.url), count, nearWhite, bounds:[left,top,right,bottom], attributes:window.terrainDrawState};
+        const nativeLocSuppressed = window.nativeLocSuppressed ?? false;
+        const nativeInstanceCount = window.nativeInstanceCount ?? 0;
+        window.nativeLocSuppressed = false;
+        window.nativeInstanceCount = 0;
+        return {urls:frames.map(f=>f.url), count, nativeLocSuppressed, nativeInstanceCount, nearWhite, bounds:[left,top,right,bottom], attributes:window.terrainDrawState};
     }""", tile_range)
     for state, url in zip(("drawn", "suppressed", "restored"), result.pop("urls")):
         image = base64.b64decode(url.split(",")[1])
@@ -252,6 +275,8 @@ def capture_tile(page, output, name, tile, rotation=None, water_faces=0):
             result["sha256"] = sha256(image).hexdigest()
     if (name == "ordinary" or water_faces) and result["nearWhite"]:
         raise AssertionError(f"{name} has {result['nearWhite']} near-white pixels")
+    if tile_range.get("loc") and not result["nativeLocSuppressed"]:
+        raise AssertionError(f"{name} did not use the indexed scenery draw")
     if not result["count"]:
         raise RuntimeError("Suppressing the selected draw range did not change the frame")
     timing = page.evaluate("timeDraw()")

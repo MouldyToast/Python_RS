@@ -485,6 +485,9 @@ export const renderDataWorker = {
             // Transferring it would detach the chunks before the first loc update.
             transfer = [!meshMiss && chunks ? undefined : result.geometry, result.terrainVertices, result.indices, result.floor, result.heightMapTextureData,
                 result.doors?.geometry].filter(Boolean).map(array => array.buffer);
+            for (const data of [result.nativeScenery, result.doors?.nativeScenery]) {
+                if (data) transfer.push(data.vertices.buffer, data.indices.buffer, data.modelTextureData.buffer);
+            }
             transfer.push(
                 ...[result.tileRenderFlags, result.bridgeSurfaceFlags, result.tilePresenceByLevel,
                     result.tileLocOffsetsByLevel, result.tileLocIdsByLevel, result.tileLocTypeRotByLevel, result.objSurfaceHeights]

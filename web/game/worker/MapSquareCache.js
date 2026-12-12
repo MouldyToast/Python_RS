@@ -1,6 +1,6 @@
 import gameCache from "../../game-cache.json" with { type: "json" };
 // Bump the format when the worker's geometry or lighting output changes.
-const TERRAIN_FORMAT = 40; // Resolved scenery command bounds and detail pass membership.
+const TERRAIN_FORMAT = 41; // Indexed scenery commands and stock model-info texels.
 // Bump when decoded ordinary squares or their worker inputs change.
 const CACHE_FORMAT = 7;
 const MAX_BYTES = 256 * 1024 * 1024;
@@ -73,7 +73,7 @@ export function createMapSquareCache(storage = globalThis.indexedDB, maxBytes = 
         async put(key, mesh, chunks) {
             const db = await open();
             if (!db) return;
-            const { geometry, terrainVertices, floor, indices, heightMapTextureData, doors,
+            const { geometry, terrainVertices, floor, indices, heightMapTextureData, doors, nativeScenery,
                 tileRenderFlags, bridgeSurfaceFlags, tilePresenceByLevel, tileLocOffsetsByLevel,
                 tileLocIdsByLevel, tileLocTypeRotByLevel, sceneryTracks, minimapBlobs, ...metadata } = mesh;
             const tileBytes = [tileRenderFlags, bridgeSurfaceFlags, tilePresenceByLevel, tileLocOffsetsByLevel,
@@ -92,7 +92,10 @@ export function createMapSquareCache(storage = globalThis.indexedDB, maxBytes = 
                 chunkBytes += signature.length * 2 + encoder.encode(JSON.stringify(fragment,
                     (_, value) => ArrayBuffer.isView(value) ? undefined : value)).byteLength;
             }
-            const bytes = chunkBytes + tileBytes + trackBytes + minimapBytes + (doors?.geometry.byteLength ?? 0) + (geometry?.byteLength ?? 0) + (terrainVertices?.byteLength ?? 0) +
+            const sceneryBytes = [nativeScenery, doors?.nativeScenery].reduce((total, data) => total +
+                (data ? data.vertices.byteLength + data.indices.byteLength + data.modelTextureData.byteLength : 0), 0);
+            const doorBytes = doors ? doors.geometry.byteLength : 0;
+            const bytes = sceneryBytes + chunkBytes + tileBytes + trackBytes + minimapBytes + doorBytes + (geometry?.byteLength ?? 0) + (terrainVertices?.byteLength ?? 0) +
                 (floor?.byteLength ?? 0) + (indices?.byteLength ?? 0) +
                 (heightMapTextureData?.byteLength ?? 0) + encoder.encode(JSON.stringify({...metadata, sceneryTracks: tracks})).byteLength;
             if (bytes > maxBytes) return;
