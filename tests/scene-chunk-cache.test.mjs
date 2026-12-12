@@ -133,6 +133,11 @@ test("far props collapse an interior edge, preserve the shell and rebase cached 
         assert.equal(selectSceneryRange(range, square, {x:3176.99,y:3201}, 23), range.lod);
         structuredClone(mesh, {transfer: [mesh.geometry.buffer]});
     }
+    // Cache the reduction in model space. Two placements must not overlap.
+    input.scene.planes[0].locations.push([1, 3, 1, 10, 0, [1]]);
+    const pair = new SdMapDataLoader().buildGeometry(input);
+    const [left, right] = pair.sceneryRanges;
+    assert.equal(pair.geometry[right.lod.start] - pair.geometry[left.lod.start], 2);
     input.scene.models[1].faces.length = 7 * 4;
     assert.equal(new SdMapDataLoader().buildGeometry(input).sceneryRanges[0].lod, undefined);
 });

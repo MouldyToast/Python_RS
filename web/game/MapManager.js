@@ -51,20 +51,6 @@ function windowSquares(x, z) {
     return candidates.sort((a, b) => a.distance - b.distance || a.offset - b.offset);
 }
 
-async function readWindow(candidates, readSquare, loaded, signal, foreground, getLocRevision) {
-    const squares = await Promise.all(candidates.map(({ mx, mz }) => {
-        const key = `${mx},${mz}`;
-        const existing = loaded.get(key);
-        if (existing && (existing.locRevision ?? 0) === getLocRevision(key)) return existing;
-        return readSquare(mx, mz, false, signal).catch(error => {
-            if (foreground || error.name === "AbortError") throw error;
-            console.warn(`Map square ${mx},${mz} could not be loaded`, error);
-            return undefined;
-        });
-    }));
-    return new Map(squares.filter(Boolean).map(square => [square.square.join(","), square]));
-}
-
 export class MapManager {
     static SCENE_READY_RANGE_TILES = 25;
     worldEntityMapIds = new Set();
@@ -85,6 +71,7 @@ export class MapManager {
     }
 
     pendingLocReloads = new Map();
+    loadingMapIds = new Map();
     visibleMaps = [];
     visibleMapCount = 0;
     terrain = new Map();
@@ -179,15 +166,58 @@ export class MapManager {
         }
     }
 
-    download(candidates, foreground = false) {
-        return readWindow(candidates, this.readSquare, this.recentSquares, AbortSignal.any([this.signal, this.windowController.signal]), foreground, this.getLocRevision);
+    cancelObsoleteSceneBuilds(required) {
+        for (const [key, job] of this.loadingMapIds) {
+            if (required?.has(key) && job.revision === this.getLocRevision(key)) continue;
+            job.controller.abort();
+            this.loadingMapIds.delete(key);
+        }
+    }
+
+    async loadMap(key, load) {
+        const pending = this.loadingMapIds.get(key);
+        if (pending) return pending.promise;
+        const controller = new AbortController();
+        const signal = AbortSignal.any([this.signal, controller.signal]);
+        const job = {controller, revision: this.getLocRevision(key)};
+        this.loadingMapIds.set(key, job);
+        try {
+            job.promise = load(signal);
+            return await job.promise;
+        } finally {
+            if (this.loadingMapIds.get(key) === job) this.loadingMapIds.delete(key);
+        }
+    }
+
+    async download(candidates, foreground = false) {
+        const squares = await Promise.all(candidates.map(async ({mx, mz}) => {
+            const key = `${mx},${mz}`;
+            const existing = this.recentSquares.get(key);
+            if (existing && (existing.locRevision ?? 0) === this.getLocRevision(key)) return existing;
+            try {
+                return await this.loadMap(key, async signal => {
+                    const square = await this.readSquare(mx, mz, false, signal);
+                    signal.throwIfAborted();
+                    if (square) this.retainSquare(key, square);
+                    return square;
+                });
+            } catch (error) {
+                if (foreground || error.name === "AbortError") throw error;
+                console.warn(`Map square ${key} could not be loaded`, error);
+            }
+        }));
+        return new Map(squares.filter(Boolean).map(square => [square.square.join(","), square]));
+    }
+
+    installMap(key, source, playerChunkReady) {
+        return this.loadMap(key, signal =>
+            this.installSquare(key, source, () => !signal.aborted && !this.disposed, signal, playerChunkReady));
     }
 
     async buildWindow(incoming, current) {
         for (const [key, scene] of incoming) this.retainSquare(key, scene);
         this.squares = new Map([...this.activeSquares, ...incoming]);
         this.trimSquareCache(this.squares);
-        const windowSignal = AbortSignal.any([this.signal, this.windowController.signal]);
         const playerKey = this.windowKey;
         const playerChunkReady = Promise.withResolvers();
         if (!incoming.has(playerKey) || this.terrain.has(playerKey)) playerChunkReady.resolve(true);
@@ -198,7 +228,7 @@ export class MapManager {
                 if (done) return;
                 const isPlayerSquare = value[0] === playerKey;
                 try {
-                    await this.installSquare(...value, current, windowSignal,
+                    await this.installMap(...value,
                         isPlayerSquare ? true : playerChunkReady.promise);
                 } finally {
                     if (isPlayerSquare) playerChunkReady.resolve(current() && this.terrain.has(playerKey));
@@ -231,7 +261,6 @@ export class MapManager {
                 const { mx, mz, key, request, foreground, background } = this.pendingWindow;
                 this.pendingWindow = undefined;
                 const current = () => !this.disposed && !this.signal.aborted && request === this.gridRevision;
-                this.windowController = new AbortController();
                 try {
                     const incoming = await this.download(foreground, true);
                     if (!current()) continue;
@@ -246,7 +275,6 @@ export class MapManager {
                     // TSPS starts offscreen work after publication and allows one
                     // background square at a time. The next near group takes over
                     // immediately when movement supersedes this window.
-                    const signal = AbortSignal.any([this.signal, this.windowController.signal]);
                     for (const square of background) {
                         if (!current()) break;
                         if (this.terrain.has(`${square.mx},${square.mz}`)) continue;
@@ -254,7 +282,7 @@ export class MapManager {
                         if (!current()) break;
                         for (const [key, source] of neighbors) {
                             this.retainSquare(key, source);
-                            await this.installSquare(key, source, current, signal, true);
+                            await this.installMap(key, source, true);
                             if (!current()) break;
                             // Offscreen maps are resident but do not join the drawn grid.
                             this.trimSquareCache(this.activeSquares);
@@ -283,7 +311,7 @@ export class MapManager {
         this.windowKey = undefined;
         this.gridTransitionPending = false;
         this.viewJumped = false;
-        this.windowController?.abort();
+        this.cancelObsoleteSceneBuilds();
     }
 
     update(next, refresh = false) {
@@ -309,7 +337,10 @@ export class MapManager {
         this.foregroundKey = foregroundKey;
         this.windowKey = key;
         this.pendingWindow = { mx, mz, key, foreground, background, request: ++this.gridRevision };
-        this.windowController?.abort();
+        // Keep a preload that just came into view. The revision still guards
+        // publication of the group, while each retained square can finish.
+        const required = new Set(foreground.map(({mx, mz}) => `${mx},${mz}`));
+        this.cancelObsoleteSceneBuilds(refresh ? undefined : required);
         void this.prepareWindows();
     }
 
@@ -362,7 +393,7 @@ export class MapManager {
     dispose() {
         this.disposed = true;
         this.initialWindow.resolve(false);
-        this.windowController?.abort();
+        this.cancelObsoleteSceneBuilds();
         this.pendingWindow = undefined;
         for (const {controller} of this.pendingLocReloads.values()) controller.abort();
         this.pendingLocReloads.clear();

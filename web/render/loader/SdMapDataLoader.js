@@ -502,13 +502,35 @@ export function* addSceneModelsByChunk(hashBuffer, sceneBuffer, sceneModels, add
     cache.store(squareId, next);
 }
 
-export function appendFarSceneModels(model, addSceneModel) {
-    const {sceneX, sceneZ, parts, origin} = model;
+// Models arrive transformed into square space. Reuse simplification across
+// translations only when all model-local transforms and face masks agree.
+function simplifyPlacement(part, model, simplified) {
+    if (part.contouredY || part.hidden?.size || part.mesh.faces.length < 16) {
+        return part.hidden?.size ? simplifyFarModel(part, model.origin) : part;
+    }
+    let variants = simplified.get(part.mesh);
+    if (!variants) simplified.set(part.mesh, variants = new Map());
+    const key = [model.placement[3], part.orientation, part.mirrored, ...model.type.resize, ...model.type.offset].join(",");
+    if (!variants.has(key)) {
+        const reduced = simplifyFarModel(part, model.origin);
+        variants.set(key, reduced === part ? null : {
+            hidden: reduced.hidden,
+            points: reduced.points.map((v, i) => v - model.origin[i % 3]),
+        });
+        return reduced;
+    }
+    const cached = variants.get(key);
+    if (!cached) return part;
+    return {...part, hidden: cached.hidden, points: cached.points.map((v, i) => v + model.origin[i % 3])};
+}
+
+export function appendFarSceneModels(model, addSceneModel, simplified) {
+    const {sceneX, sceneZ, parts} = model;
     const chunk = [Math.floor(sceneX / 1024) * 8, Math.floor(sceneZ / 1024) * 8];
     const output = {chunk, vertices: [], translucentVertices: []};
     if (model.lowDetail) return output;
     if (model.floor || model.type.groundConforming || model.doubleSided) return;
-    const reduced = parts.map(part => simplifyFarModel(part, origin));
+    const reduced = parts.map(part => simplifyPlacement(part, model, simplified));
     if (reduced.every((part, i) => part === parts[i])) return;
     addSceneModel({...model, parts: reduced}, model.index, output, true);
     return output;

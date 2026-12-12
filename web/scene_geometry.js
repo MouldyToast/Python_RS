@@ -319,6 +319,7 @@ export function* makeGeometrySteps(scene, level, layers, height, onlyPlacement =
         }
     }
 
+    const simplified = new Map();
     function addSceneModel(model, index, {vertices, translucentVertices, animatedLocations, translucentLocations, sceneryRanges}, far = false) {
         const {parts, type, animated, doubleSided} = model;
         const opaqueStart = vertices.length;
@@ -377,7 +378,7 @@ export function* makeGeometrySteps(scene, level, layers, height, onlyPlacement =
         if (far) return;
         const count = translucentVertices.length - translucentStart;
         const detail = onlyPlacement === null && !animated
-            ? appendFarSceneModels?.(model, addSceneModel) : undefined;
+            ? appendFarSceneModels?.(model, addSceneModel, simplified) : undefined;
         if (onlyPlacement === null && vertices.length > opaqueStart) {
             sceneryRanges.push({start: opaqueStart, count: vertices.length - opaqueStart,
                 chunk: detail?.chunk, farVertices: detail?.vertices});

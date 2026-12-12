@@ -285,3 +285,38 @@ test("world frame uses the fractional player centre and zero-padding geometry zo
     manager.worldEntityMapIds.add(map.id);
     assert.ok(isGeometryMapVisible(manager, map, tile, 25));
 });
+
+test("walking toward a preloading square promotes its pending read without restarting it", async () => {
+    const preload = Promise.withResolvers();
+    const finish = Promise.withResolvers();
+    const published = Promise.withResolvers();
+    let reads = 0;
+    const manager = new MapManager(undefined, {
+        signal: new AbortController().signal, parallelism: 2,
+        hasTerrain: (x, z) => z === 50 && (x === 50 || x === 51),
+        async readSquare(x, z, required, signal) {
+            if (x === 51) {
+                reads++;
+                preload.resolve(signal);
+                await finish.promise;
+                signal.throwIfAborted();
+            }
+            return {square: [x,z]};
+        },
+        async installSquare(key) { manager.setMesh(key, {bytes: 0}); },
+        releaseMesh() {},
+        onDraw() {
+            if (manager.activeSquares.has("51,50")) published.resolve();
+        },
+    });
+    manager.update({x: 3230, z: 3232});
+    const signal = await preload.promise;
+    manager.update({x: 3231, z: 3232});
+    assert.equal(signal.aborted, false);
+    assert.equal(manager.activeSquares.has("51,50"), false);
+    finish.resolve();
+    await published.promise;
+    assert.equal(reads, 1);
+    assert.equal(manager.isSceneReady(), true);
+    manager.dispose();
+});
