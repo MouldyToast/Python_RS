@@ -10,6 +10,7 @@ import { handleInboundWorld } from "../network/serverConnection/handlers/inbound
 import { sendInventoryUseOn } from "../network/serverConnection/outgoing/inventoryChat.js";
 import { VARBIT_COMBATLEVEL_TRANSMIT, VARC_COMBAT_LEVEL, VARP_SPECIAL_ENERGY } from "../common/vars.js";
 import { GameState } from "./login/GameState.js";
+import { createRenderer } from "./GameRenderers.js";
 import { VarcPersistence } from "./vars/VarcPersistence.js";
 import { RenderDataWorkerPool } from "./worker/RenderDataWorkerPool.js";
 import { GameStateMachine } from "./state/GameStateMachine.js";
@@ -91,7 +92,10 @@ async function loadGroup(index, id) {
 }
 
 export class OsrsClient {
-    constructor(npcEcs = new NpcEcs(), { startRuneLite = false, getPlayerPosition, getWidgetViewport, getOpenMenu, onWidgetRootChanged, onWidgetRender } = {}) {
+    constructor(npcEcs = new NpcEcs(), {
+        rendererType, startRuneLite = false, getPlayerPosition, getWidgetViewport,
+        getOpenMenu, onWidgetRootChanged, onWidgetRender,
+    } = {}) {
         this.stateMachine = new GameStateMachine();
         this.getWidgetViewport = getWidgetViewport;
         this.getOpenMenu = getOpenMenu;
@@ -99,6 +103,7 @@ export class OsrsClient {
         this.onWidgetRootChanged = onWidgetRootChanged;
         this.onWidgetRender = onWidgetRender;
         this.resetSession(npcEcs);
+        if (rendererType !== undefined) this.worldRenderer = createRenderer(rendererType, this);
         if (startRuneLite) {
             this.sidebar = new SidebarStore(createBrowserSidebarPersistence("osrs.sidebar.v1"));
             this.runeLite = RuneLite.start(this);

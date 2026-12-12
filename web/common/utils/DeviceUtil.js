@@ -29,6 +29,15 @@ const hasCoarsePointer = touchPoints > 0 && typeof matchMedia === "function" &&
     matchMedia("(pointer: coarse)").matches;
 export const isHandheldDevice = isMobileMode || isIos || hasCoarsePointer;
 
+export const isWebGL2Supported = (() => {
+    if (typeof document === "undefined") return false;
+    try {
+        return !!document.createElement("canvas").getContext("webgl2");
+    } catch {
+        return false;
+    }
+})();
+
 export function getCanvasCssSize(canvas) {
     const rect = canvas.getBoundingClientRect();
     return {

@@ -8,6 +8,8 @@ import { checkInteractions } from "./render/interact/check.js";
 import { computeTileAt, screenToRay } from "./render/interact/menu2.js";
 import { Renderer } from "../game/render/Renderer.js";
 import { getCanvasResolutionScale } from "./render/quality.js";
+import { isSupported } from "./render/misc.js";
+import { loadScene } from "../scene.js";
 
 export class WebGLOsrsRenderer extends Renderer {
     addedLocs = new Map();
@@ -17,6 +19,20 @@ export class WebGLOsrsRenderer extends Renderer {
     locMapRevisions = new Map();
     locRevision = 0;
     worldEntityLocs = new Map();
+
+    constructor(osrsClient) {
+        super();
+        this.osrsClient = osrsClient;
+    }
+
+    static isSupported() {
+        return isSupported();
+    }
+
+    loadScene(position, signal, sceneryVars) {
+        const { npcEcs, clientState } = this.osrsClient;
+        return loadScene(this, position, signal, sceneryVars, npcEcs, clientState);
+    }
 
     applyWorldEntityLoc(entityIndex, type, payload) {
         applyWorldEntityLoc(this, entityIndex, type, payload);

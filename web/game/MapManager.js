@@ -5,6 +5,11 @@ const MAX_TERRAIN_BYTES = 128 * 1024 * 1024;
 
 const CHUNK_SIZE = 8;
 
+// Instance destinations can have no terrain group in the ordinary map index.
+export function hasLoginMapSquare(position, mapFileIndex) {
+    return !mapFileIndex || mapFileIndex.getTerrainArchiveId(position.x >> 6, position.z >> 6) !== -1;
+}
+
 // MapManager.deferFailedMapLoad backs off transient worker failures per map.
 export async function loadMap(request, signal) {
     let delay = 250;

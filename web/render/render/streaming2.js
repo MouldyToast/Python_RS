@@ -1,5 +1,31 @@
+import gameCache from "../../game-cache.json" with { type: "json" };
 import { collectBorderScenery } from "../../rs/scene/SceneNormals.js";
 import { loadMap } from "../../game/MapManager.js";
+
+export async function readSquare(renderer, mx, mz, required, requestSignal) {
+    const { manifest, mapFileIndex, workerPool } = renderer.osrsClient;
+    const entry = manifest.squares?.[`${mx},${mz}`];
+    const fromCache = manifest.source === "cache";
+    if (!fromCache && (!entry || !new RegExp(`^${mx}-${mz}-[a-f0-9]{64}\\.json$`).test(entry.file))) {
+        if (required) throw new Error(`Map square ${mx}, ${mz} has no export.`);
+        return undefined;
+    }
+    if (fromCache && mapFileIndex.getTerrainArchiveId(mx, mz) === -1) {
+        if (required) throw new Error(`Map square ${mx}, ${mz} has no terrain.`);
+        return undefined;
+    }
+    const locRevision = renderer.locMapRevisions.get(`${mx},${mz}`) ?? 0;
+    const locUpdates = renderer.getLocUpdates(mx, mz);
+    const input = fromCache ? {square: [mx, mz], locUpdates} : {url: `/scene/${entry.file}`, required};
+    const scene = await loadMap(() => workerPool.queueLoad("square", input, requestSignal), requestSignal);
+    if (!scene) return undefined;
+    if (scene.schema !== 5 || scene.revision !== gameCache.revision || scene.size !== 64 ||
+        scene.square?.[0] !== mx || scene.square?.[1] !== mz) {
+        throw new Error(`Scene export does not match map square ${mx}, ${mz}.`);
+    }
+    scene.locRevision = locRevision;
+    return scene;
+}
 
 export function queueLoadMap(workerPool, {
     key, scene, level, plane, variantKey, neighbors, edgeChanged, borderScenery,

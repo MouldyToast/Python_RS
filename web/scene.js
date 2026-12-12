@@ -1,9 +1,7 @@
-import gameCache from "./game-cache.json" with { type: "json" };
 import { ACTOR_GROUND_CLEARANCE_MODEL_UNITS } from "./render/render/init/shaders.js";
 import { publishMinimapView, registerMinimapData } from "./render/render/minimap.js";
 import { GroundItemMeshes } from "./render/render/draw3.js";
 import { buildNpcModelHighlightTriangles } from "./render/render/interact/highlight2.js";
-import { OsrsClient } from "./game/OsrsClient.js";
 import { loadInstanceScene, scheduleInstanceLocUpdate, clearInstance } from "./render/render/instance.js";
 import { appendNpcOverlays, appendPlayerPrayer, checkFrameInteractions, maskWorldImage } from "./render/render/frame/render.js";
 import { renderGeometryPass } from "./render/render/frame/render2.js";
@@ -26,8 +24,7 @@ import { sampleActorStandingHeightForWorldTile } from "./game/scene/BridgeHeight
 import { footprintHalf, npcFootprint, playerFootprint } from "./game/scene/ActorFootprint.js";
 import { resolveHeightSamplePlaneForLocal } from "./game/scene/PlaneResolver.js";
 import { SCENE_BORDER_SIZE, squareNpcInstances, createNpcRenderBundles, applySquareLocs } from "./render/loader/SdMapDataLoader.js";
-import { initCache as initRendererCache, takeSceneResources } from "./render/render/init/cache.js";
-import { loadClientManifest } from "./game/Caches.js";
+import { takeSceneResources } from "./render/render/init/cache.js";
 import { WebGLMapSquare } from "./render/WebGLMapSquare.js";
 import {
     actorHeading, actorPosition, animationTrack, movePlayer, updateInteractionRotation,
@@ -35,9 +32,9 @@ import {
 import { createNpcPoseCache } from "./render/npc/AsyncNpcPoseCache.js";
 import { resolveScenery, squareHeight } from "./scene_geometry.js";
 import { cancelPendingMapUploads, queueStreamMapData } from "./render/render/streaming.js";
-import { queueLoadMap } from "./render/render/streaming2.js";
+import { queueLoadMap, readSquare } from "./render/render/streaming2.js";
 import { beginLocReloadBatch, loadLocMap } from "./render/render/map.js";
-import { MapManager, loadMap } from "./game/MapManager.js";
+import { MapManager } from "./game/MapManager.js";
 import { cameraView, installOrbit } from "./camera.js";
 
 const TEXTURES_PER_UPLOAD = 4;
@@ -45,23 +42,6 @@ const MAX_NPC_MODEL_REQUESTS = 3;
 const NPC_MODEL_RETRY_MS = 3000;
 const TREE_FOLIAGE_TEXTURE = 8;
 const TERRAIN_Y_ORIGIN = -1.5;
-let lastMapFileIndex;
-
-// Compatibility entry point for the standalone terrain profiler.
-export async function prepareSceneClient(renderer, report, client = new OsrsClient(), manifestRequest) {
-    report(1, "Checking scene assets…");
-    const manifest = await (manifestRequest ?? loadClientManifest());
-    report(2, "Starting renderer and workers…");
-    const result = await client.initCache(manifest, undefined, {renderer});
-    initRendererCache(renderer);
-    lastMapFileIndex = client.mapFileIndex;
-    return result;
-}
-
-// Instance destinations can have no terrain group in the map index.
-export function hasLoginMapSquare(position, mapFileIndex = lastMapFileIndex) {
-    return !mapFileIndex || mapFileIndex.getTerrainArchiveId(position.x >> 6, position.z >> 6) !== -1;
-}
 
 export async function loadScene(renderer, position, requestSignal, sceneryVars, npcEcs, clientState) {
     requestSignal.throwIfAborted();
@@ -77,32 +57,11 @@ export async function loadScene(renderer, position, requestSignal, sceneryVars, 
     const z = Math.floor(position.z / 64);
     const client = renderer.osrsClient;
     const { manifest, mapFileIndex, rendererAssets, configGroups, animationIndices, workerPool: worker } = client;
-    lastMapFileIndex = mapFileIndex;
 
     const hasTerrain = (mx, mz) => mapFileIndex.getTerrainArchiveId(mx, mz) !== -1;
 
-    async function readSquare(mx, mz, required = false, requestSignal) {
-        const entry = manifest.squares?.[`${mx},${mz}`];
-        const fromCache = manifest.source === "cache";
-        if (!fromCache && (!entry || !new RegExp(`^${mx}-${mz}-[a-f0-9]{64}\\.json$`).test(entry.file))) {
-            if (required) throw new Error(`Map square ${mx}, ${mz} has no export.`);
-            return undefined;
-        }
-        if (fromCache && !hasTerrain(mx, mz)) {
-            if (required) throw new Error(`Map square ${mx}, ${mz} has no terrain.`);
-            return undefined;
-        }
-        const locRevision = renderer.locMapRevisions.get(`${mx},${mz}`) ?? 0;
-        const locUpdates = renderer.getLocUpdates(mx, mz);
-        const input = fromCache ? {square: [mx, mz], locUpdates} : {url: `/scene/${entry.file}`, required};
-        const scene = await loadMap(() => worker.queueLoad("square", input, requestSignal), requestSignal);
-        if (!scene) return undefined;
-        if (scene.schema !== 5 || scene.revision !== gameCache.revision || scene.size !== 64 ||
-            scene.square?.[0] !== mx || scene.square?.[1] !== mz) {
-            throw new Error(`Scene export does not match map square ${mx}, ${mz}.`);
-        }
-        scene.locRevision = locRevision;
-        return scene;
+    function readMapSquare(mx, mz, required = false, signal) {
+        return readSquare(renderer, mx, mz, required, signal);
     }
     try {
         // Reinitialize scene-owned jobs on the same client workers. The world-map
@@ -112,9 +71,9 @@ export async function loadScene(renderer, position, requestSignal, sceneryVars, 
             client.worldMap.setVars(sceneryVars);
         }
         renderer.hasLoadedScene = true;
-        const center = rendererAssets ? undefined : await readSquare(x, z, true, signal);
+        const center = rendererAssets ? undefined : await readMapSquare(x, z, true, signal);
         signal.throwIfAborted();
-        return drawScene(renderer, center, rendererAssets ?? center, position, readSquare, signal,
+        return drawScene(renderer, center, rendererAssets ?? center, position, readMapSquare, signal,
             worker, sceneryVars, npcEcs, clientState, disposeScene,
             manifest.source === "cache" ? hasTerrain : undefined);
     } catch (error) {

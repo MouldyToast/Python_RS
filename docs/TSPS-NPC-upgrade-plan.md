@@ -15,7 +15,14 @@ draws. Python_RS uses non-indexed scenery vertices for this pass.
 [TSPS initialisation](https://github.com/RSPSApp/tsps/blob/b144452e160ff2b5dd4c47161abbd3be2f096a87/client/render/render/init/core.ts#L234-L246) ·
 [TSPS draw backend](https://github.com/RSPSApp/tsps/blob/b144452e160ff2b5dd4c47161abbd3be2f096a87/client/render/DrawBackend.ts)
 
-- [ ] Port `GameRenderers` and the WebGPU world backend across the shared map worker and frame submission paths. Verify backend selection and WebGL fallback.
+Startup now follows `OsrsClientApp → GameRenderers.pickRendererType → OsrsClient →
+GameRenderers.createRenderer`. The live app and terrain profiler load scenes
+through the selected renderer. Source-square worker requests are owned by
+`render/render/streaming2`. WebGL2 is the available backend.
+[TSPS renderer selection](https://github.com/RSPSApp/tsps/blob/b144452e160ff2b5dd4c47161abbd3be2f096a87/client/game/GameRenderers.ts) ·
+[TSPS WebGL map loading](https://github.com/RSPSApp/tsps/blob/b144452e160ff2b5dd4c47161abbd3be2f096a87/client/render/render/streaming2.ts#L193)
+
+- [ ] Port the WebGPU world backend across the shared map worker and frame submission paths. Register it in `GameRenderers`, prefer it after a successful adapter probe, and verify the WebGL fallback.
 - [ ] Port WebGPU NPC label posing and worker fallback through the corresponding actor modules. Measure matched Lumbridge frames with cache 2796.
 
 ## NPC updates and combat overlays

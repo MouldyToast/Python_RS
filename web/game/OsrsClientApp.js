@@ -1,10 +1,10 @@
 import { RenderDataWorkerPool } from "./worker/RenderDataWorkerPool.js";
 import { sendCloseModal } from "../network/serverConnection/outgoing/widgets.js";
 import { OsrsClient, RESIZABLE_GAMEFRAME_GROUP_ID, WELCOME_SCREEN_GROUP_ID } from "./OsrsClient.js";
-import { WebGLOsrsRenderer } from "../render/WebGLOsrsRenderer.js";
+import { pickRendererType } from "./GameRenderers.js";
 import { GameContainer } from "./GameContainer.js";
 import { GameState } from "./login/GameState.js";
-import { hasLoginMapSquare, loadScene } from "../scene.js";
+import { hasLoginMapSquare } from "./MapManager.js";
 
 import { loadClientManifest } from "./Caches.js";
 import { createLoginRenderer } from "./login/LoginRenderer.js";
@@ -19,12 +19,26 @@ import { processWidgetKeyboardInput } from "./widgets/input/widgetKeyboardInput.
 import { InputManager } from "./InputManager.js";
 import { WidgetInputController } from "./widgets/WidgetInputController.js";
 
+const loadingProgress = document.querySelector("#client-loading progress");
+const loadingStatus = document.querySelector("#client-loading-status");
+const clientLoading = document.querySelector("#client-loading");
+
+function showLoadingError(error) {
+    loadingStatus.textContent = error.message;
+    loadingProgress.hidden = true;
+    clientLoading.classList.add("client-loading-failed");
+}
+
+const rendererType = await pickRendererType();
+if (rendererType === undefined) {
+    const error = new Error("No renderers available");
+    showLoadingError(error);
+    throw error;
+}
+
 const session = document.querySelector("#session");
-const renderer = new WebGLOsrsRenderer();
-const { canvas } = renderer;
-canvas.id = "map";
-canvas.setAttribute("aria-label", "Game view");
 const osrsClient = new OsrsClient(undefined, {
+    rendererType,
     startRuneLite: true,
     getPlayerPosition: () => currentPosition,
     getWidgetViewport: () => ({
@@ -35,6 +49,10 @@ const osrsClient = new OsrsClient(undefined, {
     onWidgetRootChanged: updateWidgetsOverlay,
     onWidgetRender: updateWidgetsOverlay,
 });
+const renderer = osrsClient.worldRenderer;
+const { canvas } = renderer;
+canvas.id = "map";
+canvas.setAttribute("aria-label", "Game view");
 GameContainer(document.querySelector(".game-container-root"), osrsClient, renderer);
 
 let connection;
@@ -73,15 +91,10 @@ const unlockTitleMusic = () => osrsClient.musicSystem?.unlock();
 window.addEventListener("pointerdown", unlockTitleMusic);
 window.addEventListener("keydown", unlockTitleMusic);
 
-const loadingProgress = document.querySelector("#client-loading progress");
-const loadingStatus = document.querySelector("#client-loading-status");
-const clientLoading = document.querySelector("#client-loading");
-
 async function prepareClient() {
     try {
         clientManifest = await manifestRequest;
         startupAssets = await osrsClient.initCache(clientManifest, workerPool, {
-            renderer,
             prepareWidgets: getWidgetsOverlay,
             async showPhase(percent, message) {
                 loadingProgress.value = percent;
@@ -91,9 +104,7 @@ async function prepareClient() {
         });
     } catch (error) {
         workerPool.terminate();
-        loadingStatus.textContent = error.message;
-        loadingProgress.hidden = true;
-        clientLoading.classList.add("client-loading-failed");
+        showLoadingError(error);
     }
 }
 
@@ -188,7 +199,7 @@ async function showPosition(next, receivedAt = performance.now()) {
     const controller = new AbortController();
     pendingScene = controller;
     try {
-        const loaded = await loadScene(renderer, next, controller.signal, sceneryVars, osrsClient.npcEcs, osrsClient.clientState);
+        const loaded = await renderer.loadScene(next, controller.signal, sceneryVars);
         if (controller.signal.aborted) {
             loaded.dispose();
             return;
