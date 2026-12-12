@@ -93,7 +93,6 @@ export class MapManager {
     gridTransitionPending = false;
     initialWindow = Promise.withResolvers();
     initialWindowReady = this.initialWindow.promise;
-    initialReady = false;
 
     isSceneReady() {
         return !this.disposed && this.gridRevision > 0 && !this.gridTransitionPending &&
@@ -212,32 +211,39 @@ export class MapManager {
         this.preparingWindow = true;
         try {
             while (this.pendingWindow && !this.disposed && !this.signal.aborted) {
-                const { x, z, key, request } = this.pendingWindow;
+                const { mx, mz, key, request, foreground, background } = this.pendingWindow;
                 this.pendingWindow = undefined;
                 const current = () => !this.disposed && !this.signal.aborted && request === this.gridRevision;
                 this.windowController = new AbortController();
-                const candidates = windowSquares(x, z).filter(({ mx, mz }) => this.hasTerrain(mx, mz));
                 try {
-                    const foreground = this.initialReady ? candidates
-                        : candidates.filter(square => this.requiresFullDetail(square.mapId));
-                    const incoming = await this.download(foreground, !this.initialReady);
+                    const incoming = await this.download(foreground, true);
                     if (!current()) continue;
-                    if (this.hasTerrain(getMapIndexFromTile(x), getMapIndexFromTile(z)) && !incoming.has(key)) {
+                    if (this.hasTerrain(mx, mz) && !incoming.has(key)) {
                         throw new Error(`The player's map square ${key} is unavailable.`);
                     }
                     this.targetMapKeys = new Set(incoming.keys());
                     await this.buildWindow(incoming, current);
                     if (!current()) continue;
-                    if (this.initialReady) continue;
-                    this.initialReady = true;
                     this.initialWindow.resolve(this.isSceneReady());
 
-                    const background = candidates.filter(square => !this.requiresFullDetail(square.mapId));
-                    if (!background.length) continue;
-                    const neighbors = await this.download(background);
-                    if (!current() || !neighbors.size) continue;
-                    // Revisit near meshes so their borders can use the newly loaded height samples.
-                    await this.buildWindow(new Map([...incoming, ...neighbors]), current);
+                    // TSPS starts offscreen work after publication and allows one
+                    // background square at a time. The next near group takes over
+                    // immediately when movement supersedes this window.
+                    const signal = AbortSignal.any([this.signal, this.windowController.signal]);
+                    for (const square of background) {
+                        if (!current()) break;
+                        if (this.terrain.has(`${square.mx},${square.mz}`)) continue;
+                        const neighbors = await this.download([square]);
+                        if (!current()) break;
+                        for (const [key, source] of neighbors) {
+                            this.retainSquare(key, source);
+                            await this.installSquare(key, source, current, signal, true);
+                            if (!current()) break;
+                            // Offscreen maps are resident but do not join the drawn grid.
+                            this.trimSquareCache(this.activeSquares);
+                            this.onDraw();
+                        }
+                    }
                 } catch (error) {
                     if (current()) {
                         this.trimSquareCache(this.squares);
@@ -267,14 +273,19 @@ export class MapManager {
         this.viewZ = next.z;
         const mx = getMapIndexFromTile(next.x), mz = getMapIndexFromTile(next.z);
         const key = `${mx},${mz}`;
-        const foreground = !this.initialReady && windowSquares(next.x, next.z)
-            .filter(({ mx, mz, mapId }) => this.hasTerrain(mx, mz) && this.requiresFullDetail(mapId))
-            .map(({ mx, mz }) => `${mx},${mz}`).sort().join("|");
-        if (!refresh && key === this.windowKey && (this.initialReady || foreground === this.initialForeground)) return;
+        const candidates = windowSquares(next.x, next.z).filter(square => this.hasTerrain(square.mx, square.mz));
+        const foreground = [];
+        const background = [];
+        for (const square of candidates) {
+            const group = this.requiresFullDetail(square.mapId) ? foreground : background;
+            group.push(square);
+        }
+        const foregroundKey = foreground.map(square => square.mapId).sort((a, b) => a - b).join(",");
+        if (!refresh && key === this.windowKey && foregroundKey === this.foregroundKey) return;
         this.gridTransitionPending = true;
-        this.initialForeground = foreground;
+        this.foregroundKey = foregroundKey;
         this.windowKey = key;
-        this.pendingWindow = { x: next.x, z: next.z, key, request: ++this.gridRevision };
+        this.pendingWindow = { mx, mz, key, foreground, background, request: ++this.gridRevision };
         this.windowController?.abort();
         void this.prepareWindows();
     }

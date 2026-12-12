@@ -22,6 +22,12 @@ through the selected renderer. Source-square worker requests are owned by
 [TSPS renderer selection](https://github.com/RSPSApp/tsps/blob/b144452e160ff2b5dd4c47161abbd3be2f096a87/client/game/GameRenderers.ts) ·
 [TSPS WebGL map loading](https://github.com/RSPSApp/tsps/blob/b144452e160ff2b5dd4c47161abbd3be2f096a87/client/render/render/streaming2.ts#L193)
 
+Map streaming follows TSPS `MapManager` in separating the drawn near group
+from offscreen warmup. Each window publishes its required squares before warming
+one offscreen square at a time. Offscreen work stays outside the active draw
+list and is cancelled when the window changes.
+[TSPS map scheduling and publication](https://github.com/RSPSApp/tsps/blob/b144452e160ff2b5dd4c47161abbd3be2f096a87/client/game/MapManager.ts#L949-L991)
+
 - [ ] Port the WebGPU world backend across the shared map worker and frame submission paths. Register it in `GameRenderers`, prefer it after a successful adapter probe, and verify the WebGL fallback.
 - [ ] Port WebGPU NPC label posing and worker fallback through the corresponding actor modules. Measure matched Lumbridge frames with cache 2796.
 

@@ -194,3 +194,70 @@ test("a cache square without terrain does not block installation of neighboring 
     assert.deepEqual([...mapManager.activeSquares.keys()], ["49,50"]);
     mapManager.dispose();
 });
+
+test("in-play transitions publish the near group before warming one offscreen square at a time", async () => {
+    const start = { x: 3208, z: 3208 };
+    const destination = { x: 65 * 64 + 8, z: 65 * 64 + 8 };
+    const destinationNear = new Set(["64,64", "64,65", "65,64", "65,65"]);
+    const secondStart = Promise.withResolvers();
+    const nearPublished = Promise.withResolvers();
+    const backgroundStarted = Promise.withResolvers();
+    const nextBackgroundStarted = Promise.withResolvers();
+    let returnPublished;
+    const backgroundRequests = [];
+    const installed = [];
+    const mapManager = new MapManager(undefined, {
+        signal: new AbortController().signal,
+        parallelism: 2,
+        hasTerrain: (mx, mz) => mx > 60 || (mx === 50 && mz === 50),
+        async readSquare(mx, mz, required, signal) {
+            const key = `${mx},${mz}`;
+            if (mx > 60 && !destinationNear.has(key)) {
+                const gate = Promise.withResolvers();
+                backgroundRequests.push({ key, gate, signal });
+                if (backgroundRequests.length === 1) backgroundStarted.resolve();
+                if (backgroundRequests.length === 2) nextBackgroundStarted.resolve();
+                const abort = () => gate.reject(signal.reason);
+                signal.addEventListener("abort", abort, { once: true });
+                try { await gate.promise; }
+                finally { signal.removeEventListener("abort", abort); }
+            }
+            return { square: [mx, mz] };
+        },
+        async installSquare(key) {
+            if (key === "65,65") secondStart.resolve();
+            installed.push(key);
+            mapManager.setMesh(key, {bytes: 0});
+        },
+        releaseMesh() {},
+        onDraw() {
+            if (!mapManager.isSceneReady()) return;
+            if (mapManager.activeSquares.has("50,50")) returnPublished?.resolve();
+            if (mapManager.activeSquares.has("65,65")) nearPublished.resolve();
+        },
+    });
+
+    mapManager.update(start);
+    assert.equal(await mapManager.initialWindowReady, true);
+    mapManager.update(destination);
+    await secondStart.promise;
+    await nearPublished.promise;
+    await backgroundStarted.promise;
+    assert.deepEqual(new Set(mapManager.activeSquares.keys()), destinationNear);
+    assert.equal(backgroundRequests.length, 1);
+
+    backgroundRequests[0].gate.resolve();
+    await nextBackgroundStarted.promise;
+    assert.deepEqual(new Set(mapManager.activeSquares.keys()), destinationNear);
+    assert.ok(mapManager.terrain.has(backgroundRequests[0].key));
+    assert.equal(backgroundRequests.length, 2);
+    assert.equal(installed.filter(key => destinationNear.has(key)).length, destinationNear.size);
+
+    returnPublished = Promise.withResolvers();
+    mapManager.update(start);
+    assert.ok(backgroundRequests[1].signal.aborted);
+    await returnPublished.promise;
+    assert.deepEqual([...mapManager.activeSquares.keys()], ["50,50"]);
+    mapManager.dispose();
+    assert.ok(!mapManager.activeSquares.size);
+});

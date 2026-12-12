@@ -192,7 +192,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         getLocUpdates: () => renderer.getLocUpdates(),
         onLocAnimationReady: overrides => renderer.onLocAnimationReady(overrides) };
     const drawnMeshes = () => instanceHost.instanceTerrain?.meshes ?? terrain;
-    const drawnSources = () => instanceHost.instanceTerrain?.sources ?? mapManager.squares;
+    const drawnSources = () => instanceHost.instanceTerrain?.sources ?? mapManager.activeSquares;
     const borderScenery = new WeakMap();
     const layouts = new Map();
     const actorBufferBounds = new WeakMap();
