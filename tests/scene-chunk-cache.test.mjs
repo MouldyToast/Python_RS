@@ -145,17 +145,19 @@ test("large repeated models keep their own full command unless draws are minimiz
     input.scene.models[1] = {...model, faces: Array.from({length:1500}, () => model.faces).flat()};
     input.scene.models[2] = {...model, vertices: model.vertices.map(v => v / 2)};
     input.scene.planes[0].heights[5 * 64 + 5] = 512;
+    input.scene.planes[0].heights[27 * 64 + 2] = 128;
     const loader = new SdMapDataLoader();
     const {sceneryDrawRanges, nativeScenery} = loader.buildGeometry(input);
     assert.deepEqual(sceneryDrawRanges.full.map(range => range.spans.length), [2,1]);
     const command = sceneryDrawRanges.full[0].native;
     assert.equal(command.instanceCount, 2);
+    assert.equal(command.contoured, true);
     assert.equal(command.elements, 4500, "only one repeated mesh is indexed");
     assert.equal(new Set(nativeScenery.indices.subarray(command.offset / 4, command.offset / 4 + command.elements)).size, 6,
         "the textured and untextured copies of each corner are each stored once");
     const texels = nativeScenery.modelTextureData;
     assert.equal(texels[0], 1, "draw header points to the first instance texel");
-    assert.deepEqual(Array.from(texels.slice(4, 12)), [3136, 32960, 17, 1, 3392, 32960, 17, 1]);
+    assert.deepEqual(Array.from(texels.slice(4, 12)), [3136, 16576, 17, 1, 3392, 16576, 17, 1]);
     assert.equal(sceneryDrawRanges.full[0].bounds.max[1], 3.55);
     assert.deepEqual(sceneryDrawRanges.lod.map(range => range.spans.length), [3]);
     const minimized = loader.buildGeometry({...input, minimizeDrawCalls:true});

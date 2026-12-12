@@ -89,6 +89,13 @@ function geometryBounds(...ranges) {
     return min[0] === Infinity ? null : {min, max};
 }
 
+export const ContourGroundType = Object.freeze({
+    CENTER_TILE: 0,
+    VERTEX: 1,
+    NONE: 2,
+    TERRAIN: 3,
+});
+
 // The stock model-info texture stores one header per draw, followed by the
 // instance records addressed by that header and gl_InstanceID.
 export function createModelInfoTextureData(commands) {
@@ -101,7 +108,7 @@ export function createModelInfoTextureData(commands) {
         for (const model of command.instances) {
             const offset = next++ * 4;
             textureData[offset] = model.sceneX | (model.level << 14);
-            textureData[offset + 1] = model.sceneZ | (2 << 14); // ContourGroundType.NONE, ground already baked.
+            textureData[offset + 1] = model.sceneZ | ((model.contourGround ?? ContourGroundType.NONE) << 14);
             textureData[offset + 2] = (model.priority & 7) | ((model.interactId >> 16) << 3) |
                 ((model.interactId === 0xffff ? 0 : 1) << 4) | (model.planeCullLevel << 6) |
                 (Math.round(model.heightOffset / 8) << 8);
@@ -170,6 +177,7 @@ export class SceneBuffer {
         for (const [commands, geometry] of [[sceneryRanges, opaque], [translucentLocations, alpha]]) {
             for (const range of commands) {
                 range.bounds = geometryBounds(geometry.subarray(range.start, range.start + range.count));
+                byteLength += range.restY?.byteLength ?? 0;
                 if (!range.farVertices) continue;
                 range.farVertices = Float32Array.from(range.farVertices);
                 byteLength += range.farVertices.byteLength;
@@ -276,11 +284,15 @@ export class SceneBuffer {
             return geometry.subarray(base + span.start, base + span.start + span.count);
         };
         const firstSource = source(first);
+        const shaderContour = instanced && models.every(model =>
+            model.contourGround === ContourGroundType.CENTER_TILE ||
+            (model.contourGround === ContourGroundType.VERTEX && model.restY));
+        const vertexY = (model, points, i) => model.restY?.[i / 9] ?? (points[i + 1] - model.y);
         const firstOrigin = modelOrigin(first);
-        // Lighting and contouring are already baked. Only share a mesh when the
-        // GPU's instance transform reproduces every packed corner.
+        // A native command can share the lit local mesh even when its placements
+        // sample different ground heights. Retain merged geometry if corners differ.
         const shared = instanced && models.every(model => {
-            const heightOffset = (maxHeight - model.y) * 128;
+            const heightOffset = shaderContour ? 0 : (maxHeight - model.y) * 128;
             if (!Number.isInteger(model.sceneX) || model.sceneX < 0 || model.sceneX >= 16384 ||
                 !Number.isInteger(model.sceneZ) || model.sceneZ < 0 || model.sceneZ >= 16384 ||
                 heightOffset < 0 || heightOffset > 2040 || heightOffset % 8 !== 0) return false;
@@ -289,9 +301,11 @@ export class SceneBuffer {
             const origin = modelOrigin(model);
             if (points.length !== firstSource.length) return false;
             for (let i = 0; i < points.length; i += 9) {
-                for (let axis = 0; axis < 3; axis++) {
-                    if (Math.abs(points[i + axis] - origin[axis] - (firstSource[i + axis] - firstOrigin[axis])) > 1e-6) return false;
-                }
+                if (Math.abs(points[i] - origin[0] - (firstSource[i] - firstOrigin[0])) > 1e-6 ||
+                    Math.abs(points[i + 2] - origin[2] - (firstSource[i + 2] - firstOrigin[2])) > 1e-6) return false;
+                const y = shaderContour ? vertexY(model, points, i) - vertexY(first, firstSource, i)
+                    : points[i + 1] - origin[1] - (firstSource[i + 1] - firstOrigin[1]);
+                if (Math.abs(y) > 1e-6) return false;
                 for (let attr = 3; attr < 9; attr++) {
                     if (points[i + attr] !== firstSource[i + attr]) return false;
                 }
@@ -312,18 +326,21 @@ export class SceneBuffer {
                 else if (r < 0) hsl = -1 - r;
                 else hsl = OverlayFloorType.packedHsl(
                     (Math.round(r * 255) << 16) | (Math.round(data[i + 4] * 255) << 8) | Math.round(data[i + 5] * 255));
+                const y = shared && shaderContour ? vertexY(model, data, i) : data[i + 1] - origin[1];
                 indices.push(vertices.addVertex((data[i] - origin[0]) * 128,
-                    -(data[i + 1] - origin[1]) * 128, (data[i + 2] - origin[2]) * 128,
+                    -y * 128, (data[i + 2] - origin[2]) * 128,
                     hsl, 255 - (attributes & 255), data[i + 6], data[i + 7], texture, attributes >> 8));
             }
         }
         const instances = shared ? models.map(model => ({
-            ...model, heightOffset: (maxHeight - model.y) * 128,
+            ...model, heightOffset: shaderContour ? 0 : (maxHeight - model.y) * 128,
+            contourGround: shaderContour ? model.contourGround : ContourGroundType.NONE,
         })) : [{sceneX: 0, sceneZ: 0, heightOffset: 0, level: first.level, priority: first.priority,
             planeCullLevel: first.planeCullLevel, interactId: 0xffff}];
         const drawId = commands.length;
         commands.push({instances});
-        return {drawId, offset, elements: indices.length - offset / 4, instanceCount: instances.length, segments};
+        return {drawId, offset, elements: indices.length - offset / 4, instanceCount: instances.length,
+            contoured: shared && shaderContour, segments};
     }
 
     buildLocGeometryData() {

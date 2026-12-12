@@ -1043,6 +1043,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
                 inFrustum, lodDistance);
             const drawNativeScenery = (geometry, range) => {
                 const {buffer, modelInfoTexture} = geometry.nativeScenery;
+                if (range.native.contoured) bindActorSquare(square);
                 drawSceneryCommand(layouts.get(buffer), modelInfoTexture, offsetX, offsetZ, range.native);
             };
             const opaqueRanges = filterSceneryRanges(square, visible, select, batch, culling,

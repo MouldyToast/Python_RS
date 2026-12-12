@@ -56,6 +56,11 @@ export class SceneChunkCache {
             size += signature.length * 2;
             if (fragment.opaque && fragment.opaque.buffer === fragment.alpha.buffer) {
                 buffers.add(fragment.opaque.buffer);
+                for (const ranges of [fragment.sceneryRanges, fragment.translucentLocations]) {
+                    for (const range of ranges) {
+                        if (range.restY) buffers.add(range.restY.buffer);
+                    }
+                }
             } else size += fragment.byteLength;
         }
         for (const buffer of buffers) size += buffer.byteLength;

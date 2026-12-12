@@ -1,6 +1,6 @@
 import gameCache from "../../game-cache.json" with { type: "json" };
 // Bump the format when the worker's geometry or lighting output changes.
-const TERRAIN_FORMAT = 42; // Scenery vertices now use the stock 12-byte layout.
+const TERRAIN_FORMAT = 43; // Shared scenery now carries model-local Y and contour modes.
 // Bump when decoded ordinary squares or their worker inputs change.
 const CACHE_FORMAT = 7;
 const MAX_BYTES = 256 * 1024 * 1024;
@@ -89,6 +89,9 @@ export function createMapSquareCache(storage = globalThis.indexedDB, maxBytes = 
             // Chunk vertices share the mesh buffer. Count the additional metadata only.
             let chunkBytes = 0;
             for (const {signature, fragment} of chunks?.values() ?? []) {
+                for (const ranges of [fragment.sceneryRanges, fragment.translucentLocations]) {
+                    for (const range of ranges) chunkBytes += range.restY?.byteLength ?? 0;
+                }
                 chunkBytes += signature.length * 2 + encoder.encode(JSON.stringify(fragment,
                     (_, value) => ArrayBuffer.isView(value) ? undefined : value)).byteLength;
             }

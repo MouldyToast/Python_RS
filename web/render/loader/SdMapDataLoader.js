@@ -6,7 +6,7 @@ import { VarManager } from "../../rs/config/vartype/VarManager.js";
 import { EXCLUDED_SEQUENCES } from "../../game/plugins/animationsmoothing/exclusions.js";
 import { ModelHashBuffer, getModelHash, getMeshSignature, getModelSignature } from "../buffer/ModelHashBuffer.js";
 import { SceneChunkCache } from "./SceneChunkCache.js";
-import { SceneBuffer, indexTerrain } from "../buffer/SceneBuffer.js";
+import { ContourGroundType, SceneBuffer, indexTerrain } from "../buffer/SceneBuffer.js";
 import { finishBuild } from "../../common/utils/BuildSteps.js";
 import { sceneryVisibleOnLevel, squareHeight } from "../../scene_geometry.js";
 import { LocModelLoader } from "../../rs/config/loctype/LocModelLoader.js";
@@ -657,7 +657,10 @@ export function* makeGeometrySteps(scene, level, layers, height, onlyPlacement =
     }
 
     const modelHashes = new WeakMap();
+    const commandModels = new WeakMap();
     function sceneryCommandModel(model) {
+        const cached = commandModels.get(model);
+        if (cached) return cached;
         const {level, planeCullLevel, sceneX, sceneZ, lowDetail, doubleSided, type, parts} = model;
         const shape = model.placement[3];
         const modelKey = parts.map(part => {
@@ -668,13 +671,16 @@ export function* makeGeometrySteps(scene, level, layers, height, onlyPlacement =
             }
             return hash;
         }).join(",");
-        return {
+        const command = {
             level, planeCullLevel, lowDetail, doubleSided, modelKey, sceneX, sceneZ, y: model.origin[1],
             interactId: model.placement[0],
             chunk: [Math.floor(sceneX / 1024) * 8, Math.floor(sceneZ / 1024) * 8],
             priority: shape === 22 ? 3 : shape >= 4 && shape <= 8 ? 10 : 1,
-            forceMerge: type.groundConforming && !type.contourGround,
+            forceMerge: !!type.contourLimit || (type.groundConforming && !type.contourGround),
+            contourGround: type.contourGround ? ContourGroundType.VERTEX : ContourGroundType.CENTER_TILE,
         };
+        commandModels.set(model, command);
+        return command;
     }
 
     function* sceneModels() {
@@ -686,12 +692,46 @@ export function* makeGeometrySteps(scene, level, layers, height, onlyPlacement =
     }
 
     const simplified = new Map();
+    const contourCandidates = new WeakSet();
+    function* buildModels(models, addModel, output, chunkLocal) {
+        if (minimizeDrawCalls || vertexGround) {
+            yield* addSceneModels(models, addModel, output, chunkLocal);
+            return;
+        }
+        const list = Array.isArray(models) ? models : [...models];
+        const needsVertexContour = model => !model.animated && model.type.contourGround && !model.type.contourLimit;
+        if (!list.some(needsVertexContour)) {
+            yield* addSceneModels(list, addModel, output, chunkLocal);
+            return;
+        }
+        const totals = new Map();
+        // A group's full faces bound the faces in either pass. Avoid saving
+        // model-local Y for chunks that cannot reach the instancing threshold.
+        for (const model of list) {
+            if (model.animated) continue;
+            const command = sceneryCommandModel(model);
+            if (command.forceMerge) continue;
+            const key = sceneryModelKey(command);
+            const count = model.parts.reduce((total, part) => total + part.mesh.faces.length / 4, 0);
+            totals.set(key, (totals.get(key) ?? 0) + count);
+        }
+        for (const model of list) {
+            if (needsVertexContour(model) && totals.get(sceneryModelKey(sceneryCommandModel(model))) >= MERGE_INSTANCED_FACES) {
+                contourCandidates.add(model);
+            }
+        }
+        yield* addSceneModels(list, addModel, output, chunkLocal);
+    }
+
     function addSceneModel(model, index, {vertices, translucentVertices, animatedLocations, translucentLocations, sceneryRanges}, far = false) {
         const {parts, type, animated, doubleSided} = model;
         const opaqueStart = vertices.length;
         const translucentStart = translucentVertices.length;
         const translucentFaces = [];
         const opaqueY = [Infinity, -Infinity], alphaY = [Infinity, -Infinity];
+        const keepRestY = !far && contourCandidates.has(model);
+        const opaqueRestY = keepRestY ? [] : undefined;
+        const alphaRestY = keepRestY ? [] : undefined;
         for (const { mesh, restMesh, points, restPoints, mirrored, lights, contouredY, hidden } of parts) {
             // TSPS ModelData.mirror swaps the first and third face indices after reflecting Z.
             const vertexOrder = mirrored ? [2, 1, 0] : [0, 1, 2];
@@ -716,6 +756,8 @@ export function* makeGeometrySteps(scene, level, layers, height, onlyPlacement =
                 const uvs = modelUvs ? undefined : layer < 0 ? [[0, 0], [0, 0], [0, 0]] :
                     textureCoordinates(restPoints, face, material.slice(1), mirrored);
                 const faceStart = faceVertices.length;
+                const restY = translucent ? (keepRestY ? [] : undefined) : opaqueRestY;
+                const restStart = restY?.length;
                 for (let corner = 0; corner < 3; corner++) {
                     const vertex = vertexOrder[corner];
                     const index = face[vertex];
@@ -729,6 +771,7 @@ export function* makeGeometrySteps(scene, level, layers, height, onlyPlacement =
                     const u = modelUvs ? modelUvs[uvOffset + corner * 2] : uvs[vertex][0];
                     const v = modelUvs ? modelUvs[uvOffset + corner * 2 + 1] : uvs[vertex][1];
                     const y = points[index + 1];
+                    restY?.push(y - model.origin[1]);
                     if (onlyPlacement === null && !animated && !far) {
                         const bounds = translucent ? alphaY : opaqueY;
                         const modelY = y - model.origin[1];
@@ -742,13 +785,17 @@ export function* makeGeometrySteps(scene, level, layers, height, onlyPlacement =
                     for (const offset of [18, 9, 0]) {
                         const start = faceStart + offset;
                         faceVertices.push(...faceVertices.slice(start, start + 9));
+                        if (restY) restY.push(restY[restStart + offset / 9]);
                     }
                 }
-                if (translucent) translucentFaces.push({ priority, vertices: faceVertices });
+                if (translucent) translucentFaces.push({ priority, vertices: faceVertices, restY });
             }
         }
         translucentFaces.sort((a, b) => a.priority - b.priority);
-        for (const face of translucentFaces) translucentVertices.push(...face.vertices);
+        for (const face of translucentFaces) {
+            translucentVertices.push(...face.vertices);
+            if (alphaRestY) alphaRestY.push(...face.restY);
+        }
         if (far) return;
         const count = translucentVertices.length - translucentStart;
         const detail = onlyPlacement === null && !animated
@@ -756,7 +803,8 @@ export function* makeGeometrySteps(scene, level, layers, height, onlyPlacement =
         const sceneModel = onlyPlacement === null && !animated ? sceneryCommandModel(model) : undefined;
         if (onlyPlacement === null && vertices.length > opaqueStart) {
             sceneryRanges.push({start: opaqueStart, count: vertices.length - opaqueStart,
-                chunk: detail?.chunk, farVertices: detail?.vertices, sceneModel, localY: sceneModel && opaqueY});
+                chunk: detail?.chunk, farVertices: detail?.vertices, sceneModel, localY: sceneModel && opaqueY,
+                restY: opaqueRestY && Float32Array.from(opaqueRestY)});
         }
         if (onlyPlacement === null && locGroup !== "door" && animated && (vertices.length > opaqueStart || count)) {
             animatedLocations.push({ index, opaqueStart, opaqueCount: vertices.length - opaqueStart,
@@ -768,14 +816,15 @@ export function* makeGeometrySteps(scene, level, layers, height, onlyPlacement =
                 for (let axis = 0; axis < 3; axis++) center[axis] += translucentVertices[i + axis];
             }
             translucentLocations.push({start: translucentStart, count, center: center.map(sum => sum * 9 / count),
-                chunk: detail?.chunk, farVertices: detail?.translucentVertices, sceneModel, localY: sceneModel && alphaY});
+                chunk: detail?.chunk, farVertices: detail?.translucentVertices, sceneModel, localY: sceneModel && alphaY,
+                restY: alphaRestY && Float32Array.from(alphaRestY)});
         }
     }
     if (packByChunk) {
-        yield* packByChunk(buffer, sceneModels(), addSceneModel);
+        yield* packByChunk(buffer, sceneModels(), addSceneModel, buildModels);
     } else {
         const output = {vertices, translucentVertices, animatedLocations, translucentLocations, sceneryRanges};
-        if (addSceneModels) yield* addSceneModels(sceneModels(), addSceneModel, output);
+        if (addSceneModels) yield* buildModels(sceneModels(), addSceneModel, output);
         else for (const model of sceneModels()) addSceneModel(model, model.index, output);
     }
     const {geometry, opaqueEnd, bounds} = buffer.packScenery(
@@ -797,9 +846,9 @@ export function* makeGeometrySteps(scene, level, layers, height, onlyPlacement =
     }
     const buildDrawRanges = (commands, base) => {
         const models = [];
-        const ranges = commands.map(({sceneModel, localY, ...command}) => {
+        const ranges = commands.map(({sceneModel, localY, restY, ...command}) => {
             const range = buffer.createDrawRange(command, geometry, base);
-            if (sceneModel) models.push({...sceneModel, localY, range});
+            if (sceneModel) models.push({...sceneModel, localY, restY, range});
             return range;
         });
         const grouped = createModelGroups(models, buffer, geometry, base, minimizeDrawCalls, getHeightBounds);
@@ -817,10 +866,14 @@ export function* makeGeometrySteps(scene, level, layers, height, onlyPlacement =
 
 const MERGE_INSTANCED_FACES = 3000;
 
+function sceneryModelKey(model) {
+    return `${model.modelKey}:${Number(model.doubleSided)}:${model.chunk.join(":")}`;
+}
+
 function createModelGroups(sceneModels, buffer, geometry, base, minimizeDrawCalls, getHeightBounds) {
     const merged = new Map(), instanced = new Map(), lod = new Map(), byModel = new Map();
     for (const model of sceneModels) {
-        const key = `${model.modelKey}:${Number(model.doubleSided)}:${model.chunk.join(":")}`;
+        const key = sceneryModelKey(model);
         const models = byModel.get(key);
         if (models) models.push(model);
         else byModel.set(key, [model]);
@@ -910,7 +963,7 @@ export function* addSceneModels(sceneModels, addSceneModel, output, chunkLocal =
         const farVertices = range.farVertices && [];
         if (farVertices) appendTranslated(farVertices, range.farVertices, 0, range.farVertices.length, dx, dy, dz);
         output.sceneryRanges.push({start, count: range.count, chunk: range.chunk, farVertices,
-            sceneModel: range.sceneModel, localY: range.localY});
+            sceneModel: {...range.sceneModel, sceneX: model.sceneX, sceneZ: model.sceneZ, y: model.origin[1]}, localY: range.localY});
     }
 }
 
@@ -918,8 +971,8 @@ export function* addSceneModels(sceneModels, addSceneModel, output, chunkLocal =
  * Like TSPS, pack in 8x8 chunks after scene models have their final lighting.
  * One square keeps only the fragments from its latest loc-only build.
  */
-export function* addSceneModelsByChunk(hashBuffer, sceneBuffer, sceneModels, addSceneModel, layers, cache, squareId, signal) {
-    const textureSlots = JSON.stringify([...layers]);
+export function* addSceneModelsByChunk(hashBuffer, sceneBuffer, sceneModels, addSceneModel, layers, cache, squareId, signal, minimizeDrawCalls, buildModels = addSceneModels) {
+    const textureSlots = JSON.stringify([!!minimizeDrawCalls, [...layers]]);
     const byChunk = new Map();
     for (const model of sceneModels) {
         const key = (Math.floor(model.sceneX / 1024) + 16) * 64 + Math.floor(model.sceneZ / 1024) + 16;
@@ -960,7 +1013,7 @@ export function* addSceneModelsByChunk(hashBuffer, sceneBuffer, sceneModels, add
         let fragment = stored?.signature === signature ? stored.fragment : undefined;
         if (!fragment) {
             const output = {vertices: [], translucentVertices: [], animatedLocations: [], translucentLocations: [], sceneryRanges: []};
-            yield* addSceneModels(models, addSceneModel, output, true);
+            yield* buildModels(models, addSceneModel, output, true);
             fragment = SceneBuffer.toFragment(output);
         }
         next.set(key, {signature, fragment});
@@ -1017,8 +1070,8 @@ export class SdMapDataLoader {
         const result = buildTileLocData(scene);
         if (locUpdate !== "door") result.objSurfaceHeights = collectObjSurfaceHeights(scene);
         const packByChunk = !instance && locUpdate !== "door"
-            ? (buffer, models, addModel) => addSceneModelsByChunk(this.modelHashBuf, buffer, models, addModel, layers,
-                this.sceneChunkCache, getMapSquareId(...scene.square), signal)
+            ? (buffer, models, addModel, buildModels) => addSceneModelsByChunk(this.modelHashBuf, buffer, models, addModel, layers,
+                this.sceneChunkCache, getMapSquareId(...scene.square), signal, minimizeDrawCalls, buildModels)
             : undefined;
         if (locUpdate !== "door") {
             Object.assign(result, yield* makeGeometrySteps(scene, level, layers, height, null, null, undefined, false,
