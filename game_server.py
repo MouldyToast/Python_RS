@@ -230,6 +230,9 @@ async def handle_js5(
                 js5_logger.info(f"JS5: serving master index ({len(data)}B)")
             else:
                 data = cache.read_group(archive, group)
+                if data is not None:
+                    # The group version trailer belongs to the disk cache, not the wire container.
+                    data = data[:cache._container_size(data)]
             if data is None:
                 js5_logger.warning(f"JS5: archive={archive} group={group} NOT FOUND — client may hang!")
                 continue
