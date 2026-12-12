@@ -164,7 +164,6 @@ test("large repeated models keep their own full command unless draws are minimiz
 
 test("the model-info texture preserves rounded instance height offsets", () => {
     const buffer = new SceneBuffer();
-    const local = [0,0,0,-5401,0,0,0,0,-1];
     const first = [1,1,2,-5401,0,0,0,0,-1];
     const second = [2,0.875,2,-5401,0,0,0,0,-1];
     const model = {level: 0, planeCullLevel: 0, priority: 1, interactId: 1, sceneZ: 256};
@@ -174,9 +173,30 @@ test("the model-info texture preserves rounded instance height offsets", () => {
     ], Float32Array.from([...first, ...second]), 0, false, true);
     assert.equal(command.instanceCount, 2);
     const {vertices, modelTextureData} = buffer.buildLocGeometryData();
-    assert.deepEqual([...vertices], [local[0], 1, ...local.slice(2)]);
+    const [a, b, c] = vertices;
+    assert.equal(vertices.byteLength, 12);
+    assert.deepEqual([(a >>> 17) - 16384, (b & 32767) - 16384, (c >>> 17) - 16384], [0, 128, 0]);
+    assert.equal((b >>> 15) & 65535, 5400);
     const [x, z, bits] = modelTextureData.subarray(8, 11);
     assert.deepEqual([x, z & 0x3fff, (bits >> 8) * 8], [256, 256, 16]);
+});
+
+test("packed vertices retain material bits and reuse indices when the buffer grows", async () => {
+    const {VertexBuffer} = await import("../web/render/buffer/VertexBuffer.js");
+    const packed = new VertexBuffer(1);
+    const corner = [96,-64,160,70,193,1.5,-0.5,600,5];
+    assert.equal(packed.addVertex(...corner), 0);
+    assert.equal(packed.addVertex(0,0,0,5400,255,0,0,-1), 1);
+    assert.equal(packed.addVertex(...corner), 0);
+    const [a,b,c] = packed.words;
+    assert.deepEqual([(a >>> 17) - 16384, (b & 32767) - 16384, (c >>> 17) - 16384], [96,64,160]);
+    const hsl = (b >>> 15) & 65535;
+    assert.equal((hsl >>> 7) | (((c >>> 5) & 1) << 9), 600);
+    assert.equal(hsl & 127, 70);
+    assert.equal((c >>> 9) & 255, 193);
+    assert.equal((c >>> 6) & 7, 5);
+    assert.equal(16 - ((((a >>> 11) & 63) | ((c & 31) << 6)) / 64), 1.5);
+    assert.equal(16 - (a & 2047) / 64, -0.5);
 });
 
 test("pre-packed instance scenery and doors use indexed full and distant commands", () => {
@@ -194,7 +214,7 @@ test("pre-packed instance scenery and doors use indexed full and distant command
         {id:1188, vertices, alpha:vertices, door:true, sceneModel},
     ];
     const result = new SdMapDataLoader().buildGeometry(input);
-    assert.deepEqual([...result.nativeScenery.indices], [0,0,0,1,1,1]);
+    assert.deepEqual([...result.nativeScenery.indices], [0,0,0,0,0,0]);
     assert.equal(result.sceneryDrawRanges.full[0].native.elements, 3);
     assert.equal(result.sceneryDrawRanges.lod[0].native.offset, 12);
     assert.equal(result.sceneryDrawRanges.full[0].native.segments[0].span.start, 0);

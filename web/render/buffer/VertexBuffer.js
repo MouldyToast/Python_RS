@@ -2,6 +2,12 @@
 const position = value => Math.max(0, Math.min(32768, value + 16384)) | 0;
 const packFloat11 = value => Math.max(0, Math.min(2047, 1024 - Math.round(value * 64)));
 
+function vertexHash(a, b, c) {
+    let hash = Math.imul(a, 0x85ebca6b) ^ Math.imul(b, 0xc2b2ae35);
+    hash = Math.imul(hash ^ (hash >>> 16) ^ c, 0x85ebca6b);
+    return hash ^ (hash >>> 16);
+}
+
 export class VertexBuffer {
     static STRIDE = 12;
 
@@ -13,6 +19,25 @@ export class VertexBuffer {
         this.slots = new Uint32Array(capacity);
     }
 
+    ensureSize(count) {
+        if (count * 3 <= this.words.length) return;
+        const capacity = Math.max(count, this.words.length / 3 * 2);
+        const words = new Uint32Array(capacity * 3);
+        words.set(this.words);
+        this.words = words;
+        let slotCount = this.slots.length;
+        while (slotCount < capacity * 2) slotCount *= 2;
+        const slots = new Uint32Array(slotCount);
+        const mask = slots.length - 1;
+        for (let index = 0; index < this.count; index++) {
+            const start = index * 3;
+            let slot = vertexHash(words[start], words[start + 1], words[start + 2]) & mask;
+            while (slots[slot]) slot = (slot + 1) & mask;
+            slots[slot] = index + 1;
+        }
+        this.slots = slots;
+    }
+
     addVertex(x, y, z, hsl, alpha, u, v, textureId, priority = 0) {
         if (textureId >= 1024) textureId = -1;
         const textured = textureId !== -1;
@@ -21,15 +46,20 @@ export class VertexBuffer {
         const a = ((position(x) << 17) | ((uPacked & 63) << 11) | packFloat11(v)) >>> 0;
         const b = (position(-y) | (hsl << 15) | (Number(textured) << 31)) >>> 0;
         const c = ((position(z) << 17) | (alpha << 9) | ((priority & 7) << 6) | (((textureId >> 9) & 1) << 5) | (uPacked >> 6)) >>> 0;
-        let hash = Math.imul(a, 0x85ebca6b) ^ Math.imul(b, 0xc2b2ae35);
-        hash = Math.imul(hash ^ (hash >>> 16) ^ c, 0x85ebca6b);
-        const mask = this.slots.length - 1;
-        let slot = (hash ^ (hash >>> 16)) & mask;
+        const hash = vertexHash(a, b, c);
+        let mask = this.slots.length - 1;
+        let slot = hash & mask;
         while (this.slots[slot]) {
             const index = this.slots[slot] - 1;
             const k = index * 3;
             if (this.words[k] === a && this.words[k + 1] === b && this.words[k + 2] === c) return index;
             slot = (slot + 1) & mask;
+        }
+        if (this.count * 3 === this.words.length) {
+            this.ensureSize(this.count + 1);
+            mask = this.slots.length - 1;
+            slot = hash & mask;
+            while (this.slots[slot]) slot = (slot + 1) & mask;
         }
         const index = this.count++;
         this.words[index * 3] = a;

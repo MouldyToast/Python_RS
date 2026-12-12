@@ -48,12 +48,14 @@ flat out float alphaCutOff;
 ${HSL_TO_RGB}
 
 void main() {
-    bool isPacked = packedTerrain.z != 0u;
+    bool sceneryPacked = u_drawIdOffset > 0;
+    bool isPacked = sceneryPacked || packedTerrain.z != 0u;
     uint a = packedTerrain.x, b = packedTerrain.y, c = packedTerrain.z;
     int hsl = int((b >> 15u) & 65535u);
     vec3 position = point;
     if (isPacked) {
-        position = (vec3(a >> 17u, b & 32767u, c >> 17u) - 16384.0) / 128.0 - vec3(32.0, 1.5, 32.0);
+        position = (vec3(a >> 17u, b & 32767u, c >> 17u) - 16384.0) / 128.0;
+        if (!sceneryPacked) position -= vec3(32.0, 1.5, 32.0);
     }
     if (actorKind == 1 && playerPoseRow >= 0 && vertexLabel > 0.5) {
         int base = (int(vertexLabel) - 1) * 3;
@@ -129,8 +131,11 @@ void main() {
     if (isPacked) {
         bool textured = (b >> 31u) != 0u;
         layer = textured ? float((hsl >> 7) | int((c >> 5u & 1u) << 9u)) : -1.0;
-        shade = textured ? vec3(float(hsl & 127) / 128.0) : pow(hslToRgb(hsl), vec3(0.8));
-        hslScreen = vec2(float(hsl), 1.0) * gl_Position.w;
+        shade = textured ? vec3(float(hsl & 127) / 128.0) : hslToRgb(hsl);
+        if (!sceneryPacked) {
+            if (!textured) shade = pow(shade, vec3(0.8));
+            hslScreen = vec2(float(hsl), 1.0) * gl_Position.w;
+        }
         uv = 16.0 - vec2(((a >> 11u) & 63u) | ((c & 31u) << 6u), a & 2047u) / 64.0;
     }
     alphaCutOff = 0.5;

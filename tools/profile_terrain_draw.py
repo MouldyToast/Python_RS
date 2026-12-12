@@ -187,7 +187,8 @@ def renderer_probe(route):
             if (!loc || loc.rotation !== rotation || loc.sizeX !== 1 || loc.sizeY !== 1 || loc.count !== 174)
                 throw Error("Unexpected static placement: "+JSON.stringify(loc));
             window.traceKey = key;
-            return {...loc, key, loc:true, first:square.terrainEnd/9 + loc.first};
+            return {...loc, key, loc:true, first:square.terrainEnd/9 + loc.first,
+                nativeUploadBytes:square.nativeScenery?.bytes ?? 0};
         };
         window.tileRange = ([x,y], waterFaces = 0) => {
             const key = [x >> 6,y >> 6].join(",");

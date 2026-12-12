@@ -263,7 +263,7 @@ export class SceneBuffer {
     }
 
     addSceneryDrawCommand(models, geometry, base, lod, instanced) {
-        const vertices = this.sceneryVertices ??= [];
+        const vertices = this.sceneryVertices ??= new VertexBuffer(Math.min(4096, geometry.length / 9));
         const indices = this.sceneryIndices ??= [];
         const commands = this.sceneryCommands ??= [];
         const segments = [];
@@ -298,22 +298,23 @@ export class SceneBuffer {
             }
             return true;
         });
-        const vertexIndices = new Map();
         for (const model of shared ? [first] : models) {
             const origin = shared ? firstOrigin : [0, 0, 0];
             const data = source(model);
             segments.push({span: model.range, offset: indices.length * 4, elements: data.length / 9});
             for (let i = 0; i < data.length; i += 9) {
-                const vertex = [data[i] - origin[0], data[i + 1] - origin[1], data[i + 2] - origin[2],
-                    ...data.subarray(i + 3, i + 9)];
-                const key = vertex.join(",");
-                let index = vertexIndices.get(key);
-                if (index === undefined) {
-                    index = vertices.length / 9;
-                    vertices.push(...vertex);
-                    vertexIndices.set(key, index);
-                }
-                indices.push(index);
+                const r = data[i + 3];
+                const encodedLayer = data[i + 8];
+                const texture = Math.floor(encodedLayer);
+                const attributes = Math.round((encodedLayer - texture) * 2048);
+                let hsl;
+                if (texture >= 0) hsl = Math.trunc(r * 128);
+                else if (r < 0) hsl = -1 - r;
+                else hsl = OverlayFloorType.packedHsl(
+                    (Math.round(r * 255) << 16) | (Math.round(data[i + 4] * 255) << 8) | Math.round(data[i + 5] * 255));
+                indices.push(vertices.addVertex((data[i] - origin[0]) * 128,
+                    -(data[i + 1] - origin[1]) * 128, (data[i + 2] - origin[2]) * 128,
+                    hsl, 255 - (attributes & 255), data[i + 6], data[i + 7], texture, attributes >> 8));
             }
         }
         const instances = shared ? models.map(model => ({
@@ -328,7 +329,7 @@ export class SceneBuffer {
     buildLocGeometryData() {
         if (!this.sceneryCommands?.length) return;
         return {
-            vertices: Float32Array.from(this.sceneryVertices),
+            vertices: this.sceneryVertices.words.slice(0, this.sceneryVertices.count * 3),
             indices: Uint32Array.from(this.sceneryIndices),
             modelTextureData: createModelInfoTextureData(this.sceneryCommands),
         };

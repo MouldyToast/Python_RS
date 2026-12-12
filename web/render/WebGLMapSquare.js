@@ -84,8 +84,10 @@ export class WebGLMapSquare {
     interactionPlane = -1;
 
     static prepareLoad(host, data) {
-        const sources = [expandedScenery(data), expandedScenery(data.doors), data.nativeScenery?.vertices, data.doors?.nativeScenery?.vertices].filter(Boolean).map(data => ({data}));
-        if (data.terrainVertices?.length) sources.push({data: data.terrainVertices, packed: true});
+        const sources = [expandedScenery(data), expandedScenery(data.doors)].filter(Boolean).map(data => ({data}));
+        for (const vertices of [data.nativeScenery?.vertices, data.doors?.nativeScenery?.vertices, data.terrainVertices]) {
+            if (vertices?.length) sources.push({data: vertices, packed: true});
+        }
         if (sources.reduce((bytes, source) => bytes + source.data.byteLength, 0) <= MapGeometryUpload.FRAME_BYTES) return true;
         let upload = this.pendingGeometry.get(data);
         if (!upload) {
@@ -182,7 +184,7 @@ export class WebGLMapSquare {
     createSceneryGeometry(data, prepared) {
         if (!data) return;
         const {vertices, indices, modelTextureData} = data;
-        const buffer = takePreparedBuffer(prepared, vertices) ?? this.host.createBuffer(vertices);
+        const buffer = takePreparedBuffer(prepared, vertices) ?? this.host.createBuffer(vertices, true);
         let indexBuffer;
         try {
             indexBuffer = this.host.createIndexBuffer(buffer, indices);
