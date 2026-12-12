@@ -33,9 +33,10 @@ final class BrowserSceneUploader extends SceneUploader {
     private static final int WORDS_PER_VERTEX = 6;
     private static final int WORDS_PER_FACE = 3 * WORDS_PER_VERTEX;
 
-    private float[] localX = new float[0];
-    private float[] localY = new float[0];
-    private float[] localZ = new float[0];
+    private int[] localX = new int[0];
+    private int[] localY = new int[0];
+    private int[] localZ = new int[0];
+    private boolean packedAlpha;
 
     BrowserSceneUploader(RenderCallbackManager renderCallbacks) {
         super(renderCallbacks);
@@ -55,12 +56,11 @@ final class BrowserSceneUploader extends SceneUploader {
     @Override
     int uploadTempModel(Model model, int orientation, int x, int y, int z, IntBuffer buffer) {
         int faceCount = model.getFaceCount();
-        if (model.getTextureFaces() != null || !buffer.hasArray() || buffer.remaining() / WORDS_PER_FACE < faceCount) {
+        if (!buffer.hasArray() || buffer.remaining() / WORDS_PER_FACE < faceCount) {
+            packedAlpha = true;
             return super.uploadTempModel(model, orientation, x, y, z, buffer);
         }
 
-        // This is the ordinary RuneLite triangle UV mapping. Explicitly mapped
-        // models still use RuneLite's uploader and its per-face UV calculations.
         transformVertices(model, orientation, x, y, z);
         int[] indices1 = model.getFaceIndices1();
         int[] indices2 = model.getFaceIndices2();
@@ -70,6 +70,7 @@ final class BrowserSceneUploader extends SceneUploader {
         int[] colors3 = model.getFaceColors3();
         byte[] transparencies = model.getFaceTransparencies();
         short[] textures = model.getFaceTextures();
+        byte[] textureFaces = model.getTextureFaces();
         byte[] bias = model.getFaceBias();
         byte amount = model.getOverrideAmount();
         byte hue = model.getOverrideHue();
@@ -79,6 +80,7 @@ final class BrowserSceneUploader extends SceneUploader {
         int[] packed = buffer.array();
         int start = buffer.arrayOffset() + buffer.position();
         int cursor = start;
+        int alphaBits = 0;
         for (int face = 0; face < faceCount; face++) {
             int color3 = colors3[face];
             if (color3 == -2) continue;
@@ -94,24 +96,41 @@ final class BrowserSceneUploader extends SceneUploader {
 
             int attributes = transparencies == null ? 0 : (transparencies[face] & 255) << 24;
             if (bias != null) attributes |= (bias[face] & 255) << 16;
+            int firstColor = attributes | color1;
+            alphaBits |= firstColor;
             int textureWord = texture & 0xffff;
-            putVertex(packed, cursor, indices1[face], attributes | color1, textureWord, 0);
-            putVertex(packed, cursor + WORDS_PER_VERTEX, indices2[face], attributes | color2,
-                textureWord | (256 << 16), 0);
-            putVertex(packed, cursor + 2 * WORDS_PER_VERTEX, indices3[face], attributes | color3, textureWord, 256);
+            if (textureFaces == null || textureFaces[face] == -1) {
+                putVertex(packed, cursor, indices1[face], firstColor, textureWord, 0);
+                putVertex(packed, cursor + WORDS_PER_VERTEX, indices2[face], attributes | color2,
+                    textureWord | (256 << 16), 0);
+                putVertex(packed, cursor + 2 * WORDS_PER_VERTEX, indices3[face], attributes | color3, textureWord, 256);
+            } else {
+                super.computeFaceUvs(model, face);
+                putVertex(packed, cursor, indices1[face], firstColor,
+                    textureWord | ((int) (u0 * 256f) << 16), (int) (v0 * 256f) & 0xffff);
+                putVertex(packed, cursor + WORDS_PER_VERTEX, indices2[face], attributes | color2,
+                    textureWord | ((int) (u1 * 256f) << 16), (int) (v1 * 256f) & 0xffff);
+                putVertex(packed, cursor + 2 * WORDS_PER_VERTEX, indices3[face], attributes | color3,
+                    textureWord | ((int) (u2 * 256f) << 16), (int) (v2 * 256f) & 0xffff);
+            }
             cursor += WORDS_PER_FACE;
         }
         buffer.position(cursor - buffer.arrayOffset());
+        packedAlpha = alphaBits >>> 24 != 0;
         return (cursor - start) / WORDS_PER_VERTEX;
+    }
+
+    boolean hasPackedAlpha() {
+        return packedAlpha;
     }
 
     private void transformVertices(Model model, int orientation, int x, int y, int z) {
         int count = model.getVerticesCount();
         if (localX.length < count) {
             int capacity = Math.max(count, localX.length * 2);
-            localX = new float[capacity];
-            localY = new float[capacity];
-            localZ = new float[capacity];
+            localX = new int[capacity];
+            localY = new int[capacity];
+            localZ = new int[capacity];
         }
         float[] sourceX = model.getVerticesX();
         float[] sourceY = model.getVerticesY();
@@ -126,16 +145,17 @@ final class BrowserSceneUploader extends SceneUploader {
                 vz = vz * cosine - vx * sine;
                 vx = rotatedX;
             }
-            localX[i] = vx + x;
-            localY[i] = sourceY[i] + y;
-            localZ[i] = vz + z;
+            // Triangle vertices can share a position while keeping separate face attributes.
+            localX[i] = Float.floatToIntBits(vx + x);
+            localY[i] = Float.floatToIntBits(sourceY[i] + y);
+            localZ[i] = Float.floatToIntBits(vz + z);
         }
     }
 
     private void putVertex(int[] packed, int offset, int index, int color, int textureU, int v) {
-        packed[offset] = Float.floatToIntBits(localX[index]);
-        packed[offset + 1] = Float.floatToIntBits(localY[index]);
-        packed[offset + 2] = Float.floatToIntBits(localZ[index]);
+        packed[offset] = localX[index];
+        packed[offset + 1] = localY[index];
+        packed[offset + 2] = localZ[index];
         packed[offset + 3] = color;
         packed[offset + 4] = textureU;
         packed[offset + 5] = v;

@@ -45,7 +45,7 @@ public final class BrowserScene implements DrawCallbacks {
     private final Client client;
     private final DrawManager drawManager;
     private final RenderCallbackManager renderCallbacks;
-    private final SceneUploader uploader;
+    private final BrowserSceneUploader uploader;
     private final AssetTimings timings;
     private Map<Integer, Zone> zones = new HashMap<>();
     private final Set<Integer> uploadedZones = new HashSet<>();
@@ -53,6 +53,7 @@ public final class BrowserScene implements DrawCallbacks {
     private final List<AlphaDraw> alphaDraws = new ArrayList<>();
     private final int[] frameInfo = new int[14];
     private final float[] view = new float[20];
+    private final double[] clipPlanes = new double[16];
     private final int[] texturePixels = new int[128 * 128];
     private IntBuffer commands = IntBuffer.allocate(8192);
     private IntBuffer models = IntBuffer.allocate(32768);
@@ -250,6 +251,7 @@ public final class BrowserScene implements DrawCallbacks {
         Mat4.mul(projection, Mat4.rotateY(yaw));
         Mat4.mul(projection, Mat4.translate(-x, -y, -z));
         System.arraycopy(projection, 0, view, 0, 16);
+        setClipPlanes(projection, clipPlanes);
         view[16] = x;
         view[17] = y;
         view[18] = z;
@@ -374,27 +376,86 @@ public final class BrowserScene implements DrawCallbacks {
 
     private void model(Model model, int orientation, int x, int y, int z) {
         long started = timings == null ? 0 : System.nanoTime();
+        if (outsideView(model, x, y, z, clipPlanes)) {
+            if (timings != null) {
+                timings.modelsCulled++;
+                timings.modelCulling += System.nanoTime() - started;
+            }
+            return;
+        }
+        if (timings != null) {
+            long checked = System.nanoTime();
+            timings.modelCulling += checked - started;
+            started = checked;
+        }
         models = reserve(models, model.getFaceCount() * 3 * MODEL_WORDS);
         int start = models.position();
         uploader.uploadTempModel(model, orientation & 2047, x, y, z, models);
         int end = models.position();
-        int stride = 3 * MODEL_WORDS;
-        int run = start;
-        while (run < end) {
-            boolean alpha = models.get(run + 3) >>> 24 != 0;
-            int next = run + stride;
-            while (next < end && (models.get(next + 3) >>> 24 != 0) == alpha) next += stride;
-            if (alpha) {
-                alphaDraws.add(new AlphaDraw(DYNAMIC, 0, 0, run, next, distance(x, y, z)));
-            } else {
-                command(DYNAMIC, false, 0, 0, run / MODEL_WORDS, (next - run) / MODEL_WORDS);
-            }
-            run = next;
+        if (end != start && !uploader.hasPackedAlpha()) {
+            command(DYNAMIC, false, 0, 0, start / MODEL_WORDS, (end - start) / MODEL_WORDS);
+        } else if (end != start) {
+            modelRuns(start, end, distance(x, y, z));
         }
         if (timings != null) {
             timings.modelsPacked++;
             timings.modelPacking += System.nanoTime() - started;
         }
+    }
+
+    private void modelRuns(int start, int end, float distance) {
+        int[] packed = models.array();
+        int stride = 3 * MODEL_WORDS;
+        int run = start;
+        while (run < end) {
+            boolean alpha = packed[run + 3] >>> 24 != 0;
+            int next = run + stride;
+            while (next < end && (packed[next + 3] >>> 24 != 0) == alpha) next += stride;
+            if (alpha) {
+                alphaDraws.add(new AlphaDraw(DYNAMIC, 0, 0, run, next, distance));
+            } else {
+                command(DYNAMIC, false, 0, 0, run / MODEL_WORDS, (next - run) / MODEL_WORDS);
+            }
+            run = next;
+        }
+    }
+
+    static void setClipPlanes(float[] projection, double[] planes) {
+        for (int axis = 0; axis < 2; axis++) {
+            for (int side = 0; side < 2; side++) {
+                int sign = side == 0 ? 1 : -1;
+                int plane = (axis * 2 + side) * 4;
+                for (int column = 0; column < 4; column++) {
+                    planes[plane + column] = (double) projection[column * 4 + 3] + sign * projection[column * 4 + axis];
+                }
+            }
+        }
+    }
+
+    static boolean outsideView(Model model, int x, int y, int z, double[] planes) {
+        int firstOutside = 0;
+        for (; firstOutside < planes.length; firstOutside += 4) {
+            if (planes[firstOutside] * x + planes[firstOutside + 1] * y
+                + planes[firstOutside + 2] * z + planes[firstOutside + 3] < 0) break;
+        }
+        if (firstOutside == planes.length) return false;
+
+        model.calculateBoundsCylinder();
+        // Enclose any orientation, including the client's fixed-point rotation rounding.
+        double radius = model.getXYZMag() * 1.0001 + 2;
+        double top = (double) y - model.getModelHeight() - 2;
+        double bottom = (double) y + model.getBottomY() + 2;
+        // The shader biases clip-space Z. Only reject against its unchanged screen edges.
+        for (int i = firstOutside; i < planes.length; i += 4) {
+            double nx = planes[i], ny = planes[i + 1], nz = planes[i + 2];
+            double dx = nx * (x + (nx >= 0 ? radius : -radius));
+            double dy = ny * (ny >= 0 ? bottom : top);
+            double dz = nz * (z + (nz >= 0 ? radius : -radius));
+            double offset = planes[i + 3];
+            double margin = 0.00001 * (1 + Math.abs(dx) + Math.abs(dy) + Math.abs(dz) + Math.abs(offset));
+            if (dx + dy + dz + offset < -margin) return true;
+        }
+        return false;
     }
 
     private float distance(float x, float y, float z) {
@@ -524,9 +585,9 @@ public final class BrowserScene implements DrawCallbacks {
 
     private static final class AssetTimings {
         private static final double NS_PER_MS = 1_000_000.0;
-        private final double[] values = new double[9];
-        long sceneStart, zonePacking, modelPacking, textureLoad, alphaCommands;
-        int zonesPacked, modelsPacked, textureAttempts, textureMisses;
+        private final double[] values = new double[11];
+        long sceneStart, zonePacking, modelPacking, textureLoad, alphaCommands, modelCulling;
+        int zonesPacked, modelsPacked, textureAttempts, textureMisses, modelsCulled;
 
         double[] snapshot() {
             values[0] = sceneStart == 0 ? 0 : (System.nanoTime() - sceneStart) / NS_PER_MS;
@@ -538,12 +599,14 @@ public final class BrowserScene implements DrawCallbacks {
             values[6] = modelsPacked;
             values[7] = textureAttempts;
             values[8] = textureMisses;
+            values[9] = modelCulling / NS_PER_MS;
+            values[10] = modelsCulled;
             return values;
         }
 
         void clear() {
-            sceneStart = zonePacking = modelPacking = textureLoad = alphaCommands = 0;
-            zonesPacked = modelsPacked = textureAttempts = textureMisses = 0;
+            sceneStart = zonePacking = modelPacking = textureLoad = alphaCommands = modelCulling = 0;
+            zonesPacked = modelsPacked = textureAttempts = textureMisses = modelsCulled = 0;
         }
     }
 

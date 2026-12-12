@@ -314,13 +314,16 @@ export function createWebGL2(host, uiDiff) {
         gl.activeTexture(gl.TEXTURE1);
         gl.bindTexture(gl.TEXTURE_2D_ARRAY, layers);
 
+        let modelUploadMs = 0;
         if (frame.models.length) {
+            const started = frame.profile ? performance.now() : 0;
             gl.bindBuffer(gl.ARRAY_BUFFER, dynamic.buffer);
             if (dynamicCapacity < frame.models.byteLength) {
                 dynamicCapacity = Math.max(dynamicCapacity * 2, frame.models.byteLength);
                 gl.bufferData(gl.ARRAY_BUFFER, dynamicCapacity, gl.DYNAMIC_DRAW);
             }
             gl.bufferSubData(gl.ARRAY_BUFFER, 0, frame.models);
+            if (frame.profile) modelUploadMs = performance.now() - started;
         }
         const data = frame.commands;
         setClipPlanes(clipPlanes, frame.projection);
@@ -365,6 +368,7 @@ export function createWebGL2(host, uiDiff) {
         gl.disable(gl.DEPTH_TEST);
         gl.disable(gl.CULL_FACE);
         gl.disable(gl.SCISSOR_TEST);
+        return modelUploadMs;
     }
 
     function resetUiCopies(pixels, width) {
@@ -556,13 +560,15 @@ export function createWebGL2(host, uiDiff) {
             canvas.style.top = frame.y + "px";
             gl.clearColor(0, 0, 0, 1);
             gl.clear(gl.COLOR_BUFFER_BIT);
-            if (frame.hasView) drawWorld(frame);
+            let modelUploadMs = 0;
+            if (frame.hasView) modelUploadMs = drawWorld(frame);
             else {
                 worldDrawCalls = 0;
                 culledDrawCalls = 0;
             }
             drawUi(frame);
             canvas.style.display = "block";
+            return modelUploadMs;
         },
     };
 }

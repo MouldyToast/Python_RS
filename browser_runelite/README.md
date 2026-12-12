@@ -69,6 +69,8 @@ With `?renderer=webgl2&profile=1`, the report also includes `assetFrames` and `a
 | Measurement | What it includes |
 | --- | --- |
 | `modelPackingMs` | Packing already-posed dynamic models into the vertex buffer and building their draw commands. Pose calculation occurs upstream of this callback. |
+| `modelCullingMs`, `modelsCulled` | Time spent checking posed model bounds and the number entirely outside the viewport. |
+| `webglModelUploadMs` | CPU-side time spent uploading the dynamic vertex buffer, included in `webglSubmitMs`. |
 | `zonePackingMs` | Sizing and packing new or invalidated static scenery zones before WebGL upload. |
 | `textureLoadMs` | Time spent in RuneLite's texture provider, with counts for attempts and textures that were unavailable. |
 | `webglZoneUploadMs`, `webglTextureUploadMs` | Browser-side preparation and submission of asset uploads. |
@@ -77,7 +79,7 @@ With `?renderer=webgl2&profile=1`, the report also includes `assetFrames` and `a
 
 WebGL timings are CPU-side wall times. GPU completion and time spent posing models before the scene callbacks require separate measurements.
 
-The browser packs posed models with ordinary triangle UVs directly into the retained vertex buffer. Explicit texture mappings still use RuneLite's UV calculations. Texture preparation writes packed RGBA directly for 64- and 128-pixel textures, preserving the existing nearest-neighbour expansion and transparency.
+The browser skips packing a posed model when its bounds fall entirely outside one of the four screen edges. Models that reach the viewport use the same geometry, draw order, and RuneLite UV calculations. Opaque models go straight into an opaque draw range. Texture preparation writes packed RGBA directly for 64- and 128-pixel textures, preserving the existing nearest-neighbour expansion and transparency.
 
 ## Browser rendering bridge
 

@@ -44,9 +44,10 @@ export function createRenderBridge(backend, status, recordAssetFrame) {
             selectScene(sceneId);
             const profileFrame = timings && recordAssetFrame && hasView;
             const started = profileFrame ? performance.now() : 0;
-            backend.draw({
+            const webglModelUploadMs = backend.draw({
                 width, height, x, y, viewportX, viewportY, viewportWidth, viewportHeight,
                 sky, overlay, tick, hasView, drawDistance,
+                profile: profileFrame,
                 projection: view.subarray(0, 16),
                 camera: view.subarray(16, 19),
                 brightness: view[19],
@@ -58,10 +59,11 @@ export function createRenderBridge(backend, status, recordAssetFrame) {
             if (profileFrame) {
                 const webglSubmitMs = performance.now() - started;
                 const [sceneToPresentMs, zonePackingMs, modelPackingMs, textureLoadMs, alphaCommandsMs,
-                    zonesPacked, modelsPacked, textureAttempts, textureMisses] = timings;
+                    zonesPacked, modelsPacked, textureAttempts, textureMisses, modelCullingMs = 0, modelsCulled = 0] = timings;
                 recordAssetFrame({
                     atMs: performance.now(), sceneId, sceneToPresentMs, zonePackingMs, modelPackingMs,
                     textureLoadMs, alphaCommandsMs, zonesPacked, modelsPacked, textureAttempts, textureMisses,
+                    modelCullingMs, modelsCulled, webglModelUploadMs,
                     webglZoneUploadMs, webglTextureUploadMs, webglSubmitMs, modelBytes: modelWords * 4,
                 });
             }
