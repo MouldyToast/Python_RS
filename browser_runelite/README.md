@@ -64,6 +64,19 @@ The User Timing markers cover service worker setup, CheerpJ initialization, and 
 
 Each in-game sample reports the draw completion rate and median, 95th percentile, and maximum frame intervals over approximately two seconds, along with viewport size and camera angles. Input samples time a mouse press accepted by the client to the first draw with a changed local-player position. Use a single walk click from a standstill to associate a sample with that action. Screen presentation and game-server tick timing require their own measurements. The report stays in the page and resets on reload.
 
+With `?renderer=webgl2&profile=1`, the report also includes `assetFrames` and `assetSummary` for the latest 300 rendered world frames. Rerun `setup_browser_runelite.py` to build the Java profiling hooks. Compare a stationary view with a walk into a new region using the same draw settings. In DevTools, run `copy(JSON.stringify(runeLiteProfile.report().assetSummary, null, 2))` for a compact result.
+
+| Measurement | What it includes |
+| --- | --- |
+| `modelPackingMs` | Packing already-posed dynamic models into the vertex buffer and building their draw commands. Pose calculation occurs upstream of this callback. |
+| `zonePackingMs` | Sizing and packing new or invalidated static scenery zones before WebGL upload. |
+| `textureLoadMs` | Time spent in RuneLite's texture provider, with counts for attempts and textures that were unavailable. |
+| `webglZoneUploadMs`, `webglTextureUploadMs` | Browser-side preparation and submission of asset uploads. |
+| `alphaCommandsMs`, `webglSubmitMs` | Sorting and recording translucent draws, and submitting the completed frame to WebGL. |
+| `sceneToPresentMs` | Elapsed time from the first scene callback to frame submission. It overlaps the individual measurements above. |
+
+WebGL timings are CPU-side wall times. GPU completion and time spent posing models before the scene callbacks require separate measurements.
+
 ## Browser rendering bridge
 
 | Bundled RuneLite boundary | Browser implementation |

@@ -45,6 +45,7 @@ public final class BrowserScene implements DrawCallbacks {
     private final DrawManager drawManager;
     private final RenderCallbackManager renderCallbacks;
     private final SceneUploader uploader;
+    private final AssetTimings timings;
     private final Map<Integer, Zone> zones = new HashMap<>();
     private final Set<Integer> uploadedZones = new HashSet<>();
     private final List<AlphaDraw> alphaDraws = new ArrayList<>();
@@ -68,18 +69,19 @@ public final class BrowserScene implements DrawCallbacks {
     private double textureBrightness;
     private final boolean[] textureUploaded = new boolean[TEXTURE_LIMIT];
 
-    private BrowserScene(Injector injector) {
+    private BrowserScene(Injector injector, boolean profile) {
         client = injector.getInstance(Client.class);
         drawManager = injector.getInstance(DrawManager.class);
         renderCallbacks = injector.getInstance(RenderCallbackManager.class);
         uploader = new SceneUploader(renderCallbacks);
+        timings = profile ? new AssetTimings() : null;
     }
 
-    public static void start() throws IOException {
+    public static void start(boolean profile) throws IOException {
         Injector injector = RuneLite.getInjector();
         if (injector == null) return;
         if (!configure(shader("vert"), shader("frag"), shader("hsl_to_rgb"))) return;
-        BrowserScene renderer = new BrowserScene(injector);
+        BrowserScene renderer = new BrowserScene(injector, profile);
         injector.getInstance(ClientThread.class).invoke(() -> {
             // Leave the title screen on the ordinary AWT path until a world loads.
             if (renderer.client.getGameState().getState() < GameState.LOGGING_IN.getState()) {
@@ -111,6 +113,9 @@ public final class BrowserScene implements DrawCallbacks {
     private static native boolean present(int[] info, float[] view, int[] commands, int commandWords,
         int[] models, int modelWords, int[] uiPixels);
 
+    private static native boolean presentProfiled(int[] info, float[] view, int[] commands, int commandWords,
+        int[] models, int modelWords, int[] uiPixels, double[] assetTimings);
+
     @Override
     public void swapScene(Scene next) {
         if (next.getWorldViewId() == 0) changeScene(next);
@@ -132,6 +137,7 @@ public final class BrowserScene implements DrawCallbacks {
     public void preSceneDraw(Scene target, Projection entityProjection, float x, float y, float z,
         float pitch, float yaw, int minPlane, int plane, int maxPlane, Set<Integer> hideRoofIds) {
         if (target.getWorldViewId() != 0) return;
+        if (timings != null && timings.sceneStart == 0) timings.sceneStart = System.nanoTime();
         if (scene != target) changeScene(target);
         target.setDrawDistance(DRAW_DISTANCE);
         cameraX = x;
@@ -182,6 +188,7 @@ public final class BrowserScene implements DrawCallbacks {
         if (x < 0 || z < 0 || (x + 1) * 8 > scene.getExtendedTiles()[0].length
             || (z + 1) * 8 > scene.getExtendedTiles()[0][0].length) return null;
 
+        long started = timings == null ? 0 : System.nanoTime();
         zone = new Zone();
         uploader.zoneSize(scene, zone, x, z);
         zone.vboO = cpuBuffer(zone.sizeO);
@@ -189,6 +196,10 @@ public final class BrowserScene implements DrawCallbacks {
         uploader.uploadZone(scene, zone, x, z);
         IntBuffer opaque = zone.vboO == null ? IntBuffer.allocate(0) : zone.vboO.vb;
         IntBuffer alpha = zone.vboA == null ? IntBuffer.allocate(0) : zone.vboA.vb;
+        if (timings != null) {
+            timings.zonesPacked++;
+            timings.zonePacking += System.nanoTime() - started;
+        }
         if (opaque.position() != 0 || alpha.position() != 0) {
             uploadZone(sceneId, id, opaque.array(), opaque.position(), alpha.array(), alpha.position());
             uploadedZones.add(id);
@@ -265,6 +276,7 @@ public final class BrowserScene implements DrawCallbacks {
     }
 
     private void model(Model model, int orientation, int x, int y, int z) {
+        long started = timings == null ? 0 : System.nanoTime();
         models = reserve(models, model.getFaceCount() * 3 * MODEL_WORDS);
         int start = models.position();
         uploader.uploadTempModel(model, orientation & 2047, x, y, z, models);
@@ -281,6 +293,10 @@ public final class BrowserScene implements DrawCallbacks {
                 command(DYNAMIC, false, 0, 0, run / MODEL_WORDS, (next - run) / MODEL_WORDS);
             }
             run = next;
+        }
+        if (timings != null) {
+            timings.modelsPacked++;
+            timings.modelPacking += System.nanoTime() - started;
         }
     }
 
@@ -332,7 +348,13 @@ public final class BrowserScene implements DrawCallbacks {
         for (int i = 0; i < Math.min(textures.length, TEXTURE_LIMIT) && budget > 0; i++) {
             Texture source = textures[i];
             if (source == null || textureUploaded[i]) continue;
+            long started = timings == null ? 0 : System.nanoTime();
             int[] pixels = provider.load(i);
+            if (timings != null) {
+                timings.textureLoad += System.nanoTime() - started;
+                timings.textureAttempts++;
+                if (pixels == null) timings.textureMisses++;
+            }
             if (pixels == null) continue;
             int size = pixels.length == 128 * 128 ? 128 : pixels.length == 64 * 64 ? 64 : 0;
             textureUploaded[i] = true;
@@ -356,6 +378,7 @@ public final class BrowserScene implements DrawCallbacks {
             if (!canvas.isShowing() || buffer == null || buffer.getWidth() <= 0 || buffer.getHeight() <= 0) return;
             if (hasView) uploadTextures();
 
+            long alphaStart = timings == null ? 0 : System.nanoTime();
             alphaDraws.sort(Comparator.comparingDouble(draw -> -draw.distance));
             for (AlphaDraw alpha : alphaDraws) {
                 if (alpha.id == DYNAMIC) {
@@ -364,6 +387,7 @@ public final class BrowserScene implements DrawCallbacks {
                     zoneCommand(alpha.id, true, alpha.x, alpha.z, alpha.start, alpha.end);
                 }
             }
+            if (timings != null) timings.alphaCommands += System.nanoTime() - alphaStart;
 
             Point position = canvas.getLocationOnScreen();
             frameInfo[0] = sceneId;
@@ -380,8 +404,12 @@ public final class BrowserScene implements DrawCallbacks {
             frameInfo[11] = client.getGameCycle() & 127;
             frameInfo[12] = hasView ? 1 : 0;
             frameInfo[13] = DRAW_DISTANCE;
-            if (present(frameInfo, view, commands.array(), commands.position(),
-                models.array(), models.position(), buffer.getPixels())) {
+            boolean shown = timings == null
+                ? present(frameInfo, view, commands.array(), commands.position(),
+                    models.array(), models.position(), buffer.getPixels())
+                : presentProfiled(frameInfo, view, commands.array(), commands.position(),
+                    models.array(), models.position(), buffer.getPixels(), timings.snapshot());
+            if (shown) {
                 drawManager.processDrawComplete(() -> null);
             } else {
                 client.setGpuFlags(0);
@@ -393,6 +421,32 @@ public final class BrowserScene implements DrawCallbacks {
             commands.clear();
             models.clear();
             alphaDraws.clear();
+            if (timings != null) timings.clear();
+        }
+    }
+
+    private static final class AssetTimings {
+        private static final double NS_PER_MS = 1_000_000.0;
+        private final double[] values = new double[9];
+        long sceneStart, zonePacking, modelPacking, textureLoad, alphaCommands;
+        int zonesPacked, modelsPacked, textureAttempts, textureMisses;
+
+        double[] snapshot() {
+            values[0] = sceneStart == 0 ? 0 : (System.nanoTime() - sceneStart) / NS_PER_MS;
+            values[1] = zonePacking / NS_PER_MS;
+            values[2] = modelPacking / NS_PER_MS;
+            values[3] = textureLoad / NS_PER_MS;
+            values[4] = alphaCommands / NS_PER_MS;
+            values[5] = zonesPacked;
+            values[6] = modelsPacked;
+            values[7] = textureAttempts;
+            values[8] = textureMisses;
+            return values;
+        }
+
+        void clear() {
+            sceneStart = zonePacking = modelPacking = textureLoad = alphaCommands = 0;
+            zonesPacked = modelsPacked = textureAttempts = textureMisses = 0;
         }
     }
 

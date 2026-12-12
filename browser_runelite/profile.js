@@ -1,8 +1,10 @@
 export function createProfile() {
     const frameWindows = [];
+    const assetFrames = [];
     const mouseToMovementMs = [];
     const milestones = [];
     let loginDrawMs;
+    let assetCursor = 0;
 
     function mark(name) {
         const { startTime: atMs } = performance.mark("RuneLite: " + name);
@@ -25,13 +27,47 @@ export function createProfile() {
         if (samples.length > maxSamples) samples.shift();
     }
 
+    function recordAssetFrame(frame) {
+        assetFrames[assetCursor] = frame;
+        assetCursor = (assetCursor + 1) % maxSamples;
+    }
+
+    function orderedAssetFrames() {
+        return assetFrames.slice(assetCursor).concat(assetFrames.slice(0, assetCursor));
+    }
+
+    function summarizeAssets(frames) {
+        if (!frames.length) return null;
+        const timings = {};
+        for (const field of ["sceneToPresentMs", "modelPackingMs", "zonePackingMs", "textureLoadMs",
+            "alphaCommandsMs", "webglZoneUploadMs", "webglTextureUploadMs", "webglSubmitMs"]) {
+            const times = frames.map(frame => frame[field]).sort((a, b) => a - b);
+            timings[field] = {
+                median: times[Math.ceil(times.length * 0.5) - 1],
+                p95: times[Math.ceil(times.length * 0.95) - 1],
+                max: times[times.length - 1],
+            };
+        }
+        return {
+            frames: frames.length,
+            timings,
+            zonesPacked: frames.reduce((sum, frame) => sum + frame.zonesPacked, 0),
+            modelsPacked: frames.reduce((sum, frame) => sum + frame.modelsPacked, 0),
+            textureAttempts: frames.reduce((sum, frame) => sum + frame.textureAttempts, 0),
+            textureMisses: frames.reduce((sum, frame) => sum + frame.textureMisses, 0),
+        };
+    }
+
     window.runeLiteProfile = {
         report() {
+            const assets = orderedAssetFrames();
             return {
                 browser: navigator.userAgent,
                 devicePixelRatio: window.devicePixelRatio,
                 milestones: milestones.map(entry => ({ ...entry })),
                 frameWindows: frameWindows.map(entry => ({ ...entry })),
+                assetFrames: assets.map(entry => ({ ...entry })),
+                assetSummary: summarizeAssets(assets),
                 mouseToMovementMs: [...mouseToMovementMs],
                 loginDrawToWorldDrawMs: performance
                     .getEntriesByName("RuneLite: login draw to world draw", "measure")
@@ -42,6 +78,7 @@ export function createProfile() {
 
     return {
         mark,
+        recordAssetFrame,
         natives: {
             async Java_BrowserProfile_mark(_lib, name) {
                 mark(name);

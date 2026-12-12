@@ -42,7 +42,7 @@ public final class BrowserBoot {
             BrowserProfile.start();
         }
         if (webgl) {
-            BrowserScene.start();
+            BrowserScene.start(profile);
         }
     }
 
