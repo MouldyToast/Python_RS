@@ -32,7 +32,7 @@ export function createRenderBridge(backend, status) {
     }
 
     window.runeLiteRenderer = {
-        report: () => ({ ...stats, scene, backend: backend.name, failure }),
+        report: () => ({ ...stats, ...backend.report?.(), scene, backend: backend.name, failure }),
     };
 
     return {

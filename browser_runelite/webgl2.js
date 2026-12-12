@@ -91,6 +91,45 @@ function geometry(gl, dynamic) {
     return { buffer, vao };
 }
 
+function extendZoneBounds(bounds, data) {
+    // Each static vertex occupies twenty bytes and starts with signed X, Y, Z shorts.
+    const vertices = new Int16Array(data.buffer, data.byteOffset, data.byteLength / 2);
+    for (let offset = 0; offset < vertices.length; offset += 10) {
+        for (let axis = 0; axis < 3; axis++) {
+            const position = vertices[offset + axis];
+            bounds[axis] = Math.min(bounds[axis], position);
+            bounds[axis + 3] = Math.max(bounds[axis + 3], position);
+        }
+    }
+}
+
+function setClipPlanes(planes, projection) {
+    // Only use the four screen edges. The vertex shader adds a bias to clip-space Z.
+    for (let axis = 0; axis < 2; axis++) {
+        for (let side = 0; side < 2; side++) {
+            const sign = side === 0 ? 1 : -1;
+            const plane = planes[axis * 2 + side];
+            for (let column = 0; column < 4; column++) {
+                plane[column] = projection[column * 4 + 3] + sign * projection[column * 4 + axis];
+            }
+        }
+    }
+}
+
+function outsideClipPlanes(planes, bounds, baseX, baseZ) {
+    for (let i = 0; i < 4; i++) {
+        const plane = planes[i];
+        const x = plane[0], y = plane[1], z = plane[2], offset = plane[3];
+        // If the most inward corner is outside this plane, the entire buffer is outside.
+        const dx = x * (baseX + bounds[x >= 0 ? 3 : 0]);
+        const dy = y * bounds[y >= 0 ? 4 : 1];
+        const dz = z * (baseZ + bounds[z >= 0 ? 5 : 2]);
+        const roundingMargin = 0.00001 * (1 + Math.abs(dx) + Math.abs(dy) + Math.abs(dz) + Math.abs(offset));
+        if (dx + dy + dz + offset < -roundingMargin) return true;
+    }
+    return false;
+}
+
 function rgb(color) {
     return [(color >>> 16 & 255) / 255, (color >>> 8 & 255) / 255, (color & 255) / 255];
 }
@@ -107,6 +146,10 @@ export function createWebGL2(host) {
     const readyLayers = new Uint32Array(TEXTURE_LAYERS / 32);
     const cameraData = new Float32Array(8);
     const textureBytes = new Uint8Array(TEXTURE_SIZE * TEXTURE_SIZE * 4);
+    const clipPlanes = Array.from({ length: 4 }, () => new Float64Array(4));
+    let worldFrame = 0;
+    let worldDrawCalls = 0;
+    let culledDrawCalls = 0;
     let animationsDirty = true;
     const identity = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
 
@@ -180,12 +223,32 @@ export function createWebGL2(host) {
             gl.bufferSubData(gl.ARRAY_BUFFER, 0, frame.models);
         }
         const data = frame.commands;
+        setClipPlanes(clipPlanes, frame.projection);
+        worldFrame++;
+        worldDrawCalls = 0;
+        culledDrawCalls = 0;
         let blending = false;
         let currentVao;
         for (let i = 0; i < data.length; i += 6) {
+            const id = data[i];
             const alpha = data[i + 1] !== 0;
-            const part = data[i] === -1 ? dynamic : zones.get(data[i])?.[Number(alpha)];
+            const zone = id === -1 ? null : zones.get(id);
+            const part = id === -1 ? dynamic : zone?.parts[Number(alpha)];
             if (!part) continue;
+            const baseX = data[i + 2];
+            const baseZ = data[i + 3];
+            if (zone) {
+                if (zone.checkedFrame !== worldFrame || zone.baseX !== baseX || zone.baseZ !== baseZ) {
+                    zone.checkedFrame = worldFrame;
+                    zone.baseX = baseX;
+                    zone.baseZ = baseZ;
+                    zone.outside = outsideClipPlanes(clipPlanes, zone.bounds, baseX, baseZ);
+                }
+                if (zone.outside) {
+                    culledDrawCalls++;
+                    continue;
+                }
+            }
             if (alpha !== blending) {
                 gl.depthMask(!alpha);
                 blending = alpha;
@@ -194,8 +257,9 @@ export function createWebGL2(host) {
                 gl.bindVertexArray(part.vao);
                 currentVao = part.vao;
             }
-            gl.uniform3i(worldUniforms.base, data[i + 2], 0, data[i + 3]);
+            gl.uniform3i(worldUniforms.base, baseX, 0, baseZ);
             gl.drawArrays(gl.TRIANGLES, data[i + 4], data[i + 5]);
+            worldDrawCalls++;
         }
         gl.depthMask(true);
         gl.disable(gl.DEPTH_TEST);
@@ -226,6 +290,7 @@ export function createWebGL2(host) {
 
     return {
         name: "WebGL2",
+        report: () => ({ worldDrawCalls, culledDrawCalls }),
         configure({ vertex, fragment, hsl }) {
             gl = canvas.getContext("webgl2", { alpha: false, antialias: false, failIfMajorPerformanceCaveat: true });
             if (!gl) throw new Error("Could not start a hardware WebGL2 context");
@@ -263,7 +328,7 @@ export function createWebGL2(host) {
         },
         hide() { canvas.style.display = "none"; },
         replaceScene() {
-            for (const parts of zones.values()) parts.forEach(release);
+            for (const zone of zones.values()) zone.parts.forEach(release);
             zones.clear();
         },
         replaceTextures,
@@ -289,8 +354,18 @@ export function createWebGL2(host) {
             animationsDirty = true;
         },
         uploadZone(id, opaque, alpha) {
-            zones.get(id)?.forEach(release);
-            zones.set(id, [uploadPart(opaque), uploadPart(alpha)]);
+            zones.get(id)?.parts.forEach(release);
+            const bounds = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+            extendZoneBounds(bounds, opaque);
+            extendZoneBounds(bounds, alpha);
+            zones.set(id, {
+                bounds,
+                parts: [uploadPart(opaque), uploadPart(alpha)],
+                checkedFrame: 0,
+                baseX: 0,
+                baseZ: 0,
+                outside: false,
+            });
         },
         draw(frame) {
             if (gl.isContextLost()) throw new Error("WebGL2 context lost");
@@ -302,6 +377,10 @@ export function createWebGL2(host) {
             gl.clearColor(0, 0, 0, 1);
             gl.clear(gl.COLOR_BUFFER_BIT);
             if (frame.hasView) drawWorld(frame);
+            else {
+                worldDrawCalls = 0;
+                culledDrawCalls = 0;
+            }
             drawUi(frame);
             canvas.style.display = "block";
         },

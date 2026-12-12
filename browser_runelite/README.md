@@ -72,4 +72,6 @@ Each in-game sample reports the draw completion rate and median, 95th percentile
 
 `render-bridge.js` defines the backend boundary for textures, packed zone buffers, and frames. Zone vertices use RuneLite's 20-byte format. Dynamic vertices use its 24-byte format. Commands refer to vertex ranges, and the interface arrives as packed ARGB integers. The backend consumes the typed-array views before returning to Java. A WebGPU backend can accept the same data and supply its own shader and projection handling.
 
+WebGL2 checks each static zone's vertex bounds against the four camera edges before sending its draw calls. `runeLiteRenderer.report()` includes `worldDrawCalls` and `culledDrawCalls` for the latest frame. Dynamic models and the order of the remaining draws are preserved.
+
 The WebGL2 path targets the top-level world view. It orders translucent geometry by model distance, which can differ from the desktop plugin's per-face ordering. A Chromium fixture verified the bundled shader, textured geometry, moving model vertices, interface compositing, and canvas alignment through CheerpJ. A full Lumbridge login with the revision 239 cache and hardware performance measurements still need local verification.
