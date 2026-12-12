@@ -3,6 +3,7 @@ export function createRenderBridge(backend, status) {
     const prefix = "Java_net_runelite_client_plugins_gpu_BrowserScene_";
     let failure;
     let scene;
+    let showingWorld = false;
     const stats = { frames: 0, worldFrames: 0, zones: 0, textures: 0, modelBytes: 0, uiBytes: 0 };
 
     function fail(error) {
@@ -38,6 +39,16 @@ export function createRenderBridge(backend, status) {
     return {
         [prefix + "configure"]: async (_lib, vertex, fragment, hsl) =>
             run(() => backend.configure({ vertex, fragment, hsl })),
+        [prefix + "resume"]: async () => {
+            if (failure) return false;
+            if (!showingWorld) status.textContent = "Revision 239. WebGL2 ready. Sign in to render the world.";
+            return true;
+        },
+        [prefix + "suspend"]: async () => {
+            backend.hide();
+            showingWorld = false;
+            if (!failure) status.textContent = "Revision 239. Software rendering active.";
+        },
         [prefix + "resetTextures"]: async () => run(() => {
             stats.textures = 0;
             backend.replaceTextures();
@@ -53,11 +64,11 @@ export function createRenderBridge(backend, status) {
         }),
         [prefix + "present"]: async (_lib, info, view, commands, commandWords, models, modelWords, pixels) => run(() => {
             const [sceneId, width, height, x, y, viewportX, viewportY, viewportWidth, viewportHeight,
-                sky, overlay, tick, hasView, drawDistance] = info;
+                sky, overlay, tick, hasView, drawDistance, fogDepth = 6] = info;
             selectScene(sceneId);
             backend.draw({
                 width, height, x, y, viewportX, viewportY, viewportWidth, viewportHeight,
-                sky, overlay, tick, hasView, drawDistance,
+                sky, overlay, tick, hasView, drawDistance, fogDepth,
                 projection: view.subarray(0, 16),
                 camera: view.subarray(16, 19),
                 brightness: view[19],
@@ -67,8 +78,12 @@ export function createRenderBridge(backend, status) {
                 ui: pixels.subarray(0, width * height),
             });
             stats.frames++;
-            if (hasView && stats.worldFrames++ === 0) {
-                status.textContent = "Revision 239. WebGL2 rendering active.";
+            if (hasView) {
+                stats.worldFrames++;
+                if (!showingWorld) {
+                    status.textContent = "Revision 239. WebGL2 rendering active.";
+                    showingWorld = true;
+                }
             }
             stats.modelBytes = modelWords * 4;
             stats.uiBytes = width * height * 4;

@@ -38,17 +38,21 @@ public final class BrowserScene implements DrawCallbacks {
     private static final int DYNAMIC = -1;
     private static final int TEXTURE_LIMIT = 256;
     private static final int DRAW_DISTANCE = 30;
+    private static final int FOG_DEPTH = 6;
     // Increasing this limit trades a longer first frame for fewer partially populated frames.
     private static final int ZONE_UPLOADS_PER_FRAME = 12;
 
+    private static BrowserScene renderer;
+
     private final Client client;
+    private final ClientThread clientThread;
     private final DrawManager drawManager;
     private final RenderCallbackManager renderCallbacks;
     private final SceneUploader uploader;
     private final Map<Integer, Zone> zones = new HashMap<>();
     private final Set<Integer> uploadedZones = new HashSet<>();
     private final List<AlphaDraw> alphaDraws = new ArrayList<>();
-    private final int[] frameInfo = new int[14];
+    private final int[] frameInfo = new int[15];
     private final float[] view = new float[20];
     private final int[] texturePixels = new int[128 * 128];
     private IntBuffer commands = IntBuffer.allocate(8192);
@@ -64,32 +68,81 @@ public final class BrowserScene implements DrawCallbacks {
     private float cameraY;
     private float cameraZ;
     private boolean hasView;
+    private volatile int drawDistance = DRAW_DISTANCE;
+    private volatile int fogDepth = FOG_DEPTH;
+    private volatile int lifecycle;
     private TextureProvider textureProvider;
     private double textureBrightness;
     private final boolean[] textureUploaded = new boolean[TEXTURE_LIMIT];
 
     private BrowserScene(Injector injector) {
         client = injector.getInstance(Client.class);
+        clientThread = injector.getInstance(ClientThread.class);
         drawManager = injector.getInstance(DrawManager.class);
         renderCallbacks = injector.getInstance(RenderCallbackManager.class);
         uploader = new SceneUploader(renderCallbacks);
     }
 
-    public static void start() throws IOException {
-        Injector injector = RuneLite.getInjector();
-        if (injector == null) return;
-        if (!configure(shader("vert"), shader("frag"), shader("hsl_to_rgb"))) return;
-        BrowserScene renderer = new BrowserScene(injector);
-        injector.getInstance(ClientThread.class).invoke(() -> {
+    public static synchronized void start() throws IOException {
+        if (renderer == null) enable(null);
+    }
+
+    public static synchronized boolean enable(BrowserGpuConfig config) throws IOException {
+        if (renderer == null) {
+            Injector injector = RuneLite.getInjector();
+            if (injector == null || !configure(shader("vert"), shader("frag"), shader("hsl_to_rgb"))) return false;
+            renderer = new BrowserScene(injector);
+        }
+        updateConfig(config);
+        if (!resume()) return false;
+        renderer.queueRendererChange(true);
+        return true;
+    }
+
+    public static synchronized void updateConfig(BrowserGpuConfig config) {
+        if (renderer == null) return;
+        renderer.drawDistance = config == null ? DRAW_DISTANCE : Math.max(10, Math.min(90, config.drawDistance()));
+        renderer.fogDepth = config == null ? FOG_DEPTH : Math.max(0, Math.min(100, config.fogDepth()));
+    }
+
+    public static synchronized void disable() {
+        if (renderer != null) renderer.queueRendererChange(false);
+    }
+
+    private void queueRendererChange(boolean enabled) {
+        int change = ++lifecycle;
+        clientThread.invokeLater(() -> {
+            if (change != lifecycle) return true;
+            if (!enabled) {
+                restoreSoftware();
+                suspend();
+                return true;
+            }
             // Leave the title screen on the ordinary AWT path until a world loads.
-            if (renderer.client.getGameState().getState() < GameState.LOGGING_IN.getState()) {
+            if (client.getGameState().getState() < GameState.LOGGING_IN.getState()) {
                 return false;
             }
-            renderer.client.setDrawCallbacks(renderer);
-            renderer.client.setGpuFlags(GPU | ZBUF);
-            renderer.client.resizeCanvas();
+            if (client.getDrawCallbacks() != this) {
+                // Software mode could have changed the same scene without our invalidation callbacks.
+                if (scene != null) changeScene(null);
+                if (textureProvider != null) {
+                    resetTextures();
+                    textureProvider = null;
+                }
+                client.setDrawCallbacks(this);
+                client.setGpuFlags(GPU | ZBUF);
+                client.resizeCanvas();
+            }
             return true;
         });
+    }
+
+    private void restoreSoftware() {
+        if (client.getDrawCallbacks() == this) {
+            client.setGpuFlags(0);
+            client.setDrawCallbacks(null);
+            client.resizeCanvas();
+        }
     }
 
     private static String shader(String name) throws IOException {
@@ -100,6 +153,10 @@ public final class BrowserScene implements DrawCallbacks {
     }
 
     private static native boolean configure(String vertex, String fragment, String hsl);
+
+    private static native boolean resume();
+
+    private static native void suspend();
 
     private static native void resetTextures();
 
@@ -133,7 +190,7 @@ public final class BrowserScene implements DrawCallbacks {
         float pitch, float yaw, int minPlane, int plane, int maxPlane, Set<Integer> hideRoofIds) {
         if (target.getWorldViewId() != 0) return;
         if (scene != target) changeScene(target);
-        target.setDrawDistance(DRAW_DISTANCE);
+        target.setDrawDistance(drawDistance);
         cameraX = x;
         cameraY = y;
         cameraZ = z;
@@ -379,14 +436,13 @@ public final class BrowserScene implements DrawCallbacks {
             frameInfo[10] = overlayColor;
             frameInfo[11] = client.getGameCycle() & 127;
             frameInfo[12] = hasView ? 1 : 0;
-            frameInfo[13] = DRAW_DISTANCE;
+            frameInfo[13] = drawDistance;
+            frameInfo[14] = fogDepth;
             if (present(frameInfo, view, commands.array(), commands.position(),
                 models.array(), models.position(), buffer.getPixels())) {
                 drawManager.processDrawComplete(() -> null);
             } else {
-                client.setGpuFlags(0);
-                client.setDrawCallbacks(null);
-                client.resizeCanvas();
+                restoreSoftware();
             }
         } finally {
             hasView = false;

@@ -38,14 +38,11 @@ async function start() {
         ? (await import("/profile.js")).createProfile()
         : null;
     const webgl = query.get("renderer") === "webgl2";
-    let renderNatives;
     const display = document.getElementById("display");
-    if (webgl) {
-        const [{ createRenderBridge }, { createWebGL2 }] = await Promise.all([
-            import("/render-bridge.js"), import("/webgl2.js"),
-        ]);
-        renderNatives = createRenderBridge(createWebGL2(display), status);
-    }
+    const [{ createRenderBridge }, { createWebGL2 }] = await Promise.all([
+        import("/render-bridge.js"), import("/webgl2.js"),
+    ]);
+    const renderNatives = createRenderBridge(createWebGL2(display), status);
     profile?.mark("boot-start");
     startupPhase("Starting the browser network adapter");
     navigator.serviceWorker.addEventListener("message", event => {

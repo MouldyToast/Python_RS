@@ -202,6 +202,9 @@ export function createWebGL2(host) {
         gl.uniform1f(worldUniforms.brightness, frame.brightness);
         gl.uniform1i(worldUniforms.tick, frame.tick);
         gl.uniform1i(worldUniforms.drawDistance, frame.drawDistance * 128);
+        const fogDepth = frame.fogDepth ?? 6;
+        gl.uniform1i(worldUniforms.useFog, fogDepth > 0);
+        gl.uniform1i(worldUniforms.fogDepth, Math.max(1, fogDepth));
         gl.uniform4f(worldUniforms.fogColor, ...rgb(frame.sky), 1);
         cameraData.set(frame.camera, 2);
         gl.bindBuffer(gl.UNIFORM_BUFFER, cameraBuffer);
@@ -308,8 +311,6 @@ export function createWebGL2(host) {
             gl.uniform1i(worldUniforms.textures, 1);
             gl.uniform1f(worldUniforms.textureLightMode, 0);
             gl.uniform1f(worldUniforms.smoothBanding, 0);
-            gl.uniform1i(worldUniforms.useFog, 1);
-            gl.uniform1i(worldUniforms.fogDepth, 6);
             cameraBuffer = gl.createBuffer();
             gl.bindBuffer(gl.UNIFORM_BUFFER, cameraBuffer);
             gl.bufferData(gl.UNIFORM_BUFFER, cameraData.byteLength, gl.DYNAMIC_DRAW);
