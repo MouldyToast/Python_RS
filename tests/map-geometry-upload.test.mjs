@@ -46,7 +46,7 @@ test("large square prepares bounded chunks, transfers the buffer and hands the h
 test("cancelling a partially uploaded square releases its GPU allocation exactly once", async () => {
     const {host, frames, writes, released} = context();
     const data = {geometry: new Float32Array(MapGeometryUpload.FRAME_BYTES / 4 + 1)};
-    const queued = queueStreamMapData(host, data, () => true, true);
+    const queued = queueStreamMapData(host, data, () => true);
     await Promise.resolve();
     frames.shift()();
     await Promise.resolve();
@@ -58,23 +58,23 @@ test("cancelling a partially uploaded square releases its GPU allocation exactly
     assert.deepEqual(released, [writes[0].buffer]);
 });
 
-test("a superseded neighbor awaiting the player square never allocates a buffer", async () => {
+test("a superseded queued neighbor never allocates a buffer", async () => {
     const {host, frames, writes} = context();
-    const player = Promise.withResolvers();
     let current = true;
-    const queued = queueStreamMapData(host, {}, () => current, player.promise);
+    const data = {geometry: new Float32Array(MapGeometryUpload.FRAME_BYTES / 4 + 1)};
+    const queued = queueStreamMapData(host, data, () => current);
     current = false;
-    player.resolve(true);
+    frames.shift()();
     assert.equal(await queued, false);
-    assert.deepEqual([frames.length, writes.length], [0, 0]);
+    assert.deepEqual(writes, []);
 });
 
 test("a failed GPU write discards the partial square and the next queued square can install", async () => {
     const {host, frames, released} = context();
     const data = {geometry: new Float32Array(MapGeometryUpload.FRAME_BYTES / 4 + 1)};
     host.writeBuffer = () => { throw new Error("GPU write failed"); };
-    const failed = queueStreamMapData(host, data, () => true, true);
-    const next = queueStreamMapData(host, {geometry: new Float32Array(9)}, () => true, true, 1, () => {});
+    const failed = queueStreamMapData(host, data, () => true);
+    const next = queueStreamMapData(host, {geometry: new Float32Array(9)}, () => true, 1, () => {});
     await Promise.resolve();
     frames.shift()();
     await assert.rejects(failed, /GPU write failed/);
@@ -110,7 +110,7 @@ test("ready maps follow grid order and installation time counts toward the 4 ms 
     host.mapManager.getGridMapIdsSnapshot = () => [12, 10, 11];
     const installed = [];
     const jobs = [11, 10, 12].map(id => queueStreamMapData(host, {geometry: new Float32Array(9)},
-        () => true, true, id, () => { installed.push(id); now += 2; }));
+        () => true, id, () => { installed.push(id); now += 2; }));
     await Promise.resolve();
     assert.equal(frames.shift()(), 2);
     assert.deepEqual(installed, [12,10]);
@@ -126,7 +126,7 @@ test("held frames skip stale data and respect the single-square policy", async (
     const installed = [];
     let stale = false;
     const jobs = [1,2,3].map(id => queueStreamMapData(host, {geometry: new Float32Array(9)},
-        () => !stale || id !== 1, true, id, () => installed.push(id)));
+        () => !stale || id !== 1, id, () => installed.push(id)));
     await Promise.resolve();
     stale = true;
     const cache = {endFrame() {}};

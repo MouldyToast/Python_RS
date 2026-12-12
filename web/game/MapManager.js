@@ -114,7 +114,7 @@ export class MapManager {
 
     isTargetGridReady() {
         for (const key of this.targetMapKeys) {
-            if (!this.activeSquares.has(key)) return false;
+            if (!this.activeSquares.has(key) || !this.terrain.has(key)) return false;
         }
         return true;
     }
@@ -234,9 +234,9 @@ export class MapManager {
         return new Map(squares.filter(Boolean).map(square => [square.square.join(","), square]));
     }
 
-    installMap(key, source, playerChunkReady, border = false) {
+    installMap(key, source, border = false) {
         return this.loadMap(key, signal =>
-            this.installSquare(key, source, () => !signal.aborted && !this.disposed, signal, playerChunkReady), border);
+            this.installSquare(key, source, () => !signal.aborted && !this.disposed, signal), border);
     }
 
     async buildWindow(incoming, current) {
@@ -244,8 +244,6 @@ export class MapManager {
         this.squares = new Map([...this.activeSquares, ...incoming]);
         this.trimSquareCache(this.squares);
         const playerKey = this.windowKey;
-        const playerChunkReady = Promise.withResolvers();
-        if (!incoming.has(playerKey) || this.terrain.has(playerKey)) playerChunkReady.resolve(true);
         // A resident map is already drawable. A newly available neighbour
         // can improve its border without blocking publication of the grid.
         const required = [];
@@ -255,8 +253,8 @@ export class MapManager {
             if (!mesh || !this.canReuseMap(key, source, mesh)) required.push([key, source]);
             else if (this.needsBorderUpdate(source, mesh, incoming)) borders.push(key);
         }
-        // A rebase can put the scene centre ahead of the player's actual square.
-        // Never fill all build slots with neighbours waiting for the player.
+        // Start the player's square first even when the new scene base is ahead.
+        // Completed neighbours can upload independently before grid publication.
         const playerIndex = required.findIndex(([key]) => key === playerKey);
         if (playerIndex > 0) required.unshift(...required.splice(playerIndex, 1));
         const queue = required.values();
@@ -264,13 +262,7 @@ export class MapManager {
             while (current()) {
                 const { value, done } = queue.next();
                 if (done) return;
-                const isPlayerSquare = value[0] === playerKey;
-                try {
-                    await this.installMap(...value,
-                        isPlayerSquare ? true : playerChunkReady.promise);
-                } finally {
-                    if (isPlayerSquare) playerChunkReady.resolve(current() && this.terrain.has(playerKey));
-                }
+                await this.installMap(...value);
                 if (current()) this.onDraw();
             }
         });
@@ -282,6 +274,9 @@ export class MapManager {
             if ((source.locRevision ?? 0) === this.getLocRevision(key)) continue;
             const refreshed = this.recentSquares.get(key);
             if (refreshed?.locRevision === this.getLocRevision(key)) incoming.set(key, refreshed);
+        }
+        for (const key of incoming.keys()) {
+            if (!this.terrain.has(key)) throw new Error(`Map square ${key} finished without installed geometry.`);
         }
         this.gridTransitionPending = false;
         this.viewJumped = false;
@@ -311,7 +306,7 @@ export class MapManager {
                     const source = (await this.download([square])).get(key);
                     // Promotion transfers installation to the foreground group.
                     if (!source || this.preloadKey !== key || this.terrain.has(key)) continue;
-                    await this.installMap(key, source, true);
+                    await this.installMap(key, source);
                     if (this.preloadKey !== key) continue;
                     this.trimSquareCache(this.squares);
                     this.onDraw();
@@ -349,7 +344,7 @@ export class MapManager {
                         if (!current()) break;
                         if (this.pendingLocReloads.has(key)) continue;
                         try {
-                            await this.installMap(key, incoming.get(key), true, true);
+                            await this.installMap(key, incoming.get(key), true);
                             if (current()) this.onDraw();
                         } catch (error) {
                             if (current()) console.warn("Map border refresh failed", error);

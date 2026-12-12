@@ -421,7 +421,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         return scene;
     }
 
-    async function installSquare(key, scene, windowCurrent, windowSignal, playerChunkReady, instance) {
+    async function installSquare(key, scene, windowCurrent, windowSignal, instance) {
         const [mx, mz] = scene.square;
         const x = mx * 64, z = mz * 64;
         const existing = (instance?.meshes ?? terrain).get(key);
@@ -468,7 +468,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         let square;
         let installed = false;
         try {
-            await queueStreamMapData(uploadHost, data, current, playerChunkReady, getMapSquareId(mx, mz), () => {
+            await queueStreamMapData(uploadHost, data, current, getMapSquareId(mx, mz), () => {
                 square = new WebGLMapSquare(uploadHost, data, existing);
                 Object.assign(square, { x, z, edge, variantKey, locAnimationOverrides,
                     sceneryVars: build.minimapVars, reloadVersion: version, locRevision: scene.locRevision ?? 0,

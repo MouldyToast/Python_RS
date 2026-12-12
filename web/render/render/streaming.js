@@ -7,8 +7,8 @@ export function cancelPendingMapUploads(host) {
     }
 }
 
-export async function queueStreamMapData(host, data, current, playerChunkReady, mapId, apply) {
-    if (!await playerChunkReady || !current()) return false;
+export async function queueStreamMapData(host, data, current, mapId, apply) {
+    if (!current()) return false;
     const queued = Promise.withResolvers();
     host.mapsToLoad.push({data, mapId, current, apply, resolve: queued.resolve, reject: queued.reject});
     host.scheduleDraw();

@@ -27,6 +27,7 @@ test("a new map window aborts obsolete downloads and installs the latest window"
                 lastInstall.resolve();
                 await finishing.promise;
             }
+            mapManager.setMesh(key, {bytes: 0});
         },
         releaseMesh() {},
         onDraw() {},
@@ -64,7 +65,10 @@ test("near squares finish login while farther squares are still downloading", as
             if (!near.has(key)) await far.promise;
             return { square: [mx, mz] };
         },
-        installSquare(key) { installed.add(key); },
+        installSquare(key) {
+            installed.add(key);
+            mapManager.setMesh(key, {bytes: 0});
+        },
         releaseMesh() {},
         onDraw() { if (installed.size === 9) farInstalled.resolve(); },
     });
@@ -123,7 +127,8 @@ test("moving inside the start square updates the near group while login is pendi
             }
             return {square: [mx, mz]};
         },
-        async installSquare() {}, releaseMesh() {}, onDraw() {},
+        installSquare(key) { mapManager.setMesh(key, {bytes: 0}); },
+        releaseMesh() {}, onDraw() {},
     });
     mapManager.update({x: 3208, z: 3208});
     const previous = [...blocked];
@@ -183,8 +188,7 @@ test("a cache square without terrain does not block installation of neighboring 
             assert.deepEqual([mx, mz], [49, 50]);
             return {square: [mx, mz]};
         },
-        async installSquare(key, source, current, signal, playerChunkReady) {
-            assert.equal(await playerChunkReady, true);
+        async installSquare(key) {
             mapManager.setMesh(key, {bytes: 0});
         },
         releaseMesh() {}, onDraw() {},
@@ -476,16 +480,15 @@ test("a retained offscreen read stays live without blocking a different approach
     }
 });
 
-test("a single worker starts the player square before a rebase neighbour waiting on it", async () => {
+test("a single worker starts the player square before a rebase neighbour", async () => {
     const installed = [];
     const manager = new MapManager(undefined, {
         signal: new AbortController().signal, parallelism: 1,
         clientState: {baseX: 3216, baseY: 3168},
         hasTerrain: (x,z) => (x === 50 || x === 51) && z === 50,
         async readSquare(x,z) { return {square: [x,z]}; },
-        async installSquare(key, source, current, signal, ready) {
+        async installSquare(key) {
             installed.push(key);
-            assert.equal(await ready, true);
             manager.setMesh(key, {bytes: 0});
         },
         releaseMesh() {}, onDraw() {},
@@ -494,4 +497,42 @@ test("a single worker starts the player square before a rebase neighbour waiting
     assert.equal(await manager.initialWindowReady, true);
     assert.deepEqual(installed, ["50,50", "51,50"]);
     manager.dispose();
+});
+
+test("a ready neighbor uploads while the player's square is building", async () => {
+    const playerStarted = Promise.withResolvers();
+    const releasePlayer = Promise.withResolvers();
+    const neighborStarted = Promise.withResolvers();
+    const installed = [];
+    const manager = new MapManager(undefined, {
+        signal: new AbortController().signal, parallelism: 2,
+        hasTerrain: (x, z) => z === 50 && (x === 50 || x === 51),
+        async readSquare(x, z) { return {square: [x, z]}; },
+        async installSquare(key, source, current, signal, waitForPlayer) {
+            if (key === "50,50") {
+                playerStarted.resolve();
+                await releasePlayer.promise;
+            } else neighborStarted.resolve();
+            await waitForPlayer;
+            if (!current()) return;
+            installed.push(key);
+            manager.setMesh(key, {bytes: 0});
+        },
+        releaseMesh() {}, onDraw() {},
+    });
+    manager.update({x: 3263, z: 3220});
+    try {
+        await Promise.all([playerStarted.promise, neighborStarted.promise]);
+        await new Promise(resolve => setImmediate(resolve));
+        assert.deepEqual(installed, ["51,50"]);
+        assert.equal(manager.activeSquares.size, 0, "the near grid still publishes together");
+        manager.update({x: 3264, z: 3220});
+        releasePlayer.resolve();
+        assert.equal(await manager.initialWindowReady, true);
+        assert.deepEqual(installed, ["51,50", "50,50"]);
+        assert.equal(manager.isSquareDrawnAt(3264, 3220), true);
+    } finally {
+        releasePlayer.resolve();
+        manager.dispose();
+    }
 });

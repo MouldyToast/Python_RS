@@ -31,7 +31,7 @@ export async function loadInstanceScene(host, templateChunks, regionX, regionY) 
         }, signal);
         for (const [key, square] of sources) {
             if (!current()) return;
-            if (square.hasTemplate) await host.installSquare(key, square, current, signal, true, {sources, meshes, locAnimationOverrides: locUpdates?.locAnimationOverrides});
+            if (square.hasTemplate) await host.installSquare(key, square, current, signal, {sources, meshes, locAnimationOverrides: locUpdates?.locAnimationOverrides});
         }
         if (!current()) return;
         replaceSceneWithInstance(host, instance, build, sources, meshes, minimapMap);
