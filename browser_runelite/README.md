@@ -14,6 +14,17 @@ If the default browser HTTP port is taken or reserved by Windows, the launcher s
 
 Open the Plugins panel and click the plug icon to install from the signed RuneLite 1.12.32 Plugin Hub catalog. Python_RS serves the Hub downloads through the local browser URL. Plugin compatibility depends on the browser runtime, especially for plugins that use desktop native libraries.
 
+Rerun `setup_browser_runelite.py` after updating to the browser Plugin Hub optimisation. The new bootstrap searches the full verified catalog and builds RuneLite rows as they scroll into view.
+
+### Plugin Hub benchmark
+
+In one fresh Chromium session per build, open Plugin Hub and type `Bank Memory` while the same 1.12.32 catalog loads. The first request for the result's icon marks the first visible result. The test used revision 239 and cache 2615 in both builds.
+
+| Time to first visible result | Before | After |
+| --- | ---: | ---: |
+| From opening Plugin Hub | 76.0 s | 7.8 s |
+| From receiving the catalog response headers | 70.2 s | 3.2 s |
+
 The page shows the current startup stage and elapsed time. If it stays black, note the stage, whether the cache counter is moving, and any error in the browser console. You can open the plain `Open` URL to check whether the same issue occurs before WebGL2 is enabled.
 
 ## Try WebGL2 in Lumbridge

@@ -78,9 +78,13 @@ def build(cache_source, asm_jar, compiler, xtea):
             "java", "-cp", str(classes) + os.pathsep + str(asm_jar),
             "PatchCache", str(runelite), str(classes / "ua.class"),
         ], check=True)
+        subprocess.run([
+            "java", "-cp", str(classes) + os.pathsep + str(asm_jar),
+            "PatchPluginHub", str(runelite), str(classes),
+        ], check=True)
         with ZipFile(stage / "bootstrap.jar", "w") as bootstrap:
             for compiled in sorted(classes.rglob("*.class")):
-                if not compiled.name.startswith("PatchCache"):
+                if not compiled.name.startswith(("PatchCache", "PatchPluginHub")):
                     bootstrap.write(compiled, compiled.relative_to(classes).as_posix())
 
         # Only replace the assets after compilation and cache extraction succeed.
