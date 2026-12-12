@@ -1,5 +1,5 @@
 import { finishBuild } from "./common/utils/BuildSteps.js";
-import { isDoorLocType } from "./render/loc/SceneLocs.js";
+import { isDoorLocType, isLowDetail } from "./render/loc/SceneLocs.js";
 import { getLocAnimationOverride, locOverridesBySlot } from "./rs/scene/LocOverride.js";
 import { scenerySequence } from "./rs/scene/LocPacketAnimation.js";
 import { compressPriority } from "./render/buffer/VertexBuffer.js";
@@ -95,7 +95,7 @@ export function makeGeometry(...args) {
 }
 
 export function* makeGeometrySteps(scene, level, layers, height, onlyPlacement = null, animationPoses = null, transparentTextures,
-    vertexGround = false, {includeTerrain = true, locGroup = "all", packByChunk} = {}) {
+    vertexGround = false, {includeTerrain = true, locGroup = "all", packByChunk, appendFarSceneModels} = {}) {
     const { locations } = scene.planes[level];
     const buffer = new SceneBuffer();
     const vertices = [];
@@ -275,6 +275,8 @@ export function* makeGeometrySteps(scene, level, layers, height, onlyPlacement =
         }
         return {
             parts, type, animated, x, z, level: mapLevel, sceneX: cx * 128, sceneZ: cz * 128,
+            origin: [cx - 32, base - 1.5, cz - 32],
+            lowDetail: source === scene && isLowDetail(scene.planes[mapLevel], x, z, type, shape),
             floor: shape === 22, corner: shape === 2,
             width: shape === 10 || shape === 11 ? width : 1,
             length: shape === 10 || shape === 11 ? length : 1,
@@ -317,7 +319,7 @@ export function* makeGeometrySteps(scene, level, layers, height, onlyPlacement =
         }
     }
 
-    function addSceneModel(model, index, {vertices, translucentVertices, animatedLocations, translucentLocations, sceneryRanges}) {
+    function addSceneModel(model, index, {vertices, translucentVertices, animatedLocations, translucentLocations, sceneryRanges}, far = false) {
         const {parts, type, animated, doubleSided} = model;
         const opaqueStart = vertices.length;
         const translucentStart = translucentVertices.length;
@@ -372,10 +374,14 @@ export function* makeGeometrySteps(scene, level, layers, height, onlyPlacement =
         }
         translucentFaces.sort((a, b) => a.priority - b.priority);
         for (const face of translucentFaces) translucentVertices.push(...face.vertices);
-        if (onlyPlacement === null && vertices.length > opaqueStart) {
-            sceneryRanges.push({start: opaqueStart, count: vertices.length - opaqueStart});
-        }
+        if (far) return;
         const count = translucentVertices.length - translucentStart;
+        const detail = onlyPlacement === null && !animated
+            ? appendFarSceneModels?.(model, addSceneModel) : undefined;
+        if (onlyPlacement === null && vertices.length > opaqueStart) {
+            sceneryRanges.push({start: opaqueStart, count: vertices.length - opaqueStart,
+                chunk: detail?.chunk, farVertices: detail?.vertices});
+        }
         if (onlyPlacement === null && locGroup !== "door" && animated && (vertices.length > opaqueStart || count)) {
             animatedLocations.push({ index, opaqueStart, opaqueCount: vertices.length - opaqueStart,
                 translucentStart, translucentCount: count });
@@ -385,7 +391,8 @@ export function* makeGeometrySteps(scene, level, layers, height, onlyPlacement =
             for (let i = translucentStart; i < translucentVertices.length; i += 9) {
                 for (let axis = 0; axis < 3; axis++) center[axis] += translucentVertices[i + axis];
             }
-            translucentLocations.push({ start: translucentStart, count, center: center.map(sum => sum * 9 / count) });
+            translucentLocations.push({start: translucentStart, count, center: center.map(sum => sum * 9 / count),
+                chunk: detail?.chunk, farVertices: detail?.translucentVertices});
         }
     }
     if (packByChunk) {

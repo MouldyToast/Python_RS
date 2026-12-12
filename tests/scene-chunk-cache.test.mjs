@@ -111,3 +111,39 @@ test("scenery filters by placement bounds and never redraws a resident animation
     assert.deepEqual(filterSceneryRanges(mesh, visible), [[0,54], [81,27]]);
     assert.deepEqual(filterSceneryRanges(mesh, () => false), []);
 });
+
+test("far props collapse an interior edge, preserve the shell and rebase cached ranges", async () => {
+    const {selectSceneryRange} = await import("../web/render/SceneryVisibility.js");
+    const loader = new SdMapDataLoader();
+    const input = buildInput([[1, 1, 1]]);
+    // A tetrahedron with two extra points on its sloping face in one 32-unit cell.
+    const faces = [[0,1,2], [0,2,3], [0,3,1], [2,3,4], [3,1,4], [1,2,5], [2,4,5], [4,1,5]];
+    input.scene.models[1] = {
+        vertices: [0,0,0, 96,0,0, 0,96,0, 0,0,96, 36,36,24, 38,38,20],
+        faces: faces.flatMap(face => [...face, 5400]), materials: {},
+    };
+    const square = {x:3200, z:3200};
+    for (let i = 0; i < 2; i++) {
+        const mesh = loader.buildGeometry(input);
+        const range = mesh.sceneryRanges[0];
+        assert.equal(range.count, 8 * 27);
+        assert.deepEqual(range.lod, {start: 8 * 27, count: 6 * 27});
+        assert.equal(mesh.geometry.length, 14 * 27);
+        assert.equal(selectSceneryRange(range, square, {x:3177,y:3201}, 23), range);
+        assert.equal(selectSceneryRange(range, square, {x:3176.99,y:3201}, 23), range.lod);
+        structuredClone(mesh, {transfer: [mesh.geometry.buffer]});
+    }
+    input.scene.models[1].faces.length = 7 * 4;
+    assert.equal(new SdMapDataLoader().buildGeometry(input).sceneryRanges[0].lod, undefined);
+});
+
+test("distant floor decorations respect obstruction, clipping and visible floor faces", async () => {
+    const {isLowDetail} = await import("../web/render/loc/SceneLocs.js");
+    const plane = {colors: [0], renderFlags: [4]};
+    const decoration = {interactive: false, clipType: 0};
+    assert.equal(isLowDetail(plane, 0, 0, decoration, 22), true);
+    assert.equal(isLowDetail(plane, 0, 0, {...decoration, obstructsGround: true}, 22), false);
+    assert.equal(isLowDetail(plane, 0, 0, {...decoration, clipType: 1}, 22), false);
+    assert.equal(isLowDetail({}, 0, 0, decoration, 22), false);
+    assert.equal(isLowDetail(plane, 0, 0, {interactive: true}, 10), true);
+});

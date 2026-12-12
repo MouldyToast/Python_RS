@@ -1,3 +1,4 @@
+import { simplifyFarModel } from "./FarScene.js";
 import gameCache from "../../game-cache.json" with { type: "json" };
 import {loadMinimapBlob} from "../../game/worker/MinimapData.js";
 import { collectObjSurfaceHeights, createObjSurfaceHeights, isObjSurface, setObjSurfaceHeight } from "../../rs/scene/ObjSurfaceHeights.js";
@@ -476,7 +477,8 @@ export function* addSceneModelsByChunk(hashBuffer, sceneBuffer, sceneModels, add
         const parts = [textureSlots];
         for (const model of models) {
             const {type, placement, sceneX, sceneZ, animated, doubleSided} = model;
-            parts.push(JSON.stringify([placement, sceneX, sceneZ, animated, doubleSided, type.recolor, type.retexture]));
+            parts.push(JSON.stringify([placement, sceneX, sceneZ, animated, doubleSided, model.lowDetail,
+                type.groundConforming, type.recolor, type.retexture]));
             for (const part of model.parts) {
                 let meshSignature = meshSignatures.get(part.mesh);
                 if (meshSignature === undefined) {
@@ -500,6 +502,18 @@ export function* addSceneModelsByChunk(hashBuffer, sceneBuffer, sceneModels, add
     cache.store(squareId, next);
 }
 
+export function appendFarSceneModels(model, addSceneModel) {
+    const {sceneX, sceneZ, parts, origin} = model;
+    const chunk = [Math.floor(sceneX / 1024) * 8, Math.floor(sceneZ / 1024) * 8];
+    const output = {chunk, vertices: [], translucentVertices: []};
+    if (model.lowDetail) return output;
+    if (model.floor || model.type.groundConforming || model.doubleSided) return;
+    const reduced = parts.map(part => simplifyFarModel(part, origin));
+    if (reduced.every((part, i) => part === parts[i])) return;
+    addSceneModel({...model, parts: reduced}, model.index, output, true);
+    return output;
+}
+
 export class SdMapDataLoader {
     sceneChunkCache = new SceneChunkCache();
     modelHashBuf = new ModelHashBuffer();
@@ -519,7 +533,7 @@ export class SdMapDataLoader {
             : undefined;
         if (locUpdate !== "door") {
             Object.assign(result, yield* makeGeometrySteps(scene, level, layers, height, null, null, undefined, false,
-                {includeTerrain: !locUpdate, locGroup: "loc", packByChunk}));
+                {includeTerrain: !locUpdate, locGroup: "loc", packByChunk, appendFarSceneModels}));
             result.scrollBounds = scrollingGeometryBounds(result.geometry.subarray(result.terrainEnd), scrollingLayers);
             if (!locUpdate) {
                 result.terrainBounds = result.bounds;
@@ -529,7 +543,7 @@ export class SdMapDataLoader {
         }
         if (locUpdate !== "loc") {
             result.doors = makeGeometry(scene, level, layers, height, null, null, undefined, false,
-                {includeTerrain: false, locGroup: "door"});
+                {includeTerrain: false, locGroup: "door", appendFarSceneModels});
             result.doors.scrollBounds = scrollingGeometryBounds(result.doors.geometry, scrollingLayers);
         }
         return result;

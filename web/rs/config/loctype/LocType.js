@@ -38,6 +38,7 @@ export class LocType {
             if (op >= 30) (this.actions ??= [null, null, null, null, null])[op - 30] = value.toLowerCase() === "hidden" ? null : value;
         } else if (op === 14) this.sizeX = b.readUnsignedByte();
         else if (op === 15) this.sizeY = b.readUnsignedByte();
+        else if (op === 73) this.obstructsGround = true;
         else if (op === 17) this.clipType = 0;
         else if (op === 27) this.clipType = 1;
         else if (op === 75) this.supportItems = b.readUnsignedByte() === 1;
@@ -94,7 +95,7 @@ export class LocType {
         else if ([61, 200].includes(op)) b.offset += 2;
         else if (op === 78) b.offset += 4;
         else if (op === 93) b.offset += 6;
-        else if (![17, 18, 23, 27, 73, 74, 90].includes(op)) {
+        else if (![17, 18, 23, 27, 74, 90].includes(op)) {
             throw new Error(`Unknown location opcode ${op} for ${this.id}`);
         }
     }
@@ -114,6 +115,7 @@ export class LocType {
         return {name: this.name, actions: this.actions, interactive: this.isTargetable(), width: this.sizeX, length: this.sizeY, resize: this.resize ?? [128, 128, 128],
             offset: this.offset ?? [0, 0, 0], recolor: Object.fromEntries(this.recolor ?? []),
             retexture: Object.fromEntries(this.retexture ?? []), mirror: !!this.isRotated,
+            clipType: this.clipType, obstructsGround: !!this.obstructsGround, groundConforming: !!this.contourGroundType,
             decorDisplacement: this.decorDisplacement ?? 16, contourGround: this.contourGroundType === 1,
             contourLimit: this.contourGroundParam ?? 0, ambient: this.ambient ?? 0, contrast: this.contrast ?? 0,
             multiloc: this.transforms ? {varbit: nullable(this.transformVarbit), varp: nullable(this.transformVarp),

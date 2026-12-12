@@ -58,3 +58,75 @@ export function addFarTerrainChunk(range, plane, flags, occupied, floor, indices
         for (let i = 0; i < ring.length; i++) output.push(center, ring[i], ring[(i + 1) % ring.length]);
     }
 }
+
+// Weld by position because material seams can duplicate a model vertex.
+function isClosedMesh(vertices, faces, hidden) {
+    const edges = new Map();
+    const ids = new Map();
+    const welded = vertices.map(point => {
+        const key = point.join(",");
+        if (!ids.has(key)) ids.set(key, ids.size);
+        return ids.get(key);
+    });
+    for (let i = 0; i < faces.length; i += 4) {
+        if (hidden.has(i / 4)) continue;
+        for (let corner = 0; corner < 3; corner++) {
+            const a = welded[faces[i + corner]], b = welded[faces[i + (corner + 1) % 3]];
+            if (a === b) continue;
+            const key = Math.min(a, b) * vertices.length + Math.max(a, b);
+            edges.set(key, (edges.get(key) ?? 0) + 1);
+        }
+    }
+    return edges.size > 0 && [...edges.values()].every(count => count === 2);
+}
+
+export function farFaceHasArea(a, b, c) {
+    const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
+    const vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+    return ux * vy !== uy * vx || uy * vz !== uz * vy || uz * vx !== ux * vz;
+}
+
+export function simplifyFarModel(part, origin) {
+    const {mesh, points, contouredY} = part;
+    if (contouredY || mesh.faces.length < 16) return part;
+    const vertices = [];
+    const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
+    // Restore model-local cache units before assigning 32-unit cells.
+    for (let i = 0; i < points.length; i += 3) {
+        const point = [(points[i] - origin[0]) * 128, (origin[1] - points[i + 1]) * 128,
+            (points[i + 2] - origin[2]) * 128];
+        vertices.push(point);
+        for (let axis = 0; axis < 3; axis++) {
+            min[axis] = Math.min(min[axis], point[axis]);
+            max[axis] = Math.max(max[axis], point[axis]);
+        }
+    }
+    const groups = new Map();
+    for (const [i, point] of vertices.entries()) {
+        if (point.some((value, axis) => value === min[axis] || value === max[axis])) continue;
+        const key = point.map(v => Math.floor(v / 32)).join(",");
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(i);
+    }
+    if (![...groups.values()].some(group => group.length > 1)) return part;
+    const hidden = new Set(part.hidden);
+    for (let i = 0; i < mesh.faces.length / 4; i++) if (mesh.hiddenFaces?.[i]) hidden.add(i);
+    if (!isClosedMesh(vertices, mesh.faces, hidden)) return part;
+    const reduced = points.slice();
+    for (const group of groups.values()) {
+        if (group.length < 2) continue;
+        for (let axis = 0; axis < 3; axis++) {
+            const mean = Math.round(group.reduce((sum, i) => sum + vertices[i][axis], 0) / group.length);
+            for (const i of group) {
+                vertices[i][axis] = mean;
+                reduced[i * 3 + axis] = origin[axis] + mean / (axis === 1 ? -128 : 128);
+            }
+        }
+    }
+    const faces = mesh.faces;
+    for (let i = 0; i < faces.length; i += 4) {
+        if (!farFaceHasArea(vertices[faces[i]], vertices[faces[i+1]], vertices[faces[i+2]])) hidden.add(i / 4);
+    }
+    if (faces.length / 4 - hidden.size < 4 || !isClosedMesh(vertices, faces, hidden)) return part;
+    return {...part, points: reduced, hidden};
+}

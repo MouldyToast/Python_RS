@@ -144,8 +144,16 @@ export class SceneBuffer {
     static toFragment({vertices, translucentVertices, animatedLocations, translucentLocations, sceneryRanges}) {
         const opaque = Float32Array.from(vertices);
         const alpha = Float32Array.from(translucentVertices);
+        let byteLength = opaque.byteLength + alpha.byteLength;
+        for (const ranges of [sceneryRanges, translucentLocations]) {
+            for (const range of ranges) {
+                if (!range.farVertices) continue;
+                range.farVertices = Float32Array.from(range.farVertices);
+                byteLength += range.farVertices.byteLength;
+            }
+        }
         return {opaque, alpha, animatedLocations, translucentLocations, sceneryRanges,
-            bounds: geometryBounds(opaque, alpha), byteLength: opaque.byteLength + alpha.byteLength};
+            bounds: geometryBounds(opaque, alpha), byteLength};
     }
 
     appendFragment(fragment, placementIndices) {
@@ -157,7 +165,7 @@ export class SceneBuffer {
         const opaqueEnd = fragments.reduce((end, {fragment}) => end + fragment.opaque.length, vertices.length);
         const alphaLength = fragments.reduce((end, {fragment}) => end + fragment.alpha.length, translucentVertices.length);
         // The upload owns its buffer. Transferring it must not detach cached fragments.
-        const geometry = new Float32Array(opaqueEnd + alphaLength);
+        let geometry = new Float32Array(opaqueEnd + alphaLength);
         geometry.set(vertices);
         geometry.set(translucentVertices, opaqueEnd);
         let bounds = geometryBounds(geometry.subarray(0, vertices.length),
@@ -192,6 +200,23 @@ export class SceneBuffer {
         for (const range of translucentLocations) {
             const start = opaqueEnd + range.start;
             range.bounds = geometryBounds(geometry.subarray(start, start + range.count));
+        }
+        // Far ranges share the upload. Alpha offsets remain relative to opaqueEnd.
+        const far = [];
+        for (const ranges of [sceneryRanges, translucentLocations]) {
+            const base = ranges === sceneryRanges ? opaqueEnd : 0;
+            for (const range of ranges) {
+                if (!range.farVertices) continue;
+                range.lod = {start: base + alphaLength + far.length, count: range.farVertices.length};
+                for (const value of range.farVertices) far.push(value);
+                delete range.farVertices;
+            }
+        }
+        if (far.length) {
+            const combined = new Float32Array(geometry.length + far.length);
+            combined.set(geometry);
+            combined.set(far, geometry.length);
+            geometry = combined;
         }
         return {geometry, opaqueEnd, bounds, sceneryRanges};
     }
@@ -457,7 +482,10 @@ export function indexTerrain(mesh, scene) {
     mesh.terrainVertices = vertices.words.slice(0, vertices.count * 3);
     mesh.geometry = mesh.geometry.slice(mesh.terrainEnd);
     mesh.opaqueEnd -= mesh.terrainEnd;
-    for (const range of mesh.sceneryRanges ?? []) range.start -= mesh.terrainEnd;
+    for (const range of mesh.sceneryRanges ?? []) {
+        range.start -= mesh.terrainEnd;
+        if (range.lod) range.lod.start -= mesh.terrainEnd;
+    }
     for (const track of mesh.animatedLocations) track.opaqueStart -= mesh.terrainEnd;
     mesh.terrainEnd = 0;
     for (const range of mesh.drawRanges ?? []) {

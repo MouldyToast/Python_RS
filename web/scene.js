@@ -9,7 +9,7 @@ import {
 import { isGeometryMapVisible, renderGeometryPass } from "./render/render/frame/render2.js";
 import { NpcInstanceFlushController } from "./game/npc/NpcInstanceFlushController.js";
 import { usesNpcPriorityPass, getNpcPriorityGeometry, getPainterIndices, drawNpcPriorityPass } from "./render/npc/NpcPriorityPass.js";
-import { sceneryRangeVisible } from "./render/SceneryVisibility.js";
+import { sceneryRangeVisible, selectSceneryRange } from "./render/SceneryVisibility.js";
 import { drawTerrain, filterSceneryRanges, isMapWithinRenderDistance } from "./render/render/draw2.js";
 import { createOverlay, projectOverlay } from "./ui/devoverlay/Overlay.js";
 import { ensureActorTileSelectionForFrame } from "./render/render/overlays4.js";
@@ -942,11 +942,13 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         });
     }
 
-    function addLocAlphaDraws(geometry, offsetX, offsetZ, draws, visible) {
+    function addLocAlphaDraws(geometry, offsetX, offsetZ, draws, visible, select) {
         const matrix = view.matrix;
         for (const range of geometry.translucentLocations) {
             if (!visible(range)) continue;
-            const {start, count, center: [cx, cy, cz]} = range;
+            const {start, count} = select(range);
+            if (!count) continue;
+            const [cx, cy, cz] = range.center;
             const depth = matrix[3] * (offsetX + cx) + matrix[7] * cy + matrix[11] * (offsetZ + cz);
             draws.push({buffer: geometry.buffer, offsetX, offsetZ, depth, start: geometry.opaqueEnd + start, count});
         }
@@ -1013,6 +1015,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             const offsetX = square.x - baseX, offsetZ = square.z - baseZ;
             const inFrustum = bounds => squareInFrustum(planes, bounds, offsetX, offsetZ);
             const moving = mapManager.worldEntityMapIds.has(square.id);
+            const select = range => moving ? range : selectSceneryRange(range, square, cullTile, lodDistance);
             const visible = range => moving || sceneryRangeVisible(range, square, cullTile, renderDistance, inFrustum);
             for (const track of square.sceneryAnimations) {
                 if (!visible(track)) continue;
@@ -1042,13 +1045,13 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             gl.bindVertexArray(layouts.get(square.terrainBuffer));
             if (square.indexCount) drawTerrain(gl, square, cullTile, renderDistance,
                 inFrustum, lodDistance);
-            const opaqueRanges = filterSceneryRanges(square, visible);
+            const opaqueRanges = filterSceneryRanges(square, visible, select);
             renderGeometryPass(gl, drawBackend, layouts.get(square.buffer), opaqueRanges);
-            addLocAlphaDraws(square, offsetX, offsetZ, translucentDraws, visible);
+            addLocAlphaDraws(square, offsetX, offsetZ, translucentDraws, visible, select);
             if (square.doors?.buffer) {
                 const doors = square.doors;
-                renderGeometryPass(gl, drawBackend, layouts.get(doors.buffer), filterSceneryRanges(doors, visible));
-                addLocAlphaDraws(doors, offsetX, offsetZ, translucentDraws, visible);
+                renderGeometryPass(gl, drawBackend, layouts.get(doors.buffer), filterSceneryRanges(doors, visible, select));
+                addLocAlphaDraws(doors, offsetX, offsetZ, translucentDraws, visible, select);
             }
             for (const track of square.locTracks) {
                 if (!visible(track)) continue;
