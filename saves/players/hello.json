@@ -1,0 +1,840 @@
+{
+  "username": "hello",
+  "spawn_x": 3222,
+  "spawn_z": 3218,
+  "spawn_level": 0,
+  "cur_x": 3176,
+  "cur_z": 3433,
+  "cur_level": 0,
+  "running": true,
+  "hp": 99,
+  "max_hp": 99,
+  "music_mode": 2,
+  "stats": [
+    {
+      "stat": 0,
+      "vis_level": 99,
+      "base_level": 99,
+      "fine_xp": 1303589100
+    },
+    {
+      "stat": 1,
+      "vis_level": 99,
+      "base_level": 99,
+      "fine_xp": 1303443100
+    },
+    {
+      "stat": 2,
+      "vis_level": 99,
+      "base_level": 99,
+      "fine_xp": 1303466300
+    },
+    {
+      "stat": 3,
+      "vis_level": 99,
+      "base_level": 99,
+      "fine_xp": 1303499359
+    },
+    {
+      "stat": 4,
+      "vis_level": 99,
+      "base_level": 99,
+      "fine_xp": 1303443100
+    },
+    {
+      "stat": 5,
+      "vis_level": 99,
+      "base_level": 99,
+      "fine_xp": 1303443100
+    },
+    {
+      "stat": 6,
+      "vis_level": 99,
+      "base_level": 99,
+      "fine_xp": 1303443100
+    },
+    {
+      "stat": 7,
+      "vis_level": 99,
+      "base_level": 99,
+      "fine_xp": 1303443100
+    },
+    {
+      "stat": 8,
+      "vis_level": 99,
+      "base_level": 99,
+      "fine_xp": 1304172100
+    },
+    {
+      "stat": 9,
+      "vis_level": 99,
+      "base_level": 99,
+      "fine_xp": 1303443100
+    },
+    {
+      "stat": 10,
+      "vis_level": 99,
+      "base_level": 99,
+      "fine_xp": 1303443100
+    },
+    {
+      "stat": 11,
+      "vis_level": 99,
+      "base_level": 99,
+      "fine_xp": 1303443100
+    },
+    {
+      "stat": 12,
+      "vis_level": 99,
+      "base_level": 99,
+      "fine_xp": 1303443100
+    },
+    {
+      "stat": 13,
+      "vis_level": 99,
+      "base_level": 99,
+      "fine_xp": 1303443100
+    },
+    {
+      "stat": 14,
+      "vis_level": 99,
+      "base_level": 99,
+      "fine_xp": 1303443100
+    },
+    {
+      "stat": 15,
+      "vis_level": 99,
+      "base_level": 99,
+      "fine_xp": 1303443100
+    },
+    {
+      "stat": 16,
+      "vis_level": 99,
+      "base_level": 99,
+      "fine_xp": 1303467400
+    },
+    {
+      "stat": 17,
+      "vis_level": 99,
+      "base_level": 99,
+      "fine_xp": 1303452460
+    },
+    {
+      "stat": 18,
+      "vis_level": 99,
+      "base_level": 99,
+      "fine_xp": 1303461100
+    },
+    {
+      "stat": 19,
+      "vis_level": 99,
+      "base_level": 99,
+      "fine_xp": 1303456100
+    },
+    {
+      "stat": 20,
+      "vis_level": 99,
+      "base_level": 99,
+      "fine_xp": 1303443100
+    },
+    {
+      "stat": 21,
+      "vis_level": 99,
+      "base_level": 99,
+      "fine_xp": 1303443100
+    },
+    {
+      "stat": 22,
+      "vis_level": 99,
+      "base_level": 99,
+      "fine_xp": 1313134800
+    },
+    {
+      "stat": 23,
+      "vis_level": 7,
+      "base_level": 7,
+      "fine_xp": 67100
+    },
+    {
+      "stat": 24,
+      "vis_level": 1,
+      "base_level": 1,
+      "fine_xp": 0
+    }
+  ],
+  "invs": [
+    {
+      "type": 93,
+      "objs": [
+        {
+          "slot": 0,
+          "obj": 995,
+          "count": 10446658
+        },
+        {
+          "slot": 1,
+          "obj": 8010,
+          "count": 1
+        },
+        {
+          "slot": 2,
+          "obj": 4155,
+          "count": 1
+        },
+        {
+          "slot": 3,
+          "obj": 2353,
+          "count": 1
+        },
+        {
+          "slot": 4,
+          "obj": 5329,
+          "count": 1
+        },
+        {
+          "slot": 5,
+          "obj": 2347,
+          "count": 1
+        },
+        {
+          "slot": 6,
+          "obj": 8794,
+          "count": 1
+        },
+        {
+          "slot": 7,
+          "obj": 556,
+          "count": 1000000
+        },
+        {
+          "slot": 8,
+          "obj": 555,
+          "count": 1000001
+        },
+        {
+          "slot": 9,
+          "obj": 557,
+          "count": 1000000
+        },
+        {
+          "slot": 10,
+          "obj": 554,
+          "count": 1000000
+        },
+        {
+          "slot": 11,
+          "obj": 5340,
+          "count": 1
+        },
+        {
+          "slot": 12,
+          "obj": 563,
+          "count": 1000000
+        },
+        {
+          "slot": 13,
+          "obj": 566,
+          "count": 1000000
+        },
+        {
+          "slot": 14,
+          "obj": 565,
+          "count": 1000000
+        },
+        {
+          "slot": 15,
+          "obj": 560,
+          "count": 1000000
+        },
+        {
+          "slot": 16,
+          "obj": 562,
+          "count": 1000000
+        },
+        {
+          "slot": 17,
+          "obj": 558,
+          "count": 1000000
+        },
+        {
+          "slot": 18,
+          "obj": 11794,
+          "count": 1
+        },
+        {
+          "slot": 19,
+          "obj": 1359,
+          "count": 1
+        },
+        {
+          "slot": 20,
+          "obj": 31986,
+          "count": 1
+        },
+        {
+          "slot": 21,
+          "obj": 31803,
+          "count": 1
+        },
+        {
+          "slot": 22,
+          "obj": 22527,
+          "count": 2
+        }
+      ]
+    },
+    {
+      "type": 94,
+      "objs": [
+        {
+          "slot": 0,
+          "obj": 26382,
+          "count": 1
+        },
+        {
+          "slot": 1,
+          "obj": 6570,
+          "count": 1
+        },
+        {
+          "slot": 2,
+          "obj": 6585,
+          "count": 1
+        },
+        {
+          "slot": 4,
+          "obj": 26384,
+          "count": 1
+        },
+        {
+          "slot": 7,
+          "obj": 26386,
+          "count": 1
+        },
+        {
+          "slot": 9,
+          "obj": 7461,
+          "count": 1
+        },
+        {
+          "slot": 10,
+          "obj": 11840,
+          "count": 1
+        }
+      ]
+    },
+    {
+      "type": 95,
+      "objs": [
+        {
+          "slot": 0,
+          "obj": 995,
+          "count": 9900001
+        },
+        {
+          "slot": 1,
+          "obj": 11283,
+          "count": 1
+        },
+        {
+          "slot": 2,
+          "obj": 11804,
+          "count": 1
+        },
+        {
+          "slot": 3,
+          "obj": 1519,
+          "count": 108
+        },
+        {
+          "slot": 4,
+          "obj": 4151,
+          "count": 1
+        },
+        {
+          "slot": 5,
+          "obj": 2,
+          "count": 1
+        }
+      ]
+    },
+    {
+      "type": 963,
+      "objs": []
+    }
+  ],
+  "varps": {
+    "1055": 1024,
+    "447": 28635,
+    "1306": 2,
+    "168": 0,
+    "173": 1,
+    "1021": 268435904,
+    "4720": -1,
+    "3603": 2,
+    "3589": 2048,
+    "3588": 4094,
+    "3590": 4,
+    "1795": 1280,
+    "84": 16384,
+    "1666": 16,
+    "3109": 50,
+    "1151": -1,
+    "3204": -1,
+    "3206": -1,
+    "3208": -1,
+    "3210": -1,
+    "3212": -1,
+    "3214": -1,
+    "3216": -1,
+    "3218": -1,
+    "4725": 2577,
+    "4726": 596,
+    "4727": 200,
+    "2674": 2577,
+    "115": 1,
+    "1053": 536870912,
+    "563": -2147483648,
+    "3074": -2147483648,
+    "1423": 96,
+    "4849": 536870912,
+    "1806": 513,
+    "1803": 41726145,
+    "1800": 41726145,
+    "1799": 1,
+    "3075": 65536,
+    "780": 1,
+    "3883": 7073,
+    "5117": -1,
+    "5060": 264576,
+    "5059": 1048577,
+    "5053": 407296,
+    "5118": 65546,
+    "5120": 20,
+    "5058": 1,
+    "5063": 8372225,
+    "5064": 407296,
+    "5066": 15,
+    "5003": 1,
+    "5061": 64,
+    "5202": 384,
+    "5207": 6,
+    "5204": 963,
+    "867": 536870912,
+    "5016": 393584,
+    "1697": 33554432,
+    "4823": 5,
+    "5589": 100,
+    "5588": 1
+  },
+  "obj_charges": null,
+  "saved_autocast": null,
+  "_autocast_defensive": null,
+  "pet": {
+    "active_pet_item": "corppet"
+  },
+  "construction": {
+    "location": "RIMMINGTON",
+    "style": 0,
+    "build_mode": true,
+    "doors_option": 0,
+    "tele_inside": true,
+    "rooms": [
+      {
+        "kind": "GARDEN",
+        "gx": 4,
+        "gz": 4,
+        "plane": 1,
+        "rot": 1,
+        "furniture": [
+          {
+            "space": "CENTREPIECE_SPACE",
+            "furniture": "EXIT_PORTAL",
+            "x": 3,
+            "z": 3,
+            "shape": 10,
+            "rot": 1
+          },
+          {
+            "space": "TIP_JAR_SPACE",
+            "furniture": "TIP_JAR",
+            "x": 5,
+            "z": 1,
+            "shape": 10,
+            "rot": 1
+          }
+        ]
+      },
+      {
+        "kind": "GARDEN",
+        "gx": 3,
+        "gz": 4,
+        "plane": 1,
+        "rot": 0,
+        "furniture": [
+          {
+            "space": "CENTREPIECE_SPACE",
+            "furniture": "DUNGEON_ENTRANCE",
+            "x": 3,
+            "z": 3,
+            "shape": 10,
+            "rot": 0
+          }
+        ]
+      },
+      {
+        "kind": "PORTAL_NEXUS",
+        "gx": 4,
+        "gz": 5,
+        "plane": 1,
+        "rot": 0,
+        "furniture": [
+          {
+            "space": "NEXUS_AMULET_SPACE2",
+            "furniture": "MOUNTED_DIGSITE_PENDANT",
+            "x": 6,
+            "z": 0,
+            "shape": 5,
+            "rot": 3
+          },
+          {
+            "space": "PORTAL_NEXUS_SPACE",
+            "furniture": "GILDED_PORTAL_NEXUS",
+            "x": 3,
+            "z": 3,
+            "shape": 10,
+            "rot": 0
+          },
+          {
+            "space": "NEXUS_AMULET_SPACE1",
+            "furniture": "MOUNTED_XERICS_TALISMAN",
+            "x": 1,
+            "z": 0,
+            "shape": 5,
+            "rot": 3
+          }
+        ]
+      },
+      {
+        "kind": "KITCHEN",
+        "gx": 5,
+        "gz": 5,
+        "plane": 1,
+        "rot": 0,
+        "furniture": []
+      },
+      {
+        "kind": "MENAGERIE_INDOORS",
+        "gx": 5,
+        "gz": 3,
+        "plane": 1,
+        "rot": 0,
+        "furniture": []
+      },
+      {
+        "kind": "MENAGERIE_OUTDOORS",
+        "gx": 3,
+        "gz": 5,
+        "plane": 1,
+        "rot": 0,
+        "furniture": [
+          {
+            "space": "HABITAT_SPACE",
+            "furniture": "VOLCANIC_HABITAT",
+            "x": 5,
+            "z": 2,
+            "shape": 22,
+            "rot": 1
+          },
+          {
+            "space": "PET_HOUSE_SPACE",
+            "furniture": "NATURE_HOUSE",
+            "x": 4,
+            "z": 4,
+            "shape": 10,
+            "rot": 0
+          },
+          {
+            "space": "PET_FEEDER_SPACE",
+            "furniture": "MAHOGANY_FEEDER",
+            "x": 0,
+            "z": 6,
+            "shape": 10,
+            "rot": 0
+          }
+        ]
+      },
+      {
+        "kind": "FORMAL_GARDEN",
+        "gx": 2,
+        "gz": 4,
+        "plane": 1,
+        "rot": 0,
+        "furniture": []
+      },
+      {
+        "kind": "SUPERIOR_GARDEN",
+        "gx": 5,
+        "gz": 4,
+        "plane": 1,
+        "rot": 0,
+        "furniture": [
+          {
+            "space": "SUPERIOR_SEATING_SPACE",
+            "furniture": "OBSIDIAN_DECORATIVE_BENCH",
+            "x": 2,
+            "z": 0,
+            "shape": 10,
+            "rot": 2
+          },
+          {
+            "space": "TOPIARY_SPACE",
+            "furniture": "TOPIARY_BUSH",
+            "x": 0,
+            "z": 6,
+            "shape": 10,
+            "rot": 0
+          },
+          {
+            "space": "POOL_SPACE",
+            "furniture": "ORNATE_REJUVENATION_POOL",
+            "x": 6,
+            "z": 0,
+            "shape": 10,
+            "rot": 0
+          },
+          {
+            "space": "FENCING_SPACE",
+            "furniture": "OBSIDIAN_FENCE",
+            "x": 0,
+            "z": 5,
+            "shape": 0,
+            "rot": 0
+          },
+          {
+            "space": "THEME_SPACE",
+            "furniture": "OTHERWORDLY_THEME",
+            "x": 6,
+            "z": 6,
+            "shape": 10,
+            "rot": 0
+          },
+          {
+            "space": "TELEPORT_SPACE",
+            "furniture": "FAIRY_RING",
+            "x": 3,
+            "z": 3,
+            "shape": 10,
+            "rot": 2
+          }
+        ]
+      },
+      {
+        "kind": "SKILL_HALL",
+        "gx": 4,
+        "gz": 3,
+        "plane": 1,
+        "rot": 0,
+        "furniture": [
+          {
+            "space": "SKILL_HALL_STAIRCASE",
+            "furniture": "OAK_STAIRCASE",
+            "x": 3,
+            "z": 3,
+            "shape": 10,
+            "rot": 0
+          }
+        ]
+      },
+      {
+        "kind": "TREASURE_ROOM",
+        "gx": 2,
+        "gz": 4,
+        "plane": 0,
+        "rot": 3,
+        "furniture": [
+          {
+            "space": "DOOR_SPACE",
+            "furniture": "MARBLE_DOOR",
+            "x": 6,
+            "z": 3,
+            "shape": 0,
+            "rot": 2
+          }
+        ]
+      },
+      {
+        "kind": "DUNGEON_CORRIDOR",
+        "gx": 3,
+        "gz": 3,
+        "plane": 0,
+        "rot": 0,
+        "furniture": []
+      },
+      {
+        "kind": "TREASURE_ROOM",
+        "gx": 4,
+        "gz": 4,
+        "plane": 0,
+        "rot": 1,
+        "furniture": []
+      },
+      {
+        "kind": "SKILL_HALL",
+        "gx": 3,
+        "gz": 4,
+        "plane": 0,
+        "rot": 0,
+        "furniture": [
+          {
+            "space": "SKILL_HALL_STAIRCASE",
+            "furniture": "OAK_STAIRCASE",
+            "x": 3,
+            "z": 3,
+            "shape": 10,
+            "rot": 0
+          }
+        ]
+      },
+      {
+        "kind": "SKILL_HALL_DS",
+        "gx": 4,
+        "gz": 3,
+        "plane": 2,
+        "rot": 0,
+        "furniture": [
+          {
+            "space": "SKILL_HALL_STAIRCASE_DS",
+            "furniture": "OAK_STAIRCASE_DS",
+            "x": 3,
+            "z": 3,
+            "shape": 10,
+            "rot": 0
+          }
+        ]
+      },
+      {
+        "kind": "SKILL_HALL",
+        "gx": 4,
+        "gz": 3,
+        "plane": 0,
+        "rot": 0,
+        "furniture": []
+      },
+      {
+        "kind": "KITCHEN",
+        "gx": 4,
+        "gz": 2,
+        "plane": 1,
+        "rot": 0,
+        "furniture": []
+      },
+      {
+        "kind": "KITCHEN",
+        "gx": 4,
+        "gz": 2,
+        "plane": 2,
+        "rot": 1,
+        "furniture": []
+      },
+      {
+        "kind": "SKILL_HALL",
+        "gx": 3,
+        "gz": 3,
+        "plane": 1,
+        "rot": 3,
+        "furniture": [
+          {
+            "space": "SKILL_HALL_STAIRCASE",
+            "furniture": "MARBLE_STAIRCASE",
+            "x": 3,
+            "z": 3,
+            "shape": 10,
+            "rot": 3
+          }
+        ]
+      },
+      {
+        "kind": "QUEST_HALL_DS",
+        "gx": 3,
+        "gz": 3,
+        "plane": 2,
+        "rot": 3,
+        "furniture": [
+          {
+            "space": "SKILL_HALL_STAIRCASE_DS",
+            "furniture": "MARBLE_STAIRCASE_DS",
+            "x": 3,
+            "z": 3,
+            "shape": 10,
+            "rot": 3
+          },
+          {
+            "space": "QUEST_HALL_STAIRCASE_DS",
+            "furniture": "MARBLE_STAIRCASE_DS",
+            "x": 3,
+            "z": 3,
+            "shape": 10,
+            "rot": 3
+          }
+        ]
+      },
+      {
+        "kind": "SKILL_HALL_DS",
+        "gx": 3,
+        "gz": 2,
+        "plane": 1,
+        "rot": 0,
+        "furniture": [
+          {
+            "space": "SKILL_HALL_STAIRCASE_DS",
+            "furniture": "MARBLE_SPIRAL_DS",
+            "x": 3,
+            "z": 3,
+            "shape": 10,
+            "rot": 0
+          }
+        ]
+      },
+      {
+        "kind": "DUNGEON_STAIRS_ROOM",
+        "gx": 3,
+        "gz": 2,
+        "plane": 0,
+        "rot": 0,
+        "furniture": [
+          {
+            "space": "SKILL_HALL_STAIRCASE",
+            "furniture": "MARBLE_SPIRAL",
+            "x": 3,
+            "z": 3,
+            "shape": 10,
+            "rot": 0
+          }
+        ]
+      }
+    ]
+  },
+  "slayer": {
+    "task": null,
+    "remaining": 0,
+    "initial": 0,
+    "master": "turael",
+    "points": 0,
+    "streak": 1,
+    "wildy_streak": 0,
+    "completed": 1,
+    "last_task": "minotaurs",
+    "blocked": [],
+    "unlocks": [],
+    "check_combat": true
+  },
+  "social": {
+    "friends": [
+      "crazy man",
+      "d"
+    ],
+    "ignores": []
+  },
+  "password_hash": "pbkdf2_sha256$600000$/0MMFfjv4a+xQXq1GLIKYg==$pEzybFxol0CukAKmVAYbovs38COJRX8pHHy+4BB8N/w="
+}
