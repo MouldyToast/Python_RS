@@ -1,6 +1,6 @@
 import gameCache from "../../game-cache.json" with { type: "json" };
 // Bump the format when the worker's geometry or lighting output changes.
-const TERRAIN_FORMAT = 38;
+const TERRAIN_FORMAT = 39; // Full builds also seed reusable scenery chunks.
 // Bump when decoded ordinary squares or their worker inputs change.
 const CACHE_FORMAT = 7;
 const MAX_BYTES = 256 * 1024 * 1024;
@@ -61,15 +61,16 @@ export function createMapSquareCache(storage = globalThis.indexedDB, maxBytes = 
     }
 
     return {
-        async get(key) {
+        async get(key, restoreChunks) {
             const db = await open();
             if (!db) return;
             const tx = db.transaction(["meshes", "sizes"], "readwrite");
             const result = await requestResult(tx.objectStore("meshes").get(key));
             if (result) tx.objectStore("sizes").put({ key, ...result.usage, used: Date.now() });
+            if (result?.chunks) restoreChunks?.(result.chunks);
             return result?.mesh;
         },
-        async put(key, mesh) {
+        async put(key, mesh, chunks) {
             const db = await open();
             if (!db) return;
             const { geometry, terrainVertices, floor, indices, heightMapTextureData, doors,
@@ -85,7 +86,13 @@ export function createMapSquareCache(storage = globalThis.indexedDB, maxBytes = 
             const trackBytes = [...trackGeometry].reduce((size, {vertices, indices, ranges}) =>
                 size + vertices.byteLength + indices.byteLength + encoder.encode(JSON.stringify(ranges)).byteLength, 0);
             const minimapBytes = minimapBlobs?.reduce((total, blob) => total + blob.size, 0) ?? 0;
-            const bytes = tileBytes + trackBytes + minimapBytes + (doors?.geometry.byteLength ?? 0) + (geometry?.byteLength ?? 0) + (terrainVertices?.byteLength ?? 0) +
+            // Chunk vertices share the mesh buffer. Count the additional metadata only.
+            let chunkBytes = 0;
+            for (const {signature, fragment} of chunks?.values() ?? []) {
+                chunkBytes += signature.length * 2 + encoder.encode(JSON.stringify(fragment,
+                    (_, value) => ArrayBuffer.isView(value) ? undefined : value)).byteLength;
+            }
+            const bytes = chunkBytes + tileBytes + trackBytes + minimapBytes + (doors?.geometry.byteLength ?? 0) + (geometry?.byteLength ?? 0) + (terrainVertices?.byteLength ?? 0) +
                 (floor?.byteLength ?? 0) + (indices?.byteLength ?? 0) +
                 (heightMapTextureData?.byteLength ?? 0) + encoder.encode(JSON.stringify({...metadata, sceneryTracks: tracks})).byteLength;
             if (bytes > maxBytes) return;
@@ -100,7 +107,7 @@ export function createMapSquareCache(storage = globalThis.indexedDB, maxBytes = 
                 sizes.delete(entry.key);
                 total -= entry.bytes;
             }
-            meshes.put({ mesh, usage: { bytes } }, key);
+            meshes.put({ mesh, chunks, usage: { bytes } }, key);
             sizes.put({ key, bytes, used: Date.now() });
             // put() clones the data before the worker transfers its buffers.
             await new Promise((resolve, reject) => {

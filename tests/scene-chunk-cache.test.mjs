@@ -211,3 +211,36 @@ test("the full square seeds the first loc-only rebuild before its upload is tran
     assertGeometry(input, loader.buildGeometry(input));
     assert.equal(pack.mock.callCount(), 4, "only the changed chunk was packed again");
 });
+
+test("stored chunk views share the full upload and survive a restored square's first update", t => {
+    const input = buildInput([[1,1,1], [2,2,1], [1,10,1], [1,18,1]]);
+    for (const plane of input.scene.planes) Object.assign(plane, {
+        colors: Array(4096).fill(0x3d2b0b), floorTextures: {}, overlays: {}, renderFlags: {},
+    });
+    const faces = [[0,1,2], [0,2,3], [0,3,1], [2,3,4], [3,1,4], [1,2,5], [2,4,5], [4,1,5]];
+    input.scene.models[1] = {
+        vertices: [0,0,0, 96,0,0, 0,96,0, 0,0,96, 36,36,24, 38,38,20],
+        faces: faces.flatMap(face => [...face, 5400]), materials: {}, faceOpacities: {0: 128},
+    };
+    const squareId = (50 << 8) | 50;
+    const loader = new SdMapDataLoader();
+    const mesh = loader.buildGeometry({...input, locUpdate: undefined, scrollingLayers: new Set()});
+    const chunks = loader.sceneChunkCache.geometryView(squareId, mesh.geometry, mesh.opaqueEnd);
+    assert.equal(chunks.size, 3);
+    assert.equal(loader.sceneChunkCache.geometryView(squareId, mesh.geometry.subarray(1), mesh.opaqueEnd), undefined);
+    const hit = structuredClone({mesh, chunks});
+    structuredClone(mesh, {transfer: [mesh.geometry.buffer]});
+    for (const [key, {fragment}] of hit.chunks) {
+        assert.deepEqual(fragment, loader.sceneChunkCache.chunksOf(squareId).get(key).fragment);
+        for (const view of [fragment.opaque, fragment.alpha, fragment.sceneryRanges[0].farVertices,
+            fragment.translucentLocations[0].farVertices]) assert.equal(view.buffer, hit.mesh.geometry.buffer);
+    }
+    const restored = new SdMapDataLoader();
+    restored.sceneChunkCache.store(squareId, hit.chunks);
+    input.scene.planes[0].locations.shift();
+    const expected = new SdMapDataLoader().buildGeometry(input);
+    const pack = t.mock.method(SceneBuffer, "toFragment");
+    const updated = restored.buildGeometry(input);
+    assert.equal(pack.mock.callCount(), 1);
+    assert.deepEqual(updated, expected);
+});

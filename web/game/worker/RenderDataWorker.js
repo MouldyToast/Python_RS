@@ -1,3 +1,4 @@
+import { getMapSquareId } from "../../rs/map/MapFileIndex.js";
 import { GraphicsDefaults } from "../../rs/config/defaults/GraphicsDefaults.js";
 import { ArchiveMapElementTypeLoader } from "../../rs/config/meltype/MapElementTypeLoader.js";
 import {MinimapImageRenderer} from "../../rs/map/MinimapImageRenderer.js";
@@ -438,11 +439,15 @@ export const renderDataWorker = {
             }
             const { scene, level, layers, textures, textureSize, heightMapSquares, source, locUpdate } = payload;
             const instances = locUpdate ? undefined : npcInstances;
-            let key;
+            const squareId = getMapSquareId(...scene.square);
+            let key, chunks;
             try {
                 if (!locUpdate) {
                     key = await terrainCacheKey(payload);
-                    result = await mapSquareCache.get(key);
+                    result = await mapSquareCache.get(key, stored => {
+                        chunks = stored;
+                        mapDataLoader.sceneChunkCache.store(squareId, stored);
+                    });
                 }
             } catch {
                 // Storage is optional. Build the square normally on cache errors.
@@ -451,6 +456,9 @@ export const renderDataWorker = {
             const meshMiss = !result;
             result ??= await runWithSparseRetry(workerState,
                 () => new BuildSteps(signal).run(mapDataLoader.buildGeometrySteps(payload, signal)), signal);
+            if (key && meshMiss && !payload.instance) {
+                chunks = mapDataLoader.sceneChunkCache.geometryView(squareId, result.geometry, result.opaqueEnd);
+            }
             const heightMapMiss = heightMapSquares && !result.heightMapTextureData;
             if (heightMapMiss) result.heightMapTextureData = mapDataLoader.buildHeightMapTexture(payload);
             // TSPS persists the finished square, including its animated loc groups.
@@ -466,14 +474,16 @@ export const renderDataWorker = {
             if (key && (meshMiss || (source && heightMapMiss))) {
                 // Instance and exported geometry keys do not cover the height map's surface materials.
                 const {heightMapTextureData, ...geometry} = result;
-                try { await mapSquareCache.put(key, source ? result : geometry); } catch {}
+                try { await mapSquareCache.put(key, source ? result : geometry, chunks); } catch {}
             }
             if (!heightMapSquares) result.heightMapTextureData = new Int16Array(0);
             result.textures = await Promise.all(textures.map(async ([id, data]) => {
                 const rgba = data ?? (await textureLoader.getTexture(id)).rgba;
                 return [id, textureLevels(rgba, textureSize)];
             }));
-            transfer = [result.geometry, result.terrainVertices, result.indices, result.floor, result.heightMapTextureData,
+            // On a restored hit the worker's fragments still reference this buffer.
+            // Transferring it would detach the chunks before the first loc update.
+            transfer = [!meshMiss && chunks ? undefined : result.geometry, result.terrainVertices, result.indices, result.floor, result.heightMapTextureData,
                 result.doors?.geometry].filter(Boolean).map(array => array.buffer);
             transfer.push(
                 ...[result.tileRenderFlags, result.bridgeSurfaceFlags, result.tilePresenceByLevel,
