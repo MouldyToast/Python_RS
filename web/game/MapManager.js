@@ -143,6 +143,10 @@ export class MapManager {
         return visible.sort((a, b) => a.distance - b.distance).map(square => square.key);
     }
 
+    getGridMapIdsSnapshot() {
+        return this.gridMapIds?.map(square => square.mapId) ?? [];
+    }
+
     getMapForWorldTile(x, z) {
         return this.renderMeshes?.get(`${Math.floor(x / 64)},${Math.floor(z / 64)}`);
     }
@@ -251,6 +255,10 @@ export class MapManager {
             if (!mesh || !this.canReuseMap(key, source, mesh)) required.push([key, source]);
             else if (this.needsBorderUpdate(source, mesh, incoming)) borders.push(key);
         }
+        // A rebase can put the scene centre ahead of the player's actual square.
+        // Never fill all build slots with neighbours waiting for the player.
+        const playerIndex = required.findIndex(([key]) => key === playerKey);
+        if (playerIndex > 0) required.unshift(...required.splice(playerIndex, 1));
         const queue = required.values();
         const builds = Array.from({ length: Math.min(this.parallelism, required.length) }, async () => {
             while (current()) {

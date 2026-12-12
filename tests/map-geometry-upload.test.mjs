@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { MapGeometryUpload } from "../web/render/MapGeometryUpload.js";
 import { WebGLMapSquare } from "../web/render/WebGLMapSquare.js";
-import { cancelPendingMapUploads, queueStreamMapData } from "../web/render/render/streaming.js";
+import { applyReadyStreamGenerationBatch, cancelPendingMapUploads, queueStreamMapData } from "../web/render/render/streaming.js";
 
 function context() {
     const released = [], writes = [], frames = [];
@@ -10,7 +10,10 @@ function context() {
         mapsToLoad: [], gl: {deleteTexture(texture) { released.push(texture); }},
         createBuffer: () => ({}), releaseBuffer: buffer => released.push(buffer),
         writeBuffer(buffer, bytes, offset) { writes.push({buffer, bytes, offset}); },
-        nextUpload: () => new Promise(resolve => frames.push(resolve)),
+        mapManager: {getGridMapIdsSnapshot: () => []},
+        scheduleDraw() {
+            if (!frames.length) frames.push(() => applyReadyStreamGenerationBatch(host));
+        },
     };
     return {host, released, writes, frames};
 }
@@ -71,7 +74,7 @@ test("a failed GPU write discards the partial square and the next queued square 
     const data = {geometry: new Float32Array(MapGeometryUpload.FRAME_BYTES / 4 + 1)};
     host.writeBuffer = () => { throw new Error("GPU write failed"); };
     const failed = queueStreamMapData(host, data, () => true, true);
-    const next = queueStreamMapData(host, {geometry: new Float32Array(9)}, () => true, true);
+    const next = queueStreamMapData(host, {geometry: new Float32Array(9)}, () => true, true, 1, () => {});
     await Promise.resolve();
     frames.shift()();
     await assert.rejects(failed, /GPU write failed/);
@@ -98,4 +101,39 @@ test("indexed terrain preserves UV seams, expanded pick faces and writable scene
         ((20480 << 17) | 1024) >>> 0, (122 << 15) | 16576, ((20480 << 17) | (255 << 9) | 48) >>> 0,
     ]);
     assert.deepEqual([mesh.terrainEnd,mesh.opaqueEnd,mesh.animatedLocations[0].opaqueStart], [0,9,0]);
+});
+
+test("ready maps follow grid order and installation time counts toward the 4 ms budget", async t => {
+    const {host, frames} = context();
+    let now = 0;
+    t.mock.method(performance, "now", () => now);
+    host.mapManager.getGridMapIdsSnapshot = () => [12, 10, 11];
+    const installed = [];
+    const jobs = [11, 10, 12].map(id => queueStreamMapData(host, {geometry: new Float32Array(9)},
+        () => true, true, id, () => { installed.push(id); now += 2; }));
+    await Promise.resolve();
+    assert.equal(frames.shift()(), 2);
+    assert.deepEqual(installed, [12,10]);
+    assert.equal(frames.shift()(), 1);
+    assert.deepEqual(installed, [12,10,11]);
+    assert.deepEqual(await Promise.all(jobs), [true,true,true]);
+});
+
+test("held frames skip stale data and respect the single-square policy", async () => {
+    const {render} = await import("../web/render/render/frame/render.js");
+    const {host, frames} = context();
+    host.oneMapSquarePerFrame = true;
+    const installed = [];
+    let stale = false;
+    const jobs = [1,2,3].map(id => queueStreamMapData(host, {geometry: new Float32Array(9)},
+        () => !stale || id !== 1, true, id, () => installed.push(id)));
+    await Promise.resolve();
+    stale = true;
+    const cache = {endFrame() {}};
+    frames.shift();
+    render({renderer: {forceResize() {}}, draw: () => ({nextSceneryFrame: Infinity}),
+        uploadHost: host, spotAnimCache: cache, groundItems: cache, playerRenderer: cache}, 0);
+    assert.deepEqual(installed, [2]);
+    assert.equal(frames.shift()(), 1);
+    assert.deepEqual(await Promise.all(jobs), [false,true,true]);
 });

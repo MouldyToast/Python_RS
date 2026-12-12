@@ -475,3 +475,23 @@ test("a retained offscreen read stays live without blocking a different approach
         manager.dispose();
     }
 });
+
+test("a single worker starts the player square before a rebase neighbour waiting on it", async () => {
+    const installed = [];
+    const manager = new MapManager(undefined, {
+        signal: new AbortController().signal, parallelism: 1,
+        clientState: {baseX: 3216, baseY: 3168},
+        hasTerrain: (x,z) => (x === 50 || x === 51) && z === 50,
+        async readSquare(x,z) { return {square: [x,z]}; },
+        async installSquare(key, source, current, signal, ready) {
+            installed.push(key);
+            assert.equal(await ready, true);
+            manager.setMesh(key, {bytes: 0});
+        },
+        releaseMesh() {}, onDraw() {},
+    });
+    manager.update({x: 3263.5, z: 3220.5});
+    assert.equal(await manager.initialWindowReady, true);
+    assert.deepEqual(installed, ["50,50", "51,50"]);
+    manager.dispose();
+});

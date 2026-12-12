@@ -1,3 +1,4 @@
+import { getMapSquareId } from "./rs/map/MapFileIndex.js";
 import { Frustum } from "./game/Frustum.js";
 import { ACTOR_GROUND_CLEARANCE_MODEL_UNITS } from "./render/render/init/shaders.js";
 import { publishMinimapView, registerMinimapData } from "./render/render/minimap.js";
@@ -5,7 +6,7 @@ import { GroundItemMeshes } from "./render/render/draw3.js";
 import { buildNpcModelHighlightTriangles } from "./render/render/interact/highlight2.js";
 import { loadInstanceScene, scheduleInstanceLocUpdate, clearInstance } from "./render/render/instance.js";
 import {
-    appendNpcOverlays, appendPlayerPrayer, beginSceneFrame, prepareWorldFrame, checkFrameInteractions, finishSceneFrame, maskWorldImage,
+    render, appendNpcOverlays, appendPlayerPrayer, beginSceneFrame, prepareWorldFrame, checkFrameInteractions, finishSceneFrame, maskWorldImage,
 } from "./render/render/frame/render.js";
 import { isGeometryMapVisible, renderGeometryPass } from "./render/render/frame/render2.js";
 import { NpcInstanceFlushController } from "./game/npc/NpcInstanceFlushController.js";
@@ -268,7 +269,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
     const uploads = sceneUploadQueue();
     const nextUpload = uploads.next;
     const uploadHost = {
-        gl, nextUpload, releaseBuffer, mapsToLoad: [],
+        gl, mapManager, scheduleDraw, releaseBuffer, mapsToLoad: [],
         createBuffer(data, packed = false) {
             const buffer = gl.createBuffer();
             if (!buffer) throw new Error("Could not allocate map geometry");
@@ -464,28 +465,29 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         let square;
         let installed = false;
         try {
-            if (!await queueStreamMapData(uploadHost, data, current, playerChunkReady) || !current()) return;
-            square = new WebGLMapSquare(uploadHost, data, existing);
-            Object.assign(square, { x, z, edge, variantKey, locAnimationOverrides,
-                sceneryVars: build.minimapVars, reloadVersion: version, locRevision: scene.locRevision ?? 0,
-                borderRevisions: build.neighbors.map(source => source ? source.locRevision ?? 0 : undefined),
+            await queueStreamMapData(uploadHost, data, current, playerChunkReady, getMapSquareId(mx, mz), () => {
+                square = new WebGLMapSquare(uploadHost, data, existing);
+                Object.assign(square, { x, z, edge, variantKey, locAnimationOverrides,
+                    sceneryVars: build.minimapVars, reloadVersion: version, locRevision: scene.locRevision ?? 0,
+                    borderRevisions: build.neighbors.map(source => source ? source.locRevision ?? 0 : undefined),
+                });
+                registerMinimapData(square, data);
+                if (data.sceneryTracks?.length) {
+                    square.bytes += installLocAnimations(square, data.sceneryTracks);
+                    square.updateLocBounds();
+                }
+                if (instance) {
+                    square.bytes += square.installInstanceLocTracks(scene.locAnimations ?? [], level);
+                    square.updateLocBounds();
+                    instance.meshes.set(key, square);
+                } else {
+                    getSquareNpcBundles(scene);
+                    mapManager.setMesh(key, square);
+                }
+                installed = true;
+                if (!instance) loadVisibleNpcModels();
+                if (!instance) renderer.onLocAnimationReady(locAnimationOverrides.values());
             });
-            registerMinimapData(square, data);
-            if (data.sceneryTracks?.length) {
-                square.bytes += installLocAnimations(square, data.sceneryTracks);
-                square.updateLocBounds();
-            }
-            if (instance) {
-                square.bytes += square.installInstanceLocTracks(scene.locAnimations ?? [], level);
-                square.updateLocBounds();
-                instance.meshes.set(key, square);
-            } else {
-                getSquareNpcBundles(scene);
-                mapManager.setMesh(key, square);
-            }
-            installed = true;
-            if (!instance) loadVisibleNpcModels();
-            if (!instance) renderer.onLocAnimationReady(locAnimationOverrides.values());
         } finally {
             WebGLMapSquare.cancelPreparedLoad(data);
             if (!installed) square?.delete(existing);
@@ -1168,13 +1170,10 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         return { animatedTextureVisible, interpolatingNpc, nextSceneryFrame };
     }
 
+    const frameHost = {renderer, draw, uploadHost, spotAnimCache, groundItems, playerRenderer};
     function animate(now) {
-        renderer.forceResize();
         frame = undefined;
-        const { animatedTextureVisible, interpolatingNpc, nextSceneryFrame } = draw(now);
-        spotAnimCache.endFrame();
-        groundItems.endFrame();
-        playerRenderer.endFrame();
+        const { animatedTextureVisible, interpolatingNpc, nextSceneryFrame } = render(frameHost, now);
         if (interpolatingNpc || animatedTextureVisible || projectileManager.projectiles.size || gfxManager.npcs.size || gfxManager.players.size || now <= local.ends ||
             [...players.values(), ...npcs.values()].some(actor => now <= actor.ends || now < actor.turnEnds)) {
             scheduleDraw();

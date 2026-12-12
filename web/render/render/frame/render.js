@@ -1,3 +1,4 @@
+import { applyReadyStreamGenerationBatch } from "../streaming.js";
 import { resolveEffectiveLodThresholdTiles } from "../misc.js";
 import { resolveEffectiveRenderDistanceTiles } from "../draw2.js";
 import { getRenderCullTile } from "../camera/roof.js";
@@ -5,6 +6,17 @@ import { drawNpcCombatOverlays } from "../overlays4.js";
 import {
     initTextureFramebuffer, presentSceneFramebuffer, resolveSceneFramebuffer,
 } from "../init/framebuffers.js";
+
+export function render(host, time) {
+    host.renderer.forceResize();
+    const state = host.draw(time);
+    // Held frames still need to advance the uploads that will release the hold.
+    applyReadyStreamGenerationBatch(host.uploadHost);
+    host.spotAnimCache.endFrame();
+    host.groundItems.endFrame();
+    host.playerRenderer.endFrame();
+    return state;
+}
 
 export function beginSceneFrame(host, gl, canvas, sceneProgram, squareReady, now) {
     if (host.sceneFrameGL !== gl) {
