@@ -28,7 +28,7 @@ ORIGIN = f"http://{HOST}:{HTTP_PORT}"
 
 STATIC = {
     "/": HERE / "index.html",
-    **{f"/{name}": HERE / name for name in ("boot.js", "runtime-worker.js", "game-socket.js")},
+    **{f"/{name}": HERE / name for name in ("boot.js", "profile.js", "runtime-worker.js", "game-socket.js")},
     **{f"/{name}": ASSETS / name for name in ("bootstrap.jar", "runelite.jar", "cache.zip")},
 }
 CONFIG_OPENER = build_opener(ProxyHandler({}))
