@@ -180,6 +180,14 @@ export class MapManager {
     }
 
     cancelObsoleteSceneBuilds(required) {
+        this.backgroundQueue = undefined;
+        const key = this.preloadKey;
+        if (required && key && !required.has(key) && this.gridMapIdSet.has(key) &&
+            this.loadingMapIds.get(key)?.revision === this.getLocRevision(key)) {
+            required.add(key);
+        } else {
+            this.preloadKey = undefined;
+        }
         for (const [key, job] of this.loadingMapIds) {
             if (!job.border && required?.has(key) && job.revision === this.getLocRevision(key)) continue;
             job.controller.abort();
@@ -276,9 +284,43 @@ export class MapManager {
         return borders;
     }
 
+    get preparingWindow() {
+        return this.preparingForeground || this.backgroundLoading;
+    }
+
+    // TSPS MapManager.update allows one offscreen map alongside visible work.
+    // A newer publication replaces the queue without restarting the active map.
+    async preloadOffscreen() {
+        if (this.backgroundLoading) return;
+        this.backgroundLoading = true;
+        try {
+            while (this.backgroundQueue?.length && !this.disposed && !this.signal.aborted) {
+                const square = this.backgroundQueue.shift();
+                const key = `${square.mx},${square.mz}`;
+                if (this.terrain.has(key)) continue;
+                this.preloadKey = key;
+                try {
+                    const source = (await this.download([square])).get(key);
+                    // Promotion transfers installation to the foreground group.
+                    if (!source || this.preloadKey !== key || this.terrain.has(key)) continue;
+                    await this.installMap(key, source, true);
+                    if (this.preloadKey !== key) continue;
+                    this.trimSquareCache(this.squares);
+                    this.onDraw();
+                } catch (error) {
+                    if (error.name !== "AbortError") console.warn("Offscreen map failed", key, error);
+                } finally {
+                    this.preloadKey = undefined;
+                }
+            }
+        } finally {
+            this.backgroundLoading = false;
+        }
+    }
+
     async prepareWindows() {
-        if (this.preparingWindow) return;
-        this.preparingWindow = true;
+        if (this.preparingForeground) return;
+        this.preparingForeground = true;
         try {
             while (this.pendingWindow && !this.disposed && !this.signal.aborted) {
                 const { mx, mz, key, request, foreground, background } = this.pendingWindow;
@@ -306,22 +348,9 @@ export class MapManager {
                         }
                     }
 
-                    // TSPS starts offscreen work after publication and allows one
-                    // background square at a time. The next near group takes over
-                    // immediately when movement supersedes this window.
-                    for (const square of background) {
-                        if (!current()) break;
-                        if (this.terrain.has(`${square.mx},${square.mz}`)) continue;
-                        const neighbors = await this.download([square]);
-                        if (!current()) break;
-                        for (const [key, source] of neighbors) {
-                            this.retainSquare(key, source);
-                            await this.installMap(key, source, true);
-                            if (!current()) break;
-                            // Offscreen maps are resident but do not join the drawn grid.
-                            this.trimSquareCache(this.activeSquares);
-                            this.onDraw();
-                        }
+                    if (current()) {
+                        this.backgroundQueue = background;
+                        void this.preloadOffscreen();
                     }
                 } catch (error) {
                     if (current()) {
@@ -333,7 +362,7 @@ export class MapManager {
                 }
             }
         } finally {
-            this.preparingWindow = false;
+            this.preparingForeground = false;
         }
     }
 

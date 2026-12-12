@@ -436,3 +436,42 @@ test("scene base keeps the grid on a round trip and moves it on a server rebuild
     assert.equal(manager.viewX, 3263.5);
     manager.dispose();
 });
+
+test("a retained offscreen read stays live without blocking a different approaching square", async () => {
+    const started = Promise.withResolvers(), finish = Promise.withResolvers();
+    const reads = [];
+    const manager = new MapManager(undefined, {
+        clientState: {baseX: 3176, baseY: 3176},
+        signal: new AbortController().signal, parallelism: 2,
+        hasTerrain: (x, z) => (z === 50 && x === 50) || (z === 51 && (x === 49 || x === 50)),
+        async readSquare(x, z, required, signal) {
+            reads.push([x, z]);
+            if (x === 49) {
+                started.resolve(signal);
+                await finish.promise;
+                signal.throwIfAborted();
+            }
+            return {square: [x, z]};
+        },
+        async installSquare(key) { manager.setMesh(key, {bytes: 0}); },
+        releaseMesh() {}, onDraw() {},
+    });
+    // The camera favours the northwest diagonal. Walking north only brings
+    // the northern square into range.
+    manager.update({x: 3234, z: 3230}, false, 3190, 3240);
+    await manager.initialWindowReady;
+    const signal = await started.promise;
+    try {
+        manager.update({x: 3234, z: 3231});
+        await new Promise(resolve => setImmediate(resolve));
+        assert.equal(signal.aborted, false);
+        assert.ok(manager.activeSquares.has("50,51"));
+        finish.resolve();
+        while (manager.preparingWindow) await new Promise(resolve => setImmediate(resolve));
+        assert.ok(manager.terrain.has("49,51"));
+        assert.deepEqual(reads, [[50,50], [49,51], [50,51]]);
+    } finally {
+        finish.resolve();
+        manager.dispose();
+    }
+});
