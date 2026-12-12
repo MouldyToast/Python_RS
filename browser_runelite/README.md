@@ -16,4 +16,4 @@ python -m browser_runelite
 
 Open [http://127.0.0.1:43600](http://127.0.0.1:43600) and sign in with a local Python_RS account. The build expands the offline JAR already tracked in the repository and downloads ASM to compile a small Java bootstrap. `--asm-jar` accepts a local ASM 9.x JAR. Generated JARs and cache files live under `browser_runelite/assets/`.
 
-The browser downloads CheerpJ from Leaning Technologies at runtime and reads the revision 239 cache ZIP from the local server. Use [CheerpJ under its applicable licence](https://cheerpj.com/docs/licensing). The cache adapter is specific to the bundled RuneLite JAR. Browser audio, desktop plugins, and inventory dragging still need validation.
+The browser downloads CheerpJ from Leaning Technologies at runtime. The Java bootstrap loads the revision 239 cache sectors directly from the local server's ZIP into memory. Cache updates are kept in memory for the active client session. Use [CheerpJ under its applicable licence](https://cheerpj.com/docs/licensing). The cache adapter is specific to the bundled RuneLite JAR. Browser audio, desktop plugins, and inventory dragging still need validation.

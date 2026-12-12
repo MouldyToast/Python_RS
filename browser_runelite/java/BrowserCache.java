@@ -1,21 +1,47 @@
-import java.nio.file.Files;
+import java.io.DataInputStream;
+import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.Enumeration;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
 
 public final class BrowserCache {
     private static byte[] data;
     private static final byte[][] indices = new byte[256][];
     private static final Map<Long, byte[]> updated = new ConcurrentHashMap<>();
 
-    public static void load(Path cache) throws Exception {
-        data = Files.readAllBytes(cache.resolve("main_file_cache.dat2"));
-        for (int archive = 0; archive < indices.length; archive++) {
-            Path index = cache.resolve("main_file_cache.idx" + archive);
-            if (Files.exists(index)) indices[archive] = Files.readAllBytes(index);
+    public static void load(Path cache) throws IOException {
+        try (ZipFile archive = new ZipFile(cache.toFile())) {
+            Enumeration<? extends ZipEntry> entries = archive.entries();
+            while (entries.hasMoreElements()) {
+                ZipEntry entry = entries.nextElement();
+                String name = entry.getName();
+                name = name.substring(name.lastIndexOf('/') + 1);
+                if (name.equals("main_file_cache.dat2")) {
+                    data = readEntry(archive, entry);
+                } else if (name.matches("main_file_cache\\.idx[0-9]{1,3}")) {
+                    int index = Integer.parseInt(name.substring("main_file_cache.idx".length()));
+                    if (index < indices.length) {
+                        indices[index] = readEntry(archive, entry);
+                    }
+                }
+            }
+        }
+        if (data == null || indices[255] == null) {
+            throw new IOException("OpenRS2 cache ZIP must contain dat2 and idx255");
         }
         System.out.println("Loaded disk-cache sectors into Java memory: " + data.length);
+    }
+
+    private static byte[] readEntry(ZipFile archive, ZipEntry entry) throws IOException {
+        byte[] bytes = new byte[Math.toIntExact(entry.getSize())];
+        try (DataInputStream input = new DataInputStream(archive.getInputStream(entry))) {
+            input.readFully(bytes);
+        }
+        return bytes;
     }
 
     private static int unsigned(byte[] bytes, int offset, int length) {
@@ -34,6 +60,7 @@ public final class BrowserCache {
     public static byte[] read(int archive, int group) {
         byte[] replacement = updated.get(key(archive, group));
         if (replacement != null) return replacement.clone();
+        if (archive < 0 || archive >= indices.length) return null;
         byte[] index = indices[archive];
         if (index == null || group < 0 || group >= index.length / 6) return null;
         int size = unsigned(index, group * 6, 3);

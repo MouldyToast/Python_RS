@@ -23,7 +23,7 @@ async function start() {
         javaProperties: ["jdk.net.usePlainSocketImpl=true"],
     });
     cheerpjCreateDisplay(1060, 780);
-    status.textContent = "Loading revision 239 cache and RuneLite…";
+    status.textContent = "Revision 239. Sign in when the RuneLite window is ready.";
     const result = await cheerpjRunMain(
         "BrowserBoot",
         "/app/bootstrap.jar:/app/runelite.jar",

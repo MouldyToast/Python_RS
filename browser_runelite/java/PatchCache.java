@@ -1,20 +1,42 @@
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
-import org.objectweb.asm.*;
+import org.objectweb.asm.ClassReader;
+import org.objectweb.asm.ClassVisitor;
+import org.objectweb.asm.ClassWriter;
+import org.objectweb.asm.MethodVisitor;
+import org.objectweb.asm.Opcodes;
 
 public final class PatchCache implements Opcodes {
     public static void main(String[] args) throws Exception {
         try (ZipFile jar = new ZipFile(args[0])) {
-            ClassReader reader = new ClassReader(jar.getInputStream(jar.getEntry("ua.class")));
+            ZipEntry entry = jar.getEntry("ua.class");
+            if (entry == null) {
+                throw new IOException("Missing revision 239 archive store class ua");
+            }
+            ClassReader reader;
+            try (var input = jar.getInputStream(entry)) {
+                reader = new ClassReader(input);
+            }
             ClassWriter writer = new ClassWriter(reader, 0);
-            reader.accept(new ClassVisitor(ASM9, writer) {
+            class ArchiveStoreVisitor extends ClassVisitor {
+                boolean replacedRead;
+                boolean replacedWrite;
+
+                ArchiveStoreVisitor() {
+                    super(ASM9, writer);
+                }
+
                 @Override
                 public MethodVisitor visitMethod(int access, String name, String descriptor, String signature, String[] exceptions) {
                     MethodVisitor keep = super.visitMethod(access, name, descriptor, signature, exceptions);
                     boolean read = name.equals("ag") && descriptor.equals("(II)[B");
                     boolean write = name.equals("af") && descriptor.equals("(I[BII)Z");
                     if (!read && !write) return keep;
+                    replacedRead |= read;
+                    replacedWrite |= write;
                     int multiplier = java.math.BigInteger.valueOf(309727153L)
                         .modInverse(java.math.BigInteger.ONE.shiftLeft(32)).intValue();
                     keep.visitCode();
@@ -33,7 +55,12 @@ public final class PatchCache implements Opcodes {
                     keep.visitEnd();
                     return null;
                 }
-            }, 0);
+            }
+            ArchiveStoreVisitor patch = new ArchiveStoreVisitor();
+            reader.accept(patch, 0);
+            if (!patch.replacedRead || !patch.replacedWrite) {
+                throw new IOException("Unsupported revision 239 archive store methods");
+            }
             Files.write(Path.of(args[1]), writer.toByteArray());
         }
     }
