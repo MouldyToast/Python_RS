@@ -328,6 +328,8 @@ ASSETS = {
     "/render/render/tick.js": ("render/render/tick.js", "text/javascript; charset=utf-8"),
     "/render/render/misc.js": ("render/render/misc.js", "text/javascript; charset=utf-8"),
     "/render/loader/FarScene.js": ("render/loader/FarScene.js", "text/javascript; charset=utf-8"),
+    "/network/serverConnection/handlers/inboundSync.js": ("network/serverConnection/handlers/inboundSync.js", "text/javascript; charset=utf-8"),
+    "/render/RenderDistancePolicy.js": ("render/RenderDistancePolicy.js", "text/javascript; charset=utf-8"),
     "/render/SceneryVisibility.js": ("render/SceneryVisibility.js", "text/javascript; charset=utf-8"),
     "/render/render/camera/roof.js": ("render/render/camera/roof.js", "text/javascript; charset=utf-8"),
     "/render/render/draw2.js": ("render/render/draw2.js", "text/javascript; charset=utf-8"),
@@ -709,6 +711,8 @@ async def relay_ticks(ws, native, session=None, game=None, selectors=None, previ
                 # The initial native root, mounts and account vars precede this tick.
                 welcome_screen.show_welcome_screen(session)
             data = {"tick": tick}
+            if base is not None:
+                data["buildBase"] = None if getattr(session, "worldentity_ride", None) is not None else base
             if world_entity_rebuilds or world_entity_infos or world_entity_scenery or server_packets:
                 # TSPS sends the deck, its placement, then its locs before actor sync.
                 data["serverPackets"] = (
@@ -1061,6 +1065,7 @@ async def handle_browser(ws, upstream_port, modulus, game=None, selectors=None):
         if show_welcome:
             session.browser_welcome_pending = True
         await send(ws, "login_ok", username=username, position=position,
+                   buildBase=getattr(native, "npc_build_base", None),
                    walking=session is not None, sceneryVars=initial_vars, welcomeScreen=show_welcome)
         tick_relay = asyncio.create_task(relay_ticks(
             ws, native, session, game, selectors, initial_vars, has_npc_archive=has_npc_archive))

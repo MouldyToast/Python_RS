@@ -185,7 +185,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
     gl.uniform1i(gl.getUniformLocation(program, "foliageTextures"), 1);
     const foliageLayerUniform = gl.getUniformLocation(program, "foliageLayer");
     const mapManager = new MapManager(center, {
-        signal, parallelism: worker.size, readSquare, installSquare, hasTerrain,
+        clientState, client: renderer.osrsClient, signal, parallelism: worker.size, readSquare, installSquare, hasTerrain,
         releaseMesh: (mesh, replacement) => mesh.delete(replacement),
         onDraw: scheduleDraw,
         getLocRevision: key => renderer.locMapRevisions.get(key) ?? 0,
@@ -983,6 +983,11 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         const y = groundY(position.x, position.z, footprintHalf(playerFootprint(local, now)));
         const target = [x - 31.5, y + 0.75, z - 31.5];
         view = cameraView(controls.orbit, target, canvas.width / canvas.height);
+        const eye = view.ray(0, 0).eye;
+        if (!instanceHost.instance && !clientState?.inInstance) {
+            mapManager.update({x: position.x + 0.5, z: position.z + 0.5}, false,
+                eye[0] + baseX + 32, eye[2] + baseZ + 32);
+        }
         const squareReady = instanceHost.instance
             ? instanceHost.instance.applied > 0
             : mapManager.isSquareDrawnAt(position.x, position.z);
@@ -998,7 +1003,6 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         const {cullTile, renderDistance, lodDistance} = prepareWorldFrame(renderer, gl, position);
         const {x: playerX, y: playerZ} = cullTile;
         gl.uniformMatrix4fv(cameraUniform, false, view.matrix);
-        const eye = view.ray(0, 0).eye;
         gl.uniform3fv(cameraEyeUniform, eye);
         gl.uniform1f(foliageLayerUniform, layers.get(TREE_FOLIAGE_TEXTURE) ?? -1);
         if (textureScrollsDirty) {
@@ -1261,7 +1265,6 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         sceneChanged.resolve();
         sceneChanged = Promise.withResolvers();
     }
-    if (!clientState?.inInstance) mapManager.update(position);
     return {
         get minimapView() { return renderer.minimapView; },
         getCameraAngles() { return controls.getCameraAngles(); },
@@ -1325,7 +1328,6 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             playerRenderer.update(local, players);
             if (!changed) return;
             scheduleDraw();
-            if (!instanceHost.instance) mapManager.update(next);
         },
         updateScenery(vars) {
             if (vars === sceneryVars) return;

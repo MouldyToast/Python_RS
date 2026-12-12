@@ -1,3 +1,4 @@
+import { resolveMapLoadingPadding } from "../render/RenderDistancePolicy.js";
 import { getMapIndexFromTile, getMapSquareId } from "../rs/map/MapFileIndex.js";
 
 const MAX_RESIDENT_SQUARES = 16;
@@ -37,27 +38,33 @@ export async function loadMap(request, signal) {
     }
 }
 
-function windowSquares(x, z) {
-    const mx = getMapIndexFromTile(x), mz = getMapIndexFromTile(z);
-    const candidates = [];
-    for (let dx = -1; dx <= 1; dx++) {
-        for (let dz = -1; dz <= 1; dz++) {
-            const sx = mx + dx, sz = mz + dz;
-            const distance = Math.max(Math.abs(x - (sx * 64 + 32)) - 32,
-                Math.abs(z - (sz * 64 + 32)) - 32, 0);
-            candidates.push({ mapId: getMapSquareId(sx, sz), mx: sx, mz: sz, distance, offset: Math.hypot(dx, dz) });
-        }
-    }
-    return candidates.sort((a, b) => a.distance - b.distance || a.offset - b.offset);
+function getMapDistanceSq(x, z, mx, my) {
+    const dx = Math.max(Math.abs(x - (mx * 64 + 32)) - 32, 0);
+    const dz = Math.max(Math.abs(z - (my * 64 + 32)) - 32, 0);
+    return dx * dx + dz * dz;
 }
 
 export class MapManager {
+    static SCENE_STREAM_SIZE_TILES = 104;
+    static SCENE_STREAM_HALF_TILES = MapManager.SCENE_STREAM_SIZE_TILES >> 1;
+    static SCENE_EXPANDED_STEP_TILES = 8;
+    static SCENE_REBASE_MIN_LOCAL_TILE = 16;
+    static MAX_MAP_X = 100;
+    static MAX_MAP_Y = 200;
+
+    static getSceneryPadding(renderDistance) {
+        return Math.ceil(Math.max(0, renderDistance - MapManager.SCENE_REBASE_MIN_LOCAL_TILE) /
+            MapManager.SCENE_EXPANDED_STEP_TILES);
+    }
+
     static SCENE_READY_RANGE_TILES = 25;
     worldEntityMapIds = new Set();
     static VIEW_JUMP_TILES = 8;
 
-    constructor(center, { signal, parallelism, readSquare, installSquare, releaseMesh, onDraw, hasTerrain = () => true, getLocRevision = () => 0,
+    constructor(center, { clientState, client = {}, signal, parallelism, readSquare, installSquare, releaseMesh, onDraw, hasTerrain = () => true, getLocRevision = () => 0,
         canReuseMap = () => true, needsBorderUpdate = () => false }) {
+        this.clientState = clientState;
+        this.client = client;
         this.signal = signal;
         this.parallelism = parallelism;
         this.readSquare = readSquare;
@@ -342,13 +349,51 @@ export class MapManager {
         this.cancelObsoleteSceneBuilds();
     }
 
-    update(next, refresh = false) {
-        const jumped = this.jumpedSinceUpdate(next.x, next.z);
-        this.viewX = next.x;
-        this.viewZ = next.z;
-        const mx = getMapIndexFromTile(next.x), mz = getMapIndexFromTile(next.z);
+    update(next, refresh = false, cameraX, cameraZ) {
+        let {x, z} = next;
+        const {baseX, baseY} = this.clientState ?? {};
+        const anchored = Number.isFinite(baseX) && Number.isFinite(baseY) && baseX >= 0 && baseY >= 0;
+        const size = MapManager.SCENE_STREAM_SIZE_TILES;
+        const centerX = baseX + MapManager.SCENE_STREAM_HALF_TILES;
+        const centerZ = baseY + MapManager.SCENE_STREAM_HALF_TILES;
+        if (anchored && (x < baseX || z < baseY || x >= baseX + size || z >= baseY + size)) {
+            x = centerX;
+            z = centerZ;
+        }
+        const distance = this.client.renderDistance ?? 25;
+        const padding = resolveMapLoadingPadding(this.client, MapManager.getSceneryPadding(distance));
+        const radius = Math.max(this.client.mapRadius ?? 1, Math.ceil((distance + 32) / 64));
+        const mx = getMapIndexFromTile(x), mz = getMapIndexFromTile(z);
         const key = `${mx},${mz}`;
-        const candidates = windowSquares(next.x, next.z).filter(square => this.hasTerrain(square.mx, square.mz));
+        const focus = anchored ? `base:${baseX},${baseY},${padding}` : `map:${key},${radius}`;
+        const gridChanged = focus !== this.gridFocus;
+        if (!refresh && !gridChanged && this.windowKey && x === this.viewX && z === this.viewZ) return;
+        const jumped = this.jumpedSinceUpdate(x, z);
+        this.viewX = x;
+        this.viewZ = z;
+        if (gridChanged || refresh) {
+            const expanded = padding * MapManager.SCENE_EXPANDED_STEP_TILES;
+            const minX = anchored ? Math.floor((baseX - expanded) / 64) : mx - radius;
+            const maxX = anchored ? Math.floor((baseX + size - 1 + expanded) / 64) : mx + radius;
+            const minY = anchored ? Math.floor((baseY - expanded) / 64) : mz - radius;
+            const maxY = anchored ? Math.floor((baseY + size - 1 + expanded) / 64) : mz + radius;
+            const grid = [];
+            for (let i = Math.max(0, minX); i <= maxX && i < MapManager.MAX_MAP_X; i++) {
+                for (let j = Math.max(0, minY); j <= maxY && j < MapManager.MAX_MAP_Y; j++) {
+                    if (!this.hasTerrain(i, j)) continue;
+                    grid.push({mx: i, mz: j, mapId: getMapSquareId(i, j),
+                        distance: getMapDistanceSq(cameraX ?? x, cameraZ ?? z, i, j)});
+                }
+            }
+            grid.sort((a, b) => a.distance - b.distance);
+            const priority = anchored ? getMapSquareId(Math.floor(centerX / 64), Math.floor(centerZ / 64))
+                : getMapSquareId(mx, mz);
+            const index = grid.findIndex(square => square.mapId === priority);
+            if (index > 0) [grid[0], grid[index]] = [grid[index], grid[0]];
+            this.gridFocus = focus;
+            this.gridMapIds = grid;
+        }
+        const candidates = this.gridMapIds;
         const foreground = [];
         const background = [];
         for (const square of candidates) {
@@ -356,7 +401,8 @@ export class MapManager {
             group.push(square);
         }
         const foregroundKey = foreground.map(square => square.mapId).sort((a, b) => a - b).join(",");
-        if (!refresh && key === this.windowKey && foregroundKey === this.foregroundKey) {
+        if (!refresh && !gridChanged && this.windowKey && foregroundKey === this.foregroundKey) {
+            this.windowKey = key;
             if (jumped && this.gridTransitionPending) this.viewJumped = true;
             return;
         }

@@ -94,6 +94,7 @@ async function loadGroup(index, id) {
 const DEFAULT_RENDER_DISTANCE = 25;
 
 export class OsrsClient {
+    expandedMapLoading = 0;
     renderDistance = DEFAULT_RENDER_DISTANCE;
     lodDistance = DEFAULT_RENDER_DISTANCE - 2;
     constructor(npcEcs = new NpcEcs(), {

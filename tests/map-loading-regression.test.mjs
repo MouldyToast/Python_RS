@@ -1,3 +1,4 @@
+import { handleInboundSync } from "../web/network/serverConnection/handlers/inboundSync.js";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { isMapWithinRenderDistance } from "../web/render/render/draw2.js";
@@ -388,5 +389,50 @@ test("newly visible borders refresh after resident squares are published", async
     finish.resolve();
     while (manager.preparingWindow) await new Promise(resolve => setImmediate(resolve));
     assert.equal(manager.terrain.get("50,50").borderRevisions[0], 0);
+    manager.dispose();
+});
+
+test("scene base keeps the grid on a round trip and moves it on a server rebuild", async () => {
+    const clientState = {};
+    handleInboundSync({type: "login_ok", buildBase: [3216, 3168]}, clientState);
+    const reads = [], installs = [];
+    const manager = new MapManager(undefined, {
+        clientState, signal: new AbortController().signal, parallelism: 2,
+        async readSquare(x, z) {
+            reads.push([x, z]);
+            return {square: [x, z]};
+        },
+        async installSquare(key) {
+            installs.push(key);
+            manager.setMesh(key, {key, bytes: 1024});
+        },
+        releaseMesh() {}, onDraw() {},
+    });
+    async function move(x) {
+        manager.update({x, z: 3220.5}, false, 3240, 3220);
+        while (manager.preparingWindow) await new Promise(resolve => setImmediate(resolve));
+        assert.ok(manager.isSceneReady());
+    }
+    await move(3263.5);
+    assert.deepEqual(reads[0], [51, 50]);
+    assert.ok(manager.gridMapIdSet.has("52,50"));
+    assert.equal(manager.gridMapIdSet.has("49,50"), false);
+    const revision = manager.gridRevision;
+    await move(3264.5);
+    await move(3263.5);
+    assert.equal(manager.gridRevision, revision);
+    assert.equal(reads.length, 9);
+    assert.equal(installs.length, 9);
+    handleInboundSync({type: "tick", buildBase: [3208, 3168]}, clientState);
+    await move(3263.5);
+    assert.ok(manager.gridMapIdSet.has("49,50"));
+    assert.equal(manager.gridMapIdSet.has("52,50"), false);
+    assert.equal(reads.length, 12);
+    handleInboundSync({type: "tick", buildBase: [4000, 3168]}, clientState);
+    await move(3263.5);
+    assert.deepEqual([manager.viewX, manager.viewZ], [4052, 3220]);
+    handleInboundSync({type: "tick", buildBase: null}, clientState);
+    await move(3263.5);
+    assert.equal(manager.viewX, 3263.5);
     manager.dispose();
 });

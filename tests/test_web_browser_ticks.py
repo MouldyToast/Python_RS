@@ -266,6 +266,8 @@ assert.ok(Math.abs(shot.currentY - (3220.5 * 128 + 128)) < .01, 'the shot follow
                 (ServerProt.LOGOUT[0], b""),
             ]))
         await relay_ticks(socket, native)
+        self.assertEqual([json.loads(call.args[0])["buildBase"] for call in socket.send.await_args_list],
+                         [[3168, 3168], [3168, 3168]])
         first, second = [json.loads(call.args[0])["serverPackets"] for call in socket.send.await_args_list]
         self.assertEqual(first, [dict(bytes="AA==", large=False, level=2, localTileX=3222, localTileY=3218),
                                  dict(bytes="AA==", large=False, level=1, localTileX=0, localTileY=0, worldViewId=5)])

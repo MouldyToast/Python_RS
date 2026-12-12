@@ -1,3 +1,4 @@
+import { handleInboundSync } from "../network/serverConnection/handlers/inboundSync.js";
 import { RenderDataWorkerPool } from "./worker/RenderDataWorkerPool.js";
 import { sendCloseModal } from "../network/serverConnection/outgoing/widgets.js";
 import { OsrsClient, RESIZABLE_GAMEFRAME_GROUP_ID, WELCOME_SCREEN_GROUP_ID } from "./OsrsClient.js";
@@ -283,6 +284,7 @@ function handleGameMessage(message, remember) {
             break;
         case "login_ok":
             osrsClient.resetSession();
+            handleInboundSync(message, osrsClient.clientState);
             osrsClient.localPlayerName = message.username;
             osrsClient.stateMachine.transition(GameState.LOADING_GAME);
             osrsClient.npcEcs.hasNpcModel = startupAssets?.hasNpcModel;
@@ -298,6 +300,7 @@ function handleGameMessage(message, remember) {
             if (hasLoginMapSquare(currentPosition, osrsClient.mapFileIndex)) void showPosition(currentPosition);
             break;
         case "tick": {
+            handleInboundSync(message, osrsClient.clientState);
             const receivedAt = performance.now();
             if (message.position) currentPosition = stampForcedMovement(message.position, receivedAt);
             if (message.players) {
