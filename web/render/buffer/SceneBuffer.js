@@ -246,7 +246,7 @@ export class SceneBuffer {
         return {...command, bounds};
     }
 
-    addModelGroup({chunk, models, heightRange}, geometry, base, lod) {
+    addModelGroup({chunk, models, heightRange, roofTile, planeCullLevel}, geometry, base, lod) {
         const spans = models.map(model => model.range);
         const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
         for (const span of spans) {
@@ -264,6 +264,7 @@ export class SceneBuffer {
         // Expanded placements are already in square space, including contoured vertices.
         const margin = 0.05;
         const range = {chunk, spans, bounds: {min: min.map(value => value - margin), max: max.map(value => value + margin)}};
+        if (roofTile) Object.assign(range, {roofTile, planeCullLevel});
         if (heightRange || models.some(model => model.prepacked)) {
             range.native = this.addSceneryDrawCommand(models, geometry, base, lod, !!heightRange);
         }
@@ -365,7 +366,7 @@ export class SceneBuffer {
         return offset;
     }
 
-    *addTerrainSteps(scene, level, layers, height, vertices, cornerSamplers) {
+    *addTerrainSteps(scene, level, layers, height, vertices, cornerSamplers, roofCutawayGeometry) {
         const { locations } = scene.planes[level];
         const bridgeFlags = scene.planes[1]?.renderFlags;
         const gapVertices = [];
@@ -507,10 +508,19 @@ export class SceneBuffer {
                         : undefined;
                     addHdTerrainGapTile(gapVertices, x, z, tileHeights, gaps, shadeAt);
                 }
-                emit(ranges, start, vertices.length, chunk, mapLevel);
                 if (vertices.length > start) {
                     tileStarts[64] = vertices.length / 9;
-                    ranges.at(-1).tileStarts = tileStarts;
+                    if (roofCutawayGeometry && level > 0) {
+                        for (let i = 0; i < 64; i++) {
+                            if (tileStarts[i] === tileStarts[i + 1]) continue;
+                            emit(ranges, tileStarts[i] * 9, tileStarts[i + 1] * 9, chunk, mapLevel);
+                            const x = cx + (i >> 3), z = cz + (i & 7);
+                            Object.assign(ranges.at(-1), {roofTile: [x, z], planeCullLevel: level});
+                        }
+                    } else {
+                        emit(ranges, start, vertices.length, chunk, mapLevel);
+                        ranges.at(-1).tileStarts = tileStarts;
+                    }
                 }
                 emit(gapRanges, gapStart, gapVertices.length, chunk, mapLevel);
             }
@@ -654,7 +664,12 @@ export function indexTerrain(mesh, scene) {
         }
     }
     mesh.drawRangesLod = [];
+    const roofTerrainPlanes = mesh.roofLocPlanes && new Uint8Array(4096);
     for (const range of mesh.drawRanges ?? []) {
+        if (roofTerrainPlanes && range.roofTile) {
+            const [x, z] = range.roofTile;
+            roofTerrainPlanes[z * 64 + x] |= 1 << range.planeCullLevel;
+        }
         const plane = scene?.planes[range.batchKey];
         const start = far.length;
         if (range.tileStarts && plane?.floorIds) {
@@ -665,6 +680,7 @@ export function indexTerrain(mesh, scene) {
             ...range, offset: (indices.length + start) * 4, elements: far.length - start,
         });
     }
+    if (roofTerrainPlanes) mesh.roofTerrainPlanes = roofTerrainPlanes;
     mesh.indices = far.length ? new Uint32Array(indices.length + far.length) : indices;
     if (far.length) {
         mesh.indices.set(indices);

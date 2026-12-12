@@ -113,6 +113,8 @@ export class WebGLMapSquare {
         this.floor = data.floor;
         this.drawRanges = data.drawRanges;
         this.drawRangesLod = data.drawRangesLod;
+        this.roofTerrainPlanes = data.roofTerrainPlanes;
+        this.roofLocPlanes = data.roofLocPlanes;
         this.bounds = data.bounds;
         this.terrainEnd = data.terrainEnd;
         this.indexCount = data.indices?.length ?? 0;
@@ -126,7 +128,7 @@ export class WebGLMapSquare {
         this.terrainScrollBounds = data.terrainScrollBounds;
         this.locBounds = data.bounds;
         const expanded = expandedScenery(data);
-        this.locBytes = expanded?.byteLength ?? 0;
+        this.locBytes = (expanded?.byteLength ?? 0) + (this.roofLocPlanes?.byteLength ?? 0);
         this.translucentLocations = data.translucentLocations;
         this.locScrollBounds = data.scrollBounds;
         this.sceneryAnimations = [];
@@ -144,7 +146,7 @@ export class WebGLMapSquare {
             this.nativeScenery = this.createSceneryGeometry(data.nativeScenery, prepared);
             this.locBytes += this.nativeScenery?.bytes ?? 0;
             if (data.doors) this.doors = this.createDoorGeometry(data.doors, prepared);
-            this.terrainBytes = data.terrainVertices?.byteLength ?? 0;
+            this.terrainBytes = (data.terrainVertices?.byteLength ?? 0) + (this.roofTerrainPlanes?.byteLength ?? 0);
             if (this.indexCount) {
                 this.terrainBuffer = takePreparedBuffer(prepared, data.terrainVertices) ?? host.createBuffer(data.terrainVertices, true);
                 this.indexBuffer = host.createIndexBuffer(this.terrainBuffer, data.indices);
@@ -213,7 +215,7 @@ export class WebGLMapSquare {
         try {
             const nativeScenery = this.createSceneryGeometry(data, prepared);
             return {...ranges, buffer, nativeScenery, opaqueRanges: [[0, doors.opaqueEnd]],
-                bytes: (expanded?.byteLength ?? 0) + (nativeScenery?.bytes ?? 0)};
+                bytes: (expanded?.byteLength ?? 0) + (nativeScenery?.bytes ?? 0) + (doors.roofLocPlanes?.byteLength ?? 0)};
         } catch (error) {
             if (buffer) this.host.releaseBuffer(buffer);
             throw error;
@@ -278,7 +280,8 @@ export class WebGLMapSquare {
         const previousBuffer = this.buffer;
         const tileBytes = this.tileBytes;
         this.buffer = buffer;
-        const locBytes = (expanded?.byteLength ?? 0) + (nativeScenery?.bytes ?? 0);
+        this.roofLocPlanes = data.roofLocPlanes;
+        const locBytes = (expanded?.byteLength ?? 0) + (nativeScenery?.bytes ?? 0) + (this.roofLocPlanes?.byteLength ?? 0);
         delta += locBytes - this.locBytes;
         this.locBytes = locBytes;
         this.deleteSceneryGeometry(this.nativeScenery);
@@ -314,6 +317,17 @@ export class WebGLMapSquare {
 
     getLocalTileSpan() {
         return 64;
+    }
+
+    getRoofColumnGeometry(tileX, tileZ) {
+        const span = this.getLocalTileSpan();
+        if (tileX < 0 || tileZ < 0 || tileX >= span || tileZ >= span) return {surfacePlanes: 0, attachmentPlanes: 0};
+        const tile = tileZ * span + tileX;
+        const locPlanes = (this.roofLocPlanes?.[tile] ?? 0) | (this.doors?.roofLocPlanes?.[tile] ?? 0);
+        return {
+            surfacePlanes: (this.roofTerrainPlanes?.[tile] ?? 0) | (locPlanes & 15),
+            attachmentPlanes: locPlanes >> 4,
+        };
     }
 
     getTileRenderFlag(level, tileX, tileY) {

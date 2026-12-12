@@ -6,16 +6,16 @@ const CACHE_FORMAT = 7;
 const MAX_BYTES = 256 * 1024 * 1024;
 const encoder = new TextEncoder();
 
-export async function terrainCacheKey({ scene, level, layers, heights, scrollingLayers, source, minimizeDrawCalls }) {
+export async function terrainCacheKey({ scene, level, layers, heights, scrollingLayers, source, minimizeDrawCalls, roofCutawayGeometry }) {
     const textureLayers = [...layers].sort(([a], [b]) => a - b);
     const scrolling = [...scrollingLayers].sort((a, b) => a - b);
     if (source) {
         // Cache-backed source squares make their meshes and height borders reproducible.
         return `terrain:${JSON.stringify([TERRAIN_FORMAT, source.squares, level,
-            scene.smoothTerrain, source.variantKey, textureLayers, scrolling, !!minimizeDrawCalls])}`;
+            scene.smoothTerrain, source.variantKey, textureLayers, scrolling, !!minimizeDrawCalls, ...(roofCutawayGeometry ? ["roofCutawayGeometry"] : [])])}`;
     }
     const input = JSON.stringify([TERRAIN_FORMAT, scene, level, textureLayers,
-        [...heights].sort(([a], [b]) => a.localeCompare(b)), scrolling, !!minimizeDrawCalls]);
+        [...heights].sort(([a], [b]) => a.localeCompare(b)), scrolling, !!minimizeDrawCalls, ...(roofCutawayGeometry ? ["roofCutawayGeometry"] : [])]);
     const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(input)));
     return Array.from(hash, byte => byte.toString(16).padStart(2, "0")).join("");
 }
@@ -73,7 +73,7 @@ export function createMapSquareCache(storage = globalThis.indexedDB, maxBytes = 
         async put(key, mesh, chunks) {
             const db = await open();
             if (!db) return;
-            const { geometry, terrainVertices, floor, indices, heightMapTextureData, doors, nativeScenery,
+            const { geometry, terrainVertices, floor, indices, heightMapTextureData, doors, nativeScenery, roofLocPlanes, roofTerrainPlanes,
                 tileRenderFlags, bridgeSurfaceFlags, tilePresenceByLevel, tileLocOffsetsByLevel,
                 tileLocIdsByLevel, tileLocTypeRotByLevel, sceneryTracks, minimapBlobs, ...metadata } = mesh;
             const tileBytes = [tileRenderFlags, bridgeSurfaceFlags, tilePresenceByLevel, tileLocOffsetsByLevel,
@@ -97,8 +97,9 @@ export function createMapSquareCache(storage = globalThis.indexedDB, maxBytes = 
             }
             const sceneryBytes = [nativeScenery, doors?.nativeScenery].reduce((total, data) => total +
                 (data ? data.vertices.byteLength + data.indices.byteLength + data.modelTextureData.byteLength : 0), 0);
-            const doorBytes = doors ? doors.geometry.byteLength : 0;
-            const bytes = sceneryBytes + chunkBytes + tileBytes + trackBytes + minimapBytes + doorBytes + (geometry?.byteLength ?? 0) + (terrainVertices?.byteLength ?? 0) +
+            const doorBytes = doors ? doors.geometry.byteLength + (doors.roofLocPlanes?.byteLength ?? 0) : 0;
+            const roofBytes = (roofLocPlanes?.byteLength ?? 0) + (roofTerrainPlanes?.byteLength ?? 0);
+            const bytes = sceneryBytes + roofBytes + chunkBytes + tileBytes + trackBytes + minimapBytes + doorBytes + (geometry?.byteLength ?? 0) + (terrainVertices?.byteLength ?? 0) +
                 (floor?.byteLength ?? 0) + (indices?.byteLength ?? 0) +
                 (heightMapTextureData?.byteLength ?? 0) + encoder.encode(JSON.stringify({...metadata, sceneryTracks: tracks})).byteLength;
             if (bytes > maxBytes) return;

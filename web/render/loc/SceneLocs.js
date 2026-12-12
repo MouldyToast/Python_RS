@@ -42,3 +42,17 @@ export function isLowDetail(plane, x, z, type, shape) {
     return !!(type.interactive && (shape === 10 || shape === 11 || decoration) &&
         (plane.renderFlags?.[tile] & 4));
 }
+
+// TSPS plants roof geometry in the low nibble and attaches walls, decorations
+// and other locs to the high nibble of each covered world tile.
+export function markRoofGeometry(roofLocPlanes, sceneModel, shape, width = 1, length = 1) {
+    const {planeCullLevel, roofTile} = sceneModel;
+    if (!roofLocPlanes || !roofTile || planeCullLevel <= 0) return;
+    const [x, z] = roofTile;
+    const bit = 1 << (planeCullLevel + (isRoofLocModelType(shape) ? 0 : 4));
+    for (let tz = Math.max(z, 0); tz < Math.min(z + length, 64); tz++) {
+        for (let tx = Math.max(x, 0); tx < Math.min(x + width, 64); tx++) {
+            roofLocPlanes[tz * 64 + tx] |= bit;
+        }
+    }
+}

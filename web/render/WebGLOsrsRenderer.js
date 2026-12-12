@@ -10,6 +10,7 @@ import { Renderer } from "../game/render/Renderer.js";
 import { getCanvasResolutionScale } from "./render/quality.js";
 import { isSupported } from "./render/misc.js";
 import { loadScene } from "../scene.js";
+import { RoofCutaway } from "./RoofCutaway.js";
 import { SceneFrameHold } from "./SceneFrameHold.js";
 import { disposeFramebuffers } from "./render/init/framebuffers.js";
 
@@ -23,6 +24,8 @@ export class WebGLOsrsRenderer extends Renderer {
     locRevision = 0;
     worldEntityLocs = new Map();
     sceneFrameHold = new SceneFrameHold();
+    roofCutaway = new RoofCutaway();
+    roofCutawayGeometry = false;
 
     constructor(osrsClient) {
         super();

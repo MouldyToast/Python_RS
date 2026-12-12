@@ -389,3 +389,43 @@ test("ordinary placements share local lighting before contouring but merged norm
     loader.clearCache();
     assert.notEqual(get([0,0,0]).lighting, a.lighting);
 });
+
+test("roof masks cut one upper tile in both terrain and scenery draw lists", async () => {
+    const {RoofCutaway, roofRangeVisible} = await import("../web/render/RoofCutaway.js");
+    const {drawTerrain, filterSceneryRanges} = await import("../web/render/render/draw2.js");
+    const input = buildInput([]);
+    const {scene} = input;
+    Object.assign(input, {level:1, locUpdate:undefined, scrollingLayers:new Set(), roofCutawayGeometry:true});
+    for (const plane of scene.planes) {
+        Object.assign(plane, {colors:Array(4096).fill(null), floorTextures:{}, overlays:{}, renderFlags:{}});
+    }
+    const upper = scene.planes[1];
+    upper.colors[2 * 64 + 3] = upper.colors[3 * 64 + 3] = 0x3d2b0b;
+    upper.locations = [[1,2,3,12,0,[1]], [1,3,3,12,0,[1]], [1,4,3,0,0,[1]]];
+    const loader = new SdMapDataLoader();
+    const mesh = loader.buildGeometry(input);
+    assert.equal(mesh.roofTerrainPlanes[3 * 64 + 2], 2);
+    assert.equal(mesh.roofLocPlanes[3 * 64 + 2], 4, "a first-floor roof has cull plane 2");
+    assert.equal(mesh.roofLocPlanes[3 * 64 + 4], 32, "walls use attachment bits");
+    assert.deepEqual(mesh.sceneryDrawRanges.full.map(r => r.roofTile), [[2,3],[3,3],[4,3]]);
+    const map = {...mesh, x:3200, z:3200, opaqueRanges:[[0,mesh.opaqueEnd]]};
+    const cutaway = new RoofCutaway();
+    const manager = {getMapForWorldTile: () => map};
+    cutaway.update(manager, [{x:3202,y:3203,plane:1},{x:3202,y:3203,plane:0}]);
+    const roofMask = cutaway.getMask(map);
+    assert.equal(roofMask.planes[3 * 64 + 2], 1);
+    assert.equal(roofRangeVisible({roofTile:[2,3]}, 0, 3, roofMask), true);
+    assert.equal(roofRangeVisible({roofTile:[3,3]}, 2, 1, roofMask), false);
+    const point = {x:3202,y:3203};
+    const gl = {drawElements(_a,_b,_c,offset) { this.drawn.push(offset); }, drawn:[]};
+    drawTerrain(gl, map, point, 25, () => true, 23, 3, roofMask);
+    assert.deepEqual(gl.drawn, [mesh.drawRanges[1].offset]);
+    const culling = {map, point, lodDistance:23, roofPlaneLimit:3, roofMask};
+    const visible = () => true;
+    assert.deepEqual(filterSceneryRanges(map, visible, undefined, undefined, culling), [[54,81]]);
+    cutaway.update(manager, [{x:3202,y:3203,plane:0}]);
+    assert.equal(cutaway.revision, 1, "the same mask keeps its revision");
+    cutaway.update(manager, undefined);
+    assert.equal(cutaway.revision, 2);
+    assert.equal(cutaway.getMask(map), undefined);
+});

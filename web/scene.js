@@ -35,6 +35,8 @@ import {
     actorHeading, actorPosition, animationTrack, movePlayer, updateInteractionRotation,
 } from "./scene_actor.js";
 import { createNpcPoseCache } from "./render/npc/AsyncNpcPoseCache.js";
+import { computeFrameRoofPlaneLimit } from "./render/render/camera/roof.js";
+import { roofRangeVisible } from "./render/RoofCutaway.js";
 import { resolveScenery, squareHeight } from "./scene_geometry.js";
 import { cancelPendingMapUploads, queueStreamMapData } from "./render/render/streaming.js";
 import { mapNeighbors, needsBorderUpdate, queueLoadMap, readSquare } from "./render/render/streaming2.js";
@@ -351,7 +353,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             .map(loc => [`${loc.x},${loc.y},${loc.level},${loc.shape},${loc.rotation}`, loc]));
         return {key, scene, level, plane, neighbors, edge, variantKey, locAnimationOverrides, minimapVars: sceneryVars,
             borderScenery, layers, assignMaterial, textureIdIndexMap, textureSize, smoothTerrain,
-            minimizeDrawCalls: !drawBackend.supportsMultiDraw};
+            minimizeDrawCalls: !drawBackend.supportsMultiDraw, roofCutawayGeometry: renderer.roofCutawayGeometry};
     }
 
     function installLocAnimations(square, tracks, data) {
@@ -991,6 +993,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         const planes = frustum.planes;
         mapManager.updateVisibleMaps(drawnSources(), drawnMeshes(), playerX, playerZ, renderDistance, !!instanceHost.instance,
             square => frustum.intersectsBox(square.bounds, square.x - baseX, square.z - baseZ));
+        const roofPlaneLimit = computeFrameRoofPlaneLimit(renderer, mapManager);
         const nextSceneryFrame = updateAnimatedLocs(renderer, now);
         checkFrameInteractions(renderer, view, baseX, baseZ, local.level);
         let animatedTextureVisible = false;
@@ -1012,9 +1015,10 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
                 renderDistance, frustum, offsetX, offsetZ);
             const select = range => moving ? range : selectSceneryRange(range, square, cullTile, lodDistance);
             const visible = range => moving || sceneryRangeVisible(range, square, cullTile, renderDistance, inFrustum);
-            const culling = {map: square, point: cullTile, lodDistance, moving};
+            const roofMask = renderer.roofCutaway.getMask(square);
+            const culling = {map: square, point: cullTile, lodDistance, moving, roofPlaneLimit, roofMask};
             for (const track of square.sceneryAnimations) {
-                if (!visible(track)) continue;
+                if (!roofRangeVisible(track, track.planeCullLevel ?? 0, roofPlaneLimit, roofMask) || !visible(track)) continue;
                 const index = track.frame;
                 const frame = track.frames[index < 0 ? track.frames.length - 1 : track.poseIndices[index]];
                 const [[first, count], [alphaFirst, alphaCount]] = frame;
@@ -1040,7 +1044,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             gl.uniform3f(offsetUniform, offsetX, 0, offsetZ);
             gl.bindVertexArray(layouts.get(square.terrainBuffer));
             if (square.indexCount) drawTerrain(gl, square, cullTile, renderDistance,
-                inFrustum, lodDistance);
+                inFrustum, lodDistance, roofPlaneLimit, roofMask);
             const drawNativeScenery = geometry => commands => {
                 const {buffer, modelInfoTexture} = geometry.nativeScenery;
                 if (commands.some(command => command.contoured)) bindActorSquare(square);

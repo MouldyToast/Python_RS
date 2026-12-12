@@ -1,3 +1,4 @@
+import { roofRangeVisible } from "../RoofCutaway.js";
 import { sceneryRangeVisible, useLodRange } from "../SceneryVisibility.js";
 
 export function resolveEffectiveRenderDistanceTiles(host) {
@@ -18,13 +19,14 @@ export function isMapWithinRenderDistance(map, tileX, tileZ, renderDistanceTiles
 }
 
 // Coalesce adjacent visible terrain ranges with the same plane and uniforms.
-export function drawTerrain(gl, square, point, distance, inFrustum, lodDistance = distance) {
+export function drawTerrain(gl, square, point, distance, inFrustum, lodDistance = distance, roofPlaneLimit = 3, roofMask) {
     let offset = 0, elements = 0, batchKey;
     for (let i = 0; i < square.drawRanges.length; i++) {
         const full = square.drawRanges[i];
         const range = square.drawRangesLod && useLodRange(full, square, point, lodDistance)
             ? square.drawRangesLod[i] : full;
-        if (!sceneryRangeVisible(range, square, point, distance, inFrustum)) continue;
+        if (!roofRangeVisible(range, range.planeCullLevel ?? 0, roofPlaneLimit, roofMask) ||
+            !sceneryRangeVisible(range, square, point, distance, inFrustum)) continue;
         if (elements && (range.batchKey !== batchKey || range.offset !== offset + elements * 4)) {
             gl.drawElements(gl.TRIANGLES, elements, gl.UNSIGNED_INT, offset);
             elements = 0;
@@ -61,7 +63,8 @@ export function filterSceneryRanges(geometry, visible, select = range => range, 
             span++;
         }
         if (span === geometry.opaqueRanges.length) break;
-        if (range.start < geometry.opaqueRanges[span][0] || (!visibility && !visible(range))) continue;
+        if (range.start < geometry.opaqueRanges[span][0] || (!visibility && !visible(range)) || !roofRangeVisible(range, range.planeCullLevel ?? 0,
+            culling?.roofPlaneLimit ?? 3, culling?.roofMask)) continue;
         const selected = select(range);
         if (selected.count) append(selected);
     }
@@ -70,14 +73,15 @@ export function filterSceneryRanges(geometry, visible, select = range => range, 
 
 // TSPS filters full and distant commands independently. A command accepted
 // here submits all of its spans, even when an individual span crosses the cutoff.
-function drawWithRoofPlaneFilter(commands, alpha, visible, batch, {map, point, lodDistance, moving}, append, drawNative) {
+function drawWithRoofPlaneFilter(commands, alpha, visible, batch, {map, point, lodDistance, moving, roofPlaneLimit = 3, roofMask}, append, drawNative) {
     function drawTier(ranges, lod) {
         const visibility = batch?.(ranges) ?? 0;
         if (visibility < 0) return;
         const nativeRanges = [];
         for (const range of ranges) {
             if (!moving && useLodRange(range, map, point, lodDistance) !== lod) continue;
-            if (!visibility && !visible(range)) continue;
+            if (!roofRangeVisible(range, range.planeCullLevel ?? 0, roofPlaneLimit, roofMask) ||
+                (!visibility && !visible(range))) continue;
             if (range.native && drawNative) nativeRanges.push(range);
             else for (const span of range.spans) append(lod && span.lod ? span.lod : span, span);
         }
@@ -105,7 +109,9 @@ export function addLocAlphaDraws(geometry, matrix, offsetX, offsetZ, draws, visi
     const visibility = batch(ranges);
     if (visibility < 0) return;
     for (const range of ranges) {
-        if (geometry.animatedAlphaStarts?.has(range.start) || (!visibility && !visible(range))) continue;
+        if (geometry.animatedAlphaStarts?.has(range.start) ||
+            !roofRangeVisible(range, range.planeCullLevel ?? 0, culling?.roofPlaneLimit ?? 3, culling?.roofMask) ||
+            (!visibility && !visible(range))) continue;
         const selected = select(range);
         if (selected.count) append(selected, range);
     }
