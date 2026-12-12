@@ -54,7 +54,7 @@ public final class BrowserScene implements DrawCallbacks {
     private final Set<Integer> invalidatedZones = new HashSet<>();
     private AlphaDraw[] alphaDraws = new AlphaDraw[128];
     private int alphaDrawCount;
-    private final int[] frameInfo = new int[14];
+    private final int[] frameInfo = new int[16];
     private final float[] view = new float[20];
     private final double[] clipPlanes = new double[16];
     private final int[] texturePixels = new int[128 * 128];
@@ -73,6 +73,8 @@ public final class BrowserScene implements DrawCallbacks {
     private float cameraY;
     private float cameraZ;
     private boolean hasView;
+    private boolean zoneBuildDeferred;
+    private boolean hasStaticDraws;
     private TextureProvider textureProvider;
     private double textureBrightness;
     private final boolean[] textureUploaded = new boolean[TEXTURE_LIMIT];
@@ -286,17 +288,17 @@ public final class BrowserScene implements DrawCallbacks {
     private Zone zoneAt(int x, int z) {
         int id = zoneId(x, z);
         Zone zone = zones.get(id);
-        if (zone != null || zoneBudget == 0) return zone;
+        if (zone != null) return zone;
         if (x < 0 || z < 0 || (x + 1) * 8 > scene.getExtendedTiles()[0].length
             || (z + 1) * 8 > scene.getExtendedTiles()[0][0].length) return null;
 
         long started = System.nanoTime();
-        if (zoneWorkStart == 0) {
-            zoneWorkStart = started;
-        } else if (started - zoneWorkStart >= ZONE_BUILD_BUDGET_NS) {
+        if (zoneBudget == 0 || (zoneWorkStart != 0 && started - zoneWorkStart >= ZONE_BUILD_BUDGET_NS)) {
             zoneBudget = 0;
+            zoneBuildDeferred = true;
             return null;
         }
+        if (zoneWorkStart == 0) zoneWorkStart = started;
         zoneBudget--;
         zone = new Zone();
         uploader.zoneSize(scene, zone, x, z);
@@ -518,7 +520,10 @@ public final class BrowserScene implements DrawCallbacks {
     }
 
     private void zoneCommand(int id, boolean alpha, int x, int z, int start, int end) {
-        if (end > start) command(id, alpha, x, z, start / ZONE_WORDS, (end - start) / ZONE_WORDS);
+        if (end > start) {
+            hasStaticDraws = true;
+            command(id, alpha, x, z, start / ZONE_WORDS, (end - start) / ZONE_WORDS);
+        }
     }
 
     private void command(int id, boolean alpha, int x, int z, int start, int count) {
@@ -607,6 +612,8 @@ public final class BrowserScene implements DrawCallbacks {
             frameInfo[11] = client.getGameCycle() & 127;
             frameInfo[12] = hasView ? 1 : 0;
             frameInfo[13] = DRAW_DISTANCE;
+            frameInfo[14] = client.getGameState() == GameState.LOADING ? 1 : 0;
+            frameInfo[15] = zoneBuildDeferred && !hasStaticDraws ? 1 : 0;
             boolean shown = timings == null
                 ? present(frameInfo, view, commands.array(), commands.position(),
                     models.array(), models.position(), buffer.getPixels())
@@ -622,6 +629,8 @@ public final class BrowserScene implements DrawCallbacks {
             }
         } finally {
             hasView = false;
+            hasStaticDraws = false;
+            zoneBuildDeferred = false;
             commands.clear();
             models.clear();
             alphaDrawCount = 0;

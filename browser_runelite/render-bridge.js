@@ -3,9 +3,13 @@ export function createRenderBridge(backend, status, recordAssetFrame) {
     const prefix = "Java_net_runelite_client_plugins_gpu_BrowserScene_";
     let failure;
     let scene;
+    let lastWorldFrame;
+    let lastWorldScene;
+    let holdingWorld = false;
     let webglZoneUploadMs = 0;
     let webglTextureUploadMs = 0;
-    const stats = { frames: 0, worldFrames: 0, zones: 0, zonesReused: 0, textures: 0, modelBytes: 0, uiBytes: 0 };
+    const stats = { frames: 0, worldFrames: 0, zones: 0, zonesReused: 0, textures: 0, modelBytes: 0, uiBytes: 0,
+        heldWorldFrames: 0, lastSceneGapMs: null };
 
     function fail(error) {
         if (failure) return;
@@ -40,8 +44,16 @@ export function createRenderBridge(backend, status, recordAssetFrame) {
     async function present(_lib, info, view, commands, commandWords, models, modelWords, pixels, timings) {
         return run(() => {
             const [sceneId, width, height, x, y, viewportX, viewportY, viewportWidth, viewportHeight,
-                sky, overlay, tick, hasView, drawDistance] = info;
+                sky, overlay, tick, hasView, drawDistance, loading, waitingForZones] = info;
             selectScene(sceneId);
+            const incomplete = hasView ? waitingForZones && sceneId !== lastWorldScene : loading;
+            if (incomplete && lastWorldFrame !== undefined) {
+                // Leaving the canvas untouched keeps the last composited image on screen.
+                holdingWorld = true;
+                stats.heldWorldFrames++;
+                stats.modelBytes = stats.uiBytes = 0;
+                return;
+            }
             const profileFrame = timings && recordAssetFrame && hasView;
             const started = profileFrame ? performance.now() : 0;
             const webglModelUploadMs = backend.draw({
@@ -56,13 +68,20 @@ export function createRenderBridge(backend, status, recordAssetFrame) {
                 models: models.subarray(0, modelWords),
                 ui: pixels.subarray(0, width * height),
             });
+            const now = hasView ? performance.now() : undefined;
+            if (hasView && lastWorldFrame !== undefined && (holdingWorld || sceneId !== lastWorldScene)) {
+                stats.lastSceneGapMs = now - lastWorldFrame;
+            }
+            lastWorldFrame = now;
+            lastWorldScene = hasView ? sceneId : undefined;
+            holdingWorld = false;
             if (profileFrame) {
-                const webglSubmitMs = performance.now() - started;
+                const webglSubmitMs = now - started;
                 const [sceneToPresentMs, zonePackingMs, modelPackingMs, textureLoadMs, alphaCommandsMs,
                     zonesPacked, modelsPacked, textureAttempts, textureMisses, modelCullingMs = 0, modelsCulled = 0,
                     sceneryModelMs = 0, npcModelMs = 0, sceneryModels = 0, npcModels = 0] = timings;
                 recordAssetFrame({
-                    atMs: performance.now(), sceneId, sceneToPresentMs, zonePackingMs, modelPackingMs,
+                    atMs: now, sceneId, sceneToPresentMs, zonePackingMs, modelPackingMs,
                     textureLoadMs, alphaCommandsMs, zonesPacked, modelsPacked, textureAttempts, textureMisses,
                     modelCullingMs, modelsCulled, webglModelUploadMs,
                     sceneryModelMs, npcModelMs, sceneryModels, npcModels,

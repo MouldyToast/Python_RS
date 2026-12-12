@@ -104,6 +104,9 @@ WebGL2 checks each static zone's vertex bounds against the four camera edges bef
 
 While a player approaches a normal region boundary, the server prepares nearby collision data on a worker. The game loop applies the prepared data when the region changes. A distant teleport or crossing that arrives before its data is ready can still load collision synchronously.
 
+The renderer keeps the last displayed world frame while RuneLite is loading and while a new scene is waiting for its first terrain or scenery draws. `runeLiteRenderer.report()` includes `heldWorldFrames` and `lastSceneGapMs`, the elapsed time between the last world frame and the first frame after a scene transition.
+With `profile=1`, `runeLiteProfile.report().regionLoads` also measures the time RuneLite spends in its loading state during an in-game crossing.
+
 To compare interface uploads, use `?renderer=webgl2&profile=1` for full uploads and `?renderer=webgl2&profile=1&uiUploads=partial` for the experimental mode. Use the same viewport, camera and route in both runs. The partial mode uploads fewer pixels when changes are local and uses full uploads when the interface changes broadly. The renderer report includes `uiUploadMode`, `uiUploadBytes` for the latest frame, and `totalUiUploadBytes` since launch. Compare the byte totals over equal numbers of frames and use `runeLiteProfile.report()` for frame timing.
 
 The partial mode uses a small Wasm SIMD comparison module. Its source is `ui-diff.wat`. Regenerate it with `wat2wasm browser_runelite/ui-diff.wat -o browser_runelite/ui-diff.wasm`. Browsers without Wasm SIMD use full uploads.

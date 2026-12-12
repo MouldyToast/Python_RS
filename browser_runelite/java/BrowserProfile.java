@@ -6,7 +6,9 @@ import net.runelite.api.Client;
 import net.runelite.api.GameState;
 import net.runelite.api.Player;
 import net.runelite.api.coords.LocalPoint;
+import net.runelite.api.events.GameStateChanged;
 import net.runelite.client.RuneLite;
+import net.runelite.client.eventbus.EventBus;
 import net.runelite.client.ui.DrawManager;
 
 final class BrowserProfile implements Runnable {
@@ -14,6 +16,8 @@ final class BrowserProfile implements Runnable {
 
     private final Client client;
     private final List<Double> frameTimes = new ArrayList<>();
+    private GameState lastGameState;
+    private long regionLoadStart;
     private GameState previousState;
     private long lastFrame;
     private long windowStart;
@@ -22,14 +26,30 @@ final class BrowserProfile implements Runnable {
 
     private BrowserProfile(Client client) {
         this.client = client;
+        lastGameState = client.getGameState();
     }
 
     static void start() {
         Injector injector = RuneLite.getInjector();
         if (injector != null) {
-            injector.getInstance(DrawManager.class).registerEveryFrameListener(
-                new BrowserProfile(injector.getInstance(Client.class)));
+            BrowserProfile profile = new BrowserProfile(injector.getInstance(Client.class));
+            injector.getInstance(DrawManager.class).registerEveryFrameListener(profile);
+            injector.getInstance(EventBus.class).register(GameStateChanged.class, profile::onGameState, 0);
         }
+    }
+
+    private void onGameState(GameStateChanged event) {
+        GameState state = event.getGameState();
+        if (state == GameState.LOADING && lastGameState == GameState.LOGGED_IN) {
+            regionLoadStart = System.nanoTime();
+        } else if (state != GameState.LOADING && regionLoadStart != 0) {
+            long started = regionLoadStart;
+            regionLoadStart = 0;
+            if (state == GameState.LOGGED_IN) {
+                regionLoad((System.nanoTime() - started) / 1_000_000.0);
+            }
+        }
+        lastGameState = state;
     }
 
     static native void mark(String name);
@@ -39,6 +59,8 @@ final class BrowserProfile implements Runnable {
         int viewportWidth, int viewportHeight, int yaw, int pitch);
 
     private static native void mouseToMovement(double elapsedMs);
+
+    private static native void regionLoad(double elapsedMs);
 
     @Override
     public void run() {

@@ -2,6 +2,7 @@ export function createProfile() {
     const frameWindows = [];
     const assetFrames = [];
     const mouseToMovementMs = [];
+    const regionLoads = [];
     const milestones = [];
     let loginDrawMs;
     let assetCursor = 0;
@@ -75,6 +76,7 @@ export function createProfile() {
                 assetFrames: assets.map(entry => ({ ...entry })),
                 assetSummary: summarizeAssets(assets),
                 mouseToMovementMs: [...mouseToMovementMs],
+                regionLoads: regionLoads.map(entry => ({ ...entry })),
                 loginDrawToWorldDrawMs: performance
                     .getEntriesByName("RuneLite: login draw to world draw", "measure")
                     .map(entry => entry.duration),
@@ -100,6 +102,9 @@ export function createProfile() {
             },
             async Java_BrowserProfile_mouseToMovement(_lib, elapsedMs) {
                 record(mouseToMovementMs, elapsedMs);
+            },
+            async Java_BrowserProfile_regionLoad(_lib, elapsedMs) {
+                record(regionLoads, { atMs: performance.now(), elapsedMs });
             },
         },
     };
