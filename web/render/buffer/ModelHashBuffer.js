@@ -56,10 +56,12 @@ export function getMeshSignature(buffer, mesh) {
 }
 
 // Positions and final lighting can change when adjacent placements contribute normals.
-export function getModelSignature(buffer, part) {
+export function getModelSignature(buffer, part, origin) {
     const {points, restPoints, mirrored, contouredY, hidden, lights} = part;
     const vertexLights = new Int32Array(lights.counts.length);
     for (let vertex = 0; vertex < vertexLights.length; vertex++) vertexLights[vertex] = lights.vertexLight(vertex);
-    return buffer.hash([points, restPoints === points ? null : restPoints, contouredY,
+    // Keep the signature independent of which placement appears first.
+    const local = origin ? points.map((v, i) => v - origin[i % 3]) : points;
+    return buffer.hash([local, restPoints === points ? null : restPoints, contouredY,
         lights.faceLights, vertexLights, hidden && [...hidden], [Number(mirrored)]]);
 }

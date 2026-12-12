@@ -244,3 +244,18 @@ test("stored chunk views share the full upload and survive a restored square's f
     assert.equal(pack.mock.callCount(), 1);
     assert.deepEqual(updated, expected);
 });
+
+test("rigid model signatures are shared across chunks while placement height remains local", t => {
+    const loader = new SdMapDataLoader();
+    const hash = t.mock.method(loader.modelHashBuf, "hash");
+    const pack = t.mock.method(SceneBuffer, "toFragment");
+    const input = buildInput([[1,1,1], [1,9,1], [1,17,1]]);
+    assertGeometry(input, loader.buildGeometry(input));
+    assert.equal(hash.mock.callCount(), 2, "one mesh signature and one lit model signature");
+    const heights = input.scene.planes[0].heights;
+    heights[1 * 64 + 1] = 128;
+    input.heights.set("50,50", {planes: input.scene.planes});
+    const updated = loader.buildGeometry(input);
+    assert.deepEqual(updated.geometry, new SdMapDataLoader().buildGeometry(input).geometry);
+    assert.equal(pack.mock.callCount(), 3 + 1 + 3);
+});

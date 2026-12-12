@@ -455,6 +455,16 @@ export function applySquareLocs(scene, locs) {
         textureScrolls: {...scene.textureScrolls, ...locs.textureScrolls}};
 }
 
+// A rigid model has the same local vertices and lighting at each placement.
+// Merged normals, contouring and animation can change individual vertices.
+function rigidModelKey(model) {
+    const part = model.parts[0];
+    if (model.animated || model.parts.length !== 1 || part.normals || part.contouredY ||
+        part.mesh !== part.restMesh) return;
+    const [id, , , shape, angle, ids] = model.placement;
+    return `${id}:${ids[0]}:${shape}:${angle}`;
+}
+
 // The WebGL upload stores expanded vertices. Reuse the first packed model's
 // face data while preserving placement order and independent visibility ranges.
 function appendTranslated(target, source, start, count, dx, dy, dz) {
@@ -469,16 +479,12 @@ export function* addSceneModels(sceneModels, addSceneModel, output, chunkLocal =
     let localIndex = 0;
     for (const model of sceneModels) {
         const index = chunkLocal ? localIndex++ : model.index;
-        const part = model.parts[0];
-        // Merged normals, contouring and animation can change individual vertices.
-        if (model.animated || model.parts.length !== 1 || part.normals || part.contouredY ||
-            part.mesh !== part.restMesh) {
+        const rigid = rigidModelKey(model);
+        if (rigid === undefined) {
             addSceneModel(model, index, output);
             continue;
         }
-        const [id, , , shape, angle, ids] = model.placement;
-        const key = [id, ids[0], shape, angle, model.lowDetail,
-            Math.floor(model.sceneX / 1024), Math.floor(model.sceneZ / 1024)].join(":");
+        const key = `${rigid}:${model.lowDetail}:${Math.floor(model.sceneX / 1024)}:${Math.floor(model.sceneZ / 1024)}`;
         const group = groupedModels.get(key);
         if (!group) {
             yield;
@@ -516,6 +522,7 @@ export function* addSceneModelsByChunk(hashBuffer, sceneBuffer, sceneModels, add
     }
 
     const meshSignatures = new Map();
+    const modelSignatures = new Map();
     const previous = cache.chunksOf(squareId);
     const next = new Map();
     for (const [key, models] of byChunk) {
@@ -526,13 +533,20 @@ export function* addSceneModelsByChunk(hashBuffer, sceneBuffer, sceneModels, add
             const {type, placement, sceneX, sceneZ, animated, doubleSided} = model;
             parts.push(JSON.stringify([placement, sceneX, sceneZ, animated, doubleSided, model.lowDetail,
                 type.groundConforming, type.recolor, type.retexture]));
+            const rigid = rigidModelKey(model);
+            if (rigid !== undefined) parts.push(model.origin.join(","));
             for (const part of model.parts) {
                 let meshSignature = meshSignatures.get(part.mesh);
                 if (meshSignature === undefined) {
                     meshSignature = getMeshSignature(hashBuffer, part.mesh);
                     meshSignatures.set(part.mesh, meshSignature);
                 }
-                parts.push(`${meshSignature},${getModelSignature(hashBuffer, part)}`);
+                let hash = modelSignatures.get(rigid);
+                if (hash === undefined) {
+                    hash = getModelSignature(hashBuffer, part, rigid === undefined ? undefined : model.origin);
+                    if (rigid !== undefined) modelSignatures.set(rigid, hash);
+                }
+                parts.push(`${meshSignature},${hash}`);
             }
         }
         const signature = parts.join(";");
