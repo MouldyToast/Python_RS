@@ -77,6 +77,13 @@ function mergeBounds(...bounds) {
     };
 }
 
+function instanceLocBounds(packed, offset) {
+    return {
+        min: packed.min.map((value, axis) => value + offset[axis]),
+        max: packed.max.map((value, axis) => value + offset[axis]),
+    };
+}
+
 export class WebGLMapSquare {
     static pendingGeometry = new Map();
     locIdsAtLocalBuffer = [];
@@ -172,6 +179,7 @@ export class WebGLMapSquare {
 
     refreshLocSceneMetadata(data) {
         this.objSurfaceHeights = data.objSurfaceHeights ?? this.objSurfaceHeights;
+        this.instanceLocs = data.instanceLocs;
         this.tileRenderFlags = data.tileRenderFlags;
         this.bridgeSurfaceFlags = data.bridgeSurfaceFlags;
         this.tilePresenceByLevel = data.tilePresenceByLevel;
@@ -251,7 +259,7 @@ export class WebGLMapSquare {
         return doors.bytes - (previous?.bytes ?? 0) + this.tileBytes - tileBytes;
     }
 
-    refreshLocGeometry(data, tracks, instanceLocations, level) {
+    refreshLocGeometry(data, tracks, instanceLocations) {
         const prepared = WebGLMapSquare.takePreparedLoad(data);
         let buffer, doors, nativeScenery;
         let delta;
@@ -261,7 +269,7 @@ export class WebGLMapSquare {
             nativeScenery = this.createSceneryGeometry(data.nativeScenery, prepared);
             if (data.doors) doors = this.createDoorGeometry(data.doors, prepared);
             if (instanceLocations) {
-                delta = this.installInstanceLocTracks(instanceLocations, level);
+                delta = this.installInstanceLocTracks(instanceLocations);
                 this.opaqueRanges = [[data.terrainEnd, data.opaqueEnd - data.terrainEnd]];
                 this.translucentLocations = data.translucentLocations;
                 this.animatedAlphaStarts = undefined;
@@ -428,7 +436,7 @@ export class WebGLMapSquare {
         return bytes;
     }
 
-    installInstanceLocTracks(locations, level) {
+    installInstanceLocTracks(locations) {
         const previous = new Map(this.locTracks.map(track => [track.geometryKey, track]));
         const buffers = new Map();
         const tracks = [];
@@ -438,22 +446,33 @@ export class WebGLMapSquare {
                 const prior = previous.get(loc.geometryKey);
                 if (loc.resident) {
                     if (!prior) throw new Error("Missing resident instance loc animation");
-                    tracks.push(prior);
+                    if (loc.offset) {
+                        const {entityPosition, resident, ...placement} = loc;
+                        tracks.push({...prior, ...placement, bounds: instanceLocBounds(prior.packed, loc.offset),
+                            locsAnimated: prior.locsAnimated.map(locAnimated => ({...locAnimated, ...entityPosition}))});
+                    } else {
+                        tracks.push(prior);
+                    }
                     buffers.set(prior.packed, prior.buffer);
                     continue;
                 }
                 const {packed, ...placement} = loc;
-                if (placement.level !== level || !packed.vertices.length) continue;
+                if (!packed.vertices.length) continue;
                 let buffer = buffers.get(packed);
                 if (!buffer) {
-                    buffer = this.host.createBuffer(packed.vertices);
+                    let vertices = packed.vertices;
+                    if (packed.textureIds?.size) {
+                        vertices = vertices.slice();
+                        for (let i = 8; i < vertices.length; i += 9) {
+                            const texture = Math.floor(vertices[i]);
+                            if (texture >= 0) vertices[i] += (this.host.textureLayers.get(texture) ?? -1) - texture;
+                        }
+                    }
+                    buffer = this.host.createBuffer(vertices);
                     buffers.set(packed, buffer);
                     bytes += packed.vertices.byteLength * 2;
                 }
-                const bounds = {
-                    min: packed.min.map((value, axis) => value + loc.offset[axis]),
-                    max: packed.max.map((value, axis) => value + loc.offset[axis]),
-                };
+                const bounds = instanceLocBounds(packed, loc.offset);
                 const timeline = animationTrack(packed.durations, packed.loopStart, null, []);
                 const phase = packed.looping && loc.randomStart ? Math.random() * timeline.duration : 0;
                 tracks.push({...placement, packed, bounds, frames: packed.frames, looping: packed.looping,

@@ -158,6 +158,21 @@ test("interaction plane uses the crossed tile, bridge surface and raw player pla
     assert.deepEqual(await hits(options), [[2, 1]]);
 });
 
+test("instance picking uses the rendered origin and roof cutoff for a bridge loc", async () => {
+    const x = 36, z = 38, tile = x * 64 + z;
+    const scene = sourceScene([], {locations: [[1, x, z, 10, 0]], renderFlags: {[tile]: 2}});
+    const instanceLoc = {roofTile: [x, z], planeCullLevel: 1, groundY: 1,
+        parts: [[x * 128 + 96, z * 128 + 64, 0]]};
+    const {picker} = pickerFor(scene, {1: {id: 1, isInteractive: 1}}, async () => model(),
+        {instanceLocs: new Map([["36,38,0,1,10", instanceLoc]])});
+    const ray = {eye: [3236.75, 1.5, 3238], direction: [0, 0, 1], near: 0.25, far: 1};
+    picker.roofVisibility = () => ({planeLimit: 0});
+    assert.deepEqual(await picker.raycast(ray, options), []);
+    picker.roofVisibility = () => ({planeLimit: 3});
+    const [hit] = await picker.raycast(ray, options);
+    assert.deepEqual([hit.interactId, hit.tileX, hit.tileY, hit.locLevel], [1, 3236, 3238, 0]);
+});
+
 test("pending scenery picks ignore a replaced scene and preserve the selected item", async () => {
     const pending = Promise.withResolvers();
     const raycaster = {raycast: () => pending.promise};

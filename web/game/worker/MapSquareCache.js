@@ -6,9 +6,9 @@ const CACHE_FORMAT = 7;
 const MAX_BYTES = 256 * 1024 * 1024;
 const encoder = new TextEncoder();
 
-export async function terrainCacheKey({ scene, level, layers, heights, scrollingLayers, source, minimizeDrawCalls, allPlanes, roofCutawayGeometry }) {
+export async function terrainCacheKey({ scene, level, layers, heights, scrollingLayers, source, minimizeDrawCalls, allPlanes, roofCutawayGeometry, instance }) {
     const textureLayers = [...layers].sort(([a], [b]) => a - b);
-    const planeMode = allPlanes ? ["allPlanes"] : [];
+    const planeMode = instance ? ["instance"] : allPlanes ? ["allPlanes"] : [];
     const scrolling = [...scrollingLayers].sort((a, b) => a - b);
     if (source) {
         // Cache-backed source squares make their meshes and height borders reproducible.

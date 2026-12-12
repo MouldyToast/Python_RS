@@ -406,10 +406,10 @@ export const renderDataWorker = {
             }
         } else if (operation === "instance-terrain") {
             if (!workerState.sceneBuilder) throw new Error("Instance terrain requires cache-backed scene data.");
-            const state = {...workerState, floorMaterials: payload.locUpdate ? undefined : await workerState.floorMaterialsLoader.get(0)};
+            const state = {...workerState, floorMaterials: await workerState.floorMaterialsLoader.get(0)};
             signal.throwIfAborted();
             const scene = await mapDataLoader.load(state, payload, signal);
-            const squares = await instanceTerrainSquares(scene, payload.instance, signal, textureLoader, payload.locUpdate, transparentTextures);
+            const squares = await instanceTerrainSquares(scene, payload.instance, signal, textureLoader, payload.locUpdate, transparentTextures, state.floorMaterials);
             result = payload.locUpdate ? squares : {
                 squares,
                 minimapMap: await runWithSparseRetry(workerState,

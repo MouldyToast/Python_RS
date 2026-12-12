@@ -271,7 +271,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
     const uploads = sceneUploadQueue();
     const nextUpload = uploads.next;
     const uploadHost = {
-        gl, mapManager, scheduleDraw, releaseBuffer, mapsToLoad: [],
+        gl, mapManager, scheduleDraw, releaseBuffer, mapsToLoad: [], textureLayers: textureIdIndexMap,
         createBuffer(data, packed = false) {
             const buffer = gl.createBuffer();
             if (!buffer) throw new Error("Could not allocate map geometry");
@@ -353,7 +353,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             .map(loc => [`${loc.x},${loc.y},${loc.level},${loc.shape},${loc.rotation}`, loc]));
         return {key, scene, level, plane, neighbors, edge, variantKey, locAnimationOverrides, minimapVars: sceneryVars,
             borderScenery, layers, assignMaterial, textureIdIndexMap, textureSize, smoothTerrain,
-            minimizeDrawCalls: !drawBackend.supportsMultiDraw, allPlanes: !instance, roofCutawayGeometry: renderer.roofCutawayGeometry};
+            minimizeDrawCalls: !drawBackend.supportsMultiDraw, allPlanes: true, roofCutawayGeometry: renderer.roofCutawayGeometry};
     }
 
     function installLocAnimations(square, tracks, data) {
@@ -405,7 +405,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         }
         for (const [id, levels] of data.textures) uploadMaterial(id, levels, scene.textureScrolls);
         const bytes = loadLocMap(square, data, locUpdate, instance ? scene.locAnimations ?? [] : undefined,
-            level, installLocAnimations);
+            installLocAnimations);
         registerMinimapData(square, data);
         if (data.minimapIcons) renderer.osrsClient?.onWidgetRender?.();
         if (locUpdate !== "door") square.locGeometryRevision = (square.locGeometryRevision ?? 0) + 1;
@@ -480,7 +480,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
                     square.updateLocBounds();
                 }
                 if (instance) {
-                    square.bytes += square.installInstanceLocTracks(scene.locAnimations ?? [], level);
+                    square.bytes += square.installInstanceLocTracks(scene.locAnimations ?? []);
                     square.updateLocBounds();
                     instance.meshes.set(key, square);
                 } else {
@@ -1067,7 +1067,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
                 addLocAlphaDraws(doors, view.matrix, offsetX, offsetZ, translucentDraws, visible, select, batch, culling, drawNativeDoors);
             }
             for (const track of square.locTracks) {
-                if (!visible(track)) continue;
+                if (!roofRangeVisible(track, track.planeCullLevel, roofPlaneLimit, roofMask) || !visible(track)) continue;
                 const frame = track.frames[track.frame < 0 ? track.baseFrame : track.frame];
                 if (!frame) continue;
                 const [x,y,z] = track.offset;

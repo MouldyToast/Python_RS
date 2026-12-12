@@ -104,6 +104,9 @@ export class WebGLOsrsRenderer extends Renderer {
         if (this.sceneRaycaster) {
             this.sceneRaycaster.npcCandidatesProvider = npcCandidatesProvider;
             this.sceneRaycaster.playerCandidatesProvider = playerCandidatesProvider;
+            this.sceneRaycaster.roofVisibility = square => ({
+                planeLimit: this.roofPlaneLimit ?? 3, mask: this.roofCutaway.getMask(square),
+            });
         }
         this.scheduleInteractionFrame = scheduleDraw;
         this.interactionView = undefined;

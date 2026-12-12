@@ -69,7 +69,9 @@ export function queueLoadMap(workerPool, {
     const source = squares.every(Boolean) ? { squares, variantKey } : undefined;
     const input = {
         source,
-        scene: { square: scene.square, planes, types: scene.types, models: scene.models, normalBorders, smoothTerrain },
+        scene: { square: scene.square, planes, types: scene.types, models: scene.models, normalBorders, smoothTerrain,
+            animatedRoofLocs: roofCutawayGeometry && scene.locAnimations?.map(({roofTile, planeCullLevel, shape, width, length}) =>
+                ({roofTile, planeCullLevel, shape, width, length})) },
         level, layers: nextLayers, heights, heightMapSquares, textures, textureSize, scrollingLayers, npcTypes, locUpdate, residentAnimations, locSourceUpdate, instance, minimizeDrawCalls, allPlanes, roofCutawayGeometry,
     };
     return { input, result: loadMap(() => workerPool.queueLoad("terrain", input, signal), signal) };

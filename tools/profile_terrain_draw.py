@@ -148,6 +148,9 @@ def renderer_probe(route):
     marker = "function animate(now) {"
     assert source.count(marker) == 1
     source = source.replace(marker, """
+        const probeCamera = {...controls.orbit};
+        window.setTerrainProbeCamera = yawOffset => Object.assign(controls.orbit,
+            {...probeCamera, yaw: probeCamera.yaw + (yawOffset ?? 0)});
         window.fixtureMapFileIndex = renderer.osrsClient.mapFileIndex;
         window.fixtureSquareDrawnAt = (x, z) => !instanceHost.instance && mapManager.isSquareDrawnAt(x, z);
         window.capturePlayer = key => {
@@ -212,6 +215,49 @@ def renderer_probe(route):
             window.traceKey = key;
             return {key, first:hits[0], count:hits.length*3, indexOffsetBytes:hits[0]*4,
                 batchIndices:square.indexCount, terrainUploadBytes:square.terrainBytes+square.indexCount*4};
+        };
+        window.captureInstanceRoofs = () => {
+            const square = drawnMeshes().get("50,50");
+            const floor = square.drawRanges.filter(range => range.planeCullLevel > 0);
+            // Expected origins, heights and counts from TSPS SceneBuilder -> getSceneLocs
+            // -> getModelFacesFiltered at 066ce66f, using cache 2796 and the same templates.
+            const placements = [];
+            for (const [id, x, z, logical, packed, plane, height, sceneX, sceneZ, count] of [
+                [1924, 3218, 3205, 2, 140, 2, -720, 411968, 410304, 12],
+                [3007, 3209, 3215, 0, 0, 0, -240, 410816, 411584, 24],
+                [744, 3227, 3205, 1, 10, 0, -1248, 413184, 410304, 1350],
+            ]) {
+                const loc = square.instanceLocs.get(`${x & 63},${z & 63},${logical},${id},${packed}`);
+                const range = square.staticLocRanges.find(r => r.id === id && r.x === x && r.z === z);
+                const [px, pz] = loc?.parts[0] ?? [];
+                if (loc?.planeCullLevel !== plane || -128 * (loc.groundY + 1.5) !== height ||
+                    px + square.x * 128 !== sceneX || pz + square.z * 128 !== sceneZ || range?.count !== count)
+                    throw Error("Instance placement differs from TSPS: " + JSON.stringify({id, loc, range}));
+                placements.push({id, x, z, plane, count});
+            }
+            const floorPlanes = [...new Set(floor.map(range => range.planeCullLevel))];
+            const fireplacePlanes = square.locTracks.filter(track => track.id === 24970)
+                .map(track => track.planeCullLevel).sort();
+            if (floorPlanes.join(",") !== "1" || fireplacePlanes.join(",") !== "0,1")
+                throw Error("Incorrect instance terrain or animation planes");
+            // Observe from outside the roof tile and above the stock LOS pitch threshold.
+            const position = local;
+            const pitch = controls.orbit.pitch;
+            const roofsHidden = renderer.osrsClient.roofsHidden;
+            try {
+                local = {...position, x: 3216, z: 3208, from: undefined, path: undefined};
+                controls.orbit.pitch = 1.25;
+                const frames = [false, true, false].map(hidden => {
+                    renderer.osrsClient.setRoofsHidden(hidden);
+                    draw(5000);
+                    return {plane: renderer.roofPlaneLimit, url: canvas.toDataURL()};
+                });
+                return {frames, placements, floorPlanes, fireplacePlanes};
+            } finally {
+                local = position;
+                controls.orbit.pitch = pitch;
+                renderer.osrsClient.setRoofsHidden(roofsHidden);
+            }
         };
         window.timeDraw = async () => {
             const ext = gl.getExtension("EXT_disjoint_timer_query_webgl2");
@@ -432,7 +478,12 @@ def capture(cache, output, chromium, smooth_terrain=False):
                 }""", {"type":kind, "bytes":base64.b64encode(data).decode()})
             capture_tile(page, output, name, tile)
             if rotation is not None:
+                # The rotated castle wall is between the default camera and the flower.
+                if rotation == 1:
+                    page.evaluate("() => setTerrainProbeCamera(Math.PI)")
                 capture_tile(page, output, name + "-loc", [3214,3203] if rotation == 0 else [3211,3201], rotation)
+                if rotation == 1:
+                    page.evaluate("() => setTerrainProbeCamera()")
         def fireplace_chunk(x, y, level):
             return (400, 402, 0, 2) if (x, y, level) == (401, 400, 0) else None
 
@@ -460,6 +511,46 @@ def capture(cache, output, chromium, smooth_terrain=False):
             assert previous is None or previous == result, "Replacement restarted or changed playback"
             print(json.dumps(dict(stage=stage, fireplace=result, pixels=pixels, delta=delta.getbbox())), flush=True)
             previous = result
+        def roof_chunks(x, y, level):
+            if (x, y) == (402, 400):
+                return 401, 405, level, 1
+            if (x, y) == (401, 400) and level <= 1:
+                return 400, 402, 0, 2
+            if (x, y) == (403, 400) and level <= 2:
+                return 423, 404, level, 1
+            if (x, y) == (401, 401) and level <= 1:
+                return 405, 403, level, 1
+            return None
+
+        roof_packet = {"type": "rebuild_region", "bytes": base64.b64encode(
+            encode_rebuild_region_v2(3212, 3204, roof_chunks)).decode()}
+        for stage in ("entry", "replacement", "reentry"):
+            if stage == "reentry":
+                normal = {"type": "rebuild_normal", "bytes": base64.b64encode(
+                    encode_rebuild_normal_v2(3212, 3204)).decode()}
+                page.evaluate("p => client.applyServerPacket(p, performance.now(), 0)", normal)
+                page.wait_for_function("() => !client.renderer.instanceActive && fixtureSquareDrawnAt(3212,3204)")
+            page.evaluate("""async p => {
+                client.applyServerPacket(p, performance.now(), 0);
+                await window.pendingInstall;
+            }""", roof_packet)
+            capture = page.evaluate("() => captureInstanceRoofs()")
+            frames = capture.pop("frames")
+            assert [frame["plane"] for frame in frames] == [3, 0, 3], [frame["plane"] for frame in frames]
+            images = []
+            for state, frame in zip(("shown", "hidden", "restored"), frames):
+                data = base64.b64decode(frame["url"].split(",")[1])
+                (output / f"instance-roof-{stage}-{state}.png").write_bytes(data)
+                images.append(Image.open(BytesIO(data)).convert("RGB"))
+            changed = ImageChops.difference(images[0], images[1]).getbbox()
+            assert changed and not ImageChops.difference(images[0], images[2]).getbbox()
+            print(json.dumps(dict(stage=stage, instanceRoof=capture, changed=changed)), flush=True)
+        page.evaluate("""async p => {
+            client.applyServerPacket(p, performance.now(), 0);
+            await window.pendingInstall;
+            client.setRoofsHidden(true);
+        }""", packet)
+
         # The root actor exists before the replacement and remains live through exit.
         page.evaluate("""() => {
             const now = performance.now();

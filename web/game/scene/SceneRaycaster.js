@@ -7,6 +7,7 @@ import { resolveHeightSamplePlaneForLocal, resolveInteractionPlaneForLocal } fro
 import { LocModelLoader } from "../../rs/config/loctype/LocModelLoader.js";
 import { wallDecorationOffset } from "../../rs/scene/WallDecorationOffset.js";
 import { npcTypeHasModel } from "../../rs/config/npctype/NpcType.js";
+import { roofRangeVisible } from "../../render/RoofCutaway.js";
 import { MAX_LEVELS } from "./TileSurface.js";
 
 const MODEL_WORLD_SCALE = 1 / 128;
@@ -261,6 +262,7 @@ export class SceneRaycaster {
         const effectivePlane = square.interactionPlane >= 0 ? square.interactionPlane : basePlane;
         const interactionLevel = typeof effectivePlane === "number"
             ? resolveInteractionPlaneForLocal(square, effectivePlane, x, z) : undefined;
+        const roof = square.instanceLocs && this.roofVisibility?.(square);
         const startPlane = interactionLevel ?? 0;
         const endPlane = (interactionLevel ?? (MAX_LEVELS - 1)) + 1;
         for (let level = startPlane; level < endPlane; level++) {
@@ -281,16 +283,19 @@ export class SceneRaycaster {
 
                         const packed = typeRots[i] ?? 10;
                         const {modelType, rawRotation, modelRotation} = this.decodeLocModelTypeRotation(packed);
+                        const rawType = packed & 63;
+                        const instanceLoc = square.instanceLocs?.get(`${anchorX},${anchorZ},${level},${id},${packed}`);
+                        if (square.instanceLocs && (!instanceLoc ||
+                            (roof && !roofRangeVisible(instanceLoc, instanceLoc.planeCullLevel, roof.planeLimit, roof.mask)))) continue;
                         const placed = this.osrsClient.locTypeLoader.load(id) ?? locType;
                         let sizeX = Math.max(1, placed.sizeX ?? 1);
                         let sizeZ = Math.max(1, placed.sizeY ?? 1);
                         if (rawRotation & 1) [sizeX, sizeZ] = [sizeZ, sizeX];
 
-                        const groundY = this.sampleHeightAt(worldX + sizeX / 2, worldZ + sizeZ / 2, level, square);
+                        const groundY = instanceLoc?.groundY ?? this.sampleHeightAt(worldX + sizeX / 2, worldZ + sizeZ / 2, level, square);
                         const tileCenterX = (worldX << 7) + (sizeX << 6);
                         const tileCenterZ = (worldZ << 7) + (sizeZ << 6);
                         let entityX = tileCenterX, entityZ = tileCenterZ;
-                        const rawType = packed & 63;
                         if (rawType === 5 || rawType === 6 || rawType === 8) {
                             const wall = typeRots.findIndex(value => (value & 63) <= 3);
                             const displacement = wall < 0 ? 16
@@ -312,8 +317,9 @@ export class SceneRaycaster {
                             return {entityX: x, entityZ: z, groundY,
                                 mesh: this.getLocModelMesh(locType, modelType, rotation, animated)};
                         };
-                        const parts = [partAt(entityX, entityZ, modelRotation)];
-                        if (rawType === 8) parts.push(partAt(tileCenterX, tileCenterZ, ((rawRotation + 2) & 3) + 4));
+                        const parts = instanceLoc ? instanceLoc.parts.map(([x, z, rotation]) =>
+                            partAt((baseX << 7) + x, (baseZ << 7) + z, rotation)) : [partAt(entityX, entityZ, modelRotation)];
+                        if (!instanceLoc && rawType === 8) parts.push(partAt(tileCenterX, tileCenterZ, ((rawRotation + 2) & 3) + 4));
                         candidates.push({square, locType, parts, hit: {
                             interactType: InteractType.LOC, interactId: id, mapId: square.id,
                             tileX: worldX, tileY: worldZ, locLevel: level, locTypeRot: packed,

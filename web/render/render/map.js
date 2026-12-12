@@ -20,8 +20,8 @@ export async function beginLocReloadBatch(maps, queueLoadMap, nextFrame) {
     return Promise.all(loads.map(({load}) => load));
 }
 
-export function loadLocMap(square, data, group, instanceLocations, level, installLocAnimations) {
+export function loadLocMap(square, data, group, instanceLocations, installLocAnimations) {
     if (group === "door") return square.refreshDoorGeometry(data);
-    if (instanceLocations) return square.refreshLocGeometry(data, [], instanceLocations, level);
+    if (instanceLocations) return square.refreshLocGeometry(data, [], instanceLocations);
     return installLocAnimations(square, data.sceneryTracks ?? [], data);
 }
