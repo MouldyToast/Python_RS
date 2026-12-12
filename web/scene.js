@@ -9,7 +9,7 @@ import {
 import { isGeometryMapVisible, renderGeometryPass } from "./render/render/frame/render2.js";
 import { NpcInstanceFlushController } from "./game/npc/NpcInstanceFlushController.js";
 import { usesNpcPriorityPass, getNpcPriorityGeometry, getPainterIndices, drawNpcPriorityPass } from "./render/npc/NpcPriorityPass.js";
-import { isMapWithinRenderDistance } from "./render/render/draw2.js";
+import { drawTerrain, isMapWithinRenderDistance } from "./render/render/draw2.js";
 import { createOverlay, projectOverlay } from "./ui/devoverlay/Overlay.js";
 import { ensureActorTileSelectionForFrame } from "./render/render/overlays4.js";
 import { updateAnimatedLocs } from "./render/render/tick.js";
@@ -1034,7 +1034,8 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             }
             gl.uniform3f(offsetUniform, offsetX, 0, offsetZ);
             gl.bindVertexArray(layouts.get(square.terrainBuffer));
-            if (square.indexCount) gl.drawElements(gl.TRIANGLES, square.indexCount, gl.UNSIGNED_INT, 0);
+            if (square.indexCount) drawTerrain(gl, square, cullTile, renderDistance,
+                bounds => squareInFrustum(planes, bounds, offsetX, offsetZ));
             renderGeometryPass(gl, drawBackend, layouts.get(square.buffer), square.opaqueRanges);
             if (square.doors?.buffer && square.doors.opaqueEnd) drawBuffer(square.doors.buffer, square.doors.opaqueEnd, 0);
             addLocAlphaDraws(square, offsetX, offsetZ, translucentDraws);

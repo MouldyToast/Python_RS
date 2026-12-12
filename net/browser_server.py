@@ -327,6 +327,7 @@ ASSETS = {
     "/game/Caches.js": ("game/Caches.js", "text/javascript; charset=utf-8"),
     "/render/render/tick.js": ("render/render/tick.js", "text/javascript; charset=utf-8"),
     "/render/render/misc.js": ("render/render/misc.js", "text/javascript; charset=utf-8"),
+    "/render/SceneryVisibility.js": ("render/SceneryVisibility.js", "text/javascript; charset=utf-8"),
     "/render/render/camera/roof.js": ("render/render/camera/roof.js", "text/javascript; charset=utf-8"),
     "/render/render/draw2.js": ("render/render/draw2.js", "text/javascript; charset=utf-8"),
     "/render/render/tick2.js": ("render/render/tick2.js", "text/javascript; charset=utf-8"),

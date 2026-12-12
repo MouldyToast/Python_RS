@@ -185,10 +185,16 @@ export class SceneBuffer {
         return {geometry, opaqueEnd, bounds};
     }
 
-    addTerrain(scene, level, layers, height, vertices, cornerSamplers) {
+    *addTerrainSteps(scene, level, layers, height, vertices, cornerSamplers) {
         const { locations } = scene.planes[level];
         const bridgeFlags = scene.planes[1]?.renderFlags;
         const gapVertices = [];
+        const gapRanges = [];
+        const ranges = [];
+        function emit(target, start, end, chunk, plane) {
+            if (end === start) return;
+            target.push({offset: start / 9 * 4, elements: (end - start) / 9, chunk, batchKey: plane});
+        }
         const sceneryCutouts = level === 0 ? findSceneryCutouts(scene, locations) : null;
         const floorLevels = [level];
         if (floorLevels.length && level < 3 && Object.values(bridgeFlags ?? {}).some(flags => flags & (level === 0 ? 10 : 2))) {
@@ -231,8 +237,11 @@ export class SceneBuffer {
                     lights[x * 65 + z] = 96 + directional - occlusion;
                 }
             }
-            for (let x = 0; x < 64; x++) {
-                for (let z = 0; z < 64; z++) {
+            for (let cx = 0; cx < 64; cx += 8) for (let cz = 0; cz < 64; cz += 8) {
+                yield;
+                const start = vertices.length, gapStart = gapVertices.length;
+                const chunk = [cx, cz];
+                for (let x = cx; x < cx + 8; x++) for (let z = cz; z < cz + 8; z++) {
                     const tile = x * 64 + z;
                     if (scene.planes[mapLevel].present?.[tile] === 0) continue;
                     const onBridge = Boolean(bridgeFlags?.[tile] & 2);
@@ -316,11 +325,16 @@ export class SceneBuffer {
                         : undefined;
                     addHdTerrainGapTile(gapVertices, x, z, tileHeights, gaps, shadeAt);
                 }
+                emit(ranges, start, vertices.length, chunk, mapLevel);
+                emit(gapRanges, gapStart, gapVertices.length, chunk, mapLevel);
             }
             cornerSamplers.set(mapLevel, (x, z) => x >= -1 && x <= 65 && z >= -1 && z <= 65
                 ? cornerHeights[(x + 1) * stride + z + 1] : height(x, z, mapLevel));
         }
+        const gapOffset = vertices.length / 9 * 4;
+        for (const range of gapRanges) range.offset += gapOffset;
         for (const value of gapVertices) vertices.push(value);
+        return ranges.concat(gapRanges);
     }
 
     packLocFrames({indices, models}, anim) {
@@ -428,6 +442,10 @@ export function indexTerrain(mesh) {
     mesh.opaqueEnd -= mesh.terrainEnd;
     for (const track of mesh.animatedLocations) track.opaqueStart -= mesh.terrainEnd;
     mesh.terrainEnd = 0;
+    for (const range of mesh.drawRanges ?? []) {
+        const start = range.offset / 4 * 9;
+        range.bounds = geometryBounds(floor.subarray(start, start + range.elements * 9));
+    }
     mesh.floor = floor;
     mesh.indices = indices;
 }

@@ -69,14 +69,21 @@ def renderer_probe(route):
     marker = "for (const square of mapManager.visibleMaps) {"
     assert source.count(marker) == 1
     source = source.replace(marker, marker + '\n            const key = `${square.x >> 6},${square.z >> 6}`;')
-    marker = "if (square.indexCount) gl.drawElements(gl.TRIANGLES, square.indexCount, gl.UNSIGNED_INT, 0);"
+    marker = "if (square.indexCount) drawTerrain(gl,"
     assert source.count(marker) == 1
     source = source.replace(marker, """
-        if (window.omit && !window.omit.loc && key === window.omit.key) {
-            const {first,count} = window.omit;
-            gl.drawElements(gl.TRIANGLES, first, gl.UNSIGNED_INT, 0);
-            gl.drawElements(gl.TRIANGLES, square.indexCount-first-count, gl.UNSIGNED_INT, (first+count)*4);
-        } else """ + marker)
+        const omit = window.omit;
+        const terrainGL = omit && !omit.loc && key === omit.key ? {
+            TRIANGLES: gl.TRIANGLES, UNSIGNED_INT: gl.UNSIGNED_INT,
+            drawElements(mode, count, type, offset) {
+                const start = offset / 4, end = start + count;
+                const before = Math.min(end, omit.first);
+                const after = Math.max(start, omit.first + omit.count);
+                if (before > start) gl.drawElements(mode, before - start, type, offset);
+                if (after < end) gl.drawElements(mode, end - after, type, after * 4);
+            }
+        } : gl;
+        if (square.indexCount) drawTerrain(terrainGL,""")
     marker = "gl.bindVertexArray(layouts.get(square.terrainBuffer));"
     assert source.count(marker) == 1
     source = source.replace(marker, marker + """

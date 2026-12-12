@@ -100,9 +100,9 @@ export function* makeGeometrySteps(scene, level, layers, height, onlyPlacement =
     const buffer = new SceneBuffer();
     const vertices = [];
     const cornerSamplers = new Map();
-    if (onlyPlacement === null && includeTerrain) {
-        buffer.addTerrain(scene, level, layers, height, vertices, cornerSamplers);
-    }
+    const drawRanges = onlyPlacement === null && includeTerrain
+        ? yield* buffer.addTerrainSteps(scene, level, layers, height, vertices, cornerSamplers)
+        : [];
     const terrainEnd = vertices.length;
     const staticLocRanges = [];
     const translucentVertices = [];
@@ -390,7 +390,7 @@ export function* makeGeometrySteps(scene, level, layers, height, onlyPlacement =
         for (const model of sceneModels()) addSceneModel(model, model.index, output);
     }
     const packed = buffer.packScenery(vertices, translucentVertices, animatedLocations, translucentLocations);
-    return {...packed, terrainEnd, staticLocRanges, translucentLocations, animatedLocations};
+    return {...packed, drawRanges, terrainEnd, staticLocRanges, translucentLocations, animatedLocations};
 }
 
 const actorLights = new WeakMap();

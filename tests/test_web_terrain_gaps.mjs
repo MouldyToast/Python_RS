@@ -233,3 +233,29 @@ test("shaped tile openings expose below-floor scenery on either side of the over
     mesh.vertices[4] = 32;
     assert.deepEqual(countTileFaces(), [2, 0]);
 });
+
+test("indexed terrain ranges survive worker transfer and cull at the nearest chunk edge", async () => {
+    const {indexTerrain} = await import("../web/render/buffer/SceneBuffer.js");
+    const {drawTerrain} = await import("../web/render/render/draw2.js");
+    const ground = plane();
+    ground.colors.fill(0x448844);
+    const mesh = makeGeometry({planes: [ground]}, 0, new Map(), () => 0);
+    indexTerrain(mesh);
+    const drawRanges = structuredClone(mesh.drawRanges);
+    assert.equal(drawRanges.length, 64);
+    const chunkSize = 8 * 8 * 6;
+    assert.equal(mesh.indices.length, 64 * chunkSize);
+    for (const [i, range] of drawRanges.entries()) {
+        assert.deepEqual(range.chunk, [Math.floor(i / 8) * 8, i % 8 * 8]);
+        assert.equal(range.offset, i * chunkSize * 4);
+        assert.equal(range.elements, chunkSize);
+    }
+    const calls = [];
+    const gl = {drawElements(mode, count, type, offset) { calls.push([offset, count]); }};
+    const square = {x: 3200, z: 3200, drawRanges};
+    drawTerrain(gl, square, {x: 3182.99, y: 3232}, 25, () => true);
+    assert.deepEqual(calls, [[0, 8 * chunkSize]]);
+    calls.length = 0;
+    drawTerrain(gl, square, {x: 3183, y: 3232}, 25, bounds => bounds.min[2] >= 0);
+    assert.deepEqual(calls, [[4 * chunkSize * 4, 4 * chunkSize], [12 * chunkSize * 4, 4 * chunkSize]]);
+});

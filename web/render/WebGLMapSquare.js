@@ -71,6 +71,7 @@ export class WebGLMapSquare {
     constructor(host, data, existing) {
         this.host = host;
         this.floor = data.floor;
+        this.drawRanges = data.drawRanges;
         this.bounds = data.bounds;
         this.terrainEnd = data.terrainEnd;
         this.indexCount = data.indices?.length ?? 0;
