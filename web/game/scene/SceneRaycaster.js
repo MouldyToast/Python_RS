@@ -7,6 +7,7 @@ import { resolveHeightSamplePlaneForLocal, resolveInteractionPlaneForLocal } fro
 import { LocModelLoader } from "../../rs/config/loctype/LocModelLoader.js";
 import { wallDecorationOffset } from "../../rs/scene/WallDecorationOffset.js";
 import { npcTypeHasModel } from "../../rs/config/npctype/NpcType.js";
+import { getLocPlaneCullLevelForFlags } from "../../render/loc/SceneLocs.js";
 import { roofRangeVisible } from "../../render/RoofCutaway.js";
 import { MAX_LEVELS } from "./TileSurface.js";
 
@@ -113,6 +114,35 @@ export class SceneRaycaster {
         hits.sort((a, b) => a.t - b.t);
         if (hits.length > maxHits) hits.length = maxHits;
         return hits;
+    }
+
+    pickRoofHover(ray, maxDistance = ray.far) {
+        const length = Math.hypot(...ray.direction);
+        if (!length) return;
+        const focalPx = ray.focalPx;
+        ray = {...ray, direction: ray.direction.map(value => value / length),
+            near: ray.near * length, far: Math.min(ray.far, maxDistance) * length};
+        if (ray.far < ray.near) return;
+        const frame = mouseFrame(ray, focalPx);
+        const candidates = [];
+        const resolvedLocTypes = new Map();
+        const {visibleMaps, visibleMapCount, worldEntityMapIds} = this.mapManager;
+        for (let i = 0; i < visibleMapCount; i++) {
+            const square = visibleMaps[i];
+            if (square.farOnly || square.interactionPlane >= 0 || worldEntityMapIds?.has(square.id)) continue;
+            const x = square.getRenderBaseTileX(), z = square.getRenderBaseTileY();
+            const span = square.getLocalTileSpan();
+            const box = rayIntersectsBox(ray, [x, -1000, z], [x + span, 1000, z + span]);
+            if (box) this.traverseMapTiles(square, ray, box, undefined, resolvedLocTypes, candidates, undefined, true);
+        }
+        let best;
+        for (const {parts, hit} of candidates) {
+            for (const {mesh, entityX, entityZ, groundY} of parts) {
+                const t = this.intersectLocModel(ray, frame, this.readyLocModelMeshes.get(mesh), entityX, entityZ, groundY);
+                if (t !== undefined && (!best || t < best.t)) best = {...hit, t};
+            }
+        }
+        return best;
     }
 
     collectPlayerHits(ray, basePlane, hits, actorStacks) {
@@ -227,7 +257,7 @@ export class SceneRaycaster {
         return Number.isFinite(best) ? best : undefined;
     }
 
-    traverseMapTiles(square, ray, {tMin, tMax}, basePlane, resolvedLocTypes, candidates, hits) {
+    traverseMapTiles(square, ray, {tMin, tMax}, basePlane, resolvedLocTypes, candidates, hits, roofHover = false) {
         const span = square.getLocalTileSpan();
         const clampTile = value => Math.min(span - 1, Math.max(0, Math.floor(value)));
         const x0 = ray.eye[0] - square.getRenderBaseTileX() + tMin * ray.direction[0];
@@ -242,8 +272,8 @@ export class SceneRaycaster {
         let nextZ = dz ? (stepZ > 0 ? z + 1 - z0 : z0 - z) * deltaZ : Infinity;
         const visited = new Uint8Array(MAX_LEVELS * span * span);
         for (let step = 0; step <= span * 2 + 2; step++) {
-            this.collectObjHits(square, ray, x, z, basePlane, hits);
-            this.collectTileHits(square, x, z, basePlane, visited, resolvedLocTypes, candidates);
+            if (!roofHover) this.collectObjHits(square, ray, x, z, basePlane, hits);
+            this.collectTileHits(square, x, z, basePlane, visited, resolvedLocTypes, candidates, roofHover);
             if (x === endX && z === endZ) break;
             if (nextX < nextZ) {
                 x += stepX;
@@ -256,13 +286,13 @@ export class SceneRaycaster {
         }
     }
 
-    collectTileHits(square, x, z, basePlane, visited, resolvedLocTypes, candidates) {
+    collectTileHits(square, x, z, basePlane, visited, resolvedLocTypes, candidates, roofHover) {
         const span = square.getLocalTileSpan();
         const baseX = square.getRenderBaseTileX(), baseZ = square.getRenderBaseTileY();
         const effectivePlane = square.interactionPlane >= 0 ? square.interactionPlane : basePlane;
         const interactionLevel = typeof effectivePlane === "number"
             ? resolveInteractionPlaneForLocal(square, effectivePlane, x, z) : undefined;
-        const roof = square.instanceLocs && this.roofVisibility?.(square);
+        const roof = !roofHover && this.roofVisibility?.(square);
         const startPlane = interactionLevel ?? 0;
         const endPlane = (interactionLevel ?? (MAX_LEVELS - 1)) + 1;
         for (let level = startPlane; level < endPlane; level++) {
@@ -279,7 +309,7 @@ export class SceneRaycaster {
                     for (let i = 0; i < ids.length; i++) {
                         const id = ids[i];
                         const locType = this.getResolvedLocType(id, resolvedLocTypes);
-                        if (!locType || !this.isLocTypeInteractive(locType)) continue;
+                        if (!locType || (!roofHover && !this.isLocTypeInteractive(locType))) continue;
 
                         const packed = typeRots[i] ?? 10;
                         const {modelType, rawRotation, modelRotation} = this.decodeLocModelTypeRotation(packed);
@@ -287,6 +317,12 @@ export class SceneRaycaster {
                         const instanceLoc = square.instanceLocs?.get(`${anchorX},${anchorZ},${level},${id},${packed}`);
                         if (square.instanceLocs && (!instanceLoc ||
                             (roof && !roofRangeVisible(instanceLoc, instanceLoc.planeCullLevel, roof.planeLimit, roof.mask)))) continue;
+                        if (!instanceLoc && roof?.mask) {
+                            const flag = plane => square.getTileRenderFlag(plane, anchorX, anchorZ);
+                            const original = Math.min(MAX_LEVELS - 1, level + Number(!!(flag(1) & 2)));
+                            const cullPlane = getLocPlaneCullLevelForFlags(original, rawType, flag);
+                            if (!roofRangeVisible({roofTile: [anchorX, anchorZ]}, cullPlane, roof.planeLimit, roof.mask)) continue;
+                        }
                         const placed = this.osrsClient.locTypeLoader.load(id) ?? locType;
                         let sizeX = Math.max(1, placed.sizeX ?? 1);
                         let sizeZ = Math.max(1, placed.sizeY ?? 1);

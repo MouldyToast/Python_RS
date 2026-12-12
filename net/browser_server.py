@@ -39,6 +39,11 @@ asset_logger = logger.getChild("assets")
 
 WEB_ROOT = Path(__file__).resolve().parents[1] / "web"
 ASSETS = {
+    "/game/plugins/ClientPluginManager.js": ("game/plugins/ClientPluginManager.js", "text/javascript; charset=utf-8"),
+    "/game/plugins/immersiveroofs/ImmersiveRoofsPlugin.js": ("game/plugins/immersiveroofs/ImmersiveRoofsPlugin.js", "text/javascript; charset=utf-8"),
+    "/game/plugins/immersiveroofs/RoofFootprints.js": ("game/plugins/immersiveroofs/RoofFootprints.js", "text/javascript; charset=utf-8"),
+    "/render/render/camera/roofCutaway.js": ("render/render/camera/roofCutaway.js", "text/javascript; charset=utf-8"),
+    "/render/render/terrain/pick.js": ("render/render/terrain/pick.js", "text/javascript; charset=utf-8"),
     "/game-cache.json": ("game-cache.json", "application/json; charset=utf-8"),
     "/game/scene/minimapProjection.js": ("game/scene/minimapProjection.js", "text/javascript; charset=utf-8"),
     "/game/worker/MinimapData.js": ("game/worker/MinimapData.js", "text/javascript; charset=utf-8"),

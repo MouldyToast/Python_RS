@@ -16,6 +16,7 @@ import { RenderDataWorkerPool } from "./worker/RenderDataWorkerPool.js";
 import { GameStateMachine } from "./state/GameStateMachine.js";
 import { SidebarStore } from "./sidebar/SidebarStore.js";
 import { createBrowserSidebarPersistence } from "./sidebar/BrowserSidebarPersistence.js";
+import { ClientPluginManager } from "./plugins/ClientPluginManager.js";
 import { RuneLite } from "../runelite/client/RuneLite.js";
 import { WorldMapController, WORLD_MAP_GROUP_ID, WORLD_MAP_TARGET_UID, ORBS_TARGET_UID } from "./worldMap/WorldMapController.js";
 import { ArchiveMapElementTypeLoader } from "../rs/config/meltype/MapElementTypeLoader.js";
@@ -96,6 +97,7 @@ const DEFAULT_RENDER_DISTANCE = 25;
 const GAMEOPTION_REMOVE_ROOF = 1;
 
 export class OsrsClient {
+    clientPlugins = new ClientPluginManager();
     roofsHidden = true;
 
     setRoofsHidden(hidden) {

@@ -34,6 +34,8 @@ export class RuneLite {
             this.eventBus.post(new GameStateChanged(toRuneLiteGameState(to)));
         });
         subscribeTick(() => this.eventBus.post(new GameTick()));
-        if (this.loadPlugins) this.pluginManager.loadCorePlugins(CORE_PLUGINS);
+        if (!this.loadPlugins) return;
+        this.pluginManager.loadCorePlugins(CORE_PLUGINS);
+        for (const plugin of this.pluginManager.getPlugins()) this.client.clientPlugins.add(plugin);
     }
 }

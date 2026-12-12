@@ -1,0 +1,122 @@
+import { rayIntersectsBox } from "../../../game/math/Raycast.js";
+import { roofRangeVisible } from "../../RoofCutaway.js";
+
+function intersectTerrainPickTriangle(ray, geometry, i, closest) {
+    const [ox, oy, oz] = ray.eye;
+    const [dx, dy, dz] = ray.direction;
+    const ax = geometry[i], ay = geometry[i + 1], az = geometry[i + 2];
+    const ux = geometry[i + 9] - ax, uy = geometry[i + 10] - ay, uz = geometry[i + 11] - az;
+    const vx = geometry[i + 18] - ax, vy = geometry[i + 19] - ay, vz = geometry[i + 20] - az;
+    const px = dy * vz - dz * vy, py = dz * vx - dx * vz, pz = dx * vy - dy * vx;
+    const determinant = ux * px + uy * py + uz * pz;
+    if (Math.abs(determinant) < 1e-8) return;
+    const tx = ox - ax, ty = oy - ay, tz = oz - az;
+    const u = (tx * px + ty * py + tz * pz) / determinant;
+    if (u < 0 || u > 1) return;
+    const qx = ty * uz - tz * uy, qy = tz * ux - tx * uz, qz = tx * uy - ty * ux;
+    const v = (dx * qx + dy * qy + dz * qz) / determinant;
+    if (v < 0 || u + v > 1) return;
+    const depth = (vx * qx + vy * qy + vz * qz) / determinant;
+    return depth >= ray.near && depth < closest ? depth : undefined;
+}
+
+function pickTerrainColumns(square, ray, closest, roofPlaneLimit, roofMask) {
+    const span = square.getLocalTileSpan();
+    const center = span / 2;
+    const box = rayIntersectsBox({...ray, far: closest}, [-center, -1000, -center], [center, 1000, center]);
+    if (!box) return;
+    const {tMin, tMax} = box;
+    const entry = Math.min(tMin + 1e-6, tMax);
+    const [ox, , oz] = ray.eye;
+    const [dx, , dz] = ray.direction;
+    const start = (origin, direction) => Math.max(0, Math.min(span - 1,
+        Math.floor(origin + direction * entry + center)));
+    let x = start(ox, dx), z = start(oz, dz);
+    const stepX = Math.sign(dx), stepZ = Math.sign(dz);
+    const deltaX = dx ? Math.abs(1 / dx) : Infinity;
+    const deltaZ = dz ? Math.abs(1 / dz) : Infinity;
+    let nextX = dx ? (x + Number(dx > 0) - center - ox) / dx : Infinity;
+    let nextZ = dz ? (z + Number(dz > 0) - center - oz) / dz : Infinity;
+    const {terrainPickTileOffsets: offsets, terrainPickTriangles: triangles, floor} = square;
+    let hit;
+    while (x >= 0 && x < span && z >= 0 && z < span) {
+        const tileIndex = z * span + x;
+        const tile = [x, z];
+        for (let i = offsets[tileIndex]; i < offsets[tileIndex + 1]; i++) {
+            const triangle = triangles[i];
+            if (!roofRangeVisible({roofTile: tile}, (triangle & 15) >> 2, roofPlaneLimit, roofMask)) continue;
+            const depth = intersectTerrainPickTriangle(ray, floor, (triangle >>> 4) * 27, closest);
+            if (depth === undefined) continue;
+            closest = depth;
+            hit = {tile, plane: triangle & 3, depth};
+        }
+        if (Math.min(nextX, nextZ) > Math.min(tMax, closest)) break;
+        const crossX = nextX <= nextZ, crossZ = nextZ <= nextX;
+        if (crossX) {
+            x += stepX;
+            nextX += deltaX;
+        }
+        if (crossZ) {
+            z += stepZ;
+            nextZ += deltaZ;
+        }
+    }
+    return hit;
+}
+
+function pickTile(square, ray, closest, roofPlaneLimit, roofMask) {
+    const geometry = square.floor;
+    // Terrain vertices occupy [-32, 32] on both horizontal axes.
+    let enter = ray.near, exit = closest;
+    for (const axis of [0, 2]) {
+        const origin = ray.eye[axis], direction = ray.direction[axis];
+        if (direction === 0) {
+            if (origin < -32 || origin > 32) return undefined;
+            continue;
+        }
+        const a = (-32 - origin) / direction, b = (32 - origin) / direction;
+        enter = Math.max(enter, Math.min(a, b));
+        exit = Math.min(exit, Math.max(a, b));
+        if (enter > exit) return undefined;
+    }
+    let hit;
+    for (const range of square.drawRanges) {
+        if (!roofRangeVisible(range, range.planeCullLevel ?? 0, roofPlaneLimit, roofMask)) continue;
+        if (range.bounds && !rayIntersectsBox({...ray, far: closest}, range.bounds.min, range.bounds.max)) continue;
+        const start = (range.offset / 4) * 9;
+        const end = start + range.elements * 9;
+        for (let i = start; i < end; i += 27) {
+            const depth = intersectTerrainPickTriangle(ray, geometry, i, closest);
+            if (depth === undefined) continue;
+            const ax = geometry[i], az = geometry[i + 2];
+            const ux = geometry[i + 9] - ax, uz = geometry[i + 11] - az;
+            const vx = geometry[i + 18] - ax, vz = geometry[i + 20] - az;
+            closest = depth;
+            hit = {tile: range.roofTile ?? [Math.floor(32 + ax + (ux + vx) / 3),
+                Math.floor(32 + az + (uz + vz) / 3)], plane: range.batchKey ?? range.planeCullLevel ?? 0};
+        }
+    }
+    return hit && {...hit, depth: closest};
+}
+
+export function pickSceneTerrain(host, ray, uncut = false) {
+    let closest = ray.far;
+    let tile;
+    const {visibleMaps, visibleMapCount} = host.mapManager;
+    const roofPlaneLimit = uncut ? 3 : host.roofPlaneLimit ?? 3;
+    const selectLimit = !uncut && host.roofCutawayGeometry
+        ? Math.min(host.getPlayerRawPlane(), roofPlaneLimit) : roofPlaneLimit;
+    for (let i = 0; i < visibleMapCount; i++) {
+        const square = visibleMaps[i];
+        if (uncut && (square.farOnly || square.interactionPlane >= 0)) continue;
+        const baseX = square.getRenderBaseTileX(), baseZ = square.getRenderBaseTileY();
+        const [x, y, z] = ray.eye;
+        const localRay = {...ray, eye: [x - baseX - 32, y, z - baseZ - 32]};
+        const pick = square.terrainPickTileOffsets ? pickTerrainColumns : pickTile;
+        const hit = pick(square, localRay, closest, selectLimit, uncut ? undefined : host.roofCutaway?.getMask(square));
+        if (!hit) continue;
+        closest = hit.depth;
+        tile = {tileX: baseX + hit.tile[0], tileY: baseZ + hit.tile[1], plane: hit.plane, t: hit.depth};
+    }
+    return tile;
+}

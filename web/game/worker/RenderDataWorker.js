@@ -491,7 +491,8 @@ export const renderDataWorker = {
             transfer.push(
                 ...[result.tileRenderFlags, result.bridgeSurfaceFlags, result.tilePresenceByLevel,
                     result.tileLocOffsetsByLevel, result.tileLocIdsByLevel, result.tileLocTypeRotByLevel, result.objSurfaceHeights,
-                    result.roofLocPlanes, result.roofTerrainPlanes, result.doors?.roofLocPlanes]
+                    result.roofLocPlanes, result.roofTerrainPlanes, result.doors?.roofLocPlanes,
+                    result.terrainPickTileOffsets, result.terrainPickTriangles]
                     .flat().filter(Boolean).map(array => array.buffer),
                 ...result.textures.flatMap(([, levels]) => levels.map(pixels => pixels.buffer)));
             transfer.push(...new Set(result.sceneryTracks?.flatMap(track => track.geometry

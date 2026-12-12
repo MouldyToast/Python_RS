@@ -11,6 +11,7 @@ import { getCanvasResolutionScale } from "./render/quality.js";
 import { isSupported } from "./render/misc.js";
 import { loadScene } from "../scene.js";
 import { RoofCutaway } from "./RoofCutaway.js";
+import { render } from "./render/frame/render.js";
 import { SceneFrameHold } from "./SceneFrameHold.js";
 import { disposeFramebuffers } from "./render/init/framebuffers.js";
 
@@ -25,11 +26,12 @@ export class WebGLOsrsRenderer extends Renderer {
     worldEntityLocs = new Map();
     sceneFrameHold = new SceneFrameHold();
     roofCutaway = new RoofCutaway();
-    roofCutawayGeometry = false;
+    roofCutawayGeometry;
 
     constructor(osrsClient) {
         super();
         this.osrsClient = osrsClient;
+        this.roofCutawayGeometry = osrsClient.clientPlugins.roofCutawayEnabled();
     }
 
     static isSupported() {
@@ -41,7 +43,17 @@ export class WebGLOsrsRenderer extends Renderer {
         this.scheduleInteractionFrame?.();
     }
 
+    render(host, time) {
+        const roofCutawayGeometry = this.osrsClient.clientPlugins.roofCutawayEnabled();
+        if (roofCutawayGeometry !== this.roofCutawayGeometry) {
+            this.roofCutawayGeometry = roofCutawayGeometry;
+            host.clearMaps();
+        }
+        return render(host, time);
+    }
+
     loadScene(position, signal, sceneryVars) {
+        this.roofCutawayGeometry = this.osrsClient.clientPlugins.roofCutawayEnabled();
         const { npcEcs, clientState } = this.osrsClient;
         return loadScene(this, position, signal, sceneryVars, npcEcs, clientState);
     }

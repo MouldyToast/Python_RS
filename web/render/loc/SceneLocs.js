@@ -21,10 +21,13 @@ export function isRoofLocModelType(modelType) {
 
 export function getLocPlaneCullLevel(scene, originalLevel, x, z, modelType) {
     const tile = x * 64 + z;
-    const levels = scene.planes;
-    const bridge = !!(levels[1]?.renderFlags?.[tile] & 2);
+    return getLocPlaneCullLevelForFlags(originalLevel, modelType, level => scene.planes[level]?.renderFlags?.[tile]);
+}
+
+export function getLocPlaneCullLevelForFlags(originalLevel, modelType, flagsAt) {
+    const bridge = !!(flagsAt(1) & 2);
     const level = bridge ? Math.max(0, originalLevel - 1) : originalLevel;
-    const flags = levels[level]?.renderFlags?.[tile] ?? 0;
+    const flags = flagsAt(level) ?? 0;
     const basePlaneCullLevel = flags & 8 ? 0 : bridge && level > 0 ? level - 1 : level;
     if (!isRoofLocModelType(modelType)) return basePlaneCullLevel;
     const baseTarget = level <= 1 ? level + 1 : level;

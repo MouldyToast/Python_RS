@@ -502,6 +502,15 @@ export class MapManager {
         this.trimSquareCache(this.squares);
     }
 
+    clearMaps() {
+        this.suspend();
+        for (const mesh of this.terrain.values()) this.releaseMesh(mesh);
+        this.terrain.clear();
+        this.terrainBytes = 0;
+        this.activeSquares.clear();
+        this.visibleMaps.length = this.visibleMapCount = 0;
+    }
+
     dispose() {
         this.disposed = true;
         this.initialWindow.resolve(false);

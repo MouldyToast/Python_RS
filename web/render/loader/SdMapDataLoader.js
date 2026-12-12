@@ -1086,6 +1086,33 @@ export function appendFarSceneModels(model, addSceneModel, simplified) {
     return output;
 }
 
+// Index the authored draw triangles without duplicating the square's CPU vertex data.
+function buildTerrainPickData(mesh) {
+    const columns = new Array(MAP_SQUARE_SIZE ** 2);
+    const floor = mesh.floor;
+    for (const range of mesh.drawRanges) {
+        const first = range.offset / 4 * 9;
+        const end = first + range.elements * 9;
+        const drawPlane = range.planeCullLevel ?? 0;
+        const heightPlane = range.batchKey ?? drawPlane;
+        for (let i = first; i < end; i += 27) {
+            const x = Math.floor(32 + (floor[i] + floor[i + 9] + floor[i + 18]) / 3);
+            const z = Math.floor(32 + (floor[i + 2] + floor[i + 11] + floor[i + 20]) / 3);
+            if (x < 0 || z < 0 || x >= MAP_SQUARE_SIZE || z >= MAP_SQUARE_SIZE) continue;
+            const tile = z * MAP_SQUARE_SIZE + x;
+            (columns[tile] ??= []).push(i / 27 * 16 + (drawPlane << 2) + heightPlane);
+        }
+    }
+    const terrainPickTileOffsets = new Uint32Array(columns.length + 1);
+    const triangles = [];
+    for (let i = 0; i < columns.length; i++) {
+        terrainPickTileOffsets[i] = triangles.length;
+        if (columns[i]) triangles.push(...columns[i]);
+    }
+    terrainPickTileOffsets[columns.length] = triangles.length;
+    return {terrainPickTileOffsets, terrainPickTriangles: Uint32Array.from(triangles)};
+}
+
 export class SdMapDataLoader {
     sceneChunkCache = new SceneChunkCache();
     modelHashBuf = new ModelHashBuffer();
@@ -1120,6 +1147,7 @@ export class SdMapDataLoader {
                 result.terrainBounds = result.bounds;
                 result.terrainScrollBounds = scrollingGeometryBounds(result.geometry.subarray(0, result.terrainEnd), scrollingLayers);
                 indexTerrain(result, scene);
+                if (roofCutawayGeometry) Object.assign(result, buildTerrainPickData(result));
             }
         }
         if (locUpdate !== "loc") {

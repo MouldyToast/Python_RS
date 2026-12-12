@@ -48,8 +48,7 @@ export function finishSceneFrame(host, gl, sceneProgram, squareReady) {
     gl.useProgram(sceneProgram);
 }
 
-export function checkFrameInteractions(host, view, baseX, baseZ, rawPlane) {
-    host.interactionView = {view, baseX, baseZ, rawPlane};
+export function checkFrameInteractions(host) {
     host.checkInteractions();
     host.osrsClient?.runMouseFollowingTimers();
 }

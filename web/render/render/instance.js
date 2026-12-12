@@ -44,6 +44,19 @@ export async function loadInstanceScene(host, templateChunks, regionX, regionY) 
     }
 }
 
+export function rebuildInstanceGeometry(host) {
+    const instance = host.instance;
+    if (!instance) return;
+    clearTimeout(instance.locRebuildTimer);
+    instance.locReload?.controller.abort();
+    instance.controller.abort();
+    instance.ready.resolve(false);
+    host.instance = undefined;
+    const {templateChunks, regionX, regionY} = instance;
+    void loadInstanceScene(host, templateChunks, regionX, regionY)
+        .catch(error => console.warn("Could not rebuild instance geometry", error));
+}
+
 function scheduleInstanceLocRebuild(host, instance) {
     clearTimeout(instance.locRebuildTimer);
     instance.locRebuildTimer = setTimeout(() => {

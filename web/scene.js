@@ -4,9 +4,9 @@ import { ACTOR_GROUND_CLEARANCE_MODEL_UNITS } from "./render/render/init/shaders
 import { publishMinimapView, registerMinimapData } from "./render/render/minimap.js";
 import { GroundItemMeshes } from "./render/render/draw3.js";
 import { buildNpcModelHighlightTriangles } from "./render/render/interact/highlight2.js";
-import { loadInstanceScene, scheduleInstanceLocUpdate, clearInstance } from "./render/render/instance.js";
+import { rebuildInstanceGeometry, loadInstanceScene, scheduleInstanceLocUpdate, clearInstance } from "./render/render/instance.js";
 import {
-    render, appendNpcOverlays, appendPlayerPrayer, beginSceneFrame, prepareWorldFrame, checkFrameInteractions, finishSceneFrame, maskWorldImage,
+    appendNpcOverlays, appendPlayerPrayer, beginSceneFrame, prepareWorldFrame, checkFrameInteractions, finishSceneFrame, maskWorldImage,
 } from "./render/render/frame/render.js";
 import { isGeometryMapVisible, renderGeometryPass } from "./render/render/frame/render2.js";
 import { NpcInstanceFlushController } from "./game/npc/NpcInstanceFlushController.js";
@@ -995,12 +995,14 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             square => frustum.intersectsBox(square.bounds, square.x - baseX, square.z - baseZ));
         const cameraTile = {x: Math.floor(eye[0] + baseX + 32), y: Math.floor(eye[2] + baseZ + 32)};
         const playerTile = {x: Math.floor(position.x + 0.5), y: Math.floor(position.z + 0.5)};
+        renderer.interactionView = {view, baseX, baseZ, rawPlane: local.level};
         const roofPlaneLimit = renderer.roofPlaneLimit = computeFrameRoofPlaneLimit(renderer, mapManager, {
             playerRawPlane: local.level, cameraPitch: controls.getCameraAngles().pitch,
             cameraTile, playerTile, targetTile: playerTile,
+            roofPlayerTile: (local.worldViewId ?? -1) < 0 ? playerTile : undefined,
         });
         const nextSceneryFrame = updateAnimatedLocs(renderer, now);
-        checkFrameInteractions(renderer, view, baseX, baseZ, local.level);
+        checkFrameInteractions(renderer);
         let animatedTextureVisible = false;
         const translucentDraws = [];
         // Keep back-face culling enabled for terrain and actor draws.
@@ -1185,10 +1187,16 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         return { animatedTextureVisible, interpolatingNpc, nextSceneryFrame };
     }
 
-    const frameHost = {renderer, draw, uploadHost, spotAnimCache, groundItems, playerRenderer};
+    function clearMaps() {
+        cancelPendingMapUploads(uploadHost);
+        mapManager.clearMaps();
+        rebuildInstanceGeometry(instanceHost);
+    }
+
+    const frameHost = {renderer, draw, clearMaps, uploadHost, spotAnimCache, groundItems, playerRenderer};
     function animate(now) {
         frame = undefined;
-        const { animatedTextureVisible, interpolatingNpc, nextSceneryFrame } = render(frameHost, now);
+        const { animatedTextureVisible, interpolatingNpc, nextSceneryFrame } = renderer.render(frameHost, now);
         if (interpolatingNpc || animatedTextureVisible || projectileManager.projectiles.size || gfxManager.npcs.size || gfxManager.players.size || now <= local.ends ||
             [...players.values(), ...npcs.values()].some(actor => now <= actor.ends || now < actor.turnEnds)) {
             scheduleDraw();
