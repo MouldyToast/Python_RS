@@ -12,6 +12,8 @@ Setup needs a JDK 11 or newer on PATH and prepares the browser ZIP from the exis
 
 If the default browser HTTP port is taken or reserved by Windows, the launcher selects a free loopback port. Use the `Open` or `WebGL2` URL printed in the terminal for that run.
 
+Open the Plugins panel and click the plug icon to install from the signed RuneLite 1.12.32 Plugin Hub catalog. Python_RS serves the Hub downloads through the local browser URL. Plugin compatibility depends on the browser runtime, especially for plugins that use desktop native libraries.
+
 The page shows the current startup stage and elapsed time. If it stays black, note the stage, whether the cache counter is moving, and any error in the browser console. You can open the plain `Open` URL to check whether the same issue occurs before WebGL2 is enabled.
 
 ## Try WebGL2 in Lumbridge

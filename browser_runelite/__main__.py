@@ -2,13 +2,14 @@
 import asyncio
 import errno
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from io import BytesIO
 import logging
 from pathlib import Path
 import re
 import shutil
 from threading import Thread
 from urllib.error import HTTPError
-from urllib.request import ProxyHandler, build_opener
+from urllib.request import HTTPRedirectHandler, ProxyHandler, build_opener
 
 from websockets.asyncio.server import serve
 from websockets.exceptions import ConnectionClosed
@@ -38,6 +39,20 @@ CONFIG = {
     "/jav_config.ws", "/javconfig.ws", "/worldlist.ws", "/config.json", "/worlds.js",
     "/rl-api/worlds.js", *HttpServer._DATA_FILE_ROUTES,
 }
+PLUGIN_HUB = "https://repo.runelite.net"
+PLUGIN_HUB_PATH = re.compile(
+    r"/plugins/(?:manifest/1\.12\.32_(?:full|lite)\.js"
+    r"|jar/[A-Za-z0-9_-]+_[A-Za-z0-9_-]+\.jar"
+    r"|icon/[A-Za-z0-9_-]+_[A-Za-z0-9_-]+\.png)"
+)
+
+
+class PluginHubRedirectHandler(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+PLUGIN_HUB_OPENER = build_opener(PluginHubRedirectHandler())
 
 
 class BrowserHandler(SimpleHTTPRequestHandler):
@@ -48,6 +63,17 @@ class BrowserHandler(SimpleHTTPRequestHandler):
             return None
 
         path = self.path.partition("?")[0]
+        if PLUGIN_HUB_PATH.fullmatch(path):
+            return self.open_plugin_hub(path)
+        if path == "/rl-api/pluginhub":
+            # Usage counts are optional. The browser keeps account APIs local.
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", "2")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            return BytesIO(b"{}")
+
         if path in CONFIG:
             try:
                 upstream = CONFIG_OPENER.open(f"http://{HOST}:{CONFIG_PORT}{path}", timeout=5)
@@ -105,6 +131,25 @@ class BrowserHandler(SimpleHTTPRequestHandler):
             self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
         self.end_headers()
         return source
+
+    def open_plugin_hub(self, path):
+        # Serve the signed catalog and its assets from the browser's own origin.
+        try:
+            upstream = PLUGIN_HUB_OPENER.open(PLUGIN_HUB + path, timeout=20)
+        except HTTPError as error:
+            error.close()
+            self.send_error(404 if error.code == 404 else 502, "RuneLite Plugin Hub request failed")
+            return None
+        except OSError:
+            self.send_error(502, "RuneLite Plugin Hub unavailable")
+            return None
+        self.send_response(200)
+        for header in ("Content-Type", "Content-Length"):
+            if header in upstream.headers:
+                self.send_header(header, upstream.headers[header])
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        return upstream
 
     def translate_path(self, path):
         return str(self.asset)

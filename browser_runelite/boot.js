@@ -76,7 +76,11 @@ async function start() {
     await cheerpjInit({
         version: 11,
         wasmGC: false,
-        javaProperties: ["jdk.net.usePlainSocketImpl=true", "pythonrs.browser.origin=" + location.origin],
+        javaProperties: [
+            "jdk.net.usePlainSocketImpl=true",
+            "pythonrs.browser.origin=" + location.origin,
+            "runelite.pluginhub.version=1.12.32",
+        ],
         natives: {
             ...profile?.natives,
             ...renderNatives,
@@ -96,7 +100,6 @@ async function start() {
         ...(profile ? ["--browser-profile"] : []),
         ...(webgl ? ["--browser-webgl"] : []),
         "--jav_config=" + location.origin + "/jav_config.ws",
-        "--safe-mode",
         "--disable-telemetry",
     );
     status.textContent = "RuneLite exited (" + result + ").";
