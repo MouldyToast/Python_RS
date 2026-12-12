@@ -30,7 +30,7 @@ SOCKET_PORT = 8038
 STATIC = {
     "/": HERE / "index.html",
     **{f"/{name}": HERE / name for name in (
-        "boot.js", "profile.js", "render-bridge.js", "webgl2.js", "runtime-worker.js", "game-socket.js",
+        "boot.js", "profile.js", "render-bridge.js", "webgl2.js", "ui-diff.wasm", "runtime-worker.js", "game-socket.js",
     )},
     **{f"/{name}": ASSETS / name for name in ("bootstrap.jar", "runelite.jar", "cache.zip")},
 }

@@ -1,5 +1,8 @@
 const TEXTURE_SIZE = 128;
 const TEXTURE_LAYERS = 256;
+const UI_BAND_HEIGHT = 16;
+const MAX_UI_RECTS = 8;
+const DENSE_UI_RECHECK_FRAMES = 8;
 
 const uiVertex = `#version 300 es
 out vec2 uv;
@@ -134,13 +137,76 @@ function rgb(color) {
     return [(color >>> 16 & 255) / 255, (color >>> 8 & 255) / 255, (color & 255) / 255];
 }
 
-export function createWebGL2(host) {
+export async function loadUiDiff() {
+    try {
+        const response = await fetch(new URL("./ui-diff.wasm", import.meta.url));
+        if (!response.ok) return null;
+        const { instance } = await WebAssembly.instantiate(await response.arrayBuffer());
+        return instance.exports;
+    } catch {
+        // Browsers without Wasm SIMD keep using full uploads.
+        return null;
+    }
+}
+
+function findUiChanges(diff, current, previous, width, height, rects) {
+    let count = 0;
+    let area = 0;
+    for (let band = 0; band < height; band += UI_BAND_HEIGHT) {
+        let left = width, right = 0, top = height, bottom = 0;
+        const end = Math.min(band + UI_BAND_HEIGHT, height);
+        for (let y = band; y < end; y++) {
+            const offset = y * width * 4;
+            const edges = diff.rowBounds(current.byteOffset + offset, previous.byteOffset + offset, width);
+            if (edges === 0) continue;
+            left = Math.min(left, edges >>> 16);
+            right = Math.max(right, edges & 0xffff);
+            top = Math.min(top, y);
+            bottom = y + 1;
+        }
+        if (left === width) continue;
+        const bandArea = (right - left) * (bottom - top);
+        const lastRect = (count - 1) * 4;
+        if (count > 0 && rects[lastRect + 3] === top && rects[lastRect] === left && rects[lastRect + 2] === right) {
+            rects[lastRect + 3] = bottom;
+        } else {
+            if (count === MAX_UI_RECTS) return -1;
+            const next = count++ * 4;
+            rects[next] = left;
+            rects[next + 1] = top;
+            rects[next + 2] = right;
+            rects[next + 3] = bottom;
+        }
+        area += bandArea;
+        if (area >= current.length / 2) return -1;
+    }
+    return count;
+}
+
+function broadlyChangedUi(pixels, previous, width, height) {
+    let changed = 0;
+    for (let y = 1; y < 8; y += 2) {
+        const row = Math.floor(y * height / 8) * width;
+        for (let x = 1; x < 8; x += 2) {
+            const i = row + Math.floor(x * width / 8);
+            if (pixels[i] !== previous[i] && ++changed === 12) return true;
+        }
+    }
+    return false;
+}
+
+export function createWebGL2(host, uiDiff) {
     const canvas = document.createElement("canvas");
     canvas.style.cssText = "display:none;position:absolute;pointer-events:none;z-index:10000";
     canvas.setAttribute("aria-hidden", "true");
     host.append(canvas);
     let gl, world, ui, dynamic, cameraBuffer, layers, uiTexture, uiWidth, uiHeight, dynamicCapacity;
     let worldUniforms, uiUniforms;
+    let previousUi, currentUi;
+    let uiUploadBytes = 0;
+    let totalUiUploadBytes = 0;
+    let denseUiFrames = 0, fullUiFrames = 0;
+    const uiRects = new Int32Array(MAX_UI_RECTS * 4);
     const zones = new Map();
     const animations = new Float32Array(TEXTURE_LAYERS * 2);
     const readyLayers = new Uint32Array(TEXTURE_LAYERS / 32);
@@ -267,20 +333,95 @@ export function createWebGL2(host) {
         gl.disable(gl.SCISSOR_TEST);
     }
 
+    function resetUiCopies(pixels, width) {
+        previousUi = undefined;
+        currentUi = undefined;
+        denseUiFrames = fullUiFrames = 0;
+        if (!uiDiff || width > 0xffff) return;
+        const pages = Math.ceil(pixels.byteLength * 2 / 65536);
+        const existingPages = uiDiff.memory.buffer.byteLength / 65536;
+        if (pages > existingPages) {
+            try {
+                uiDiff.memory.grow(pages - existingPages);
+            } catch {
+                return;
+            }
+        }
+        previousUi = new Int32Array(uiDiff.memory.buffer, 0, pixels.length);
+        currentUi = new Int32Array(uiDiff.memory.buffer, pixels.byteLength, pixels.length);
+        previousUi.set(pixels);
+    }
+
+    function uiChanges(pixels) {
+        if (!currentUi) return -1;
+        if (fullUiFrames > 0) {
+            // The final full upload becomes the new comparison frame.
+            if (--fullUiFrames === 0) previousUi.set(pixels);
+            return -1;
+        }
+        if (broadlyChangedUi(pixels, previousUi, uiWidth, uiHeight)) {
+            if (++denseUiFrames === 2) {
+                // Two busy frames justify a short break from comparing.
+                denseUiFrames = 0;
+                fullUiFrames = DENSE_UI_RECHECK_FRAMES;
+            } else {
+                previousUi.set(pixels);
+            }
+            return -1;
+        }
+        denseUiFrames = 0;
+        currentUi.set(pixels);
+        const count = findUiChanges(uiDiff, currentUi, previousUi, uiWidth, uiHeight, uiRects);
+        if (count !== 0) {
+            const swap = previousUi;
+            previousUi = currentUi;
+            currentUi = swap;
+        }
+        return count;
+    }
+
+    function uploadUi(frame) {
+        uiUploadBytes = 0;
+        const resize = uiWidth !== frame.width || uiHeight !== frame.height;
+        const count = resize ? -1 : uiChanges(frame.ui);
+        if (count === 0) return;
+        const bytes = new Uint8Array(frame.ui.buffer, frame.ui.byteOffset, frame.ui.byteLength);
+        if (resize) {
+            uiWidth = frame.width;
+            uiHeight = frame.height;
+            gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, uiWidth, uiHeight, 0, gl.RGBA, gl.UNSIGNED_BYTE, bytes);
+            resetUiCopies(frame.ui, uiWidth);
+            uiUploadBytes = bytes.byteLength;
+            return;
+        }
+        if (count < 0) {
+            gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, uiWidth, uiHeight, gl.RGBA, gl.UNSIGNED_BYTE, bytes);
+            uiUploadBytes = bytes.byteLength;
+        } else {
+            // Read rectangles directly from RuneLite's rows without repacking them.
+            gl.pixelStorei(gl.UNPACK_ROW_LENGTH, uiWidth);
+            try {
+                for (let i = 0; i < count * 4; i += 4) {
+                    const x = uiRects[i], y = uiRects[i + 1];
+                    const width = uiRects[i + 2] - x, height = uiRects[i + 3] - y;
+                    gl.texSubImage2D(gl.TEXTURE_2D, 0, x, y, width, height, gl.RGBA, gl.UNSIGNED_BYTE,
+                        bytes, (y * uiWidth + x) * 4);
+                    uiUploadBytes += width * height * 4;
+                }
+            } finally {
+                gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0);
+            }
+        }
+    }
+
     function drawUi(frame) {
         gl.viewport(0, 0, frame.width, frame.height);
         gl.useProgram(ui);
         gl.bindVertexArray(null);
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, uiTexture);
-        const bytes = new Uint8Array(frame.ui.buffer, frame.ui.byteOffset, frame.ui.byteLength);
-        if (uiWidth !== frame.width || uiHeight !== frame.height) {
-            uiWidth = frame.width;
-            uiHeight = frame.height;
-            gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, uiWidth, uiHeight, 0, gl.RGBA, gl.UNSIGNED_BYTE, bytes);
-        } else {
-            gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, uiWidth, uiHeight, gl.RGBA, gl.UNSIGNED_BYTE, bytes);
-        }
+        uploadUi(frame);
+        totalUiUploadBytes += uiUploadBytes;
         gl.enable(gl.BLEND);
         gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
         gl.uniform4f(uiUniforms.overlay, ...rgb(frame.overlay), (frame.overlay >>> 24) / 255);
@@ -290,7 +431,10 @@ export function createWebGL2(host) {
 
     return {
         name: "WebGL2",
-        report: () => ({ worldDrawCalls, culledDrawCalls }),
+        report: () => ({
+            worldDrawCalls, culledDrawCalls, uiUploadBytes, totalUiUploadBytes,
+            uiUploadMode: currentUi ? "partial" : "full",
+        }),
         configure({ vertex, fragment, hsl }) {
             gl = canvas.getContext("webgl2", { alpha: false, antialias: false, failIfMajorPerformanceCaveat: true });
             if (!gl) throw new Error("Could not start a hardware WebGL2 context");
@@ -318,6 +462,7 @@ export function createWebGL2(host) {
             dynamic = geometry(gl, true);
             dynamicCapacity = 0;
             uiTexture = gl.createTexture();
+            uiWidth = uiHeight = undefined;
             gl.activeTexture(gl.TEXTURE0);
             gl.bindTexture(gl.TEXTURE_2D, uiTexture);
             gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);

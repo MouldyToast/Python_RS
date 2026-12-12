@@ -76,4 +76,8 @@ Each in-game sample reports the draw completion rate and median, 95th percentile
 
 WebGL2 checks each static zone's vertex bounds against the four camera edges before sending its draw calls. `runeLiteRenderer.report()` includes `worldDrawCalls` and `culledDrawCalls` for the latest frame. Dynamic models and the order of the remaining draws are preserved.
 
+To compare interface uploads, use `?renderer=webgl2&profile=1` for full uploads and `?renderer=webgl2&profile=1&uiUploads=partial` for the experimental mode. Use the same viewport, camera and route in both runs. The partial mode uploads fewer pixels when changes are local and uses full uploads when the interface changes broadly. The renderer report includes `uiUploadMode`, `uiUploadBytes` for the latest frame, and `totalUiUploadBytes` since launch. Compare the byte totals over equal numbers of frames and use `runeLiteProfile.report()` for frame timing.
+
+The partial mode uses a small Wasm SIMD comparison module. Its source is `ui-diff.wat`. Regenerate it with `wat2wasm browser_runelite/ui-diff.wat -o browser_runelite/ui-diff.wasm`. Browsers without Wasm SIMD use full uploads.
+
 The WebGL2 path targets the top-level world view. It orders translucent geometry by model distance, which can differ from the desktop plugin's per-face ordering. A Chromium fixture verified the bundled shader, textured geometry, moving model vertices, interface compositing, and canvas alignment through CheerpJ. A full Lumbridge login with the revision 239 cache and hardware performance measurements still need local verification.
