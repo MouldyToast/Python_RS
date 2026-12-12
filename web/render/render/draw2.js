@@ -40,7 +40,9 @@ export function drawTerrain(gl, square, point, distance, inFrustum, lodDistance 
 
 // Resident animated locs already have their own draw. Keep the gaps in the
 // static pass when combining consecutive visible placements.
-export function filterSceneryRanges(geometry, visible, select = range => range) {
+export function filterSceneryRanges(geometry, visible, select = range => range, batch) {
+    const visibility = batch?.(geometry.sceneryRanges) ?? 0;
+    if (visibility < 0) return [];
     const result = [];
     let span = 0;
     for (const range of geometry.sceneryRanges) {
@@ -50,7 +52,7 @@ export function filterSceneryRanges(geometry, visible, select = range => range) 
             span++;
         }
         if (span === geometry.opaqueRanges.length) break;
-        if (range.start < geometry.opaqueRanges[span][0] || !visible(range)) continue;
+        if (range.start < geometry.opaqueRanges[span][0] || (!visibility && !visible(range))) continue;
         const {start, count} = select(range);
         if (!count) continue;
         const last = result.at(-1);

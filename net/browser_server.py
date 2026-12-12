@@ -321,6 +321,7 @@ ASSETS = {
     "/rs/config/loctype/LocTypeLoader.js": ("rs/config/loctype/LocTypeLoader.js", "text/javascript; charset=utf-8"),
     "/rs/map/MapFileLoader.js": ("rs/map/MapFileLoader.js", "text/javascript; charset=utf-8"),
     "/rs/map/MapFileIndex.js": ("rs/map/MapFileIndex.js", "text/javascript; charset=utf-8"),
+    "/game/Frustum.js": ("game/Frustum.js", "text/javascript; charset=utf-8"),
     "/game/MapManager.js": ("game/MapManager.js", "text/javascript; charset=utf-8"),
     "/common/chat/chatFormatting.js": ("common/chat/chatFormatting.js", "text/javascript; charset=utf-8"),
     "/common/utils/DeviceUtil.js": ("common/utils/DeviceUtil.js", "text/javascript; charset=utf-8"),

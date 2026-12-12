@@ -1,3 +1,4 @@
+import { Frustum } from "./game/Frustum.js";
 import { ACTOR_GROUND_CLEARANCE_MODEL_UNITS } from "./render/render/init/shaders.js";
 import { publishMinimapView, registerMinimapData } from "./render/render/minimap.js";
 import { GroundItemMeshes } from "./render/render/draw3.js";
@@ -9,7 +10,7 @@ import {
 import { isGeometryMapVisible, renderGeometryPass } from "./render/render/frame/render2.js";
 import { NpcInstanceFlushController } from "./game/npc/NpcInstanceFlushController.js";
 import { usesNpcPriorityPass, getNpcPriorityGeometry, getPainterIndices, drawNpcPriorityPass } from "./render/npc/NpcPriorityPass.js";
-import { sceneryRangeVisible, selectSceneryRange } from "./render/SceneryVisibility.js";
+import { sceneryBatchVisibility, sceneryRangeVisible, selectSceneryRange } from "./render/SceneryVisibility.js";
 import { drawTerrain, filterSceneryRanges, isMapWithinRenderDistance } from "./render/render/draw2.js";
 import { createOverlay, projectOverlay } from "./ui/devoverlay/Overlay.js";
 import { ensureActorTileSelectionForFrame } from "./render/render/overlays4.js";
@@ -83,26 +84,6 @@ export async function loadScene(renderer, position, requestSignal, sceneryVars, 
         disposeScene();
         throw error;
     }
-}
-
-export function frustumPlanes(matrix) {
-    const planes = [];
-    for (let axis = 0; axis < 3; axis++) {
-        for (const sign of [-1, 1]) {
-            planes.push([3, 7, 11, 15].map(index => matrix[index] + sign * matrix[index - 3 + axis]));
-        }
-    }
-    return planes;
-}
-
-export function squareInFrustum(planes, { min, max }, offsetX, offsetZ) {
-    for (const [x, y, z, w] of planes) {
-        // The box is outside only if its corner furthest into this plane is outside.
-        const distance = x * ((x < 0 ? min[0] : max[0]) + offsetX) +
-            y * (y < 0 ? min[1] : max[1]) + z * ((z < 0 ? min[2] : max[2]) + offsetZ) + w;
-        if (distance < -0.001) return false;
-    }
-    return true;
 }
 
 export function actorBounds(geometry) {
@@ -955,10 +936,12 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         });
     }
 
-    function addLocAlphaDraws(geometry, offsetX, offsetZ, draws, visible, select) {
+    function addLocAlphaDraws(geometry, offsetX, offsetZ, draws, visible, select, batch) {
+        const visibility = batch(geometry.translucentLocations);
+        if (visibility < 0) return;
         const matrix = view.matrix;
         for (const range of geometry.translucentLocations) {
-            if (!visible(range)) continue;
+            if (!visibility && !visible(range)) continue;
             const {start, count} = select(range);
             if (!count) continue;
             const [cx, cy, cz] = range.center;
@@ -968,6 +951,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
     }
 
     let interactionTime;
+    const frustum = new Frustum();
     function draw(now) {
         const frameCycle = now / 20;
         const cycle = Math.floor(frameCycle);
@@ -1012,9 +996,10 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         // One scroll unit per 20 ms, with 128 units per repeat.
         gl.uniform1f(texturePhaseUniform, (now % 2560) / 2560);
         gl.uniform2f(facingUniform, 1, 0);
-        const planes = frustumPlanes(view.matrix);
+        frustum.setPlanes(view.matrix);
+        const planes = frustum.planes;
         mapManager.updateVisibleMaps(drawnSources(), drawnMeshes(), playerX, playerZ, renderDistance, !!instanceHost.instance,
-            square => squareInFrustum(planes, square.bounds, square.x - baseX, square.z - baseZ));
+            square => frustum.intersectsBox(square.bounds, square.x - baseX, square.z - baseZ));
         const nextSceneryFrame = updateAnimatedLocs(renderer, now);
         checkFrameInteractions(renderer, view, baseX, baseZ, local.level);
         let animatedTextureVisible = false;
@@ -1030,8 +1015,10 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         for (const square of mapManager.visibleMaps) {
             if (!isGeometryMapVisible(mapManager, square, cullTile, renderDistance)) continue;
             const offsetX = square.x - baseX, offsetZ = square.z - baseZ;
-            const inFrustum = bounds => squareInFrustum(planes, bounds, offsetX, offsetZ);
+            const inFrustum = bounds => frustum.intersectsBox(bounds, offsetX, offsetZ);
             const moving = mapManager.worldEntityMapIds.has(square.id);
+            const batch = ranges => moving ? 0 : sceneryBatchVisibility(ranges, square, cullTile,
+                renderDistance, frustum, offsetX, offsetZ);
             const select = range => moving ? range : selectSceneryRange(range, square, cullTile, lodDistance);
             const visible = range => moving || sceneryRangeVisible(range, square, cullTile, renderDistance, inFrustum);
             for (const track of square.sceneryAnimations) {
@@ -1062,13 +1049,13 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             gl.bindVertexArray(layouts.get(square.terrainBuffer));
             if (square.indexCount) drawTerrain(gl, square, cullTile, renderDistance,
                 inFrustum, lodDistance);
-            const opaqueRanges = filterSceneryRanges(square, visible, select);
+            const opaqueRanges = filterSceneryRanges(square, visible, select, batch);
             renderGeometryPass(gl, drawBackend, layouts.get(square.buffer), opaqueRanges);
-            addLocAlphaDraws(square, offsetX, offsetZ, translucentDraws, visible, select);
+            addLocAlphaDraws(square, offsetX, offsetZ, translucentDraws, visible, select, batch);
             if (square.doors?.buffer) {
                 const doors = square.doors;
-                renderGeometryPass(gl, drawBackend, layouts.get(doors.buffer), filterSceneryRanges(doors, visible, select));
-                addLocAlphaDraws(doors, offsetX, offsetZ, translucentDraws, visible, select);
+                renderGeometryPass(gl, drawBackend, layouts.get(doors.buffer), filterSceneryRanges(doors, visible, select, batch));
+                addLocAlphaDraws(doors, offsetX, offsetZ, translucentDraws, visible, select, batch);
             }
             for (const track of square.locTracks) {
                 if (!visible(track)) continue;
@@ -1098,7 +1085,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
                 }
             });
             animatedTextureVisible ||= square.scrollBounds !== null &&
-                squareInFrustum(planes, square.scrollBounds, offsetX, offsetZ);
+                frustum.intersectsBox(square.scrollBounds, offsetX, offsetZ);
         }
         const nearbyPlayers = [...players.values()].filter(player => player.level === level);
         const visibleMaps = mapManager.collectRenderGridMapIds(eye[0] + baseX + 32, eye[2] + baseZ + 32, playerX, playerZ,
