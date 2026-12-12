@@ -18,12 +18,6 @@ Rerun `setup_browser_runelite.py` after updating to the browser Plugin Hub optim
 
 While typing, the Hub waits for a short pause and searches its keyword index away from Swing's event thread. Results use RuneLite's fuzzy matching and ranking, and visible rows are reused when they still match.
 
-### GPU (experimental)
-
-Install **GPU (experimental)** from Plugin Hub, then use its switch in the installed Plugins list. Its browser adapter uses WebGL2 and supports draw distance and fog depth. WebGL2 takes over when the game world opens. On the normal launcher URL, turning the plugin off restores software rendering. The `?renderer=webgl2` URL keeps WebGL2 active and uses the browser renderer's default settings when the plugin is off. The adapter targets the signed GPU (experimental) release in the revision 239 catalog. Desktop OpenGL options are outside the browser adapter.
-
-Rerun `setup_browser_runelite.py` to build the adapter into the browser bootstrap.
-
 ### Plugin Hub benchmark
 
 In one fresh Chromium session per build, open Plugin Hub and type `Bank Memory` while the same 1.12.32 catalog loads. The first request for the result's icon marks the first visible result. The test used revision 239 and cache 2615 in both builds.
