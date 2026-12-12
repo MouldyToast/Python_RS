@@ -1,4 +1,4 @@
-# content/bosses/chaos_elemental.py — written from boss_data_card v6
+# content/bosses/chaos_elemental/spec.py — written from boss_data_card v6
 # output + Elvarg combat method audit data.
 #
 # Data sources:

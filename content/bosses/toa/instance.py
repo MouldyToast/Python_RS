@@ -1,12 +1,8 @@
 """
-content/bosses/toa_instance.py — Tombs of Amascut raid controller.
+content/bosses/toa/instance.py — Tombs of Amascut raid controller.
 
-FLAT module (same convention as jad_instance.py, kbd_instance.py).
-
-Division of labour:
-  - toa_instance.py (this file) = room transitions, raid state, loc wiring,
-    puzzle state machines
-  - boss specs (sitting 3+)     = how each boss fights (Zebak, Kephri, etc.)
+The controller owns room transitions, raid state, interactions, and puzzles.
+Each boss spec defines how that boss fights.
 
 Sitting 1: skeleton — lobby entry, Nexus doors, room transitions.
 Sitting 2: Crondis puzzle — palm tree spawning, watering interaction,

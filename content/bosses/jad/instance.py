@@ -1,14 +1,8 @@
 """
-content/bosses/jad_instance.py — TzHaar Fight Caves wave controller.
+TzHaar Fight Caves wave controller.
 
-FLAT module (sibling of the jad.py boss spec) — never create a
-content/bosses/jad/ directory; it would shadow jad.py exactly like the
-kbd collision (see fix_kbd_module_collision_v1.md).
-
-Division of labour (design decision #1):
-  - jad.py (boss spec)   = how TzTok-Jad fights (blocked on Sitting 7)
-  - generated npc stubs  = how each wave monster fights
-  - THIS file            = which NPCs exist when, and where
+The Jad spec defines his attacks. The NPC content defines the wave monsters'
+combat. This script controls which NPCs spawn and when.
 
 Mechanics, all from authoritative sources:
 

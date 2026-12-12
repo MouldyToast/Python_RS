@@ -71,7 +71,7 @@ class InstanceSettings:
 # --- Settings table (OpenRune InstanceSettingsTable.kt rows) -----------
 #
 # kbd row notes:
-#   enter/exit coords use OUR live-verified tiles from kbd_instance.py
+#   enter/exit coords use OUR live-verified tiles from content/bosses/kbd/instance.py
 #   ((2271,4680) in, (3067,10253) out) rather than OpenRune's RegionLocal
 #   values, which land one tile off against the rev-239 map.
 #   Boss spawn RegionLocal(0, 35, 73, 31, 22) → static (2271, 4694).

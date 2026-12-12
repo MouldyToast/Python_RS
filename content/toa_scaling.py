@@ -825,8 +825,7 @@ TOA_TRADEABLE_VISIBLE_TICKS     = -1
 TOA_TRADEABLE_INVISIBLE_TICKS   = -1
 
 # Chunk coordinates — source region chunks for instance copying.
-# Cross-reference with ROOMS dict in toa_instance.py to ensure
-# region IDs map to the same source data.
+# Keep these regions in sync with ROOMS in content/bosses/toa/instance.py.
 # Source: EncounterType.java constructor (chunkX, chunkY).
 ENCOUNTER_CHUNKS = {
     "nexus":    (440, 640),

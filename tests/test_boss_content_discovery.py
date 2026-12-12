@@ -1,0 +1,47 @@
+"""Check that server startup finds specs and instance plugins in boss packages."""
+
+from pathlib import Path
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+from api.account.character.persistence_registry import PersistenceRegistry
+from api.bosses.runtime.encounter_registry import EncounterRegistry
+from api.npc.npc_content_loader import load_npc_content
+from engine.events.event_bus import EventBus, load_plugins
+
+
+class BossContentDiscoveryTest(unittest.TestCase):
+    def test_boss_specs_and_instance_scripts_load_from_packages(self):
+        expected_specs = {
+            "chaos_elemental": (2054,),
+            "jad": (3127,),
+            "kbd": (239,),
+            "vorkath": (8061,),
+            "zebak": (11730, 11732),
+            "zulrah": (2042, 2043, 2044),
+        }
+        names = {npc_id: name for name, ids in expected_specs.items() for npc_id in ids}
+        entity_defs = SimpleNamespace(npcs={
+            npc_id: SimpleNamespace(params={}) for npc_id in names
+        })
+        registry = EncounterRegistry()
+        dumps = Path(__file__).resolve().parents[1] / "data" / "osrs-dumps"
+        server = SimpleNamespace(
+            dumps_loader=SimpleNamespace(path=dumps),
+            persistence_registry=PersistenceRegistry(),
+        )
+        bus = EventBus()
+        with (
+            patch("api.bosses.runtime.boss_combat.encounter_registry", registry),
+            patch("api.instances.instance_script.get_instance_manager", return_value=object()),
+        ):
+            result = load_npc_content(entity_defs, package="content.bosses", server=server)
+            self.assertEqual(load_plugins("content.bosses", bus, server), 5)
+
+        self.assertEqual(result["spec_ids"], sorted(names))
+        for npc_id, name in names.items():
+            self.assertEqual(registry.lookup(npc_id).source, f"content.bosses.{name}.spec")
+
+        for event, key in (("loc_op1", 1816), ("npc_op1", 8059), ("loc_op2", 46242)):
+            self.assertTrue(bus.contains(event, key), (event, key))

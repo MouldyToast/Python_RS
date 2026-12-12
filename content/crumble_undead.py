@@ -2,7 +2,7 @@
 
 from api.combat.combat_formulas.combat_attributes import PARAM_UNDEAD
 from api.player_output.ui_api import mes
-from content.bosses.vorkath_specials import ZOMBIFIED_SPAWN
+from content.bosses.vorkath.mechanics import ZOMBIFIED_SPAWN
 from content.elemental_spells import ElementalSpellAttack
 from engine.events.event_bus import PluginScript
 

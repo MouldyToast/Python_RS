@@ -3,7 +3,7 @@
 from random import randint
 
 from api.combat.combat_weapon.combat_equipment import WEARPOS_RIGHTHAND
-from content.bosses.instances.toa_shared import in_tombs
+from content.bosses.toa.shared import in_tombs
 
 FANG_NAMES = {"osmumten's fang", "osmumten's fang (or)"}
 

@@ -9,7 +9,7 @@ from api.instances.instance_settings import InstanceSettings, register_settings
 from api.player_output.dialogs import choice_dialog
 from api.player_output.output import _build_message_game, _send
 from api.player_output.ui_api import mes
-from content.bosses.zulrah import FORMS, POSITIONS, ZulrahFight
+from .mechanics import FORMS, POSITIONS, ZulrahFight
 from engine.game.player_queue import delay, is_delayed
 from engine.game.teleport import standard_teleport
 from engine.routefinder.collision_flags import BLOCK_WALK, GROUND_DECOR, LOC

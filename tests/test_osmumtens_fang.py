@@ -37,7 +37,7 @@ class OsmumtensFangTests(unittest.TestCase):
         self.player.cur_x, self.player.cur_z = 6435, 39
         regions = Mock()
         regions.zone_copy_at.return_value = (3520 >> 3, 5120 >> 3, 0, 1)
-        with (patch("content.bosses.instances.toa_shared.get_region_manager", return_value=regions),
+        with (patch("content.bosses.toa.shared.get_region_manager", return_value=regions),
               patch.object(fang, "roll_up_to", side_effect=[1, 35, 10, 11, 3, 28]) as roll):
             self.assertEqual(fang.roll_damage(self.player, "stab", 100, 80, 40), 34)
         regions.zone_copy_at.assert_called_once_with(6435 >> 3, 39 >> 3, 0)

@@ -1,4 +1,4 @@
-# content/bosses/zebak.py — Zebak boss spec (ToA sitting 3).
+# content/bosses/zebak/spec.py — Zebak boss spec (ToA sitting 3).
 #
 # Data sources (read, not guessed):
 #   ZebakDetector.java — attack animations, hit delays, graphics IDs

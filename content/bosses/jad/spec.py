@@ -1,4 +1,4 @@
-# content/bosses/jad.py — TzTok-Jad (Fight Cave wave 63 boss).
+# content/bosses/jad/spec.py — TzTok-Jad (Fight Cave wave 63 boss).
 # Sources: OSRS Wiki (max hits, attack rate, mechanics),
 # osrs-dumps rev 239 (NPC ID, seq.sym anim IDs, npc.sym),
 # Rune-Server Elvarg thread + community (spotanim IDs 448/451).

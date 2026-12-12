@@ -6,7 +6,7 @@ import random
 from api.account.character.persistence_registry import PersistenceSegment
 from api.instances.instance_script import InstanceScript
 from api.instances.instance_settings import InstanceSettings, register_settings
-from content.bosses.vorkath_specials import ZOMBIFIED_SPAWN
+from .mechanics import ZOMBIFIED_SPAWN
 from engine.game.movement import exact_move
 from engine.game.player_queue import delay, is_delayed, queue_action
 

@@ -13,8 +13,11 @@ from api.bosses.runtime.encounter_registry import EncounterRegistry
 from api.combat.combat_commons.types import CombatState
 from api.combat.combat_scripts.combat_nvp import _npc_swing
 from api.instances.instance_manager import InstanceManager
-from content.bosses import vorkath, vorkath_specials, zulrah
-from content.bosses.instances.zulrah_instance import LANDING, ZulrahInstanceScript
+from content.bosses.vorkath import mechanics as vorkath_mechanics
+from content.bosses.vorkath import spec as vorkath_spec
+from content.bosses.zulrah import mechanics as zulrah_mechanics
+from content.bosses.zulrah import spec as zulrah_spec
+from content.bosses.zulrah.instance import LANDING, ZulrahInstanceScript
 from engine.game.npc_world import NpcWorld
 
 
@@ -59,7 +62,7 @@ class Shrine:
             remove_loc=lambda *args: self.record("remove_cloud", *args),
         )
         combat = SimpleNamespace(
-            equipment=None, npc_combat=dict.fromkeys(zulrah.FORMS.values(), object()),
+            equipment=None, npc_combat=dict.fromkeys(zulrah_mechanics.FORMS.values(), object()),
         )
         self.server = SimpleNamespace(
             npc_world=self.world, loc_world=loc_world, combat_system=combat,
@@ -72,21 +75,21 @@ class Shrine:
         ):
             patches.enter_context(patch(f"{module}.encounter_registry", registry))
         self.registry = registry
-        register(None, zulrah.spec, "zulrah", npc_ids=zulrah.npc_ids)
-        patches.enter_context(patch.object(zulrah, "random", return_value=0.6))
-        patches.enter_context(patch.object(zulrah, "randrange", return_value=0))
-        patches.enter_context(patch.object(zulrah, "randint", side_effect=lambda low, high: low))
-        patches.enter_context(patch.object(zulrah, "has_line_of_walk", return_value=False))
-        patches.enter_context(patch.object(zulrah, "clear_route"))
-        patches.enter_context(patch.object(zulrah, "delay"))
+        register(None, zulrah_spec.spec, "zulrah", npc_ids=zulrah_spec.npc_ids)
+        patches.enter_context(patch.object(zulrah_mechanics, "random", return_value=0.6))
+        patches.enter_context(patch.object(zulrah_mechanics, "randrange", return_value=0))
+        patches.enter_context(patch.object(zulrah_mechanics, "randint", side_effect=lambda low, high: low))
+        patches.enter_context(patch.object(zulrah_mechanics, "has_line_of_walk", return_value=False))
+        patches.enter_context(patch.object(zulrah_mechanics, "clear_route"))
+        patches.enter_context(patch.object(zulrah_mechanics, "delay"))
         self.player.player_info_state = Mock()
-        patches.enter_context(patch.object(zulrah, "has_line_of_sight",
+        patches.enter_context(patch.object(zulrah_mechanics, "has_line_of_sight",
                                           side_effect=self.line_of_sight))
-        patches.enter_context(patch.object(zulrah, "try_venom",
+        patches.enter_context(patch.object(zulrah_mechanics, "try_venom",
                                           side_effect=lambda *_: self.record("venom")))
-        for module in (zulrah.__name__, EffectInterpreter.__module__):
+        for module in (zulrah_mechanics.__name__, EffectInterpreter.__module__):
             patches.enter_context(patch(f"{module}._synth_sound", side_effect=self.sound))
-        patches.enter_context(patch.object(zulrah, "_send_proj_anim",
+        patches.enter_context(patch.object(zulrah_mechanics, "_send_proj_anim",
                                           side_effect=self.hazard_projectile))
         patches.enter_context(patch(f"{EffectInterpreter.__module__}.send_npc_projectile",
                                     side_effect=self.attack_projectile))
@@ -107,7 +110,7 @@ class Shrine:
             self.record("rotation", chosen)
             return chosen
 
-        self.fight = zulrah.ZulrahFight(
+        self.fight = zulrah_mechanics.ZulrahFight(
             self.manager, self.server, self.instance, self.player, self.npc, pick
         )
 
@@ -277,18 +280,18 @@ class ZulrahRotationTest(unittest.TestCase):
             shrine = Shrine(patches, 0)
             npc, player = shrine.npc, shrine.player
             npc.type_id = 8061
-            register(None, vorkath.spec, "vorkath", npc_ids=vorkath.npc_ids)
+            register(None, vorkath_spec.spec, "vorkath", npc_ids=vorkath_spec.npc_ids)
             spec_entry = shrine.registry.lookup(npc.type_id)
             encounter = shrine.registry.of(npc, spec_entry)
             mechanics = Mock()
-            patches.enter_context(patch.object(vorkath_specials, "_instance_special",
+            patches.enter_context(patch.object(vorkath_mechanics, "_instance_special",
                                               return_value=mechanics))
-            patches.enter_context(patch.object(vorkath_specials.random, "choice",
+            patches.enter_context(patch.object(vorkath_mechanics.random, "choice",
                                               return_value=True))
             original_run = EffectInterpreter.run
 
             def run_special_only(engine, effect):
-                if effect is vorkath.spec.abilities["special"]:
+                if effect is vorkath_spec.spec.abilities["special"]:
                     original_run(engine, effect)
 
             patches.enter_context(patch.object(EffectInterpreter, "run",

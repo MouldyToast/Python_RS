@@ -321,8 +321,10 @@ def _validate(modname, mod, errors):
     has_spec = hasattr(mod, "spec")
     has_template = hasattr(mod, "template")
     if not has_spec and not has_template:
-        logger.warning(f"npc_content: {modname} has neither `spec` nor "
-                       f"`template` — not a per-NPC content module")
+        # Boss packages also contain mechanics and instance plugins.
+        if not modname.startswith("content.bosses.") or modname.endswith(".spec"):
+            logger.warning(f"npc_content: {modname} has neither `spec` nor "
+                           f"`template` — not a per-NPC content module")
         return None
 
     npc_ids = getattr(mod, "npc_ids", None)
@@ -442,6 +444,8 @@ def load_npc_content(entity_defs, npc_combat=None,
             entry for pkg in pkgs
             for entry in pkgutil.walk_packages(
                 pkg.__path__, prefix=pkg.__name__ + ".")):
+        if _ispkg:
+            continue
         try:
             mod = importlib.import_module(modname)
         except Exception as e:

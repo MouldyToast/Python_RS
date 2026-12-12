@@ -1,5 +1,5 @@
 """
-content/bosses/kbd/kbd_instance.py — KBD lair via the instance system.
+content/bosses/kbd/instance.py — KBD lair via the instance system.
 
 Replaces the Wave-0 direct-telejump stub.  Mirrors OpenRune
 KingBlackDragonInstance.kt:

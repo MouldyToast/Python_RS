@@ -247,3 +247,9 @@ ROTATIONS = (
         )),
     ),
 )
+
+
+ROTATION_PHASES = tuple(
+    tuple(f"rotation_{rotation + 1}_phase_{index + 1}" for index in range(len(phases)))
+    for rotation, phases in enumerate(ROTATIONS)
+)

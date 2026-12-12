@@ -1,4 +1,4 @@
-# content/bosses/kbd.py — port of OpenRune
+# content/bosses/kbd/spec.py — port of OpenRune
 # content/bosses/kbd/KingBlackDragon.kt (verified against 2026-07-14
 # shallow clone; sitting 6). Every value verbatim from the Kotlin.
 #

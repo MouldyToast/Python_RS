@@ -86,4 +86,4 @@ drops = {
     "brimstone_key_roll": True,   # wiki (deferred hook)
 }
 
-spec = None  # Combat behavior is registered by content.bosses.vorkath.
+spec = None  # Combat behavior is registered by content.bosses.vorkath.spec.

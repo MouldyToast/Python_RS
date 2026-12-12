@@ -8,7 +8,7 @@ from api.bosses.dsl.boss_dsl import (
 from api.bosses.spec.condition import WithinMeleeRange
 from api.bosses.spec.damage_expr import Roll
 from api.bosses.spec.effect import Hit, Projectile, Scripted, Sound
-from content.bosses.vorkath_specials import (
+from .mechanics import (
     BREATH_TRAVEL, VENOM_TRAVEL, corrupt_prayer, dragon_breath, dragonfire_bomb,
     envenom, run_special,
     vorkath_mouth_tile,
