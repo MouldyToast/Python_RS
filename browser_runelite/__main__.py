@@ -1,5 +1,6 @@
 """Serve the revision 239 RuneLite browser client on loopback."""
 import asyncio
+import errno
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import logging
 from pathlib import Path
@@ -24,7 +25,6 @@ HTTP_PORT = 43600
 CONFIG_PORT = 43601
 GAME_PORT = 43594
 SOCKET_PORT = 8038
-ORIGIN = f"http://{HOST}:{HTTP_PORT}"
 
 STATIC = {
     "/": HERE / "index.html",
@@ -43,7 +43,7 @@ CONFIG = {
 class BrowserHandler(SimpleHTTPRequestHandler):
     def send_head(self):
         self.remaining = None
-        if self.headers.get("Host") != f"{HOST}:{HTTP_PORT}":
+        if self.headers.get("Host") != f"{HOST}:{self.server.server_port}":
             self.send_error(400, "Open the advertised loopback URL")
             return None
 
@@ -171,13 +171,30 @@ class LocalWorld:
         return self.world
 
 
+def bind_browser_http():
+    try:
+        return ThreadingHTTPServer((HOST, HTTP_PORT), BrowserHandler)
+    except OSError as error:
+        if (error.errno not in (errno.EACCES, errno.EPERM, errno.EADDRINUSE)
+                and getattr(error, "winerror", None) not in (10013, 10048)):
+            raise
+        logging.warning("Browser HTTP port %s is unavailable. Selecting a free loopback port.", HTTP_PORT)
+        return ThreadingHTTPServer((HOST, 0), BrowserHandler)
+
+
 async def main():
     if not (ASSETS / "cache" / "main_file_cache.dat2").is_file() or any(
         not path.is_file() for path in STATIC.values()
     ):
         raise SystemExit("Run setup_browser_runelite.py to prepare the browser assets first.")
 
-    endpoint = f"{ORIGIN}/"
+    with bind_browser_http() as http:
+        await serve_browser(http)
+
+
+async def serve_browser(http):
+    origin = f"http://{HOST}:{http.server_port}"
+    endpoint = f"{origin}/"
     config = JavConfig.from_file(HERE.parent / "tools" / "jav_config_cached.ws").replace_codebase(endpoint)
     for index, value in {
         2: endpoint, 11: endpoint, 12: "1", 13: "", 17: endpoint + "worldlist.ws",
@@ -193,16 +210,16 @@ async def main():
     try:
         await game.start()
         await config_server.start()
-        async with serve(forward_game, HOST, SOCKET_PORT, origins=[ORIGIN], compression=None):
-            with ThreadingHTTPServer((HOST, HTTP_PORT), BrowserHandler) as http:
-                thread = Thread(target=http.serve_forever, daemon=True)
-                thread.start()
-                logging.info("Open %s", ORIGIN)
-                try:
-                    await asyncio.Future()
-                finally:
-                    http.shutdown()
-                    thread.join()
+        async with serve(forward_game, HOST, SOCKET_PORT, origins=[origin], compression=None):
+            thread = Thread(target=http.serve_forever, daemon=True)
+            thread.start()
+            logging.info("Open %s", origin)
+            logging.info("WebGL2 %s?renderer=webgl2", endpoint)
+            try:
+                await asyncio.Future()
+            finally:
+                http.shutdown()
+                thread.join()
     finally:
         await config_server.stop()
         await game.stop()

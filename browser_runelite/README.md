@@ -10,6 +10,8 @@ This launcher runs the repository's revision 239 offline RuneLite JAR using Chee
 
 Setup needs a JDK 11 or newer on PATH and prepares the browser ZIP from the existing cache files.
 
+If the default browser HTTP port is taken or reserved by Windows, the launcher selects a free loopback port. Use the `Open` or `WebGL2` URL printed in the terminal for that run.
+
 ## Try WebGL2 in Lumbridge
 
 1. After updating `rev239_browser_runelite`, rerun `setup_browser_runelite.py` to rebuild the Java bootstrap. Start `main_browser_runelite.py`.
