@@ -455,6 +455,53 @@ export function applySquareLocs(scene, locs) {
         textureScrolls: {...scene.textureScrolls, ...locs.textureScrolls}};
 }
 
+// The WebGL upload stores expanded vertices. Reuse the first packed model's
+// face data while preserving placement order and independent visibility ranges.
+function appendTranslated(target, source, start, count, dx, dy, dz) {
+    for (let i = start, end = start + count; i < end; i += 9) {
+        target.push(source[i] + dx, source[i + 1] + dy, source[i + 2] + dz,
+            source[i + 3], source[i + 4], source[i + 5], source[i + 6], source[i + 7], source[i + 8]);
+    }
+}
+
+export function* addSceneModels(sceneModels, addSceneModel, output, chunkLocal = false) {
+    const groupedModels = new Map();
+    let localIndex = 0;
+    for (const model of sceneModels) {
+        const index = chunkLocal ? localIndex++ : model.index;
+        const part = model.parts[0];
+        // Merged normals, contouring and animation can change individual vertices.
+        if (model.animated || model.parts.length !== 1 || part.normals || part.contouredY ||
+            part.mesh !== part.restMesh) {
+            addSceneModel(model, index, output);
+            continue;
+        }
+        const [id, , , shape, angle, ids] = model.placement;
+        const key = [id, ids[0], shape, angle, model.lowDetail,
+            Math.floor(model.sceneX / 1024), Math.floor(model.sceneZ / 1024)].join(":");
+        const group = groupedModels.get(key);
+        if (!group) {
+            yield;
+            const alpha = output.translucentVertices.length;
+            const first = output.sceneryRanges.length;
+            addSceneModel(model, index, output);
+            const range = output.sceneryRanges[first];
+            // Translucent centers and face ordering remain placement-specific.
+            if (range && alpha === output.translucentVertices.length) {
+                groupedModels.set(key, {range, origin: model.origin});
+            }
+            continue;
+        }
+        const {range, origin} = group;
+        const dx = model.origin[0] - origin[0], dy = model.origin[1] - origin[1], dz = model.origin[2] - origin[2];
+        const start = output.vertices.length;
+        appendTranslated(output.vertices, output.vertices, range.start, range.count, dx, dy, dz);
+        const farVertices = range.farVertices && [];
+        if (farVertices) appendTranslated(farVertices, range.farVertices, 0, range.farVertices.length, dx, dy, dz);
+        output.sceneryRanges.push({start, count: range.count, chunk: range.chunk, farVertices});
+    }
+}
+
 /**
  * Like TSPS, pack in 8x8 chunks after scene models have their final lighting.
  * One square keeps only the fragments from its latest loc-only build.
@@ -493,7 +540,7 @@ export function* addSceneModelsByChunk(hashBuffer, sceneBuffer, sceneModels, add
         let fragment = stored?.signature === signature ? stored.fragment : undefined;
         if (!fragment) {
             const output = {vertices: [], translucentVertices: [], animatedLocations: [], translucentLocations: [], sceneryRanges: []};
-            models.forEach((model, index) => addSceneModel(model, index, output));
+            yield* addSceneModels(models, addSceneModel, output, true);
             fragment = SceneBuffer.toFragment(output);
         }
         next.set(key, {signature, fragment});
@@ -555,7 +602,7 @@ export class SdMapDataLoader {
             : undefined;
         if (locUpdate !== "door") {
             Object.assign(result, yield* makeGeometrySteps(scene, level, layers, height, null, null, undefined, false,
-                {includeTerrain: !locUpdate, locGroup: "loc", packByChunk, appendFarSceneModels}));
+                {includeTerrain: !locUpdate, locGroup: "loc", packByChunk, addSceneModels, appendFarSceneModels}));
             result.scrollBounds = scrollingGeometryBounds(result.geometry.subarray(result.terrainEnd), scrollingLayers);
             if (!locUpdate) {
                 result.terrainBounds = result.bounds;
@@ -565,7 +612,7 @@ export class SdMapDataLoader {
         }
         if (locUpdate !== "loc") {
             result.doors = makeGeometry(scene, level, layers, height, null, null, undefined, false,
-                {includeTerrain: false, locGroup: "door", appendFarSceneModels});
+                {includeTerrain: false, locGroup: "door", addSceneModels, appendFarSceneModels});
             result.doors.scrollBounds = scrollingGeometryBounds(result.doors.geometry, scrollingLayers);
         }
         return result;

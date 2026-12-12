@@ -170,3 +170,29 @@ test("appendFarScenery rebases opaque and alpha fragments without transferring c
         structuredClone(mesh, {transfer: [mesh.geometry.buffer]});
     }
 });
+
+test("addSceneModels reuses opaque faces only inside matching chunks and preserves packed positions", async () => {
+    const {addSceneModels, appendFarSceneModels} = await import("../web/render/loader/SdMapDataLoader.js");
+    const input = buildInput([[1,1,1], [1,2,3], [1,4,2], [1,9,1], [2,10,2], [2,11,2]]);
+    input.scene.planes[0].locations[2][4] = 1;
+    const faces = [[0,1,2], [0,2,3], [0,3,1], [2,3,4], [3,1,4], [1,2,5], [2,4,5], [4,1,5]];
+    input.scene.models[1] = {
+        vertices: [0,0,0, 96,0,0, 0,96,0, 0,0,96, 36,36,24, 38,38,20],
+        faces: faces.flatMap(face => [...face, 5400]), materials: {0: [3,0,1,2]},
+    };
+    const build = group => makeGeometry(input.scene, 0, input.layers, (x,z) => (x + z * 2) / 128,
+        null, null, undefined, false, {includeTerrain: false, locGroup: "loc", addSceneModels: group, appendFarSceneModels});
+    const calls = [];
+    const grouped = build(function* (models, add, output) {
+        yield* addSceneModels(models, (m, index, out) => {
+            calls.push(index);
+            add(m, index, out);
+        }, output);
+    });
+    assert.deepEqual(calls, [0,2,3,4,5]);
+    assert.deepEqual(grouped, build(undefined));
+    for (const flags of [{mergeNormals: true}, {contourGround: true}]) {
+        input.scene.types[1] = {...type, ...flags};
+        assert.deepEqual(build(addSceneModels), build(undefined));
+    }
+});

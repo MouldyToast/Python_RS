@@ -95,7 +95,7 @@ export function makeGeometry(...args) {
 }
 
 export function* makeGeometrySteps(scene, level, layers, height, onlyPlacement = null, animationPoses = null, transparentTextures,
-    vertexGround = false, {includeTerrain = true, locGroup = "all", packByChunk, appendFarSceneModels} = {}) {
+    vertexGround = false, {includeTerrain = true, locGroup = "all", packByChunk, addSceneModels, appendFarSceneModels} = {}) {
     const { locations } = scene.planes[level];
     const buffer = new SceneBuffer();
     const vertices = [];
@@ -400,7 +400,8 @@ export function* makeGeometrySteps(scene, level, layers, height, onlyPlacement =
         yield* packByChunk(buffer, sceneModels(), addSceneModel);
     } else {
         const output = {vertices, translucentVertices, animatedLocations, translucentLocations, sceneryRanges};
-        for (const model of sceneModels()) addSceneModel(model, model.index, output);
+        if (addSceneModels) yield* addSceneModels(sceneModels(), addSceneModel, output);
+        else for (const model of sceneModels()) addSceneModel(model, model.index, output);
     }
     const packed = buffer.packScenery(vertices, translucentVertices, animatedLocations, translucentLocations, sceneryRanges);
     return {...packed, drawRanges, terrainEnd, staticLocRanges, translucentLocations, animatedLocations};
