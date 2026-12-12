@@ -147,9 +147,11 @@ export class RenderDataWorkerPool {
         if (this.disposed || signal?.aborted)
             return Promise.reject(signal?.reason ?? new DOMException("Scene closed", "AbortError"));
         const actor = loader === "forget-actor" ? input : input?.actor;
-        // The first worker owns the last packed fragments for ordinary loc-only rebuilds.
-        const worker = loader === "terrain" && input?.locUpdate === "loc" && !input.instance
-            ? this.workers[0] : undefined;
+        // Full builds seed the same worker's chunks for the first loc update.
+        const [mapX, mapY] = input?.scene?.square ?? [];
+        const worker = loader === "terrain" && Number.isInteger(mapX) && Number.isInteger(mapY) &&
+            !input.instance && input.locUpdate !== "door" && this.workers.length > 1
+            ? this.workers[((mapX * 31 + mapY) >>> 0) % this.workers.length] : undefined;
         return new Promise((resolve, reject) => {
             const job = { loader, input, actor, worker, signal, resolve, reject };
             job.cancel = () => {

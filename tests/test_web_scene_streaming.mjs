@@ -149,7 +149,7 @@ test("cancelling a queued map never dispatches it to a busy worker", async () =>
     pool.terminate();
 });
 
-test("ordinary loc-only builds stay on the first worker while other builds can use the pool", async () => {
+test("full maps and loc updates share a worker by square while instances use the pool", async () => {
     const jobs = [];
     const pool = new RenderDataWorkerPool(2, new AbortController().signal, () => {
         const worker = {};
@@ -161,10 +161,12 @@ test("ordinary loc-only builds stay on the first worker while other builds can u
         worker.dispose = () => {};
         return worker;
     });
-    const busy = pool.queueLoad("terrain", {});
-    const refresh = pool.queueLoad("terrain", {locUpdate: "loc"});
+    const scene = {square: [50, 51]};
+    const busy = pool.queueLoad("terrain", {scene});
+    const refresh = pool.queueLoad("terrain", {scene, locUpdate: "loc"});
     assert.equal(jobs.length, 1);
-    const instance = pool.queueLoad("terrain", {locUpdate: "loc", instance: true});
+    const instance = pool.queueLoad("terrain", {scene, locUpdate: "loc", instance: true});
+    const adjacent = pool.queueLoad("terrain", {scene: {square: [50, 50]}});
     assert.notEqual(jobs[0].worker, jobs[1].worker);
     jobs[0].resolve();
     jobs[1].resolve();
@@ -172,5 +174,8 @@ test("ordinary loc-only builds stay on the first worker while other builds can u
     assert.equal(jobs[2].worker, jobs[0].worker);
     jobs[2].resolve();
     await refresh;
+    assert.equal(jobs[3].worker, jobs[1].worker);
+    jobs[3].resolve();
+    await adjacent;
     pool.terminate();
 });

@@ -196,3 +196,18 @@ test("addSceneModels reuses opaque faces only inside matching chunks and preserv
         assert.deepEqual(build(addSceneModels), build(undefined));
     }
 });
+
+test("the full square seeds the first loc-only rebuild before its upload is transferred", t => {
+    const loader = new SdMapDataLoader();
+    const pack = t.mock.method(SceneBuffer, "toFragment");
+    const input = buildInput();
+    for (const plane of input.scene.planes) Object.assign(plane, {
+        colors: Array(4096).fill(null), floorTextures: {}, overlays: {}, renderFlags: {},
+    });
+    const full = loader.buildGeometry({...input, locUpdate: undefined, scrollingLayers: new Set()});
+    assert.equal(pack.mock.callCount(), 3);
+    structuredClone(full, {transfer: [full.geometry.buffer]});
+    input.scene.planes[0].locations.shift();
+    assertGeometry(input, loader.buildGeometry(input));
+    assert.equal(pack.mock.callCount(), 4, "only the changed chunk was packed again");
+});

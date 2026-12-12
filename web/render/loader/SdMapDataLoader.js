@@ -596,7 +596,7 @@ export class SdMapDataLoader {
         const height = (u, v, mapLevel = level) => squareHeight(heights, mapLevel, x + u, z + v, scene);
         const result = buildTileLocData(scene);
         if (locUpdate !== "door") result.objSurfaceHeights = collectObjSurfaceHeights(scene);
-        const packByChunk = locUpdate === "loc" && !instance
+        const packByChunk = !instance && locUpdate !== "door"
             ? (buffer, models, addModel) => addSceneModelsByChunk(this.modelHashBuf, buffer, models, addModel, layers,
                 this.sceneChunkCache, getMapSquareId(...scene.square), signal)
             : undefined;
