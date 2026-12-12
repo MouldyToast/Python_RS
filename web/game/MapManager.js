@@ -56,13 +56,16 @@ export class MapManager {
     worldEntityMapIds = new Set();
     static VIEW_JUMP_TILES = 8;
 
-    constructor(center, { signal, parallelism, readSquare, installSquare, releaseMesh, onDraw, hasTerrain = () => true, getLocRevision = () => 0 }) {
+    constructor(center, { signal, parallelism, readSquare, installSquare, releaseMesh, onDraw, hasTerrain = () => true, getLocRevision = () => 0,
+        canReuseMap = () => true, needsBorderUpdate = () => false }) {
         this.signal = signal;
         this.parallelism = parallelism;
         this.readSquare = readSquare;
         this.hasTerrain = hasTerrain;
         this.getLocRevision = getLocRevision;
         this.installSquare = installSquare;
+        this.canReuseMap = canReuseMap;
+        this.needsBorderUpdate = needsBorderUpdate;
         this.releaseMesh = releaseMesh;
         this.onDraw = onDraw;
         this.squares = new Map(center ? [[center.square.join(","), center]] : []);
@@ -77,6 +80,7 @@ export class MapManager {
     terrain = new Map();
     terrainBytes = 0;
     targetMapKeys = new Set();
+    gridMapIdSet = new Set();
     gridRevision = 0;
     gridTransitionPending = false;
     viewJumped = false;
@@ -156,7 +160,9 @@ export class MapManager {
     trimSquareCache(active) {
         for (const key of this.recentSquares.keys()) {
             if (this.recentSquares.size <= MAX_RESIDENT_SQUARES && this.terrainBytes <= MAX_TERRAIN_BYTES) break;
-            if (active.has(key)) continue;
+            // Keep the entire streaming grid, including prepared offscreen maps.
+            // Evicting a grid member here queues it again on the next step.
+            if (active.has(key) || this.gridMapIdSet.has(key)) continue;
             this.recentSquares.delete(key);
             const mesh = this.terrain.get(key);
             if (!mesh) continue;
@@ -168,18 +174,18 @@ export class MapManager {
 
     cancelObsoleteSceneBuilds(required) {
         for (const [key, job] of this.loadingMapIds) {
-            if (required?.has(key) && job.revision === this.getLocRevision(key)) continue;
+            if (!job.border && required?.has(key) && job.revision === this.getLocRevision(key)) continue;
             job.controller.abort();
             this.loadingMapIds.delete(key);
         }
     }
 
-    async loadMap(key, load) {
+    async loadMap(key, load, border = false) {
         const pending = this.loadingMapIds.get(key);
         if (pending) return pending.promise;
         const controller = new AbortController();
         const signal = AbortSignal.any([this.signal, controller.signal]);
-        const job = {controller, revision: this.getLocRevision(key)};
+        const job = {controller, border, revision: this.getLocRevision(key)};
         this.loadingMapIds.set(key, job);
         try {
             job.promise = load(signal);
@@ -209,9 +215,9 @@ export class MapManager {
         return new Map(squares.filter(Boolean).map(square => [square.square.join(","), square]));
     }
 
-    installMap(key, source, playerChunkReady) {
+    installMap(key, source, playerChunkReady, border = false) {
         return this.loadMap(key, signal =>
-            this.installSquare(key, source, () => !signal.aborted && !this.disposed, signal, playerChunkReady));
+            this.installSquare(key, source, () => !signal.aborted && !this.disposed, signal, playerChunkReady), border);
     }
 
     async buildWindow(incoming, current) {
@@ -221,8 +227,17 @@ export class MapManager {
         const playerKey = this.windowKey;
         const playerChunkReady = Promise.withResolvers();
         if (!incoming.has(playerKey) || this.terrain.has(playerKey)) playerChunkReady.resolve(true);
-        const queue = incoming.entries();
-        const builds = Array.from({ length: Math.min(this.parallelism, incoming.size) }, async () => {
+        // A resident map is already drawable. A newly available neighbour
+        // can improve its border without blocking publication of the grid.
+        const required = [];
+        const borders = [];
+        for (const [key, source] of incoming) {
+            const mesh = this.terrain.get(key);
+            if (!mesh || !this.canReuseMap(key, source, mesh)) required.push([key, source]);
+            else if (this.needsBorderUpdate(source, mesh, incoming)) borders.push(key);
+        }
+        const queue = required.values();
+        const builds = Array.from({ length: Math.min(this.parallelism, required.length) }, async () => {
             while (current()) {
                 const { value, done } = queue.next();
                 if (done) return;
@@ -251,6 +266,7 @@ export class MapManager {
         this.squares = incoming;
         this.trimSquareCache(incoming);
         this.onDraw();
+        return borders;
     }
 
     async prepareWindows() {
@@ -268,9 +284,20 @@ export class MapManager {
                         throw new Error(`The player's map square ${key} is unavailable.`);
                     }
                     this.targetMapKeys = new Set(incoming.keys());
-                    await this.buildWindow(incoming, current);
+                    const borders = await this.buildWindow(incoming, current);
                     if (!current()) continue;
                     this.initialWindow.resolve(this.isSceneReady());
+
+                    for (const key of borders) {
+                        if (!current()) break;
+                        if (this.pendingLocReloads.has(key)) continue;
+                        try {
+                            await this.installMap(key, incoming.get(key), true, true);
+                            if (current()) this.onDraw();
+                        } catch (error) {
+                            if (current()) console.warn("Map border refresh failed", error);
+                        }
+                    }
 
                     // TSPS starts offscreen work after publication and allows one
                     // background square at a time. The next near group takes over
@@ -308,6 +335,7 @@ export class MapManager {
         this.pendingLocReloads.clear();
         this.gridRevision++;
         this.pendingWindow = undefined;
+        this.gridMapIdSet.clear();
         this.windowKey = undefined;
         this.gridTransitionPending = false;
         this.viewJumped = false;
@@ -334,6 +362,7 @@ export class MapManager {
         }
         this.viewJumped ||= jumped;
         this.gridTransitionPending = true;
+        this.gridMapIdSet = new Set(candidates.map(({mx, mz}) => `${mx},${mz}`));
         this.foregroundKey = foregroundKey;
         this.windowKey = key;
         this.pendingWindow = { mx, mz, key, foreground, background, request: ++this.gridRevision };
@@ -400,6 +429,7 @@ export class MapManager {
         for (const mesh of this.terrain.values()) this.releaseMesh(mesh);
         this.visibleMaps.length = this.visibleMapCount = 0;
         this.terrain.clear();
+        this.gridMapIdSet.clear();
         this.recentSquares.clear();
         this.squares.clear();
         this.activeSquares.clear();

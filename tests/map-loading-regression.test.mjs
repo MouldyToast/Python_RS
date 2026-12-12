@@ -320,3 +320,73 @@ test("walking toward a preloading square promotes its pending read without resta
     assert.equal(manager.isSceneReady(), true);
     manager.dispose();
 });
+
+test("a warm walk reuses the whole prepared grid under cache pressure", async () => {
+    const reads = [], installs = [], released = [];
+    let revision = 0;
+    const manager = new MapManager(undefined, {
+        signal: new AbortController().signal, parallelism: 2,
+        getLocRevision: key => key === "50,50" ? revision : 0,
+        canReuseMap: (key, source, mesh) => source.locRevision === mesh.locRevision,
+        async readSquare(x, z) {
+            reads.push([x,z]);
+            return {square: [x,z], locRevision: manager.getLocRevision(`${x},${z}`)};
+        },
+        async installSquare(key, source) {
+            installs.push(key);
+            manager.setMesh(key, {key, locRevision: source.locRevision, bytes: 18 * 1024 * 1024});
+        },
+        releaseMesh(mesh) { released.push(mesh.key); },
+        onDraw() {},
+    });
+    async function move(x, refresh = false) {
+        manager.update({x, z: 3208}, refresh);
+        while (manager.preparingWindow) await new Promise(resolve => setImmediate(resolve));
+        assert.ok(manager.isSceneReady());
+    }
+    await move(3208);
+    const original = manager.terrain.get("50,50");
+    for (const x of [3231, 3235, 3231, 3208]) await move(x);
+    assert.equal(reads.length, 9);
+    assert.equal(installs.length, 9);
+    assert.deepEqual(released, []);
+    assert.equal(manager.terrain.get("50,50"), original);
+    revision++;
+    await move(3208, true);
+    assert.deepEqual(installs.slice(9), ["50,50"]);
+    assert.equal(manager.terrain.get("50,50").locRevision, 1);
+    await move(3264);
+    assert.equal(manager.terrain.size, 9);
+    assert.equal(manager.terrain.has("49,50"), false);
+    manager.dispose();
+});
+
+test("newly visible borders refresh after resident squares are published", async () => {
+    const {mapNeighbors, needsBorderUpdate} = await import("../web/render/render/streaming2.js");
+    const started = Promise.withResolvers(), finish = Promise.withResolvers();
+    const manager = new MapManager(undefined, {
+        signal: new AbortController().signal, parallelism: 2, needsBorderUpdate,
+        hasTerrain: (x,z) => z === 50 && (x === 50 || x === 51),
+        async readSquare(x,z) { return {square:[x,z], locRevision:0}; },
+        async installSquare(key, source) {
+            if (manager.terrain.has(key)) {
+                started.resolve(key);
+                await finish.promise;
+            }
+            const borderRevisions = mapNeighbors(source.square, manager.recentSquares).map(s => s?.locRevision);
+            manager.setMesh(key, {bytes: 1, borderRevisions});
+        },
+        releaseMesh() {}, onDraw() {},
+    });
+    manager.update({x:3208,z:3208});
+    await manager.initialWindowReady;
+    while (manager.preparingWindow) await new Promise(resolve => setImmediate(resolve));
+    manager.update({x:3231,z:3208});
+    assert.equal(await started.promise, "50,50");
+    assert.ok(manager.isSceneReady());
+    assert.equal(manager.activeSquares.size, 2);
+    finish.resolve();
+    while (manager.preparingWindow) await new Promise(resolve => setImmediate(resolve));
+    assert.equal(manager.terrain.get("50,50").borderRevisions[0], 0);
+    manager.dispose();
+});

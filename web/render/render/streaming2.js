@@ -74,3 +74,14 @@ export function queueLoadMap(workerPool, {
     };
     return { input, result: loadMap(() => workerPool.queueLoad("terrain", input, signal), signal) };
 }
+
+const neighborOffsets = [[1, 0], [0, 1], [1, 1], [-1, 0], [0, -1], [-1, 1], [1, -1], [-1, -1]];
+
+export function mapNeighbors([mx, mz], sources) {
+    return neighborOffsets.map(([dx, dz]) => sources.get(`${mx + dx},${mz + dz}`));
+}
+
+export function needsBorderUpdate(source, mesh, incoming) {
+    return mapNeighbors(source.square, incoming).some((neighbor, index) =>
+        neighbor && mesh.borderRevisions[index] !== (neighbor.locRevision ?? 0));
+}

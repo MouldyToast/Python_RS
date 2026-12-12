@@ -35,7 +35,7 @@ import {
 import { createNpcPoseCache } from "./render/npc/AsyncNpcPoseCache.js";
 import { resolveScenery, squareHeight } from "./scene_geometry.js";
 import { cancelPendingMapUploads, queueStreamMapData } from "./render/render/streaming.js";
-import { queueLoadMap, readSquare } from "./render/render/streaming2.js";
+import { mapNeighbors, needsBorderUpdate, queueLoadMap, readSquare } from "./render/render/streaming2.js";
 import { beginLocReloadBatch, loadLocMap } from "./render/render/map.js";
 import { MapManager } from "./game/MapManager.js";
 import { cameraView, installOrbit } from "./camera.js";
@@ -189,6 +189,10 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         releaseMesh: (mesh, replacement) => mesh.delete(replacement),
         onDraw: scheduleDraw,
         getLocRevision: key => renderer.locMapRevisions.get(key) ?? 0,
+        canReuseMap: (key, source, mesh) => mesh.sceneryVars === sceneryVars &&
+            mesh.locRevision === (source.locRevision ?? 0) &&
+            mesh.reloadVersion === renderer.locReloadVersions?.get(key),
+        needsBorderUpdate,
     });
     const { terrain, recentSquares } = mapManager;
     const instanceHost = { workerPool: worker, sceneryVars, installSquare, reloadLocGeometry, scheduleDraw,
@@ -353,8 +357,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
 
     function squareBuildInput(key, scene, instance, locSourceUpdate) {
         const [mx, mz] = scene.square;
-        const neighbors = [[1, 0], [0, 1], [1, 1], [-1, 0], [0, -1], [-1, 1], [1, -1], [-1, -1]]
-            .map(([dx, dz]) => (instance?.sources ?? recentSquares).get(`${mx + dx},${mz + dz}`));
+        const neighbors = mapNeighbors(scene.square, instance?.sources ?? recentSquares);
         const edge = neighbors.reduce((mask, neighbor, index) => mask | (Number(!!neighbor) << index), 0);
         const overrides = instance
             ? (instance.locAnimationOverrides ?? []).filter(loc => (loc.x >> 6) === mx && (loc.y >> 6) === mz)
@@ -402,6 +405,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
                 if (!current() || !scene) return;
             }
         }
+        const reloadVersion = renderer.locReloadVersions?.get(key);
         const build = squareBuildInput(key, scene, instance, locSourceUpdate);
         const {result} = queueLoadMap(worker, {...build, locUpdate, locSourceUpdate, instance: !!instance, npcTypes: [],
             residentAnimations: new Set(square.sceneryAnimations.map(track => track.geometryKey))}, signal);
@@ -421,6 +425,8 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         if (data.minimapIcons) renderer.osrsClient?.onWidgetRender?.();
         if (locUpdate !== "door") square.locGeometryRevision = (square.locGeometryRevision ?? 0) + 1;
         square.locAnimationOverrides = build.locAnimationOverrides;
+        square.locRevision = scene.locRevision ?? 0;
+        square.reloadVersion = reloadVersion;
         // Keep the resident terrain edge. A later terrain stream can install newly loaded borders.
         if (square.edge === build.edge) square.variantKey = build.variantKey;
         if (instance) square.bytes += bytes;
@@ -444,7 +450,11 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         const build = squareBuildInput(key, scene, instance);
         const {edge, variantKey, locAnimationOverrides} = build;
         // Face visibility can change in either direction as border squares enter or leave.
-        if (existing?.variantKey === variantKey && existing.edge === edge) return;
+        if (existing?.variantKey === variantKey && existing.edge === edge) {
+            existing.sceneryVars = sceneryVars;
+            existing.reloadVersion = version;
+            return;
+        }
 
         const npcTypes = [];
         for (const { template, instances } of (instance ? [] : getSquareNpcBundles(scene))) {
@@ -475,7 +485,10 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         try {
             if (!await queueStreamMapData(uploadHost, data, current, playerChunkReady) || !current()) return;
             square = new WebGLMapSquare(uploadHost, data, existing);
-            Object.assign(square, { x, z, edge, variantKey, locAnimationOverrides });
+            Object.assign(square, { x, z, edge, variantKey, locAnimationOverrides,
+                sceneryVars: build.minimapVars, reloadVersion: version, locRevision: scene.locRevision ?? 0,
+                borderRevisions: build.neighbors.map(source => source ? source.locRevision ?? 0 : undefined),
+            });
             registerMinimapData(square, data);
             if (data.sceneryTracks?.length) {
                 square.bytes += installLocAnimations(square, data.sceneryTracks);
