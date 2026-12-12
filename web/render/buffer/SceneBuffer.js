@@ -165,7 +165,16 @@ export class SceneBuffer {
         const opaqueEnd = fragments.reduce((end, {fragment}) => end + fragment.opaque.length, vertices.length);
         const alphaLength = fragments.reduce((end, {fragment}) => end + fragment.alpha.length, translucentVertices.length);
         // The upload owns its buffer. Transferring it must not detach cached fragments.
-        let geometry = new Float32Array(opaqueEnd + alphaLength);
+        const farSize = ranges => {
+            let length = 0;
+            for (const range of ranges) length += range.farVertices?.length ?? 0;
+            return length;
+        };
+        let length = opaqueEnd + alphaLength + farSize(sceneryRanges) + farSize(translucentLocations);
+        for (const {fragment} of fragments) {
+            length += farSize(fragment.sceneryRanges) + farSize(fragment.translucentLocations);
+        }
+        const geometry = new Float32Array(length);
         geometry.set(vertices);
         geometry.set(translucentVertices, opaqueEnd);
         let bounds = geometryBounds(geometry.subarray(0, vertices.length),
@@ -201,24 +210,23 @@ export class SceneBuffer {
             const start = opaqueEnd + range.start;
             range.bounds = geometryBounds(geometry.subarray(start, start + range.count));
         }
-        // Far ranges share the upload. Alpha offsets remain relative to opaqueEnd.
-        const far = [];
-        for (const ranges of [sceneryRanges, translucentLocations]) {
-            const base = ranges === sceneryRanges ? opaqueEnd : 0;
-            for (const range of ranges) {
-                if (!range.farVertices) continue;
-                range.lod = {start: base + alphaLength + far.length, count: range.farVertices.length};
-                for (const value of range.farVertices) far.push(value);
-                delete range.farVertices;
-            }
-        }
-        if (far.length) {
-            const combined = new Float32Array(geometry.length + far.length);
-            combined.set(geometry);
-            combined.set(far, geometry.length);
-            geometry = combined;
-        }
+        const farStart = opaqueEnd + alphaLength;
+        const alphaStartFar = this.appendFarScenery(geometry, sceneryRanges, farStart, 0);
+        this.appendFarScenery(geometry, translucentLocations, alphaStartFar, opaqueEnd);
         return {geometry, opaqueEnd, bounds, sceneryRanges};
+    }
+
+    // Rebase directly into the final upload. Alpha starts are relative to opaqueEnd.
+    appendFarScenery(geometry, ranges, offset, base) {
+        for (const range of ranges) {
+            const far = range.farVertices;
+            if (!far) continue;
+            range.lod = {start: offset - base, count: far.length};
+            geometry.set(far, offset);
+            offset += far.length;
+            delete range.farVertices;
+        }
+        return offset;
     }
 
     *addTerrainSteps(scene, level, layers, height, vertices, cornerSamplers) {

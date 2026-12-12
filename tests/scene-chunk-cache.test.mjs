@@ -152,3 +152,21 @@ test("distant floor decorations respect obstruction, clipping and visible floor 
     assert.equal(isLowDetail({}, 0, 0, decoration, 22), false);
     assert.equal(isLowDetail(plane, 0, 0, {interactive: true}, 10), true);
 });
+
+test("appendFarScenery rebases opaque and alpha fragments without transferring cached storage", () => {
+    const fragment = SceneBuffer.toFragment({
+        vertices: Array(27).fill(1), translucentVertices: Array(27).fill(2), animatedLocations: [],
+        sceneryRanges: [{start: 0, count: 27, farVertices: Array(27).fill(3)}],
+        translucentLocations: [{start: 0, count: 27, farVertices: Array(27).fill(4)}],
+    });
+    for (let i = 0; i < 2; i++) {
+        const buffer = new SceneBuffer();
+        buffer.appendFragment(fragment, []);
+        const alpha = [];
+        const mesh = buffer.packScenery([], [], [], alpha, []);
+        assert.deepEqual(mesh.sceneryRanges[0].lod, {start: 54, count: 27});
+        assert.deepEqual(alpha[0].lod, {start: 54, count: 27});
+        assert.deepEqual([...mesh.geometry], [1,2,3,4].flatMap(v => Array(27).fill(v)));
+        structuredClone(mesh, {transfer: [mesh.geometry.buffer]});
+    }
+});
