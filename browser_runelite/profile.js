@@ -39,7 +39,8 @@ export function createProfile() {
     function summarizeAssets(frames) {
         if (!frames.length) return null;
         const timings = {};
-        for (const field of ["sceneToPresentMs", "modelCullingMs", "modelPackingMs", "webglModelUploadMs", "zonePackingMs", "textureLoadMs",
+        for (const field of ["sceneToPresentMs", "modelCullingMs", "modelPackingMs", "sceneryModelMs", "npcModelMs",
+            "webglModelUploadMs", "zonePackingMs", "textureLoadMs",
             "alphaCommandsMs", "webglZoneUploadMs", "webglTextureUploadMs", "webglSubmitMs"]) {
             const times = frames.map(frame => frame[field]).sort((a, b) => a - b);
             timings[field] = {
@@ -54,6 +55,10 @@ export function createProfile() {
             zonesPacked: frames.reduce((sum, frame) => sum + frame.zonesPacked, 0),
             modelsPacked: frames.reduce((sum, frame) => sum + frame.modelsPacked, 0),
             modelsCulled: frames.reduce((sum, frame) => sum + frame.modelsCulled, 0),
+            sceneryModels: frames.reduce((sum, frame) => sum + frame.sceneryModels, 0),
+            npcModels: frames.reduce((sum, frame) => sum + frame.npcModels, 0),
+            modelBytes: frames.reduce((sum, frame) => sum + frame.modelBytes, 0),
+            modelUploadBytes: frames.reduce((sum, frame) => sum + frame.modelUploadBytes, 0),
             textureAttempts: frames.reduce((sum, frame) => sum + frame.textureAttempts, 0),
             textureMisses: frames.reduce((sum, frame) => sum + frame.textureMisses, 0),
         };

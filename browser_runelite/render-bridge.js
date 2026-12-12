@@ -59,12 +59,15 @@ export function createRenderBridge(backend, status, recordAssetFrame) {
             if (profileFrame) {
                 const webglSubmitMs = performance.now() - started;
                 const [sceneToPresentMs, zonePackingMs, modelPackingMs, textureLoadMs, alphaCommandsMs,
-                    zonesPacked, modelsPacked, textureAttempts, textureMisses, modelCullingMs = 0, modelsCulled = 0] = timings;
+                    zonesPacked, modelsPacked, textureAttempts, textureMisses, modelCullingMs = 0, modelsCulled = 0,
+                    sceneryModelMs = 0, npcModelMs = 0, sceneryModels = 0, npcModels = 0] = timings;
                 recordAssetFrame({
                     atMs: performance.now(), sceneId, sceneToPresentMs, zonePackingMs, modelPackingMs,
                     textureLoadMs, alphaCommandsMs, zonesPacked, modelsPacked, textureAttempts, textureMisses,
                     modelCullingMs, modelsCulled, webglModelUploadMs,
+                    sceneryModelMs, npcModelMs, sceneryModels, npcModels,
                     webglZoneUploadMs, webglTextureUploadMs, webglSubmitMs, modelBytes: modelWords * 4,
+                    modelUploadBytes: backend.modelUploadBytes?.() ?? modelWords * 4,
                 });
             }
             webglZoneUploadMs = webglTextureUploadMs = 0;

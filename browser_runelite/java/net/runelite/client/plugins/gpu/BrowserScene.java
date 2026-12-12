@@ -15,9 +15,11 @@ import java.util.Map;
 import java.util.Set;
 import net.runelite.api.BufferProvider;
 import net.runelite.api.Client;
+import net.runelite.api.DynamicObject;
 import net.runelite.api.GameObject;
 import net.runelite.api.GameState;
 import net.runelite.api.Model;
+import net.runelite.api.NPC;
 import net.runelite.api.Projection;
 import net.runelite.api.Renderable;
 import net.runelite.api.Scene;
@@ -369,7 +371,7 @@ public final class BrowserScene implements DrawCallbacks {
     public void drawDynamic(Projection projection, Scene target, TileObject tile, Renderable renderable,
         Model model, int orientation, int x, int y, int z) {
         if (target == scene && hasView && renderCallbacks.drawObject(target, tile)) {
-            model(model, orientation, x, y, z);
+            drawModel(model, orientation, x, y, z, renderable);
         }
     }
 
@@ -377,7 +379,20 @@ public final class BrowserScene implements DrawCallbacks {
     public void drawTemp(Projection projection, Scene target, GameObject object,
         Model model, int orientation, int x, int y, int z) {
         if (target == scene && hasView && renderCallbacks.drawObject(target, object)) {
-            model(model, orientation, x, y, z);
+            drawModel(model, orientation, x, y, z, timings == null ? null : object.getRenderable());
+        }
+    }
+
+    private void drawModel(Model model, int orientation, int x, int y, int z, Renderable renderable) {
+        long started = timings == null ? 0 : System.nanoTime();
+        model(model, orientation, x, y, z);
+        if (timings == null) return;
+        if (renderable instanceof DynamicObject) {
+            timings.sceneryModels++;
+            timings.sceneryModelsTime += System.nanoTime() - started;
+        } else if (renderable instanceof NPC) {
+            timings.npcModels++;
+            timings.npcModelsTime += System.nanoTime() - started;
         }
     }
 
@@ -616,9 +631,11 @@ public final class BrowserScene implements DrawCallbacks {
 
     private static final class AssetTimings {
         private static final double NS_PER_MS = 1_000_000.0;
-        private final double[] values = new double[11];
+        private final double[] values = new double[15];
         long sceneStart, zonePacking, modelPacking, textureLoad, alphaCommands, modelCulling;
+        long sceneryModelsTime, npcModelsTime;
         int zonesPacked, modelsPacked, textureAttempts, textureMisses, modelsCulled;
+        int sceneryModels, npcModels;
 
         double[] snapshot() {
             values[0] = sceneStart == 0 ? 0 : (System.nanoTime() - sceneStart) / NS_PER_MS;
@@ -632,12 +649,18 @@ public final class BrowserScene implements DrawCallbacks {
             values[8] = textureMisses;
             values[9] = modelCulling / NS_PER_MS;
             values[10] = modelsCulled;
+            values[11] = sceneryModelsTime / NS_PER_MS;
+            values[12] = npcModelsTime / NS_PER_MS;
+            values[13] = sceneryModels;
+            values[14] = npcModels;
             return values;
         }
 
         void clear() {
             sceneStart = zonePacking = modelPacking = textureLoad = alphaCommands = modelCulling = 0;
             zonesPacked = modelsPacked = textureAttempts = textureMisses = modelsCulled = 0;
+            sceneryModelsTime = npcModelsTime = 0;
+            sceneryModels = npcModels = 0;
         }
     }
 

@@ -45,8 +45,11 @@ async function start() {
         const [{ createRenderBridge }, { createWebGL2, loadUiDiff }] = await Promise.all([
             import("/render-bridge.js"), import("/webgl2.js"),
         ]);
-        const uiDiff = query.get("uiUploads") === "partial" ? await loadUiDiff() : null;
-        renderNatives = createRenderBridge(createWebGL2(display, uiDiff), status, profile?.recordAssetFrame);
+        const [uiDiff, modelDiff] = await Promise.all([
+            query.get("uiUploads") === "partial" ? loadUiDiff() : null,
+            loadUiDiff(),
+        ]);
+        renderNatives = createRenderBridge(createWebGL2(display, uiDiff, modelDiff), status, profile?.recordAssetFrame);
     }
     profile?.mark("boot-start");
     startupPhase("Starting the browser network adapter");

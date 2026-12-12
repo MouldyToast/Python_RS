@@ -73,6 +73,7 @@ With `?renderer=webgl2&profile=1`, the report also includes `assetFrames` and `a
 | `modelPackingMs` | Packing already-posed dynamic models into the vertex buffer and building their draw commands. Pose calculation occurs upstream of this callback. |
 | `modelCullingMs`, `modelsCulled` | Time spent checking posed model bounds and the number entirely outside the viewport. |
 | `webglModelUploadMs` | CPU-side time spent uploading the dynamic vertex buffer, included in `webglSubmitMs`. |
+| `sceneryModelMs`, `npcModelMs` | Culling and packing time attributed to animated objects and NPCs after RuneLite supplies their posed meshes. The corresponding counts include culled models. |
 | `zonePackingMs` | Sizing and packing new or invalidated static scenery zones before WebGL upload. |
 | `textureLoadMs` | Time spent in RuneLite's texture provider, with counts for attempts and textures that were unavailable. |
 | `webglZoneUploadMs`, `webglTextureUploadMs` | Browser-side preparation and submission of asset uploads. |
@@ -84,6 +85,8 @@ WebGL timings are CPU-side wall times. GPU completion and time spent posing mode
 The scene renderer reuses its translucent draw records across frames and keeps the existing back-to-front ordering, including the original order of equal-distance draws.
 
 The browser skips packing a posed model when its bounds fall entirely outside one of the four screen edges. Models that reach the viewport use the same geometry, draw order, and RuneLite UV calculations. Opaque models go straight into an opaque draw range. Texture preparation writes packed RGBA directly for 64- and 128-pixel textures, preserving the existing nearest-neighbour expansion and transparency.
+
+For large dynamic buffers, WebGL2 compares packed vertices with the bytes already on the GPU and uploads changed ranges. It uses a full upload for broad or fragmented changes. Compare `modelBytes` with `modelUploadBytes` in a profiled frame to see how much geometry was transferred to WebGL.
 
 ## Browser rendering bridge
 

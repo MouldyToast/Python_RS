@@ -228,7 +228,93 @@ function broadlyChangedUi(pixels, previous, width, height) {
     return false;
 }
 
-export function createWebGL2(host, uiDiff) {
+function modelUploads(diff) {
+    const BLOCK_WORDS = 8192;
+    const MIN_WORDS = 128 * 1024;
+    const MAX_WORDS = 4 * 1024 * 1024;
+    const MAX_RANGES = 12;
+    const ranges = new Int32Array(MAX_RANGES * 2);
+    let previous, current, length = 0, cooldown = 0;
+
+    function uploadFull(gl, models, busy) {
+        if (busy) {
+            cooldown = 8;
+            length = 0;
+        }
+        gl.bufferSubData(gl.ARRAY_BUFFER, 0, models);
+        return models.byteLength;
+    }
+
+    return (gl, models, reallocated) => {
+        const words = models.length;
+        if (!diff || words < MIN_WORDS || words > MAX_WORDS) {
+            length = 0;
+            return uploadFull(gl, models, false);
+        }
+        if (cooldown > 0 && !reallocated) {
+            cooldown--;
+            return uploadFull(gl, models, false);
+        }
+        if (!current || words > current.length) {
+            const capacity = Math.min(MAX_WORDS, Math.max(words, (current?.length ?? 0) * 2));
+            const pages = Math.ceil((capacity * 8 - diff.memory.buffer.byteLength) / 65536);
+            if (pages > 0) {
+                try {
+                    diff.memory.grow(pages);
+                } catch {
+                    diff = null;
+                    return uploadFull(gl, models, false);
+                }
+            }
+            previous = new Int32Array(diff.memory.buffer, capacity * 4, capacity);
+            current = new Int32Array(diff.memory.buffer, 0, capacity);
+            length = 0;
+        }
+
+        if (reallocated || words !== length) {
+            cooldown = 0;
+            previous.set(models);
+            length = words;
+            return uploadFull(gl, models, false);
+        }
+        // Sample position words first to avoid copying an already busy frame into Wasm.
+        let moved = 0;
+        const vertices = Math.floor(words / 6);
+        for (let i = 0; i < 24; i++) {
+            const index = Math.floor((i + 0.5) * vertices / 24) * 6 + i % 3;
+            if (models[index] !== previous[index] && ++moved === 12) return uploadFull(gl, models, true);
+        }
+        current.set(models);
+        let count = 0, changed = 0;
+        for (let offset = 0; offset < words; offset += BLOCK_WORDS) {
+            const end = Math.min(offset + BLOCK_WORDS, words);
+            const edges = diff.rowBounds(current.byteOffset + offset * 4, previous.byteOffset + offset * 4, end - offset);
+            if (edges === 0) continue;
+            const left = offset + (edges >>> 16);
+            const right = offset + (edges & 0xffff);
+            changed += right - left;
+            if (count && ranges[count * 2 - 1] === left) {
+                ranges[count * 2 - 1] = right;
+            } else if (count < MAX_RANGES) {
+                ranges[count * 2] = left;
+                ranges[count++ * 2 + 1] = right;
+            } else {
+                changed = words;
+            }
+            if (changed > words / 2) return uploadFull(gl, models, true);
+        }
+        for (let i = 0; i < count * 2; i += 2) {
+            const start = ranges[i];
+            gl.bufferSubData(gl.ARRAY_BUFFER, start * 4, models, start, ranges[i + 1] - start);
+        }
+        const saved = previous;
+        previous = current;
+        current = saved;
+        return changed * 4;
+    };
+}
+
+export function createWebGL2(host, uiDiff, modelDiff) {
     const canvas = document.createElement("canvas");
     canvas.style.cssText = "display:none;position:absolute;pointer-events:none;z-index:10000";
     canvas.setAttribute("aria-hidden", "true");
@@ -250,6 +336,8 @@ export function createWebGL2(host, uiDiff) {
     let worldFrame = 0;
     let worldDrawCalls = 0;
     let culledDrawCalls = 0;
+    let modelUploadBytes = 0;
+    const uploadModels = modelUploads(modelDiff);
     let animationsDirty = true;
     const identity = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
 
@@ -315,14 +403,16 @@ export function createWebGL2(host, uiDiff) {
         gl.bindTexture(gl.TEXTURE_2D_ARRAY, layers);
 
         let modelUploadMs = 0;
+        modelUploadBytes = 0;
         if (frame.models.length) {
             const started = frame.profile ? performance.now() : 0;
             gl.bindBuffer(gl.ARRAY_BUFFER, dynamic.buffer);
-            if (dynamicCapacity < frame.models.byteLength) {
+            const reallocated = dynamicCapacity < frame.models.byteLength;
+            if (reallocated) {
                 dynamicCapacity = Math.max(dynamicCapacity * 2, frame.models.byteLength);
                 gl.bufferData(gl.ARRAY_BUFFER, dynamicCapacity, gl.DYNAMIC_DRAW);
             }
-            gl.bufferSubData(gl.ARRAY_BUFFER, 0, frame.models);
+            modelUploadBytes = uploadModels(gl, frame.models, reallocated);
             if (frame.profile) modelUploadMs = performance.now() - started;
         }
         const data = frame.commands;
@@ -474,8 +564,9 @@ export function createWebGL2(host, uiDiff) {
 
     return {
         name: "WebGL2",
+        modelUploadBytes: () => modelUploadBytes,
         report: () => ({
-            worldDrawCalls, culledDrawCalls, uiUploadBytes, totalUiUploadBytes,
+            worldDrawCalls, culledDrawCalls, modelUploadBytes, uiUploadBytes, totalUiUploadBytes,
             uiUploadMode: currentUi ? "partial" : "full",
         }),
         configure({ vertex, fragment, hsl }) {
@@ -570,6 +661,7 @@ export function createWebGL2(host, uiDiff) {
             else {
                 worldDrawCalls = 0;
                 culledDrawCalls = 0;
+                modelUploadBytes = 0;
             }
             drawUi(frame);
             canvas.style.display = "block";
