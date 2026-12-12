@@ -1174,6 +1174,7 @@ class GameServer:
     async def stop_tick_loop(self):
         if self.game_cycle:
             await self.game_cycle.stop()
+        await self.map_loader.finish_prefetch()
 
     @property
     def tick(self) -> int:

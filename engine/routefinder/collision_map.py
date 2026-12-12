@@ -62,3 +62,40 @@ class CollisionFlagMap:
     @property
     def zone_count(self):
         return len(self._zones)
+
+
+class CollisionFlagPatch:
+    """Prepare ordered static collision writes without touching the live map."""
+
+    def __init__(self):
+        self._sets = {}
+        self._adds = {}
+
+    def set(self, x, z, level, mask):
+        zone = CollisionFlagMap._zone_index(x, z, level)
+        tile = CollisionFlagMap._tile_index(x, z)
+        self._sets.setdefault(zone, {})[tile] = mask
+        if zone in self._adds:
+            self._adds[zone].pop(tile, None)
+
+    def add(self, x, z, level, mask):
+        zone = CollisionFlagMap._zone_index(x, z, level)
+        tile = CollisionFlagMap._tile_index(x, z)
+        flags = self._adds.setdefault(zone, {})
+        flags[tile] = flags.get(tile, 0) | mask
+
+    def apply(self, collision):
+        for index, tiles in self._sets.items():
+            zone = collision._zones.get(index)
+            if zone is None:
+                zone = collision._zones[index] = [0] * collision.ZONE_TILE_COUNT
+            for tile, mask in tiles.items():
+                zone[tile] = mask
+        for index, tiles in self._adds.items():
+            if not tiles:
+                continue
+            zone = collision._zones.get(index)
+            if zone is None:
+                zone = collision._zones[index] = [0] * collision.ZONE_TILE_COUNT
+            for tile, mask in tiles.items():
+                zone[tile] |= mask

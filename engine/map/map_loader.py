@@ -5,11 +5,12 @@ GameMapLoader orchestrator.
 Ported from rsmod GameMapDecoder.kt, MapTileDecoder.kt, MapLocListDecoder.kt,
 LocTypeDecoder.kt.
 """
+import asyncio
 import struct
 import logging
 
 from api.cache.cache_store import (
-    ArchiveIndex, decompress, split_group_files,
+    ArchiveIndex, CacheStore, decompress, split_group_files,
     read_short_smart, read_incr_short_smart, decompress_xtea,
 )
 from engine.routefinder.collision_flags import (
@@ -17,7 +18,7 @@ from engine.routefinder.collision_flags import (
     BLOCK_WALK, ROOF,
     MAP_SQUARE_SIZE, LEVEL_COUNT,
 )
-from engine.routefinder.collision_map import CollisionFlagMap
+from engine.routefinder.collision_map import CollisionFlagMap, CollisionFlagPatch
 from engine.routefinder.loc_collision import toggle_loc
 from engine.game.step_validator import can_travel
 from engine.routefinder.route_finding import find_route
@@ -314,12 +315,16 @@ class GameMapLoader:
     Follows rsmod GameMapDecoder.decodeAll() pattern.
     """
 
+    PREPARED_LIMIT = 32
+
     def __init__(self, cache, xtea_store=None):
         self._cache = cache
         self._xtea_store = xtea_store
         self._maps_index = ArchiveIndex.parse(cache, 5)  # archive 5 = MAPS
         self._loc_types = None  # lazy load
         self._loaded_squares = set()
+        self._prepared_squares = {}
+        self._prefetch_task = None
         self.collision = CollisionFlagMap()
         # Static loc index: (abs_x, abs_z, level) → {id, shape, angle}
         # Used by LocWorld to look up door shape/angle on first click.
@@ -360,14 +365,22 @@ class GameMapLoader:
         key = (mx, mz)
         if key in self._loaded_squares:
             return
+        if key in self._prepared_squares:
+            patch, static_locs, loc_angles = self._prepared_squares.pop(key)
+            patch.apply(self.collision)
+            self.static_locs.update(static_locs)
+            self.loc_angles.update(loc_angles)
+        else:
+            self._read_square(self._cache, mx, mz, self.collision, self.static_locs, self.loc_angles)
         self._loaded_squares.add(key)
 
+    def _read_square(self, cache, mx, mz, collision, static_locs, loc_angles):
         ms_id = (mx << 8) | mz
         base_x = mx * MAP_SQUARE_SIZE
         base_z = mz * MAP_SQUARE_SIZE
 
         # Read the entire mapsquare group
-        raw = self._cache.read_group(5, ms_id)
+        raw = cache.read_group(5, ms_id)
         if raw is None:
             return
 
@@ -391,20 +404,21 @@ class GameMapLoader:
         terrain_data = files.get(0)
         if terrain_data and len(terrain_data) > 0:
             tiles = decode_terrain(terrain_data)
-            n = self._apply_terrain(base_x, base_z, tiles)
+            n = self._apply_terrain(collision, base_x, base_z, tiles)
             logger.debug(f"Terrain ({mx},{mz}): {len(terrain_data)}B, {n} tiles applied")
 
         # --- File 1: Locs ---
         loc_data = files.get(1)
         if loc_data and len(loc_data) > 1 and tiles is not None:
             locs = decode_locs(loc_data)
-            n = self._apply_locs(base_x, base_z, tiles, locs)
+            n = self._apply_locs(collision, static_locs, loc_angles, base_x, base_z, tiles, locs)
             logger.debug(f"Locs ({mx},{mz}): {len(loc_data)}B, {len(locs)} locs, {n} applied")
 
         # (File 2 intentionally ignored — it is not NPC spawn data.
         #  Spawns load from npc_spawns.json; see extract_rsmod_spawns.py.)
 
-    def _apply_terrain(self, base_x, base_z, tiles):
+    @staticmethod
+    def _apply_terrain(collision, base_x, base_z, tiles):
         """Apply terrain flags to collision map. Matches rsmod putMaps()."""
         count = 0
         for level in range(LEVEL_COUNT):
@@ -426,15 +440,11 @@ class GameMapLoader:
                     if flags & TILE_LINK_BELOW:
                         resolved_level = level - 1
                     if resolved_level >= 0:
-                        self.collision.set(abs_x, abs_z, resolved_level, mask)
+                        collision.set(abs_x, abs_z, resolved_level, mask)
                         count += 1
-        logger.info(
-            f"_apply_terrain base=({base_x},{base_z}): "
-            f"{count} tiles processed, zones={self.collision.zone_count}"
-        )
         return count
 
-    def _apply_locs(self, base_x, base_z, tiles, locs):
+    def _apply_locs(self, collision, static_locs, loc_angles, base_x, base_z, tiles, locs):
         """Apply loc collision flags. Matches rsmod putLocs()."""
         count = 0
         for loc_id, local_x, local_z, level, shape, angle in locs:
@@ -464,7 +474,7 @@ class GameMapLoader:
             abs_z = base_z + local_z
 
             toggle_loc(
-                self.collision, abs_x, abs_z, visual_level,
+                collision, abs_x, abs_z, visual_level,
                 width=loc_type["width"],
                 length=loc_type["length"],
                 shape=shape,
@@ -478,23 +488,69 @@ class GameMapLoader:
             # Key includes loc_id so multiple wall locs on the same tile don't
             # overwrite each other (e.g. a door + decorative wall corner).
             if shape in (0, 1, 2, 3, 9):
-                self.static_locs[(abs_x, abs_z, visual_level, loc_id)] = {
+                static_locs[(abs_x, abs_z, visual_level, loc_id)] = {
                     "id": loc_id, "shape": shape, "angle": angle,
                 }
             # Broad placement index for non-wall lookups (transitions,
             # trapdoor shape resolution, etc.).  Stores (shape, angle).
-            self.loc_angles[(abs_x, abs_z, visual_level, loc_id)] = (shape, angle)
+            loc_angles[(abs_x, abs_z, visual_level, loc_id)] = (shape, angle)
             count += 1
         return count
+
+    @staticmethod
+    def _area_squares(center_x, center_z, radius):
+        for mx in range((center_x - radius) >> 6, ((center_x + radius) >> 6) + 1):
+            for mz in range((center_z - radius) >> 6, ((center_z + radius) >> 6) + 1):
+                yield mx, mz
+
+    def prefetch_area(self, center_x, center_z, radius=80):
+        if self._prefetch_task is not None and not self._prefetch_task.done():
+            return
+        missing = [key for key in self._area_squares(center_x, center_z, radius)
+                   if 0 <= key[0] <= 255 and 0 <= key[1] <= 255
+                   if key not in self._loaded_squares and key not in self._prepared_squares]
+        if not missing:
+            return
+        self._ensure_loc_types()
+        self._prefetch_task = asyncio.create_task(self._prefetch(missing))
+
+    def _prepare_squares(self, keys):
+        # CacheStore uses seek/read pairs. The worker owns independent file handles.
+        cache = CacheStore(self._cache.cache_dir)
+        cache.group_cache_budget = 0
+        prepared = {}
+        try:
+            for mx, mz in keys:
+                patch, static_locs, loc_angles = CollisionFlagPatch(), {}, {}
+                self._read_square(cache, mx, mz, patch, static_locs, loc_angles)
+                prepared[mx, mz] = patch, static_locs, loc_angles
+        finally:
+            cache.close()
+        return prepared
+
+    async def _prefetch(self, keys):
+        try:
+            prepared = await asyncio.to_thread(self._prepare_squares, keys)
+        except Exception:
+            logger.exception("Could not prepare upcoming collision squares")
+            return
+        for key, square in prepared.items():
+            if key not in self._loaded_squares:
+                self._prepared_squares[key] = square
+        while len(self._prepared_squares) > self.PREPARED_LIMIT:
+            self._prepared_squares.pop(next(iter(self._prepared_squares)))
+
+    async def finish_prefetch(self):
+        if self._prefetch_task is not None:
+            await self._prefetch_task
 
     def load_area(self, center_x, center_z, radius=80):
         """Load all mapsquares overlapping a square around the center."""
         loaded = 0
-        for mx in range((center_x - radius) >> 6, ((center_x + radius) >> 6) + 1):
-            for mz in range((center_z - radius) >> 6, ((center_z + radius) >> 6) + 1):
-                if (mx, mz) not in self._loaded_squares:
-                    self.load_square(mx, mz)
-                    loaded += 1
+        for key in self._area_squares(center_x, center_z, radius):
+            if key not in self._loaded_squares:
+                self.load_square(*key)
+                loaded += 1
         if loaded:
             logger.info(
                 f"Loaded {loaded} mapsquares around ({center_x},{center_z}), "

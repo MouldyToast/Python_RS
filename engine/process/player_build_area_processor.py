@@ -22,6 +22,8 @@ logger = logging.getLogger("rsprox.buildarea")
 
 
 class PlayerBuildAreaProcessor:
+    PREFETCH_DISTANCE = 12
+
     def __init__(self, map_loader, xtea_store=None):
         self.map_loader = map_loader
         self._xtea_provider = (
@@ -86,3 +88,17 @@ class PlayerBuildAreaProcessor:
                 f"[{session.username}] Region transition → "
                 f"build_center=({session.cur_x},{session.cur_z})"
             )
+        elif not in_instance_area(session.cur_x):
+            x = self._upcoming_edge(session.cur_x, bx)
+            z = self._upcoming_edge(session.cur_z, bz)
+            if x != session.cur_x or z != session.cur_z:
+                # A diagonal crossing can move the new centre along the other axis.
+                self.map_loader.prefetch_area(x, z, radius=82 + self.PREFETCH_DISTANCE)
+
+    def _upcoming_edge(self, coordinate, base):
+        lower, upper = base + 16, base + 104 - 16
+        if coordinate < lower + self.PREFETCH_DISTANCE:
+            return lower - 2
+        if coordinate >= upper - self.PREFETCH_DISTANCE:
+            return upper + 1
+        return coordinate
