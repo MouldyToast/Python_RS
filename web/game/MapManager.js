@@ -68,6 +68,7 @@ async function readWindow(candidates, readSquare, loaded, signal, foreground, ge
 export class MapManager {
     static SCENE_READY_RANGE_TILES = 25;
     static RENDER_DISTANCE_TILES = 25;
+    static VIEW_JUMP_TILES = 8;
 
     constructor(center, { signal, parallelism, readSquare, installSquare, releaseMesh, onDraw, hasTerrain = () => true, getLocRevision = () => 0 }) {
         this.signal = signal;
@@ -91,12 +92,26 @@ export class MapManager {
     targetMapKeys = new Set();
     gridRevision = 0;
     gridTransitionPending = false;
+    viewJumped = false;
     initialWindow = Promise.withResolvers();
     initialWindowReady = this.initialWindow.promise;
 
     isSceneReady() {
         return !this.disposed && this.gridRevision > 0 && !this.gridTransitionPending &&
             this.isTargetGridReady();
+    }
+
+    isSquareDrawnAt(tileX, tileZ) {
+        if (this.viewJumped || this.jumpedSinceUpdate(tileX, tileZ)) return false;
+        const mx = getMapIndexFromTile(tileX), mz = getMapIndexFromTile(tileZ);
+        if (!this.hasTerrain(mx, mz)) return true;
+        const key = `${mx},${mz}`;
+        return this.activeSquares.has(key) && this.terrain.has(key);
+    }
+
+    jumpedSinceUpdate(tileX, tileZ) {
+        return this.gridRevision > 0 &&
+            Math.max(Math.abs(tileX - this.viewX), Math.abs(tileZ - this.viewZ)) > MapManager.VIEW_JUMP_TILES;
     }
 
     isTargetGridReady() {
@@ -200,6 +215,7 @@ export class MapManager {
             if (refreshed?.locRevision === this.getLocRevision(key)) incoming.set(key, refreshed);
         }
         this.gridTransitionPending = false;
+        this.viewJumped = false;
         this.activeSquares = incoming;
         this.squares = incoming;
         this.trimSquareCache(incoming);
@@ -265,10 +281,12 @@ export class MapManager {
         this.pendingWindow = undefined;
         this.windowKey = undefined;
         this.gridTransitionPending = false;
+        this.viewJumped = false;
         this.windowController?.abort();
     }
 
     update(next, refresh = false) {
+        const jumped = this.jumpedSinceUpdate(next.x, next.z);
         this.viewX = next.x;
         this.viewZ = next.z;
         const mx = getMapIndexFromTile(next.x), mz = getMapIndexFromTile(next.z);
@@ -281,7 +299,11 @@ export class MapManager {
             group.push(square);
         }
         const foregroundKey = foreground.map(square => square.mapId).sort((a, b) => a - b).join(",");
-        if (!refresh && key === this.windowKey && foregroundKey === this.foregroundKey) return;
+        if (!refresh && key === this.windowKey && foregroundKey === this.foregroundKey) {
+            if (jumped && this.gridTransitionPending) this.viewJumped = true;
+            return;
+        }
+        this.viewJumped ||= jumped;
         this.gridTransitionPending = true;
         this.foregroundKey = foregroundKey;
         this.windowKey = key;

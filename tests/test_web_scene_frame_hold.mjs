@@ -1,0 +1,84 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { MapManager } from "../web/game/MapManager.js";
+import { SceneFrameHold } from "../web/render/SceneFrameHold.js";
+import { beginSceneFrame, finishSceneFrame } from "../web/render/render/frame/render.js";
+import { disposeFramebuffers } from "../web/render/render/init/framebuffers.js";
+
+test("a pending neighbour does not invalidate the drawn player square", () => {
+    const map = new MapManager(undefined, {});
+    map.gridRevision = 1;
+    map.gridTransitionPending = true;
+    map.viewX = 3228;
+    map.viewZ = 3232;
+    map.activeSquares.set("50,50", { square: [50, 50] });
+    map.terrain.set("50,50", {});
+    map.targetMapKeys = new Set(["50,50", "51,50"]);
+
+    assert.equal(map.isSceneReady(), false);
+    assert.equal(map.isSquareDrawnAt(3232, 3232), true);
+    assert.equal(map.isSquareDrawnAt(3240, 3232), false, "a teleport can land in the same square");
+    map.viewJumped = true;
+    assert.equal(map.isSquareDrawnAt(3228, 3232), false, "hold until the target near group arrives");
+});
+
+test("a held frame expires and a ready square starts a new hold window", () => {
+    const frame = new SceneFrameHold();
+    assert.equal(frame.update(false, false, 0), false);
+    assert.equal(frame.update(true, false, 100), true);
+    assert.equal(frame.update(true, false, 10_099), true);
+    assert.equal(frame.update(true, false, 10_100), false);
+    assert.equal(frame.update(true, true, 10_200), false);
+    assert.equal(frame.update(true, false, 10_201), true);
+});
+
+test("WebGL resolves the scene once, reuses its texture while held, and invalidates it on resize", () => {
+    const calls = [];
+    let resource = 0;
+    const methods = [
+        "bindFramebuffer", "bindRenderbuffer", "renderbufferStorageMultisample",
+        "framebufferRenderbuffer", "framebufferTexture2D", "blitFramebuffer",
+        "activeTexture", "bindTexture", "texStorage2D", "texParameteri", "drawArrays",
+        "useProgram", "disable", "bindVertexArray", "uniform1i", "deleteFramebuffer",
+        "deleteTexture", "deleteRenderbuffer", "deleteProgram", "shaderSource",
+        "compileShader", "attachShader", "deleteShader", "linkProgram",
+    ];
+    const gl = Object.fromEntries(methods.map(method => [method, (...args) => calls.push([method, ...args])]));
+    for (const name of ["createFramebuffer", "createRenderbuffer", "createTexture", "createShader", "createProgram"]) {
+        gl[name] = () => ++resource;
+    }
+    gl.getShaderParameter = gl.getProgramParameter = () => true;
+    gl.getUniformLocation = () => 0;
+    gl.getInternalformatParameter = () => Int32Array.of(8, 4, 2);
+    gl.checkFramebufferStatus = () => gl.FRAMEBUFFER_COMPLETE;
+    for (const key of [
+        "BLEND", "COLOR_ATTACHMENT0", "COLOR_BUFFER_BIT", "CULL_FACE", "DEPTH_ATTACHMENT",
+        "DEPTH_COMPONENT24", "DEPTH_TEST", "DRAW_FRAMEBUFFER", "FRAMEBUFFER", "FRAMEBUFFER_COMPLETE",
+        "NEAREST", "READ_FRAMEBUFFER", "RENDERBUFFER", "RGBA8", "SAMPLES", "SCISSOR_TEST",
+        "TEXTURE_2D", "TEXTURE_MAG_FILTER", "TEXTURE_MIN_FILTER", "TRIANGLES",
+    ]) gl[key] = key;
+    gl.TEXTURE0 = 0;
+    const host = {
+        sceneFrameGL: gl,
+        sceneFrameHold: new SceneFrameHold(),
+    };
+    const canvas = { width: 800, height: 600 };
+    assert.equal(beginSceneFrame(host, gl, canvas, "scene", true, 0), false);
+    finishSceneFrame(host, gl, "scene", true);
+    const { sceneFramebuffer, textureFramebuffer, colorTexture } = host.textureFramebuffer;
+    assert.ok(calls.some(call => call[0] === "bindFramebuffer" && call[2] === sceneFramebuffer));
+    assert.equal(calls.filter(call => call[0] === "blitFramebuffer").length, 1);
+    assert.equal(calls.filter(call => call[0] === "drawArrays").length, 1);
+
+    calls.length = 0;
+    assert.equal(beginSceneFrame(host, gl, canvas, "scene", false, 20), true);
+    assert.ok(calls.some(call => call[0] === "bindTexture" && call[2] === colorTexture));
+    assert.equal(calls.filter(call => call[0] === "drawArrays").length, 1);
+    assert.equal(calls.filter(call => call[0] === "blitFramebuffer").length, 0);
+
+    canvas.width = 900;
+    assert.equal(beginSceneFrame(host, gl, canvas, "scene", false, 40), false);
+    assert.ok(calls.some(call => call[0] === "deleteFramebuffer" && call[1] === textureFramebuffer));
+    assert.equal(host.textureFramebuffer.heldFrameValid, false);
+    disposeFramebuffers(gl, host.textureFramebuffer);
+});

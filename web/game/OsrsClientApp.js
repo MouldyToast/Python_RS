@@ -358,6 +358,7 @@ function closeSession(socket, failure) {
     osrsClient.setRenderer(undefined);
     currentScene?.dispose();
     currentScene = undefined;
+    renderer.clearSceneFrame();
     currentPosition = undefined;
     visiblePlayers = [];
     visibleNpcs = new Map();

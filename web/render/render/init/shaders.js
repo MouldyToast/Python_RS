@@ -172,22 +172,40 @@ void main() {
     }
 }`;
 
-export function makeProgram(gl) {
+const FRAME_VERTEX = `#version 300 es
+void main() {
+    vec2 corner = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
+    gl_Position = vec4(corner * 2.0 - 1.0, 0.0, 1.0);
+}`;
+
+const FRAME_FRAGMENT = `#version 300 es
+precision highp float;
+uniform highp sampler2D u_frame;
+out vec4 pixel;
+void main() {
+    pixel = texelFetch(u_frame, ivec2(gl_FragCoord.xy), 0);
+}`;
+
+export function makeFrameProgram(gl) {
+    return makeProgram(gl, FRAME_VERTEX, FRAME_FRAGMENT, "frame presentation");
+}
+
+export function makeProgram(gl, vertex = VERTEX, fragment = FRAGMENT, label = "terrain") {
     const program = gl.createProgram();
     try {
-        for (const [type, source] of [[gl.VERTEX_SHADER, VERTEX], [gl.FRAGMENT_SHADER, FRAGMENT]]) {
+        for (const [type, source] of [[gl.VERTEX_SHADER, vertex], [gl.FRAGMENT_SHADER, fragment]]) {
             const shader = gl.createShader(type);
             gl.shaderSource(shader, source);
             gl.compileShader(shader);
             if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
                 gl.deleteShader(shader);
-                throw new Error("WebGL could not compile the terrain shader.");
+                throw new Error(`WebGL could not compile the ${label} shader.`);
             }
             gl.attachShader(program, shader);
             gl.deleteShader(shader);
         }
         gl.linkProgram(program);
-        if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error("WebGL could not link the terrain shader.");
+        if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(`WebGL could not link the ${label} shader.`);
         return program;
     } catch (error) {
         gl.deleteProgram(program);

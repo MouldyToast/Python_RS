@@ -10,6 +10,8 @@ import { Renderer } from "../game/render/Renderer.js";
 import { getCanvasResolutionScale } from "./render/quality.js";
 import { isSupported } from "./render/misc.js";
 import { loadScene } from "../scene.js";
+import { SceneFrameHold } from "./SceneFrameHold.js";
+import { disposeFramebuffers } from "./render/init/framebuffers.js";
 
 export class WebGLOsrsRenderer extends Renderer {
     addedLocs = new Map();
@@ -19,6 +21,7 @@ export class WebGLOsrsRenderer extends Renderer {
     locMapRevisions = new Map();
     locRevision = 0;
     worldEntityLocs = new Map();
+    sceneFrameHold = new SceneFrameHold();
 
     constructor(osrsClient) {
         super();
@@ -40,6 +43,13 @@ export class WebGLOsrsRenderer extends Renderer {
 
     clearWorldEntityLocs(entityIndex) {
         clearWorldEntityLocs(this, entityIndex);
+    }
+
+    clearSceneFrame() {
+        if (this.textureFramebuffer) disposeFramebuffers(this.sceneFrameGL, this.textureFramebuffer);
+        this.textureFramebuffer = undefined;
+        this.sceneFrameGL = undefined;
+        this.sceneFrameHold.reset();
     }
 
     initCache() {

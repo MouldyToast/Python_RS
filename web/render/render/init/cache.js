@@ -5,7 +5,7 @@ import { initCore } from "./core.js";
 import { makeProgram } from "./shaders.js";
 
 function createSceneResources(renderer, assets) {
-    const gl = renderer.canvas.getContext("webgl2", { antialias: true });
+    const gl = renderer.canvas.getContext("webgl2", { antialias: false });
     if (!gl) throw new Error("WebGL 2 is unavailable.");
     const drawBackend = initCore(gl);
     const program = makeProgram(gl);

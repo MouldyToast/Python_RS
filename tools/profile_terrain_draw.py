@@ -17,6 +17,7 @@ from unittest.mock import patch
 
 from playwright.sync_api import sync_playwright
 
+from api.player_output.interfaces import build_if_open_sub, build_if_open_top
 from net.browser_server import CacheScenes, serve_browser
 from net.rebuild_r243 import encode_rebuild_normal_v2, encode_rebuild_region_v2
 
@@ -65,6 +66,9 @@ def cache_server(cache, requests=None):
 def renderer_probe(route):
     response = route.fetch()
     source = response.text()
+    marker = "for (const square of mapManager.visibleMaps) {"
+    assert source.count(marker) == 1
+    source = source.replace(marker, marker + '\n            const key = `${square.x >> 6},${square.z >> 6}`;')
     marker = "if (square.indexCount) gl.drawElements(gl.TRIANGLES, square.indexCount, gl.UNSIGNED_INT, 0);"
     assert source.count(marker) == 1
     source = source.replace(marker, """
@@ -117,6 +121,7 @@ def renderer_probe(route):
     assert source.count(marker) == 1
     source = source.replace(marker, """
         window.fixtureMapFileIndex = renderer.osrsClient.mapFileIndex;
+        window.fixtureSquareDrawnAt = (x, z) => !instanceHost.instance && mapManager.isSquareDrawnAt(x, z);
         window.capturePlayer = key => {
             const base = playerRenderer.resolveRenderableAppearance(local);
             if (base?.appearance !== key) return;
@@ -263,8 +268,13 @@ def capture_cold_instance(browser, port, output, requests, smooth_terrain):
             assert json.loads(message)["type"] == "login"
             ws.send(json.dumps(dict(type="login_ok", username="Terrain", position=destination)))
             rebuild = encode_rebuild_region_v2(6436, 36, zone)
-            ws.send(json.dumps(dict(type="tick", tick=1, position=destination,
-                                    serverPackets=[packet("rebuild_region", rebuild)])))
+            packets = [
+                packet("rebuild_region", rebuild),
+                packet("if_open_top", build_if_open_top(161)),
+                packet("if_open_sub", build_if_open_sub(162, 161, 96)),
+                packet("if_open_sub", build_if_open_sub(163, 161, 93)),
+            ]
+            ws.send(json.dumps(dict(type="tick", tick=1, position=destination, serverPackets=packets)))
         ws.on_message(login)
         ws.send(json.dumps(dict(type="welcome", protocol=1, revision=CURRENT_REVISION)))
     page.route_web_socket("**/game", connect)
@@ -289,6 +299,7 @@ def capture_cold_instance(browser, port, output, requests, smooth_terrain):
     sockets[0].send(json.dumps(dict(type="tick", tick=2, position=home,
                                     serverPackets=[packet("rebuild_normal", normal)])))
     page.wait_for_function("""() => {
+        if (!window.fixtureSquareDrawnAt?.(3212, 3204)) return false;
         try { return tileRange([3212,3202]).count === 6; } catch { return false; }
     }""", timeout=120_000)
     capture_tile(page, output, "cold-instance-exit", [3212, 3202])

@@ -3,7 +3,9 @@ import { publishMinimapView, registerMinimapData } from "./render/render/minimap
 import { GroundItemMeshes } from "./render/render/draw3.js";
 import { buildNpcModelHighlightTriangles } from "./render/render/interact/highlight2.js";
 import { loadInstanceScene, scheduleInstanceLocUpdate, clearInstance } from "./render/render/instance.js";
-import { appendNpcOverlays, appendPlayerPrayer, checkFrameInteractions, maskWorldImage } from "./render/render/frame/render.js";
+import {
+    appendNpcOverlays, appendPlayerPrayer, beginSceneFrame, checkFrameInteractions, finishSceneFrame, maskWorldImage,
+} from "./render/render/frame/render.js";
 import { renderGeometryPass } from "./render/render/frame/render2.js";
 import { NpcInstanceFlushController } from "./game/npc/NpcInstanceFlushController.js";
 import { usesNpcPriorityPass, getNpcPriorityGeometry, getPainterIndices, drawNpcPriorityPass } from "./render/npc/NpcPriorityPass.js";
@@ -963,7 +965,16 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         const y = groundY(position.x, position.z, footprintHalf(playerFootprint(local, now)));
         const target = [x - 31.5, y + 0.75, z - 31.5];
         view = cameraView(controls.orbit, target, canvas.width / canvas.height);
+        const squareReady = instanceHost.instance
+            ? instanceHost.instance.applied > 0
+            : mapManager.isSquareDrawnAt(position.x, position.z);
         gl.viewport(0, 0, canvas.width, canvas.height);
+        if (beginSceneFrame(renderer, gl, canvas, program, squareReady, now)) {
+            renderer.interactionView = undefined;
+            renderer.osrsClient.runMouseFollowingTimers();
+            if (renderer.worldImageMasked) maskWorldImage(gl);
+            return { nextSceneryFrame: Infinity };
+        }
         gl.enable(gl.DEPTH_TEST);
         gl.depthFunc(gl.LEQUAL);
         gl.clearColor(0.095, 0.13, 0.14, 1);
@@ -1133,6 +1144,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         renderer.overheadTextOverlay?.draw(combatOverlay, npcTexts);
         renderer.overheadPrayerOverlay?.draw(combatOverlay, overheadPrayers);
         combatOverlay.flush(program, canvas.width, canvas.height);
+        finishSceneFrame(renderer, gl, program, squareReady);
         if (renderer.worldImageMasked) maskWorldImage(gl);
         return { animatedTextureVisible, interpolatingNpc, nextSceneryFrame };
     }

@@ -28,6 +28,17 @@ one offscreen square at a time. Offscreen work stays outside the active draw
 list and is cancelled when the window changes.
 [TSPS map scheduling and publication](https://github.com/RSPSApp/tsps/blob/b144452e160ff2b5dd4c47161abbd3be2f096a87/client/game/MapManager.ts#L949-L991)
 
+The WebGL frame pass now renders to a scene texture and presents it through
+`SceneFrameHold`. A teleport holds the last ready scene for up to ten seconds
+while the destination loads. Walking keeps drawing when the player's square is
+ready, and resizing or logging out invalidates the held image. The default
+canvas skips hardware antialiasing because the scene framebuffer resolves its
+own multisample color target. Chromium with cache 2796 retained a pixel-identical
+Lumbridge frame during a delayed teleport to (2976, 3360), then drew the
+destination after its map group loaded.
+[TSPS hold state](https://github.com/RSPSApp/tsps/blob/b144452e160ff2b5dd4c47161abbd3be2f096a87/client/render/SceneFrameHold.ts) ·
+[TSPS WebGL frame](https://github.com/RSPSApp/tsps/blob/b144452e160ff2b5dd4c47161abbd3be2f096a87/client/render/render/frame/render.ts#L555-L572)
+
 - [ ] Port the WebGPU world backend across the shared map worker and frame submission paths. Register it in `GameRenderers`, prefer it after a successful adapter probe, and verify the WebGL fallback.
 - [ ] Port WebGPU NPC label posing and worker fallback through the corresponding actor modules. Measure matched Lumbridge frames with cache 2796.
 

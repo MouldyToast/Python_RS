@@ -1,4 +1,37 @@
 import { drawNpcCombatOverlays } from "../overlays4.js";
+import {
+    initTextureFramebuffer, presentSceneFramebuffer, resolveSceneFramebuffer,
+} from "../init/framebuffers.js";
+
+export function beginSceneFrame(host, gl, canvas, sceneProgram, squareReady, now) {
+    if (host.sceneFrameGL !== gl) {
+        host.clearSceneFrame();
+        host.sceneFrameGL = gl;
+    }
+    const frame = host.textureFramebuffer = initTextureFramebuffer(
+        gl, host.textureFramebuffer, canvas.width, canvas.height,
+    );
+    if (host.sceneFrameHold.update(frame.heldFrameValid, squareReady, now)) {
+        presentSceneFramebuffer(gl, frame);
+        gl.useProgram(sceneProgram);
+        return true;
+    }
+    if (frame.ready) {
+        frame.heldFrameValid = false;
+        gl.bindFramebuffer(gl.FRAMEBUFFER, frame.sceneFramebuffer ?? frame.textureFramebuffer);
+    }
+    gl.useProgram(sceneProgram);
+    return false;
+}
+
+export function finishSceneFrame(host, gl, sceneProgram, squareReady) {
+    const frame = host.textureFramebuffer;
+    if (!frame.ready) return;
+    resolveSceneFramebuffer(gl, frame);
+    frame.heldFrameValid = squareReady;
+    presentSceneFramebuffer(gl, frame);
+    gl.useProgram(sceneProgram);
+}
 
 export function checkFrameInteractions(host, view, baseX, baseZ, rawPlane) {
     host.interactionView = {view, baseX, baseZ, rawPlane};
