@@ -185,6 +185,7 @@ export class SceneBuilder {
         const textures = new Set(square.sourceTextureIds);
         square.planes.forEach((plane, level) => {
             plane.underlayRows = scene.tileUnderlays[level];
+            plane.floorIds = new Uint32Array(size * size);
             plane.heights = [];
             plane.colors = [];
             plane.renderFlags = {};
@@ -193,6 +194,8 @@ export class SceneBuilder {
             for (let x = padding; x < size + padding; x++) {
                 for (let y = padding; y < size + padding; y++) {
                     const tile = (x - padding) * size + y - padding;
+                    plane.floorIds[tile] = (scene.tileUnderlays[level][x][y] << 16) |
+                        (scene.tileOverlays[level][x][y] & 32767);
                     const underlay = materials.underlays[scene.tileUnderlays[level][x][y] - 1];
                     const overlay = materials.overlays[(scene.tileOverlays[level][x][y] & 32767) - 1];
                     const flags = scene.tileRenderFlags[level][x][y];

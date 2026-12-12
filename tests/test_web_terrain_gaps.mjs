@@ -259,3 +259,43 @@ test("indexed terrain ranges survive worker transfer and cull at the nearest chu
     drawTerrain(gl, square, {x: 3183, y: 3232}, 25, bounds => bounds.min[2] >= 0);
     assert.deepEqual(calls, [[4 * chunkSize * 4, 4 * chunkSize], [12 * chunkSize * 4, 4 * chunkSize]]);
 });
+
+test("far terrain retains chunk seams and switches exactly beyond 23 tiles", async () => {
+    const {indexTerrain} = await import("../web/render/buffer/SceneBuffer.js");
+    const {drawTerrain} = await import("../web/render/render/draw2.js");
+    const ground = plane();
+    ground.colors.fill(0x448844);
+    ground.floorIds = new Uint32Array(4096).fill(1);
+    ground.underlayCorners = Array(4225).fill(1200);
+    const scene = {planes: [ground]};
+    const mesh = makeGeometry(scene, 0, new Map(), () => 0);
+    indexTerrain(mesh, scene);
+    const far = mesh.drawRangesLod[0];
+    // Sixteen four-triangle fans plus one midpoint per exposed patch edge.
+    assert.equal(far.elements, (16 * 4 + 16) * 3);
+    assert.equal(far.offset, mesh.floor.length / 9 * 4);
+    const square = {...mesh, x: 3200, z: 3200};
+    for (const [x, expected] of [[3177, mesh.drawRanges[0]], [3176.99, far]]) {
+        const calls = [];
+        const gl = {drawElements(mode, count, type, offset) { calls.push([offset, count]); }};
+        drawTerrain(gl, square, {x, y: 3200}, 25, bounds => bounds.min[2] === -32, 23);
+        assert.deepEqual(calls, [[expected.offset, expected.elements]]);
+    }
+});
+
+test("far terrain preserves the original triangles under scenery and across floor IDs", async () => {
+    const {indexTerrain} = await import("../web/render/buffer/SceneBuffer.js");
+    const ground = plane();
+    ground.colors.fill(0x448844);
+    ground.floorIds = new Uint32Array(4096).fill(1);
+    ground.floorIds[2] = 2;
+    ground.underlayCorners = Array(4225).fill(1200);
+    ground.locPlacements = [[1, 0, 0, 10, 0]];
+    const scene = {planes: [ground]};
+    const mesh = makeGeometry(scene, 0, new Map(), () => 0);
+    indexTerrain(mesh, scene);
+    const start = mesh.drawRangesLod[0].offset / 4;
+    const original = [0, 1, 8, 9, 2, 3, 10, 11].flatMap(tile =>
+        Array.from(mesh.indices.subarray(tile * 6, tile * 6 + 6)));
+    assert.deepEqual(Array.from(mesh.indices.subarray(start, start + original.length)), original);
+});

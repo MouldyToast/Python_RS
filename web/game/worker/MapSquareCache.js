@@ -1,8 +1,8 @@
 import gameCache from "../../game-cache.json" with { type: "json" };
 // Bump the format when the worker's geometry or lighting output changes.
-const TERRAIN_FORMAT = 35;
+const TERRAIN_FORMAT = 36;
 // Bump when decoded ordinary squares or their worker inputs change.
-const CACHE_FORMAT = 5;
+const CACHE_FORMAT = 6;
 const MAX_BYTES = 256 * 1024 * 1024;
 const encoder = new TextEncoder();
 

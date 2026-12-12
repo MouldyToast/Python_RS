@@ -977,7 +977,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         }
         gl.enable(gl.DEPTH_TEST);
         gl.depthFunc(gl.LEQUAL);
-        const {cullTile, renderDistance} = prepareWorldFrame(renderer, gl, position);
+        const {cullTile, renderDistance, lodDistance} = prepareWorldFrame(renderer, gl, position);
         const {x: playerX, y: playerZ} = cullTile;
         gl.uniformMatrix4fv(cameraUniform, false, view.matrix);
         const eye = view.ray(0, 0).eye;
@@ -1035,7 +1035,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             gl.uniform3f(offsetUniform, offsetX, 0, offsetZ);
             gl.bindVertexArray(layouts.get(square.terrainBuffer));
             if (square.indexCount) drawTerrain(gl, square, cullTile, renderDistance,
-                bounds => squareInFrustum(planes, bounds, offsetX, offsetZ));
+                bounds => squareInFrustum(planes, bounds, offsetX, offsetZ), lodDistance);
             renderGeometryPass(gl, drawBackend, layouts.get(square.buffer), square.opaqueRanges);
             if (square.doors?.buffer && square.doors.opaqueEnd) drawBuffer(square.doors.buffer, square.doors.opaqueEnd, 0);
             addLocAlphaDraws(square, offsetX, offsetZ, translucentDraws);

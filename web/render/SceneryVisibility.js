@@ -6,6 +6,12 @@ export function sceneryBoundsVisible({min, max}, baseX, baseZ, playerX, playerZ,
     return near <= distance && inFrustum({min, max});
 }
 
+export function useLodRange(range, map, point, lodDistance) {
+    const x = map.x + range.chunk[0], z = map.z + range.chunk[1];
+    const near = Math.max(x - point.x, point.x - x - 8, z - point.y, point.y - z - 8, 0);
+    return near > lodDistance;
+}
+
 export function sceneryRangeVisible(range, map, point, distance, inFrustum) {
     return !range.bounds || sceneryBoundsVisible(range.bounds, map.x, map.z, point.x, point.y, distance, inFrustum);
 }

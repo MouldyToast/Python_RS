@@ -1,3 +1,4 @@
+import { addFarTerrainChunk } from "../loader/FarScene.js";
 import { VertexBuffer } from "./VertexBuffer.js";
 import { OverlayFloorType } from "../../rs/config/floortype/OverlayFloorType.js";
 import { addHdTerrainGapTile, terrainGapFaces, nearestBankColor, isShoreline, findSceneryCutouts, linkedWaterFillsGap, uncoveredShorelineFaces } from "../loader/HdTerrainGaps.js";
@@ -241,7 +242,9 @@ export class SceneBuffer {
                 yield;
                 const start = vertices.length, gapStart = gapVertices.length;
                 const chunk = [cx, cz];
+                const tileStarts = new Uint32Array(65);
                 for (let x = cx; x < cx + 8; x++) for (let z = cz; z < cz + 8; z++) {
+                    tileStarts[(x - cx) * 8 + z - cz] = vertices.length / 9;
                     const tile = x * 64 + z;
                     if (scene.planes[mapLevel].present?.[tile] === 0) continue;
                     const onBridge = Boolean(bridgeFlags?.[tile] & 2);
@@ -326,6 +329,10 @@ export class SceneBuffer {
                     addHdTerrainGapTile(gapVertices, x, z, tileHeights, gaps, shadeAt);
                 }
                 emit(ranges, start, vertices.length, chunk, mapLevel);
+                if (vertices.length > start) {
+                    tileStarts[64] = vertices.length / 9;
+                    ranges.at(-1).tileStarts = tileStarts;
+                }
                 emit(gapRanges, gapStart, gapVertices.length, chunk, mapLevel);
             }
             cornerSamplers.set(mapLevel, (x, z) => x >= -1 && x <= 65 && z >= -1 && z <= 65
@@ -418,7 +425,7 @@ export class SceneBuffer {
 
 // Keep the expanded floor for ray picking. Only unique terrain vertices are uploaded.
 // Scenery offsets below are relative to the remaining placement buffer.
-export function indexTerrain(mesh) {
+export function indexTerrain(mesh, scene) {
     const floor = mesh.geometry.slice(0, mesh.terrainEnd);
     const indices = new Uint32Array(floor.length / 9);
     const vertices = new VertexBuffer(indices.length);
@@ -447,5 +454,37 @@ export function indexTerrain(mesh) {
         range.bounds = geometryBounds(floor.subarray(start, start + range.elements * 9));
     }
     mesh.floor = floor;
-    mesh.indices = indices;
+    const far = [];
+    const occupied = new Uint8Array(4096);
+    for (const plane of scene?.planes ?? []) {
+        for (const placement of plane.locPlacements ?? plane.locations ?? []) {
+            const [id, x, z, , rotation] = placement;
+            // Resolved locations store the plane and sequence in these slots.
+            const width = plane.locPlacements && placement[7];
+            const length = plane.locPlacements && placement[8];
+            const type = scene.types?.[id];
+            const w = width ?? (rotation % 2 ? type?.length : type?.width) ?? 1;
+            const h = length ?? (rotation % 2 ? type?.width : type?.length) ?? 1;
+            for (let dx = x; dx < Math.min(64, x + w); dx++) {
+                for (let dz = z; dz < Math.min(64, z + h); dz++) occupied[dx * 64 + dz] = 1;
+            }
+        }
+    }
+    mesh.drawRangesLod = [];
+    for (const range of mesh.drawRanges ?? []) {
+        const plane = scene?.planes[range.batchKey];
+        const start = far.length;
+        if (range.tileStarts && plane?.floorIds) {
+            addFarTerrainChunk(range, plane, scene.planes[1]?.renderFlags, occupied, floor, indices, far);
+        }
+        delete range.tileStarts;
+        mesh.drawRangesLod.push(start === far.length ? range : {
+            ...range, offset: (indices.length + start) * 4, elements: far.length - start,
+        });
+    }
+    mesh.indices = far.length ? new Uint32Array(indices.length + far.length) : indices;
+    if (far.length) {
+        mesh.indices.set(indices);
+        mesh.indices.set(far, indices.length);
+    }
 }

@@ -1,3 +1,4 @@
+import { resolveEffectiveLodThresholdTiles } from "../misc.js";
 import { resolveEffectiveRenderDistanceTiles } from "../draw2.js";
 import { getRenderCullTile } from "../camera/roof.js";
 import { drawNpcCombatOverlays } from "../overlays4.js";
@@ -75,5 +76,6 @@ export function prepareWorldFrame(host, gl, position) {
     const renderDistance = resolveEffectiveRenderDistanceTiles(host);
     gl.clearColor(0, 0, 0, 1);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-    return {cullTile: getRenderCullTile(host), renderDistance};
+    const lodDistance = resolveEffectiveLodThresholdTiles(host, renderDistance);
+    return {cullTile: getRenderCullTile(host), renderDistance, lodDistance};
 }

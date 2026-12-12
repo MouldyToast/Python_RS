@@ -524,7 +524,7 @@ export class SdMapDataLoader {
             if (!locUpdate) {
                 result.terrainBounds = result.bounds;
                 result.terrainScrollBounds = scrollingGeometryBounds(result.geometry.subarray(0, result.terrainEnd), scrollingLayers);
-                indexTerrain(result);
+                indexTerrain(result, scene);
             }
         }
         if (locUpdate !== "loc") {
@@ -588,6 +588,7 @@ export async function instanceTerrainSquares(scene, instance, signal, textureLoa
                 const plane = {present: new Uint8Array(4096), heights: new Int32Array(4096), colors: Array(4096).fill(null),
                     underlayCorners: Array(4225).fill(null), overlays: {}, floorTextures: {},
                     renderFlags: {}, locations: [], shadowCorners: []};
+                if (scene.tileUnderlays && scene.tileOverlays) plane.floorIds = new Uint32Array(4096);
                 planes.push(plane);
                 for (let x = -1; x <= 65; x++) {
                     const sx = mx * 64 + x - originX;
@@ -607,6 +608,10 @@ export async function instanceTerrainSquares(scene, instance, signal, textureLoa
                         if ((instance.templateChunks[level]?.[sx >> 3]?.[sy >> 3] ?? -1) === -1) continue;
                         hasTemplate = true;
                         plane.present[i] = 1;
+                        if (plane.floorIds) {
+                            plane.floorIds[i] = (scene.tileUnderlays[level][sx][sy] << 16) |
+                                (scene.tileOverlays[level][sx][sy] & 32767);
+                        }
                         const flags = scene.tileRenderFlags[level][sx][sy];
                         if (flags) plane.renderFlags[i] = flags;
                         const model = scene.tileModels[level].tiles.get(sx * scene.sizeY + sy);
