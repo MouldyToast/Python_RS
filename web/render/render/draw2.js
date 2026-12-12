@@ -37,3 +37,23 @@ export function drawTerrain(gl, square, point, distance, inFrustum, lodDistance 
     }
     if (elements) gl.drawElements(gl.TRIANGLES, elements, gl.UNSIGNED_INT, offset);
 }
+
+// Resident animated locs already have their own draw. Keep the gaps in the
+// static pass when combining consecutive visible placements.
+export function filterSceneryRanges(geometry, visible) {
+    const result = [];
+    let span = 0;
+    for (const range of geometry.sceneryRanges) {
+        while (span < geometry.opaqueRanges.length) {
+            const [start, count] = geometry.opaqueRanges[span];
+            if (range.start < start + count) break;
+            span++;
+        }
+        if (span === geometry.opaqueRanges.length) break;
+        if (range.start < geometry.opaqueRanges[span][0] || !visible(range)) continue;
+        const last = result.at(-1);
+        if (last && last[0] + last[1] === range.start) last[1] += range.count;
+        else result.push([range.start, range.count]);
+    }
+    return result;
+}

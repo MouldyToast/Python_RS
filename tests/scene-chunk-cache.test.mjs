@@ -23,7 +23,7 @@ function assertGeometry(input, actual) {
     const expected = makeGeometry(input.scene, 0, input.layers,
         (x, z, level) => input.scene.planes[level].heights[Math.min(63, x) * 64 + Math.min(63, z)] / 128,
         null, null, undefined, false, {includeTerrain: false, locGroup: "loc"});
-    for (const key of ["geometry", "opaqueEnd", "bounds", "animatedLocations", "translucentLocations"]) {
+    for (const key of ["geometry", "opaqueEnd", "bounds", "sceneryRanges", "animatedLocations", "translucentLocations"]) {
         assert.deepEqual(actual[key], expected[key], key);
     }
 }
@@ -95,4 +95,19 @@ test("normal merging across a chunk edge invalidates the affected neighbor fragm
     assertGeometry(input, updated);
     assert.equal(updated.geometry.length, 54);
     assert.equal(pack.mock.callCount(), 4, "the surviving face repacks, the distant chunk is reused");
+});
+
+test("scenery filters by placement bounds and never redraws a resident animation's rest mesh", async () => {
+    const {filterSceneryRanges} = await import("../web/render/render/draw2.js");
+    const {sceneryRangeVisible} = await import("../web/render/SceneryVisibility.js");
+    const loader = new SdMapDataLoader();
+    const mesh = loader.buildGeometry(buildInput([[1,1,1], [1,2,1], [1,3,1], [1,4,1], [1,40,1], [2,41,1]]));
+    const square = {x: 3200, z: 3200};
+    const visible = range => sceneryRangeVisible(range, square, {x: 3201, y: 3201}, 25, () => true);
+    assert.equal(mesh.sceneryRanges.length, 5);
+    assert.equal(visible(mesh.translucentLocations[0]), false);
+    assert.equal(visible({}), true);
+    mesh.opaqueRanges = [[0,54], [81,54]];
+    assert.deepEqual(filterSceneryRanges(mesh, visible), [[0,54], [81,27]]);
+    assert.deepEqual(filterSceneryRanges(mesh, () => false), []);
 });

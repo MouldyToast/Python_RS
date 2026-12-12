@@ -106,11 +106,11 @@ def renderer_probe(route):
                 window.traceKey = null;
             }
         """)
-    marker = "renderGeometryPass(gl, drawBackend, layouts.get(square.buffer), square.opaqueRanges);"
+    marker = "renderGeometryPass(gl, drawBackend, layouts.get(square.buffer), opaqueRanges);"
     assert source.count(marker) == 1
     source = source.replace(marker, """
         if (window.omit?.loc && window.omit.key === key) {
-            for (const [start, count] of square.opaqueRanges) {
+            for (const [start, count] of opaqueRanges) {
                 const before = Math.min(start + count, window.omit.first * 9);
                 const after = Math.max(start, (window.omit.first + window.omit.count) * 9);
                 if (before > start) drawBuffer(square.buffer, before - start, start);

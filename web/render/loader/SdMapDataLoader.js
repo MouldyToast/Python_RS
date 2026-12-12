@@ -490,7 +490,7 @@ export function* addSceneModelsByChunk(hashBuffer, sceneBuffer, sceneModels, add
         const stored = previous?.get(key);
         let fragment = stored?.signature === signature ? stored.fragment : undefined;
         if (!fragment) {
-            const output = {vertices: [], translucentVertices: [], animatedLocations: [], translucentLocations: []};
+            const output = {vertices: [], translucentVertices: [], animatedLocations: [], translucentLocations: [], sceneryRanges: []};
             models.forEach((model, index) => addSceneModel(model, index, output));
             fragment = SceneBuffer.toFragment(output);
         }

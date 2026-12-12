@@ -9,7 +9,8 @@ import {
 import { isGeometryMapVisible, renderGeometryPass } from "./render/render/frame/render2.js";
 import { NpcInstanceFlushController } from "./game/npc/NpcInstanceFlushController.js";
 import { usesNpcPriorityPass, getNpcPriorityGeometry, getPainterIndices, drawNpcPriorityPass } from "./render/npc/NpcPriorityPass.js";
-import { drawTerrain, isMapWithinRenderDistance } from "./render/render/draw2.js";
+import { sceneryRangeVisible } from "./render/SceneryVisibility.js";
+import { drawTerrain, filterSceneryRanges, isMapWithinRenderDistance } from "./render/render/draw2.js";
 import { createOverlay, projectOverlay } from "./ui/devoverlay/Overlay.js";
 import { ensureActorTileSelectionForFrame } from "./render/render/overlays4.js";
 import { updateAnimatedLocs } from "./render/render/tick.js";
@@ -941,9 +942,11 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         });
     }
 
-    function addLocAlphaDraws(geometry, offsetX, offsetZ, draws) {
+    function addLocAlphaDraws(geometry, offsetX, offsetZ, draws, visible) {
         const matrix = view.matrix;
-        for (const {start, count, center: [cx, cy, cz]} of geometry.translucentLocations) {
+        for (const range of geometry.translucentLocations) {
+            if (!visible(range)) continue;
+            const {start, count, center: [cx, cy, cz]} = range;
             const depth = matrix[3] * (offsetX + cx) + matrix[7] * cy + matrix[11] * (offsetZ + cz);
             draws.push({buffer: geometry.buffer, offsetX, offsetZ, depth, start: geometry.opaqueEnd + start, count});
         }
@@ -1008,8 +1011,11 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         for (const square of mapManager.visibleMaps) {
             if (!isGeometryMapVisible(mapManager, square, cullTile, renderDistance)) continue;
             const offsetX = square.x - baseX, offsetZ = square.z - baseZ;
+            const inFrustum = bounds => squareInFrustum(planes, bounds, offsetX, offsetZ);
+            const moving = mapManager.worldEntityMapIds.has(square.id);
+            const visible = range => moving || sceneryRangeVisible(range, square, cullTile, renderDistance, inFrustum);
             for (const track of square.sceneryAnimations) {
-                if (!squareInFrustum(planes, track.bounds, offsetX, offsetZ)) continue;
+                if (!visible(track)) continue;
                 const index = track.frame;
                 const frame = track.frames[index < 0 ? track.frames.length - 1 : track.poseIndices[index]];
                 const [[first, count], [alphaFirst, alphaCount]] = frame;
@@ -1035,12 +1041,17 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             gl.uniform3f(offsetUniform, offsetX, 0, offsetZ);
             gl.bindVertexArray(layouts.get(square.terrainBuffer));
             if (square.indexCount) drawTerrain(gl, square, cullTile, renderDistance,
-                bounds => squareInFrustum(planes, bounds, offsetX, offsetZ), lodDistance);
-            renderGeometryPass(gl, drawBackend, layouts.get(square.buffer), square.opaqueRanges);
-            if (square.doors?.buffer && square.doors.opaqueEnd) drawBuffer(square.doors.buffer, square.doors.opaqueEnd, 0);
-            addLocAlphaDraws(square, offsetX, offsetZ, translucentDraws);
-            if (square.doors?.buffer) addLocAlphaDraws(square.doors, offsetX, offsetZ, translucentDraws);
+                inFrustum, lodDistance);
+            const opaqueRanges = filterSceneryRanges(square, visible);
+            renderGeometryPass(gl, drawBackend, layouts.get(square.buffer), opaqueRanges);
+            addLocAlphaDraws(square, offsetX, offsetZ, translucentDraws, visible);
+            if (square.doors?.buffer) {
+                const doors = square.doors;
+                renderGeometryPass(gl, drawBackend, layouts.get(doors.buffer), filterSceneryRanges(doors, visible));
+                addLocAlphaDraws(doors, offsetX, offsetZ, translucentDraws, visible);
+            }
             for (const track of square.locTracks) {
+                if (!visible(track)) continue;
                 const frame = track.frames[track.frame < 0 ? track.baseFrame : track.frame];
                 if (!frame) continue;
                 const [x,y,z] = track.offset;

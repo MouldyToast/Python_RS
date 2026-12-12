@@ -78,6 +78,7 @@ export class WebGLMapSquare {
         this.indexCount = data.indices?.length ?? 0;
         this.opaqueEnd = data.opaqueEnd;
         this.staticLocRanges = data.staticLocRanges;
+        this.sceneryRanges = data.sceneryRanges;
         this.refreshLocSceneMetadata(data);
         this.terrainBounds = data.terrainBounds;
         this.terrainScrollBounds = data.terrainScrollBounds;
@@ -134,7 +135,7 @@ export class WebGLMapSquare {
 
     createDoorGeometry(doors, prepared) {
         const {geometry, ...ranges} = doors;
-        return {...ranges, bytes: geometry.byteLength,
+        return {...ranges, opaqueRanges: [[0, doors.opaqueEnd]], bytes: geometry.byteLength,
             buffer: prepared?.get(geometry) ?? (geometry.length ? this.host.createBuffer(geometry) : undefined)};
     }
 
@@ -186,6 +187,7 @@ export class WebGLMapSquare {
         this.terrainEnd = data.terrainEnd;
         this.opaqueEnd = data.opaqueEnd;
         this.staticLocRanges = data.staticLocRanges;
+        this.sceneryRanges = data.sceneryRanges;
         this.locBounds = data.bounds;
         this.locScrollBounds = data.scrollBounds;
         if (doors) {

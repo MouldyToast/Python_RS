@@ -141,10 +141,10 @@ export class SceneBuffer {
         this.vertexCount = 0;
     }
 
-    static toFragment({vertices, translucentVertices, animatedLocations, translucentLocations}) {
+    static toFragment({vertices, translucentVertices, animatedLocations, translucentLocations, sceneryRanges}) {
         const opaque = Float32Array.from(vertices);
         const alpha = Float32Array.from(translucentVertices);
-        return {opaque, alpha, animatedLocations, translucentLocations,
+        return {opaque, alpha, animatedLocations, translucentLocations, sceneryRanges,
             bounds: geometryBounds(opaque, alpha), byteLength: opaque.byteLength + alpha.byteLength};
     }
 
@@ -152,7 +152,7 @@ export class SceneBuffer {
         (this.sceneryFragments ??= []).push({fragment, placementIndices});
     }
 
-    packScenery(vertices, translucentVertices, animatedLocations, translucentLocations) {
+    packScenery(vertices, translucentVertices, animatedLocations, translucentLocations, sceneryRanges) {
         const fragments = this.sceneryFragments ?? [];
         const opaqueEnd = fragments.reduce((end, {fragment}) => end + fragment.opaque.length, vertices.length);
         const alphaLength = fragments.reduce((end, {fragment}) => end + fragment.alpha.length, translucentVertices.length);
@@ -173,6 +173,9 @@ export class SceneBuffer {
                     bounds.max[axis] = Math.max(bounds.max[axis], fragment.bounds.max[axis]);
                 }
             }
+            for (const range of fragment.sceneryRanges) {
+                sceneryRanges.push({...range, start: range.start + opaqueStart});
+            }
             for (const range of fragment.animatedLocations) {
                 animatedLocations.push({...range, index: placementIndices[range.index],
                     opaqueStart: range.opaqueStart + opaqueStart, translucentStart: range.translucentStart + alphaStart});
@@ -183,7 +186,14 @@ export class SceneBuffer {
             opaqueStart += fragment.opaque.length;
             alphaStart += fragment.alpha.length;
         }
-        return {geometry, opaqueEnd, bounds};
+        for (const range of sceneryRanges) {
+            range.bounds = geometryBounds(geometry.subarray(range.start, range.start + range.count));
+        }
+        for (const range of translucentLocations) {
+            const start = opaqueEnd + range.start;
+            range.bounds = geometryBounds(geometry.subarray(start, start + range.count));
+        }
+        return {geometry, opaqueEnd, bounds, sceneryRanges};
     }
 
     *addTerrainSteps(scene, level, layers, height, vertices, cornerSamplers) {
@@ -447,6 +457,7 @@ export function indexTerrain(mesh, scene) {
     mesh.terrainVertices = vertices.words.slice(0, vertices.count * 3);
     mesh.geometry = mesh.geometry.slice(mesh.terrainEnd);
     mesh.opaqueEnd -= mesh.terrainEnd;
+    for (const range of mesh.sceneryRanges ?? []) range.start -= mesh.terrainEnd;
     for (const track of mesh.animatedLocations) track.opaqueStart -= mesh.terrainEnd;
     mesh.terrainEnd = 0;
     for (const range of mesh.drawRanges ?? []) {
