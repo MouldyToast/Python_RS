@@ -159,6 +159,9 @@ assert.throws(() => decodeServerPacket("rebuild_region", bytes.subarray(0, -1)),
             await GameServer._send_rebuild_login(game, *args, **kwargs)
 
         def board(player, **kwargs):
+            from net.worldentity_info import seed_tracker
+            seed_tracker(player, 7, 3222 << 7, 3218 << 7, 0, 12)
+            self.assertEqual(player.we_tracker.order, [])
             player.worldentity_ride = (7, 3222, 3218, 0)
             player.cur_x, player.cur_z, player.cur_level = 6435, 36, 1
             state._we_pending = (b"add", b"deck", 7, None, [])
@@ -177,5 +180,7 @@ assert.throws(() => decodeServerPacket("rebuild_region", bytes.subarray(0, -1)),
         self.assertEqual(block[5:8], [(116, b"\0\7\1"), (75, bytes(2)), (20, b"deck")])
         self.assertEqual(block[8:], [(145, bytes(1)), (116, bytes(3)), (23, b"")])
         self.assertIsNone(state._we_pending)
+        self.assertEqual(session.we_tracker.own_index, 7)
+        self.assertEqual(session.we_tracker.last, {7: (3222 << 7, 3218 << 7, 0, 12)})
         state.clear_pending.assert_called_once()
         self.assertEqual(session.ticks_sent, 1)

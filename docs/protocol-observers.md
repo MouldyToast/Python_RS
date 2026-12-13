@@ -8,11 +8,11 @@ This slice covers player and NPC combat masks, NPC packets and world entities.
 | Owner | State and timing |
 | --- | --- |
 | engine/game/npc_world.py | NpcUpdateSnapshot freezes zone membership, movement and one-shot blocks before live NPC cleanup. All observers read the same snapshot. |
-| api/npc/npc_info.py | Each NpcInfoState chooses visible slots, walk directions, removals, teleport re-adds and combat target changes. Commit slot order and targets after successful encoding. |
+| api/npc/npc_info.py | Each NpcInfoState chooses visible slots, walk directions, removals, teleport re-adds and combat target changes. Commit slot order and targets after the actor batch write. |
 | net/npc_codecs.py | Select small or large from add deltas. Write movement bits, variable-width type IDs, terminator, mask extensions and ordered blocks. Deck HP NPCs use entity-local large adds. |
 | net/actor_codecs.py | Share hitmark fields and static bar fields. NPCs use raw counts and hits first. Players use p1Alt3 counts and bars first. |
 | net/player_info.py | Each observer owns resolution and stationary passes. Each actor prepares tick, persistent and first-add buffers. Clear pending data after all observers, with the initial login tick handled separately. |
-| net/worldentity_info.py | Per-session membership, prior positions, rebuilt slots and pending selection. A successful encoding commits the new baseline. Rider and observer deck sections retain their original order. |
+| net/worldentity_info.py | Per-session membership, prior positions, rebuilt slots and pending selection. The actor batch write commits the new baseline. Rider and observer deck sections retain their original order. |
 | net/worldentity_codecs.py | WORLDENTITY_INFO_V7 movement and addition bytes, plus membership and deck dimensions for the browser bridge. |
 
 Two failure tests reproduced premature state changes. An invalid smart value
@@ -64,8 +64,24 @@ PlayerInfo and extended info encoders, and rsprox ff7f31d0 PlayerInfoClient.
   CacheScenes.cache_metadata errors and nine skips. Live gameplay and capture
   replay remain unverified.
 
-## Continue Phase 6
+## Phase 6 world entity reuse and delivery
 
-Check same-tick world entity reallocation and NPC and boat observer commits
-when a later encoder fails. These still complete independently before player
-packet assembly. Preserve zone output ordering and the final tick marker.
+Compared with 10a04915. Each live boat has a unique allocation token. Replacing
+a visible slot emits a removal in the original slot followed by a fresh ADD,
+deck rebuild and snapshot. The new boat remains visible to passengers and
+observers. Re-selection discards events from the old deck. Reboarding checks
+the allocation before adopting an existing scene.
+
+The login and cycle writers stage observer changes until writer.write accepts
+the actor batch. NPC order and targets, world slots and poses, player state
+and deck queues advance together. Standalone calls still commit immediately.
+A bad size leaves the cipher untouched. The live failure path queues logout.
+A socket failure after framing cannot rewind ISAAC. Zone output and the
+tick marker follow the accepted actor batch. Failure there ends the session.
+Acceptance by the transport does not confirm delivery to the client.
+
+Five additional tests cover two observers, replacement during selection,
+embark and count trim, late validation errors, broken pipes and zone failure.
+Login-aboard coverage also checks the starting pose. All 76 protocol tests
+passed. Full discovery ran 292 with the same 13 cache metadata errors and
+nine skips. Live sailing and capture replay remain unverified.

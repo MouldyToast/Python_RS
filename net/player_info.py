@@ -23,6 +23,7 @@ from time import monotonic
 from net.protocol_defs_r243 import ServerProt
 from net.player_resolution import PlayerFrame, movement
 from net.session_codecs import root_world, server_tick_end, set_active_world
+from net.observer_updates import after_write
 from net.packet_framing import PROTOCOL_CAPACITY, validate_packet_size
 from net.npc_codecs import EMPTY_NPC_INFO
 from net.rebuild import rebuild_normal, rebuild_world_entity
@@ -571,7 +572,7 @@ def build_tick_packets(writer, player_info_state, coord_x, coord_z, level=0,
                         tick_context: str = "TICK",
                         npc_info=None,
                         worldentity_packets=None,
-                        root_rebuild=None, *, include_tick_end=True):
+                        root_rebuild=None, *, include_tick_end=True, pending=None):
     """npc_info: optional (payload, ServerProt) pair from
     npc_info.encode_npc_info_for(). None keeps the empty-world packet.
     worldentity_packets: optional list of (ServerProt, payload, context)
@@ -758,12 +759,16 @@ def build_tick_packets(writer, player_info_state, coord_x, coord_z, level=0,
 
     packets = b"".join(writer.send_raw(prot, payload, context=context)
                        for prot, payload, context in batch)
-    commit_player()
-    if we_pending is not None:
-        player_info_state._we_pending = None
-    if we_sections or we_events:
-        player_info_state._we_sections = []
-        player_info_state._we_events = []
+
+    def commit():
+        commit_player()
+        if we_pending is not None:
+            player_info_state._we_pending = None
+        if we_sections or we_events:
+            player_info_state._we_sections = []
+            player_info_state._we_events = []
+
+    after_write(pending, commit)
     return packets
 
 

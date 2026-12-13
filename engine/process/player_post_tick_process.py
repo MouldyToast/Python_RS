@@ -114,8 +114,9 @@ class PlayerPostTickProcess:
                 if transport.get_write_buffer_size() > MAX_PENDING_OUTPUT_BYTES:
                     self.logout_process.queue_logout(session, reason="output_buffer_full")
                     transport.abort()
-            except Exception as e:
-                logger.error(f"Tick encode error for {session.username}: {e}")
+            except Exception:
+                logger.exception("Tick output failed for %s", session.username)
+                self.logout_process.queue_logout(session, reason="tick_output_error")
 
     async def _encode_player(self, session, tick: int, npc_updates):  # session: game_server.PlayerSession
         """Phase 2: encode and send packets (reads shared world state).
@@ -137,6 +138,8 @@ class PlayerPostTickProcess:
             # base — the "NPCs on the water" displacement.
             root_x, root_z, root_level = root_position(session)
             root_rebuild = getattr(session, "pending_root_rebuild", None)
+            # No await between staging and write. A failed batch drops all callbacks.
+            pending = []
             tick_data = build_tick_packets(
                 session.packet_writer,
                 session.player_info_state,
@@ -147,12 +150,15 @@ class PlayerPostTickProcess:
                 build_center_z=session.build_center_z,
                 tick_context=f"LOOP_TICK#{tick}",
                 npc_info=encode_npc_info_for(session, npc_updates,
-                                             root_x, root_z, root_level),
-                worldentity_packets=build_worldentity_packets(session),
+                                             root_x, root_z, root_level, pending=pending),
+                worldentity_packets=build_worldentity_packets(session, pending=pending),
+                pending=pending,
                 root_rebuild=root_rebuild,
                 include_tick_end=False,
             )
             session.writer.write(tick_data)
+            for commit in pending:
+                commit()
             if root_rebuild is not None:
                 session.pending_root_rebuild = None
             session.ticks_sent += 1

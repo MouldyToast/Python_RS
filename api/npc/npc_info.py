@@ -1,5 +1,6 @@
 """Per-observer NPC visibility, ordered tracking and combat target changes."""
 from engine.game.npc_world import MOVE_WALK
+from net.observer_updates import after_write
 from net.npc_codecs import empty_update, encode_updates
 
 
@@ -21,7 +22,7 @@ class NpcInfoState:
         self.combat_targets.clear()
 
     # ------------------------------------------------------------------
-    def encode_tick(self, player_x, player_z, player_level, npc_world):
+    def encode_tick(self, player_x, player_z, player_level, npc_world, *, pending=None):
         """Build this player's NPC info payload for the current tick.
 
         Returns the payload and the small or large packet for this revision.
@@ -67,14 +68,17 @@ class NpcInfoState:
             kept.append(npc.index)
 
         packet = encode_updates(player_x, player_z, tracked, additions)
-        # An encoding failure must leave this observer's baseline available for retry.
-        self.high_res = kept
-        self.combat_targets = combat_targets
+
+        def commit():
+            self.high_res = kept
+            self.combat_targets = combat_targets
+
+        after_write(pending, commit)
         return packet
 
 
 def encode_npc_info_for(session, npc_world,
-                        at_x=None, at_z=None, at_level=None):
+                        at_x=None, at_z=None, at_level=None, *, pending=None):
     """Convenience for game_server: returns (payload, prot) for a session.
 
     Falls back to the empty small packet when the session has no state yet.
@@ -97,4 +101,4 @@ def encode_npc_info_for(session, npc_world,
         at_x if at_x is not None else session.cur_x,
         at_z if at_z is not None else session.cur_z,
         at_level if at_level is not None else session.cur_level,
-        npc_world)
+        npc_world, pending=pending)

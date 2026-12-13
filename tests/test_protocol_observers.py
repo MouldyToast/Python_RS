@@ -73,7 +73,7 @@ class BoatObserverTests(unittest.TestCase):
 
         self.worlds = worlds
         self.boat = SimpleNamespace(fine_x=3200 << 7, fine_z=3200 << 7, level=0, angle=0)
-        record = SimpleNamespace(we_index=42, state=self.boat, type_id=7, size_x=2, size_z=3,
+        record = SimpleNamespace(allocation=object(), we_index=42, state=self.boat, type_id=7, size_x=2, size_z=3,
                                  rider_session=None, events_ready=[], rebuild_payload=b"deck",
                                  npc_payload=None, deck_loc_builder=lambda sails: [], sails_up=False)
         self.enterContext(patch.object(worlds, "_live_boats", {42: record}))
@@ -125,3 +125,123 @@ class BoatObserverTests(unittest.TestCase):
             self.assertEqual(payload[0], step)
             self.assertEqual(tracker.order, [42])
             self.boat.fine_x += 128
+
+    def test_same_tick_replacement_rebuilds_for_both_observers(self):
+        from net.worldentity_codecs import tracked_world_views
+
+        old = self.worlds.get_live_boat(42)
+        for session in self.observers:
+            self.worlds.select_boats(session)
+            self.worlds.build_worldentity_packets(session)
+        old.events_ready = [[("stale",)]]
+        # Second observer already selected the old deck before reallocation.
+        self.worlds.select_boats(self.observers[1])
+        replacement = self.worlds.BoatRecord(
+            42, self.boat, None, None, 9, 4, 5, b"new", b"npc", lambda sails: [])
+        self.worlds.unregister_live_boat(42)
+        self.worlds.register_live_boat(replacement)
+        self.assertFalse(self.worlds.adopt_tracked_boat(self.observers[0], 42))
+        self.worlds.select_boats(self.observers[0])
+        for session in self.observers:
+            pending = []
+            payload = self.worlds.build_worldentity_packets(session, pending=pending)[0][1]
+            self.assertEqual(payload[:4], bytes.fromhex("01 00 002a"))
+            self.assertEqual(tracked_world_views(payload, {42: (7, 2, 3)}), {42: (9, 4, 5)})
+            state = session.player_info_state
+            self.assertEqual(state._we_tracked, {42})
+            self.assertEqual(state._we_sections, [(b"new", 42, b"npc", [])])
+            self.assertEqual(state._we_events, [])
+            self.assertIs(session.we_tracker.allocations[42], old.allocation)
+            pending[0]()
+            self.assertEqual(session.we_tracker.order, [42])
+            self.assertIs(session.we_tracker.allocations[42], replacement.allocation)
+            self.assertTrue(self.worlds.adopt_tracked_boat(session, 42))
+
+    def test_embark_and_trim_wait_for_delivery(self):
+        session = self.observers[0]
+        self.worlds.seed_tracker(session, 42, 100, 200, 0, 12)
+        session.player_info_state._we_pending = (b"info", b"deck", 42, None, [])
+        self.worlds.select_boats(session)
+        self.assertEqual(session.player_info_state._we_tracked, {42})
+        pending = []
+        self.assertEqual(self.worlds.build_worldentity_packets(session, pending=pending), [])
+        self.assertEqual(session.we_tracker.order, [])
+        pending.pop()()
+        self.assertEqual(session.we_tracker.last, {42: (100, 200, 0, 12)})
+        session.player_info_state._we_pending = None
+        self.worlds.select_boats(session)
+        packet = self.worlds.build_worldentity_packets(session, pending=pending)
+        self.assertEqual(packet[0][1], b"\0")
+        self.assertEqual(session.we_tracker.order, [42])
+        pending.pop()()
+        self.assertEqual(session.we_tracker.order, [])
+
+
+class TickDeliveryTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock, patch
+        from engine.process.player_post_tick_process import PlayerPostTickProcess
+        from net import worldentity_info as worlds
+        from net.crypto import IsaacRandom
+        from net.packet_framing import PacketWriter
+
+        self.post = PlayerPostTickProcess(Mock(), Mock(), Mock(), Mock())
+        self.player = PlayerInfoState(1, "Test", PlayerRegistry())
+        self.player._cur_x, self.player._cur_z, self.player._cur_level = 3200, 3200, 0
+        self.player.prepare_tick()
+        self.session = SimpleNamespace(
+            cur_x=3200, cur_z=3200, cur_level=0, build_center_x=3200, build_center_z=3200,
+            player_info_state=self.player, npc_info_state=NpcInfoState(), ticks_sent=0,
+            username="Test", logged_in=True, writer=Mock(), pending_root_rebuild=(3200, 3200),
+            packet_writer=PacketWriter(IsaacRandom([1, 2, 3, 4])))
+        boat = SimpleNamespace(fine_x=3200 << 7, fine_z=3200 << 7, level=0, angle=0)
+        rec = worlds.BoatRecord(42, boat, None, None, 7, 2, 3, b"deck", None, lambda sails: [])
+        self.enterContext(patch.object(worlds, "_live_boats", {42: rec}))
+        worlds.select_boats(self.session)
+        npc = Npc(42, 2790, None, 3200, 3200, 0, cur_x=3200, cur_z=3200)
+        self.updates = snapshot(npc)
+
+    def assert_unsent(self):
+        self.assertEqual(self.session.npc_info_state.high_res, [])
+        self.assertEqual(self.session.we_tracker.order, [])
+        self.assertEqual(self.session.we_tracker.pending_adds, [42])
+        self.assertEqual(self.player.tick_count, 0)
+        self.assertEqual(len(self.player._we_sections), 1)
+        self.assertEqual(self.session.pending_root_rebuild, (3200, 3200))
+
+    async def test_bad_deck_preserves_all_observers_until_corrected_write(self):
+        from net.protocol_defs_r243 import ServerProt
+        zones = self.player._we_sections[0][-1]
+        zones.append((ServerProt.IF_SETHIDE, b"", "invalid"))
+        with self.assertLogs("rsprox.posttick", "ERROR") as logs:
+            await self.post._encode_player(self.session, 1, self.updates)
+        self.assertIn("expects 5B", logs.output[0])
+        self.assert_unsent()
+        self.session.writer.write.assert_not_called()
+        self.assertEqual(self.session.packet_writer.cipher.call_count, 0)
+        zones.clear()
+        self.session.writer.write.side_effect = lambda data: self.assert_unsent()
+        await self.post._encode_player(self.session, 1, self.updates)
+        self.assertEqual(self.session.npc_info_state.high_res, [42])
+        self.assertEqual(self.session.we_tracker.order, [42])
+        self.assertEqual(self.player.tick_count, 1)
+        self.assertEqual(self.player._we_sections, [])
+        self.assertIsNone(self.session.pending_root_rebuild)
+
+    async def test_broken_pipe_discards_commits_and_disconnects(self):
+        self.session.writer.write.side_effect = BrokenPipeError
+        await self.post._encode_player(self.session, 1, self.updates)
+        self.assert_unsent()
+        self.assertGreater(self.session.packet_writer.cipher.call_count, 0)
+        self.post.logout_process.queue_logout.assert_called_once_with(
+            self.session, reason="encode_connection_reset")
+
+    async def test_zone_failure_after_delivery_ends_session(self):
+        self.post.zone_processor.process.side_effect = ValueError("bad zone")
+        with self.assertLogs("rsprox.posttick", "ERROR"):
+            await self.post.process_post_tick([self.session], 1, self.updates)
+        self.assertEqual(self.player.tick_count, 1)
+        self.session.writer.write.assert_called_once()
+        self.post.logout_process.queue_logout.assert_called_once_with(
+            self.session, reason="tick_output_error")

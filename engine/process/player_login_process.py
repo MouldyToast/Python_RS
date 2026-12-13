@@ -36,6 +36,7 @@ from net.social_codecs import filters
 from net.protocol import encode_if_open_sub, encode_if_set_events, encode_varp_reset
 from engine.process.player_build_area_processor import root_position
 from net.player_info import build_tick_packets
+from net.worldentity_info import build_worldentity_packets
 from net import player_codecs as player_packets
 from api.npc.npc_info import NpcInfoState
 from api.account.character.quest_completion_varps import QUEST_COMPLETION_VARPS
@@ -573,6 +574,7 @@ class PlayerLoginProcess:
         # applies every tick; capture: login Tick 0 root SAW level 0,
         # origin at the boat root).
         root_x, root_z, root_level = root_position(session)
+        pending = []
         tick_data = build_tick_packets(
             session.packet_writer,
             session.player_info_state,
@@ -580,7 +582,12 @@ class PlayerLoginProcess:
             build_center_x=session.build_center_x,
             build_center_z=session.build_center_z,
             tick_context="INITIAL_TICK",
+            worldentity_packets=build_worldentity_packets(session, pending=pending),
+            pending=pending,
         )
+        session.writer.write(tick_data)
+        for commit in pending:
+            commit()
         # One-shot GPI state (teleport/appearance/move-speed) was just
         # encoded into the INITIAL_TICK — clear it NOW, mirroring the
         # cycle's clean_up_pending_updates. The INITIAL_TICK runs
@@ -594,7 +601,6 @@ class PlayerLoginProcess:
         # thousands of tiles off-scene, wrong level → client-side
         # index corruption → GAMERECONNECT 2-3 ticks after login.
         session.player_info_state.clear_pending()
-        session.writer.write(tick_data)
         await session.writer.drain()
         session.ticks_sent += 1
         logger.info(

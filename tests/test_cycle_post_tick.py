@@ -104,7 +104,7 @@ class CyclePostTickTest(unittest.IsolatedAsyncioTestCase):
             session.cur_x += 1
             self.assertEqual(session.build_center_x, 3200)
 
-        def actors(session, world, root_x, root_z, level):
+        def actors(session, world, root_x, root_z, level, *, pending):
             self.assertEqual((session.build_center_x, session.build_center_z), (x, z))
             session.npc_info_state.reset.assert_called_once_with()
             self.assertFalse(session.visible_zone_keys)
