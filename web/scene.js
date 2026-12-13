@@ -994,7 +994,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         gl.uniform3fv(cameraEyeUniform, eye);
         frameEye = eye;
         activeTransform = undefined;
-        animator.compose(view, eye, baseX + 32, baseZ + 32);
+        animator.compose(view, eye, baseX + 32, baseZ + 32, TERRAIN_Y_ORIGIN);
         gl.uniform1f(foliageLayerUniform, layers.get(TREE_FOLIAGE_TEXTURE) ?? -1);
         if (textureScrollsDirty) {
             gl.uniform4fv(textureScrollUniform, textureScrolls);

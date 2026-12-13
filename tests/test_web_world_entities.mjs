@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { cameraView } from "../web/camera.js";
 import { WorldEntityAnimator } from "../web/render/WorldEntityAnimator.js";
 import { clearWorldEntityOverlays, loadWorldEntityScene } from "../web/render/render/worldEntity.js";
 import { getWorldEntityMovement, projectDeckToWorld } from "../web/render/render/worldEntityMotion.js";
@@ -28,7 +29,7 @@ test("the deck draw transform places the rider at the projected root-world posit
     const originX = 3040, originZ = 3200;
     const eye = [4, 8, -6];
     const identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
-    animator.compose({viewMatrix: identity, projectionMatrix: identity}, eye, originX, originZ);
+    animator.compose({viewMatrix: identity, projectionMatrix: identity}, eye, originX, originZ, -1.5);
     const {placement} = animator.getTransform(1024);
     const deckX = 6432.5, deckZ = 33.5;
     const dx = deckX - originX, dz = deckZ - originZ;
@@ -38,6 +39,39 @@ test("the deck draw transform places the rider at the projected root-world posit
     assert.equal(placement[2] * dx + placement[10] * dz + placement[14], projected.z / 128 - originZ);
     animator.setMovement(1024, undefined);
     assert.equal(animator.getTransform(1024), undefined);
+});
+
+test("raft idle pitches around the hull centre at every camera distance", () => {
+    const animator = new WorldEntityAnimator();
+    animator.setMovement(1024, {x: 3053.5, z: 3193.5, centreX: 6435.5, centreZ: 35.5, cos: 0, sin: 1});
+    const originX = 3040, originZ = 3200, groundY = -1.5;
+    const worldCentre = [3053.5 - originX, groundY, 3193.5 - originZ];
+    const deckCentre = [6435.5 - originX, groundY, 35.5 - originZ];
+    const height = (matrix, [x, y, z]) => matrix[1] * x + matrix[5] * y + matrix[9] * z + matrix[13];
+
+    for (const direction of [-1, 1]) {
+        // Sequence 13424 at the extremes of its idle loop.
+        const pitch = direction * Math.PI / 150;
+        const cos = Math.cos(pitch), sin = Math.sin(pitch);
+        const lift = direction * 5.12 / 128;
+        const rootTransform = new Float32Array([1, 0, 0, 0, 0, cos, sin, 0, 0, -sin, cos, 0, 0, lift, 0, 1]);
+        animator.entities.set(1024, {ready: true, rootTransform});
+        for (const yaw of [0, Math.PI / 2, Math.PI]) {
+            for (const distance of [5, 25, 48]) {
+                const view = cameraView({yaw, pitch: 0.75, distance}, worldCentre, 1);
+                animator.compose(view, view.ray(0, 0).eye, originX, originZ, groundY);
+                const {modelView} = animator.getTransform(1024);
+                const centreLift = height(modelView, deckCentre) - height(view.viewMatrix, worldCentre);
+                assert.ok(Math.abs(centreLift - lift) < 0.001, `distance ${distance}, yaw ${yaw}, lift ${centreLift}`);
+                if (yaw === Math.PI / 2) {
+                    const bow = [deckCentre[0], groundY, deckCentre[2] + 1.5];
+                    const unanimatedBow = [worldCentre[0] + 1.5, groundY, worldCentre[2]];
+                    const bowLift = height(modelView, bow) - height(view.viewMatrix, unanimatedBow);
+                    assert.ok(Math.abs(bowLift - centreLift) > 0.01, "the bow still pitches around the centre");
+                }
+            }
+        }
+    }
 });
 
 test("deck rebuilds keep the resident mesh until the newest worker result is published", async () => {

@@ -120,6 +120,14 @@ walked to (6432,33,1) and the raft translated and turned.
 [TSPS deck motion](https://github.com/RSPSApp/tsps/blob/88c79235cd948192dfbebf65e34b370077ffb717/client/render/render/worldEntityMotion.ts#L31) ·
 [TSPS camera follow](https://github.com/RSPSApp/tsps/blob/88c79235cd948192dfbebf65e34b370077ffb717/client/render/render/camera2.ts#L198)
 
+TSPS's view-space idle transform rotates around the camera origin, making the
+hull rise and sink with camera depth. Python_RS applies the same cache idle
+rotation around the placed hull centre at the existing waterline. Sequence
+13424 moves that centre by up to 5.12 model units in either direction and
+pitches the ends of the raft around it. Hull rendering, actors, effects, and
+picking continue to use the same deck transform.
+[TSPS idle composition](https://github.com/RSPSApp/tsps/blob/88c79235cd948192dfbebf65e34b370077ffb717/client/render/WorldEntityAnimator.ts#L147)
+
 SceneRaycaster and terrain picking undo the deck's rendered model-view
 transform. The picked loc keeps its native deck tile, plane and world
 entity ID. Menus use the deck's own loc option mask. The native

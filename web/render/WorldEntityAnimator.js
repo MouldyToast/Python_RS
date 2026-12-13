@@ -64,7 +64,7 @@ export class WorldEntityAnimator {
         }
     }
 
-    compose(view, eye, originX, originZ) {
+    compose(view, eye, originX, originZ, groundY) {
         for (const [id, m] of this.movement) {
             const {cos, sin, x, z, centreX, centreZ} = m;
             const dx = originX - centreX, dz = originZ - centreZ;
@@ -81,8 +81,22 @@ export class WorldEntityAnimator {
                 sin * (eye[0] - tx) + cos * (eye[2] - tz)]);
             const bob = this.entities.get(id);
             multiply(this.scratch, view.viewMatrix, result.placement);
-            if (bob?.ready) multiply(result.modelView, bob.rootTransform, this.scratch);
-            else result.modelView.set(this.scratch);
+            if (bob?.ready) {
+                const root = bob.rootTransform;
+                multiply(result.modelView, root, this.scratch);
+                // Keep the idle rotation in view space and pivot it around the hull centre.
+                // Rotating around the camera moves the entire hull by an amount that grows with depth.
+                const v = view.viewMatrix;
+                const worldX = x - originX, worldZ = z - originZ;
+                const px = v[0] * worldX + v[4] * groundY + v[8] * worldZ + v[12];
+                const py = v[1] * worldX + v[5] * groundY + v[9] * worldZ + v[13];
+                const pz = v[2] * worldX + v[6] * groundY + v[10] * worldZ + v[14];
+                result.modelView[12] += px - (root[0] * px + root[4] * py + root[8] * pz);
+                result.modelView[13] += py - (root[1] * px + root[5] * py + root[9] * pz);
+                result.modelView[14] += pz - (root[2] * px + root[6] * py + root[10] * pz);
+            } else {
+                result.modelView.set(this.scratch);
+            }
             multiply(result.matrix, view.projectionMatrix, result.modelView);
         }
     }
