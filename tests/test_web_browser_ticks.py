@@ -24,9 +24,24 @@ from net.huffman import HuffmanCodec
 from net.player_info import PlayerInfoState
 from net.player_registry import PlayerRegistry
 from net.protocol_defs_r243 import ClientProt, ServerProt
+from net.worldentity_codecs import decode_world_entity_option
 
 
 class BrowserTickTests(unittest.IsolatedAsyncioTestCase):
+    async def test_world_entity_options_use_revision_243_index_and_control_transforms(self):
+        writes = []
+        native = SimpleNamespace(
+            _outbound=SimpleNamespace(send_raw=lambda packet, payload: (packet, payload)),
+            _writer=SimpleNamespace(write=writes.append, drain=AsyncMock()),
+        )
+        # rsprox v243 OpWorldEntity1–5Decoder, with an asymmetric index.
+        for op, expected in enumerate(("dc0500", "055c00", "05dc00", "dc0580", "00dc05"), 1):
+            await NativeClientR243.opworldentity(native, op, 1500)
+            packet, payload = writes[-1]
+            self.assertEqual(packet, getattr(ClientProt, f"OPWORLDENTITY{op}"))
+            self.assertEqual(payload, bytes.fromhex(expected))
+            self.assertEqual(decode_world_entity_option(op, payload), 1500)
+
     async def test_heading_uses_revision_243_alt3_byte(self):
         writes = []
         native = SimpleNamespace(

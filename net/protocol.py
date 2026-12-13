@@ -133,6 +133,16 @@ def register_heading_handler(registry, handler):
     _register_decoded(registry, "SET_HEADING", input_codecs.decode_set_heading, handler)
 
 
+def register_world_entity_option_handler(registry, handler):
+    from net.worldentity_codecs import WORLD_ENTITY_OPTIONS, decode_world_entity_option
+    for op, (opcode, _) in enumerate(WORLD_ENTITY_OPTIONS, 1):
+        def receive(session, payload, players, option=op):
+            index = decode_world_entity_option(option, payload)
+            if index is not None:
+                handler(session, index, option)
+        registry.register(opcode, receive)
+
+
 def _core_inputs():
     bindings = {}
     for name in ("MAP_BUILD_COMPLETE", "EVENT_MOUSE_CLICK_V2", "EVENT_MOUSE_MOVE",

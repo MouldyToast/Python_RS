@@ -845,6 +845,8 @@ class SailingPersistence(PersistenceSegment):
     key = "sailing"
 
     def save(self, session):
+        from content.skills.sailing.sailing_static_ships import leave
+        leave(session, saving=True)
         region = getattr(session, "sailing_region", None)
         ride = getattr(session, "worldentity_ride", None)
         if region is None or ride is None:
@@ -1179,6 +1181,8 @@ class SailingGangplankScript(PluginScript):
 
     def startup(self, bus, server):
         self.server = server
+        from content.skills.sailing.sailing_static_ship_hooks import register
+        register(bus, server)
 
         # SL6a: the vestigial startup raft is retired — the boat
         # exists only while ridden (the locked model). Live boats

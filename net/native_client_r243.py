@@ -12,6 +12,7 @@ from net.messages import MoveGameClick
 from net.protocol import encode_game_click
 from net.protocol_defs_r243 import ClientProt, ServerProt
 from net.rebuild import decode_login
+from net.worldentity_codecs import encode_world_entity_option
 
 
 def _xtea_encrypt(data: bytes, key: list[int]) -> bytes:
@@ -148,6 +149,11 @@ class NativeClientR243:
         payload = JagBuf(capacity=1)
         payload.p1_alt3(heading)
         self._writer.write(self._outbound.send_raw(ClientProt.SET_HEADING, payload.to_bytes()))
+        await self._writer.drain()
+
+    async def opworldentity(self, op, index):
+        packet, payload = encode_world_entity_option(op, index)
+        self._writer.write(self._outbound.send_raw(packet, payload))
         await self._writer.drain()
 
     async def opobj(self, op, obj_id, x, z, *, ctrl=False):

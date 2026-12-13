@@ -104,6 +104,22 @@ function addPlayerMenuEntries(client, entries, hit, walk) {
     entries.push(...buildPlayerActionEntries(client, target));
 }
 
+function addWorldEntityMenuEntries(client, entries, id, currentDeck) {
+    const worldView = client.worldViewManager?.getWorldView(id);
+    const type = client.worldRenderer?.worldEntityOverlays?.get(id)?.type;
+    if (!worldView || !type) return;
+    let actions = type.actions.flatMap((option, actionIndex) => option ? [{option, actionIndex}] : []);
+    if (!actions.length && type.name && type.name !== "null") actions = [{option: "Board", actionIndex: 0}];
+    if (id === currentDeck) {
+        const board = actions.find(row => /^board$/i.test(row.option));
+        actions = board ? [{...board, option: "Disembark"}] : [];
+    }
+    for (const {option, actionIndex} of actions) {
+        entries.push({option, actionIndex, targetId: id, target: type.name || "ship",
+            targetType: MenuTargetType.WORLD_ENTITY, opcode: MenuOpcode.Custom, worldView});
+    }
+}
+
 export function buildWorldMenuEntries(client, hits, tile, showWalkHere = !!tile, seaPoint) {
     const {selectedItem, selectedSpell} = client.clientState;
     const entries = [{option: "Cancel", opcode: MenuOpcode.Cancel, targetType: MenuTargetType.NONE}];
@@ -118,6 +134,7 @@ export function buildWorldMenuEntries(client, hits, tile, showWalkHere = !!tile,
     }
     const walk = entries.find(entry => entry.opcode === MenuOpcode.WalkHere);
     const locIds = new Set();
+    const worldEntityIds = new Set();
     const npcIds = new Set();
     const objTiles = new Set();
     const playerIds = new Set();
@@ -169,6 +186,10 @@ export function buildWorldMenuEntries(client, hits, tile, showWalkHere = !!tile,
             continue;
         }
         if (hit.interactType !== InteractType.LOC || !hit.name || hit.name === "null") continue;
+        if (hit.worldViewId !== undefined && !worldEntityIds.has(hit.worldViewId)) {
+            worldEntityIds.add(hit.worldViewId);
+            addWorldEntityMenuEntries(client, entries, hit.worldViewId, currentDeck);
+        }
         if (hit.worldViewId !== undefined && hit.worldViewId !== currentDeck) continue;
         const key = `${hit.tileX}|${hit.tileY}|${hit.interactId}`;
         const worldKey = `${hit.worldViewId ?? -1}|${key}`;

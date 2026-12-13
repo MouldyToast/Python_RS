@@ -1,4 +1,5 @@
 export const MenuOpcode = Object.freeze({
+    Custom: 0,
     ItemUseOnGameObject: 1,
     GameObjectFirstOption: 3,
     GameObjectSecondOption: 4,

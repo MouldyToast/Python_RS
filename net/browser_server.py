@@ -1071,6 +1071,10 @@ async def relay_input(ws, native, session, game):
             index, op = message.get("index"), message.get("op")
             if type(op) is int and 1 <= op <= 8 and visible_browser_player(session, game, index) is not None:
                 await native.opplayer(op, index, ctrl=message.get("ctrl") is True)
+        elif message.get("type") == "world_entity_option":
+            index, op = message.get("index"), message.get("op")
+            if type(index) is int and 0 <= index < 65536 and type(op) is int and 1 <= op <= 5:
+                await native.opworldentity(op, index)
         elif message.get("type") == "set_heading":
             heading = message.get("heading")
             if type(heading) is int and 0 <= heading < 16:

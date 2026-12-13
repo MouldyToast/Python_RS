@@ -1,10 +1,16 @@
 import { sendWalk } from "../../network/serverConnection/outgoing/movement.js";
-import { sendLocExamine, sendLocInteract, sendNpcExamine, sendNpcOption, sendGroundItemOption, sendGroundItemExamine, sendPlayerOption } from "../../network/serverConnection/outgoing/interact.js";
+import { sendLocExamine, sendLocInteract, sendNpcExamine, sendNpcOption, sendGroundItemOption, sendGroundItemExamine, sendPlayerOption, sendWorldEntityOption } from "../../network/serverConnection/outgoing/interact.js";
 import { MenuTargetType } from "../../rs/MenuEntry.js";
 import { MenuOpcode } from "./MenuState.js";
 import { handleTileClick } from "../../game/sailing/HelmSteering.js";
 
 export function menuAction(entry, {client, socket}, ctrl) {
+    if (entry.targetType === MenuTargetType.WORLD_ENTITY) {
+        if (client.worldViewManager.getWorldView(entry.targetId) === entry.worldView) {
+            sendWorldEntityOption(socket, entry.targetId, entry.actionIndex + 1);
+        }
+        return;
+    }
     if (entry.targetType === MenuTargetType.LOC && entry.worldViewId !== undefined &&
         client.worldRenderer?.getControlledPlayerWorldViewId() !== entry.worldViewId) return;
     if (entry.targetType === MenuTargetType.NPC &&

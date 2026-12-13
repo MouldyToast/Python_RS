@@ -140,10 +140,21 @@ test a Chromium canvas click on (6435,35,1) sent `MOVE_GAMECLICK` for
 [TSPS terrain model pick data](https://github.com/RSPSApp/tsps/blob/88c79235cd948192dfbebf65e34b370077ffb717/client/render/loader/SdMapDataLoader.ts#L272) ·
 [TSPS nearest terrain hit](https://github.com/RSPSApp/tsps/blob/88c79235cd948192dfbebf65e34b370077ffb717/client/render/render/terrain/pick.ts#L290)
 
-- [ ] Trace the native producer and handlers for TSPS's cross-ship Board
-  and Disembark world-entity options. Python_RS's existing gangplank
-  operations use scenery packets, and its revision-243 registry has no
-  OPWORLDENTITY option handlers.
+Static ship menus now follow TSPS's `checkInteractions` world-entity
+option path. The cache 2796 config 9 supplies The Zenith's Board slot,
+which becomes Disembark on that deck. The browser gateway sends the
+native revision-243 `OPWORLDENTITY1` packet for both. The index and
+control-byte order come from rsprox's v243 decoders. The server checks
+the observer's allocated entity, ship visibility and the TSPS boarding
+range before transferring the player. Disembark restores the saved shore
+tile or the player's own boat without despawning it.
+The live Chromium fixture placed The Zenith beside the Port Sarim raft,
+then boarded it and returned to the same raft tile through real menu clicks.
+Static ships are spawned by their owning content, as in TSPS.
+[TSPS browser menu](https://github.com/RSPSApp/tsps/blob/88c79235cd948192dfbebf65e34b370077ffb717/client/render/render/interact/check.ts#L962) ·
+[TSPS static ship hook](https://github.com/RSPSApp/tsps/blob/88c79235cd948192dfbebf65e34b370077ffb717/server/plugins/skills/sailing/StaticShipHooks.Sailing.js#L6) ·
+[rsprox revision 243 decoder](https://github.com/blurite/rsprox/blob/ff7f31d0ab2bb50f6d17955cbf714ef71923eafa/protocol/osrs-243/src/main/kotlin/net/rsprox/protocol/v243/game/incoming/decoder/codec/worldentities/OpWorldEntity1Decoder.kt)
+
 - [ ] Check deck effects and ground items against TSPS's overlay render pass.
 
 The paired replay also matched all four run and crawl directions when

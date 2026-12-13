@@ -1,5 +1,40 @@
-"""Revision 243 WORLDENTITY_INFO_V7 encoding and browser membership decoding."""
+"""Revision 243 world-entity interaction and membership codecs."""
 from net.packet_framing import JagBuf
+from net.protocol_defs_r243 import ClientProt
+
+
+# Appended option 6 is Examine by config ID in revision 243. The five
+# interaction choices address a live entity index.
+_OPTIONS = {
+    1: (ClientProt.OPWORLDENTITY1, ("index", "alt1"), ("ctrl", "")),
+    2: (ClientProt.OPWORLDENTITY2, ("index", "alt2"), ("ctrl", "alt2")),
+    3: (ClientProt.OPWORLDENTITY3, ("index", ""), ("ctrl", "")),
+    4: (ClientProt.OPWORLDENTITY4, ("index", "alt1"), ("ctrl", "alt3")),
+    5: (ClientProt.OPWORLDENTITY5, ("ctrl", "alt2"), ("index", "alt1")),
+}
+WORLD_ENTITY_OPTIONS = tuple(prot for prot, *_ in _OPTIONS.values())
+
+
+def encode_world_entity_option(op, index):
+    prot, *fields = _OPTIONS[op]
+    buf = JagBuf(capacity=3)
+    for name, transform in fields:
+        method = "p2" if name == "index" else "p1"
+        getattr(buf, f"{method}_{transform}" if transform else method)(index if name == "index" else 0)
+    return prot, buf.to_bytes()
+
+
+def decode_world_entity_option(op, payload):
+    if len(payload) != 3:
+        return None
+    _, *fields = _OPTIONS[op]
+    buf = JagBuf(payload)
+    for name, transform in fields:
+        method = "g2" if name == "index" else "g1"
+        value = getattr(buf, f"{method}_{transform}" if transform else method)()
+        if name == "index":
+            index = value
+    return index
 
 
 def _run_length_width(value):

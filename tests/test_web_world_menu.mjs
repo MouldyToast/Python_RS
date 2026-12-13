@@ -12,6 +12,28 @@ globalThis.WebSocket ??= {OPEN: 1};
 const hit = {interactType: InteractType.LOC, interactId: 1535, name: "Door",
     tileX: 3226, tileY: 3223, locLevel: 0, actions: ["Open", null, null, null, "Knock"]};
 
+test("Board and Disembark use the same live world entity option", () => {
+    const id = 1025, deck = {...hit, worldViewId: id};
+    const client = new OsrsClient();
+    let aboard, worldView = {};
+    client.worldViewManager.getWorldView = () => worldView;
+    client.worldRenderer = {getControlledPlayerWorldViewId: () => aboard, worldEntityLocs: new Map(),
+        worldEntityOverlays: new Map([[id, {type: {name: "The Zenith", actions: ["Board"]}}]])};
+    const sent = [], socket = {send: value => sent.push(JSON.parse(value))};
+    const build = () => buildWorldMenuEntries(client, [deck, deck], undefined, false);
+    const rows = build();
+    assert.equal(rows.filter(row => row.option === "Board").length, 1);
+    assert.equal(rows.some(row => row.option === "Open"), false);
+    menuAction(rows[0], {client, socket}, false);
+    aboard = id;
+    const disembark = build().find(row => row.option === "Disembark");
+    menuAction(disembark, {client, socket}, false);
+    assert.deepEqual(sent, Array(2).fill({type: "world_entity_option", index: id, op: 1}));
+    worldView = {};
+    menuAction(disembark, {client, socket}, false);
+    assert.equal(sent.length, 2);
+});
+
 test("revision 243 helm modes pin Set heading above loc actions and retain walking on the deck", () => {
     const client = new OsrsClient();
     const sent = [], socket = {send: value => sent.push(JSON.parse(value))};

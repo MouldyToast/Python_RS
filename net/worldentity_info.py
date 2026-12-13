@@ -82,15 +82,16 @@ class BoatRecord:
     __slots__ = ("we_index", "state", "rider_session", "region",
                  "type_id", "size_x", "size_z", "sails_up",
                  "rebuild_payload", "npc_payload", "deck_loc_builder",
-                 "events_pending", "events_ready", "allocation")
+                 "events_pending", "events_ready", "allocation", "visibility_owner")
 
     def __init__(self, we_index, state, rider_session, region,
                  type_id, size_x, size_z,
-                 rebuild_payload, npc_payload, deck_loc_builder):
+                 rebuild_payload, npc_payload, deck_loc_builder, *, visibility_owner=None):
         self.allocation = object()
         self.we_index = we_index
         self.state = state                # content BoatState (live pose)
         self.rider_session = rider_session
+        self.visibility_owner = visibility_owner
         self.region = region              # InstanceRegion (contains())
         self.type_id = type_id
         self.size_x = size_x              # zones
@@ -167,6 +168,11 @@ def unregister_live_boat(we_index):
 def get_live_boat(we_index):
     """BoatRecord for a live boat index, or None."""
     return _live_boats.get(we_index)
+
+
+def can_see_boat(session, record):
+    owner = getattr(record, "visibility_owner", None)
+    return owner is None or owner is session
 
 
 def boat_at(x, z):
@@ -291,6 +297,8 @@ def select_boats(session):
     bz0 = ((session.build_center_z >> 3) - 6) << 3
 
     def _in_area(rec):
+        if not can_see_boat(session, rec):
+            return False
         tx = rec.state.fine_x >> 7
         tz = rec.state.fine_z >> 7
         return (bx0 <= tx <= bx0 + 103) and (bz0 <= tz <= bz0 + 103)
@@ -307,9 +315,10 @@ def select_boats(session):
             tracker.pending_removals.append(idx)
 
     # Entries + choreography fan-out.
+    ride = getattr(session, "worldentity_ride", None)
     for rec in _live_boats.values():
         idx = rec.we_index
-        if idx == own or rec.rider_session is session:
+        if idx == own or (rec.rider_session is session and ride is None):
             continue
         if not _in_area(rec):
             continue

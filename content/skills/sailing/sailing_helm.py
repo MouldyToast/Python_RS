@@ -522,7 +522,7 @@ def _sail_follow_down(session):
 # STOP-NAVIGATING — helm release
 # ═══════════════════════════════════════════════════════════════════
 
-def _stop_navigating(session, info):
+def _stop_navigating(session, info, *, transferring=False):
     """Stop click → helm release. Adapts sail teardown to the current
     speed level:
       FULL(2): full→down anim (13877/13369), synth 10833
@@ -601,7 +601,10 @@ def _stop_navigating(session, info):
     _synth_sound(session, helm.synth_release)
 
     boat.at_helm = False   # keepalive off
-    queue_action(session, 1, _stop_t1)
+    if transferring:
+        _stop_t1(session)
+    else:
+        queue_action(session, 1, _stop_t1)
     logger.info(f"[{session.username}] HELM: stop T0 from mode {mode}")
 
 

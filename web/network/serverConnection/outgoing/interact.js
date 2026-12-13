@@ -26,3 +26,9 @@ export function sendGroundItemExamine(socket, uid) {
 export function sendPlayerOption(socket, index, op, ctrl) {
     socket.send(JSON.stringify({type: "player_interact", index, op, ctrl}));
 }
+
+export function sendWorldEntityOption(socket, entityIndex, option) {
+    if (!Number.isInteger(entityIndex) || entityIndex < 0 || entityIndex >= 65536 ||
+        !Number.isInteger(option) || option < 1 || option > 5) return;
+    socket.send(JSON.stringify({type: "world_entity_option", index: entityIndex, op: option}));
+}
