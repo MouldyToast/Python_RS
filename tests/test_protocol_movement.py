@@ -1,0 +1,113 @@
+"""Synthetic 243 vectors from RsProt e780c51 and rsprox ff7f31d0 click decoders."""
+import asyncio
+import unittest
+from types import SimpleNamespace
+from unittest.mock import Mock, AsyncMock, patch
+
+from engine.game.movement import set_route
+from engine.process.player_input_process import PlayerInputProcess
+from net.native_client_r243 import NativeClientR243
+from net.packet_framing import PacketReader, PacketWriter
+from net.protocol_defs_r243 import ClientProt
+
+# x=0x12ab, z=0x2305 (low byte +128 first), key=1 (+128).
+CLICK = bytes.fromhex("12 ab 85 23 81")
+TAIL = bytes.fromhex("01 02 03 04 39 00 00 59 12 34 56 78 3f")
+FRAME = bytes.fromhex("30 05 12 ab 85 23 81")  # opcode 47 + cipher step 1
+
+
+class MovementInput(unittest.TestCase):
+    def setUp(self):
+        self.interactions = Mock()
+        self.interactions.handles.return_value = False
+        self.process = PlayerInputProcess(None, self.interactions, None, None, Mock())
+        self.player = SimpleNamespace(
+            username="test", cur_x=1, cur_z=2, running=False, ctrl_run=True,
+            target_x=4, target_z=5, _route=[1], route_loc_shape=9,
+            combat=SimpleNamespace(target_index=7, player_retaliate_queue=[7]),
+            player_info_state=Mock(pending_face_entity=7))
+        self.clear = self.enterContext(patch("api.player_output.ui_api.clear_pending_action"))
+        self.flag = self.enterContext(patch("api.player_output.output.clear_map_flag"))
+
+    def click(self, opcode, payload):
+        self.process._handle_client_packet(self.player, opcode, payload)
+
+    def test_variants_keys_and_tails(self):
+        p = self.player
+        for op, name in [(47, "MOVE_GAMECLICK"), (100, "MOVE_MINIMAPCLICK")]:
+            for running in (False, True):
+                p.running = running
+                for key in (1, 0, 2, 255):
+                    for tail in (b"", b"x", TAIL, bytes(13)):
+                        self.clear.reset_mock()
+                        with self.assertLogs("rsprox.input", "DEBUG") as log:
+                            self.click(op, CLICK[:4] + bytes([(128 + key) % 256]) + tail)
+                        self.assertIn(name, log.output[-1])
+                        self.assertIn(f"key={key} ", log.output[-1])
+                        self.clear.assert_called_once()
+                        self.assertEqual((p.target_x, p.target_z), (0x12ab, 0x2305))
+                        self.assertIs(p.ctrl_run, (not running) if key == 1 else None)
+                        self.assertIs(p.running, running)
+            self.click(op, bytes.fromhex("0000800080"))
+            self.assertEqual((p.target_x, p.target_z), (0, 0))
+
+    def test_short_and_blocked(self):
+        p = self.player
+        for op in (47, 100):
+            for delay, helm in ((False, False), (True, False), (False, True), (True, True)):
+                p.sailing_boat = SimpleNamespace(at_helm=helm)
+                with patch("engine.game.player_queue.is_delayed", return_value=delay):
+                    for size in range(6 if delay or helm else 5):
+                        self.flag.reset_mock()
+                        self.click(op, CLICK[:size])
+                        self.assertEqual(self.flag.call_count, int(delay or helm))
+                        self.clear.assert_not_called()
+                        self.assertEqual((p.target_x, p.target_z, p._route), (4, 5, [1]))
+                        self.assertEqual(p.combat.player_retaliate_queue, [7])
+                        self.assertEqual(p.player_info_state.pending_face_entity, 7)
+
+    def test_reset_order_and_second_click(self):
+        p = self.player
+        events = []
+        self.clear.side_effect = lambda *_: events.append("clear")
+        p.player_info_state.set_face_entity.side_effect = lambda _: events.append("cancel")
+
+        def route(session, x, z, *, client_request):
+            self.assertIsNone(p.combat.target_index)
+            self.assertEqual(p.combat.player_retaliate_queue, [])
+            self.assertEqual(p.player_info_state.pending_face_entity, -1)
+            self.assertTrue(client_request)
+            events.append("route")
+            set_route(session, x, z, client_request=client_request)
+
+        p.ctrl_run = None
+        with patch("engine.game.movement.set_route", route):
+            self.click(47, CLICK)
+            self.assertTrue(p.ctrl_run)
+            self.assertIsNone(p._route)
+            self.assertEqual(p.route_loc_shape, -1)
+            self.click(100, CLICK[:4] + b"\x80")
+            self.assertIsNone(p.ctrl_run)
+        self.assertEqual(events, ["clear", "cancel", "route", "clear", "route"])
+
+    def test_frames(self):
+        data = FRAME + bytes.fromhex("66 12") + CLICK + TAIL
+        for split in range(len(data) + 1):
+            cipher = Mock()
+            cipher.next_int.side_effect = [1, 2]
+            reader = PacketReader(cipher, ClientProt)
+            packets = reader.decode_all(data[:split]) + reader.decode_all(data[split:])
+            self.assertEqual(packets, [(47, CLICK), (100, CLICK + TAIL)])
+            self.assertEqual(cipher.next_int.call_count, 2)
+            self.clear.reset_mock()
+            for packet in packets:
+                self.click(*packet)
+            self.assertEqual(self.clear.call_count, 2)
+
+    def test_browser_writer(self):
+        cipher = Mock(call_count=None)
+        cipher.next_int.return_value = 1
+        client = SimpleNamespace(_writer=Mock(drain=AsyncMock()), _outbound=PacketWriter(cipher))
+        asyncio.run(NativeClientR243.move_gameclick(client, 0x12ab, 0x2305, ctrl=True))
+        client._writer.write.assert_called_once_with(FRAME)
+        client._writer.drain.assert_awaited_once()
