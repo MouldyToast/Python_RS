@@ -1090,12 +1090,14 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
                     offsetZ:offsetZ+z, start:alphaFirst*9, count:alphaCount*9,
                     depth:matrix[3]*(offsetX+x)+matrix[7]*y+matrix[11]*(offsetZ+z)});
             }
-            if (!moving) groundItems.rebuildGroundItemsForMap(square, local.level, (mesh, stack) => {
+            groundItems.rebuildGroundItemsForMap(square, level, (mesh, stack) => {
                 const {x, y, level: rawPlane} = stack.tile;
+                const deck = moving ? renderer.worldEntityOverlays.get(square.worldViewId) : undefined;
                 const localX = x - square.x, localZ = y - square.z;
-                const plane = resolveHeightSamplePlaneForLocal(square, rawPlane, localX, localZ);
+                const basePlane = deck ? square.interactionPlane : rawPlane;
+                const plane = resolveHeightSamplePlaneForLocal(square, basePlane, localX, localZ);
                 const surface = square.getObjSurfaceHeight(plane, localX, localZ);
-                const ground = groundY(x, y, 0, rawPlane) + surface / 128;
+                const ground = groundY(x, y, 0, basePlane, deck) + surface / 128;
                 const offsetX = x - baseX - 31.5, offsetZ = y - baseZ - 31.5;
                 gl.uniform3f(offsetUniform, offsetX, ground, offsetZ);
                 if (mesh.opaqueEnd) drawBuffer(mesh.buffer, mesh.opaqueEnd);

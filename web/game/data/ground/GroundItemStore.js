@@ -1,6 +1,6 @@
 import { ObjStackability } from "../../../rs/config/objtype/ObjStackability.js";
 
-const tileKey = (x, y, level) => `${x},${y},${level}`;
+const tileKey = (x, y, level, worldViewId) => `${worldViewId ?? -1},${x},${y},${level}`;
 
 export class GroundItemStore {
     stacksById = new Map();
@@ -10,12 +10,14 @@ export class GroundItemStore {
     update(snapshot) {
         const next = new Map();
         const piles = new Map();
-        for (const {uid, itemId, count, x, z, level, opFlags} of snapshot) {
+        for (const {uid, itemId, count, x, z, level, opFlags, worldViewId} of snapshot) {
             const previous = this.stacksById.get(uid);
-            const stack = previous?.quantity === count && previous.opFlags === opFlags
-                ? previous : {id: uid, itemId, quantity: count, tile: {x, y: z, level}, opFlags};
+            const stack = previous?.quantity === count && previous.opFlags === opFlags && previous.worldViewId === worldViewId &&
+                previous.itemId === itemId && previous.tile.x === x && previous.tile.y === z && previous.tile.level === level
+                ? previous : {id: uid, itemId, quantity: count, tile: {x, y: z, level}, opFlags,
+                    ...(worldViewId === undefined ? {} : {worldViewId})};
             next.set(uid, stack);
-            const key = tileKey(x, z, level);
+            const key = tileKey(x, z, level, worldViewId);
             if (!piles.has(key)) piles.set(key, []);
             piles.get(key).push(stack);
         }
@@ -36,10 +38,10 @@ export class GroundItemStore {
 
     getAllStacks() { return this.stacksById.values(); }
     getStackById(id) { return this.stacksById.get(id); }
-    getStacksAt(x, y, level) { return this.pilesByTile.get(tileKey(x, y, level)) ?? []; }
+    getStacksAt(x, y, level, worldViewId) { return this.pilesByTile.get(tileKey(x, y, level, worldViewId)) ?? []; }
 
-    getPileAt(x, y, level) {
-        const pile = this.getStacksAt(x, y, level);
+    getPileAt(x, y, level, worldViewId) {
+        const pile = this.getStacksAt(x, y, level, worldViewId);
         let best = 0, value = -Infinity;
         for (let i = 0; i < pile.length; i++) {
             const stack = pile[i];

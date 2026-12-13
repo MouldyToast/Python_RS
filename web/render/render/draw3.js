@@ -38,7 +38,7 @@ export class GroundItemMeshes {
         this.groundItemStacks.clear();
         for (const stack of stacks) {
             const {x, y, level} = stack.tile;
-            const key = `${x >> 6},${y >> 6},${level}`;
+            const key = `${stack.worldViewId ?? -1},${x >> 6},${y >> 6},${stack.worldViewId === undefined ? level : -1}`;
             if (!this.groundItemStacks.has(key)) this.groundItemStacks.set(key, []);
             this.groundItemStacks.get(key).push(stack);
         }
@@ -46,7 +46,8 @@ export class GroundItemMeshes {
     }
 
     rebuildGroundItemsForMap(square, level, draw) {
-        const stacks = this.groundItemStacks.get(`${square.x >> 6},${square.z >> 6},${level}`);
+        const plane = square.worldViewId === undefined ? level : -1;
+        const stacks = this.groundItemStacks.get(`${square.worldViewId ?? -1},${square.x >> 6},${square.z >> 6},${plane}`);
         for (const stack of stacks ?? []) {
             const type = this.objTypes.get(stack.itemId);
             let quantity = 1;

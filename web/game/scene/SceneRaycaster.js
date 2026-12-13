@@ -181,10 +181,9 @@ export class SceneRaycaster {
     }
 
     collectObjHits(square, ray, x, z, plane, hits) {
-        if (square.worldViewId !== undefined) return;
         const baseX = square.getRenderBaseTileX(), baseZ = square.getRenderBaseTileY();
         const worldX = baseX + x, worldZ = baseZ + z;
-        const stacks = this.osrsClient.groundItems?.getStacksAt(worldX, worldZ, plane);
+        const stacks = this.osrsClient.groundItems?.getStacksAt(worldX, worldZ, plane, square.worldViewId);
         if (!stacks?.length) return;
         const heightPlane = resolveHeightSamplePlaneForLocal(square, plane, x, z);
         const height = this.sampleHeightAt(worldX + 0.5, worldZ + 0.5, plane, square) +
@@ -192,7 +191,7 @@ export class SceneRaycaster {
         const box = rayIntersectsBox(ray, [worldX, height - 0.1, worldZ], [worldX + 1, height + 0.2, worldZ + 1]);
         if (!box) return;
         for (const stack of stacks) hits.push({t: box.tMin, interactType: InteractType.OBJ,
-            interactId: stack.id, mapId: square.id, tileX: worldX, tileY: worldZ, plane});
+            interactId: stack.id, mapId: square.id, tileX: worldX, tileY: worldZ, plane, worldViewId: square.worldViewId});
     }
 
     collectNpcHitsForMap(square, ray, frame, candidates, hits, basePlane, actorStacks) {

@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import AsyncMock, patch
 
 from engine.game.movement import process_movement
+from engine.game.ground_obj import GroundObjRegistry
 from engine.game.proj_types import PROJ_BOLT, ProjAnim
 from net import interface_output, interface_codecs
 from api.player_output.output import _broadcast_proj_anim, _send_npc_spotanim, _send_player_spotanim, _synth_sound
@@ -14,7 +15,7 @@ from net.social_codecs import game_message
 from net.script_codecs import run_client_script
 from engine.game.npc_type_decoder import NpcTypeData, decode_npc
 from engine.routefinder.collision_map import CollisionFlagMap
-from net.browser_server import browser_player_position, relay_ticks
+from net.browser_server import browser_player_position, relay_ticks, visible_browser_obj, visible_ground_items
 from net.input_codecs import decode_set_heading
 from net.native_client_r243 import NativeClientR243
 from net.rebuild_r243 import encode_rebuild_normal_v3, encode_rebuild_region_v2
@@ -28,6 +29,25 @@ from net.worldentity_codecs import decode_world_entity_option
 
 
 class BrowserTickTests(unittest.IsolatedAsyncioTestCase):
+    def test_deck_items_follow_tracked_worlds_and_take_requires_its_deck(self):
+        from net.worldentity_info import BoatRecord, WorldEntityTracker
+        registry = GroundObjRegistry()
+        game = SimpleNamespace(ground_objs=registry, entity_defs=SimpleNamespace(objs={}))
+        item = registry.add(995, 17, 6435, 35, 1)
+        tracker = WorldEntityTracker()
+        observer = SimpleNamespace(cur_level=0, username="observer", visible_zone_keys=set(), we_tracker=tracker)
+        region = SimpleNamespace(contains=lambda x, z: (x, z) == (6435, 35))
+        deck = BoatRecord(1024, None, None, region, 1, 1, 1, b"", None, lambda _: ())
+        with patch("net.worldentity_info._live_boats", {1024: deck}):
+            self.assertEqual(list(visible_ground_items(game, observer)), [])
+            tracker.allocations[1024] = deck.allocation
+            self.assertEqual(next(visible_ground_items(game, observer))["worldViewId"], 1024)
+            self.assertIs(visible_browser_obj(observer, game, item.uid), item)
+            self.assertIsNone(visible_browser_obj(observer, game, item.uid, for_action=True))
+            observer.worldentity_ride = (1024, 3053, 3193, 0)
+            observer.cur_level = 1
+            self.assertIs(visible_browser_obj(observer, game, item.uid, for_action=True), item)
+
     async def test_world_entity_options_use_revision_243_index_and_control_transforms(self):
         writes = []
         native = SimpleNamespace(

@@ -64,20 +64,21 @@ function addNpcMenuEntries(client, entries, hit) {
 }
 
 function addGroundItemMenuEntries(client, entries, hit) {
-    const {tileX: x, tileY: y, plane} = hit;
+    const {tileX: x, tileY: y, plane, worldViewId} = hit;
     const {selectedItem, selectedSpell, hideObjOps} = client.clientState;
     const vars = client.cs2Vm?.varManager;
-    for (const stack of client.groundItems.getPileAt(x, y, plane).reverse()) {
+    const canInteract = client.worldRenderer?.getControlledPlayerWorldViewId() === worldViewId;
+    for (const stack of client.groundItems.getPileAt(x, y, plane, worldViewId).reverse()) {
         const type = client.groundItems.types.get(stack.itemId);
         if (!type?.name || type.name === "null") continue;
         const target = {targetType: MenuTargetType.OBJ, targetId: stack.itemId, stackId: stack.id,
             target: type.name, tile: {x, y, plane}};
         if (selectedSpell) continue;
-        if (selectedItem && !hideObjOps) {
+        if (canInteract && selectedItem && !hideObjOps) {
             entries.push({...target, option: "Use", opcode: MenuOpcode.ItemUseOnGroundItem, itemName: selectedItem.name});
             continue;
         }
-        if (!hideObjOps) {
+        if (canInteract && !hideObjOps) {
             for (let actionIndex = 4; actionIndex >= 0; actionIndex--) {
                 if (!(stack.opFlags & (1 << actionIndex))) continue;
                 const option = type.entityOps?.opName(actionIndex, type.groundActions[actionIndex], vars) ||
@@ -170,7 +171,7 @@ export function buildWorldMenuEntries(client, hits, tile, showWalkHere = !!tile,
             continue;
         }
         if (hit.interactType === InteractType.OBJ) {
-            const key = `${hit.tileX},${hit.tileY},${hit.plane}`;
+            const key = `${hit.worldViewId ?? -1},${hit.tileX},${hit.tileY},${hit.plane}`;
             if (!objTiles.has(key)) addGroundItemMenuEntries(client, entries, hit);
             objTiles.add(key);
             continue;

@@ -155,7 +155,19 @@ Static ships are spawned by their owning content, as in TSPS.
 [TSPS static ship hook](https://github.com/RSPSApp/tsps/blob/88c79235cd948192dfbebf65e34b370077ffb717/server/plugins/skills/sailing/StaticShipHooks.Sailing.js#L6) ·
 [rsprox revision 243 decoder](https://github.com/blurite/rsprox/blob/ff7f31d0ab2bb50f6d17955cbf714ef71923eafa/protocol/osrs-243/src/main/kotlin/net/rsprox/protocol/v243/game/incoming/decoder/codec/worldentities/OpWorldEntity1Decoder.kt)
 
-- [ ] Check deck effects and ground items against TSPS's overlay render pass.
+Ground items now follow TSPS's world-view grouping in `draw3`. Deck
+piles render on the overlay's interaction plane and use the same inverse
+model-view ray as deck scenery. The gateway includes piles on tracked decks
+and accepts native item actions on the player's current world. The live
+revision-243/cache-2796 Chromium fixture drew a stack of 17 coins
+(item 995) on the Port Sarim raft at (6435,35,1). Choosing Take sent option
+3 through `OPOBJ3_V2`; the server removed the stack while the rider
+remained aboard.
+[TSPS ground item grouping](https://github.com/RSPSApp/tsps/blob/88c79235cd948192dfbebf65e34b370077ffb717/client/render/render/draw3.ts#L194) ·
+[TSPS deck item height](https://github.com/RSPSApp/tsps/blob/88c79235cd948192dfbebf65e34b370077ffb717/client/render/ground/GroundItemMeshBuilder.ts#L126)
+
+- [ ] Trace deck spot animations and projectiles through TSPS's overlay
+  render pass and rig a live test with both a rider and a shore observer.
 
 The paired replay also matched all four run and crawl directions when
 the fixture supplied the optional slots. The live appearance snapshot

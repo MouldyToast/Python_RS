@@ -207,6 +207,30 @@ test("a world hover publishes the same menu as a click and discards an outdated 
     assert.deepEqual(client.menuActiveSimpleEntries, []);
 });
 
+test("deck ground items share the ship draw bucket and only offer Take aboard it", async () => {
+    const {GroundItemStore} = await import("../web/game/data/ground/GroundItemStore.js");
+    const {GroundItemMeshes} = await import("../web/render/render/draw3.js");
+    const groundItems = new GroundItemStore();
+    const worldViewId = 1024, x = 6435, z = 35;
+    const item = {uid: 88, itemId: 995, count: 17, x, z, level: 1, opFlags: 4};
+    groundItems.update([item, {...item, uid: 89, worldViewId}]);
+    groundItems.types.set(995, {name: "Coins", groundActions: [null, null, "Take"]});
+    const meshes = new GroundItemMeshes({});
+    meshes.updateGroundItemMeshes(groundItems.getAllStacks(), groundItems.types);
+    meshes.models.set("995:1", {mesh: {}});
+    const drawn = [];
+    meshes.rebuildGroundItemsForMap({x: 6400, z: 0, worldViewId, interactionPlane: 1}, 0,
+        (_, stack) => drawn.push(stack.id));
+    assert.deepEqual(drawn, [89]);
+    const client = {clientState: {}, groundItems};
+    const hit = {interactType: InteractType.OBJ, tileX: x, tileY: z, plane: 1, worldViewId};
+    const build = () => buildWorldMenuEntries(client, [hit], undefined, false);
+    assert.deepEqual(build().map(row => row.option), ["Examine", "Cancel"]);
+    client.worldRenderer = {getControlledPlayerWorldViewId: () => worldViewId};
+    assert.deepEqual(build().map(row => row.option), ["Take", "Examine", "Cancel"]);
+    assert.equal(build()[0].stackId, 89);
+});
+
 test("ground pile menu uses native value, per-stack masks and Take's third slot", async () => {
     const {GroundItemStore} = await import("../web/game/data/ground/GroundItemStore.js");
     const {MenuOpcode} = await import("../web/ui/menu/MenuState.js");

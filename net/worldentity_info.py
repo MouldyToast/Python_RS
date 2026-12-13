@@ -160,7 +160,14 @@ def unregister_live_boat(we_index):
     logout). Observers' next select_boats() sees the index missing
     and marks the op-0 del — no per-observer teardown fan-out.
     A replacement at the same index has a distinct allocation token."""
-    if _live_boats.pop(we_index, None) is not None:
+    record = _live_boats.pop(we_index, None)
+    if record is not None:
+        from engine.game.ground_obj import get_ground_objs
+        ground_objs = get_ground_objs()
+        region = getattr(record, "region", None)
+        if ground_objs is not None and region is not None:
+            ground_objs.clear_area(region.base_x, region.base_z, region.base_x + region.width_tiles - 1,
+                                   region.base_z + region.length_tiles - 1)
         logger.info(f"WorldEntity: live boat unregistered "
                     f"index={we_index}")
 
