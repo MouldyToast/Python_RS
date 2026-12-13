@@ -1,3 +1,4 @@
+import { getPerformancePolicy } from "../../game/performance/PerformancePolicy.js";
 import { WebGLMapSquare } from "../WebGLMapSquare.js";
 
 export function cancelPendingMapUploads(host) {
@@ -35,7 +36,7 @@ export function applyReadyStreamGenerationBatch(host) {
             next.resolve(false);
             continue;
         }
-        if (applied && (host.oneMapSquarePerFrame || performance.now() - startedAt >= 4)) break;
+        if (applied && (getPerformancePolicy().oneMapSquarePerFrame || performance.now() - startedAt >= 4)) break;
         try {
             if (!WebGLMapSquare.prepareLoad(host, next.data)) break;
         } catch (error) {

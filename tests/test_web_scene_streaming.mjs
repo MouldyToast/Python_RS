@@ -110,9 +110,13 @@ test("two poses can run concurrently for one actor while additional poses report
 
 test("cache replacement cancels an old pose and its late reply cannot release a new reservation", async () => {
     const poses = [];
+    const startup = [];
     const pool = new RenderDataWorkerPool(1, new AbortController().signal, () => ({
-        request(method) {
-            if (method === "initCache") return Promise.resolve();
+        request(method, payload) {
+            if (method === "setPerformancePolicy" || method === "initCache") {
+                startup.push([method, payload]);
+                return Promise.resolve();
+            }
             const pose = Promise.withResolvers();
             poses.push(pose);
             return pose.promise;
@@ -121,6 +125,8 @@ test("cache replacement cancels an old pose and its late reply cannot release a 
     }));
     const old = pool.loadNpcPose({});
     await pool.initCache({});
+    assert.deepEqual(startup.map(([method]) => method), ["setPerformancePolicy", "initCache"]);
+    assert.ok(startup[0][1].sceneChunkMaxBytes > 0);
     assert.equal(await old, undefined);
     const fresh = pool.loadNpcPose({});
     poses[0].resolve("stale");

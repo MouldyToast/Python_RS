@@ -3,6 +3,12 @@ import gameCache from "../../game-cache.json" with { type: "json" };
 const TERRAIN_FORMAT = 44; // Scenery draw tiers use the cache texture opacity flags.
 // Bump when decoded ordinary squares or their worker inputs change.
 const CACHE_FORMAT = 7;
+export let MAX_SQUARES = 256;
+
+export function setMapSquareCacheLimit(limit) {
+    MAX_SQUARES = Math.max(1, Math.min(256, limit | 0));
+}
+
 const MAX_BYTES = 256 * 1024 * 1024;
 const encoder = new TextEncoder();
 
@@ -110,11 +116,17 @@ export function createMapSquareCache(storage = globalThis.indexedDB, maxBytes = 
             const entries = (await requestResult(sizes.getAll()))
                 .filter(entry => entry.key !== key).sort((a, b) => a.used - b.used);
             let total = bytes + entries.reduce((sum, entry) => sum + entry.bytes, 0);
+            let excessSquares = key.startsWith("square:")
+                ? entries.filter(entry => entry.key.startsWith("square:")).length + 1 - MAX_SQUARES
+                : 0;
             for (const entry of entries) {
-                if (total <= maxBytes) break;
+                if (total <= maxBytes && excessSquares <= 0) break;
+                const isSquare = entry.key.startsWith("square:");
+                if (total <= maxBytes && !isSquare) continue;
                 meshes.delete(entry.key);
                 sizes.delete(entry.key);
                 total -= entry.bytes;
+                if (isSquare) excessSquares--;
             }
             meshes.put({ mesh, chunks, usage: { bytes } }, key);
             sizes.put({ key, bytes, used: Date.now() });

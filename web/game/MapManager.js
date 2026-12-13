@@ -44,7 +44,16 @@ function getMapDistanceSq(x, z, mx, my) {
     return dx * dx + dz * dz;
 }
 
+function countMapsWithinAxis(position, range, minMap, maxMap) {
+    const first = Math.ceil((position - range) / 64) - 1;
+    const last = Math.floor((position + range) / 64);
+    return Math.max(0, Math.min(last, maxMap) - Math.max(first, minMap) + 1);
+}
+
 export class MapManager {
+    static lowEnd = false;
+    static LOW_END_RANGE_MARGIN_TILES = 16;
+    static LOW_END_REBUILD_MOVE_TILES = 8;
     static SCENE_STREAM_SIZE_TILES = 104;
     static SCENE_STREAM_HALF_TILES = MapManager.SCENE_STREAM_SIZE_TILES >> 1;
     static SCENE_EXPANDED_STEP_TILES = 8;
@@ -89,6 +98,7 @@ export class MapManager {
     targetMapKeys = new Set();
     gridMapIdSet = new Set();
     gridRevision = 0;
+    viewRangeTiles = MapManager.SCENE_READY_RANGE_TILES;
     gridTransitionPending = false;
     viewJumped = false;
     initialWindow = Promise.withResolvers();
@@ -120,7 +130,9 @@ export class MapManager {
     }
 
     requiresFullDetail(mapId) {
-        return this.isMapWithin(mapId, MapManager.SCENE_READY_RANGE_TILES);
+        const range = this.viewRangeTiles;
+        const readyRange = MapManager.SCENE_READY_RANGE_TILES;
+        return this.isMapWithin(mapId, this.usingSceneBaseStreaming ? Math.min(range, readyRange) : range);
     }
 
     isMapWithin(mapId, range, viewX = this.viewX, viewZ = this.viewZ) {
@@ -392,14 +404,24 @@ export class MapManager {
             x = centerX;
             z = centerZ;
         }
-        const distance = this.client.renderDistance ?? 25;
+        const distance = this.client.worldRenderer?.getFrameRenderDistanceTiles()
+            ?? this.client.renderDistance ?? MapManager.SCENE_READY_RANGE_TILES;
         const padding = resolveMapLoadingPadding(this.client, MapManager.getSceneryPadding(distance));
         const radius = Math.max(this.client.mapRadius ?? 1, Math.ceil((distance + 32) / 64));
         const mx = getMapIndexFromTile(x), mz = getMapIndexFromTile(z);
         const key = `${mx},${mz}`;
         const focus = anchored ? `base:${baseX},${baseY},${padding}` : `map:${key},${radius}`;
-        const gridChanged = focus !== this.gridFocus;
-        if (!refresh && !gridChanged && this.windowKey && x === this.viewX && z === this.viewZ) return;
+        const cullRange = MapManager.lowEnd ? distance + MapManager.LOW_END_RANGE_MARGIN_TILES : -1;
+        const residentMapBudget = Math.max(0, MAX_RESIDENT_SQUARES - this.worldEntityMapIds.size);
+        const rangeStale = cullRange !== this.rangeBuiltTiles ||
+            (cullRange >= 0 && (residentMapBudget !== this.rangeBuiltMapBudget ||
+                Math.max(Math.abs(x - this.rangeBuiltX), Math.abs(z - this.rangeBuiltZ)) >
+                    MapManager.LOW_END_REBUILD_MOVE_TILES));
+        const gridChanged = focus !== this.gridFocus || rangeStale;
+        const viewRangeChanged = this.viewRangeTiles !== distance;
+        this.usingSceneBaseStreaming = anchored;
+        this.viewRangeTiles = distance;
+        if (!refresh && !gridChanged && !viewRangeChanged && this.windowKey && x === this.viewX && z === this.viewZ) return;
         const jumped = this.jumpedSinceUpdate(x, z);
         this.viewX = x;
         this.viewZ = z;
@@ -409,11 +431,25 @@ export class MapManager {
             const maxX = anchored ? Math.floor((baseX + size - 1 + expanded) / 64) : mx + radius;
             const minY = anchored ? Math.floor((baseY - expanded) / 64) : mz - radius;
             const maxY = anchored ? Math.floor((baseY + size - 1 + expanded) / 64) : mz + radius;
+            this.rangeBuiltX = x;
+            this.rangeBuiltZ = z;
+            this.rangeBuiltTiles = cullRange;
+            this.rangeBuiltMapBudget = residentMapBudget;
+            const footprint = distance + CHUNK_SIZE;
+            const useSquareFootprint = cullRange >= 0 &&
+                countMapsWithinAxis(x, footprint, Math.max(0, minX), Math.min(maxX, MapManager.MAX_MAP_X - 1)) *
+                countMapsWithinAxis(z, footprint, Math.max(0, minY), Math.min(maxY, MapManager.MAX_MAP_Y - 1)) <=
+                    residentMapBudget;
+            const playerMapId = getMapSquareId(mx, mz);
             const grid = [];
             for (let i = Math.max(0, minX); i <= maxX && i < MapManager.MAX_MAP_X; i++) {
                 for (let j = Math.max(0, minY); j <= maxY && j < MapManager.MAX_MAP_Y; j++) {
                     if (!this.hasTerrain(i, j)) continue;
-                    grid.push({mx: i, mz: j, mapId: getMapSquareId(i, j),
+                    const mapId = getMapSquareId(i, j);
+                    if (cullRange >= 0 && mapId !== playerMapId &&
+                        (useSquareFootprint ? !this.isMapWithin(mapId, distance) :
+                            getMapDistanceSq(x, z, i, j) > cullRange ** 2)) continue;
+                    grid.push({mx: i, mz: j, mapId,
                         distance: getMapDistanceSq(cameraX ?? x, cameraZ ?? z, i, j)});
                 }
             }

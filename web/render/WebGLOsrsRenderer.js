@@ -13,6 +13,7 @@ import { getPerformancePolicy } from "../game/performance/PerformancePolicy.js";
 import { isSupported } from "./render/misc.js";
 import { loadScene } from "../scene.js";
 import { RoofCutaway } from "./RoofCutaway.js";
+import { resolveEffectiveRenderDistanceTiles } from "./render/draw2.js";
 import { render } from "./render/frame/render.js";
 import { SceneFrameHold } from "./SceneFrameHold.js";
 import { disposeFramebuffers } from "./render/init/framebuffers.js";
@@ -84,6 +85,10 @@ export class WebGLOsrsRenderer extends Renderer {
         this.msaaEnabled = policy.sceneMsaaSamples > 0;
         this.performanceMsaaSamples = policy.sceneMsaaSamples;
         this.scheduleInteractionFrame?.();
+    }
+
+    getFrameRenderDistanceTiles() {
+        return resolveEffectiveRenderDistanceTiles(this);
     }
 
     getRequestedMsaaSamples() {

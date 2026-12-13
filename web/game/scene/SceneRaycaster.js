@@ -1,4 +1,5 @@
 // World picking follows TSPS SceneRaycaster.ts.
+import { getPerformancePolicy } from "../performance/PerformancePolicy.js";
 import { rayIntersectsBox } from "../math/Raycast.js";
 import { InteractType } from "../../render/InteractType.js";
 import { sampleLocVertexHeight } from "./BridgeHeightSampler.js";
@@ -71,11 +72,17 @@ export class SceneRaycaster {
         this.interactLocModelLoader = undefined;
     }
 
-    async raycast(ray, {focalPx, maxHits = Infinity, basePlane, waitForLocMeshes = true}) {
+    drawDistance() {
+        const explicit = getPerformancePolicy().explicitDrawDistance;
+        return explicit === null ? this.osrsClient.renderDistance : Math.max(25, Math.min(90, explicit));
+    }
+
+    async raycast(ray, {focalPx, maxHits = Infinity, basePlane, waitForLocMeshes = true,
+        maxDistance = Math.max(32, (this.drawDistance() ?? 25) + 32)}) {
         const length = Math.hypot(...ray.direction);
-        if (!length) return [];
+        if (!length || !Number.isFinite(maxDistance) || maxDistance <= 0) return [];
         ray = {eye: ray.eye, direction: ray.direction.map(value => value / length),
-            near: ray.near * length, far: ray.far * length};
+            near: ray.near * length, far: Math.min(ray.far * length, maxDistance)};
         const frame = mouseFrame(ray, focalPx);
         const candidates = [];
         // Resolve forms, placement and animation frames synchronously at the click.

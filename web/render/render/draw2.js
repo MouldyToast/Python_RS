@@ -1,8 +1,14 @@
+import { getPerformancePolicy } from "../../game/performance/PerformancePolicy.js";
 import { roofRangeVisible } from "../RoofCutaway.js";
 import { sceneryRangeVisible, useLodRange } from "../SceneryVisibility.js";
 
 export function resolveEffectiveRenderDistanceTiles(host) {
-    return Math.max(25, Math.min(90, host.osrsClient.renderDistance | 0));
+    const policy = getPerformancePolicy();
+    const base = Math.max(25, Math.min(90, host.osrsClient.renderDistance | 0));
+    if (policy.explicitDrawDistance !== null) {
+        return Math.max(25, Math.min(90, policy.explicitDrawDistance | 0));
+    }
+    return Math.min(base, policy.drawDistanceCap);
 }
 
 export function getMapZoneDistanceFromPoint(map, tileX, tileZ) {

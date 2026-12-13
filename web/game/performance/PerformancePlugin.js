@@ -2,6 +2,9 @@
 import { ConfigManager } from "../../runelite/client/config/ConfigManager.js";
 import { Plugin } from "../../runelite/client/plugins/Plugin.js";
 import { CLIENT_TOKEN, inject } from "../../runelite/client/plugins/PluginInjector.js";
+import { MapManager } from "../MapManager.js";
+import { setMapSquareCacheLimit } from "../worker/MapSquareCache.js";
+import { setSceneChunkCacheLimits } from "../../render/loader/SceneChunkCache.js";
 import { PerformanceConfig, PerformanceMode } from "./PerformanceConfig.js";
 import {
     clearAutoProbeCache,
@@ -13,6 +16,9 @@ import {
 
 /** Applies the tier to the renderer/client state that can change without a reload. */
 function applyPolicyToClient(client, policy) {
+    MapManager.lowEnd = policy.nearbyOnlyMaps;
+    setMapSquareCacheLimit(policy.mapSquareCacheLimit);
+    setSceneChunkCacheLimits(policy.sceneChunkMaxSquares, policy.sceneChunkMaxBytes);
     client?.worldRenderer?.applyPerformancePolicy?.(policy);
 }
 

@@ -1,6 +1,14 @@
+let defaultMaxSquares = 4;
+let defaultMaxBytes = 128 << 20;
+
+export function setSceneChunkCacheLimits(maxSquares, maxBytes) {
+    defaultMaxSquares = Math.max(1, maxSquares | 0);
+    defaultMaxBytes = Math.max(0, maxBytes | 0);
+}
+
 /** Last packed scenery fragments for each square in this render worker. */
 export class SceneChunkCache {
-    constructor(maxSquares = 4, maxBytes = 128 << 20) {
+    constructor(maxSquares = defaultMaxSquares, maxBytes = defaultMaxBytes) {
         this.maxSquares = Math.max(1, maxSquares | 0);
         this.maxBytes = Math.max(0, maxBytes | 0);
         this.squares = new Map();

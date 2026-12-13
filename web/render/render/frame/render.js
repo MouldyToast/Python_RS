@@ -1,6 +1,5 @@
 import { applyReadyStreamGenerationBatch } from "../streaming.js";
 import { resolveEffectiveLodThresholdTiles } from "../misc.js";
-import { resolveEffectiveRenderDistanceTiles } from "../draw2.js";
 import { getRenderCullTile } from "../camera/roof.js";
 import { drawNpcCombatOverlays } from "../overlays4.js";
 import {
@@ -88,7 +87,7 @@ export function prepareWorldFrame(host, gl, position) {
     // actorPosition uses tile origins. TSPS playerPosUni uses tile centres.
     host.playerPosUni[0] = position.x + 0.5;
     host.playerPosUni[1] = position.z + 0.5;
-    const renderDistance = resolveEffectiveRenderDistanceTiles(host);
+    const renderDistance = host.getFrameRenderDistanceTiles();
     gl.clearColor(0, 0, 0, 1);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     const lodDistance = resolveEffectiveLodThresholdTiles(host, renderDistance);

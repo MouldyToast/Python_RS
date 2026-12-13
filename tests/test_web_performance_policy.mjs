@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { setImmediate } from "node:timers/promises";
 import { test } from "node:test";
+import { MapManager } from "../web/game/MapManager.js";
+import { SceneRaycaster } from "../web/game/scene/SceneRaycaster.js";
+import { resolveEffectiveRenderDistanceTiles } from "../web/render/render/draw2.js";
+import { resolveEffectiveLodThresholdTiles } from "../web/render/render/misc.js";
 import { RuneLite } from "../web/runelite/client/RuneLite.js";
 import { ConfigManager } from "../web/runelite/client/config/ConfigManager.js";
 import { ClientPluginManager } from "../web/game/plugins/ClientPluginManager.js";
@@ -69,12 +73,26 @@ test("RuneLite registers Performance and applies live config through the plugin 
     configManager.setConfiguration("runelite", "performanceplugin", "false");
     runeLite.load();
     assert.equal(getPerformancePolicy().workerCount, 1);
+    assert.equal(MapManager.lowEnd, true);
+    const host = { osrsClient: { renderDistance: 25, lodDistance: 23 } };
+    const raycaster = new SceneRaycaster(undefined, host.osrsClient);
+    const distances = () => {
+        const draw = resolveEffectiveRenderDistanceTiles(host);
+        return [draw, resolveEffectiveLodThresholdTiles(host, draw), raycaster.drawDistance()];
+    };
+    assert.deepEqual(distances(), [12, 6, 25]);
     assert.equal(pluginManager.isEnabled(PerformancePlugin), true);
     await setImmediate();
     await pluginManager.setPluginEnabled(PerformancePlugin, false);
     assert.equal(pluginManager.isEnabled(PerformancePlugin), true);
     configManager.setConfigValue(PerformanceConfig, "mode", PerformanceMode.HIGH);
     assert.equal(applied.at(-1).sceneMsaaSamples, 4);
+    assert.equal(MapManager.lowEnd, false);
+    assert.deepEqual(distances(), [25, 23, 25]);
+    configManager.setConfigValue(PerformanceConfig, "drawDistance", 40);
+    assert.deepEqual(distances(), [40, 38, 40]);
+    configManager.setConfigValue(PerformanceConfig, "drawDistance", 160);
+    assert.deepEqual(distances(), [90, 90, 90]);
     assert.equal(toggleDisplayFps(configManager), true);
     assert.equal(isDisplayFpsOn(configManager), true);
     const plugin = pluginManager.getPlugin(PerformancePlugin);

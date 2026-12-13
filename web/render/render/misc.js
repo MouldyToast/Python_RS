@@ -1,3 +1,4 @@
+import { getPerformancePolicy } from "../../game/performance/PerformancePolicy.js";
 import { isWebGL2Supported } from "../../common/utils/DeviceUtil.js";
 
 export function isSupported() {
@@ -5,5 +6,9 @@ export function isSupported() {
 }
 
 export function resolveEffectiveLodThresholdTiles(host, renderDistance) {
-    return Math.max(0, Math.min(renderDistance, host.osrsClient.lodDistance | 0));
+    const policy = getPerformancePolicy();
+    if (policy.explicitDrawDistance !== null) {
+        return Math.max(0, Math.min(renderDistance, policy.explicitDrawDistance - 2)) | 0;
+    }
+    return Math.max(0, Math.min(renderDistance, host.osrsClient.lodDistance | 0, policy.lodThresholdCap));
 }

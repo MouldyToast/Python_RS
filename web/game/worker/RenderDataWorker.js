@@ -25,7 +25,8 @@ import { GfxCache } from "../../render/gfx/GfxCache.js";
 import { SceneBuffer, buildNpcGeometry } from "../../render/buffer/SceneBuffer.js";
 import { SCENE_BORDER_SIZE, makeGeometry, sceneryOrientations, loadInstanceMinimapData, loadMinimapData, loadOrdinaryLocTrack, SdMapDataLoader, applySquareLocs, instanceTerrainSquares, squareNpcInstances, scrollingGeometryBounds } from "../../render/loader/SdMapDataLoader.js";
 import { resolveScenery, squareHeight } from "../../scene_geometry.js";
-import { cacheKey, createMapSquareCache, terrainCacheKey } from "./MapSquareCache.js";
+import { SceneChunkCache, setSceneChunkCacheLimits } from "../../render/loader/SceneChunkCache.js";
+import { cacheKey, createMapSquareCache, setMapSquareCacheLimit, terrainCacheKey } from "./MapSquareCache.js";
 
 function textureLevels(data, size) {
     // Mip preparation mutates and transfers its input. Keep the cached layer reusable.
@@ -321,7 +322,7 @@ function initWorker(cache, instances, textureIds, configGroups, fetchGroup) {
     npcPoses.dispose();
     npcPoses = new NpcPoseJob(workerState);
     sceneryTracks.clear();
-    mapDataLoader.sceneChunkCache.clear();
+    mapDataLoader.sceneChunkCache = new SceneChunkCache();
     npcInstances = instances;
     workerState.modelIndex = cache?.[7];
     const factory = cache && new Dat2CacheLoaderFactory(cache, configGroups, fetchGroup);
@@ -356,6 +357,10 @@ function initWorker(cache, instances, textureIds, configGroups, fetchGroup) {
 }
 
 export const renderDataWorker = {
+    setPerformancePolicy(policy) {
+        setMapSquareCacheLimit(policy.mapSquareCacheLimit);
+        setSceneChunkCacheLimits(policy.sceneChunkMaxSquares, policy.sceneChunkMaxBytes);
+    },
     cancelLoad(id) { mapBuilds.get(id)?.abort(); },
     cancelWorldMapTiles(epoch) {
         worldMapEpoch = epoch;
@@ -633,6 +638,7 @@ if (typeof self !== "undefined") self.onmessage = async ({data: {id, operation, 
     try {
         let reply;
         switch (operation) {
+            case "setPerformancePolicy": renderDataWorker.setPerformancePolicy(payload); break;
             case "initCache":
                 worldMapEpoch = payload.worldMapEpoch;
                 renderDataWorker.initCache(payload.cache, payload.npcInstances, payload.transparentTextureIds, payload.configGroups);

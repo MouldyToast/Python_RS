@@ -1,3 +1,4 @@
+import { getWorkerPerformancePolicy } from "../performance/PerformancePolicy.js";
 import { canUseSharedArrayBuffer } from "../Caches.js";
 
 function spawnWorker(signal) {
@@ -88,7 +89,11 @@ export class RenderDataWorkerPool {
             job.signal?.removeEventListener("abort", job.cancel);
             job.reject(new DOMException("Cache replaced", "AbortError"));
         }
-        return this.runAll(worker => worker.request("initCache", {cache, npcInstances, transparentTextureIds, configGroups, worldMapEpoch}));
+        const policy = getWorkerPerformancePolicy();
+        return this.runAll(worker => Promise.all([
+            worker.request("setPerformancePolicy", policy),
+            worker.request("initCache", {cache, npcInstances, transparentTextureIds, configGroups, worldMapEpoch}),
+        ]));
     }
 
     setVars(vars) {

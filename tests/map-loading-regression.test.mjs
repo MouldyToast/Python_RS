@@ -271,7 +271,10 @@ test("world frame uses the fractional player centre and zero-padding geometry zo
     const {prepareWorldFrame} = await import("../web/render/render/frame/render.js");
     const {isGeometryMapVisible} = await import("../web/render/render/frame/render2.js");
     const manager = new MapManager(undefined, {});
-    const host = {osrsClient: {renderDistance: 25}, playerPosUni: new Float32Array(2)};
+    const host = {
+        osrsClient: {renderDistance: 25}, playerPosUni: new Float32Array(2),
+        getFrameRenderDistanceTiles: () => 25,
+    };
     const gl = {
         COLOR_BUFFER_BIT: 1, DEPTH_BUFFER_BIT: 2,
         clearColor(...color) { assert.deepEqual(color, [0, 0, 0, 1]); },

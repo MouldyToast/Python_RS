@@ -122,7 +122,12 @@ test("ready maps follow grid order and installation time counts toward the 4 ms 
 test("held frames skip stale data and respect the single-square policy", async () => {
     const {render} = await import("../web/render/render/frame/render.js");
     const {host, frames} = context();
-    host.oneMapSquarePerFrame = true;
+    const { ConfigManager } = await import("../web/runelite/client/config/ConfigManager.js");
+    const { PerformanceConfig, PerformanceMode } = await import("../web/game/performance/PerformanceConfig.js");
+    const { initPerformancePolicy, resetPerformancePolicyForTests } = await import("../web/game/performance/PerformancePolicy.js");
+    const config = new ConfigManager();
+    config.setConfigValue(PerformanceConfig, "mode", PerformanceMode.LOW);
+    initPerformancePolicy(config);
     const installed = [];
     let stale = false;
     const jobs = [1,2,3].map(id => queueStreamMapData(host, {geometry: new Float32Array(9)},
@@ -136,4 +141,5 @@ test("held frames skip stale data and respect the single-square policy", async (
     assert.deepEqual(installed, [2]);
     assert.equal(frames.shift()(), 1);
     assert.deepEqual(await Promise.all(jobs), [false,true,true]);
+    resetPerformancePolicyForTests();
 });
