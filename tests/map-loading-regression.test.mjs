@@ -23,7 +23,7 @@ test("a new map window aborts obsolete downloads and installs the latest window"
         },
         async installSquare(key) {
             installed.push(key);
-            if (installed.length === 9) {
+            if (installed.filter(key => key !== "50,50").length === 9) {
                 lastInstall.resolve();
                 await finishing.promise;
             }
@@ -45,8 +45,8 @@ test("a new map window aborts obsolete downloads and installs the latest window"
     await windowReady;
     assert.equal(mapManager.isSceneReady(), true);
     assert.ok(staleRequests.every(signal => signal.aborted));
-    assert.equal(installed[0], "65,65");
-    assert.equal(installed.length, 9);
+    assert.deepEqual(installed.slice(0, 2), ["50,50", "65,65"]);
+    assert.equal(installed.length, 10);
     mapManager.dispose();
 });
 
@@ -81,6 +81,51 @@ test("near squares finish login while farther squares are still downloading", as
     await farInstalled.promise;
     assert.equal(installed.size, 9);
     mapManager.dispose();
+});
+
+test("a stalled near source leaves a slot for visible geometry and gates offscreen work", async () => {
+    const releaseNear = Promise.withResolvers();
+    const optionalInstalled = Promise.withResolvers();
+    const backgroundStarted = Promise.withResolvers();
+    const events = [];
+    const keys = new Set(["50,50", "49,50", "51,50", "50,52"]);
+    const map = new MapManager(undefined, {
+        clientState: {baseX: 3176, baseY: 3200},
+        signal: new AbortController().signal,
+        parallelism: 2,
+        hasTerrain: (x, z) => keys.has(`${x},${z}`),
+        async readSquare(x, z) {
+            const key = `${x},${z}`;
+            events.push(`read ${key}`);
+            if (key === "49,50") await releaseNear.promise;
+            if (key === "50,52") backgroundStarted.resolve();
+            return {square: [x, z]};
+        },
+        installSquare(key) {
+            events.push(`upload ${key}`);
+            map.setMesh(key, {bytes: 0});
+            if (key === "51,50") optionalInstalled.resolve();
+        },
+        releaseMesh() {},
+        onDraw() {},
+    });
+    try {
+        map.update({x: 3210, z: 3232}, false, 3210, 3232, 60);
+        await optionalInstalled.promise;
+        assert.deepEqual(events, [
+            "read 50,50", "read 49,50", "upload 50,50", "read 51,50", "upload 51,50",
+        ]);
+        assert.equal(map.isSceneReady(), false);
+        assert.equal(map.activeSquares.has("51,50"), false);
+        releaseNear.resolve();
+        assert.equal(await map.initialWindowReady, true);
+        await backgroundStarted.promise;
+        assert.deepEqual(events.slice(5, 7), ["upload 49,50", "read 50,52"]);
+        assert.deepEqual([...map.activeSquares.keys()], ["50,50", "49,50", "51,50"]);
+    } finally {
+        releaseNear.resolve();
+        map.dispose();
+    }
 });
 
 test("a failed player square build cannot report the starting terrain ready", async t => {
