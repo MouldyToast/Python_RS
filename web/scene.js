@@ -475,6 +475,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
     const actorPlaneUniform = gl.getUniformLocation(program, "actorPlane");
     const mapOriginUniform = gl.getUniformLocation(program, "mapOrigin");
     const cameraEyeUniform = gl.getUniformLocation(program, "cameraEye");
+    renderer.brightnessUniform = gl.getUniformLocation(program, "u_brightness");
     renderer.colorBandingUniform = gl.getUniformLocation(program, "u_colorBanding");
     const footprintHalfUniform = gl.getUniformLocation(program, "actorFootprintHalf");
     const elevationUniform = gl.getUniformLocation(program, "actorElevation");

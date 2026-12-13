@@ -1,3 +1,13 @@
+import {
+    DEFAULT_BACKGROUND_FPS, DEFAULT_FOREGROUND_FPS, DEVICE_OPTION_AFK_MINUTES, DEVICE_OPTION_BACKGROUND_FPS,
+    DEVICE_OPTION_FOREGROUND_FPS, DEVICE_OPTION_FULLSCREEN, DEVICE_OPTION_VIEW_DISTANCE,
+    chooseViewDistance, foregroundFpsCap, fullscreenChange, loadDeviceOption, saveDeviceOption, viewDistanceChosen,
+} from "./settings/allSettingsClient.js";
+import {
+    DEVICE_OPTION_SCREEN_BRIGHTNESS, gammaFromScreenBrightness, loadScreenBrightness, normalizeScreenBrightness,
+    saveScreenBrightness,
+} from "../ui/ScreenBrightness.js";
+import { GamemodeContentStore } from "../common/gamemode/GamemodeContentStore.js";
 import { clearHintArrow } from "./HintArrow.js";
 import { handleHintArrow } from "../network/serverConnection/handlers/authTick.js";
 import { WorldViewManager } from "./worldview/WorldViewManager.js";
@@ -90,6 +100,7 @@ const TAB_SWITCH_SCRIPT = 914;
 const TAB_OPEN_SCRIPT = 71;
 const INVENTORY_TAB = 3;
 const VARC_TOPLEVEL_PANEL = 171;
+const LOGIN_SCRIPT = 626;
 const CLIENT_SETUP_ONLOGIN = 876;
 const LOOT_TOOLS_GROUP_ID = 650;
 const VARBIT_HOTKEY_CANNOT_CLOSE_SIDEPANEL = 4611;
@@ -137,7 +148,6 @@ export class OsrsClient {
     }
 
     expandedMapLoading = 0;
-    targetFps = 240;
     renderDistance = DEFAULT_RENDER_DISTANCE;
     lodDistance = DEFAULT_RENDER_DISTANCE - 2;
     constructor(npcEcs = new NpcEcs(), {
@@ -145,6 +155,16 @@ export class OsrsClient {
         getOpenMenu, onWidgetRootChanged, onWidgetRender, onMinimapRender,
     } = {}) {
         this.stateMachine = new GameStateMachine();
+        this.deviceOptions = new Map([
+            [DEVICE_OPTION_FOREGROUND_FPS, loadDeviceOption(DEVICE_OPTION_FOREGROUND_FPS) || DEFAULT_FOREGROUND_FPS],
+            [DEVICE_OPTION_BACKGROUND_FPS, loadDeviceOption(DEVICE_OPTION_BACKGROUND_FPS) || DEFAULT_BACKGROUND_FPS],
+            [DEVICE_OPTION_FULLSCREEN, loadDeviceOption(DEVICE_OPTION_FULLSCREEN)],
+            [DEVICE_OPTION_AFK_MINUTES, loadDeviceOption(DEVICE_OPTION_AFK_MINUTES)],
+            [DEVICE_OPTION_SCREEN_BRIGHTNESS, loadScreenBrightness()],
+        ]);
+        this.targetFps = foregroundFpsCap(this.deviceOptions.get(DEVICE_OPTION_FOREGROUND_FPS)) ?? 0;
+        this.backgroundFpsLimit = foregroundFpsCap(this.deviceOptions.get(DEVICE_OPTION_BACKGROUND_FPS)) ?? 30;
+        this.brightness = gammaFromScreenBrightness(this.deviceOptions.get(DEVICE_OPTION_SCREEN_BRIGHTNESS));
         this.getWidgetViewport = getWidgetViewport;
         this.getOpenMenu = getOpenMenu;
         this.getPlayerPosition = getPlayerPosition;
@@ -183,6 +203,7 @@ export class OsrsClient {
         this.varcPersistence?.writeVarcs();
         this.worldMap?.imageCache?.clearWorldMapImages();
         this.widgetManager?.clear();
+        this.gamemodeContentStore = new GamemodeContentStore();
         this.serverRootInterface = -1;
         this.cs2Session = Symbol();
         this.widgetPacketQueue = Promise.resolve();
@@ -523,6 +544,9 @@ export class OsrsClient {
         this.prepareMouseOverFonts = () => loadFonts([494, 495, 496]);
         this.cs2Vm = new Cs2Vm({
             widgetManager,
+            getEnumOverride: id => this.gamemodeContentStore.getEnumOverride(id),
+            getDeviceOption: id => this.deviceOptions.get(id) ?? 0,
+            setDeviceOption: (id, value) => this.setDeviceOption(id, value),
             varManager: this.clientVars ?? this.createVarManager(),
             getInventory: id => this.widgetInventories.get(id),
             getInventorySize: id => this.widgetInventorySizes.get(id),
@@ -603,6 +627,61 @@ export class OsrsClient {
         widgetManager.onResizeListener = group => this.widgetTransmitProcessor.runListeners(group, "onResize", () => true);
         widgetManager.onSubChangeListener = group => this.widgetTransmitProcessor.runListeners(group, "onSubChange", () => true);
         widgetManager.onInterfaceClose = groupId => this.widgetInputController?.onInterfaceClosed(groupId);
+    }
+
+    setDeviceOption(id, value) {
+        this.deviceOptions.set(id, value);
+        switch (id) {
+            case DEVICE_OPTION_FOREGROUND_FPS:
+            case DEVICE_OPTION_BACKGROUND_FPS: {
+                const cap = foregroundFpsCap(value);
+                if (cap === null) return;
+                if (id === DEVICE_OPTION_FOREGROUND_FPS) this.targetFps = cap;
+                else this.backgroundFpsLimit = cap;
+                saveDeviceOption(id, value);
+                break;
+            }
+            case DEVICE_OPTION_VIEW_DISTANCE:
+                if (viewDistanceChosen(this.cs2Vm.runningScriptIds())) {
+                    chooseViewDistance(this.runeLite?.configManager, value);
+                }
+                break;
+            case DEVICE_OPTION_AFK_MINUTES:
+                this.worldRenderer?.inputManager?.setIdleLogoutMinutes(value);
+                saveDeviceOption(id, value);
+                break;
+            case DEVICE_OPTION_FULLSCREEN:
+                saveDeviceOption(id, value);
+                this.applyFullscreen(value);
+                break;
+            case DEVICE_OPTION_SCREEN_BRIGHTNESS: {
+                const brightness = normalizeScreenBrightness(value);
+                this.deviceOptions.set(id, brightness);
+                this.brightness = gammaFromScreenBrightness(brightness);
+                saveScreenBrightness(brightness);
+                break;
+            }
+        }
+    }
+
+    bindFullscreen() {
+        document.addEventListener("fullscreenchange", () => {
+            if (document.fullscreenElement || this.deviceOptions.get(DEVICE_OPTION_FULLSCREEN) !== 1) return;
+            this.deviceOptions.set(DEVICE_OPTION_FULLSCREEN, 0);
+            saveDeviceOption(DEVICE_OPTION_FULLSCREEN, 0);
+        });
+        if (this.deviceOptions.get(DEVICE_OPTION_FULLSCREEN) === 1) {
+            window.addEventListener("pointerdown", () => {
+                queueMicrotask(() => this.applyFullscreen(this.deviceOptions.get(DEVICE_OPTION_FULLSCREEN)));
+            }, {capture: true, once: true});
+        }
+    }
+
+    applyFullscreen(value) {
+        if (typeof document === "undefined") return;
+        const action = fullscreenChange(value, !!document.fullscreenElement);
+        if (action === "enter") void document.documentElement.requestFullscreen?.().catch(() => {});
+        else if (action === "exit") void document.exitFullscreen?.().catch(() => {});
     }
 
     configureDesktopGameframe() {
@@ -812,7 +891,7 @@ export class OsrsClient {
                 }
             } else if ((manager.rootInterface === WELCOME_SCREEN_GROUP_ID && payload.scriptId === WELCOME_BANNER_SCRIPT) ||
                 (manager.rootInterface === RESIZABLE_GAMEFRAME_GROUP_ID &&
-                    (payload.scriptId === 1749 || payload.scriptId === CHATDEFAULT_STOPINPUT_SCRIPT ||
+                    (payload.scriptId === LOGIN_SCRIPT || payload.scriptId === 1749 || payload.scriptId === CHATDEFAULT_STOPINPUT_SCRIPT ||
                         payload.scriptId === CHATDEFAULT_RESTOREINPUT_SCRIPT || SAILING_WIDGET_SCRIPTS.has(payload.scriptId)))) {
                 await this.runClientScript(payload.scriptId, payload.args);
             }
@@ -923,6 +1002,7 @@ export class OsrsClient {
     }
 
     runClientTicks(now) {
+        this.worldRenderer?.inputManager?.pollIdleLogout(now);
         // TSPS caps catch-up work when a suspended tab resumes.
         this.playerClientTickAt = Math.max(this.playerClientTickAt, now - 2000);
         for (let ticks = 0; ticks < 50 && now - this.playerClientTickAt >= CLIENT_TICK_MS; ticks++) {
@@ -1114,6 +1194,9 @@ export class OsrsClient {
     }
 
     applyServerPacket(packet, receivedAt, tick) {
+        if (packet.type === "content_data") {
+            return this.enqueueWidgetWork(() => this.gamemodeContentStore.loadFromPayload(packet.payload));
+        }
         if (packet.type === "player_public_chat") {
             return this.enqueueWidgetWork(() => {
                 for (const {name, text} of packet.messages) {

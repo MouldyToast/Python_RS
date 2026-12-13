@@ -25,6 +25,10 @@ COMP_SEARCH = refs.components.settings_searchbar_image.child      # settings:sea
 COMP_TABS = refs.components.settings_categories_clickzone.child        # settings:categories_clickzone
 
 CATEGORY_ENUM = 422
+CHAT_SETTINGS_ENUM = 1561
+DIALOGUE_DISPLAY_SETTING = 303
+DIALOGUE_DISPLAY_STRUCT = 4452
+SETTINGS_CATALOG_SOURCE = "settings:catalog"
 P_CATEGORY_SETTINGS = "param_745"
 P_SETTING_KEY = "param_1077"
 P_WIDGET_TYPE = "param_1078"
@@ -69,39 +73,76 @@ def _enum_ordered(dumps, enum_id):
     return [v for _, v in sorted(e["values"].items())]
 
 
-def build_index(dumps):
-    """Walk enum_422 -> param_745 -> setting structs. Fills the tables."""
-    CATEGORY_ROWS.clear()
-    del GLOBAL_ROWS[:]
-
-    for cat_index, cat_ref in enumerate(_enum_ordered(dumps, CATEGORY_ENUM)):
-        sid = _struct_id(cat_ref)
-        cat_struct = dumps.structs.get(sid) if sid is not None else None
-        if not cat_struct:
+def index_catalog(dumps, enum_overrides=None):
+    categories = {}
+    all_rows = []
+    for category, cat_ref in enumerate(_enum_ordered(dumps, CATEGORY_ENUM)):
+        definition = dumps.structs.get(_struct_id(cat_ref)) or {}
+        enum_id = dumps.resolve_enum(definition.get(P_CATEGORY_SETTINGS, ""))
+        if enum_id is None:
             continue
-        settings_enum = dumps.resolve_enum(
-            cat_struct.get(P_CATEGORY_SETTINGS, ""))
-        if settings_enum is None:
-            continue
-
         rows = []
-        for ref in _enum_ordered(dumps, settings_enum):
-            s = dumps.structs.get(_struct_id(ref) or -1) or {}
+        refs = (enum_overrides or {}).get(enum_id, _enum_ordered(dumps, enum_id))
+        for ref in refs:
+            struct = dumps.structs.get(_struct_id(ref)) or {}
             try:
-                key = int(s.get(P_SETTING_KEY, -1))
+                setting_id = int(struct.get(P_SETTING_KEY, -1))
             except ValueError:
-                key = -1
+                setting_id = -1
             try:
-                wtype = int(s.get(P_WIDGET_TYPE, 0))
+                widget_type = int(struct.get(P_WIDGET_TYPE, 0))
             except ValueError:
-                wtype = 0
-            rows.append((key, wtype, s.get(P_LABEL) or ""))
+                widget_type = 0
+            rows.append((setting_id, widget_type, struct.get(P_LABEL) or ""))
+        categories[category] = rows
+        all_rows.extend((category, slot) for slot in range(len(rows)))
+    return categories, all_rows
 
-        CATEGORY_ROWS[cat_index] = rows
-        for local_sub in range(len(rows)):
-            GLOBAL_ROWS.append((cat_index, local_sub))
 
+def settings_enum_entries(dumps):
+    entries = [(key, _struct_id(ref))
+               for key, ref in sorted(dumps.enums[CHAT_SETTINGS_ENUM]["values"].items())]
+    definition = dumps.structs[DIALOGUE_DISPLAY_STRUCT]
+    if int(definition[P_SETTING_KEY]) != DIALOGUE_DISPLAY_SETTING or int(definition[P_WIDGET_TYPE]) != WIDGET_TOGGLE:
+        raise ValueError("Unexpected revision-243 dialogue display struct")
+    matches = [struct for _, struct in entries
+               if (dumps.structs.get(struct) or {}).get(P_SETTING_KEY) == str(DIALOGUE_DISPLAY_SETTING)]
+    if matches and matches != [DIALOGUE_DISPLAY_STRUCT]:
+        raise ValueError("Ambiguous dialogue display setting")
+    if not matches:
+        entries.append((max((key for key, _ in entries), default=-1) + 1, DIALOGUE_DISPLAY_STRUCT))
+    return entries
+
+
+browser_catalog = None
+BROWSER_CATEGORY_ROWS = {}
+BROWSER_GLOBAL_ROWS = []
+
+
+def send_settings_catalog():
+    # Browser bridge serializes the same content-data payload as TSPS.
+    return browser_catalog
+
+
+def build_index(dumps):
+    global browser_catalog, BROWSER_CATEGORY_ROWS, BROWSER_GLOBAL_ROWS
+    categories, all_rows = index_catalog(dumps)
+    CATEGORY_ROWS.clear()
+    CATEGORY_ROWS.update(categories)
+    GLOBAL_ROWS[:] = all_rows
+    entries = settings_enum_entries(dumps)
+    BROWSER_CATEGORY_ROWS, BROWSER_GLOBAL_ROWS = index_catalog(
+        dumps, {CHAT_SETTINGS_ENUM: [f"struct_{struct}" for _, struct in entries]})
+    browser_catalog = {"type": "content_data", "payload": {"gamemodeId": SETTINGS_CATALOG_SOURCE,
+        "datasets": [{"key": "enumOverrides", "rows": [{"enumId": CHAT_SETTINGS_ENUM,
+            "valueType": "J", "defaultValue": -1, "entries": entries}]}]}}
     return len(GLOBAL_ROWS)
+
+
+def catalog(session):
+    if getattr(session, "browser_client", False):
+        return BROWSER_CATEGORY_ROWS, BROWSER_GLOBAL_ROWS
+    return CATEGORY_ROWS, GLOBAL_ROWS
 
 
 def build_key_vars(dumps):
@@ -187,14 +228,15 @@ def resolve(session, sub):
     """(sub, session state) -> (key, widget_type, label) or None."""
     if sub < 0:
         return None
+    categories, all_rows = catalog(session)
     if getattr(session, "settings_searching", False):
-        if sub >= len(GLOBAL_ROWS):
+        if sub >= len(all_rows):
             return None
-        cat_index, local_sub = GLOBAL_ROWS[sub]
+        cat_index, local_sub = all_rows[sub]
     else:
         cat_index = getattr(session, "settings_category", 0)
         local_sub = sub
-    rows = CATEGORY_ROWS.get(cat_index)
+    rows = categories.get(cat_index)
     if not rows or local_sub >= len(rows):
         return None
     return rows[local_sub]
@@ -208,8 +250,9 @@ def open_all_settings(session, op, sub=-1, **_):
     if_open_main(session, IFACE)
     _note_open_modal(session, IFACE)
     if_set_events(session, components.settings_categories_clickzone, 0, 15, IfEvent.Op1)
-    if GLOBAL_ROWS:
-        if_set_events(session, components.settings_settings_clickzone, 0, len(GLOBAL_ROWS) - 1,
+    _, rows = catalog(session)
+    if rows:
+        if_set_events(session, components.settings_settings_clickzone, 0, len(rows) - 1,
                       IfEvent.Op1 | IfEvent.IfScriptTrigger)
     if_set_events(session, components.settings_dropdown_buttons, 0, ALL_SETTINGS_LAST_SLOT, IfEvent.Op1)
     session.settings_category = session.varps.get_varbit(varbits.settings_category)
@@ -334,7 +377,8 @@ class SettingsPlugin(PluginScript):
             key, wtype, label = entry
             select_setting(session, key)
             if session.settings_searching:
-                category, _ = GLOBAL_ROWS[sub]
+                _, rows = catalog(session)
+                category, _ = rows[sub]
                 session.settings_category = category
                 session.varps.set_varbit(varbits.settings_category, category)
             if wtype == WIDGET_DROPDOWN:

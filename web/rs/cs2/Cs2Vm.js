@@ -42,7 +42,13 @@ export class Cs2Vm {
     get varManager() { return this.context.varManager; }
     get paramTypeLoader() { return this.context.paramTypeLoader; }
     get structTypeLoader() { return this.context.structTypeLoader; }
-    get enumTypeLoader() { return this.context.enumTypeLoader; }
+    loadEnum(enumId) {
+        return this.context.getEnumOverride?.(enumId) ?? this.context.enumTypeLoader?.load(enumId);
+    }
+    runningScriptIds() {
+        return this.currentFrame ? [...this.callStack.map(frame => frame.script.id), this.currentFrame.script.id] : [];
+    }
+
     get canvasWidth() { return this.widgetManager.canvasWidth; }
     get canvasHeight() { return this.widgetManager.canvasHeight; }
     getClientClock() { return this.context.getClientClock?.() ?? 0; }
@@ -112,6 +118,7 @@ export class Cs2Vm {
         try {
             this.executeInternal(script, intArgs, objectArgs, longArgs, maxOpcount, loadScript);
         } finally {
+            this.currentFrame = this.callStack = undefined;
             this.widgetManager.ensureLayout();
         }
         for (const {widget, depth} of this.pendingResizeQueue) this.context.triggerWidgetResize?.(widget, depth);
@@ -133,8 +140,8 @@ export class Cs2Vm {
     }
 
     executeInternal(script, intArgs, objectArgs, longArgs, maxOpcount, loadScript) {
-        const callStack = [];
-        let current = frame(script, intArgs, objectArgs, longArgs);
+        const callStack = this.callStack = [];
+        let current = this.currentFrame = frame(script, intArgs, objectArgs, longArgs);
         for (let count = 0; count < maxOpcount; count++) {
             const {script: running, localInts, localObjects, localLongs} = current;
             const pc = current.pc++;
@@ -190,7 +197,7 @@ export class Cs2Vm {
                         this.stringStackSize -= callee.objArgCount;
                         this.longStackSize -= callee.longArgCount;
                         callStack.push(current);
-                        current = frame(callee, ints, this.stringStack.slice(this.stringStackSize, objectEnd),
+                        current = this.currentFrame = frame(callee, ints, this.stringStack.slice(this.stringStackSize, objectEnd),
                             this.longStack.slice(this.longStackSize, longEnd));
                         break;
                     }
@@ -201,7 +208,7 @@ export class Cs2Vm {
                         if (result?.stop) return;
                         if (result?.return) {
                             if (!callStack.length) return;
-                            current = callStack.pop();
+                            current = this.currentFrame = callStack.pop();
                         } else {
                             current.pc += result?.jump ?? 0;
                         }

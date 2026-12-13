@@ -103,6 +103,7 @@ export function updateMapStreaming(host, position, cameraX, cameraZ, inInstance,
 }
 
 export function prepareWorldFrame(host, gl, renderDistance) {
+    if (host.brightnessUniform) gl.uniform1f(host.brightnessUniform, host.osrsClient?.brightness ?? 0.8);
     if (host.colorBandingUniform) gl.uniform1f(host.colorBandingUniform, host.colorBanding ?? 255);
     gl.clearColor(0, 0, 0, 1);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);

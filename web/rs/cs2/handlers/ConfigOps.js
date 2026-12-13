@@ -58,7 +58,7 @@ export function registerConfigOps(handlers) {
         const enumId = ctx.intStack[--ctx.intStackSize];
         const outputType = ctx.intStack[--ctx.intStackSize];
         ctx.intStackSize--; // Input type.
-        const type = ctx.enumTypeLoader.load(enumId);
+        const type = ctx.loadEnum(enumId);
         const index = type?.keys?.indexOf(key) ?? -1;
         if (outputType === 115) ctx.pushString(type?.stringValues?.[index] ?? type?.defaultString ?? "null");
         else ctx.pushInt(type?.intValues?.[index] ?? type?.defaultInt ?? 0);
@@ -66,6 +66,6 @@ export function registerConfigOps(handlers) {
 
     handlers.set(Opcodes.ENUM_GETOUTPUTCOUNT, ctx => {
         const id = ctx.intStack[--ctx.intStackSize];
-        ctx.pushInt(ctx.enumTypeLoader.load(id)?.outputCount ?? 0);
+        ctx.pushInt(ctx.loadEnum(id)?.outputCount ?? 0);
     });
 }

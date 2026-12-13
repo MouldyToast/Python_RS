@@ -1,3 +1,4 @@
+import { DEVICE_OPTION_AFK_MINUTES } from "./settings/allSettingsClient.js";
 import { handleInboundSync } from "../network/serverConnection/handlers/inboundSync.js";
 import { getPerformancePolicy } from "./performance/PerformancePolicy.js";
 import { RenderDataWorkerPool } from "./worker/RenderDataWorkerPool.js";
@@ -248,6 +249,8 @@ renderer.openWorldMenu = (entries, click) => {
 renderer.inputManager = new InputManager(canvas, osrsClient, () => connection,
     () => !session.hidden && !welcomePending && walking, renderer.closeWorldMenu,
     () => renderer.scheduleInteractionFrame?.());
+renderer.inputManager.setIdleLogoutMinutes(osrsClient.deviceOptions.get(DEVICE_OPTION_AFK_MINUTES));
+osrsClient.bindFullscreen();
 
 osrsClient.sendChat = (...args) => sendChat(connection, ...args);
 osrsClient.closeModal = () => sendCloseModal(connection);
@@ -294,6 +297,7 @@ function handleGameMessage(message, remember) {
             break;
         case "login_ok":
             osrsClient.resetSession();
+            renderer.inputManager.resetIdleLogout();
             handleInboundSync(message, osrsClient.clientState);
             osrsClient.localPlayerName = message.username;
             osrsClient.stateMachine.transition(GameState.LOADING_GAME);

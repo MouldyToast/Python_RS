@@ -1,3 +1,4 @@
+import { afkLogoutMinutes } from "./settings/allSettingsClient.js";
 // Adapted from TSPS 50f1ef12f. See web/LICENSE-cache-model-reader.
 const OSRS_KEY_MAP = [
     -1, -1, -1, -1, -1, -1, -1, -1, 85, 80, 84, -1, 91, 84, -1, -1, // 0-15 (8=backspace->85, 9=tab->80, 10=enter->84, 13=enter->84)
@@ -103,9 +104,34 @@ export function discreteWheelNotches(event) {
 // World input comes from the scene canvas. The widget overlay owns pointer hits above it.
 export class InputManager {
     wheelNotchCounter = new WheelNotchCounter();
+    idleLogoutMs = 300_000;
+    lastInputTimeMs = performance.now();
+    idleLogoutAtMs = -1;
+
+    setIdleLogoutMinutes(minutes) {
+        this.idleLogoutMs = afkLogoutMinutes(minutes) * 60_000;
+    }
+
+    resetIdleLogout() {
+        this.lastInputTimeMs = performance.now();
+        this.idleLogoutAtMs = -1;
+    }
+
+    pollIdleLogout(now) {
+        if (!this.isWorldAvailable() || now - this.lastInputTimeMs < this.idleLogoutMs ||
+            this.idleLogoutAtMs >= this.lastInputTimeMs) return;
+        this.idleLogoutAtMs = now;
+        this.onIdleLogout?.();
+    }
 
     constructor(canvas, client, getSocket, isWorldAvailable, closeMenu, requestFrame) {
+        this.isWorldAvailable = isWorldAvailable;
+        this.onIdleLogout = () => client.requestLogout?.();
         const stage = canvas.parentElement ?? canvas;
+        const recordInput = () => { this.lastInputTimeMs = performance.now(); };
+        for (const event of ["pointerdown", "pointermove", "wheel"]) {
+            stage.addEventListener(event, recordInput, {passive: true, capture: true});
+        }
         // TSPS suppresses the native menu on its single canvas, which also receives
         // widget and title input. Python_RS layers those surfaces inside the viewport.
         const viewport = stage.closest?.(".game-viewport") ?? stage;
@@ -154,6 +180,7 @@ export class InputManager {
     keyDown(event) {
         if (event.isComposing || event.defaultPrevented ||
             (event.repeat && [16, 17, 18].includes(event.keyCode))) return [];
+        this.lastInputTimeMs = performance.now();
         const key = toOsrsKeyCode(event.keyCode);
         const char = !event.ctrlKey && !event.altKey && !event.metaKey && event.key.length === 1
             ? event.key.charCodeAt(0) : 0;

@@ -23,7 +23,8 @@ from websockets.datastructures import Headers
 from websockets.http11 import Response
 
 from api.combat.combat_commons.bas_anim_data import resolve_bas
-from api.config.refs import components
+from api.config.refs import components, interfaces
+from content.interfaces.settings_plugin import send_settings_catalog
 from api.instances.instance_region import in_instance_area
 from config import CURRENT_REVISION, RSPROX_HOME
 from content import worldmap
@@ -161,6 +162,9 @@ ASSETS = {
     "/rs/cs2/handlers/WidgetOps.js": ("rs/cs2/handlers/WidgetOps.js", "text/javascript; charset=utf-8"),
     "/rs/cs2/handlers/index.js": ("rs/cs2/handlers/index.js", "text/javascript; charset=utf-8"),
     "/rs/cs2/Script.js": ("rs/cs2/Script.js", "text/javascript; charset=utf-8"),
+    "/game/settings/allSettingsClient.js": ("game/settings/allSettingsClient.js", "text/javascript; charset=utf-8"),
+    "/ui/ScreenBrightness.js": ("ui/ScreenBrightness.js", "text/javascript; charset=utf-8"),
+    "/common/gamemode/GamemodeContentStore.js": ("common/gamemode/GamemodeContentStore.js", "text/javascript; charset=utf-8"),
     "/game/widgets/WidgetTransmitProcessor.js": ("game/widgets/WidgetTransmitProcessor.js", "text/javascript; charset=utf-8"),
     "/game/widgets/WidgetActionRouter.js": ("game/widgets/WidgetActionRouter.js", "text/javascript; charset=utf-8"),
     "/game/widgets/widgetActionHandlers.js": ("game/widgets/widgetActionHandlers.js", "text/javascript; charset=utf-8"),
@@ -734,6 +738,9 @@ async def relay_ticks(ws, native, session=None, game=None, selectors=None, previ
                     **({"worldViewId": world} if world else {}),
                 })
         elif opcode in _UI_PACKET_TYPES:
+            if opcode == ServerProt.IF_OPENSUB[0] and int.from_bytes(payload[:2], "big") == interfaces.all_settings:
+                if catalog := send_settings_catalog():
+                    server_packets.append(catalog)
             if widget_actions is not None:
                 widget_actions.record(_UI_PACKET_TYPES[opcode], payload)
             server_packets.append({
@@ -809,6 +816,9 @@ async def relay_ticks(ws, native, session=None, game=None, selectors=None, previ
             data = {"tick": tick}
             if base is not None:
                 data["buildBase"] = None if getattr(session, "worldentity_ride", None) is not None else base
+            if tick == 1 and session is not None:
+                if catalog := send_settings_catalog():
+                    server_packets.insert(0, catalog)
             if world_entity_rebuilds or world_entity_infos or world_entity_scenery or server_packets:
                 # TSPS sends the deck, its placement, then its locs before actor sync.
                 data["serverPackets"] = (
@@ -1174,6 +1184,7 @@ async def handle_browser(ws, upstream_port, modulus, game=None, selectors=None):
             await send(ws, "login_error", message="Could not bind the browser to the game session.")
             return
         if session is not None:
+            session.browser_client = True
             session.player_info_state.browser_chat_updates = {}
         initial_vars = scenery_vars(session.varps, selectors) if session is not None and selectors is not None else None
         position = (browser_player_position(session, monotonic(), game) if session is not None
@@ -1202,6 +1213,7 @@ async def handle_browser(ws, upstream_port, modulus, game=None, selectors=None):
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
         if session is not None:
+            session.browser_client = False
             session.player_info_state.browser_chat_updates = None
         if native is not None:
             await asyncio.gather(native.close(), return_exceptions=True)

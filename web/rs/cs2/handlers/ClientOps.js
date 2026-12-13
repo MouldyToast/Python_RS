@@ -229,11 +229,16 @@ export function registerClientOps(handlers) {
     });
     handlers.set(Opcodes.DEVICEOPTION_SET, ctx => {
         const [id, value] = ctx.takeInts(2);
-        (ctx.deviceOptions ??= new Map()).set(id, value);
+        ctx.context.setDeviceOption?.(id, value);
     });
     handlers.set(Opcodes.DEVICEOPTION_GET, ctx => {
         const id = ctx.popInt();
-        ctx.pushInt(ctx.deviceOptions?.get(id) ?? 0);
+        ctx.pushInt(ctx.context.getDeviceOption?.(id) ?? 0);
+    });
+    handlers.set(Opcodes.DEVICEOPTION_GETRANGE, ctx => {
+        ctx.popInt();
+        ctx.pushInt(0);
+        ctx.pushInt(100);
     });
     handlers.set(Opcodes.STAFFMODLEVEL, ctx => ctx.pushInt(0));
     handlers.set(Opcodes.MOBILE_KEYBOARDHIDE, ctx => ctx.context.hideMobileKeyboard?.());

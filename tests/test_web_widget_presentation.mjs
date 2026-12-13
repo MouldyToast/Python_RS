@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { WidgetsOverlay } from "../web/ui/devoverlay/WidgetsOverlay.js";
+import { WidgetManager } from "../web/widgets/WidgetManager.js";
 import { WidgetActionRouter } from "../web/game/widgets/WidgetActionRouter.js";
 
 test("the Captain's Log menu transmits its slot after its listener redraws the children", async () => {
@@ -76,4 +77,32 @@ test("the gameframe reveal waits for a draw and never exposes the welcome frame 
     runFrame();
     assert.equal(renderCanvas.pixels, 161);
     assert.equal(renderCanvas.hidden, false);
+});
+
+test("mounted All Settings reaches the production overlay and captures modal input", async t => {
+    const top = 161 << 16, target = top | 16, settings = 134 << 16;
+    const gameframe = {uid: top, groupId: 161, parentUid: -1, type: 0, widthMode: 1, heightMode: 1};
+    const mainModal = {uid: target, groupId: 161, parentUid: top, type: 0, rawWidth: 512, rawHeight: 334};
+    const panel = {uid: settings, groupId: 134, parentUid: -1, type: 0, widthMode: 1, heightMode: 1,
+        noClickThrough: true};
+    const row = {uid: settings | 1, groupId: 134, parentUid: settings, type: 3, filled: true,
+        rawWidth: 80, rawHeight: 20, color: 0x404040};
+    const groups = new Map([[161, {widgets: new Map([[top, gameframe], [target, mainModal]])}],
+        [134, {widgets: new Map([[settings, panel], [row.uid, row]])}]]);
+    const manager = new WidgetManager({loadWidgetGroup: async id => groups.get(id)});
+    manager.resize(1000, 640);
+    await manager.setRootInterface(161);
+    await manager.openSubInterface(target, 134, 0);
+    t.mock.method(globalThis, "setTimeout", () => 1);
+    globalThis.window = {devicePixelRatio: 1};
+    t.after(() => { delete globalThis.window; });
+    const canvas = {hidden: false, clientWidth: 1000, clientHeight: 640, dataset: {}, style: {}};
+    const rendered = [];
+    const overlay = new WidgetsOverlay(canvas, {}, {
+        begin() {}, clip() {}, drawQuad(...args) { rendered.push(args); },
+    }, {getFont() {}}, {}, {widgetManager: manager, clientState: {}});
+    overlay.draw();
+    assert.ok(overlay.hitRects.some(hit => hit.widget.uid === settings));
+    assert.match(canvas.style.clipPath, /^path\(/);
+    assert.ok(rendered.some(args => args[5] === row.color));
 });

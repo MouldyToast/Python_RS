@@ -24,6 +24,7 @@ in float texLayer;
 in float vertexLabel;
 in vec4 playerPlacement;
 in vec3 playerGrounding;
+uniform highp float u_brightness;
 uniform mat4 viewProjection;
 uniform vec3 offset;
 uniform int locGroundLayer;
@@ -146,14 +147,15 @@ void main() {
     }
     // Float scenery and actors retain their existing colour attributes.
     shade = layer < 0.0 && color.r < 0.0 ? hslToRgb(int(-1.0 - color.r)) : color;
+    if (layer < 0.0) shade = pow(max(shade, vec3(0.0)), vec3(u_brightness));
     hslScreen = vec2(-1.0, 1.0);
     uv = texCoord;
     if (isPacked) {
         bool textured = (b >> 31u) != 0u;
         layer = textured ? float((hsl >> 7) | int((c >> 5u & 1u) << 9u)) : -1.0;
         shade = textured ? vec3(float(hsl & 127) / 128.0) : hslToRgb(hsl);
+        if (!textured) shade = pow(max(shade, vec3(0.0)), vec3(u_brightness));
         if (!sceneryPacked) {
-            if (!textured) shade = pow(shade, vec3(0.8));
             hslScreen = vec2(float(hsl), 1.0) * gl_Position.w;
         }
         uv = 16.0 - vec2(((a >> 11u) & 63u) | ((c & 31u) << 6u), a & 2047u) / 64.0;
@@ -183,6 +185,7 @@ uniform highp sampler2DArray foliageTextures;
 uniform float foliageLayer;
 uniform int actorAlphaPass;
 uniform float u_colorBanding;
+uniform highp float u_brightness;
 out vec4 pixel;
 ${HSL_TO_RGB}
 
@@ -195,7 +198,7 @@ void main() {
         if (actorAlphaPass == 3 && opacity < 0.01) discard;
         vec3 rgb = shade;
         if (hslScreen.x >= 0.0) {
-            if (!smoothTerrain) rgb = pow(hslToRgb(int(hslScreen.x / hslScreen.y + 0.02)), vec3(0.8));
+            if (!smoothTerrain) rgb = pow(max(hslToRgb(int(hslScreen.x / hslScreen.y + 0.02)), vec3(0.0)), vec3(u_brightness));
         }
         pixel = vec4(round(rgb * banding) / banding, opacity);
     } else {
@@ -205,7 +208,8 @@ void main() {
             : textureGrad(textures, vec3(uv, layer), uvDx, uvDy);
         if (texel.a < (actorAlphaPass == 3 ? alphaCutOff : 0.5)) discard;
         vec3 paletteColor = round(shade * banding) / banding;
-        pixel = vec4(texel.rgb * paletteColor / texel.a, actorAlphaPass == 3 ? texel.a * opacity : opacity);
+        vec3 texelRgb = pow(max(texel.rgb / texel.a, vec3(0.0)), vec3(u_brightness));
+        pixel = vec4(texelRgb * paletteColor, actorAlphaPass == 3 ? texel.a * opacity : opacity);
     }
 }`;
 

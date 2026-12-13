@@ -9,7 +9,7 @@ import { renderWidgetTreeGL } from "../../widgets/gl/widgetsGl/renderWidgetTree.
 import { CHATBOX_GROUP_ID, CHATBOX_INPUT_UID, CHATBOX_PANE, PM_CHAT_PANE } from "../../widgets/gl/chatbox.js";
 import { drawWidgetMenu } from "../../widgets/gl/choose-option.js";
 import {
-    MOUSEOVER_COMPONENT, RESIZABLE_GAMEFRAME_GROUP_ID, SAILING_WIDGET_GROUPS, SIDE_MENU_UID, WELCOME_SCREEN_GROUP_ID,
+    MOUSEOVER_COMPONENT, SIDE_MENU_UID, WELCOME_SCREEN_GROUP_ID,
 } from "../../game/OsrsClient.js";
 
 import { WORLD_MAP_GROUP_ID, WORLD_MAP_TARGET_UID } from "../../game/worldMap/WorldMapController.js";
@@ -18,13 +18,14 @@ const MAP_CONTAINER = (161 << 16) | 95;
 const SIDE_PANELS = (161 << 16) | 75;
 const WIDGET_OVERLAY_ANCHORS = new Set([(548 << 16) | 80, (161 << 16) | 73, (164 << 16) | 70]);
 
-function sailingModalTargets(manager) {
-    return [...manager.interfaceParents].filter(([uid, {group}]) => {
-        if (!SAILING_WIDGET_GROUPS.has(group) || (uid >>> 16) !== RESIZABLE_GAMEFRAME_GROUP_ID ||
-            uid === WORLD_MAP_TARGET_UID) return false;
+const GAMEFRAME_DRAW_ROOTS = [SIDE_MENU_UID, MAP_CONTAINER, CHATBOX_PANE, PM_CHAT_PANE, WORLD_MAP_TARGET_UID];
+
+function mountedDrawTargets(manager) {
+    return [...manager.interfaceParents.keys()].filter(uid => {
+        if ((uid >>> 16) !== manager.rootInterface) return false;
         const target = manager.getWidgetByUid(uid);
-        return target && !manager.isDescendantOf(target, SIDE_MENU_UID);
-    }).map(([uid]) => uid);
+        return target && !GAMEFRAME_DRAW_ROOTS.some(root => manager.isDescendantOf(target, root));
+    });
 }
 
 export function planWidgetOverlayRedraw(overlays, previous, signatures, rects, clamp) {
@@ -153,8 +154,7 @@ export class WidgetsOverlay {
             this.renderer.begin(width, height, damage);
             this.drawWidgetOverlays(options.overlays, "below", options, damage);
             const widgetOverlayAnchorDrawn = this.widgetOverlayAnchor(options, damage);
-            for (const uid of [SIDE_MENU_UID, MAP_CONTAINER, CHATBOX_PANE, PM_CHAT_PANE, WORLD_MAP_TARGET_UID,
-                ...sailingModalTargets(manager),
+            for (const uid of [...GAMEFRAME_DRAW_ROOTS, ...mountedDrawTargets(manager),
                 this.client.widgetPointer ? MOUSEOVER_COMPONENT : undefined]) {
                 if (uid === undefined) continue;
                 const widget = manager.getWidgetByUid(uid);
@@ -283,17 +283,18 @@ export class WidgetsOverlay {
             draw(CHATBOX_PANE);
             draw(PM_CHAT_PANE);
             draw(WORLD_MAP_TARGET_UID);
-            for (const target of sailingModalTargets(manager)) draw(target);
+            const modalRectStart = hitRects.length;
+            for (const target of mountedDrawTargets(manager)) draw(target);
             for (const [index, {widget, x0, y0, x1, y1}] of hitRects.entries()) {
                 const capturesSide = index < sideRectCount && (widget.noClickThrough || widget.onOp || widget.onClick);
                 const capturesChat = widget.groupId === CHATBOX_GROUP_ID &&
                     (widget.noClickThrough || widget.isScrollBar || widget.uid === CHATBOX_INPUT_UID);
                 const capturesMap = index >= sideRectCount && index < mapRectCount && (widget.noClickThrough || widget.onOp || widget.onClick);
-                const capturesSailing = SAILING_WIDGET_GROUPS.has(widget.groupId) &&
+                const capturesModal = index >= modalRectStart &&
                     (widget.noClickThrough || widget.onOp || widget.onClick || widget.actions?.some(Boolean));
                 const capturesWorldMap = widget.groupId === WORLD_MAP_GROUP_ID &&
                     (widget.noClickThrough || widget.onOp || widget.onClick);
-                if (capturesSide || capturesMap || capturesChat || capturesWorldMap || capturesSailing) {
+                if (capturesSide || capturesMap || capturesChat || capturesWorldMap || capturesModal) {
                     paths.push(`M${x0} ${y0}h${x1 - x0}v${y1 - y0}h${x0 - x1}z`);
                 }
             }

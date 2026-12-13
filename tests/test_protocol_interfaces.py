@@ -135,6 +135,23 @@ class InterfacePackets(unittest.IsolatedAsyncioTestCase):
         await click(116, 32)
         self.assertTrue(ui.has_event(134, 24, 3, IfEvent.Op1))
 
+    def test_browser_settings_catalog_adds_dialogue_row_without_shifting_native_rows(self):
+        from api.parsers.dumps_loader import DumpsLoader
+        from content.interfaces.settings_plugin import build_index, catalog, send_settings_catalog
+
+        dumps = DumpsLoader(Path(__file__).resolve().parents[1] / "data/osrs-dumps").load()
+        self.assertEqual(build_index(dumps), 541)
+        self.assertEqual(len(catalog(self.session)[1]), 541)
+        browser = SimpleNamespace(browser_client=True)
+        categories, all_rows = catalog(browser)
+        self.assertEqual(len(all_rows), 542)
+        self.assertEqual(categories[2][-1], (303, 0, "Show dialogue in the chatbox"))
+        payload = send_settings_catalog()["payload"]
+        self.assertEqual(payload["gamemodeId"], "settings:catalog")
+        row = payload["datasets"][0]["rows"][0]
+        self.assertEqual(row["enumId"], 1561)
+        self.assertEqual(row["entries"][-1], (62, 4452))
+
     def test_cargo_withdraw_uses_the_clicked_slot_and_updates_the_other_inventory(self):
         cargo = Inv(INV_CARGOHOLD, 240)
         cargo[0], cargo[1] = (995, 8), (995, 17)

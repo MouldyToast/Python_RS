@@ -21,7 +21,7 @@ export function registerVarOps(handlers) {
     handlers.set(Opcodes.ARRAY_LENGTH, ctx => ctx.pushInt(ctx.popString()?.length ?? 0));
     handlers.set(Opcodes.ENUM_GETINPUTS, ctx => {
         const [, enumId] = ctx.takeInts(2);
-        ctx.pushString(Array.from(ctx.enumTypeLoader?.load(enumId)?.keys ?? []));
+        ctx.pushString(Array.from(ctx.loadEnum(enumId)?.keys ?? []));
     });
     handlers.set(Opcodes.ARRAY_SORT, ctx => {
         const secondary = ctx.popString();
