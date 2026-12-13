@@ -93,5 +93,30 @@ Final verification with the configured 2796 reference hashes and Chrome for
 Testing 151.0.7922.34 ran 300 tests in 184 seconds with zero failures, errors
 or skips. Live coverage included first login, combat logout delay, returning
 Play and Escape, mobile bypass, inventory actions and scenery transitions.
-Startup still reports existing inventory-size and equipment-symbol mismatches
-and two consumables without inventory operations.
+That run exposed the inventory, equipment and consumable definitions
+corrected below.
+
+## Revision 243 startup definition fixes
+
+TSPS main `71d83f660199e1159454e4405ad0af3d6d1f9e1b` was the code
+reference. Runtime records were verified against OpenRS2 cache 2796.
+
+- TSPS `OsrsClient` passes the inventory type loader to CS2. `ClientOps.INV_SIZE`
+  uses the live container capacity when present and otherwise reads
+  `InvType.size`. The packed records for 518–523, 539 and 540 all decode
+  opcode 2 as size three. TSPS `GrandExchange.plugin.js` calls
+  `refreshCollectionBox` from `openCollectionBox` and passes two payout
+  positions to script 788. Python_RS now creates the three-slot containers
+  through `get_inv` and uses the two payout positions for individual collect
+  actions. Character slot rows still enforce bounds. Exchange-owned
+  storage round-trips all three slots and accepts older two-slot records.
+- TSPS `EquipmentStats.plugin.js` calls `update` after opening group 84.
+  `render` writes attack speeds to children 52 and 53. The packed IF3
+  widgets and `component.sym` confirm both targets. Script 7067 receives
+  the tooltip layer at child 51. Child 54 belongs to the next-page control.
+- TSPS `Food.plugin.js` handles item actions for configured food.
+  `Cooking.plugin.js` uses the recipe that maps raw mystery meat (24782)
+  to cooked mystery meat (24785). The Golem quest handles black mushroom
+  (4620) as a quest item. The packed raw meat and mushroom records have
+  no consume action. Removed both invalid food entries and retained the
+  cooked item's existing Eat action and five-point heal.

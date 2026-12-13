@@ -46,7 +46,7 @@ import os
 
 from api.config import refs
 from engine.events.event_bus import PluginScript
-from engine.game.inv import (Inv, INV_BANK, get_inv, inv_send, inv_add,
+from engine.game.inv import (INV_BANK, get_inv, inv_send, inv_add,
                               inv_remove, inv_count, inv_has, _get_inv)
 from api.player_output.output import _send, _flush_varps, _synth_sound
 from api.player_output.ui_api import (if_open_main_side_pair,
@@ -61,7 +61,7 @@ from net.protocol import register_interface_handler
 from content.grand_exchange.ge_defs import (
     GE_CLERKS, OP_EXCHANGE, OP_HISTORY,
     IFACE_GE_OFFERS, IFACE_GE_SIDE, IFACE_GE_COLLECT, IFACE_GE_HISTORY,
-    COLLECTION_INVS, COLLECTION_INV_SIZE, GE_SLOTS, OBJ_COINS,
+    COLLECTION_INVS, COLLECTION_PAYOUT_SLOTS, GE_SLOTS, OBJ_COINS,
     STATUS_EMPTY, STATUS_BUY_ACTIVE, STATUS_SELL_ACTIVE,
     TYPE_BUY, TYPE_SELL,
     COLLECT_SLOT_ITEMS, COLLECT_SLOT_COINS,
@@ -113,13 +113,7 @@ def _send_offer(session, offer):
 # ── collection inv helpers ────────────────────────────────────────
 
 def _get_collection_inv(session, slot):
-    """Get or create the 2-slot collection inv for a GE slot."""
-    inv_id = COLLECTION_INVS[slot]
-    inv = session.invs.get(inv_id)
-    if inv is None:
-        inv = Inv(inv_id, COLLECTION_INV_SIZE, stack="always", scope="temp")
-        session.invs[inv_id] = inv
-    return inv
+    return get_inv(session, COLLECTION_INVS[slot])
 
 
 def _send_all_collection_invs(session):
@@ -455,7 +449,7 @@ def _on_collect_slot(session, op=1, sub=-1, **_):
         return
 
     collect_idx = sub - 2  # sub 2 → idx 0, sub 3 → idx 1
-    if collect_idx < 0 or collect_idx >= COLLECTION_INV_SIZE:
+    if collect_idx < 0 or collect_idx >= COLLECTION_PAYOUT_SLOTS:
         return
 
     username = session.username.lower()
@@ -1492,7 +1486,7 @@ def _on_collect_box_slot(session, slot, sub=-1, op=1, **_):
     Sub 3 = items (collect index 0), sub 4 = coins (collect index 1).
     """
     collect_idx = sub - 3
-    if collect_idx < 0 or collect_idx >= COLLECTION_INV_SIZE:
+    if collect_idx < 0 or collect_idx >= COLLECTION_PAYOUT_SLOTS:
         return
 
     username = session.username.lower()

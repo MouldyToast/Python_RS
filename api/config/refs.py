@@ -258,9 +258,9 @@ class components:
     equipment_prayer                                   = Comp(  84,   39, "equipment:prayer")
     equipment_typemultiplier                           = Comp(  84,   41, "equipment:typemultiplier")
     equipment_slayermultiplier                         = Comp(  84,   42, "equipment:slayermultiplier")
-    equipment_tooltip                                  = Comp(  84,   52, "equipment:tooltip")
-    equipment_attackspeedbase                          = Comp(  84,   53, "equipment:attackspeedbase")
-    equipment_attackspeedactual                        = Comp(  84,   54, "equipment:attackspeedactual")
+    equipment_tooltip                                  = Comp(  84,   51, "equipment:tooltip")
+    equipment_attackspeedbase                          = Comp(  84,   52, "equipment:attackspeedbase")
+    equipment_attackspeedactual                        = Comp(  84,   53, "equipment:attackspeedactual")
 
     # --- equipment_side (85) ---
     # An empty layer in equipment_side.if3 — every child is created by
