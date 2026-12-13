@@ -20,8 +20,8 @@ from net.crypto import (
     xtea_decrypt, get_modulus_hex,
 )
 from net.packet_framing import PacketReader, PacketWriter
-from net.rebuild_r243 import encode_rebuild_login_v2
-from net.protocol_defs_r243 import ClientProt, ServerProt
+from net.rebuild import rebuild_login
+from net.protocol_defs_r243 import ClientProt
 from net.player_info import PlayerInfoState
 from api.cache.xtea_loader import XteaKeyStore
 from api.cache.cache_store import CacheStore, container_size
@@ -1057,12 +1057,12 @@ class GameServer:
     async def _send_rebuild_login(self, session: PlayerSession, x: int, y: int,
                                   level: int = 0):
         """
-        Send REBUILD_LOGIN via REBUILD_NORMAL_V2.
+        Send REBUILD_LOGIN via REBUILD_NORMAL_V3.
         Contains GPI init block + world area + zone coords. `level`
         defaults to 0 so existing call sites are unchanged (shim rule);
         the persistence path passes the restored plane.
         """
-        payload = encode_rebuild_login_v2(
+        prot, payload = rebuild_login(
             player_index=session.player_index,
             coord_x=x,
             coord_z=y,
@@ -1071,7 +1071,7 @@ class GameServer:
             registry=self.player_registry,
         )
         packet = session.packet_writer.send_raw(
-            ServerProt.REBUILD_NORMAL_V2, payload, context="REBUILD_LOGIN"
+            prot, payload, context="REBUILD_LOGIN"
         )
         session.writer.write(packet)
         await session.writer.drain()

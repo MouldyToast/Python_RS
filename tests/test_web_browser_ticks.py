@@ -15,8 +15,8 @@ from api.player_output.output import (
 from engine.game.npc_type_decoder import NpcTypeData, decode_npc
 from engine.routefinder.collision_map import CollisionFlagMap
 from net.browser_server import browser_player_position, relay_ticks
-from net.rebuild_r243 import encode_rebuild_normal_v2, encode_rebuild_region_v2
-from net.native_client_r243 import npc_build_base
+from net.rebuild_r243 import encode_rebuild_normal_v3, encode_rebuild_region_v2
+from net.rebuild import npc_build_base
 from net.packet_framing import JagBuf
 from net.huffman import HuffmanCodec
 from net.player_info import PlayerInfoState
@@ -254,15 +254,15 @@ assert.ok(Math.abs(shot.currentY - (3220.5 * 128 + 128)) < .01, 'the shot follow
             xtea_provider=lambda region: (1, 2, 3, -1))
         socket = SimpleNamespace(send=AsyncMock())
         native = SimpleNamespace(
-            npc_build_base=npc_build_base(encode_rebuild_normal_v2(3222, 3218)),
+            npc_build_base=npc_build_base(encode_rebuild_normal_v3(3222, 3218)),
             receive=AsyncMock(side_effect=[
                 (root, bytes([0, 0, 2])), (origin, bytes([54, 50])), (info, bytes([0])),
                 (root, bytes([0, 5, 1])), (origin, bytes([0, 0])),
-                (ServerProt.REBUILD_NORMAL_V2[0], encode_rebuild_normal_v2(0, 0)),
+                (ServerProt.REBUILD_NORMAL_V3[0], encode_rebuild_normal_v3(0, 0)),
                 (info, bytes([0])), (end, b""),
                 (root, bytes([0, 0, 3])), (ServerProt.REBUILD_REGION_V2[0], instance),
                 (origin, bytes([49, 51])), (info, bytes([0])),
-                (ServerProt.REBUILD_NORMAL_V2[0], encode_rebuild_normal_v2(3222, 3218)), (end, b""),
+                (ServerProt.REBUILD_NORMAL_V3[0], encode_rebuild_normal_v3(3222, 3218)), (end, b""),
                 (ServerProt.LOGOUT[0], b""),
             ]))
         await relay_ticks(socket, native)
@@ -510,7 +510,8 @@ for (const [i, stream] of streams.entries()) {
         from api.npc.npc_info import encode_npc_info_we_add
         from content.skills.sailing.sailing_defs import RAFT_TYPE
         from net.zone_codecs import full_header, build_loc_add_change
-        from net.worldentity_info import encode_rebuild_worldentity_v4, encode_worldentity_info
+        from net.rebuild_r243 import encode_rebuild_worldentity_v2
+        from net.worldentity_info import encode_worldentity_info
 
         raft = RAFT_TYPE
         slot = raft.hp_npc_index
@@ -529,7 +530,7 @@ for (const [i, stream] of streams.entries()) {
             return dict(index=view, type_id=raft.we_type_id, size_x=1, size_z=1,
                         priority=1, fine_x=40000, fine_z=30000, level=0, angle=128)
 
-        deck = encode_rebuild_worldentity_v4(
+        deck = encode_rebuild_worldentity_v2(
             *raft.subscene_base, *raft.subscene_size,
             zone_lookup=lambda x, z, plane: (*raft.template_zone, plane, 0))
         base_x, base_z = raft.subscene_base
@@ -540,7 +541,7 @@ for (const [i, stream] of streams.entries()) {
             loc_prot, loc_payload = build_loc_add_change(59550 + view, base_x + 3, base_z + 4, 10, 1)
             events.extend([(ServerProt.SET_ACTIVE_WORLD_V2[0], bytes([0,view,1])),
                            (ServerProt.SET_NPC_UPDATE_ORIGIN[0], bytes(2)),
-                           (ServerProt.REBUILD_WORLDENTITY_V4[0], deck),
+                           (ServerProt.REBUILD_WORLDENTITY_V2[0], deck),
                            (info, encode_npc_info_we_add(slot, raft.hp_npc_id, *raft.hp_npc_pos[:2])),
                            (deck_packet[0], deck_zone),
                            (loc_prot[0], loc_payload)])

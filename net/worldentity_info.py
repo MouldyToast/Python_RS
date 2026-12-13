@@ -7,8 +7,7 @@ and when the player boards, the world entity sub-scene is where they
 stand.
 
 Ported from rsprot osrs-239 WorldEntityInfo + WorldEntityAvatar +
-encodeAngledCoordFine. REBUILD_WORLDENTITY_V4 ported from
-RebuildWorldEntityV4Encoder.
+encodeAngledCoordFine. Deck rebuilds are encoded in net/rebuild_r243.py.
 
 Install: net/worldentity_info.py
 """
@@ -126,52 +125,6 @@ def tracked_world_views(payload, previous):
 
 
 # ═══════════════════════════════════════════════════════════════════
-# REBUILD_WORLDENTITY_V4 encoder
-# ═══════════════════════════════════════════════════════════════════
-
-def encode_rebuild_worldentity_v4(base_x, base_z, size_x, size_z,
-                                  zone_lookup=None):
-    """REBUILD_WORLDENTITY_V4 — build a boat's map sub-scene.
-
-    base_x/base_z: tile coords of the sub-scene origin.
-    size_x/size_z: sub-scene size in zones.
-    zone_lookup: callback(zx, zz, level) -> (src_zx, src_zz, src_level, rot)
-                 or None. If None, all zones are empty (water).
-    """
-    base_zx = base_x >> 3
-    base_zz = base_z >> 3
-    zones = []
-    mapsquares = set()
-    for level in range(4):
-        for zx in range(size_x):
-            for zz in range(size_z):
-                ref = zone_lookup(base_zx + zx, base_zz + zz, level) if zone_lookup else None
-                zones.append(ref)
-                if ref is not None:
-                    src_zx, src_zz, _sl, _rot = ref
-                    mapsquares.add(((src_zx >> 3) << 8) | (src_zz >> 3))
-
-    buf = JagBuf(capacity=16 + ((27 * len(zones) + 7) >> 3))
-    buf.p2(base_x)
-    buf.p2(base_z)
-    buf.p2(len(mapsquares))
-    buf.init_bit_access()
-    for ref in zones:
-        if ref is None:
-            buf.p_bits(1, 0)
-            continue
-        src_zx, src_zz, src_level, rot = ref
-        packed = (((rot & 0x3) << 1) |
-                  ((src_zz & 0x7FF) << 3) |
-                  ((src_zx & 0x3FF) << 14) |
-                  ((src_level & 0x3) << 24))
-        buf.p_bits(1, 1)
-        buf.p_bits(26, packed)
-    buf.finish_bit_access()
-    return buf.to_bytes()
-
-
-# ═══════════════════════════════════════════════════════════════════
 # Per-observer tracker
 # ═══════════════════════════════════════════════════════════════════
 
@@ -266,7 +219,7 @@ def make_zone_lookup(boat_type, region=None):
     at the requested level.
 
     For multi-zone boats (sloop): maps instance zone offsets to
-    template zone offsets.  encode_rebuild_worldentity_v4 calls
+    template zone offsets.  encode_rebuild_worldentity_v2 calls
     lookup(inst_base_zx + dx, inst_base_zz + dz, level) — the
     region parameter lets us compute the delta and map it to the
     correct source zone.

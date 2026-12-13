@@ -550,10 +550,8 @@ def _prepare_shipyard_entity(session, boat_type):
         next_we_index as _next_we_index,
         alloc_boat_instance as _alloc_boat_instance,
     )
-    from net.worldentity_info import (
-        encode_rebuild_worldentity_v4, encode_worldentity_info,
-        make_zone_lookup,
-    )
+    from net.rebuild import world_entity_payload
+    from net.worldentity_info import encode_worldentity_info, make_zone_lookup
     from api.npc.npc_info import encode_npc_info_we_add
 
     region = _alloc_boat_instance(boat_type)
@@ -597,7 +595,7 @@ def _prepare_shipyard_entity(session, boat_type):
         [], adds, bzx, bzz)
 
     # REBUILD_WORLDENTITY payload
-    we_rebuild = encode_rebuild_worldentity_v4(
+    we_rebuild = world_entity_payload(
         region.base_x, region.base_z,
         sz_x, sz_z,
         zone_lookup=make_zone_lookup(boat_type, region),

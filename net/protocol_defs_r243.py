@@ -88,9 +88,9 @@ class ServerProt:
     SET_NPC_UPDATE_ORIGIN = ServerPacket(75, 2)
     SET_ACTIVE_WORLD_V2 = ServerPacket(116, 3)
     WORLDENTITY_INFO_V7 = ServerPacket(144, VAR_SHORT)
-    REBUILD_NORMAL_V2 = ServerPacket(25, VAR_SHORT)
+    REBUILD_NORMAL_V3 = ServerPacket(25, VAR_SHORT)
     REBUILD_REGION_V2 = ServerPacket(99, VAR_SHORT)
-    REBUILD_WORLDENTITY_V4 = ServerPacket(20, VAR_SHORT)
+    REBUILD_WORLDENTITY_V2 = ServerPacket(20, VAR_SHORT)
     VARP_SMALL = ServerPacket(83, 3)
     VARP_LARGE = ServerPacket(90, 6)
     VARP_LONG = ServerPacket(111, 10)
@@ -316,7 +316,7 @@ if __name__ == "__main__":
     from net.packet_framing import PacketWriter
     from net.rebuild_r243 import build_gpi_init_block, encode_rebuild_login_v2
 
-    assert ServerProt.REBUILD_NORMAL_V2 == (25, VAR_SHORT)
+    assert ServerProt.REBUILD_NORMAL_V3 == (25, VAR_SHORT)
     assert ServerProt.NPC_INFO_SMALL_V6 == (147, VAR_SHORT)
     assert ServerProt.WORLDENTITY_INFO_V7 == (144, VAR_SHORT)
     assert ClientProt.MOVE_GAMECLICK == (47, VAR_BYTE)

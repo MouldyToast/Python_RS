@@ -303,7 +303,7 @@ def telejump(session, x, z, level=None):
 
     Mirrors rsmod PathingEntityCommon.telejump(): updates coords,
     cancels pathing + combat target, and sets the GPI teleport block.
-    The tick loop's existing edge check fires REBUILD_NORMAL_V2 when
+    The tick loop's existing edge check fires REBUILD_NORMAL_V3 when
     the destination leaves the build area — no rebuild logic here.
 
     Args:

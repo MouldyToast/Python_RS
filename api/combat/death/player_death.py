@@ -104,7 +104,7 @@ def finish_death(server, session, st):
           f"MIDI_JINGLE(death_jingle_2={JINGLE_DEATH_2})")
     _msg(session, "Oh dear, you are dead!")
     # telejump(respawn) — GPI teleport block + route/target/combat-target
-    # reset; the tick loop's edge check fires REBUILD_NORMAL_V2 automatically.
+    # reset; the tick loop's edge check fires REBUILD_NORMAL_V3 automatically.
     telejump(session, DEATH_RESPAWN_X, DEATH_RESPAWN_Z, session.spawn_level)
     # resetAnim — SEQUENCE ext-info with seq -1 clears the death pose
     session.player_info_state.set_sequence(-1)

@@ -140,7 +140,7 @@ class PlayerPostTickProcess:
                 root_level = session.cur_level
             root_rebuild = getattr(session, "pending_root_rebuild", None)
             if root_rebuild is not None:
-                # Mid-sail REBUILD_NORMAL_V2 (sailing SL4) — queued
+                # Mid-sail REBUILD_NORMAL_V3 (sailing SL4) — queued
                 # by integrate_boats when the boat crossed the edge
                 # threshold this tick; consumed exactly once and
                 # encoded by build_tick_packets in the capture slot.

@@ -151,7 +151,7 @@ def build_deck_loc_packets(region, boat_type, sails_up=False,
     (build_tick_packets step 5d2).
 
     Zone headers are relative to the ENTITY world's build-area SW
-    corner, which the client sets to REBUILD_WORLDENTITY_V4's
+    corner, which the client sets to REBUILD_WORLDENTITY_V2's
     baseX/baseZ = region.base — with NO -6 zone shift (rsprox
     SessionTracker: world.rebuild(CoordGrid(0, baseX, baseZ)); the
     capture's "template coords" for deck locs are that tool's
@@ -356,10 +356,8 @@ def prepare_worldentity_embark(session, region, boat_type, dock,
     pose (fresh board). SL5: the login-aboard restore passes the
     saved live pose.
     """
-    from net.worldentity_info import (
-        encode_rebuild_worldentity_v4, encode_worldentity_info,
-        make_zone_lookup,
-    )
+    from net.rebuild import world_entity_payload
+    from net.worldentity_info import encode_worldentity_info, make_zone_lookup
     from api.npc.npc_info import encode_npc_info_we_add
     we_index = session.worldentity_ride[0]
     if pose is None:
@@ -386,7 +384,7 @@ def prepare_worldentity_embark(session, region, boat_type, dock,
         [], adds, bzx, bzz)
 
     # REBUILD_WORLDENTITY payload (template zone into instance)
-    we_rebuild = encode_rebuild_worldentity_v4(
+    we_rebuild = world_entity_payload(
         region.base_x, region.base_z,
         sz_x, sz_z,
         zone_lookup=make_zone_lookup(boat_type, region),

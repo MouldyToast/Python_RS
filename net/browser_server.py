@@ -31,7 +31,8 @@ from engine.game.inv import INV_INVENTORY
 from engine.game.zone_updates import zone_key
 from net.worldentity_info import tracked_world_views
 from net.player_info import PlayerInfoState
-from net.native_client_r243 import LoginRejected, NativeClientR243, npc_build_base
+from net.native_client_r243 import LoginRejected, NativeClientR243
+from net.rebuild import npc_build_base
 from net.protocol_defs_r243 import ServerProt
 from net.session_codecs import decode_active_world
 
@@ -681,7 +682,7 @@ async def relay_ticks(ws, native, session=None, game=None, selectors=None, previ
                 "type": _UI_PACKET_TYPES[opcode],
                 "bytes": base64.b64encode(payload).decode("ascii"),
             })
-        elif world == 0 and opcode in (ServerProt.REBUILD_NORMAL_V2[0], ServerProt.REBUILD_REGION_V2[0]):
+        elif world == 0 and opcode in (ServerProt.REBUILD_NORMAL_V3[0], ServerProt.REBUILD_REGION_V2[0]):
             instanced = opcode == ServerProt.REBUILD_REGION_V2[0]
             base = npc_build_base(payload, instanced=instanced)
             server_packets.append({
@@ -706,7 +707,7 @@ async def relay_ticks(ws, native, session=None, game=None, selectors=None, previ
                 "bytes": base64.b64encode(payload).decode("ascii"),
                 "buildBase": base,
             })
-        elif world and opcode == ServerProt.REBUILD_WORLDENTITY_V4[0]:
+        elif world and opcode == ServerProt.REBUILD_WORLDENTITY_V2[0]:
             config_id, size_x, size_z = views[world]
             deck_bases[world] = struct.unpack_from(">HH", payload)
             world_entity_rebuilds.append({

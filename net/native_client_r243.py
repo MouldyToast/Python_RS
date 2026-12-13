@@ -11,21 +11,7 @@ from net.packet_framing import JagBuf, PacketWriter, PROTOCOL_CAPACITY, VAR_BYTE
 from net.messages import MoveGameClick
 from net.protocol import encode_game_click
 from net.protocol_defs_r243 import ClientProt, ServerProt
-
-
-LOGIN_GPI_SIZE = (30 + (PROTOCOL_CAPACITY - 2) * 18 + 7) // 8
-
-
-def npc_build_base(payload, *, instanced=False):
-    """Southwest tile of the revision-243 rebuild, in its active world."""
-    if instanced:
-        x_hi, x_lo, z_hi, z_lo = payload[1:5]
-        zone_z = z_hi << 8 | z_lo
-    else:
-        x_hi, x_lo, z_lo, z_hi = payload[-4:]
-        zone_z = z_hi << 8 | ((z_lo - 128) & 255)
-    zone_x = x_hi << 8 | ((x_lo - 128) & 255)
-    return (zone_x - 6) << 3, (zone_z - 6) << 3
+from net.rebuild import decode_login
 
 
 def _xtea_encrypt(data: bytes, key: list[int]) -> bytes:
@@ -130,11 +116,8 @@ class NativeClientR243:
     async def initial_position(self):
         """Consume the first post-login packet and read its absolute GPI position."""
         opcode, payload = await self.receive()
-        if opcode != ServerProt.REBUILD_NORMAL_V2[0] or len(payload) != LOGIN_GPI_SIZE + 6:
-            raise ConnectionError("Expected REBUILD_NORMAL_V2 after login")
-        self.npc_build_base = npc_build_base(payload)
-        packed = int.from_bytes(payload[:4], "big") >> 2
-        return (packed >> 14) & 0x3FFF, packed & 0x3FFF, packed >> 28
+        position, self.npc_build_base = decode_login(opcode, payload)
+        return position
 
     async def client_cheat(self, command):
         payload = JagBuf()

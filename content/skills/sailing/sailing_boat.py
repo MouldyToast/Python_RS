@@ -12,7 +12,7 @@ Server-side per-tick integration of the ridden boat's pose
     login initial tick — follows the moving boat with zero changes)
   - the sparse pose-mirror varbits (sailing_boat_spawned_angle/
     finex/finez)
-  - the mid-sail root rebuild (SL4): REBUILD_NORMAL_V2 recentred on
+  - the mid-sail root rebuild (SL4): REBUILD_NORMAL_V3 recentred on
     the live boat zone when it drifts REBUILD_ZONE_DELTA (4) zones
     from the last centre — with the nothing-resets discipline:
     NpcInfoState, the WE tracker and zone tracking all survive

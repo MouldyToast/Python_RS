@@ -19,7 +19,7 @@ Implements the full boarding sequence captured from live OSRS. The server:
   9. On the NEXT tick: sets boat stats, plays sail-down anims, fades back
 
 Rendering is the world-entity path ONLY: WORLDENTITY_INFO_V7 (add, root
-context) + REBUILD_WORLDENTITY_V4 (entity context), with deck locs sent
+context) + REBUILD_WORLDENTITY_V2 (entity context), with deck locs sent
 in the entity-context section of the embark tick. REBUILD_REGION_V2 is
 deliberately NOT sent — the build area processor skips players with
 session.worldentity_ride set, keeping the root build area at the dock

@@ -72,7 +72,7 @@ class SessionPackets(unittest.TestCase):
         self.assertEqual(self.sent[0], ROOT)
         self.assertEqual(self.sent[-7:], [
             DECK, (ServerProt.SET_NPC_UPDATE_ORIGIN[0], bytes(2)),
-            (ServerProt.REBUILD_WORLDENTITY_V4[0], b"rebuild"),
+            (ServerProt.REBUILD_WORLDENTITY_V2[0], b"rebuild"),
             (ServerProt.NPC_INFO_LARGE_V6[0], b"npc"), (ZONE[0][0], ZONE[1]), ROOT, END,
         ])
         self.assertIsNone(self.state._we_pending)

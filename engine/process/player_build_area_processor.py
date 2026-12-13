@@ -1,10 +1,7 @@
 """Rebuild the player build area during post-tick protocol preparation."""
 import logging
 
-from net.rebuild_r243 import (
-    encode_rebuild_normal_v2, encode_rebuild_region_v2,
-)
-from net.protocol_defs_r243 import ServerProt
+from net.rebuild import rebuild_normal, rebuild_region
 from api.instances.instance_region import in_instance_area, get_region_manager
 
 logger = logging.getLogger("rsprox.buildarea")
@@ -24,7 +21,7 @@ class PlayerBuildAreaProcessor:
         # coords, but the client's ROOT build area must stay anchored at
         # the entity's root-world position (the dock). The capture
         # (login.txt Tick 12) sends NO rebuild at boarding — the raft
-        # renders through REBUILD_WORLDENTITY_V4 alone. Rebuilding here
+        # renders through REBUILD_WORLDENTITY_V2 alone. Rebuilding here
         # is what produced the second boat in the void.
         if getattr(session, "worldentity_ride", None) is not None:
             return
@@ -38,21 +35,13 @@ class PlayerBuildAreaProcessor:
             if instanced:
                 # Dynamic map — client copies static zones per the
                 # manager's zone-copy map (REBUILD_REGION_V2).
-                payload = encode_rebuild_region_v2(
-                    session.cur_x, session.cur_z, mgr.zone_copy_at,
-                    xtea_provider=self._xtea_provider,
-                )
-                packet = session.packet_writer.send_raw(
-                    ServerProt.REBUILD_REGION_V2, payload,
-                    context="REBUILD_REGION_DYNAMIC"
-                )
+                rebuild = rebuild_region(session.cur_x, session.cur_z, mgr.zone_copy_at,
+                                         xtea_provider=self._xtea_provider)
+                context = "REBUILD_REGION_DYNAMIC"
             else:
-                payload = encode_rebuild_normal_v2(
-                    session.cur_x, session.cur_z,
-                )
-                packet = session.packet_writer.send_raw(
-                    ServerProt.REBUILD_NORMAL_V2, payload, context="REBUILD_REGION"
-                )
+                rebuild = rebuild_normal(session.cur_x, session.cur_z)
+                context = "REBUILD_REGION"
+            packet = session.packet_writer.send_raw(*rebuild, context=context)
             session.writer.write(packet)
             session.build_center_x = session.cur_x
             session.build_center_z = session.cur_z

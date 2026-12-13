@@ -3,6 +3,21 @@
 from net.packet_framing import JagBuf, PROTOCOL_CAPACITY
 
 
+LOGIN_GPI_SIZE = (30 + (PROTOCOL_CAPACITY - 2) * 18 + 7) // 8
+
+
+def npc_build_base(payload, *, instanced=False):
+    """Southwest tile of the revision-243 rebuild, in its active world."""
+    if instanced:
+        x_hi, x_lo, z_hi, z_lo = payload[1:5]
+        zone_z = z_hi << 8 | z_lo
+    else:
+        x_hi, x_lo, z_lo, z_hi = payload[-4:]
+        zone_z = z_hi << 8 | ((z_lo - 128) & 255)
+    zone_x = x_hi << 8 | ((x_lo - 128) & 255)
+    return (zone_x - 6) << 3, (zone_z - 6) << 3
+
+
 def build_gpi_init_block(player_index, coord_x, coord_z, level=0,
                          registry=None):
     """Build GPI init block. If registry is provided, write real
@@ -27,10 +42,10 @@ def encode_rebuild_login_v2(player_index, coord_x, coord_z, level=0,
     """Build the GPI initialization block followed by the static rebuild."""
     gpi = build_gpi_init_block(player_index, coord_x, coord_z, level,
                                registry=registry)
-    return gpi + encode_rebuild_normal_v2(coord_x, coord_z, world_area)
+    return gpi + encode_rebuild_normal_v3(coord_x, coord_z, world_area)
 
 
-def encode_rebuild_normal_v2(coord_x, coord_z, world_area=0):
+def encode_rebuild_normal_v3(coord_x, coord_z, world_area=0):
     """Encode the six-byte static rebuild payload."""
     zone_x = coord_x >> 3
     zone_z = coord_z >> 3
@@ -112,4 +127,46 @@ def encode_rebuild_region_v2(coord_x, coord_z, zone_lookup,
         for k in keys:
             buf.p4(k)
 
+    return buf.to_bytes()
+
+
+def encode_rebuild_worldentity_v2(base_x, base_z, size_x, size_z,
+                                  zone_lookup=None):
+    """REBUILD_WORLDENTITY_V2 — build a boat's map sub-scene.
+
+    base_x/base_z: tile coords of the sub-scene origin.
+    size_x/size_z: sub-scene size in zones.
+    zone_lookup: callback(zx, zz, level) -> (src_zx, src_zz, src_level, rot)
+                 or None. If None, all zones are empty (water).
+    """
+    base_zx = base_x >> 3
+    base_zz = base_z >> 3
+    zones = []
+    mapsquares = set()
+    for level in range(4):
+        for zx in range(size_x):
+            for zz in range(size_z):
+                ref = zone_lookup(base_zx + zx, base_zz + zz, level) if zone_lookup else None
+                zones.append(ref)
+                if ref is not None:
+                    src_zx, src_zz, _sl, _rot = ref
+                    mapsquares.add(((src_zx >> 3) << 8) | (src_zz >> 3))
+
+    buf = JagBuf(capacity=16 + ((27 * len(zones) + 7) >> 3))
+    buf.p2(base_x)
+    buf.p2(base_z)
+    buf.p2(len(mapsquares))
+    buf.init_bit_access()
+    for ref in zones:
+        if ref is None:
+            buf.p_bits(1, 0)
+            continue
+        src_zx, src_zz, src_level, rot = ref
+        packed = (((rot & 0x3) << 1) |
+                  ((src_zz & 0x7FF) << 3) |
+                  ((src_zx & 0x3FF) << 14) |
+                  ((src_level & 0x3) << 24))
+        buf.p_bits(1, 1)
+        buf.p_bits(26, packed)
+    buf.finish_bit_access()
     return buf.to_bytes()

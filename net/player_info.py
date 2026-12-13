@@ -29,7 +29,7 @@ from net.protocol_defs_r243 import ServerProt
 from net.session_codecs import root_world, server_tick_end, set_active_world
 from net.packet_framing import JagBuf, PROTOCOL_CAPACITY, WAS_STATIONARY, IS_STATIONARY
 from api.npc.npc_info import EMPTY_NPC_INFO
-from net.rebuild_r243 import encode_rebuild_normal_v2
+from net.rebuild import rebuild_normal, rebuild_world_entity
 
 logger = logging.getLogger("rsprox.gameserver")
 
@@ -1166,7 +1166,7 @@ def build_tick_packets(writer, player_info_state, coord_x, coord_z, level=0,
     SET_NPC_UPDATE_ORIGIN, before PLAYER_INFO — the capture order on
     every riding tick — maintaining ISAAC order.
     root_rebuild: optional (tile_x, tile_z) — mid-sail root
-    recentre (sailing SL4). Encodes REBUILD_NORMAL_V2 in the
+    recentre (sailing SL4). Encodes REBUILD_NORMAL_V3 in the
     capture slot: after this tick's root SET_ACTIVE_WORLD,
     before SET_NPC_UPDATE_ORIGIN. The live cycle writes the tick end
     after its zone output."""
@@ -1180,7 +1180,7 @@ def build_tick_packets(writer, player_info_state, coord_x, coord_z, level=0,
     root_packet = root_world(level)
     packets.extend(writer.send_raw(*root_packet, context=f"{tick_context}:SET_ACTIVE_WORLD"))
 
-    # 1b. REBUILD_NORMAL_V2 (sailing SL4) — mid-sail root recentre.
+    # 1b. REBUILD_NORMAL_V3 (sailing SL4) — mid-sail root recentre.
     #     Capture slot (loading capture ticks 54/75): after this
     #     tick's root SET_ACTIVE_WORLD, before SET_NPC_UPDATE_ORIGIN.
     #     6-byte footer, no GPI block. The ORIGIN below already
@@ -1189,8 +1189,7 @@ def build_tick_packets(writer, player_info_state, coord_x, coord_z, level=0,
     #     passes that as build_center_x/z.
     if root_rebuild is not None:
         packets.extend(writer.send_raw(
-            ServerProt.REBUILD_NORMAL_V2,
-            encode_rebuild_normal_v2(*root_rebuild),
+            *rebuild_normal(*root_rebuild),
             context=f"{tick_context}:REBUILD_NORMAL_MIDSAIL"))
 
     # 2. WORLDENTITY_INFO — if a world entity was added this tick (boarding).
@@ -1240,7 +1239,7 @@ def build_tick_packets(writer, player_info_state, coord_x, coord_z, level=0,
     # 5. WORLD ENTITY SECTION — context switch, rebuild, entity NPC_INFO.
     #    Capture (login.txt Tick 12) shows this comes after root NPC_INFO:
     #      SET_ACTIVE_WORLD(entity, 1) + SET_NPC_UPDATE_ORIGIN(00,00)
-    #      REBUILD_WORLDENTITY_V4
+    #      REBUILD_WORLDENTITY_V2
     #      NPC_INFO_LARGE (world entity — boat HP NPC)
     if we_pending is not None:
         (we_info_payload, we_rebuild_payload, we_index,
@@ -1264,8 +1263,7 @@ def build_tick_packets(writer, player_info_state, coord_x, coord_z, level=0,
                             context=f"{tick_context}:NPC_ORIGIN_ENTITY"))
 
             # 5c. REBUILD_WORLDENTITY — zone data (NOW in entity context)
-            packets.extend(writer.send_raw(ServerProt.REBUILD_WORLDENTITY_V4,
-                            we_rebuild_payload,
+            packets.extend(writer.send_raw(*rebuild_world_entity(we_rebuild_payload),
                             context=f"{tick_context}:REBUILD_WORLDENTITY"))
 
             # 5d. NPC_INFO_LARGE — the boat HP NPC add (or empty if the
@@ -1296,7 +1294,7 @@ def build_tick_packets(writer, player_info_state, coord_x, coord_z, level=0,
     #     select_boats() this tick. Capture shape (Second_player
     #     Tick 235 / found Tick 373): each new boat gets the
     #     embark-shaped section — SAW(entity,1) → ORIGIN(00,00) →
-    #     REBUILD_WORLDENTITY_V4 → entity NPC_INFO_LARGE → deck zone
+    #     REBUILD_WORLDENTITY_V2 → entity NPC_INFO_LARGE → deck zone
     #     packets — at the tick-group tail; choreography blocks
     #     chain after WITHOUT intermediate root switches; ONE
     #     trailing SAW(root) closes the slot (handover fact 5).
@@ -1315,7 +1313,7 @@ def build_tick_packets(writer, player_info_state, coord_x, coord_z, level=0,
                 ServerProt.SET_NPC_UPDATE_ORIGIN, bytes([0x00, 0x00]),
                 context=f"{tick_context}:NPC_ORIGIN_OBS"))
             packets.extend(writer.send_raw(
-                ServerProt.REBUILD_WORLDENTITY_V4, sec_rebuild,
+                *rebuild_world_entity(sec_rebuild),
                 context=f"{tick_context}:REBUILD_WORLDENTITY_OBS"))
             ni_obs = (sec_npc if sec_npc is not None
                       else EMPTY_NPC_INFO)

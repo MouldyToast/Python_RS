@@ -19,7 +19,7 @@ from playwright.sync_api import sync_playwright
 
 from api.player_output.interfaces import build_if_open_sub, build_if_open_top
 from net.browser_server import CacheScenes, serve_browser
-from net.rebuild_r243 import encode_rebuild_normal_v2, encode_rebuild_region_v2
+from net.rebuild_r243 import encode_rebuild_normal_v3, encode_rebuild_region_v2
 
 
 @contextmanager
@@ -415,7 +415,7 @@ def capture_cold_instance(browser, port, output, requests, smooth_terrain):
     assert not square_reads, f"Ordinary squares requested during cold instance entry: {square_reads}"
 
     home = {"x": 3212, "z": 3204, "level": 0}
-    normal = encode_rebuild_normal_v2(3212, 3204)
+    normal = encode_rebuild_normal_v3(3212, 3204)
     sockets[0].send(json.dumps(dict(type="tick", tick=2, position=home,
                                     serverPackets=[packet("rebuild_normal", normal)])))
     page.wait_for_function("""() => {
@@ -512,7 +512,7 @@ def capture(cache, output, chromium, smooth_terrain=False):
                                     ("rotated", 1, [3210,3203]), ("returned", None, [3212,3202])]:
             if name != "ordinary":
                 if rotation is None:
-                    kind, data = "rebuild_normal", encode_rebuild_normal_v2(3212,3204)
+                    kind, data = "rebuild_normal", encode_rebuild_normal_v3(3212,3204)
                 else:
                     def lookup(x,y,level):
                         return (401,400,0,rotation) if (x,y,level) == (401,400,0) else None
@@ -573,7 +573,7 @@ def capture(cache, output, chromium, smooth_terrain=False):
         for stage in ("entry", "replacement", "reentry"):
             if stage == "reentry":
                 normal = {"type": "rebuild_normal", "bytes": base64.b64encode(
-                    encode_rebuild_normal_v2(3212, 3204)).decode()}
+                    encode_rebuild_normal_v3(3212, 3204)).decode()}
                 page.evaluate("p => client.applyServerPacket(p, performance.now(), 0)", normal)
                 page.wait_for_function("() => !client.renderer.instanceActive && fixtureSquareDrawnAt(3212,3204)")
             page.evaluate("""async p => {
@@ -606,7 +606,7 @@ def capture(cache, output, chromium, smooth_terrain=False):
             client.renderer.updateNpcs(new Map(visible.map(n => [n.id,n])),now);
             window.npcSpawn = visible[0].spawn;
         }""")
-        normal = encode_rebuild_normal_v2(3212,3204)
+        normal = encode_rebuild_normal_v3(3212,3204)
         for stage, rebuild in [("instance", None), ("replacement", packet),
                                ("exit", {"type":"rebuild_normal","bytes":base64.b64encode(normal).decode()}),
                                ("reentry", packet)]:
