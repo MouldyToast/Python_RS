@@ -112,7 +112,6 @@ class NpcInfoState:
                 buf.p_bits(1, 0)
             if ext:
                 ext_queue.append((npc, face_index))
-        self.high_res = kept
 
         # --- low resolution adds ----------------------------------------
         for npc in adds:
@@ -128,7 +127,7 @@ class NpcInfoState:
                 (npc.cur_z - player_z) & delta_mask,
                 npc.last_direction, npc.teleport_jump is not False, ext, delta_bits,
             )
-            self.high_res.append(npc.index)
+            kept.append(npc.index)
             if ext:
                 ext_queue.append((npc, face_index))
 
@@ -139,6 +138,7 @@ class NpcInfoState:
         # --- extended info byte blocks ----------------------------------
         for npc, face_index in ext_queue:
             self._p_extended_v6(buf, npc, face_index)
+        self.high_res = kept
         self.combat_targets = combat_targets
         prot = ServerProt.NPC_INFO_LARGE_V6 if large else ServerProt.NPC_INFO_SMALL_V6
         return buf.to_bytes(), prot

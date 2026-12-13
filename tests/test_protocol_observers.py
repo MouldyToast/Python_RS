@@ -51,3 +51,15 @@ class ObserverTests(unittest.TestCase):
         self.assertEqual(tick(), [bytes.fromhex(prefix) + block for prefix in
                                   ("c0217fec", "00c07fec", "00c07fec")])
         self.assertEqual(tick(), [bytes.fromhex("00217fec")] * 3)
+
+    def test_npc_failed_add_can_retry(self):
+        npc = Npc(42, 2790, None, 3200, 3200, 0, cur_x=3200, cur_z=3200)
+        observer = NpcInfoState()
+        npc.hitsplats = [(1, 32768, 0)]
+        with self.assertRaises(ValueError):
+            observer.encode_tick(3200, 3200, 0, snapshot(npc))
+        self.assertEqual(observer.high_res, [])
+        npc.hitsplats = [(1, 20, 0)]
+        updates = snapshot(npc)
+        self.assertEqual(observer.encode_tick(3200, 3200, 0, updates),
+                         NpcInfoState().encode_tick(3200, 3200, 0, updates))
