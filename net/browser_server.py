@@ -689,7 +689,7 @@ async def relay_ticks(ws, native, session=None, game=None, selectors=None, previ
                 "type": "rebuild_region" if instanced else "rebuild_normal",
                 "bytes": base64.b64encode(payload).decode("ascii"),
             })
-        elif opcode == ServerProt.PLAYER_INFO[0]:
+        elif opcode == ServerProt.PLAYER_INFO_V2[0]:
             player_info_tick += 1
             chat_updates = None if session is None else session.player_info_state.browser_chat_updates
             if chat_updates is not None:

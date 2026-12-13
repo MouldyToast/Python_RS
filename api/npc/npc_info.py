@@ -3,6 +3,7 @@
 import logging
 
 from net.packet_framing import JagBuf
+from net.actor_codecs import write_npc_hitmarks, write_npc_headbar
 from net.protocol_defs_r243 import ServerProt
 from engine.game.npc_world import MOVE_WALK
 
@@ -186,12 +187,9 @@ class NpcInfoState:
             buf.p2_alt3(npc.anim_id & 0xFFFF)
             buf.p1(npc.anim_delay & 0xFF)
         if hits:
-            buf.p1(len(npc.hitsplats) & 0xFF)
-            _write_hits(buf, npc.hitsplats)
+            write_npc_hitmarks(buf, npc.hitsplats)
         if headbar:
-            buf.p1(1)
-            _write_static_headbar(buf, npc.headbar)
-            buf.p1(npc.headbar[1] & 0xFF)
+            write_npc_headbar(buf, npc.headbar)
 
 
 def _write_add(buf, index, type_id, dx, dz, direction, jump, extended, delta_bits):
@@ -226,20 +224,6 @@ def _write_extended_flags(buf, flag, short_flag, medium_flag, int_flag):
         buf.p1((flag >> 16) & 0xFF)
     if flag & int_flag:
         buf.p1((flag >> 24) & 0xFF)
-
-
-def _write_hits(buf, hits):
-    for hit_type, value, delay in hits:
-        buf.p_smart_1or2(hit_type)
-        buf.p_smart_1or2(value)
-        buf.p_smart_1or2(delay)
-        buf.p_smart_1or2(4)  # maximum concurrent hitmarks
-
-
-def _write_static_headbar(buf, headbar):
-    buf.p_smart_1or2(headbar[0])
-    buf.p_smart_1or2(0)  # static bar
-    buf.p_smart_1or2(0)  # show immediately
 
 
 def _write_facing(buf, face_index):

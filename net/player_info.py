@@ -26,6 +26,7 @@ import math as _math
 from time import monotonic
 
 from net.protocol_defs_r243 import ServerProt
+from net.actor_codecs import player_hitmarks, player_headbar
 from net.session_codecs import root_world, server_tick_end, set_active_world
 from net.packet_framing import JagBuf, PROTOCOL_CAPACITY, WAS_STATIONARY, IS_STATIONARY
 from api.npc.npc_info import EMPTY_NPC_INFO
@@ -473,16 +474,6 @@ class PlayerInfoState:
 
     # ----- Pre-computed extended info (built once per tick) -----
 
-    def _enc_hitmarks(self):
-        b = JagBuf(capacity=64)
-        b.p1_alt3(len(self.pending_hitsplats) & 0xFF)
-        for h_type, h_value, h_delay in self.pending_hitsplats:
-            b.p_smart_1or2(h_type)
-            b.p_smart_1or2(h_value)
-            b.p_smart_1or2(h_delay)
-            b.p_smart_1or2(4)
-        return b.to_bytes()
-
     @staticmethod
     def _enc_face(face_target):
         b = JagBuf(capacity=8)
@@ -529,16 +520,6 @@ class PlayerInfoState:
         if 13 <= colour <= 20:
             length = colour - 12
             buf.pdata(bytes(pattern or ())[:length].ljust(length, b"\x00"))
-        return buf.to_bytes()
-
-    def _enc_headbar(self):
-        bar_type, fill = self.pending_headbar
-        buf = JagBuf(capacity=8)
-        buf.p1_alt3(1)
-        buf.p_smart_1or2(bar_type)
-        buf.p_smart_1or2(0)
-        buf.p_smart_1or2(0)
-        buf.p1(fill & 0xFF)
         return buf.to_bytes()
 
     def _enc_sequence(self):
@@ -595,9 +576,9 @@ class PlayerInfoState:
 
         # --- One-shot blocks (this tick only) ---
         if self.pending_hitsplats:
-            tick[self._EXT_HITMARKS] = self._enc_hitmarks()
+            tick[self._EXT_HITMARKS] = player_hitmarks(self.pending_hitsplats)
         if self.pending_headbar is not None:
-            tick[self._EXT_HEADBARS] = self._enc_headbar()
+            tick[self._EXT_HEADBARS] = player_headbar(self.pending_headbar)
         if self.pending_seq is not None:
             tick[self._EXT_SEQUENCE] = self._enc_sequence()
         if self.pending_temp_move_speed >= 0:
@@ -986,9 +967,9 @@ class PlayerInfoState:
         if self.pending_move_speed >= 0:
             blocks[self._EXT_MOVE_SPEED] = self._enc_move_speed(self.pending_move_speed)
         if self.pending_headbar is not None:
-            blocks[self._EXT_HEADBARS] = self._enc_headbar()
+            blocks[self._EXT_HEADBARS] = player_headbar(self.pending_headbar)
         if self.pending_hitsplats:
-            blocks[self._EXT_HITMARKS] = self._enc_hitmarks()
+            blocks[self._EXT_HITMARKS] = player_hitmarks(self.pending_hitsplats)
         if self.pending_temp_move_speed >= 0:
             blocks[self._EXT_TEMP_SPEED] = self._enc_temp_speed()
         if self.pending_exact_move is not None:
@@ -1225,7 +1206,7 @@ def build_tick_packets(writer, player_info_state, coord_x, coord_z, level=0,
 
     # 3. PLAYER_INFO
     pi_payload = player_info_state.encode_tick()
-    packets.extend(writer.send_raw(ServerProt.PLAYER_INFO, pi_payload,
+    packets.extend(writer.send_raw(ServerProt.PLAYER_INFO_V2, pi_payload,
                                     context=f"{tick_context}:PLAYER_INFO"))
 
     # 4. NPC_INFO (small or large V5, payload from npc_info.py)

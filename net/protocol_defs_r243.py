@@ -82,7 +82,7 @@ class ServerProt:
     OBJ_COUNT_SPECIFIC = ServerPacket(106, 14)
     OBJ_CUSTOMISE_SPECIFIC_V1 = ServerPacket(108, 20)
     OBJ_CUSTOMISE_SPECIFIC_V2 = ServerPacket(149, VAR_SHORT)
-    PLAYER_INFO = ServerPacket(32, VAR_SHORT)
+    PLAYER_INFO_V2 = ServerPacket(32, VAR_SHORT)
     NPC_INFO_SMALL_V6 = ServerPacket(147, VAR_SHORT)
     NPC_INFO_LARGE_V6 = ServerPacket(145, VAR_SHORT)
     SET_NPC_UPDATE_ORIGIN = ServerPacket(75, 2)
