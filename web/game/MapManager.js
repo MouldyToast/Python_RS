@@ -213,11 +213,8 @@ export class MapManager {
 
     cancelObsoleteSceneBuilds(required) {
         this.backgroundQueue = undefined;
-        const key = this.preloadKey;
-        if (required && key && !required.has(key) && this.gridMapIdSet.has(key) &&
-            this.loadingMapIds.get(key)?.revision === this.getLocRevision(key)) {
-            required.add(key);
-        } else {
+        if (!required?.has(this.preloadKey) ||
+            this.loadingMapIds.get(this.preloadKey)?.revision !== this.getLocRevision(this.preloadKey)) {
             this.preloadKey = undefined;
         }
         for (const [key, job] of this.loadingMapIds) {
@@ -332,7 +329,7 @@ export class MapManager {
                 if (key === this.preloadKey) return;
                 try {
                     const source = (await this.download([{mx, mz}])).get(key);
-                    if (!source || this.disposed || !this.visibleTargetKeys.has(key)) return;
+                    if (!source || this.disposed || !this.gridMapIdSet.has(key)) return;
                     const mesh = this.terrain.get(key);
                     if (!mesh || !this.canReuseMap(key, source, mesh)) await this.installMap(key, source);
                     this.onDraw();
@@ -346,7 +343,7 @@ export class MapManager {
     }
 
     get preparingWindow() {
-        return this.preparingForeground || this.visibleLoads > 0 || this.backgroundLoading;
+        return !!this.pendingWindow || this.loadingMapIds.size > 0 || this.visibleLoads > 0 || this.backgroundLoading;
     }
 
     // TSPS MapManager.update allows one offscreen map alongside visible work.
@@ -379,51 +376,45 @@ export class MapManager {
         }
     }
 
-    async prepareWindows() {
-        if (this.preparingForeground) return;
-        this.preparingForeground = true;
+    async prepareWindow(target) {
+        const { mx, mz, key, foreground, visible, optional, background } = target;
+        const current = () => !this.disposed && !this.signal.aborted && this.pendingWindow === target;
+        if (!current()) return;
         try {
-            while (this.pendingWindow && !this.disposed && !this.signal.aborted) {
-                const { mx, mz, key, request, foreground, visible, optional, background } = this.pendingWindow;
-                this.pendingWindow = undefined;
-                const current = () => !this.disposed && !this.signal.aborted && request === this.gridRevision;
+            const incoming = await this.download(foreground, true);
+            if (!current()) return;
+            if (this.hasTerrain(mx, mz) && !incoming.has(key)) {
+                throw new Error(`The player's map square ${key} is unavailable.`);
+            }
+            this.targetMapKeys = new Set(incoming.keys());
+            const borders = await this.buildWindow(incoming, visible, optional, current);
+            if (!current()) return;
+            this.initialWindow.resolve(this.isSceneReady());
+
+            for (const key of borders) {
+                if (!current()) return;
+                if (this.pendingLocReloads.has(key)) continue;
                 try {
-                    const incoming = await this.download(foreground, true);
-                    if (!current()) continue;
-                    if (this.hasTerrain(mx, mz) && !incoming.has(key)) {
-                        throw new Error(`The player's map square ${key} is unavailable.`);
-                    }
-                    this.targetMapKeys = new Set(incoming.keys());
-                    const borders = await this.buildWindow(incoming, visible, optional, current);
-                    if (!current()) continue;
-                    this.initialWindow.resolve(this.isSceneReady());
-
-                    for (const key of borders) {
-                        if (!current()) break;
-                        if (this.pendingLocReloads.has(key)) continue;
-                        try {
-                            await this.installMap(key, incoming.get(key), true);
-                            if (current()) this.onDraw();
-                        } catch (error) {
-                            if (current()) console.warn("Map border refresh failed", error);
-                        }
-                    }
-
-                    if (current()) {
-                        this.backgroundQueue = background;
-                        void this.preloadOffscreen();
-                    }
+                    await this.installMap(key, incoming.get(key), true);
+                    if (current()) this.onDraw();
                 } catch (error) {
-                    if (current()) {
-                        this.trimSquareCache(this.squares);
-                        this.windowKey = undefined;
-                        this.initialWindow.resolve(false);
-                        console.warn("Could not load neighboring map squares", error);
-                    }
+                    if (current()) console.warn("Map border refresh failed", error);
                 }
             }
+
+            if (current()) {
+                this.backgroundQueue = background;
+                void this.preloadOffscreen();
+            }
+        } catch (error) {
+            if (current()) {
+                this.trimSquareCache(this.squares);
+                this.windowKey = undefined;
+                this.initialWindow.resolve(false);
+                console.warn("Could not load neighboring map squares", error);
+            }
         } finally {
-            this.preparingForeground = false;
+            if (this.pendingWindow === target) this.pendingWindow = undefined;
         }
     }
 
@@ -482,6 +473,7 @@ export class MapManager {
             Math.max(Math.abs(x - this.viewX), Math.abs(z - this.viewZ)) > MapManager.VIEW_JUMP_TILES;
         this.viewX = x;
         this.viewZ = z;
+        if (gridChanged) this.gridRevision++;
         if (gridChanged || refresh) {
             const expanded = padding * MapManager.SCENE_EXPANDED_STEP_TILES;
             const minX = anchored ? Math.floor((baseX - expanded) / 64) : mx - radius;
@@ -543,11 +535,12 @@ export class MapManager {
         this.foregroundKey = foregroundKey;
         this.visibleTargetKeys = visibleTargetKeys;
         this.windowKey = key;
-        this.pendingWindow = { mx, mz, key, foreground, visible, optional, background, request: ++this.gridRevision };
-        // Keep a preload that just came into view. The revision still guards
-        // publication of the group, while each retained square can finish.
-        this.cancelObsoleteSceneBuilds(refresh ? undefined : new Set(visibleTargetKeys));
-        void this.prepareWindows();
+        this.pendingWindow = { mx, mz, key, foreground, visible, optional, background };
+        // TSPS keeps in-flight squares in the target grid when visibility changes.
+        // Only the latest near group can publish, even within the same grid revision.
+        if (gridChanged || refresh) this.cancelObsoleteSceneBuilds(refresh ? undefined : this.gridMapIdSet);
+        else this.backgroundQueue = undefined;
+        void this.prepareWindow(this.pendingWindow);
     }
 
     async reloadLocGeometry(key, request, getVersion, install) {

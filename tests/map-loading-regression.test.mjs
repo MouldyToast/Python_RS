@@ -118,12 +118,13 @@ test("a failed required neighbor keeps a resident player square from satisfying 
 
 test("moving inside the start square updates the near group while login is pending", async () => {
     const blocked = [];
+    const release = Promise.withResolvers();
     const mapManager = new MapManager({ square: [50, 50] }, {
         signal: new AbortController().signal, parallelism: 2,
         async readSquare(mx, mz, required, signal) {
             if (mx === 49) {
                 blocked.push(signal);
-                await new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason)));
+                await release.promise;
             }
             return {square: [mx, mz]};
         },
@@ -132,10 +133,61 @@ test("moving inside the start square updates the near group while login is pendi
     });
     mapManager.update({x: 3208, z: 3208});
     const previous = [...blocked];
+    const revision = mapManager.gridRevision;
     mapManager.update({x: 3256, z: 3208});
-    assert.ok(previous.length && previous.every(signal => signal.aborted));
-    assert.equal(await mapManager.initialWindowReady, true);
-    mapManager.dispose();
+    try {
+        assert.ok(previous.length && previous.every(signal => !signal.aborted));
+        assert.equal(mapManager.gridRevision, revision);
+        assert.equal(await mapManager.initialWindowReady, true);
+    } finally {
+        release.resolve();
+        mapManager.dispose();
+    }
+});
+
+test("a draw-distance change republishes the current near group on the same streaming grid", async () => {
+    const installStarted = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    let eastInstalls = 0;
+    const map = new MapManager(undefined, {
+        clientState: {baseX: 3176, baseY: 3176},
+        signal: new AbortController().signal, parallelism: 2,
+        hasTerrain: (x, z) => z === 50 && (x === 50 || x === 51),
+        async readSquare(x, z) { return {square: [x, z]}; },
+        async installSquare(key, source, current, signal) {
+            if (key === "51,50") {
+                eastInstalls++;
+                installStarted.resolve(signal);
+                await release.promise;
+            }
+            if (current()) map.setMesh(key, {bytes: 0});
+        },
+        releaseMesh() {}, onDraw() {},
+    });
+    const update = distance => map.update({x: 3233, z: 3232}, false, 3233, 3232, distance);
+    try {
+        update(24);
+        const signal = await installStarted.promise;
+        const revision = map.gridRevision;
+        assert.equal(map.isSceneReady(), false);
+        update(20);
+        assert.equal(map.gridRevision, revision);
+        assert.equal(signal.aborted, false);
+        assert.equal(await map.initialWindowReady, true);
+        assert.deepEqual([...map.activeSquares.keys()], ["50,50"]);
+        release.resolve();
+        while (map.preparingWindow) await new Promise(resolve => setImmediate(resolve));
+        assert.ok(map.terrain.has("51,50"));
+        assert.equal(map.activeSquares.has("51,50"), false);
+        update(24);
+        while (map.preparingWindow) await new Promise(resolve => setImmediate(resolve));
+        assert.equal(map.gridRevision, revision);
+        assert.ok(map.activeSquares.has("51,50"));
+        assert.equal(eastInstalls, 1);
+    } finally {
+        release.resolve();
+        map.dispose();
+    }
 });
 
 test("map worker errors retry and obsolete windows cancel deferred work", async t => {
