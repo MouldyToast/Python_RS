@@ -20,6 +20,7 @@ test("the gameframe reveal waits for a draw and never exposes the welcome frame 
         root: welcome,
         rootInterface: 378,
         interfaceParents: new Map(),
+        preciseDirtyWidgets: new Set(),
         ensureLayout() {},
         getAllGroupRoots: () => [],
         getStaticChildrenByParentUid: () => [],
