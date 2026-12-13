@@ -16,7 +16,7 @@ Companion: net/player_registry.py (rsprot
 GlobalLowResolutionPositionRepository + PlayerInfoRepository port) —
 the shared low-res position state PlayerInfoState.encode_tick() reads.
 
-Source: protocol/osrs-239/ in https://github.com/blurite/rsprot
+Source: protocol/osrs-243/ in https://github.com/blurite/rsprot
 Licence: MIT (RSProt)
 """
 
@@ -26,9 +26,9 @@ import math as _math
 from time import monotonic
 
 from net.protocol_defs_r243 import ServerProt
-from net.actor_codecs import player_hitmarks, player_headbar
+from net.player_resolution import PlayerFrame, movement
 from net.session_codecs import root_world, server_tick_end, set_active_world
-from net.packet_framing import JagBuf, PROTOCOL_CAPACITY, WAS_STATIONARY, IS_STATIONARY
+from net.packet_framing import PROTOCOL_CAPACITY
 from net.npc_codecs import EMPTY_NPC_INFO
 from net.rebuild import rebuild_normal, rebuild_world_entity
 
@@ -77,7 +77,6 @@ class PlayerInfoState:
         self.colors = self.DEFAULT_COLORS
         self.combat_level = 3
         self.needs_appearance = True   # send on first tick
-        self._extended_info_indices = []
         self.pending_walk_dir = -1     # -1 = no movement, 0-7 = walk direction
         self.pending_run_dir = -1      # -1 = no movement, 0-15 = run direction
         self.pending_move_speed = -1   # -1 = no change, 1 = walk, 2 = run
@@ -149,9 +148,9 @@ class PlayerInfoState:
         # Track which observed players have had their appearance sent.
         # index → True means we've successfully sent their appearance.
         self._appearance_synced = {}
-        # Per-player coordinate tracking for movement encoding.
-        # index → (x, z) at end of last tick (used to compute deltas).
-        self._known_coords = {}
+        # Allocation observed at promotion. Reused indices must leave high
+        # resolution before the new occupant can be added.
+        self._observed_allocations = {}
 
         # --- Pre-computed extended info buffers (rsprot precompute pattern) ---
         # Built once per tick by _compute_ext_info() in prepare_tick().
@@ -290,7 +289,7 @@ class PlayerInfoState:
         renders at synced+delta1, holds until `delay1`, then arrives
         at synced+delta2 at `delay2`.  Delays are client cycles (20ms;
         1 game tick = 30cc).  direction 0-2047, 0=S 512=W 1024=N
-        1536=E.  rsprot osrs-239 PlayerExactMoveEncoder / rsmod
+        1536=E.  rsprot osrs-243 PlayerExactMoveEncoder / rsmod
         PathingEntityCommon.exactMove."""
         self.pending_exact_move = (dx1, dz1, dx2, dz2,
                                    delay1, delay2, direction)
@@ -348,25 +347,7 @@ class PlayerInfoState:
             self.render_exact_move = None
         self.render_teleport = self.pending_teleport is not None
         self.render_run_corner = None if self.render_teleport else self.pending_browser_run_corner
-        self._high_res_movement = None
-        if self.pending_teleport is not None:
-            large, dx, dz, dlevel = self.pending_teleport
-            if large:
-                # 2-bit opcode(3) + 1-bit large + 2-bit level + 14+14 coord = 33 bits
-                val = (3 << 31) | (1 << 30) | ((dlevel & 0x3) << 28) | ((dx & 0x3FFF) << 14) | (dz & 0x3FFF)
-                self._high_res_movement = (33, val)
-            else:
-                val = (3 << 10) | (0 << 9) | ((dlevel & 0x3) << 7) | ((dx & 0x1F) << 5) | (dz & 0x1F) # wrong
-                # Actually build it bit by bit for clarity:
-                self._high_res_movement = ('tp_small', dx, dz, dlevel)
-        elif self.pending_run_dir >= 0:
-            # 2-bit opcode(2) + 4-bit direction = 6 bits
-            val = (2 << 4) | self.pending_run_dir
-            self._high_res_movement = (6, val)
-        elif self.pending_walk_dir >= 0:
-            # 2-bit opcode(1) + 3-bit direction = 5 bits
-            val = (1 << 3) | self.pending_walk_dir
-            self._high_res_movement = (5, val)
+        self._high_res_movement = movement(self)
         # Cache appearance if dirty
         if self.needs_appearance or self._cached_appearance is None:
             self._cached_appearance = self._build_appearance()
@@ -409,44 +390,10 @@ class PlayerInfoState:
         self._compute_ext_info()
 
     def encode_tick(self):
-        self.tick_count += 1
-        self._extended_info_indices = []
-        buf = JagBuf(capacity=40000)
-        high_res = sorted(self._high_res_set)
-        low_res = [i for i in range(1, PROTOCOL_CAPACITY) if i not in self._high_res_set]
-
-        # Each of the 4 passes must be individually byte-aligned.
-        # The client creates a new BitBuf (toBitBuf().use {}) per pass,
-        # and close() pads the writer to the next byte boundary.
-        # Pass 1: high-res players that were NOT stationary last tick
-        buf.init_bit_access()
-        self._process_high_res(buf, high_res, skip_stationary=True)
-        buf.finish_bit_access()
-
-        # Pass 2: high-res players that WERE stationary last tick
-        buf.init_bit_access()
-        self._process_high_res(buf, high_res, skip_stationary=False)
-        buf.finish_bit_access()
-
-        # Pass 3: low-res players that WERE stationary last tick
-        buf.init_bit_access()
-        self._process_low_res(buf, low_res, skip_stationary=False)
-        buf.finish_bit_access()
-
-        # Pass 4: low-res players that were NOT stationary last tick
-        buf.init_bit_access()
-        self._process_low_res(buf, low_res, skip_stationary=True)
-        buf.finish_bit_access()
-
-        # Extended info blocks (byte data, AFTER all bit passes)
-        self._write_extended_info(buf)
-
-        for i in range(1, PROTOCOL_CAPACITY):
-            self.stationary[i] = (self.stationary[i] >> 1) & 0xFF
-        # NOTE: pending_* fields are NOT cleared here — other observers
-        # read them during their encode_tick() later in Phase 2.
-        # Call clear_pending() after ALL Phase 2 encoding is done.
-        return buf.to_bytes()
+        frame = PlayerFrame(self)
+        payload = frame.encode()
+        frame.commit()
+        return payload
 
     def clear_pending(self):
         """Clear one-shot state after ALL observers have encoded.
@@ -466,9 +413,10 @@ class PlayerInfoState:
         self.pending_face_angle = None
         self._high_res_movement = None
         self.needs_appearance = False
-        # One-shot buffer is dead after this tick (OpenRune
-        # cleanUpPendingUpdates). Persistent + first-add buffers survive
-        # so a between-tick first-add still has valid appearance bytes.
+        # Between ticks a new observer gets only persistent state, never
+        # the previous tick's chat, damage, animation or exact movement.
+        self._ext_first_add_flags = self._ext_persistent_flags
+        self._ext_first_add_data = self._ext_persistent_data
         self._ext_tick_flags = 0
         self._ext_tick_data = b''
 
@@ -485,24 +433,8 @@ class PlayerInfoState:
           persistent — full state a brand-new observer needs
           first_add  — persistent + tick, deduped at block level
         """
-        tick = {}
+        tick = masks.pending_blocks(self, self._cached_appearance)
         persist = {}
-
-        # --- One-shot blocks (this tick only) ---
-        if self.pending_hitsplats:
-            tick[masks.EXT_HITMARKS] = player_hitmarks(self.pending_hitsplats)
-        if self.pending_headbar is not None:
-            tick[masks.EXT_HEADBARS] = player_headbar(self.pending_headbar)
-        if self.pending_seq is not None:
-            tick[masks.EXT_SEQUENCE] = masks.encode_sequence(self.pending_seq)
-        if self.pending_temp_move_speed >= 0:
-            tick[masks.EXT_TEMP_SPEED] = masks.encode_temp_speed(self.pending_temp_move_speed)
-        if self.pending_exact_move is not None:
-            tick[masks.EXT_EXACT_MOVE] = masks.encode_exact_move(self.pending_exact_move)
-        if self.pending_chat is not None and self.huffman is not None:
-            tick[masks.EXT_CHAT] = masks.encode_chat(self.pending_chat, self.huffman)
-        if self.needs_appearance:
-            tick[masks.EXT_APPEARANCE] = masks.encode_appearance(self._cached_appearance)
 
         # --- Diff-tracked persistent state (RspCycle known* pattern) ---
         if (self.pending_face_entity is not None
@@ -554,199 +486,12 @@ class PlayerInfoState:
         self._ext_first_add_flags, self._ext_first_add_data = \
             masks.assemble(merged)
 
-    def _process_high_res(self, buf, indices, skip_stationary):
-        skips = -1
-        for idx in indices:
-            was = (self.stationary[idx] & WAS_STATIONARY) != 0
-            if skip_stationary == was:
-                continue
-
-            if idx == self.local_index:
-                # --- LOCAL PLAYER ---
-                has_ext = (self.needs_appearance or
-                           self.pending_move_speed >= 0 or
-                           self.pending_temp_move_speed >= 0 or
-                           self.pending_chat is not None or
-                           self.pending_seq is not None or
-                           bool(self.pending_hitsplats) or
-                           self.pending_headbar is not None or
-                           self.pending_face_entity is not None or
-                           self.pending_face_angle is not None)
-                has_walk = self.pending_walk_dir >= 0
-                has_run = self.pending_run_dir >= 0
-                has_tp = self.pending_teleport is not None
-
-                if has_ext or has_walk or has_run or has_tp:
-                    if skips > -1:
-                        self._p_stationary(buf, skips)
-                        skips = -1
-                    buf.p_bits(1, 1)
-                    buf.p_bits(1, 1 if has_ext else 0)
-                    if has_ext:
-                        self._extended_info_indices.append(idx)
-                    if has_tp:
-                        large, dx, dz, dlevel = self.pending_teleport
-                        buf.p_bits(2, 3)
-                        buf.p_bits(1, 1 if large else 0)
-                        buf.p_bits(2, dlevel & 0x3)
-                        if large:
-                            buf.p_bits(14, dx & 0x3FFF)
-                            buf.p_bits(14, dz & 0x3FFF)
-                        else:
-                            buf.p_bits(5, dx & 0x1F)
-                            buf.p_bits(5, dz & 0x1F)
-                    elif has_run:
-                        buf.p_bits(2, 2)
-                        buf.p_bits(4, self.pending_run_dir)
-                    elif has_walk:
-                        buf.p_bits(2, 1)
-                        buf.p_bits(3, self.pending_walk_dir)
-                    else:
-                        buf.p_bits(2, 0)
-                else:
-                    skips += 1
-                    self.stationary[idx] = self.stationary[idx] | IS_STATIONARY
-            else:
-                # --- OTHER PLAYER (rsprot processHighResolution) ---
-                other = self.registry.get_info(idx) if self.registry else None
-                if other is None:
-                    # Player logged out — transition high→low
-                    if skips > -1:
-                        self._p_stationary(buf, skips)
-                        skips = -1
-                    self._p_high_to_low(buf, idx)
-                    continue
-
-                # Range check EVERY tick (rsprot shouldStayInHighResolution
-                # — the stay criterion is the same visibility check as the
-                # add path). Without this, a player who teleports out of
-                # range stays in our high-res forever: no re-add ever
-                # fires, so when we meet them again the client re-renders
-                # their model with default facing (south) and stale
-                # appearance sync. Demoting here makes the next encounter
-                # a fresh low→high first-add carrying the persistent
-                # buffer (appearance + move speed + face angle).
-                if not self._should_add_to_high_res(other):
-                    if skips > -1:
-                        self._p_stationary(buf, skips)
-                        skips = -1
-                    self._p_high_to_low(buf, idx)
-                    continue
-
-                # Check: need extended info?  Pre-computed buffers
-                # (built in the other player's prepare_tick) replace the
-                # old multi-field inspection — new flags never require
-                # touching this check again.
-                has_ext = (not self._appearance_synced.get(idx, False)
-                           or other._ext_tick_flags != 0)
-                # Check: has movement?
-                movement = other._high_res_movement
-
-                if not has_ext and movement is None:
-                    skips += 1
-                    self.stationary[idx] = self.stationary[idx] | IS_STATIONARY
-                else:
-                    if skips > -1:
-                        self._p_stationary(buf, skips)
-                        skips = -1
-                    buf.p_bits(1, 1)            # active
-                    if has_ext:
-                        self._extended_info_indices.append(idx)
-                        buf.p_bits(1, 1)        # has extended info
-                    else:
-                        buf.p_bits(1, 0)
-                    if movement is not None:
-                        self._write_movement_bits(buf, movement)
-                    else:
-                        buf.p_bits(2, 0)        # no movement
-        if skips > -1:
-            self._p_stationary(buf, skips)
-
-    def _write_movement_bits(self, buf, movement):
-        """Write a pre-computed high-res movement buffer."""
-        if isinstance(movement[0], str) and movement[0] == 'tp_small':
-            _, dx, dz, dlevel = movement
-            buf.p_bits(2, 3)
-            buf.p_bits(1, 0)
-            buf.p_bits(2, dlevel & 0x3)
-            buf.p_bits(5, dx & 0x1F)
-            buf.p_bits(5, dz & 0x1F)
-        else:
-            bit_count, val = movement
-            buf.p_bits(bit_count, val)
-
-    def _p_high_to_low(self, buf, index):
-        """Transition another player from high-res to low-res.
-        rsprot pHighToLowResChange."""
-        self._high_res_set.discard(index)
-        self._appearance_synced.pop(index, None)
-        self._known_coords.pop(index, None)
-        # opcode: active=1, ext=0, movement=0,0 = 4 bits
-        buf.p_bits(1, 1)
-        buf.p_bits(1, 0)
-        buf.p_bits(2, 0)
-        # low-res update bit
-        low_buf = self.registry.get_low_res_buf(index) if self.registry else None
-        if low_buf is not None:
-            buf.p_bits(1, 1)
-            bit_count, val = low_buf
-            buf.p_bits(bit_count, val)
-        else:
-            buf.p_bits(1, 0)
-
-    def _process_low_res(self, buf, indices, skip_stationary):
-        skips = -1
-        for idx in indices:
-            was = (self.stationary[idx] & WAS_STATIONARY) != 0
-            if skip_stationary == was:
-                continue
-
-            # Check if another player exists at this slot and is nearby
-            other = self.registry.get_info(idx) if self.registry else None
-
-            # Low-res movement buffer (coordinate changed even if not adding)
-            low_buf = self.registry.get_low_res_buf(idx) if self.registry else None
-
-            if other is None:
-                # Slot empty — write low-res delta if it changed, else skip
-                if low_buf is not None:
-                    if skips > -1:
-                        self._p_stationary(buf, skips)
-                        skips = -1
-                    buf.p_bits(1, 1)
-                    bit_count, val = low_buf
-                    buf.p_bits(bit_count, val)
-                else:
-                    skips += 1
-                    self.stationary[idx] = self.stationary[idx] | IS_STATIONARY
-                continue
-
-            # Player exists — should we add them to high-res?
-            if self._should_add_to_high_res(other):
-                if skips > -1:
-                    self._p_stationary(buf, skips)
-                    skips = -1
-                self._p_low_to_high(buf, idx, other)
-            elif low_buf is not None:
-                # Not adding but their low-res coord changed
-                if skips > -1:
-                    self._p_stationary(buf, skips)
-                    skips = -1
-                buf.p_bits(1, 1)
-                bit_count, val = low_buf
-                buf.p_bits(bit_count, val)
-            else:
-                skips += 1
-                self.stationary[idx] = self.stationary[idx] | IS_STATIONARY
-        if skips > -1:
-            self._p_stationary(buf, skips)
-
     # Visibility range — tiles within this Chebyshev distance are visible.
     # rsprot default resizeRange starts at 15 tiles.
     _VIEW_DISTANCE = 15
 
     def _should_add_to_high_res(self, other):
-        """Visibility check — the rsprot rev-239
+        """Visibility check — the rsprot rev-243
         WorldEntityInfo.isVisible port (sailing SL6b: pure inclusion
         logic, zero wire changes — sl6b_playerinfo_findings_v1).
         World membership is resolved per cycle from coord
@@ -799,131 +544,6 @@ class PlayerInfoState:
         rx = getattr(self, '_root_x', mx)
         rz = getattr(self, '_root_z', mz)
         return max(abs(rx - ox), abs(rz - oz)) <= self._VIEW_DISTANCE
-
-    def _p_low_to_high(self, buf, index, other):
-        """Transition from low-res to high-res.
-        rsprot pLowResToHighRes: writes coords + flags appearance."""
-        self._high_res_set.add(index)
-        # Bits: active(1)=1, movement_opcode(2)=0 → 3 bits = 0b100
-        buf.p_bits(3, 1 << 2)
-        # Low-res update
-        low_buf = self.registry.get_low_res_buf(index) if self.registry else None
-        if low_buf is not None:
-            buf.p_bits(1, 1)
-            bit_count, val = low_buf
-            buf.p_bits(bit_count, val)
-        else:
-            buf.p_bits(1, 0)
-        # Absolute coordinates (13 bits each — full tile x and z)
-        ox = getattr(other, '_cur_x', 0)
-        oz = getattr(other, '_cur_z', 0)
-        buf.p_bits(13, ox & 0x1FFF)
-        buf.p_bits(13, oz & 0x1FFF)
-        # Extended info (appearance) — always needed on first add
-        self._extended_info_indices.append(index)
-        buf.p_bits(1, 1)
-        self.stationary[index] = self.stationary[index] | IS_STATIONARY
-
-    def _p_stationary(self, buf, count):
-        buf.p_bits(1, 0)
-        if count == 0:
-            buf.p_bits(2, 0)
-        elif count <= 0x1F:
-            buf.p_bits(2, 1)
-            buf.p_bits(5, count)
-        elif count <= 0xFF:
-            buf.p_bits(2, 2)
-            buf.p_bits(8, count)
-        else:
-            buf.p_bits(2, 3)
-            buf.p_bits(11, count)
-
-    # ----- Extended info (byte data appended after bit passes) -----
-
-    def _write_extended_info(self, buf):
-        """Append extended info blocks for all flagged players."""
-        for idx in self._extended_info_indices:
-            if idx == self.local_index:
-                self._write_local_extended_info(buf)
-            else:
-                self._write_other_extended_info(buf, idx)
-
-    def _record_browser_chat(self, player, flags):
-        if self.browser_chat_updates is not None and flags & masks.EXT_CHAT:
-            self.browser_chat_updates.setdefault(self.tick_count, []).append({
-                "name": player.username,
-                "text": player.pending_chat[0],
-            })
-
-    def _write_local_extended_info(self, buf):
-        blocks = {}
-        if self.needs_appearance:
-            self._cached_appearance = self._build_appearance()
-            blocks[masks.EXT_APPEARANCE] = masks.encode_appearance(self._cached_appearance)
-        if self.pending_chat is not None and self.huffman is not None:
-            blocks[masks.EXT_CHAT] = masks.encode_chat(self.pending_chat, self.huffman)
-        if self.pending_move_speed >= 0:
-            blocks[masks.EXT_MOVE_SPEED] = masks.encode_move_speed(self.pending_move_speed)
-        if self.pending_headbar is not None:
-            blocks[masks.EXT_HEADBARS] = player_headbar(self.pending_headbar)
-        if self.pending_hitsplats:
-            blocks[masks.EXT_HITMARKS] = player_hitmarks(self.pending_hitsplats)
-        if self.pending_temp_move_speed >= 0:
-            blocks[masks.EXT_TEMP_SPEED] = masks.encode_temp_speed(self.pending_temp_move_speed)
-        if self.pending_exact_move is not None:
-            blocks[masks.EXT_EXACT_MOVE] = masks.encode_exact_move(self.pending_exact_move)
-        if self.pending_face_entity is not None:
-            blocks[masks.EXT_FACE] = masks.encode_face(self.pending_face_entity)
-        elif self.pending_face_angle is not None:
-            blocks[masks.EXT_FACE] = masks.encode_face_angle(self.pending_face_angle, instant=False)
-        if self.pending_seq is not None:
-            blocks[masks.EXT_SEQUENCE] = masks.encode_sequence(self.pending_seq)
-        flags, payload = masks.assemble(blocks)
-        masks.write_flags(buf, flags)
-        buf.pdata(payload)
-        self._record_browser_chat(self, flags)
-
-    def _write_other_extended_info(self, buf, idx):
-        """Write extended info for ANOTHER player by copying their
-        pre-computed buffers (built in their prepare_tick()).
-
-        First add (low→high transition): copy the first-add buffer —
-        full persistent state (appearance, move speed, face lock)
-        merged with this tick's one-shot effects.
-        Subsequent ticks: copy the tick buffer if any one-shot effects
-        or diff-tracked changes are active.
-        rsprot: putExtendedInfo copies cached blocks from each other
-        player's avatar.extendedInfo."""
-        other = self.registry.get_info(idx) if self.registry else None
-        if other is None:
-            buf.p1(0)  # empty flag — player vanished mid-encode
-            return
-
-        first_add = not self._appearance_synced.get(idx, False)
-
-        if first_add:
-            flags = other._ext_first_add_flags
-            data = other._ext_first_add_data
-            if flags == 0:
-                # prepare_tick hasn't run for them yet this tick —
-                # fall back to the persistent buffer from last tick.
-                flags = other._ext_persistent_flags
-                data = other._ext_persistent_data
-            if flags == 0:
-                buf.p1(0)
-                return
-            masks.write_flags(buf, flags)
-            buf.pdata(data)
-            if flags & masks.EXT_APPEARANCE:
-                self._appearance_synced[idx] = True
-        elif other._ext_tick_flags:
-            masks.write_flags(buf, other._ext_tick_flags)
-            buf.pdata(other._ext_tick_data)
-            flags = other._ext_tick_flags
-        else:
-            buf.p1(0)
-            return
-        self._record_browser_chat(other, flags)
 
     def _build_appearance(self):
         return masks.build_appearance(self)

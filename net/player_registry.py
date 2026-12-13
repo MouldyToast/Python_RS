@@ -46,6 +46,7 @@ class PlayerRegistry:
     def __init__(self):
         # index → PlayerInfoState (set by GameServer.add_player / disconnect)
         self.infos = {}
+        self._allocations = [0] * PROTOCOL_CAPACITY
 
         # Low-res position tracking (18-bit packed ints).
         # Two arrays: previous cycle and current cycle.
@@ -105,7 +106,13 @@ class PlayerRegistry:
     # Registration (called by GameServer.add_player / disconnect)
     # ------------------------------------------------------------------
 
+    def allocation(self, index):
+        """Per-slot generation, independent of username and observer timing."""
+        return self._allocations[index]
+
     def register(self, index, info_state):
+        if self.infos.get(index) is not info_state:
+            self._allocations[index] += 1
         self.infos[index] = info_state
 
     def unregister(self, index):

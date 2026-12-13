@@ -2,6 +2,7 @@
 import struct
 
 from net.packet_framing import JagBuf
+from net.actor_codecs import player_headbar, player_hitmarks
 
 
 EXT_SHORT = 0x2
@@ -208,3 +209,34 @@ def _write_equipment(player, ab):
             ab.p1(0)
         else:
             ab.p2(player.kits[slot] + 0x100)
+
+
+def pending_blocks(player, appearance):
+    """One-shot effects and dirty appearance shared by local and remote updates."""
+    blocks = {}
+    if player.pending_hitsplats:
+        blocks[EXT_HITMARKS] = player_hitmarks(player.pending_hitsplats)
+    if player.pending_headbar is not None:
+        blocks[EXT_HEADBARS] = player_headbar(player.pending_headbar)
+    if player.pending_seq is not None:
+        blocks[EXT_SEQUENCE] = encode_sequence(player.pending_seq)
+    if player.pending_temp_move_speed >= 0:
+        blocks[EXT_TEMP_SPEED] = encode_temp_speed(player.pending_temp_move_speed)
+    if player.pending_exact_move is not None:
+        blocks[EXT_EXACT_MOVE] = encode_exact_move(player.pending_exact_move)
+    if player.pending_chat is not None and player.huffman is not None:
+        blocks[EXT_CHAT] = encode_chat(player.pending_chat, player.huffman)
+    if player.needs_appearance:
+        blocks[EXT_APPEARANCE] = encode_appearance(appearance)
+    return blocks
+
+
+def local_update(player, appearance):
+    blocks = pending_blocks(player, appearance)
+    if player.pending_move_speed >= 0:
+        blocks[EXT_MOVE_SPEED] = encode_move_speed(player.pending_move_speed)
+    if player.pending_face_entity is not None:
+        blocks[EXT_FACE] = encode_face(player.pending_face_entity)
+    elif player.pending_face_angle is not None:
+        blocks[EXT_FACE] = encode_face_angle(player.pending_face_angle, instant=False)
+    return assemble(blocks)
