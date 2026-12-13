@@ -29,6 +29,8 @@ collision + interaction at the player's instance coords.
 Install: content/skills/sailing/sailing_gangplank.py
 """
 
+from net import interface_output
+from net import script_codecs as script_packets
 import logging
 
 from net.protocol import encode_if_open_sub, encode_if_set_events
@@ -40,15 +42,9 @@ from api.account.character.persistence_registry import PersistenceSegment
 from api.player_output.ui_api import (
     mes, run_client_script, _send_now, _open_sub, SUB_OVERLAY,
 )
-from api.player_output.interfaces import (
-    build_if_set_hide, build_if_set_text,
-    IfEvent,
-)
-from api.player_output.output import (
-    _build_runclientscript, _send,
-)
+from api.player_output.interfaces import IfEvent
+from api.player_output.output import _send
 from net import player_codecs as player_packets
-from net.protocol_defs_r243 import ServerProt
 from engine.game.player_queue import queue_action, delay
 from engine.game.movement import telejump
 from api.instances.instance_region import get_region_manager
@@ -175,8 +171,7 @@ def _open_sidepanel(session, emit=None):
              f"IF_SETEVENTS({iface}:{child})")
 
     # Switch the side tab UI indicator to tab 0
-    emit(ServerProt.RUNCLIENTSCRIPT,
-         _build_runclientscript(CS2_SIDEBUTTON_SWITCH, 0),
+    emit(*script_packets.run_client_script(CS2_SIDEBUTTON_SWITCH, 0),
          f"CS2_{CS2_SIDEBUTTON_SWITCH}")
 
     # Open sidepanel at side0 (translate_target = the gameframe slot
@@ -1051,8 +1046,7 @@ def _login_restore(session, send, server):
     from api.player_output.ui_api import translate_target
 
     # 1. IF_SETTEXT — clear the fade overlay message label
-    send(ServerProt.IF_SETTEXT,
-         build_if_set_text(*COMP_FADE_MESSAGE, ""),
+    send(*interface_output.set_text(*COMP_FADE_MESSAGE, ""),
          "IF_SETTEXT(fade_msg)")
 
     # 2. IF_OPENSUB — open the fade overlay at the atmosphere slot
@@ -1062,18 +1056,15 @@ def _login_restore(session, send, server):
 
     # 3. RUNCLIENTSCRIPT — fade_overlay with from_alpha=255 (instant
     #    black; the normal boarding fade uses 0->255 over 15 ticks)
-    send(ServerProt.RUNCLIENTSCRIPT,
-         _build_runclientscript(CS2_FADE_OVERLAY, 255, 255, 0, 0, 0),
+    send(*script_packets.run_client_script(CS2_FADE_OVERLAY, 255, 255, 0, 0, 0),
          "CS2_948_FADE_OVERLAY(instant_black)")
 
     # 4. IF_SETHIDE — hide the HP bar
-    send(ServerProt.IF_SETHIDE,
-         build_if_set_hide(*COMP_HPBAR_HP, True),
+    send(*interface_output.set_hide(*COMP_HPBAR_HP, True),
          "IF_SETHIDE(hpbar)")
 
     # 5. RUNCLIENTSCRIPT — clear hpbar container children
-    send(ServerProt.RUNCLIENTSCRIPT,
-         _build_runclientscript(CS2_CC_DELETEALL,
+    send(*script_packets.run_client_script(CS2_CC_DELETEALL,
                                 (COMP_HPBAR_CONTAINER[0] << 16)
                                 | COMP_HPBAR_CONTAINER[1]),
          "CS2_2249_CC_DELETEALL(hpbar)")

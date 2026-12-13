@@ -35,6 +35,7 @@ Handler kwargs convention: if_button → session=, op=, sub=;
 all handlers absorb extras with **_.
 """
 
+from net import interface_output
 import logging
 import random
 
@@ -42,8 +43,6 @@ from api.config import refs
 from engine.events.event_bus import PluginScript
 from api.script.script_dsl import on_if_button_id
 from api.config.refs import components, interfaces
-from net.protocol_defs_r243 import ServerProt as ServerProt243
-from api.player_output.interfaces import build_if_set_text
 from net.effect_codecs import midi_song, midi_stop
 
 logger = logging.getLogger("rsprox.music")
@@ -90,9 +89,9 @@ class MusicSystem:
         pkt = session.packet_writer.send_raw(
             *packet, context="MIDI_SONG_V2")
         session.writer.write(pkt)
-        text_payload = build_if_set_text(239, 4, track.display_name)
+        text_packet = interface_output.set_text(239, 4, track.display_name)
         pkt2 = session.packet_writer.send_raw(
-            ServerProt243.IF_SETTEXT, text_payload, context="IF_SETTEXT(now_playing)")
+            *text_packet, context="IF_SETTEXT(now_playing)")
         session.writer.write(pkt2)
         session.varps.set_varp(refs.varps.music_current_track, track.dbrow_id)
         for prot, varp_payload, desc in session.varps.flush_changed():
@@ -111,9 +110,9 @@ class MusicSystem:
         pkt = session.packet_writer.send_raw(
             *packet, context="MIDI_SONG_STOP")
         session.writer.write(pkt)
-        text_payload = build_if_set_text(239, 4, " ")
+        text_packet = interface_output.set_text(239, 4, " ")
         pkt2 = session.packet_writer.send_raw(
-            ServerProt243.IF_SETTEXT, text_payload, context="IF_SETTEXT(now_playing_clear)")
+            *text_packet, context="IF_SETTEXT(now_playing_clear)")
         session.writer.write(pkt2)
         session.varps.set_varp(refs.varps.music_current_track, 0)
         for prot, varp_payload, desc in session.varps.flush_changed():

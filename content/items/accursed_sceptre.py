@@ -16,7 +16,7 @@ from engine.events.event_bus import PluginScript
 from engine.game.inv import _get_inv, inv_add, inv_count, inv_remove, inv_send
 from engine.game.item import item_meta, item_stack
 from engine.game.proj_types import PROJ_MAGIC_SPELL
-from net.protocol_defs_r243 import ServerProt
+from net.interface_output import trigger_on_dialog_abort
 
 ACCURSED, ACCURSED_U, ACCURSED_A, ACCURSED_AU = 27665, 27662, 27679, 27676
 THAMMARONS, THAMMARONS_U, THAMMARONS_A, THAMMARONS_AU = 22555, 22552, 27788, 27785
@@ -185,7 +185,7 @@ class AccursedSceptre(PoweredStaff):
         session.accursed_sceptre_prompt = None
         if session.pending_count_input is prompt:
             session.pending_count_input = None
-            _send(session, ServerProt.TRIGGER_ONDIALOGABORT, b"", "abort sceptre ether prompt")
+            _send(session, *trigger_on_dialog_abort(), "abort sceptre ether prompt")
         session.varps.set_varbit(BUSY_VARBIT, 0)
         _flush_varps(session)
 

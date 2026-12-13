@@ -25,6 +25,8 @@ input process in Phase 4 and this constructor argument follows it.
 GameServer keeps delegating ``allocate_player_index``/``add_player``
 shims, so the login handshake path is unchanged.
 """
+from net import interface_output
+from net import script_codecs as script_packets
 import asyncio
 import logging
 from collections import deque
@@ -32,15 +34,11 @@ from collections import deque
 from net.effect_codecs import camera_reset
 from net.social_codecs import filters
 from net.protocol import encode_if_open_sub, encode_if_set_events, encode_varp_reset
-from net.protocol_defs_r243 import ServerProt
 from net.player_info import build_tick_packets
 from net import player_codecs as player_packets
 from api.npc.npc_info import NpcInfoState
 from api.account.character.quest_completion_varps import QUEST_COMPLETION_VARPS
-from api.player_output.interfaces import (
-    InterfaceState, IfEvent, build_if_open_top,
-    gameframe_flag_packets,
-)
+from api.player_output.interfaces import InterfaceState, IfEvent, gameframe_flag_packets
 from engine.game.varbits import PlayerVarps, _to_i32
 from engine.game.movement import sync_run_varp_login, _sync_run_varp
 
@@ -75,7 +73,6 @@ logger = logging.getLogger("rsprox.login")
 #
 
 
-from api.player_output.output import _build_runclientscript
 
 # musicmulti_1..27 varp IDs (from osrs-dumps symbols/varp.sym).
 # Setting all to -1 (all bits set) unlocks every music track.
@@ -233,29 +230,25 @@ def send_login_packets(session, bus=None, *, write=None):
         _send(prot, payload, desc)
 
     # 5. RUNCLIENTSCRIPT 2498 — UI init (rsmod sends (2498, 1, 0, 0))
-    _send(ServerProt.RUNCLIENTSCRIPT,
-          _build_runclientscript(2498, 1, 0, 0),
+    _send(*script_packets.run_client_script(2498, 1, 0, 0),
           "CS2_2498_UI_INIT")
 
     # 6. Camera reset (no payload)
     _send(*camera_reset(), "CAM_RESET")
 
     # 7. RUNCLIENTSCRIPT 828 — (rsmod sends (828, 1))
-    _send(ServerProt.RUNCLIENTSCRIPT,
-          _build_runclientscript(828, 1),
+    _send(*script_packets.run_client_script(828, 1),
           "CS2_828")
 
     # 8. RUNCLIENTSCRIPT 5141 — (rsmod sends (5141) with no args)
-    _send(ServerProt.RUNCLIENTSCRIPT,
-          _build_runclientscript(5141),
+    _send(*script_packets.run_client_script(5141),
           "CS2_5141")
 
     # 9. RUNCLIENTSCRIPT 626 — [clientscript,login]
     #    Sets camera zoom limits: small_min=128, small_max=896,
     #    big_min=128, big_max=896 via ~script605.
     #    Without this, scroll zoom is clamped to 0 (no zoom).
-    _send(ServerProt.RUNCLIENTSCRIPT,
-          _build_runclientscript(626),
+    _send(*script_packets.run_client_script(626),
           "CS2_626_LOGIN_ZOOM_INIT")
 
     # 9b. RUNCLIENTSCRIPT 876 — [clientscript,script876]
@@ -267,8 +260,7 @@ def send_login_packets(session, bus=None, *, write=None):
     #     Post-guard (enhanced clients only, clienttype 4/5/10):
     #       ~settings_minimenu_login — configures minimenu blockmodes
     #       highlighting/fishing/agility/xptracker/loottracker init
-    _send(ServerProt.RUNCLIENTSCRIPT,
-          _build_runclientscript(876, 0, 0, session.username or "", "REGULAR"),
+    _send(*script_packets.run_client_script(876, 0, 0, session.username or "", "REGULAR"),
           "CS2_876_LOGIN_INIT")
 
     # 10. Player right-click ops (from rsmod LoginScript.sendPlayerOps)
@@ -302,58 +294,47 @@ def send_login_packets(session, bus=None, *, write=None):
     combat_level = getattr(session, "combat_level", 3)
 
     # PvP icons layout (script 385) — initialise PvP skull/level icons
-    _send(ServerProt.RUNCLIENTSCRIPT,
-          _build_runclientscript(385, 1),    # pvp_icons_layout(true)
+    _send(*script_packets.run_client_script(385, 1),    # pvp_icons_layout(true)
           "CS2_385_PVP_ICONS_LAYOUT")
 
     # Orb regen timer syncs (scripts 4717/4722) — sync HP/spec orb
     # countdowns with the game clock; sent after orbs overlay opens
-    _send(ServerProt.RUNCLIENTSCRIPT,
-          _build_runclientscript(4717, map_clock),
+    _send(*script_packets.run_client_script(4717, map_clock),
           "CS2_4717_HP_ORB_SYNC")
-    _send(ServerProt.RUNCLIENTSCRIPT,
-          _build_runclientscript(4722, map_clock),
+    _send(*script_packets.run_client_script(4722, map_clock),
           "CS2_4722_SPEC_ORB_SYNC")
 
     # Health regen timer (script 4716) — HP regen countdown in orbs
     #   args: (regen_interval_ticks=100, map_clock)
-    _send(ServerProt.RUNCLIENTSCRIPT,
-          _build_runclientscript(4716, 100, map_clock),
+    _send(*script_packets.run_client_script(4716, 100, map_clock),
           "CS2_4716_HEALTH_REGEN_TIMER")
 
     # Spec regen timer (script 4721) — spec energy regen countdown
     #   args: (regen_interval_ticks=50, map_clock)
-    _send(ServerProt.RUNCLIENTSCRIPT,
-          _build_runclientscript(4721, 50, map_clock),
+    _send(*script_packets.run_client_script(4721, 50, map_clock),
           "CS2_4721_SPEC_REGEN_TIMER")
 
     # PvP icons combat level range (script 5224)
-    _send(ServerProt.RUNCLIENTSCRIPT,
-          _build_runclientscript(5224, combat_level),
+    _send(*script_packets.run_client_script(5224, combat_level),
           "CS2_5224_PVP_COMBAT_RANGE")
 
     # Stat boosts HUD timers (scripts 4517/4518) — restore rates for
     #   the stat boost countdown overlay
     #   4517(type=0, rate=100, cycles_to_next=50)
     #   4518(restore_down_rate=100, cycles_to_next=100)
-    _send(ServerProt.RUNCLIENTSCRIPT,
-          _build_runclientscript(4517, 0, 100, 50),
+    _send(*script_packets.run_client_script(4517, 0, 100, 50),
           "CS2_4517_STAT_BOOST_RESTORE_UP")
-    _send(ServerProt.RUNCLIENTSCRIPT,
-          _build_runclientscript(4518, 100, 100),
+    _send(*script_packets.run_client_script(4518, 100, 100),
           "CS2_4518_STAT_BOOST_RESTORE_DOWN")
 
     # Buff bar init (scripts 5937/5929) — initialise buff bar layout
-    _send(ServerProt.RUNCLIENTSCRIPT,
-          _build_runclientscript(5937),
+    _send(*script_packets.run_client_script(5937),
           "CS2_5937_BUFF_BAR_LAYOUT")
-    _send(ServerProt.RUNCLIENTSCRIPT,
-          _build_runclientscript(5929),
+    _send(*script_packets.run_client_script(5929),
           "CS2_5929_BUFF_BAR_INIT")
 
     # Music tab init (script 3932) — populate jukebox track list
-    _send(ServerProt.RUNCLIENTSCRIPT,
-          _build_runclientscript(3932),
+    _send(*script_packets.run_client_script(3932),
           "CS2_3932_MUSIC_TAB_INIT")
 
     logger.info(f"[{session.username}] Login sequence: {pw.byte_offset - start_offset}B total")
@@ -475,9 +456,9 @@ class PlayerLoginProcess:
         # Send IF_OPENTOP — opens the toplevel game interface
         # Interface ID loaded from cache enums (161 = resizable)
         interface_id = self.gameframe.toplevel_id or 161
-        if_payload = build_if_open_top(interface_id)
+        top_packet, if_payload = interface_output.open_top(interface_id)
         if_packet = session.packet_writer.send_raw(
-            ServerProt.IF_OPENTOP, if_payload, context="IF_OPENTOP"
+            top_packet, if_payload, context="IF_OPENTOP"
         )
         session.writer.write(if_packet)
         await session.writer.drain()
@@ -557,8 +538,7 @@ class PlayerLoginProcess:
             # varbits.  This second send re-syncs them from the
             # restored values.  All script876 calls are idempotent.
             session.writer.write(session.packet_writer.send_raw(
-                ServerProt.RUNCLIENTSCRIPT,
-                _build_runclientscript(
+                *script_packets.run_client_script(
                     876, 0, 0, session.username or "", "REGULAR"),
                 context="CS2_876_SETTINGS_RESYNC"))
             await session.writer.drain()

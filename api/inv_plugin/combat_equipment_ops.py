@@ -27,6 +27,7 @@ __all__ = [
     "unequip",
 ]
 
+from net import interface_output
 import logging
 from collections import namedtuple
 
@@ -557,8 +558,6 @@ def _update_appearance(ctx, session):
 def _update_combat_tab(ctx, session):
     """Weapon category varbit + title/category texts (rsmod
     PlayerInterfaceUpdates.updateCombatTab)."""
-    from api.player_output.interfaces import build_if_set_text
-    from net.protocol_defs_r243 import ServerProt
     weapon = session.worn[WEARPOS_RIGHTHAND]
     category = ctx.equipment.combat_tab_category(weapon[0] if weapon else None)
     cat_id = WEAPON_CATEGORY_IDS.get(category, 0)
@@ -567,12 +566,10 @@ def _update_combat_tab(ctx, session):
         session.varps.set_varbit(ctx.varbit_weapon_category, cat_id)
     if ctx.comp_combat_title is not None:
         title = (ctx.equipment.name(weapon[0]) if weapon else "Unarmed")
-        _send(session, ServerProt.IF_SETTEXT,
-              build_if_set_text(*ctx.comp_combat_title, title),
+        _send(session, *interface_output.set_text(*ctx.comp_combat_title, title),
               "IF_SETTEXT(combat title)")
     if ctx.comp_combat_category is not None:
-        _send(session, ServerProt.IF_SETTEXT,
-              build_if_set_text(*ctx.comp_combat_category,
+        _send(session, *interface_output.set_text(*ctx.comp_combat_category,
                                 f"Category: {cat_text}"),
               "IF_SETTEXT(combat category)")
 

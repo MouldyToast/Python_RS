@@ -24,6 +24,7 @@ Install: content/skills/sailing/sailing_spyglass.py
 
 from __future__ import annotations
 
+from net import interface_output
 import logging
 import math
 
@@ -32,13 +33,9 @@ from api.config import refs
 from api.player_output.ui_api import (
     run_client_script, _send_now, _open_sub, SUB_OVERLAY, mes,
 )
-from api.player_output.interfaces import (
-    build_if_close_sub, build_if_set_text,
-    build_if_set_hide, IfEvent,
-)
+from api.player_output.interfaces import IfEvent
 from net import effect_codecs as effects
 from net import player_codecs as player_packets
-from net.protocol_defs_r243 import ServerProt
 from engine.game.player_queue import queue_action
 from api.sailing.sailing_ui_helpers import (
     _pkt, _set_varbit, _set_varp, _flush_varps, _minimap_toggle,
@@ -190,15 +187,13 @@ def _hide_ops(session, hide=True):
 
 def _if_set_hide(session, comp, hidden):
     """Send IF_SETHIDE for a component."""
-    _pkt(session, ServerProt.IF_SETHIDE,
-         build_if_set_hide(comp[0], comp[1], hidden),
+    _pkt(session, *interface_output.set_hide(comp[0], comp[1], hidden),
          f"IF_SETHIDE({comp[0]}:{comp[1]}={hidden})")
 
 
 def _if_close(session, parent_child):
     """Close a sub-interface at toplevel_child."""
-    _pkt(session, ServerProt.IF_CLOSESUB,
-         build_if_close_sub(161, parent_child),
+    _pkt(session, *interface_output.close_sub(161, parent_child),
          f"IF_CLOSESUB(161:{parent_child})")
 
 
@@ -563,9 +558,7 @@ def _spyglass_tick1(session):
 def _spyglass_tick2(session):
     """Tick 2: Fade to black."""
     # Clear fade text
-    from api.player_output.interfaces import build_if_set_text
-    _pkt(session, ServerProt.IF_SETTEXT,
-         build_if_set_text(COMP_FADE_MSG[0], COMP_FADE_MSG[1], ""),
+    _pkt(session, *interface_output.set_text(COMP_FADE_MSG[0], COMP_FADE_MSG[1], ""),
          "FADE_TEXT_CLEAR")
 
     # Open fade overlay on atmosphere slot
@@ -705,9 +698,7 @@ def _spyglass_tick27(session):
     _reopen_all_tabs(session)
 
     # Fade from black
-    from api.player_output.interfaces import build_if_set_text
-    _pkt(session, ServerProt.IF_SETTEXT,
-         build_if_set_text(COMP_FADE_MSG[0], COMP_FADE_MSG[1], ""),
+    _pkt(session, *interface_output.set_text(COMP_FADE_MSG[0], COMP_FADE_MSG[1], ""),
          "FADE_TEXT_CLEAR_EXIT")
     _open_sub(session, IF_FADE_OVERLAY,
               COMP_OVERLAY_ATMO[0], COMP_OVERLAY_ATMO[1],

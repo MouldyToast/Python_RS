@@ -32,7 +32,7 @@ __all__ = [
 
 import logging
 
-from net.packet_framing import JagBuf as _JagBuf
+from net.script_codecs import run_client_script
 from net import player_codecs as player_packets
 from net import effect_codecs as effects
 from net.social_codecs import game_message
@@ -251,31 +251,7 @@ def _build_update_stat(stat_id, current_level, xp, invisible_boost=0):
 
 
 def _build_runclientscript(script_id, *args):
-    """Build RUNCLIENTSCRIPT payload (rev 239 wire format).
-
-    Wire: pjstr(types_reversed) + args_reversed + p4(script_id)
-    Types: 'i' for int, 's' for string.
-    Args are written in REVERSE order.
-    """
-    # Build type string from args
-    types_chars = []
-    for a in args:
-        if isinstance(a, str):
-            types_chars.append('s')
-        else:
-            types_chars.append('i')
-    type_str = ''.join(types_chars)
-
-    buf = _JagBuf(capacity=256)
-    buf.pjstr(type_str)
-    # Args written in reverse order
-    for a in reversed(args):
-        if isinstance(a, str):
-            buf.pjstr(a)
-        else:
-            buf.p4(a)
-    buf.p4(script_id)
-    return buf.to_bytes()
+    return run_client_script(script_id, *args)[1]
 
 
 def _build_message_game(msg, msg_type=0, name=None):

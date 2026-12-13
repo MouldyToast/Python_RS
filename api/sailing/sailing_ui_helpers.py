@@ -19,18 +19,15 @@ login-embark mirror, which rebuilds the same payloads through the
 login buffer instead).
 """
 
+from net import interface_output
 import logging
 
 from net.protocol import encode_if_set_events
 from api.player_output.ui_api import (
     run_client_script, _send_now, _open_sub, SUB_OVERLAY,
 )
-from api.player_output.interfaces import (
-    build_if_set_hide, build_if_set_text,
-)
 from net.effect_codecs import midi_song
 from net import player_codecs as player_packets
-from net.protocol_defs_r243 import ServerProt
 
 logger = logging.getLogger("rsprox.sailing.ui")
 
@@ -57,14 +54,12 @@ def _flush_varps(session):
 
 
 def _if_sethide(session, iface, child, hidden):
-    _pkt(session, ServerProt.IF_SETHIDE,
-         build_if_set_hide(iface, child, hidden),
+    _pkt(session, *interface_output.set_hide(iface, child, hidden),
          f"IF_SETHIDE({iface}:{child}={hidden})")
 
 
 def _if_settext(session, iface, child, text):
-    _pkt(session, ServerProt.IF_SETTEXT,
-         build_if_set_text(iface, child, text),
+    _pkt(session, *interface_output.set_text(iface, child, text),
          f"IF_SETTEXT({iface}:{child})")
 
 

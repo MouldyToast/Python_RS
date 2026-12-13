@@ -23,6 +23,7 @@ String input wire (rsmod stringDialog):
 
 The dialogues plugin registers both reply handlers on their 243 opcodes.
 """
+from net import interface_output
 import logging
 
 from api.config.refs import components, interfaces
@@ -51,11 +52,9 @@ from api.player_output.output import _flush_varps
 # ----------------------------------------------------------------------
 
 def _show_chatmodal(session):
-    from api.player_output.interfaces import build_if_set_hide
     from api.player_output.output import _send
-    from net.protocol_defs_r243 import ServerProt
 
-    _send(session, ServerProt.IF_SETHIDE, build_if_set_hide(*CHAT_MODAL, False), "chatmodal")
+    _send(session, *interface_output.set_hide(*CHAT_MODAL, False), "chatmodal")
 
 
 def choice_dialog(session, title, options, callback):
@@ -145,10 +144,8 @@ ITEM_STATEMENT_ZOOM = 400
 
 def item_statement(session, item_id, text, callback=None, *, announce=True):
     """Open TSPS ItemStatementDialogue's revision-243 item and text box."""
-    from api.player_output.interfaces import build_if_set_object
     from api.player_output.output import _send
     from api.player_output.ui_api import SUB_MODAL, _open_sub, if_set_events, if_set_text, mes, run_client_script
-    from net.protocol_defs_r243 import ServerProt
 
     if announce:
         mes(session, text)
@@ -158,8 +155,7 @@ def item_statement(session, item_id, text, callback=None, *, announce=True):
     _open_sub(session, OBJECTBOX_INTERFACE, *CHAT_MODAL, SUB_MODAL, "objectbox")
     run_client_script(session, CS2_OBJBOX_SETBUTTONS, "Click here to continue")
     if_set_events(session, OBJECTBOX_UNIVERSE, 0, 1, EV_PAUSEBUTTON)
-    _send(session, ServerProt.IF_SETOBJECT,
-          build_if_set_object(*OBJECTBOX_ITEM, item_id, ITEM_STATEMENT_ZOOM), "objectbox item")
+    _send(session, *interface_output.set_object(*OBJECTBOX_ITEM, item_id, ITEM_STATEMENT_ZOOM), "objectbox item")
     if_set_text(session, OBJECTBOX_TEXT, text)
     session.pending_item_statement = (callback,)
 

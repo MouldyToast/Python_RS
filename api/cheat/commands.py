@@ -32,6 +32,7 @@ Known limits (infrastructure, not command-level):
     spawned NPCs don't persist across restarts.
 """
 
+from net import script_codecs as script_packets
 import logging
 import shlex
 from pathlib import Path
@@ -671,16 +672,13 @@ def cmd_closeif(session, server, args):
 @command("cs2", usage="<script id> [args...]", aliases=("script",),
          help="Run a clientscript (ints and quoted strings)")
 def cmd_cs2(session, server, args):
-    from api.player_output.output import _build_runclientscript
-    from net.protocol_defs_r243 import ServerProt
     if not args:
         raise CommandError("Which script?")
     script = _int(args[0], "script id")
     cs_args = []
     for a in args[1:]:
         cs_args.append(int(a) if a.lstrip("-").isdigit() else a)
-    _send(session, ServerProt.RUNCLIENTSCRIPT,
-          _build_runclientscript(script, *cs_args), f"CS2_{script}")
+    _send(session, *script_packets.run_client_script(script, *cs_args), f"CS2_{script}")
     _msg(session, f"Ran cs2 {script}({', '.join(map(str, cs_args))}).")
 
 

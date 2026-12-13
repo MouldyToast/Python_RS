@@ -27,6 +27,8 @@ auto handler was `toggle varp sa_attack(301)` — identical semantics to
 `special` below — so the bus taking precedence changes logging only.
 """
 
+from net import interface_output
+from net import script_codecs as script_packets
 import logging
 
 from net.protocol import encode_if_open_sub, encode_if_set_events
@@ -35,7 +37,7 @@ from engine.events.event_bus import PluginScript
 from api.script.script_dsl import on_if_button_id, on_player_login
 from api.config.refs import components, interfaces, varps, \
     varbits as refs_varbits
-from api.player_output.interfaces import IfEvent, build_if_set_text
+from api.player_output.interfaces import IfEvent
 from api.player_output.ui_api import _send_now, SUB_OVERLAY
 from api.combat.combat_weapon.combat_equipment import WEARPOS_RIGHTHAND
 from api.combat.combat_scripts.combat_attack_resolver import spellbook as ac_spellbook
@@ -250,8 +252,7 @@ class CombatTabPlugin(PluginScript):
         def _open_autocast_ui(session, spitfire_obj):
             """Wire mechanics: open 201 on side0, populate grid, enable
             ops (unchanged from Phase 4)."""
-            from net.protocol_defs_r243 import ServerProt
-            from api.player_output.output import _build_runclientscript, _flush_varps
+            from api.player_output.output import _flush_varps
             gf = getattr(session, '_gameframe', None)
             side0_default = components.toplevel_osrs_stretch_side0.child
             toplevel = (gf.toplevel_id if gf
@@ -262,8 +263,7 @@ class CombatTabPlugin(PluginScript):
             session.ui.open_overlay(interfaces.autocast, toplevel, side0)
             _send_now(session, *encode_if_open_sub(interfaces.autocast, toplevel, side0, SUB_OVERLAY),
                       "IF_OPENSUB(autocast→side0)")
-            _send_now(session, ServerProt.RUNCLIENTSCRIPT,
-                      _build_runclientscript(CS2_AUTOCAST_INIT,
+            _send_now(session, *script_packets.run_client_script(CS2_AUTOCAST_INIT,
                                              _AC_UNIVERSE, _AC_SPELLS,
                                              _AC_INFO),
                       "RUNCLIENTSCRIPT(autocast_init)")
@@ -396,12 +396,9 @@ class CombatTabPlugin(PluginScript):
             # Weapon title texts — the .if3 defaults are placeholders;
             # rsmod PlayerInterfaceUpdates.updateCombatTab sets them
             # at login.
-            from net.protocol_defs_r243 import ServerProt
-            send(ServerProt.IF_SETTEXT,
-                 build_if_set_text(*title, "Unarmed"),
+            send(*interface_output.set_text(*title, "Unarmed"),
                  "IF_SETTEXT(combat title)")
-            send(ServerProt.IF_SETTEXT,
-                 build_if_set_text(*category, "Category: Unarmed"),
+            send(*interface_output.set_text(*category, "Category: Unarmed"),
                  "IF_SETTEXT(combat category)")
             # Special attack bar at 100% (sa_energy is 0 after
             # VARP_RESET, which renders an empty bar).

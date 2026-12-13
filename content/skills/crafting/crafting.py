@@ -27,6 +27,7 @@ osrs-dumps for every id.
 
 __all__ = ["CraftingPlugin"]
 
+from net import interface_output
 import logging
 import random
 from dataclasses import dataclass
@@ -2120,7 +2121,6 @@ class CraftingPlugin(PluginScript):
         """NPC op on a tanner — open the tanning interface."""
         from api.player_output.ui_api import if_open_main
         from api.player_output.output import _send
-        from net.protocol_defs_r243 import ServerProt
 
         if_open_main(session, TANNING_IFACE)
 
@@ -2130,19 +2130,14 @@ class CraftingPlugin(PluginScript):
         for i, tl in enumerate(TAN_LEATHERS):
             hide_name = self._obj_name(tl.product)
             # IF_SETOBJECT (component 324:100+i, item=tl.hide, zoom=250)
-            from api.player_output.interfaces import build_if_set_object
-            _send(session, ServerProt.IF_SETOBJECT,
-                  build_if_set_object(TANNING_IFACE, 100 + i,
+            _send(session, *interface_output.set_object(TANNING_IFACE, 100 + i,
                                       tl.hide, 250),
                   f"tan_item_{i}")
             # IF_SETTEXT for name and cost
-            from api.player_output.interfaces import build_if_set_text
-            _send(session, ServerProt.IF_SETTEXT,
-                  build_if_set_text(TANNING_IFACE, 108 + i,
+            _send(session, *interface_output.set_text(TANNING_IFACE, 108 + i,
                                     hide_name),
                   f"tan_name_{i}")
-            _send(session, ServerProt.IF_SETTEXT,
-                  build_if_set_text(TANNING_IFACE, 116 + i,
+            _send(session, *interface_output.set_text(TANNING_IFACE, 116 + i,
                                     f"{tl.cost} coins"),
                   f"tan_cost_{i}")
 

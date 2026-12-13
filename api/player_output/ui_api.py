@@ -49,13 +49,12 @@ tab_content.py, which is gone. _send_now is output._send under its
 click-handler-context name (the duplicate body retired, move #3).
 """
 
+from net import interface_output
+from net import script_codecs as script_packets
 import logging
 
 from net.protocol import encode_if_open_sub, encode_if_set_events
 from api.config.refs import FRAME_TARGETS, components
-from api.player_output.interfaces import (
-    build_if_close_sub, build_if_set_text,
-)
 # _send_now is output._send under its click-handler-context name — the
 # tab_content duplicate body was retired onto the canonical (move #3).
 from api.player_output.output import _send as _send_now
@@ -168,10 +167,7 @@ def _message(session, text):
 
 
 def _runclientscript(session, script_id, *args):
-    from api.player_output.output import _build_runclientscript
-    from net.protocol_defs_r243 import ServerProt
-    _send_now(session, ServerProt.RUNCLIENTSCRIPT,
-              _build_runclientscript(script_id, *args),
+    _send_now(session, *script_packets.run_client_script(script_id, *args),
               f"CS2_{script_id}")
 
 
@@ -182,17 +178,13 @@ def _open_sub(session, sub_if, dest_if, dest_child, sub_type, ctx):
 
 
 def _close_sub(session, dest_if, dest_child, ctx):
-    from net.protocol_defs_r243 import ServerProt
     dest_if, dest_child = translate_target(session, dest_if, dest_child)
-    _send_now(session, ServerProt.IF_CLOSESUB,
-              build_if_close_sub(dest_if, dest_child),
+    _send_now(session, *interface_output.close_sub(dest_if, dest_child),
               f"IF_CLOSESUB({ctx} -> {dest_if}:{dest_child})")
 
 
 def _set_text(session, comp, text):
-    from net.protocol_defs_r243 import ServerProt
-    _send_now(session, ServerProt.IF_SETTEXT,
-              build_if_set_text(comp[0], comp[1], text),
+    _send_now(session, *interface_output.set_text(comp[0], comp[1], text),
               f"IF_SETTEXT({comp[0]}:{comp[1]})")
 
 

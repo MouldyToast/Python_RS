@@ -6,6 +6,7 @@ title bar, 8-column item grid, working scrollbar, correct stack numbers
 and "<col=ff9040>name</col>" menu headers.
 """
 
+from net import interface_output
 import logging
 import math
 
@@ -63,10 +64,7 @@ _MASK = _ops(1, 2, 3, 4, 5, 6, 9, 10)
 
 
 def _hide(session, comp, hidden=True):
-    from api.player_output.interfaces import build_if_set_hide
-    from net.protocol_defs_r243 import ServerProt
-    _send_now(session, ServerProt.IF_SETHIDE,
-              build_if_set_hide(comp[0], comp[1], hidden),
+    _send_now(session, *interface_output.set_hide(comp[0], comp[1], hidden),
               f"IF_SETHIDE({comp[0]}:{comp[1]})")
 
 

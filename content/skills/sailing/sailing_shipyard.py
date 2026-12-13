@@ -43,13 +43,7 @@ from api.player_output.ui_api import (
     run_client_script, _send_now, if_open_main_modal,
     if_open_main_side_pair, mes,
 )
-from api.player_output.interfaces import (
-    build_if_set_hide, build_if_set_text,
-    IfEvent,
-)
-from api.player_output.output import (
-    _build_runclientscript,
-)
+from api.player_output.interfaces import IfEvent
 from engine.game.player_queue import queue_action, delay
 from engine.game.movement import telejump
 from engine.game.inv import get_inv, inv_send, inv_count, inv_remove, INV_INVENTORY
