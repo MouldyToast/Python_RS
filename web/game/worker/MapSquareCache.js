@@ -1,6 +1,6 @@
 import gameCache from "../../game-cache.json" with { type: "json" };
 // Bump the format when the worker's geometry or lighting output changes.
-const TERRAIN_FORMAT = 48; // Include minimap neighbour and var inputs.
+const TERRAIN_FORMAT = 49; // Include authored pick faces for ordinary squares.
 // Bump when decoded ordinary squares or their worker inputs change.
 const CACHE_FORMAT = 10;
 export let MAX_SQUARES = 256;
@@ -83,9 +83,9 @@ export function createMapSquareCache(storage = globalThis.indexedDB, maxBytes = 
             if (!db) return;
             const { geometry, terrainVertices, floor, indices, heightMapTextureData, doors, nativeScenery, roofLocPlanes, roofTerrainPlanes,
                 tileRenderFlags, bridgeSurfaceFlags, tilePresenceByLevel, tileLocOffsetsByLevel,
-                tileLocIdsByLevel, tileLocTypeRotByLevel, sceneryTracks, minimapBlobs, terrainBorder, terrainBorderBridges, ...metadata } = mesh;
+                tileLocIdsByLevel, tileLocTypeRotByLevel, terrainPickTileOffsets, terrainPickVertices, terrainPickPlanes, sceneryTracks, minimapBlobs, terrainBorder, terrainBorderBridges, ...metadata } = mesh;
             const tileBytes = [tileRenderFlags, bridgeSurfaceFlags, tilePresenceByLevel, tileLocOffsetsByLevel,
-                tileLocIdsByLevel, tileLocTypeRotByLevel].flat().reduce((total, array) => total + (array?.byteLength ?? 0), 0);
+                tileLocIdsByLevel, tileLocTypeRotByLevel, terrainPickTileOffsets, terrainPickVertices, terrainPickPlanes].flat().reduce((total, array) => total + (array?.byteLength ?? 0), 0);
             const trackGeometry = new Set();
             const tracks = sceneryTracks?.map(({geometry, ...track}) => {
                 if (geometry) trackGeometry.add(geometry);

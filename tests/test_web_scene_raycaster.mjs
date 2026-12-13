@@ -7,7 +7,7 @@ import { computeTileAt, screenToRay } from "../web/render/render/interact/menu2.
 import { MapManager } from "../web/game/MapManager.js";
 import { WebGLMapSquare } from "../web/render/WebGLMapSquare.js";
 import { LocType } from "../web/rs/config/loctype/LocType.js";
-import { buildTerrainPickData, buildTileLocData, HEIGHT_MAP_SIZE } from "../web/render/loader/SdMapDataLoader.js";
+import { buildTerrainPickData, buildTileLocData, HEIGHT_MAP_SIZE, SdMapDataLoader } from "../web/render/loader/SdMapDataLoader.js";
 import { MAX_LEVELS } from "../web/game/scene/TileSurface.js";
 import { VarManager } from "../web/rs/config/vartype/VarManager.js";
 
@@ -208,6 +208,33 @@ test("a transformed deck terrain hit uses the deck interaction plane", () => {
     };
     const tile = computeTileAt(host, {eye: [3246.25, 2, 3251.75], direction: [0, -1, 0], near: 0, far: 10});
     assert.deepEqual(tile, {x: 3232, y: 3236, plane: 1, worldViewId: 1024});
+});
+
+test("an angled root-world pick hits the invisible bridge tile before the water behind it", () => {
+    const planes = Array.from({length: 4}, () => ({
+        heights: new Int16Array(4096), floorIds: new Uint32Array(4096),
+        renderFlags: {}, colors: Array(4096).fill(null), overlays: {}, floorTextures: {}, locations: [],
+    }));
+    const bridge = 35 * 64 + 35;
+    const water = 36 * 64 + 35;
+    planes[0].colors[bridge] = planes[0].colors[water] = 0x305080;
+    planes[1].renderFlags[bridge] = 2;
+    planes[1].heights.fill(128);
+    planes[1].floorIds[bridge] = 161;
+    planes[1].overlays[bridge] = [null, null, 0, 0];
+    const scene = {square: [50, 50], planes, types: {}, models: {}};
+    const input = {scene, level: 0, allPlanes: true, layers: new Map(), heights: new Map(), scrollingLayers: new Set()};
+    const mesh = new SdMapDataLoader().buildGeometry(input);
+    const square = {...mesh, getLocalTileSpan: () => 64,
+        getRenderBaseTileX: () => 3200, getRenderBaseTileY: () => 3200};
+    const host = {mapManager: {visibleMaps: [square], visibleMapCount: 1}, getPlayerRawPlane: () => 0};
+    const ray = {eye: [3234.25, 0.5, 3235.25], direction: [1, -1, 0], near: 0, far: 10};
+    assert.deepEqual(computeTileAt(host, ray), {x: 3235, y: 3235, plane: 0});
+
+    // A transparent forced-ground overlay must let the click reach the actual floor.
+    planes[1].renderFlags[bridge] = 8;
+    Object.assign(square, new SdMapDataLoader().buildGeometry({...input, roofCutawayGeometry: true}));
+    assert.deepEqual(computeTileAt(host, ray), {x: 3236, y: 3235, plane: 0});
 });
 
 test("the raft's invisible cache overlay picks the deck ahead of the water", () => {

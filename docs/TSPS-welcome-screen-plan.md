@@ -235,6 +235,8 @@ Shift-right-click transforms the offered Walk here entry through `GroundMarkerPl
 
 For bridge markers, the terrain picker caps root-world triangles at the player's plane and the roof limit, as in TSPS `render/render/terrain/pick`. Ground Markers stores the Walk here coordinates on the player's logical plane. `SceneGeometry.sceneTileHeight` chooses the bridge height plane once at the tile centre and samples all four corners on that plane.
 
+TSPS `88c79235cd` builds pick triangles for all full squares from visible and hidden `SceneTileModel` faces in `render/loader/SdMapDataLoader`. The interaction check uses the nearest eligible triangle to populate Walk here, and Ground Markers uses those scene coordinates. Ordinary Python_RS squares now use the same authored tile picker as world-entity decks. The regression exercises an angled ray over a transparent bridge deck with water behind it and the visible-only exception for forced-ground overlays. With cache 2796 at the Falador bridge, the angled picker returned (3042, 3378) on transparent overlay 64. The same ray against rendered ground alone returned (3041, 3378).
+
 ## Revision 243 floating world-map controls
 
 Pinned TSPS `NetworkBuilder.ts` routes world-map orb operation 2 through `PacketSender.toggleWorldMap`, which sends the player marker and mounts group 595 under the gameframe's floater. Python_RS uses the existing native revision 243 handlers. The browser forwards operation 2 on orb `160:55` and the close/legend operations on `595:4`, `595:38`, and `595:24` through `IF_BUTTONX`. Group 595's cache on-load script 1707 creates the controls. The browser uses the shared widget event, operation, and shortcut paths.

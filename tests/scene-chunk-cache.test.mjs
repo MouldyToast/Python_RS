@@ -480,6 +480,7 @@ test("stock roof cutoff keeps actors' logical plane and filters the loaded upper
     assert.deepEqual(mesh.sceneryDrawRanges.full.map(range => range.planeCullLevel), [0, 2]);
     const point = {x: 3202, y: 3203};
     const map = {...mesh, x: 3200, z: 3200, opaqueRanges: [[0, mesh.opaqueEnd]],
+        getLocalTileSpan: () => 64,
         getRenderBaseTileX: () => 3200, getRenderBaseTileY: () => 3200,
         getTileRenderFlag: (_plane, x, y) => x === 1 && y === 2 ? 4 : 0};
     const manager = {getMapForWorldTile: () => map};
