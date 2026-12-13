@@ -82,7 +82,7 @@ class BoatObserverTests(unittest.TestCase):
                           for x in (3200, 3248)]
 
     def test_movement_removal_and_reentry(self):
-        from net.worldentity_info import tracked_world_views
+        from net.worldentity_codecs import tracked_world_views
 
         def tick(player, views):
             self.worlds.select_boats(player)

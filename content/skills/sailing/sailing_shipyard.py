@@ -551,7 +551,8 @@ def _prepare_shipyard_entity(session, boat_type):
         alloc_boat_instance as _alloc_boat_instance,
     )
     from net.rebuild import world_entity_payload
-    from net.worldentity_info import encode_worldentity_info, make_zone_lookup
+    from net.worldentity_info import make_zone_lookup
+    from net.worldentity_codecs import encode_worldentity_info
     from net.npc_codecs import encode_npc_info_we_add
 
     region = _alloc_boat_instance(boat_type)
@@ -2005,7 +2006,7 @@ def _exit_shipyard_tick1(session, server):
     # ── C. Delete worldentity + free instance ──
     we_idx = getattr(session, "_shipyard_we_index", None)
     if we_idx is not None:
-        from net.worldentity_info import encode_worldentity_info
+        from net.worldentity_codecs import encode_worldentity_info
         we_del = encode_worldentity_info([{"op": 0}], [], 0, 0)
         session.player_info_state._we_pending = (
             we_del, None, None, None, [])

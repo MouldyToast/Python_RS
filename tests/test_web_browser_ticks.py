@@ -516,7 +516,7 @@ for (const [i, stream] of streams.entries()) {
         from content.skills.sailing.sailing_defs import RAFT_TYPE
         from net.zone_codecs import full_header, build_loc_add_change
         from net.rebuild_r243 import encode_rebuild_worldentity_v2
-        from net.worldentity_info import encode_worldentity_info
+        from net.worldentity_codecs import encode_worldentity_info
 
         raft = RAFT_TYPE
         slot = raft.hp_npc_index

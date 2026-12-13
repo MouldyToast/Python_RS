@@ -29,7 +29,7 @@ from content import worldmap
 from content.interfaces import welcome_screen
 from engine.game.inv import INV_INVENTORY
 from engine.game.zone_updates import zone_key
-from net.worldentity_info import tracked_world_views
+from net.worldentity_codecs import tracked_world_views
 from net.player_info import PlayerInfoState
 from net.native_client_r243 import LoginRejected, NativeClientR243
 from net.rebuild import npc_build_base
