@@ -28,6 +28,15 @@ test("helm depth tags preserve animation labels and leave the right hand and lef
     assert.deepEqual(packed.map(label => label >> 9), [1,1,1, 0,0,0, 2,2,2, 0,0,0, 0,0,0]);
 });
 
+test("helm sleeve depth tags follow clothing and stop at skin and torso faces", () => {
+    const skins = [22, 23, 25, 24, 26, 59, 22, 23, 25, 17, 18, 19, 25, 10, 11];
+    const faces = [0,1,2,0, 3,4,5,0, 6,7,8,0, 9,10,11,0, 12,13,14,0];
+    const skinFaces = Uint8Array.of(0, 0, 1, 0, 0);
+    const packed = Array.from(restMeshLabels([{skins, faces, skinFaces}]));
+    assert.deepEqual(packed.map(label => label & 511), skins.map(skin => skin + 1));
+    assert.deepEqual(packed.map(label => label >> 9), [1,1,1, 1,1,1, 0,0,0, 0,0,0, 0,0,0]);
+});
+
 test("the Venator bow uses its imported turn and sideways walk sequences", () => {
     const data = JSON.parse(readFileSync(new URL("../data/tsps_weapon_stances.json", import.meta.url), "utf8"));
     const controller = createPlayerAnimController({

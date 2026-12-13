@@ -168,6 +168,10 @@ export class PlayerModelLoader {
             mesh.faceRenderLayers.set(layers, offset);
             offset += layers.length;
         }
+        // Keep the cache's skin designation before the appearance palette changes the colour.
+        const skinColor = palettes.PLAYER_BODY_RECOLOR_FROM_1[4] & 0xffff;
+        mesh.skinFaces = Uint8Array.from({length: merged.faceCount}, (_, face) =>
+            !mesh.materials[face] && mesh.faces[face * 4 + 3] === skinColor ? 1 : 0);
         applyBodyColors(mesh, colors);
         return mesh;
     }

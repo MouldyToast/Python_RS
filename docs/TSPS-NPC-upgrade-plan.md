@@ -142,10 +142,11 @@ TSPS assigns hands layer 7 and applies its equipment depth bias against
 scenery. A live Port Sarim A/B comparison at the same rear-quarter camera
 angle and the same raft helm-loop frame showed the far hand through the
 helm with the bias enabled. Without the bias, the helm occluded those
-pixels. Python_RS uses geometric depth for the left hand during helm grip,
-hold and trim poses, and for the right foot during the equivalent raft
-poses. The cache animation labels identify those faces in both GPU and CPU
-poses. The selected faces skip the player depth bias and floor projection.
+pixels. Python_RS uses geometric depth for the left hand and sleeve during
+helm grip, hold and trim poses, and for the right foot during the equivalent
+raft poses. Cache animation labels and the skin colour before recolouring
+identify those faces in both GPU and CPU poses. The selected faces skip the
+player depth bias and floor projection.
 [TSPS helm animation caller](https://github.com/RSPSApp/tsps/blob/88c79235cd948192dfbebf65e34b370077ffb717/server/plugins/skills/sailing/Helm.Sailing.js#L151) ·
 [TSPS player depth](https://github.com/RSPSApp/tsps/blob/88c79235cd948192dfbebf65e34b370077ffb717/client/render/shaders/player.vert.glsl#L169)
 

@@ -27,7 +27,7 @@ const HELM_ACTION_SEQUENCES = new Set([
 export function playerHelmDepthMask(player, worldViewId) {
     const sequence = player.path?.actionPose?.seqId;
     if ((worldViewId ?? -1) < 0 || !HELM_ACTION_SEQUENCES.has(sequence)) return 0;
-    return sequence <= 13344 ? 3 : 1; // Left hand, plus the right foot on the raft.
+    return sequence <= 13344 ? 3 : 1; // Left hand and sleeve, plus the right foot on the raft.
 }
 
 export function shouldUseUnanimatedIdlePlayer(activePlayerCount, lowPriority, moving, actionActive, movementSeqId, idleSeqId) {
