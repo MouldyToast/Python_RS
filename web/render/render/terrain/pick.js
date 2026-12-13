@@ -1,6 +1,25 @@
+import { Scene } from "../../../rs/scene/Scene.js";
 import { rayIntersectsBox } from "../../../game/math/Raycast.js";
 import { roofRangeVisible } from "../../RoofCutaway.js";
 import { getWorldEntityAdjustedTerrainRay } from "../worldEntity2.js";
+
+// Read the raw height plane without promoting it a second time at a bridge edge.
+export function sampleHeightAtExactPlane(square, worldX, worldZ, plane) {
+    const data = square?.heightMapTextureData;
+    if (!data?.length) return 0;
+    const border = Scene.MAP_SQUARE_BORDER_SIZE;
+    const size = Scene.MAP_SQUARE_SIZE + 2 * border;
+    const localX = Math.floor((worldX - square.getRenderBaseTileX()) * 128);
+    const localZ = Math.floor((worldZ - square.getRenderBaseTileY()) * 128);
+    const ix = (localX >> 7) + border, iz = (localZ >> 7) + border;
+    if (ix < 0 || iz < 0 || ix + 1 >= size || iz + 1 >= size) return 0;
+    const index = (plane * size + iz) * size + ix;
+    const u = localX & 127, v = localZ & 127;
+    const units = Scene.UNITS_TILE_HEIGHT_BASIS;
+    const south = ((data[index] * (128 - u) + data[index + 1] * u) * units) >> 7;
+    const north = ((data[index + size] * (128 - u) + data[index + size + 1] * u) * units) >> 7;
+    return ((south * (128 - v) + north * v) >> 7) / 128;
+}
 
 function intersectTerrainPickTriangle(ray, geometry, i, closest, stride = 9) {
     const [ox, oy, oz] = ray.eye;
@@ -108,8 +127,7 @@ export function pickSceneTerrain(host, ray, uncut = false) {
     let tile;
     const {visibleMaps, visibleMapCount} = host.mapManager;
     const roofPlaneLimit = uncut ? 3 : host.roofPlaneLimit ?? 3;
-    const selectLimit = !uncut && host.roofCutawayGeometry
-        ? Math.min(host.getPlayerRawPlane(), roofPlaneLimit) : roofPlaneLimit;
+    const selectLimit = uncut ? roofPlaneLimit : Math.min(host.getPlayerRawPlane?.() ?? roofPlaneLimit, roofPlaneLimit);
     const decks = uncut ? [] : host.interactionView?.deckSquares ?? [];
     for (const square of [...visibleMaps.slice(0, visibleMapCount), ...decks]) {
         if (uncut && (square.farOnly || square.interactionPlane >= 0)) continue;

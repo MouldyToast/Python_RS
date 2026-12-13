@@ -92,6 +92,7 @@ ASSETS = {
     "/game/ecs/RenderGlide.js": ("game/ecs/RenderGlide.js", "text/javascript; charset=utf-8"),
     "/game/npc/NpcInstanceFlushController.js": ("game/npc/NpcInstanceFlushController.js", "text/javascript; charset=utf-8"),
     "/game/ClientState.js": ("game/ClientState.js", "text/javascript; charset=utf-8"),
+    "/game/scene/SceneGeometry.js": ("game/scene/SceneGeometry.js", "text/javascript; charset=utf-8"),
     "/game/scene/worldPoint.js": ("game/scene/worldPoint.js", "text/javascript; charset=utf-8"),
     "/game/plugins/groundmarkers/GroundMarkerConfig.js": ("game/plugins/groundmarkers/GroundMarkerConfig.js", "text/javascript; charset=utf-8"),
     "/game/plugins/groundmarkers/GroundMarkerOverlay.js": ("game/plugins/groundmarkers/GroundMarkerOverlay.js", "text/javascript; charset=utf-8"),

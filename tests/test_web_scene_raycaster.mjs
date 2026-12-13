@@ -315,3 +315,24 @@ test("a hover uses resident loc geometry while a click can wait for the model", 
     assert.equal((await clicking)[0].interactId, 42);
     assert.equal((await picker.raycast(ray, hover))[0].interactId, 42);
 });
+
+
+test("an angled tile pick accepts the bridge but skips closer upper terrain with roof cutaway disabled", () => {
+    const terrainPickTileOffsets = new Uint32Array(64 * 64 + 1);
+    const upper = 3 * 64 + 1;
+    terrainPickTileOffsets.fill(1, upper + 1);
+    terrainPickTileOffsets.fill(2, upper + 2);
+    const square = {
+        getRenderBaseTileX: () => 3200, getRenderBaseTileY: () => 3200, getLocalTileSpan: () => 64,
+        terrainPickTileOffsets,
+        terrainPickVertices: Float32Array.of(-31, 1, -29, -30, 1, -29, -31, 1, -28,
+            -30, 0, -29, -29, 0, -29, -30, 0, -28),
+        terrainPickPlanes: Uint8Array.of((1 << 2) | 1, 1),
+    };
+    const host = {getPlayerRawPlane: () => 0, roofPlaneLimit: 3, roofCutawayGeometry: false,
+        mapManager: {visibleMaps: [square], visibleMapCount: 1}};
+    const ray = {eye: [3200.25, 2, 3203.25], direction: [1, -1, 0], near: 0, far: 10};
+    assert.deepEqual(computeTileAt(host, ray), {x: 3202, y: 3203, plane: 0});
+    host.getPlayerRawPlane = () => 1;
+    assert.deepEqual(computeTileAt(host, ray), {x: 3201, y: 3203, plane: 1});
+});

@@ -1,3 +1,4 @@
+import { sampleHeightAtExactPlane } from "./render/render/terrain/pick.js";
 import { clearWorldEntityOverlays, ensureWorldEntityOverlaysLoaded } from "./render/render/worldEntity.js";
 import { projectDeckToWorld } from "./render/render/worldEntityMotion.js";
 import { getCollisionFlagAt } from "./render/render/collision.js";
@@ -853,6 +854,17 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         }
     }
 
+    const heightSampler = {
+        getHeightSamplePlaneForTile(x, z, plane) {
+            const square = drawnSources().get(`${x >> 6},${z >> 6}`);
+            return resolveHeightSamplePlaneForLocal(square, plane, x & 63, z & 63);
+        },
+        getTileHeightAtPlane(x, z, plane) {
+            const square = drawnMeshes().get(`${Math.floor(x) >> 6},${Math.floor(z) >> 6}`);
+            return TERRAIN_Y_ORIGIN + sampleHeightAtExactPlane(square, x, z, plane);
+        },
+    };
+
     function groundY(x, z, halfSize, plane = level, deck) {
         const tileX = Math.floor(x + 0.5), tileZ = Math.floor(z + 0.5);
         const u = x + 0.5 - tileX, v = z + 0.5 - tileZ;
@@ -1013,7 +1025,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         renderer.updateSceneGeometry(
             (x, height, y) => projectOverlay(overlayMatrix, x - baseX - 32, height, y - baseZ - 32,
                 canvas.clientWidth, canvas.clientHeight),
-            (x, y, plane) => groundY(x - 0.5, y - 0.5, 0, plane),
+            heightSampler,
         );
         const nextSceneryFrame = updateAnimatedLocs(renderer, now, deckSquares);
         checkFrameInteractions(renderer);

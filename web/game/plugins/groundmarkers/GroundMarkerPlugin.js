@@ -115,7 +115,7 @@ export class GroundMarkerPlugin extends Plugin {
         if (index < 0) return entries;
         const tile = entries[index].tile;
         const worldPoint = fromLocalInstance(this.instanceScene(), {x: tile.x, y: tile.y,
-            plane: tile.plane ?? tile.level ?? this.playerPlane()});
+            plane: this.playerPlane()});
         const point = this.toPoint(worldPoint);
         const regionPoints = this.getPoints(point.regionId);
         const existing = regionPoints.find(saved => samePoint(saved, point));

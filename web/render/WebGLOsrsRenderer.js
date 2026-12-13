@@ -1,3 +1,4 @@
+import { sceneTileHeight } from "../game/scene/SceneGeometry.js";
 import { WorldEntityAnimator } from "./WorldEntityAnimator.js";
 import { getWorldEntityMovement, pickSeaPoint, projectDeckToWorld } from "./render/worldEntityMotion.js";
 import { applyWorldEntityLoc, clearWorldEntityLocs } from "./render/worldEntity.js";
@@ -148,8 +149,11 @@ export class WebGLOsrsRenderer extends GameRenderer {
         return getLocUpdates(this, mapX, mapY);
     }
 
-    updateSceneGeometry(worldToScreen, tileHeight) {
-        this.osrsClient.sceneGeometry = {worldToScreen, tileHeight};
+    updateSceneGeometry(worldToScreen, heightSampler) {
+        this.osrsClient.sceneGeometry = {
+            worldToScreen,
+            tileHeight: (x, y, plane, anchorX, anchorY) => sceneTileHeight(heightSampler, x, y, plane, anchorX, anchorY),
+        };
     }
 
     setMapManager(mapManager, scheduleDraw, npcCandidatesProvider, playerCandidatesProvider) {

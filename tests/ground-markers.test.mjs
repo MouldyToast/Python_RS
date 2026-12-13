@@ -6,6 +6,9 @@ import { checkInteractions } from "../web/render/render/interact/check.js";
 import { GameState } from "../web/game/login/GameState.js";
 import { ClientPluginManager } from "../web/game/plugins/ClientPluginManager.js";
 import { ConfigManager } from "../web/runelite/client/config/ConfigManager.js";
+import { sceneTileHeight } from "../web/game/scene/SceneGeometry.js";
+import { sampleHeightAtExactPlane } from "../web/render/render/terrain/pick.js";
+import { Scene } from "../web/rs/scene/Scene.js";
 import { createMinimapGeometry } from "../web/game/scene/minimapProjection.js";
 import { planWidgetOverlayRedraw, WidgetsOverlay } from "../web/ui/devoverlay/WidgetsOverlay.js";
 import { CORE_PLUGINS } from "../web/runelite/client/plugins/index.js";
@@ -100,4 +103,41 @@ test("overlay damage includes previous and new coverage and changes without cove
     const unbounded = {signature: () => "changed"};
     assert.equal(planWidgetOverlayRedraw([unbounded], [overlay], signatures, rects, rect => rect).needsFullRedraw, true);
     assert.equal(planWidgetOverlayRedraw([], [overlay], signatures, rects, rect => rect).setChanged, true);
+});
+
+
+test("bridge markers keep the player plane in storage and use the bridge height at every corner", async () => {
+    const {client, plugin} = fixture();
+    const sampled = [];
+    const heightSources = {
+        getHeightSamplePlaneForTile: (x, y, plane) => x === 3200 && y === 3200 ? plane + 1 : plane,
+        getTileHeightAtPlane(x, y, plane) {
+            sampled.push([x, y, plane]);
+            return plane * 2;
+        },
+    };
+    client.sceneGeometry.tileHeight = (...args) => sceneTileHeight(heightSources, ...args);
+    await plugin.start();
+    plugin.transformMenuEntries([{option: "Walk here", tile: {x: 3200, y: 3200, plane: 1}}],
+        {surface: "world", shiftKey: true})[0].onClick();
+    assert.equal(plugin.getPoints(12850)[0].z, 0);
+
+    const [overlay] = plugin.widgetOverlays();
+    overlay.draw({renderer: {drawPolyline() {}, drawPolygon() {}}});
+    assert.deepEqual(sampled, [[3200, 3200, 1], [3201, 3200, 1], [3201, 3201, 1], [3200, 3201, 1]]);
+});
+
+test("exact-plane sampling keeps native bilinear heights between bridge corners", () => {
+    const border = Scene.MAP_SQUARE_BORDER_SIZE;
+    const size = Scene.MAP_SQUARE_SIZE + border * 2;
+    const data = new Int16Array(size * size * 4);
+    const corner = (size + border) * size + border;
+    data[corner] = 16;
+    data[corner + 1] = 32;
+    data[corner + size] = 48;
+    data[corner + size + 1] = 64;
+    const square = {heightMapTextureData: data, getRenderBaseTileX: () => 3200, getRenderBaseTileY: () => 3200};
+    assert.equal(sampleHeightAtExactPlane(square, 3200.5, 3200.5, 1), 2.5);
+    assert.equal(sampleHeightAtExactPlane(square, 3201, 3201, 1), 4);
+    assert.equal(sampleHeightAtExactPlane(square, 3201, 3201, 0), 0);
 });

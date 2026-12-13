@@ -499,5 +499,7 @@ test("stock roof cutoff keeps actors' logical plane and filters the loaded upper
     const ray = {eye: [3204.25, 5, 3203.25], direction: [0, -1, 0], near: 0, far: 10};
     assert.equal(computeTileAt(host, ray), undefined);
     host.roofPlaneLimit = 3;
-    assert.deepEqual(computeTileAt(host, ray), {x: 3204, y: 3203, plane: 0});
+    assert.equal(computeTileAt(host, ray), undefined);
+    host.getPlayerRawPlane = () => 1;
+    assert.deepEqual(computeTileAt(host, ray), {x: 3204, y: 3203, plane: 1});
 });
