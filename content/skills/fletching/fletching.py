@@ -67,9 +67,8 @@ logger = logging.getLogger("rsprox.skills")
 # cooking.py's block verbatim (rev-239 symbols/component.sym).
 # ════════════════════════════════════════════════════════════════
 SKILLMULTI_IFACE = refs.interfaces.skillmulti
-_ITEM_CHILD_BASE = refs.components.skillmulti_a.child           # 270:15 skillmulti:a … 270:32 :r
 CS2_SKILLMULTI_SETUP = refs.client_scripts.skillmulti_setup
-MENU_CAP = 18
+MENU_CAP = len(refs.SKILLMULTI_ITEMS)
 
 
 @dataclass
@@ -696,7 +695,7 @@ class FletchingPlugin(PluginScript):
 
         for i in range(len(products)):
             if_set_events(session,
-                          (SKILLMULTI_IFACE, _ITEM_CHILD_BASE + i),
+                          refs.SKILLMULTI_ITEMS[i],
                           start=0, end=28, mask=EV_PAUSEBUTTON)
 
         session.pending_fletch_menu = (tag, list(products))
@@ -728,7 +727,7 @@ class FletchingPlugin(PluginScript):
                           mode, names, 28, *objs, 28)
 
         if_set_events(session,
-                      (SKILLMULTI_IFACE, _ITEM_CHILD_BASE),
+                      refs.SKILLMULTI_ITEMS[0],
                       start=0, end=28, mask=EV_PAUSEBUTTON)
 
         session.pending_fletch_menu = (tag, list(data) if data else [])
@@ -761,7 +760,7 @@ class FletchingPlugin(PluginScript):
             self._forwarding = False
 
     def _menu_resume(self, session, child, sub):
-        """child = 15+slot (which product), sub = quantity chosen."""
+        """child identifies the product slot, sub = quantity chosen."""
         from api.player_output.dialogs import CHAT_MODAL
 
         pending = getattr(session, "pending_fletch_menu", None)
@@ -772,7 +771,7 @@ class FletchingPlugin(PluginScript):
             return
 
         tag, data = pending
-        slot = child - _ITEM_CHILD_BASE
+        slot = refs.SKILLMULTI_ITEM_INDEX.get(child, -1)
         qty = sub if 1 <= sub <= 28 else 1
 
         if tag == "log_cut":

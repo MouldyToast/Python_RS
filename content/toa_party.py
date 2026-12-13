@@ -104,8 +104,7 @@ LOBBY_NAMES_COMP = components.toa_lobby_names   # 773:5 — server-written
 
 # Presets: 5 slots × 3 bitfield varps, per player (persist via the
 # normal varp save).  Selected slot = varbit 14541 (3592 bits 27-30).
-PRESET_VARP_BASE    = refs.varps.toa_invocations_preset_1a          # slot n → varps base+3n .. base+3n+2
-PRESET_SLOTS        = 5
+PRESET_SLOTS        = len(refs.TOA_INVOCATION_PRESETS)
 VB_PRESET_SELECTED  = refs.varbits.toa_preset_selected
 PRESET_CLICK_COMP   = components.toa_partydetails_presets_button_click
                                     # 774:98 — IF_BUTTONX,
@@ -115,9 +114,7 @@ EV_OP1_OP2 = (1 << 32) | (1 << 33)  # IfEvent.Op1 | IfEvent.Op2
 # ── varps / varbits (verified vs dump.varbit) ──────────────────────
 VARP_MYCONTROLLER = refs.varps.toa_mycontroller            # -1 = no party, else party id
 VB_PARTYSTATUS = refs.varbits.toa_client_partystatus              # 0=No Party 1=Party 2=Step Inside Now!
-VB_P0          = refs.varbits.toa_client_p0              # .. 14353 = p7 (HP orb states)
 VB_PARTYSLOT   = refs.varbits.toa_client_partyslot              # 1-based own slot
-VB_PRIMARY0    = refs.varbits.toa_client_primary0              # .. 14369 (leader flag per slot)
 VB_RAID_LEVEL  = refs.varbits.toa_client_raid_level
 
 EV_PAUSEBUTTON = 1 << 0             # IfEvent.PauseButton (dialogs.py)
@@ -490,9 +487,9 @@ def _on_partydetails_button(session, child, sub):
             if slot < 1 or slot > PRESET_SLOTS:
                 _mes(session, "Select a preset slot first.")
             else:
-                base = PRESET_VARP_BASE + 3 * (slot - 1)
+                preset = refs.TOA_INVOCATION_PRESETS[slot - 1]
                 my.invocations = _sanitize_invocations(
-                    [session.varps.get_varp(base + i) for i in range(3)])
+                    [session.varps.get_varp(varp) for varp in preset])
                 _recompute_raid_level(my)
                 sync_party(my)
                 open_party_details(session, my)
@@ -502,9 +499,9 @@ def _on_partydetails_button(session, child, sub):
             if slot < 1 or slot > PRESET_SLOTS:
                 _mes(session, "Select a preset slot first.")
             else:
-                base = PRESET_VARP_BASE + 3 * (slot - 1)
-                for i in range(3):
-                    session.varps.set_varp(base + i, my.invocations[i])
+                preset = refs.TOA_INVOCATION_PRESETS[slot - 1]
+                for index, varp in enumerate(preset):
+                    session.varps.set_varp(varp, my.invocations[index])
                 _flush_varps(session)
                 _mes(session, f"Invocations saved to preset {slot}.")
                 open_party_details(session, my)
@@ -618,12 +615,12 @@ def sync_party(party):
         v.set_varbit(VB_PARTYSLOT, idx + 1)
         for i in range(MAX_PARTY):
             if i < len(party.members):
-                v.set_varbit(VB_P0 + i, _hp_state(_resolve(party.members[i])))
-                v.set_varbit(VB_PRIMARY0 + i,
+                v.set_varbit(refs.TOA_PARTY_MEMBER_HP[i], _hp_state(_resolve(party.members[i])))
+                v.set_varbit(refs.TOA_PARTY_MEMBER_PRIMARY[i],
                              1 if party.members[i] == party.leader else 0)
             else:
-                v.set_varbit(VB_P0 + i, 0)
-                v.set_varbit(VB_PRIMARY0 + i, 0)
+                v.set_varbit(refs.TOA_PARTY_MEMBER_HP[i], 0)
+                v.set_varbit(refs.TOA_PARTY_MEMBER_PRIMARY[i], 0)
         v.set_varbit(VB_RAID_LEVEL, party.raid_level)
         _flush_varps(sess)
         run_client_script(sess, CS2_HUD_STATUSNAMES, *names)
@@ -657,11 +654,11 @@ def open_raid_hud(session, party=None, elapsed_ticks=0):
         v.set_varp(VARP_MYCONTROLLER, -1)
         v.set_varbit(VB_PARTYSTATUS, 0)
         v.set_varbit(VB_PARTYSLOT, 1)
-        v.set_varbit(VB_P0, _hp_state(session))
-        v.set_varbit(VB_PRIMARY0, 1)
+        v.set_varbit(refs.TOA_PARTY_MEMBER_HP[0], _hp_state(session))
+        v.set_varbit(refs.TOA_PARTY_MEMBER_PRIMARY[0], 1)
         for i in range(1, MAX_PARTY):
-            v.set_varbit(VB_P0 + i, 0)
-            v.set_varbit(VB_PRIMARY0 + i, 0)
+            v.set_varbit(refs.TOA_PARTY_MEMBER_HP[i], 0)
+            v.set_varbit(refs.TOA_PARTY_MEMBER_PRIMARY[i], 0)
         _flush_varps(session)
         names = [_display_name(uname)] + [""] * (MAX_PARTY - 1)
         run_client_script(session, CS2_HUD_STATUSNAMES, *names)
@@ -682,8 +679,8 @@ def _clear_membership(session):
     v.set_varbit(VB_PARTYSTATUS, 0)
     v.set_varbit(VB_PARTYSLOT, 0)
     for i in range(MAX_PARTY):
-        v.set_varbit(VB_P0 + i, 0)
-        v.set_varbit(VB_PRIMARY0 + i, 0)
+        v.set_varbit(refs.TOA_PARTY_MEMBER_HP[i], 0)
+        v.set_varbit(refs.TOA_PARTY_MEMBER_PRIMARY[i], 0)
     v.set_varbit(VB_RAID_LEVEL, 0)
     _flush_varps(session)
     uname = session.username.lower()
@@ -817,9 +814,9 @@ def _on_preset_slot_button(session=None, op=1, sub=-1, **_):
     if op == 1:                             # Select (highlight slot)
         session.varps.set_varbit(VB_PRESET_SELECTED, sub + 1)
     elif op == 2:                           # Clear slot
-        base = PRESET_VARP_BASE + 3 * sub
-        for i in range(3):
-            session.varps.set_varp(base + i, 0)
+        preset = refs.TOA_INVOCATION_PRESETS[sub]
+        for varp in preset:
+            session.varps.set_varp(varp, 0)
     else:
         return
     _flush_varps(session)
@@ -952,7 +949,7 @@ def sync_hp_orbs(inst_session, manager):
         player = _resolve(owner)
         if player is None:
             return
-        player.varps.set_varbit(VB_P0, _hp_state(player))
+        player.varps.set_varbit(refs.TOA_PARTY_MEMBER_HP[0], _hp_state(player))
         _flush_varps(player)
         return
 
@@ -971,5 +968,5 @@ def sync_hp_orbs(inst_session, manager):
         if sess is None:
             continue
         for i in range(MAX_PARTY):
-            sess.varps.set_varbit(VB_P0 + i, hp_states[i])
+            sess.varps.set_varbit(refs.TOA_PARTY_MEMBER_HP[i], hp_states[i])
         _flush_varps(sess)

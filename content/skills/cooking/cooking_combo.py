@@ -85,9 +85,8 @@ logger = logging.getLogger("rsprox.skills")
 # (enum_1809: 22 "Make", 12 "Cut").
 # ════════════════════════════════════════════════════════════════
 SKILLMULTI_IFACE = refs.interfaces.skillmulti          # symbols/interface.sym
-_ITEM_CHILD_BASE = refs.components.skillmulti_a.child           # 270:15 skillmulti:a … 270:32 :r
 CS2_SKILLMULTI_SETUP = refs.client_scripts.skillmulti_setup
-MENU_CAP = 18                   # item slots a..r
+MENU_CAP = len(refs.SKILLMULTI_ITEMS)
 
 
 @dataclass
@@ -247,7 +246,7 @@ class CookingComboPlugin(PluginScript):
 
         for i in range(len(entries)):
             if_set_events(session,
-                          (SKILLMULTI_IFACE, _ITEM_CHILD_BASE + i),
+                          refs.SKILLMULTI_ITEMS[i],
                           start=0, end=28, mask=EV_PAUSEBUTTON)
 
         session.pending_combo_menu = list(entries)
@@ -280,7 +279,7 @@ class CookingComboPlugin(PluginScript):
             self._forwarding = False
 
     def _make_resume(self, session, child, sub):
-        """child = 15+slot (which product), sub = quantity chosen
+        """child identifies the product slot, sub = quantity chosen
         client-side (0 arrives in no-quantity modes — treated as 1)."""
         from api.player_output.dialogs import CHAT_MODAL
         from api.player_output.ui_api import _close_sub
@@ -290,7 +289,7 @@ class CookingComboPlugin(PluginScript):
         _close_sub(session, CHAT_MODAL[0], CHAT_MODAL[1], "makemenu")
         if pending is None:
             return
-        slot = child - _ITEM_CHILD_BASE
+        slot = refs.SKILLMULTI_ITEM_INDEX.get(child, -1)
         if not (0 <= slot < len(pending)):
             return
         qty = sub if 1 <= sub <= 28 else 1

@@ -65,7 +65,6 @@ VARBIT_LASTLOC_SET = refs.varbits.fairyring_lastloc_set     # fairyring_lastloc_
 
 # ── Favourite slots ──────────────────────────────────────────
 VARBIT_FAVE_OPVIS = refs.varbits.fairyrings_favourite_opvis      # fairyrings_favourite_opvis (varp 816 bits 6-17)
-VARBIT_FAVE_BASE = refs.varbits.fairyring_fave_1       # fairyring_fave_1 … _10 (7-bit: 0-63 unset, 64+ set)
 _FAVE_CODE_OFFSET = 64         # stored value = code_index + 64
 
 # ── FX (seq.sym / spotanim.sym verified rev-239) ─────────────
@@ -81,7 +80,7 @@ LOC_HOMEHUB = 29560            # fairyring_homehub  (Zanaris hub)
 # ── Interface IDs ─────────────────────────────────────────────
 IF_DIAL = refs.interfaces.fairyrings
 IF_LOG = refs.interfaces.fairyrings_log
-DIAL_CONFIRM_CHILD = 26        # confirm/teleport button on 398
+DIAL_CONFIRM_CHILD = refs.components.fairyrings_confirm.child
 
 # ── Rotor encoding ────────────────────────────────────────────
 # Each rotor cycles through 4 letters.  The varbit value 0-3 maps
@@ -210,13 +209,9 @@ _LOG_CHILD_TO_CODE = {}
 for _d in DESTINATIONS:
     _LOG_CHILD_TO_CODE[_code_to_log_child(_d[0])] = _d[0]
 
-# Fave components (381:141-150 text, 151-160 code, 161-165+167-171 icons)
-_FAVE_TEXT_CHILDREN = tuple(range(141, 151))      # fave_1 … fave_10
-_FAVE_CODE_CHILDREN = tuple(range(151, 161))      # fave_code_1 … _10
-_FAVE_ICON_CHILDREN = (161, 162, 163, 164, 165,   # fave_icon_1 … _5
-                       167, 168, 169, 170, 171)    # fave_icon_6 … _10
-# icon child → slot index (0-9)
-_FAVE_ICON_TO_SLOT = {c: i for i, c in enumerate(_FAVE_ICON_CHILDREN)}
+# Icon child → favourite slot index.
+_FAVE_ICON_TO_SLOT = {comp.child: index
+                      for index, comp in enumerate(refs.FAIRY_RING_FAVOURITE_ICONS)}
 
 
 # ══════════════════════════════════════════════════════════════
@@ -321,20 +316,20 @@ def _populate_log(session):
         if_set_text(session, (IF_LOG, child), "<br>" + dest[5])
 
     # Favourite entries (381:141-150 text + 151-160 code)
-    for slot in range(10):
-        raw = session.varps.get_varbit(VARBIT_FAVE_BASE + slot)
+    for slot, varbit in enumerate(refs.FAIRY_RING_FAVOURITE_VARBITS):
+        raw = session.varps.get_varbit(varbit)
         if raw >= _FAVE_CODE_OFFSET:
             code_index = raw - _FAVE_CODE_OFFSET
             code = _index_to_code(code_index)
             fave_dest = _BY_CODE.get(code)
             tag = fave_dest[5] if fave_dest else code
-            if_set_text(session, (IF_LOG, _FAVE_TEXT_CHILDREN[slot]),
+            if_set_text(session, refs.FAIRY_RING_FAVOURITE_LABELS[slot],
                         "<br>" + tag)
-            if_set_text(session, (IF_LOG, _FAVE_CODE_CHILDREN[slot]),
+            if_set_text(session, refs.FAIRY_RING_FAVOURITE_CODES[slot],
                         code)
         else:
-            if_set_text(session, (IF_LOG, _FAVE_TEXT_CHILDREN[slot]), "")
-            if_set_text(session, (IF_LOG, _FAVE_CODE_CHILDREN[slot]), "")
+            if_set_text(session, refs.FAIRY_RING_FAVOURITE_LABELS[slot], "")
+            if_set_text(session, refs.FAIRY_RING_FAVOURITE_CODES[slot], "")
 
 
 # ══════════════════════════════════════════════════════════════
@@ -365,27 +360,27 @@ def set_favourite(session, slot, code):
     Updates the varbit, refreshes the opvis bitmask, and re-sends
     the text on the log components so the CS2 picks up the change.
     """
-    varbit_id = VARBIT_FAVE_BASE + slot
+    varbit_id = refs.FAIRY_RING_FAVOURITE_VARBITS[slot]
     if code is None:
         session.varps.set_varbit(varbit_id, 0)
-        if_set_text(session, (IF_LOG, _FAVE_TEXT_CHILDREN[slot]), "")
-        if_set_text(session, (IF_LOG, _FAVE_CODE_CHILDREN[slot]), "")
+        if_set_text(session, refs.FAIRY_RING_FAVOURITE_LABELS[slot], "")
+        if_set_text(session, refs.FAIRY_RING_FAVOURITE_CODES[slot], "")
     else:
         idx = _code_to_index(code)
         session.varps.set_varbit(varbit_id, idx + _FAVE_CODE_OFFSET)
         dest = _BY_CODE.get(code)
         tag = dest[5] if dest else code
-        if_set_text(session, (IF_LOG, _FAVE_TEXT_CHILDREN[slot]),
+        if_set_text(session, refs.FAIRY_RING_FAVOURITE_LABELS[slot],
                     "<br>" + tag)
-        if_set_text(session, (IF_LOG, _FAVE_CODE_CHILDREN[slot]),
+        if_set_text(session, refs.FAIRY_RING_FAVOURITE_CODES[slot],
                     code)
     _refresh_fave_opvis(session)
 
 
 def _add_favourite(session, code):
     """Add a code to the first empty favourite slot."""
-    for slot in range(10):
-        raw = session.varps.get_varbit(VARBIT_FAVE_BASE + slot)
+    for slot, varbit in enumerate(refs.FAIRY_RING_FAVOURITE_VARBITS):
+        raw = session.varps.get_varbit(varbit)
         if raw < _FAVE_CODE_OFFSET:
             set_favourite(session, slot, code)
             mes(session, "Added " + code + " to favourites.")
@@ -401,8 +396,8 @@ def _remove_favourite(session, slot):
 def _refresh_fave_opvis(session):
     """Recompute fairyrings_favourite_opvis from all 10 slot varbits."""
     bits = 0
-    for i in range(10):
-        raw = session.varps.get_varbit(VARBIT_FAVE_BASE + i)
+    for i, varbit in enumerate(refs.FAIRY_RING_FAVOURITE_VARBITS):
+        raw = session.varps.get_varbit(varbit)
         if raw >= _FAVE_CODE_OFFSET:
             bits |= (1 << i)
     session.varps.set_varbit(VARBIT_FAVE_OPVIS, bits)
@@ -410,7 +405,7 @@ def _refresh_fave_opvis(session):
 
 def _fave_slot_code(session, slot):
     """Read favourite slot (0-9) → code string, or None if empty."""
-    raw = session.varps.get_varbit(VARBIT_FAVE_BASE + slot)
+    raw = session.varps.get_varbit(refs.FAIRY_RING_FAVOURITE_VARBITS[slot])
     if raw < _FAVE_CODE_OFFSET:
         return None
     return _index_to_code(raw - _FAVE_CODE_OFFSET)
@@ -613,19 +608,17 @@ class FairyRingScript(PluginScript):
                     _handle_log_star(session, _ch))
 
         # Favourite text entries (141-150): op1=Use code, op2=Remove
-        for _slot in range(10):
-            _s = _slot
+        for slot, comp in enumerate(refs.FAIRY_RING_FAVOURITE_LABELS):
             on_if_button_id(
-                bus, IF_LOG, _FAVE_TEXT_CHILDREN[_s],
-                lambda session=None, op=None, _sl=_s, **_:
+                bus, *comp,
+                lambda session=None, op=None, _sl=slot, **_:
                     _handle_fave_entry(session, _sl, op))
 
         # Favourite star icons (161-165, 167-171): op1=Remove
-        for _child in _FAVE_ICON_CHILDREN:
-            _c = _child
+        for comp in refs.FAIRY_RING_FAVOURITE_ICONS:
             on_if_button_id(
-                bus, IF_LOG, _c,
-                lambda session=None, _ch=_c, **_:
+                bus, *comp,
+                lambda session=None, _ch=comp.child, **_:
                     _handle_fave_icon(session, _ch))
 
         logger.info("Fairy ring system loaded — %d destinations, "

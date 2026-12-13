@@ -118,9 +118,8 @@ _BOOKS = (standard_defs, ancient_defs, lunar_defs, arceuus_defs)
 # Chatbox make menu — interface 270 `skillmulti` wire constants
 # (fletching.py's block verbatim, rev-239 symbols/component.sym).
 SKILLMULTI_IFACE = refs.interfaces.skillmulti
-_ITEM_CHILD_BASE = refs.components.skillmulti_a.child            # 270:15 skillmulti:a … 270:32 :r
 CS2_SKILLMULTI_SETUP = refs.client_scripts.skillmulti_setup
-MENU_CAP = 18
+MENU_CAP = len(refs.SKILLMULTI_ITEMS)
 
 # Spellbook side-tab switch after item-targeted casts (alchemy.py).
 CS2_TOPLEVEL_SIDEBUTTON_SWITCH = refs.client_scripts.toplevel_sidebutton_switch
@@ -872,7 +871,7 @@ class MagicPlugin(PluginScript):
 
         for i in range(len(product_ids)):
             if_set_events(session,
-                          (SKILLMULTI_IFACE, _ITEM_CHILD_BASE + i),
+                          refs.SKILLMULTI_ITEMS[i],
                           start=0, end=28, mask=EV_PAUSEBUTTON)
 
         session.pending_magic_menu = pending
@@ -901,7 +900,7 @@ class MagicPlugin(PluginScript):
             self._forwarding = False
 
     def _menu_resume(self, session, child, sub):
-        """child = 15+slot (which bolt), sub = number of casts."""
+        """child identifies the bolt slot, sub = number of casts."""
         from api.player_output.dialogs import CHAT_MODAL
 
         pending = getattr(session, "pending_magic_menu", None)
@@ -910,7 +909,7 @@ class MagicPlugin(PluginScript):
         if pending is None:
             return
         tag, data = pending
-        slot = child - _ITEM_CHILD_BASE
+        slot = refs.SKILLMULTI_ITEM_INDEX.get(child, -1)
         qty = sub if 1 <= sub <= 28 else 1
 
         from api.skills.production_task import cancel_others

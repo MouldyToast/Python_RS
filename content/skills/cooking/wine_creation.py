@@ -144,10 +144,9 @@ WINES = [
 
 # ── skillmulti wire (cooking.py's block, single-entry menus) ───────
 SKILLMULTI_IFACE = refs.interfaces.skillmulti
-_ITEM_CHILD_BASE = refs.components.skillmulti_a.child
 CS2_SKILLMULTI_SETUP = refs.client_scripts.skillmulti_setup
 MODE_MAKE = 22              # enum_1809 "Make"
-MENU_CAP = 18
+MENU_CAP = len(refs.SKILLMULTI_ITEMS)
 
 
 @dataclass
@@ -251,7 +250,7 @@ class WineCreationPlugin(PluginScript):
         objs = [rt.unfermented_id] + [-1] * (MENU_CAP - 1)
         run_client_script(session, CS2_SKILLMULTI_SETUP,
                           MODE_MAKE, names, 28, *objs, 28)
-        if_set_events(session, (SKILLMULTI_IFACE, _ITEM_CHILD_BASE),
+        if_set_events(session, refs.SKILLMULTI_ITEMS[0],
                       start=0, end=28, mask=EV_PAUSEBUTTON)
         session.pending_wine_menu = rt
 
@@ -283,7 +282,7 @@ class WineCreationPlugin(PluginScript):
         rt = getattr(session, "pending_wine_menu", None)
         session.pending_wine_menu = None
         _close_sub(session, CHAT_MODAL[0], CHAT_MODAL[1], "winemenu")
-        if rt is None or child != _ITEM_CHILD_BASE:
+        if rt is None or child != refs.SKILLMULTI_ITEMS[0].child:
             return
         qty = sub if 1 <= sub <= 28 else 1
         self._begin(session, rt, qty)

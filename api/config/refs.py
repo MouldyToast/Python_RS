@@ -592,8 +592,58 @@ class components:
     chat_left_continue = Comp(interfaces.chat_left, 5, "chat_left:continue")
     chat_left_text = Comp(interfaces.chat_left, 6, "chat_left:text")
 
+    # Fairy ring control and travel log
+    fairyrings_confirm = Comp(interfaces.fairyrings, 26, "fairyrings:confirm")
+    fairyrings_log_fave_1 = Comp(interfaces.fairyrings_log, 141, "fairyrings_log:fave_1")
+    fairyrings_log_fave_2 = Comp(interfaces.fairyrings_log, 142, "fairyrings_log:fave_2")
+    fairyrings_log_fave_3 = Comp(interfaces.fairyrings_log, 143, "fairyrings_log:fave_3")
+    fairyrings_log_fave_4 = Comp(interfaces.fairyrings_log, 144, "fairyrings_log:fave_4")
+    fairyrings_log_fave_5 = Comp(interfaces.fairyrings_log, 145, "fairyrings_log:fave_5")
+    fairyrings_log_fave_6 = Comp(interfaces.fairyrings_log, 146, "fairyrings_log:fave_6")
+    fairyrings_log_fave_7 = Comp(interfaces.fairyrings_log, 147, "fairyrings_log:fave_7")
+    fairyrings_log_fave_8 = Comp(interfaces.fairyrings_log, 148, "fairyrings_log:fave_8")
+    fairyrings_log_fave_9 = Comp(interfaces.fairyrings_log, 149, "fairyrings_log:fave_9")
+    fairyrings_log_fave_10 = Comp(interfaces.fairyrings_log, 150, "fairyrings_log:fave_10")
+    fairyrings_log_fave_code_1 = Comp(interfaces.fairyrings_log, 151, "fairyrings_log:fave_code_1")
+    fairyrings_log_fave_code_2 = Comp(interfaces.fairyrings_log, 152, "fairyrings_log:fave_code_2")
+    fairyrings_log_fave_code_3 = Comp(interfaces.fairyrings_log, 153, "fairyrings_log:fave_code_3")
+    fairyrings_log_fave_code_4 = Comp(interfaces.fairyrings_log, 154, "fairyrings_log:fave_code_4")
+    fairyrings_log_fave_code_5 = Comp(interfaces.fairyrings_log, 155, "fairyrings_log:fave_code_5")
+    fairyrings_log_fave_code_6 = Comp(interfaces.fairyrings_log, 156, "fairyrings_log:fave_code_6")
+    fairyrings_log_fave_code_7 = Comp(interfaces.fairyrings_log, 157, "fairyrings_log:fave_code_7")
+    fairyrings_log_fave_code_8 = Comp(interfaces.fairyrings_log, 158, "fairyrings_log:fave_code_8")
+    fairyrings_log_fave_code_9 = Comp(interfaces.fairyrings_log, 159, "fairyrings_log:fave_code_9")
+    fairyrings_log_fave_code_10 = Comp(interfaces.fairyrings_log, 160, "fairyrings_log:fave_code_10")
+    fairyrings_log_fave_icon_1 = Comp(interfaces.fairyrings_log, 161, "fairyrings_log:fave_icon_1")
+    fairyrings_log_fave_icon_2 = Comp(interfaces.fairyrings_log, 162, "fairyrings_log:fave_icon_2")
+    fairyrings_log_fave_icon_3 = Comp(interfaces.fairyrings_log, 163, "fairyrings_log:fave_icon_3")
+    fairyrings_log_fave_icon_4 = Comp(interfaces.fairyrings_log, 164, "fairyrings_log:fave_icon_4")
+    fairyrings_log_fave_icon_5 = Comp(interfaces.fairyrings_log, 165, "fairyrings_log:fave_icon_5")
+    fairyrings_log_fave_icon_6 = Comp(interfaces.fairyrings_log, 167, "fairyrings_log:fave_icon_6")
+    fairyrings_log_fave_icon_7 = Comp(interfaces.fairyrings_log, 168, "fairyrings_log:fave_icon_7")
+    fairyrings_log_fave_icon_8 = Comp(interfaces.fairyrings_log, 169, "fairyrings_log:fave_icon_8")
+    fairyrings_log_fave_icon_9 = Comp(interfaces.fairyrings_log, 170, "fairyrings_log:fave_icon_9")
+    fairyrings_log_fave_icon_10 = Comp(interfaces.fairyrings_log, 171, "fairyrings_log:fave_icon_10")
+
     # skillmulti
     skillmulti_a = Comp(interfaces.skillmulti, 15, "skillmulti:a")
+    skillmulti_b = Comp(interfaces.skillmulti, 16, "skillmulti:b")
+    skillmulti_c = Comp(interfaces.skillmulti, 17, "skillmulti:c")
+    skillmulti_d = Comp(interfaces.skillmulti, 18, "skillmulti:d")
+    skillmulti_e = Comp(interfaces.skillmulti, 19, "skillmulti:e")
+    skillmulti_f = Comp(interfaces.skillmulti, 20, "skillmulti:f")
+    skillmulti_g = Comp(interfaces.skillmulti, 21, "skillmulti:g")
+    skillmulti_h = Comp(interfaces.skillmulti, 22, "skillmulti:h")
+    skillmulti_i = Comp(interfaces.skillmulti, 23, "skillmulti:i")
+    skillmulti_j = Comp(interfaces.skillmulti, 24, "skillmulti:j")
+    skillmulti_k = Comp(interfaces.skillmulti, 25, "skillmulti:k")
+    skillmulti_l = Comp(interfaces.skillmulti, 26, "skillmulti:l")
+    skillmulti_m = Comp(interfaces.skillmulti, 27, "skillmulti:m")
+    skillmulti_n = Comp(interfaces.skillmulti, 28, "skillmulti:n")
+    skillmulti_o = Comp(interfaces.skillmulti, 29, "skillmulti:o")
+    skillmulti_p = Comp(interfaces.skillmulti, 30, "skillmulti:p")
+    skillmulti_q = Comp(interfaces.skillmulti, 31, "skillmulti:q")
+    skillmulti_r = Comp(interfaces.skillmulti, 32, "skillmulti:r")
 
     # shopmain
     shopmain_items = Comp(interfaces.shopmain, 16, "shopmain:items")
@@ -1027,6 +1077,20 @@ class varps:
     slayer_target = 395
     soulreaper_stacks = 3784
     toa_invocations_preset_1a = 3680
+    toa_invocations_preset_1b = 3681
+    toa_invocations_preset_1c = 3682
+    toa_invocations_preset_2a = 3683
+    toa_invocations_preset_2b = 3684
+    toa_invocations_preset_2c = 3685
+    toa_invocations_preset_3a = 3686
+    toa_invocations_preset_3b = 3687
+    toa_invocations_preset_3c = 3688
+    toa_invocations_preset_4a = 3689
+    toa_invocations_preset_4b = 3690
+    toa_invocations_preset_4c = 3691
+    toa_invocations_preset_5a = 3692
+    toa_invocations_preset_5b = 3693
+    toa_invocations_preset_5c = 3694
     toa_mycontroller = 3603
     tracking_coins_lost = 4513
     tradingpost_search = 1151
@@ -1181,6 +1245,15 @@ class varbits:
     fairyring_2 = 3986
     fairyring_3 = 3987
     fairyring_fave_1 = 20240
+    fairyring_fave_2 = 20241
+    fairyring_fave_3 = 20242
+    fairyring_fave_4 = 20243
+    fairyring_fave_5 = 20244
+    fairyring_fave_6 = 20245
+    fairyring_fave_7 = 20246
+    fairyring_fave_8 = 20247
+    fairyring_fave_9 = 20248
+    fairyring_fave_10 = 20249
     fairyring_lastloc = 5374
     fairyring_lastloc_set = 20250
     fairyrings_favourite_opvis = 20239
@@ -1296,9 +1369,23 @@ class varbits:
     stamina_active = 25
     super_antifire_potion = 6101
     toa_client_p0 = 14346
+    toa_client_p1 = 14347
+    toa_client_p2 = 14348
+    toa_client_p3 = 14349
+    toa_client_p4 = 14350
+    toa_client_p5 = 14351
+    toa_client_p6 = 14352
+    toa_client_p7 = 14353
     toa_client_partyslot = 14354
     toa_client_partystatus = 14345
     toa_client_primary0 = 14362
+    toa_client_primary1 = 14363
+    toa_client_primary2 = 14364
+    toa_client_primary3 = 14365
+    toa_client_primary4 = 14366
+    toa_client_primary5 = 14367
+    toa_client_primary6 = 14368
+    toa_client_primary7 = 14369
     toa_client_raid_level = 14380
     toa_preset_selected = 14541
     tob_lobby_well_contents = 6455
@@ -1418,6 +1505,114 @@ class varbits:
     prayer_filter_blockhealing = 6576
     prayer_filter_blocklacklevel = 6577
     prayer_filter_blocklocked = 6578
+
+
+# Indexed client records. The order here is the order presented to the player.
+
+SKILLMULTI_ITEMS = (
+    components.skillmulti_a,
+    components.skillmulti_b,
+    components.skillmulti_c,
+    components.skillmulti_d,
+    components.skillmulti_e,
+    components.skillmulti_f,
+    components.skillmulti_g,
+    components.skillmulti_h,
+    components.skillmulti_i,
+    components.skillmulti_j,
+    components.skillmulti_k,
+    components.skillmulti_l,
+    components.skillmulti_m,
+    components.skillmulti_n,
+    components.skillmulti_o,
+    components.skillmulti_p,
+    components.skillmulti_q,
+    components.skillmulti_r,
+)
+
+SKILLMULTI_ITEM_INDEX = {comp.child: index for index, comp in enumerate(SKILLMULTI_ITEMS)}
+
+FAIRY_RING_FAVOURITE_LABELS = (
+    components.fairyrings_log_fave_1,
+    components.fairyrings_log_fave_2,
+    components.fairyrings_log_fave_3,
+    components.fairyrings_log_fave_4,
+    components.fairyrings_log_fave_5,
+    components.fairyrings_log_fave_6,
+    components.fairyrings_log_fave_7,
+    components.fairyrings_log_fave_8,
+    components.fairyrings_log_fave_9,
+    components.fairyrings_log_fave_10,
+)
+
+FAIRY_RING_FAVOURITE_CODES = (
+    components.fairyrings_log_fave_code_1,
+    components.fairyrings_log_fave_code_2,
+    components.fairyrings_log_fave_code_3,
+    components.fairyrings_log_fave_code_4,
+    components.fairyrings_log_fave_code_5,
+    components.fairyrings_log_fave_code_6,
+    components.fairyrings_log_fave_code_7,
+    components.fairyrings_log_fave_code_8,
+    components.fairyrings_log_fave_code_9,
+    components.fairyrings_log_fave_code_10,
+)
+
+FAIRY_RING_FAVOURITE_ICONS = (
+    components.fairyrings_log_fave_icon_1,
+    components.fairyrings_log_fave_icon_2,
+    components.fairyrings_log_fave_icon_3,
+    components.fairyrings_log_fave_icon_4,
+    components.fairyrings_log_fave_icon_5,
+    components.fairyrings_log_fave_icon_6,
+    components.fairyrings_log_fave_icon_7,
+    components.fairyrings_log_fave_icon_8,
+    components.fairyrings_log_fave_icon_9,
+    components.fairyrings_log_fave_icon_10,
+)
+
+FAIRY_RING_FAVOURITE_VARBITS = (
+    varbits.fairyring_fave_1,
+    varbits.fairyring_fave_2,
+    varbits.fairyring_fave_3,
+    varbits.fairyring_fave_4,
+    varbits.fairyring_fave_5,
+    varbits.fairyring_fave_6,
+    varbits.fairyring_fave_7,
+    varbits.fairyring_fave_8,
+    varbits.fairyring_fave_9,
+    varbits.fairyring_fave_10,
+)
+
+TOA_INVOCATION_PRESETS = (
+    (varps.toa_invocations_preset_1a, varps.toa_invocations_preset_1b, varps.toa_invocations_preset_1c),
+    (varps.toa_invocations_preset_2a, varps.toa_invocations_preset_2b, varps.toa_invocations_preset_2c),
+    (varps.toa_invocations_preset_3a, varps.toa_invocations_preset_3b, varps.toa_invocations_preset_3c),
+    (varps.toa_invocations_preset_4a, varps.toa_invocations_preset_4b, varps.toa_invocations_preset_4c),
+    (varps.toa_invocations_preset_5a, varps.toa_invocations_preset_5b, varps.toa_invocations_preset_5c),
+)
+
+TOA_PARTY_MEMBER_HP = (
+    varbits.toa_client_p0,
+    varbits.toa_client_p1,
+    varbits.toa_client_p2,
+    varbits.toa_client_p3,
+    varbits.toa_client_p4,
+    varbits.toa_client_p5,
+    varbits.toa_client_p6,
+    varbits.toa_client_p7,
+)
+
+TOA_PARTY_MEMBER_PRIMARY = (
+    varbits.toa_client_primary0,
+    varbits.toa_client_primary1,
+    varbits.toa_client_primary2,
+    varbits.toa_client_primary3,
+    varbits.toa_client_primary4,
+    varbits.toa_client_primary5,
+    varbits.toa_client_primary6,
+    varbits.toa_client_primary7,
+)
 
 
 # ---------------------------------------------------------------------------

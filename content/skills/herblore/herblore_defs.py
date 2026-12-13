@@ -59,7 +59,7 @@ __all__ = [
     "FINISHED_BY_ITEM", "FINISHED_EXCLUDE",
     "ComplexPotion", "COMPLEX_POTIONS",
     "HerbTar", "HERB_TARS", "SWAMP_TAR_ID", "TAR_QTY",
-    "MODE_MAKE", "SKILLMULTI_IFACE", "ITEM_CHILD_BASE",
+    "MODE_MAKE", "SKILLMULTI_IFACE",
     "CS2_SKILLMULTI_SETUP", "MENU_CAP",
 ]
 
@@ -190,10 +190,9 @@ GRIND_BY_ITEM = {r.item: r for r in GRINDING_RECIPES}
 # Verified against rev-239 osrs-dumps: symbols/component.sym
 # 270:15..32 = skillmulti:a..r, cs2 2046/2048/2052.
 SKILLMULTI_IFACE     = refs.interfaces.skillmulti
-ITEM_CHILD_BASE      = refs.components.skillmulti_a.child    # 270:15 skillmulti:a … 270:32 :r
 CS2_SKILLMULTI_SETUP = refs.client_scripts.skillmulti_setup
 MODE_MAKE            = 22    # enum_1809 val=22 "Make"
-MENU_CAP             = 18    # item slots a..r
+MENU_CAP             = len(refs.SKILLMULTI_ITEMS)
 
 
 # ══════════════════════════════════════════════════════════════

@@ -50,6 +50,7 @@ import logging
 import random
 from dataclasses import dataclass
 
+from api.config import refs
 from api.combat.combat_weapon.combat_equipment import WEARPOS_FRONT
 from api.player_output.output import (_flush_varps, _play_player_anim,
                                      _synth_sound)
@@ -74,7 +75,7 @@ from content.skills.herblore.herblore_defs import (
     COMPLEX_POTIONS,
     HERB_TARS, SWAMP_TAR_ID, TAR_QTY,
     BARBARIAN_MIXES, BarbarianMix,
-    SKILLMULTI_IFACE, ITEM_CHILD_BASE,
+    SKILLMULTI_IFACE,
     CS2_SKILLMULTI_SETUP, MODE_MAKE, MENU_CAP,
 )
 
@@ -407,7 +408,7 @@ class HerblorePlugin(PluginScript):
 
         for i in range(len(candidates)):
             if_set_events(session,
-                          (SKILLMULTI_IFACE, ITEM_CHILD_BASE + i),
+                          refs.SKILLMULTI_ITEMS[i],
                           start=0, end=28, mask=EV_PAUSEBUTTON)
 
         session.pending_herb_menu = list(candidates)
@@ -444,7 +445,7 @@ class HerblorePlugin(PluginScript):
             self._forwarding = False
 
     def _menu_resume(self, session, child, sub):
-        """child = 15+slot (which product), sub = quantity chosen."""
+        """child identifies the product slot, sub = quantity chosen."""
         from api.player_output.dialogs import CHAT_MODAL
         from api.player_output.ui_api import _close_sub
         from content.skills.herblore.herblore_defs import (
@@ -455,7 +456,7 @@ class HerblorePlugin(PluginScript):
         _close_sub(session, CHAT_MODAL[0], CHAT_MODAL[1], "herbmenu")
         if pending is None:
             return
-        slot = child - ITEM_CHILD_BASE
+        slot = refs.SKILLMULTI_ITEM_INDEX.get(child, -1)
         if not (0 <= slot < len(pending)):
             return
         qty = sub if 1 <= sub <= 28 else 1
@@ -578,7 +579,7 @@ class HerblorePlugin(PluginScript):
 
         for i in range(len(candidates)):
             if_set_events(session,
-                          (SKILLMULTI_IFACE, ITEM_CHILD_BASE + i),
+                          refs.SKILLMULTI_ITEMS[i],
                           start=0, end=28, mask=EV_PAUSEBUTTON)
 
         session.pending_herb_menu = list(candidates)
@@ -698,7 +699,7 @@ class HerblorePlugin(PluginScript):
                           MODE_MAKE, names, 28, *objs, 28)
 
         if_set_events(session,
-                      (SKILLMULTI_IFACE, ITEM_CHILD_BASE),
+                      refs.SKILLMULTI_ITEMS[0],
                       start=0, end=28, mask=EV_PAUSEBUTTON)
 
         # Store as a single-element list so _menu_resume can
@@ -800,7 +801,7 @@ class HerblorePlugin(PluginScript):
                           MODE_MAKE, names, 28, *objs, 28)
 
         if_set_events(session,
-                      (SKILLMULTI_IFACE, ITEM_CHILD_BASE),
+                      refs.SKILLMULTI_ITEMS[0],
                       start=0, end=28, mask=EV_PAUSEBUTTON)
 
         session.pending_herb_menu = [tar]
@@ -932,7 +933,7 @@ class HerblorePlugin(PluginScript):
         run_client_script(session, CS2_SKILLMULTI_SETUP,
                           MODE_MAKE, names, 28, *objs, 28)
         if_set_events(session,
-                      (SKILLMULTI_IFACE, ITEM_CHILD_BASE),
+                      refs.SKILLMULTI_ITEMS[0],
                       start=0, end=28, mask=EV_PAUSEBUTTON)
         # Wrap in a tuple so _menu_resume can dispatch it
         session.pending_herb_menu = [("cape_unf", herb_info, unf)]

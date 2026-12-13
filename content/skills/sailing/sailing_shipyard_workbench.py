@@ -61,9 +61,8 @@ LOC_WORKBENCH_SMALL = 59724  # shipwright_workbench_small (width=2)
 
 # -- Skillmulti interface wire --
 SKILLMULTI_IFACE     = refs.interfaces.skillmulti
-_ITEM_CHILD_BASE     = refs.components.skillmulti_a.child    # 270:15 skillmulti:a … 270:32 :r
 CS2_SKILLMULTI_SETUP = refs.client_scripts.skillmulti_setup
-MENU_CAP             = 18    # max item slots a..r
+MENU_CAP             = len(refs.SKILLMULTI_ITEMS)
 MODE_CRAFT           = 36    # skillmulti mode for workbench crafting
                              # falls to enum_1809 default="Make",
                              # enum_5178 default=true (qty buttons visible),
@@ -269,7 +268,7 @@ def _open_skillmulti(plugin, session, recipes, tag):
     # Enable PAUSEBUTTON events on each item slot
     for i in range(len(recipes)):
         if_set_events(session,
-                      (SKILLMULTI_IFACE, _ITEM_CHILD_BASE + i),
+                      refs.SKILLMULTI_ITEMS[i],
                       start=0, end=max_qty, mask=EV_PAUSEBUTTON)
 
     # Stash pending state on the session (plugin ref needed for server)
@@ -285,7 +284,7 @@ def _on_skillmulti_select(session, child, sub):
     tag, recipes, plugin = pending
     session._pending_workbench = None
 
-    idx = child - _ITEM_CHILD_BASE
+    idx = refs.SKILLMULTI_ITEM_INDEX.get(child, -1)
     if idx < 0 or idx >= len(recipes):
         logger.warning(f"[{session.username}] workbench select out of "
                        f"range: child={child}, idx={idx}")

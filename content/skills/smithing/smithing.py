@@ -83,7 +83,6 @@ logger = logging.getLogger("rsprox.skills")
 # Verified against rev-239 osrs-dumps (cs2 2046/2048/2052/2054).
 # ════════════════════════════════════════════════════════════════
 SKILLMULTI_IFACE = refs.interfaces.skillmulti          # symbols/interface.sym
-_ITEM_CHILD_BASE = refs.components.skillmulti_a.child           # 270:15 skillmulti:a … 270:32 :r
 CS2_SKILLMULTI_SETUP = refs.client_scripts.skillmulti_setup
 MODE_SMELT = 13                 # enum_1809 op text "Smelt"; quantity
                                 # row on (enum_5178 default true),
@@ -543,7 +542,7 @@ class SmithingPlugin(SkillPlugin):
                   obj0..obj17 (−1 = null terminator), suggested_qty)
              The cs2 splits the string on '|': title first, then one
              name per item; item count derives from the first null.
-          6. IF_SETEVENTS 270:15+i, subs 0..28, PauseButton — the
+          6. IF_SETEVENTS for each skillmulti item, subs 0..28, PauseButton — the
              draw proc creates 29 hidden ccs per item button so the
              click resumes with %skillmulti_quantity as the sub.
         """
@@ -563,13 +562,13 @@ class SmithingPlugin(SkillPlugin):
         names = "|".join(["What would you like to smelt?"]
                          + [s.name for s in self._smelt])
         objs = [s.obj_id for s in self._smelt]
-        objs += [-1] * (18 - len(objs))
+        objs += [-1] * (len(refs.SKILLMULTI_ITEMS) - len(objs))
         run_client_script(session, CS2_SKILLMULTI_SETUP,
                           MODE_SMELT, names, 28, *objs, 28)
 
         for i in range(len(self._smelt)):
             if_set_events(session,
-                          (SKILLMULTI_IFACE, _ITEM_CHILD_BASE + i),
+                          refs.SKILLMULTI_ITEMS[i],
                           start=0, end=28, mask=EV_PAUSEBUTTON)
 
         session.pending_smelt_items = list(self._smelt)
@@ -605,12 +604,12 @@ class SmithingPlugin(SkillPlugin):
         names = "|".join(["How many bars would you like to smith?"]
                          + [s.name for s in items])
         objs = [s.obj_id for s in items]
-        objs += [-1] * (18 - len(objs))
+        objs += [-1] * (len(refs.SKILLMULTI_ITEMS) - len(objs))
         run_client_script(session, CS2_SKILLMULTI_SETUP,
                           MODE_SMELT, names, 28, *objs, 28)
 
         if_set_events(session,
-                      (SKILLMULTI_IFACE, _ITEM_CHILD_BASE),
+                      refs.SKILLMULTI_ITEMS[0],
                       start=0, end=28, mask=EV_PAUSEBUTTON)
 
         session.pending_smelt_items = items
@@ -618,7 +617,7 @@ class SmithingPlugin(SkillPlugin):
     # ── furnace: smelt menu resume (shared by both paths) ──────
 
     def _smelt_resume(self, session, child, sub):
-        """PAUSEBUTTON_HANDLERS entry for iface 270: child = 15+slot
+        """PAUSEBUTTON_HANDLERS entry for skillmulti: child identifies the item slot
         (which item), sub = quantity chosen client-side (0 arrives in
         no-quantity modes — treated as 1).  Both _open_smelt and
         _open_cannonball stash their item list on the session; the
@@ -631,7 +630,7 @@ class SmithingPlugin(SkillPlugin):
         _close_sub(session, CHAT_MODAL[0], CHAT_MODAL[1], "smeltmenu")
         if items is None:
             return
-        slot = child - _ITEM_CHILD_BASE
+        slot = refs.SKILLMULTI_ITEM_INDEX.get(child, -1)
         if not (0 <= slot < len(items)):
             return
         qty = sub if 1 <= sub <= 28 else 1

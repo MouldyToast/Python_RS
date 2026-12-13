@@ -70,10 +70,9 @@ INGREDS_MSG = "You add the finishing ingredients to the cocktail."
 
 # ── skillmulti wire (cooking.py's block) ───────────────────────────
 SKILLMULTI_IFACE = refs.interfaces.skillmulti
-_ITEM_CHILD_BASE = refs.components.skillmulti_a.child
 CS2_SKILLMULTI_SETUP = refs.client_scripts.skillmulti_setup
 MODE_MAKE = 22
-MENU_CAP = 18
+MENU_CAP = len(refs.SKILLMULTI_ITEMS)
 
 
 @dataclass(frozen=True)
@@ -169,7 +168,7 @@ class GnomeCocktailPlugin(PluginScript):
                           MODE_MAKE, names, 28, *objs, 28)
         for i in range(len(self._cocktails)):
             if_set_events(session,
-                          (SKILLMULTI_IFACE, _ITEM_CHILD_BASE + i),
+                          refs.SKILLMULTI_ITEMS[i],
                           start=0, end=28, mask=EV_PAUSEBUTTON)
         session.pending_cocktail_menu = True
 
@@ -204,7 +203,7 @@ class GnomeCocktailPlugin(PluginScript):
                    "cocktailmenu")
         if pending is None:
             return
-        slot = child - _ITEM_CHILD_BASE
+        slot = refs.SKILLMULTI_ITEM_INDEX.get(child, -1)
         if not (0 <= slot < len(self._cocktails)):
             return
         self._mix(session, self._cocktails[slot])

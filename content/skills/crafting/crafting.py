@@ -100,11 +100,10 @@ logger = logging.getLogger("rsprox.skills")
 #   12 = "Cut"  (gem cutting, if multi-product)
 # ════════════════════════════════════════════════════════════════
 SKILLMULTI_IFACE   = refs.interfaces.skillmulti
-_ITEM_CHILD_BASE   = refs.components.skillmulti_a.child       # 270:15 skillmulti:a … 270:32 :r
 CS2_SKILLMULTI_SETUP = refs.client_scripts.skillmulti_setup
 MODE_MAKE = 22                # enum_1809 "Make"
 MODE_CUT  = 12                # enum_1809 "Cut"
-MENU_CAP  = 18                # item slots a..r
+MENU_CAP  = len(refs.SKILLMULTI_ITEMS)
 
 
 # ════════════════════════════════════════════════════════════════
@@ -572,7 +571,7 @@ class CraftingPlugin(PluginScript):
         n_items = len(gem.product_ids) if len(gem.product_ids) > 1 else 1
         for i in range(n_items):
             if_set_events(session,
-                          (SKILLMULTI_IFACE, _ITEM_CHILD_BASE + i),
+                          refs.SKILLMULTI_ITEMS[i],
                           start=0, end=28, mask=EV_PAUSEBUTTON)
 
         session.pending_craft_gem = gem
@@ -588,7 +587,7 @@ class CraftingPlugin(PluginScript):
         if gem is None:
             return
 
-        slot = child - _ITEM_CHILD_BASE
+        slot = refs.SKILLMULTI_ITEM_INDEX.get(child, -1)
         n_products = len(gem.product_ids)
         if n_products == 1:
             slot = 0  # single-product: any click is slot 0
@@ -766,7 +765,7 @@ class CraftingPlugin(PluginScript):
         run_client_script(session, CS2_SKILLMULTI_SETUP,
                           MODE_MAKE, names, 28, *objs, 28)
         if_set_events(session,
-                      (SKILLMULTI_IFACE, _ITEM_CHILD_BASE),
+                      refs.SKILLMULTI_ITEMS[0],
                       start=0, end=28,
                       mask=EV_PAUSEBUTTON)
 
@@ -1106,7 +1105,7 @@ class CraftingPlugin(PluginScript):
 
         for i in range(len(items)):
             if_set_events(session,
-                          (SKILLMULTI_IFACE, _ITEM_CHILD_BASE + i),
+                          refs.SKILLMULTI_ITEMS[i],
                           start=0, end=28, mask=EV_PAUSEBUTTON)
 
         session.pending_craft_leather = (items, cat_entry)
@@ -1122,7 +1121,7 @@ class CraftingPlugin(PluginScript):
         if pending is None:
             return
         items, cat_entry = pending
-        slot = child - _ITEM_CHILD_BASE
+        slot = refs.SKILLMULTI_ITEM_INDEX.get(child, -1)
         if not (0 <= slot < len(items)):
             return
         qty = sub if 1 <= sub <= 28 else 1
@@ -1287,7 +1286,7 @@ class CraftingPlugin(PluginScript):
         run_client_script(session, CS2_SKILLMULTI_SETUP,
                           MODE_MAKE, names, 28, *objs, 28)
         if_set_events(session,
-                      (SKILLMULTI_IFACE, _ITEM_CHILD_BASE),
+                      refs.SKILLMULTI_ITEMS[0],
                       start=0, end=28, mask=EV_PAUSEBUTTON)
 
         session.pending_craft_lshield = shield
@@ -1377,7 +1376,7 @@ class CraftingPlugin(PluginScript):
 
         for i in range(len(self._glass_items)):
             if_set_events(session,
-                          (SKILLMULTI_IFACE, _ITEM_CHILD_BASE + i),
+                          refs.SKILLMULTI_ITEMS[i],
                           start=0, end=28, mask=EV_PAUSEBUTTON)
 
         session.pending_craft_glass = True
@@ -1390,7 +1389,7 @@ class CraftingPlugin(PluginScript):
         session.pending_craft_glass = None
         _close_sub(session, CHAT_MODAL[0], CHAT_MODAL[1], "craftglass")
 
-        slot = child - _ITEM_CHILD_BASE
+        slot = refs.SKILLMULTI_ITEM_INDEX.get(child, -1)
         if not (0 <= slot < len(self._glass_items)):
             return
         glass = self._glass_items[slot]
@@ -1476,7 +1475,7 @@ class CraftingPlugin(PluginScript):
                           MODE_MAKE, name_str, 28, *objs, 28)
         for i in range(len(POTTERY_SHAPES)):
             if_set_events(session,
-                          (SKILLMULTI_IFACE, _ITEM_CHILD_BASE + i),
+                          refs.SKILLMULTI_ITEMS[i],
                           start=0, end=28, mask=EV_PAUSEBUTTON)
         session.pending_craft_pottery = ("shape", None)
 
@@ -1532,7 +1531,7 @@ class CraftingPlugin(PluginScript):
         objs = [pf.product] + [-1] * (MENU_CAP - 1)
         run_client_script(session, CS2_SKILLMULTI_SETUP,
                           MODE_MAKE, f"{title}|{name}", 28, *objs, 28)
-        if_set_events(session, (SKILLMULTI_IFACE, _ITEM_CHILD_BASE),
+        if_set_events(session, refs.SKILLMULTI_ITEMS[0],
                       start=0, end=28, mask=EV_PAUSEBUTTON)
         session.pending_craft_pottery = ("fire", [pf])
 
@@ -1560,7 +1559,7 @@ class CraftingPlugin(PluginScript):
                           28, *objs, 28)
         for i in range(len(pfs)):
             if_set_events(session,
-                          (SKILLMULTI_IFACE, _ITEM_CHILD_BASE + i),
+                          refs.SKILLMULTI_ITEMS[i],
                           start=0, end=28, mask=EV_PAUSEBUTTON)
         session.pending_craft_pottery = ("fire", list(pfs))
 
@@ -1574,7 +1573,7 @@ class CraftingPlugin(PluginScript):
         if pending is None:
             return
         kind, data = pending
-        slot = child - _ITEM_CHILD_BASE
+        slot = refs.SKILLMULTI_ITEM_INDEX.get(child, -1)
         qty = sub if 1 <= sub <= 28 else 1
 
         if kind == "shape":
@@ -1688,7 +1687,7 @@ class CraftingPlugin(PluginScript):
                           28, *objs, 28)
         for i in range(len(SPIN_ITEMS)):
             if_set_events(session,
-                          (SKILLMULTI_IFACE, _ITEM_CHILD_BASE + i),
+                          refs.SKILLMULTI_ITEMS[i],
                           start=0, end=28, mask=EV_PAUSEBUTTON)
         session.pending_craft_spin = True
 
@@ -1698,7 +1697,7 @@ class CraftingPlugin(PluginScript):
 
         session.pending_craft_spin = None
         _close_sub(session, CHAT_MODAL[0], CHAT_MODAL[1], "craftspin")
-        slot = child - _ITEM_CHILD_BASE
+        slot = refs.SKILLMULTI_ITEM_INDEX.get(child, -1)
         if not (0 <= slot < len(SPIN_ITEMS)):
             return
         sp = SPIN_ITEMS[slot]
@@ -1782,7 +1781,7 @@ class CraftingPlugin(PluginScript):
                           28, *objs, 28)
         for i in range(len(WEAVE_ITEMS)):
             if_set_events(session,
-                          (SKILLMULTI_IFACE, _ITEM_CHILD_BASE + i),
+                          refs.SKILLMULTI_ITEMS[i],
                           start=0, end=28, mask=EV_PAUSEBUTTON)
         session.pending_craft_weave = True
 
@@ -1792,7 +1791,7 @@ class CraftingPlugin(PluginScript):
 
         session.pending_craft_weave = None
         _close_sub(session, CHAT_MODAL[0], CHAT_MODAL[1], "craftweave")
-        slot = child - _ITEM_CHILD_BASE
+        slot = refs.SKILLMULTI_ITEM_INDEX.get(child, -1)
         if not (0 <= slot < len(WEAVE_ITEMS)):
             return
         wv = WEAVE_ITEMS[slot]
@@ -1864,7 +1863,7 @@ class CraftingPlugin(PluginScript):
         objs = [MOLTEN_GLASS_ID] + [-1] * (MENU_CAP - 1)
         run_client_script(session, CS2_SKILLMULTI_SETUP,
                           MODE_MAKE, f"{title}|{name}", 28, *objs, 28)
-        if_set_events(session, (SKILLMULTI_IFACE, _ITEM_CHILD_BASE),
+        if_set_events(session, refs.SKILLMULTI_ITEMS[0],
                       start=0, end=28, mask=EV_PAUSEBUTTON)
         session.pending_craft_mglass = True
 
@@ -1943,7 +1942,7 @@ class CraftingPlugin(PluginScript):
         objs = [SODA_ASH_ID] + [-1] * (MENU_CAP - 1)
         run_client_script(session, CS2_SKILLMULTI_SETUP,
                           MODE_MAKE, f"{title}|{name}", 28, *objs, 28)
-        if_set_events(session, (SKILLMULTI_IFACE, _ITEM_CHILD_BASE),
+        if_set_events(session, refs.SKILLMULTI_ITEMS[0],
                       start=0, end=28, mask=EV_PAUSEBUTTON)
         session.pending_craft_soda = True
 
