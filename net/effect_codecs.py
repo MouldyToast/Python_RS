@@ -29,7 +29,7 @@ def projectile(projectile):
     buf.p2_alt3(projectile.end_time & 0xFFFF)
     buf.p2_alt3(projectile.end_height & 0xFFFF)
     buf.p2_alt2(projectile.progress & 0xFFFF)
-    return ServerProt.PROJANIM_SPECIFIC_V4, buf.to_bytes()
+    return ServerProt.PROJANIM_SPECIFIC_V5, buf.to_bytes()
 
 
 def map_anim(spot_id, bx, bz, height, delay):
@@ -49,7 +49,7 @@ def npc_spot(npc_index, spot_id, height, delay, slot):
     buf.p4(((height & 0xFFFF) << 16) | (delay & 0xFFFF))
     buf.p2(spot_id & 0xFFFF)
     buf.p1_alt3(slot & 0xFF)
-    return ServerProt.NPC_SPOTANIM_SPECIFIC, buf.to_bytes()
+    return ServerProt.NPC_SPOTANIM_SPECIFIC_V2, buf.to_bytes()
 
 
 def player_spot(player_index, spot_id, height, delay, slot):
@@ -58,7 +58,7 @@ def player_spot(player_index, spot_id, height, delay, slot):
     buf.p2_alt1(spot_id & 0xFFFF)
     buf.p4_alt3(((height & 0xFFFF) << 16) | (delay & 0xFFFF))
     buf.p2_alt1(player_index & 0xFFFF)
-    return ServerProt.PLAYER_SPOTANIM_SPECIFIC, buf.to_bytes()
+    return ServerProt.PLAYER_SPOTANIM_SPECIFIC_V2, buf.to_bytes()
 
 
 def camera_move(x, z, height, rate, rate2, height_relative):

@@ -610,15 +610,15 @@ def browser_npc_slots(session, game, views):
 
 _EFFECT_PACKET_TYPES = {
     ServerProt.SYNTH_SOUND[0]: "sound",
-    ServerProt.NPC_SPOTANIM_SPECIFIC[0]: "npc_spot",
-    ServerProt.PLAYER_SPOTANIM_SPECIFIC[0]: "player_spot",
+    ServerProt.NPC_SPOTANIM_SPECIFIC_V2[0]: "npc_spot",
+    ServerProt.PLAYER_SPOTANIM_SPECIFIC_V2[0]: "player_spot",
 }
 
 _SCENERY_PACKET_TYPES = {
-    ServerProt.UPDATE_ZONE_PARTIAL_FOLLOWS[0]: "zone_partial",
-    ServerProt.UPDATE_ZONE_FULL_FOLLOWS[0]: "zone_full",
-    ServerProt.LOC_ADD_CHANGE_V2[0]: "loc_add_change_v2",
+    ServerProt.UPDATE_ZONE_PARTIAL_FOLLOWS_V2[0]: "zone_partial",
+    ServerProt.UPDATE_ZONE_FULL_FOLLOWS_V2[0]: "zone_full",
     ServerProt.LOC_ADD_CHANGE_V3[0]: "loc_add_change_v3",
+    ServerProt.LOC_ADD_CHANGE_V4[0]: "loc_add_change_v4",
     ServerProt.LOC_DEL[0]: "loc_del",
     ServerProt.LOC_ANIM[0]: "loc_anim",
 }
@@ -718,13 +718,13 @@ async def relay_ticks(ws, native, session=None, game=None, selectors=None, previ
             })
         elif opcode == ServerProt.SET_NPC_UPDATE_ORIGIN[0]:
             origins[world] = tuple(payload)
-        elif world == 0 and opcode == ServerProt.PROJANIM_SPECIFIC_V4[0]:
+        elif world == 0 and opcode == ServerProt.PROJANIM_SPECIFIC_V5[0]:
             server_packets.append({
                 "type": "projectile",
                 "bytes": base64.b64encode(payload).decode("ascii"),
             })
         elif opcode == ServerProt.SYNTH_SOUND[0] or (world == 0 and opcode in (
-                ServerProt.NPC_SPOTANIM_SPECIFIC[0], ServerProt.PLAYER_SPOTANIM_SPECIFIC[0])):
+                ServerProt.NPC_SPOTANIM_SPECIFIC_V2[0], ServerProt.PLAYER_SPOTANIM_SPECIFIC_V2[0])):
             packet_type = _EFFECT_PACKET_TYPES[opcode]
             server_packets.append({
                 "type": packet_type,

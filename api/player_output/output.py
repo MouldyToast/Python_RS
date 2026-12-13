@@ -166,7 +166,7 @@ def _send_proj_anim(session, travel_spot, cfg, end_time,
 
 
 def _broadcast_proj_anim(session, projectile, *, target=None):
-    """Broadcast PROJANIM_SPECIFIC_V4 to observers of the launch tile."""
+    """Broadcast PROJANIM_SPECIFIC_V5 to observers of the launch tile."""
 
     packet, payload = effects.projectile(projectile)
     # Visibility uses the acting session's plane.
@@ -202,7 +202,7 @@ def _send_map_anim(session, spot_id, x, z, height=0, delay=0):
 
 def _send_npc_spotanim(session, npc_index, spot_id, height=0, delay=0,
                        slot=0):
-    """NPC_SPOTANIM_SPECIFIC (9B) - broadcast to every
+    """NPC_SPOTANIM_SPECIFIC_V2 (9B) - broadcast to every
     session in visual range, anchored on the acting session's tile
     (the NPC is within combat range of it at every call site).
     `slot` selects which of the client's 256 spotanim slots to write;
@@ -216,7 +216,7 @@ def _send_npc_spotanim(session, npc_index, spot_id, height=0, delay=0,
 
 
 def _send_player_spotanim(session, spot_id, height=0, delay=0, slot=0):
-    """PLAYER_SPOTANIM_SPECIFIC (9B) - spotanim ON
+    """PLAYER_SPOTANIM_SPECIFIC_V2 (9B) - spotanim ON
     `session`'s player, broadcast to every session in visual range.
     `slot` selects which of the client's 256 spotanim slots to write;
     two spotanims on different slots render simultaneously."""

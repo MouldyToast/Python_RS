@@ -22,7 +22,7 @@ def partial_header(base_x, base_z, abs_x, abs_z, level):
     buf.p1_alt1(level)
     buf.p1_alt1(dx)
     buf.p1_alt3(dz)
-    return ServerProt.UPDATE_ZONE_PARTIAL_FOLLOWS, buf.to_bytes()
+    return ServerProt.UPDATE_ZONE_PARTIAL_FOLLOWS_V2, buf.to_bytes()
 
 
 def full_header(base_x, base_z, abs_x, abs_z, level):
@@ -32,7 +32,7 @@ def full_header(base_x, base_z, abs_x, abs_z, level):
     buf.p1_alt2(dz)
     buf.p1_alt1(dx)
     buf.p1_alt2(level)
-    return ServerProt.UPDATE_ZONE_FULL_FOLLOWS, buf.to_bytes()
+    return ServerProt.UPDATE_ZONE_FULL_FOLLOWS_V2, buf.to_bytes()
 
 
 def loc_del(abs_x, abs_z, shape, angle):
@@ -74,7 +74,7 @@ def build_loc_add_change(loc_id, x, z, shape, angle, op_flags=31, ops=None):
         buf.p2_alt1(loc_id)
         buf.p1(coord)
         buf.p1(properties)
-        return ServerProt.LOC_ADD_CHANGE_V2, buf.to_bytes()
+        return ServerProt.LOC_ADD_CHANGE_V3, buf.to_bytes()
 
     # LocAddChangeV3Decoder
     buf.p1_alt1(properties)
@@ -85,7 +85,7 @@ def build_loc_add_change(loc_id, x, z, shape, angle, op_flags=31, ops=None):
         buf.pjstr(text)
     buf.p1_alt2(op_flags)
     buf.p3(loc_id)
-    return ServerProt.LOC_ADD_CHANGE_V3, buf.to_bytes()
+    return ServerProt.LOC_ADD_CHANGE_V4, buf.to_bytes()
 
 
 def enclosed_sound(base_x, base_z, abs_x, abs_z, level, sound):
@@ -95,7 +95,7 @@ def enclosed_sound(base_x, base_z, abs_x, abs_z, level, sound):
     buf.p1_alt2(dz)
     buf.p1_alt2(dx)
     buf.p1(level)
-    return ServerProt.UPDATE_ZONE_PARTIAL_ENCLOSED, buf.to_bytes() + bytes([_SOUND_AREA]) + sound
+    return ServerProt.UPDATE_ZONE_PARTIAL_ENCLOSED_V2, buf.to_bytes() + bytes([_SOUND_AREA]) + sound
 
 
 def area_sound(synth_id, abs_x, abs_z, range_tiles, drop_off, loops, delay):

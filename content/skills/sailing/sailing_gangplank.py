@@ -12,7 +12,7 @@ Implements the full boarding sequence captured from live OSRS. The server:
   2. Sets ~22 sailing varbits
   3. Teleports the player into the world entity sub-scene
   4. Spawns the boat HP NPC
-  5. Places all deck locs via LOC_ADD_CHANGE_V2
+  5. Places all deck locs via LOC_ADD_CHANGE_V3
   6. Replaces the combat tab with the sailing sidepanel
   7. Preloads sea creature animations
   8. Sets camera zoom for sailing
@@ -1306,7 +1306,7 @@ class SailingGangplankScript(PluginScript):
         # Charting marker locs are static cache locs in ocean
         # mapsquares that the client can't decrypt. Register them
         # in LocWorld._changes so the zone replay processor
-        # includes them in UPDATE_ZONE_FULL_FOLLOWS on every
+        # includes them in UPDATE_ZONE_FULL_FOLLOWS_V2 on every
         # zone rebuild.
         from content.skills.sailing.sailing_charting import (
             register_ocean_charting_locs,

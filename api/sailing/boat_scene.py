@@ -142,7 +142,7 @@ def dock_pose(dock, boat_type):
 
 
 # ═══════════════════════════════════════════════════════════════════
-# LOC placement — deck locs via LOC_ADD_CHANGE_V2 / V3
+# LOC placement — deck locs via LOC_ADD_CHANGE_V3 / V3
 # ═══════════════════════════════════════════════════════════════════
 
 def build_deck_loc_packets(region, boat_type, sails_up=False,
@@ -288,7 +288,7 @@ def send_we_zone_block(session, packets):
 def sail_block(session, region, ops):
     """One zone header + loc ops in the boat's entity context. All
     sail/helm locs share the helm's zone, so a single
-    UPDATE_ZONE_PARTIAL_FOLLOWS header binds every op. ops:
+    UPDATE_ZONE_PARTIAL_FOLLOWS_V2 header binds every op. ops:
     ("anim", (tx,tz), seq) or ("mapanim", (tx,tz), spotanim_id) or
     ("add", (tx,tz), loc_id, opflags);
     template coords; shape 10 rot 0 (all sail/helm centrepieces)."""

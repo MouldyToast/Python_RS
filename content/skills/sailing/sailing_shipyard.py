@@ -645,7 +645,7 @@ def _build_shipyard_deck_locs(region, boat_type, session, boat_slot):
 
     Mirrors build_deck_loc_packets (boat_scene.py): each zone header
     is followed immediately by its LOC_ADD packets.  Emitting headers
-    and locs in separate loops causes UPDATE_ZONE_FULL_FOLLOWS to bind
+    and locs in separate loops causes UPDATE_ZONE_FULL_FOLLOWS_V2 to bind
     all locs to the last-emitted zone, clearing the others."""
     from net.zone_codecs import full_header, build_loc_add_change
     from api.sailing.boat_scene import instance_coord as _instance_coord
@@ -698,7 +698,7 @@ def _build_shipyard_deck_locs(region, boat_type, session, boat_slot):
             by_level_zone[zone_key].append((placeholder, lx, lz))
 
     # Emit zone headers then locs INSIDE the same loop — critical for
-    # UPDATE_ZONE_FULL_FOLLOWS semantics.
+    # UPDATE_ZONE_FULL_FOLLOWS_V2 semantics.
     for level in (0, 1, 2, 3):
         zone_keys = sorted(k for k in by_level_zone if k[0] == level)
         if not zone_keys:

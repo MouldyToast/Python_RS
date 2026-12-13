@@ -138,7 +138,7 @@ function decodeScenery(type, bytes, {buildBase, zone} = {}) {
             y: buildBase[1] + signed(full ? unneg(bytes[0]) : unsub(bytes[2])),
         }};
     }
-    if (type !== "loc_del" && type !== "loc_anim" && type !== "loc_add_change_v2" && type !== "loc_add_change_v3") return;
+    if (type !== "loc_del" && type !== "loc_anim" && type !== "loc_add_change_v3" && type !== "loc_add_change_v4") return;
     if (!zone) return {type: "loc_without_zone"};
     const reader = new ByteBuffer(bytes);
     const read = () => reader.readUnsignedByte();
@@ -154,7 +154,7 @@ function decodeScenery(type, bytes, {buildBase, zone} = {}) {
         props = unadd(read());
         const low = unadd(read());
         animId = slotIndex(low | (read() << 8));
-    } else if (type === "loc_add_change_v2") {
+    } else if (type === "loc_add_change_v3") {
         opFlags = unsub(read());
         const count = unadd(read());
         for (let i = 0; i < count; i++) ops.push([unadd(read()), reader.readString()]);
@@ -320,7 +320,7 @@ export function decodeServerPacket(type, bytes, context) {
 }
 
 function decodeProjectile(bytes) {
-    if (bytes.length !== 27) throw new RangeError("Invalid rev 243 PROJANIM_SPECIFIC_V4 length");
+    if (bytes.length !== 27) throw new RangeError("Invalid rev 243 PROJANIM_SPECIFIC_V5 length");
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     const unadd = index => (bytes[index] - 128) & 255;
     const altShort = index => (bytes[index + 1] << 8) | unadd(index);

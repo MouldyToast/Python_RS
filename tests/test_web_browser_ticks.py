@@ -145,7 +145,7 @@ assert.deepEqual(frame(2090), []);
         payload = write.call_args.args[2]
         socket = SimpleNamespace(send=AsyncMock())
         native = SimpleNamespace(receive=AsyncMock(side_effect=[
-            (ServerProt.PROJANIM_SPECIFIC_V4[0], payload),
+            (ServerProt.PROJANIM_SPECIFIC_V5[0], payload),
             (ServerProt.SERVER_TICK_END[0], b""),
             (ServerProt.LOGOUT[0], b""),
         ]))
@@ -571,7 +571,7 @@ for (const [i,tick] of JSON.parse(process.argv[1]).entries()) {
     if (i === 0) {
         assert.deepEqual(tick.serverPackets.slice(0,7).map(p=>p.type),
             ["rebuild_worldentity","rebuild_worldentity","world_entity_info",
-             "zone_full","loc_add_change_v2","zone_full","loc_add_change_v2"]);
+             "zone_full","loc_add_change_v3","zone_full","loc_add_change_v3"]);
         for (const id of [5,6]) {
             const loc = worldRenderer.worldEntityLocs.get(id).addedLocs.get("3843,6460,1,10");
             assert.equal(loc.locId, 59550 + id);

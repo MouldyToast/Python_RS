@@ -70,7 +70,7 @@ def _build_origin(session):
 
 def send_loc_add_ops_to(session, loc_id, x, z, level, shape, angle,
                         op_flags=31, ops=None):
-    """Send LOC_ADD_CHANGE_V2 or LOC_ADD_CHANGE_V3 with custom ops."""
+    """Send LOC_ADD_CHANGE_V3 or LOC_ADD_CHANGE_V4 with custom ops."""
     prot, payload = zones.build_loc_add_change(loc_id, x, z, shape, angle, op_flags, ops)
     _send(session, *zones.partial_header(*_build_origin(session), x, z, level), f"ZONE_HDR({x},{z})")
     _send(session, prot, payload,
@@ -122,7 +122,7 @@ def _send_sound_area_to(session, synth_id, x, z, level,
     """Send a SOUND_AREA to ONE session, unconditionally.
     Caller does the visibility check.
 
-    Uses the nested SOUND_AREA index in UPDATE_ZONE_PARTIAL_ENCLOSED.
+    Uses the nested SOUND_AREA index in UPDATE_ZONE_PARTIAL_ENCLOSED_V2.
     """
     radius = SOUND_AREA_RANGE if range_tiles is None else range_tiles
     sound = zones.area_sound(synth_id, x, z, radius, drop_off, loops, delay)
@@ -139,7 +139,7 @@ def _send_loc_del_to(session, x, z, level, shape, angle):
 
 
 def _send_zone_reset_to(session, x, z, level):
-    """Send an UPDATE_ZONE_FULL_FOLLOWS to ONE session — clears every
+    """Send an UPDATE_ZONE_FULL_FOLLOWS_V2 to ONE session — clears every
     modification in the 8x8 zone containing (x, z) client-side and sets
     the current-zone pointer, so persistent replay can follow.
     Caller is responsible for the build-area check."""
@@ -345,7 +345,7 @@ class LocWorld:
 
     def place_loc(self, x, z, level, loc_id, shape, angle):
         """Place a loc world-visibly: collision toggle + _changes
-        entry (loc_add), plus a queued zone LOC_ADD_CHANGE_V2. An add
+        entry (loc_add), plus a queued zone LOC_ADD_CHANGE_V3. An add
         OVERWRITES a deleted marker on the same layer — which is
         exactly the in-place swap case."""
         self.loc_add(x, z, level, loc_id, shape, angle)
