@@ -9,6 +9,24 @@ function requireLength(bytes, length) {
     if (bytes.length !== length) throw new RangeError(`Invalid revision-243 packet length (expected ${length})`);
 }
 
+function readScriptArray(reader, type) {
+    const length = reader.readVarInt2();
+    // Each element occupies at least one byte. Leave room for the final script ID.
+    if (length < 0 || length > reader.data.byteLength - reader.offset - 4) {
+        throw new RangeError("Invalid RUNCLIENTSCRIPT array length");
+    }
+    const values = new Array(length);
+    for (let i = 0; i < length; i++) {
+        if (type === "X") {
+            values[i] = reader.readString();
+        } else {
+            const packed = reader.readVarInt2();
+            values[i] = (packed >>> 1) ^ -(packed & 1);
+        }
+    }
+    return values;
+}
+
 function decodeWidgetOrVarp(type, bytes) {
     switch (type) {
         case "if_open_top":
@@ -86,6 +104,9 @@ function decodeWidgetOrVarp(type, bytes) {
             for (let index = args.length - 1; index >= 0; index--) {
                 switch (descriptor[index]) {
                     case "s": args[index] = reader.readString(); break;
+                    case "Ï": args[index] = reader.readLong(); break;
+                    case "W":
+                    case "X": args[index] = readScriptArray(reader, descriptor[index]); break;
                     case "i": args[index] = reader.readInt(); break;
                     default: throw new Error(`Unknown RUNCLIENTSCRIPT argument type ${descriptor[index]}`);
                 }

@@ -56,6 +56,11 @@ export class ByteBuffer {
         this.offset += 4;
         return value;
     }
+    readLong() {
+        const value = this.data.getBigInt64(this.offset);
+        this.offset += 8;
+        return value;
+    }
     readVarInt() {
         let value = 0;
         for (let count = 0; count < 5; count++) {

@@ -81,10 +81,44 @@ Five tests exercise the registry, native producer and input dispatcher
 using an eight-bit test Huffman table. All 42 protocol tests passed.
 Full discovery ran 258 tests with the same 13 asset-worker errors and nine skips.
 
+## Interface output and client scripts
+
+Baseline e5da4bd1. Compared the revision 243 RsProt outgoing/codec/interfaces
+encoders and misc/player/RunClientScriptEncoder with the Python builders.
+All 77 outbound names, opcodes and sizes checked across the migrated families
+match the rsprox and RsProt snapshots above. This includes all 24 IF packets,
+TRIGGER_ONDIALOGABORT and RUNCLIENTSCRIPT.
+
+The 22 remaining IF builders and dialog abort now belong to net/interface_output.py.
+Open-sub and event masks retain the Phase 2 bindings. InterfaceState, modal
+order and event grants remain with the API. Gameplay, login and content send
+packet pairs. The old payload helpers delegate for tools and tests.
+Seed 243 comparisons of 100 samples per moved builder matched before the
+layout corrections. After correction, differences were confined to active
+NPC heads, model V2, colour, angle, scroll position, rotation speed, inventory
+clear and all four player model setters. Resync also accepts unsigned mask
+halves and combined IDs with bit 31 set.
+
+net/script_codecs.py writes the descriptor in argument order and values in
+reverse. Use ScriptLong for signed 64-bit arguments and ScriptStrings() for
+an empty string array. Empty lists default to integer arrays. W uses signed
+zigzag elements and X uses terminated strings. The existing scalar format
+matched 1,000 seeded comparisons. TSPS 96b345bed5c3f86cdd2b278d8abd5cacd8ceebed
+client/network/packet/ServerBinaryDecoder.ts readScriptArg supplies the value
+semantics. Python_RS decodes native 243 descriptors into bigint and JS arrays
+for OsrsClient.runClientScript and Cs2Vm. The existing script allowlist and
+browser relay coverage remain unchanged. Only top, open/close sub, text and
+events are currently relayed as IF packets. Further widget behavior is open.
+
+test_protocol_interface_output checks all IF layouts and dialog abort.
+test_protocol_scripts covers signed boundaries, malformed arguments, arrays
+and a Node decoder round trip. All 46 protocol tests passed. Full discovery
+ran 262 tests with the same 13 CacheScenes.cache_metadata errors and nine
+skips. A live cache session and capture replay remain unverified.
+
 ## Next Phase 4 work
 
-Audit remaining direct sends and registry inputs by family. Continue with
-remaining interface and client script helpers.
-Review native browser coverage separately. Camera, enclosed area sound and
-social lists/PMs lack complete browser handling. Keep login/rebuild and
-observer changes for their own phases.
+Audit logout and tick-end sends and the sailing active-world transition.
+Coordinate the latter with rebuild work. Review remaining browser gaps for
+camera, enclosed area sound, social lists, PMs and interface updates.
+Keep login/rebuild and observer changes for their own phases.
