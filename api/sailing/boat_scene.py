@@ -30,8 +30,7 @@ no import cycle because every content import in this module is lazy.
 
 import logging
 
-from net.packet_framing import JagBuf
-from net.protocol_defs_r243 import ServerProt
+from net.session_codecs import root_world, set_active_world
 from api.player_output.ui_api import _send_now
 from api.instances.instance_region import get_region_manager
 
@@ -244,7 +243,7 @@ def build_deck_loc_packets(region, boat_type, sails_up=False,
 def send_we_zone_block(session, packets):
     """Send zone packets in the boat's WORLD ENTITY context, outside
     the tick group: SET_ACTIVE_WORLD(entity, 1) → packets →
-    SET_ACTIVE_WORLD(root, cur_level). _send_now flushes each packet
+    SET_ACTIVE_WORLD(root, root_level). _send_now flushes each packet
     in ISAAC order, and the next tick group re-asserts the root world
     anyway, so the context toggle is self-contained."""
     we_ride = getattr(session, "worldentity_ride", None)
@@ -253,21 +252,11 @@ def send_we_zone_block(session, packets):
         logger.warning(f"[{session.username}] WE zone block skipped: "
                        f"no worldentity_ride")
         return
-    saw = JagBuf(capacity=3)
-    saw.p2(we_ride[0])  # THIS board's entity index (fresh per board)
-    saw.p1(1)  # boat deck is plane 1
-    _send_now(session, ServerProt.SET_ACTIVE_WORLD_V2, saw.to_bytes(),
-              "SET_ACTIVE_WORLD(entity)")
+    _send_now(session, *set_active_world(we_ride[0], 1), "SET_ACTIVE_WORLD(entity)")
     for prot, payload, ctx in packets:
         _send_now(session, prot, payload, ctx)
-    saw_root = JagBuf(capacity=3)
-    saw_root.p2(0)
-    # Restore the ROOT-relative level, not the player's entity-world
-    # level. Capture (boarding.txt tick 19): the sail-anim block ends
-    # with SET_ACTIVE_WORLD(root, level=0) while the player is plane 1.
-    saw_root.p1(we_ride[3])
-    _send_now(session, ServerProt.SET_ACTIVE_WORLD_V2, saw_root.to_bytes(),
-              "SET_ACTIVE_WORLD(root)")
+    # The root plane can differ from the rider's deck plane (boarding tick 19).
+    _send_now(session, *root_world(we_ride[3]), "SET_ACTIVE_WORLD(root)")
 
     # SL6a: fan the same entity-context packets out to observers.
     # Appended to the boat record's pending buffer; integrate_boats

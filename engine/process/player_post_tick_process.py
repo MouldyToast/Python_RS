@@ -20,7 +20,7 @@ Runs four player phases after world post-tick:
 import logging
 
 from net.player_info import build_tick_packets
-from net.protocol_defs_r243 import ServerProt
+from net.session_codecs import server_tick_end
 from net.worldentity_info import build_worldentity_packets, select_boats
 from api.npc.npc_info import encode_npc_info_for
 
@@ -106,7 +106,7 @@ class PlayerPostTickProcess:
                     continue
                 self.zone_processor.process(session)
                 session.writer.write(session.packet_writer.send_raw(
-                    ServerProt.SERVER_TICK_END, b"", context=f"LOOP_TICK#{tick}:TICK_END"))
+                    *server_tick_end(), context=f"LOOP_TICK#{tick}:TICK_END"))
                 transport = session.writer.transport
                 if transport.get_write_buffer_size() > MAX_PENDING_OUTPUT_BYTES:
                     self.logout_process.queue_logout(session, reason="output_buffer_full")

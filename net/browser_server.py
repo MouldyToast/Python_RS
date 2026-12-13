@@ -33,6 +33,7 @@ from net.worldentity_info import tracked_world_views
 from net.player_info import PlayerInfoState
 from net.native_client_r243 import LoginRejected, NativeClientR243, npc_build_base
 from net.protocol_defs_r243 import ServerProt
+from net.session_codecs import decode_active_world
 
 logger = logging.getLogger(__name__)
 asset_logger = logger.getChild("assets")
@@ -664,7 +665,7 @@ async def relay_ticks(ws, native, session=None, game=None, selectors=None, previ
     while True:
         opcode, payload = await native.receive()
         if opcode == ServerProt.SET_ACTIVE_WORLD_V2[0]:
-            world, level = struct.unpack(">HB", payload)
+            world, level = decode_active_world(payload)
         elif opcode in _SCENERY_PACKET_TYPES:
             build_base = deck_bases.get(world) if world else base
             if build_base is not None:

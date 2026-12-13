@@ -116,9 +116,35 @@ and a Node decoder round trip. All 46 protocol tests passed. Full discovery
 ran 262 tests with the same 13 CacheScenes.cache_metadata errors and nine
 skips. A live cache session and capture replay remain unverified.
 
-## Next Phase 4 work
+## Logout, tick end and sailing context
 
-Audit logout and tick-end sends and the sailing active-world transition.
-Coordinate the latter with rebuild work. Review remaining browser gaps for
-camera, enclosed area sound, social lists, PMs and interface updates.
-Keep login/rebuild and observer changes for their own phases.
+Baseline fd952af6. net/session_codecs.py owns LOGOUT (85, empty),
+SERVER_TICK_END (23, empty) and SET_ACTIVE_WORLD_V2 (116, big-endian
+unsigned world index and one level byte). Root is index zero. All 80
+migrated outbound definitions checked against both snapshots above match.
+See RsProt outgoing/codec LogoutEncoder, ServerTickEndEncoder and
+SetActiveWorldV2Encoder, and WorldEntityInfo.ROOT_WORLD.
+
+The logout tab retains the two button handlers, 16-tick combat check and
+send-before-queue order. TSPS 96b345bed5c3f86cdd2b278d8abd5cacd8ceebed
+Player.ts uses the same threshold. PlayerPostTickProcess ends live ticks
+after zone output. Standalone batches still default to a trailing tick end.
+boat_scene restores the ride's root level after deck updates. player_info
+retains one-shot embark and observer ordering, including a single final
+root restore across chained observer events. browser_server uses the shared
+world decoder. Its tick and logout handling and browser_gateway are unchanged.
+
+Four test_protocol_session cases passed before and after extraction.
+Seed 243 comparisons against fd952af6 matched all 1,000 synthetic framed
+tick batches and pending state using paired continuous ISAAC streams.
+Cases covered root, embark, observer sections and events with and without
+tick end. All 50 focused tests passed. Discovery ran 266 tests with the
+same 13 CacheScenes.cache_metadata errors and nine skips, including passing
+browser deck isolation, root NPC origin and live cycle order tests.
+Live cache and capture replay remain unverified.
+
+## Remaining review
+
+The remaining direct ServerProt references in api, content and engine are
+build-area rebuilds (Phase 5) and NPC info (Phase 6). Review browser gaps for
+camera, enclosed area sound, social lists, PMs and interface updates separately.

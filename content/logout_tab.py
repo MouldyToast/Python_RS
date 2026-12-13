@@ -15,7 +15,7 @@ from engine.events.event_bus import PluginScript
 from api.script.script_dsl import on_if_button_id
 from api.config.refs import components, interfaces
 from api.player_output.ui_api import _send_now, if_close_sub, if_open_side, mes
-from net.protocol_defs_r243 import ServerProt
+from net.session_codecs import logout
 
 logger = logging.getLogger("rsprox.tabs")
 
@@ -38,7 +38,7 @@ class LogoutTabPlugin(PluginScript):
             if last_combat > 0 and server.tick - last_combat < LOGOUT_COMBAT_TICKS:
                 mes(session, "You can't log out until 10 seconds after the end of combat.")
                 return
-            _send_now(session, ServerProt.LOGOUT, b"", "LOGOUT")
+            _send_now(session, *logout(), "LOGOUT")
             server.logout_process.queue_logout(session, reason="logout")
             logger.info(f"[{session.username}] logout requested")
 
