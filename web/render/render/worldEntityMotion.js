@@ -30,3 +30,16 @@ export function projectDeckToWorld(host, id, fineX, fineZ) {
     return {x: m.x * FINE_UNITS_PER_TILE + x * m.cos + z * m.sin,
         z: m.z * FINE_UNITS_PER_TILE + z * m.cos - x * m.sin};
 }
+
+export function pickSeaPoint(host, id, ray) {
+    const boat = host.osrsClient.worldViewManager.getWorldEntity(id);
+    if (!boat?.hasPosition || Math.abs(ray.direction[1]) < 1e-6) return;
+    const x = boat.position.x / FINE_UNITS_PER_TILE, z = boat.position.z / FINE_UNITS_PER_TILE;
+    const square = host.mapManager?.getMapForWorldTile(x, z);
+    if (!square) return;
+    const y = host.sceneRaycaster.sampleHeightAtExactPlane(square, x, z, 0);
+    const t = (y - ray.eye[1]) / ray.direction[1];
+    if (!(t > 0)) return;
+    return {x: (ray.eye[0] + t * ray.direction[0]) * FINE_UNITS_PER_TILE,
+        z: (ray.eye[2] + t * ray.direction[2]) * FINE_UNITS_PER_TILE};
+}

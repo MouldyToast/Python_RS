@@ -15,16 +15,31 @@ from net.script_codecs import run_client_script
 from engine.game.npc_type_decoder import NpcTypeData, decode_npc
 from engine.routefinder.collision_map import CollisionFlagMap
 from net.browser_server import browser_player_position, relay_ticks
+from net.input_codecs import decode_set_heading
+from net.native_client_r243 import NativeClientR243
 from net.rebuild_r243 import encode_rebuild_normal_v3, encode_rebuild_region_v2
 from net.rebuild import npc_build_base
 from net.packet_framing import JagBuf
 from net.huffman import HuffmanCodec
 from net.player_info import PlayerInfoState
 from net.player_registry import PlayerRegistry
-from net.protocol_defs_r243 import ServerProt
+from net.protocol_defs_r243 import ClientProt, ServerProt
 
 
 class BrowserTickTests(unittest.IsolatedAsyncioTestCase):
+    async def test_heading_uses_revision_243_alt3_byte(self):
+        writes = []
+        native = SimpleNamespace(
+            _outbound=SimpleNamespace(send_raw=lambda packet, payload: (packet, payload)),
+            _writer=SimpleNamespace(write=writes.append, drain=AsyncMock()),
+        )
+        for heading in range(16):
+            await NativeClientR243.set_heading(native, heading)
+            packet, payload = writes[-1]
+            self.assertEqual(packet, ClientProt.SET_HEADING)
+            self.assertEqual(payload, bytes([128 - heading]))
+            self.assertEqual(decode_set_heading(payload), heading)
+
     def test_public_chat_projection_follows_native_observer_visibility(self):
         registry = PlayerRegistry()
         sender, nearby, distant = (

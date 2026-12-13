@@ -6,6 +6,9 @@ import { getNpcMenuActions, NPC_MENU_OPCODES } from "../../../game/menu/WorldMen
 import { buildPlayerActionEntries } from "./playerMenu.js";
 import { osrsTargetLabel, worldEntriesToSimple } from "../../../ui/menu/MenuBridge.js";
 import { menuAction } from "../../../ui/menu/MenuAction.js";
+import { isHeadingTile } from "../../../game/sailing/HelmSteering.js";
+import { INTERACTION_WORLD_ROOT, TileInteractionMode } from "../../../game/InteractionModes.js";
+import { locKey } from "../locs.js";
 
 const locOpcodes = [MenuOpcode.GameObjectFirstOption, MenuOpcode.GameObjectSecondOption,
     MenuOpcode.GameObjectThirdOption, MenuOpcode.GameObjectFourthOption, MenuOpcode.GameObjectFifthOption];
@@ -101,11 +104,17 @@ function addPlayerMenuEntries(client, entries, hit, walk) {
     entries.push(...buildPlayerActionEntries(client, target));
 }
 
-export function buildWorldMenuEntries(client, hits, tile, showWalkHere = !!tile) {
+export function buildWorldMenuEntries(client, hits, tile, showWalkHere = !!tile, seaPoint) {
     const {selectedItem, selectedSpell} = client.clientState;
     const entries = [{option: "Cancel", opcode: MenuOpcode.Cancel, targetType: MenuTargetType.NONE}];
-    if (showWalkHere && !selectedItem && !selectedSpell) {
-        entries.push({option: "Walk here", opcode: MenuOpcode.WalkHere, targetType: MenuTargetType.NONE, tile});
+    const heading = isHeadingTile(client, tile);
+    const currentDeck = client.worldRenderer?.getControlledPlayerWorldViewId();
+    const tileMode = client.interactionModes?.tileMode(tile?.worldViewId ?? INTERACTION_WORLD_ROOT);
+    const canWalk = tileMode !== TileInteractionMode.Disabled &&
+        (tile?.worldViewId === undefined || tile.worldViewId === currentDeck);
+    if (showWalkHere && !selectedItem && !selectedSpell && (heading || canWalk)) {
+        entries.push({option: heading ? "Set heading" : "Walk here", opcode: MenuOpcode.WalkHere,
+            targetType: MenuTargetType.NONE, tile, swapPinned: heading, seaPoint});
     }
     const walk = entries.find(entry => entry.opcode === MenuOpcode.WalkHere);
     const locIds = new Set();
@@ -160,18 +169,22 @@ export function buildWorldMenuEntries(client, hits, tile, showWalkHere = !!tile)
             continue;
         }
         if (hit.interactType !== InteractType.LOC || !hit.name || hit.name === "null") continue;
+        if (hit.worldViewId !== undefined && hit.worldViewId !== currentDeck) continue;
         const key = `${hit.tileX}|${hit.tileY}|${hit.interactId}`;
-        if (locIds.has(key)) continue;
-        locIds.add(key);
+        const worldKey = `${hit.worldViewId ?? -1}|${key}`;
+        if (locIds.has(worldKey)) continue;
+        locIds.add(worldKey);
         const target = {targetType: MenuTargetType.LOC, targetId: hit.interactId, target: hit.name,
-            tile: {x: hit.tileX, y: hit.tileY, plane: hit.locLevel}};
+            worldViewId: hit.worldViewId, tile: {x: hit.tileX, y: hit.tileY, plane: hit.locLevel}};
         if (selectedItem) {
             entries.push({...target, option: "Use", opcode: MenuOpcode.ItemUseOnGameObject,
                 itemName: selectedItem.name, locName: hit.name});
             continue;
         }
         if (selectedSpell) continue;
-        const flags = client.locOpFlags?.get(key);
+        const flags = hit.worldViewId === undefined ? client.locOpFlags?.get(key) :
+            client.worldRenderer.worldEntityLocs.get(hit.worldViewId)?.addedLocs
+                .get(locKey(hit.tileX, hit.tileY, hit.locLevel, hit.locTypeRot & 63))?.opFlags;
         for (let actionIndex = 4; actionIndex >= 0; actionIndex--) {
             const option = hit.actions?.[actionIndex];
             if (!option || (flags !== undefined && !(flags & (1 << actionIndex)))) continue;
@@ -199,6 +212,8 @@ export async function checkInteractions(host) {
     const ray = host.screenToRay(click.clientX, click.clientY);
     if (!ray) return;
     const tile = host.computeTileAt?.(ray);
+    const seaPoint = tile?.worldViewId !== undefined && isHeadingTile(client, tile)
+        ? host.pickSeaPointAt?.(host.getControlledPlayerWorldViewId(), ray) : undefined;
     host.pendingInteractionClick = click;
     let hits;
     try {
@@ -208,7 +223,7 @@ export async function checkInteractions(host) {
         if (host.pendingInteractionClick === click) host.pendingInteractionClick = undefined;
     }
 
-    const entries = buildWorldMenuEntries(client, hits, tile);
+    const entries = buildWorldMenuEntries(client, hits, tile, !!tile, seaPoint);
     if (click.picked || (client.settings?.leftClickOpensMenu && entries.length > 2)) {
         host.openWorldMenu(worldEntriesToSimple(entries, client.localPlayerCombatLevel).map(entry => ({
             ...entry,
@@ -267,7 +282,7 @@ async function checkHover(host, input) {
             client.getOpenMenu?.() || client.clientState.selectedItem !== selectedItem ||
             client.clientState.selectedSpell !== selectedSpell) return;
         // The display-only Walk here row counts even when the ray has no destination tile.
-        const entries = buildWorldMenuEntries(client, hits, undefined, true);
+        const entries = buildWorldMenuEntries(client, hits, host.computeTileAt?.(ray), true);
         client.setWorldMenuEntries(worldEntriesToSimple(entries, client.localPlayerCombatLevel));
     } finally {
         if (host.pendingHover === pass) host.pendingHover = undefined;

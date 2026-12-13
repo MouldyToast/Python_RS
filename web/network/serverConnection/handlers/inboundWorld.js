@@ -1,4 +1,12 @@
 export function handleInboundWorld(client, type, payload, worldView) {
+    if (type === "set_interaction_mode") {
+        client.interactionModes.set(payload.worldId, payload.tileMode, payload.entityMode);
+        return true;
+    }
+    if (type === "reset_interaction_mode") {
+        client.interactionModes.reset(payload.worldId);
+        return true;
+    }
     if (type === "world_entity_info") {
         client.handleWorldEntityInfo(payload);
         return true;

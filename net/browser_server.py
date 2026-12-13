@@ -63,6 +63,7 @@ ASSETS = {
     "/render/loc/LocAnimated.js": ("render/loc/LocAnimated.js", "text/javascript; charset=utf-8"),
     "/render/render/locs.js": ("render/render/locs.js", "text/javascript; charset=utf-8"),
     "/render/render/worldEntity.js": ("render/render/worldEntity.js", "text/javascript; charset=utf-8"),
+    "/render/render/worldEntity2.js": ("render/render/worldEntity2.js", "text/javascript; charset=utf-8"),
     "/rs/config/worldentitytype/WorldEntityType.js": ("rs/config/worldentitytype/WorldEntityType.js", "text/javascript; charset=utf-8"),
     "/rs/config/worldentitytype/WorldEntityTypeLoader.js": ("rs/config/worldentitytype/WorldEntityTypeLoader.js", "text/javascript; charset=utf-8"),
     "/render/render/worldEntityMotion.js": ("render/render/worldEntityMotion.js", "text/javascript; charset=utf-8"),
@@ -110,6 +111,8 @@ ASSETS = {
     "/game/GameRenderers.js": ("game/GameRenderers.js", "text/javascript; charset=utf-8"),
     "/game/OsrsClient.js": ("game/OsrsClient.js", "text/javascript; charset=utf-8"),
     "/game/worldview/WorldEntity.js": ("game/worldview/WorldEntity.js", "text/javascript; charset=utf-8"),
+    "/game/InteractionModes.js": ("game/InteractionModes.js", "text/javascript; charset=utf-8"),
+    "/game/sailing/HelmSteering.js": ("game/sailing/HelmSteering.js", "text/javascript; charset=utf-8"),
     "/game/worldview/WorldViewManager.js": ("game/worldview/WorldViewManager.js", "text/javascript; charset=utf-8"),
     "/game/cs2/ClientScriptLoader.js": ("game/cs2/ClientScriptLoader.js", "text/javascript; charset=utf-8"),
     "/rs/config/db/DbRepository.js": ("rs/config/db/DbRepository.js", "text/javascript; charset=utf-8"),
@@ -646,6 +649,8 @@ _UI_PACKET_TYPES = {
     ServerProt.HIDENPCOPS[0]: "hide_npc_ops",
     ServerProt.HIDEOBJOPS[0]: "hide_obj_ops",
     ServerProt.SET_PLAYER_OP[0]: "set_player_op",
+    ServerProt.SET_INTERACTION_MODE[0]: "set_interaction_mode",
+    ServerProt.RESET_INTERACTION_MODE[0]: "reset_interaction_mode",
     ServerProt.SET_MAP_FLAG_V2[0]: "set_map_flag_v2",
     ServerProt.CHAT_FILTER_SETTINGS[0]: "chat_filter_settings",
     ServerProt.CHAT_FILTER_SETTINGS_PRIVATECHAT[0]: "chat_filter_private",
@@ -1065,6 +1070,10 @@ async def relay_input(ws, native, session, game):
             index, op = message.get("index"), message.get("op")
             if type(op) is int and 1 <= op <= 8 and visible_browser_player(session, game, index) is not None:
                 await native.opplayer(op, index, ctrl=message.get("ctrl") is True)
+        elif message.get("type") == "set_heading":
+            heading = message.get("heading")
+            if type(heading) is int and 0 <= heading < 16:
+                await native.set_heading(heading)
         elif message.get("type") == "walk":
             x, z = message.get("x"), message.get("z")
             if type(x) is int and type(z) is int and 0 <= x < 16384 and 0 <= z < 16384:

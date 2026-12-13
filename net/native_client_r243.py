@@ -144,6 +144,12 @@ class NativeClientR243:
         self._writer.write(self._outbound.send_raw(packet, payload))
         await self._writer.drain()
 
+    async def set_heading(self, heading):
+        payload = JagBuf(capacity=1)
+        payload.p1_alt3(heading)
+        self._writer.write(self._outbound.send_raw(ClientProt.SET_HEADING, payload.to_bytes()))
+        await self._writer.drain()
+
     async def opobj(self, op, obj_id, x, z, *, ctrl=False):
         packet, payload = client_encoders.opobj(op, obj_id, x, z, ctrl=ctrl)
         self._writer.write(self._outbound.send_raw(packet, payload))

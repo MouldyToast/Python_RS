@@ -2,8 +2,11 @@ import { sendWalk } from "../../network/serverConnection/outgoing/movement.js";
 import { sendLocExamine, sendLocInteract, sendNpcExamine, sendNpcOption, sendGroundItemOption, sendGroundItemExamine, sendPlayerOption } from "../../network/serverConnection/outgoing/interact.js";
 import { MenuTargetType } from "../../rs/MenuEntry.js";
 import { MenuOpcode } from "./MenuState.js";
+import { handleTileClick } from "../../game/sailing/HelmSteering.js";
 
 export function menuAction(entry, {client, socket}, ctrl) {
+    if (entry.targetType === MenuTargetType.LOC && entry.worldViewId !== undefined &&
+        client.worldRenderer?.getControlledPlayerWorldViewId() !== entry.worldViewId) return;
     if (entry.targetType === MenuTargetType.NPC &&
         client.npcEcs.actors.get(entry.npcEcsId)?.spawn !== entry.spawn) return;
     if (entry.targetType === MenuTargetType.PLAYER) {
@@ -27,6 +30,7 @@ export function menuAction(entry, {client, socket}, ctrl) {
     }
     switch (entry.opcode) {
         case MenuOpcode.WalkHere:
+            if (handleTileClick(client, socket, entry.tile, entry.seaPoint)) return;
             sendWalk(socket, entry.tile, ctrl);
             client.clientState.destination = entry.tile;
             client.onWidgetRender?.();

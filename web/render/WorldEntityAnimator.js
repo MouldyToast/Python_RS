@@ -72,21 +72,18 @@ export class WorldEntityAnimator {
             const tz = z - originZ - sin * dx + cos * dz;
             let result = this.composed.get(id);
             if (!result) {
-                result = {matrix: new Float32Array(16), eye: new Float32Array(3), placement: new Float32Array(16)};
+                result = {matrix: new Float32Array(16), eye: new Float32Array(3), placement: new Float32Array(16),
+                    modelView: new Float32Array(16)};
                 this.composed.set(id, result);
             }
             result.placement.set([cos,0,-sin,0, 0,1,0,0, sin,0,cos,0, tx,0,tz,1]);
             result.eye.set([cos * (eye[0] - tx) - sin * (eye[2] - tz), eye[1],
                 sin * (eye[0] - tx) + cos * (eye[2] - tz)]);
             const bob = this.entities.get(id);
-            if (bob?.ready) {
-                multiply(this.scratch, view.viewMatrix, result.placement);
-                multiply(result.matrix, bob.rootTransform, this.scratch);
-                multiply(this.scratch, view.projectionMatrix, result.matrix);
-                result.matrix.set(this.scratch);
-            } else {
-                multiply(result.matrix, view.matrix, result.placement);
-            }
+            multiply(this.scratch, view.viewMatrix, result.placement);
+            if (bob?.ready) multiply(result.modelView, bob.rootTransform, this.scratch);
+            else result.modelView.set(this.scratch);
+            multiply(result.matrix, view.projectionMatrix, result.modelView);
         }
     }
 

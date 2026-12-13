@@ -5,10 +5,42 @@ import { InputManager } from "../web/game/InputManager.js";
 import { InteractType } from "../web/render/InteractType.js";
 import { buildWorldMenuEntries, checkInteractions } from "../web/render/render/interact/check.js";
 import { chooseDefaultMenuEntry } from "../web/ui/menu/MenuEngine.js";
+import { menuAction } from "../web/ui/menu/MenuAction.js";
+import { OsrsClient } from "../web/game/OsrsClient.js";
 
 globalThis.WebSocket ??= {OPEN: 1};
 const hit = {interactType: InteractType.LOC, interactId: 1535, name: "Door",
     tileX: 3226, tileY: 3223, locLevel: 0, actions: ["Open", null, null, null, "Knock"]};
+
+test("revision 243 helm modes pin Set heading above loc actions and retain walking on the deck", () => {
+    const client = new OsrsClient();
+    const sent = [], socket = {send: value => sent.push(JSON.parse(value))};
+    const boatId = 1024;
+    client.worldViewManager.worldEntities.set(boatId, {hasPosition: true, position: {x: 3226 * 128 + 64, z: 3223 * 128 + 64}});
+    client.worldRenderer = {getControlledPlayerWorldViewId: () => boatId,
+        worldEntityLocs: new Map([[boatId, {addedLocs: new Map([["6432,33,1,10", {opFlags: 1}]])}]])};
+    client.applyServerPacket({type:"set_interaction_mode", bytes:"//4CAQ=="}, 0, 0);
+    client.applyServerPacket({type:"set_interaction_mode", bytes:"BAABAQ=="}, 0, 0);
+    const tile = {x: 3226, y: 3225};
+    const heading = chooseDefaultMenuEntry(buildWorldMenuEntries(client, [hit], tile), {});
+    assert.equal(heading.option, "Set heading");
+    menuAction(heading, {client, socket}, false);
+    assert.deepEqual(sent.pop(), {type: "set_heading", heading: 8});
+    const deck = {x: 6432, y: 33, worldViewId: boatId};
+    const deckHit = {...hit, tileX: deck.x, tileY: deck.y, worldViewId: boatId, locLevel: 1, locTypeRot: 74};
+    const rows = buildWorldMenuEntries(client, [deckHit, {...deckHit, worldViewId: 1025}], deck);
+    assert.deepEqual(rows.map(row => row.option), ["Open", "Walk here", "Examine", "Cancel"]);
+    menuAction(rows[0], {client, socket}, false);
+    assert.deepEqual(sent.pop(), {type: "loc_interact", id: 1535, op: 1, x: 6432, z: 33, ctrl: false});
+    menuAction(rows[1], {client, socket}, false);
+    assert.deepEqual(sent.pop(), {type: "walk", x: 6432, z: 33, ctrl: false});
+    client.applyServerPacket({type:"reset_interaction_mode", bytes:"//4="}, 0, 0);
+    assert.equal(chooseDefaultMenuEntry(buildWorldMenuEntries(client, [], tile), {}).option, "Walk here");
+    client.applyServerPacket({type:"set_interaction_mode", bytes:"AAACAQ=="}, 0, 0);
+    assert.equal(chooseDefaultMenuEntry(buildWorldMenuEntries(client, [], tile), {}).option, "Set heading");
+    client.applyServerPacket({type:"reset_interaction_mode", bytes:"AAA="}, 0, 0);
+    assert.equal(chooseDefaultMenuEntry(buildWorldMenuEntries(client, [], tile), {}).option, "Walk here");
+});
 
 test("TSPS scenery options use cache indices, packet masks and opcode priority", () => {
     const walk = {x: 3225, y: 3223};

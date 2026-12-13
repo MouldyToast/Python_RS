@@ -85,7 +85,11 @@ export async function loadWorldEntityScene(host, view, context, now) {
         const destination = {sources, meshes, entityIndex: id, locAnimationOverrides: locUpdates?.locAnimationOverrides};
         for (const [key, square] of sources) {
             if (!current()) return;
-            if (square.hasTemplate) await context.installSquare(key, square, current, signal, destination);
+            if (square.hasTemplate) {
+                await context.installSquare(key, square, current, signal, destination);
+                const mesh = meshes.get(key);
+                if (mesh) mesh.interactionPlane = overlay.type?.basePlane ?? 0;
+            }
         }
         if (!current()) return;
         if (!meshes.size) throw new Error("World entity has no deck meshes");

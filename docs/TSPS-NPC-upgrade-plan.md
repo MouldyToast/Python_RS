@@ -120,11 +120,25 @@ walked to (6432,33,1) and the raft translated and turned.
 [TSPS deck motion](https://github.com/RSPSApp/tsps/blob/88c79235cd948192dfbebf65e34b370077ffb717/client/render/render/worldEntityMotion.ts#L31) ·
 [TSPS camera follow](https://github.com/RSPSApp/tsps/blob/88c79235cd948192dfbebf65e34b370077ffb717/client/render/render/camera2.ts#L198)
 
-- [ ] Port the deck raycaster transform provider and deck menu dispatch,
-  including the sea-point pick used by helm input. Check deck effects and
-  ground items against TSPS's overlay render pass.
-  [TSPS raycaster setup](https://github.com/RSPSApp/tsps/blob/88c79235cd948192dfbebf65e34b370077ffb717/client/render/WebGLOsrsRenderer.ts#L856) ·
-  [TSPS sea-point pick](https://github.com/RSPSApp/tsps/blob/88c79235cd948192dfbebf65e34b370077ffb717/client/render/render/worldEntityMotion.ts#L90)
+SceneRaycaster and terrain picking undo the deck's rendered model-view
+transform. The picked loc keeps its native deck tile, plane and world
+entity ID. Menus use the deck's own loc option mask. The native
+`SET_INTERACTION_MODE` and `RESET_INTERACTION_MODE` packets control
+walking and the pinned `Set heading` row. The browser sends the
+16-way heading through revision 243's `SET_HEADING` byte transform.
+[TSPS raycaster setup](https://github.com/RSPSApp/tsps/blob/88c79235cd948192dfbebf65e34b370077ffb717/client/render/WebGLOsrsRenderer.ts#L856) ·
+[TSPS terrain ray](https://github.com/RSPSApp/tsps/blob/88c79235cd948192dfbebf65e34b370077ffb717/client/render/render/worldEntity2.ts#L213) ·
+[TSPS helm steering](https://github.com/RSPSApp/tsps/blob/88c79235cd948192dfbebf65e34b370077ffb717/client/game/sailing/HelmSteering.ts#L43)
+
+- [ ] Compare the reachable deck and root terrain heights at Port Sarim.
+  In the live raft test, the inverse ray intersected both surfaces and
+  the root surface was closer. A fixture covers picking the deck when
+  its triangle is in front. Confirm a live Walk here click on the raft.
+- [ ] Trace the native producer and handlers for TSPS's cross-ship Board
+  and Disembark world-entity options. Python_RS's existing gangplank
+  operations use scenery packets, and its revision-243 registry has no
+  OPWORLDENTITY option handlers.
+- [ ] Check deck effects and ground items against TSPS's overlay render pass.
 
 The paired replay also matched all four run and crawl directions when
 the fixture supplied the optional slots. The live appearance snapshot

@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { SceneRaycaster } from "../web/game/scene/SceneRaycaster.js";
 import { cameraView } from "../web/camera.js";
 import { checkInteractions } from "../web/render/render/interact/check.js";
-import { screenToRay } from "../web/render/render/interact/menu2.js";
+import { computeTileAt, screenToRay } from "../web/render/render/interact/menu2.js";
 import { MapManager } from "../web/game/MapManager.js";
 import { WebGLMapSquare } from "../web/render/WebGLMapSquare.js";
 import { LocType } from "../web/rs/config/loctype/LocType.js";
@@ -171,6 +171,43 @@ test("instance picking uses the rendered origin and roof cutoff for a bridge loc
     picker.roofVisibility = () => ({planeLimit: 3});
     const [hit] = await picker.raycast(ray, options);
     assert.deepEqual([hit.interactId, hit.tileX, hit.tileY, hit.locLevel], [1, 3236, 3238, 0]);
+});
+
+test("deck picking inverts the rendered quarter turn and bob while keeping native loc coordinates", async () => {
+    const {picker, square} = pickerFor(sourceScene([], {locations: [[42, 32, 36, 10, 0]]}),
+        {42: {id: 42, name: "Helm", actions: ["Navigate"]}}, async () => model(),
+        {worldViewId: 1024, interactionPlane: 1});
+    const view = new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]);
+    const modelView = new Float32Array([0,0,-1,0, 0,1,0,0, 1,0,0,0, 10,0.25,20,1]);
+    picker.mapManager.visibleMapCount = 0;
+    picker.worldEntityMapsProvider = () => [square];
+    picker.worldEntityTransformProvider = () => ({view, modelView, originX: 3232, originZ: 3232});
+    const ray = {eye: [3242, -0.75, 3251.5], direction: [1, 0, 0], near: 0.25, far: 16};
+    const [hit] = await picker.raycast(ray, options);
+    assert.deepEqual([hit.interactId, hit.tileX, hit.tileY, hit.locLevel, hit.worldViewId], [42, 3232, 3236, 1, 1024]);
+    assert.deepEqual(await picker.raycast({...ray, eye: [3242, -1.6, 3251.5]}, options), []);
+    picker.worldEntityTransformProvider = () => undefined;
+    assert.deepEqual(await picker.raycast(ray, options), []);
+});
+
+test("a transformed deck terrain hit uses the deck interaction plane", () => {
+    const view = new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]);
+    const modelView = new Float32Array([0,0,-1,0, 0,1,0,0, 1,0,0,0, 10,0.25,20,1]);
+    const floor = new Float32Array(27);
+    floor[2] = 4;
+    floor[9] = 1;
+    floor[11] = 4;
+    floor[20] = 5;
+    const square = {floor, worldViewId: 1024, interactionPlane: 1,
+        drawRanges: [{offset: 0, elements: 3, roofTile: [32, 36], planeCullLevel: 2}],
+        getRenderBaseTileX: () => 3200, getRenderBaseTileY: () => 3200};
+    const host = {
+        interactionView: {deckSquares: [square]},
+        mapManager: {visibleMaps: [], visibleMapCount: 0},
+        getWorldEntityTransformForMap: () => ({view, modelView, originX: 3232, originZ: 3232}),
+    };
+    const tile = computeTileAt(host, {eye: [3246.25, 2, 3251.75], direction: [0, -1, 0], near: 0, far: 10});
+    assert.deepEqual(tile, {x: 3232, y: 3236, plane: 1, worldViewId: 1024});
 });
 
 test("pending scenery picks ignore a replaced scene and preserve the selected item", async () => {

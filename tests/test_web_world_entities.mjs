@@ -28,7 +28,7 @@ test("the deck draw transform places the rider at the projected root-world posit
     const originX = 3040, originZ = 3200;
     const eye = [4, 8, -6];
     const identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
-    animator.compose({matrix: identity}, eye, originX, originZ);
+    animator.compose({viewMatrix: identity, projectionMatrix: identity}, eye, originX, originZ);
     const {placement} = animator.getTransform(1024);
     const deckX = 6432.5, deckZ = 33.5;
     const dx = deckX - originX, dz = deckZ - originZ;

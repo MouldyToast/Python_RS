@@ -1,6 +1,6 @@
 // World picking follows TSPS SceneRaycaster.ts.
 import { getPerformancePolicy } from "../performance/PerformancePolicy.js";
-import { rayIntersectsBox } from "../math/Raycast.js";
+import { inverseViewModelRay, rayIntersectsBox } from "../math/Raycast.js";
 import { InteractType } from "../../render/InteractType.js";
 import { sampleLocVertexHeight } from "./BridgeHeightSampler.js";
 
@@ -18,7 +18,7 @@ const PLAYER_PICK_HALF_SIZE = 40 / 128;
 
 function addStackedActor(stacks, hit, x, z, level) {
     if (x % 1 !== 0.5 || z % 1 !== 0.5) return;
-    const key = `${x},${z},${level}`;
+    const key = `${hit.worldViewId ?? -1},${x},${z},${level}`;
     if (!stacks.has(key)) stacks.set(key, []);
     stacks.get(key).push(hit);
     hit.stackKey = key;
@@ -77,13 +77,19 @@ export class SceneRaycaster {
         return explicit === null ? this.osrsClient.renderDistance : Math.max(25, Math.min(90, explicit));
     }
 
+    getWorldEntityAdjustedRay(ray, square) {
+        const transform = this.worldEntityTransformProvider?.(square);
+        if (!transform) return;
+        const {view, modelView, originX, originZ} = transform;
+        return inverseViewModelRay(ray, view, modelView, originX, originZ);
+    }
+
     async raycast(ray, {focalPx, maxHits = Infinity, basePlane, waitForLocMeshes = true,
         maxDistance = Math.max(32, (this.drawDistance() ?? 25) + 32)}) {
         const length = Math.hypot(...ray.direction);
         if (!length || !Number.isFinite(maxDistance) || maxDistance <= 0) return [];
         ray = {eye: ray.eye, direction: ray.direction.map(value => value / length),
             near: ray.near * length, far: Math.min(ray.far * length, maxDistance)};
-        const frame = mouseFrame(ray, focalPx);
         const candidates = [];
         // Resolve forms, placement and animation frames synchronously at the click.
         // Cache 2796 model and pose reads complete asynchronously after this snapshot.
@@ -92,21 +98,28 @@ export class SceneRaycaster {
         const actorStacks = new Map();
         const npcsByMap = this.npcCandidatesProvider?.();
         const {visibleMaps, visibleMapCount} = this.mapManager;
-        for (let i = 0; i < visibleMapCount; i++) {
-            const square = visibleMaps[i];
+        const maps = [...visibleMaps.slice(0, visibleMapCount), ...(this.worldEntityMapsProvider?.() ?? [])];
+        const mapRays = new Map();
+        for (const square of maps) {
+            const effectiveRay = square.worldViewId === undefined ? ray : this.getWorldEntityAdjustedRay(ray, square);
+            if (!effectiveRay) continue;
             const x = square.getRenderBaseTileX(), z = square.getRenderBaseTileY();
             const span = square.getLocalTileSpan();
-            const box = rayIntersectsBox(ray, [x, -1000, z], [x + span, 1000, z + span]);
+            const box = rayIntersectsBox(effectiveRay, [x, -1000, z], [x + span, 1000, z + span]);
             if (!box) continue;
-            this.traverseMapTiles(square, ray, box, basePlane, resolvedLocTypes, candidates, hits);
-            this.collectNpcHitsForMap(square, ray, frame, npcsByMap?.get(square), hits, basePlane, actorStacks);
+            const frame = mouseFrame(effectiveRay, focalPx);
+            const plane = square.interactionPlane >= 0 ? square.interactionPlane : basePlane;
+            mapRays.set(square, {ray: effectiveRay, frame, plane});
+            this.traverseMapTiles(square, effectiveRay, box, plane, resolvedLocTypes, candidates, hits);
+            this.collectNpcHitsForMap(square, effectiveRay, frame, npcsByMap?.get(square), hits, plane, actorStacks);
         }
-        this.collectPlayerHits(ray, basePlane, hits, actorStacks);
+        this.collectPlayerHits(ray, basePlane, hits, actorStacks, mapRays);
         for (const hit of hits) {
             const stack = actorStacks.get(hit.stackKey);
             if (stack?.length > 1) hit.stackedActors = stack;
         }
         const locHits = await Promise.all(candidates.map(async ({square, locType, parts, hit}) => {
+            const {ray, frame} = mapRays.get(square);
             let t;
             for (const {mesh, entityX, entityZ, groundY} of parts) {
                 // Like TSPS's streamed model provider, a hover uses resident meshes.
@@ -152,20 +165,23 @@ export class SceneRaycaster {
         return best;
     }
 
-    collectPlayerHits(ray, basePlane, hits, actorStacks) {
+    collectPlayerHits(ray, basePlane, hits, actorStacks, mapRays) {
         const players = this.playerCandidatesProvider?.() ?? [];
-        for (const {player, x, z, ground, height} of players) {
-            if (player.level !== basePlane) continue;
-            const box = rayIntersectsBox(ray, [x - PLAYER_PICK_HALF_SIZE, ground, z - PLAYER_PICK_HALF_SIZE],
+        for (const {player, x, z, ground, height, square} of players) {
+            const worldViewId = square?.worldViewId;
+            const deck = worldViewId === undefined ? undefined : mapRays.get(square);
+            if (worldViewId !== undefined && !deck || player.level !== (deck?.plane ?? basePlane)) continue;
+            const box = rayIntersectsBox(deck?.ray ?? ray, [x - PLAYER_PICK_HALF_SIZE, ground, z - PLAYER_PICK_HALF_SIZE],
                 [x + PLAYER_PICK_HALF_SIZE, ground + Math.max(0.5, height), z + PLAYER_PICK_HALF_SIZE]);
             const hit = {interactType: InteractType.NPC, playerServerId: player.id,
-                player, tileX: Math.floor(x), tileY: Math.floor(z)};
+                player, worldViewId, tileX: Math.floor(x), tileY: Math.floor(z)};
             addStackedActor(actorStacks, hit, x, z, player.level);
             if (box) hits.push({...hit, t: box.tMin});
         }
     }
 
     collectObjHits(square, ray, x, z, plane, hits) {
+        if (square.worldViewId !== undefined) return;
         const baseX = square.getRenderBaseTileX(), baseZ = square.getRenderBaseTileY();
         const worldX = baseX + x, worldZ = baseZ + z;
         const stacks = this.osrsClient.groundItems?.getStacksAt(worldX, worldZ, plane);
@@ -192,7 +208,7 @@ export class SceneRaycaster {
             if (!npcTypeHasModel(npcType)) continue;
             const hit = {
                 interactType: InteractType.NPC, interactId: npc.baseType,
-                mapId: square.id, npcServerId: npc.id, npcEcsId: npc.id,
+                mapId: square.id, worldViewId: square.worldViewId, npcServerId: npc.id, npcEcsId: npc.id,
                 spawn: npc.spawn, npcType, npcLevel: npc.level, drawPriority: npc.drawPriority,
                 tileX: Math.floor(worldX), tileY: Math.floor(worldZ),
             };
@@ -366,6 +382,7 @@ export class SceneRaycaster {
                         candidates.push({square, locType, parts, hit: {
                             interactType: InteractType.LOC, interactId: id, mapId: square.id,
                             tileX: worldX, tileY: worldZ, locLevel: level, locTypeRot: packed,
+                            worldViewId: square.worldViewId,
                         }});
                     }
                 }
@@ -408,10 +425,16 @@ export class SceneRaycaster {
     }
 
     sampleHeightAt(worldX, worldZ, basePlane, fallback) {
-        const map = this.mapManager.getMapForWorldTile(worldX, worldZ) ?? fallback;
+        const map = fallback?.worldViewId !== undefined ? fallback :
+            this.mapManager.getMapForWorldTile(worldX, worldZ) ?? fallback;
         const x = worldX - map.getRenderBaseTileX(), z = worldZ - map.getRenderBaseTileY();
         const effectivePlane = map.interactionPlane >= 0 ? map.interactionPlane : basePlane;
         const plane = resolveHeightSamplePlaneForLocal(map, effectivePlane, Math.floor(x), Math.floor(z));
+        return this.sampleHeightAtExactPlane(map, worldX, worldZ, plane);
+    }
+
+    sampleHeightAtExactPlane(map, worldX, worldZ, plane) {
+        const x = worldX - map.getRenderBaseTileX(), z = worldZ - map.getRenderBaseTileY();
         return -1.5 + sampleLocVertexHeight(map.heightMapTextureData, plane, x, z);
     }
 

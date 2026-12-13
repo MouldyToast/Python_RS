@@ -1,4 +1,5 @@
 import { WorldViewManager } from "./worldview/WorldViewManager.js";
+import { InteractionModes } from "./InteractionModes.js";
 import { GroundItemStore } from "./data/ground/GroundItemStore.js";
 import { minMenuSnapshot } from "../rs/cs2/minimenu.js";
 import { MenuTargetType } from "../rs/MenuEntry.js";
@@ -157,6 +158,7 @@ export class OsrsClient {
         this.npcDecoders = new Map();
         for (const id of this.activeWorldEntityIds ?? []) this.worldRenderer?.clearWorldEntityLocs(id);
         this.worldViewManager = new WorldViewManager();
+        this.interactionModes = new InteractionModes();
         this.activeWorldEntityIds = [];
         this.npcTypes = new Map();
         this.groundItems = new GroundItemStore();
@@ -1210,6 +1212,7 @@ export class OsrsClient {
     }
 
     despawnWorldEntity(entityIndex) {
+        this.interactionModes.reset(entityIndex);
         this.clearWorldViewNpcs(entityIndex);
         this.worldRenderer?.clearWorldEntityLocs(entityIndex);
         this.worldViewManager.removeWorldView(entityIndex);

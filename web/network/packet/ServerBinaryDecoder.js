@@ -275,6 +275,10 @@ function decodeRebuildWorldEntity(bytes, {worldViewId, configId, sizeX, sizeZ}) 
 export function decodeServerPacket(type, bytes, context) {
     if (type === "world_entity_info") return {type, payload: decodeWorldEntityInfo(bytes, context.buildBase)};
     if (type === "rebuild_worldentity") return {type, payload: decodeRebuildWorldEntity(bytes, context)};
+    if (type === "set_interaction_mode" || type === "reset_interaction_mode") {
+        requireLength(bytes, type === "set_interaction_mode" ? 4 : 2);
+        return {type, payload: {worldId: new ByteBuffer(bytes).readShort(), tileMode: bytes[2], entityMode: bytes[3]}};
+    }
     if (type === "chat_filter_settings") {
         requireLength(bytes, 2);
         return {type: "chat_filter_settings", payload: {publicChatMode: (-bytes[0]) & 255, tradeChatMode: bytes[1]}};

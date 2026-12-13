@@ -1,5 +1,5 @@
 import { WorldEntityAnimator } from "./WorldEntityAnimator.js";
-import { getWorldEntityMovement } from "./render/worldEntityMotion.js";
+import { getWorldEntityMovement, pickSeaPoint, projectDeckToWorld } from "./render/worldEntityMotion.js";
 import { applyWorldEntityLoc, clearWorldEntityLocs } from "./render/worldEntity.js";
 import { disposeStartup, initCache } from "./render/init/cache.js";
 import { initOverlays } from "./render/init/overlays.js";
@@ -153,11 +153,13 @@ export class WebGLOsrsRenderer extends GameRenderer {
         this.mapManager = mapManager;
         this.sceneRaycaster = mapManager && new SceneRaycaster(mapManager, this.osrsClient);
         if (this.sceneRaycaster) {
+            this.sceneRaycaster.worldEntityMapsProvider = () => this.interactionView?.deckSquares ?? [];
+            this.sceneRaycaster.worldEntityTransformProvider = square => this.getWorldEntityTransformForMap(square);
             this.sceneRaycaster.npcCandidatesProvider = npcCandidatesProvider;
             this.sceneRaycaster.playerCandidatesProvider = playerCandidatesProvider;
-            this.sceneRaycaster.roofVisibility = square => ({
+            this.sceneRaycaster.roofVisibility = square => square.worldViewId === undefined ? ({
                 planeLimit: this.roofPlaneLimit ?? 3, mask: this.roofCutaway.getMask(square),
-            });
+            }) : undefined;
         }
         this.scheduleInteractionFrame = scheduleDraw;
         this.interactionView = undefined;
@@ -178,6 +180,25 @@ export class WebGLOsrsRenderer extends GameRenderer {
 
     getPlayerRawPlane() {
         return this.interactionView?.rawPlane | 0;
+    }
+
+    getControlledPlayerWorldViewId() {
+        return this.interactionView?.worldViewId;
+    }
+
+    getWorldEntityTransformForMap(square) {
+        const frame = this.interactionView;
+        const modelView = this.worldEntityAnimator.getTransform(square.worldViewId)?.modelView;
+        if (frame && modelView) return {view: frame.view.viewMatrix, modelView,
+            originX: frame.baseX + 32, originZ: frame.baseZ + 32};
+    }
+
+    projectDeckToWorld(id, x, z) {
+        return projectDeckToWorld(this, id, x, z);
+    }
+
+    pickSeaPointAt(id, ray) {
+        return pickSeaPoint(this, id, ray);
     }
 
     checkInteractions() {

@@ -1,5 +1,6 @@
 import { rayIntersectsBox } from "../../../game/math/Raycast.js";
 import { roofRangeVisible } from "../../RoofCutaway.js";
+import { getWorldEntityAdjustedTerrainRay } from "../worldEntity2.js";
 
 function intersectTerrainPickTriangle(ray, geometry, i, closest) {
     const [ox, oy, oz] = ray.eye;
@@ -106,17 +107,23 @@ export function pickSceneTerrain(host, ray, uncut = false) {
     const roofPlaneLimit = uncut ? 3 : host.roofPlaneLimit ?? 3;
     const selectLimit = !uncut && host.roofCutawayGeometry
         ? Math.min(host.getPlayerRawPlane(), roofPlaneLimit) : roofPlaneLimit;
-    for (let i = 0; i < visibleMapCount; i++) {
-        const square = visibleMaps[i];
+    const decks = uncut ? [] : host.interactionView?.deckSquares ?? [];
+    for (const square of [...visibleMaps.slice(0, visibleMapCount), ...decks]) {
         if (uncut && (square.farOnly || square.interactionPlane >= 0)) continue;
+        const moving = square.worldViewId !== undefined;
+        const effectiveRay = getWorldEntityAdjustedTerrainRay(host, ray, square);
+        if (!effectiveRay) continue;
         const baseX = square.getRenderBaseTileX(), baseZ = square.getRenderBaseTileY();
-        const [x, y, z] = ray.eye;
-        const localRay = {...ray, eye: [x - baseX - 32, y, z - baseZ - 32]};
+        const [x, y, z] = effectiveRay.eye;
+        const localRay = {...effectiveRay, eye: [x - baseX - 32, y, z - baseZ - 32]};
         const pick = square.terrainPickTileOffsets ? pickTerrainColumns : pickTile;
-        const hit = pick(square, localRay, closest, selectLimit, uncut ? undefined : host.roofCutaway?.getMask(square));
+        const hit = pick(square, localRay, closest, moving ? 3 : selectLimit,
+            uncut || moving ? undefined : host.roofCutaway?.getMask(square));
         if (!hit) continue;
         closest = hit.depth;
-        tile = {tileX: baseX + hit.tile[0], tileY: baseZ + hit.tile[1], plane: hit.plane, t: hit.depth};
+        tile = {tileX: baseX + hit.tile[0], tileY: baseZ + hit.tile[1],
+            plane: moving ? square.interactionPlane : hit.plane, t: hit.depth};
+        if (moving) tile.worldViewId = square.worldViewId;
     }
     return tile;
 }

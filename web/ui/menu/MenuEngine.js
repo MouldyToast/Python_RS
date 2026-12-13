@@ -5,7 +5,10 @@ export function normalizeMenuEntries(entries) {
     for (const entry of entries) {
         (entry.opcode < 1000 && !entry.deprioritized ? normal : lowPriority).push(entry);
     }
-    return normal.reverse().concat(lowPriority.reverse());
+    normal.reverse();
+    const pinned = normal.findIndex(entry => entry.swapPinned);
+    if (pinned > 0) normal.unshift(...normal.splice(pinned, 1));
+    return normal.concat(lowPriority.reverse());
 }
 
 export function chooseDefaultMenuEntry(entries, {hasSelectedItem, hasSelectedSpell}) {
@@ -13,7 +16,8 @@ export function chooseDefaultMenuEntry(entries, {hasSelectedItem, hasSelectedSpe
     if (hasSelectedItem) return entries.find(entry =>
         entry.opcode === MenuOpcode.ItemUseOnGameObject || entry.opcode === MenuOpcode.ItemUseOnNpc ||
         entry.opcode === MenuOpcode.ItemUseOnGroundItem || entry.opcode === MenuOpcode.ItemUseOnPlayer);
-    return entries.find(entry => !entry.deprioritized && entry.opcode < 1000 && entry.actionIndex >= 0)
+    return entries.find(entry => entry.swapPinned)
+        ?? entries.find(entry => !entry.deprioritized && entry.opcode < 1000 && entry.actionIndex >= 0)
         ?? entries.find(entry => entry.opcode === MenuOpcode.WalkHere)
         ?? entries[0];
 }

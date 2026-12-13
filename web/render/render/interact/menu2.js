@@ -14,5 +14,7 @@ export function screenToRay(host, mouseX, mouseY) {
 
 export function computeTileAt(host, ray) {
     const tile = pickSceneTerrain(host, ray);
-    return tile && {x: tile.tileX, y: tile.tileY, plane: host.getPlayerRawPlane()};
+    if (!tile) return;
+    if (tile.worldViewId === undefined) return {x: tile.tileX, y: tile.tileY, plane: host.getPlayerRawPlane()};
+    return {x: tile.tileX, y: tile.tileY, plane: tile.plane, worldViewId: tile.worldViewId};
 }

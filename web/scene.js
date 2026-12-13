@@ -994,7 +994,6 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             square => frustum.intersectsBox(square.bounds, square.x - baseX, square.z - baseZ));
         const cameraTile = {x: Math.floor(eye[0] + baseX + 32), y: Math.floor(eye[2] + baseZ + 32)};
         const playerTile = {x: Math.floor(position.x + 0.5), y: Math.floor(position.z + 0.5)};
-        renderer.interactionView = {view, baseX, baseZ, rawPlane: level};
         const roofPlaneLimit = renderer.roofPlaneLimit = computeFrameRoofPlaneLimit(renderer, mapManager, {
             playerRawPlane: level, cameraPitch: controls.getCameraAngles().pitch,
             cameraTile, playerTile, targetTile: playerTile,
@@ -1006,6 +1005,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             if (!movement || !isMapWithinRenderDistance({x: movement.x, z: movement.z}, playerX, playerZ, renderDistance)) continue;
             for (const square of deck.meshes?.values() ?? []) deckSquares.push(square);
         }
+        renderer.interactionView = {view, baseX, baseZ, rawPlane: level, deckSquares, worldViewId: localDeck?.view.id};
         const nextSceneryFrame = updateAnimatedLocs(renderer, now, deckSquares);
         checkFrameInteractions(renderer);
         let animatedTextureVisible = false;
@@ -1241,15 +1241,19 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         const byMap = new Map();
         for (const npc of npcs.values()) {
             const active = npcEcs.actors.get(npc.id);
-            if (active?.spawn !== npc.spawn || npc.level !== local.level || (npc.worldViewId ?? -1) >= 0) continue;
+            if (active?.spawn !== npc.spawn) continue;
+            const deck = actorDeck(npc);
+            if (isDeckActor(npc) && !deck || !deck && npc.level !== level) continue;
             const at = actorPosition(npc, interactionTime);
             const center = (npc.size - 1) / 2;
-            const worldX = at.x + center + 0.5, worldZ = at.z + center + 0.5;
-            const map = mapManager.getMapForWorldTile(worldX, worldZ);
+            const worldX = at.x + center + 0.5 + (deck?.view.baseX ?? 0);
+            const worldZ = at.z + center + 0.5 + (deck?.view.baseY ?? 0);
+            const map = deck ? deck.meshes?.get(`${worldX >> 6},${worldZ >> 6}`) :
+                mapManager.getMapForWorldTile(worldX, worldZ);
             if (!map) continue;
             const buffer = displayedNpcPoses.get(npc.spawn);
             const halfSize = footprintHalf(npcFootprint(npc));
-            const ground = groundY(worldX - 0.5, worldZ - 0.5, halfSize, npc.level) +
+            const ground = groundY(worldX - 0.5, worldZ - 0.5, halfSize, npc.level, deck) +
                 ((halfSize > 0 ? 0 : ACTOR_GROUND_CLEARANCE_MODEL_UNITS) + (npc.elevation ?? 0)) / 128;
             const geometry = npcGeometry.get(buffer);
             const candidate = {npc, worldX, worldZ, ground,
@@ -1264,16 +1268,19 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
     }
 
     function playerCandidates() {
-        const visible = new Set(mapManager.visibleMaps);
+        const visible = new Set([...mapManager.visibleMaps, ...(renderer.interactionView?.deckSquares ?? [])]);
         const candidates = [];
         for (const player of players.values()) {
             const at = actorPosition(player, interactionTime);
             const x = at.x + 0.5, z = at.z + 0.5;
-            if (!visible.has(mapManager.getMapForWorldTile(x, z))) continue;
+            const deck = actorDeck(player);
+            if (isDeckActor(player) && !deck) continue;
+            const square = deck ? deck.meshes?.get(`${x >> 6},${z >> 6}`) : mapManager.getMapForWorldTile(x, z);
+            if (!visible.has(square)) continue;
             const half = footprintHalf(playerFootprint(player, interactionTime));
-            const ground = groundY(at.x, at.z, half, player.level) +
+            const ground = groundY(at.x, at.z, half, player.level, deck) +
                 ((half > 0 ? 0 : ACTOR_GROUND_CLEARANCE_MODEL_UNITS) + (player.elevation ?? 0)) / 128;
-            candidates.push({player, x, z, ground, height: 1.8});
+            candidates.push({player, x, z, ground, height: 1.8, square});
         }
         return candidates;
     }
