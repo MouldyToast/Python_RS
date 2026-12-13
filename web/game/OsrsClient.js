@@ -81,6 +81,9 @@ const VARBIT_POPOUT_PANEL_DESKTOP_DISABLED = 13982;
 const TAB_SWITCH_SCRIPT = 914;
 const TAB_OPEN_SCRIPT = 71;
 const INVENTORY_TAB = 3;
+const VARC_TOPLEVEL_PANEL = 171;
+const CLIENT_SETUP_ONLOGIN = 876;
+const LOOT_TOOLS_GROUP_ID = 650;
 const VARBIT_HOTKEY_CANNOT_CLOSE_SIDEPANEL = 4611;
 const WELCOME_BANNER_SCRIPT = 1207;
 const CLIENT_TICK_MS = 20;
@@ -184,6 +187,8 @@ export class OsrsClient {
         this.widgetListenerErrors = new Set();
         this.nativeCombatMode = 0;
         this.minimapZoom = 4;
+        this.minimapIconZoomLimit = 2;
+        this.minimenuBlockModes = [];
         this.minimapZoomEnabled = false;
         this.widgetPointer = undefined;
         this.menuActiveSimpleEntries = [];
@@ -191,7 +196,10 @@ export class OsrsClient {
         this.mouseFollowingTimerWork = undefined;
         this.widgetTransmitProcessor?.clear();
         if (this.cs2Vm) {
-            Object.assign(this.cs2Vm.context, {publicChatMode: 0, privateChatMode: 0, tradeChatMode: 0, messageFilter: ""});
+            Object.assign(this.cs2Vm.context, {
+                publicChatMode: 0, privateChatMode: 0, tradeChatMode: 0, messageFilter: "",
+                chatTimestampMode: 0, minimenuScrollEnabled: false, stringVectors: new Map(),
+            });
             this.cs2Vm.context.varManager = this.createVarManager(this.cs2Types?.varBitTypeLoader ?? this.varBitTypeLoader);
         }
     }
@@ -519,6 +527,8 @@ export class OsrsClient {
             setCameraAngles: (pitch, yaw) => this.renderer?.setCameraAngles(pitch, yaw),
             getMinimapZoom: () => this.minimapZoom ?? 4,
             setMinimapZoom: zoom => { if (this.minimapZoomEnabled) this.setMinimapZoom(zoom); },
+            setMinimapIconZoomLimit: limit => { this.minimapIconZoomLimit = limit; },
+            setMinimenuBlockMode: (block, mode) => { this.minimenuBlockModes[block] = mode; },
             setMinimapZoomable: enabled => {
                 this.minimapZoomEnabled = enabled;
                 this.setMinimapZoom(4);
@@ -752,8 +762,23 @@ export class OsrsClient {
             return;
         }
         if (payload.action === "run_script") {
-            if ((manager.rootInterface === WELCOME_SCREEN_GROUP_ID && payload.scriptId === WELCOME_BANNER_SCRIPT) ||
-                (manager.rootInterface === RESIZABLE_GAMEFRAME_GROUP_ID && [876, 1749].includes(payload.scriptId))) {
+            if (manager.rootInterface === RESIZABLE_GAMEFRAME_GROUP_ID && payload.scriptId === CLIENT_SETUP_ONLOGIN) {
+                // Login and saved-setting resync run after toplevel_init (901).
+                // 876 resets the panel varc without changing the mounted tab.
+                const vars = this.cs2Vm.varManager;
+                const panel = vars.getVarcInt(VARC_TOPLEVEL_PANEL);
+                // Script 7190 installs listeners on the unmounted loot tools group.
+                await manager.loadGroupForCs2Lookup(LOOT_TOOLS_GROUP_ID);
+                if (this.cs2Vm.varManager !== vars) return;
+                try {
+                    await this.runClientScript(payload.scriptId, payload.args);
+                } finally {
+                    if (vars.getVarcInt(VARC_TOPLEVEL_PANEL) === -1) {
+                        vars.setVarcInt(VARC_TOPLEVEL_PANEL, panel < 0 ? INVENTORY_TAB : panel);
+                    }
+                }
+            } else if ((manager.rootInterface === WELCOME_SCREEN_GROUP_ID && payload.scriptId === WELCOME_BANNER_SCRIPT) ||
+                (manager.rootInterface === RESIZABLE_GAMEFRAME_GROUP_ID && payload.scriptId === 1749)) {
                 await this.runClientScript(payload.scriptId, payload.args);
             }
             return;

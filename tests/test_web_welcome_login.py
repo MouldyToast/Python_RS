@@ -11,8 +11,10 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+from tools.browser_test_config import CACHE_REQUIRED, TEST_CACHE
 
-@unittest.skipUnless(os.environ.get("PYTHON_RS_TEST_CACHE"), "Set PYTHON_RS_TEST_CACHE to run the cache-backed test")
+
+@unittest.skipUnless(TEST_CACHE, CACHE_REQUIRED)
 class WelcomeLoginTests(unittest.TestCase):
     def test_live_login_play_escape_and_bypasses(self):
         asyncio.run(self.verify_login())
@@ -28,7 +30,7 @@ class WelcomeLoginTests(unittest.TestCase):
         from net.browser_server import serve_browser
         from net.crypto import get_modulus_hex
 
-        cache = Path(os.environ["PYTHON_RS_TEST_CACHE"])
+        cache = TEST_CACHE
         logger = logging.getLogger("websockets.server")
         self.addCleanup(logger.setLevel, logger.level)
         logger.setLevel(logging.CRITICAL)

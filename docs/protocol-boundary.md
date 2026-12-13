@@ -61,3 +61,37 @@ validation and word splitting. Full discovery ran 298 tests with the same
 13 CacheScenes.cache_metadata errors and nine skips as the 292-test baseline.
 Cache 2796 was unavailable for live gameplay and capture replay. The audit
 does not establish coverage for unimplemented packets.
+
+## Cache-backed regression follow-up
+
+Baseline deb0a069. The 13 asset-worker errors came from two test methods
+(one with 12 retired paths) creating CacheScenes without its cache ID.
+The fixture now uses web.cache_transport.CACHE_ID. The nine integration
+tests require a local cache. See web/README.md for discovery and overrides.
+
+TSPS main 71d83f660199e1159454e4405ad0af3d6d1f9e1b is the reference for
+OsrsClient root setup, Cs2Vm.queueTriggerOp, ChatOps, ClientOps and WidgetOps.
+The Python_RS fixture uses revision 243 and OpenRS2 cache 2796.
+
+- IF_OPENTOP 161 runs toplevel_init (901) before RUNCLIENTSCRIPT 876.
+  On first login and settings resync, client_setup_onlogin resets varc 171
+  (toplevel_panel) after the panel is visible. Keep the selected tab in sync,
+  including Combat tab 0. The combat test sends 876 with both tabs selected.
+- The CS2 interpreter now handles the timestamp, minimap, menu, string vector,
+  NPC menu slot and widget colour operations reached during setup. Script 7190
+  accesses loottools 650 before mounting. Load it for lookup only. Loot counts
+  and queries use the TSPS empty tracker behavior. This adds no tracker UI.
+- A restored inventory can expose Shift-click Drop as client op 1. Script 6014
+  resolves enum 4303 and calls CC_TRIGGEROP (1928). Dispatch through the
+  widget router after script execution, retaining the item and permission
+  checks. The live login test checks item 385 in slot 3, widget 149:0, op 7
+  and the resulting server inventory change.
+- Server startup also exposed an import-order error in Construction. Import
+  refs before resolving POH varbits so plugin registration can complete.
+
+Final verification with the configured 2796 reference hashes and Chrome for
+Testing 151.0.7922.34 ran 300 tests in 184 seconds with zero failures, errors
+or skips. Live coverage included first login, combat logout delay, returning
+Play and Escape, mobile bypass, inventory actions and scenery transitions.
+Startup still reports existing inventory-size and equipment-symbol mismatches
+and two consumables without inventory operations.

@@ -3,11 +3,12 @@
 from base64 import b64encode
 import logging
 import os
-from pathlib import Path
 import struct
 from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase, TestCase, skipUnless
 from unittest.mock import AsyncMock, Mock, patch
+
+from tools.browser_test_config import CACHE_REQUIRED, TEST_CACHE
 
 from api.combat.combat_weapon.combat_equipment import inventory_events_mask
 from api.player_output.interfaces import IfEvent
@@ -116,13 +117,13 @@ class InventoryWireTests(IsolatedAsyncioTestCase):
         })
 
 
-@skipUnless(os.environ.get("PYTHON_RS_TEST_CACHE"), "Set PYTHON_RS_TEST_CACHE for cache-backed verification")
+@skipUnless(TEST_CACHE, CACHE_REQUIRED)
 class InventoryTests(TestCase):
     def test_inventory_cache_grid_transmits_and_item_sprites(self):
         from playwright.sync_api import sync_playwright
         from tools.profile_terrain_draw import cache_server
 
-        cache = Path(os.environ["PYTHON_RS_TEST_CACHE"])
+        cache = TEST_CACHE
         logger = logging.getLogger("websockets.server")
         self.addCleanup(logger.setLevel, logger.level)
         logger.setLevel(logging.CRITICAL)

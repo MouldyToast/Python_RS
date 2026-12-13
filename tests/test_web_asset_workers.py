@@ -9,11 +9,18 @@ from unittest.mock import patch
 from websockets.datastructures import Headers
 
 from net.browser_server import CacheScenes
+from web.cache_transport import CACHE_ID
 
 
 class BrowserAssetWorkerTests(unittest.IsolatedAsyncioTestCase):
-    async def test_independent_builds_overlap_and_duplicate_requests_share_work(self):
+    def make_scenes(self):
+        # Exercise routing without opening DAT2 or building archive indices.
         scenes = CacheScenes.__new__(CacheScenes)
+        scenes.cache_metadata = {"cache": CACHE_ID}
+        return scenes
+
+    async def test_independent_builds_overlap_and_duplicate_requests_share_work(self):
+        scenes = self.make_scenes()
         scenes.build_slots = asyncio.Semaphore(2)
         scenes.inflight = {}
         scenes.executor = ThreadPoolExecutor(max_workers=2)
@@ -44,7 +51,7 @@ class BrowserAssetWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(scenes.inflight, {})
 
     async def test_identity_response_decompresses_on_worker(self):
-        scenes = CacheScenes.__new__(CacheScenes)
+        scenes = self.make_scenes()
         scenes.build_slots = asyncio.Semaphore(1)
         scenes.inflight = {}
         scenes.executor = ThreadPoolExecutor(max_workers=1)
@@ -79,7 +86,7 @@ class BrowserAssetWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotEqual(threads[0], get_ident())
 
     async def test_retired_json_asset_requests_do_not_start_builds(self):
-        scenes = CacheScenes.__new__(CacheScenes)
+        scenes = self.make_scenes()
         connection = SimpleNamespace(respond=lambda status, body: SimpleNamespace(status_code=status))
         for path in ("/scene/50/50.json", "/scene/renderer-assets.json", "/scene/floor-materials.json",
                      "/scene/loc/instance-types.json", "/scene/loc/24970/10/animations.json",

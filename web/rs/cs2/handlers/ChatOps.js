@@ -33,6 +33,7 @@ export function registerChatOps(handlers) {
         if (command.toLowerCase() === "displayfps") ctx.context.toggleDisplayFps?.();
         ctx.context.sendChat?.("::" + command, "public", 0);
     });
+    handlers.set(Opcodes.CHAT_SETTIMESTAMPS, ctx => { ctx.context.chatTimestampMode = ctx.popInt(); });
     handlers.set(Opcodes.CHAT_GETTIMESTAMPS, ctx => ctx.pushInt(ctx.context.chatTimestampMode ?? 0));
     handlers.set(Opcodes.CHAT_PLAYERNAME, ctx => ctx.pushString(ctx.context.getLocalPlayerName?.() ?? ""));
     handlers.set(Opcodes.CHAT_SETMESSAGEFILTER, ctx => {

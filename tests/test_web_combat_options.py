@@ -3,12 +3,14 @@
 from base64 import b64encode
 import logging
 import os
-from pathlib import Path
 from unittest import TestCase, skipUnless
 from unittest.mock import patch
 
+from tools.browser_test_config import CACHE_REQUIRED, TEST_CACHE
+
 from net import interface_output, interface_codecs
 from net.player_codecs import update_stat
+from net.script_codecs import run_client_script
 from api.player_output.output import _send_inv, _send_inv_partial
 from api.stats.stats import xp_for_level
 from net.packet_framing import JagBuf
@@ -29,13 +31,13 @@ def varp(id, value):
     return packet("varp_large", payload.to_bytes())
 
 
-@skipUnless(os.environ.get("PYTHON_RS_TEST_CACHE"), "Set PYTHON_RS_TEST_CACHE to run the cache-backed test")
+@skipUnless(TEST_CACHE, CACHE_REQUIRED)
 class CombatOptionsTests(TestCase):
     def test_resizable_combat_mount_and_weapon_changes(self):
         from playwright.sync_api import sync_playwright
         from tools.profile_terrain_draw import cache_server
 
-        cache = Path(os.environ["PYTHON_RS_TEST_CACHE"])
+        cache = TEST_CACHE
         logger = logging.getLogger("websockets.server")
         self.addCleanup(logger.setLevel, logger.level)
         logger.setLevel(logging.CRITICAL)
@@ -89,6 +91,7 @@ class CombatOptionsTests(TestCase):
                     ];
                     await Promise.all([send("root"), send("mount")]);
                     client.stopClientTickLoop();
+                    await send("loginSetup");
                     const tabs = [active()];
                     const sent = [];
                     const router = new WidgetActionRouter(client, () => ({
@@ -97,6 +100,7 @@ class CombatOptionsTests(TestCase):
                     }));
                     const clickTab = () => router.handleWidgetAction(stone(), 1);
                     await clickTab();
+                    await send("loginSetup");
                     tabs.push(active());
                     await clickTab();
                     tabs.push(active());
@@ -162,6 +166,7 @@ class CombatOptionsTests(TestCase):
                         closed: !widget(3) && !manager.interfaceParents.has((161 << 16) | 76),
                     };
                 }""", {
+                    "loginSetup": packet("run_client_script", run_client_script(876, 0, 0, "Test", "REGULAR")[1]),
                     "root": packet("if_open_top", interface_output.open_top(161)[1]),
                     "mount": packet("if_open_sub", interface_codecs.open_sub(593, 161, 76, 1)),
                     "close": packet("if_close_sub", interface_output.close_sub(161, 76)[1]),

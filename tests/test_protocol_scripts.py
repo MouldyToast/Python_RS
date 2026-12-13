@@ -34,3 +34,25 @@ assert.throws(() => read(Buffer.from("5700ffffff7f00000000", "hex")), RangeError
 """
         subprocess.run(["node", "--input-type=module", "-e", script, payload.hex()],
                        cwd=Path(__file__).resolve().parents[1], check=True)
+
+    def test_browser_trigger_ops_run_in_order_after_layout(self):
+        script = """
+import assert from "node:assert/strict";
+import {Cs2Vm} from "./web/rs/cs2/Cs2Vm.js";
+import {Script} from "./web/rs/cs2/Script.js";
+const calls = [], item = {uid: 149 << 16, childIndex: 3};
+const vm = new Cs2Vm({
+    widgetManager: {ensureLayout() { calls.push("layout"); }},
+    triggerWidgetOp(widget, op) { assert.equal(widget, item); calls.push(op); },
+});
+vm.activeWidget = item;
+const run = (instructions, intOperands) => vm.run(Object.assign(new Script(), {instructions, intOperands}));
+// ICONST, CC_TRIGGEROP, ICONST, CC_TRIGGEROP, RETURN.
+run([0, 1928, 0, 1928, 21], [7, 0, 3, 0, 0]);
+assert.deepEqual(calls, ["layout", 7, 3]);
+assert.throws(() => run([0, 1928, 0, 1928, 21], [7, 0, 11, 0, 0]), /Invalid widget operation/);
+run([21], [0]);
+assert.deepEqual(calls, ["layout", 7, 3, "layout", "layout"]);
+"""
+        subprocess.run(["node", "--input-type=module", "-e", script],
+                       cwd=Path(__file__).resolve().parents[1], check=True)

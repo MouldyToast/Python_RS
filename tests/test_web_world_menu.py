@@ -1,10 +1,11 @@
 """Verify the browser bridge encodes world menu actions for revision 243."""
 
 import os
-from pathlib import Path
 from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase, TestCase, skipUnless
 from unittest.mock import AsyncMock, Mock
+
+from tools.browser_test_config import CACHE_REQUIRED, TEST_CACHE
 
 from net.interaction_codecs_r243 import INTERACTION_PACKETS
 from net.native_client_r243 import NativeClientR243
@@ -79,13 +80,13 @@ class WorldMenuWireTests(IsolatedAsyncioTestCase):
             self.assertEqual(INTERACTION_PACKETS[packet[0]][1](payload), {"index": 0x123, "ctrl": True})
 
 
-@skipUnless(os.environ.get("PYTHON_RS_TEST_CACHE"), "Set PYTHON_RS_TEST_CACHE")
+@skipUnless(TEST_CACHE, CACHE_REQUIRED)
 class CacheMouseoverTests(TestCase):
     def test_mouseover_script_builds_both_labels_and_respects_menu_and_settings(self):
         from playwright.sync_api import sync_playwright
         from tools.profile_terrain_draw import cache_server
 
-        with cache_server(Path(os.environ["PYTHON_RS_TEST_CACHE"])) as port, sync_playwright() as playwright:
+        with cache_server(TEST_CACHE) as port, sync_playwright() as playwright:
             browser = playwright.chromium.launch(executable_path=os.environ.get("PYTHON_RS_CHROMIUM"))
             try:
                 page = browser.new_page()

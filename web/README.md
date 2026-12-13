@@ -26,8 +26,17 @@ python -m web.cache_transport --cache "C:\path\to\new-cache" --cache-id <OPENRS2
 
 Save the output to `web/game-cache.json` and refresh `data/osrs-dumps` to match the archive.
 The command defaults to the active client revision. A new protocol revision also requires
-porting and verifying packet and cache formats. For cache-backed tests, set
-`PYTHON_RS_TEST_CACHE` to the extracted cache directory.
+porting and verifying packet and cache formats. For cache-backed tests, the suite looks for `main_file_cache.dat2` in the
+repository's `.runelite-offline/cache`, then the configured RuneLite and data
+cache directories. Set `PYTHON_RS_TEST_CACHE` to override these locations.
+The integration suite uses Node.js, Pillow and Playwright with Chromium.
+Set `PYTHON_RS_CHROMIUM` to use an existing browser executable.
+
+```powershell
+python -m pip install playwright pillow
+python -m playwright install chromium
+python -m unittest discover -s tests -v
+```
 
 
 Python serves browser asset requests on two threads by default. With free-threaded Python 3.15 on Windows, install the dependencies for that interpreter and launch with:
