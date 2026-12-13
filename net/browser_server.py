@@ -652,6 +652,7 @@ _UI_PACKET_TYPES = {
     ServerProt.SET_INTERACTION_MODE[0]: "set_interaction_mode",
     ServerProt.RESET_INTERACTION_MODE[0]: "reset_interaction_mode",
     ServerProt.SET_MAP_FLAG_V2[0]: "set_map_flag_v2",
+    ServerProt.HINT_ARROW[0]: "hint_arrow",
     ServerProt.CHAT_FILTER_SETTINGS[0]: "chat_filter_settings",
     ServerProt.CHAT_FILTER_SETTINGS_PRIVATECHAT[0]: "chat_filter_private",
     ServerProt.IF_OPENTOP[0]: "if_open_top",

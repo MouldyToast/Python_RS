@@ -272,6 +272,26 @@ function decodeRebuildWorldEntity(bytes, {worldViewId, configId, sizeX, sizeZ}) 
     return {entityIndex: worldViewId, configId, sizeX, sizeZ, baseX, baseY, templateChunks, mapRegions};
 }
 
+function decodeHintArrow(bytes) {
+    requireLength(bytes, 6);
+    const reader = new ByteBuffer(bytes);
+    const position = reader.readUnsignedByte();
+    switch (position) {
+        case 0: return {arrowType: 0};
+        case 1: return {arrowType: 1, index: reader.readUnsignedShort()};
+        case 10: return {arrowType: 3, index: reader.readUnsignedShort()};
+        case 11: return {arrowType: 4, index: reader.readUnsignedShort(),
+            height: (reader.readUnsignedByte() << 16) | reader.readUnsignedShort()};
+        case 2:
+        case 3:
+        case 4:
+        case 5:
+        case 6: return {arrowType: 2, x: reader.readUnsignedShort(), y: reader.readUnsignedShort(),
+            height: reader.readUnsignedByte(), position};
+        default: throw new RangeError("Invalid revision-243 hint arrow type");
+    }
+}
+
 export function decodeServerPacket(type, bytes, context) {
     if (type === "world_entity_info") return {type, payload: decodeWorldEntityInfo(bytes, context.buildBase)};
     if (type === "rebuild_worldentity") return {type, payload: decodeRebuildWorldEntity(bytes, context)};
@@ -287,6 +307,7 @@ export function decodeServerPacket(type, bytes, context) {
         requireLength(bytes, 1);
         return {type: "chat_filter_settings", payload: {privateChatMode: bytes[0]}};
     }
+    if (type === "hint_arrow") return {type, payload: decodeHintArrow(bytes)};
     if (type === "set_map_flag_v2") {
         requireLength(bytes, 4);
         const coordinate = new ByteBuffer(bytes).readInt();

@@ -1,3 +1,5 @@
+import { hintArrow, hintArrowTileOffset, isHintArrowBlinkOn } from "../../../game/HintArrow.js";
+import { actorPosition } from "../../../scene_actor.js";
 import { createMinimapGeometry } from "../../../game/scene/minimapProjection.js";
 import { getWorldMapRetainedSquares } from "../../../game/worldMap/WorldMapImageCache.js";
 import { drawWorldMapLabelGL, getWorldMapFlashTexture } from "./worldMapLabels.js";
@@ -93,7 +95,87 @@ function drawCompass(renderer, {manager, textures, client}, widget, x, y) {
     renderer.setMask();
 }
 
-function drawMinimap(renderer, {manager, textures, minimapRenderer, client}, widget, x, y, clip) {
+function getMinimapDots(client, view) {
+    const {level, players, npcEcs, now, playerFraction} = view;
+    const localTeam = view.local?.team;
+    const dots = [];
+    const context = client.cs2Vm?.context;
+    const name = actor => actor.name?.replace(/<[^>]*>/g, "").trim().toLowerCase();
+    const friends = new Set(context?.friendList?.map(name));
+    const friendsChat = new Set(context?.clanMembers?.map(name));
+    const clan = new Set([...(context?.clanSettings?.memberNames ?? []), ...(context?.clanChannel?.userNames ?? [])]
+        .map(value => name({name: value})));
+    for (const player of players.values()) {
+        if (player.level !== level || player.hidden) continue;
+        const {x, z} = actorPosition(player, now, playerFraction);
+        const username = name(player);
+        const frame = username && friends.has(username) ? 3 :
+            localTeam && localTeam === player.team ? 4 :
+            username && friendsChat.has(username) ? 5 : username && clan.has(username) ? 6 : 2;
+        dots.push({x: x + 0.5, z: z + 0.5, frame});
+    }
+    for (const npc of npcEcs.actors.values()) {
+        if (npc.level !== level || (npc.worldViewId ?? -1) >= 0) continue;
+        const type = npcEcs.npcTypeLoader?.load(npc.type);
+        if (!type?.drawMapDot || !type.isInteractable) continue;
+        const {x, z} = actorPosition(npc, now);
+        const center = (npc.size ?? 1) / 2;
+        dots.push({x: x + center, z: z + center, frame: 1});
+    }
+    for (const {tile} of client.groundItems.getAllStacks()) {
+        if (tile.level !== level) continue;
+        dots.push({x: tile.x + 0.5, z: tile.y + 0.5, frame: 0});
+    }
+    return dots;
+}
+
+function getHintArrowTarget(client, view) {
+    if (hintArrow.type === 2) {
+        const [subX, subY] = hintArrowTileOffset(hintArrow.position);
+        return {x: hintArrow.x + subX / 128, z: hintArrow.y + subY / 128};
+    }
+    if (hintArrow.type === 4) {
+        const entity = client.worldViewManager?.getWorldEntity(hintArrow.worldEntityIndex);
+        if (entity?.hasPosition) return {x: (entity.position.x | 0) / 128, z: (entity.position.z | 0) / 128};
+        return;
+    }
+    if (hintArrow.type === 1) {
+        const npc = client.npcEcs?.actors.get(hintArrow.npcId);
+        if (!npc) return;
+        const {x, z} = actorPosition(npc, view.now);
+        const center = (npc.size ?? 1) / 2;
+        return {x: x + center, z: z + center};
+    }
+    if (hintArrow.type === 3) {
+        if (view.local?.id === hintArrow.playerId) return view;
+        const player = view.players?.get(hintArrow.playerId);
+        if (!player) return;
+        const {x, z} = actorPosition(player, view.now, view.playerFraction);
+        return {x: x + 0.5, z: z + 0.5};
+    }
+}
+
+function drawHintArrow(textures, minimapRenderer, client, view, mask, zoom, now) {
+    if (hintArrow.type === 0 || !isHintArrowBlinkOn(now)) return;
+    const target = getHintArrowTarget(client, view);
+    if (!target) return;
+    const dx = (target.x - view.x) * 4, dy = (view.z - target.z) * 4;
+    const point = minimapRenderer.relativeToScreen(dx, dy);
+    const {centerX, centerY} = minimapRenderer;
+    if ((dx * dx + dy * dy) * zoom * zoom > 4225) {
+        const edge = textures.getSpriteGroupFrame("mapedge", 0);
+        const angle = Math.atan2(point.x - centerX, centerY - point.y);
+        const radius = mask.width / 2 - 25;
+        minimapRenderer.drawOverlay(edge, centerX + Math.sin(angle) * radius,
+            centerY - Math.cos(angle) * radius - 10, undefined, undefined, angle, 15, 15);
+    } else {
+        const marker = textures.getSpriteGroupFrame("mapmarker", 1);
+        if (marker) minimapRenderer.drawOverlay(marker, point.x, point.y, marker.width, marker.height, 0,
+            Math.floor(marker.width / 2), Math.floor(marker.height / 2));
+    }
+}
+
+function drawMinimap(renderer, {manager, textures, minimapRenderer, client, now}, widget, x, y, clip) {
     const view = client.renderer?.minimapView;
     const mask = getMinimapMask(textures, widget.spriteId, widget, x, y);
     if (!mask) return;
@@ -105,7 +187,7 @@ function drawMinimap(renderer, {manager, textures, minimapRenderer, client}, wid
     }
     const clickMask = widget.spriteId2 >= 0 && widget.spriteId2 !== widget.spriteId
         ? getMinimapMask(textures, widget.spriteId2, widget, x, y) : mask;
-    const {x: worldX, z: worldY, level, angle, maps, dots, hidden} = view;
+    const {x: worldX, z: worldY, level, angle, maps, hidden} = view;
     const zoom = (client.minimapZoom ?? 4) / 4;
     minimapRenderer.begin(mask, angle, zoom);
     const {centerX, centerY} = minimapRenderer;
@@ -132,11 +214,14 @@ function drawMinimap(renderer, {manager, textures, minimapRenderer, client}, wid
             minimapRenderer.drawOverlay(textures.getWidgetSpriteById(icon.spriteId), point.x, point.y);
         }
     }
-    for (const dot of dots) {
-        const point = project((dot.x - worldX) * 4, (worldY - dot.z) * 4);
-        minimapRenderer.drawOverlay(textures.getSpriteGroupFrame("mapdots", dot.frame), point.x, point.y);
+    for (const dot of getMinimapDots(client, view)) {
+        minimapRenderer.queueDot(textures.getSpriteGroupFrame("mapdots", dot.frame),
+            (dot.x - worldX) * 4, (worldY - dot.z) * 4);
     }
+    minimapRenderer.flushDots();
     if (!hidden) renderer.drawQuad(null, centerX - 1.5, centerY - 1.5, 3, 3);
+
+    drawHintArrow(textures, minimapRenderer, client, view, mask, zoom, now);
 
     const destination = client.clientState.destination;
     if (destination && (destination.level ?? level) === level) {
@@ -146,7 +231,8 @@ function drawMinimap(renderer, {manager, textures, minimapRenderer, client}, wid
             const flag = textures.getSpriteGroupFrame("mapmarker", 0);
             if (flag) {
                 const point = project((destination.x + 0.5 - worldX) * 4, (worldY - destination.y - 0.5) * 4);
-                minimapRenderer.drawOverlay(flag, point.x, point.y, Math.floor(flag.width / 2), Math.floor(flag.height / 2));
+                minimapRenderer.drawOverlay(flag, point.x, point.y, flag.width, flag.height, 0,
+                    Math.floor(flag.width / 2), Math.floor(flag.height / 2));
             }
         }
     }
@@ -178,11 +264,13 @@ export function renderWidgetTreeGL(renderer, root, options) {
         const x = parentX + widget.x, y = parentY + widget.y;
         const clip = intersect(parentClip, {x0: x, y0: y, x1: x + width, y1: y + height});
         if (clip.x1 <= clip.x0 || clip.y1 <= clip.y0) return;
-        if (!dragging) {
+        const drawClip = options.damage ? intersect(clip, options.damage) : clip;
+        if (drawClip.x1 <= drawClip.x0 || drawClip.y1 <= drawClip.y0) return;
+        if (!dragging && !options.damage) {
             hitRects.push({widget, x, y, ...clip});
             if (options.drag?.widget === widget) return;
         }
-        renderer.clip(clip);
+        renderer.clip(drawClip);
         const alpha = dragging && widget.dragRenderBehaviour !== 1
             ? 0.5 : (255 - (widget.transparency ?? widget.opacity ?? 0)) / 255;
         if (widget.contentType === 1400 || widget.contentType === 1401) {
@@ -234,7 +322,7 @@ export function renderWidgetTreeGL(renderer, root, options) {
                 const itemModel = widget.itemId >= 0 ? options.objTypeLoader?.load(widget.itemId)?.model : undefined;
                 const image = models.renderToCanvasExtents(widget, itemModel ?? widget.modelId ?? -1);
                 if (image) {
-                    renderer.clip(parentClip);
+                    renderer.clip(options.damage ? intersect(parentClip, options.damage) : parentClip);
                     renderer.drawQuad(image.texture, x + (width >> 1) + image.x, y + (height >> 1) + image.y,
                         image.width, image.height);
                 }

@@ -1,15 +1,24 @@
 // Widget quad pass adapted from TSPS. See web/LICENSE-cache-model-reader.
 const VERTEX = `#version 300 es
+layout(location = 0) in vec2 aPosition;
+layout(location = 1) in vec2 aUv;
+uniform bool batched;
 uniform vec4 rect;
 uniform vec2 viewport;
 uniform float angle;
 out vec2 uv;
 out vec2 screenPos;
 void main() {
-    uv = vec2(gl_VertexID & 1, gl_VertexID >> 1);
-    vec2 point = (uv - .5) * rect.zw;
-    float c = cos(angle), s = sin(angle);
-    vec2 pixel = rect.xy + rect.zw * .5 + mat2(c,s,-s,c) * point;
+    vec2 pixel;
+    if (batched) {
+        uv = aUv;
+        pixel = aPosition;
+    } else {
+        uv = vec2(gl_VertexID & 1, gl_VertexID >> 1);
+        vec2 point = (uv - .5) * rect.zw;
+        float c = cos(angle), s = sin(angle);
+        pixel = rect.xy + rect.zw * .5 + mat2(c,s,-s,c) * point;
+    }
     screenPos = pixel;
     gl_Position = vec4(pixel / viewport * vec2(2., -2.) + vec2(-1., 1.), 0., 1.);
 }`;
@@ -37,7 +46,7 @@ void main() {
 
 export class GLRenderer {
     constructor(canvas) {
-        const gl = this.gl = canvas.getContext("webgl2", {alpha: true, premultipliedAlpha: true});
+        const gl = this.gl = canvas.getContext("webgl2", {alpha: true, premultipliedAlpha: true, preserveDrawingBuffer: true});
         if (!gl) throw new Error("Could not initialize the widget overlay");
         const program = this.program = gl.createProgram();
         for (const [type, source] of [[gl.VERTEX_SHADER, VERTEX], [gl.FRAGMENT_SHADER, FRAGMENT]]) {
@@ -50,15 +59,22 @@ export class GLRenderer {
         }
         gl.linkProgram(program);
         if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program));
-        this.locations = Object.fromEntries(["rect", "viewport", "angle", "tint", "textured", "flip", "masked", "maskImage", "maskBounds"]
+        this.locations = Object.fromEntries(["batched", "rect", "viewport", "angle", "tint", "textured", "flip", "masked", "maskImage", "maskBounds"]
             .map(key => [key, gl.getUniformLocation(program, key)]));
         this.white = this.texture(new ImageData(new Uint8ClampedArray([255, 255, 255, 255]), 1, 1));
     }
 
-    begin(width, height) {
+    begin(width, height, damage) {
         const {gl, locations} = this;
         gl.viewport(0, 0, gl.canvas.width, gl.canvas.height);
-        gl.disable(gl.SCISSOR_TEST);
+        this.scaleX = gl.canvas.width / width;
+        this.scaleY = gl.canvas.height / height;
+        if (damage) {
+            gl.enable(gl.SCISSOR_TEST);
+            this.clip(damage);
+        } else {
+            gl.disable(gl.SCISSOR_TEST);
+        }
         gl.clearColor(0, 0, 0, 0);
         gl.clear(gl.COLOR_BUFFER_BIT);
         gl.useProgram(this.program);
@@ -67,8 +83,6 @@ export class GLRenderer {
         gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
         gl.uniform2f(locations.viewport, width, height);
         this.setMask();
-        this.scaleX = gl.canvas.width / width;
-        this.scaleY = gl.canvas.height / height;
     }
 
     setMask(mask) {
@@ -99,6 +113,32 @@ export class GLRenderer {
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
         return texture;
+    }
+
+    drawTextureBatch(texture, vertices) {
+        const {gl, locations} = this;
+        if (!this.batchVao) {
+            this.batchVao = gl.createVertexArray();
+            this.batchBuffer = gl.createBuffer();
+            gl.bindVertexArray(this.batchVao);
+            gl.bindBuffer(gl.ARRAY_BUFFER, this.batchBuffer);
+            gl.enableVertexAttribArray(0);
+            gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 16, 0);
+            gl.enableVertexAttribArray(1);
+            gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 16, 8);
+        } else {
+            gl.bindVertexArray(this.batchVao);
+            gl.bindBuffer(gl.ARRAY_BUFFER, this.batchBuffer);
+        }
+        gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.DYNAMIC_DRAW);
+        gl.uniform1i(locations.batched, 1);
+        gl.uniform4f(locations.tint, 1, 1, 1, 1);
+        gl.uniform2f(locations.flip, 0, 0);
+        gl.uniform1i(locations.textured, 1);
+        gl.bindTexture(gl.TEXTURE_2D, texture);
+        gl.drawArrays(gl.TRIANGLES, 0, vertices.length / 4);
+        gl.bindVertexArray(null);
+        gl.uniform1i(locations.batched, 0);
     }
 
     drawQuad(texture, x, y, width, height, rgb = 0xffffff, alpha = 1, angle = 0, flipX = false, flipY = false) {

@@ -33,7 +33,7 @@ export function menuAction(entry, {client, socket}, ctrl) {
             if (handleTileClick(client, socket, entry.tile, entry.seaPoint)) return;
             sendWalk(socket, entry.tile, ctrl);
             client.clientState.destination = entry.tile;
-            client.onWidgetRender?.();
+            client.onMinimapRender?.();
             break;
         case MenuOpcode.ExamineObject:
             sendLocExamine(socket, entry.targetId);

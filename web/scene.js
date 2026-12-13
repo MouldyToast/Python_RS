@@ -438,7 +438,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         const bytes = loadLocMap(square, data, locUpdate, instance ? scene.locAnimations ?? [] : undefined,
             installLocAnimations);
         registerMinimapData(square, data);
-        if (data.minimapIcons) renderer.osrsClient?.onWidgetRender?.();
+        if (data.minimapIcons) renderer.osrsClient?.onMinimapRender?.(true);
         if (locUpdate !== "door") square.locGeometryRevision = (square.locGeometryRevision ?? 0) + 1;
         square.locAnimationOverrides = build.locAnimationOverrides;
         square.locRevision = scene.locRevision ?? 0;

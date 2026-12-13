@@ -1,5 +1,9 @@
 // Widget overlay lifecycle adapted from TSPS. See web/LICENSE-cache-model-reader.
 import { getPerformancePolicy } from "../../game/performance/PerformancePolicy.js";
+import { hintArrow } from "../../game/HintArrow.js";
+import {
+    MINIMAP_DOTS_MS, MINIMAP_REFRESH_MS, minimapSignature, minimapDotsSignature,
+} from "../../widgets/gl/minimapSignature.js";
 import { MinimapRenderer } from "../../widgets/gl/MinimapRenderer.js";
 import { renderWidgetTreeGL } from "../../widgets/gl/widgetsGl/renderWidgetTree.js";
 import { CHATBOX_GROUP_ID, CHATBOX_INPUT_UID, CHATBOX_PANE, PM_CHAT_PANE } from "../../widgets/gl/chatbox.js";
@@ -19,7 +23,7 @@ export class WidgetsOverlay {
         this.textures = textures;
         this.models = models;
         this.client = client;
-        this.minimap = new MinimapRenderer(renderer, textures, this.requestRender);
+        this.minimap = new MinimapRenderer(renderer, textures, () => this.requestMinimapRender(true));
         this.hitRects = [];
     }
 
@@ -40,15 +44,69 @@ export class WidgetsOverlay {
             this.client.minimapGeometry = undefined;
             cancelAnimationFrame(this.frame);
             clearTimeout(this.drawTimer);
+            clearTimeout(this.minimapTimer);
             this.frame = undefined;
             this.hitRects = [];
         }
     }
 
     requestRender = () => {
+        this.needsFullRedraw = true;
+        this.scheduleDraw();
+    };
+
+    requestMinimapRender = (force = false) => {
+        const manager = this.client.widgetManager;
+        if (!manager?.minimapWidget && !manager?.compassWidget) return;
+        if (force) manager.invalidateWidgetRect(manager.minimapWidget);
+        this.scheduleDraw();
+    };
+
+    scheduleDraw = () => {
         clearTimeout(this.drawTimer);
         if (!this.canvas.hidden && this.frame === undefined) this.frame = requestAnimationFrame(this.draw);
     };
+
+    updateMinimap(manager, now) {
+        clearTimeout(this.minimapTimer);
+        const view = this.client.renderer?.minimapView;
+        const maps = view?.maps;
+        const previous = this.minimapMaps;
+        this.minimapMaps = maps;
+        if (!view) return;
+        if (!previous || maps.length !== previous.length || maps.some((map, i) => map !== previous[i])) {
+            manager.invalidateWidgetRect(manager.minimapWidget);
+        }
+        manager.updateCompassAngle(view.angle);
+        const activeHint = hintArrow.type !== 0;
+        const deadline = manager.updateMinimap(minimapSignature(this.client, view), now,
+            MINIMAP_REFRESH_MS, minimapDotsSignature(view), MINIMAP_DOTS_MS);
+        if (Number.isFinite(deadline)) {
+            const refreshAt = activeHint ? Math.min(deadline, (Math.floor(now / 200) + 1) * 200) : deadline;
+            this.minimapTimer = setTimeout(this.requestMinimapRender, Math.max(1, refreshAt - now));
+        }
+    }
+
+    redrawDirtyRects(manager, options, width, height) {
+        const dirtyRects = this.hitRects.filter(hit => manager.preciseDirtyWidgets.has(hit.widget));
+        for (const {x0, y0, x1, y1} of dirtyRects) {
+            const damage = {x0, y0, x1, y1};
+            this.renderer.begin(width, height, damage);
+            for (const uid of [SIDE_MENU_UID, MAP_CONTAINER, CHATBOX_PANE, PM_CHAT_PANE, WORLD_MAP_TARGET_UID,
+                this.client.widgetPointer ? MOUSEOVER_COMPONENT : undefined]) {
+                if (uid === undefined) continue;
+                const widget = manager.getWidgetByUid(uid);
+                if (!widget || manager.isEffectivelyHidden(uid)) continue;
+                renderWidgetTreeGL(this.renderer, widget, {...options, damage, origin: manager.getWidgetOffset(widget)});
+            }
+            if (this.menu) {
+                this.renderer.clip(damage);
+                drawWidgetMenu(this.renderer, this.textures, this.menu);
+            }
+        }
+        manager.preciseDirtyWidgets.clear();
+        return dirtyRects.length > 0;
+    }
 
     invalidateSize = () => {
         this.sizeCache = undefined;
@@ -77,30 +135,42 @@ export class WidgetsOverlay {
         const { hudMaxHz, hudSizeCacheMs } = getPerformancePolicy();
         const pointer = this.client.widgetPointer;
         const mouse = pointer ? ((pointer.x | 0) << 16) | (pointer.y | 0) : undefined;
-        const urgent = this.presentedRoot !== root || manager.layoutDirty || this.menu || this.drag ||
+        const urgent = this.presentedRoot !== root || manager.layoutDirty ||
             mouse !== this.lastDrawMouse;
         const remaining = hudMaxHz > 0 ? 1000 / hudMaxHz - (now - (this.lastDrawAt ?? -Infinity)) : 0;
         if (!urgent && remaining > 0) {
             // Input uses WidgetInputController's persistent hit regions while drawing waits.
-            this.drawTimer = setTimeout(this.requestRender, remaining);
+            this.drawTimer = setTimeout(this.scheduleDraw, remaining);
             return;
         }
         const {width, height, scale} = this.getOverlayRenderSize(now, hudSizeCacheMs);
         if (!width || !height) return;
-        this.lastDrawAt = now;
-        this.lastDrawMouse = mouse;
         const bufferWidth = Math.round(width * scale), bufferHeight = Math.round(height * scale);
+        const resized = this.renderCanvas.width !== bufferWidth || this.renderCanvas.height !== bufferHeight;
+        let full = this.needsFullRedraw || urgent || resized || this.presentedVersion !== root.renderVersion;
         if (this.renderCanvas.width !== bufferWidth) this.renderCanvas.width = bufferWidth;
         if (this.renderCanvas.height !== bufferHeight) this.renderCanvas.height = bufferHeight;
         manager.ensureLayout();
-        this.renderer.begin(width, height);
-        this.minimap.clickGeometry = this.client.minimapGeometry = undefined;
+        this.updateMinimap(manager, now);
+        if (!full && !manager.preciseDirtyWidgets.size) return;
+        full ||= Boolean(this.drag);
         const hitRects = [];
         const options = {manager, textures: this.textures, models: this.models, hitRects,
             worldMap: this.client.worldMap,
-            minimapRenderer: this.minimap, client: this.client,
+            minimapRenderer: this.minimap, client: this.client, now,
             objTypeLoader: this.client.cs2Types?.objTypeLoader, selectedItem: this.client.clientState.selectedItem,
             clip: {x0: 0, y0: 0, x1: width, y1: height}};
+        if (!full) {
+            if (this.redrawDirtyRects(manager, options, width, height)) this.lastDrawAt = now;
+            return;
+        }
+        this.needsFullRedraw = false;
+        this.lastDrawAt = now;
+        this.lastDrawMouse = mouse;
+        this.presentedVersion = root.renderVersion;
+        manager.preciseDirtyWidgets.clear();
+        this.renderer.begin(width, height);
+        this.minimap.clickGeometry = this.client.minimapGeometry = undefined;
         if (manager.rootInterface === WELCOME_SCREEN_GROUP_ID) {
             this.menu = undefined;
             this.canvas.style.clipPath = "";

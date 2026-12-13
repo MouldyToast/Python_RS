@@ -17,7 +17,7 @@ export function handleInboundWorld(client, type, payload, worldView) {
     }
     if (type === "destination") {
         client.clientState.destination = payload;
-        client.onWidgetRender?.();
+        client.onMinimapRender?.();
         return true;
     }
     if (type === "set_player_op") {

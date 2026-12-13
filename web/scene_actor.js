@@ -11,8 +11,8 @@ const MOVEMENT_JITTER_MARGIN_MS = 120;
 const TURN_RATE = Math.PI * 2 / (2048 * 20);
 const NPC_DIRECTION_HEADINGS = [-3, 4, 3, -2, 2, -1, 0, 1].map(direction => direction * Math.PI / 4);
 
-export function actorPosition(actor, now) {
-    if (actor.path?.lastCycleAt !== undefined) return getPlayerPosition(actor, now);
+export function actorPosition(actor, now, playerFraction) {
+    if (actor.path?.lastCycleAt !== undefined) return getPlayerPosition(actor, now, playerFraction);
     if (actor.path) {
         const p = actor.path;
         const fraction = Math.min(1, Math.max(0, now / 20 - actor.rotationCycle));

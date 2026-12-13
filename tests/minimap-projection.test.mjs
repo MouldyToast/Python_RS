@@ -1,38 +1,46 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { clearHintArrow, hintArrow } from "../web/game/HintArrow.js";
+import { decodeServerPacket } from "../web/network/packet/ServerBinaryDecoder.js";
+import { handleHintArrow } from "../web/network/serverConnection/handlers/authTick.js";
 import { publishMinimapView } from "../web/render/render/minimap.js";
 import { MinimapRenderer } from "../web/widgets/gl/MinimapRenderer.js";
 import { renderWidgetTreeGL } from "../web/widgets/gl/widgetsGl/renderWidgetTree.js";
 
-function drawMinimap({angle = 0, zoom = 4, state = 0, playerX = 3200} = {}) {
+function drawMinimap({angle = 0, zoom = 4, state = 0, playerX = 3200, now = 0, items = [3200]} = {}) {
     const quads = [];
-    const renderer = {clip() {}, setMask() {}, drawQuad: (...args) => quads.push(args)};
+    const batches = [];
+    const renderer = {clip() {}, setMask() {}, drawQuad: (...args) => quads.push(args),
+        drawTextureBatch: (texture, vertices) => batches.push([texture, ...vertices])};
     const mask = {width: 100, height: 100, xStarts: Array(100).fill(0), xWidths: Array(100).fill(100)};
     const textures = {
         getWidgetSpriteMaskById: id => id === 2
             ? {...mask, xStarts: Array(100).fill(25), xWidths: Array(100).fill(50)} : mask,
-        getSpriteGroupFrame: (_, frame) => ({texture: frame, width: 5, height: 5}),
+        getSpriteGroupFrame: (group, frame) => ({
+            texture: group === "mapedge" ? "edge" : frame,
+            width: group === "mapedge" ? 30 : 5, height: group === "mapedge" ? 30 : 5,
+        }),
     };
     const minimapRenderer = new MinimapRenderer(renderer, textures);
     const manager = {isMinimapMapVisible: () => state !== 2, isMinimapClickable: () => state === 0};
     const destination = {x: 3200, y: 3200};
     const client = {
         clientState: {destination}, minimapZoom: zoom, widgetManager: manager,
-        groundItems: {getAllStacks: () => [{tile: {level: 0, x: 3200, y: 3200}}]},
+        groundItems: {getAllStacks: () => items.map(x => ({tile: {level: 0, x, y: 3200}}))},
     };
     client.renderer = {osrsClient: client};
     publishMinimapView(client.renderer, new Map(), {x: playerX, z: 3200}, 0, angle,
         new Map(), {actors: new Map()}, 0, undefined, {});
     renderWidgetTreeGL(renderer, {contentType: 1338, spriteId: 1, spriteId2: 2, x: 0, y: 0, width: 100, height: 100},
-        {client, manager, textures, minimapRenderer, hitRects: [], clip: {x0: 0, y0: 0, x1: 100, y1: 100}});
-    return {client, click: minimapRenderer.clickGeometry, quads};
+        {client, manager, textures, minimapRenderer, now, hitRects: [], clip: {x0: 0, y0: 0, x1: 100, y1: 100}});
+    return {client, click: minimapRenderer.clickGeometry, quads, batches};
 }
 
 test("the widget projects tile centers and inverts rotation and zoom using the click mask", () => {
-    const {client, click, quads} = drawMinimap({angle: Math.PI / 2, zoom: 8});
+    const {client, click, batches} = drawMinimap({angle: Math.PI / 2, zoom: 8});
     assert.deepEqual(client.minimapGeometry.worldToMinimap(3200.5, 3200.5), [50, 50]);
     assert.deepEqual(client.minimapGeometry.worldToMinimap(3201.5, 3200.5), [50, 58]);
-    assert.deepEqual(quads.find(args => args[0] === 0), [0, 47.5, 47.5, 5, 5]);
+    assert.deepEqual(batches[0].slice(0, 5), [0, 47.5, 47.5, 0, 0]);
     assert.deepEqual(click.tileAt(50, 53.9), {x: 3200, y: 3200});
     assert.deepEqual(click.tileAt(50, 54.1), {x: 3201, y: 3200});
     assert.equal(click.tileAt(24, 50), undefined);
@@ -46,4 +54,43 @@ test("state 1 draws a destination at its tile center without registering walk in
     const [texture, x, y, width, height] = quads.at(-1);
     assert.ok(Math.abs(x - 45.6) < 1e-8);
     assert.deepEqual([texture, y, width, height], [0, 48, 5, 5]);
+});
+
+
+test("dot sprites sharing a texture use a single triangle batch", () => {
+    const {batches} = drawMinimap({items: [3200, 3201]});
+    assert.equal(batches.length, 1);
+    assert.equal(batches[0].length, 1 + 2 * 6 * 4);
+    assert.deepEqual(batches[0].slice(25, 29), [51.5, 47.5, 0, 0]);
+});
+
+test("revision-243 hints dispatch through the widget as blinking markers and edge arrows", () => {
+    const deliver = bytes => {
+        const {payload} = decodeServerPacket("hint_arrow", Uint8Array.from(bytes));
+        handleHintArrow({}, payload);
+    };
+    try {
+        deliver([1, 0x12, 0x34, 0, 0, 0]);
+        assert.deepEqual([hintArrow.type, hintArrow.npcId], [1, 0x1234]);
+        deliver([10, 0x02, 0x45, 0, 0, 0]);
+        assert.deepEqual([hintArrow.type, hintArrow.playerId], [3, 0x245]);
+        deliver([11, 0x12, 0x34, 0x01, 0x02, 0x03]);
+        assert.deepEqual([hintArrow.type, hintArrow.worldEntityIndex, hintArrow.height], [4, 0x1234, 0x010203]);
+
+        deliver([3, 0x0c, 0x81, 0x0c, 0x80, 70]);
+        const near = drawMinimap().quads.find(quad => quad[0] === 1);
+        assert.deepEqual(near.slice(0, 5), [1, 50, 48, 5, 5]);
+        assert.equal(drawMinimap({now: 200}).quads.some(quad => quad[0] === 1), false);
+
+        deliver([2, 0x0c, 0xa0, 0x0c, 0x80, 70]);
+        const edge = drawMinimap().quads.find(quad => quad[0] === "edge");
+        assert.deepEqual(edge, ["edge", 60, 25, 30, 30, 0xffffff, 1, Math.PI / 2]);
+
+        deliver([0, 0, 0, 0, 0, 0]);
+        assert.equal(hintArrow.type, 0);
+        assert.equal(drawMinimap().quads.some(quad => quad[0] === "edge"), false);
+        assert.throws(() => deliver([0]), /expected 6/);
+    } finally {
+        clearHintArrow();
+    }
 });

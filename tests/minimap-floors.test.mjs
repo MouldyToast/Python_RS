@@ -11,7 +11,7 @@ test("requests one job per square and floor and ignores a result for a replaced 
     renderer.minimapSources = new WeakMap();
     renderer.minimapRequests = new WeakMap();
     renderer.osrsClient = {
-        onWidgetRender: () => redrawn++,
+        onMinimapRender: () => redrawn++,
         workerPool: {queueMinimap(input, level, signal) {
             const job = Promise.withResolvers();
             jobs.push({input, level, signal, ...job});

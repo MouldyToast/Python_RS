@@ -22,6 +22,10 @@ export class WidgetManager {
         this.dynamicUidNextByGroup = new Map();
         this.layoutDirty = false;
         this.minimapState = 0;
+        this.minimapWidget = this.compassWidget = undefined;
+        this.preciseDirtyWidgets = new Set();
+        this.lastMinimapWidget = undefined;
+        this.lastCompassAngle = undefined;
     }
 
     setMinimapState(state) {
@@ -35,11 +39,43 @@ export class WidgetManager {
     isMinimapCompassVisible() { return this.minimapState < 3; }
     isMinimapClickable() { return this.minimapState === 0 || this.minimapState === 3; }
 
+    invalidateWidgetRect(widget) {
+        if (widget) this.preciseDirtyWidgets.add(widget);
+    }
+
+    updateCompassAngle(angle) {
+        const widget = this.compassWidget;
+        if (!widget || !this.isMinimapCompassVisible() || angle === this.lastCompassAngle) return;
+        this.lastCompassAngle = angle;
+        this.invalidateWidgetRect(widget);
+    }
+
+    updateMinimap(signature, nowMs, refreshMs, dots, dotsMs) {
+        const widget = this.minimapWidget;
+        if (!widget || !this.isMinimapMapVisible() || this.isEffectivelyHidden(widget.uid)) {
+            this.lastMinimapWidget = undefined;
+            return Infinity;
+        }
+        if (widget === this.lastMinimapWidget && signature === this.lastMinimapSignature) {
+            const deadline = this.lastMinimapRedrawMs + (dots === this.lastMinimapDots ? refreshMs : dotsMs);
+            if (nowMs < deadline) return deadline;
+        }
+        this.lastMinimapSignature = signature;
+        this.lastMinimapDots = dots;
+        this.lastMinimapWidget = widget;
+        this.lastMinimapRedrawMs = nowMs;
+        this.invalidateWidgetRect(widget);
+        return nowMs + refreshMs;
+    }
+
     async setRootInterface(groupId, runOnLoad = true) {
         const rootRequest = Symbol();
         this.rootRequest = rootRequest;
         this.rootInterface = groupId;
         this.root = undefined;
+        this.minimapWidget = this.compassWidget = undefined;
+        this.lastCompassAngle = undefined;
+        this.preciseDirtyWidgets.clear();
         this.interfaceParents.clear();
         // TSPS keeps decoded groups across root changes. Only the active
         // root and mounts take part in widget timers, transmits and input.
@@ -48,6 +84,10 @@ export class WidgetManager {
         const instance = await this.prepareGroupForOpen(groupId, runOnLoad);
         if (this.rootRequest !== rootRequest || !instance) return;
         this.root = instance;
+        for (const widget of instance.widgets.values()) {
+            if (widget.contentType === 1338) this.minimapWidget = widget;
+            else if (widget.contentType === 1339) this.compassWidget = widget;
+        }
         instance.runOnLoad = runOnLoad;
         instance.initialized = false;
         this.activateGroup(instance);

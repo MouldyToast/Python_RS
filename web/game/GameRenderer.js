@@ -32,7 +32,7 @@ export class GameRenderer extends Renderer {
             if (!isCurrent()) return;
             if (blob) {
                 (square.minimapBlobs ??= [])[level] = blob;
-                this.osrsClient.onWidgetRender?.();
+                this.osrsClient.onMinimapRender?.(true);
                 return;
             }
         } catch (error) {
@@ -43,7 +43,7 @@ export class GameRenderer extends Renderer {
         }
         setTimeout(() => {
             if (isCurrent() && this.osrsClient.renderer?.minimapView?.level === level) {
-                this.osrsClient.onWidgetRender?.();
+                this.osrsClient.onMinimapRender?.(true);
             }
         }, 1000);
     }

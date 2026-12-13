@@ -1,3 +1,5 @@
+import { clearHintArrow } from "./HintArrow.js";
+import { handleHintArrow } from "../network/serverConnection/handlers/authTick.js";
 import { WorldViewManager } from "./worldview/WorldViewManager.js";
 import { InteractionModes } from "./InteractionModes.js";
 import { GroundItemStore } from "./data/ground/GroundItemStore.js";
@@ -132,7 +134,7 @@ export class OsrsClient {
     lodDistance = DEFAULT_RENDER_DISTANCE - 2;
     constructor(npcEcs = new NpcEcs(), {
         rendererType, startRuneLite = false, getPlayerPosition, getWidgetViewport,
-        getOpenMenu, onWidgetRootChanged, onWidgetRender,
+        getOpenMenu, onWidgetRootChanged, onWidgetRender, onMinimapRender,
     } = {}) {
         this.stateMachine = new GameStateMachine();
         this.getWidgetViewport = getWidgetViewport;
@@ -140,6 +142,7 @@ export class OsrsClient {
         this.getPlayerPosition = getPlayerPosition;
         this.onWidgetRootChanged = onWidgetRootChanged;
         this.onWidgetRender = onWidgetRender;
+        this.onMinimapRender = onMinimapRender;
         this.resetSession(npcEcs);
         if (rendererType !== undefined) this.worldRenderer = createRenderer(rendererType, this);
         if (startRuneLite) {
@@ -149,6 +152,7 @@ export class OsrsClient {
     }
 
     resetSession(npcEcs = new NpcEcs()) {
+        clearHintArrow();
         this.soundEffectSystem?.clear();
         this.resetWidgetSession();
         this.clientState = new ClientState();
@@ -290,7 +294,7 @@ export class OsrsClient {
 
     setMinimapZoom(zoom) {
         this.minimapZoom = Math.max(2, Math.min(8, zoom));
-        this.onWidgetRender?.();
+        this.onMinimapRender?.();
     }
 
     applyMinimapWheelZoom(deltaY) {
@@ -1099,6 +1103,7 @@ export class OsrsClient {
             worldViewId: packet.worldViewId,
             configId: packet.configId, sizeX: packet.sizeX, sizeZ: packet.sizeZ,
         });
+        if (type === "hint_arrow") return handleHintArrow(this, payload);
         if (handleInboundWorld(this, type, payload, worldView)) return;
         const uiWork = handleInboundUi(this, type, payload);
         if (uiWork) return uiWork;

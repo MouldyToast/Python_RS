@@ -137,7 +137,7 @@ export async function scheduleInstanceLocUpdate(host, batch) {
                     (square.minimapIcons?.[level] ?? []).map(icon => ({
                         ...icon, localX: square.x - map.x + icon.localX, localY: square.z - map.z + icon.localY,
                     }))));
-            host.osrsClient?.onWidgetRender?.();
+            host.osrsClient?.onMinimapRender?.(true);
         }
     } catch (error) {
         if (current()) throw error;

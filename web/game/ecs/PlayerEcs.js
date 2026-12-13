@@ -75,9 +75,8 @@ export function setServerPos(path, target, traversal) {
     return true;
 }
 
-export function getPlayerPosition(player, now) {
-    const {x, z, fromX, fromZ, lastCycleAt} = player.path;
-    const fraction = player.renderState?.fraction ?? (now - lastCycleAt) / CLIENT_CYCLE_MS;
+export function getPlayerPosition(player, now, fraction = player.renderState?.fraction ?? (now - player.path.lastCycleAt) / CLIENT_CYCLE_MS) {
+    const {x, z, fromX, fromZ} = player.path;
     return {x: (x + glideOffset(fromX, x, fraction) - 64) / 128,
         z: (z + glideOffset(fromZ, z, fraction) - 64) / 128};
 }

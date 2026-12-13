@@ -18,6 +18,8 @@ export class MinimapRenderer {
         this.textures = textures;
         this.requestRender = requestRender;
         this.tiles = new Map();
+        this.dotInstances = [];
+        this.dotBuffer = new Float32Array(0);
     }
 
     reset() {
@@ -52,6 +54,7 @@ export class MinimapRenderer {
         this.cos = Math.cos(angle);
         this.sin = Math.sin(angle);
         this.angle = angle;
+        this.dotInstances.length = 0;
         this.zoom = zoom;
         this.renderer.setMask(mask);
         this.renderer.drawQuad(null, mask.x, mask.y, mask.width, mask.height, 0);
@@ -73,10 +76,50 @@ export class MinimapRenderer {
             scaled, scaled, 0xffffff, 1, this.angle);
     }
 
-    drawOverlay(sprite, screenX, screenY, anchorX, anchorY) {
+    queueDot(tex, relX, relY, scale = 1) {
+        if (tex) this.dotInstances.push({tex, relX, relY, scale});
+    }
+
+    flushDots() {
+        const byTexture = new Map();
+        for (const dot of this.dotInstances) {
+            const texture = dot.tex.texture;
+            let group = byTexture.get(texture);
+            if (!group) byTexture.set(texture, group = []);
+            group.push(dot);
+        }
+        for (const [texture, dots] of byTexture) {
+            const count = dots.length * 24;
+            if (count > this.dotBuffer.length) {
+                this.dotBuffer = new Float32Array(Math.max(count, this.dotBuffer.length * 2));
+            }
+            let offset = 0;
+            for (const {tex, relX, relY, scale} of dots) {
+                const {x, y} = this.relativeToScreen(relX, relY);
+                const halfW = tex.width * scale / 2, halfH = tex.height * scale / 2;
+                const x0 = x - halfW, y0 = y - halfH, x1 = x + halfW, y1 = y + halfH;
+                const verts = this.dotBuffer;
+                verts[offset++] = x0; verts[offset++] = y0; verts[offset++] = 0; verts[offset++] = 0;
+                verts[offset++] = x1; verts[offset++] = y0; verts[offset++] = 1; verts[offset++] = 0;
+                verts[offset++] = x1; verts[offset++] = y1; verts[offset++] = 1; verts[offset++] = 1;
+                verts[offset++] = x0; verts[offset++] = y0; verts[offset++] = 0; verts[offset++] = 0;
+                verts[offset++] = x1; verts[offset++] = y1; verts[offset++] = 1; verts[offset++] = 1;
+                verts[offset++] = x0; verts[offset++] = y1; verts[offset++] = 0; verts[offset++] = 1;
+            }
+            this.renderer.drawTextureBatch(texture, this.dotBuffer.subarray(0, count));
+        }
+        this.dotInstances.length = 0;
+    }
+
+    drawOverlay(sprite, screenX, screenY, width, height, angle = 0, pivotX, pivotY) {
         if (!sprite) return;
-        this.renderer.drawQuad(sprite.texture, screenX - (anchorX ?? sprite.width / 2),
-            screenY - (anchorY ?? sprite.height / 2), sprite.width, sprite.height);
+        width ??= sprite.width;
+        height ??= sprite.height;
+        const halfW = width / 2, halfH = height / 2;
+        const dx = halfW - (pivotX ?? halfW), dy = halfH - (pivotY ?? halfH);
+        const cos = Math.cos(angle), sin = Math.sin(angle);
+        this.renderer.drawQuad(sprite.texture, screenX + cos * dx - sin * dy - halfW,
+            screenY + sin * dx + cos * dy - halfH, width, height, 0xffffff, 1, angle);
     }
 
     retainTiles(visible) {

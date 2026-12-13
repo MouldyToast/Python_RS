@@ -216,14 +216,16 @@ Chatbox commands follow TSPS script 73 → `ChatOps.DOCHEAT` (5020) → `sendCha
 
 Chromium with cache 2777 exercised the first login and Welcome → Play. The fixture checked a 256×256 worker PNG, clicked through the cache mask and observed the projected walk target, rejected the same click in state 1, and ran the compass menu and Look North. The Welcome root leaves the map prepared in the scene while the minimap is offscreen.
 
-The instance worker generates one image per plane at the instance scene origin. That image installs with the complete set of destination meshes. A cache 2777 Chromium fixture with a template chunk checked one 416×416 image per plane for the 104-tile scene. Remaining minimap parity work includes hint-arrow overlays and the data-orb behaviors beyond the world-map control. Social dot variants depend on the player and social data supplied by the browser session and still need live verification.
+The instance worker generates one image per plane at the instance scene origin. That image installs with the complete set of destination meshes. A cache 2777 Chromium fixture with a template chunk checked one 416×416 image per plane for the 104-tile scene. The data-orb behaviors beyond the world-map control still need parity work. Social dot variants depend on the player and social data supplied by the browser session and still need live verification.
 
 
 The revision-243 minimap update follows TSPS `88c79235cd` and OpenRS2 cache 2796. `renderWidgetTree` owns the draw order, the render and click masks, inverse click projection, and destination flag. `MinimapRenderer` owns the masked draw operations. The widget reads the current frame's interpolated player center and uses floor rounding when the inverse projection selects a tile.
 
 Ordinary cache-backed images paint a bordered scene before `MinimapData` crops the RGB PNG. The worker extracts map icons from the same logical floor decorations and applies current scenery vars. `OsrsClient.getMinimapImage` requests a missing plane through `GameRenderer`, `RenderDataWorkerPool`, and `SdMapDataLoader`. Location-only updates can replace icons while the resident raster stays in place.
 
-On a moving deck, the minimap uses the renderer's deck-to-world projection and floor 0. Open minimap work includes TSPS's widget-local invalidation cadence, batched dot draw path, and hint arrows.
+On a moving deck, the minimap uses the renderer's deck-to-world projection and floor 0. `WidgetsOverlay` compares the local and moving-dot signatures and asks `WidgetManager` to invalidate the minimap rectangle. Dot-only changes wait 100 ms and an idle map refreshes within 200 ms. The widget pass retains the HUD and recomposites intersecting widgets inside that rectangle. `renderWidgetTree` queues player, NPC and ground-item dots for `MinimapRenderer.flushDots`, which submits one batch per texture.
+
+Native revision-243 `HINT_ARROW` (opcode 92, six bytes) passes from the relay through `ServerBinaryDecoder` and `authTick` to `HintArrow`. The minimap paints the blinking target after the center marker and before the destination flag. Cache 2796 supplies `mapmarker,1` and `mapedge,0`. Wire layout follows rsprox `ff7f31d`. World-space hint overlays have their own TSPS draw path.
 
 ## Revision 243 floating world-map controls
 
