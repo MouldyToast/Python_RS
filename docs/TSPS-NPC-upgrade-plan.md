@@ -128,6 +128,16 @@ pitches the ends of the raft around it. Hull rendering, actors, effects, and
 picking continue to use the same deck transform.
 [TSPS idle composition](https://github.com/RSPSApp/tsps/blob/88c79235cd948192dfbebf65e34b370077ffb717/client/render/WorldEntityAnimator.ts#L147)
 
+Both clients queued each `WORLDENTITY_INFO` movement in `WorldEntity`, but
+played the newest target over 34 client cycles even though the server sent a
+new target every 30. The renderer periodically traversed two steps in one
+segment. At 144 Hz the first surge reproduced 7.21 seconds into a replay of
+steady movement. Python_RS now buffers three client cycles at the start and
+plays each queued update in order over one server tick. The packet decoder
+still bases deltas on the latest server target.
+[TSPS packet caller](https://github.com/RSPSApp/tsps/blob/88c79235cd948192dfbebf65e34b370077ffb717/client/game/OsrsClient.ts#L9232) ·
+[TSPS movement queue](https://github.com/RSPSApp/tsps/blob/88c79235cd948192dfbebf65e34b370077ffb717/client/game/worldview/WorldEntity.ts#L89)
+
 SceneRaycaster and terrain picking undo the deck's rendered model-view
 transform. The picked loc keeps its native deck tile, plane and world
 entity ID. Menus use the deck's own loc option mask. The native

@@ -9,12 +9,8 @@ function createPosition() {
     return { x: 0, y: 0, z: 0, orientation: 0 };
 }
 
-function createPathStep() {
-    return { position: createPosition(), cycle: 0 };
-}
-
-/** OSRS: worldEntityInterpolationDurationMs=600 / clientTickDurationMs=20 = 30, + 3 = 33. */
-const INTERPOLATION_DURATION_TICKS = 33;
+const MOVE_DURATION_CYCLES = 30; // One 600 ms server tick at 20 ms per client cycle.
+const START_BUFFER_CYCLES = 3;
 
 export class WorldEntity {
     worldViewId;
@@ -24,7 +20,6 @@ export class WorldEntity {
     pathSteps;
     pendingPathStepCount = 0;
     interpolationInitialized = false;
-    hasInterpolated = false;
     /** False until the first WORLDENTITY_INFO spawn places the entity in the world. */
     hasPosition = false;
 
@@ -44,15 +39,11 @@ export class WorldEntity {
 
     constructor(worldViewId) {
         this.worldViewId = worldViewId;
-        this.pathSteps = new Array(10);
-        for (let i = 0; i < 10; i++) {
-            this.pathSteps[i] = createPathStep();
-        }
+        this.pathSteps = Array.from({length: 9}, () => ({position: createPosition()}));
     }
 
     setPosition(pos) {
         this.hasPosition = true;
-        this.hasInterpolated = false;
         copyPosition(pos, this.position);
         copyPosition(pos, this.pathSteps[0].position);
         this.pendingPathStepCount = 0;
@@ -69,11 +60,10 @@ export class WorldEntity {
     }
 
     enqueuePathStep(pos) {
-        if (this.pendingPathStepCount < 9) {
-            this.pendingPathStepCount++;
-        }
-
-        for (let i = this.pendingPathStepCount; i > 0; i--) {
+        // If full, drop the oldest waiting step and keep the active segment intact.
+        const last = this.pendingPathStepCount < this.pathSteps.length ? this.pendingPathStepCount++ :
+            this.pendingPathStepCount - (this.interpolationInitialized ? 2 : 1);
+        for (let i = last; i > 0; i--) {
             const tmp = this.pathSteps[i];
             this.pathSteps[i] = this.pathSteps[i - 1];
             this.pathSteps[i - 1] = tmp;
@@ -83,45 +73,37 @@ export class WorldEntity {
     }
 
     interpolatePath(cycle, cycleFraction) {
-        if (!this.hasPosition) return;
-        if (this.pendingPathStepCount === 0) {
-            this.setPosition(this.pathSteps[0].position);
-            return;
-        }
-
+        if (this.pendingPathStepCount === 0) return;
+        const now = cycle + cycleFraction;
         if (!this.interpolationInitialized) {
-            if (this.hasInterpolated) {
-                this.interpolateAtCycleFloat(cycle - 1);
-            }
-            this.beginPathStepInterpolation(cycle);
+            // Buffer the start once. Adding the margin to each step puts playback behind the server.
+            this.beginPathStepInterpolation(now + START_BUFFER_CYCLES);
             this.interpolationInitialized = true;
         }
 
-        if (this.interpolateAtCycleFloat(cycle + cycleFraction)) {
+        while (this.interpolateAtCycleFloat(now)) {
             this.pendingPathStepCount--;
-            this.interpolationInitialized = false;
+            if (this.pendingPathStepCount === 0) {
+                this.setPosition(this.interpTarget);
+                return;
+            }
+            this.beginPathStepInterpolation(this.interpEndCycle);
         }
-
-        this.hasInterpolated = true;
     }
 
     beginPathStepInterpolation(cycle) {
         copyPosition(this.position, this.interpStart);
-        copyPosition(this.pathSteps[0].position, this.interpTarget);
-        this.interpStartCycle = cycle - 1;
-        this.interpEndCycle = cycle + INTERPOLATION_DURATION_TICKS;
+        // Packets build their deltas from pathSteps[0], while playback consumes the oldest step.
+        copyPosition(this.pathSteps[this.pendingPathStepCount - 1].position, this.interpTarget);
+        this.interpStartCycle = cycle;
+        this.interpEndCycle = cycle + MOVE_DURATION_CYCLES;
     }
 
     interpolateAtCycleFloat(cycle) {
-        if (this.interpStartCycle >= this.interpEndCycle) {
-            copyPosition(this.interpTarget, this.position);
-            return true;
-        }
-
-        const progress =
-            (cycle - this.interpStartCycle) / (this.interpEndCycle - this.interpStartCycle);
+        const complete = cycle >= this.interpEndCycle;
+        const progress = complete ? 1 : (cycle - this.interpStartCycle) / MOVE_DURATION_CYCLES;
         interpolatePosition(this.interpStart, this.interpTarget, progress, this.position);
-        return progress >= 1.0;
+        return complete;
     }
 }
 

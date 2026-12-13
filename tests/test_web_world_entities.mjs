@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { cameraView } from "../web/camera.js";
+import { WorldEntity } from "../web/game/worldview/WorldEntity.js";
 import { WorldEntityAnimator } from "../web/render/WorldEntityAnimator.js";
 import { clearWorldEntityOverlays, loadWorldEntityScene } from "../web/render/render/worldEntity.js";
 import { getWorldEntityMovement, projectDeckToWorld } from "../web/render/render/worldEntityMotion.js";
@@ -71,6 +72,31 @@ test("raft idle pitches around the hull centre at every camera distance", () => 
                 }
             }
         }
+    }
+});
+
+test("sailing keeps the server movement rate across render frames and consumes every turn", () => {
+    for (const frameRate of [60, 144]) {
+        const boat = new WorldEntity(1);
+        boat.setPosition({x: 0, y: 0, z: 0, orientation: 0});
+        let tick = 0;
+        let lastX = 0, lastAngle = 0;
+        for (let frame = 0; frame <= 40 * frameRate; frame++) {
+            const ms = frame * 1000 / frameRate;
+            if (ms >= (tick + 1) * 600 + (tick % 2 ? 40 : 0)) {
+                tick++;
+                boat.queuePosition({x: tick * 192, y: 0, z: 0, orientation: (tick * 128) & 2047});
+            }
+            const cycle = ms / 20;
+            boat.interpolatePath(Math.floor(cycle), cycle % 1);
+            assert.ok(boat.position.x - lastX <= Math.ceil(192 / 600 * 1000 / frameRate));
+            assert.ok(((boat.position.orientation - lastAngle) & 2047) <= Math.ceil(128 / 600 * 1000 / frameRate));
+            lastX = boat.position.x;
+            lastAngle = boat.position.orientation;
+        }
+        boat.interpolatePath(2100, 0);
+        assert.deepEqual(boat.position, {x: tick * 192, y: 0, z: 0, orientation: (tick * 128) & 2047});
+        assert.equal(boat.pendingPathStepCount, 0);
     }
 });
 
