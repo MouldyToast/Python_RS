@@ -18,6 +18,7 @@ engine/process/player_zone_update_processor.py (Pattern 2).
 """
 
 import logging
+from net.effect_codecs import synth_sound
 from net.packet_framing import JagBuf
 from net.protocol_defs_r243 import ServerProt
 from engine.routefinder.loc_collision import toggle_loc
@@ -226,16 +227,6 @@ def send_loc_anim(x, z, level, shape, angle, seq_id):
                                shape=shape, angle=angle, seq_id=seq_id)
 
 
-def _build_synth_sound(synth_id, loops=1, delay=0):
-    """SYNTH_SOUND payload (5 bytes). Player-targeted, no zone header needed.
-    Wire (rev 239, SynthSoundEncoder): p2(id) + p1(loops) + p2(delay)."""
-    buf = JagBuf(capacity=5)
-    buf.p2(synth_id)
-    buf.p1(loops)
-    buf.p2(delay)
-    return buf.to_bytes()
-
-
 def _build_sound_area(synth_id, abs_x, abs_z, range_tiles=SOUND_AREA_RANGE,
                       drop_off=SOUND_AREA_DROPOFF, loops=1, delay=0):
     """SOUND_AREA payload (7 bytes). Zone-local — needs a zone header.
@@ -338,8 +329,7 @@ def _send_loc_add_to(session, loc_id, x, z, level, shape, angle):
 
 def _send_synth_sound(session, synth_id):
     """Send SYNTH_SOUND — player-targeted sound, no zone header needed."""
-    _send(session, ServerProt.SYNTH_SOUND,
-          _build_synth_sound(synth_id),
+    _send(session, *synth_sound(synth_id),
           f"SYNTH_SOUND(synth={synth_id})")
 
 

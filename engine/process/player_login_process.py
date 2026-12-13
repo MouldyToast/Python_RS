@@ -29,6 +29,7 @@ import asyncio
 import logging
 from collections import deque
 
+from net.effect_codecs import camera_reset
 from net.protocol import encode_if_open_sub, encode_if_set_events, encode_varp_reset
 from net.protocol_defs_r243 import ServerProt
 from net.player_info import build_tick_packets
@@ -262,7 +263,7 @@ def send_login_packets(session, bus=None, *, write=None):
           "CS2_2498_UI_INIT")
 
     # 6. Camera reset (no payload)
-    _send(ServerProt.CAM_RESET, b'', "CAM_RESET")
+    _send(*camera_reset(), "CAM_RESET")
 
     # 7. RUNCLIENTSCRIPT 828 — (rsmod sends (828, 1))
     _send(ServerProt.RUNCLIENTSCRIPT,

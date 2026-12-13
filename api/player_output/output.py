@@ -17,7 +17,6 @@ __all__ = [
     "_build_set_player_op",
     "_build_update_stat",
     "clear_map_flag",
-    "_coord_packed",
     "_flush_varps",
     "_msg",
     "_play_npc_anim",
@@ -37,6 +36,7 @@ __all__ = [
 import logging
 
 from net.packet_framing import JagBuf as _JagBuf
+from net import effect_codecs as effects
 from net.protocol import encode_inv_full, encode_inv_partial, encode_inv_stop
 from engine.game.proj_types import ProjAnim
 
@@ -106,24 +106,13 @@ def _synth_sound(session, synth_id, loops=1, delay=0):
     """SYNTH_SOUND (5B) - rsprot SynthSoundEncoder."""
     if synth_id is None:
         return
-    from net.packet_framing import JagBuf
-    from net.protocol_defs_r243 import ServerProt
-    buf = JagBuf(capacity=5)
-    buf.p2(synth_id & 0xFFFF)
-    buf.p1(loops & 0xFF)
-    buf.p2(delay & 0xFFFF)
-    _send(session, ServerProt.SYNTH_SOUND, buf.to_bytes(),
+    _send(session, *effects.synth_sound(synth_id, loops, delay),
           f"SYNTH_SOUND({synth_id})")
 
 
 def _flush_varps(session):
     for prot, payload, desc in session.varps.flush_changed():
         _send(session, prot, payload, desc)
-
-
-def _coord_packed(level, x, z):
-    """rsprot internal CoordGrid.packed: (level << 28) | (x << 14) | z."""
-    return ((level & 0x3) << 28) | ((x & 0x3FFF) << 14) | (z & 0x3FFF)
 
 
 # The game server supplies its live player registry at startup.
@@ -178,22 +167,8 @@ def _send_proj_anim(session, travel_spot, cfg, end_time,
 
 def _broadcast_proj_anim(session, projectile, *, target=None):
     """Broadcast PROJANIM_SPECIFIC_V4 to observers of the launch tile."""
-    from net.packet_framing import JagBuf
-    from net.protocol_defs_r243 import ServerProt
 
-    buf = JagBuf(capacity=27)
-    buf.p4_alt1(_coord_packed(*projectile.end_coord))
-    buf.p4(_coord_packed(*projectile.start_coord))
-    buf.p1_alt1(projectile.angle & 0xFF)
-    buf.p3_alt2(projectile.target_index & 0xFFFFFF)
-    buf.p2(projectile.start_time & 0xFFFF)
-    buf.p2_alt3(projectile.spotanim & 0xFFFF)
-    buf.p2_alt3(projectile.start_height & 0xFFFF)
-    buf.p3_alt1(projectile.source_index & 0xFFFFFF)
-    buf.p2_alt3(projectile.end_time & 0xFFFF)
-    buf.p2_alt3(projectile.end_height & 0xFFFF)
-    buf.p2_alt2(projectile.progress & 0xFFFF)
-    payload = buf.to_bytes()
+    packet, payload = effects.projectile(projectile)
     # Visibility uses the acting session's plane.
     _, src_x, src_z = projectile.start_coord
     observers = _observers_of(src_x, src_z, session.cur_level)
@@ -203,7 +178,7 @@ def _broadcast_proj_anim(session, projectile, *, target=None):
 
         recipients = (observer for observer in recipients if visible_to(observer, projectile, target))
     for observer in recipients:
-        _send(observer, ServerProt.PROJANIM_SPECIFIC_V4, payload,
+        _send(observer, packet, payload,
               f"PROJANIM(spot {projectile.spotanim})")
 
 
@@ -216,21 +191,12 @@ def _send_map_anim(session, spot_id, x, z, height=0, delay=0):
     (x&0xF8)<<16 | (z&0xF8)<<8 | (x&7)<<4 | (z&7)); the build-area
     origin is 6 zones back from build_center - the _observers_of
     contract."""
-    from net.packet_framing import JagBuf
-    from net.protocol_defs_r243 import ServerProt
     for s in (_observers_of(x, z, session.cur_level) or (session,)):
         bx = x - ((((s.build_center_x >> 3) - 6) << 3))
         bz = z - ((((s.build_center_z >> 3) - 6) << 3))
         if not (0 <= bx < 104 and 0 <= bz < 104):
             continue
-        packed = (((bx & 0xF8) << 16) | ((bz & 0xF8) << 8)
-                  | ((bx & 7) << 4) | (bz & 7))
-        buf = JagBuf(capacity=8)
-        buf.p3_alt3(packed & 0xFFFFFF)
-        buf.p1(height & 0xFF)
-        buf.p2(delay & 0xFFFF)
-        buf.p2_alt3(spot_id & 0xFFFF)
-        _send(s, ServerProt.MAP_ANIM_SPECIFIC, buf.to_bytes(),
+        _send(s, *effects.map_anim(spot_id, bx, bz, height, delay),
               f"MAP_ANIM(spot {spot_id})")
 
 
@@ -241,18 +207,11 @@ def _send_npc_spotanim(session, npc_index, spot_id, height=0, delay=0,
     (the NPC is within combat range of it at every call site).
     `slot` selects which of the client's 256 spotanim slots to write;
     two spotanims on different slots render simultaneously."""
-    from net.packet_framing import JagBuf
-    from net.protocol_defs_r243 import ServerProt
-    buf = JagBuf(capacity=9)
-    buf.p2_alt3(npc_index & 0xFFFF)
-    buf.p4(((height & 0xFFFF) << 16) | (delay & 0xFFFF))
-    buf.p2(spot_id & 0xFFFF)
-    buf.p1_alt3(slot & 0xFF)
-    payload = buf.to_bytes()
+    packet, payload = effects.npc_spot(npc_index, spot_id, height, delay, slot)
     for s in (_observers_of(session.cur_x, session.cur_z,
                             session.cur_level)
               or (session,)):
-        _send(s, ServerProt.NPC_SPOTANIM_SPECIFIC, payload,
+        _send(s, packet, payload,
               f"NPC_SPOTANIM({spot_id} npc {npc_index})")
 
 
@@ -261,18 +220,11 @@ def _send_player_spotanim(session, spot_id, height=0, delay=0, slot=0):
     `session`'s player, broadcast to every session in visual range.
     `slot` selects which of the client's 256 spotanim slots to write;
     two spotanims on different slots render simultaneously."""
-    from net.packet_framing import JagBuf
-    from net.protocol_defs_r243 import ServerProt
-    buf = JagBuf(capacity=9)
-    buf.p1_alt3(slot & 0xFF)
-    buf.p2_alt1(spot_id & 0xFFFF)
-    buf.p4_alt3(((height & 0xFFFF) << 16) | (delay & 0xFFFF))
-    buf.p2_alt1(session.player_index & 0xFFFF)
-    payload = buf.to_bytes()
+    packet, payload = effects.player_spot(session.player_index, spot_id, height, delay, slot)
     for s in (_observers_of(session.cur_x, session.cur_z,
                             session.cur_level)
               or (session,)):
-        _send(s, ServerProt.PLAYER_SPOTANIM_SPECIFIC, payload,
+        _send(s, packet, payload,
               f"PLAYER_SPOTANIM({spot_id})")
 
 

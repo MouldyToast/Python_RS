@@ -36,6 +36,7 @@ from api.player_output.interfaces import (
     build_if_close_sub, build_if_set_text,
     build_if_set_hide, IfEvent,
 )
+from net import effect_codecs as effects
 from net.packet_framing import JagBuf
 from net.protocol_defs_r243 import ServerProt
 from engine.game.player_queue import queue_action
@@ -147,52 +148,31 @@ def _synth_sound(session, synth_id):
 
 def _cam_moveto_v3(session, x, z, height, rate, rate2,
                    height_relative=False):
-    buf = JagBuf(capacity=9)
-    buf.p1_alt2(rate)
-    buf.p1_alt2(rate2)
-    buf.p1_alt1(1 if height_relative else 0)
-    buf.p2_alt1(x)
-    buf.p2_alt1(height)
-    buf.p2_alt2(z)
-    _pkt(session, ServerProt.CAM_MOVETO_V3, buf.to_bytes(),
+    _pkt(session, *effects.camera_move(x, z, height, rate, rate2, height_relative),
          f"CAM_MOVETO_V3({x},{z} h={height} rate={rate},{rate2})")
 
 
 def _cam_lookat_v3(session, x, z, height, rate, rate2,
                    height_relative=False):
-    buf = JagBuf(capacity=9)
-    buf.p2(z)
-    buf.p2(x)
-    buf.p2(height)
-    buf.p1(rate2)
-    buf.p1_alt1(rate)
-    buf.p1_alt1(1 if height_relative else 0)
-    _pkt(session, ServerProt.CAM_LOOKAT_V3, buf.to_bytes(),
+    _pkt(session, *effects.camera_look(x, z, height, rate, rate2, height_relative),
          f"CAM_LOOKAT_V3({x},{z} h={height} rate={rate},{rate2})")
 
 
 def _cam_shake_reset(session):
     """Clear camera shake on each axis."""
     for axis in range(5):  # axes 0..4
-        b = JagBuf(capacity=4)
-        b.p1(axis)
-        b.p1(0)
-        b.p1(0)
-        b.p1(0)
-        _pkt(session, ServerProt.CAM_SHAKE, b.to_bytes(),
+        _pkt(session, *effects.camera_shake_reset(axis),
              f"CAM_SHAKE_RESET(axis={axis})")
 
 
 def _cam_reset(session):
     """Reset the camera."""
-    _pkt(session, ServerProt.CAM_RESET, b"", "CAM_RESET")
+    _pkt(session, *effects.camera_reset(), "CAM_RESET")
 
 
 def _cam_unlock(session, unlock=False):
     """Update the camera unlock flag."""
-    buf = JagBuf(capacity=1)
-    buf.p1_alt2(int(unlock))
-    _pkt(session, ServerProt.CAM_UNLOCK, buf.to_bytes(),
+    _pkt(session, *effects.camera_unlock(unlock),
          f"CAM_UNLOCK({unlock})")
 
 

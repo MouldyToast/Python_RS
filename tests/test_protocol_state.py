@@ -124,3 +124,33 @@ assert.throws(() => decodeServerPacket("update_inv_stoptransmit", new Uint8Array
 """
         subprocess.run(["node", "--input-type=module", "-e", script, json.dumps(packets)],
                        check=True, cwd=Path(__file__).resolve().parents[1])
+
+    def test_camera_controls_and_shake_order(self):
+        from content.skills.sailing import sailing_spyglass as camera
+        camera._cam_moveto_v3(self.session, 0x1234, 0x2385, 0x4567, 1, 2, True)
+        camera._cam_lookat_v3(self.session, 0x1234, 0x2385, 0x4567, 1, 2, True)
+        camera._cam_shake_reset(self.session)
+        camera._cam_reset(self.session)
+        camera._cam_unlock(self.session, True)
+        self.assertEqual(self.packets, [
+            ((133, 9), "fffe81341267452305"), ((128, 9), "238512344567028181"),
+            *[((94, 4), f"0{axis}000000") for axis in range(5)],
+            ((18, 0), ""), ((134, 1), "ff"),
+        ])
+
+    def test_zone_order_and_area_sound(self):
+        from engine.game import loc_world as world
+        s = self.session
+        s.build_center_x = s.build_center_z = 3200
+        world._send_zone_reset_to(s, 3211, 3221, 2)
+        world._send_loc_add_to(s, 70000, 3211, 3221, 2, 10, 1)
+        world._send_loc_anim_to(s, 3211, 3221, 2, 10, 1, 0x1234)
+        world._send_loc_del_to(s, 3211, 3221, 2, 10, 1)
+        world._send_sound_area_to(s, 0x1234, 3211, 3221, 2, 10, 0, 7, 5)
+        self.assertEqual(self.packets, [
+            ((112, 3), "c0b8fe"),
+            ((42, 3), "82b840"), ((43, -2), "a94b00e1011170"),
+            ((42, 3), "82b840"), ((26, 4), "cba9b412"),
+            ((42, 3), "82b840"), ((15, 2), "29cb"),
+            ((40, -2), "c0c8020f12b48581763507"),
+        ])
