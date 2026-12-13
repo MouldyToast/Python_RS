@@ -479,12 +479,10 @@ def build_worldentity_packets(session):
 
     removals = set(tracker.pending_removals)
     highres = []
-    for idx in list(tracker.order):
+    poses = {}
+    for idx in tracker.order:
         if idx in removals:
             highres.append({"op": 0})
-            tracker.order.remove(idx)
-            tracker.last.pop(idx, None)
-            tracker.rebuilt.discard(idx)
             continue
         if idx == tracker.own_index:
             boat = session.sailing_boat   # non-None: checked above
@@ -493,9 +491,7 @@ def build_worldentity_packets(session):
             if rec is None:
                 # Died between selection and encode — defensive del.
                 highres.append({"op": 0})
-                tracker.order.remove(idx)
-                tracker.last.pop(idx, None)
-                tracker.rebuilt.discard(idx)
+                removals.add(idx)
                 continue
             boat = rec.state
         fx, fz, lvl, ang = tracker.last[idx]
@@ -507,8 +503,7 @@ def build_worldentity_packets(session):
         else:
             highres.append({"op": 2, "dx": dx, "dy": 0, "dz": dz,
                             "dangle": da})
-            tracker.last[idx] = (boat.fine_x, boat.fine_z, lvl,
-                                 boat.angle)
+            poses[idx] = (boat.fine_x, boat.fine_z, lvl, boat.angle)
 
     adds = []
     for idx in tracker.pending_adds:
@@ -529,13 +524,11 @@ def build_worldentity_packets(session):
             "level": 0,      # fine height, vestigial — never the plane
             "angle": st.angle,
         })
-        tracker.order.append(idx)
-        tracker.last[idx] = (st.fine_x, st.fine_z, st.level, st.angle)
-        tracker.rebuilt.add(idx)
-    tracker.pending_adds.clear()
-    tracker.pending_removals.clear()
+        poses[idx] = (st.fine_x, st.fine_z, st.level, st.angle)
 
     if not highres and not adds:
+        tracker.pending_adds.clear()
+        tracker.pending_removals.clear()
         return []
 
     # Build-zone args only affect ADD blocks — pass the live build
@@ -544,6 +537,19 @@ def build_worldentity_packets(session):
     bcz = session.build_center_z
     payload = encode_worldentity_info(highres, adds, (bcx >> 3) - 6,
                                       (bcz >> 3) - 6)
+
+    # Commit only after encoding so a retry uses the same slots and position deltas.
+    if removals:
+        tracker.order[:] = [idx for idx in tracker.order if idx not in removals]
+        for idx in removals:
+            tracker.last.pop(idx, None)
+        tracker.rebuilt.difference_update(removals)
+    for entry in adds:
+        tracker.order.append(entry["index"])
+        tracker.rebuilt.add(entry["index"])
+    tracker.last.update(poses)
+    tracker.pending_adds.clear()
+    tracker.pending_removals.clear()
     return [(ServerProt.WORLDENTITY_INFO_V7, payload, "WORLDENTITY_INFO")]
 
 
