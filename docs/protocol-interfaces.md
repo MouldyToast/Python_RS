@@ -29,4 +29,4 @@ restoration and native relay through the JS decoder. A seeded comparison
 (Random 243, 10,000 cases per encoder) matched all previous payloads.
 Discovery ran 227 tests with the same 13 CacheScenes.cache_metadata errors
 and nine cache-dependent skips as before. No live captures or DAT2 available.
-Next up is interface input, starting with IF_BUTTON and IF_BUTTONX.
+Interface input is covered in [protocol-input.md](protocol-input.md).

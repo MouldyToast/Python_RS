@@ -48,7 +48,7 @@ NPC clicks follow the frame interaction pass through `SceneRaycaster.collectNpcH
 `addNpcMenuEntries`, and `MenuAction`. Cache 2777 supplies names, action slots,
 combat levels, and conditional options. Ordinary actions use the NPC's observer
 slot in revision-243 `OPNPC1_V2` through `OPNPC5_V2`. Examine resolves the
-observer's current NPC type and sends `OPNPC6`. The browser consumes the
+observer's current NPC type and sends `EXAMINE_NPC`. The browser consumes the
 `NPC_INFO` visibility mask, and a pinned menu checks the actor's spawn before
 dispatching. In Chromium with cache 2777, right-click Examine on Lumbridge Man
 3107 returned its examine text. Left-click Attack on Man 3108 entered combat

@@ -48,7 +48,7 @@ def examine_obj(obj_id, x, z):
     payload.p2_alt3(x)
     payload.p2_alt3(z)
     payload.p2_alt1(obj_id)
-    return ClientProt.OPOBJ6, payload.to_bytes()
+    return ClientProt.EXAMINE_OBJ_V2, payload.to_bytes()
 
 
 def opobjt(uid, slot, item_id, obj_id, x, z, *, ctrl=False):
@@ -60,7 +60,7 @@ def opobjt(uid, slot, item_id, obj_id, x, z, *, ctrl=False):
     payload.p2(slot)
     payload.p4(uid)
     payload.p2_alt3(obj_id)
-    return ClientProt.OPOBJT, payload.to_bytes()
+    return ClientProt.OPOBJT_V2, payload.to_bytes()
 
 
 def opplayer(op, index, *, ctrl=False):
@@ -77,7 +77,7 @@ def opplayert(uid, slot, item_id, index, *, ctrl=False):
     payload.p2_alt1(index)
     payload.p2_alt3(item_id)
     payload.p1_alt3(int(ctrl))
-    return ClientProt.OPPLAYERT, payload.to_bytes()
+    return ClientProt.OPPLAYERT_V2, payload.to_bytes()
 
 
 def opnpc(op, index, *, ctrl=False):
@@ -116,7 +116,7 @@ def opnpc(op, index, *, ctrl=False):
 def examine_npc(type_id):
     payload = JagBuf()
     payload.p2_alt3(type_id)
-    return ClientProt.OPNPC6, payload.to_bytes()
+    return ClientProt.EXAMINE_NPC, payload.to_bytes()
 
 
 def opnpct(uid, slot, item_id, index, *, ctrl=False):
@@ -126,7 +126,7 @@ def opnpct(uid, slot, item_id, index, *, ctrl=False):
     payload.p1_alt3(int(ctrl))
     payload.p4(uid)
     payload.p2(item_id)
-    return ClientProt.OPNPCT, payload.to_bytes()
+    return ClientProt.OPNPCT_V2, payload.to_bytes()
 
 
 def oploc(op, loc_id, x, z, *, ctrl=False):
@@ -176,7 +176,7 @@ def oploc(op, loc_id, x, z, *, ctrl=False):
 def examine_loc(loc_id):
     payload = JagBuf()
     payload.p3_alt2(loc_id)
-    return ClientProt.OPLOC6_V2, payload.to_bytes()
+    return ClientProt.EXAMINE_LOC_V2, payload.to_bytes()
 
 
 def oploct(uid, slot, item_id, loc_id, x, z, *, ctrl=False):
@@ -188,7 +188,7 @@ def oploct(uid, slot, item_id, loc_id, x, z, *, ctrl=False):
     payload.p2_alt3(slot)
     payload.p2_alt1(x)
     payload.p3_alt2(loc_id)
-    return ClientProt.OPLOCT_V2, payload.to_bytes()
+    return ClientProt.OPLOCT_V3, payload.to_bytes()
 
 
 def close_modal():

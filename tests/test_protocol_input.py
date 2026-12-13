@@ -174,3 +174,30 @@ sendWidgetAction(socket, 149 << 16, 6, 1, 1323, 4);
         self.assertEqual([call.args[0] for call in self.bus.publish.call_args_list],
                          ["if_drag", "if_subop"])
         self.assertEqual(self.bus.publish.call_args.kwargs["subop"], 4)
+
+    def test_reference_target_and_examine_names(self):
+        from net.protocol import interaction_binding
+        for opcode, name, size in [
+            (37, "EXAMINE_NPC", 2), (83, "OPNPCT_V2", 11),
+            (41, "EXAMINE_LOC", 2), (34, "EXAMINE_LOC_V2", 3),
+            (109, "OPLOCT_V2", 15), (108, "OPLOCT_V3", 16),
+            (55, "EXAMINE_OBJ_V2", 6), (29, "OPOBJT_V2", 15), (23, "OPPLAYERT_V2", 11),
+        ]:
+            self.assertEqual(getattr(ClientProt, name), (opcode, size))
+            self.assertEqual(interaction_binding(opcode).name, name)
+
+    def test_item_on_loc_both_id_widths_and_stale_source(self):
+        self.world._handle_locobj = Mock()
+        for opcode, data, loc in [
+            (109, "2b05 9a0c 0c17 b412 00000095 0000 81", 0x1234),
+            (108, "970c 00009500 052b ff 8000 9a0c 017011", 70000),
+        ]:
+            self.player.invs[93][0] = (1323, 1)
+            self.send(opcode, data)
+            self.world._handle_locobj.assert_called_once_with(
+                self.player, "loc", "t", dict(component=149 << 16, sub=0, obj=1323, id=loc,
+                                              x=3226, z=3223, ctrl=True, subop=0, op="t"))
+            self.player.invs[93][0] = None
+            self.send(opcode, data)
+            self.world._handle_locobj.assert_called_once()
+            self.world._handle_locobj.reset_mock()

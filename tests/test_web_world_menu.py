@@ -28,7 +28,7 @@ class WorldMenuWireTests(IsolatedAsyncioTestCase):
         client = SimpleNamespace(_writer=Mock(drain=AsyncMock()), _outbound=Mock())
         await NativeClientR243.examine_loc(client, 70000)
         opcode, payload = client._outbound.send_raw.call_args.args
-        self.assertEqual(opcode, ClientProt.OPLOC6_V2)
+        self.assertEqual(opcode, ClientProt.EXAMINE_LOC_V2)
         self.assertEqual(payload.hex(), "017011")
         self.assertEqual(INTERACTION_PACKETS[opcode[0]][1](payload), {"type_id": 70000})
 
@@ -45,12 +45,12 @@ class WorldMenuWireTests(IsolatedAsyncioTestCase):
                                      {"index": 0x1234, "subop": 0, "ctrl": ctrl})
         await NativeClientR243.examine_npc(client, 3106)
         opcode, payload = client._outbound.send_raw.call_args.args
-        self.assertEqual(opcode, ClientProt.OPNPC6)
+        self.assertEqual(opcode, ClientProt.EXAMINE_NPC)
         self.assertEqual(payload.hex(), "a20c")
         self.assertEqual(INTERACTION_PACKETS[opcode[0]][1](payload), {"type_id": 3106})
         await NativeClientR243.opnpct(client, 149 << 16, 7, 946, 0x1234, ctrl=True)
         opcode, payload = client._outbound.send_raw.call_args.args
-        self.assertEqual(opcode, ClientProt.OPNPCT)
+        self.assertEqual(opcode, ClientProt.OPNPCT_V2)
         self.assertEqual(len(payload), opcode[1])
         self.assertEqual(INTERACTION_PACKETS[opcode[0]][1](payload),
                          {"index": 0x1234, "sub": 7, "obj": 946, "component": 149 << 16, "ctrl": True})
@@ -67,7 +67,7 @@ class WorldMenuWireTests(IsolatedAsyncioTestCase):
                              {"id": 995, "x": 3225, "z": 3224, "subop": 0, "ctrl": True})
         await NativeClientR243.examine_obj(client, 995, 3225, 3224)
         packet, payload = client._outbound.send_raw.call_args.args
-        self.assertEqual(packet, ClientProt.OPOBJ6)
+        self.assertEqual(packet, ClientProt.EXAMINE_OBJ_V2)
         self.assertEqual(INTERACTION_PACKETS[packet[0]][1](payload),
                          {"type_id": 995, "x": 3225, "z": 3224})
         for op, encoded in enumerate(("01a301", "7fa301", "a30181", "01a3ff",

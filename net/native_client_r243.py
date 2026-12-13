@@ -216,9 +216,6 @@ class NativeClientR243:
         self._writer.write(self._outbound.send_raw(packet, payload))
         await self._writer.drain()
 
-    # Existing native harnesses still call this revision-specific name.
-    oploct_v2 = oploct
-
     async def close_modal(self):
         packet, payload = client_encoders.close_modal()
         self._writer.write(self._outbound.send_raw(packet, payload))

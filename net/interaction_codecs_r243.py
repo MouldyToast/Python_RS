@@ -117,17 +117,17 @@ def decode_oploc5_v3(payload):
     }
 
 
-def decode_oploc6_v1(payload):
+def decode_examine_loc(payload):
     buf = JagBuf(payload)
     return {"type_id": buf.g2_alt1()}
 
 
-def decode_oploc6_v2(payload):
+def decode_examine_loc_v2(payload):
     buf = JagBuf(payload)
     return {"type_id": buf.g3_alt2()}
 
 
-def decode_oploct_v1(payload):
+def decode_oploct_v2(payload):
     buf = JagBuf(payload)
     return {
         "obj": buf.g2_alt1(),
@@ -140,7 +140,7 @@ def decode_oploct_v1(payload):
     }
 
 
-def decode_oploct_v2(payload):
+def decode_oploct_v3(payload):
     buf = JagBuf(payload)
     return {
         "z": buf.g2_alt1(),
@@ -198,12 +198,12 @@ def decode_opnpc5_v2(payload):
     }
 
 
-def decode_opnpc6(payload):
+def decode_examine_npc(payload):
     buf = JagBuf(payload)
     return {"type_id": buf.g2_alt3()}
 
 
-def decode_opnpct(payload):
+def decode_opnpct_v2(payload):
     buf = JagBuf(payload)
     return {
         "index": buf.g2_alt1(),
@@ -269,7 +269,7 @@ def decode_opobj5_v2(payload):
     }
 
 
-def decode_opobj6(payload):
+def decode_examine_obj_v2(payload):
     buf = JagBuf(payload)
     return {
         "x": buf.g2_alt3(),
@@ -278,7 +278,7 @@ def decode_opobj6(payload):
     }
 
 
-def decode_opobjt(payload):
+def decode_opobjt_v2(payload):
     buf = JagBuf(payload)
     return {
         "z": buf.g2_alt2(),
@@ -291,7 +291,7 @@ def decode_opobjt(payload):
     }
 
 
-def decode_opplayert(payload):
+def decode_opplayert_v2(payload):
     buf = JagBuf(payload)
     return {
         "sub": buf.g2(),
@@ -352,25 +352,25 @@ def _bindings():
     bind("OPLOC4_V3", "loc", 4, decode_oploc4_v3)
     bind("OPLOC5_V2", "loc", 5, decode_oploc5_v2)
     bind("OPLOC5_V3", "loc", 5, decode_oploc5_v3)
-    bind("OPLOC6_V1", "loc", "examine", decode_oploc6_v1)
-    bind("OPLOC6_V2", "loc", "examine", decode_oploc6_v2)
-    bind("OPLOCT_V1", "loc", "t", decode_oploct_v1)
+    bind("EXAMINE_LOC", "loc", "examine", decode_examine_loc)
+    bind("EXAMINE_LOC_V2", "loc", "examine", decode_examine_loc_v2)
     bind("OPLOCT_V2", "loc", "t", decode_oploct_v2)
+    bind("OPLOCT_V3", "loc", "t", decode_oploct_v3)
     bind("OPNPC1_V2", "npc", 1, decode_opnpc1_v2)
     bind("OPNPC2_V2", "npc", 2, decode_opnpc2_v2)
     bind("OPNPC3_V2", "npc", 3, decode_opnpc3_v2)
     bind("OPNPC4_V2", "npc", 4, decode_opnpc4_v2)
     bind("OPNPC5_V2", "npc", 5, decode_opnpc5_v2)
-    bind("OPNPC6", "npc", "examine", decode_opnpc6)
-    bind("OPNPCT", "npc", "t", decode_opnpct)
+    bind("EXAMINE_NPC", "npc", "examine", decode_examine_npc)
+    bind("OPNPCT_V2", "npc", "t", decode_opnpct_v2)
     bind("OPOBJ1_V2", "obj", 1, decode_opobj1_v2)
     bind("OPOBJ2_V2", "obj", 2, decode_opobj2_v2)
     bind("OPOBJ3_V2", "obj", 3, decode_opobj3_v2)
     bind("OPOBJ4_V2", "obj", 4, decode_opobj4_v2)
     bind("OPOBJ5_V2", "obj", 5, decode_opobj5_v2)
-    bind("OPOBJ6", "obj", "examine", decode_opobj6)
-    bind("OPOBJT", "obj", "t", decode_opobjt)
-    bind("OPPLAYERT", "player", "t", decode_opplayert)
+    bind("EXAMINE_OBJ_V2", "obj", "examine", decode_examine_obj_v2)
+    bind("OPOBJT_V2", "obj", "t", decode_opobjt_v2)
+    bind("OPPLAYERT_V2", "player", "t", decode_opplayert_v2)
     for op, fields in enumerate(OPPLAYER_FIELDS, 1):
         bind(f"OPPLAYER{op}", "player", op, player_option_decoder(fields))
     return bindings
