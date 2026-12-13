@@ -28,7 +28,7 @@ export function onLocDel(host, tile, level, shape, rotation) {
         ? "full" : locGeometryGroup(host, removedId));
 }
 
-export function onLocAnim(host, tile, level, shape, rotation, animId) {
+export function onLocAnim(host, tile, level, shape, rotation, animId, receivedAt) {
     const {x, y} = tile;
     const slot = locKey(x, y, level, shape);
     const added = host.addedLocs.get(slot);
@@ -69,7 +69,7 @@ export function onLocAnim(host, tile, level, shape, rotation, animId) {
     const duration = (sequence?.frameStep ?? -1) > 0 ? undefined : getLocAnimationDurationMs(sequence);
     const geometryGroup = locGeometryGroup(host, locId) === "loc" ? "loc" : "full";
     const override = {x, y, level, shape, rotation, seqId: animId, duration, geometryGroup,
-        locId: addedId};
+        locId: addedId, receivedAt};
     host.locAnimationOverrides.set(key, override);
     scheduleLocReload(host, x, y, override.geometryGroup);
 }

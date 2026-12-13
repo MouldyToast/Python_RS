@@ -7,6 +7,7 @@ import { LocAnimated } from "../web/render/loc/LocAnimated.js";
 import { WebGLMapSquare } from "../web/render/WebGLMapSquare.js";
 import { LOC_RELOAD_FLUSH_DELAY_MS } from "../web/render/render/constants.js";
 import { beginLocReloadBatch } from "../web/render/render/map.js";
+import { applyWorldEntityLoc } from "../web/render/render/worldEntity.js";
 import { MapManager } from "../web/game/MapManager.js";
 import { animationTrack } from "../web/scene_actor.js";
 import { getLocAnimationDurationMs, onLocAnim, onLocAnimationReady, onLocDel } from "../web/render/render/locs2.js";
@@ -119,6 +120,53 @@ test("forced sequence overrides preserve removals and only expire their own requ
     assert.equal(host.locOverrides.size, 1);
     assert.equal(getLocAnimationDurationMs({skeletalId: 9, skeletalDuration: 50}), 1120);
     clearLocUpdates(host);
+});
+
+test("raft helm tracks start from the packet clock after delayed deck uploads", t => {
+    t.mock.timers.enable({apis: ["setTimeout"]});
+    const view = {id: 5};
+    const tile = {x: 6435, y: 36};
+    const slot = "6435,36,1,10,0";
+    const host = {worldEntityLocs: new Map(), osrsClient: {
+        seqTypeLoader: {load: () => ({frameStep: 6})},
+    }};
+    const client = {worldRenderer: {applyWorldEntityLoc: applyWorldEntityLoc.bind(null, host)}};
+    const send = (animId, receivedAt) => handleInboundWorld(client, "loc_anim",
+        {tile, level: 1, shape: 10, rotation: 0, animId}, view, receivedAt);
+
+    function install(seqId) {
+        const deck = host.worldEntityLocs.get(view.id);
+        const square = Object.assign(Object.create(WebGLMapSquare.prototype), {
+            host: {createBuffer: () => ({})}, locTracks: [], locBuffers: new Map(), sceneryAnimations: [],
+            locAnimationOverrides: new Map(deck.locAnimationOverrides),
+        });
+        const frames = Array.from({length: 6}, () => [[0, 3], [3, 0]]);
+        const packed = {vertices: new Float32Array(9), frames, min: [0, 0, 0], max: [1, 1, 1],
+            durations: Array(6).fill(200), looping: true, loopStart: 0 };
+        square.installInstanceLocTracks([{packed, offset: [0, 0, 0], packetSlot: slot,
+            geometryKey: String(seqId), locsAnimated: [{seqId}]}]);
+        return square;
+    }
+
+    send(13336, 1000);
+    const first = install(13336);
+    first.updateAnimatedLocs(1640);
+    assert.equal(first.locTracks[0].started, 1000);
+    assert.equal(first.locsAnimated[0].frame, 3);
+
+    send(13336, 7060);
+    const rebuilt = install(13336);
+    rebuilt.updateAnimatedLocs(7090);
+    assert.equal(rebuilt.locTracks[0].started, 1000);
+    assert.equal(rebuilt.locsAnimated[0].frame, 0);
+    rebuilt.updateAnimatedLocs(7200);
+    assert.equal(rebuilt.locsAnimated[0].frame, 1);
+
+    send(13335, 7800);
+    const changed = install(13335);
+    changed.updateAnimatedLocs(7840);
+    assert.equal(changed.locTracks[0].started, 7800);
+    assert.equal(changed.locsAnimated[0].frame, 0);
 });
 
 test("door and tree packets queue geometry only for their own squares", t => {

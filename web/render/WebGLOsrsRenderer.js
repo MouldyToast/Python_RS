@@ -78,8 +78,8 @@ export class WebGLOsrsRenderer extends GameRenderer {
         return loadScene(this, position, signal, sceneryVars, npcEcs, clientState);
     }
 
-    applyWorldEntityLoc(entityIndex, type, payload) {
-        applyWorldEntityLoc(this, entityIndex, type, payload);
+    applyWorldEntityLoc(entityIndex, type, payload, receivedAt) {
+        applyWorldEntityLoc(this, entityIndex, type, payload, receivedAt);
     }
 
     clearWorldEntityLocs(entityIndex) {

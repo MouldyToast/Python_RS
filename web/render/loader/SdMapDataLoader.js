@@ -1442,6 +1442,8 @@ export async function instanceTerrainSquares(scene, instance, signal, textureLoa
         }
         group.push({packed, geometryKey, level: placement.level, id: entity.id, locsAnimated: [locAnimated],
             ...roof, preparedOrigin: prepared, sourceFrames: anim.sourceFrames,
+            packetSlot: placement.seqOverride === undefined ? undefined
+                : [x, z, placement.collisionLevel, placement.type, placement.rotation].join(","),
             key: [x,z,placement.level,entity.id,entity.type,entity.rotation,entity.seqId].join(","),
             offset,
             randomStart: entity.seqRandomStart});

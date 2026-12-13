@@ -150,6 +150,29 @@ player depth bias and floor projection.
 [TSPS helm animation caller](https://github.com/RSPSApp/tsps/blob/88c79235cd948192dfbebf65e34b370077ffb717/server/plugins/skills/sailing/Helm.Sailing.js#L151) ·
 [TSPS player depth](https://github.com/RSPSApp/tsps/blob/88c79235cd948192dfbebf65e34b370077ffb717/client/render/shaders/player.vert.glsl#L169)
 
+The raft helm now starts its animation from the tick message timestamp. In
+a Port Sarim Chromium trace with cache 2796, player hold sequence 13341 and
+deck helm sequence 13336 arrived together. Before the fix the deck worker
+returned 418 ms after receipt, the mesh installed at 487 ms, and the first
+paired draw showed player frame 5 and helm frame 0. After the fix the first
+paired draw was at 625 ms and showed player frame 6 and helm frame 3. Two
+hold replays kept the original start time. Across 173 paired hold draws,
+168 showed the corresponding keyframes and five showed the helm advancing
+one client cycle ahead at a shared frame boundary. TSPS starts classic loc
+stepping one cycle back, and the player steps after its frame-length counter
+is exceeded. A different loc sequence starts from its own packet timestamp.
+[TSPS helm pair and replay](https://github.com/RSPSApp/tsps/blob/572c224c462a594bd9a6221f6f68f40c52992a68/server/plugins/skills/sailing/Helm.Sailing.js#L151) ·
+[TSPS deck override replay](https://github.com/RSPSApp/tsps/blob/572c224c462a594bd9a6221f6f68f40c52992a68/client/render/render/locs2.ts#L278) ·
+[TSPS classic loc stepping](https://github.com/RSPSApp/tsps/blob/572c224c462a594bd9a6221f6f68f40c52992a68/client/render/loc/LocAnimated.ts#L157)
+
+Raft helm visual checks still open are the GPU and integer player poses at
+the same source keyframes, the native eight-unit player lift versus the
+browser's ten-unit clearance, and the front and rear-quarter depth checks
+for the left hand, sleeve and right foot. The earlier native integer probe
+matched the fixed keyframes for both hold sequences. Use player and helm
+frame pairs (0, 0), (6, 3) and (11, 5) with the same appearance, camera and
+deck transform to isolate each difference.
+
 SceneRaycaster and terrain picking undo the deck's rendered model-view
 transform. The picked loc keeps its native deck tile, plane and world
 entity ID. Menus use the deck's own loc option mask. The native
