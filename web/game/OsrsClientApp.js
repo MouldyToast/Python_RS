@@ -254,6 +254,7 @@ renderer.openWorldMenu = (entries, click) => {
 renderer.inputManager = new InputManager(canvas, osrsClient, () => connection,
     () => !session.hidden && !welcomePending && walking, renderer.closeWorldMenu,
     () => renderer.scheduleInteractionFrame?.());
+renderer.inputManager.onShiftChanged = () => osrsClient.onShiftChanged();
 renderer.inputManager.setIdleLogoutMinutes(osrsClient.deviceOptions.get(DEVICE_OPTION_AFK_MINUTES));
 osrsClient.bindFullscreen();
 

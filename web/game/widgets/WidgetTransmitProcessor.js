@@ -89,12 +89,12 @@ export class WidgetTransmitProcessor {
         }
     }
 
-    updateMouseFollowingInput(pointer, menuSignature, menu) {
+    updateMouseFollowingInput(pointer, menuSignature, menu, shiftDown) {
         const last = this.mouseFollowingInput;
         const root = this.widgetManager.root;
         if (last?.pointer === pointer && last?.menuSignature === menuSignature &&
-            last?.menu === menu && last?.root === root) return false;
-        this.mouseFollowingInput = {pointer, menuSignature, menu, root};
+            last?.menu === menu && last?.root === root && last?.shiftDown === shiftDown) return false;
+        this.mouseFollowingInput = {pointer, menuSignature, menu, root, shiftDown};
         return true;
     }
 

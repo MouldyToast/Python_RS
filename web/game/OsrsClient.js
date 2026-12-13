@@ -576,7 +576,8 @@ export class OsrsClient {
             },
             requestLogout: () => this.requestLogout?.(),
             getChatHistory: () => this.chatHistory,
-            isKeyHeld: key => key === 82 && !!this.widgetKeyControlDown,
+            isKeyHeld: key => key === 81 ? this.worldRenderer?.inputManager?.isShiftDown() :
+                key === 82 && !!this.widgetKeyControlDown,
             triggerWidgetOp: (widget, op) => this.triggerWidgetOp?.(widget, op),
             triggerWidgetResize: (widget, depth) => this.enqueueWidgetWork(() => {
                 if (widgetManager.getWidgetByUid(widget.uid) === widget) {
@@ -949,11 +950,21 @@ export class OsrsClient {
         this.runMouseFollowingTimers();
     }
 
+    onShiftChanged() {
+        const manager = this.widgetManager;
+        const inventory = manager?.getAllGroupRoots(INVENTORY_GROUP_ID)[0];
+        if (!inventory) return;
+        manager.invalidateWidgetRender(inventory);
+        this.runMouseFollowingTimers();
+        this.worldRenderer?.scheduleInteractionFrame?.();
+    }
+
     runMouseFollowingTimers() {
         const root = this.widgetManager?.root;
         if (this.mouseFollowingTimerWork || !root?.initialized || root.groupId !== RESIZABLE_GAMEFRAME_GROUP_ID) return;
         const processor = this.widgetTransmitProcessor;
-        if (!processor.updateMouseFollowingInput(this.widgetPointer, this.menuHoverSignature, this.getOpenMenu?.())) return;
+        const shiftDown = this.worldRenderer?.inputManager?.isShiftDown();
+        if (!processor.updateMouseFollowingInput(this.widgetPointer, this.menuHoverSignature, this.getOpenMenu?.(), shiftDown)) return;
         const pending = this.enqueueWidgetWork(async () => {
             if (this.widgetManager.root !== root) return;
             const widget = this.widgetManager.getWidgetByUid(MOUSEOVER_COMPONENT);
@@ -973,7 +984,9 @@ export class OsrsClient {
             }
             await processor.runMouseFollowingTimers(widget);
         }).catch(() => {}).finally(() => {
-            if (this.mouseFollowingTimerWork === pending) this.mouseFollowingTimerWork = undefined;
+            if (this.mouseFollowingTimerWork !== pending) return;
+            this.mouseFollowingTimerWork = undefined;
+            if (shiftDown !== this.worldRenderer?.inputManager?.isShiftDown()) this.runMouseFollowingTimers();
         });
         this.mouseFollowingTimerWork = pending;
     }

@@ -51,9 +51,10 @@ export class WidgetInputController {
             widget.groupId === INVENTORY_GROUP_ID && widget.itemId >= 0 && !widget.hidden);
         const contextWidget = event => inventoryItem(event) ?? findWidgetAtPoint(overlay, event,
             node => deriveMenuEntriesForWidget(manager(), node).length > 0);
-        const inventoryEntries = (widget, event) => {
-            const {selectedItem, shiftClickDrop} = client.clientState;
-            const shiftClickObjType = !selectedItem && shiftClickDrop && event.shiftKey && widget.itemId >= 0
+        const inventoryEntries = widget => {
+            const {selectedItem, selectedSpell, shiftClickDrop} = client.clientState;
+            const shiftClickObjType = !selectedItem && !selectedSpell && shiftClickDrop && input.isShiftDown() &&
+                widget.groupId === INVENTORY_GROUP_ID && widget.itemId >= 0
                 ? client.cs2Types?.objTypeLoader.load(widget.itemId) : undefined;
             return deriveMenuEntriesForWidget(manager(), widget, selectedItem, shiftClickObjType);
         };
@@ -62,7 +63,7 @@ export class WidgetInputController {
             if (!client.widgetPointer || !pointer || pointer.world) return;
             let entries = [];
             const widget = findWidgetAtPoint(overlay, pointer, node => {
-                entries = inventoryEntries(node, pointer);
+                entries = inventoryEntries(node);
                 return entries.length > 0;
             });
             if (!widget) return {};
@@ -157,7 +158,7 @@ export class WidgetInputController {
                 processWidgetPressInput(overlay, event, interaction, x, y);
                 return;
             }
-            const entries = inventoryEntries(item, event);
+            const entries = inventoryEntries(item);
             const itemId = item.itemId;
             const selection = client.clientState.selectedItem;
             interaction.pickUp(event, item, x, y, () => {
@@ -190,7 +191,7 @@ export class WidgetInputController {
             }
             const item = inventoryItem(event);
             if (item) {
-                useItem(item, inventoryEntries(item, event), ...point(event));
+                useItem(item, inventoryEntries(item), ...point(event));
                 return;
             }
             if (client.clientState.selectedItem) {
@@ -203,7 +204,7 @@ export class WidgetInputController {
             if (overlay.menu && !overlay.menu.widget) return;
             const widget = contextWidget(event);
             if (!widget) return;
-            openMenu(widget, inventoryEntries(widget, event), ...point(event));
+            openMenu(widget, inventoryEntries(widget), ...point(event));
         });
         const host = overlay.canvas.parentElement;
         host.addEventListener("pointermove", event => {

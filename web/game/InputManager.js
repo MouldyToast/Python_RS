@@ -108,6 +108,17 @@ export class InputManager {
     idleLogoutMs = 300_000;
     lastInputTimeMs = performance.now();
     idleLogoutAtMs = -1;
+    shiftDown = false;
+
+    isShiftDown() {
+        return this.shiftDown;
+    }
+
+    setShiftHeld(down) {
+        if (this.shiftDown === down) return;
+        this.shiftDown = down;
+        this.onShiftChanged?.();
+    }
 
     setIdleLogoutMinutes(minutes) {
         this.idleLogoutMs = afkLogoutMinutes(minutes) * 60_000;
@@ -137,14 +148,35 @@ export class InputManager {
         // widget and title input. Python_RS layers those surfaces inside the viewport.
         const viewport = stage.closest?.(".game-viewport") ?? stage;
         viewport.addEventListener("contextmenu", this.onContextMenu, {capture: true});
+        const keyboard = canvas.ownerDocument?.defaultView ?? viewport;
+        const shiftKey = event => event.keyCode === 16 || event.key === "Shift";
+        // Observe modifiers before chat, widget shortcuts or plugins can consume keyboard input.
+        keyboard.addEventListener("keydown", event => {
+            if (isWorldAvailable?.()) this.setShiftHeld(event.shiftKey === true || shiftKey(event));
+        }, true);
+        keyboard.addEventListener("keyup", event => {
+            if (shiftKey(event)) this.setShiftHeld(false);
+        }, true);
+        keyboard.addEventListener("blur", () => this.setShiftHeld(false));
+        viewport.addEventListener("focusout", event => {
+            if (!viewport.contains?.(event.relatedTarget)) this.setShiftHeld(false);
+        });
+        const syncPointerShift = event => {
+            if (isWorldAvailable?.() && event.pointerType !== "touch" && typeof event.shiftKey === "boolean") {
+                this.setShiftHeld(event.shiftKey);
+            }
+        };
+        for (const type of ["pointermove", "pointerover", "pointerdown", "pointerup", "wheel", "click", "contextmenu"]) {
+            stage.addEventListener(type, syncPointerShift, {capture: true});
+        }
         const setPointer = event => {
             if (!client || !isWorldAvailable?.() || event.pointerType === "touch") return;
-            const {clientX, clientY, shiftKey} = event;
+            const {clientX, clientY} = event;
             const world = event.target === canvas;
             const previous = this.pointer;
             if (previous?.clientX === clientX && previous.clientY === clientY &&
-                previous.world === world && previous.shiftKey === shiftKey) return;
-            this.pointer = {clientX, clientY, world, shiftKey};
+                previous.world === world) return;
+            this.pointer = {clientX, clientY, world};
             const viewport = client.getWidgetViewport?.();
             const [x, y] = widgetPoint(canvas, event, viewport?.cssScale);
             client.widgetPointer = {x, y};
