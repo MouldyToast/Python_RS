@@ -50,6 +50,10 @@ from engine.game.player_queue import queue_action, delay
 from engine.game.movement import telejump
 from api.instances.instance_region import get_region_manager
 from api.sailing.boarding import boat_at_dock, guest_refusal
+from api.sailing.sailing_state import (
+    BoatLocation, SailingState, boat_type_for_slot, get_sailing_state, owns_slot,
+    previous_boat_slot,
+)
 from api.sailing.boat_scene import (
     next_we_index as _next_we_index,
     alloc_boat_instance as _alloc_boat_instance,
@@ -93,7 +97,6 @@ from content.skills.sailing.sailing_defs import (
     VP_SIDEPANEL_CRUSH_DEF, VP_SIDEPANEL_MAGIC_DEF,
     VP_SIDEPANEL_HEAVY_RANGE, VP_SIDEPANEL_STD_RANGE,
     VP_SIDEPANEL_LIGHT_RANGE,
-    ANGLE_FULL,
     # Sounds / music
     MIDI_SAILING,
     MUSIC_FADE_OUT_DELAY, MUSIC_FADE_OUT_SPEED,
@@ -263,12 +266,11 @@ def _near_dock(session, dock):
 
 def _remember_dock(session, dock):
     boat = session.sailing_boat
-    slots = getattr(session, "sailing_docked_boats", None)
-    if slots is None:
-        slots = session.sailing_docked_boats = {}
-    slots[session.sailing_data_slot] = {
-        "dock": dock.name, "pose": [boat.fine_x, boat.fine_z, boat.angle],
-    }
+    pose = (boat.fine_x, boat.fine_z, boat.angle)
+    state = get_sailing_state(session)
+    state.record(session.sailing_data_slot, session.sailing_boat_type.key,
+                 BoatLocation("docked", dock.name, pose))
+    state.return_point = dock.return_coords
 
 
 def _ask_whose_boat(session, dock, server):
@@ -438,25 +440,11 @@ def _board_previous(session, info, server):
     dock = _clicked_dock(info)
     if dock is None or not _near_dock(session, dock):
         return
-    slot = session.varps.get_varbit(VB_LAST_PERSONAL_BOAT)
-    if not 1 <= slot <= 5 or not session.varps.get_varbit(boat_slot_varbit(slot, _SLOT_OWNED)):
+    slot = previous_boat_slot(session)
+    if slot is None:
         mesbox(session, "There isn't a boat here for you to board.", None)
         return
     _resolve_and_start_board(session, dock, slot, server)
-
-
-def _resolve_boat_type_for_slot(dock, data_slot, session):
-    """Determine which BoatTypeDef to use for a given data slot.
-    Reads the per-slot type varbit to pick raft vs skiff vs sloop.
-    Falls back to the dock's default boat_type_key."""
-    from content.skills.sailing.sailing_defs import (
-        BOAT_TYPES, _SLOT_TYPE,
-    )
-    slot_type = session.varps.get_varbit(
-        boat_slot_varbit(data_slot, _SLOT_TYPE))
-    TYPE_ID_TO_KEY = {0: "raft", 1: "skiff", 2: "sloop"}
-    key = TYPE_ID_TO_KEY.get(slot_type, dock.boat_type_key)
-    return BOAT_TYPES.get(key) or resolve_boat_type(dock.boat_type_key)
 
 
 def _despawn_moored_boat(session, rec):
@@ -512,12 +500,15 @@ def _resolve_and_start_board(session, dock, data_slot, server):
     def refusal(s):
         if getattr(s, "worldentity_ride", None) is not None:
             return "You're already on a boat."
-        slots = getattr(s, "sailing_docked_boats", {})
-        previous = slots.get(data_slot)
-        if previous is not None and previous["dock"] != dock.name:
-            return f"You cannot board your boat as it is currently docked at {previous['dock']}."
-        if not s.varps.get_varbit(boat_slot_varbit(data_slot, _SLOT_OWNED)):
-            if data_slot != 1 or any(s.varps.get_varbit(boat_slot_varbit(i, _SLOT_OWNED)) for i in range(1, 6)):
+        previous = get_sailing_state(s).boats.get(data_slot)
+        if previous is not None:
+            location = previous.location
+            if location.kind != "docked":
+                return "You can't choose that boat at the moment."
+            if location.dock != dock.name:
+                return f"You cannot board your boat as it is currently docked at {location.dock}."
+        if not owns_slot(s, data_slot):
+            if data_slot != 1 or any(owns_slot(s, slot) for slot in range(1, 6)):
                 return "You can't choose that boat at the moment."
         return None
 
@@ -533,7 +524,7 @@ def _resolve_and_start_board(session, dock, data_slot, server):
             mesbox(s, message, None)
             return
         s.sailing_dock = dock
-        s.sailing_boat_type = _resolve_boat_type_for_slot(dock, data_slot, s)
+        s.sailing_boat_type = boat_type_for_slot(s, data_slot, dock)
         s.sailing_data_slot = data_slot
         moored_idx = getattr(s, "sailing_moored_index", None)
         if moored_idx is not None and getattr(s, "sailing_moored_slot", None) != data_slot:
@@ -557,8 +548,10 @@ def _board_tick1(session, server):
     dest_x, dest_z, dest_level = boat_type.board_dest
 
     data_slot = getattr(session, "sailing_data_slot", 1)
-    saved = getattr(session, "sailing_docked_boats", {}).get(data_slot)
-    pose = tuple(saved["pose"]) if saved is not None and saved["dock"] == dock.name else None
+    saved = get_sailing_state(session).boats.get(data_slot)
+    pose = None
+    if saved is not None and saved.location.docked_at(dock):
+        pose = saved.location.pose
 
     # 3. Instance + world entity. Same-slot moored boat → reuse (the
     #    skiff capture's board tick has NO WE packets: the client
@@ -982,102 +975,44 @@ def _disembark_tick2(session):
 # ═══════════════════════════════════════════════════════════════════
 
 class SailingPersistence(PersistenceSegment):
-    """Save-file segment "sailing": the LOGICAL aboard state only.
-    Instance coords are never persisted — they are allocation
-    artifacts; the deck position is stored template-relative
-    (cur - region.base, 0..7 within the raft zone).
+    """Save owned boat locations and capture the live hull pose on logout."""
 
-    save() also performs the logout save-transform: the session's cur
-    coords become the root anchor — since SL5 that is the BOAT's live
-    root tile (zone-equal to the old dock anchor for a moored-at-dock
-    boat, so the proven login-aboard wire shape is unchanged there;
-    login-aboard capture: localplayercoord=(3050,3193,0), rebuild
-    dock-centered), so REBUILD_LOGIN centres the restore build area
-    wherever the boat actually is. Runs BEFORE player.to_save_dict()
-    (saving-service reorder, this sitting) and ONLY at logout/
-    soft-kill — no autosave exists — so mutating the dying session is
-    safe. A non-sailing-aware reader of the save still lands somewhere
-    real."""
     key = "sailing"
 
     def save(self, session):
         from content.skills.sailing.sailing_static_ships import leave
         leave(session, saving=True)
-        docked = getattr(session, "sailing_docked_boats", {})
         if getattr(session, "sailing_guest_boat", None) is not None:
             destination = session.sailing_return_coords
             _leave_guest(session)
             session.cur_x, session.cur_z, session.cur_level = destination
-        region = getattr(session, "sailing_region", None)
+
+        state = get_sailing_state(session)
         ride = getattr(session, "worldentity_ride", None)
-        if region is None or ride is None:
-            # v3 deferred-embark window: the player logged out in the
-            # few dock ticks before the embark fired. The restore data
-            # is still stashed and cur is still the dock anchor — pass
-            # the aboard save through unchanged so the state survives.
-            pending = getattr(session, "_sailing_restore", None)
-            if pending is not None:
-                logger.info(f"[{session.username}] sailing save: "
-                            f"aboard (deferred embark pending — "
-                            f"passthrough)")
-                return dict(pending, docked_boats=docked)
-            return {"docked_boats": docked} if docked else None
-        dock = getattr(session, "sailing_dock", None)
-        bt = getattr(session, "sailing_boat_type", None)
-        ret = tuple(getattr(session, "sailing_return_coords",
-                            dock.return_coords if dock else (3050, 3193, 0)))
-        boat = session.sailing_boat
-        data = {
-            "aboard": True,
-            "docked_boats": docked,
-            "boat_type_key": bt.key if bt else "raft",
-            "data_slot": getattr(session, "sailing_data_slot", 1),
-            "dock_name": dock.name if dock else "Port Sarim",
-            "deck_dx": session.cur_x - region.base_x,
-            "deck_dz": session.cur_z - region.base_z,
-            "deck_level": session.cur_level,
-            "return_coords": list(ret),
-            # SL5: the live root pose, restored verbatim by
-            # _login_embark_tick1. BoatState is the truth — the
-            # spawned_* varbit mirror is up to POSE_MIRROR_PERIOD-1
-            # ticks stale.
-            "boat_fine_x": boat.fine_x,
-            "boat_fine_z": boat.fine_z,
-            "boat_angle": boat.angle,
-        }
-        # SL5 save-transform: the root anchor is the boat's live
-        # root tile — after SL4 the boat can be anywhere, and the
-        # ADD prepared at restore must be born inside the login
-        # build area. ride is non-None here (checked above); its
-        # root level rides through.
-        session.cur_x = boat.fine_x >> 7
-        session.cur_z = boat.fine_z >> 7
-        session.cur_level = ride[3]
-        logger.info(f"[{session.username}] sailing save: aboard, deck "
-                    f"offset ({data['deck_dx']},{data['deck_dz']},"
-                    f"{data['deck_level']}), pose ({boat.fine_x},"
-                    f"{boat.fine_z},a={boat.angle}), root anchor -> "
-                    f"({session.cur_x},{session.cur_z})")
-        return data
+        if getattr(session, "sailing_region", None) is not None and ride is not None:
+            boat = session.sailing_boat
+            dock = session.sailing_dock
+            state.record(
+                session.sailing_data_slot, session.sailing_boat_type.key,
+                BoatLocation("at_sea", dock.name, (boat.fine_x, boat.fine_z, boat.angle)),
+            )
+            state.return_point = session.sailing_return_coords
+            # The login build area must include the hull's current world tile.
+            session.cur_x = boat.fine_x >> 7
+            session.cur_z = boat.fine_z >> 7
+            session.cur_level = ride[3]
+
+        return state.to_save()
 
     def load(self, session, data):
-        session.sailing_docked_boats = {
-            int(slot): entry for slot, entry in data.get("docked_boats", {}).items()
-        }
-        if data.get("aboard"):
-            # Restore struct refs from saved keys (pre-refactor saves
-            # without these keys fall back to raft / Port Sarim).
-            from content.skills.sailing.sailing_defs import (
-                DOCK_BY_NAME, DOCK_LIST,
-            )
-            bt_key = data.get("boat_type_key", "raft")
-            dock_name = data.get("dock_name", "Port Sarim")
-            session.sailing_boat_type = resolve_boat_type(bt_key)
-            session.sailing_data_slot = int(data.get("data_slot", 1))
-            session.sailing_dock = DOCK_BY_NAME.get(
-                dock_name, DOCK_LIST[0])
-            # Consumed by _login_restore (player_login handler).
-            session._sailing_restore = data
+        session.sailing_state = SailingState.from_save(session, data)
+
+
+def _saved_sea_boat(session):
+    boat = get_sailing_state(session).active_boat
+    if boat is not None and boat.location.kind == "at_sea":
+        return boat
+    return None
 
 
 LOGIN_EMBARK_DELAY_TICKS = 3   # client is loaded and rendering by then
@@ -1092,7 +1027,7 @@ def _login_embark_tick0(session, server):
     screen is already black and the delay was set in _login_restore.
     Re-running _fade_to_black (from_alpha=0 gradual) over the existing
     instant-black overlay would flash the dock."""
-    if getattr(session, "_sailing_restore", None) is None:
+    if _saved_sea_boat(session) is None:
         return
 
     login_fade = getattr(session, "_login_fade_active", False)
@@ -1112,50 +1047,49 @@ def _login_embark_tick0(session, server):
 
 
 def _login_embark_tick1(session, server):
-    """Deferred-embark tick 1 — mirror of _board_tick1 (keep the two
-    in sync). Intentional differences from the original: destination
-    is the SAVED deck tile (not the helm) and return_coords come from
-    the save. Cosmetics (mes / board synth) are kept for maximum
-    fidelity to the proven sequence; trim only once this flow is
-    confirmed stable."""
-    data = getattr(session, "_sailing_restore", None)
-    if data is None:
+    """Restore the saved hull pose using the normal boarding deck tile."""
+    saved = _saved_sea_boat(session)
+    if saved is None:
         return
-    session._sailing_restore = None
+
+    from content.skills.sailing.sailing_defs import DOCK_BY_NAME, MAST_TIERS
+
+    boat_type = resolve_boat_type(saved.type)
+    dock = DOCK_BY_NAME[saved.location.dock]
+    dest_x, dest_z, dest_level = boat_type.board_dest
+    pose_fx, pose_fz, pose_ang = saved.location.pose
+
+    try:
+        region = _alloc_boat_instance(boat_type)
+    except RuntimeError as error:
+        if str(error) != "Instance working area exhausted":
+            raise
+        get_sailing_state(session).record(saved.slot, saved.type, BoatLocation("docked", dock.name))
+        telejump(session, *dock.return_coords)
+        _set_varbit(session, VB_MINIMAP_STATE, 0)
+        _flush_varps(session)
+        _fade_from_black(session)
+        mes(session, "There's no room at sea right now.")
+        return
 
     mes(session, "You board your boat.")
-
-    # Struct refs restored by SailingPersistence.load
-    boat_type = session.sailing_boat_type
-    dock = session.sailing_dock
-    dest_x, dest_z, dest_level = boat_type.board_dest
-    # Mast tier — mirrors _board_tick0; shipyard will override later
-    if not hasattr(session, "sailing_mast_tier") or session.sailing_mast_tier is None:
-        from content.skills.sailing.sailing_defs import MAST_TIERS
-        session.sailing_mast_tier = MAST_TIERS[0]  # wooden
-    base_x, base_z = boat_type.subscene_base
-
-    # SL5: the saved live pose (dock defaults for pre-SL5 saves).
-    pose_fx = int(data.get("boat_fine_x", dock.boat_fine_x))
-    pose_fz = int(data.get("boat_fine_z", dock.boat_fine_z))
-    pose_ang = int(data.get("boat_angle", dock.angle)) \
-        & (ANGLE_FULL - 1)
+    session.sailing_boat_type = boat_type
+    session.sailing_dock = dock
+    session.sailing_data_slot = saved.slot
+    if getattr(session, "sailing_mast_tier", None) is None:
+        session.sailing_mast_tier = MAST_TIERS[0]
 
     world = getattr(server, "world_id", 387)
-    # Mirror of _board_tick1: the slot decides which per-slot varbit
-    # family the aboard set stamps (owned/name/hotspot_0) plus
-    # VB_BOAT_SPAWNED / prev-slot — without it a slot-2 skiff restore
-    # corrupted slot 1's bookkeeping.
-    data_slot = getattr(session, "sailing_data_slot", 1)
     _set_aboard_varbits(session, world, boat_type, dock,
-                        pose=(pose_fx, pose_fz, pose_ang),
-                        data_slot=data_slot)
+                        pose=(pose_fx, pose_fz, pose_ang), data_slot=saved.slot)
     _flush_varps(session)
 
-    region = _alloc_boat_instance(boat_type)
     session.sailing_region = region
-    session.sailing_return_coords = tuple(
-        data.get("return_coords", dock.return_coords))
+    state = get_sailing_state(session)
+    session.sailing_return_coords = state.return_point or dock.return_coords
+    # A successful restore consumes the saved at-sea placement. Keep the
+    # last mooring as the fallback until another disembark or logout.
+    state.record(saved.slot, saved.type, BoatLocation("docked", dock.name))
     session.worldentity_ride = (_next_we_index(),
                                 pose_fx >> 7,
                                 pose_fz >> 7,
@@ -1201,7 +1135,7 @@ def _login_restore(session, send, server):
     varp flush (player_login_process).  delay() locks input for the full
     sequence.  _login_embark_tick0 skips its own _fade_to_black (the
     screen is already black).  _board_tick2's _fade_from_black reveals."""
-    if getattr(session, "_sailing_restore", None) is None:
+    if _saved_sea_boat(session) is None:
         return
 
     # ── Fade masking: instant-black overlay via the login buffer ──

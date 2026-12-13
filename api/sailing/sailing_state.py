@@ -1,0 +1,122 @@
+"""Owned boat identity and saved locations, following TSPS SailingState.ts (85d18d1)."""
+
+from dataclasses import asdict, dataclass, field
+from typing import Literal
+
+from content.skills.sailing.sailing_defs import (
+    ANGLE_FULL, BOAT_TYPES, DOCK_BY_NAME, DOCK_LIST, VB_LAST_PERSONAL_BOAT,
+    _SLOT_OWNED, _SLOT_TYPE, boat_slot_varbit,
+)
+
+
+@dataclass(frozen=True)
+class BoatLocation:
+    kind: Literal["docked", "at_sea"]
+    dock: str
+    pose: tuple[int, int, int] | None = None
+
+    def docked_at(self, dock):
+        return self.kind == "docked" and self.dock == dock.name
+
+
+@dataclass(frozen=True)
+class OwnedBoat:
+    slot: int
+    type: str
+    location: BoatLocation
+
+
+@dataclass
+class SailingState:
+    boats: dict[int, OwnedBoat] = field(default_factory=dict)
+    active_boat_slot: int | None = None
+    return_point: tuple[int, int, int] | None = None
+
+    def record(self, slot, boat_type, location):
+        self.boats[slot] = OwnedBoat(slot, boat_type, location)
+        self.active_boat_slot = slot
+
+    @property
+    def active_boat(self):
+        return self.boats.get(self.active_boat_slot)
+
+    def to_save(self):
+        return asdict(self) if self.boats else None
+
+    @classmethod
+    def from_save(cls, session, data):
+        if "boats" in data:
+            boats = {}
+            for entry in data["boats"].values():
+                slot = int(entry["slot"])
+                location = entry["location"]
+                kind, dock = location["kind"], location["dock"]
+                pose = location.get("pose")
+                if (1 <= slot <= 5 and entry["type"] in BOAT_TYPES
+                        and dock in DOCK_BY_NAME and kind in ("docked", "at_sea")
+                        and (pose is not None or kind == "docked")):
+                    boats[slot] = OwnedBoat(
+                        slot, entry["type"], BoatLocation(kind, dock, _read_pose(pose)),
+                    )
+            point = data.get("return_point")
+            return cls(boats, data.get("active_boat_slot"), tuple(point) if point else None)
+
+        # Older saves kept docked poses per slot and the logout pose separately.
+        state = cls(active_boat_slot=_legacy_active_slot(session))
+        for slot, entry in data.get("docked_boats", {}).items():
+            slot = int(slot)
+            dock = DOCK_BY_NAME.get(entry["dock"])
+            if dock is not None and owns_slot(session, slot):
+                location = BoatLocation("docked", dock.name, _read_pose(entry.get("pose")))
+                state.boats[slot] = OwnedBoat(slot, _legacy_boat_type(session, slot, dock), location)
+        if data.get("aboard"):
+            slot = int(data.get("data_slot", 1))
+            dock = DOCK_BY_NAME.get(data.get("dock_name", "Port Sarim"), DOCK_LIST[0])
+            pose = _read_pose((data.get("boat_fine_x", dock.boat_fine_x),
+                               data.get("boat_fine_z", dock.boat_fine_z),
+                               data.get("boat_angle", dock.angle)))
+            state.record(slot, data.get("boat_type_key", "raft"), BoatLocation("at_sea", dock.name, pose))
+            state.return_point = tuple(data.get("return_coords", dock.return_coords))
+        return state
+
+
+def _read_pose(pose):
+    if pose is None:
+        return None
+    x, z, angle = map(int, pose)
+    return x, z, angle & (ANGLE_FULL - 1)
+
+
+def get_sailing_state(session):
+    state = getattr(session, "sailing_state", None)
+    if state is None:
+        state = session.sailing_state = SailingState()
+    return state
+
+
+def owns_slot(session, slot):
+    return slot is not None and 1 <= slot <= 5 and bool(
+        session.varps.get_varbit(boat_slot_varbit(slot, _SLOT_OWNED))
+    )
+
+
+def _legacy_active_slot(session):
+    slot = session.varps.get_varbit(VB_LAST_PERSONAL_BOAT)
+    return slot if owns_slot(session, slot) else None
+
+
+def previous_boat_slot(session):
+    slot = get_sailing_state(session).active_boat_slot
+    if slot is None:
+        return _legacy_active_slot(session)
+    return slot if owns_slot(session, slot) else None
+
+
+def _legacy_boat_type(session, slot, dock):
+    slot_type = session.varps.get_varbit(boat_slot_varbit(slot, _SLOT_TYPE))
+    return {0: "raft", 1: "skiff", 2: "sloop"}.get(slot_type, dock.boat_type_key)
+
+
+def boat_type_for_slot(session, slot, dock):
+    boat = get_sailing_state(session).boats.get(slot)
+    return BOAT_TYPES[boat.type if boat is not None else _legacy_boat_type(session, slot, dock)]

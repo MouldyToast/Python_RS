@@ -4,9 +4,10 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from api.sailing.boarding import guest_refusal
-from content.skills.sailing import sailing_gangplank as gangplank
+from api.sailing.sailing_state import BoatLocation, get_sailing_state
+from content.skills.sailing import sailing_gangplank as gangplank, sailing_shipyard as shipyard
 from content.skills.sailing.sailing_defs import (
-    DOCK_BY_NAME, RAFT_TYPE, VB_LAST_PERSONAL_BOAT, _SLOT_OWNED, boat_slot_varbit,
+    DOCK_BY_NAME, RAFT_TYPE, SKIFF_TYPE, VB_LAST_PERSONAL_BOAT, _SLOT_OWNED, boat_slot_varbit,
 )
 from content.social.social import get_social, is_visible_to
 from net.client_encoders import resume_namedialog
@@ -55,19 +56,72 @@ class SailingBoardingTests(unittest.TestCase):
         session = self.guest
         session.sailing_data_slot = 2
         session.sailing_boat = self.owner.sailing_boat
+        session.sailing_boat_type = RAFT_TYPE
         session.cur_x, session.cur_z, session.cur_level = self.dock.return_coords
         session.varps = SimpleNamespace(get_varbit={
-            VB_LAST_PERSONAL_BOAT: 2, boat_slot_varbit(2, _SLOT_OWNED): 1,
+            VB_LAST_PERSONAL_BOAT: 1, boat_slot_varbit(2, _SLOT_OWNED): 1,
         }.get)
         gangplank._remember_dock(session, self.dock)
         persistence = gangplank.SailingPersistence()
         with patch("content.skills.sailing.sailing_static_ships.leave"):
             saved = json.loads(json.dumps(persistence.save(session)))
-        restored = SimpleNamespace()
+        restored = SimpleNamespace(varps=session.varps, cur_x=session.cur_x,
+                                   cur_z=session.cur_z, cur_level=session.cur_level)
         persistence.load(restored, saved)
-        self.assertEqual(restored.sailing_docked_boats, session.sailing_docked_boats)
-        self.assertEqual(restored.sailing_docked_boats[2]["pose"][-1], 123)
+        state = get_sailing_state(restored)
+        self.assertEqual(state, get_sailing_state(session))
+        self.assertEqual(state.boats[2].location.pose[-1], 123)
         server = Mock()
         with patch.object(gangplank, "_resolve_and_start_board") as board:
-            gangplank._board_previous(session, {"id": self.dock.gangplank_loc_id}, server)
-        board.assert_called_once_with(session, self.dock, 2, server)
+            gangplank._board_previous(restored, {"id": self.dock.gangplank_loc_id}, server)
+        board.assert_called_once_with(restored, self.dock, 2, server)
+
+    def test_legacy_logout_pose_replaces_only_the_matching_slot(self):
+        session = self.guest
+        session.varps = SimpleNamespace(get_varbit={
+            VB_LAST_PERSONAL_BOAT: 2,
+            boat_slot_varbit(1, _SLOT_OWNED): 1,
+            boat_slot_varbit(2, _SLOT_OWNED): 1,
+        }.get)
+        persistence = gangplank.SailingPersistence()
+        persistence.load(session, {
+            "docked_boats": {
+                "1": {"dock": self.dock.name, "pose": [1000, 2000, 4]},
+                "2": {"dock": self.dock.name, "pose": [1001, 2001, 5]},
+            },
+            "aboard": True, "boat_type_key": "skiff", "data_slot": 2,
+            "dock_name": self.dock.name,
+            "boat_fine_x": 1200, "boat_fine_z": 2200, "boat_angle": 123,
+        })
+        state = get_sailing_state(session)
+        self.assertEqual(state.boats[1].location, BoatLocation("docked", self.dock.name, (1000, 2000, 4)))
+        self.assertEqual(gangplank._saved_sea_boat(session).type, "skiff")
+        self.assertEqual(state.boats[2].location, BoatLocation("at_sea", self.dock.name, (1200, 2200, 123)))
+
+        # Logging out again before deferred embark preserves both boats.
+        with patch("content.skills.sailing.sailing_static_ships.leave"):
+            saved = json.loads(json.dumps(persistence.save(session)))
+        restored = SimpleNamespace()
+        persistence.load(restored, saved)
+        self.assertEqual(get_sailing_state(restored), state)
+
+    def test_shipyard_refuses_a_boat_docked_elsewhere(self):
+        session = self.guest
+        session.varps = SimpleNamespace(get_varbit={boat_slot_varbit(2, _SLOT_OWNED): 1}.get)
+        other_dock = next(name for name in DOCK_BY_NAME if name != self.dock.name)
+        get_sailing_state(session).record(2, "skiff", BoatLocation("docked", other_dock))
+        with patch.object(shipyard, "mes") as message:
+            shipyard._shipyard_boat_selected(session, self.dock, 2, Mock())
+        message.assert_called_once_with(session, "You can't choose that boat at the moment.")
+        self.assertFalse(hasattr(session, "_shipyard_boat_slot"))
+
+    def test_shipyard_uses_recorded_hull_for_boat_moored_here(self):
+        session = self.guest
+        session.varps = SimpleNamespace(get_varbit={boat_slot_varbit(2, _SLOT_OWNED): 1}.get)
+        get_sailing_state(session).record(2, "skiff", BoatLocation("docked", self.dock.name))
+        with (patch("api.sailing.sailing_ui_helpers._fade_to_black"),
+              patch.object(shipyard, "_set_varbit"), patch.object(shipyard, "_flush_varps"),
+              patch.object(shipyard, "delay"), patch.object(shipyard, "queue_action") as queue):
+            shipyard._shipyard_boat_selected(session, self.dock, 2, Mock())
+        self.assertIs(session._shipyard_boat_type, SKIFF_TYPE)
+        queue.assert_called_once()
