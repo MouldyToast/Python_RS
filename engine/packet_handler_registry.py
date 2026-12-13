@@ -16,7 +16,8 @@ Features register handlers during startup:
     class SocialPlugin(PluginScript):
         def startup(self, bus, server):
             reg = server.packet_registry
-            reg.register(ClientProt.FRIENDLIST_ADD[0], handle_friendlist_add)
+            from net.protocol import register_social_handler
+            register_social_handler(reg, "FRIENDLIST_ADD", handle_friendlist_add)
 
 Handler signature: handler(session, payload, players)
   - session: the PlayerSession

@@ -13,6 +13,7 @@ Architecture (non-negotiable):
   NEVER modified for content. This file is self-contained. The controller
   patches session.spec fields directly before/after calling swap_region().
 """
+from api.player_output.output import _flush_varps, _send
 import logging
 
 from api.config import refs
@@ -1672,9 +1673,8 @@ class ToaInstanceScript(InstanceScript):
             rel_z = z - ba_z
             if not (0 <= rel_x < 104 and 0 <= rel_z < 104):
                 continue
-            player.writer.write(player.packet_writer.send_raw(
-                *map_anim(spot_id, rel_x, rel_z, height, delay),
-                context=f"MAP_ANIM({spot_id} @{x},{z})"))
+            _send(player, *map_anim(spot_id, rel_x, rel_z, height, delay),
+                  f"MAP_ANIM({spot_id} @{x},{z})")
 
     def _send_npc_spotanim_all(self, session, npc, spot_id,
                                height=0, delay=0):
@@ -2702,6 +2702,4 @@ class ToaInstanceScript(InstanceScript):
         """
         for varp_id in TOA_TRANSMIT_VARPS:
             player.varps.set_varp(varp_id, 0)
-        for prot, payload, desc in player.varps.flush_changed():
-            player.writer.write(player.packet_writer.send_raw(
-                prot, payload, context=desc))
+        _flush_varps(player)

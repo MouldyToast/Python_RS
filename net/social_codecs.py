@@ -75,3 +75,18 @@ def game_message(msg, msg_type=0, name=None):
         buf.pjstr(name)
     buf.pjstr(msg)
     return ServerProt.MESSAGE_GAME, buf.to_bytes()
+
+
+def game_message_packets(text):
+    """Keep the existing 200-character word splits within the VAR_BYTE limit."""
+    text = str(text)
+    chunks = []
+    while len(text) > 200:
+        cut = text.rfind(" ", 100, 200)     # prefer a word boundary
+        if cut == -1:
+            cut = 200
+        chunks.append(text[:cut])
+        text = text[cut:].lstrip()
+    chunks.append(text)
+    for chunk in chunks:
+        yield game_message(chunk)

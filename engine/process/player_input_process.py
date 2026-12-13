@@ -6,7 +6,7 @@ from collections import deque
 from net import input_codecs, protocol
 from net.messages import MoveGameClick, MoveMinimapClick
 from net.social_codecs import game_message
-from net.protocol_defs_r243 import ClientProt
+from net.session_output import send as send_packet
 from api.player_output.output import _flush_varps
 from engine.game.inv import INV_INVENTORY
 logger = logging.getLogger("rsprox.input")
@@ -17,9 +17,7 @@ MAX_PENDING_PACKETS = 1024
 
 def send_message_game(session, text):
     """Send a MESSAGE_GAME chatbox line (used by examine responses)."""
-    pkt = session.packet_writer.send_raw(
-        *game_message(text), context="MESSAGE_GAME")
-    session.writer.write(pkt)
+    send_packet(session, *game_message(text), "MESSAGE_GAME")
 
 
 class PlayerInputProcess:
@@ -127,21 +125,19 @@ class PlayerInputProcess:
             name, decode = interface
             self._handle_interface_input(session, name, decode(payload))
             return
-        if opcode == ClientProt.MAP_BUILD_COMPLETE[0]:
+        name = protocol.core_input_name(opcode)
+        if name == "MAP_BUILD_COMPLETE":
             logger.debug("[%s] MAP_BUILD_COMPLETE", session.username)
             # Map-load handshake for content that gates on the client
             # finishing a rebuild (POH loading screen).  Fires for
             # every rebuild; subscribers filter on their own state.
             self.bus.publish_unbound("map_build_complete",
                                      session=session)
-        elif opcode in (
-            ClientProt.EVENT_MOUSE_CLICK_V2[0], ClientProt.EVENT_MOUSE_MOVE[0],
-            ClientProt.IDLE[0], ClientProt.NO_TIMEOUT[0],
-        ):
+        elif name in ("EVENT_MOUSE_CLICK_V2", "EVENT_MOUSE_MOVE", "IDLE", "NO_TIMEOUT"):
             return
-        elif opcode == ClientProt.WINDOW_STATUS[0]:
+        elif name == "WINDOW_STATUS":
             logger.debug("[%s] WINDOW_STATUS", session.username)
-        elif opcode == ClientProt.MESSAGE_PUBLIC[0]:
+        elif name == "MESSAGE_PUBLIC":
             from net.player_info import PlayerInfoState
             codec = PlayerInfoState.huffman
             if codec is None:
@@ -154,7 +150,7 @@ class PlayerInputProcess:
                 return
             if message is not None:
                 self._handle_public_chat(session, message)
-        elif opcode == ClientProt.CLIENT_CHEAT[0]:
+        elif name == "CLIENT_CHEAT":
             message = input_codecs.decode_client_cheat(payload)
             if message is not None and not message.autocomplete:
                 self._handle_client_cheat(session, message)

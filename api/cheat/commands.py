@@ -759,31 +759,18 @@ def cmd_playsound(session, server, args):
     _msg(session, f"SYNTH_SOUND({synth_id}) loops={loops} delay={delay}")
 
 
-@command("rawsound", usage="<14 hex chars>",
-         help="Send a literal seven-byte revision 243 SOUND_AREA payload.")
+@command("rawsound", usage="<hex>", help="Send a literal SOUND_AREA payload.")
 def cmd_rawsound(session, server, args):
-    """Send seven literal revision 243 SOUND_AREA payload bytes.
-
-    Field order is id (p2Alt2), size (p1Alt1), loops (p1Alt1),
-    radius (p1Alt3), local coordinate (p1), and delay (p1).
-    The server supplies the enclosure header and nested index.
-    """
+    """Wrap a diagnostic sound fixture in the current zone."""
     if not args:
-        raise CommandError("Usage: ::rawsound <14 hex chars>")
+        raise CommandError("Usage: ::rawsound <hex>")
     from engine.game import loc_world as lw
-    from net.zone_codecs import enclosed_sound
-    hexstr = args[0].replace(" ", "").lower()
+    from net.zone_codecs import diagnostic_sound, enclosed_sound
     try:
-        payload = bytes.fromhex(hexstr)
-    except ValueError:
-        raise CommandError(f"Not hex: {args[0]}")
-    if len(payload) != 7:
-        raise CommandError(
-            f"SOUND_AREA needs exactly 7 payload bytes, got {len(payload)}.")
-
+        payload, windows = diagnostic_sound(args[0])
+    except ValueError as exc:
+        raise CommandError(str(exc)) from exc
     x, z, level = session.cur_x, session.cur_z, session.cur_level
-    # Log the raw bytes and adjacent 16-bit values for diagnostic comparison.
-    windows = [(payload[i] << 8) | payload[i + 1] for i in range(6)]
     logger.info(f"[{session.username}] ::rawsound {payload.hex()} at "
                 f"({x},{z}) level={level} 2-byte windows={windows}")
     _msg(session, f"SOUND_AREA raw={payload.hex()} at ({x},{z})")

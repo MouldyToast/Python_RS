@@ -7,10 +7,9 @@ from pathlib import Path
 from unittest import TestCase, skipUnless
 from unittest.mock import patch
 
-from api.player_output.interfaces import (
-    build_if_close_sub, build_if_open_sub, build_if_open_top, build_if_set_events_v2,
-)
-from api.player_output.output import _build_update_stat, _send_inv, _send_inv_partial
+from net import interface_output, interface_codecs
+from net.player_codecs import update_stat
+from api.player_output.output import _send_inv, _send_inv_partial
 from api.stats.stats import xp_for_level
 from net.packet_framing import JagBuf
 
@@ -163,25 +162,25 @@ class CombatOptionsTests(TestCase):
                         closed: !widget(3) && !manager.interfaceParents.has((161 << 16) | 76),
                     };
                 }""", {
-                    "root": packet("if_open_top", build_if_open_top(161)),
-                    "mount": packet("if_open_sub", build_if_open_sub(593, 161, 76)),
-                    "close": packet("if_close_sub", build_if_close_sub(161, 76)),
+                    "root": packet("if_open_top", interface_output.open_top(161)[1]),
+                    "mount": packet("if_open_sub", interface_codecs.open_sub(593, 161, 76, 1)),
+                    "close": packet("if_close_sub", interface_output.close_sub(161, 76)[1]),
                     "scimitar": scimitar,
                     "shortbow": shortbow,
                     "swordCategory": varp(843, 9),
                     "bowCategory": varp(843, 3),
                     "retaliateOff": varp(172, 1),
-                    "stat": packet("update_stat", _build_update_stat(0, 15, 1154, 3)),
-                    "hitpoints": packet("update_stat", _build_update_stat(3, 10, xp_for_level(10))),
-                    "magic": packet("update_stat", _build_update_stat(6, 67, xp_for_level(60))),
+                    "stat": packet("update_stat", update_stat(0, 15, 1154, 3)[1]),
+                    "hitpoints": packet("update_stat", update_stat(3, 10, xp_for_level(10))[1]),
+                    "magic": packet("update_stat", update_stat(6, 67, xp_for_level(60))[1]),
                     "dagger": dagger,
                     "specialEnergy": varp(300, 650),
                     "specialArmed": varp(301, 1),
                     "staff": staff,
                     "staffCategory": varp(843, 18),
                     "selector": varp(664, -1),
-                    "picker": packet("if_open_sub", build_if_open_sub(201, 161, 76)),
-                    "spellFlags": packet("if_set_events_v2", build_if_set_events_v2(201, 1, 0, 58, 2, 1)),
+                    "picker": packet("if_open_sub", interface_codecs.open_sub(201, 161, 76, 1)),
+                    "spellFlags": packet("if_set_events_v2", interface_codecs.set_events(201, 1, 0, 58, 0x100000002)),
                     "selectedSpell": varp(108, 3),
                     "defensive": varp(439, 256),
                     "clearSpell": varp(108, 0),

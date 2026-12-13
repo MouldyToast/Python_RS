@@ -552,7 +552,7 @@ def _prepare_shipyard_entity(session, boat_type):
     )
     from net.rebuild import world_entity_payload
     from net.worldentity_info import make_zone_lookup
-    from net.worldentity_codecs import encode_worldentity_info
+    from net.worldentity_codecs import add_local_boat
     from net.npc_codecs import encode_npc_info_we_add
 
     region = _alloc_boat_instance(boat_type)
@@ -577,23 +577,10 @@ def _prepare_shipyard_entity(session, boat_type):
     sz_x, sz_z = boat_type.subscene_size
 
     # WE INFO ADD payload
-    bcx = session.build_center_x
-    bcz = session.build_center_z
-    bzx = (bcx >> 3) - 6
-    bzz = (bcz >> 3) - 6
-    adds = [{
-        "index": we_index,
-        "type_id": boat_type.we_type_id,
-        "size_x": sz_x,
-        "size_z": sz_z,
-        "priority": 2,
-        "fine_x": fine_x,
-        "fine_z": fine_z,
-        "level": SHIPYARD_BOAT_LEVEL,
-        "angle": SHIPYARD_BOAT_ANGLE,
-    }]
-    we_info = encode_worldentity_info(
-        [], adds, bzx, bzz)
+    we_info = add_local_boat(
+        we_index, boat_type.we_type_id, sz_x, sz_z,
+        fine_x, fine_z, SHIPYARD_BOAT_LEVEL, SHIPYARD_BOAT_ANGLE,
+        session.build_center_x, session.build_center_z)
 
     # REBUILD_WORLDENTITY payload
     we_rebuild = world_entity_payload(
@@ -2006,8 +1993,8 @@ def _exit_shipyard_tick1(session, server):
     # ── C. Delete worldentity + free instance ──
     we_idx = getattr(session, "_shipyard_we_index", None)
     if we_idx is not None:
-        from net.worldentity_codecs import encode_worldentity_info
-        we_del = encode_worldentity_info([{"op": 0}], [], 0, 0)
+        from net.worldentity_codecs import remove_shipyard_boat
+        we_del = remove_shipyard_boat()
         session.player_info_state._we_pending = (
             we_del, None, None, None, [])
 

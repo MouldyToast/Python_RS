@@ -5,8 +5,8 @@ from config import CURRENT_REVISION
 import json
 from pathlib import Path
 from playwright.sync_api import sync_playwright, expect
-from api.player_output.interfaces import build_if_open_sub, build_if_open_top
-from net.rebuild_r243 import encode_rebuild_normal_v3
+from net import interface_codecs, interface_output
+from net.rebuild import rebuild_normal
 from tools.profile_terrain_draw import cache_server, hold_client_config
 
 HOME = {"x": 3212, "z": 3204, "level": 0}
@@ -29,10 +29,10 @@ def check_sidebar(cache, chromium):
                 if payload["type"] == "login":
                     socket.send(json.dumps(dict(type="login_ok", username="Sidebar", position=HOME, walking=True)))
                     packets = [
-                        ("rebuild_normal", encode_rebuild_normal_v3(HOME["x"], HOME["z"])),
-                        ("if_open_top", build_if_open_top(161)),
-                        ("if_open_sub", build_if_open_sub(162, 161, 96)),
-                        ("if_open_sub", build_if_open_sub(163, 161, 93)),
+                        ("rebuild_normal", rebuild_normal(HOME["x"], HOME["z"])[1]),
+                        ("if_open_top", interface_output.open_top(161)[1]),
+                        ("if_open_sub", interface_codecs.open_sub(162, 161, 96, 1)),
+                        ("if_open_sub", interface_codecs.open_sub(163, 161, 93, 1)),
                     ]
                     socket.send(json.dumps(dict(type="tick", tick=1, position=HOME, serverPackets=[
                         dict(type=kind, bytes=base64.b64encode(wire).decode()) for kind, wire in packets

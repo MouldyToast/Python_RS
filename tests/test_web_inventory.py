@@ -10,9 +10,9 @@ from unittest import IsolatedAsyncioTestCase, TestCase, skipUnless
 from unittest.mock import AsyncMock, Mock, patch
 
 from api.combat.combat_weapon.combat_equipment import inventory_events_mask
-from api.player_output.interfaces import (
-    IfEvent, build_if_open_sub, build_if_open_top, build_if_set_events_from_mask, decode_if_buttond, decode_if_buttont, decode_if_subop,
-)
+from api.player_output.interfaces import IfEvent
+from net import interface_codecs, interface_output
+from net.interface_codecs import decode_if_buttond, decode_if_buttont, decode_if_subop
 from api.player_output.output import _send_inv, _send_inv_partial
 from engine.process.player_input_process import PlayerInputProcess
 from net.interaction_codecs_r243 import decode_oploct_v3
@@ -258,10 +258,9 @@ class InventoryTests(TestCase):
                     return {empty, state, sprites, sent, hiddenAfterUpdate, moves, during, after, rejected, corrected,
                         menu, selected, targetingMenu, cancelled, consumed, invalidated, shifted, shiftDisabled, indexed, stamina};
                 }""", {
-                    "root": packet("if_open_top", build_if_open_top(161)),
-                    "inventory": packet("if_open_sub", build_if_open_sub(149, 161, 79)),
-                    "flags": packet("if_set_events_v2", build_if_set_events_from_mask(
-                        149, 0, start=0, end=27, mask=inventory_events_mask(IfEvent))),
+                    "root": packet("if_open_top", interface_output.open_top(161)[1]),
+                    "inventory": packet("if_open_sub", interface_codecs.open_sub(149, 161, 79, 1)),
+                    "flags": packet("if_set_events_v2", interface_codecs.set_events(149, 0, start=0, end=27, mask=inventory_events_mask(IfEvent))),
                     "shiftOn": packet("varp_large", enabled.to_bytes()),
                     "shiftOff": packet("varp_large", disabled.to_bytes()),
                     "full": full,

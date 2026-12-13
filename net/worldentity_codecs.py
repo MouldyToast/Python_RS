@@ -102,3 +102,16 @@ def tracked_world_views(payload, previous):
     if pos != len(payload):
         raise ValueError("Truncated WORLDENTITY_INFO")
     return retained
+
+
+def add_local_boat(index, type_id, size_x, size_z, fine_x, fine_z, level, angle,
+                   center_x, center_z):
+    """Rider and shipyard ADDs share priority and build-zone offsets."""
+    entry = dict(index=index, type_id=type_id, size_x=size_x, size_z=size_z,
+                 priority=2, fine_x=fine_x, fine_z=fine_z, level=level, angle=angle)
+    return encode_worldentity_info([], [entry], (center_x >> 3) - 6, (center_z >> 3) - 6)
+
+
+def remove_shipyard_boat():
+    """Explicit removal of the single display slot."""
+    return encode_worldentity_info([{"op": 0}], [], 0, 0)

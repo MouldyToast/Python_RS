@@ -1,4 +1,5 @@
 """Rebuild the player build area during post-tick protocol preparation."""
+from net.session_output import send as send_packet
 import logging
 
 from net.rebuild import rebuild_normal, rebuild_region
@@ -44,8 +45,7 @@ class PlayerBuildAreaProcessor:
             else:
                 rebuild = rebuild_normal(session.cur_x, session.cur_z)
                 context = "REBUILD_REGION"
-            packet = session.packet_writer.send_raw(*rebuild, context=context)
-            session.writer.write(packet)
+            send_packet(session, *rebuild, context)
             session.build_center_x = session.cur_x
             session.build_center_z = session.cur_z
             # The client rebuild wiped all zone modifications — clear

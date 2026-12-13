@@ -173,7 +173,8 @@ class WelcomeLoginTests(unittest.TestCase):
         self.assertEqual(await page.evaluate("() => window.testWidgetRoot()"), -1)
 
     async def verify_side_frame(self, page, session):
-        from api.player_output.interfaces import IF_MODAL, build_if_close_sub, build_if_open_sub
+        from api.player_output.interfaces import IF_MODAL
+        from net import interface_output, interface_codecs
         from api.player_output.ui_api import _send_now
         from net.protocol_defs_r243 import ServerProt
 
@@ -237,10 +238,10 @@ class WelcomeLoginTests(unittest.TestCase):
         await assert_selected(3)
 
         def mount(group, child, mode=1):
-            _send_now(session, ServerProt.IF_OPENSUB, build_if_open_sub(group, 161, child, mode), "side frame test")
+            _send_now(session, ServerProt.IF_OPENSUB, interface_codecs.open_sub(group, 161, child, mode), "side frame test")
 
         def unmount(child):
-            _send_now(session, ServerProt.IF_CLOSESUB, build_if_close_sub(161, child), "side frame test")
+            _send_now(session, ServerProt.IF_CLOSESUB, interface_output.close_sub(161, child)[1], "side frame test")
 
         session.varps.set_varbit(4681, 1)  # Esc closes current interface.
         for packet_type, payload, description in session.varps.flush_changed():

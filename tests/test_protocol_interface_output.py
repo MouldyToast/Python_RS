@@ -1,7 +1,6 @@
 """Independent revision 243 vectors from RsProt e780c51 and rsprox ff7f31d0."""
 import unittest
 
-from api.player_output import interfaces
 from net import interface_output as ui
 from net.protocol import encode_if_open_sub, encode_if_set_events
 
@@ -39,7 +38,6 @@ class InterfaceOutput(unittest.TestCase):
                 expected = bytes.fromhex(vector)
                 size = -2 if opcode in (100, 115) else len(expected)
                 self.assertEqual(encoder(*args), ((opcode, size), expected))
-                self.assertEqual(getattr(interfaces, "build_if_" + encoder.__name__)(*args), expected)
         self.assertEqual(encode_if_open_sub(0x1122, *component, 1),
                          ((1, 7), bytes.fromhex("1122 12345678 7f")))
         self.assertEqual(encode_if_set_events(*component, -1, 2, 0x8000000001020304),

@@ -1,18 +1,6 @@
-"""
-output.py - server->client output wire helpers.
-
-[OR: api/player/output/*.kt] Created at S5 with the UPDATE_INV_FULL
-encoder (UpdateInventory.kt slice) and the shared 3-line _send. S3
-lands the rest: combat_core's send helpers (chunk A, verbatim) and
-game_server's _build_* wire builders (G2, verbatim). combat_core's
-duplicate _send was byte-identical and is retired into this one;
-batch 1 (move #3) retired the commands.py and loc_world copies too.
-"""
+"""Player output helpers for gameplay and observer broadcasts."""
 
 __all__ = [
-    "_build_message_game",
-    "_build_runclientscript",
-    "_build_update_stat",
     "clear_map_flag",
     "_flush_varps",
     "_msg",
@@ -31,20 +19,15 @@ __all__ = [
 ]
 
 import logging
+from net.session_output import send as _send
 
-from net.script_codecs import run_client_script
 from net import player_codecs as player_packets
 from net import effect_codecs as effects
-from net.social_codecs import game_message
+from net.social_codecs import game_message_packets
 from net.protocol import encode_inv_full, encode_inv_partial, encode_inv_stop
 from engine.game.proj_types import ProjAnim
 
 logger = logging.getLogger("rsprox.output")
-
-
-def _send(session, prot, payload, ctx):
-    pkt = session.packet_writer.send_raw(prot, payload, context=ctx)
-    session.writer.write(pkt)
 
 
 def clear_map_flag(session):
@@ -73,27 +56,9 @@ def _send_inv_stop(session, inv_id):
 # ===========================================================================
 
 def _msg(session, text):
-    """Send a chatbox line, split into multiple MESSAGE_GAME packets if
-    long. MESSAGE_GAME is VAR_BYTE (1-byte length prefix, max 255B
-    payload) - a longer payload wraps the prefix and permanently
-    desyncs the client's packet stream. Payload overhead is ~3 bytes
-    (type smart + hasName + null terminator), so chunks of 200 chars
-    leave comfortable headroom.
-
-    Canonical chunking body, moved here from api/cheat/commands.py
-    (batch 1, move #2) - commands.py re-exports it for its five
-    importers."""
-    text = str(text)
-    chunks = []
-    while len(text) > 200:
-        cut = text.rfind(" ", 100, 200)     # prefer a word boundary
-        if cut == -1:
-            cut = 200
-        chunks.append(text[:cut])
-        text = text[cut:].lstrip()
-    chunks.append(text)
-    for chunk in chunks:
-        _send(session, *game_message(chunk), "MESSAGE_GAME")
+    """Send a chatbox line, preserving packet order for long text."""
+    for packet in game_message_packets(text):
+        _send(session, *packet, "MESSAGE_GAME")
 
 
 def _synth_sound(session, synth_id, loops=1, delay=0):
@@ -239,20 +204,3 @@ def _play_npc_anim(st, npc, seq_id, prio, delay=0):
         npc.anim_priority = prio
         npc.anim_id = seq_id
         npc.anim_delay = delay
-
-
-# ===========================================================================
-# Wire builders moved verbatim from game_server.py (S3 rider G2)
-# ===========================================================================
-
-
-def _build_update_stat(stat_id, current_level, xp, invisible_boost=0):
-    return player_packets.update_stat(stat_id, current_level, xp, invisible_boost)[1]
-
-
-def _build_runclientscript(script_id, *args):
-    return run_client_script(script_id, *args)[1]
-
-
-def _build_message_game(msg, msg_type=0, name=None):
-    return game_message(msg, msg_type, name)[1]

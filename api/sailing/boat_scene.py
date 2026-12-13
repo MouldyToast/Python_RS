@@ -358,7 +358,7 @@ def prepare_worldentity_embark(session, region, boat_type, dock,
     """
     from net.rebuild import world_entity_payload
     from net.worldentity_info import make_zone_lookup
-    from net.worldentity_codecs import encode_worldentity_info
+    from net.worldentity_codecs import add_local_boat
     from net.npc_codecs import encode_npc_info_we_add
     we_index = session.worldentity_ride[0]
     if pose is None:
@@ -366,23 +366,10 @@ def prepare_worldentity_embark(session, region, boat_type, dock,
     pose_fx, pose_fz, pose_ang = pose
     sz_x, sz_z = boat_type.subscene_size
     # WorldEntityInfo ADD payload
-    bcx = session.build_center_x
-    bcz = session.build_center_z
-    bzx = (bcx >> 3) - 6
-    bzz = (bcz >> 3) - 6
-    adds = [{
-        "index": we_index,
-        "type_id": boat_type.we_type_id,
-        "size_x": sz_x,
-        "size_z": sz_z,
-        "priority": 2,
-        "fine_x": pose_fx,
-        "fine_z": pose_fz,
-        "level": dock.level,
-        "angle": pose_ang,
-    }]
-    we_info = encode_worldentity_info(
-        [], adds, bzx, bzz)
+    we_info = add_local_boat(
+        we_index, boat_type.we_type_id, sz_x, sz_z,
+        pose_fx, pose_fz, dock.level, pose_ang,
+        session.build_center_x, session.build_center_z)
 
     # REBUILD_WORLDENTITY payload (template zone into instance)
     we_rebuild = world_entity_payload(

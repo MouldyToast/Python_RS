@@ -137,3 +137,16 @@ def obj_del(obj_id, count, x, z, level):
     buf.p4_alt1((level << 28) | (x << 14) | z)
     buf.p4_alt3(count)
     return ServerProt.OBJ_DEL_SPECIFIC, buf.to_bytes()
+
+
+def diagnostic_sound(value):
+    """Validate the raw SOUND_AREA fixture and expose adjacent words for logging."""
+    try:
+        payload = bytes.fromhex(value.replace(" ", ""))
+    except ValueError as exc:
+        raise ValueError(f"Not hex: {value}") from exc
+    size = ServerProt.SOUND_AREA[1]
+    if len(payload) != size:
+        raise ValueError(f"SOUND_AREA needs exactly {size} payload bytes, got {len(payload)}.")
+    windows = [int.from_bytes(payload[i:i + 2], "big") for i in range(size - 1)]
+    return payload, windows

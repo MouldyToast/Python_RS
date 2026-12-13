@@ -17,6 +17,7 @@ Runs four player phases after world post-tick:
                                    delta computation
 
 """
+from net.session_output import send as send_packet
 import logging
 
 from engine.process.player_build_area_processor import root_position
@@ -108,8 +109,7 @@ class PlayerPostTickProcess:
                 if not session.logged_in:
                     continue
                 self.zone_processor.process(session)
-                session.writer.write(session.packet_writer.send_raw(
-                    *server_tick_end(), context=f"LOOP_TICK#{tick}:TICK_END"))
+                send_packet(session, *server_tick_end(), f"LOOP_TICK#{tick}:TICK_END")
                 transport = session.writer.transport
                 if transport.get_write_buffer_size() > MAX_PENDING_OUTPUT_BYTES:
                     self.logout_process.queue_logout(session, reason="output_buffer_full")

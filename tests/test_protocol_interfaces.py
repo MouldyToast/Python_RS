@@ -7,9 +7,8 @@ import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
 from api.player_output import ui_api
-from api.player_output.interfaces import (
-    InterfaceState, build_if_open_sub, build_if_set_events_from_mask, build_if_set_events_v2,
-)
+from api.player_output.interfaces import InterfaceState
+from net import interface_codecs
 from content.interfaces import welcome_screen
 from engine.process.player_login_process import send_login_packets
 from net.browser_server import relay_ticks
@@ -33,11 +32,9 @@ class InterfacePackets(unittest.IsolatedAsyncioTestCase):
                                        packet_writer=SimpleNamespace(send_raw=record, byte_offset=0))
 
     def test_payload_helpers(self):
-        self.assertEqual(build_if_open_sub(0x12ab, 0x2345, 0x189), OPEN)
-        self.assertEqual(build_if_set_events_v2(0x2345, 0x189, 0x183, 0x456,
-                                                0x12345678, 0x89abcdef), FLAGS)
-        self.assertEqual(build_if_set_events_from_mask(0x2345, 0x189, 0x183, 0x456, MASK), FLAGS)
-        self.assertEqual(build_if_set_events_from_mask(0xffff, -1, -1, -1, -1),
+        self.assertEqual(interface_codecs.open_sub(0x12ab, 0x2345, 0x189, 1), OPEN)
+        self.assertEqual(interface_codecs.set_events(0x2345, 0x189, 0x183, 0x456, MASK), FLAGS)
+        self.assertEqual(interface_codecs.set_events(0xffff, -1, -1, -1, -1),
                          bytes.fromhex("ffffffff ff7f ffffffff ffff ffffffff"))
 
     async def test_immediate_send_and_browser(self):

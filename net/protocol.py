@@ -1,12 +1,17 @@
-"""Active protocol bindings for incoming movement and outbound messages."""
+"""Active protocol bindings for game streams, incoming dispatch and outbound messages."""
 from net import input_codecs, interface_codecs, social_codecs
 from net.interaction_codecs_r243 import INTERACTIONS
 from net.messages import MoveGameClick, MoveMinimapClick
-from net.packet_framing import JagBuf
+from net.packet_framing import JagBuf, PacketReader, PacketWriter
 from net.protocol_defs_r243 import ClientProt, ServerProt
 from net.state_codecs import (
     encode_inv_full, encode_inv_partial, encode_inv_stop, encode_varp, encode_varp_reset,
 )
+
+
+def game_streams(decode_cipher, encode_cipher):
+    """Attach the active catalogue once the session handshake has completed."""
+    return PacketReader(decode_cipher, ClientProt), PacketWriter(encode_cipher)
 
 
 def _movement_bindings():
@@ -124,10 +129,32 @@ def register_interface_handler(registry, name, handler):
     _register_decoded(registry, name, _PLUGIN_INTERFACES[name], handler)
 
 
+def register_heading_handler(registry, handler):
+    _register_decoded(registry, "SET_HEADING", input_codecs.decode_set_heading, handler)
+
+
+def _core_inputs():
+    bindings = {}
+    for name in ("MAP_BUILD_COMPLETE", "EVENT_MOUSE_CLICK_V2", "EVENT_MOUSE_MOVE",
+                 "IDLE", "NO_TIMEOUT", "WINDOW_STATUS", "MESSAGE_PUBLIC", "CLIENT_CHEAT"):
+        opcode = getattr(ClientProt, name)[0]
+        if opcode in bindings or opcode in _MOVEMENT or opcode in _INTERFACES or opcode in INTERACTIONS:
+            raise ValueError(f"Duplicate core opcode {opcode}")
+        bindings[opcode] = name
+    return bindings
+
+
+_CORE_INPUTS = _core_inputs()
+
+
+def core_input_name(opcode):
+    return _CORE_INPUTS.get(opcode)
+
+
 def _register_decoded(registry, name, decode, handler):
     """Adapt a decoded consumer to the existing raw plugin registry."""
     opcode = getattr(ClientProt, name)[0]
-    if opcode in _MOVEMENT or opcode in _INTERFACES or opcode in INTERACTIONS:
+    if opcode in _CORE_INPUTS or opcode in _MOVEMENT or opcode in _INTERFACES or opcode in INTERACTIONS:
         raise ValueError(f"Client opcode {opcode} already handled by core")
 
     def receive(session, payload, players):

@@ -1,4 +1,5 @@
 """Per-player gameplay simulation before protocol preparation."""
+from api.player_output.output import _flush_varps
 import logging
 
 logger = logging.getLogger("rsprox.playermain")
@@ -30,10 +31,7 @@ class PlayerMainProcess:
         # --- Player timers (bus "player_tick") ---
         if self.bus.publish_unbound("player_tick", session=session,
                                     tick=tick):
-            for prot, vpayload, desc in session.varps.flush_changed():
-                pkt = session.packet_writer.send_raw(
-                    prot, vpayload, context=desc)
-                session.writer.write(pkt)
+            _flush_varps(session)
 
         self.combat_system.process_player_combat_queue(session, tick)
 

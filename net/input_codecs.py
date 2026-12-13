@@ -36,3 +36,8 @@ def decode_client_cheat(payload):
         return None
     # Existing clients may omit the final autocomplete byte.
     return ClientCheat(command.decode("latin-1"), flags[:1] == b"\x01")
+
+
+def decode_set_heading(payload):
+    """SET_HEADING carries one transformed byte. The helm checks direction range."""
+    return JagBuf(payload).g1_alt3() if len(payload) == 1 else None

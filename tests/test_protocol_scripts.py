@@ -3,7 +3,6 @@ from pathlib import Path
 import subprocess
 import unittest
 
-from api.player_output.output import _build_runclientscript
 from net.script_codecs import ScriptLong, ScriptStrings, run_client_script
 
 
@@ -13,7 +12,6 @@ class ScriptOutput(unittest.TestCase):
         args = (42, "Hi", -2, [0, -1, 64], ["A", ""], ScriptLong(-3))
         expected = bytes.fromhex("73695758cf00 fffffffffffffffd 02410000 0300018001 fffffffe 486900 0000002a")
         self.assertEqual(run_client_script(*args), ((86, -2), expected))
-        self.assertEqual(_build_runclientscript(*args), expected)
 
     def test_invalid_script_arguments(self):
         for arg in (["A", 1], [1 << 31], "a\0b", [None]):

@@ -25,6 +25,7 @@ input process in Phase 4 and this constructor argument follows it.
 GameServer keeps delegating ``allocate_player_index``/``add_player``
 shims, so the login handshake path is unchanged.
 """
+from net.session_output import send as send_packet
 from net import interface_output
 from net import script_codecs as script_packets
 import asyncio
@@ -106,7 +107,7 @@ def send_login_packets(session, bus=None, *, write=None):
     start_offset = pw.byte_offset
 
     def _send(prot, payload, ctx):
-        write_packet(pw.send_raw(prot, payload, context=ctx))
+        send_packet(session, prot, payload, ctx, write=write_packet)
 
     # --- HIGH PRIORITY (from rsmod LoginScript.sendHighPriority) ---
 
@@ -459,10 +460,7 @@ class PlayerLoginProcess:
         # Interface ID loaded from cache enums (161 = resizable)
         interface_id = self.gameframe.toplevel_id or 161
         top_packet, if_payload = interface_output.open_top(interface_id)
-        if_packet = session.packet_writer.send_raw(
-            top_packet, if_payload, context="IF_OPENTOP"
-        )
-        session.writer.write(if_packet)
+        send_packet(session, top_packet, if_payload, "IF_OPENTOP")
         await session.writer.drain()
         logger.info(
             f"Sent IF_OPENTOP interface={interface_id} payload={if_payload.hex()} "
@@ -529,8 +527,7 @@ class PlayerLoginProcess:
             _sync_run_varp(session)
             self.account_loader.apply_varps(session, loaded_save)
             for prot, payload, desc in session.varps.flush_changed():
-                session.writer.write(session.packet_writer.send_raw(
-                    prot, payload, context=desc))
+                send_packet(session, prot, payload, desc)
             await session.writer.drain()
 
             # Re-send CS2_876 now that the saved varps are live.
@@ -539,10 +536,10 @@ class PlayerLoginProcess:
             # (roofs, audio, draw distance, timestamps) from default
             # varbits.  This second send re-syncs them from the
             # restored values.  All script876 calls are idempotent.
-            session.writer.write(session.packet_writer.send_raw(
+            send_packet(session,
                 *script_packets.run_client_script(
                     876, 0, 0, session.username or "", "REGULAR"),
-                context="CS2_876_SETTINGS_RESYNC"))
+                "CS2_876_SETTINGS_RESYNC")
             await session.writer.drain()
 
             # Restored-equipment presentation (arc S-C fix): the login

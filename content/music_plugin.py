@@ -35,6 +35,7 @@ Handler kwargs convention: if_button → session=, op=, sub=;
 all handlers absorb extras with **_.
 """
 
+from api.player_output.output import _flush_varps, _send
 from net import interface_output
 import logging
 import random
@@ -86,17 +87,11 @@ class MusicSystem:
         fade_speed = 60 if session.music_track else 0
         packet = midi_song(
             track.midi_id, fade_out_speed=fade_speed, fade_in_delay=fade_speed)
-        pkt = session.packet_writer.send_raw(
-            *packet, context="MIDI_SONG_V2")
-        session.writer.write(pkt)
+        _send(session, *packet, "MIDI_SONG_V2")
         text_packet = interface_output.set_text(239, 4, track.display_name)
-        pkt2 = session.packet_writer.send_raw(
-            *text_packet, context="IF_SETTEXT(now_playing)")
-        session.writer.write(pkt2)
+        _send(session, *text_packet, "IF_SETTEXT(now_playing)")
         session.varps.set_varp(refs.varps.music_current_track, track.dbrow_id)
-        for prot, varp_payload, desc in session.varps.flush_changed():
-            vpkt = session.packet_writer.send_raw(prot, varp_payload, context=desc)
-            session.writer.write(vpkt)
+        _flush_varps(session)
         session.music_track = track
         session.music_ticks = 0
         logger.info(f"[{session.username}]   -> playing '{track.display_name}' "
@@ -107,17 +102,11 @@ class MusicSystem:
         session.music_track = None
         session.music_ticks = 0
         packet = midi_stop(fade_out_delay=0, fade_out_speed=20)
-        pkt = session.packet_writer.send_raw(
-            *packet, context="MIDI_SONG_STOP")
-        session.writer.write(pkt)
+        _send(session, *packet, "MIDI_SONG_STOP")
         text_packet = interface_output.set_text(239, 4, " ")
-        pkt2 = session.packet_writer.send_raw(
-            *text_packet, context="IF_SETTEXT(now_playing_clear)")
-        session.writer.write(pkt2)
+        _send(session, *text_packet, "IF_SETTEXT(now_playing_clear)")
         session.varps.set_varp(refs.varps.music_current_track, 0)
-        for prot, varp_payload, desc in session.varps.flush_changed():
-            vpkt = session.packet_writer.send_raw(prot, varp_payload, context=desc)
-            session.writer.write(vpkt)
+        _flush_varps(session)
 
     def _music_play_random(self, session):
         """Pick a random playable track (exclude current)."""

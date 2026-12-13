@@ -8,10 +8,10 @@ from unittest.mock import AsyncMock, patch
 
 from engine.game.movement import process_movement
 from engine.game.proj_types import PROJ_BOLT, ProjAnim
-from api.player_output.interfaces import build_if_open_top, build_if_set_events_v2, build_if_set_text
-from api.player_output.output import (
-    _broadcast_proj_anim, _build_message_game, _build_runclientscript, _send_npc_spotanim, _send_player_spotanim, _synth_sound,
-)
+from net import interface_output, interface_codecs
+from api.player_output.output import _broadcast_proj_anim, _send_npc_spotanim, _send_player_spotanim, _synth_sound
+from net.social_codecs import game_message
+from net.script_codecs import run_client_script
 from engine.game.npc_type_decoder import NpcTypeData, decode_npc
 from engine.routefinder.collision_map import CollisionFlagMap
 from net.browser_server import browser_player_position, relay_ticks
@@ -58,11 +58,11 @@ class BrowserTickTests(unittest.IsolatedAsyncioTestCase):
             (ServerProt.VARP_RESET[0], b""),
             (ServerProt.VARP_SMALL[0], small.to_bytes()),
             (ServerProt.VARP_LARGE[0], large.to_bytes()),
-            (ServerProt.IF_OPENTOP[0], build_if_open_top(378)),
-            (ServerProt.IF_SETEVENTS_V2[0], build_if_set_events_v2(378, 72, -1, 257, 0x120400, 0x80000001)),
-            (ServerProt.IF_SETTEXT[0], build_if_set_text(378, 6, "Café")),
-            (ServerProt.MESSAGE_GAME[0], _build_message_game("A café table.")),
-            (ServerProt.RUNCLIENTSCRIPT[0], _build_runclientscript(1207, -7, "é", 123, "end")),
+            (ServerProt.IF_OPENTOP[0], interface_output.open_top(378)[1]),
+            (ServerProt.IF_SETEVENTS_V2[0], interface_codecs.set_events(378, 72, -1, 257, 0x8000000100120400)),
+            (ServerProt.IF_SETTEXT[0], interface_output.set_text(378, 6, 'Café')[1]),
+            (ServerProt.MESSAGE_GAME[0], game_message('A café table.')[1]),
+            (ServerProt.RUNCLIENTSCRIPT[0], run_client_script(1207, -7, 'é', 123, 'end')[1]),
         ]
         socket = SimpleNamespace(send=AsyncMock())
         native = SimpleNamespace(receive=AsyncMock(side_effect=[
