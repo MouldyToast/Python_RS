@@ -224,6 +224,7 @@ ASSETS = {
     "/rs/config/defaults/DefaultsGroup.js": ("rs/config/defaults/DefaultsGroup.js", "text/javascript; charset=utf-8"),
     "/rs/config/defaults/GraphicsDefaults.js": ("rs/config/defaults/GraphicsDefaults.js", "text/javascript; charset=utf-8"),
     "/rs/font/BitmapFont.js": ("rs/font/BitmapFont.js", "text/javascript; charset=utf-8"),
+    "/rs/font/textTemplates.js": ("rs/font/textTemplates.js", "text/javascript; charset=utf-8"),
     "/rs/sprite/SpriteLoader.js": ("rs/sprite/SpriteLoader.js", "text/javascript; charset=utf-8"),
     "/game/login/LoginState.js": ("game/login/LoginState.js", "text/javascript; charset=utf-8"),
     "/network/serverConnection/login.js": ("network/serverConnection/login.js", "text/javascript; charset=utf-8"),

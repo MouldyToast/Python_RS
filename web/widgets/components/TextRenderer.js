@@ -1,7 +1,9 @@
 // Wrapped bitmap widget text adapted from TSPS. See web/LICENSE-cache-model-reader.
+import { resolveTextTemplates } from "../../rs/font/textTemplates.js";
 import { glyphCode } from "../../rs/util/StringUtil.js";
 
 function parseLines(text, baseColor) {
+    text = resolveTextTemplates(text);
     const values = new Map();
     let color = baseColor;
     const lines = [[]];

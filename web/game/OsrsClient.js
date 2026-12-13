@@ -641,7 +641,13 @@ export class OsrsClient {
             await manager.triggerOnResize(root);
             if (payload.groupId === RESIZABLE_GAMEFRAME_GROUP_ID) await this.runClientScript(SHIFT_CLICK_SETUP_SCRIPT, []);
             await this.widgetTransmitProcessor.triggerInitialVarTransmitForGroup(payload.groupId);
-            await prepareWidgetKeyListeners(root, this.clientScripts).catch(() => {});
+            const inputScripts = [prepareWidgetKeyListeners(root, this.clientScripts)];
+            if (root.groupId === RESIZABLE_GAMEFRAME_GROUP_ID) {
+                // toplevel_init installs the stock side-button onOp. TSPS reads it
+                // from its eager script index. Prepare the same scripts for JS5 group reads.
+                inputScripts.push(this.clientScripts.loadScriptTree([TAB_SWITCH_SCRIPT, TAB_OPEN_SCRIPT]));
+            }
+            await Promise.allSettled(inputScripts);
             if (root === manager.root) {
                 this.onWidgetRootChanged?.(payload.groupId);
                 if (payload.groupId === WELCOME_SCREEN_GROUP_ID) this.startClientTickLoop();

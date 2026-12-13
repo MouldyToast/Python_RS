@@ -5,6 +5,9 @@ import { Opcodes } from "../../rs/cs2/Opcodes.js";
 const CHAT_INPUT_SCRIPT_ID = 73;
 
 export class ClientScriptLoader {
+    // TSPS keeps a gameframe redraw and its timers resident together.
+    static CACHE_CAPACITY = 1024;
+
     constructor(scriptIndex) {
         this.scripts = new GroupCache(async id => {
             const file = (await scriptIndex.getArchive(id))?.get(0);
@@ -18,7 +21,7 @@ export class ClientScriptLoader {
                 }
             }
             return script;
-        }, 128);
+        }, ClientScriptLoader.CACHE_CAPACITY);
     }
 
     load(id) {

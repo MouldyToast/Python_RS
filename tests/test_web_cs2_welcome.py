@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 import unittest
 
-from api.player_output.interfaces import build_if_open_top, build_if_set_events_v2, build_if_set_text
+from api.player_output.interfaces import build_if_open_sub, build_if_open_top, build_if_set_events_v2, build_if_set_text
 from api.player_output.output import _build_runclientscript
 from net.packet_framing import JagBuf
 
@@ -46,8 +46,12 @@ class WelcomeScriptTests(unittest.TestCase):
                 page.goto(f"http://127.0.0.1:{port}/")
                 result = page.evaluate("""async packets => {
                     const { OsrsClient } = await import("/game/OsrsClient.js");
+                    const { WidgetActionRouter } = await import("/game/widgets/WidgetActionRouter.js");
                     const { CacheIndex } = await import("/rs/cache/CacheIndex.js");
                     const { loadClientManifest } = await import("/game/Caches.js");
+                    const { BitmapFont, decodeFontMetrics } = await import("/rs/font/BitmapFont.js");
+                    const { resolveTextTemplates } = await import("/rs/font/textTemplates.js");
+                    const { drawWrappedTextGL, measureParagraphWidth } = await import("/widgets/components/TextRenderer.js");
                     const manifest = await loadClientManifest();
                     const client = new OsrsClient();
                     await client.initCache(manifest, {initCache() {}, queueLoad() {}});
@@ -72,7 +76,25 @@ class WelcomeScriptTests(unittest.TestCase):
                     await Promise.all([initialVarp, opened, textApplied, flagsApplied]);
                     const initialLastLogin = widget(61).text;
                     const play = widget(72);
-                    const playText = widget(77).text;
+                    const measureLabel = async widget => {
+                        const font = await BitmapFont.tryLoad(client.getSpriteCache(manifest), widget.fontId);
+                        const glyphs = font.glyphs.map((glyph, code) => ({...glyph, texture: code + 1}));
+                        const metrics = {...decodeFontMetrics(font.metrics, glyphs), glyphs};
+                        const drawn = [];
+                        drawWrappedTextGL({drawQuad(texture, x, y, w, h, color) {
+                            if (color) drawn.push(String.fromCharCode(texture - 1));
+                        }}, metrics, widget, 0, 0, 600, 40);
+                        const label = resolveTextTemplates(widget.text);
+                        return {
+                            label,
+                            drawn: drawn.join(""),
+                            font: widget.fontId,
+                            matchingWidth: measureParagraphWidth(widget.text, metrics, 600) ===
+                                measureParagraphWidth(label, metrics, 600),
+                            mobile: resolveTextTemplates(widget.text.replace("<bool_m=0>", "<bool_m=1>")),
+                        };
+                    };
+                    const playText = await measureLabel(widget(77));
                     const motw = widget(6).text;
                     const opMask = manager.getWidgetOpMask(play);
                     const escapeKey = widget(3).opKeys[0].keyChars[0];
@@ -111,9 +133,31 @@ class WelcomeScriptTests(unittest.TestCase):
                     const staleRoot = manager.root;
                     await send("normalRoot");
                     const normalRoot = client.serverRootInterface;
+                    const running = Boolean(client.widgetTickLoop);
+                    await send("logout");
+                    const logoutText = await measureLabel(manager.getWidgetByUid((182 << 16) | 12));
+                    await send("inventory");
+                    await send("equipment");
+                    client.stopClientTickLoop();
+                    await client.widgetPacketQueue;
+                    const router = new WidgetActionRouter(client, () => undefined);
+                    const scripts = client.clientScripts.scripts;
+                    const fetchScript = scripts.fetch;
+                    const coldScripts = [];
+                    scripts.fetch = id => {
+                        coldScripts.push(id);
+                        return fetchScript(id);
+                    };
+                    const tabs = [];
+                    for (const child of [62, 63, 62, 46]) {
+                        const stone = manager.getWidgetByUid((161 << 16) | child);
+                        if (stone?.onOp?.[0] !== 914) throw Error("Missing stock tab listener for " + child);
+                        await router.handleWidgetAction(stone, 1);
+                        tabs.push(client.cs2Vm.varManager.getVarcInt(171));
+                    }
                     return {cache: manifest.cache, playText, escapeKey, beforeZoom, afterZoom, lastLogin, inbox,
                         initialLastLogin, motw, opMask, hasSprite: Boolean(sprite?.size), banner, spinnerRemoved, onHover, onLeave,
-                        sounds, staleEvent, pendingRoot, staleRoot: Boolean(staleRoot), normalRoot, running: Boolean(client.widgetTickLoop)};
+                        sounds, staleEvent, pendingRoot, staleRoot: Boolean(staleRoot), normalRoot, running, logoutText, coldScripts, tabs};
                 }""", {
                     "open": packet("if_open_top", build_if_open_top(378)),
                     "initialVarp": varp_small(261, -1),
@@ -123,12 +167,24 @@ class WelcomeScriptTests(unittest.TestCase):
                     "inbox": varp_small(1781, 1),
                     "banner": packet("run_client_script", _build_runclientscript(1207, 781, 1104, "Play", 0, 0)),
                     "normalRoot": packet("if_open_top", build_if_open_top(161)),
+                    "logout": packet("if_open_sub", build_if_open_sub(182, 161, 86)),
+                    "inventory": packet("if_open_sub", build_if_open_sub(149, 161, 79)),
+                    "equipment": packet("if_open_sub", build_if_open_sub(387, 161, 80)),
                 })
             finally:
                 browser.close()
 
         self.assertEqual(result["cache"], GAME_CACHE["cache"])
-        self.assertEqual(result["playText"], "CLICK HERE TO PLAY")
+        self.assertEqual(result["playText"], {
+            "label": "CLICK HERE TO PLAY", "drawn": "CLICK HERE TO PLAY",
+            "font": 496, "matchingWidth": True, "mobile": "TAP HERE TO PLAY",
+        })
+        self.assertEqual(result["logoutText"], {
+            "label": "Click here to logout", "drawn": "Click here to logout",
+            "font": 496, "matchingWidth": True, "mobile": "Tap here to logout",
+        })
+        self.assertEqual(result["tabs"], [3, 4, 3, 10])
+        self.assertEqual(result["coldScripts"], [])
         self.assertEqual(result["motw"], "Message of the week")
         self.assertEqual(result["opMask"], 1)
         self.assertEqual(result["escapeKey"], 13)
