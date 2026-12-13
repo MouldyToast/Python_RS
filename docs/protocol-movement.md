@@ -38,3 +38,13 @@ Direct sends remain in content, zones, stats and sailing. Login, instance and
 build-area processing use rebuilds. player_info, npc_info and worldentity_info
 own observer data. Review browser_server and native_client_r243 for each family.
 Exclude cache_store, map decoding and non-game transport from game packet work.
+
+## Extraction result
+
+net/protocol.py now owns both bindings, prefix decoding and game-click encoding.
+net/messages.py supplies immutable values. PlayerInputProcess keeps the gate
+and gameplay effects. NativeClientR243 keeps coordinate validation and writes.
+Seven focused tests passed. Simulating key-first input required zero gameplay
+file edits. Discovery ran 223 tests with the same error cases, causes and skips.
+Live browser verification and independent captured traffic remain open.
+Next slice covers IF_OPENSUB and IF_SETEVENTS_V2.

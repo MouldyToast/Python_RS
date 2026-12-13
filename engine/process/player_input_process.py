@@ -3,7 +3,8 @@ import asyncio
 import logging
 from collections import deque
 
-from net.packet_framing import JagBuf
+from net import protocol
+from net.messages import MoveGameClick, MoveMinimapClick
 from net.protocol_defs_r243 import ServerProt
 from net.protocol_defs_r243 import ClientProt
 from api.player_output.output import _build_message_game, _flush_varps
@@ -122,11 +123,11 @@ class PlayerInputProcess:
         if self.interactions.handles(opcode):
             self.interactions.handle(session, opcode, payload)
             return
-        if opcode == ClientProt.MOVE_GAMECLICK[0]:
-            self._handle_move_click(session, payload, "MOVE_GAMECLICK")
-        elif opcode == ClientProt.MOVE_MINIMAPCLICK[0]:
-            self._handle_move_click(session, payload, "MOVE_MINIMAPCLICK")
-        elif opcode == ClientProt.IF_BUTTON[0]:
+        binding = protocol.movement_binding(opcode)
+        if binding is not None:
+            self._handle_move_click(session, payload, *binding)
+            return
+        if opcode == ClientProt.IF_BUTTON[0]:
             info = decode_if_button(payload)
             name = self.comp_names.fmt(info['interface_id'], info['component_id'])
             logger.debug(f"[{session.username}] IF_BUTTON: {name}")
@@ -213,7 +214,7 @@ class PlayerInputProcess:
             )
             handler(session, payload, self._players_dict)
 
-    def _handle_move_click(self, session, payload, packet_name):
+    def _handle_move_click(self, session, payload, packet_name, message_type):
         from engine.game.player_queue import is_delayed
         _boat = getattr(session, "sailing_boat", None)
         if is_delayed(session) or (_boat is not None and _boat.at_helm):
@@ -227,49 +228,50 @@ class PlayerInputProcess:
             # player or leave a stuck flag.
             from api.player_output.output import clear_map_flag
             clear_map_flag(session)
-        elif len(payload) >= 5:
-            # Both 243 click variants share this movement prefix.
-            # The minimap telemetry after it is unused by gameplay.
-            buf = JagBuf(payload)
-            dest_x = buf.g2()
-            dest_z = buf.g2_alt3()
-            key_combo = buf.g1_alt1()
-            # ── clearPendingAction (OpenRune MoveGameClickHandler) ──
-            # Close modals, cancel dialogs, clear interaction.
-            from api.player_output.ui_api import clear_pending_action
-            clear_pending_action(session, self.bus)
-            # Combat-specific cleanup (queued hits still land).
-            from api.combat.combat_commons import cancel
-            cancel(session)
-            # Clear retaliate queue + face-lock. cancel() only
-            # resets face_entity when target_index is set, but
-            # start_npc_attack (auto-retaliate) sets face_entity
-            # before the interaction processor assigns target_index.
-            st = getattr(session, "combat", None)
-            if st is not None:
-                st.player_retaliate_queue = []
-            session.player_info_state.pending_face_entity = -1
-            # set_route with plain-walk defaults — folds the
-            # walk_click_stale_route_patch_v1 inline resets into
-            # the route-write API (audit v4 move #24): the walk
-            # click was the one producer that leaked stale
-            # strategy fields; the API sets all fields atomically
-            # and nulls _path/_route for the recompute.
-            from engine.game.movement import set_route
-            set_route(session, dest_x, dest_z, client_request=True)
-            # ctrl-click (key_combo=1) temporarily inverts run mode
-            # for this movement only. session.running is the
-            # persistent orb toggle — don't overwrite it. Must come
-            # AFTER set_route, which consumes ctrl_run to None (the
-            # no-ctrl case needs no else branch for that reason).
-            if key_combo == 1:
-                session.ctrl_run = not session.running
-            logger.debug(
-                f"[{session.username}] {packet_name} → ({dest_x},{dest_z}) "
-                f"key={key_combo} run_mode={'RUN' if session.running else 'WALK'}"
-                f"{' (ctrl→' + ('RUN' if session.ctrl_run else 'WALK') + ')' if session.ctrl_run is not None else ''}"
-                f" cur=({session.cur_x},{session.cur_z})"
-            )
+            return
+        message = protocol.decode_movement(message_type, payload)
+        if message is not None:
+            self._apply_move_click(session, message, packet_name)
+
+    def _apply_move_click(self, session, message: MoveGameClick | MoveMinimapClick, packet_name):
+        dest_x, dest_z = message.x, message.z
+        key_combo = message.key_combination
+        # ── clearPendingAction (OpenRune MoveGameClickHandler) ──
+        # Close modals, cancel dialogs, clear interaction.
+        from api.player_output.ui_api import clear_pending_action
+        clear_pending_action(session, self.bus)
+        # Combat-specific cleanup (queued hits still land).
+        from api.combat.combat_commons import cancel
+        cancel(session)
+        # Clear retaliate queue + face-lock. cancel() only
+        # resets face_entity when target_index is set, but
+        # start_npc_attack (auto-retaliate) sets face_entity
+        # before the interaction processor assigns target_index.
+        st = getattr(session, "combat", None)
+        if st is not None:
+            st.player_retaliate_queue = []
+        session.player_info_state.pending_face_entity = -1
+        # set_route with plain-walk defaults — folds the
+        # walk_click_stale_route_patch_v1 inline resets into
+        # the route-write API (audit v4 move #24): the walk
+        # click was the one producer that leaked stale
+        # strategy fields; the API sets all fields atomically
+        # and nulls _path/_route for the recompute.
+        from engine.game.movement import set_route
+        set_route(session, dest_x, dest_z, client_request=True)
+        # ctrl-click (key_combo=1) temporarily inverts run mode
+        # for this movement only. session.running is the
+        # persistent orb toggle — don't overwrite it. Must come
+        # AFTER set_route, which consumes ctrl_run to None (the
+        # no-ctrl case needs no else branch for that reason).
+        if key_combo == 1:
+            session.ctrl_run = not session.running
+        logger.debug(
+            f"[{session.username}] {packet_name} → ({dest_x},{dest_z}) "
+            f"key={key_combo} run_mode={'RUN' if session.running else 'WALK'}"
+            f"{' (ctrl→' + ('RUN' if session.ctrl_run else 'WALK') + ')' if session.ctrl_run is not None else ''}"
+            f" cur=({session.cur_x},{session.cur_z})"
+        )
 
     def _handle_if_button(self, session, interface_id, component_id, op, sub=-1):
         """Route interface button clicks via the event bus."""

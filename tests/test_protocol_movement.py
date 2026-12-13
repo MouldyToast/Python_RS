@@ -111,3 +111,27 @@ class MovementInput(unittest.TestCase):
         asyncio.run(NativeClientR243.move_gameclick(client, 0x12ab, 0x2305, ctrl=True))
         client._writer.write.assert_called_once_with(FRAME)
         client._writer.drain.assert_awaited_once()
+
+    def test_layout_change_only_replaces_decoder(self):
+        from net import protocol
+        from net.messages import MoveGameClick, MoveMinimapClick
+
+        def key_first(kind, data):
+            return kind(int.from_bytes(data[1:3], "big"), int.from_bytes(data[3:], "big"), data[0])
+
+        for opcode, kind in ((47, MoveGameClick), (100, MoveMinimapClick)):
+            _, bound = protocol.movement_binding(opcode)
+            self.assertIs(bound, kind)
+            self.assertEqual(protocol.decode_movement(bound, CLICK), kind(0x12ab, 0x2305, 1))
+            self.assertIsNone(protocol.decode_movement(bound, CLICK[:4]))
+            self.player.target_x = 0
+            with patch.object(protocol, "decode_movement", key_first):
+                self.click(opcode, bytes.fromhex("01 12 ab 23 05"))
+            self.assertEqual((self.player.target_x, self.player.target_z), (0x12ab, 0x2305))
+            self.assertTrue(self.player.ctrl_run)
+
+    def test_interaction_dispatch_still_owns_its_packets(self):
+        self.interactions.handles.return_value = True
+        self.click(77, b"other")
+        self.interactions.handle.assert_called_once_with(self.player, 77, b"other")
+        self.clear.assert_not_called()

@@ -7,6 +7,8 @@ import struct
 from config import CURRENT_REVISION
 from net.crypto import PUBLIC_EXPONENT, IsaacRandom, XTEA_DELTA, XTEA_MASK, XTEA_ROUNDS
 from net.packet_framing import JagBuf, PacketWriter, PROTOCOL_CAPACITY, VAR_BYTE, VAR_SHORT
+from net.messages import MoveGameClick
+from net.protocol import encode_game_click
 from net.protocol_defs_r243 import ClientProt, ServerProt
 
 
@@ -154,11 +156,8 @@ class NativeClientR243:
     async def move_gameclick(self, x, z, *, ctrl=False):
         if not (0 <= x < 16384 and 0 <= z < 16384):
             raise ValueError("Movement target is outside the native coordinate range")
-        payload = JagBuf()
-        payload.p2(x)
-        payload.p2_alt3(z)
-        payload.p1_alt1(int(ctrl))
-        self._writer.write(self._outbound.send_raw(ClientProt.MOVE_GAMECLICK, payload.to_bytes()))
+        packet, payload = encode_game_click(MoveGameClick(x, z, int(ctrl)))
+        self._writer.write(self._outbound.send_raw(packet, payload))
         await self._writer.drain()
 
     async def opobj3_v2(self, obj_id, x, z):
