@@ -1204,10 +1204,45 @@ class CacheScenes:
         await asyncio.gather(*self.inflight.values(), return_exceptions=True)
         await asyncio.to_thread(self.executor.shutdown, cancel_futures=True)
 
+    async def respond_cache_file(self, connection, request, filename):
+        from web.cache_transport import InvalidDat2Range, read_cache_file
+
+        try:
+            body, etag, content_range = await self.get(
+                read_cache_file, self.cache_dir, filename, tuple(request.headers.get_all("Range")),
+            )
+        except InvalidDat2Range as error:
+            response = connection.respond(HTTPStatus.REQUESTED_RANGE_NOT_SATISFIABLE, "Unsupported DAT2 range.\n")
+            response.headers["Accept-Ranges"] = "bytes"
+            response.headers["Content-Range"] = f"bytes */{error.size}"
+            return response
+        except FileNotFoundError:
+            return connection.respond(HTTPStatus.NOT_FOUND, "Cache file not found.\n")
+        except OSError:
+            logger.exception("Could not read cache file %s", filename)
+            return connection.respond(HTTPStatus.INTERNAL_SERVER_ERROR, "Cache file could not be read.\n")
+
+        status = HTTPStatus.OK
+        headers = Headers({
+            "Content-Type": "application/octet-stream",
+            "Content-Length": str(len(body)),
+            "Cache-Control": "no-store",
+            "ETag": etag,
+            "X-Content-Type-Options": "nosniff",
+        })
+        if content_range is not None:
+            status = HTTPStatus.PARTIAL_CONTENT
+            headers["Accept-Ranges"] = "bytes"
+            headers["Content-Range"] = content_range
+        return Response(status, status.phrase, headers, body)
+
     async def respond(self, connection, request):
         url = urlsplit(request.path)
         path = url.path
         cache_id = self.cache_metadata["cache"]
+        file_match = re.fullmatch(rf"/scene/cache/{cache_id}/(main_file_cache\.(?:dat2|idx[0-9]{{1,3}}))", path)
+        if file_match:
+            return await self.respond_cache_file(connection, request, file_match[1])
         group_match = re.fullmatch(rf"/scene/cache/{cache_id}/([0-9]{{1,2}})/([0-9]{{1,10}})\.dat2", path)
         if group_match and int(group_match[1]) in self.cache_indices:
             try:

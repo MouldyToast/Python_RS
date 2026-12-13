@@ -1,5 +1,7 @@
 import asyncio
+import os
 import re
+from urllib.error import HTTPError
 from urllib.parse import urljoin
 from urllib.request import Request, urlopen
 from contextlib import asynccontextmanager
@@ -9,6 +11,7 @@ import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
 from web import __main__ as launcher
+from web.cache_transport import CACHE_ID, MAX_DAT2_RANGE_BYTES
 
 
 class BrowserCacheStartupTests(unittest.IsolatedAsyncioTestCase):
@@ -58,6 +61,72 @@ class BrowserCacheStartupTests(unittest.IsolatedAsyncioTestCase):
         async with launcher.serve_browser(0, 43594, 1) as endpoint:
             port = endpoint.sockets[0].getsockname()[1]
             await asyncio.to_thread(self.check_startup_modules, f"http://127.0.0.1:{port}")
+
+    @unittest.skipUnless(os.environ.get("PYTHON_RS_TEST_CACHE"), "Set PYTHON_RS_TEST_CACHE to run the cache-backed test")
+    async def test_browser_serves_dat2_sector_ranges(self):
+        cache = Path(os.environ["PYTHON_RS_TEST_CACHE"])
+        async with launcher.serve_browser(0, 43594, 1, cache_dir=cache, cache_only=True) as endpoint:
+            port = endpoint.sockets[0].getsockname()[1]
+            await asyncio.to_thread(self.check_dat2_sector_ranges, f"http://127.0.0.1:{port}", cache)
+
+    def check_dat2_sector_ranges(self, origin, cache):
+        root = f"{origin}/scene/cache/{CACHE_ID}/"
+        dat2 = root + "main_file_cache.dat2"
+        size = (cache / "main_file_cache.dat2").stat().st_size
+        with urlopen(Request(dat2, headers={"Range": "bytes=0-0"}), timeout=5) as response:
+            self.assertEqual(response.status, 206)
+            self.assertEqual(response.headers["Content-Range"], f"bytes 0-0/{size}")
+            self.assertEqual(response.headers["Content-Length"], "1")
+            self.assertEqual(response.headers["Accept-Ranges"], "bytes")
+            etag = response.headers["ETag"]
+            self.assertTrue(etag)
+            self.assertEqual(len(response.read()), 1)
+
+        for index in (255, 5, 7):
+            filename = f"main_file_cache.idx{index}"
+            with urlopen(root + filename, timeout=5) as response:
+                self.assertEqual(response.status, 200)
+                index_bytes = response.read()
+                self.assertEqual(index_bytes, (cache / filename).read_bytes())
+            if index == 255:
+                continue
+
+            # Match the map and model groups consumed by the existing visible-draw check.
+            group = {5: 12850, 7: 1610}[index]
+            offset = group * 6
+            group_size = int.from_bytes(index_bytes[offset:offset + 3], "big")
+            sector = int.from_bytes(index_bytes[offset + 3:offset + 6], "big")
+            self.assertGreater(group_size, 0)
+            self.assertGreater(sector, 0)
+
+            assembled = bytearray()
+            for chunk in range((group_size + 511) // 512):
+                start = sector * 520
+                end = start + 519
+                with urlopen(Request(dat2, headers={"Range": f"bytes={start}-{end}"}), timeout=5) as response:
+                    self.assertEqual(response.status, 206)
+                    self.assertEqual(response.headers["Content-Range"], f"bytes {start}-{end}/{size}")
+                    self.assertEqual(response.headers["ETag"], etag)
+                    block = response.read()
+                self.assertEqual(int.from_bytes(block[:2], "big"), group)
+                self.assertEqual(int.from_bytes(block[2:4], "big"), chunk)
+                self.assertEqual(block[7], index)
+                sector = int.from_bytes(block[4:7], "big")
+                assembled.extend(block[8:])
+            with urlopen(f"{root}{index}/{group}.dat2", timeout=5) as response:
+                self.assertEqual(assembled[:group_size], response.read())
+
+        for byte_range in (None, "bytes=0-0,2-2", f"bytes={size}-{size}", f"bytes=0-{MAX_DAT2_RANGE_BYTES}"):
+            headers = {} if byte_range is None else {"Range": byte_range}
+            with self.subTest(byte_range=byte_range), self.assertRaises(HTTPError) as failure:
+                urlopen(Request(dat2, headers=headers), timeout=5)
+            with failure.exception as response:
+                self.assertEqual(response.code, 416)
+                self.assertEqual(response.headers["Content-Range"], f"bytes */{size}")
+        with self.assertRaises(HTTPError) as failure:
+            urlopen(root + "main_file_cache.idx999", timeout=5)
+        with failure.exception as response:
+            self.assertEqual(response.code, 404)
 
     def check_startup_modules(self, origin):
         pending = [

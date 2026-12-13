@@ -3,12 +3,54 @@
 import gzip
 import hashlib
 import json
+import os
+import re
 
 from config import CURRENT_REVISION as REVISION, GAME_CACHE
 
 CACHE_ID = GAME_CACHE["cache"]
 SCHEMA = 5
 REFERENCE_HASHES = {int(group): digest for group, digest in GAME_CACHE["referenceHashes"].items()}
+
+# The browser listener buffers HTTP response bodies. Cache 2796's largest
+# TSPS eager range is 13.74 MiB, and its background reads are about 512 KiB.
+MAX_DAT2_RANGE_BYTES = 16 * 1024 * 1024
+
+
+class InvalidDat2Range(ValueError):
+    def __init__(self, size):
+        super().__init__("Unsupported DAT2 byte range")
+        self.size = size
+
+
+def cache_file_etag(metadata):
+    return f'"{metadata.st_ino:x}-{metadata.st_size:x}-{metadata.st_mtime_ns:x}-{metadata.st_ctime_ns:x}"'
+
+
+def read_cache_file(cache_dir, filename, ranges):
+    with (cache_dir / filename).open("rb") as source:
+        metadata = os.fstat(source.fileno())
+        size = metadata.st_size
+        etag = cache_file_etag(metadata)
+        content_range = None
+        length = size
+        if filename == "main_file_cache.dat2":
+            match = None
+            if len(ranges) == 1:
+                match = re.fullmatch(r"bytes=([0-9]{1,16})-([0-9]{1,16})", ranges[0])
+            if not match:
+                raise InvalidDat2Range(size)
+            start, end = map(int, match.groups())
+            end = min(end, size - 1)
+            length = end - start + 1
+            if not 0 < length <= MAX_DAT2_RANGE_BYTES:
+                raise InvalidDat2Range(size)
+            content_range = f"bytes {start}-{end}/{size}"
+            source.seek(start)
+        body = source.read(length)
+        if len(body) != length or cache_file_etag(os.fstat(source.fileno())) != etag:
+            raise OSError("Cache file changed during read")
+    return body, etag, content_range
 
 
 def validate_cache(cache):
