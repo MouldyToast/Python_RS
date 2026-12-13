@@ -26,7 +26,7 @@ after PLAYER_INFO encoding — replaces LocWorld.flush_zone_updates):
         new/old split exists to prevent.
   * Otherwise every tracked visible zone gets the transient entries.
 
-Rebuild interaction: a client map rebuild (REBUILD_NORMAL_V2) wipes all
+Rebuild interaction: a client map rebuild (REBUILD_NORMAL_V3) wipes all
 zone modifications client-side. Callers that rebuild mid-session must
 clear session.visible_zone_keys and set session.last_processed_zone =
 None so the next process() re-resets and replays every visible zone.

@@ -17,9 +17,9 @@ from unittest.mock import patch
 
 from playwright.sync_api import sync_playwright
 
-from api.player_output.interfaces import build_if_open_sub, build_if_open_top
+from net import interface_codecs, interface_output
 from net.browser_server import CacheScenes, serve_browser
-from net.rebuild_r243 import encode_rebuild_normal_v2, encode_rebuild_region_v2
+from net.rebuild import rebuild_normal, rebuild_region
 
 
 @contextmanager
@@ -387,12 +387,12 @@ def capture_cold_instance(browser, port, output, requests, smooth_terrain):
         def login(message):
             assert json.loads(message)["type"] == "login"
             ws.send(json.dumps(dict(type="login_ok", username="Terrain", position=destination)))
-            rebuild = encode_rebuild_region_v2(6436, 36, zone)
+            rebuild = rebuild_region(6436, 36, zone)[1]
             packets = [
                 packet("rebuild_region", rebuild),
-                packet("if_open_top", build_if_open_top(161)),
-                packet("if_open_sub", build_if_open_sub(162, 161, 96)),
-                packet("if_open_sub", build_if_open_sub(163, 161, 93)),
+                packet("if_open_top", interface_output.open_top(161)[1]),
+                packet("if_open_sub", interface_codecs.open_sub(162, 161, 96, 1)),
+                packet("if_open_sub", interface_codecs.open_sub(163, 161, 93, 1)),
             ]
             ws.send(json.dumps(dict(type="tick", tick=1, position=destination, serverPackets=packets)))
         ws.on_message(login)
@@ -415,7 +415,7 @@ def capture_cold_instance(browser, port, output, requests, smooth_terrain):
     assert not square_reads, f"Ordinary squares requested during cold instance entry: {square_reads}"
 
     home = {"x": 3212, "z": 3204, "level": 0}
-    normal = encode_rebuild_normal_v2(3212, 3204)
+    normal = rebuild_normal(3212, 3204)[1]
     sockets[0].send(json.dumps(dict(type="tick", tick=2, position=home,
                                     serverPackets=[packet("rebuild_normal", normal)])))
     page.wait_for_function("""() => {
@@ -512,11 +512,11 @@ def capture(cache, output, chromium, smooth_terrain=False):
                                     ("rotated", 1, [3210,3203]), ("returned", None, [3212,3202])]:
             if name != "ordinary":
                 if rotation is None:
-                    kind, data = "rebuild_normal", encode_rebuild_normal_v2(3212,3204)
+                    kind, data = "rebuild_normal", rebuild_normal(3212,3204)[1]
                 else:
                     def lookup(x,y,level):
                         return (401,400,0,rotation) if (x,y,level) == (401,400,0) else None
-                    kind, data = "rebuild_region", encode_rebuild_region_v2(3212,3204,lookup)
+                    kind, data = "rebuild_region", rebuild_region(3212,3204,lookup)[1]
                 page.evaluate("""async packet => {
                     window.pendingInstall = undefined;
                     client.applyServerPacket(packet, performance.now(), 0);
@@ -533,7 +533,7 @@ def capture(cache, output, chromium, smooth_terrain=False):
         def fireplace_chunk(x, y, level):
             return (400, 402, 0, 2) if (x, y, level) == (401, 400, 0) else None
 
-        fire = encode_rebuild_region_v2(3212, 3204, fireplace_chunk)
+        fire = rebuild_region(3212, 3204, fireplace_chunk)[1]
         packet = {"type": "rebuild_region", "bytes": base64.b64encode(fire).decode()}
         previous = None
         for stage in ("installed", "replaced"):
@@ -569,11 +569,11 @@ def capture(cache, output, chromium, smooth_terrain=False):
             return None
 
         roof_packet = {"type": "rebuild_region", "bytes": base64.b64encode(
-            encode_rebuild_region_v2(3212, 3204, roof_chunks)).decode()}
+            rebuild_region(3212, 3204, roof_chunks)[1]).decode()}
         for stage in ("entry", "replacement", "reentry"):
             if stage == "reentry":
                 normal = {"type": "rebuild_normal", "bytes": base64.b64encode(
-                    encode_rebuild_normal_v2(3212, 3204)).decode()}
+                    rebuild_normal(3212, 3204)[1]).decode()}
                 page.evaluate("p => client.applyServerPacket(p, performance.now(), 0)", normal)
                 page.wait_for_function("() => !client.renderer.instanceActive && fixtureSquareDrawnAt(3212,3204)")
             page.evaluate("""async p => {
@@ -606,7 +606,7 @@ def capture(cache, output, chromium, smooth_terrain=False):
             client.renderer.updateNpcs(new Map(visible.map(n => [n.id,n])),now);
             window.npcSpawn = visible[0].spawn;
         }""")
-        normal = encode_rebuild_normal_v2(3212,3204)
+        normal = rebuild_normal(3212,3204)[1]
         for stage, rebuild in [("instance", None), ("replacement", packet),
                                ("exit", {"type":"rebuild_normal","bytes":base64.b64encode(normal).decode()}),
                                ("reentry", packet)]:

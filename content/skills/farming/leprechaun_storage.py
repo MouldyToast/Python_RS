@@ -10,13 +10,7 @@ session.varps — never set_varp.
 This module NEVER flushes. Callers write, then flush + send once per
 interaction, so a batch of writes rides a single packet burst and the
 client re-renders the whole interface once (the CS2 vartransmit model —
-see the handoff §5.3). The send loop the callers use is the standard one:
-
-    for prot, payload, desc in session.varps.flush_changed():
-        pkt = session.packet_writer.send_raw(prot, payload, context=desc)
-        session.writer.write(pkt)
-
-(identical to music_plugin._play_track / bank.py).
+see the handoff §5.3). Callers use _flush_varps(session).
 """
 
 import logging

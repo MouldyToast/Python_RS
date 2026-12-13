@@ -3,19 +3,20 @@
 from base64 import b64encode
 import logging
 import os
-from pathlib import Path
 import struct
 from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase, TestCase, skipUnless
 from unittest.mock import AsyncMock, Mock, patch
 
+from tools.browser_test_config import CACHE_REQUIRED, TEST_CACHE
+
 from api.combat.combat_weapon.combat_equipment import inventory_events_mask
-from api.player_output.interfaces import (
-    IfEvent, build_if_open_sub, build_if_open_top, build_if_set_events_from_mask, decode_if_buttond, decode_if_buttont, decode_if_subop,
-)
+from api.player_output.interfaces import IfEvent
+from net import interface_codecs, interface_output
+from net.interface_codecs import decode_if_buttond, decode_if_buttont, decode_if_subop
 from api.player_output.output import _send_inv, _send_inv_partial
 from engine.process.player_input_process import PlayerInputProcess
-from net.interaction_codecs_r243 import decode_oploct_v2
+from net.interaction_codecs_r243 import decode_oploct_v3
 from net.native_client_r243 import NativeClientR243
 from net.packet_framing import JagBuf
 from net.protocol_defs_r243 import ClientProt
@@ -104,25 +105,25 @@ class InventoryWireTests(IsolatedAsyncioTestCase):
             "interface_id": 149, "component_id": 0, "sub": 4, "obj": 13280, "op": 6, "subop": 3,
         })
 
-    async def test_oploct_v2_keeps_placement_id_and_inventory_slot(self):
+    async def test_oploct_v3_keeps_placement_id_and_inventory_slot(self):
         client = SimpleNamespace(_writer=Mock(drain=AsyncMock()), _outbound=Mock())
-        await NativeClientR243.oploct_v2(client, 149 << 16, 1, 946, 70000, 3222, 3218, ctrl=True)
+        await NativeClientR243.oploct(client, 149 << 16, 1, 946, 70000, 3222, 3218, ctrl=True)
         opcode, payload = client._outbound.send_raw.call_args.args
-        self.assertEqual(opcode, ClientProt.OPLOCT_V2)
+        self.assertEqual(opcode, ClientProt.OPLOCT_V3)
         self.assertEqual(len(payload), 16)
-        self.assertEqual(decode_oploct_v2(payload), {
+        self.assertEqual(decode_oploct_v3(payload), {
             "component": 149 << 16, "sub": 1, "obj": 946, "id": 70000,
             "x": 3222, "z": 3218, "ctrl": True,
         })
 
 
-@skipUnless(os.environ.get("PYTHON_RS_TEST_CACHE"), "Set PYTHON_RS_TEST_CACHE for cache-backed verification")
+@skipUnless(TEST_CACHE, CACHE_REQUIRED)
 class InventoryTests(TestCase):
     def test_inventory_cache_grid_transmits_and_item_sprites(self):
         from playwright.sync_api import sync_playwright
         from tools.profile_terrain_draw import cache_server
 
-        cache = Path(os.environ["PYTHON_RS_TEST_CACHE"])
+        cache = TEST_CACHE
         logger = logging.getLogger("websockets.server")
         self.addCleanup(logger.setLevel, logger.level)
         logger.setLevel(logging.CRITICAL)
@@ -258,10 +259,9 @@ class InventoryTests(TestCase):
                     return {empty, state, sprites, sent, hiddenAfterUpdate, moves, during, after, rejected, corrected,
                         menu, selected, targetingMenu, cancelled, consumed, invalidated, shifted, shiftDisabled, indexed, stamina};
                 }""", {
-                    "root": packet("if_open_top", build_if_open_top(161)),
-                    "inventory": packet("if_open_sub", build_if_open_sub(149, 161, 79)),
-                    "flags": packet("if_set_events_v2", build_if_set_events_from_mask(
-                        149, 0, start=0, end=27, mask=inventory_events_mask(IfEvent))),
+                    "root": packet("if_open_top", interface_output.open_top(161)[1]),
+                    "inventory": packet("if_open_sub", interface_codecs.open_sub(149, 161, 79, 1)),
+                    "flags": packet("if_set_events_v2", interface_codecs.set_events(149, 0, start=0, end=27, mask=inventory_events_mask(IfEvent))),
                     "shiftOn": packet("varp_large", enabled.to_bytes()),
                     "shiftOff": packet("varp_large", disabled.to_bytes()),
                     "full": full,

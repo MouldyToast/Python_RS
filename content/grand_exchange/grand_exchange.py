@@ -12,7 +12,7 @@ TRIGGER
     Bank NPC "Collect" op opens 402 (collection box).
 
 WIRE
-    UPDATE_STOCKMARKET_SLOT_V1 (opcode 56, size 20, @Consistent):
+    UPDATE_STOCKMARKET_SLOT (opcode 56, size 20, @Consistent):
     p1(slot) p1(status) p2(obj) p4(price) p4(count)
     p4(completedCount) p4(completedGold)
 
@@ -35,7 +35,7 @@ INTERFACE ONLOAD CHAIN
     All interface drawing is CS2-driven from the onload hooks — the
     server's only job is:
       1. Open the interface pair
-      2. Transmit 8× UPDATE_STOCKMARKET_SLOT_V1 (offer state)
+      2. Transmit 8× UPDATE_STOCKMARKET_SLOT (offer state)
       3. Transmit 8× collection inv (items waiting for pickup)
       4. Transmit the backpack (side panel reads it)
 """
@@ -46,7 +46,7 @@ import os
 
 from api.config import refs
 from engine.events.event_bus import PluginScript
-from engine.game.inv import (Inv, INV_BANK, get_inv, inv_send, inv_add,
+from engine.game.inv import (INV_BANK, get_inv, inv_send, inv_add,
                               inv_remove, inv_count, inv_has, _get_inv)
 from api.player_output.output import _send, _flush_varps, _synth_sound
 from api.player_output.ui_api import (if_open_main_side_pair,
@@ -55,13 +55,13 @@ from api.player_output.ui_api import (if_open_main_side_pair,
 from api.player_output.interfaces import IfEvent
 from api.script.script_dsl import (on_op_npc, on_op_loc, on_player_login,
                                    on_if_button_id)
-from net.packet_framing import JagBuf
-from net.protocol_defs_r243 import ClientProt, ServerProt
+from net.player_codecs import stockmarket_slot
+from net.protocol import register_interface_handler
 
 from content.grand_exchange.ge_defs import (
     GE_CLERKS, OP_EXCHANGE, OP_HISTORY,
     IFACE_GE_OFFERS, IFACE_GE_SIDE, IFACE_GE_COLLECT, IFACE_GE_HISTORY,
-    COLLECTION_INVS, COLLECTION_INV_SIZE, GE_SLOTS, OBJ_COINS,
+    COLLECTION_INVS, COLLECTION_PAYOUT_SLOTS, GE_SLOTS, OBJ_COINS,
     STATUS_EMPTY, STATUS_BUY_ACTIVE, STATUS_SELL_ACTIVE,
     TYPE_BUY, TYPE_SELL,
     COLLECT_SLOT_ITEMS, COLLECT_SLOT_COINS,
@@ -85,23 +85,10 @@ GE_DATA_FILE = os.path.join(GE_DATA_DIR, "grand_exchange.json")
 
 # ── packet builder ────────────────────────────────────────────────
 
-def _build_stockmarket_slot_v1(slot, status, obj, price, count,
-                              completed_count, completed_gold):
-    buf = JagBuf(capacity=20)
-    buf.p1(slot)
-    buf.p1(status)
-    buf.p2(obj)
-    buf.p4(price)
-    buf.p4(count)
-    buf.p4(completed_count)
-    buf.p4(completed_gold)
-    return buf.to_bytes()
-
-
 def _send_stockmarket_slot(session, slot, status=STATUS_EMPTY,
                            obj=0, price=0, count=0,
                            completed_count=0, completed_gold=0):
-    """Send UPDATE_STOCKMARKET_SLOT_V1 for one slot.
+    """Send UPDATE_STOCKMARKET_SLOT for one slot.
 
     Wire (RSProx 243, @Consistent — no alt encodings):
     p1(slot) p1(status) p2(obj) p4(price) p4(count)
@@ -109,15 +96,14 @@ def _send_stockmarket_slot(session, slot, status=STATUS_EMPTY,
 
     When status==0 the client treats the slot as empty/reset.
     """
-    payload = _build_stockmarket_slot_v1(slot, status, obj, price, count,
+    packet = stockmarket_slot(slot, status, obj, price, count,
                                        completed_count, completed_gold)
-    _send(session, ServerProt.UPDATE_STOCKMARKET_SLOT_V1,
-          payload,
-          f"UPDATE_STOCKMARKET_SLOT_V1(slot={slot}, status={status})")
+    _send(session, *packet,
+          f"UPDATE_STOCKMARKET_SLOT(slot={slot}, status={status})")
 
 
 def _send_offer(session, offer):
-    """Send UPDATE_STOCKMARKET_SLOT_V1 from a GEOffer dataclass."""
+    """Send UPDATE_STOCKMARKET_SLOT from a GEOffer dataclass."""
     _send_stockmarket_slot(
         session, offer.slot, offer.status,
         offer.obj_id, offer.price, offer.quantity,
@@ -127,13 +113,7 @@ def _send_offer(session, offer):
 # ── collection inv helpers ────────────────────────────────────────
 
 def _get_collection_inv(session, slot):
-    """Get or create the 2-slot collection inv for a GE slot."""
-    inv_id = COLLECTION_INVS[slot]
-    inv = session.invs.get(inv_id)
-    if inv is None:
-        inv = Inv(inv_id, COLLECTION_INV_SIZE, stack="always", scope="temp")
-        session.invs[inv_id] = inv
-    return inv
+    return get_inv(session, COLLECTION_INVS[slot])
 
 
 def _send_all_collection_invs(session):
@@ -172,17 +152,15 @@ def _reset_ge_state(session):
 
 # ── RESUME_P_OBJDIALOG handler ────────────────────────────────────
 
-def _handle_resume_obj_dialog(session, payload, players):
+def _handle_resume_obj_dialog(session, obj_id, players):
     """Client selected an item from the GE search bar.
 
-    Wire (rsprot @Consistent): g2(obj).  2 bytes, unsigned.
     Real game (probe tick 98) sets four values:
       varp 2674 (ge_last_searched) = obj
       varbit 4398 (ge_newoffer_price) = guide price
       varbit 4396 (ge_newoffer_quantity) = 1
       varp 1151 (tradingpost_search) = obj
     """
-    obj_id = int.from_bytes(payload[:2], "big")
     if obj_id <= 0:
         return
     logger.info("[%s] RESUME_P_OBJDIALOG: GE item search selected obj %s", session.username, obj_id)
@@ -471,7 +449,7 @@ def _on_collect_slot(session, op=1, sub=-1, **_):
         return
 
     collect_idx = sub - 2  # sub 2 → idx 0, sub 3 → idx 1
-    if collect_idx < 0 or collect_idx >= COLLECTION_INV_SIZE:
+    if collect_idx < 0 or collect_idx >= COLLECTION_PAYOUT_SLOTS:
         return
 
     username = session.username.lower()
@@ -1335,11 +1313,11 @@ def _on_player_login(session=None, send=None, **_):
             key = (username, slot)
             offer = _offer_book.get(key)
             if offer:
-                payload = _build_stockmarket_slot_v1(
+                packet = stockmarket_slot(
                     offer.slot, offer.status, offer.obj_id, offer.price,
                     offer.quantity, offer.completed_count, offer.completed_gold)
-                send(ServerProt.UPDATE_STOCKMARKET_SLOT_V1, payload,
-                     f"UPDATE_STOCKMARKET_SLOT_V1(slot={slot})")
+                send(*packet,
+                     f"UPDATE_STOCKMARKET_SLOT(slot={slot})")
 
 
 # ── interface open handlers ───────────────────────────────────────
@@ -1508,7 +1486,7 @@ def _on_collect_box_slot(session, slot, sub=-1, op=1, **_):
     Sub 3 = items (collect index 0), sub 4 = coins (collect index 1).
     """
     collect_idx = sub - 3
-    if collect_idx < 0 or collect_idx >= COLLECTION_INV_SIZE:
+    if collect_idx < 0 or collect_idx >= COLLECTION_PAYOUT_SLOTS:
         return
 
     username = session.username.lower()
@@ -1694,8 +1672,7 @@ class GrandExchangePlugin(PluginScript):
 
         # RESUME_P_OBJDIALOG — item search result from GE search bar
         reg = server.packet_registry
-        reg.register(ClientProt.RESUME_P_OBJDIALOG[0],
-                     _handle_resume_obj_dialog)
+        register_interface_handler(reg, "RESUME_P_OBJDIALOG", _handle_resume_obj_dialog)
 
         # Login hook: send GE state to returning players
         on_player_login(bus, _on_player_login)

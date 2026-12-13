@@ -11,8 +11,10 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+from tools.browser_test_config import CACHE_REQUIRED, TEST_CACHE
 
-@unittest.skipUnless(os.environ.get("PYTHON_RS_TEST_CACHE"), "Set PYTHON_RS_TEST_CACHE to run the cache-backed test")
+
+@unittest.skipUnless(TEST_CACHE, CACHE_REQUIRED)
 class WelcomeLoginTests(unittest.TestCase):
     def test_live_login_play_escape_and_bypasses(self):
         asyncio.run(self.verify_login())
@@ -28,7 +30,7 @@ class WelcomeLoginTests(unittest.TestCase):
         from net.browser_server import serve_browser
         from net.crypto import get_modulus_hex
 
-        cache = Path(os.environ["PYTHON_RS_TEST_CACHE"])
+        cache = TEST_CACHE
         logger = logging.getLogger("websockets.server")
         self.addCleanup(logger.setLevel, logger.level)
         logger.setLevel(logging.CRITICAL)
@@ -173,7 +175,8 @@ class WelcomeLoginTests(unittest.TestCase):
         self.assertEqual(await page.evaluate("() => window.testWidgetRoot()"), -1)
 
     async def verify_side_frame(self, page, session):
-        from api.player_output.interfaces import IF_MODAL, build_if_close_sub, build_if_open_sub
+        from api.player_output.interfaces import IF_MODAL
+        from net import interface_output, interface_codecs
         from api.player_output.ui_api import _send_now
         from net.protocol_defs_r243 import ServerProt
 
@@ -237,10 +240,10 @@ class WelcomeLoginTests(unittest.TestCase):
         await assert_selected(3)
 
         def mount(group, child, mode=1):
-            _send_now(session, ServerProt.IF_OPENSUB, build_if_open_sub(group, 161, child, mode), "side frame test")
+            _send_now(session, ServerProt.IF_OPENSUB, interface_codecs.open_sub(group, 161, child, mode), "side frame test")
 
         def unmount(child):
-            _send_now(session, ServerProt.IF_CLOSESUB, build_if_close_sub(161, child), "side frame test")
+            _send_now(session, ServerProt.IF_CLOSESUB, interface_output.close_sub(161, child)[1], "side frame test")
 
         session.varps.set_varbit(4681, 1)  # Esc closes current interface.
         for packet_type, payload, description in session.varps.flush_changed():

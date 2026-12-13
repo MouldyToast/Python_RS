@@ -1,22 +1,24 @@
 """Rebuild the player build area during post-tick protocol preparation."""
+from net.session_output import send as send_packet
 import logging
 
-from net.rebuild_r243 import (
-    encode_rebuild_normal_v2, encode_rebuild_region_v2,
-)
-from net.protocol_defs_r243 import ServerProt
+from net.rebuild import rebuild_normal, rebuild_region
 from api.instances.instance_region import in_instance_area, get_region_manager
 
 logger = logging.getLogger("rsprox.buildarea")
 
 
+def root_position(session):
+    """Use the boat anchor for the root scene while player coordinates are deck-local."""
+    ride = getattr(session, "worldentity_ride", None)
+    if ride is not None:
+        return ride[1], ride[2], ride[3]
+    return session.cur_x, session.cur_z, session.cur_level
+
+
 class PlayerBuildAreaProcessor:
-    def __init__(self, map_loader, xtea_store=None):
+    def __init__(self, map_loader):
         self.map_loader = map_loader
-        self._xtea_provider = (
-            xtea_store.get_by_mapsquare if xtea_store is not None
-            else None
-        )
 
     def process(self, session):
         # --- World entity ride: root build area is frozen ---
@@ -24,7 +26,7 @@ class PlayerBuildAreaProcessor:
         # coords, but the client's ROOT build area must stay anchored at
         # the entity's root-world position (the dock). The capture
         # (login.txt Tick 12) sends NO rebuild at boarding — the raft
-        # renders through REBUILD_WORLDENTITY_V4 alone. Rebuilding here
+        # renders through REBUILD_WORLDENTITY_V2 alone. Rebuilding here
         # is what produced the second boat in the void.
         if getattr(session, "worldentity_ride", None) is not None:
             return
@@ -38,22 +40,12 @@ class PlayerBuildAreaProcessor:
             if instanced:
                 # Dynamic map — client copies static zones per the
                 # manager's zone-copy map (REBUILD_REGION_V2).
-                payload = encode_rebuild_region_v2(
-                    session.cur_x, session.cur_z, mgr.zone_copy_at,
-                    xtea_provider=self._xtea_provider,
-                )
-                packet = session.packet_writer.send_raw(
-                    ServerProt.REBUILD_REGION_V2, payload,
-                    context="REBUILD_REGION_DYNAMIC"
-                )
+                rebuild = rebuild_region(session.cur_x, session.cur_z, mgr.zone_copy_at)
+                context = "REBUILD_REGION_DYNAMIC"
             else:
-                payload = encode_rebuild_normal_v2(
-                    session.cur_x, session.cur_z,
-                )
-                packet = session.packet_writer.send_raw(
-                    ServerProt.REBUILD_NORMAL_V2, payload, context="REBUILD_REGION"
-                )
-            session.writer.write(packet)
+                rebuild = rebuild_normal(session.cur_x, session.cur_z)
+                context = "REBUILD_REGION"
+            send_packet(session, *rebuild, context)
             session.build_center_x = session.cur_x
             session.build_center_z = session.cur_z
             # The client rebuild wiped all zone modifications — clear

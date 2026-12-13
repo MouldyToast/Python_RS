@@ -35,6 +35,7 @@ Varbit	Unlocks
 
 import logging
 
+from net.protocol import encode_if_open_sub
 from api.config import refs
 from engine.events.event_bus import PluginScript
 from api.script.script_dsl import on_op_npc, on_if_button_id, on_if_close_id
@@ -42,15 +43,7 @@ from api.player_output.ui_api import (
     run_client_script, _send_now, if_open_main_modal,
     if_open_main_side_pair, mes,
 )
-from api.player_output.interfaces import (
-    build_if_set_hide, build_if_set_text,
-    build_if_set_events_from_mask, build_if_open_sub, IfEvent,
-)
-from api.player_output.output import (
-    _build_runclientscript, _build_midi_song_v2,
-)
-from net.packet_framing import JagBuf
-from net.protocol_defs_r243 import ServerProt as ServerProt243
+from api.player_output.interfaces import IfEvent
 from engine.game.player_queue import queue_action, delay
 from engine.game.movement import telejump
 from engine.game.inv import get_inv, inv_send, inv_count, inv_remove, INV_INVENTORY
@@ -557,11 +550,10 @@ def _prepare_shipyard_entity(session, boat_type):
         next_we_index as _next_we_index,
         alloc_boat_instance as _alloc_boat_instance,
     )
-    from net.worldentity_info import (
-        encode_rebuild_worldentity_v4, encode_worldentity_info,
-        make_zone_lookup,
-    )
-    from api.npc.npc_info import encode_npc_info_we_add
+    from net.rebuild import world_entity_payload
+    from net.worldentity_info import make_zone_lookup
+    from net.worldentity_codecs import add_local_boat
+    from net.npc_codecs import encode_npc_info_we_add
 
     region = _alloc_boat_instance(boat_type)
     session._shipyard_region = region
@@ -585,26 +577,13 @@ def _prepare_shipyard_entity(session, boat_type):
     sz_x, sz_z = boat_type.subscene_size
 
     # WE INFO ADD payload
-    bcx = session.build_center_x
-    bcz = session.build_center_z
-    bzx = (bcx >> 3) - 6
-    bzz = (bcz >> 3) - 6
-    adds = [{
-        "index": we_index,
-        "type_id": boat_type.we_type_id,
-        "size_x": sz_x,
-        "size_z": sz_z,
-        "priority": 2,
-        "fine_x": fine_x,
-        "fine_z": fine_z,
-        "level": SHIPYARD_BOAT_LEVEL,
-        "angle": SHIPYARD_BOAT_ANGLE,
-    }]
-    we_info = encode_worldentity_info(
-        [], adds, bzx, bzz)
+    we_info = add_local_boat(
+        we_index, boat_type.we_type_id, sz_x, sz_z,
+        fine_x, fine_z, SHIPYARD_BOAT_LEVEL, SHIPYARD_BOAT_ANGLE,
+        session.build_center_x, session.build_center_z)
 
     # REBUILD_WORLDENTITY payload
-    we_rebuild = encode_rebuild_worldentity_v4(
+    we_rebuild = world_entity_payload(
         region.base_x, region.base_z,
         sz_x, sz_z,
         zone_lookup=make_zone_lookup(boat_type, region),
@@ -645,11 +624,9 @@ def _build_shipyard_deck_locs(region, boat_type, session, boat_slot):
 
     Mirrors build_deck_loc_packets (boat_scene.py): each zone header
     is followed immediately by its LOC_ADD packets.  Emitting headers
-    and locs in separate loops causes UPDATE_ZONE_FULL_FOLLOWS to bind
+    and locs in separate loops causes UPDATE_ZONE_FULL_FOLLOWS_V2 to bind
     all locs to the last-emitted zone, clearing the others."""
-    from engine.game.loc_world import (
-        _build_zone_full_header_at, build_loc_add_change,
-    )
+    from net.zone_codecs import full_header, build_loc_add_change
     from api.sailing.boat_scene import instance_coord as _instance_coord
     from content.skills.sailing.sailing_defs import hotspot_varbit
     from content.skills.sailing.sailing_facility_defs import get_facility
@@ -700,20 +677,18 @@ def _build_shipyard_deck_locs(region, boat_type, session, boat_slot):
             by_level_zone[zone_key].append((placeholder, lx, lz))
 
     # Emit zone headers then locs INSIDE the same loop — critical for
-    # UPDATE_ZONE_FULL_FOLLOWS semantics.
+    # UPDATE_ZONE_FULL_FOLLOWS_V2 semantics.
     for level in (0, 1, 2, 3):
         zone_keys = sorted(k for k in by_level_zone if k[0] == level)
         if not zone_keys:
-            packets.append((ServerProt243.UPDATE_ZONE_FULL_FOLLOWS,
-                            _build_zone_full_header_at(base_x, base_z,
+            packets.append((*full_header(base_x, base_z,
                                                        base_x, base_z,
                                                        level),
                             f"WE_ZONE_FULL(L{level})"))
             continue
         for zone_key in zone_keys:
             _, zx_abs, zz_abs = zone_key
-            packets.append((ServerProt243.UPDATE_ZONE_FULL_FOLLOWS,
-                            _build_zone_full_header_at(base_x, base_z,
+            packets.append((*full_header(base_x, base_z,
                                                        zx_abs, zz_abs,
                                                        level),
                             f"WE_ZONE_FULL(L{level}@{zx_abs},{zz_abs})"))
@@ -756,9 +731,7 @@ def _open_sidepanel(session):
 
     # Open sidepanel
     dest_if, dest_child = translate_target(session, *SLOT_SIDE0)
-    _pkt(session, ServerProt243.IF_OPENSUB,
-         build_if_open_sub(IF_SIDEPANEL, dest_if, dest_child,
-                           SUB_OVERLAY),
+    _pkt(session, *encode_if_open_sub(IF_SIDEPANEL, dest_if, dest_child, SUB_OVERLAY),
          f"IF_OPENSUB(sailing_sidepanel -> {dest_if}:{dest_child})")
 
     # Tab button event on stone0
@@ -919,12 +892,10 @@ def _handle_customisation_close(session):
 # FACILITY BUILD — IF_SCRIPT_TRIGGER from 939:17
 # ═══════════════════════════════════════════════════════════════════
 
-def _handle_facility_build_trigger(session, payload, players):
+def _handle_facility_build_trigger(session, info, players):
     """Revision 243 IF_SCRIPT_TRIGGER packet handler.
     Routes 939:17 triggers to the facility build flow.
     Trigger args are (dbrow_id, flag) encoded as gVarInt2s."""
-    from api.player_output.interfaces import decode_if_script_trigger
-    info = decode_if_script_trigger(payload)
     iface, comp = info["interface_id"], info["component_id"]
 
     if iface != 939 or comp != 17:
@@ -1044,9 +1015,7 @@ def _facility_build_commit(session, boat_type, boat_slot, hotspot,
         send_we_zone_block as _send_we_zone_block,
         instance_coord as _instance_coord,
     )
-    from engine.game.loc_world import (
-        _build_zone_header_at, build_loc_add_change,
-    )
+    from net.zone_codecs import partial_header, build_loc_add_change
 
     region = getattr(session, "_shipyard_region", None)
     if region is None:
@@ -1102,7 +1071,7 @@ def _facility_build_commit(session, boat_type, boat_slot, hotspot,
         return
 
     hx, hz = _instance_coord(boat_type, region, hs_def.x, hs_def.z)
-    zone_hdr = _build_zone_header_at(region.base_x, region.base_z,
+    zone_hdr = partial_header(region.base_x, region.base_z,
                                      hx, hz, hs_def.level)
     # Build capture shows 3 LOC_ADDs — all use facility loc_id:
     #   1. at placeholder rotation  → clears the shape+angle slot
@@ -1116,7 +1085,7 @@ def _facility_build_commit(session, boat_type, boat_slot, hotspot,
                                    op_flags=0b10000)
 
     _send_we_zone_block(session, [
-        (ServerProt243.UPDATE_ZONE_PARTIAL_FOLLOWS, zone_hdr,
+        (*zone_hdr,
          f"WE_ZONE_HDR(facility@{hx},{hz})"),
         (*loc_clear,
          f"WE_LOC_ADD({facility.loc_id}@{hx},{hz} clear@rot={hs_def.rotation})"),
@@ -1276,9 +1245,7 @@ def _facility_remove_commit(session, boat_type, boat_slot, hotspot):
         send_we_zone_block as _send_we_zone_block,
         instance_coord as _instance_coord,
     )
-    from engine.game.loc_world import (
-        _build_zone_header_at, build_loc_add_change,
-    )
+    from net.zone_codecs import partial_header, build_loc_add_change
 
     region = getattr(session, "_shipyard_region", None)
     if region is None:
@@ -1328,7 +1295,7 @@ def _facility_remove_commit(session, boat_type, boat_slot, hotspot):
         return
 
     hx, hz = _instance_coord(boat_type, region, hs_def.x, hs_def.z)
-    zone_hdr = _build_zone_header_at(region.base_x, region.base_z,
+    zone_hdr = partial_header(region.base_x, region.base_z,
                                      hx, hz, hs_def.level)
     loc_clear = build_loc_add_change(hs_def.loc_id, hx, hz, 10, hs_def.rotation,
                                      op_flags=0b10000)
@@ -1336,7 +1303,7 @@ def _facility_remove_commit(session, boat_type, boat_slot, hotspot):
                                        hs_def.rotation)
 
     _send_we_zone_block(session, [
-        (ServerProt243.UPDATE_ZONE_PARTIAL_FOLLOWS, zone_hdr,
+        (*zone_hdr,
          f"WE_ZONE_HDR(remove@{hx},{hz})"),
         (*loc_clear,
          f"WE_LOC_ADD({hs_def.loc_id}@{hx},{hz} clear)"),
@@ -1901,19 +1868,15 @@ def _shipyard_disembark_tick1(session):
             send_we_zone_block as _send_we_zone_block,
             instance_coord as _instance_coord,
         )
-        from engine.game.loc_world import (
-            _build_zone_header_at, _build_loc_anim,
-        )
+        from net.zone_codecs import partial_header, loc_anim
         helm_x, helm_z = boat_type.helm_tile
         helm_inactive = boat_type.helm.loc_inactive
         hx, hz = _instance_coord(boat_type, region, helm_x, helm_z)
         _send_we_zone_block(session, [
-            (ServerProt243.UPDATE_ZONE_PARTIAL_FOLLOWS,
-             _build_zone_header_at(region.base_x, region.base_z,
+            (*partial_header(region.base_x, region.base_z,
                                    hx, hz, 1),
              "WE_ZONE_HDR(helm)"),
-            (ServerProt243.LOC_ANIM,
-             _build_loc_anim(hx, hz, 10, 0, helm_inactive),
+            (*loc_anim(hx, hz, 10, 0, helm_inactive),
              f"WE_LOC_ANIM(helm,{helm_inactive})"),
         ])
 
@@ -2030,8 +1993,8 @@ def _exit_shipyard_tick1(session, server):
     # ── C. Delete worldentity + free instance ──
     we_idx = getattr(session, "_shipyard_we_index", None)
     if we_idx is not None:
-        from net.worldentity_info import encode_worldentity_info
-        we_del = encode_worldentity_info([{"op": 0}], [], 0, 0)
+        from net.worldentity_codecs import remove_shipyard_boat
+        we_del = remove_shipyard_boat()
         session.player_info_state._we_pending = (
             we_del, None, None, None, [])
 
@@ -2175,10 +2138,9 @@ class SailingShipyardScript(PluginScript):
             lambda session, **kw: _handle_customisation_close(session))
 
         # IF_SCRIPT_TRIGGER — facility build from 939:17
-        from net.protocol_defs_r243 import ClientProt
-        server.packet_registry.register(
-            ClientProt.IF_SCRIPT_TRIGGER[0],
-            _handle_facility_build_trigger)
+        from net.protocol import register_interface_handler
+        register_interface_handler(server.packet_registry, "IF_SCRIPT_TRIGGER",
+                                   _handle_facility_build_trigger)
 
         # Shipyard manager — OPNPC3 (shop) + OPNPC4 (repair)
         on_op_npc(bus, 3, NPC_SHIPYARD_MANAGER,

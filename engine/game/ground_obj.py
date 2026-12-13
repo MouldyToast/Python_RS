@@ -27,8 +27,7 @@ __all__ = [
 import logging
 from dataclasses import dataclass
 
-from net.packet_framing import JagBuf
-from net.protocol_defs_r243 import ServerProt
+from net import zone_codecs as zones
 
 logger = logging.getLogger("rsprox.ground_obj")
 
@@ -196,16 +195,9 @@ class GroundObjRegistry:
                      op_flags=0xFF):
         """Encode + send OBJ_ADD_SPECIFIC to one player."""
         from api.player_output.output import _send
-        buf = JagBuf(capacity=17)
-        buf.p2_alt3(time_until_public)
-        buf.p2(time_until_despawn)
-        buf.p1_alt2(ownership_type)
-        buf.p1_alt2(op_flags)
-        buf.pdata((count & 0xFFFFFFFF).to_bytes(4, "big"))
-        buf.p4((level << 28) | (x << 14) | z)
-        buf.p1_alt1(never_becomes_public)
-        buf.p2(obj_id)
-        _send(session, ServerProt.OBJ_ADD_SPECIFIC, buf.to_bytes(),
+        _send(session, *zones.obj_add(
+            obj_id, count, x, z, level, time_until_public, time_until_despawn,
+            never_becomes_public, ownership_type, op_flags),
               f"OBJ_ADD({obj_id}x{count})")
 
     @staticmethod
@@ -213,11 +205,7 @@ class GroundObjRegistry:
         """Encode + send OBJ_DEL_SPECIFIC to one player.  count must
         match what the client sees or the del is ignored."""
         from api.player_output.output import _send
-        buf = JagBuf(capacity=10)
-        buf.p2_alt1(obj_id)
-        buf.p4_alt1((level << 28) | (x << 14) | z)
-        buf.p4_alt3(count)
-        _send(session, ServerProt.OBJ_DEL_SPECIFIC, buf.to_bytes(),
+        _send(session, *zones.obj_del(obj_id, count, x, z, level),
               f"OBJ_DEL({obj_id}x{count})")
 
     # ---- convenience: registry + wire in one call -------------------

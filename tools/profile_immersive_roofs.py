@@ -6,7 +6,7 @@ from pathlib import Path
 
 from playwright.sync_api import sync_playwright
 
-from net.rebuild_r243 import encode_rebuild_region_v2
+from net.rebuild import rebuild_region
 from tools.profile_terrain_draw import cache_server
 
 
@@ -122,7 +122,7 @@ def capture(cache, chromium):
             return None
 
         packet = {"type": "rebuild_region", "bytes": base64.b64encode(
-            encode_rebuild_region_v2(3205, 3221, template)).decode()}
+            rebuild_region(3205, 3221, template)[1]).decode()}
         page.evaluate("p => client.applyServerPacket(p, performance.now(), 0)", packet)
         wait_for_geometry(page, True, instance=True)
         toggle(page, False)

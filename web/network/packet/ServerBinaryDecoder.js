@@ -9,6 +9,24 @@ function requireLength(bytes, length) {
     if (bytes.length !== length) throw new RangeError(`Invalid revision-243 packet length (expected ${length})`);
 }
 
+function readScriptArray(reader, type) {
+    const length = reader.readVarInt2();
+    // Each element occupies at least one byte. Leave room for the final script ID.
+    if (length < 0 || length > reader.data.byteLength - reader.offset - 4) {
+        throw new RangeError("Invalid RUNCLIENTSCRIPT array length");
+    }
+    const values = new Array(length);
+    for (let i = 0; i < length; i++) {
+        if (type === "X") {
+            values[i] = reader.readString();
+        } else {
+            const packed = reader.readVarInt2();
+            values[i] = (packed >>> 1) ^ -(packed & 1);
+        }
+    }
+    return values;
+}
+
 function decodeWidgetOrVarp(type, bytes) {
     switch (type) {
         case "if_open_top":
@@ -23,6 +41,10 @@ function decodeWidgetOrVarp(type, bytes) {
         case "if_close_sub":
             requireLength(bytes, 4);
             return {type: "widget", payload: {action: "close_sub", targetUid: new ByteBuffer(bytes).readInt()}};
+        case "update_inv_stoptransmit":
+            requireLength(bytes, 2);
+            return {type: "widget", payload: {action: "inventory_stop_transmit",
+                inventoryId: bytes[0] | (bytes[1] << 8)}};
         case "update_inv_full":
         case "update_inv_partial": {
             const reader = new ByteBuffer(bytes);
@@ -82,6 +104,9 @@ function decodeWidgetOrVarp(type, bytes) {
             for (let index = args.length - 1; index >= 0; index--) {
                 switch (descriptor[index]) {
                     case "s": args[index] = reader.readString(); break;
+                    case "Ï": args[index] = reader.readLong(); break;
+                    case "W":
+                    case "X": args[index] = readScriptArray(reader, descriptor[index]); break;
                     case "i": args[index] = reader.readInt(); break;
                     default: throw new Error(`Unknown RUNCLIENTSCRIPT argument type ${descriptor[index]}`);
                 }
@@ -134,7 +159,7 @@ function decodeScenery(type, bytes, {buildBase, zone} = {}) {
             y: buildBase[1] + signed(full ? unneg(bytes[0]) : unsub(bytes[2])),
         }};
     }
-    if (type !== "loc_del" && type !== "loc_anim" && type !== "loc_add_change_v2" && type !== "loc_add_change_v3") return;
+    if (type !== "loc_del" && type !== "loc_anim" && type !== "loc_add_change_v3" && type !== "loc_add_change_v4") return;
     if (!zone) return {type: "loc_without_zone"};
     const reader = new ByteBuffer(bytes);
     const read = () => reader.readUnsignedByte();
@@ -150,7 +175,7 @@ function decodeScenery(type, bytes, {buildBase, zone} = {}) {
         props = unadd(read());
         const low = unadd(read());
         animId = slotIndex(low | (read() << 8));
-    } else if (type === "loc_add_change_v2") {
+    } else if (type === "loc_add_change_v3") {
         opFlags = unsub(read());
         const count = unadd(read());
         for (let i = 0; i < count; i++) ops.push([unadd(read()), reader.readString()]);
@@ -304,19 +329,19 @@ export function decodeServerPacket(type, bytes, context) {
     const forceReload = ((128 - reader.byte()) & 255) === 1;
     const regionX = readZoneX();
     const regionY = reader.readBits(16);
-    const keyCount = reader.readBits(16);
+    const mapCount = reader.readBits(16);
     const templateChunks = Array.from({ length: 4 }, () =>
         Array.from({ length: 13 }, () =>
             Array.from({ length: 13 }, () => reader.readBits(1) ? reader.readBits(26) : -1)));
-    reader.pos = Math.ceil(reader.pos / 8) * 8;
-    const xteaKeys = Array.from({ length: keyCount }, () =>
-        Array.from({ length: 4 }, () => reader.signed(32)));
     const mapRegions = deriveRegionsFromTemplates(templateChunks);
-    return { type, payload: { regionX, regionY, forceReload, templateChunks, xteaKeys, mapRegions } };
+    if (reader.remaining >= 8 || mapRegions.length !== mapCount) {
+        throw new RangeError("Invalid REBUILD_REGION templates");
+    }
+    return { type, payload: { regionX, regionY, forceReload, templateChunks, mapRegions } };
 }
 
 function decodeProjectile(bytes) {
-    if (bytes.length !== 27) throw new RangeError("Invalid rev 243 PROJANIM_SPECIFIC_V4 length");
+    if (bytes.length !== 27) throw new RangeError("Invalid rev 243 PROJANIM_SPECIFIC_V5 length");
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     const unadd = index => (bytes[index] - 128) & 255;
     const altShort = index => (bytes[index + 1] << 8) | unadd(index);

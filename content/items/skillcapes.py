@@ -39,7 +39,7 @@ from engine.events.event_bus import PluginScript
 from engine.game.inv import (_get_inv, inv_add, inv_has,
                              inv_has_space, inv_send)
 from engine.game.teleport import standard_teleport
-from net.protocol_defs_r243 import ServerProt
+from net.player_codecs import run_energy
 
 logger = logging.getLogger("rsprox.skillcapes")
 
@@ -263,8 +263,7 @@ class SkillcapePlugin(PluginScript):
         and clears the varbit on expiry — no new timer needed."""
         session.run_energy = 100.0
         units = 10000   # 100.0 * 100
-        _send(session, ServerProt.UPDATE_RUNENERGY,
-              units.to_bytes(2, "big"), "UPDATE_RUNENERGY(10000)")
+        _send(session, *run_energy(units), "UPDATE_RUNENERGY(10000)")
         session.stamina_until = self.server.tick + STAMINA_DURATION
         session.varps.set_varbit(VARBIT_STAMINA, 1)
         _play_player_anim(session, session.combat, SEARCH_ANIM,

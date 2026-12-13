@@ -1,20 +1,38 @@
 import asyncio
-import os
 import re
 from urllib.error import HTTPError
 from urllib.parse import urljoin
 from urllib.request import Request, urlopen
 from contextlib import asynccontextmanager
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
+
+from tools import browser_test_config
+from tools.browser_test_config import CACHE_REQUIRED, TEST_CACHE
 
 from web import __main__ as launcher
 from web.cache_transport import CACHE_ID, MAX_DAT2_RANGE_BYTES
 
 
 class BrowserCacheStartupTests(unittest.IsolatedAsyncioTestCase):
+    def test_cache_discovery_requires_dat2_and_honours_explicit_path(self):
+        with TemporaryDirectory() as directory, patch.dict("os.environ", PYTHON_RS_TEST_CACHE=""):
+            root = Path(directory)
+            cache = root / ".runelite-offline" / "cache"
+            cache.mkdir(parents=True)
+            (cache / "xtea.json").touch()
+            with patch.multiple(browser_test_config, __file__=str(root / "tools" / "test.py"),
+                                RUNELITE_HOME=root, DATA_DIR=root):
+                self.assertIsNone(browser_test_config.find_test_cache())
+                (cache / "main_file_cache.dat2").touch()
+                self.assertEqual(browser_test_config.find_test_cache(), cache)
+                override = root / "explicit"
+                with patch.dict("os.environ", PYTHON_RS_TEST_CACHE=str(override)):
+                    self.assertEqual(browser_test_config.find_test_cache(), override)
+
     async def test_invalid_cache_never_starts_native_listener(self):
         with (
             patch.object(launcher, "create_directories"),
@@ -62,9 +80,9 @@ class BrowserCacheStartupTests(unittest.IsolatedAsyncioTestCase):
             port = endpoint.sockets[0].getsockname()[1]
             await asyncio.to_thread(self.check_startup_modules, f"http://127.0.0.1:{port}")
 
-    @unittest.skipUnless(os.environ.get("PYTHON_RS_TEST_CACHE"), "Set PYTHON_RS_TEST_CACHE to run the cache-backed test")
+    @unittest.skipUnless(TEST_CACHE, CACHE_REQUIRED)
     async def test_browser_serves_dat2_sector_ranges(self):
-        cache = Path(os.environ["PYTHON_RS_TEST_CACHE"])
+        cache = TEST_CACHE
         async with launcher.serve_browser(0, 43594, 1, cache_dir=cache, cache_only=True) as endpoint:
             port = endpoint.sockets[0].getsockname()[1]
             await asyncio.to_thread(self.check_dat2_sector_ranges, f"http://127.0.0.1:{port}", cache)

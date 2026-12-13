@@ -4,7 +4,8 @@ import subprocess
 import unittest
 from types import SimpleNamespace
 
-from api.npc.npc_info import NpcInfoState, _write_add
+from api.npc.npc_info import NpcInfoState
+from net.npc_codecs import _write_add
 from net.packet_framing import JagBuf
 from engine.game.npc_type_decoder import NpcTypeData
 from engine.game.npc_world import Npc, NpcWorld, NpcUpdateSnapshot, MOVE_WALK

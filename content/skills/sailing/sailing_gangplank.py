@@ -12,14 +12,14 @@ Implements the full boarding sequence captured from live OSRS. The server:
   2. Sets ~22 sailing varbits
   3. Teleports the player into the world entity sub-scene
   4. Spawns the boat HP NPC
-  5. Places all deck locs via LOC_ADD_CHANGE_V2
+  5. Places all deck locs via LOC_ADD_CHANGE_V3
   6. Replaces the combat tab with the sailing sidepanel
   7. Preloads sea creature animations
   8. Sets camera zoom for sailing
   9. On the NEXT tick: sets boat stats, plays sail-down anims, fades back
 
 Rendering is the world-entity path ONLY: WORLDENTITY_INFO_V7 (add, root
-context) + REBUILD_WORLDENTITY_V4 (entity context), with deck locs sent
+context) + REBUILD_WORLDENTITY_V2 (entity context), with deck locs sent
 in the entity-context section of the embark tick. REBUILD_REGION_V2 is
 deliberately NOT sent — the build area processor skips players with
 session.worldentity_ride set, keeping the root build area at the dock
@@ -29,8 +29,11 @@ collision + interaction at the player's instance coords.
 Install: content/skills/sailing/sailing_gangplank.py
 """
 
+from net import interface_output
+from net import script_codecs as script_packets
 import logging
 
+from net.protocol import encode_if_open_sub, encode_if_set_events
 from engine.events.event_bus import PluginScript
 from api.script.script_dsl import (
     on_op_loc_generic, on_player_login, on_player_logout,
@@ -39,15 +42,9 @@ from api.account.character.persistence_registry import PersistenceSegment
 from api.player_output.ui_api import (
     mes, run_client_script, _send_now, _open_sub, SUB_OVERLAY,
 )
-from api.player_output.interfaces import (
-    build_if_set_hide, build_if_set_text,
-    build_if_set_events_from_mask, build_if_open_sub, IfEvent,
-)
-from api.player_output.output import (
-    _build_runclientscript, _build_midi_song_v2, _send,
-)
-from net.packet_framing import JagBuf
-from net.protocol_defs_r243 import ServerProt
+from api.player_output.interfaces import IfEvent
+from api.player_output.output import _send
+from net import player_codecs as player_packets
 from engine.game.player_queue import queue_action, delay
 from engine.game.movement import telejump
 from api.instances.instance_region import get_region_manager
@@ -137,8 +134,7 @@ def _synth_sound(session, synth_id):
 
 
 def _hint_arrow_reset(session):
-    _pkt(session, ServerProt.HINT_ARROW,
-         b'\x00\x00\x00\x00\x00\x00', "HINT_ARROW(reset)")
+    _pkt(session, *player_packets.reset_hint_arrow(), "HINT_ARROW(reset)")
 from api.sailing.sailing_ui_helpers import (
     _fade_to_black, _fade_from_black,
     _pkt, _set_varbit, _set_varp, _flush_varps,
@@ -171,22 +167,17 @@ def _open_sidepanel(session, emit=None):
         mask = 0
         for op in ops:
             mask |= op
-        emit(ServerProt.IF_SETEVENTS_V2,
-             build_if_set_events_from_mask(iface, child, start=start,
-                                           end=end, mask=mask),
+        emit(*encode_if_set_events(iface, child, start, end, mask),
              f"IF_SETEVENTS({iface}:{child})")
 
     # Switch the side tab UI indicator to tab 0
-    emit(ServerProt.RUNCLIENTSCRIPT,
-         _build_runclientscript(CS2_SIDEBUTTON_SWITCH, 0),
+    emit(*script_packets.run_client_script(CS2_SIDEBUTTON_SWITCH, 0),
          f"CS2_{CS2_SIDEBUTTON_SWITCH}")
 
     # Open sidepanel at side0 (translate_target = the gameframe slot
     # resolution ui_api._open_sub performs)
     dest_if, dest_child = translate_target(session, *SLOT_SIDE0)
-    emit(ServerProt.IF_OPENSUB,
-         build_if_open_sub(IF_SIDEPANEL, dest_if, dest_child,
-                           SUB_OVERLAY),
+    emit(*encode_if_open_sub(IF_SIDEPANEL, dest_if, dest_child, SUB_OVERLAY),
          f"IF_OPENSUB(sailing_sidepanel -> {dest_if}:{dest_child})")
 
     # Tab button event on stone0
@@ -778,19 +769,15 @@ def _disembark_tick1(session):
     #    cur coords are NOT the helm.
     region = getattr(session, "sailing_region", None)
     if region is not None and boat_type is not None:
-        from engine.game.loc_world import (
-            _build_zone_header_at, _build_loc_anim,
-        )
+        from net.zone_codecs import partial_header, loc_anim
         helm_x, helm_z = boat_type.helm_tile
         helm_inactive = boat_type.helm.loc_inactive
         hx, hz = _instance_coord(boat_type, region, helm_x, helm_z)
         _send_we_zone_block(session, [
-            (ServerProt.UPDATE_ZONE_PARTIAL_FOLLOWS,
-             _build_zone_header_at(region.base_x, region.base_z,
+            (*partial_header(region.base_x, region.base_z,
                                    hx, hz, 1),
              "WE_ZONE_HDR(helm)"),
-            (ServerProt.LOC_ANIM,
-             _build_loc_anim(hx, hz, 10, 0, helm_inactive),
+            (*loc_anim(hx, hz, 10, 0, helm_inactive),
              f"WE_LOC_ANIM(helm,{helm_inactive})"),
         ])
 
@@ -1059,39 +1046,31 @@ def _login_restore(session, send, server):
     from api.player_output.ui_api import translate_target
 
     # 1. IF_SETTEXT — clear the fade overlay message label
-    send(ServerProt.IF_SETTEXT,
-         build_if_set_text(*COMP_FADE_MESSAGE, ""),
+    send(*interface_output.set_text(*COMP_FADE_MESSAGE, ""),
          "IF_SETTEXT(fade_msg)")
 
     # 2. IF_OPENSUB — open the fade overlay at the atmosphere slot
     atmo_if, atmo_child = translate_target(session, *SLOT_OVERLAY_ATMO)
-    send(ServerProt.IF_OPENSUB,
-         build_if_open_sub(IF_FADE_OVERLAY, atmo_if, atmo_child,
-                           SUB_OVERLAY),
+    send(*encode_if_open_sub(IF_FADE_OVERLAY, atmo_if, atmo_child, SUB_OVERLAY),
          f"IF_OPENSUB(fade_overlay -> {atmo_if}:{atmo_child})")
 
     # 3. RUNCLIENTSCRIPT — fade_overlay with from_alpha=255 (instant
     #    black; the normal boarding fade uses 0->255 over 15 ticks)
-    send(ServerProt.RUNCLIENTSCRIPT,
-         _build_runclientscript(CS2_FADE_OVERLAY, 255, 255, 0, 0, 0),
+    send(*script_packets.run_client_script(CS2_FADE_OVERLAY, 255, 255, 0, 0, 0),
          "CS2_948_FADE_OVERLAY(instant_black)")
 
     # 4. IF_SETHIDE — hide the HP bar
-    send(ServerProt.IF_SETHIDE,
-         build_if_set_hide(*COMP_HPBAR_HP, True),
+    send(*interface_output.set_hide(*COMP_HPBAR_HP, True),
          "IF_SETHIDE(hpbar)")
 
     # 5. RUNCLIENTSCRIPT — clear hpbar container children
-    send(ServerProt.RUNCLIENTSCRIPT,
-         _build_runclientscript(CS2_CC_DELETEALL,
+    send(*script_packets.run_client_script(CS2_CC_DELETEALL,
                                 (COMP_HPBAR_CONTAINER[0] << 16)
                                 | COMP_HPBAR_CONTAINER[1]),
          "CS2_2249_CC_DELETEALL(hpbar)")
 
     # 6. MINIMAP_TOGGLE — disable minimap (matches _fade_to_black)
-    mm = JagBuf(capacity=1)
-    mm.p1(2)
-    send(ServerProt.MINIMAP_TOGGLE, mm.to_bytes(), "MINIMAP(2)")
+    send(*player_packets.minimap(2), "MINIMAP(2)")
 
     # 7. VB_MINIMAP_STATE — rides the post-handler varp flush
     _set_varbit(session, VB_MINIMAP_STATE, 2)
@@ -1178,9 +1157,7 @@ def _switch_to_combat(session, op, sub, **_):
     _flush_varps(session)
     _open_sub(session, IF_COMBAT_INTERFACE, *SLOT_SIDE0, SUB_OVERLAY,
               "combat_interface")
-    _pkt(session, ServerProt.IF_SETEVENTS_V2,
-         build_if_set_events_from_mask(*SLOT_STONE0, start=-1, end=-1,
-                                       mask=IfEvent.Op1),
+    _pkt(session, *encode_if_set_events(*SLOT_STONE0, start=-1, end=-1, mask=IfEvent.Op1),
          "IF_SETEVENTS(stone0)")
 
 
@@ -1258,10 +1235,9 @@ class SailingGangplankScript(PluginScript):
                 _stop_navigating(session, info))
 
         # The client sends SET_HEADING for world clicks in heading mode.
-        from net.protocol_defs_r243 import ClientProt
+        from net.protocol import register_heading_handler
         from content.skills.sailing.sailing_boat import handle_set_heading
-        server.packet_registry.register(ClientProt.SET_HEADING[0],
-                                        handle_set_heading)
+        register_heading_handler(server.packet_registry, handle_set_heading)
 
         # Speed button — IF_BUTTON for sailing_sidepanel:
         # facilities_content_clicklayer (937:25). sub=2 speed up,
@@ -1317,7 +1293,7 @@ class SailingGangplankScript(PluginScript):
         # Charting marker locs are static cache locs in ocean
         # mapsquares that the client can't decrypt. Register them
         # in LocWorld._changes so the zone replay processor
-        # includes them in UPDATE_ZONE_FULL_FOLLOWS on every
+        # includes them in UPDATE_ZONE_FULL_FOLLOWS_V2 on every
         # zone rebuild.
         from content.skills.sailing.sailing_charting import (
             register_ocean_charting_locs,

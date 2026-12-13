@@ -19,18 +19,15 @@ login-embark mirror, which rebuilds the same payloads through the
 login buffer instead).
 """
 
+from net import interface_output
 import logging
 
+from net.protocol import encode_if_set_events
 from api.player_output.ui_api import (
     run_client_script, _send_now, _open_sub, SUB_OVERLAY,
 )
-from api.player_output.interfaces import (
-    build_if_set_hide, build_if_set_text,
-    build_if_set_events_from_mask,
-)
-from api.player_output.output import _build_midi_song_v2
-from net.packet_framing import JagBuf
-from net.protocol_defs_r243 import ServerProt
+from net.effect_codecs import midi_song
+from net import player_codecs as player_packets
 
 logger = logging.getLogger("rsprox.sailing.ui")
 
@@ -57,21 +54,17 @@ def _flush_varps(session):
 
 
 def _if_sethide(session, iface, child, hidden):
-    _pkt(session, ServerProt.IF_SETHIDE,
-         build_if_set_hide(iface, child, hidden),
+    _pkt(session, *interface_output.set_hide(iface, child, hidden),
          f"IF_SETHIDE({iface}:{child}={hidden})")
 
 
 def _if_settext(session, iface, child, text):
-    _pkt(session, ServerProt.IF_SETTEXT,
-         build_if_set_text(iface, child, text),
+    _pkt(session, *interface_output.set_text(iface, child, text),
          f"IF_SETTEXT({iface}:{child})")
 
 
 def _minimap_toggle(session, state):
-    buf = JagBuf(capacity=1)
-    buf.p1(state)
-    _pkt(session, ServerProt.MINIMAP_TOGGLE, buf.to_bytes(),
+    _pkt(session, *player_packets.minimap(state),
          f"MINIMAP({state})")
 
 
@@ -80,8 +73,7 @@ def _play_music(session, midi_id):
         MUSIC_FADE_OUT_DELAY, MUSIC_FADE_OUT_SPEED,
         MUSIC_FADE_IN_DELAY, MUSIC_FADE_IN_SPEED,
     )
-    _pkt(session, ServerProt.MIDI_SONG_V2,
-         _build_midi_song_v2(midi_id,
+    _pkt(session, *midi_song(midi_id,
                              MUSIC_FADE_OUT_DELAY, MUSIC_FADE_OUT_SPEED,
                              MUSIC_FADE_IN_DELAY, MUSIC_FADE_IN_SPEED),
          f"MIDI({midi_id})")
@@ -91,9 +83,7 @@ def _if_setevents(session, iface, child, start, end, *ops):
     mask = 0
     for op in ops:
         mask |= op
-    _pkt(session, ServerProt.IF_SETEVENTS_V2,
-         build_if_set_events_from_mask(iface, child, start=start, end=end,
-                                       mask=mask),
+    _pkt(session, *encode_if_set_events(iface, child, start, end, mask),
          f"IF_SETEVENTS({iface}:{child})")
 
 def _fade_to_black(session):

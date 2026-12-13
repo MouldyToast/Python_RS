@@ -12,7 +12,7 @@ Server-side per-tick integration of the ridden boat's pose
     login initial tick — follows the moving boat with zero changes)
   - the sparse pose-mirror varbits (sailing_boat_spawned_angle/
     finex/finez)
-  - the mid-sail root rebuild (SL4): REBUILD_NORMAL_V2 recentred on
+  - the mid-sail root rebuild (SL4): REBUILD_NORMAL_V3 recentred on
     the live boat zone when it drifts REBUILD_ZONE_DELTA (4) zones
     from the last centre — with the nothing-resets discipline:
     NpcInfoState, the WE tracker and zone tracking all survive
@@ -56,7 +56,7 @@ set_varbit only dirties on change, so the unconditional call is
 wire-sparse exactly like the capture.
 
 Steering (SL3): handle_set_heading — the SET_HEADING client packet
-(opcode 13 in revision 243, g1Alt3 heading 0-15). The client converts a world click
+(opcode 13 in revision 243, heading 0-15). The client converts a world click
 into the 16-way heading while the default tile mode is `heading`
 (_navigate sets the mode, _stop_navigating clears it);
 heading × 128 = target_angle (0=S 4=W 8=N 12=E), the turn stepper
@@ -72,7 +72,6 @@ import logging
 import math
 
 from api.player_output.output import _flush_varps
-from net.packet_framing import JagBuf
 from net.worldentity_info import get_live_boat
 
 from content.skills.sailing.sailing_defs import (
@@ -379,8 +378,8 @@ def integrate_boats(active, tick):
 # STEERING — SET_HEADING (SL3)
 # ═══════════════════════════════════════════════════════════════════
 
-def handle_set_heading(session, payload, players):
-    """SET_HEADING (revision 243): g1Alt3 heading 0-15 — the
+def handle_set_heading(session, heading, players):
+    """SET_HEADING (revision 243): heading 0-15 — the
     0-2048 angle / 128. The client computes the 16-way direction
     from the world click while the default tile mode is `heading`,
     which is why every captured angle is a multiple of 128; the
@@ -393,7 +392,7 @@ def handle_set_heading(session, payload, players):
     state — the helm machine owns the tile mode — so anything
     else is stale or forged: dropped silently. Sets target_angle
     ONLY; speed stays helm-owned (_navigate_t2 / _stop_t1).
-    PacketHandlerRegistry signature (session, payload, players);
+    Decoded handler signature (session, heading, players),
     players unused."""
     boat = getattr(session, "sailing_boat", None)
     if boat is None or not boat.at_helm:
@@ -401,10 +400,7 @@ def handle_set_heading(session, payload, players):
     if session.varps.get_varbit(VB_BOAT_FACILITY_LOCKEDIN) \
             != FACILITY_LOCKEDIN_NAVIGATING:
         return
-    if len(payload) != 1:
-        return
-    heading = JagBuf(payload).g1_alt3()
-    if heading > 15:
+    if heading is None or not 0 <= heading <= 15:
         return
     boat.target_angle = heading * (ANGLE_FULL // 16)
     logger.debug(f"[{session.username}] SET_HEADING {heading} → "

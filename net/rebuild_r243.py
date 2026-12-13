@@ -3,6 +3,21 @@
 from net.packet_framing import JagBuf, PROTOCOL_CAPACITY
 
 
+LOGIN_GPI_SIZE = (30 + (PROTOCOL_CAPACITY - 2) * 18 + 7) // 8
+
+
+def npc_build_base(payload, *, instanced=False):
+    """Southwest tile of the revision-243 rebuild, in its active world."""
+    if instanced:
+        x_hi, x_lo, z_hi, z_lo = payload[1:5]
+        zone_z = z_hi << 8 | z_lo
+    else:
+        x_hi, x_lo, z_lo, z_hi = payload[-4:]
+        zone_z = z_hi << 8 | ((z_lo - 128) & 255)
+    zone_x = x_hi << 8 | ((x_lo - 128) & 255)
+    return (zone_x - 6) << 3, (zone_z - 6) << 3
+
+
 def build_gpi_init_block(player_index, coord_x, coord_z, level=0,
                          registry=None):
     """Build GPI init block. If registry is provided, write real
@@ -27,89 +42,65 @@ def encode_rebuild_login_v2(player_index, coord_x, coord_z, level=0,
     """Build the GPI initialization block followed by the static rebuild."""
     gpi = build_gpi_init_block(player_index, coord_x, coord_z, level,
                                registry=registry)
-    return gpi + encode_rebuild_normal_v2(coord_x, coord_z, world_area)
+    return gpi + encode_rebuild_normal_v3(coord_x, coord_z, world_area)
 
 
-def encode_rebuild_normal_v2(coord_x, coord_z, world_area=0):
+def encode_rebuild_normal_v3(coord_x, coord_z, world_area=0):
     """Encode the six-byte static rebuild payload."""
     zone_x = coord_x >> 3
     zone_z = coord_z >> 3
     footer = JagBuf(capacity=6)
-    # RSProx v243 StaticRebuildV2Decoder.
+    # RsProt RebuildNormalV3Encoder, also used after the login GPI block.
     footer.p2_alt3(world_area)
     footer.p2_alt2(zone_x)
     footer.p2_alt3(zone_z)
     return footer.to_bytes()
 
 
-def encode_rebuild_region_v2(coord_x, coord_z, zone_lookup,
-                              xtea_provider=None, reload=True):
-    """
-    REBUILD_REGION_V2 encodes a dynamic map built from zone copies.
-
-    zone_lookup(zone_x, zone_z, level) → (src_zx, src_zz, src_level,
-    rotation) or None.  Pass InstanceRegionManager.zone_copy_at.
-
-    xtea_provider(mapsquare_id) → (k0, k1, k2, k3) or None.
-    The client needs XTEA keys to decrypt template mapsquares from
-    its cache.  Pass XteaKeyStore.get_by_mapsquare, or None for
-    all-zero keys.
-
-    Wire:
-      p1Alt3(reload) p2Alt2(zoneX) p2(zoneZ)
-      p2(distinct source mapsquare count)
-      bitbuf, zone order level 0..3 / zx c-6..c+6 / zz c-6..c+6:
-        null zone  → 1 bit: 0
-        mapped     → 1 bit: 1, then 26 bits packed:
-                     (rot&3)<<1 | (src_zz&0x7FF)<<3 |
-                     (src_zx&0x3FF)<<14 | (src_level&3)<<24
-      FOR EACH distinct mapsquare:
-        p4(key[0]) p4(key[1]) p4(key[2]) p4(key[3])
-    """
-    center_zx = coord_x >> 3
-    center_zz = coord_z >> 3
-
+def _write_templates(buf, zone_lookup, start_x, start_z, width, height):
+    """RsProt encodeRegionV2. Both instance types finish after the template bits."""
     zones = []
-    mapsquare_list = []
-    mapsquare_seen = set()
+    mapsquares = set()
     for level in range(4):
-        for zx in range(center_zx - 6, center_zx + 7):
-            for zz in range(center_zz - 6, center_zz + 7):
-                ref = zone_lookup(zx, zz, level)
-                zones.append(ref)
-                if ref is not None:
-                    src_zx, src_zz, _src_level, _rot = ref
-                    ms_id = ((src_zx >> 3) << 8) | (src_zz >> 3)
-                    if ms_id not in mapsquare_seen:
-                        mapsquare_seen.add(ms_id)
-                        mapsquare_list.append(ms_id)
+        for zx in range(start_x, start_x + width):
+            for zz in range(start_z, start_z + height):
+                ref = zone_lookup(zx, zz, level) if zone_lookup is not None else None
+                if ref is None:
+                    zones.append(None)
+                    continue
+                x, z, source_level, rotation = ref
+                x &= 0x3ff
+                z &= 0x7ff
+                mapsquares.add(((x >> 3) << 8) | (z >> 3))
+                zones.append(((source_level & 3) << 24) | (x << 14) |
+                             (z << 3) | ((rotation & 3) << 1))
 
-    xtea_bytes = len(mapsquare_list) * 16
-    buf = JagBuf(capacity=16 + ((27 * len(zones) + 7) >> 3) + xtea_bytes)
-    # RSProx v243 RebuildRegionV2Decoder.
-    buf.p1_alt3(1 if reload else 0)
-    buf.p2_alt2(center_zx)
-    buf.p2(center_zz)
-    buf.p2(len(mapsquare_list))
+    buf.p2(len(mapsquares))
     buf.init_bit_access()
-    for ref in zones:
-        if ref is None:
+    for packed in zones:
+        if packed is None:
             buf.p_bits(1, 0)
-            continue
-        src_zx, src_zz, src_level, rot = ref
-        packed = (((rot & 0x3) << 1) |
-                  ((src_zz & 0x7FF) << 3) |
-                  ((src_zx & 0x3FF) << 14) |
-                  ((src_level & 0x3) << 24))
-        buf.p_bits(1, 1)
-        buf.p_bits(26, packed)
+        else:
+            buf.p_bits(1, 1)
+            buf.p_bits(26, packed)
     buf.finish_bit_access()
 
-    for ms_id in mapsquare_list:
-        keys = xtea_provider(ms_id) if xtea_provider else (0, 0, 0, 0)
-        if keys is None:
-            keys = (0, 0, 0, 0)
-        for k in keys:
-            buf.p4(k)
 
+def encode_rebuild_region_v2(coord_x, coord_z, zone_lookup, *, reload=True):
+    """Root instance centred on the player's zone, in plane/X/Z order."""
+    zone_x, zone_z = coord_x >> 3, coord_z >> 3
+    buf = JagBuf(capacity=7 + (4 * 13 * 13 * 27 + 7) // 8)
+    buf.p1_alt3(1 if reload else 0)
+    buf.p2_alt2(zone_x)
+    buf.p2(zone_z)
+    _write_templates(buf, zone_lookup, zone_x - 6, zone_z - 6, 13, 13)
+    return buf.to_bytes()
+
+
+def encode_rebuild_worldentity_v2(base_x, base_z, size_x, size_z, zone_lookup=None):
+    """Boat origin is in tiles. The entity's size is in zones."""
+    buf = JagBuf(capacity=6 + (4 * size_x * size_z * 27 + 7) // 8)
+    buf.p2(base_x)
+    buf.p2(base_z)
+    _write_templates(buf, zone_lookup, base_x >> 3, base_z >> 3, size_x, size_z)
     return buf.to_bytes()

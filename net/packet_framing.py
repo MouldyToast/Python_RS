@@ -348,6 +348,29 @@ class JagBuf:
 #  Source: OutgoingMessageEncoder.kt :: pSmart1Or2Enc()
 # ===================================================================
 
+def validate_packet_size(opcode, size_type, payload, context=""):
+    # Size-class guard: a VAR_BYTE length prefix is ONE byte - a
+    # payload over 255 wraps the prefix (306 & 0xFF = 50), the
+    # client reads the wrong frame length, and every packet after
+    # it misparses (permanent ISAAC/stream desync: interactions
+    # dead, eventual crash + GAMERECONNECT). Fail loudly instead.
+    if size_type == VAR_BYTE and len(payload) > 0xFF:
+        raise ValueError(
+            f"VAR_BYTE packet opcode={opcode}"
+            f"{f' ({context})' if context else ''} payload is "
+            f"{len(payload)}B - max 255. Split or shorten it.")
+    if size_type == VAR_SHORT and len(payload) > 0xFFFF:
+        raise ValueError(
+            f"VAR_SHORT packet opcode={opcode}"
+            f"{f' ({context})' if context else ''} payload is "
+            f"{len(payload)}B - max 65535.")
+    if size_type >= 0 and len(payload) != size_type:
+        raise ValueError(
+            f"Fixed-size packet opcode={opcode}"
+            f"{f' ({context})' if context else ''} expects "
+            f"{size_type}B, got {len(payload)}B.")
+
+
 class PacketWriter:
     def __init__(self, isaac_cipher):
         self.cipher = isaac_cipher
@@ -355,26 +378,7 @@ class PacketWriter:
         self.byte_offset = 0    # cumulative bytes this writer has produced
 
     def write_packet(self, opcode, size_type, payload, context: str = ""):
-        # Size-class guard: a VAR_BYTE length prefix is ONE byte - a
-        # payload over 255 wraps the prefix (306 & 0xFF = 50), the
-        # client reads the wrong frame length, and every packet after
-        # it misparses (permanent ISAAC/stream desync: interactions
-        # dead, eventual crash + GAMERECONNECT). Fail loudly instead.
-        if size_type == VAR_BYTE and len(payload) > 0xFF:
-            raise ValueError(
-                f"VAR_BYTE packet opcode={opcode}"
-                f"{f' ({context})' if context else ''} payload is "
-                f"{len(payload)}B - max 255. Split or shorten it.")
-        if size_type == VAR_SHORT and len(payload) > 0xFFFF:
-            raise ValueError(
-                f"VAR_SHORT packet opcode={opcode}"
-                f"{f' ({context})' if context else ''} payload is "
-                f"{len(payload)}B - max 65535.")
-        if size_type >= 0 and len(payload) != size_type:
-            raise ValueError(
-                f"Fixed-size packet opcode={opcode}"
-                f"{f' ({context})' if context else ''} expects "
-                f"{size_type}B, got {len(payload)}B.")
+        validate_packet_size(opcode, size_type, payload, context)
         buf = bytearray()
         call_start = getattr(self.cipher, "call_count", None)
         if opcode < 0x80:

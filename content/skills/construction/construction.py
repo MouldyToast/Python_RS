@@ -49,6 +49,7 @@ normal mode still shows hotspot locs for empty spaces; house location /
 style varbits (2187/2188) and the minimap-disable toggle during load are
 deferred cosmetics.
 """
+from net import interface_output
 import logging
 
 from api.config import refs
@@ -66,8 +67,6 @@ from api.player_output.ui_api import (
 from api.player_output.output import (
     _synth_sound, _play_player_anim, _send as _send_now,
 )
-from api.player_output.interfaces import build_if_set_position
-from net.protocol_defs_r243 import ServerProt
 from api.player_output.dialogs import (
     choice_dialog, mesbox, register_pausebutton_handler,
 )
@@ -786,8 +785,7 @@ class ConstructionPlugin(PluginScript):
         # Cache has icon_doors_none (370:18) at x=63 — between the
         # closed and open icons.  Move it to x=144 beside its radio
         # button (370:19 at x=163).
-        _send_now(session, ServerProt.IF_SETPOSITION,
-                  build_if_set_position(370, 18, 143, 123),
+        _send_now(session, *interface_output.set_position(370, 18, 143, 123),
                   "IF_SETPOSITION(poh_options:icon_doors_none)")
 
     def _opt_build_mode_on(self, session, **_):

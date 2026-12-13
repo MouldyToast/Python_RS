@@ -1,6 +1,7 @@
 """
 cache-oldschool-live-en-b243-2026-11-25-15-23-27-openrs2#2777
 """
+from net.session_output import send as send_packet
 import asyncio
 import struct
 import random
@@ -13,15 +14,13 @@ from pathlib import Path
 from typing import Optional
 from dataclasses import dataclass, field
 
-from net.packet_buffer import PacketBuffer
 from net.crypto import (
     load_or_generate_rsa_key, rsa_decrypt_raw,
     IsaacRandom, StreamCipherPair,
     xtea_decrypt, get_modulus_hex,
 )
-from net.packet_framing import PacketReader, PacketWriter
-from net.rebuild_r243 import encode_rebuild_login_v2
-from net.protocol_defs_r243 import ClientProt, ServerProt
+from net.protocol import game_streams
+from net.rebuild import rebuild_login
 from net.player_info import PlayerInfoState
 from api.cache.xtea_loader import XteaKeyStore
 from api.cache.cache_store import CacheStore, container_size
@@ -52,27 +51,6 @@ from api.account.character.quest_completion_varps import QUEST_COMPLETION_VARPS
 
 from config import CURRENT_REVISION, RUNELITE_HOME, require_current_revision
 
-from net.packet_framing import JagBuf as _JagBuf
-
-from api.player_output.interfaces import (
-    InterfaceState, IfEvent, IF_OVERLAY, IF_MODAL,
-    pack_combined, unpack_combined,
-    build_if_open_top, build_if_open_sub, build_if_close_sub,
-    build_if_move_sub, build_if_set_text, build_if_set_hide,
-    build_if_set_events_v2, build_if_set_events_from_mask,
-    build_if_set_object, build_if_set_anim,
-    build_if_set_npc_head, build_if_set_npc_head_active,
-    build_if_set_player_head, build_if_set_model_v2,
-    build_if_set_position, build_if_set_colour, build_if_set_angle,
-    build_if_set_scroll_pos, build_if_set_rotate_speed,
-    build_if_clear_inv, build_if_set_player_model_self,
-    build_if_set_player_model_base_colour,
-    build_if_set_player_model_body_type,
-    build_if_set_player_model_obj,
-    build_if_resync_v2,
-    decode_if_button, decode_if_buttonx, decode_if_subop,
-    decode_if_buttond, decode_if_buttont,
-)
 from engine.game.varbits import VarbitStore, PlayerVarps, _to_i32
 from api.parsers.component_names import ComponentNames
 from api.config import refs
@@ -494,8 +472,7 @@ async def handle_game_login(
     logger.info(f"ISAAC ciphers: encode=seeds+50, decode=raw_seeds (SWAPPED ✓)")
 
     # Create protocol handlers with the ISAAC ciphers
-    pkt_writer = PacketWriter(encode_cipher)
-    pkt_reader = PacketReader(decode_cipher, ClientProt)
+    pkt_reader, pkt_writer = game_streams(decode_cipher, encode_cipher)
     pi_state = PlayerInfoState(player_index, username=username,
                                  registry=game_server.player_registry)
 
@@ -1028,7 +1005,7 @@ class GameServer:
         # route through self.music, PlayerMainProcess ticks it.
         self.music = MusicSystem(self.music_defs, self._region_tracks)
         # Per-player tick processors (Phase 4)
-        self.build_area_processor = PlayerBuildAreaProcessor(self.map_loader, self.xtea_store)
+        self.build_area_processor = PlayerBuildAreaProcessor(self.map_loader)
         self.main_process = PlayerMainProcess(
             bus=self.bus,
             combat_system=self.combat_system,
@@ -1057,12 +1034,12 @@ class GameServer:
     async def _send_rebuild_login(self, session: PlayerSession, x: int, y: int,
                                   level: int = 0):
         """
-        Send REBUILD_LOGIN via REBUILD_NORMAL_V2.
+        Send REBUILD_LOGIN via REBUILD_NORMAL_V3.
         Contains GPI init block + world area + zone coords. `level`
         defaults to 0 so existing call sites are unchanged (shim rule);
         the persistence path passes the restored plane.
         """
-        payload = encode_rebuild_login_v2(
+        prot, payload = rebuild_login(
             player_index=session.player_index,
             coord_x=x,
             coord_z=y,
@@ -1070,10 +1047,7 @@ class GameServer:
             world_area=0,
             registry=self.player_registry,
         )
-        packet = session.packet_writer.send_raw(
-            ServerProt.REBUILD_NORMAL_V2, payload, context="REBUILD_LOGIN"
-        )
-        session.writer.write(packet)
+        packet = send_packet(session, prot, payload, "REBUILD_LOGIN")
         await session.writer.drain()
         session.rebuild_sent = True
         logger.info(

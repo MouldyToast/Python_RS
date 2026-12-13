@@ -19,6 +19,7 @@ Install: content/skills/sailing/sailing_tasks.py
 
 from __future__ import annotations
 
+from net import interface_output
 import logging
 import random
 from typing import TYPE_CHECKING, Dict, Optional, Set
@@ -248,10 +249,6 @@ def _show_npc_dialog(session, npc_id: int, npc_name: str,
         _open_sub, SUB_MODAL, run_client_script, if_set_events, if_set_text,
     )
     from api.player_output.output import _send, _flush_varps
-    from api.player_output.interfaces import (
-        build_if_set_npc_head, build_if_set_anim,
-    )
-    from net.protocol_defs_r243 import ServerProt
 
     # Unclamp the chatmodal slot so the NPC dialog renders at full size
     session.varps.set_varbit(VB_CHATMODAL_UNCLAMP, 1)
@@ -264,14 +261,12 @@ def _show_npc_dialog(session, npc_id: int, npc_name: str,
               CHAT_MODAL[0], CHAT_MODAL[1], SUB_MODAL, "chat_left")
 
     # NPC chathead model
-    _send(session, ServerProt.IF_SETNPCHEAD,
-          build_if_set_npc_head(COMP_CHAT_LEFT_HEAD[0],
+    _send(session, *interface_output.set_npc_head(COMP_CHAT_LEFT_HEAD[0],
                                 COMP_CHAT_LEFT_HEAD[1], npc_id),
           f"npc_head_{npc_id}")
 
     # Chathead animation (happy expression for thank-you)
-    _send(session, ServerProt.IF_SETANIM,
-          build_if_set_anim(COMP_CHAT_LEFT_HEAD[0],
+    _send(session, *interface_output.set_anim(COMP_CHAT_LEFT_HEAD[0],
                             COMP_CHAT_LEFT_HEAD[1],
                             CHATHEAD_ANIM_HAPPY),
           "chathead_anim")

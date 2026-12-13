@@ -7,13 +7,15 @@ from pathlib import Path
 import subprocess
 import unittest
 
+from tools.browser_test_config import CACHE_REQUIRED, TEST_CACHE
+
 from api.cache.cache_store import CacheStore, decompress
 
 
-@unittest.skipUnless(os.environ.get("PYTHON_RS_TEST_CACHE"), "Set PYTHON_RS_TEST_CACHE")
+@unittest.skipUnless(TEST_CACHE, CACHE_REQUIRED)
 class ChatScriptTests(unittest.TestCase):
     def test_history_selector_from_cache(self):
-        cache = CacheStore(Path(os.environ["PYTHON_RS_TEST_CACHE"]))
+        cache = CacheStore(TEST_CACHE)
         try:
             scripts = {script_id: b64encode(decompress(cache.read_group(12, script_id))).decode("ascii")
                        for script_id in (553, 663, 925)}
@@ -47,7 +49,7 @@ assert.equal(vm.popInt(), latest);
         from playwright.sync_api import sync_playwright
         from tools.profile_terrain_draw import cache_server
 
-        cache = Path(os.environ["PYTHON_RS_TEST_CACHE"])
+        cache = TEST_CACHE
         with cache_server(cache) as port, sync_playwright() as playwright:
             browser = playwright.chromium.launch(
                 executable_path=os.environ.get("PYTHON_RS_CHROMIUM"),
@@ -153,7 +155,7 @@ assert.equal(vm.popInt(), latest);
         from playwright.sync_api import sync_playwright
         from tools.profile_terrain_draw import cache_server
 
-        cache = Path(os.environ["PYTHON_RS_TEST_CACHE"])
+        cache = TEST_CACHE
         with cache_server(cache) as port, sync_playwright() as playwright:
             browser = playwright.chromium.launch(
                 executable_path=os.environ.get("PYTHON_RS_CHROMIUM"),

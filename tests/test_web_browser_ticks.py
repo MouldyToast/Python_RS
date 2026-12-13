@@ -8,15 +8,15 @@ from unittest.mock import AsyncMock, patch
 
 from engine.game.movement import process_movement
 from engine.game.proj_types import PROJ_BOLT, ProjAnim
-from api.player_output.interfaces import build_if_open_top, build_if_set_events_v2, build_if_set_text
-from api.player_output.output import (
-    _broadcast_proj_anim, _build_message_game, _build_runclientscript, _send_npc_spotanim, _send_player_spotanim, _synth_sound,
-)
+from net import interface_output, interface_codecs
+from api.player_output.output import _broadcast_proj_anim, _send_npc_spotanim, _send_player_spotanim, _synth_sound
+from net.social_codecs import game_message
+from net.script_codecs import run_client_script
 from engine.game.npc_type_decoder import NpcTypeData, decode_npc
 from engine.routefinder.collision_map import CollisionFlagMap
 from net.browser_server import browser_player_position, relay_ticks
-from net.rebuild_r243 import encode_rebuild_normal_v2, encode_rebuild_region_v2
-from net.native_client_r243 import npc_build_base
+from net.rebuild_r243 import encode_rebuild_normal_v3, encode_rebuild_region_v2
+from net.rebuild import npc_build_base
 from net.packet_framing import JagBuf
 from net.huffman import HuffmanCodec
 from net.player_info import PlayerInfoState
@@ -58,11 +58,11 @@ class BrowserTickTests(unittest.IsolatedAsyncioTestCase):
             (ServerProt.VARP_RESET[0], b""),
             (ServerProt.VARP_SMALL[0], small.to_bytes()),
             (ServerProt.VARP_LARGE[0], large.to_bytes()),
-            (ServerProt.IF_OPENTOP[0], build_if_open_top(378)),
-            (ServerProt.IF_SETEVENTS_V2[0], build_if_set_events_v2(378, 72, -1, 257, 0x120400, 0x80000001)),
-            (ServerProt.IF_SETTEXT[0], build_if_set_text(378, 6, "Café")),
-            (ServerProt.MESSAGE_GAME[0], _build_message_game("A café table.")),
-            (ServerProt.RUNCLIENTSCRIPT[0], _build_runclientscript(1207, -7, "é", 123, "end")),
+            (ServerProt.IF_OPENTOP[0], interface_output.open_top(378)[1]),
+            (ServerProt.IF_SETEVENTS_V2[0], interface_codecs.set_events(378, 72, -1, 257, 0x8000000100120400)),
+            (ServerProt.IF_SETTEXT[0], interface_output.set_text(378, 6, 'Café')[1]),
+            (ServerProt.MESSAGE_GAME[0], game_message('A café table.')[1]),
+            (ServerProt.RUNCLIENTSCRIPT[0], run_client_script(1207, -7, 'é', 123, 'end')[1]),
         ]
         socket = SimpleNamespace(send=AsyncMock())
         native = SimpleNamespace(receive=AsyncMock(side_effect=[
@@ -145,7 +145,7 @@ assert.deepEqual(frame(2090), []);
         payload = write.call_args.args[2]
         socket = SimpleNamespace(send=AsyncMock())
         native = SimpleNamespace(receive=AsyncMock(side_effect=[
-            (ServerProt.PROJANIM_SPECIFIC_V4[0], payload),
+            (ServerProt.PROJANIM_SPECIFIC_V5[0], payload),
             (ServerProt.SERVER_TICK_END[0], b""),
             (ServerProt.LOGOUT[0], b""),
         ]))
@@ -250,19 +250,18 @@ assert.ok(Math.abs(shot.currentY - (3220.5 * 128 + 128)) < .01, 'the shot follow
         info = ServerProt.NPC_INFO_SMALL_V6[0]
         end = ServerProt.SERVER_TICK_END[0]
         instance = encode_rebuild_region_v2(
-            4000, 4104, lambda x, z, plane: (400, 800, 2, 3) if plane == 1 else None,
-            xtea_provider=lambda region: (1, 2, 3, -1))
+            4000, 4104, lambda x, z, plane: (400, 800, 2, 3) if plane == 1 else None)
         socket = SimpleNamespace(send=AsyncMock())
         native = SimpleNamespace(
-            npc_build_base=npc_build_base(encode_rebuild_normal_v2(3222, 3218)),
+            npc_build_base=npc_build_base(encode_rebuild_normal_v3(3222, 3218)),
             receive=AsyncMock(side_effect=[
                 (root, bytes([0, 0, 2])), (origin, bytes([54, 50])), (info, bytes([0])),
                 (root, bytes([0, 5, 1])), (origin, bytes([0, 0])),
-                (ServerProt.REBUILD_NORMAL_V2[0], encode_rebuild_normal_v2(0, 0)),
+                (ServerProt.REBUILD_NORMAL_V3[0], encode_rebuild_normal_v3(0, 0)),
                 (info, bytes([0])), (end, b""),
                 (root, bytes([0, 0, 3])), (ServerProt.REBUILD_REGION_V2[0], instance),
                 (origin, bytes([49, 51])), (info, bytes([0])),
-                (ServerProt.REBUILD_NORMAL_V2[0], encode_rebuild_normal_v2(3222, 3218)), (end, b""),
+                (ServerProt.REBUILD_NORMAL_V3[0], encode_rebuild_normal_v3(3222, 3218)), (end, b""),
                 (ServerProt.LOGOUT[0], b""),
             ]))
         await relay_ticks(socket, native)
@@ -281,7 +280,13 @@ const packets = JSON.parse(process.argv[1]);
 const {payload} = decodeServerPacket(packets[0].type, Buffer.from(packets[0].bytes, 'base64'));
 assert.deepEqual([payload.regionX, payload.regionY, payload.forceReload], [500, 513, true]);
 assert.deepEqual(payload.mapRegions, [50 * 256 + 100]);
-assert.deepEqual(payload.xteaKeys, [[1, 2, 3, -1]]);
+assert.equal("xteaKeys" in payload, false);
+const region = Buffer.from(packets[0].bytes, 'base64');
+assert.equal(region.length, 7 + Math.ceil((676 + 169 * 26) / 8));
+assert.throws(() => decodeServerPacket("rebuild_region", Buffer.concat([region, Buffer.alloc(16)])), RangeError);
+const badCount = Buffer.from(region);
+badCount.writeUInt16BE(2, 5);
+assert.throws(() => decodeServerPacket("rebuild_region", badCount), RangeError);
 let received = false;
 client.applyNpcInfo = () => {
     received = true;
@@ -507,10 +512,11 @@ for (const [i, stream] of streams.entries()) {
                        check=True, cwd=Path(__file__).resolve().parents[1])
 
     async def test_boat_packets_isolate_deck_locs_and_reused_npc_slots(self):
-        from api.npc.npc_info import encode_npc_info_we_add
+        from net.npc_codecs import encode_npc_info_we_add
         from content.skills.sailing.sailing_defs import RAFT_TYPE
-        from engine.game.loc_world import _build_zone_full_header_at, build_loc_add_change
-        from net.worldentity_info import encode_rebuild_worldentity_v4, encode_worldentity_info
+        from net.zone_codecs import full_header, build_loc_add_change
+        from net.rebuild_r243 import encode_rebuild_worldentity_v2
+        from net.worldentity_codecs import encode_worldentity_info
 
         raft = RAFT_TYPE
         slot = raft.hp_npc_index
@@ -529,20 +535,20 @@ for (const [i, stream] of streams.entries()) {
             return dict(index=view, type_id=raft.we_type_id, size_x=1, size_z=1,
                         priority=1, fine_x=40000, fine_z=30000, level=0, angle=128)
 
-        deck = encode_rebuild_worldentity_v4(
+        deck = encode_rebuild_worldentity_v2(
             *raft.subscene_base, *raft.subscene_size,
             zone_lookup=lambda x, z, plane: (*raft.template_zone, plane, 0))
         base_x, base_z = raft.subscene_base
-        deck_zone = _build_zone_full_header_at(base_x, base_z, base_x, base_z, 1)
+        deck_packet, deck_zone = full_header(base_x, base_z, base_x, base_z, 1)
         events = [end, (info, encode_npc_info_we_add(slot, 42, 0, 0)),
                   (membership, encode_worldentity_info([], [boat(5), boat(6)], 400, 400))]
         for view in [5, 6]:
             loc_prot, loc_payload = build_loc_add_change(59550 + view, base_x + 3, base_z + 4, 10, 1)
             events.extend([(ServerProt.SET_ACTIVE_WORLD_V2[0], bytes([0,view,1])),
                            (ServerProt.SET_NPC_UPDATE_ORIGIN[0], bytes(2)),
-                           (ServerProt.REBUILD_WORLDENTITY_V4[0], deck),
+                           (ServerProt.REBUILD_WORLDENTITY_V2[0], deck),
                            (info, encode_npc_info_we_add(slot, raft.hp_npc_id, *raft.hp_npc_pos[:2])),
-                           (ServerProt.UPDATE_ZONE_FULL_FOLLOWS[0], deck_zone),
+                           (deck_packet[0], deck_zone),
                            (loc_prot[0], loc_payload)])
         events.extend([(ServerProt.SET_ACTIVE_WORLD_V2[0], bytes(3)), end,
                        (membership, encode_worldentity_info([{"op":0},{"op":2,"dx":200}],[],0,0)), end,
@@ -571,7 +577,7 @@ for (const [i,tick] of JSON.parse(process.argv[1]).entries()) {
     if (i === 0) {
         assert.deepEqual(tick.serverPackets.slice(0,7).map(p=>p.type),
             ["rebuild_worldentity","rebuild_worldentity","world_entity_info",
-             "zone_full","loc_add_change_v2","zone_full","loc_add_change_v2"]);
+             "zone_full","loc_add_change_v3","zone_full","loc_add_change_v3"]);
         for (const id of [5,6]) {
             const loc = worldRenderer.worldEntityLocs.get(id).addedLocs.get("3843,6460,1,10");
             assert.equal(loc.locId, 59550 + id);

@@ -220,7 +220,6 @@ FOODS = {
     4563: F(0, name="GREEN_SWEETS"),
     4564: F(0, name="PINK_SWEETS"),
     4608: F(0, name="SUPER_KEBAB"),
-    4620: F(0, start='Eugh! It tastes horrible, and stains your fingers black.', end=None, name="BLACK_MUSHROOM"),
     6701: F(4, name="BAKED_POTATO"),
     6703: F(14, name="POTATO_WITH_BUTTER"),
     6705: F(16, name="POTATO_WITH_CHEESE"),
@@ -324,7 +323,6 @@ FOODS = {
     20881: F(20, name="MURNG_BAT"),
     22929: F(10, name="DRAGONFRUIT"),
     23874: F(20, start='You eat the food.', end='It heals some health.', name="PADDLEFISH"),
-    24782: F(5, start='It heals some health, and tastes concerningly nice.', name="MYSTERY_MEAT"),
     # -----------------------------------------------------------------
     # SPECIALS — hand-ported from Food.java enum bodies (all 55 read).
     # -----------------------------------------------------------------

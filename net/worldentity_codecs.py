@@ -1,0 +1,117 @@
+"""Revision 243 WORLDENTITY_INFO_V7 encoding and browser membership decoding."""
+from net.packet_framing import JagBuf
+
+
+def _run_length_width(value):
+    if value == 0:
+        return 0
+    if -128 <= value <= 127:
+        return 1
+    if -32768 <= value <= 32767:
+        return 2
+    return 3
+
+
+def _p_angled_coord_fine(buf, x, y, z, angle):
+    """Port of rsprot encodeAngledCoordFine."""
+    wx = _run_length_width(x); wy = _run_length_width(y)
+    wz = _run_length_width(z); wa = _run_length_width(angle)
+    buf.p1(wx | (wy << 2) | (wz << 4) | (wa << 6))
+    for w, v in ((wx, x), (wy, y), (wz, z), (wa, angle)):
+        if w == 1:
+            buf.p1(v & 0xFF)
+        elif w == 2:
+            buf.p2(v & 0xFFFF)
+        elif w == 3:
+            buf.p4(v)
+
+
+def encode_worldentity_info(highres, adds, build_zone_x, build_zone_z):
+    """WORLDENTITY_INFO_V7 payload.
+
+    highres: tracked entities, each {"op": 1|2|3, "dx","dy","dz","dangle"}.
+    adds: new entities, each {"index","type_id","size_x","size_z",
+          "priority","fine_x","fine_z","level","angle"}.
+    build_zone_x/z: observer's build-area zone origin.
+    """
+    buf = JagBuf(capacity=64 + 24 * (len(highres) + len(adds)))
+    buf.p1(len(highres))
+    for e in highres:
+        op = e["op"]
+        buf.p1(op)
+        if op == 0:
+            # Removal — rsprot processHighResolution writes the bare
+            # opcode byte ONLY: no coords, no ext-info flag. (SL1
+            # removes via count-trim — transmitting count < what the
+            # client knows drops the tail — but keep op-0 correct for
+            # future mid-list removals.)
+            continue
+        if op != 1:
+            _p_angled_coord_fine(buf, e.get("dx", 0), e.get("dy", 0),
+                                 e.get("dz", 0), e.get("dangle", 0))
+        buf.p1(0)  # ext-info flag: none
+    fx_off = build_zone_x << 10
+    fz_off = build_zone_z << 10
+    for a in adds:
+        buf.p2(a["index"])
+        packed_size = ((a["size_x"] & 0xF) << 4) | (a["size_z"] & 0xF)
+        buf.p1(a["priority"])
+        buf.p1_alt3(0)  # extended info flags
+        buf.p2(a["type_id"])
+        buf.p1_alt3(packed_size)
+        # Second component = FINE HEIGHT (vestigial since rev 226 —
+        # the client uses ground height), NOT the plane: rsprot
+        # passes currentCoordFine.y, which updateCoord() pins to 0.
+        # The level is never in this packet. a["level"] is always 0
+        # for the raft, so bytes are identical; never pass a nonzero
+        # plane here.
+        _p_angled_coord_fine(buf, a["fine_x"] - fx_off, a["level"],
+                             a["fine_z"] - fz_off, a["angle"])
+    return buf.to_bytes()
+
+
+def tracked_world_views(payload, previous):
+    """Read membership, boat types and deck dimensions from WORLDENTITY_INFO_V7."""
+    def after_coord(pos):
+        widths = payload[pos]
+        return pos + 1 + sum((0, 1, 2, 4)[(widths >> shift) & 3]
+                             for shift in (0, 2, 4, 6))
+
+    count = payload[0]
+    if count > len(previous):
+        raise ValueError("WORLDENTITY_INFO high-resolution count exceeds tracked views")
+    retained = {}
+    pos = 1
+    for view, deck in list(previous.items())[:count]:
+        op = payload[pos]
+        pos += 1
+        if op == 0:
+            continue
+        if op != 1:
+            pos = after_coord(pos)
+        if payload[pos] != 0:
+            raise ValueError("Unsupported world entity extended update")
+        pos += 1
+        retained[view] = deck
+    while pos < len(payload):
+        view = int.from_bytes(payload[pos:pos + 2], "big")
+        type_id = int.from_bytes(payload[pos + 4:pos + 6], "big")
+        size = (128 - payload[pos + 6]) & 255
+        retained[view] = (type_id, size >> 4, size & 15)
+        pos = after_coord(pos + 7)
+    if pos != len(payload):
+        raise ValueError("Truncated WORLDENTITY_INFO")
+    return retained
+
+
+def add_local_boat(index, type_id, size_x, size_z, fine_x, fine_z, level, angle,
+                   center_x, center_z):
+    """Rider and shipyard ADDs share priority and build-zone offsets."""
+    entry = dict(index=index, type_id=type_id, size_x=size_x, size_z=size_z,
+                 priority=2, fine_x=fine_x, fine_z=fine_z, level=level, angle=angle)
+    return encode_worldentity_info([], [entry], (center_x >> 3) - 6, (center_z >> 3) - 6)
+
+
+def remove_shipyard_boat():
+    """Explicit removal of the single display slot."""
+    return encode_worldentity_info([{"op": 0}], [], 0, 0)

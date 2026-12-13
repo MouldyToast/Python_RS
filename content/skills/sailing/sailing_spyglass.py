@@ -24,19 +24,18 @@ Install: content/skills/sailing/sailing_spyglass.py
 
 from __future__ import annotations
 
+from net import interface_output
 import logging
 import math
 
+from net.protocol import encode_if_open_sub, encode_if_set_events
 from api.config import refs
 from api.player_output.ui_api import (
     run_client_script, _send_now, _open_sub, SUB_OVERLAY, mes,
 )
-from api.player_output.interfaces import (
-    build_if_close_sub, build_if_open_sub, build_if_set_text,
-    build_if_set_hide, build_if_set_events_from_mask, IfEvent,
-)
-from net.packet_framing import JagBuf
-from net.protocol_defs_r243 import ServerProt
+from api.player_output.interfaces import IfEvent
+from net import effect_codecs as effects
+from net import player_codecs as player_packets
 from engine.game.player_queue import queue_action
 from api.sailing.sailing_ui_helpers import (
     _pkt, _set_varbit, _set_varp, _flush_varps, _minimap_toggle,
@@ -146,92 +145,62 @@ def _synth_sound(session, synth_id):
 
 def _cam_moveto_v3(session, x, z, height, rate, rate2,
                    height_relative=False):
-    buf = JagBuf(capacity=9)
-    buf.p1_alt2(rate)
-    buf.p1_alt2(rate2)
-    buf.p1_alt1(1 if height_relative else 0)
-    buf.p2_alt1(x)
-    buf.p2_alt1(height)
-    buf.p2_alt2(z)
-    _pkt(session, ServerProt.CAM_MOVETO_V3, buf.to_bytes(),
+    _pkt(session, *effects.camera_move(x, z, height, rate, rate2, height_relative),
          f"CAM_MOVETO_V3({x},{z} h={height} rate={rate},{rate2})")
 
 
 def _cam_lookat_v3(session, x, z, height, rate, rate2,
                    height_relative=False):
-    buf = JagBuf(capacity=9)
-    buf.p2(z)
-    buf.p2(x)
-    buf.p2(height)
-    buf.p1(rate2)
-    buf.p1_alt1(rate)
-    buf.p1_alt1(1 if height_relative else 0)
-    _pkt(session, ServerProt.CAM_LOOKAT_V3, buf.to_bytes(),
+    _pkt(session, *effects.camera_look(x, z, height, rate, rate2, height_relative),
          f"CAM_LOOKAT_V3({x},{z} h={height} rate={rate},{rate2})")
 
 
 def _cam_shake_reset(session):
     """Clear camera shake on each axis."""
     for axis in range(5):  # axes 0..4
-        b = JagBuf(capacity=4)
-        b.p1(axis)
-        b.p1(0)
-        b.p1(0)
-        b.p1(0)
-        _pkt(session, ServerProt.CAM_SHAKE, b.to_bytes(),
+        _pkt(session, *effects.camera_shake_reset(axis),
              f"CAM_SHAKE_RESET(axis={axis})")
 
 
 def _cam_reset(session):
     """Reset the camera."""
-    _pkt(session, ServerProt.CAM_RESET, b"", "CAM_RESET")
+    _pkt(session, *effects.camera_reset(), "CAM_RESET")
 
 
 def _cam_unlock(session, unlock=False):
     """Update the camera unlock flag."""
-    buf = JagBuf(capacity=1)
-    buf.p1_alt2(int(unlock))
-    _pkt(session, ServerProt.CAM_UNLOCK, buf.to_bytes(),
+    _pkt(session, *effects.camera_unlock(unlock),
          f"CAM_UNLOCK({unlock})")
 
 
 def _minimap_toggle(session, state):
     """MINIMAP_TOGGLE (43, 1) — p1(state). 0=normal, 2=disabled."""
-    buf = JagBuf(capacity=1)
-    buf.p1(state)
-    _pkt(session, ServerProt.MINIMAP_TOGGLE, buf.to_bytes(),
+    _pkt(session, *player_packets.minimap(state),
          f"MINIMAP_TOGGLE({state})")
 
 
 def _hide_ops(session, hide=True):
     """Send HIDENPCOPS + HIDELOCOPS + HIDEOBJOPS."""
-    for prot, name in ((ServerProt.HIDENPCOPS, "NPC"),
-                       (ServerProt.HIDELOCOPS, "LOC"),
-                       (ServerProt.HIDEOBJOPS, "OBJ")):
-        buf = JagBuf(capacity=1)
-        buf.pboolean(hide)
-        _pkt(session, prot, buf.to_bytes(), f"HIDE{name}OPS({hide})")
+    for packet, payload, name in player_packets.operation_visibility(hide):
+        _pkt(session, packet, payload, f"{name}({hide})")
 
 
 def _if_set_hide(session, comp, hidden):
     """Send IF_SETHIDE for a component."""
-    _pkt(session, ServerProt.IF_SETHIDE,
-         build_if_set_hide(comp[0], comp[1], hidden),
+    _pkt(session, *interface_output.set_hide(comp[0], comp[1], hidden),
          f"IF_SETHIDE({comp[0]}:{comp[1]}={hidden})")
 
 
 def _if_close(session, parent_child):
     """Close a sub-interface at toplevel_child."""
-    _pkt(session, ServerProt.IF_CLOSESUB,
-         build_if_close_sub(161, parent_child),
+    _pkt(session, *interface_output.close_sub(161, parent_child),
          f"IF_CLOSESUB(161:{parent_child})")
 
 
 def _if_open(session, sub_if, parent_child, sub_type=0):
     """Open a sub-interface on toplevel slot.
     sub_type: 0=normal, 1=overlay."""
-    _pkt(session, ServerProt.IF_OPENSUB,
-         build_if_open_sub(sub_if, 161, parent_child, sub_type),
+    _pkt(session, *encode_if_open_sub(sub_if, 161, parent_child, sub_type),
          f"IF_OPENSUB({sub_if}→161:{parent_child})")
 
 
@@ -268,7 +237,6 @@ _TABS_KEEP = {
 def _close_cutscene_tabs(session):
     """Close tabs and disable stone events for cutscene mode.
     Capture tick 4 (1986)."""
-    from api.player_output.interfaces import build_if_set_events_from_mask
 
     # Close the tabs that get fully removed
     for side_idx in _TABS_TO_CLOSE:
@@ -279,8 +247,7 @@ def _close_cutscene_tabs(session):
     # Disable stone tab buttons (stones 59–65 = side0–side6)
     for stone in range(STONE_SIDE0, STONE_SIDE6 + 1):
         # set_events with start=-1, end=-1, events=0 = disabled
-        _pkt(session, ServerProt.IF_SETEVENTS_V2,
-             build_if_set_events_from_mask(161, stone, -1, -1, 0),
+        _pkt(session, *encode_if_set_events(161, stone, -1, -1, 0),
              f"STONE_DISABLE({stone})")
 
     # Restricted-event tabs: close + reopen with limited events
@@ -288,9 +255,7 @@ def _close_cutscene_tabs(session):
         child = SIDE_SLOTS.get(side_idx)
         if child is not None:
             _if_open(session, sub_if, child)
-            _pkt(session, ServerProt.IF_SETEVENTS_V2,
-                 build_if_set_events_from_mask(
-                     161, child, 0, 0, events),
+            _pkt(session, *encode_if_set_events(161, child, 0, 0, events),
                  f"STONE_RESTRICT({side_idx})")
 
     # Close XP drops
@@ -306,7 +271,6 @@ def _reopen_all_tabs(session):
     """Reopen all side tabs with full events after cutscene.
     Mirrors the login gameframe setup from player_login_process.
     Capture tick 27 (2009)."""
-    from api.player_output.interfaces import build_if_set_events_from_mask
 
     # Side tab interface IDs in order
     _TAB_IFS = {
@@ -594,9 +558,7 @@ def _spyglass_tick1(session):
 def _spyglass_tick2(session):
     """Tick 2: Fade to black."""
     # Clear fade text
-    from api.player_output.interfaces import build_if_set_text
-    _pkt(session, ServerProt.IF_SETTEXT,
-         build_if_set_text(COMP_FADE_MSG[0], COMP_FADE_MSG[1], ""),
+    _pkt(session, *interface_output.set_text(COMP_FADE_MSG[0], COMP_FADE_MSG[1], ""),
          "FADE_TEXT_CLEAR")
 
     # Open fade overlay on atmosphere slot
@@ -736,9 +698,7 @@ def _spyglass_tick27(session):
     _reopen_all_tabs(session)
 
     # Fade from black
-    from api.player_output.interfaces import build_if_set_text
-    _pkt(session, ServerProt.IF_SETTEXT,
-         build_if_set_text(COMP_FADE_MSG[0], COMP_FADE_MSG[1], ""),
+    _pkt(session, *interface_output.set_text(COMP_FADE_MSG[0], COMP_FADE_MSG[1], ""),
          "FADE_TEXT_CLEAR_EXIT")
     _open_sub(session, IF_FADE_OVERLAY,
               COMP_OVERLAY_ATMO[0], COMP_OVERLAY_ATMO[1],

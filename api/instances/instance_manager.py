@@ -24,6 +24,7 @@ Events published on server.bus (unbound):
   instance_player_leave / instance_time_tick
   (OpenRune InstanceEvents.kt - kwargs mirror their fields.)
 """
+from net.session_output import send as send_packet
 import logging
 
 from api.instances.instance_session import InstanceSession, ACTIVE, RECLAIM, GRACE
@@ -73,12 +74,8 @@ def format_duration(ticks):
 # ======================================================================
 
 def _default_mes(session, text):
-    from api.player_output.output import _build_message_game
-    from net.protocol_defs_r243 import ServerProt
-    payload = _build_message_game(text)
-    packet = session.packet_writer.send_raw(
-        ServerProt.MESSAGE_GAME, payload, context="INSTANCE_MES")
-    session.writer.write(packet)
+    from net.social_codecs import game_message
+    send_packet(session, *game_message(text), "INSTANCE_MES")
 
 
 def _default_telejump(session, x, z, level):

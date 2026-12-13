@@ -17,10 +17,12 @@ Runs four player phases after world post-tick:
                                    delta computation
 
 """
+from net.session_output import send as send_packet
 import logging
 
+from engine.process.player_build_area_processor import root_position
 from net.player_info import build_tick_packets
-from net.protocol_defs_r243 import ServerProt
+from net.session_codecs import server_tick_end
 from net.worldentity_info import build_worldentity_packets, select_boats
 from api.npc.npc_info import encode_npc_info_for
 
@@ -71,11 +73,7 @@ class PlayerPostTickProcess:
             # SL6b: root presence for the player-visibility rule —
             # the ride anchor while aboard (instance cur coords can
             # never satisfy a root distance check), cur ashore.
-            we_ride = getattr(session, "worldentity_ride", None)
-            if we_ride is not None:
-                pi._root_x, pi._root_z = we_ride[1], we_ride[2]
-            else:
-                pi._root_x, pi._root_z = session.cur_x, session.cur_z
+            pi._root_x, pi._root_z, _ = root_position(session)
             self.player_registry.update_position(
                 session.player_index, session.cur_level,
                 session.cur_x, session.cur_z)
@@ -84,8 +82,14 @@ class PlayerPostTickProcess:
             # BEFORE any encode. Fills the tracker's pending
             # adds/removals, queues entity sections/events on the
             # info state, publishes _we_tracked for the SL6b rule.
-            select_boats(session)
-            pi.prepare_tick()
+            try:
+                select_boats(session)
+                pi.prepare_tick()
+                pi._update_failed = False
+            except Exception:
+                pi._update_failed = True
+                logger.exception("Player preparation failed for %s", session.username)
+                self.logout_process.queue_logout(session, reason="player_prepare_error")
         self.player_registry.prepare()
 
     # ------------------------------------------------------------------
@@ -105,14 +109,14 @@ class PlayerPostTickProcess:
                 if not session.logged_in:
                     continue
                 self.zone_processor.process(session)
-                session.writer.write(session.packet_writer.send_raw(
-                    ServerProt.SERVER_TICK_END, b"", context=f"LOOP_TICK#{tick}:TICK_END"))
+                send_packet(session, *server_tick_end(), f"LOOP_TICK#{tick}:TICK_END")
                 transport = session.writer.transport
                 if transport.get_write_buffer_size() > MAX_PENDING_OUTPUT_BYTES:
                     self.logout_process.queue_logout(session, reason="output_buffer_full")
                     transport.abort()
-            except Exception as e:
-                logger.error(f"Tick encode error for {session.username}: {e}")
+            except Exception:
+                logger.exception("Tick output failed for %s", session.username)
+                self.logout_process.queue_logout(session, reason="tick_output_error")
 
     async def _encode_player(self, session, tick: int, npc_updates):  # session: game_server.PlayerSession
         """Phase 2: encode and send packets (reads shared world state).
@@ -132,19 +136,10 @@ class PlayerPostTickProcess:
             # 15-tile render distance). All three MUST share one value
             # or the client reconstructs NPC adds against the wrong
             # base — the "NPCs on the water" displacement.
-            we_ride = getattr(session, "worldentity_ride", None)
-            if we_ride is not None:
-                root_x, root_z, root_level = we_ride[1], we_ride[2], we_ride[3]
-            else:
-                root_x, root_z = session.cur_x, session.cur_z
-                root_level = session.cur_level
+            root_x, root_z, root_level = root_position(session)
             root_rebuild = getattr(session, "pending_root_rebuild", None)
-            if root_rebuild is not None:
-                # Mid-sail REBUILD_NORMAL_V2 (sailing SL4) — queued
-                # by integrate_boats when the boat crossed the edge
-                # threshold this tick; consumed exactly once and
-                # encoded by build_tick_packets in the capture slot.
-                session.pending_root_rebuild = None
+            # No await between staging and write. A failed batch drops all callbacks.
+            pending = []
             tick_data = build_tick_packets(
                 session.packet_writer,
                 session.player_info_state,
@@ -155,12 +150,17 @@ class PlayerPostTickProcess:
                 build_center_z=session.build_center_z,
                 tick_context=f"LOOP_TICK#{tick}",
                 npc_info=encode_npc_info_for(session, npc_updates,
-                                             root_x, root_z, root_level),
-                worldentity_packets=build_worldentity_packets(session),
+                                             root_x, root_z, root_level, pending=pending),
+                worldentity_packets=build_worldentity_packets(session, pending=pending),
+                pending=pending,
                 root_rebuild=root_rebuild,
                 include_tick_end=False,
             )
             session.writer.write(tick_data)
+            for commit in pending:
+                commit()
+            if root_rebuild is not None:
+                session.pending_root_rebuild = None
             session.ticks_sent += 1
             if session.ticks_sent <= 10 or session.ticks_sent % 100 == 0:
                 logger.info(

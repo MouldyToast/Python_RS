@@ -128,6 +128,12 @@ export function registerWidgetOps(handlers) {
         ctx.pushInt(found ? 1 : 0);
     });
     handlers.set(Opcodes.CC_SETCOLOUR, (ctx, intOp) => setWidgetColor(ctx, getTargetWidget(ctx, intOp)));
+    handlers.set(Opcodes.IF_SETFILLCOLOUR, ctx => {
+        const widget = getWidgetFromStack(ctx);
+        const color = ctx.popInt();
+        setProperty(ctx, widget, "color2", color);
+        if (widget) widget.fillColor = color;
+    });
     handlers.set(Opcodes.IF_SETCOLOUR, ctx => setWidgetColor(ctx, getWidgetFromStack(ctx)));
     handlers.set(Opcodes.CC_SETFILL, (ctx, intOp) => {
         setProperty(ctx, getTargetWidget(ctx, intOp), "filled", ctx.popInt() === 1);
@@ -214,6 +220,14 @@ export function registerWidgetOps(handlers) {
         [Opcodes.IF_GETSCROLLX, "scrollX"], [Opcodes.IF_GETSCROLLY, "scrollY"],
         [Opcodes.IF_GETSCROLLWIDTH, "scrollWidth"], [Opcodes.IF_GETSCROLLHEIGHT, "scrollHeight"],
     ]) handlers.set(opcode, ctx => ctx.pushInt(getLayout(ctx, getWidgetFromStack(ctx), property)));
+    handlers.set(Opcodes.IF_GETCOLOUR, ctx => {
+        const widget = getWidgetFromStack(ctx);
+        ctx.pushInt(widget?.color ?? widget?.textColor ?? 0);
+    });
+    handlers.set(Opcodes.IF_GETFILLCOLOUR, ctx => {
+        const widget = getWidgetFromStack(ctx);
+        ctx.pushInt(widget?.color2 ?? widget?.fillColor ?? 0);
+    });
     handlers.set(Opcodes.IF_GETTEXT, ctx => ctx.pushString(getWidgetFromStack(ctx)?.text ?? ""));
     handlers.set(Opcodes.IF_SETCOLOUR, ctx => setWidgetColor(ctx, getWidgetFromStack(ctx)));
     handlers.set(Opcodes.CC_SETSCROLLSIZE, (ctx, intOp) => setScrollSize(ctx, getTargetWidget(ctx, intOp)));
@@ -392,12 +406,14 @@ export function registerWidgetOps(handlers) {
         const widget = getWidgetFromStack(ctx), opIndex = ctx.popInt();
         ctx.pushString(widget?.actions?.[opIndex - 1] ?? "");
     });
+    handlers.set(Opcodes.CC_TRIGGEROP, (ctx, intOp) => {
+        ctx.queueTriggerOp(getTargetWidget(ctx, intOp), ctx.popInt());
+    });
     handlers.set(Opcodes.IF_TRIGGEROP, ctx => {
         const [uid, slot, op] = ctx.takeInts(3);
         const parent = ctx.widgetManager.getWidgetByUid(uid);
         const widget = slot === -1 ? parent : parent?.children?.[slot] ?? findNestedDynamicChild(parent, slot);
-        if (!widget || op < 1 || op > 10) throw new Error("Invalid widget operation");
-        ctx.context.triggerWidgetOp?.(widget, op);
+        ctx.queueTriggerOp(widget, op);
     });
     handlers.set(Opcodes.CC_GETOP, (ctx, intOp) => {
         const op = ctx.popInt();

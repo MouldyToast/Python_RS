@@ -116,6 +116,8 @@ export function registerClientOps(handlers) {
     handlers.set(Opcodes.SIDEBAR_SETWIDTH, ctx => ctx.takeInts(2));
     handlers.set(Opcodes.SIDEBAR_CLEARWIDTH, ctx => ctx.popInt());
     // Like TSPS, enhanced client menu slots are separate from the native menu.
+    handlers.set(Opcodes.CLIENTOP_NPC_SET, ctx => { ctx.takeInts(2); ctx.popString(); });
+    handlers.set(Opcodes.CLIENTOP_NPC_DEL, ctx => ctx.popInt());
     handlers.set(Opcodes.CLIENTOP_PLAYER_DEL, ctx => ctx.popInt());
     handlers.set(Opcodes.CLIENTOP_TILE_SET, ctx => { ctx.takeInts(2); ctx.popString(); });
     handlers.set(Opcodes.CLIENTOP_TILE_DEL, ctx => ctx.popInt());
@@ -169,6 +171,40 @@ export function registerClientOps(handlers) {
         ctx.pushInt(0);
     });
     handlers.set(Opcodes.MINIMAP_SETZOOMABLE, ctx => { const enabled = ctx.popInt() === 1; ctx.context.setMinimapZoomable?.(enabled); });
+    handlers.set(Opcodes.MINIMAP_SETICONZOOMLIMIT, ctx => {
+        const limit = ctx.popInt();
+        ctx.context.setMinimapIconZoomLimit(limit);
+    });
+    handlers.set(Opcodes.STRINGVECTOR_CONTAINS, ctx => {
+        const alternate = ctx.popInt(), ignoreCase = ctx.popInt();
+        const vector = ctx.context.stringVectors?.get(ctx.popInt()) ?? [];
+        const value = ctx.popString() ?? "";
+        const found = ignoreCase || alternate
+            ? vector.some(entry => entry.toLowerCase() === value.toLowerCase())
+            : vector.includes(value);
+        ctx.pushInt(found ? 1 : 0);
+    });
+    handlers.set(Opcodes.STRINGVECTOR_CLEAR, ctx => {
+        const vectors = ctx.context.stringVectors ??= new Map();
+        vectors.set(ctx.popInt(), []);
+    });
+    // TSPS exposes an empty loot history and ignore lists on login.
+    for (const opcode of [Opcodes.LOOTTRACKER_SOURCENAMECOUNT, Opcodes.LOOTTRACKER_IGNORELOOTCOUNT,
+        Opcodes.LOOTTRACKER_IGNORESOURCECOUNT]) {
+        handlers.set(opcode, ctx => ctx.pushInt(0));
+    }
+    handlers.set(Opcodes.LOOTTRACKER_SOURCEQUERY_NEW, ctx => {
+        ctx.takeInts(3);
+        ctx.pushInt(0);
+    });
+    handlers.set(Opcodes.MINIMENU_TOGGLESCROLL, ctx => {
+        ctx.context.minimenuScrollEnabled = !ctx.context.minimenuScrollEnabled;
+    });
+    handlers.set(Opcodes.MINIMENU_GETSCROLL, ctx => ctx.pushInt(ctx.context.minimenuScrollEnabled ? 1 : 0));
+    handlers.set(Opcodes.MINIMENU_SETBLOCKMODE, ctx => {
+        const mode = ctx.popInt(), block = ctx.popInt();
+        if (block >= 0) ctx.context.setMinimenuBlockMode(block, mode);
+    });
     handlers.set(Opcodes.MINIMAP_GETZOOM, ctx => ctx.pushInt(ctx.context.getMinimapZoom?.() ?? 4));
     handlers.set(Opcodes.MINIMAP_SETZOOM, ctx => { const zoom = ctx.popInt(); ctx.context.setMinimapZoom?.(zoom); });
     handlers.set(Opcodes.IDLETIMER_GET, ctx => ctx.pushInt(ctx.context.getIdleTimerRemainingMs?.() ?? 0x7fffffff));

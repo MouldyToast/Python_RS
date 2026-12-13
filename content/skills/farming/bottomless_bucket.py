@@ -53,6 +53,7 @@ best guess - easy to retune once seen live.
 
 __all__ = ["BottomlessBucketPlugin"]
 
+from net import interface_output
 import logging
 
 from engine.events.event_bus import PluginScript
@@ -228,10 +229,7 @@ class BottomlessBucketPlugin(PluginScript):
 
     @staticmethod
     def _hide_popup_fader(session):
-        from api.player_output.interfaces import build_if_set_hide
-        from net.protocol_defs_r243 import ServerProt
-        _send_now(session, ServerProt.IF_SETHIDE,
-                  build_if_set_hide(POPUP_FADER[0], POPUP_FADER[1], True),
+        _send_now(session, *interface_output.set_hide(POPUP_FADER[0], POPUP_FADER[1], True),
                   "IF_SETHIDE(popupoverlay:fader)")
 
     def _do_empty(self, session):

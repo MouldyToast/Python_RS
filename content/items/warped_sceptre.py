@@ -17,7 +17,7 @@ from content.items.powered_staff import (
 from engine.events.event_bus import PluginScript
 from engine.game.inv import _get_inv, inv_count, inv_send
 from engine.game.proj_types import PROJ_MAGIC_SPELL
-from net.protocol_defs_r243 import ServerProt
+from net.interface_output import trigger_on_dialog_abort
 
 CHARGED = 28585
 UNCHARGED = 28583
@@ -191,7 +191,7 @@ class WarpedSceptre(PoweredStaff):
         if getattr(session, pending_attr) is pending:
             setattr(session, pending_attr, None)
             if pending_attr == "pending_count_input":
-                _send(session, ServerProt.TRIGGER_ONDIALOGABORT, b"", "abort warped sceptre prompt")
+                _send(session, *trigger_on_dialog_abort(), "abort warped sceptre prompt")
         session.varps.set_varbit(BUSY_VARBIT, 0)
         _flush_varps(session)
 

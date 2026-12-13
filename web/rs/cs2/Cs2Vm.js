@@ -101,6 +101,7 @@ export class Cs2Vm {
 
     run(script, intArgs = [], objectArgs = [], maxOpcount = Cs2Vm.MAX_OPCOUNT, longArgs = [],
         loadScript = this.context.loadScript) {
+        this.pendingTriggerOps = [];
         this.intStack = [];
         this.stringStack = [];
         this.longStack = [];
@@ -110,6 +111,13 @@ export class Cs2Vm {
         } finally {
             this.widgetManager.ensureLayout();
         }
+        // Script-triggered operations must run after the current listener.
+        for (const {widget, op} of this.pendingTriggerOps) this.context.triggerWidgetOp?.(widget, op);
+    }
+
+    queueTriggerOp(widget, op) {
+        if (!widget || op < 1 || op > 10) throw new Error("Invalid widget operation");
+        this.pendingTriggerOps.push({widget, op});
     }
 
     executeInternal(script, intArgs, objectArgs, longArgs, maxOpcount, loadScript) {

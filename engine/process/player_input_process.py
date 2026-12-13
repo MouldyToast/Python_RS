@@ -3,14 +3,11 @@ import asyncio
 import logging
 from collections import deque
 
-from net.packet_framing import JagBuf
-from net.protocol_defs_r243 import ServerProt
-from net.protocol_defs_r243 import ClientProt
-from api.player_output.output import _build_message_game, _flush_varps
-from api.player_output.interfaces import (
-    decode_if_button, decode_if_buttonx, decode_if_subop,
-    decode_if_buttond, decode_if_buttont,
-)
+from net import input_codecs, protocol
+from net.messages import MoveGameClick, MoveMinimapClick
+from net.social_codecs import game_message
+from net.session_output import send as send_packet
+from api.player_output.output import _flush_varps
 from engine.game.inv import INV_INVENTORY
 logger = logging.getLogger("rsprox.input")
 
@@ -20,10 +17,7 @@ MAX_PENDING_PACKETS = 1024
 
 def send_message_game(session, text):
     """Send a MESSAGE_GAME chatbox line (used by examine responses)."""
-    payload = _build_message_game(text)
-    pkt = session.packet_writer.send_raw(
-        ServerProt.MESSAGE_GAME, payload, context="MESSAGE_GAME")
-    session.writer.write(pkt)
+    send_packet(session, *game_message(text), "MESSAGE_GAME")
 
 
 class PlayerInputProcess:
@@ -122,86 +116,44 @@ class PlayerInputProcess:
         if self.interactions.handles(opcode):
             self.interactions.handle(session, opcode, payload)
             return
-        if opcode == ClientProt.MOVE_GAMECLICK[0]:
-            self._handle_move_click(session, payload, "MOVE_GAMECLICK")
-        elif opcode == ClientProt.MOVE_MINIMAPCLICK[0]:
-            self._handle_move_click(session, payload, "MOVE_MINIMAPCLICK")
-        elif opcode == ClientProt.IF_BUTTON[0]:
-            info = decode_if_button(payload)
-            name = self.comp_names.fmt(info['interface_id'], info['component_id'])
-            logger.debug(f"[{session.username}] IF_BUTTON: {name}")
-            self._handle_if_button(session, info['interface_id'], info['component_id'], 1)
-        elif opcode == ClientProt.IF_BUTTONX[0]:
-            info = decode_if_buttonx(payload)
-            if (info["interface_id"], info["component_id"]) == (149, 0) and info["obj"] >= 0:
-                # A preceding operation in the input queue may have changed the slot.
-                inventory = session.invs.get(INV_INVENTORY)
-                slot = info["sub"]
-                item = inventory[slot] if inventory is not None and 0 <= slot < len(inventory) else None
-                if item is None or item[0] != info["obj"]:
-                    return
-            name = self.comp_names.fmt(info['interface_id'], info['component_id'])
-            logger.debug(
-                f"[{session.username}] IF_BUTTONX: {name} "
-                f"sub={info['sub']} obj={info['obj']} op={info['op']}"
-            )
-            self._handle_if_button(
-                session, info['interface_id'], info['component_id'], info['op'], sub=info['sub'],
-            )
-            # All button handling (including music, dropdowns, and
-            # auto-generated toggles) routes through the event bus.
-        elif opcode == ClientProt.IF_SUBOP[0]:
-            info = decode_if_subop(payload)
-            logger.debug(
-                f"[{session.username}] IF_SUBOP: {info['interface_id']}:{info['component_id']} "
-                f"sub={info['sub']} obj={info['obj']} op={info['op']} subop={info['subop']}"
-            )
-            self._handle_if_subop(session, info)
-        elif opcode == ClientProt.IF_BUTTOND[0]:
-            info = decode_if_buttond(payload)
-            logger.debug(
-                f"[{session.username}] IF_BUTTOND: sel={info['sel_interface']}:{info['sel_component']} "
-                f"-> tgt={info['tgt_interface']}:{info['tgt_component']}"
-            )
-            self._handle_if_buttond(session, info)
-        elif opcode == ClientProt.IF_BUTTONT[0]:
-            info = decode_if_buttont(payload)
-            logger.debug(
-                f"[{session.username}] IF_BUTTONT: sel={info['sel_interface']}:{info['sel_component']} "
-                f"-> tgt={info['tgt_interface']}:{info['tgt_component']}"
-            )
-            self._handle_if_buttont(session, info)
-        elif opcode == ClientProt.RESUME_P_COUNTDIALOG[0]:
-            count = int.from_bytes(payload[:4], "big", signed=True)
-            logger.info("[%s] RESUME_P_COUNTDIALOG: %s", session.username, count)
-            self._handle_resume_countdialog(session, count)
-        elif opcode == ClientProt.MAP_BUILD_COMPLETE[0]:
+        binding = protocol.movement_binding(opcode)
+        if binding is not None:
+            self._handle_move_click(session, payload, *binding)
+            return
+        interface = protocol.interface_binding(opcode)
+        if interface is not None:
+            name, decode = interface
+            self._handle_interface_input(session, name, decode(payload))
+            return
+        name = protocol.core_input_name(opcode)
+        if name == "MAP_BUILD_COMPLETE":
             logger.debug("[%s] MAP_BUILD_COMPLETE", session.username)
             # Map-load handshake for content that gates on the client
             # finishing a rebuild (POH loading screen).  Fires for
             # every rebuild; subscribers filter on their own state.
             self.bus.publish_unbound("map_build_complete",
                                      session=session)
-        elif opcode in (
-            ClientProt.EVENT_MOUSE_CLICK_V2[0], ClientProt.EVENT_MOUSE_MOVE[0],
-            ClientProt.IDLE[0], ClientProt.NO_TIMEOUT[0],
-        ):
+        elif name in ("EVENT_MOUSE_CLICK_V2", "EVENT_MOUSE_MOVE", "IDLE", "NO_TIMEOUT"):
             return
-        elif opcode == ClientProt.WINDOW_STATUS[0]:
+        elif name == "WINDOW_STATUS":
             logger.debug("[%s] WINDOW_STATUS", session.username)
-        elif opcode == ClientProt.CLOSE_MODAL[0]:
-            # Sent by the client's `if_close` op — the standard steelborder
-            # X button (equipment stats, deathkeep, price checker, XP
-            # setup, ...) and the Esc key. rsmod CloseModalHandler calls
-            # ifClose — cancel dialogs, clear weak queues, close modals.
-            from api.player_output.ui_api import if_close
-            logger.info(f"[{session.username}] CLOSE_MODAL")
-            if_close(session, self.bus)
-            _flush_varps(session)
-        elif opcode == ClientProt.MESSAGE_PUBLIC[0]:
-            self._handle_public_chat(session, payload)
-        elif opcode == ClientProt.CLIENT_CHEAT[0]:
-            self._handle_client_cheat(session, payload)
+        elif name == "MESSAGE_PUBLIC":
+            from net.player_info import PlayerInfoState
+            codec = PlayerInfoState.huffman
+            if codec is None:
+                logger.warning("public chat received but huffman codec not loaded")
+                return
+            try:
+                message = input_codecs.decode_message_public(payload, codec)
+            except Exception as exc:
+                logger.warning("[%s] chat huffman decode failed: %s", session.username, exc)
+                return
+            if message is not None:
+                self._handle_public_chat(session, message)
+        elif name == "CLIENT_CHEAT":
+            message = input_codecs.decode_client_cheat(payload)
+            if message is not None and not message.autocomplete:
+                self._handle_client_cheat(session, message)
         else:
             handler = self.packet_registry.get(opcode) if self.packet_registry is not None else None
             if handler is None:
@@ -213,7 +165,62 @@ class PlayerInputProcess:
             )
             handler(session, payload, self._players_dict)
 
-    def _handle_move_click(self, session, payload, packet_name):
+    def _handle_interface_input(self, session, name, info):
+        if name == "IF_BUTTON":
+            component = self.comp_names.fmt(info['interface_id'], info['component_id'])
+            logger.debug(f"[{session.username}] IF_BUTTON: {component}")
+            self._handle_if_button(session, info['interface_id'], info['component_id'], 1)
+        elif name == "IF_BUTTONX":
+            if (info["interface_id"], info["component_id"]) == (149, 0) and info["obj"] >= 0:
+                # A preceding operation in the input queue may have changed the slot.
+                inventory = session.invs.get(INV_INVENTORY)
+                slot = info["sub"]
+                item = inventory[slot] if inventory is not None and 0 <= slot < len(inventory) else None
+                if item is None or item[0] != info["obj"]:
+                    return
+            component = self.comp_names.fmt(info['interface_id'], info['component_id'])
+            logger.debug(
+                f"[{session.username}] IF_BUTTONX: {component} "
+                f"sub={info['sub']} obj={info['obj']} op={info['op']}"
+            )
+            self._handle_if_button(
+                session, info['interface_id'], info['component_id'], info['op'], sub=info['sub'],
+            )
+            # All button handling (including music, dropdowns, and
+            # auto-generated toggles) routes through the event bus.
+        elif name == "IF_SUBOP":
+            logger.debug(
+                f"[{session.username}] IF_SUBOP: {info['interface_id']}:{info['component_id']} "
+                f"sub={info['sub']} obj={info['obj']} op={info['op']} subop={info['subop']}"
+            )
+            self._handle_if_subop(session, info)
+        elif name == "IF_BUTTOND":
+            logger.debug(
+                f"[{session.username}] IF_BUTTOND: sel={info['sel_interface']}:{info['sel_component']} "
+                f"-> tgt={info['tgt_interface']}:{info['tgt_component']}"
+            )
+            self._handle_if_buttond(session, info)
+        elif name == "IF_BUTTONT":
+            logger.debug(
+                f"[{session.username}] IF_BUTTONT: sel={info['sel_interface']}:{info['sel_component']} "
+                f"-> tgt={info['tgt_interface']}:{info['tgt_component']}"
+            )
+            self._handle_if_buttont(session, info)
+        elif name == "RESUME_P_COUNTDIALOG":
+            count = info
+            logger.info("[%s] RESUME_P_COUNTDIALOG: %s", session.username, count)
+            self._handle_resume_countdialog(session, count)
+        elif name == "CLOSE_MODAL":
+            # Sent by the client's `if_close` op — the standard steelborder
+            # X button (equipment stats, deathkeep, price checker, XP
+            # setup, ...) and the Esc key. rsmod CloseModalHandler calls
+            # ifClose — cancel dialogs, clear weak queues, close modals.
+            from api.player_output.ui_api import if_close
+            logger.info(f"[{session.username}] CLOSE_MODAL")
+            if_close(session, self.bus)
+            _flush_varps(session)
+
+    def _handle_move_click(self, session, payload, packet_name, message_type):
         from engine.game.player_queue import is_delayed
         _boat = getattr(session, "sailing_boat", None)
         if is_delayed(session) or (_boat is not None and _boat.at_helm):
@@ -227,49 +234,50 @@ class PlayerInputProcess:
             # player or leave a stuck flag.
             from api.player_output.output import clear_map_flag
             clear_map_flag(session)
-        elif len(payload) >= 5:
-            # Both 243 click variants share this movement prefix.
-            # The minimap telemetry after it is unused by gameplay.
-            buf = JagBuf(payload)
-            dest_x = buf.g2()
-            dest_z = buf.g2_alt3()
-            key_combo = buf.g1_alt1()
-            # ── clearPendingAction (OpenRune MoveGameClickHandler) ──
-            # Close modals, cancel dialogs, clear interaction.
-            from api.player_output.ui_api import clear_pending_action
-            clear_pending_action(session, self.bus)
-            # Combat-specific cleanup (queued hits still land).
-            from api.combat.combat_commons import cancel
-            cancel(session)
-            # Clear retaliate queue + face-lock. cancel() only
-            # resets face_entity when target_index is set, but
-            # start_npc_attack (auto-retaliate) sets face_entity
-            # before the interaction processor assigns target_index.
-            st = getattr(session, "combat", None)
-            if st is not None:
-                st.player_retaliate_queue = []
-            session.player_info_state.pending_face_entity = -1
-            # set_route with plain-walk defaults — folds the
-            # walk_click_stale_route_patch_v1 inline resets into
-            # the route-write API (audit v4 move #24): the walk
-            # click was the one producer that leaked stale
-            # strategy fields; the API sets all fields atomically
-            # and nulls _path/_route for the recompute.
-            from engine.game.movement import set_route
-            set_route(session, dest_x, dest_z, client_request=True)
-            # ctrl-click (key_combo=1) temporarily inverts run mode
-            # for this movement only. session.running is the
-            # persistent orb toggle — don't overwrite it. Must come
-            # AFTER set_route, which consumes ctrl_run to None (the
-            # no-ctrl case needs no else branch for that reason).
-            if key_combo == 1:
-                session.ctrl_run = not session.running
-            logger.debug(
-                f"[{session.username}] {packet_name} → ({dest_x},{dest_z}) "
-                f"key={key_combo} run_mode={'RUN' if session.running else 'WALK'}"
-                f"{' (ctrl→' + ('RUN' if session.ctrl_run else 'WALK') + ')' if session.ctrl_run is not None else ''}"
-                f" cur=({session.cur_x},{session.cur_z})"
-            )
+            return
+        message = protocol.decode_movement(message_type, payload)
+        if message is not None:
+            self._apply_move_click(session, message, packet_name)
+
+    def _apply_move_click(self, session, message: MoveGameClick | MoveMinimapClick, packet_name):
+        dest_x, dest_z = message.x, message.z
+        key_combo = message.key_combination
+        # ── clearPendingAction (OpenRune MoveGameClickHandler) ──
+        # Close modals, cancel dialogs, clear interaction.
+        from api.player_output.ui_api import clear_pending_action
+        clear_pending_action(session, self.bus)
+        # Combat-specific cleanup (queued hits still land).
+        from api.combat.combat_commons import cancel
+        cancel(session)
+        # Clear retaliate queue + face-lock. cancel() only
+        # resets face_entity when target_index is set, but
+        # start_npc_attack (auto-retaliate) sets face_entity
+        # before the interaction processor assigns target_index.
+        st = getattr(session, "combat", None)
+        if st is not None:
+            st.player_retaliate_queue = []
+        session.player_info_state.pending_face_entity = -1
+        # set_route with plain-walk defaults — folds the
+        # walk_click_stale_route_patch_v1 inline resets into
+        # the route-write API (audit v4 move #24): the walk
+        # click was the one producer that leaked stale
+        # strategy fields; the API sets all fields atomically
+        # and nulls _path/_route for the recompute.
+        from engine.game.movement import set_route
+        set_route(session, dest_x, dest_z, client_request=True)
+        # ctrl-click (key_combo=1) temporarily inverts run mode
+        # for this movement only. session.running is the
+        # persistent orb toggle — don't overwrite it. Must come
+        # AFTER set_route, which consumes ctrl_run to None (the
+        # no-ctrl case needs no else branch for that reason).
+        if key_combo == 1:
+            session.ctrl_run = not session.running
+        logger.debug(
+            f"[{session.username}] {packet_name} → ({dest_x},{dest_z}) "
+            f"key={key_combo} run_mode={'RUN' if session.running else 'WALK'}"
+            f"{' (ctrl→' + ('RUN' if session.ctrl_run else 'WALK') + ')' if session.ctrl_run is not None else ''}"
+            f" cur=({session.cur_x},{session.cur_z})"
+        )
 
     def _handle_if_button(self, session, interface_id, component_id, op, sub=-1):
         """Route interface button clicks via the event bus."""
@@ -453,50 +461,15 @@ class PlayerInputProcess:
                 f"[{session.username}] count-dialog callback failed")
         _flush_varps(session)
 
-    def _handle_public_chat(self, session, payload):
-        """MESSAGE_PUBLIC (revision 243, VAR_BYTE) — player typed public chat.
+    def _handle_public_chat(self, session, message):
+        """Echo through the local PLAYER_INFO chat block."""
+        session.player_info_state.set_chat(
+            message.message, message.colour, message.effect, message.pattern)
+        logger.info("[%s] public chat: %r (type=%s colour=%s effect=%s)",
+                    session.username, message.message, message.type, message.colour, message.effect)
 
-        Wire (RSProx 243 MessagePublicDecoder.kt):
-            g1(type) + g1(colour) + g1(effect)
-            + [pattern: (colour-12) bytes, only when colour in 13..20]
-            + huffman(message)
-            + [g1(clanType) trailing byte, only when type == 3 clan-main]
-
-        Echo path: the server mirrors the message back through the
-        PLAYER_INFO CHAT extended-info block on the local player — the
-        client renders both the overhead text and the chatbox line from
-        that one block (rsmod MessagePublicHandler → publicMessage).
-        """
-        from net.player_info import PlayerInfoState
-        if len(payload) < 3:
-            return
-        msg_type, colour, effect = payload[0], payload[1], payload[2]
-        pos = 3
-        pattern = None
-        if 13 <= colour <= 20:
-            n = colour - 12
-            pattern = bytes(payload[pos:pos + n])
-            pos += n
-        end = len(payload) - (1 if msg_type == 3 else 0)  # clan trailing byte
-        codec = PlayerInfoState.huffman
-        if codec is None:
-            logger.warning("public chat received but huffman codec not loaded")
-            return
-        try:
-            text = codec.decode(bytes(payload[pos:end]))
-        except Exception as e:
-            logger.warning(f"[{session.username}] chat huffman decode failed: {e}")
-            return
-        session.player_info_state.set_chat(text, colour, effect, pattern)
-        logger.info(f"[{session.username}] public chat: {text!r} "
-                    f"(type={msg_type} colour={colour} effect={effect})")
-
-    def _handle_client_cheat(self, session, payload):
-        """CLIENT_CHEAT carries a command and an optional 243 autocomplete flag."""
-        command, terminator, flags = payload.partition(b"\x00")
-        if not terminator or flags[:1] == b"\x01":
-            return
-        cmd = command.decode("latin-1", "replace").strip()
+    def _handle_client_cheat(self, session, message):
+        cmd = message.command.strip()
         logger.info(f"[{session.username}] ::{cmd}")
         from api.cheat.commands import dispatch
         dispatch(session, self.game or self, cmd)

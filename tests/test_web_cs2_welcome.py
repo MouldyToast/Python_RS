@@ -1,14 +1,15 @@
 """Run the revision-243 welcome scripts in Chromium against a local cache 2796."""
 from config import GAME_CACHE
 
+from tools.browser_test_config import CACHE_REQUIRED, TEST_CACHE
+
 from base64 import b64encode
 import logging
 import os
-from pathlib import Path
 import unittest
 
-from api.player_output.interfaces import build_if_open_sub, build_if_open_top, build_if_set_events_v2, build_if_set_text
-from api.player_output.output import _build_runclientscript
+from net import interface_codecs, interface_output
+from net.script_codecs import run_client_script
 from net.packet_framing import JagBuf
 
 
@@ -23,13 +24,13 @@ def varp_small(id, value):
     return packet("varp_small", payload.to_bytes())
 
 
-@unittest.skipUnless(os.environ.get("PYTHON_RS_TEST_CACHE"), "Set PYTHON_RS_TEST_CACHE to run the cache-backed test")
+@unittest.skipUnless(TEST_CACHE, CACHE_REQUIRED)
 class WelcomeScriptTests(unittest.TestCase):
     def test_welcome_scripts_from_cache(self):
         from playwright.sync_api import sync_playwright
         from tools.profile_terrain_draw import cache_server
 
-        cache = Path(os.environ["PYTHON_RS_TEST_CACHE"])
+        cache = TEST_CACHE
         chromium = os.environ.get("PYTHON_RS_CHROMIUM")
         logger = logging.getLogger("websockets.server")
         previous_level = logger.level
@@ -159,17 +160,17 @@ class WelcomeScriptTests(unittest.TestCase):
                         initialLastLogin, motw, opMask, hasSprite: Boolean(sprite?.size), banner, spinnerRemoved, onHover, onLeave,
                         sounds, staleEvent, pendingRoot, staleRoot: Boolean(staleRoot), normalRoot, running, logoutText, coldScripts, tabs};
                 }""", {
-                    "open": packet("if_open_top", build_if_open_top(378)),
+                    "open": packet("if_open_top", interface_output.open_top(378)[1]),
                     "initialVarp": varp_small(261, -1),
-                    "text": packet("if_set_text", build_if_set_text(378, 6, "Message of the week")),
-                    "flags": packet("if_set_events_v2", build_if_set_events_v2(378, 72, -1, -1, 0, 1)),
+                    "text": packet("if_set_text", interface_output.set_text(378, 6, 'Message of the week')[1]),
+                    "flags": packet("if_set_events_v2", interface_codecs.set_events(378, 72, -1, -1, 0x100000000)),
                     "lastLogin": varp_small(261, -2),
                     "inbox": varp_small(1781, 1),
-                    "banner": packet("run_client_script", _build_runclientscript(1207, 781, 1104, "Play", 0, 0)),
-                    "normalRoot": packet("if_open_top", build_if_open_top(161)),
-                    "logout": packet("if_open_sub", build_if_open_sub(182, 161, 86)),
-                    "inventory": packet("if_open_sub", build_if_open_sub(149, 161, 79)),
-                    "equipment": packet("if_open_sub", build_if_open_sub(387, 161, 80)),
+                    "banner": packet("run_client_script", run_client_script(1207, 781, 1104, 'Play', 0, 0)[1]),
+                    "normalRoot": packet("if_open_top", interface_output.open_top(161)[1]),
+                    "logout": packet("if_open_sub", interface_codecs.open_sub(182, 161, 86, 1)),
+                    "inventory": packet("if_open_sub", interface_codecs.open_sub(149, 161, 79, 1)),
+                    "equipment": packet("if_open_sub", interface_codecs.open_sub(387, 161, 80, 1)),
                 })
             finally:
                 browser.close()

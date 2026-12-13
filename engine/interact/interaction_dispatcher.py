@@ -1,9 +1,9 @@
-"""Dispatch revision 243 world interactions decoded by net.interaction_codecs_r243."""
+"""Dispatch decoded world interactions to gameplay handlers."""
 
 import logging
 
 from engine.game.inv import INV_INVENTORY
-from net.interaction_codecs_r243 import INTERACTION_PACKETS
+from net.protocol import interaction_binding
 
 logger = logging.getLogger("rsprox.interact")
 
@@ -32,19 +32,6 @@ class InteractionDispatcher:
         self.send_message = send_message or (lambda s, t: None)
         self.players = players   # {player_index: session} — OPPLAYERT
         self.bus = None  # set by GameServer after construction
-        # Packet name → gameplay operation.
-        self._routes = {}
-        for op in range(1, 6):
-            self._routes[f"OPNPC{op}_V2"] = ("npc", op)
-            self._routes[f"OPLOC{op}_V2"] = ("loc", op)
-            self._routes[f"OPLOC{op}_V3"] = ("loc", op)
-            self._routes[f"OPOBJ{op}_V2"] = ("obj", op)
-        self._examine_routes = {
-            "OPNPC6": "npc",
-            "OPLOC6_V1": "loc",
-            "OPLOC6_V2": "loc",
-            "OPOBJ6": "obj",
-        }
         # Multiloc resolution table — built at startup by
         # build_multiloc_table(). Maps base loc_id → resolution info.
         # {base_loc_id: ("varbit"|"varp", var_id, {value: resolved_loc_id}, default_loc|None)}
@@ -72,11 +59,11 @@ class InteractionDispatcher:
         return resolved
 
     def handles(self, opcode):
-        return opcode in INTERACTION_PACKETS
+        return interaction_binding(opcode) is not None
 
     def handle(self, session, opcode, payload):
         """Dispatch a revision 243 interaction packet."""
-        packet = INTERACTION_PACKETS.get(opcode)
+        packet = interaction_binding(opcode)
         if packet is None:
             return False
 
@@ -84,17 +71,19 @@ class InteractionDispatcher:
         if is_delayed(session):
             return True
 
-        packet_name, decode_payload = packet
-        info = decode_payload(payload)
-        if packet_name == "OPNPCT":
+        info = packet.decode(payload)
+        return self._dispatch(session, packet.kind, packet.op, info, packet.name)
+
+    def _dispatch(self, session, kind, op, info, packet_name):
+        if kind == "npc" and op == "t":
             npc = self.npc_world.get(info["index"])
             if npc is None:
-                logger.info(f"[{session.username}] OPNPCT index="
+                logger.info(f"[{session.username}] {packet_name} index="
                             f"{info['index']} — no such NPC")
                 return True
             info["npc"] = npc
             logger.info(
-                f"[{session.username}] OPNPCT {npc.name} "
+                f"[{session.username}] {packet_name} {npc.name} "
                 f"(npc {npc.type_id}, slot {npc.index}) — component "
                 f"{info['component'] >> 16}:{info['component'] & 0xFFFF}")
             handled = False
@@ -111,22 +100,22 @@ class InteractionDispatcher:
                         session=session, npc=npc, info=info)
             if not handled:
                 logger.info(
-                    f"[{session.username}]   ↳ unhandled OPNPCT: "
+                    f"[{session.username}]   ↳ unhandled {packet_name}: "
                     f"component {info['component'] >> 16}:"
                     f"{info['component'] & 0xFFFF} on npc "
                     f"{npc.type_id}")
             return True
-        if packet_name in ("OPLOCT_V1", "OPLOCT_V2"):
+        if kind == "loc" and op == "t":
             # Item-on-loc uses the same walk-to and arrival handling as loc clicks.
             if info["component"] == _INVENTORY_COMPONENT and not _inventory_target_source_matches(session, info):
                 return True
             info.update(subop=0, op="t")
             self._handle_locobj(session, "loc", "t", info)
             return True
-        if packet_name == "OPOBJT":
+        if kind == "obj" and op == "t":
             # Ground item handlers own range and visibility checks for targeted actions.
             logger.info(
-                f"[{session.username}] OPOBJT obj {info['id']} @ "
+                f"[{session.username}] {packet_name} obj {info['id']} @ "
                 f"({info['x']},{info['z']}) — component "
                 f"{info['component'] >> 16}:{info['component'] & 0xFFFF}")
             handled = False
@@ -136,21 +125,18 @@ class InteractionDispatcher:
                     session=session, info=info)
             if not handled:
                 logger.info(
-                    f"[{session.username}]   ↳ unhandled OPOBJT: "
+                    f"[{session.username}]   ↳ unhandled {packet_name}: "
                     f"component {info['component'] >> 16}:"
                     f"{info['component'] & 0xFFFF}")
             return True
-        if packet_name.startswith("OPPLAYER") and packet_name[-1].isdigit():
-            self._handle_player(session, int(packet_name[-1]), info)
-            return True
-        if packet_name == "OPPLAYERT":
+        if kind == "player" and op == "t":
             target = (self.players or {}).get(info["index"])
             if target is None or target is session:
-                logger.info(f"[{session.username}] OPPLAYERT index="
+                logger.info(f"[{session.username}] {packet_name} index="
                             f"{info['index']} — no such player")
                 return True
             logger.info(
-                f"[{session.username}] OPPLAYERT {target.username} "
+                f"[{session.username}] {packet_name} {target.username} "
                 f"(index {info['index']}) — component "
                 f"{info['component'] >> 16}:{info['component'] & 0xFFFF}")
             handled = False
@@ -160,22 +146,20 @@ class InteractionDispatcher:
                     session=session, target=target, info=info)
             if not handled:
                 logger.info(
-                    f"[{session.username}]   ↳ unhandled OPPLAYERT: "
+                    f"[{session.username}]   ↳ unhandled {packet_name}: "
                     f"component {info['component'] >> 16}:"
                     f"{info['component'] & 0xFFFF}")
             return True
-        if packet_name in self._examine_routes:
-            kind = self._examine_routes[packet_name]
+        if op == "examine":
             text = self.defs.get_examine(kind, info["type_id"])
             logger.info(f"[{session.username}] {packet_name} "
                         f"{self.defs.fmt(kind, info['type_id'])} → \"{text}\"")
             self.send_message(session, text)
             return True
 
-        route = self._routes.get(packet_name)
-        if route is None:
-            return False
-        kind, op = route
+        if kind == "player":
+            self._handle_player(session, op, info)
+            return True
         info["op"] = op
         if kind == "npc":
             self._handle_npc(session, op, info)

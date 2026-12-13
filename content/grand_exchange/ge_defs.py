@@ -30,7 +30,7 @@ SOURCES  (all rev-239 osrs-dumps, machine-verified)
                                  op4=History, op5=Sets
 
 WIRE FORMAT  (rsprot osrs-239 UpdateStockMarketSlotEncoder)
-    UPDATE_STOCKMARKET_SLOT_V1 — opcode 56, size 20, @Consistent:
+    UPDATE_STOCKMARKET_SLOT — opcode 56, size 20, @Consistent:
     p1(slot) p1(status) p2(obj) p4(price) p4(count)
     p4(completedCount) p4(completedGold)
 """
@@ -119,7 +119,8 @@ VARBIT_PRICE_CUSTOM      = refs.varbits.ge_price_custom   # bank_extratab, bits 
 # ge_collect_*. Only slots 6–7 use ge_collect_*. enum_150 is the
 # sole authority.
 #
-# Each inv has 2 slots:
+# Revision 243 defines three slots per container. The collection UI
+# addresses two payout slots:
 #   slot 0 = items (bought items for buy, unsold items for cancelled sell)
 #   slot 1 = coins (gold received for sell, gold refunded for cancelled buy)
 COLLECTION_INVS = {
@@ -132,7 +133,7 @@ COLLECTION_INVS = {
     6: 539,   # ge_collect_6
     7: 540,   # ge_collect_7
 }
-COLLECTION_INV_SIZE = 2
+COLLECTION_PAYOUT_SLOTS = 2
 
 # ── offer inventories (server-side only, NOT transmitted) ─────────
 OFFER_INVS = {

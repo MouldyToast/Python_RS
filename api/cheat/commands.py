@@ -32,6 +32,7 @@ Known limits (infrastructure, not command-level):
     spawned NPCs don't persist across restarts.
 """
 
+from net import script_codecs as script_packets
 import logging
 import shlex
 from pathlib import Path
@@ -72,6 +73,7 @@ def command(name, usage="", help="", aliases=()):
 # tournament_supplies, player_poison, content/bot).
 # ---------------------------------------------------------------------------
 
+from net.protocol import encode_if_set_events
 from api.player_output.output import _flush_varps, _msg, _send
 
 
@@ -670,32 +672,27 @@ def cmd_closeif(session, server, args):
 @command("cs2", usage="<script id> [args...]", aliases=("script",),
          help="Run a clientscript (ints and quoted strings)")
 def cmd_cs2(session, server, args):
-    from api.player_output.output import _build_runclientscript
-    from net.protocol_defs_r243 import ServerProt
     if not args:
         raise CommandError("Which script?")
     script = _int(args[0], "script id")
     cs_args = []
     for a in args[1:]:
         cs_args.append(int(a) if a.lstrip("-").isdigit() else a)
-    _send(session, ServerProt.RUNCLIENTSCRIPT,
-          _build_runclientscript(script, *cs_args), f"CS2_{script}")
+    _send(session, *script_packets.run_client_script(script, *cs_args), f"CS2_{script}")
     _msg(session, f"Ran cs2 {script}({', '.join(map(str, cs_args))}).")
 
 
 @command("events", usage="<iface> <comp> [start end] [mask]",
          help="Send IF_SETEVENTS (mask default Op1=2, ops1-10=2046)")
 def cmd_events(session, server, args):
-    from api.player_output.interfaces import build_if_set_events_from_mask
-    from net.protocol_defs_r243 import ServerProt
     if len(args) < 2:
         raise CommandError("Need interface and component")
     iface, comp = _int(args[0]), _int(args[1])
     start = _int(args[2]) if len(args) > 2 else 0
     end = _int(args[3]) if len(args) > 3 else start
     mask = _int(args[4]) if len(args) > 4 else 2   # IfEvent.Op1
-    payload = build_if_set_events_from_mask(iface, comp, start, end, mask)
-    _send(session, ServerProt.IF_SETEVENTS_V2, payload,
+    packet, payload = encode_if_set_events(iface, comp, start, end, mask)
+    _send(session, packet, payload,
           f"IF_SETEVENTS({iface}:{comp})")
     _msg(session, f"Events {iface}:{comp} subs {start}..{end} "
                   f"mask {hex(mask)}.")
@@ -707,37 +704,28 @@ def cmd_events(session, server, args):
 
 @command("energy", usage="[0-100]", help="Set run energy % (default 100)")
 def cmd_energy(session, server, args):
-    from net.packet_framing import JagBuf
-    from net.protocol_defs_r243 import ServerProt
+    from net import player_codecs as player_packets
     pct = _int(args[0], "energy") if args else 100
     pct = max(0, min(100, pct))
-    buf = JagBuf(capacity=2)
-    buf.p2(pct * 100)             # UPDATE_RUNENERGY: p2(0..10000)
-    _send(session, ServerProt.UPDATE_RUNENERGY, buf.to_bytes(),
-          "UPDATE_RUNENERGY")
+    _send(session, *player_packets.run_energy(pct * 100), "UPDATE_RUNENERGY")
     _msg(session, f"Run energy set to {pct}%.")
 
 
 @command("weight", usage="<kg>", help="Set displayed carried weight")
 def cmd_weight(session, server, args):
-    from net.packet_framing import JagBuf
-    from net.protocol_defs_r243 import ServerProt
+    from net import player_codecs as player_packets
     kg = _int(args[0], "weight") if args else 0
-    buf = JagBuf(capacity=2)
-    buf.p2(kg & 0xFFFF)           # UPDATE_RUNWEIGHT: p2(kg, signed)
-    _send(session, ServerProt.UPDATE_RUNWEIGHT, buf.to_bytes(),
-          "UPDATE_RUNWEIGHT")
+    _send(session, *player_packets.run_weight(kg), "UPDATE_RUNWEIGHT")
     _msg(session, f"Weight set to {kg}kg.")
 
 
 @command("music", usage="<midi id|name>", help="Play a music track")
 def cmd_music(session, server, args):
-    from api.player_output.output import _build_midi_song_v2
-    from net.protocol_defs_r243 import ServerProt
+    from net.effect_codecs import midi_song
     if not args:
         raise CommandError("Which track?")
     midi = _resolve_id(server, "midi.sym", args[0], "track")
-    _send(session, ServerProt.MIDI_SONG_V2, _build_midi_song_v2(midi),
+    _send(session, *midi_song(midi),
           f"MIDI_SONG({midi})")
     _, by_id = _sym(server, "midi.sym")
     _msg(session, f"Playing {by_id.get(midi, midi)}.")
@@ -771,39 +759,23 @@ def cmd_playsound(session, server, args):
     _msg(session, f"SYNTH_SOUND({synth_id}) loops={loops} delay={delay}")
 
 
-@command("rawsound", usage="<14 hex chars>",
-         help="Send a literal seven-byte revision 243 SOUND_AREA payload.")
+@command("rawsound", usage="<hex>", help="Send a literal SOUND_AREA payload.")
 def cmd_rawsound(session, server, args):
-    """Send seven literal revision 243 SOUND_AREA payload bytes.
-
-    Field order is id (p2Alt2), size (p1Alt1), loops (p1Alt1),
-    radius (p1Alt3), local coordinate (p1), and delay (p1).
-    The server supplies the enclosure header and nested index.
-    """
+    """Wrap a diagnostic sound fixture in the current zone."""
     if not args:
-        raise CommandError("Usage: ::rawsound <14 hex chars>")
+        raise CommandError("Usage: ::rawsound <hex>")
     from engine.game import loc_world as lw
-    from net.protocol_defs_r243 import ServerProt
-    hexstr = args[0].replace(" ", "").lower()
+    from net.zone_codecs import diagnostic_sound, enclosed_sound
     try:
-        payload = bytes.fromhex(hexstr)
-    except ValueError:
-        raise CommandError(f"Not hex: {args[0]}")
-    if len(payload) != 7:
-        raise CommandError(
-            f"SOUND_AREA needs exactly 7 payload bytes, got {len(payload)}.")
-
+        payload, windows = diagnostic_sound(args[0])
+    except ValueError as exc:
+        raise CommandError(str(exc)) from exc
     x, z, level = session.cur_x, session.cur_z, session.cur_level
-    # Log the raw bytes and adjacent 16-bit values for diagnostic comparison.
-    windows = [(payload[i] << 8) | payload[i + 1] for i in range(6)]
     logger.info(f"[{session.username}] ::rawsound {payload.hex()} at "
                 f"({x},{z}) level={level} 2-byte windows={windows}")
     _msg(session, f"SOUND_AREA raw={payload.hex()} at ({x},{z})")
 
-    lw._send(session, ServerProt.UPDATE_ZONE_PARTIAL_ENCLOSED,
-             lw._build_zone_enclosed_header(session, x, z, level)
-             + bytes([lw.ZONE_PROT_SOUND_AREA])
-             + payload,
+    lw._send(session, *enclosed_sound(*lw._build_origin(session), x, z, level, payload),
              f"ZONE_ENCLOSED[SOUND_AREA](raw={payload.hex()})")
 
 

@@ -29,10 +29,12 @@ from content import worldmap
 from content.interfaces import welcome_screen
 from engine.game.inv import INV_INVENTORY
 from engine.game.zone_updates import zone_key
-from net.worldentity_info import tracked_world_views
+from net.worldentity_codecs import tracked_world_views
 from net.player_info import PlayerInfoState
-from net.native_client_r243 import LoginRejected, NativeClientR243, npc_build_base
+from net.native_client_r243 import LoginRejected, NativeClientR243
+from net.rebuild import npc_build_base
 from net.protocol_defs_r243 import ServerProt
+from net.session_codecs import decode_active_world
 
 logger = logging.getLogger(__name__)
 asset_logger = logger.getChild("assets")
@@ -367,6 +369,7 @@ ASSETS = {
     "/render/render/overlays4.js": ("render/render/overlays4.js", "text/javascript; charset=utf-8"),
     "/game/audio/SoundEffectSystem.js": ("game/audio/SoundEffectSystem.js", "text/javascript; charset=utf-8"),
     "/game/audio/audioContext.js": ("game/audio/audioContext.js", "text/javascript; charset=utf-8"),
+    "/game/sync/InventoryStopTransmit.js": ("game/sync/InventoryStopTransmit.js", "text/javascript; charset=utf-8"),
     "/game/sync/NpcSpecificEffects.js": ("game/sync/NpcSpecificEffects.js", "text/javascript; charset=utf-8"),
     "/render/gfx/GfxManager.js": ("render/gfx/GfxManager.js", "text/javascript; charset=utf-8"),
     "/render/gfx/GfxRenderer.js": ("render/gfx/GfxRenderer.js", "text/javascript; charset=utf-8"),
@@ -609,15 +612,15 @@ def browser_npc_slots(session, game, views):
 
 _EFFECT_PACKET_TYPES = {
     ServerProt.SYNTH_SOUND[0]: "sound",
-    ServerProt.NPC_SPOTANIM_SPECIFIC[0]: "npc_spot",
-    ServerProt.PLAYER_SPOTANIM_SPECIFIC[0]: "player_spot",
+    ServerProt.NPC_SPOTANIM_SPECIFIC_V2[0]: "npc_spot",
+    ServerProt.PLAYER_SPOTANIM_SPECIFIC_V2[0]: "player_spot",
 }
 
 _SCENERY_PACKET_TYPES = {
-    ServerProt.UPDATE_ZONE_PARTIAL_FOLLOWS[0]: "zone_partial",
-    ServerProt.UPDATE_ZONE_FULL_FOLLOWS[0]: "zone_full",
-    ServerProt.LOC_ADD_CHANGE_V2[0]: "loc_add_change_v2",
+    ServerProt.UPDATE_ZONE_PARTIAL_FOLLOWS_V2[0]: "zone_partial",
+    ServerProt.UPDATE_ZONE_FULL_FOLLOWS_V2[0]: "zone_full",
     ServerProt.LOC_ADD_CHANGE_V3[0]: "loc_add_change_v3",
+    ServerProt.LOC_ADD_CHANGE_V4[0]: "loc_add_change_v4",
     ServerProt.LOC_DEL[0]: "loc_del",
     ServerProt.LOC_ANIM[0]: "loc_anim",
 }
@@ -639,6 +642,7 @@ _UI_PACKET_TYPES = {
     ServerProt.VARP_SMALL[0]: "varp_small",
     ServerProt.VARP_LARGE[0]: "varp_large",
     ServerProt.VARP_RESET[0]: "varp_reset",
+    ServerProt.UPDATE_INV_STOPTRANSMIT[0]: "update_inv_stoptransmit",
     ServerProt.UPDATE_INV_FULL[0]: "update_inv_full",
     ServerProt.UPDATE_INV_PARTIAL[0]: "update_inv_partial",
     ServerProt.UPDATE_STAT_V2[0]: "update_stat",
@@ -662,7 +666,7 @@ async def relay_ticks(ws, native, session=None, game=None, selectors=None, previ
     while True:
         opcode, payload = await native.receive()
         if opcode == ServerProt.SET_ACTIVE_WORLD_V2[0]:
-            world, level = struct.unpack(">HB", payload)
+            world, level = decode_active_world(payload)
         elif opcode in _SCENERY_PACKET_TYPES:
             build_base = deck_bases.get(world) if world else base
             if build_base is not None:
@@ -678,14 +682,14 @@ async def relay_ticks(ws, native, session=None, game=None, selectors=None, previ
                 "type": _UI_PACKET_TYPES[opcode],
                 "bytes": base64.b64encode(payload).decode("ascii"),
             })
-        elif world == 0 and opcode in (ServerProt.REBUILD_NORMAL_V2[0], ServerProt.REBUILD_REGION_V2[0]):
+        elif world == 0 and opcode in (ServerProt.REBUILD_NORMAL_V3[0], ServerProt.REBUILD_REGION_V2[0]):
             instanced = opcode == ServerProt.REBUILD_REGION_V2[0]
             base = npc_build_base(payload, instanced=instanced)
             server_packets.append({
                 "type": "rebuild_region" if instanced else "rebuild_normal",
                 "bytes": base64.b64encode(payload).decode("ascii"),
             })
-        elif opcode == ServerProt.PLAYER_INFO[0]:
+        elif opcode == ServerProt.PLAYER_INFO_V2[0]:
             player_info_tick += 1
             chat_updates = None if session is None else session.player_info_state.browser_chat_updates
             if chat_updates is not None:
@@ -703,7 +707,7 @@ async def relay_ticks(ws, native, session=None, game=None, selectors=None, previ
                 "bytes": base64.b64encode(payload).decode("ascii"),
                 "buildBase": base,
             })
-        elif world and opcode == ServerProt.REBUILD_WORLDENTITY_V4[0]:
+        elif world and opcode == ServerProt.REBUILD_WORLDENTITY_V2[0]:
             config_id, size_x, size_z = views[world]
             deck_bases[world] = struct.unpack_from(">HH", payload)
             world_entity_rebuilds.append({
@@ -716,13 +720,13 @@ async def relay_ticks(ws, native, session=None, game=None, selectors=None, previ
             })
         elif opcode == ServerProt.SET_NPC_UPDATE_ORIGIN[0]:
             origins[world] = tuple(payload)
-        elif world == 0 and opcode == ServerProt.PROJANIM_SPECIFIC_V4[0]:
+        elif world == 0 and opcode == ServerProt.PROJANIM_SPECIFIC_V5[0]:
             server_packets.append({
                 "type": "projectile",
                 "bytes": base64.b64encode(payload).decode("ascii"),
             })
         elif opcode == ServerProt.SYNTH_SOUND[0] or (world == 0 and opcode in (
-                ServerProt.NPC_SPOTANIM_SPECIFIC[0], ServerProt.PLAYER_SPOTANIM_SPECIFIC[0])):
+                ServerProt.NPC_SPOTANIM_SPECIFIC_V2[0], ServerProt.PLAYER_SPOTANIM_SPECIFIC_V2[0])):
             packet_type = _EFFECT_PACKET_TYPES[opcode]
             server_packets.append({
                 "type": packet_type,
@@ -966,7 +970,7 @@ async def relay_input(ws, native, session, game):
                 loc_id, x, z = target.get("id"), tile.get("x"), tile.get("y")
                 if (all(type(value) is int for value in (loc_id, x, z))
                         and 0 <= loc_id < 0xFFFFFF and 0 <= x < 16384 and 0 <= z < 16384):
-                    await native.oploct_v2(149 << 16, source, source_item, loc_id, x, z,
+                    await native.oploct(149 << 16, source, source_item, loc_id, x, z,
                                            ctrl=target.get("ctrl") is True)
             continue
         if message.get("type") == "widget_action":
@@ -1061,7 +1065,7 @@ async def relay_input(ws, native, session, game):
             definition = game.entity_defs.objs.get(item.obj_id)
             if definition and (definition.ops.get(3) or "Take").casefold() != "take":
                 continue
-            await native.opobj3_v2(item.obj_id, item.x, item.z)
+            await native.opobj(3, item.obj_id, item.x, item.z)
 
 
 async def handle_browser(ws, upstream_port, modulus, game=None, selectors=None):

@@ -25,19 +25,23 @@ input process in Phase 4 and this constructor argument follows it.
 GameServer keeps delegating ``allocate_player_index``/``add_player``
 shims, so the login handshake path is unchanged.
 """
+from net.session_output import send as send_packet
+from net import interface_output
+from net import script_codecs as script_packets
 import asyncio
 import logging
 from collections import deque
 
-from net.protocol_defs_r243 import ServerProt
+from net.effect_codecs import camera_reset
+from net.social_codecs import filters
+from net.protocol import encode_if_open_sub, encode_if_set_events, encode_varp_reset
+from engine.process.player_build_area_processor import root_position
 from net.player_info import build_tick_packets
-from net.packet_framing import JagBuf as _JagBuf
+from net.worldentity_info import build_worldentity_packets
+from net import player_codecs as player_packets
 from api.npc.npc_info import NpcInfoState
 from api.account.character.quest_completion_varps import QUEST_COMPLETION_VARPS
-from api.player_output.interfaces import (
-    InterfaceState, IfEvent, build_if_open_top, build_if_set_events_from_mask,
-    encode_gameframe_flags,
-)
+from api.player_output.interfaces import InterfaceState, IfEvent, gameframe_flag_packets
 from engine.game.varbits import PlayerVarps, _to_i32
 from engine.game.movement import sync_run_varp_login, _sync_run_varp
 
@@ -72,14 +76,6 @@ logger = logging.getLogger("rsprox.login")
 #
 
 
-# Wire builders live in api/player_output/output.py (S3 rider G2).
-# Normal import — game_server consumes these internally (world init,
-# tick loop, login). External consumers import them from output:
-from api.player_output.output import (
-    _build_if_opensub, _build_message_game, _build_midi_song_stop,
-    _build_midi_song_v2, _build_runclientscript, _build_set_player_op,
-    _build_update_stat,
-)
 
 # musicmulti_1..27 varp IDs (from osrs-dumps symbols/varp.sym).
 # Setting all to -1 (all bits set) unlocks every music track.
@@ -111,16 +107,13 @@ def send_login_packets(session, bus=None, *, write=None):
     start_offset = pw.byte_offset
 
     def _send(prot, payload, ctx):
-        write_packet(pw.send_raw(prot, payload, context=ctx))
+        send_packet(session, prot, payload, ctx, write=write_packet)
 
     # --- HIGH PRIORITY (from rsmod LoginScript.sendHighPriority) ---
 
     # 1. Chat filter settings: public=0 (show all), trade=0 (show all)
     #    Wire: p1Alt2(public) + p1(trade)
-    cf_buf = _JagBuf(capacity=2)
-    cf_buf.p1_alt2(0)
-    cf_buf.p1(0)
-    _send(ServerProt.CHAT_FILTER_SETTINGS, cf_buf.to_bytes(), "CHAT_FILTER")
+    _send(*filters(0, 0), "CHAT_FILTER")
 
     # 1b. session_login event — login-sequence injection point at the
     #     OpenRune sendHighPriority position. Subscribers (social's
@@ -133,32 +126,16 @@ def send_login_packets(session, bus=None, *, write=None):
         bus.publish_unbound("session_login", session=session, send=_send)
 
     # 2. Op visibility — show NPC/loc/obj right-click options
-    #    Wire: pboolean(hidden) — False = show ops
-    for prot, name in [
-        (ServerProt.HIDENPCOPS, "HIDENPCOPS"),
-        (ServerProt.HIDELOCOPS, "HIDELOCOPS"),
-        (ServerProt.HIDEOBJOPS, "HIDEOBJOPS"),
-    ]:
-        vis_buf = _JagBuf(capacity=1)
-        vis_buf.pboolean(False)  # hidden=False → show ops
-        _send(prot, vis_buf.to_bytes(), name)
+    for packet in player_packets.operation_visibility(False):
+        _send(*packet)
 
-    # 2b. Interaction mode — the rev-239 client boots with entity
-    #     interaction at "Examine Only" (mode 2) until the server sets
-    #     it. Enable full interaction: tile=1 (Walk), entity=1 (Enabled).
-    #     Wire (rsprot SetInteractionModeEncoder): p2(worldId) +
-    #     p1(tileMode) + p1(entityMode). worldId -2 = default for all
-    #     worlds, 0 = root world (rsprot ROOT_WORLD).
+    # Enable walking and entity options for the default and root worlds.
     for world_id in (-2, 0):
-        im_buf = _JagBuf(capacity=4)
-        im_buf.p2(world_id & 0xFFFF)
-        im_buf.p1(1)   # tile: Walk
-        im_buf.p1(1)   # entity: Enabled
-        _send(ServerProt.SET_INTERACTION_MODE, im_buf.to_bytes(),
+        _send(*player_packets.interaction_mode(world_id, 1, 1),
               f"SET_INTERACTION_MODE(world={world_id})")
 
     # 3. Varp reset — clears all client-side varps to defaults
-    _send(ServerProt.VARP_RESET, b'', "VARP_RESET")
+    _send(*encode_varp_reset())
 
     # 3b. Set UI varbits that need non-zero defaults after reset.
     #     Uses the VarbitStore to resolve which varp/bits to set,
@@ -227,8 +204,8 @@ def send_login_packets(session, bus=None, *, write=None):
     gf = session._gameframe
     toplevel = gf.toplevel_id or 161
     for sub_if, child, desc in gf.overlays:
-        payload = _build_if_opensub(sub_if, toplevel, child, if_type=1)
-        _send(ServerProt.IF_OPENSUB, payload, f"IF_OPENSUB({sub_if}→{toplevel}:{child} {desc})")
+        packet, payload = encode_if_open_sub(sub_if, toplevel, child, 1)
+        _send(packet, payload, f"IF_OPENSUB({sub_if}→{toplevel}:{child} {desc})")
         session.ui.open_overlay(sub_if, toplevel, child)
 
     # 4b. IF_SETEVENTS — authorize button ops on dynamic components.
@@ -236,12 +213,12 @@ def send_login_packets(session, bus=None, *, write=None):
     #     with cc_setop(1,"Play") etc. Server must authorize ops 1-5 for
     #     the client to actually send IF_SUBOP when clicked.
     music_events = IfEvent.Op1 | IfEvent.Op2 | IfEvent.Op3 | IfEvent.Op4 | IfEvent.Op5
-    payload = build_if_set_events_from_mask(239, 11, start=0, end=4095, mask=music_events)
-    _send(ServerProt.IF_SETEVENTS_V2, payload, "IF_SETEVENTS(239:11 music:jukebox ops1-5)")
+    packet, payload = encode_if_set_events(239, 11, start=0, end=4095, mask=music_events)
+    _send(packet, payload, "IF_SETEVENTS(239:11 music:jukebox ops1-5)")
 
     # 4c. Component grants follow the interface mounts, as at welcome restore.
-    for payload, description in encode_gameframe_flags():
-        _send(ServerProt.IF_SETEVENTS_V2, payload, description)
+    for packet, payload, description in gameframe_flag_packets():
+        _send(packet, payload, description)
 
     # 4d. player_login event — combat tab title texts + special
     #     energy, journal nested questlist sub (629:43), emote unlock
@@ -256,29 +233,25 @@ def send_login_packets(session, bus=None, *, write=None):
         _send(prot, payload, desc)
 
     # 5. RUNCLIENTSCRIPT 2498 — UI init (rsmod sends (2498, 1, 0, 0))
-    _send(ServerProt.RUNCLIENTSCRIPT,
-          _build_runclientscript(2498, 1, 0, 0),
+    _send(*script_packets.run_client_script(2498, 1, 0, 0),
           "CS2_2498_UI_INIT")
 
     # 6. Camera reset (no payload)
-    _send(ServerProt.CAM_RESET, b'', "CAM_RESET")
+    _send(*camera_reset(), "CAM_RESET")
 
     # 7. RUNCLIENTSCRIPT 828 — (rsmod sends (828, 1))
-    _send(ServerProt.RUNCLIENTSCRIPT,
-          _build_runclientscript(828, 1),
+    _send(*script_packets.run_client_script(828, 1),
           "CS2_828")
 
     # 8. RUNCLIENTSCRIPT 5141 — (rsmod sends (5141) with no args)
-    _send(ServerProt.RUNCLIENTSCRIPT,
-          _build_runclientscript(5141),
+    _send(*script_packets.run_client_script(5141),
           "CS2_5141")
 
     # 9. RUNCLIENTSCRIPT 626 — [clientscript,login]
     #    Sets camera zoom limits: small_min=128, small_max=896,
     #    big_min=128, big_max=896 via ~script605.
     #    Without this, scroll zoom is clamped to 0 (no zoom).
-    _send(ServerProt.RUNCLIENTSCRIPT,
-          _build_runclientscript(626),
+    _send(*script_packets.run_client_script(626),
           "CS2_626_LOGIN_ZOOM_INIT")
 
     # 9b. RUNCLIENTSCRIPT 876 — [clientscript,script876]
@@ -290,21 +263,12 @@ def send_login_packets(session, bus=None, *, write=None):
     #     Post-guard (enhanced clients only, clienttype 4/5/10):
     #       ~settings_minimenu_login — configures minimenu blockmodes
     #       highlighting/fishing/agility/xptracker/loottracker init
-    _send(ServerProt.RUNCLIENTSCRIPT,
-          _build_runclientscript(876, 0, 0, session.username or "", "REGULAR"),
+    _send(*script_packets.run_client_script(876, 0, 0, session.username or "", "REGULAR"),
           "CS2_876_LOGIN_INIT")
 
     # 10. Player right-click ops (from rsmod LoginScript.sendPlayerOps)
-    _send(ServerProt.SET_PLAYER_OP,
-          _build_set_player_op(2, None),           "SET_PLAYER_OP(2=null)")
-    _send(ServerProt.SET_PLAYER_OP,
-          _build_set_player_op(3, "Follow"),       "SET_PLAYER_OP(3=Follow)")
-    _send(ServerProt.SET_PLAYER_OP,
-          _build_set_player_op(4, "Trade with"),   "SET_PLAYER_OP(4=Trade)")
-    _send(ServerProt.SET_PLAYER_OP,
-          _build_set_player_op(5, None),           "SET_PLAYER_OP(5=null)")
-    _send(ServerProt.SET_PLAYER_OP,
-          _build_set_player_op(8, "Report"),       "SET_PLAYER_OP(8=Report)")
+    for slot, label in ((2, None), (3, "Follow"), (4, "Trade with"), (5, None), (8, "Report")):
+        _send(*player_packets.player_op(slot, label), f"SET_PLAYER_OP({slot}={label or 'null'})")
 
     # 10. Stats — send all 23 skills at level 1 (or 10 for HP), 0 xp
     stats = getattr(session, "stats", None)   # combat.init_stats() —
@@ -315,28 +279,14 @@ def send_login_packets(session, bus=None, *, write=None):
         else:
             level = 10 if stat_id == STAT_HITPOINTS else 1
             xp = 1154 if stat_id == STAT_HITPOINTS else 0  # lvl-10 hp
-        _send(ServerProt.UPDATE_STAT_V2,
-              _build_update_stat(stat_id, level, xp),
+        _send(*player_packets.update_stat(stat_id, level, xp),
               f"STAT({stat_id})")
 
     # 11. Run energy + weight (from rsmod LoginScript.sendRun)
-    #     UPDATE_RUNWEIGHT: p2(weight_kg) — signed, 0 = no weight
-    #     UPDATE_RUNENERGY: p2(energy) — 0..10000 (100.00% scaled by 100)
-    wt_buf = _JagBuf(capacity=2)
-    wt_buf.p2(0)  # 0 kg
-    _send(ServerProt.UPDATE_RUNWEIGHT, wt_buf.to_bytes(), "RUNWEIGHT(0)")
-
-    en_buf = _JagBuf(capacity=2)
-    en_buf.p2(10000)  # 100.00% energy
-    _send(ServerProt.UPDATE_RUNENERGY, en_buf.to_bytes(), "RUNENERGY(10000)")
-
-    # 12. Reset anims (no payload)
-    _send(ServerProt.RESET_ANIMS, b'', "RESET_ANIMS")
-
-    # 13. Minimap toggle — 0 = normal (show minimap)
-    mm_buf = _JagBuf(capacity=1)
-    mm_buf.p1(0)
-    _send(ServerProt.MINIMAP_TOGGLE, mm_buf.to_bytes(), "MINIMAP(0)")
+    _send(*player_packets.run_weight(0), "RUNWEIGHT(0)")
+    _send(*player_packets.run_energy(10000), "RUNENERGY(10000)")
+    _send(*player_packets.reset_animations(), "RESET_ANIMS")
+    _send(*player_packets.minimap(0), "MINIMAP(0)")
 
     # 14. Login clientscripts — from live capture. These are sent after
     #     the gameframe, stats, and energy blocks.
@@ -347,58 +297,47 @@ def send_login_packets(session, bus=None, *, write=None):
     combat_level = getattr(session, "combat_level", 3)
 
     # PvP icons layout (script 385) — initialise PvP skull/level icons
-    _send(ServerProt.RUNCLIENTSCRIPT,
-          _build_runclientscript(385, 1),    # pvp_icons_layout(true)
+    _send(*script_packets.run_client_script(385, 1),    # pvp_icons_layout(true)
           "CS2_385_PVP_ICONS_LAYOUT")
 
     # Orb regen timer syncs (scripts 4717/4722) — sync HP/spec orb
     # countdowns with the game clock; sent after orbs overlay opens
-    _send(ServerProt.RUNCLIENTSCRIPT,
-          _build_runclientscript(4717, map_clock),
+    _send(*script_packets.run_client_script(4717, map_clock),
           "CS2_4717_HP_ORB_SYNC")
-    _send(ServerProt.RUNCLIENTSCRIPT,
-          _build_runclientscript(4722, map_clock),
+    _send(*script_packets.run_client_script(4722, map_clock),
           "CS2_4722_SPEC_ORB_SYNC")
 
     # Health regen timer (script 4716) — HP regen countdown in orbs
     #   args: (regen_interval_ticks=100, map_clock)
-    _send(ServerProt.RUNCLIENTSCRIPT,
-          _build_runclientscript(4716, 100, map_clock),
+    _send(*script_packets.run_client_script(4716, 100, map_clock),
           "CS2_4716_HEALTH_REGEN_TIMER")
 
     # Spec regen timer (script 4721) — spec energy regen countdown
     #   args: (regen_interval_ticks=50, map_clock)
-    _send(ServerProt.RUNCLIENTSCRIPT,
-          _build_runclientscript(4721, 50, map_clock),
+    _send(*script_packets.run_client_script(4721, 50, map_clock),
           "CS2_4721_SPEC_REGEN_TIMER")
 
     # PvP icons combat level range (script 5224)
-    _send(ServerProt.RUNCLIENTSCRIPT,
-          _build_runclientscript(5224, combat_level),
+    _send(*script_packets.run_client_script(5224, combat_level),
           "CS2_5224_PVP_COMBAT_RANGE")
 
     # Stat boosts HUD timers (scripts 4517/4518) — restore rates for
     #   the stat boost countdown overlay
     #   4517(type=0, rate=100, cycles_to_next=50)
     #   4518(restore_down_rate=100, cycles_to_next=100)
-    _send(ServerProt.RUNCLIENTSCRIPT,
-          _build_runclientscript(4517, 0, 100, 50),
+    _send(*script_packets.run_client_script(4517, 0, 100, 50),
           "CS2_4517_STAT_BOOST_RESTORE_UP")
-    _send(ServerProt.RUNCLIENTSCRIPT,
-          _build_runclientscript(4518, 100, 100),
+    _send(*script_packets.run_client_script(4518, 100, 100),
           "CS2_4518_STAT_BOOST_RESTORE_DOWN")
 
     # Buff bar init (scripts 5937/5929) — initialise buff bar layout
-    _send(ServerProt.RUNCLIENTSCRIPT,
-          _build_runclientscript(5937),
+    _send(*script_packets.run_client_script(5937),
           "CS2_5937_BUFF_BAR_LAYOUT")
-    _send(ServerProt.RUNCLIENTSCRIPT,
-          _build_runclientscript(5929),
+    _send(*script_packets.run_client_script(5929),
           "CS2_5929_BUFF_BAR_INIT")
 
     # Music tab init (script 3932) — populate jukebox track list
-    _send(ServerProt.RUNCLIENTSCRIPT,
-          _build_runclientscript(3932),
+    _send(*script_packets.run_client_script(3932),
           "CS2_3932_MUSIC_TAB_INIT")
 
     logger.info(f"[{session.username}] Login sequence: {pw.byte_offset - start_offset}B total")
@@ -520,11 +459,8 @@ class PlayerLoginProcess:
         # Send IF_OPENTOP — opens the toplevel game interface
         # Interface ID loaded from cache enums (161 = resizable)
         interface_id = self.gameframe.toplevel_id or 161
-        if_payload = build_if_open_top(interface_id)
-        if_packet = session.packet_writer.send_raw(
-            ServerProt.IF_OPENTOP, if_payload, context="IF_OPENTOP"
-        )
-        session.writer.write(if_packet)
+        top_packet, if_payload = interface_output.open_top(interface_id)
+        send_packet(session, top_packet, if_payload, "IF_OPENTOP")
         await session.writer.drain()
         logger.info(
             f"Sent IF_OPENTOP interface={interface_id} payload={if_payload.hex()} "
@@ -591,8 +527,7 @@ class PlayerLoginProcess:
             _sync_run_varp(session)
             self.account_loader.apply_varps(session, loaded_save)
             for prot, payload, desc in session.varps.flush_changed():
-                session.writer.write(session.packet_writer.send_raw(
-                    prot, payload, context=desc))
+                send_packet(session, prot, payload, desc)
             await session.writer.drain()
 
             # Re-send CS2_876 now that the saved varps are live.
@@ -601,11 +536,10 @@ class PlayerLoginProcess:
             # (roofs, audio, draw distance, timestamps) from default
             # varbits.  This second send re-syncs them from the
             # restored values.  All script876 calls are idempotent.
-            session.writer.write(session.packet_writer.send_raw(
-                ServerProt.RUNCLIENTSCRIPT,
-                _build_runclientscript(
+            send_packet(session,
+                *script_packets.run_client_script(
                     876, 0, 0, session.username or "", "REGULAR"),
-                context="CS2_876_SETTINGS_RESYNC"))
+                "CS2_876_SETTINGS_RESYNC")
             await session.writer.drain()
 
             # Restored-equipment presentation (arc S-C fix): the login
@@ -636,23 +570,21 @@ class PlayerLoginProcess:
         # boat root instead (same override player_post_tick_process
         # applies every tick; capture: login Tick 0 root SAW level 0,
         # origin at the boat root).
-        _we_ride = getattr(session, "worldentity_ride", None)
-        if _we_ride is not None:
-            _tick_x, _tick_z = _we_ride[1], _we_ride[2]
-            _tick_level = _we_ride[3]
-        else:
-            _tick_x, _tick_z = session.cur_x, session.cur_z
-            _tick_level = session.cur_level
+        root_x, root_z, root_level = root_position(session)
+        pending = []
         tick_data = build_tick_packets(
             session.packet_writer,
             session.player_info_state,
-            _tick_x,
-            _tick_z,
-            _tick_level,
+            root_x, root_z, root_level,
             build_center_x=session.build_center_x,
             build_center_z=session.build_center_z,
             tick_context="INITIAL_TICK",
+            worldentity_packets=build_worldentity_packets(session, pending=pending),
+            pending=pending,
         )
+        session.writer.write(tick_data)
+        for commit in pending:
+            commit()
         # One-shot GPI state (teleport/appearance/move-speed) was just
         # encoded into the INITIAL_TICK — clear it NOW, mirroring the
         # cycle's clean_up_pending_updates. The INITIAL_TICK runs
@@ -666,7 +598,6 @@ class PlayerLoginProcess:
         # thousands of tiles off-scene, wrong level → client-side
         # index corruption → GAMERECONNECT 2-3 ticks after login.
         session.player_info_state.clear_pending()
-        session.writer.write(tick_data)
         await session.writer.drain()
         session.ticks_sent += 1
         logger.info(

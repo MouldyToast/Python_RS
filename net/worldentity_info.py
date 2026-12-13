@@ -7,168 +7,17 @@ and when the player boards, the world entity sub-scene is where they
 stand.
 
 Ported from rsprot osrs-239 WorldEntityInfo + WorldEntityAvatar +
-encodeAngledCoordFine. REBUILD_WORLDENTITY_V4 ported from
-RebuildWorldEntityV4Encoder.
+encodeAngledCoordFine. Deck rebuilds are encoded in net/rebuild_r243.py.
 
 Install: net/worldentity_info.py
 """
 
 import logging
-from net.packet_framing import JagBuf
+from net.observer_updates import after_write
 from net.protocol_defs_r243 import ServerProt
+from net.worldentity_codecs import encode_worldentity_info
 
 logger = logging.getLogger("rsprox.worldentity")
-
-# ═══════════════════════════════════════════════════════════════════
-# WORLDENTITY_INFO_V7 encoder
-# ═══════════════════════════════════════════════════════════════════
-
-def _run_length_width(value):
-    if value == 0:
-        return 0
-    if -128 <= value <= 127:
-        return 1
-    if -32768 <= value <= 32767:
-        return 2
-    return 3
-
-
-def _p_angled_coord_fine(buf, x, y, z, angle):
-    """Port of rsprot encodeAngledCoordFine."""
-    wx = _run_length_width(x); wy = _run_length_width(y)
-    wz = _run_length_width(z); wa = _run_length_width(angle)
-    buf.p1(wx | (wy << 2) | (wz << 4) | (wa << 6))
-    for w, v in ((wx, x), (wy, y), (wz, z), (wa, angle)):
-        if w == 1:
-            buf.p1(v & 0xFF)
-        elif w == 2:
-            buf.p2(v & 0xFFFF)
-        elif w == 3:
-            buf.p4(v)
-
-
-def encode_worldentity_info(highres, adds, build_zone_x, build_zone_z):
-    """WORLDENTITY_INFO_V7 payload.
-
-    highres: tracked entities, each {"op": 1|2|3, "dx","dy","dz","dangle"}.
-    adds: new entities, each {"index","type_id","size_x","size_z",
-          "priority","fine_x","fine_z","level","angle"}.
-    build_zone_x/z: observer's build-area zone origin.
-    """
-    buf = JagBuf(capacity=64 + 24 * (len(highres) + len(adds)))
-    buf.p1(len(highres))
-    for e in highres:
-        op = e["op"]
-        buf.p1(op)
-        if op == 0:
-            # Removal — rsprot processHighResolution writes the bare
-            # opcode byte ONLY: no coords, no ext-info flag. (SL1
-            # removes via count-trim — transmitting count < what the
-            # client knows drops the tail — but keep op-0 correct for
-            # future mid-list removals.)
-            continue
-        if op != 1:
-            _p_angled_coord_fine(buf, e.get("dx", 0), e.get("dy", 0),
-                                 e.get("dz", 0), e.get("dangle", 0))
-        buf.p1(0)  # ext-info flag: none
-    fx_off = build_zone_x << 10
-    fz_off = build_zone_z << 10
-    for a in adds:
-        buf.p2(a["index"])
-        packed_size = ((a["size_x"] & 0xF) << 4) | (a["size_z"] & 0xF)
-        buf.p1(a["priority"])
-        buf.p1_alt3(0)  # extended info flags
-        buf.p2(a["type_id"])
-        buf.p1_alt3(packed_size)
-        # Second component = FINE HEIGHT (vestigial since rev 226 —
-        # the client uses ground height), NOT the plane: rsprot
-        # passes currentCoordFine.y, which updateCoord() pins to 0.
-        # The level is never in this packet. a["level"] is always 0
-        # for the raft, so bytes are identical; never pass a nonzero
-        # plane here.
-        _p_angled_coord_fine(buf, a["fine_x"] - fx_off, a["level"],
-                             a["fine_z"] - fz_off, a["angle"])
-    return buf.to_bytes()
-
-
-def tracked_world_views(payload, previous):
-    """Read membership, boat types and deck dimensions from WORLDENTITY_INFO_V7."""
-    def after_coord(pos):
-        widths = payload[pos]
-        return pos + 1 + sum((0, 1, 2, 4)[(widths >> shift) & 3]
-                             for shift in (0, 2, 4, 6))
-
-    count = payload[0]
-    if count > len(previous):
-        raise ValueError("WORLDENTITY_INFO high-resolution count exceeds tracked views")
-    retained = {}
-    pos = 1
-    for view, deck in list(previous.items())[:count]:
-        op = payload[pos]
-        pos += 1
-        if op == 0:
-            continue
-        if op != 1:
-            pos = after_coord(pos)
-        if payload[pos] != 0:
-            raise ValueError("Unsupported world entity extended update")
-        pos += 1
-        retained[view] = deck
-    while pos < len(payload):
-        view = int.from_bytes(payload[pos:pos + 2], "big")
-        type_id = int.from_bytes(payload[pos + 4:pos + 6], "big")
-        size = (128 - payload[pos + 6]) & 255
-        retained[view] = (type_id, size >> 4, size & 15)
-        pos = after_coord(pos + 7)
-    if pos != len(payload):
-        raise ValueError("Truncated WORLDENTITY_INFO")
-    return retained
-
-
-# ═══════════════════════════════════════════════════════════════════
-# REBUILD_WORLDENTITY_V4 encoder
-# ═══════════════════════════════════════════════════════════════════
-
-def encode_rebuild_worldentity_v4(base_x, base_z, size_x, size_z,
-                                  zone_lookup=None):
-    """REBUILD_WORLDENTITY_V4 — build a boat's map sub-scene.
-
-    base_x/base_z: tile coords of the sub-scene origin.
-    size_x/size_z: sub-scene size in zones.
-    zone_lookup: callback(zx, zz, level) -> (src_zx, src_zz, src_level, rot)
-                 or None. If None, all zones are empty (water).
-    """
-    base_zx = base_x >> 3
-    base_zz = base_z >> 3
-    zones = []
-    mapsquares = set()
-    for level in range(4):
-        for zx in range(size_x):
-            for zz in range(size_z):
-                ref = zone_lookup(base_zx + zx, base_zz + zz, level) if zone_lookup else None
-                zones.append(ref)
-                if ref is not None:
-                    src_zx, src_zz, _sl, _rot = ref
-                    mapsquares.add(((src_zx >> 3) << 8) | (src_zz >> 3))
-
-    buf = JagBuf(capacity=16 + ((27 * len(zones) + 7) >> 3))
-    buf.p2(base_x)
-    buf.p2(base_z)
-    buf.p2(len(mapsquares))
-    buf.init_bit_access()
-    for ref in zones:
-        if ref is None:
-            buf.p_bits(1, 0)
-            continue
-        src_zx, src_zz, src_level, rot = ref
-        packed = (((rot & 0x3) << 1) |
-                  ((src_zz & 0x7FF) << 3) |
-                  ((src_zx & 0x3FF) << 14) |
-                  ((src_level & 0x3) << 24))
-        buf.p_bits(1, 1)
-        buf.p_bits(26, packed)
-    buf.finish_bit_access()
-    return buf.to_bytes()
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -186,9 +35,12 @@ class WorldEntityTracker:
     `pending_adds` / `pending_removals` are filled by select_boats()
     and consumed by build_worldentity_packets() the same tick."""
     __slots__ = ("order", "last", "rebuilt", "own_index",
-                 "pending_adds", "pending_removals")
+                 "pending_adds", "pending_removals", "allocations", "selection", "seed")
 
     def __init__(self):
+        self.allocations = {}  # Client slot -> allocation token, without retaining sessions.
+        self.selection = {}
+        self.seed = None
         self.order = []       # [index, ...] — client slot order
         self.last = {}        # index -> (fine_x, fine_z, level, angle)
         self.rebuilt = set()  # indices that have had REBUILD sent
@@ -197,6 +49,9 @@ class WorldEntityTracker:
         self.pending_removals = []  # scan: leaves this tick
 
     def reset(self):
+        self.allocations.clear()
+        self.selection.clear()
+        self.seed = None
         self.order.clear()
         self.last.clear()
         self.rebuilt.clear()
@@ -227,11 +82,12 @@ class BoatRecord:
     __slots__ = ("we_index", "state", "rider_session", "region",
                  "type_id", "size_x", "size_z", "sails_up",
                  "rebuild_payload", "npc_payload", "deck_loc_builder",
-                 "events_pending", "events_ready")
+                 "events_pending", "events_ready", "allocation")
 
     def __init__(self, we_index, state, rider_session, region,
                  type_id, size_x, size_z,
                  rebuild_payload, npc_payload, deck_loc_builder):
+        self.allocation = object()
         self.we_index = we_index
         self.state = state                # content BoatState (live pose)
         self.rider_session = rider_session
@@ -266,7 +122,7 @@ def make_zone_lookup(boat_type, region=None):
     at the requested level.
 
     For multi-zone boats (sloop): maps instance zone offsets to
-    template zone offsets.  encode_rebuild_worldentity_v4 calls
+    template zone offsets.  encode_rebuild_worldentity_v2 calls
     lookup(inst_base_zx + dx, inst_base_zz + dz, level) — the
     region parameter lets us compute the delta and map it to the
     correct source zone.
@@ -302,8 +158,7 @@ def unregister_live_boat(we_index):
     """Tear down a boat (disembark / teleport-off guard / rider
     logout). Observers' next select_boats() sees the index missing
     and marks the op-0 del — no per-observer teardown fan-out.
-    Indexes are globally monotonic (_next_we_index), so the rsprot
-    same-cycle-reuse remove-then-readd case cannot occur."""
+    A replacement at the same index has a distinct allocation token."""
     if _live_boats.pop(we_index, None) is not None:
         logger.info(f"WorldEntity: live boat unregistered "
                     f"index={we_index}")
@@ -346,14 +201,16 @@ def seed_tracker(session, index, fine_x, fine_z, level, angle):
     if tracker is None:
         tracker = WorldEntityTracker()
         session.we_tracker = tracker
+    # The ADD is still pending. Keep the previous client baseline until delivery.
+    tracker.seed = (index, (fine_x, fine_z, level, angle))
+
+
+def _commit_embark(tracker):
+    index, pose = tracker.seed
     tracker.reset()
     tracker.order.append(index)
-    tracker.last[index] = (fine_x, fine_z, level, angle)
+    tracker.last[index] = pose
     tracker.rebuilt.add(index)
-    # SL6a: this is the rider's OWN boat — the selection scan never
-    # touches it (seeded here, torn down by count-trim at
-    # disembark). The reset above deliberately drops any foreign
-    # entries; the scan re-adds them next tick, behind the fade.
     tracker.own_index = index
 
 
@@ -368,7 +225,9 @@ def adopt_tracked_boat(session, index):
     client-tracked (observer scan removed it out of range) — callers
     fall back to despawn + fresh spawn."""
     tracker = getattr(session, "we_tracker", None)
-    if tracker is None or index not in tracker.last:
+    record = _live_boats.get(index)
+    if (tracker is None or record is None or index not in tracker.last
+            or tracker.allocations.get(index) is not record.allocation):
         return False
     tracker.own_index = index
     return True
@@ -406,14 +265,20 @@ def select_boats(session):
         tracker = WorldEntityTracker()
         session.we_tracker = tracker
 
+    # Re-selection must replace any unsent snapshots and events.
+    tracker.pending_removals.clear()
+    tracker.pending_adds.clear()
+    tracker.selection.clear()
+    secs = pis._we_sections = []
+    evts = pis._we_events = []
     own = tracker.own_index
 
-    # Own-embark tick: seed_tracker just reset+seeded and the
+    # Own-embark tick: seed_tracker staged the new pose and the
     # one-shot _we_pending owns this tick's WE INFO (proven shape).
     # Foreign boats re-enter via this scan next tick, behind the
     # fade.
     if getattr(pis, "_we_pending", None) is not None:
-        pis._we_tracked = set(tracker.order)
+        pis._we_tracked = {tracker.seed[0]} if tracker.seed else set(tracker.order)
         return
     # Own-disembark tick: the builder count-trims everything (proven
     # shape); adding/queueing now would REBUILD entities the client
@@ -437,50 +302,46 @@ def select_boats(session):
         if idx == own:
             continue
         rec = _live_boats.get(idx)
-        if rec is None or not _in_area(rec):
+        if (rec is None or tracker.allocations.get(idx) is not rec.allocation
+                or not _in_area(rec)):
             tracker.pending_removals.append(idx)
 
     # Entries + choreography fan-out.
-    secs = getattr(pis, "_we_sections", None)
-    if secs is None:
-        secs = pis._we_sections = []
-    evts = getattr(pis, "_we_events", None)
-    if evts is None:
-        evts = pis._we_events = []
     for rec in _live_boats.values():
         idx = rec.we_index
         if idx == own or rec.rider_session is session:
             continue
-        if idx in tracker.last or idx in tracker.pending_adds:
+        if not _in_area(rec):
+            continue
+        tracker.selection[idx] = rec.allocation
+        if idx in tracker.last and idx not in tracker.pending_removals:
             # Already tracked (and staying): deliver this tick's
             # deck choreography. New boats get the STATE via their
             # snapshot instead — anims only stream for live
             # transitions (capture convention).
-            if idx not in tracker.pending_removals:
-                for pkts in rec.events_ready:
-                    evts.append((idx, pkts))
-            continue
-        if not _in_area(rec):
+            for pkts in rec.events_ready:
+                evts.append((idx, pkts))
             continue
         tracker.pending_adds.append(idx)
         secs.append((rec.rebuild_payload, idx, rec.npc_payload,
                      rec.deck_loc_builder(rec.sails_up)))
 
-    pis._we_tracked = ((set(tracker.order) | set(tracker.pending_adds))
-                       - set(tracker.pending_removals))
+    pis._we_tracked = set(tracker.selection)
+    if own is not None:
+        pis._we_tracked.add(own)
 
 
-def build_worldentity_packets(session):
+def build_worldentity_packets(session, *, pending=None):
     """Per-tick WORLDENTITY_INFO_V7 for one observer (SL6a: every
     tracked boat). Returns a list of (ServerProt, payload, context)
-    tuples that build_tick_packets encodes BEFORE
+    tuples that build_tick_packets encodes between
     SET_NPC_UPDATE_ORIGIN and PLAYER_INFO — the capture order
     on every riding/observing tick.
 
     Cases:
       - Own embark tick (_we_pending queued): [] — that tick's WE
-        INFO is the pending ADD; seed_tracker() aligned the
-        baseline.
+        INFO is the pending ADD; seed_tracker() staged the
+        baseline for delivery.
       - Own disembark tick (own_index set, sailing_boat gone): the
         count=0 packet — rsprot count-trim drops everything the
         client tracks (foreign entries too; select_boats queued
@@ -505,19 +366,25 @@ def build_worldentity_packets(session):
     build_tick_packets.
     """
     pis = getattr(session, "player_info_state", None)
-    if pis is not None and getattr(pis, "_we_pending", None) is not None:
-        return []
-
     tracker = getattr(session, "we_tracker", None)
     if tracker is None:
         return []
+    if pis is not None and getattr(pis, "_we_pending", None) is not None:
+        if tracker.seed is not None:
+            after_write(pending, lambda: _commit_embark(tracker))
+        return []
+
+    # A late replacement invalidates both the pose and the queued deck snapshot.
+    if any((record := _live_boats.get(idx)) is None or record.allocation is not token
+           for idx, token in tracker.selection.items()):
+        select_boats(session)
 
     # Own disembark: count-trim removal — p1(0), one byte. Proven
     # rider path (incl. the forced-disembark guard).
     if tracker.own_index is not None \
             and getattr(session, "sailing_boat", None) is None:
         payload = encode_worldentity_info([], [], 0, 0)
-        tracker.reset()
+        after_write(pending, tracker.reset)
         return [(ServerProt.WORLDENTITY_INFO_V7, payload,
                  "WORLDENTITY_INFO(clear)")]
 
@@ -526,12 +393,10 @@ def build_worldentity_packets(session):
 
     removals = set(tracker.pending_removals)
     highres = []
-    for idx in list(tracker.order):
+    poses = {}
+    for idx in tracker.order:
         if idx in removals:
             highres.append({"op": 0})
-            tracker.order.remove(idx)
-            tracker.last.pop(idx, None)
-            tracker.rebuilt.discard(idx)
             continue
         if idx == tracker.own_index:
             boat = session.sailing_boat   # non-None: checked above
@@ -540,9 +405,7 @@ def build_worldentity_packets(session):
             if rec is None:
                 # Died between selection and encode — defensive del.
                 highres.append({"op": 0})
-                tracker.order.remove(idx)
-                tracker.last.pop(idx, None)
-                tracker.rebuilt.discard(idx)
+                removals.add(idx)
                 continue
             boat = rec.state
         fx, fz, lvl, ang = tracker.last[idx]
@@ -554,8 +417,7 @@ def build_worldentity_packets(session):
         else:
             highres.append({"op": 2, "dx": dx, "dy": 0, "dz": dz,
                             "dangle": da})
-            tracker.last[idx] = (boat.fine_x, boat.fine_z, lvl,
-                                 boat.angle)
+            poses[idx] = (boat.fine_x, boat.fine_z, lvl, boat.angle)
 
     adds = []
     for idx in tracker.pending_adds:
@@ -576,13 +438,11 @@ def build_worldentity_packets(session):
             "level": 0,      # fine height, vestigial — never the plane
             "angle": st.angle,
         })
-        tracker.order.append(idx)
-        tracker.last[idx] = (st.fine_x, st.fine_z, st.level, st.angle)
-        tracker.rebuilt.add(idx)
-    tracker.pending_adds.clear()
-    tracker.pending_removals.clear()
+        poses[idx] = (st.fine_x, st.fine_z, st.level, st.angle)
 
     if not highres and not adds:
+        tracker.pending_adds.clear()
+        tracker.pending_removals.clear()
         return []
 
     # Build-zone args only affect ADD blocks — pass the live build
@@ -591,6 +451,24 @@ def build_worldentity_packets(session):
     bcz = session.build_center_z
     payload = encode_worldentity_info(highres, adds, (bcx >> 3) - 6,
                                       (bcz >> 3) - 6)
+
+    def commit():
+        if removals:
+            tracker.order[:] = [idx for idx in tracker.order if idx not in removals]
+            for idx in removals:
+                tracker.last.pop(idx, None)
+                tracker.allocations.pop(idx, None)
+            tracker.rebuilt.difference_update(removals)
+        for entry in adds:
+            idx = entry["index"]
+            tracker.order.append(idx)
+            tracker.rebuilt.add(idx)
+            tracker.allocations[idx] = tracker.selection[idx]
+        tracker.last.update(poses)
+        tracker.pending_adds.clear()
+        tracker.pending_removals.clear()
+
+    after_write(pending, commit)
     return [(ServerProt.WORLDENTITY_INFO_V7, payload, "WORLDENTITY_INFO")]
 
 

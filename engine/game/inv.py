@@ -85,11 +85,10 @@ INV_SIZES = {INV_INVENTORY: 28, INV_WORN: 14, INV_BANK: 1410,
              INV_LOOTING_BAG: 28,
              963: 240,              # sailing_boat_1_cargohold (dump.inv)
              207: 42,                 # trail_puzzlehintinv (loadout preview)
-             # GE collection invs (enum_150 mapping) — 2 slots each:
-             #   slot 0 = items, slot 1 = coins
-             518: 2, 519: 2, 520: 2, 521: 2,   # tradingpost_sell_0..3
-             522: 2, 523: 2,                     # tradingpost_sell_4..5
-             539: 2, 540: 2}                     # ge_collect_6..7
+             # Revision 243 InvType capacity. GE payouts use slots 0 and 1.
+             518: 3, 519: 3, 520: 3, 521: 3,   # tradingpost_sell_0..3
+             522: 3, 523: 3,                     # tradingpost_sell_4..5
+             539: 3, 540: 3}                     # ge_collect_6..7
 
 # The bank stacks everything regardless of the obj's own stackable flag
 # — rsmod InvEdits.kt gives invs.bank InvStackType.Always, and
@@ -113,7 +112,7 @@ INV_SCOPE = {             # inv_id -> "temp" | "shared"    (default "perm")
 def verify_inv_sizes(server):
     """Check INV_SIZES against dump.inv.  Returns the mismatches.
 
-    A tripwire, not a loader.  The literals above are rev-239 cache
+    A tripwire, not a loader.  The literals above are rev-243 cache
     facts (93=28, 94=14, 95=1410, all confirmed against dump.inv), and
     sourcing them at runtime would need a boot-ordering dependency
     get_inv(session, id) cannot express — it has no `server`, unlike
@@ -475,13 +474,8 @@ def inv_send_stop(session, inv):
     """Tell the client to stop listening to a container and drop its
     cached copy.  [rsmod Player.stopInvTransmit]
 
-    Safe only because inv_send always sends UPDATE_INV_FULL — the
-    client's wipe is undone by the next inv_send.  WHEN A PARTIAL
-    TRANSMIT PATH LANDS, this function must also reset that
-    container's cycle so the next inv_send is forced full; a PARTIAL
-    sent after a stop applies deltas to a cache the client already
-    discarded, and renders a stale or empty container with no error on
-    either side.
+    Forget the previous transmit so the next inv_send sends a full
+    snapshot even if only one slot changed.
     """
     from api.player_output.output import _send_inv_stop
     _transmitted(session).discard(inv.inv_id)

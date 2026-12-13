@@ -24,15 +24,13 @@ importing them from helm.
 
 Layering debt (same class as boat_lifecycle's sailing_defs imports):
 some pieces still live contentside and are lazy-imported here —
-sailing_defs (BOAT_WE_INDEX), sailing_boat (BoatState), sailing_trim
-(_build_map_anim). Pulling those across is future-slice work; there is
+sailing_defs (BOAT_WE_INDEX), sailing_boat (BoatState). Pulling those across is future-slice work; there is
 no import cycle because every content import in this module is lazy.
 """
 
 import logging
 
-from net.packet_framing import JagBuf
-from net.protocol_defs_r243 import ServerProt
+from net.session_codecs import root_world, set_active_world
 from api.player_output.ui_api import _send_now
 from api.instances.instance_region import get_region_manager
 
@@ -143,7 +141,7 @@ def dock_pose(dock, boat_type):
 
 
 # ═══════════════════════════════════════════════════════════════════
-# LOC placement — deck locs via LOC_ADD_CHANGE_V2 / V3
+# LOC placement — deck locs via LOC_ADD_CHANGE_V3 / V3
 # ═══════════════════════════════════════════════════════════════════
 
 def build_deck_loc_packets(region, boat_type, sails_up=False,
@@ -153,7 +151,7 @@ def build_deck_loc_packets(region, boat_type, sails_up=False,
     (build_tick_packets step 5d2).
 
     Zone headers are relative to the ENTITY world's build-area SW
-    corner, which the client sets to REBUILD_WORLDENTITY_V4's
+    corner, which the client sets to REBUILD_WORLDENTITY_V2's
     baseX/baseZ = region.base — with NO -6 zone shift (rsprox
     SessionTracker: world.rebuild(CoordGrid(0, baseX, baseZ)); the
     capture's "template coords" for deck locs are that tool's
@@ -161,9 +159,7 @@ def build_deck_loc_packets(region, boat_type, sails_up=False,
     coords only use in-zone bits, so instance coords encode identically
     to template coords.
     """
-    from engine.game.loc_world import (
-        _build_zone_full_header_at, build_loc_add_change,
-    )
+    from net.zone_codecs import full_header, build_loc_add_change
     sail = boat_type.sail
     base_x, base_z = region.base_x, region.base_z
     # Group deck locs by level — the zone header BEFORE a loc payload
@@ -217,16 +213,14 @@ def build_deck_loc_packets(region, boat_type, sails_up=False,
         if not zone_keys:
             # Empty level still needs a FULL header (raft L0 has no locs
             # but the header is required for the zone state machine)
-            packets.append((ServerProt.UPDATE_ZONE_FULL_FOLLOWS,
-                            _build_zone_full_header_at(base_x, base_z,
+            packets.append((*full_header(base_x, base_z,
                                                        base_x, base_z,
                                                        level),
                             f"WE_ZONE_FULL(L{level})"))
             continue
         for zone_key in zone_keys:
             _, zx_abs, zz_abs = zone_key
-            packets.append((ServerProt.UPDATE_ZONE_FULL_FOLLOWS,
-                            _build_zone_full_header_at(base_x, base_z,
+            packets.append((*full_header(base_x, base_z,
                                                        zx_abs, zz_abs,
                                                        level),
                             f"WE_ZONE_FULL(L{level}@{zx_abs},{zz_abs})"))
@@ -249,7 +243,7 @@ def build_deck_loc_packets(region, boat_type, sails_up=False,
 def send_we_zone_block(session, packets):
     """Send zone packets in the boat's WORLD ENTITY context, outside
     the tick group: SET_ACTIVE_WORLD(entity, 1) → packets →
-    SET_ACTIVE_WORLD(root, cur_level). _send_now flushes each packet
+    SET_ACTIVE_WORLD(root, root_level). _send_now flushes each packet
     in ISAAC order, and the next tick group re-asserts the root world
     anyway, so the context toggle is self-contained."""
     we_ride = getattr(session, "worldentity_ride", None)
@@ -258,21 +252,11 @@ def send_we_zone_block(session, packets):
         logger.warning(f"[{session.username}] WE zone block skipped: "
                        f"no worldentity_ride")
         return
-    saw = JagBuf(capacity=3)
-    saw.p2(we_ride[0])  # THIS board's entity index (fresh per board)
-    saw.p1(1)  # boat deck is plane 1
-    _send_now(session, ServerProt.SET_ACTIVE_WORLD_V2, saw.to_bytes(),
-              "SET_ACTIVE_WORLD(entity)")
+    _send_now(session, *set_active_world(we_ride[0], 1), "SET_ACTIVE_WORLD(entity)")
     for prot, payload, ctx in packets:
         _send_now(session, prot, payload, ctx)
-    saw_root = JagBuf(capacity=3)
-    saw_root.p2(0)
-    # Restore the ROOT-relative level, not the player's entity-world
-    # level. Capture (boarding.txt tick 19): the sail-anim block ends
-    # with SET_ACTIVE_WORLD(root, level=0) while the player is plane 1.
-    saw_root.p1(we_ride[3])
-    _send_now(session, ServerProt.SET_ACTIVE_WORLD_V2, saw_root.to_bytes(),
-              "SET_ACTIVE_WORLD(root)")
+    # The root plane can differ from the rider's deck plane (boarding tick 19).
+    _send_now(session, *root_world(we_ride[3]), "SET_ACTIVE_WORLD(root)")
 
     # SL6a: fan the same entity-context packets out to observers.
     # Appended to the boat record's pending buffer; integrate_boats
@@ -293,33 +277,28 @@ def send_we_zone_block(session, packets):
 def sail_block(session, region, ops):
     """One zone header + loc ops in the boat's entity context. All
     sail/helm locs share the helm's zone, so a single
-    UPDATE_ZONE_PARTIAL_FOLLOWS header binds every op. ops:
+    UPDATE_ZONE_PARTIAL_FOLLOWS_V2 header binds every op. ops:
     ("anim", (tx,tz), seq) or ("mapanim", (tx,tz), spotanim_id) or
     ("add", (tx,tz), loc_id, opflags);
     template coords; shape 10 rot 0 (all sail/helm centrepieces)."""
-    from engine.game.loc_world import (
-        _build_zone_header_at, _build_loc_anim, build_loc_add_change,
-    )
+    from net.zone_codecs import partial_header, loc_anim, build_loc_add_change
     boat_type = session.sailing_boat_type
     dest_x, dest_z, _dl = boat_type.board_dest
     hx, hz = instance_coord(boat_type, region, dest_x, dest_z)
-    packets = [(ServerProt.UPDATE_ZONE_PARTIAL_FOLLOWS,
-                _build_zone_header_at(region.base_x, region.base_z,
+    packets = [(*partial_header(region.base_x, region.base_z,
                                       hx, hz, 1),
                 "WE_ZONE_HDR(helm)")]
     for op in ops:
         if op[0] == "anim":
             _, (tx, tz), seq = op
             lx, lz = instance_coord(boat_type, region, tx, tz)
-            packets.append((ServerProt.LOC_ANIM,
-                            _build_loc_anim(lx, lz, 10, 0, seq),
+            packets.append((*loc_anim(lx, lz, 10, 0, seq),
                             f"WE_LOC_ANIM({seq}@{lx},{lz})"))
         elif op[0] == "mapanim":
             _, (tx, tz), spotanim_id = op
             lx, lz = instance_coord(boat_type, region, tx, tz)
-            from content.skills.sailing.sailing_trim import _build_map_anim
-            packets.append((ServerProt.MAP_ANIM,
-                            _build_map_anim(lx, lz, spotanim_id),
+            from net.zone_codecs import map_anim
+            packets.append((*map_anim(lx, lz, spotanim_id),
                             f"WE_MAP_ANIM({spotanim_id}@{lx},{lz})"))
         else:
             _, (tx, tz), loc_id, opflags = op
@@ -336,7 +315,7 @@ def play_sail_anims(session, region, boat_type=None):
     boat's world entity context (headers relative to region.base).
     boat_type=None reads session.sailing_boat_type (the helm-side
     calling convention); gangplank passes it explicitly."""
-    from engine.game.loc_world import _build_zone_header_at, _build_loc_anim
+    from net.zone_codecs import partial_header, loc_anim
     if boat_type is None:
         boat_type = session.sailing_boat_type
     sail = boat_type.sail
@@ -345,12 +324,10 @@ def play_sail_anims(session, region, boat_type=None):
     for (tx, tz), seq in ((sail.linen_tile, offset_seq),
                           (sail.wood_tile, plain_seq)):
         lx, lz = instance_coord(boat_type, region, tx, tz)
-        packets.append((ServerProt.UPDATE_ZONE_PARTIAL_FOLLOWS,
-                        _build_zone_header_at(region.base_x, region.base_z,
+        packets.append((*partial_header(region.base_x, region.base_z,
                                               lx, lz, 1),
                         f"WE_ZONE_HDR({lx},{lz})"))
-        packets.append((ServerProt.LOC_ANIM,
-                        _build_loc_anim(lx, lz, 10, 0, seq),
+        packets.append((*loc_anim(lx, lz, 10, 0, seq),
                         f"WE_LOC_ANIM({seq}@{lx},{lz})"))
     send_we_zone_block(session, packets)
 
@@ -379,37 +356,23 @@ def prepare_worldentity_embark(session, region, boat_type, dock,
     pose (fresh board). SL5: the login-aboard restore passes the
     saved live pose.
     """
-    from net.worldentity_info import (
-        encode_rebuild_worldentity_v4, encode_worldentity_info,
-        make_zone_lookup,
-    )
-    from api.npc.npc_info import encode_npc_info_we_add
+    from net.rebuild import world_entity_payload
+    from net.worldentity_info import make_zone_lookup
+    from net.worldentity_codecs import add_local_boat
+    from net.npc_codecs import encode_npc_info_we_add
     we_index = session.worldentity_ride[0]
     if pose is None:
         pose = dock_pose(dock, boat_type)
     pose_fx, pose_fz, pose_ang = pose
     sz_x, sz_z = boat_type.subscene_size
     # WorldEntityInfo ADD payload
-    bcx = session.build_center_x
-    bcz = session.build_center_z
-    bzx = (bcx >> 3) - 6
-    bzz = (bcz >> 3) - 6
-    adds = [{
-        "index": we_index,
-        "type_id": boat_type.we_type_id,
-        "size_x": sz_x,
-        "size_z": sz_z,
-        "priority": 2,
-        "fine_x": pose_fx,
-        "fine_z": pose_fz,
-        "level": dock.level,
-        "angle": pose_ang,
-    }]
-    we_info = encode_worldentity_info(
-        [], adds, bzx, bzz)
+    we_info = add_local_boat(
+        we_index, boat_type.we_type_id, sz_x, sz_z,
+        pose_fx, pose_fz, dock.level, pose_ang,
+        session.build_center_x, session.build_center_z)
 
     # REBUILD_WORLDENTITY payload (template zone into instance)
-    we_rebuild = encode_rebuild_worldentity_v4(
+    we_rebuild = world_entity_payload(
         region.base_x, region.base_z,
         sz_x, sz_z,
         zone_lookup=make_zone_lookup(boat_type, region),
