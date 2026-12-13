@@ -22,6 +22,21 @@ test("a pending neighbour does not invalidate the drawn player square", () => {
     assert.equal(map.isSquareDrawnAt(3228, 3232), false, "hold until the target near group arrives");
 });
 
+test("the pre-update frame check leaves an out-of-scene position to the rebase", () => {
+    const clientState = {baseX: 3208, baseY: 3200};
+    const map = new MapManager(undefined, {clientState, signal: AbortSignal.abort()});
+    map.update({x: 3219, z: 3232});
+    map.activeSquares.set("50,50", {square: [50, 50]});
+    map.terrain.set("50,50", {});
+    assert.equal(map.isSquareDrawnAt(3207, 3232), true, "the old square is drawn and the position is beyond the built base");
+    assert.equal(map.isSquareDrawnAt(3208, 3232), false, "an in-scene jump next to it holds the frame");
+
+    clientState.baseX = 3280;
+    map.update({x: 3219, z: 3232});
+    assert.equal(map.viewX, 3332, "the update anchors stale actor coordinates to the new scene");
+    assert.equal(map.viewJumped, true, "the new near group still gates publication");
+});
+
 test("a held frame expires and a ready square starts a new hold window", () => {
     const frame = new SceneFrameHold();
     assert.equal(frame.update(false, false, 0), false);

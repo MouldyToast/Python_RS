@@ -976,12 +976,12 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         const target = [x - 31.5, y + 0.75, z - 31.5];
         view = cameraView(controls.orbit, target, canvas.width / canvas.height);
         const eye = view.ray(0, 0).eye;
-        const frameDistance = updateMapStreaming(renderer, position, eye[0] + baseX + 32, eye[2] + baseZ + 32,
-            !!instanceHost.instance || clientState?.inInstance, refreshMapGrid);
-        refreshMapGrid = false;
         const squareReady = instanceHost.instance
             ? instanceHost.instance.applied > 0
             : mapManager.isSquareDrawnAt(position.x, position.z);
+        const frameDistance = updateMapStreaming(renderer, position, eye[0] + baseX + 32, eye[2] + baseZ + 32,
+            !!instanceHost.instance || clientState?.inInstance, refreshMapGrid);
+        refreshMapGrid = false;
         if (beginSceneFrame(renderer, gl, canvas, program, squareReady, now)) {
             renderer.interactionView = undefined;
             renderer.osrsClient.runMouseFollowingTimers();

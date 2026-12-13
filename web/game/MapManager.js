@@ -103,6 +103,8 @@ export class MapManager {
     maxResidentMaps = 128;
     gridMapIdSet = new Set();
     gridRevision = 0;
+    currentSceneBaseX = -1;
+    currentSceneBaseY = -1;
     viewRangeTiles = MapManager.SCENE_READY_RANGE_TILES;
     gridTransitionPending = false;
     viewJumped = false;
@@ -123,8 +125,13 @@ export class MapManager {
     }
 
     jumpedSinceUpdate(tileX, tileZ) {
-        return this.gridRevision > 0 &&
-            Math.max(Math.abs(tileX - this.viewX), Math.abs(tileZ - this.viewZ)) > MapManager.VIEW_JUMP_TILES;
+        if (this.gridRevision <= 0) return false;
+        // The streaming update anchors a stale player position to the scene base.
+        if (this.usingSceneBaseStreaming &&
+            (tileX < this.currentSceneBaseX || tileZ < this.currentSceneBaseY ||
+                tileX >= this.currentSceneBaseX + MapManager.SCENE_STREAM_SIZE_TILES ||
+                tileZ >= this.currentSceneBaseY + MapManager.SCENE_STREAM_SIZE_TILES)) return false;
+        return Math.max(Math.abs(tileX - this.viewX), Math.abs(tileZ - this.viewZ)) > MapManager.VIEW_JUMP_TILES;
     }
 
     isTargetGridReady() {
@@ -467,9 +474,12 @@ export class MapManager {
         const gridChanged = focus !== this.gridFocus || rangeStale;
         const viewRangeChanged = this.viewRangeTiles !== distance;
         this.usingSceneBaseStreaming = anchored;
+        this.currentSceneBaseX = anchored ? baseX : -1;
+        this.currentSceneBaseY = anchored ? baseY : -1;
         this.viewRangeTiles = distance;
         if (!refresh && !gridChanged && !viewRangeChanged && this.windowKey && x === this.viewX && z === this.viewZ) return;
-        const jumped = this.jumpedSinceUpdate(x, z);
+        const jumped = this.gridRevision > 0 &&
+            Math.max(Math.abs(x - this.viewX), Math.abs(z - this.viewZ)) > MapManager.VIEW_JUMP_TILES;
         this.viewX = x;
         this.viewZ = z;
         if (gridChanged || refresh) {
