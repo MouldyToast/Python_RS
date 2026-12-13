@@ -17,8 +17,19 @@ import { deriveMenuEntriesForWidget, getWidgetTargetLabel } from "../../widgets/
 import { openWidgetMenu, scrollWidgetMenu, updateWidgetMenuHover, widgetMenuEntryAt } from "../../widgets/gl/choose-option.js";
 import { widgetEntriesToSimple } from "../../ui/menu/MenuBridge.js";
 
+const ALL_SETTINGS_GROUP = 134;
+const RESTORE_CHAT_KEYBOARD_SCRIPT = 2158;
+const CHATBOX_ROOT_UID = 162 << 16;
+
 export class WidgetInputController {
+    onInterfaceClosed(groupId) {
+        if (groupId !== ALL_SETTINGS_GROUP) return;
+        const chat = this.client.widgetManager.getWidgetByUid(CHATBOX_ROOT_UID);
+        if (chat) return this.client.runWidgetListener(chat, [RESTORE_CHAT_KEYBOARD_SCRIPT]);
+    }
+
     constructor(client, overlay, getSocket, input) {
+        this.client = client;
         const router = new WidgetActionRouter(client, getSocket);
         const interaction = new WidgetInteractionController(client, overlay,
             (...args) => sendInventoryMove(getSocket(), ...args));

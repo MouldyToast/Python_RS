@@ -549,6 +549,7 @@ class components:
     settings_searchbar_image = Comp(interfaces.all_settings, 11, "settings:searchbar_image")
     settings_settings_clickzone = Comp(interfaces.all_settings, 20, "settings:settings_clickzone")
     settings_categories_clickzone = Comp(interfaces.all_settings, 24, "settings:categories_clickzone")
+    settings_dropdown_close = Comp(interfaces.all_settings, 26, "settings:dropdown_close")
     settings_dropdown_buttons = Comp(interfaces.all_settings, 29, "settings:dropdown_buttons")
 
     # toplevel_osrs_stretch
@@ -1701,7 +1702,7 @@ class client_scripts:
 #
 # Previously scattered: install_settings_dropdowns() populated the two
 # attack-priority entries, and combat.py / emotes.py / prayer_plugin.py /
-# settings_tab.py / xp_orb.py each mutated the dict at startup. The
+# settings_plugin.py / xp_orb.py each mutated the dict at startup. The
 # login path iterates this to emit IF_SETEVENTS_V2.
 #
 # Masks are built lazily in build_component_events() so this module does
@@ -1736,35 +1737,6 @@ _EVENT_TABLE = {
     # ehc_worldhop overlay — world hop listener buttons
     components.ehc_worldhop_buttons: (0, 900, (1,)),
 
-    # --- All Settings modal (134) ---
-    # Rows are cc_create'd by settings_init (settings:universe onload).
-    # Ops are client-side cc_setonop and still require the event grant,
-    # same as (116, 38)/(116, 39).
-    #
-    # Only DYNAMIC containers appear here. The static op-bearing
-    # components (4 close, 5 tooltip, 7 declutter, 11 searchbar,
-    # 26 dropdown_close) already carry `events=` in settings.if3 and
-    # must NOT be added -- see the patch doc, section 4.1.
-    #
-    # Counts are computed by walking enum_422 -> param_745 -> the
-    # per-widget-type child counts. Worst case per container:
-    #   134:20  174  (Interfaces)
-    #   134:19  ~685 (Interfaces, upper bound)
-    #   134:22   54  (Display: 21-step brightness + 33-step view dist)
-    #   134:24   10  (one per category)
-    #   134:29   42  (14-option enum_3506 x 3 children per option)
-    # Ranges are sized well above those; the jukebox already uses 4095.
-    components.settings_settings_clickzone:  (0, 540,  (1, 2)),  # settings_clickzone   -- every row
-                                    #   op2 = "Input" on param_2515
-                                    #   dropdowns (Interface scaling)
-    components.settings_settings_content:  (0, 1023, (1,)),    # settings_content     -- tick rects
-                                    #   for sliders with param_1105=false
-                                    #   (7 of the 10 sliders, incl. all
-                                    #   four Audio volume sliders)
-    components.settings_settings_sliderclickzone:  (0, 127,  (1,)),    # sliderclickzone      -- tick rects
-                                    #   for sliders with param_1105=true
-    components.settings_categories_clickzone:  (0, 15,   (1,)),    # categories_clickzone -- 10 tabs
-    components.settings_dropdown_buttons:  (0, 511,   (1,)),    # dropdown_buttons     -- open dropdown
 }
 
 

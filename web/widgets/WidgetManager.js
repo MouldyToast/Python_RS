@@ -171,6 +171,7 @@ export class WidgetManager {
         }
         this.invalidateWidgetRender();
         await this.triggerOnSubChange();
+        if (this.rootRequest === request) await this.onInterfaceClose?.(parent.group);
     }
 
     async triggerOnSubChange() {

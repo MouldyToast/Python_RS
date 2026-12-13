@@ -143,7 +143,8 @@ function presentGame() {
 function getWidgetsOverlay() {
     if (!widgetsOverlay) {
         widgetsOverlay = createWidgetsOverlay(session.querySelector(".game-canvas-stage"), osrsClient, clientManifest);
-        new WidgetInputController(osrsClient, widgetsOverlay, () => connection, renderer.inputManager);
+        osrsClient.widgetInputController = new WidgetInputController(osrsClient, widgetsOverlay,
+            () => connection, renderer.inputManager);
     }
     return widgetsOverlay;
 }

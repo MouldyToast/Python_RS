@@ -76,15 +76,13 @@ class InterfacePackets(unittest.IsolatedAsyncioTestCase):
     async def test_all_settings_button_mounts_native_modal_and_applies_a_setting(self):
         from api.config.refs import varbits
         from api.parsers.dumps_loader import DumpsLoader
-        from content.settings_all import SettingsAllPlugin
-        from content.settings_tab import SettingsTabPlugin
+        from content.interfaces.settings_plugin import SettingsPlugin
         from engine.game.varbits import PlayerVarps, VarbitStore
 
         dumps = DumpsLoader(Path(__file__).resolve().parents[1] / "data/osrs-dumps").load()
         bus = EventBus()
         game = SimpleNamespace(bus=bus, dumps_loader=dumps)
-        SettingsTabPlugin().startup(bus, game)
-        SettingsAllPlugin().startup(bus, game)
+        SettingsPlugin().startup(bus, game)
         store = VarbitStore()
         store.defs = dumps.varbit_defs
         session = self.session
@@ -118,11 +116,18 @@ class InterfacePackets(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(ui.contains_modal(134))
         self.assertTrue(ui.has_event(134, 20, 540, IfEvent.Op1))
         self.assertTrue(ui.has_event(134, 20, 540, IfEvent.IfScriptTrigger))
+        self.assertFalse(ui.has_event(134, 20, 540, IfEvent.Op2))
+        self.assertEqual([payload for _, payload in self.packets[1:]], [
+            interface_codecs.set_events(134, 24, 0, 15, IfEvent.Op1),
+            interface_codecs.set_events(134, 20, 0, 540, IfEvent.Op1 | IfEvent.IfScriptTrigger),
+            interface_codecs.set_events(134, 29, 0, 511, IfEvent.Op1),
+        ])
         await click(134, 24, 3)  # Controls
         await click(134, 20, 8)  # Shift click to drop items
         self.assertEqual(session.varps.get_varbit(varbits.desktop_shiftclickdrop_enabled), 0)
         await click(134, 11)
         self.assertEqual(session.varps.get_varbit(varbits.floater_search_listen_for_keyboard), 1)
+        self.assertEqual(self.packets[-1][0], ServerProt.RUNCLIENTSCRIPT)
         await click(134, 4)
         self.assertFalse(ui.is_open(134))
         self.assertFalse(session.settings_searching)

@@ -1,57 +1,25 @@
-"""
-content/settings_all.py — All Settings modal (interface 134) dispatch.
-
-Interface 134 holds 541 settings across 10 categories, none of them
-declared as components: every row is cc_create'd at runtime by
-settings_init (settings:universe onload). Clicks arrive as IF_BUTTONX on
-the dynamic containers, carrying only a sub index, so the server has to
-replay the client's index arithmetic to know which setting was hit.
-
-Index model (verified against live clicks, not inferred):
-
-  134:24 sub  -> category. settings_tab_op sets %settings_category = sub
-                 and %floater_is_searching = 0. Leagues is the only
-                 category the tab loop skips (non-league worlds) and it
-                 is last in enum_422, so sub == enum index either way.
-
-  134:11 sub=-1 -> searchbar. searchbar_op sets %floater_is_searching = 1.
-                 The op only exists while not already searching, so this
-                 fires exactly once per entry into search mode.
-
-  134:20 sub  -> a setting row. settings_populate_settings runs its outer
-                 loop once over one category when not searching, and over
-                 all 10 categories when searching, threading the clickzone
-                 counter through without resetting it. So:
-                   not searching -> ordinal within the current category
-                   searching     -> global ordinal 0..540 across enum_422
-
-Every entry consumes exactly one index. Headers, text, blocked,
-dependency-gated, see-more-collapsed and search-filtered rows all funnel
-through settings_create_setting:81, which cc_creates one hidden
-rectangle and increments. There is no running total by widget type.
-
-Nothing here is hand-maintained: both tables are generated at boot from
-enum_422 and from the switch cases in [proc,settings_clicked_toggle].
-
-Scope: toggles whose switch case resolves to exactly one
-`%X = calc(1 - %X)`, either inline or in a proc it calls. That is 285
-of the 310 toggles (91%); 293 of the 313 switch cases overall. Anything
-else -- dropdowns, sliders, buttons, keybinds, multi-write or custom
-procs -- is logged and ignored rather than guessed at. A wrong varbit
-write is worse than no write.
-"""
+"""Settings interface plugin, following TSPS server/plugins/interface/Settings.plugin.js."""
 
 import logging
 import re
 
 from api.config import refs
-from api.player_output.ui_api import run_client_script
+from api.config.refs import components, interfaces, varbits, varps
+from api.player_output.interfaces import IfEvent
+from api.player_output.output import _flush_varps
+from api.player_output.ui_api import (
+    _note_open_modal, if_close_modals, if_open_main, if_set_events, run_client_script,
+)
+from content.gameframe import _switch_gameframe
 from engine.events.event_bus import PluginScript
-from api.script.script_dsl import on_if_button_id, on_player_login
+from api.script.script_dsl import on_if_button_id, on_if_close_id, on_player_login
 
 logger = logging.getLogger("rsprox.tabs")
 
-IFACE = refs.interfaces.all_settings
+IFACE = interfaces.all_settings
+CHATDEFAULT_STOPINPUT_SCRIPT = 2157
+CHATDEFAULT_RESTOREINPUT_SCRIPT = 2158
+ALL_SETTINGS_LAST_SLOT = 511
 COMP_ROWS = refs.components.settings_settings_clickzone.child        # settings:settings_clickzone
 COMP_SEARCH = refs.components.settings_searchbar_image.child      # settings:searchbar_image
 COMP_TABS = refs.components.settings_categories_clickzone.child        # settings:categories_clickzone
@@ -236,8 +204,49 @@ def resolve(session, sub):
 # Plugin
 # ---------------------------------------------------------------------------
 
-class SettingsAllPlugin(PluginScript):
+def open_all_settings(session, op, sub=-1, **_):
+    if_open_main(session, IFACE)
+    _note_open_modal(session, IFACE)
+    if_set_events(session, components.settings_categories_clickzone, 0, 15, IfEvent.Op1)
+    if GLOBAL_ROWS:
+        if_set_events(session, components.settings_settings_clickzone, 0, len(GLOBAL_ROWS) - 1,
+                      IfEvent.Op1 | IfEvent.IfScriptTrigger)
+    if_set_events(session, components.settings_dropdown_buttons, 0, ALL_SETTINGS_LAST_SLOT, IfEvent.Op1)
+    session.settings_category = session.varps.get_varbit(varbits.settings_category)
+
+
+def clear_search_vars(session):
+    session.settings_searching = False
+    session.varps.set_varbit(varbits.floater_is_searching, 0)
+    session.varps.set_varbit(varbits.floater_search_listen_for_keyboard, 0)
+
+
+def end_settings_search(session, **_):
+    clear_search_vars(session)
+    _flush_varps(session)
+    run_client_script(session, CHATDEFAULT_RESTOREINPUT_SCRIPT)
+
+
+def select_setting(session, setting_id):
+    session.varps.set_varbit(varbits.settings_selected_setting, setting_id)
+
+
+def close_dropdown(session, op, sub=-1, **_):
+    select_setting(session, 0)
+
+
+class SettingsPlugin(PluginScript):
     def startup(self, bus, server):
+        def close_all_settings(session, op, sub=-1, **_):
+            if_close_modals(session, bus)
+
+        on_if_button_id(bus, *components.settings_side_settings_open, open_all_settings)
+        on_if_button_id(bus, *components.settings_close, close_all_settings)
+        on_if_close_id(bus, IFACE, end_settings_search)
+        self.register_all_settings(bus, server)
+        self.register_settings_side(bus)
+
+    def register_all_settings(self, bus, server):
         dumps = getattr(server, "dumps_loader", None)
         if dumps is None:
             logger.warning("settings_all: no dumps_loader — interface 134 "
@@ -255,22 +264,21 @@ class SettingsAllPlugin(PluginScript):
         # without going through the server proc, so build_dropdown_vars
         # never discovers them.  The server still needs to write the
         # varbit when the IF_BUTTON click arrives.
-        from api.config.refs import varbits as _vb, varps as _vp
         _MANUAL_DROPDOWNS = {
             # --- simple varbit writes (dropdown index = value) ---
-            1:   ("varbit", _vb.chatbox_scrollbarside),
-            81:  ("varbit", _vb.br_custom_fog_colour),
-            86:  ("varbit", _vb.side_container_steel),
-            110: ("varbit", _vb.music_area_mode),
-            119: ("varbit", _vb.settings_chat_timestamps),
-            150: ("varbit", _vb.stat_boosts_hud_num_displays),
-            165: ("varbit", _vb.agility_helper_highlight_shortcuts),
-            207: ("varbit", _vb.runinvert_mode),
-            301: ("varbit", _vb.hpbar_hud_boss_percentage_enabled),
-            55:  ("varp",   _vp.option_attackpriority),
-            56:  ("varp",   _vp.option_attackpriority_npc),
-            237: ("varbit", _vb.antidrag_key),
-            238: ("varbit", _vb.antidrag_disablekey),
+            1:   ("varbit", varbits.chatbox_scrollbarside),
+            81:  ("varbit", varbits.br_custom_fog_colour),
+            86:  ("varbit", varbits.side_container_steel),
+            110: ("varbit", varbits.music_area_mode),
+            119: ("varbit", varbits.settings_chat_timestamps),
+            150: ("varbit", varbits.stat_boosts_hud_num_displays),
+            165: ("varbit", varbits.agility_helper_highlight_shortcuts),
+            207: ("varbit", varbits.runinvert_mode),
+            301: ("varbit", varbits.hpbar_hud_boss_percentage_enabled),
+            55:  ("varp",   varps.option_attackpriority),
+            56:  ("varp",   varps.option_attackpriority_npc),
+            237: ("varbit", varbits.antidrag_key),
+            238: ("varbit", varbits.antidrag_disablekey),
         }
         for _k, _v in _MANUAL_DROPDOWNS.items():
             DROPDOWN_VARS.setdefault(_k, _v)
@@ -283,48 +291,39 @@ class SettingsAllPlugin(PluginScript):
                     f"dropdown entries added "
                     f"({len(DROPDOWN_TRANSFORMS)} with transforms)")
 
-        # Login: VARP_RESET zeroes %settings_category (9656) and
-        # %floater_is_searching (15662), so the client starts on
-        # category 0 with search off. Mirror that.
         def settings_login(session, **_):
             session.settings_category = 0
             session.settings_searching = False
-            session.settings_open_dropdown = None
-            # Chatbox scrollbar defaults to Left (1) — VARP_RESET
-            # leaves it at 0 (Right).
-            session.varps.set_varbit(_vb.chatbox_scrollbarside, 1)
+            session.varps.set_varbit(varbits.chatbox_scrollbarside, 1)
         on_player_login(bus, settings_login)
 
-        # 134:24 — settings_tab_op sets the category AND clears search.
-        def clear_search_vars(session):
-            session.varps.set_varbit(_vb.floater_is_searching, 0)
-            session.varps.set_varbit(_vb.floater_search_listen_for_keyboard, 0)
-
-        def on_tab(session, op, sub=-1, **_):
-            if sub < 0 or sub not in CATEGORY_ROWS:
+        def show_category(session, op, sub=-1, **_):
+            if sub not in CATEGORY_ROWS:
                 return
-            if session.settings_searching:
+            searching = session.settings_searching
+            if searching:
                 clear_search_vars(session)
-                run_client_script(session, 2158)  # chatdefault_restoreinput
             session.settings_category = sub
-            session.settings_searching = False
-            session.settings_open_dropdown = None
-            session.varps.set_varbit(_vb.settings_category, sub)
-            session.varps.set_varbit(_vb.settings_selected_setting, 0)
-        on_if_button_id(bus, IFACE, COMP_TABS, on_tab)
+            session.varps.set_varbit(varbits.settings_category, sub)
+            select_setting(session, 0)
+            if searching:
+                _flush_varps(session)
+                run_client_script(session, CHATDEFAULT_RESTOREINPUT_SCRIPT)
+        on_if_button_id(bus, IFACE, COMP_TABS, show_category)
 
         # 134:11 — searchbar_op sets %floater_is_searching = 1. The op is
         # only bound while not already searching. As in TSPS, mirror the
         # two cache varbits and let CS2 release the chat keyboard.
-        def on_search(session, op, sub=-1, **_):
+        def start_settings_search(session, op, sub=-1, **_):
             session.settings_searching = True
-            session.varps.set_varbit(_vb.floater_is_searching, 1)
-            session.varps.set_varbit(_vb.floater_search_listen_for_keyboard, 1)
-            run_client_script(session, 2157)  # chatdefault_stopinput
-        on_if_button_id(bus, IFACE, COMP_SEARCH, on_search)
+            session.varps.set_varbit(varbits.floater_is_searching, 1)
+            session.varps.set_varbit(varbits.floater_search_listen_for_keyboard, 1)
+            _flush_varps(session)
+            run_client_script(session, CHATDEFAULT_STOPINPUT_SCRIPT)
+        on_if_button_id(bus, IFACE, COMP_SEARCH, start_settings_search)
 
         # 134:20 — a setting row.
-        def on_row(session, op, sub=-1, **_):
+        def click_setting(session, op, sub=-1, **_):
             entry = resolve(session, sub)
             if entry is None:
                 logger.debug(f"[{session.username}] settings row sub={sub} "
@@ -333,18 +332,12 @@ class SettingsAllPlugin(PluginScript):
                              f"search={getattr(session, 'settings_searching', False)})")
                 return
             key, wtype, label = entry
-            session.varps.set_varbit(_vb.settings_selected_setting, key)
+            select_setting(session, key)
             if session.settings_searching:
                 category, _ = GLOBAL_ROWS[sub]
                 session.settings_category = category
-                session.varps.set_varbit(_vb.settings_category, category)
+                session.varps.set_varbit(varbits.settings_category, category)
             if wtype == WIDGET_DROPDOWN:
-                # Opens the panel; the value arrives later on 134:29.
-                # 134:29 is shared by every dropdown, so the only way to
-                # know which one is open is to remember this click.
-                session.settings_open_dropdown = key
-                logger.debug(f"[{session.username}] dropdown {label!r} "
-                             f"(key {key}) opened")
                 return
             if wtype != WIDGET_TOGGLE:
                 logger.debug(f"[{session.username}] settings {label!r} "
@@ -366,17 +359,16 @@ class SettingsAllPlugin(PluginScript):
             logger.info(f"[{session.username}] setting {label!r} "
                         f"(key {key}) → {kind} {var_id} = "
                         f"{1 - (1 if cur else 0)}")
-        on_if_button_id(bus, IFACE, COMP_ROWS, on_row)
+        on_if_button_id(bus, IFACE, COMP_ROWS, click_setting)
 
         # 134:29 — an option inside an open dropdown panel.
         # setting_show_dropdown creates three children per option
         # (rect, text, rect) and puts cc_setop(1,"Select") on the third,
         # so a click always lands on 3n+2 and the value handed to
         # settings_set_dropdown is that n.
-        def on_dropdown_option(session, op, sub=-1, **_):
-            key = getattr(session, "settings_open_dropdown", None)
-            session.settings_open_dropdown = None
-            if sub < 0 or key is None:
+        def click_dropdown_option(session, op, sub=-1, **_):
+            key = session.varps.get_varbit(varbits.settings_selected_setting)
+            if sub < 0 or key == 0:
                 return
             if sub % 3 != 2:
                 logger.debug(f"[{session.username}] dropdown sub={sub} is "
@@ -391,12 +383,134 @@ class SettingsAllPlugin(PluginScript):
                 logger.debug(f"[{session.username}] dropdown key {key} has "
                              f"no mapped var (device option?) — ignored")
                 return
-            session.varps.set_varbit(_vb.settings_selected_setting, 0)
             kind, var_id = var
             if kind == "varbit":
                 session.varps.set_varbit(var_id, value)
             else:
                 session.varps.set_varp(var_id, value)
+            select_setting(session, 0)
             logger.info(f"[{session.username}] dropdown key {key} option "
                         f"{value} → {kind} {var_id} = {value}")
-        on_if_button_id(bus, IFACE, COMP_DROPDOWN, on_dropdown_option)
+        on_if_button_id(bus, IFACE, COMP_DROPDOWN, click_dropdown_option)
+        on_if_button_id(bus, *components.settings_dropdown_close, close_dropdown)
+
+    def register_settings_side(self, bus):
+        # --- Panel tabs (Controls / Audio / Display) → varbit 9683 ---
+        vb_panel = varbits.settings_side_panel_tab
+        for comp, value in ((components.settings_side_settings_tab, 0),
+                            (components.settings_side_audio_tab, 1),
+                            (components.settings_side_display_tab, 2)):
+            def h(session, op, sub=-1, _v=value, **_):
+                session.varps.set_varbit(vb_panel, _v)
+            h.__name__ = f"settings_panel_{value}"
+            on_if_button_id(bus, *comp, h)
+
+        # --- Volume bobble sliders + mute icons ---
+        # rsmod AudioSettingsScript: slider comsub 0..21 → volume =
+        # min(100, comsub*5); icon click toggles 0 ↔ saved (saved in a
+        # varbit so it survives across mutes). Server echo of the
+        # volume varp is what redraws the slider
+        # (settings_slider_choose_bobble's onvartransmit hook).
+        audio = [
+            # (bobble container, icon, volume varp, saved varbit, log name)
+            (components.settings_side_master_bobble_container,
+             components.settings_side_master_icon,
+             varps.option_master_volume, varbits.option_master_volume_saved,
+             "option_master_volume"),
+            (components.settings_side_music_bobble_container,
+             components.settings_side_music_icon,
+             varps.option_music, varbits.option_music_saved,
+             "option_music"),
+            (components.settings_side_sound_bobble_container,
+             components.settings_side_sound_icon,
+             varps.option_sounds, varbits.option_sounds_saved,
+             "option_sounds"),
+            (components.settings_side_areasounds_bobble_container,
+             components.settings_side_areasound_icon,
+             varps.option_areasounds, varbits.option_areasounds_saved,
+             "option_areasounds"),
+        ]
+        for bobble, icon, varp, saved, varp_name in audio:
+
+            def slider(session, op, sub=-1, _varp=varp, _saved=saved,
+                       _name=varp_name, **_):
+                if sub < 0:
+                    return
+                volume = min(100, sub * 5)
+                if volume == 0 and _saved is not None:
+                    session.varps.set_varbit(
+                        _saved, session.varps.get_varp(_varp))
+                session.varps.set_varp(_varp, volume)
+                logger.info(f"[{session.username}] {_name} → {volume}")
+            slider.__name__ = f"slider_{varp_name}"
+            on_if_button_id(bus, *bobble, slider)
+
+            def mute(session, op, sub=-1, _varp=varp, _saved=saved,
+                     _name=varp_name, **_):
+                cur = session.varps.get_varp(_varp)
+                if cur > 0:
+                    session.varps.set_varbit(_saved, cur)
+                    session.varps.set_varp(_varp, 0)
+                else:
+                    restored = session.varps.get_varbit(_saved) or 100
+                    session.varps.set_varp(_varp, restored)
+                logger.info(f"[{session.username}] {_name} mute "
+                            f"toggled")
+            mute.__name__ = f"mute_{varp_name}"
+            on_if_button_id(bus, *icon, mute)
+
+        # --- Brightness bobble: fully client-side (settings_set_slider
+        #     key 15 writes deviceoption_brightness in CS2). Events are
+        #     still authorized to mirror the official server; the
+        #     handler is a no-op so the click isn't logged unhandled. ---
+        def brightness_noop(session, op, sub=-1, **_):
+            pass
+        on_if_button_id(bus, *components.settings_side_brightness_bobble_container,
+                        brightness_noop)
+
+        # --- Display mode dropdown (settings key 12, enum_3509):
+        #     sub 1 → value 0 Fixed             → toplevel 548
+        #     sub 2 → value 1 Resizable Classic → toplevel 161 (arr 0)
+        #     sub 3 → value 2 Resizable Modern  → toplevel 164 (arr 1)
+        #     No varp backs this dropdown — settings_get_dropdown case
+        #     12 derives it from getwindowmode +
+        #     %resizable_stone_arrangement, so the server must switch
+        #     the gameframe (content/gameframe._switch_gameframe). ---
+        vb_arrangement = varbits.resizable_stone_arrangement
+
+        def display_mode(session, op, sub=-1, _vb=vb_arrangement, **_):
+            if sub not in (1, 2, 3):
+                return
+            _switch_gameframe(session, sub - 1, _vb)
+        on_if_button_id(
+            bus, *components.settings_side_display_dynamic_setting_1_buttons,
+            display_mode)
+
+        # --- Simple varbit toggles rsmod handles manually (skull
+        #     prevention is server-authoritative there; here a plain
+        #     toggle is fine). ---
+        for comp, vb, vb_name in (
+                (components.settings_side_skull_prevention,
+                 varbits.skull_prevent_enabled, "skull_prevent_enabled"),
+                (components.settings_side_acceptaid,
+                 varbits.option_acceptaid, "option_acceptaid")):
+            def toggle(session, op, sub=-1, _vb=vb, _n=vb_name, **_):
+                cur = session.varps.get_varbit(_vb)
+                session.varps.set_varbit(_vb, 0 if cur else 1)
+                logger.info(f"[{session.username}] {_n} → "
+                            f"{0 if cur else 1}")
+            toggle.__name__ = f"toggle_{vb_name}"
+            on_if_button_id(bus, *comp, toggle)
+
+        def settings_login(session, send, **_):
+            # TSPS setting 51 defaults on. Saved varps are restored after this baseline.
+            session.varps.set_varbit(varbits.desktop_shiftclickdrop_enabled, 1)
+            # Sensible audio defaults so the sliders start non-zero.
+            # The client applies these varps to its actual mixers.
+            for vid, default in ((varps.option_master_volume, 100),
+                                 (varps.option_music, 50),
+                                 (varps.option_sounds, 50),
+                                 (varps.option_areasounds, 50)):
+                session.varps.set_varp(vid, default)
+
+        on_player_login(bus, settings_login)

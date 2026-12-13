@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { WidgetInputController } from "../web/game/widgets/WidgetInputController.js";
 import { WidgetManager } from "../web/widgets/WidgetManager.js";
 
 const rootUid = 378 << 16;
@@ -96,4 +97,37 @@ test("Welcome keeps prepared gameframe groups and runs the open listeners on rep
     assert.equal(manager.getWidgetByUid(chat), undefined);
     manager.clear();
     assert.equal(manager.getWidgetByUid(top), undefined);
+});
+
+test("replacing All Settings restores chat after the widget manager closes the old modal", async () => {
+    const gameframe = 161 << 16;
+    const chatPane = gameframe | 96;
+    const mainModal = gameframe | 16;
+    const manager = new WidgetManager({loadWidgetGroup: async groupId => {
+        const uid = groupId << 16;
+        const root = {uid, groupId, parentUid: -1, type: 0};
+        const widgets = new Map([[uid, root]]);
+        if (groupId === 161) {
+            for (const pane of [chatPane, mainModal]) {
+                widgets.set(pane, {uid: pane, groupId, parentUid: uid, type: 0});
+            }
+        }
+        return {root, widgets};
+    }});
+    const scripts = [];
+    const controller = Object.create(WidgetInputController.prototype);
+    controller.client = {
+        widgetManager: manager,
+        runWidgetListener(widget, args) {
+            assert.equal(manager.interfaceParents.has(mainModal), false);
+            scripts.push([widget.uid, ...args]);
+        },
+    };
+    manager.onInterfaceClose = groupId => controller.onInterfaceClosed(groupId);
+    await manager.setRootInterface(161);
+    await manager.openSubInterface(chatPane, 162, 1);
+    await manager.openSubInterface(mainModal, 134, 0);
+    await manager.openSubInterface(mainModal, 12, 0);
+    await manager.closeSubInterface(mainModal);
+    assert.deepEqual(scripts, [[162 << 16, 2158]]);
 });

@@ -602,6 +602,7 @@ export class OsrsClient {
         widgetManager.onLoadListener = (_id, widget) => this.executeWidgetOnLoad(widget);
         widgetManager.onResizeListener = group => this.widgetTransmitProcessor.runListeners(group, "onResize", () => true);
         widgetManager.onSubChangeListener = group => this.widgetTransmitProcessor.runListeners(group, "onSubChange", () => true);
+        widgetManager.onInterfaceClose = groupId => this.widgetInputController?.onInterfaceClosed(groupId);
     }
 
     configureDesktopGameframe() {
