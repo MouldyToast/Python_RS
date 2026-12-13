@@ -20,7 +20,7 @@ Source: protocol/osrs-239/ in https://github.com/blurite/rsprot
 Licence: MIT (RSProt)
 """
 
-import struct
+from net import player_masks as masks
 import logging
 import math as _math
 from time import monotonic
@@ -159,7 +159,7 @@ class PlayerInfoState:
         # which eliminates consumed-before-read ordering bugs.
         # Flags stored here are CONTENT flags only — the _EXT_SHORT /
         # _EXT_MEDIUM continuation bits are structural and are computed
-        # at write time by _write_flag_bytes().
+        # at write time by masks.write_flags().
         self._ext_tick_flags = 0        # one-shot effects active THIS tick
         self._ext_tick_data = b''
         self._ext_persistent_flags = 0  # full state a NEW observer needs
@@ -474,92 +474,6 @@ class PlayerInfoState:
 
     # ----- Pre-computed extended info (built once per tick) -----
 
-    @staticmethod
-    def _enc_face(face_target):
-        b = JagBuf(capacity=8)
-        if face_target is None or face_target < 0:
-            b.p1(3 << 3)          # reset — stop face-locking
-        else:
-            b.p1(0)
-            b.p_smart_1or2(1)
-            b.p_smart_2or4_null(face_target)
-            b.p_smart_1or2(0)
-        return b.to_bytes()
-
-    @staticmethod
-    def _enc_face_angle(angle, instant=True):
-        """FACE block, Kind.Angle (rsprot PlayerFacingEncoder.buildFlag:
-        walkMode | kind<<3 | instant<<6).
-
-        instant=True  → persistent/first-add buffers — a brand-new
-                        observer sees the player ALREADY at this angle,
-                        not watch them turn to it.
-        instant=False → tick buffer — existing observers see a smooth
-                        turn toward the loc (mirrors RspCycle.applyFaceAngle)."""
-        b = JagBuf(capacity=4)
-        flag = (2 << 3)
-        if instant:
-            flag |= (1 << 6)
-        b.p1(flag)
-        b.p_smart_1or2(angle)
-        return b.to_bytes()
-
-    @staticmethod
-    def _enc_move_speed(speed):
-        return bytes(((128 - speed) & 0xFF,))
-
-    def _enc_chat(self):
-        text, colour, effect, pattern = self.pending_chat
-        buf = JagBuf(capacity=96)
-        buf.p2_alt1(((colour & 0xFF) << 8) | (effect & 0xFF))
-        buf.p1_alt3(0)
-        buf.p1_alt2(0)
-        huffman = self.huffman.encode(text)
-        buf.p1_alt3(len(huffman))
-        buf.pdata_alt2(huffman[::-1])
-        if 13 <= colour <= 20:
-            length = colour - 12
-            buf.pdata(bytes(pattern or ())[:length].ljust(length, b"\x00"))
-        return buf.to_bytes()
-
-    def _enc_sequence(self):
-        sequence, delay = self.pending_seq
-        return struct.pack(">HB", sequence & 0xFFFF, (-delay) & 0xFF)
-
-    def _enc_temp_speed(self):
-        return bytes(((self.pending_temp_move_speed + 128) & 0xFF,))
-
-    def _enc_appearance(self):
-        appearance = self._cached_appearance
-        buf = JagBuf(capacity=len(appearance) + 2)
-        buf.p1(len(appearance))
-        buf.pdata_alt2(appearance[::-1])
-        return buf.to_bytes()
-
-    def _enc_exact_move(self):
-        dx1, dz1, dx2, dz2, delay1, delay2, direction = self.pending_exact_move
-        buf = JagBuf(capacity=10)
-        buf.p1(dx1)
-        buf.p1_alt3(dz1)
-        buf.p1(dx2)
-        buf.p1_alt3(dz2)
-        buf.p2(delay1)
-        buf.p2_alt3(delay2)
-        buf.p2_alt3(direction & 0x7FF)
-        return buf.to_bytes()
-
-    def _assemble_ext(self, blocks):
-        """blocks: {flag_bit: data_bytes} → (content_flags, data) with the
-        data concatenated in canonical block order."""
-        flags = 0
-        out = b''
-        for bit in self._EXT_BLOCK_ORDER:
-            data = blocks.get(bit)
-            if data is not None:
-                flags |= bit
-                out += data
-        return flags, out
-
     def _compute_ext_info(self):
         """Build the three observer-facing extended-info buffers.
 
@@ -576,29 +490,29 @@ class PlayerInfoState:
 
         # --- One-shot blocks (this tick only) ---
         if self.pending_hitsplats:
-            tick[self._EXT_HITMARKS] = player_hitmarks(self.pending_hitsplats)
+            tick[masks.EXT_HITMARKS] = player_hitmarks(self.pending_hitsplats)
         if self.pending_headbar is not None:
-            tick[self._EXT_HEADBARS] = player_headbar(self.pending_headbar)
+            tick[masks.EXT_HEADBARS] = player_headbar(self.pending_headbar)
         if self.pending_seq is not None:
-            tick[self._EXT_SEQUENCE] = self._enc_sequence()
+            tick[masks.EXT_SEQUENCE] = masks.encode_sequence(self.pending_seq)
         if self.pending_temp_move_speed >= 0:
-            tick[self._EXT_TEMP_SPEED] = self._enc_temp_speed()
+            tick[masks.EXT_TEMP_SPEED] = masks.encode_temp_speed(self.pending_temp_move_speed)
         if self.pending_exact_move is not None:
-            tick[self._EXT_EXACT_MOVE] = self._enc_exact_move()
+            tick[masks.EXT_EXACT_MOVE] = masks.encode_exact_move(self.pending_exact_move)
         if self.pending_chat is not None and self.huffman is not None:
-            tick[self._EXT_CHAT] = self._enc_chat()
+            tick[masks.EXT_CHAT] = masks.encode_chat(self.pending_chat, self.huffman)
         if self.needs_appearance:
-            tick[self._EXT_APPEARANCE] = self._enc_appearance()
+            tick[masks.EXT_APPEARANCE] = masks.encode_appearance(self._cached_appearance)
 
         # --- Diff-tracked persistent state (RspCycle known* pattern) ---
         if (self.pending_face_entity is not None
                 and self.pending_face_entity != self._known_face_entity):
-            tick[self._EXT_FACE] = self._enc_face(self.pending_face_entity)
+            tick[masks.EXT_FACE] = masks.encode_face(self.pending_face_entity)
             self._known_face_entity = self.pending_face_entity
             self.active_face_entity = self.pending_face_entity if self.pending_face_entity >= 0 else None
         if self.pending_face_angle is not None:
-            if self._EXT_FACE not in tick:
-                tick[self._EXT_FACE] = self._enc_face_angle(
+            if masks.EXT_FACE not in tick:
+                tick[masks.EXT_FACE] = masks.encode_face_angle(
                     self.pending_face_angle, instant=False)
                 self.active_face_angle = self.pending_face_angle
                 self.render_face_dir = (monotonic(), self.pending_face_angle)
@@ -609,36 +523,36 @@ class PlayerInfoState:
                 self._carry_face_angle = self.pending_face_angle
         if (self.pending_move_speed >= 0
                 and self.pending_move_speed != self._known_move_speed):
-            tick[self._EXT_MOVE_SPEED] = self._enc_move_speed(
+            tick[masks.EXT_MOVE_SPEED] = masks.encode_move_speed(
                 self.pending_move_speed)
             self._known_move_speed = self.pending_move_speed
 
         # --- Persistent buffer (what a first-add observer must get) ---
-        persist[self._EXT_APPEARANCE] = self._enc_appearance()
+        persist[masks.EXT_APPEARANCE] = masks.encode_appearance(self._cached_appearance)
         speed = self._known_move_speed
         if speed < 0:
             speed = 2 if getattr(self, '_running', False) else 1
-        persist[self._EXT_MOVE_SPEED] = self._enc_move_speed(speed)
+        persist[masks.EXT_MOVE_SPEED] = masks.encode_move_speed(speed)
         if self.active_face_entity is not None:
             # Combat lock takes priority over walk-direction facing
-            persist[self._EXT_FACE] = self._enc_face(self.active_face_entity)
+            persist[masks.EXT_FACE] = masks.encode_face(self.active_face_entity)
         else:
             # rsprot Face.syncAngle semantics: new observers see the
             # entity at its true angle. NOT added to the tick buffer —
             # existing observers derive facing from movement bitcodes
             # client-side, so sending it every walk tick is redundant.
-            persist[self._EXT_FACE] = self._enc_face_angle(
+            persist[masks.EXT_FACE] = masks.encode_face_angle(
                 self.active_face_angle)
 
-        self._ext_tick_flags, self._ext_tick_data = self._assemble_ext(tick)
+        self._ext_tick_flags, self._ext_tick_data = masks.assemble(tick)
         self._ext_persistent_flags, self._ext_persistent_data = \
-            self._assemble_ext(persist)
+            masks.assemble(persist)
         # First-add = union; the tick version of a block wins so a new
         # observer never receives the same block twice in one payload.
         merged = dict(persist)
         merged.update(tick)
         self._ext_first_add_flags, self._ext_first_add_data = \
-            self._assemble_ext(merged)
+            masks.assemble(merged)
 
     def _process_high_res(self, buf, indices, skip_stationary):
         skips = -1
@@ -926,22 +840,6 @@ class PlayerInfoState:
 
     # ----- Extended info (byte data appended after bit passes) -----
 
-    _EXT_SHORT = 0x2
-    _EXT_MEDIUM = 0x400
-    _EXT_APPEARANCE = 0x1
-    _EXT_MOVE_SPEED = 0x4000
-    _EXT_TEMP_SPEED = 0x1000
-    _EXT_CHAT = 0x2000
-    _EXT_SEQUENCE = 0x20
-    _EXT_HITMARKS = 0x10000
-    _EXT_HEADBARS = 0x20000
-    _EXT_FACE = 0x80
-    _EXT_EXACT_MOVE = 0x8000
-    _EXT_BLOCK_ORDER = (
-        _EXT_APPEARANCE, _EXT_CHAT, _EXT_MOVE_SPEED, _EXT_HEADBARS,
-        _EXT_HITMARKS, _EXT_TEMP_SPEED, _EXT_EXACT_MOVE, _EXT_FACE, _EXT_SEQUENCE,
-    )
-
     def _write_extended_info(self, buf):
         """Append extended info blocks for all flagged players."""
         for idx in self._extended_info_indices:
@@ -951,7 +849,7 @@ class PlayerInfoState:
                 self._write_other_extended_info(buf, idx)
 
     def _record_browser_chat(self, player, flags):
-        if self.browser_chat_updates is not None and flags & self._EXT_CHAT:
+        if self.browser_chat_updates is not None and flags & masks.EXT_CHAT:
             self.browser_chat_updates.setdefault(self.tick_count, []).append({
                 "name": player.username,
                 "text": player.pending_chat[0],
@@ -961,27 +859,27 @@ class PlayerInfoState:
         blocks = {}
         if self.needs_appearance:
             self._cached_appearance = self._build_appearance()
-            blocks[self._EXT_APPEARANCE] = self._enc_appearance()
+            blocks[masks.EXT_APPEARANCE] = masks.encode_appearance(self._cached_appearance)
         if self.pending_chat is not None and self.huffman is not None:
-            blocks[self._EXT_CHAT] = self._enc_chat()
+            blocks[masks.EXT_CHAT] = masks.encode_chat(self.pending_chat, self.huffman)
         if self.pending_move_speed >= 0:
-            blocks[self._EXT_MOVE_SPEED] = self._enc_move_speed(self.pending_move_speed)
+            blocks[masks.EXT_MOVE_SPEED] = masks.encode_move_speed(self.pending_move_speed)
         if self.pending_headbar is not None:
-            blocks[self._EXT_HEADBARS] = player_headbar(self.pending_headbar)
+            blocks[masks.EXT_HEADBARS] = player_headbar(self.pending_headbar)
         if self.pending_hitsplats:
-            blocks[self._EXT_HITMARKS] = player_hitmarks(self.pending_hitsplats)
+            blocks[masks.EXT_HITMARKS] = player_hitmarks(self.pending_hitsplats)
         if self.pending_temp_move_speed >= 0:
-            blocks[self._EXT_TEMP_SPEED] = self._enc_temp_speed()
+            blocks[masks.EXT_TEMP_SPEED] = masks.encode_temp_speed(self.pending_temp_move_speed)
         if self.pending_exact_move is not None:
-            blocks[self._EXT_EXACT_MOVE] = self._enc_exact_move()
+            blocks[masks.EXT_EXACT_MOVE] = masks.encode_exact_move(self.pending_exact_move)
         if self.pending_face_entity is not None:
-            blocks[self._EXT_FACE] = self._enc_face(self.pending_face_entity)
+            blocks[masks.EXT_FACE] = masks.encode_face(self.pending_face_entity)
         elif self.pending_face_angle is not None:
-            blocks[self._EXT_FACE] = self._enc_face_angle(self.pending_face_angle, instant=False)
+            blocks[masks.EXT_FACE] = masks.encode_face_angle(self.pending_face_angle, instant=False)
         if self.pending_seq is not None:
-            blocks[self._EXT_SEQUENCE] = self._enc_sequence()
-        flags, payload = self._assemble_ext(blocks)
-        self._write_flag_bytes(buf, flags)
+            blocks[masks.EXT_SEQUENCE] = masks.encode_sequence(self.pending_seq)
+        flags, payload = masks.assemble(blocks)
+        masks.write_flags(buf, flags)
         buf.pdata(payload)
         self._record_browser_chat(self, flags)
 
@@ -1014,12 +912,12 @@ class PlayerInfoState:
             if flags == 0:
                 buf.p1(0)
                 return
-            self._write_flag_bytes(buf, flags)
+            masks.write_flags(buf, flags)
             buf.pdata(data)
-            if flags & self._EXT_APPEARANCE:
+            if flags & masks.EXT_APPEARANCE:
                 self._appearance_synced[idx] = True
         elif other._ext_tick_flags:
-            self._write_flag_bytes(buf, other._ext_tick_flags)
+            masks.write_flags(buf, other._ext_tick_flags)
             buf.pdata(other._ext_tick_data)
             flags = other._ext_tick_flags
         else:
@@ -1027,102 +925,8 @@ class PlayerInfoState:
             return
         self._record_browser_chat(other, flags)
 
-    def _write_flag_bytes(self, buf, flag):
-        """Write the 1-3 flag bytes for a content flag set, adding the
-        structural _EXT_SHORT / _EXT_MEDIUM continuation bits as needed."""
-        if flag & ~0xFF:
-            flag |= self._EXT_SHORT
-        if flag & ~0xFFFF:
-            flag |= self._EXT_MEDIUM
-        buf.p1(flag & 0xFF)
-        if flag & self._EXT_SHORT:
-            buf.p1((flag >> 8) & 0xFF)
-        if flag & self._EXT_MEDIUM:
-            buf.p1((flag >> 16) & 0xFF)
-
     def _build_appearance(self):
-        """
-        Build the raw (unwrapped) appearance data block.
-        Format from PlayerAppearanceEncoder.kt + PlayerInfoClient.decodeAppearance.
-        """
-        ab = JagBuf(capacity=128)
-        # Gender / body type (0=male, 1=female)
-        ab.p1(self.gender)
-        # Skull icon (-1 = none, written as signed byte 0xFF)
-        ab.p1(0xFF)
-        # Overhead icon (-1 = none) — prayer headicon: 0=melee,
-        # 1=missiles, 2=magic, 3=retribution, 4=smite, 5=redemption
-        ab.p1(0xFF if self.overhead_icon is None
-              else self.overhead_icon & 0xFF)
-
-        if self.npc_transformation is not None:
-            ab.p2(0xffff)
-            ab.p2(self.npc_transformation.id)
-        else:
-            self._write_equipment(ab)
-
-        # --- Colours (5) ---
-        for color in self.colors:
-            ab.p1(color)
-
-        # --- Base animation set (7 × u16) ---
-        for anim in self.render_animations():
-            ab.p2(anim)
-
-        # --- Name (null-terminated) ---
-        ab.pjstr(self.username)
-
-        # --- Combat level ---
-        ab.p1(self.combat_level & 0xFF)
-
-        # --- Skill level (total level) ---
-        ab.p2(0)
-
-        # --- Hidden ---
-        ab.p1(0)
-
-        # --- ObjType customisation flag (0 = none) ---
-        ab.p2(0)
-
-        # --- Name extras (3 empty strings) ---
-        ab.pjstr("")
-        ab.pjstr("")
-        ab.pjstr("")
-
-        # --- Pronoun (0=male) ---
-        ab.p1(0)
-
-        return ab.to_bytes()
-
-
-    def _write_equipment(self, ab):
-        # --- Equipment slots (12) ---
-        # rsprot PlayerAppearanceEncoder pEquipment, per wearpos 0-11:
-        #   hidden by a worn item's wearpos2/3 → p1(0)
-        #   worn obj                           → p2(obj + 0x800)
-        #   identkit slot                      → p2(kit + 0x100)
-        #   else                               → p1(0)
-        for wearpos in range(12):
-            if wearpos in self.hidden_wearpos:
-                ab.p1(0)
-                continue
-            worn = self.worn_objs[wearpos]
-            if worn is not None:
-                ab.p2((worn + 0x800) & 0xFFFF)
-                continue
-            slot = self.IDENTKIT_SLOT_LIST[wearpos]
-            if slot == -1 or self.kits[slot] < 0:
-                ab.p1(0)
-            else:
-                ab.p2(self.kits[slot] + 0x100)
-
-        # --- IdentKit slots (12) — second pass, same format ---
-        for wearpos in range(12):
-            slot = self.IDENTKIT_SLOT_LIST[wearpos]
-            if slot == -1 or self.kits[slot] < 0:
-                ab.p1(0)
-            else:
-                ab.p2(self.kits[slot] + 0x100)
+        return masks.build_appearance(self)
 
 
 # Keep the revision-specific import name for existing callers.
