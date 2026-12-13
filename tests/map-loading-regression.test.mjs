@@ -268,7 +268,7 @@ test("in-play transitions publish the near group before warming one offscreen sq
 });
 
 test("world frame uses the fractional player centre and zero-padding geometry zones", async () => {
-    const {prepareWorldFrame} = await import("../web/render/render/frame/render.js");
+    const {prepareWorldFrame, updateMapStreaming} = await import("../web/render/render/frame/render.js");
     const {isGeometryMapVisible} = await import("../web/render/render/frame/render2.js");
     const manager = new MapManager(undefined, {});
     const host = {
@@ -283,7 +283,8 @@ test("world frame uses the fractional player centre and zero-padding geometry zo
     const map = {id: 12850, x: 3200, z: 3200, bounds: {}};
     const grid = new Map([["50,50", map]]);
     for (const x of [3295.25, 3295.5]) {
-        const {cullTile, renderDistance} = prepareWorldFrame(host, gl, {x, z: 3200});
+        const frameDistance = updateMapStreaming(host, {x, z: 3200}, 3210, 3200, true);
+        const {cullTile, renderDistance} = prepareWorldFrame(host, gl, frameDistance);
         manager.updateVisibleMaps(grid, grid, cullTile.x, cullTile.y, renderDistance, false, () => true);
         assert.equal(manager.visibleMaps.length, 1);
         assert.equal(isGeometryMapVisible(manager, map, cullTile, renderDistance), x < 3295.5);
@@ -483,7 +484,7 @@ test("a retained offscreen read stays live without blocking a different approach
     }
 });
 
-test("a single worker starts the player square before a rebase neighbour", async () => {
+test("an anchored stock grid starts the authoritative scene-base square first", async () => {
     const installed = [];
     const manager = new MapManager(undefined, {
         signal: new AbortController().signal, parallelism: 1,
@@ -498,7 +499,7 @@ test("a single worker starts the player square before a rebase neighbour", async
     });
     manager.update({x: 3263.5, z: 3220.5});
     assert.equal(await manager.initialWindowReady, true);
-    assert.deepEqual(installed, ["50,50", "51,50"]);
+    assert.deepEqual(installed, ["51,50", "50,50"]);
     manager.dispose();
 });
 
@@ -536,6 +537,69 @@ test("a ready neighbor uploads while the player's square is building", async () 
         assert.equal(manager.isSquareDrawnAt(3264, 3220), true);
     } finally {
         releasePlayer.resolve();
+        manager.dispose();
+    }
+});
+
+test("the anchored draw footprint includes optional visible squares on both sides of the player", async () => {
+    const optionalStarted = Promise.withResolvers();
+    const finishOptional = Promise.withResolvers();
+    const manager = new MapManager(undefined, {
+        clientState: {baseX: 3176, baseY: 3176},
+        client: {worldRenderer: {getFrameRenderDistanceTiles: () => 60}},
+        signal: new AbortController().signal, parallelism: 2,
+        hasTerrain: (x, z) => z === 50 && x >= 49 && x <= 51,
+        async readSquare(x, z) { return {square: [x, z]}; },
+        async installSquare(key) {
+            if (key === "51,50") {
+                optionalStarted.resolve();
+                await finishOptional.promise;
+            }
+            manager.setMesh(key, {bytes: 0});
+        },
+        releaseMesh() {}, onDraw() {},
+    });
+    const move = x => manager.update({x, z: 3232.5}, false, x - 20, 3232.5);
+    try {
+        move(3220.5);
+        await optionalStarted.promise;
+        assert.equal(await manager.initialWindowReady, true);
+        assert.equal(manager.targetMapKeys.has("51,50"), false);
+        assert.equal(manager.activeSquares.has("51,50"), false);
+        finishOptional.resolve();
+        while (manager.preparingWindow) await new Promise(resolve => setImmediate(resolve));
+        assert.deepEqual([...manager.activeSquares.keys()].sort(), ["49,50", "50,50", "51,50"]);
+        move(3243.5);
+        while (manager.preparingWindow) await new Promise(resolve => setImmediate(resolve));
+        assert.equal(manager.targetMapKeys.has("49,50"), false);
+        assert.deepEqual([...manager.activeSquares.keys()].sort(), ["49,50", "50,50", "51,50"]);
+    } finally {
+        finishOptional.resolve();
+        manager.dispose();
+    }
+});
+
+test("Low with a longer draw distance uses the TSPS square footprint budget", async t => {
+    const lowEnd = MapManager.lowEnd;
+    MapManager.lowEnd = true;
+    t.after(() => { MapManager.lowEnd = lowEnd; });
+    const manager = new MapManager(undefined, {
+        client: {mapRadius: 2, worldRenderer: {getFrameRenderDistanceTiles: () => 90}},
+        signal: new AbortController().signal, parallelism: 4,
+        async readSquare(x, z) { return {square: [x, z]}; },
+        async installSquare(key) { manager.setMesh(key, {bytes: 0}); },
+        releaseMesh() {}, onDraw() {},
+    });
+    try {
+        // At a square centre the view touches 25 maps. The old 16-square
+        // retained-cache budget made Low fall back to a circular footprint.
+        manager.update({x: 3232, z: 3232}, false, 3232, 3232);
+        assert.equal(await manager.initialWindowReady, true);
+        assert.equal(manager.getGridMapIdsSnapshot().length, 25);
+        for (const key of ["48,48", "48,52", "52,48", "52,52"]) {
+            assert.ok(manager.activeSquares.has(key), key);
+        }
+    } finally {
         manager.dispose();
     }
 });

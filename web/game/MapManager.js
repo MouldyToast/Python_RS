@@ -96,6 +96,11 @@ export class MapManager {
     terrain = new Map();
     terrainBytes = 0;
     targetMapKeys = new Set();
+    visibleTargetKeys = new Set();
+    activeViewKeys = new Set();
+    visibleLoads = 0;
+    // TSPS's grid selection limit is independent of the retained mesh cache.
+    maxResidentMaps = 128;
     gridMapIdSet = new Set();
     gridRevision = 0;
     viewRangeTiles = MapManager.SCENE_READY_RANGE_TILES;
@@ -133,6 +138,10 @@ export class MapManager {
         const range = this.viewRangeTiles;
         const readyRange = MapManager.SCENE_READY_RANGE_TILES;
         return this.isMapWithin(mapId, this.usingSceneBaseStreaming ? Math.min(range, readyRange) : range);
+    }
+
+    isMapInView(mapId) {
+        return this.isMapWithin(mapId, this.viewRangeTiles);
     }
 
     isMapWithin(mapId, range, viewX = this.viewX, viewZ = this.viewZ) {
@@ -251,11 +260,10 @@ export class MapManager {
             this.installSquare(key, source, () => !signal.aborted && !this.disposed, signal), border);
     }
 
-    async buildWindow(incoming, current) {
+    async buildWindow(incoming, visible, optional, current) {
         for (const [key, scene] of incoming) this.retainSquare(key, scene);
         this.squares = new Map([...this.activeSquares, ...incoming]);
         this.trimSquareCache(this.squares);
-        const playerKey = this.windowKey;
         // A resident map is already drawable. A newly available neighbour
         // can improve its border without blocking publication of the grid.
         const required = [];
@@ -265,10 +273,7 @@ export class MapManager {
             if (!mesh || !this.canReuseMap(key, source, mesh)) required.push([key, source]);
             else if (this.needsBorderUpdate(source, mesh, incoming)) borders.push(key);
         }
-        // Start the player's square first even when the new scene base is ahead.
-        // Completed neighbours can upload independently before grid publication.
-        const playerIndex = required.findIndex(([key]) => key === playerKey);
-        if (playerIndex > 0) required.unshift(...required.splice(playerIndex, 1));
+        // The target grid already gives the near requests their TSPS priority.
         const queue = required.values();
         const builds = Array.from({ length: Math.min(this.parallelism, required.length) }, async () => {
             while (current()) {
@@ -278,6 +283,9 @@ export class MapManager {
                 if (current()) this.onDraw();
             }
         });
+        // Queue other in-view squares behind the near requests. Only the near
+        // squares gate publication, and offscreen work follows that gate.
+        void this.loadVisibleMaps(optional);
         const results = await Promise.allSettled(builds);
         const failed = results.find(result => result.status === "rejected");
         if (failed) throw failed.reason;
@@ -292,15 +300,46 @@ export class MapManager {
         }
         this.gridTransitionPending = false;
         this.viewJumped = false;
-        this.activeSquares = incoming;
-        this.squares = incoming;
-        this.trimSquareCache(incoming);
+        this.commitTargetGridAsActive(incoming, visible);
         this.onDraw();
         return borders;
     }
 
+    commitTargetGridAsActive(incoming, visible) {
+        this.activeViewKeys = new Set(visible.map(({mx, mz}) => `${mx},${mz}`));
+        this.activeSquares = incoming;
+        this.squares = incoming;
+        for (const key of this.activeViewKeys) {
+            const source = this.recentSquares.get(key), mesh = this.terrain.get(key);
+            if (source && mesh && this.canReuseMap(key, source, mesh)) this.activeSquares.set(key, source);
+        }
+        this.trimSquareCache(this.activeSquares);
+    }
+
+    async loadVisibleMaps(squares) {
+        this.visibleLoads++;
+        try {
+            await Promise.all(squares.map(async ({mx, mz}) => {
+                const key = `${mx},${mz}`;
+                // An offscreen preload can become visible while in flight.
+                if (key === this.preloadKey) return;
+                try {
+                    const source = (await this.download([{mx, mz}])).get(key);
+                    if (!source || this.disposed || !this.visibleTargetKeys.has(key)) return;
+                    const mesh = this.terrain.get(key);
+                    if (!mesh || !this.canReuseMap(key, source, mesh)) await this.installMap(key, source);
+                    this.onDraw();
+                } catch (error) {
+                    if (error.name !== "AbortError") console.warn("Visible map failed", key, error);
+                }
+            }));
+        } finally {
+            this.visibleLoads--;
+        }
+    }
+
     get preparingWindow() {
-        return this.preparingForeground || this.backgroundLoading;
+        return this.preparingForeground || this.visibleLoads > 0 || this.backgroundLoading;
     }
 
     // TSPS MapManager.update allows one offscreen map alongside visible work.
@@ -338,7 +377,7 @@ export class MapManager {
         this.preparingForeground = true;
         try {
             while (this.pendingWindow && !this.disposed && !this.signal.aborted) {
-                const { mx, mz, key, request, foreground, background } = this.pendingWindow;
+                const { mx, mz, key, request, foreground, visible, optional, background } = this.pendingWindow;
                 this.pendingWindow = undefined;
                 const current = () => !this.disposed && !this.signal.aborted && request === this.gridRevision;
                 try {
@@ -348,7 +387,7 @@ export class MapManager {
                         throw new Error(`The player's map square ${key} is unavailable.`);
                     }
                     this.targetMapKeys = new Set(incoming.keys());
-                    const borders = await this.buildWindow(incoming, current);
+                    const borders = await this.buildWindow(incoming, visible, optional, current);
                     if (!current()) continue;
                     this.initialWindow.resolve(this.isSceneReady());
 
@@ -387,13 +426,23 @@ export class MapManager {
         this.gridRevision++;
         this.pendingWindow = undefined;
         this.gridMapIdSet.clear();
+        this.visibleTargetKeys.clear();
+        this.activeViewKeys.clear();
         this.windowKey = undefined;
         this.gridTransitionPending = false;
         this.viewJumped = false;
         this.cancelObsoleteSceneBuilds();
     }
 
-    update(next, refresh = false, cameraX, cameraZ) {
+    refreshGrid() {
+        if (!this.lastUpdate || this.disposed) return;
+        const {position, cameraX, cameraZ, distance} = this.lastUpdate;
+        this.update(position, true, cameraX, cameraZ, distance);
+    }
+
+    update(next, refresh = false, cameraX, cameraZ, distance = this.client.worldRenderer?.getFrameRenderDistanceTiles?.()
+        ?? this.client.renderDistance ?? MapManager.SCENE_READY_RANGE_TILES) {
+        this.lastUpdate = {position: next, cameraX, cameraZ, distance};
         let {x, z} = next;
         const {baseX, baseY} = this.clientState ?? {};
         const anchored = Number.isFinite(baseX) && Number.isFinite(baseY) && baseX >= 0 && baseY >= 0;
@@ -404,15 +453,13 @@ export class MapManager {
             x = centerX;
             z = centerZ;
         }
-        const distance = this.client.worldRenderer?.getFrameRenderDistanceTiles()
-            ?? this.client.renderDistance ?? MapManager.SCENE_READY_RANGE_TILES;
         const padding = resolveMapLoadingPadding(this.client, MapManager.getSceneryPadding(distance));
         const radius = Math.max(this.client.mapRadius ?? 1, Math.ceil((distance + 32) / 64));
         const mx = getMapIndexFromTile(x), mz = getMapIndexFromTile(z);
         const key = `${mx},${mz}`;
         const focus = anchored ? `base:${baseX},${baseY},${padding}` : `map:${key},${radius}`;
         const cullRange = MapManager.lowEnd ? distance + MapManager.LOW_END_RANGE_MARGIN_TILES : -1;
-        const residentMapBudget = Math.max(0, MAX_RESIDENT_SQUARES - this.worldEntityMapIds.size);
+        const residentMapBudget = Math.max(0, this.maxResidentMaps - this.worldEntityMapIds.size);
         const rangeStale = cullRange !== this.rangeBuiltTiles ||
             (cullRange >= 0 && (residentMapBudget !== this.rangeBuiltMapBudget ||
                 Math.max(Math.abs(x - this.rangeBuiltX), Math.abs(z - this.rangeBuiltZ)) >
@@ -454,22 +501,28 @@ export class MapManager {
                 }
             }
             grid.sort((a, b) => a.distance - b.distance);
-            const priority = anchored ? getMapSquareId(Math.floor(centerX / 64), Math.floor(centerZ / 64))
-                : getMapSquareId(mx, mz);
+            const priority = anchored && cullRange < 0
+                ? getMapSquareId(Math.floor(centerX / 64), Math.floor(centerZ / 64)) : playerMapId;
             const index = grid.findIndex(square => square.mapId === priority);
             if (index > 0) [grid[0], grid[index]] = [grid[index], grid[0]];
             this.gridFocus = focus;
             this.gridMapIds = grid;
         }
         const candidates = this.gridMapIds;
-        const foreground = [];
-        const background = [];
+        const foreground = [], visible = [], optional = [], background = [];
         for (const square of candidates) {
-            const group = this.requiresFullDetail(square.mapId) ? foreground : background;
-            group.push(square);
+            if (!this.isMapInView(square.mapId)) {
+                background.push(square);
+                continue;
+            }
+            visible.push(square);
+            (this.requiresFullDetail(square.mapId) ? foreground : optional).push(square);
         }
+        const visibleTargetKeys = new Set(visible.map(({mx, mz}) => `${mx},${mz}`));
         const foregroundKey = foreground.map(square => square.mapId).sort((a, b) => a - b).join(",");
-        if (!refresh && !gridChanged && this.windowKey && foregroundKey === this.foregroundKey) {
+        if (!refresh && !gridChanged && this.windowKey && foregroundKey === this.foregroundKey &&
+            visibleTargetKeys.size === this.visibleTargetKeys.size &&
+            [...visibleTargetKeys].every(key => this.visibleTargetKeys.has(key))) {
             this.windowKey = key;
             if (jumped && this.gridTransitionPending) this.viewJumped = true;
             return;
@@ -478,20 +531,20 @@ export class MapManager {
         this.gridTransitionPending = true;
         this.gridMapIdSet = new Set(candidates.map(({mx, mz}) => `${mx},${mz}`));
         this.foregroundKey = foregroundKey;
+        this.visibleTargetKeys = visibleTargetKeys;
         this.windowKey = key;
-        this.pendingWindow = { mx, mz, key, foreground, background, request: ++this.gridRevision };
+        this.pendingWindow = { mx, mz, key, foreground, visible, optional, background, request: ++this.gridRevision };
         // Keep a preload that just came into view. The revision still guards
         // publication of the group, while each retained square can finish.
-        const required = new Set(foreground.map(({mx, mz}) => `${mx},${mz}`));
-        this.cancelObsoleteSceneBuilds(refresh ? undefined : required);
+        this.cancelObsoleteSceneBuilds(refresh ? undefined : new Set(visibleTargetKeys));
         void this.prepareWindows();
     }
 
-    async reloadLocGeometry(key, request, getVersion, install, next) {
+    async reloadLocGeometry(key, request, getVersion, install) {
         const square = this.terrain.get(key);
         if (!square || !this.squares.has(key)) {
             // An in-flight initial build may already have captured older loc data.
-            if (this.targetMapKeys.has(key) || this.windowKey === key) this.update(next, true);
+            if (this.targetMapKeys.has(key) || this.windowKey === key) this.refreshGrid();
             return;
         }
 
@@ -524,6 +577,8 @@ export class MapManager {
         if (existing) this.releaseMesh(existing, mesh);
         this.terrainBytes += mesh.bytes - (existing?.bytes ?? 0);
         this.terrain.set(key, mesh);
+        const source = this.recentSquares.get(key);
+        if (source && this.activeViewKeys.has(key)) this.activeSquares.set(key, source);
     }
 
     addMeshBytes(key, mesh, bytes) {

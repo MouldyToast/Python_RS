@@ -6,7 +6,7 @@ import { GroundItemMeshes } from "./render/render/draw3.js";
 import { buildNpcModelHighlightTriangles } from "./render/render/interact/highlight2.js";
 import { rebuildInstanceGeometry, loadInstanceScene, scheduleInstanceLocUpdate, clearInstance } from "./render/render/instance.js";
 import {
-    appendNpcOverlays, appendPlayerPrayer, beginSceneFrame, prepareWorldFrame, checkFrameInteractions, finishSceneFrame, maskWorldImage,
+    appendNpcOverlays, appendPlayerPrayer, beginSceneFrame, prepareWorldFrame, checkFrameInteractions, finishSceneFrame, maskWorldImage, updateMapStreaming,
 } from "./render/render/frame/render.js";
 import { isGeometryMapVisible, renderGeometryPass } from "./render/render/frame/render2.js";
 import { NpcInstanceFlushController } from "./game/npc/NpcInstanceFlushController.js";
@@ -149,6 +149,11 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
     const { canvas } = renderer;
     const frameScheduler = renderer.createFrameScheduler(animate);
     const scheduleDraw = frameScheduler.schedule;
+    let refreshMapGrid = false;
+    function refreshMapWindow() {
+        refreshMapGrid = true;
+        scheduleDraw();
+    }
     const baseX = (position.x >> 6) * 64, baseZ = (position.z >> 6) * 64;
     const level = position.level;
     const heightAt = (x, z, fallback, mapLevel) => squareHeight(drawnSources(), mapLevel, x, z, fallback);
@@ -431,7 +436,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         const current = () => windowCurrent() && (instance || version === renderer.locReloadVersions?.get(key) &&
             (scene.locRevision ?? 0) === (renderer.locMapRevisions.get(key) ?? 0));
         if (!current()) {
-            if (!instance && !existing && windowCurrent()) mapManager.update(local, true);
+            if (!instance && !existing && windowCurrent()) mapManager.refreshGrid();
             return;
         }
         const build = squareBuildInput(key, scene, instance);
@@ -464,7 +469,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             if (current()) throw error;
         }
         if (!current()) {
-            if (!instance && !existing && windowCurrent()) mapManager.update(local, true);
+            if (!instance && !existing && windowCurrent()) mapManager.refreshGrid();
             return;
         }
         let square;
@@ -496,7 +501,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         } finally {
             WebGLMapSquare.cancelPreparedLoad(data);
             if (!installed) square?.delete(existing);
-            if (!installed && !instance && !existing && windowCurrent() && !current()) mapManager.update(local, true);
+            if (!installed && !instance && !existing && windowCurrent() && !current()) mapManager.refreshGrid();
         }
     }
 
@@ -962,10 +967,9 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         const target = [x - 31.5, y + 0.75, z - 31.5];
         view = cameraView(controls.orbit, target, canvas.width / canvas.height);
         const eye = view.ray(0, 0).eye;
-        if (!instanceHost.instance && !clientState?.inInstance) {
-            mapManager.update({x: position.x + 0.5, z: position.z + 0.5}, false,
-                eye[0] + baseX + 32, eye[2] + baseZ + 32);
-        }
+        const frameDistance = updateMapStreaming(renderer, position, eye[0] + baseX + 32, eye[2] + baseZ + 32,
+            !!instanceHost.instance || clientState?.inInstance, refreshMapGrid);
+        refreshMapGrid = false;
         const squareReady = instanceHost.instance
             ? instanceHost.instance.applied > 0
             : mapManager.isSquareDrawnAt(position.x, position.z);
@@ -977,7 +981,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         }
         gl.enable(gl.DEPTH_TEST);
         gl.depthFunc(gl.LEQUAL);
-        const {cullTile, renderDistance, lodDistance} = prepareWorldFrame(renderer, gl, position);
+        const {cullTile, renderDistance, lodDistance} = prepareWorldFrame(renderer, gl, frameDistance);
         const {x: playerX, y: playerZ} = cullTile;
         gl.uniformMatrix4fv(cameraUniform, false, view.matrix);
         gl.uniform3fv(cameraEyeUniform, eye);
@@ -1311,7 +1315,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             clearInstance(instanceHost);
             changeScene();
             queueMicrotask(() => {
-                if (!disposed && !instanceHost.instance) mapManager.update(local);
+                if (!disposed && !instanceHost.instance) refreshMapWindow();
             });
         },
         async waitForInitialWorld() {
@@ -1341,7 +1345,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
                 const {templateChunks, regionX, regionY} = instanceHost.instance;
                 void loadInstanceScene(instanceHost, templateChunks, regionX, regionY)
                     .catch(error => console.warn("Could not refresh instance scenery", error));
-            } else mapManager.update(local, true);
+            } else refreshMapWindow();
         },
         refreshGroundItemMeshes(store) {
             groundItems.updateGroundItemMeshes(store.getAllStacks(), store.types);

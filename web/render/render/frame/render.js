@@ -89,11 +89,20 @@ export function appendPlayerPrayer(icons, player, project, height) {
     if (point) icons.push({headIconPrayer, point});
 }
 
-export function prepareWorldFrame(host, gl, position) {
-    // actorPosition uses tile origins. TSPS playerPosUni uses tile centres.
+export function updateMapStreaming(host, position, cameraX, cameraZ, inInstance, refresh) {
+    // TSPS passes the projected player centre into MapManager. Camera position
+    // only determines queue order.
     host.playerPosUni[0] = position.x + 0.5;
     host.playerPosUni[1] = position.z + 0.5;
     const renderDistance = host.getFrameRenderDistanceTiles();
+    if (!inInstance) {
+        const {x, y} = getRenderCullTile(host);
+        host.mapManager.update({x, z: y}, refresh, cameraX, cameraZ, renderDistance);
+    }
+    return renderDistance;
+}
+
+export function prepareWorldFrame(host, gl, renderDistance) {
     if (host.colorBandingUniform) gl.uniform1f(host.colorBandingUniform, host.colorBanding ?? 255);
     gl.clearColor(0, 0, 0, 1);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
