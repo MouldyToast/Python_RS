@@ -1,3 +1,4 @@
+import { isInSceneLocBorder } from "../../rs/scene/SceneNormals.js";
 import { isDoorLoc } from "../loc/SceneLocs.js";
 import { scheduleLocReload } from "./locs2.js";
 
@@ -30,6 +31,17 @@ export function locGeometryGroup(host, id) {
 export function scheduleLocGeometryUpdate(host, x, y, group) {
     host.locMapRevisions.set(`${x >> 6},${y >> 6}`, ++host.locRevision);
     scheduleLocReload(host, x, y, group);
+    const maps = host.mapManager;
+    if (!maps || host.osrsClient?.manifest?.source !== "cache" || host.osrsClient.clientState?.inInstance) return;
+    for (let mx = (x >> 6) - 1; mx <= (x >> 6) + 1; mx++) {
+        for (let mz = (y >> 6) - 1; mz <= (y >> 6) + 1; mz++) {
+            const key = `${mx},${mz}`;
+            if (isInSceneLocBorder(x - mx * 64, y - mz * 64) &&
+                (maps.gridMapIdSet.has(key) || maps.terrain.has(key))) {
+                scheduleLocReload(host, mx * 64, mz * 64, "loc");
+            }
+        }
+    }
 }
 
 export function getLocUpdates(host, mapX, mapY) {

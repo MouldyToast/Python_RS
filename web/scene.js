@@ -1,3 +1,4 @@
+import { isInSceneLocBorder } from "./rs/scene/SceneNormals.js";
 import { getMapSquareId } from "./rs/map/MapFileIndex.js";
 import { Frustum } from "./game/Frustum.js";
 import { ACTOR_GROUND_CLEARANCE_MODEL_UNITS } from "./render/render/init/shaders.js";
@@ -348,17 +349,24 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
 
     function squareBuildInput(key, scene, instance, locSourceUpdate) {
         const [mx, mz] = scene.square;
-        const neighbors = mapNeighbors(scene.square, instance?.sources ?? recentSquares);
+        const cacheLocBorders = !instance && clientManifest.source === "cache" && !!scene.terrainBorderBridges;
+        const neighbors = cacheLocBorders ? [] : mapNeighbors(scene.square, instance?.sources ?? recentSquares);
+        let borderLocUpdates;
+        if (cacheLocBorders) {
+            const inBorder = ({x, y}) => isInSceneLocBorder(x - mx * 64, y - mz * 64);
+            borderLocUpdates = Object.fromEntries(Object.entries(renderer.getLocUpdates())
+                .map(([key, entries]) => [key, entries.filter(inBorder)]));
+        }
         const edge = neighbors.reduce((mask, neighbor, index) => mask | (Number(!!neighbor) << index), 0);
         const overrides = instance
             ? (instance.locAnimationOverrides ?? []).filter(loc => (loc.x >> 6) === mx && (loc.y >> 6) === mz)
             : renderer.getLocUpdates(mx, mz).locAnimationOverrides;
         const { plane, variantKey: sceneryKey } = locSourceUpdate ? {plane: scene.planes[level]}
             : resolveScenery(scene, level, sceneryVars, instance ? [] : overrides, !instance);
-        const variantKey = JSON.stringify([sceneryKey, scene.locRevision, neighbors.map(s => s?.locRevision), overrides]);
+        const variantKey = JSON.stringify([sceneryKey, scene.locRevision, neighbors.map(s => s?.locRevision), overrides, borderLocUpdates]);
         const locAnimationOverrides = new Map(overrides
             .map(loc => [`${loc.x},${loc.y},${loc.level},${loc.shape},${loc.rotation}`, loc]));
-        return {key, scene, level, plane, neighbors, edge, variantKey, locAnimationOverrides, minimapVars: sceneryVars,
+        return {key, scene, level, plane, neighbors, edge, variantKey, locAnimationOverrides, borderLocUpdates, minimapVars: sceneryVars,
             borderScenery, layers, assignMaterial, textureIdIndexMap, textureSize, smoothTerrain,
             minimizeDrawCalls: !drawBackend.supportsMultiDraw, allPlanes: true, roofCutawayGeometry: renderer.roofCutawayGeometry};
     }
@@ -408,7 +416,8 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         if (data.locSource) {
             scene = applySquareLocs(scene, data.locSource);
             build.variantKey = JSON.stringify([data.sceneryKey, scene.locRevision,
-                build.neighbors.map(source => source?.locRevision), [...build.locAnimationOverrides.values()]]);
+                build.neighbors.map(source => source?.locRevision), [...build.locAnimationOverrides.values()],
+                build.borderLocUpdates]);
         }
         for (const [id, levels] of data.textures) uploadMaterial(id, levels, scene.textureScrolls);
         const bytes = loadLocMap(square, data, locUpdate, instance ? scene.locAnimations ?? [] : undefined,

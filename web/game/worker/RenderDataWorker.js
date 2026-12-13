@@ -12,6 +12,7 @@ import { TILE_FLAG_BRIDGE } from "../scene/TileRenderFlags.js";
 import { Dat2CacheLoaderFactory } from "../../rs/cache/loader/Dat2CacheLoaderFactory.js";
 import { LocModelLoader } from "../../rs/config/loctype/LocModelLoader.js";
 import { loadFloorMaterials } from "../../rs/config/floortype/FloorTypeLoader.js";
+import { scenerySharesNormals } from "../../rs/scene/SceneNormals.js";
 import { SceneBuilder } from "../../rs/scene/SceneBuilder.js";
 import { runWithSparseRetry } from "./SparseRetry.js";
 import { WorldMapTileJob } from "./WorldMapTileJob.js";
@@ -459,6 +460,20 @@ export const renderDataWorker = {
             }
             signal.throwIfAborted();
             const meshMiss = !result;
+            if (meshMiss && payload.borderLocUpdates && locUpdate !== "door" &&
+                scene.planes.some(plane => plane.locations.some(([id, , , shape]) => {
+                    const type = scene.types[id];
+                    return type && scenerySharesNormals(type, shape);
+                }))) {
+                const border = await runWithSparseRetry(workerState, async () => {
+                    const builder = workerState.sceneBuilder;
+                    await builder.locTypeLoader.init(signal);
+                    const result = await builder.buildLocBorders(scene, payload.borderLocUpdates, workerState.modelIndex, signal);
+                    await loadSquareLocModels(result, undefined, signal);
+                    return result;
+                }, signal);
+                scene.normalBorders = [border];
+            }
             result ??= await runWithSparseRetry(workerState,
                 () => new BuildSteps(signal).run(mapDataLoader.buildGeometrySteps(payload, signal, transparentTextures)), signal);
             if (key && meshMiss && !payload.instance) {

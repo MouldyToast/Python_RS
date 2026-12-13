@@ -3,6 +3,7 @@ import { LocEntity } from "./entity/LocEntity.js";
 import { preparedLocSequence } from "./LocPacketAnimation.js";
 import { GroupCache } from "../cache/CacheIndex.js";
 import { HEIGHT_MAP_LAYERS, getTileSurfaceKind } from "../../game/scene/TileSurface.js";
+import { isInSceneLocBorder, scenerySharesNormals } from "./SceneNormals.js";
 import { Scene } from "./Scene.js";
 import { ByteBuffer } from "../io/ByteBuffer.js";
 import { generateHeight } from "../util/HeightCalc.js";
@@ -194,6 +195,8 @@ export class SceneBuilder {
             }
         }
         square.terrainBorder = this.packTerrainBorder(scene, materials);
+        square.terrainBorderBridges = Uint8Array.from({length: span * span}, (_, index) =>
+            Number(!!(scene.tileRenderFlags[1][index % span][Math.floor(index / span)] & 2)));
 
         const textures = new Set(square.sourceTextureIds);
         square.planes.forEach((plane, level) => {
@@ -372,6 +375,55 @@ export class SceneBuilder {
         }
         square.modelIds = [...ids];
         return selections;
+    }
+
+    async buildLocBorders(square, locUpdates, modelIndex, signal) {
+        // Match SceneBuilder.decodeLocs in the padded TSPS scene. The outermost
+        // tile is reserved for height/shadow sampling.
+        const [mx, mz] = square.square;
+        const size = Scene.MAP_SQUARE_SIZE;
+        const border = Scene.MAP_SQUARE_BORDER_SIZE;
+        const span = size + 2 * border;
+        const overrides = locOverridesBySlot(locUpdates, mx * size, mz * size);
+        const locations = [], types = {};
+        const ids = new Set();
+        const bridge = (x, z) => square.terrainBorderBridges[(z + border) * span + x + border];
+        const append = (id, x, z, level, shape, rotation, serverLevel) => {
+            if (level >= Scene.MAX_LEVELS ||
+                getLocAnimationOverride(overrides, id, x, z, serverLevel, shape, rotation) >= 0) return;
+            const loc = this.locTypeLoader.load(id);
+            const type = loc?.squareType();
+            if (!type || !scenerySharesNormals(type, shape)) return;
+            const modelIds = loc.models?.[locModelShape(shape)] ?? [];
+            if (!modelIds.length || !modelIds.every(model => modelIndex[model])) return;
+            locations.push([id, x, z, shape, rotation, modelIds, id, level]);
+            types[id] = type;
+            for (const model of modelIds) ids.add(model);
+        };
+        const regions = [];
+        for (let x = Math.max(0, mx - 1); x <= Math.min(255, mx + 1); x++) {
+            for (let z = Math.max(0, mz - 1); z <= Math.min(255, mz + 1); z++) {
+                if (x !== mx || z !== mz) regions.push([x, z]);
+            }
+        }
+        const archives = await Promise.all(regions.map(([x, z]) => this.mapFileLoader.getLocData(x, z)));
+        signal.throwIfAborted();
+        for (const [index, [rx, rz]] of regions.entries()) {
+            for (const [id, tileX, tileZ, level, shape, rotation] of locationRecords(archives[index])) {
+                const x = tileX + (rx - mx) * size;
+                const z = tileZ + (rz - mz) * size;
+                if (!isInSceneLocBorder(x, z)) continue;
+                const serverLevel = level - bridge(x, z);
+                if (!isLocSuppressed(overrides, id, x, z, serverLevel, shape, rotation)) {
+                    append(id, x, z, level, shape, rotation, serverLevel);
+                }
+            }
+        }
+        for (const loc of overrides.added.values()) {
+            const x = loc.x - mx * size, z = loc.y - mz * size;
+            if (isInSceneLocBorder(x, z)) append(loc.locId, x, z, loc.level + bridge(x, z), loc.shape, loc.rotation, loc.level);
+        }
+        return {locations, types, modelIds: [...ids]};
     }
 
     async buildSquareShadows(square, signal) {

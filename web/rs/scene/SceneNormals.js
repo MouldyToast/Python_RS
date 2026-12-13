@@ -98,8 +98,13 @@ export function scenerySharesNormals(type, shape) {
     return type.mergeNormals && !type.multiloc && type.seqId == null && (shape < 4 || shape >= 9);
 }
 
-// TSPS loads six extra tiles around the core square for seam geometry.
+// TSPS decodeLocs excludes the outermost tile of the six-tile border.
 const SCENE_BORDER = 6;
+export function isInSceneLocBorder(x, z) {
+    return x > -SCENE_BORDER && z > -SCENE_BORDER &&
+        x < 63 + SCENE_BORDER && z < 63 + SCENE_BORDER &&
+        (x < 0 || z < 0 || x >= 64 || z >= 64);
+}
 
 export function collectBorderScenery(neighbor, [mx, mz], level) {
     const dx = (neighbor.square[0] - mx) * 64;

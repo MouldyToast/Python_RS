@@ -28,7 +28,7 @@ export async function readSquare(renderer, mx, mz, required, requestSignal) {
 }
 
 export function queueLoadMap(workerPool, {
-    key, scene, level, plane, variantKey, neighbors, edgeChanged, borderScenery,
+    key, scene, level, plane, variantKey, neighbors, edgeChanged, borderScenery, borderLocUpdates,
     layers, assignMaterial, textureIdIndexMap, textureSize, npcTypes, smoothTerrain = false, locUpdate, residentAnimations, locSourceUpdate, instance, minimizeDrawCalls, allPlanes, roofCutawayGeometry,
 }, signal) {
     const textures = [];
@@ -70,10 +70,10 @@ export function queueLoadMap(workerPool, {
     const input = {
         source,
         scene: { square: scene.square, planes, types: scene.types, models: scene.models, normalBorders, smoothTerrain,
-            terrainBorder: scene.terrainBorder,
+            terrainBorder: scene.terrainBorder, terrainBorderBridges: scene.terrainBorderBridges,
             animatedRoofLocs: roofCutawayGeometry && scene.locAnimations?.map(({roofTile, planeCullLevel, shape, width, length}) =>
                 ({roofTile, planeCullLevel, shape, width, length})) },
-        level, layers: nextLayers, heights, heightMapSquares, textures, textureSize, scrollingLayers, npcTypes, locUpdate, residentAnimations, locSourceUpdate, instance, minimizeDrawCalls, allPlanes, roofCutawayGeometry,
+        level, layers: nextLayers, heights, heightMapSquares, textures, textureSize, scrollingLayers, npcTypes, locUpdate, residentAnimations, locSourceUpdate, instance, minimizeDrawCalls, allPlanes, roofCutawayGeometry, borderLocUpdates,
     };
     return { input, result: loadMap(() => workerPool.queueLoad("terrain", input, signal), signal) };
 }
@@ -85,6 +85,6 @@ export function mapNeighbors([mx, mz], sources) {
 }
 
 export function needsBorderUpdate(source, mesh, incoming) {
-    return mapNeighbors(source.square, incoming).some((neighbor, index) =>
+    return mesh.borderRevisions.length !== 0 && mapNeighbors(source.square, incoming).some((neighbor, index) =>
         neighbor && mesh.borderRevisions[index] !== (neighbor.locRevision ?? 0));
 }

@@ -1,8 +1,8 @@
 import gameCache from "../../game-cache.json" with { type: "json" };
 // Bump the format when the worker's geometry or lighting output changes.
-const TERRAIN_FORMAT = 45; // Terrain geometry uses cache-native heights across square boundaries.
+const TERRAIN_FORMAT = 46; // Merge ordinary loc normals from the cache-backed scene border.
 // Bump when decoded ordinary squares or their worker inputs change.
-const CACHE_FORMAT = 8;
+const CACHE_FORMAT = 9;
 export let MAX_SQUARES = 256;
 
 export function setMapSquareCacheLimit(limit) {
@@ -83,7 +83,7 @@ export function createMapSquareCache(storage = globalThis.indexedDB, maxBytes = 
             if (!db) return;
             const { geometry, terrainVertices, floor, indices, heightMapTextureData, doors, nativeScenery, roofLocPlanes, roofTerrainPlanes,
                 tileRenderFlags, bridgeSurfaceFlags, tilePresenceByLevel, tileLocOffsetsByLevel,
-                tileLocIdsByLevel, tileLocTypeRotByLevel, sceneryTracks, minimapBlobs, terrainBorder, ...metadata } = mesh;
+                tileLocIdsByLevel, tileLocTypeRotByLevel, sceneryTracks, minimapBlobs, terrainBorder, terrainBorderBridges, ...metadata } = mesh;
             const tileBytes = [tileRenderFlags, bridgeSurfaceFlags, tilePresenceByLevel, tileLocOffsetsByLevel,
                 tileLocIdsByLevel, tileLocTypeRotByLevel].flat().reduce((total, array) => total + (array?.byteLength ?? 0), 0);
             const trackGeometry = new Set();
@@ -109,7 +109,7 @@ export function createMapSquareCache(storage = globalThis.indexedDB, maxBytes = 
             const roofBytes = (roofLocPlanes?.byteLength ?? 0) + (roofTerrainPlanes?.byteLength ?? 0);
             const bytes = sceneryBytes + roofBytes + chunkBytes + tileBytes + trackBytes + minimapBytes + doorBytes + (geometry?.byteLength ?? 0) + (terrainVertices?.byteLength ?? 0) +
                 (floor?.byteLength ?? 0) + (indices?.byteLength ?? 0) +
-                (heightMapTextureData?.byteLength ?? 0) + (terrainBorder?.byteLength ?? 0) + encoder.encode(JSON.stringify({...metadata, sceneryTracks: tracks})).byteLength;
+                (heightMapTextureData?.byteLength ?? 0) + (terrainBorder?.byteLength ?? 0) + (terrainBorderBridges?.byteLength ?? 0) + encoder.encode(JSON.stringify({...metadata, sceneryTracks: tracks})).byteLength;
             if (bytes > maxBytes) return;
             const tx = db.transaction(["meshes", "sizes"], "readwrite");
             const meshes = tx.objectStore("meshes"), sizes = tx.objectStore("sizes");

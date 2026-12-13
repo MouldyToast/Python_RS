@@ -100,3 +100,36 @@ test("native scenery shading truncates directional light before adding ambient",
         assert.equal(sceneryModelLights({ faces }, reflected, true).light(0, 0), smooth);
     }
 });
+
+test("cache loc borders include static neighbors before their squares stream and use bridged server planes", async () => {
+    const { SceneBuilder } = await import("../web/rs/scene/SceneBuilder.js");
+    const { Scene } = await import("../web/rs/scene/Scene.js");
+    const smart = n => n < 128 ? [n] : [128 + (n >> 8), n & 255];
+    const loc = (id, x, z, level) => [
+        ...smart(id + 1), ...smart((level << 12 | x << 6 | z) + 1), 10 << 2, 0, 0,
+    ];
+    const reads = [];
+    const locType = id => ({ models: {10: [id]}, squareType: () => ({mergeNormals: true}) });
+    const builder = new SceneBuilder({
+        async getLocData(x, z) {
+            reads.push([x, z]);
+            if (x === 51 && z === 50) return Uint8Array.from(loc(1, 0, 25, 1));
+            // TSPS skips the outermost border tile.
+            if (x === 49 && z === 50) return Uint8Array.from(loc(2, 58, 25, 0));
+        },
+    }, {load: locType});
+    const span = Scene.MAP_SQUARE_SIZE + 2 * Scene.MAP_SQUARE_BORDER_SIZE;
+    const bridges = new Uint8Array(span * span);
+    bridges[(25 + 6) * span + 70] = 1;
+    const square = {square: [50,50], terrainBorderBridges: bridges};
+    const signal = new AbortController().signal;
+    const cache = {1: {}, 2: {}, 3: {}};
+    const staticBorder = await builder.buildLocBorders(square, {}, cache, signal);
+    assert.equal(reads.length, 8);
+    assert.deepEqual(staticBorder.locations, [[1, 64, 25, 10, 0, [1], 1, 1]]);
+    assert.deepEqual(staticBorder.modelIds, [1]);
+    const replaced = await builder.buildLocBorders(square, {
+        extraLocs: [{x: 3264, y: 3225, level: 0, shape: 10, rotation: 0, locId: 3, replacedRotations: [0]}],
+    }, cache, signal);
+    assert.deepEqual(replaced.locations, [[3, 64, 25, 10, 0, [3], 3, 1]]);
+});
