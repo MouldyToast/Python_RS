@@ -475,13 +475,8 @@ def inv_send_stop(session, inv):
     """Tell the client to stop listening to a container and drop its
     cached copy.  [rsmod Player.stopInvTransmit]
 
-    Safe only because inv_send always sends UPDATE_INV_FULL — the
-    client's wipe is undone by the next inv_send.  WHEN A PARTIAL
-    TRANSMIT PATH LANDS, this function must also reset that
-    container's cycle so the next inv_send is forced full; a PARTIAL
-    sent after a stop applies deltas to a cache the client already
-    discarded, and renders a stale or empty container with no error on
-    either side.
+    Forget the previous transmit so the next inv_send sends a full
+    snapshot even if only one slot changed.
     """
     from api.player_output.output import _send_inv_stop
     _transmitted(session).discard(inv.inv_id)

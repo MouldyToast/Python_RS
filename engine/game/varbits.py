@@ -216,43 +216,13 @@ class PlayerVarps:
         self.dirty.clear()
 
     def flush_changed(self):
-        """Build packets for all dirty varps and clear dirty set.
+        """Emit the latest value for each dirty varp in first-write order."""
+        from net.protocol import encode_varp
 
-        Returns list of (ServerProt_tuple, payload_bytes, description_str).
-        Uses VARP_SMALL for values that fit in a signed byte (-128..127),
-        VARP_LARGE otherwise.
-        """
-        from net.packet_framing import JagBuf
-        from net.protocol_defs_r243 import ServerProt
-
-        packets = []
-        # Insertion order, NOT sorted — wire order must match the
-        # order the content code set the varps in (capture order).
-        for varp_id in list(self.dirty):
-            value = self.varps.get(varp_id, 0)
-            name = self._varp_name(varp_id)
-
-            if -128 <= value <= 127:
-                # VARP_SMALL: p1Alt1(value) + p2Alt3(id)
-                buf = JagBuf(capacity=3)
-                buf.p1_alt1(value)
-                buf.p2_alt3(varp_id)
-                packets.append((
-                    ServerProt.VARP_SMALL,
-                    buf.to_bytes(),
-                    f"VARP_SMALL({varp_id}={value} {name})",
-                ))
-            else:
-                # VARP_LARGE: p4Alt3(value) + p2Alt2(id)
-                buf = JagBuf(capacity=6)
-                buf.p4_alt3(value)
-                buf.p2_alt2(varp_id)
-                packets.append((
-                    ServerProt.VARP_LARGE,
-                    buf.to_bytes(),
-                    f"VARP_LARGE({varp_id}=0x{value & 0xFFFFFFFF:x} {name})",
-                ))
-
+        packets = [
+            encode_varp(key, self.varps.get(key, 0), self._varp_name(key))
+            for key in list(self.dirty)
+        ]
         self.dirty.clear()
         return packets
 

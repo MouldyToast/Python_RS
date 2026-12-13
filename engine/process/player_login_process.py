@@ -29,7 +29,7 @@ import asyncio
 import logging
 from collections import deque
 
-from net.protocol import encode_if_open_sub, encode_if_set_events
+from net.protocol import encode_if_open_sub, encode_if_set_events, encode_varp_reset
 from net.protocol_defs_r243 import ServerProt
 from net.player_info import build_tick_packets
 from net.packet_framing import JagBuf as _JagBuf
@@ -159,7 +159,7 @@ def send_login_packets(session, bus=None, *, write=None):
               f"SET_INTERACTION_MODE(world={world_id})")
 
     # 3. Varp reset — clears all client-side varps to defaults
-    _send(ServerProt.VARP_RESET, b'', "VARP_RESET")
+    _send(*encode_varp_reset())
 
     # 3b. Set UI varbits that need non-zero defaults after reset.
     #     Uses the VarbitStore to resolve which varp/bits to set,

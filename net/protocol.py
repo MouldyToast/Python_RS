@@ -4,6 +4,9 @@ from net.interaction_codecs_r243 import INTERACTIONS
 from net.messages import MoveGameClick, MoveMinimapClick
 from net.packet_framing import JagBuf
 from net.protocol_defs_r243 import ClientProt, ServerProt
+from net.state_codecs import (
+    encode_inv_full, encode_inv_partial, encode_inv_stop, encode_varp, encode_varp_reset,
+)
 
 
 def _movement_bindings():
