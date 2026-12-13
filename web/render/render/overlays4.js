@@ -4,6 +4,10 @@ import { drawHitsplat } from "../../ui/devoverlay/HitsplatOverlay.js";
 import { collectRenderableNpcIds, registerActorTileCandidate } from "./tick.js";
 import { actorTileSelectionKey, registerNpcSceneTileCandidatesByPriority } from "./tick2.js";
 
+export function registerWorldSpotAnimation(gfx, event, cycle) {
+    gfx.spawnAtTile(event, cycle);
+}
+
 export function ensureActorTileSelectionForFrame(local, players, npcs, bundles, now) {
     const keys = new Map(), winners = new Map();
     function register(actor, priority) {

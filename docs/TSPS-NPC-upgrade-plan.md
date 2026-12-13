@@ -166,8 +166,26 @@ remained aboard.
 [TSPS ground item grouping](https://github.com/RSPSApp/tsps/blob/88c79235cd948192dfbebf65e34b370077ffb717/client/render/render/draw3.ts#L194) ·
 [TSPS deck item height](https://github.com/RSPSApp/tsps/blob/88c79235cd948192dfbebf65e34b370077ffb717/client/render/ground/GroundItemMeshBuilder.ts#L126)
 
-- [ ] Trace deck spot animations and projectiles through TSPS's overlay
-  render pass and rig a live test with both a rider and a shore observer.
+World spot animations follow TSPS's spot subscription through
+`registerWorldSpotAnimation`, `GfxManager.spawnAtTile`, and the overlay
+placement in `draw`. The browser keeps the active world and zone on native
+revision-243 `MAP_ANIM`, and uses the observer's build base for
+`MAP_ANIM_SPECIFIC`. A sail graphic takes its height from its deck and
+draws with the ship's transform. Attached graphics follow their actor,
+and specific NPC graphics resolve slots within the packet's world view.
+[TSPS spot subscription](https://github.com/RSPSApp/tsps/blob/88c79235cd948192dfbebf65e34b370077ffb717/client/game/OsrsClient.ts#L3600) ·
+[TSPS world graphic draw](https://github.com/RSPSApp/tsps/blob/88c79235cd948192dfbebf65e34b370077ffb717/client/render/render/draw.ts#L516)
+
+`PROJANIM_SPECIFIC_V5` follows the projectile manager's endpoint lookup
+and deck-to-world projection. Flight uses root coordinates. A moving
+actor target is resolved again during flight, including when the target's
+deck turns. Live Chromium with cache 2796 drew the Port Sarim raft's sail
+graphic, a tile graphic and an attached player graphic for both the rider
+and a shore observer. Both clients also drew deck-to-deck and shore-to-deck
+projectiles over Port Sarim. The replay checks a rotating target deck and
+isolates NPCs that reuse the same slot in different worlds.
+[TSPS projectile launch](https://github.com/RSPSApp/tsps/blob/88c79235cd948192dfbebf65e34b370077ffb717/client/game/OsrsClient.ts#L5723) ·
+[TSPS endpoint projection](https://github.com/RSPSApp/tsps/blob/88c79235cd948192dfbebf65e34b370077ffb717/client/render/projectiles/ProjectileManager.ts#L42)
 
 The paired replay also matched all four run and crawl directions when
 the fixture supplied the optional slots. The live appearance snapshot

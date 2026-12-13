@@ -1,4 +1,35 @@
 import { Projectile } from "./Projectile.js";
+import { npcActorId } from "../../game/ecs/NpcEcs.js";
+import { projectDeckToWorld } from "../render/worldEntityMotion.js";
+
+export function resolveProjectileEndpoint(host, {tileX, tileY, plane, actor, worldViewId}, cycle, actorOnly = false) {
+    const views = host.renderer.osrsClient.worldViewManager;
+    const tileView = views.findWorldViewAt(tileX, tileY);
+    // Specific projectiles encode absolute endpoint tiles, including across view boundaries.
+    const entity = actor?.kind === "npc" ? host.getNpc(npcActorId(actor.serverId, tileView?.id)) :
+        actor && host.playerById(actor.serverId);
+    let view;
+    if (entity) {
+        const at = host.actorPosition(entity, cycle * CLIENT_CYCLE_MS);
+        const center = ((entity.size ?? 1) - 1) / 2;
+        view = entity.worldViewId >= 0 ? views.getWorldView(entity.worldViewId) :
+            entity.onWorldEntity ? views.findWorldViewAt(at.x, at.z) : undefined;
+        // NPC_INFO supplies deck NPCs in the view's local coordinates.
+        tileX = at.x + center + (actor.kind === "npc" ? view?.baseX ?? 0 : 0);
+        tileY = at.z + center + (actor.kind === "npc" ? view?.baseY ?? 0 : 0);
+        if (view) plane = entity.level;
+    } else {
+        if (actorOnly) return;
+        view = tileView;
+        if (!view && worldViewId !== undefined && !views.getWorldView(worldViewId)) return;
+    }
+    const x = (tileX + 0.5) * 128, y = (tileY + 0.5) * 128;
+    if (!view) return {x, y, ground: host.ground(tileX, tileY, plane), plane};
+    const projected = projectDeckToWorld(host.renderer, view.id, x, y);
+    if (!projected) return;
+    return {x: projected.x, y: projected.z,
+        ground: host.ground(tileX, tileY, plane, view.id), plane: 0, worldViewId: view.id};
+}
 
 const CLIENT_CYCLE_MS = 20;
 const MAX_BOUNDARIES_PER_UPDATE = 100;
@@ -15,9 +46,11 @@ export class ProjectileManager {
     launch(launch, receivedAt, resolve = tileCenter) {
         const cycle = receivedAt / CLIENT_CYCLE_MS;
         const receiptCycle = Math.floor(cycle);
-        const projectile = new Projectile(
-            launch, receiptCycle, resolve(launch.source, receiptCycle), resolve(launch.target, receiptCycle),
-        );
+        const source = resolve(launch.source, receiptCycle), target = resolve(launch.target, receiptCycle);
+        if (!source || !target) return;
+        const projectile = new Projectile(launch, receiptCycle, source, target);
+        projectile.sourcePlacement = source;
+        projectile.targetPlacement = target;
         if (!this.projectiles.size || !Number.isFinite(this.lastAdvanceTime) || cycle < this.lastAdvanceTime) {
             this.simCycle = receiptCycle;
             this.lastAdvanceTime = cycle;
@@ -70,18 +103,24 @@ export class ProjectileManager {
             const { source, target, sourceHeight } = projectile.launch;
             if (target.actor) {
                 const position = resolve(target, tick, true);
-                if (position) projectile.setTarget(position.x, position.y, position.ground, true);
+                if (position) {
+                    projectile.setTarget(position.x, position.y, position.ground, true);
+                    projectile.targetPlacement = position;
+                }
             }
             if (source.actor && !projectile.hasStarted()) {
                 const position = resolve(source, tick, true);
-                if (position) projectile.setSource(position.x, position.y, position.ground - sourceHeight);
+                if (position) {
+                    projectile.setSource(position.x, position.y, position.ground - sourceHeight);
+                    projectile.sourcePlacement = position;
+                }
             }
-            if (tick === projectile.startCycle + 1) {
+            if (tick === projectile.startCycle + 1 && projectile.sourcePlacement.worldViewId === undefined) {
                 const start = projectile.getSource();
                 const ground = resolve({
                     tileX: start.x / 128 - 0.5, tileY: start.y / 128 - 0.5, plane: source.plane,
-                }, tick).ground;
-                projectile.revalidateSourceHeight(ground);
+                }, tick)?.ground;
+                if (ground !== undefined) projectile.revalidateSourceHeight(ground);
             }
             if (tick >= projectile.startCycle && tick <= projectile.endCycle + 1) {
                 projectile.trackTarget(tick);

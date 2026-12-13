@@ -1,6 +1,26 @@
 export class GfxManager {
     npcs = new Map();
     players = new Map();
+    world = new Set();
+
+    spawnAtTile({id, tile, height, delay, worldViewId}, cycle) {
+        if (id >= 0) this.world.add({spotId: id, tile, height, worldViewId, startCycle: cycle + delay});
+    }
+
+    clearWorldView(id) {
+        for (const effect of this.world) {
+            if (effect.worldViewId === id) this.world.delete(effect);
+        }
+    }
+
+    *updateWorld(now, cache) {
+        for (const effect of this.world) {
+            const age = now / 20 - effect.startCycle;
+            const model = cache.prepare(effect.spotId, age, false);
+            if (model === null) this.world.delete(effect);
+            else if (model && age >= 0) yield {model, effect};
+        }
+    }
 
     spawnAttachedToNpc(actor, { id, height, slot, delay }, clientCycle) {
         let slots = this.npcs.get(actor.id)?.slots;

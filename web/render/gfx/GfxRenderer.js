@@ -1,27 +1,30 @@
 export class GfxRenderer {
     constructor(cache) { this.cache = cache; }
 
-    drawFrame(manager, now, { actors, position, playerById, playerPlacement, matrix, translucentDraws, drawPass }) {
+    drawFrame(manager, now, { actors, npcPlacement, playerById, playerPlacement, worldPlacement, matrix, translucentDraws, drawPass }) {
+        const draw = ({model, effect}, placement) => {
+            if (!placement) return;
+            const {offset, yaw = 0, worldViewId, transform = matrix} = placement;
+            this.drawModel(effect, model, {yaw, pitch: 0}, offset, transform, translucentDraws, drawPass,
+                worldViewId, transform[15] - matrix[15]);
+        };
+        for (const instance of manager.updateWorld(now, this.cache)) draw(instance, worldPlacement(instance.effect));
         for (const { actor, model, effect } of manager.update(now, actors, this.cache)) {
-            const offset = position(actor, effect.height);
-            if (offset) this.drawModel(effect, model, { yaw: 0, pitch: 0 }, offset, matrix, translucentDraws, drawPass);
+            draw({model, effect}, npcPlacement(actor, effect.height));
         }
         if (!playerById) return;
         for (const { actor, model, effect } of manager.updatePlayers(now, playerById, this.cache)) {
-            const placement = playerPlacement(actor, effect.height);
-            if (placement) {
-                this.drawModel(effect, model, { yaw: placement.yaw, pitch: 0 }, placement.offset,
-                    matrix, translucentDraws, drawPass);
-            }
+            draw({model, effect}, playerPlacement(actor, effect.height));
         }
     }
 
-    drawModel(effect, model, pose, offset, matrix, translucentDraws, drawPass) {
-        if (model.opaqueEnd) drawPass(effect, model, pose, offset, 0, model.opaqueEnd, 0);
+    drawModel(effect, model, pose, offset, matrix, translucentDraws, drawPass, worldViewId, depthOffset) {
+        if (model.opaqueEnd) drawPass(effect, model, pose, offset, 0, model.opaqueEnd, 0, worldViewId);
         if (model.opaqueEnd < model.count) {
             const depth = matrix[3] * offset[0] + matrix[7] * offset[1] + matrix[11] * offset[2];
             translucentDraws.push({
-                depth, draw: () => drawPass(effect, model, pose, offset, model.opaqueEnd, model.count, 3),
+                worldViewId, depth: depth + depthOffset,
+                draw: () => drawPass(effect, model, pose, offset, model.opaqueEnd, model.count, 3, worldViewId),
             });
         }
     }

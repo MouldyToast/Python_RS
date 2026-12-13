@@ -1,4 +1,24 @@
-export function handleInboundWorld(client, type, payload, worldView) {
+import { npcActorId } from "../../../game/ecs/NpcEcs.js";
+import { applyNpcSpecificEffect } from "../../../game/sync/NpcSpecificEffects.js";
+import { registerWorldSpotAnimation } from "../../../render/render/overlays4.js";
+
+export function handleInboundWorld(client, type, payload, worldView, receivedAt) {
+    if (type === "projectile") {
+        client.clientState.projectileManager.launch(payload, receivedAt, client.renderer?.resolveProjectileEndpoint);
+        client.renderer?.requestProjectileDraw?.();
+        return true;
+    }
+    if (type === "world_spot" || type === "npc_spot" || type === "player_spot") {
+        const gfx = client.clientState.gfxManager;
+        const cycle = Math.floor(receivedAt / 20);
+        if (type === "world_spot") registerWorldSpotAnimation(gfx, payload, cycle);
+        else if (type === "player_spot") gfx.spawnAttachedToPlayer(payload, cycle);
+        else applyNpcSpecificEffect(client.npcEcs, gfx, {
+            ...payload, index: npcActorId(payload.index, worldView?.id),
+        }, cycle);
+        client.renderer?.requestEffectDraw?.();
+        return true;
+    }
     if (type === "set_interaction_mode") {
         client.interactionModes.set(payload.worldId, payload.tileMode, payload.entityMode);
         return true;

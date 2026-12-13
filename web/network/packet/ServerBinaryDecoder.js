@@ -145,7 +145,7 @@ function decodeWidgetOrVarp(type, bytes) {
     }
 }
 
-function decodeScenery(type, bytes, {buildBase, zone} = {}) {
+function decodeScenery(type, bytes, {buildBase, zone, worldViewId, level} = {}) {
     const unneg = byte => (-byte) & 255;
     const unsub = byte => (128 - byte) & 255;
     const signed = byte => (byte << 24) >> 24;
@@ -157,6 +157,20 @@ function decodeScenery(type, bytes, {buildBase, zone} = {}) {
             level: full ? unneg(bytes[2]) : unadd(bytes[0]),
             x: buildBase[0] + signed(unadd(bytes[1])),
             y: buildBase[1] + signed(full ? unneg(bytes[0]) : unsub(bytes[2])),
+        }};
+    }
+    if (type === "map_anim" || type === "map_anim_specific") {
+        const specific = type === "map_anim_specific";
+        requireLength(bytes, specific ? 8 : 6);
+        if (specific ? !buildBase : !zone) return {type: "loc_without_zone"};
+        const local = specific ? bytes[2] : unneg(bytes[3]);
+        const x = (specific ? buildBase[0] + (bytes[1] & 248) : zone.x) + ((local >> 4) & 7);
+        const y = (specific ? buildBase[1] + (bytes[0] & 248) : zone.y) + (local & 7);
+        return {type: "world_spot", payload: {
+            tile: {x, y, level: specific ? level ?? 0 : zone.level}, worldViewId,
+            id: specific ? unadd(bytes[6]) | bytes[7] << 8 : unadd(bytes[1]) | bytes[2] << 8,
+            delay: specific ? bytes[4] << 8 | bytes[5] : bytes[4] | bytes[5] << 8,
+            height: bytes[specific ? 3 : 0],
         }};
     }
     if (type !== "loc_del" && type !== "loc_anim" && type !== "loc_add_change_v3" && type !== "loc_add_change_v4") return;
@@ -319,7 +333,13 @@ export function decodeServerPacket(type, bytes, context) {
     if (scenery) return scenery;
     const widgetOrVarp = decodeWidgetOrVarp(type, bytes);
     if (widgetOrVarp) return widgetOrVarp;
-    if (type === "projectile") return { type, payload: decodeProjectile(bytes) };
+    if (type === "projectile") {
+        const launch = decodeProjectile(bytes);
+        if (context?.worldViewId !== undefined) {
+            launch.source.worldViewId = launch.target.worldViewId = context.worldViewId;
+        }
+        return {type, payload: launch};
+    }
     if (type === "npc_spot" || type === "player_spot" || type === "sound") {
         const length = type === "sound" ? 5 : 9;
         if (bytes.length !== length) throw new RangeError("Invalid rev 243 effect packet length");

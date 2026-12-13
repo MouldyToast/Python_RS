@@ -48,7 +48,6 @@ import { NpcUpdateDecoder } from "./sync/NpcUpdateDecoder.js";
 import { moveNpc } from "./movement/NpcClientTick.js";
 import { updateInteractionRotations } from "./movement/PlayerMovementSync.js";
 import { updateClient as updatePlayerClient } from "./ecs/PlayerEcs.js";
-import { applyNpcSpecificEffect } from "./sync/NpcSpecificEffects.js";
 import { SoundEffectLoader } from "../rs/audio/SoundEffectLoader.js";
 import { AudioVarpController } from "./audio/AudioVarpController.js";
 import { MusicSystem } from "./audio/MusicSystem.js";
@@ -1098,13 +1097,14 @@ export class OsrsClient {
         if (!packet.type) return this.applyNpcInfo(packet, receivedAt, tick);
         const bytes = Uint8Array.from(atob(packet.bytes), ch => ch.charCodeAt(0));
         const worldView = this.worldViewManager.getWorldView(packet.worldViewId);
+        if (packet.type === "npc_spot" && packet.worldViewId !== undefined && !worldView) return;
         const { type, payload } = decodeServerPacket(packet.type, bytes, {
             buildBase: packet.buildBase, zone: packet.worldViewId === undefined ? this.locZone : worldView?.locZone,
-            worldViewId: packet.worldViewId,
+            worldViewId: packet.worldViewId, level: packet.level,
             configId: packet.configId, sizeX: packet.sizeX, sizeZ: packet.sizeZ,
         });
         if (type === "hint_arrow") return handleHintArrow(this, payload);
-        if (handleInboundWorld(this, type, payload, worldView)) return;
+        if (handleInboundWorld(this, type, payload, worldView, receivedAt)) return;
         const uiWork = handleInboundUi(this, type, payload);
         if (uiWork) return uiWork;
         if (type === "stat") return this.enqueueWidgetWork(() => {
@@ -1143,21 +1143,6 @@ export class OsrsClient {
                 }
                 this.widgetTransmitProcessor?.clear();
             });
-        }
-        if (type === "projectile") {
-            this.clientState.projectileManager.launch(payload, receivedAt, this.renderer?.resolveProjectileEndpoint);
-            this.renderer?.requestProjectileDraw?.();
-            return;
-        }
-        if (type === "npc_spot") {
-            applyNpcSpecificEffect(this.npcEcs, this.clientState.gfxManager, payload, Math.floor(receivedAt / 20));
-            this.renderer?.requestEffectDraw?.();
-            return;
-        }
-        if (type === "player_spot") {
-            this.clientState.gfxManager.spawnAttachedToPlayer(payload, Math.floor(receivedAt / 20));
-            this.renderer?.requestEffectDraw?.();
-            return;
         }
         if (type === "sound") {
             void this.soundEffectSystem?.playSoundEffect(payload.soundId, payload, receivedAt);
@@ -1219,6 +1204,7 @@ export class OsrsClient {
     despawnWorldEntity(entityIndex) {
         this.interactionModes.reset(entityIndex);
         this.clearWorldViewNpcs(entityIndex);
+        this.clientState.gfxManager.clearWorldView(entityIndex);
         this.worldRenderer?.clearWorldEntityLocs(entityIndex);
         this.worldViewManager.removeWorldView(entityIndex);
     }

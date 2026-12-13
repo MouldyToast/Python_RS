@@ -575,7 +575,8 @@ for (const [i, stream] of streams.entries()) {
     async def test_boat_packets_isolate_deck_locs_and_reused_npc_slots(self):
         from net.npc_codecs import encode_npc_info_we_add
         from content.skills.sailing.sailing_defs import RAFT_TYPE
-        from net.zone_codecs import full_header, build_loc_add_change
+        from net.zone_codecs import full_header, build_loc_add_change, map_anim
+        from net import effect_codecs
         from net.rebuild_r243 import encode_rebuild_worldentity_v2
         from net.worldentity_codecs import encode_worldentity_info
 
@@ -605,13 +606,18 @@ for (const [i, stream] of streams.entries()) {
                   (membership, encode_worldentity_info([], [boat(5), boat(6)], 400, 400))]
         for view in [5, 6]:
             loc_prot, loc_payload = build_loc_add_change(59550 + view, base_x + 3, base_z + 4, 10, 1)
+            spot_prot, spot_payload = map_anim(base_x + 3, base_z + 4, 3529, 13, 258)
+            actor_prot, actor_payload = effect_codecs.npc_spot(slot, 111, 32, 12, 0)
             events.extend([(ServerProt.SET_ACTIVE_WORLD_V2[0], bytes([0,view,1])),
                            (ServerProt.SET_NPC_UPDATE_ORIGIN[0], bytes(2)),
                            (ServerProt.REBUILD_WORLDENTITY_V2[0], deck),
                            (info, encode_npc_info_we_add(slot, raft.hp_npc_id, *raft.hp_npc_pos[:2])),
                            (deck_packet[0], deck_zone),
-                           (loc_prot[0], loc_payload)])
-        events.extend([(ServerProt.SET_ACTIVE_WORLD_V2[0], bytes(3)), end,
+                           (loc_prot[0], loc_payload), (spot_prot[0], spot_payload),
+                           (actor_prot[0], actor_payload)])
+        root_spot, root_payload = effect_codecs.map_anim(3528, 54, 42, 15, 513)
+        events.extend([(ServerProt.SET_ACTIVE_WORLD_V2[0], bytes(3)),
+                       (root_spot[0], root_payload), end,
                        (membership, encode_worldentity_info([{"op":0},{"op":2,"dx":200}],[],0,0)), end,
                        (membership, encode_worldentity_info([],[],0,0)), end,
                        (ServerProt.LOGOUT[0], b"")])
@@ -636,9 +642,12 @@ for (const [i,tick] of JSON.parse(process.argv[1]).entries()) {
     assert.deepEqual([...worldRenderer.worldEntityLocs.keys()], [[5,6],[6],[]][i]);
     assert.equal(client.locZone, undefined);
     if (i === 0) {
-        assert.deepEqual(tick.serverPackets.slice(0,7).map(p=>p.type),
+        assert.deepEqual(tick.serverPackets.slice(0,9).map(p=>p.type),
             ["rebuild_worldentity","rebuild_worldentity","world_entity_info",
-             "zone_full","loc_add_change_v3","zone_full","loc_add_change_v3"]);
+             "zone_full","loc_add_change_v3","map_anim","zone_full","loc_add_change_v3","map_anim"]);
+        assert.deepEqual([...client.clientState.gfxManager.world].map(
+            ({worldViewId, tile, spotId, height, startCycle}) => [worldViewId, tile.x, tile.y, tile.level, spotId, height, startCycle]),
+            [[5,3843,6460,1,3529,13,258], [6,3843,6460,1,3529,13,258], [undefined,3254,3242,0,3528,15,513]]);
         for (const id of [5,6]) {
             const loc = worldRenderer.worldEntityLocs.get(id).addedLocs.get("3843,6460,1,10");
             assert.equal(loc.locId, 59550 + id);
@@ -668,6 +677,9 @@ for (const [i,tick] of JSON.parse(process.argv[1]).entries()) {
     if (i === 2) assert.equal(views.getWorldView(6), undefined);
     const actors = ecs.visibleNpcs(tick.npcs,i*600);
     assert.deepEqual(actors.map(a=>a.worldViewId),[[-1,5,6],[-1,6],[-1]][i]);
+    assert.deepEqual([...client.clientState.gfxManager.world].map(effect => effect.worldViewId),
+        [[5,6,undefined],[6,undefined],[undefined]][i]);
+    assert.deepEqual([...client.clientState.gfxManager.npcs.keys()], actors.slice(1).map(actor => actor.id));
     assert.equal(new Set(actors.map(a=>a.id)).size,actors.length);
     assert.equal(ecs.actors.size,actors.length);
     assert.equal(decoders.size,actors.length);

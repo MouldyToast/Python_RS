@@ -5,7 +5,8 @@ export class ProjectileRenderer {
 
     drawFrame(manager, now, { resolve, level, baseX, baseZ, heightOrigin, matrix, translucentDraws, drawPass }) {
         for (const { projectile, active, age } of manager.update(now, resolve)) {
-            if (projectile.launch.source.plane !== level && projectile.launch.target.plane !== level) continue;
+            if ((projectile.sourcePlacement?.plane ?? projectile.launch.source.plane) !== level &&
+                (projectile.targetPlacement?.plane ?? projectile.launch.target.plane) !== level) continue;
             const model = this.cache.prepare(projectile.launch.projectileId, age);
             if (!model || !active) continue;
             const { x, y, z } = projectile.getPosition();

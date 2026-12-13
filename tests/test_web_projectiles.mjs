@@ -1,7 +1,37 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ProjectileManager } from "../web/render/projectiles/ProjectileManager.js";
+import { ProjectileManager, resolveProjectileEndpoint } from "../web/render/projectiles/ProjectileManager.js";
 import { ProjectileRenderer } from "../web/render/projectiles/ProjectileRenderer.js";
+import { npcActorId } from "../web/game/ecs/NpcEcs.js";
+
+test("deck projectiles resolve reused NPC slots per endpoint and track a rotating deck in root space", () => {
+    const deck = {id: 5, baseX: 6400, baseY: 32, sizeX: 8, sizeY: 8};
+    const boat = {hasPosition: true, position: {x: 3050 * 128, z: 3193 * 128, orientation: 512}};
+    const host = {
+        renderer: {osrsClient: {worldViewManager: {
+            findWorldViewAt: x => x >= 6400 ? deck : undefined,
+            getWorldView: id => id === 5 ? deck : undefined,
+            getWorldEntity: () => boat,
+        }}, worldEntityAnimator: {getMovement() {}}, worldEntityOverlays: new Map()},
+        getNpc: id => new Map([[npcActorId(3, 5), {x: 2, z: 3, level: 1, worldViewId: 5}],
+            [3, {x: 3048, z: 3193, level: 0, worldViewId: -1}]]).get(id),
+        actorPosition(actor) { return actor; },
+        ground: (_x, _z, _plane, viewId) => viewId === 5 ? -42 : -8,
+    };
+    const actor = {kind: "npc", serverId: 3};
+    const source = {tileX: 3048, tileY: 3193, plane: 0, actor, worldViewId: 5};
+    const target = {tileX: 6402, tileY: 35, plane: 1, actor};
+    const resolve = (...args) => resolveProjectileEndpoint(host, ...args);
+    assert.deepEqual(resolve(source, 0), {x: 3048 * 128 + 64, y: 3193 * 128 + 64, ground: -8, plane: 0});
+    assert.deepEqual(resolve(target, 0), {x: 3050 * 128 - 64, y: 3193 * 128 + 192, ground: -42, plane: 0, worldViewId: 5});
+    const manager = new ProjectileManager();
+    manager.launch({source, target, projectileId: 27, startCycleOffset: 0, endCycleOffset: 50,
+        slope: 16, startPos: 0, sourceHeight: 20, endHeight: 20}, 0, resolve);
+    boat.position = {x: boat.position.x + 128, z: boat.position.z, orientation: 0};
+    const [{projectile}] = [...manager.update(20, resolve)];
+    assert.deepEqual(projectile.targetPlacement, {x: 3051 * 128 - 192, y: 3193 * 128 - 64,
+        ground: -42, plane: 0, worldViewId: 5});
+});
 
 test("Dark bow follows the pinned TSPS trajectory and WebGL pitch packing", () => {
     const manager = new ProjectileManager();

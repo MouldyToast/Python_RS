@@ -124,12 +124,40 @@ def _send_proj_anim(session, travel_spot, cfg, end_time,
     _broadcast_proj_anim(session, projectile)
 
 
+def _send_deck_effect(session, deck, level, packets):
+    from net.session_codecs import root_world, set_active_world
+    from net.worldentity_info import can_see_boat
+
+    for viewer in _SESSIONS.values() if _SESSIONS is not None else (session,):
+        if getattr(viewer, "packet_writer", None) is None:
+            continue
+        if not getattr(viewer, "fully_ready", False) and viewer is not session:
+            continue
+        ride = getattr(viewer, "worldentity_ride", None)
+        tracker = getattr(viewer, "we_tracker", None)
+        aboard = ride and ride[0] == deck.we_index
+        tracked = tracker and tracker.allocations.get(deck.we_index) is deck.allocation
+        if not (aboard or tracked) or not can_see_boat(viewer, deck):
+            continue
+        _send(viewer, *set_active_world(deck.we_index, level), "SET_ACTIVE_WORLD(effect)")
+        for packet, payload, description in packets:
+            _send(viewer, packet, payload, description)
+        _send(viewer, *root_world(ride[3] if ride else viewer.cur_level), "SET_ACTIVE_WORLD(root)")
+
+
 def _broadcast_proj_anim(session, projectile, *, target=None):
     """Broadcast PROJANIM_SPECIFIC_V5 to observers of the launch tile."""
 
     packet, payload = effects.projectile(projectile)
-    # Visibility uses the acting session's plane.
-    _, src_x, src_z = projectile.start_coord
+    level, src_x, src_z = projectile.start_coord
+    from net.worldentity_info import boat_at
+    deck = boat_at(src_x, src_z)
+    if deck is None:
+        level, dst_x, dst_z = projectile.end_coord
+        deck = boat_at(dst_x, dst_z)
+    if deck is not None:
+        _send_deck_effect(session, deck, level, [(packet, payload, f"PROJANIM(spot {projectile.spotanim})")])
+        return
     observers = _observers_of(src_x, src_z, session.cur_level)
     recipients = observers or (session,)
     if target is not None:
@@ -150,6 +178,15 @@ def _send_map_anim(session, spot_id, x, z, height=0, delay=0):
     (x&0xF8)<<16 | (z&0xF8)<<8 | (x&7)<<4 | (z&7)); the build-area
     origin is 6 zones back from build_center - the _observers_of
     contract."""
+    from net.worldentity_info import boat_at
+    deck = boat_at(x, z)
+    if deck is not None:
+        from net.zone_codecs import map_anim, partial_header
+        _send_deck_effect(session, deck, session.cur_level, [
+            (*partial_header(deck.region.base_x, deck.region.base_z, x, z, session.cur_level), "WE_ZONE_HDR(effect)"),
+            (*map_anim(x, z, spot_id, height, delay), f"MAP_ANIM(spot {spot_id})"),
+        ])
+        return
     for s in (_observers_of(x, z, session.cur_level) or (session,)):
         bx = x - ((((s.build_center_x >> 3) - 6) << 3))
         bz = z - ((((s.build_center_z >> 3) - 6) << 3))
@@ -167,6 +204,11 @@ def _send_npc_spotanim(session, npc_index, spot_id, height=0, delay=0,
     `slot` selects which of the client's 256 spotanim slots to write;
     two spotanims on different slots render simultaneously."""
     packet, payload = effects.npc_spot(npc_index, spot_id, height, delay, slot)
+    from net.worldentity_info import boat_at
+    deck = boat_at(session.cur_x, session.cur_z)
+    if deck is not None:
+        _send_deck_effect(session, deck, session.cur_level, [(packet, payload, f"NPC_SPOTANIM({spot_id} npc {npc_index})")])
+        return
     for s in (_observers_of(session.cur_x, session.cur_z,
                             session.cur_level)
               or (session,)):
@@ -180,6 +222,11 @@ def _send_player_spotanim(session, spot_id, height=0, delay=0, slot=0):
     `slot` selects which of the client's 256 spotanim slots to write;
     two spotanims on different slots render simultaneously."""
     packet, payload = effects.player_spot(session.player_index, spot_id, height, delay, slot)
+    from net.worldentity_info import boat_at
+    deck = boat_at(session.cur_x, session.cur_z)
+    if deck is not None:
+        _send_deck_effect(session, deck, session.cur_level, [(packet, payload, f"PLAYER_SPOTANIM({spot_id})")])
+        return
     for s in (_observers_of(session.cur_x, session.cur_z,
                             session.cur_level)
               or (session,)):

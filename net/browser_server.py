@@ -58,6 +58,7 @@ ASSETS = {
     "/widgets/gl/minimapSignature.js": ("widgets/gl/minimapSignature.js", "text/javascript; charset=utf-8"),
     "/rs/scene/ObjSurfaceHeights.js": ("rs/scene/ObjSurfaceHeights.js", "text/javascript; charset=utf-8"),
     "/game/data/ground/GroundItemStore.js": ("game/data/ground/GroundItemStore.js", "text/javascript; charset=utf-8"),
+    "/render/render/draw.js": ("render/render/draw.js", "text/javascript; charset=utf-8"),
     "/render/render/draw3.js": ("render/render/draw3.js", "text/javascript; charset=utf-8"),
     "/render/ground/GroundItemMeshBuilder.js": ("render/ground/GroundItemMeshBuilder.js", "text/javascript; charset=utf-8"),
     "/render/render/interact/playerMenu.js": ("render/render/interact/playerMenu.js", "text/javascript; charset=utf-8"),
@@ -658,6 +659,8 @@ _EFFECT_PACKET_TYPES = {
 }
 
 _SCENERY_PACKET_TYPES = {
+    ServerProt.MAP_ANIM[0]: "map_anim",
+    ServerProt.MAP_ANIM_SPECIFIC[0]: "map_anim_specific",
     ServerProt.UPDATE_ZONE_PARTIAL_FOLLOWS_V2[0]: "zone_partial",
     ServerProt.UPDATE_ZONE_FULL_FOLLOWS_V2[0]: "zone_full",
     ServerProt.LOC_ADD_CHANGE_V3[0]: "loc_add_change_v3",
@@ -719,6 +722,7 @@ async def relay_ticks(ws, native, session=None, game=None, selectors=None, previ
                     "type": _SCENERY_PACKET_TYPES[opcode],
                     "bytes": base64.b64encode(payload).decode("ascii"),
                     "buildBase": build_base,
+                    **({"level": level} if opcode == ServerProt.MAP_ANIM_SPECIFIC[0] else {}),
                     **({"worldViewId": world} if world else {}),
                 })
         elif opcode in _UI_PACKET_TYPES:
@@ -764,17 +768,18 @@ async def relay_ticks(ws, native, session=None, game=None, selectors=None, previ
             })
         elif opcode == ServerProt.SET_NPC_UPDATE_ORIGIN[0]:
             origins[world] = tuple(payload)
-        elif world == 0 and opcode == ServerProt.PROJANIM_SPECIFIC_V5[0]:
+        elif opcode == ServerProt.PROJANIM_SPECIFIC_V5[0]:
             server_packets.append({
                 "type": "projectile",
                 "bytes": base64.b64encode(payload).decode("ascii"),
+                **({"worldViewId": world} if world else {}),
             })
-        elif opcode == ServerProt.SYNTH_SOUND[0] or (world == 0 and opcode in (
-                ServerProt.NPC_SPOTANIM_SPECIFIC_V2[0], ServerProt.PLAYER_SPOTANIM_SPECIFIC_V2[0])):
+        elif opcode in _EFFECT_PACKET_TYPES:
             packet_type = _EFFECT_PACKET_TYPES[opcode]
             server_packets.append({
                 "type": packet_type,
                 "bytes": base64.b64encode(payload).decode("ascii"),
+                **({"worldViewId": world} if world else {}),
             })
         elif opcode in (ServerProt.NPC_INFO_SMALL_V6[0], ServerProt.NPC_INFO_LARGE_V6[0]):
             x, z = origins.get(world, (0, 0))

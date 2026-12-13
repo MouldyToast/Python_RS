@@ -23,7 +23,10 @@ export function updateWorldEntityMotion(host) {
 }
 
 export function projectDeckToWorld(host, id, fineX, fineZ) {
-    const m = host.worldEntityAnimator.getMovement(id);
+    const views = host.osrsClient?.worldViewManager;
+    const view = views?.getWorldView(id);
+    const m = host.worldEntityAnimator.getMovement(id) ?? (view && getWorldEntityMovement(
+        view, views.getWorldEntity(id), host.worldEntityOverlays.get(id)?.type));
     if (!m) return;
     const x = fineX - m.centreX * FINE_UNITS_PER_TILE;
     const z = fineZ - m.centreZ * FINE_UNITS_PER_TILE;

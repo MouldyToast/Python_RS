@@ -8,6 +8,7 @@ import { Frustum } from "./game/Frustum.js";
 import { ACTOR_GROUND_CLEARANCE_MODEL_UNITS } from "./render/render/init/shaders.js";
 import { publishMinimapView, registerMinimapData } from "./render/render/minimap.js";
 import { GroundItemMeshes } from "./render/render/draw3.js";
+import { getGfxPlacement } from "./render/render/draw.js";
 import { buildNpcModelHighlightTriangles } from "./render/render/interact/highlight2.js";
 import { rebuildInstanceGeometry, loadInstanceScene, scheduleInstanceLocUpdate, clearInstance } from "./render/render/instance.js";
 import {
@@ -26,7 +27,7 @@ import { resolveUnbatchedNpcGeometry } from "./render/render/anim/npc2.js";
 import { createPlayerDrawBatch } from "./render/player/PlayerDrawBatch.js";
 import { createPlayerRenderer } from "./render/player/PlayerRenderer.js";
 import { ProjectileRenderer } from "./render/projectiles/ProjectileRenderer.js";
-import { ProjectileManager } from "./render/projectiles/ProjectileManager.js";
+import { ProjectileManager, resolveProjectileEndpoint } from "./render/projectiles/ProjectileManager.js";
 import { GfxManager } from "./render/gfx/GfxManager.js";
 import { GfxRenderer } from "./render/gfx/GfxRenderer.js";
 import { SpotAnimGpuCache } from "./render/gfx/SpotAnimGpuCache.js";
@@ -881,25 +882,21 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         return local.serverId === id ? local : players.get(id);
     }
 
-    function resolveProjectileEndpoint({ tileX, tileY, plane, actor }, cycle, actorOnly = false) {
-        const entity = actor?.kind === "npc" ? npcs.get(actor.serverId) :
-            actor && playerById(actor.serverId);
-        if (entity) {
-            const at = actorPosition(entity, cycle * 20);
-            const center = ((entity.size ?? 1) - 1) / 2;
-            tileX = at.x + center;
-            tileY = at.z + center;
-        } else if (actorOnly) {
-            return undefined;
-        }
-        return {
-            x: (tileX + 0.5) * 128, y: (tileY + 0.5) * 128,
-            ground: (TERRAIN_Y_ORIGIN - groundY(tileX, tileY, 0, plane)) * 128,
-        };
-    }
+    const projectileEndpoints = {
+        renderer, actorPosition, playerById, getNpc: id => npcs.get(id),
+        ground(x, z, plane, id) {
+            const deck = renderer.worldEntityOverlays.get(id);
+            if (id !== undefined && !deck) return 0;
+            return (TERRAIN_Y_ORIGIN - groundY(x, z, 0, plane, deck)) * 128;
+        },
+    };
+    const projectileEndpoint = (endpoint, cycle, actorOnly) =>
+        resolveProjectileEndpoint(projectileEndpoints, endpoint, cycle, actorOnly);
+    const gfxPlacement = {renderer, level, baseX, baseZ, groundY};
 
     function drawEffects(now, translucentDraws) {
-        function drawPass(visual, model, pose, offset, start, end, alphaPass) {
+        function drawPass(visual, model, pose, offset, start, end, alphaPass, worldViewId) {
+            bindWorldEntity(worldViewId);
             gl.uniform3f(offsetUniform, ...offset);
             gl.uniform2f(facingUniform, Math.cos(pose.yaw), -Math.sin(pose.yaw));
             gl.uniform2f(projectilePitchUniform, Math.cos(pose.pitch), Math.sin(pose.pitch));
@@ -909,26 +906,31 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             gl.uniform2f(projectilePitchUniform, 1, 0);
         }
         projectileRenderer.drawFrame(projectileManager, now, {
-            resolve: resolveProjectileEndpoint, level, baseX, baseZ, heightOrigin: TERRAIN_Y_ORIGIN,
+            resolve: projectileEndpoint, level, baseX, baseZ, heightOrigin: TERRAIN_Y_ORIGIN,
             matrix: view.matrix, translucentDraws, drawPass,
         });
         gfxRenderer.drawFrame(gfxManager, now, {
             actors: npcEcs.actors, matrix: view.matrix, translucentDraws, drawPass, playerById,
-            playerPlacement(player, height) {
-                if (player.level !== level) return;
-                const { x, z } = actorPosition(player, now);
-                const ground = groundY(x, z, footprintHalf(playerFootprint(player, now)));
-                return {
-                    offset: [x - baseX - 31.5, ground + height / 128, z - baseZ - 31.5],
-                    yaw: -actorHeading(player, now),
-                };
+            worldPlacement({tile, height, worldViewId}) {
+                return getGfxPlacement(gfxPlacement, tile.x, tile.y, tile.level, height, worldViewId);
             },
-            position(actor, height) {
+            playerPlacement(player, height) {
+                const {x, z} = actorPosition(player, now);
+                const deck = actorDeck(player);
+                if (isDeckActor(player) && !deck) return;
+                const result = getGfxPlacement(gfxPlacement, x, z, player.level, height, deck?.view.id,
+                    footprintHalf(playerFootprint(player, now)));
+                if (result) result.yaw = -actorHeading(player, now);
+                return result;
+            },
+            npcPlacement(actor, height) {
                 const npc = npcs.get(actor.id);
-                if (!npc || npc.level !== level) return;
+                if (!npc) return;
                 const center = ((npc.size ?? 1) - 1) / 2;
-                const at = actorPosition(npc, now), x = at.x + center, z = at.z + center;
-                return [x - baseX - 31.5, groundY(x, z, 0) + height / 128, z - baseZ - 31.5];
+                const at = actorPosition(npc, now);
+                const deck = worldViews().getWorldView(npc.worldViewId);
+                return getGfxPlacement(gfxPlacement, at.x + center + (deck?.baseX ?? 0), at.z + center + (deck?.baseY ?? 0),
+                    npc.level, height, deck?.id);
             },
         });
     }
@@ -1230,7 +1232,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
     const frameHost = {renderer, draw, clearMaps, uploadHost, spotAnimCache, groundItems, playerRenderer};
     function animate(now) {
         const { animatedTextureVisible, interpolatingNpc, nextSceneryFrame } = renderer.render(frameHost, now);
-        if (interpolatingNpc || animatedTextureVisible || projectileManager.projectiles.size || gfxManager.npcs.size || gfxManager.players.size ||
+        if (interpolatingNpc || animatedTextureVisible || projectileManager.projectiles.size || gfxManager.npcs.size || gfxManager.players.size || gfxManager.world.size ||
             [local, ...players.values()].some(player => isPlayerMoving(player) || isForcedMovementActive(player, now) ||
                 player.path.rotation !== player.path.targetRot) ||
             [...npcs.values()].some(actor => now <= actor.ends || now < actor.turnEnds)) {
@@ -1404,7 +1406,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         playerAnimController: playerRenderer.animationController,
         seqTypeLoader: playerRenderer.seqTypeLoader,
         advanceNpcs,
-        resolveProjectileEndpoint,
+        resolveProjectileEndpoint: projectileEndpoint,
         requestProjectileDraw: scheduleDraw,
         requestEffectDraw: scheduleDraw,
         updateNpcs(visible, now = performance.now()) {
