@@ -1,5 +1,5 @@
 import { actorHeading } from "../scene_actor.js";
-import { DEFAULT_PLAYER_ANIM, isPlayerMoving } from "./ecs/PlayerEcs.js";
+import { DEFAULT_PLAYER_ANIM, isForcedMovementActive, isPlayerMoving } from "./ecs/PlayerEcs.js";
 
 // Movement sequence stepping follows TSPS PlayerAnimController. Frame, cycle
 // and loop counter survive appearance and sequence changes.
@@ -87,10 +87,7 @@ export function createPlayerAnimController(seqTypeLoader) {
             actions.set(actor.id, state);
         }
         const clock = Math.floor(now / CLIENT_CYCLE_MS);
-        const active = state.active;
-        if (active && actor.started !== state.started && active.sequence.priority === 1) {
-            state.active = undefined;
-        }
+        const moved = actor.started !== state.started;
         state.started = actor.started;
         if (event && state.stamp !== event.stamp) {
             if (event.seqId < 0) {
@@ -100,9 +97,8 @@ export function createPlayerAnimController(seqTypeLoader) {
                 // Preserve the event clock while its sequence definition streams.
                 if (state.pending !== event.stamp) {
                     state.pending = event.stamp;
-                    state.movementSteps = actor.path ? actor.path.queue.length + Number(actor.path.active) : 0;
-                    state.path = actor.path;
-                    state.completedSteps = actor.path?.completedSteps ?? 0;
+                    state.pendingPath = actor.actionPath;
+                    state.cancelPendingOnMove = moved;
                     state.start = Math.floor((event.receivedAt ?? now) / CLIENT_CYCLE_MS) +
                         event.delay - Math.floor(event.age);
                 }
@@ -114,11 +110,14 @@ export function createPlayerAnimController(seqTypeLoader) {
                         if ((sequence.replyMode ?? 2) === 2) previous.loops = 0;
                     } else if (!previous || (sequence.forcedPriority ?? 5) >= (previous.sequence.forcedPriority ?? 5)) {
                         state.active = { seqId: event.seqId, sequence, clock: state.start,
-                            frame: 0, cycle: 0, loops: 0 };
+                            frame: 0, cycle: 0, loops: 0,
+                            actionPath: previous?.seqId === event.seqId ? previous.actionPath : state.pendingPath };
+                        if (state.cancelPendingOnMove && sequence.priority === 1) state.active = undefined;
                     }
                 }
             }
         }
+        if (moved && state.active?.sequence.priority === 1) state.active = undefined;
         const action = state.active;
         if (!action || clock < action.clock) return;
         const { sequence, seqId } = action;
@@ -126,7 +125,10 @@ export function createPlayerAnimController(seqTypeLoader) {
         const maxLoops = sequence.maxLoops ?? 99;
         while (action.clock < clock) {
             action.clock++;
-            if (sequence.skeletalDuration || ++action.cycle > sequence.frameLengths[action.frame]) {
+            if (sequence.skeletalDuration) {
+                action.frame++;
+                action.cycle = 0;
+            } else if (++action.cycle > sequence.frameLengths[action.frame]) {
                 action.frame++;
                 action.cycle = 1;
             }
@@ -138,28 +140,47 @@ export function createPlayerAnimController(seqTypeLoader) {
             }
         }
         const { frame } = action;
-        if (sequence.skeletalDuration) return { seqId, sequence, skeletalId: sequence.skeletalId, frame,
+        if (sequence.skeletalDuration) return { seqId, sequence, skeletalId: sequence.skeletalId, frame, frameCycle: action.cycle,
             masks: sequence.masks, skeletalMasks: sequence.skeletalMasks };
-        return { seqId, sequence, frame, masks: sequence.masks, skeletalMasks: sequence.skeletalMasks,
+        return { seqId, sequence, frame, frameCycle: action.cycle, masks: sequence.masks, skeletalMasks: sequence.skeletalMasks,
             frameId: sequence.frameIds[frame] };
+    }
+
+    function hasActionSteps(actor, action) {
+        const snapshot = action.actionPath;
+        return !!snapshot && actor.path === snapshot.path &&
+            snapshot.steps > actor.path.completedSteps - snapshot.completedSteps;
     }
 
     return {
         sampleAction,
+        prepareAction(actor, now) {
+            const previousCycle = now - CLIENT_CYCLE_MS;
+            sampleAction(actor, previousCycle);
+            const state = actions.get(actor.id);
+            const action = state.active;
+            if (!action) return;
+            action.delay = Math.max(0, action.clock - Math.floor(previousCycle / CLIENT_CYCLE_MS));
+            const {precedenceAnimating, priority} = action.sequence;
+            action.blocksMovement = action.delay === 0 && isPlayerMoving(actor) &&
+                (hasActionSteps(actor, action) ? precedenceAnimating : priority) === 0;
+            return action;
+        },
         tick(actors, now) {
+            const clock = Math.floor(now / CLIENT_CYCLE_MS);
             for (const actor of actors) {
                 actor.path.movementPose = sampleMovement(actor, now, true);
-                actor.path.actionPose = sampleAction(actor, now);
+                const state = actions.get(actor.id);
+                const action = state?.active;
+                if (action && action.clock <= clock && action.sequence.precedenceAnimating === 1 &&
+                    hasActionSteps(actor, action) && !isForcedMovementActive(actor, now)) {
+                    // TSPS holds sequenceDelay at one until the captured steps are consumed.
+                    action.clock = clock + 1;
+                    actor.path.actionPose = undefined;
+                } else {
+                    actor.path.actionPose = sampleAction(actor, now);
+                }
             }
-        },
-        isActionSequenceBlockingMovement(actor, now) {
-            if (!isPlayerMoving(actor)) return false;
-            const action = sampleAction(actor, now - CLIENT_CYCLE_MS);
-            if (!action) return false;
-            const state = actions.get(actor.id);
-            const pathAtAction = actor.path === state.path &&
-                state.movementSteps > actor.path.completedSteps - state.completedSteps;
-            return (pathAtAction ? action.sequence.precedenceAnimating : action.sequence.priority) === 0;
         },
         sample(actor, now, action) {
             if (action === undefined) action = actor.path ? actor.path.actionPose : sampleAction(actor, now);

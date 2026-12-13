@@ -14,17 +14,17 @@ const middle = {x: 3224, z: 3218};
 const end = {...start, x: 3224, z: 3217, runCorner: [3223, 3218, 3224, 3218]};
 const sequence = {frameIds: [1, 2], frameLengths: [10, 10], frameStep: 2, maxLoops: null};
 
-function fixture(collisionFlagAt) {
+function fixture(collisionFlagAt, actionSequence) {
     let cycle = 0;
     let player = receiveUpdate(undefined, start, 0);
-    const animation = createPlayerAnimController({load: () => sequence});
+    const animation = createPlayerAnimController({load: id => id === 424 && actionSequence ? actionSequence : sequence});
     const npcs = new Map();
     return {
         receive(snapshot) { player = receiveUpdate(player, snapshot, cycle * 20, undefined, collisionFlagAt); },
         step(draws = 0) {
             const now = ++cycle * 20;
             updateInteractionRotations(player, npcs, now);
-            updateClient(player, now, animation.isActionSequenceBlockingMovement(player, now));
+            updateClient(player, now, animation.prepareAction(player, now));
             animation.tick([player], now);
             for (let i = 0; i < draws; i++) {
                 actorPosition(player, now + i * 20 / draws);
@@ -135,6 +135,47 @@ test("a same-plane forced teleport approaches from the old position and clears w
     game.step();
     game.step();
     assert.deepEqual(game.step().at, {x: end.x, z: end.z});
+});
+
+// TSPS 88c79235 evaluates exact move against the action frame before advancing it.
+test("exact movement advances to the start, then waits for action-frame boundaries", () => {
+    const actionSequence = {frameIds: [1, 2, 3], frameLengths: [4, 5, 3], frameStep: 3, maxLoops: 99};
+    const game = fixture(undefined, actionSequence);
+    const landing = {...start, x: start.x + 4};
+    game.receive({...landing, gait: "teleport", action: {seqId: 424, stamp: 1, receivedAt: 0, age: 0, delay: 0},
+        forcedMovement: {id: 1, receivedAt: 0, startDeltaX: -3, startDeltaZ: 0, endDeltaX: 0,
+            endDeltaZ: 0, direction: 1024, startCycle: 3, endCycle: 11}});
+    const rows = Array.from({length: 11}, () => game.step());
+    assert.deepEqual(rows.slice(0, 5).map(row => row.at.x),
+        [start.x + 0.5, start.x + 1, start.x + 1, start.x + 1, start.x + 1.75]);
+    assert.equal(rows[0].rotation, 1504);
+    assert.equal(rows[3].rotation, 1024);
+    assert.equal(rows[4].frame, 1);
+    assert.equal(rows[4].frameCycle, 1);
+    assert.equal(rows[10].at.x, landing.x);
+});
+
+test("a delayed action waits for its captured path, while a same-tick step stays outside that snapshot", () => {
+    const actionSequence = {frameIds: [1, 2], frameLengths: [4, 5], frameStep: 2, maxLoops: 99,
+        priority: 2, precedenceAnimating: 1};
+    const event = {seqId: 424, stamp: 1, receivedAt: 0, age: 0, delay: 3};
+    const destination = {...start, x: start.x + 1, traversal: 1};
+    const queued = fixture(undefined, actionSequence);
+    queued.receive(destination);
+    queued.receive({...destination, action: event});
+    for (let i = 0; i < 31; i++) assert.notEqual(queued.step().seqId, 424);
+    const arrival = queued.step();
+    assert.equal(arrival.at.x, destination.x);
+    assert.equal(arrival.seqId, 424);
+    assert.equal(arrival.frameCycle, 0);
+    assert.equal(queued.step().frameCycle, 1);
+
+    const deferred = fixture(undefined, actionSequence);
+    deferred.receive({...destination, action: event});
+    assert.notEqual(deferred.step().seqId, 424);
+    assert.notEqual(deferred.step().seqId, 424);
+    assert.equal(deferred.step().seqId, 424);
+    assert.equal(deferred.player.path.stepSpeed, 4);
 });
 
 test("cache loc collision reconstructs a compact run, while WALK keeps the confirmed diagonal", async () => {

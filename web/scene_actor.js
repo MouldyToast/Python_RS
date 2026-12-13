@@ -30,8 +30,8 @@ export function actorPosition(actor, now) {
 }
 
 export function actorHeading(actor, now) {
-    if (isForcedMovementActive(actor, now)) return actor.forcedMove.heading;
     if (actor.path?.lastCycleAt !== undefined) return -actor.path.rotation * Math.PI / 1024;
+    if (isForcedMovementActive(actor, now)) return actor.forcedMove.heading;
     if (actor.rotationCycle !== undefined) return -actor.rotation * Math.PI / 1024;
     if (!actor.turn || now >= actor.turnEnds) return actor.heading;
     const progress = Math.max(0, (now - actor.turnStarted) / (actor.turnEnds - actor.turnStarted));

@@ -276,8 +276,9 @@ function startLogin(credentials, remember) {
     login.show("connecting", "Connecting to server…");
 }
 
-function stampForcedMovement(position, receivedAt) {
+function stampPlayerUpdate(position, receivedAt) {
     if (position.forcedMovement) position.forcedMovement.receivedAt = receivedAt;
+    if (position.action) position.action.receivedAt = receivedAt;
     return position;
 }
 
@@ -306,9 +307,9 @@ function handleGameMessage(message, remember) {
         case "tick": {
             handleInboundSync(message, osrsClient.clientState);
             const receivedAt = performance.now();
-            if (message.position) currentPosition = stampForcedMovement(message.position, receivedAt);
+            if (message.position) currentPosition = stampPlayerUpdate(message.position, receivedAt);
             if (message.players) {
-                visiblePlayers = message.players.map(player => stampForcedMovement(player, receivedAt));
+                visiblePlayers = message.players.map(player => stampPlayerUpdate(player, receivedAt));
                 osrsClient.visiblePlayers = new Map(visiblePlayers.map(player => [player.id, player]));
             }
             const npcEcs = osrsClient.npcEcs;

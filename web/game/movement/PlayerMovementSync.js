@@ -1,5 +1,5 @@
 import {
-    clearServerQueue, createPlayerPath, getPlayerPosition, isForcedMovementActive, movementOrientation,
+    clearServerQueue, createPlayerPath, isForcedMovementActive, movementOrientation,
     setServerPos, startForcedMovement, trimQueuedStepsAfter,
 } from "../ecs/PlayerEcs.js";
 import {CollisionFlag} from "../../common/CollisionFlag.js";
@@ -19,6 +19,11 @@ export function receiveUpdate(previous, snapshot, now, renderState, getCollision
     const rotation = samePlane ? previous.path.rotation : snapshot.orientation ?? 0;
     const path = reset ? createPlayerPath(snapshot, rotation, now) : previous.path;
     const actor = {...snapshot, path, renderState, started: previous?.started};
+    if (snapshot.action) {
+        // The sequence block captures the path length before deferred steps are applied.
+        actor.actionPath = snapshot.action.stamp === previous?.action?.stamp ? previous?.actionPath :
+            {path, completedSteps: path.completedSteps, steps: path.queue.length + Number(path.active)};
+    }
     if (samePlane && snapshot.faceDirStamp !== previous.faceDirStamp) {
         actor.pendingFaceDir = snapshot.faceDir;
     } else if (!reset) {
@@ -26,20 +31,30 @@ export function receiveUpdate(previous, snapshot, now, renderState, getCollision
     }
 
     const move = snapshot.forcedMovement;
-    if (move) {
-        actor.forcedMove = previous?.forcedMove?.id === move.id ? previous.forcedMove :
-            startForcedMovement(samePlane ? getPlayerPosition(previous, now) : undefined, snapshot, now);
-        if (actor.forcedMove) {
-            if (actor.forcedMove !== previous?.forcedMove) clearServerQueue(path);
+    const previousMove = previous?.forcedMove;
+    if (move && previousMove?.id !== move.id) {
+        const forced = startForcedMovement(undefined, snapshot, now);
+        if (forced) {
+            actor.forcedMove = forced;
+            const old = samePlane ? previous.path : fine(forced.from);
+            path.x = old.x;
+            path.z = old.z;
+            path.fromX = old.fromX ?? old.x;
+            path.fromZ = old.fromZ ?? old.z;
+            clearServerQueue(path);
+            path.target = fine(forced.target);
             return actor;
         }
     }
-
-    if (reset) return actor;
-    if (previous.forcedMove) {
-        const position = getPlayerPosition(previous, now);
-        Object.assign(path, createPlayerPath(position, path.rotation, now));
+    if (previousMove && samePlane &&
+        (previousMove.id === move?.id || (!reset && isForcedMovementActive(previous, now)))) {
+        actor.forcedMove = previousMove;
+        if (reset) {
+            actor.path = previous.path;
+            return actor;
+        }
     }
+    if (reset) return actor;
     if (distance) {
         const corner = snapshot.runCorner;
         const hasCorner = corner?.[0] === previous.x && corner[1] === previous.z;

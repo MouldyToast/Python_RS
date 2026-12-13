@@ -892,7 +892,7 @@ export class OsrsClient {
             const {playerActors, playerAnimController, playerInteractionTargets} = this.renderer;
             for (const player of playerActors) updateInteractionRotations(player, playerInteractionTargets, cycleAt);
             for (const player of playerActors) {
-                updatePlayerClient(player, cycleAt, playerAnimController.isActionSequenceBlockingMovement(player, cycleAt));
+                updatePlayerClient(player, cycleAt, playerAnimController.prepareAction(player, cycleAt));
             }
             playerAnimController.tick(playerActors, cycleAt);
         }

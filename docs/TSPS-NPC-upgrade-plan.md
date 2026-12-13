@@ -87,14 +87,42 @@ the east wall flag through the ordinary zone packet and map reload path.
 [TSPS collision lookup](https://github.com/RSPSApp/tsps/blob/88c79235cd948192dfbebf65e34b370077ffb717/client/render/render/collision.ts#L191) ·
 [TSPS route finder](https://github.com/RSPSApp/tsps/blob/88c79235cd948192dfbebf65e34b370077ffb717/client/game/movement/OsrsRouteFinder32.ts)
 
-- [ ] Verify both clients at moving decks and live instance transitions.
-  Keep the confirmed waypoint fallback while a needed square is unpublished,
-  a loc generation is pending, or an older scene export has no collision
-  data. Removing the bridge waypoint requires covering those paths.
-- [ ] Compare player exact movement and action timing using paired TSPS cycle
-  traces, including delayed actions on a queued path and exact movement gated
-  by the current action frame. Verify run and crawl variants where the browser
-  snapshot has the relevant animation slots.
+Both Chromium clients entered a copy of Lumbridge map square (50,50),
+reconstructed the same run at (6455,50,0) through (6456,50,0) to
+(6456,49,0) in 40 cycles with the bridge waypoint removed, and returned to
+the root scene. Keep the confirmed waypoint fallback for unpublished map
+squares, pending loc generations and old scene exports.
+
+Exact movement advances in `PlayerEcs` with the action sequence state
+from before the client cycle. Frame-based actions gate displacement between
+the exact move's start and end. Skeletal actions and the final cycle advance
+without that gate. `PlayerAnimController` holds a delayed action at one
+while its captured path steps remain. The capture precedes deferred movement
+in the same snapshot. Five 40-cycle fixtures matched TSPS for positioning,
+yaw, action frame and frame cycle. The fixtures cover frame-based, delayed
+and skeletal exact moves and delayed actions on a queued path. Both live
+Chromium clients reached (3227,3218,0) during an exact move with cache
+sequence 424 and showed frames where the position held.
+[TSPS exact movement](https://github.com/RSPSApp/tsps/blob/88c79235cd948192dfbebf65e34b370077ffb717/client/game/ecs/PlayerEcs.ts#L2067) ·
+[TSPS action timing](https://github.com/RSPSApp/tsps/blob/88c79235cd948192dfbebf65e34b370077ffb717/client/game/PlayerAnimController.ts#L123) ·
+[TSPS deferred movement](https://github.com/RSPSApp/tsps/blob/88c79235cd948192dfbebf65e34b370077ffb717/client/game/sync/PlayerSyncManager.ts#L425)
+
+On a live Port Sarim raft, both clients received world entity 1024 and
+simulated the rider's walk to (6432,33,1) while the raft translated and
+turned. The renderer currently stores the view and loc updates. Deck mesh
+publication and root-world projection remain open.
+
+- [ ] Port the moving deck renderer and attachment path. Publish the
+  overlay mesh and project the actors and camera from deck coordinates
+  into the root world. Follow
+  `loadWorldEntityScene`, `ensureWorldEntityOverlaysLoaded`,
+  `WorldEntityAnimator` and `updateWorldEntityMotion` before repeating
+  the visual check for the rider and observer.
+  [TSPS deck loading](https://github.com/RSPSApp/tsps/blob/88c79235cd948192dfbebf65e34b370077ffb717/client/render/render/worldEntity.ts#L360) ·
+  [TSPS deck motion](https://github.com/RSPSApp/tsps/blob/88c79235cd948192dfbebf65e34b370077ffb717/client/render/render/worldEntityMotion.ts#L31)
+The paired replay also matched all four run and crawl directions when
+the fixture supplied the optional slots. The live appearance snapshot
+currently carries the seven standard movement sequences.
 
 ## NPC updates and combat overlays
 
