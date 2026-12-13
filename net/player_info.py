@@ -29,7 +29,7 @@ from net.protocol_defs_r243 import ServerProt
 from net.actor_codecs import player_hitmarks, player_headbar
 from net.session_codecs import root_world, server_tick_end, set_active_world
 from net.packet_framing import JagBuf, PROTOCOL_CAPACITY, WAS_STATIONARY, IS_STATIONARY
-from api.npc.npc_info import EMPTY_NPC_INFO
+from net.npc_codecs import EMPTY_NPC_INFO
 from net.rebuild import rebuild_normal, rebuild_world_entity
 
 logger = logging.getLogger("rsprox.gameserver")

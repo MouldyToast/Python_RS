@@ -358,7 +358,7 @@ def prepare_worldentity_embark(session, region, boat_type, dock,
     """
     from net.rebuild import world_entity_payload
     from net.worldentity_info import encode_worldentity_info, make_zone_lookup
-    from api.npc.npc_info import encode_npc_info_we_add
+    from net.npc_codecs import encode_npc_info_we_add
     we_index = session.worldentity_ride[0]
     if pose is None:
         pose = dock_pose(dock, boat_type)

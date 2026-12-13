@@ -552,7 +552,7 @@ def _prepare_shipyard_entity(session, boat_type):
     )
     from net.rebuild import world_entity_payload
     from net.worldentity_info import encode_worldentity_info, make_zone_lookup
-    from api.npc.npc_info import encode_npc_info_we_add
+    from net.npc_codecs import encode_npc_info_we_add
 
     region = _alloc_boat_instance(boat_type)
     session._shipyard_region = region

@@ -512,7 +512,7 @@ for (const [i, stream] of streams.entries()) {
                        check=True, cwd=Path(__file__).resolve().parents[1])
 
     async def test_boat_packets_isolate_deck_locs_and_reused_npc_slots(self):
-        from api.npc.npc_info import encode_npc_info_we_add
+        from net.npc_codecs import encode_npc_info_we_add
         from content.skills.sailing.sailing_defs import RAFT_TYPE
         from net.zone_codecs import full_header, build_loc_add_change
         from net.rebuild_r243 import encode_rebuild_worldentity_v2
