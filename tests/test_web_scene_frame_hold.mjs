@@ -54,15 +54,18 @@ test("WebGL resolves the scene once, reuses its texture while held, and invalida
     for (const key of [
         "BLEND", "COLOR_ATTACHMENT0", "COLOR_BUFFER_BIT", "CULL_FACE", "DEPTH_ATTACHMENT",
         "DEPTH_COMPONENT24", "DEPTH_TEST", "DRAW_FRAMEBUFFER", "FRAMEBUFFER", "FRAMEBUFFER_COMPLETE",
-        "NEAREST", "READ_FRAMEBUFFER", "RENDERBUFFER", "RGBA8", "SAMPLES", "SCISSOR_TEST",
+        "LINEAR", "NEAREST", "READ_FRAMEBUFFER", "RENDERBUFFER", "RGBA8", "SAMPLES", "SCISSOR_TEST",
         "TEXTURE_2D", "TEXTURE_MAG_FILTER", "TEXTURE_MIN_FILTER", "TRIANGLES",
     ]) gl[key] = key;
     gl.TEXTURE0 = 0;
     const host = {
         sceneFrameGL: gl,
         samples: 4,
+        scale: 1,
         getRequestedMsaaSamples() { return this.samples; },
-        getSceneRenderSize: canvas => canvas,
+        getSceneRenderSize(canvas) {
+            return {width: canvas.width * this.scale, height: canvas.height * this.scale};
+        },
         sceneFrameHold: new SceneFrameHold(),
     };
     const canvas = { width: 800, height: 600 };
@@ -89,5 +92,17 @@ test("WebGL resolves the scene once, reuses its texture while held, and invalida
     assert.equal(beginSceneFrame(host, gl, canvas, "scene", false, 40), false);
     assert.ok(calls.some(call => call[0] === "deleteFramebuffer" && call[1] === resizedTarget));
     assert.equal(host.textureFramebuffer.heldFrameValid, false);
+
+    calls.length = 0;
+    host.samples = 4;
+    host.scale = 0.5;
+    assert.equal(beginSceneFrame(host, gl, canvas, "scene", true, 50), false);
+    finishSceneFrame(host, gl, "scene", true, () => calls.push(["overlay"]));
+    const resolves = calls.filter(call => call[0] === "blitFramebuffer");
+    assert.deepEqual(resolves, [
+        ["blitFramebuffer", 0, 0, 450, 300, 0, 0, 450, 300, gl.COLOR_BUFFER_BIT, gl.NEAREST],
+        ["blitFramebuffer", 0, 0, 450, 300, 0, 0, 900, 600, gl.COLOR_BUFFER_BIT, gl.LINEAR],
+    ]);
+    assert.deepEqual(calls[calls.findIndex(call => call[0] === "overlay") - 1], ["viewport", 0, 0, 900, 600]);
     disposeFramebuffers(gl, host.textureFramebuffer);
 });

@@ -86,7 +86,7 @@ export class SceneRaycaster {
         const frame = mouseFrame(ray, focalPx);
         const candidates = [];
         // Resolve forms, placement and animation frames synchronously at the click.
-        // Cache 2777 model and pose reads complete asynchronously after this snapshot.
+        // Cache 2796 model and pose reads complete asynchronously after this snapshot.
         const resolvedLocTypes = new Map();
         const hits = [];
         const actorStacks = new Map();

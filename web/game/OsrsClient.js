@@ -12,6 +12,7 @@ import { VARBIT_COMBATLEVEL_TRANSMIT, VARBIT_ROOF_REMOVAL, VARBIT_ROOF_REMOVAL_O
 import { GameState } from "./login/GameState.js";
 import { createRenderer } from "./GameRenderers.js";
 import { VarcPersistence } from "./vars/VarcPersistence.js";
+import { toggleDisplayFps } from "./performance/DisplayFps.js";
 import { getPerformancePolicy } from "./performance/PerformancePolicy.js";
 import { RenderDataWorkerPool } from "./worker/RenderDataWorkerPool.js";
 import { GameStateMachine } from "./state/GameStateMachine.js";
@@ -115,6 +116,7 @@ export class OsrsClient {
     }
 
     expandedMapLoading = 0;
+    targetFps = 240;
     renderDistance = DEFAULT_RENDER_DISTANCE;
     lodDistance = DEFAULT_RENDER_DISTANCE - 2;
     constructor(npcEcs = new NpcEcs(), {
@@ -403,6 +405,10 @@ export class OsrsClient {
             (...args) => this.runWidgetListener(...args));
     }
 
+    toggleDisplayFps() {
+        if (this.runeLite) toggleDisplayFps(this.runeLite.configManager);
+    }
+
     initCs2(factory, spriteCache) {
         const widgetManager = this.widgetManager;
         const fonts = new Map();
@@ -424,6 +430,7 @@ export class OsrsClient {
             getInventory: id => this.widgetInventories.get(id),
             getInventorySize: id => this.widgetInventorySizes.get(id),
             getStat: id => this.widgetStats.get(id),
+            toggleDisplayFps: () => this.toggleDisplayFps(),
             sendChat: (...args) => this.sendChat?.(...args),
             closeModal: () => this.closeModal?.(),
             requestLogout: () => this.requestLogout?.(),

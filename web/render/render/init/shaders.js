@@ -182,6 +182,7 @@ uniform highp sampler2DArray textures;
 uniform highp sampler2DArray foliageTextures;
 uniform float foliageLayer;
 uniform int actorAlphaPass;
+uniform float u_colorBanding;
 out vec4 pixel;
 ${HSL_TO_RGB}
 
@@ -189,21 +190,22 @@ void main() {
     vec2 uvDx = dFdx(uv), uvDy = dFdy(uv);
     if (opacity <= 0.0 || (actorAlphaPass == 1 && opacity < 1.0) ||
         (actorAlphaPass == 2 && opacity >= 1.0)) discard;
+    float banding = max(u_colorBanding, 1.0);
     if (layer < 0.0) {
         if (actorAlphaPass == 3 && opacity < 0.01) discard;
         vec3 rgb = shade;
         if (hslScreen.x >= 0.0) {
             if (!smoothTerrain) rgb = pow(hslToRgb(int(hslScreen.x / hslScreen.y + 0.02)), vec3(0.8));
-            rgb = round(rgb * 255.0) / 255.0;
         }
-        pixel = vec4(rgb, opacity);
+        pixel = vec4(round(rgb * banding) / banding, opacity);
     } else {
         // Keep the original UV gradients on both sides of material boundaries.
         vec4 texel = layer == foliageLayer
             ? textureGrad(foliageTextures, vec3(uv, layer), uvDx, uvDy)
             : textureGrad(textures, vec3(uv, layer), uvDx, uvDy);
         if (texel.a < (actorAlphaPass == 3 ? alphaCutOff : 0.5)) discard;
-        pixel = vec4(texel.rgb * shade / texel.a, actorAlphaPass == 3 ? texel.a * opacity : opacity);
+        vec3 paletteColor = round(shade * banding) / banding;
+        pixel = vec4(texel.rgb * paletteColor / texel.a, actorAlphaPass == 3 ? texel.a * opacity : opacity);
     }
 }`;
 

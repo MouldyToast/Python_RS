@@ -1,4 +1,5 @@
 // Widget overlay lifecycle adapted from TSPS. See web/LICENSE-cache-model-reader.
+import { getPerformancePolicy } from "../../game/performance/PerformancePolicy.js";
 import { MinimapRenderer } from "../../widgets/gl/MinimapRenderer.js";
 import { renderWidgetTreeGL } from "../../widgets/gl/widgetsGl/renderWidgetTree.js";
 import { CHATBOX_GROUP_ID, CHATBOX_INPUT_UID, CHATBOX_PANE, PM_CHAT_PANE } from "../../widgets/gl/chatbox.js";
@@ -37,23 +38,56 @@ export class WidgetsOverlay {
             this.menu = undefined;
             this.minimap.reset();
             cancelAnimationFrame(this.frame);
+            clearTimeout(this.drawTimer);
             this.frame = undefined;
             this.hitRects = [];
         }
     }
 
     requestRender = () => {
+        clearTimeout(this.drawTimer);
         if (!this.canvas.hidden && this.frame === undefined) this.frame = requestAnimationFrame(this.draw);
     };
+
+    invalidateSize = () => {
+        this.sizeCache = undefined;
+        this.lastDrawAt = undefined;
+        this.requestRender();
+    };
+
+    getOverlayRenderSize(now, cacheMs) {
+        const host = this.client.worldRenderer?.canvas;
+        const scale = window.devicePixelRatio || 1;
+        const cached = this.sizeCache;
+        if (cacheMs > 0 && cached?.hostWidth === host?.width && cached?.hostHeight === host?.height &&
+            cached?.scale === scale && now - cached.at < cacheMs) return cached;
+        const size = { width: this.canvas.clientWidth, height: this.canvas.clientHeight, scale,
+            hostWidth: host?.width, hostHeight: host?.height, at: now };
+        if (cacheMs > 0) this.sizeCache = size;
+        return size;
+    }
 
     draw = () => {
         this.frame = undefined;
         const manager = this.client.widgetManager;
         const root = manager?.root;
         if (!root || this.canvas.hidden) return;
-        const width = this.canvas.clientWidth, height = this.canvas.clientHeight;
+        const now = performance.now();
+        const { hudMaxHz, hudSizeCacheMs } = getPerformancePolicy();
+        const pointer = this.client.widgetPointer;
+        const mouse = pointer ? ((pointer.x | 0) << 16) | (pointer.y | 0) : undefined;
+        const urgent = this.presentedRoot !== root || manager.layoutDirty || this.menu || this.drag ||
+            mouse !== this.lastDrawMouse;
+        const remaining = hudMaxHz > 0 ? 1000 / hudMaxHz - (now - (this.lastDrawAt ?? -Infinity)) : 0;
+        if (!urgent && remaining > 0) {
+            // Input uses WidgetInputController's persistent hit regions while drawing waits.
+            this.drawTimer = setTimeout(this.requestRender, remaining);
+            return;
+        }
+        const {width, height, scale} = this.getOverlayRenderSize(now, hudSizeCacheMs);
         if (!width || !height) return;
-        const scale = window.devicePixelRatio || 1;
+        this.lastDrawAt = now;
+        this.lastDrawMouse = mouse;
         const bufferWidth = Math.round(width * scale), bufferHeight = Math.round(height * scale);
         if (this.renderCanvas.width !== bufferWidth) this.renderCanvas.width = bufferWidth;
         if (this.renderCanvas.height !== bufferHeight) this.renderCanvas.height = bufferHeight;

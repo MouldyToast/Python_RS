@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { setImmediate } from "node:timers/promises";
 import { test } from "node:test";
+import { getRenderPlayersForMap, shouldUseUnanimatedIdlePlayer } from "../web/render/player/PlayerRenderer.js";
 import { MapManager } from "../web/game/MapManager.js";
 import { SceneRaycaster } from "../web/game/scene/SceneRaycaster.js";
 import { resolveEffectiveRenderDistanceTiles } from "../web/render/render/draw2.js";
@@ -74,6 +75,19 @@ test("RuneLite registers Performance and applies live config through the plugin 
     runeLite.load();
     assert.equal(getPerformancePolicy().workerCount, 1);
     assert.equal(MapManager.lowEnd, true);
+    assert.equal(shouldUseUnanimatedIdlePlayer(26, true, false, false, 808, 808), true);
+    assert.equal(shouldUseUnanimatedIdlePlayer(25, true, false, false, 808, 808), false);
+    assert.equal(shouldUseUnanimatedIdlePlayer(26, false, false, false, 808, 808), false);
+    assert.equal(shouldUseUnanimatedIdlePlayer(26, true, true, false, 808, 808), false);
+    assert.equal(shouldUseUnanimatedIdlePlayer(26, true, false, true, 808, 808), false);
+    const local = { id: 0, combatTargetPlayerIndex: 39 };
+    const crowd = Array.from({length: 39}, (_, index) => ({id: index + 1}));
+    const position = {x: 3200, z: 3200};
+    const positions = new Map([[local, position], ...crowd.map(player => [player, {x: 3200 + player.id, z: 3200}])]);
+    const selected = getRenderPlayersForMap([local, ...crowd], local, position, positions, 32);
+    assert.equal(selected.length, 32);
+    assert.deepEqual(selected.slice(0, 4).map(player => player.id), [0, 39, 1, 2]);
+    assert.equal(selected.some(player => player.id === 38), false);
     const host = { osrsClient: { renderDistance: 25, lodDistance: 23 } };
     const raycaster = new SceneRaycaster(undefined, host.osrsClient);
     const distances = () => {

@@ -24,7 +24,7 @@ export function beginSceneFrame(host, gl, canvas, sceneProgram, squareReady, now
     }
     const {width, height} = host.getSceneRenderSize(canvas);
     const frame = host.textureFramebuffer = initTextureFramebuffer(
-        gl, host.textureFramebuffer, width, height, host.getRequestedMsaaSamples(),
+        gl, host.textureFramebuffer, width, height, host.getRequestedMsaaSamples(), canvas.width, canvas.height,
     );
     if (host.sceneFrameHold.update(frame.heldFrameValid, squareReady, now)) {
         presentSceneFramebuffer(gl, frame);
@@ -33,7 +33,7 @@ export function beginSceneFrame(host, gl, canvas, sceneProgram, squareReady, now
     }
     if (frame.ready) {
         frame.heldFrameValid = false;
-        gl.bindFramebuffer(gl.FRAMEBUFFER, frame.sceneFramebuffer ?? frame.textureFramebuffer);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, frame.sceneFramebuffer ?? frame.sceneResolveFramebuffer ?? frame.textureFramebuffer);
         gl.viewport(0, 0, frame.width, frame.height);
     } else {
         gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
@@ -42,10 +42,16 @@ export function beginSceneFrame(host, gl, canvas, sceneProgram, squareReady, now
     return false;
 }
 
-export function finishSceneFrame(host, gl, sceneProgram, squareReady) {
+export function finishSceneFrame(host, gl, sceneProgram, squareReady, drawOverlays) {
     const frame = host.textureFramebuffer;
-    if (!frame.ready) return;
+    if (!frame.ready) {
+        drawOverlays?.();
+        return;
+    }
     resolveSceneFramebuffer(gl, frame);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, frame.textureFramebuffer);
+    gl.viewport(0, 0, frame.outputWidth, frame.outputHeight);
+    drawOverlays?.();
     frame.heldFrameValid = squareReady;
     presentSceneFramebuffer(gl, frame);
     gl.useProgram(sceneProgram);
@@ -88,6 +94,7 @@ export function prepareWorldFrame(host, gl, position) {
     host.playerPosUni[0] = position.x + 0.5;
     host.playerPosUni[1] = position.z + 0.5;
     const renderDistance = host.getFrameRenderDistanceTiles();
+    if (host.colorBandingUniform) gl.uniform1f(host.colorBandingUniform, host.colorBanding ?? 255);
     gl.clearColor(0, 0, 0, 1);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     const lodDistance = resolveEffectiveLodThresholdTiles(host, renderDistance);

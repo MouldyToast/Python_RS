@@ -1,3 +1,5 @@
+import { getPerformancePolicy } from "../../game/performance/PerformancePolicy.js";
+import { actorPosition } from "../../scene_actor.js";
 import { createNpcActionRenderer } from "../render/anim/npc.js";
 import { getCacheKey } from "../../rs/config/player/PlayerAppearance.js";
 import { withActionSeqHandItems } from "../../rs/config/player/Equipment.js";
@@ -13,6 +15,22 @@ const DEFAULT_APPEARANCE = "default";
 const BASE_CACHE_SIZE = 24;
 const MATRIX_CACHE_SIZE = 512;
 const POSE_CACHE_BYTES = 16 * 1024 * 1024;
+
+export function shouldUseUnanimatedIdlePlayer(activePlayerCount, lowPriority, moving, actionActive, movementSeqId, idleSeqId) {
+    return activePlayerCount > getPerformancePolicy().unanimatedPlayerCount &&
+        lowPriority && !moving && !actionActive && movementSeqId === idleSeqId;
+}
+
+export function getRenderPlayersForMap(players, controlledPlayer, playerPosition, positions, maxPlayers) {
+    if (players.length <= maxPlayers) return players;
+    const target = controlledPlayer.combatTargetPlayerIndex;
+    const distance = player => {
+        if (player === controlledPlayer || player.id === target) return -1;
+        const {x, z} = positions.get(player);
+        return (x - playerPosition.x) ** 2 + (z - playerPosition.z) ** 2;
+    };
+    return players.sort((a, b) => distance(a) - distance(b)).slice(0, maxPlayers);
+}
 
 export function createPlayerRenderer({
     worker, signal, seqTypeLoader: archiveSeqTypeLoader, cacheAnimationLoaders, textureSize, defaultPlayer, createBuffer, uploadActor, releaseBuffer,
@@ -249,7 +267,28 @@ export function createPlayerRenderer({
         resolveRenderableAppearance,
         npcActions,
         seqTypeLoader,
-        preparePoses(players, now) {
+        selectRenderPlayers(players, controlledPlayer, now) {
+            const maxPlayers = getPerformancePolicy().maxPlayersPerMap;
+            if (!Number.isFinite(maxPlayers)) return players;
+            const positions = new Map();
+            const byMap = new Map();
+            for (const player of [controlledPlayer, ...players]) {
+                const position = actorPosition(player, now);
+                positions.set(player, position);
+                const key = `${player.worldViewId ?? -1}:${(position.x + 0.5) >> 6},${(position.z + 0.5) >> 6}`;
+                const group = byMap.get(key);
+                if (group) group.push(player);
+                else byMap.set(key, [player]);
+            }
+            const selected = new Set();
+            for (const group of byMap.values()) {
+                for (const player of getRenderPlayersForMap(group, controlledPlayer, positions.get(controlledPlayer), positions, maxPlayers)) {
+                    selected.add(player);
+                }
+            }
+            return players.filter(player => selected.has(player));
+        },
+        preparePoses(players, now, activePlayerCount = players.length, controlledPlayer) {
             const result = new Map();
             const groups = new Map();
             for (const player of players) {
@@ -260,7 +299,12 @@ export function createPlayerRenderer({
                 sampledAppearance.set(player.id, { name: player.name, wornKey: getCacheKey(player), key });
                 const base = resolveRenderableAppearance(player, key);
                 const sample = animationController.sample(player, now, action);
-                const group = drawGroup(base, sample);
+                const lowPriority = controlledPlayer !== undefined && player !== controlledPlayer &&
+                    player.id !== controlledPlayer.combatTargetPlayerIndex && (player.worldViewId ?? -1) < 0;
+                const moving = now < player.ends || now < player.turnEnds;
+                const unanimated = shouldUseUnanimatedIdlePlayer(activePlayerCount, lowPriority, moving, !!action,
+                    sample?.seqId, player.anim?.[0] ?? 808);
+                const group = drawGroup(base, unanimated ? undefined : sample);
                 if (!group) {
                     if (base) result.set(player, base);
                     continue;

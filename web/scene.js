@@ -147,6 +147,8 @@ export function sceneUploadQueue(requestFrame = requestAnimationFrame, cancelFra
 
 function drawScene(renderer, center, assets, position, readSquare, signal, worker, sceneryVars, npcEcs, clientState, disposeScene, hasTerrain) {
     const { canvas } = renderer;
+    const frameScheduler = renderer.createFrameScheduler(animate);
+    const scheduleDraw = frameScheduler.schedule;
     const baseX = (position.x >> 6) * 64, baseZ = (position.z >> 6) * 64;
     const level = position.level;
     const heightAt = (x, z, fallback, mapLevel) => squareHeight(drawnSources(), mapLevel, x, z, fallback);
@@ -498,14 +500,13 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         }
     }
 
-    let frame;
-    let idleTimer;
     uploadActor(avatarBuffer, avatar);
     const cameraUniform = gl.getUniformLocation(program, "viewProjection");
     const actorKindUniform = gl.getUniformLocation(program, "actorKind");
     const actorPlaneUniform = gl.getUniformLocation(program, "actorPlane");
     const mapOriginUniform = gl.getUniformLocation(program, "mapOrigin");
     const cameraEyeUniform = gl.getUniformLocation(program, "cameraEye");
+    renderer.colorBandingUniform = gl.getUniformLocation(program, "u_colorBanding");
     const footprintHalfUniform = gl.getUniformLocation(program, "actorFootprintHalf");
     const elevationUniform = gl.getUniformLocation(program, "actorElevation");
     gl.uniform1i(gl.getUniformLocation(program, "u_heightMap"), 2);
@@ -1103,8 +1104,10 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             .map(key => drawnSources().get(key));
         const selection = ensureActorTileSelectionForFrame(local, nearbyPlayers, npcs,
             visibleMaps.flatMap(getSquareNpcBundles), now);
-        const visiblePlayers = nearbyPlayers.filter(player => shouldRenderPlayerIndex(selection, player));
-        const playerModels = playerRenderer.preparePoses([local, ...visiblePlayers], now);
+        const visiblePlayers = playerRenderer.selectRenderPlayers(
+            nearbyPlayers.filter(player => shouldRenderPlayerIndex(selection, player)), local, now,
+        );
+        const playerModels = playerRenderer.preparePoses([local, ...visiblePlayers], now, players.size + 1, local);
         const npcTexts = [], overheadPrayers = [];
         const projectActorOverlay = (offset, height) => projectOverlay(view.matrix,
             offset[0], offset[1] + height, offset[2], canvas.width, canvas.height);
@@ -1180,8 +1183,9 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         }
         renderer.overheadTextOverlay?.draw(combatOverlay, npcTexts);
         renderer.overheadPrayerOverlay?.draw(combatOverlay, overheadPrayers);
-        combatOverlay.flush(program, canvas.width, canvas.height);
-        finishSceneFrame(renderer, gl, program, squareReady);
+        finishSceneFrame(renderer, gl, program, squareReady, () => {
+            combatOverlay.flush(program, canvas.width, canvas.height);
+        });
         if (renderer.worldImageMasked) maskWorldImage(gl);
         return { animatedTextureVisible, interpolatingNpc, nextSceneryFrame };
     }
@@ -1194,19 +1198,12 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
 
     const frameHost = {renderer, draw, clearMaps, uploadHost, spotAnimCache, groundItems, playerRenderer};
     function animate(now) {
-        frame = undefined;
         const { animatedTextureVisible, interpolatingNpc, nextSceneryFrame } = renderer.render(frameHost, now);
         if (interpolatingNpc || animatedTextureVisible || projectileManager.projectiles.size || gfxManager.npcs.size || gfxManager.players.size || now <= local.ends ||
             [...players.values(), ...npcs.values()].some(actor => now <= actor.ends || now < actor.turnEnds)) {
-            scheduleDraw();
-            return;
+            return now;
         }
-        const next = Math.min(nextSceneryFrame, now + 20);
-        if (Number.isFinite(next)) idleTimer = setTimeout(scheduleDraw, Math.max(0, next - performance.now()));
-    }
-    function scheduleDraw() {
-        clearTimeout(idleTimer);
-        if (frame === undefined) frame = requestAnimationFrame(animate);
+        return Math.min(nextSceneryFrame, now + 20);
     }
 
     function npcCandidates() {
@@ -1431,8 +1428,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             cancelPendingMapUploads(uploadHost);
             uploads.dispose();
             controls.dispose();
-            clearTimeout(idleTimer);
-            if (frame !== undefined) cancelAnimationFrame(frame);
+            frameScheduler.dispose();
             renderer.canvasResizeListeners.delete(scheduleDraw);
             if (renderer.mapManager === mapManager) {
                 renderer.minimapView = undefined;

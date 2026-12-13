@@ -65,3 +65,14 @@
 .game-canvas-stage :is(.widget-overlay, .widget-overlay-render)[hidden] {
     display: none;
 }
+
+.fps-counter {
+    position: absolute;
+    top: 10px;
+    right: 10px;
+    z-index: 10;
+    pointer-events: none;
+    color: #fff;
+    font-family: "OSRS Plain", sans-serif;
+    text-shadow: 1px 1px #000;
+}

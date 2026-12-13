@@ -20,23 +20,29 @@ function createRenderbuffer(gl, target, format, width, height, samples) {
 function deleteTargets(gl, frame) {
     gl.deleteFramebuffer(frame.textureFramebuffer);
     gl.deleteFramebuffer(frame.sceneFramebuffer);
+    gl.deleteFramebuffer(frame.sceneResolveFramebuffer);
     gl.deleteTexture(frame.colorTexture);
     gl.deleteRenderbuffer(frame.colorTarget);
+    gl.deleteRenderbuffer(frame.sceneResolveColorTarget);
     gl.deleteRenderbuffer(frame.depthTarget);
 }
 
-export function initTextureFramebuffer(gl, previous, width, height, requestedSamples) {
+export function initTextureFramebuffer(gl, previous, width, height, requestedSamples, outputWidth = width, outputHeight = height) {
     const samples = previous?.requestedSamples === requestedSamples
         ? previous.samples
         : getSupportedMsaaSamples(gl, requestedSamples);
-    if (previous?.width === width && previous.height === height && previous.samples === samples) {
+    if (previous?.width === width && previous.height === height && previous.samples === samples &&
+        previous.outputWidth === outputWidth && previous.outputHeight === outputHeight) {
         previous.requestedSamples = requestedSamples;
         return previous;
     }
     if (previous?.ready) deleteTargets(gl, previous);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     const program = previous?.program ?? makeFrameProgram(gl);
-    const frame = { width, height, program, samples, requestedSamples, heldFrameValid: false };
+    const frame = { width, height, outputWidth, outputHeight, program, samples, requestedSamples, heldFrameValid: false };
+    const scaled = width !== outputWidth || height !== outputHeight;
+    frame.sceneResolveFramebuffer = scaled ? gl.createFramebuffer() : null;
+    frame.sceneResolveColorTarget = scaled ? gl.createRenderbuffer() : null;
     frame.sceneFramebuffer = samples ? gl.createFramebuffer() : null;
     frame.textureFramebuffer = gl.createFramebuffer();
     frame.colorTexture = gl.createTexture();
@@ -45,13 +51,19 @@ export function initTextureFramebuffer(gl, previous, width, height, requestedSam
 
     gl.activeTexture(gl.TEXTURE0 + FRAME_TEXTURE_UNIT);
     gl.bindTexture(gl.TEXTURE_2D, frame.colorTexture);
-    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, width, height);
+    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, outputWidth, outputHeight);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindFramebuffer(gl.FRAMEBUFFER, frame.textureFramebuffer);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, frame.colorTexture, 0);
-    const colorReady = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+    let colorReady = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+    if (scaled) {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, frame.sceneResolveFramebuffer);
+        createRenderbuffer(gl, frame.sceneResolveColorTarget, gl.RGBA8, width, height, 0);
+        gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, frame.sceneResolveColorTarget);
+        colorReady &&= gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+    }
     if (samples) {
         gl.bindFramebuffer(gl.FRAMEBUFFER, frame.sceneFramebuffer);
         createRenderbuffer(gl, frame.colorTarget, gl.RGBA8, width, height, samples);
@@ -64,7 +76,7 @@ export function initTextureFramebuffer(gl, previous, width, height, requestedSam
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     if (!frame.ready) {
         deleteTargets(gl, frame);
-        return { width, height, program, samples, requestedSamples, ready: false, heldFrameValid: false };
+        return { width, height, outputWidth, outputHeight, program, samples, requestedSamples, ready: false, heldFrameValid: false };
     }
 
     gl.useProgram(program);
@@ -73,11 +85,17 @@ export function initTextureFramebuffer(gl, previous, width, height, requestedSam
 }
 
 export function resolveSceneFramebuffer(gl, frame) {
-    if (!frame.sceneFramebuffer) return;
-    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, frame.sceneFramebuffer);
-    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, frame.textureFramebuffer);
-    gl.blitFramebuffer(0, 0, frame.width, frame.height, 0, 0, frame.width, frame.height,
-        gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    const {sceneFramebuffer, sceneResolveFramebuffer, textureFramebuffer, width, height, outputWidth, outputHeight} = frame;
+    if (sceneFramebuffer) {
+        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, sceneFramebuffer);
+        gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, sceneResolveFramebuffer ?? textureFramebuffer);
+        gl.blitFramebuffer(0, 0, width, height, 0, 0, width, height, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    }
+    if (sceneResolveFramebuffer) {
+        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, sceneResolveFramebuffer);
+        gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, textureFramebuffer);
+        gl.blitFramebuffer(0, 0, width, height, 0, 0, outputWidth, outputHeight, gl.COLOR_BUFFER_BIT, gl.LINEAR);
+    }
 }
 
 export function presentSceneFramebuffer(gl, frame) {

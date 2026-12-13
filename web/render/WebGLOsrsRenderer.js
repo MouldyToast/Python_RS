@@ -6,7 +6,7 @@ import { onLocAnim, onLocAnimationReady, onLocDel } from "./render/locs2.js";
 import { SceneRaycaster } from "../game/scene/SceneRaycaster.js";
 import { checkInteractions } from "./render/interact/check.js";
 import { computeTileAt, screenToRay } from "./render/interact/menu2.js";
-import { Renderer } from "../game/render/Renderer.js";
+import { GameRenderer } from "../game/GameRenderer.js";
 import { getCanvasResolutionScale, getSceneRenderSize } from "./render/quality.js";
 import { getRequestedMsaaSamples } from "./render/settings.js";
 import { getPerformancePolicy } from "../game/performance/PerformancePolicy.js";
@@ -18,7 +18,7 @@ import { render } from "./render/frame/render.js";
 import { SceneFrameHold } from "./SceneFrameHold.js";
 import { disposeFramebuffers } from "./render/init/framebuffers.js";
 
-export class WebGLOsrsRenderer extends Renderer {
+export class WebGLOsrsRenderer extends GameRenderer {
     playerPosUni = new Float32Array(2);
     addedLocs = new Map();
     locOverrides = new Map();
@@ -32,8 +32,7 @@ export class WebGLOsrsRenderer extends Renderer {
     roofCutawayGeometry;
 
     constructor(osrsClient) {
-        super();
-        this.osrsClient = osrsClient;
+        super(osrsClient);
         this.roofCutawayGeometry = osrsClient.clientPlugins.roofCutawayEnabled();
     }
 
@@ -84,6 +83,7 @@ export class WebGLOsrsRenderer extends Renderer {
     applyPerformancePolicy(policy) {
         this.msaaEnabled = policy.sceneMsaaSamples > 0;
         this.performanceMsaaSamples = policy.sceneMsaaSamples;
+        this.colorBanding = policy.colorBanding;
         this.scheduleInteractionFrame?.();
     }
 

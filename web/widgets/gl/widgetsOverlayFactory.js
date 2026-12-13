@@ -26,6 +26,6 @@ export function createWidgetsOverlay(host, client, manifest) {
     const models = new Model2DRenderer(modelLoader, renderer, redraw);
     const overlay = new WidgetsOverlay(canvas, renderCanvas, renderer, textures, models, client);
     host.append(renderCanvas, canvas);
-    new ResizeObserver(redraw).observe(canvas);
+    new ResizeObserver(overlay.invalidateSize).observe(canvas);
     return overlay;
 }
