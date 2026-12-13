@@ -188,6 +188,17 @@ sleeve occlusion. Removing the raft's right-foot override drew the boot
 over part of the oar base. A matched RuneLite gameplay screenshot remains
 open for installation-specific differences in GPU plugins or appearance.
 
+Idle helms use the authored keyframe cadence. Cache 2796 sequence 13334
+for the raft has six 200 ms frames. Skiff and sloop idle sequences 13345
+and 13356 each have four 600 ms frames. The prior raft renderer still
+completed a loop in 1.2 seconds, but it baked 24 poses and could move a
+helm vertex about 6.5 units in a 40 ms interval. Excluding these three
+idle sequences from scenery smoothing restores the six or four authored
+poses at their original intervals. Grab, hold and trim sequences use
+their existing playback paths.
+[TSPS scenery smoothing default](https://github.com/RSPSApp/tsps/blob/49caf79dbab6364a68dd43a9692d326074983aed/client/game/plugins/animationsmoothing/AnimationSmoothingPlugin.ts#L14) ·
+[TSPS cache frame stepping](https://github.com/RSPSApp/tsps/blob/49caf79dbab6364a68dd43a9692d326074983aed/client/render/loc/LocAnimated.ts#L157)
+
 SceneRaycaster and terrain picking undo the deck's rendered model-view
 transform. The picked loc keeps its native deck tile, plane and world
 entity ID. Menus use the deck's own loc option mask. The native
