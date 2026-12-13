@@ -247,12 +247,14 @@ export async function checkInteractions(host) {
 
     const entries = buildWorldMenuEntries(client, hits, tile, !!tile, seaPoint);
     if (click.picked || (client.settings?.leftClickOpensMenu && entries.length > 2)) {
-        host.openWorldMenu(worldEntriesToSimple(entries, client.localPlayerCombatLevel).map(entry => ({
+        const rows = worldEntriesToSimple(entries, client.localPlayerCombatLevel).map(entry => ({
             ...entry,
             onClick: event => {
                 if (isCurrent()) menuAction(entry, click, event.ctrlKey);
             },
-        })), click);
+        }));
+        const context = {surface: "world", shiftKey: click.shiftKey, ctrlKey: click.ctrlKey};
+        host.openWorldMenu(client.clientPlugins?.transformMenuEntries(rows, context) ?? rows, click);
         return;
     }
     const entry = chooseDefaultMenuEntry(entries, {

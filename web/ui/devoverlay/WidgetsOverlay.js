@@ -14,6 +14,30 @@ import { WORLD_MAP_GROUP_ID, WORLD_MAP_TARGET_UID } from "../../game/worldMap/Wo
 
 const MAP_CONTAINER = (161 << 16) | 95;
 const SIDE_PANELS = (161 << 16) | 75;
+const WIDGET_OVERLAY_ANCHORS = new Set([(548 << 16) | 80, (161 << 16) | 73, (164 << 16) | 70]);
+
+export function planWidgetOverlayRedraw(overlays, previous, signatures, rects, clamp) {
+    const setChanged = overlays.length !== previous.length || overlays.some((overlay, i) => overlay !== previous[i]);
+    const dirtyRects = [];
+    let needsFullRedraw = false;
+    for (const overlay of overlays) {
+        const signature = overlay.signature();
+        if (signature === signatures.get(overlay)) continue;
+        signatures.set(overlay, signature);
+        if (needsFullRedraw) continue;
+        const coverage = overlay.coverage?.();
+        if (!coverage) {
+            needsFullRedraw = true;
+            continue;
+        }
+        dirtyRects.push(...(rects.get(overlay) ?? []));
+        for (const rect of coverage) {
+            const clipped = clamp(rect);
+            if (clipped) dirtyRects.push(clipped);
+        }
+    }
+    return {setChanged, needsFullRedraw, dirtyRects};
+}
 
 export class WidgetsOverlay {
     constructor(canvas, renderCanvas, renderer, textures, models, client) {
@@ -25,6 +49,9 @@ export class WidgetsOverlay {
         this.client = client;
         this.minimap = new MinimapRenderer(renderer, textures, () => this.requestMinimapRender(true));
         this.hitRects = [];
+        this.lastWidgetOverlays = [];
+        this.lastOverlaySignatures = new WeakMap();
+        this.lastOverlayRects = new WeakMap();
     }
 
     setVisible(visible, focus = false) {
@@ -87,22 +114,49 @@ export class WidgetsOverlay {
         }
     }
 
+    drawWidgetOverlays(overlays, phase, options, damage = options.clip) {
+        for (const overlay of overlays ?? []) {
+            const layer = overlay.drawBelowWidgets ? "below" : overlay.drawBeforeMenu ? "menu" :
+                overlay.drawAtAnchor ? "anchor" : "above";
+            if (layer !== phase) continue;
+            this.renderer.clip(damage);
+            const rects = overlay.draw({renderer: this.renderer, textures: this.textures, clip: damage});
+            this.lastOverlayRects.set(overlay, rects.map(options.clampOverlayRect).filter(Boolean));
+        }
+    }
+
+    widgetOverlayAnchor(options, damage = options.clip) {
+        let drawn = false;
+        return () => {
+            if (drawn) return;
+            drawn = true;
+            this.drawWidgetOverlays(options.overlays, "anchor", options, damage);
+        };
+    }
+
     redrawDirtyRects(manager, options, width, height) {
-        const dirtyRects = this.hitRects.filter(hit => manager.preciseDirtyWidgets.has(hit.widget));
+        const dirtyRects = [...this.hitRects.filter(hit => manager.preciseDirtyWidgets.has(hit.widget)),
+            ...(options.overlayDamage ?? [])];
         for (const {x0, y0, x1, y1} of dirtyRects) {
             const damage = {x0, y0, x1, y1};
             this.renderer.begin(width, height, damage);
+            this.drawWidgetOverlays(options.overlays, "below", options, damage);
+            const widgetOverlayAnchorDrawn = this.widgetOverlayAnchor(options, damage);
             for (const uid of [SIDE_MENU_UID, MAP_CONTAINER, CHATBOX_PANE, PM_CHAT_PANE, WORLD_MAP_TARGET_UID,
                 this.client.widgetPointer ? MOUSEOVER_COMPONENT : undefined]) {
                 if (uid === undefined) continue;
                 const widget = manager.getWidgetByUid(uid);
                 if (!widget || manager.isEffectivelyHidden(uid)) continue;
-                renderWidgetTreeGL(this.renderer, widget, {...options, damage, origin: manager.getWidgetOffset(widget)});
+                renderWidgetTreeGL(this.renderer, widget, {...options, damage, widgetOverlayAnchorDrawn,
+                    origin: manager.getWidgetOffset(widget)});
             }
+            this.drawWidgetOverlays(options.overlays, "menu", options, damage);
             if (this.menu) {
                 this.renderer.clip(damage);
                 drawWidgetMenu(this.renderer, this.textures, this.menu);
             }
+            widgetOverlayAnchorDrawn();
+            this.drawWidgetOverlays(options.overlays, "above", options, damage);
         }
         manager.preciseDirtyWidgets.clear();
         return dirtyRects.length > 0;
@@ -152,12 +206,23 @@ export class WidgetsOverlay {
         if (this.renderCanvas.height !== bufferHeight) this.renderCanvas.height = bufferHeight;
         manager.ensureLayout();
         this.updateMinimap(manager, now);
-        if (!full && !manager.preciseDirtyWidgets.size) return;
+        const overlays = (this.client.clientPlugins?.widgetOverlays() ?? []).filter(overlay =>
+            manager.rootInterface !== WELCOME_SCREEN_GROUP_ID || !overlay.drawBelowWidgets);
+        const clampOverlayRect = ({x, y, w, h}) => {
+            const x0 = Math.max(0, Math.floor(x)), y0 = Math.max(0, Math.floor(y));
+            const x1 = Math.min(width, Math.ceil(x + w) + 1), y1 = Math.min(height, Math.ceil(y + h) + 1);
+            if (x1 > x0 && y1 > y0) return {x0, y0, x1, y1};
+        };
+        const plan = planWidgetOverlayRedraw(overlays, this.lastWidgetOverlays,
+            this.lastOverlaySignatures, this.lastOverlayRects, clampOverlayRect);
+        this.lastWidgetOverlays = overlays;
+        full ||= plan.setChanged || plan.needsFullRedraw;
+        if (!full && !manager.preciseDirtyWidgets.size && !plan.dirtyRects.length) return;
         full ||= Boolean(this.drag);
         const hitRects = [];
         const options = {manager, textures: this.textures, models: this.models, hitRects,
-            worldMap: this.client.worldMap,
-            minimapRenderer: this.minimap, client: this.client, now,
+            worldMap: this.client.worldMap, overlays, clampOverlayRect, overlayDamage: plan.dirtyRects,
+            minimapRenderer: this.minimap, client: this.client, now, widgetOverlayAnchors: WIDGET_OVERLAY_ANCHORS,
             objTypeLoader: this.client.cs2Types?.objTypeLoader, selectedItem: this.client.clientState.selectedItem,
             clip: {x0: 0, y0: 0, x1: width, y1: height}};
         if (!full) {
@@ -170,6 +235,9 @@ export class WidgetsOverlay {
         this.presentedVersion = root.renderVersion;
         manager.preciseDirtyWidgets.clear();
         this.renderer.begin(width, height);
+        const widgetOverlayAnchorDrawn = this.widgetOverlayAnchor(options);
+        options.widgetOverlayAnchorDrawn = widgetOverlayAnchorDrawn;
+        this.drawWidgetOverlays(overlays, "below", options);
         this.minimap.clickGeometry = this.client.minimapGeometry = undefined;
         if (manager.rootInterface === WELCOME_SCREEN_GROUP_ID) {
             this.menu = undefined;
@@ -211,6 +279,7 @@ export class WidgetsOverlay {
                 if (capturesSide || capturesMap || capturesChat || (widget.groupId === WORLD_MAP_GROUP_ID && (widget.noClickThrough || widget.onOp || widget.onClick))) paths.push(`M${x0} ${y0}h${x1 - x0}v${y1 - y0}h${x0 - x1}z`);
             }
             if (this.client.widgetPointer && !this.menu) draw(MOUSEOVER_COMPONENT, false);
+            this.drawWidgetOverlays(overlays, "menu", options);
             if (this.menu) {
                 const {widget, itemId, x, y, width, height} = this.menu;
                 if (widget && (manager.getWidgetByUid(widget.uid) !== widget || manager.isEffectivelyHidden(widget.uid) ||
@@ -228,6 +297,8 @@ export class WidgetsOverlay {
             // Restrict pointer capture to widget regions while the render canvas draws the full interface.
             this.canvas.style.clipPath = paths.length ? `path("${paths.join(" ")}")` : "inset(100%)";
         }
+        widgetOverlayAnchorDrawn();
+        this.drawWidgetOverlays(overlays, "above", options);
         this.hitRects = hitRects;
         this.canvas.dataset.root = String(manager.rootInterface);
         // Present the canvas after the full pass has replaced the previous root.

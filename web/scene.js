@@ -969,6 +969,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         refreshMapGrid = false;
         if (beginSceneFrame(renderer, gl, canvas, program, squareReady, now)) {
             renderer.interactionView = undefined;
+            renderer.osrsClient.sceneGeometry = undefined;
             renderer.osrsClient.runMouseFollowingTimers();
             if (renderer.worldImageMasked) maskWorldImage(gl);
             return { nextSceneryFrame: Infinity };
@@ -1008,6 +1009,12 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             for (const square of deck.meshes?.values() ?? []) deckSquares.push(square);
         }
         renderer.interactionView = {view, baseX, baseZ, rawPlane: level, deckSquares, worldViewId: localDeck?.view.id};
+        const overlayMatrix = view.matrix;
+        renderer.updateSceneGeometry(
+            (x, height, y) => projectOverlay(overlayMatrix, x - baseX - 32, height, y - baseZ - 32,
+                canvas.clientWidth, canvas.clientHeight),
+            (x, y, plane) => groundY(x - 0.5, y - 0.5, 0, plane),
+        );
         const nextSceneryFrame = updateAnimatedLocs(renderer, now, deckSquares);
         checkFrameInteractions(renderer);
         let animatedTextureVisible = false;
@@ -1478,6 +1485,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             renderer.canvasResizeListeners.delete(scheduleDraw);
             if (renderer.mapManager === mapManager) {
                 renderer.minimapView = undefined;
+                renderer.osrsClient.sceneGeometry = undefined;
                 renderer.refreshLocGeometry = undefined;
                 renderer.setMapManager(undefined);
             }

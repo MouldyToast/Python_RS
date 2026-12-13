@@ -138,8 +138,8 @@ export class InputManager {
             if (!isWorldAvailable() || socket?.readyState !== WebSocket.OPEN) return;
             this.clearInteraction();
             if (closeMenu() && !picked) return;
-            const {clientX, clientY, ctrlKey} = event;
-            this.interaction = {clientX, clientY, ctrlKey, client, socket, picked,
+            const {clientX, clientY, ctrlKey, shiftKey} = event;
+            this.interaction = {clientX, clientY, ctrlKey, shiftKey, client, socket, picked,
                 selectedItem: client.clientState.selectedItem, selectedSpell: client.clientState.selectedSpell};
             requestFrame();
         };

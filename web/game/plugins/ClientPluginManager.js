@@ -16,6 +16,20 @@ export class ClientPluginManager {
         return plugins;
     }
 
+    widgetOverlays() {
+        return [
+            ...this.#plugins.flatMap(plugin => plugin.widgetOverlay && plugin.isStarted() ? [plugin.widgetOverlay] : []),
+            ...this.#implementing("widgetOverlays").flatMap(plugin => plugin.widgetOverlays()),
+        ];
+    }
+
+    transformMenuEntries(entries, context) {
+        for (const plugin of this.#implementing("transformMenuEntries")) {
+            entries = plugin.transformMenuEntries(entries, context);
+        }
+        return entries;
+    }
+
     roofCutawayEnabled() {
         return this.#implementing("roofCutawayEnabled").some(plugin => plugin.roofCutawayEnabled());
     }

@@ -71,8 +71,10 @@ export class WidgetInputController {
             overlay.requestRender();
         };
         const openMenu = (widget, entries, x, y) => {
-            if (!entries.length) return;
-            const menu = openWidgetMenu(overlay.canvas, widget, widgetEntriesToSimple(entries), font(), x, y);
+            const rows = widgetEntriesToSimple(entries);
+            const transformed = client.clientPlugins?.transformMenuEntries(rows, {surface: "widget", widget}) ?? rows;
+            if (!transformed.length) return;
+            const menu = openWidgetMenu(overlay.canvas, widget, transformed, font(), x, y);
             setMenu({...menu, itemId: widget.itemId, selection: client.clientState.selectedItem});
         };
         const hoverMenu = (x, y) => {
@@ -110,7 +112,8 @@ export class WidgetInputController {
                     choice?.onClick?.(event);
                     return;
                 }
-                if (choice?.op !== undefined && menu.widget.itemId === menu.itemId &&
+                if (choice?.onClick) choice.onClick(event);
+                else if (choice?.op !== undefined && menu.widget.itemId === menu.itemId &&
                     menu.selection === client.clientState.selectedItem) {
                     handleAction(menu.widget, choice.op, choice.opSubIndex, choice.target ?? menu.target);
                 } else client.clearItemSelection();

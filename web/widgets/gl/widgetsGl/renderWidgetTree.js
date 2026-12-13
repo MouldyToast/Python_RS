@@ -297,6 +297,7 @@ export function renderWidgetTreeGL(renderer, root, options) {
         }
         switch (widget.type) {
             case 0: {
+                if (options.widgetOverlayAnchors?.has(widget.uid)) options.widgetOverlayAnchorDrawn?.();
                 const childX = x - (widget.scrollX ?? 0), childY = y - (widget.scrollY ?? 0);
                 for (const child of manager.getStaticChildrenByParentUid(widget.uid)) draw(child, childX, childY, clip);
                 for (const child of widget.children ?? []) if (child) draw(child, childX, childY, clip);

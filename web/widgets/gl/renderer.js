@@ -128,7 +128,32 @@ export class GLRenderer {
         this.setMask();
     }
 
-    drawTextureBatch(texture, vertices) {
+    drawPolygon(points, color) {
+        if (points.length < 3 || !(color[3] > 0)) return;
+        const vertices = [];
+        for (let i = 1; i + 1 < points.length; i++) {
+            for (const [x, y] of [points[0], points[i], points[i + 1]]) vertices.push(x, y, 0, 0);
+        }
+        this.drawTextureBatch(null, new Float32Array(vertices), color);
+    }
+
+    drawPolyline(points, width, color, closed = true) {
+        if (points.length < 2 || !(width > 0) || !(color[3] > 0)) return;
+        const count = closed ? points.length : points.length - 1;
+        const rgb = (Math.round(color[0] * 255) << 16) | (Math.round(color[1] * 255) << 8) |
+            Math.round(color[2] * 255);
+        for (let i = 0; i < count; i++) {
+            const [ax, ay] = points[i], [bx, by] = points[(i + 1) % points.length];
+            const length = Math.hypot(bx - ax, by - ay);
+            if (length > 0) {
+                const span = length + width;
+                this.drawQuad(null, (ax + bx - span) / 2, (ay + by - width) / 2,
+                    span, width, rgb, color[3], Math.atan2(by - ay, bx - ax));
+            }
+        }
+    }
+
+    drawTextureBatch(texture, vertices, color = [1, 1, 1, 1]) {
         const {gl, locations} = this;
         if (!this.batchVao) {
             this.batchVao = gl.createVertexArray();
@@ -145,10 +170,10 @@ export class GLRenderer {
         }
         gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.DYNAMIC_DRAW);
         gl.uniform1i(locations.batched, 1);
-        gl.uniform4f(locations.tint, 1, 1, 1, 1);
+        gl.uniform4f(locations.tint, ...color);
         gl.uniform2f(locations.flip, 0, 0);
-        gl.uniform1i(locations.textured, 1);
-        gl.bindTexture(gl.TEXTURE_2D, texture);
+        gl.uniform1i(locations.textured, Number(Boolean(texture)));
+        gl.bindTexture(gl.TEXTURE_2D, texture ?? this.white);
         gl.drawArrays(gl.TRIANGLES, 0, vertices.length / 4);
         gl.bindVertexArray(null);
         gl.uniform1i(locations.batched, 0);

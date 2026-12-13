@@ -148,6 +148,10 @@ export class WebGLOsrsRenderer extends GameRenderer {
         return getLocUpdates(this, mapX, mapY);
     }
 
+    updateSceneGeometry(worldToScreen, tileHeight) {
+        this.osrsClient.sceneGeometry = {worldToScreen, tileHeight};
+    }
+
     setMapManager(mapManager, scheduleDraw, npcCandidatesProvider, playerCandidatesProvider) {
         this.sceneRaycaster?.clearCache();
         this.mapManager = mapManager;
