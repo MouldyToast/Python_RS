@@ -109,10 +109,6 @@ function isLeftArmLabel(label) {
     return (label >= 22 && label <= 26) || label === 59;
 }
 
-function isHandLabel(label) {
-    return label === 27 || label === 28;
-}
-
 export function restMeshLabels(meshes) {
     const labels = [];
     for (const mesh of meshes) {
@@ -124,12 +120,12 @@ export function restMeshLabels(meshes) {
             const c = mesh.skins?.[mesh.faces[i + 2]] ?? -1;
             // Cache 2796 limb labels. Tag the entire face, including corners shared with
             // the wrist or ankle, so the helm depth rule never changes within a triangle.
-            const hand = isHandLabel(a) || isHandLabel(b) || isHandLabel(c);
+            const leftHand = a === 28 || b === 28 || c === 28;
             // Use a majority so a single sleeve vertex shared at the shoulder cannot tag the torso.
             const leftSleeve = mesh.skinFaces?.[face] === 0 &&
                 Number(isLeftArmLabel(a)) + Number(isLeftArmLabel(b)) + Number(isLeftArmLabel(c)) >= 2;
             const rightFoot = a === 45 || b === 45 || c === 45 || a === 48 || b === 48 || c === 48;
-            const flags = (hand || leftSleeve ? 0x200 : 0) | (rightFoot ? 0x400 : 0);
+            const flags = (leftHand || leftSleeve ? 0x200 : 0) | (rightFoot ? 0x400 : 0);
             labels.push(flags | (a + 1), flags | (b + 1), flags | (c + 1));
         }
     }
