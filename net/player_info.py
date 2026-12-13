@@ -82,8 +82,10 @@ class PlayerInfoState:
         self.pending_seq = None        # (seq_id, delay)
         self.pending_teleport = None   # (large: bool, dx, dz, dlevel)
         self.render_exact_move = None
+        self.pending_browser_traversal = None
         self.pending_browser_run_corner = None
         self.render_run_corner = None
+        self.render_traversal = None
         self.render_teleport = False
         self.pending_exact_move = None # (dx1, dz1, dx2, dz2, d1cc,
                                        # d2cc, dir) — deltas relative
@@ -351,7 +353,15 @@ class PlayerInfoState:
                                       self.pending_exact_move)
         elif self.pending_teleport is not None:
             self.render_exact_move = None
-        self.render_teleport = self.pending_teleport is not None
+        self.render_teleport = self.pending_teleport is not None or self.pending_temp_move_speed == 127
+        self.render_traversal = None
+        if not self.render_teleport and (self.pending_walk_dir >= 0 or self.pending_run_dir >= 0):
+            if self.pending_temp_move_speed in (0, 1, 2):
+                self.render_traversal = self.pending_temp_move_speed
+            elif self.pending_browser_traversal is not None:
+                self.render_traversal = self.pending_browser_traversal
+            else:
+                self.render_traversal = 2 if self.pending_run_dir >= 0 else 1
         self.render_run_corner = None if self.render_teleport else self.pending_browser_run_corner
         self._high_res_movement = movement(self)
         # Cache appearance if dirty
@@ -414,6 +424,7 @@ class PlayerInfoState:
         self.pending_chat = None
         self.pending_seq = None
         self.pending_teleport = None
+        self.pending_browser_traversal = None
         self.pending_browser_run_corner = None
         self.pending_exact_move = None
         self.pending_hitsplats = []

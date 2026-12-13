@@ -1,8 +1,8 @@
 import gameCache from "../../game-cache.json" with { type: "json" };
 // Bump the format when the worker's geometry or lighting output changes.
-const TERRAIN_FORMAT = 46; // Merge ordinary loc normals from the cache-backed scene border.
+const TERRAIN_FORMAT = 47; // Persist collision flags alongside map geometry.
 // Bump when decoded ordinary squares or their worker inputs change.
-const CACHE_FORMAT = 9;
+const CACHE_FORMAT = 10;
 export let MAX_SQUARES = 256;
 
 export function setMapSquareCacheLimit(limit) {

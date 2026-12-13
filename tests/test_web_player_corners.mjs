@@ -3,6 +3,10 @@ import test from "node:test";
 import {createPlayerAnimController} from "../web/game/PlayerAnimController.js";
 import {isPlayerMoving, updateClient} from "../web/game/ecs/PlayerEcs.js";
 import {receiveUpdate, updateInteractionRotations} from "../web/game/movement/PlayerMovementSync.js";
+import {SceneBuilder} from "../web/rs/scene/SceneBuilder.js";
+import {Scene} from "../web/rs/scene/Scene.js";
+import {WebGLMapSquare} from "../web/render/WebGLMapSquare.js";
+import {getCollisionFlagAt} from "../web/render/render/collision.js";
 import {actorPosition} from "../web/scene_actor.js";
 
 const start = {id: 1, x: 3223, z: 3218, level: 0, orientation: 1536};
@@ -10,13 +14,13 @@ const middle = {x: 3224, z: 3218};
 const end = {...start, x: 3224, z: 3217, runCorner: [3223, 3218, 3224, 3218]};
 const sequence = {frameIds: [1, 2], frameLengths: [10, 10], frameStep: 2, maxLoops: null};
 
-function fixture() {
+function fixture(collisionFlagAt) {
     let cycle = 0;
     let player = receiveUpdate(undefined, start, 0);
     const animation = createPlayerAnimController({load: () => sequence});
     const npcs = new Map();
     return {
-        receive(snapshot) { player = receiveUpdate(player, snapshot, cycle * 20); },
+        receive(snapshot) { player = receiveUpdate(player, snapshot, cycle * 20, undefined, collisionFlagAt); },
         step(draws = 0) {
             const now = ++cycle * 20;
             updateInteractionRotations(player, npcs, now);
@@ -131,4 +135,63 @@ test("a same-plane forced teleport approaches from the old position and clears w
     game.step();
     game.step();
     assert.deepEqual(game.step().at, {x: end.x, z: end.z});
+});
+
+test("cache loc collision reconstructs a compact run, while WALK keeps the confirmed diagonal", async () => {
+    const [mx, mz] = [start.x >> 6, start.z >> 6];
+    const offset = Scene.MAP_SQUARE_BORDER_SIZE;
+    const span = 64 + 2 * offset;
+    const locX = start.x & 63, locZ = end.z & 63;
+    const position = (locX * 64 + locZ + 1) | 0x8000;
+    const archive = Uint8Array.of(2, position >> 8, position & 255, 10 << 2, 0, 0);
+    const builder = new SceneBuilder({getLocData: (x, z) => x === mx && z === mz ? archive : undefined},
+        {load: () => ({sizeX: 1, sizeY: 1, clipType: 2, blocksProjectile: true})});
+    const source = {square: [mx, mz], terrainBorderRenderFlags: Array.from({length: 4}, () => new Uint8Array(span * span))};
+    const host = {locReloadVersions: new Map()};
+    const map = Object.assign(Object.create(WebGLMapSquare.prototype), {x: mx * 64, z: mz * 64});
+    const meshes = new Map([[`${mx},${mz}`, map]]);
+    const flagAt = (level, x, z) => getCollisionFlagAt(host, meshes, level, x, z);
+    const snapshot = {...end, runCorner: undefined, traversal: 2};
+    const signal = new AbortController().signal;
+    map.refreshLocSceneMetadata({collisionDatas: await builder.buildSquareCollision(source, {}, signal)});
+    assert.equal(flagAt(0, start.x, end.z), 0x20100);
+
+    const runner = fixture(flagAt);
+    runner.receive(snapshot);
+    assert.equal(runner.step().at.z, start.z);
+    assert.equal(runner.player.path.queue.length, 1);
+    const walker = fixture(flagAt);
+    walker.receive({...snapshot, traversal: 1});
+    assert.deepEqual(walker.step().at, {x: start.x + 2 / 128, z: start.z - 2 / 128});
+
+    host.locReloadVersions.set(`${mx},${mz}`, 1);
+    assert.equal(flagAt(0, start.x, end.z), undefined);
+    const opening = fixture(flagAt);
+    opening.receive({...snapshot, runCorner: end.runCorner});
+    assert.equal(opening.step().at.z, start.z);
+
+    map.refreshLocSceneMetadata({collisionDatas: await builder.buildSquareCollision(source, {
+        locOverrides: [{x: start.x, y: end.z, level: 0, shape: 10, rotation: 0, locId: 1}],
+    }, signal)});
+    map.reloadVersion = 1;
+    assert.equal(flagAt(0, start.x, end.z), 0);
+    const clear = fixture(flagAt);
+    clear.receive(snapshot);
+    assert.deepEqual(clear.step().at, {x: start.x + 4 / 128, z: start.z - 4 / 128});
+
+    const deck = fixture(() => 0x20100);
+    deck.receive({...snapshot, onWorldEntity: true});
+    assert.deepEqual(deck.step().at, {x: start.x + 4 / 128, z: start.z - 4 / 128});
+});
+
+test("bridge collision demotes the loc and floor flag to the player's logical plane", () => {
+    const scene = new Scene(4, 10, 10);
+    const builder = new SceneBuilder({}, {});
+    scene.tileRenderFlags[1][3][3] = 3;
+    builder.addLocCollision(scene.collisionMaps[1], {sizeX: 1, sizeY: 1, clipType: 2}, 3, 3, 0, 0);
+    builder.setFloorCollision(scene);
+    scene.applyBridgeCollision();
+    assert.equal(scene.collisionMaps[0].getFlag(3, 3), 0x200080);
+    assert.equal(scene.collisionMaps[0].getFlag(2, 3), 8);
+    assert.equal(scene.collisionMaps[1].getFlag(3, 3), 0);
 });

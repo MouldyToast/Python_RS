@@ -106,7 +106,7 @@ export async function queueLoadMap(host, key, scene, windowCurrent, windowSignal
 }
 
 export function queueTerrainLoad(workerPool, {
-    key, scene, level, plane, variantKey, neighbors, edgeChanged, borderScenery, borderLocUpdates,
+    key, scene, level, plane, variantKey, neighbors, edgeChanged, borderScenery, sceneLocUpdates,
     layers, assignMaterial, textureIdIndexMap, textureSize, npcTypes, smoothTerrain = false, locUpdate, residentAnimations, locSourceUpdate, instance, minimizeDrawCalls, allPlanes, roofCutawayGeometry,
 }, signal) {
     const textures = [];
@@ -149,9 +149,10 @@ export function queueTerrainLoad(workerPool, {
         source,
         scene: { square: scene.square, planes, types: scene.types, models: scene.models, normalBorders, smoothTerrain,
             terrainBorder: scene.terrainBorder, terrainBorderBridges: scene.terrainBorderBridges,
+            terrainBorderRenderFlags: scene.terrainBorderRenderFlags, collisionDatas: scene.collisionDatas,
             animatedRoofLocs: roofCutawayGeometry && scene.locAnimations?.map(({roofTile, planeCullLevel, shape, width, length}) =>
                 ({roofTile, planeCullLevel, shape, width, length})) },
-        level, layers: nextLayers, heights, heightMapSquares, textures, textureSize, scrollingLayers, npcTypes, locUpdate, residentAnimations, locSourceUpdate, instance, minimizeDrawCalls, allPlanes, roofCutawayGeometry, borderLocUpdates,
+        level, layers: nextLayers, heights, heightMapSquares, textures, textureSize, scrollingLayers, npcTypes, locUpdate, residentAnimations, locSourceUpdate, instance, minimizeDrawCalls, allPlanes, roofCutawayGeometry, sceneLocUpdates,
     };
     return { input, result: loadMap(() => workerPool.queueLoad("terrain", input, signal), signal) };
 }

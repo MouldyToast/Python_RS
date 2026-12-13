@@ -1,3 +1,4 @@
+import { CollisionMap } from "../rs/scene/CollisionMap.js";
 import { objSurfaceHeightAt } from "../rs/scene/ObjSurfaceHeights.js";
 import { LocAnimated } from "./loc/LocAnimated.js";
 import { animationTrack } from "../scene_actor.js";
@@ -181,6 +182,7 @@ export class WebGLMapSquare {
     }
 
     refreshLocSceneMetadata(data) {
+        this.collisionMaps = data.collisionDatas?.map(CollisionMap.fromData);
         this.objSurfaceHeights = data.objSurfaceHeights ?? this.objSurfaceHeights;
         this.instanceLocs = data.instanceLocs;
         this.tileRenderFlags = data.tileRenderFlags;
@@ -190,7 +192,7 @@ export class WebGLMapSquare {
         this.tileLocIdsByLevel = data.tileLocIdsByLevel;
         this.tileLocTypeRotByLevel = data.tileLocTypeRotByLevel;
         this.tileBytes = [this.tileRenderFlags, this.bridgeSurfaceFlags, this.tilePresenceByLevel,
-            this.tileLocOffsetsByLevel, this.tileLocIdsByLevel, this.tileLocTypeRotByLevel, this.objSurfaceHeights]
+            this.tileLocOffsetsByLevel, this.tileLocIdsByLevel, this.tileLocTypeRotByLevel, this.objSurfaceHeights, this.collisionMaps?.map(map => map.flags)]
             .flat().reduce((total, array) => total + (array?.byteLength ?? 0), 0);
     }
 
@@ -339,6 +341,14 @@ export class WebGLMapSquare {
             surfacePlanes: (this.roofTerrainPlanes?.[tile] ?? 0) | (locPlanes & 15),
             attachmentPlanes: locPlanes >> 4,
         };
+    }
+
+    getCollisionFlag(level, tileX, tileY) {
+        const map = this.collisionMaps?.[level];
+        if (!map) return;
+        const border = (map.sizeX - this.getLocalTileSpan()) >> 1;
+        const x = tileX + border, y = tileY + border;
+        if (map.isWithinBounds(x, y)) return map.getFlag(x, y);
     }
 
     getTileRenderFlag(level, tileX, tileY) {

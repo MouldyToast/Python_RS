@@ -1,4 +1,5 @@
 import { getLocAnimationOverride, isLocSuppressed, locOverridesBySlot } from "./LocOverride.js";
+import { LocModelType } from "../config/loctype/LocModelType.js";
 import { LocEntity } from "./entity/LocEntity.js";
 import { preparedLocSequence } from "./LocPacketAnimation.js";
 import { GroupCache } from "../cache/CacheIndex.js";
@@ -129,7 +130,9 @@ export class SceneBuilder {
             this.addTileModels(scene, floorMaterials);
             yield;
         }
+        this.setFloorCollision(scene);
         if (locUpdate !== "door") scene.light(-50, -10, -50);
+        scene.applyBridgeCollision();
         return scene;
     }
     addTileModels(scene, materials) {
@@ -197,6 +200,12 @@ export class SceneBuilder {
         square.terrainBorder = this.packTerrainBorder(scene, materials);
         square.terrainBorderBridges = Uint8Array.from({length: span * span}, (_, index) =>
             Number(!!(scene.tileRenderFlags[1][index % span][Math.floor(index / span)] & 2)));
+
+        square.terrainBorderRenderFlags = scene.tileRenderFlags.map(rows => {
+            const flags = new Uint8Array(span * span);
+            for (let x = 0; x < span; x++) flags.set(rows[x], x * span);
+            return flags;
+        });
 
         const textures = new Set(square.sourceTextureIds);
         square.planes.forEach((plane, level) => {
@@ -377,6 +386,69 @@ export class SceneBuilder {
         return selections;
     }
 
+    setFloorCollision(scene) {
+        for (let level = 0; level < scene.collisionMaps.length; level++) {
+            for (let x = 0; x < scene.sizeX; x++) {
+                for (let y = 0; y < scene.sizeY; y++) {
+                    if (!(scene.tileRenderFlags[level][x][y] & 1)) continue;
+                    const collisionLevel = level - Number(!!(scene.tileRenderFlags[1][x][y] & 2));
+                    scene.collisionMaps[collisionLevel]?.setBlockedByFloor(x, y);
+                }
+            }
+        }
+    }
+
+    addLocCollision(collisionMap, loc, x, y, type, rotation) {
+        if (!collisionMap || !loc?.clipType) return;
+        if (type === LocModelType.FLOOR_DECORATION) {
+            if (loc.clipType === 1) collisionMap.setBlockedByFloorDec(x, y);
+        } else if (type <= LocModelType.WALL_RECT_CORNER) {
+            collisionMap.addWall(x, y, type, rotation, loc.blocksProjectile);
+        } else if (type >= LocModelType.WALL_DIAGONAL && type <= LocModelType.NORMAL_DIAGIONAL) {
+            const sizeX = rotation & 1 ? loc.sizeY : loc.sizeX;
+            const sizeY = rotation & 1 ? loc.sizeX : loc.sizeY;
+            collisionMap.addLoc(x, y, sizeX, sizeY, loc.blocksProjectile);
+        }
+    }
+
+    async buildSquareCollision(square, locUpdates, signal) {
+        const [mx, mz] = square.square;
+        const size = Scene.MAP_SQUARE_SIZE;
+        const border = Scene.MAP_SQUARE_BORDER_SIZE;
+        const span = size + 2 * border;
+        const baseX = mx * size - border, baseY = mz * size - border;
+        const scene = new Scene(Scene.MAX_LEVELS, span, span);
+        for (const [level, flags] of square.terrainBorderRenderFlags.entries()) {
+            for (let x = 0; x < span; x++) scene.tileRenderFlags[level][x].set(flags.subarray(x * span, (x + 1) * span));
+        }
+        const overrides = locOverridesBySlot(locUpdates, baseX, baseY);
+        const regions = [];
+        for (let x = Math.max(0, mx - 1); x <= Math.min(255, mx + 1); x++) {
+            for (let y = Math.max(0, mz - 1); y <= Math.min(255, mz + 1); y++) regions.push([x, y]);
+        }
+        const archives = await Promise.all(regions.map(([x, y]) => this.mapFileLoader.getLocData(x, y)));
+        signal.throwIfAborted();
+        for (const [index, [rx, ry]] of regions.entries()) {
+            for (const [id, localX, localY, level, type, rotation] of locationRecords(archives[index])) {
+                const x = localX + rx * size - baseX, y = localY + ry * size - baseY;
+                if (x <= 0 || y <= 0 || x >= span - 1 || y >= span - 1) continue;
+                const serverLevel = level - Number(!!(scene.tileRenderFlags[1][x][y] & 2));
+                if (!isLocSuppressed(overrides, id, x, y, serverLevel, type, rotation)) {
+                    this.addLocCollision(scene.collisionMaps[level], this.locTypeLoader.load(id), x, y, type, rotation);
+                }
+            }
+        }
+        for (const loc of overrides.added.values()) {
+            const x = loc.x - baseX, y = loc.y - baseY;
+            if (x <= 0 || y <= 0 || x >= span - 1 || y >= span - 1) continue;
+            const level = loc.level + Number(!!(scene.tileRenderFlags[1][x][y] & 2));
+            this.addLocCollision(scene.collisionMaps[level], this.locTypeLoader.load(loc.locId), x, y, loc.shape, loc.rotation);
+        }
+        this.setFloorCollision(scene);
+        scene.applyBridgeCollision();
+        return scene.collisionMaps;
+    }
+
     async buildLocBorders(square, locUpdates, modelIndex, signal) {
         // Match SceneBuilder.decodeLocs in the padded TSPS scene. The outermost
         // tile is reserved for height/shadow sampling.
@@ -507,6 +579,7 @@ export class SceneBuilder {
 
     async addLoc(scene, level, x, y, id, type, rotation, collisionLevel, seqOverride, seqRandomStartOverride, heightLevel = level, entitiesOnly = false) {
         const locType = this.locTypeLoader.load(id);
+        this.addLocCollision(scene.collisionMaps[collisionLevel], locType, x, y, type, rotation);
         const sizeX = rotation & 1 ? locType.sizeY : locType.sizeX;
         const sizeY = rotation & 1 ? locType.sizeX : locType.sizeY;
         const fitsX = x + sizeX <= scene.sizeX;

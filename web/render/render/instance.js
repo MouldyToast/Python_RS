@@ -110,7 +110,7 @@ export async function scheduleInstanceLocUpdate(host, batch) {
         const sources = new Map(displayed.sources);
         for (const [key, update] of updates) {
             const source = displayed.sources.get(key);
-            sources.set(key, {...source,
+            sources.set(key, {...source, collisionDatas: update.collisionDatas,
                 planes: source.planes.map((plane, level) => ({...plane,
                     locPlacements: update.planes[level].locPlacements ?? [],
                     staticLocs: [

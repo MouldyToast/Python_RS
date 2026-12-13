@@ -24,6 +24,7 @@ from websockets.http11 import Response
 
 from api.combat.combat_commons.bas_anim_data import resolve_bas
 from api.config.refs import components
+from api.instances.instance_region import in_instance_area
 from config import CURRENT_REVISION, RSPROX_HOME
 from content import worldmap
 from content.interfaces import welcome_screen
@@ -77,6 +78,7 @@ ASSETS = {
     "/game/utils/PlaneUtil.js": ("game/utils/PlaneUtil.js", "text/javascript; charset=utf-8"),
     "/game/movement/NpcMovementSync.js": ("game/movement/NpcMovementSync.js", "text/javascript; charset=utf-8"),
     "/game/movement/PlayerMovementSync.js": ("game/movement/PlayerMovementSync.js", "text/javascript; charset=utf-8"),
+    "/game/movement/OsrsRouteFinder32.js": ("game/movement/OsrsRouteFinder32.js", "text/javascript; charset=utf-8"),
     "/game/movement/NpcClientTick.js": ("game/movement/NpcClientTick.js", "text/javascript; charset=utf-8"),
     "/game/ecs/RenderGlide.js": ("game/ecs/RenderGlide.js", "text/javascript; charset=utf-8"),
     "/game/npc/NpcInstanceFlushController.js": ("game/npc/NpcInstanceFlushController.js", "text/javascript; charset=utf-8"),
@@ -98,6 +100,7 @@ ASSETS = {
     "/network/serverConnection/outgoing/movement.js": ("network/serverConnection/outgoing/movement.js", "text/javascript; charset=utf-8"),
     "/ui/menu/MenuBridge.js": ("ui/menu/MenuBridge.js", "text/javascript; charset=utf-8"),
     "/common/vars.js": ("common/vars.js", "text/javascript; charset=utf-8"),
+    "/common/CollisionFlag.js": ("common/CollisionFlag.js", "text/javascript; charset=utf-8"),
     "/common/instance/InstanceTypes.js": ("common/instance/InstanceTypes.js", "text/javascript; charset=utf-8"),
     "/game/GameRenderer.js": ("game/GameRenderer.js", "text/javascript; charset=utf-8"),
     "/game/GameRenderers.js": ("game/GameRenderers.js", "text/javascript; charset=utf-8"),
@@ -159,6 +162,7 @@ ASSETS = {
     "/network/serverConnection/outgoing/inventoryChat.js": ("network/serverConnection/outgoing/inventoryChat.js", "text/javascript; charset=utf-8"),
     "/render/render/frame/render2.js": ("render/render/frame/render2.js", "text/javascript; charset=utf-8"),
     "/render/render/frame/render.js": ("render/render/frame/render.js", "text/javascript; charset=utf-8"),
+    "/render/render/collision.js": ("render/render/collision.js", "text/javascript; charset=utf-8"),
     "/ui/devoverlay/WidgetsOverlay.js": ("ui/devoverlay/WidgetsOverlay.js", "text/javascript; charset=utf-8"),
     "/ui/model/Model2DRenderer.js": ("ui/model/Model2DRenderer.js", "text/javascript; charset=utf-8"),
     "/widgets/components/TextRenderer.js": ("widgets/components/TextRenderer.js", "text/javascript; charset=utf-8"),
@@ -335,6 +339,7 @@ ASSETS = {
     "/scene_geometry.js": ("scene_geometry.js", "text/javascript; charset=utf-8"),
     "/render/render/instance.js": ("render/render/instance.js", "text/javascript; charset=utf-8"),
     "/rs/scene/SceneBuilder.js": ("rs/scene/SceneBuilder.js", "text/javascript; charset=utf-8"),
+    "/rs/scene/CollisionMap.js": ("rs/scene/CollisionMap.js", "text/javascript; charset=utf-8"),
     "/rs/scene/Scene.js": ("rs/scene/Scene.js", "text/javascript; charset=utf-8"),
     "/rs/util/HeightCalc.js": ("rs/util/HeightCalc.js", "text/javascript; charset=utf-8"),
     "/rs/scene/entity/LocEntity.js": ("rs/scene/entity/LocEntity.js", "text/javascript; charset=utf-8"),
@@ -343,6 +348,7 @@ ASSETS = {
     "/render/loc/SceneLocs.js": ("render/loc/SceneLocs.js", "text/javascript; charset=utf-8"),
     "/rs/config/loctype/LocModelLoader.js": ("rs/config/loctype/LocModelLoader.js", "text/javascript; charset=utf-8"),
     "/rs/config/loctype/LocType.js": ("rs/config/loctype/LocType.js", "text/javascript; charset=utf-8"),
+    "/rs/config/loctype/LocModelType.js": ("rs/config/loctype/LocModelType.js", "text/javascript; charset=utf-8"),
     "/rs/config/loctype/LocTypeLoader.js": ("rs/config/loctype/LocTypeLoader.js", "text/javascript; charset=utf-8"),
     "/rs/map/MapFileLoader.js": ("rs/map/MapFileLoader.js", "text/javascript; charset=utf-8"),
     "/rs/map/MapFileIndex.js": ("rs/map/MapFileIndex.js", "text/javascript; charset=utf-8"),
@@ -541,6 +547,12 @@ def browser_player_position(session, now, game=None, observer=None):
         position["headIconPrayer"] = prayer
     if getattr(info, "render_teleport", False):
         position["gait"] = "teleport"
+    traversal = getattr(info, "render_traversal", None)
+    if traversal is not None:
+        position["traversal"] = traversal
+    ride = getattr(session, "worldentity_ride", None)
+    if ride is not None and in_instance_area(session.cur_x):
+        position["onWorldEntity"] = True
     corner = getattr(info, "render_run_corner", None)
     if corner is not None:
         origin, waypoint, destination, plane = corner

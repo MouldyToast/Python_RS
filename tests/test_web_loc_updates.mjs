@@ -19,10 +19,10 @@ test("revision 243 zone envelopes and both loc-add formats follow the native pro
     assert.deepEqual(decode("zone_partial", [130, 152, 96]).payload, zone);
     assert.deepEqual(decode("zone_full", [224, 152, 254]).payload, zone);
     const tile = {x: 3226, y: 3237};
-    assert.deepEqual(decode("loc_add_change_v2", [111,129,130,69,110,116,101,114,0,138,97,37,43], zone), {
+    assert.deepEqual(decode("loc_add_change_v3", [111,129,130,69,110,116,101,114,0,138,97,37,43], zone), {
         type: "loc_add_change", payload: {tile, level: 2, shape: 10, rotation: 3, locId: 24970, opFlags: 17, ops: [[2, "Enter"]]},
     });
-    assert.deepEqual(decode("loc_add_change_v3", [217,91,255,127,80,105,99,107,0,238,1,0,63], zone), {
+    assert.deepEqual(decode("loc_add_change_v4", [217,91,255,127,80,105,99,107,0,238,1,0,63], zone), {
         type: "loc_add_change", payload: {tile, level: 2, shape: 22, rotation: 1, locId: 65599, opFlags: 18, ops: [[1, "Pick"]]},
     });
     assert.deepEqual(decode("loc_del", [43,219], zone), {type: "loc_del", payload: {tile, level: 2, shape: 10, rotation: 3}});

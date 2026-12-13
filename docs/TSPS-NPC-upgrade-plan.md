@@ -46,7 +46,7 @@ destination after its map group loaded.
 
 Revision 243 browser snapshots enter `PlayerMovementSync.receiveUpdate` for
 both the local player and observers. That module reconciles the confirmed
-endpoint and any confirmed turn waypoint with the active path.
+endpoint with the active path.
 `OsrsClient.runClientTicks` updates interaction orientation, advances
 `PlayerEcs`, then steps `PlayerAnimController` each 20 ms client cycle.
 `GameRenderer` sets the render fraction for the frame, and the model, camera
@@ -69,19 +69,28 @@ test verifies the revision-243 wire bytes. In a live server test with two
 Chromium sessions on cache 2796, the server followed the specified corner
 waypoints after both clients faced east. The moving client and observer
 both reached the turn and destination on the same cycles as the replay.
-The browser still supplies
-`runCorner` when the server confirms a turn.
+The browser derives run waypoints through `OsrsRouteFinder32.findRouteSize1`
+when the collision generation is ready. Ordinary map squares build collision
+from bordered cache terrain and loc records and apply the current loc
+overrides. Instances use the rotated destination placements, then publish
+collision with the map data. The logical plane is clamped before lookup, and
+the scene shifts bridge clipping onto the logical plane. World-entity deck
+movement uses the TSPS open-floor branch. The browser snapshot carries
+traversal after the server's temporary speed decision, and the native
+revision-243 movement bytes retain their existing format. Both Chromium
+clients reproduced the 16-cycle waypoint and 40-cycle arrival with the
+waypoint removed from their incoming snapshots. The paired replay also
+matched TSPS for 2-, 12- and 20-tile runs and an update mid-turn. A live
+open-and-close cycle for door 1535 at (3226,3223,0) cleared and restored
+the east wall flag through the ordinary zone packet and map reload path.
+[TSPS scene collision](https://github.com/RSPSApp/tsps/blob/88c79235cd948192dfbebf65e34b370077ffb717/client/rs/scene/SceneBuilder.ts#L507) ·
+[TSPS collision lookup](https://github.com/RSPSApp/tsps/blob/88c79235cd948192dfbebf65e34b370077ffb717/client/render/render/collision.ts#L191) ·
+[TSPS route finder](https://github.com/RSPSApp/tsps/blob/88c79235cd948192dfbebf65e34b370077ffb717/client/game/movement/OsrsRouteFinder32.ts)
 
-- [ ] Build browser collision through the TSPS scene construction and map
-  publication path. Trace collision through effective planes, bridges,
-  instance chunks and moving decks into `getCollisionFlagAt`. Carry the
-  effective traversal after movement override blocks through the browser
-  snapshot boundary. Port `OsrsRouteFinder32.findRouteSize1` and
-  `PlayerMovementSync.buildRunTargetPath`, including final-destination
-  fallback. Verify local and observed corner routes, diagonal walks,
-  one-step forced walks and both door states before retiring `runCorner`.
-  [TSPS collision lookup](https://github.com/RSPSApp/tsps/blob/88c79235cd948192dfbebf65e34b370077ffb717/client/render/render/collision.ts) ·
-  [TSPS route finder](https://github.com/RSPSApp/tsps/blob/88c79235cd948192dfbebf65e34b370077ffb717/client/game/movement/OsrsRouteFinder32.ts)
+- [ ] Verify both clients at moving decks and live instance transitions.
+  Keep the confirmed waypoint fallback while a needed square is unpublished,
+  a loc generation is pending, or an older scene export has no collision
+  data. Removing the bridge waypoint requires covering those paths.
 - [ ] Compare player exact movement and action timing using paired TSPS cycle
   traces, including delayed actions on a queued path and exact movement gated
   by the current action frame. Verify run and crawl variants where the browser

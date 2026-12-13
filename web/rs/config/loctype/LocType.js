@@ -8,6 +8,7 @@ export class LocType {
         this.seqRandomStart = true;
         this.clipped = true;
         this.clipType = 2;
+        this.blocksProjectile = true;
         this.decorDisplacement = 16;
         this.isInteractive = -1;
     }
@@ -39,7 +40,10 @@ export class LocType {
         } else if (op === 14) this.sizeX = b.readUnsignedByte();
         else if (op === 15) this.sizeY = b.readUnsignedByte();
         else if (op === 73) this.obstructsGround = true;
-        else if (op === 17) this.clipType = 0;
+        else if (op === 17) {
+            this.clipType = 0;
+            this.blocksProjectile = false;
+        } else if (op === 18) this.blocksProjectile = false;
         else if (op === 27) this.clipType = 1;
         else if (op === 75) this.supportItems = b.readUnsignedByte() === 1;
         else if (op === 19) this.isInteractive = b.readUnsignedByte();
@@ -95,7 +99,7 @@ export class LocType {
         else if ([61, 200].includes(op)) b.offset += 2;
         else if (op === 78) b.offset += 4;
         else if (op === 93) b.offset += 6;
-        else if (![17, 18, 23, 27, 74, 90].includes(op)) {
+        else if (![23, 74, 90].includes(op)) {
             throw new Error(`Unknown location opcode ${op} for ${this.id}`);
         }
     }

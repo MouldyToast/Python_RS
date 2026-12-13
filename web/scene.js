@@ -1,3 +1,4 @@
+import { getCollisionFlagAt } from "./render/render/collision.js";
 import {receiveUpdate} from "./game/movement/PlayerMovementSync.js";
 import {isForcedMovementActive, isPlayerMoving} from "./game/ecs/PlayerEcs.js";
 import { isInSceneLocBorder } from "./rs/scene/SceneNormals.js";
@@ -192,6 +193,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         getLocUpdates: () => renderer.getLocUpdates(),
         onLocAnimationReady: overrides => renderer.onLocAnimationReady(overrides) };
     const drawnMeshes = () => instanceHost.instanceTerrain?.meshes ?? terrain;
+    const collisionFlagAt = (plane, x, z) => getCollisionFlagAt(renderer, drawnMeshes(), plane, x, z);
     const drawnSources = () => instanceHost.instanceTerrain?.sources ?? mapManager.activeSquares;
     const borderScenery = new WeakMap();
     const layouts = new Map();
@@ -352,11 +354,12 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         const [mx, mz] = scene.square;
         const cacheLocBorders = !instance && clientManifest.source === "cache" && !!scene.terrainBorderBridges;
         const neighbors = cacheLocBorders ? [] : mapNeighbors(scene.square, instance?.sources ?? recentSquares);
-        let borderLocUpdates;
+        let sceneLocUpdates;
         if (cacheLocBorders) {
-            const inBorder = ({x, y}) => isInSceneLocBorder(x - mx * 64, y - mz * 64);
-            borderLocUpdates = Object.fromEntries(Object.entries(renderer.getLocUpdates())
-                .map(([key, entries]) => [key, entries.filter(inBorder)]));
+            const inScene = ({x, y}) => ((x >> 6) === mx && (y >> 6) === mz) ||
+                isInSceneLocBorder(x - mx * 64, y - mz * 64);
+            sceneLocUpdates = Object.fromEntries(Object.entries(renderer.getLocUpdates())
+                .map(([key, entries]) => [key, entries.filter(inScene)]));
         }
         const edge = neighbors.reduce((mask, neighbor, index) => mask | (Number(!!neighbor) << index), 0);
         const overrides = instance
@@ -364,10 +367,10 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             : renderer.getLocUpdates(mx, mz).locAnimationOverrides;
         const { plane, variantKey: sceneryKey } = locSourceUpdate ? {plane: scene.planes[level]}
             : resolveScenery(scene, level, sceneryVars, instance ? [] : overrides, !instance);
-        const variantKey = JSON.stringify([sceneryKey, scene.locRevision, neighbors.map(s => s?.locRevision), overrides, borderLocUpdates]);
+        const variantKey = JSON.stringify([sceneryKey, scene.locRevision, neighbors.map(s => s?.locRevision), overrides, sceneLocUpdates]);
         const locAnimationOverrides = new Map(overrides
             .map(loc => [`${loc.x},${loc.y},${loc.level},${loc.shape},${loc.rotation}`, loc]));
-        return {key, scene, level, plane, neighbors, edge, variantKey, locAnimationOverrides, borderLocUpdates, minimapVars: sceneryVars,
+        return {key, scene, level, plane, neighbors, edge, variantKey, locAnimationOverrides, sceneLocUpdates, minimapVars: sceneryVars,
             borderScenery, layers, assignMaterial, textureIdIndexMap, textureSize, smoothTerrain,
             minimizeDrawCalls: !drawBackend.supportsMultiDraw, allPlanes: true, roofCutawayGeometry: renderer.roofCutawayGeometry};
     }
@@ -418,7 +421,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             scene = applySquareLocs(scene, data.locSource);
             build.variantKey = JSON.stringify([data.sceneryKey, scene.locRevision,
                 build.neighbors.map(source => source?.locRevision), [...build.locAnimationOverrides.values()],
-                build.borderLocUpdates]);
+                build.sceneLocUpdates]);
         }
         for (const [id, levels] of data.textures) uploadMaterial(id, levels, scene.textureScrolls);
         const bytes = loadLocMap(square, data, locUpdate, instance ? scene.locAnimations ?? [] : undefined,
@@ -1279,7 +1282,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             return next.level === level;
         },
         update(next, now = performance.now()) {
-            const updated = receiveUpdate(local, next, now, renderer.playerRenderState);
+            const updated = receiveUpdate(local, next, now, renderer.playerRenderState, collisionFlagAt);
             const changed = updated !== local;
             local = updated;
             playerRenderer.update(local, players);
@@ -1303,7 +1306,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             const next = new Map(visible.map(player => {
                 const previous = players.get(player.id);
                 const same = previous?.name === player.name ? previous : undefined;
-                return [player.id, receiveUpdate(same, player, now, renderer.playerRenderState)];
+                return [player.id, receiveUpdate(same, player, now, renderer.playerRenderState, collisionFlagAt)];
             }));
             const changed = next.size !== players.size ||
                 [...next].some(([id, actor]) => players.get(id) !== actor);

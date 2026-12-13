@@ -310,7 +310,6 @@ function handleGameMessage(message, remember) {
             if (message.players) {
                 visiblePlayers = message.players.map(player => stampForcedMovement(player, receivedAt));
                 osrsClient.visiblePlayers = new Map(visiblePlayers.map(player => [player.id, player]));
-                currentScene?.updatePlayers(visiblePlayers, receivedAt);
             }
             const npcEcs = osrsClient.npcEcs;
             npcEcs.seqTypeLoader = startupAssets?.seqTypeLoader ?? currentScene?.seqTypeLoader;
@@ -325,6 +324,7 @@ function handleGameMessage(message, remember) {
             for (const entry of message.npcs ?? []) osrsClient.npcTypes.set(entry.baseType, entry);
             for (const [id, type] of Object.entries(message.npcBaseTypes ?? {})) osrsClient.npcTypes.set(Number(id), type);
             for (const packet of message.serverPackets ?? []) osrsClient.applyServerPacket(packet, receivedAt, message.tick);
+            if (message.players) currentScene?.updatePlayers(visiblePlayers, receivedAt);
             if (message.position || (!currentScene && !pendingScene && currentPosition)) {
                 void showPosition(currentPosition, receivedAt);
             }

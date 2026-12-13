@@ -1,3 +1,4 @@
+import { CollisionFlag } from "../../common/CollisionFlag.js";
 import { simplifyFarModel } from "./FarScene.js";
 import gameCache from "../../game-cache.json" with { type: "json" };
 import {loadMinimapBlob} from "../../game/worker/MinimapData.js";
@@ -1252,6 +1253,18 @@ export async function instanceTerrainSquares(scene, instance, signal, textureLoa
             }
             const square = {square:[mx,my], hasTemplate, planes, textures:{}, textureScrolls:{}, types:{}, models:{},
                 objSurfaceHeights: createObjSurfaceHeights()};
+            square.collisionDatas = scene.collisionMaps?.map(map => {
+                const flags = new Int32Array(4096).fill(CollisionFlag.OBJECT_ROUTE_BLOCKER);
+                for (let y = 0; y < 64; y++) {
+                    const sy = my * 64 + y - originY;
+                    if (sy < 0 || sy >= map.sizeY) continue;
+                    for (let x = 0; x < 64; x++) {
+                        const sx = mx * 64 + x - originX;
+                        if (map.isWithinBounds(sx, sy)) flags[x + y * 64] = map.getFlag(sx, sy);
+                    }
+                }
+                return {sizeX: 64, sizeY: 64, flags};
+            });
             squares.set(square.square.join(","), square);
             if (!locUpdate) Object.assign(square, await textureLoader.squareMaterials(textureIds));
         }

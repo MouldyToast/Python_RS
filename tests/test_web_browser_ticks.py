@@ -216,10 +216,21 @@ assert.ok(Math.abs(shot.currentY - (3220.5 * 128 + 128)) < .01, 'the shot follow
         self.assertEqual(state.encode_tick(), native.encode_tick())
         state.clear_pending()
         self.assertEqual(browser_player_position(session, 0)["runCorner"], [3223, 3218, 3224, 3218])
+        self.assertEqual(browser_player_position(session, 0)["traversal"], 2)
+        self.assertEqual(browser_player_position(session, 0, observer=session)["traversal"], 2)
         self.assertEqual(browser_player_position(session, 0, observer=session)["runCorner"],
                          [3223, 3218, 3224, 3218])
         state.prepare_tick()
         self.assertNotIn("runCorner", browser_player_position(session, 0))
+        self.assertNotIn("traversal", browser_player_position(session, 0))
+        session.target_x, session.target_z = 3225, 3217
+        session._route = deque([(3225, 3217)])
+        with patch("engine.game.movement._sync_run_varp"):
+            process_movement(session, SimpleNamespace(collision=collision))
+        self.assertEqual(state.pending_temp_move_speed, 1)
+        state.prepare_tick()
+        self.assertEqual(browser_player_position(session, 0)["traversal"], 1)
+        state.clear_pending()
         state.set_teleport(0, 0)
         state.prepare_tick()
         self.assertEqual(browser_player_position(session, 0)["gait"], "teleport")

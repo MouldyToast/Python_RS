@@ -493,7 +493,7 @@ export const renderDataWorker = {
             }
             signal.throwIfAborted();
             const meshMiss = !result;
-            if (meshMiss && payload.borderLocUpdates && locUpdate !== "door" &&
+            if (meshMiss && payload.sceneLocUpdates && locUpdate !== "door" &&
                 scene.planes.some(plane => plane.locations.some(([id, , , shape]) => {
                     const type = scene.types[id];
                     return type && scenerySharesNormals(type, shape);
@@ -501,7 +501,7 @@ export const renderDataWorker = {
                 const border = await runWithSparseRetry(workerState, async () => {
                     const builder = workerState.sceneBuilder;
                     await builder.locTypeLoader.init(signal);
-                    const result = await builder.buildLocBorders(scene, payload.borderLocUpdates, workerState.modelIndex, signal);
+                    const result = await builder.buildLocBorders(scene, payload.sceneLocUpdates, workerState.modelIndex, signal);
                     await loadSquareLocModels(result, undefined, signal);
                     return result;
                 }, signal);
@@ -509,6 +509,16 @@ export const renderDataWorker = {
             }
             result ??= await runWithSparseRetry(workerState,
                 () => new BuildSteps(signal).run(mapDataLoader.buildGeometrySteps(payload, signal, transparentTextures)), signal);
+            if (meshMiss) {
+                result.collisionDatas = scene.collisionDatas;
+                if (scene.terrainBorderRenderFlags) {
+                    result.collisionDatas = await runWithSparseRetry(workerState, async () => {
+                        const builder = workerState.sceneBuilder;
+                        await builder.locTypeLoader.init(signal);
+                        return builder.buildSquareCollision(scene, payload.sceneLocUpdates ?? {}, signal);
+                    }, signal);
+                }
+            }
             if (key && meshMiss && !payload.instance) {
                 chunks = mapDataLoader.sceneChunkCache.geometryView(squareId, result.geometry, result.opaqueEnd);
             }
@@ -548,6 +558,8 @@ export const renderDataWorker = {
                     result.terrainPickTileOffsets, result.terrainPickTriangles]
                     .flat().filter(Boolean).map(array => array.buffer),
                 ...result.textures.flatMap(([, levels]) => levels.map(pixels => pixels.buffer)));
+            // Instance source arrays can be reused for subsequent partial map refreshes.
+            if (!payload.instance) transfer.push(...(result.collisionDatas ?? []).map(map => map.flags.buffer));
             transfer.push(...new Set(result.sceneryTracks?.flatMap(track => track.geometry
                 ? [track.geometry.vertices.buffer, track.geometry.indices.buffer] : [])));
             if (locSource) Object.assign(result, {locSource, sceneryKey});
