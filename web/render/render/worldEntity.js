@@ -1,7 +1,7 @@
 import { clearLocUpdates, getLocUpdates, locKey, onLocAddChange } from "./locs.js";
 import { onLocAnim, onLocDel } from "./locs2.js";
 
-export function applyWorldEntityLoc(host, entityIndex, type, payload) {
+export function applyWorldEntityLoc(host, entityIndex, type, payload, receivedAt) {
     if (type === "zone_partial") return;
     let deck = host.worldEntityLocs.get(entityIndex);
     if (!deck) {
@@ -32,7 +32,7 @@ export function applyWorldEntityLoc(host, entityIndex, type, payload) {
             onLocDel(deck, tile, level, shape, rotation);
             break;
         case "loc_anim":
-            onLocAnim(deck, tile, level, shape, rotation, payload.animId);
+            onLocAnim(deck, tile, level, shape, rotation, payload.animId, receivedAt);
             break;
     }
 }

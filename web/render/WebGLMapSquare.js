@@ -491,9 +491,11 @@ export class WebGLMapSquare {
                 const bounds = instanceLocBounds(packed, loc.offset);
                 const timeline = animationTrack(packed.durations, packed.loopStart, null, []);
                 const phase = packed.looping && loc.randomStart ? Math.random() * timeline.duration : 0;
+                // Deck geometry can arrive several client cycles after the packet.
+                const receivedAt = this.locAnimationOverrides?.get(loc.packetSlot)?.receivedAt;
+                const started = loc.preparedOrigin ? undefined : receivedAt ?? performance.now() - phase;
                 tracks.push({...placement, packed, bounds, frames: packed.frames, looping: packed.looping,
-                    baseFrame: packed.baseFrame, timeline, started: loc.preparedOrigin ? undefined : performance.now() - phase,
-                    buffer});
+                    baseFrame: packed.baseFrame, timeline, started, buffer});
             }
         } catch (error) {
             for (const [packed, buffer] of buffers) {

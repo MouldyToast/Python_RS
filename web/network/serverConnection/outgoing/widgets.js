@@ -23,3 +23,9 @@ export function sendResumePauseButton(socket, uid, slot) {
     socket.send(JSON.stringify({type: "resume_pause_button", uid, slot}));
     return true;
 }
+
+export function sendResumeNameDialog(socket, name) {
+    if (socket?.readyState !== WebSocket.OPEN) return false;
+    socket.send(JSON.stringify({type: "resume_namedialog", name}));
+    return true;
+}

@@ -22,4 +22,8 @@ export const EXCLUDED_SEQUENCES = new Set([
     9493, // toa_sot_cast_b
     8499, // basilisk_knight_melee
     11291, // wgs_heroic_climb_success_two
+    // Keep the authored cadence of the small idle helm movements.
+    13334, // sailing_alpha_helm_raft01_inactive01
+    13345, // sailing_alpha_helm_small01_inactive01
+    13356, // sailing_helm_3x8_inactive01
 ]);

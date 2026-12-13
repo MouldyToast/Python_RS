@@ -195,6 +195,12 @@ def close_modal():
     return ClientProt.CLOSE_MODAL, b""
 
 
+def resume_namedialog(name):
+    buf = JagBuf()
+    buf.pjstr(name)
+    return ClientProt.RESUME_P_NAMEDIALOG, buf.to_bytes()
+
+
 def resume_pause_button(uid, slot):
     buf = JagBuf(capacity=6)
     buf.p4_alt1(uid)

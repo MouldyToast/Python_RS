@@ -55,7 +55,7 @@ export function handleInboundWorld(client, type, payload, worldView, receivedAt)
     if (type === "loc_without_zone") return true;
     if (worldView) {
         if (type === "zone_partial" || type === "zone_full") worldView.locZone = payload;
-        client.worldRenderer?.applyWorldEntityLoc(worldView.id, type, payload);
+        client.worldRenderer?.applyWorldEntityLoc(worldView.id, type, payload, receivedAt);
         return true;
     }
     if (type === "zone_partial" || type === "zone_full") {

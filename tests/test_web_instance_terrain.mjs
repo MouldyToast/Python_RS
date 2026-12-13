@@ -342,6 +342,40 @@ test("instance placements bake one ordered frame group and append the non-loopin
     assert.deepEqual(scene.locAnimatedGroups[0].anim.frameLengths,[4,7]);
 });
 
+test("deck helm idle frames retain their cache cadence with scenery smoothing enabled", async () => {
+    const { LocEntity } = await import("../web/rs/scene/entity/LocEntity.js");
+    const { addLocEntities } = await import("../web/render/loader/SdMapDataLoader.js");
+    const idleSequences = [[13334, 6, 10], [13345, 4, 30], [13356, 4, 30]];
+    const activeSequence = [13336, 6, 10];
+    const sequences = new Map();
+    const scene = {locations: []};
+    for (const [seqId, count, delay] of [...idleSequences, activeSequence]) {
+        sequences.set(seqId, {
+            frameIds: Array.from({length: count}, (_, frame) => frame),
+            frameLengths: Array(count).fill(delay),
+            frameStep: count,
+        });
+        scene.locations.push({models: [new LocEntity(seqId, 10, 0, 1, 3, 4, seqId, false)]});
+    }
+    const builder = {
+        locTypeLoader: {load: id => ({id, models: {10: [1]}})},
+        locModelLoader: {
+            seqTypeLoader: {get: id => sequences.get(id)},
+            getModelAnimated: () => ({faceCount: 1, faceColors3: [0]}),
+        },
+    };
+    await addLocEntities(scene, builder, {}, undefined, new Set(), true);
+    for (const [index, [, count, delay]] of idleSequences.entries()) {
+        const {anim} = scene.locAnimatedGroups[index];
+        assert.deepEqual(anim.sourceFrames, Array.from({length: count}, (_, frame) => frame));
+        assert.deepEqual(anim.frameLengths, Array(count).fill(delay));
+        assert.equal(anim.frameStep, count);
+    }
+    const {anim: active} = scene.locAnimatedGroups.at(-1);
+    assert.equal(active.frames.length, 24);
+    assert.equal(active.frameLengths.reduce((total, length) => total + length), 60);
+});
+
 test("roof overhang frames reverse the winding of each transparent texture face", async () => {
     const {SceneBuffer} = await import("../web/render/buffer/SceneBuffer.js");
     const {isRoofLocModelType} = await import("../web/render/loc/SceneLocs.js");

@@ -24,6 +24,18 @@ const HELM_ACTION_SEQUENCES = new Set([
     13362, 13363, 13364, 13365, 13366,
 ]);
 
+// Raft helm actions share the native integer player pose with the
+// corresponding helm keyframes. GPU labels use fractional pivots and rotations.
+function isRaftHelmAction(seqId) {
+    return seqId >= 13340 && seqId <= 13344;
+}
+
+export function playerRaftHelmLift(player, worldViewId, defaultLift) {
+    const action = player.path?.actionPose;
+    return (worldViewId ?? -1) >= 0 && isRaftHelmAction(action?.seqId)
+        ? action.sequence?.verticalOffset ?? defaultLift : defaultLift;
+}
+
 export function playerHelmDepthMask(player, worldViewId) {
     const sequence = player.path?.actionPose?.seqId;
     if ((worldViewId ?? -1) < 0 || !HELM_ACTION_SEQUENCES.has(sequence)) return 0;
@@ -188,7 +200,7 @@ export function createPlayerRenderer({
         }
     }
 
-    function drawGroup(base, sample) {
+    function drawGroup(base, sample, integerPose = false) {
         if (!sample || !base?.models) return;
         const primary = loadSample(sample);
         if (!primary) return;
@@ -198,8 +210,8 @@ export function createPlayerRenderer({
             primary.sequence.baseId !== overlay.sequence.baseId) overlay = undefined;
         if (primary.sequence && !overlay && !base.models.some(model => model.hasBoneWeights ||
             primary.sequence.alphaCurves.some(([labels]) => labels.some(label => model.faceLabels[label]?.length)))) return;
-        const key = [base.appearance, primary.key, overlay?.key].join("|");
-        return { ...primary, key, base, overlay, masks: sample.masks, skeletalMasks: sample.skeletalMasks };
+        const key = [base.appearance, primary.key, overlay?.key].join("|") + (integerPose ? "|integer" : "");
+        return { ...primary, key, base, overlay, integerPose, masks: sample.masks, skeletalMasks: sample.skeletalMasks };
     }
 
     function loadSample(sample) {
@@ -217,7 +229,7 @@ export function createPlayerRenderer({
 
     function poseFor(group) {
         const { key, base, frame } = group;
-        if (!base.rig || !frame || group.overlay?.sequence) return;
+        if (group.integerPose || !base.rig || !frame || group.overlay?.sequence) return;
         if (poseCache.has(key)) {
             const cached = poseCache.get(key);
             poseCache.delete(key);
@@ -253,7 +265,7 @@ export function createPlayerRenderer({
             skeletal = { matrices: pose.matrices, alphas: [] };
         }
         const meshes = base.models.map(model => {
-            const animated = copyAnimated(model, !base.appearance.startsWith("action-"));
+            const animated = copyAnimated(model, !group.integerPose && !base.appearance.startsWith("action-"));
             if (skeletal) animated.animateSkeletal(skeletal);
             if (sequence && overlay?.frame) {
                 const selected = group.masks?.length ? new Set(group.masks) : undefined;
@@ -321,7 +333,8 @@ export function createPlayerRenderer({
                     player.path.rotation !== player.path.targetRot : now < player.ends || now < player.turnEnds;
                 const unanimated = shouldUseUnanimatedIdlePlayer(activePlayerCount, lowPriority, moving, !!action,
                     sample?.seqId, player.anim?.[0] ?? 808);
-                const group = drawGroup(base, unanimated ? undefined : sample);
+                const integerPose = (player.onWorldEntity || (player.worldViewId ?? -1) >= 0) && isRaftHelmAction(action?.seqId);
+                const group = drawGroup(base, unanimated ? undefined : sample, integerPose);
                 if (!group) {
                     if (base) result.set(player, base);
                     continue;

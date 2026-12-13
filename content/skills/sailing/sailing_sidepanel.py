@@ -12,13 +12,14 @@ from .sailing_defs import (
 )
 
 
-def open_sidepanel(session):
-    run_client_script(session, CS2_SCRIPT8776, session.username or "", 1, "", 1)
+def open_sidepanel(session, owner=None):
+    owner = session if owner is None else owner
+    run_client_script(session, CS2_SCRIPT8776, owner.username or "", 1, "", 1)
     run_client_script(session, CS2_SIDEBUTTON_SWITCH, 0)
     _open_sub(session, IF_SIDEPANEL, *SLOT_SIDE0, SUB_OVERLAY, "sailing_sidepanel")
     if_set_events(session, SLOT_STONE0, -1, -1, IfEvent.Op1)
 
-    boat_type = getattr(session, "sailing_boat_type", None)
+    boat_type = getattr(owner, "sailing_boat_type", None)
     last_slot = boat_type.stats.get("sidepanel_events_end", 16) if boat_type else 16
     if_set_events(session, COMP_SIDEPANEL_SWITCH_BUTTON, 0, 12, IfEvent.Op1)
     if_set_events(session, COMP_SIDEPANEL_FACILITIES_CLICKLAYER, 0, last_slot,

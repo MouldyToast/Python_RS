@@ -569,6 +569,7 @@ export class OsrsClient {
             toggleDisplayFps: () => this.toggleDisplayFps(),
             sendChat: (...args) => this.sendChat?.(...args),
             closeModal: () => this.closeModal?.(),
+            sendResumeNameDialog: name => this.sendResumeNameDialog?.(name),
             sendResumePauseButton: (uid, slot) => {
                 if (this.sendResumePauseButton?.(uid, slot)) {
                     this.resumePauseButtonSequence = (this.resumePauseButtonSequence ?? 0) + 1;
@@ -920,7 +921,7 @@ export class OsrsClient {
                 }
             } else if ((manager.rootInterface === WELCOME_SCREEN_GROUP_ID && payload.scriptId === WELCOME_BANNER_SCRIPT) ||
                 (manager.rootInterface === RESIZABLE_GAMEFRAME_GROUP_ID &&
-                    (payload.scriptId === LOGIN_SCRIPT || payload.scriptId === 1749 || payload.scriptId === CHATDEFAULT_STOPINPUT_SCRIPT ||
+                    (payload.scriptId === LOGIN_SCRIPT || payload.scriptId === 109 || payload.scriptId === 1749 || payload.scriptId === CHATDEFAULT_STOPINPUT_SCRIPT ||
                         payload.scriptId === CHATDEFAULT_RESTOREINPUT_SCRIPT || SAILING_WIDGET_SCRIPTS.has(payload.scriptId)))) {
                 await this.runClientScript(payload.scriptId, payload.args);
             }

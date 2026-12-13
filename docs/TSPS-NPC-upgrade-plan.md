@@ -150,6 +150,81 @@ player depth bias and floor projection.
 [TSPS helm animation caller](https://github.com/RSPSApp/tsps/blob/88c79235cd948192dfbebf65e34b370077ffb717/server/plugins/skills/sailing/Helm.Sailing.js#L151) ·
 [TSPS player depth](https://github.com/RSPSApp/tsps/blob/88c79235cd948192dfbebf65e34b370077ffb717/client/render/shaders/player.vert.glsl#L169)
 
+The raft helm now starts its animation from the tick message timestamp. In
+a Port Sarim Chromium trace with cache 2796, player hold sequence 13341 and
+deck helm sequence 13336 arrived together. Before the fix the deck worker
+returned 418 ms after receipt, the mesh installed at 487 ms, and the first
+paired draw showed player frame 5 and helm frame 0. After the fix the first
+paired draw was at 625 ms and showed player frame 6 and helm frame 3. Two
+hold replays kept the original start time. Across 173 paired hold draws,
+168 showed the corresponding keyframes and five showed the helm advancing
+one client cycle ahead at a shared frame boundary. TSPS starts classic loc
+stepping one cycle back, and the player steps after its frame-length counter
+is exceeded. A different loc sequence starts from its own packet timestamp.
+[TSPS helm pair and replay](https://github.com/RSPSApp/tsps/blob/572c224c462a594bd9a6221f6f68f40c52992a68/server/plugins/skills/sailing/Helm.Sailing.js#L151) ·
+[TSPS deck override replay](https://github.com/RSPSApp/tsps/blob/572c224c462a594bd9a6221f6f68f40c52992a68/client/render/render/locs2.ts#L278) ·
+[TSPS classic loc stepping](https://github.com/RSPSApp/tsps/blob/572c224c462a594bd9a6221f6f68f40c52992a68/client/render/loc/LocAnimated.ts#L157)
+
+Fixed-frame Port Sarim captures with cache 2796 used player and helm frame
+pairs (0, 0), (6, 3) and (11, 5). The player and helm shared the same X/Z
+origin. Across 51 rendered grab, hold and trim frames, including all 12
+hold frames, the player's 13,158 posed vertices matched the RuneLite 1.13.9
+integer transform exactly. The probe decoded the frame and skeleton bytes
+with the revision 243 client and used the same player mesh as the browser.
+The GPU label matrices deviated by up to 8.05 model units on a hand vertex
+during hold and 10.61 during trim. Selected smoothed helm subframes moved
+the sampled grip vertices by at most one model unit. The browser had lifted
+the player ten units off the authored deck. Raft helm sequences 13340–13344
+now use the cached integer pose and read the eight-unit lift from the
+active sequence. Player picking accounts for the same lift.
+[TSPS player GPU pose](https://github.com/RSPSApp/tsps/blob/49caf79dbab6364a68dd43a9692d326074983aed/client/render/player/PlayerRenderer.ts#L626) ·
+[TSPS player CPU pose](https://github.com/RSPSApp/tsps/blob/49caf79dbab6364a68dd43a9692d326074983aed/client/render/player/PlayerRenderer.ts#L1523) ·
+[TSPS sequence lift in overlays](https://github.com/RSPSApp/tsps/blob/49caf79dbab6364a68dd43a9692d326074983aed/client/render/render/overlays3.ts#L388)
+
+Retesting hold frame pair (6, 3) from the front and rear quarters with the
+default and recoloured sleeves kept the depth overrides. Removing the
+left-hand and sleeve override exposed skin through the oar and changed
+sleeve occlusion. Removing the raft's right-foot override drew the boot
+over part of the oar base. A matched RuneLite gameplay screenshot remains
+open for installation-specific differences in GPU plugins or appearance.
+
+Idle helms use the authored keyframe cadence. Cache 2796 sequence 13334
+for the raft has six 200 ms frames. Skiff and sloop idle sequences 13345
+and 13356 each have four 600 ms frames. The prior raft renderer still
+completed a loop in 1.2 seconds, but it baked 24 poses and could move a
+helm vertex about 6.5 units in a 40 ms interval. Excluding these three
+idle sequences from scenery smoothing restores the six or four authored
+poses at their original intervals. Grab, hold and trim sequences use
+their existing playback paths.
+[TSPS scenery smoothing default](https://github.com/RSPSApp/tsps/blob/49caf79dbab6364a68dd43a9692d326074983aed/client/game/plugins/animationsmoothing/AnimationSmoothingPlugin.ts#L14) ·
+[TSPS cache frame stepping](https://github.com/RSPSApp/tsps/blob/49caf79dbab6364a68dd43a9692d326074983aed/client/render/loc/LocAnimated.ts#L157)
+
+Port gangplanks and mooring points now board a guest onto the owner's
+existing world entity. The revision 243 name prompt uses script 109 and
+`RESUME_P_NAMEDIALOG` (opcode 9, null-terminated name). The gangplank's
+`Board-friend` operation and the boat list's component 934:8 share the
+same continuation. It checks the owner's online visibility, that the owner
+is aboard their own boat at this dock, and the cache's player capacity of
+2, 5 or 10. A guest follows the captain's deck and returns ashore when the
+captain leaves. Boarding updates the guest panel and passenger count
+without writing any personal boat slot to the guest.
+
+Disembarking saves the boat's dock and fine pose per owned slot. The
+gangplank's revision 243 `Board-previous` action selects the last personally
+boarded slot and shares the dock checks of ordinary boarding. It can reuse
+the tracked moored deck or rebuild it at the saved pose after a despawn.
+The Python implementation retains its existing starter-boat path and can
+assign a dock on the first boarding of an older ownership record without
+saved docking data. `Board-previous` uses the revision 243 cache operation
+and TSPS's owned-slot boarding rules.
+A two-client Chromium run with cache 2796 checked the gangplank and boat
+list prompts, guest membership, return to shore when the owner
+disembarked, and reboarding with both a tracked moored deck and a newly
+allocated deck at the saved pose.
+[TSPS gangplank guest and selection handlers](https://github.com/RSPSApp/tsps/blob/851c9dcb107e517397ed38f532b0fe24e5d6a38e/server/plugins/skills/sailing/Gangplank.Sailing.js#L67) ·
+[TSPS guest membership and owned boarding rules](https://github.com/RSPSApp/tsps/blob/851c9dcb107e517397ed38f532b0fe24e5d6a38e/server/src/main/typescript/elvarg/game/content/sailing/Sailing.ts#L185) ·
+[TSPS guest panel](https://github.com/RSPSApp/tsps/blob/851c9dcb107e517397ed38f532b0fe24e5d6a38e/server/plugins/skills/sailing/Panel.Sailing.js#L130)
+
 SceneRaycaster and terrain picking undo the deck's rendered model-view
 transform. The picked loc keeps its native deck tile, plane and world
 entity ID. Menus use the deck's own loc option mask. The native
