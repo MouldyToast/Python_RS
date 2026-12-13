@@ -3,6 +3,7 @@ import { ModelData } from "../model/ModelData.js";
 export class Scene {
     static MAX_LEVELS = 4;
     static MAP_SQUARE_SIZE = 64;
+    static MAP_SQUARE_BORDER_SIZE = 6;
     static UNITS_TILE_HEIGHT_BASIS = 8;
     static UNITS_LEVEL_HEIGHT = 240;
 

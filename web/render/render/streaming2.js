@@ -70,6 +70,7 @@ export function queueLoadMap(workerPool, {
     const input = {
         source,
         scene: { square: scene.square, planes, types: scene.types, models: scene.models, normalBorders, smoothTerrain,
+            terrainBorder: scene.terrainBorder,
             animatedRoofLocs: roofCutawayGeometry && scene.locAnimations?.map(({roofTile, planeCullLevel, shape, width, length}) =>
                 ({roofTile, planeCullLevel, shape, width, length})) },
         level, layers: nextLayers, heights, heightMapSquares, textures, textureSize, scrollingLayers, npcTypes, locUpdate, residentAnimations, locSourceUpdate, instance, minimizeDrawCalls, allPlanes, roofCutawayGeometry,

@@ -1,3 +1,4 @@
+import { Scene } from "./rs/scene/Scene.js";
 import { getLocAnimationOverride, locOverridesBySlot } from "./rs/scene/LocOverride.js";
 import { scenerySequence } from "./rs/scene/LocPacketAnimation.js";
 import { compressPriority } from "./render/buffer/VertexBuffer.js";
@@ -108,6 +109,15 @@ export function actorGeometry(meshes, scale = [128, 128], recolor = {}, {
 }
 
 export function squareHeight(squares, level, x, z, fallback) {
+    const border = Scene.MAP_SQUARE_BORDER_SIZE;
+    const span = Scene.MAP_SQUARE_SIZE + 2 * border;
+    if (fallback?.terrainBorder) {
+        const u = Math.floor(x) - fallback.square[0] * Scene.MAP_SQUARE_SIZE + border;
+        const v = Math.floor(z) - fallback.square[1] * Scene.MAP_SQUARE_SIZE + border;
+        if (u >= 0 && u < span && v >= 0 && v < span) {
+            return fallback.terrainBorder[(level * span + v) * span + u] * Scene.UNITS_TILE_HEIGHT_BASIS / 128;
+        }
+    }
     const square = squares.get(`${x >> 6},${z >> 6}`);
     if (square) return square.planes[level].heights[(x & 63) * 64 + (z & 63)] / 128;
     const localX = Math.max(0, Math.min(63, x - fallback.square[0] * 64));

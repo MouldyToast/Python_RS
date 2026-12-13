@@ -2,6 +2,7 @@ import { getLocAnimationOverride, isLocSuppressed, locOverridesBySlot } from "./
 import { LocEntity } from "./entity/LocEntity.js";
 import { preparedLocSequence } from "./LocPacketAnimation.js";
 import { GroupCache } from "../cache/CacheIndex.js";
+import { HEIGHT_MAP_LAYERS, getTileSurfaceKind } from "../../game/scene/TileSurface.js";
 import { Scene } from "./Scene.js";
 import { ByteBuffer } from "../io/ByteBuffer.js";
 import { generateHeight } from "../util/HeightCalc.js";
@@ -167,11 +168,12 @@ export class SceneBuilder {
     async buildSquareTerrain(square, materials, signal) {
         const [mx, my] = square.square;
         const size = Scene.MAP_SQUARE_SIZE;
-        // A 10-tile blend window at corners 0..64 covers local tiles -4..69.
-        const padding = 4;
-        const span = size + 10;
+        // TSPS builds the core and its six-tile border as one scene.
+        const padding = Scene.MAP_SQUARE_BORDER_SIZE;
+        const span = size + 2 * padding;
         const baseX = mx * size - padding, baseY = my * size - padding;
         const scene = new Scene(Scene.MAX_LEVELS, span, span);
+        const empty = [];
         for (let x = Math.max(0, mx - 1); x <= Math.min(255, mx + 1); x++) {
             for (let y = Math.max(0, my - 1); y <= Math.min(255, my + 1); y++) {
                 signal?.throwIfAborted();
@@ -179,8 +181,19 @@ export class SceneBuilder {
                 signal?.throwIfAborted();
                 if (data) this.decodeTerrain(scene, data, x * size - baseX, y * size - baseY, baseX, baseY);
                 else if (x === mx && y === my) throw new Error(`Missing terrain for square ${mx},${my}`);
+                else empty.push([x, y]);
             }
         }
+        for (const [x, y] of empty) {
+            const startX = Math.max(0, x * size - baseX);
+            const startY = Math.max(0, y * size - baseY);
+            const endX = Math.min(span, (x + 1) * size - baseX);
+            const endY = Math.min(span, (y + 1) * size - baseY);
+            for (let level = 0; level < Scene.MAX_LEVELS; level++) {
+                this.loadEmptyTerrain(scene, level, startX, startY, endX, endY);
+            }
+        }
+        square.terrainBorder = this.packTerrainBorder(scene, materials);
 
         const textures = new Set(square.sourceTextureIds);
         square.planes.forEach((plane, level) => {
@@ -215,15 +228,62 @@ export class SceneBuilder {
             }
         });
         square.sourceTextureIds = square.textureIds.filter(id => textures.has(id));
-        this.blendSquareUnderlays(square, materials.components);
+        this.blendSquareUnderlays(square, materials.components, padding);
     }
 
-    blendSquareUnderlays(square, components) {
+    loadEmptyTerrain(scene, level, startX, startY, endX, endY) {
+        const heights = scene.tileHeights[level];
+        const below = scene.tileHeights[level - 1];
+        for (let x = startX; x < endX; x++) {
+            for (let y = startY; y < endY; y++) {
+                heights[x][y] = below ? below[x][y] - Scene.UNITS_LEVEL_HEIGHT : 0;
+            }
+        }
+        if (startX > 0) {
+            for (let y = startY + 1; y < endY; y++) heights[startX][y] = heights[startX - 1][y];
+        }
+        if (startY > 0) {
+            for (let x = startX + 1; x < endX; x++) heights[x][startY] = heights[x][startY - 1];
+        }
+        // TSPS prefers the west seam, then south, then the shared corner.
+        for (const [dx, dy] of [[-1, 0], [0, -1], [-1, -1]]) {
+            const x = startX + dx, y = startY + dy;
+            if (x < 0 || y < 0 || heights[x][y] === (below?.[x][y] ?? 0)) continue;
+            heights[startX][startY] = heights[x][y];
+            break;
+        }
+    }
+
+    packTerrainBorder(scene, materials) {
+        const size = scene.sizeX;
+        const area = size * size;
+        const data = new Int16Array(HEIGHT_MAP_LAYERS * area);
+        for (let z = 0; z < size; z++) {
+            for (let x = 0; x < size; x++) {
+                const index = z * size + x;
+                const bridge = Number(!!(scene.tileRenderFlags[1][x][z] & 2));
+                for (let level = 0; level < Scene.MAX_LEVELS; level++) {
+                    data[level * area + index] = Math.abs(scene.tileHeights[level][x][z]) /
+                        Scene.UNITS_TILE_HEIGHT_BASIS;
+                    const surfaceLevel = level + bridge;
+                    if (surfaceLevel >= Scene.MAX_LEVELS) continue;
+                    const underlay = materials.underlays[scene.tileUnderlays[surfaceLevel][x][z] - 1];
+                    const overlay = materials.overlays[(scene.tileOverlays[surfaceLevel][x][z] & 32767) - 1];
+                    const shape = overlay ? scene.tileShapes[surfaceLevel][x][z] : -1;
+                    const rotation = overlay ? scene.tileRotations[surfaceLevel][x][z] : 0;
+                    data[(Scene.MAX_LEVELS + level) * area + index] = getTileSurfaceKind(shape, rotation,
+                        underlay?.[0] != null || underlay?.[1] != null, overlay?.[0] != null || overlay?.[1] != null);
+                }
+            }
+        }
+        return data;
+    }
+
+    blendSquareUnderlays(square, components, offset = 4) {
         const tileUnderlays = square.planes.map(plane => plane.underlayRows);
         const size = square.size;
         const span = tileUnderlays[0].length;
         const scene = {sizeX: span, sizeY: span, tileUnderlays};
-        const offset = 4; // First padded row represents local tile -4.
         square.planes.forEach((plane, level) => {
             const colors = this.blendUnderlays(scene, level, components);
             plane.underlayCorners = [];

@@ -4,6 +4,8 @@ import test from "node:test";
 import {
     HEIGHT_MAP_LAYERS, TILE_SURFACE_NONE, TILE_SURFACE_PLAIN, TILE_SURFACE_SHAPED,
 } from "../web/game/scene/TileSurface.js";
+import { SceneBuilder } from "../web/rs/scene/SceneBuilder.js";
+import { squareHeight } from "../web/scene_geometry.js";
 import { loadHeightMapTextureData } from "../web/render/loader/SdMapDataLoader.js";
 
 test("height maps retain original height planes and use linked tile surfaces across square borders", () => {
@@ -48,4 +50,40 @@ test("camera grounding follows the shader's plain-tile split and highest footpri
     assert.equal(sampleActorStandingHeightForWorldTile(square, 0, 0.5, 0.5, 32), 0.75);
     heights[4 * 76 * 76 + 6 * 76 + 6] = TILE_SURFACE_SHAPED;
     assert.equal(sampleActorStandingHeightForWorldTile(square, 0, 0.5, 0.5, 0), 0.25);
+});
+
+test("an ordinary cache square has the same shared edge before its neighbour streams", async () => {
+    const reads = [];
+    const builder = new SceneBuilder({
+        async getTerrainData(x, z) {
+            reads.push([x, z]);
+            return [x, z];
+        },
+    });
+    builder.decodeTerrain = (scene, [mx, mz], offsetX, offsetZ) => {
+        for (let x = Math.max(0, offsetX); x < Math.min(scene.sizeX, offsetX + 64); x++) {
+            for (let z = Math.max(0, offsetZ); z < Math.min(scene.sizeY, offsetZ + 64); z++) {
+                scene.tileHeights[0][x][z] = -(mx * 64 + x - offsetX + mz * 64 + z - offsetZ) * 8;
+                scene.tileUnderlays[0][x][z] = 1;
+            }
+        }
+    };
+    const materials = {underlays: [[0x1234, null]], overlays: [], components: []};
+    const square = (x, z) => ({square: [x, z], size: 64, sourceTextureIds: [], textureIds: [],
+        planes: Array.from({length: 4}, () => ({}))});
+    const west = square(50, 50);
+    await builder.buildSquareTerrain(west, materials);
+    assert.equal(reads.length, 9);
+    const east = square(51, 50);
+    await builder.buildSquareTerrain(east, materials);
+    const x = 51 * 64, z = 50 * 64 + 30;
+    const expected = east.planes[0].heights[30] / 128;
+    assert.notEqual(expected, west.planes[0].heights[63 * 64 + 30] / 128);
+    assert.equal(squareHeight(new Map(), 0, x, z, west), expected);
+    const data = loadHeightMapTextureData(west, new Map(), () => assert.fail("cache border should supply the sample"));
+    assert.equal(data[36 * 76 + 70] * 8 / 128, expected);
+    assert.equal(data[(4 * 76 + 36) * 76 + 70], TILE_SURFACE_PLAIN);
+    assert.notEqual(data.buffer, west.terrainBorder.buffer);
+    const exported = {...west, terrainBorder: Array.from(west.terrainBorder)};
+    assert.deepEqual(loadHeightMapTextureData(exported, new Map()), data);
 });

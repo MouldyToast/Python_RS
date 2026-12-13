@@ -21,9 +21,9 @@ import { LocEntity } from "../../rs/scene/entity/LocEntity.js";
 import { preparedLocSequence, scenerySequence } from "../../rs/scene/LocPacketAnimation.js";
 import { getMapSquareId } from "../../rs/map/MapFileIndex.js";
 import { npcOwnerMapId } from "../npc/NpcRenderTemplate.js";
-import { TILE_FACES } from "../../rs/scene/SceneTileModel.js";
+import { Scene } from "../../rs/scene/Scene.js";
 import {
-    HEIGHT_MAP_LAYERS, MAX_LEVELS, TILE_SURFACE_NONE, TILE_SURFACE_PLAIN, TILE_SURFACE_SHAPED,
+    HEIGHT_MAP_LAYERS, MAX_LEVELS, TILE_SURFACE_NONE, getTileSurfaceKind,
 } from "../../game/scene/TileSurface.js";
 
 import { TILE_FLAG_BRIDGE } from "../../game/scene/TileRenderFlags.js";
@@ -90,7 +90,7 @@ export async function loadInstanceMinimapData(state, scene, input) {
         ...await loadMinimapData(state, {scene: {size, planes}, instance: true, minimapVars: input.sceneryVars}, true)};
 }
 
-export const SCENE_BORDER_SIZE = 6;
+export const SCENE_BORDER_SIZE = Scene.MAP_SQUARE_BORDER_SIZE;
 export const HEIGHT_MAP_SIZE = MAP_SQUARE_SIZE + SCENE_BORDER_SIZE * 2;
 
 function tileSurfaceKind(square, level, tile) {
@@ -102,13 +102,12 @@ function tileSurfaceKind(square, level, tile) {
     const [overlayColor, overlayTexture, shape, rotation] = plane.overlays[tile] ?? [null, null, -1, 0];
     const hasUnderlay = plane.colors[tile] != null || plane.floorTextures[tile] != null;
     const hasOverlay = overlayColor != null || overlayTexture != null;
-    const modelShape = shape + 1;
-    const hasFaces = TILE_FACES[modelShape][rotation].some(face => face.overlay ? hasOverlay : hasUnderlay);
-    if (!hasFaces) return TILE_SURFACE_NONE;
-    return modelShape <= 2 ? TILE_SURFACE_PLAIN : TILE_SURFACE_SHAPED;
+    return getTileSurfaceKind(shape, rotation, hasUnderlay, hasOverlay);
 }
 
 export function loadHeightMapTextureData(scene, squares, height) {
+    // The worker transfers the upload buffer. Keep the source border intact.
+    if (scene.terrainBorder) return new Int16Array(scene.terrainBorder);
     const baseX = scene.square[0] * MAP_SQUARE_SIZE - SCENE_BORDER_SIZE;
     const baseZ = scene.square[1] * MAP_SQUARE_SIZE - SCENE_BORDER_SIZE;
     const layerSize = HEIGHT_MAP_SIZE * HEIGHT_MAP_SIZE;
