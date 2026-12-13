@@ -63,6 +63,10 @@ ASSETS = {
     "/render/loc/LocAnimated.js": ("render/loc/LocAnimated.js", "text/javascript; charset=utf-8"),
     "/render/render/locs.js": ("render/render/locs.js", "text/javascript; charset=utf-8"),
     "/render/render/worldEntity.js": ("render/render/worldEntity.js", "text/javascript; charset=utf-8"),
+    "/rs/config/worldentitytype/WorldEntityType.js": ("rs/config/worldentitytype/WorldEntityType.js", "text/javascript; charset=utf-8"),
+    "/rs/config/worldentitytype/WorldEntityTypeLoader.js": ("rs/config/worldentitytype/WorldEntityTypeLoader.js", "text/javascript; charset=utf-8"),
+    "/render/render/worldEntityMotion.js": ("render/render/worldEntityMotion.js", "text/javascript; charset=utf-8"),
+    "/render/WorldEntityAnimator.js": ("render/WorldEntityAnimator.js", "text/javascript; charset=utf-8"),
     "/render/render/locs2.js": ("render/render/locs2.js", "text/javascript; charset=utf-8"),
     "/rs/scene/LocOverride.js": ("rs/scene/LocOverride.js", "text/javascript; charset=utf-8"),
     "/network/serverConnection/handlers/inboundWorld.js": ("network/serverConnection/handlers/inboundWorld.js", "text/javascript; charset=utf-8"),
@@ -1160,7 +1164,7 @@ class CacheScenes:
             else:
                 self.scenery_selectors = map_loader.scenery_selectors
             indices = {i: ArchiveIndex.parse(cache, i).group_file_ids for i in (0, 1, 2, 3, 4, 5, 7, 9, 12, 13, 14, 15, 17, 18, 19, 20, 22)}
-            indices[2] = {g: indices[2][g] for g in (1, 3, 4, 5, 6, 8, 9, 10, 11, 12, 13, 14, 19, 32, 33, 34, 35, 38, 39)}
+            indices[2] = {g: indices[2][g] for g in (1, 3, 4, 5, 6, 8, 9, 10, 11, 12, 13, 14, 19, 32, 33, 34, 35, 38, 39, 72)}
             music = ArchiveIndex.parse(cache, 6)
             indices[6] = music.group_file_ids
             sprites = ArchiveIndex.parse(cache, 8)

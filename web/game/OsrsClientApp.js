@@ -190,8 +190,10 @@ function positionKey({ x, z, level }) {
 
 async function showPosition(next, receivedAt = performance.now()) {
     currentPosition = next;
-    const key = positionKey(next);
-    if (currentScene?.covers(next) || key === sceneKey) {
+    const root = renderer.getRootPosition(next);
+    if (!root) return;
+    const key = positionKey(root);
+    if (currentScene?.covers(root) || key === sceneKey) {
         currentScene?.update(next, receivedAt);
         return;
     }
@@ -204,7 +206,7 @@ async function showPosition(next, receivedAt = performance.now()) {
     const controller = new AbortController();
     pendingScene = controller;
     try {
-        const loaded = await renderer.loadScene(next, controller.signal, sceneryVars);
+        const loaded = await renderer.loadScene(root, controller.signal, sceneryVars);
         if (controller.signal.aborted) {
             loaded.dispose();
             return;

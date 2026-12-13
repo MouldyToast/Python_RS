@@ -111,5 +111,5 @@ export function scheduleLocReload(host, x, y, group = "loc") {
         const batch = new Map(pending);
         pending.clear();
         host.refreshLocGeometry?.(batch);
-    }, LOC_RELOAD_FLUSH_DELAY_MS);
+    }, host.locReloadFlushDelay ?? LOC_RELOAD_FLUSH_DELAY_MS);
 }

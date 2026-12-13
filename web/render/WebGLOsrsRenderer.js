@@ -1,3 +1,5 @@
+import { WorldEntityAnimator } from "./WorldEntityAnimator.js";
+import { getWorldEntityMovement } from "./render/worldEntityMotion.js";
 import { applyWorldEntityLoc, clearWorldEntityLocs } from "./render/worldEntity.js";
 import { disposeStartup, initCache } from "./render/init/cache.js";
 import { initOverlays } from "./render/init/overlays.js";
@@ -27,6 +29,16 @@ export class WebGLOsrsRenderer extends GameRenderer {
     locMapRevisions = new Map();
     locRevision = 0;
     worldEntityLocs = new Map();
+    worldEntityOverlays = new Map();
+    worldEntityAnimator = new WorldEntityAnimator();
+
+    getRootPosition(actor) {
+        if (!actor.onWorldEntity) return actor;
+        const views = this.osrsClient.worldViewManager;
+        const view = views.findWorldViewAt(actor.x, actor.z);
+        const movement = view && getWorldEntityMovement(view, views.getWorldEntity(view.id));
+        return movement ? {x: movement.x, z: movement.z, level: 0} : undefined;
+    }
     sceneFrameHold = new SceneFrameHold();
     roofCutaway = new RoofCutaway();
     roofCutawayGeometry;

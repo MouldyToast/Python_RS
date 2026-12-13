@@ -1,3 +1,5 @@
+import { clearWorldEntityOverlays, ensureWorldEntityOverlaysLoaded } from "./render/render/worldEntity.js";
+import { projectDeckToWorld } from "./render/render/worldEntityMotion.js";
 import { getCollisionFlagAt } from "./render/render/collision.js";
 import {receiveUpdate} from "./game/movement/PlayerMovementSync.js";
 import {isForcedMovementActive, isPlayerMoving} from "./game/ecs/PlayerEcs.js";
@@ -18,7 +20,7 @@ import { sceneryBatchVisibility, sceneryRangeVisible, selectSceneryRange } from 
 import { addLocAlphaDraws, createSceneryDraw, drawTerrain, filterSceneryRanges, isMapWithinRenderDistance } from "./render/render/draw2.js";
 import { createOverlay, projectOverlay } from "./ui/devoverlay/Overlay.js";
 import { ensureActorTileSelectionForFrame } from "./render/render/overlays4.js";
-import { updateAnimatedLocs } from "./render/render/tick.js";
+import { tickWorldEntities, updateAnimatedLocs } from "./render/render/tick.js";
 import { shouldRenderNpcFromMap, shouldRenderPlayerIndex } from "./render/render/tick2.js";
 import { resolveUnbatchedNpcGeometry } from "./render/render/anim/npc2.js";
 import { createPlayerDrawBatch } from "./render/player/PlayerDrawBatch.js";
@@ -195,6 +197,15 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
     const drawnMeshes = () => instanceHost.instanceTerrain?.meshes ?? terrain;
     const collisionFlagAt = (plane, x, z) => getCollisionFlagAt(renderer, drawnMeshes(), plane, x, z);
     const drawnSources = () => instanceHost.instanceTerrain?.sources ?? mapManager.activeSquares;
+    const deckHost = {workerPool: worker, installSquare, scheduleDraw, sceneryVars: () => sceneryVars};
+    const worldViews = () => renderer.osrsClient.worldViewManager;
+    function actorDeck(actor) {
+        const id = actor.worldViewId ?? (actor.onWorldEntity && worldViews().findWorldViewAt(actor.x, actor.z)?.id);
+        return typeof id === "number" && id >= 0 ? renderer.worldEntityOverlays.get(id) : undefined;
+    }
+    function isDeckActor(actor) {
+        return actor.onWorldEntity || (actor.worldViewId ?? -1) >= 0;
+    }
     const borderScenery = new WeakMap();
     const layouts = new Map();
     const actorBufferBounds = new WeakMap();
@@ -562,8 +573,9 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
     function actorGrounding(actor, offset, halfSize) {
         const tileX = Math.floor(offset[0] + baseX + 32), tileZ = Math.floor(offset[2] + baseZ + 32);
         const key = `${tileX >> 6},${tileZ >> 6}`;
-        const square = drawnMeshes().get(key);
-        const source = drawnSources().get(key);
+        const deck = actorDeck(actor);
+        const square = isDeckActor(actor) ? deck?.meshes?.get(key) : drawnMeshes().get(key);
+        const source = deck ? deck.sources?.get(key) : drawnSources().get(key);
         if (!square || !source) return;
         const plane = resolveHeightSamplePlaneForLocal(source, actor.level, tileX & 63, tileZ & 63);
         return { square, plane, halfSize, elevation: actor.elevation ?? 0 };
@@ -576,6 +588,15 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         gl.uniform3f(mapOriginUniform, square.x - baseX - 32, TERRAIN_Y_ORIGIN, square.z - baseZ - 32);
     }
 
+    let frameEye, activeTransform;
+    function bindWorldEntity(id) {
+        const transform = renderer.worldEntityAnimator.getTransform(id);
+        if (activeTransform === transform) return;
+        activeTransform = transform;
+        gl.uniformMatrix4fv(cameraUniform, false, transform?.matrix ?? view.matrix);
+        gl.uniform3fv(cameraEyeUniform, transform?.eye ?? frameEye);
+    }
+
     function drawActor(actor, now, buffer, count, offset, planes, npcMesh, translucentDraws,
         poseRow = -1, { slot, alphaOnly = false } = {}) {
         const grounding = slot ?? actorGrounding(actor, offset,
@@ -584,6 +605,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         const { square, plane, halfSize, elevation } = grounding;
 
         function drawGroundedPose(layout, start = 0, end = count, painter) {
+            bindWorldEntity(square.worldViewId);
             bindActorSquare(square);
             gl.uniform1i(actorKindUniform, npcMesh ? 2 : 1);
             gl.uniform1i(playerPoseRowUniform, poseRow);
@@ -612,8 +634,9 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             const opaqueEnd = first === npcMesh?.buffer ? npcMesh.opaqueEnd : bounds.opaqueEnd;
             const splitAlpha = opaqueEnd === undefined ? bounds.hasAlpha : opaqueEnd < count;
             if (splitAlpha) {
-                const matrix = view.matrix;
-                const depth = matrix[3] * offset[0] + matrix[7] * offset[1] + matrix[11] * offset[2];
+                const matrix = renderer.worldEntityAnimator.getTransform(square.worldViewId)?.matrix ?? view.matrix;
+                const depth = matrix[3] * offset[0] + matrix[7] * offset[1] + matrix[11] * offset[2] +
+                    matrix[15] - view.matrix[15];
                 translucentDraws.push({
                     depth, writeDepth: !!npcMesh,
                     draw() {
@@ -688,13 +711,13 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             if (!model) continue;
             const at = actorPosition(player, now);
             const halfSize = footprintHalf(playerFootprint(player, now));
-            const offset = [at.x - baseX - 31.5, groundY(at.x, at.z, halfSize), at.z - baseZ - 31.5];
-            if (model.poseRow === undefined &&
+            const offset = [at.x - baseX - 31.5, groundY(at.x, at.z, halfSize, player.level, actorDeck(player)), at.z - baseZ - 31.5];
+            if (!isDeckActor(player) && model.poseRow === undefined &&
                 !actorInFrustum(planes, offset, actorBufferBounds.get(model.buffer))) continue;
             const grounding = actorGrounding(player, offset, halfSize);
             if (!grounding) continue;
             const { square } = grounding;
-            appendPlayerPrayer(icons, player, h => projectActorOverlay(offset, h),
+            appendPlayerPrayer(icons, player, h => projectActorOverlay(offset, h, square.worldViewId),
                 actorBufferBounds.get(model.buffer)?.top ?? 200 / 128);
             let bySquare = batches.get(model);
             if (!bySquare) batches.set(model, bySquare = new Map());
@@ -712,6 +735,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
                         translucentDraws, poseRow, { slot });
                     continue;
                 }
+                bindWorldEntity(square.worldViewId);
                 bindActorSquare(square);
                 gl.uniform1i(actorKindUniform, 1);
                 gl.uniform1i(playerPoseRowUniform, poseRow);
@@ -730,10 +754,14 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         }
     }
 
-    function getSquareNpcBundles(scene) {
+    function getSquareNpcBundles(scene, worldViewId) {
         let bundles = npcBundles.get(scene);
         if (!bundles) {
-            const instances = squareNpcInstances(npcInstances, ...scene.square, level);
+            const deckView = worldViewId === undefined ? undefined : worldViews().getWorldView(worldViewId);
+            const instances = worldViewId === undefined ? squareNpcInstances(npcInstances, ...scene.square, level) :
+                npcInstances.filter(npc => deckView && npc.worldViewId === worldViewId &&
+                    ((npc.x + deckView.baseX) >> 6) === scene.square[0] &&
+                    ((npc.z + deckView.baseY) >> 6) === scene.square[1]);
             bundles = createNpcRenderBundles(instances, npcMeshes);
             npcBundles.set(scene, bundles);
         }
@@ -743,6 +771,9 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
     function* installedNpcBundles() {
         for (const [key, scene] of drawnSources()) {
             if (drawnMeshes().has(key)) yield* getSquareNpcBundles(scene);
+        }
+        for (const deck of renderer.worldEntityOverlays.values()) {
+            for (const [key, square] of deck.meshes ?? []) yield* getSquareNpcBundles(deck.sources.get(key), square.worldViewId);
         }
     }
 
@@ -821,16 +852,18 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         }
     }
 
-    function groundY(x, z, halfSize, plane = level) {
+    function groundY(x, z, halfSize, plane = level, deck) {
         const tileX = Math.floor(x + 0.5), tileZ = Math.floor(z + 0.5);
         const u = x + 0.5 - tileX, v = z + 0.5 - tileZ;
-        const square = drawnSources().get(`${tileX >> 6},${tileZ >> 6}`);
+        const key = `${tileX >> 6},${tileZ >> 6}`;
+        const square = (deck ? deck.sources : drawnSources())?.get(key);
         const mapLevel = resolveHeightSamplePlaneForLocal(square, plane, tileX & 63, tileZ & 63);
-        const mesh = drawnMeshes().get(`${tileX >> 6},${tileZ >> 6}`);
+        const mesh = (deck ? deck.meshes : drawnMeshes())?.get(key);
         if (mesh && square) {
             return TERRAIN_Y_ORIGIN + sampleActorStandingHeightForWorldTile(mesh, mapLevel,
                 x + 0.5, z + 0.5, halfSize) + (halfSize > 0 ? ACTOR_GROUND_CLEARANCE_MODEL_UNITS / 128 : 0);
         }
+        if (deck) return TERRAIN_Y_ORIGIN;
         const fallback = square ?? center;
         if (!fallback) return TERRAIN_Y_ORIGIN;
         const south = heightAt(tileX, tileZ, fallback, mapLevel) * (1 - u) +
@@ -905,14 +938,21 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
     function draw(now) {
         const frameCycle = now / 20;
         const cycle = Math.floor(frameCycle);
-        renderer.osrsClient.worldViewManager.interpolateEntities(cycle, frameCycle % 1);
+        const animator = renderer.worldEntityAnimator;
+        ensureWorldEntityOverlaysLoaded(renderer, deckHost, now);
+        tickWorldEntities(renderer, cycle, frameCycle % 1);
         advanceNpcs(now);
         interactionTime = now;
-        const position = actorPosition(local, now);
+        const localTile = actorPosition(local, now);
+        const localDeck = actorDeck(local);
+        const projection = localDeck && projectDeckToWorld(renderer, localDeck.view.id,
+            (localTile.x + 0.5) * 128, (localTile.z + 0.5) * 128);
+        const position = projection ? {x: projection.x / 128 - 0.5, z: projection.z / 128 - 0.5} :
+            isDeckActor(local) ? (renderer.getRootPosition(local) ?? localTile) : localTile;
         publishMinimapView(renderer, drawnMeshes(), position, level, Math.PI - controls.orbit.yaw,
             players, npcEcs, now, instanceHost.instanceTerrain?.minimapMap);
         const x = position.x - baseX, z = position.z - baseZ;
-        const y = groundY(position.x, position.z, footprintHalf(playerFootprint(local, now)));
+        const y = groundY(localTile.x, localTile.z, footprintHalf(playerFootprint(local, now)), local.level, localDeck);
         const target = [x - 31.5, y + 0.75, z - 31.5];
         view = cameraView(controls.orbit, target, canvas.width / canvas.height);
         const eye = view.ray(0, 0).eye;
@@ -934,6 +974,9 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         const {x: playerX, y: playerZ} = cullTile;
         gl.uniformMatrix4fv(cameraUniform, false, view.matrix);
         gl.uniform3fv(cameraEyeUniform, eye);
+        frameEye = eye;
+        activeTransform = undefined;
+        animator.compose(view, eye, baseX + 32, baseZ + 32);
         gl.uniform1f(foliageLayerUniform, layers.get(TREE_FOLIAGE_TEXTURE) ?? -1);
         if (textureScrollsDirty) {
             gl.uniform4fv(textureScrollUniform, textureScrolls);
@@ -948,13 +991,19 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             square => frustum.intersectsBox(square.bounds, square.x - baseX, square.z - baseZ));
         const cameraTile = {x: Math.floor(eye[0] + baseX + 32), y: Math.floor(eye[2] + baseZ + 32)};
         const playerTile = {x: Math.floor(position.x + 0.5), y: Math.floor(position.z + 0.5)};
-        renderer.interactionView = {view, baseX, baseZ, rawPlane: local.level};
+        renderer.interactionView = {view, baseX, baseZ, rawPlane: level};
         const roofPlaneLimit = renderer.roofPlaneLimit = computeFrameRoofPlaneLimit(renderer, mapManager, {
-            playerRawPlane: local.level, cameraPitch: controls.getCameraAngles().pitch,
+            playerRawPlane: level, cameraPitch: controls.getCameraAngles().pitch,
             cameraTile, playerTile, targetTile: playerTile,
-            roofPlayerTile: (local.worldViewId ?? -1) < 0 ? playerTile : undefined,
+            roofPlayerTile: isDeckActor(local) ? undefined : playerTile,
         });
-        const nextSceneryFrame = updateAnimatedLocs(renderer, now);
+        const deckSquares = [];
+        for (const deck of renderer.worldEntityOverlays.values()) {
+            const movement = animator.getMovement(deck.view.id);
+            if (!movement || !isMapWithinRenderDistance({x: movement.x, z: movement.z}, playerX, playerZ, renderDistance)) continue;
+            for (const square of deck.meshes?.values() ?? []) deckSquares.push(square);
+        }
+        const nextSceneryFrame = updateAnimatedLocs(renderer, now, deckSquares);
         checkFrameInteractions(renderer);
         let animatedTextureVisible = false;
         const translucentDraws = [];
@@ -966,19 +1015,23 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             gl.bindTexture(gl.TEXTURE_2D_ARRAY, firstSquare.heightMapTexture);
             gl.activeTexture(gl.TEXTURE0);
         }
-        for (const square of mapManager.visibleMaps) {
-            if (!isGeometryMapVisible(mapManager, square, cullTile, renderDistance)) continue;
+        for (const square of [...mapManager.visibleMaps, ...deckSquares]) {
+            const moving = square.worldViewId !== undefined;
+            if (!moving && !isGeometryMapVisible(mapManager, square, cullTile, renderDistance)) continue;
+            bindWorldEntity(square.worldViewId);
+            const matrix = animator.getTransform(square.worldViewId)?.matrix ?? view.matrix;
+            const alphaStart = translucentDraws.length;
             const offsetX = square.x - baseX, offsetZ = square.z - baseZ;
             const inFrustum = bounds => frustum.intersectsBox(bounds, offsetX, offsetZ);
-            const moving = mapManager.worldEntityMapIds.has(square.id);
             const batch = ranges => moving ? 0 : sceneryBatchVisibility(ranges, square, cullTile,
                 renderDistance, frustum, offsetX, offsetZ);
             const select = range => moving ? range : selectSceneryRange(range, square, cullTile, lodDistance);
             const visible = range => moving || sceneryRangeVisible(range, square, cullTile, renderDistance, inFrustum);
-            const roofMask = renderer.roofCutaway.getMask(square);
-            const culling = {map: square, point: cullTile, lodDistance, moving, roofPlaneLimit, roofMask};
+            const roofMask = moving ? undefined : renderer.roofCutaway.getMask(square);
+            const planeLimit = moving ? 3 : roofPlaneLimit;
+            const culling = {map: square, point: cullTile, lodDistance, moving, roofPlaneLimit: planeLimit, roofMask};
             for (const track of square.sceneryAnimations) {
-                if (!roofRangeVisible(track, track.planeCullLevel ?? 0, roofPlaneLimit, roofMask) || !visible(track)) continue;
+                if (!roofRangeVisible(track, track.planeCullLevel ?? 0, planeLimit, roofMask) || !visible(track)) continue;
                 const index = track.frame;
                 const frame = track.frames[index < 0 ? track.frames.length - 1 : track.poseIndices[index]];
                 const [[first, count], [alphaFirst, alphaCount]] = frame;
@@ -997,14 +1050,15 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
                     const center = track.bounds.min.map((v, axis) => (v + track.bounds.max[axis]) / 2);
                     translucentDraws.push({buffer: track.buffer, offsetX: offsetX + dx, offsetY: dy, offsetZ: offsetZ + dz,
                         start: alphaFirst, count: alphaCount, indexed: true, square, groundPlane: track.groundPlane,
-                        depth: view.matrix[3] * (offsetX + center[0]) + view.matrix[7] * center[1] +
-                            view.matrix[11] * (offsetZ + center[2])});
+                        depth: matrix[3] * (offsetX + center[0]) + matrix[7] * center[1] +
+                            matrix[11] * (offsetZ + center[2])});
                 }
             }
             gl.uniform3f(offsetUniform, offsetX, 0, offsetZ);
             gl.bindVertexArray(layouts.get(square.terrainBuffer));
-            if (square.indexCount) drawTerrain(gl, square, cullTile, renderDistance,
-                inFrustum, lodDistance, roofPlaneLimit, roofMask);
+            if (square.indexCount) drawTerrain(gl, square, moving ? {x: square.x, y: square.z} : cullTile,
+                moving ? Infinity : renderDistance, moving ? () => true : inFrustum,
+                moving ? Infinity : lodDistance, planeLimit, roofMask);
             const drawNativeScenery = geometry => commands => {
                 const {buffer, modelInfoTexture} = geometry.nativeScenery;
                 if (commands.some(command => command.contoured)) bindActorSquare(square);
@@ -1013,16 +1067,16 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             const drawNative = square.nativeScenery && drawNativeScenery(square);
             const opaqueRanges = filterSceneryRanges(square, visible, select, batch, culling, drawNative);
             renderGeometryPass(gl, drawBackend, layouts.get(square.buffer), opaqueRanges);
-            addLocAlphaDraws(square, view.matrix, offsetX, offsetZ, translucentDraws, visible, select, batch, culling, drawNative);
+            addLocAlphaDraws(square, matrix, offsetX, offsetZ, translucentDraws, visible, select, batch, culling, drawNative);
             const doors = square.doors;
             if (doors?.buffer || doors?.nativeScenery) {
                 const drawNativeDoors = doors.nativeScenery && drawNativeScenery(doors);
                 renderGeometryPass(gl, drawBackend, layouts.get(doors.buffer),
                     filterSceneryRanges(doors, visible, select, batch, culling, drawNativeDoors));
-                addLocAlphaDraws(doors, view.matrix, offsetX, offsetZ, translucentDraws, visible, select, batch, culling, drawNativeDoors);
+                addLocAlphaDraws(doors, matrix, offsetX, offsetZ, translucentDraws, visible, select, batch, culling, drawNativeDoors);
             }
             for (const track of square.locTracks) {
-                if (!roofRangeVisible(track, track.planeCullLevel, roofPlaneLimit, roofMask) || !visible(track)) continue;
+                if (!roofRangeVisible(track, track.planeCullLevel, planeLimit, roofMask) || !visible(track)) continue;
                 const frame = track.frames[track.frame < 0 ? track.baseFrame : track.frame];
                 if (!frame) continue;
                 const [x,y,z] = track.offset;
@@ -1031,9 +1085,9 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
                 if (count) drawBuffer(track.buffer, count*9, first*9);
                 if (alphaCount) translucentDraws.push({buffer:track.buffer, offsetX:offsetX+x, offsetY:y,
                     offsetZ:offsetZ+z, start:alphaFirst*9, count:alphaCount*9,
-                    depth:view.matrix[3]*(offsetX+x)+view.matrix[7]*y+view.matrix[11]*(offsetZ+z)});
+                    depth:matrix[3]*(offsetX+x)+matrix[7]*y+matrix[11]*(offsetZ+z)});
             }
-            groundItems.rebuildGroundItemsForMap(square, local.level, (mesh, stack) => {
+            if (!moving) groundItems.rebuildGroundItemsForMap(square, local.level, (mesh, stack) => {
                 const {x, y, level: rawPlane} = stack.tile;
                 const localX = x - square.x, localZ = y - square.z;
                 const plane = resolveHeightSamplePlaneForLocal(square, rawPlane, localX, localZ);
@@ -1045,48 +1099,64 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
                 if (mesh.opaqueEnd < mesh.count) {
                     translucentDraws.push({buffer: mesh.buffer, offsetX, offsetY: ground, offsetZ,
                         start: mesh.opaqueEnd, count: mesh.count - mesh.opaqueEnd,
-                        depth: view.matrix[3] * offsetX + view.matrix[7] * ground + view.matrix[11] * offsetZ});
+                        depth: matrix[3] * offsetX + matrix[7] * ground + matrix[11] * offsetZ});
                 }
             });
+            if (moving) {
+                for (let i = alphaStart; i < translucentDraws.length; i++) {
+                    translucentDraws[i].worldViewId = square.worldViewId;
+                    translucentDraws[i].depth += matrix[15] - view.matrix[15];
+                }
+            }
             animatedTextureVisible ||= square.scrollBounds !== null &&
                 frustum.intersectsBox(square.scrollBounds, offsetX, offsetZ);
         }
-        const nearbyPlayers = [...players.values()].filter(player => player.level === level);
+        const nearbyPlayers = [...players.values()].filter(player =>
+            isDeckActor(player) ? actorDeck(player)?.meshes?.size : player.level === level);
         const visibleMaps = mapManager.collectRenderGridMapIds(eye[0] + baseX + 32, eye[2] + baseZ + 32, playerX, playerZ,
             instanceHost.instanceTerrain?.sources ?? mapManager.activeSquares, drawnMeshes(), renderDistance)
-            .map(key => drawnSources().get(key));
+            .map(key => ({source: drawnSources().get(key)}));
+        for (const square of deckSquares) {
+            const deck = renderer.worldEntityOverlays.get(square.worldViewId);
+            visibleMaps.push({source: deck.sources.get(`${square.x >> 6},${square.z >> 6}`), deck});
+        }
+        const bundlesForMap = ({source, deck}) => getSquareNpcBundles(source, deck?.view.id);
         const selection = ensureActorTileSelectionForFrame(local, nearbyPlayers, npcs,
-            visibleMaps.flatMap(getSquareNpcBundles), now);
+            visibleMaps.flatMap(bundlesForMap), now);
         const visiblePlayers = playerRenderer.selectRenderPlayers(
             nearbyPlayers.filter(player => shouldRenderPlayerIndex(selection, player)), local, now,
         );
         const playerModels = playerRenderer.preparePoses([local, ...visiblePlayers], now, players.size + 1, local);
         const npcTexts = [], overheadPrayers = [];
-        const projectActorOverlay = (offset, height) => projectOverlay(view.matrix,
+        const projectActorOverlay = (offset, height, id) => projectOverlay(animator.getTransform(id)?.matrix ?? view.matrix,
             offset[0], offset[1] + height, offset[2], canvas.width, canvas.height);
         const localModel = playerModels.get(local);
         if (localModel) {
-            const offset = [target[0], y, target[2]];
+            const offset = [localTile.x - baseX - 31.5, y, localTile.z - baseZ - 31.5];
             drawActor(local, now, localModel.buffer, localModel.count,
                 offset, undefined, undefined, translucentDraws, localModel.poseRow);
-            appendPlayerPrayer(overheadPrayers, local, h => projectActorOverlay(offset, h),
-                actorBufferBounds.get(localModel.buffer)?.top ?? 200 / 128);
+            if (!isDeckActor(local) || localDeck?.meshes?.size) {
+                appendPlayerPrayer(overheadPrayers, local, h => projectActorOverlay(offset, h, localDeck?.view.id),
+                    actorBufferBounds.get(localModel.buffer)?.top ?? 200 / 128);
+            }
         }
         drawNearbyPlayers(visiblePlayers, playerModels, now, planes, translucentDraws,
             projectActorOverlay, overheadPrayers);
         const npcTypeLoader = renderer.osrsClient.npcTypeLoader;
         let interpolatingNpc = false;
-        for (const square of visibleMaps) {
-            if (!isMapWithinRenderDistance(square.square, playerX, playerZ, renderDistance)) continue;
-            for (const { template: mesh, instances } of getSquareNpcBundles(square)) {
+        for (const entry of visibleMaps) {
+            const {source, deck} = entry;
+            if (!deck && !isMapWithinRenderDistance(source.square, playerX, playerZ, renderDistance)) continue;
+            for (const { template: mesh, instances } of bundlesForMap(entry)) {
                 if (!mesh?.buffer && !mesh?.animationReady) continue;
                 for (const npc of instances) {
                     if (!shouldRenderNpcFromMap(selection, npc)) continue;
                     const center = (npc.size - 1) / 2;
                     const at = actorPosition(npc, now);
-                    const x = at.x + center, z = at.z + center;
-                    const offset = [x - baseX - 31.5, groundY(x, z, footprintHalf(npcFootprint(npc))), z - baseZ - 31.5];
-                    if (drawActor(npc, now, mesh.buffer, mesh.count, offset, planes, mesh, translucentDraws)) {
+                    const x = at.x + center + (deck?.view.baseX ?? 0);
+                    const z = at.z + center + (deck?.view.baseY ?? 0);
+                    const offset = [x - baseX - 31.5, groundY(x, z, footprintHalf(npcFootprint(npc)), npc.level, deck), z - baseZ - 31.5];
+                    if (drawActor(npc, now, mesh.buffer, mesh.count, offset, deck ? undefined : planes, mesh, translucentDraws)) {
                         interpolatingNpc = true;
                     }
                     const state = npcEcs.actors.get(npc.id);
@@ -1094,12 +1164,13 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
                         const pose = displayedNpcPoses.get(npc.spawn) ?? mesh.buffer;
                         const height = actorBufferBounds.get(pose)?.top ?? npc.size ?? 1;
                         appendNpcOverlays(combatOverlay, state, cycle,
-                            h => projectActorOverlay(offset, h), height, npcEcs,
+                            h => projectActorOverlay(offset, h, deck?.view.id), height, npcEcs,
                             npcTypeLoader?.load(npc.modelType ?? npc.type), npcTexts, overheadPrayers);
                     }
                 }
             }
         }
+        bindWorldEntity(undefined);
         drawEffects(now, translucentDraws);
         if (translucentDraws.length) {
             translucentDraws.sort((a, b) => b.depth - a.depth);
@@ -1107,7 +1178,8 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
             for (let i = 0; i < translucentDraws.length; i++) {
                 const { buffer, offsetX, offsetY = 0, offsetZ, start, count, draw, writeDepth, indexed, square, groundPlane,
-                    drawNative, nativeCommand } = translucentDraws[i];
+                    drawNative, nativeCommand, worldViewId } = translucentDraws[i];
+                bindWorldEntity(worldViewId);
                 if (drawNative) {
                     const commands = [nativeCommand];
                     while (translucentDraws[i + 1]?.drawNative === drawNative) {
@@ -1134,6 +1206,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             }
             gl.disable(gl.BLEND);
         }
+        bindWorldEntity(undefined);
         renderer.overheadTextOverlay?.draw(combatOverlay, npcTexts);
         renderer.overheadPrayerOverlay?.draw(combatOverlay, overheadPrayers);
         finishSceneFrame(renderer, gl, program, squareReady, () => {
@@ -1327,7 +1400,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             const types = new Set();
             let instancesChanged = false;
             for (const npc of visible.values()) {
-                if (npc.level !== level) continue;
+                if (npc.level !== level && !isDeckActor(npc)) continue;
                 const previous = npcs.get(npc.id);
                 instancesChanged ||= !previous || previous.type !== npc.type || previous.x !== npc.x ||
                     previous.z !== npc.z || previous.ownerMapId !== npc.ownerMapId || previous.worldViewId !== npc.worldViewId;
@@ -1382,6 +1455,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             disposeScene();
             changeScene();
             clearInstance(instanceHost);
+            clearWorldEntityOverlays(renderer, deckHost);
             npcInstanceFlush.clearLocal();
             cancelPendingMapUploads(uploadHost);
             uploads.dispose();

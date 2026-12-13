@@ -1,6 +1,14 @@
-export function updateAnimatedLocs(host, now) {
+import { updateWorldEntityMotion } from "./worldEntityMotion.js";
+
+export function tickWorldEntities(host, clientCycle, clientTickPhase) {
+    host.worldEntityAnimator.tick(clientCycle);
+    host.osrsClient.worldViewManager.interpolateEntities(clientCycle, clientTickPhase);
+    updateWorldEntityMotion(host);
+}
+
+export function updateAnimatedLocs(host, now, worldEntityMaps = []) {
     let nextFrame = Infinity;
-    for (const map of host.mapManager.visibleMaps) {
+    for (const map of [...host.mapManager.visibleMaps, ...worldEntityMaps]) {
         nextFrame = Math.min(nextFrame, map.updateAnimatedLocs(now));
     }
     return nextFrame;

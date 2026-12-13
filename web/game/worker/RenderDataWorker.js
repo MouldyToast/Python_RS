@@ -451,7 +451,7 @@ export const renderDataWorker = {
             const squares = await instanceTerrainSquares(scene, payload.instance, signal, textureLoader, payload.locUpdate, transparentTextures, state.floorMaterials);
             result = payload.locUpdate ? squares : {
                 squares,
-                minimapMap: await runWithSparseRetry(workerState,
+                minimapMap: payload.worldEntity ? undefined : await runWithSparseRetry(workerState,
                     () => loadInstanceMinimapData(workerState, scene, payload), signal),
             };
         } else if (operation === "terrain") {

@@ -10,9 +10,15 @@ export class WorldViewManager {
         this.worldEntities.set(entityIndex, entity);
         const view = this.getWorldView(entityIndex);
         this.worldViews.set(entityIndex, {
-            id: entityIndex, baseX, baseY, templateChunks, mapRegions, locZone: view?.locZone,
+            id: entityIndex, configId, baseX, baseY, templateChunks, mapRegions, locZone: view?.locZone,
             sizeX: sizeX * 8, sizeY: sizeZ * 8,
         });
+    }
+
+    findWorldViewAt(x, z) {
+        for (const view of this.worldViews.values()) {
+            if (x >= view.baseX && z >= view.baseY && x < view.baseX + view.sizeX && z < view.baseY + view.sizeY) return view;
+        }
     }
 
     getWorldView(id) {

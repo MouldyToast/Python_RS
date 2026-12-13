@@ -1,3 +1,4 @@
+import { ArchiveWorldEntityTypeLoader } from "../../config/worldentitytype/WorldEntityTypeLoader.js";
 import { ArchiveSeqTypeLoader } from "../../config/seqtype/SeqTypeLoader.js";
 import { Dat2SeqFrameLoader } from "../../model/seq/SeqFrameLoader.js";
 import { IndexSeqBaseLoader } from "../../model/seq/SeqBaseLoader.js";
@@ -47,6 +48,11 @@ export class Dat2CacheLoaderFactory {
 
     getNpcTypeLoader() {
         return this.npcTypeLoader ??= new ArchiveNpcTypeLoader(this.configIndex);
+    }
+
+    getWorldEntityTypeLoader() {
+        return this.worldEntityTypeLoader ??= this.configIndex.getArchive(72)
+            .then(archive => new ArchiveWorldEntityTypeLoader(archive));
     }
 
     getMapFileLoader() {

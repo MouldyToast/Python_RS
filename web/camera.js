@@ -27,6 +27,13 @@ export function cameraView(orbit, target, aspect) {
     ]);
     return {
         matrix,
+        viewMatrix: new Float32Array([
+            right[0], up[0], forward[0], 0, right[1], up[1], forward[1], 0,
+            right[2], up[2], forward[2], 0, -dot(right, eye), -dot(up, eye), -dot(forward, eye), 1,
+        ]),
+        projectionMatrix: new Float32Array([
+            fx,0,0,0, 0,FOCAL,0,0, 0,0,depthScale,1, 0,0,PROJECTION_DEPTH_OFFSET,0,
+        ]),
         focal: FOCAL,
         ray(x, y) {
             // The forward component is one, so distances are view-space depths.

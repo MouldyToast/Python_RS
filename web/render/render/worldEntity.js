@@ -1,4 +1,4 @@
-import { clearLocUpdates, locKey, onLocAddChange } from "./locs.js";
+import { clearLocUpdates, getLocUpdates, locKey, onLocAddChange } from "./locs.js";
 import { onLocAnim, onLocDel } from "./locs2.js";
 
 export function applyWorldEntityLoc(host, entityIndex, type, payload) {
@@ -13,6 +13,8 @@ export function applyWorldEntityLoc(host, entityIndex, type, payload) {
             locAnimTimers: new Map(),
             locMapRevisions: new Map(),
             locRevision: 0,
+            locReloadFlushDelay: 150,
+            refreshLocGeometry: () => scheduleWorldEntityLocRebuild(host, entityIndex),
         };
         host.worldEntityLocs.set(entityIndex, deck);
     }
@@ -37,8 +39,100 @@ export function applyWorldEntityLoc(host, entityIndex, type, payload) {
 
 export function clearWorldEntityLocs(host, entityIndex) {
     const deck = host.worldEntityLocs.get(entityIndex);
+    clearWorldEntity(host, entityIndex);
     if (!deck) return;
     clearTimeout(deck.pendingLocReloadFlushTimer);
     for (const timer of deck.locAnimTimers.values()) clearTimeout(timer);
     host.worldEntityLocs.delete(entityIndex);
+}
+
+// The native rebuild contains a compact deck. Position it at the centre chunk
+// of the instance worker's padded destination scene, using its native base.
+function deckTemplates(view) {
+    return view.templateChunks.map(plane => Array.from({length: 13}, (_, x) =>
+        Array.from({length: 13}, (_, z) => plane[x - 6]?.[z - 6] ?? -1)));
+}
+
+export async function loadWorldEntityScene(host, view, context, now) {
+    const id = view.id;
+    const previous = host.worldEntityOverlays.get(id);
+    previous?.controller.abort();
+    const controller = new AbortController();
+    const {signal} = controller;
+    const meshes = new Map();
+    const overlay = {view, context, controller, loading: true, retryAt: now + 250,
+        type: previous?.type, sources: previous?.sources, meshes: previous?.meshes};
+    host.worldEntityOverlays.set(id, overlay);
+    const current = () => !signal.aborted && host.worldEntityOverlays.get(id) === overlay;
+    try {
+        // Sample the loc packets after the rebuild and info group has been handled.
+        await Promise.resolve();
+        if (!current()) return;
+        const client = host.osrsClient;
+        const factory = client.loaderFactory;
+        const loader = await factory?.getWorldEntityTypeLoader();
+        if (!current()) return;
+        overlay.type = loader?.load(view.configId);
+        if (overlay.type && previous?.type !== overlay.type) {
+            host.worldEntityAnimator.addEntity(id, overlay.type, Math.floor(now / 20), client);
+        }
+        const locs = host.worldEntityLocs.get(id);
+        const locUpdates = locs && getLocUpdates(locs);
+        const {squares: sources} = await context.workerPool.queueLoad("instance-terrain", {
+            instance: {templateChunks: deckTemplates(view), regionX: view.baseX >> 3, regionY: view.baseY >> 3},
+            worldEntity: true, sceneryVars: context.sceneryVars(), locUpdates,
+        }, signal);
+        const destination = {sources, meshes, entityIndex: id, locAnimationOverrides: locUpdates?.locAnimationOverrides};
+        for (const [key, square] of sources) {
+            if (!current()) return;
+            if (square.hasTemplate) await context.installSquare(key, square, current, signal, destination);
+        }
+        if (!current()) return;
+        if (!meshes.size) throw new Error("World entity has no deck meshes");
+        releaseMeshes(overlay.meshes);
+        overlay.sources = sources;
+        overlay.meshes = meshes;
+    } catch (error) {
+        if (current()) {
+            overlay.dirty = true;
+            console.warn("Could not load world entity scene", id, error);
+        }
+    } finally {
+        if (overlay.meshes !== meshes) releaseMeshes(meshes);
+        overlay.loading = false;
+        if (current()) context.scheduleDraw();
+    }
+}
+
+export function ensureWorldEntityOverlaysLoaded(host, context, now) {
+    for (const view of host.osrsClient.worldViewManager.worldViews.values()) {
+        const overlay = host.worldEntityOverlays.get(view.id);
+        if (overlay?.context === context && overlay.view === view &&
+            (overlay.loading || overlay.meshes?.size && !overlay.dirty || now < overlay.retryAt)) continue;
+        void loadWorldEntityScene(host, view, context, now);
+    }
+}
+
+function scheduleWorldEntityLocRebuild(host, id) {
+    const overlay = host.worldEntityOverlays?.get(id);
+    if (overlay) overlay.dirty = true;
+    host.scheduleInteractionFrame?.();
+}
+
+function releaseMeshes(meshes) {
+    for (const mesh of meshes?.values() ?? []) mesh.delete();
+}
+
+function clearWorldEntity(host, id) {
+    const overlay = host.worldEntityOverlays?.get(id);
+    overlay?.controller.abort();
+    releaseMeshes(overlay?.meshes);
+    host.worldEntityOverlays?.delete(id);
+    host.worldEntityAnimator?.removeEntity(id);
+}
+
+export function clearWorldEntityOverlays(host, context) {
+    for (const [id, overlay] of host.worldEntityOverlays) {
+        if (overlay.context === context) clearWorldEntity(host, id);
+    }
 }

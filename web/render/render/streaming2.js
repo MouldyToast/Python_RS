@@ -81,7 +81,8 @@ export async function queueLoadMap(host, key, scene, windowCurrent, windowSignal
                 sceneryVars: build.minimapVars, reloadVersion: version, locRevision: scene.locRevision ?? 0,
                 borderRevisions: build.neighbors.map(source => source ? source.locRevision ?? 0 : undefined),
             });
-            registerMinimapData(square, data);
+            square.worldViewId = instance?.entityIndex;
+            if (square.worldViewId === undefined) registerMinimapData(square, data);
             if (data.sceneryTracks?.length) {
                 square.bytes += installLocAnimations(square, data.sceneryTracks);
                 square.updateLocBounds();

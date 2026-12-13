@@ -1,0 +1,88 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import { WorldEntityAnimator } from "../web/render/WorldEntityAnimator.js";
+import { clearWorldEntityOverlays, loadWorldEntityScene } from "../web/render/render/worldEntity.js";
+import { getWorldEntityMovement, projectDeckToWorld } from "../web/render/render/worldEntityMotion.js";
+import { WorldEntityType } from "../web/rs/config/worldentitytype/WorldEntityType.js";
+
+test("cache 2796 raft uses its signed attachment offsets and skeletal idle sequence", () => {
+    const type = new WorldEntityType();
+    type.decode(Buffer.from("14095b020104ffc005ffc008008009018019347018011a1c7800", "hex"));
+    assert.equal(type.basePlane, 1);
+    assert.equal(type.baseXOffset, -64);
+    assert.equal(type.baseYOffset, -64);
+    assert.equal(type.boundsWidth, 128);
+    assert.equal(type.boundsHeight, 384);
+    assert.equal(type.idleAnimationId, 13424);
+    assert.equal(type.spriteId, 7288);
+});
+
+test("the deck draw transform places the rider at the projected root-world position", () => {
+    const animator = new WorldEntityAnimator();
+    const host = {worldEntityAnimator: animator};
+    const view = {baseX: 6432, baseY: 32, sizeX: 8, sizeY: 8};
+    const type = {baseXOffset: -64, baseYOffset: -64};
+    const entity = {hasPosition: true, position: {x: 390848, z: 408768, orientation: 512}};
+    animator.setMovement(1024, getWorldEntityMovement(view, entity, type));
+    const originX = 3040, originZ = 3200;
+    const eye = [4, 8, -6];
+    const identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+    animator.compose({matrix: identity}, eye, originX, originZ);
+    const {placement} = animator.getTransform(1024);
+    const deckX = 6432.5, deckZ = 33.5;
+    const dx = deckX - originX, dz = deckZ - originZ;
+    const projected = projectDeckToWorld(host, 1024, deckX * 128, deckZ * 128);
+    assert.deepEqual(projected, {x: 390592, z: 409152});
+    assert.equal(placement[0] * dx + placement[8] * dz + placement[12], projected.x / 128 - originX);
+    assert.equal(placement[2] * dx + placement[10] * dz + placement[14], projected.z / 128 - originZ);
+    animator.setMovement(1024, undefined);
+    assert.equal(animator.getTransform(1024), undefined);
+});
+
+test("deck rebuilds keep the resident mesh until the newest worker result is published", async () => {
+    const view = {id: 5, configId: 1, baseX: 6432, baseY: 32, templateChunks: [[[-1]], [[123]], [[-1]], [[-1]]]};
+    const pending = [], released = [];
+    const host = {osrsClient: {}, worldEntityAnimator: new WorldEntityAnimator(), worldEntityOverlays: new Map(),
+        worldEntityLocs: new Map()};
+    const context = {
+        workerPool: {queueLoad(kind, payload, signal) {
+            assert.equal(kind, "instance-terrain");
+            assert.deepEqual([payload.instance.regionX, payload.instance.regionY], [804, 4]);
+            assert.equal(payload.instance.templateChunks[1][6][6], 123);
+            assert.equal(payload.instance.templateChunks[1][6][7], -1);
+            return new Promise(resolve => pending.push({resolve, signal}));
+        }},
+        sceneryVars() {},
+        installSquare(key, square, current, signal, destination) {
+            assert.equal(destination.entityIndex, 5);
+            destination.meshes.set(key, {name: square.name, delete() { released.push(square.name); }});
+        },
+        scheduleDraw() {},
+    };
+    const complete = (index, name) => pending[index].resolve({
+        squares: new Map([["100,0", {hasTemplate: true, name}]]),
+    });
+    const start = async now => {
+        const load = loadWorldEntityScene(host, view, context, now);
+        await Promise.resolve();
+        await Promise.resolve();
+        return {load};
+    };
+    const initial = await start(0);
+    complete(0, "initial");
+    await initial.load;
+    const stale = await start(300);
+    const latest = await start(600);
+    assert.equal(pending[1].signal.aborted, true);
+    assert.equal(host.worldEntityOverlays.get(5).meshes.get("100,0").name, "initial");
+    complete(1, "stale");
+    await stale.load;
+    assert.deepEqual(released, []);
+    complete(2, "latest");
+    await latest.load;
+    assert.deepEqual(released, ["initial"]);
+    clearWorldEntityOverlays(host, context);
+    assert.deepEqual(released, ["initial", "latest"]);
+    assert.equal(host.worldEntityOverlays.has(5), false);
+});

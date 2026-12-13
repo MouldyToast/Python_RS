@@ -107,19 +107,25 @@ sequence 424 and showed frames where the position held.
 [TSPS action timing](https://github.com/RSPSApp/tsps/blob/88c79235cd948192dfbebf65e34b370077ffb717/client/game/PlayerAnimController.ts#L123) ·
 [TSPS deferred movement](https://github.com/RSPSApp/tsps/blob/88c79235cd948192dfbebf65e34b370077ffb717/client/game/sync/PlayerSyncManager.ts#L425)
 
-On a live Port Sarim raft, both clients received world entity 1024 and
-simulated the rider's walk to (6432,33,1) while the raft translated and
-turned. The renderer currently stores the view and loc updates. Deck mesh
-publication and root-world projection remain open.
+The WebGL renderer builds the compact revision-243 deck through the instance
+worker and keeps the resident mesh while a loc change rebuilds it.
+`WorldEntityAnimator` samples the cache 2796 idle root bone. The frame tick
+then interpolates the entity and updates deck placement. The rider camera
+follows the projected root-world point, and both player and NPC draws use the
+deck height map and transform.
+In a live Port Sarim test, the rider and an observer each installed a deck
+mesh, sampled sequence 13424, and submitted player draws while the rider
+walked to (6432,33,1) and the raft translated and turned.
+[TSPS deck loading](https://github.com/RSPSApp/tsps/blob/88c79235cd948192dfbebf65e34b370077ffb717/client/render/render/worldEntity.ts#L193) ·
+[TSPS deck motion](https://github.com/RSPSApp/tsps/blob/88c79235cd948192dfbebf65e34b370077ffb717/client/render/render/worldEntityMotion.ts#L31) ·
+[TSPS camera follow](https://github.com/RSPSApp/tsps/blob/88c79235cd948192dfbebf65e34b370077ffb717/client/render/render/camera2.ts#L198)
 
-- [ ] Port the moving deck renderer and attachment path. Publish the
-  overlay mesh and project the actors and camera from deck coordinates
-  into the root world. Follow
-  `loadWorldEntityScene`, `ensureWorldEntityOverlaysLoaded`,
-  `WorldEntityAnimator` and `updateWorldEntityMotion` before repeating
-  the visual check for the rider and observer.
-  [TSPS deck loading](https://github.com/RSPSApp/tsps/blob/88c79235cd948192dfbebf65e34b370077ffb717/client/render/render/worldEntity.ts#L360) ·
-  [TSPS deck motion](https://github.com/RSPSApp/tsps/blob/88c79235cd948192dfbebf65e34b370077ffb717/client/render/render/worldEntityMotion.ts#L31)
+- [ ] Port the deck raycaster transform provider and deck menu dispatch,
+  including the sea-point pick used by helm input. Check deck effects and
+  ground items against TSPS's overlay render pass.
+  [TSPS raycaster setup](https://github.com/RSPSApp/tsps/blob/88c79235cd948192dfbebf65e34b370077ffb717/client/render/WebGLOsrsRenderer.ts#L856) ·
+  [TSPS sea-point pick](https://github.com/RSPSApp/tsps/blob/88c79235cd948192dfbebf65e34b370077ffb717/client/render/render/worldEntityMotion.ts#L90)
+
 The paired replay also matched all four run and crawl directions when
 the fixture supplied the optional slots. The live appearance snapshot
 currently carries the seven standard movement sequences.
