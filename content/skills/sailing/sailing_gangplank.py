@@ -29,11 +29,13 @@ collision + interaction at the player's instance coords.
 Install: content/skills/sailing/sailing_gangplank.py
 """
 
+from content.skills.sailing.sailing_panel import register as register_sailing_panel
+from content.skills.sailing.sailing_sidepanel import open_sidepanel
 from net import interface_output
 from net import script_codecs as script_packets
 import logging
 
-from net.protocol import encode_if_open_sub, encode_if_set_events
+from net.protocol import encode_if_open_sub
 from engine.events.event_bus import PluginScript
 from api.script.script_dsl import (
     on_op_loc_generic, on_player_login, on_player_logout,
@@ -42,7 +44,6 @@ from api.account.character.persistence_registry import PersistenceSegment
 from api.player_output.ui_api import (
     mes, run_client_script, _send_now, _open_sub, SUB_OVERLAY,
 )
-from api.player_output.interfaces import IfEvent
 from api.player_output.output import _send
 from net import player_codecs as player_packets
 from engine.game.player_queue import queue_action, delay
@@ -62,20 +63,14 @@ from content.skills.sailing.sailing_defs import (
     # Struct lookups
     resolve_dock, resolve_boat_type, DOCK_BY_GANGPLANK_ID,
     # Interfaces / components
-    IF_SIDEPANEL, IF_FADE_OVERLAY, IF_HPBAR_HUD,
+    IF_FADE_OVERLAY, IF_HPBAR_HUD,
     COMP_FADE_MESSAGE, COMP_HPBAR_HP, COMP_HPBAR_CONTAINER,
-    SLOT_SIDE0, SLOT_STONE0, SLOT_OVERLAY_ATMO,
-    COMP_SIDEPANEL_SWITCH_BUTTON, COMP_SIDEPANEL_FACILITIES_CLICKLAYER,
-    COMP_SIDEPANEL_FACILITIES_NPC_TARGET,
-    COMP_SIDEPANEL_CREW_ASSIGN_CLICKLAYER,
-    COMP_SIDEPANEL_CREW_ASSIGN_BACK,
-    COMP_SIDEPANEL_CREW_CONTENT_CLICKLAYER,
-    COMP_SIDEPANEL_CREW_RADIO_BUTTONS,
+    SLOT_SIDE0, SLOT_OVERLAY_ATMO,
     # Varbits
     VB_BOARDED_BOAT, VB_BOARDED_BOAT_WORLD,
     VB_BOARDED_BOAT_NAME_2, VB_BOARDED_BOAT_NAME_3,
     VB_PLAYER_IS_ON_PLAYER_BOAT, VB_PRELOADED_ANIMS,
-    VB_SIDEPANEL_VISIBLE, VB_SIDEPANEL_PLAYER_ROLE,
+    VB_SIDEPANEL_VISIBLE, VB_SIDEPANEL_VISIBLE_FROM_COMBAT_TAB, VB_SIDEPANEL_PLAYER_ROLE,
     VB_SIDEPANEL_MOVE_MODE, VB_SIDEPANEL_PLAYERS_TOTAL,
     VB_SIDEPANEL_PLAYER_AT_HELM, VB_SIDEPANEL_SAIL_BUTTON,
     VB_SIDEPANEL_HOTSPOT0, VB_SIDEPANEL_HP_MAX, VB_SIDEPANEL_HP,
@@ -103,8 +98,8 @@ from content.skills.sailing.sailing_defs import (
     MUSIC_FADE_OUT_DELAY, MUSIC_FADE_OUT_SPEED,
     MUSIC_FADE_IN_DELAY, MUSIC_FADE_IN_SPEED,
     # Clientscripts
-    CS2_FADE_OVERLAY, CS2_CC_DELETEALL, CS2_SCRIPT8776,
-    CS2_SIDEBUTTON_SWITCH, CS2_PVP_COMBAT_RANGE, CS2_CAMERA_ZOOM,
+    CS2_FADE_OVERLAY, CS2_CC_DELETEALL,
+    CS2_PVP_COMBAT_RANGE, CS2_CAMERA_ZOOM,
     CS2_PRELOAD_ANIM, CS2_MUSIC_TAB_INIT,
     CAMERA_ZOOM_SAILING, CAMERA_ZOOM_DEFAULT,
     IF_COMBAT_INTERFACE, CS2_SCRIPT8778,
@@ -146,59 +141,6 @@ from api.sailing.sailing_ui_helpers import (
 # ═══════════════════════════════════════════════════════════════════
 # SIDEPANEL — replace combat tab with sailing sidepanel
 # ═══════════════════════════════════════════════════════════════════
-
-def _open_sidepanel(session, emit=None):
-    """Open sailing_sidepanel (937) in the side0 slot, replacing
-    combat_interface (593). Set all interactive event ranges.
-
-    emit: optional (prot, payload, ctx) sink. The login-aboard restore
-    runs inside send_login_packets — its bytes must land in the login
-    buffer IN ISAAC ORDER via the event's `send` callable (the login
-    write-ordering rule: an immediate flush here desyncs the cipher).
-    Default (None) = immediate send, the embark path. Byte-identical
-    to the pre-S2 body: ui_api's _runclientscript/_open_sub used the
-    same builders + translate_target."""
-    from api.player_output.ui_api import translate_target
-    if emit is None:
-        def emit(prot, payload, ctx):
-            _pkt(session, prot, payload, ctx)
-
-    def _events(iface, child, start, end, *ops):
-        mask = 0
-        for op in ops:
-            mask |= op
-        emit(*encode_if_set_events(iface, child, start, end, mask),
-             f"IF_SETEVENTS({iface}:{child})")
-
-    # Switch the side tab UI indicator to tab 0
-    emit(*script_packets.run_client_script(CS2_SIDEBUTTON_SWITCH, 0),
-         f"CS2_{CS2_SIDEBUTTON_SWITCH}")
-
-    # Open sidepanel at side0 (translate_target = the gameframe slot
-    # resolution ui_api._open_sub performs)
-    dest_if, dest_child = translate_target(session, *SLOT_SIDE0)
-    emit(*encode_if_open_sub(IF_SIDEPANEL, dest_if, dest_child, SUB_OVERLAY),
-         f"IF_OPENSUB(sailing_sidepanel -> {dest_if}:{dest_child})")
-
-    # Tab button event on stone0
-    _events(*SLOT_STONE0, -1, -1, IfEvent.Op1)
-
-    # Sidepanel interactive events — the clicklayer ranges are
-    # boat-type-driven (capture: raft end=16, skiff end=40; scales
-    # with the facility hotspot count).
-    bt = getattr(session, "sailing_boat_type", None)
-    ev_end = bt.stats.get("sidepanel_events_end", 16) if bt else 16
-    _events(*COMP_SIDEPANEL_SWITCH_BUTTON, 0, 12, IfEvent.Op1)
-    _events(*COMP_SIDEPANEL_FACILITIES_CLICKLAYER,
-            0, ev_end, IfEvent.Op1, IfEvent.Op2, IfEvent.Op3, IfEvent.Op4)
-    _events(*COMP_SIDEPANEL_FACILITIES_NPC_TARGET,
-            0, ev_end, IfEvent.TgtNpc)
-    _events(*COMP_SIDEPANEL_CREW_ASSIGN_CLICKLAYER, 0, ev_end, IfEvent.Op1)
-    _events(*COMP_SIDEPANEL_CREW_ASSIGN_BACK, 0, 11, IfEvent.Op1)
-    _events(*COMP_SIDEPANEL_CREW_CONTENT_CLICKLAYER,
-            0, 1, IfEvent.TgtPlayer)
-    _events(*COMP_SIDEPANEL_CREW_RADIO_BUTTONS, 0, 3, IfEvent.Op1)
-
 
 # ═══════════════════════════════════════════════════════════════════
 # BOARDING — the main sequence (ticks 32–35)
@@ -265,6 +207,7 @@ def _set_aboard_varbits(session, world, boat_type, dock, pose=None,
     _set_varbit(session, VB_SIDEPANEL_HELM_STATUS, 1)
     _set_varbit(session, VB_SIDEPANEL_REPAIRKITS, stats.get("repairkits", 0))
     _set_varbit(session, VB_SIDEPANEL_VISIBLE, 1)
+    _set_varbit(session, VB_SIDEPANEL_VISIBLE_FROM_COMBAT_TAB, 1)
     _set_varbit(session, VB_SIDEPANEL_AMMO_UPDATE, 1)
     _set_varbit(session, VB_SIDEPANEL_STATS_UPDATE, 1)
     _set_varbit(session, VB_PRELOADED_ANIMS, 1)
@@ -484,12 +427,8 @@ def _board_tick1(session, server):
     # 6. Board sound
     _synth_sound(session, boat_type.synth_board)
 
-    # 7. Board UI init script
-    run_client_script(session, CS2_SCRIPT8776,
-                      session.username or "", 1, "", 1)
-
-    # 8. Open sailing sidepanel (replaces combat tab)
-    _open_sidepanel(session)
+    # 7-8. Initialise and mount the sailing sidepanel.
+    open_sidepanel(session)
 
     # 9. PvP icons + combat text
     combat_level = getattr(session, "combat_level", 3)
@@ -655,6 +594,7 @@ def _clear_boat_state(session):
     _set_varbit(session, VB_BOARDED_BOAT_WORLD, 0)
     _set_varbit(session, VB_PLAYER_IS_ON_PLAYER_BOAT, 0)
     _set_varbit(session, VB_SIDEPANEL_VISIBLE, 0)
+    _set_varbit(session, VB_SIDEPANEL_VISIBLE_FROM_COMBAT_TAB, 0)
     _set_varbit(session, VB_SIDEPANEL_PLAYERS_TOTAL, 0)
     # ALL facility varbits, not just hotspot0 — the skiff parks its
     # cargo hold in hotspot6 and a dangling value crashes the next
@@ -745,7 +685,7 @@ def _restore_shore_ui(session):
               "combat_interface")
     run_client_script(session, CS2_CAMERA_ZOOM, *CAMERA_ZOOM_DEFAULT)
     _hint_arrow_reset(session)
-    run_client_script(session, CS2_SCRIPT8778)
+    run_client_script(session, CS2_SCRIPT8778, "", 0, "", 1)
     # Boat type invalidated only now — the combat tab open above
     # unloaded the sidepanel, so no vartransmit hook can evaluate
     # script9026 against a null dbrow (the disembark CS2 error burst:
@@ -1004,9 +944,7 @@ def _login_embark_tick1(session, server):
     session.we_exit_cleanup = _forced_disembark
 
     _synth_sound(session, boat_type.synth_board)
-    run_client_script(session, CS2_SCRIPT8776,
-                      session.username or "", 1, "", 1)
-    _open_sidepanel(session)
+    open_sidepanel(session)
     combat_level = getattr(session, "combat_level", 3)
     run_client_script(session, CS2_PVP_COMBAT_RANGE, combat_level)
     _play_music(session, MIDI_SAILING)
@@ -1145,34 +1083,6 @@ def _logout_free_region(session):
 # ═══════════════════════════════════════════════════════════════════
 
 # ═══════════════════════════════════════════════════════════════════
-# SIDEPANEL ↔ COMBAT TAB SWITCH (capture: Swap_sailing_interface.txt)
-# ═══════════════════════════════════════════════════════════════════
-
-def _switch_to_combat(session, op, sub, **_):
-    """IF_BUTTON (937:1, sub=11): swap sailing sidepanel → combat tab.
-    Capture T63: visible 1→0, open 593 on side0, stone0 events."""
-    if sub != 11:
-        return
-    if getattr(session, "sailing_boat", None) is None:
-        return
-    _set_varbit(session, VB_SIDEPANEL_VISIBLE, 0)
-    _flush_varps(session)
-    _open_sub(session, IF_COMBAT_INTERFACE, *SLOT_SIDE0, SUB_OVERLAY,
-              "combat_interface")
-    _pkt(session, *encode_if_set_events(*SLOT_STONE0, start=-1, end=-1, mask=IfEvent.Op1),
-         "IF_SETEVENTS(stone0)")
-
-
-def _switch_to_sailing(session, op, sub=None, **_):
-    """IF_BUTTON (593:46): swap combat tab → sailing sidepanel.
-    Capture T65: visible 0→1, open 937 on side0 with all events."""
-    if getattr(session, "sailing_boat", None) is None:
-        return
-    _set_varbit(session, VB_SIDEPANEL_VISIBLE, 1)
-    _flush_varps(session)
-    _open_sidepanel(session)
-
-
 class SailingGangplankScript(PluginScript):
     """Board/Disembark on dock gangplanks. Registers op1 handlers
     keyed on the multiloc-resolved op text (same pattern as doors.py).
@@ -1271,9 +1181,7 @@ class SailingGangplankScript(PluginScript):
                 handle_trim(session, info, self.server))
         register_trim_timer(bus, server)
 
-        # Sidepanel ↔ combat tab switch buttons
-        on_if_button_id(bus, 937, 1, _switch_to_combat)
-        on_if_button_id(bus, 593, 46, _switch_to_sailing)
+        register_sailing_panel(bus)
 
         # Cargo hold interface (open / deposit / withdraw / tools)
         from content.skills.sailing.sailing_cargo_hold import (

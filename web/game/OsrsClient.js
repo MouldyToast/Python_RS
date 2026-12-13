@@ -90,6 +90,11 @@ const CLIENT_SETUP_ONLOGIN = 876;
 const LOOT_TOOLS_GROUP_ID = 650;
 const VARBIT_HOTKEY_CANNOT_CLOSE_SIDEPANEL = 4611;
 const WELCOME_BANNER_SCRIPT = 1207;
+const SAILING_WIDGET_SCRIPTS = new Set([
+    227, 915, 917, 2524, // Steel border, side tab and modal.
+    8621, 8709, 8776, 8778, // Boat selection, Captain's Log and sidepanel.
+]);
+export const SAILING_WIDGET_GROUPS = new Set([934, 935, 936, 937, 939, 941, 942, 943, 944]);
 const CLIENT_TICK_MS = 20;
 const VARP_CHAT_FILTER_ASSIST = 1055;
 const SHIFT_CLICK_SETUP_SCRIPT = 7431;
@@ -521,10 +526,20 @@ export class OsrsClient {
             toggleDisplayFps: () => this.toggleDisplayFps(),
             sendChat: (...args) => this.sendChat?.(...args),
             closeModal: () => this.closeModal?.(),
+            sendResumePauseButton: (uid, slot) => {
+                if (this.sendResumePauseButton?.(uid, slot)) {
+                    this.resumePauseButtonSequence = (this.resumePauseButtonSequence ?? 0) + 1;
+                }
+            },
             requestLogout: () => this.requestLogout?.(),
             getChatHistory: () => this.chatHistory,
             isKeyHeld: key => key === 82 && !!this.widgetKeyControlDown,
             triggerWidgetOp: (widget, op) => this.triggerWidgetOp?.(widget, op),
+            triggerWidgetResize: (widget, depth) => this.enqueueWidgetWork(() => {
+                if (widgetManager.getWidgetByUid(widget.uid) === widget) {
+                    return this.runWidgetListener(widget, widget.onResize, {depth}, undefined, "onResize");
+                }
+            }),
             worldMapState: this.worldMap?.worldMapState,
             mapElementTypeLoader: this.worldMap?.mapElementTypeLoader,
             getPlayerPlane: () => this.getPlayerPosition?.()?.level,
@@ -791,7 +806,8 @@ export class OsrsClient {
                     }
                 }
             } else if ((manager.rootInterface === WELCOME_SCREEN_GROUP_ID && payload.scriptId === WELCOME_BANNER_SCRIPT) ||
-                (manager.rootInterface === RESIZABLE_GAMEFRAME_GROUP_ID && payload.scriptId === 1749)) {
+                (manager.rootInterface === RESIZABLE_GAMEFRAME_GROUP_ID &&
+                    (payload.scriptId === 1749 || SAILING_WIDGET_SCRIPTS.has(payload.scriptId)))) {
                 await this.runClientScript(payload.scriptId, payload.args);
             }
             return;
@@ -799,6 +815,9 @@ export class OsrsClient {
         const widget = manager.getWidgetByUid(payload.uid);
         if (payload.action === "set_text" && widget) {
             widget.text = payload.text;
+            manager.invalidateWidgetRender(widget);
+        } else if (payload.action === "set_hidden" && widget) {
+            widget.hidden = payload.hidden;
             manager.invalidateWidgetRender(widget);
         } else if (payload.action === "set_flags_range") {
             for (let child = payload.fromSlot; child <= payload.toSlot; child++) {
@@ -852,9 +871,11 @@ export class OsrsClient {
         if (!target || !manager.groups.has(target.groupId)) return;
         const isWorldMap = target.uid === WORLD_MAP_TARGET_UID && payload.groupId === WORLD_MAP_GROUP_ID;
         const isOrbs = target.uid === ORBS_TARGET_UID && [160, 895].includes(payload.groupId);
+        const isSailingWidget = SAILING_WIDGET_GROUPS.has(payload.groupId);
         if (isWorldMap) this.worldMap?.cancelInput();
         if (target.groupId === RESIZABLE_GAMEFRAME_GROUP_ID && target.uid !== CHATBOX_PANE &&
-            target.uid !== PM_CHAT_PANE && !isWorldMap && !isOrbs && !manager.isDescendantOf(target, SIDE_MENU_UID)) return;
+            target.uid !== PM_CHAT_PANE && !isWorldMap && !isOrbs && !isSailingWidget &&
+            !manager.isDescendantOf(target, SIDE_MENU_UID)) return;
         if (payload.targetUid === INVENTORY_PANE && payload.groupId !== INVENTORY_GROUP_ID) this.clearItemSelection();
         const group = await manager.openSubInterface(payload.targetUid, payload.groupId, payload.mode);
         if (!group) return;
@@ -1036,7 +1057,7 @@ export class OsrsClient {
         this.widgetInventories.set(payload.id, items);
         const selected = this.clientState.selectedItem;
         if (backpack && selected && items[selected.slot]?.itemId !== selected.itemId) this.clearItemSelection();
-        this.widgetTransmitProcessor?.changedInventories.add(payload.id);
+        this.widgetTransmitProcessor?.changedInventories.add(payload.id & 0x7fff);
     }
 
     clearLocUpdates() {

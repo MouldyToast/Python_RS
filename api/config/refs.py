@@ -1359,6 +1359,7 @@ class varbits:
     sailing_sidepanel_shipyard_mode = 19173
     sailing_sidepanel_tabs = 19152
     sailing_sidepanel_visible = 19151
+    sailing_sidepanel_visible_from_combat_tab = 19153
     slayer_ammo_unlocked = 3208
     slayer_master = 4067
     slayer_points = 4068

@@ -1,6 +1,22 @@
 // Adapted from TSPS 50f1ef12f. See web/LICENSE-cache-model-reader.
 import { Opcodes } from "../Opcodes.js";
 
+function popArrayValue(ctx, type) {
+    if (type === 2 || type === 115) return ctx.popString();
+    if (type === 0 || type === 49 || type === 105) return ctx.popInt();
+    if (type === -1) return null;
+    throw new Error(`Unsupported CS2 array value type ${type}`);
+}
+
+function arrayCountedRange(array, start, count) {
+    if (!Array.isArray(array)) throw new TypeError("Expected CS2 array");
+    const from = Math.max(0, start);
+    const end = (from + count) | 0;
+    const to = count < 0 || end < 0 ? array.length : Math.min(array.length, end);
+    if (from > to) throw new RangeError("Invalid CS2 array range");
+    return [from, to];
+}
+
 export function registerVarOps(handlers) {
     handlers.set(Opcodes.ARRAY_LENGTH, ctx => ctx.pushInt(ctx.popString()?.length ?? 0));
     handlers.set(Opcodes.ENUM_GETINPUTS, ctx => {
@@ -24,11 +40,7 @@ export function registerVarOps(handlers) {
     });
     handlers.set(Opcodes.ARRAY_COUNT_MATCHES, ctx => {
         const [start, end, type] = ctx.takeInts(3);
-        let value;
-        if (type === 2 || type === 115) value = ctx.popString();
-        else if (type === 0 || type === 49 || type === 105) value = ctx.popInt();
-        else if (type === -1) value = null;
-        else throw new Error(`Unsupported CS2 array value type ${type}`);
+        const value = popArrayValue(ctx, type);
         const array = ctx.popString();
         let count = 0;
         const length = array?.length ?? 0;
@@ -37,6 +49,26 @@ export function registerVarOps(handlers) {
             if (array[index] === value) count++;
         }
         ctx.pushInt(count);
+    });
+    handlers.set(Opcodes.ARRAY_FILL, ctx => {
+        const [start, count, type] = ctx.takeInts(3);
+        const value = popArrayValue(ctx, type);
+        const array = ctx.popString();
+        const [from, to] = arrayCountedRange(array, start, count);
+        array.fill(value, from, to);
+    });
+    handlers.set(Opcodes.ARRAY_FILL_SEQUENCE, ctx => {
+        const [first, start, count] = ctx.takeInts(3);
+        const array = ctx.popString();
+        const [from, to] = arrayCountedRange(array, start, count);
+        for (let i = from; i < to; i++) array[i] = (first + i - from) | 0;
+    });
+    handlers.set(Opcodes.ARRAY_MAX_VALUE, ctx => {
+        const array = ctx.popString();
+        if (!Array.isArray(array)) throw new TypeError("Expected CS2 array");
+        const max = array.reduce((highest, value) => highest == null || value > highest ? value : highest, null);
+        if (max == null || typeof max === "number") ctx.pushInt(max ?? -1);
+        else ctx.pushString(String(max));
     });
     handlers.set(Opcodes.GET_VARP, (ctx, intOp) => {
         ctx.pushInt(ctx.varManager.getVarp(intOp));

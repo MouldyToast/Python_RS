@@ -195,6 +195,13 @@ def close_modal():
     return ClientProt.CLOSE_MODAL, b""
 
 
+def resume_pause_button(uid, slot):
+    buf = JagBuf(capacity=6)
+    buf.p4_alt1(uid)
+    buf.p2_alt3(slot)
+    return ClientProt.RESUME_PAUSEBUTTON, buf.to_bytes()
+
+
 def if_buttonx(uid, op, slot=-1, item_id=-1):
     payload = struct.pack(">IHHB", uid, slot & 0xFFFF, item_id & 0xFFFF, op)
     return ClientProt.IF_BUTTONX, payload

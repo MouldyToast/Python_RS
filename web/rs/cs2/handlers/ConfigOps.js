@@ -29,6 +29,10 @@ export function registerConfigOps(handlers) {
         const itemId = ctx.popInt();
         ctx.pushString(ctx.context.objTypeLoader?.load(itemId)?.name ?? "null");
     });
+    handlers.set(Opcodes.OC_STACKABLE, ctx => {
+        const itemId = ctx.popInt();
+        ctx.pushInt(Number(ctx.context.objTypeLoader?.load(itemId)?.stackability === 1));
+    });
     handlers.set(Opcodes.OC_MEMBERS, ctx => {
         const itemId = ctx.popInt();
         ctx.pushInt(ctx.context.objTypeLoader?.load(itemId)?.isMembers ? 1 : 0);

@@ -1,6 +1,28 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { WidgetsOverlay } from "../web/ui/devoverlay/WidgetsOverlay.js";
+import { WidgetActionRouter } from "../web/game/widgets/WidgetActionRouter.js";
+
+test("the Captain's Log menu transmits its slot after its listener redraws the children", async () => {
+    const uid = (935 << 16) | 7;
+    const component = {uid};
+    const widget = {uid: (935 << 16) | 60000, id: uid, childIndex: 12, groupId: 935, onOp: [8676], itemId: -1};
+    const widgets = new Map([[uid, component], [widget.uid, widget]]);
+    const manager = {
+        root: {groupId: 161}, getWidgetByUid: id => widgets.get(id),
+        isEffectivelyHidden: () => false, getWidgetOpMask: () => 1, getWidgetFlags: () => 0,
+    };
+    const client = {
+        widgetManager: manager, clientState: {}, enqueueWidgetWork: work => work(),
+        executeScriptListener: () => widgets.delete(widget.uid),
+    };
+    const sent = [];
+    const router = new WidgetActionRouter(client, () => ({
+        readyState: WebSocket.OPEN, send: message => sent.push(JSON.parse(message)),
+    }));
+    await router.handleWidgetAction(widget, 1);
+    assert.deepEqual(sent, [{type: "widget_action", uid, slot: 12, op: 1}]);
+});
 
 test("the gameframe reveal waits for a draw and never exposes the welcome frame again", t => {
     let queued;

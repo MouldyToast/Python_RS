@@ -353,7 +353,7 @@ export class SceneBuffer {
         return offset;
     }
 
-    *addTerrainSteps(scene, level, layers, height, vertices, cornerSamplers, roofCutawayGeometry, allPlanes, activeLevel = level, instance = false) {
+    *addTerrainSteps(scene, level, layers, height, vertices, cornerSamplers, roofCutawayGeometry, allPlanes, activeLevel = level, instance = false, fillTerrainGaps = true) {
         const groundLocations = level === 0 && allPlanes
             ? scene.planes[activeLevel].locations.filter(([, x, z, , , , , sourceLevel = activeLevel]) =>
                 sceneryVisibleOnLevel(scene, 0, sourceLevel, x * 64 + z))
@@ -366,7 +366,7 @@ export class SceneBuffer {
             if (end === start) return;
             target.push({offset: start / 9 * 4, elements: (end - start) / 9, chunk, batchKey: plane, ...(allPlanes ? {planeCullLevel: level} : {})});
         }
-        const sceneryCutouts = level === 0 ? findSceneryCutouts(scene, groundLocations) : null;
+        const sceneryCutouts = fillTerrainGaps && level === 0 ? findSceneryCutouts(scene, groundLocations) : null;
         const floorLevels = [level];
         if (floorLevels.length && level < 3 && Object.values(bridgeFlags ?? {}).some(flags => flags & (level === 0 ? 10 : 2))) {
             floorLevels.push(level + 1);
@@ -446,7 +446,7 @@ export class SceneBuffer {
                         const hasMaterial = color != null || (face.overlay ? overlayTexture : floorTextures[tile]) != null;
                         hasFloor ||= hasMaterial;
                         if (layer < 0 && color == null) {
-                            if (!hasMaterial) hiddenFaces.push(face);
+                            if (!hasMaterial && sceneryCutouts) hiddenFaces.push(face);
                             continue;
                         }
                         const packed = layer < 0 && (face.overlay
@@ -477,7 +477,7 @@ export class SceneBuffer {
                             vertices.push(x + u - 32, h - 1.5, z + v - 32, ...shade, u, v, layer);
                         }
                     }
-                    if (level !== 0 || mapLevel >= 2 || !hiddenFaces.length || sceneryCutouts.has(mapLevel * 4096 + tile)) continue;
+                    if (!sceneryCutouts || mapLevel >= 2 || !hiddenFaces.length || sceneryCutouts.has(mapLevel * 4096 + tile)) continue;
                     if (mapLevel === 1 && (!onBridge || (shape <= 0 && !hasFloor) ||
                         linkedWaterFillsGap(scene.planes[0], tile))) continue;
                     if (mapLevel === 0 && onBridge) {

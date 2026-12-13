@@ -504,7 +504,7 @@ export function makeGeometry(...args) {
 }
 
 export function* makeGeometrySteps(scene, level, layers, height, onlyPlacement = null, animationPoses = null, transparentTextures,
-    vertexGround = false, {includeTerrain = true, locGroup = "all", allPlanes = false, packByChunk, addSceneModels, appendFarSceneModels, minimizeDrawCalls = false, modelHashBuf = new ModelHashBuffer(), roofCutawayGeometry = false, instance = false} = {}) {
+    vertexGround = false, {includeTerrain = true, locGroup = "all", allPlanes = false, packByChunk, addSceneModels, appendFarSceneModels, minimizeDrawCalls = false, modelHashBuf = new ModelHashBuffer(), roofCutawayGeometry = false, instance = false, worldEntity = false} = {}) {
     const { locations } = scene.planes[level];
     const buffer = new SceneBuffer();
     const vertices = [];
@@ -515,7 +515,7 @@ export function* makeGeometrySteps(scene, level, layers, height, onlyPlacement =
         const terrainLevels = allPlanes ? scene.planes.map((_, index) => index) : [level];
         for (const terrainLevel of terrainLevels) {
             drawRanges.push(...yield* buffer.addTerrainSteps(scene, terrainLevel, layers, height, vertices,
-                cornerSamplers, roofCutawayGeometry, allPlanes, level, instance));
+                cornerSamplers, roofCutawayGeometry, allPlanes, level, instance, !worldEntity));
         }
     }
     const terrainEnd = vertices.length;
@@ -1211,7 +1211,7 @@ export class SdMapDataLoader {
             : undefined;
         if (locUpdate !== "door") {
             Object.assign(result, yield* makeGeometrySteps(scene, level, layers, height, null, null, transparentTextures, false,
-                {includeTerrain: !locUpdate, locGroup: "loc", allPlanes, packByChunk, addSceneModels, appendFarSceneModels, minimizeDrawCalls, modelHashBuf: this.modelHashBuf, roofCutawayGeometry, instance}));
+                {includeTerrain: !locUpdate, locGroup: "loc", allPlanes, packByChunk, addSceneModels, appendFarSceneModels, minimizeDrawCalls, modelHashBuf: this.modelHashBuf, roofCutawayGeometry, instance, worldEntity}));
             result.scrollBounds = scrollingGeometryBounds(result.geometry.subarray(result.terrainEnd), scrollingLayers);
             if (!locUpdate) {
                 result.terrainBounds = result.bounds;

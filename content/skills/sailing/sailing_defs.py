@@ -275,6 +275,7 @@ BOAT_HP_NPC_LVL  = 1
 # ── S2: engine/status varbits + music ────────────────────────────
 VB_BUSY                = refs.varbits.busy
 VB_SIDEPANEL_TABS      = refs.varbits.sailing_sidepanel_tabs
+VB_SIDEPANEL_VISIBLE_FROM_COMBAT_TAB = refs.varbits.sailing_sidepanel_visible_from_combat_tab
 VP_MUSIC_CURRENT_TRACK = refs.varps.music_current_track
 MUSIC_DBROW_SAILING    = 7073
 

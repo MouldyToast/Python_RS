@@ -75,12 +75,13 @@ from engine.game.inv import (
     INV_INVENTORY, get_inv, _get_inv, inv_add, inv_remove,
     inv_send,
 )
+from engine.game.item import item_meta
 
 logger = logging.getLogger("rsprox.sailing.cargo_hold")
 
 
 # ═══════════════════════════════════════════════════════════════════
-# CONSTANTS — all verified against osrs-dumps rev-239
+# Interface and inventory constants
 # ═══════════════════════════════════════════════════════════════════
 
 # ── Interfaces ────────────────────────────────────────────────────
@@ -252,10 +253,14 @@ def _cargo_occupied(cargo):
     return sum(1 for slot in cargo if slot is not None)
 
 
-def _resolve_count(session, mode, available):
+def _resolve_count(session, op, available):
     """Resolve the deposit/withdraw count for the given mode.
     Returns (count, needs_prompt). If needs_prompt is True, the caller
     must open a count_dialog."""
+    mode = (session.varps.get_varbit(VARBIT_DEPOSITBOX_MODE) if op == 1 else
+            {2: 0, 3: 1, 4: 4, 5: MODE_X, 6: MODE_ALL}.get(op))
+    if mode is None:
+        return 0, False
     if mode == MODE_ALL:
         return available, False
     if mode == MODE_X:
@@ -384,7 +389,7 @@ def _on_deposit_all_inventory(session, server, **_):
         _synth_sound(session, SYNTH_DEPOSIT_FAIL)
     else:
         inv_send(session, backpack)
-        inv_send(session, cargo)
+        inv_send(session, cargo, other=True)
         _ping_ammo_update(session)
 
     logger.debug(f"[{session.username}] deposit-all inventory: "
@@ -507,6 +512,10 @@ def _on_side_deposit(session, server, op=1, sub=-1, **_):
         return
 
     obj_id, held = entry
+    if op == 10:
+        item = server.entity_defs.objs.get(obj_id)
+        mes(session, (item.raw.get("desc") if item else None) or "It's an item.")
+        return
 
     # Task system: cargo crate items go to worn slot 3, not backpack.
     # This mirrors the live behavior where clicking a cargo crate in
@@ -518,8 +527,7 @@ def _on_side_deposit(session, server, op=1, sub=-1, **_):
         withdraw_cargo_to_worn(session, server, sub, obj_id)
         return
 
-    mode = session.varps.get_varbit(VARBIT_DEPOSITBOX_MODE)
-    count, needs_prompt = _resolve_count(session, mode, held)
+    count, needs_prompt = _resolve_count(session, op, held)
 
     if needs_prompt:
         def _x_callback(amount, _s=session, _sv=server, _sl=sub,
@@ -555,11 +563,11 @@ def _do_deposit(session, server, slot, obj_id, count):
         return
     to_move = min(to_move, space)
 
-    added = inv_add(cargo, server, obj_id, to_move)
+    added = inv_add(cargo, server, obj_id, to_move, meta=item_meta(entry))
     if added > 0:
-        inv_remove(backpack, obj_id, added)
+        backpack[slot] = (obj_id, available - added) if added < available else None
         inv_send(session, backpack)
-        inv_send(session, cargo)
+        inv_send(session, cargo, other=True)
 
     logger.debug(f"[{session.username}] deposit {added}x obj {obj_id} "
                  f"slot {slot}")
@@ -579,10 +587,14 @@ def _on_main_withdraw(session, server, op=1, sub=-1, **_):
         return
     entry = cargo[sub]
     if entry is None:
-        inv_send(session, cargo)       # resync
+        inv_send(session, cargo, other=True)       # resync
         return
 
     obj_id, held = entry
+    if op == 10:
+        item = server.entity_defs.objs.get(obj_id)
+        mes(session, (item.raw.get("desc") if item else None) or "It's an item.")
+        return
 
     # Task system: cargo crate items go to worn slot 3, not backpack.
     # This mirrors the live behavior where clicking a cargo crate in
@@ -594,8 +606,7 @@ def _on_main_withdraw(session, server, op=1, sub=-1, **_):
         withdraw_cargo_to_worn(session, server, sub, obj_id)
         return
 
-    mode = session.varps.get_varbit(VARBIT_DEPOSITBOX_MODE)
-    count, needs_prompt = _resolve_count(session, mode, held)
+    count, needs_prompt = _resolve_count(session, op, held)
 
     if needs_prompt:
         def _x_callback(amount, _s=session, _sv=server, _sl=sub,
@@ -618,21 +629,18 @@ def _do_withdraw(session, server, slot, obj_id, count):
 
     entry = cargo[slot]
     if entry is None or entry[0] != obj_id:
-        inv_send(session, cargo)
+        inv_send(session, cargo, other=True)
         return
     available = entry[1]
     to_move = min(count, available)
 
-    if backpack.free_space() <= 0:
-        mes(session, "You don't have enough inventory space.")
-        return
-    to_move = min(to_move, backpack.free_space())
-
-    added = inv_add(backpack, server, obj_id, to_move)
+    added = inv_add(backpack, server, obj_id, to_move, meta=item_meta(entry))
     if added > 0:
-        inv_remove(cargo, obj_id, added)
-        inv_send(session, cargo)
+        cargo[slot] = (obj_id, available - added) if added < available else None
+        inv_send(session, cargo, other=True)
         inv_send(session, backpack)
+    else:
+        mes(session, "You don't have enough inventory space.")
 
     logger.debug(f"[{session.username}] withdraw {added}x obj {obj_id} "
                  f"slot {slot}")

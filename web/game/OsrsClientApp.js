@@ -1,7 +1,7 @@
 import { handleInboundSync } from "../network/serverConnection/handlers/inboundSync.js";
 import { getPerformancePolicy } from "./performance/PerformancePolicy.js";
 import { RenderDataWorkerPool } from "./worker/RenderDataWorkerPool.js";
-import { sendCloseModal } from "../network/serverConnection/outgoing/widgets.js";
+import { sendCloseModal, sendResumePauseButton } from "../network/serverConnection/outgoing/widgets.js";
 import { OsrsClient, RESIZABLE_GAMEFRAME_GROUP_ID, WELCOME_SCREEN_GROUP_ID } from "./OsrsClient.js";
 import { pickRendererType } from "./GameRenderers.js";
 import { GameContainer } from "./GameContainer.js";
@@ -39,6 +39,7 @@ if (rendererType === undefined) {
 }
 
 const session = document.querySelector("#session");
+let worldReady = false;
 const osrsClient = new OsrsClient(undefined, {
     rendererType,
     startRuneLite: true,
@@ -74,7 +75,6 @@ let sceneFailure;
 let clientManifest;
 let widgetsOverlay;
 let welcomePending = false;
-let worldReady = false;
 
 function returnToStart() {
     returnToTitle = true;
@@ -250,6 +250,7 @@ renderer.inputManager = new InputManager(canvas, osrsClient, () => connection,
 
 osrsClient.sendChat = (...args) => sendChat(connection, ...args);
 osrsClient.closeModal = () => sendCloseModal(connection);
+osrsClient.sendResumePauseButton = (uid, slot) => sendResumePauseButton(connection, uid, slot);
 osrsClient.requestLogout = () => sendLogout(connection);
 
 session.addEventListener("keydown", event => {

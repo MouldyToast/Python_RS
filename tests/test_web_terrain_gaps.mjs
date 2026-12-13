@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { makeGeometry } from "../web/render/loader/SdMapDataLoader.js";
+import { buildTerrainPickData, makeGeometry } from "../web/render/loader/SdMapDataLoader.js";
 import { findSceneryCutouts } from "../web/render/loader/HdTerrainGaps.js";
 import { OverlayFloorType } from "../web/rs/config/floortype/OverlayFloorType.js";
 import { adjustHslLight } from "../web/rs/util/ColorUtil.js";
@@ -87,6 +87,24 @@ test("an empty ground tile still receives a black cap", () => {
     const triangles = tileTriangles([plane()]);
     assert.equal(triangles.length, 2);
     assert.ok(triangles.every(isBlack));
+});
+
+test("a deck draws authored terrain and keeps transparent floor faces for picking", () => {
+    const ground = plane(), deck = plane();
+    ground.present = new Uint8Array(4096);
+    deck.present = new Uint8Array(4096);
+    ground.present[tile] = deck.present[tile] = deck.present[tile + 1] = 1;
+    deck.overlays[tile] = [null, null, 0, 0];
+    deck.colors[tile + 1] = 0x7e6d5d;
+    const scene = {planes: [ground, deck]};
+    const height = (_x, _z, level) => level === 1 ? 0.25 : 0;
+    const options = {instance: true, worldEntity: true, allPlanes: true};
+    const {terrainEnd} = makeGeometry(scene, 0, new Map(), height, null, null, undefined, false, options);
+    assert.equal(terrainEnd, 6 * 9);
+    const {terrainPickTileOffsets, terrainPickPlanes} = buildTerrainPickData(scene, height);
+    const pickIndex = z * 64 + x;
+    assert.equal(terrainPickTileOffsets[pickIndex + 1] - terrainPickTileOffsets[pickIndex], 2);
+    assert.equal(terrainPickPlanes[terrainPickTileOffsets[pickIndex]], 5);
 });
 
 test("below-floor scenery protects the cutouts across its rotated footprint", () => {

@@ -108,6 +108,23 @@ function findNestedDynamicChild(widget, childIndex) {
 }
 
 export function registerWidgetOps(handlers) {
+    handlers.set(Opcodes.CC_CALLONRESIZE, (ctx, intOp) => ctx.queueResize(getTargetWidget(ctx, intOp)));
+    handlers.set(Opcodes.IF_CALLONRESIZE, ctx => ctx.queueResize(getWidgetFromStack(ctx)));
+    handlers.set(Opcodes.CC_SETPARAM, (ctx, intOp) => {
+        const value = popValueByScriptVarType(ctx, ctx.popInt());
+        const id = ctx.popInt();
+        const widget = getTargetWidget(ctx, intOp);
+        if (!widget) throw new Error("Invalid component");
+        (widget.params ??= new Map()).set(id, value);
+    });
+    handlers.set(Opcodes.CC_RESUME_PAUSEBUTTON, (ctx, intOp) => {
+        const widget = getTargetWidget(ctx, intOp);
+        if (widget) ctx.context.sendResumePauseButton?.(widget.id ?? widget.uid, widget.childIndex ?? -1);
+    });
+    handlers.set(Opcodes.IF_RESUME_PAUSEBUTTON, ctx => {
+        const uid = ctx.popInt();
+        ctx.context.sendResumePauseButton?.(uid, -1);
+    });
     handlers.set(Opcodes.CC_GETINVOBJECT, (ctx, intOp) => {
         const widget = getTargetWidget(ctx, intOp);
         ctx.pushInt(widget?.itemId ?? -1);
@@ -186,6 +203,21 @@ export function registerWidgetOps(handlers) {
         const [uid, type, childIndex] = ctx.takeInts(4);
         const parent = ctx.widgetManager.getWidgetByUid(uid);
         setTargetWidget(ctx, intOp, ctx.widgetManager.createChild(parent, type, childIndex));
+    });
+
+    handlers.set(Opcodes.CC_COPY, (ctx, intOp) => {
+        const [uid, sourceIndex, destinationIndex] = ctx.takeInts(3);
+        const parent = ctx.widgetManager.getWidgetByUid(uid);
+        const source = parent?.children?.[sourceIndex];
+        if (!source) throw new Error("Invalid source component");
+        const copy = ctx.widgetManager.createChild(parent, source.type, destinationIndex);
+        const identity = {uid: copy.uid, childIndex: destinationIndex, children: null};
+        for (const [name, value] of Object.entries(source)) {
+            if (Object.hasOwn(identity, name)) continue;
+            copy[name] = Array.isArray(value) ? value.slice() : value instanceof Map ? new Map(value) : value;
+        }
+        if (source.submenuActions) copy.submenuActions = source.submenuActions.map(ops => ops?.slice());
+        setTargetWidget(ctx, intOp, Object.assign(copy, identity));
     });
 
     handlers.set(Opcodes.CC_CREATECHILD, (ctx, intOp) => {

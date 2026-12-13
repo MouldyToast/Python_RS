@@ -88,20 +88,23 @@ export class Cs2Vm {
             else objectArgs.push(arg === EVENT_OPBASE ? event.targetName ?? "" : arg);
         }
 
-        const {activeWidget, dotWidget} = this;
+        const {activeWidget, dotWidget, eventDepth} = this;
         this.activeWidget = this.dotWidget = event.widget;
+        this.eventDepth = event.depth ?? 0;
         try {
             this.run(script, intArgs, objectArgs, Cs2Vm.MAX_OPCOUNT, [], loadScript);
             return true;
         } finally {
             this.activeWidget = activeWidget;
             this.dotWidget = dotWidget;
+            this.eventDepth = eventDepth;
         }
     }
 
     run(script, intArgs = [], objectArgs = [], maxOpcount = Cs2Vm.MAX_OPCOUNT, longArgs = [],
         loadScript = this.context.loadScript) {
         this.pendingTriggerOps = [];
+        this.pendingResizeQueue = [];
         this.intStack = [];
         this.stringStack = [];
         this.longStack = [];
@@ -111,6 +114,7 @@ export class Cs2Vm {
         } finally {
             this.widgetManager.ensureLayout();
         }
+        for (const {widget, depth} of this.pendingResizeQueue) this.context.triggerWidgetResize?.(widget, depth);
         // Script-triggered operations must run after the current listener.
         for (const {widget, op} of this.pendingTriggerOps) this.context.triggerWidgetOp?.(widget, op);
     }
@@ -118,6 +122,14 @@ export class Cs2Vm {
     queueTriggerOp(widget, op) {
         if (!widget || op < 1 || op > 10) throw new Error("Invalid widget operation");
         this.pendingTriggerOps.push({widget, op});
+    }
+
+    queueResize(widget) {
+        if (!widget) throw new Error("Invalid resize component");
+        if (!widget.onResize?.length) return {stop: true};
+        const depth = this.eventDepth ?? 0;
+        if (depth >= 10) throw new Error("CS2 widget resize depth exceeded");
+        this.pendingResizeQueue.push({widget, depth: depth + 1});
     }
 
     executeInternal(script, intArgs, objectArgs, longArgs, maxOpcount, loadScript) {
@@ -186,6 +198,7 @@ export class Cs2Vm {
                         const handler = handlers.get(opcode);
                         if (!handler) throw new Error(`Unsupported opcode ${opcode}`);
                         const result = handler(this, operand, running.stringOperands[pc]);
+                        if (result?.stop) return;
                         if (result?.return) {
                             if (!callStack.length) return;
                             current = callStack.pop();

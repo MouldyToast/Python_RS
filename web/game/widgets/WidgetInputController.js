@@ -42,7 +42,7 @@ export class WidgetInputController {
         const inventoryItem = event => findWidgetAtPoint(overlay, event, widget =>
             widget.groupId === INVENTORY_GROUP_ID && widget.itemId >= 0 && !widget.hidden);
         const contextWidget = event => inventoryItem(event) ?? findWidgetAtPoint(overlay, event,
-            node => node.onOp && node.actions?.some(Boolean));
+            node => deriveMenuEntriesForWidget(manager(), node).length > 0);
         const inventoryEntries = (widget, event) => {
             const {selectedItem, shiftClickDrop} = client.clientState;
             const shiftClickObjType = !selectedItem && shiftClickDrop && event.shiftKey && widget.itemId >= 0

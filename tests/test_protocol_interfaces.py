@@ -7,12 +7,17 @@ import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
 from api.player_output import ui_api
-from api.player_output.interfaces import InterfaceState
-from net import interface_codecs
+from api.player_output.interfaces import IfEvent, InterfaceState
+from api.player_output.dialogs import PAUSEBUTTON_HANDLERS
+from engine.events.event_bus import EventBus
+from net import client_encoders, interface_codecs, interface_output
 from content.interfaces import welcome_screen
+from content.skills.sailing.sailing_cargo_hold import INV_CARGOHOLD, _on_main_withdraw
+from engine.game.inv import INV_INVENTORY, Inv
 from engine.process.player_login_process import send_login_packets
-from net.browser_server import relay_ticks
-from net.protocol_defs_r243 import ServerProt
+from net.browser_server import relay_input, relay_ticks
+from net.browser_widget_actions import BrowserWidgetActions
+from net.protocol_defs_r243 import ClientProt, ServerProt
 
 OPEN = bytes.fromhex("12 ab 23 45 01 89 7f")
 MASK = 0x89ABCDEF12345678
@@ -36,6 +41,55 @@ class InterfacePackets(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(interface_codecs.set_events(0x2345, 0x189, 0x183, 0x456, MASK), FLAGS)
         self.assertEqual(interface_codecs.set_events(0xffff, -1, -1, -1, -1),
                          bytes.fromhex("ffffffff ff7f ffffffff ffff ffffffff"))
+
+    async def test_sailing_widgets_follow_mount_event_ranges_and_native_pause_packet(self):
+        ui = BrowserWidgetActions()
+        bus = EventBus()
+        cargo = (943 << 16) | 10
+        boat = (934 << 16) | 5
+        bus.subscribe("if_button", cargo, Mock())
+        native = SimpleNamespace(if_buttonx=AsyncMock(), resume_pause_button=AsyncMock())
+        ui.record("if_open_sub", interface_codecs.open_sub(943, 161, 18, 0))
+        ui.record("if_set_events_v2", interface_codecs.set_events(943, 10, 0, 239, IfEvent.Op3))
+
+        async def click(*messages):
+            async def stream():
+                for message in messages:
+                    yield json.dumps(message)
+            await relay_input(stream(), native, self.session, SimpleNamespace(bus=bus), ui)
+
+        action = {"type": "widget_action", "uid": cargo, "op": 3, "slot": 239, "itemId": 995}
+        await click(action, {**action, "slot": 240}, {**action, "op": 2})
+        native.if_buttonx.assert_awaited_once_with(cargo, 3, 239, 995)
+        ui.record("if_open_sub", interface_codecs.open_sub(934, 161, 18, 0))
+        ui.record("if_set_events_v2", interface_codecs.set_events(934, 5, 1, 5, IfEvent.PauseButton))
+        with patch.dict(PAUSEBUTTON_HANDLERS, {934: Mock()}):
+            await click(action, {"type": "resume_pause_button", "uid": boat, "slot": 4})
+            ui.record("if_close_sub", interface_output.close_sub(161, 18)[1])
+            await click({"type": "resume_pause_button", "uid": boat, "slot": 4})
+        native.if_buttonx.assert_awaited_once()
+        native.resume_pause_button.assert_awaited_once_with(boat, 4)
+        self.assertEqual(client_encoders.resume_pause_button(boat, 4),
+                         (ClientProt.RESUME_PAUSEBUTTON, bytes.fromhex("0500a6038400")))
+        self.assertEqual(interface_codecs.decode_pause_button(bytes.fromhex("0500a6038400")), (934, 5, 4))
+
+    def test_cargo_withdraw_uses_the_clicked_slot_and_updates_the_other_inventory(self):
+        cargo = Inv(INV_CARGOHOLD, 240)
+        cargo[0], cargo[1] = (995, 8), (995, 17)
+        cargo.clear_modified()
+        backpack = Inv(INV_INVENTORY, 28, stack="always")
+        self.session.invs = {INV_CARGOHOLD: cargo, INV_INVENTORY: backpack}
+        self.session.inv_transmitted = {INV_CARGOHOLD}
+        self.session.varps = SimpleNamespace(get_varbit=lambda _: 0)
+        self.session.username = "rider"
+        _on_main_withdraw(self.session, SimpleNamespace(), op=3, sub=1)
+        self.assertEqual(cargo[0], (995, 8))
+        self.assertEqual(cargo[1], (995, 12))
+        self.assertEqual(backpack[0], (995, 5))
+        packet, payload = self.packets[0]
+        self.assertEqual(packet[0], ServerProt.UPDATE_INV_PARTIAL[0])
+        self.assertLess(int.from_bytes(payload[:4], "big", signed=True), -70000)
+        self.assertEqual(int.from_bytes(payload[4:6], "big"), INV_CARGOHOLD)
 
     async def test_immediate_send_and_browser(self):
         target = (0x2345, 0x189)

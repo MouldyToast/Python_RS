@@ -187,6 +187,42 @@ isolates NPCs that reuse the same slot in different worlds.
 [TSPS projectile launch](https://github.com/RSPSApp/tsps/blob/88c79235cd948192dfbebf65e34b370077ffb717/client/game/OsrsClient.ts#L5723) ·
 [TSPS endpoint projection](https://github.com/RSPSApp/tsps/blob/88c79235cd948192dfbebf65e34b370077ffb717/client/render/projectiles/ProjectileManager.ts#L42)
 
+Deck scenes follow TSPS's `SdMapDataLoader` and skip the HD terrain-gap
+pass when they have a world-entity placement. Visible floors still draw
+and the raycaster retains authored hidden faces. In Chromium with cache
+2796, the Port Sarim raft had zero deck terrain triangles in the draw
+buffer and ten authored faces in the picking buffer. The sea remained
+visible around the hull while the facility models drew above it.
+[TSPS terrain gate](https://github.com/RSPSApp/tsps/blob/88c79235cd948192dfbebf65e34b370077ffb717/client/render/loader/SdMapDataLoader.ts#L2060)
+
+The revision-243 browser mounts the sailing groups in their native
+gameframe slots. It tracks the server's `IF_OPENSUB`, `IF_CLOSESUB`, and
+`IF_SETEVENTS_V2` before forwarding a sailing action. Sidepanel actions
+follow `Panel.Sailing` and `Sidepanel.Sailing`: `937:33` through `937:35`
+select tabs, `937:1` switches to combat, and cache widget `593:48` mounts
+sailing again. The boat selector can resume its dynamic child through
+CS2's `cc_resume_pausebutton` and the native `RESUME_PAUSEBUTTON`.
+[TSPS panel routing](https://github.com/RSPSApp/tsps/blob/88c79235cd948192dfbebf65e34b370077ffb717/server/plugins/skills/sailing/Panel.Sailing.js#L332) ·
+[TSPS sidepanel mounts and flags](https://github.com/RSPSApp/tsps/blob/88c79235cd948192dfbebf65e34b370077ffb717/server/plugins/skills/sailing/Sidepanel.Sailing.js#L163) ·
+[TSPS CS2 pause handler](https://github.com/RSPSApp/tsps/blob/88c79235cd948192dfbebf65e34b370077ffb717/client/rs/cs2/handlers/WidgetOps.ts#L3444)
+
+The Captain's Log keeps the clicked dropdown slot through script 8676's
+redraw. The cargo grid reads inventory 963 through `INVOTHER_GETOBJ` and
+`INVOTHER_TOTAL`, so withdrawals and deposits update container 963 in
+the other-inventory namespace and notify listeners on 963. Quantity
+operations use the clicked menu op. Examining an item leaves it in its
+slot. [TSPS Captain's Log](https://github.com/RSPSApp/tsps/blob/88c79235cd948192dfbebf65e34b370077ffb717/server/plugins/skills/sailing/porttasks/Log.PortTasks.js) ·
+[TSPS cargo operations](https://github.com/RSPSApp/tsps/blob/88c79235cd948192dfbebf65e34b370077ffb717/server/plugins/skills/sailing/CargoHold.Sailing.js#L386)
+
+Live revision-243 Chromium clicks on cache 2796 changed the raft's Stats
+tab, switched between Sailing and Combat in both directions, opened Port
+Tasks from the Captain's Log menu, and closed the log. Withdraw-5 updated
+the cargo stack from 17 to 12 in both the server inventory and the browser.
+Selecting Board sent `RESUME_PAUSEBUTTON` for `934:5` slot 1.
+
+- [ ] Verify shipyard customisation, crew assignment, and Barracuda Trial
+  interfaces against their TSPS owners and revision-243 cache scripts.
+
 The paired replay also matched all four run and crawl directions when
 the fixture supplied the optional slots. The live appearance snapshot
 currently carries the seven standard movement sequences.

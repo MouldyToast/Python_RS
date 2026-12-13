@@ -17,3 +17,9 @@ export function sendInventoryMove(socket, from, to, sourceItem, targetItem) {
 export function sendCloseModal(socket) {
     if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({type: "close_modal"}));
 }
+
+export function sendResumePauseButton(socket, uid, slot) {
+    if (socket?.readyState !== WebSocket.OPEN) return false;
+    socket.send(JSON.stringify({type: "resume_pause_button", uid, slot}));
+    return true;
+}

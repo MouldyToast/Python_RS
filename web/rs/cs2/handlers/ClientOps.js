@@ -23,14 +23,27 @@ export function registerClientOps(handlers) {
         ctx.widgetKeyInputMode = 3;
         ctx.widgetKeyInputTarget = widget?.id ?? widget?.uid ?? -1;
     });
-    handlers.set(Opcodes.INV_GETOBJ, ctx => {
-        const slot = ctx.popInt(), id = ctx.popInt();
-        ctx.pushInt(ctx.context.getInventory?.(id)?.[slot]?.itemId ?? -1);
-    });
-    handlers.set(Opcodes.INV_GETNUM, ctx => {
-        const slot = ctx.popInt(), id = ctx.popInt();
-        ctx.pushInt(ctx.context.getInventory?.(id)?.[slot]?.count ?? 0);
-    });
+    for (const [offset, getObj, getNum, total] of [
+        [0, Opcodes.INV_GETOBJ, Opcodes.INV_GETNUM, Opcodes.INV_TOTAL],
+        [32768, Opcodes.INVOTHER_GETOBJ, Opcodes.INVOTHER_GETNUM, Opcodes.INVOTHER_TOTAL],
+    ]) {
+        handlers.set(getObj, ctx => {
+            const [id, slot] = ctx.takeInts(2);
+            ctx.pushInt(ctx.context.getInventory?.(id + offset)?.[slot]?.itemId ?? -1);
+        });
+        handlers.set(getNum, ctx => {
+            const [id, slot] = ctx.takeInts(2);
+            ctx.pushInt(ctx.context.getInventory?.(id + offset)?.[slot]?.count ?? 0);
+        });
+        handlers.set(total, ctx => {
+            const [id, itemId] = ctx.takeInts(2);
+            let count = 0;
+            for (const item of ctx.context.getInventory?.(id + offset) ?? []) {
+                if (item?.itemId === itemId) count += item.count;
+            }
+            ctx.pushInt(count);
+        });
+    }
     handlers.set(Opcodes.INV_SIZE, ctx => {
         const id = ctx.popInt();
         ctx.pushInt(ctx.context.getInventorySize?.(id) ?? ctx.context.invTypeLoader?.load(id)?.size ?? 0);
@@ -53,14 +66,6 @@ export function registerClientOps(handlers) {
         ctx.simulatedShiftActive = ctx.popInt() === 1;
     });
     handlers.set(Opcodes.GETTAPTODROP, ctx => ctx.pushInt(ctx.simulatedShiftActive ? 1 : 0));
-    handlers.set(Opcodes.INV_TOTAL, ctx => {
-        const itemId = ctx.popInt(), id = ctx.popInt();
-        let count = 0;
-        for (const item of ctx.context.getInventory?.(id) ?? []) {
-            if (item?.itemId === itemId) count += item.count;
-        }
-        ctx.pushInt(count);
-    });
     handlers.set(Opcodes.STAT, ctx => {
         const skillId = ctx.popInt();
         ctx.pushInt(ctx.context.getStat?.(skillId)?.level ?? 1);

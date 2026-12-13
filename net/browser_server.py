@@ -691,6 +691,7 @@ _UI_PACKET_TYPES = {
     ServerProt.IF_OPENSUB[0]: "if_open_sub",
     ServerProt.IF_CLOSESUB[0]: "if_close_sub",
     ServerProt.IF_SETTEXT[0]: "if_set_text",
+    ServerProt.IF_SETHIDE[0]: "if_set_hide",
     ServerProt.IF_SETEVENTS_V2[0]: "if_set_events_v2",
     ServerProt.RUNCLIENTSCRIPT[0]: "run_client_script",
     ServerProt.VARP_SMALL[0]: "varp_small",
@@ -704,7 +705,7 @@ _UI_PACKET_TYPES = {
 
 
 async def relay_ticks(ws, native, session=None, game=None, selectors=None, previous_vars=None,
-                      *, has_npc_archive=False):
+                      *, has_npc_archive=False, widget_actions=None):
     """Drain native output and let the page show a live server connection."""
     tick = 0
     world = level = 0
@@ -733,6 +734,8 @@ async def relay_ticks(ws, native, session=None, game=None, selectors=None, previ
                     **({"worldViewId": world} if world else {}),
                 })
         elif opcode in _UI_PACKET_TYPES:
+            if widget_actions is not None:
+                widget_actions.record(_UI_PACKET_TYPES[opcode], payload)
             server_packets.append({
                 "type": _UI_PACKET_TYPES[opcode],
                 "bytes": base64.b64encode(payload).decode("ascii"),
@@ -920,7 +923,7 @@ def visible_browser_player(session, game, index):
     return target if target is not None and target.logged_in and target.fully_ready else None
 
 
-async def relay_input(ws, native, session, game):
+async def relay_input(ws, native, session, game, widget_actions=None):
     async for raw in ws:
         if session is None or not isinstance(raw, str):
             continue
@@ -1032,6 +1035,12 @@ async def relay_input(ws, native, session, game):
                     await native.oploct(149 << 16, source, source_item, loc_id, x, z,
                                            ctrl=target.get("ctrl") is True)
             continue
+        if message.get("type") == "resume_pause_button":
+            uid, slot = message.get("uid"), message.get("slot")
+            if (widget_actions is not None and type(uid) is int and type(slot) is int
+                    and widget_actions.allows_resume(uid, slot)):
+                await native.resume_pause_button(uid, slot)
+            continue
         if message.get("type") == "widget_action":
             uid, op = message.get("uid"), message.get("op")
             slot = message.get("slot", -1)
@@ -1039,6 +1048,12 @@ async def relay_input(ws, native, session, game):
                 continue
             sub_op_id = message.get("subOpId", 0)
             if type(sub_op_id) is not int or not 0 <= sub_op_id <= 20:
+                continue
+            if (widget_actions is not None and sub_op_id == 0
+                    and widget_actions.allows_action(uid, op, slot, game.bus)):
+                item_id = message.get("itemId", -1)
+                if type(item_id) is int and -1 <= item_id < 65535:
+                    await native.if_buttonx(uid, op, slot, item_id)
                 continue
             if uid == (149 << 16) and op in (2, 3, 4, 6, 7, 10) and session.ui.contains_overlay(149):
                 item_id = message.get("itemId")
@@ -1169,10 +1184,13 @@ async def handle_browser(ws, upstream_port, modulus, game=None, selectors=None):
         await send(ws, "login_ok", username=username, position=position,
                    buildBase=getattr(native, "npc_build_base", None),
                    walking=session is not None, sceneryVars=initial_vars, welcomeScreen=show_welcome)
+        from net.browser_widget_actions import BrowserWidgetActions
+        widget_actions = BrowserWidgetActions()
         tick_relay = asyncio.create_task(relay_ticks(
-            ws, native, session, game, selectors, initial_vars, has_npc_archive=has_npc_archive))
+            ws, native, session, game, selectors, initial_vars, has_npc_archive=has_npc_archive,
+            widget_actions=widget_actions))
         tasks = {tick_relay,
-                 asyncio.create_task(relay_input(ws, native, session, game))}
+                 asyncio.create_task(relay_input(ws, native, session, game, widget_actions))}
         done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
         for task in done:
             if task.result() and task is tick_relay:

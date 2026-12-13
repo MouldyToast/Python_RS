@@ -85,6 +85,11 @@ function decodeWidgetOrVarp(type, bytes) {
             if (reader.offset !== bytes.length) throw new RangeError("Trailing IF_SETTEXT bytes");
             return {type: "widget", payload: {action: "set_text", uid, text}};
         }
+        case "if_set_hide": {
+            requireLength(bytes, 5);
+            const uid = (bytes[1] << 24) | (bytes[0] << 16) | (bytes[3] << 8) | bytes[2];
+            return {type: "widget", payload: {action: "set_hidden", uid, hidden: bytes[4] === 1}};
+        }
         case "if_set_events_v2": {
             requireLength(bytes, 16);
             const view = new DataView(bytes.buffer, bytes.byteOffset, 16);
