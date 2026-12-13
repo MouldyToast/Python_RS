@@ -24,8 +24,10 @@ const HELM_ACTION_SEQUENCES = new Set([
     13362, 13363, 13364, 13365, 13366,
 ]);
 
-export function playerUsesWorldDepth(player, worldViewId) {
-    return (worldViewId ?? -1) >= 0 && HELM_ACTION_SEQUENCES.has(player.path?.actionPose?.seqId);
+export function playerHelmDepthMask(player, worldViewId) {
+    const sequence = player.path?.actionPose?.seqId;
+    if ((worldViewId ?? -1) < 0 || !HELM_ACTION_SEQUENCES.has(sequence)) return 0;
+    return sequence <= 13344 ? 3 : 1; // Left hand, plus the right foot on the raft.
 }
 
 export function shouldUseUnanimatedIdlePlayer(activePlayerCount, lowPriority, moving, actionActive, movementSeqId, idleSeqId) {
@@ -115,7 +117,7 @@ export function createPlayerRenderer({
             // At the pinned TSPS revision Model.calculateBounds() leaves xMid/zMid
             // unset, so both centre offsets used by PlayerRenderer are zero.
             const rig = !npcAction && models.length === 1 ? LabelRig.of(models[0]) : undefined;
-            const labels = rig && restMeshLabels(meshes);
+            const labels = !npcAction && restMeshLabels(meshes);
             const scale = npcAction ? model.scale : undefined;
             const options = {layers, ...lighting};
             const frame = npcAction ? buildNpcGeometry(meshes, scale, options, transparentTextures)
@@ -267,8 +269,9 @@ export function createPlayerRenderer({
         const {geometry, opaqueEnd} = base.npcType !== undefined
             ? buildNpcGeometry(meshes, base.scale, options, transparentTextures)
             : {geometry: actorGeometry(meshes, base.scale, undefined, options)};
-        const pose = { ...uploadGeometry(geometry, undefined, opaqueEnd, base.npcType),
-            appearance: base.appearance, bytes: geometry.byteLength };
+        const labels = base.npcType === undefined ? restMeshLabels(meshes) : undefined;
+        const pose = { ...uploadGeometry(geometry, labels, opaqueEnd, base.npcType),
+            appearance: base.appearance, bytes: geometry.byteLength + (labels?.byteLength ?? 0) };
         geometryCache.set(key, pose);
         geometryBytes += pose.bytes;
         return pose;

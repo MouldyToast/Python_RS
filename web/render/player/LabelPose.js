@@ -109,10 +109,16 @@ export function restMeshLabels(meshes) {
     for (const mesh of meshes) {
         for (let i = 0; i < mesh.faces.length; i += 4) {
             if (mesh.hiddenFaces?.[i / 4]) continue;
-            for (let corner = 0; corner < 3; corner++) {
-                labels.push((mesh.skins?.[mesh.faces[i + corner]] ?? -1) + 1);
-            }
+            const a = mesh.skins?.[mesh.faces[i]] ?? -1;
+            const b = mesh.skins?.[mesh.faces[i + 1]] ?? -1;
+            const c = mesh.skins?.[mesh.faces[i + 2]] ?? -1;
+            // Cache 2796 limb labels. Tag the entire face, including corners shared with
+            // the wrist or ankle, so the helm depth rule never changes within a triangle.
+            const leftHand = a === 28 || b === 28 || c === 28;
+            const rightFoot = a === 45 || b === 45 || c === 45 || a === 48 || b === 48 || c === 48;
+            const flags = (leftHand ? 0x200 : 0) | (rightFoot ? 0x400 : 0);
+            labels.push(flags | (a + 1), flags | (b + 1), flags | (c + 1));
         }
     }
-    return Uint8Array.from(labels);
+    return Uint16Array.from(labels);
 }

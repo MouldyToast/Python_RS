@@ -2,18 +2,30 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { createPlayerAnimController } from "../web/game/PlayerAnimController.js";
-import { playerUsesWorldDepth } from "../web/render/player/PlayerRenderer.js";
+import { playerHelmDepthMask } from "../web/render/player/PlayerRenderer.js";
+import { restMeshLabels } from "../web/render/player/LabelPose.js";
 import { moveActor } from "../web/scene_actor.js";
 
 test("helm poses use world depth while other player poses retain equipment depth bias", () => {
     const player = seqId => ({path: {actionPose: {seqId}}});
-    assert.equal(playerUsesWorldDepth(player(13340), 1024), true);
-    assert.equal(playerUsesWorldDepth(player(13341), 1024), true);
-    assert.equal(playerUsesWorldDepth(player(13354), 1024), true);
-    assert.equal(playerUsesWorldDepth(player(13366), 1024), true);
-    assert.equal(playerUsesWorldDepth(player(13341), undefined), false);
-    assert.equal(playerUsesWorldDepth(player(424), 1024), false);
-    assert.equal(playerUsesWorldDepth({}, 1024), false);
+    assert.equal(playerHelmDepthMask(player(13340), 1024), 3);
+    assert.equal(playerHelmDepthMask(player(13341), 1024), 3);
+    assert.equal(playerHelmDepthMask(player(13354), 1024), 1);
+    assert.equal(playerHelmDepthMask(player(13366), 1024), 1);
+    assert.equal(playerHelmDepthMask(player(13341), undefined), 0);
+    assert.equal(playerHelmDepthMask(player(424), 1024), 0);
+    assert.equal(playerHelmDepthMask({}, 1024), 0);
+});
+
+test("helm depth tags preserve animation labels and leave the right hand and left foot alone", () => {
+    const [leftHand, rightHand, rightFoot, leftFoot] = [
+        [22, 28, 28], [19, 27, 27], [32, 45, 48], [38, 46, 47],
+    ];
+    const skins = [...leftHand, ...rightHand, ...rightFoot, ...leftFoot, 255, -1, 32];
+    const faces = [0,1,2,0, 3,4,5,0, 6,7,8,0, 9,10,11,0, 12,13,14,0];
+    const packed = Array.from(restMeshLabels([{skins, faces}]));
+    assert.deepEqual(packed.map(label => label & 511), skins.map(skin => skin + 1));
+    assert.deepEqual(packed.map(label => label >> 9), [1,1,1, 0,0,0, 2,2,2, 0,0,0, 0,0,0]);
 });
 
 test("the Venator bow uses its imported turn and sideways walk sequences", () => {

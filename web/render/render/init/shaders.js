@@ -37,7 +37,7 @@ uniform highp sampler2D playerPoseTexture;
 uniform int playerPoseRow;
 uniform bool playerInstanced;
 uniform int actorKind;
-uniform bool playerWorldDepth;
+uniform int playerHelmDepthMask;
 uniform uint actorPlane;
 uniform vec3 mapOrigin;
 uniform vec3 cameraEye;
@@ -64,8 +64,9 @@ void main() {
         position = (vec3(a >> 17u, b & 32767u, c >> 17u) - 16384.0) / 128.0;
         if (!sceneryPacked) position -= vec3(32.0, 1.5, 32.0);
     }
-    if (actorKind == 1 && playerPoseRow >= 0 && vertexLabel > 0.5) {
-        int base = (int(vertexLabel) - 1) * 3;
+    int label = int(vertexLabel) & 511;
+    if (actorKind == 1 && playerPoseRow >= 0 && label > 0) {
+        int base = (label - 1) * 3;
         vec4 r0 = texelFetch(playerPoseTexture, ivec2(base, playerPoseRow), 0);
         vec4 r1 = texelFetch(playerPoseTexture, ivec2(base + 1, playerPoseRow), 0);
         vec4 r2 = texelFetch(playerPoseTexture, ivec2(base + 2, playerPoseRow), 0);
@@ -134,7 +135,8 @@ void main() {
         // Clip W is forward view distance in this perspective camera.
         vec3 forward = vec3(viewProjection[0].w, viewProjection[1].w, viewProjection[2].w);
         float bias = priority * 0.015 + (priority == 7.0 ? 0.01 : 0.0);
-        if (actorKind == 1 && playerWorldDepth) bias = 0.0;
+        bool geometricDepth = actorKind == 1 && ((int(vertexLabel) >> 9) & playerHelmDepthMask) != 0;
+        if (geometricDepth) bias = 0.0;
         vec3 depthOffset = forward * (bias + (actorKind == 2 ? float(plane) * 0.01 : 0.0));
         if (actorKind == 2) {
             // NPC priority changes view-space Z before tracing from the grounded vertex.
@@ -142,7 +144,7 @@ void main() {
             worldPos -= depthOffset;
             eye += depthOffset * 128.0;
         }
-        vec3 floorPos = actorFloorViewPos(localPos, eye, plane, groundOffset);
+        vec3 floorPos = geometricDepth ? localPos : actorFloorViewPos(localPos, eye, plane, groundOffset);
         vec4 depthClip = viewProjection * vec4(mapOrigin + floorPos / 128.0 - depthOffset, 1.0);
         gl_Position = viewProjection * vec4(worldPos, 1.0);
         if (depthClip.w > 0.0) gl_Position.z = depthClip.z * gl_Position.w / depthClip.w;
