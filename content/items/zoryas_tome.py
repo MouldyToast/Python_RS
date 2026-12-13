@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from random import randint
 from time import monotonic
 
+from api.config import refs
 from api.combat.attack_registry import MagicWeapon
 from api.combat.combat_commons import ANIM_PRIO_ATTACK, MagicAttackStyle, SYNTH_SPELLFAIL, cancel
 from api.combat.combat_position import edge_distance
@@ -91,17 +92,17 @@ class ZoryasTome(MagicWeapon):
             refresh_worn(session, self.server)
             _msg(session, "Your Zorya's tome has run out of charges.")
 
-        armed = session.varps.get_varp(301)
-        energy = session.varps.get_varp(300)
+        armed = session.varps.get_varp(refs.varps.sa_attack)
+        energy = session.varps.get_varp(refs.varps.sa_energy)
         special = bool(armed and energy >= 500)
         flow = active_flow(state, monotonic())
         buffed = not special and flow is not None
         if special:
-            session.varps.set_varp(300, energy - 500)
+            session.varps.set_varp(refs.varps.sa_energy, energy - 500)
         elif buffed:
             flow.attacks -= 1
         if armed:
-            session.varps.set_varp(301, 0)
+            session.varps.set_varp(refs.varps.sa_attack, 0)
             _flush_varps(session)
 
         state.action_delay = tick + (2 if buffed else ATTACK_SPEED)

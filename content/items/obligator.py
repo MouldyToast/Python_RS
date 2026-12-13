@@ -1,5 +1,6 @@
 """Obligator combat and charging from the pinned TSPS item plugin."""
 
+from api.config import refs
 from api.areas.multiway import npc_in_multiway
 from api.combat.attack_registry import MeleeWeapon
 from api.combat.combat_commons import ANIM_PRIO_ATTACK
@@ -107,7 +108,7 @@ class Obligator(MeleeWeapon):
         weapon = session.worn[WEARPOS_RIGHTHAND]
         equipment = server.combat_system.equipment
         npc_combat = server.combat_system.npc_combat
-        mode = session.varps.get_varp(43) & 3
+        mode = session.varps.get_varp(refs.varps.com_mode) & 3
         sex = session.player_info_state.gender
         smash = mode == 2
         count = charges(weapon)

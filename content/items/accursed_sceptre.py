@@ -2,6 +2,7 @@
 
 from random import randint
 
+from api.config import refs
 from api.areas.wilderness import is_in_location
 from api.combat.combat_weapon.combat_equipment import WEARPOS_RIGHTHAND
 from api.inv_plugin.combat_equipment_ops import _confirm_destroy, after_equipment_change
@@ -34,7 +35,7 @@ ETHER, SKULL = 21820, 27673
 ACTIVATION_ETHER = 1000
 MAX_CHARGES = 16_000
 DISMANTLE_ETHER = 7500
-BUSY_VARBIT = 12393
+BUSY_VARBIT = refs.varbits.busy
 WILDERNESS_MULTIPLIER = 1.5
 NO_ETHER = "There is not enough revenant ether left powering your sceptre."
 

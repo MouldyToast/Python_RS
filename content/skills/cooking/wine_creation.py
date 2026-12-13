@@ -80,6 +80,7 @@ import logging
 import random
 from dataclasses import dataclass
 
+from api.config import refs
 from api.player_output.output import (_flush_varps, _msg,
                                       _play_player_anim,
                                       _send_player_spotanim,
@@ -142,9 +143,9 @@ WINES = [
 ]
 
 # ── skillmulti wire (cooking.py's block, single-entry menus) ───────
-SKILLMULTI_IFACE = 270
-_ITEM_CHILD_BASE = 15
-CS2_SKILLMULTI_SETUP = 2046
+SKILLMULTI_IFACE = refs.interfaces.skillmulti
+_ITEM_CHILD_BASE = refs.components.skillmulti_a.child
+CS2_SKILLMULTI_SETUP = refs.client_scripts.skillmulti_setup
 MODE_MAKE = 22              # enum_1809 "Make"
 MENU_CAP = 18
 

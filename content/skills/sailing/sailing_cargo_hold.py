@@ -64,6 +64,7 @@ Install: content/skills/sailing/sailing_cargo_hold.py
 
 import logging
 
+from api.config import refs
 from api.player_output.interfaces import IfEvent, pack_combined
 from api.player_output.output import _synth_sound
 from api.player_output.ui_api import (
@@ -83,23 +84,23 @@ logger = logging.getLogger("rsprox.sailing.cargo_hold")
 # ═══════════════════════════════════════════════════════════════════
 
 # ── Interfaces ────────────────────────────────────────────────────
-IF_CARGOHOLD      = 943          # sailing_boat_cargohold (main)
-IF_CARGOHOLD_SIDE = 944          # sailing_boat_cargohold_side
+IF_CARGOHOLD      = refs.interfaces.sailing_boat_cargohold          # sailing_boat_cargohold (main)
+IF_CARGOHOLD_SIDE = refs.interfaces.sailing_boat_cargohold_side          # sailing_boat_cargohold_side
 
 # ── Components (943:child) ────────────────────────────────────────
-COMP_ITEMS          = (943, 10)  # cargohold:items — the cargo grid
-COMP_TOOLS          = (943, 18)  # cargohold:tools — fixed tool row
-COMP_CAPACITY       = (943,  5)  # cargohold:capacity — text "20"
-COMP_TOGGLE_STACKS  = (943,  3)  # cargohold:toggle_stacks
-COMP_FRAME          = (943,  1)  # cargohold:frame — steelborder target
+COMP_ITEMS          = refs.components.sailing_boat_cargohold_items  # cargohold:items — the cargo grid
+COMP_TOOLS          = refs.components.sailing_boat_cargohold_tools  # cargohold:tools — fixed tool row
+COMP_CAPACITY       = refs.components.sailing_boat_cargohold_capacity  # cargohold:capacity — text "20"
+COMP_TOGGLE_STACKS  = refs.components.sailing_boat_cargohold_toggle_stacks  # cargohold:toggle_stacks
+COMP_FRAME          = refs.components.sailing_boat_cargohold_frame  # cargohold:frame — steelborder target
 
 # Side panel dismiss button (first-time warning)
-COMP_SIDE_DISMISS   = (944,  8)  # cargohold_side:dismiss
+COMP_SIDE_DISMISS   = refs.components.sailing_boat_cargohold_side_dismiss  # cargohold_side:dismiss
 
 # Deposit-all buttons
-COMP_DEPOSITALL_CARGO     = (943, 13)
-COMP_DEPOSITALL_SALVAGE   = (943, 14)
-COMP_DEPOSITALL_INVENTORY = (943, 15)
+COMP_DEPOSITALL_CARGO     = refs.components.sailing_boat_cargohold_depositall_cargo
+COMP_DEPOSITALL_SALVAGE   = refs.components.sailing_boat_cargohold_depositall_salvage
+COMP_DEPOSITALL_INVENTORY = refs.components.sailing_boat_cargohold_depositall_inventory
 
 # Quantity buttons — child → depositbox_mode value
 #   capture: child 20 "1"→0, 21 "5"→1, 22 "10"→4, 23 "x"→3, 24 "all"→2
@@ -112,21 +113,21 @@ QUANTITY_BUTTONS = {
 }
 
 # ── Side panel (944:child) ────────────────────────────────────────
-COMP_SIDE_ITEMS = (944, 1)       # cargohold_side:items — backpack
+COMP_SIDE_ITEMS = refs.components.sailing_boat_cargohold_side_items       # cargohold_side:items — backpack
 
 # ── Inventory ─────────────────────────────────────────────────────
 INV_CARGOHOLD = 963              # sailing_boat_1_cargohold (size=240)
 
 # ── Varbits ───────────────────────────────────────────────────────
-VARBIT_DEPOSITBOX_MODE    = 4430   # depositbox_mode (shared with bank)
-VARBIT_DRAW_STACKED       = 19592  # cargo_hold_draw_stacked
-VARBIT_AMMO_UPDATE        = 19236  # sailing_sidepanel_ammo_needs_update
-VARBIT_WARNING_DISMISSED  = 19123  # sailing_boat_cargohold_warning_dismissed
+VARBIT_DEPOSITBOX_MODE    = refs.varbits.depositbox_mode   # depositbox_mode (shared with bank)
+VARBIT_DRAW_STACKED       = refs.varbits.cargo_hold_draw_stacked  # cargo_hold_draw_stacked
+VARBIT_AMMO_UPDATE        = refs.varbits.sailing_sidepanel_ammo_needs_update  # sailing_sidepanel_ammo_needs_update
+VARBIT_WARNING_DISMISSED  = refs.varbits.sailing_boat_cargohold_warning_dismissed  # sailing_boat_cargohold_warning_dismissed
                                    # basevar=sailing_perm_transmit_no_protect_1
                                    # (varp 5059), bit 20 — single-bit flag
 
 # ── Varps ─────────────────────────────────────────────────────────
-VARP_CARGOHOLD_INV = 5204          # sailing_boat_cargohold_inv — client
+VARP_CARGOHOLD_INV = refs.varps.sailing_boat_cargohold_inv          # sailing_boat_cargohold_inv — client
                                    # reads this to bind inv 963 to the
                                    # cargo hold interface (943:10).
 
@@ -136,8 +137,8 @@ SYNTH_DEPOSIT_FAIL = 2277          # "You have nothing to deposit"
 SYNTH_TOOL_COLLECT = 2582          # tool compartment pickup
 
 # ── CS2 ───────────────────────────────────────────────────────────
-CS2_MAINMODAL_BG = 917             # toplevel_mainmodal_background
-CS2_STEELBORDER  = 227             # steelborder(component, title)
+CS2_MAINMODAL_BG = refs.client_scripts.toplevel_mainmodal_background             # toplevel_mainmodal_background
+CS2_STEELBORDER  = refs.client_scripts.steelborder             # steelborder(component, title)
 
 # ── Quantity mode → count mapping ─────────────────────────────────
 #   Mirrors bank.py's _BOX_FIXED + BOX_OP_ALL pattern.

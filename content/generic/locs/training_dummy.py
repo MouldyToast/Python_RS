@@ -31,6 +31,7 @@ instead of a wrong melee number.
 
 import logging
 
+from api.config import refs
 from engine.events.event_bus import PluginScript
 from api.script.script_dsl import on_op_loc
 
@@ -62,7 +63,7 @@ class TrainingDummyScript(PluginScript):
 
         weapon = session.worn[WEARPOS_RIGHTHAND]
         wid = weapon[0] if weapon is not None else None
-        com_mode = session.varps.get_varp(43)
+        com_mode = session.varps.get_varp(refs.varps.com_mode)
 
         # Face the dummy at swing time. The dispatcher's click-time
         # faceLoc resolves while the player is still stationary on

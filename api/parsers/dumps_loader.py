@@ -113,6 +113,7 @@ class DumpsLoader:
         self.varc_ids = {}
         self.script_names = {}      # {"orbs_toggle_runmode": 7557} (name w/o [type,])
         self.script_ids = {}        # {7557: "orbs_toggle_runmode"}
+        self.client_script_names = {}  # Only [clientscript,...] symbols
         self.interface_names = {}   # {"orbs": 160} (merged 3 sym files)
         self.interface_ids = {}     # {160: "orbs"}
         self.component_names = {}   # {(160,28): "orbs:runbutton"}
@@ -157,6 +158,7 @@ class DumpsLoader:
     _CACHE_FIELDS = (
         "varp_names", "varp_ids", "varbit_names", "varbit_ids",
         "varc_names", "varc_ids", "script_names", "script_ids",
+        "client_script_names",
         "interface_names", "interface_ids", "component_names", "component_ids",
         "varbit_defs", "interfaces", "components", "scripts", "script_by_id",
         "structs", "enums",
@@ -243,6 +245,8 @@ class DumpsLoader:
             name = bracketed.strip("[]").split(",", 1)[-1]
             self.script_names[name] = sid
             self.script_ids[sid] = name
+            if bracketed.startswith("[clientscript,"):
+                self.client_script_names[name] = sid
 
         for symfile in ("interface.sym", "toplevelinterface.sym",
                         "overlayinterface.sym"):

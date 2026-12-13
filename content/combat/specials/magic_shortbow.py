@@ -1,5 +1,6 @@
 """Snapshot from TSPS MagicShortbow.SpecialAttack.js."""
 
+from api.config import refs
 from api.combat.combat_commons import ANIM_PRIO_ATTACK, MSG_NO_AMMO
 from api.combat.combat_manager.ranged_ammo import check_ammo, spend_quiver_shot
 from api.combat.combat_weapon.combat_equipment import PARAM_RANGED_STRENGTH, WEARPOS_QUIVER
@@ -40,10 +41,10 @@ def snapshot_max_hit(equipment, session):
 
 
 def attack(equipment, npc_combat, session, state, npc, spec, weapon_id, tick, energy_after):
-    style = equipment.ranged_fight_style(weapon_id, session.varps.get_varp(43))
+    style = equipment.ranged_fight_style(weapon_id, session.varps.get_varp(refs.varps.com_mode))
     state.action_delay = tick + max(1, equipment.weapon_fx(weapon_id).speed - (style.name == "rapid")) + 1
 
-    session.varps.set_varp(300, energy_after)
+    session.varps.set_varp(refs.varps.sa_energy, energy_after)
     _play_player_anim(session, state, spec.seq_id, ANIM_PRIO_ATTACK)
     _send_player_spotanim(session, spec.player_spotanim_id, height=92, delay=30, slot=1)
     _synth_sound(session, spec.attack_synth_id)

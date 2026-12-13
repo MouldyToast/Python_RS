@@ -14,6 +14,8 @@ INVENTORY LAYOUT (inv 207, slots 14–41)
 IDs verified against rev-239 osrs-dumps symbols/obj.sym.
 """
 
+from api.config import refs
+
 __all__ = ["LOADOUTS", "WORN_SIZE", "INV_SIZE", "INV_PREVIEW",
            "CS2_LOADOUT_CATALOGUE"]
 
@@ -22,7 +24,7 @@ __all__ = ["LOADOUTS", "WORN_SIZE", "INV_SIZE", "INV_PREVIEW",
 INV_PREVIEW = 207           # trail_puzzlehintinv, size 42
 WORN_SIZE = 14
 INV_SIZE = 28
-CS2_LOADOUT_CATALOGUE = 2687
+CS2_LOADOUT_CATALOGUE = refs.client_scripts.tournament_supplies_listloadouts
 
 # Worn slot indices (matching enum_678 / equipment tab order)
 HEAD   = 0

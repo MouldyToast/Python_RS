@@ -26,6 +26,7 @@ import logging
 from dataclasses import dataclass
 from typing import Optional
 
+from api.config import refs
 from api.player_output.output import _flush_varps
 from api.player_output.ui_api import (
     _close_sub, _open_sub, SUB_MODAL,
@@ -59,9 +60,9 @@ LOC_WORKBENCH       = 59723  # shipwright_workbench (width=2)
 LOC_WORKBENCH_SMALL = 59724  # shipwright_workbench_small (width=2)
 
 # -- Skillmulti interface wire --
-SKILLMULTI_IFACE     = 270
-_ITEM_CHILD_BASE     = 15    # 270:15 skillmulti:a … 270:32 :r
-CS2_SKILLMULTI_SETUP = 2046
+SKILLMULTI_IFACE     = refs.interfaces.skillmulti
+_ITEM_CHILD_BASE     = refs.components.skillmulti_a.child    # 270:15 skillmulti:a … 270:32 :r
+CS2_SKILLMULTI_SETUP = refs.client_scripts.skillmulti_setup
 MENU_CAP             = 18    # max item slots a..r
 MODE_CRAFT           = 36    # skillmulti mode for workbench crafting
                              # falls to enum_1809 default="Make",

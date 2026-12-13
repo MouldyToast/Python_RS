@@ -9,6 +9,7 @@ and "<col=ff9040>name</col>" menu headers.
 import logging
 import math
 
+from api.config import refs
 from engine.events.event_bus import PluginScript
 from engine.game.inv import Inv, _get_inv, inv_add, inv_send
 from api.player_output.interfaces import IfEvent, pack_combined
@@ -19,14 +20,14 @@ from api.script.script_dsl import on_if_button_id
 
 logger = logging.getLogger("rsprox.content.itempicker")
 
-IFACE = 300                  # shopmain
-CANVAS = (300, 16)           # shopmain:items
-QUANTITY_ROW = (300, 2)      # shopmain:quantityx
-NOTE_BUTTON = (300, 17)      # shopmain:note_button
+IFACE = refs.interfaces.shopmain                  # shopmain
+CANVAS = refs.components.shopmain_items           # shopmain:items
+QUANTITY_ROW = refs.components.shopmain_quantityx      # shopmain:quantityx
+NOTE_BUTTON = refs.components.shopmain_note_button      # shopmain:note_button
 
 PICKER_INV = 620             # collection_transmit — scratch
-CS2_SHOP_INIT = 1074
-CS2_INV_INIT = 149
+CS2_SHOP_INIT = refs.client_scripts.shop_main_init
+CS2_INV_INIT = refs.client_scripts.interface_inv_init
 
 COLS = 8                     # shop_main_init's own column count
 MAX_RESULTS = 500            # inv 620's cache size

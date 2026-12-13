@@ -35,6 +35,7 @@ Varbit	Unlocks
 
 import logging
 
+from api.config import refs
 from engine.events.event_bus import PluginScript
 from api.script.script_dsl import on_op_npc, on_if_button_id, on_if_close_id
 from api.player_output.ui_api import (
@@ -115,9 +116,9 @@ logger = logging.getLogger("rsprox.sailing.shipyard")
 # ═══════════════════════════════════════════════════════════════════
 
 # -- Shipyard-specific varbits --
-VB_SIDEPANEL_SHIPYARD_MODE  = 19173        # 0=sailing, 1=shipyard
-VB_SHIPYARD_BOAT_ANGLE      = 19519        # display angle (0-2047)
-VB_SHIPYARD_BOAT_OFFSET_FX  = 19520        # fine-x offset
+VB_SIDEPANEL_SHIPYARD_MODE  = refs.varbits.sailing_sidepanel_shipyard_mode        # 0=sailing, 1=shipyard
+VB_SHIPYARD_BOAT_ANGLE      = refs.varbits.sailing_shipyard_boat_angle        # display angle (0-2047)
+VB_SHIPYARD_BOAT_OFFSET_FX  = refs.varbits.sailing_shipyard_boat_offset_finex        # fine-x offset
 
 # -- Gangplank (board/disembark the display boat) --
 # 59719 is a MULTILOC (dump.loc: multivar=sailing_player_is_on_player_boat,
@@ -133,7 +134,7 @@ SHIPYARD_DISEMBARK_X        = 2086
 SHIPYARD_DISEMBARK_Z        = 2724
 SHIPYARD_DISEMBARK_LEVEL    = 0
 # Combat tab category line (same local constant as sailing_tasks)
-COMP_COMBAT_CATEGORY        = (593, 5)
+COMP_COMBAT_CATEGORY        = refs.components.combat_interface_category
 
 # -- Exit portal (leave shipyard) --
 LOC_SHIPYARD_PORTAL_EXIT    = 59722        # sailing_shipyard_portal_exit
@@ -182,15 +183,15 @@ LOC_CARGO_HOLD              = 60245
 LOC_SHIPYARD_SCHEMATICS     = 59718
 
 # -- Customisation interface (IF 939) --
-IF_CUSTOMISATION            = 939
-COMP_CUST_FACILITY_CLICKS   = (939, 17)    # facility_click_layer
-CS2_CUSTOMISATION_INIT      = 8809
+IF_CUSTOMISATION            = refs.interfaces.sailing_customisation
+COMP_CUST_FACILITY_CLICKS   = refs.components.sailing_customisation_facility_click_layer    # facility_click_layer
+CS2_CUSTOMISATION_INIT      = refs.client_scripts.sailing_customisation_init
 
 # -- Customisation varps --
-VP_CUST_BOAT                = 5190         # boat type dbrow or -1
-VB_CUST_BOAT_SLOT           = 19525        # boat slot (1-5) or 0
-VB_CUST_TYPE                = 19523        # 0=schematics, 1=hotspot
-VB_CUST_HOTSPOT_ID          = 19524        # hotspot index (0-12) or 0
+VP_CUST_BOAT                = refs.varps.sailing_boat_customisation_boat         # boat type dbrow or -1
+VB_CUST_BOAT_SLOT           = refs.varbits.sailing_boat_customisation_boat_slot        # boat slot (1-5) or 0
+VB_CUST_TYPE                = refs.varbits.sailing_boat_customisation_type        # 0=schematics, 1=hotspot
+VB_CUST_HOTSPOT_ID          = refs.varbits.sailing_boat_customisation_hotspot_id        # hotspot index (0-12) or 0
 
 # -- Shipyard manager (shop + repair) --
 NPC_SHIPYARD_MANAGER        = 15351
@@ -198,13 +199,13 @@ NPC_SHIPYARD_MANAGER_VIS    = 15352        # multinpc variant
 
 # Shop
 INV_SHIPYARD_SHOP           = 969          # shipyard_shop
-IF_SHOPMAIN                 = 300
-IF_SHOPSIDE                 = 301
-COMP_SHOP_ITEMS             = (300, 16)    # shopmain:items
-COMP_SHOPSIDE_ITEMS         = (301, 0)     # shopside:items
-CS2_MAINMODAL_BG            = 917          # toplevel_mainmodal_background
-CS2_SHOP_MAIN_INIT          = 1074         # shop_main_init
-CS2_INV_INIT                = 149          # interface_inv_init
+IF_SHOPMAIN                 = refs.interfaces.shopmain
+IF_SHOPSIDE                 = refs.interfaces.shopside
+COMP_SHOP_ITEMS             = refs.components.shopmain_items    # shopmain:items
+COMP_SHOPSIDE_ITEMS         = refs.components.shopside_items     # shopside:items
+CS2_MAINMODAL_BG            = refs.client_scripts.toplevel_mainmodal_background          # toplevel_mainmodal_background
+CS2_SHOP_MAIN_INIT          = refs.client_scripts.shop_main_init         # shop_main_init
+CS2_INV_INIT                = refs.client_scripts.interface_inv_init          # interface_inv_init
 SHOP_NAME                   = "Seb's Shipyard Supplies"
 SHOP_STOCK = [
     (4819,  1000),   # nails_bronze
@@ -216,15 +217,15 @@ SHOP_STOCK = [
 
 # Repair
 REPAIR_COST                 = 500
-VB_BOAT_1_STORED_HP         = 19458        # persisted boat HP
-VP_TRACKING_COINS_LOST      = 4513
+VB_BOAT_1_STORED_HP         = refs.varbits.sailing_boat_1_stored_hp        # persisted boat HP
+VP_TRACKING_COINS_LOST      = refs.varps.tracking_coins_lost
 SYNTH_REPAIR_1              = 2104
 SYNTH_REPAIR_2              = 2103
 SYNTH_REPAIR_2_DELAY        = 15
 
 # -- Omnishop (boat purchase — OPNPC3 on shipwright) --
-IF_OMNISHOP_MAIN            = 819           # omnishop_main
-IF_OMNISHOP_SIDE            = 806           # omnishop_side
+IF_OMNISHOP_MAIN            = refs.interfaces.omnishop_main           # omnishop_main
+IF_OMNISHOP_SIDE            = refs.interfaces.omnishop_side           # omnishop_side
 DBROW_SAILING_BOAT_SHOP     = 8548          # sailing_boat_shop
 
 # Rev-239 component IDs (osrs-dumps/symbols/component.sym)
@@ -234,20 +235,20 @@ COMP_OMNISHOP_BUTTON_2      = 23            # omnishop_main:button_2
 COMP_OMNISHOP_BUTTON_3      = 24            # omnishop_main:button_3
 COMP_OMNISHOP_BUTTON_4      = 25            # omnishop_main:button_4
 COMP_OMNISHOP_DROPDOWN      = 37            # omnishop_main:dropdown_content
-COMP_SIDE_ITEMS             = 0             # omnishop_side:items
-COMP_SIDE_INFO_LAYER        = 1             # omnishop_side:info_layer
+COMP_SIDE_ITEMS             = refs.components.omnishop_side_items.child             # omnishop_side:items
+COMP_SIDE_INFO_LAYER        = refs.components.omnishop_side_info_layer.child             # omnishop_side:info_layer
 
 # Omnishop clientscripts (rev-239)
-CS2_OMNISHOP_MAIN_INIT      = 7140          # omnishop_main_init(dbrow, inv, dbrow)
-CS2_OMNISHOP_SIDE_INIT      = 7246          # omnishop_side_init(dbrow)
-CS2_OMNISHOP_INFO_SETUP     = 7146          # omnishop_main_info_setup
+CS2_OMNISHOP_MAIN_INIT      = refs.client_scripts.omnishop_main_init          # omnishop_main_init(dbrow, inv, dbrow)
+CS2_OMNISHOP_SIDE_INIT      = refs.client_scripts.omnishop_side_init          # omnishop_side_init(dbrow)
+CS2_OMNISHOP_INFO_SETUP     = refs.client_scripts.omnishop_main_info_setup          # omnishop_main_info_setup
                                             # (dbrow, inv, stock, 0, 0, -1, desc, bool)
 
 # Omnishop varps
-VP_OMNISHOP_SELECTED_ID     = 3869          # omnishop_selected_id
-VP_OMNISHOP_SELECTED_SIDE   = 3870          # omnishop_selected_side_id
-VP_OMNISHOP_FILTER          = 3872          # omnishop_filter
-VP_OMNISHOP_LASTSHOP        = 3874          # omnishop_lastshop
+VP_OMNISHOP_SELECTED_ID     = refs.varps.omnishop_selected_id          # omnishop_selected_id
+VP_OMNISHOP_SELECTED_SIDE   = refs.varps.omnishop_selected_side_id          # omnishop_selected_side_id
+VP_OMNISHOP_FILTER          = refs.varps.omnishop_filter          # omnishop_filter
+VP_OMNISHOP_LASTSHOP        = refs.varps.omnishop_lastshop          # omnishop_lastshop
 
 # Boat ownership varbits (slots 1-5)
 _BOAT_OWNED_VBS  = [19258, 19296, 19334, 19372, 19410]

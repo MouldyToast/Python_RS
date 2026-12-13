@@ -2,6 +2,7 @@
 
 from random import randint
 
+from api.config import refs
 from api.combat.combat_weapon.combat_equipment import WEARPOS_RIGHTHAND
 from api.player_output.dialogs import choice_dialog
 from api.player_output.output import _flush_varps, _observers_of
@@ -24,7 +25,7 @@ CHARGED = 31113
 UNCHARGED = 31115
 DEMON_TEAR = 31111
 MATERIAL_KEY = "eye-of-ayak-charge-material"
-CHARGES_VARBIT = 16623
+CHARGES_VARBIT = refs.varbits.charges_eye_of_ayak_quantity
 RECIPES = {"tears": ((DEMON_TEAR, 1),), "runes": ((560, 2), (562, 1))}
 MATERIAL_NAMES = {"tears": "demon tears", "runes": "runes"}
 DISMANTLE_TEARS = 10_000

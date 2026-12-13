@@ -58,6 +58,8 @@ PHASE 1 SCOPE NOTES (deliberate deferrals, do not "fix" silently):
     interface sitting.
 """
 
+from api.config import refs
+
 __all__ = [
     "BLOCK_COST",
     "BLOCK_COST_BY_MASTER",
@@ -81,12 +83,12 @@ __all__ = [
 ]
 
 # ── client state channels (rev-239) ────────────────────────────────
-VARP_TASK_AMOUNT = 394        # varp.sym slayer_count
-VARP_TASK_TARGET = 395        # varp.sym slayer_target (slayer_task db id)
-VARBIT_SLAYER_MASTER = 4067   # 4 bits — master number (see MASTERS value)
-VARBIT_SLAYER_POINTS = 4068   # 17 bits
-VARBIT_STREAK = 4069          # 14 bits — normal completion streak
-VARBIT_WILDY_STREAK = 5617    # 14 bits — Krystilia completion streak
+VARP_TASK_AMOUNT = refs.varps.slayer_count        # varp.sym slayer_count
+VARP_TASK_TARGET = refs.varps.slayer_target        # varp.sym slayer_target (slayer_task db id)
+VARBIT_SLAYER_MASTER = refs.varbits.slayer_master   # 4 bits — master number (see MASTERS value)
+VARBIT_SLAYER_POINTS = refs.varbits.slayer_points   # 17 bits
+VARBIT_STREAK = refs.varbits.slayer_tasks_completed          # 14 bits — normal completion streak
+VARBIT_WILDY_STREAK = refs.varbits.slayer_wilderness_tasks_completed    # 14 bits — Krystilia completion streak
 POINT_CAP = (1 << 17) - 1     # varbit 4068 capacity
 STREAK_CAP = (1 << 14) - 1    # varbit 4069/5617 capacity
 

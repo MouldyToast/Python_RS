@@ -14,6 +14,8 @@ Install: content/skills/sailing/sailing_defs.py
 from dataclasses import dataclass
 from typing import Dict, List, Tuple
 
+from api.config import refs
+
 ANGLE_FULL = 2048
 
 # ── kinematics (SL1 — derived from sailing_moving/stop captures) ──
@@ -31,26 +33,26 @@ STAT_SAILING = 23
 # ═══════════════════════════════════════════════════════════════════
 # INTERFACES (from capture if_opensub / component.sym)
 # ═══════════════════════════════════════════════════════════════════
-IF_SIDEPANEL          = 937
-IF_FADE_OVERLAY       = 174
-IF_HPBAR_HUD          = 303
-IF_COMBAT_INTERFACE   = 593
+IF_SIDEPANEL          = refs.interfaces.sailing_sidepanel
+IF_FADE_OVERLAY       = refs.interfaces.fade_overlay
+IF_HPBAR_HUD          = refs.interfaces.hpbar_hud
+IF_COMBAT_INTERFACE   = refs.interfaces.combat_interface
 
 # Sidepanel components (937:child)
-COMP_SIDEPANEL_SWITCH_BUTTON            = (937,  1)
-COMP_SIDEPANEL_FACILITIES_CLICKLAYER    = (937, 25)
-COMP_SIDEPANEL_FACILITIES_NPC_TARGET    = (937, 26)
-COMP_SIDEPANEL_CREW_ASSIGN_CLICKLAYER  = (937, 20)
-COMP_SIDEPANEL_CREW_ASSIGN_BACK        = (937, 29)
-COMP_SIDEPANEL_CREW_CONTENT_CLICKLAYER = (937, 10)
-COMP_SIDEPANEL_CREW_RADIO_BUTTONS      = (937, 38)
+COMP_SIDEPANEL_SWITCH_BUTTON            = refs.components.sailing_sidepanel_switch_button
+COMP_SIDEPANEL_FACILITIES_CLICKLAYER    = refs.components.sailing_sidepanel_facilities_content_clicklayer
+COMP_SIDEPANEL_FACILITIES_NPC_TARGET    = refs.components.sailing_sidepanel_facilities_content_npc_targetlayer
+COMP_SIDEPANEL_CREW_ASSIGN_CLICKLAYER  = refs.components.sailing_sidepanel_crew_assignation_clicklayer
+COMP_SIDEPANEL_CREW_ASSIGN_BACK        = refs.components.sailing_sidepanel_crew_assignation_back_button
+COMP_SIDEPANEL_CREW_CONTENT_CLICKLAYER = refs.components.sailing_sidepanel_crew_content_clicklayer
+COMP_SIDEPANEL_CREW_RADIO_BUTTONS      = refs.components.sailing_sidepanel_crew_radio_buttons
 
 # Fade overlay components (174:child)
-COMP_FADE_MESSAGE = (174, 4)
+COMP_FADE_MESSAGE = refs.components.fade_overlay_message
 
 # HPbar HUD components (303:child)
-COMP_HPBAR_HP        = (303, 5)
-COMP_HPBAR_CONTAINER = (303, 1)
+COMP_HPBAR_HP        = refs.components.hpbar_hud_hp
+COMP_HPBAR_CONTAINER = refs.components.hpbar_hud_container
 
 # Toplevel slots
 SLOT_SIDE0            = (161, 76)
@@ -62,64 +64,64 @@ SLOT_OVERLAY_ATMO     = (161,  1)
 # ═══════════════════════════════════════════════════════════════════
 
 # — Board / presence state —
-VB_BOARDED_BOAT             = 19136
-VB_BOARDED_BOAT_WORLD       = 19122
-VB_BOARDED_BOAT_NAME_2      = 19149
-VB_BOARDED_BOAT_NAME_3      = 19150
-VB_PLAYER_IS_ON_PLAYER_BOAT = 19104
-VB_PRELOADED_ANIMS          = 19118
+VB_BOARDED_BOAT             = refs.varbits.sailing_boarded_boat
+VB_BOARDED_BOAT_WORLD       = refs.varbits.sailing_boarded_boat_world
+VB_BOARDED_BOAT_NAME_2      = refs.varbits.sailing_boarded_boat_name_2
+VB_BOARDED_BOAT_NAME_3      = refs.varbits.sailing_boarded_boat_name_3
+VB_PLAYER_IS_ON_PLAYER_BOAT = refs.varbits.sailing_player_is_on_player_boat
+VB_PRELOADED_ANIMS          = refs.varbits.sailing_preloaded_anims
 
 # — Sidepanel state —
-VB_SIDEPANEL_VISIBLE        = 19151
-VB_SIDEPANEL_PLAYER_ROLE    = 19233
-VB_SIDEPANEL_MOVE_MODE      = 19175
-VB_SIDEPANEL_PLAYERS_TOTAL  = 19235
-VB_SIDEPANEL_HOTSPOT0       = 19156
-VB_SIDEPANEL_HP_MAX         = 19177
-VB_SIDEPANEL_HP             = 19181
-VB_SIDEPANEL_HELM_STATUS    = 19176
-VB_SIDEPANEL_REPAIRKITS     = 19210
-VB_SIDEPANEL_AMMO_UPDATE    = 19236
-VB_SIDEPANEL_STATS_UPDATE   = 19237
+VB_SIDEPANEL_VISIBLE        = refs.varbits.sailing_sidepanel_visible
+VB_SIDEPANEL_PLAYER_ROLE    = refs.varbits.sailing_sidepanel_player_role
+VB_SIDEPANEL_MOVE_MODE      = refs.varbits.sailing_sidepanel_boat_move_mode
+VB_SIDEPANEL_PLAYERS_TOTAL  = refs.varbits.sailing_sidepanel_players_on_board_total
+VB_SIDEPANEL_HOTSPOT0       = refs.varbits.sailing_sidepanel_facility_hotspot0
+VB_SIDEPANEL_HP_MAX         = refs.varbits.sailing_sidepanel_boat_hp_max
+VB_SIDEPANEL_HP             = refs.varbits.sailing_sidepanel_boat_hp
+VB_SIDEPANEL_HELM_STATUS    = refs.varbits.sailing_sidepanel_helm_status
+VB_SIDEPANEL_REPAIRKITS     = refs.varbits.sailing_sidepanel_repairkits
+VB_SIDEPANEL_AMMO_UPDATE    = refs.varbits.sailing_sidepanel_ammo_needs_update
+VB_SIDEPANEL_STATS_UPDATE   = refs.varbits.sailing_sidepanel_boat_stats_needs_update
 
 # Sidepanel boat stats (set tick after board)
-VB_SIDEPANEL_BASESPEED      = 19250
-VB_SIDEPANEL_SPEEDCAP       = 19251
-VB_SIDEPANEL_BOOST_DURATION = 19256
-VB_SIDEPANEL_ACCELERATION   = 19257
+VB_SIDEPANEL_BASESPEED      = refs.varbits.sailing_sidepanel_boat_basespeed
+VB_SIDEPANEL_SPEEDCAP       = refs.varbits.sailing_sidepanel_boat_speedcap
+VB_SIDEPANEL_BOOST_DURATION = refs.varbits.sailing_sidepanel_boat_speedboost_duration
+VB_SIDEPANEL_ACCELERATION   = refs.varbits.sailing_sidepanel_boat_acceleration
 
 # — Varps (non-varbit, direct varp) —
-VP_SIDEPANEL_BOAT_TYPE      = 5117
-VP_SIDEPANEL_BOAT_DEFENCE   = 5147
-VP_SIDEPANEL_STAB_DEF       = 5159
-VP_SIDEPANEL_SLASH_DEF      = 5160
-VP_SIDEPANEL_CRUSH_DEF      = 5161
-VP_SIDEPANEL_MAGIC_DEF      = 5162
-VP_SIDEPANEL_HEAVY_RANGE    = 5163
-VP_SIDEPANEL_STD_RANGE      = 5164
-VP_SIDEPANEL_LIGHT_RANGE    = 5165
+VP_SIDEPANEL_BOAT_TYPE      = refs.varps.sailing_sidepanel_boat_type
+VP_SIDEPANEL_BOAT_DEFENCE   = refs.varps.sailing_sidepanel_boat_defence
+VP_SIDEPANEL_STAB_DEF       = refs.varps.sailing_sidepanel_boatstat_total_stabdef
+VP_SIDEPANEL_SLASH_DEF      = refs.varps.sailing_sidepanel_boatstat_total_slashdef
+VP_SIDEPANEL_CRUSH_DEF      = refs.varps.sailing_sidepanel_boatstat_total_crushdef
+VP_SIDEPANEL_MAGIC_DEF      = refs.varps.sailing_sidepanel_boatstat_total_magicdef
+VP_SIDEPANEL_HEAVY_RANGE    = refs.varps.sailing_sidepanel_boatstat_total_heavyrangeddef
+VP_SIDEPANEL_STD_RANGE      = refs.varps.sailing_sidepanel_boatstat_total_standardrangeddef
+VP_SIDEPANEL_LIGHT_RANGE    = refs.varps.sailing_sidepanel_boatstat_total_lightrangeddef
 
 # — Login-persisted boat ownership (from login capture) —
-VB_BOAT_SPAWNED             = 19121
-VB_BOAT_SPAWNED_ANGLE       = 19129
-VB_BOAT_SPAWNED_FINEX       = 19141
-VB_BOAT_SPAWNED_FINEZ       = 19142
-VB_BOAT_1_OWNED             = 19258
-VB_BOAT_1_STORED_HP         = 19458
-VB_SAILING_INTRO            = 18314
+VB_BOAT_SPAWNED             = refs.varbits.sailing_boat_spawned
+VB_BOAT_SPAWNED_ANGLE       = refs.varbits.sailing_boat_spawned_angle
+VB_BOAT_SPAWNED_FINEX       = refs.varbits.sailing_boat_spawned_finex
+VB_BOAT_SPAWNED_FINEZ       = refs.varbits.sailing_boat_spawned_finez
+VB_BOAT_1_OWNED             = refs.varbits.sailing_boat_1_owned
+VB_BOAT_1_STORED_HP         = refs.varbits.sailing_boat_1_stored_hp
+VB_SAILING_INTRO            = refs.varbits.sailing_intro
 
 # — Helm / facility state —
-VB_BOAT_FACILITY_LOCKEDIN   = 19105
+VB_BOAT_FACILITY_LOCKEDIN   = refs.varbits.sailing_boat_facility_lockedin
 
 # — Boarded boat type (skiff capture) —
-VB_BOARDED_BOAT_TYPE        = 19137   # 0=raft, 1=skiff, 2=sloop
-VB_PREV_BOAT_TYPE_ID        = 19143   # previous_boat_type_id
+VB_BOARDED_BOAT_TYPE        = refs.varbits.sailing_boarded_boat_type   # 0=raft, 1=skiff, 2=sloop
+VB_PREV_BOAT_TYPE_ID        = refs.varbits.sailing_previous_boat_type_id   # previous_boat_type_id
 
 # — Sidepanel armour varp (skiff capture) —
-VP_SIDEPANEL_BOAT_ARMOUR    = 5148
+VP_SIDEPANEL_BOAT_ARMOUR    = refs.varps.sailing_sidepanel_boat_armour
 
 # — Per-type facility hotspot (skiff uses hotspot6, raft uses hotspot0) —
-VB_SIDEPANEL_HOTSPOT6       = 19162
+VB_SIDEPANEL_HOTSPOT6       = refs.varbits.sailing_sidepanel_facility_hotspot6
 
 # — Sidepanel facility clear set (VP 5112–5116 packed) —
 # The CS2 facility resolver (script9026 via 8729's vartransmit) indexes
@@ -128,19 +130,19 @@ VB_SIDEPANEL_HOTSPOT6       = 19162
 # Cleared on board AND on disembark.  Hotspot0–10 are contiguous;
 # hotspot11/12 were added later (20185/20186).  Sail/helm/hull are the
 # installed-tier indexes into sail_option/steering_option/hull_option.
-VB_SIDEPANEL_FACILITY_SAIL  = 19154
-VB_SIDEPANEL_FACILITY_HELM  = 19155
-VB_SIDEPANEL_FACILITY_HULL  = 19168
+VB_SIDEPANEL_FACILITY_SAIL  = refs.varbits.sailing_sidepanel_facility_sail
+VB_SIDEPANEL_FACILITY_HELM  = refs.varbits.sailing_sidepanel_facility_helm
+VB_SIDEPANEL_FACILITY_HULL  = refs.varbits.sailing_sidepanel_facility_hull
 VB_SIDEPANEL_HOTSPOTS_ALL   = tuple(range(19156, 19167)) + (20185, 20186)
 
 # — Shipyard mode (sidepanel facility panel branch switch) —
 # 1 = shipyard preview branch (move arrows, transparent overlay ccs);
 # MUST be 0 while sailing. Lives in VP 5116 bit 15 — persisted with
 # the character varps, so a stale 1 replays at every login.
-VB_SIDEPANEL_SHIPYARD_MODE  = 19173
+VB_SIDEPANEL_SHIPYARD_MODE  = refs.varbits.sailing_sidepanel_shipyard_mode
 
 # — Minimap —
-VB_MINIMAP_STATE            = 6719
+VB_MINIMAP_STATE            = refs.varbits.minimap_state
 
 # ═══════════════════════════════════════════════════════════════════
 # LOCS — deck pieces (from capture LOC_ADD_CHANGE_V2)
@@ -235,8 +237,8 @@ SYNTH_SAILS_UP        = 10831
 SYNTH_SAILS_DOWN      = 10833
 SYNTH_HELM_RELEASE    = 10793
 
-VB_SIDEPANEL_PLAYER_AT_HELM = 19205
-VB_SIDEPANEL_SAIL_BUTTON    = 19174
+VB_SIDEPANEL_PLAYER_AT_HELM = refs.varbits.sailing_sidepanel_player_at_helm
+VB_SIDEPANEL_SAIL_BUTTON    = refs.varbits.sailing_sidepanel_sail_button_toggled
 
 LOC_SAIL_LINEN        = 29506
 TILE_SAIL_LINEN       = (3843, 6461)
@@ -271,21 +273,21 @@ BOAT_HP_NPC_Z    = 3
 BOAT_HP_NPC_LVL  = 1
 
 # ── S2: engine/status varbits + music ────────────────────────────
-VB_BUSY                = 12393
-VB_SIDEPANEL_TABS      = 19152
-VP_MUSIC_CURRENT_TRACK = 3883
+VB_BUSY                = refs.varbits.busy
+VB_SIDEPANEL_TABS      = refs.varbits.sailing_sidepanel_tabs
+VP_MUSIC_CURRENT_TRACK = refs.varps.music_current_track
 MUSIC_DBROW_SAILING    = 7073
 
 # ── S2: boat ownership/spawn family ─────────────────────────────
 # (duplicated from the ownership block above for import convenience;
 #  identical values — kept so existing imports don't break)
-VB_BOAT_1_NAME_2             = 19264
-VB_BOAT_1_NAME_3             = 19265
-VB_BOAT_1_HOTSPOT_0          = 19273
-VB_BOAT_1_FACILITIES_UNALT   = 19262
-VB_BOAT_1_BOTTLE_PREV_PORT   = 19261
-VB_LAST_PERSONAL_BOAT        = 18554
-VB_PREV_BOAT_DATA_SLOT       = 19130
+VB_BOAT_1_NAME_2             = refs.varbits.sailing_boat_1_name_2
+VB_BOAT_1_NAME_3             = refs.varbits.sailing_boat_1_name_3
+VB_BOAT_1_HOTSPOT_0          = refs.varbits.sailing_boat_1_hotspot_0
+VB_BOAT_1_FACILITIES_UNALT   = refs.varbits.sailing_boat_1_facilities_unaltered
+VB_BOAT_1_BOTTLE_PREV_PORT   = refs.varbits.sailing_boat_1_bottle_previous_port
+VB_LAST_PERSONAL_BOAT        = refs.varbits.sailing_last_personal_boat_boarded
+VB_PREV_BOAT_DATA_SLOT       = refs.varbits.sailing_previous_boat_data_slot
 
 # ═══════════════════════════════════════════════════════════════════
 # SOUNDS / MUSIC / ANIMATIONS (from capture)
@@ -305,30 +307,30 @@ ANIM_SAIL_DOWN        = 13367
 # ═══════════════════════════════════════════════════════════════════
 # CLIENTSCRIPTS (from capture runclientscript calls)
 # ═══════════════════════════════════════════════════════════════════
-CS2_FADE_OVERLAY       = 948
-CS2_CC_DELETEALL       = 2249
-CS2_SCRIPT8776         = 8776
-CS2_SIDEBUTTON_SWITCH  = 915
-CS2_PVP_COMBAT_RANGE   = 5224
-CS2_CAMERA_ZOOM        = 603
-CS2_PRELOAD_ANIM       = 1846
-CS2_MUSIC_TAB_INIT     = 3932
+CS2_FADE_OVERLAY       = refs.client_scripts.fade_overlay
+CS2_CC_DELETEALL       = refs.client_scripts.cc_deleteall
+CS2_SCRIPT8776         = refs.client_scripts.sailing_sidepanel_store_captain_and_navigator_names
+CS2_SIDEBUTTON_SWITCH  = refs.client_scripts.toplevel_sidebutton_switch
+CS2_PVP_COMBAT_RANGE   = refs.client_scripts.pvp_icons_comlevelrange
+CS2_CAMERA_ZOOM        = refs.client_scripts.camera_set_zoom_limits
+CS2_PRELOAD_ANIM       = refs.client_scripts.preload_keyframeset
+CS2_MUSIC_TAB_INIT     = refs.client_scripts.music_now_playing_text
 
 CAMERA_ZOOM_SAILING = (-100, 896, -100, 896)
 CAMERA_ZOOM_DEFAULT = (128, 896, 128, 896)
 
-CS2_SCRIPT8778         = 8778
+CS2_SCRIPT8778         = refs.client_scripts.sailing_sidepanel_update_and_redraw_captain_and_navigator
 
 # ═══════════════════════════════════════════════════════════════════
 # BOAT SELECTION INTERFACE (934) — shown when player owns 2+ boats
 # ═══════════════════════════════════════════════════════════════════
-IF_BOAT_SELECTION           = 934
-COMP_BOAT_SEL_CLICK_LAYER   = (934, 5)
-VB_BOAT_SELECTION_TYPE      = 18553   # 3 = player boats
-VP_BOAT_SELECTION_DOCK      = 5005    # dbrow of the dock
-CS2_MAINMODAL_OPEN          = 2524    # toplevel_mainmodal_open
-CS2_BOAT_SELECTION_INIT     = 8621    # sailing_boat_selection_init
-CS2_CHAT_RESTORE_INPUT      = 2158    # chatdefault_restoreinput
+IF_BOAT_SELECTION           = refs.interfaces.sailing_boat_selection
+COMP_BOAT_SEL_CLICK_LAYER   = refs.components.sailing_boat_selection_boats_click_layer
+VB_BOAT_SELECTION_TYPE      = refs.varbits.sailing_boat_selection_type   # 3 = player boats
+VP_BOAT_SELECTION_DOCK      = refs.varps.sailing_boat_selection_current_dock    # dbrow of the dock
+CS2_MAINMODAL_OPEN          = refs.client_scripts.toplevel_mainmodal_open    # toplevel_mainmodal_open
+CS2_BOAT_SELECTION_INIT     = refs.client_scripts.sailing_boat_selection_init    # sailing_boat_selection_init
+CS2_CHAT_RESTORE_INPUT      = refs.client_scripts.chatdefault_restoreinput    # chatdefault_restoreinput
 SLOT_MAINMODAL              = (161, 16)
 
 # Cargo hold inventory IDs (per data slot)

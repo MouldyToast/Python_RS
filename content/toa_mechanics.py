@@ -19,6 +19,7 @@ Verified against NR rev-239 source on 2026-07-23.
 
 import random
 
+from api.config import refs
 from content.toa_scaling import (
     EncounterStage,
     # Encounter metadata
@@ -899,7 +900,7 @@ def push_damage(base, damage_factor, is_scream=True):
 # Each room module provides its own animation ID list.  This helper
 # provides the CS2 script ID the controller uses.
 
-ANIM_PRELOAD_CS2 = 1846
+ANIM_PRELOAD_CS2 = refs.client_scripts.preload_keyframeset
 
 
 # ======================================================================

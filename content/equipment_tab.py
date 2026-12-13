@@ -22,6 +22,7 @@ placeholders.
 
 import logging
 
+from api.config import refs
 from engine.events.event_bus import PluginScript
 from api.script.script_dsl import on_if_button_id, on_if_drag_id
 from api.player_output.ui_api import _set_text
@@ -39,7 +40,7 @@ logger = logging.getLogger("rsprox.tabs")
 
 IFACE_EQUIPMENT, IFACE_EQUIPMENT_SIDE = 84, 85
 IFACE_PRICECHECKER, IFACE_PRICECHECKER_SIDE = 464, 233
-IFACE_DEATHKEEP = 4
+IFACE_DEATHKEEP = refs.interfaces.deathkeep
 
 # CS2 149 interface_inv_init(component, inv, rows, cols, dragType,
 # dragComponent, op1..op5) — builds the cc children for an inventory
@@ -47,7 +48,7 @@ IFACE_DEATHKEEP = 4
 # hook that keeps it redrawn on every UPDATE_INV_FULL. Without it
 # equipment_side:items stays the empty layer it is in the .if3.
 # rsmod: ClientScripts.interfaceInvInit.
-CS2_INTERFACE_INV_INIT = 149
+CS2_INTERFACE_INV_INIT = refs.client_scripts.interface_inv_init
 
 # rsmod EquipmentStats.openStats passes objRowCount=4, objColCount=7.
 # In the cache proc (153 interface_inv_update_big) the first is the

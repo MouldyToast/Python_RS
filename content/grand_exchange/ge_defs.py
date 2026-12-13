@@ -38,6 +38,8 @@ WIRE FORMAT  (rsprot osrs-239 UpdateStockMarketSlotEncoder)
 from dataclasses import dataclass, field
 import time
 
+from api.config import refs
+
 # ── NPCs (npc.sym) ────────────────────────────────────────────────
 NPC_GE_CLERK_1 = 2148   # ge_clerk_1
 NPC_GE_CLERK_2 = 2149   # ge_clerk_2
@@ -55,11 +57,11 @@ LOC_GE_BOOTH = 10061   # exchange_bank_wall_exchange
                        # op1=Exchange, op3=Collect
 
 # ── interfaces (interface.sym) ────────────────────────────────────
-IFACE_GE_OFFERS  = 465   # ge_offers        (main modal)
-IFACE_GE_SIDE    = 467   # ge_offers_side   (side panel — inventory)
-IFACE_GE_COLLECT = 402   # ge_collect       (collection box)
-IFACE_GE_HISTORY = 383   # ge_history       (trade history)
-IFACE_GE_VIEW    = 200   # ge_viewonly      (read-only, deferred)
+IFACE_GE_OFFERS  = refs.interfaces.ge_offers   # ge_offers        (main modal)
+IFACE_GE_SIDE    = refs.interfaces.ge_offers_side   # ge_offers_side   (side panel — inventory)
+IFACE_GE_COLLECT = refs.interfaces.ge_collect   # ge_collect       (collection box)
+IFACE_GE_HISTORY = refs.interfaces.ge_history   # ge_history       (trade history)
+IFACE_GE_VIEW    = refs.interfaces.ge_viewonly   # ge_viewonly      (read-only, deferred)
 
 # ── components — 465 ge_offers (component.sym) ────────────────────
 #    465:0  universe       — root layer, carries onload (cs2 803)
@@ -78,15 +80,15 @@ IFACE_GE_VIEW    = 200   # ge_viewonly      (read-only, deferred)
 #    465:29 setup_fee      — fee/total text, events=2
 #    465:30 setup_confirm  — "Confirm" button, events=2 baked, op1="Confirm"
 #    465:33 tooltip        — tooltip layer
-CMP_HISTORY     = (465, 3)    # events=2
-CMP_BACK        = (465, 4)    # events=2
-CMP_CONFIRM     = (465, 30)   # events=2, op1="Confirm"
-CMP_SETUP_FEE   = (465, 29)   # events=2
+CMP_HISTORY     = refs.components.ge_offers_history    # events=2
+CMP_BACK        = refs.components.ge_offers_back    # events=2
+CMP_CONFIRM     = refs.components.ge_offers_setup_confirm   # events=2, op1="Confirm"
+CMP_SETUP_FEE   = refs.components.ge_offers_setup_fee   # events=2
 
 # ── components — 467 ge_offers_side (component.sym) ───────────────
 #    467:0  items — inventory grid, carries onload (cs2 781)
 #    467:1  glow  — yellow border glow layer
-CMP_SIDE_ITEMS = (467, 0)
+CMP_SIDE_ITEMS = refs.components.ge_offers_side_items
 
 # ── components — 402 ge_collect (component.sym) ───────────────────
 #    402:0  universe       — onload (cs2 788), references enum_1011
@@ -94,23 +96,23 @@ CMP_SIDE_ITEMS = (467, 0)
 #    402:3  collect_inv    — "Collect to inventory", events=2
 #    402:4  collect_bank   — "Collect to bank", events=2
 #    402:5–12 collect_0..7 — per-slot layers (cc_created children)
-CMP_COLLECT_INV  = (402, 3)   # events=2
-CMP_COLLECT_BANK = (402, 4)   # events=2
+CMP_COLLECT_INV  = refs.components.ge_collect_collect_inv   # events=2
+CMP_COLLECT_BANK = refs.components.ge_collect_collect_bank   # events=2
 
 # ── varps (varp.sym) ─────────────────────────────────────────────
-VARP_TRADINGPOST_SEARCH = 1151   # obj — currently selected item
-VARP_GE_LAST_SEARCHED   = 2674   # obj — last item searched
+VARP_TRADINGPOST_SEARCH = refs.varps.tradingpost_search   # obj — currently selected item
+VARP_GE_LAST_SEARCHED   = refs.varps.ge_last_searched   # obj — last item searched
 
 # ── varbits (varbit.sym + dump.varbit) ────────────────────────────
 # CRITICAL — bankpin_2 (varp 563) carries BOTH newoffer_quantity AND
 # newoffer_type. armourhitsound (varp 375) carries ge_selectedslot
 # AND ge_transmit_taxrate. ALL access MUST be via set_varbit, NEVER
 # set_varp — a raw set_varp would wipe the adjacent field.
-VARBIT_NEWOFFER_QUANTITY = 4396   # bankpin_2 (563), bits 0–30
-VARBIT_NEWOFFER_TYPE     = 4397   # bankpin_2 (563), bit 31  (0=buy, 1=sell)
+VARBIT_NEWOFFER_QUANTITY = refs.varbits.ge_newoffer_quantity   # bankpin_2 (563), bits 0–30
+VARBIT_NEWOFFER_TYPE     = refs.varbits.ge_newoffer_type   # bankpin_2 (563), bit 31  (0=buy, 1=sell)
 VARBIT_NEWOFFER_PRICE    = 4398   # traderemoved_other (1043), bits 0–30
-VARBIT_SELECTED_SLOT     = 4439   # armourhitsound (375), bits 4–7  (1-indexed!)
-VARBIT_PRICE_CUSTOM      = 4284   # bank_extratab, bits 13–19
+VARBIT_SELECTED_SLOT     = refs.varbits.ge_selectedslot   # armourhitsound (375), bits 4–7  (1-indexed!)
+VARBIT_PRICE_CUSTOM      = refs.varbits.ge_price_custom   # bank_extratab, bits 13–19
 
 # ── collection inventories — enum_150 mapping ─────────────────────
 # CRITICAL — slots 0–5 use legacy tradingpost_sell_* names, NOT
@@ -172,12 +174,12 @@ SOUND_GE_OFFER_PLACED = 3925   # delay=5 in probe
 SOUND_GE_COIN_POUCH   = 3928   # delay=0 in probe
 
 # ── "last offer" varps (varp.sym) — set after confirm ─────────────
-VARP_GE_LAST_OFFER_ITEM     = 4725   # ge_last_offer_item (obj)
-VARP_GE_LAST_OFFER_QUANTITY = 4726   # ge_last_offer_quantity (int)
-VARP_GE_LAST_OFFER_PRICE    = 4727   # ge_last_offer_price (int)
+VARP_GE_LAST_OFFER_ITEM     = refs.varps.ge_last_offer_item   # ge_last_offer_item (obj)
+VARP_GE_LAST_OFFER_QUANTITY = refs.varps.ge_last_offer_quantity   # ge_last_offer_quantity (int)
+VARP_GE_LAST_OFFER_PRICE    = refs.varps.ge_last_offer_price   # ge_last_offer_price (int)
 
 # ── CS2 scripts ───────────────────────────────────────────────────
-CS2_GE_ITEM_SEARCH = 750   # opens item search bar
+CS2_GE_ITEM_SEARCH = refs.client_scripts.meslayer_mode14   # opens item search bar
     # Probe: src=[750, "What would you like to buy?", 1, -1, 1]
 
 # Collection inv slot indices

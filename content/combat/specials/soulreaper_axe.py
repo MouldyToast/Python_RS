@@ -2,6 +2,7 @@
 
 import random
 
+from api.config import refs
 from api.account.character.persistence_registry import PersistenceSegment
 from api.combat.combat_commons import ANIM_PRIO_ATTACK
 from api.combat.combat_formulas.combat_formulas import hit_chance
@@ -11,7 +12,7 @@ from engine.events.event_bus import PluginScript
 
 AXE_IDS = (25484, 28338, 33335)
 SPECIAL_NAME = "Behead"
-STACKS_VARP = 3784
+STACKS_VARP = refs.varps.soulreaper_stacks
 MAX_STACKS = 5
 DECAY_TICKS = 50
 
@@ -56,7 +57,7 @@ def attack(_server, equipment, npc_combat, session, state, target, _spec, weapon
     consumed = state.soulreaper_stacks
     _play_player_anim(session, state, 10173, ANIM_PRIO_ATTACK)
     _send_player_spotanim(session, 4008 if weapon_id == 33335 else 2430)
-    stance = session.varps.get_varp(43)
+    stance = session.varps.get_varp(refs.varps.com_mode)
     attack_type, style = equipment.stance_type_style(weapon_id, stance)
     queue_melee_swing(equipment, npc_combat, session, state, target, tick, attack_type, style,
                       behead_stacks=consumed)

@@ -41,6 +41,7 @@ Reference: FairyRing.java, FairyRingObject.java,
 
 import logging
 
+from api.config import refs
 from engine.events.event_bus import PluginScript
 from engine.game.movement import telejump
 from engine.game.player_queue import queue_action
@@ -56,15 +57,15 @@ from api.script.script_dsl import on_op_loc, on_if_button_id
 logger = logging.getLogger("rsprox.content.fairy_ring")
 
 # ── Varbit IDs ────────────────────────────────────────────────
-VARBIT_ROTOR_1 = 3985          # fairyring_1
-VARBIT_ROTOR_2 = 3986          # fairyring_2
-VARBIT_ROTOR_3 = 3987          # fairyring_3
-VARBIT_LASTLOC = 5374          # fairyring_lastloc (0-63)
-VARBIT_LASTLOC_SET = 20250     # fairyring_lastloc_set (0 or 1)
+VARBIT_ROTOR_1 = refs.varbits.fairyring_1          # fairyring_1
+VARBIT_ROTOR_2 = refs.varbits.fairyring_2          # fairyring_2
+VARBIT_ROTOR_3 = refs.varbits.fairyring_3          # fairyring_3
+VARBIT_LASTLOC = refs.varbits.fairyring_lastloc          # fairyring_lastloc (0-63)
+VARBIT_LASTLOC_SET = refs.varbits.fairyring_lastloc_set     # fairyring_lastloc_set (0 or 1)
 
 # ── Favourite slots ──────────────────────────────────────────
-VARBIT_FAVE_OPVIS = 20239      # fairyrings_favourite_opvis (varp 816 bits 6-17)
-VARBIT_FAVE_BASE = 20240       # fairyring_fave_1 … _10 (7-bit: 0-63 unset, 64+ set)
+VARBIT_FAVE_OPVIS = refs.varbits.fairyrings_favourite_opvis      # fairyrings_favourite_opvis (varp 816 bits 6-17)
+VARBIT_FAVE_BASE = refs.varbits.fairyring_fave_1       # fairyring_fave_1 … _10 (7-bit: 0-63 unset, 64+ set)
 _FAVE_CODE_OFFSET = 64         # stored value = code_index + 64
 
 # ── FX (seq.sym / spotanim.sym verified rev-239) ─────────────
@@ -78,8 +79,8 @@ LOC_MINORHUB = 29495           # fairyring_minorhub (world rings)
 LOC_HOMEHUB = 29560            # fairyring_homehub  (Zanaris hub)
 
 # ── Interface IDs ─────────────────────────────────────────────
-IF_DIAL = 398
-IF_LOG = 381
+IF_DIAL = refs.interfaces.fairyrings
+IF_LOG = refs.interfaces.fairyrings_log
 DIAL_CONFIRM_CHILD = 26        # confirm/teleport button on 398
 
 # ── Rotor encoding ────────────────────────────────────────────
@@ -453,7 +454,7 @@ def open_configure(session):
     # %snapshot_open=1 which persists.  On the second Configure open,
     # meslayer_mode20 sees snapshot_open=1 and calls if_close mid-load
     # → client NullPointerException.
-    run_client_script(session, 101, 28)
+    run_client_script(session, refs.client_scripts.meslayer_close, 28)
 
 
 def _update_confirm_text(session, code):

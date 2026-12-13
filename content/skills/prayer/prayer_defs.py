@@ -25,6 +25,8 @@ OpenRune reference: content/interfaces/prayer-tab
 
 from dataclasses import dataclass
 
+from api.config import refs
+
 __all__ = [
     "ALL_BONE_DEFS", "ALTAR_XP_MULT", "ASH_DEFS",
     "ATTACK_GROUP", "BONE_DEFS", "BoneDef",
@@ -45,18 +47,18 @@ __all__ = [
 
 
 # ── varps / varbits (dump.varbit) ──────────────────────────────────
-VARP_PRAYER0 = 83            # all 29 active-prayer bits (bits 0-28)
-VARP_PRAYER1 = 84            # quickprayer_selected bits (same layout)
-VARBIT_ALLACTIVE = 4101      # bits 0-28 of varp 83 (any prayer on)
-VARBIT_QP_SELECTED = 4102    # bits 0-28 of varp 84
-VARBIT_QP_ACTIVE = 4103      # bit 0 of varp 375
+VARP_PRAYER0 = refs.varps.prayer0            # all 29 active-prayer bits (bits 0-28)
+VARP_PRAYER1 = refs.varps.prayer1            # quickprayer_selected bits (same layout)
+VARBIT_ALLACTIVE = refs.varbits.prayer_allactive      # bits 0-28 of varp 83 (any prayer on)
+VARBIT_QP_SELECTED = refs.varbits.quickprayer_selected    # bits 0-28 of varp 84
+VARBIT_QP_ACTIVE = refs.varbits.quickprayer_active      # bit 0 of varp 375
 PRAYER_ACTIVE_MASK = 0x1FFFFFFF   # bits 0-28
 
 # Unlock varbits (values a fresh offline account needs set):
-VARBIT_KINGS_RANSOM = 3909      # >= 8 unlocks Chivalry + Piety
-VARBIT_UNLOCK_RIGOUR = 5451     # 1 = Rigour learnt
-VARBIT_UNLOCK_AUGURY = 5452     # 1 = Augury learnt
-VARBIT_UNLOCK_PRESERVE = 5453   # 1 = Preserve learnt
+VARBIT_KINGS_RANSOM = refs.varbits.kr_knightwaves_state      # >= 8 unlocks Chivalry + Piety
+VARBIT_UNLOCK_RIGOUR = refs.varbits.prayer_rigour_unlocked     # 1 = Rigour learnt
+VARBIT_UNLOCK_AUGURY = refs.varbits.prayer_augury_unlocked     # 1 = Augury learnt
+VARBIT_UNLOCK_PRESERVE = refs.varbits.prayer_preserve_unlocked   # 1 = Preserve learnt
 
 # ── sounds / anims ─────────────────────────────────────────────────
 SYNTH_PRAYER_DISABLE = 2663     # synth.prayer_disable (click-off)
@@ -70,7 +72,7 @@ SEQ_HUMAN_PRAY = 645            # seq.human_pray (altar recharge)
 DRAIN_BASE_RESISTANCE = 60
 
 # ── prayer tab UI ──────────────────────────────────────────────────
-PRAYERBOOK_IFACE = 541          # interface.prayerbook
+PRAYERBOOK_IFACE = refs.interfaces.prayerbook          # interface.prayerbook
 # button components are 541:comsub — prayerbook:prayerN = 541:(N+8)
 
 

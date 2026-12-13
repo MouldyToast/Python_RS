@@ -19,6 +19,7 @@ Summary needs CS2 3970 (time played) + 3954 (combat level) after open.
 
 import logging
 
+from api.config import refs
 from engine.events.event_bus import PluginScript
 from api.script.script_dsl import on_if_button_id, on_player_login
 from api.player_output.interfaces import build_if_open_sub
@@ -29,9 +30,9 @@ from api.player_output.ui_api import run_client_script
 
 logger = logging.getLogger("rsprox.tabs")
 
-CS2_SUMMARY_TIME_PLAYED = 3970
-CS2_SUMMARY_COMBAT_LVL = 3954
-CS2_PLAYER_MEMBER = 828
+CS2_SUMMARY_TIME_PLAYED = refs.client_scripts.summary_sidepanel_age_transmit
+CS2_SUMMARY_COMBAT_LVL = refs.client_scripts.summary_sidepanel_combat_level_transmit
+CS2_PLAYER_MEMBER = refs.client_scripts.playermember
 IFACE_SUMMARY = interfaces.account_summary
 IFACE_QUESTLIST = interfaces.questlist
 IFACE_AREA_TASK = interfaces.area_task

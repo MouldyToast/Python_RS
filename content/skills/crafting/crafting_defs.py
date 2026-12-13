@@ -76,6 +76,8 @@ __all__ = [
 from dataclasses import dataclass
 from typing import Tuple
 
+from api.config import refs
+
 # ════════════════════════════════════════════════════════════════
 # Common tool item IDs (verified rev-239 obj.sym)
 # ════════════════════════════════════════════════════════════════
@@ -725,26 +727,26 @@ SEAWEED_ID = 401
 # From OpenRune CraftingDefinitions.JewelleryData enum.
 
 JEWELLERY_ANIM = 3243
-JEWELLERY_VARP = 2224     # makexcrafting
-GOLD_IFACE     = 446      # crafting_gold
-SILVER_IFACE   = 6        # silver_crafting
-CS2_CRAFTING_INIT       = 6124   # sets %crafting_listening = 1
-CS2_SILVER_CRAFTING_INIT = 1596  # sets %crafting_listening = 1
-CS2_CRAFTING_CLOSE      = 6125   # clears %crafting_listening = 0
+JEWELLERY_VARP = refs.varps.makexcrafting     # makexcrafting
+GOLD_IFACE     = refs.interfaces.crafting_gold      # crafting_gold
+SILVER_IFACE   = refs.interfaces.silver_crafting        # silver_crafting
+CS2_CRAFTING_INIT       = refs.client_scripts.crafting_init   # sets %crafting_listening = 1
+CS2_SILVER_CRAFTING_INIT = refs.client_scripts.silver_crafting_init  # sets %crafting_listening = 1
+CS2_CRAFTING_CLOSE      = refs.client_scripts.crafting_close   # clears %crafting_listening = 0
 
 # Gold interface quantity buttons (446:child)
-GOLD_BTN_MAKE1  = 60
-GOLD_BTN_MAKE5  = 61
-GOLD_BTN_MAKE10 = 62
-GOLD_BTN_MAKEX  = 63
-GOLD_BTN_MAKEALL = 64
+GOLD_BTN_MAKE1  = refs.components.crafting_gold_make_1.child
+GOLD_BTN_MAKE5  = refs.components.crafting_gold_make_5.child
+GOLD_BTN_MAKE10 = refs.components.crafting_gold_make_10.child
+GOLD_BTN_MAKEX  = refs.components.crafting_gold_make_x.child
+GOLD_BTN_MAKEALL = refs.components.crafting_gold_make_all.child
 
 # Silver interface quantity buttons (6:child)
-SILVER_BTN_MAKE1  = 32
-SILVER_BTN_MAKE5  = 33
-SILVER_BTN_MAKE10 = 34
-SILVER_BTN_MAKEX  = 35
-SILVER_BTN_MAKEALL = 36
+SILVER_BTN_MAKE1  = refs.components.silver_crafting_make_1.child
+SILVER_BTN_MAKE5  = refs.components.silver_crafting_make_5.child
+SILVER_BTN_MAKE10 = refs.components.silver_crafting_make_10.child
+SILVER_BTN_MAKEX  = refs.components.silver_crafting_make_x.child
+SILVER_BTN_MAKEALL = refs.components.silver_crafting_make_all.child
 
 
 @dataclass(frozen=True)
@@ -886,7 +888,7 @@ BOLT_MOULD_ID      = 9434   # xbows_silver_bolt_mould
 #             148-155 = tan_1. Each set of 8 corresponds to the 8
 #             leather types in order.
 
-TANNING_IFACE = 324
+TANNING_IFACE = refs.interfaces.tanner
 
 @dataclass(frozen=True)
 class TanLeatherDef:

@@ -71,6 +71,7 @@ Coal bag, if1 bit 5	Its storage isn't in the cache at all. Needs a chosen contai
 
 import logging
 
+from api.config import refs
 from engine.events.event_bus import EventBus, PluginScript
 from engine.game.item import item_meta, item_stack
 from engine.game.inv import (INV_BANK, INV_GROUP_STORAGE,
@@ -94,56 +95,56 @@ from api.script.script_dsl import (on_if_button_id, on_if_close_id,
 logger = logging.getLogger("rsprox.content.bank")
 
 # symbols/interface.sym — 12 bankmain, 15 bankside
-IFACE_BANKMAIN = 12
-IFACE_BANKSIDE = 15
+IFACE_BANKMAIN = refs.interfaces.bankmain
+IFACE_BANKSIDE = refs.interfaces.bankside
 
 # symbols/component.sym.  All three are `type=layer` with no static
 # `events=` in the .if3 — dynamic containers whose children are
 # cc_create'd at runtime, so every one needs a grant.
-COMP_BANK_ITEMS = (12, 12)     # bankmain:items   — the bank grid
-COMP_BANK_TABS = (12, 10)      # bankmain:tabs    — the tab row
-COMP_SIDE_ITEMS = (15, 3)      # bankside:items   — backpack grid
+COMP_BANK_ITEMS = refs.components.bankmain_items     # bankmain:items   — the bank grid
+COMP_BANK_TABS = refs.components.bankmain_tabs      # bankmain:tabs    — the tab row
+COMP_SIDE_ITEMS = refs.components.bankside_items      # bankside:items   — backpack grid
 
 # Bulk deposit buttons.  All three declare events=2 in bankmain.if3,
 # so they send without a grant.
 #   12:45 depositcontainers "Empty containers" — looting bag / rune
 #         pouch, out of scope.
-COMP_NOTE = 25                 # bankmain:note  "Enable/Disable Notes"
-COMP_DEPOSIT_INV = 47          # bankmain:depositinv  "Deposit inventory"
-COMP_DEPOSIT_WORN = 49         # bankmain:depositworn "Deposit worn items"
+COMP_NOTE = refs.components.bankmain_note.child                 # bankmain:note  "Enable/Disable Notes"
+COMP_DEPOSIT_INV = refs.components.bankmain_depositinv.child          # bankmain:depositinv  "Deposit inventory"
+COMP_DEPOSIT_WORN = refs.components.bankmain_depositworn.child         # bankmain:depositworn "Deposit worn items"
 
 # Placeholder controls.  Both events=2 (Op1) in bankmain.if3 — no
 # grant.  12:40 is type=graphic with
 # opbase=<col=ff9040>Always set placeholders</col>; 12:140 is a
 # type=layer whose children [proc,script1272] cc_creates, but the op
 # lives on the layer itself and the static events= covers it.
-COMP_PLACEHOLDER_TOGGLE = 40   # bankmain:placeholder
-COMP_RELEASE_PLACEHOLDERS = 140  # bankmain:release_placeholders
+COMP_PLACEHOLDER_TOGGLE = refs.components.bankmain_placeholder.child   # bankmain:placeholder
+COMP_RELEASE_PLACEHOLDERS = refs.components.bankmain_release_placeholders.child  # bankmain:release_placeholders
 # bankmain:locks — the sibling [proc,script1272] builds in the same
 # call, ~script1272($release_placeholders, $locks).  events=6 static.
-COMP_LOCKS = 141
+COMP_LOCKS = refs.components.bankmain_locks.child
 
 # Interface 906 bank_side_locks + its init CS2.  The lock feature is
 # client-owned throughout: clientscripts 7787/7788/7791 write varp
 # 4611 bank_locked_slots directly and rsmod implements none of it.
 # The server opens the panel and closes it; nothing else.
-IFACE_BANK_SIDE_LOCKS = 906
-CS2_BANK_SIDE_LOCKS_INIT = 7784
+IFACE_BANK_SIDE_LOCKS = refs.interfaces.bank_side_locks
+CS2_BANK_SIDE_LOCKS_INIT = refs.client_scripts.bank_side_locks_init
 
 # 906:10 / 906:11 — events=2 static in bank_side_locks.if3, so both
 # send Op1 without a grant.  906:8 (the slot grid) has NO events, and
 # that asymmetry is the whole shape of this deliverable.
-COMP_LOCKS_IGNORE = (906, 10)
-COMP_LOCKS_EXTRAOPTIONS = (906, 11)
+COMP_LOCKS_IGNORE = refs.components.bank_side_locks_ignorelocks
+COMP_LOCKS_EXTRAOPTIONS = refs.components.bank_side_locks_extraoptions
 # type=layer, children cc_created by [clientscript,bank_side_locks_init],
 # no static events — needs a grant, like 12:12 and 15:3.
-COMP_LOCKS_SLOTS = (906, 8)
+COMP_LOCKS_SLOTS = refs.components.bank_side_locks_slots
 
 # symbols/varp.sym:4612.  bits 0-27 bank_side_slot_overview, one per
 # backpack slot; bit 30 ignoreinvlocks; bit 31 showop.
-VARP_BANK_LOCKED_SLOTS = 4611
-VARBIT_LOCKS_IGNORE = 5450       # bank_side_slot_ignoreinvlocks
-VARBIT_LOCKS_SHOWOP = 15915      # bank_side_slot_showop
+VARP_BANK_LOCKED_SLOTS = refs.varps.bank_locked_slots
+VARBIT_LOCKS_IGNORE = refs.varbits.bank_side_slot_ignoreinvlocks       # bank_side_slot_ignoreinvlocks
+VARBIT_LOCKS_SHOWOP = refs.varbits.bank_side_slot_showop      # bank_side_slot_showop
 BANK_LOCK_SLOTS = 28             # bits 0-27 only — see _toggle_slot_lock
 
 # bankmain:search — events=2, op1=Search in bankmain.if3, so no grant.
@@ -151,20 +152,20 @@ BANK_LOCK_SLOTS = 28             # bits 0-27 only — see _toggle_slot_lock
 # (meslayermode 5, meslayerinput 359) that never cross the wire, and
 # bankmain_build does the filtering.  All the server owns is the
 # %bank_currenttab reset below.
-COMP_SEARCH = 42
+COMP_SEARCH = refs.components.bankmain_search.child
 
 # rsmod bank_components.confirmation_overlay_target = "bankmain:popup".
-COMP_POPUP = (12, 109)         # bankmain:popup
+COMP_POPUP = refs.components.bankmain_popup         # bankmain:popup
 
 # bankmain:swap_insert.  events=2 (Op1) — no grant.  The .if3's
 # `onop=bankmain_depositall(...)` is a static default that
 # [proc,bankmain_swapinsert] replaces at runtime; that clientscript
 # only flashes the graphic and writes nothing.
-COMP_SWAP_INSERT = 23
+COMP_SWAP_INSERT = refs.components.bankmain_swap_insert.child
 
 # symbols/varbit.sym; basevar `bankinsert`, bit 0 — single-bit.
 # [clientscript,bankmain_swapinsert_op] writes it client-side.
-VARBIT_INSERT_MODE = 3959
+VARBIT_INSERT_MODE = refs.varbits.bank_insertmode
 
 # rsmod bank_comsubs.tab_extended_slots_offset, offset by
 # bank.indices.last: the subs the client sends when an obj is dropped
@@ -177,9 +178,9 @@ EXT_TAB_OFFSET_LAST = 28
 # 12:5 is set CLIENT-side by [proc,bankmain_finishbuilding]
 # (`if_settext(tostring($int14), $component7)`), so only the capacity
 # half is ours.
-COMP_CAPACITY_TEXT = (12, 8)        # bankmain:capacity
-COMP_CAPACITY_LAYER = (12, 7)       # bankmain:capacity_layer
-COMP_TOOLTIP = (12, 111)            # bankmain:tooltip
+COMP_CAPACITY_TEXT = refs.components.bankmain_capacity        # bankmain:capacity
+COMP_CAPACITY_LAYER = refs.components.bankmain_capacity_layer       # bankmain:capacity_layer
+COMP_TOOLTIP = refs.components.bankmain_tooltip            # bankmain:tooltip
 
 # ── worn view ─────────────────────────────────────────────────────
 # The eleven visible equipment slots.  All carry events=1030 in
@@ -187,15 +188,24 @@ COMP_TOOLTIP = (12, 111)            # bankmain:tooltip
 # WITHOUT a grant, and 12:61 wornitems_container is only their parent
 # layer.  The handover lists 12:61 as needing a grant; it does not.
 COMP_WORN_SLOTS = {
-    68: 0, 69: 1, 70: 2, 71: 3, 72: 4, 73: 5,
-    74: 7, 75: 9, 76: 10, 77: 12, 78: 13,
+    refs.components.bankmain_wornslot0.child: 0,
+    refs.components.bankmain_wornslot1.child: 1,
+    refs.components.bankmain_wornslot2.child: 2,
+    refs.components.bankmain_wornslot3.child: 3,
+    refs.components.bankmain_wornslot4.child: 4,
+    refs.components.bankmain_wornslot5.child: 5,
+    refs.components.bankmain_wornslot7.child: 7,
+    refs.components.bankmain_wornslot9.child: 9,
+    refs.components.bankmain_wornslot10.child: 10,
+    refs.components.bankmain_wornslot12.child: 12,
+    refs.components.bankmain_wornslot13.child: 13,
 }
-COMP_EXTRA_QUIVER_AMMO = 119        # same events=1030
+COMP_EXTRA_QUIVER_AMMO = refs.components.bankmain_extra_quiver_ammo.child        # same events=1030
 
 # rsmod bank_components.worn_inventory — the BACKPACK as shown while
 # the worn view is up.  type=layer, hide=yes, no static events, so
 # this one does need a grant.
-COMP_SIDE_WORNOPS = (15, 4)         # bankside:wornops
+COMP_SIDE_WORNOPS = refs.components.bankside_wornops         # bankside:wornops
 
 # 12:107 bankmain:wornitems_button is DELIBERATELY absent.
 # [proc,bankmain_viewbuttons] performs the whole items/worn switch
@@ -207,7 +217,7 @@ COMP_SIDE_WORNOPS = (15, 4)         # bankside:wornops
 #   runClientScript(7065, tooltip.packed, container.packed, text)
 # NOTE the argument order differs from CS2_TOOLTIP (1495), which is
 # (text, container, tooltip).
-CS2_STAT_TOOLTIP = 7065
+CS2_STAT_TOOLTIP = refs.client_scripts.stat_group_tooltip
 
 # [rsmod Player.setBankWornBonuses].  Left: the interface-84 component
 # equipment_bonus_texts keys its dict by.  Right: bankmain's
@@ -218,24 +228,24 @@ CS2_STAT_TOOLTIP = 7065
 # interface 84; setBankWornBonuses writes "Range:" to bankmain:rangedef
 # and "Magic:" to bankmain:magicdef with no swap.  See the patch notes.
 _WORN_BONUS_COMPS = (
-    ("equipment_stabatt", (12, 82)),
-    ("equipment_slashatt", (12, 83)),
-    ("equipment_crushatt", (12, 84)),
-    ("equipment_magicatt", (12, 85)),
-    ("equipment_rangeatt", (12, 86)),
-    ("equipment_attackspeedbase", (12, 116)),
-    ("equipment_attackspeedactual", (12, 117)),
-    ("equipment_stabdef", (12, 88)),
-    ("equipment_slashdef", (12, 89)),
-    ("equipment_crushdef", (12, 90)),
-    ("equipment_rangedef", (12, 92)),
-    ("equipment_magicdef", (12, 91)),
-    ("equipment_meleestrength", (12, 94)),
-    ("equipment_rangestrength", (12, 95)),
-    ("equipment_magicdamage", (12, 96)),
-    ("equipment_prayer", (12, 97)),
-    ("equipment_typemultiplier", (12, 99)),
-    ("equipment_slayermultiplier", (12, 100)),
+    ("equipment_stabatt", refs.components.bankmain_stabatt),
+    ("equipment_slashatt", refs.components.bankmain_slashatt),
+    ("equipment_crushatt", refs.components.bankmain_crushatt),
+    ("equipment_magicatt", refs.components.bankmain_magicatt),
+    ("equipment_rangeatt", refs.components.bankmain_rangeatt),
+    ("equipment_attackspeedbase", refs.components.bankmain_attackspeedbase),
+    ("equipment_attackspeedactual", refs.components.bankmain_attackspeedactual),
+    ("equipment_stabdef", refs.components.bankmain_stabdef),
+    ("equipment_slashdef", refs.components.bankmain_slashdef),
+    ("equipment_crushdef", refs.components.bankmain_crushdef),
+    ("equipment_rangedef", refs.components.bankmain_rangedef),
+    ("equipment_magicdef", refs.components.bankmain_magicdef),
+    ("equipment_meleestrength", refs.components.bankmain_meleestrength),
+    ("equipment_rangestrength", refs.components.bankmain_rangestrength),
+    ("equipment_magicdamage", refs.components.bankmain_magicdamage),
+    ("equipment_prayer", refs.components.bankmain_prayer),
+    ("equipment_typemultiplier", refs.components.bankmain_typemultiplier),
+    ("equipment_slayermultiplier", refs.components.bankmain_slayermultiplier),
 )
 
 _UNDEAD_TOOLTIP = (
@@ -256,20 +266,20 @@ OBJ_BANK_FILLER = 20594
 # [clientscript,script2210] writes it client-side from
 # enum_1907(component -> int), so the server mirrors the value the
 # clicked component names rather than flipping.
-VARBIT_FILLER_MODE = 6281
+VARBIT_FILLER_MODE = refs.varbits.bank_fillermode
 
 # enum_1907, verbatim — and identical to rsmod's BankFillerMode
 # varValues.  bank_filler_all is absent from the enum and takes its
 # default of 0.  All six carry events=2 in bankmain.if3; the _text
 # twins carry none, so no click can land on those.
 COMP_FILLER_MODES = {
-    143: 1,    # bank_filler_1
-    145: 2,    # bank_filler_10
-    147: 3,    # bank_filler_50
-    149: 4,    # bank_filler_x
-    151: 0,    # bank_filler_all  (enum default)
+    refs.components.bankmain_bank_filler_1.child: 1,    # bank_filler_1
+    refs.components.bankmain_bank_filler_10.child: 2,    # bank_filler_10
+    refs.components.bankmain_bank_filler_50.child: 3,    # bank_filler_50
+    refs.components.bankmain_bank_filler_x.child: 4,    # bank_filler_x
+    refs.components.bankmain_bank_filler_all.child: 0,    # bank_filler_all  (enum default)
 }
-COMP_FILLER_CONFIRM = 153      # bankmain:bank_filler_confirm, "Fill"
+COMP_FILLER_CONFIRM = refs.components.bankmain_bank_filler_confirm.child      # bankmain:bank_filler_confirm, "Fill"
 
 FILLER_MODE_X = 4
 # [rsmod BankFillerMode.toCount] — X prompts instead, and mode 0
@@ -293,7 +303,7 @@ OP_FILLER_REMOVE_ALL = 8       # "Withdraw-All-but-1"
 #
 # 12:55 incinerator_confirm is type=layer, hide=yes, with no static
 # events, so it DOES need a grant.
-COMP_INCINERATOR_CONFIRM = (12, 55)
+COMP_INCINERATOR_CONFIRM = refs.components.bankmain_incinerator_confirm
 
 # [proc,script1317] pads the confirmation grid with hidden rectangles
 # from sub 1 up to sub `slot`, so the item's own subcomponent lands at
@@ -306,41 +316,50 @@ INCINERATOR_SUB_OFFSET = 1
 # symbols/interface.sym — 192 bank_depositbox.  A standalone modal
 # over the same inv 95, with its OWN op numbering and its own
 # quantity var; it is not a second view of interface 12.
-IFACE_DEPOSITBOX = 192
+IFACE_DEPOSITBOX = refs.interfaces.bank_depositbox
 
 # type=layer, children cc_created by [clientscript,
 # bank_depositbox_init] — the only component here needing a grant.
-COMP_BOX_INVENTORY = (192, 24)
+COMP_BOX_INVENTORY = refs.components.bank_depositbox_inventory
 
-COMP_BOX_DEPOSIT_WORN = 30
-COMP_BOX_DEPOSIT_INV = 31
-COMP_BOX_DEPOSITWORN_TOGGLE = 42
-COMP_BOX_LOCK_MENU = 34        # bank_depositbox:lock_menu, events=6
-COMP_BOX_POPUP = (192, 40)     # bank_depositbox:popup — overlay anchor
+COMP_BOX_DEPOSIT_WORN = refs.components.bank_depositbox_deposit_worn.child
+COMP_BOX_DEPOSIT_INV = refs.components.bank_depositbox_deposit_inv.child
+COMP_BOX_DEPOSITWORN_TOGGLE = refs.components.bank_depositbox_depositworn_toggle.child
+COMP_BOX_LOCK_MENU = refs.components.bank_depositbox_lock_menu.child        # bank_depositbox:lock_menu, events=6
+COMP_BOX_POPUP = refs.components.bank_depositbox_popup     # bank_depositbox:popup — overlay anchor
 
 # [proc,script1648] passes the mode as its last argument per button.
 COMP_BOX_QUANTITY = {
-    35: 0,     # "1"
-    36: 1,     # "5"
-    37: 4,     # "10"
-    38: 3,     # "X"
-    39: 2,     # "All"
+    refs.components.bank_depositbox_1.child: 0,     # "1"
+    refs.components.bank_depositbox_5.child: 1,     # "5"
+    refs.components.bank_depositbox_10.child: 4,     # "10"
+    refs.components.bank_depositbox_x.child: 3,     # "X"
+    refs.components.bank_depositbox_all.child: 2,     # "All"
 }
 BOX_MODE_X = 3
 
 # enum_2737, wearpos -> component.  bankmain's layout again, so
 # _on_worn_slot_op serves unchanged.  All carry events=1030.
 COMP_BOX_WORN_SLOTS = {
-    10: 0, 11: 1, 12: 2, 13: 3, 14: 4, 15: 5,
-    16: 7, 17: 9, 18: 10, 19: 12, 20: 13,
+    refs.components.bank_depositbox_slot0.child: 0,
+    refs.components.bank_depositbox_slot1.child: 1,
+    refs.components.bank_depositbox_slot2.child: 2,
+    refs.components.bank_depositbox_slot3.child: 3,
+    refs.components.bank_depositbox_slot4.child: 4,
+    refs.components.bank_depositbox_slot5.child: 5,
+    refs.components.bank_depositbox_slot7.child: 7,
+    refs.components.bank_depositbox_slot9.child: 9,
+    refs.components.bank_depositbox_slot10.child: 10,
+    refs.components.bank_depositbox_slot12.child: 12,
+    refs.components.bank_depositbox_slot13.child: 13,
 }
-COMP_BOX_QUIVER_AMMO = 23
+COMP_BOX_QUIVER_AMMO = refs.components.bank_depositbox_extra_quiver_ammo.child
 
 # symbols/varbit.sym; basevar prayer23, bits 28-31.
-VARBIT_BOX_MODE = 4430
+VARBIT_BOX_MODE = refs.varbits.depositbox_mode
 # symbols/varp.sym — a VARP, not a varbit, unlike the bank's
 # bank_requestedquantity.
-VARP_BOX_REQUESTED = 1794
+VARP_BOX_REQUESTED = refs.varps.depositbox_requestedquantity
 
 # [proc,bank_depositbox_drawslot].  Ops 2-6 keep fixed meanings; the
 # selected quantity is promoted to op1 and removed from its usual
@@ -360,7 +379,7 @@ LOC_CATEGORY_DEPOSITBOX = "category_276"
 
 # rsmod ClientScripts.tooltip:
 #   runClientScript(1495, text, container.packed, tooltip.packed)
-CS2_TOOLTIP = 1495
+CS2_TOOLTIP = refs.client_scripts.bank_capacity_explanation
 
 # [proc,bankmain_tabicon]: cc_create(tabs, ..., calc($tab + 9 + 1)).
 # Tab 0 -> sub 10, tabs 1-9 -> subs 11..19.
@@ -381,22 +400,22 @@ TAB_LAST = 9
 # symbols/varbit.sym.  All nine are 13-bit (startbit..endbit spans 13),
 # so a tab can hold far more than the 800 cap.
 VARBIT_TAB_SIZE = {
-    1: 4171,   # bank_tab_1   prayer23      bits 0-12
-    2: 4172,   # bank_tab_2   prayer23      bits 13-25
-    3: 4173,   # bank_tab_3   prayer25      bits 0-12
-    4: 4174,   # bank_tab_4   prayer25      bits 13-25
-    5: 4175,   # bank_tab_5   prayer26      bits 0-12
-    6: 4176,   # bank_tab_6   prayer26      bits 13-25
-    7: 4177,   # bank_tab_7   bankdeposit   bits 0-12
-    8: 4178,   # bank_tab_8   bankdeposit   bits 13-25
-    9: 4179,   # bank_tab_9   bank_extratab bits 0-12
+    1: refs.varbits.bank_tab_1,   # bank_tab_1   prayer23      bits 0-12
+    2: refs.varbits.bank_tab_2,   # bank_tab_2   prayer23      bits 13-25
+    3: refs.varbits.bank_tab_3,   # bank_tab_3   prayer25      bits 0-12
+    4: refs.varbits.bank_tab_4,   # bank_tab_4   prayer25      bits 13-25
+    5: refs.varbits.bank_tab_5,   # bank_tab_5   prayer26      bits 0-12
+    6: refs.varbits.bank_tab_6,   # bank_tab_6   prayer26      bits 13-25
+    7: refs.varbits.bank_tab_7,   # bank_tab_7   bankdeposit   bits 0-12
+    8: refs.varbits.bank_tab_8,   # bank_tab_8   bankdeposit   bits 13-25
+    9: refs.varbits.bank_tab_9,   # bank_tab_9   bank_extratab bits 0-12
 }
 
 # rsmod bank_varbits.selected_tab.  Lives on `bankcert` bits 4-7,
 # alongside bank_withdrawnotes — which is why mirroring it here also
 # fixes the note toggle resetting the open tab (see
 # bank_settings_toggles_v1.md's shared-varp note).
-VARBIT_CURRENT_TAB = 4150
+VARBIT_CURRENT_TAB = refs.varbits.bank_currenttab
 
 # rsmod tracks a bank_tab_main size varbit as well.  It does NOT exist
 # in rev-239 dump.varbit — find("bank_tab_main") carries no cache hash
@@ -413,11 +432,11 @@ VARBIT_CURRENT_TAB = 4150
 #
 # All five carry static events= in bankmain.if3 (2, 14, 2, 2, 2) — no
 # grants.  events is sum(2**op): 14 = op1|op2|op3.
-COMP_BANK_TUT = 4               # bankmain:bank_tut            events=2
-COMP_POPUP_OUT = 52             # bankmain:popup_button_out    events=14
-COMP_POPUP_IN = 124             # bankmain:popup_button_in     events=2
-COMP_GIM_STORAGE = 125          # bankmain:gim_storage         events=2
-COMP_POTIONSTORE_BUTTON = 126   # bankmain:potionstore_button  events=2
+COMP_BANK_TUT = refs.components.bankmain_bank_tut.child               # bankmain:bank_tut            events=2
+COMP_POPUP_OUT = refs.components.bankmain_popup_button_out.child             # bankmain:popup_button_out    events=14
+COMP_POPUP_IN = refs.components.bankmain_popup_button_in.child             # bankmain:popup_button_in     events=2
+COMP_GIM_STORAGE = refs.components.bankmain_gim_storage.child          # bankmain:gim_storage         events=2
+COMP_POTIONSTORE_BUTTON = refs.components.bankmain_potionstore_button.child   # bankmain:potionstore_button  events=2
 
 # [proc,script9219]'s labels on 12:52:
 #   1 "Open storage tab"  2 "Group Storage"  3 "Potion Storage"
@@ -433,19 +452,19 @@ OP_POPUP_POTIONSTORE = 3
 # (bits 0-12) and bank_setting_forget_popup (bit 23), and
 # flush_changed sends the whole varp.  Mirroring is what stops a tab-9
 # resize from collapsing the popup tab under the player.
-VARBIT_POPUP_TAB_OPEN = 19722
+VARBIT_POPUP_TAB_OPEN = refs.varbits.bank_popuptab_open
 
 # basevar potionstore_base_var_1, bits 1-4.
 # [clientscript,bankmain_switchtab] stores the outgoing tab here on
 # the way into tab 15 and reads it back on the way out.
-VARBIT_POTIONSTORE_PREV_TAB = 11033
+VARBIT_POTIONSTORE_PREV_TAB = refs.varbits.potionstore_previous_tab
 # basevar mm_rewards_transmit, bit 0.  [proc,potionstore_button_init]
 # hides 12:126 and clears its op when this is 0, so the button only
 # exists once the Mahogany Homes reward is unlocked.
-VARBIT_POTIONSTORE_UNLOCKED = 11295
+VARBIT_POTIONSTORE_UNLOCKED = refs.varbits.mm_potion_storage_unlocked
 # basevar magic_carpet_var, bits 3-5.  [proc,is_group_iron] is
 # literally `%ironman = 4 | %ironman = 5 | %ironman = 6`.
-VARBIT_IRONMAN = 1777
+VARBIT_IRONMAN = refs.varbits.ironman
 _GROUP_IRONMAN_MODES = (4, 5, 6)
 
 # ── bank tutorial ─────────────────────────────────────────────────
@@ -453,12 +472,12 @@ _GROUP_IRONMAN_MODES = (4, 5, 6)
 #
 # The client's own 12:4 handler, [clientscript,script3375], is a
 # sound plus if_setop(1, "") plus if_setonop(null).  It opens nothing.
-IFACE_SCREENHIGHLIGHT = 664         # symbols/interface.sym
-COMP_HIGHLIGHT_PAUSE = (664, 9)     # screenhighlight:pausebutton
-COMP_HIGHLIGHT_NEXT = (664, 31)     # screenhighlight:continue
-COMP_HIGHLIGHT_PREV = (664, 32)     # screenhighlight:previous
-COMP_BANK_HIGHLIGHT = (12, 108)     # bankmain:bank_highlight
-COMP_SIDE_HIGHLIGHT = (15, 58)      # bankside:bankside_highlight
+IFACE_SCREENHIGHLIGHT = refs.interfaces.screenhighlight         # symbols/interface.sym
+COMP_HIGHLIGHT_PAUSE = refs.components.screenhighlight_pausebutton     # screenhighlight:pausebutton
+COMP_HIGHLIGHT_NEXT = refs.components.screenhighlight_continue     # screenhighlight:continue
+COMP_HIGHLIGHT_PREV = refs.components.screenhighlight_previous     # screenhighlight:previous
+COMP_BANK_HIGHLIGHT = refs.components.bankmain_bank_highlight     # bankmain:bank_highlight
+COMP_SIDE_HIGHLIGHT = refs.components.bankside_bankside_highlight      # bankside:bankside_highlight
 
 # [proc,highlight_button] builds each page button with
 # ~v2_stone_button_filled, which cc_creates subs 0..8 and RETURNS 9 —
@@ -466,12 +485,12 @@ COMP_SIDE_HIGHLIGHT = (15, 58)      # bankside:bankside_highlight
 # component is clickable.  rsmod grants exactly 9..9.
 HIGHLIGHT_BUTTON_SUB = 9
 
-CS2_HIGHLIGHT_NOCLICK = 3406        # highlight_noclick(component)
-CS2_HIGHLIGHT_NOCLICK_CLEAR = 3407  # highlight_noclick_clear(component)
-CS2_HIGHLIGHT_START = 3408          # highlight_start(component)
-CS2_HIGHLIGHT_SCREEN = 3409         # highlight_screen(...)
-CS2_HIGHLIGHT_HIDE_LAYER = 3412     # highlight_screen_hide_layer(com)
-CS2_HIGHLIGHT_TEXTBOX = 3413        # highlight_textbox(...)
+CS2_HIGHLIGHT_NOCLICK = refs.client_scripts.highlight_noclick        # highlight_noclick(component)
+CS2_HIGHLIGHT_NOCLICK_CLEAR = refs.client_scripts.highlight_noclick_clear  # highlight_noclick_clear(component)
+CS2_HIGHLIGHT_START = refs.client_scripts.highlight_start          # highlight_start(component)
+CS2_HIGHLIGHT_SCREEN = refs.client_scripts.highlight_screen         # highlight_screen(...)
+CS2_HIGHLIGHT_HIDE_LAYER = refs.client_scripts.highlight_screen_hide_layer     # highlight_screen_hide_layer(com)
+CS2_HIGHLIGHT_TEXTBOX = refs.client_scripts.highlight_textbox        # highlight_textbox(...)
 
 # rsmod tutorial_current_page / tutorial_total_pages.  BOTH client
 # scripts read them: [proc,highlight_textbox] draws the "n/N" counter
@@ -479,8 +498,8 @@ CS2_HIGHLIGHT_TEXTBOX = 3413        # highlight_textbox(...)
 # [clientscript,highlight_textbox] picks Continue vs Finish and greys
 # Previous on page 0.  See _tutorial_show_page for why that forces a
 # flush.
-VARBIT_HINT_STEP = 10308            # hnt_hint_step
-VARBIT_HINT_MAX_STEP = 10309        # hnt_hint_max_step
+VARBIT_HINT_STEP = refs.varbits.hnt_hint_step            # hnt_hint_step
+VARBIT_HINT_MAX_STEP = refs.varbits.hnt_hint_max_step        # hnt_hint_max_step
 
 # ^setpos_abs_* — rsmod api/config/Constants.kt:108-112.
 SETPOS_ABS_TOP = 0
@@ -590,25 +609,25 @@ _TUTORIAL_PAGES = (
 # 12:125 gim_storage or 12:52 op2.  rsmod implements none of this —
 # grep for shared_bank across the tree is empty — so the rev-239 CS2
 # is the only source.
-IFACE_SHARED_BANK = 724
-IFACE_SHARED_BANK_SIDE = 725
+IFACE_SHARED_BANK = refs.interfaces.shared_bank
+IFACE_SHARED_BANK_SIDE = refs.interfaces.shared_bank_side
 
 # Both are bare type=layer with no static events= — the only two
 # components on either interface that need a grant.  Everything else
 # on 724 declares events=2 in shared_bank.if3.
-COMP_GROUP_ITEMS = (724, 10)        # shared_bank:items
-COMP_GROUP_SIDE_ITEMS = (725, 0)    # shared_bank_side:items
+COMP_GROUP_ITEMS = refs.components.shared_bank_items        # shared_bank:items
+COMP_GROUP_SIDE_ITEMS = refs.components.shared_bank_side_items    # shared_bank_side:items
 
-COMP_GROUP_CLOSE = 3                # events=2, op1=*
-COMP_GROUP_MAIN_BANK = 9            # events=2, op1=* "Back to bank"
-COMP_GROUP_UNLOCKS = 12             # events=2, op1="Storage Unlocks"
-COMP_GROUP_COMPRESS = 14            # events=2, op1="Shuffle items up"
-COMP_GROUP_SEARCH = 16              # events=2, op1="Search"
-COMP_GROUP_DEPOSIT_INV = 18         # events=2, op1="Deposit inventory"
-COMP_GROUP_SWAP_INSERT = 21         # events=2, op1=*
-COMP_GROUP_NOTE = 23                # events=2, op1=*
-COMP_GROUP_SAVE = 27                # events=2, op1="Save"
-COMP_GROUP_POPUP = (724, 29)        # shared_bank:popup — overlay anchor
+COMP_GROUP_CLOSE = refs.components.shared_bank_close.child                # events=2, op1=*
+COMP_GROUP_MAIN_BANK = refs.components.shared_bank_main_bank.child            # events=2, op1=* "Back to bank"
+COMP_GROUP_UNLOCKS = refs.components.shared_bank_storage_unlocks.child             # events=2, op1="Storage Unlocks"
+COMP_GROUP_COMPRESS = refs.components.shared_bank_compress.child            # events=2, op1="Shuffle items up"
+COMP_GROUP_SEARCH = refs.components.shared_bank_search.child              # events=2, op1="Search"
+COMP_GROUP_DEPOSIT_INV = refs.components.shared_bank_depositinv.child         # events=2, op1="Deposit inventory"
+COMP_GROUP_SWAP_INSERT = refs.components.shared_bank_swap_insert.child         # events=2, op1=*
+COMP_GROUP_NOTE = refs.components.shared_bank_note.child                # events=2, op1=*
+COMP_GROUP_SAVE = refs.components.shared_bank_save_button.child                # events=2, op1="Save"
+COMP_GROUP_POPUP = refs.components.shared_bank_popup        # shared_bank:popup — overlay anchor
 
 # [clientscript,shared_bank_init] reads all four at onload.  THESE ARE
 # VARPS 261-264 — the same four _refresh_side_ops writes as the
@@ -617,10 +636,10 @@ COMP_GROUP_POPUP = (724, 29)        # shared_bank:popup — overlay anchor
 # replace 12/15 in the modal slots and open_bank re-runs
 # _refresh_side_ops on the way back.  Deliverable 10 must not assume
 # it owns these.
-VARP_GROUP_COUNT = 261      # %if1 — occupied count in the header
-VARP_GROUP_ACCESS = 262     # %if2 — 0 view / 1 deposit / 2 full
-VARP_GROUP_SLOTS = 263      # %if3 — unlocked slots; cell count AND text
-VARP_GROUP_SHOW_BACK = 264  # %if4 — 1 shows "Back to bank" on 724:9
+VARP_GROUP_COUNT = refs.varps.if1      # %if1 — occupied count in the header
+VARP_GROUP_ACCESS = refs.varps.if2     # %if2 — 0 view / 1 deposit / 2 full
+VARP_GROUP_SLOTS = refs.varps.if3      # %if3 — unlocked slots; cell count AND text
+VARP_GROUP_SHOW_BACK = refs.varps.if4  # %if4 — 1 shows "Back to bank" on 724:9
 
 # [proc,shared_bank_drawcap]'s branches: <1 renders "View only",
 # <2 "Deposit only", else the count.  The wiki's "only one player can
@@ -639,7 +658,7 @@ GROUP_STORAGE_SLOTS = 200
 # and Close" and swap its op to opsound (i.e. hand the close to the
 # server).  Held at 0 so the close keeps the standard
 # closebutton_click path; see the module note on write-through.
-VARBIT_GROUP_HASEDITED = 4602
+VARBIT_GROUP_HASEDITED = refs.varbits.gim_shared_bank_hasedited
 
 # [proc,shared_bank_drawitem].  Ops 1-8 are byte-identical to
 # bankmain's, so _WITHDRAW_FIXED and _leftclick_qty are reused.  Ops 9
@@ -701,12 +720,12 @@ _MASK_TAB_OTHER = _ops(1, 6, 7) | IfEvent.Depth1 | IfEvent.DragTarget
 # symbols/varbit.sym.  Both are CLIENT varbits: the client reads them
 # to decide which ops to show ([proc,bankside_drawitem]), so the
 # server must read the same values to interpret the click.
-VARBIT_QUANTITY_TYPE = 6590        # left-click quantity mode
-VARBIT_REQUESTED_QUANTITY = 3960   # last X entered
+VARBIT_QUANTITY_TYPE = refs.varbits.bank_quantity_type        # left-click quantity mode
+VARBIT_REQUESTED_QUANTITY = refs.varbits.bank_requestedquantity   # last X entered
 # basevar `bankcert`, single bit.  Also in bankmain_init's
 # if_setonvartransmit list, so echoing it rebuilds the grid — harmless
 # and matches what a real toggle does.
-VARBIT_WITHDRAW_NOTES = 3958       # withdraw as bank notes
+VARBIT_WITHDRAW_NOTES = refs.varbits.bank_withdrawnotes       # withdraw as bank notes
 
 # ── settings toggles ──────────────────────────────────────────────
 # 12:130 .. 12:139.  [clientscript,script1428] wires all ten at
@@ -727,32 +746,34 @@ VARBIT_WITHDRAW_NOTES = 3958       # withdraw as bank notes
 # rsmod BankSettingsScript.kt:47-51 has only the first five; the
 # other five post-date it and come from the rev-239 CS2.
 COMP_SETTING_TOGGLES = {
-    130: 5102,    # incinerator_toggle        bank_showincinerator
-    131: 10336,   # banktut_toggle            bank_hidebanktut
-    132: 10079,   # sideops_toggle            bank_hidesideops
-    133: 16125,   # bankops_toggle            bank_bankops_toggle_on
-    134: 8352,    # depositinv_toggle         bank_hidedepositinv
-    135: 5364,    # depositworn_toggle        bank_hidedepositworn
-    136: 19721,   # depositcontainers_toggle  bank_hidedepositcontainers
-    137: 19723,   # popup_tab_forgetpos       bank_setting_forget_popup
-    138: 11437,   # depositpotion_toggle      bank_depositpotion
-    139: 17871,   # chuggingbarrel_toggle     bank_chugging_fill_open
+    refs.components.bankmain_incinerator_toggle.child: refs.varbits.bank_showincinerator,
+    refs.components.bankmain_banktut_toggle.child: refs.varbits.bank_hidebanktut,
+    refs.components.bankmain_sideops_toggle.child: refs.varbits.bank_hidesideops,
+    refs.components.bankmain_bankops_toggle.child: refs.varbits.bank_bankops_toggle_on,
+    refs.components.bankmain_depositinv_toggle.child: refs.varbits.bank_hidedepositinv,
+    refs.components.bankmain_depositworn_toggle.child: refs.varbits.bank_hidedepositworn,
+    refs.components.bankmain_depositcontainers_toggle.child: refs.varbits.bank_hidedepositcontainers,
+    refs.components.bankmain_popup_tab_forgetpos.child: refs.varbits.bank_setting_forget_popup,
+    refs.components.bankmain_depositpotion_toggle.child: refs.varbits.bank_depositpotion,
+    refs.components.bankmain_chuggingbarrel_toggle.child: refs.varbits.bank_chugging_fill_open,
 }
 
 # The only toggle that does more than mirror.  rsmod's
 # toggleInvItemOptions (BankSettingsScript.kt:79-82) flips the var
 # then re-runs setBanksideExtraOps.
-COMP_SIDEOPS_TOGGLE = 132
+COMP_SIDEOPS_TOGGLE = refs.components.bankmain_sideops_toggle.child
 
 # The deposit box's own "Deposit worn items" toggle — 192:42, writing
 # depositbox_hidedepositworn (bank_extratab bit 24), separate from
 # bankmain's 12:135 / bank_hidedepositworn.  Same client-owned shape,
 # so it reuses _on_setting_toggle.
-COMP_BOX_SETTING_TOGGLES = {42: 20095}
+COMP_BOX_SETTING_TOGGLES = {
+    refs.components.bank_depositbox_depositworn_toggle.child: refs.varbits.depositbox_hidedepositworn,
+}
 
 # Gates withdraw op 9 (Configure-Charges), which is not implemented.
 # Mirrored so the read is ready when it is.
-VARBIT_BANKOPS_ON = 16125
+VARBIT_BANKOPS_ON = refs.varbits.bank_bankops_toggle_on
 
 # [proc,script2579] — the label the client puts on the default op:
 #   0 -> "1"   1 -> "5"   2 -> "10"
@@ -800,14 +821,14 @@ def _last_x_qty(session):
 # if_setonop("bankmain_quantity_op(..., N)", $componentN) calls, read
 # against bankmain_init's onload argument order.
 COMP_QUANTITY = {
-    29: 0,     # quantity1
-    31: 1,     # quantity5
-    33: 2,     # quantity10
-    35: 3,     # quantityx
-    37: 4,     # quantityall
+    refs.components.bankmain_quantity1.child: 0,     # quantity1
+    refs.components.bankmain_quantity5.child: 1,     # quantity5
+    refs.components.bankmain_quantity10.child: 2,     # quantity10
+    refs.components.bankmain_quantityx.child: 3,     # quantityx
+    refs.components.bankmain_quantityall.child: 4,     # quantityall
 }
 QUANTITY_MODE_X = 3
-COMP_QUANTITY_X = 35
+COMP_QUANTITY_X = refs.components.bankmain_quantityx.child
 
 _DIALOG_TITLE = "Enter amount:"
 
@@ -1084,19 +1105,19 @@ def _placeholder_for(server, obj_id):
 # The looting bag is NOT in that switch — it falls to the default
 # branch and takes its op from if3, because obj 11941 has iop1=Open
 # and no param_148, so oc_iop($obj, 1) resolves to "Open".
-VARP_IF1_SPECIAL = 261      # rune pouch / coal bag — lands with 10B/10C
-VARP_IF2_WEAR = 262         # per-slot: oc_iop(obj, param_148)
-VARP_IF3_CONSUMABLE = 263   # per-slot: oc_iop(obj, 1) — eat/drink,
+VARP_IF1_SPECIAL = refs.varps.if1      # rune pouch / coal bag — lands with 10B/10C
+VARP_IF2_WEAR = refs.varps.if2         # per-slot: oc_iop(obj, param_148)
+VARP_IF3_CONSUMABLE = refs.varps.if3   # per-slot: oc_iop(obj, 1) — eat/drink,
                             # and "Open" on a container like 11941
-VARP_IF4_FILL = 264         # per-slot: "Fill" — no rsmod equivalent
+VARP_IF4_FILL = refs.varps.if4         # per-slot: "Fill" — no rsmod equivalent
 
 # ── looting bag (15:5-11) ─────────────────────────────────────────
 # symbols/component.sym.  Only 15:11 needs a grant; 15:6 and 15:8
 # carry events=2 in bankside.if3.
-COMP_LOOTINGBAG_CONTAINER = 5    # type=layer, hide=yes
-COMP_LOOTINGBAG_BANKALL = 6      # events=2, op1="Deposit loot"
-COMP_LOOTINGBAG_DISMISS = 8      # events=2, op1="Dismiss"
-COMP_LOOTINGBAG_ITEMS = (15, 11) # bare layer — no static events
+COMP_LOOTINGBAG_CONTAINER = refs.components.bankside_lootingbag_container.child    # type=layer, hide=yes
+COMP_LOOTINGBAG_BANKALL = refs.components.bankside_lootingbag_bankall.child      # events=2, op1="Deposit loot"
+COMP_LOOTINGBAG_DISMISS = refs.components.bankside_lootingbag_dismiss.child      # events=2, op1="Dismiss"
+COMP_LOOTINGBAG_ITEMS = refs.components.bankside_lootingbag_items # bare layer — no static events
 
 # symbols/varbit.sym; basevar bankcert, bits 1-3.
 #
@@ -1107,7 +1128,7 @@ COMP_LOOTINGBAG_ITEMS = (15, 11) # bare layer — no static events
 # and note toggle re-runs the view switch against whatever the server
 # holds.  Mirroring is what stops the first tab click after opening the
 # bag from collapsing the panel.  Same clobber as bank_extratab.
-VARBIT_VIEW_CONTAINER = 9727
+VARBIT_VIEW_CONTAINER = refs.varbits.bank_viewcontainer
 
 # [proc,bankside_switchview]'s branches.
 VIEW_ITEMS = 0
@@ -1119,7 +1140,7 @@ VIEW_PREPOT_DEVICE = 5          # 10C
 # symbols/varp.sym, type `obj`.  Only read by switchview's prepot and
 # league branches, but it is in the vartransmit list, so it is left at
 # the obj that opened the view for fidelity.
-VARP_VIEW_CONTAINER_OBJ = 4385
+VARP_VIEW_CONTAINER_OBJ = refs.varps.bank_viewcontainer_obj
 
 # symbols/obj.sym.  iop1=Open, iop2=Check, iop3=Deposit.
 OBJ_LOOTING_BAG = 11941
@@ -2253,7 +2274,7 @@ _WITHDRAW_FIXED = {2: 1, 3: 5, 4: 10}
 OP_PLACEHOLDER_BANK = 10
 
 # symbols/varbit.sym; basevar prayer26 (1053), bit 29 — single-bit.
-VARBIT_LEAVE_PLACEHOLDERS = 3755
+VARBIT_LEAVE_PLACEHOLDERS = refs.varbits.bank_leaveplaceholders
 
 # Rev-239 [proc,bankmain_drawitem] puts Examine at 11, one further out
 # than rsmod's Op10, because rev 239 inserted Configure-Charges at 9,
@@ -2694,7 +2715,7 @@ def open_bank(session, server):
 #   if (%meslayermode = $int | %meslayermode <= 0 | $int <= 0)
 # — so asking for 11 closes the item search and leaves a count dialog
 # (mode 7) alone.  A pending Deposit-X cannot be eaten by this.
-CS2_MESLAYER_CLOSE = 101
+CS2_MESLAYER_CLOSE = refs.client_scripts.meslayer_close
 MESLAYER_MODE_OBJSEARCH = 11
 
 

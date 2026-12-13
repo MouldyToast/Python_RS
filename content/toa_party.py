@@ -45,6 +45,7 @@ osrs-dumps), NOT the handoff's assumptions.  Corrections that matter:
 
 import logging
 
+from api.config import refs
 from api.config.refs import components, interfaces
 
 logger = logging.getLogger("rsprox.toa_party")
@@ -53,7 +54,7 @@ logger = logging.getLogger("rsprox.toa_party")
 IF_PARTYLIST    = interfaces.toa_partylist       # 772
 IF_PARTYDETAILS = interfaces.toa_partydetails    # 774
 IF_LOBBY_HUD    = interfaces.toa_lobby           # 773
-IF_RAID_HUD     = 481               # in-raid HUD — not declared in
+IF_RAID_HUD     = refs.interfaces.toa_hud               # in-raid HUD — not declared in
                                     # refs yet (no component of it is
                                     # referenced, only the interface)
 
@@ -89,12 +90,12 @@ DETAILS_INVOC_BASE      = 52
 DETAILS_MAX_SUB         = DETAILS_INVOC_BASE + 46 - 1   # = 97
 
 # ── CS2 ids ────────────────────────────────────────────────────────
-CS2_HUD_STATUSNAMES     = 6585      # 8 strings
-CS2_PARTYLIST_ADDLINE   = 6601      # (int line, string data14)
-CS2_DETAILS_ADDMEMBER   = 6722      # (int viewer_role, string data10)
-CS2_DETAILS_ADDAPPLICANT = 6727     # (string data10) — after 8 member rows
-CS2_DETAILS_FINALIZE    = 6729      # (role, completions, extra, level, tab, 0,0,0)
-CS2_SPEEDRUN_TIMER      = 6580      # (elapsed game ticks, frozen 0/1);
+CS2_HUD_STATUSNAMES     = refs.client_scripts.toa_hud_statusnames      # 8 strings
+CS2_PARTYLIST_ADDLINE   = refs.client_scripts.toa_partylist_addline      # (int line, string data14)
+CS2_DETAILS_ADDMEMBER   = refs.client_scripts.toa_partydetails_addmember      # (int viewer_role, string data10)
+CS2_DETAILS_ADDAPPLICANT = refs.client_scripts.toa_partydetails_addapplicant     # (string data10) — after 8 member rows
+CS2_DETAILS_FINALIZE    = refs.client_scripts.toa_partydetails_finalise      # (role, completions, extra, level, tab, 0,0,0)
+CS2_SPEEDRUN_TIMER      = refs.client_scripts.toa_speedrun_time_update      # (elapsed game ticks, frozen 0/1);
                                     # -1 = dash.  Client self-installs
                                     # the running ontimer.
 
@@ -103,21 +104,21 @@ LOBBY_NAMES_COMP = components.toa_lobby_names   # 773:5 — server-written
 
 # Presets: 5 slots × 3 bitfield varps, per player (persist via the
 # normal varp save).  Selected slot = varbit 14541 (3592 bits 27-30).
-PRESET_VARP_BASE    = 3680          # slot n → varps base+3n .. base+3n+2
+PRESET_VARP_BASE    = refs.varps.toa_invocations_preset_1a          # slot n → varps base+3n .. base+3n+2
 PRESET_SLOTS        = 5
-VB_PRESET_SELECTED  = 14541
+VB_PRESET_SELECTED  = refs.varbits.toa_preset_selected
 PRESET_CLICK_COMP   = components.toa_partydetails_presets_button_click
                                     # 774:98 — IF_BUTTONX,
                                     # op1=Select op2=Clear, sub=slot
 EV_OP1_OP2 = (1 << 32) | (1 << 33)  # IfEvent.Op1 | IfEvent.Op2
 
 # ── varps / varbits (verified vs dump.varbit) ──────────────────────
-VARP_MYCONTROLLER = 3603            # -1 = no party, else party id
-VB_PARTYSTATUS = 14345              # 0=No Party 1=Party 2=Step Inside Now!
-VB_P0          = 14346              # .. 14353 = p7 (HP orb states)
-VB_PARTYSLOT   = 14354              # 1-based own slot
-VB_PRIMARY0    = 14362              # .. 14369 (leader flag per slot)
-VB_RAID_LEVEL  = 14380
+VARP_MYCONTROLLER = refs.varps.toa_mycontroller            # -1 = no party, else party id
+VB_PARTYSTATUS = refs.varbits.toa_client_partystatus              # 0=No Party 1=Party 2=Step Inside Now!
+VB_P0          = refs.varbits.toa_client_p0              # .. 14353 = p7 (HP orb states)
+VB_PARTYSLOT   = refs.varbits.toa_client_partyslot              # 1-based own slot
+VB_PRIMARY0    = refs.varbits.toa_client_primary0              # .. 14369 (leader flag per slot)
+VB_RAID_LEVEL  = refs.varbits.toa_client_raid_level
 
 EV_PAUSEBUTTON = 1 << 0             # IfEvent.PauseButton (dialogs.py)
 

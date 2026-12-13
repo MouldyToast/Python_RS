@@ -63,6 +63,8 @@ AnvilSmithingScript/GodSwordScript); furnace seq 899 human_furnace
 (OpenRune gamevals synth.rscm `furnace=2725`, matching Zenyte).
 """
 
+from api.config import refs
+
 __all__ = [
     "ANVILS", "FURNACES", "BAR_ORDER", "SMITH_XP", "GRID",
     "SMELTABLE", "GOLD_XP_WITH_GAUNTLETS", "HAMMERS",
@@ -76,11 +78,11 @@ __all__ = [
 ]
 
 # ── interface / var wiring ─────────────────────────────────────
-SMITHING_IFACE = 312            # interface.sym: smithing
-QUANTITY_VARP = 2224            # varp.sym: makexcrafting — shared with
+SMITHING_IFACE = refs.interfaces.smithing            # interface.sym: smithing
+QUANTITY_VARP = refs.varps.makexcrafting            # varp.sym: makexcrafting — shared with
                                 # the generic skillmain interface; the
                                 # client reads/writes it whole
-VARBIT_SMITHING_BAR_TYPE = 3216  # varbit.sym — varp 210 `smithbars`
+VARBIT_SMITHING_BAR_TYPE = refs.varbits.smithing_bar_type  # varbit.sym — varp 210 `smithbars`
                                  # bits 0..2. Varp 210 hosts ~10 OTHER
                                  # varbits in rev-239: NEVER send the
                                  # raw varp (the 2024 reference did —

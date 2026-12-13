@@ -13,6 +13,8 @@ Install: content/skills/sailing/sailing_charting_defs.py
 
 from typing import Dict, List, Optional, Tuple
 
+from api.config import refs
+
 # ═══════════════════════════════════════════════════════════════════
 # TASK TYPES
 # ═══════════════════════════════════════════════════════════════════
@@ -79,8 +81,8 @@ NPC_MERMAID_5    = 15159   # mermaid guide variant 5
 # VARBIT RANGE
 # ═══════════════════════════════════════════════════════════════════
 
-VB_CHART_MIN = 18574   # task 0
-VB_CHART_MAX = 18931   # task 357
+VB_CHART_MIN = refs.varbits.sailing_charting_generic_board_port_sarim_complete   # task 0
+VB_CHART_MAX = refs.varbits.sailing_charting_spyglass_charting_tutor_complete   # task 357
 # Completion: client.getVarbitValue(varbit) != 0
 
 

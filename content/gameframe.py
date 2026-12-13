@@ -14,6 +14,7 @@ overlay-table data stays in api/config/gameframe_loader.py.
 
 import logging
 
+from api.config import refs
 from api.config.refs import FRAME_TARGETS
 from api.player_output.interfaces import build_if_move_sub, build_if_open_top
 from api.player_output.ui_api import (
@@ -48,11 +49,11 @@ _BY_CHILD_161 = {c: n for n, c in FRAME_TARGETS[161].items()}
 #   tick N+1: CS2 2358 settings_interface_scaling(0) + CS2 5937
 #           buff_bar_layout_redraw (rsmod notes these arrive 1 cycle later).
 
-CS2_SETTINGS_CLIENT_MODE = 3998
+CS2_SETTINGS_CLIENT_MODE = refs.client_scripts.settings_client_mode
 CS2_INTERFACE_SCALING = 2358
-CS2_BUFF_BAR_REDRAW = 5937
-VARP_CHAT_FILTER_ASSIST = 1055
-VARP_SETTINGS_TRACKING = 2855
+CS2_BUFF_BAR_REDRAW = refs.client_scripts.buff_bar_layout_redraw
+VARP_CHAT_FILTER_ASSIST = refs.varps.chat_filter_assist
+VARP_SETTINGS_TRACKING = refs.varps.settings_tracking
 GAMEFRAME_BY_MODE = {
     0: 548,   # toplevel            — Fixed
     1: 161,   # toplevel_osrs_stretch — Resizable, Classic layout

@@ -50,6 +50,7 @@ enum_1809 (skillmulti verb table, rev-239 config/dump.enum):
 from dataclasses import dataclass
 from typing import Optional, Tuple
 
+from api.config import refs
 from content.skills.magic.magic_defs import BookFx, SpellTeleport
 
 __all__ = [
@@ -471,12 +472,12 @@ TELEOTHER_ANIM = 1818
 TELEOTHER_GFX = 343
 TELEOTHER_DELAY = 3              # Zenyte 2000 ms
 TELEOTHER_RANGE = 10
-TELEOTHER_IFACE = 326
+TELEOTHER_IFACE = refs.interfaces.teleport_other
 TELEOTHER_NAME_COMPONENT = "teleport_other:casters_name"       # 326:89
 TELEOTHER_PLACE_COMPONENT = "teleport_other:teleport_location"  # 326:91
 TELEOTHER_ACCEPT_COMPONENT = "teleport_other:teleport_accept"   # 326:97
 TELEOTHER_DECLINE_COMPONENT = "teleport_other:teleport_decline"  # 326:99
-ACCEPT_AID_VARBIT = 4180         # option_acceptaid
+ACCEPT_AID_VARBIT = refs.varbits.option_acceptaid         # option_acceptaid
 TELEOTHER_NO_AID_MSG = "The other player isn't accepting aid."
 TELEOTHER_BUSY_MSG = "The other player is busy."
 

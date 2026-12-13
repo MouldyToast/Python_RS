@@ -40,6 +40,8 @@ WHY THE COUNTS ARE SPLIT ACROSS UNRELATED VARPS
     setting. leprechaun_storage owns every access to these 24 varbits.
 """
 
+from api.config import refs
+
 # ── NPCs (npc.sym) ── op1 Talk-to, op3 Exchange (opens 125+126),
 #    op4 Deposit-all. myarm_leprechaun additionally has op5 Trade.
 NPC_TOOL_LEPRECHAUN           = 0      # farming_tools_leprechaun
@@ -53,17 +55,17 @@ OP_EXCHANGE    = 3   # opens the storage interface
 OP_DEPOSIT_ALL = 4   # one-click deposit-all
 
 # ── interfaces (component.sym) ──
-IFACE_MAIN = 125     # farming_tools       (main modal)
-IFACE_SIDE = 126     # farming_tools_side  (side panel)
+IFACE_MAIN = refs.interfaces.farming_tools     # farming_tools       (main modal)
+IFACE_SIDE = refs.interfaces.farming_tools_side     # farming_tools_side  (side panel)
 
 # 125 non-slot children
-CMP_MAIN_ITEMS     = (125, 2)
-CMP_QUANTITY_1     = (125, 4)    # op1 "Default quantity: 1"
-CMP_QUANTITY_5     = (125, 5)    # op1 "Default quantity: 5"
-CMP_QUANTITY_X     = (125, 6)    # op1 "Default quantity: X"
-CMP_QUANTITY_ALL   = (125, 7)    # op1 "Default quantity: All"
-CMP_DEPOSIT_ALL    = (125, 20)   # op1 "Deposit inventory" — BAKED into the .if3
-CMP_DEPOSITINV     = (125, 21)
+CMP_MAIN_ITEMS     = refs.components.farming_tools_items
+CMP_QUANTITY_1     = refs.components.farming_tools_quantity_1    # op1 "Default quantity: 1"
+CMP_QUANTITY_5     = refs.components.farming_tools_quantity_5    # op1 "Default quantity: 5"
+CMP_QUANTITY_X     = refs.components.farming_tools_quantity_x    # op1 "Default quantity: X"
+CMP_QUANTITY_ALL   = refs.components.farming_tools_quantity_all    # op1 "Default quantity: All"
+CMP_DEPOSIT_ALL    = refs.components.farming_tools_deposit_all   # op1 "Deposit inventory" — BAKED into the .if3
+CMP_DEPOSITINV     = refs.components.farming_tools_depositinv
 
 # quantity-selector child -> value written to selectedquantity (varbit 7792).
 # (script1648 also supports a "10"/value-4 button, but this interface passes
@@ -76,13 +78,13 @@ QUANTITY_BUTTON = {
 }
 
 # ── the 7 parent varps (REFERENCE ONLY — never set_varp these) ──
-VARP_FARMING_TOOLS    = 615
-VARP_FARMING_TOOLS2   = 2084
-VARP_ALTERNATE_SPELLS = 439    # ALSO spellbook (4070) + autocast_defmode (2668)
-VARP_LOTR_REGION      = 967    # ALSO bank_fillermode (6281)
-VARP_MY2ARM_PERM_1    = 1785
-VARP_OSB5             = 1704
-VARP_CANOEING_MENU    = 675
+VARP_FARMING_TOOLS    = refs.varps.farming_tools
+VARP_FARMING_TOOLS2   = refs.varps.farming_tools2
+VARP_ALTERNATE_SPELLS = refs.varps.alternate_spells    # ALSO spellbook (4070) + autocast_defmode (2668)
+VARP_LOTR_REGION      = refs.varps.lotr_region    # ALSO bank_fillermode (6281)
+VARP_MY2ARM_PERM_1    = refs.varps.my2arm_perm_1
+VARP_OSB5             = refs.varps.osb5
+VARP_CANOEING_MENU    = refs.varps.canoeing_menu
 
 # ── the 12 storage slots, in interface order ──
 # side_child == main_child - 7 (verified). display_obj drives the "/N" cap
@@ -137,7 +139,7 @@ DISPLAY_OBJ = {kind: obj for (kind, _mc, _sc, obj, _cap) in SLOTS}
 # specific can (remembers its charge). getstored returns (0, null) when 0,
 # else (1, enum_136[value]). watering_can_K carries K doses; its enum key
 # is K + 1 (so key 1 == empty can, key 9 == full 8-dose can). zeah = 10.
-VARBIT_WATERINGCAN = 1439
+VARBIT_WATERINGCAN = refs.varbits.farming_tools_wateringcan
 WATERING_CAN_LADDER = {   # enum_136 key -> obj id
     1: 5331,    # watering_can_0  (0 doses)
     2: 5333,    # watering_can_1
@@ -159,7 +161,7 @@ WATERING_CAN_KEY = {obj: key for key, obj in WATERING_CAN_LADDER.items()}
 # normal ones are already stored (or vice-versa) must be REFUSED, not
 # summed — the leprechaun will not mix the two. (Enforcement lives in the
 # store handler, step 7; these are the raw fields it reads/writes.)
-VARBIT_FAIRYSECATEURS = 1848
+VARBIT_FAIRYSECATEURS = refs.varbits.farming_tools_fairysecateurs
 OBJ_SECATEURS         = 5329   # secateurs
 OBJ_FAIRY_SECATEURS   = 7409   # fairy_enchanted_secateurs
 
@@ -168,8 +170,8 @@ OBJ_FAIRY_SECATEURS   = 7409   # fairy_enchanted_secateurs
 # compost CHARGE, not an item count. type == 0 -> nothing stored; type == 1
 # -> empty bucket; type > 1 -> filled bucket. getstored returns a count of
 # 0 or 1 only.
-VARBIT_BOTTOMLESS_TYPE = 7915
-VARBIT_BOTTOMLESS_QTY  = 7916
+VARBIT_BOTTOMLESS_TYPE = refs.varbits.farming_tools_bottomless_bucket_type
+VARBIT_BOTTOMLESS_QTY  = refs.varbits.farming_tools_bottomless_bucket_quantity
 OBJ_BOTTOMLESS_EMPTY   = 22994  # bottomless_compost_bucket
 OBJ_BOTTOMLESS_FILLED  = 22997  # bottomless_compost_bucket_filled
 
@@ -177,5 +179,5 @@ OBJ_BOTTOMLESS_FILLED  = 22997  # bottomless_compost_bucket_filled
 # 0=1, 1=5, 2=All, 3=X. Drives the op-reordering in getstored / main_update.
 # On a spare-bits varp nothing else in this tree writes, so persisting it
 # across logins is harmless and matches OSRS.
-VARBIT_SELECTEDQUANTITY = 7792
+VARBIT_SELECTEDQUANTITY = refs.varbits.farming_tools_selectedquantity
 QUANTITY_VALUES = {0: 1, 1: 5, 2: "All", 3: "X"}

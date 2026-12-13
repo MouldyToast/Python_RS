@@ -100,16 +100,16 @@ ANIM_BUILD_WALL   = 3684    # human_poh_build_wall  (loc shape 5)
 ANIM_WATERING     = 2293    # farming_watering
 SOUND_ENTER_HOUSE = 984     # synth_984
 
-VARBIT_BUILDING_MODE  = 2176   # poh_building_mode
-VARBIT_DOORS_OPTION   = 6269   # poh_doors_option (render doors open)
-VARBIT_TELE_INSIDE    = 4744   # poh_tele_toggle (0 = inside, 1 = portal)
-VARBIT_HOUSE_STYLE    = 2188   # poh_house_style
-VARBIT_HOUSE_LOCATION = 2187   # poh_house_location
+VARBIT_BUILDING_MODE  = refs.varbits.poh_building_mode   # poh_building_mode
+VARBIT_DOORS_OPTION   = refs.varbits.poh_doors_option   # poh_doors_option (render doors open)
+VARBIT_TELE_INSIDE    = refs.varbits.poh_tele_toggle   # poh_tele_toggle (0 = inside, 1 = portal)
+VARBIT_HOUSE_STYLE    = refs.varbits.poh_house_style   # poh_house_style
+VARBIT_HOUSE_LOCATION = refs.varbits.poh_house_location   # poh_house_location
 
-IF_LOADING       = 71    # poh_loading (overlay while the map builds)
-IF_ADD_ROOM      = 212   # poh_add_room
-IF_HOUSE_OPTIONS = 370   # poh_options
-IF_BUILD_MENU    = 458   # poh_furniture_creation
+IF_LOADING       = refs.interfaces.poh_loading    # poh_loading (overlay while the map builds)
+IF_ADD_ROOM      = refs.interfaces.poh_add_room   # poh_add_room
+IF_HOUSE_OPTIONS = refs.interfaces.poh_options   # poh_options
+IF_BUILD_MENU    = refs.interfaces.poh_furniture_creation   # poh_furniture_creation
 COMPONENT_ROOM_COUNT = (370, 23)   # poh_options:roomcount text child
 
 CS_BUILD_MENU_ENTRY  = 1404  # poh_furniture_creation_entry
@@ -266,6 +266,7 @@ DUNGEON_ONLY_ROOMS = ("DUNGEON_CORRIDOR", "DUNGEON_JUNCTION",
 #   upg     True = member of a sequential-upgrade group (cache
 #          upgrade_source_relative) — tiers build on the previous
 #          tier; construction.py enforces in the build-menu sitting
+from api.config import refs
 from content.skills.construction.rooms import ALL_FURNITURE, ALL_SPACES
 
 FURNITURE = {

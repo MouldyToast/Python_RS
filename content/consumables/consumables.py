@@ -67,6 +67,7 @@ import logging
 import math
 import random
 
+from api.config import refs
 from engine.events.event_bus import PluginScript
 from api.script.script_dsl import on_op_held
 from api.player_output.ui_api import mes
@@ -100,9 +101,9 @@ EAT_ANIM = 829                  # ConsumableAnimation.EAT_ANIM (drink too)
 EAT_SOUND = 2393                # Edible.SOUND_EFFECT
 DRINK_SOUND = 2401              # Drinkable.sound
 
-VARBIT_ANTIFIRE = 3981          # dragonfire_protection VARBIT_ANTIFIRE_POTION
-VARBIT_SUPER_ANTIFIRE = 6101    # ..VARBIT_SUPER_ANTIFIRE_POTION
-VARBIT_STAMINA = 25             # stamina orb indicator (Zenyte sendBit(25,1))
+VARBIT_ANTIFIRE = refs.varbits.antifire_potion          # dragonfire_protection VARBIT_ANTIFIRE_POTION
+VARBIT_SUPER_ANTIFIRE = refs.varbits.super_antifire_potion    # ..VARBIT_SUPER_ANTIFIRE_POTION
+VARBIT_STAMINA = refs.varbits.stamina_active             # stamina orb indicator (Zenyte sendBit(25,1))
 
 HOLY_WRENCH = 6714              # +2% prayer restoration when carried
 RING_OF_THE_GODS_I = 13202

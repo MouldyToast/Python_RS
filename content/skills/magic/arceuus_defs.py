@@ -29,6 +29,7 @@ M6 fx verified against rev-239 osrs-dumps seq.sym / spotanim.sym /
 synth.sym / varbit.sym. All varbit names confirmed in symbols.
 """
 
+from api.config import refs
 from content.skills.magic.magic_defs import BookFx, SpellTeleport
 
 __all__ = ["FX", "HOME", "STUBS", "TELEPORTS"]
@@ -88,7 +89,7 @@ ARCEUUS_M6_SYMS = (
 DEMONIC_OFFERING_ANIM = 8975     # human_cast_offering
 DEMONIC_OFFERING_GFX = 1871      # demonic_offering_cast_spotanim
 DEMONIC_OFFERING_SOUND = 5051
-OFFERING_COOLDOWN_VARBIT = 12423 # arceuus_offering_cooldown
+OFFERING_COOLDOWN_VARBIT = refs.varbits.arceuus_offering_cooldown # arceuus_offering_cooldown
 OFFERING_COOLDOWN_TICKS = 10     # 5 seconds (Zenyte schedule(9))
 
 # ── Sinister Offering ─────────────────────────────────────────────
@@ -114,7 +115,7 @@ DEGRIME_PREPARE_TICKS = 4        # ticks before the actual cast
 VILE_VIGOUR_ANIM = 8978          # human_cast_vilevigour
 VILE_VIGOUR_GFX = 1876           # vile_vigour_cast_spotanim
 VILE_VIGOUR_SOUND = 5049
-VILE_VIGOUR_COOLDOWN_VARBIT = 12292  # arceuus_vile_vigour_cooldown
+VILE_VIGOUR_COOLDOWN_VARBIT = refs.varbits.arceuus_vile_vigour_cooldown  # arceuus_vile_vigour_cooldown
 VILE_VIGOUR_COOLDOWN_TICKS = 17  # Zenyte schedule(16)
 
 # ── Shadow Veil ───────────────────────────────────────────────────
@@ -123,8 +124,8 @@ VILE_VIGOUR_COOLDOWN_TICKS = 17  # Zenyte schedule(16)
 SHADOW_VEIL_ANIM = 8979          # human_spellcast_shadowveil
 SHADOW_VEIL_GFX = 1881           # shadow_veil_cast_spotanim
 SHADOW_VEIL_SOUND = 5032
-SHADOW_VEIL_COOLDOWN_VARBIT = 12291  # arceuus_shadow_veil_cooldown
-SHADOW_VEIL_ACTIVE_VARBIT = 12414    # arceuus_shadow_veil_active
+SHADOW_VEIL_COOLDOWN_VARBIT = refs.varbits.arceuus_shadow_veil_cooldown  # arceuus_shadow_veil_cooldown
+SHADOW_VEIL_ACTIVE_VARBIT = refs.varbits.arceuus_shadow_veil_active    # arceuus_shadow_veil_active
 SHADOW_VEIL_COOLDOWN_TICKS = 31
 
 # ── Dark Lure ─────────────────────────────────────────────────────
@@ -132,7 +133,7 @@ SHADOW_VEIL_COOLDOWN_TICKS = 31
 # self-cast — hooks into the demonbane/grasp attack system via
 # SpellEffect. Varbit 12289 (cooldown), 17-tick CD.
 # DEFERRED to M7 (SpellEffect system integration).
-DARK_LURE_COOLDOWN_VARBIT = 12289
+DARK_LURE_COOLDOWN_VARBIT = refs.varbits.arceuus_dark_lure_cooldown
 
 # ── Mark of Darkness ──────────────────────────────────────────────
 # Cast on NPC (OPNPCT). Sets a flag that boosts arceuus combat
@@ -146,7 +147,7 @@ DARK_LURE_COOLDOWN_VARBIT = 12289
 WARD_ANIM = 8970                 # human_cast_selfimbue
 WARD_GFX = 1851                  # ward_of_arceuus_cast_spotanim
 WARD_SOUND = 5044
-WARD_COOLDOWN_VARBIT = 12293     # arceuus_ward_cooldown
+WARD_COOLDOWN_VARBIT = refs.varbits.arceuus_ward_cooldown     # arceuus_ward_cooldown
 WARD_COOLDOWN_TICKS = 51
 
 # ── Lesser Corruption ─────────────────────────────────────────────
@@ -156,8 +157,8 @@ WARD_COOLDOWN_TICKS = 51
 LESSER_CORR_ANIM = 8977          # human_spellcast_demonbane
 LESSER_CORR_GFX = 1877           # lesser_corruption_cast_spotanim
 LESSER_CORR_SOUND = 5037
-CORRUPTION_COOLDOWN_VARBIT = 12288  # arceuus_corruption_cooldown
-CORRUPTION_TYPE_VARBIT = 12136      # arceuus_corruption
+CORRUPTION_COOLDOWN_VARBIT = refs.varbits.arceuus_corruption_cooldown  # arceuus_corruption_cooldown
+CORRUPTION_TYPE_VARBIT = refs.varbits.arceuus_corruption      # arceuus_corruption
 CORRUPTION_COOLDOWN_TICKS = 51
 
 # ── Greater Corruption ────────────────────────────────────────────
@@ -172,8 +173,8 @@ GREATER_CORR_SOUND = 5045
 DEATH_CHARGE_ANIM = 8970         # human_cast_selfimbue
 DEATH_CHARGE_GFX = 1854          # death_charge_cast_spotanim
 DEATH_CHARGE_SOUND = 5034
-DEATH_CHARGE_COOLDOWN_VARBIT = 12138  # arceuus_death_charge_cooldown
-DEATH_CHARGE_ACTIVE_VARBIT = 12411    # arceuus_death_charge_active
+DEATH_CHARGE_COOLDOWN_VARBIT = refs.varbits.arceuus_death_charge_cooldown  # arceuus_death_charge_cooldown
+DEATH_CHARGE_ACTIVE_VARBIT = refs.varbits.arceuus_death_charge_active    # arceuus_death_charge_active
 DEATH_CHARGE_COOLDOWN_TICKS = 101
 
 # ── Resurrect Crops ───────────────────────────────────────────────

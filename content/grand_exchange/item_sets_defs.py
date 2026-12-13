@@ -30,9 +30,11 @@ CS2 CONTRACT
       5. Handle button clicks (pack/unpack/contents/examine)
 """
 
+from api.config import refs
+
 # ── interfaces (interface.sym) ────────────────────────────────────
-IFACE_ITEM_SETS      = 451   # itemsets        (main modal)
-IFACE_ITEM_SETS_SIDE = 430   # itemsets_side   (side panel)
+IFACE_ITEM_SETS      = refs.interfaces.itemsets   # itemsets        (main modal)
+IFACE_ITEM_SETS_SIDE = refs.interfaces.itemsets_side   # itemsets_side   (side panel)
 
 # ── components (component.sym) ────────────────────────────────────
 #    451:0  universe
@@ -43,8 +45,8 @@ IFACE_ITEM_SETS_SIDE = 430   # itemsets_side   (side panel)
 #    451:7  filter_button  — "Show craftable/all sets", events=2 baked
 #    451:8  com_8          — info text, onload: itemsets_info_init
 #    430:0  items          — inventory grid, onload: itemsets_side_init
-CMP_ITEMLIST    = (451, 2)
-CMP_SIDE_ITEMS  = (430, 0)
+CMP_ITEMLIST    = refs.components.itemsets_itemlist
+CMP_SIDE_ITEMS  = refs.components.itemsets_side_items
 
 # ── enum_1033 size (for IF_SETEVENTS range) ───────────────────────
 ENUM_1033_SIZE = 131   # indices 0–130

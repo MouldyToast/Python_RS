@@ -27,6 +27,7 @@ from __future__ import annotations
 import logging
 import math
 
+from api.config import refs
 from api.player_output.ui_api import (
     run_client_script, _send_now, _open_sub, SUB_OVERLAY, mes,
 )
@@ -59,43 +60,43 @@ SEQ_TELESCOPE         = 13301   # human_sailing_charting_telescope01
 SEQ_CHARTING_WRITE    = 13302   # human_sailing_charting_writing01
 
 # Fade overlay
-IF_FADE_OVERLAY       = 174
-COMP_FADE_MSG         = (174, 4)
-COMP_OVERLAY_ATMO     = (161, 1)    # toplevel_osrs_stretch:overlay_atmosphere
-CS2_FADE_OVERLAY      = 948
+IF_FADE_OVERLAY       = refs.interfaces.fade_overlay
+COMP_FADE_MSG         = refs.components.fade_overlay_message
+COMP_OVERLAY_ATMO     = refs.components.toplevel_osrs_stretch_overlay_atmosphere    # toplevel_osrs_stretch:overlay_atmosphere
+CS2_FADE_OVERLAY      = refs.client_scripts.fade_overlay
 
 # Spyglass telescope border overlay
-IF_SPYGLASS_BORDER    = 936
-COMP_SPYGLASS_FADE    = (936, 4)
-CS2_FADE_COMPONENT    = 7059
+IF_SPYGLASS_BORDER    = refs.interfaces.sailing_spyglass
+COMP_SPYGLASS_FADE    = refs.components.sailing_spyglass_fade
+CS2_FADE_COMPONENT    = refs.client_scripts.fade_component
 
 # Cutscene varbits
-VB_FOV_CLAMP          = 4606
-VB_CUTSCENE_STATUS    = 542
-VB_MINIMAP_STATE      = 6719
-VB_GRAVESTONE_HIDE    = 12139
-VB_DRAW_DIST_OVERRIDE = 18141
-VB_ROOFTOP_OVERRIDE   = 17775
+VB_FOV_CLAMP          = refs.varbits.fov_clamp
+VB_CUTSCENE_STATUS    = refs.varbits.cutscene_status
+VB_MINIMAP_STATE      = refs.varbits.minimap_state
+VB_GRAVESTONE_HIDE    = refs.varbits.gravestone_tli_hide
+VB_DRAW_DIST_OVERRIDE = refs.varbits.draw_distance_max_override
+VB_ROOFTOP_OVERRIDE   = refs.varbits.option_hide_rooftops_override
 # Cutscene varps (varp IDs, set via set_varp directly)
-VP_AREASOUNDS_OVERRIDE     = 5588
-VP_OPT_AREASOUNDS_OVERRIDE = 5589
+VP_AREASOUNDS_OVERRIDE     = refs.varps.areasounds_override
+VP_OPT_AREASOUNDS_OVERRIDE = refs.varps.option_areasounds_override
 
 # Busy flag
-VB_BUSY               = 12393
+VB_BUSY               = refs.varbits.busy
 
 # Sounds
 SYNTH_CHARTING        = 11166
 
 # CS2 scripts
-CS2_HIDE_POPUP        = 8709
-CS2_SETTINGS_DRAW_DIST = 6021
-CS2_HIGHLIGHTING_OFF   = 5485
-CS2_HIGHLIGHTING_ON    = 5487
-CS2_CC_DELETEALL       = 2249
+CS2_HIDE_POPUP        = refs.client_scripts.sailing_log_hide_popup
+CS2_SETTINGS_DRAW_DIST = refs.client_scripts.settings_set_draw_distance
+CS2_HIGHLIGHTING_OFF   = refs.client_scripts.highlighting_off
+CS2_HIGHLIGHTING_ON    = refs.client_scripts.highlighting_on
+CS2_CC_DELETEALL       = refs.client_scripts.cc_deleteall
 
 # HP bar HUD
-COMP_HPBAR_HP         = (303, 5)    # hpbar_hud:hp
-COMP_HPBAR_CONTAINER  = (303, 1)    # hpbar_hud:container
+COMP_HPBAR_HP         = refs.components.hpbar_hud_hp    # hpbar_hud:hp
+COMP_HPBAR_CONTAINER  = refs.components.hpbar_hud_container    # hpbar_hud:container
 
 # Stat
 STAT_SAILING          = 23
@@ -128,8 +129,8 @@ STONE_SIDE0 = 59
 STONE_SIDE6 = 65
 
 # XP drops + orbs children
-COMP_XP_DROPS = (161, 9)
-COMP_ORBS     = (161, 33)
+COMP_XP_DROPS = refs.components.toplevel_osrs_stretch_xp_drops
+COMP_ORBS     = refs.components.toplevel_osrs_stretch_orbs
 
 
 def _flush(session):
@@ -296,7 +297,7 @@ def _close_cutscene_tabs(session):
     _if_close(session, COMP_XP_DROPS[1])
 
     # CS2s
-    run_client_script(session, 3932)
+    run_client_script(session, refs.client_scripts.music_now_playing_text)
     run_client_script(session, CS2_HIGHLIGHTING_OFF)
     run_client_script(session, CS2_SETTINGS_DRAW_DIST)
 
@@ -347,7 +348,7 @@ def _reopen_all_tabs(session):
         # Trigger a tab-events refresh through the normal login path
         # by calling the same if_set_events for inventory that login does.
         from api.player_output.ui_api import if_set_events
-        if_set_events(session, (149, 0), 0, 27,
+        if_set_events(session, refs.components.inventory_items, 0, 27,
                       IfEvent.Op1 | IfEvent.Op2 | IfEvent.Op3 |
                       IfEvent.Op4 | IfEvent.Op5 | IfEvent.Op10 |
                       IfEvent.DragTarget | IfEvent.Depth2 |

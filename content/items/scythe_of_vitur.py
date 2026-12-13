@@ -2,6 +2,7 @@
 
 import random
 
+from api.config import refs
 from api.areas.multiway import in_multiway, npc_in_multiway
 from api.combat.attack_registry import MeleeWeapon
 from api.combat.combat_commons import ANIM_PRIO_ATTACK, ANIM_PRIO_DEFEND, HitType, PendingHit
@@ -32,7 +33,7 @@ RUNES_PER_VIAL = 200
 BLOOD_RUNE = 565
 VIAL_OF_BLOOD, NOTED_VIAL_OF_BLOOD = 22446, 22447
 WELL_LOCS = (33085, 32654, 32985)
-WELL_VARBIT = 6455  # tob_lobby_well_contents, in sets of 100 on a persistent varp
+WELL_VARBIT = refs.varbits.tob_lobby_well_contents  # tob_lobby_well_contents, in sets of 100 on a persistent varp
 WELL_MAX_SETS = 10_000
 
 _DIRECTIONS = ((0, 1), (1, 1), (1, 0), (1, -1), (0, -1), (-1, -1), (-1, 0), (-1, 1))
@@ -97,7 +98,7 @@ class ScytheOfVitur(MeleeWeapon):
         equipment, npc_combat = combat.equipment, combat.npc_combat
         state = session.combat
         weapon = session.worn[WEARPOS_RIGHTHAND]
-        mode = session.varps.get_varp(43)
+        mode = session.varps.get_varp(refs.varps.com_mode)
         attack_type, style = equipment.stance_type_style(weapon[0], mode)
         sequence = equipment.weapon_attack_animation(weapon[0], mode, attack_type, against_npc=True)
         _play_player_anim(session, state, sequence, ANIM_PRIO_ATTACK)

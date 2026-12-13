@@ -29,6 +29,7 @@ __all__ = ["SkillcapePlugin"]
 
 import logging
 
+from api.config import refs
 from api.player_output.dialogs import choice_dialog
 from api.player_output.output import (_flush_varps, _play_player_anim,
                                       _send, _send_player_spotanim)
@@ -85,8 +86,8 @@ TELE_GFX_HEIGHT = 92       # spotanim height (OpenRune constant)
 
 # Stamina / spellbook varbits — defined locally to avoid cross-plugin
 # imports.  Values from rev-239 osrs-dumps varbit.sym.
-VARBIT_STAMINA   = 25      # stamina orb indicator
-VARBIT_SPELLBOOK = 4070    # spellbook (0=std, 1=ancient, 2=lunar, 3=arceuus)
+VARBIT_STAMINA   = refs.varbits.stamina_active      # stamina orb indicator
+VARBIT_SPELLBOOK = refs.varbits.spellbook    # spellbook (0=std, 1=ancient, 2=lunar, 3=arceuus)
 STAMINA_DURATION = 200     # ticks (same as stamina potion)
 
 # ────────────────────────────────────────────────────────────────

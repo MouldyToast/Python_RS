@@ -39,6 +39,7 @@ __all__ = ["GnomeCocktailPlugin"]
 import logging
 from dataclasses import dataclass
 
+from api.config import refs
 from api.player_output.output import _flush_varps
 from api.player_output.ui_api import (_open_sub, SUB_MODAL,
                                       if_set_events, mes,
@@ -68,9 +69,9 @@ POUR_MSG = "You pour the cocktail into the glass."
 INGREDS_MSG = "You add the finishing ingredients to the cocktail."
 
 # ── skillmulti wire (cooking.py's block) ───────────────────────────
-SKILLMULTI_IFACE = 270
-_ITEM_CHILD_BASE = 15
-CS2_SKILLMULTI_SETUP = 2046
+SKILLMULTI_IFACE = refs.interfaces.skillmulti
+_ITEM_CHILD_BASE = refs.components.skillmulti_a.child
+CS2_SKILLMULTI_SETUP = refs.client_scripts.skillmulti_setup
 MODE_MAKE = 22
 MENU_CAP = 18
 

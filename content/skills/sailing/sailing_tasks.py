@@ -30,6 +30,7 @@ logger = logging.getLogger("rsprox.sailing.tasks")
 
 # ── Data imports ──────────────────────────────────────────────────
 
+from api.config import refs
 from content.skills.sailing.sailing_task_registry import (
     TASK_REGISTRY,
     DBROW_TO_TASK_ID,
@@ -84,9 +85,9 @@ MSG_TASK_CANCELLED = ("You have cancelled the <col=0090bc>{name}</col> "
 EV_PAUSEBUTTON          = 1 << 0
 CHAT_MODAL              = (162, 568)
 
-COMP_COMBAT_TITLE       = (593, 3)
-COMP_COMBAT_CATEGORY    = (593, 5)
-CS2_PVP_ICONS           = 5224
+COMP_COMBAT_TITLE       = refs.components.combat_interface_title
+COMP_COMBAT_CATEGORY    = refs.components.combat_interface_category
+CS2_PVP_ICONS           = refs.client_scripts.pvp_icons_comlevelrange
 
 INV_CARGOHOLD = 963
 OBJ_COINS     = 995
@@ -96,15 +97,15 @@ LOC_LEDGER_WITHDRAW = 60320   # dock_loading_bay_ledger_table_withdraw
 LOC_LEDGER_DEPOSIT  = 60321   # dock_loading_bay_ledger_table_deposit
 
 # Chat left (NPC dialog) components
-IF_CHAT_LEFT            = 231
-COMP_CHAT_LEFT_HEAD     = (231, 2)
-COMP_CHAT_LEFT_NAME     = (231, 4)
-COMP_CHAT_LEFT_TEXT     = (231, 6)
-COMP_CHAT_LEFT_CONTINUE = (231, 5)
+IF_CHAT_LEFT            = refs.interfaces.chat_left
+COMP_CHAT_LEFT_HEAD     = refs.components.chat_left_head
+COMP_CHAT_LEFT_NAME     = refs.components.chat_left_name
+COMP_CHAT_LEFT_TEXT     = refs.components.chat_left_text
+COMP_CHAT_LEFT_CONTINUE = refs.components.chat_left_continue
 CHATHEAD_ANIM_HAPPY     = 567         # chathap1 (happy) — capture-confirmed
-VB_CHATMODAL_UNCLAMP    = 10670       # varbit.sym: chatmodal_unclamp
-CS2_CHATBOX_RESETBACKGROUND = 2379    # toplevel_chatbox_resetbackground
-CS2_IF_SETTEXTALIGN     = 600         # if_settextalign(xalign, yalign, flags, com)
+VB_CHATMODAL_UNCLAMP    = refs.varbits.chatmodal_unclamp       # varbit.sym: chatmodal_unclamp
+CS2_CHATBOX_RESETBACKGROUND = refs.client_scripts.toplevel_chatbox_resetbackground    # toplevel_chatbox_resetbackground
+CS2_IF_SETTEXTALIGN     = refs.client_scripts.if_settextalign         # if_settextalign(xalign, yalign, flags, com)
 
 # Task master NPCs per dock dbrow (capture-confirmed subset,
 # expand as more docks are captured).
@@ -430,7 +431,7 @@ def _show_cancel_confirm(session, task_id, task, slot_idx):
     from api.player_output.dialogs import choice_dialog
 
     # Close the task board before opening the chatmenu
-    run_client_script(session, 2379)  # toplevel_chatbox_resetbackground
+    run_client_script(session, refs.client_scripts.toplevel_chatbox_resetbackground)  # toplevel_chatbox_resetbackground
     _close_sub(session, 161, 16, "task_board")
 
     task_name = task[7]

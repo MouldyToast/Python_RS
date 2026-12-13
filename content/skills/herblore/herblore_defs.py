@@ -44,6 +44,8 @@ TICK TIMINGS (from OpenRune weakQueue calls):
 
 from dataclasses import dataclass
 
+from api.config import refs
+
 __all__ = [
     "ANIM_MIX", "ANIM_GRIND", "ANIM_CUT",
     "SOUND_CUT",
@@ -187,9 +189,9 @@ GRIND_BY_ITEM = {r.item: r for r in GRINDING_RECIPES}
 # Exact same wire as cooking.py / cooking_combo.py / smithing.py.
 # Verified against rev-239 osrs-dumps: symbols/component.sym
 # 270:15..32 = skillmulti:a..r, cs2 2046/2048/2052.
-SKILLMULTI_IFACE     = 270
-ITEM_CHILD_BASE      = 15    # 270:15 skillmulti:a … 270:32 :r
-CS2_SKILLMULTI_SETUP = 2046
+SKILLMULTI_IFACE     = refs.interfaces.skillmulti
+ITEM_CHILD_BASE      = refs.components.skillmulti_a.child    # 270:15 skillmulti:a … 270:32 :r
+CS2_SKILLMULTI_SETUP = refs.client_scripts.skillmulti_setup
 MODE_MAKE            = 22    # enum_1809 val=22 "Make"
 MENU_CAP             = 18    # item slots a..r
 

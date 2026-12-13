@@ -71,6 +71,7 @@ __all__ = ["MagicPlugin"]
 import dataclasses
 import logging
 
+from api.config import refs
 from api.combat.combat_commons import (
     MagicSpell, MagicSpellType, Spellbook, cancel,
 )
@@ -116,13 +117,13 @@ _BOOKS = (standard_defs, ancient_defs, lunar_defs, arceuus_defs)
 
 # Chatbox make menu — interface 270 `skillmulti` wire constants
 # (fletching.py's block verbatim, rev-239 symbols/component.sym).
-SKILLMULTI_IFACE = 270
-_ITEM_CHILD_BASE = 15            # 270:15 skillmulti:a … 270:32 :r
-CS2_SKILLMULTI_SETUP = 2046
+SKILLMULTI_IFACE = refs.interfaces.skillmulti
+_ITEM_CHILD_BASE = refs.components.skillmulti_a.child            # 270:15 skillmulti:a … 270:32 :r
+CS2_SKILLMULTI_SETUP = refs.client_scripts.skillmulti_setup
 MENU_CAP = 18
 
 # Spellbook side-tab switch after item-targeted casts (alchemy.py).
-CS2_TOPLEVEL_SIDEBUTTON_SWITCH = 915
+CS2_TOPLEVEL_SIDEBUTTON_SWITCH = refs.client_scripts.toplevel_sidebutton_switch
 SPELLBOOK_SIDE_TAB = 6
 
 _INV_ITEMS_COMPONENT = "inventory:items"

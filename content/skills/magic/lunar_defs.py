@@ -41,6 +41,7 @@ synth.sym. Zenyte names (left) → dump names (right):
   282  = lunar_enchant_dragonstone      724 = quest_lunar_spellbook_fertile_soil_spot_anim
 """
 
+from api.config import refs
 from content.skills.magic.magic_defs import BookFx, SpellTeleport
 
 __all__ = [
@@ -299,7 +300,7 @@ MAGIC_IMBUE_ANIM = 722          # human_castbonestobananas
 MAGIC_IMBUE_GFX = 141           # bonestobananas_casting
 MAGIC_IMBUE_GFX_HEIGHT = 92
 MAGIC_IMBUE_SOUND = 2888        # synth_2888
-MAGIC_IMBUE_VARBIT = 5438       # magic_imbue_active
+MAGIC_IMBUE_VARBIT = refs.varbits.magic_imbue_active       # magic_imbue_active
 MAGIC_IMBUE_TICKS = 20          # Zenyte: schedule(20, MAGIC_IMBUE)
 
 # ── Fertile Soil ──────────────────────────────────────────────────
@@ -406,7 +407,7 @@ VENG_ANIM = 8316            # vengeance_spell_anim_nostalling
 VENG_GFX = 725              # quest_lunar_spellbook_vengeance_spot_anim
 VENG_GFX_HEIGHT = 92
 VENG_SOUND = 2907
-VENG_COOLDOWN_VARBIT = 2451 # vengeance_timelimit
+VENG_COOLDOWN_VARBIT = refs.varbits.vengeance_timelimit # vengeance_timelimit
 VENG_COOLDOWN_TICKS = 50    # 30 seconds
 
 # ── Vengeance Other ───────────────────────────────────────────────
@@ -494,5 +495,5 @@ STAT_SPY_TARGET_SOUND = 3620
 SPELLBOOK_SWAP_ANIM = 6299  # dream_player_spellbook_swap
 SPELLBOOK_SWAP_GFX = 1062   # dream_spellbook_spotanim
 SPELLBOOK_SWAP_GFX_HEIGHT = 10
-SPELLBOOK_SWAP_VARBIT = 4070
+SPELLBOOK_SWAP_VARBIT = refs.varbits.spellbook
 SPELLBOOK_SWAP_DURATION = 200 # ticks (2 minutes)

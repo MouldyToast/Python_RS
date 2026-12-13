@@ -20,6 +20,7 @@ Install: content/skills/sailing/sailing_trim.py
 
 import logging
 
+from api.config import refs
 from engine.game.player_queue import queue_action
 from api.player_output.ui_api import mes, run_client_script
 from api.player_output.output import _synth_sound
@@ -101,8 +102,8 @@ def _fire_gust(session):
     # 4. CS2 stat boost HUD timers
     #    Real game sends these ~5 ticks BEFORE the gust, with value 25.
     #    Sending at gust time with the correct value for now.
-    run_client_script(session, 4517, 0, 100, 25)
-    run_client_script(session, 4518, 100, 100)
+    run_client_script(session, refs.client_scripts.stat_boosts_hud_update_restore_up_timer, 0, 100, 25)
+    run_client_script(session, refs.client_scripts.stat_boosts_hud_update_restore_down_timer, 100, 100)
 
     logger.info(f"[{session.username}] TRIM: gust fired, Trim op enabled")
 

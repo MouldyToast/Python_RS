@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 import random
 
+from api.config import refs
 from api.combat.combat_commons import ANIM_PRIO_ATTACK, ANIM_PRIO_DEFEND, HitType, PendingHit
 from api.combat.combat_formulas.combat_formulas import (
     hit_chance, npc_defence_roll, player_ranged_attack_roll, player_ranged_max_hit,
@@ -39,10 +40,10 @@ class CrossbowSpecial:
         # ordinary combat roll also retains its equipped bonuses when
         # decrementAmmo clears the quiver in the special's start().
         bonuses = worn_bonuses(equipment, session)
-        style = equipment.ranged_fight_style(weapon_id, session.varps.get_varp(43))
+        style = equipment.ranged_fight_style(weapon_id, session.varps.get_varp(refs.varps.com_mode))
         state.action_delay = tick + max(1, equipment.weapon_fx(weapon_id).speed - (style.name == "rapid"))
 
-        session.varps.set_varp(300, energy_after)
+        session.varps.set_varp(refs.varps.sa_energy, energy_after)
         _play_player_anim(session, state, self.sequence, ANIM_PRIO_ATTACK)
         if self.sound_radius is None:
             _synth_sound(session, self.sound)

@@ -18,6 +18,7 @@ Install path: content/skills/construction/rooms/portal_nexus.py
 """
 import logging
 
+from api.config import refs
 from engine.game.teleport import standard_teleport, TeleportType
 
 logger = logging.getLogger("rsprox.portal_nexus")
@@ -54,8 +55,8 @@ SPACES_PORTAL_NEXUS = {
 # ─────────────────────────────────────────────────────────────────────
 # Both varbits live in varp 1798 (poh_nexus_amulets), auto-persisted.
 
-_VB_XERIC   = 6617   # poh_nexus_xeric,   bits 0–3 of varp 1798
-_VB_DIGSITE = 6651   # poh_nexus_digsite,  bits 4–7 of varp 1798
+_VB_XERIC   = refs.varbits.poh_nexus_xeric   # poh_nexus_xeric,   bits 0–3 of varp 1798
+_VB_DIGSITE = refs.varbits.poh_nexus_digsite   # poh_nexus_digsite,  bits 4–7 of varp 1798
 
 _XERIC_BASE   = 33419   # poh_amulet_xeric   (base, no op1)
 _DIGSITE_BASE = 33420   # poh_amulet_digsite  (base, no op1)
@@ -88,61 +89,139 @@ _NEXUS_LOCS = frozenset(_NEXUS_TIER)
 # Max slots per tier (from CS2 telenexus_slotted_init / script2665).
 _TIER_MAX_SLOTS = {1: 4, 2: 8, 3: 41}
 
-_IF_CONFIG = 19         # telenexus — configuration
-_IF_TELEPORT = 17       # telenexus_teleport — destination picker
+_IF_CONFIG = refs.interfaces.telenexus         # telenexus — configuration
+_IF_TELEPORT = refs.interfaces.telenexus_teleport       # telenexus_teleport — destination picker
 
-_COMP_DONE_BUTTON = 15  # telenexus:telenexus_donebutton
-_COMP_CONFIRM = 35      # telenexus:telenexus_confirm
+_COMP_DONE_BUTTON = refs.components.telenexus_telenexus_donebutton.child  # telenexus:telenexus_donebutton
+_COMP_CONFIRM = refs.components.telenexus_telenexus_confirm.child      # telenexus:telenexus_confirm
 
 # Varbits.
-_VB_LEFT_CLICK      = 6653
-_VB_LEFT_CLICK_TEMP = 6669
-_VB_NEXUS_ID        = 6670
-_VB_SCRY_MODE       = 6671
+_VB_LEFT_CLICK      = refs.varbits.poh_nexus_left_click
+_VB_LEFT_CLICK_TEMP = refs.varbits.poh_nexus_left_click_temp
+_VB_NEXUS_ID        = refs.varbits.poh_nexus_id
+_VB_SCRY_MODE       = refs.varbits.poh_nexus_tele_scry_mode
 
 _VB_SLOT = {
-     1: 6654,   2: 6655,   3: 6656,   4: 6657,   5: 6658,
-     6: 6659,   7: 6660,   8: 6661,   9: 6662,  10: 6663,
-    11: 6664,  12: 6665,  13: 6666,  14: 6667,  15: 6668,
-    16: 6554,  17: 6555,  18: 6556,
-    19: 10080, 20: 10081, 21: 10082, 22: 10083, 23: 10084, 24: 10085,
-    25: 10086, 26: 10087, 27: 10088, 28: 10089, 29: 10090, 30: 10091,
-    31: 10019, 32: 10020, 33: 10021, 34: 10022, 35: 10023,
-    36: 20111, 37: 20112, 38: 20113, 39: 20114, 40: 20115,
-    41: 20116, 42: 20117, 43: 20118, 44: 20119, 45: 20120,
+    1: refs.varbits.poh_nexus_tele_1,
+    2: refs.varbits.poh_nexus_tele_2,
+    3: refs.varbits.poh_nexus_tele_3,
+    4: refs.varbits.poh_nexus_tele_4,
+    5: refs.varbits.poh_nexus_tele_5,
+    6: refs.varbits.poh_nexus_tele_6,
+    7: refs.varbits.poh_nexus_tele_7,
+    8: refs.varbits.poh_nexus_tele_8,
+    9: refs.varbits.poh_nexus_tele_9,
+    10: refs.varbits.poh_nexus_tele_10,
+    11: refs.varbits.poh_nexus_tele_11,
+    12: refs.varbits.poh_nexus_tele_12,
+    13: refs.varbits.poh_nexus_tele_13,
+    14: refs.varbits.poh_nexus_tele_14,
+    15: refs.varbits.poh_nexus_tele_15,
+    16: refs.varbits.poh_nexus_tele_16,
+    17: refs.varbits.poh_nexus_tele_17,
+    18: refs.varbits.poh_nexus_tele_18,
+    19: refs.varbits.poh_nexus_tele_19,
+    20: refs.varbits.poh_nexus_tele_20,
+    21: refs.varbits.poh_nexus_tele_21,
+    22: refs.varbits.poh_nexus_tele_22,
+    23: refs.varbits.poh_nexus_tele_23,
+    24: refs.varbits.poh_nexus_tele_24,
+    25: refs.varbits.poh_nexus_tele_25,
+    26: refs.varbits.poh_nexus_tele_26,
+    27: refs.varbits.poh_nexus_tele_27,
+    28: refs.varbits.poh_nexus_tele_28,
+    29: refs.varbits.poh_nexus_tele_29,
+    30: refs.varbits.poh_nexus_tele_30,
+    31: refs.varbits.poh_nexus_tele_31,
+    32: refs.varbits.poh_nexus_tele_32,
+    33: refs.varbits.poh_nexus_tele_33,
+    34: refs.varbits.poh_nexus_tele_34,
+    35: refs.varbits.poh_nexus_tele_35,
+    36: refs.varbits.poh_nexus_tele_36,
+    37: refs.varbits.poh_nexus_tele_37,
+    38: refs.varbits.poh_nexus_tele_38,
+    39: refs.varbits.poh_nexus_tele_39,
+    40: refs.varbits.poh_nexus_tele_40,
+    41: refs.varbits.poh_nexus_tele_41,
+    42: refs.varbits.poh_nexus_tele_42,
+    43: refs.varbits.poh_nexus_tele_43,
+    44: refs.varbits.poh_nexus_tele_44,
+    45: refs.varbits.poh_nexus_tele_45,
 }
 _VB_SLOT_TEMP = {
-     1: 6672,   2: 6673,   3: 6674,   4: 6675,   5: 6676,
-     6: 6677,   7: 6678,   8: 6679,   9: 6680,  10: 6681,
-    11: 6682,  12: 6683,  13: 6684,  14: 6685,  15: 6686,
-    16: 6568,  17: 6569,  18: 6582,
-    19: 10092, 20: 10093, 21: 10094, 22: 10095, 23: 10096, 24: 10097,
-    25: 10098, 26: 10099, 27: 10100, 28: 10101, 29: 10102, 30: 10103,
-    31: 10024, 32: 10025, 33: 10026, 34: 10027, 35: 10028,
-    36: 20121, 37: 20122, 38: 20123, 39: 20124, 40: 20125,
-    41: 20126, 42: 20127, 43: 20128, 44: 20129, 45: 20130,
+    1: refs.varbits.poh_nexus_tele_1_temp,
+    2: refs.varbits.poh_nexus_tele_2_temp,
+    3: refs.varbits.poh_nexus_tele_3_temp,
+    4: refs.varbits.poh_nexus_tele_4_temp,
+    5: refs.varbits.poh_nexus_tele_5_temp,
+    6: refs.varbits.poh_nexus_tele_6_temp,
+    7: refs.varbits.poh_nexus_tele_7_temp,
+    8: refs.varbits.poh_nexus_tele_8_temp,
+    9: refs.varbits.poh_nexus_tele_9_temp,
+    10: refs.varbits.poh_nexus_tele_10_temp,
+    11: refs.varbits.poh_nexus_tele_11_temp,
+    12: refs.varbits.poh_nexus_tele_12_temp,
+    13: refs.varbits.poh_nexus_tele_13_temp,
+    14: refs.varbits.poh_nexus_tele_14_temp,
+    15: refs.varbits.poh_nexus_tele_15_temp,
+    16: refs.varbits.poh_nexus_tele_16_temp,
+    17: refs.varbits.poh_nexus_tele_17_temp,
+    18: refs.varbits.poh_nexus_tele_18_temp,
+    19: refs.varbits.poh_nexus_tele_19_temp,
+    20: refs.varbits.poh_nexus_tele_20_temp,
+    21: refs.varbits.poh_nexus_tele_21_temp,
+    22: refs.varbits.poh_nexus_tele_22_temp,
+    23: refs.varbits.poh_nexus_tele_23_temp,
+    24: refs.varbits.poh_nexus_tele_24_temp,
+    25: refs.varbits.poh_nexus_tele_25_temp,
+    26: refs.varbits.poh_nexus_tele_26_temp,
+    27: refs.varbits.poh_nexus_tele_27_temp,
+    28: refs.varbits.poh_nexus_tele_28_temp,
+    29: refs.varbits.poh_nexus_tele_29_temp,
+    30: refs.varbits.poh_nexus_tele_30_temp,
+    31: refs.varbits.poh_nexus_tele_31_temp,
+    32: refs.varbits.poh_nexus_tele_32_temp,
+    33: refs.varbits.poh_nexus_tele_33_temp,
+    34: refs.varbits.poh_nexus_tele_34_temp,
+    35: refs.varbits.poh_nexus_tele_35_temp,
+    36: refs.varbits.poh_nexus_tele_36_temp,
+    37: refs.varbits.poh_nexus_tele_37_temp,
+    38: refs.varbits.poh_nexus_tele_38_temp,
+    39: refs.varbits.poh_nexus_tele_39_temp,
+    40: refs.varbits.poh_nexus_tele_40_temp,
+    41: refs.varbits.poh_nexus_tele_41_temp,
+    42: refs.varbits.poh_nexus_tele_42_temp,
+    43: refs.varbits.poh_nexus_tele_43_temp,
+    44: refs.varbits.poh_nexus_tele_44_temp,
+    45: refs.varbits.poh_nexus_tele_45_temp,
 }
 _MAX_SLOT = 45
 
 # Permanent ↔ temp varp pairs (for bulk copy on open / save).
 _SLOT_VARP_PAIRS = (
-    (1800, 1803), (1801, 1804), (1802, 1805), (1809, 1810),
-    (2635, 2637), (2636, 2638), (4199, 4200), (5413, 5415),
-    (5414, 5416),
+    (refs.varps.poh_nexus_teleport1, refs.varps.poh_nexus_teleport1_temp),
+    (refs.varps.poh_nexus_teleport2, refs.varps.poh_nexus_teleport2_temp),
+    (refs.varps.poh_nexus_teleport3, refs.varps.poh_nexus_teleport3_temp),
+    (refs.varps.poh_nexus_teleport4, refs.varps.poh_nexus_teleport4_temp),
+    (refs.varps.poh_nexus_teleport5, refs.varps.poh_nexus_teleport5_temp),
+    (refs.varps.poh_nexus_teleport6, refs.varps.poh_nexus_teleport6_temp),
+    (refs.varps.poh_nexus_teleport7, refs.varps.poh_nexus_teleport7_temp),
+    (refs.varps.poh_nexus_teleport8, refs.varps.poh_nexus_teleport8_temp),
+    (refs.varps.poh_nexus_teleport9, refs.varps.poh_nexus_teleport9_temp),
 )
-_VARP_LEFT_CLICK = 1799
-_VARP_NEXUS_TEMP = 1806
+_VARP_LEFT_CLICK = refs.varps.poh_nexus_teleport
+_VARP_NEXUS_TEMP = refs.varps.poh_nexus_temp
 
 # Config interface components (from component.sym rev-239).
 # Used as IF_BUTTOND source / target anchors.
 _PACK = lambda iface, child: (iface << 16) | child
 
-_COMP_NON_SLOTTED_LIST = _PACK(19, 27)   # available destination rows
-_COMP_SLOTTED_LIST     = _PACK(19, 44)   # assigned destination rows
-_COMP_SCROLLING1       = _PACK(19, 25)   # available-side scroll area
-_COMP_SCROLLING2       = _PACK(19, 42)   # slotted-side scroll area
-_COMP_LIST2            = _PACK(19, 9)    # slotted-side layer
-_COMP_CLICK_LAYER      = _PACK(19, 14)   # left-click assignment area
+_COMP_NON_SLOTTED_LIST = _PACK(*refs.components.telenexus_non_slotted_list)   # available destination rows
+_COMP_SLOTTED_LIST     = _PACK(*refs.components.telenexus_slotted_list)   # assigned destination rows
+_COMP_SCROLLING1       = _PACK(*refs.components.telenexus_scrolling1)   # available-side scroll area
+_COMP_SCROLLING2       = _PACK(*refs.components.telenexus_scrolling2)   # slotted-side scroll area
+_COMP_LIST2            = _PACK(*refs.components.telenexus_list2)    # slotted-side layer
+_COMP_CLICK_LAYER      = _PACK(*refs.components.telenexus_click_layer)   # left-click assignment area
 
 # enum_1375 (from dump.enum): ordinal index → destination ID.
 # The client cc_creates available list items with subid = ordinal key.
@@ -411,8 +490,8 @@ def _op2_teleport_menu(session, info=None, **_):
     # every PauseButton-granted layer whose child is under the cursor).
     from api.player_output.interfaces import IfEvent
     _pb = IfEvent.PauseButton
-    if_set_events(session, (17, 13), 0, 44, _pb)   # rows1 — main dest backgrounds
-    if_set_events(session, (17, 17), 0, 44, _pb)   # rows2 — sub dest backgrounds
+    if_set_events(session, refs.components.telenexus_teleport_rows1, 0, 44, _pb)   # rows1 — main dest backgrounds
+    if_set_events(session, refs.components.telenexus_teleport_rows2, 0, 44, _pb)   # rows2 — sub dest backgrounds
 
 
 def _on_teleport_resume(session, component, sub):
@@ -488,16 +567,16 @@ def _op3_configuration(session, info=None, **_):
     _mask_avail = IfEvent.Op1 | IfEvent.DragTarget | IfEvent.Depth1
     _mask_slot  = IfEvent.Op1 | IfEvent.DragTarget | IfEvent.Depth1
     # non_slotted_list (19:27) — available destination rows, sub 0..41
-    if_set_events(session, (19, 27), 0, 41, _mask_avail)
+    if_set_events(session, refs.components.telenexus_non_slotted_list, 0, 41, _mask_avail)
     # slotted_list (19:44) — assigned destination rows, sub 0..45
     # Op1 needed so items are interactive drag sources for IF_BUTTOND.
-    if_set_events(session, (19, 44), 0, 45, _mask_slot)
+    if_set_events(session, refs.components.telenexus_slotted_list, 0, 45, _mask_slot)
     # click_layer (19:14) — left-click assignment drop zone.  Runtime
     # DragTarget grant needed: the static IF3 events=1048576 isn't
     # checked by the client for IF_BUTTOND (bank.py same pattern).
     # Depth1 propagates to children (radio_button, click_text, etc.)
     # so drops on any child also fire IF_BUTTOND.
-    if_set_events(session, (19, 14), 0, 0,
+    if_set_events(session, refs.components.telenexus_click_layer, 0, 0,
                   IfEvent.DragTarget | IfEvent.Depth1)
 
 

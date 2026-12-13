@@ -1,6 +1,7 @@
 """Browser welcome root, ported from TSPS WelcomeScreen.plugin.js."""
 from itertools import groupby
 
+from api.config import refs
 from api.player_output.interfaces import (
     IF_MODAL, IF_OVERLAY, IfEvent, build_if_open_sub, build_if_open_top,
     encode_gameframe_flags, unpack_combined,
@@ -8,10 +9,10 @@ from api.player_output.interfaces import (
 from api.player_output.ui_api import _send_now, _set_text, if_set_events, run_client_script
 from net.protocol_defs_r243 import ServerProt
 
-ROOT = 378
-ESCAPE = 3
-PLAY = 72
-BANNER = 76
+ROOT = refs.interfaces.welcome_screen
+ESCAPE = refs.components.welcome_screen_esckey.child
+PLAY = refs.components.welcome_screen_play.child
+BANNER = refs.components.welcome_screen_banner.child
 
 # Geographic PvP boundaries from the pinned TSPS world definition.
 WILDERNESS = (

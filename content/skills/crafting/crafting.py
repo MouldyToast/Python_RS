@@ -32,6 +32,7 @@ import random
 from dataclasses import dataclass
 from typing import Optional
 
+from api.config import refs
 from api.player_output.output import (_flush_varps, _play_player_anim,
                                       _send_player_spotanim)
 from api.player_output.ui_api import (count_dialog, if_set_events,
@@ -98,9 +99,9 @@ logger = logging.getLogger("rsprox.skills")
 #   22 = "Make" (general, default)
 #   12 = "Cut"  (gem cutting, if multi-product)
 # ════════════════════════════════════════════════════════════════
-SKILLMULTI_IFACE   = 270
-_ITEM_CHILD_BASE   = 15       # 270:15 skillmulti:a … 270:32 :r
-CS2_SKILLMULTI_SETUP = 2046
+SKILLMULTI_IFACE   = refs.interfaces.skillmulti
+_ITEM_CHILD_BASE   = refs.components.skillmulti_a.child       # 270:15 skillmulti:a … 270:32 :r
+CS2_SKILLMULTI_SETUP = refs.client_scripts.skillmulti_setup
 MODE_MAKE = 22                # enum_1809 "Make"
 MODE_CUT  = 12                # enum_1809 "Cut"
 MENU_CAP  = 18                # item slots a..r

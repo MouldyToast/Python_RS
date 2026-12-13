@@ -2,6 +2,7 @@
 
 from random import randint
 
+from api.config import refs
 from api.areas.multiway import in_multiway
 from api.combat.combat_commons import ANIM_PRIO_ATTACK, COMBAT_ACTIVECOMBAT_DELAY, PendingHit
 from api.combat.combat_formulas.combat_formulas import melee_attack_roll, npc_defence_roll
@@ -51,7 +52,7 @@ def activate(server, session):
     equipment = combat.equipment
     weapon = session.worn[WEARPOS_RIGHTHAND]
     weapon_id = weapon[0] if weapon else None
-    _, style = equipment.stance_type_style(weapon_id, session.varps.get_varp(43))
+    _, style = equipment.stance_type_style(weapon_id, session.varps.get_varp(refs.varps.com_mode))
     crush_bonus = worn_bonuses(equipment, session)[PARAM_ATTACK_CRUSH] + ACCURACY_PER_CHARGE * used
     attack = melee_attack_roll(session.stats[STAT_ATTACK][0], style, crush_bonus, melee_attack_prayer_pct(session))
     defs = combat.npc_combat.get(target.type_id)

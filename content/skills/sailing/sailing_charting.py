@@ -34,6 +34,7 @@ logger = logging.getLogger("rsprox.sailing.charting")
 
 # ── Data imports ──────────────────────────────────────────────────
 
+from api.config import refs
 from content.skills.sailing.sailing_charting_defs import (
     SEA_CHART_TASKS,
     CHART_TYPE_NAMES,
@@ -64,10 +65,10 @@ from content.skills.sailing.sailing_charting_sea_defs import (
 
 # Captain's log item + interface
 OBJ_SAILING_LOG     = 31986
-IF_SAILING_LOG      = 935
+IF_SAILING_LOG      = refs.interfaces.sailing_log
 
 # Tab buttons: 935:7 (sailing_menu_frame)
-COMP_MENU_FRAME     = (935, 7)
+COMP_MENU_FRAME     = refs.components.sailing_log_sailing_menu_frame
 # Tab indices from capture: sub=10 → charting, sub=12 → tasks
 TAB_SUB_CHARTING    = 10
 TAB_SUB_TASKS       = 12
@@ -75,34 +76,34 @@ TAB_EVENTS_START    = 10
 TAB_EVENTS_END      = 12
 
 # Task slot clicks: 935:16 (tasks_click)
-COMP_TASKS_CLICK    = (935, 16)
+COMP_TASKS_CLICK    = refs.components.sailing_log_tasks_click
 TASKS_EVENTS_START  = 0
 TASKS_EVENTS_END    = 12
 
 # Varbits written by the server on tab/slot clicks
-VB_LOG_TAB_OPENED   = 18572   # sailing_log_tab_opened: 0=charting, 1=tasks
-VB_TASK_OPENED_SLOT = 19135   # sailing_port_task_opened_slot
+VB_LOG_TAB_OPENED   = refs.varbits.sailing_log_tab_opened   # sailing_log_tab_opened: 0=charting, 1=tasks
+VB_TASK_OPENED_SLOT = refs.varbits.sailing_port_task_opened_slot   # sailing_port_task_opened_slot
 
 # CS2 run on open to hide the detail popup
-CS2_HIDE_POPUP      = 8709    # sailing_log_hide_popup
+CS2_HIDE_POPUP      = refs.client_scripts.sailing_log_hide_popup    # sailing_log_hide_popup
 
 # Stat
 STAT_SAILING        = 23
 
 # Charting hints toggle (settings varbit — set to 1 to show hint text)
-VB_SHOW_HINTS       = 18138   # sailing_show_charting_hints
+VB_SHOW_HINTS       = refs.varbits.sailing_show_charting_hints   # sailing_show_charting_hints
 
 # Sailing intro gate — client hides the log button if < 46
-VB_SAILING_INTRO    = 18314
+VB_SAILING_INTRO    = refs.varbits.sailing_intro
 
 # ── Charting completion FX (capture-confirmed) ────────────────────
 SEQ_CHARTING_WRITE  = 13302   # human_sailing_charting_writing01
 SYNTH_CHARTING      = 11166   # charting completion sound
 
 # Notification popup (IF 660 on toplevel 161:13)
-IF_NOTIFICATION     = 660     # notification_display
-COMP_NOTIFICATIONS  = (161, 13)  # toplevel_osrs_stretch:notifications
-CS2_NOTIFICATION    = 3343    # notification_display_init(title, msg, item_id)
+IF_NOTIFICATION     = refs.interfaces.notification_display     # notification_display
+COMP_NOTIFICATIONS  = refs.components.toplevel_osrs_stretch_notifications  # toplevel_osrs_stretch:notifications
+CS2_NOTIFICATION    = refs.client_scripts.notification_display_init    # notification_display_init(title, msg, item_id)
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -206,7 +207,7 @@ def _on_task_slot_click(session, op=1, sub=-1, **_):
 # CAPTAIN'S LOG — CLOSE
 # ═══════════════════════════════════════════════════════════════════
 
-COMP_CLOSE_BUTTON = (935, 8)
+COMP_CLOSE_BUTTON = refs.components.sailing_log_close_button
 FLOATER = (161, 18)
 
 def _on_close_click(session, op=1, sub=-1, **_):
@@ -562,7 +563,7 @@ def _on_chart_loc_click(session, dispatcher=None, info=None, **_):
         else:
             # Not navigating but aboard — still set busy
             from api.player_output.output import _flush_varps
-            session.varps.set_varbit(12393, 1)  # VB_BUSY
+            session.varps.set_varbit(refs.varbits.busy, 1)  # VB_BUSY
             _flush_varps(session)
 
         # Completion fires next tick when aboard
@@ -570,7 +571,7 @@ def _on_chart_loc_click(session, dispatcher=None, info=None, **_):
         _px, _pz = px, pz
         def _deferred_complete(s):
             _complete_chart_task(s, _tid, loc_x=_px, loc_z=_pz)
-            s.varps.set_varbit(12393, 0)  # VB_BUSY = 0
+            s.varps.set_varbit(refs.varbits.busy, 0)  # VB_BUSY = 0
             from api.player_output.output import _flush_varps
             _flush_varps(s)
         queue_action(session, 1, _deferred_complete)
@@ -621,14 +622,14 @@ def _on_chart_npc_click(session, dispatcher=None, info=None, **_):
             release_helm_for_charting(session)
         else:
             from api.player_output.output import _flush_varps
-            session.varps.set_varbit(12393, 1)
+            session.varps.set_varbit(refs.varbits.busy, 1)
             _flush_varps(session)
 
         _tid = task_id
         _px, _pz = px, pz
         def _deferred_complete(s):
             _complete_chart_task(s, _tid, loc_x=_px, loc_z=_pz)
-            s.varps.set_varbit(12393, 0)
+            s.varps.set_varbit(refs.varbits.busy, 0)
             from api.player_output.output import _flush_varps
             _flush_varps(s)
         queue_action(session, 1, _deferred_complete)

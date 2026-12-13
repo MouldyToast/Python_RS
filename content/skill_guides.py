@@ -21,6 +21,7 @@ matches rsmod's ifOpenOverlay(single-arg) → toplevel_target_floater.
 
 import logging
 
+from api.config import refs
 from engine.events.event_bus import PluginScript
 from api.script.script_dsl import on_if_button_id
 from api.config.refs import components, interfaces
@@ -28,7 +29,7 @@ from api.player_output.ui_api import if_open_overlay, if_close_sub, run_client_s
 
 logger = logging.getLogger("rsprox.tabs")
 
-CS2_SKILL_GUIDE_V2_INIT = 1902
+CS2_SKILL_GUIDE_V2_INIT = refs.client_scripts.skill_guide_v2_init
 GUIDE_IFACE = interfaces.skill_guide_v2
 
 # stats.if3 skill button -> skill-guide value (CS2 1902 arg 0).

@@ -24,6 +24,7 @@ __all__ = [
 import logging
 import random
 
+from api.config import refs
 from api.combat.combat_commons import (
     ANIM_PRIO_ATTACK, ANIM_PRIO_DEFEND, HitType, MSG_NO_AMMO,
     PendingHit,
@@ -70,8 +71,8 @@ from content.items.tonalztics_of_ralos import RALOS_IDS
 logger = logging.getLogger("rsprox.combat.spec")
 
 # ─── Varps ─────────────────────────────────────────────────────────────
-VARP_SA_ENERGY = 300   # varp sa_energy: 0-1000 (tenths of %)
-VARP_SA_ATTACK = 301   # varp sa_attack: 0 = disarmed, 1 = armed
+VARP_SA_ENERGY = refs.varps.sa_energy   # varp sa_energy: 0-1000 (tenths of %)
+VARP_SA_ATTACK = refs.varps.sa_attack   # varp sa_attack: 0 = disarmed, 1 = armed
 
 # ─── Attack type lookup (same as _swing in combat_pvn.py) ──────────────
 _ATYPE_PARAM = {
@@ -225,7 +226,7 @@ def try_spec_attack(server, equipment, npc_combat, session, st, npc,
     # activateMeleeSpecial. Delay applies even if the spec fails a
     # condition check after this point.
     fx = equipment.weapon_fx(weapon_id)
-    com_mode = session.varps.get_varp(43)  # varp com_mode
+    com_mode = session.varps.get_varp(refs.varps.com_mode)  # varp com_mode
     rapid = mode == "ranged" and equipment.ranged_fight_style(weapon_id, com_mode).name == "rapid"
     st.action_delay = tick + (max(1, fx.speed - 1) if rapid
                               else fx.speed)
@@ -275,7 +276,7 @@ def _generic_melee_spec(equipment, npc_combat, session, st, npc,
     damage = _generic_melee_core(equipment, npc_combat, session, st,
                                  npc, spec, weapon_id, tick)
     # XP — OpenRune giveCombatXp at swing time, capped to remaining HP
-    com_mode = session.varps.get_varp(43)
+    com_mode = session.varps.get_varp(refs.varps.com_mode)
     _, style = equipment.stance_type_style(weapon_id, com_mode)
     add_combat_xp(session, style, min(damage, npc.hp))
 
@@ -345,7 +346,7 @@ def _generic_melee_core(equipment, npc_combat, session, st, npc,
     (either _generic_melee_spec for Tier 1, or the custom handler
     for Tier 2).
     """
-    com_mode = session.varps.get_varp(43)  # varp com_mode
+    com_mode = session.varps.get_varp(refs.varps.com_mode)  # varp com_mode
     atype, style = equipment.stance_type_style(weapon_id, com_mode)
     defs = npc_combat.get(npc.type_id)
 
@@ -444,7 +445,7 @@ def _finish_melee_hit(equipment, session, st, npc, weapon_id, damage,
     """Grant XP and queue a single melee hit. Used by every custom
     handler so they don't each re-derive the style. `on_land` is the
     optional landing-time effect callback (see apply_pending_hits)."""
-    com_mode = session.varps.get_varp(43)
+    com_mode = session.varps.get_varp(refs.varps.com_mode)
     _, style = equipment.stance_type_style(weapon_id, com_mode)
     add_combat_xp(session, style, min(damage, npc.hp))
     st.pending_hits.append(PendingHit(
@@ -487,7 +488,7 @@ def _ranged_setup(equipment, session, weapon_id):
     None when the shot can't fire (no ammo / no projectile data —
     caller sends MSG_NO_AMMO and stops combat)."""
     fx = equipment.weapon_fx(weapon_id)
-    com_mode = session.varps.get_varp(43)
+    com_mode = session.varps.get_varp(refs.varps.com_mode)
     style = equipment.ranged_fight_style(weapon_id, com_mode)
     thrown = fx.category == "Thrown"
     ammo_slot = WEARPOS_RIGHTHAND if thrown else WEARPOS_QUIVER
@@ -552,7 +553,7 @@ def _generic_ranged_core(equipment, npc_combat, session, st, npc,
         player_spot = overrides.get("player_spotanim_id", player_spot)
         target_spot = overrides.get("target_spotanim_id", target_spot)
 
-    com_mode = session.varps.get_varp(43)
+    com_mode = session.varps.get_varp(refs.varps.com_mode)
     _play_player_anim(session, st,
                       seq if seq is not None else fx.anims[com_mode & 3],
                       ANIM_PRIO_ATTACK)
@@ -681,7 +682,7 @@ def _dds(server, equipment, npc_combat, session, st, npc,
 
 def _dragon_claws(server, equipment, npc_combat, session, st, npc,
                   spec, weapon_id, tick):
-    com_mode = session.varps.get_varp(43)
+    com_mode = session.varps.get_varp(refs.varps.com_mode)
     atype, style = equipment.stance_type_style(weapon_id, com_mode)
     defs = npc_combat.get(npc.type_id)
 

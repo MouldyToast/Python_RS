@@ -42,6 +42,8 @@ config/dump.enum):
 from dataclasses import dataclass
 from enum import Enum
 
+from api.config import refs
+
 
 # ────────────────────────────────────────────────────────────────────
 # 0. Constants
@@ -470,4 +472,4 @@ RANDOM_YIELD_PRODUCTS = frozenset((OGRE_SHAFT, WOLFBONE_TIPS))
 # varbit 3208 (slayer_ammo_unlocked): bit 7 of varp 1076
 # (slayer_rewards_unlocks).  0 = locked, 1 = unlocked.
 
-VARBIT_BROADER_FLETCHING = 3208
+VARBIT_BROADER_FLETCHING = refs.varbits.slayer_ammo_unlocked

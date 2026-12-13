@@ -34,6 +34,7 @@ ponytail: no BotManager, no behaviour tree, no PvP.
 import logging
 import random
 
+from api.config import refs
 from api.cheat.commands import CommandError, command, _msg
 from api.combat.combat_formulas.combat_formulas import combat_level
 from api.inv_plugin.combat_equipment_ops import _update_appearance
@@ -112,7 +113,7 @@ def _init_combat(server, bot, level):
     # valid attack style for every category; resolve_attack_type packs
     # four stances per category and 1 is not guaranteed to be the type
     # you want on a powered staff.
-    bot.varps.set_varp(43, 0)
+    bot.varps.set_varp(refs.varps.com_mode, 0)
 
 
 def equip_bot(server, bot, worn_slots):

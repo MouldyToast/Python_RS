@@ -25,6 +25,8 @@ Install: content/skills/sailing/sailing_encounter_defs.py
 
 from typing import Dict, FrozenSet, List, Tuple
 
+from api.config import refs
+
 # ═══════════════════════════════════════════════════════════════════
 # OCEAN ENCOUNTER NPCs
 #
@@ -206,7 +208,7 @@ ANIM_CRYSTAL_HARVEST           = 13177
 # stored in varbit 18410.
 # ═══════════════════════════════════════════════════════════════════
 
-VB_BARRACUDA_DIFFICULTY = 18410
+VB_BARRACUDA_DIFFICULTY = refs.varbits.sailing_bt_in_trial
 # Values:  0 = not in a trial
 #          1 = entering (treated as swordfish)
 #          2 = swordfish difficulty

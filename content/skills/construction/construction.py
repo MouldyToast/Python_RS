@@ -51,6 +51,7 @@ deferred cosmetics.
 """
 import logging
 
+from api.config import refs
 from engine.events.event_bus import PluginScript
 from engine.game.movement import telejump
 from api.stats.stats import STAT_CONSTRUCTION
@@ -729,7 +730,7 @@ class ConstructionPlugin(PluginScript):
         nexus = getattr(active, "nexus_tile", None)
         if nexus:
             nx, nz, nlevel, nloc, nshape, nangle = nexus
-            dest_id = session.varps.get_varbit(6653)  # _VB_LEFT_CLICK
+            dest_id = session.varps.get_varbit(refs.varbits.poh_nexus_left_click)  # _VB_LEFT_CLICK
             from content.skills.construction.rooms.portal_nexus import (
                 _send_nexus_loc_override,
             )

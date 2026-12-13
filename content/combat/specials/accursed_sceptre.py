@@ -1,5 +1,6 @@
 """Condemn from TSPS AccursedSceptre.SpecialAttack.js."""
 
+from api.config import refs
 from api.combat.combat_commons import ANIM_PRIO_ATTACK, AttackStyle, MagicAttackStyle, SYNTH_SPELLFAIL
 from api.combat.combat_scripts.combat_attack_resolver import get_attack_style
 from api.player_output.output import _play_player_anim, _send_npc_spotanim, _synth_sound
@@ -15,7 +16,7 @@ ITEM_IDS = {ACCURSED, ACCURSED_A}
 
 
 def is_armed(session, weapon_id):
-    return weapon_id in ITEM_IDS and bool(session.varps.get_varp(301))
+    return weapon_id in ITEM_IDS and bool(session.varps.get_varp(refs.varps.sa_attack))
 
 
 def style_of(session, equipment, weapon_id):
@@ -45,7 +46,7 @@ def attack(server, equipment, npc_combat, session, state, target, weapon, tick, 
         staff.manager.stop_combat(session)
         return False
 
-    session.varps.set_varp(300, energy)
+    session.varps.set_varp(refs.varps.sa_energy, energy)
     staff.use_charge(session, weapon, remaining)
     staff.manager.set_next_attack_delay(state, tick, staff.attack_speed)
     distance, end = staff.start_cast(session, target, play_sound=False)

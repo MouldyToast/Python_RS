@@ -44,6 +44,7 @@ import json
 import logging
 import os
 
+from api.config import refs
 from engine.events.event_bus import PluginScript
 from engine.game.inv import (Inv, INV_BANK, get_inv, inv_send, inv_add,
                               inv_remove, inv_count, inv_has, _get_inv)
@@ -1434,12 +1435,12 @@ def _on_history(session, **_):
     history = _history_data.get(username, [])
 
     # CS2 1644 — init (clears the list)
-    run_client_script(session, 1644)
+    run_client_script(session, refs.client_scripts.ge_history_init)
 
     # CS2 1645 — add each entry (newest first, matching Zenyte's
     # descendingIterator)
     for i, entry in enumerate(reversed(history)):
-        run_client_script(session, 1645,
+        run_client_script(session, refs.client_scripts.ge_history_addline,
                           i,
                           entry["obj_id"],
                           entry.get("type", 0),  # 0=bought, 1=sold
@@ -1447,7 +1448,7 @@ def _on_history(session, **_):
                           entry.get("price", 0))
 
     # CS2 1646 — finish (builds scrollbar)
-    run_client_script(session, 1646)
+    run_client_script(session, refs.client_scripts.ge_history_finish)
 
     # Grant events on the history list for re-offer clicks
     if history:

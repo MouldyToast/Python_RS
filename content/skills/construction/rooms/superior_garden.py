@@ -13,6 +13,8 @@ tier 1 and tier 3 — the correct loc IDs are 29238 (revitalisation) and
 All five have op1=Drink in dump.loc.
 """
 
+from api.config import refs
+
 FURNITURE_SUPERIOR_GARDEN = {
     "SPIRIT_TREE": dict(lvl=75, xp=700, locs=(29227,), item=20635, row=5970, mats=((5375, 1),), ticks=1, reqs=(('farming', 83),)),  # poh_superior_garden_teleport_tree
     "OBELISK": dict(lvl=80, xp=3000, locs=(31554,), item=21788, row=5973, mats=((21804, 4), (8786, 4)), ticks=2),  # poh_superior_garden_wilderness_obelisk
@@ -83,7 +85,7 @@ def _pool_drink(session, info=None, **_):
     from content.consumables.consumables import _set_run_energy
 
     # Tier 0+: restore special attack energy (varp 300, 1000 = 100%)
-    session.varps.set_varp(300, 1000)
+    session.varps.set_varp(refs.varps.sa_energy, 1000)
 
     # Tier 1+: restore run energy to 100%
     if tier >= 1:

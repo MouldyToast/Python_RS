@@ -29,6 +29,7 @@ auto handler was `toggle varp sa_attack(301)` — identical semantics to
 
 import logging
 
+from api.config import refs
 from engine.events.event_bus import PluginScript
 from api.script.script_dsl import on_if_button_id, on_player_login
 from api.config.refs import components, interfaces, varps, \
@@ -53,7 +54,7 @@ VARBIT_AUTOCAST_SET = refs_varbits.autocast_set          # 275, varp 108 bit 0
 VARBIT_AUTOCAST_SPELL = refs_varbits.autocast_spell      # 276, varp 108 bits 1-31
 VARBIT_AUTOCAST_DEFMODE = refs_varbits.autocast_defmode  # 2668, varp 439 bit 8
 
-CS2_AUTOCAST_INIT = 235          # autocast_init(universe, spells, info)
+CS2_AUTOCAST_INIT = refs.client_scripts.autocast_init          # autocast_init(universe, spells, info)
 
 
 def _packed(comp):

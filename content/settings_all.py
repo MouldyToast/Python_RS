@@ -44,15 +44,16 @@ write is worse than no write.
 import logging
 import re
 
+from api.config import refs
 from engine.events.event_bus import PluginScript
 from api.script.script_dsl import on_if_button_id, on_player_login
 
 logger = logging.getLogger("rsprox.tabs")
 
-IFACE = 134
-COMP_ROWS = 20        # settings:settings_clickzone
-COMP_SEARCH = 11      # settings:searchbar_image
-COMP_TABS = 24        # settings:categories_clickzone
+IFACE = refs.interfaces.all_settings
+COMP_ROWS = refs.components.settings_settings_clickzone.child        # settings:settings_clickzone
+COMP_SEARCH = refs.components.settings_searchbar_image.child      # settings:searchbar_image
+COMP_TABS = refs.components.settings_categories_clickzone.child        # settings:categories_clickzone
 
 CATEGORY_ENUM = 422
 P_CATEGORY_SETTINGS = "param_745"
@@ -61,7 +62,7 @@ P_WIDGET_TYPE = "param_1078"
 P_LABEL = "param_1086"
 WIDGET_TOGGLE = 0
 WIDGET_DROPDOWN = 2
-COMP_DROPDOWN = 29     # settings:dropdown_buttons
+COMP_DROPDOWN = refs.components.settings_dropdown_buttons.child     # settings:dropdown_buttons
 
 # {category_index: [(key, widget_type, label), ...]} -- index is the sub
 CATEGORY_ROWS = {}

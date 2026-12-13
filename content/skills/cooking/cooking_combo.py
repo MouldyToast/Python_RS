@@ -63,6 +63,7 @@ __all__ = ["CookingComboPlugin"]
 import logging
 from dataclasses import dataclass
 
+from api.config import refs
 from api.player_output.output import _flush_varps, _play_player_anim
 from api.player_output.ui_api import (_open_sub, SUB_MODAL,
                                       if_set_events, mes,
@@ -83,9 +84,9 @@ logger = logging.getLogger("rsprox.skills")
 # component.sym authority); only the mode varies per combo group
 # (enum_1809: 22 "Make", 12 "Cut").
 # ════════════════════════════════════════════════════════════════
-SKILLMULTI_IFACE = 270          # symbols/interface.sym
-_ITEM_CHILD_BASE = 15           # 270:15 skillmulti:a … 270:32 :r
-CS2_SKILLMULTI_SETUP = 2046
+SKILLMULTI_IFACE = refs.interfaces.skillmulti          # symbols/interface.sym
+_ITEM_CHILD_BASE = refs.components.skillmulti_a.child           # 270:15 skillmulti:a … 270:32 :r
+CS2_SKILLMULTI_SETUP = refs.client_scripts.skillmulti_setup
 MENU_CAP = 18                   # item slots a..r
 
 

@@ -15,6 +15,7 @@ Architecture (non-negotiable):
 """
 import logging
 
+from api.config import refs
 from api.instances.instance_script import InstanceScript
 from api.instances.instance_settings import InstanceSettings, register_settings
 from content import toa_party
@@ -186,7 +187,13 @@ LOBBY_EXIT  = (3359, 9113, 0)       # overworld, near lobby entry loc
 
 # HUD CS2 scripts redraw on vartransmit of varps 3588-3592.
 # Sending zeroes prevents client errors. Full wiring is sitting 8.
-TOA_TRANSMIT_VARPS = [3588, 3589, 3590, 3591, 3592]
+TOA_TRANSMIT_VARPS = [
+    refs.varps.toa_temp_transmit_1,
+    refs.varps.toa_temp_transmit_2,
+    refs.varps.toa_temp_transmit_3,
+    refs.varps.toa_temp_transmit_4,
+    refs.varps.toa_temp_transmit_5,
+]
 
 
 # ======================================================================

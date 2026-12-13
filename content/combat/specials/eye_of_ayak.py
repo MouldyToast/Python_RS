@@ -1,5 +1,6 @@
 """Soul Rend from TSPS EyeOfAyak.SpecialAttack.js."""
 
+from api.config import refs
 from api.combat.combat_commons import ANIM_PRIO_ATTACK, MagicAttackStyle
 from api.combat.combat_scripts.combat_attack_resolver import get_attack_style
 from api.npc.combat_npc_defs import magic_defence_bonus
@@ -31,7 +32,7 @@ def attack(server, equipment, npc_combat, session, state, target, weapon, tick, 
         staff.manager.stop_combat(session)
         return False
 
-    session.varps.set_varp(300, energy)
+    session.varps.set_varp(refs.varps.sa_energy, energy)
     staff.use_charge(session, weapon, remaining)
     staff.manager.set_next_attack_delay(state, tick, ATTACK_SPEED)
     _play_player_anim(session, state, 12394, ANIM_PRIO_ATTACK)

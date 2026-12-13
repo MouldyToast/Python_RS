@@ -16,6 +16,8 @@ Install: content/skills/sailing/sailing_task_defs.py
 
 from typing import Dict, Optional
 
+from api.config import refs
+
 # ═══════════════════════════════════════════════════════════════════
 # TASK SLOT VARBITS
 #
@@ -26,12 +28,36 @@ from typing import Dict, Optional
 # ═══════════════════════════════════════════════════════════════════
 
 TASK_SLOTS = {
-    #       id      taken   delivered  count
-    0: {"id": 19574, "taken": 19575, "delivered": 19576, "count": 14662},
-    1: {"id": 19577, "taken": 19578, "delivered": 19579, "count": 14663},
-    2: {"id": 19580, "taken": 19581, "delivered": 19582, "count": 14819},
-    3: {"id": 19583, "taken": 19584, "delivered": 19585, "count": 15370},
-    4: {"id": 19586, "taken": 19587, "delivered": 19588, "count": 15397},
+    0: {
+        'id': refs.varbits.port_task_slot_0_id,
+        'taken': refs.varbits.port_task_slot_0_cargo_taken,
+        'delivered': refs.varbits.port_task_slot_0_cargo_delivered,
+        'count': refs.varbits.bounty_task_item_counter_1,
+    },
+    1: {
+        'id': refs.varbits.port_task_slot_1_id,
+        'taken': refs.varbits.port_task_slot_1_cargo_taken,
+        'delivered': refs.varbits.port_task_slot_1_cargo_delivered,
+        'count': refs.varbits.bounty_task_item_counter_2,
+    },
+    2: {
+        'id': refs.varbits.port_task_slot_2_id,
+        'taken': refs.varbits.port_task_slot_2_cargo_taken,
+        'delivered': refs.varbits.port_task_slot_2_cargo_delivered,
+        'count': refs.varbits.bounty_task_item_counter_3,
+    },
+    3: {
+        'id': refs.varbits.port_task_slot_3_id,
+        'taken': refs.varbits.port_task_slot_3_cargo_taken,
+        'delivered': refs.varbits.port_task_slot_3_cargo_delivered,
+        'count': refs.varbits.bounty_task_item_counter_4,
+    },
+    4: {
+        'id': refs.varbits.port_task_slot_4_id,
+        'taken': refs.varbits.port_task_slot_4_cargo_taken,
+        'delivered': refs.varbits.port_task_slot_4_cargo_delivered,
+        'count': refs.varbits.bounty_task_item_counter_5,
+    },
 }
 
 # Flat sets for fast varbit→slot lookup
@@ -52,15 +78,15 @@ def varbit_to_slot(varbit_id: int) -> Optional[tuple]:
     return _VB_TO_SLOT.get(varbit_id)
 
 # Miscellaneous task varbits
-VB_LAST_CARGO_TAKEN = 19590
+VB_LAST_CARGO_TAKEN = refs.varbits.port_task_last_cargo_taken
 
 
 # ═══════════════════════════════════════════════════════════════════
 # NOTICE BOARD INTERFACE
 # ═══════════════════════════════════════════════════════════════════
 
-IF_NOTICEBOARD       = 941
-COMP_NOTICEBOARD_LIST = (941, 3)     # packed: 61669379 = 941 << 16 | 3
+IF_NOTICEBOARD       = refs.interfaces.port_task_board
+COMP_NOTICEBOARD_LIST = refs.components.port_task_board_container     # packed: 61669379 = 941 << 16 | 3
 # Task dbrow is read from widget.onOpListener[3]
 
 # Board resets after 8 task completions per UTC day.
@@ -126,7 +152,7 @@ BOUNTY_CORPSE_DESPAWN_MS = 180_000   # 3 minutes
 # and drives the cargo hold multiloc (_cargo vs _no_cargo variants).
 # ═══════════════════════════════════════════════════════════════════
 
-VB_CARRYING_CARGO      = 19134   # 0=empty hands, 1=carrying a crate
+VB_CARRYING_CARGO      = refs.varbits.sailing_carrying_cargo   # 0=empty hands, 1=carrying a crate
 INV_WORN               = 94     # worn equipment container
 CARGO_WORN_SLOT        = 3      # weapon slot — where the crate goes
 SEQ_PICKUP_TABLE       = 832    # human_pickuptable — pickup/deposit/deliver anim
@@ -136,8 +162,8 @@ SEQ_PICKUP_TABLE       = 832    # human_pickuptable — pickup/deposit/deliver a
 # TASK COMPLETION TRACKING (capture-confirmed)
 # ═══════════════════════════════════════════════════════════════════
 
-VP_TASKS_COMPLETED       = 5207   # port_tasks_completed (lifetime total)
-VB_TASKS_COMPLETED_TODAY = 19591  # port_tasks_completed_today (daily, resets UTC midnight)
+VP_TASKS_COMPLETED       = refs.varps.port_tasks_completed   # port_tasks_completed (lifetime total)
+VB_TASKS_COMPLETED_TODAY = refs.varbits.port_tasks_completed_today  # port_tasks_completed_today (daily, resets UTC midnight)
 # Board resets after VB_TASKS_COMPLETED_TODAY reaches 8 (NOTICEBOARD_RESET_COUNT)
 
 
@@ -163,12 +189,12 @@ VB_TASKS_COMPLETED_TODAY = 19591  # port_tasks_completed_today (daily, resets UT
 #   popup closes, board reopens
 # ═══════════════════════════════════════════════════════════════════
 
-CS2_MAINMODAL_OPEN    = 2524     # toplevel_mainmodal_open
-CS2_TASK_BOARD_INIT   = 8912     # port_task_board_init (args: 8 dbrows)
-CS2_TASK_INFO_DRAW    = 8900     # port_task_info_draw (args: com, dbrow, int, int)
+CS2_MAINMODAL_OPEN    = refs.client_scripts.toplevel_mainmodal_open     # toplevel_mainmodal_open
+CS2_TASK_BOARD_INIT   = refs.client_scripts.port_task_board_init     # port_task_board_init (args: 8 dbrows)
+CS2_TASK_INFO_DRAW    = refs.client_scripts.port_task_info_draw     # port_task_info_draw (args: com, dbrow, int, int)
 
-IF_TASK_INFO          = 942      # port_task_info (detail popup)
-COMP_TASK_BOARD_POPUP = (941, 5) # port_task_board:popup (overlay slot for 942)
+IF_TASK_INFO          = refs.interfaces.port_task_info      # port_task_info (detail popup)
+COMP_TASK_BOARD_POPUP = refs.components.port_task_board_popup # port_task_board:popup (overlay slot for 942)
 
 TASK_BOARD_SLOTS      = 8        # number of tasks shown on the board
 TASK_BOARD_EVENTS_END = 48       # if_setevents end index for 941:3
@@ -283,9 +309,9 @@ NPC_TASK_MASTER_PORT_SARIM    = 15459
 NPC_TASK_MASTER_PANDEMONIUM   = 15461
 
 # Object box interface (shared with other systems)
-IF_OBJECTBOX          = 193      # objectbox — item display dialog
-COMP_OBJECTBOX_ITEM   = (193, 1) # objectbox:item
-COMP_OBJECTBOX_TEXT   = (193, 2) # objectbox:text
+IF_OBJECTBOX          = refs.interfaces.objectbox      # objectbox — item display dialog
+COMP_OBJECTBOX_ITEM   = refs.components.objectbox_item # objectbox:item
+COMP_OBJECTBOX_TEXT   = refs.components.objectbox_text # objectbox:text
 CARGO_ITEM_ZOOM       = 400      # zoom/count for objectbox display
 
 MSG_TASK_ACCEPTED     = "You have accepted the <col=0090bc>{name}</col> port task."
@@ -304,9 +330,9 @@ MSG_TASK_MASTER_THANKS = "Thanks, sailor. Here's your payment."
 # listed here for task system reference (delivery port detection).
 # ═══════════════════════════════════════════════════════════════════
 
-VB_BOAT_1_PORT              = 19260  # sailing_boat_1_port
-VB_LAST_DOCK                = 19145  # sailing_boarded_boat_last_dock
-VB_LAST_STANDARD_DOCK       = 19146  # sailing_boarded_boat_last_standard_dock
+VB_BOAT_1_PORT              = refs.varbits.sailing_boat_1_port  # sailing_boat_1_port
+VB_LAST_DOCK                = refs.varbits.sailing_boarded_boat_last_dock  # sailing_boarded_boat_last_dock
+VB_LAST_STANDARD_DOCK       = refs.varbits.sailing_boarded_boat_last_standard_dock  # sailing_boarded_boat_last_standard_dock
 
 
 # ═══════════════════════════════════════════════════════════════════

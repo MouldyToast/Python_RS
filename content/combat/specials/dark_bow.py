@@ -3,6 +3,7 @@
 import logging
 import random
 
+from api.config import refs
 from api.combat.combat_commons import ANIM_PRIO_ATTACK, ANIM_PRIO_DEFEND, HitType, MSG_NO_AMMO, PendingHit
 from api.combat.combat_formulas.combat_formulas import (
     hit_chance, npc_defence_roll, player_ranged_attack_roll, player_ranged_max_hit,
@@ -51,7 +52,7 @@ def attack(server, equipment, npc_combat, session, st, npc, spec, weapon_id, tic
         (1.5, 8, 48, 1099, 1100) if dragon else (1.3, 5, None, 1101, 1103)
     )
     variant = "Descent of Dragons" if dragon else SPECIAL_NAME
-    style = equipment.ranged_fight_style(weapon_id, session.varps.get_varp(43))
+    style = equipment.ranged_fight_style(weapon_id, session.varps.get_varp(refs.varps.com_mode))
     rstyle = style.name
     st.action_delay += 1
 

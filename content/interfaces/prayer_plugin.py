@@ -42,6 +42,7 @@ UI plumbing (all verified in live source):
 
 import logging
 
+from api.config import refs
 from engine.events.event_bus import PluginScript
 from api.config.refs import components, interfaces
 from api.script.script_dsl import (on_if_button_id, on_op_loc_generic,
@@ -62,16 +63,16 @@ ORB_PRAYERBUTTON = components.orbs_prayerbutton
 QUICKPRAYER_IFACE = interfaces.quickprayer
 QP_BUTTONS = components.quickprayer_buttons   # comsub = prayer bit
 QP_CLOSE = components.quickprayer_close
-CS2_SIDEBUTTON_SWITCH = 915      # toplevel_sidebutton_switch
+CS2_SIDEBUTTON_SWITCH = refs.client_scripts.toplevel_sidebutton_switch      # toplevel_sidebutton_switch
 PRAYER_SIDE_TAB = 5              # gameframe side5 = prayerbook
 
 # Prayer tab filter menu (PrayerTabFilterScript.kt):
 FILTER_MENU = components.prayerbook_filtermenu
-FILTER_VARBITS = (6574,          # comsub 0: prayer_filter_blocklowtier
-                  6575,          # comsub 1: prayer_filter_allowcombinedtier
-                  6576,          # comsub 2: prayer_filter_blockhealing
-                  6577,          # comsub 3: prayer_filter_blocklacklevel
-                  6578)          # comsub 4: prayer_filter_blocklocked
+FILTER_VARBITS = (refs.varbits.prayer_filter_blocklowtier,          # comsub 0: prayer_filter_blocklowtier
+                  refs.varbits.prayer_filter_allowcombinedtier,          # comsub 1: prayer_filter_allowcombinedtier
+                  refs.varbits.prayer_filter_blockhealing,          # comsub 2: prayer_filter_blockhealing
+                  refs.varbits.prayer_filter_blocklacklevel,          # comsub 3: prayer_filter_blocklacklevel
+                  refs.varbits.prayer_filter_blocklocked)          # comsub 4: prayer_filter_blocklocked
 
 
 def _base_level(session, stat_id):

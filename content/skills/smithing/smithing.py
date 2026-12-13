@@ -54,6 +54,7 @@ __all__ = ["SmithingPlugin"]
 import logging
 from dataclasses import dataclass
 
+from api.config import refs
 from api.player_output.output import (_flush_varps, _play_player_anim,
                                       _synth_sound)
 from api.player_output.ui_api import (_open_sub, SUB_MODAL,
@@ -81,9 +82,9 @@ logger = logging.getLogger("rsprox.skills")
 # Chatbox smelt menu — interface 270 `skillmulti` wire constants.
 # Verified against rev-239 osrs-dumps (cs2 2046/2048/2052/2054).
 # ════════════════════════════════════════════════════════════════
-SKILLMULTI_IFACE = 270          # symbols/interface.sym
-_ITEM_CHILD_BASE = 15           # 270:15 skillmulti:a … 270:32 :r
-CS2_SKILLMULTI_SETUP = 2046
+SKILLMULTI_IFACE = refs.interfaces.skillmulti          # symbols/interface.sym
+_ITEM_CHILD_BASE = refs.components.skillmulti_a.child           # 270:15 skillmulti:a … 270:32 :r
+CS2_SKILLMULTI_SETUP = refs.client_scripts.skillmulti_setup
 MODE_SMELT = 13                 # enum_1809 op text "Smelt"; quantity
                                 # row on (enum_5178 default true),
                                 # free X on (enum_1810 default true)

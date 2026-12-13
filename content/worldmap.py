@@ -85,6 +85,7 @@ would need a RuneLite-side change. This is the native mechanism.
 
 import logging
 
+from api.config import refs
 from engine.events.event_bus import PluginScript
 from engine.game.movement import telejump
 from api.script.script_dsl import on_if_button_id, on_player_login
@@ -103,7 +104,7 @@ logger = logging.getLogger("rsprox.worldmap")
 # ── Cache ids ────────────────────────────────────────────────────────
 # [clientscript,worldmap_transmitdata](coord, coord, coord)
 #   %worldmap_youarehere, %worldmap_clue, %worldmap_gravestone = ...
-CS2_WORLDMAP_TRANSMITDATA = 1749
+CS2_WORLDMAP_TRANSMITDATA = refs.client_scripts.worldmap_transmitdata
 
 # sound_synth(synth_2266, 1, 0) — the synth the client's own world map
 # scripts use for their UI clicks (worldmap_key_toggle,
@@ -117,8 +118,8 @@ COORD_NULL = -1
 TOPLEVEL_DISPLAY = 165
 
 # Orb interface swapped in when the minimap is minimised (op4).
-IFACE_ORBS = 160
-IFACE_ORBS_NOMAP = 895
+IFACE_ORBS = refs.interfaces.orbs
+IFACE_ORBS_NOMAP = refs.interfaces.orbs_nomap
 
 
 # ── Teleport policy ──────────────────────────────────────────────────

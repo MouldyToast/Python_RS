@@ -38,6 +38,7 @@ all handlers absorb extras with **_.
 import logging
 import random
 
+from api.config import refs
 from engine.events.event_bus import PluginScript
 from api.script.script_dsl import on_if_button_id
 from api.config.refs import components, interfaces
@@ -95,7 +96,7 @@ class MusicSystem:
         pkt2 = session.packet_writer.send_raw(
             ServerProt243.IF_SETTEXT, text_payload, context="IF_SETTEXT(now_playing)")
         session.writer.write(pkt2)
-        session.varps.set_varp(3883, track.dbrow_id)
+        session.varps.set_varp(refs.varps.music_current_track, track.dbrow_id)
         for prot, varp_payload, desc in session.varps.flush_changed():
             vpkt = session.packet_writer.send_raw(prot, varp_payload, context=desc)
             session.writer.write(vpkt)
@@ -116,7 +117,7 @@ class MusicSystem:
         pkt2 = session.packet_writer.send_raw(
             ServerProt243.IF_SETTEXT, text_payload, context="IF_SETTEXT(now_playing_clear)")
         session.writer.write(pkt2)
-        session.varps.set_varp(3883, 0)
+        session.varps.set_varp(refs.varps.music_current_track, 0)
         for prot, varp_payload, desc in session.varps.flush_changed():
             vpkt = session.packet_writer.send_raw(prot, varp_payload, context=desc)
             session.writer.write(vpkt)

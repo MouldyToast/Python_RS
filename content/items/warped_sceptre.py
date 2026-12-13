@@ -2,6 +2,7 @@
 
 from random import randint
 
+from api.config import refs
 from api.combat.combat_weapon.combat_equipment import WEARPOS_RIGHTHAND
 from api.player_output.dialogs import choice_dialog, item_statement
 from api.player_output.output import _flush_varps, _send
@@ -20,8 +21,8 @@ from net.protocol_defs_r243 import ServerProt
 
 CHARGED = 28585
 UNCHARGED = 28583
-CHARGES_VARBIT = 16155
-BUSY_VARBIT = 12393
+CHARGES_VARBIT = refs.varbits.charges_warped_sceptre_quantity
+BUSY_VARBIT = refs.varbits.busy
 LEVEL_REQUIRED = 62
 RUNES = ((562, 2), (557, 5))
 

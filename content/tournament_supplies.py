@@ -5,6 +5,7 @@ using interface 100 (the native panel whose onload IS cs2 962).
 
 import logging
 
+from api.config import refs
 from engine.game.obj_type_decoder import decode_enum
 
 from engine.events.event_bus import PluginScript
@@ -53,17 +54,25 @@ OP_EXAMINE = 10
 _DIALOG_TITLE = "Enter amount:"
 
 # Loadout components on interface 100
-COMP_LOADOUT_NAME = (100, 8)       # loadout_name text
-COMP_CATALOGUE_LIST = (100, 31)    # catalogue_list (dynamic children)
-COMP_CATALOGUE_SCROLL = (100, 32)  # catalogue_scrollbar
-COMP_LOADOUT_APPLY = (100, 33)     # loadout_apply button
+COMP_LOADOUT_NAME = refs.components.tournament_supplies_loadout_name       # loadout_name text
+COMP_CATALOGUE_LIST = refs.components.tournament_supplies_catalogue_list    # catalogue_list (dynamic children)
+COMP_CATALOGUE_SCROLL = refs.components.tournament_supplies_catalogue_scrollbar  # catalogue_scrollbar
+COMP_LOADOUT_APPLY = refs.components.tournament_supplies_loadout_apply     # loadout_apply button
 
 # Worn preview slot components (100:18–28), keyed by equip slot index.
 # Matches enum_678 in the cache: slot -> tournament_supplies:slotN.
 WORN_SLOT_COMPS = {
-    0: (100, 18), 1: (100, 19), 2: (100, 20), 3: (100, 21),
-    4: (100, 22), 5: (100, 23), 7: (100, 24), 9: (100, 25),
-    10: (100, 26), 12: (100, 27), 13: (100, 28),
+    0: refs.components.tournament_supplies_slot0,
+    1: refs.components.tournament_supplies_slot1,
+    2: refs.components.tournament_supplies_slot2,
+    3: refs.components.tournament_supplies_slot3,
+    4: refs.components.tournament_supplies_slot4,
+    5: refs.components.tournament_supplies_slot5,
+    7: refs.components.tournament_supplies_slot7,
+    9: refs.components.tournament_supplies_slot9,
+    10: refs.components.tournament_supplies_slot10,
+    12: refs.components.tournament_supplies_slot12,
+    13: refs.components.tournament_supplies_slot13,
 }
 
 _MASK_CATALOGUE = _ops(1)   # Op1 only for loadout catalogue entries
@@ -71,9 +80,9 @@ _MASK_CATALOGUE = _ops(1)   # Op1 only for loadout catalogue entries
 
 # ── interface constants ───────────────────────────────────────────
 
-IFACE = 100              # tournament_supplies.if3
+IFACE = refs.interfaces.tournament_supplies              # tournament_supplies.if3
 TRANSPARENCY = -1
-LIST_COMP = (100, 4)     # the component cs2 962 creates children into
+LIST_COMP = refs.components.tournament_supplies_list     # the component cs2 962 creates children into
 
 
 # ── sub -> obj table ───────────────────────────────────────────────
