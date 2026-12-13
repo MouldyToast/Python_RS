@@ -1,5 +1,5 @@
 """Active protocol bindings for incoming movement and outbound messages."""
-from net import interface_codecs
+from net import interface_codecs, social_codecs
 from net.interaction_codecs_r243 import INTERACTIONS
 from net.messages import MoveGameClick, MoveMinimapClick
 from net.packet_framing import JagBuf
@@ -96,12 +96,29 @@ def interaction_binding(opcode):
     return INTERACTIONS.get(opcode)
 
 
+_SOCIAL = {
+    "FRIENDLIST_ADD": social_codecs.decode_name,
+    "FRIENDLIST_DEL": social_codecs.decode_name,
+    "IGNORELIST_ADD": social_codecs.decode_name,
+    "IGNORELIST_DEL": social_codecs.decode_name,
+    "MESSAGE_PRIVATE": social_codecs.decode_private,
+    "SET_CHATFILTERSETTINGS": social_codecs.decode_filters,
+}
+
+
+def register_social_handler(registry, name, handler):
+    _register_decoded(registry, name, _SOCIAL[name], handler)
+
+
 def register_interface_handler(registry, name, handler):
+    _register_decoded(registry, name, _PLUGIN_INTERFACES[name], handler)
+
+
+def _register_decoded(registry, name, decode, handler):
     """Adapt a decoded consumer to the existing raw plugin registry."""
-    decode = _PLUGIN_INTERFACES[name]
     opcode = getattr(ClientProt, name)[0]
     if opcode in _MOVEMENT or opcode in _INTERFACES or opcode in INTERACTIONS:
-        raise ValueError(f"Interface opcode {opcode} already handled by core")
+        raise ValueError(f"Client opcode {opcode} already handled by core")
 
     def receive(session, payload, players):
         return handler(session, decode(payload), players)

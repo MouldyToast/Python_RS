@@ -5,9 +5,9 @@ from collections import deque
 
 from net import protocol
 from net.messages import MoveGameClick, MoveMinimapClick
-from net.protocol_defs_r243 import ServerProt
+from net.social_codecs import game_message
 from net.protocol_defs_r243 import ClientProt
-from api.player_output.output import _build_message_game, _flush_varps
+from api.player_output.output import _flush_varps
 from engine.game.inv import INV_INVENTORY
 logger = logging.getLogger("rsprox.input")
 
@@ -17,9 +17,8 @@ MAX_PENDING_PACKETS = 1024
 
 def send_message_game(session, text):
     """Send a MESSAGE_GAME chatbox line (used by examine responses)."""
-    payload = _build_message_game(text)
     pkt = session.packet_writer.send_raw(
-        ServerProt.MESSAGE_GAME, payload, context="MESSAGE_GAME")
+        *game_message(text), context="MESSAGE_GAME")
     session.writer.write(pkt)
 
 

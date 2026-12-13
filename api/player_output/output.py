@@ -37,6 +37,7 @@ import logging
 
 from net.packet_framing import JagBuf as _JagBuf
 from net import effect_codecs as effects
+from net.social_codecs import game_message
 from net.protocol import encode_inv_full, encode_inv_partial, encode_inv_stop
 from engine.game.proj_types import ProjAnim
 
@@ -87,7 +88,6 @@ def _msg(session, text):
     Canonical chunking body, moved here from api/cheat/commands.py
     (batch 1, move #2) - commands.py re-exports it for its five
     importers."""
-    from net.protocol_defs_r243 import ServerProt
     text = str(text)
     chunks = []
     while len(text) > 200:
@@ -98,8 +98,7 @@ def _msg(session, text):
         text = text[cut:].lstrip()
     chunks.append(text)
     for chunk in chunks:
-        _send(session, ServerProt.MESSAGE_GAME,
-              _build_message_game(chunk), "MESSAGE_GAME")
+        _send(session, *game_message(chunk), "MESSAGE_GAME")
 
 
 def _synth_sound(session, synth_id, loops=1, delay=0):
@@ -320,16 +319,4 @@ def _build_midi_song_stop(fade_out_delay=0, fade_out_speed=20):
 
 
 def _build_message_game(msg, msg_type=0, name=None):
-    """Build MESSAGE_GAME payload.
-
-    Wire: pSmart1or2(type) + p1(hasName) + [pjstr(name)] + pjstr(msg)
-    """
-    buf = _JagBuf(capacity=256)
-    buf.p_smart_1or2(msg_type)
-    if name:
-        buf.p1(1)
-        buf.pjstr(name)
-    else:
-        buf.p1(0)
-    buf.pjstr(msg)
-    return buf.to_bytes()
+    return game_message(msg, msg_type, name)[1]

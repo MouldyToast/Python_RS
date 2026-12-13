@@ -30,6 +30,7 @@ import logging
 from collections import deque
 
 from net.effect_codecs import camera_reset
+from net.social_codecs import filters
 from net.protocol import encode_if_open_sub, encode_if_set_events, encode_varp_reset
 from net.protocol_defs_r243 import ServerProt
 from net.player_info import build_tick_packets
@@ -78,7 +79,7 @@ logger = logging.getLogger("rsprox.login")
 # Normal import — game_server consumes these internally (world init,
 # tick loop, login). External consumers import them from output:
 from api.player_output.output import (
-    _build_message_game, _build_midi_song_stop,
+    _build_midi_song_stop,
     _build_midi_song_v2, _build_runclientscript, _build_set_player_op,
     _build_update_stat,
 )
@@ -119,10 +120,7 @@ def send_login_packets(session, bus=None, *, write=None):
 
     # 1. Chat filter settings: public=0 (show all), trade=0 (show all)
     #    Wire: p1Alt2(public) + p1(trade)
-    cf_buf = _JagBuf(capacity=2)
-    cf_buf.p1_alt2(0)
-    cf_buf.p1(0)
-    _send(ServerProt.CHAT_FILTER_SETTINGS, cf_buf.to_bytes(), "CHAT_FILTER")
+    _send(*filters(0, 0), "CHAT_FILTER")
 
     # 1b. session_login event — login-sequence injection point at the
     #     OpenRune sendHighPriority position. Subscribers (social's

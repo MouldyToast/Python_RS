@@ -7,13 +7,13 @@ from api.combat.death.npc_death import spawn_death_drops
 from api.instances.instance_script import InstanceScript
 from api.instances.instance_settings import InstanceSettings, register_settings
 from api.player_output.dialogs import choice_dialog
-from api.player_output.output import _build_message_game, _send
+from api.player_output.output import _send
 from api.player_output.ui_api import mes
 from .mechanics import FORMS, POSITIONS, ZulrahFight
 from engine.game.player_queue import delay, is_delayed
 from engine.game.teleport import standard_teleport
 from engine.routefinder.collision_flags import BLOCK_WALK, GROUND_DECOR, LOC
-from net.protocol_defs_r243 import ServerProt
+from net.social_codecs import game_message
 
 
 BOARD_ONLY_BOAT = 46241
@@ -164,8 +164,7 @@ class ZulrahInstanceScript(InstanceScript):
 
         count_message = f"Your Zulrah kill count is: <col=ff0000>{kills}</col>."
         if player.varps.get_varbit(BOSS_KILLCOUNT_FILTERED) == 1:
-            _send(player, ServerProt.MESSAGE_GAME,
-                  _build_message_game(count_message, msg_type=CHAT_SPAM), "MESSAGE_GAME")
+            _send(player, *game_message(count_message, msg_type=CHAT_SPAM), "MESSAGE_GAME")
         else:
             mes(player, count_message)
 

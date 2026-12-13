@@ -49,5 +49,4 @@ decodes and 1,050 native writes. Discovery ran 238 tests. The same 13
 test_web_asset_workers errors (CacheScenes.cache_metadata) and nine skips remain.
 Live gameplay, cache-backed UI and plugin-specific end-to-end behavior remain unverified.
 
-Next is Phase 4. Start with varp dirty insertion order and inventory writes.
-Include remaining plugin packets such as world map click and teleport in the audit.
+See [Phase 4 progress and remaining packets](protocol-ordinary.md).
