@@ -34,11 +34,11 @@ function mirrorTitleArt(half) {
     return art;
 }
 
-export async function loadTitleBackground(root, manifest) {
+export async function loadTitleBackground(root, manifest, fetchGroup) {
     if (!manifest?.indices?.[10] || !manifest.binaryNames) {
         throw new Error("The cache's binary index is required for the title screen.");
     }
-    const binary = new CacheIndex(10, manifest.indices[10], undefined, manifest.binaryNames);
+    const binary = new CacheIndex(10, manifest.indices[10], undefined, manifest.binaryNames, fetchGroup);
     const art = await loadCacheTitleBackground(binary);
     if (!art) throw new Error("Rev 243 title art is missing from the binary index.");
     root.querySelector(".title-landscape").replaceChildren(art);

@@ -63,6 +63,20 @@ def cache_server(cache, requests=None):
         thread.join()
 
 
+def hold_client_config(page, resume_name):
+    def hold(route):
+        response = route.fetch()
+        source = response.text()
+        marker = "async prepareCache(manifest, showPhase = () => {}) {"
+        assert source.count(marker) == 1
+        source = source.replace(marker, marker + f"""
+            await new Promise(resolve => {{ window.{resume_name} = resolve; }});
+        """)
+        route.fulfill(response=response, body=source)
+
+    page.route("**/game/OsrsClient.js", hold)
+
+
 def renderer_probe(route):
     response = route.fetch()
     source = response.text()

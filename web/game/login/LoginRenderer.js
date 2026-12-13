@@ -96,8 +96,8 @@ export function createLoginRenderer(root, { onSubmit, onCancel, onTitleMusicChan
     });
 
     return {
-        async loadTitleBackground(manifest) {
-            background = await loadTitleBackground(root, manifest);
+        async loadTitleBackground(manifest, fetchGroup) {
+            background = await loadTitleBackground(root, manifest, fetchGroup);
             title.setBackground(background);
         },
         loadLogoImage(cache) {

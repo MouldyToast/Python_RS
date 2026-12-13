@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 
 from playwright.sync_api import sync_playwright
 
-from tools.profile_terrain_draw import cache_server
+from tools.profile_terrain_draw import cache_server, hold_client_config
 
 
 def resize(page, width, height, state):
@@ -41,13 +41,8 @@ def check_title(browser, port, device_scale):
     page.on("pageerror", report_error)
     page.add_init_script("""
         localStorage.setItem("osrs.sidebar.v1", JSON.stringify({ collapsed: true }));
-        const originalFetch = window.fetch;
-        const startup = new Promise(resolve => { window.releaseLoginStartup = resolve; });
-        window.fetch = async function (resource, ...args) {
-            if (new URL(resource, location.href).pathname === '/scene/cache/__CACHE_ID__/2/12.dat2') await startup;
-            return originalFetch.call(window, resource, ...args);
-        };
-    """.replace("__CACHE_ID__", str(CACHE_ID)))
+    """)
+    hold_client_config(page, "releaseLoginStartup")
     def connect(socket):
         socket.on_message(lambda message: messages.append(json.loads(message)))
         socket.send(json.dumps({"type": "welcome", "protocol": 1, "revision": CURRENT_REVISION}))
@@ -61,11 +56,13 @@ def check_title(browser, port, device_scale):
     art = resize(page, 2560, 1440, "#client-loading")
     assert art["width"] == 2178 and art["height"] == 1342, art
 
+    page.wait_for_function("() => typeof window.releaseLoginStartup === 'function'")
     page.evaluate("releaseLoginStartup()")
     page.locator("#play").wait_for(state="visible", timeout=120_000)
     page.locator(".title-cache-fire").wait_for(state="visible")
-    title_groups = {(10, 3), (17, 3), (8, 499), (8, 500), (8, 501), (8, 496), (13, 496)}
-    assert all(f"/scene/cache/{CACHE_ID}/{index}/{group}.dat2" in requests for index, group in title_groups), requests
+    sparse_title_assets = {f"/scene/cache/{CACHE_ID}/main_file_cache.idx{index}" for index in (8, 10, 13, 17)}
+    sparse_title_assets.add(f"/scene/cache/{CACHE_ID}/main_file_cache.dat2")
+    assert sparse_title_assets <= requests, requests
     assert not any(path.startswith("/title/") for path in requests), requests
     resize(page, 800, 600, "#title-actions")
     fire = page.locator(".title-cache-fire").bounding_box()

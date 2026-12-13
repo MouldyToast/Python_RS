@@ -27,7 +27,11 @@ import { SpriteTextureLoader } from "../rs/texture/SpriteTextureLoader.js";
 import { Dat2CacheLoaderFactory } from "../rs/cache/loader/Dat2CacheLoaderFactory.js";
 import { Archive } from "../rs/cache/Archive.js";
 import { CacheIndex } from "../rs/cache/CacheIndex.js";
-import { canUseSharedArrayBuffer } from "./Caches.js";
+import { canUseSharedArrayBuffer, getSparsePersistence, startSparsePrefetch } from "./Caches.js";
+import { CacheSystem } from "../rs/cache/CacheSystem.js";
+import { Js5RangeClient } from "../rs/cache/js5/Js5RangeClient.js";
+import { isJs5CoordinatorMessage } from "../rs/cache/js5/Js5Coordinator.js";
+import { PresenceBitset } from "../rs/cache/js5/PresenceBitset.js";
 import { npcTypeHasModel } from "../rs/config/npctype/NpcType.js";
 import { registerHitsplat, registerNpcHealthBarUpdate } from "../render/render/overlays4.js";
 import { ClientState } from "./ClientState.js";
@@ -86,8 +90,8 @@ function inventorySignature(items) {
     return Array.from(items, item => `${item?.itemId ?? -1}:${item?.count ?? 0}`).join(",");
 }
 
-async function loadGroup(index, id) {
-    const bytes = await CacheIndex.fetchGroup(index, id);
+async function loadGroup(fetchGroup, index, id) {
+    const bytes = await fetchGroup(index, id);
     if (!canUseSharedArrayBuffer()) return bytes;
     const shared = new Uint8Array(new SharedArrayBuffer(bytes.byteLength));
     shared.set(bytes);
@@ -195,8 +199,8 @@ export class OsrsClient {
         if (this.spriteCacheManifest === manifest) return this.spriteCache;
         this.spriteCacheManifest = manifest;
         this.spriteCache = manifest?.spriteNames && manifest.indices?.[8] && manifest.indices[13] && {
-            sprites: new CacheIndex(8, manifest.indices[8], undefined, manifest.spriteNames),
-            fonts: new CacheIndex(13, manifest.indices[13]),
+            sprites: this.createCacheIndex(manifest, 8, manifest.spriteNames),
+            fonts: this.createCacheIndex(manifest, 13),
         };
         return this.spriteCache;
     }
@@ -234,12 +238,12 @@ export class OsrsClient {
         const cache = this.getSpriteCache(manifest);
         if (!cache) throw new Error("The cache's sprite and font indices are required for the title screen.");
         await showPhase(5, "Loading title…");
-        await login.loadTitleBackground(manifest);
+        await login.loadTitleBackground(manifest, this.fetchGroup);
         await showPhase(15, "Loading logo…");
         await login.loadLogoImage(cache);
         await showPhase(25, "Loading sprites…");
         if (manifest.indices[17]) {
-            this.graphicsDefaults = await GraphicsDefaults.load(new CacheIndex(17, manifest.indices[17]));
+            this.graphicsDefaults = await GraphicsDefaults.load(this.createCacheIndex(manifest, 17));
         }
         await login.loadTitleSprites(cache, this.graphicsDefaults?.flamePalettes);
         await showPhase(35, "Loading fonts…");
@@ -274,7 +278,7 @@ export class OsrsClient {
         this.setMinimapZoom((this.minimapZoom ?? 4) - Math.sign(deltaY) * 0.25);
     }
 
-    async initCache(manifest, worker, {renderer, showPhase, prepareWidgets} = {}) {
+    async initCache(manifest, worker, {renderer, showPhase, prepareWidgets, loadedCache} = {}) {
         this.manifest = manifest;
         if (renderer) {
             renderer.osrsClient = this;
@@ -283,6 +287,7 @@ export class OsrsClient {
         if (!worker) worker = RenderDataWorkerPool.create(getPerformancePolicy().workerCount);
         this.workerPool = worker;
         this.stateMachine.transition(GameState.LOADING);
+        this.initCacheSystem(loadedCache);
         const workerReady = this.initWorkerCache(manifest);
         void workerReady.catch(() => {}); // Title assets can fail before the config phase awaits this.
         this.workerCacheReady = workerReady;
@@ -295,12 +300,72 @@ export class OsrsClient {
             }
             return result;
         } catch (error) {
+            this.js5Coordinator?.close();
+            this.unsubscribeDat2Chunks?.();
             this.workerPool.terminate?.();
             this.worldRenderer?.disposeStartup?.();
             this.stopClientTickLoop();
             this.stateMachine.transition(GameState.ERROR);
             throw error;
         }
+    }
+
+    initCacheSystem(loadedCache) {
+        this.js5Coordinator?.close();
+        this.unsubscribeDat2Chunks?.();
+        this.js5Coordinator = this.unsubscribeDat2Chunks = undefined;
+        this.loadedCache = loadedCache;
+        this.js5 = undefined;
+        this.fetchGroup = CacheIndex.fetchGroup;
+        if (!loadedCache?.files) return;
+
+        const {files, sparse} = loadedCache;
+        const presence = sparse && new PresenceBitset(sparse.presenceBits);
+        const store = CacheSystem.fromFiles(files, presence, sparse?.dat2).getStore();
+        if (sparse) {
+            const js5 = new Js5RangeClient(sparse.dat2Url, store, sparse.dat2Version);
+            const persistence = getSparsePersistence(loadedCache);
+            if (persistence) {
+                js5.readStored = (start, length) => persistence.read(start, length);
+                js5.onFetched((start, bytes) => persistence.queue(start, bytes.byteLength));
+            }
+            if (sparse.fetchChannel) {
+                const coordinator = this.js5Coordinator = new BroadcastChannel(sparse.fetchChannel);
+                coordinator.onmessage = ({data}) => {
+                    if (!isJs5CoordinatorMessage(data) || data.type !== "request") return;
+                    const {indexId, archiveId} = data;
+                    void js5.requestGroup(indexId, archiveId, false).then(() => {
+                        const override = store.getOverride(indexId, archiveId);
+                        coordinator.postMessage({type: "complete", indexId, archiveId, override});
+                    }, error => {
+                        coordinator.postMessage({type: "failed", indexId, archiveId, error: error.message});
+                    }).catch(() => {}); // A cache replacement may have closed the coordinator.
+                };
+                this.unsubscribeDat2Chunks = sparse.dat2.onChunk((index, chunk) =>
+                    this.workerPool.addCacheChunk(index, chunk));
+            }
+            this.js5 = js5;
+        }
+        const js5 = this.js5;
+        this.fetchGroup = (index, group) => CacheIndex.read(index, group, store, js5);
+    }
+
+    createCacheIndex(manifest, id, names) {
+        return new CacheIndex(id, manifest.indices[id], undefined, names, this.fetchGroup);
+    }
+
+    startSparsePrefetchWhenSceneReady() {
+        if (!this.loadedCache?.sparse) return;
+        clearTimeout(this.sparsePrefetchTimer);
+        const waitForIdle = () => {
+            if (this.stateMachine.getState() !== GameState.LOGGED_IN) return;
+            if (this.worldRenderer.worldImageMasked || !this.worldRenderer.mapManager?.isSceneReady()) {
+                this.sparsePrefetchTimer = setTimeout(waitForIdle, 100);
+                return;
+            }
+            startSparsePrefetch(this.loadedCache);
+        };
+        this.sparsePrefetchTimer = setTimeout(waitForIdle, 0);
     }
 
     async initWorkerCache(manifest) {
@@ -310,12 +375,13 @@ export class OsrsClient {
             return;
         }
         const [sequenceBytes, npcBytes, textureBytes] = await Promise.all([
-            loadGroup(2, 12), loadGroup(2, 9), loadGroup(9, 0),
+            loadGroup(this.fetchGroup, 2, 12), loadGroup(this.fetchGroup, 2, 9), loadGroup(this.fetchGroup, 9, 0),
         ]);
         const groups = {9: npcBytes, 12: sequenceBytes, textureBytes};
         const definitions = Archive.decode(indices[9][0], textureBytes);
         manifest.transparentTextureIds = SpriteTextureLoader.getTransparentTextureIds(definitions);
-        await this.workerPool.initCache(indices, [], manifest.transparentTextureIds, groups);
+        const {files, sparse} = this.loadedCache ?? {};
+        await this.workerPool.initCache(indices, [], manifest.transparentTextureIds, groups, files && {files, sparse});
         return groups;
     }
 
@@ -324,7 +390,7 @@ export class OsrsClient {
         const worker = this.workerPool;
         await showPhase(45, "Loading config…");
         const groups = await this.workerCacheReady;
-        const factory = this.loaderFactory = indices && new Dat2CacheLoaderFactory(indices, groups);
+        const factory = this.loaderFactory = indices && new Dat2CacheLoaderFactory(indices, groups, this.fetchGroup);
         const [sequences, npcTypeLoader] = factory ? await Promise.all([
             factory.getSeqTypeLoader().init(), factory.getNpcTypeLoader().init(),
         ]) : [];
@@ -348,14 +414,14 @@ export class OsrsClient {
         this.animationIndices = indices;
 
         await showPhase(55, "Loading sounds…");
-        if (indices?.[4]) this.soundEffectSystem = new SoundEffectSystem(new SoundEffectLoader(new CacheIndex(4, indices[4])));
+        if (indices?.[4]) this.soundEffectSystem = new SoundEffectSystem(new SoundEffectLoader(this.createCacheIndex(manifest, 4)));
 
         if (this.loginRenderer && indices?.[6] && indices[14] && indices[15]) {
             this.musicSystem = new MusicSystem({
-                tracks: new CacheIndex(6, indices[6], undefined, manifest.musicNames),
-                effects: new CacheIndex(4, indices[4]),
-                samples: new CacheIndex(14, indices[14]),
-                patches: new CacheIndex(15, indices[15]),
+                tracks: this.createCacheIndex(manifest, 6, manifest.musicNames),
+                effects: this.createCacheIndex(manifest, 4),
+                samples: this.createCacheIndex(manifest, 14),
+                patches: this.createCacheIndex(manifest, 15),
             });
         }
         this.audioVarp = new AudioVarpController(this.musicSystem, this.soundEffectSystem);
@@ -374,7 +440,7 @@ export class OsrsClient {
         await showPhase(75, "Loading maps…");
         this.mapFileIndex = manifest.source === "cache" && indices?.[5]
             ? factory.getMapFileLoader().mapFileIndex : undefined;
-        this.worldMap = new WorldMapController(indices?.[19] && new CacheIndex(19, indices[19]),
+        this.worldMap = new WorldMapController(indices?.[19] && this.createCacheIndex(manifest, 19),
             () => this.onWidgetRender?.());
         if (factory) this.worldMap.mapElementTypeLoader = new ArchiveMapElementTypeLoader(factory.configIndex);
         await this.worldMap.load();

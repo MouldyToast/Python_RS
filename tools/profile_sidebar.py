@@ -1,11 +1,13 @@
 """Verify the TSPS sidebar lifecycle, input, and viewport against cache 2796."""
 import argparse
+import base64
 from config import CURRENT_REVISION
-from web.cache_transport import CACHE_ID
 import json
 from pathlib import Path
 from playwright.sync_api import sync_playwright, expect
-from tools.profile_terrain_draw import cache_server
+from api.player_output.interfaces import build_if_open_sub, build_if_open_top
+from net.rebuild_r243 import encode_rebuild_normal_v2
+from tools.profile_terrain_draw import cache_server, hold_client_config
 
 HOME = {"x": 3212, "z": 3204, "level": 0}
 
@@ -19,26 +21,29 @@ def check_sidebar(cache, chromium):
         errors, sockets, walks = [], [], []
         page.on("pageerror", lambda err: errors.append(str(err)))
         page.on("response", lambda res: errors.append(f"{res.status} {res.url}") if res.status >= 400 else None)
-        page.add_init_script("""
-            const fetchAsset = window.fetch;
-            const hold = new Promise(resolve => window.releaseStartup = resolve);
-            window.fetch = async (resource, ...args) => {
-                if (new URL(resource, location.href).pathname === '/scene/cache/__CACHE_ID__/2/12.dat2') await hold;
-                return fetchAsset(resource, ...args);
-            };
-        """.replace("__CACHE_ID__", str(CACHE_ID)))
+        hold_client_config(page, "releaseStartup")
         def connect(socket):
             sockets.append(socket)
             def message(raw):
                 payload = json.loads(raw)
                 if payload["type"] == "login":
                     socket.send(json.dumps(dict(type="login_ok", username="Sidebar", position=HOME, walking=True)))
+                    packets = [
+                        ("rebuild_normal", encode_rebuild_normal_v2(HOME["x"], HOME["z"])),
+                        ("if_open_top", build_if_open_top(161)),
+                        ("if_open_sub", build_if_open_sub(162, 161, 96)),
+                        ("if_open_sub", build_if_open_sub(163, 161, 93)),
+                    ]
+                    socket.send(json.dumps(dict(type="tick", tick=1, position=HOME, serverPackets=[
+                        dict(type=kind, bytes=base64.b64encode(wire).decode()) for kind, wire in packets
+                    ])))
                 elif payload["type"] == "walk":
                     walks.append(payload)
             socket.on_message(message)
             socket.send(json.dumps(dict(type="welcome", protocol=1, revision=CURRENT_REVISION)))
         page.route_web_socket("**/game", connect)
         page.goto(f"http://127.0.0.1:{port}/")
+        page.wait_for_function("() => typeof window.releaseStartup === 'function'")
         assert page.locator(".rl-sidebar").count() == 0
         page.evaluate("releaseStartup()")
         page.locator("#play").wait_for(timeout=120_000)
@@ -124,6 +129,7 @@ def check_sidebar(cache, chromium):
         page.locator("#play").wait_for()
         expect(notes).to_have_value("Saved from the title screen.")
         page.reload()
+        page.wait_for_function("() => typeof window.releaseStartup === 'function'")
         page.evaluate("releaseStartup()")
         page.locator("#play").wait_for(timeout=120_000)
         expect(notes).to_have_value("Saved from the title screen.")

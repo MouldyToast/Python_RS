@@ -8,7 +8,7 @@ import { GameContainer } from "./GameContainer.js";
 import { GameState } from "./login/GameState.js";
 import { hasLoginMapSquare } from "./MapManager.js";
 
-import { loadClientManifest } from "./Caches.js";
+import { loadCacheFilesAuto } from "./Caches.js";
 import { createLoginRenderer } from "./login/LoginRenderer.js";
 import { saveRememberedUsername } from "./login/LoginState.js";
 import { sendLogin, sendLogout } from "../network/serverConnection/login.js";
@@ -81,7 +81,7 @@ function returnToStart() {
 }
 
 const workerPool = RenderDataWorkerPool.create(getPerformancePolicy().workerCount);
-const manifestRequest = loadClientManifest();
+const cacheRequest = loadCacheFilesAuto();
 const login = createLoginRenderer(document.querySelector("#login"), {
     onSubmit: startLogin,
     onCancel: returnToStart,
@@ -95,8 +95,10 @@ window.addEventListener("keydown", unlockTitleMusic);
 
 async function prepareClient() {
     try {
-        clientManifest = await manifestRequest;
+        const loadedCache = await cacheRequest;
+        clientManifest = loadedCache.manifest;
         startupAssets = await osrsClient.initCache(clientManifest, workerPool, {
+            loadedCache,
             prepareWidgets: getWidgetsOverlay,
             async showPhase(percent, message) {
                 loadingProgress.value = percent;
@@ -133,6 +135,7 @@ function presentGame() {
         login.hide();
         session.hidden = false;
         osrsClient.stateMachine.transition(GameState.LOGGED_IN);
+        osrsClient.startSparsePrefetchWhenSceneReady();
     }
 }
 

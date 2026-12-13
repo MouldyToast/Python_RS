@@ -10,6 +10,13 @@ import { scenerySequence } from "../../rs/scene/LocPacketAnimation.js";
 import { wallDecorationOffset } from "../../rs/scene/WallDecorationOffset.js";
 import { TILE_FLAG_BRIDGE } from "../scene/TileRenderFlags.js";
 import { Dat2CacheLoaderFactory } from "../../rs/cache/loader/Dat2CacheLoaderFactory.js";
+import { CacheSystem } from "../../rs/cache/CacheSystem.js";
+import { CacheIndex, GroupCache } from "../../rs/cache/CacheIndex.js";
+import { Js5RangeClient } from "../../rs/cache/js5/Js5RangeClient.js";
+import { Js5Persistence } from "../../rs/cache/js5/Js5Persistence.js";
+import { WorkerJs5Coordinator } from "../../rs/cache/js5/Js5Coordinator.js";
+import { PresenceBitset } from "../../rs/cache/js5/PresenceBitset.js";
+import { SparseDat2 } from "../../rs/cache/store/SparseDat2.js";
 import { LocModelLoader } from "../../rs/config/loctype/LocModelLoader.js";
 import { loadFloorMaterials } from "../../rs/config/floortype/FloorTypeLoader.js";
 import { scenerySharesNormals } from "../../rs/scene/SceneNormals.js";
@@ -17,7 +24,6 @@ import { SceneBuilder } from "../../rs/scene/SceneBuilder.js";
 import { runWithSparseRetry } from "./SparseRetry.js";
 import { WorldMapTileJob } from "./WorldMapTileJob.js";
 import { NpcPoseJob } from "./NpcPoseJob.js";
-import { GroupCache } from "../../rs/cache/CacheIndex.js";
 import { renderMesh } from "../../rs/model/ModelData.js";
 import { PlayerModelLoader } from "../../rs/config/player/PlayerModelLoader.js";
 import { NpcModelLoader } from "../../rs/config/npctype/NpcModelLoader.js";
@@ -314,6 +320,33 @@ const workerState = {actors, readNpcModel, scenePasses: 0,
 let npcPoses = new NpcPoseJob(workerState);
 let worldMapTiles;
 let worldMapEpoch = 0;
+let sparseDat2;
+let sparseCoordinator;
+const earlyDat2Chunks = new Map();
+
+function initCache(cache, instances, textureIds, configGroups, cacheFiles) {
+    sparseCoordinator?.close();
+    sparseCoordinator = undefined;
+    const sparse = cacheFiles?.sparse;
+    const presence = sparse && new PresenceBitset(sparse.presenceBits);
+    sparseDat2 = sparse && SparseDat2.from(sparse.dat2);
+    for (const [index, chunk] of earlyDat2Chunks) sparseDat2?.addChunk(index, chunk);
+    earlyDat2Chunks.clear();
+    const store = cacheFiles && CacheSystem.fromFiles(cacheFiles.files, presence, sparseDat2).getStore();
+    let js5;
+    if (sparse) {
+        if (sparse.fetchChannel) {
+            js5 = sparseCoordinator = new WorkerJs5Coordinator(store, sparse.fetchChannel);
+        } else {
+            js5 = new Js5RangeClient(sparse.dat2Url, store, sparse.dat2Version);
+            const persistence = new Js5Persistence(sparse.cacheName, sparse.dat2Url, sparseDat2);
+            js5.readStored = (start, length) => persistence.read(start, length);
+            js5.onFetched((start, bytes) => persistence.queue(start, bytes.byteLength));
+        }
+    }
+    const fetchGroup = store && ((index, group) => CacheIndex.read(index, group, store, js5));
+    initWorker(cache, instances, textureIds, configGroups, fetchGroup);
+}
 
 function initWorker(cache, instances, textureIds, configGroups, fetchGroup) {
     transparentTextures = new Set(textureIds);
@@ -656,7 +689,12 @@ if (typeof self !== "undefined") self.onmessage = async ({data: {id, operation, 
             case "setPerformancePolicy": renderDataWorker.setPerformancePolicy(payload); break;
             case "initCache":
                 worldMapEpoch = payload.worldMapEpoch;
-                renderDataWorker.initCache(payload.cache, payload.npcInstances, payload.transparentTextureIds, payload.configGroups);
+                initCache(payload.cache, payload.npcInstances, payload.transparentTextureIds, payload.configGroups, payload.cacheFiles);
+                break;
+            case "addCacheChunk":
+                if (sparseDat2) sparseDat2.addChunk(payload.index, payload.chunk);
+                else earlyDat2Chunks.set(payload.index, payload.chunk);
+                sparseCoordinator?.recheck();
                 break;
             case "setNpcInstances": renderDataWorker.setNpcInstances(payload); break;
             case "cancelWorldMapTiles": renderDataWorker.cancelWorldMapTiles(payload); break;

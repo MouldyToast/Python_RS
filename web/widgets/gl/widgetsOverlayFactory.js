@@ -20,7 +20,7 @@ export function createWidgetsOverlay(host, client, manifest) {
     renderCanvas.setAttribute("aria-hidden", "true");
     const renderer = new GLRenderer(renderCanvas);
     const redraw = () => overlay.requestRender();
-    const modelLoader = new IndexModelLoader(new CacheIndex(7, manifest.indices[7]));
+    const modelLoader = new IndexModelLoader(new CacheIndex(7, manifest.indices[7], undefined, undefined, client.fetchGroup));
     const itemIcons = new ItemIconRenderer(modelLoader, client.cs2Factory.getTextureLoader());
     const textures = new TextureCache(renderer, client.getSpriteCache(manifest), redraw, itemIcons);
     const models = new Model2DRenderer(modelLoader, renderer, redraw);

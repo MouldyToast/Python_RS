@@ -2,6 +2,7 @@ import gameCache from "../../game-cache.json" with { type: "json" };
 import { Archive } from "./Archive.js";
 import { Container } from "./Container.js";
 import { ByteBuffer } from "../io/ByteBuffer.js";
+import { isGroupMissingError } from "./js5/GroupMissingError.js";
 
 export class GroupCache {
     constructor(load, capacity) {
@@ -30,11 +31,29 @@ export class GroupCache {
 }
 
 export class CacheIndex {
+    static META_INDEX_ID = 255;
+
     static async fetchGroup(index, id, origin = "", request = fetch) {
         const response = await request(`${origin}/scene/cache/${gameCache.cache}/${index}/${id}.dat2`);
         if (!response.ok) throw new Error(`Cache group ${index}/${id}: ${response.status}`);
         const buffer = new ByteBuffer(new Uint8Array(await response.arrayBuffer()));
         return (await Container.decode(buffer)).data;
+    }
+
+    static async read(index, id, store, js5) {
+        try {
+            let bytes;
+            try {
+                bytes = store.read(index, id);
+            } catch (error) {
+                if (!js5 || !isGroupMissingError(error)) throw error;
+                await js5.requestGroup(index, id);
+                bytes = store.read(index, id);
+            }
+            return (await Container.decode(new ByteBuffer(bytes))).data;
+        } catch {
+            return CacheIndex.fetchGroup(index, id);
+        }
     }
 
     constructor(index, fileIds, preloaded, names, fetchGroup = CacheIndex.fetchGroup) {

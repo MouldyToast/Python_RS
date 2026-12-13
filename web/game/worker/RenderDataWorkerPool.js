@@ -79,7 +79,7 @@ export class RenderDataWorkerPool {
         await Promise.all(this.workers.map(({worker}) => task(worker)));
     }
 
-    initCache(cache, npcInstances = [], transparentTextureIds = [], configGroups) {
+    initCache(cache, npcInstances = [], transparentTextureIds = [], configGroups, cacheFiles) {
         const worldMapEpoch = ++this.worldMapEpoch;
         this.npcPoseGeneration++;
         for (const cancel of this.npcPoseRequests) cancel();
@@ -92,8 +92,13 @@ export class RenderDataWorkerPool {
         const policy = getWorkerPerformancePolicy();
         return this.runAll(worker => Promise.all([
             worker.request("setPerformancePolicy", policy),
-            worker.request("initCache", {cache, npcInstances, transparentTextureIds, configGroups, worldMapEpoch}),
+            worker.request("initCache", {cache, npcInstances, transparentTextureIds, configGroups, worldMapEpoch, cacheFiles}),
         ]));
+    }
+
+    addCacheChunk(index, chunk) {
+        if (this.disposed) return;
+        void this.runAll(worker => worker.request("addCacheChunk", {index, chunk})).catch(() => {});
     }
 
     setVars(vars) {
