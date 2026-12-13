@@ -7,6 +7,14 @@ from api.instances.instance_region import in_instance_area, get_region_manager
 logger = logging.getLogger("rsprox.buildarea")
 
 
+def root_position(session):
+    """Use the boat anchor for the root scene while player coordinates are deck-local."""
+    ride = getattr(session, "worldentity_ride", None)
+    if ride is not None:
+        return ride[1], ride[2], ride[3]
+    return session.cur_x, session.cur_z, session.cur_level
+
+
 class PlayerBuildAreaProcessor:
     def __init__(self, map_loader):
         self.map_loader = map_loader

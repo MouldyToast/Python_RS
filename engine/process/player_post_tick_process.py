@@ -19,6 +19,7 @@ Runs four player phases after world post-tick:
 """
 import logging
 
+from engine.process.player_build_area_processor import root_position
 from net.player_info import build_tick_packets
 from net.session_codecs import server_tick_end
 from net.worldentity_info import build_worldentity_packets, select_boats
@@ -71,11 +72,7 @@ class PlayerPostTickProcess:
             # SL6b: root presence for the player-visibility rule —
             # the ride anchor while aboard (instance cur coords can
             # never satisfy a root distance check), cur ashore.
-            we_ride = getattr(session, "worldentity_ride", None)
-            if we_ride is not None:
-                pi._root_x, pi._root_z = we_ride[1], we_ride[2]
-            else:
-                pi._root_x, pi._root_z = session.cur_x, session.cur_z
+            pi._root_x, pi._root_z, _ = root_position(session)
             self.player_registry.update_position(
                 session.player_index, session.cur_level,
                 session.cur_x, session.cur_z)
@@ -132,12 +129,7 @@ class PlayerPostTickProcess:
             # 15-tile render distance). All three MUST share one value
             # or the client reconstructs NPC adds against the wrong
             # base — the "NPCs on the water" displacement.
-            we_ride = getattr(session, "worldentity_ride", None)
-            if we_ride is not None:
-                root_x, root_z, root_level = we_ride[1], we_ride[2], we_ride[3]
-            else:
-                root_x, root_z = session.cur_x, session.cur_z
-                root_level = session.cur_level
+            root_x, root_z, root_level = root_position(session)
             root_rebuild = getattr(session, "pending_root_rebuild", None)
             if root_rebuild is not None:
                 # Mid-sail REBUILD_NORMAL_V3 (sailing SL4) — queued

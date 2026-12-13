@@ -34,6 +34,7 @@ from collections import deque
 from net.effect_codecs import camera_reset
 from net.social_codecs import filters
 from net.protocol import encode_if_open_sub, encode_if_set_events, encode_varp_reset
+from engine.process.player_build_area_processor import root_position
 from net.player_info import build_tick_packets
 from net import player_codecs as player_packets
 from api.npc.npc_info import NpcInfoState
@@ -571,19 +572,11 @@ class PlayerLoginProcess:
         # boat root instead (same override player_post_tick_process
         # applies every tick; capture: login Tick 0 root SAW level 0,
         # origin at the boat root).
-        _we_ride = getattr(session, "worldentity_ride", None)
-        if _we_ride is not None:
-            _tick_x, _tick_z = _we_ride[1], _we_ride[2]
-            _tick_level = _we_ride[3]
-        else:
-            _tick_x, _tick_z = session.cur_x, session.cur_z
-            _tick_level = session.cur_level
+        root_x, root_z, root_level = root_position(session)
         tick_data = build_tick_packets(
             session.packet_writer,
             session.player_info_state,
-            _tick_x,
-            _tick_z,
-            _tick_level,
+            root_x, root_z, root_level,
             build_center_x=session.build_center_x,
             build_center_z=session.build_center_z,
             tick_context="INITIAL_TICK",

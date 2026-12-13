@@ -137,3 +137,45 @@ assert.throws(() => decodeServerPacket("rebuild_region", bytes.subarray(0, -1)),
             loader.load_square(1, 2)
         cache.read_group.assert_any_call(5, 0x3264)
         decrypt.assert_called_once_with(b"map", (1, 2, 3, -1))
+
+    async def test_login_aboard_first_observer_order(self):
+        from engine.process.player_login_process import PlayerLoginProcess
+
+        sent = []
+
+        def record(prot, payload, context):
+            sent.append((prot[0], bytes(payload)))
+            return b"packet"
+
+        state = SimpleNamespace(tick_count=0, encode_tick=lambda: b"actors",
+                                set_move_speed=Mock(), clear_pending=Mock())
+        session = SimpleNamespace(player_index=1, username="test", ticks_sent=0, fully_ready=False,
+                                  rebuild_sent=False, writer=Mock(drain=AsyncMock()),
+                                  packet_writer=Mock(send_raw=record, packet_count=0),
+                                  player_info_state=state)
+        game = SimpleNamespace(player_registry=None, map_loader=Mock())
+
+        async def login(*args, **kwargs):
+            await GameServer._send_rebuild_login(game, *args, **kwargs)
+
+        def board(player, **kwargs):
+            player.worldentity_ride = (7, 3222, 3218, 0)
+            player.cur_x, player.cur_z, player.cur_level = 6435, 36, 1
+            state._we_pending = (b"add", b"deck", 7, None, [])
+
+        process = PlayerLoginProcess({}, Mock(), Mock(), Mock(), SimpleNamespace(toplevel_id=161),
+                                     SimpleNamespace(defs={}), Mock(), Mock(), login, AsyncMock())
+        with patch("engine.process.player_login_process.send_login_packets", side_effect=board):
+            await process.add_player(session)
+        self.assertEqual([op for op, _ in sent[:2]], [25, 114])
+        self.assertEqual(decode_login(*sent[0])[0], (3222, 3218, 0))
+        first = next(i for i, (opcode, _) in enumerate(sent) if opcode == 116)
+        block = sent[first:]
+        self.assertEqual(block[0], (116, bytes(3)))
+        self.assertEqual(block[1], (144, b"add"))
+        self.assertEqual(block[2:5], [(75, bytes([54, 50])), (32, b"actors"), (147, bytes(1))])
+        self.assertEqual(block[5:8], [(116, b"\0\7\1"), (75, bytes(2)), (20, b"deck")])
+        self.assertEqual(block[8:], [(145, bytes(1)), (116, bytes(3)), (23, b"")])
+        self.assertIsNone(state._we_pending)
+        state.clear_pending.assert_called_once()
+        self.assertEqual(session.ticks_sent, 1)
