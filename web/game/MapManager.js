@@ -227,8 +227,17 @@ export class MapManager {
             this.canReuseMap(key, source, mesh));
     }
 
-    loadMap({mx, mz, key}, border = false) {
-        if (this.loadingMapIds.has(key) || this.loadingMapIds.size >= this.parallelism ||
+    isStreamMapReady(mapId) {
+        const key = `${mapId >> 8},${mapId & 0xff}`;
+        return this.terrain.has(key) || this.invalidMapIds.has(key);
+    }
+
+    loadMap({mx, mz, key}, border = false, first = false) {
+        // Give a newly prioritized square a worker slot if an existing job
+        // already reached the upload gate and is waiting for that square.
+        const hasSlot = this.loadingMapIds.size < this.parallelism || (first &&
+            [...this.loadingMapIds.values()].filter(job => !job.waitingForUpload).length < this.parallelism);
+        if (this.loadingMapIds.has(key) || !hasSlot ||
             (!border && this.isTargetMapReady(key)) ||
             Date.now() < (this.mapLoadFailures.get(key)?.retryAfter ?? 0)) return false;
         const controller = new AbortController();
@@ -255,7 +264,11 @@ export class MapManager {
                 }
                 this.retainSquare(key, source);
             }
-            await this.installSquare(key, source, current, signal);
+            await this.installSquare(key, source, current, signal, undefined, () => {
+                if (!current()) return;
+                job.waitingForUpload = true;
+                this.updateMapLoads();
+            });
             if (!current()) return;
             if (!this.terrain.has(key)) throw new Error(`Map square ${key} finished without installed geometry.`);
             this.mapLoadFailures.delete(key);
@@ -299,6 +312,10 @@ export class MapManager {
 
     updateMapLoads() {
         if (!this.windowKey || this.disposed || this.signal.aborted) return;
+        // TSPS gates uploads on the ordered grid head. The cache bridge also
+        // queues it when the authoritative grid centre lies outside the view.
+        const first = this.gridMapIds[0];
+        if (first && !this.isStreamMapReady(first.mapId)) this.loadMap(first, false, true);
         for (const square of this.gridMapIds) {
             if (this.targetMapKeys.has(square.key)) this.loadMap(square);
         }

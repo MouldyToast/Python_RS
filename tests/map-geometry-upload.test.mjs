@@ -3,6 +3,9 @@ import test from "node:test";
 import { MapGeometryUpload } from "../web/render/MapGeometryUpload.js";
 import { WebGLMapSquare } from "../web/render/WebGLMapSquare.js";
 import { applyReadyStreamGenerationBatch, cancelPendingMapUploads, queueStreamMapData } from "../web/render/render/streaming.js";
+import { queueLoadMap } from "../web/render/render/streaming2.js";
+import { MapManager } from "../web/game/MapManager.js";
+import { getMapSquareId } from "../web/rs/map/MapFileIndex.js";
 
 function context() {
     const released = [], writes = [], frames = [];
@@ -10,7 +13,7 @@ function context() {
         mapsToLoad: [], gl: {deleteTexture(texture) { released.push(texture); }},
         createBuffer: () => ({}), releaseBuffer: buffer => released.push(buffer),
         writeBuffer(buffer, bytes, offset) { writes.push({buffer, bytes, offset}); },
-        mapManager: {getGridMapIdsSnapshot: () => []},
+        mapManager: {getGridMapIdsSnapshot: () => [], isStreamMapReady: () => false},
         scheduleDraw() {
             if (!frames.length) frames.push(() => applyReadyStreamGenerationBatch(host));
         },
@@ -109,6 +112,7 @@ test("ready maps follow grid order and installation time counts toward the 4 ms 
     t.mock.method(performance, "now", () => now);
     host.mapManager.getGridMapIdsSnapshot = () => [12, 10, 11];
     const installed = [];
+    host.mapManager.isStreamMapReady = id => installed.includes(id);
     const jobs = [11, 10, 12].map(id => queueStreamMapData(host, {geometry: new Float32Array(9)},
         () => true, id, () => { installed.push(id); now += 2; }));
     await Promise.resolve();
@@ -117,6 +121,122 @@ test("ready maps follow grid order and installation time counts toward the 4 ms 
     assert.equal(frames.shift()(), 1);
     assert.deepEqual(installed, [12,10,11]);
     assert.deepEqual(await Promise.all(jobs), [true,true,true]);
+});
+
+test("an unavailable first square holds neighbors before buffer allocation", async () => {
+    const {host, writes, frames} = context();
+    host.mapManager.getGridMapIdsSnapshot = () => [10, 11];
+    const installed = [];
+    const queue = (id, current = () => true, options) => queueStreamMapData(host,
+        {geometry: new Float32Array(9)}, current, id, () => installed.push(id), options);
+    const neighbor = queue(11);
+    const staleFirst = queue(10, () => false);
+    assert.equal(frames.shift()(), 0);
+    assert.equal(await staleFirst, false);
+    assert.deepEqual(installed, []);
+    assert.deepEqual(writes, []);
+    const instance = queue(10, () => true, {instance: true});
+    assert.equal(frames.shift()(), 1);
+    assert.equal(await instance, true);
+    assert.deepEqual(installed, [10]);
+    const worldFirst = queue(10);
+    frames.shift()();
+    assert.deepEqual(await Promise.all([worldFirst, neighbor]), [true, true]);
+    assert.deepEqual(installed, [10, 10, 11]);
+});
+
+test("a resident or known-absent first square opens the upload gate", async () => {
+    const first = getMapSquareId(50, 50), neighbor = getMapSquareId(51, 50);
+    for (const resident of [true, false]) {
+        const {host, frames} = context();
+        const map = host.mapManager = new MapManager(undefined, {});
+        map.gridMapIds = [{mapId: first}, {mapId: neighbor}];
+        if (resident) map.terrain.set("50,50", {});
+        else map.invalidMapIds.add("50,50");
+        const job = queueStreamMapData(host, {geometry: new Float32Array(9)}, () => true, neighbor, () => {});
+        assert.equal(frames.shift()(), 1);
+        assert.equal(await job, true);
+    }
+});
+
+test("the renderer hands worker geometry to the stream and publishes it on upload", async () => {
+    const {host: uploadHost, frames} = context();
+    const scene = {square: [50, 50], planes: [{locations: []}], textures: {}};
+    const key = "50,50", id = getMapSquareId(50, 50);
+    const map = uploadHost.mapManager = new MapManager(scene, {releaseMesh() {}});
+    map.gridMapIds = [{mapId: id}];
+    const heightMapTexture = {};
+    map.terrain.set(key, {edge: 0, bytes: 0, heightMapTexture, heightMapTextureData: new Int16Array(1)});
+    const data = {
+        geometry: new Float32Array(9), floor: new Float32Array(),
+        animatedLocations: [], heightMapTextureData: new Int16Array(),
+    };
+    const enteredQueue = Promise.withResolvers();
+    const events = [];
+    const host = {
+        renderer: {locMapRevisions: new Map(), onLocAnimationReady: () => events.push("animations")},
+        mapManager: map, uploadHost,
+        worker: {async queueLoad(operation, input) {
+            assert.equal(operation, "terrain");
+            assert.deepEqual(input.scene.square, scene.square);
+            events.push("worker");
+            return data;
+        }},
+        squareBuildInput: () => ({
+            scene, key, neighbors: [], level: 0, plane: scene.planes[0], edge: 0, variantKey: "build",
+            locAnimationOverrides: new Map(), textureIdIndexMap: new Map(),
+        }),
+        getSquareNpcBundles: () => [],
+        uploadMaterials: () => events.push("materials"),
+        registerMinimapData: () => events.push("minimap"),
+        loadVisibleNpcModels: () => events.push("npcs"),
+    };
+    const loading = queueLoadMap(host, key, scene, () => true, new AbortController().signal,
+        undefined, enteredQueue.resolve);
+    await enteredQueue.promise;
+    assert.deepEqual(events, ["worker", "materials"]);
+    assert.equal(frames.shift()(), 1);
+    await loading;
+    assert.deepEqual(events, ["worker", "materials", "minimap", "npcs", "animations"]);
+    assert.equal(map.terrain.get(key).heightMapTexture, heightMapTexture);
+});
+
+test("a rebase can build its new first square with a retained upload holding the only slot", async () => {
+    const {host, frames} = context();
+    const clientState = {baseX: 3176, baseY: 3176};
+    const queued = new Map([[50, Promise.withResolvers()], [51, Promise.withResolvers()]]);
+    const installed = [];
+    const map = host.mapManager = new MapManager(undefined, {
+        clientState, parallelism: 1, signal: new AbortController().signal,
+        hasTerrain: (x, z) => z === 50 && (x === 50 || x === 51),
+        async readSquare(x, z) { return {square: [x, z]}; },
+        installSquare(key, {square: [x, z]}, current, signal, instance, onQueued) {
+            return queueStreamMapData(host, {geometry: new Float32Array(9)}, current, getMapSquareId(x, z), () => {
+                installed.push(x);
+                map.setMesh(key, {bytes: 0});
+            }, {onQueued() {
+                onQueued();
+                queued.get(x).resolve(signal);
+            }});
+        },
+        releaseMesh() {}, onDraw: host.scheduleDraw,
+    });
+    const update = () => map.update({x: 3254, z: 3232});
+    try {
+        update();
+        const retained = await queued.get(50).promise;
+        clientState.baseX = 3224;
+        update();
+        assert.equal(retained.aborted, false);
+        assert.equal(frames.shift()(), 0);
+        await queued.get(51).promise;
+        frames.shift()();
+        assert.deepEqual(installed, [51, 50]);
+        assert.equal(await map.initialWindowReady, true);
+    } finally {
+        map.dispose();
+        cancelPendingMapUploads(host);
+    }
 });
 
 test("held frames skip stale data and respect the single-square policy", async () => {

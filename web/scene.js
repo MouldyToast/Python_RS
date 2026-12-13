@@ -1,5 +1,4 @@
 import { isInSceneLocBorder } from "./rs/scene/SceneNormals.js";
-import { getMapSquareId } from "./rs/map/MapFileIndex.js";
 import { Frustum } from "./game/Frustum.js";
 import { ACTOR_GROUND_CLEARANCE_MODEL_UNITS } from "./render/render/init/shaders.js";
 import { publishMinimapView, registerMinimapData } from "./render/render/minimap.js";
@@ -31,7 +30,7 @@ import { footprintHalf, npcFootprint, playerFootprint } from "./game/scene/Actor
 import { resolveHeightSamplePlaneForLocal } from "./game/scene/PlaneResolver.js";
 import { SCENE_BORDER_SIZE, squareNpcInstances, createNpcRenderBundles, applySquareLocs } from "./render/loader/SdMapDataLoader.js";
 import { takeSceneResources } from "./render/render/init/cache.js";
-import { createModelInfoTexture, WebGLMapSquare } from "./render/WebGLMapSquare.js";
+import { createModelInfoTexture } from "./render/WebGLMapSquare.js";
 import {
     actorHeading, actorPosition, animationTrack, movePlayer, updateInteractionRotation,
 } from "./scene_actor.js";
@@ -39,8 +38,8 @@ import { createNpcPoseCache } from "./render/npc/AsyncNpcPoseCache.js";
 import { computeFrameRoofPlaneLimit } from "./render/render/camera/roof.js";
 import { roofRangeVisible } from "./render/RoofCutaway.js";
 import { resolveScenery, squareHeight } from "./scene_geometry.js";
-import { cancelPendingMapUploads, queueStreamMapData } from "./render/render/streaming.js";
-import { mapNeighbors, needsBorderUpdate, queueLoadMap, readSquare } from "./render/render/streaming2.js";
+import { cancelPendingMapUploads } from "./render/render/streaming.js";
+import { mapNeighbors, needsBorderUpdate, queueLoadMap, queueTerrainLoad, readSquare } from "./render/render/streaming2.js";
 import { beginLocReloadBatch, loadLocMap } from "./render/render/map.js";
 import { MapManager } from "./game/MapManager.js";
 import { cameraView, installOrbit } from "./camera.js";
@@ -407,7 +406,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         }
         const reloadVersion = renderer.locReloadVersions?.get(key);
         const build = squareBuildInput(key, scene, instance, locSourceUpdate);
-        const {result} = queueLoadMap(worker, {...build, locUpdate, locSourceUpdate, instance: !!instance, npcTypes: [],
+        const {result} = queueTerrainLoad(worker, {...build, locUpdate, locSourceUpdate, instance: !!instance, npcTypes: [],
             residentAnimations: new Set(square.sceneryAnimations.map(track => track.geometryKey))}, signal);
         const data = await result;
         if (!current()) return;
@@ -437,81 +436,19 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         return scene;
     }
 
-    async function installSquare(key, scene, windowCurrent, windowSignal, instance) {
-        const [mx, mz] = scene.square;
-        const x = mx * 64, z = mz * 64;
-        const existing = (instance?.meshes ?? terrain).get(key);
-        const version = renderer.locReloadVersions?.get(key);
-        const current = () => windowCurrent() && (instance || version === renderer.locReloadVersions?.get(key) &&
-            (scene.locRevision ?? 0) === (renderer.locMapRevisions.get(key) ?? 0));
-        if (!current()) {
-            if (!instance && !existing && windowCurrent()) mapManager.refreshGrid();
-            return;
-        }
-        const build = squareBuildInput(key, scene, instance);
-        const {edge, variantKey, locAnimationOverrides} = build;
-        // Face visibility can change in either direction as border squares enter or leave.
-        if (existing?.variantKey === variantKey && existing.edge === edge) {
-            existing.sceneryVars = sceneryVars;
-            existing.reloadVersion = version;
-            return;
-        }
-
-        const npcTypes = [];
-        for (const { template, instances } of (instance ? [] : getSquareNpcBundles(scene))) {
-            if (template && !template.buffer && !template.loading && !template.missing &&
-                !(template.retryAt > performance.now())) npcTypes.push(instances[0].type);
-        }
-        const {result: built} = queueLoadMap(worker, {
-            ...build, edgeChanged: existing?.edge !== edge, instance: !!instance, npcTypes,
-        }, windowSignal);
-        const staticFrames = npcTypes.map(type => {
+    const mapLoadHost = {
+        renderer, mapManager, uploadHost, squareBuildInput, worker, getSquareNpcBundles,
+        uploadMaterials, registerMinimapData, loadVisibleNpcModels, installLocAnimations,
+        loadNpcModel(type, model) {
             const entry = npcMeshes.get(type);
             entry.loading = true;
             loadingNpcModels++;
-            return loadNpc(type, entry, built.then(square => square.npcModels.get(type)));
-        });
-        const data = await built;
-        try {
-            await Promise.all([uploadMaterials(data.textures, scene.textureScrolls, current), ...staticFrames]);
-        } catch (error) {
-            if (current()) throw error;
-        }
-        if (!current()) {
-            if (!instance && !existing && windowCurrent()) mapManager.refreshGrid();
-            return;
-        }
-        let square;
-        let installed = false;
-        try {
-            await queueStreamMapData(uploadHost, data, current, getMapSquareId(mx, mz), () => {
-                square = new WebGLMapSquare(uploadHost, data, existing);
-                Object.assign(square, { x, z, edge, variantKey, locAnimationOverrides,
-                    sceneryVars: build.minimapVars, reloadVersion: version, locRevision: scene.locRevision ?? 0,
-                    borderRevisions: build.neighbors.map(source => source ? source.locRevision ?? 0 : undefined),
-                });
-                registerMinimapData(square, data);
-                if (data.sceneryTracks?.length) {
-                    square.bytes += installLocAnimations(square, data.sceneryTracks);
-                    square.updateLocBounds();
-                }
-                if (instance) {
-                    square.bytes += square.installInstanceLocTracks(scene.locAnimations ?? []);
-                    square.updateLocBounds();
-                    instance.meshes.set(key, square);
-                } else {
-                    getSquareNpcBundles(scene);
-                    mapManager.setMesh(key, square);
-                }
-                installed = true;
-                if (!instance) loadVisibleNpcModels();
-                if (!instance) renderer.onLocAnimationReady(locAnimationOverrides.values());
-            });
-        } finally {
-            WebGLMapSquare.cancelPreparedLoad(data);
-            if (!installed) square?.delete(existing);
-            if (!installed && !instance && !existing && windowCurrent() && !current()) mapManager.refreshGrid();
-        }
+            return loadNpc(type, entry, model);
+        },
+    };
+
+    function installSquare(key, scene, current, signal, instance, onQueued) {
+        return queueLoadMap(mapLoadHost, key, scene, current, signal, instance, onQueued);
     }
 
     uploadActor(avatarBuffer, avatar);
