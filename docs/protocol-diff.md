@@ -20,3 +20,16 @@ A review can supply `--alias server_to_client NPC_INFO_SMALL_V5 NPC_INFO_SMALL_V
 The current probes compare five packet layouts. The Python source probes and frozen vectors cover movement, opening a sub-interface, setting event ranges and large varps. A Python source refactor or a new decoder layout can require another probe. The minimap probe verifies Python's movement prefix, and its additional telemetry remains for review. All other codec rows point to a likely decoder or its directory for manual review. A catalogue match alone leaves those rows open. Review those cases with pinned rsprox and RsProt before changing production bindings.
 
 The pinned 239 audit identifies the old layout for all five probes, while the pinned 243 audit identifies the target layout. In the offline regression a seven-byte IF_OPENSUB with opcode 1 and the old transform order is still flagged for a codec port.
+
+## Include cache references in the same report
+
+Supply two decoded `osrs-dumps` directories to include the cache audit. Keep the selected dump snapshots with the upstream pins for the upgrade. For the historical 239 → 243 rehearsal, export `data/osrs-dumps` from the pinned `rev239` tree into a separate directory and use the current revision-243 dump as the target.
+
+```powershell
+python -m tools.protocol_diff @comparison --python-ref HEAD --python-catalogue net/protocol_defs_r243.py --old-dumps ../rev239-dump/data/osrs-dumps --target-dumps data/osrs-dumps > upgrade-audit.md
+python -m tools.cache_diff --python-ref HEAD --old-dumps ../rev239-dump/data/osrs-dumps --target-dumps data/osrs-dumps --format json
+```
+
+The audit follows OpenRune's approach of checking project references against a target snapshot and reporting the files that use them. Python_RS reads declarations, aliases and common import-based usages from the pinned Git tree without executing that tree's Python. It reuses the dump readers for interfaces, varbits, client scripts and inventories. It reports missing and unassigned symbols, mismatched declarations, and changes such as an unchanged varbit ID with a different parent or range. JSON includes every audited declaration. Markdown lists differences and items needing review. [OpenRune GamevalChecker](https://github.com/OpenRune/OpenRune-Server/blob/599c8b77b8c9ad8965535d91b90a00c35521a8e5/or-cache/src/main/kotlin/dev/openrune/tools/GamevalChecker.kt)
+
+This audit covers the shared declarations in `api/config/refs.py` and inventory capacities in `engine/game/inv.py`. Caller locations are a static index of common imports and attribute references. Hardcoded IDs, runtime lookups, definition formats, and packed cache verification need separate evidence. Verify the revision and provenance of both decoded dumps when supplying them. For a future revision upgrade, keep changed definitions in the review even when Python already declares the target ID.

@@ -406,7 +406,11 @@ def main(argv=None):
     parser.add_argument("--unsupported", nargs=2, action="append", metavar=("DIRECTION", "NAME"), default=[])
     parser.add_argument("--alias", nargs=3, action="append", metavar=("DIRECTION", "OLD_NAME", "TARGET_NAME"), default=[])
     parser.add_argument("--format", choices=("markdown", "json"), default="markdown")
+    parser.add_argument("--old-dumps", type=Path, help="Old osrs-dumps directory for a combined audit")
+    parser.add_argument("--target-dumps", type=Path, help="Target osrs-dumps directory for a combined audit")
     args = parser.parse_args(argv)
+    if (args.old_dumps is None) != (args.target_dumps is None):
+        parser.error("Supply --old-dumps and --target-dumps together.")
     aliases = {(direction, old): new for direction, old, new in args.alias}
     if (len(aliases) != len(args.alias)
             or len({(direction, new) for direction, _, new in args.alias}) != len(args.alias)):
@@ -414,15 +418,24 @@ def main(argv=None):
     if any(direction not in DIRECTIONS for direction, *_ in args.alias + args.unsupported):
         parser.error(f"Direction must be one of {', '.join(DIRECTIONS)}.")
     try:
+        python = GitTree.resolve(args.python_repo, args.python_ref)
         report = compare(
             (GitTree.resolve(args.rsprox, args.old_ref), args.old_revision),
             (GitTree.resolve(args.rsprox, args.target_ref), args.target_revision),
-            GitTree.resolve(args.python_repo, args.python_ref), args.python_catalogue,
+            python, args.python_catalogue,
             {tuple(pair) for pair in args.unsupported}, aliases,
         )
-    except (subprocess.CalledProcessError, SyntaxError, StopIteration, ValueError) as exc:
+        cache_markdown = ""
+        if args.old_dumps is not None:
+            from tools import cache_diff
+
+            cache_report = cache_diff.audit(python, args.old_dumps, args.target_dumps)
+            report["cache"] = cache_report
+            if args.format == "markdown":
+                cache_markdown = "\n" + cache_diff.markdown(cache_report)
+    except (OSError, subprocess.CalledProcessError, KeyError, SyntaxError, StopIteration, ValueError) as exc:
         parser.error(f"Could not read the pinned protocol sources: {exc}")
-    print(json.dumps(report, indent=2) if args.format == "json" else markdown(report), end="\n" if args.format == "json" else "")
+    print(json.dumps(report, indent=2) if args.format == "json" else markdown(report) + cache_markdown, end="\n" if args.format == "json" else "")
 
 
 if __name__ == "__main__":
