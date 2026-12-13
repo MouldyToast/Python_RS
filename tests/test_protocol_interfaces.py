@@ -73,6 +73,63 @@ class InterfacePackets(unittest.IsolatedAsyncioTestCase):
                          (ClientProt.RESUME_PAUSEBUTTON, bytes.fromhex("0500a6038400")))
         self.assertEqual(interface_codecs.decode_pause_button(bytes.fromhex("0500a6038400")), (934, 5, 4))
 
+    async def test_all_settings_button_mounts_native_modal_and_applies_a_setting(self):
+        from api.config.refs import varbits
+        from api.parsers.dumps_loader import DumpsLoader
+        from content.settings_all import SettingsAllPlugin
+        from content.settings_tab import SettingsTabPlugin
+        from engine.game.varbits import PlayerVarps, VarbitStore
+
+        dumps = DumpsLoader(Path(__file__).resolve().parents[1] / "data/osrs-dumps").load()
+        bus = EventBus()
+        game = SimpleNamespace(bus=bus, dumps_loader=dumps)
+        SettingsTabPlugin().startup(bus, game)
+        SettingsAllPlugin().startup(bus, game)
+        store = VarbitStore()
+        store.defs = dumps.varbit_defs
+        session = self.session
+        session.username = "Settings"
+        session.varps = PlayerVarps(store)
+        session.settings_searching = False
+        session.varps.set_varbit(varbits.desktop_shiftclickdrop_enabled, 1)
+
+        ui = BrowserWidgetActions()
+        ui.record("if_open_sub", interface_codecs.open_sub(116, 161, 87, 1))
+
+        async def dispatch(uid, op, slot, item_id):
+            bus.publish("if_button", uid, session=session, op=op, sub=slot)
+            types = {ServerProt.IF_OPENSUB[0]: "if_open_sub", ServerProt.IF_CLOSESUB[0]: "if_close_sub",
+                     ServerProt.IF_SETEVENTS_V2[0]: "if_set_events_v2"}
+            for packet, payload in self.packets:
+                if packet[0] in types:
+                    ui.record(types[packet[0]], payload)
+
+        native = SimpleNamespace(if_buttonx=AsyncMock(side_effect=dispatch))
+        async def click(group, child, slot=-1):
+            self.packets.clear()
+            async def stream():
+                yield json.dumps(dict(type="widget_action", uid=(group << 16) | child, op=1, slot=slot))
+            await relay_input(stream(), native, session, game, ui)
+
+        await click(134, 24, 3)
+        native.if_buttonx.assert_not_awaited()
+        await click(116, 32)
+        self.assertEqual(self.packets[0][1], interface_codecs.open_sub(134, 161, 16, 0))
+        self.assertTrue(ui.contains_modal(134))
+        self.assertTrue(ui.has_event(134, 20, 540, IfEvent.Op1))
+        self.assertTrue(ui.has_event(134, 20, 540, IfEvent.IfScriptTrigger))
+        await click(134, 24, 3)  # Controls
+        await click(134, 20, 8)  # Shift click to drop items
+        self.assertEqual(session.varps.get_varbit(varbits.desktop_shiftclickdrop_enabled), 0)
+        await click(134, 11)
+        self.assertEqual(session.varps.get_varbit(varbits.floater_search_listen_for_keyboard), 1)
+        await click(134, 4)
+        self.assertFalse(ui.is_open(134))
+        self.assertFalse(session.settings_searching)
+        self.assertEqual(session.varps.get_varbit(varbits.floater_search_listen_for_keyboard), 0)
+        await click(116, 32)
+        self.assertTrue(ui.has_event(134, 24, 3, IfEvent.Op1))
+
     def test_cargo_withdraw_uses_the_clicked_slot_and_updates_the_other_inventory(self):
         cargo = Inv(INV_CARGOHOLD, 240)
         cargo[0], cargo[1] = (995, 8), (995, 17)

@@ -1127,6 +1127,10 @@ class varps:
 class varbits:
     """Player varbits (osrs-dumps/symbols/varbit.sym)."""
     # settings
+    settings_category             = 9656
+    settings_selected_setting     = 9657
+    floater_is_searching          = 16073
+    floater_search_listen_for_keyboard = 16074
     desktop_shiftclickdrop_enabled  = 11556
     option_acceptaid                = 4180
     option_areasounds_saved         = 12428
@@ -1733,7 +1737,7 @@ _EVENT_TABLE = {
     components.ehc_worldhop_buttons: (0, 900, (1,)),
 
     # --- All Settings modal (134) ---
-    # Rows are cc_create'd by settings_init (settings.if3:18 onload).
+    # Rows are cc_create'd by settings_init (settings:universe onload).
     # Ops are client-side cc_setonop and still require the event grant,
     # same as (116, 38)/(116, 39).
     #
@@ -1750,7 +1754,7 @@ _EVENT_TABLE = {
     #   134:24   10  (one per category)
     #   134:29   42  (14-option enum_3506 x 3 children per option)
     # Ranges are sized well above those; the jukebox already uses 4095.
-    components.settings_settings_clickzone:  (0, 255,  (1, 2)),  # settings_clickzone   -- every row
+    components.settings_settings_clickzone:  (0, 540,  (1, 2)),  # settings_clickzone   -- every row
                                     #   op2 = "Input" on param_2515
                                     #   dropdowns (Interface scaling)
     components.settings_settings_content:  (0, 1023, (1,)),    # settings_content     -- tick rects
@@ -1760,7 +1764,7 @@ _EVENT_TABLE = {
     components.settings_settings_sliderclickzone:  (0, 127,  (1,)),    # sliderclickzone      -- tick rects
                                     #   for sliders with param_1105=true
     components.settings_categories_clickzone:  (0, 15,   (1,)),    # categories_clickzone -- 10 tabs
-    components.settings_dropdown_buttons:  (0, 63,   (1,)),    # dropdown_buttons     -- open dropdown
+    components.settings_dropdown_buttons:  (0, 511,   (1,)),    # dropdown_buttons     -- open dropdown
 }
 
 

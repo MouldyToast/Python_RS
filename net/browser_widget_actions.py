@@ -1,6 +1,6 @@
-"""Track sailing widget mounts and operation masks from the native output stream."""
+"""Track widget mounts and operation masks from the native output stream."""
 
-from api.config.refs import interfaces
+from api.config.refs import components, interfaces
 from api.player_output.dialogs import PAUSEBUTTON_HANDLERS
 from api.player_output.interfaces import IfEvent, InterfaceState
 from net.interface_codecs import unpack_combined
@@ -11,6 +11,8 @@ SAILING_INTERFACES = frozenset(
     value for name, value in vars(interfaces).items()
     if name.startswith(("sailing_", "port_task_")) and type(value) is int
 )
+
+ACTION_INTERFACES = SAILING_INTERFACES | {interfaces.all_settings}
 
 
 class BrowserWidgetActions(InterfaceState):
@@ -34,7 +36,7 @@ class BrowserWidgetActions(InterfaceState):
             group, child = unpack_combined(buf.g4_alt1())
             end = buf.g2_alt1()
             ops = buf.g4_alt1() & 0xffffffff
-            if group in SAILING_INTERFACES:
+            if group in ACTION_INTERFACES:
                 self.set_events(group, child, -1 if start == 65535 else start,
                                 -1 if end == 65535 else end, (ops << 32) | flags)
 
@@ -44,9 +46,13 @@ class BrowserWidgetActions(InterfaceState):
         group, child = unpack_combined(uid)
         if (group, child) == (593, 48):
             return self.contains_overlay(group) and op == 1 and slot == -1 and bus.contains("if_button", uid)
-        if group not in SAILING_INTERFACES or not self.is_open(group) or not bus.contains("if_button", uid):
+        if (group, child) == components.settings_side_settings_open:
+            return self.is_open(group) and slot == -1 and op == 1 and bus.contains("if_button", uid)
+        if group not in ACTION_INTERFACES or not self.is_open(group) or not bus.contains("if_button", uid):
             return False
         mask = self.events.get(group, {}).get((uid, slot))
+        if mask is None and (group, child) == components.settings_close:
+            return slot == -1 and op in (1, 2)
         # Static cache controls can transmit their primary action without a range packet.
         return bool(mask & (IfEvent.Op1 << (op - 1))) if mask is not None else slot == -1 and op == 1
 

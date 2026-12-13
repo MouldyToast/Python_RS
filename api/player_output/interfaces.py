@@ -215,11 +215,13 @@ class InterfaceState:
 
 def gameframe_flag_packets():
     """Yield packet, payload and context for login and gameframe restoration."""
-    from api.config.refs import build_component_events
+    from api.config.refs import build_component_events, interfaces
     from api.parsers.component_names import COMPONENT_EVENTS
 
     for (interface, component), (start, end, mask) in sorted(
             build_component_events(extra=COMPONENT_EVENTS).items()):
+        if interface == interfaces.all_settings:
+            continue  # Granted on each modal open.
         component_name = f"{interface}:{component}"
         yield (*encode_if_set_events(interface, component, start, end, mask),
                f"IF_SETEVENTS({component_name} {component_name})")

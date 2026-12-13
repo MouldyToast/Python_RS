@@ -24,10 +24,13 @@ registered here at startup.
 import logging
 
 from engine.events.event_bus import PluginScript
-from api.script.script_dsl import on_if_button_id, on_player_login
-from api.config.refs import components, interfaces, varps, varbits
+from api.script.script_dsl import on_if_button_id, on_if_close_id, on_player_login
+from api.config.refs import build_component_events, components, interfaces, varps, varbits
 from content.gameframe import _switch_gameframe
-from api.player_output.ui_api import if_open_overlay, if_close_sub
+from api.player_output.interfaces import IfEvent
+from api.player_output.ui_api import (
+    _note_open_modal, if_close_modals, if_open_main, if_set_events, run_client_script,
+)
 
 logger = logging.getLogger("rsprox.tabs")
 
@@ -36,20 +39,31 @@ IFACE_ALL_SETTINGS = interfaces.all_settings
 
 class SettingsTabPlugin(PluginScript):
     def startup(self, bus, server):
-        floater = components.toplevel_osrs_stretch_floater
+        modal_events = {comp: (start, end, mask) for comp, (start, end, mask) in build_component_events().items()
+                        if comp[0] == IFACE_ALL_SETTINGS}
 
-        # --- "All Settings" modal (interface 134). rsmod:
-        #     ifOpenOverlay(settings) single-arg → floater target. ---
         def open_all_settings(session, op, sub=-1, **_):
-            if_open_overlay(session, IFACE_ALL_SETTINGS, floater)
+            if_open_main(session, IFACE_ALL_SETTINGS)
+            _note_open_modal(session, IFACE_ALL_SETTINGS)
+            # TSPS grants dynamic operations after the modal is mounted.
+            for comp, (start, end, mask) in modal_events.items():
+                if comp == components.settings_settings_clickzone:
+                    mask |= IfEvent.IfScriptTrigger
+                if_set_events(session, comp, start, end, mask)
             logger.info(f"[{session.username}] All Settings opened")
-        on_if_button_id(bus, *components.settings_side_settings_open,
-                        open_all_settings)
 
-        # Settings modal X — a custom close button (IF_BUTTON, not the
-        # steelborder if_close path); closes the floater slot.
+        def end_settings_search(session, **_):
+            session.settings_searching = False
+            session.settings_open_dropdown = None
+            session.varps.set_varbit(varbits.floater_is_searching, 0)
+            session.varps.set_varbit(varbits.floater_search_listen_for_keyboard, 0)
+            run_client_script(session, 2158)  # chatdefault_restoreinput
+
+        on_if_button_id(bus, *components.settings_side_settings_open, open_all_settings)
+        on_if_close_id(bus, IFACE_ALL_SETTINGS, end_settings_search)
+
         def close_all_settings(session, op, sub=-1, **_):
-            if_close_sub(session, floater, "settings")
+            if_close_modals(session, bus)
         on_if_button_id(bus, *components.settings_close, close_all_settings)
 
         # --- Panel tabs (Controls / Audio / Display) → varbit 9683 ---

@@ -3,7 +3,7 @@ content/settings_all.py — All Settings modal (interface 134) dispatch.
 
 Interface 134 holds 541 settings across 10 categories, none of them
 declared as components: every row is cc_create'd at runtime by
-settings_init (settings.if3:18 onload). Clicks arrive as IF_BUTTONX on
+settings_init (settings:universe onload). Clicks arrive as IF_BUTTONX on
 the dynamic containers, carrying only a sub index, so the server has to
 replay the client's index arithmetic to know which setting was hit.
 
@@ -45,6 +45,7 @@ import logging
 import re
 
 from api.config import refs
+from api.player_output.ui_api import run_client_script
 from engine.events.event_bus import PluginScript
 from api.script.script_dsl import on_if_button_id, on_player_login
 
@@ -295,20 +296,31 @@ class SettingsAllPlugin(PluginScript):
         on_player_login(bus, settings_login)
 
         # 134:24 — settings_tab_op sets the category AND clears search.
+        def clear_search_vars(session):
+            session.varps.set_varbit(_vb.floater_is_searching, 0)
+            session.varps.set_varbit(_vb.floater_search_listen_for_keyboard, 0)
+
         def on_tab(session, op, sub=-1, **_):
             if sub < 0 or sub not in CATEGORY_ROWS:
                 return
+            if session.settings_searching:
+                clear_search_vars(session)
+                run_client_script(session, 2158)  # chatdefault_restoreinput
             session.settings_category = sub
             session.settings_searching = False
             session.settings_open_dropdown = None
+            session.varps.set_varbit(_vb.settings_category, sub)
+            session.varps.set_varbit(_vb.settings_selected_setting, 0)
         on_if_button_id(bus, IFACE, COMP_TABS, on_tab)
 
         # 134:11 — searchbar_op sets %floater_is_searching = 1. The op is
-        # only bound while not already searching, so this is the single
-        # entry point. Nothing clears it except a tab click; closing the
-        # modal does not.
+        # only bound while not already searching. As in TSPS, mirror the
+        # two cache varbits and let CS2 release the chat keyboard.
         def on_search(session, op, sub=-1, **_):
             session.settings_searching = True
+            session.varps.set_varbit(_vb.floater_is_searching, 1)
+            session.varps.set_varbit(_vb.floater_search_listen_for_keyboard, 1)
+            run_client_script(session, 2157)  # chatdefault_stopinput
         on_if_button_id(bus, IFACE, COMP_SEARCH, on_search)
 
         # 134:20 — a setting row.
@@ -321,6 +333,11 @@ class SettingsAllPlugin(PluginScript):
                              f"search={getattr(session, 'settings_searching', False)})")
                 return
             key, wtype, label = entry
+            session.varps.set_varbit(_vb.settings_selected_setting, key)
+            if session.settings_searching:
+                category, _ = GLOBAL_ROWS[sub]
+                session.settings_category = category
+                session.varps.set_varbit(_vb.settings_category, category)
             if wtype == WIDGET_DROPDOWN:
                 # Opens the panel; the value arrives later on 134:29.
                 # 134:29 is shared by every dropdown, so the only way to
@@ -374,6 +391,7 @@ class SettingsAllPlugin(PluginScript):
                 logger.debug(f"[{session.username}] dropdown key {key} has "
                              f"no mapped var (device option?) — ignored")
                 return
+            session.varps.set_varbit(_vb.settings_selected_setting, 0)
             kind, var_id = var
             if kind == "varbit":
                 session.varps.set_varbit(var_id, value)

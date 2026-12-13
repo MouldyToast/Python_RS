@@ -95,6 +95,14 @@ Use revision 243, cache 2777 and [TSPS 50f1ef12f](https://github.com/RSPSApp/tsp
 
 Python_RS mounts Quests (399) inside Journal shell 629 at 629:43, where TSPS opens Summary (712) by default. The Journal login plugin registers its nested mount in the native UI state so the existing Welcome replay restores it after the parent shell. Python_RS mounts group 7 directly at 161:83. TSPS uses a group 707 shell with group 7 nested at 707:7. The native direct mount is visible and leaves the shell and channel switch workflow for the tab-specific pass.
 
+### All Settings
+
+TSPS `88c79235cd948192dfbebf65e34b370077ffb717` binds `settings_side:settings_open` (116:32) to `openAllSettings` in `server/plugins/interface/Settings.plugin.js`. The widget action sends `IF_BUTTONX`. The server opens group 134 as a modal on `toplevel_osrs_stretch:mainmodal` (161:16) and then grants operations for the dynamic children with `IF_SETEVENTS_V2`. Python_RS now admits the opener through the browser relay and mounts the modal through `OsrsClient.mountSubInterface` and `WidgetManager.openSubInterface`.
+
+Cache 2796's `settings:universe` (134:1) runs 3826. Proc 3827 builds the window, search bar and category tabs, then proc 3840 builds the active category from cache enums and structs. The shared widget renderer draws those children. The browser routes 134:24 category selection, 134:11 search, 134:20 rows and 134:29 dropdown choices through the native action path. The server mirrors the search varbits and restores the chat keyboard with script 2158 on close.
+
+Verification with cache 2796 built nine visible category tabs and 88 initial rows, traversed the modal in the widget renderer, and exercised category, search and close operations. The protocol regression verifies the open packet, operation grants, the Controls “Shift click to drop items” varbit change, and grant restoration on reopen. Renderer-side effects for foreground/background FPS, fullscreen, view distance and AFK timeout still need the TSPS `game/settings/allSettingsClient` consumers. The TSPS-only catalog override and custom colour, volume-release and keybinding paths also need separate wiring.
+
 ### Resizable root 161 tab map
 
 | Tab | Stone | Icon | Pane | Visible native group | Open tab-specific work |
