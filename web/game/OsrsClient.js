@@ -38,6 +38,7 @@ import { ClientState } from "./ClientState.js";
 import { decodeServerPacket } from "../network/packet/ServerBinaryDecoder.js";
 import { NpcEcs, npcActorId } from "./ecs/NpcEcs.js";
 import { applyNpcUpdate, applyNpcReadd } from "./movement/NpcMovementSync.js";
+import { stopInventoryTransmit } from "./sync/InventoryStopTransmit.js";
 import { applyNpcExactMove } from "./sync/NpcExactMove.js";
 import { applyNpcFaceTile } from "./sync/NpcFaceTile.js";
 import { NpcUpdateDecoder } from "./sync/NpcUpdateDecoder.js";
@@ -690,6 +691,16 @@ export class OsrsClient {
     }
 
     async handleWidgetPayload(payload) {
+        if (payload.action === "inventory_stop_transmit") {
+            stopInventoryTransmit(this.widgetInventories, payload.inventoryId,
+                this.widgetTransmitProcessor?.changedInventories);
+            if (payload.inventoryId === BACKPACK_INVENTORY_ID) {
+                this.pendingInventoryMovePredictions.length = 0;
+                this.confirmedBackpack = this.widgetInventories.get(payload.inventoryId) ?? [];
+                this.clearItemSelection();
+            }
+            return;
+        }
         const manager = this.widgetManager;
         if (!manager) return;
         if (payload.action === "set_root") {

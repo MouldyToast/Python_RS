@@ -8,7 +8,7 @@ from engine.game.inv import Inv, inv_send, inv_send_stop
 from engine.game.varbits import PlayerVarps
 
 
-class StatePackets(unittest.TestCase):
+class StatePackets(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.packets = []
 
@@ -62,3 +62,65 @@ class StatePackets(unittest.TestCase):
         self.assertEqual([packet[0] for packet, _ in self.packets], [17, 24, 67, 17])
         self.assertEqual(self.packets[1][1], "fffffad1005d0003e401020000")
         self.assertFalse(inv.modified)
+
+    async def test_browser_transmit_lifecycle(self):
+        import json
+        from pathlib import Path
+        import subprocess
+        from unittest.mock import AsyncMock
+        from net.browser_server import relay_ticks
+        from net.protocol_defs_r243 import ServerProt
+
+        _send_inv(self.session, 93, [(995, 255), None])
+        _send_inv_partial(self.session, 93, [None, (42, 1)], [0, 1])
+        _send_inv_stop(self.session, 93)
+        _send_inv_stop(self.session, 0x8123)
+        _send_inv(self.session, 93, [(1, 2), None])
+        socket = SimpleNamespace(send=AsyncMock())
+        native = SimpleNamespace(receive=AsyncMock(side_effect=[
+            *((packet[0], bytes.fromhex(data)) for packet, data in self.packets),
+            (ServerProt.SERVER_TICK_END[0], b""), (ServerProt.LOGOUT[0], b""),
+        ]))
+        await relay_ticks(socket, native)
+        packets = json.loads(socket.send.await_args.args[0])["serverPackets"]
+        script = """
+import assert from "node:assert/strict";
+import {OsrsClient} from "./web/game/OsrsClient.js";
+import {decodeServerPacket} from "./web/network/packet/ServerBinaryDecoder.js";
+import {handleInboundUi} from "./web/network/serverConnection/handlers/inboundUi.js";
+const client = Object.assign(Object.create(OsrsClient.prototype), {
+    widgetInventories: new Map(), widgetInventorySizes: new Map(),
+    pendingInventoryMovePredictions: [], widgetTransmitProcessor: {changedInventories: new Set()},
+    clientState: {clearItemSelection() { this.selectedItem = undefined; }},
+    enqueueWidgetWork: fn => fn(),
+});
+const packets = JSON.parse(process.argv[1]);
+async function next() {
+    const {type, bytes} = packets.shift();
+    const decoded = decodeServerPacket(type, Buffer.from(bytes, "base64"));
+    await handleInboundUi(client, decoded.type, decoded.payload);
+}
+await next();
+assert.equal(client.widgetInventories.get(93)[0].count, 255);
+await next();
+const slots = client.widgetInventories.get(93);
+assert.equal(slots[1].itemId, 42);
+client.clientState.selectedItem = {itemId:42, slot:1};
+client.pendingInventoryMovePredictions.push("stale");
+client.widgetTransmitProcessor.changedInventories.clear();
+await next();
+assert.equal(client.widgetInventories.get(93), slots);
+assert.equal(client.confirmedBackpack, slots);
+assert.deepEqual(slots.map(s => [s.itemId, s.count]), [[-1,0],[-1,0]]);
+assert.equal(client.widgetInventorySizes.get(93), 2);
+assert.equal(client.clientState.selectedItem, undefined);
+assert.equal(client.pendingInventoryMovePredictions.length, 0);
+await next();
+assert.deepEqual([...client.widgetTransmitProcessor.changedInventories], [93,0x123]);
+assert.equal(client.widgetInventories.has(0x8123), false);
+await next();
+assert.equal(client.widgetInventories.get(93)[0].itemId, 1);
+assert.throws(() => decodeServerPacket("update_inv_stoptransmit", new Uint8Array(1)), RangeError);
+"""
+        subprocess.run(["node", "--input-type=module", "-e", script, json.dumps(packets)],
+                       check=True, cwd=Path(__file__).resolve().parents[1])

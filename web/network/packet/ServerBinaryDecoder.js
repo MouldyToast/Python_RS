@@ -23,6 +23,10 @@ function decodeWidgetOrVarp(type, bytes) {
         case "if_close_sub":
             requireLength(bytes, 4);
             return {type: "widget", payload: {action: "close_sub", targetUid: new ByteBuffer(bytes).readInt()}};
+        case "update_inv_stoptransmit":
+            requireLength(bytes, 2);
+            return {type: "widget", payload: {action: "inventory_stop_transmit",
+                inventoryId: bytes[0] | (bytes[1] << 8)}};
         case "update_inv_full":
         case "update_inv_partial": {
             const reader = new ByteBuffer(bytes);
