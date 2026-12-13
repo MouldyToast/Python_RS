@@ -37,6 +37,7 @@ export class WidgetsOverlay {
             this.presentedRoot = undefined;
             this.menu = undefined;
             this.minimap.reset();
+            this.client.minimapGeometry = undefined;
             cancelAnimationFrame(this.frame);
             clearTimeout(this.drawTimer);
             this.frame = undefined;
@@ -93,12 +94,11 @@ export class WidgetsOverlay {
         if (this.renderCanvas.height !== bufferHeight) this.renderCanvas.height = bufferHeight;
         manager.ensureLayout();
         this.renderer.begin(width, height);
-        this.minimap.geometry = this.minimap.clickGeometry = undefined;
-        const view = this.client.renderer?.minimapView;
+        this.minimap.clickGeometry = this.client.minimapGeometry = undefined;
         const hitRects = [];
         const options = {manager, textures: this.textures, models: this.models, hitRects,
             worldMap: this.client.worldMap,
-            drawMinimap: (widget, x, y) => this.minimap.draw(widget, x, y, view, (this.client.minimapZoom ?? 4) / 4, manager, this.client),
+            minimapRenderer: this.minimap, client: this.client,
             objTypeLoader: this.client.cs2Types?.objTypeLoader, selectedItem: this.client.clientState.selectedItem,
             clip: {x0: 0, y0: 0, x1: width, y1: height}};
         if (manager.rootInterface === WELCOME_SCREEN_GROUP_ID) {

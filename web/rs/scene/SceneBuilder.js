@@ -169,8 +169,7 @@ export class SceneBuilder {
         }
     }
 
-    async buildSquareTerrain(square, materials, signal) {
-        const [mx, my] = square.square;
+    async loadSquareTerrainScene(mx, my, signal) {
         const size = Scene.MAP_SQUARE_SIZE;
         // TSPS builds the core and its six-tile border as one scene.
         const padding = Scene.MAP_SQUARE_BORDER_SIZE;
@@ -197,6 +196,14 @@ export class SceneBuilder {
                 this.loadEmptyTerrain(scene, level, startX, startY, endX, endY);
             }
         }
+        return scene;
+    }
+
+    async buildSquareTerrain(square, materials, signal) {
+        const size = Scene.MAP_SQUARE_SIZE;
+        const padding = Scene.MAP_SQUARE_BORDER_SIZE;
+        const scene = await this.loadSquareTerrainScene(...square.square, signal);
+        const span = scene.sizeX;
         square.terrainBorder = this.packTerrainBorder(scene, materials);
         square.terrainBorderBridges = Uint8Array.from({length: span * span}, (_, index) =>
             Number(!!(scene.tileRenderFlags[1][index % span][Math.floor(index / span)] & 2)));
@@ -447,6 +454,45 @@ export class SceneBuilder {
         this.setFloorCollision(scene);
         scene.applyBridgeCollision();
         return scene.collisionMaps;
+    }
+
+    async buildMinimapScene(mapX, mapY, materials, locUpdates, signal) {
+        const scene = await this.loadSquareTerrainScene(mapX, mapY, signal);
+        const size = Scene.MAP_SQUARE_SIZE;
+        const border = Scene.MAP_SQUARE_BORDER_SIZE;
+        const baseX = mapX * size - border, baseY = mapY * size - border;
+        const overrides = locOverridesBySlot(locUpdates, baseX, baseY);
+        const inside = (x, y) => x > 0 && y > 0 && x < scene.sizeX - 1 && y < scene.sizeY - 1;
+        const append = (id, x, y, level, type, rotation) => {
+            if (level >= 0 && level < Scene.MAX_LEVELS && this.locTypeLoader.load(id)) {
+                scene.locations.push({id, x, y, level, type, rotation});
+            }
+        };
+
+        const regions = [];
+        for (let x = Math.max(0, mapX - 1); x <= Math.min(255, mapX + 1); x++) {
+            for (let y = Math.max(0, mapY - 1); y <= Math.min(255, mapY + 1); y++) regions.push([x, y]);
+        }
+        const archives = await Promise.all(regions.map(([x, y]) => this.mapFileLoader.getLocData(x, y)));
+        signal.throwIfAborted();
+        for (const [index, [regionX, regionY]] of regions.entries()) {
+            for (const [id, localX, localY, level, type, rotation] of locationRecords(archives[index])) {
+                const x = regionX * size + localX - baseX, y = regionY * size + localY - baseY;
+                if (!inside(x, y)) continue;
+                const serverLevel = level - Number(!!(scene.tileRenderFlags[1][x][y] & 2));
+                if (!isLocSuppressed(overrides, id, x, y, serverLevel, type, rotation)) {
+                    append(id, x, y, level, type, rotation);
+                }
+            }
+        }
+        for (const loc of overrides.added.values()) {
+            const x = loc.x - baseX, y = loc.y - baseY;
+            if (!inside(x, y)) continue;
+            const level = loc.level + Number(!!(scene.tileRenderFlags[1][x][y] & 2));
+            append(loc.locId, x, y, level, loc.shape, loc.rotation);
+        }
+        this.addTileModels(scene, materials);
+        return scene;
     }
 
     async buildLocBorders(square, locUpdates, modelIndex, signal) {

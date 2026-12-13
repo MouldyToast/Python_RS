@@ -1,6 +1,6 @@
 import gameCache from "../../game-cache.json" with { type: "json" };
 // Bump the format when the worker's geometry or lighting output changes.
-const TERRAIN_FORMAT = 47; // Persist collision flags alongside map geometry.
+const TERRAIN_FORMAT = 48; // Include minimap neighbour and var inputs.
 // Bump when decoded ordinary squares or their worker inputs change.
 const CACHE_FORMAT = 10;
 export let MAX_SQUARES = 256;
@@ -12,7 +12,7 @@ export function setMapSquareCacheLimit(limit) {
 const MAX_BYTES = 256 * 1024 * 1024;
 const encoder = new TextEncoder();
 
-export async function terrainCacheKey({ scene, level, layers, heights, scrollingLayers, source, minimizeDrawCalls, allPlanes, roofCutawayGeometry, instance }) {
+export async function terrainCacheKey({ scene, level, layers, heights, scrollingLayers, source, minimizeDrawCalls, allPlanes, roofCutawayGeometry, instance, minimapVars }) {
     const textureLayers = [...layers].sort(([a], [b]) => a - b);
     const planeMode = instance ? ["instance"] : allPlanes ? ["allPlanes"] : [];
     const roofMode = roofCutawayGeometry ? ["roofCutawayGeometry", 2] : [];
@@ -20,9 +20,9 @@ export async function terrainCacheKey({ scene, level, layers, heights, scrolling
     if (source) {
         // Cache-backed source squares make their meshes and height borders reproducible.
         return `terrain:${JSON.stringify([TERRAIN_FORMAT, source.squares, level,
-            scene.smoothTerrain, source.variantKey, textureLayers, scrolling, !!minimizeDrawCalls, ...planeMode, ...roofMode])}`;
+            scene.smoothTerrain, source.variantKey, minimapVars, textureLayers, scrolling, !!minimizeDrawCalls, ...planeMode, ...roofMode])}`;
     }
-    const input = JSON.stringify([TERRAIN_FORMAT, scene, level, textureLayers,
+    const input = JSON.stringify([TERRAIN_FORMAT, scene, level, minimapVars, textureLayers,
         [...heights].sort(([a], [b]) => a.localeCompare(b)), scrolling, !!minimizeDrawCalls, ...planeMode, ...roofMode]);
     const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(input)));
     return Array.from(hash, byte => byte.toString(16).padStart(2, "0")).join("");

@@ -218,6 +218,13 @@ Chromium with cache 2777 exercised the first login and Welcome → Play. The fix
 
 The instance worker generates one image per plane at the instance scene origin. That image installs with the complete set of destination meshes. A cache 2777 Chromium fixture with a template chunk checked one 416×416 image per plane for the 104-tile scene. Remaining minimap parity work includes hint-arrow overlays and the data-orb behaviors beyond the world-map control. Social dot variants depend on the player and social data supplied by the browser session and still need live verification.
 
+
+The revision-243 minimap update follows TSPS `88c79235cd` and OpenRS2 cache 2796. `renderWidgetTree` owns the draw order, the render and click masks, inverse click projection, and destination flag. `MinimapRenderer` owns the masked draw operations. The widget reads the current frame's interpolated player center and uses floor rounding when the inverse projection selects a tile.
+
+Ordinary cache-backed images paint a bordered scene before `MinimapData` crops the RGB PNG. The worker extracts map icons from the same logical floor decorations and applies current scenery vars. `OsrsClient.getMinimapImage` requests a missing plane through `GameRenderer`, `RenderDataWorkerPool`, and `SdMapDataLoader`. Location-only updates can replace icons while the resident raster stays in place.
+
+On a moving deck, the minimap uses the renderer's deck-to-world projection and floor 0. Open minimap work includes TSPS's widget-local invalidation cadence, batched dot draw path, and hint arrows.
+
 ## Revision 243 floating world-map controls
 
 Pinned TSPS `NetworkBuilder.ts` routes world-map orb operation 2 through `PacketSender.toggleWorldMap`, which sends the player marker and mounts group 595 under the gameframe's floater. Python_RS uses the existing native revision 243 handlers. The browser forwards operation 2 on orb `160:55` and the close/legend operations on `595:4`, `595:38`, and `595:24` through `IF_BUTTONX`. Group 595's cache on-load script 1707 creates the controls. The browser uses the shared widget event, operation, and shortcut paths.

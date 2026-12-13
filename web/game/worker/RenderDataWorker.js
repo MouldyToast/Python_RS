@@ -30,7 +30,7 @@ import { NpcModelLoader } from "../../rs/config/npctype/NpcModelLoader.js";
 import { DynamicNpcAnimLoader } from "../../render/npc/DynamicNpcAnimLoader.js";
 import { GfxCache } from "../../render/gfx/GfxCache.js";
 import { SceneBuffer, buildNpcGeometry } from "../../render/buffer/SceneBuffer.js";
-import { SCENE_BORDER_SIZE, makeGeometry, sceneryOrientations, loadInstanceMinimapData, loadMinimapData, loadOrdinaryLocTrack, SdMapDataLoader, applySquareLocs, instanceTerrainSquares, squareNpcInstances, scrollingGeometryBounds } from "../../render/loader/SdMapDataLoader.js";
+import { SCENE_BORDER_SIZE, makeGeometry, sceneryOrientations, loadInstanceMinimapData, loadMinimap, loadMinimapData, loadOrdinaryLocTrack, SdMapDataLoader, applySquareLocs, instanceTerrainSquares, squareNpcInstances, scrollingGeometryBounds } from "../../render/loader/SdMapDataLoader.js";
 import { resolveScenery, squareHeight } from "../../scene_geometry.js";
 import { SceneChunkCache, setSceneChunkCacheLimits } from "../../render/loader/SceneChunkCache.js";
 import { cacheKey, createMapSquareCache, setMapSquareCacheLimit, terrainCacheKey } from "./MapSquareCache.js";
@@ -443,6 +443,11 @@ export const renderDataWorker = {
                 result.textureScrolls = textureScrolls;
                 transfer = result.textures.flatMap(([, levels]) => levels.map(pixels => pixels.buffer));
             }
+        } else if (operation === "minimap") {
+            result = await runWithSparseRetry(workerState, async () => {
+                await workerState.sceneBuilder.locTypeLoader.init(signal);
+                return loadMinimap(workerState, payload, signal);
+            }, signal);
         } else if (operation === "instance-terrain") {
             if (!workerState.sceneBuilder) throw new Error("Instance terrain requires cache-backed scene data.");
             const state = {...workerState, floorMaterials: await workerState.floorMaterialsLoader.get(0)};
@@ -531,7 +536,7 @@ export const renderDataWorker = {
             if (locUpdate !== "door" && (!payload.instance || locUpdate) &&
                 !result.minimapIcons && workerState.sceneBuilder) {
                 Object.assign(result, await runWithSparseRetry(workerState,
-                    () => loadMinimapData(workerState, payload, !result.minimapBlobs && !payload.instance), signal));
+                    () => loadMinimapData(workerState, payload, !result.minimapBlobs && !payload.instance, signal), signal));
                 signal.throwIfAborted();
             }
             if (key && (meshMiss || (source && heightMapMiss))) {

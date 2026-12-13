@@ -148,6 +148,10 @@ export class RenderDataWorkerPool {
         }
     }
 
+    queueMinimap(input, level, signal) {
+        return this.queueLoad("minimap", {...input, level}, signal);
+    }
+
     queueLoad(loader, input, signal) {
         if (this.disposed || signal?.aborted)
             return Promise.reject(signal?.reason ?? new DOMException("Scene closed", "AbortError"));

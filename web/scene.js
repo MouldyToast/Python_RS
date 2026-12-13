@@ -378,7 +378,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             : renderer.getLocUpdates(mx, mz).locAnimationOverrides;
         const { plane, variantKey: sceneryKey } = locSourceUpdate ? {plane: scene.planes[level]}
             : resolveScenery(scene, level, sceneryVars, instance ? [] : overrides, !instance);
-        const variantKey = JSON.stringify([sceneryKey, scene.locRevision, neighbors.map(s => s?.locRevision), overrides, sceneLocUpdates]);
+        const variantKey = JSON.stringify([sceneryKey, scene.locRevision, neighbors.map(s => s?.locRevision), overrides, sceneLocUpdates, sceneryVars]);
         const locAnimationOverrides = new Map(overrides
             .map(loc => [`${loc.x},${loc.y},${loc.level},${loc.shape},${loc.rotation}`, loc]));
         return {key, scene, level, plane, neighbors, edge, variantKey, locAnimationOverrides, sceneLocUpdates, minimapVars: sceneryVars,
@@ -432,7 +432,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             scene = applySquareLocs(scene, data.locSource);
             build.variantKey = JSON.stringify([data.sceneryKey, scene.locRevision,
                 build.neighbors.map(source => source?.locRevision), [...build.locAnimationOverrides.values()],
-                build.sceneLocUpdates]);
+                build.sceneLocUpdates, build.minimapVars]);
         }
         for (const [id, levels] of data.textures) uploadMaterial(id, levels, scene.textureScrolls);
         const bytes = loadLocMap(square, data, locUpdate, instance ? scene.locAnimations ?? [] : undefined,
@@ -949,8 +949,11 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             (localTile.x + 0.5) * 128, (localTile.z + 0.5) * 128);
         const position = projection ? {x: projection.x / 128 - 0.5, z: projection.z / 128 - 0.5} :
             isDeckActor(local) ? (renderer.getRootPosition(local) ?? localTile) : localTile;
-        publishMinimapView(renderer, drawnMeshes(), position, level, Math.PI - controls.orbit.yaw,
-            players, npcEcs, now, instanceHost.instanceTerrain?.minimapMap);
+        const minimapPosition = projection
+            ? {x: Math.round(projection.x) / 128 - 0.5, z: Math.round(projection.z) / 128 - 0.5}
+            : position;
+        publishMinimapView(renderer, drawnMeshes(), minimapPosition, projection ? 0 : level, Math.PI - controls.orbit.yaw,
+            players, npcEcs, now, instanceHost.instanceTerrain?.minimapMap, local);
         const x = position.x - baseX, z = position.z - baseZ;
         const y = groundY(localTile.x, localTile.z, footprintHalf(playerFootprint(local, now)), local.level, localDeck);
         const target = [x - 31.5, y + 0.75, z - 31.5];

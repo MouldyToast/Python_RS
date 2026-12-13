@@ -280,6 +280,12 @@ export class OsrsClient {
         this.worldMap?.setVars(vars);
     }
 
+    getMinimapImage(map, level) {
+        const image = map.minimapBlobs?.[level];
+        if (!image) void this.worldRenderer?.requestMinimapImage(map, level);
+        return image;
+    }
+
     setMinimapZoom(zoom) {
         this.minimapZoom = Math.max(2, Math.min(8, zoom));
         this.onWidgetRender?.();

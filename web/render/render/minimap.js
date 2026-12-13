@@ -7,7 +7,7 @@ export function registerMinimapData(square, mapData) {
     if (mapData.minimapIcons) square.minimapIcons = mapData.minimapIcons;
 }
 
-function getMinimapDots(client, position, level, players, npcEcs, now) {
+function getMinimapDots(client, position, localTeam, level, players, npcEcs, now) {
     const dots = [];
     const nearby = (x, z) => Math.abs(x - position.x) < 58 && Math.abs(z - position.z) < 58;
     const context = client.cs2Vm?.context;
@@ -22,7 +22,7 @@ function getMinimapDots(client, position, level, players, npcEcs, now) {
         if (!nearby(x, z)) continue;
         const username = name(player);
         const frame = username && friends.has(username) ? 3 :
-            position.team && position.team === player.team ? 4 :
+            localTeam && localTeam === player.team ? 4 :
             username && friendsChat.has(username) ? 5 : username && clan.has(username) ? 6 : 2;
         dots.push({x: x + 0.5, z: z + 0.5, frame});
     }
@@ -41,17 +41,19 @@ function getMinimapDots(client, position, level, players, npcEcs, now) {
     return dots;
 }
 
-export function publishMinimapView(renderer, squares, position, level, angle, players, npcEcs, now, instanceMap) {
+export function publishMinimapView(renderer, squares, position, level, angle, players, npcEcs, now, instanceMap, local) {
     const client = renderer.osrsClient;
     if (!client) return;
-    const maps = getMinimapMaps(squares, position.x, position.z, instanceMap);
-    const dots = getMinimapDots(client, position, level, players, npcEcs, now);
-    const signature = [Math.round(position.x * 16), Math.round(position.z * 16), level, angle];
+    const x = position.x + 0.5, z = position.z + 0.5;
+    const maps = getMinimapMaps(squares, x, z, instanceMap);
+    const dots = getMinimapDots(client, position, local.team, level, players, npcEcs, now);
+    const hidden = Boolean(local.hidden);
+    const signature = [x, z, level, angle, hidden];
     for (const {x, z, frame} of dots) signature.push(Math.round(x * 8), Math.round(z * 8), frame);
     const previous = renderer.minimapView;
     if (previous && signature.length === previous.signature.length &&
         signature.every((value, i) => value === previous.signature[i]) &&
         maps.length === previous.maps.length && maps.every((map, i) => map === previous.maps[i])) return;
-    renderer.minimapView = {x: position.x, z: position.z, level, angle, maps, dots, signature};
+    renderer.minimapView = {x, z, level, angle, hidden, maps, dots, signature};
     if (client.widgetManager?.rootInterface === 161) client.onWidgetRender?.();
 }

@@ -1,3 +1,4 @@
+import { createMinimapGeometry } from "../../../game/scene/minimapProjection.js";
 import { getWorldMapRetainedSquares } from "../../../game/worldMap/WorldMapImageCache.js";
 import { drawWorldMapLabelGL, getWorldMapFlashTexture } from "./worldMapLabels.js";
 // IF3 draw order, clipping and supported draw types adapted from TSPS.
@@ -58,6 +59,116 @@ function drawRectangle(renderer, widget, x, y, width, height, alpha) {
     }
 }
 
+function getMinimapMask(textures, id, widget, x, y) {
+    if (!(id >= 0)) return;
+    const sprite = textures.getWidgetSpriteMaskById(id);
+    if (!sprite) return;
+    const {width, height} = sprite;
+    const left = x + Math.round((widget.width - width) / 2);
+    const top = y + Math.round((widget.height - height) / 2);
+    return {...sprite, x: left, y: top};
+}
+
+function containsMinimapPoint(mask, x, y) {
+    const row = Math.floor(y - mask.y), col = Math.floor(x - mask.x);
+    return row >= 0 && row < mask.height && col >= mask.xStarts[row] &&
+        col < mask.xStarts[row] + mask.xWidths[row];
+}
+
+function drawCompass(renderer, {manager, textures, client}, widget, x, y) {
+    const mask = getMinimapMask(textures, widget.spriteId, widget, x, y);
+    if (!mask) return;
+    const view = client.renderer?.minimapView;
+    renderer.setMask(mask);
+    renderer.drawQuad(null, mask.x, mask.y, mask.width, mask.height, 0);
+    if (view && manager.isMinimapCompassVisible()) {
+        const compassId = manager.compassSpriteId >= 0 ? manager.compassSpriteId :
+            textures.cache.sprites.getArchiveId("compass");
+        const compass = textures.getWidgetSpriteById(compassId);
+        if (compass) {
+            renderer.drawQuad(compass.texture, mask.x + (mask.width - compass.width) / 2,
+                mask.y + (mask.height - compass.height) / 2, compass.width, compass.height, 0xffffff, 1, view.angle);
+        }
+    }
+    renderer.setMask();
+}
+
+function drawMinimap(renderer, {manager, textures, minimapRenderer, client}, widget, x, y, clip) {
+    const view = client.renderer?.minimapView;
+    const mask = getMinimapMask(textures, widget.spriteId, widget, x, y);
+    if (!mask) return;
+    if (!view || !manager.isMinimapMapVisible()) {
+        renderer.setMask(mask);
+        renderer.drawQuad(null, mask.x, mask.y, mask.width, mask.height, 0);
+        renderer.setMask();
+        return;
+    }
+    const clickMask = widget.spriteId2 >= 0 && widget.spriteId2 !== widget.spriteId
+        ? getMinimapMask(textures, widget.spriteId2, widget, x, y) : mask;
+    const {x: worldX, z: worldY, level, angle, maps, dots, hidden} = view;
+    const zoom = (client.minimapZoom ?? 4) / 4;
+    minimapRenderer.begin(mask, angle, zoom);
+    const {centerX, centerY} = minimapRenderer;
+    const project = (relX, relY) => minimapRenderer.relativeToScreen(relX, relY);
+    client.minimapGeometry = createMinimapGeometry({plane: level, scale: 1, worldX, worldY,
+        centerX, centerY, project, contains: (px, py) => containsMinimapPoint(mask, px, py)});
+
+    const visible = new Set();
+    for (const map of maps) {
+        const blob = client.getMinimapImage(map, level);
+        if (!blob) continue;
+        visible.add(blob);
+        const texture = minimapRenderer.textureFor(blob);
+        if (!texture) continue;
+        const size = map.size ?? 64;
+        minimapRenderer.drawTile(texture, (map.x - worldX) * 4, (worldY - map.z - size) * 4, size * 4);
+    }
+    minimapRenderer.retainTiles(visible);
+
+    for (const map of maps) {
+        for (const icon of map.minimapIcons?.[level] ?? []) {
+            const point = project((map.x + icon.localX + 0.5 - worldX) * 4,
+                (worldY - map.z - icon.localY - 0.5) * 4);
+            minimapRenderer.drawOverlay(textures.getWidgetSpriteById(icon.spriteId), point.x, point.y);
+        }
+    }
+    for (const dot of dots) {
+        const point = project((dot.x - worldX) * 4, (worldY - dot.z) * 4);
+        minimapRenderer.drawOverlay(textures.getSpriteGroupFrame("mapdots", dot.frame), point.x, point.y);
+    }
+    if (!hidden) renderer.drawQuad(null, centerX - 1.5, centerY - 1.5, 3, 3);
+
+    const destination = client.clientState.destination;
+    if (destination && (destination.level ?? level) === level) {
+        if (Math.floor(worldX) === destination.x && Math.floor(worldY) === destination.y) {
+            client.clientState.destination = undefined;
+        } else {
+            const flag = textures.getSpriteGroupFrame("mapmarker", 0);
+            if (flag) {
+                const point = project((destination.x + 0.5 - worldX) * 4, (worldY - destination.y - 0.5) * 4);
+                minimapRenderer.drawOverlay(flag, point.x, point.y, Math.floor(flag.width / 2), Math.floor(flag.height / 2));
+            }
+        }
+    }
+    renderer.setMask();
+
+    if (!clickMask || !manager.isMinimapClickable()) return;
+    const clickCenterX = clickMask.x + clickMask.width / 2;
+    const clickCenterY = clickMask.y + clickMask.height / 2;
+    const cos = Math.cos(angle), sin = Math.sin(angle);
+    const contains = (px, py) => px >= clip.x0 && px < clip.x1 && py >= clip.y0 && py < clip.y1 &&
+        containsMinimapPoint(clickMask, px, py);
+    minimapRenderer.clickGeometry = {
+        centerX: clickCenterX, centerY: clickCenterY, contains,
+        tileAt(px, py) {
+            if (!contains(px, py)) return;
+            const dx = px - clickCenterX, dy = py - clickCenterY;
+            return {x: Math.floor(worldX + (dx * cos + dy * sin) / (4 * zoom)),
+                y: Math.floor(worldY - (-dx * sin + dy * cos) / (4 * zoom))};
+        },
+    };
+}
+
 export function renderWidgetTreeGL(renderer, root, options) {
     const {manager, textures, models, hitRects} = options;
 
@@ -78,8 +189,12 @@ export function renderWidgetTreeGL(renderer, root, options) {
             if (options.worldMap) drawWorldMap(options.worldMap, renderer, textures, widget, x, y);
             return;
         }
-        if (widget.contentType === 1338 || widget.contentType === 1339) {
-            options.drawMinimap?.(widget, x, y);
+        if (widget.contentType === 1338 && options.minimapRenderer) {
+            drawMinimap(renderer, options, widget, x, y, clip);
+            return;
+        }
+        if (widget.contentType === 1339 && options.minimapRenderer) {
+            drawCompass(renderer, options, widget, x, y);
             return;
         }
         switch (widget.type) {

@@ -81,7 +81,7 @@ export class MinimapImageRenderer {
                 let hsl;
                 if (secondary != null) hsl = OverlayFloorType.packedHsl(secondary);
                 else if (texture != null) hsl = await this.textureLoader.getAverageHsl(texture);
-                else if (primary != null) hsl = OverlayFloorType.packedHsl(primary);
+                else if (primary != null && primary !== 0xff00ff) hsl = OverlayFloorType.packedHsl(primary);
                 overlayColors.set(key, minimapRgb(hsl));
             }
         }
@@ -126,7 +126,8 @@ export class MinimapImageRenderer {
                 if (slot < 0) continue;
                 const tile = x * size + y;
                 if (!byTile.has(tile)) byTile.set(tile, []);
-                byTile.get(tile)[slot] ??= loc;
+                if (slot === 1) byTile.get(tile)[slot] ??= loc;
+                else byTile.get(tile)[slot] = loc;
             }
             locations.set(source, byTile);
         }

@@ -282,7 +282,7 @@ class WelcomeLoginTests(unittest.TestCase):
             const overlay = window.testWidgetsOverlay();
             const geometry = overlay.minimap.clickGeometry;
             const {left, top} = overlay.canvas.getBoundingClientRect();
-            const point = geometry.project(0, 0);
+            const point = {x: geometry.centerX, y: geometry.centerY};
             return {screen: [left + point.x, top + point.y], tile: geometry.tileAt(point.x, point.y)};
         }""")
         await page.mouse.click(*target["screen"])

@@ -19,15 +19,18 @@ function pngChunk(type, bytes) {
     return chunk;
 }
 
-export async function loadMinimapBlob(renderer, square, level, neighbors) {
+export async function loadMinimapBlob(renderer, square, level, neighbors, borderSize = 0) {
     const pixels = await renderer.renderMinimap(square, level, neighbors);
-    const size = (square.size ?? 64) * 4;
+    const width = (square.size ?? 64) * 4;
+    const border = borderSize * 4;
+    const size = width - border * 2;
     const stride = size * 3 + 1;
     const rows = new Uint8Array(size * stride);
     for (let y = 0; y < size; y++) {
         let dest = y * stride + 1;
+        let source = (y + border) * width + border;
         for (let x = 0; x < size; x++) {
-            const pixel = pixels[y * size + x];
+            const pixel = pixels[source++];
             rows[dest++] = pixel >>> 16;
             rows[dest++] = pixel >>> 8;
             rows[dest++] = pixel;

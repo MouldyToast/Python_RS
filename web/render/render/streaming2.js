@@ -83,6 +83,12 @@ export async function queueLoadMap(host, key, scene, windowCurrent, windowSignal
             });
             square.worldViewId = instance?.entityIndex;
             if (square.worldViewId === undefined) registerMinimapData(square, data);
+            if (!instance && data.minimapBlobs) {
+                renderer.registerMinimapSource?.(square, {key, input: {
+                    scene: build.sceneLocUpdates ? {square: scene.square} : minimapSquare(scene),
+                    sceneLocUpdates: build.sceneLocUpdates, neighbors: build.neighbors.filter(Boolean).map(minimapSquare),
+                }});
+            }
             if (data.sceneryTracks?.length) {
                 square.bytes += installLocAnimations(square, data.sceneryTracks);
                 square.updateLocBounds();
@@ -108,7 +114,7 @@ export async function queueLoadMap(host, key, scene, windowCurrent, windowSignal
 
 export function queueTerrainLoad(workerPool, {
     key, scene, level, plane, variantKey, neighbors, edgeChanged, borderScenery, sceneLocUpdates,
-    layers, assignMaterial, textureIdIndexMap, textureSize, npcTypes, smoothTerrain = false, locUpdate, residentAnimations, locSourceUpdate, instance, minimizeDrawCalls, allPlanes, roofCutawayGeometry,
+    minimapVars, layers, assignMaterial, textureIdIndexMap, textureSize, npcTypes, smoothTerrain = false, locUpdate, residentAnimations, locSourceUpdate, instance, minimizeDrawCalls, allPlanes, roofCutawayGeometry,
 }, signal) {
     const textures = [];
     for (const [id, data] of Object.entries(scene.textures)) {
@@ -147,15 +153,20 @@ export function queueTerrainLoad(workerPool, {
     const squares = [scene, ...neighbors.filter(Boolean)].map(square => square.sourceCacheKey);
     const source = squares.every(Boolean) ? { squares, variantKey } : undefined;
     const input = {
-        source,
+        source, minimapVars, sceneLocUpdates, neighbors: neighbors.filter(Boolean).map(minimapSquare),
         scene: { square: scene.square, planes, types: scene.types, models: scene.models, normalBorders, smoothTerrain,
             terrainBorder: scene.terrainBorder, terrainBorderBridges: scene.terrainBorderBridges,
             terrainBorderRenderFlags: scene.terrainBorderRenderFlags, collisionDatas: scene.collisionDatas,
             animatedRoofLocs: roofCutawayGeometry && scene.locAnimations?.map(({roofTile, planeCullLevel, shape, width, length}) =>
                 ({roofTile, planeCullLevel, shape, width, length})) },
-        level, layers: nextLayers, heights, heightMapSquares, textures, textureSize, scrollingLayers, npcTypes, locUpdate, residentAnimations, locSourceUpdate, instance, minimizeDrawCalls, allPlanes, roofCutawayGeometry, sceneLocUpdates,
+        level, layers: nextLayers, heights, heightMapSquares, textures, textureSize, scrollingLayers, npcTypes, locUpdate, residentAnimations, locSourceUpdate, instance, minimizeDrawCalls, allPlanes, roofCutawayGeometry,
     };
     return { input, result: loadMap(() => workerPool.queueLoad("terrain", input, signal), signal) };
+}
+
+function minimapSquare({square, size, planes}) {
+    return {square, size, planes: planes.map(({colors, overlays, renderFlags, underlayCorners, minimapLocs, locPlacements, locations}) =>
+        ({colors, overlays, renderFlags, underlayCorners, minimapLocs: minimapLocs ?? locPlacements ?? locations}))};
 }
 
 const neighborOffsets = [[1, 0], [0, 1], [1, 1], [-1, 0], [0, -1], [-1, 1], [1, -1], [-1, -1]];
