@@ -1,13 +1,17 @@
 """Independent revision 243 rebuild vectors and session transitions."""
+from pathlib import Path
+import subprocess
 from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
+from api.cache.xtea_loader import XteaKeyStore
+from engine.map.map_loader import GameMapLoader
 from engine.process.player_build_area_processor import PlayerBuildAreaProcessor
 from game_server import GameServer
 from net.native_client_r243 import NativeClientR243
 from net.player_info import build_tick_packets
-from net.rebuild import decode_login, rebuild_normal
+from net.rebuild import decode_login, rebuild_normal, rebuild_region, rebuild_world_entity, world_entity_payload
 
 
 class RebuildTests(unittest.IsolatedAsyncioTestCase):
@@ -84,3 +88,52 @@ class RebuildTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(session.writer.write.call_count, 2)
         self.assertEqual(session.npc_info_state.reset.call_count, 2)
         loader.load_area.assert_called_once_with(3200, 3200, radius=80)
+
+    def test_sparse_templates_rotations_and_first_seen_order(self):
+        # Two zones share a square. The last present zone packs to zero.
+        zones = {(394, 494, 0): (400, 800, 3, 1),
+                 (394, 495, 0): (407, 807, 2, 2),
+                 (395, 494, 1): (8, 16, 1, 3),
+                 (406, 506, 3): (0, 0, 0, 0)}
+        packet, payload = rebuild_region(3200, 4000, lambda x, z, p: zones.get((x, z, p)), reload=False)
+        self.assertEqual(packet, (99, -2))
+        self.assertEqual(payload[:7], bytes.fromhex("80 0110 01f4 0003"))
+        bits = ["0"] * 676
+        for index, (x, z, plane, rotation) in zip((0, 1, 182, 675), zones.values()):
+            bits[index] = f"1{plane:02b}{x:010b}{z:011b}{rotation:02b}0"
+        stream = "".join(bits)
+        self.assertEqual(payload[7:], int(stream + "0" * (-len(stream) % 8), 2).to_bytes(98, "big"))
+        script = """
+import assert from "node:assert/strict";
+import {decodeServerPacket} from "./web/network/packet/ServerBinaryDecoder.js";
+const bytes = Buffer.from(process.argv[1], "hex");
+const {payload} = decodeServerPacket("rebuild_region", bytes);
+assert.deepEqual(payload.mapRegions, [50 * 256 + 100, 258, 0]);
+assert.equal(payload.forceReload, false);
+assert.equal(payload.templateChunks[3][12][12], 0);
+assert.equal(payload.templateChunks[2][12][12], -1);
+assert.throws(() => decodeServerPacket("rebuild_region", bytes.subarray(0, -1)), RangeError);
+"""
+        subprocess.run(["node", "--input-type=module", "-e", script, payload.hex()],
+                       cwd=Path(__file__).resolve().parents[1], check=True)
+
+    def test_rectangular_deck_and_empty_instance(self):
+        self.assertEqual(rebuild_region(3200, 4000, lambda *_: None)[1],
+                         bytes.fromhex("7f 0110 01f4 0000") + bytes(85))
+        lookup = Mock(side_effect=lambda x, z, p: (0, 0, 0, 0) if (x, z, p) == (801, 6, 3) else None)
+        deck = world_entity_payload(6400, 32, 2, 3, lookup)
+        self.assertEqual(lookup.call_count, 24)
+        self.assertEqual(rebuild_world_entity(deck), ((20, -2), bytes.fromhex("1900 0020 0001 00000100000000")))
+
+    def test_cache_keys_follow_source_mapsquare(self):
+        cache = Mock()
+        cache.read_group.return_value = b"map"
+        store = XteaKeyStore({0x3264: (1, 2, 3, -1), 0x6432: (4, 5, 6, 7)})
+        with patch("engine.map.map_loader.ArchiveIndex.parse"), patch(
+            "engine.map.map_loader.decompress", return_value=None
+        ), patch("engine.map.map_loader.decompress_xtea", return_value=None) as decrypt:
+            loader = GameMapLoader(cache, store)
+            loader.load_square(50, 100)
+            loader.load_square(1, 2)
+        cache.read_group.assert_any_call(5, 0x3264)
+        decrypt.assert_called_once_with(b"map", (1, 2, 3, -1))

@@ -329,15 +329,15 @@ export function decodeServerPacket(type, bytes, context) {
     const forceReload = ((128 - reader.byte()) & 255) === 1;
     const regionX = readZoneX();
     const regionY = reader.readBits(16);
-    const keyCount = reader.readBits(16);
+    const mapCount = reader.readBits(16);
     const templateChunks = Array.from({ length: 4 }, () =>
         Array.from({ length: 13 }, () =>
             Array.from({ length: 13 }, () => reader.readBits(1) ? reader.readBits(26) : -1)));
-    reader.pos = Math.ceil(reader.pos / 8) * 8;
-    const xteaKeys = Array.from({ length: keyCount }, () =>
-        Array.from({ length: 4 }, () => reader.signed(32)));
     const mapRegions = deriveRegionsFromTemplates(templateChunks);
-    return { type, payload: { regionX, regionY, forceReload, templateChunks, xteaKeys, mapRegions } };
+    if (reader.remaining >= 8 || mapRegions.length !== mapCount) {
+        throw new RangeError("Invalid REBUILD_REGION templates");
+    }
+    return { type, payload: { regionX, regionY, forceReload, templateChunks, mapRegions } };
 }
 
 function decodeProjectile(bytes) {

@@ -2,7 +2,7 @@
 XTEA key loader for OSRS offline server.
 
 Reads XTEA keys from OpenRS2 JSON format and provides lookup
-for REBUILD_LOGIN map region decryption.
+for server-side map cache decryption. Revision 243 rebuilds carry no keys.
 
 Source: archive.openrs2.org build 236 (last build with published keys).
 Build 236 keys work for ~93% of map regions in build 237 — only
@@ -13,7 +13,7 @@ Usage:
     store = XteaKeyStore.from_file("xtea_keys_b236.json")
     key = store.get(50, 50)  # returns (k0, k1, k2, k3) or (0,0,0,0)
 
-    # For REBUILD_LOGIN:
+    # For viewport coverage checks:
     keys = store.get_viewport_keys(zone_x, zone_z)
 """
 import json
@@ -102,7 +102,7 @@ class XteaKeyStore:
 
         Returns:
             List of (k0, k1, k2, k3) tuples, one per mapsquare in viewport.
-            Order: iterate X then Z, matching REBUILD_NORMAL_V1 encoding.
+            Order: iterate X then Z.
         """
         min_mx = (zone_x - 6) >> 3
         max_mx = (zone_x + 6) >> 3

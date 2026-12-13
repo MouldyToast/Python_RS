@@ -250,8 +250,7 @@ assert.ok(Math.abs(shot.currentY - (3220.5 * 128 + 128)) < .01, 'the shot follow
         info = ServerProt.NPC_INFO_SMALL_V6[0]
         end = ServerProt.SERVER_TICK_END[0]
         instance = encode_rebuild_region_v2(
-            4000, 4104, lambda x, z, plane: (400, 800, 2, 3) if plane == 1 else None,
-            xtea_provider=lambda region: (1, 2, 3, -1))
+            4000, 4104, lambda x, z, plane: (400, 800, 2, 3) if plane == 1 else None)
         socket = SimpleNamespace(send=AsyncMock())
         native = SimpleNamespace(
             npc_build_base=npc_build_base(encode_rebuild_normal_v3(3222, 3218)),
@@ -281,7 +280,13 @@ const packets = JSON.parse(process.argv[1]);
 const {payload} = decodeServerPacket(packets[0].type, Buffer.from(packets[0].bytes, 'base64'));
 assert.deepEqual([payload.regionX, payload.regionY, payload.forceReload], [500, 513, true]);
 assert.deepEqual(payload.mapRegions, [50 * 256 + 100]);
-assert.deepEqual(payload.xteaKeys, [[1, 2, 3, -1]]);
+assert.equal("xteaKeys" in payload, false);
+const region = Buffer.from(packets[0].bytes, 'base64');
+assert.equal(region.length, 7 + Math.ceil((676 + 169 * 26) / 8));
+assert.throws(() => decodeServerPacket("rebuild_region", Buffer.concat([region, Buffer.alloc(16)])), RangeError);
+const badCount = Buffer.from(region);
+badCount.writeUInt16BE(2, 5);
+assert.throws(() => decodeServerPacket("rebuild_region", badCount), RangeError);
 let received = false;
 client.applyNpcInfo = () => {
     received = true;

@@ -1028,7 +1028,7 @@ class GameServer:
         # route through self.music, PlayerMainProcess ticks it.
         self.music = MusicSystem(self.music_defs, self._region_tracks)
         # Per-player tick processors (Phase 4)
-        self.build_area_processor = PlayerBuildAreaProcessor(self.map_loader, self.xtea_store)
+        self.build_area_processor = PlayerBuildAreaProcessor(self.map_loader)
         self.main_process = PlayerMainProcess(
             bus=self.bus,
             combat_system=self.combat_system,

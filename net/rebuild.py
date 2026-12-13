@@ -12,9 +12,9 @@ def rebuild_normal(coord_x, coord_z, world_area=0):
     return ServerProt.REBUILD_NORMAL_V3, codec.encode_rebuild_normal_v3(coord_x, coord_z, world_area)
 
 
-def rebuild_region(coord_x, coord_z, zone_lookup, *, xtea_provider=None, reload=True):
+def rebuild_region(coord_x, coord_z, zone_lookup, *, reload=True):
     return ServerProt.REBUILD_REGION_V2, codec.encode_rebuild_region_v2(
-        coord_x, coord_z, zone_lookup, xtea_provider=xtea_provider, reload=reload)
+        coord_x, coord_z, zone_lookup, reload=reload)
 
 
 # Deck payloads are prepared once per boat and reused across observers.

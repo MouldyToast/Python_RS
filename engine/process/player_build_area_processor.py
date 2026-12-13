@@ -8,12 +8,8 @@ logger = logging.getLogger("rsprox.buildarea")
 
 
 class PlayerBuildAreaProcessor:
-    def __init__(self, map_loader, xtea_store=None):
+    def __init__(self, map_loader):
         self.map_loader = map_loader
-        self._xtea_provider = (
-            xtea_store.get_by_mapsquare if xtea_store is not None
-            else None
-        )
 
     def process(self, session):
         # --- World entity ride: root build area is frozen ---
@@ -35,8 +31,7 @@ class PlayerBuildAreaProcessor:
             if instanced:
                 # Dynamic map — client copies static zones per the
                 # manager's zone-copy map (REBUILD_REGION_V2).
-                rebuild = rebuild_region(session.cur_x, session.cur_z, mgr.zone_copy_at,
-                                         xtea_provider=self._xtea_provider)
+                rebuild = rebuild_region(session.cur_x, session.cur_z, mgr.zone_copy_at)
                 context = "REBUILD_REGION_DYNAMIC"
             else:
                 rebuild = rebuild_normal(session.cur_x, session.cur_z)
