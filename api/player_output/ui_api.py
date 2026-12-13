@@ -54,6 +54,7 @@ from net import script_codecs as script_packets
 import logging
 
 from net.protocol import encode_if_open_sub, encode_if_set_events
+from net.interface_codecs import pack_combined
 from api.config.refs import FRAME_TARGETS, components
 # _send_now is output._send under its click-handler-context name — the
 # tab_content duplicate body was retired onto the canonical (move #3).
@@ -64,7 +65,7 @@ logger = logging.getLogger("rsprox.ui")
 __all__ = [
     "mes", "run_client_script",
     "if_open_main_side_pair", "if_open_main_modal", "if_open_main",
-    "if_open_side", "if_open_overlay",
+    "if_open_side", "if_open_overlay", "if_open_floating_modal", "if_close_floating_modal",
     "if_close_sub", "close_modals",
     "if_close", "if_close_modals", "clear_pending_action",
     "if_set_text", "if_set_events",
@@ -188,10 +189,11 @@ def _set_text(session, comp, text):
               f"IF_SETTEXT({comp[0]}:{comp[1]})")
 
 
-def close_modals(session):
-    """Close both modal slots — the CLOSE_MODAL client packet (opcode
+def close_modals(session, bus=None):
+    """Close tracked floating modals and both ordinary modal slots — the CLOSE_MODAL client packet (opcode
     95), sent by the standard steelborder X button (`if_close`) and the
     Esc key. IF_CLOSESUB on an empty slot is a harmless no-op."""
+    if_close_floating_modal(session, bus)
     _close_sub(session, *components.toplevel_osrs_stretch_mainmodal,
                "mainmodal")
     _close_sub(session, *components.toplevel_osrs_stretch_sidemodal,
@@ -265,6 +267,25 @@ def if_open_main(session, interface_id):
     OpenRune: Player.ifOpenMain(interf, eventBus)."""
     _open_sub(session, interface_id, MAINMODAL[0], MAINMODAL[1],
               SUB_MODAL, f"{interface_id}→mainmodal")
+
+
+def if_open_floating_modal(session, interface_id):
+    """Mount a modal in the viewport-sized floater slot."""
+    target = translate_target(session, *FLOATER)
+    session.ui.open_modal(interface_id, *target)
+    _open_sub(session, interface_id, *FLOATER, SUB_MODAL, f"{interface_id}→floater")
+
+
+def if_close_floating_modal(session, bus=None):
+    """Close the floater only when a modal owns it."""
+    target = translate_target(session, *FLOATER)
+    group = session.ui.modals.get(pack_combined(*target))
+    if group is None:
+        return
+    session.ui.close_modal(group)
+    _close_sub(session, *FLOATER, "floating modal")
+    if bus is not None:
+        bus.publish("if_close", group, session=session)
 
 
 def if_open_side(session, interface_id):
@@ -428,7 +449,7 @@ def if_close_modals(session, bus=None):
     # chatbox:chatmodal — chatmenu (219), skillmulti (270), mesbox, etc.
     _close_sub(session, *components.chatbox_chatmodal, "ifClose")
     # mainmodal (161:16) + sidemodal (161:74)
-    close_modals(session)
+    close_modals(session, bus)
     # Fire if_close events for whatever the server remembers as open.
     if bus is not None:
         for iface in list(getattr(session, "open_modal_ifaces", ()) or ()):

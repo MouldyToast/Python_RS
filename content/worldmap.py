@@ -91,7 +91,7 @@ from engine.game.movement import telejump
 from api.script.script_dsl import on_if_button_id, on_player_login
 from api.config.refs import components, interfaces, varbits as refs_varbits
 from api.player_output.ui_api import (
-    if_open_overlay, if_close_sub, run_client_script, mes,
+    if_open_overlay, if_close_floating_modal, if_close_sub, run_client_script, mes,
 )
 from content.gameframe import move_gameframe
 from api.player_output.output import _synth_sound
@@ -265,6 +265,7 @@ class WorldMapPlugin(PluginScript):
                 # so a second click is a close.
                 close_map(session)
                 return
+            if_close_floating_modal(session, bus)
             if op == 3:
                 open_fullscreen(session)
             else:

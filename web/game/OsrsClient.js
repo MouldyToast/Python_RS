@@ -81,7 +81,7 @@ export const INVENTORY_GROUP_ID = 149;
 export const BACKPACK_INVENTORY_ID = 93;
 export const RESIZABLE_GAMEFRAME_GROUP_ID = 161;
 export const MOUSEOVER_COMPONENT = (RESIZABLE_GAMEFRAME_GROUP_ID << 16) | 37;
-const MAIN_MODAL_UID = (RESIZABLE_GAMEFRAME_GROUP_ID << 16) | 16;
+const FLOATER_UID = (RESIZABLE_GAMEFRAME_GROUP_ID << 16) | 18;
 const ALL_SETTINGS_GROUP_ID = 134;
 const CHATDEFAULT_STOPINPUT_SCRIPT = 2157;
 const CHATDEFAULT_RESTOREINPUT_SCRIPT = 2158;
@@ -957,7 +957,7 @@ export class OsrsClient {
         const isWorldMap = target.uid === WORLD_MAP_TARGET_UID && payload.groupId === WORLD_MAP_GROUP_ID;
         const isOrbs = target.uid === ORBS_TARGET_UID && [160, 895].includes(payload.groupId);
         const isSailingWidget = SAILING_WIDGET_GROUPS.has(payload.groupId);
-        const isAllSettings = target.uid === MAIN_MODAL_UID && payload.groupId === ALL_SETTINGS_GROUP_ID;
+        const isAllSettings = target.uid === FLOATER_UID && payload.groupId === ALL_SETTINGS_GROUP_ID;
         if (isWorldMap) this.worldMap?.cancelInput();
         if (target.groupId === RESIZABLE_GAMEFRAME_GROUP_ID && target.uid !== CHATBOX_PANE &&
             target.uid !== PM_CHAT_PANE && !isWorldMap && !isOrbs && !isSailingWidget && !isAllSettings &&

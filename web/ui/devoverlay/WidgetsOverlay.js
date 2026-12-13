@@ -12,13 +12,12 @@ import {
     MOUSEOVER_COMPONENT, SIDE_MENU_UID, WELCOME_SCREEN_GROUP_ID,
 } from "../../game/OsrsClient.js";
 
-import { WORLD_MAP_GROUP_ID, WORLD_MAP_TARGET_UID } from "../../game/worldMap/WorldMapController.js";
 
 const MAP_CONTAINER = (161 << 16) | 95;
 const SIDE_PANELS = (161 << 16) | 75;
 const WIDGET_OVERLAY_ANCHORS = new Set([(548 << 16) | 80, (161 << 16) | 73, (164 << 16) | 70]);
 
-const GAMEFRAME_DRAW_ROOTS = [SIDE_MENU_UID, MAP_CONTAINER, CHATBOX_PANE, PM_CHAT_PANE, WORLD_MAP_TARGET_UID];
+const GAMEFRAME_DRAW_ROOTS = [SIDE_MENU_UID, MAP_CONTAINER, CHATBOX_PANE, PM_CHAT_PANE];
 
 function mountedDrawTargets(manager) {
     return [...manager.interfaceParents.keys()].filter(uid => {
@@ -282,7 +281,6 @@ export class WidgetsOverlay {
             const mapRectCount = hitRects.length;
             draw(CHATBOX_PANE);
             draw(PM_CHAT_PANE);
-            draw(WORLD_MAP_TARGET_UID);
             const modalRectStart = hitRects.length;
             for (const target of mountedDrawTargets(manager)) draw(target);
             for (const [index, {widget, x0, y0, x1, y1}] of hitRects.entries()) {
@@ -292,9 +290,7 @@ export class WidgetsOverlay {
                 const capturesMap = index >= sideRectCount && index < mapRectCount && (widget.noClickThrough || widget.onOp || widget.onClick);
                 const capturesModal = index >= modalRectStart &&
                     (widget.noClickThrough || widget.onOp || widget.onClick || widget.actions?.some(Boolean));
-                const capturesWorldMap = widget.groupId === WORLD_MAP_GROUP_ID &&
-                    (widget.noClickThrough || widget.onOp || widget.onClick);
-                if (capturesSide || capturesMap || capturesChat || capturesWorldMap || capturesModal) {
+                if (capturesSide || capturesMap || capturesChat || capturesModal) {
                     paths.push(`M${x0} ${y0}h${x1 - x0}v${y1 - y0}h${x0 - x1}z`);
                 }
             }

@@ -8,8 +8,10 @@ from api.config.refs import components, interfaces, varbits, varps
 from api.player_output.interfaces import IfEvent
 from api.player_output.output import _flush_varps
 from api.player_output.ui_api import (
-    _note_open_modal, if_close_modals, if_open_main, if_set_events, run_client_script,
+    _note_open_modal, current_toplevel, if_close_modals, if_open_floating_modal, if_open_main,
+    if_set_events, run_client_script,
 )
+from content import worldmap
 from content.gameframe import _switch_gameframe
 from engine.events.event_bus import PluginScript
 from api.script.script_dsl import on_if_button_id, on_if_close_id, on_player_login
@@ -247,8 +249,14 @@ def resolve(session, sub):
 # ---------------------------------------------------------------------------
 
 def open_all_settings(session, op, sub=-1, **_):
-    if_open_main(session, IFACE)
-    _note_open_modal(session, IFACE)
+    if current_toplevel(session) in (interfaces.toplevel_osrs_stretch, interfaces.toplevel_osrs_modern):
+        # Script 3831 sizes Settings from the host, so use the viewport-sized floater.
+        if worldmap.is_open(session):
+            worldmap.close_map(session)
+        if_open_floating_modal(session, IFACE)
+    else:
+        if_open_main(session, IFACE)
+        _note_open_modal(session, IFACE)
     if_set_events(session, components.settings_categories_clickzone, 0, 15, IfEvent.Op1)
     _, rows = catalog(session)
     if rows:

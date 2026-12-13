@@ -112,7 +112,7 @@ class InterfacePackets(unittest.IsolatedAsyncioTestCase):
         await click(134, 24, 3)
         native.if_buttonx.assert_not_awaited()
         await click(116, 32)
-        self.assertEqual(self.packets[0][1], interface_codecs.open_sub(134, 161, 16, 0))
+        self.assertEqual(self.packets[0][1], interface_codecs.open_sub(134, 161, 18, 0))
         self.assertTrue(ui.contains_modal(134))
         self.assertTrue(ui.has_event(134, 20, 540, IfEvent.Op1))
         self.assertTrue(ui.has_event(134, 20, 540, IfEvent.IfScriptTrigger))
@@ -134,6 +134,20 @@ class InterfacePackets(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(session.varps.get_varbit(varbits.floater_search_listen_for_keyboard), 0)
         await click(116, 32)
         self.assertTrue(ui.has_event(134, 24, 3, IfEvent.Op1))
+        self.packets.clear()
+        ui_api.if_close_modals(session, bus)  # Escape and world interaction use this path.
+        self.assertIn(interface_output.close_sub(161, 18), self.packets)
+        self.assertFalse(session.ui.contains_modal(134))
+        session._worldmap_open = True
+        await click(116, 32)
+        self.assertEqual(self.packets[0], interface_output.close_sub(161, 18))
+        self.assertFalse(session._worldmap_open)
+        self.assertEqual(self.packets[1][1], interface_codecs.open_sub(134, 161, 18, 0))
+        await click(134, 4)
+
+        session.current_toplevel = 548
+        await click(116, 32)
+        self.assertEqual(self.packets[0][1], interface_codecs.open_sub(134, 548, 41, 0))
 
     def test_browser_settings_catalog_adds_dialogue_row_without_shifting_native_rows(self):
         from api.parsers.dumps_loader import DumpsLoader

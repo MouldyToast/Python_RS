@@ -80,7 +80,7 @@ test("the gameframe reveal waits for a draw and never exposes the welcome frame 
 });
 
 test("mounted All Settings reaches the production overlay and captures modal input", async t => {
-    const top = 161 << 16, target = top | 16, settings = 134 << 16;
+    const top = 161 << 16, target = top | 18, settings = 134 << 16;
     const gameframe = {uid: top, groupId: 161, parentUid: -1, type: 0, widthMode: 1, heightMode: 1};
     const mainModal = {uid: target, groupId: 161, parentUid: top, type: 0, rawWidth: 512, rawHeight: 334};
     const panel = {uid: settings, groupId: 134, parentUid: -1, type: 0, widthMode: 1, heightMode: 1,
