@@ -1,3 +1,4 @@
+import { getUiRenderMetrics } from "../ui/UiScale.js";
 import { DEVICE_OPTION_AFK_MINUTES } from "./settings/allSettingsClient.js";
 import { handleInboundSync } from "../network/serverConnection/handlers/inboundSync.js";
 import { getPerformancePolicy } from "./performance/PerformancePolicy.js";
@@ -45,10 +46,9 @@ const osrsClient = new OsrsClient(undefined, {
     rendererType,
     startRuneLite: true,
     getPlayerPosition: () => currentPosition,
-    getWidgetViewport: () => ({
-        width: canvas.clientWidth || window.innerWidth,
-        height: canvas.clientHeight || window.innerHeight,
-    }),
+    getWidgetViewport: () => getUiRenderMetrics(canvas.clientWidth || window.innerWidth,
+        canvas.clientHeight || window.innerHeight, window.devicePixelRatio || 1,
+        osrsClient.widgetManager?.rootInterface === RESIZABLE_GAMEFRAME_GROUP_ID),
     getOpenMenu: () => widgetsOverlay?.menu,
     onWidgetRootChanged: updateWidgetsOverlay,
     onWidgetRender: updateWidgetsOverlay,
@@ -76,6 +76,13 @@ let sceneFailure;
 let clientManifest;
 let widgetsOverlay;
 let welcomePending = false;
+osrsClient.onPaletteChanged = () => widgetsOverlay?.invalidatePaletteCaches();
+osrsClient.onMapPaletteChanged = () => widgetsOverlay?.clearMinimapSources();
+osrsClient.onInterfaceScalingChanged = () => {
+    if (!widgetsOverlay) return;
+    widgetsOverlay.menu = undefined;
+    widgetsOverlay.invalidateSize();
+};
 
 function returnToStart() {
     returnToTitle = true;
@@ -239,10 +246,8 @@ renderer.closeWorldMenu = () => {
 };
 renderer.openWorldMenu = (entries, click) => {
     const overlay = getWidgetsOverlay();
-    const {left, top} = overlay.canvas.getBoundingClientRect();
     overlay.setVisible(true);
-    overlay.menu = openChooseOption(overlay.canvas, entries, overlay.textures.getFont(496),
-        click.clientX - left, click.clientY - top);
+    overlay.menu = openChooseOption(overlay.layoutViewport, entries, overlay.textures.getFont(496), ...overlay.point(click));
     overlay.requestRender();
 };
 

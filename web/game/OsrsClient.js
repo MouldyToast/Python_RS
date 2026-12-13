@@ -1,3 +1,6 @@
+import { setPaletteBrightness } from "../rs/util/ColorUtil.js";
+import { DEVICE_OPTION_INTERFACE_SCALING, getOsrsInterfaceScalingPercent, setOsrsInterfaceScalingPercent } from "../ui/UiScale.js";
+import { isMobileClient } from "../rs/cs2/ClientType.js";
 import {
     DEFAULT_BACKGROUND_FPS, DEFAULT_FOREGROUND_FPS, DEVICE_OPTION_AFK_MINUTES, DEVICE_OPTION_BACKGROUND_FPS,
     DEVICE_OPTION_FOREGROUND_FPS, DEVICE_OPTION_FULLSCREEN, DEVICE_OPTION_VIEW_DISTANCE,
@@ -5,7 +8,7 @@ import {
 } from "./settings/allSettingsClient.js";
 import {
     DEVICE_OPTION_SCREEN_BRIGHTNESS, gammaFromScreenBrightness, loadScreenBrightness, normalizeScreenBrightness,
-    saveScreenBrightness,
+    saveScreenBrightness, WorkerPaletteSync,
 } from "../ui/ScreenBrightness.js";
 import { GamemodeContentStore } from "../common/gamemode/GamemodeContentStore.js";
 import { clearHintArrow } from "./HintArrow.js";
@@ -165,6 +168,15 @@ export class OsrsClient {
         this.targetFps = foregroundFpsCap(this.deviceOptions.get(DEVICE_OPTION_FOREGROUND_FPS)) ?? 0;
         this.backgroundFpsLimit = foregroundFpsCap(this.deviceOptions.get(DEVICE_OPTION_BACKGROUND_FPS)) ?? 30;
         this.brightness = gammaFromScreenBrightness(this.deviceOptions.get(DEVICE_OPTION_SCREEN_BRIGHTNESS));
+        setPaletteBrightness(this.brightness);
+        this.workerPalette = new WorkerPaletteSync(
+            gamma => this.workerPool?.setPaletteBrightness(gamma) ?? Promise.resolve(),
+            () => {
+                this.worldRenderer?.clearMinimapSources();
+                this.worldMap?.imageCache?.clearWorldMapImages();
+                this.onMapPaletteChanged?.();
+            },
+        );
         this.getWidgetViewport = getWidgetViewport;
         this.getOpenMenu = getOpenMenu;
         this.getPlayerPosition = getPlayerPosition;
@@ -316,7 +328,7 @@ export class OsrsClient {
     }
 
     getMinimapImage(map, level) {
-        const image = map.minimapBlobs?.[level];
+        const image = map.minimapPalette?.[level] === this.brightness ? map.minimapBlobs?.[level] : undefined;
         if (!image) void this.worldRenderer?.requestMinimapImage(map, level);
         return image;
     }
@@ -421,6 +433,8 @@ export class OsrsClient {
     }
 
     async initWorkerCache(manifest) {
+        this.workerPalette.seed(this.brightness);
+        await this.workerPool.setPaletteBrightness?.(this.brightness);
         const {indices} = manifest;
         if (!indices) {
             await this.workerPool.initCache();
@@ -545,7 +559,8 @@ export class OsrsClient {
         this.cs2Vm = new Cs2Vm({
             widgetManager,
             getEnumOverride: id => this.gamemodeContentStore.getEnumOverride(id),
-            getDeviceOption: id => this.deviceOptions.get(id) ?? 0,
+            getDeviceOption: id => id === DEVICE_OPTION_INTERFACE_SCALING
+                ? getOsrsInterfaceScalingPercent(this.isMobileUiZoom()) : this.deviceOptions.get(id) ?? 0,
             setDeviceOption: (id, value) => this.setDeviceOption(id, value),
             varManager: this.clientVars ?? this.createVarManager(),
             getInventory: id => this.widgetInventories.get(id),
@@ -629,9 +644,20 @@ export class OsrsClient {
         widgetManager.onInterfaceClose = groupId => this.widgetInputController?.onInterfaceClosed(groupId);
     }
 
+    isMobileUiZoom() {
+        return isMobileClient(this.widgetManager?.rootInterface) || this.cs2Vm?.varManager.getVarbit(6352) === 1;
+    }
+
     setDeviceOption(id, value) {
         this.deviceOptions.set(id, value);
         switch (id) {
+            case DEVICE_OPTION_INTERFACE_SCALING: {
+                const mobile = this.isMobileUiZoom();
+                const previous = getOsrsInterfaceScalingPercent(mobile);
+                setOsrsInterfaceScalingPercent(value, mobile);
+                if (previous !== getOsrsInterfaceScalingPercent(mobile)) this.onInterfaceScalingChanged?.();
+                break;
+            }
             case DEVICE_OPTION_FOREGROUND_FPS:
             case DEVICE_OPTION_BACKGROUND_FPS: {
                 const cap = foregroundFpsCap(value);
@@ -659,6 +685,8 @@ export class OsrsClient {
                 this.deviceOptions.set(id, brightness);
                 this.brightness = gammaFromScreenBrightness(brightness);
                 saveScreenBrightness(brightness);
+                if (setPaletteBrightness(this.brightness)) this.onPaletteChanged?.();
+                this.workerPalette.request(this.brightness);
                 break;
             }
         }

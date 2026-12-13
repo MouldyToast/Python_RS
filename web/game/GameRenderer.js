@@ -16,22 +16,30 @@ export class GameRenderer extends Renderer {
         this.minimapSources.set(square, input);
     }
 
+    clearMinimapSources() {
+        this.minimapRequests = new WeakMap();
+    }
+
     async requestMinimapImage(square, level) {
         if (!Number.isInteger(level) || level < 0 || level >= 4) return;
         const source = this.minimapSources.get(square);
+        const input = source?.input ?? (square.source && {scene: square.source});
         const manager = this.mapManager;
-        if (!source || !manager || manager.terrain.get(source.key) !== square) return;
+        const attached = () => source ? manager.terrain.get(source.key) === square :
+            this.minimapView?.maps.includes(square);
+        if (!input || !manager || !attached()) return;
         let requests = this.minimapRequests.get(square);
         if (!requests) this.minimapRequests.set(square, requests = new Map());
         if ((requests.get(level) ?? 0) > Date.now()) return;
         requests.set(level, Infinity);
         const isCurrent = () => !manager.signal.aborted && this.mapManager === manager &&
-            manager.terrain.get(source.key) === square;
+            this.minimapRequests.get(square) === requests && attached();
         try {
-            const blob = await this.osrsClient.workerPool.queueMinimap(source.input, level, manager.signal);
+            const result = await this.osrsClient.workerPool.queueMinimap(input, level, manager.signal);
             if (!isCurrent()) return;
-            if (blob) {
-                (square.minimapBlobs ??= [])[level] = blob;
+            if (result?.blob && result.brightness === this.osrsClient.brightness) {
+                (square.minimapBlobs ??= [])[level] = result.blob;
+                (square.minimapPalette ??= [])[level] = result.brightness;
                 this.osrsClient.onMinimapRender?.(true);
                 return;
             }

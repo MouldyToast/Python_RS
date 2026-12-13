@@ -1,3 +1,4 @@
+import { widgetPoint } from "../ui/UiScale.js";
 import { afkLogoutMinutes } from "./settings/allSettingsClient.js";
 // Adapted from TSPS 50f1ef12f. See web/LICENSE-cache-model-reader.
 const OSRS_KEY_MAP = [
@@ -139,13 +140,14 @@ export class InputManager {
         const setPointer = event => {
             if (!client || !isWorldAvailable?.() || event.pointerType === "touch") return;
             const {clientX, clientY, shiftKey} = event;
-            const {left, top} = canvas.getBoundingClientRect();
             const world = event.target === canvas;
             const previous = this.pointer;
             if (previous?.clientX === clientX && previous.clientY === clientY &&
                 previous.world === world && previous.shiftKey === shiftKey) return;
             this.pointer = {clientX, clientY, world, shiftKey};
-            client.widgetPointer = {x: clientX - left, y: clientY - top};
+            const viewport = client.getWidgetViewport?.();
+            const [x, y] = widgetPoint(canvas, event, viewport?.cssScale);
+            client.widgetPointer = {x, y};
             requestFrame();
         };
         stage.addEventListener("pointermove", setPointer);

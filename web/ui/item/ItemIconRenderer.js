@@ -3,9 +3,8 @@ import { COSINE, SINE } from "../../rs/MathConstants.js";
 import { ObjModelLoader } from "../../rs/config/objtype/ObjModelLoader.js";
 import { ObjStackability } from "../../rs/config/objtype/ObjStackability.js";
 import { SpritePixels } from "../../rs/sprite/SpritePixels.js";
-import { buildPalette, brightenRgb } from "../../rs/util/ColorUtil.js";
+import { HSL_RGB_MAP, brightenRgb, getPaletteBrightness, getPaletteRevision } from "../../rs/util/ColorUtil.js";
 
-let itemPalette;
 
 export class ItemIconRenderer {
     static OSRS_SPRITE_W = 36;
@@ -13,6 +12,13 @@ export class ItemIconRenderer {
     static ITEM_SPRITE_CACHE_MAX = 256;
     itemSpriteCache = new Map();
     texCache = new Map();
+    paletteRevision = getPaletteRevision();
+
+    invalidatePaletteCaches() {
+        this.paletteRevision = getPaletteRevision();
+        this.itemSpriteCache.clear();
+        this.texCache.clear();
+    }
     constructor(modelLoader, textureLoader) {
         this.objModel = new ObjModelLoader(modelLoader);
         this.textureLoader = textureLoader;
@@ -23,6 +29,7 @@ export class ItemIconRenderer {
         if (entry) return {canvas: this.pixelsToCanvas(entry.pixels), showQuantity: mode === 1 || mode === 2 && entry.isStackable};
     }
     async prepareTextures(model) {
+        const gamma = getPaletteBrightness();
         const ids = new Set(model.faceTextures ?? []);
         ids.delete(-1);
         return new Map(await Promise.all([
@@ -37,7 +44,7 @@ export class ItemIconRenderer {
                     for (let i = 0; i < pixels.length; i++) {
                         const p = 4 * i;
                         const rgb = rgba[p] << 16 | rgba[p + 1] << 8 | rgba[p + 2];
-                        pixels[i] = rgba[p + 3] << 24 | brightenRgb(rgb, 0.8);
+                        pixels[i] = rgba[p + 3] << 24 | brightenRgb(rgb, gamma);
                     }
                     return {
                         size: 128,
@@ -93,6 +100,8 @@ export class ItemIconRenderer {
         }
     }
     async getItemSpriteEntry(objLoader, itemId, quantity, outline, shadow, quantityMode, noted) {
+        const paletteRevision = getPaletteRevision();
+        if (this.paletteRevision !== paletteRevision) this.invalidatePaletteCaches();
         const sw = ItemIconRenderer.OSRS_SPRITE_W, sh = ItemIconRenderer.OSRS_SPRITE_H;
         const key = this.getItemSpriteKey(itemId, quantity, outline, shadow, quantityMode);
         if (!noted) {
@@ -124,6 +133,7 @@ export class ItemIconRenderer {
             if (!ov) return undefined;
             overlayPixels = ov.pixels;
         }
+        if (paletteRevision !== getPaletteRevision()) return;
         const base = new Int32Array(sw * sh);
         if (overlayMode === "placeholderTemplate" && overlayPixels) {
             this.blitTransBgAt(base, overlayPixels);
@@ -160,7 +170,7 @@ export class ItemIconRenderer {
         }
     }
     renderModelSoftwareToPixels(model, it, sw, sh, textures, opts) {
-        const palette = itemPalette ??= buildPalette(0.8, 0, 512);
+        const palette = HSL_RGB_MAP;
         const buf = new Int32Array(sw * sh);
         const zbuf = new Float32Array(sw * sh);
         const osrsExact = sw === 36 && sh === 32;

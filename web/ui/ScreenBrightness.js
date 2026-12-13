@@ -28,3 +28,30 @@ export function saveScreenBrightness(value) {
         // Keep the active slider value even when storage is blocked.
     }
 }
+
+// Debounce map workers while dragging the slider, as in TSPS.
+export class WorkerPaletteSync {
+    constructor(send, redraw, delayMs = 250) {
+        this.send = send;
+        this.redraw = redraw;
+        this.delayMs = delayMs;
+    }
+
+    seed(gamma) {
+        clearTimeout(this.timer);
+        this.sent = gamma;
+        this.generation = (this.generation ?? 0) + 1;
+    }
+
+    request(gamma) {
+        clearTimeout(this.timer);
+        if (gamma === this.sent) return;
+        this.timer = setTimeout(() => {
+            this.seed(gamma);
+            const generation = this.generation;
+            void this.send(gamma).then(() => {
+                if (generation === this.generation) this.redraw();
+            }, () => {});
+        }, this.delayMs);
+    }
+}

@@ -1,12 +1,14 @@
 // Widget model projection adapted from TSPS. See web/LICENSE-cache-model-reader.
-import { faceColor } from "../../rs/util/ColorUtil.js";
+import { HSL_RGB_MAP } from "../../rs/util/ColorUtil.js";
 
 const SCALE = Math.PI / 1024;
 const sine = angle => Math.trunc(Math.sin((angle & 2047) * SCALE) * 65536);
 const cosine = angle => Math.trunc(Math.cos((angle & 2047) * SCALE) * 65536);
 const edge = (a, b, x, y) => (b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]);
-const paletteRgb = hsl => faceColor(hsl & 65535).map(channel =>
-    Math.min(255, Math.trunc(((Math.trunc(channel * 256) / 256) ** 0.8) * 256)));
+const paletteRgb = hsl => {
+    const rgb = HSL_RGB_MAP[hsl & 65535];
+    return [rgb >> 16 & 255, rgb >> 8 & 255, rgb & 255];
+};
 
 function rasterizeFaces(image, faces, model, left, top) {
     for (const {a, b, c, index} of faces) {
@@ -45,6 +47,11 @@ export class Model2DRenderer {
         this.requestRender = requestRender;
         this.models = new Map();
         this.textures = new Map();
+    }
+
+    invalidatePaletteCaches() {
+        for (const {texture} of this.textures.values()) this.renderer.gl.deleteTexture(texture);
+        this.textures.clear();
     }
 
     renderToCanvasExtents(widget, modelId) {

@@ -1,3 +1,7 @@
+import {
+    DEVICE_OPTION_INTERFACE_SCALING, OSRS_INTERFACE_SCALING_MAX_PERCENT, OSRS_INTERFACE_SCALING_MIN_MOBILE_PERCENT,
+    OSRS_INTERFACE_SCALING_MIN_DESKTOP_PERCENT, getDefaultInterfaceScalingPercent, normalizeOsrsInterfaceScalingPercent,
+} from "../../../ui/UiScale.js";
 // Adapted from TSPS 50f1ef12f. See web/LICENSE-cache-model-reader.
 import { VARBIT_ROOF_REMOVAL } from "../../../common/vars.js";
 import { Opcodes } from "../Opcodes.js";
@@ -235,11 +239,26 @@ export function registerClientOps(handlers) {
         const id = ctx.popInt();
         ctx.pushInt(ctx.context.getDeviceOption?.(id) ?? 0);
     });
+    const mobileUiZoom = ctx => isMobileClient(ctx.widgetManager.rootInterface) || ctx.varManager.getVarbit(OSM_SIMULATE_VARBIT) === 1;
     handlers.set(Opcodes.DEVICEOPTION_GETRANGE, ctx => {
-        ctx.popInt();
-        ctx.pushInt(0);
-        ctx.pushInt(100);
+        if (ctx.popInt() === DEVICE_OPTION_INTERFACE_SCALING) {
+            ctx.pushInt(mobileUiZoom(ctx) ? OSRS_INTERFACE_SCALING_MIN_MOBILE_PERCENT : OSRS_INTERFACE_SCALING_MIN_DESKTOP_PERCENT);
+            ctx.pushInt(OSRS_INTERFACE_SCALING_MAX_PERCENT);
+        } else {
+            ctx.pushInt(0);
+            ctx.pushInt(100);
+        }
     });
+    handlers.set(Opcodes.UIZOOM_SET, ctx => ctx.context.setDeviceOption?.(DEVICE_OPTION_INTERFACE_SCALING,
+        normalizeOsrsInterfaceScalingPercent(ctx.popInt(), mobileUiZoom(ctx))));
+    handlers.set(Opcodes.UIZOOM_GET, ctx => {
+        const mobile = mobileUiZoom(ctx);
+        ctx.pushInt(normalizeOsrsInterfaceScalingPercent(ctx.context.getDeviceOption?.(DEVICE_OPTION_INTERFACE_SCALING) ??
+            getDefaultInterfaceScalingPercent(mobile), mobile));
+    });
+    handlers.set(Opcodes.UIZOOM_RESET, ctx => ctx.context.setDeviceOption?.(DEVICE_OPTION_INTERFACE_SCALING,
+        getDefaultInterfaceScalingPercent(mobileUiZoom(ctx))));
+    handlers.set(Opcodes.UIZOOM_GETDEFAULT, ctx => ctx.pushInt(getDefaultInterfaceScalingPercent(mobileUiZoom(ctx))));
     handlers.set(Opcodes.STAFFMODLEVEL, ctx => ctx.pushInt(0));
     handlers.set(Opcodes.MOBILE_KEYBOARDHIDE, ctx => ctx.context.hideMobileKeyboard?.());
     handlers.set(Opcodes.MAP_MEMBERS, ctx => ctx.pushInt(ctx.context.membersWorld === false ? 0 : 1));

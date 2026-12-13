@@ -1,3 +1,4 @@
+import { getPaletteBrightness, setPaletteBrightness } from "../../rs/util/ColorUtil.js";
 import { getMapSquareId } from "../../rs/map/MapFileIndex.js";
 import { GraphicsDefaults } from "../../rs/config/defaults/GraphicsDefaults.js";
 import { ArchiveMapElementTypeLoader } from "../../rs/config/meltype/MapElementTypeLoader.js";
@@ -533,13 +534,15 @@ export const renderDataWorker = {
             if (!payload.instance && result.animatedLocations?.length && !result.sceneryTracks) {
                 result.sceneryTracks = await sceneryAnimations({...payload, locations: result.animatedLocations}, signal);
             }
+            const minimapImageMissing = !payload.instance && !locUpdate &&
+                (!result.minimapBlobs?.[level] || result.minimapPalette?.[level] !== getPaletteBrightness());
             if (locUpdate !== "door" && (!payload.instance || locUpdate) &&
-                !result.minimapIcons && workerState.sceneBuilder) {
+                (!result.minimapIcons || minimapImageMissing) && workerState.sceneBuilder) {
                 Object.assign(result, await runWithSparseRetry(workerState,
-                    () => loadMinimapData(workerState, payload, !result.minimapBlobs && !payload.instance, signal), signal));
+                    () => loadMinimapData(workerState, payload, minimapImageMissing, signal), signal));
                 signal.throwIfAborted();
             }
-            if (key && (meshMiss || (source && heightMapMiss))) {
+            if (key && (meshMiss || minimapImageMissing || (source && heightMapMiss))) {
                 // Instance and exported geometry keys do not cover the height map's surface materials.
                 const {heightMapTextureData, ...geometry} = result;
                 try { await mapSquareCache.put(key, source ? result : geometry, chunks); } catch {}
@@ -703,6 +706,7 @@ if (typeof self !== "undefined") self.onmessage = async ({data: {id, operation, 
     try {
         let reply;
         switch (operation) {
+            case "setPaletteBrightness": setPaletteBrightness(payload); break;
             case "setPerformancePolicy": renderDataWorker.setPerformancePolicy(payload); break;
             case "initCache":
                 worldMapEpoch = payload.worldMapEpoch;

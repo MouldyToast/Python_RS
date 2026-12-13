@@ -29,7 +29,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 import { GroupCache } from "../cache/CacheIndex.js";
 import { ByteBuffer } from "../io/ByteBuffer.js";
 import { OverlayFloorType } from "../config/floortype/OverlayFloorType.js";
-import { adjustHslLight, buildPalette } from "../util/ColorUtil.js";
+import { adjustHslLight, HSL_RGB_MAP } from "../util/ColorUtil.js";
 import { WORLD_MAP_GROUP, compositeMapFileFor } from "./WorldMapArea.js";
 import { decodeRgbPng } from "./decodeRgbPng.js";
 
@@ -422,7 +422,6 @@ export class WorldMapArchiveRenderer {
             this.options.mapElementTypeLoader?.init(),
         ]);
         this.mapScenes = mapScenes ?? [];
-        const palette = buildPalette(0.8, 0, 512);
         const colors = await Promise.all(Object.entries(overlays).map(async ([id, [primary, texture]]) => {
             const secondary = secondaryColors[id];
             if (secondary === undefined && texture === null && primary === null) return [id, undefined];
@@ -430,12 +429,12 @@ export class WorldMapArchiveRenderer {
                 ? await textureLoader.getAverageHsl(texture)
                 : OverlayFloorType.packedHsl(secondary ?? primary);
             if (hsl === -2) return [id, undefined];
-            return [id, palette[hsl === -1 ? 96 : adjustHslLight(hsl, 96)]];
+            return [id, hsl === -1 ? 96 : adjustHslLight(hsl, 96)];
         }));
         this.overlayColors = Object.fromEntries(colors);
     }
     getFloorOverlayColor(id, backgroundColor) {
-        return this.overlayColors[id] ?? backgroundColor;
+        return HSL_RGB_MAP[this.overlayColors[id]] ?? backgroundColor;
     }
     async loadGroundColors(groupId, fileId) {
         const archive = await this.options.groundIndex.getArchive(groupId);

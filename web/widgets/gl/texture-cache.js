@@ -154,6 +154,14 @@ export class TextureCache {
         });
     }
 
+    invalidatePaletteCaches() {
+        for (const {texture} of this.itemTextures.values()) {
+            if (texture) this.renderer.gl.deleteTexture(texture);
+        }
+        this.itemTextures.clear();
+        this.itemIcons.invalidatePaletteCaches();
+    }
+
     getItemIconById(widget, objLoader, selected) {
         const {itemId, itemQuantity = 1, borderType = 0, graphicShadow = 0, itemQuantityMode = 2} = widget;
         const outline = selected ? Math.max(2, borderType) : borderType;

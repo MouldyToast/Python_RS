@@ -11,6 +11,7 @@ test("requests one job per square and floor and ignores a result for a replaced 
     renderer.minimapSources = new WeakMap();
     renderer.minimapRequests = new WeakMap();
     renderer.osrsClient = {
+        brightness: 0.8,
         onMinimapRender: () => redrawn++,
         workerPool: {queueMinimap(input, level, signal) {
             const job = Promise.withResolvers();
@@ -26,14 +27,40 @@ test("requests one job per square and floor and ignores a result for a replaced 
     await renderer.requestMinimapImage(base, 1);
     const second = renderer.requestMinimapImage(base, 2);
     assert.deepEqual(jobs.map(job => [job.input, job.level, job.signal]), [[input, 1, signal], [input, 2, signal]]);
-    jobs[0].resolve(floor);
+    jobs[0].resolve({blob: floor, brightness: 0.8});
     await first;
     assert.equal(base.minimapBlobs[1], floor);
     renderer.mapManager.terrain.set("50,50", newer);
-    jobs[1].resolve(floor);
+    jobs[1].resolve({blob: floor, brightness: 0.8});
     await second;
     assert.equal(base.minimapBlobs[2], undefined);
     assert.equal(redrawn, 1);
+});
+
+test("palette invalidation redraws an instance floor and rejects the previous in-flight image", async () => {
+    const renderer = Object.create(GameRenderer.prototype);
+    renderer.minimapSources = new WeakMap();
+    renderer.minimapRequests = new WeakMap();
+    const square = {source: {size: 104}, minimapBlobs: []};
+    renderer.mapManager = {signal: new AbortController().signal};
+    renderer.minimapView = {maps: [square]};
+    const jobs = [];
+    renderer.osrsClient = {brightness: 0.8, workerPool: {queueMinimap(input, level) {
+        const job = Promise.withResolvers();
+        jobs.push({input, level, ...job});
+        return job.promise;
+    }}};
+    const previous = renderer.requestMinimapImage(square, 0);
+    renderer.osrsClient.brightness = 0.5;
+    renderer.clearMinimapSources();
+    const current = renderer.requestMinimapImage(square, 0);
+    assert.equal(jobs[1].input.scene, square.source);
+    const newer = new Blob(["brighter"]);
+    jobs[1].resolve({blob: newer, brightness: 0.5});
+    jobs[0].resolve({blob: new Blob(["stale"]), brightness: 0.8});
+    await Promise.all([previous, current]);
+    assert.equal(square.minimapBlobs[0], newer);
+    assert.equal(square.minimapPalette[0], 0.5);
 });
 
 test("the PNG crops the scene border after rasterization", async () => {

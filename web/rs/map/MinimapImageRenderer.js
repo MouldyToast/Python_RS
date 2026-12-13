@@ -24,11 +24,10 @@
  * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
  * SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
-import {adjustHslLight, buildPalette} from "../util/ColorUtil.js";
+import {adjustHslLight, HSL_RGB_MAP} from "../util/ColorUtil.js";
 import {OverlayFloorType} from "../config/floortype/OverlayFloorType.js";
 
-const palette = buildPalette(0.8, 0, 512);
-const minimapRgb = hsl => hsl == null ? 0 : palette[adjustHslLight(hsl, 96)];
+const minimapRgb = hsl => hsl == null ? 0 : HSL_RGB_MAP[adjustHslLight(hsl, 96)];
 
 const tileShape2D = [
     [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
@@ -82,9 +81,10 @@ export class MinimapImageRenderer {
                 if (secondary != null) hsl = OverlayFloorType.packedHsl(secondary);
                 else if (texture != null) hsl = await this.textureLoader.getAverageHsl(texture);
                 else if (primary != null && primary !== 0xff00ff) hsl = OverlayFloorType.packedHsl(primary);
-                overlayColors.set(key, minimapRgb(hsl));
+                overlayColors.set(key, hsl);
             }
         }
+        for (const [key, hsl] of overlayColors) overlayColors.set(key, minimapRgb(hsl));
         const drawPlanes = (tile, draw) => {
             if (plane && !(plane.renderFlags?.[tile] & 0x18)) draw(plane);
             if (above?.renderFlags?.[tile] & 8) draw(above);

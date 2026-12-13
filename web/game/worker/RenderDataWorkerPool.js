@@ -96,6 +96,10 @@ export class RenderDataWorkerPool {
         ]));
     }
 
+    setPaletteBrightness(gamma) {
+        return this.runAll(worker => worker.request("setPaletteBrightness", gamma));
+    }
+
     addCacheChunk(index, chunk) {
         if (this.disposed) return;
         void this.runAll(worker => worker.request("addCacheChunk", {index, chunk})).catch(() => {});

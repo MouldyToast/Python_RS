@@ -1,10 +1,10 @@
+import { widgetPoint } from "../../../ui/UiScale.js";
 import { deriveMenuEntriesForWidget } from "../../../widgets/menu/utils.js";
 import { getPrimaryWidgetAction } from "./widgetPrimaryAction.js";
 
 // Widget operations are picked from the rendered, clipped tree in reverse paint order.
 export function findWidgetAtPoint(overlay, event, matches) {
-    const bounds = overlay.canvas.getBoundingClientRect();
-    const x = event.clientX - bounds.left, y = event.clientY - bounds.top;
+    const [x, y] = widgetPoint(overlay.canvas, event, overlay.cssScale);
     for (let index = overlay.hitRects.length - 1; index >= 0; index--) {
         const {widget, x0, y0, x1, y1} = overlay.hitRects[index];
         if (x < x0 || y < y0 || x >= x1 || y >= y1) continue;

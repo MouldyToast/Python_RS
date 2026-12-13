@@ -2,7 +2,10 @@ import { getMinimapMaps } from "../../widgets/gl/MinimapRenderer.js";
 
 // The installed terrain square owns its worker-produced minimap resources.
 export function registerMinimapData(square, mapData) {
-    if (mapData.minimapBlobs) square.minimapBlobs = mapData.minimapBlobs;
+    if (mapData.minimapBlobs) {
+        square.minimapBlobs = mapData.minimapBlobs;
+        square.minimapPalette = mapData.minimapPalette;
+    }
     if (mapData.minimapIcons) square.minimapIcons = mapData.minimapIcons;
 }
 

@@ -1,3 +1,4 @@
+import { getPaletteBrightness } from "../../rs/util/ColorUtil.js";
 import { CollisionFlag } from "../../common/CollisionFlag.js";
 import { simplifyFarModel } from "./FarScene.js";
 import gameCache from "../../game-cache.json" with { type: "json" };
@@ -64,8 +65,11 @@ export async function loadMinimapData(state, input, imageMissing, signal) {
     const result = {minimapIcons};
     if (imageMissing && !locUpdate) {
         result.minimapBlobs = [];
+        result.minimapPalette = [];
         for (const plane of instance ? [0, 1, 2, 3] : [level]) {
-            result.minimapBlobs[plane] = await loadMinimapBlob(state.minimapImageRenderer, scene, plane, input.neighbors, border);
+            const {blob, brightness} = await rasterMinimap(state, scene, plane, input.neighbors, border);
+            result.minimapBlobs[plane] = blob;
+            result.minimapPalette[plane] = brightness;
         }
     }
     return result;
@@ -80,7 +84,13 @@ async function loadMinimapScene(state, {scene, sceneLocUpdates}, signal) {
 
 export async function loadMinimap(state, input, signal) {
     const {scene, border} = await loadMinimapScene(state, input, signal);
-    return loadMinimapBlob(state.minimapImageRenderer, scene, input.level, input.neighbors, border);
+    return rasterMinimap(state, scene, input.level, input.neighbors, border);
+}
+
+async function rasterMinimap(state, scene, level, neighbors, border) {
+    const brightness = getPaletteBrightness();
+    const blob = await loadMinimapBlob(state.minimapImageRenderer, scene, level, neighbors, border);
+    return {blob, brightness};
 }
 
 function minimapScene(scene) {
@@ -114,8 +124,9 @@ function minimapScene(scene) {
 
 export async function loadInstanceMinimapData(state, scene, input) {
     const {regionX, regionY} = input.instance;
-    return {size: scene.sizeX, x: (regionX - 6) * 8, z: (regionY - 6) * 8,
-        ...await loadMinimapData(state, {scene: minimapScene(scene), instance: true, minimapVars: input.sceneryVars}, true)};
+    const source = minimapScene(scene);
+    return {size: scene.sizeX, x: (regionX - 6) * 8, z: (regionY - 6) * 8, source,
+        ...await loadMinimapData(state, {scene: source, instance: true, minimapVars: input.sceneryVars}, true)};
 }
 
 export const SCENE_BORDER_SIZE = Scene.MAP_SQUARE_BORDER_SIZE;

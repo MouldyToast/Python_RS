@@ -163,6 +163,7 @@ ASSETS = {
     "/rs/cs2/handlers/index.js": ("rs/cs2/handlers/index.js", "text/javascript; charset=utf-8"),
     "/rs/cs2/Script.js": ("rs/cs2/Script.js", "text/javascript; charset=utf-8"),
     "/game/settings/allSettingsClient.js": ("game/settings/allSettingsClient.js", "text/javascript; charset=utf-8"),
+    "/ui/UiScale.js": ("ui/UiScale.js", "text/javascript; charset=utf-8"),
     "/ui/ScreenBrightness.js": ("ui/ScreenBrightness.js", "text/javascript; charset=utf-8"),
     "/common/gamemode/GamemodeContentStore.js": ("common/gamemode/GamemodeContentStore.js", "text/javascript; charset=utf-8"),
     "/game/widgets/WidgetTransmitProcessor.js": ("game/widgets/WidgetTransmitProcessor.js", "text/javascript; charset=utf-8"),

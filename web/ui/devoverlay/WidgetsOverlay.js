@@ -1,3 +1,4 @@
+import { getUiRenderMetrics, widgetPoint } from "../UiScale.js";
 // Widget overlay lifecycle adapted from TSPS. See web/LICENSE-cache-model-reader.
 import { getPerformancePolicy } from "../../game/performance/PerformancePolicy.js";
 import { hintArrow } from "../../game/HintArrow.js";
@@ -9,7 +10,7 @@ import { renderWidgetTreeGL } from "../../widgets/gl/widgetsGl/renderWidgetTree.
 import { CHATBOX_GROUP_ID, CHATBOX_INPUT_UID, CHATBOX_PANE, PM_CHAT_PANE } from "../../widgets/gl/chatbox.js";
 import { drawWidgetMenu } from "../../widgets/gl/choose-option.js";
 import {
-    MOUSEOVER_COMPONENT, SIDE_MENU_UID, WELCOME_SCREEN_GROUP_ID,
+    MOUSEOVER_COMPONENT, RESIZABLE_GAMEFRAME_GROUP_ID, SIDE_MENU_UID, WELCOME_SCREEN_GROUP_ID,
 } from "../../game/OsrsClient.js";
 
 
@@ -145,12 +146,12 @@ export class WidgetsOverlay {
         };
     }
 
-    redrawDirtyRects(manager, options, width, height) {
+    redrawDirtyRects(manager, options, renderWidth, renderHeight) {
         const dirtyRects = [...this.hitRects.filter(hit => manager.preciseDirtyWidgets.has(hit.widget)),
             ...(options.overlayDamage ?? [])];
         for (const {x0, y0, x1, y1} of dirtyRects) {
             const damage = {x0, y0, x1, y1};
-            this.renderer.begin(width, height, damage);
+            this.renderer.begin(renderWidth, renderHeight, damage);
             this.drawWidgetOverlays(options.overlays, "below", options, damage);
             const widgetOverlayAnchorDrawn = this.widgetOverlayAnchor(options, damage);
             for (const uid of [...GAMEFRAME_DRAW_ROOTS, ...mountedDrawTargets(manager),
@@ -173,22 +174,33 @@ export class WidgetsOverlay {
         return dirtyRects.length > 0;
     }
 
+    invalidatePaletteCaches() {
+        this.textures.invalidatePaletteCaches();
+        this.models.invalidatePaletteCaches();
+        this.requestRender();
+    }
+
+    clearMinimapSources() {
+        this.minimap.reset();
+        this.requestRender();
+    }
+
     invalidateSize = () => {
-        this.sizeCache = undefined;
         this.lastDrawAt = undefined;
         this.requestRender();
     };
 
-    getOverlayRenderSize(now, cacheMs) {
-        const host = this.client.worldRenderer?.canvas;
-        const scale = window.devicePixelRatio || 1;
-        const cached = this.sizeCache;
-        if (cacheMs > 0 && cached?.hostWidth === host?.width && cached?.hostHeight === host?.height &&
-            cached?.scale === scale && now - cached.at < cacheMs) return cached;
-        const size = { width: this.canvas.clientWidth, height: this.canvas.clientHeight, scale,
-            hostWidth: host?.width, hostHeight: host?.height, at: now };
-        if (cacheMs > 0) this.sizeCache = size;
-        return size;
+    get layoutViewport() {
+        return {clientWidth: this.client.widgetManager.canvasWidth, clientHeight: this.client.widgetManager.canvasHeight};
+    }
+
+    point(event) {
+        return widgetPoint(this.canvas, event, this.cssScale ?? 1);
+    }
+
+    getOverlayRenderSize() {
+        return getUiRenderMetrics(this.canvas.clientWidth, this.canvas.clientHeight, window.devicePixelRatio || 1,
+            this.client.widgetManager.rootInterface === RESIZABLE_GAMEFRAME_GROUP_ID);
     }
 
     draw = () => {
@@ -197,7 +209,7 @@ export class WidgetsOverlay {
         const root = manager?.root;
         if (!root || this.canvas.hidden) return;
         const now = performance.now();
-        const { hudMaxHz, hudSizeCacheMs } = getPerformancePolicy();
+        const { hudMaxHz } = getPerformancePolicy();
         const pointer = this.client.widgetPointer;
         const mouse = pointer ? ((pointer.x | 0) << 16) | (pointer.y | 0) : undefined;
         const urgent = this.presentedRoot !== root || manager.layoutDirty ||
@@ -208,11 +220,11 @@ export class WidgetsOverlay {
             this.drawTimer = setTimeout(this.scheduleDraw, remaining);
             return;
         }
-        const {width, height, scale} = this.getOverlayRenderSize(now, hudSizeCacheMs);
+        const {width, height, bufferWidth, bufferHeight, cssScale, renderScale} = this.getOverlayRenderSize();
         if (!width || !height) return;
-        const bufferWidth = Math.round(width * scale), bufferHeight = Math.round(height * scale);
         const resized = this.renderCanvas.width !== bufferWidth || this.renderCanvas.height !== bufferHeight;
-        let full = this.needsFullRedraw || urgent || resized || this.presentedVersion !== root.renderVersion;
+        let full = this.needsFullRedraw || urgent || resized || this.cssScale !== cssScale || this.presentedVersion !== root.renderVersion;
+        this.cssScale = cssScale;
         if (this.renderCanvas.width !== bufferWidth) this.renderCanvas.width = bufferWidth;
         if (this.renderCanvas.height !== bufferHeight) this.renderCanvas.height = bufferHeight;
         manager.ensureLayout();
@@ -237,7 +249,7 @@ export class WidgetsOverlay {
             objTypeLoader: this.client.cs2Types?.objTypeLoader, selectedItem: this.client.clientState.selectedItem,
             clip: {x0: 0, y0: 0, x1: width, y1: height}};
         if (!full) {
-            if (this.redrawDirtyRects(manager, options, width, height)) this.lastDrawAt = now;
+            if (this.redrawDirtyRects(manager, options, bufferWidth / renderScale, bufferHeight / renderScale)) this.lastDrawAt = now;
             return;
         }
         this.needsFullRedraw = false;
@@ -245,7 +257,7 @@ export class WidgetsOverlay {
         this.lastDrawMouse = mouse;
         this.presentedVersion = root.renderVersion;
         manager.preciseDirtyWidgets.clear();
-        this.renderer.begin(width, height);
+        this.renderer.begin(bufferWidth / renderScale, bufferHeight / renderScale);
         const widgetOverlayAnchorDrawn = this.widgetOverlayAnchor(options);
         options.widgetOverlayAnchorDrawn = widgetOverlayAnchorDrawn;
         this.drawWidgetOverlays(overlays, "below", options);
@@ -291,7 +303,7 @@ export class WidgetsOverlay {
                 const capturesModal = index >= modalRectStart &&
                     (widget.noClickThrough || widget.onOp || widget.onClick || widget.actions?.some(Boolean));
                 if (capturesSide || capturesMap || capturesChat || capturesModal) {
-                    paths.push(`M${x0} ${y0}h${x1 - x0}v${y1 - y0}h${x0 - x1}z`);
+                    paths.push(`M${x0 * cssScale} ${y0 * cssScale}h${(x1 - x0) * cssScale}v${(y1 - y0) * cssScale}h${(x0 - x1) * cssScale}z`);
                 }
             }
             if (this.client.widgetPointer && !this.menu) draw(MOUSEOVER_COMPONENT, false);
@@ -301,10 +313,10 @@ export class WidgetsOverlay {
                 if (widget && (manager.getWidgetByUid(widget.uid) !== widget || manager.isEffectivelyHidden(widget.uid) ||
                     widget.itemId !== itemId)) this.menu = undefined;
                 else {
-                    paths.push(`M${x} ${y}h${width}v${height}h-${width}z`);
+                    paths.push(`M${x * cssScale} ${y * cssScale}h${width * cssScale}v${height * cssScale}h-${width * cssScale}z`);
                     if (this.menu.submenu) {
                         const sub = this.menu.submenu;
-                        paths.push(`M${sub.x} ${sub.y}h${sub.width}v${sub.height}h-${sub.width}z`);
+                        paths.push(`M${sub.x * cssScale} ${sub.y * cssScale}h${sub.width * cssScale}v${sub.height * cssScale}h-${sub.width * cssScale}z`);
                     }
                     this.renderer.clip(options.clip);
                     drawWidgetMenu(this.renderer, this.textures, this.menu);

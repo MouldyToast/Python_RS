@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { WidgetsOverlay } from "../web/ui/devoverlay/WidgetsOverlay.js";
+import { getUiRenderMetrics, setOsrsInterfaceScalingPercent } from "../web/ui/UiScale.js";
+import { findWidgetAtPoint } from "../web/game/widgets/input/widgetClickInput.js";
 import { WidgetManager } from "../web/widgets/WidgetManager.js";
 import { WidgetActionRouter } from "../web/game/widgets/WidgetActionRouter.js";
 
@@ -90,13 +92,18 @@ test("mounted All Settings reaches the production overlay and captures modal inp
     const groups = new Map([[161, {widgets: new Map([[top, gameframe], [target, mainModal]])}],
         [134, {widgets: new Map([[settings, panel], [row.uid, row]])}]]);
     const manager = new WidgetManager({loadWidgetGroup: async id => groups.get(id)});
-    manager.resize(1000, 640);
+    setOsrsInterfaceScalingPercent(150);
+    t.after(() => setOsrsInterfaceScalingPercent(100));
+    const {width, height} = getUiRenderMetrics(1920, 1080, 1, true);
+    assert.deepEqual([width, height], [1280, 720]);
+    manager.resize(width, height);
     await manager.setRootInterface(161);
     await manager.openSubInterface(target, 134, 0);
     t.mock.method(globalThis, "setTimeout", () => 1);
     globalThis.window = {devicePixelRatio: 1};
     t.after(() => { delete globalThis.window; });
-    const canvas = {hidden: false, clientWidth: 1000, clientHeight: 640, dataset: {}, style: {}};
+    const canvas = {hidden: false, clientWidth: 1920, clientHeight: 1080, dataset: {}, style: {},
+        getBoundingClientRect: () => ({left: 0, top: 0})};
     const rendered = [];
     const overlay = new WidgetsOverlay(canvas, {}, {
         begin() {}, clip() {}, drawQuad(...args) { rendered.push(args); },
@@ -104,5 +111,9 @@ test("mounted All Settings reaches the production overlay and captures modal inp
     overlay.draw();
     assert.ok(overlay.hitRects.some(hit => hit.widget.uid === settings));
     assert.match(canvas.style.clipPath, /^path\(/);
+    assert.equal(overlay.cssScale, 1.5);
+    const hit = findWidgetAtPoint(overlay, {clientX: 100, clientY: 15}, widget => widget.uid === row.uid);
+    assert.equal(hit?.uid, row.uid);
+    assert.equal(getUiRenderMetrics(1000, 640, 1, true).height, 503);
     assert.ok(rendered.some(args => args[5] === row.color));
 });

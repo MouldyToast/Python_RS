@@ -39,10 +39,7 @@ export class WidgetInputController {
             void router.handleWidgetAction(...args).catch(error => console.warn("Widget action failed", error));
         };
         client.triggerWidgetOp = handleAction;
-        const point = event => {
-            const bounds = overlay.canvas.getBoundingClientRect();
-            return [event.clientX - bounds.left, event.clientY - bounds.top];
-        };
+        const point = event => overlay.point(event);
         const worldMapHit = event => {
             const control = findWidgetAtPoint(overlay, event, node =>
                 node.groupId === WORLD_MAP_GROUP_ID && (node.onClick || node.onClickRepeat || node.onOp));
@@ -85,7 +82,7 @@ export class WidgetInputController {
             const rows = widgetEntriesToSimple(entries);
             const transformed = client.clientPlugins?.transformMenuEntries(rows, {surface: "widget", widget}) ?? rows;
             if (!transformed.length) return;
-            const menu = openWidgetMenu(overlay.canvas, widget, transformed, font(), x, y);
+            const menu = openWidgetMenu(overlay.layoutViewport, widget, transformed, font(), x, y);
             setMenu({...menu, itemId: widget.itemId, selection: client.clientState.selectedItem});
         };
         const hoverMenu = (x, y) => {
@@ -93,7 +90,7 @@ export class WidgetInputController {
             if (!menu) return;
             clearTimeout(submenuTimer);
             const now = performance.now();
-            if (!updateWidgetMenuHover(overlay.canvas, menu, font(), x, y, now)) setMenu(undefined);
+            if (!updateWidgetMenuHover(overlay.layoutViewport, menu, font(), x, y, now)) setMenu(undefined);
             else if (menu.pendingRow !== undefined) {
                 submenuTimer = setTimeout(() => {
                     if (overlay.menu === menu) hoverMenu(x, y);

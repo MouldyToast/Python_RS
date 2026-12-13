@@ -106,3 +106,19 @@ export function brightenRgb(rgb, brightness) {
     const newB = b * 256.0 | 0;
     return newR << 16 | newG << 8 | newB;
 }
+
+// TSPS refills the shared software palette in place as brightness changes.
+let paletteGamma = 0.8;
+let paletteRevision = 0;
+export const HSL_RGB_MAP = buildPalette(paletteGamma, 0, 512);
+
+export function setPaletteBrightness(gamma) {
+    if (!Number.isFinite(gamma) || gamma <= 0 || gamma === paletteGamma) return false;
+    fillPalette(HSL_RGB_MAP, gamma, 0, 512);
+    paletteGamma = gamma;
+    paletteRevision++;
+    return true;
+}
+
+export function getPaletteBrightness() { return paletteGamma; }
+export function getPaletteRevision() { return paletteRevision; }
