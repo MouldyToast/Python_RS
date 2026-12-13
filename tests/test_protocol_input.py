@@ -1,0 +1,108 @@
+"""Synthetic vectors from the 243 desktop decoders in RsProt e780c51 and rsprox ff7f31d0."""
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock, AsyncMock, patch
+
+from api.player_output import dialogs
+from engine.interact.interaction_dispatcher import InteractionDispatcher
+from engine.packet_handler_registry import PacketHandlerRegistry
+from engine.process.player_input_process import PlayerInputProcess
+from net.native_client_r243 import NativeClientR243
+
+
+class ProtocolInput(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.registry = PacketHandlerRegistry()
+        self.world = InteractionDispatcher(Mock(), Mock())
+        self.bus = Mock()
+        self.player = SimpleNamespace(username="test", invs={93: [(1323, 1)]})
+        self.inputs = PlayerInputProcess(Mock(), self.world, self.bus, None, None,
+                                         packet_registry=self.registry)
+        self.flush = self.enterContext(patch("engine.process.player_input_process._flush_varps"))
+
+    def send(self, opcode, data):
+        self.inputs._handle_client_packet(self.player, opcode, bytes.fromhex(data))
+
+    def test_buttons_and_stale_inventory(self):
+        self.send(28, "0123 0456")
+        self.bus.publish.assert_called_once_with("if_button", 0x1230456, session=self.player, op=1, sub=-1)
+        self.send(36, "0123 0456 ffff ffff 20")
+        self.assertEqual(self.bus.publish.call_args.kwargs, dict(session=self.player, op=32, sub=-1))
+        self.send(36, "0095 0000 0000 052b 03")
+        self.assertEqual(self.bus.publish.call_args.kwargs, dict(session=self.player, op=3, sub=0))
+        self.send(82, "0095 0000 0000 052b 06 13")
+        self.assertEqual(self.bus.publish.call_args.kwargs,
+                         dict(session=self.player, obj=1323, op=4, subop=20, sub=0))
+        self.send(82, "0095 0000 0000 052b 06 14")
+        self.player.invs[93][0] = (995, 1)
+        self.send(36, "0095 0000 0000 052b 03")
+        self.send(82, "0095 0000 0000 052b 06 13")
+        self.assertEqual(self.bus.publish.call_count, 4)
+        self.assertEqual(self.flush.call_count, 3)
+
+    def test_distinct_drag_and_target_components(self):
+        for opcode, event, data in [
+            (14, "if_drag", "4523 8901 0103 56042301 ffff 00ff ab05"),
+            (95, "if_button_t", "0301 89014523 7f00 01230456 ffff 052b"),
+        ]:
+            self.send(opcode, data)
+            self.assertEqual(self.bus.publish.call_args.args[0], event)
+            self.assertEqual(self.bus.publish.call_args.kwargs, dict(
+                session=self.player, sel_comp=0x01230456, tgt_comp=0x23450189,
+                sel_sub=127, sel_obj=1323, tgt_sub=387, tgt_obj=-1))
+        self.assertEqual(self.flush.call_count, 2)
+
+    def test_registered_dialog_callbacks_and_count(self):
+        dialogs.register_dialog_packets(SimpleNamespace(packet_registry=self.registry))
+        pause = Mock()
+        with patch.dict(dialogs.PAUSEBUTTON_HANDLERS, {291: pause}):
+            self.send(12, "56042301 0301")
+            pause.assert_called_once_with(self.player, 0x456, 387)
+        count = self.player.pending_count_input = Mock()
+        string = self.player.pending_string_input = Mock()
+        for _ in range(2):
+            self.send(58, "ffffff80")
+            self.send(11, "636166e900")
+        count.assert_called_once_with(128)
+        string.assert_called_once_with("café")
+        with self.assertRaises(ValueError):
+            dialogs.register_dialog_packets(SimpleNamespace(packet_registry=self.registry))
+
+    def test_modal_and_unknown_registry_fallback(self):
+        with patch("api.player_output.ui_api.if_close") as close:
+            self.send(7, "")
+            close.assert_called_once_with(self.player, self.bus)
+            self.flush.assert_called_once_with(self.player)
+        fallback = Mock()
+        self.registry.register(250, fallback)
+        self.send(250, "dead")
+        fallback.assert_called_once_with(self.player, b"\xde\xad", {})
+
+    def test_loc_variants_and_delay_gate(self):
+        self.world._handle_locobj = Mock()
+        with patch("engine.game.player_queue.is_delayed", return_value=True):
+            self.send(6, "")
+        self.world._handle_locobj.assert_not_called()
+        for opcode, data, loc in [(0, "0c9a 0c97 b412 00 ff", 0x1234),
+                                  (6, "80 0c9a 011170 01 170c", 70000)]:
+            self.send(opcode, data)
+            self.world._handle_locobj.assert_called_once_with(
+                self.player, "loc", 1, dict(x=3226, z=3223, id=loc, op=1, subop=0, ctrl=True))
+            self.world._handle_locobj.reset_mock()
+
+    async def test_browser_vectors(self):
+        client = SimpleNamespace(_writer=Mock(drain=AsyncMock()), _outbound=Mock())
+        for method, args, opcode, data in [
+            ("if_buttonx", (0x1230456, 32), 36, "01230456 ffff ffff 20"),
+            ("if_subop", (149 << 16, 6, 0, 1323, 20), 82, "00950000 0000 052b 06 13"),
+            ("if_buttond", (149 << 16, 127, 387, 1323, -1), 14, "95000000 0103 00009500 ffff 00ff ab05"),
+            ("if_buttont", (149 << 16, 127, 387, 1323, -1), 95, "0301 00009500 7f00 00950000 ffff 052b"),
+            ("close_modal", (), 7, ""),
+            ("oploc", (1, 70000, 3226, 3223), 6, "80 0c9a 011170 00 170c"),
+        ]:
+            await getattr(NativeClientR243, method)(client, *args)
+            expected = bytes.fromhex(data)
+            client._outbound.send_raw.assert_called_once_with((opcode, len(expected)), expected)
+            client._writer.drain.assert_awaited_once()
+            client._outbound.reset_mock()
+            client._writer.reset_mock()
