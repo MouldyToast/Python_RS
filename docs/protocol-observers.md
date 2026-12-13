@@ -41,10 +41,31 @@ baseline. This does not roll back a whole tick or a failed socket write.
   CacheScenes.cache_metadata errors and nine cache-dependent skips.
   Live cache gameplay and capture replay remain unverified.
 
+## Phase 6 player updates
+
+Compared against Python_RS 7f8c8f63, RSProt e780c513 revision 243
+PlayerInfo and extended info encoders, and rsprox ff7f31d0 PlayerInfoClient.
+
+- net/player_masks.py owns the supported appearance, facing, sequence, chat,
+  speed, exact movement and combat block layout. Exact movement alone now
+  triggers a local update. Cleanup retains only persistent first-add data.
+- net/player_resolution.py stages high active, high stationary, low stationary
+  and low active passes. Each pass ends on a byte boundary. Slot generations
+  force removal of a replaced occupant before a fresh add on the next tick.
+- Preparation restores the last snapshot on error. Live preparation errors
+  queue logout and exclude that player from other observers. The tick builder
+  validates all packet lengths before framing and commits player delivery
+  state and deck queues after framing. A corrected batch can be rebuilt before
+  framing starts. Never replay after cipher consumption or socket failure.
+- Seed 243 across seven players and 100 ticks matched all 700 baseline frames,
+  visibility sets, stationary flags and prepared mask buffers. Nine regression
+  tests in test_protocol_players cover wire bytes, reuse and recovery.
+  All 71 protocol tests passed. Full discovery ran 287 with the same 13
+  CacheScenes.cache_metadata errors and nine skips. Live gameplay and capture
+  replay remain unverified.
+
 ## Continue Phase 6
 
-Next extract the remaining player masks one family at a time. Compare local,
-first-add and ongoing observer buffers. Then cover all four resolution passes,
-player slot reuse and failure during player encoding before moving the writer.
-Check world reallocation within a single tick and downstream failure after
-individual packets have succeeded. Keep cleanup and cipher ordering explicit.
+Check same-tick world entity reallocation and NPC and boat observer commits
+when a later encoder fails. These still complete independently before player
+packet assembly. Preserve zone output ordering and the final tick marker.
