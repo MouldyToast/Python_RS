@@ -11,10 +11,7 @@ batch 1 (move #3) retired the commands.py and loc_world copies too.
 
 __all__ = [
     "_build_message_game",
-    "_build_midi_song_stop",
-    "_build_midi_song_v2",
     "_build_runclientscript",
-    "_build_set_player_op",
     "_build_update_stat",
     "clear_map_flag",
     "_flush_varps",
@@ -36,6 +33,7 @@ __all__ = [
 import logging
 
 from net.packet_framing import JagBuf as _JagBuf
+from net import player_codecs as player_packets
 from net import effect_codecs as effects
 from net.social_codecs import game_message
 from net.protocol import encode_inv_full, encode_inv_partial, encode_inv_stop
@@ -55,10 +53,7 @@ def clear_map_flag(session):
     Mirrors OpenRune clearMapFlag() → SetMapFlagV2.RESET.  The client
     manages its own minimap flag on click; only this server packet can
     clear or move it.  Wire: p4(-1) = CoordGrid.INVALID."""
-    import struct
-    from net.protocol_defs_r243 import ServerProt
-    _send(session, ServerProt.SET_MAP_FLAG_V2,
-          struct.pack('>i', -1), "SET_MAP_FLAG_V2 RESET")
+    _send(session, *player_packets.reset_map_flag(), "SET_MAP_FLAG_V2 RESET")
 
 
 def _send_inv(session, inv_id, slots, other=False):
@@ -252,22 +247,7 @@ def _play_npc_anim(st, npc, seq_id, prio, delay=0):
 
 
 def _build_update_stat(stat_id, current_level, xp, invisible_boost=0):
-    """Build UPDATE_STAT_V2 for revision 243."""
-    buf = _JagBuf(capacity=7)
-    buf.p1_alt3(stat_id)
-    buf.p4(xp)
-    buf.p1_alt3(invisible_boost)
-    buf.p1_alt2(current_level)
-    return buf.to_bytes()
-
-
-def _build_set_player_op(slot, op_text, priority=False):
-    """Build SET_PLAYER_OP for revision 243."""
-    buf = _JagBuf(capacity=64)
-    buf.p1_alt3(slot)
-    buf.pjstr(op_text if op_text else "null")
-    buf.p1_alt3(1 if priority else 0)
-    return buf.to_bytes()
+    return player_packets.update_stat(stat_id, current_level, xp, invisible_boost)[1]
 
 
 def _build_runclientscript(script_id, *args):
@@ -296,26 +276,6 @@ def _build_runclientscript(script_id, *args):
             buf.p4(a)
     buf.p4(script_id)
     return buf.to_bytes()
-
-
-def _build_midi_song_v2(midi_id, fade_out_delay=0, fade_out_speed=0,
-                        fade_in_delay=0, fade_in_speed=0):
-    """Build the revision 243 MIDI_SONG_V2 payload."""
-    b = _JagBuf(capacity=10)
-    b.p2_alt1(midi_id & 0xFFFF)
-    b.p2_alt3(fade_out_speed & 0xFFFF)
-    b.p2_alt3(fade_in_delay & 0xFFFF)
-    b.p2_alt3(fade_in_speed & 0xFFFF)
-    b.p2_alt2(fade_out_delay & 0xFFFF)
-    return b.to_bytes()
-
-
-def _build_midi_song_stop(fade_out_delay=0, fade_out_speed=20):
-    """Build the revision 243 MIDI_SONG_STOP payload."""
-    b = _JagBuf(capacity=4)
-    b.p2_alt1(fade_out_speed & 0xFFFF)
-    b.p2_alt3(fade_out_delay & 0xFFFF)
-    return b.to_bytes()
 
 
 def _build_message_game(msg, msg_type=0, name=None):

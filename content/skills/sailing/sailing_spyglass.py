@@ -37,7 +37,7 @@ from api.player_output.interfaces import (
     build_if_set_hide, IfEvent,
 )
 from net import effect_codecs as effects
-from net.packet_framing import JagBuf
+from net import player_codecs as player_packets
 from net.protocol_defs_r243 import ServerProt
 from engine.game.player_queue import queue_action
 from api.sailing.sailing_ui_helpers import (
@@ -178,20 +178,14 @@ def _cam_unlock(session, unlock=False):
 
 def _minimap_toggle(session, state):
     """MINIMAP_TOGGLE (43, 1) — p1(state). 0=normal, 2=disabled."""
-    buf = JagBuf(capacity=1)
-    buf.p1(state)
-    _pkt(session, ServerProt.MINIMAP_TOGGLE, buf.to_bytes(),
+    _pkt(session, *player_packets.minimap(state),
          f"MINIMAP_TOGGLE({state})")
 
 
 def _hide_ops(session, hide=True):
     """Send HIDENPCOPS + HIDELOCOPS + HIDEOBJOPS."""
-    for prot, name in ((ServerProt.HIDENPCOPS, "NPC"),
-                       (ServerProt.HIDELOCOPS, "LOC"),
-                       (ServerProt.HIDEOBJOPS, "OBJ")):
-        buf = JagBuf(capacity=1)
-        buf.pboolean(hide)
-        _pkt(session, prot, buf.to_bytes(), f"HIDE{name}OPS({hide})")
+    for packet, payload, name in player_packets.operation_visibility(hide):
+        _pkt(session, packet, payload, f"{name}({hide})")
 
 
 def _if_set_hide(session, comp, hidden):

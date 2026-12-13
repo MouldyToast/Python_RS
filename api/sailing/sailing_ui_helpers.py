@@ -28,8 +28,8 @@ from api.player_output.ui_api import (
 from api.player_output.interfaces import (
     build_if_set_hide, build_if_set_text,
 )
-from api.player_output.output import _build_midi_song_v2
-from net.packet_framing import JagBuf
+from net.effect_codecs import midi_song
+from net import player_codecs as player_packets
 from net.protocol_defs_r243 import ServerProt
 
 logger = logging.getLogger("rsprox.sailing.ui")
@@ -69,9 +69,7 @@ def _if_settext(session, iface, child, text):
 
 
 def _minimap_toggle(session, state):
-    buf = JagBuf(capacity=1)
-    buf.p1(state)
-    _pkt(session, ServerProt.MINIMAP_TOGGLE, buf.to_bytes(),
+    _pkt(session, *player_packets.minimap(state),
          f"MINIMAP({state})")
 
 
@@ -80,8 +78,7 @@ def _play_music(session, midi_id):
         MUSIC_FADE_OUT_DELAY, MUSIC_FADE_OUT_SPEED,
         MUSIC_FADE_IN_DELAY, MUSIC_FADE_IN_SPEED,
     )
-    _pkt(session, ServerProt.MIDI_SONG_V2,
-         _build_midi_song_v2(midi_id,
+    _pkt(session, *midi_song(midi_id,
                              MUSIC_FADE_OUT_DELAY, MUSIC_FADE_OUT_SPEED,
                              MUSIC_FADE_IN_DELAY, MUSIC_FADE_IN_SPEED),
          f"MIDI({midi_id})")

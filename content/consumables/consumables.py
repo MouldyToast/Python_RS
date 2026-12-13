@@ -84,7 +84,7 @@ from api.mechanics.toxins.player_poison import (
     weaken_venom,
 )
 from engine.game.inv import INV_WORN, _get_inv, get_inv, inv_add, inv_send
-from net.protocol_defs_r243 import ServerProt
+from net.player_codecs import run_energy
 
 from content.consumables.consumable_defs import (
     AGI, ATT, DEF, DEFAULT, FOODS, HP, INEDIBLE_FOODS, MAG, POTIONS,
@@ -290,8 +290,7 @@ def _self_hit(session, damage, hitmark=HITMARK_REGULAR_DAMAGE):
 def send_run_energy(session):
     e = getattr(session, "run_energy", 100.0)
     units = max(0, min(10000, int(e * 100)))
-    _send(session, ServerProt.UPDATE_RUNENERGY,
-          units.to_bytes(2, "big"), f"UPDATE_RUNENERGY({units})")
+    _send(session, *run_energy(units), f"UPDATE_RUNENERGY({units})")
 
 
 def add_run_energy(session, amount):

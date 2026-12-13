@@ -19,8 +19,7 @@ Install: content/skills/sailing/sailing_helm.py
 import logging
 
 from api.player_output.ui_api import run_client_script, _send_now, mes
-from net.packet_framing import JagBuf
-from net.protocol_defs_r243 import ServerProt
+from net import player_codecs as player_packets
 from net.worldentity_info import get_live_boat
 from api.sailing.boat_scene import (
     instance_coord as _instance_coord,
@@ -64,19 +63,13 @@ def _send_set_interaction_mode(session, world_id, tile_mode, entity_mode):
     worldId -2 (0xFFFE) = default for all worlds. Tile 0=disabled
     1=walk 2=heading; entity 0=disabled 1=enabled 2=examine-only
     (the transcriber renders 1 as "all")."""
-    buf = JagBuf(capacity=4)
-    buf.p2(world_id & 0xFFFF)
-    buf.p1(tile_mode & 0xFF)
-    buf.p1(entity_mode & 0xFF)
-    _pkt(session, ServerProt.SET_INTERACTION_MODE, buf.to_bytes(),
+    _pkt(session, *player_packets.interaction_mode(world_id, tile_mode, entity_mode),
          f"SET_INTERACTION_MODE({world_id},{tile_mode},{entity_mode})")
 
 
 def _send_reset_interaction_mode(session, world_id):
     """RESET_INTERACTION_MODE — p2(worldId)."""
-    buf = JagBuf(capacity=2)
-    buf.p2(world_id & 0xFFFF)
-    _pkt(session, ServerProt.RESET_INTERACTION_MODE, buf.to_bytes(),
+    _pkt(session, *player_packets.reset_interaction_mode(world_id),
          f"RESET_INTERACTION_MODE({world_id})")
 
 

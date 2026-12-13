@@ -85,8 +85,7 @@ def finish_death(server, session, st):
     telejump to Lumbridge, reset anim, statRestoreAll."""
     from engine.game.movement import telejump
     from api.stats.stats import _send_stat
-    from net.packet_framing import JagBuf
-    from net.protocol_defs_r243 import ServerProt
+    from net.effect_codecs import midi_jingle
     # Pet dismiss — must fire before the telejump/respawn so the
     # follower NPC is cleaned up at the death location.
     _bus = getattr(server, "bus", None)
@@ -101,10 +100,7 @@ def finish_death(server, session, st):
     st.engaged_npcs.clear()
     st.incoming_hits = []
     st.player_retaliate_queue = []
-    buf = JagBuf(capacity=5)
-    buf.p3_alt3(0)  # Unused duration in milliseconds
-    buf.p2_alt1(JINGLE_DEATH_2)
-    _send(session, ServerProt.MIDI_JINGLE, buf.to_bytes(),
+    _send(session, *midi_jingle(JINGLE_DEATH_2),
           f"MIDI_JINGLE(death_jingle_2={JINGLE_DEATH_2})")
     _msg(session, "Oh dear, you are dead!")
     # telejump(respawn) — GPI teleport block + route/target/combat-target

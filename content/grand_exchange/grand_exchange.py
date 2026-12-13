@@ -12,7 +12,7 @@ TRIGGER
     Bank NPC "Collect" op opens 402 (collection box).
 
 WIRE
-    UPDATE_STOCKMARKET_SLOT_V1 (opcode 56, size 20, @Consistent):
+    UPDATE_STOCKMARKET_SLOT (opcode 56, size 20, @Consistent):
     p1(slot) p1(status) p2(obj) p4(price) p4(count)
     p4(completedCount) p4(completedGold)
 
@@ -35,7 +35,7 @@ INTERFACE ONLOAD CHAIN
     All interface drawing is CS2-driven from the onload hooks — the
     server's only job is:
       1. Open the interface pair
-      2. Transmit 8× UPDATE_STOCKMARKET_SLOT_V1 (offer state)
+      2. Transmit 8× UPDATE_STOCKMARKET_SLOT (offer state)
       3. Transmit 8× collection inv (items waiting for pickup)
       4. Transmit the backpack (side panel reads it)
 """
@@ -55,9 +55,8 @@ from api.player_output.ui_api import (if_open_main_side_pair,
 from api.player_output.interfaces import IfEvent
 from api.script.script_dsl import (on_op_npc, on_op_loc, on_player_login,
                                    on_if_button_id)
-from net.packet_framing import JagBuf
+from net.player_codecs import stockmarket_slot
 from net.protocol import register_interface_handler
-from net.protocol_defs_r243 import ServerProt
 
 from content.grand_exchange.ge_defs import (
     GE_CLERKS, OP_EXCHANGE, OP_HISTORY,
@@ -86,23 +85,10 @@ GE_DATA_FILE = os.path.join(GE_DATA_DIR, "grand_exchange.json")
 
 # ── packet builder ────────────────────────────────────────────────
 
-def _build_stockmarket_slot_v1(slot, status, obj, price, count,
-                              completed_count, completed_gold):
-    buf = JagBuf(capacity=20)
-    buf.p1(slot)
-    buf.p1(status)
-    buf.p2(obj)
-    buf.p4(price)
-    buf.p4(count)
-    buf.p4(completed_count)
-    buf.p4(completed_gold)
-    return buf.to_bytes()
-
-
 def _send_stockmarket_slot(session, slot, status=STATUS_EMPTY,
                            obj=0, price=0, count=0,
                            completed_count=0, completed_gold=0):
-    """Send UPDATE_STOCKMARKET_SLOT_V1 for one slot.
+    """Send UPDATE_STOCKMARKET_SLOT for one slot.
 
     Wire (RSProx 243, @Consistent — no alt encodings):
     p1(slot) p1(status) p2(obj) p4(price) p4(count)
@@ -110,15 +96,14 @@ def _send_stockmarket_slot(session, slot, status=STATUS_EMPTY,
 
     When status==0 the client treats the slot as empty/reset.
     """
-    payload = _build_stockmarket_slot_v1(slot, status, obj, price, count,
+    packet = stockmarket_slot(slot, status, obj, price, count,
                                        completed_count, completed_gold)
-    _send(session, ServerProt.UPDATE_STOCKMARKET_SLOT_V1,
-          payload,
-          f"UPDATE_STOCKMARKET_SLOT_V1(slot={slot}, status={status})")
+    _send(session, *packet,
+          f"UPDATE_STOCKMARKET_SLOT(slot={slot}, status={status})")
 
 
 def _send_offer(session, offer):
-    """Send UPDATE_STOCKMARKET_SLOT_V1 from a GEOffer dataclass."""
+    """Send UPDATE_STOCKMARKET_SLOT from a GEOffer dataclass."""
     _send_stockmarket_slot(
         session, offer.slot, offer.status,
         offer.obj_id, offer.price, offer.quantity,
@@ -1334,11 +1319,11 @@ def _on_player_login(session=None, send=None, **_):
             key = (username, slot)
             offer = _offer_book.get(key)
             if offer:
-                payload = _build_stockmarket_slot_v1(
+                packet = stockmarket_slot(
                     offer.slot, offer.status, offer.obj_id, offer.price,
                     offer.quantity, offer.completed_count, offer.completed_gold)
-                send(ServerProt.UPDATE_STOCKMARKET_SLOT_V1, payload,
-                     f"UPDATE_STOCKMARKET_SLOT_V1(slot={slot})")
+                send(*packet,
+                     f"UPDATE_STOCKMARKET_SLOT(slot={slot})")
 
 
 # ── interface open handlers ───────────────────────────────────────

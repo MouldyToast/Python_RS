@@ -34,7 +34,7 @@ from net.social_codecs import filters
 from net.protocol import encode_if_open_sub, encode_if_set_events, encode_varp_reset
 from net.protocol_defs_r243 import ServerProt
 from net.player_info import build_tick_packets
-from net.packet_framing import JagBuf as _JagBuf
+from net import player_codecs as player_packets
 from api.npc.npc_info import NpcInfoState
 from api.account.character.quest_completion_varps import QUEST_COMPLETION_VARPS
 from api.player_output.interfaces import (
@@ -75,14 +75,7 @@ logger = logging.getLogger("rsprox.login")
 #
 
 
-# Wire builders live in api/player_output/output.py (S3 rider G2).
-# Normal import — game_server consumes these internally (world init,
-# tick loop, login). External consumers import them from output:
-from api.player_output.output import (
-    _build_midi_song_stop,
-    _build_midi_song_v2, _build_runclientscript, _build_set_player_op,
-    _build_update_stat,
-)
+from api.player_output.output import _build_runclientscript
 
 # musicmulti_1..27 varp IDs (from osrs-dumps symbols/varp.sym).
 # Setting all to -1 (all bits set) unlocks every music track.
@@ -133,28 +126,12 @@ def send_login_packets(session, bus=None, *, write=None):
         bus.publish_unbound("session_login", session=session, send=_send)
 
     # 2. Op visibility — show NPC/loc/obj right-click options
-    #    Wire: pboolean(hidden) — False = show ops
-    for prot, name in [
-        (ServerProt.HIDENPCOPS, "HIDENPCOPS"),
-        (ServerProt.HIDELOCOPS, "HIDELOCOPS"),
-        (ServerProt.HIDEOBJOPS, "HIDEOBJOPS"),
-    ]:
-        vis_buf = _JagBuf(capacity=1)
-        vis_buf.pboolean(False)  # hidden=False → show ops
-        _send(prot, vis_buf.to_bytes(), name)
+    for packet in player_packets.operation_visibility(False):
+        _send(*packet)
 
-    # 2b. Interaction mode — the rev-239 client boots with entity
-    #     interaction at "Examine Only" (mode 2) until the server sets
-    #     it. Enable full interaction: tile=1 (Walk), entity=1 (Enabled).
-    #     Wire (rsprot SetInteractionModeEncoder): p2(worldId) +
-    #     p1(tileMode) + p1(entityMode). worldId -2 = default for all
-    #     worlds, 0 = root world (rsprot ROOT_WORLD).
+    # Enable walking and entity options for the default and root worlds.
     for world_id in (-2, 0):
-        im_buf = _JagBuf(capacity=4)
-        im_buf.p2(world_id & 0xFFFF)
-        im_buf.p1(1)   # tile: Walk
-        im_buf.p1(1)   # entity: Enabled
-        _send(ServerProt.SET_INTERACTION_MODE, im_buf.to_bytes(),
+        _send(*player_packets.interaction_mode(world_id, 1, 1),
               f"SET_INTERACTION_MODE(world={world_id})")
 
     # 3. Varp reset — clears all client-side varps to defaults
@@ -295,16 +272,8 @@ def send_login_packets(session, bus=None, *, write=None):
           "CS2_876_LOGIN_INIT")
 
     # 10. Player right-click ops (from rsmod LoginScript.sendPlayerOps)
-    _send(ServerProt.SET_PLAYER_OP,
-          _build_set_player_op(2, None),           "SET_PLAYER_OP(2=null)")
-    _send(ServerProt.SET_PLAYER_OP,
-          _build_set_player_op(3, "Follow"),       "SET_PLAYER_OP(3=Follow)")
-    _send(ServerProt.SET_PLAYER_OP,
-          _build_set_player_op(4, "Trade with"),   "SET_PLAYER_OP(4=Trade)")
-    _send(ServerProt.SET_PLAYER_OP,
-          _build_set_player_op(5, None),           "SET_PLAYER_OP(5=null)")
-    _send(ServerProt.SET_PLAYER_OP,
-          _build_set_player_op(8, "Report"),       "SET_PLAYER_OP(8=Report)")
+    for slot, label in ((2, None), (3, "Follow"), (4, "Trade with"), (5, None), (8, "Report")):
+        _send(*player_packets.player_op(slot, label), f"SET_PLAYER_OP({slot}={label or 'null'})")
 
     # 10. Stats — send all 23 skills at level 1 (or 10 for HP), 0 xp
     stats = getattr(session, "stats", None)   # combat.init_stats() —
@@ -315,28 +284,14 @@ def send_login_packets(session, bus=None, *, write=None):
         else:
             level = 10 if stat_id == STAT_HITPOINTS else 1
             xp = 1154 if stat_id == STAT_HITPOINTS else 0  # lvl-10 hp
-        _send(ServerProt.UPDATE_STAT_V2,
-              _build_update_stat(stat_id, level, xp),
+        _send(*player_packets.update_stat(stat_id, level, xp),
               f"STAT({stat_id})")
 
     # 11. Run energy + weight (from rsmod LoginScript.sendRun)
-    #     UPDATE_RUNWEIGHT: p2(weight_kg) — signed, 0 = no weight
-    #     UPDATE_RUNENERGY: p2(energy) — 0..10000 (100.00% scaled by 100)
-    wt_buf = _JagBuf(capacity=2)
-    wt_buf.p2(0)  # 0 kg
-    _send(ServerProt.UPDATE_RUNWEIGHT, wt_buf.to_bytes(), "RUNWEIGHT(0)")
-
-    en_buf = _JagBuf(capacity=2)
-    en_buf.p2(10000)  # 100.00% energy
-    _send(ServerProt.UPDATE_RUNENERGY, en_buf.to_bytes(), "RUNENERGY(10000)")
-
-    # 12. Reset anims (no payload)
-    _send(ServerProt.RESET_ANIMS, b'', "RESET_ANIMS")
-
-    # 13. Minimap toggle — 0 = normal (show minimap)
-    mm_buf = _JagBuf(capacity=1)
-    mm_buf.p1(0)
-    _send(ServerProt.MINIMAP_TOGGLE, mm_buf.to_bytes(), "MINIMAP(0)")
+    _send(*player_packets.run_weight(0), "RUNWEIGHT(0)")
+    _send(*player_packets.run_energy(10000), "RUNENERGY(10000)")
+    _send(*player_packets.reset_animations(), "RESET_ANIMS")
+    _send(*player_packets.minimap(0), "MINIMAP(0)")
 
     # 14. Login clientscripts — from live capture. These are sent after
     #     the gameframe, stats, and energy blocks.

@@ -39,12 +39,32 @@ social entry formats. Discovery ran 248 tests with the same 13 asset worker
 CacheScenes.cache_metadata errors and nine cache-dependent skips. Live
 gameplay and capture replay remain unverified.
 
+## Player output and music
+
+Starting at 72dec188, net/player_codecs.py owns stat updates, run energy
+and weight, player options, world interaction modes, operation visibility,
+minimap state, hint arrow and animation resets, map flag reset and exchange
+slots. net/effect_codecs.py owns song, stop and jingle payloads. Callers
+retain XP conversion, energy clamping, login order, offer state, world
+selection and music repeat suppression.
+
+All 51 outbound definitions across the five codec modules match both
+references above. UPDATE_RUNENERGY_V2 (14) and UPDATE_STOCKMARKET_SLOT
+(56) now use the reference names. The opcode size table is unchanged.
+OpenRune 599c8b77 and TSPS 96b345bed5c3f86cdd2b278d8abd5cacd8ceebed
+were the reference snapshots. Browser handling is unchanged. The binary
+decoder handles stats, player options and selected visibility flags.
+Energy, music and exchange behavior still need browser coverage.
+
+Five synthetic tests in test_protocol_player_output cover packet bytes and
+caller behavior. All 37 focused protocol tests passed. Discovery ran 253
+tests with the same 13 asset-worker errors and nine skips as the baseline.
+No live cache session or capture replay was available.
+
 ## Next Phase 4 work
 
-Audit remaining direct sends and registry inputs by family. Start with
-UPDATE_STAT_V2, UPDATE_RUNENERGY, MIDI and interaction mode, then trading,
+Audit remaining direct sends and registry inputs by family. Continue with
 world map input, public chat and remaining interface and script helpers.
 Review native browser coverage separately. Camera, enclosed area sound and
-social lists/PMs lack complete browser handling. Preserve the distinction
-between changing a wire layout and introducing new client behavior. Keep
-login/rebuild and observer changes for their own phases.
+social lists/PMs lack complete browser handling. Keep login/rebuild and
+observer changes for their own phases.

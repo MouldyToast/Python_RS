@@ -45,9 +45,9 @@ from api.player_output.interfaces import (
     IfEvent,
 )
 from api.player_output.output import (
-    _build_runclientscript, _build_midi_song_v2, _send,
+    _build_runclientscript, _send,
 )
-from net.packet_framing import JagBuf
+from net import player_codecs as player_packets
 from net.protocol_defs_r243 import ServerProt
 from engine.game.player_queue import queue_action, delay
 from engine.game.movement import telejump
@@ -138,8 +138,7 @@ def _synth_sound(session, synth_id):
 
 
 def _hint_arrow_reset(session):
-    _pkt(session, ServerProt.HINT_ARROW,
-         b'\x00\x00\x00\x00\x00\x00', "HINT_ARROW(reset)")
+    _pkt(session, *player_packets.reset_hint_arrow(), "HINT_ARROW(reset)")
 from api.sailing.sailing_ui_helpers import (
     _fade_to_black, _fade_from_black,
     _pkt, _set_varbit, _set_varp, _flush_varps,
@@ -1080,9 +1079,7 @@ def _login_restore(session, send, server):
          "CS2_2249_CC_DELETEALL(hpbar)")
 
     # 6. MINIMAP_TOGGLE — disable minimap (matches _fade_to_black)
-    mm = JagBuf(capacity=1)
-    mm.p1(2)
-    send(ServerProt.MINIMAP_TOGGLE, mm.to_bytes(), "MINIMAP(2)")
+    send(*player_packets.minimap(2), "MINIMAP(2)")
 
     # 7. VB_MINIMAP_STATE — rides the post-handler varp flush
     _set_varbit(session, VB_MINIMAP_STATE, 2)

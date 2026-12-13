@@ -100,3 +100,30 @@ def camera_unlock(unlock):
 
 def camera_reset():
     return ServerProt.CAM_RESET, b""
+
+
+def midi_song(midi_id, fade_out_delay=0, fade_out_speed=0,
+              fade_in_delay=0, fade_in_speed=0):
+    """Build the revision 243 MIDI_SONG_V2 payload."""
+    b = JagBuf(capacity=10)
+    b.p2_alt1(midi_id & 0xFFFF)
+    b.p2_alt3(fade_out_speed & 0xFFFF)
+    b.p2_alt3(fade_in_delay & 0xFFFF)
+    b.p2_alt3(fade_in_speed & 0xFFFF)
+    b.p2_alt2(fade_out_delay & 0xFFFF)
+    return ServerProt.MIDI_SONG_V2, b.to_bytes()
+
+
+def midi_stop(fade_out_delay=0, fade_out_speed=20):
+    """Build the revision 243 MIDI_SONG_STOP payload."""
+    b = JagBuf(capacity=4)
+    b.p2_alt1(fade_out_speed & 0xFFFF)
+    b.p2_alt3(fade_out_delay & 0xFFFF)
+    return ServerProt.MIDI_SONG_STOP, b.to_bytes()
+
+
+def midi_jingle(midi_id, length_ms=0):
+    buf = JagBuf(capacity=5)
+    buf.p3_alt3(length_ms)
+    buf.p2_alt1(midi_id)
+    return ServerProt.MIDI_JINGLE, buf.to_bytes()

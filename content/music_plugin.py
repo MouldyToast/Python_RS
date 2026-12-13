@@ -44,9 +44,7 @@ from api.script.script_dsl import on_if_button_id
 from api.config.refs import components, interfaces
 from net.protocol_defs_r243 import ServerProt as ServerProt243
 from api.player_output.interfaces import build_if_set_text
-from api.player_output.output import (
-    _build_midi_song_stop, _build_midi_song_v2,
-)
+from net.effect_codecs import midi_song, midi_stop
 
 logger = logging.getLogger("rsprox.music")
 
@@ -87,10 +85,10 @@ class MusicSystem:
         if session.music_track and session.music_track.midi_id == track.midi_id:
             return
         fade_speed = 60 if session.music_track else 0
-        payload = _build_midi_song_v2(
+        packet = midi_song(
             track.midi_id, fade_out_speed=fade_speed, fade_in_delay=fade_speed)
         pkt = session.packet_writer.send_raw(
-            ServerProt243.MIDI_SONG_V2, payload, context="MIDI_SONG_V2")
+            *packet, context="MIDI_SONG_V2")
         session.writer.write(pkt)
         text_payload = build_if_set_text(239, 4, track.display_name)
         pkt2 = session.packet_writer.send_raw(
@@ -109,9 +107,9 @@ class MusicSystem:
         """Stop music. Send MIDI_SONG_STOP, clear state."""
         session.music_track = None
         session.music_ticks = 0
-        payload = _build_midi_song_stop(fade_out_delay=0, fade_out_speed=20)
+        packet = midi_stop(fade_out_delay=0, fade_out_speed=20)
         pkt = session.packet_writer.send_raw(
-            ServerProt243.MIDI_SONG_STOP, payload, context="MIDI_SONG_STOP")
+            *packet, context="MIDI_SONG_STOP")
         session.writer.write(pkt)
         text_payload = build_if_set_text(239, 4, " ")
         pkt2 = session.packet_writer.send_raw(

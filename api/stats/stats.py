@@ -130,13 +130,12 @@ def init_stats():
 
 
 def _send_stat(session, stat_id, level, xp=None):
-    from api.player_output.output import _build_update_stat, _send
-    from net.protocol_defs_r243 import ServerProt
+    from api.player_output.output import _send
+    from net.player_codecs import update_stat
     debug_level_set = xp is None        # ::lvl / ::master / ::resetstats
     if xp is None:
         xp = xp_for_level(level)
-    _send(session, ServerProt.UPDATE_STAT_V2,
-          _build_update_stat(stat_id, level, xp),
+    _send(session, *update_stat(stat_id, level, xp),
           f"UPDATE_STAT({STAT_NAMES[stat_id]}={level})")
     # Debug level-sets sync the server-side stat model (combat.py).
     # Callers passing an EXPLICIT xp (combat._add_xp, ::heal) own

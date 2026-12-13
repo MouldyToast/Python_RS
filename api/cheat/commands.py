@@ -706,37 +706,28 @@ def cmd_events(session, server, args):
 
 @command("energy", usage="[0-100]", help="Set run energy % (default 100)")
 def cmd_energy(session, server, args):
-    from net.packet_framing import JagBuf
-    from net.protocol_defs_r243 import ServerProt
+    from net import player_codecs as player_packets
     pct = _int(args[0], "energy") if args else 100
     pct = max(0, min(100, pct))
-    buf = JagBuf(capacity=2)
-    buf.p2(pct * 100)             # UPDATE_RUNENERGY: p2(0..10000)
-    _send(session, ServerProt.UPDATE_RUNENERGY, buf.to_bytes(),
-          "UPDATE_RUNENERGY")
+    _send(session, *player_packets.run_energy(pct * 100), "UPDATE_RUNENERGY")
     _msg(session, f"Run energy set to {pct}%.")
 
 
 @command("weight", usage="<kg>", help="Set displayed carried weight")
 def cmd_weight(session, server, args):
-    from net.packet_framing import JagBuf
-    from net.protocol_defs_r243 import ServerProt
+    from net import player_codecs as player_packets
     kg = _int(args[0], "weight") if args else 0
-    buf = JagBuf(capacity=2)
-    buf.p2(kg & 0xFFFF)           # UPDATE_RUNWEIGHT: p2(kg, signed)
-    _send(session, ServerProt.UPDATE_RUNWEIGHT, buf.to_bytes(),
-          "UPDATE_RUNWEIGHT")
+    _send(session, *player_packets.run_weight(kg), "UPDATE_RUNWEIGHT")
     _msg(session, f"Weight set to {kg}kg.")
 
 
 @command("music", usage="<midi id|name>", help="Play a music track")
 def cmd_music(session, server, args):
-    from api.player_output.output import _build_midi_song_v2
-    from net.protocol_defs_r243 import ServerProt
+    from net.effect_codecs import midi_song
     if not args:
         raise CommandError("Which track?")
     midi = _resolve_id(server, "midi.sym", args[0], "track")
-    _send(session, ServerProt.MIDI_SONG_V2, _build_midi_song_v2(midi),
+    _send(session, *midi_song(midi),
           f"MIDI_SONG({midi})")
     _, by_id = _sym(server, "midi.sym")
     _msg(session, f"Playing {by_id.get(midi, midi)}.")
