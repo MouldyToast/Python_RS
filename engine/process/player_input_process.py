@@ -8,10 +8,6 @@ from net.messages import MoveGameClick, MoveMinimapClick
 from net.protocol_defs_r243 import ServerProt
 from net.protocol_defs_r243 import ClientProt
 from api.player_output.output import _build_message_game, _flush_varps
-from api.player_output.interfaces import (
-    decode_if_button, decode_if_buttonx, decode_if_subop,
-    decode_if_buttond, decode_if_buttont,
-)
 from engine.game.inv import INV_INVENTORY
 logger = logging.getLogger("rsprox.input")
 
@@ -127,56 +123,12 @@ class PlayerInputProcess:
         if binding is not None:
             self._handle_move_click(session, payload, *binding)
             return
-        if opcode == ClientProt.IF_BUTTON[0]:
-            info = decode_if_button(payload)
-            name = self.comp_names.fmt(info['interface_id'], info['component_id'])
-            logger.debug(f"[{session.username}] IF_BUTTON: {name}")
-            self._handle_if_button(session, info['interface_id'], info['component_id'], 1)
-        elif opcode == ClientProt.IF_BUTTONX[0]:
-            info = decode_if_buttonx(payload)
-            if (info["interface_id"], info["component_id"]) == (149, 0) and info["obj"] >= 0:
-                # A preceding operation in the input queue may have changed the slot.
-                inventory = session.invs.get(INV_INVENTORY)
-                slot = info["sub"]
-                item = inventory[slot] if inventory is not None and 0 <= slot < len(inventory) else None
-                if item is None or item[0] != info["obj"]:
-                    return
-            name = self.comp_names.fmt(info['interface_id'], info['component_id'])
-            logger.debug(
-                f"[{session.username}] IF_BUTTONX: {name} "
-                f"sub={info['sub']} obj={info['obj']} op={info['op']}"
-            )
-            self._handle_if_button(
-                session, info['interface_id'], info['component_id'], info['op'], sub=info['sub'],
-            )
-            # All button handling (including music, dropdowns, and
-            # auto-generated toggles) routes through the event bus.
-        elif opcode == ClientProt.IF_SUBOP[0]:
-            info = decode_if_subop(payload)
-            logger.debug(
-                f"[{session.username}] IF_SUBOP: {info['interface_id']}:{info['component_id']} "
-                f"sub={info['sub']} obj={info['obj']} op={info['op']} subop={info['subop']}"
-            )
-            self._handle_if_subop(session, info)
-        elif opcode == ClientProt.IF_BUTTOND[0]:
-            info = decode_if_buttond(payload)
-            logger.debug(
-                f"[{session.username}] IF_BUTTOND: sel={info['sel_interface']}:{info['sel_component']} "
-                f"-> tgt={info['tgt_interface']}:{info['tgt_component']}"
-            )
-            self._handle_if_buttond(session, info)
-        elif opcode == ClientProt.IF_BUTTONT[0]:
-            info = decode_if_buttont(payload)
-            logger.debug(
-                f"[{session.username}] IF_BUTTONT: sel={info['sel_interface']}:{info['sel_component']} "
-                f"-> tgt={info['tgt_interface']}:{info['tgt_component']}"
-            )
-            self._handle_if_buttont(session, info)
-        elif opcode == ClientProt.RESUME_P_COUNTDIALOG[0]:
-            count = int.from_bytes(payload[:4], "big", signed=True)
-            logger.info("[%s] RESUME_P_COUNTDIALOG: %s", session.username, count)
-            self._handle_resume_countdialog(session, count)
-        elif opcode == ClientProt.MAP_BUILD_COMPLETE[0]:
+        interface = protocol.interface_binding(opcode)
+        if interface is not None:
+            name, decode = interface
+            self._handle_interface_input(session, name, decode(payload))
+            return
+        if opcode == ClientProt.MAP_BUILD_COMPLETE[0]:
             logger.debug("[%s] MAP_BUILD_COMPLETE", session.username)
             # Map-load handshake for content that gates on the client
             # finishing a rebuild (POH loading screen).  Fires for
@@ -190,15 +142,6 @@ class PlayerInputProcess:
             return
         elif opcode == ClientProt.WINDOW_STATUS[0]:
             logger.debug("[%s] WINDOW_STATUS", session.username)
-        elif opcode == ClientProt.CLOSE_MODAL[0]:
-            # Sent by the client's `if_close` op — the standard steelborder
-            # X button (equipment stats, deathkeep, price checker, XP
-            # setup, ...) and the Esc key. rsmod CloseModalHandler calls
-            # ifClose — cancel dialogs, clear weak queues, close modals.
-            from api.player_output.ui_api import if_close
-            logger.info(f"[{session.username}] CLOSE_MODAL")
-            if_close(session, self.bus)
-            _flush_varps(session)
         elif opcode == ClientProt.MESSAGE_PUBLIC[0]:
             self._handle_public_chat(session, payload)
         elif opcode == ClientProt.CLIENT_CHEAT[0]:
@@ -213,6 +156,61 @@ class PlayerInputProcess:
                 session.username, opcode, len(payload), getattr(handler, "__name__", handler),
             )
             handler(session, payload, self._players_dict)
+
+    def _handle_interface_input(self, session, name, info):
+        if name == "IF_BUTTON":
+            component = self.comp_names.fmt(info['interface_id'], info['component_id'])
+            logger.debug(f"[{session.username}] IF_BUTTON: {component}")
+            self._handle_if_button(session, info['interface_id'], info['component_id'], 1)
+        elif name == "IF_BUTTONX":
+            if (info["interface_id"], info["component_id"]) == (149, 0) and info["obj"] >= 0:
+                # A preceding operation in the input queue may have changed the slot.
+                inventory = session.invs.get(INV_INVENTORY)
+                slot = info["sub"]
+                item = inventory[slot] if inventory is not None and 0 <= slot < len(inventory) else None
+                if item is None or item[0] != info["obj"]:
+                    return
+            component = self.comp_names.fmt(info['interface_id'], info['component_id'])
+            logger.debug(
+                f"[{session.username}] IF_BUTTONX: {component} "
+                f"sub={info['sub']} obj={info['obj']} op={info['op']}"
+            )
+            self._handle_if_button(
+                session, info['interface_id'], info['component_id'], info['op'], sub=info['sub'],
+            )
+            # All button handling (including music, dropdowns, and
+            # auto-generated toggles) routes through the event bus.
+        elif name == "IF_SUBOP":
+            logger.debug(
+                f"[{session.username}] IF_SUBOP: {info['interface_id']}:{info['component_id']} "
+                f"sub={info['sub']} obj={info['obj']} op={info['op']} subop={info['subop']}"
+            )
+            self._handle_if_subop(session, info)
+        elif name == "IF_BUTTOND":
+            logger.debug(
+                f"[{session.username}] IF_BUTTOND: sel={info['sel_interface']}:{info['sel_component']} "
+                f"-> tgt={info['tgt_interface']}:{info['tgt_component']}"
+            )
+            self._handle_if_buttond(session, info)
+        elif name == "IF_BUTTONT":
+            logger.debug(
+                f"[{session.username}] IF_BUTTONT: sel={info['sel_interface']}:{info['sel_component']} "
+                f"-> tgt={info['tgt_interface']}:{info['tgt_component']}"
+            )
+            self._handle_if_buttont(session, info)
+        elif name == "RESUME_P_COUNTDIALOG":
+            count = info
+            logger.info("[%s] RESUME_P_COUNTDIALOG: %s", session.username, count)
+            self._handle_resume_countdialog(session, count)
+        elif name == "CLOSE_MODAL":
+            # Sent by the client's `if_close` op — the standard steelborder
+            # X button (equipment stats, deathkeep, price checker, XP
+            # setup, ...) and the Esc key. rsmod CloseModalHandler calls
+            # ifClose — cancel dialogs, clear weak queues, close modals.
+            from api.player_output.ui_api import if_close
+            logger.info(f"[{session.username}] CLOSE_MODAL")
+            if_close(session, self.bus)
+            _flush_varps(session)
 
     def _handle_move_click(self, session, payload, packet_name, message_type):
         from engine.game.player_queue import is_delayed

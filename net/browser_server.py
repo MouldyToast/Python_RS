@@ -966,7 +966,7 @@ async def relay_input(ws, native, session, game):
                 loc_id, x, z = target.get("id"), tile.get("x"), tile.get("y")
                 if (all(type(value) is int for value in (loc_id, x, z))
                         and 0 <= loc_id < 0xFFFFFF and 0 <= x < 16384 and 0 <= z < 16384):
-                    await native.oploct_v2(149 << 16, source, source_item, loc_id, x, z,
+                    await native.oploct(149 << 16, source, source_item, loc_id, x, z,
                                            ctrl=target.get("ctrl") is True)
             continue
         if message.get("type") == "widget_action":
@@ -1061,7 +1061,7 @@ async def relay_input(ws, native, session, game):
             definition = game.entity_defs.objs.get(item.obj_id)
             if definition and (definition.ops.get(3) or "Take").casefold() != "take":
                 continue
-            await native.opobj3_v2(item.obj_id, item.x, item.z)
+            await native.opobj(3, item.obj_id, item.x, item.z)
 
 
 async def handle_browser(ws, upstream_port, modulus, game=None, selectors=None):

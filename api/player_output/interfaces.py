@@ -20,10 +20,14 @@ Usage:
     from api.player_output.interfaces import decode_if_button, decode_if_buttonx, decode_if_subop
 """
 
-import struct
 import logging
 
 from net import interface_codecs
+# Compatibility exports for payload-only callers and tools.
+from net.interface_codecs import (
+    decode_if_button, decode_if_buttonx, decode_if_subop, decode_if_buttond,
+    decode_if_buttont, decode_if_script_trigger,
+)
 from net.protocol import encode_if_set_events
 
 logger = logging.getLogger("rsprox.interfaces")
@@ -43,13 +47,7 @@ def pack_combined(interface_id: int, component_id: int) -> int:
 
 
 def unpack_combined(combined: int) -> tuple:
-    """Unpack combined id → (interface_id, component_id).
-
-    Returns -1 for either field if it's 0xFFFF.
-    """
-    iface = (combined >> 16) & 0xFFFF
-    comp = combined & 0xFFFF
-    return (-1 if iface == 0xFFFF else iface, -1 if comp == 0xFFFF else comp)
+    return interface_codecs.unpack_combined(combined)
 
 
 # ---------------------------------------------------------------------------
@@ -673,198 +671,3 @@ def build_if_resync_v2(top_level: int,
         buf.p4(ev1)
         buf.p4(ev2)
     return buf.to_bytes()
-
-
-# ===================================================================
-#  CLIENT→SERVER PACKET DECODERS
-#  Source: rsprot protocol/osrs-243/osrs-243-desktop/.../buttons/
-#
-#  These decode raw payload bytes into dicts matching the rsprot model.
-# ===================================================================
-
-def _g1(data, pos):
-    return data[pos], pos + 1
-
-def _g2(data, pos):
-    return struct.unpack_from(">H", data, pos)[0], pos + 2
-
-def _g4(data, pos):
-    return struct.unpack_from(">i", data, pos)[0], pos + 4
-
-def _g2_unsigned_or_minus1(val):
-    return -1 if val == 0xFFFF else val
-
-
-# --- IF_BUTTON (size 4) --- @Consistent
-# Decoder: gCombinedId() → If1Button(combinedId)
-
-def decode_if_button(data: bytes) -> dict:
-    """Decode IF_BUTTON (legacy if1 button, 4 bytes).
-
-    Wire: g4(combinedId) — @Consistent
-    Returns: {interface_id, component_id, combined_id}
-    """
-    combined, _ = _g4(data, 0)
-    iface, comp = unpack_combined(combined)
-    return {"interface_id": iface, "component_id": comp, "combined_id": combined}
-
-
-# --- IF_BUTTONX (size 9) --- @Consistent
-# Decoder: gCombinedId() + g2(sub) + g2(obj) + g1(op) → If3Button
-
-def decode_if_buttonx(data: bytes) -> dict:
-    """Decode IF_BUTTONX (if3 button with sub/obj, 9 bytes).
-
-    Wire: g4(combined) + g2(sub) + g2(obj) + g1(op) — @Consistent
-    Returns: {interface_id, component_id, sub, obj, op}
-    """
-    pos = 0
-    combined, pos = _g4(data, pos)
-    sub, pos = _g2(data, pos)
-    obj, pos = _g2(data, pos)
-    op, pos = _g1(data, pos)
-    iface, comp = unpack_combined(combined)
-    return {
-        "interface_id": iface,
-        "component_id": comp,
-        "sub": _g2_unsigned_or_minus1(sub),
-        "obj": _g2_unsigned_or_minus1(obj),
-        "op": op,
-    }
-
-
-# --- IF_SUBOP (size 10) --- @Consistent
-# Decoder: gCombinedId() + g2(sub) + g2(obj) + g1(op) + g1(subop)
-
-def decode_if_subop(data: bytes) -> dict:
-    """Decode IF_SUBOP (submenu option, 10 bytes).
-
-    Wire: g4(combined) + g2(sub) + g2(obj) + g1(op) + g1(subop) — @Consistent
-    Returns: {interface_id, component_id, sub, obj, op, subop}
-    """
-    pos = 0
-    combined, pos = _g4(data, pos)
-    sub, pos = _g2(data, pos)
-    obj, pos = _g2(data, pos)
-    op, pos = _g1(data, pos)
-    subop, pos = _g1(data, pos)
-    iface, comp = unpack_combined(combined)
-    return {
-        "interface_id": iface,
-        "component_id": comp,
-        "sub": _g2_unsigned_or_minus1(sub),
-        "obj": _g2_unsigned_or_minus1(obj),
-        "op": op,
-        "subop": subop,
-    }
-
-
-# --- IF_BUTTOND (rev 243, size 16) ---
-
-def decode_if_buttond(data: bytes) -> dict:
-    """Decode IF_BUTTOND (drag between components, 16 bytes).
-
-    Revision 243 reads target component and slot first, followed by
-    selected component, target item, selected slot and selected item.
-
-    Returns: {sel_interface, sel_component, sel_sub, sel_obj,
-              tgt_interface, tgt_component, tgt_sub, tgt_obj}
-    """
-    from net.packet_framing import JagBuf
-    buf = JagBuf(data=data)
-    tgt_combined = buf.g4_alt3()
-    tgt_sub = buf.g2_alt2()
-    sel_combined = buf.g4_alt1()
-    tgt_obj = buf.g2_alt1()
-    sel_sub = buf.g2_alt2()
-    sel_obj = buf.g2_alt3()
-    si, sc = unpack_combined(sel_combined)
-    ti, tc = unpack_combined(tgt_combined)
-    return {
-        "sel_interface": si, "sel_component": sc,
-        "sel_sub": _g2_unsigned_or_minus1(sel_sub),
-        "sel_obj": _g2_unsigned_or_minus1(sel_obj),
-        "tgt_interface": ti, "tgt_component": tc,
-        "tgt_sub": _g2_unsigned_or_minus1(tgt_sub),
-        "tgt_obj": _g2_unsigned_or_minus1(tgt_obj),
-    }
-
-
-# --- IF_SCRIPT_TRIGGER ---
-
-def _g_varint2(data, pos):
-    """Unsigned LEB128 varint (RSProt gVarInt2)."""
-    value = 0
-    bits = 0
-    while pos < len(data):
-        temp = data[pos]; pos += 1
-        value |= (temp & 0x7F) << bits
-        bits += 7
-        if temp <= 0x7F:
-            break
-    return value, pos
-
-
-def _g_varint2s(data, pos):
-    """Signed zigzag varint (RSProt gVarInt2s)."""
-    unsigned, pos = _g_varint2(data, pos)
-    return (unsigned >> 1) ^ -(unsigned & 1), pos
-
-
-def decode_if_script_trigger(data: bytes) -> dict:
-    """Decode revision 243 IF_SCRIPT_TRIGGER and preserve the argument bytes."""
-    from net.packet_framing import JagBuf
-
-    buf = JagBuf(data)
-    obj = buf.g2()
-    sub = buf.g2_alt2()
-    combined = buf.g4_alt3()
-    crc = buf.g4_alt2()
-    payload = data[buf.pos:]
-    iface = (combined >> 16) & 0xFFFF
-    comp = combined & 0xFFFF
-    trigger_args = []
-    pos = 0
-    while pos < len(payload):
-        val, pos = _g_varint2s(payload, pos)
-        trigger_args.append(val)
-    return {
-        "interface_id": iface,
-        "component_id": comp,
-        "sub": sub if sub != 0xFFFF else -1,
-        "crc": crc,
-        "obj": obj if obj != 0xFFFF else -1,
-        "payload": payload,
-        "trigger_args": trigger_args,
-    }
-
-
-# --- IF_BUTTONT (rev 243, size 16) ---
-
-def decode_if_buttont(data: bytes) -> dict:
-    """Decode IF_BUTTONT (use item on component, 16 bytes).
-
-    Revision 243 reads target slot and component, selected slot and
-    component, then target and selected item IDs.
-
-    Returns: {sel_interface, sel_component, sel_sub, sel_obj,
-              tgt_interface, tgt_component, tgt_sub, tgt_obj}
-    """
-    from net.packet_framing import JagBuf
-    buf = JagBuf(data=data)
-    tgt_sub = buf.g2_alt3()
-    tgt_combined = buf.g4_alt1()
-    sel_sub = buf.g2_alt1()
-    sel_combined = buf.g4()
-    tgt_obj = buf.g2()
-    sel_obj = buf.g2()
-    si, sc = unpack_combined(sel_combined)
-    ti, tc = unpack_combined(tgt_combined)
-    return {
-        "sel_interface": si, "sel_component": sc,
-        "sel_sub": _g2_unsigned_or_minus1(sel_sub),
-        "sel_obj": _g2_unsigned_or_minus1(sel_obj),
-        "tgt_interface": ti, "tgt_component": tc,
-        "tgt_sub": _g2_unsigned_or_minus1(tgt_sub),
-        "tgt_obj": _g2_unsigned_or_minus1(tgt_obj),
-    }

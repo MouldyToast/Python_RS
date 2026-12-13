@@ -56,7 +56,8 @@ from api.player_output.interfaces import IfEvent
 from api.script.script_dsl import (on_op_npc, on_op_loc, on_player_login,
                                    on_if_button_id)
 from net.packet_framing import JagBuf
-from net.protocol_defs_r243 import ClientProt, ServerProt
+from net.protocol import register_interface_handler
+from net.protocol_defs_r243 import ServerProt
 
 from content.grand_exchange.ge_defs import (
     GE_CLERKS, OP_EXCHANGE, OP_HISTORY,
@@ -172,17 +173,15 @@ def _reset_ge_state(session):
 
 # ── RESUME_P_OBJDIALOG handler ────────────────────────────────────
 
-def _handle_resume_obj_dialog(session, payload, players):
+def _handle_resume_obj_dialog(session, obj_id, players):
     """Client selected an item from the GE search bar.
 
-    Wire (rsprot @Consistent): g2(obj).  2 bytes, unsigned.
     Real game (probe tick 98) sets four values:
       varp 2674 (ge_last_searched) = obj
       varbit 4398 (ge_newoffer_price) = guide price
       varbit 4396 (ge_newoffer_quantity) = 1
       varp 1151 (tradingpost_search) = obj
     """
-    obj_id = int.from_bytes(payload[:2], "big")
     if obj_id <= 0:
         return
     logger.info("[%s] RESUME_P_OBJDIALOG: GE item search selected obj %s", session.username, obj_id)
@@ -1694,8 +1693,7 @@ class GrandExchangePlugin(PluginScript):
 
         # RESUME_P_OBJDIALOG — item search result from GE search bar
         reg = server.packet_registry
-        reg.register(ClientProt.RESUME_P_OBJDIALOG[0],
-                     _handle_resume_obj_dialog)
+        register_interface_handler(reg, "RESUME_P_OBJDIALOG", _handle_resume_obj_dialog)
 
         # Login hook: send GE state to returning players
         on_player_login(bus, _on_player_login)

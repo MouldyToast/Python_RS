@@ -26,8 +26,7 @@ The dialogues plugin registers both reply handlers on their 243 opcodes.
 import logging
 
 from api.config.refs import components, interfaces
-from net.packet_framing import JagBuf
-from net.protocol_defs_r243 import ClientProt
+from net.protocol import register_interface_handler
 
 logger = logging.getLogger("rsprox.dialogs")
 
@@ -202,22 +201,19 @@ def register_pausebutton_handler(iface_id, handler):
     PAUSEBUTTON_HANDLERS[iface_id] = handler
 
 
-def handle_resume_pausebutton(session, payload, players):
-    """Decode the revision 243 pause button and dispatch by interface."""
+def handle_resume_pausebutton(session, message, players):
+    """Dispatch the pause button by interface."""
     from api.player_output.ui_api import _close_sub
 
-    buf = JagBuf(data=payload)
-    combined = buf.g4_alt1()
-    sub = buf.g2_alt3()
-    iface = (combined >> 16) & 0xFFFF
+    iface, component, sub = message
     logger.info(f"[{session.username}] RESUME_PAUSEBUTTON "
-                f"{iface}:{combined & 0xFFFF} sub={sub}")
+                f"{iface}:{component} sub={sub}")
 
     if iface != CHATMENU_INTERFACE:
         handler = PAUSEBUTTON_HANDLERS.get(iface)
         if handler is not None:
             try:
-                handler(session, combined & 0xFFFF, sub)
+                handler(session, component, sub)
             except Exception:
                 logger.exception(f"[{session.username}] pausebutton "
                                  f"handler failed iface={iface}")
@@ -237,10 +233,7 @@ def handle_resume_pausebutton(session, payload, players):
         logger.exception(f"[{session.username}] choice callback failed")
 
 
-def handle_resume_stringdialog(session, payload, players):
-    """RESUME_P_STRINGDIALOG (11, VAR_BYTE): gjstr.
-    Source: rsprot ResumePStringDialogDecoder.kt (@Consistent)."""
-    text = JagBuf(data=payload).gjstr()
+def handle_resume_stringdialog(session, text, players):
     logger.info(f"[{session.username}] RESUME_P_STRINGDIALOG '{text}'")
     callback = getattr(session, "pending_string_input", None)
     session.pending_string_input = None
@@ -254,7 +247,7 @@ def handle_resume_stringdialog(session, payload, players):
 
 def register_dialog_packets(server):
     reg = server.packet_registry
-    reg.register(ClientProt.RESUME_PAUSEBUTTON[0], handle_resume_pausebutton)
-    reg.register(ClientProt.RESUME_P_STRINGDIALOG[0], handle_resume_stringdialog)
+    register_interface_handler(reg, "RESUME_PAUSEBUTTON", handle_resume_pausebutton)
+    register_interface_handler(reg, "RESUME_P_STRINGDIALOG", handle_resume_stringdialog)
     logger.info("dialog packets registered (RESUME_PAUSEBUTTON, "
                 "RESUME_P_STRINGDIALOG)")

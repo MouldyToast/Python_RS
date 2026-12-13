@@ -1,4 +1,7 @@
 """Synthetic vectors from the 243 desktop decoders in RsProt e780c51 and rsprox ff7f31d0."""
+from collections import deque
+from pathlib import Path
+import subprocess
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, AsyncMock, patch
@@ -7,7 +10,12 @@ from api.player_output import dialogs
 from engine.interact.interaction_dispatcher import InteractionDispatcher
 from engine.packet_handler_registry import PacketHandlerRegistry
 from engine.process.player_input_process import PlayerInputProcess
+from net.browser_server import relay_input
+from net.crypto import IsaacRandom
 from net.native_client_r243 import NativeClientR243
+from net.packet_framing import PacketReader
+from net.protocol import register_interface_handler
+from net.protocol_defs_r243 import ClientProt
 
 
 class ProtocolInput(unittest.IsolatedAsyncioTestCase):
@@ -106,3 +114,63 @@ class ProtocolInput(unittest.IsolatedAsyncioTestCase):
             client._writer.drain.assert_awaited_once()
             client._outbound.reset_mock()
             client._writer.reset_mock()
+
+    def test_registry_owns_script_trigger_and_obj_selection(self):
+        trigger, obj = Mock(), Mock()
+        register_interface_handler(self.registry, "IF_SCRIPT_TRIGGER", trigger)
+        register_interface_handler(self.registry, "RESUME_P_OBJDIALOG", obj)
+        self.send(52, "ffff ff7f ab031100 56781234 ac0201")
+        trigger.assert_called_once_with(self.player, {
+            "interface_id": 939, "component_id": 17, "obj": -1, "sub": -1,
+            "crc": 0x12345678, "payload": bytes.fromhex("ac0201"), "trigger_args": [150, -1],
+        }, {})
+        self.send(10, "abcd")
+        obj.assert_called_once_with(self.player, 0xabcd, {})
+
+    def test_truncated_direct_input_preserves_logout_policy(self):
+        self.inputs.logout_process = Mock()
+        self.player.cur_x = self.player.cur_z = 3200
+        self.player.logged_in = True
+        self.player.incoming_packets = deque([(36, bytes(8)), (28, bytes(4))])
+        with self.assertLogs("rsprox.input", "ERROR"):
+            self.inputs.process(self.player)
+        self.inputs.logout_process.queue_logout.assert_called_once_with(self.player, reason="input_error")
+        self.bus.publish.assert_not_called()
+        self.assertEqual(len(self.player.incoming_packets), 1)
+
+    async def test_widget_js_to_queue_revalidates_after_drag(self):
+        script = """
+import {sendInventoryMove, sendWidgetAction} from "./web/network/serverConnection/outgoing/widgets.js";
+const socket = {readyState: WebSocket.OPEN, send: text => console.log(text)};
+sendInventoryMove(socket, 0, 1, 1323, 995);
+sendWidgetAction(socket, 149 << 16, 3, 0, 1323);
+sendWidgetAction(socket, 149 << 16, 6, 1, 1323, 4);
+"""
+        messages = subprocess.check_output(["node", "--input-type=module", "-e", script],
+                                          cwd=Path(__file__).resolve().parents[1], text=True)
+
+        async def socket():
+            for line in messages.splitlines():
+                yield line
+
+        self.player.ui = Mock(contains_overlay=lambda group: group == 149)
+        self.player.invs[93].append((995, 1))
+        self.player.logged_in = True
+        self.player.cur_x = self.player.cur_z = 3200
+        self.bus.publish.return_value = False
+        seeds = [1, 2, 3, 4]
+        writer = Mock(drain=AsyncMock())
+        client = NativeClientR243(None, writer, seeds, 1)
+        await relay_input(socket(), client, self.player, None)
+        frames = b"".join(call.args[0] for call in writer.write.call_args_list)
+        reader = PacketReader(IsaacRandom(seeds), ClientProt)
+        packets = reader.decode_all(frames)
+        self.assertEqual([op for op, _ in packets], [14, 36, 82])
+        self.player.incoming_packets = deque(packets)
+        with patch("api.player_output.output._send_inv") as resend:
+            self.inputs.process(self.player)
+        resend.assert_called_once()
+        self.assertEqual(self.player.invs[93], [(995, 1), (1323, 1)])
+        self.assertEqual([call.args[0] for call in self.bus.publish.call_args_list],
+                         ["if_drag", "if_subop"])
+        self.assertEqual(self.bus.publish.call_args.kwargs["subop"], 4)

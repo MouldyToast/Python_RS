@@ -1,5 +1,8 @@
 """Revision 243 interaction payloads from the RSProx desktop decoders."""
 
+from collections.abc import Callable
+from typing import NamedTuple
+
 from net.packet_framing import JagBuf
 from net.protocol_defs_r243 import ClientProt
 
@@ -323,40 +326,56 @@ def player_option_decoder(fields):
     return decode
 
 
-# Route each decoded wire variant to its existing gameplay operation.
-INTERACTION_PACKETS = {
-    ClientProt.OPLOC1_V2[0]: ("OPLOC1_V2", decode_oploc1_v2),
-    ClientProt.OPLOC1_V3[0]: ("OPLOC1_V3", decode_oploc1_v3),
-    ClientProt.OPLOC2_V2[0]: ("OPLOC2_V2", decode_oploc2_v2),
-    ClientProt.OPLOC2_V3[0]: ("OPLOC2_V3", decode_oploc2_v3),
-    ClientProt.OPLOC3_V2[0]: ("OPLOC3_V2", decode_oploc3_v2),
-    ClientProt.OPLOC3_V3[0]: ("OPLOC3_V3", decode_oploc3_v3),
-    ClientProt.OPLOC4_V2[0]: ("OPLOC4_V2", decode_oploc4_v2),
-    ClientProt.OPLOC4_V3[0]: ("OPLOC4_V3", decode_oploc4_v3),
-    ClientProt.OPLOC5_V2[0]: ("OPLOC5_V2", decode_oploc5_v2),
-    ClientProt.OPLOC5_V3[0]: ("OPLOC5_V3", decode_oploc5_v3),
-    ClientProt.OPLOC6_V1[0]: ("OPLOC6_V1", decode_oploc6_v1),
-    ClientProt.OPLOC6_V2[0]: ("OPLOC6_V2", decode_oploc6_v2),
-    ClientProt.OPLOCT_V1[0]: ("OPLOCT_V1", decode_oploct_v1),
-    ClientProt.OPLOCT_V2[0]: ("OPLOCT_V2", decode_oploct_v2),
-    ClientProt.OPNPC1_V2[0]: ("OPNPC1_V2", decode_opnpc1_v2),
-    ClientProt.OPNPC2_V2[0]: ("OPNPC2_V2", decode_opnpc2_v2),
-    ClientProt.OPNPC3_V2[0]: ("OPNPC3_V2", decode_opnpc3_v2),
-    ClientProt.OPNPC4_V2[0]: ("OPNPC4_V2", decode_opnpc4_v2),
-    ClientProt.OPNPC5_V2[0]: ("OPNPC5_V2", decode_opnpc5_v2),
-    ClientProt.OPNPC6[0]: ("OPNPC6", decode_opnpc6),
-    ClientProt.OPNPCT[0]: ("OPNPCT", decode_opnpct),
-    ClientProt.OPOBJ1_V2[0]: ("OPOBJ1_V2", decode_opobj1_v2),
-    ClientProt.OPOBJ2_V2[0]: ("OPOBJ2_V2", decode_opobj2_v2),
-    ClientProt.OPOBJ3_V2[0]: ("OPOBJ3_V2", decode_opobj3_v2),
-    ClientProt.OPOBJ4_V2[0]: ("OPOBJ4_V2", decode_opobj4_v2),
-    ClientProt.OPOBJ5_V2[0]: ("OPOBJ5_V2", decode_opobj5_v2),
-    ClientProt.OPOBJ6[0]: ("OPOBJ6", decode_opobj6),
-    ClientProt.OPOBJT[0]: ("OPOBJT", decode_opobjt),
-    ClientProt.OPPLAYERT[0]: ("OPPLAYERT", decode_opplayert),
-}
+class InteractionBinding(NamedTuple):
+    name: str
+    kind: str
+    op: int | str
+    decode: Callable[[bytes], dict]
 
 
-for _op, _fields in enumerate(OPPLAYER_FIELDS, 1):
-    _name = f"OPPLAYER{_op}"
-    INTERACTION_PACKETS[getattr(ClientProt, _name)[0]] = (_name, player_option_decoder(_fields))
+def _bindings():
+    bindings = {}
+
+    def bind(name, kind, op, decode):
+        opcode = getattr(ClientProt, name)[0]
+        if opcode in bindings:
+            raise ValueError(f"Duplicate interaction opcode {opcode}")
+        bindings[opcode] = InteractionBinding(name, kind, op, decode)
+
+    bind("OPLOC1_V2", "loc", 1, decode_oploc1_v2)
+    bind("OPLOC1_V3", "loc", 1, decode_oploc1_v3)
+    bind("OPLOC2_V2", "loc", 2, decode_oploc2_v2)
+    bind("OPLOC2_V3", "loc", 2, decode_oploc2_v3)
+    bind("OPLOC3_V2", "loc", 3, decode_oploc3_v2)
+    bind("OPLOC3_V3", "loc", 3, decode_oploc3_v3)
+    bind("OPLOC4_V2", "loc", 4, decode_oploc4_v2)
+    bind("OPLOC4_V3", "loc", 4, decode_oploc4_v3)
+    bind("OPLOC5_V2", "loc", 5, decode_oploc5_v2)
+    bind("OPLOC5_V3", "loc", 5, decode_oploc5_v3)
+    bind("OPLOC6_V1", "loc", "examine", decode_oploc6_v1)
+    bind("OPLOC6_V2", "loc", "examine", decode_oploc6_v2)
+    bind("OPLOCT_V1", "loc", "t", decode_oploct_v1)
+    bind("OPLOCT_V2", "loc", "t", decode_oploct_v2)
+    bind("OPNPC1_V2", "npc", 1, decode_opnpc1_v2)
+    bind("OPNPC2_V2", "npc", 2, decode_opnpc2_v2)
+    bind("OPNPC3_V2", "npc", 3, decode_opnpc3_v2)
+    bind("OPNPC4_V2", "npc", 4, decode_opnpc4_v2)
+    bind("OPNPC5_V2", "npc", 5, decode_opnpc5_v2)
+    bind("OPNPC6", "npc", "examine", decode_opnpc6)
+    bind("OPNPCT", "npc", "t", decode_opnpct)
+    bind("OPOBJ1_V2", "obj", 1, decode_opobj1_v2)
+    bind("OPOBJ2_V2", "obj", 2, decode_opobj2_v2)
+    bind("OPOBJ3_V2", "obj", 3, decode_opobj3_v2)
+    bind("OPOBJ4_V2", "obj", 4, decode_opobj4_v2)
+    bind("OPOBJ5_V2", "obj", 5, decode_opobj5_v2)
+    bind("OPOBJ6", "obj", "examine", decode_opobj6)
+    bind("OPOBJT", "obj", "t", decode_opobjt)
+    bind("OPPLAYERT", "player", "t", decode_opplayert)
+    for op, fields in enumerate(OPPLAYER_FIELDS, 1):
+        bind(f"OPPLAYER{op}", "player", op, player_option_decoder(fields))
+    return bindings
+
+
+INTERACTIONS = _bindings()
+# Existing diagnostic tools consume (name, decoder) pairs.
+INTERACTION_PACKETS = {opcode: (entry.name, entry.decode) for opcode, entry in INTERACTIONS.items()}
