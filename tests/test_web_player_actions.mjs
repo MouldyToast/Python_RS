@@ -17,7 +17,7 @@ test("helm poses use world depth while other player poses retain equipment depth
     assert.equal(playerHelmDepthMask({}, 1024), 0);
 });
 
-test("helm depth tags preserve animation labels and leave the right hand and left foot alone", () => {
+test("helm depth tags select both hands and the right foot while preserving animation labels", () => {
     const [leftHand, rightHand, rightFoot, leftFoot] = [
         [22, 28, 28], [19, 27, 27], [32, 45, 48], [38, 46, 47],
     ];
@@ -25,7 +25,7 @@ test("helm depth tags preserve animation labels and leave the right hand and lef
     const faces = [0,1,2,0, 3,4,5,0, 6,7,8,0, 9,10,11,0, 12,13,14,0];
     const packed = Array.from(restMeshLabels([{skins, faces}]));
     assert.deepEqual(packed.map(label => label & 511), skins.map(skin => skin + 1));
-    assert.deepEqual(packed.map(label => label >> 9), [1,1,1, 0,0,0, 2,2,2, 0,0,0, 0,0,0]);
+    assert.deepEqual(packed.map(label => label >> 9), [1,1,1, 1,1,1, 2,2,2, 0,0,0, 0,0,0]);
 });
 
 test("helm sleeve depth tags follow clothing and stop at skin and torso faces", () => {
