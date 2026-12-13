@@ -68,7 +68,7 @@ client-side lookup, and the opworldmapelement triggers are client
 triggers, not packets. The vanilla client does however have a
 dedicated staff client packet for this: TELEPORT, opcode 35 in revision 243.
 
-rsprot's rev-239 Teleport model documents three senders, all gated on
+RsProt's revision 243 Teleport model documents three senders, all gated on
 the client believing the player is a J-Mod:
   1. ctrl+shift+scroll  → change plane
   2. orb of oculus      → periodic camera sync (oculusSyncValue != 0)
@@ -95,8 +95,7 @@ from api.player_output.ui_api import (
 )
 from content.gameframe import move_gameframe
 from api.player_output.output import _synth_sound
-from net.packet_framing import JagBuf
-from net.protocol_defs_r243 import ClientProt
+from net.protocol import register_world_map_handler
 
 logger = logging.getLogger("rsprox.worldmap")
 
@@ -303,10 +302,8 @@ class WorldMapPlugin(PluginScript):
 
         # --- click-to-teleport packets ------------------------------
         # Ordinary map clicks also drive the server's teleport behavior.
-        server.packet_registry.register(ClientProt.CLICKWORLDMAP[0],
-                                        _handle_click_worldmap)
-        server.packet_registry.register(ClientProt.TELEPORT[0],
-                                        _handle_teleport)
+        register_world_map_handler(server.packet_registry, "CLICKWORLDMAP", _handle_click_worldmap)
+        register_world_map_handler(server.packet_registry, "TELEPORT", _handle_teleport)
 
         # --- you-are-here marker ------------------------------------
         # OpenRune uses onPlayerCoordsChanged. We have no such event,
@@ -339,9 +336,7 @@ class WorldMapPlugin(PluginScript):
         on_player_login(bus, login)
 
         logger.info("WorldMapPlugin: orb ops 1-4, close/esckey, legend "
-                    f"toggle, CLICKWORLDMAP(opcode "
-                    f"{ClientProt.CLICKWORLDMAP[0]}) + TELEPORT(opcode "
-                    f"{ClientProt.TELEPORT[0]}) registered")
+                    "toggle, CLICKWORLDMAP and TELEPORT registered")
 
 
 def _toggle_minimap(session):
@@ -370,19 +365,14 @@ def _toggle_minimap(session):
                 f"(orbs → {dest_if})")
 
 
-def _handle_click_worldmap(session, payload, players=None):
-    """Decode the revision 243 CLICKWORLDMAP packed coordinate."""
+def _handle_click_worldmap(session, message, players=None):
     if not TELEPORT_ENABLED:
         return
-    if payload is None or len(payload) < 4:
-        logger.warning(f"[{session.username}] CLICKWORLDMAP: short payload "
-                       f"({0 if payload is None else len(payload)}B)")
+    if message is None:
+        logger.warning("[%s] CLICKWORLDMAP: short payload", session.username)
         return
 
-    packed = JagBuf(payload).g4_alt3()
-    level = (packed >> 28) & 0x3
-    x = (packed >> 14) & 0x3FFF
-    z = packed & 0x3FFF
+    x, z, level = message.x, message.z, message.level
 
     if not TELEPORT_USE_PACKET_LEVEL:
         level = session.cur_level
@@ -399,20 +389,15 @@ def _handle_click_worldmap(session, payload, players=None):
                 f"({x},{z},L{level})")
 
 
-def _handle_teleport(session, payload, players=None):
-    """Decode the revision 243 TELEPORT destination and oculus sync value."""
+def _handle_teleport(session, message, players=None):
     if not TELEPORT_ENABLED:
         return
-    if payload is None or len(payload) < 9:
-        logger.warning(f"[{session.username}] TELEPORT: short payload "
-                       f"({0 if payload is None else len(payload)}B)")
+    if message is None:
+        logger.warning("[%s] TELEPORT: short payload", session.username)
         return
 
-    buf = JagBuf(payload)
-    x = buf.g2_alt3()
-    z = buf.g2_alt1()
-    oculus = buf.g4()
-    level = buf.g1()
+    x, z, level = message.x, message.z, message.level
+    oculus = message.oculus_sync_value
 
     dest_level = level if TELEPORT_USE_PACKET_LEVEL else session.cur_level
     if not (0 <= dest_level <= 3):

@@ -1,5 +1,5 @@
 """Active protocol bindings for incoming movement and outbound messages."""
-from net import interface_codecs, social_codecs
+from net import input_codecs, interface_codecs, social_codecs
 from net.interaction_codecs_r243 import INTERACTIONS
 from net.messages import MoveGameClick, MoveMinimapClick
 from net.packet_framing import JagBuf
@@ -94,6 +94,16 @@ def interface_binding(opcode):
 
 def interaction_binding(opcode):
     return INTERACTIONS.get(opcode)
+
+
+_WORLD_MAP = {
+    "CLICKWORLDMAP": input_codecs.decode_click_worldmap,
+    "TELEPORT": input_codecs.decode_teleport,
+}
+
+
+def register_world_map_handler(registry, name, handler):
+    _register_decoded(registry, name, _WORLD_MAP[name], handler)
 
 
 _SOCIAL = {

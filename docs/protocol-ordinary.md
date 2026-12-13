@@ -61,10 +61,30 @@ caller behavior. All 37 focused protocol tests passed. Discovery ran 253
 tests with the same 13 asset-worker errors and nine skips as the baseline.
 No live cache session or capture replay was available.
 
+## Map, public chat and command inputs
+
+From 4ebb91ad, net/input_codecs.py decodes CLICKWORLDMAP (8, 4),
+TELEPORT (35, 9), MESSAGE_PUBLIC (20, variable byte) and CLIENT_CHEAT
+(91, variable byte). Names and sizes match the same RsProt and rsprox
+snapshots above. The map plugin receives decoded messages through the
+registry. Bounds, plane selection, repeat suppression and the teleport
+switch stay in content. Python_RS retains packet levels by default where
+OpenRune uses the current level for map clicks.
+
+Chat decoding separates the optional colour pattern and clan trailer from
+Huffman text. Incomplete headers and missing compressed text are ignored.
+The input phase still echoes through PLAYER_INFO and skips autocomplete.
+The browser relay and native producer are unchanged (TSPS 96b345be).
+The browser sends public type 0 only. Clan trailer coverage is synthetic.
+
+Five tests exercise the registry, native producer and input dispatcher
+using an eight-bit test Huffman table. All 42 protocol tests passed.
+Full discovery ran 258 tests with the same 13 asset-worker errors and nine skips.
+
 ## Next Phase 4 work
 
 Audit remaining direct sends and registry inputs by family. Continue with
-world map input, public chat and remaining interface and script helpers.
+remaining interface and client script helpers.
 Review native browser coverage separately. Camera, enclosed area sound and
 social lists/PMs lack complete browser handling. Keep login/rebuild and
 observer changes for their own phases.

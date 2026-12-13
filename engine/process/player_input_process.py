@@ -3,7 +3,7 @@ import asyncio
 import logging
 from collections import deque
 
-from net import protocol
+from net import input_codecs, protocol
 from net.messages import MoveGameClick, MoveMinimapClick
 from net.social_codecs import game_message
 from net.protocol_defs_r243 import ClientProt
@@ -142,9 +142,22 @@ class PlayerInputProcess:
         elif opcode == ClientProt.WINDOW_STATUS[0]:
             logger.debug("[%s] WINDOW_STATUS", session.username)
         elif opcode == ClientProt.MESSAGE_PUBLIC[0]:
-            self._handle_public_chat(session, payload)
+            from net.player_info import PlayerInfoState
+            codec = PlayerInfoState.huffman
+            if codec is None:
+                logger.warning("public chat received but huffman codec not loaded")
+                return
+            try:
+                message = input_codecs.decode_message_public(payload, codec)
+            except Exception as exc:
+                logger.warning("[%s] chat huffman decode failed: %s", session.username, exc)
+                return
+            if message is not None:
+                self._handle_public_chat(session, message)
         elif opcode == ClientProt.CLIENT_CHEAT[0]:
-            self._handle_client_cheat(session, payload)
+            message = input_codecs.decode_client_cheat(payload)
+            if message is not None and not message.autocomplete:
+                self._handle_client_cheat(session, message)
         else:
             handler = self.packet_registry.get(opcode) if self.packet_registry is not None else None
             if handler is None:
@@ -452,50 +465,15 @@ class PlayerInputProcess:
                 f"[{session.username}] count-dialog callback failed")
         _flush_varps(session)
 
-    def _handle_public_chat(self, session, payload):
-        """MESSAGE_PUBLIC (revision 243, VAR_BYTE) — player typed public chat.
+    def _handle_public_chat(self, session, message):
+        """Echo through the local PLAYER_INFO chat block."""
+        session.player_info_state.set_chat(
+            message.message, message.colour, message.effect, message.pattern)
+        logger.info("[%s] public chat: %r (type=%s colour=%s effect=%s)",
+                    session.username, message.message, message.type, message.colour, message.effect)
 
-        Wire (RSProx 243 MessagePublicDecoder.kt):
-            g1(type) + g1(colour) + g1(effect)
-            + [pattern: (colour-12) bytes, only when colour in 13..20]
-            + huffman(message)
-            + [g1(clanType) trailing byte, only when type == 3 clan-main]
-
-        Echo path: the server mirrors the message back through the
-        PLAYER_INFO CHAT extended-info block on the local player — the
-        client renders both the overhead text and the chatbox line from
-        that one block (rsmod MessagePublicHandler → publicMessage).
-        """
-        from net.player_info import PlayerInfoState
-        if len(payload) < 3:
-            return
-        msg_type, colour, effect = payload[0], payload[1], payload[2]
-        pos = 3
-        pattern = None
-        if 13 <= colour <= 20:
-            n = colour - 12
-            pattern = bytes(payload[pos:pos + n])
-            pos += n
-        end = len(payload) - (1 if msg_type == 3 else 0)  # clan trailing byte
-        codec = PlayerInfoState.huffman
-        if codec is None:
-            logger.warning("public chat received but huffman codec not loaded")
-            return
-        try:
-            text = codec.decode(bytes(payload[pos:end]))
-        except Exception as e:
-            logger.warning(f"[{session.username}] chat huffman decode failed: {e}")
-            return
-        session.player_info_state.set_chat(text, colour, effect, pattern)
-        logger.info(f"[{session.username}] public chat: {text!r} "
-                    f"(type={msg_type} colour={colour} effect={effect})")
-
-    def _handle_client_cheat(self, session, payload):
-        """CLIENT_CHEAT carries a command and an optional 243 autocomplete flag."""
-        command, terminator, flags = payload.partition(b"\x00")
-        if not terminator or flags[:1] == b"\x01":
-            return
-        cmd = command.decode("latin-1", "replace").strip()
+    def _handle_client_cheat(self, session, message):
+        cmd = message.command.strip()
         logger.info(f"[{session.username}] ::{cmd}")
         from api.cheat.commands import dispatch
         dispatch(session, self.game or self, cmd)
