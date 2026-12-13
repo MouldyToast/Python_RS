@@ -1,13 +1,8 @@
 """
 PLAYER_INFO avatar state + per-tick packet orchestration.
 
-  PlayerInfoState    — per-observer PLAYER_INFO 4-pass bitstream
-                       encoder AND the per-tick pending game state
-                       (walk/run dirs, chat, seq, teleport, face,
-                       combat hooks). rsprot ships PlayerInfo inside
-                       the protocol library; accumulating pending_*
-                       state here is the accepted rsprot avatar
-                       pattern.
+  PlayerInfoState prepares shared avatar updates and owns observer state.
+  player_masks encodes extended info. PlayerFrame stages the four passes.
   build_tick_packets — the SET_ACTIVE_WORLD → NPC_ORIGIN →
                        PLAYER_INFO → NPC_INFO → TICK_END per-tick
                        packet sequence.
@@ -28,7 +23,7 @@ from time import monotonic
 from net.protocol_defs_r243 import ServerProt
 from net.player_resolution import PlayerFrame, movement
 from net.session_codecs import root_world, server_tick_end, set_active_world
-from net.packet_framing import PROTOCOL_CAPACITY
+from net.packet_framing import PROTOCOL_CAPACITY, validate_packet_size
 from net.npc_codecs import EMPTY_NPC_INFO
 from net.rebuild import rebuild_normal, rebuild_world_entity
 
@@ -330,6 +325,16 @@ class PlayerInfoState:
         self.needs_appearance = True
 
     def prepare_tick(self):
+        # Preparation replaces attributes and only reads pending containers.
+        # Roll back partially resolved facing, appearance and browser snapshots.
+        previous = vars(self).copy()
+        try:
+            self._prepare_tick()
+        except Exception:
+            self.__dict__ = previous
+            raise
+
+    def _prepare_tick(self):
         """Pre-compute this player's high-res movement buffer.
 
         Called once per tick BEFORE any observer's encode_tick().
@@ -389,10 +394,13 @@ class PlayerInfoState:
         # Pre-compute the extended info byte buffers observers will copy.
         self._compute_ext_info()
 
-    def encode_tick(self):
+    def stage_tick(self):
         frame = PlayerFrame(self)
-        payload = frame.encode()
-        frame.commit()
+        return frame.encode(), frame.commit
+
+    def encode_tick(self):
+        payload, commit = self.stage_tick()
+        commit()
         return payload
 
     def clear_pending(self):
@@ -517,7 +525,7 @@ class PlayerInfoState:
         sides and _root == _cur, so two players in one instance see
         each other by plain distance and mainland players never see
         instance coords — the pre-SL6b behaviour, preserved."""
-        if other.local_index == self.local_index:
+        if other.local_index == self.local_index or getattr(other, "_update_failed", False):
             return False
         ox = getattr(other, '_cur_x', -1)
         oz = getattr(other, '_cur_z', -1)
@@ -575,7 +583,13 @@ def build_tick_packets(writer, player_info_state, coord_x, coord_z, level=0,
     capture slot: after this tick's root SET_ACTIVE_WORLD,
     before SET_NPC_UPDATE_ORIGIN. The live cycle writes the tick end
     after its zone output."""
-    packets = bytearray()
+    batch = []
+
+    def queue(prot, payload, context):
+        # Validate even the final deck packet before consuming any ISAAC words.
+        validate_packet_size(*prot, payload, context)
+        batch.append((prot, payload, context))
+
     logger.info(
         f"[{tick_context}] build_tick_packets start "
         f"(player_info tick_count_before={player_info_state.tick_count})"
@@ -583,7 +597,7 @@ def build_tick_packets(writer, player_info_state, coord_x, coord_z, level=0,
 
     # Restore this same root plane after each entity group.
     root_packet = root_world(level)
-    packets.extend(writer.send_raw(*root_packet, context=f"{tick_context}:SET_ACTIVE_WORLD"))
+    queue(*root_packet, context=f"{tick_context}:SET_ACTIVE_WORLD")
 
     # 1b. REBUILD_NORMAL_V3 (sailing SL4) — mid-sail root recentre.
     #     Capture slot (loading capture ticks 54/75): after this
@@ -593,17 +607,17 @@ def build_tick_packets(writer, player_info_state, coord_x, coord_z, level=0,
     #     session.build_center before this encode, and the caller
     #     passes that as build_center_x/z.
     if root_rebuild is not None:
-        packets.extend(writer.send_raw(
+        queue(
             *rebuild_normal(*root_rebuild),
-            context=f"{tick_context}:REBUILD_NORMAL_MIDSAIL"))
+            context=f"{tick_context}:REBUILD_NORMAL_MIDSAIL")
 
     # 2. WORLDENTITY_INFO — if a world entity was added this tick (boarding).
     #    Must come BEFORE player_info (capture: line 1641 INFO → 1643 PLAYER_INFO).
     we_pending = getattr(player_info_state, '_we_pending', None)
     if we_pending is not None:
         we_info_payload = we_pending[0]
-        packets.extend(writer.send_raw(ServerProt.WORLDENTITY_INFO_V7,
-                        we_info_payload, context=f"{tick_context}:WORLDENTITY_INFO"))
+        queue(ServerProt.WORLDENTITY_INFO_V7,
+                        we_info_payload, context=f"{tick_context}:WORLDENTITY_INFO")
 
     # 3. SET_NPC_UPDATE_ORIGIN — player position relative to the build area.
     #    The build area is anchored at the last REBUILD center, NOT recalculated
@@ -615,8 +629,8 @@ def build_tick_packets(writer, player_info_state, coord_x, coord_z, level=0,
     origin_x = coord_x - build_x
     origin_z = coord_z - build_z
     nuo_payload = bytes([origin_x & 0xFF, origin_z & 0xFF])
-    packets.extend(writer.send_raw(ServerProt.SET_NPC_UPDATE_ORIGIN, nuo_payload,
-                                    context=f"{tick_context}:NPC_UPDATE_ORIGIN"))
+    queue(ServerProt.SET_NPC_UPDATE_ORIGIN, nuo_payload,
+          context=f"{tick_context}:NPC_UPDATE_ORIGIN")
 
     # 2b. Per-tick WORLDENTITY_INFO (sailing SL1) — capture order on
     #     every riding tick: SAW(root) → ORIGIN → WORLDENTITY_INFO_V7
@@ -625,21 +639,21 @@ def build_tick_packets(writer, player_info_state, coord_x, coord_z, level=0,
     #     returns [] that tick so the paths never double-send.
     if worldentity_packets:
         for we_prot, we_payload, we_ctx in worldentity_packets:
-            packets.extend(writer.send_raw(we_prot, we_payload,
-                            context=f"{tick_context}:{we_ctx}"))
+            queue(we_prot, we_payload,
+                  context=f"{tick_context}:{we_ctx}")
 
     # 3. PLAYER_INFO
-    pi_payload = player_info_state.encode_tick()
-    packets.extend(writer.send_raw(ServerProt.PLAYER_INFO_V2, pi_payload,
-                                    context=f"{tick_context}:PLAYER_INFO"))
+    pi_payload, commit_player = player_info_state.stage_tick()
+    queue(ServerProt.PLAYER_INFO_V2, pi_payload,
+          context=f"{tick_context}:PLAYER_INFO")
 
     # 4. NPC_INFO (small or large V5, payload from npc_info.py)
     if npc_info is not None:
         ni_payload, ni_prot = npc_info
     else:
         ni_payload, ni_prot = EMPTY_NPC_INFO, ServerProt.NPC_INFO_SMALL_V6
-    packets.extend(writer.send_raw(ni_prot, ni_payload,
-                                    context=f"{tick_context}:NPC_INFO"))
+    queue(ni_prot, ni_payload,
+          context=f"{tick_context}:NPC_INFO")
 
     # 5. WORLD ENTITY SECTION — context switch, rebuild, entity NPC_INFO.
     #    Capture (login.txt Tick 12) shows this comes after root NPC_INFO:
@@ -652,8 +666,8 @@ def build_tick_packets(writer, player_info_state, coord_x, coord_z, level=0,
 
         if we_rebuild_payload is not None:
             # 5a. SET_ACTIVE_WORLD — switch to world entity context
-            packets.extend(writer.send_raw(
-                *set_active_world(we_index, 1), context=f"{tick_context}:SET_ACTIVE_WORLD_ENTITY"))
+            queue(
+                *set_active_world(we_index, 1), context=f"{tick_context}:SET_ACTIVE_WORLD_ENTITY")
 
             # 5b. SET_NPC_UPDATE_ORIGIN — wire bytes (0x00, 0x00). The
             #     transcript's "(-1, -1)" is a DISPLAY artifact: the
@@ -663,36 +677,35 @@ def build_tick_packets(writer, player_info_state, coord_x, coord_z, level=0,
             #     would crash the transcriber (16383+255 > 16384). Decode:
             #     base = fresh world's (0,0) + origin → NPC add deltas are
             #     entity-local coords.
-            packets.extend(writer.send_raw(ServerProt.SET_NPC_UPDATE_ORIGIN,
+            queue(ServerProt.SET_NPC_UPDATE_ORIGIN,
                             bytes([0x00, 0x00]),
-                            context=f"{tick_context}:NPC_ORIGIN_ENTITY"))
+                            context=f"{tick_context}:NPC_ORIGIN_ENTITY")
 
             # 5c. REBUILD_WORLDENTITY — zone data (NOW in entity context)
-            packets.extend(writer.send_raw(*rebuild_world_entity(we_rebuild_payload),
-                            context=f"{tick_context}:REBUILD_WORLDENTITY"))
+            queue(*rebuild_world_entity(we_rebuild_payload),
+                  context=f"{tick_context}:REBUILD_WORLDENTITY")
 
             # 5d. NPC_INFO_LARGE — the boat HP NPC add (or empty if the
             #     producer supplied none). Capture tick 18: the add sits
             #     exactly here, after REBUILD, before the zone updates.
             ni_entity = (we_npc_payload if we_npc_payload is not None
                          else EMPTY_NPC_INFO)
-            packets.extend(writer.send_raw(ServerProt.NPC_INFO_LARGE_V6,
+            queue(ServerProt.NPC_INFO_LARGE_V6,
                             ni_entity,
-                            context=f"{tick_context}:NPC_INFO_ENTITY"))
+                            context=f"{tick_context}:NPC_INFO_ENTITY")
 
             # 5d2. Zone updates for the entity's zones (deck locs) —
             #      capture Tick 12 places these in the entity section,
             #      after the entity NPC_INFO. Headers are relative to the
             #      REBUILD baseX/baseZ (see _build_we_deck_loc_packets).
             for we_prot, we_payload, we_ctx in we_zone_packets:
-                packets.extend(writer.send_raw(we_prot, we_payload,
-                                context=f"{tick_context}:{we_ctx}"))
+                queue(we_prot, we_payload,
+                      context=f"{tick_context}:{we_ctx}")
 
             # 5e. Switch back to root world before TICK_END — zone resets
             #     after TICK_END are processed in the active world context.
-            packets.extend(writer.send_raw(*root_packet, context=f"{tick_context}:SET_ACTIVE_WORLD_ROOT"))
+            queue(*root_packet, context=f"{tick_context}:SET_ACTIVE_WORLD_ROOT")
 
-        player_info_state._we_pending = None  # one-shot
 
     # 5f. OBSERVER ENTITY SECTIONS (sailing SL6a) — new-boat sections
     #     plus deck choreography for foreign boats, queued by
@@ -711,41 +724,47 @@ def build_tick_packets(writer, player_info_state, coord_x, coord_z, level=0,
         cur_entity = None
         for (sec_rebuild, sec_index, sec_npc,
              sec_zone_packets) in (we_sections or ()):
-            packets.extend(writer.send_raw(
-                *set_active_world(sec_index, 1), context=f"{tick_context}:SET_ACTIVE_WORLD_OBS"))
+            queue(
+                *set_active_world(sec_index, 1), context=f"{tick_context}:SET_ACTIVE_WORLD_OBS")
             cur_entity = sec_index
-            packets.extend(writer.send_raw(
+            queue(
                 ServerProt.SET_NPC_UPDATE_ORIGIN, bytes([0x00, 0x00]),
-                context=f"{tick_context}:NPC_ORIGIN_OBS"))
-            packets.extend(writer.send_raw(
+                context=f"{tick_context}:NPC_ORIGIN_OBS")
+            queue(
                 *rebuild_world_entity(sec_rebuild),
-                context=f"{tick_context}:REBUILD_WORLDENTITY_OBS"))
+                context=f"{tick_context}:REBUILD_WORLDENTITY_OBS")
             ni_obs = (sec_npc if sec_npc is not None
                       else EMPTY_NPC_INFO)
-            packets.extend(writer.send_raw(
+            queue(
                 ServerProt.NPC_INFO_LARGE_V6, ni_obs,
-                context=f"{tick_context}:NPC_INFO_OBS"))
+                context=f"{tick_context}:NPC_INFO_OBS")
             for we_prot, we_payload, we_ctx in sec_zone_packets:
-                packets.extend(writer.send_raw(we_prot, we_payload,
-                                context=f"{tick_context}:{we_ctx}"))
+                queue(we_prot, we_payload,
+                      context=f"{tick_context}:{we_ctx}")
         for ev_index, ev_packets in (we_events or ()):
             if ev_index != cur_entity:
-                packets.extend(writer.send_raw(
-                    *set_active_world(ev_index, 1), context=f"{tick_context}:SET_ACTIVE_WORLD_OBS"))
+                queue(
+                    *set_active_world(ev_index, 1), context=f"{tick_context}:SET_ACTIVE_WORLD_OBS")
                 cur_entity = ev_index
             for we_prot, we_payload, we_ctx in ev_packets:
-                packets.extend(writer.send_raw(we_prot, we_payload,
-                                context=f"{tick_context}:{we_ctx}"))
-        player_info_state._we_sections = []
-        player_info_state._we_events = []
-        packets.extend(writer.send_raw(*root_packet, context=f"{tick_context}:SET_ACTIVE_WORLD_ROOT"))
+                queue(we_prot, we_payload,
+                      context=f"{tick_context}:{we_ctx}")
+        queue(*root_packet, context=f"{tick_context}:SET_ACTIVE_WORLD_ROOT")
 
     # 6. SERVER_TICK_END
     if include_tick_end:
-        packets.extend(writer.send_raw(*server_tick_end(),
-                                       context=f"{tick_context}:TICK_END"))
+        queue(*server_tick_end(),
+              context=f"{tick_context}:TICK_END")
 
-    return bytes(packets)
+    packets = b"".join(writer.send_raw(prot, payload, context=context)
+                       for prot, payload, context in batch)
+    commit_player()
+    if we_pending is not None:
+        player_info_state._we_pending = None
+    if we_sections or we_events:
+        player_info_state._we_sections = []
+        player_info_state._we_events = []
+    return packets
 
 
 # ===================================================================

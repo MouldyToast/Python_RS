@@ -81,8 +81,14 @@ class PlayerPostTickProcess:
             # BEFORE any encode. Fills the tracker's pending
             # adds/removals, queues entity sections/events on the
             # info state, publishes _we_tracked for the SL6b rule.
-            select_boats(session)
-            pi.prepare_tick()
+            try:
+                select_boats(session)
+                pi.prepare_tick()
+                pi._update_failed = False
+            except Exception:
+                pi._update_failed = True
+                logger.exception("Player preparation failed for %s", session.username)
+                self.logout_process.queue_logout(session, reason="player_prepare_error")
         self.player_registry.prepare()
 
     # ------------------------------------------------------------------
@@ -131,12 +137,6 @@ class PlayerPostTickProcess:
             # base — the "NPCs on the water" displacement.
             root_x, root_z, root_level = root_position(session)
             root_rebuild = getattr(session, "pending_root_rebuild", None)
-            if root_rebuild is not None:
-                # Mid-sail REBUILD_NORMAL_V3 (sailing SL4) — queued
-                # by integrate_boats when the boat crossed the edge
-                # threshold this tick; consumed exactly once and
-                # encoded by build_tick_packets in the capture slot.
-                session.pending_root_rebuild = None
             tick_data = build_tick_packets(
                 session.packet_writer,
                 session.player_info_state,
@@ -153,6 +153,8 @@ class PlayerPostTickProcess:
                 include_tick_end=False,
             )
             session.writer.write(tick_data)
+            if root_rebuild is not None:
+                session.pending_root_rebuild = None
             session.ticks_sent += 1
             if session.ticks_sent <= 10 or session.ticks_sent % 100 == 0:
                 logger.info(

@@ -3,8 +3,10 @@ import unittest
 from unittest.mock import patch
 
 from net.huffman import HuffmanCodec
-from net.packet_framing import JagBuf
-from net.player_info import PlayerInfoState
+from net.crypto import IsaacRandom
+from net.protocol_defs_r243 import ServerProt
+from net.packet_framing import JagBuf, PacketWriter
+from net.player_info import PlayerInfoState, build_tick_packets
 from net.player_registry import PlayerRegistry
 
 
@@ -25,6 +27,37 @@ class PlayerUpdates(unittest.TestCase):
         self.local.encode_tick()
         for player in self.registry.infos.values():
             player.clear_pending()
+
+    def test_failed_preparation_restores_face_and_render_snapshot(self):
+        self.sync()
+        player = self.other
+        player.set_face_square(3202, 3201)
+        player.set_exact_move(-1, 2, 3, -4, 5, 6, 7)
+        player.pending_hitsplats = [(32768, 1, 0)]
+        before = vars(player).copy()
+        with self.assertRaisesRegex(ValueError, "Smart1or2"):
+            player.prepare_tick()
+        self.assertEqual(vars(player), before)
+        player.pending_hitsplats = [(1, 1, 0)]
+        player.prepare_tick()
+        self.assertIsNone(player.pending_face_square)
+        self.assertIsNotNone(player.render_exact_move)
+
+    def test_bad_deck_packet_preserves_player_and_cipher_for_retry(self):
+        writer = PacketWriter(IsaacRandom([1, 2, 3, 4]))
+        events = [(123, [(ServerProt.IF_SETHIDE, b"", "bad")])]
+        self.local._we_events = events
+        before = vars(self.local).copy()
+        with self.assertRaisesRegex(ValueError, "expects 5B"):
+            build_tick_packets(writer, self.local, 3200, 3200)
+        self.assertEqual(vars(self.local), before)
+        self.assertEqual((writer.packet_count, writer.byte_offset, writer.cipher.call_count),
+                         (0, 0, 0))
+        events[0][1][0] = (ServerProt.IF_SETHIDE, bytes(5), "valid")
+        data = build_tick_packets(writer, self.local, 3200, 3200)
+        self.assertEqual(writer.byte_offset, len(data))
+        self.assertEqual(self.local.tick_count, 1)
+        self.assertEqual(self.local._we_events, [])
 
     def test_four_independently_aligned_passes(self):
         far = self.add(3)

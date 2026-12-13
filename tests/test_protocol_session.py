@@ -25,7 +25,7 @@ class SessionPackets(unittest.TestCase):
         self.writer = SimpleNamespace(send_raw=record)
         self.session = SimpleNamespace(username="test", packet_writer=self.writer, writer=Mock(),
                                        combat=SimpleNamespace(last_combat=10), cur_level=1)
-        self.state = SimpleNamespace(tick_count=0, encode_tick=lambda: b"player")
+        self.state = SimpleNamespace(tick_count=0, stage_tick=lambda: (b"player", lambda: None))
 
     def tick(self, **options):
         return build_tick_packets(self.writer, self.state, 3200, 3201, level=2, **options)

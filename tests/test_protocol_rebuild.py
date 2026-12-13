@@ -51,7 +51,7 @@ class RebuildTests(unittest.IsolatedAsyncioTestCase):
             packets.append((prot[0], bytes(payload)))
             return b""
 
-        state = SimpleNamespace(tick_count=0, encode_tick=lambda: b"actors")
+        state = SimpleNamespace(tick_count=0, stage_tick=lambda: (b"actors", lambda: None))
         build_tick_packets(SimpleNamespace(send_raw=send), state, 3201, 4104, 2,
                            root_rebuild=(3201, 4104), include_tick_end=False)
         self.assertEqual(packets[:2], [(116, b"\0\0\2"), (25, bytes.fromhex("8000 0110 8102"))])
@@ -147,7 +147,7 @@ assert.throws(() => decodeServerPacket("rebuild_region", bytes.subarray(0, -1)),
             sent.append((prot[0], bytes(payload)))
             return b"packet"
 
-        state = SimpleNamespace(tick_count=0, encode_tick=lambda: b"actors",
+        state = SimpleNamespace(tick_count=0, stage_tick=lambda: (b"actors", lambda: None),
                                 set_move_speed=Mock(), clear_pending=Mock())
         session = SimpleNamespace(player_index=1, username="test", ticks_sent=0, fully_ready=False,
                                   rebuild_sent=False, writer=Mock(drain=AsyncMock()),
