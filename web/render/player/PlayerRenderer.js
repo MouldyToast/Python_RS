@@ -17,6 +17,17 @@ const BASE_CACHE_SIZE = 24;
 const MATRIX_CACHE_SIZE = 512;
 const POSE_CACHE_BYTES = 16 * 1024 * 1024;
 
+// Revision 243 player grip, hold and trim sequences for the raft, skiff and sloop.
+const HELM_ACTION_SEQUENCES = new Set([
+    13340, 13341, 13342, 13343, 13344,
+    13351, 13352, 13353, 13354, 13355,
+    13362, 13363, 13364, 13365, 13366,
+]);
+
+export function playerUsesWorldDepth(player, worldViewId) {
+    return (worldViewId ?? -1) >= 0 && HELM_ACTION_SEQUENCES.has(player.path?.actionPose?.seqId);
+}
+
 export function shouldUseUnanimatedIdlePlayer(activePlayerCount, lowPriority, moving, actionActive, movementSeqId, idleSeqId) {
     return activePlayerCount > getPerformancePolicy().unanimatedPlayerCount &&
         lowPriority && !moving && !actionActive && movementSeqId === idleSeqId;

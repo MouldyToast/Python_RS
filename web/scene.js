@@ -26,7 +26,7 @@ import { tickWorldEntities, updateAnimatedLocs } from "./render/render/tick.js";
 import { shouldRenderNpcFromMap, shouldRenderPlayerIndex } from "./render/render/tick2.js";
 import { resolveUnbatchedNpcGeometry } from "./render/render/anim/npc2.js";
 import { createPlayerDrawBatch } from "./render/player/PlayerDrawBatch.js";
-import { createPlayerRenderer } from "./render/player/PlayerRenderer.js";
+import { createPlayerRenderer, playerUsesWorldDepth } from "./render/player/PlayerRenderer.js";
 import { ProjectileRenderer } from "./render/projectiles/ProjectileRenderer.js";
 import { ProjectileManager, resolveProjectileEndpoint } from "./render/projectiles/ProjectileManager.js";
 import { GfxManager } from "./render/gfx/GfxManager.js";
@@ -472,6 +472,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
     uploadActor(avatarBuffer, avatar);
     const cameraUniform = gl.getUniformLocation(program, "viewProjection");
     const actorKindUniform = gl.getUniformLocation(program, "actorKind");
+    const playerWorldDepthUniform = gl.getUniformLocation(program, "playerWorldDepth");
     const actorPlaneUniform = gl.getUniformLocation(program, "actorPlane");
     const mapOriginUniform = gl.getUniformLocation(program, "mapOrigin");
     const cameraEyeUniform = gl.getUniformLocation(program, "cameraEye");
@@ -606,11 +607,14 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             footprintHalf(npcMesh ? npcFootprint(actor) : playerFootprint(actor, now)));
         if (!grounding) return;
         const { square, plane, halfSize, elevation } = grounding;
+        // Hands and the helm are separate models that need to occlude each other at contact.
+        const useWorldDepth = !npcMesh && playerUsesWorldDepth(actor, square.worldViewId);
 
         function drawGroundedPose(layout, start = 0, end = count, painter) {
             bindWorldEntity(square.worldViewId);
             bindActorSquare(square);
             gl.uniform1i(actorKindUniform, npcMesh ? 2 : 1);
+            if (useWorldDepth) gl.uniform1i(playerWorldDepthUniform, 1);
             gl.uniform1i(playerPoseRowUniform, poseRow);
             gl.uniform1ui(actorPlaneUniform, plane);
             gl.uniform1f(footprintHalfUniform, halfSize);
@@ -628,6 +632,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             } else {
                 gl.drawArrays(gl.TRIANGLES, start / 9, (end - start) / 9);
             }
+            if (useWorldDepth) gl.uniform1i(playerWorldDepthUniform, 0);
             gl.uniform1i(actorKindUniform, 0);
         }
 
@@ -722,6 +727,11 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             const { square } = grounding;
             appendPlayerPrayer(icons, player, h => projectActorOverlay(offset, h, square.worldViewId),
                 actorBufferBounds.get(model.buffer)?.top ?? 200 / 128);
+            if (playerUsesWorldDepth(player, square.worldViewId)) {
+                drawActor(player, now, model.buffer, model.count, offset, undefined, undefined,
+                    translucentDraws, model.poseRow);
+                continue;
+            }
             let bySquare = batches.get(model);
             if (!bySquare) batches.set(model, bySquare = new Map());
             let slots = bySquare.get(square);

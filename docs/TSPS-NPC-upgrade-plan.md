@@ -138,6 +138,15 @@ still bases deltas on the latest server target.
 [TSPS packet caller](https://github.com/RSPSApp/tsps/blob/88c79235cd948192dfbebf65e34b370077ffb717/client/game/OsrsClient.ts#L9232) ·
 [TSPS movement queue](https://github.com/RSPSApp/tsps/blob/88c79235cd948192dfbebf65e34b370077ffb717/client/game/worldview/WorldEntity.ts#L89)
 
+TSPS assigns hands layer 7 and applies its equipment depth bias against
+scenery. A live Port Sarim A/B comparison at the same rear-quarter camera
+angle and the same raft helm-loop frame showed the far hand through the
+helm with the bias enabled. Without the bias, the helm occluded those
+pixels. Python_RS uses unbiased depth for player helm grip, hold and trim
+poses aboard a boat. Other player draws retain their equipment layers.
+[TSPS helm animation caller](https://github.com/RSPSApp/tsps/blob/88c79235cd948192dfbebf65e34b370077ffb717/server/plugins/skills/sailing/Helm.Sailing.js#L151) ·
+[TSPS player depth](https://github.com/RSPSApp/tsps/blob/88c79235cd948192dfbebf65e34b370077ffb717/client/render/shaders/player.vert.glsl#L169)
+
 SceneRaycaster and terrain picking undo the deck's rendered model-view
 transform. The picked loc keeps its native deck tile, plane and world
 entity ID. Menus use the deck's own loc option mask. The native

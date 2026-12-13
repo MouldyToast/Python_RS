@@ -37,6 +37,7 @@ uniform highp sampler2D playerPoseTexture;
 uniform int playerPoseRow;
 uniform bool playerInstanced;
 uniform int actorKind;
+uniform bool playerWorldDepth;
 uniform uint actorPlane;
 uniform vec3 mapOrigin;
 uniform vec3 cameraEye;
@@ -133,6 +134,7 @@ void main() {
         // Clip W is forward view distance in this perspective camera.
         vec3 forward = vec3(viewProjection[0].w, viewProjection[1].w, viewProjection[2].w);
         float bias = priority * 0.015 + (priority == 7.0 ? 0.01 : 0.0);
+        if (actorKind == 1 && playerWorldDepth) bias = 0.0;
         vec3 depthOffset = forward * (bias + (actorKind == 2 ? float(plane) * 0.01 : 0.0));
         if (actorKind == 2) {
             // NPC priority changes view-space Z before tracing from the grounded vertex.

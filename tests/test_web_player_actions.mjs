@@ -2,7 +2,19 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { createPlayerAnimController } from "../web/game/PlayerAnimController.js";
+import { playerUsesWorldDepth } from "../web/render/player/PlayerRenderer.js";
 import { moveActor } from "../web/scene_actor.js";
+
+test("helm poses use world depth while other player poses retain equipment depth bias", () => {
+    const player = seqId => ({path: {actionPose: {seqId}}});
+    assert.equal(playerUsesWorldDepth(player(13340), 1024), true);
+    assert.equal(playerUsesWorldDepth(player(13341), 1024), true);
+    assert.equal(playerUsesWorldDepth(player(13354), 1024), true);
+    assert.equal(playerUsesWorldDepth(player(13366), 1024), true);
+    assert.equal(playerUsesWorldDepth(player(13341), undefined), false);
+    assert.equal(playerUsesWorldDepth(player(424), 1024), false);
+    assert.equal(playerUsesWorldDepth({}, 1024), false);
+});
 
 test("the Venator bow uses its imported turn and sideways walk sequences", () => {
     const data = JSON.parse(readFileSync(new URL("../data/tsps_weapon_stances.json", import.meta.url), "utf8"));
