@@ -1,24 +1,9 @@
-"""
-net/worldentity_info.py — World entity system (boat rendering).
+"""Revision-243 world entity selection and packet staging for each observer."""
 
-Makes boats visible at their world position and handles the per-tick
-WORLDENTITY_INFO_V7 broadcast. The client sees the boat from shore,
-and when the player boards, the world entity sub-scene is where they
-stand.
-
-Ported from rsprot osrs-239 WorldEntityInfo + WorldEntityAvatar +
-encodeAngledCoordFine. Deck rebuilds are encoded in net/rebuild_r243.py.
-
-Install: net/worldentity_info.py
-"""
-
-import logging
+from api.sailing.boat_manager import can_see_boat, get_live_boat, live_boats
 from net.observer_updates import after_write
 from net.protocol_defs_r243 import ServerProt
 from net.worldentity_codecs import encode_worldentity_info
-
-logger = logging.getLogger("rsprox.worldentity")
-
 
 # ═══════════════════════════════════════════════════════════════════
 # Per-observer tracker
@@ -61,148 +46,6 @@ class WorldEntityTracker:
 
 
 # ═══════════════════════════════════════════════════════════════════
-# Live boat registry (SL6a) — every ridden boat, observer-facing
-# ═══════════════════════════════════════════════════════════════════
-
-class BoatRecord:
-    """One live (ridden) boat: registered by the embark path, gone at
-    _clear_boat_state / rider logout. Everything an OBSERVER needs —
-    the same BoatState the rider integrates (poses shared by
-    reference), the static section payloads, and the live sail flag
-    so a late observer's deck snapshot carries the current linen
-    opflags (capture: cruising raft linen 29506 → 0b10000).
-
-    events_pending/events_ready: deck-choreography fan-out (the SL2
-    sail/helm blocks). Senders append entity-context packet lists to
-    events_pending during game logic; integrate_boats swaps the two
-    buffers at the top of the owner's iteration, so this tick's
-    post-tick selection reads events_ready — events appended in THIS
-    tick's playerMain reach observers the same tick as the rider
-    (capture: the sails-up broadcast lands on the action tick)."""
-    __slots__ = ("we_index", "state", "rider_session", "region",
-                 "type_id", "size_x", "size_z", "sails_up",
-                 "rebuild_payload", "npc_payload", "deck_loc_builder",
-                 "events_pending", "events_ready", "allocation", "visibility_owner", "guests")
-
-    def __init__(self, we_index, state, rider_session, region,
-                 type_id, size_x, size_z,
-                 rebuild_payload, npc_payload, deck_loc_builder, *, visibility_owner=None):
-        self.allocation = object()
-        self.we_index = we_index
-        self.state = state                # content BoatState (live pose)
-        self.rider_session = rider_session
-        self.visibility_owner = visibility_owner
-        self.region = region              # InstanceRegion (contains())
-        self.type_id = type_id
-        self.size_x = size_x              # zones
-        self.size_z = size_z
-        self.sails_up = False             # embark state: sails down
-        self.rebuild_payload = rebuild_payload    # static per region
-        self.npc_payload = npc_payload            # boat HP NPC add
-        self.deck_loc_builder = deck_loc_builder  # callable(sails_up)
-        self.events_pending = []
-        self.events_ready = []
-        self.guests = set()
-
-
-# Global live-boat registry — {we_index: BoatRecord}. Replaces the
-# vestigial SL0 _boats/BoatWorldEntity startup raft (retired: the
-# boat exists only while ridden — the locked model).
-_live_boats = {}
-
-
-def _raft_zone_lookup(zx, zz, level):
-    """Zone provider for the raft: copy template zone (480, 807) at all levels.
-    Kept for backward compat — new code should use make_zone_lookup."""
-    return (480, 807, level, 0)
-
-
-def make_zone_lookup(boat_type, region=None):
-    """Return a zone lookup function for the given BoatTypeDef.
-
-    For single-zone boats (raft, skiff): returns the template zone
-    at the requested level.
-
-    For multi-zone boats (sloop): maps instance zone offsets to
-    template zone offsets.  encode_rebuild_worldentity_v2 calls
-    lookup(inst_base_zx + dx, inst_base_zz + dz, level) — the
-    region parameter lets us compute the delta and map it to the
-    correct source zone.
-    """
-    src_zx, src_zz = boat_type.template_zone
-    sz_x, sz_z = boat_type.subscene_size
-    if sz_x == 1 and sz_z == 1:
-        # Fast path: single zone, no offset math needed
-        def _lookup_single(zx, zz, level):
-            return (src_zx, src_zz, level, 0)
-        return _lookup_single
-    # Multi-zone: compute offset from instance base
-    if region is None:
-        raise ValueError("region required for multi-zone boat types")
-    inst_base_zx = region.base_x >> 3
-    inst_base_zz = region.base_z >> 3
-    def _lookup_multi(zx, zz, level):
-        return (src_zx + (zx - inst_base_zx),
-                src_zz + (zz - inst_base_zz),
-                level, 0)
-    return _lookup_multi
-
-
-def register_live_boat(record):
-    """Register a ridden boat (both embark entry paths)."""
-    _live_boats[record.we_index] = record
-    logger.info(f"WorldEntity: live boat registered index="
-                f"{record.we_index} type={record.type_id} rider="
-                f"{getattr(record.rider_session, 'username', '?')}")
-
-
-def unregister_live_boat(we_index):
-    """Tear down a boat (disembark / teleport-off guard / rider
-    logout). Observers' next select_boats() sees the index missing
-    and marks the op-0 del — no per-observer teardown fan-out.
-    A replacement at the same index has a distinct allocation token."""
-    record = _live_boats.pop(we_index, None)
-    if record is not None:
-        from engine.game.ground_obj import get_ground_objs
-        ground_objs = get_ground_objs()
-        region = getattr(record, "region", None)
-        if ground_objs is not None and region is not None:
-            ground_objs.clear_area(region.base_x, region.base_z, region.base_x + region.width_tiles - 1,
-                                   region.base_z + region.length_tiles - 1)
-        logger.info(f"WorldEntity: live boat unregistered "
-                    f"index={we_index}")
-
-
-def get_live_boat(we_index):
-    """BoatRecord for a live boat index, or None."""
-    return _live_boats.get(we_index)
-
-
-def can_see_boat(session, record):
-    owner = getattr(record, "visibility_owner", None)
-    return owner is None or owner is session
-
-
-def boat_at(x, z):
-    """The BoatRecord whose instance region contains tile (x, z), or
-    None. This is the per-cycle world-index resolution of rsprot
-    rev-239 WorldEntityInfo.isVisible
-    (avatarRepository.getByCoordGrid): a rider's GPI coords ARE
-    instance coords, and containment in a boat's instance area IS
-    being aboard that boat (SL6b)."""
-    if x < 6400:
-        # Instance space starts at x >= 6400
-        # (api/instances/instance_region.INSTANCE_AREA_MIN_X — the
-        # literal avoids a net->api import). Mainland coords can
-        # never be aboard.
-        return None
-    for rec in _live_boats.values():
-        if rec.region is not None and rec.region.contains(x, z):
-            return rec
-    return None
-
-
-# ═══════════════════════════════════════════════════════════════════
 # Per-tick orchestration — called from build_tick_packets
 # ═══════════════════════════════════════════════════════════════════
 
@@ -239,7 +82,7 @@ def adopt_tracked_boat(session, index):
     client-tracked (observer scan removed it out of range) — callers
     fall back to despawn + fresh spawn."""
     tracker = getattr(session, "we_tracker", None)
-    record = _live_boats.get(index)
+    record = get_live_boat(index)
     if (tracker is None or record is None or index not in tracker.last
             or tracker.allocations.get(index) is not record.allocation):
         return False
@@ -317,14 +160,14 @@ def select_boats(session):
     for idx in tracker.order:
         if idx == own:
             continue
-        rec = _live_boats.get(idx)
+        rec = get_live_boat(idx)
         if (rec is None or tracker.allocations.get(idx) is not rec.allocation
                 or not _in_area(rec)):
             tracker.pending_removals.append(idx)
 
     # Entries + choreography fan-out.
     ride = getattr(session, "worldentity_ride", None)
-    for rec in _live_boats.values():
+    for rec in live_boats():
         idx = rec.we_index
         if idx == own or (rec.rider_session is session and ride is None):
             continue
@@ -341,7 +184,7 @@ def select_boats(session):
             continue
         tracker.pending_adds.append(idx)
         secs.append((rec.rebuild_payload, idx, rec.npc_payload,
-                     rec.deck_loc_builder(rec.sails_up)))
+                     rec.deck_snapshot()))
 
     pis._we_tracked = set(tracker.selection)
     if own is not None:
@@ -392,7 +235,7 @@ def build_worldentity_packets(session, *, pending=None):
         return []
 
     # A late replacement invalidates both the pose and the queued deck snapshot.
-    if any((record := _live_boats.get(idx)) is None or record.allocation is not token
+    if any((record := get_live_boat(idx)) is None or record.allocation is not token
            for idx, token in tracker.selection.items()):
         select_boats(session)
 
@@ -418,7 +261,7 @@ def build_worldentity_packets(session, *, pending=None):
         if idx == tracker.own_index:
             boat = session.sailing_boat   # non-None: checked above
         else:
-            rec = _live_boats.get(idx)
+            rec = get_live_boat(idx)
             if rec is None:
                 # Died between selection and encode — defensive del.
                 highres.append({"op": 0})
@@ -438,7 +281,7 @@ def build_worldentity_packets(session, *, pending=None):
 
     adds = []
     for idx in tracker.pending_adds:
-        rec = _live_boats.get(idx)
+        rec = get_live_boat(idx)
         if rec is None:
             continue
         st = rec.state

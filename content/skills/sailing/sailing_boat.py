@@ -72,7 +72,7 @@ import logging
 import math
 
 from api.player_output.output import _flush_varps
-from net.worldentity_info import get_live_boat
+from api.sailing.boat_manager import get_live_boat
 
 from content.skills.sailing.sailing_defs import (
     ANGLE_FULL, TURN_RATE_PER_TICK, VELOCITY_QUANTUM, POSE_MIRROR_PERIOD,

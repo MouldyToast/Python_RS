@@ -7,13 +7,14 @@ from api.sailing.boarding import guest_refusal
 from api.sailing.sailing_state import BoatLocation, get_sailing_state
 from content.skills.sailing import sailing_gangplank as gangplank, sailing_shipyard as shipyard
 from content.skills.sailing.sailing_defs import (
-    DOCK_BY_NAME, RAFT_TYPE, SKIFF_TYPE, VB_LAST_PERSONAL_BOAT, _SLOT_OWNED, boat_slot_varbit,
+    DOCK_BY_NAME, RAFT_TYPE, SKIFF_TYPE, VB_LAST_PERSONAL_BOAT, VB_SIDEPANEL_HOTSPOT0,
+    _SLOT_FACILITIES_UNALT, _SLOT_OWNED, boat_slot_varbit, hotspot_varbit,
 )
 from content.social.social import get_social, is_visible_to
 from net.client_encoders import resume_namedialog
 from net.interface_codecs import decode_string_dialog
 from net.protocol_defs_r243 import ClientProt
-from net.worldentity_info import BoatRecord
+from api.sailing.boat_manager import BoatRecord
 
 
 class SailingBoardingTests(unittest.TestCase):
@@ -25,7 +26,7 @@ class SailingBoardingTests(unittest.TestCase):
         self.owner = SimpleNamespace(username="Owner", sailing_boat=boat,
                                      sailing_dock=self.dock, sailing_boat_type=RAFT_TYPE)
         self.record = BoatRecord(1024, boat, self.owner, None, 1, 1, 1, b"", None, lambda _: ())
-        self.enterContext(patch("net.worldentity_info._live_boats", {1024: self.record}))
+        self.enterContext(patch("api.sailing.boat_manager._live_boats", {1024: self.record}))
 
     def test_guest_access_checks_capacity_dock_and_owner(self):
         self.assertEqual(guest_refusal(self.guest, self.owner, self.dock), (None, self.record))
@@ -51,6 +52,18 @@ class SailingBoardingTests(unittest.TestCase):
         self.assertEqual(packet, ClientProt.RESUME_P_NAMEDIALOG)
         self.assertEqual(payload, b"Owner\x00")
         self.assertEqual(decode_string_dialog(payload), "Owner")
+
+    def test_boarding_projects_the_owned_facility_without_resetting_it(self):
+        slot = 2
+        values = {boat_slot_varbit(slot, _SLOT_OWNED): 1, hotspot_varbit(slot, 0): 16}
+        session = SimpleNamespace(varps=SimpleNamespace(get_varbit=lambda key: values.get(key, 0)))
+        with (patch.object(gangplank, "_set_varbit", side_effect=lambda _, key, value: values.update({key: value})),
+              patch.object(gangplank, "_set_varp")):
+            gangplank._set_aboard_varbits(session, 387, RAFT_TYPE, self.dock, data_slot=slot)
+
+        self.assertEqual(values[hotspot_varbit(slot, 0)], 16)
+        self.assertEqual(values[VB_SIDEPANEL_HOTSPOT0], 16)
+        self.assertNotIn(boat_slot_varbit(slot, _SLOT_FACILITIES_UNALT), values)
 
     def test_previous_boat_uses_last_owned_slot_and_restores_persisted_pose(self):
         session = self.guest

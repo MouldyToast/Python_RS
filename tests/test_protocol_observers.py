@@ -69,17 +69,57 @@ class BoatObserverTests(unittest.TestCase):
     def setUp(self):
         from types import SimpleNamespace
         from unittest.mock import patch
+        from api.sailing import boat_manager
         from net import worldentity_info as worlds
 
         self.worlds = worlds
+        self.manager = boat_manager
         self.boat = SimpleNamespace(fine_x=3200 << 7, fine_z=3200 << 7, level=0, angle=0)
-        record = SimpleNamespace(allocation=object(), we_index=42, state=self.boat, type_id=7, size_x=2, size_z=3,
-                                 rider_session=None, events_ready=[], rebuild_payload=b"deck",
-                                 npc_payload=None, deck_loc_builder=lambda sails: [], sails_up=False)
-        self.enterContext(patch.object(worlds, "_live_boats", {42: record}))
+        record = boat_manager.BoatRecord(
+            42, self.boat, None, None, 7, 2, 3, b"deck", None, lambda _: [],
+        )
+        self.enterContext(patch.object(boat_manager, "_live_boats", {42: record}))
         self.observers = [SimpleNamespace(player_info_state=SimpleNamespace(),
                                           build_center_x=x, build_center_z=3200)
                           for x in (3200, 3248)]
+
+    def test_late_observers_use_placed_facilities_and_current_sail_flags(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock, patch
+
+        from api.sailing.boat_scene import prepare_worldentity_embark
+        from content.skills.sailing.sailing_defs import DOCK_BY_NAME, RAFT_TYPE, hotspot_varbit
+        from net.zone_codecs import build_loc_add_change
+
+        dock = DOCK_BY_NAME["Port Sarim"]
+        region = SimpleNamespace(base_x=6432, base_z=32)
+        owner = SimpleNamespace(
+            username="Owner", worldentity_ride=(43, *dock.ret, dock.level), sailing_data_slot=2,
+            build_center_x=dock.ret[0], build_center_z=dock.ret[1],
+            player_info_state=SimpleNamespace(), varps=Mock(),
+        )
+        owner.varps.get_varbit.side_effect = {hotspot_varbit(2, 0): 16}.__getitem__
+        with patch("api.sailing.boat_scene.toggle_facility_collision") as place:
+            prepare_worldentity_embark(owner, region, RAFT_TYPE, dock)
+            placed = self.manager.get_live_boat(43)
+            self.assertEqual(placed.deck_snapshot(), owner.player_info_state._we_pending[-1])
+            placed.sails_up = True
+            owner.varps.get_varbit.side_effect = AssertionError("observer read the owner's varbits")
+            observers = [
+                SimpleNamespace(player_info_state=SimpleNamespace(),
+                                build_center_x=dock.ret[0], build_center_z=dock.ret[1])
+                for _ in range(2)
+            ]
+            for observer in observers:
+                self.worlds.select_boats(observer)
+                self.worlds.build_worldentity_packets(observer)
+                sections = observer.player_info_state._we_sections
+                zones = next(zones for _, index, _, zones in sections if index == 43)
+                facilities = [ctx for _, _, ctx in zones if ctx.startswith(("WE_LOC_ADD(60245", "WE_LOC_ADD(60247"))]
+                self.assertEqual(facilities, ["WE_LOC_ADD(60247@6435,34,L1)"])
+                linen = next((prot, payload) for prot, payload, ctx in zones if ctx.startswith("WE_LOC_ADD(29506"))
+                self.assertEqual(linen, build_loc_add_change(29506, 6435, 37, 10, 0, op_flags=16))
+            place.assert_called_once_with(owner, 60247, 6435, 34, 1, 0)
 
     def test_movement_removal_and_reentry(self):
         from net.worldentity_codecs import tracked_world_views
@@ -129,17 +169,17 @@ class BoatObserverTests(unittest.TestCase):
     def test_same_tick_replacement_rebuilds_for_both_observers(self):
         from net.worldentity_codecs import tracked_world_views
 
-        old = self.worlds.get_live_boat(42)
+        old = self.manager.get_live_boat(42)
         for session in self.observers:
             self.worlds.select_boats(session)
             self.worlds.build_worldentity_packets(session)
         old.events_ready = [[("stale",)]]
         # Second observer already selected the old deck before reallocation.
         self.worlds.select_boats(self.observers[1])
-        replacement = self.worlds.BoatRecord(
+        replacement = self.manager.BoatRecord(
             42, self.boat, None, None, 9, 4, 5, b"new", b"npc", lambda sails: [])
-        self.worlds.unregister_live_boat(42)
-        self.worlds.register_live_boat(replacement)
+        self.manager.unregister_live_boat(42)
+        self.manager.register_live_boat(replacement)
         self.assertFalse(self.worlds.adopt_tracked_boat(self.observers[0], 42))
         self.worlds.select_boats(self.observers[0])
         for session in self.observers:
@@ -182,6 +222,7 @@ class TickDeliveryTests(unittest.IsolatedAsyncioTestCase):
         from types import SimpleNamespace
         from unittest.mock import Mock, patch
         from engine.process.player_post_tick_process import PlayerPostTickProcess
+        from api.sailing import boat_manager
         from net import worldentity_info as worlds
         from net.crypto import IsaacRandom
         from net.packet_framing import PacketWriter
@@ -196,8 +237,8 @@ class TickDeliveryTests(unittest.IsolatedAsyncioTestCase):
             username="Test", logged_in=True, writer=Mock(), pending_root_rebuild=(3200, 3200),
             packet_writer=PacketWriter(IsaacRandom([1, 2, 3, 4])))
         boat = SimpleNamespace(fine_x=3200 << 7, fine_z=3200 << 7, level=0, angle=0)
-        rec = worlds.BoatRecord(42, boat, None, None, 7, 2, 3, b"deck", None, lambda sails: [])
-        self.enterContext(patch.object(worlds, "_live_boats", {42: rec}))
+        rec = boat_manager.BoatRecord(42, boat, None, None, 7, 2, 3, b"deck", None, lambda sails: [])
+        self.enterContext(patch.object(boat_manager, "_live_boats", {42: rec}))
         worlds.select_boats(self.session)
         npc = Npc(42, 2790, None, 3200, 3200, 0, cur_x=3200, cur_z=3200)
         self.updates = snapshot(npc)

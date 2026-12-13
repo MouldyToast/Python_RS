@@ -126,7 +126,7 @@ def _send_proj_anim(session, travel_spot, cfg, end_time,
 
 def _send_deck_effect(session, deck, level, packets):
     from net.session_codecs import root_world, set_active_world
-    from net.worldentity_info import can_see_boat
+    from api.sailing.boat_manager import can_see_boat
 
     for viewer in _SESSIONS.values() if _SESSIONS is not None else (session,):
         if getattr(viewer, "packet_writer", None) is None:
@@ -150,7 +150,7 @@ def _broadcast_proj_anim(session, projectile, *, target=None):
 
     packet, payload = effects.projectile(projectile)
     level, src_x, src_z = projectile.start_coord
-    from net.worldentity_info import boat_at
+    from api.sailing.boat_manager import boat_at
     deck = boat_at(src_x, src_z)
     if deck is None:
         level, dst_x, dst_z = projectile.end_coord
@@ -178,7 +178,7 @@ def _send_map_anim(session, spot_id, x, z, height=0, delay=0):
     (x&0xF8)<<16 | (z&0xF8)<<8 | (x&7)<<4 | (z&7)); the build-area
     origin is 6 zones back from build_center - the _observers_of
     contract."""
-    from net.worldentity_info import boat_at
+    from api.sailing.boat_manager import boat_at
     deck = boat_at(x, z)
     if deck is not None:
         from net.zone_codecs import map_anim, partial_header
@@ -204,7 +204,7 @@ def _send_npc_spotanim(session, npc_index, spot_id, height=0, delay=0,
     `slot` selects which of the client's 256 spotanim slots to write;
     two spotanims on different slots render simultaneously."""
     packet, payload = effects.npc_spot(npc_index, spot_id, height, delay, slot)
-    from net.worldentity_info import boat_at
+    from api.sailing.boat_manager import boat_at
     deck = boat_at(session.cur_x, session.cur_z)
     if deck is not None:
         _send_deck_effect(session, deck, session.cur_level, [(packet, payload, f"NPC_SPOTANIM({spot_id} npc {npc_index})")])
@@ -222,7 +222,7 @@ def _send_player_spotanim(session, spot_id, height=0, delay=0, slot=0):
     `slot` selects which of the client's 256 spotanim slots to write;
     two spotanims on different slots render simultaneously."""
     packet, payload = effects.player_spot(session.player_index, spot_id, height, delay, slot)
-    from net.worldentity_info import boat_at
+    from api.sailing.boat_manager import boat_at
     deck = boat_at(session.cur_x, session.cur_z)
     if deck is not None:
         _send_deck_effect(session, deck, session.cur_level, [(packet, payload, f"PLAYER_SPOTANIM({spot_id})")])

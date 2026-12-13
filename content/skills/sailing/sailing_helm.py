@@ -20,7 +20,7 @@ import logging
 
 from api.player_output.ui_api import run_client_script, _send_now, mes
 from net import player_codecs as player_packets
-from net.worldentity_info import get_live_boat
+from api.sailing.boat_manager import get_live_boat
 from api.sailing.boat_scene import (
     instance_coord as _instance_coord,
     sail_block as _we_sail_block,

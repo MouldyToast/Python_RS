@@ -358,7 +358,7 @@ def release_helm_for_charting(session):
         MOVE_MODE_FULL, MOVE_MODE_HALF,
     )
     from content.skills.sailing.sailing_trim import cancel_trim
-    from net.worldentity_info import get_live_boat
+    from api.sailing.boat_manager import get_live_boat
 
     boat = getattr(session, "sailing_boat", None)
     region = getattr(session, "sailing_region", None)

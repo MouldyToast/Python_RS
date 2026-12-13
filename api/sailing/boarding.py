@@ -1,6 +1,6 @@
 """Boarding rules from TSPS Sailing.ts (851c9dc), adapted to the live boat registry."""
 
-from net.worldentity_info import get_live_boat
+from api.sailing.boat_manager import get_live_boat
 
 # Cache 2796, DB table 166 player_capacity, including the captain.
 PLAYER_CAPACITY = {"raft": 2, "skiff": 5, "sloop": 10}

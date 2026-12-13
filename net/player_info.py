@@ -545,7 +545,7 @@ class PlayerInfoState:
         mz = getattr(self, '_cur_z', -1)
         if ox < 0 or mx < 0:
             return False
-        from net.worldentity_info import boat_at
+        from api.sailing.boat_manager import boat_at
         target_boat = boat_at(ox, oz)
         source_boat = boat_at(mx, mz)
         if source_boat is not None and source_boat is target_boat:

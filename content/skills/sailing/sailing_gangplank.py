@@ -49,6 +49,7 @@ from net import player_codecs as player_packets
 from engine.game.player_queue import queue_action, delay
 from engine.game.movement import telejump
 from api.instances.instance_region import get_region_manager
+from api.sailing.boat_manager import get_live_boat, unregister_live_boat
 from api.sailing.boarding import boat_at_dock, guest_refusal
 from api.sailing.sailing_state import (
     BoatLocation, SailingState, boat_type_for_slot, get_sailing_state, owns_slot,
@@ -113,7 +114,7 @@ from content.skills.sailing.sailing_defs import (
     # Per-boat data slot system
     boat_slot_varbit,
     _SLOT_OWNED, _SLOT_NAME_2, _SLOT_NAME_3,
-    _SLOT_HOTSPOT_0, _SLOT_FACILITIES_UNALT,
+    _SLOT_HOTSPOT_0, _SLOT_FACILITIES_UNALT, hotspot_varbit,
     _SLOT_BOTTLE_PREV_PORT,
     # New varbits (skiff capture)
     VB_BOARDED_BOAT_TYPE, VB_PREV_BOAT_TYPE_ID,
@@ -172,6 +173,7 @@ def _set_aboard_varbits(session, world, boat_type, dock, pose=None,
     family (SL5). None = the dock pose."""
     if boat_type_id is None:
         boat_type_id = _TYPE_KEY_TO_ID.get(boat_type.key, 0)
+    new_boat = guest_count is None and not owns_slot(session, data_slot)
     stats = boat_type.stats
     name_2, name_3 = boat_type.boat_name
     if pose is None:
@@ -204,8 +206,12 @@ def _set_aboard_varbits(session, world, boat_type, dock, pose=None,
     _set_varbit(session, VB_SIDEPANEL_FACILITY_SAIL, 0)
     _set_varbit(session, VB_SIDEPANEL_FACILITY_HELM, 0)
     _set_varbit(session, VB_SIDEPANEL_FACILITY_HULL, 0)
-    # Hotspot — raft uses hotspot0=15; skiff uses hotspot6=1
-    _set_varbit(session, stats["hotspot_vb"], stats["hotspot_val"])
+    if guest_count is not None or new_boat:
+        _set_varbit(session, stats["hotspot_vb"], stats["hotspot_val"])
+    else:
+        for hotspot in boat_type.hotspots:
+            value = session.varps.get_varbit(hotspot_varbit(data_slot, hotspot.index))
+            _set_varbit(session, VB_SIDEPANEL_HOTSPOTS_ALL[hotspot.index], value)
     _set_varbit(session, VB_SIDEPANEL_HP_MAX, stats["hp_max"])
     _set_varbit(session, VB_SIDEPANEL_HP, stats["hp"])
     _set_varbit(session, VB_SIDEPANEL_HELM_STATUS, 1)
@@ -224,12 +230,13 @@ def _set_aboard_varbits(session, world, boat_type, dock, pose=None,
     _set_varbit(session, VB_BOAT_SPAWNED_FINEX, pose_fx & 127)
     _set_varbit(session, VB_BOAT_SPAWNED_FINEZ, pose_fz & 127)
     _set_varbit(session, VB_BOAT_SPAWNED_ANGLE, pose_ang)
+    if new_boat:
+        _set_varbit(session, boat_slot_varbit(data_slot, _SLOT_HOTSPOT_0),
+                    stats.get("slot_hotspot0", 15))
+        _set_varbit(session, boat_slot_varbit(data_slot, _SLOT_FACILITIES_UNALT), 1)
     _set_varbit(session, boat_slot_varbit(data_slot, _SLOT_OWNED), 1)
     _set_varbit(session, boat_slot_varbit(data_slot, _SLOT_NAME_2), name_2)
     _set_varbit(session, boat_slot_varbit(data_slot, _SLOT_NAME_3), name_3)
-    _set_varbit(session, boat_slot_varbit(data_slot, _SLOT_HOTSPOT_0),
-                stats.get("slot_hotspot0", 15))
-    _set_varbit(session, boat_slot_varbit(data_slot, _SLOT_FACILITIES_UNALT), 1)
     _set_varbit(session, boat_slot_varbit(data_slot, _SLOT_BOTTLE_PREV_PORT), 255)
     _set_varbit(session, VB_LAST_PERSONAL_BOAT, data_slot)
     _set_varbit(session, VB_PREV_BOAT_DATA_SLOT, data_slot)
@@ -452,7 +459,6 @@ def _despawn_moored_boat(session, rec):
     the ex-rider's client included — op-0 it on their next scan tick
     (raft capture: the moored skiff's del lands during the boarding
     fade, one tick before the new boat's add)."""
-    from net.worldentity_info import unregister_live_boat
     unregister_live_boat(rec.we_index)
     mgr = get_region_manager()
     if mgr is not None and rec.region is not None:
@@ -472,7 +478,7 @@ def _try_reattach_moored_boat(session, moored_idx, boat_type, dock):
     region/state/ride, teleport in. Returns False when the boat is
     no longer client-tracked or the record died — callers despawn
     and fall through to a fresh spawn (the boat-switch shape)."""
-    from net.worldentity_info import get_live_boat, adopt_tracked_boat
+    from net.worldentity_info import adopt_tracked_boat
     rec = get_live_boat(moored_idx)
     if rec is None or not boat_at_dock(rec, dock):
         return False
@@ -528,7 +534,6 @@ def _resolve_and_start_board(session, dock, data_slot, server):
         s.sailing_data_slot = data_slot
         moored_idx = getattr(s, "sailing_moored_index", None)
         if moored_idx is not None and getattr(s, "sailing_moored_slot", None) != data_slot:
-            from net.worldentity_info import get_live_boat
             record = get_live_boat(moored_idx)
             if record is not None:
                 _despawn_moored_boat(s, record)
@@ -565,7 +570,6 @@ def _board_tick1(session, server):
         reused = _try_reattach_moored_boat(session, moored_idx,
                                            boat_type, dock)
         if not reused:
-            from net.worldentity_info import get_live_boat
             _rec = get_live_boat(moored_idx)
             if _rec is not None:
                 _despawn_moored_boat(session, _rec)
@@ -593,10 +597,11 @@ def _board_tick1(session, server):
         session.build_center_x = pose_fx >> 7
         session.build_center_z = pose_fz >> 7
         session.pending_root_rebuild = (pose_fx >> 7, pose_fz >> 7)
-        _prepare_worldentity_embark(session, region, boat_type, dock, pose=pose)
     mes(session, "You board your boat.")
     _set_aboard_varbits(session, getattr(server, "world_id", 387), boat_type, dock,
                         pose=pose, data_slot=data_slot)
+    if not reused:
+        _prepare_worldentity_embark(session, region, boat_type, dock, pose=pose)
     _flush_varps(session)
     _remember_dock(session, dock)
     session.sailing_return_coords = dock.return_coords
@@ -723,7 +728,6 @@ def _disembark(session, info):
     if record := getattr(session, "sailing_guest_boat", None):
         _disembark_guest(session, record, clicked_dock)
         return
-    from net.worldentity_info import get_live_boat
     from api.player_output.dialogs import mesbox
 
     boat = getattr(session, "sailing_boat", None)
@@ -848,7 +852,6 @@ def _clear_boat_state(session):
     # observed boat behind the fade. Other observers never see a del.
     _we_ride = getattr(session, "worldentity_ride", None)
     if _we_ride is not None:
-        from net.worldentity_info import get_live_boat
         _rec = get_live_boat(_we_ride[0])
         if _rec is not None:
             _return_guests(_rec, session.sailing_dock)
@@ -1222,7 +1225,6 @@ def _logout_free_region(session):
     # with its owner — cross-session mooring is api/ migration work).
     moored_idx = getattr(session, "sailing_moored_index", None)
     if moored_idx is not None:
-        from net.worldentity_info import get_live_boat
         _rec = get_live_boat(moored_idx)
         if _rec is not None:
             _despawn_moored_boat(session, _rec)
@@ -1233,7 +1235,6 @@ def _logout_free_region(session):
     # the op-0 del from their next selection pass.
     _we_ride = getattr(session, "worldentity_ride", None)
     if _we_ride is not None:
-        from net.worldentity_info import get_live_boat, unregister_live_boat
         if record := get_live_boat(_we_ride[0]):
             _return_guests(record)
         unregister_live_boat(_we_ride[0])

@@ -511,7 +511,7 @@ def _shipyard_teleport(session, server):
     # entity along with the stale entry.
     moored_idx = getattr(session, "sailing_moored_index", None)
     if moored_idx is not None:
-        from net.worldentity_info import get_live_boat
+        from api.sailing.boat_manager import get_live_boat
         from content.skills.sailing.sailing_gangplank import (
             _despawn_moored_boat,
         )
@@ -554,7 +554,7 @@ def _prepare_shipyard_entity(session, boat_type):
         alloc_boat_instance as _alloc_boat_instance,
     )
     from net.rebuild import world_entity_payload
-    from net.worldentity_info import make_zone_lookup
+    from api.sailing.boat_scene import make_zone_lookup
     from net.worldentity_codecs import add_local_boat
     from net.npc_codecs import encode_npc_info_we_add
 
