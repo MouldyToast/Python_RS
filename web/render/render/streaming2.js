@@ -58,7 +58,8 @@ export async function queueLoadMap(host, key, scene, windowCurrent, windowSignal
             !(template.retryAt > performance.now())) npcTypes.push(instances[0].type);
     }
     const {result: built} = queueTerrainLoad(worker, {
-        ...build, edgeChanged: existing?.edge !== edge, instance: !!instance, npcTypes,
+        ...build, edgeChanged: existing?.edge !== edge, instance: !!instance,
+        worldEntity: instance?.entityIndex !== undefined, npcTypes,
     }, windowSignal);
     const staticFrames = npcTypes.map(type =>
         loadNpcModel(type, built.then(square => square.npcModels.get(type))));
@@ -114,7 +115,7 @@ export async function queueLoadMap(host, key, scene, windowCurrent, windowSignal
 
 export function queueTerrainLoad(workerPool, {
     key, scene, level, plane, variantKey, neighbors, edgeChanged, borderScenery, sceneLocUpdates,
-    minimapVars, layers, assignMaterial, textureIdIndexMap, textureSize, npcTypes, smoothTerrain = false, locUpdate, residentAnimations, locSourceUpdate, instance, minimizeDrawCalls, allPlanes, roofCutawayGeometry,
+    minimapVars, layers, assignMaterial, textureIdIndexMap, textureSize, npcTypes, smoothTerrain = false, locUpdate, residentAnimations, locSourceUpdate, instance, worldEntity, minimizeDrawCalls, allPlanes, roofCutawayGeometry,
 }, signal) {
     const textures = [];
     for (const [id, data] of Object.entries(scene.textures)) {
@@ -159,7 +160,7 @@ export function queueTerrainLoad(workerPool, {
             terrainBorderRenderFlags: scene.terrainBorderRenderFlags, collisionDatas: scene.collisionDatas,
             animatedRoofLocs: roofCutawayGeometry && scene.locAnimations?.map(({roofTile, planeCullLevel, shape, width, length}) =>
                 ({roofTile, planeCullLevel, shape, width, length})) },
-        level, layers: nextLayers, heights, heightMapSquares, textures, textureSize, scrollingLayers, npcTypes, locUpdate, residentAnimations, locSourceUpdate, instance, minimizeDrawCalls, allPlanes, roofCutawayGeometry,
+        level, layers: nextLayers, heights, heightMapSquares, textures, textureSize, scrollingLayers, npcTypes, locUpdate, residentAnimations, locSourceUpdate, instance, worldEntity, minimizeDrawCalls, allPlanes, roofCutawayGeometry,
     };
     return { input, result: loadMap(() => workerPool.queueLoad("terrain", input, signal), signal) };
 }

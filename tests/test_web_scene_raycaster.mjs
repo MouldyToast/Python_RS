@@ -7,7 +7,7 @@ import { computeTileAt, screenToRay } from "../web/render/render/interact/menu2.
 import { MapManager } from "../web/game/MapManager.js";
 import { WebGLMapSquare } from "../web/render/WebGLMapSquare.js";
 import { LocType } from "../web/rs/config/loctype/LocType.js";
-import { buildTileLocData, HEIGHT_MAP_SIZE } from "../web/render/loader/SdMapDataLoader.js";
+import { buildTerrainPickData, buildTileLocData, HEIGHT_MAP_SIZE } from "../web/render/loader/SdMapDataLoader.js";
 import { MAX_LEVELS } from "../web/game/scene/TileSurface.js";
 import { VarManager } from "../web/rs/config/vartype/VarManager.js";
 
@@ -208,6 +208,44 @@ test("a transformed deck terrain hit uses the deck interaction plane", () => {
     };
     const tile = computeTileAt(host, {eye: [3246.25, 2, 3251.75], direction: [0, -1, 0], near: 0, far: 10});
     assert.deepEqual(tile, {x: 3232, y: 3236, plane: 1, worldViewId: 1024});
+});
+
+test("the raft's invisible cache overlay picks the deck ahead of the water", () => {
+    const planes = Array.from({length: 4}, () => ({
+        present: new Uint8Array(4096), floorIds: new Uint32Array(4096),
+        renderFlags: {}, colors: [], overlays: {}, floorTextures: {},
+    }));
+    const tileIndex = 35 * 64 + 35;
+    planes[1].present[tileIndex] = 1;
+    planes[1].floorIds[tileIndex] = 161;
+    planes[1].overlays[tileIndex] = [null, null, 0, 0];
+    const pickData = buildTerrainPickData({planes}, (_x, _z, plane) => plane === 1 ? 32 / 128 : 0);
+    assert.deepEqual([...pickData.terrainPickPlanes], [5, 5]);
+    const identity = new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]);
+    const modelView = identity.slice();
+    modelView[12] = 64;
+    const deck = {...pickData, worldViewId: 1024, interactionPlane: 1, getLocalTileSpan: () => 64,
+        getRenderBaseTileX: () => 6400, getRenderBaseTileY: () => 0};
+    const floor = new Float32Array(27);
+    floor[0] = 3;
+    floor[1] = floor[10] = floor[19] = -1.5;
+    floor[2] = 3;
+    floor[9] = 4;
+    floor[11] = 3;
+    floor[18] = 3;
+    floor[20] = 4;
+    const water = {floor, drawRanges: [{offset: 0, elements: 3, roofTile: [35, 35]}],
+        getRenderBaseTileX: () => 6464, getRenderBaseTileY: () => 0};
+    const host = {
+        interactionView: {deckSquares: [deck]},
+        mapManager: {visibleMaps: [water], visibleMapCount: 1},
+        getWorldEntityTransformForMap: () => ({view: identity, modelView, originX: 6432, originZ: 32}),
+        getPlayerRawPlane: () => 0,
+    };
+    const ray = {eye: [6499.25, 2, 35.25], direction: [0, -1, 0], near: 0, far: 10};
+    assert.deepEqual(computeTileAt(host, ray), {x: 6435, y: 35, plane: 1, worldViewId: 1024});
+    host.interactionView.deckSquares = [];
+    assert.deepEqual(computeTileAt(host, ray), {x: 6499, y: 35, plane: 0});
 });
 
 test("pending scenery picks ignore a replaced scene and preserve the selected item", async () => {

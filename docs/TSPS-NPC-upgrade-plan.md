@@ -130,10 +130,16 @@ walking and the pinned `Set heading` row. The browser sends the
 [TSPS terrain ray](https://github.com/RSPSApp/tsps/blob/88c79235cd948192dfbebf65e34b370077ffb717/client/render/render/worldEntity2.ts#L213) ·
 [TSPS helm steering](https://github.com/RSPSApp/tsps/blob/88c79235cd948192dfbebf65e34b370077ffb717/client/game/sailing/HelmSteering.ts#L43)
 
-- [ ] Compare the reachable deck and root terrain heights at Port Sarim.
-  In the live raft test, the inverse ray intersected both surfaces and
-  the root surface was closer. A fixture covers picking the deck when
-  its triangle is in front. Confirm a live Walk here click on the raft.
+TSPS's `SdMapDataLoader.buildTerrainPickData` includes the hidden faces
+of authored terrain tiles. Cache 2796 overlay 161 is transparent magenta
+and forms the raft's plane-1 strip, 32 model units above the water.
+Python_RS now builds the deck picker from those authored faces. The
+nearest-hit test selects the deck above the water. In the live Port Sarim
+test a Chromium canvas click on (6435,35,1) sent `MOVE_GAMECLICK` for
+(6435,35). The server moved the rider there from (6435,36,1).
+[TSPS terrain model pick data](https://github.com/RSPSApp/tsps/blob/88c79235cd948192dfbebf65e34b370077ffb717/client/render/loader/SdMapDataLoader.ts#L272) ·
+[TSPS nearest terrain hit](https://github.com/RSPSApp/tsps/blob/88c79235cd948192dfbebf65e34b370077ffb717/client/render/render/terrain/pick.ts#L290)
+
 - [ ] Trace the native producer and handlers for TSPS's cross-ship Board
   and Disembark world-entity options. Python_RS's existing gangplank
   operations use scenery packets, and its revision-243 registry has no

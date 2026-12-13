@@ -124,6 +124,8 @@ export class WebGLMapSquare {
         this.roofTerrainPlanes = data.roofTerrainPlanes;
         this.terrainPickTileOffsets = data.terrainPickTileOffsets;
         this.terrainPickTriangles = data.terrainPickTriangles;
+        this.terrainPickVertices = data.terrainPickVertices;
+        this.terrainPickPlanes = data.terrainPickPlanes;
         this.roofLocPlanes = data.roofLocPlanes;
         this.bounds = data.bounds;
         this.terrainEnd = data.terrainEnd;
@@ -157,7 +159,8 @@ export class WebGLMapSquare {
             this.locBytes += this.nativeScenery?.bytes ?? 0;
             if (data.doors) this.doors = this.createDoorGeometry(data.doors, prepared);
             this.terrainBytes = (data.terrainVertices?.byteLength ?? 0) + (this.roofTerrainPlanes?.byteLength ?? 0) +
-                (this.terrainPickTileOffsets?.byteLength ?? 0) + (this.terrainPickTriangles?.byteLength ?? 0);
+                (this.terrainPickTileOffsets?.byteLength ?? 0) + (this.terrainPickTriangles?.byteLength ?? 0) +
+                (this.terrainPickVertices?.byteLength ?? 0) + (this.terrainPickPlanes?.byteLength ?? 0);
             if (this.indexCount) {
                 this.terrainBuffer = takePreparedBuffer(prepared, data.terrainVertices) ?? host.createBuffer(data.terrainVertices, true);
                 this.indexBuffer = host.createIndexBuffer(this.terrainBuffer, data.indices);

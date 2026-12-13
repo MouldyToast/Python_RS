@@ -23,6 +23,7 @@ import { preparedLocSequence, scenerySequence } from "../../rs/scene/LocPacketAn
 import { getMapSquareId } from "../../rs/map/MapFileIndex.js";
 import { npcOwnerMapId } from "../npc/NpcRenderTemplate.js";
 import { Scene } from "../../rs/scene/Scene.js";
+import { TILE_FACES } from "../../rs/scene/SceneTileModel.js";
 import {
     HEIGHT_MAP_LAYERS, MAX_LEVELS, TILE_SURFACE_NONE, getTileSurfaceKind,
 } from "../../game/scene/TileSurface.js";
@@ -1114,7 +1115,7 @@ export function appendFarSceneModels(model, addSceneModel, simplified) {
 }
 
 // Index the authored draw triangles without duplicating the square's CPU vertex data.
-function buildTerrainPickData(mesh) {
+function indexDrawTerrainPickData(mesh) {
     const columns = new Array(MAP_SQUARE_SIZE ** 2);
     const floor = mesh.floor;
     for (const range of mesh.drawRanges) {
@@ -1140,6 +1141,48 @@ function buildTerrainPickData(mesh) {
     return {terrainPickTileOffsets, terrainPickTriangles: Uint32Array.from(triangles)};
 }
 
+// TSPS builds the picker from SceneTileModel.faces and hiddenFaces. The
+// transparent deck surface can be above the water even when only the hull
+// and facilities have visible geometry there.
+export function buildTerrainPickData(scene, height) {
+    const size = MAP_SQUARE_SIZE;
+    const tileOffsets = new Uint32Array(size * size + 1);
+    const vertices = [], planes = [];
+    const flags = scene.planes[1].renderFlags;
+    for (let z = 0; z < size; z++) {
+        for (let x = 0; x < size; x++) {
+            tileOffsets[z * size + x] = planes.length;
+            const tile = x * size + z;
+            const bridge = Number(!!(flags[tile] & TILE_FLAG_BRIDGE));
+            const forcedGround = !!(flags[tile] & 8);
+            for (let level = 0; level < scene.planes.length; level++) {
+                const {present, floorIds, colors, overlays, floorTextures} = scene.planes[level];
+                if (present?.[tile] === 0 ||
+                    !(floorIds?.[tile] || overlays[tile] || colors[tile] != null || floorTextures[tile] != null)) continue;
+                const [color, texture, shape, rotation] = overlays[tile] ?? [null, null, -1, 0];
+                const logicalLevel = Math.max(0, level - bridge);
+                const drawnAsGround = logicalLevel === 1 && forcedGround;
+                const drawPlane = drawnAsGround ? 0 : logicalLevel;
+                const sw = height(x, z, level), se = height(x + 1, z, level);
+                const nw = height(x, z + 1, level), ne = height(x + 1, z + 1, level);
+                for (const face of TILE_FACES[shape + 1][rotation]) {
+                    if (drawnAsGround && (face.overlay ? color == null && texture == null :
+                        colors[tile] == null && floorTextures[tile] == null)) continue;
+                    for (const [index, [u, v]] of face.corners.entries()) {
+                        const [s, t] = face.samples[index];
+                        const y = (sw * (1 - s) + se * s) * (1 - t) + (nw * (1 - s) + ne * s) * t;
+                        vertices.push(x + u - 32, y - 1.5, z + v - 32);
+                    }
+                    planes.push(drawPlane << 2 | level);
+                }
+            }
+        }
+    }
+    tileOffsets[size * size] = planes.length;
+    return {terrainPickTileOffsets: tileOffsets, terrainPickVertices: Float32Array.from(vertices),
+        terrainPickPlanes: Uint8Array.from(planes)};
+}
+
 export class SdMapDataLoader {
     sceneChunkCache = new SceneChunkCache();
     modelHashBuf = new ModelHashBuffer();
@@ -1148,7 +1191,7 @@ export class SdMapDataLoader {
         return finishBuild(this.buildGeometrySteps(input, signal, transparentTextures));
     }
 
-    *buildGeometrySteps({scene, level, layers, heights, scrollingLayers, locUpdate, instance, minimizeDrawCalls, allPlanes, roofCutawayGeometry}, signal, transparentTextures) {
+    *buildGeometrySteps({scene, level, layers, heights, scrollingLayers, locUpdate, instance, worldEntity, minimizeDrawCalls, allPlanes, roofCutawayGeometry}, signal, transparentTextures) {
         const [x, z] = scene.square.map(value => value * MAP_SQUARE_SIZE);
         const height = (u, v, mapLevel = level) => squareHeight(heights, mapLevel, x + u, z + v, scene);
         const result = buildTileLocData(scene);
@@ -1174,7 +1217,8 @@ export class SdMapDataLoader {
                 result.terrainBounds = result.bounds;
                 result.terrainScrollBounds = scrollingGeometryBounds(result.geometry.subarray(0, result.terrainEnd), scrollingLayers);
                 indexTerrain(result, scene);
-                if (roofCutawayGeometry) Object.assign(result, buildTerrainPickData(result));
+                if (worldEntity) Object.assign(result, buildTerrainPickData(scene, height));
+                else if (roofCutawayGeometry) Object.assign(result, indexDrawTerrainPickData(result));
             }
         }
         if (locUpdate !== "loc") {

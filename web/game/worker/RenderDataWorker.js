@@ -560,7 +560,7 @@ export const renderDataWorker = {
                 ...[result.tileRenderFlags, result.bridgeSurfaceFlags, result.tilePresenceByLevel,
                     result.tileLocOffsetsByLevel, result.tileLocIdsByLevel, result.tileLocTypeRotByLevel, result.objSurfaceHeights,
                     result.roofLocPlanes, result.roofTerrainPlanes, result.doors?.roofLocPlanes,
-                    result.terrainPickTileOffsets, result.terrainPickTriangles]
+                    result.terrainPickTileOffsets, result.terrainPickTriangles, result.terrainPickVertices, result.terrainPickPlanes]
                     .flat().filter(Boolean).map(array => array.buffer),
                 ...result.textures.flatMap(([, levels]) => levels.map(pixels => pixels.buffer)));
             // Instance source arrays can be reused for subsequent partial map refreshes.

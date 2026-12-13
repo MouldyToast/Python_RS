@@ -12,9 +12,9 @@ export function setMapSquareCacheLimit(limit) {
 const MAX_BYTES = 256 * 1024 * 1024;
 const encoder = new TextEncoder();
 
-export async function terrainCacheKey({ scene, level, layers, heights, scrollingLayers, source, minimizeDrawCalls, allPlanes, roofCutawayGeometry, instance, minimapVars }) {
+export async function terrainCacheKey({ scene, level, layers, heights, scrollingLayers, source, minimizeDrawCalls, allPlanes, roofCutawayGeometry, instance, worldEntity, minimapVars }) {
     const textureLayers = [...layers].sort(([a], [b]) => a - b);
-    const planeMode = instance ? ["instance"] : allPlanes ? ["allPlanes"] : [];
+    const planeMode = worldEntity ? ["worldEntity"] : instance ? ["instance"] : allPlanes ? ["allPlanes"] : [];
     const roofMode = roofCutawayGeometry ? ["roofCutawayGeometry", 2] : [];
     const scrolling = [...scrollingLayers].sort((a, b) => a - b);
     if (source) {
