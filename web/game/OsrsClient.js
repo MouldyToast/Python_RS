@@ -43,6 +43,8 @@ import { applyNpcExactMove } from "./sync/NpcExactMove.js";
 import { applyNpcFaceTile } from "./sync/NpcFaceTile.js";
 import { NpcUpdateDecoder } from "./sync/NpcUpdateDecoder.js";
 import { moveNpc } from "./movement/NpcClientTick.js";
+import { updateInteractionRotations } from "./movement/PlayerMovementSync.js";
+import { updateClient as updatePlayerClient } from "./ecs/PlayerEcs.js";
 import { applyNpcSpecificEffect } from "./sync/NpcSpecificEffects.js";
 import { SoundEffectLoader } from "../rs/audio/SoundEffectLoader.js";
 import { AudioVarpController } from "./audio/AudioVarpController.js";
@@ -881,10 +883,37 @@ export class OsrsClient {
         this.widgetTickLoop = undefined;
     }
 
+    runClientTicks(now) {
+        // TSPS caps catch-up work when a suspended tab resumes.
+        this.playerClientTickAt = Math.max(this.playerClientTickAt, now - 2000);
+        for (let ticks = 0; ticks < 50 && now - this.playerClientTickAt >= CLIENT_TICK_MS; ticks++) {
+            this.playerClientTickAt += CLIENT_TICK_MS;
+            const cycleAt = this.playerClientTickAt;
+            const {playerActors, playerAnimController, playerInteractionTargets} = this.renderer;
+            for (const player of playerActors) updateInteractionRotations(player, playerInteractionTargets, cycleAt);
+            for (const player of playerActors) {
+                updatePlayerClient(player, cycleAt, playerAnimController.isActionSequenceBlockingMovement(player, cycleAt));
+            }
+            playerAnimController.tick(playerActors, cycleAt);
+        }
+    }
+
     setRenderer(renderer) {
+        clearTimeout(this.playerClientTickTimer);
         this.renderer?.setNpcOwnerClient?.(undefined);
         this.renderer = renderer;
         renderer?.setNpcOwnerClient?.(this);
+        if (renderer?.playerAnimController) {
+            this.playerClientTickAt = Math.floor(performance.now() / CLIENT_TICK_MS) * CLIENT_TICK_MS;
+            const step = () => {
+                try {
+                    this.runClientTicks(performance.now());
+                } finally {
+                    if (this.renderer === renderer) this.playerClientTickTimer = setTimeout(step, 5);
+                }
+            };
+            this.playerClientTickTimer = setTimeout(step, 0);
+        }
         this.rehomeNpcs();
         if (renderer && this.clientState.inInstance) this.loadInstanceScene();
     }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { movePlayer } from "../web/scene_actor.js";
+import { receiveUpdate } from "../web/game/movement/PlayerMovementSync.js";
 import { ensureActorTileSelectionForFrame } from "../web/render/render/overlays4.js";
 import { shouldRenderNpcFromMap, shouldRenderPlayerIndex } from "../web/render/render/tick2.js";
 
@@ -31,8 +31,8 @@ test("one centred actor wins by TSPS pass priority and equal-priority NPCs keep 
 
 test("a stationary player receives combat-target changes between draws", () => {
     const snapshot = {x: 10, z: 10, level: 0, combatTargetPlayerIndex: -1};
-    const local = movePlayer(undefined, snapshot, 0);
-    const updated = movePlayer(local, {...snapshot, combatTargetPlayerIndex: 3}, 600);
+    const local = receiveUpdate(undefined, snapshot, 0);
+    const updated = receiveUpdate(local, {...snapshot, combatTargetPlayerIndex: 3}, 600);
     assert.equal(updated.combatTargetPlayerIndex, 3);
-    assert.equal(movePlayer(updated, snapshot, 1200).combatTargetPlayerIndex, -1);
+    assert.equal(receiveUpdate(updated, snapshot, 1200).combatTargetPlayerIndex, -1);
 });

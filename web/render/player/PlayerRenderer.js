@@ -1,3 +1,4 @@
+import {isForcedMovementActive, isPlayerMoving} from "../../game/ecs/PlayerEcs.js";
 import { getPerformancePolicy } from "../../game/performance/PerformancePolicy.js";
 import { actorPosition } from "../../scene_actor.js";
 import { createNpcActionRenderer } from "../render/anim/npc.js";
@@ -265,6 +266,7 @@ export function createPlayerRenderer({
     return {
         update,
         resolveRenderableAppearance,
+        animationController,
         npcActions,
         seqTypeLoader,
         selectRenderPlayers(players, controlledPlayer, now) {
@@ -292,7 +294,7 @@ export function createPlayerRenderer({
             const result = new Map();
             const groups = new Map();
             for (const player of players) {
-                const action = animationController.sampleAction(player, now) ?? null;
+                const action = (player.path ? player.path.actionPose : animationController.sampleAction(player, now)) ?? null;
                 const key = player.npcTransformationId === undefined
                     ? getCacheKey(player, withActionSeqHandItems(player.equipment ?? DEFAULT_APPEARANCE, action))
                     : getCacheKey(player);
@@ -301,7 +303,8 @@ export function createPlayerRenderer({
                 const sample = animationController.sample(player, now, action);
                 const lowPriority = controlledPlayer !== undefined && player !== controlledPlayer &&
                     player.id !== controlledPlayer.combatTargetPlayerIndex && (player.worldViewId ?? -1) < 0;
-                const moving = now < player.ends || now < player.turnEnds;
+                const moving = player.path ? isPlayerMoving(player) || isForcedMovementActive(player, now) ||
+                    player.path.rotation !== player.path.targetRot : now < player.ends || now < player.turnEnds;
                 const unanimated = shouldUseUnanimatedIdlePlayer(activePlayerCount, lowPriority, moving, !!action,
                     sample?.seqId, player.anim?.[0] ?? 808);
                 const group = drawGroup(base, unanimated ? undefined : sample);

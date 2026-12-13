@@ -51,7 +51,12 @@ export class WebGLOsrsRenderer extends GameRenderer {
             this.roofCutawayGeometry = roofCutawayGeometry;
             host.clearMaps();
         }
-        return render(host, time);
+        this.onRenderStart(time);
+        try {
+            return render(host, time);
+        } finally {
+            this.onRenderEnd();
+        }
     }
 
     loadScene(position, signal, sceneryVars) {

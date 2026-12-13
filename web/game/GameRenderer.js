@@ -6,6 +6,17 @@ export class GameRenderer extends Renderer {
     constructor(osrsClient) {
         super();
         this.osrsClient = osrsClient;
+        this.playerRenderState = {fraction: 1};
+    }
+
+    onRenderStart(now) {
+        const lastCycle = this.osrsClient.playerClientTickAt;
+        this.playerRenderState.fraction = lastCycle === undefined ? 1 :
+            Math.min(1, Math.max(0, (now - lastCycle) / 20));
+    }
+
+    onRenderEnd() {
+        this.playerRenderState.fraction = 1;
     }
 
     getEffectiveFpsLimit() {

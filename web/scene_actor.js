@@ -1,7 +1,6 @@
 import { npcStepSpeed } from "./game/movement/NpcMovementSync.js";
-import { buildRunPath, runCornerWaypoint, runPathHeading, runPathPosition } from "./game/movement/PlayerMovementSync.js";
 import { glideOffset } from "./game/ecs/RenderGlide.js";
-import { forcedMovementPosition, isForcedMovementActive, startForcedMovement } from "./game/ecs/PlayerEcs.js";
+import { getPlayerPosition, forcedMovementPosition, isForcedMovementActive, startForcedMovement } from "./game/ecs/PlayerEcs.js";
 
 // A movement update describes a completed 600 ms server tick.
 const STEP_DURATION_MS = 600;
@@ -13,6 +12,7 @@ const TURN_RATE = Math.PI * 2 / (2048 * 20);
 const NPC_DIRECTION_HEADINGS = [-3, 4, 3, -2, 2, -1, 0, 1].map(direction => direction * Math.PI / 4);
 
 export function actorPosition(actor, now) {
+    if (actor.path?.lastCycleAt !== undefined) return getPlayerPosition(actor, now);
     if (actor.path) {
         const p = actor.path;
         const fraction = Math.min(1, Math.max(0, now / 20 - actor.rotationCycle));
@@ -22,7 +22,6 @@ export function actorPosition(actor, now) {
     }
     if (actor.forcedMove) return forcedMovementPosition(actor.forcedMove, now);
     if (!actor.from || now >= actor.ends) return actor;
-    if (actor.runPath) return runPathPosition(actor, now);
     const progress = Math.max(0, (now - actor.started) / (actor.ends - actor.started));
     return {
         x: actor.from.x + (actor.x - actor.from.x) * progress,
@@ -32,6 +31,7 @@ export function actorPosition(actor, now) {
 
 export function actorHeading(actor, now) {
     if (isForcedMovementActive(actor, now)) return actor.forcedMove.heading;
+    if (actor.path?.lastCycleAt !== undefined) return -actor.path.rotation * Math.PI / 1024;
     if (actor.rotationCycle !== undefined) return -actor.rotation * Math.PI / 1024;
     if (!actor.turn || now >= actor.turnEnds) return actor.heading;
     const progress = Math.max(0, (now - actor.turnStarted) / (actor.turnEnds - actor.turnStarted));
@@ -55,60 +55,6 @@ function updateAppearance(previous, { equipment, design, npcTransformationId, he
         (previous.anim === anim || (anim && previous.anim?.length === anim.length &&
             anim.every((sequence, index) => sequence === previous.anim[index])))) return previous;
     return { ...previous, equipment, design, npcTransformationId, headIconPrayer, anim, action };
-}
-
-// PlayerSyncManager applies an idle face direction immediately and queues a moving one.
-export function movePlayer(previous, next, now) {
-    const waypoint = runCornerWaypoint(previous, next);
-    const actor = moveActor(previous, waypoint ? { ...next, gait: "run" } : next, now);
-    if (!previous || previous.level !== next.level) {
-        actor.heading = -(next.orientation ?? 0) * Math.PI / 1024;
-        return actor;
-    }
-    const pendingFaceDir = next.faceDirStamp !== previous.faceDirStamp ? next.faceDir : previous.pendingFaceDir;
-    if (actor === previous && actor.faceNpc === next.faceNpc && actor.faceDirStamp === next.faceDirStamp &&
-        actor.combatTargetPlayerIndex === next.combatTargetPlayerIndex) return actor;
-    const moved = actor.x !== previous.x || actor.z !== previous.z;
-    const runPath = moved && actor.from ? buildRunPath(previous, actor, waypoint, now) : actor.runPath;
-    const player = { ...actor, runPath, combatTargetPlayerIndex: next.combatTargetPlayerIndex,
-        faceNpc: next.faceNpc, faceDirStamp: next.faceDirStamp, pendingFaceDir };
-    if (moved && runPath) {
-        player.moveHeading = runPathHeading(player, now);
-        Object.assign(player, turnActor(previous, player.moveHeading, now, player.turnSpeed ?? 32));
-    }
-    return player;
-}
-
-// PlayerMovementSync and PlayerEcs sample the interaction target each client cycle.
-export function updateInteractionRotation(player, npcs, now) {
-    if (isForcedMovementActive(player, now)) return;
-    const cycle = Math.floor(now / 20);
-    if (player.facingCycle === cycle) return;
-    player.facingCycle = cycle;
-    const target = npcs.get(player.faceNpc);
-    const routeHeading = player.runPath && now < player.ends ? runPathHeading(player, now) : undefined;
-    if (routeHeading !== undefined) player.moveHeading = routeHeading;
-    let desired;
-    if (target && target.level === player.level) {
-        const from = actorPosition(player, now), to = actorPosition(target, now);
-        const center = ((target.size ?? 1) - 1) * 64;
-        const dx = Math.trunc(from.x * 128) - Math.trunc(to.x * 128 + center);
-        const dz = Math.trunc(from.z * 128) - Math.trunc(to.z * 128 + center);
-        if (dx || dz) desired = Math.trunc(Math.atan2(dx, dz) * 1024 / Math.PI) & 2047;
-    }
-    if (player.pendingFaceDir !== undefined && now >= player.ends) {
-        desired = player.pendingFaceDir;
-        player.pendingFaceDir = undefined;
-    }
-    if (desired === undefined) {
-        if (!target && routeHeading !== undefined && routeHeading !== player.heading) {
-            Object.assign(player, turnActor(player, routeHeading, now, player.turnSpeed ?? 32));
-        }
-        return;
-    }
-    const heading = -desired * Math.PI / 1024;
-    if (heading === player.heading) return;
-    Object.assign(player, turnActor(player, heading, now, 32));
 }
 
 export function moveActor(previous, next, now) {

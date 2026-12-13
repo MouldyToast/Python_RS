@@ -1,3 +1,5 @@
+import {receiveUpdate} from "./game/movement/PlayerMovementSync.js";
+import {isForcedMovementActive, isPlayerMoving} from "./game/ecs/PlayerEcs.js";
 import { isInSceneLocBorder } from "./rs/scene/SceneNormals.js";
 import { Frustum } from "./game/Frustum.js";
 import { ACTOR_GROUND_CLEARANCE_MODEL_UNITS } from "./render/render/init/shaders.js";
@@ -32,7 +34,7 @@ import { SCENE_BORDER_SIZE, squareNpcInstances, createNpcRenderBundles, applySqu
 import { takeSceneResources } from "./render/render/init/cache.js";
 import { createModelInfoTexture } from "./render/WebGLMapSquare.js";
 import {
-    actorHeading, actorPosition, animationTrack, movePlayer, updateInteractionRotation,
+    actorHeading, actorPosition, animationTrack,
 } from "./scene_actor.js";
 import { createNpcPoseCache } from "./render/npc/AsyncNpcPoseCache.js";
 import { computeFrameRoofPlaneLimit } from "./render/render/camera/roof.js";
@@ -482,7 +484,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
 
     const controls = installOrbit(canvas, scheduleDraw);
     let view;
-    let local = movePlayer(undefined, position, performance.now());
+    let local = receiveUpdate(undefined, position, performance.now(), renderer.playerRenderState);
     let disposed = false;
     let players = new Map();
     let npcs = new Map();
@@ -903,8 +905,6 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         renderer.osrsClient.worldViewManager.interpolateEntities(cycle, frameCycle % 1);
         advanceNpcs(now);
         interactionTime = now;
-        updateInteractionRotation(local, npcs, now);
-        for (const player of players.values()) updateInteractionRotation(player, npcs, now);
         const position = actorPosition(local, now);
         publishMinimapView(renderer, drawnMeshes(), position, level, Math.PI - controls.orbit.yaw,
             players, npcEcs, now, instanceHost.instanceTerrain?.minimapMap);
@@ -1149,8 +1149,10 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
     const frameHost = {renderer, draw, clearMaps, uploadHost, spotAnimCache, groundItems, playerRenderer};
     function animate(now) {
         const { animatedTextureVisible, interpolatingNpc, nextSceneryFrame } = renderer.render(frameHost, now);
-        if (interpolatingNpc || animatedTextureVisible || projectileManager.projectiles.size || gfxManager.npcs.size || gfxManager.players.size || now <= local.ends ||
-            [...players.values(), ...npcs.values()].some(actor => now <= actor.ends || now < actor.turnEnds)) {
+        if (interpolatingNpc || animatedTextureVisible || projectileManager.projectiles.size || gfxManager.npcs.size || gfxManager.players.size ||
+            [local, ...players.values()].some(player => isPlayerMoving(player) || isForcedMovementActive(player, now) ||
+                player.path.rotation !== player.path.targetRot) ||
+            [...npcs.values()].some(actor => now <= actor.ends || now < actor.turnEnds)) {
             return now;
         }
         return Math.min(nextSceneryFrame, now + 20);
@@ -1277,7 +1279,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             return next.level === level;
         },
         update(next, now = performance.now()) {
-            const updated = movePlayer(local, next, now);
+            const updated = receiveUpdate(local, next, now, renderer.playerRenderState);
             const changed = updated !== local;
             local = updated;
             playerRenderer.update(local, players);
@@ -1301,7 +1303,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             const next = new Map(visible.map(player => {
                 const previous = players.get(player.id);
                 const same = previous?.name === player.name ? previous : undefined;
-                return [player.id, movePlayer(same, player, now)];
+                return [player.id, receiveUpdate(same, player, now, renderer.playerRenderState)];
             }));
             const changed = next.size !== players.size ||
                 [...next].some(([id, actor]) => players.get(id) !== actor);
@@ -1309,6 +1311,9 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             playerRenderer.update(local, players);
             if (changed) scheduleDraw();
         },
+        get playerActors() { return [local, ...players.values()]; },
+        get playerInteractionTargets() { return npcs; },
+        playerAnimController: playerRenderer.animationController,
         seqTypeLoader: playerRenderer.seqTypeLoader,
         advanceNpcs,
         resolveProjectileEndpoint,

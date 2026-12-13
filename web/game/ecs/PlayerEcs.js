@@ -1,3 +1,5 @@
+import {glideOffset} from "./RenderGlide.js";
+
 // Forced-movement offsets are relative to the synced tile and timed in 20 ms cycles.
 const CLIENT_CYCLE_MS = 20;
 
@@ -9,7 +11,7 @@ export function startForcedMovement(previousPosition, snapshot, now) {
     if (now > end) return undefined;
     const from = { x: snapshot.x + move.startDeltaX, z: snapshot.z + move.startDeltaZ };
     return {
-        id: move.id, start, end, from,
+        id: move.id, start, end, from, direction: move.direction & 2047,
         approachFrom: previousPosition ?? from, decodedAt: now,
         target: { x: snapshot.x + move.endDeltaX, z: snapshot.z + move.endDeltaZ },
         heading: -(move.direction & 2047) * Math.PI / 1024,
@@ -29,4 +31,162 @@ export function forcedMovementPosition(move, now) {
     if (now >= end) return to;
     const t = Math.max(0, (now - start) / (end - start));
     return { x: from.x + (to.x - from.x) * t, z: from.z + (to.z - from.z) * t };
+}
+
+export function movementOrientation(x, z, targetX, targetZ, fallback) {
+    if (x < targetX) return z < targetZ ? 1280 : z > targetZ ? 1792 : 1536;
+    if (x > targetX) return z < targetZ ? 768 : z > targetZ ? 256 : 512;
+    return z < targetZ ? 1024 : z > targetZ ? 0 : fallback;
+}
+
+const MAX_INTERP_QUEUE = 32;
+export const DEFAULT_PLAYER_ANIM = [808, 823, 819, 820, 821, 822, 824];
+
+export function createPlayerPath(tile, rotation, now) {
+    const x = Math.round(tile.x * 128) + 64;
+    const z = Math.round(tile.z * 128) + 64;
+    return {
+        x, z, fromX: x, fromZ: z, rotation, targetRot: rotation, lastCycleAt: now,
+        target: {x, z}, active: false, queue: [], movementDelayCounter: 0, rotationCounter: 0,
+        movementSequence: undefined, stepSpeed: 0, completedSteps: 0,
+    };
+}
+
+export function clearServerQueue(path) {
+    path.queue.length = 0;
+    path.target = {x: path.x, z: path.z};
+    path.active = false;
+}
+
+export function trimQueuedStepsAfter(path, {x, z}) {
+    if (path.target.x === x && path.target.z === z) {
+        path.queue.length = 0;
+        return true;
+    }
+    const index = path.queue.findIndex(step => step.x === x && step.z === z);
+    if (index === -1) return false;
+    path.queue.length = index + 1;
+    return true;
+}
+
+export function setServerPos(path, target, traversal) {
+    if (path.queue.length >= MAX_INTERP_QUEUE) return false;
+    path.queue.push({...target, traversal});
+    return true;
+}
+
+export function getPlayerPosition(player, now) {
+    if (player.forcedMove) return forcedMovementPosition(player.forcedMove, now);
+    const {x, z, fromX, fromZ, lastCycleAt} = player.path;
+    const fraction = player.renderState?.fraction ?? (now - lastCycleAt) / CLIENT_CYCLE_MS;
+    return {x: (x + glideOffset(fromX, x, fraction) - 64) / 128,
+        z: (z + glideOffset(fromZ, z, fraction) - 64) / 128};
+}
+
+export function isPlayerMoving(player) {
+    return player.path.active || player.path.queue.length > 0;
+}
+
+function selectMovementSequence(player, orientation, speed) {
+    const anim = player.anim ?? DEFAULT_PLAYER_ANIM;
+    let yaw = (orientation - player.path.rotation) & 2047;
+    if (yaw > 1024) yaw -= 2048;
+    const slot = Math.abs(yaw) <= 256 ? 2 : yaw > 0 && yaw < 768 ? 5 : yaw >= -768 && yaw < 0 ? 4 : 3;
+    const walk = anim[slot] >= 0 ? anim[slot] : anim[2];
+    if (speed >= 8) {
+        // TSPS selects the run variant by matching the walk sequence ID.
+        const run = walk === anim[2] ? anim[6] :
+            walk === anim[3] ? player.runBack : walk === anim[4] ? player.runLeft : player.runRight;
+        if (run >= 0) return run;
+    } else if (speed <= 2) {
+        const crawl = walk === anim[2] ? player.crawl :
+            walk === anim[3] ? player.crawlBack : walk === anim[4] ? player.crawlLeft : player.crawlRight;
+        if (crawl >= 0) return crawl;
+    }
+    return walk >= 0 ? walk : anim[0];
+}
+
+function advancePath(player, blocked) {
+    const path = player.path;
+    if (!path.active && path.queue.length) {
+        path.target = path.queue.shift();
+        path.active = true;
+    }
+    if (!path.active) {
+        path.movementDelayCounter = 0;
+        return;
+    }
+    if (blocked) {
+        path.movementDelayCounter = Math.min(255, path.movementDelayCounter + 1);
+        return;
+    }
+    const {x, z, traversal} = path.target;
+    const dx = x - path.x, dz = z - path.z;
+    if (Math.abs(dx) > 256 || Math.abs(dz) > 256) {
+        path.x = path.fromX = x;
+        path.z = path.fromZ = z;
+        path.active = false;
+        return;
+    }
+    const orientation = movementOrientation(path.x, path.z, x, z, path.targetRot);
+    const interacting = player.faceNpc >= 0;
+    if (!interacting) path.targetRot = orientation;
+    const length = 1 + path.queue.length;
+    let speed = !interacting && path.rotation !== orientation && (player.turnSpeed ?? 32) !== 0 ? 2 : 4;
+    if (length > 2) speed = 6;
+    if (length > 3) speed = 8;
+    if (length > 1 && path.movementDelayCounter > 0) {
+        speed = 8;
+        path.movementDelayCounter--;
+    }
+    if (traversal === 2) speed <<= 1;
+    if (traversal === 0) speed >>= 1;
+    path.stepSpeed = speed;
+    path.movementSequence = selectMovementSequence(player, orientation, speed);
+    path.x += Math.sign(dx) * Math.min(speed, Math.abs(dx));
+    path.z += Math.sign(dz) * Math.min(speed, Math.abs(dz));
+    path.active = path.x !== x || path.z !== z;
+    if (!path.active) path.completedSteps++;
+}
+
+export function updateClient(player, now, blocked) {
+    const path = player.path;
+    const anim = player.anim ?? DEFAULT_PLAYER_ANIM;
+    path.fromX = path.x;
+    path.fromZ = path.z;
+    path.lastCycleAt = now;
+    path.stepSpeed = 0;
+    path.movementSequence = anim[0];
+
+    if (player.forcedMove) {
+        const position = forcedMovementPosition(player.forcedMove, now);
+        path.x = Math.round(position.x * 128) + 64;
+        path.z = Math.round(position.z * 128) + 64;
+        path.rotation = path.targetRot = player.forcedMove.direction;
+        if (isForcedMovementActive(player, now)) return;
+        player.forcedMove = undefined;
+        clearServerQueue(path);
+    }
+
+    advancePath(player, blocked);
+    if (path.interactionOrientation !== undefined) path.targetRot = path.interactionOrientation;
+    if (player.pendingFaceDir !== undefined && (!isPlayerMoving(player) || path.movementDelayCounter > 0)) {
+        path.targetRot = player.pendingFaceDir;
+        player.pendingFaceDir = undefined;
+    }
+    const delta = (path.targetRot - path.rotation) & 2047;
+    if (!delta) {
+        path.rotationCounter = 0;
+        return;
+    }
+    path.rotationCounter++;
+    const left = delta > 1024;
+    const turnSpeed = player.turnSpeed ?? 32;
+    const remaining = left ? 2048 - delta : delta;
+    const turn = Math.min(remaining, turnSpeed);
+    path.rotation = (path.rotation + (left ? -turn : turn)) & 2047;
+    if (turnSpeed > 0 && path.movementSequence === anim[0] &&
+        (path.rotationCounter > 25 || remaining >= turnSpeed)) {
+        path.movementSequence = anim[1] >= 0 ? anim[1] : anim[2];
+    }
 }

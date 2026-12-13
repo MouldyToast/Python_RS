@@ -42,6 +42,51 @@ destination after its map group loaded.
 - [ ] Port the WebGPU world backend across the shared map worker and frame submission paths. Register it in `GameRenderers`, prefer it after a successful adapter probe, and verify the WebGL fallback.
 - [ ] Port WebGPU NPC label posing and worker fallback through the corresponding actor modules. Measure matched Lumbridge frames with cache 2796.
 
+## Player movement
+
+Revision 243 browser snapshots enter `PlayerMovementSync.receiveUpdate` for
+both the local player and observers. That module reconciles the confirmed
+endpoint and any confirmed turn waypoint with the active path.
+`OsrsClient.runClientTicks` updates interaction orientation, advances
+`PlayerEcs`, then steps `PlayerAnimController` each 20 ms client cycle.
+`GameRenderer` sets the render fraction for the frame, and the model, camera
+and overheads read the interpolated fine coordinates through the same actor
+accessor. The player renderer consumes the cycle-selected pose.
+[TSPS sync](https://github.com/RSPSApp/tsps/blob/88c79235cd948192dfbebf65e34b370077ffb717/client/game/sync/PlayerSyncManager.ts#L425) ·
+[TSPS movement](https://github.com/RSPSApp/tsps/blob/88c79235cd948192dfbebf65e34b370077ffb717/client/game/movement/PlayerMovementSync.ts#L398) ·
+[TSPS cycle](https://github.com/RSPSApp/tsps/blob/88c79235cd948192dfbebf65e34b370077ffb717/client/game/OsrsClient.ts#L7111) ·
+[TSPS rendering](https://github.com/RSPSApp/tsps/blob/88c79235cd948192dfbebf65e34b370077ffb717/client/game/GameRenderer.ts#L892)
+
+The paired replay against TSPS `88c79235` matched fine coordinates, yaw,
+sequence, frame and frame cycle for isolated two-tile runs, repeated 12- and
+20-tile runs with updates every 600 ms, and the Lumbridge corner with and
+without an update mid-turn. Straight runs reached their first two-tile
+endpoint in 32 cycles. Cache 2796 revision hashes matched, and loc 10778 at
+(3223,3217,0) supplied flag `0x20100` for the corner replay. The corner
+reached (3224,3218,0) on cycle 16, selected sequence 822 at speed 4 on
+cycle 17, and reached (3224,3217,0) on cycle 40. The native compact movement
+test verifies the revision-243 wire bytes. In a live server test with two
+Chromium sessions on cache 2796, the server followed the specified corner
+waypoints after both clients faced east. The moving client and observer
+both reached the turn and destination on the same cycles as the replay.
+The browser still supplies
+`runCorner` when the server confirms a turn.
+
+- [ ] Build browser collision through the TSPS scene construction and map
+  publication path. Trace collision through effective planes, bridges,
+  instance chunks and moving decks into `getCollisionFlagAt`. Carry the
+  effective traversal after movement override blocks through the browser
+  snapshot boundary. Port `OsrsRouteFinder32.findRouteSize1` and
+  `PlayerMovementSync.buildRunTargetPath`, including final-destination
+  fallback. Verify local and observed corner routes, diagonal walks,
+  one-step forced walks and both door states before retiring `runCorner`.
+  [TSPS collision lookup](https://github.com/RSPSApp/tsps/blob/88c79235cd948192dfbebf65e34b370077ffb717/client/render/render/collision.ts) ·
+  [TSPS route finder](https://github.com/RSPSApp/tsps/blob/88c79235cd948192dfbebf65e34b370077ffb717/client/game/movement/OsrsRouteFinder32.ts)
+- [ ] Compare player exact movement and action timing using paired TSPS cycle
+  traces, including delayed actions on a queued path and exact movement gated
+  by the current action frame. Verify run and crawl variants where the browser
+  snapshot has the relevant animation slots.
+
 ## NPC updates and combat overlays
 
 NPC clicks follow the frame interaction pass through `SceneRaycaster.collectNpcHitsForMap`,

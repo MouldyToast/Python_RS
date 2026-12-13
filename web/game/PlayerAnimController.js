@@ -1,9 +1,9 @@
 import { actorHeading } from "../scene_actor.js";
+import { DEFAULT_PLAYER_ANIM, isPlayerMoving } from "./ecs/PlayerEcs.js";
 
 // Movement sequence stepping follows TSPS PlayerAnimController. Frame, cycle
 // and loop counter survive appearance and sequence changes.
 const CLIENT_CYCLE_MS = 20;
-const DEFAULT_ANIM = [808, 823, 819, 820, 821, 822, 824];
 
 function stepMovementCachedSequence(state, sequence, ticks) {
     const { skeletalDuration, frameStep, maxLoops } = sequence;
@@ -27,9 +27,6 @@ function movementSequence(actor, now, anim) {
         }
         return anim[0];
     }
-    if (actor.runPath && actor.gait === "run" && !(actor.faceNpc >= 0) && anim[6] >= 0) {
-        return anim[6];
-    }
     const delta = actorHeading(actor, now) - actor.moveHeading;
     let yaw = Math.round(delta * 1024 / Math.PI) & 2047;
     if (yaw > 1024) yaw -= 2048;
@@ -42,9 +39,9 @@ function movementSequence(actor, now, anim) {
 export function createPlayerAnimController(seqTypeLoader) {
     const states = new Map();
 
-    function sampleMovement(actor, now) {
-        const anim = actor.anim ?? DEFAULT_ANIM;
-        const seqId = movementSequence(actor, now, anim);
+    function sampleMovement(actor, now, clientTick = false) {
+        const anim = actor.anim ?? DEFAULT_PLAYER_ANIM;
+        const seqId = clientTick ? actor.path.movementSequence : movementSequence(actor, now, anim);
         const sequence = seqId >= 0 ? seqTypeLoader?.load(seqId) : undefined;
         const previous = states.get(actor.id);
         const clock = Math.floor(now / CLIENT_CYCLE_MS);
@@ -52,7 +49,7 @@ export function createPlayerAnimController(seqTypeLoader) {
             { name: actor.name, frame: 0, cycle: 0, loops: 0, clock };
         states.set(actor.id, state);
         // Animation stepping resumes from the visible frame after a suspended tab.
-        const ticks = Math.min(50, clock - state.clock);
+        const ticks = clientTick ? 1 : Math.min(50, clock - state.clock);
         state.clock = clock;
         if (!sequence || (!(sequence.skeletalDuration > 0) && !sequence.frameIds?.length)) {
             state.frame = state.cycle = state.loops = 0;
@@ -60,7 +57,7 @@ export function createPlayerAnimController(seqTypeLoader) {
         }
         if (sequence.skeletalDuration > 0) {
             stepMovementCachedSequence(state, sequence, ticks);
-            return { seqId, skeletalId: sequence.skeletalId, frame: state.frame % sequence.skeletalDuration };
+            return { seqId, skeletalId: sequence.skeletalId, frame: state.frame % sequence.skeletalDuration, frameCycle: state.cycle };
         }
 
         for (let tick = 0; tick < ticks || state.frame >= sequence.frameIds.length; tick++) {
@@ -77,7 +74,7 @@ export function createPlayerAnimController(seqTypeLoader) {
                 state.frame = state.cycle = state.loops = 0;
             }
         }
-        return { seqId, frame: state.frame, frameId: sequence.frameIds[state.frame] };
+        return { seqId, frame: state.frame, frameCycle: state.cycle, frameId: sequence.frameIds[state.frame] };
     }
 
     const actions = new Map();
@@ -103,6 +100,9 @@ export function createPlayerAnimController(seqTypeLoader) {
                 // Preserve the event clock while its sequence definition streams.
                 if (state.pending !== event.stamp) {
                     state.pending = event.stamp;
+                    state.movementSteps = actor.path ? actor.path.queue.length + Number(actor.path.active) : 0;
+                    state.path = actor.path;
+                    state.completedSteps = actor.path?.completedSteps ?? 0;
                     state.start = Math.floor((event.receivedAt ?? now) / CLIENT_CYCLE_MS) +
                         event.delay - Math.floor(event.age);
                 }
@@ -146,10 +146,27 @@ export function createPlayerAnimController(seqTypeLoader) {
 
     return {
         sampleAction,
-        sample(actor, now, action = sampleAction(actor, now)) {
-            const movement = sampleMovement(actor, now);
+        tick(actors, now) {
+            for (const actor of actors) {
+                actor.path.movementPose = sampleMovement(actor, now, true);
+                actor.path.actionPose = sampleAction(actor, now);
+            }
+        },
+        isActionSequenceBlockingMovement(actor, now) {
+            if (!isPlayerMoving(actor)) return false;
+            const action = sampleAction(actor, now - CLIENT_CYCLE_MS);
+            if (!action) return false;
+            const state = actions.get(actor.id);
+            const pathAtAction = actor.path === state.path &&
+                state.movementSteps > actor.path.completedSteps - state.completedSteps;
+            return (pathAtAction ? action.sequence.precedenceAnimating : action.sequence.priority) === 0;
+        },
+        sample(actor, now, action) {
+            if (action === undefined) action = actor.path ? actor.path.actionPose : sampleAction(actor, now);
+            const movement = actor.path ? actor.path.movementPose : sampleMovement(actor, now);
             if (!action) return movement;
-            const moving = now < actor.ends && (actor.gait === "walk" || actor.gait === "run");
+            const moving = actor.path ? actor.path.stepSpeed > 0 :
+                now < actor.ends && (actor.gait === "walk" || actor.gait === "run");
             return moving && movement && (action.skeletalId === undefined ? action.masks?.length :
                 movement.skeletalId === undefined || action.skeletalMasks !== undefined)
                 ? { ...action, overlay: movement } : action;

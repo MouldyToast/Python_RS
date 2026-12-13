@@ -326,36 +326,44 @@ test("a masked NPC action waits for the requested movement partner", async () =>
 });
 
 test("player tracks an NPC, releases the lock, and consumes a door angle once on arrival", async () => {
-    const { movePlayer, actorHeading, updateInteractionRotation } = await import("../web/scene_actor.js");
+    const {receiveUpdate, updateInteractionRotations} = await import("../web/game/movement/PlayerMovementSync.js");
+    const {updateClient} = await import("../web/game/ecs/PlayerEcs.js");
+    const {actorHeading} = await import("../web/scene_actor.js");
     const tile = { x: 10, z: 10, level: 0 };
-    let player = movePlayer(undefined, { ...tile, orientation: 512, faceNpc: 7 }, 0, false);
+    let player = receiveUpdate(undefined, { ...tile, orientation: 512, faceNpc: 7 }, 0);
     assert.equal(actorHeading(player, 0), -Math.PI / 2);
     const target = { ...tile, x: 12, size: 2 };
     const npcs = new Map([[7, target]]);
-    updateInteractionRotation(player, npcs, 0, false);
-    const initialTarget = player.heading;
+    function advance(start, end) {
+        for (let now = start; now <= end; now += 20) {
+            updateInteractionRotations(player, npcs, now);
+            updateClient(player, now);
+        }
+    }
+    advance(20, 20);
+    const initialTarget = player.path.targetRot;
     target.z += 2;
-    updateInteractionRotation(player, npcs, 100, false);
-    assert.notEqual(initialTarget, player.heading);
-    assert.notEqual(actorHeading(player, 100), player.heading);
-    player = movePlayer(player, { ...tile, z: 11, faceDir: 1536, faceDirStamp: 1 }, 200, false);
-    updateInteractionRotation(player, npcs, 220, false);
+    advance(40, 100);
+    assert.notEqual(initialTarget, player.path.targetRot);
+    assert.notEqual(player.path.rotation, player.path.targetRot);
+    player = receiveUpdate(player, { ...tile, z: 11, faceDir: 1536, faceDirStamp: 1 }, 200);
+    advance(220, 220);
     assert.equal(player.pendingFaceDir, 1536);
-    updateInteractionRotation(player, npcs, 1000, false);
-    assert.equal(player.heading, -3 * Math.PI / 2);
+    advance(240, 1500);
+    assert.equal(player.path.rotation, 1536);
     assert.equal(player.pendingFaceDir, undefined);
     assert.equal(player.faceNpc, undefined);
-    player = movePlayer(player, { ...tile, z: 12, faceDir: 1536, faceDirStamp: 1 }, 1500, false);
-    updateInteractionRotation(player, npcs, 2400, false);
-    assert.equal(player.heading, Math.PI);
+    player = receiveUpdate(player, { ...tile, z: 12, faceDir: 1536, faceDirStamp: 1 }, 1500);
+    advance(1520, 2600);
+    assert.equal(player.path.rotation, 1024);
 });
 
 
 test("stationary player snapshots update and clear the prayer head icon", async () => {
-    const {movePlayer} = await import("../web/scene_actor.js");
+    const {receiveUpdate} = await import("../web/game/movement/PlayerMovementSync.js");
     const tile = {x: 10, z: 10, level: 0};
-    const initial = movePlayer(undefined, tile, 0);
-    const praying = movePlayer(initial, {...tile, headIconPrayer: 0}, 20);
+    const initial = receiveUpdate(undefined, tile, 0);
+    const praying = receiveUpdate(initial, {...tile, headIconPrayer: 0}, 20);
     assert.equal(praying.headIconPrayer, 0);
-    assert.equal(movePlayer(praying, tile, 40).headIconPrayer, undefined);
+    assert.equal(receiveUpdate(praying, tile, 40).headIconPrayer, undefined);
 });

@@ -44,7 +44,7 @@ async def observe(route):
             }));
         """ + marker)
     elif route.request.url.endswith("/PlayerRenderer.js"):
-        marker = "const group = drawGroup(base, sample);"
+        marker = "const group = drawGroup(base, unanimated ? undefined : sample);"
         source = instrument(source, marker, """
             const p = window.probe;
             let stage;
@@ -53,7 +53,9 @@ async def observe(route):
                 p.firstSeq ??= sample.seqId;
                 p.lastSequence = sample.seqId;
                 const moving = p.phase === "walk" || p.phase === "run";
-                if (p.sequences.includes(sample.seqId) && (!moving || (player.gait === p.phase && now < player.ends))) {
+                const traversal = p.phase === "run" ? 2 : 1;
+                if (p.sequences.includes(sample.seqId) && (!moving ||
+                    (player.path.stepSpeed > 0 && player.path.target.traversal === traversal))) {
                     const skeletal = sample.skeletalId !== undefined;
                     const groupId = (skeletal ? sample.skeletalId : sample.frameId) >>> 16;
                     stage = p.stages[sample.seqId] ??= {selected: performance.now(), seq: sample.seqId,
@@ -150,7 +152,7 @@ async def profile(args):
                 browser = await playwright.chromium.launch(executable_path=args.chromium, args=[
                     "--enable-unsafe-swiftshader", "--use-angle=swiftshader", "--disable-dev-shm-usage"])
                 page = await browser.new_page(viewport={"width": 640, "height": 480}, reduced_motion=args.motion)
-                for module in ("app", "scene", "PlayerRenderer"):
+                for module in ("game/OsrsClientApp", "scene", "PlayerRenderer"):
                     await page.route(f"**/{module}.js", observe)
                 url = f"http://127.0.0.1:{args.port}"
                 async with asyncio.timeout(120):

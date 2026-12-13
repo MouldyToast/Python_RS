@@ -1,60 +1,134 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createPlayerAnimController } from "../web/game/PlayerAnimController.js";
-import { actorPosition, movePlayer, updateInteractionRotation } from "../web/scene_actor.js";
+import {createPlayerAnimController} from "../web/game/PlayerAnimController.js";
+import {isPlayerMoving, updateClient} from "../web/game/ecs/PlayerEcs.js";
+import {receiveUpdate, updateInteractionRotations} from "../web/game/movement/PlayerMovementSync.js";
+import {actorPosition} from "../web/scene_actor.js";
 
-const start = { id: 1, x: 3223, z: 3218, level: 0, orientation: 1536 };
-const middle = { x: 3224, z: 3218 };
-const end = { ...start, x: 3224, z: 3217, runCorner: [3223, 3218, 3224, 3218] };
-const point = ({ x, z }) => ({ x, z });
+const start = {id: 1, x: 3223, z: 3218, level: 0, orientation: 1536};
+const middle = {x: 3224, z: 3218};
+const end = {...start, x: 3224, z: 3217, runCorner: [3223, 3218, 3224, 3218]};
+const sequence = {frameIds: [1, 2], frameLengths: [10, 10], frameStep: 2, maxLoops: null};
 
-test("a compact corner run keeps both legs and uses the movement animation for the full tick", () => {
-    const initial = movePlayer(undefined, start, 0);
-    const mover = movePlayer(initial, end, 0);
-    const sequence = { frameIds: [1, 2], frameLengths: [10, 10], frameStep: 2, maxLoops: null };
-    const animation = createPlayerAnimController({ load: () => sequence });
-
-    assert.equal(mover.ends, 720);
-    assert.deepEqual(actorPosition(mover, 360), middle);
+function fixture() {
+    let cycle = 0;
+    let player = receiveUpdate(undefined, start, 0);
+    const animation = createPlayerAnimController({load: () => sequence});
     const npcs = new Map();
-    for (let now = 0; now <= 700; now += 20) {
-        updateInteractionRotation(mover, npcs, now);
-        const { x, z } = actorPosition(mover, now);
-        assert.ok(z === start.z || x === end.x);
-        assert.equal(mover.moveHeading, now < 360 ? Math.PI / 2 : 0);
-        assert.equal(animation.sample(mover, now).seqId, 824);
+    return {
+        receive(snapshot) { player = receiveUpdate(player, snapshot, cycle * 20); },
+        step(draws = 0) {
+            const now = ++cycle * 20;
+            updateInteractionRotations(player, npcs, now);
+            updateClient(player, now, animation.isActionSequenceBlockingMovement(player, now));
+            animation.tick([player], now);
+            for (let i = 0; i < draws; i++) {
+                actorPosition(player, now + i * 20 / draws);
+                animation.sample(player, now + i * 20 / draws);
+            }
+            const {x, z, rotation, stepSpeed} = player.path;
+            const {seqId, frame, frameCycle} = animation.sample(player, now);
+            return {at: {x: (x - 64) / 128, z: (z - 64) / 128}, rotation, stepSpeed, seqId, frame, frameCycle};
+        },
+        get player() { return player; },
+    };
+}
+
+// TSPS 88c79235, cache 2796: loc 10778 at (3223,3217,0) blocks the diagonal.
+test("confirmed corner selects turn speed and directional poses on TSPS client cycles", () => {
+    const replay = draws => {
+        const game = fixture();
+        game.receive(end);
+        return Array.from({length: 41}, () => game.step(draws));
+    };
+    const rows = replay(0);
+    assert.deepEqual(replay(5), rows);
+    assert.deepEqual(rows[15].at, middle);
+    assert.deepEqual(rows[16], {at: {x: 3224, z: 3217.96875}, rotation: 1568,
+        stepSpeed: 4, seqId: 822, frame: 1, frameCycle: 7});
+    assert.equal(rows[29].seqId, 819);
+    assert.equal(rows[37].seqId, 824);
+    assert.deepEqual(rows[39].at, {x: 3224, z: 3217});
+    assert.equal(rows[40].seqId, 808);
+    for (const {at} of rows) assert.ok(at.z === start.z || at.x === end.x);
+});
+
+test("an update mid-turn preserves the active leg and appends the new endpoint", () => {
+    const game = fixture();
+    game.receive(end);
+    for (let i = 0; i < 30; i++) game.step();
+    const {path} = game.player;
+    assert.deepEqual({x: path.x, z: path.z}, {x: 3224 * 128 + 64, z: 3217 * 128 + 136});
+    game.receive({...end, x: 3226, runCorner: undefined});
+    assert.equal(game.player.path, path);
+    for (let i = 30; i < 40; i++) assert.equal(game.step().at.x, 3224);
+    assert.deepEqual(game.step().at, {x: 3224.03125, z: 3217});
+    for (let i = 41; i < 80; i++) game.step();
+    assert.deepEqual(game.step().at, {x: 3226, z: 3217});
+});
+
+test("isolated and repeated two-tile runs arrive on the TSPS reference cycles", () => {
+    for (const updates of [1, 6, 10]) {
+        const game = fixture();
+        const arrivals = [];
+        for (let cycle = 0; cycle < updates * 32; cycle++) {
+            if (cycle % 30 === 0 && cycle / 30 < updates) {
+                game.receive({...start, x: start.x + 2 + cycle / 15});
+            }
+            const {at} = game.step();
+            if (at.x > start.x && (at.x - start.x) % 2 === 0) arrivals.push(cycle + 1);
+        }
+        assert.deepEqual(arrivals, Array.from({length: updates}, (_, i) => (i + 1) * 32));
     }
-    assert.deepEqual(point(actorPosition(mover, 720)), point(end));
-    assert.equal(animation.sample(mover, 720).seqId, 808);
 });
 
-test("an early snapshot retains the unfinished route without a position jump", () => {
-    const mover = movePlayer(movePlayer(undefined, start, 0), end, 0);
-    const current = actorPosition(mover, 300);
-    const next = movePlayer(mover, { ...end, x: 3226, runCorner: undefined }, 300);
-    assert.deepEqual(actorPosition(next, 300), current);
-    assert.deepEqual(next.runPath.legs.map(leg => leg.to), [middle, point(end), { x: 3226, z: 3217 }]);
-    assert.equal(next.gait, "run");
-    const further = movePlayer(next, { ...end, x: 3228, runCorner: undefined }, 900);
-    assert.equal(further.runPath, undefined);
+test("a genuine diagonal walk advances both axes and a teleport or plane change clears the queue", () => {
+    const game = fixture();
+    game.receive({...end, runCorner: undefined});
+    assert.deepEqual(game.step().at, {x: start.x + 2 / 128, z: start.z - 2 / 128});
+    game.receive({...end, gait: "teleport"});
+    assert.equal(isPlayerMoving(game.player), false);
+    assert.deepEqual(game.step().at, {x: end.x, z: end.z});
+    game.receive({...end, x: end.x + 1, level: 1});
+    assert.equal(isPlayerMoving(game.player), false);
+    assert.deepEqual(game.step().at, {x: end.x + 1, z: end.z});
 });
 
-test("straight runs and ordinary diagonal walks keep the legacy interpolation", () => {
-    const initial = movePlayer(undefined, start, 0);
-    const straight = movePlayer(initial, { ...start, x: start.x + 2 }, 0);
-    assert.equal(straight.runPath, undefined);
-    assert.equal(straight.ends, 720);
-    assert.equal(straight.gait, "run");
-    assert.deepEqual(actorPosition(straight, 360), middle);
-    const diagonal = movePlayer(initial, { ...end, runCorner: undefined }, 0);
-    assert.equal(diagonal.runPath, undefined);
-    assert.equal(diagonal.gait, "walk");
-    assert.deepEqual(actorPosition(diagonal, 360), { x: 3223.5, z: 3217.5 });
+test("a blocking action holds the queue and a backed-up run catches up after cancellation", () => {
+    const game = fixture();
+    Object.assign(sequence, {priority: 0, precedenceAnimating: 0});
+    try {
+        game.receive({...start, action: {seqId: 100, stamp: 1, receivedAt: 0, age: 0, delay: 0}});
+        game.step();
+        game.receive({...start, x: start.x + 2});
+        const blocked = game.step();
+        assert.equal(blocked.at.x, start.x);
+        assert.equal(game.player.path.movementDelayCounter, 1);
+        game.receive({...start, x: start.x + 4, action: {seqId: -1, stamp: 2}});
+        const resumed = game.step();
+        assert.equal(resumed.stepSpeed, 16);
+        assert.equal(resumed.at.x, start.x + 16 / 128);
+        assert.equal(game.player.path.movementDelayCounter, 0);
+    } finally {
+        delete sequence.priority;
+        delete sequence.precedenceAnimating;
+    }
 });
 
-test("a teleport clears buffered legs", () => {
-    const mover = movePlayer(movePlayer(undefined, start, 0), end, 0);
-    const snapped = movePlayer(mover, { ...end, runCorner: undefined, gait: "teleport" }, 300);
-    assert.equal(snapped.runPath, undefined);
-    assert.deepEqual(point(actorPosition(snapped, 300)), point(end));
+test("a same-plane forced teleport approaches from the old position and clears walking", () => {
+    const game = fixture();
+    game.receive({...start, x: start.x + 2});
+    game.step();
+    const previous = game.player;
+    game.receive({...end, gait: "teleport", forcedMovement: {id: 1, receivedAt: 20,
+        startDeltaX: 0, startDeltaZ: 1, endDeltaX: 0, endDeltaZ: 0, direction: 0,
+        startCycle: 3, endCycle: 6}});
+    assert.equal(isPlayerMoving(game.player), false);
+    assert.deepEqual(actorPosition(game.player, 20), actorPosition(previous, 20));
+    game.step();
+    game.step();
+    assert.deepEqual(game.step().at, middle);
+    game.step();
+    game.step();
+    assert.deepEqual(game.step().at, {x: end.x, z: end.z});
 });

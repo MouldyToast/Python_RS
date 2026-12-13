@@ -1,67 +1,77 @@
-// TSPS keeps route turns when presenting a compact run endpoint. The browser
-// bridge already has the validated middle tile, so it can supply that waypoint.
-export function runCornerWaypoint(previous, next) {
-    const corner = next.runCorner;
-    if (corner && previous && corner[0] === previous.x && corner[1] === previous.z) {
-        return { x: corner[2], z: corner[3] };
+import {
+    clearServerQueue, createPlayerPath, getPlayerPosition, isForcedMovementActive, movementOrientation,
+    setServerPos, startForcedMovement, trimQueuedStepsAfter,
+} from "../ecs/PlayerEcs.js";
+import {actorPosition} from "../../scene_actor.js";
+
+const sameTile = (a, b) => a.x === b.x && a.z === b.z;
+const fine = tile => ({x: tile.x * 128 + 64, z: tile.z * 128 + 64});
+
+// The bridge provides the confirmed turn until the scene owns collision lookup.
+export function receiveUpdate(previous, snapshot, now, renderState) {
+    const distance = previous ? Math.max(Math.abs(snapshot.x - previous.x), Math.abs(snapshot.z - previous.z)) : 0;
+    const reset = !previous || previous.level !== snapshot.level || snapshot.gait === "teleport" || distance > 2;
+    const samePlane = previous && previous.level === snapshot.level;
+    const rotation = samePlane ? previous.path.rotation : snapshot.orientation ?? 0;
+    const path = reset ? createPlayerPath(snapshot, rotation, now) : previous.path;
+    const actor = {...snapshot, path, renderState, started: previous?.started};
+    if (samePlane && snapshot.faceDirStamp !== previous.faceDirStamp) {
+        actor.pendingFaceDir = snapshot.faceDir;
+    } else if (!reset) {
+        actor.pendingFaceDir = previous.pendingFaceDir;
     }
-}
 
-export function buildRunPath(previous, movement, waypoint, now) {
-    const previousPath = now < previous.ends ? previous.runPath : undefined;
-    if (!waypoint && !previousPath) return;
-
-    const points = [];
-    if (previousPath) {
-        const travelled = pathDistance(previous, now);
-        for (const leg of previousPath.legs) {
-            if (leg.end > travelled) points.push(leg.to);
+    const move = snapshot.forcedMovement;
+    if (move) {
+        actor.forcedMove = previous?.forcedMove?.id === move.id ? previous.forcedMove :
+            startForcedMovement(samePlane ? getPlayerPosition(previous, now) : undefined, snapshot, now);
+        if (actor.forcedMove) {
+            if (actor.forcedMove !== previous?.forcedMove) clearServerQueue(path);
+            return actor;
         }
-    } else if (now < previous.ends) {
-        points.push({ x: previous.x, z: previous.z });
-    }
-    if (waypoint) points.push(waypoint);
-    points.push({ x: movement.x, z: movement.z });
-
-    // Once the last turn is behind the player, return to ordinary interpolation.
-    if (!waypoint && points.length === 2) {
-        const [origin, destination] = points;
-        const dx = origin.x - movement.from.x, dz = origin.z - movement.from.z;
-        const nextX = destination.x - origin.x, nextZ = destination.z - origin.z;
-        if (Math.abs(dx * nextZ - dz * nextX) < 1e-9 && dx * nextX + dz * nextZ >= 0) return;
     }
 
-    let from = movement.from;
-    let length = 0;
-    const legs = [];
-    for (const to of points) {
-        const distance = Math.max(Math.abs(to.x - from.x), Math.abs(to.z - from.z));
-        if (!distance) continue;
-        length += distance;
-        legs.push({ from, to, distance, end: length });
-        from = to;
+    if (reset) return actor;
+    if (previous.forcedMove) {
+        const position = getPlayerPosition(previous, now);
+        Object.assign(path, createPlayerPath(position, path.rotation, now));
     }
-    if (legs.length > 1 || waypoint) return { legs, length };
+    if (distance) {
+        const corner = snapshot.runCorner;
+        const hasCorner = corner?.[0] === previous.x && corner[1] === previous.z;
+        const traversal = snapshot.traversal ?? (hasCorner || distance === 2 ? 2 : 1);
+        const steps = hasCorner ? [{x: corner[2], z: corner[3]}, snapshot] : [snapshot];
+        actor.started = now;
+        applyPath(path, previous, steps, traversal, now);
+    }
+    return actor;
 }
 
-function pathDistance(actor, now) {
-    const progress = Math.max(0, (now - actor.started) / (actor.ends - actor.started));
-    return progress * actor.runPath.length;
+function applyPath(path, origin, steps, traversal, now) {
+    const from = fine(origin);
+    if (!trimQueuedStepsAfter(path, from)) {
+        const visualTile = {x: path.x >> 7, z: path.z >> 7};
+        if (sameTile(visualTile, origin)) clearServerQueue(path);
+        else Object.assign(path, createPlayerPath(origin, path.rotation, now));
+    }
+    for (const tile of steps) {
+        if (setServerPos(path, fine(tile), traversal)) continue;
+        const destination = steps.at(-1);
+        Object.assign(path, createPlayerPath(destination, path.rotation, now));
+        path.targetRot = movementOrientation(origin.x, origin.z, destination.x, destination.z, path.targetRot);
+        break;
+    }
 }
 
-export function runPathPosition(actor, now) {
-    const distance = pathDistance(actor, now);
-    const leg = actor.runPath.legs.find(part => distance < part.end);
-    if (!leg) return actor;
-    const progress = 1 - (leg.end - distance) / leg.distance;
-    return {
-        x: leg.from.x + (leg.to.x - leg.from.x) * progress,
-        z: leg.from.z + (leg.to.z - leg.from.z) * progress,
-    };
-}
-
-export function runPathHeading(actor, now) {
-    const distance = pathDistance(actor, now);
-    const leg = actor.runPath.legs.find(part => distance < part.end);
-    if (leg) return Math.atan2(leg.to.x - leg.from.x, leg.from.z - leg.to.z);
+export function updateInteractionRotations(player, npcs, now) {
+    const path = player.path;
+    path.interactionOrientation = undefined;
+    if (isForcedMovementActive(player, now)) return;
+    const target = npcs.get(player.faceNpc);
+    if (!target || target.level !== player.level) return;
+    const to = actorPosition(target, now);
+    const center = (target.size ?? 1) * 64;
+    const dx = path.x - Math.trunc(to.x * 128 + center);
+    const dz = path.z - Math.trunc(to.z * 128 + center);
+    if (dx || dz) path.interactionOrientation = Math.trunc(Math.atan2(dx, dz) * 1024 / Math.PI) & 2047;
 }
