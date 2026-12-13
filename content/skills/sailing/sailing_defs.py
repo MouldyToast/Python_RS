@@ -636,6 +636,10 @@ class DockDef:
     confirmed: bool = False             # True = capture-verified coords
 
     @property
+    def is_mooring_point(self) -> bool:
+        return 59867 <= self.gangplank_loc_id <= 59893
+
+    @property
     def return_coords(self) -> Tuple[int, int, int]:
         return (*self.ret, self.level)
 

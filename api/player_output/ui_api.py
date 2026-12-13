@@ -397,6 +397,7 @@ _PENDING_DIALOG_ATTRS = (
     "pending_mesbox_callback",
     "pending_item_statement",
     "pending_string_input",
+    "pending_name_input",
     # ui_api.py (count_dialog / confirm_overlay)
     "pending_count_input",
     # skill menus (interface 270 skillmulti + chatmenu)

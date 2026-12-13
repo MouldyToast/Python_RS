@@ -49,6 +49,7 @@ from net import player_codecs as player_packets
 from engine.game.player_queue import queue_action, delay
 from engine.game.movement import telejump
 from api.instances.instance_region import get_region_manager
+from api.sailing.boarding import boat_at_dock, guest_refusal
 from api.sailing.boat_scene import (
     next_we_index as _next_we_index,
     alloc_boat_instance as _alloc_boat_instance,
@@ -61,7 +62,7 @@ from api.sailing.boat_scene import (
 
 from content.skills.sailing.sailing_defs import (
     # Struct lookups
-    resolve_dock, resolve_boat_type, DOCK_BY_GANGPLANK_ID,
+    resolve_boat_type, DOCK_BY_GANGPLANK_ID,
     # Interfaces / components
     IF_FADE_OVERLAY, IF_HPBAR_HUD,
     COMP_FADE_MESSAGE, COMP_HPBAR_HP, COMP_HPBAR_CONTAINER,
@@ -151,7 +152,7 @@ _TYPE_KEY_TO_ID = {"raft": 0, "skiff": 1, "sloop": 2}
 
 
 def _set_aboard_varbits(session, world, boat_type, dock, pose=None,
-                        data_slot=1, boat_type_id=None):
+                        data_slot=1, boat_type_id=None, *, guest_count=None):
     """The full aboard varbit/varp set — capture tick 18 plus the boat
     ownership/spawn family from the login-aboard varp sync (set at
     BOTH entry paths; re-setting owned state is idempotent). No flush
@@ -179,7 +180,7 @@ def _set_aboard_varbits(session, world, boat_type, dock, pose=None,
     _set_varbit(session, VB_BOARDED_BOAT_NAME_2, name_2)
     _set_varbit(session, VB_BOARDED_BOAT_NAME_3, name_3)
     _set_varbit(session, VB_PLAYER_IS_ON_PLAYER_BOAT, 1)
-    _set_varbit(session, VB_SIDEPANEL_PLAYER_ROLE, 10)   # captain
+    _set_varbit(session, VB_SIDEPANEL_PLAYER_ROLE, 10 if guest_count is None else 0)
     _set_varbit(session, VB_SIDEPANEL_TABS, 0)           # tick 18: 2→0
     # Force sailing mode — VB 19173 persists in the character save
     # (full-map varp persistence), so a shipyard_mode=1 left by any
@@ -189,7 +190,7 @@ def _set_aboard_varbits(session, world, boat_type, dock, pose=None,
     _set_varbit(session, VB_SIDEPANEL_SHIPYARD_MODE, 0)
     _set_varp(session, VP_SIDEPANEL_BOAT_TYPE, stats["boat_type"])
     _set_varbit(session, VB_SIDEPANEL_MOVE_MODE, 4)       # stopped
-    _set_varbit(session, VB_SIDEPANEL_PLAYERS_TOTAL, 1)
+    _set_varbit(session, VB_SIDEPANEL_PLAYERS_TOTAL, guest_count or 1)
     # Facility varbits are indexes into THIS boat type's dbrow option
     # lists (script9026) — zero the whole family first so nothing from
     # a previously boarded type dangles (raft hotspot0=15 against the
@@ -213,6 +214,8 @@ def _set_aboard_varbits(session, world, boat_type, dock, pose=None,
     _set_varbit(session, VB_PRELOADED_ANIMS, 1)
     _set_varp(session, VP_MUSIC_CURRENT_TRACK, MUSIC_DBROW_SAILING)
     _set_varbit(session, VB_BUSY, 1)
+    if guest_count is not None:
+        return
     # Boat ownership/spawn family — slot-aware
     _set_varbit(session, VB_BOAT_SPAWNED, data_slot)
     _set_varbit(session, VB_BOAT_SPAWNED_FINEX, pose_fx & 127)
@@ -233,12 +236,176 @@ def _set_aboard_varbits(session, world, boat_type, dock, pose=None,
         _set_varp(session, VP_SIDEPANEL_BOAT_ARMOUR, stats["armour"])
 
 
+_GUEST_REFUSALS = {
+    "aboard": "You're already on a boat.",
+    "not-aboard": "The player is not on their own boat, so you cannot join them.",
+    "not-here": "That player does not have a boat for you to board right now.",
+    "full": "There's no space for you on that boat.",
+}
+
+
+def _clicked_dock(info):
+    for loc_id in (info.get("base_id"), info.get("id")):
+        if dock := DOCK_BY_GANGPLANK_ID.get(loc_id):
+            return dock
+    from content.skills.sailing.sailing_defs import DOCK_LIST
+    return next((dock for dock in DOCK_LIST
+                 if info.get("level", dock.level) == dock.level
+                 and max(abs(info["x"] - dock.loc[0]), abs(info["z"] - dock.loc[1])) <= 2), None)
+
+
+def _near_dock(session, dock):
+    return session.cur_level == dock.level and any(
+        max(abs(session.cur_x - x), abs(session.cur_z - z)) <= 2
+        for x, z in (dock.loc, dock.ret)
+    )
+
+
+def _remember_dock(session, dock):
+    boat = session.sailing_boat
+    slots = getattr(session, "sailing_docked_boats", None)
+    if slots is None:
+        slots = session.sailing_docked_boats = {}
+    slots[session.sailing_data_slot] = {
+        "dock": dock.name, "pose": [boat.fine_x, boat.fine_z, boat.angle],
+    }
+
+
+def _ask_whose_boat(session, dock, server):
+    from api.player_output.dialogs import name_dialog
+    name_dialog(session, "Enter name:", lambda name: _board_boat_of(session, dock, server, name.strip()))
+
+
+def _board_boat_of(session, dock, server, name):
+    from api.player_output.dialogs import mesbox
+    from content.social.social import _find_session_by_name, is_visible_to
+
+    if not name or not _near_dock(session, dock):
+        return
+    owner = _find_session_by_name(server._players, name)
+    if owner is None or owner is session or not is_visible_to(owner, session):
+        mes(session, "That player is offline, or has privacy mode enabled.")
+        return
+    reason, _ = guest_refusal(session, owner, dock)
+    if reason:
+        mesbox(session, _GUEST_REFUSALS[reason], None)
+        return
+
+    def board(guest):
+        reason, record = guest_refusal(guest, owner, dock)
+        if not getattr(owner, "logged_in", False):
+            reason = "not-aboard"
+        if not _near_dock(guest, dock):
+            reason = "not-here"
+        if reason:
+            _fade_from_black(guest)
+            mesbox(guest, _GUEST_REFUSALS[reason], None)
+            return
+        _enter_guest_deck(guest, owner, record, dock, server)
+
+    _fade_to_black(session)
+    delay(session, 3)
+    queue_action(session, 1, board)
+
+
+def _sync_guest_count(record):
+    owner = record.rider_session
+    for rider in (owner, *record.guests):
+        if rider is not None and getattr(rider, "logged_in", True):
+            _set_varbit(rider, VB_SIDEPANEL_PLAYERS_TOTAL, 1 + len(record.guests))
+            _flush_varps(rider)
+
+
+def _enter_guest_deck(session, owner, record, dock, server):
+    boat = record.state
+    boat_type = owner.sailing_boat_type
+    session.sailing_guest_boat = record
+    session.sailing_region = record.region
+    session.sailing_dock = dock
+    session.sailing_return_coords = dock.return_coords
+    session.worldentity_ride = (record.we_index, boat.fine_x >> 7, boat.fine_z >> 7, boat.level)
+    session.we_exit_cleanup = _forced_disembark
+    record.guests.add(session)
+    x, z, level = boat_type.board_dest
+    x, z = _instance_coord(boat_type, record.region, x, z)
+    telejump(session, x, z, level)
+    _synth_sound(session, boat_type.synth_board)
+
+    def reveal(guest):
+        if getattr(guest, "sailing_guest_boat", None) is not record:
+            return
+        _set_aboard_varbits(guest, getattr(server, "world_id", 387), boat_type, dock,
+                            guest_count=1 + len(record.guests))
+        _set_varbit(guest, VB_BUSY, 0)
+        _flush_varps(guest)
+        open_sidepanel(guest, owner)
+        _sync_guest_count(record)
+        _fade_from_black(guest)
+
+    queue_action(session, 1, reveal)
+
+
+def _leave_guest(session):
+    record = session.sailing_guest_boat
+    record.guests.discard(session)
+    session.sailing_guest_boat = None
+    session.sailing_region = None
+    session.worldentity_ride = None
+    session.we_exit_cleanup = None
+    _clear_boat_state(session)
+    _restore_shore_ui(session)
+    _sync_guest_count(record)
+
+
+def _return_guests(record, dock=None):
+    for guest in tuple(record.guests):
+        destination = dock.return_coords if dock else guest.sailing_return_coords
+        _leave_guest(guest)
+        telejump(guest, *destination)
+        mes(guest, "You find yourself back on shore.")
+
+
+def _disembark_guest(session, record, dock):
+    from api.player_output.dialogs import mesbox
+    if (not dock or record.rider_session is None
+            or dock != record.rider_session.sailing_dock or not boat_at_dock(record, dock)):
+        mesbox(session, "You can't disembark here.", None)
+        return
+
+    if dock.is_mooring_point:
+        from api.stats.stats import STAT_SAILING, xp_for_level
+        _, xp = session.stats.get(STAT_SAILING, (1, 0))
+        if xp < xp_for_level(dock.sailing_level) * 100:
+            mesbox(session, f"You need a Sailing level of {dock.sailing_level} to disembark here.", None)
+            return
+
+    def leave(guest):
+        if getattr(guest, "sailing_guest_boat", None) is not record:
+            return
+        if record.rider_session is None or dock != record.rider_session.sailing_dock or not boat_at_dock(record, dock):
+            mes(guest, "You can't disembark here.")
+        else:
+            _leave_guest(guest)
+            telejump(guest, *dock.return_coords)
+            _synth_sound(guest, 10754)
+            mes(guest, f"You disembark at {dock.name}.")
+        queue_action(guest, 1, _fade_from_black)
+
+    _fade_to_black(session)
+    queue_action(session, 1, leave)
+
+
 def _board_tick0(session, info, server):
     """Tick 0: player clicks gangplank. Resolve dock, check how many
     boats the player owns. Single boat → fade + board immediately.
     Multiple boats → open selection interface (934)."""
-    dock = DOCK_BY_GANGPLANK_ID.get(info["id"]) or resolve_dock(info["x"], info["z"])
-    session.sailing_dock = dock
+    dock = _clicked_dock(info)
+    if dock is None:
+        return
+    if getattr(session, "worldentity_ride", None) is not None:
+        from api.player_output.dialogs import mesbox
+        mesbox(session, "You're already on a boat.", None)
+        return
     # Default mast tier — shipyard will override with the installed tier
     from content.skills.sailing.sailing_defs import MAST_TIERS
     session.sailing_mast_tier = MAST_TIERS[0]  # wooden
@@ -259,11 +426,23 @@ def _board_tick0(session, info, server):
         # single owner); _resolve_and_start_board continues as the
         # registered "board" purpose callback.
         from api.sailing.boat_lifecycle import open_boat_selection
-        open_boat_selection(session, dock, server, purpose="board")
+        open_boat_selection(session, dock, server, purpose="board", on_board_friend=_ask_whose_boat)
 
     logger.info(f"[{session.username}] BOARD: gangplank at "
                 f"({info['x']},{info['z']}), dock={dock.name}, "
                 f"owned_slots={owned_slots}")
+
+
+def _board_previous(session, info, server):
+    from api.player_output.dialogs import mesbox
+    dock = _clicked_dock(info)
+    if dock is None or not _near_dock(session, dock):
+        return
+    slot = session.varps.get_varbit(VB_LAST_PERSONAL_BOAT)
+    if not 1 <= slot <= 5 or not session.varps.get_varbit(boat_slot_varbit(slot, _SLOT_OWNED)):
+        mesbox(session, "There isn't a boat here for you to board.", None)
+        return
+    _resolve_and_start_board(session, dock, slot, server)
 
 
 def _resolve_boat_type_for_slot(dock, data_slot, session):
@@ -307,7 +486,7 @@ def _try_reattach_moored_boat(session, moored_idx, boat_type, dock):
     and fall through to a fresh spawn (the boat-switch shape)."""
     from net.worldentity_info import get_live_boat, adopt_tracked_boat
     rec = get_live_boat(moored_idx)
-    if rec is None:
+    if rec is None or not boat_at_dock(rec, dock):
         return False
     if not adopt_tracked_boat(session, moored_idx):
         return False
@@ -328,35 +507,47 @@ def _resolve_and_start_board(session, dock, data_slot, server):
     """Resolve the boat type for a data slot and begin the fade+board
     sequence. Used by both the single-boat fast path and the selection
     interface callback."""
-    boat_type = _resolve_boat_type_for_slot(dock, data_slot, session)
-    session.sailing_boat_type = boat_type
-    session.sailing_data_slot = data_slot
+    from api.player_output.dialogs import mesbox
 
-    # Moored lifecycle (raft capture): selecting a DIFFERENT boat
-    # despawns the moored one — capture: del skiff WE 3912 during the
-    # boarding fade, add raft WE 3915 on the board tick. Same slot is
-    # reused at _board_tick1.
-    moored_idx = getattr(session, "sailing_moored_index", None)
-    if moored_idx is not None and \
-            getattr(session, "sailing_moored_slot", None) != data_slot:
-        from net.worldentity_info import get_live_boat
-        _rec = get_live_boat(moored_idx)
-        if _rec is not None:
-            _despawn_moored_boat(session, _rec)
-        else:
-            session.sailing_moored_index = None
-            session.sailing_moored_slot = None
+    def refusal(s):
+        if getattr(s, "worldentity_ride", None) is not None:
+            return "You're already on a boat."
+        slots = getattr(s, "sailing_docked_boats", {})
+        previous = slots.get(data_slot)
+        if previous is not None and previous["dock"] != dock.name:
+            return f"You cannot board your boat as it is currently docked at {previous['dock']}."
+        if not s.varps.get_varbit(boat_slot_varbit(data_slot, _SLOT_OWNED)):
+            if data_slot != 1 or any(s.varps.get_varbit(boat_slot_varbit(i, _SLOT_OWNED)) for i in range(1, 6)):
+                return "You can't choose that boat at the moment."
+        return None
+
+    message = refusal(session)
+    if message:
+        mesbox(session, message, None)
+        return
+
+    def board(s):
+        message = refusal(s)
+        if message:
+            _fade_from_black(s)
+            mesbox(s, message, None)
+            return
+        s.sailing_dock = dock
+        s.sailing_boat_type = _resolve_boat_type_for_slot(dock, data_slot, s)
+        s.sailing_data_slot = data_slot
+        moored_idx = getattr(s, "sailing_moored_index", None)
+        if moored_idx is not None and getattr(s, "sailing_moored_slot", None) != data_slot:
+            from net.worldentity_info import get_live_boat
+            record = get_live_boat(moored_idx)
+            if record is not None:
+                _despawn_moored_boat(s, record)
+            else:
+                s.sailing_moored_index = s.sailing_moored_slot = None
+        _board_tick1(s, server)
 
     _fade_to_black(session)
     delay(session, 3)
-
-    def _do_board(s):
-        _board_tick1(s, server)
-    queue_action(session, 1, _do_board)
-
-    logger.info(f"[{session.username}] BOARD: fade started, "
-                f"dock={dock.name}, type={boat_type.key}, "
-                f"slot={data_slot}")
+    queue_action(session, 1, board)
 
 
 def _board_tick1(session, server):
@@ -365,16 +556,9 @@ def _board_tick1(session, server):
     dock = session.sailing_dock
     dest_x, dest_z, dest_level = boat_type.board_dest
 
-    # 1. Game message
-    mes(session, "You board your boat.")
-
-    # 2. Set all boarding varbits (shared with the login-aboard
-    #    restore — includes S2's busy/tabs/music + ownership family)
-    world = getattr(server, "world_id", 387)
     data_slot = getattr(session, "sailing_data_slot", 1)
-    _set_aboard_varbits(session, world, boat_type, dock,
-                        data_slot=data_slot)
-    _flush_varps(session)
+    saved = getattr(session, "sailing_docked_boats", {}).get(data_slot)
+    pose = tuple(saved["pose"]) if saved is not None and saved["dock"] == dock.name else None
 
     # 3. Instance + world entity. Same-slot moored boat → reuse (the
     #    skiff capture's board tick has NO WE packets: the client
@@ -398,9 +582,17 @@ def _board_tick1(session, server):
     if reused:
         region = session.sailing_region
     else:
-        region = _alloc_boat_instance(boat_type)
+        try:
+            region = _alloc_boat_instance(boat_type)
+        except RuntimeError as error:
+            if str(error) != "Instance working area exhausted":
+                raise
+            from api.player_output.dialogs import mesbox
+            _fade_from_black(session)
+            mesbox(session, "There's no room at sea right now.", None)
+            return
         session.sailing_region = region
-        pose_fx, pose_fz, _pa = _dock_pose(dock, boat_type)
+        pose_fx, pose_fz, _pa = pose or _dock_pose(dock, boat_type)
         session.worldentity_ride = (_next_we_index(),
                                     pose_fx >> 7,
                                     pose_fz >> 7,
@@ -408,7 +600,12 @@ def _board_tick1(session, server):
         session.build_center_x = pose_fx >> 7
         session.build_center_z = pose_fz >> 7
         session.pending_root_rebuild = (pose_fx >> 7, pose_fz >> 7)
-        _prepare_worldentity_embark(session, region, boat_type, dock)
+        _prepare_worldentity_embark(session, region, boat_type, dock, pose=pose)
+    mes(session, "You board your boat.")
+    _set_aboard_varbits(session, getattr(server, "world_id", 387), boat_type, dock,
+                        pose=pose, data_slot=data_slot)
+    _flush_varps(session)
+    _remember_dock(session, dock)
     session.sailing_return_coords = dock.return_coords
     helm_x, helm_z = _instance_coord(boat_type, region, dest_x, dest_z)
     telejump(session, helm_x, helm_z, dest_level)
@@ -529,9 +726,18 @@ def _disembark(session, info):
     # This overrides the boarding dock so the player teleports to
     # wherever they actually are, not where they boarded from.
     base_id = info.get("base_id", info.get("id", 0))
-    clicked_dock = DOCK_BY_GANGPLANK_ID.get(base_id)
-    if clicked_dock is not None:
-        session.sailing_dock = clicked_dock
+    clicked_dock = DOCK_BY_GANGPLANK_ID.get(base_id) or _clicked_dock(info)
+    if record := getattr(session, "sailing_guest_boat", None):
+        _disembark_guest(session, record, clicked_dock)
+        return
+    from net.worldentity_info import get_live_boat
+    from api.player_output.dialogs import mesbox
+
+    boat = getattr(session, "sailing_boat", None)
+    record = get_live_boat(boat.we_index) if boat is not None else None
+    if not clicked_dock or not record or not boat_at_dock(record, clicked_dock):
+        mesbox(session, "The boat isn't close enough for you to be able to disembark here.", None)
+        return
 
     # busy opens the transition bracket (capture tick 32: 0→1 on the
     # fade tick; cleared with the fade-back on tick+2). Rides the
@@ -541,6 +747,12 @@ def _disembark(session, info):
     delay(session, 3)
 
     def _do_disembark(s):
+        if not boat_at_dock(record, clicked_dock) or record.rider_session is not s:
+            _fade_from_black(s)
+            mesbox(s, "The boat isn't close enough for you to be able to disembark here.", None)
+            return
+        s.sailing_dock = clicked_dock
+        _remember_dock(s, clicked_dock)
         _disembark_tick1(s)
     queue_action(session, 1, _do_disembark)
 
@@ -559,6 +771,9 @@ def _clear_boat_state(session):
     FACILITY_LOCKEDIN is ours (not in the capture window — the player
     wasn't navigating); cleared so a mid-Navigate exit drops the
     wheel."""
+    if getattr(session, "sailing_guest_boat", None) is not None:
+        _leave_guest(session)
+        return
     # SL2: a mid-Navigate exit must also unwind the interaction modes
     # — a lingering default `heading` mode on shore turns ground
     # clicks into SET_HEADING packets and walking breaks. Wire shape
@@ -643,6 +858,7 @@ def _clear_boat_state(session):
         from net.worldentity_info import get_live_boat
         _rec = get_live_boat(_we_ride[0])
         if _rec is not None:
+            _return_guests(_rec, session.sailing_dock)
             _rec.rider_session = None
             _st = _rec.state
             _st.speed = 0
@@ -787,6 +1003,11 @@ class SailingPersistence(PersistenceSegment):
     def save(self, session):
         from content.skills.sailing.sailing_static_ships import leave
         leave(session, saving=True)
+        docked = getattr(session, "sailing_docked_boats", {})
+        if getattr(session, "sailing_guest_boat", None) is not None:
+            destination = session.sailing_return_coords
+            _leave_guest(session)
+            session.cur_x, session.cur_z, session.cur_level = destination
         region = getattr(session, "sailing_region", None)
         ride = getattr(session, "worldentity_ride", None)
         if region is None or ride is None:
@@ -799,8 +1020,8 @@ class SailingPersistence(PersistenceSegment):
                 logger.info(f"[{session.username}] sailing save: "
                             f"aboard (deferred embark pending — "
                             f"passthrough)")
-                return pending
-            return None
+                return dict(pending, docked_boats=docked)
+            return {"docked_boats": docked} if docked else None
         dock = getattr(session, "sailing_dock", None)
         bt = getattr(session, "sailing_boat_type", None)
         ret = tuple(getattr(session, "sailing_return_coords",
@@ -808,6 +1029,7 @@ class SailingPersistence(PersistenceSegment):
         boat = session.sailing_boat
         data = {
             "aboard": True,
+            "docked_boats": docked,
             "boat_type_key": bt.key if bt else "raft",
             "data_slot": getattr(session, "sailing_data_slot", 1),
             "dock_name": dock.name if dock else "Port Sarim",
@@ -839,6 +1061,9 @@ class SailingPersistence(PersistenceSegment):
         return data
 
     def load(self, session, data):
+        session.sailing_docked_boats = {
+            int(slot): entry for slot, entry in data.get("docked_boats", {}).items()
+        }
         if data.get("aboard"):
             # Restore struct refs from saved keys (pre-refactor saves
             # without these keys fall back to raft / Port Sarim).
@@ -1044,8 +1269,11 @@ def _forced_disembark(session, dest_x, dest_z):
         return
     logger.info(f"[{session.username}] FORCED DISEMBARK: telejump to "
                 f"({dest_x},{dest_z}) leaves the ride instance")
-    _clear_boat_state(session)
-    _restore_shore_ui(session)
+    if getattr(session, "sailing_guest_boat", None) is not None:
+        _leave_guest(session)
+    else:
+        _clear_boat_state(session)
+        _restore_shore_ui(session)
 
 
 def _logout_free_region(session):
@@ -1053,6 +1281,9 @@ def _logout_free_region(session):
     already computed the deck offset from the region), session state
     intact. Frees the raft instance; the logical aboard state lives in
     the save file."""
+    if getattr(session, "sailing_guest_boat", None) is not None:
+        _leave_guest(session)
+        return
     # Moored-boat cleanup (v1: a moored WE is session-scoped and dies
     # with its owner — cross-session mooring is api/ migration work).
     moored_idx = getattr(session, "sailing_moored_index", None)
@@ -1068,7 +1299,9 @@ def _logout_free_region(session):
     # the op-0 del from their next selection pass.
     _we_ride = getattr(session, "worldentity_ride", None)
     if _we_ride is not None:
-        from net.worldentity_info import unregister_live_boat
+        from net.worldentity_info import get_live_boat, unregister_live_boat
+        if record := get_live_boat(_we_ride[0]):
+            _return_guests(record)
         unregister_live_boat(_we_ride[0])
     mgr = get_region_manager()
     if mgr is not None:
@@ -1101,6 +1334,13 @@ class SailingGangplankScript(PluginScript):
         on_op_loc_generic(bus, 1, "Board",
             lambda session, dispatcher, info, **_:
                 _board_tick0(session, info, self.server))
+        def board_friend(session, dispatcher, info, **_):
+            if dock := _clicked_dock(info):
+                _ask_whose_boat(session, dock, self.server)
+
+        on_op_loc_generic(bus, 2, "Board-previous",
+            lambda session, info, **_: _board_previous(session, info, self.server))
+        on_op_loc_generic(bus, 3, "Board-friend", board_friend)
         on_op_loc_generic(bus, 1, "Disembark",
             lambda session, dispatcher, info, **_:
                 _disembark(session, info))
@@ -1108,8 +1348,9 @@ class SailingGangplankScript(PluginScript):
         # Boat selection (IF 934) — single owner is
         # api.sailing.boat_lifecycle; register the boarding purpose
         # (_resolve_and_start_board already has the callback shape).
-        from api.sailing.boat_lifecycle import register_selection_purpose
+        from api.sailing.boat_lifecycle import register_boarding_buttons, register_selection_purpose
         register_selection_purpose("board", _resolve_and_start_board)
+        register_boarding_buttons(bus)
 
         from content.skills.sailing.sailing_helm import (
             _navigate, _stop_navigating,

@@ -1046,6 +1046,11 @@ async def relay_input(ws, native, session, game, widget_actions=None):
                     await native.oploct(149 << 16, source, source_item, loc_id, x, z,
                                            ctrl=target.get("ctrl") is True)
             continue
+        if message.get("type") == "resume_namedialog":
+            name = message.get("name")
+            if isinstance(name, str) and len(name) <= 20 and "\0" not in name:
+                await native.resume_namedialog(name)
+            continue
         if message.get("type") == "resume_pause_button":
             uid, slot = message.get("uid"), message.get("slot")
             if (widget_actions is not None and type(uid) is int and type(slot) is int

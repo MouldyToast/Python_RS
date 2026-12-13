@@ -216,6 +216,11 @@ class NativeClientR243:
         self._writer.write(self._outbound.send_raw(packet, payload))
         await self._writer.drain()
 
+    async def resume_namedialog(self, name):
+        packet, payload = client_encoders.resume_namedialog(name)
+        self._writer.write(self._outbound.send_raw(packet, payload))
+        await self._writer.drain()
+
     async def resume_pause_button(self, uid, slot):
         packet, payload = client_encoders.resume_pause_button(uid, slot)
         self._writer.write(self._outbound.send_raw(packet, payload))

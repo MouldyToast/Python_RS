@@ -69,7 +69,7 @@ _PURPOSE_CALLBACKS = {}
 
 # Consume-once selection state: stashed by open_boat_selection, popped
 # by _on_boat_selected. Never outlives a completed selection.
-_Selection = namedtuple("_Selection", "purpose dock server")
+_Selection = namedtuple("_Selection", "purpose dock server on_board_friend")
 
 
 def register_selection_purpose(purpose, callback):
@@ -84,7 +84,7 @@ def register_selection_purpose(purpose, callback):
     register_pausebutton_handler(IF_BOAT_SELECTION, _on_boat_selected)
 
 
-def open_boat_selection(session, dock, server, purpose="board"):
+def open_boat_selection(session, dock, server, purpose="board", *, on_board_friend=None):
     """Open the boat selection modal (IF 934) for `dock`. The player's
     pick arrives at _on_boat_selected, which tears the modal down and
     hands (session, dock, data_slot, server) to the purpose callback."""
@@ -125,14 +125,51 @@ def open_boat_selection(session, dock, server, purpose="board"):
     if_set_events(session, COMP_BOAT_SEL_CLICK_LAYER, 1, 5,
                   IfEvent.PauseButton | IfEvent.Op1)
 
-    session._boat_selection = _Selection(purpose, dock, server)
+    if on_board_friend:
+        if_set_events(session, (IF_BOAT_SELECTION, 8), -1, -1, IfEvent.Op1)
+    session._boat_selection = _Selection(purpose, dock, server, on_board_friend)
     logger.info(f"[{session.username}] BOAT SELECTION: opened, "
                 f"purpose={purpose}, dock={dock.name}")
+
+
+def register_boarding_buttons(bus):
+    from api.script.script_dsl import on_if_button_id, on_if_close_id
+    from content.skills.sailing.sailing_defs import IF_BOAT_SELECTION
+    on_if_button_id(bus, IF_BOAT_SELECTION, 8, _on_board_friend)
+    on_if_button_id(bus, IF_BOAT_SELECTION, 5, _on_boat_slot)
+    on_if_close_id(bus, IF_BOAT_SELECTION, _forget_selection)
+
+
+def _forget_selection(session, **_):
+    if getattr(session, "_boat_selection", None) is None:
+        return
+    session._boat_selection = None
+    _teardown_selection(session, close=False)
+
+
+def _on_boat_slot(session, op, sub, **_):
+    if op == 1:
+        _on_boat_selected(session, 5, sub)
+
+
+def _on_board_friend(session, op, **_):
+    selection = getattr(session, "_boat_selection", None)
+    if op != 1 or selection is None or selection.on_board_friend is None:
+        return
+    from content.skills.sailing.sailing_defs import IF_BOAT_SELECTION
+    if IF_BOAT_SELECTION not in getattr(session, "open_modal_ifaces", ()):
+        return
+    session._boat_selection = None
+    _teardown_selection(session)
+    selection.on_board_friend(session, selection.dock, selection.server)
 
 
 def _on_boat_selected(session, child, sub):
     """RESUME_PAUSEBUTTON on IF 934 — the only registered handler.
     sub = data slot 1-5 (boats_click_layer 934:5)."""
+    from content.skills.sailing.sailing_defs import IF_BOAT_SELECTION
+    if child != 5 or IF_BOAT_SELECTION not in getattr(session, "open_modal_ifaces", ()):
+        return
     sel = getattr(session, "_boat_selection", None)
     if sel is None:
         logger.warning(f"[{session.username}] BOAT SELECTION: "
@@ -158,14 +195,14 @@ def _on_boat_selected(session, child, sub):
     cb(session, sel.dock, sub, sel.server)
 
 
-def _teardown_selection(session):
+def _teardown_selection(session, *, close=True):
     """Common close-out (capture tick 259): stop the inv transmits,
     zero the selection varbits, hide the minimap, restore chat input,
     close the modal. Purpose callbacks continue from here (fade etc.)."""
     from api.player_output.ui_api import run_client_script, _close_sub
     from api.player_output.output import _flush_varps, _send_inv_stop
     from content.skills.sailing.sailing_defs import (
-        VB_BOAT_SELECTION_TYPE, VP_BOAT_SELECTION_DOCK,
+        IF_BOAT_SELECTION, VB_BOAT_SELECTION_TYPE, VP_BOAT_SELECTION_DOCK,
         VB_MINIMAP_STATE, CS2_CHAT_RESTORE_INPUT, SLOT_MAINMODAL,
         INV_CARGO_HOLD, INV_BANK_ID,
     )
@@ -177,4 +214,7 @@ def _teardown_selection(session):
     session.varps.set_varbit(VB_MINIMAP_STATE, 2)
     _flush_varps(session)
     run_client_script(session, CS2_CHAT_RESTORE_INPUT)
-    _close_sub(session, *SLOT_MAINMODAL, "sailing_boat_selection")
+    if close:
+        session.open_modal_ifaces = [group for group in getattr(session, "open_modal_ifaces", ())
+                                     if group != IF_BOAT_SELECTION]
+        _close_sub(session, *SLOT_MAINMODAL, "sailing_boat_selection")

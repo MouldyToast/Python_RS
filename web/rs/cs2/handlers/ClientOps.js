@@ -79,6 +79,7 @@ export function registerClientOps(handlers) {
         ctx.pushInt(ctx.context.getStat?.(skillId)?.baseLevel ?? 1);
     });
     handlers.set(Opcodes.IF_CLOSE, ctx => ctx.context.closeModal?.());
+    handlers.set(Opcodes.RESUME_NAMEDIALOG, ctx => ctx.context.sendResumeNameDialog?.(ctx.popString()));
     handlers.set(Opcodes.LOGOUT, ctx => ctx.context.requestLogout?.());
     handlers.set(Opcodes.STAT_XP, ctx => ctx.pushInt(ctx.context.getStat?.(ctx.popInt())?.xp ?? 0));
     handlers.set(Opcodes.MAP_WORLD, ctx => ctx.pushInt(301));

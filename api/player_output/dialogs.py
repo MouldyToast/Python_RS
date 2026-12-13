@@ -241,9 +241,23 @@ def handle_resume_stringdialog(session, text, players):
         logger.exception(f"[{session.username}] string callback failed")
 
 
+def name_dialog(session, title, callback):
+    from api.player_output.ui_api import run_client_script
+    session.pending_name_input = callback
+    run_client_script(session, 109, title)
+
+
+def handle_resume_namedialog(session, text, players):
+    callback = getattr(session, "pending_name_input", None)
+    session.pending_name_input = None
+    if callback is not None:
+        callback(text)
+
+
 def register_dialog_packets(server):
     reg = server.packet_registry
     register_interface_handler(reg, "RESUME_PAUSEBUTTON", handle_resume_pausebutton)
     register_interface_handler(reg, "RESUME_P_STRINGDIALOG", handle_resume_stringdialog)
+    register_interface_handler(reg, "RESUME_P_NAMEDIALOG", handle_resume_namedialog)
     logger.info("dialog packets registered (RESUME_PAUSEBUTTON, "
                 "RESUME_P_STRINGDIALOG)")

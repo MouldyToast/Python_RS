@@ -74,6 +74,7 @@ _CORE_INTERFACES = (
 )
 _PLUGIN_INTERFACES = {
     "RESUME_PAUSEBUTTON": interface_codecs.decode_pause_button,
+    "RESUME_P_NAMEDIALOG": interface_codecs.decode_string_dialog,
     "RESUME_P_STRINGDIALOG": interface_codecs.decode_string_dialog,
     "RESUME_P_OBJDIALOG": interface_codecs.decode_obj_dialog,
     "IF_SCRIPT_TRIGGER": interface_codecs.decode_if_script_trigger,

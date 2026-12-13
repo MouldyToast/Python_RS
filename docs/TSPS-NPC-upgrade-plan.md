@@ -199,6 +199,32 @@ their existing playback paths.
 [TSPS scenery smoothing default](https://github.com/RSPSApp/tsps/blob/49caf79dbab6364a68dd43a9692d326074983aed/client/game/plugins/animationsmoothing/AnimationSmoothingPlugin.ts#L14) ·
 [TSPS cache frame stepping](https://github.com/RSPSApp/tsps/blob/49caf79dbab6364a68dd43a9692d326074983aed/client/render/loc/LocAnimated.ts#L157)
 
+Port gangplanks and mooring points now board a guest onto the owner's
+existing world entity. The revision 243 name prompt uses script 109 and
+`RESUME_P_NAMEDIALOG` (opcode 9, null-terminated name). The gangplank's
+`Board-friend` operation and the boat list's component 934:8 share the
+same continuation. It checks the owner's online visibility, that the owner
+is aboard their own boat at this dock, and the cache's player capacity of
+2, 5 or 10. A guest follows the captain's deck and returns ashore when the
+captain leaves. Boarding updates the guest panel and passenger count
+without writing any personal boat slot to the guest.
+
+Disembarking saves the boat's dock and fine pose per owned slot. The
+gangplank's revision 243 `Board-previous` action selects the last personally
+boarded slot and shares the dock checks of ordinary boarding. It can reuse
+the tracked moored deck or rebuild it at the saved pose after a despawn.
+The Python implementation retains its existing starter-boat path and can
+assign a dock on the first boarding of an older ownership record without
+saved docking data. `Board-previous` uses the revision 243 cache operation
+and TSPS's owned-slot boarding rules.
+A two-client Chromium run with cache 2796 checked the gangplank and boat
+list prompts, guest membership, return to shore when the owner
+disembarked, and reboarding with both a tracked moored deck and a newly
+allocated deck at the saved pose.
+[TSPS gangplank guest and selection handlers](https://github.com/RSPSApp/tsps/blob/851c9dcb107e517397ed38f532b0fe24e5d6a38e/server/plugins/skills/sailing/Gangplank.Sailing.js#L67) ·
+[TSPS guest membership and owned boarding rules](https://github.com/RSPSApp/tsps/blob/851c9dcb107e517397ed38f532b0fe24e5d6a38e/server/src/main/typescript/elvarg/game/content/sailing/Sailing.ts#L185) ·
+[TSPS guest panel](https://github.com/RSPSApp/tsps/blob/851c9dcb107e517397ed38f532b0fe24e5d6a38e/server/plugins/skills/sailing/Panel.Sailing.js#L130)
+
 SceneRaycaster and terrain picking undo the deck's rendered model-view
 transform. The picked loc keeps its native deck tile, plane and world
 entity ID. Menus use the deck's own loc option mask. The native

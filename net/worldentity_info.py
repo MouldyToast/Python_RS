@@ -82,7 +82,7 @@ class BoatRecord:
     __slots__ = ("we_index", "state", "rider_session", "region",
                  "type_id", "size_x", "size_z", "sails_up",
                  "rebuild_payload", "npc_payload", "deck_loc_builder",
-                 "events_pending", "events_ready", "allocation", "visibility_owner")
+                 "events_pending", "events_ready", "allocation", "visibility_owner", "guests")
 
     def __init__(self, we_index, state, rider_session, region,
                  type_id, size_x, size_z,
@@ -102,6 +102,7 @@ class BoatRecord:
         self.deck_loc_builder = deck_loc_builder  # callable(sails_up)
         self.events_pending = []
         self.events_ready = []
+        self.guests = set()
 
 
 # Global live-boat registry — {we_index: BoatRecord}. Replaces the

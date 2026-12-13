@@ -120,6 +120,16 @@ def _find_session_by_name(players_dict, name: str):
     return None
 
 
+def is_visible_to(target, viewer):
+    social = get_social(target)
+    viewer_name = viewer.username.casefold()
+    if any(name.casefold() == viewer_name for name in social.ignores):
+        return False
+    return social.private_filter == 0 or (
+        social.private_filter == 1 and any(name.casefold() == viewer_name for name in social.friends)
+    )
+
+
 def notify_friends_login(session, players_dict):
     """When `session` logs in, send an online UPDATE_FRIENDLIST to
     every other player who has `session.username` on their friend

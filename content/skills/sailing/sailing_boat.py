@@ -274,6 +274,21 @@ def _step(boat):
         boat.fine_z += dz
 
 
+def _update_rider_root(session, boat):
+    ride = getattr(session, "worldentity_ride", None)
+    if ride is None:
+        return
+    x, z = boat.fine_x >> 7, boat.fine_z >> 7
+    session.worldentity_ride = (ride[0], x, z, ride[3])
+    if (abs((x >> 3) - (session.build_center_x >> 3)) >= REBUILD_ZONE_DELTA
+            or abs((z >> 3) - (session.build_center_z >> 3)) >= REBUILD_ZONE_DELTA):
+        session.build_center_x = x
+        session.build_center_z = z
+        session.pending_root_rebuild = (x, z)
+        if _map_loader is not None:
+            _map_loader.load_area(x, z, radius=80)
+
+
 def integrate_boats(active, tick):
     """Game-cycle hook (engine/game_cycle.py): AFTER playerMain (helm
     clicks / debug commands set the targets this tick — first movement
@@ -298,44 +313,10 @@ def integrate_boats(active, tick):
                 rec.events_pending = []
             _step(boat)
 
-            # Dynamic ride anchor — rewriting the tuple IS the
-            # plumbing: post-tick root anchor, NPC selection,
-            # cross-world gangplank reach and the build-area freeze
-            # all read worldentity_ride and now follow the live boat
-            # with zero changes to those files. ride[0] (entity
-            # index) and ride[3] (root level) are preserved.
-            ride = getattr(session, "worldentity_ride", None)
-            if ride is not None:
-                session.worldentity_ride = (ride[0],
-                                            boat.fine_x >> 7,
-                                            boat.fine_z >> 7,
-                                            ride[3])
-
-            # Mid-sail root rebuild (SL4) — fires the tick the
-            # POST-step boat tile's zone drifts REBUILD_ZONE_DELTA
-            # (4) zones from the last rebuild centre on either axis
-            # (loading capture: centre zone 399 → fire at 395, T54;
-            # 395 → 391, T75; PlayerBuildAreaProcessor stays frozen
-            # while riding). Roll the centre NOW so this same tick's
-            # NPC_UPDATE_ORIGIN and the post-tick zone clipping
-            # already encode against the new build area; the packet
-            # itself is queued for build_tick_packets' capture slot
-            # (after root SET_ACTIVE_WORLD, before ORIGIN).
-            # Nothing-resets discipline: NpcInfoState, the WE
-            # tracker and visible_zone_keys are all left alone —
-            # the capture proves each survives client-side.
-            bx, bz = boat.fine_x >> 7, boat.fine_z >> 7
-            if (abs((bx >> 3) - (session.build_center_x >> 3))
-                    >= REBUILD_ZONE_DELTA
-                    or abs((bz >> 3) - (session.build_center_z >> 3))
-                    >= REBUILD_ZONE_DELTA):
-                session.build_center_x = bx
-                session.build_center_z = bz
-                session.pending_root_rebuild = (bx, bz)
-                if _map_loader is not None:
-                    _map_loader.load_area(bx, bz, radius=80)
-                logger.info(f"[{session.username}] mid-sail rebuild "
-                            f"→ new centre ({bx},{bz})")
+            _update_rider_root(session, boat)
+            if rec is not None:
+                for guest in rec.guests:
+                    _update_rider_root(guest, boat)
 
             # Sparse pose mirror — live pose every 5th tick; varps
             # layer only dirties real changes, so a resting boat is
