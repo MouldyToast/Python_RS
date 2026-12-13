@@ -509,7 +509,7 @@ for (const [i, stream] of streams.entries()) {
     async def test_boat_packets_isolate_deck_locs_and_reused_npc_slots(self):
         from api.npc.npc_info import encode_npc_info_we_add
         from content.skills.sailing.sailing_defs import RAFT_TYPE
-        from engine.game.loc_world import _build_zone_full_header_at, build_loc_add_change
+        from net.zone_codecs import full_header, build_loc_add_change
         from net.worldentity_info import encode_rebuild_worldentity_v4, encode_worldentity_info
 
         raft = RAFT_TYPE
@@ -533,7 +533,7 @@ for (const [i, stream] of streams.entries()) {
             *raft.subscene_base, *raft.subscene_size,
             zone_lookup=lambda x, z, plane: (*raft.template_zone, plane, 0))
         base_x, base_z = raft.subscene_base
-        deck_zone = _build_zone_full_header_at(base_x, base_z, base_x, base_z, 1)
+        deck_packet, deck_zone = full_header(base_x, base_z, base_x, base_z, 1)
         events = [end, (info, encode_npc_info_we_add(slot, 42, 0, 0)),
                   (membership, encode_worldentity_info([], [boat(5), boat(6)], 400, 400))]
         for view in [5, 6]:
@@ -542,7 +542,7 @@ for (const [i, stream] of streams.entries()) {
                            (ServerProt.SET_NPC_UPDATE_ORIGIN[0], bytes(2)),
                            (ServerProt.REBUILD_WORLDENTITY_V4[0], deck),
                            (info, encode_npc_info_we_add(slot, raft.hp_npc_id, *raft.hp_npc_pos[:2])),
-                           (ServerProt.UPDATE_ZONE_FULL_FOLLOWS[0], deck_zone),
+                           (deck_packet[0], deck_zone),
                            (loc_prot[0], loc_payload)])
         events.extend([(ServerProt.SET_ACTIVE_WORLD_V2[0], bytes(3)), end,
                        (membership, encode_worldentity_info([{"op":0},{"op":2,"dx":200}],[],0,0)), end,

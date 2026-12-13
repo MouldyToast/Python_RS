@@ -24,8 +24,7 @@ importing them from helm.
 
 Layering debt (same class as boat_lifecycle's sailing_defs imports):
 some pieces still live contentside and are lazy-imported here —
-sailing_defs (BOAT_WE_INDEX), sailing_boat (BoatState), sailing_trim
-(_build_map_anim). Pulling those across is future-slice work; there is
+sailing_defs (BOAT_WE_INDEX), sailing_boat (BoatState). Pulling those across is future-slice work; there is
 no import cycle because every content import in this module is lazy.
 """
 
@@ -161,9 +160,7 @@ def build_deck_loc_packets(region, boat_type, sails_up=False,
     coords only use in-zone bits, so instance coords encode identically
     to template coords.
     """
-    from engine.game.loc_world import (
-        _build_zone_full_header_at, build_loc_add_change,
-    )
+    from net.zone_codecs import full_header, build_loc_add_change
     sail = boat_type.sail
     base_x, base_z = region.base_x, region.base_z
     # Group deck locs by level — the zone header BEFORE a loc payload
@@ -217,16 +214,14 @@ def build_deck_loc_packets(region, boat_type, sails_up=False,
         if not zone_keys:
             # Empty level still needs a FULL header (raft L0 has no locs
             # but the header is required for the zone state machine)
-            packets.append((ServerProt.UPDATE_ZONE_FULL_FOLLOWS,
-                            _build_zone_full_header_at(base_x, base_z,
+            packets.append((*full_header(base_x, base_z,
                                                        base_x, base_z,
                                                        level),
                             f"WE_ZONE_FULL(L{level})"))
             continue
         for zone_key in zone_keys:
             _, zx_abs, zz_abs = zone_key
-            packets.append((ServerProt.UPDATE_ZONE_FULL_FOLLOWS,
-                            _build_zone_full_header_at(base_x, base_z,
+            packets.append((*full_header(base_x, base_z,
                                                        zx_abs, zz_abs,
                                                        level),
                             f"WE_ZONE_FULL(L{level}@{zx_abs},{zz_abs})"))
@@ -297,29 +292,24 @@ def sail_block(session, region, ops):
     ("anim", (tx,tz), seq) or ("mapanim", (tx,tz), spotanim_id) or
     ("add", (tx,tz), loc_id, opflags);
     template coords; shape 10 rot 0 (all sail/helm centrepieces)."""
-    from engine.game.loc_world import (
-        _build_zone_header_at, _build_loc_anim, build_loc_add_change,
-    )
+    from net.zone_codecs import partial_header, loc_anim, build_loc_add_change
     boat_type = session.sailing_boat_type
     dest_x, dest_z, _dl = boat_type.board_dest
     hx, hz = instance_coord(boat_type, region, dest_x, dest_z)
-    packets = [(ServerProt.UPDATE_ZONE_PARTIAL_FOLLOWS,
-                _build_zone_header_at(region.base_x, region.base_z,
+    packets = [(*partial_header(region.base_x, region.base_z,
                                       hx, hz, 1),
                 "WE_ZONE_HDR(helm)")]
     for op in ops:
         if op[0] == "anim":
             _, (tx, tz), seq = op
             lx, lz = instance_coord(boat_type, region, tx, tz)
-            packets.append((ServerProt.LOC_ANIM,
-                            _build_loc_anim(lx, lz, 10, 0, seq),
+            packets.append((*loc_anim(lx, lz, 10, 0, seq),
                             f"WE_LOC_ANIM({seq}@{lx},{lz})"))
         elif op[0] == "mapanim":
             _, (tx, tz), spotanim_id = op
             lx, lz = instance_coord(boat_type, region, tx, tz)
-            from content.skills.sailing.sailing_trim import _build_map_anim
-            packets.append((ServerProt.MAP_ANIM,
-                            _build_map_anim(lx, lz, spotanim_id),
+            from net.zone_codecs import map_anim
+            packets.append((*map_anim(lx, lz, spotanim_id),
                             f"WE_MAP_ANIM({spotanim_id}@{lx},{lz})"))
         else:
             _, (tx, tz), loc_id, opflags = op
@@ -336,7 +326,7 @@ def play_sail_anims(session, region, boat_type=None):
     boat's world entity context (headers relative to region.base).
     boat_type=None reads session.sailing_boat_type (the helm-side
     calling convention); gangplank passes it explicitly."""
-    from engine.game.loc_world import _build_zone_header_at, _build_loc_anim
+    from net.zone_codecs import partial_header, loc_anim
     if boat_type is None:
         boat_type = session.sailing_boat_type
     sail = boat_type.sail
@@ -345,12 +335,10 @@ def play_sail_anims(session, region, boat_type=None):
     for (tx, tz), seq in ((sail.linen_tile, offset_seq),
                           (sail.wood_tile, plain_seq)):
         lx, lz = instance_coord(boat_type, region, tx, tz)
-        packets.append((ServerProt.UPDATE_ZONE_PARTIAL_FOLLOWS,
-                        _build_zone_header_at(region.base_x, region.base_z,
+        packets.append((*partial_header(region.base_x, region.base_z,
                                               lx, lz, 1),
                         f"WE_ZONE_HDR({lx},{lz})"))
-        packets.append((ServerProt.LOC_ANIM,
-                        _build_loc_anim(lx, lz, 10, 0, seq),
+        packets.append((*loc_anim(lx, lz, 10, 0, seq),
                         f"WE_LOC_ANIM({seq}@{lx},{lz})"))
     send_we_zone_block(session, packets)
 

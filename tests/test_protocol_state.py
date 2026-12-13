@@ -154,3 +154,29 @@ assert.throws(() => decodeServerPacket("update_inv_stoptransmit", new Uint8Array
             ((42, 3), "82b840"), ((15, 2), "29cb"),
             ((40, -2), "c0c8020f12b48581763507"),
         ])
+
+    def test_entity_zone_groups_and_widths(self):
+        from unittest.mock import patch
+        from api.sailing import boat_scene
+        self.session.sailing_boat_type = SimpleNamespace(subscene_base=(3840, 6456), board_dest=(3843, 6460, 1))
+        region = SimpleNamespace(base_x=5000, base_z=6000)
+        tile = (3843, 6460)
+        with patch.object(boat_scene, "send_we_zone_block") as send:
+            boat_scene.sail_block(self.session, region, [
+                ("add", tile, 65535, 31), ("anim", tile, 0x1234),
+                ("mapanim", tile, 0x5678), ("add", tile, 65536, 31),
+            ])
+        send.assert_called_once()
+        self.assertEqual([(packet, data.hex()) for packet, data, _ in send.call_args.args[1]], [
+            ((42, 3), "818080"), ((4, -2), "6180ffff3428"),
+            ((26, 4), "cca8b412"), ((118, 6), "00f856cc0000"), ((43, -2), "a84c00e1010000"),
+        ])
+
+    def test_ground_object_count_and_coordinates(self):
+        from engine.game.ground_obj import GroundObjRegistry
+        GroundObjRegistry.send_obj_add(self.session, 0x1234, 0x11223344, 4, 5, level=2)
+        GroundObjRegistry.send_obj_del(self.session, 0x1234, 0x11223344, 4, 5, level=2)
+        self.assertEqual(self.packets, [
+            ((37, 17), "8000ffff00011122334420010005801234"),
+            ((72, 10), "34120500012022114433"),
+        ])

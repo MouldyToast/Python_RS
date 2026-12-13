@@ -36,22 +36,6 @@ logger = logging.getLogger("rsprox.sailing.trim")
 
 
 # ═══════════════════════════════════════════════════════════════════
-# MAP_ANIM builder — zone-relative spotanim on a tile
-# ═══════════════════════════════════════════════════════════════════
-
-def _build_map_anim(abs_x, abs_z, spotanim_id, height=0, delay=0):
-    """MAP_ANIM payload (6 bytes).
-    coordInZonePacked = (x & 7) << 4 | (z & 7)."""
-    from net.packet_framing import JagBuf
-    buf = JagBuf(capacity=6)
-    buf.p1(height)
-    buf.p2_alt3(spotanim_id)
-    buf.p1_alt2(((abs_x & 7) << 4) | (abs_z & 7))
-    buf.p2_alt1(delay)
-    return buf.to_bytes()
-
-
-# ═══════════════════════════════════════════════════════════════════
 # TRIM STATE — per-session, lives on the session object
 # ═══════════════════════════════════════════════════════════════════
 

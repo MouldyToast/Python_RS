@@ -3,9 +3,7 @@ loc_world.py — Dynamic loc state layered over static cache data.
 
 Engine-only after move #15 (door/gate MECHANICS live in
 content/generic/locs/door_mechanics.py). This module owns:
-  - Zone update wire (UPDATE_ZONE_PARTIAL_FOLLOWS / _ENCLOSED /
-    _FULL_FOLLOWS headers, LOC_DEL / LOC_ADD_CHANGE_V2 / LOC_ANIM /
-    SOUND_AREA / SYNTH_SOUND builders and senders)
+  - Zone update delivery using net.zone_codecs and net.effect_codecs
   - LocWorld — the dynamic loc registry (_changes), collision hooks,
     the revert scheduler (process_reverts / schedule_revert), and the
     world-visible swap primitives (move #19): remove_loc / place_loc /
@@ -19,8 +17,7 @@ engine/process/player_zone_update_processor.py (Pattern 2).
 
 import logging
 from net.effect_codecs import synth_sound
-from net.packet_framing import JagBuf
-from net.protocol_defs_r243 import ServerProt
+from net import zone_codecs as zones
 from engine.routefinder.loc_collision import toggle_loc
 from engine.game.zone_updates import ZoneUpdateQueue
 # Canonical packet-send body (batch 1, move #3) — engine ->
@@ -42,9 +39,6 @@ _zone_queue = ZoneUpdateQueue()
 # expose. 10 is roughly a screen's width; tune per caller if a sound
 # should carry further.
 SOUND_AREA_RANGE = 10
-
-# Revision 243 nested index inside UPDATE_ZONE_PARTIAL_ENCLOSED.
-ZONE_PROT_SOUND_AREA = 15
 
 # Full-volume plateau radius for area sounds, in tiles. The client
 # computes the plateau as (drop_off - 1), so drop_off=1 means NO
@@ -68,153 +62,27 @@ ANGLE_SOUTH = 3
 
 
 # ============================================================================
-# Zone update packet builders
-# ============================================================================
-
-def _pack_coord_in_zone(x, z):
-    return ((x & 7) << 4) | (z & 7)
-
-
-def _pack_loc_properties(shape, angle):
-    return ((shape & 0x1F) << 2) | (angle & 3)
-
-
-def _build_zone_header_at(base_x, base_z, abs_x, abs_z, level):
-    """UPDATE_ZONE_PARTIAL_FOLLOWS payload (3 bytes) relative to an
-    explicit build-area SW corner.
-    Wire: p1Alt1(level) + p1Alt1(zoneX) + p1Alt3(zoneZ).
-
-    ROOT world: SW corner is ((build_center >> 3) - 6) << 3 — use
-    _build_zone_header. WORLD ENTITY context: SW corner is the
-    REBUILD_WORLDENTITY_V4 baseX/baseZ directly, with NO -6 zone shift
-    (rsprox SessionTracker: world.rebuild(CoordGrid(0, baseX, baseZ)))."""
-    dx = ((abs_x >> 3) << 3) - base_x
-    dz = ((abs_z >> 3) << 3) - base_z
-    buf = JagBuf(capacity=3)
-    buf.p1_alt1(level)
-    buf.p1_alt1(dx)
-    buf.p1_alt3(dz)
-    return buf.to_bytes()
-
-
-def _build_zone_header(session, abs_x, abs_z, level):
-    """UPDATE_ZONE_PARTIAL_FOLLOWS payload (3 bytes), root-world build
-    area."""
-    ba_x = ((session.build_center_x >> 3) - 6) << 3
-    ba_z = ((session.build_center_z >> 3) - 6) << 3
-    return _build_zone_header_at(ba_x, ba_z, abs_x, abs_z, level)
-
-
-def _build_zone_enclosed_header(session, abs_x, abs_z, level):
-    """Revision 243 enclosed header: p1Alt2(zoneZ), p1Alt2(zoneX), p1(level)."""
-    ba_x = ((session.build_center_x >> 3) - 6) << 3
-    ba_z = ((session.build_center_z >> 3) - 6) << 3
-    dx = ((abs_x >> 3) << 3) - ba_x
-    dz = ((abs_z >> 3) << 3) - ba_z
-    buf = JagBuf(capacity=3)
-    buf.p1_alt2(dz)
-    buf.p1_alt2(dx)
-    buf.p1(level)
-    return buf.to_bytes()
-
-
-def _build_zone_full_header_at(base_x, base_z, abs_x, abs_z, level):
-    """UPDATE_ZONE_FULL_FOLLOWS payload (3 bytes)
-    relative to an explicit build-area SW corner.
-    Wire: p1Alt2(zoneZ) + p1Alt1(zoneX) + p1Alt2(level).
-
-    ROOT world: SW corner is ((build_center >> 3) - 6) << 3 — use
-    _build_zone_full_header. WORLD ENTITY context: SW corner is the
-    REBUILD_WORLDENTITY_V4 baseX/baseZ directly, NO -6 zone shift
-    (same convention as _build_zone_header_at)."""
-    dx = ((abs_x >> 3) << 3) - base_x
-    dz = ((abs_z >> 3) << 3) - base_z
-    buf = JagBuf(capacity=3)
-    buf.p1_alt2(dz)
-    buf.p1_alt1(dx)
-    buf.p1_alt2(level)
-    return buf.to_bytes()
-
-
-def _build_zone_full_header(session, abs_x, abs_z, level):
-    """UPDATE_ZONE_FULL_FOLLOWS payload (3 bytes), root-world build
-    area."""
-    ba_x = ((session.build_center_x >> 3) - 6) << 3
-    ba_z = ((session.build_center_z >> 3) - 6) << 3
-    return _build_zone_full_header_at(ba_x, ba_z, abs_x, abs_z, level)
-
-
-def _build_loc_del(abs_x, abs_z, shape, angle):
-    """LOC_DEL payload (2 bytes).
-    Wire: p1(locProps) + p1Alt2(coordInZone)."""
-    buf = JagBuf(capacity=2)
-    buf.p1(_pack_loc_properties(shape, angle))
-    buf.p1_alt2(_pack_coord_in_zone(abs_x, abs_z))
-    return buf.to_bytes()
-
-
-def build_loc_add_change(loc_id, x, z, shape, angle, op_flags=31, ops=None):
-    """Build the location update, with optional 1-based operation overrides."""
-    if not 0 <= loc_id <= 0xFFFFFF:
-        raise ValueError(f"Location ID out of range: {loc_id}")
-
-    buf = JagBuf(capacity=32)
-    coord = _pack_coord_in_zone(x, z)
-    properties = _pack_loc_properties(shape, angle)
-    overrides = ops or {}
-    if loc_id <= 0xFFFF:
-        # LocAddChangeV2Decoder
-        buf.p1_alt3(op_flags)
-        buf.p1_alt1(len(overrides))
-        for index, text in overrides.items():
-            buf.p1_alt1(index - 1)
-            buf.pjstr(text)
-        buf.p2_alt1(loc_id)
-        buf.p1(coord)
-        buf.p1(properties)
-        return ServerProt.LOC_ADD_CHANGE_V2, buf.to_bytes()
-
-    # LocAddChangeV3Decoder
-    buf.p1_alt1(properties)
-    buf.p1_alt3(coord)
-    buf.p1_alt2(len(overrides))
-    for index, text in overrides.items():
-        buf.p1_alt3(index - 1)
-        buf.pjstr(text)
-    buf.p1_alt2(op_flags)
-    buf.p3(loc_id)
-    return ServerProt.LOC_ADD_CHANGE_V3, buf.to_bytes()
+# Root-world origins are six zones behind the build centre. Entity
+# worlds pass their own southwest origin directly to the same codecs.
+def _build_origin(session):
+    return ((session.build_center_x >> 3) - 6) << 3, ((session.build_center_z >> 3) - 6) << 3
 
 
 def send_loc_add_ops_to(session, loc_id, x, z, level, shape, angle,
                         op_flags=31, ops=None):
     """Send LOC_ADD_CHANGE_V2 or LOC_ADD_CHANGE_V3 with custom ops."""
-    prot, payload = build_loc_add_change(loc_id, x, z, shape, angle, op_flags, ops)
-    _send(session, ServerProt.UPDATE_ZONE_PARTIAL_FOLLOWS,
-          _build_zone_header(session, x, z, level), f"ZONE_HDR({x},{z})")
+    prot, payload = zones.build_loc_add_change(loc_id, x, z, shape, angle, op_flags, ops)
+    _send(session, *zones.partial_header(*_build_origin(session), x, z, level), f"ZONE_HDR({x},{z})")
     _send(session, prot, payload,
           f"LOC_ADD_OPS({loc_id}@{x},{z} flags={op_flags} ops={ops})")
-
-
-def _build_loc_anim(abs_x, abs_z, shape, angle, seq_id):
-    """LOC_ANIM payload (4 bytes).
-    Wire: p1Alt2(coord) + p1Alt1(locProps) +
-    p2Alt3(seq id)."""
-    buf = JagBuf(capacity=4)
-    buf.p1_alt2(_pack_coord_in_zone(abs_x, abs_z))
-    buf.p1_alt1(_pack_loc_properties(shape, angle))
-    buf.p2_alt3(seq_id)
-    return buf.to_bytes()
 
 
 def _send_loc_anim_to(session, x, z, level, shape, angle, seq_id):
     """Send LOC_ANIM (with zone header) to ONE session. Same
     single-session pattern as _send_loc_add_to; route through
     ZoneUpdateQueue instead if multi-player broadcast ever matters."""
-    _send(session, ServerProt.UPDATE_ZONE_PARTIAL_FOLLOWS,
-          _build_zone_header(session, x, z, level), f"ZONE_HDR({x},{z})")
-    _send(session, ServerProt.LOC_ANIM,
-          _build_loc_anim(x, z, shape, angle, seq_id),
+    _send(session, *zones.partial_header(*_build_origin(session), x, z, level), f"ZONE_HDR({x},{z})")
+    _send(session, *zones.loc_anim(x, z, shape, angle, seq_id),
           f"LOC_ANIM(seq={seq_id}@{x},{z})")
 
 
@@ -225,38 +93,6 @@ def send_loc_anim(x, z, level, shape, angle, seq_id):
     touches _changes."""
     _zone_queue.queue_loc_anim(x=x, z=z, level=level,
                                shape=shape, angle=angle, seq_id=seq_id)
-
-
-def _build_sound_area(synth_id, abs_x, abs_z, range_tiles=SOUND_AREA_RANGE,
-                      drop_off=SOUND_AREA_DROPOFF, loops=1, delay=0):
-    """SOUND_AREA payload (7 bytes). Zone-local — needs a zone header.
-
-    Wire: p2Alt2(id) + p1Alt1(size) + p1Alt1(loops) +
-    p1Alt3(radius) + p1(coordInZone) + p1(delay).
-
-    loops=0 is silently a no-op in the client, so it is clamped to 1 —
-    a caller that means "silent" should not be calling this at all.
-
-    Falloff, from class349.method8972 (verified):
-      cutoff  = range << 7          hard: beyond this the sound is dropped
-      plateau = (drop_off - 1) << 7 full volume inside this
-      dist    = |dx| + |dz| - 128   MANHATTAN, so diagonals cost double
-      volume  = areaSoundVolume * (cutoff - dist) / (cutoff - plateau)
-    Linear in amplitude, not dB, so x0.1 is effectively silent. Usable
-    radius is about (range + 1) / 2 tiles diagonally, NOT `range`.
-    drop_off is the plateau, not a cosmetic "origin size" — at 1 there
-    is no plateau at all and the sound dies almost immediately. Setting
-    drop_off >= range + 1 gives flat full volume then a hard cliff.
-    BOTH fields are masked to 5 bits by the client; 31 is the max.
-    """
-    buf = JagBuf(capacity=7)
-    buf.p2_alt2(synth_id)
-    buf.p1_alt1(drop_off)
-    buf.p1_alt1(max(1, loops))
-    buf.p1_alt3(range_tiles & 0x1F)
-    buf.p1(_pack_coord_in_zone(abs_x, abs_z))
-    buf.p1(delay)
-    return buf.to_bytes()
 
 
 def _send_zone_loc_del(session, x, z, level, shape, angle):
@@ -288,24 +124,17 @@ def _send_sound_area_to(session, synth_id, x, z, level,
 
     Uses the nested SOUND_AREA index in UPDATE_ZONE_PARTIAL_ENCLOSED.
     """
-    payload = (
-        _build_zone_enclosed_header(session, x, z, level)
-        + bytes([ZONE_PROT_SOUND_AREA])
-        + _build_sound_area(
-            synth_id, x, z,
-            range_tiles=(SOUND_AREA_RANGE if range_tiles is None
-                         else range_tiles),
-            drop_off=drop_off, loops=loops, delay=delay))
-    _send(session, ServerProt.UPDATE_ZONE_PARTIAL_ENCLOSED, payload,
+    radius = SOUND_AREA_RANGE if range_tiles is None else range_tiles
+    sound = zones.area_sound(synth_id, x, z, radius, drop_off, loops, delay)
+    _send(session, *zones.enclosed_sound(*_build_origin(session), x, z, level, sound),
           f"ZONE_ENCLOSED[SOUND_AREA](synth={synth_id}@{x},{z})")
 
 
 def _send_loc_del_to(session, x, z, level, shape, angle):
     """Send a LOC_DEL (with zone header) to ONE session, unconditionally.
     Caller is responsible for the build-area check."""
-    _send(session, ServerProt.UPDATE_ZONE_PARTIAL_FOLLOWS,
-          _build_zone_header(session, x, z, level), f"ZONE_HDR({x},{z})")
-    _send(session, ServerProt.LOC_DEL, _build_loc_del(x, z, shape, angle),
+    _send(session, *zones.partial_header(*_build_origin(session), x, z, level), f"ZONE_HDR({x},{z})")
+    _send(session, *zones.loc_del(x, z, shape, angle),
           f"LOC_DEL({x},{z} s={shape} a={angle})")
 
 
@@ -314,16 +143,14 @@ def _send_zone_reset_to(session, x, z, level):
     modification in the 8x8 zone containing (x, z) client-side and sets
     the current-zone pointer, so persistent replay can follow.
     Caller is responsible for the build-area check."""
-    _send(session, ServerProt.UPDATE_ZONE_FULL_FOLLOWS,
-          _build_zone_full_header(session, x, z, level),
+    _send(session, *zones.full_header(*_build_origin(session), x, z, level),
           f"ZONE_RESET({x},{z})")
 
 
 def _send_loc_add_to(session, loc_id, x, z, level, shape, angle):
     """Send a location update with its zone header to one observer."""
-    prot, payload = build_loc_add_change(loc_id, x, z, shape, angle)
-    _send(session, ServerProt.UPDATE_ZONE_PARTIAL_FOLLOWS,
-          _build_zone_header(session, x, z, level), f"ZONE_HDR({x},{z})")
+    prot, payload = zones.build_loc_add_change(loc_id, x, z, shape, angle)
+    _send(session, *zones.partial_header(*_build_origin(session), x, z, level), f"ZONE_HDR({x},{z})")
     _send(session, prot, payload, f"LOC_ADD({loc_id}@{x},{z} s={shape} a={angle})")
 
 

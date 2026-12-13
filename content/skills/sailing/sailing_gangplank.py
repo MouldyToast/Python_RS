@@ -775,19 +775,15 @@ def _disembark_tick1(session):
     #    cur coords are NOT the helm.
     region = getattr(session, "sailing_region", None)
     if region is not None and boat_type is not None:
-        from engine.game.loc_world import (
-            _build_zone_header_at, _build_loc_anim,
-        )
+        from net.zone_codecs import partial_header, loc_anim
         helm_x, helm_z = boat_type.helm_tile
         helm_inactive = boat_type.helm.loc_inactive
         hx, hz = _instance_coord(boat_type, region, helm_x, helm_z)
         _send_we_zone_block(session, [
-            (ServerProt.UPDATE_ZONE_PARTIAL_FOLLOWS,
-             _build_zone_header_at(region.base_x, region.base_z,
+            (*partial_header(region.base_x, region.base_z,
                                    hx, hz, 1),
              "WE_ZONE_HDR(helm)"),
-            (ServerProt.LOC_ANIM,
-             _build_loc_anim(hx, hz, 10, 0, helm_inactive),
+            (*loc_anim(hx, hz, 10, 0, helm_inactive),
              f"WE_LOC_ANIM(helm,{helm_inactive})"),
         ])
 

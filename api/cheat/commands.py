@@ -782,7 +782,7 @@ def cmd_rawsound(session, server, args):
     if not args:
         raise CommandError("Usage: ::rawsound <14 hex chars>")
     from engine.game import loc_world as lw
-    from net.protocol_defs_r243 import ServerProt
+    from net.zone_codecs import enclosed_sound
     hexstr = args[0].replace(" ", "").lower()
     try:
         payload = bytes.fromhex(hexstr)
@@ -799,10 +799,7 @@ def cmd_rawsound(session, server, args):
                 f"({x},{z}) level={level} 2-byte windows={windows}")
     _msg(session, f"SOUND_AREA raw={payload.hex()} at ({x},{z})")
 
-    lw._send(session, ServerProt.UPDATE_ZONE_PARTIAL_ENCLOSED,
-             lw._build_zone_enclosed_header(session, x, z, level)
-             + bytes([lw.ZONE_PROT_SOUND_AREA])
-             + payload,
+    lw._send(session, *enclosed_sound(*lw._build_origin(session), x, z, level, payload),
              f"ZONE_ENCLOSED[SOUND_AREA](raw={payload.hex()})")
 
 
