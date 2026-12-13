@@ -1,4 +1,5 @@
 import { handleInboundSync } from "../network/serverConnection/handlers/inboundSync.js";
+import { getPerformancePolicy } from "./performance/PerformancePolicy.js";
 import { RenderDataWorkerPool } from "./worker/RenderDataWorkerPool.js";
 import { sendCloseModal } from "../network/serverConnection/outgoing/widgets.js";
 import { OsrsClient, RESIZABLE_GAMEFRAME_GROUP_ID, WELCOME_SCREEN_GROUP_ID } from "./OsrsClient.js";
@@ -79,7 +80,7 @@ function returnToStart() {
     connection?.close();
 }
 
-const workerPool = RenderDataWorkerPool.createForClient();
+const workerPool = RenderDataWorkerPool.create(getPerformancePolicy().workerCount);
 const manifestRequest = loadClientManifest();
 const login = createLoginRenderer(document.querySelector("#login"), {
     onSubmit: startLogin,

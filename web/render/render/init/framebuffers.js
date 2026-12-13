@@ -1,12 +1,11 @@
 import { makeFrameProgram } from "./shaders.js";
 
 const FRAME_TEXTURE_UNIT = 6;
-const REQUESTED_SAMPLES = 4;
-
-function getRequestedMsaaSamples(gl) {
+function getSupportedMsaaSamples(gl, requestedSamples) {
+    if (!requestedSamples) return 0;
     const color = gl.getInternalformatParameter(gl.RENDERBUFFER, gl.RGBA8, gl.SAMPLES);
     const depth = gl.getInternalformatParameter(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, gl.SAMPLES);
-    return color.find(samples => samples <= REQUESTED_SAMPLES && depth.includes(samples)) ?? 0;
+    return color.find(samples => samples <= requestedSamples && depth.includes(samples)) ?? 0;
 }
 
 function createRenderbuffer(gl, target, format, width, height, samples) {
@@ -26,13 +25,18 @@ function deleteTargets(gl, frame) {
     gl.deleteRenderbuffer(frame.depthTarget);
 }
 
-export function initTextureFramebuffer(gl, previous, width, height) {
-    if (previous?.width === width && previous.height === height) return previous;
-    if (previous) deleteTargets(gl, previous);
+export function initTextureFramebuffer(gl, previous, width, height, requestedSamples) {
+    const samples = previous?.requestedSamples === requestedSamples
+        ? previous.samples
+        : getSupportedMsaaSamples(gl, requestedSamples);
+    if (previous?.width === width && previous.height === height && previous.samples === samples) {
+        previous.requestedSamples = requestedSamples;
+        return previous;
+    }
+    if (previous?.ready) deleteTargets(gl, previous);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     const program = previous?.program ?? makeFrameProgram(gl);
-    const samples = previous?.samples ?? getRequestedMsaaSamples(gl);
-    const frame = { width, height, program, samples, heldFrameValid: false };
+    const frame = { width, height, program, samples, requestedSamples, heldFrameValid: false };
     frame.sceneFramebuffer = samples ? gl.createFramebuffer() : null;
     frame.textureFramebuffer = gl.createFramebuffer();
     frame.colorTexture = gl.createTexture();
@@ -60,7 +64,7 @@ export function initTextureFramebuffer(gl, previous, width, height) {
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     if (!frame.ready) {
         deleteTargets(gl, frame);
-        return { width, height, program, samples, ready: false, heldFrameValid: false };
+        return { width, height, program, samples, requestedSamples, ready: false, heldFrameValid: false };
     }
 
     gl.useProgram(program);
@@ -78,6 +82,7 @@ export function resolveSceneFramebuffer(gl, frame) {
 
 export function presentSceneFramebuffer(gl, frame) {
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
     gl.disable(gl.BLEND);
     gl.disable(gl.DEPTH_TEST);
     gl.disable(gl.CULL_FACE);

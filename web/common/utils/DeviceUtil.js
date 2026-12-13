@@ -1,5 +1,9 @@
 const userAgent = typeof navigator !== "undefined" ? navigator.userAgent : "";
 const touchPoints = typeof navigator !== "undefined" ? navigator.maxTouchPoints : 0;
+export const checkIphone = () => /iPhone/i.test(userAgent);
+export const checkAndroid = () => /Android/i.test(userAgent);
+export const checkMobile = () => checkAndroid() || checkIphone();
+
 export function checkIos() {
     // iPad on iOS 13 detection
     const isIpad = userAgent.includes("Macintosh") && touchPoints >= 1;
@@ -23,9 +27,9 @@ export const isSafari = checkSafari();
 
 const mobile = typeof location !== "undefined" ? new URLSearchParams(location.search).get("mobile") : null;
 export const forceMobileMode = mobile === "1" || mobile === "true";
-export const isMobileMode = /Android/i.test(userAgent) || isIos || forceMobileMode;
+export const isMobileMode = checkAndroid() || isIos || forceMobileMode;
 
-const hasCoarsePointer = touchPoints > 0 && typeof matchMedia === "function" &&
+export const hasCoarsePointer = touchPoints > 0 && typeof matchMedia === "function" &&
     matchMedia("(pointer: coarse)").matches;
 export const isHandheldDevice = isMobileMode || isIos || hasCoarsePointer;
 

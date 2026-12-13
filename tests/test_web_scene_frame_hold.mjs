@@ -38,7 +38,7 @@ test("WebGL resolves the scene once, reuses its texture while held, and invalida
     const methods = [
         "bindFramebuffer", "bindRenderbuffer", "renderbufferStorageMultisample",
         "framebufferRenderbuffer", "framebufferTexture2D", "blitFramebuffer",
-        "activeTexture", "bindTexture", "texStorage2D", "texParameteri", "drawArrays",
+        "viewport", "renderbufferStorage", "activeTexture", "bindTexture", "texStorage2D", "texParameteri", "drawArrays",
         "useProgram", "disable", "bindVertexArray", "uniform1i", "deleteFramebuffer",
         "deleteTexture", "deleteRenderbuffer", "deleteProgram", "shaderSource",
         "compileShader", "attachShader", "deleteShader", "linkProgram",
@@ -60,6 +60,9 @@ test("WebGL resolves the scene once, reuses its texture while held, and invalida
     gl.TEXTURE0 = 0;
     const host = {
         sceneFrameGL: gl,
+        samples: 4,
+        getRequestedMsaaSamples() { return this.samples; },
+        getSceneRenderSize: canvas => canvas,
         sceneFrameHold: new SceneFrameHold(),
     };
     const canvas = { width: 800, height: 600 };
@@ -76,9 +79,15 @@ test("WebGL resolves the scene once, reuses its texture while held, and invalida
     assert.equal(calls.filter(call => call[0] === "drawArrays").length, 1);
     assert.equal(calls.filter(call => call[0] === "blitFramebuffer").length, 0);
 
+    host.samples = 0;
+    assert.equal(beginSceneFrame(host, gl, canvas, "scene", false, 30), false);
+    assert.equal(host.textureFramebuffer.samples, 0);
+    assert.ok(calls.some(call => call[0] === "deleteFramebuffer" && call[1] === textureFramebuffer));
+
+    const resizedTarget = host.textureFramebuffer.textureFramebuffer;
     canvas.width = 900;
     assert.equal(beginSceneFrame(host, gl, canvas, "scene", false, 40), false);
-    assert.ok(calls.some(call => call[0] === "deleteFramebuffer" && call[1] === textureFramebuffer));
+    assert.ok(calls.some(call => call[0] === "deleteFramebuffer" && call[1] === resizedTarget));
     assert.equal(host.textureFramebuffer.heldFrameValid, false);
     disposeFramebuffers(gl, host.textureFramebuffer);
 });

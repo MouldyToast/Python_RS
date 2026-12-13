@@ -1,3 +1,4 @@
+import { initPerformancePolicy } from "../../game/performance/PerformancePolicy.js";
 import { subscribeTick } from "../../network/serverConnection/timing.js";
 import { GameStateChanged, GameTick } from "../api/events/index.js";
 import { toRuneLiteGameState } from "../impl/GameStateMapping.js";
@@ -35,6 +36,7 @@ export class RuneLite {
         });
         subscribeTick(() => this.eventBus.post(new GameTick()));
         if (!this.loadPlugins) return;
+        initPerformancePolicy(this.configManager);
         this.pluginManager.loadCorePlugins(CORE_PLUGINS);
         for (const plugin of this.pluginManager.getPlugins()) this.client.clientPlugins.add(plugin);
     }

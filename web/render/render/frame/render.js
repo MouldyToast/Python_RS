@@ -23,8 +23,9 @@ export function beginSceneFrame(host, gl, canvas, sceneProgram, squareReady, now
         host.clearSceneFrame();
         host.sceneFrameGL = gl;
     }
+    const {width, height} = host.getSceneRenderSize(canvas);
     const frame = host.textureFramebuffer = initTextureFramebuffer(
-        gl, host.textureFramebuffer, canvas.width, canvas.height,
+        gl, host.textureFramebuffer, width, height, host.getRequestedMsaaSamples(),
     );
     if (host.sceneFrameHold.update(frame.heldFrameValid, squareReady, now)) {
         presentSceneFramebuffer(gl, frame);
@@ -34,6 +35,9 @@ export function beginSceneFrame(host, gl, canvas, sceneProgram, squareReady, now
     if (frame.ready) {
         frame.heldFrameValid = false;
         gl.bindFramebuffer(gl.FRAMEBUFFER, frame.sceneFramebuffer ?? frame.textureFramebuffer);
+        gl.viewport(0, 0, frame.width, frame.height);
+    } else {
+        gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
     }
     gl.useProgram(sceneProgram);
     return false;

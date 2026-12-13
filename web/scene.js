@@ -968,7 +968,6 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         const squareReady = instanceHost.instance
             ? instanceHost.instance.applied > 0
             : mapManager.isSquareDrawnAt(position.x, position.z);
-        gl.viewport(0, 0, canvas.width, canvas.height);
         if (beginSceneFrame(renderer, gl, canvas, program, squareReady, now)) {
             renderer.interactionView = undefined;
             renderer.osrsClient.runMouseFollowingTimers();

@@ -12,6 +12,7 @@ import { VARBIT_COMBATLEVEL_TRANSMIT, VARBIT_ROOF_REMOVAL, VARBIT_ROOF_REMOVAL_O
 import { GameState } from "./login/GameState.js";
 import { createRenderer } from "./GameRenderers.js";
 import { VarcPersistence } from "./vars/VarcPersistence.js";
+import { getPerformancePolicy } from "./performance/PerformancePolicy.js";
 import { RenderDataWorkerPool } from "./worker/RenderDataWorkerPool.js";
 import { GameStateMachine } from "./state/GameStateMachine.js";
 import { SidebarStore } from "./sidebar/SidebarStore.js";
@@ -277,7 +278,7 @@ export class OsrsClient {
             renderer.osrsClient = this;
             this.worldRenderer = renderer;
         }
-        if (!worker) worker = RenderDataWorkerPool.createForClient();
+        if (!worker) worker = RenderDataWorkerPool.create(getPerformancePolicy().workerCount);
         this.workerPool = worker;
         this.stateMachine.transition(GameState.LOADING);
         const workerReady = this.initWorkerCache(manifest);

@@ -7,7 +7,9 @@ import { SceneRaycaster } from "../game/scene/SceneRaycaster.js";
 import { checkInteractions } from "./render/interact/check.js";
 import { computeTileAt, screenToRay } from "./render/interact/menu2.js";
 import { Renderer } from "../game/render/Renderer.js";
-import { getCanvasResolutionScale } from "./render/quality.js";
+import { getCanvasResolutionScale, getSceneRenderSize } from "./render/quality.js";
+import { getRequestedMsaaSamples } from "./render/settings.js";
+import { getPerformancePolicy } from "../game/performance/PerformancePolicy.js";
 import { isSupported } from "./render/misc.js";
 import { loadScene } from "../scene.js";
 import { RoofCutaway } from "./RoofCutaway.js";
@@ -74,7 +76,22 @@ export class WebGLOsrsRenderer extends Renderer {
     }
 
     initCache() {
+        this.applyPerformancePolicy(getPerformancePolicy());
         initCache(this);
+    }
+
+    applyPerformancePolicy(policy) {
+        this.msaaEnabled = policy.sceneMsaaSamples > 0;
+        this.performanceMsaaSamples = policy.sceneMsaaSamples;
+        this.scheduleInteractionFrame?.();
+    }
+
+    getRequestedMsaaSamples() {
+        return getRequestedMsaaSamples(this);
+    }
+
+    getSceneRenderSize(canvas) {
+        return getSceneRenderSize(this, canvas);
     }
 
     disposeStartup() {
@@ -146,6 +163,6 @@ export class WebGLOsrsRenderer extends Renderer {
     }
 
     getCanvasResolutionScale(cssWidth, cssHeight) {
-        return getCanvasResolutionScale(cssWidth, cssHeight);
+        return getCanvasResolutionScale(this, cssWidth, cssHeight);
     }
 }
