@@ -1,17 +1,54 @@
 // Widget sprite and font texture ownership follows TSPS. See web/LICENSE-cache-model-reader.
 import { BitmapFont, decodeFontMetrics } from "../../rs/font/BitmapFont.js";
+import { SpritePixels } from "../../rs/sprite/SpritePixels.js";
 import { SpriteLoader } from "../../rs/sprite/SpriteLoader.js";
 
-function spriteCanvas(sprite, glyph = false, frame = glyph) {
+function spriteCanvas(sprite, glyph = false) {
     const canvas = document.createElement("canvas");
-    canvas.width = frame ? sprite.frameWidth : sprite.width;
-    canvas.height = frame ? sprite.frameHeight : sprite.height;
+    canvas.width = glyph ? sprite.frameWidth : sprite.width;
+    canvas.height = glyph ? sprite.frameHeight : sprite.height;
     const pixels = new Uint8ClampedArray(sprite.pixels);
     if (glyph) {
         for (let i = 0; i < pixels.length; i += 4) pixels.fill(255, i, i + 3);
     }
     canvas.getContext("2d").putImageData(new ImageData(pixels, sprite.frameWidth, sprite.frameHeight),
-        frame ? 0 : sprite.x, frame ? 0 : sprite.y);
+        glyph ? 0 : sprite.x, glyph ? 0 : sprite.y);
+    return canvas;
+}
+
+function widgetSpriteToCanvas(sprite, flipH, flipV, borderType, shadowColor) {
+    const rgba = sprite.pixels;
+    const pixels = new Int32Array(sprite.frameWidth * sprite.frameHeight);
+    for (let i = 0; i < pixels.length; i++) {
+        const offset = i * 4;
+        if (rgba[offset + 3]) {
+            pixels[i] = (rgba[offset + 3] << 24) | (rgba[offset] << 16) | (rgba[offset + 1] << 8) | rgba[offset + 2];
+        }
+    }
+    const transformed = SpritePixels.fromPixels(pixels, sprite.frameWidth, sprite.frameHeight);
+    Object.assign(transformed, {width: sprite.width, height: sprite.height, xOffset: sprite.x, yOffset: sprite.y});
+    if (flipV) transformed.flipVertically();
+    if (flipH) transformed.flipHorizontally();
+    if (borderType > 0) transformed.pad(borderType);
+    if (borderType >= 1) transformed.outline(0x000001);
+    if (borderType >= 2) transformed.outline(0xffffff);
+    if (shadowColor !== 0) transformed.shadow(shadowColor);
+
+    const normalized = transformed.copyNormalized();
+    const data = new Uint8ClampedArray(normalized.pixels.length * 4);
+    for (let i = 0; i < normalized.pixels.length; i++) {
+        const pixel = normalized.pixels[i];
+        if (pixel === 0) continue;
+        const offset = i * 4;
+        data[offset] = (pixel >>> 16) & 255;
+        data[offset + 1] = (pixel >>> 8) & 255;
+        data[offset + 2] = pixel & 255;
+        data[offset + 3] = (pixel >>> 24) || 255;
+    }
+    const canvas = document.createElement("canvas");
+    canvas.width = normalized.width;
+    canvas.height = normalized.height;
+    canvas.getContext("2d").putImageData(new ImageData(data, canvas.width, canvas.height), 0, 0);
     return canvas;
 }
 
@@ -50,23 +87,31 @@ export class TextureCache {
         });
     }
 
-    getSpriteGroupFrame(name, frame) {
-        const id = this.cache.sprites.getArchiveId(name);
-        const sprites = this.load(this.spriteGroups, id, async () => {
-            const group = await SpriteLoader.loadIntoIndexedSprites(this.cache.sprites, id);
-            return group?.map(sprite => ({
-                texture: this.renderer.texture(spriteCanvas(sprite, false, true)),
-                width: sprite.frameWidth, height: sprite.frameHeight,
+    getByNameToken(token) {
+        const sprites = this.cache.sprites;
+        const id = sprites.getArchiveId(token);
+        if (id >= 0) return this.getWidgetSpriteById(id);
+        const match = /^(.*),(\d+)$/.exec(token);
+        if (!match) return;
+        const archive = sprites.getArchiveId(match[1]);
+        const group = this.load(this.spriteGroups, archive, async () => {
+            const frames = await SpriteLoader.loadIntoIndexedSprites(sprites, archive);
+            return frames?.map(sprite => ({
+                texture: this.renderer.texture(spriteCanvas(sprite)),
+                width: sprite.width, height: sprite.height,
             }));
         });
-        return sprites?.[frame];
+        return group?.[Number(match[2])] ?? group?.[0];
     }
 
-    getWidgetSpriteMaskById(id) {
-        return this.load(this.spriteMasks, id, async () => {
+    getWidgetSpriteMaskById(id, {borderType = 0, shadowColor = 0, flipH = false, flipV = false} = {}) {
+        if (id < 0) return;
+        const key = `${id}:${borderType}:${shadowColor}:${Number(flipH)}:${Number(flipV)}`;
+        return this.load(this.spriteMasks, key, async () => {
             const sprite = await SpriteLoader.loadIntoIndexedSprite(this.cache.sprites, id);
             if (!sprite) return;
-            const canvas = spriteCanvas(sprite);
+            const canvas = borderType || shadowColor || flipH || flipV
+                ? widgetSpriteToCanvas(sprite, flipH, flipV, borderType, shadowColor) : spriteCanvas(sprite);
             const {width, height} = canvas;
             const {data} = canvas.getContext("2d").getImageData(0, 0, width, height);
             const xStarts = new Int32Array(height), xWidths = new Int32Array(height);
@@ -87,7 +132,13 @@ export class TextureCache {
                 xStarts[row] = start;
                 xWidths[row] = end - start;
             }
-            return {texture: this.renderer.texture(canvas), width, height, xStarts, xWidths};
+            return {texture: this.renderer.texture(canvas), width, height, xStarts, xWidths,
+                contains(x, y) {
+                    const row = y | 0;
+                    if (row < 0 || row >= height) return false;
+                    const start = xStarts[row];
+                    return (x | 0) >= start && (x | 0) <= start + xWidths[row];
+                }};
         });
     }
 

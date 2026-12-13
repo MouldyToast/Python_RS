@@ -25,7 +25,6 @@ export class WidgetManager {
         this.minimapWidget = this.compassWidget = undefined;
         this.preciseDirtyWidgets = new Set();
         this.lastMinimapWidget = undefined;
-        this.lastCompassAngle = undefined;
     }
 
     setMinimapState(state) {
@@ -43,10 +42,12 @@ export class WidgetManager {
         if (widget) this.preciseDirtyWidgets.add(widget);
     }
 
-    updateCompassAngle(angle) {
+    updateCompassAngle(cameraYaw) {
         const widget = this.compassWidget;
-        if (!widget || !this.isMinimapCompassVisible() || angle === this.lastCompassAngle) return;
-        this.lastCompassAngle = angle;
+        if (!widget || !this.isMinimapCompassVisible()) return;
+        const spriteAngle = ((-cameraYaw | 0) * 32) & 0xffff;
+        if (spriteAngle === (widget.spriteAngle ?? 0)) return;
+        widget.spriteAngle = spriteAngle;
         this.invalidateWidgetRect(widget);
     }
 
@@ -74,7 +75,6 @@ export class WidgetManager {
         this.rootInterface = groupId;
         this.root = undefined;
         this.minimapWidget = this.compassWidget = undefined;
-        this.lastCompassAngle = undefined;
         this.preciseDirtyWidgets.clear();
         this.interfaceParents.clear();
         // TSPS keeps decoded groups across root changes. Only the active

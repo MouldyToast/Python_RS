@@ -1,3 +1,4 @@
+import { spriteMaskRows } from "./widgetDrawRules.js";
 import { hintArrow, hintArrowTileOffset, isHintArrowBlinkOn } from "../../../game/HintArrow.js";
 import { actorPosition } from "../../../scene_actor.js";
 import { createMinimapGeometry } from "../../../game/scene/minimapProjection.js";
@@ -61,9 +62,9 @@ function drawRectangle(renderer, widget, x, y, width, height, alpha) {
     }
 }
 
-function getMinimapMask(textures, id, widget, x, y) {
+function getMinimapMask(textures, id, widget, x, y, options) {
     if (!(id >= 0)) return;
-    const sprite = textures.getWidgetSpriteMaskById(id);
+    const sprite = textures.getWidgetSpriteMaskById(id, options);
     if (!sprite) return;
     const {width, height} = sprite;
     const left = x + Math.round((widget.width - width) / 2);
@@ -72,27 +73,30 @@ function getMinimapMask(textures, id, widget, x, y) {
 }
 
 function containsMinimapPoint(mask, x, y) {
-    const row = Math.floor(y - mask.y), col = Math.floor(x - mask.x);
-    return row >= 0 && row < mask.height && col >= mask.xStarts[row] &&
-        col < mask.xStarts[row] + mask.xWidths[row];
+    return mask.contains(Math.floor(x - mask.x), Math.floor(y - mask.y));
 }
 
-function drawCompass(renderer, {manager, textures, client}, widget, x, y) {
+function drawCompass(renderer, {manager, textures}, widget, x, y) {
     const mask = getMinimapMask(textures, widget.spriteId, widget, x, y);
-    if (!mask) return;
-    const view = client.renderer?.minimapView;
-    renderer.setMask(mask);
-    renderer.drawQuad(null, mask.x, mask.y, mask.width, mask.height, 0);
-    if (view && manager.isMinimapCompassVisible()) {
-        const compassId = manager.compassSpriteId >= 0 ? manager.compassSpriteId :
-            textures.cache.sprites.getArchiveId("compass");
-        const compass = textures.getWidgetSpriteById(compassId);
-        if (compass) {
-            renderer.drawQuad(compass.texture, mask.x + (mask.width - compass.width) / 2,
-                mask.y + (mask.height - compass.height) / 2, compass.width, compass.height, 0xffffff, 1, view.angle);
+    if (!manager.isMinimapCompassVisible()) {
+        if (!mask) return;
+        for (const row of spriteMaskRows(mask.xStarts, mask.xWidths)) {
+            renderer.drawQuad(null, mask.x + row.x, mask.y + row.y, row.w, row.h, 0);
         }
+        return;
     }
-    renderer.setMask();
+    if (!(manager.compassSpriteId >= 0)) return;
+    const compass = textures.getWidgetSpriteById(manager.compassSpriteId);
+    if (!compass) return;
+    const angle = widget.spriteAngle ?? 0;
+    if (!mask) {
+        renderer.drawQuad(compass.texture, x, y, widget.width, widget.height, 0xffffff, 1, angle * Math.PI / 32768);
+        return;
+    }
+    const u = (compass.width - mask.width) / (2 * compass.width);
+    const v = (compass.height - mask.height) / (2 * compass.height);
+    renderer.drawTextureRotatedMasked(compass, mask, mask.x, mask.y, mask.width, mask.height,
+        angle, 65536, u, v, 1 - u, 1 - v);
 }
 
 function getMinimapDots(client, view) {
@@ -163,13 +167,13 @@ function drawHintArrow(textures, minimapRenderer, client, view, mask, zoom, now)
     const point = minimapRenderer.relativeToScreen(dx, dy);
     const {centerX, centerY} = minimapRenderer;
     if ((dx * dx + dy * dy) * zoom * zoom > 4225) {
-        const edge = textures.getSpriteGroupFrame("mapedge", 0);
+        const edge = textures.getByNameToken("mapedge,0");
         const angle = Math.atan2(point.x - centerX, centerY - point.y);
         const radius = mask.width / 2 - 25;
         minimapRenderer.drawOverlay(edge, centerX + Math.sin(angle) * radius,
             centerY - Math.cos(angle) * radius - 10, undefined, undefined, angle, 15, 15);
     } else {
-        const marker = textures.getSpriteGroupFrame("mapmarker", 1);
+        const marker = textures.getByNameToken("mapmarker,1");
         if (marker) minimapRenderer.drawOverlay(marker, point.x, point.y, marker.width, marker.height, 0,
             Math.floor(marker.width / 2), Math.floor(marker.height / 2));
     }
@@ -177,7 +181,12 @@ function drawHintArrow(textures, minimapRenderer, client, view, mask, zoom, now)
 
 function drawMinimap(renderer, {manager, textures, minimapRenderer, client, now}, widget, x, y, clip) {
     const view = client.renderer?.minimapView;
-    const mask = getMinimapMask(textures, widget.spriteId, widget, x, y);
+    const spriteOptions = {
+        borderType: widget.borderType | 0, shadowColor: (widget.graphicShadow ?? widget.shadowColor) | 0,
+        flipH: Boolean(widget.horizontalFlip || widget.flippedH),
+        flipV: Boolean(widget.verticalFlip || widget.flippedV),
+    };
+    const mask = getMinimapMask(textures, widget.spriteId, widget, x, y, spriteOptions);
     if (!mask) return;
     if (!view || !manager.isMinimapMapVisible()) {
         renderer.setMask(mask);
@@ -186,7 +195,8 @@ function drawMinimap(renderer, {manager, textures, minimapRenderer, client, now}
         return;
     }
     const clickMask = widget.spriteId2 >= 0 && widget.spriteId2 !== widget.spriteId
-        ? getMinimapMask(textures, widget.spriteId2, widget, x, y) : mask;
+        ? getMinimapMask(textures, widget.spriteId2, widget, x, y, spriteOptions) : mask;
+    if (!clickMask) return;
     const {x: worldX, z: worldY, level, angle, maps, hidden} = view;
     const zoom = (client.minimapZoom ?? 4) / 4;
     minimapRenderer.begin(mask, angle, zoom);
@@ -215,7 +225,7 @@ function drawMinimap(renderer, {manager, textures, minimapRenderer, client, now}
         }
     }
     for (const dot of getMinimapDots(client, view)) {
-        minimapRenderer.queueDot(textures.getSpriteGroupFrame("mapdots", dot.frame),
+        minimapRenderer.queueDot(textures.getByNameToken(`mapdots,${dot.frame}`),
             (dot.x - worldX) * 4, (worldY - dot.z) * 4);
     }
     minimapRenderer.flushDots();
@@ -228,7 +238,7 @@ function drawMinimap(renderer, {manager, textures, minimapRenderer, client, now}
         if (Math.floor(worldX) === destination.x && Math.floor(worldY) === destination.y) {
             client.clientState.destination = undefined;
         } else {
-            const flag = textures.getSpriteGroupFrame("mapmarker", 0);
+            const flag = textures.getByNameToken("mapmarker,0");
             if (flag) {
                 const point = project((destination.x + 0.5 - worldX) * 4, (worldY - destination.y - 0.5) * 4);
                 minimapRenderer.drawOverlay(flag, point.x, point.y, flag.width, flag.height, 0,

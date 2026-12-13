@@ -4,6 +4,7 @@ import { clearHintArrow, hintArrow } from "../web/game/HintArrow.js";
 import { decodeServerPacket } from "../web/network/packet/ServerBinaryDecoder.js";
 import { handleHintArrow } from "../web/network/serverConnection/handlers/authTick.js";
 import { publishMinimapView } from "../web/render/render/minimap.js";
+import { WidgetManager } from "../web/widgets/WidgetManager.js";
 import { MinimapRenderer } from "../web/widgets/gl/MinimapRenderer.js";
 import { renderWidgetTreeGL } from "../web/widgets/gl/widgetsGl/renderWidgetTree.js";
 
@@ -12,14 +13,13 @@ function drawMinimap({angle = 0, zoom = 4, state = 0, playerX = 3200, now = 0, i
     const batches = [];
     const renderer = {clip() {}, setMask() {}, drawQuad: (...args) => quads.push(args),
         drawTextureBatch: (texture, vertices) => batches.push([texture, ...vertices])};
-    const mask = {width: 100, height: 100, xStarts: Array(100).fill(0), xWidths: Array(100).fill(100)};
+    const mask = {width: 100, height: 100, xStarts: Array(100).fill(0), xWidths: Array(100).fill(100),
+        contains(x, y) { return y >= 0 && y < 100 && x >= this.xStarts[y] && x <= this.xStarts[y] + this.xWidths[y]; }};
     const textures = {
         getWidgetSpriteMaskById: id => id === 2
             ? {...mask, xStarts: Array(100).fill(25), xWidths: Array(100).fill(50)} : mask,
-        getSpriteGroupFrame: (group, frame) => ({
-            texture: group === "mapedge" ? "edge" : frame,
-            width: group === "mapedge" ? 30 : 5, height: group === "mapedge" ? 30 : 5,
-        }),
+        getByNameToken: token => token === "mapedge,0" ? {texture: "edge", width: 30, height: 30} :
+            {texture: Number(token.split(",")[1]), width: 5, height: 5},
     };
     const minimapRenderer = new MinimapRenderer(renderer, textures);
     const manager = {isMinimapMapVisible: () => state !== 2, isMinimapClickable: () => state === 0};
@@ -44,6 +44,8 @@ test("the widget projects tile centers and inverts rotation and zoom using the c
     assert.deepEqual(click.tileAt(50, 53.9), {x: 3200, y: 3200});
     assert.deepEqual(click.tileAt(50, 54.1), {x: 3201, y: 3200});
     assert.equal(click.tileAt(24, 50), undefined);
+    assert.ok(click.contains(75, 50));
+    assert.equal(click.contains(76, 50), false);
     assert.equal(client.clientState.destination, undefined);
 });
 
@@ -93,4 +95,29 @@ test("revision-243 hints dispatch through the widget as blinking markers and edg
     } finally {
         clearHintArrow();
     }
+});
+
+
+test("compass rotates its mask-sized center crop and fills the mask runs when hidden", () => {
+    const rendererCalls = [];
+    const renderer = {clip() {}, drawQuad: (...args) => rendererCalls.push(args),
+        drawTextureRotatedMasked: (...args) => rendererCalls.push(args)};
+    const manager = new WidgetManager({});
+    manager.compassSpriteId = 91;
+    const widget = manager.compassWidget = {contentType: 1339, spriteId: 1179, x: 1, y: 2, width: 35, height: 35};
+    const sprite = {texture: "compass", width: 51, height: 51};
+    const mask = {texture: "mask", width: 33, height: 33, xStarts: [1, 1, 0], xWidths: [2, 2, 0]};
+    const textures = {getWidgetSpriteMaskById: () => mask, getWidgetSpriteById: () => sprite};
+    const draw = () => renderWidgetTreeGL(renderer, widget, {manager, textures, minimapRenderer: {},
+        hitRects: [], clip: {x0: 0, y0: 0, x1: 100, y1: 100}});
+    manager.updateCompassAngle(512);
+    assert.equal(widget.spriteAngle, 49152);
+    assert.ok(manager.preciseDirtyWidgets.has(widget));
+    draw();
+    assert.deepEqual(rendererCalls[0], [sprite, {...mask, x: 2, y: 3},
+        2, 3, 33, 33, 49152, 65536, 9 / 51, 9 / 51, 1 - 9 / 51, 1 - 9 / 51]);
+    rendererCalls.length = 0;
+    manager.setMinimapState(3);
+    draw();
+    assert.deepEqual(rendererCalls, [[null, 3, 3, 2, 2, 0]]);
 });

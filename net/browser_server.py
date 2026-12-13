@@ -189,6 +189,7 @@ ASSETS = {
     "/rs/map/WorldMapArea.js": ("rs/map/WorldMapArea.js", "text/javascript; charset=utf-8"),
     "/rs/cs2/handlers/WorldMapOps.js": ("rs/cs2/handlers/WorldMapOps.js", "text/javascript; charset=utf-8"),
     "/widgets/gl/widgetsGl/worldMapLabels.js": ("widgets/gl/widgetsGl/worldMapLabels.js", "text/javascript; charset=utf-8"),
+    "/widgets/gl/widgetsGl/widgetDrawRules.js": ("widgets/gl/widgetsGl/widgetDrawRules.js", "text/javascript; charset=utf-8"),
     "/widgets/gl/widgetsGl/renderWidgetTree.js": ("widgets/gl/widgetsGl/renderWidgetTree.js", "text/javascript; charset=utf-8"),
     "/widgets/gl/widgetsOverlayFactory.js": ("widgets/gl/widgetsOverlayFactory.js", "text/javascript; charset=utf-8"),
     "/widgets/WidgetItemModel.js": ("widgets/WidgetItemModel.js", "text/javascript; charset=utf-8"),

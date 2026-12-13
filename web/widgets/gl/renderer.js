@@ -29,6 +29,7 @@ uniform sampler2D image;
 uniform vec4 tint;
 uniform bool textured;
 uniform vec2 flip;
+uniform vec4 contentUv;
 uniform sampler2D maskImage;
 uniform vec4 maskBounds;
 uniform bool masked;
@@ -41,7 +42,8 @@ void main() {
         if (any(lessThan(m, vec2(0.))) || any(greaterThanEqual(m, vec2(1.))) ||
             texture(maskImage, m).a > .5) discard;
     }
-    color = tint * (textured ? texture(image, mix(uv, 1. - uv, flip)) : vec4(1.));
+    vec2 contentPoint = mix(contentUv.xy, contentUv.zw, mix(uv, 1. - uv, flip));
+    color = tint * (textured ? texture(image, contentPoint) : vec4(1.));
 }`;
 
 export class GLRenderer {
@@ -59,7 +61,7 @@ export class GLRenderer {
         }
         gl.linkProgram(program);
         if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program));
-        this.locations = Object.fromEntries(["batched", "rect", "viewport", "angle", "tint", "textured", "flip", "masked", "maskImage", "maskBounds"]
+        this.locations = Object.fromEntries(["batched", "rect", "viewport", "angle", "tint", "textured", "flip", "contentUv", "masked", "maskImage", "maskBounds"]
             .map(key => [key, gl.getUniformLocation(program, key)]));
         this.white = this.texture(new ImageData(new Uint8ClampedArray([255, 255, 255, 255]), 1, 1));
     }
@@ -83,6 +85,7 @@ export class GLRenderer {
         gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
         gl.uniform2f(locations.viewport, width, height);
         this.setMask();
+        gl.uniform4f(locations.contentUv, 0, 0, 1, 1);
     }
 
     setMask(mask) {
@@ -113,6 +116,16 @@ export class GLRenderer {
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
         return texture;
+    }
+
+    drawTextureRotatedMasked(contentTex, maskTex, x, y, w, h, angle, angleScale = 65536,
+        contentU0 = 0, contentV0 = 0, contentU1 = 1, contentV1 = 1) {
+        const {gl, locations} = this;
+        this.setMask({texture: maskTex.texture, x, y, width: w, height: h});
+        gl.uniform4f(locations.contentUv, contentU0, contentV0, contentU1, contentV1);
+        this.drawQuad(contentTex.texture, x, y, w, h, 0xffffff, 1, angle * Math.PI * 2 / angleScale);
+        gl.uniform4f(locations.contentUv, 0, 0, 1, 1);
+        this.setMask();
     }
 
     drawTextureBatch(texture, vertices) {

@@ -227,6 +227,8 @@ On a moving deck, the minimap uses the renderer's deck-to-world projection and f
 
 Native revision-243 `HINT_ARROW` (opcode 92, six bytes) passes from the relay through `ServerBinaryDecoder` and `authTick` to `HintArrow`. The minimap paints the blinking target after the center marker and before the destination flag. Cache 2796 supplies `mapmarker,1` and `mapedge,0`. Wire layout follows rsprox `ff7f31d`. World-space hint overlays have their own TSPS draw path.
 
+The minimap's named markers use `TextureCache.getByNameToken` with the normalized cache sprite dimensions and offsets. Clientcode 1338 applies the widget's flips, outline and shadow to both its render and click masks. Clientcode 1339 takes its angle from `WidgetManager.updateCompassAngle` and draws the center-cropped compass through the mask. A disabled compass fills the horizontal spans from `widgetDrawRules.spriteMaskRows`.
+
 ## Revision 243 floating world-map controls
 
 Pinned TSPS `NetworkBuilder.ts` routes world-map orb operation 2 through `PacketSender.toggleWorldMap`, which sends the player marker and mounts group 595 under the gameframe's floater. Python_RS uses the existing native revision 243 handlers. The browser forwards operation 2 on orb `160:55` and the close/legend operations on `595:4`, `595:38`, and `595:24` through `IF_BUTTONX`. Group 595's cache on-load script 1707 creates the controls. The browser uses the shared widget event, operation, and shortcut paths.

@@ -77,7 +77,7 @@ export class WidgetsOverlay {
         if (!previous || maps.length !== previous.length || maps.some((map, i) => map !== previous[i])) {
             manager.invalidateWidgetRect(manager.minimapWidget);
         }
-        manager.updateCompassAngle(view.angle);
+        manager.updateCompassAngle(this.client.renderer.getCameraAngles().yaw);
         const activeHint = hintArrow.type !== 0;
         const deadline = manager.updateMinimap(minimapSignature(this.client, view), now,
             MINIMAP_REFRESH_MS, minimapDotsSignature(view), MINIMAP_DOTS_MS);
