@@ -29,13 +29,13 @@ auto handler was `toggle varp sa_attack(301)` — identical semantics to
 
 import logging
 
+from net.protocol import encode_if_open_sub, encode_if_set_events
 from api.config import refs
 from engine.events.event_bus import PluginScript
 from api.script.script_dsl import on_if_button_id, on_player_login
 from api.config.refs import components, interfaces, varps, \
     varbits as refs_varbits
-from api.player_output.interfaces import IfEvent, build_if_open_sub, build_if_set_text, \
-    build_if_set_events_from_mask
+from api.player_output.interfaces import IfEvent, build_if_set_text
 from api.player_output.ui_api import _send_now, SUB_OVERLAY
 from api.combat.combat_weapon.combat_equipment import WEARPOS_RIGHTHAND
 from api.combat.combat_scripts.combat_attack_resolver import spellbook as ac_spellbook
@@ -260,34 +260,26 @@ class CombatTabPlugin(PluginScript):
             session.varps.set_varp(VARP_SPITFIRE_COORD, spitfire_obj)
             _flush_varps(session)
             session.ui.open_overlay(interfaces.autocast, toplevel, side0)
-            _send_now(session, ServerProt.IF_OPENSUB,
-                      build_if_open_sub(interfaces.autocast, toplevel,
-                                        side0, SUB_OVERLAY),
+            _send_now(session, *encode_if_open_sub(interfaces.autocast, toplevel, side0, SUB_OVERLAY),
                       "IF_OPENSUB(autocast→side0)")
             _send_now(session, ServerProt.RUNCLIENTSCRIPT,
                       _build_runclientscript(CS2_AUTOCAST_INIT,
                                              _AC_UNIVERSE, _AC_SPELLS,
                                              _AC_INFO),
                       "RUNCLIENTSCRIPT(autocast_init)")
-            _send_now(session, ServerProt.IF_SETEVENTS_V2,
-                      build_if_set_events_from_mask(*components.autocast_spells,
-                                                    start=0, end=58,
-                                                    mask=IfEvent.Op1),
+            _send_now(session, *encode_if_set_events(*components.autocast_spells, start=0, end=58, mask=IfEvent.Op1),
                       "IF_SETEVENTS(autocast:spells ops)")
 
         def _restore_combat_tab(session):
             """CombatTabScript.restoreCombatTabOverlay — reopen the
             combat tab on side0, replacing the picker."""
-            from net.protocol_defs_r243 import ServerProt
             gf = getattr(session, '_gameframe', None)
             side0_default = components.toplevel_osrs_stretch_side0.child
             toplevel = (gf.toplevel_id if gf
                         else interfaces.toplevel_osrs_stretch)
             side0 = gf.tab_slots.get(0, side0_default) if gf else side0_default
             session.ui.open_overlay(interfaces.combat_interface, toplevel, side0)
-            _send_now(session, ServerProt.IF_OPENSUB,
-                      build_if_open_sub(interfaces.combat_interface, toplevel,
-                                        side0, SUB_OVERLAY),
+            _send_now(session, *encode_if_open_sub(interfaces.combat_interface, toplevel, side0, SUB_OVERLAY),
                       "IF_OPENSUB(combat_interface→side0 restore)")
 
         def _autocast_open(session, op, sub=-1, *, defensive=False):

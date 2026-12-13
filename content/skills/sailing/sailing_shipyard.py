@@ -35,6 +35,7 @@ Varbit	Unlocks
 
 import logging
 
+from net.protocol import encode_if_open_sub
 from api.config import refs
 from engine.events.event_bus import PluginScript
 from api.script.script_dsl import on_op_npc, on_if_button_id, on_if_close_id
@@ -44,7 +45,7 @@ from api.player_output.ui_api import (
 )
 from api.player_output.interfaces import (
     build_if_set_hide, build_if_set_text,
-    build_if_set_events_from_mask, build_if_open_sub, IfEvent,
+    IfEvent,
 )
 from api.player_output.output import (
     _build_runclientscript, _build_midi_song_v2,
@@ -756,9 +757,7 @@ def _open_sidepanel(session):
 
     # Open sidepanel
     dest_if, dest_child = translate_target(session, *SLOT_SIDE0)
-    _pkt(session, ServerProt243.IF_OPENSUB,
-         build_if_open_sub(IF_SIDEPANEL, dest_if, dest_child,
-                           SUB_OVERLAY),
+    _pkt(session, *encode_if_open_sub(IF_SIDEPANEL, dest_if, dest_child, SUB_OVERLAY),
          f"IF_OPENSUB(sailing_sidepanel -> {dest_if}:{dest_child})")
 
     # Tab button event on stone0

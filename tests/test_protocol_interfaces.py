@@ -100,3 +100,22 @@ assert.deepEqual(decoded, [
             ((46, 16), FLAGS), ((46, 16), FLAGS[:10] + b"\x83\x01" + FLAGS[12:]),
         ])
         self.assertFalse(welcome_screen.play(session, welcome_screen.PLAY, 1, -1))
+
+    def test_modal_tracking_and_close_order(self):
+        session = self.session
+        bus = Mock()
+        ui_api.if_open_main_side_pair(session, 0x1234, 0x5678)
+        self.assertEqual(session.open_modal_ifaces, [0x1234, 0x5678])
+        self.assertEqual(self.packets[0][0], ServerProt.RUNCLIENTSCRIPT)
+        self.assertEqual(self.packets[1:], [
+            ((1, 7), bytes.fromhex("12 34 00 a1 00 10 80")),
+            ((1, 7), bytes.fromhex("56 78 00 a1 00 4a 80")),
+        ])
+        ui_api.if_close_modals(session, bus)
+        self.assertEqual(session.open_modal_ifaces, [])
+        self.assertEqual([call.args for call in bus.publish.call_args_list],
+                         [("if_close", 0x1234), ("if_close", 0x5678)])
+        self.assertEqual(self.packets[-2:], [
+            (ServerProt.IF_CLOSESUB, bytes.fromhex("00 a1 00 10")),
+            (ServerProt.IF_CLOSESUB, bytes.fromhex("00 a1 00 4a")),
+        ])

@@ -10,7 +10,6 @@ batch 1 (move #3) retired the commands.py and loc_world copies too.
 """
 
 __all__ = [
-    "_build_if_opensub",
     "_build_message_game",
     "_build_midi_song_stop",
     "_build_midi_song_v2",
@@ -38,7 +37,6 @@ __all__ = [
 import logging
 
 from net.packet_framing import JagBuf as _JagBuf
-from api.player_output.interfaces import build_if_open_sub
 from engine.game.proj_types import ProjAnim
 
 logger = logging.getLogger("rsprox.output")
@@ -368,10 +366,6 @@ def _play_npc_anim(st, npc, seq_id, prio, delay=0):
 # ===========================================================================
 # Wire builders moved verbatim from game_server.py (S3 rider G2)
 # ===========================================================================
-
-def _build_if_opensub(sub_if_id, dest_if_id, dest_child_id, if_type=1):
-    """Build IF_OPENSUB payload - delegates to interfaces.build_if_open_sub."""
-    return build_if_open_sub(sub_if_id, dest_if_id, dest_child_id, if_type)
 
 
 def _build_update_stat(stat_id, current_level, xp, invisible_boost=0):

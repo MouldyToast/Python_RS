@@ -29,14 +29,15 @@ import asyncio
 import logging
 from collections import deque
 
+from net.protocol import encode_if_open_sub, encode_if_set_events
 from net.protocol_defs_r243 import ServerProt
 from net.player_info import build_tick_packets
 from net.packet_framing import JagBuf as _JagBuf
 from api.npc.npc_info import NpcInfoState
 from api.account.character.quest_completion_varps import QUEST_COMPLETION_VARPS
 from api.player_output.interfaces import (
-    InterfaceState, IfEvent, build_if_open_top, build_if_set_events_from_mask,
-    encode_gameframe_flags,
+    InterfaceState, IfEvent, build_if_open_top,
+    gameframe_flag_packets,
 )
 from engine.game.varbits import PlayerVarps, _to_i32
 from engine.game.movement import sync_run_varp_login, _sync_run_varp
@@ -76,7 +77,7 @@ logger = logging.getLogger("rsprox.login")
 # Normal import — game_server consumes these internally (world init,
 # tick loop, login). External consumers import them from output:
 from api.player_output.output import (
-    _build_if_opensub, _build_message_game, _build_midi_song_stop,
+    _build_message_game, _build_midi_song_stop,
     _build_midi_song_v2, _build_runclientscript, _build_set_player_op,
     _build_update_stat,
 )
@@ -227,8 +228,8 @@ def send_login_packets(session, bus=None, *, write=None):
     gf = session._gameframe
     toplevel = gf.toplevel_id or 161
     for sub_if, child, desc in gf.overlays:
-        payload = _build_if_opensub(sub_if, toplevel, child, if_type=1)
-        _send(ServerProt.IF_OPENSUB, payload, f"IF_OPENSUB({sub_if}→{toplevel}:{child} {desc})")
+        packet, payload = encode_if_open_sub(sub_if, toplevel, child, 1)
+        _send(packet, payload, f"IF_OPENSUB({sub_if}→{toplevel}:{child} {desc})")
         session.ui.open_overlay(sub_if, toplevel, child)
 
     # 4b. IF_SETEVENTS — authorize button ops on dynamic components.
@@ -236,12 +237,12 @@ def send_login_packets(session, bus=None, *, write=None):
     #     with cc_setop(1,"Play") etc. Server must authorize ops 1-5 for
     #     the client to actually send IF_SUBOP when clicked.
     music_events = IfEvent.Op1 | IfEvent.Op2 | IfEvent.Op3 | IfEvent.Op4 | IfEvent.Op5
-    payload = build_if_set_events_from_mask(239, 11, start=0, end=4095, mask=music_events)
-    _send(ServerProt.IF_SETEVENTS_V2, payload, "IF_SETEVENTS(239:11 music:jukebox ops1-5)")
+    packet, payload = encode_if_set_events(239, 11, start=0, end=4095, mask=music_events)
+    _send(packet, payload, "IF_SETEVENTS(239:11 music:jukebox ops1-5)")
 
     # 4c. Component grants follow the interface mounts, as at welcome restore.
-    for payload, description in encode_gameframe_flags():
-        _send(ServerProt.IF_SETEVENTS_V2, payload, description)
+    for packet, payload, description in gameframe_flag_packets():
+        _send(packet, payload, description)
 
     # 4d. player_login event — combat tab title texts + special
     #     energy, journal nested questlist sub (629:43), emote unlock

@@ -27,13 +27,14 @@ from __future__ import annotations
 import logging
 import math
 
+from net.protocol import encode_if_open_sub, encode_if_set_events
 from api.config import refs
 from api.player_output.ui_api import (
     run_client_script, _send_now, _open_sub, SUB_OVERLAY, mes,
 )
 from api.player_output.interfaces import (
-    build_if_close_sub, build_if_open_sub, build_if_set_text,
-    build_if_set_hide, build_if_set_events_from_mask, IfEvent,
+    build_if_close_sub, build_if_set_text,
+    build_if_set_hide, IfEvent,
 )
 from net.packet_framing import JagBuf
 from net.protocol_defs_r243 import ServerProt
@@ -230,8 +231,7 @@ def _if_close(session, parent_child):
 def _if_open(session, sub_if, parent_child, sub_type=0):
     """Open a sub-interface on toplevel slot.
     sub_type: 0=normal, 1=overlay."""
-    _pkt(session, ServerProt.IF_OPENSUB,
-         build_if_open_sub(sub_if, 161, parent_child, sub_type),
+    _pkt(session, *encode_if_open_sub(sub_if, 161, parent_child, sub_type),
          f"IF_OPENSUB({sub_if}→161:{parent_child})")
 
 
@@ -268,7 +268,6 @@ _TABS_KEEP = {
 def _close_cutscene_tabs(session):
     """Close tabs and disable stone events for cutscene mode.
     Capture tick 4 (1986)."""
-    from api.player_output.interfaces import build_if_set_events_from_mask
 
     # Close the tabs that get fully removed
     for side_idx in _TABS_TO_CLOSE:
@@ -279,8 +278,7 @@ def _close_cutscene_tabs(session):
     # Disable stone tab buttons (stones 59–65 = side0–side6)
     for stone in range(STONE_SIDE0, STONE_SIDE6 + 1):
         # set_events with start=-1, end=-1, events=0 = disabled
-        _pkt(session, ServerProt.IF_SETEVENTS_V2,
-             build_if_set_events_from_mask(161, stone, -1, -1, 0),
+        _pkt(session, *encode_if_set_events(161, stone, -1, -1, 0),
              f"STONE_DISABLE({stone})")
 
     # Restricted-event tabs: close + reopen with limited events
@@ -288,9 +286,7 @@ def _close_cutscene_tabs(session):
         child = SIDE_SLOTS.get(side_idx)
         if child is not None:
             _if_open(session, sub_if, child)
-            _pkt(session, ServerProt.IF_SETEVENTS_V2,
-                 build_if_set_events_from_mask(
-                     161, child, 0, 0, events),
+            _pkt(session, *encode_if_set_events(161, child, 0, 0, events),
                  f"STONE_RESTRICT({side_idx})")
 
     # Close XP drops
@@ -306,7 +302,6 @@ def _reopen_all_tabs(session):
     """Reopen all side tabs with full events after cutscene.
     Mirrors the login gameframe setup from player_login_process.
     Capture tick 27 (2009)."""
-    from api.player_output.interfaces import build_if_set_events_from_mask
 
     # Side tab interface IDs in order
     _TAB_IFS = {

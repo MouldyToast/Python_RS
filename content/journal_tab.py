@@ -19,10 +19,10 @@ Summary needs CS2 3970 (time played) + 3954 (combat level) after open.
 
 import logging
 
+from net.protocol import encode_if_open_sub
 from api.config import refs
 from engine.events.event_bus import PluginScript
 from api.script.script_dsl import on_if_button_id, on_player_login
-from api.player_output.interfaces import build_if_open_sub
 from api.player_output.ui_api import _send_now, _open_sub, _close_sub, \
     SUB_OVERLAY
 from api.config.refs import components, interfaces, varbits as refs_varbits
@@ -88,12 +88,9 @@ class JournalTabPlugin(PluginScript):
             # Default page: Quests (1). Opened as a nested sub inside
             # the side_journal shell that the gameframe put in the
             # side2 slot.
-            from net.protocol_defs_r243 import ServerProt
             session.varps.set_varbit(vb_tab, 1)
             session.ui.open_overlay(IFACE_QUESTLIST, *tab_container)
-            send(ServerProt.IF_OPENSUB,
-                 build_if_open_sub(IFACE_QUESTLIST, tab_container[0],
-                                   tab_container[1], SUB_OVERLAY),
+            send(*encode_if_open_sub(IFACE_QUESTLIST, tab_container[0], tab_container[1], SUB_OVERLAY),
                  f"IF_OPENSUB({IFACE_QUESTLIST}→629:"
                  f"{tab_container[1]} questlist)")
 

@@ -21,12 +21,12 @@ login buffer instead).
 
 import logging
 
+from net.protocol import encode_if_set_events
 from api.player_output.ui_api import (
     run_client_script, _send_now, _open_sub, SUB_OVERLAY,
 )
 from api.player_output.interfaces import (
     build_if_set_hide, build_if_set_text,
-    build_if_set_events_from_mask,
 )
 from api.player_output.output import _build_midi_song_v2
 from net.packet_framing import JagBuf
@@ -91,9 +91,7 @@ def _if_setevents(session, iface, child, start, end, *ops):
     mask = 0
     for op in ops:
         mask |= op
-    _pkt(session, ServerProt.IF_SETEVENTS_V2,
-         build_if_set_events_from_mask(iface, child, start=start, end=end,
-                                       mask=mask),
+    _pkt(session, *encode_if_set_events(iface, child, start, end, mask),
          f"IF_SETEVENTS({iface}:{child})")
 
 def _fade_to_black(session):

@@ -1,10 +1,11 @@
 """Browser welcome root, ported from TSPS WelcomeScreen.plugin.js."""
 from itertools import groupby
 
+from net.protocol import encode_if_open_sub
 from api.config import refs
 from api.player_output.interfaces import (
-    IF_MODAL, IF_OVERLAY, IfEvent, build_if_open_sub, build_if_open_top,
-    encode_gameframe_flags, unpack_combined,
+    IF_MODAL, IF_OVERLAY, IfEvent, build_if_open_top,
+    gameframe_flag_packets, unpack_combined,
 )
 from api.player_output.ui_api import _send_now, _set_text, if_set_events, run_client_script
 from net.protocol_defs_r243 import ServerProt
@@ -72,13 +73,12 @@ def play(session, component, op, sub):
     for mount_type, mounts in ((IF_OVERLAY, ui.overlays), (IF_MODAL, ui.modals)):
         for uid, group in mounts.items():
             parent, child = unpack_combined(uid)
-            _send_now(session, ServerProt.IF_OPENSUB,
-                      build_if_open_sub(group, parent, child, mount_type),
+            _send_now(session, *encode_if_open_sub(group, parent, child, mount_type),
                       f"IF_OPENSUB({group} -> {parent}:{child})")
 
     # TSPS encodeGameframeBootstrap sends encodeGameframeFlags after the mounts.
-    for payload, description in encode_gameframe_flags():
-        _send_now(session, ServerProt.IF_SETEVENTS_V2, payload, description)
+    for packet, payload, description in gameframe_flag_packets():
+        _send_now(session, packet, payload, description)
 
     for group_events in ui.events.values():
         ordered = sorted(group_events.items())

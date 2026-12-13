@@ -72,6 +72,7 @@ def command(name, usage="", help="", aliases=()):
 # tournament_supplies, player_poison, content/bot).
 # ---------------------------------------------------------------------------
 
+from net.protocol import encode_if_set_events
 from api.player_output.output import _flush_varps, _msg, _send
 
 
@@ -686,16 +687,14 @@ def cmd_cs2(session, server, args):
 @command("events", usage="<iface> <comp> [start end] [mask]",
          help="Send IF_SETEVENTS (mask default Op1=2, ops1-10=2046)")
 def cmd_events(session, server, args):
-    from api.player_output.interfaces import build_if_set_events_from_mask
-    from net.protocol_defs_r243 import ServerProt
     if len(args) < 2:
         raise CommandError("Need interface and component")
     iface, comp = _int(args[0]), _int(args[1])
     start = _int(args[2]) if len(args) > 2 else 0
     end = _int(args[3]) if len(args) > 3 else start
     mask = _int(args[4]) if len(args) > 4 else 2   # IfEvent.Op1
-    payload = build_if_set_events_from_mask(iface, comp, start, end, mask)
-    _send(session, ServerProt.IF_SETEVENTS_V2, payload,
+    packet, payload = encode_if_set_events(iface, comp, start, end, mask)
+    _send(session, packet, payload,
           f"IF_SETEVENTS({iface}:{comp})")
     _msg(session, f"Events {iface}:{comp} subs {start}..{end} "
                   f"mask {hex(mask)}.")

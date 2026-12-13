@@ -47,4 +47,4 @@ and gameplay effects. NativeClientR243 keeps coordinate validation and writes.
 Seven focused tests passed. Simulating key-first input required zero gameplay
 file edits. Discovery ran 223 tests with the same error cases, causes and skips.
 Live browser verification and independent captured traffic remain open.
-Next slice covers IF_OPENSUB and IF_SETEVENTS_V2.
+The outbound interface slice is recorded in [protocol-interfaces.md](protocol-interfaces.md).

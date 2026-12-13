@@ -3,7 +3,7 @@ OSRS interface system — ported from rsprot + rsmod.
 
 Server-side interface state tracking and packet encoding/decoding
 for the IF_* packet family. Follows the patterns in:
-  - rsprot: protocol/osrs-239/osrs-239-desktop/.../interfaces/
+  - rsprot: protocol/osrs-243/osrs-243-desktop/.../interfaces/
   - rsmod:  engine/game/.../ui/UserInterfaceMap.kt
   - rsmod:  api/player/.../ui/PlayerInterfaceExtensions.kt
 
@@ -23,6 +23,9 @@ Usage:
 import struct
 import logging
 
+from net import interface_codecs
+from net.protocol import encode_if_set_events
+
 logger = logging.getLogger("rsprox.interfaces")
 
 
@@ -36,7 +39,7 @@ def pack_combined(interface_id: int, component_id: int) -> int:
 
     CombinedId = (interfaceId & 0xFFFF) << 16 | (componentId & 0xFFFF)
     """
-    return ((interface_id & 0xFFFF) << 16) | (component_id & 0xFFFF)
+    return interface_codecs.pack_combined(interface_id, component_id)
 
 
 def unpack_combined(combined: int) -> tuple:
@@ -257,7 +260,7 @@ class InterfaceState:
 
 # ===================================================================
 #  SERVER→CLIENT PACKET BUILDERS
-#  Source: rsprot protocol/osrs-239/osrs-239-desktop/.../interfaces/
+#  Source: rsprot protocol/osrs-243/osrs-243-desktop/.../interfaces/
 #
 #  Each function returns raw payload bytes. The caller wraps them with
 #  PacketWriter.send_raw(ServerProt.IF_*, payload).
@@ -283,22 +286,9 @@ def build_if_open_top(interface_id: int) -> bytes:
     return buf.to_bytes()
 
 
-# --- IF_OPENSUB (opcode 1, size 7) ---
-# Encoder: p2(interfaceId) + p4(destCombined) + p1Alt3(type)
-
 def build_if_open_sub(interface_id: int, dest_interface: int,
                       dest_component: int, sub_type: int = IF_OVERLAY) -> bytes:
-    """Build IF_OPENSUB payload.
-
-    Opens a sub-interface on a target component.
-    type: 0=modal, 1=overlay
-    """
-    combined = pack_combined(dest_interface, dest_component)
-    buf = _jag_buf(7)
-    buf.p2(interface_id)
-    buf.pdata(combined.to_bytes(4, "big"))
-    buf.p1_alt3(sub_type)
-    return buf.to_bytes()
+    return interface_codecs.open_sub(interface_id, dest_interface, dest_component, sub_type)
 
 
 # --- IF_CLOSESUB (opcode 79, size 4) --- @Consistent
@@ -363,46 +353,28 @@ def build_if_set_hide(interface_id: int, component_id: int, hidden: bool) -> byt
     return buf.to_bytes()
 
 
-# --- IF_SETEVENTS_V2 (opcode 46, size 16) ---
-# Encoder: p4Alt2(events1) + p2Alt2(start) + p4Alt1(combined) + p2Alt1(end) + p4Alt1(events2)
-
 def build_if_set_events_v2(interface_id: int, component_id: int,
                            start: int, end: int,
                            events1: int, events2: int) -> bytes:
-    """Build IF_SETEVENTS_V2 payload.
-
-    Enables/disables button ops, targeting, and drag on a component range.
-
-    For convenience, use IfEvent.split(mask) to get (events1, events2) from a
-    64-bit combined mask.
-    """
-    combined = pack_combined(interface_id, component_id)
-    buf = _jag_buf(16)
-    buf.p4_alt2(events1)
-    buf.p2_alt2(start)
-    buf.pdata(combined.to_bytes(4, "little"))
-    buf.p2_alt1(end)
-    buf.pdata((events2 & 0xFFFFFFFF).to_bytes(4, "little"))
-    return buf.to_bytes()
+    mask = (events2 << 32) | (events1 & 0xffffffff)
+    return interface_codecs.set_events(interface_id, component_id, start, end, mask)
 
 
 def build_if_set_events_from_mask(interface_id: int, component_id: int,
                                   start: int, end: int, mask: int) -> bytes:
     """Convenience wrapper: takes a 64-bit IfEvent mask instead of split ints."""
-    events1, events2 = IfEvent.split(mask)
-    return build_if_set_events_v2(interface_id, component_id,
-                                  start, end, events1, events2)
+    return interface_codecs.set_events(interface_id, component_id, start, end, mask)
 
 
-def encode_gameframe_flags():
-    """Yield revision-243 component grants for login and gameframe restoration."""
+def gameframe_flag_packets():
+    """Yield packet, payload and context for login and gameframe restoration."""
     from api.config.refs import build_component_events
     from api.parsers.component_names import COMPONENT_EVENTS
 
     for (interface, component), (start, end, mask) in sorted(
             build_component_events(extra=COMPONENT_EVENTS).items()):
         component_name = f"{interface}:{component}"
-        yield (build_if_set_events_from_mask(interface, component, start, end, mask),
+        yield (*encode_if_set_events(interface, component, start, end, mask),
                f"IF_SETEVENTS({component_name} {component_name})")
 
 
@@ -705,7 +677,7 @@ def build_if_resync_v2(top_level: int,
 
 # ===================================================================
 #  CLIENT→SERVER PACKET DECODERS
-#  Source: rsprot protocol/osrs-239/osrs-239-desktop/.../buttons/
+#  Source: rsprot protocol/osrs-243/osrs-243-desktop/.../buttons/
 #
 #  These decode raw payload bytes into dicts matching the rsprot model.
 # ===================================================================

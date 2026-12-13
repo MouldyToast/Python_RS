@@ -51,9 +51,10 @@ click-handler-context name (the duplicate body retired, move #3).
 
 import logging
 
+from net.protocol import encode_if_open_sub, encode_if_set_events
 from api.config.refs import FRAME_TARGETS, components
 from api.player_output.interfaces import (
-    build_if_close_sub, build_if_open_sub, build_if_set_text,
+    build_if_close_sub, build_if_set_text,
 )
 # _send_now is output._send under its click-handler-context name — the
 # tab_content duplicate body was retired onto the canonical (move #3).
@@ -177,10 +178,8 @@ def _runclientscript(session, script_id, *args):
 
 
 def _open_sub(session, sub_if, dest_if, dest_child, sub_type, ctx):
-    from net.protocol_defs_r243 import ServerProt
     dest_if, dest_child = translate_target(session, dest_if, dest_child)
-    _send_now(session, ServerProt.IF_OPENSUB,
-              build_if_open_sub(sub_if, dest_if, dest_child, sub_type),
+    _send_now(session, *encode_if_open_sub(sub_if, dest_if, dest_child, sub_type),
               f"IF_OPENSUB({ctx} -> {dest_if}:{dest_child})")
 
 
@@ -366,12 +365,7 @@ def if_set_events(session, comp, start, end, mask):
     context). For LOGIN-time authorization use COMPONENT_EVENTS instead
     (send_login_packets iterates it).
     OpenRune: Player.ifSetEvents(internal, range, *events)."""
-    from api.player_output.interfaces import build_if_set_events_from_mask
-    from net.protocol_defs_r243 import ServerProt
-    _send_now(session, ServerProt.IF_SETEVENTS_V2,
-              build_if_set_events_from_mask(comp[0], comp[1],
-                                            start=start, end=end,
-                                            mask=mask),
+    _send_now(session, *encode_if_set_events(comp[0], comp[1], start, end, mask),
               f"IF_SETEVENTS({comp[0]}:{comp[1]})")
 
 
