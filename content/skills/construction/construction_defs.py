@@ -56,6 +56,7 @@ units + wilderness STASH units (not POH systems), LOW/MID/HIGH_LEVEL_
 PLANTS placeholders (loc id 0), DISPLAYED_RUNE_CASES duplicate, and the
 rev-239 League Hall / Portal Nexus rooms (no Zenyte template data).
 """
+from api.config import refs
 
 
 # ────────────────────────────────────────────────────────────────────
@@ -266,7 +267,6 @@ DUNGEON_ONLY_ROOMS = ("DUNGEON_CORRIDOR", "DUNGEON_JUNCTION",
 #   upg     True = member of a sequential-upgrade group (cache
 #          upgrade_source_relative) — tiers build on the previous
 #          tier; construction.py enforces in the build-menu sitting
-from api.config import refs
 from content.skills.construction.rooms import ALL_FURNITURE, ALL_SPACES
 
 FURNITURE = {
