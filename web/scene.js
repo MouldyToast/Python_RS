@@ -26,7 +26,7 @@ import { tickWorldEntities, updateAnimatedLocs } from "./render/render/tick.js";
 import { shouldRenderNpcFromMap, shouldRenderPlayerIndex } from "./render/render/tick2.js";
 import { resolveUnbatchedNpcGeometry } from "./render/render/anim/npc2.js";
 import { createPlayerDrawBatch } from "./render/player/PlayerDrawBatch.js";
-import { createPlayerRenderer, playerHelmDepthMask } from "./render/player/PlayerRenderer.js";
+import { createPlayerRenderer, playerHelmDepthMask, playerRaftHelmLift } from "./render/player/PlayerRenderer.js";
 import { ProjectileRenderer } from "./render/projectiles/ProjectileRenderer.js";
 import { ProjectileManager, resolveProjectileEndpoint } from "./render/projectiles/ProjectileManager.js";
 import { GfxManager } from "./render/gfx/GfxManager.js";
@@ -607,6 +607,8 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             footprintHalf(npcMesh ? npcFootprint(actor) : playerFootprint(actor, now)));
         if (!grounding) return;
         const { square, plane, halfSize, elevation } = grounding;
+        const lift = npcMesh ? ACTOR_GROUND_CLEARANCE_MODEL_UNITS
+            : playerRaftHelmLift(actor, square.worldViewId, ACTOR_GROUND_CLEARANCE_MODEL_UNITS);
         // Hands and the helm are separate models that need to occlude each other at contact.
         const helmDepthMask = npcMesh ? 0 : playerHelmDepthMask(actor, square.worldViewId);
 
@@ -618,7 +620,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             gl.uniform1i(playerPoseRowUniform, poseRow);
             gl.uniform1ui(actorPlaneUniform, plane);
             gl.uniform1f(footprintHalfUniform, halfSize);
-            gl.uniform1f(elevationUniform, elevation);
+            gl.uniform1f(elevationUniform, elevation + lift - ACTOR_GROUND_CLEARANCE_MODEL_UNITS);
             gl.bindVertexArray(layout);
             if (painter) {
                 const indices = getPainterIndices(painter, view.matrix, heading);
@@ -1312,8 +1314,9 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             const square = deck ? deck.meshes?.get(`${x >> 6},${z >> 6}`) : mapManager.getMapForWorldTile(x, z);
             if (!visible.has(square)) continue;
             const half = footprintHalf(playerFootprint(player, interactionTime));
+            const lift = playerRaftHelmLift(player, square.worldViewId, ACTOR_GROUND_CLEARANCE_MODEL_UNITS);
             const ground = groundY(at.x, at.z, half, player.level, deck) +
-                ((half > 0 ? 0 : ACTOR_GROUND_CLEARANCE_MODEL_UNITS) + (player.elevation ?? 0)) / 128;
+                (lift - (half > 0 ? ACTOR_GROUND_CLEARANCE_MODEL_UNITS : 0) + (player.elevation ?? 0)) / 128;
             candidates.push({player, x, z, ground, height: 1.8, square});
         }
         return candidates;

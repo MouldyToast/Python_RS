@@ -151,6 +151,34 @@ test("a streaming frame draws the new rest mesh, then shares a GPU or requested 
     renderer.dispose();
 });
 
+test("raft helm actions draw cached integer poses while a land action can use GPU labels", async () => {
+    const turn = {baseId: 1, types: [2], labels: [[0]], transforms: [[0, [0, 16, 0]]]};
+    const {renderer, uploads, finish} = rendererFixture({
+        preparePoses: poses => new Map([...poses.keys()].map(key => [key, 0])),
+    }, {frame: () => turn});
+    const action = {seqId: 13341, frame: 0, frameId: 7 << 16};
+    const rider = {id: 0, name: "Rider", onWorldEntity: true, path: {queue: [], actionPose: action}};
+    const otherRider = {id: 1, name: "Deck observer", worldViewId: 5, path: {queue: [], actionPose: action}};
+    const land = {id: 2, name: "On land", path: {queue: [], actionPose: action}};
+    const actors = [rider, otherRider, land];
+    renderer.update(rider, new Map(actors.slice(1).map(actor => [actor.id, actor])));
+    await finish("default");
+    renderer.preparePoses(actors, 0);
+    await new Promise(resolve => setImmediate(resolve));
+    const poses = renderer.preparePoses(actors, 20);
+    assert.equal(poses.get(rider), poses.get(otherRider));
+    assert.equal(poses.get(rider).poseRow, undefined);
+    assert.equal(poses.get(land).poseRow, 0);
+    const geometry = uploads.find(upload => upload.buffer === poses.get(rider).buffer).geometry;
+    assert.deepEqual([geometry[0], geometry[2]], [-42 / 128, -18 / 128]);
+    assert.equal(renderer.preparePoses(actors, 40).get(rider), poses.get(rider));
+    for (const seqId of [13340, 13342, 13343, 13344]) {
+        rider.path.actionPose = {...action, seqId};
+        assert.equal(renderer.preparePoses([rider], 60).get(rider).poseRow, undefined);
+    }
+    renderer.dispose();
+});
+
 test("skeletal movement samples stream independently and share their CPU geometry", async () => {
     const id = (7 << 16) | 3;
     const pending = Promise.withResolvers();

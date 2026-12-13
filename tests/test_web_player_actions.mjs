@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { createPlayerAnimController } from "../web/game/PlayerAnimController.js";
-import { playerHelmDepthMask } from "../web/render/player/PlayerRenderer.js";
+import { playerHelmDepthMask, playerRaftHelmLift } from "../web/render/player/PlayerRenderer.js";
 import { restMeshLabels } from "../web/render/player/LabelPose.js";
 import { moveActor } from "../web/scene_actor.js";
 
@@ -15,6 +15,18 @@ test("helm poses use world depth while other player poses retain equipment depth
     assert.equal(playerHelmDepthMask(player(13341), undefined), 0);
     assert.equal(playerHelmDepthMask(player(424), 1024), 0);
     assert.equal(playerHelmDepthMask({}, 1024), 0);
+});
+
+test("raft helm actions use the active sequence lift on deck", () => {
+    const player = (seqId, verticalOffset) => ({path: {actionPose: {seqId, sequence: {verticalOffset}}}});
+    assert.equal(playerRaftHelmLift(player(13340, 8), 5, 10), 8);
+    assert.equal(playerRaftHelmLift(player(13341, 8), 5, 10), 8);
+    assert.equal(playerRaftHelmLift(player(13341, 8), undefined, 10), 10);
+    assert.equal(playerRaftHelmLift(player(13341), 5, 10), 10);
+    assert.equal(playerRaftHelmLift(player(13342, 8), 5, 10), 8);
+    assert.equal(playerRaftHelmLift(player(13344, 8), 5, 10), 8);
+    assert.equal(playerRaftHelmLift(player(13352, 8), 5, 10), 10);
+    assert.equal(playerRaftHelmLift({}, 5, 10), 10);
 });
 
 test("helm depth tags preserve animation labels and leave the right hand and left foot alone", () => {

@@ -165,13 +165,28 @@ is exceeded. A different loc sequence starts from its own packet timestamp.
 [TSPS deck override replay](https://github.com/RSPSApp/tsps/blob/572c224c462a594bd9a6221f6f68f40c52992a68/client/render/render/locs2.ts#L278) ·
 [TSPS classic loc stepping](https://github.com/RSPSApp/tsps/blob/572c224c462a594bd9a6221f6f68f40c52992a68/client/render/loc/LocAnimated.ts#L157)
 
-Raft helm visual checks still open are the GPU and integer player poses at
-the same source keyframes, the native eight-unit player lift versus the
-browser's ten-unit clearance, and the front and rear-quarter depth checks
-for the left hand, sleeve and right foot. The earlier native integer probe
-matched the fixed keyframes for both hold sequences. Use player and helm
-frame pairs (0, 0), (6, 3) and (11, 5) with the same appearance, camera and
-deck transform to isolate each difference.
+Fixed-frame Port Sarim captures with cache 2796 used player and helm frame
+pairs (0, 0), (6, 3) and (11, 5). The player and helm shared the same X/Z
+origin. Across 51 rendered grab, hold and trim frames, including all 12
+hold frames, the player's 13,158 posed vertices matched the RuneLite 1.13.9
+integer transform exactly. The probe decoded the frame and skeleton bytes
+with the revision 243 client and used the same player mesh as the browser.
+The GPU label matrices deviated by up to 8.05 model units on a hand vertex
+during hold and 10.61 during trim. Selected smoothed helm subframes moved
+the sampled grip vertices by at most one model unit. The browser had lifted
+the player ten units off the authored deck. Raft helm sequences 13340–13344
+now use the cached integer pose and read the eight-unit lift from the
+active sequence. Player picking accounts for the same lift.
+[TSPS player GPU pose](https://github.com/RSPSApp/tsps/blob/49caf79dbab6364a68dd43a9692d326074983aed/client/render/player/PlayerRenderer.ts#L626) ·
+[TSPS player CPU pose](https://github.com/RSPSApp/tsps/blob/49caf79dbab6364a68dd43a9692d326074983aed/client/render/player/PlayerRenderer.ts#L1523) ·
+[TSPS sequence lift in overlays](https://github.com/RSPSApp/tsps/blob/49caf79dbab6364a68dd43a9692d326074983aed/client/render/render/overlays3.ts#L388)
+
+Retesting hold frame pair (6, 3) from the front and rear quarters with the
+default and recoloured sleeves kept the depth overrides. Removing the
+left-hand and sleeve override exposed skin through the oar and changed
+sleeve occlusion. Removing the raft's right-foot override drew the boot
+over part of the oar base. A matched RuneLite gameplay screenshot remains
+open for installation-specific differences in GPU plugins or appearance.
 
 SceneRaycaster and terrain picking undo the deck's rendered model-view
 transform. The picked loc keeps its native deck tile, plane and world
