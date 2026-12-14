@@ -348,7 +348,7 @@ def play_sail_anims(session, region, boat_type=None):
 # WORLDENTITY — prepared at embark, sent by build_tick_packets
 # ═══════════════════════════════════════════════════════════════════
 
-def prepare_worldentity_embark(session, region, boat_type, dock, facility_definitions, *, acceleration, pose=None):
+def prepare_worldentity_embark(session, region, boat_type, dock, facility_definitions, *, acceleration, base_speed, pose=None):
     """Prepare WorldEntityInfo + Rebuild payloads for the tick builder.
 
     Does NOT send packets directly — stores them on session so
@@ -407,14 +407,13 @@ def prepare_worldentity_embark(session, region, boat_type, dock, facility_defini
     # SL1 movement: seed the per-observer tracker and create the
     # live kinematic boat the game cycle integrates.
     from net.worldentity_info import seed_tracker
-    stats = boat_type.stats
     seed_tracker(session, we_index, pose_fx, pose_fz,
                  dock.level, pose_ang)
     session.sailing_boat = BoatState(
         we_index=we_index,
         fine_x=pose_fx, fine_z=pose_fz,
         level=dock.level, angle=pose_ang,
-        max_speed=stats["basespeed"],
+        max_speed=base_speed,
         acceleration=acceleration,
         hull=boat_type.hull,
     )

@@ -122,6 +122,7 @@ VB_SIDEPANEL_HOTSPOT6       = refs.varbits.sailing_sidepanel_facility_hotspot6
 # installed-tier indexes into sail_option/steering_option/hull_option.
 VB_SIDEPANEL_FACILITY_SAIL  = refs.varbits.sailing_sidepanel_facility_sail
 VB_SIDEPANEL_FACILITY_HELM  = refs.varbits.sailing_sidepanel_facility_helm
+VB_SIDEPANEL_FACILITY_KEEL  = refs.varbits.sailing_sidepanel_facility_keel
 VB_SIDEPANEL_FACILITY_HULL  = refs.varbits.sailing_sidepanel_facility_hull
 VB_SIDEPANEL_HOTSPOTS_ALL   = tuple(range(19156, 19167)) + (20185, 20186)
 
@@ -342,8 +343,15 @@ _SLOT_FACILITIES_UNALT   = 4
 _SLOT_NAME_1             = 5
 _SLOT_NAME_2             = 6
 _SLOT_NAME_3             = 7
+_SLOT_KEEL               = 8
+_SLOT_HULL               = 9
 _SLOT_SAIL               = 10
 _SLOT_HOTSPOT_0          = 15
+
+
+def stored_boat_hp_varbit(slot: int) -> int:
+    """Stored current HP for a player boat slot, in the separate HP varbit family."""
+    return VB_BOAT_1_STORED_HP + slot - 1
 
 
 def boat_slot_varbit(slot: int, offset: int) -> int:
@@ -417,10 +425,6 @@ PRELOAD_ANIMS = [
 # ═══════════════════════════════════════════════════════════════════
 RAFT_STATS = {
     "boat_type": 8110,
-    "hp": 20,
-    "hp_max": 20,
-    "basespeed": 192,
-    "speedcap": 320,
     "stab_def": 24,
     "slash_def": 11,
     "crush_def": 6,
@@ -717,12 +721,7 @@ SKIFF_DECK_LOCS = [
 
 SKIFF_STATS = {
     "boat_type": 8111,          # dbrow sailing_boat_skiff
-    "hp": 80,
-    "hp_max": 80,
-    "basespeed": 192,
-    "speedcap": 384,
     "defence": 10,
-    "armour": 100,
     "stab_def": 26,
     "slash_def": 19,
     "crush_def": 13,
@@ -848,12 +847,7 @@ SLOOP_DECK_LOCS = [
 
 SLOOP_STATS = {
     "boat_type": 8112,          # dbrow sailing_boat_sloop
-    "hp": 110,                  # hull_large(40) + bronze_keel_large(70)
-    "hp_max": 110,
-    "basespeed": 192,           # hull_large dbrow 8175
-    "speedcap": 448,            # hull_large dbrow 8175
     "defence": 15,
-    "armour": 100,              # keel_large dbrow 8231
     "stab_def": 28,
     "slash_def": 27,
     "crush_def": 20,

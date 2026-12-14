@@ -77,6 +77,7 @@ from content.skills.sailing.sailing_defs import (
     VP_SIDEPANEL_BOAT_ARMOUR,
     VB_SIDEPANEL_BASESPEED, VB_SIDEPANEL_SPEEDCAP,
     VB_SIDEPANEL_BOOST_DURATION, VB_SIDEPANEL_ACCELERATION, VB_SIDEPANEL_FACILITY_SAIL,
+    VB_SIDEPANEL_FACILITY_HULL, VB_SIDEPANEL_FACILITY_KEEL, stored_boat_hp_varbit,
     VB_MINIMAP_STATE, VB_BUSY,
     VB_BOARDED_BOAT_NAME_2, VB_BOARDED_BOAT_NAME_3,
     VP_SIDEPANEL_BOAT_TYPE, VP_SIDEPANEL_BOAT_DEFENCE,
@@ -99,6 +100,7 @@ from content.skills.sailing.sailing_defs import (
 
 from api.player_output.output import _flush_varps
 from api.sailing.cargo import INV_CARGO_HOLD, cargo_capacity_of, fit_cargo_into
+from api.sailing.hull_keel_definitions import fitted_hull_keel
 from api.sailing.mast_definitions import fitted_mast
 from api.sailing.sailing_ui_helpers import (
     _pkt, _set_varbit, _set_varp, _if_sethide, _if_settext,
@@ -213,7 +215,6 @@ SHOP_STOCK = [
 
 # Repair
 REPAIR_COST                 = 500
-VB_BOAT_1_STORED_HP         = refs.varbits.sailing_boat_1_stored_hp        # persisted boat HP
 VP_TRACKING_COINS_LOST      = refs.varps.tracking_coins_lost
 SYNTH_REPAIR_1              = 2104
 SYNTH_REPAIR_2              = 2103
@@ -436,8 +437,12 @@ def _shipyard_teleport(session, server):
 
     _set_varbit(session, VB_BOARDED_BOAT_NAME_2, name_2)
     _set_varbit(session, VB_BOARDED_BOAT_NAME_3, name_3)
-    _set_varbit(session, VB_SIDEPANEL_HP_MAX, stats["hp_max"])
-    _set_varbit(session, VB_SIDEPANEL_HP, stats["hp"])
+    hull_keel = fitted_hull_keel(server.sailing_hull_keel_definitions, session.varps, boat_type.key, boat_slot)
+    _set_varbit(session, VB_SIDEPANEL_FACILITY_HULL, hull_keel.hull_tier)
+    _set_varbit(session, VB_SIDEPANEL_FACILITY_KEEL, hull_keel.keel_tier)
+    _set_varbit(session, VB_SIDEPANEL_HP_MAX, hull_keel.hitpoints)
+    _set_varbit(session, VB_SIDEPANEL_HP, hull_keel.hitpoints)
+    _set_varp(session, VP_SIDEPANEL_BOAT_ARMOUR, hull_keel.armour)
     _set_varbit(session, VB_SIDEPANEL_HELM_STATUS, 1)
     _set_varbit(session, VB_SIDEPANEL_REPAIRKITS, stats["repairkits"])
     _set_varbit(session, VB_SIDEPANEL_STATS_UPDATE, 0)
@@ -453,8 +458,8 @@ def _shipyard_teleport(session, server):
     _set_varp(session, VP_SIDEPANEL_MAGIC_DEF, stats["magic_def"])
 
     # Speed stats
-    _set_varbit(session, VB_SIDEPANEL_BASESPEED, stats["basespeed"])
-    _set_varbit(session, VB_SIDEPANEL_SPEEDCAP, stats["speedcap"])
+    _set_varbit(session, VB_SIDEPANEL_BASESPEED, hull_keel.base_speed)
+    _set_varbit(session, VB_SIDEPANEL_SPEEDCAP, hull_keel.speed_cap)
     sail_tier, mast = fitted_mast(server.sailing_mast_definitions, session.varps, boat_type.key, boat_slot)
     _set_varbit(session, VB_SIDEPANEL_FACILITY_SAIL, sail_tier)
     _set_varbit(session, VB_SIDEPANEL_BOOST_DURATION, mast.boost_ticks)
@@ -1634,9 +1639,10 @@ def _handle_manager_repair(session, info, server):
 
     from api.player_output.ui_api import mes
 
-    stats = boat_type.stats
-    current_hp = session.varps.get_varbit(VB_BOAT_1_STORED_HP)
-    max_hp = stats["hp_max"]
+    boat_slot = getattr(session, "_shipyard_boat_slot", 1)
+    current_hp = session.varps.get_varbit(stored_boat_hp_varbit(boat_slot))
+    max_hp = fitted_hull_keel(server.sailing_hull_keel_definitions, session.varps,
+                              boat_type.key, boat_slot).hitpoints
 
     # Already full HP?
     if current_hp >= max_hp:
@@ -1648,17 +1654,27 @@ def _handle_manager_repair(session, info, server):
     choice_dialog(session,
                   "Have your boat repaired for 500 coins?",
                   ["Yes.", "Yes, and don't ask again.", "No."],
-                  lambda choice: _repair_callback(session, choice,
-                                                  max_hp))
+                  lambda choice: _repair_callback(session, choice, boat_type, boat_slot, server))
 
 
-def _repair_callback(session, choice, max_hp):
+def _repair_callback(session, choice, boat_type, boat_slot, server):
     """Dialog callback for the repair choice."""
     if choice == 3:  # No
         return
 
     from api.player_output.ui_api import mes, _open_sub, SUB_OVERLAY
     from api.player_output.output import _synth_sound
+
+    if (getattr(session, "_shipyard_boat_type", None) is not boat_type
+            or getattr(session, "_shipyard_boat_slot", 1) != boat_slot):
+        return
+
+    hp_varbit = stored_boat_hp_varbit(boat_slot)
+    max_hp = fitted_hull_keel(server.sailing_hull_keel_definitions, session.varps,
+                              boat_type.key, boat_slot).hitpoints
+    if session.varps.get_varbit(hp_varbit) >= max_hp:
+        mes(session, "Your boat doesn't need repairs.")
+        return
 
     # Check coins
     backpack = get_inv(session, INV_INVENTORY)
@@ -1675,7 +1691,7 @@ def _repair_callback(session, choice, max_hp):
     _set_varp(session, VP_TRACKING_COINS_LOST, old_lost + REPAIR_COST)
 
     # Restore boat HP
-    _set_varbit(session, VB_BOAT_1_STORED_HP, max_hp)
+    _set_varbit(session, hp_varbit, max_hp)
     _set_varbit(session, VB_SIDEPANEL_HP, max_hp)
     _flush_varps(session)
 
@@ -1954,6 +1970,9 @@ def _exit_shipyard_tick1(session, server):
     _set_varbit(session, VB_SIDEPANEL_STATS_UPDATE, 1)
     _set_varp(session, VP_SIDEPANEL_BOAT_TYPE, -1)
     _set_varbit(session, VB_SIDEPANEL_HOTSPOT6, 0)
+    _set_varbit(session, VB_SIDEPANEL_FACILITY_SAIL, 0)
+    _set_varbit(session, VB_SIDEPANEL_FACILITY_HULL, 0)
+    _set_varbit(session, VB_SIDEPANEL_FACILITY_KEEL, 0)
     _set_varbit(session, VB_SIDEPANEL_HELM_STATUS, 0)
     _set_varbit(session, VB_SIDEPANEL_HP_MAX, 0)
     _set_varp(session, VP_SIDEPANEL_BOAT_DEFENCE, 0)

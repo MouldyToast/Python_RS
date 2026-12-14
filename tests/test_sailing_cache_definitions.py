@@ -12,9 +12,11 @@ from api.sailing.boat_definitions import load_sailing_boat_definitions
 from api.sailing.cargo import INV_CARGO_HOLD, cargo_capacity_of
 from api.sailing.cargo_whitelist import load_sailing_cargo_whitelist
 from api.sailing.facility_definitions import load_sailing_facility_definitions
+from api.sailing.hull_keel_definitions import fitted_hull_keel, load_sailing_hull_keel_definitions
 from api.sailing.mast_definitions import fitted_mast, load_sailing_mast_definitions
 from content.skills.sailing.sailing_defs import (
-    RAFT_TYPE, SKIFF_TYPE, SLOOP_TYPE, STAT_SAILING, _SLOT_SAIL, boat_slot_varbit, hotspot_varbit,
+    RAFT_TYPE, SKIFF_TYPE, SLOOP_TYPE, STAT_SAILING, VB_SIDEPANEL_HP,
+    _SLOT_HULL, _SLOT_KEEL, _SLOT_SAIL, boat_slot_varbit, hotspot_varbit, stored_boat_hp_varbit,
 )
 from content.skills.sailing import sailing_shipyard as shipyard, sailing_trim as trim
 from engine.game.inv import INV_INVENTORY, INV_SIZES, get_inv
@@ -230,3 +232,63 @@ class SailingPackedCacheTests(unittest.TestCase):
             trim.handle_trim(session, {}, server)
         self.assertEqual(session._trim_boost_duration, 30)
         advance.assert_called_once_with(session, STAT_SAILING, 64)
+
+    def test_hull_keel_stats_follow_the_saved_boat_slot(self):
+        cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
+        self.addCleanup(cache.close)
+        db = DbRepository(cache)
+        definitions = load_sailing_hull_keel_definitions(db, load_sailing_boat_definitions(db))
+        self.assertEqual([len(definitions.hulls[type_id]) for type_id in range(3)], [7, 7, 7])
+        self.assertEqual([len(definitions.keels[type_id]) for type_id in range(3)], [0, 7, 7])
+        values = {boat_slot_varbit(2, _SLOT_HULL): 6, boat_slot_varbit(2, _SLOT_KEEL): 6}
+        varps = SimpleNamespace(get_varbit=lambda key: values.get(key, 0))
+        for boat, hp, armour, cap in (("raft", 20, 0, 320), ("skiff", 80, 100, 384), ("sloop", 110, 100, 448)):
+            fitted = fitted_hull_keel(definitions, varps, boat, 1)
+            self.assertEqual((fitted.hitpoints, fitted.armour, fitted.base_speed, fitted.speed_cap),
+                             (hp, armour, 192, cap))
+        upgraded = fitted_hull_keel(definitions, varps, "sloop", 2)
+        self.assertEqual((upgraded.hull_tier, upgraded.keel_tier), (6, 6))
+        self.assertEqual((upgraded.hitpoints, upgraded.armour, upgraded.base_speed, upgraded.speed_cap),
+                         (360, 1000, 384, 448))
+        raft = fitted_hull_keel(definitions, varps, "raft", 2)
+        self.assertEqual((raft.keel_tier, raft.hitpoints, raft.armour), (0, 120, 0))
+        values[boat_slot_varbit(2, _SLOT_HULL)] = 15
+        values[boat_slot_varbit(2, _SLOT_KEEL)] = 15
+        self.assertEqual(fitted_hull_keel(definitions, varps, "sloop", 2),
+                         fitted_hull_keel(definitions, varps, "sloop", 1))
+
+    def test_shipyard_repairs_only_the_selected_boat_to_its_fitted_maximum(self):
+        cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
+        self.addCleanup(cache.close)
+        db = DbRepository(cache)
+        definitions = load_sailing_hull_keel_definitions(db, load_sailing_boat_definitions(db))
+        server = SimpleNamespace(sailing_hull_keel_definitions=definitions)
+        values = {stored_boat_hp_varbit(1): 20, stored_boat_hp_varbit(2): 45,
+                  boat_slot_varbit(2, _SLOT_HULL): 6, boat_slot_varbit(2, _SLOT_KEEL): 6}
+        session = SimpleNamespace(
+            username="Owner", invs={}, _shipyard_boat_type=SLOOP_TYPE, _shipyard_boat_slot=2,
+            varps=SimpleNamespace(get_varbit=lambda key: values.get(key, 0),
+                                  set_varbit=values.__setitem__, get_varp=lambda _: 0, set_varp=Mock()),
+        )
+        backpack = get_inv(session, INV_INVENTORY)
+        backpack[0] = (995, 1000)
+        with (
+            patch("api.player_output.dialogs.choice_dialog") as choice,
+            patch("api.player_output.ui_api.mes"),
+            patch("api.player_output.ui_api._open_sub"),
+            patch("api.player_output.output._synth_sound"),
+            patch.object(shipyard, "inv_send"),
+            patch.object(shipyard, "_flush_varps"),
+            patch.object(shipyard, "_if_settext"),
+            patch.object(shipyard, "_if_sethide"),
+            patch.object(shipyard, "run_client_script"),
+            patch.object(shipyard, "queue_action"),
+        ):
+            shipyard._handle_manager_repair(session, {}, server)
+            confirm = choice.call_args.args[3]
+            confirm(1)
+            confirm(1)
+        self.assertEqual(backpack[0], (995, 500))
+        self.assertEqual(values[stored_boat_hp_varbit(1)], 20)
+        self.assertEqual(values[stored_boat_hp_varbit(2)], 360)
+        self.assertEqual(values[VB_SIDEPANEL_HP], 360)

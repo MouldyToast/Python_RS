@@ -6,6 +6,7 @@ from unittest.mock import Mock, patch
 
 from api.sailing.boat_definitions import SailingBoatDefinition
 from api.sailing.boarding import guest_refusal
+from api.sailing.hull_keel_definitions import FittedHullKeel, SailingHullDefinition, SailingHullKeelDefinitions
 from api.sailing.mast_definitions import SailingMastDefinition
 from api.sailing.sailing_state import BoatLocation, get_sailing_state
 from content.skills.sailing import sailing_gangplank as gangplank, sailing_shipyard as shipyard
@@ -95,7 +96,9 @@ class SailingBoardingTests(unittest.TestCase):
         session = SimpleNamespace(varps=SimpleNamespace(get_varbit=lambda key: values.get(key, 0)))
         with (patch.object(gangplank, "_set_varbit", side_effect=lambda _, key, value: values.update({key: value})),
               patch.object(gangplank, "_set_varp")):
-            gangplank._set_aboard_varbits(session, 387, RAFT_TYPE, self.dock, data_slot=slot)
+            gangplank._set_aboard_varbits(
+                session, 387, RAFT_TYPE, self.dock, data_slot=slot, hull_keel=FittedHullKeel(0, 0, 20, 0, 192, 320),
+            )
 
         self.assertEqual(values[hotspot_varbit(slot, 0)], 16)
         self.assertEqual(values[VB_SIDEPANEL_HOTSPOT0], 16)
@@ -201,12 +204,15 @@ class SailingBoardingTests(unittest.TestCase):
             wooden = SailingMastDefinition(8299, "Wooden mast", 1, 1, 0, 64, 20, 10.5)
             camphor = SailingMastDefinition(8303, "Camphor mast", 68, 60, 2, 128, 30, 64)
             owner.varps.get_varbit.return_value = 0
+            hulls = {0: (SailingHullDefinition(8264, 20, 256, 320),)}
             server = SimpleNamespace(world_id=387, sailing_facility_definitions=object(),
-                                     sailing_mast_definitions={0: (wooden,) * 4 + (camphor,)})
+                                     sailing_mast_definitions={0: (wooden,) * 4 + (camphor,)},
+                                     sailing_hull_keel_definitions=SailingHullKeelDefinitions(hulls, {0: ()}))
 
             owner.varps.get_varbit.side_effect = lambda key: 4 if key == boat_slot_varbit(1, _SLOT_SAIL) else 0
             gangplank._board_tick1(owner, server)
             self.assertEqual(self.record.state.acceleration, 128)
+            self.assertEqual(self.record.state.max_speed, 256)
             self.assertEqual(gangplank._set_aboard_varbits.call_args.kwargs["sail_tier"], 4)
             self.assertIs(owner.sailing_region, self.record.region)
             self.assertEqual(tracker.own_index, 1024)
@@ -228,5 +234,5 @@ class SailingBoardingTests(unittest.TestCase):
             alloc.assert_called_once_with(RAFT_TYPE)
             embark.assert_called_once_with(
                 owner, alloc.return_value, RAFT_TYPE, self.dock, server.sailing_facility_definitions,
-                acceleration=128, pose=None,
+                acceleration=128, base_speed=256, pose=None,
             )

@@ -1354,6 +1354,7 @@ class varbits:
     sailing_sidepanel_facility_helm = 19155
     sailing_sidepanel_facility_hotspot0 = 19156
     sailing_sidepanel_facility_hotspot6 = 19162
+    sailing_sidepanel_facility_keel = 19167
     sailing_sidepanel_facility_hull = 19168
     sailing_sidepanel_facility_sail = 19154
     sailing_sidepanel_helm_status = 19176
