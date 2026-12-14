@@ -348,7 +348,7 @@ def play_sail_anims(session, region, boat_type=None):
 # WORLDENTITY — prepared at embark, sent by build_tick_packets
 # ═══════════════════════════════════════════════════════════════════
 
-def prepare_worldentity_embark(session, region, boat_type, dock, facility_definitions, *, pose=None):
+def prepare_worldentity_embark(session, region, boat_type, dock, facility_definitions, *, acceleration, pose=None):
     """Prepare WorldEntityInfo + Rebuild payloads for the tick builder.
 
     Does NOT send packets directly — stores them on session so
@@ -415,7 +415,7 @@ def prepare_worldentity_embark(session, region, boat_type, dock, facility_defini
         fine_x=pose_fx, fine_z=pose_fz,
         level=dock.level, angle=pose_ang,
         max_speed=stats["basespeed"],
-        acceleration=stats["acceleration"],
+        acceleration=acceleration,
         hull=boat_type.hull,
     )
 

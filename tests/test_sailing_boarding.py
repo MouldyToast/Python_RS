@@ -6,11 +6,12 @@ from unittest.mock import Mock, patch
 
 from api.sailing.boat_definitions import SailingBoatDefinition
 from api.sailing.boarding import guest_refusal
+from api.sailing.mast_definitions import SailingMastDefinition
 from api.sailing.sailing_state import BoatLocation, get_sailing_state
 from content.skills.sailing import sailing_gangplank as gangplank, sailing_shipyard as shipyard
 from content.skills.sailing.sailing_defs import (
     DOCK_BY_NAME, RAFT_TYPE, SKIFF_TYPE, SLOOP_TYPE, VB_LAST_PERSONAL_BOAT, VB_SIDEPANEL_HOTSPOT0,
-    _SLOT_FACILITIES_UNALT, _SLOT_OWNED, boat_slot_varbit, hotspot_varbit,
+    _SLOT_FACILITIES_UNALT, _SLOT_OWNED, _SLOT_SAIL, boat_slot_varbit, hotspot_varbit,
 )
 from content.social.social import get_social, is_visible_to
 from net.client_encoders import resume_namedialog
@@ -197,9 +198,16 @@ class SailingBoardingTests(unittest.TestCase):
             alloc.return_value = SimpleNamespace(base_x=6300, base_z=40)
             embark = stack.enter_context(patch.object(gangplank, "_prepare_worldentity_embark"))
             stack.enter_context(patch.object(gangplank, "_next_we_index", return_value=1026))
-            server = SimpleNamespace(world_id=387, sailing_facility_definitions=object())
+            wooden = SailingMastDefinition(8299, "Wooden mast", 1, 1, 0, 64, 20, 10.5)
+            camphor = SailingMastDefinition(8303, "Camphor mast", 68, 60, 2, 128, 30, 64)
+            owner.varps.get_varbit.return_value = 0
+            server = SimpleNamespace(world_id=387, sailing_facility_definitions=object(),
+                                     sailing_mast_definitions={0: (wooden,) * 4 + (camphor,)})
 
+            owner.varps.get_varbit.side_effect = lambda key: 4 if key == boat_slot_varbit(1, _SLOT_SAIL) else 0
             gangplank._board_tick1(owner, server)
+            self.assertEqual(self.record.state.acceleration, 128)
+            self.assertEqual(gangplank._set_aboard_varbits.call_args.kwargs["sail_tier"], 4)
             self.assertIs(owner.sailing_region, self.record.region)
             self.assertEqual(tracker.own_index, 1024)
             alloc.assert_not_called()
@@ -219,5 +227,6 @@ class SailingBoardingTests(unittest.TestCase):
             self.assertEqual(owner.worldentity_ride[0], 1026)
             alloc.assert_called_once_with(RAFT_TYPE)
             embark.assert_called_once_with(
-                owner, alloc.return_value, RAFT_TYPE, self.dock, server.sailing_facility_definitions, pose=None,
+                owner, alloc.return_value, RAFT_TYPE, self.dock, server.sailing_facility_definitions,
+                acceleration=128, pose=None,
             )

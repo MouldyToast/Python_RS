@@ -3,7 +3,7 @@ content/skills/sailing/sailing_trim.py — Sail trimming mechanic.
 
 Periodic wind gusts offer a "Trim" click on the sail loc (29506 op1)
 for a speed boost + Sailing XP.  All numbers read from the data
-structs (SailConfig for anims, MastTierDef for XP/duration).
+structs (SailConfig for anims, cache-backed mast definitions for XP/duration).
 
 Capture reference: trim_sails.txt ticks 350–376 (wooden raft).
 
@@ -25,6 +25,7 @@ from engine.game.player_queue import queue_action
 from api.player_output.ui_api import mes, run_client_script
 from api.player_output.output import _synth_sound
 from api.sailing.boat_scene import instance_coord as _instance_coord, sail_block as _we_sail_block
+from api.sailing.mast_definitions import fitted_mast
 from content.skills.sailing.sailing_helm import sail_loop
 
 from content.skills.sailing.sailing_defs import (
@@ -144,7 +145,6 @@ def handle_trim(session, info, server):
     boat = getattr(session, "sailing_boat", None)
     region = getattr(session, "sailing_region", None)
     boat_type = getattr(session, "sailing_boat_type", None)
-    tier = getattr(session, "sailing_mast_tier", None)
 
     if boat is None or region is None or boat_type is None:
         return
@@ -153,6 +153,8 @@ def handle_trim(session, info, server):
     if not getattr(session, "_trim_gust_active", False):
         return  # no gust active — op shouldn't be available
 
+    _, mast = fitted_mast(server.sailing_mast_definitions, session.varps, boat_type.key,
+                          getattr(session, "sailing_data_slot", 1))
     sail = boat_type.sail
     cloth_loop, mast_loop = sail_loop(sail, session.varps.get_varbit(VB_SIDEPANEL_MOVE_MODE))
     session._trim_gust_active = False
@@ -163,9 +165,8 @@ def handle_trim(session, info, server):
     from net.social_codecs import game_message
     _send(session, *game_message("You trim the sails, catching the wind for a burst of speed!", msg_type=5),
           "MESSAGE_GAME")
-    if tier is not None:
-        from api.skills.skill_xp import stat_advance
-        stat_advance(session, STAT_SAILING, tier.trim_xp)
+    from api.skills.skill_xp import stat_advance
+    stat_advance(session, STAT_SAILING, mast.trim_xp)
 
     # 2. Player anim + restore helm face south (the OPLOC dispatcher
     #    set face_square toward the sail loc — snap back, same as
@@ -193,12 +194,9 @@ def handle_trim(session, info, server):
     _synth_sound(session, sail.synth_trim_2)
 
     # 5. Start boost
-    boost_dur = 20  # default
-    if tier is not None:
-        boost_dur = tier.boost_ticks.get(boat_type.key, 20)
     session._trim_boosting = True
     session._trim_boost_ticks = 0
-    session._trim_boost_duration = boost_dur
+    session._trim_boost_duration = mast.boost_ticks
 
     # 6. Trim loop anim after ~4 ticks (capture: tick 360 = trim+4)
     def _start_trim_loop(s):
@@ -214,7 +212,7 @@ def handle_trim(session, info, server):
     queue_action(session, 4, _start_trim_loop)
 
     logger.info(f"[{session.username}] TRIM: sails trimmed, "
-                f"boost {boost_dur} ticks, xp={tier.trim_xp if tier else '?'}")
+                f"boost {mast.boost_ticks} ticks, xp={mast.trim_xp}")
 
 
 def _end_boost(session):
@@ -272,8 +270,7 @@ def trim_tick(session):
             sail = session.sailing_boat_type.sail
             pis = session.player_info_state
             pis.set_sequence(sail.trim_loop_player)
-        if session._trim_boost_ticks > getattr(
-                session, "_trim_boost_duration", 20):
+        if session._trim_boost_ticks > session._trim_boost_duration:
             _end_boost(session)
         return
 

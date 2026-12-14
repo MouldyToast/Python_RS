@@ -76,7 +76,7 @@ from content.skills.sailing.sailing_defs import (
     VB_PLAYER_IS_ON_PLAYER_BOAT,
     VP_SIDEPANEL_BOAT_ARMOUR,
     VB_SIDEPANEL_BASESPEED, VB_SIDEPANEL_SPEEDCAP,
-    VB_SIDEPANEL_BOOST_DURATION, VB_SIDEPANEL_ACCELERATION,
+    VB_SIDEPANEL_BOOST_DURATION, VB_SIDEPANEL_ACCELERATION, VB_SIDEPANEL_FACILITY_SAIL,
     VB_MINIMAP_STATE, VB_BUSY,
     VB_BOARDED_BOAT_NAME_2, VB_BOARDED_BOAT_NAME_3,
     VP_SIDEPANEL_BOAT_TYPE, VP_SIDEPANEL_BOAT_DEFENCE,
@@ -99,6 +99,7 @@ from content.skills.sailing.sailing_defs import (
 
 from api.player_output.output import _flush_varps
 from api.sailing.cargo import INV_CARGO_HOLD, cargo_capacity_of, fit_cargo_into
+from api.sailing.mast_definitions import fitted_mast
 from api.sailing.sailing_ui_helpers import (
     _pkt, _set_varbit, _set_varp, _if_sethide, _if_settext,
     _minimap_toggle, _play_music, _if_setevents,
@@ -454,10 +455,10 @@ def _shipyard_teleport(session, server):
     # Speed stats
     _set_varbit(session, VB_SIDEPANEL_BASESPEED, stats["basespeed"])
     _set_varbit(session, VB_SIDEPANEL_SPEEDCAP, stats["speedcap"])
-    _set_varbit(session, VB_SIDEPANEL_BOOST_DURATION,
-                stats["boost_duration"])
-    _set_varbit(session, VB_SIDEPANEL_ACCELERATION,
-                stats["acceleration"])
+    sail_tier, mast = fitted_mast(server.sailing_mast_definitions, session.varps, boat_type.key, boat_slot)
+    _set_varbit(session, VB_SIDEPANEL_FACILITY_SAIL, sail_tier)
+    _set_varbit(session, VB_SIDEPANEL_BOOST_DURATION, mast.boost_ticks)
+    _set_varbit(session, VB_SIDEPANEL_ACCELERATION, mast.acceleration)
 
     # Shipyard-specific display state
     _set_varbit(session, VB_SIDEPANEL_VISIBLE, 1)

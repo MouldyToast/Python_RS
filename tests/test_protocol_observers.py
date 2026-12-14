@@ -105,9 +105,10 @@ class BoatObserverTests(unittest.TestCase):
             8463, (60247,), ((8778, 8), (4820, 32)), 11, 18, "Oak cargo hold", 2, 30,
         )
         with patch("api.sailing.boat_scene.toggle_facility_collision") as place:
-            prepare_worldentity_embark(owner, region, RAFT_TYPE, dock, definitions)
+            prepare_worldentity_embark(owner, region, RAFT_TYPE, dock, definitions, acceleration=128)
             definitions.get_facility.assert_called_once_with("raft", 0, 15)
             placed = self.manager.get_live_boat(43)
+            self.assertEqual(placed.state.acceleration, 128)
             self.assertEqual(placed.deck_snapshot(), owner.player_info_state._we_pending[-1])
             from api.sailing.boat_scene import sail_block
 

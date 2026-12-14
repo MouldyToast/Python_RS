@@ -12,8 +12,11 @@ from api.sailing.boat_definitions import load_sailing_boat_definitions
 from api.sailing.cargo import INV_CARGO_HOLD, cargo_capacity_of
 from api.sailing.cargo_whitelist import load_sailing_cargo_whitelist
 from api.sailing.facility_definitions import load_sailing_facility_definitions
-from content.skills.sailing.sailing_defs import RAFT_TYPE, SKIFF_TYPE, SLOOP_TYPE, hotspot_varbit
-from content.skills.sailing import sailing_shipyard as shipyard
+from api.sailing.mast_definitions import fitted_mast, load_sailing_mast_definitions
+from content.skills.sailing.sailing_defs import (
+    RAFT_TYPE, SKIFF_TYPE, SLOOP_TYPE, STAT_SAILING, _SLOT_SAIL, boat_slot_varbit, hotspot_varbit,
+)
+from content.skills.sailing import sailing_shipyard as shipyard, sailing_trim as trim
 from engine.game.inv import INV_INVENTORY, INV_SIZES, get_inv
 from engine.game.obj_type_decoder import decode_all_objs
 
@@ -193,3 +196,37 @@ class SailingPackedCacheTests(unittest.TestCase):
             self.assertFalse(whitelist.allows(obj_id, objects), obj_id)
         self.assertTrue(whitelist.allows(32847, objects, category=2296))
         self.assertFalse(whitelist.allows(32435, objects, category=2296))
+
+    def test_fitted_mast_resolves_packed_stats_and_trim_uses_the_active_boat_slot(self):
+        cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
+        self.addCleanup(cache.close)
+        db = DbRepository(cache)
+        masts = load_sailing_mast_definitions(db, load_sailing_boat_definitions(db))
+        self.assertEqual([len(masts[type_id]) for type_id in range(3)], [7, 7, 7])
+        self.assertEqual([masts[type_id][3].boost_ticks for type_id in range(3)], [26, 27, 27])
+        self.assertEqual([mast.acceleration for mast in masts[0]], [64, 64, 64, 64, 128, 128, 128])
+        self.assertEqual([mast.storm_resistance for mast in masts[0]], [0, 1, 1, 1, 2, 2, 2])
+
+        values = {boat_slot_varbit(1, _SLOT_SAIL): 3, boat_slot_varbit(2, _SLOT_SAIL): 4}
+        varps = SimpleNamespace(get_varbit=lambda key: values.get(key, 0))
+        self.assertEqual(fitted_mast(masts, varps, "sloop", 2), (4, masts[2][4]))
+        self.assertEqual(fitted_mast(masts, varps, "sloop", 3), (0, masts[2][0]))
+        values[boat_slot_varbit(3, _SLOT_SAIL)] = 15
+        self.assertEqual(fitted_mast(masts, varps, "sloop", 3), (0, masts[2][0]))
+
+        session = SimpleNamespace(
+            username="Owner", sailing_boat=SimpleNamespace(at_helm=True), sailing_boat_type=SLOOP_TYPE,
+            sailing_region=SimpleNamespace(base_x=6432, base_z=32), sailing_data_slot=2, varps=varps,
+            player_info_state=Mock(), _trim_gust_active=True,
+        )
+        server = SimpleNamespace(sailing_mast_definitions=masts)
+        with (
+            patch("api.player_output.output._send"),
+            patch("api.skills.skill_xp.stat_advance") as advance,
+            patch.object(trim, "_we_sail_block"),
+            patch.object(trim, "_synth_sound"),
+            patch.object(trim, "queue_action"),
+        ):
+            trim.handle_trim(session, {}, server)
+        self.assertEqual(session._trim_boost_duration, 30)
+        advance.assert_called_once_with(session, STAT_SAILING, 64)

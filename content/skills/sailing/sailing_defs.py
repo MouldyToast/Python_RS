@@ -245,10 +245,6 @@ TILE_HELM             = (3843, 6460)  # helm loc tile (template coords)
 TRIM_COOLDOWN_TICKS   = 50           # ~30 seconds between gusts
 TRIM_GUST_WINDOW      = 15           # ticks the Trim op stays available
 
-# Mast tier table — all 7 tiers from the wiki.
-# boost_ticks varies by boat size (mahogany raft=26, skiff/sloop=27).
-MAST_TIERS: List['MastTierDef'] = []  # populated after MastTierDef defined
-
 FACILITY_LOCKEDIN_NAVIGATING = 3
 
 # SET/RESET_INTERACTION_MODE fields
@@ -346,6 +342,7 @@ _SLOT_FACILITIES_UNALT   = 4
 _SLOT_NAME_1             = 5
 _SLOT_NAME_2             = 6
 _SLOT_NAME_3             = 7
+_SLOT_SAIL               = 10
 _SLOT_HOTSPOT_0          = 15
 
 
@@ -424,8 +421,6 @@ RAFT_STATS = {
     "hp_max": 20,
     "basespeed": 192,
     "speedcap": 320,
-    "boost_duration": 20,
-    "acceleration": 64,
     "stab_def": 24,
     "slash_def": 11,
     "crush_def": 6,
@@ -521,29 +516,6 @@ class SailConfig:
     synth_gust: int                     # gust announce sound
     synth_trim_1: int                   # trim click sound 1
     synth_trim_2: int                   # trim click sound 2
-
-
-@dataclass(frozen=True)
-class MastTierDef:
-    """Per-mast-tier stats (XP, boost duration, acceleration, storm).
-
-    boost_ticks is a dict keyed by boat type key because mahogany
-    raft=26 while skiff/sloop=27 — the only cross-axis difference.
-    All other values are shared across boat sizes.
-
-    The active MastTierDef is stored on session.sailing_mast_tier
-    at board time.  When the shipyard system lands, it writes the
-    correct tier based on what's built — zero behavior code changes.
-
-    Wiki source: https://oldschool.runescape.wiki/w/Mast_and_sails
-    """
-    key: str                            # "wooden", "oak", "teak", ...
-    sailing_level: int                  # min sailing level to install
-    construction_level: int             # min construction level
-    boost_ticks: Dict[str, int]         # {"raft": 20, "skiff": 20, "sloop": 20}
-    acceleration: float                 # 0.5 or 1.0
-    trim_xp: float                      # sailing XP per trim
-    storm_resistance: int               # 0=none, 1=partial, 2=full
 
 
 @dataclass(frozen=True)
@@ -694,20 +666,6 @@ RAFT_HELM = HelmConfig(
     keepalive_ticks=HELM_KEEPALIVE_TICKS,  # 10
 )
 
-# ── Mast tier table (wiki-sourced, all 7 tiers) ─────────────────
-MAST_TIERS.clear()
-MAST_TIERS.extend([
-    MastTierDef("wooden",    1,  1, {"raft": 20, "skiff": 20, "sloop": 20}, 0.5,  10.5, 0),
-    MastTierDef("oak",      24, 11, {"raft": 22, "skiff": 22, "sloop": 22}, 0.5,  19.5, 1),
-    MastTierDef("teak",     36, 26, {"raft": 24, "skiff": 24, "sloop": 24}, 0.5,  30.0, 1),
-    MastTierDef("mahogany", 52, 45, {"raft": 26, "skiff": 27, "sloop": 27}, 0.5,  48.0, 1),
-    MastTierDef("camphor",  68, 60, {"raft": 30, "skiff": 30, "sloop": 30}, 1.0,  64.0, 2),
-    MastTierDef("ironwood", 83, 77, {"raft": 33, "skiff": 33, "sloop": 33}, 1.0,  80.0, 2),
-    MastTierDef("rosewood", 94, 85, {"raft": 36, "skiff": 36, "sloop": 36}, 1.0, 125.0, 2),
-])
-
-MAST_TIER_BY_KEY: Dict[str, 'MastTierDef'] = {t.key: t for t in MAST_TIERS}
-
 RAFT_TYPE = BoatTypeDef(
     key="raft",
     stats=RAFT_STATS,
@@ -763,8 +721,6 @@ SKIFF_STATS = {
     "hp_max": 80,
     "basespeed": 192,
     "speedcap": 384,
-    "boost_duration": 20,
-    "acceleration": 64,
     "defence": 10,
     "armour": 100,
     "stab_def": 26,
@@ -896,8 +852,6 @@ SLOOP_STATS = {
     "hp_max": 110,
     "basespeed": 192,           # hull_large dbrow 8175
     "speedcap": 448,            # hull_large dbrow 8175
-    "boost_duration": 20,       # mast_large dbrow 8196
-    "acceleration": 64,
     "defence": 15,
     "armour": 100,              # keel_large dbrow 8231
     "stab_def": 28,
