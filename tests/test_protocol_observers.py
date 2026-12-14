@@ -88,6 +88,7 @@ class BoatObserverTests(unittest.TestCase):
         from unittest.mock import Mock, patch
 
         from api.sailing.boat_scene import prepare_worldentity_embark
+        from api.sailing.facility_definitions import SailingFacilityDefinition, SailingFacilityDefinitions
         from content.skills.sailing.sailing_defs import DOCK_BY_NAME, RAFT_TYPE, hotspot_varbit
         from net.zone_codecs import build_loc_add_change
 
@@ -99,8 +100,13 @@ class BoatObserverTests(unittest.TestCase):
             player_info_state=SimpleNamespace(), varps=Mock(),
         )
         owner.varps.get_varbit.side_effect = {hotspot_varbit(2, 0): 16}.__getitem__
+        definitions = Mock(spec=SailingFacilityDefinitions)
+        definitions.get_facility.return_value = SailingFacilityDefinition(
+            8463, (60247,), ((8778, 8), (4820, 32)), 11, 18, "Oak cargo hold", 2, 30,
+        )
         with patch("api.sailing.boat_scene.toggle_facility_collision") as place:
-            prepare_worldentity_embark(owner, region, RAFT_TYPE, dock)
+            prepare_worldentity_embark(owner, region, RAFT_TYPE, dock, definitions)
+            definitions.get_facility.assert_called_once_with("raft", 0, 15)
             placed = self.manager.get_live_boat(43)
             self.assertEqual(placed.deck_snapshot(), owner.player_info_state._we_pending[-1])
             from api.sailing.boat_scene import sail_block

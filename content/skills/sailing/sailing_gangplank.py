@@ -537,7 +537,7 @@ def _board_tick1(session, server):
     _set_aboard_varbits(session, getattr(server, "world_id", 387), boat_type, dock,
                         pose=pose, data_slot=data_slot)
     if reused is None:
-        _prepare_worldentity_embark(session, region, boat_type, dock, pose=pose)
+        _prepare_worldentity_embark(session, region, boat_type, dock, server.sailing_facility_definitions, pose=pose)
     _flush_varps(session)
     _remember_dock(session, dock)
     session.sailing_return_coords = dock.return_coords
@@ -1006,7 +1006,7 @@ def _login_embark_tick1(session, server):
                                 pose_fx >> 7,
                                 pose_fz >> 7,
                                 dock.level)
-    _prepare_worldentity_embark(session, region, boat_type, dock,
+    _prepare_worldentity_embark(session, region, boat_type, dock, server.sailing_facility_definitions,
                                 pose=(pose_fx, pose_fz, pose_ang))
     # Real game always restores to board_dest, not the saved deck
     # position — same tile as a fresh gangplank board.

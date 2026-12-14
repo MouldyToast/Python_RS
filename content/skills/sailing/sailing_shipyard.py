@@ -291,18 +291,6 @@ def _build_placeholder_lookup():
             _PLACEHOLDER_TO_HOTSPOT[hs.loc_id] = hs.index
 _build_placeholder_lookup()
 
-# All unique facility loc IDs — used to register OPLOC5 "Modify"
-_FACILITY_LOC_IDS = set()
-def _build_facility_loc_set():
-    from content.skills.sailing.sailing_facility_defs import (
-        FACILITY_OPTIONS_BY_BOAT,
-    )
-    for _opts in FACILITY_OPTIONS_BY_BOAT.values():
-        for _hs_opts in _opts:
-            for _fac in _hs_opts:
-                _FACILITY_LOC_IDS.add(_fac.loc_id)
-_build_facility_loc_set()
-
 # Max boats per sailing level bracket
 def _max_boats(level):
     if level >= 30:
@@ -517,7 +505,7 @@ def _shipyard_teleport(session, server):
 
     # ── D2. World entity (non-fatal — fade still clears if this fails)
     try:
-        _prepare_shipyard_entity(session, boat_type)
+        _prepare_shipyard_entity(session, boat_type, server.sailing_facility_definitions)
     except Exception:
         logger.exception(f"[{session.username}] SHIPYARD: WE prep failed")
 
@@ -536,7 +524,7 @@ def _shipyard_teleport(session, server):
 # WORLD ENTITY — static display boat at shipyard
 # ═══════════════════════════════════════════════════════════════════
 
-def _prepare_shipyard_entity(session, boat_type):
+def _prepare_shipyard_entity(session, boat_type, facility_definitions):
     """Prepare the world entity for the shipyard display.
     Same template zone as boarding but NO BoatState / kinematics."""
     from api.sailing.boat_scene import (
@@ -589,8 +577,7 @@ def _prepare_shipyard_entity(session, boat_type):
 
     # Deck locs with SHIPYARD opflags + sound replacements
     boat_slot = getattr(session, "_shipyard_boat_slot", 1)
-    we_zone_packets = _build_shipyard_deck_locs(region, boat_type,
-                                                 session, boat_slot)
+    we_zone_packets = _build_shipyard_deck_locs(region, boat_type, session, boat_slot, facility_definitions)
 
     # Store on player_info_state for the tick builder
     session.player_info_state._we_pending = (we_info, we_rebuild,
@@ -607,7 +594,7 @@ def _prepare_shipyard_entity(session, boat_type):
                 f"region base=({region.base_x},{region.base_z})")
 
 
-def _build_shipyard_deck_locs(region, boat_type, session, boat_slot):
+def _build_shipyard_deck_locs(region, boat_type, session, boat_slot, facility_definitions):
     """Build deck loc packets with shipyard opflag overrides and
     dock-ambient sound loc replacements.
 
@@ -622,7 +609,6 @@ def _build_shipyard_deck_locs(region, boat_type, session, boat_slot):
     from net.zone_codecs import full_header, build_loc_add_change
     from api.sailing.boat_scene import instance_coord as _instance_coord
     from content.skills.sailing.sailing_defs import hotspot_varbit
-    from content.skills.sailing.sailing_facility_defs import get_facility
 
     base_x, base_z = region.base_x, region.base_z
     packets = []
@@ -647,7 +633,7 @@ def _build_shipyard_deck_locs(region, boat_type, session, boat_slot):
             # Facility built — look up its loc_id, render with op5 only.
             # Rotation is per-facility: outboard for cannons/hooks,
             # inboard for everything else.
-            fac = get_facility(boat_type.key, hs.index, facility_value - 1)
+            fac = facility_definitions.get_facility(boat_type.key, hs.index, facility_value - 1)
             if fac is not None:
                 fac_rot = _facility_rotation(hs, fac)
                 built_loc = DeckLoc(fac.loc_id, hs.x, hs.z, hs.level,
@@ -776,7 +762,7 @@ def _shipyard_arrive(session):
 # CUSTOMISATION INTERFACE — schematics table (loc 59718)
 # ═══════════════════════════════════════════════════════════════════
 
-def _open_customisation(session, boat_type, boat_slot, hotspot, cust_type):
+def _open_customisation(session, boat_type, boat_slot, hotspot, cust_type, facility_definitions):
     """Open IF 939 with context varbits, events, and double CS2 init.
 
     cust_type: 0 = schematics (full boat), 1 = hotspot (single slot).
@@ -784,9 +770,6 @@ def _open_customisation(session, boat_type, boat_slot, hotspot, cust_type):
     route through here.
     """
     from api.player_output.interfaces import IfEvent
-    from content.skills.sailing.sailing_facility_defs import (
-        FACILITY_OPTIONS_BY_BOAT,
-    )
 
     stats = boat_type.stats
     _set_varbit(session, VB_CUST_HOTSPOT_ID, hotspot)
@@ -799,11 +782,11 @@ def _open_customisation(session, boat_type, boat_slot, hotspot, cust_type):
     run_client_script(session, CS2_CUSTOMISATION_INIT)
 
     trigger = getattr(IfEvent, "IfScriptTrigger", 1 << 23)
-    _fac_opts = FACILITY_OPTIONS_BY_BOAT.get(boat_type.key, ())
-    if cust_type == 1 and hotspot < len(_fac_opts):
-        end = len(_fac_opts[hotspot]) - 1
-    elif _fac_opts:
-        end = max(len(hs) for hs in _fac_opts) - 1
+    options = facility_definitions.options_for(boat_type.key)
+    if cust_type == 1 and hotspot < len(options):
+        end = len(options[hotspot]) - 1
+    elif options:
+        end = max(len(hs) for hs in options) - 1
     else:
         end = 25
     _if_setevents(session, *COMP_CUST_FACILITY_CLICKS, 0, end,
@@ -833,7 +816,7 @@ def _handle_placeholder_click(session, info, server):
                        f"click on unknown loc {loc_id}")
         return
 
-    _open_customisation(session, boat_type, boat_slot, hotspot, 1)
+    _open_customisation(session, boat_type, boat_slot, hotspot, 1, server.sailing_facility_definitions)
 
     def _set_busy(s):
         _set_varbit(s, VB_BUSY, 1)
@@ -855,7 +838,7 @@ def _handle_schematics_open(session, info, server):
     if boat_type is None:
         return
 
-    _open_customisation(session, boat_type, boat_slot, 0, 0)
+    _open_customisation(session, boat_type, boat_slot, 0, 0, server.sailing_facility_definitions)
 
     def _set_busy(s):
         _set_varbit(s, VB_BUSY, 1)
@@ -913,10 +896,7 @@ def _handle_facility_build_trigger(session, info, server):
         return
     dbrow_id = trigger_args[0]
 
-    from content.skills.sailing.sailing_facility_defs import (
-        get_facility_by_dbrow,
-    )
-    facility, option_index = get_facility_by_dbrow(
+    facility, option_index = server.sailing_facility_definitions.get_facility_by_dbrow(
         boat_type.key, hotspot, dbrow_id)
     if facility is None:
         logger.warning(f"[{session.username}] SHIPYARD: build trigger "
@@ -1048,8 +1028,7 @@ def _facility_build_commit(session, boat_type, boat_slot, hotspot,
     # Clear old facility collision if replacing
     old_fv = session.varps.get_varbit(vb_state)
     if old_fv > 0:
-        from content.skills.sailing.sailing_facility_defs import get_facility
-        old_fac = get_facility(boat_type.key, hotspot, old_fv - 1)
+        old_fac = server.sailing_facility_definitions.get_facility(boat_type.key, hotspot, old_fv - 1)
         if old_fac is not None:
             old_hs = None
             for h in boat_type.hotspots:
@@ -1173,7 +1152,6 @@ def _handle_facility_op5(session, info, server):
     # Identify which hotspot was clicked by matching the loc_id against
     # what the facility varbits say is built at each hotspot.
     from content.skills.sailing.sailing_defs import hotspot_varbit
-    from content.skills.sailing.sailing_facility_defs import get_facility
 
     loc_id = info.get("id") if isinstance(info, dict) else getattr(info, "id", None)
 
@@ -1182,7 +1160,7 @@ def _handle_facility_op5(session, info, server):
         vb_state = hotspot_varbit(boat_slot, hs.index)
         fv = session.varps.get_varbit(vb_state)
         if fv > 0:
-            fac = get_facility(boat_type.key, hs.index, fv - 1)
+            fac = server.sailing_facility_definitions.get_facility(boat_type.key, hs.index, fv - 1)
             if fac is not None and fac.loc_id == loc_id:
                 clicked_hotspot = hs.index
                 break
@@ -1199,7 +1177,8 @@ def _handle_facility_op5(session, info, server):
                             server)
         elif pick == 2:
             # "Replace it" — open IF 939 focused on this hotspot
-            _open_replace(session, boat_type, boat_slot, clicked_hotspot)
+            _open_customisation(session, boat_type, boat_slot, clicked_hotspot, 1,
+                                server.sailing_facility_definitions)
         # pick == 3 "Do nothing" — just dismiss
 
     choice_dialog(session,
@@ -1211,12 +1190,6 @@ def _handle_facility_op5(session, info, server):
         _set_varbit(s, VB_BUSY, 1)
         _flush_varps(s)
     queue_action(session, 1, _set_busy)
-
-
-def _open_replace(session, boat_type, boat_slot, hotspot):
-    """'Replace it' — sets context varbits and opens IF 939 focused on
-    the clicked hotspot.  Capture: options_replace_it.txt tick 627."""
-    _open_customisation(session, boat_type, boat_slot, hotspot, 1)
 
 
 def _confirm_remove(session, boat_type, boat_slot, hotspot, server):
@@ -1273,8 +1246,7 @@ def _facility_remove_commit(session, boat_type, boat_slot, hotspot, server):
     vb_state = hotspot_varbit(boat_slot, hotspot)
     old_fv = session.varps.get_varbit(vb_state)
     if old_fv > 0:
-        from content.skills.sailing.sailing_facility_defs import get_facility
-        old_fac = get_facility(boat_type.key, hotspot, old_fv - 1)
+        old_fac = server.sailing_facility_definitions.get_facility(boat_type.key, hotspot, old_fv - 1)
         if old_fac is not None:
             old_hs = None
             for h in boat_type.hotspots:
@@ -2127,7 +2099,8 @@ class SailingShipyardScript(PluginScript):
                     _handle_placeholder_click(session, info or kw, _s))
 
         # OPLOC5 on built facility locs — "Modify" menu
-        for _fac_loc in _FACILITY_LOC_IDS:
+        facility_locs = {facility.loc_id for facility in server.sailing_facility_definitions.facilities.values()}
+        for _fac_loc in sorted(facility_locs):
             on_op_loc(bus, 5, _fac_loc,
                 lambda session, dispatcher=None, info=None, _s=server, **kw:
                     _handle_facility_op5(session, info or kw, _s))

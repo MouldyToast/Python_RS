@@ -176,10 +176,9 @@ def dock_pose(dock, boat_type):
 # LOC placement — deck locs via LOC_ADD_CHANGE_V3 / V3
 # ═══════════════════════════════════════════════════════════════════
 
-def _place_deck_locs(session, region, boat_type, boat_slot):
+def _place_deck_locs(session, region, boat_type, boat_slot, facility_definitions):
     """Build the instance's loc list and stamp facility collision once at embark."""
     from content.skills.sailing.sailing_defs import DeckLoc, hotspot_varbit
-    from content.skills.sailing.sailing_facility_defs import get_facility
     from content.skills.sailing.sailing_shipyard import _facility_rotation
 
     locs = {}
@@ -191,7 +190,7 @@ def _place_deck_locs(session, region, boat_type, boat_slot):
         value = session.varps.get_varbit(hotspot_varbit(boat_slot, hotspot.index))
         if value <= 0:
             continue
-        facility = get_facility(boat_type.key, hotspot.index, value - 1)
+        facility = facility_definitions.get_facility(boat_type.key, hotspot.index, value - 1)
         if facility is None:
             continue
         x, z = instance_coord(boat_type, region, hotspot.x, hotspot.z)
@@ -349,8 +348,7 @@ def play_sail_anims(session, region, boat_type=None):
 # WORLDENTITY — prepared at embark, sent by build_tick_packets
 # ═══════════════════════════════════════════════════════════════════
 
-def prepare_worldentity_embark(session, region, boat_type, dock,
-                               pose=None):
+def prepare_worldentity_embark(session, region, boat_type, dock, facility_definitions, *, pose=None):
     """Prepare WorldEntityInfo + Rebuild payloads for the tick builder.
 
     Does NOT send packets directly — stores them on session so
@@ -397,7 +395,7 @@ def prepare_worldentity_embark(session, region, boat_type, dock,
 
     # Deck locs ride the same tick's ENTITY context section
     boat_slot = getattr(session, "sailing_data_slot", 1)
-    deck_locs = _place_deck_locs(session, region, boat_type, boat_slot)
+    deck_locs = _place_deck_locs(session, region, boat_type, boat_slot, facility_definitions)
     deck_snapshot = partial(build_deck_loc_packets, region, boat_type.sail, deck_locs)
     we_zone_packets = deck_snapshot(None)
 

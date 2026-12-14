@@ -1,8 +1,10 @@
+import json
 import os
 import unittest
 from hashlib import sha256
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 from api.cache.cache_store import ArchiveIndex, CacheStore, container_size, read_group_files
 from api.cache.db_repository import DbColumn, DbRepository, load_db_row, load_db_table
@@ -10,8 +12,8 @@ from api.sailing.boat_definitions import load_sailing_boat_definitions
 from api.sailing.cargo import INV_CARGO_HOLD, cargo_capacity_of
 from api.sailing.facility_definitions import load_sailing_facility_definitions
 from content.skills.sailing.sailing_defs import RAFT_TYPE, SKIFF_TYPE, SLOOP_TYPE, hotspot_varbit
-from content.skills.sailing.sailing_facility_defs import FACILITY_OPTIONS_BY_BOAT
-from engine.game.inv import INV_SIZES
+from content.skills.sailing import sailing_shipyard as shipyard
+from engine.game.inv import INV_INVENTORY, INV_SIZES, get_inv
 
 
 class DbDecoderTests(unittest.TestCase):
@@ -88,24 +90,90 @@ class SailingPackedCacheTests(unittest.TestCase):
         self.addCleanup(cache.close)
         db = DbRepository(cache)
         definitions = load_sailing_facility_definitions(db, load_sailing_boat_definitions(db))
-        self.assertEqual(len(definitions.cargo_capacities), 21)
+        self.assertEqual(len(definitions.facilities), 95)
+        self.assertEqual(sum(facility.cargo_capacity is not None for facility in definitions.facilities.values()), 21)
 
         for type_id, boat, basic_size, rosewood_size in (
             (0, RAFT_TYPE, 20, 120), (1, SKIFF_TYPE, 30, 180), (2, SLOOP_TYPE, 40, 240),
         ):
             with self.subTest(boat=boat.key):
-                current_options = FACILITY_OPTIONS_BY_BOAT[boat.key]
-                self.assertEqual(
-                    definitions.hotspot_options[type_id],
-                    tuple(tuple(facility.dbrow_id for facility in options) for options in current_options),
-                )
+                current_options = definitions.hotspot_options[type_id]
                 values = {}
                 varps = SimpleNamespace(get_varbit=lambda key: values.get(key, 0))
                 self.assertEqual(cargo_capacity_of(definitions, varps, boat.key, 2), 0)
                 for hotspot, options in enumerate(current_options):
-                    for index, item in enumerate(options, 1):
+                    for index, row_id in enumerate(options, 1):
+                        item = definitions.facilities[row_id]
                         if item.name in ("Cargo hold", "Rosewood cargo hold"):
                             values[hotspot_varbit(2, hotspot)] = index
                             expected = basic_size if item.name == "Cargo hold" else rosewood_size
                             self.assertEqual(cargo_capacity_of(definitions, varps, boat.key, 2), expected)
                             self.assertEqual(cargo_capacity_of(definitions, varps, boat.key, 1), 0)
+
+    def test_cache_facilities_match_the_retired_revision_243_tables(self):
+        cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
+        self.addCleanup(cache.close)
+        db = DbRepository(cache)
+        definitions = load_sailing_facility_definitions(db, load_sailing_boat_definitions(db))
+        records = {}
+        for type_id, hotspots in definitions.hotspot_options.items():
+            records[type_id] = []
+            for options in hotspots:
+                facilities = [definitions.facilities[row_id] for row_id in options]
+                records[type_id].append([
+                    (facility.dbrow_id, facility.loc_id, facility.materials, facility.con_req,
+                     facility.sail_req, facility.name, facility.subtype)
+                    for facility in facilities
+                ])
+        # Digest of the old ordered tuples from rev243_testing at 8731d2e0.
+        actual = sha256(json.dumps(records, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        self.assertEqual(actual, "140eacc5541e63bc39a0138b4e5187d2c48de799d6a01c32aea84b9978499c0b")
+
+    def test_shipyard_build_and_remove_resolve_the_cache_facility(self):
+        cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
+        self.addCleanup(cache.close)
+        db = DbRepository(cache)
+        definitions = load_sailing_facility_definitions(db, load_sailing_boat_definitions(db))
+        server = SimpleNamespace(sailing_facility_definitions=definitions)
+        values = {shipyard.VB_CUST_HOTSPOT_ID: 0, hotspot_varbit(1, 0): 15}
+        session = SimpleNamespace(
+            username="Owner", invs={}, player_info_state=Mock(), _shipyard_active=True,
+            _shipyard_boat_type=RAFT_TYPE, _shipyard_boat_slot=2,
+            _shipyard_region=SimpleNamespace(base_x=6432, base_z=32),
+            varps=SimpleNamespace(get_varbit=lambda key: values.get(key, 0),
+                                  set_varbit=values.__setitem__),
+        )
+        backpack = get_inv(session, INV_INVENTORY)
+        for slot, entry in enumerate(((960, 4), (4819, 16), (2349, 6), (954, 1))):
+            backpack[slot] = entry
+        trigger = {"interface_id": 939, "component_id": 17, "trigger_args": [8434, 0]}
+        with (
+            patch.object(shipyard, "_facility_build_close"),
+            patch.object(shipyard, "_flush_varps"),
+            patch.object(shipyard, "_if_setevents"),
+            patch.object(shipyard, "inv_send"),
+            patch.object(shipyard, "queue_action") as queue,
+            patch("api.player_output.ui_api.run_client_script"),
+            patch("api.player_output.ui_api.if_set_text"),
+            patch("api.player_output.output._synth_sound"),
+            patch("api.player_output.dialogs.choice_dialog") as choice,
+            patch("api.sailing.boat_scene.send_we_zone_block") as zones,
+            patch("api.sailing.boat_scene.toggle_facility_collision") as collision,
+        ):
+            shipyard._handle_facility_build_trigger(session, trigger, server)
+            queue.call_args.args[2](session)
+            self.assertTrue(backpack.is_empty())
+            self.assertEqual(values[hotspot_varbit(2, 0)], 8)
+            self.assertEqual(values[hotspot_varbit(1, 0)], 15)
+            self.assertEqual(collision.call_args.args[1], 60483)
+            self.assertIn("WE_LOC_ADD(60483", zones.call_args.args[1][-1][2])
+
+            shipyard._handle_facility_op5(session, {"id": 60483}, server)
+            choice.call_args.args[3](1)
+            choice.call_args.args[3](1)
+            queue.call_args.args[2](session)
+            self.assertEqual(values[hotspot_varbit(2, 0)], 0)
+            self.assertEqual(values[hotspot_varbit(1, 0)], 15)
+            self.assertEqual(collision.call_args.args[1], 60483)
+            self.assertFalse(collision.call_args.kwargs["add"])
+            self.assertIn("WE_LOC_ADD(59663", zones.call_args.args[1][-1][2])

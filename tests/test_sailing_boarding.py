@@ -197,7 +197,7 @@ class SailingBoardingTests(unittest.TestCase):
             alloc.return_value = SimpleNamespace(base_x=6300, base_z=40)
             embark = stack.enter_context(patch.object(gangplank, "_prepare_worldentity_embark"))
             stack.enter_context(patch.object(gangplank, "_next_we_index", return_value=1026))
-            server = SimpleNamespace(world_id=387)
+            server = SimpleNamespace(world_id=387, sailing_facility_definitions=object())
 
             gangplank._board_tick1(owner, server)
             self.assertIs(owner.sailing_region, self.record.region)
@@ -218,4 +218,6 @@ class SailingBoardingTests(unittest.TestCase):
             self.assertIsNone(tracker.own_index)
             self.assertEqual(owner.worldentity_ride[0], 1026)
             alloc.assert_called_once_with(RAFT_TYPE)
-            embark.assert_called_once_with(owner, alloc.return_value, RAFT_TYPE, self.dock, pose=None)
+            embark.assert_called_once_with(
+                owner, alloc.return_value, RAFT_TYPE, self.dock, server.sailing_facility_definitions, pose=None,
+            )

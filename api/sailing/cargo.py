@@ -11,19 +11,18 @@ def cargo_inventory_id(session):
 
 
 def cargo_capacity_of(definitions, varps, boat_key, boat_slot, *, replacement=None):
-    from api.sailing.boat_definitions import BOAT_TYPE_IDS
     from content.skills.sailing.sailing_defs import hotspot_varbit
 
-    options_by_hotspot = definitions.hotspot_options[BOAT_TYPE_IDS[boat_key]]
+    options_by_hotspot = definitions.options_for(boat_key)
     for hotspot, options in enumerate(options_by_hotspot):
         if replacement is not None and hotspot == replacement[0]:
             value = replacement[1]
         else:
             value = varps.get_varbit(hotspot_varbit(boat_slot, hotspot))
         if 0 < value <= len(options):
-            capacity = definitions.cargo_capacities.get(options[value - 1])
-            if capacity is not None:
-                return capacity
+            facility = definitions.facilities[options[value - 1]]
+            if facility.cargo_capacity is not None:
+                return facility.cargo_capacity
     return 0
 
 

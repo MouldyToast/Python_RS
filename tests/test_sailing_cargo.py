@@ -4,7 +4,7 @@ from unittest.mock import DEFAULT, Mock, patch
 
 from api.account.character.character_data import parse_invs
 from api.sailing.cargo import cargo_inventory_id
-from api.sailing.facility_definitions import SailingFacilityDefinitions
+from api.sailing.facility_definitions import SailingFacilityDefinition, SailingFacilityDefinitions
 from content.skills.sailing import sailing_cargo_hold as hold, sailing_shipyard as shipyard, sailing_tasks as tasks
 from content.skills.sailing.sailing_defs import RAFT_TYPE, hotspot_varbit
 from engine.game.inv import INV_INVENTORY, get_inv
@@ -21,7 +21,10 @@ class SailingCargoTests(unittest.TestCase):
         self.session.sailing_data_slot = 2
         self.session.sailing_boat = object()
         self.hold = get_inv(self.session, cargo_inventory_id(self.session))
-        definitions = SailingFacilityDefinitions({0: ((8462, 8463),)}, {8462: 20, 8463: 30})
+        definitions = SailingFacilityDefinitions({0: ((8462, 8463),)}, {
+            8462: SailingFacilityDefinition(8462, (60245,), (), 1, 1, "Cargo hold", 2, 20),
+            8463: SailingFacilityDefinition(8463, (60247,), (), 11, 18, "Oak cargo hold", 2, 30),
+        })
         self.server = SimpleNamespace(sailing_facility_definitions=definitions)
 
     def test_open_binds_slot_two_before_sending_its_inventory(self):
