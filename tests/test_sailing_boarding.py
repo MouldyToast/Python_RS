@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 from api.sailing.boat_definitions import SailingBoatDefinition
 from api.sailing.boarding import guest_refusal
 from api.sailing.hull_keel_definitions import FittedHullKeel, SailingHullDefinition, SailingHullKeelDefinitions
-from api.sailing.mast_definitions import SailingMastDefinition
+from api.sailing.mast_definitions import SailingMastDefinition, fit_sail_model
 from api.sailing.sailing_state import BoatLocation, get_sailing_state
 from content.skills.sailing import sailing_gangplank as gangplank, sailing_shipyard as shipyard
 from content.skills.sailing.sailing_defs import (
@@ -201,8 +201,8 @@ class SailingBoardingTests(unittest.TestCase):
             alloc.return_value = SimpleNamespace(base_x=6300, base_z=40)
             embark = stack.enter_context(patch.object(gangplank, "_prepare_worldentity_embark"))
             stack.enter_context(patch.object(gangplank, "_next_we_index", return_value=1026))
-            wooden = SailingMastDefinition(8299, "Wooden mast", 1, 1, 0, 64, 20, 10.5)
-            camphor = SailingMastDefinition(8303, "Camphor mast", 68, 60, 2, 128, 30, 64)
+            wooden = SailingMastDefinition(8299, "Wooden mast", 1, 1, 0, 64, 20, 10.5, (), 59530, 29506, 20)
+            camphor = SailingMastDefinition(8303, "Camphor mast", 68, 60, 2, 128, 30, 64, (), 59534, 29507, 85)
             owner.varps.get_varbit.return_value = 0
             hulls = {0: (SailingHullDefinition(8264, 20, 256, 320),)}
             server = SimpleNamespace(world_id=387, sailing_facility_definitions=object(),
@@ -231,8 +231,10 @@ class SailingBoardingTests(unittest.TestCase):
             self.assertIs(live[1024], replacement)
             self.assertIsNone(tracker.own_index)
             self.assertEqual(owner.worldentity_ride[0], 1026)
-            alloc.assert_called_once_with(RAFT_TYPE)
+            fitted = fit_sail_model(RAFT_TYPE, camphor)
+            self.assertEqual(owner.sailing_boat_type.sail.linen_loc_id, 29507)
+            alloc.assert_called_once_with(fitted)
             embark.assert_called_once_with(
-                owner, alloc.return_value, RAFT_TYPE, self.dock, server.sailing_facility_definitions,
+                owner, alloc.return_value, fitted, self.dock, server.sailing_facility_definitions,
                 acceleration=128, base_speed=256, pose=None,
             )

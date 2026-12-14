@@ -50,7 +50,7 @@ from engine.game.player_queue import queue_action, delay
 from engine.game.movement import telejump
 from api.sailing.boat_manager import dispose_boat, get_live_boat
 from api.sailing.hull_keel_definitions import fitted_hull_keel
-from api.sailing.mast_definitions import fitted_mast
+from api.sailing.mast_definitions import fit_sail_model, fitted_mast
 from api.sailing.boat_definitions import BOAT_TYPE_IDS
 from api.sailing.boarding import (
     attach_deck, boat_at_dock, despawn_moored_boat, detach_deck, guest_refusal,
@@ -501,6 +501,9 @@ def _board_tick1(session, server):
     dest_x, dest_z, dest_level = boat_type.board_dest
 
     data_slot = getattr(session, "sailing_data_slot", 1)
+    sail_tier, mast = fitted_mast(server.sailing_mast_definitions, session.varps, boat_type.key, data_slot)
+    boat_type = fit_sail_model(boat_type, mast)
+    session.sailing_boat_type = boat_type
     saved = get_sailing_state(session).boats.get(data_slot)
     pose = None
     if saved is not None and saved.location.docked_at(dock):
@@ -536,7 +539,6 @@ def _board_tick1(session, server):
         session.build_center_z = pose_fz >> 7
         session.pending_root_rebuild = (pose_fx >> 7, pose_fz >> 7)
     mes(session, "You board your boat.")
-    sail_tier, mast = fitted_mast(server.sailing_mast_definitions, session.varps, boat_type.key, data_slot)
     hull_keel = fitted_hull_keel(server.sailing_hull_keel_definitions, session.varps, boat_type.key, data_slot)
     _set_aboard_varbits(session, getattr(server, "world_id", 387), boat_type, dock,
                         pose=pose, data_slot=data_slot, hull_keel=hull_keel, sail_tier=sail_tier)
@@ -978,6 +980,8 @@ def _login_embark_tick1(session, server):
     from content.skills.sailing.sailing_defs import DOCK_BY_NAME
 
     boat_type = resolve_boat_type(saved.type)
+    sail_tier, mast = fitted_mast(server.sailing_mast_definitions, session.varps, boat_type.key, saved.slot)
+    boat_type = fit_sail_model(boat_type, mast)
     dock = DOCK_BY_NAME[saved.location.dock]
     dest_x, dest_z, dest_level = boat_type.board_dest
     pose_fx, pose_fz, pose_ang = saved.location.pose
@@ -999,7 +1003,6 @@ def _login_embark_tick1(session, server):
     session.sailing_boat_type = boat_type
     session.sailing_dock = dock
     session.sailing_data_slot = saved.slot
-    sail_tier, mast = fitted_mast(server.sailing_mast_definitions, session.varps, boat_type.key, saved.slot)
     hull_keel = fitted_hull_keel(server.sailing_hull_keel_definitions, session.varps, boat_type.key, saved.slot)
 
     world = getattr(server, "world_id", 387)

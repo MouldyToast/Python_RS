@@ -5,7 +5,7 @@ Field selection and acceleration follow TSPS BoatParts.Sailing.js at 62775a1694d
 
 import json
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from types import MappingProxyType
 
@@ -15,6 +15,8 @@ from api.sailing.facility_definitions import FACILITY_STATS_TABLE
 
 SAIL_TABLE = 179
 BOAT_SAIL_OPTIONS = 26
+SAIL_MATERIALS = 11
+SAIL_LOCS = 12
 SAIL_STATS = 13
 STAT_STORM_RESISTANCE = 21
 STAT_EXTRA_ACCELERATION = 26
@@ -34,39 +36,56 @@ class SailingMastDefinition:
     acceleration: int
     boost_ticks: int
     trim_xp: float
+    materials: tuple[tuple[int, int], ...]
+    mast_loc_id: int
+    cloth_loc_id: int
+    construction_xp: int
 
 
 def load_sailing_mast_definitions(
     db: DbRepository, boats: Mapping[int, SailingBoatDefinition],
 ) -> Mapping[int, tuple[SailingMastDefinition, ...]]:
-    xp_path = Path(__file__).resolve().parents[2] / "data" / "sailing_mast_trim_xp.json"
-    with xp_path.open(encoding="utf-8") as file:
-        trim_xp = json.load(file)["trim_xp"]
+    data_path = Path(__file__).resolve().parents[2] / "data" / "sailing_mast_data.json"
+    with data_path.open(encoding="utf-8") as file:
+        supplemental = json.load(file)
+    trim_xp = supplemental["trim_xp"]
 
     boat_rows = {row.id: row for row in db.get_rows(BOAT_TABLE)}
     sail_rows = {row.id: row for row in db.get_rows(SAIL_TABLE)}
     stat_rows = {row.id: row for row in db.get_rows(FACILITY_STATS_TABLE)}
     by_type = {}
-    for type_id in BOAT_TYPE_IDS.values():
+    for boat_key, type_id in BOAT_TYPE_IDS.items():
+        construction_xp = supplemental["construction_xp"][boat_key]
+        cloth_locs = supplemental["sail_cloth_locs"][boat_key]
         boat = boat_rows[boats[type_id].row_id]
         options = db.require_column(boat, BOAT_SAIL_OPTIONS, (74,))
-        if not options or len(options) != len(trim_xp):
+        if not options or len(options) != len(trim_xp) or len(options) != len(construction_xp):
             raise ValueError(f"Cache {db.cache_dir}: table {BOAT_TABLE}, row {boat.id}, "
-                             f"column {BOAT_SAIL_OPTIONS}: sail options do not match {xp_path}")
+                             f"column {BOAT_SAIL_OPTIONS}: sail options do not match {data_path}")
         masts = []
-        for (row_id,), xp in zip(options, trim_xp, strict=True):
+        for (row_id,), xp, build_xp in zip(options, trim_xp, construction_xp, strict=True):
             sail = db.require_reference(sail_rows, boat, BOAT_SAIL_OPTIONS, row_id, SAIL_TABLE)
             stat_id = db.require_scalar(sail, SAIL_STATS, 74)
             stats = db.require_reference(stat_rows, sail, SAIL_STATS, stat_id, FACILITY_STATS_TABLE)
+            name = db.require_scalar(sail, 0, 36)
+            cloth = name.rsplit(" and ", 1)[-1].removesuffix(" sails").casefold()
+            locs = db.require_column(sail, SAIL_LOCS, (30, 22, 0, 8, 74))
+            if not locs or cloth not in cloth_locs:
+                raise ValueError(f"Cache {db.cache_dir}: table {SAIL_TABLE}, row {row_id}, "
+                                 f"column {SAIL_LOCS}: missing mast loc or cloth loc for {name!r}")
             masts.append(SailingMastDefinition(
                 row_id=row_id,
-                name=db.require_scalar(sail, 0, 36),
+                name=name,
                 sailing_requirement=db.require_scalar(sail, 6, 0),
                 construction_requirement=db.require_scalar(sail, 7, 0),
                 storm_resistance=db.require_scalar(stats, STAT_STORM_RESISTANCE, 0),
                 acceleration=BASE_ACCELERATION + db.require_scalar(stats, STAT_EXTRA_ACCELERATION, 0),
                 boost_ticks=db.require_scalar(stats, STAT_BOOST_DURATION, 0),
                 trim_xp=xp,
+                materials=db.require_column(sail, SAIL_MATERIALS, (13, 0)),
+                mast_loc_id=locs[0][0],
+                cloth_loc_id=cloth_locs[cloth],
+                construction_xp=build_xp,
             ))
         by_type[type_id] = tuple(masts)
     return MappingProxyType(by_type)
@@ -80,3 +99,20 @@ def fitted_mast(definitions, varps, boat_key, boat_slot):
     if not 0 <= tier < len(options):
         tier = 0
     return tier, options[tier]
+
+
+def fit_sail_model(boat_type, mast: SailingMastDefinition):
+    """Resolve part loc IDs while keeping the hull's sail animation and tile layout."""
+    sail = boat_type.sail
+    loc_ids = {sail.wood_tile: mast.mast_loc_id, sail.linen_tile: mast.cloth_loc_id}
+    deck_locs = []
+    changed = False
+    for loc in boat_type.deck_locs:
+        fitted_id = loc_ids.get((loc.x, loc.z)) if loc.level == 1 and loc.shape == 10 else None
+        if fitted_id is not None and fitted_id != loc.loc_id:
+            loc = replace(loc, loc_id=fitted_id)
+            changed = True
+        deck_locs.append(loc)
+    if not changed:
+        return boat_type
+    return replace(boat_type, sail=replace(sail, linen_loc_id=mast.cloth_loc_id), deck_locs=deck_locs)

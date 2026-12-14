@@ -101,7 +101,8 @@ from content.skills.sailing.sailing_defs import (
 from api.player_output.output import _flush_varps
 from api.sailing.cargo import INV_CARGO_HOLD, cargo_capacity_of, fit_cargo_into
 from api.sailing.hull_keel_definitions import fitted_hull_keel
-from api.sailing.mast_definitions import fitted_mast
+from api.sailing.boat_definitions import BOAT_TYPE_IDS
+from api.sailing.mast_definitions import fit_sail_model, fitted_mast
 from api.sailing.sailing_ui_helpers import (
     _pkt, _set_varbit, _set_varp, _if_sethide, _if_settext,
     _minimap_toggle, _play_music, _if_setevents,
@@ -158,6 +159,10 @@ OPFLAGS_SHIPYARD_HELM       = 0b10000      # op5 only
 OPFLAGS_SHIPYARD_CARGO      = 0b10000      # op5 only
 OPFLAGS_SHIPYARD_SAIL       = 0b0          # no ops
 
+SYNTH_MAST_SWAP = 2104
+SYNTH_MAST_SWAP_AFTER = 2103
+SYNTH_MAST_SWAP_AFTER_DELAY = 15
+
 # -- Shipyard area (root world, from capture) --
 SHIPYARD_PLAYER_X           = 2084
 SHIPYARD_PLAYER_Z           = 2730
@@ -173,8 +178,6 @@ NPC_SHIPWRIGHT_PORT_SARIM   = 15363
 # Loc IDs for helm/sail/cargo — used to identify which opflag override
 # to apply.  These are the functional deck locs (shape=10).
 LOC_HELM_STEERING           = 59554
-LOC_SAIL_WOOD               = 59530
-LOC_SAIL_LINEN              = 29506
 LOC_CARGO_HOLD              = 60245
 
 # -- Schematics table (customisation interface trigger) --
@@ -461,6 +464,8 @@ def _shipyard_teleport(session, server):
     _set_varbit(session, VB_SIDEPANEL_BASESPEED, hull_keel.base_speed)
     _set_varbit(session, VB_SIDEPANEL_SPEEDCAP, hull_keel.speed_cap)
     sail_tier, mast = fitted_mast(server.sailing_mast_definitions, session.varps, boat_type.key, boat_slot)
+    boat_type = fit_sail_model(boat_type, mast)
+    session._shipyard_boat_type = boat_type
     _set_varbit(session, VB_SIDEPANEL_FACILITY_SAIL, sail_tier)
     _set_varbit(session, VB_SIDEPANEL_BOOST_DURATION, mast.boost_ticks)
     _set_varbit(session, VB_SIDEPANEL_ACCELERATION, mast.acceleration)
@@ -684,7 +689,7 @@ def _build_shipyard_deck_locs(region, boat_type, session, boat_slot, facility_de
                 # Shipyard opflag overrides
                 if loc_id == LOC_HELM_STEERING:
                     flags = OPFLAGS_SHIPYARD_HELM
-                elif loc_id == LOC_SAIL_WOOD or loc_id == LOC_SAIL_LINEN:
+                elif (dl.x, dl.z) in (boat_type.sail.wood_tile, boat_type.sail.linen_tile) and dl.shape == 10:
                     flags = OPFLAGS_SHIPYARD_SAIL
                 elif loc_id == LOC_CARGO_HOLD:
                     flags = OPFLAGS_SHIPYARD_CARGO
@@ -901,6 +906,10 @@ def _handle_facility_build_trigger(session, info, server):
                        f"with no trigger args")
         return
     dbrow_id = trigger_args[0]
+    if (session.varps.get_varbit(VB_CUST_TYPE) == 0
+            and IF_CUSTOMISATION in getattr(session, "open_modal_ifaces", ())
+            and _try_build_mast(session, boat_type, boat_slot, dbrow_id, server)):
+        return
 
     facility, option_index = server.sailing_facility_definitions.get_facility_by_dbrow(
         boat_type.key, hotspot, dbrow_id)
@@ -930,6 +939,92 @@ def _handle_facility_build_trigger(session, info, server):
                  lambda s: _facility_build_commit(
                      s, boat_type, boat_slot, hotspot,
                      option_index, facility, server))
+
+
+def _try_build_mast(session, boat_type, boat_slot, row_id, server):
+    options = server.sailing_mast_definitions[BOAT_TYPE_IDS[boat_type.key]]
+    for tier, mast in enumerate(options):
+        if mast.row_id == row_id:
+            _build_mast(session, boat_type, boat_slot, tier, mast)
+            return True
+    return False
+
+
+def _build_mast(session, boat_type, boat_slot, tier, mast):
+    from api.player_output.dialogs import mesbox
+    from api.player_output.output import _synth_sound
+    from api.player_output.ui_api import close_modals
+    from api.sailing.sailing_ui_helpers import _fade_from_black, _fade_to_black
+    from api.skills.skill_xp import stat_advance
+    from api.stats.stats import STAT_CONSTRUCTION
+    from content.skills.sailing.sailing_defs import _SLOT_SAIL, boat_slot_varbit
+
+    region = getattr(session, "_shipyard_region", None)
+    if region is None or not owns_slot(session, boat_slot):
+        return
+
+    tier_varbit = boat_slot_varbit(boat_slot, _SLOT_SAIL)
+    backpack = get_inv(session, INV_INVENTORY)
+    refusal = None
+    if session.varps.get_varbit(tier_varbit) == tier:
+        refusal = "Your boat already has that."
+    elif (session.stats[STAT_SAILING][0] < mast.sailing_requirement
+          or session.stats[STAT_CONSTRUCTION][0] < mast.construction_requirement):
+        refusal = (f"You need a Sailing level of {mast.sailing_requirement} and a "
+                   f"Construction level of {mast.construction_requirement} to build that.")
+    elif any(inv_count(backpack, obj_id) < count for obj_id, count in mast.materials):
+        refusal = "You don't have the materials needed to build that."
+    if refusal:
+        mes(session, refusal)
+        run_client_script(session, CS2_CUSTOMISATION_INIT)
+        return
+
+    fitted = fit_sail_model(boat_type, mast)
+    for obj_id, count in mast.materials:
+        inv_remove(backpack, obj_id, count)
+    _set_varbit(session, tier_varbit, tier)
+    session._shipyard_boat_type = fitted
+    inv_send(session, backpack)
+    stat_advance(session, STAT_CONSTRUCTION, mast.construction_xp)
+    close_modals(session)
+    session.open_modal_ifaces = []
+    _handle_customisation_close(session)
+    _fade_to_black(session)
+
+    def update_preview(rider):
+        if (getattr(rider, "_shipyard_region", None) is not region
+                or getattr(rider, "_shipyard_boat_type", None) is not fitted):
+            return
+        _refresh_mast_preview(rider, region, fitted, tier, mast)
+        _synth_sound(rider, SYNTH_MAST_SWAP)
+        _synth_sound(rider, SYNTH_MAST_SWAP_AFTER, delay=SYNTH_MAST_SWAP_AFTER_DELAY)
+
+    def reveal(rider):
+        if getattr(rider, "_shipyard_region", None) is not region:
+            return
+        _fade_from_black(rider)
+        mesbox(rider, "With the help of some workers, you swap out the mast and sails on your boat.", None)
+
+    queue_action(session, 1, update_preview)
+    queue_action(session, 4, reveal)
+
+
+def _refresh_mast_preview(session, region, boat_type, tier, mast):
+    from api.sailing.boat_scene import instance_coord, send_we_zone_block
+    from net.zone_codecs import build_loc_add_change, partial_header
+
+    sail = boat_type.sail
+    packets = []
+    for tile, loc_id in ((sail.wood_tile, mast.mast_loc_id), (sail.linen_tile, mast.cloth_loc_id)):
+        x, z = instance_coord(boat_type, region, *tile)
+        packets.append((*partial_header(region.base_x, region.base_z, x, z, 1), "WE_ZONE_HDR(sail swap)"))
+        packets.append((*build_loc_add_change(loc_id, x, z, 10, 0, op_flags=OPFLAGS_SHIPYARD_SAIL),
+                        f"WE_LOC_ADD({loc_id}@{x},{z})"))
+    send_we_zone_block(session, packets)
+    _set_varbit(session, VB_SIDEPANEL_FACILITY_SAIL, tier)
+    _set_varbit(session, VB_SIDEPANEL_BOOST_DURATION, mast.boost_ticks)
+    _set_varbit(session, VB_SIDEPANEL_ACCELERATION, mast.acceleration)
+    _flush_varps(session)
 
 
 def _facility_build_close(session):
