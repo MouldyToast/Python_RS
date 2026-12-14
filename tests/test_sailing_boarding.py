@@ -209,7 +209,7 @@ class SailingBoardingTests(unittest.TestCase):
             helm = SailingPartDefinition(8320, 1, 1, (), 76, loc_id=59554)
             hull = SailingPartDefinition(8264, 1, 1, (), 19)
             parts = SailingBoatParts({"hull": (hull,), "keel": (), "steering": (helm,)}, ())
-            server = SimpleNamespace(world_id=387, sailing_facility_definitions=object(), sailing_boat_parts={0: parts},
+            server = SimpleNamespace(world_id=387, world_entity_types=object(), sailing_facility_definitions=object(), sailing_boat_parts={0: parts},
                                      sailing_mast_definitions={0: (wooden,) * 4 + (camphor,)},
                                      sailing_hull_keel_definitions=SailingHullKeelDefinitions(hulls, {0: ()}))
 
@@ -240,7 +240,7 @@ class SailingBoardingTests(unittest.TestCase):
             alloc.assert_called_once_with(fitted)
             embark.assert_called_once_with(
                 owner, alloc.return_value, fitted, self.dock, server.sailing_facility_definitions,
-                acceleration=128, base_speed=256, pose=None,
+                acceleration=128, base_speed=256, pose=None, world_entity_types=server.world_entity_types,
             )
 
             rimmington = DOCK_BY_NAME["Rimmington"]

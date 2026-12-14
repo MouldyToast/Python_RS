@@ -528,7 +528,8 @@ def _shipyard_teleport(session, server):
 
     # ── D2. World entity (non-fatal — fade still clears if this fails)
     try:
-        _prepare_shipyard_entity(session, boat_type, server.sailing_facility_definitions)
+        _prepare_shipyard_entity(session, boat_type, server.sailing_facility_definitions,
+                                 world_entity_types=getattr(server, "world_entity_types", None))
     except Exception:
         logger.exception(f"[{session.username}] SHIPYARD: WE prep failed")
 
@@ -547,20 +548,21 @@ def _shipyard_teleport(session, server):
 # WORLD ENTITY — static display boat at shipyard
 # ═══════════════════════════════════════════════════════════════════
 
-def _prepare_shipyard_entity(session, boat_type, facility_definitions):
+def _prepare_shipyard_entity(session, boat_type, facility_definitions, *, world_entity_types=None):
     """Prepare the world entity for the shipyard display.
     Same template zone as boarding but NO BoatState / kinematics."""
     from api.sailing.boat_scene import (
         next_we_index as _next_we_index,
         alloc_boat_instance as _alloc_boat_instance,
     )
-    from net.rebuild import world_entity_payload
     from api.sailing.boat_scene import make_zone_lookup
-    from net.worldentity_codecs import add_local_boat
+    from api.instances.world_entity_scene import WorldEntityScene
     from net.npc_codecs import encode_npc_info_we_add
 
+    scene = WorldEntityScene.resolve(boat_type.we_type_id, boat_type.subscene_size, world_entity_types)
     region = _alloc_boat_instance(boat_type)
     session._shipyard_region = region
+    session._shipyard_scene = scene
     we_index = _next_we_index()
     session._shipyard_we_index = we_index
 
@@ -578,20 +580,14 @@ def _prepare_shipyard_entity(session, boat_type, facility_definitions):
                                 fine_z >> 7,
                                 SHIPYARD_BOAT_LEVEL)
 
-    sz_x, sz_z = boat_type.subscene_size
-
     # WE INFO ADD payload
-    we_info = add_local_boat(
-        we_index, boat_type.we_type_id, sz_x, sz_z,
+    we_info = scene.local_add(
+        we_index,
         fine_x, fine_z, SHIPYARD_BOAT_LEVEL, SHIPYARD_BOAT_ANGLE,
         session.build_center_x, session.build_center_z)
 
     # REBUILD_WORLDENTITY payload
-    we_rebuild = world_entity_payload(
-        region.base_x, region.base_z,
-        sz_x, sz_z,
-        zone_lookup=make_zone_lookup(boat_type, region),
-    )
+    we_rebuild = scene.rebuild(region, make_zone_lookup(boat_type, region))
 
     # Boat HP NPC
     hp_x, hp_z, _hp_lvl = boat_type.hp_npc_pos
@@ -2322,6 +2318,7 @@ def _exit_shipyard_tick1(session, server):
     session._shipyard_dock = None
     session._shipyard_boat_type = None
     session._shipyard_region = None
+    session._shipyard_scene = None
     session._shipyard_we_index = None
     session._shipyard_boat_slot = None
 

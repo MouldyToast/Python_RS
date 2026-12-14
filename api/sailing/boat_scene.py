@@ -32,6 +32,7 @@ import logging
 from net.session_codecs import root_world, set_active_world
 from api.player_output.ui_api import _send_now
 from api.instances.instance_region import get_region_manager
+from api.instances.world_entity_scene import WorldEntityScene
 from api.sailing.boat import BoatState
 from api.sailing.boat_manager import BoatRecord, get_live_boat, register_live_boat
 
@@ -349,7 +350,7 @@ def play_sail_anims(session, region, boat_type=None):
 # WORLDENTITY — prepared at embark, sent by build_tick_packets
 # ═══════════════════════════════════════════════════════════════════
 
-def prepare_worldentity_embark(session, region, boat_type, dock, facility_definitions, *, acceleration, base_speed, pose=None):
+def prepare_worldentity_embark(session, region, boat_type, dock, facility_definitions, *, acceleration, base_speed, pose=None, world_entity_types=None):
     """Prepare WorldEntityInfo + Rebuild payloads for the tick builder.
 
     Does NOT send packets directly — stores them on session so
@@ -368,26 +369,20 @@ def prepare_worldentity_embark(session, region, boat_type, dock, facility_defini
     pose (fresh board). SL5: the login-aboard restore passes the
     saved live pose.
     """
-    from net.rebuild import world_entity_payload
-    from net.worldentity_codecs import add_local_boat
     from net.npc_codecs import encode_npc_info_we_add
     we_index = session.worldentity_ride[0]
     if pose is None:
         pose = dock_pose(dock, boat_type)
     pose_fx, pose_fz, pose_ang = pose
-    sz_x, sz_z = boat_type.subscene_size
+    scene = WorldEntityScene.resolve(boat_type.we_type_id, boat_type.subscene_size, world_entity_types)
     # WorldEntityInfo ADD payload
-    we_info = add_local_boat(
-        we_index, boat_type.we_type_id, sz_x, sz_z,
+    we_info = scene.local_add(
+        we_index,
         pose_fx, pose_fz, dock.level, pose_ang,
         session.build_center_x, session.build_center_z)
 
     # REBUILD_WORLDENTITY payload (template zone into instance)
-    we_rebuild = world_entity_payload(
-        region.base_x, region.base_z,
-        sz_x, sz_z,
-        zone_lookup=make_zone_lookup(boat_type, region),
-    )
+    we_rebuild = scene.rebuild(region, make_zone_lookup(boat_type, region))
 
     # Boat HP NPC — client-only add in the entity NPC_INFO_LARGE slot
     hp_x, hp_z, _hp_lvl = boat_type.hp_npc_pos
@@ -422,10 +417,10 @@ def prepare_worldentity_embark(session, region, boat_type, dock, facility_defini
     # SL6a: publish the live boat to the observer registry.
     register_live_boat(BoatRecord(
         we_index, session.sailing_boat, session, region,
-        boat_type.we_type_id, sz_x, sz_z,
+        scene.type_id, scene.size_x, scene.size_z,
         rebuild_payload=we_rebuild,
         npc_payload=we_npc,
-        encode_deck_locs=deck_snapshot,
+        encode_deck_locs=deck_snapshot, scene=scene,
     ))
 
     logger.info(f"[{session.username}] WorldEntity: prepared embark "
