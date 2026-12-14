@@ -2,11 +2,15 @@ import os
 import unittest
 from hashlib import sha256
 from pathlib import Path
+from types import SimpleNamespace
 
 from api.cache.cache_store import ArchiveIndex, CacheStore, container_size, read_group_files
 from api.cache.db_repository import DbColumn, DbRepository, load_db_row, load_db_table
 from api.sailing.boat_definitions import load_sailing_boat_definitions
-from api.sailing.cargo import INV_CARGO_HOLD
+from api.sailing.cargo import INV_CARGO_HOLD, cargo_capacity_of
+from api.sailing.facility_definitions import load_sailing_facility_definitions
+from content.skills.sailing.sailing_defs import RAFT_TYPE, SKIFF_TYPE, SLOOP_TYPE, hotspot_varbit
+from content.skills.sailing.sailing_facility_defs import FACILITY_OPTIONS_BY_BOAT
 from engine.game.inv import INV_SIZES
 
 
@@ -71,10 +75,37 @@ class SailingPackedCacheTests(unittest.TestCase):
         self.assertNotIn(3, rows[0].columns)
         self.assertEqual(db.get_column(rows[0], 3).values, (("",),))
 
-        definitions = load_sailing_boat_definitions(cache)
+        definitions = load_sailing_boat_definitions(db)
         self.assertEqual(
             [(boat.row_id, boat.name, boat.level_required, boat.player_capacity, boat.retrieval_cost)
              for boat in (definitions[0], definitions[1], definitions[2])],
             [(8110, "Raft", 1, 2, 250), (8111, "Skiff", 15, 5, 3750),
              (8112, "Sloop", 50, 10, 50000)],
         )
+
+    def test_fitted_holds_use_cache_stats_and_keep_saved_hotspot_option_order(self):
+        cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
+        self.addCleanup(cache.close)
+        db = DbRepository(cache)
+        definitions = load_sailing_facility_definitions(db, load_sailing_boat_definitions(db))
+        self.assertEqual(len(definitions.cargo_capacities), 21)
+
+        for type_id, boat, basic_size, rosewood_size in (
+            (0, RAFT_TYPE, 20, 120), (1, SKIFF_TYPE, 30, 180), (2, SLOOP_TYPE, 40, 240),
+        ):
+            with self.subTest(boat=boat.key):
+                current_options = FACILITY_OPTIONS_BY_BOAT[boat.key]
+                self.assertEqual(
+                    definitions.hotspot_options[type_id],
+                    tuple(tuple(facility.dbrow_id for facility in options) for options in current_options),
+                )
+                values = {}
+                varps = SimpleNamespace(get_varbit=lambda key: values.get(key, 0))
+                self.assertEqual(cargo_capacity_of(definitions, varps, boat.key, 2), 0)
+                for hotspot, options in enumerate(current_options):
+                    for index, item in enumerate(options, 1):
+                        if item.name in ("Cargo hold", "Rosewood cargo hold"):
+                            values[hotspot_varbit(2, hotspot)] = index
+                            expected = basic_size if item.name == "Cargo hold" else rosewood_size
+                            self.assertEqual(cargo_capacity_of(definitions, varps, boat.key, 2), expected)
+                            self.assertEqual(cargo_capacity_of(definitions, varps, boat.key, 1), 0)

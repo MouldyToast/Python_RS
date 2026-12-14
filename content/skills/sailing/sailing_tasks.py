@@ -32,7 +32,7 @@ logger = logging.getLogger("rsprox.sailing.tasks")
 # ── Data imports ──────────────────────────────────────────────────
 
 from api.config import refs
-from api.sailing.cargo import cargo_inventory_id
+from api.sailing.cargo import active_cargo_capacity, cargo_inventory_id
 from content.skills.sailing.sailing_task_registry import (
     TASK_REGISTRY,
     DBROW_TO_TASK_ID,
@@ -543,7 +543,8 @@ def deposit_carried_cargo(session, server):
         return
     cargo_obj_id = entry[0]
     cargo_inv = get_inv(session, cargo_inventory_id(session))
-    if inv_add(cargo_inv, server, cargo_obj_id, 1) != 1:
+    capacity = active_cargo_capacity(session, server)
+    if inv_add(cargo_inv, server, cargo_obj_id, 1, slot_limit=capacity) != 1:
         mes(session, "Your cargo hold is too full to hold any more cargo.")
         return
 

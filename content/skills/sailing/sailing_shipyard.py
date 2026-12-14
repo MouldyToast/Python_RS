@@ -98,6 +98,7 @@ from content.skills.sailing.sailing_defs import (
 )
 
 from api.player_output.output import _flush_varps
+from api.sailing.cargo import INV_CARGO_HOLD, cargo_capacity_of, fit_cargo_into
 from api.sailing.sailing_ui_helpers import (
     _pkt, _set_varbit, _set_varp, _if_sethide, _if_settext,
     _minimap_toggle, _play_music, _if_setevents,
@@ -884,7 +885,7 @@ def _handle_customisation_close(session):
 # FACILITY BUILD — IF_SCRIPT_TRIGGER from 939:17
 # ═══════════════════════════════════════════════════════════════════
 
-def _handle_facility_build_trigger(session, info, players):
+def _handle_facility_build_trigger(session, info, server):
     """Revision 243 IF_SCRIPT_TRIGGER packet handler.
     Routes 939:17 triggers to the facility build flow.
     Trigger args are (dbrow_id, flag) encoded as gVarInt2s."""
@@ -942,7 +943,7 @@ def _handle_facility_build_trigger(session, info, players):
     queue_action(session, 1,
                  lambda s: _facility_build_commit(
                      s, boat_type, boat_slot, hotspot,
-                     option_index, facility))
+                     option_index, facility, server))
 
 
 def _facility_build_close(session):
@@ -995,8 +996,24 @@ def _facility_rotation(hs_def, facility):
     return (4 - hs_def.facing) % 4
 
 
+def _fit_cargo_after_facility_change(session, server, boat_type, boat_slot, hotspot, option_value):
+    definitions = server.sailing_facility_definitions
+    before = cargo_capacity_of(definitions, session.varps, boat_type.key, boat_slot)
+    after = cargo_capacity_of(definitions, session.varps, boat_type.key, boat_slot,
+                              replacement=(hotspot, option_value))
+    if after >= before:
+        return True
+    cargo = get_inv(session, INV_CARGO_HOLD[boat_slot])
+    if fit_cargo_into(cargo, after):
+        return True
+    mes(session, "You'll need to empty your cargo hold first.")
+    _set_varbit(session, VB_BUSY, 0)
+    _flush_varps(session)
+    return False
+
+
 def _facility_build_commit(session, boat_type, boat_slot, hotspot,
-                           option_index, facility):
+                           option_index, facility, server):
     """T+1: consume materials, set facility state, WE zone update,
     sidepanel refresh, clear busy.
     Capture: build_hook_location.txt tick 491."""
@@ -1014,11 +1031,17 @@ def _facility_build_commit(session, boat_type, boat_slot, hotspot,
         return
 
     inv = get_inv(session, INV_INVENTORY)
+    facility_value = option_index + 1
+    if any(inv_count(inv, obj_id) < count for obj_id, count in facility.materials):
+        mes(session, "You don't have the required materials.")
+        _set_varbit(session, VB_BUSY, 0)
+        _flush_varps(session)
+        return
+    if not _fit_cargo_after_facility_change(session, server, boat_type, boat_slot, hotspot, facility_value):
+        return
     for obj_id, count in facility.materials:
         inv_remove(inv, obj_id, count)
     inv_send(session, inv)
-
-    facility_value = option_index + 1
 
     vb_state = hotspot_varbit(boat_slot, hotspot)
 
@@ -1226,10 +1249,10 @@ def _do_remove(session, boat_type, boat_slot, hotspot, server):
     # T+1: commit the removal
     queue_action(session, 1,
                  lambda s: _facility_remove_commit(
-                     s, boat_type, boat_slot, hotspot))
+                     s, boat_type, boat_slot, hotspot, server))
 
 
-def _facility_remove_commit(session, boat_type, boat_slot, hotspot):
+def _facility_remove_commit(session, boat_type, boat_slot, hotspot, server):
     """T+1: clear varbit, zone update to restore placeholder, sidepanel
     refresh, busy clear.  Capture: options_remove_it.txt tick 699."""
     from content.skills.sailing.sailing_defs import hotspot_varbit
@@ -1241,6 +1264,9 @@ def _facility_remove_commit(session, boat_type, boat_slot, hotspot):
 
     region = getattr(session, "_shipyard_region", None)
     if region is None:
+        return
+
+    if not _fit_cargo_after_facility_change(session, server, boat_type, boat_slot, hotspot, 0):
         return
 
     # Clear old facility collision before clearing state
@@ -2131,8 +2157,10 @@ class SailingShipyardScript(PluginScript):
 
         # IF_SCRIPT_TRIGGER — facility build from 939:17
         from net.protocol import register_interface_handler
-        register_interface_handler(server.packet_registry, "IF_SCRIPT_TRIGGER",
-                                   _handle_facility_build_trigger)
+        register_interface_handler(
+            server.packet_registry, "IF_SCRIPT_TRIGGER",
+            lambda session, info, _players: _handle_facility_build_trigger(session, info, server),
+        )
 
         # Shipyard manager — OPNPC3 (shop) + OPNPC4 (repair)
         on_op_npc(bus, 3, NPC_SHIPYARD_MANAGER,

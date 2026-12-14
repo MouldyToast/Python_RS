@@ -4,7 +4,7 @@ content/skills/sailing/sailing_cargo_hold.py — Cargo hold interface.
 Opens the two-panel cargo hold UI when the player clicks the cargo hold
 loc on the boat deck. Each player boat slot has a 240-slot container
 (inventories 963–967) whose usable capacity is gated by the
-boat type (raft = 20 displayed).  The side panel (interface 944) mirrors
+fitted hold (basic raft = 20 displayed).  The side panel (interface 944) mirrors
 the player's backpack so items can be clicked across.
 
 Wire protocol from packet capture (``Open_cargo_hold_and_buttons.txt``):
@@ -71,12 +71,12 @@ from api.player_output.ui_api import (
     if_open_main_side_pair, if_set_events, if_set_text,
     mes, run_client_script, count_dialog,
 )
-from api.sailing.cargo import cargo_inventory_id
+from api.sailing.cargo import active_cargo_capacity, cargo_inventory_id
 from engine.game.inv import (
-    INV_INVENTORY, get_inv, _get_inv, inv_add, inv_remove,
+    get_inv, _get_inv, inv_add,
     inv_send,
 )
-from engine.game.item import item_meta
+from engine.game.item import item_meta, item_stack
 
 logger = logging.getLogger("rsprox.sailing.cargo_hold")
 
@@ -145,13 +145,6 @@ CS2_STEELBORDER  = refs.client_scripts.steelborder             # steelborder(com
 _MODE_COUNTS = {0: 1, 1: 5, 4: 10}
 MODE_X   = 3
 MODE_ALL = 2
-
-# ── Cargo capacity per boat type ──────────────────────────────────
-#   Raft capture shows capacity "20".  Keyed by boat_type.key.
-CARGO_CAPACITIES = {
-    "raft": 20,
-}
-_DEFAULT_CAPACITY = 20
 
 # ── Cargo hold loc IDs (resolved multiloc variants) ───────────────
 #   The base locs (60245, 60247, ...) use multivar=sailing_carrying_cargo
@@ -239,18 +232,6 @@ def _ops(*nums):
     return mask
 
 
-def _cargo_capacity(session):
-    """Usable capacity for this session's boat type."""
-    bt = getattr(session, "sailing_boat_type", None)
-    key = bt.key if bt is not None else "raft"
-    return CARGO_CAPACITIES.get(key, _DEFAULT_CAPACITY)
-
-
-def _cargo_occupied(cargo):
-    """Count occupied slots in the cargo hold."""
-    return sum(1 for slot in cargo if slot is not None)
-
-
 def _resolve_count(session, op, available):
     """Resolve the deposit/withdraw count for the given mode.
     Returns (count, needs_prompt). If needs_prompt is True, the caller
@@ -326,7 +307,7 @@ def open_cargo_hold(session, server):
     if_set_events(session, COMP_SIDE_DISMISS, 0, 0, _ops(1))
 
     # 9. capacity text
-    cap = _cargo_capacity(session)
+    cap = active_cargo_capacity(session, server)
     if_set_text(session, COMP_CAPACITY, str(cap))
 
     # 10. steelborder title — CS2 227(component, string)
@@ -337,7 +318,7 @@ def open_cargo_hold(session, server):
                       pack_combined(*COMP_FRAME), title)
 
     logger.info(f"[{session.username}] cargo hold opened "
-                f"({_cargo_occupied(cargo)}/{cap})")
+                f"({cargo.occupied_space()}/{cap})")
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -367,7 +348,7 @@ def _on_deposit_all_inventory(session, server, **_):
     backpack into the cargo hold."""
     backpack = _get_inv(session)
     cargo = get_inv(session, cargo_inventory_id(session))
-    cap = _cargo_capacity(session)
+    cap = active_cargo_capacity(session, server)
 
     deposited = 0
     for slot_idx in range(backpack.size):
@@ -375,11 +356,10 @@ def _on_deposit_all_inventory(session, server, **_):
         if entry is None:
             continue
         obj_id, count = entry
-        if _cargo_occupied(cargo) >= cap:
-            break
-        added = inv_add(cargo, server, obj_id, count)
+        meta = item_meta(entry)
+        added = inv_add(cargo, server, obj_id, count, meta=meta, slot_limit=cap)
         if added > 0:
-            inv_remove(backpack, obj_id, added)
+            backpack[slot_idx] = item_stack(obj_id, count - added, meta) if added < count else None
             deposited += added
 
     if deposited == 0:
@@ -536,7 +516,7 @@ def _do_deposit(session, server, slot, obj_id, count):
     the cargo hold, respecting capacity."""
     backpack = _get_inv(session)
     cargo = get_inv(session, cargo_inventory_id(session))
-    cap = _cargo_capacity(session)
+    cap = active_cargo_capacity(session, server)
 
     entry = backpack[slot]
     if entry is None or entry[0] != obj_id:
@@ -545,18 +525,13 @@ def _do_deposit(session, server, slot, obj_id, count):
     available = entry[1]
     to_move = min(count, available)
 
-    # Capacity check — count occupied + how many we want to add
-    space = cap - _cargo_occupied(cargo)
-    if space <= 0:
+    added = inv_add(cargo, server, obj_id, to_move, meta=item_meta(entry), slot_limit=cap)
+    if not added:
         mes(session, "Your cargo hold is full.")
         return
-    to_move = min(to_move, space)
-
-    added = inv_add(cargo, server, obj_id, to_move, meta=item_meta(entry))
-    if added > 0:
-        backpack[slot] = (obj_id, available - added) if added < available else None
-        inv_send(session, backpack)
-        inv_send(session, cargo, other=True)
+    backpack[slot] = item_stack(obj_id, available - added, item_meta(entry)) if added < available else None
+    inv_send(session, backpack)
+    inv_send(session, cargo, other=True)
 
     logger.debug(f"[{session.username}] deposit {added}x obj {obj_id} "
                  f"slot {slot}")

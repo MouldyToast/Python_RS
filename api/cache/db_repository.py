@@ -127,6 +127,7 @@ def load_db_table(file_id: int, data: bytes) -> Mapping[int, DbColumn]:
 
 class DbRepository:
     def __init__(self, cache: CacheStore):
+        self.cache_dir = cache.cache_dir
         try:
             index = ArchiveIndex.parse(cache, 2)
             table_files = read_group_files(cache, 2, index, 39)
@@ -150,3 +151,26 @@ class DbRepository:
             return column
         default = self.tables.get(row.table_id, {}).get(column_id)
         return default if default and default.values else None
+
+    def require_column(self, row: DbRow, column_id: int, types: tuple[int, ...]):
+        schema = self.tables.get(row.table_id, {}).get(column_id)
+        column = self.get_column(row, column_id)
+        if schema is None or schema.types != types or column is None or column.types != types:
+            raise self._column_error(row, column_id, f"expected column types {types}")
+        return column.values
+
+    def require_scalar(self, row: DbRow, column_id: int, type_id: int):
+        values = self.require_column(row, column_id, (type_id,))
+        if len(values) != 1:
+            raise self._column_error(row, column_id, "expected one value")
+        return values[0][0]
+
+    def require_reference(self, rows, row: DbRow, column_id: int, target: int, target_table: int) -> DbRow:
+        result = rows.get(target)
+        if result is None:
+            raise self._column_error(row, column_id, f"missing table {target_table} row {target}")
+        return result
+
+    def _column_error(self, row: DbRow, column_id: int, message: str) -> ValueError:
+        return ValueError(f"Cache {self.cache_dir}: table {row.table_id}, row {row.id}, "
+                          f"column {column_id}: {message}")

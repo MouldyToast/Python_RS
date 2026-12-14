@@ -514,8 +514,15 @@ class GameServer:
     def __init__(self, cache: CacheStore, revision: int = CURRENT_REVISION, xtea_store=None):
         require_current_revision(revision)
         self.cache = cache
+        from api.cache.db_repository import DbRepository
         from api.sailing.boat_definitions import load_sailing_boat_definitions
-        self.sailing_boat_definitions = load_sailing_boat_definitions(cache)
+        from api.sailing.facility_definitions import load_sailing_facility_definitions
+        sailing_db = DbRepository(cache)
+        self.sailing_boat_definitions = load_sailing_boat_definitions(sailing_db)
+        self.sailing_facility_definitions = load_sailing_facility_definitions(
+            sailing_db, self.sailing_boat_definitions,
+        )
+        del sailing_db
         self.revision = revision
         self.xtea_store = xtea_store
         self._players: dict[int, PlayerSession] = {}
