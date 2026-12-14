@@ -4,11 +4,12 @@ from contextlib import ExitStack
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+from api.sailing.boat_definitions import SailingBoatDefinition
 from api.sailing.boarding import guest_refusal
 from api.sailing.sailing_state import BoatLocation, get_sailing_state
 from content.skills.sailing import sailing_gangplank as gangplank, sailing_shipyard as shipyard
 from content.skills.sailing.sailing_defs import (
-    DOCK_BY_NAME, RAFT_TYPE, SKIFF_TYPE, VB_LAST_PERSONAL_BOAT, VB_SIDEPANEL_HOTSPOT0,
+    DOCK_BY_NAME, RAFT_TYPE, SKIFF_TYPE, SLOOP_TYPE, VB_LAST_PERSONAL_BOAT, VB_SIDEPANEL_HOTSPOT0,
     _SLOT_FACILITIES_UNALT, _SLOT_OWNED, boat_slot_varbit, hotspot_varbit,
 )
 from content.social.social import get_social, is_visible_to
@@ -27,20 +28,52 @@ class SailingBoardingTests(unittest.TestCase):
                                fine_z=self.dock.ret[1] << 7, level=0, angle=123)
         self.owner = SimpleNamespace(username="Owner", sailing_boat=boat,
                                      sailing_dock=self.dock, sailing_boat_type=RAFT_TYPE)
+        self.boats = {
+            0: SailingBoatDefinition(8110, 0, "Raft", 1, 2, 250),
+            1: SailingBoatDefinition(8111, 1, "Skiff", 15, 5, 3750),
+            2: SailingBoatDefinition(8112, 2, "Sloop", 50, 10, 50000),
+        }
         self.record = BoatRecord(1024, boat, self.owner, None, 1, 1, 1, b"", None, lambda _: ())
         self.enterContext(patch("api.sailing.boat_manager._live_boats", {1024: self.record}))
 
     def test_guest_access_checks_capacity_dock_and_owner(self):
-        self.assertEqual(guest_refusal(self.guest, self.owner, self.dock), (None, self.record))
+        self.assertEqual(guest_refusal(self.guest, self.owner, self.dock, self.boats), (None, self.record))
         self.record.guests.add(object())
-        self.assertEqual(guest_refusal(self.guest, self.owner, self.dock)[0], "full")
+        self.assertEqual(guest_refusal(self.guest, self.owner, self.dock, self.boats)[0], "full")
         self.record.guests.clear()
         self.owner.sailing_boat.fine_x += 16 << 7
-        self.assertEqual(guest_refusal(self.guest, self.owner, self.dock)[0], "not-here")
+        self.assertEqual(guest_refusal(self.guest, self.owner, self.dock, self.boats)[0], "not-here")
         self.record.rider_session = None
-        self.assertEqual(guest_refusal(self.guest, self.owner, self.dock)[0], "not-aboard")
+        self.assertEqual(guest_refusal(self.guest, self.owner, self.dock, self.boats)[0], "not-aboard")
         self.guest.worldentity_ride = (1024, 0, 0, 0)
-        self.assertEqual(guest_refusal(self.guest, self.owner, self.dock)[0], "aboard")
+        self.assertEqual(guest_refusal(self.guest, self.owner, self.dock, self.boats)[0], "aboard")
+
+    def test_board_friend_rechecks_each_boat_capacity_after_fade(self):
+        self.guest.cur_x, self.guest.cur_z = self.dock.ret
+        self.guest.cur_level = self.dock.level
+        self.owner.logged_in = True
+        self.owner.fully_ready = True
+        server = SimpleNamespace(_players={1: self.owner}, sailing_boat_definitions=self.boats)
+        for model, capacity in ((RAFT_TYPE, 2), (SKIFF_TYPE, 5), (SLOOP_TYPE, 10)):
+            with (
+                self.subTest(boat=model.key),
+                patch.object(gangplank, "_fade_to_black"),
+                patch.object(gangplank, "_fade_from_black"),
+                patch.object(gangplank, "delay"),
+                patch.object(gangplank, "queue_action") as queue,
+                patch.object(gangplank, "_enter_guest_deck") as enter,
+                patch("api.player_output.dialogs.mesbox") as message,
+            ):
+                self.owner.sailing_boat_type = model
+                self.record.guests = {object() for _ in range(capacity - 2)}
+                gangplank._board_boat_of(self.guest, self.dock, server, "Owner")
+                _, _, board = queue.call_args.args
+                board(self.guest)
+                enter.assert_called_once_with(self.guest, self.owner, self.record, self.dock, server)
+                self.record.guests.add(object())
+                board(self.guest)
+                message.assert_called_once_with(self.guest, gangplank._GUEST_REFUSALS["full"], None)
+                enter.assert_called_once()
 
     def test_name_prompt_enforces_private_chat_and_round_trips_native_string(self):
         social = get_social(self.owner)

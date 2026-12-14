@@ -1,10 +1,9 @@
 """Boarding rules from TSPS Sailing.ts (851c9dc), adapted to the live boat registry."""
 
+from api.sailing.boat_definitions import BOAT_TYPE_IDS
 from api.sailing.boat_manager import dispose_boat, get_live_boat
 from net.worldentity_info import adopt_tracked_boat
 
-# Cache 2796, DB table 166 player_capacity, including the captain.
-PLAYER_CAPACITY = {"raft": 2, "skiff": 5, "sloop": 10}
 MOORED_RANGE = 15
 
 
@@ -16,7 +15,7 @@ def boat_at_dock(record, dock):
             and max(abs((boat.fine_x >> 7) - x), abs((boat.fine_z >> 7) - z)) <= MOORED_RANGE)
 
 
-def guest_refusal(guest, owner, dock):
+def guest_refusal(guest, owner, dock, boat_definitions):
     if getattr(guest, "worldentity_ride", None) is not None:
         return "aboard", None
     boat = getattr(owner, "sailing_boat", None)
@@ -26,7 +25,8 @@ def guest_refusal(guest, owner, dock):
     if (getattr(owner, "sailing_dock", None) != dock
             or not boat_at_dock(record, dock)):
         return "not-here", None
-    if 1 + len(record.guests) >= PLAYER_CAPACITY[owner.sailing_boat_type.key]:
+    type_id = BOAT_TYPE_IDS[owner.sailing_boat_type.key]
+    if 1 + len(record.guests) >= boat_definitions[type_id].player_capacity:
         return "full", None
     return None, record
 

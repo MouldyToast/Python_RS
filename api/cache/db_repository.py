@@ -1,0 +1,152 @@
+"""Revision-243 DB row and table loaders for JS5 config groups 38 and 39.
+
+Wire format follows TSPS client/rs/config/db at 62775a1694d0.
+"""
+
+import struct
+from collections.abc import Mapping
+from dataclasses import dataclass
+from types import MappingProxyType
+
+from api.cache.cache_store import ArchiveIndex, CacheStore, read_group_files, read_short_smart
+
+_STRING_TYPES = frozenset({36, 42})
+# TSPS ScriptVarType plus integer-backed types present in the packed 2796 groups.
+_INT_TYPES = frozenset({
+    0, 1, 6, 7, 8, 9, 10, 11, 13, 14, 17, 22, 23, 25, 26, 28, 30, 31, 32,
+    33, 37, 39, 40, 41, 55, 59, 62, 73, 74, 118, 209,
+})
+DbValue = int | str
+
+
+@dataclass(frozen=True)
+class DbColumn:
+    types: tuple[int, ...]
+    values: tuple[tuple[DbValue, ...], ...] = ()
+
+
+@dataclass(frozen=True)
+class DbRow:
+    id: int
+    table_id: int
+    columns: Mapping[int, DbColumn]
+
+
+class _DbBuffer:
+    def __init__(self, data: bytes, label: str):
+        self.data = data
+        self.label = label
+        self.offset = 0
+
+    def error(self, message: str, offset: int | None = None) -> ValueError:
+        return ValueError(f"{self.label} at byte {self.offset if offset is None else offset}: {message}")
+
+    def read(self, size: int) -> bytes:
+        end = self.offset + size
+        if end > len(self.data):
+            raise self.error("unexpected end of file")
+        value = self.data[self.offset:end]
+        self.offset = end
+        return value
+
+    def byte(self) -> int:
+        return self.read(1)[0]
+
+    def smart(self) -> int:
+        try:
+            value, self.offset = read_short_smart(self.data, self.offset)
+        except (IndexError, struct.error) as error:
+            raise self.error("truncated unsigned short smart") from error
+        return value
+
+    def packed_id(self) -> int:
+        start = self.offset
+        value = 0
+        for shift in range(0, 32, 7):
+            byte = self.byte()
+            if shift == 28 and byte > 15:
+                break
+            value |= (byte & 127) << shift
+            if byte < 128:
+                return value
+        raise self.error("invalid packed table ID", start)
+
+    def value(self, type_id: int) -> DbValue:
+        if type_id in _STRING_TYPES:
+            end = self.data.find(b"\x00", self.offset)
+            if end < 0:
+                raise self.error("unterminated string")
+            value = self.data[self.offset:end].decode("cp1252", errors="replace")
+            self.offset = end + 1
+            return value
+        return int.from_bytes(self.read(4), "big", signed=True)
+
+    def column_type(self) -> int:
+        offset = self.offset
+        type_id = self.smart()
+        if type_id not in _STRING_TYPES and type_id not in _INT_TYPES:
+            raise self.error(f"unknown script variable type {type_id}", offset)
+        return type_id
+
+    def column(self, has_values: bool) -> DbColumn:
+        types = tuple(self.column_type() for _ in range(self.byte()))
+        if not has_values:
+            return DbColumn(types)
+        count = self.smart()
+        return DbColumn(types, tuple(tuple(self.value(type_id) for type_id in types)
+                                     for _ in range(count)))
+
+
+def load_db_row(file_id: int, data: bytes) -> DbRow:
+    buffer = _DbBuffer(data, f"DB row {file_id}")
+    columns = {}
+    table_id = -1
+    while opcode := buffer.byte():
+        if opcode == 3:
+            buffer.byte()  # Declared column count
+            while (column_id := buffer.byte()) != 255:
+                columns[column_id] = buffer.column(has_values=True)
+        elif opcode == 4:
+            table_id = buffer.packed_id()
+        else:
+            raise buffer.error(f"unknown opcode {opcode}", buffer.offset - 1)
+    return DbRow(file_id, table_id, MappingProxyType(columns))
+
+
+def load_db_table(file_id: int, data: bytes) -> Mapping[int, DbColumn]:
+    buffer = _DbBuffer(data, f"DB table {file_id}")
+    columns = {}
+    while opcode := buffer.byte():
+        if opcode != 1:
+            raise buffer.error(f"unknown opcode {opcode}", buffer.offset - 1)
+        buffer.byte()  # Declared column count
+        while (settings := buffer.byte()) != 255:
+            columns[settings & 127] = buffer.column(has_values=bool(settings & 128))
+    return MappingProxyType(columns)
+
+
+class DbRepository:
+    def __init__(self, cache: CacheStore):
+        try:
+            index = ArchiveIndex.parse(cache, 2)
+            table_files = read_group_files(cache, 2, index, 39)
+            row_files = read_group_files(cache, 2, index, 38)
+            tables = {file_id: load_db_table(file_id, data) for file_id, data in table_files.items()}
+            rows_by_table: dict[int, list[DbRow]] = {}
+            for file_id, data in row_files.items():
+                row = load_db_row(file_id, data)
+                rows_by_table.setdefault(row.table_id, []).append(row)
+        except ValueError as error:
+            raise ValueError(f"Cache {cache.cache_dir}: {error}") from error
+        self.tables = MappingProxyType(tables)
+        self._rows_by_table = {table_id: tuple(rows) for table_id, rows in rows_by_table.items()}
+
+    def get_rows(self, table_id: int) -> tuple[DbRow, ...]:
+        return self._rows_by_table.get(table_id, ())
+
+    def get_column(self, row: DbRow, column_id: int) -> DbColumn | None:
+        column = row.columns.get(column_id)
+        if column is not None:
+            return column
+        default = self.tables.get(row.table_id, {}).get(column_id)
+        return default if default and default.values else None

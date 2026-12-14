@@ -1752,7 +1752,7 @@ def _shipyard_board_tick0(session, server):
                        f"no boat_type/region — ignoring board")
         return
     from api.sailing.boat_scene import instance_coord as _instance_coord
-    from content.skills.sailing.sailing_gangplank import _TYPE_KEY_TO_ID
+    from api.sailing.boat_definitions import BOAT_TYPE_IDS
 
     # 1. Boarding varbits — capture tick 162 shows EXACTLY these
     #    seven change. NOT _set_aboard_varbits: that would flip
@@ -1762,7 +1762,7 @@ def _shipyard_board_tick0(session, server):
     world = getattr(server, "world_id", 387)
     _set_varbit(session, VB_BOARDED_BOAT, 1)
     _set_varbit(session, VB_BOARDED_BOAT_TYPE,
-                _TYPE_KEY_TO_ID.get(boat_type.key, 0))
+                BOAT_TYPE_IDS.get(boat_type.key, 0))
     _set_varbit(session, VB_BOARDED_BOAT_WORLD, world)
     _set_varbit(session, VB_PLAYER_IS_ON_PLAYER_BOAT, 1)
     _set_varbit(session, VB_SIDEPANEL_PLAYERS_TOTAL, 1)

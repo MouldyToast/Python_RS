@@ -49,6 +49,7 @@ from net import player_codecs as player_packets
 from engine.game.player_queue import queue_action, delay
 from engine.game.movement import telejump
 from api.sailing.boat_manager import dispose_boat, get_live_boat
+from api.sailing.boat_definitions import BOAT_TYPE_IDS
 from api.sailing.boarding import (
     attach_deck, boat_at_dock, despawn_moored_boat, detach_deck, guest_refusal,
     moor_boat, reattach_moored_boat,
@@ -154,7 +155,6 @@ from api.sailing.sailing_ui_helpers import (
 # ═══════════════════════════════════════════════════════════════════
 
 # Boat type key → type ID for VB_BOARDED_BOAT_TYPE
-_TYPE_KEY_TO_ID = {"raft": 0, "skiff": 1, "sloop": 2}
 
 
 def _set_aboard_varbits(session, world, boat_type, dock, pose=None,
@@ -174,7 +174,7 @@ def _set_aboard_varbits(session, world, boat_type, dock, pose=None,
     pose: optional (fine_x, fine_z, angle) for the spawned_* pose
     family (SL5). None = the dock pose."""
     if boat_type_id is None:
-        boat_type_id = _TYPE_KEY_TO_ID.get(boat_type.key, 0)
+        boat_type_id = BOAT_TYPE_IDS.get(boat_type.key, 0)
     new_boat = guest_count is None and not owns_slot(session, data_slot)
     stats = boat_type.stats
     name_2, name_3 = boat_type.boat_name
@@ -297,13 +297,13 @@ def _board_boat_of(session, dock, server, name):
     if owner is None or owner is session or not is_visible_to(owner, session):
         mes(session, "That player is offline, or has privacy mode enabled.")
         return
-    reason, _ = guest_refusal(session, owner, dock)
+    reason, _ = guest_refusal(session, owner, dock, server.sailing_boat_definitions)
     if reason:
         mesbox(session, _GUEST_REFUSALS[reason], None)
         return
 
     def board(guest):
-        reason, record = guest_refusal(guest, owner, dock)
+        reason, record = guest_refusal(guest, owner, dock, server.sailing_boat_definitions)
         if not getattr(owner, "logged_in", False):
             reason = "not-aboard"
         if not _near_dock(guest, dock):
