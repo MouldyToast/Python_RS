@@ -791,7 +791,7 @@ def _clear_boat_state(session):
                                    TILE_MODE_WALK, ENTITY_MODE_ALL)
         _send_set_interaction_mode(session, 0,
                                    TILE_MODE_WALK, ENTITY_MODE_ALL)
-        # Navigation-specific cleanup that _stop_t1 normally handles.
+        # Navigation-specific cleanup also performed when leaving the helm.
         # cancel_trim must run before sailing_boat is set to None.
         from content.skills.sailing.sailing_trim import cancel_trim
         cancel_trim(session)

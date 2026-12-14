@@ -234,6 +234,8 @@ SYNTH_SAILS_DOWN      = 10833
 SYNTH_HELM_RELEASE    = 10793
 
 VB_SIDEPANEL_PLAYER_AT_HELM = refs.varbits.sailing_sidepanel_player_at_helm
+VB_KEEP_SAILING_WHEN_LEAVING_HELM = refs.varbits.keep_sailing_boat_when_leaving_helm
+VB_START_BOAT_WHEN_SETTING_HEADING = refs.varbits.sailing_start_boat_when_setting_heading
 VB_SIDEPANEL_SAIL_BUTTON    = refs.varbits.sailing_sidepanel_sail_button_toggled
 
 LOC_SAIL_LINEN        = 29506
@@ -462,7 +464,6 @@ MOVE_MODE_FULL      = 2
 MOVE_MODE_REVERSE   = 3
 MOVE_MODE_HELM_IDLE = 4
 
-HALF_SPEED    = 64
 REVERSE_SPEED = 64
 
 ANIM_DOWN_TO_HALF_OFFSET = 13879

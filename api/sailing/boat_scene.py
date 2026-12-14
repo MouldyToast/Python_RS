@@ -201,7 +201,7 @@ def _place_deck_locs(session, region, boat_type, boat_slot):
     return tuple(locs.values())
 
 
-def build_deck_loc_packets(region, sail, locs, sails_up):
+def build_deck_loc_packets(region, sail, locs, sail_op_flags):
     """Encode a deck snapshot under the entity's own rebuild origin."""
     from net.zone_codecs import full_header, build_loc_add_change
 
@@ -232,8 +232,8 @@ def build_deck_loc_packets(region, sail, locs, sails_up):
             for dl in by_level_zone[zone_key]:
                 lx, lz = dl.x, dl.z
                 flags = dl.op_flags
-                if sails_up and dl.loc_id == sail.linen_loc_id:
-                    flags = sail.opflags_up
+                if sail_op_flags is not None and dl.loc_id == sail.linen_loc_id:
+                    flags = sail_op_flags
                 prot, payload = build_loc_add_change(
                     dl.loc_id, lx, lz, dl.shape, dl.rotation,
                     op_flags=flags)
@@ -293,6 +293,7 @@ def sail_block(session, region, ops):
     packets = [(*partial_header(region.base_x, region.base_z,
                                       hx, hz, 1),
                 "WE_ZONE_HDR(helm)")]
+    sail_op_flags = None
     for op in ops:
         if op[0] == "anim":
             _, (tx, tz), seq = op
@@ -308,11 +309,18 @@ def sail_block(session, region, ops):
         else:
             _, (tx, tz), loc_id, opflags = op
             lx, lz = instance_coord(boat_type, region, tx, tz)
+            if loc_id == boat_type.sail.linen_loc_id and (tx, tz) == boat_type.sail.linen_tile:
+                sail_op_flags = opflags
             prot, payload = build_loc_add_change(
                 loc_id, lx, lz, 10, 0, op_flags=opflags)
             packets.append((prot, payload,
                             f"WE_LOC_ADD({loc_id}@{lx},{lz})"))
     send_we_zone_block(session, packets)
+    if sail_op_flags is not None:
+        ride = getattr(session, "worldentity_ride", None)
+        record = get_live_boat(ride[0]) if ride is not None else None
+        if record is not None:
+            record.sail_op_flags = sail_op_flags
 
 
 def play_sail_anims(session, region, boat_type=None):
@@ -391,7 +399,7 @@ def prepare_worldentity_embark(session, region, boat_type, dock,
     boat_slot = getattr(session, "sailing_data_slot", 1)
     deck_locs = _place_deck_locs(session, region, boat_type, boat_slot)
     deck_snapshot = partial(build_deck_loc_packets, region, boat_type.sail, deck_locs)
-    we_zone_packets = deck_snapshot(False)
+    we_zone_packets = deck_snapshot(None)
 
     # Store on player_info_state — build_tick_packets reads it
     session.player_info_state._we_pending = (we_info, we_rebuild,

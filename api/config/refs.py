@@ -1360,6 +1360,8 @@ class varbits:
     sailing_sidepanel_player_role = 19233
     sailing_sidepanel_players_on_board_total = 19235
     sailing_sidepanel_repairkits = 19210
+    keep_sailing_boat_when_leaving_helm = 18135
+    sailing_start_boat_when_setting_heading = 18136
     sailing_sidepanel_sail_button_toggled = 19174
     sailing_sidepanel_shipyard_mode = 19173
     sailing_sidepanel_tabs = 19152

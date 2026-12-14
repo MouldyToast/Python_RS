@@ -30,7 +30,8 @@ def _path_clear(boat, dx, dz, is_sailable):
 
 def tick_boat(boat, is_sailable=None):
     """Apply the helm's speed and heading targets, then advance the hull."""
-    change = boat.target_speed - boat.speed
+    target = -boat.target_speed if boat.reverse else boat.target_speed
+    change = target - boat.speed
     boat.speed += max(-boat.acceleration, min(boat.acceleration, change))
 
     clockwise = (boat.target_angle - boat.angle) % ANGLE_UNITS
@@ -41,10 +42,10 @@ def tick_boat(boat, is_sailable=None):
         if is_sailable is None or can_occupy(boat, boat.fine_x, boat.fine_z, angle, is_sailable):
             boat.angle = angle
 
-    distance = boat.speed
+    distance = abs(boat.speed)
     if distance == 0:
         return
-    travel = boat.angle + HALF_TURN if boat.reverse else boat.angle
+    travel = boat.angle + HALF_TURN if boat.speed < 0 else boat.angle
     dx, dz = angle_to_fine_delta(travel, distance)
     if is_sailable is None or _path_clear(boat, dx, dz, is_sailable):
         boat.fine_x += dx

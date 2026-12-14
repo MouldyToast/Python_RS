@@ -121,6 +121,7 @@ class SailingMovementTests(TestCase):
     def test_reverse_backs_off_an_overlap_without_moving_bow(self):
         boat = boat_at(100.5, 100.5, 1024, speed=64)
         boat.reverse = True
+        boat.speed = 0
         tick_boat(boat, lambda _x, z, _level: z < 101)
         self.assertEqual((boat.fine_z, boat.angle), (12800, 1024))
 

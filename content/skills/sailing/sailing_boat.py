@@ -52,7 +52,6 @@ from content.skills.sailing.sailing_defs import (
     REBUILD_ZONE_DELTA,
     VB_BOAT_SPAWNED_ANGLE, VB_BOAT_SPAWNED_FINEX, VB_BOAT_SPAWNED_FINEZ,
     VB_BOAT_FACILITY_LOCKEDIN, FACILITY_LOCKEDIN_NAVIGATING,
-    VB_SIDEPANEL_MOVE_MODE, MOVE_MODE_HELM_IDLE,
 )
 
 logger = logging.getLogger("rsprox.sailing.boat")
@@ -92,7 +91,7 @@ class BoatState:
         self.fine_z = fine_z
         self.level = level            # root plane (0 at sea)
         self.angle = angle & (ANGLE_FULL - 1)
-        self.speed = 0                # fine units / tick
+        self.speed = 0                # signed fine units / tick
         self.target_speed = 0
         self.target_angle = self.angle
         self.max_speed = max_speed
@@ -206,7 +205,7 @@ def handle_set_heading(session, heading, players):
     well-behaved client only sends the packet in exactly that
     state — the helm machine owns the tile mode — so anything
     else is stale or forged: dropped silently. Sets target_angle
-    ONLY; speed stays helm-owned (_navigate_t2 / _stop_t1).
+    and lets the helm apply the heading-start setting.
     Decoded handler signature (session, heading, players),
     players unused."""
     boat = getattr(session, "sailing_boat", None)
@@ -221,8 +220,5 @@ def handle_set_heading(session, heading, players):
     logger.debug(f"[{session.username}] SET_HEADING {heading} → "
                  f"target_angle {boat.target_angle}")
 
-    # Ocean click from HELM_IDLE → full-speed departure (capture T78)
-    mode = session.varps.get_varbit(VB_SIDEPANEL_MOVE_MODE)
-    if mode == MOVE_MODE_HELM_IDLE:
-        from content.skills.sailing.sailing_helm import _start_from_heading
-        _start_from_heading(session)
+    from content.skills.sailing.sailing_helm import raise_sail_for_heading
+    raise_sail_for_heading(session, boat)

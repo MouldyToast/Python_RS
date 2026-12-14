@@ -103,7 +103,12 @@ class BoatObserverTests(unittest.TestCase):
             prepare_worldentity_embark(owner, region, RAFT_TYPE, dock)
             placed = self.manager.get_live_boat(43)
             self.assertEqual(placed.deck_snapshot(), owner.player_info_state._we_pending[-1])
-            placed.sails_up = True
+            from api.sailing.boat_scene import sail_block
+
+            owner.sailing_boat_type = RAFT_TYPE
+            sail = RAFT_TYPE.sail
+            with patch("api.sailing.boat_scene._send_now"):
+                sail_block(owner, region, [("add", sail.linen_tile, sail.linen_loc_id, sail.opflags_trim)])
             owner.varps.get_varbit.side_effect = AssertionError("observer read the owner's varbits")
             observers = [
                 SimpleNamespace(player_info_state=SimpleNamespace(),
@@ -118,7 +123,7 @@ class BoatObserverTests(unittest.TestCase):
                 facilities = [ctx for _, _, ctx in zones if ctx.startswith(("WE_LOC_ADD(60245", "WE_LOC_ADD(60247"))]
                 self.assertEqual(facilities, ["WE_LOC_ADD(60247@6435,34,L1)"])
                 linen = next((prot, payload) for prot, payload, ctx in zones if ctx.startswith("WE_LOC_ADD(29506"))
-                self.assertEqual(linen, build_loc_add_change(29506, 6435, 37, 10, 0, op_flags=16))
+                self.assertEqual(linen, build_loc_add_change(29506, 6435, 37, 10, 0, op_flags=17))
             place.assert_called_once_with(owner, 60247, 6435, 34, 1, 0)
 
     def test_movement_removal_and_reentry(self):

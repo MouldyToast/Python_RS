@@ -16,7 +16,7 @@ class BoatRecord:
     New observers receive the current deck snapshot instead of those events.
     """
     __slots__ = ("we_index", "state", "rider_session", "region",
-                 "type_id", "size_x", "size_z", "sails_up",
+                 "type_id", "size_x", "size_z", "sail_op_flags",
                  "rebuild_payload", "npc_payload", "_encode_deck_locs",
                  "events_pending", "events_ready", "allocation", "visibility_owner", "guests")
 
@@ -32,16 +32,16 @@ class BoatRecord:
         self.type_id = type_id
         self.size_x = size_x              # zones
         self.size_z = size_z
-        self.sails_up = False             # embark state: sails down
+        self.sail_op_flags = None         # Use the deck loc default until the first change.
         self.rebuild_payload = rebuild_payload    # static per region
         self.npc_payload = npc_payload            # boat HP NPC add
-        self._encode_deck_locs = encode_deck_locs  # callable(sails_up)
+        self._encode_deck_locs = encode_deck_locs  # callable(sail_op_flags)
         self.events_pending = []
         self.events_ready = []
         self.guests = set()
 
     def deck_snapshot(self):
-        return self._encode_deck_locs(self.sails_up)
+        return self._encode_deck_locs(self.sail_op_flags)
 
 
 _live_boats = {}
