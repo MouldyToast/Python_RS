@@ -9,6 +9,7 @@ from unittest.mock import Mock, patch
 from api.cache.cache_store import ArchiveIndex, CacheStore, container_size, read_group_files
 from api.cache.db_repository import DbColumn, DbRepository, load_db_row, load_db_table
 from api.sailing.boat_definitions import load_sailing_boat_definitions
+from api.sailing.boat_part_definitions import load_sailing_boat_parts
 from api.sailing.cargo import INV_CARGO_HOLD, cargo_capacity_of
 from api.sailing.cargo_whitelist import load_sailing_cargo_whitelist
 from api.sailing.facility_definitions import load_sailing_facility_definitions
@@ -16,7 +17,7 @@ from api.sailing.hull_keel_definitions import fitted_hull_keel, load_sailing_hul
 from api.sailing.mast_definitions import fit_sail_model, fitted_mast, load_sailing_mast_definitions
 from content.skills.sailing.sailing_defs import (
     RAFT_TYPE, SKIFF_TYPE, SLOOP_TYPE, STAT_SAILING, VB_SIDEPANEL_HP,
-    _SLOT_HULL, _SLOT_KEEL, _SLOT_OWNED, _SLOT_SAIL, boat_slot_varbit, hotspot_varbit, stored_boat_hp_varbit,
+    _SLOT_HULL, _SLOT_KEEL, _SLOT_OWNED, _SLOT_SAIL, _SLOT_STEERING, boat_slot_varbit, hotspot_varbit, stored_boat_hp_varbit,
 )
 from content.skills.sailing import sailing_shipyard as shipyard, sailing_trim as trim
 from engine.game.inv import INV_INVENTORY, INV_SIZES, get_inv
@@ -304,7 +305,8 @@ class SailingPackedCacheTests(unittest.TestCase):
         mast = masts[0][2]
         self.assertEqual((mast.row_id, mast.mast_loc_id, mast.cloth_loc_id), (8301, 59532, 29507))
         self.assertEqual(mast.materials, ((6333, 5), (1539, 20), (31475, 5)))
-        server = SimpleNamespace(sailing_mast_definitions=masts, sailing_facility_definitions=facilities)
+        server = SimpleNamespace(sailing_mast_definitions=masts, sailing_facility_definitions=facilities,
+                                 sailing_boat_parts=load_sailing_boat_parts(db, boats))
         values = {boat_slot_varbit(1, _SLOT_SAIL): 1, boat_slot_varbit(2, _SLOT_OWNED): 1}
         session = SimpleNamespace(
             username="Owner", invs={}, _shipyard_active=True, _shipyard_boat_type=RAFT_TYPE,
@@ -356,3 +358,76 @@ class SailingPackedCacheTests(unittest.TestCase):
                 ids = {loc.loc_id for loc in fitted.deck_locs}
                 self.assertTrue({option.mast_loc_id, option.cloth_loc_id} <= ids)
                 self.assertEqual(fitted.sail.linen_loc_id, option.cloth_loc_id)
+
+    def test_shipyard_installs_hull_keel_and_steering_on_the_selected_boat(self):
+        cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
+        self.addCleanup(cache.close)
+        db = DbRepository(cache)
+        boats = load_sailing_boat_definitions(db)
+        parts = load_sailing_boat_parts(db, boats)
+        server = SimpleNamespace(
+            sailing_boat_parts=parts, sailing_mast_definitions=load_sailing_mast_definitions(db, boats),
+            sailing_facility_definitions=load_sailing_facility_definitions(db, boats),
+            sailing_hull_keel_definitions=load_sailing_hull_keel_definitions(db, boats),
+        )
+        values = {boat_slot_varbit(2, _SLOT_OWNED): 1}
+        old = SimpleNamespace(base_x=6432, base_z=32, contains=lambda x, z: True)
+        new = SimpleNamespace(base_x=6688, base_z=32)
+        session = SimpleNamespace(
+            username="Owner", invs={}, _shipyard_active=True, _shipyard_boat_type=SKIFF_TYPE,
+            _shipyard_boat_slot=2, _shipyard_region=old, cur_x=6436, cur_z=36, cur_level=1,
+            stats={STAT_SAILING: [99, 0], STAT_CONSTRUCTION: [99, 0]},
+            varps=SimpleNamespace(get_varbit=lambda key: values.get(key, 0),
+                                  set_varbit=values.__setitem__, set_varp=Mock()),
+        )
+        backpack = get_inv(session, INV_INVENTORY)
+        with (
+            patch.object(shipyard, "inv_send"),
+            patch.object(shipyard, "mes"),
+            patch.object(shipyard, "run_client_script"),
+            patch.object(shipyard, "_flush_varps"),
+            patch.object(shipyard, "queue_action") as queue,
+            patch.object(shipyard, "telejump") as move,
+            patch("api.player_output.ui_api.close_modals"),
+            patch("api.player_output.output._synth_sound"),
+            patch("api.sailing.sailing_ui_helpers._fade_to_black"),
+            patch("api.skills.skill_xp.stat_advance") as xp,
+            patch("api.sailing.boat_scene.alloc_boat_instance", return_value=new) as allocate,
+            patch("api.sailing.boat_scene.send_we_zone_block") as zone,
+            patch("api.instances.instance_region.get_region_manager") as manager,
+        ):
+            for part, offset in (("hull", _SLOT_HULL), ("keel", _SLOT_KEEL), ("steering", _SLOT_STEERING)):
+                option = parts[1].upgrades[part][1]
+                for index, entry in enumerate(option.materials):
+                    backpack[index] = entry
+                session.open_modal_ifaces = [939]
+                queue.reset_mock()
+                zone.reset_mock()
+                trigger = {"interface_id": 939, "component_id": 17, "trigger_args": [option.row_id, 0]}
+                if part == "hull":
+                    allocate.side_effect = RuntimeError("Instance working area exhausted")
+                    shipyard._handle_facility_build_trigger(session, trigger, server)
+                    self.assertEqual(backpack[0], option.materials[0])
+                    self.assertNotIn(boat_slot_varbit(2, offset), values)
+                    self.assertIs(session._shipyard_region, old)
+                    xp.assert_not_called()
+                    allocate.side_effect = None
+                shipyard._handle_facility_build_trigger(session, trigger, server)
+                self.assertTrue(backpack.is_empty())
+                self.assertEqual(values[boat_slot_varbit(2, offset)], 1)
+                self.assertNotIn(boat_slot_varbit(1, offset), values)
+                queue.call_args_list[0].args[2](session)
+                xp.assert_called_with(session, STAT_CONSTRUCTION, option.construction_xp)
+                if option.loc_id is not None:
+                    contexts = [packet[2] for packet in zone.call_args.args[1]]
+                    self.assertTrue(any(ctx.startswith(f"WE_LOC_ADD({option.loc_id}@") for ctx in contexts))
+                else:
+                    self.assertEqual(zone.call_args.args[1][1][2], "REBUILD_WORLDENTITY")
+
+        self.assertEqual(allocate.call_args.args[0].template_zone, (481, 806))
+        manager.return_value.free.assert_called_once_with(old)
+        move.assert_called_once_with(session, 6692, 36, 1)
+        self.assertIs(session._shipyard_region, new)
+        self.assertEqual(values[shipyard.VB_SIDEPANEL_FACILITY_HELM], 1)
+        self.assertEqual(values[shipyard.VB_SIDEPANEL_RAPID_RESISTANCE],
+                         parts[1].upgrades["steering"][1].rapid_resistance)

@@ -77,6 +77,7 @@ VB_SIDEPANEL_STATS_UPDATE   = refs.varbits.sailing_sidepanel_boat_stats_needs_up
 # Sidepanel boat stats (set tick after board)
 VB_SIDEPANEL_BASESPEED      = refs.varbits.sailing_sidepanel_boat_basespeed
 VB_SIDEPANEL_SPEEDCAP       = refs.varbits.sailing_sidepanel_boat_speedcap
+VB_SIDEPANEL_RAPID_RESISTANCE = refs.varbits.sailing_sidepanel_boat_rapidresistance
 VB_SIDEPANEL_BOOST_DURATION = refs.varbits.sailing_sidepanel_boat_speedboost_duration
 VB_SIDEPANEL_ACCELERATION   = refs.varbits.sailing_sidepanel_boat_acceleration
 
@@ -346,6 +347,7 @@ _SLOT_NAME_3             = 7
 _SLOT_KEEL               = 8
 _SLOT_HULL               = 9
 _SLOT_SAIL               = 10
+_SLOT_STEERING           = 11
 _SLOT_HOTSPOT_0          = 15
 
 

@@ -49,6 +49,7 @@ from net import player_codecs as player_packets
 from engine.game.player_queue import queue_action, delay
 from engine.game.movement import telejump
 from api.sailing.boat_manager import dispose_boat, get_live_boat
+from api.sailing.boat_part_definitions import fit_boat_part_models, fitted_part
 from api.sailing.hull_keel_definitions import fitted_hull_keel
 from api.sailing.mast_definitions import fit_sail_model, fitted_mast
 from api.sailing.boat_definitions import BOAT_TYPE_IDS
@@ -127,6 +128,7 @@ from content.skills.sailing.sailing_defs import (
     # Sidepanel facility clear set (CS2 script9026 null/range guard)
     VB_SIDEPANEL_HOTSPOTS_ALL, VB_SIDEPANEL_FACILITY_SAIL,
     VB_SIDEPANEL_FACILITY_HELM, VB_SIDEPANEL_FACILITY_HULL, VB_SIDEPANEL_FACILITY_KEEL,
+    VB_SIDEPANEL_RAPID_RESISTANCE,
     VB_SIDEPANEL_SHIPYARD_MODE,
 )
 
@@ -160,7 +162,7 @@ from api.sailing.sailing_ui_helpers import (
 
 
 def _set_aboard_varbits(session, world, boat_type, dock, pose=None,
-                        data_slot=1, boat_type_id=None, *, hull_keel, sail_tier=0, guest_count=None):
+                        data_slot=1, boat_type_id=None, *, hull_keel, sail_tier=0, steering_tier=0, rapid_resistance=0, guest_count=None):
     """The full aboard varbit/varp set — capture tick 18 plus the boat
     ownership/spawn family from the login-aboard varp sync (set at
     BOTH entry paths; re-setting owned state is idempotent). No flush
@@ -208,7 +210,8 @@ def _set_aboard_varbits(session, world, boat_type, dock, pose=None,
     for _vb in VB_SIDEPANEL_HOTSPOTS_ALL:
         _set_varbit(session, _vb, 0)
     _set_varbit(session, VB_SIDEPANEL_FACILITY_SAIL, sail_tier)
-    _set_varbit(session, VB_SIDEPANEL_FACILITY_HELM, 0)
+    _set_varbit(session, VB_SIDEPANEL_FACILITY_HELM, steering_tier)
+    _set_varbit(session, VB_SIDEPANEL_RAPID_RESISTANCE, rapid_resistance)
     _set_varbit(session, VB_SIDEPANEL_FACILITY_HULL, hull_keel.hull_tier)
     _set_varbit(session, VB_SIDEPANEL_FACILITY_KEEL, hull_keel.keel_tier)
     if guest_count is not None or new_boat:
@@ -345,8 +348,11 @@ def _enter_guest_deck(session, owner, record, dock, server):
         slot = getattr(owner, "sailing_data_slot", 1)
         sail_tier, mast = fitted_mast(server.sailing_mast_definitions, owner.varps, boat_type.key, slot)
         hull_keel = fitted_hull_keel(server.sailing_hull_keel_definitions, owner.varps, boat_type.key, slot)
+        steering_tier, steering = fitted_part(server.sailing_boat_parts[BOAT_TYPE_IDS[boat_type.key]],
+                                               owner.varps, slot, "steering")
         _set_aboard_varbits(guest, getattr(server, "world_id", 387), boat_type, dock, hull_keel=hull_keel,
-                            sail_tier=sail_tier, guest_count=1 + len(record.guests))
+                            sail_tier=sail_tier, steering_tier=steering_tier,
+                            rapid_resistance=steering.rapid_resistance, guest_count=1 + len(record.guests))
         _set_varp(guest, VP_SIDEPANEL_BOAT_ARMOUR, hull_keel.armour)
         _set_boat_speed_stats(guest, mast, hull_keel)
         _set_varbit(guest, VB_BUSY, 0)
@@ -502,7 +508,9 @@ def _board_tick1(session, server):
 
     data_slot = getattr(session, "sailing_data_slot", 1)
     sail_tier, mast = fitted_mast(server.sailing_mast_definitions, session.varps, boat_type.key, data_slot)
-    boat_type = fit_sail_model(boat_type, mast)
+    parts = server.sailing_boat_parts[BOAT_TYPE_IDS[boat_type.key]]
+    steering_tier, steering = fitted_part(parts, session.varps, data_slot, "steering")
+    boat_type = fit_boat_part_models(fit_sail_model(boat_type, mast), parts, session.varps, data_slot)
     session.sailing_boat_type = boat_type
     saved = get_sailing_state(session).boats.get(data_slot)
     pose = None
@@ -541,7 +549,8 @@ def _board_tick1(session, server):
     mes(session, "You board your boat.")
     hull_keel = fitted_hull_keel(server.sailing_hull_keel_definitions, session.varps, boat_type.key, data_slot)
     _set_aboard_varbits(session, getattr(server, "world_id", 387), boat_type, dock,
-                        pose=pose, data_slot=data_slot, hull_keel=hull_keel, sail_tier=sail_tier)
+                        pose=pose, data_slot=data_slot, hull_keel=hull_keel, sail_tier=sail_tier,
+                        steering_tier=steering_tier, rapid_resistance=steering.rapid_resistance)
     if reused is None:
         _prepare_worldentity_embark(session, region, boat_type, dock, server.sailing_facility_definitions,
                                     acceleration=mast.acceleration, base_speed=hull_keel.base_speed, pose=pose)
@@ -763,6 +772,7 @@ def _clear_boat_state(session):
         _set_varbit(session, _vb, 0)
     _set_varbit(session, VB_SIDEPANEL_FACILITY_SAIL, 0)
     _set_varbit(session, VB_SIDEPANEL_FACILITY_HELM, 0)
+    _set_varbit(session, VB_SIDEPANEL_RAPID_RESISTANCE, 0)
     _set_varbit(session, VB_SIDEPANEL_FACILITY_HULL, 0)
     _set_varbit(session, VB_SIDEPANEL_FACILITY_KEEL, 0)
     _set_varbit(session, VB_SIDEPANEL_HP_MAX, 0)
@@ -981,7 +991,9 @@ def _login_embark_tick1(session, server):
 
     boat_type = resolve_boat_type(saved.type)
     sail_tier, mast = fitted_mast(server.sailing_mast_definitions, session.varps, boat_type.key, saved.slot)
-    boat_type = fit_sail_model(boat_type, mast)
+    parts = server.sailing_boat_parts[BOAT_TYPE_IDS[boat_type.key]]
+    steering_tier, steering = fitted_part(parts, session.varps, saved.slot, "steering")
+    boat_type = fit_boat_part_models(fit_sail_model(boat_type, mast), parts, session.varps, saved.slot)
     dock = DOCK_BY_NAME[saved.location.dock]
     dest_x, dest_z, dest_level = boat_type.board_dest
     pose_fx, pose_fz, pose_ang = saved.location.pose
@@ -1007,7 +1019,8 @@ def _login_embark_tick1(session, server):
 
     world = getattr(server, "world_id", 387)
     _set_aboard_varbits(session, world, boat_type, dock,
-                        pose=(pose_fx, pose_fz, pose_ang), data_slot=saved.slot, hull_keel=hull_keel, sail_tier=sail_tier)
+                        pose=(pose_fx, pose_fz, pose_ang), data_slot=saved.slot, hull_keel=hull_keel, sail_tier=sail_tier,
+                        steering_tier=steering_tier, rapid_resistance=steering.rapid_resistance)
     _flush_varps(session)
 
     session.sailing_region = region

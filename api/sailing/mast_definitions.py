@@ -45,7 +45,7 @@ class SailingMastDefinition:
 def load_sailing_mast_definitions(
     db: DbRepository, boats: Mapping[int, SailingBoatDefinition],
 ) -> Mapping[int, tuple[SailingMastDefinition, ...]]:
-    data_path = Path(__file__).resolve().parents[2] / "data" / "sailing_mast_data.json"
+    data_path = Path(__file__).resolve().parents[2] / "data" / "sailing_parts_data.json"
     with data_path.open(encoding="utf-8") as file:
         supplemental = json.load(file)
     trim_xp = supplemental["trim_xp"]

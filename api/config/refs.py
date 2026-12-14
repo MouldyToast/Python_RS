@@ -1348,6 +1348,7 @@ class varbits:
     sailing_sidepanel_boat_hp = 19181
     sailing_sidepanel_boat_hp_max = 19177
     sailing_sidepanel_boat_move_mode = 19175
+    sailing_sidepanel_boat_rapidresistance = 19249
     sailing_sidepanel_boat_speedboost_duration = 19256
     sailing_sidepanel_boat_speedcap = 19251
     sailing_sidepanel_boat_stats_needs_update = 19237

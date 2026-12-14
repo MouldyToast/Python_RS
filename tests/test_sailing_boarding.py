@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from api.sailing.boat_definitions import SailingBoatDefinition
+from api.sailing.boat_part_definitions import SailingBoatParts, SailingPartDefinition
 from api.sailing.boarding import guest_refusal
 from api.sailing.hull_keel_definitions import FittedHullKeel, SailingHullDefinition, SailingHullKeelDefinitions
 from api.sailing.mast_definitions import SailingMastDefinition, fit_sail_model
@@ -205,7 +206,10 @@ class SailingBoardingTests(unittest.TestCase):
             camphor = SailingMastDefinition(8303, "Camphor mast", 68, 60, 2, 128, 30, 64, (), 59534, 29507, 85)
             owner.varps.get_varbit.return_value = 0
             hulls = {0: (SailingHullDefinition(8264, 20, 256, 320),)}
-            server = SimpleNamespace(world_id=387, sailing_facility_definitions=object(),
+            helm = SailingPartDefinition(8320, 1, 1, (), 76, loc_id=59554)
+            hull = SailingPartDefinition(8264, 1, 1, (), 19)
+            parts = SailingBoatParts({"hull": (hull,), "keel": (), "steering": (helm,)}, ())
+            server = SimpleNamespace(world_id=387, sailing_facility_definitions=object(), sailing_boat_parts={0: parts},
                                      sailing_mast_definitions={0: (wooden,) * 4 + (camphor,)},
                                      sailing_hull_keel_definitions=SailingHullKeelDefinitions(hulls, {0: ()}))
 
