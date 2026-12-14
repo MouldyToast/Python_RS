@@ -6,6 +6,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from types import MappingProxyType
 
+from api.config import refs
 from api.sailing.boat_definitions import BOAT_TABLE, BOAT_TYPE_IDS
 from api.sailing.facility_definitions import FACILITY_STATS_TABLE
 
@@ -14,6 +15,10 @@ PART_COLUMNS = {
     "hull": (25, 178, 7, 8, 12),
     "keel": (24, 177, 6, 7, 11),
     "steering": (28, 181, 9, 10, 14),
+    "sail_pattern": (27, 230, 6, 7, 11),
+    "flag": (29, 184, 6, 7, 11),
+    "trim": (30, 186, 5, 6, 10),
+    "brazier": (31, 185, 7, 8, 12),
 }
 
 
@@ -26,6 +31,10 @@ class SailingPartDefinition:
     construction_xp: int
     loc_id: int | None = None
     rapid_resistance: int = 0
+    placement: tuple[int, int, int, int, int] | None = None
+    value: int | None = None
+    kept_materials: frozenset[int] = frozenset()
+    icy_seas_resistance: int = 0
 
 
 @dataclass(frozen=True)
@@ -37,19 +46,27 @@ class SailingBoatParts:
 def load_sailing_boat_parts(db, boats):
     data_path = Path(__file__).resolve().parents[2] / "data" / "sailing_parts_data.json"
     with data_path.open(encoding="utf-8") as file:
-        construction_xp = json.load(file)["part_construction_xp"]
+        supplemental = json.load(file)
+    construction_xp = supplemental["part_construction_xp"]
+    cosmetic_xp = supplemental["cosmetic_construction_xp"]
+    flag_materials = frozenset(supplemental["kept_flag_materials"])
     rows = {table: {row.id: row for row in db.get_rows(table)}
-            for table in (BOAT_TABLE, 177, 178, 181, 186, FACILITY_STATS_TABLE)}
+            for table in (BOAT_TABLE, 177, 178, 181, 184, 185, 186, 230, FACILITY_STATS_TABLE)}
     result = {}
     for key, type_id in BOAT_TYPE_IDS.items():
         boat = rows[BOAT_TABLE][boats[type_id].row_id]
         upgrades = {}
         for part, (column, table, sailing, construction, materials) in PART_COLUMNS.items():
-            if db.get_column(boat, column) is None and part == "keel":
+            if db.get_column(boat, column) is None and part in ("keel", "trim"):
                 upgrades[part] = ()
                 continue
             options = db.require_column(boat, column, (74,))
-            xp = construction_xp[key][part]
+            if part == "sail_pattern":
+                xp = (0,) * len(options)
+            elif part in ("trim", "flag", "brazier"):
+                xp = (cosmetic_xp[key][part],) * len(options)
+            else:
+                xp = construction_xp[key][part]
             if not options or len(options) != len(xp):
                 raise ValueError(f"Cache {db.cache_dir}: table {BOAT_TABLE}, row {boat.id}, "
                                  f"column {column}: part options do not match {data_path}")
@@ -58,56 +75,119 @@ def load_sailing_boat_parts(db, boats):
                 row = db.require_reference(rows[table], boat, column, row_id, table)
                 loc = None
                 rapids = 0
-                if part == "keel":
+                placement = None
+                value = None
+                icy_seas = 0
+                if part == "sail_pattern":
+                    loc = db.require_column(row, 12, (30, 22, 0, 8, 74))[0][0]
+                elif part == "keel":
                     loc = db.require_column(row, 3, (22, 30, 0, 8))[0][1]
                 elif part == "steering":
                     loc = db.require_column(row, 6, (22, 30, 0, 8, 74))[0][1]
                     stat_id = db.require_scalar(row, 15, 74)
                     stats = db.require_reference(rows[FACILITY_STATS_TABLE], row, 15, stat_id, FACILITY_STATS_TABLE)
                     rapids = db.require_scalar(stats, 22, 0)
-                built.append(SailingPartDefinition(row_id, db.require_scalar(row, sailing, 0),
-                                                   db.require_scalar(row, construction, 0),
-                                                   db.require_column(row, materials, (13, 0)), award, loc, rapids))
+                elif part in ("trim", "flag", "brazier"):
+                    loc_column = {"trim": 2, "flag": 5, "brazier": 6}[part]
+                    coord, loc, rotation, shape = db.require_column(row, loc_column, (22, 30, 0, 8))[0]
+                    placement = ((coord >> 14) & 0x3fff, coord & 0x3fff, (coord >> 28) & 3, shape, rotation)
+                    if part == "flag":
+                        value = db.require_scalar(row, 13, 0)
+                    elif part == "brazier":
+                        value = 1
+                        stat_id = db.require_scalar(row, 13, 74)
+                        stats = db.require_reference(rows[FACILITY_STATS_TABLE], row, 13, stat_id, FACILITY_STATS_TABLE)
+                        icy_seas = db.require_scalar(stats, 32, 0)
+
+                no_finish = ((part == "sail_pattern" and not built)
+                             or (part == "trim" and len(built) < len(upgrades["hull"])))
+                if no_finish:
+                    award = 0
+                sail_level = 1 if no_finish and db.get_column(row, sailing) is None else db.require_scalar(row, sailing, 0)
+                con_level = (1 if no_finish and db.get_column(row, construction) is None
+                             else db.require_scalar(row, construction, 0))
+                cost = (() if no_finish and db.get_column(row, materials) is None
+                        else db.require_column(row, materials, (13, 0)))
+                built.append(SailingPartDefinition(
+                    row_id, sail_level, con_level, cost, award, loc, rapids, placement, value,
+                    flag_materials if part == "flag" else frozenset(), icy_seas,
+                ))
             upgrades[part] = tuple(built)
 
-        trims = []
-        if db.get_column(boat, 30) is not None:
-            options = db.require_column(boat, 30, (74,))
-            for row_id, in options[:len(upgrades["hull"])]:
-                trim = db.require_reference(rows[186], boat, 30, row_id, 186)
-                trims.append(db.require_column(trim, 2, (22, 30, 0, 8))[0][1])
-        result[type_id] = SailingBoatParts(MappingProxyType(upgrades), tuple(trims))
+        trims = tuple(option.loc_id for option in upgrades["trim"][:len(upgrades["hull"])])
+        result[type_id] = SailingBoatParts(MappingProxyType(upgrades), trims)
     return MappingProxyType(result)
 
 
 def fitted_part(parts, varps, slot, part, replacement=None):
-    from content.skills.sailing.sailing_defs import _SLOT_HULL, _SLOT_KEEL, _SLOT_STEERING, boat_slot_varbit
+    from content.skills.sailing.sailing_defs import (
+        _SLOT_BRAZIER, _SLOT_FLAG, _SLOT_HULL, _SLOT_KEEL, _SLOT_STEERING, _SLOT_TRIM,
+        boat_slot_varbit, sail_pattern_varbit,
+    )
 
-    offsets = {"hull": _SLOT_HULL, "keel": _SLOT_KEEL, "steering": _SLOT_STEERING}
-    options = parts.upgrades[part]
+    offsets = {"hull": _SLOT_HULL, "keel": _SLOT_KEEL, "steering": _SLOT_STEERING,
+               "trim": _SLOT_TRIM, "flag": _SLOT_FLAG, "brazier": _SLOT_BRAZIER}
+    options = parts.upgrades.get(part, ())
     if not options:
         return 0, None
-    tier = replacement[1] if replacement and replacement[0] == part else varps.get_varbit(
-        boat_slot_varbit(slot, offsets[part]),
-    )
+    varbit = sail_pattern_varbit(slot) if part == "sail_pattern" else boat_slot_varbit(slot, offsets[part])
+    tier = replacement[1] if replacement and replacement[0] == part else varps.get_varbit(varbit)
+    if part in ("flag", "brazier"):
+        option = next((option for option in options if option.value == tier), None)
+        return (tier, option) if option is not None else (0, None)
+    if part == "trim" and not len(parts.unpainted_trim_locs) <= tier < len(options):
+        tier, _ = fitted_part(parts, varps, slot, "hull", replacement)
     if not 0 <= tier < len(options):
         tier = 0
     return tier, options[tier]
 
 
 def fit_boat_part_models(boat_type, parts, varps, slot, replacement=None):
+    from content.skills.sailing.sailing_defs import DeckLoc
+
     hull_tier, _ = fitted_part(parts, varps, slot, "hull", replacement)
     _, keel = fitted_part(parts, varps, slot, "keel", replacement)
     _, steering = fitted_part(parts, varps, slot, "steering", replacement)
     template = (boat_type.subscene_base[0] // 8 + hull_tier, boat_type.template_zone[1])
     part_locs = {item.loc_id: keel.loc_id for item in parts.upgrades["keel"]} if keel else {}
     part_locs.update({item.loc_id: steering.loc_id for item in parts.upgrades["steering"]})
-    if parts.unpainted_trim_locs:
-        part_locs.update(dict.fromkeys(parts.unpainted_trim_locs, parts.unpainted_trim_locs[hull_tier]))
-    if template == boat_type.template_zone and all(part_locs.get(loc.loc_id, loc.loc_id) == loc.loc_id
-                                                  for loc in boat_type.deck_locs):
-        return boat_type
-    return replace(boat_type, template_zone=template, deck_locs=[
+    _, trim = fitted_part(parts, varps, slot, "trim", replacement)
+    if trim is not None:
+        part_locs.update(dict.fromkeys((option.loc_id for option in parts.upgrades["trim"]), trim.loc_id))
+    added = []
+    removable = set()
+    for part in ("flag", "brazier"):
+        removable.update(option.loc_id for option in parts.upgrades.get(part, ()))
+        _, option = fitted_part(parts, varps, slot, part, replacement)
+        if option is not None:
+            added.append(DeckLoc(option.loc_id, *option.placement, 0))
+
+    deck_locs = [
         replace(loc, loc_id=part_locs[loc.loc_id]) if loc.loc_id in part_locs else loc
-        for loc in boat_type.deck_locs
-    ])
+        for loc in boat_type.deck_locs if loc.loc_id not in removable
+    ] + added
+    if template == boat_type.template_zone and deck_locs == boat_type.deck_locs:
+        return boat_type
+    return replace(boat_type, template_zone=template, deck_locs=deck_locs)
+
+
+_COSMETIC_VARBITS = {
+    "trim": refs.varbits.sailing_sidepanel_facility_trim,
+    "flag": refs.varbits.sailing_sidepanel_facility_flag,
+    "brazier": refs.varbits.sailing_sidepanel_facility_brazier,
+}
+_ICY_SEAS_RESISTANCE = refs.varbits.sailing_sidepanel_boat_icyseas_resistant
+
+
+def sync_cosmetic_sidepanel(varps, parts, slot, *, source_varps=None):
+    source_varps = varps if source_varps is None else source_varps
+    for part, varbit in _COSMETIC_VARBITS.items():
+        value, option = fitted_part(parts, source_varps, slot, part)
+        varps.set_varbit(varbit, value)
+        if part == "brazier":
+            varps.set_varbit(_ICY_SEAS_RESISTANCE, option.icy_seas_resistance if option else 0)
+
+
+def clear_cosmetic_sidepanel(varps):
+    for varbit in (*_COSMETIC_VARBITS.values(), _ICY_SEAS_RESISTANCE):
+        varps.set_varbit(varbit, 0)

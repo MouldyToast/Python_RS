@@ -348,7 +348,16 @@ _SLOT_KEEL               = 8
 _SLOT_HULL               = 9
 _SLOT_SAIL               = 10
 _SLOT_STEERING           = 11
+_SLOT_FLAG               = 13
+_SLOT_BRAZIER            = 14
+_SLOT_TRIM               = 26
 _SLOT_HOTSPOT_0          = 15
+
+
+def sail_pattern_varbit(slot: int) -> int:
+    """The five saved sail patterns use their own contiguous varbit family."""
+    assert 1 <= slot <= 5
+    return refs.varbits.sailing_boat_1_sail_pattern + slot - 1
 
 
 def stored_boat_hp_varbit(slot: int) -> int:

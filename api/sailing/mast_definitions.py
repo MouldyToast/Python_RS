@@ -101,10 +101,11 @@ def fitted_mast(definitions, varps, boat_key, boat_slot):
     return tier, options[tier]
 
 
-def fit_sail_model(boat_type, mast: SailingMastDefinition):
+def fit_sail_model(boat_type, mast: SailingMastDefinition, *, cloth_loc_id=None):
     """Resolve part loc IDs while keeping the hull's sail animation and tile layout."""
     sail = boat_type.sail
-    loc_ids = {sail.wood_tile: mast.mast_loc_id, sail.linen_tile: mast.cloth_loc_id}
+    cloth_loc_id = mast.cloth_loc_id if cloth_loc_id is None else cloth_loc_id
+    loc_ids = {sail.wood_tile: mast.mast_loc_id, sail.linen_tile: cloth_loc_id}
     deck_locs = []
     changed = False
     for loc in boat_type.deck_locs:
@@ -115,4 +116,12 @@ def fit_sail_model(boat_type, mast: SailingMastDefinition):
         deck_locs.append(loc)
     if not changed:
         return boat_type
-    return replace(boat_type, sail=replace(sail, linen_loc_id=mast.cloth_loc_id), deck_locs=deck_locs)
+    return replace(boat_type, sail=replace(sail, linen_loc_id=cloth_loc_id), deck_locs=deck_locs)
+
+
+def fit_configured_sails(boat_type, mast, parts, varps, slot, *, pattern_tier=None):
+    from api.sailing.boat_part_definitions import fitted_part
+
+    replacement = None if pattern_tier is None else ("sail_pattern", pattern_tier)
+    tier, pattern = fitted_part(parts, varps, slot, "sail_pattern", replacement)
+    return fit_sail_model(boat_type, mast, cloth_loc_id=pattern.loc_id if tier else None)

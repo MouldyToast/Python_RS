@@ -29,5 +29,11 @@
       "keel": [160, 320, 491, 811, 1211, 2411, 4011],
       "steering": [152, 320, 520, 800, 960, 1300, 1560]
     }
-  }
+  },
+  "cosmetic_construction_xp": {
+    "skiff": {"trim": 10, "flag": 34, "brazier": 1373},
+    "sloop": {"trim": 20, "flag": 34, "brazier": 1373},
+    "raft": {"flag": 34, "brazier": 1373}
+  },
+  "kept_flag_materials": [31734, 31746, 31758]
 }

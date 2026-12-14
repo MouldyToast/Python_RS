@@ -8,16 +8,18 @@ from unittest.mock import Mock, patch
 
 from api.cache.cache_store import ArchiveIndex, CacheStore, container_size, read_group_files
 from api.cache.db_repository import DbColumn, DbRepository, load_db_row, load_db_table
+from api.config import refs
 from api.sailing.boat_definitions import load_sailing_boat_definitions
-from api.sailing.boat_part_definitions import load_sailing_boat_parts
+from api.sailing.boat_part_definitions import fit_boat_part_models, load_sailing_boat_parts
 from api.sailing.cargo import INV_CARGO_HOLD, cargo_capacity_of
 from api.sailing.cargo_whitelist import load_sailing_cargo_whitelist
 from api.sailing.facility_definitions import load_sailing_facility_definitions
 from api.sailing.hull_keel_definitions import fitted_hull_keel, load_sailing_hull_keel_definitions
-from api.sailing.mast_definitions import fit_sail_model, fitted_mast, load_sailing_mast_definitions
+from api.sailing.mast_definitions import fit_configured_sails, fit_sail_model, fitted_mast, load_sailing_mast_definitions
 from content.skills.sailing.sailing_defs import (
     RAFT_TYPE, SKIFF_TYPE, SLOOP_TYPE, STAT_SAILING, VB_SIDEPANEL_HP,
-    _SLOT_HULL, _SLOT_KEEL, _SLOT_OWNED, _SLOT_SAIL, _SLOT_STEERING, boat_slot_varbit, hotspot_varbit, stored_boat_hp_varbit,
+    _SLOT_BRAZIER, _SLOT_FLAG, _SLOT_HULL, _SLOT_KEEL, _SLOT_OWNED, _SLOT_SAIL, _SLOT_STEERING, _SLOT_TRIM,
+    boat_slot_varbit, hotspot_varbit, sail_pattern_varbit, stored_boat_hp_varbit,
 )
 from content.skills.sailing import sailing_shipyard as shipyard, sailing_trim as trim
 from engine.game.inv import INV_INVENTORY, INV_SIZES, get_inv
@@ -431,3 +433,99 @@ class SailingPackedCacheTests(unittest.TestCase):
         self.assertEqual(values[shipyard.VB_SIDEPANEL_FACILITY_HELM], 1)
         self.assertEqual(values[shipyard.VB_SIDEPANEL_RAPID_RESISTANCE],
                          parts[1].upgrades["steering"][1].rapid_resistance)
+
+    def test_shipyard_persists_cosmetics_and_preserves_the_fitted_mast(self):
+        cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
+        self.addCleanup(cache.close)
+        db = DbRepository(cache)
+        boats = load_sailing_boat_definitions(db)
+        parts = load_sailing_boat_parts(db, boats)
+        masts = load_sailing_mast_definitions(db, boats)
+        server = SimpleNamespace(
+            sailing_boat_parts=parts, sailing_mast_definitions=masts,
+            sailing_facility_definitions=load_sailing_facility_definitions(db, boats),
+            sailing_hull_keel_definitions=load_sailing_hull_keel_definitions(db, boats),
+        )
+        self.assertEqual([len(parts[i].upgrades["sail_pattern"]) for i in range(3)], [10, 10, 10])
+        values = {boat_slot_varbit(2, _SLOT_OWNED): 1, sail_pattern_varbit(1): 3}
+        session = SimpleNamespace(
+            username="Owner", invs={}, _shipyard_active=True, _shipyard_boat_type=SKIFF_TYPE,
+            _shipyard_boat_slot=2, _shipyard_region=SimpleNamespace(base_x=6432, base_z=32),
+            stats={STAT_SAILING: [99, 0], STAT_CONSTRUCTION: [99, 0]},
+            varps=SimpleNamespace(get_varbit=lambda key: values.get(key, 0),
+                                  set_varbit=values.__setitem__, set_varp=Mock()),
+        )
+        backpack = get_inv(session, INV_INVENTORY)
+        skiff_parts = parts[1]
+        paint = skiff_parts.upgrades["sail_pattern"][1]
+        self.assertEqual((paint.row_id, paint.loc_id, paint.materials), (16292, 29519, ((4622, 10),)))
+
+        def submit(option):
+            session.open_modal_ifaces = [939]
+            shipyard._handle_facility_build_trigger(
+                session, {"interface_id": 939, "component_id": 17, "trigger_args": [option.row_id, 0]}, server,
+            )
+
+        with (
+            patch.object(shipyard, "inv_send"),
+            patch.object(shipyard, "mes") as message,
+            patch.object(shipyard, "run_client_script"),
+            patch.object(shipyard, "_flush_varps"),
+            patch.object(shipyard, "queue_action") as queue,
+            patch("api.player_output.ui_api.close_modals"),
+            patch("api.player_output.output._synth_sound") as sound,
+            patch("api.player_output.dialogs.item_statement") as statement,
+            patch("api.sailing.sailing_ui_helpers._fade_to_black"),
+            patch("api.skills.skill_xp.stat_advance") as xp,
+            patch("api.sailing.boat_scene.send_we_zone_block") as zone,
+        ):
+            mast = masts[1][2]
+            for option, loc_id in ((paint, paint.loc_id), (mast, paint.loc_id),
+                                   (skiff_parts.upgrades["sail_pattern"][0], mast.cloth_loc_id)):
+                backpack[:] = [*option.materials, *([None] * (len(backpack) - len(option.materials)))]
+                queue.reset_mock()
+                submit(option)
+                self.assertTrue(backpack.is_empty())
+                queue.call_args_list[0].args[2](session)
+                self.assertEqual(session._shipyard_boat_type.sail.linen_loc_id, loc_id)
+                self.assertIn(f"WE_LOC_ADD({loc_id}@", zone.call_args.args[1][-1][2])
+            xp.assert_called_once_with(session, STAT_CONSTRUCTION, mast.construction_xp)
+            self.assertEqual(values[sail_pattern_varbit(1)], 3)
+            self.assertEqual(values[sail_pattern_varbit(2)], 0)
+            self.assertEqual(values[boat_slot_varbit(2, _SLOT_SAIL)], 2)
+
+            for part, tier, offset, sidepanel in (
+                ("trim", 7, _SLOT_TRIM, refs.varbits.sailing_sidepanel_facility_trim),
+                ("flag", 1, _SLOT_FLAG, refs.varbits.sailing_sidepanel_facility_flag),
+                ("brazier", 0, _SLOT_BRAZIER, refs.varbits.sailing_sidepanel_facility_brazier),
+            ):
+                option = skiff_parts.upgrades[part][tier]
+                backpack[:] = [*option.materials, *([None] * (len(backpack) - len(option.materials)))]
+                queue.reset_mock()
+                if part == "brazier":
+                    submit(option)
+                    queue.assert_not_called()
+                    self.assertIn("read the relevant schematic", message.call_args.args[1])
+                    self.assertEqual(backpack[0], option.materials[0])
+                    backpack[-1] = (32403, 1)
+                    shipyard._read_brazier_schematic(session, len(backpack) - 1)
+                    self.assertIsNone(backpack[-1])
+                    self.assertEqual(values[refs.varbits.lost_schematic_eternal_brazier], 1)
+                    sound.assert_called_with(session, 2655)
+                    self.assertEqual(statement.call_args.args[1], 32403)
+                submit(option)
+                self.assertEqual([item for item in backpack if item],
+                                 [item for item in option.materials if item[0] in option.kept_materials])
+                queue.call_args_list[0].args[2](session)
+                expected = tier if option.value is None else option.value
+                self.assertEqual(values[boat_slot_varbit(2, offset)], expected)
+                self.assertNotIn(boat_slot_varbit(1, offset), values)
+                self.assertEqual(values[sidepanel], expected)
+                self.assertTrue(any(packet[2].startswith(f"WE_LOC_ADD({option.loc_id}@")
+                                    for packet in zone.call_args.args[1]))
+
+        self.assertEqual(values[refs.varbits.sailing_sidepanel_boat_icyseas_resistant], 1)
+        restored = fit_configured_sails(SKIFF_TYPE, mast, skiff_parts, session.varps, 2)
+        restored = fit_boat_part_models(restored, skiff_parts, session.varps, 2)
+        self.assertEqual(restored.deck_locs, session._shipyard_boat_type.deck_locs)
+        self.assertTrue({59632, 59489, 59708} <= {loc.loc_id for loc in restored.deck_locs})
