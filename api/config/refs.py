@@ -1061,6 +1061,7 @@ class varps:
     prayer0 = 83
     prayer1 = 84
     sailing_boat_cargohold_inv = 5204
+    sailing_boat_cargohold_side_whitelist = 5205
     sailing_boat_customisation_boat = 5190
     sailing_boat_selection_current_dock = 5005
     sailing_sidepanel_boat_armour = 5148

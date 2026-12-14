@@ -13,6 +13,7 @@ from engine.events.event_bus import EventBus
 from net import client_encoders, interface_codecs, interface_output
 from content.interfaces import welcome_screen
 from api.sailing.cargo import INV_CARGO_HOLD
+from api.sailing.cargo_whitelist import SailingCargoWhitelist
 from content.skills.sailing.sailing_cargo_hold import _on_main_withdraw
 from engine.game.inv import INV_INVENTORY, Inv
 from engine.process.player_login_process import send_login_packets
@@ -178,9 +179,12 @@ class InterfacePackets(unittest.IsolatedAsyncioTestCase):
         backpack = Inv(INV_INVENTORY, 28, stack="always")
         self.session.invs = {legacy.inv_id: legacy, cargo_id: cargo, INV_INVENTORY: backpack}
         self.session.inv_transmitted = {cargo_id}
-        self.session.varps = SimpleNamespace(get_varbit=lambda _: 0)
+        self.session.varps = SimpleNamespace(get_varbit=lambda _: 0, set_varp=Mock())
         self.session.username = "rider"
-        _on_main_withdraw(self.session, SimpleNamespace(), op=3, sub=1)
+        whitelist = SailingCargoWhitelist(frozenset(), frozenset())
+        server = SimpleNamespace(sailing_cargo_whitelist=whitelist, obj_types={})
+        with patch("content.skills.sailing.sailing_cargo_hold._flush_varps"):
+            _on_main_withdraw(self.session, server, op=3, sub=1)
         self.assertEqual(legacy[1], (995, 90))
         self.assertEqual(cargo[0], (995, 8))
         self.assertEqual(cargo[1], (995, 12))

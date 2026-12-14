@@ -10,10 +10,12 @@ from api.cache.cache_store import ArchiveIndex, CacheStore, container_size, read
 from api.cache.db_repository import DbColumn, DbRepository, load_db_row, load_db_table
 from api.sailing.boat_definitions import load_sailing_boat_definitions
 from api.sailing.cargo import INV_CARGO_HOLD, cargo_capacity_of
+from api.sailing.cargo_whitelist import load_sailing_cargo_whitelist
 from api.sailing.facility_definitions import load_sailing_facility_definitions
 from content.skills.sailing.sailing_defs import RAFT_TYPE, SKIFF_TYPE, SLOOP_TYPE, hotspot_varbit
 from content.skills.sailing import sailing_shipyard as shipyard
 from engine.game.inv import INV_INVENTORY, INV_SIZES, get_inv
+from engine.game.obj_type_decoder import decode_all_objs
 
 
 class DbDecoderTests(unittest.TestCase):
@@ -177,3 +179,17 @@ class SailingPackedCacheTests(unittest.TestCase):
             self.assertEqual(collision.call_args.args[1], 60483)
             self.assertFalse(collision.call_args.kwargs["add"])
             self.assertIn("WE_LOC_ADD(59663", zones.call_args.args[1][-1][2])
+
+    def test_cargo_whitelist_matches_packed_items_and_category_members(self):
+        cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
+        self.addCleanup(cache.close)
+        whitelist = load_sailing_cargo_whitelist(DbRepository(cache))
+        self.assertEqual(len(whitelist.item_ids), 78)
+        self.assertEqual(whitelist.categories, {1176, 2280, 2294, 2295, 2296})
+        objects = decode_all_objs(cache)
+        for obj_id in (377, 31918, 31932, 31964, 32435, 32822, 32847):
+            self.assertTrue(whitelist.allows(obj_id, objects), obj_id)
+        for obj_id in (378, 995, 1511):
+            self.assertFalse(whitelist.allows(obj_id, objects), obj_id)
+        self.assertTrue(whitelist.allows(32847, objects, category=2296))
+        self.assertFalse(whitelist.allows(32435, objects, category=2296))

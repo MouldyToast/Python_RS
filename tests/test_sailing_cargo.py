@@ -1,13 +1,17 @@
 import unittest
 from types import SimpleNamespace
-from unittest.mock import DEFAULT, Mock, patch
+from unittest.mock import DEFAULT, Mock, call, patch
 
 from api.account.character.character_data import parse_invs
 from api.sailing.cargo import cargo_inventory_id
+from api.sailing.cargo_whitelist import COURIER_CARGO_CATEGORY, SALVAGE_CATEGORY, SailingCargoWhitelist
 from api.sailing.facility_definitions import SailingFacilityDefinition, SailingFacilityDefinitions
 from content.skills.sailing import sailing_cargo_hold as hold, sailing_shipyard as shipyard, sailing_tasks as tasks
 from content.skills.sailing.sailing_defs import RAFT_TYPE, hotspot_varbit
+from api.player_output.interfaces import pack_combined
+from engine.events.event_bus import EventBus
 from engine.game.inv import INV_INVENTORY, get_inv
+from engine.game.obj_type_decoder import ObjTypeData
 
 
 class SailingCargoTests(unittest.TestCase):
@@ -25,17 +29,23 @@ class SailingCargoTests(unittest.TestCase):
             8462: SailingFacilityDefinition(8462, (60245,), (), 1, 1, "Cargo hold", 2, 20),
             8463: SailingFacilityDefinition(8463, (60247,), (), 11, 18, "Oak cargo hold", 2, 30),
         })
-        self.server = SimpleNamespace(sailing_facility_definitions=definitions)
+        whitelist = SailingCargoWhitelist(frozenset({377}), frozenset({1176, COURIER_CARGO_CATEGORY, SALVAGE_CATEGORY}))
+        self.server = SimpleNamespace(sailing_facility_definitions=definitions, sailing_cargo_whitelist=whitelist,
+                                      obj_types={2: ObjTypeData(2, category=1176), 377: ObjTypeData(377),
+                                                 995: ObjTypeData(995), 32435: ObjTypeData(32435, category=2294),
+                                                 32847: ObjTypeData(32847, category=2296)})
+        self.enterContext(patch.object(hold, "_flush_varps"))
 
     def test_open_binds_slot_two_before_sending_its_inventory(self):
-        with (
-            patch("api.player_output.output._flush_varps"),
-            patch.multiple(hold, inv_send=DEFAULT, _synth_sound=DEFAULT,
+        backpack = get_inv(self.session, INV_INVENTORY)
+        backpack[0], backpack[2], backpack[27] = (377, 1), (995, 20), (32847, 1)
+        with patch.multiple(hold, inv_send=DEFAULT, _synth_sound=DEFAULT,
                            if_open_main_side_pair=DEFAULT, if_set_events=DEFAULT,
-                           if_set_text=DEFAULT, run_client_script=DEFAULT) as mocks,
-        ):
+                            if_set_text=DEFAULT, run_client_script=DEFAULT) as mocks:
             hold.open_cargo_hold(self.session, self.server)
-        self.session.varps.set_varp.assert_called_once_with(hold.VARP_CARGOHOLD_INV, 964)
+        self.assertEqual(self.session.varps.set_varp.call_args_list, [
+            call(hold.VARP_CARGOHOLD_INV, 964), call(hold.VARP_SIDE_WHITELIST, 1 | (1 << 27)),
+        ])
         mocks["inv_send"].assert_called_once_with(self.session, self.hold, force_full=True, other=True)
         self.assertEqual(self.hold.size, 240)
         mocks["if_set_text"].assert_called_once_with(self.session, hold.COMP_CAPACITY, "30")
@@ -92,22 +102,22 @@ class SailingCargoTests(unittest.TestCase):
 
     def test_deposits_respect_fitted_slots_and_merge_existing_stacks(self):
         backpack = get_inv(self.session, INV_INVENTORY)
-        backpack[0], backpack[1] = (995, 50), (1511, 2)
-        self.hold[0] = (995, 10)
+        backpack[0], backpack[1] = (2, 50), (377, 2)
+        self.hold[0] = (2, 10)
         for index in range(1, 29):
-            self.hold[index] = (1511, 1)
+            self.hold[index] = (377, 1)
 
         with (
-            patch("engine.game.inv._stackable_ids", return_value={995}),
+            patch("engine.game.inv._stackable_ids", return_value={2}),
             patch.object(hold, "inv_send"),
             patch.object(hold, "mes"),
         ):
             hold._on_deposit_all_inventory(self.session, self.server)
-            hold._do_deposit(self.session, self.server, 1, 1511, 1)
-        self.assertEqual(self.hold[0], (995, 60))
-        self.assertEqual(self.hold[29], (1511, 1))
+            hold._do_deposit(self.session, self.server, 1, 377, 1)
+        self.assertEqual(self.hold[0], (2, 60))
+        self.assertEqual(self.hold[29], (377, 1))
         self.assertIsNone(self.hold[30])
-        self.assertEqual(backpack[1], (1511, 1))
+        self.assertEqual(backpack[1], (377, 1))
 
     def test_deposit_held_keeps_the_crate_in_hand_when_fitted_hold_is_full(self):
         crate_id = min(tasks.ALL_CARGO_OBJ_IDS)
@@ -140,3 +150,39 @@ class SailingCargoTests(unittest.TestCase):
         self.assertEqual(self.hold[0], (995, 40))
         self.assertIsNone(self.hold[29])
         self.assertEqual(self.legacy[239], (995, 11))
+
+    def test_non_whitelisted_backpack_item_cannot_be_deposited(self):
+        backpack = get_inv(self.session, INV_INVENTORY)
+        backpack[0] = (995, 50)
+        with (
+            patch.object(hold, "mes") as message,
+            patch.object(hold, "count_dialog") as dialog,
+        ):
+            hold._on_side_deposit(self.session, self.server, op=2, sub=0)
+            hold._on_side_deposit(self.session, self.server, op=5, sub=0)
+        self.assertEqual(message.call_args_list, [
+            call(self.session, "The cargo hold cannot store that item."),
+            call(self.session, "The cargo hold cannot store that item."),
+        ])
+        dialog.assert_not_called()
+        self.assertEqual(backpack[0], (995, 50))
+        self.assertTrue(self.hold.is_empty())
+
+    def test_deposit_all_buttons_filter_by_cache_category(self):
+        backpack = get_inv(self.session, INV_INVENTORY)
+        backpack[0:4] = [(995, 50), (32847, 1), (32435, 1), (377, 1)]
+        bus = EventBus()
+        hold.register_cargo_hold(bus, self.server)
+        with (
+            patch.object(hold, "inv_send"),
+            patch("engine.game.inv._stackable_ids", return_value=set()),
+        ):
+            self.assertTrue(bus.publish("if_button", pack_combined(*hold.COMP_DEPOSITALL_SALVAGE), session=self.session))
+            self.assertEqual(backpack[0:4], [(995, 50), None, (32435, 1), (377, 1)])
+            self.session.varps.set_varp.assert_called_with(hold.VARP_SIDE_WHITELIST, (1 << 2) | (1 << 3))
+            self.assertTrue(bus.publish("if_button", pack_combined(*hold.COMP_DEPOSITALL_CARGO), session=self.session))
+            self.assertEqual(backpack[0:4], [(995, 50), None, None, (377, 1)])
+            self.assertTrue(bus.publish("if_button", pack_combined(*hold.COMP_DEPOSITALL_INVENTORY), session=self.session))
+        self.assertEqual(backpack[0:4], [(995, 50), None, None, None])
+        self.assertEqual(self.hold[0:3], [(32847, 1), (32435, 1), (377, 1)])
+        self.session.varps.set_varp.assert_called_with(hold.VARP_SIDE_WHITELIST, 0)
