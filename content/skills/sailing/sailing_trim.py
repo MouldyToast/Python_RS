@@ -24,6 +24,8 @@ from api.config import refs
 from engine.game.player_queue import queue_action
 from api.player_output.ui_api import mes, run_client_script
 from api.player_output.output import _synth_sound
+from api.sailing.boat_scene import instance_coord as _instance_coord, sail_block as _we_sail_block
+from content.skills.sailing.sailing_helm import sail_loop
 
 from content.skills.sailing.sailing_defs import (
     TRIM_COOLDOWN_TICKS, TRIM_GUST_WINDOW,
@@ -63,6 +65,7 @@ def _fire_gust(session):
         return
 
     sail = boat_type.sail
+    cloth_loop, mast_loop = sail_loop(sail, session.varps.get_varbit(VB_SIDEPANEL_MOVE_MODE))
     session._trim_gust_active = True
     session._trim_gust_ticks = 0
 
@@ -70,14 +73,11 @@ def _fire_gust(session):
     mes(session, "You feel a gust of wind.")
 
     # 2. Re-add sail loc with Trim enabled
-    from content.skills.sailing.sailing_helm import (
-        _we_sail_block, _instance_coord,
-    )
     _we_sail_block(session, region, [
         ("add", sail.linen_tile, sail.linen_loc_id, sail.opflags_trim),
-        ("anim", sail.linen_tile, sail.anim_full_loop[0]),
+        ("anim", sail.linen_tile, cloth_loop),
         ("mapanim", sail.linen_tile, sail.vfx_wind),
-        ("anim", sail.wood_tile, sail.anim_full_loop[1]),
+        ("anim", sail.wood_tile, mast_loop),
     ])
 
     # 3. Sound
@@ -100,14 +100,14 @@ def _expire_gust(session):
         return
 
     sail = boat_type.sail
+    cloth_loop, mast_loop = sail_loop(sail, session.varps.get_varbit(VB_SIDEPANEL_MOVE_MODE))
     session._trim_gust_active = False
 
     # Restore normal opflags (Un-set only)
-    from content.skills.sailing.sailing_helm import _we_sail_block
     _we_sail_block(session, region, [
         ("add", sail.linen_tile, sail.linen_loc_id, sail.opflags_up),
-        ("anim", sail.linen_tile, sail.anim_full_loop[0]),
-        ("anim", sail.wood_tile, sail.anim_full_loop[1]),
+        ("anim", sail.linen_tile, cloth_loop),
+        ("anim", sail.wood_tile, mast_loop),
     ])
 
     logger.info(f"[{session.username}] TRIM: gust expired (not trimmed)")
@@ -130,7 +130,6 @@ def _tick_wind_vfx(session):
     else:
         return
 
-    from content.skills.sailing.sailing_helm import _we_sail_block
     _we_sail_block(session, region, [
         ("mapanim", sail.linen_tile, spotanim),
     ])
@@ -155,6 +154,7 @@ def handle_trim(session, info, server):
         return  # no gust active — op shouldn't be available
 
     sail = boat_type.sail
+    cloth_loop, mast_loop = sail_loop(sail, session.varps.get_varbit(VB_SIDEPANEL_MOVE_MODE))
     session._trim_gust_active = False
 
     # 1. Message + XP
@@ -172,22 +172,20 @@ def handle_trim(session, info, server):
     #    handle_sail_set / handle_sail_unset)
     pis = session.player_info_state
     pis.set_sequence(sail.trim_start_player)
-    from content.skills.sailing.sailing_helm import _instance_coord
     helm_x, helm_z = boat_type.helm_tile
     hx, hz = _instance_coord(boat_type, region, helm_x, helm_z)
     pis.set_face_square(hx, hz - 3)
 
     # 3. Entity context: wind VFX transition → trim ops → speedboost VFX
     #    Real game sends map_anim(wind) first, then loc ops, then map_anim(speedboost)
-    from content.skills.sailing.sailing_helm import _we_sail_block
     _we_sail_block(session, region, [
         ("mapanim", sail.linen_tile, sail.vfx_wind),
-        ("anim", sail.wood_tile, sail.anim_full_loop[0]),
+        ("anim", sail.wood_tile, cloth_loop),
         ("anim", session.sailing_boat_type.helm_tile, sail.trim_start_loc),
         ("add", sail.linen_tile, sail.linen_loc_id, sail.opflags_up),
-        ("anim", sail.linen_tile, sail.anim_full_loop[0]),
+        ("anim", sail.linen_tile, cloth_loop),
         ("mapanim", sail.linen_tile, sail.vfx_speedboost),
-        ("anim", sail.wood_tile, sail.anim_full_loop[1]),
+        ("anim", sail.wood_tile, mast_loop),
     ])
 
     # 4. Sounds
@@ -208,7 +206,6 @@ def handle_trim(session, info, server):
             return
         pis = s.player_info_state
         pis.set_sequence(sail.trim_loop_player)
-        from content.skills.sailing.sailing_helm import _we_sail_block
         _reg = getattr(s, "sailing_region", None)
         if _reg is not None:
             _we_sail_block(s, _reg, [
@@ -228,6 +225,7 @@ def _end_boost(session):
         return
 
     sail = boat_type.sail
+    cloth_loop, mast_loop = sail_loop(sail, session.varps.get_varbit(VB_SIDEPANEL_MOVE_MODE))
     session._trim_boosting = False
 
     # 1. Message
@@ -238,11 +236,10 @@ def _end_boost(session):
     pis.set_sequence(sail.trim_end_player)
 
     # 3. Entity context: end-trim anims, normal sail loops
-    from content.skills.sailing.sailing_helm import _we_sail_block
     _we_sail_block(session, region, [
         ("add", sail.linen_tile, sail.linen_loc_id, sail.opflags_up),
-        ("anim", sail.linen_tile, sail.anim_full_loop[0]),
-        ("anim", sail.wood_tile, sail.anim_full_loop[1]),
+        ("anim", sail.linen_tile, cloth_loop),
+        ("anim", sail.wood_tile, mast_loop),
         ("anim", session.sailing_boat_type.helm_tile, sail.trim_end_loc),
     ])
 

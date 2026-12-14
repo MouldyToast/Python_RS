@@ -57,7 +57,7 @@ class SessionPackets(unittest.TestCase):
     def test_immediate_block_restores_root_and_queues_observer_copy(self):
         boat = SimpleNamespace(events_pending=[])
         self.session.worldentity_ride = (0x1234, 3200, 3201, 2)
-        with patch("net.worldentity_info.get_live_boat", return_value=boat):
+        with patch("api.sailing.boat_scene.get_live_boat", return_value=boat):
             send_we_zone_block(self.session, [ZONE])
         self.assertEqual(self.sent, [DECK, (ZONE[0][0], ZONE[1]), ROOT])
         self.assertEqual(boat.events_pending, [[ZONE]])

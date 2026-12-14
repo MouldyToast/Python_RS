@@ -336,104 +336,10 @@ def _reopen_all_tabs(session):
 # ═══════════════════════════════════════════════════════════════════
 
 def release_helm_for_charting(session):
-    """Immediate single-tick helm release used by all charting
-    interactions (oddity locs, spyglass, sealed crate clicks while
-    aboard).
+    """Charting releases the helm and marks the player busy on the same tick."""
+    from content.skills.sailing.sailing_helm import _stop_navigating
 
-    Combines _stop_navigating + _stop_t1 into one tick.
-    Capture evidence: chart_corpse.txt tick 1020.
-    """
-    from content.skills.sailing.sailing_helm import (
-        _send_reset_interaction_mode,
-        _send_set_interaction_mode,
-        _we_sail_block, _play_sail_anims,
-        _instance_coord, _flush_varps as _helm_flush,
-        _synth_sound as _helm_synth,
-    )
-    from content.skills.sailing.sailing_defs import (
-        VB_BOAT_FACILITY_LOCKEDIN, VB_SIDEPANEL_MOVE_MODE,
-        VB_SIDEPANEL_PLAYER_AT_HELM, VB_SIDEPANEL_HELM_STATUS,
-        VB_SIDEPANEL_SAIL_BUTTON, CS2_SCRIPT8778,
-        INTERACTION_WORLD_DEFAULT, TILE_MODE_WALK, ENTITY_MODE_ALL,
-        MOVE_MODE_FULL, MOVE_MODE_HALF,
-    )
-    from content.skills.sailing.sailing_trim import cancel_trim
-    from net.worldentity_info import get_live_boat
-
-    boat = getattr(session, "sailing_boat", None)
-    region = getattr(session, "sailing_region", None)
-    if boat is None or region is None:
-        return
-
-    cancel_trim(session)
-
-    mode = session.varps.get_varbit(VB_SIDEPANEL_MOVE_MODE)
-
-    # Interaction mode reset
-    we_ride = getattr(session, "worldentity_ride", None)
-    if we_ride is not None:
-        _send_reset_interaction_mode(session, we_ride[0])
-    _send_set_interaction_mode(session, INTERACTION_WORLD_DEFAULT,
-                               TILE_MODE_WALK, ENTITY_MODE_ALL)
-    _send_set_interaction_mode(session, INTERACTION_WORLD_DEFAULT,
-                               TILE_MODE_WALK, ENTITY_MODE_ALL)
-
-    # All varbits in one tick (immediate mode)
-    session.varps.set_varbit(VB_BOAT_FACILITY_LOCKEDIN, 0)
-    session.varps.set_varbit(VB_BUSY, 1)
-    session.varps.set_varbit(VB_SIDEPANEL_MOVE_MODE, 0)
-    session.varps.set_varbit(VB_SIDEPANEL_PLAYER_AT_HELM, 0)
-    session.varps.set_varbit(VB_SIDEPANEL_HELM_STATUS, 1)
-    session.varps.set_varbit(VB_SIDEPANEL_SAIL_BUTTON, 0)
-    _helm_flush(session)
-
-    # Appearance refresh + seq reset
-    session.player_info_state.set_sequence(-1)
-
-    # Sail teardown based on current speed
-    boat_type = session.sailing_boat_type
-    sail = boat_type.sail
-    helm = boat_type.helm
-
-    if mode == MOVE_MODE_FULL:
-        ftd_offset, ftd_plain = sail.anim_full_to_down
-        _we_sail_block(session, region, [
-            ("add", sail.linen_tile, sail.linen_loc_id, sail.opflags_down),
-            ("anim", sail.linen_tile, ftd_offset),
-            ("anim", sail.wood_tile, ftd_plain),
-            ("anim", boat_type.helm_tile, helm.loc_inactive),
-        ])
-        _helm_synth(session, sail.synth_sails_down)
-    elif mode == MOVE_MODE_HALF:
-        htd_offset, htd_plain = sail.anim_half_to_down
-        _we_sail_block(session, region, [
-            ("add", sail.linen_tile, sail.linen_loc_id, sail.opflags_down),
-            ("anim", sail.linen_tile, htd_offset),
-            ("anim", sail.wood_tile, htd_plain),
-            ("anim", boat_type.helm_tile, helm.loc_inactive),
-        ])
-        _helm_synth(session, sail.synth_stop)
-    else:
-        _we_sail_block(session, region, [
-            ("anim", boat_type.helm_tile, helm.loc_inactive),
-        ])
-
-    _helm_synth(session, helm.synth_release)
-
-    # Update boat state
-    boat.at_helm = False
-    boat.target_speed = 0
-    boat.reverse = False
-
-    # SL6a registry update
-    _rec = get_live_boat(boat.we_index)
-    if _rec is not None:
-        _rec.sails_up = False
-
-    run_client_script(session, CS2_SCRIPT8778, "", 0, "", 1)
-
-    logger.debug(f"[{session.username}] Helm released for charting "
-                 f"(was mode {mode})")
+    _stop_navigating(session, {}, charting=True)
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -529,8 +435,7 @@ def _on_spyglass_use(session, slot=-1, obj_id=-1, op=-1, **_):
         # Even if not navigating, set busy
         _set_varbit(session, VB_BUSY, 1)
         _flush(session)
-
-    _synth_sound(session, 10793)  # helm release sound
+        _synth_sound(session, 10793)
 
     # Store task data on session for the sequence
     session._spyglass_task_id = task_id

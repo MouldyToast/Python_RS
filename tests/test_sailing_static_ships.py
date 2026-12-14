@@ -5,7 +5,8 @@ from unittest.mock import Mock, patch
 from content.skills.sailing import sailing_static_ship_hooks as hooks
 from content.skills.sailing import sailing_static_ships as ships
 from engine.events.event_bus import EventBus
-from net.worldentity_info import BoatRecord, WorldEntityTracker
+from api.sailing.boat_manager import BoatRecord
+from net.worldentity_info import WorldEntityTracker
 
 
 class StaticShipOptionTests(unittest.TestCase):
@@ -18,7 +19,7 @@ class StaticShipOptionTests(unittest.TestCase):
         self.ship = ships.StaticShip(ships.ZENITH, self.boat)
         self.bus = EventBus()
         self.enterContext(patch.object(ships, "_ships", {1024: self.ship}))
-        self.enterContext(patch("net.worldentity_info._live_boats", {1024: self.boat}))
+        self.enterContext(patch("api.sailing.boat_manager._live_boats", {1024: self.boat}))
 
     def test_option_rejects_untracked_reused_private_and_unreachable_entities(self):
         board = self.enterContext(patch.object(ships, "board"))

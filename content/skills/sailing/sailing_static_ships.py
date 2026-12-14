@@ -4,13 +4,13 @@ from dataclasses import dataclass, field
 from types import SimpleNamespace
 
 from api.instances.instance_region import get_region_manager
-from api.sailing.boat_scene import alloc_boat_instance, next_we_index
+from api.sailing.boat_manager import (
+    BoatRecord, can_see_boat, get_live_boat, register_live_boat, unregister_live_boat,
+)
+from api.sailing.boat_scene import alloc_boat_instance, make_zone_lookup, next_we_index
 from engine.game.movement import telejump
 from net.rebuild import world_entity_payload
-from net.worldentity_info import (
-    BoatRecord, adopt_tracked_boat, can_see_boat, get_live_boat, make_zone_lookup,
-    register_live_boat, unregister_live_boat,
-)
+from net.worldentity_info import adopt_tracked_boat
 
 
 @dataclass(frozen=True)

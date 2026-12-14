@@ -48,6 +48,7 @@ from engine.game.player_queue import queue_action, delay
 from engine.game.movement import telejump
 from engine.game.inv import get_inv, inv_send, inv_count, inv_remove, INV_INVENTORY
 from api.instances.instance_region import get_region_manager
+from api.sailing.sailing_state import boat_type_for_slot, get_sailing_state, owns_slot
 
 from content.skills.sailing.sailing_defs import (
     # Struct lookups
@@ -375,17 +376,19 @@ def _shipyard_boat_selected(session, dock, data_slot, server):
     at OPNPC4 time — so an abandoned modal leaves nothing behind (the
     old `_shipyard_selection_pending` gate and its stale-attr hijack
     of gangplank selections are gone)."""
+    boat = get_sailing_state(session).boats.get(data_slot)
+    if (getattr(session, "worldentity_ride", None) is not None
+            or not owns_slot(session, data_slot)
+            or (boat is not None and not boat.location.docked_at(dock))):
+        mes(session, "You can't choose that boat at the moment.")
+        return
+
     logger.info(f"[{session.username}] SHIPYARD: boat {data_slot} "
                 f"selected")
 
     session._shipyard_dock = dock
     session._shipyard_boat_slot = data_slot
-    # Resolve boat type from the per-slot type varbit (same as gangplank)
-    from content.skills.sailing.sailing_gangplank import (
-        _resolve_boat_type_for_slot,
-    )
-    session._shipyard_boat_type = _resolve_boat_type_for_slot(
-        dock, data_slot, session)
+    session._shipyard_boat_type = boat_type_for_slot(session, data_slot, dock)
 
     # Fade to black — shared sailing UI helper (api layer)
     from api.sailing.sailing_ui_helpers import _fade_to_black
@@ -508,7 +511,7 @@ def _shipyard_teleport(session, server):
     # entity along with the stale entry.
     moored_idx = getattr(session, "sailing_moored_index", None)
     if moored_idx is not None:
-        from net.worldentity_info import get_live_boat
+        from api.sailing.boat_manager import get_live_boat
         from content.skills.sailing.sailing_gangplank import (
             _despawn_moored_boat,
         )
@@ -551,7 +554,7 @@ def _prepare_shipyard_entity(session, boat_type):
         alloc_boat_instance as _alloc_boat_instance,
     )
     from net.rebuild import world_entity_payload
-    from net.worldentity_info import make_zone_lookup
+    from api.sailing.boat_scene import make_zone_lookup
     from net.worldentity_codecs import add_local_boat
     from net.npc_codecs import encode_npc_info_we_add
 

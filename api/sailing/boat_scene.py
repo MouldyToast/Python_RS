@@ -1,9 +1,6 @@
 """
 api/sailing/boat_scene.py — boat instance + entity-world scene plumbing.
 
-§3c slice 3 of the api/sailing migration (slice 1: moored lifecycle in
-net.worldentity_info; slice 2: boat_lifecycle.py, IF 934 single owner).
-
 Single home for everything that builds or addresses a boat's world:
   - the global WE index allocator          (next_we_index)
   - instance allocation from a template    (alloc_boat_instance)
@@ -28,11 +25,15 @@ sailing_defs (BOAT_WE_INDEX), sailing_boat (BoatState). Pulling those across is 
 no import cycle because every content import in this module is lazy.
 """
 
+from collections import defaultdict
+from dataclasses import replace
+from functools import partial
 import logging
 
 from net.session_codecs import root_world, set_active_world
 from api.player_output.ui_api import _send_now
 from api.instances.instance_region import get_region_manager
+from api.sailing.boat_manager import BoatRecord, get_live_boat, register_live_boat
 
 logger = logging.getLogger("rsprox.sailing.scene")
 
@@ -129,6 +130,37 @@ def instance_coord(boat_type, region, template_x, template_z):
             region.base_z + (template_z - base_z))
 
 
+def make_zone_lookup(boat_type, region=None):
+    """Return a zone lookup function for the given BoatTypeDef.
+
+    For single-zone boats (raft, skiff): returns the template zone
+    at the requested level.
+
+    For multi-zone boats (sloop): maps instance zone offsets to
+    template zone offsets.  encode_rebuild_worldentity_v2 calls
+    lookup(inst_base_zx + dx, inst_base_zz + dz, level) — the
+    region parameter lets us compute the delta and map it to the
+    correct source zone.
+    """
+    src_zx, src_zz = boat_type.template_zone
+    sz_x, sz_z = boat_type.subscene_size
+    if sz_x == 1 and sz_z == 1:
+        # Fast path: single zone, no offset math needed
+        def _lookup_single(zx, zz, level):
+            return (src_zx, src_zz, level, 0)
+        return _lookup_single
+    # Multi-zone: compute offset from instance base
+    if region is None:
+        raise ValueError("region required for multi-zone boat types")
+    inst_base_zx = region.base_x >> 3
+    inst_base_zz = region.base_z >> 3
+    def _lookup_multi(zx, zz, level):
+        return (src_zx + (zx - inst_base_zx),
+                src_zz + (zz - inst_base_zz),
+                level, 0)
+    return _lookup_multi
+
+
 def dock_pose(dock, boat_type):
     """Root-world boat pose for a dock, offset per boat type.
     Capture: raft centre (3053.5, 3193.5), skiff (3054.5, 3193.5) at
@@ -144,67 +176,40 @@ def dock_pose(dock, boat_type):
 # LOC placement — deck locs via LOC_ADD_CHANGE_V3 / V3
 # ═══════════════════════════════════════════════════════════════════
 
-def build_deck_loc_packets(region, boat_type, sails_up=False,
-                           session=None, boat_slot=1):
-    """All deck locs as (ServerProt, payload, context) tuples for
-    the WORLD ENTITY context section of the embark tick
-    (build_tick_packets step 5d2).
+def _place_deck_locs(session, region, boat_type, boat_slot):
+    """Build the instance's loc list and stamp facility collision once at embark."""
+    from content.skills.sailing.sailing_defs import DeckLoc, hotspot_varbit
+    from content.skills.sailing.sailing_facility_defs import get_facility
+    from content.skills.sailing.sailing_shipyard import _facility_rotation
 
-    Zone headers are relative to the ENTITY world's build-area SW
-    corner, which the client sets to REBUILD_WORLDENTITY_V2's
-    baseX/baseZ = region.base — with NO -6 zone shift (rsprox
-    SessionTracker: world.rebuild(CoordGrid(0, baseX, baseZ)); the
-    capture's "template coords" for deck locs are that tool's
-    instance-coord DISPLAY translation, not the wire values). Payload
-    coords only use in-zone bits, so instance coords encode identically
-    to template coords.
-    """
+    locs = {}
+    for loc in boat_type.deck_locs:
+        x, z = instance_coord(boat_type, region, loc.x, loc.z)
+        locs[x, z, loc.level, loc.shape] = replace(loc, x=x, z=z)
+
+    for hotspot in boat_type.hotspots:
+        value = session.varps.get_varbit(hotspot_varbit(boat_slot, hotspot.index))
+        if value <= 0:
+            continue
+        facility = get_facility(boat_type.key, hotspot.index, value - 1)
+        if facility is None:
+            continue
+        x, z = instance_coord(boat_type, region, hotspot.x, hotspot.z)
+        rotation = _facility_rotation(hotspot, facility)
+        locs[x, z, hotspot.level, 10] = DeckLoc(facility.loc_id, x, z, hotspot.level, 10, rotation, 0b01111)
+        toggle_facility_collision(session, facility.loc_id, x, z, hotspot.level, rotation)
+    return tuple(locs.values())
+
+
+def build_deck_loc_packets(region, sail, locs, sail_op_flags):
+    """Encode a deck snapshot under the entity's own rebuild origin."""
     from net.zone_codecs import full_header, build_loc_add_change
-    sail = boat_type.sail
-    base_x, base_z = region.base_x, region.base_z
-    # Group deck locs by level — the zone header BEFORE a loc payload
-    # sets its level, so each level's locs must follow that level's
-    # FULL header (capture: skiff keel/trim land under the L0 header,
-    # everything else under L1; the raft has no L0 locs, so its wire
-    # shape is unchanged: FULL0, FULL1+locs, FULL2, FULL3).
-    # Group locs by (level, zone_x, zone_z) so each zone gets its own
-    # FULL header.  Single-zone boats (raft, skiff) produce one group
-    # per level — identical to the old behavior.  Multi-zone boats
-    # (sloop) produce multiple groups when deck locs span zone boundaries.
-    from collections import defaultdict
-    by_level_zone = defaultdict(list)
-    for dl in boat_type.deck_locs:
-        lx, lz = instance_coord(boat_type, region, dl.x, dl.z)
-        zone_key = (dl.level, (lx >> 3) << 3, (lz >> 3) << 3)
-        by_level_zone[zone_key].append((dl, lx, lz))
 
-    # Render built facilities on hotspot positions.
-    # Shipyard shows placeholders for unbuilt slots; the live boat
-    # shows nothing — facilities only.
-    if session is not None:
-        from content.skills.sailing.sailing_defs import (
-            DeckLoc, hotspot_varbit,
-        )
-        from content.skills.sailing.sailing_facility_defs import get_facility
-        from content.skills.sailing.sailing_shipyard import _facility_rotation
-        for hs in boat_type.hotspots:
-            vb_state = hotspot_varbit(boat_slot, hs.index)
-            facility_value = session.varps.get_varbit(vb_state)
-            if facility_value > 0:
-                fac = get_facility(boat_type.key, hs.index,
-                                   facility_value - 1)
-                if fac is not None:
-                    fac_rot = _facility_rotation(hs, fac)
-                    fac_dl = DeckLoc(fac.loc_id, hs.x, hs.z,
-                                     hs.level, 10, fac_rot, 0b01111)
-                    lx, lz = instance_coord(boat_type, region,
-                                            hs.x, hs.z)
-                    zone_key = (hs.level, (lx >> 3) << 3,
-                                (lz >> 3) << 3)
-                    by_level_zone[zone_key].append((fac_dl, lx, lz))
-                    toggle_facility_collision(
-                        session, fac.loc_id, lx, lz,
-                        hs.level, fac_rot, add=True)
+    base_x, base_z = region.base_x, region.base_z
+    by_level_zone = defaultdict(list)
+    for loc in locs:
+        zone = (loc.level, (loc.x >> 3) << 3, (loc.z >> 3) << 3)
+        by_level_zone[zone].append(loc)
 
     packets = []
     for level in (0, 1, 2, 3):
@@ -224,10 +229,11 @@ def build_deck_loc_packets(region, boat_type, sails_up=False,
                                                        zx_abs, zz_abs,
                                                        level),
                             f"WE_ZONE_FULL(L{level}@{zx_abs},{zz_abs})"))
-            for dl, lx, lz in by_level_zone[zone_key]:
+            for dl in by_level_zone[zone_key]:
+                lx, lz = dl.x, dl.z
                 flags = dl.op_flags
-                if sails_up and dl.loc_id == sail.linen_loc_id:
-                    flags = sail.opflags_up
+                if sail_op_flags is not None and dl.loc_id == sail.linen_loc_id:
+                    flags = sail_op_flags
                 prot, payload = build_loc_add_change(
                     dl.loc_id, lx, lz, dl.shape, dl.rotation,
                     op_flags=flags)
@@ -268,7 +274,6 @@ def send_we_zone_block(session, packets):
     # select_boats skipping the rider. A boat torn down this tick
     # never delivers (selection only reads events for boats that
     # stay tracked).
-    from net.worldentity_info import get_live_boat
     _rec = get_live_boat(we_ride[0])
     if _rec is not None:
         _rec.events_pending.append(packets)
@@ -288,6 +293,7 @@ def sail_block(session, region, ops):
     packets = [(*partial_header(region.base_x, region.base_z,
                                       hx, hz, 1),
                 "WE_ZONE_HDR(helm)")]
+    sail_op_flags = None
     for op in ops:
         if op[0] == "anim":
             _, (tx, tz), seq = op
@@ -303,11 +309,18 @@ def sail_block(session, region, ops):
         else:
             _, (tx, tz), loc_id, opflags = op
             lx, lz = instance_coord(boat_type, region, tx, tz)
+            if loc_id == boat_type.sail.linen_loc_id and (tx, tz) == boat_type.sail.linen_tile:
+                sail_op_flags = opflags
             prot, payload = build_loc_add_change(
                 loc_id, lx, lz, 10, 0, op_flags=opflags)
             packets.append((prot, payload,
                             f"WE_LOC_ADD({loc_id}@{lx},{lz})"))
     send_we_zone_block(session, packets)
+    if sail_op_flags is not None:
+        ride = getattr(session, "worldentity_ride", None)
+        record = get_live_boat(ride[0]) if ride is not None else None
+        if record is not None:
+            record.sail_op_flags = sail_op_flags
 
 
 def play_sail_anims(session, region, boat_type=None):
@@ -357,7 +370,6 @@ def prepare_worldentity_embark(session, region, boat_type, dock,
     saved live pose.
     """
     from net.rebuild import world_entity_payload
-    from net.worldentity_info import make_zone_lookup
     from net.worldentity_codecs import add_local_boat
     from net.npc_codecs import encode_npc_info_we_add
     we_index = session.worldentity_ride[0]
@@ -385,9 +397,9 @@ def prepare_worldentity_embark(session, region, boat_type, dock,
 
     # Deck locs ride the same tick's ENTITY context section
     boat_slot = getattr(session, "sailing_data_slot", 1)
-    we_zone_packets = build_deck_loc_packets(region, boat_type,
-                                             session=session,
-                                             boat_slot=boat_slot)
+    deck_locs = _place_deck_locs(session, region, boat_type, boat_slot)
+    deck_snapshot = partial(build_deck_loc_packets, region, boat_type.sail, deck_locs)
+    we_zone_packets = deck_snapshot(None)
 
     # Store on player_info_state — build_tick_packets reads it
     session.player_info_state._we_pending = (we_info, we_rebuild,
@@ -407,21 +419,16 @@ def prepare_worldentity_embark(session, region, boat_type, dock,
         level=dock.level, angle=pose_ang,
         max_speed=stats["basespeed"],
         acceleration=stats["acceleration"],
-        coll_fore=stats["coll_fore"],
-        coll_beam=stats["coll_beam"],
+        hull=boat_type.hull,
     )
 
     # SL6a: publish the live boat to the observer registry.
-    from net.worldentity_info import BoatRecord, register_live_boat
     register_live_boat(BoatRecord(
         we_index, session.sailing_boat, session, region,
         boat_type.we_type_id, sz_x, sz_z,
         rebuild_payload=we_rebuild,
         npc_payload=we_npc,
-        deck_loc_builder=lambda sails_up, _r=region, _bt=boat_type,
-                                _s=session, _bs=boat_slot:
-            build_deck_loc_packets(_r, _bt, sails_up=sails_up,
-                                   session=_s, boat_slot=_bs),
+        encode_deck_locs=deck_snapshot,
     ))
 
     logger.info(f"[{session.username}] WorldEntity: prepared embark "

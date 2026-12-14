@@ -158,7 +158,8 @@ assert.throws(() => decodeServerPacket("update_inv_stoptransmit", new Uint8Array
     def test_entity_zone_groups_and_widths(self):
         from unittest.mock import patch
         from api.sailing import boat_scene
-        self.session.sailing_boat_type = SimpleNamespace(subscene_base=(3840, 6456), board_dest=(3843, 6460, 1))
+        from content.skills.sailing.sailing_defs import RAFT_TYPE
+        self.session.sailing_boat_type = RAFT_TYPE
         region = SimpleNamespace(base_x=5000, base_z=6000)
         tile = (3843, 6460)
         with patch.object(boat_scene, "send_we_zone_block") as send:

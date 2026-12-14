@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from api.player_output.ui_api import mes
 from api.script.script_dsl import on_player_logout
 from net.protocol import register_world_entity_option_handler
-from net.worldentity_info import can_see_boat, get_live_boat
+from api.sailing.boat_manager import can_see_boat, get_live_boat
 from content.skills.sailing import sailing_static_ships as static_ships
 
 
