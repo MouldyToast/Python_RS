@@ -1,6 +1,7 @@
 """Boarding rules from TSPS Sailing.ts (851c9dc), adapted to the live boat registry."""
 
-from api.sailing.boat_manager import get_live_boat
+from api.sailing.boat_manager import dispose_boat, get_live_boat
+from net.worldentity_info import adopt_tracked_boat
 
 # Cache 2796, DB table 166 player_capacity, including the captain.
 PLAYER_CAPACITY = {"raft": 2, "skiff": 5, "sloop": 10}
@@ -28,3 +29,62 @@ def guest_refusal(guest, owner, dock):
     if 1 + len(record.guests) >= PLAYER_CAPACITY[owner.sailing_boat_type.key]:
         return "full", None
     return None, record
+
+
+def attach_deck(session, record, *, steering=None, guest=False):
+    """Set the ride anchor and attach an owner, guest, or static-deck passenger."""
+    pose = record.state
+    session.worldentity_ride = (record.we_index, pose.fine_x >> 7, pose.fine_z >> 7, pose.level)
+    session.sailing_boat = steering
+    session.sailing_region = record.region if steering is not None or guest else None
+    if guest:
+        record.guests.add(session)
+        session.sailing_guest_boat = record
+
+
+def detach_deck(session):
+    """Drop ride state before leaving or transferring to another deck."""
+    guest_boat = getattr(session, "sailing_guest_boat", None)
+    if guest_boat is not None:
+        guest_boat.guests.discard(session)
+    session.sailing_guest_boat = None
+    session.sailing_boat = None
+    session.sailing_region = None
+    session.worldentity_ride = None
+    session.we_exit_cleanup = None
+
+
+def moor_boat(session, record):
+    """Leave an idle hull available for reboarding by its owner."""
+    record.rider_session = None
+    state = record.state
+    state.speed = 0
+    state.target_speed = 0
+    state.target_angle = state.angle
+    state.at_helm = False
+    state.helm_ticks = 0
+    state.reverse = False
+    record.events_ready = []
+    record.events_pending = []
+    session.sailing_moored_boat = record
+    session.sailing_moored_slot = getattr(session, "sailing_data_slot", 1)
+
+
+def reattach_moored_boat(session, dock):
+    """Reuse the existing client scene if it tracks the same allocation."""
+    record = getattr(session, "sailing_moored_boat", None)
+    if (record is None or get_live_boat(record.we_index) is not record
+            or not boat_at_dock(record, dock)
+            or not adopt_tracked_boat(session, record.we_index)):
+        return None
+    record.rider_session = session
+    attach_deck(session, record, steering=record.state)
+    session.sailing_moored_boat = session.sailing_moored_slot = None
+    return record
+
+
+def despawn_moored_boat(session):
+    record = getattr(session, "sailing_moored_boat", None)
+    if record is not None:
+        dispose_boat(record)
+        session.sailing_moored_boat = session.sailing_moored_slot = None

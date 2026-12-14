@@ -90,6 +90,14 @@ def adopt_tracked_boat(session, index):
     return True
 
 
+def release_tracked_boat(session, record):
+    """Keep the built scene as an observed boat during a deck transfer."""
+    tracker = getattr(session, "we_tracker", None)
+    if tracker is not None and tracker.own_index == record.we_index:
+        tracker.allocations[record.we_index] = record.allocation
+        tracker.own_index = None
+
+
 def select_boats(session):
     """SL6a per-observer, per-tick boat selection. Called by
     PlayerPostTickProcess.update_protocol_info for every active
@@ -336,8 +344,8 @@ def reset_tracker(session):
     """Clear the tracker. NOT for root rebuilds while riding: the
     loading capture (masterplan v3 finding 6) proves client-side
     world-entity tracking SURVIVES REBUILD_NORMAL — resetting here
-    would desync the diff baseline mid-ride. Legitimate uses: login/
-    reconnect teardown paths only."""
+    would desync the diff baseline mid-ride. Used for login, reconnect
+    and the shipyard preview's one-shot replacement scene."""
     tracker = getattr(session, "we_tracker", None)
     if tracker is not None:
         tracker.reset()

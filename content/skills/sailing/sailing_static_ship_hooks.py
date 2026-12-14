@@ -6,10 +6,19 @@ from api.player_output.ui_api import mes
 from api.script.script_dsl import on_player_logout
 from net.protocol import register_world_entity_option_handler
 from api.sailing.boat_manager import can_see_boat, get_live_boat
-from content.skills.sailing import sailing_static_ships as static_ships
+from api.sailing import static_ships
 
 
 BOARD_RANGE = 8
+BOARD_REFUSALS = {
+    "unavailable": "That ship is no longer there.",
+    "already-aboard": "You're already on a ship.",
+}
+
+
+def _release_helm(session):
+    from content.skills.sailing.sailing_helm import _stop_navigating
+    _stop_navigating(session, {}, transferring=True)
 
 
 def interact(session, index, option, bus):
@@ -31,9 +40,9 @@ def interact(session, index, option, bus):
         bus.publish_unbound("sailing:static-ship-boarding", event=boarding)
         if boarding.cancel:
             return
-        refusal = static_ships.board(session, ship)
+        refusal = static_ships.board(session, ship, release_helm=_release_helm)
         if refusal:
-            mes(session, refusal)
+            mes(session, BOARD_REFUSALS[refusal])
         else:
             bus.publish_unbound("sailing:static-ship-boarded", player=session, ship=ship)
 

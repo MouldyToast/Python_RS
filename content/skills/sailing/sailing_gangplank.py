@@ -48,9 +48,11 @@ from api.player_output.output import _send
 from net import player_codecs as player_packets
 from engine.game.player_queue import queue_action, delay
 from engine.game.movement import telejump
-from api.instances.instance_region import get_region_manager
-from api.sailing.boat_manager import get_live_boat, unregister_live_boat
-from api.sailing.boarding import boat_at_dock, guest_refusal
+from api.sailing.boat_manager import dispose_boat, get_live_boat
+from api.sailing.boarding import (
+    attach_deck, boat_at_dock, despawn_moored_boat, detach_deck, guest_refusal,
+    moor_boat, reattach_moored_boat,
+)
 from api.sailing.sailing_state import (
     BoatLocation, SailingState, boat_type_for_slot, get_sailing_state, owns_slot,
     previous_boat_slot,
@@ -326,15 +328,11 @@ def _sync_guest_count(record):
 
 
 def _enter_guest_deck(session, owner, record, dock, server):
-    boat = record.state
     boat_type = owner.sailing_boat_type
-    session.sailing_guest_boat = record
-    session.sailing_region = record.region
+    attach_deck(session, record, guest=True)
     session.sailing_dock = dock
     session.sailing_return_coords = dock.return_coords
-    session.worldentity_ride = (record.we_index, boat.fine_x >> 7, boat.fine_z >> 7, boat.level)
     session.we_exit_cleanup = _forced_disembark
-    record.guests.add(session)
     x, z, level = boat_type.board_dest
     x, z = _instance_coord(boat_type, record.region, x, z)
     telejump(session, x, z, level)
@@ -356,11 +354,7 @@ def _enter_guest_deck(session, owner, record, dock, server):
 
 def _leave_guest(session):
     record = session.sailing_guest_boat
-    record.guests.discard(session)
-    session.sailing_guest_boat = None
-    session.sailing_region = None
-    session.worldentity_ride = None
-    session.we_exit_cleanup = None
+    detach_deck(session)
     _clear_boat_state(session)
     _restore_shore_ui(session)
     _sync_guest_count(record)
@@ -454,49 +448,6 @@ def _board_previous(session, info, server):
     _resolve_and_start_board(session, dock, slot, server)
 
 
-def _despawn_moored_boat(session, rec):
-    """Kill a moored boat (boat switch / owner logout). Observers —
-    the ex-rider's client included — op-0 it on their next scan tick
-    (raft capture: the moored skiff's del lands during the boarding
-    fade, one tick before the new boat's add)."""
-    unregister_live_boat(rec.we_index)
-    mgr = get_region_manager()
-    if mgr is not None and rec.region is not None:
-        mgr.free(rec.region)
-        logger.info(f"[{session.username}] Moored boat despawned: "
-                    f"index={rec.we_index}, instance freed at "
-                    f"base=({rec.region.base_x},{rec.region.base_z})")
-    session.sailing_moored_index = None
-    session.sailing_moored_slot = None
-
-
-def _try_reattach_moored_boat(session, moored_idx, boat_type, dock):
-    """Re-board the player's own moored boat. The skiff capture's
-    board tick carries NO worldentity packets — the client already
-    tracks the moored boat with a built scene, so re-boarding is:
-    promote the tracked entry to own_index, re-attach the record's
-    region/state/ride, teleport in. Returns False when the boat is
-    no longer client-tracked or the record died — callers despawn
-    and fall through to a fresh spawn (the boat-switch shape)."""
-    from net.worldentity_info import adopt_tracked_boat
-    rec = get_live_boat(moored_idx)
-    if rec is None or not boat_at_dock(rec, dock):
-        return False
-    if not adopt_tracked_boat(session, moored_idx):
-        return False
-    st = rec.state
-    rec.rider_session = session
-    session.sailing_region = rec.region
-    session.sailing_boat = st
-    session.worldentity_ride = (rec.we_index, st.fine_x >> 7,
-                                st.fine_z >> 7, st.level)
-    session.sailing_moored_index = None
-    session.sailing_moored_slot = None
-    logger.info(f"[{session.username}] Re-boarded moored boat "
-                f"index={rec.we_index} (no WE respawn)")
-    return True
-
-
 def _resolve_and_start_board(session, dock, data_slot, server):
     """Resolve the boat type for a data slot and begin the fade+board
     sequence. Used by both the single-boat fast path and the selection
@@ -532,13 +483,8 @@ def _resolve_and_start_board(session, dock, data_slot, server):
         s.sailing_dock = dock
         s.sailing_boat_type = boat_type_for_slot(s, data_slot, dock)
         s.sailing_data_slot = data_slot
-        moored_idx = getattr(s, "sailing_moored_index", None)
-        if moored_idx is not None and getattr(s, "sailing_moored_slot", None) != data_slot:
-            record = get_live_boat(moored_idx)
-            if record is not None:
-                _despawn_moored_boat(s, record)
-            else:
-                s.sailing_moored_index = s.sailing_moored_slot = None
+        if getattr(s, "sailing_moored_slot", None) != data_slot:
+            despawn_moored_boat(s)
         _board_tick1(s, server)
 
     _fade_to_black(session)
@@ -564,21 +510,11 @@ def _board_tick1(session, server):
     #    else → allocate + spawn fresh. A moored record that cannot
     #    be reattached (client no longer tracks it) is despawned and
     #    the fresh spawn takes over (boat-switch wire shape).
-    reused = False
-    moored_idx = getattr(session, "sailing_moored_index", None)
-    if moored_idx is not None:
-        reused = _try_reattach_moored_boat(session, moored_idx,
-                                           boat_type, dock)
-        if not reused:
-            _rec = get_live_boat(moored_idx)
-            if _rec is not None:
-                _despawn_moored_boat(session, _rec)
-            else:
-                session.sailing_moored_index = None
-                session.sailing_moored_slot = None
-    if reused:
-        region = session.sailing_region
+    reused = reattach_moored_boat(session, dock)
+    if reused is not None:
+        region = reused.region
     else:
+        despawn_moored_boat(session)
         try:
             region = _alloc_boat_instance(boat_type)
         except RuntimeError as error:
@@ -600,7 +536,7 @@ def _board_tick1(session, server):
     mes(session, "You board your boat.")
     _set_aboard_varbits(session, getattr(server, "world_id", 387), boat_type, dock,
                         pose=pose, data_slot=data_slot)
-    if not reused:
+    if reused is None:
         _prepare_worldentity_embark(session, region, boat_type, dock, pose=pose)
     _flush_varps(session)
     _remember_dock(session, dock)
@@ -855,38 +791,11 @@ def _clear_boat_state(session):
         _rec = get_live_boat(_we_ride[0])
         if _rec is not None:
             _return_guests(_rec, session.sailing_dock)
-            _rec.rider_session = None
-            _st = _rec.state
-            _st.speed = 0
-            _st.target_speed = 0
-            _st.target_angle = _st.angle
-            _st.at_helm = False
-            _st.helm_ticks = 0
-            _st.reverse = False
-            # Moored boats never integrate — stale choreography must
-            # not replay to observers every scan tick.
-            _rec.events_ready = []
-            _rec.events_pending = []
-            session.sailing_moored_index = _we_ride[0]
-            session.sailing_moored_slot = getattr(
-                session, "sailing_data_slot", 1)
+            moor_boat(session, _rec)
 
-    # SL1: kill the live boat FIRST — this tick's WE INFO builder
-    # sees (tracker non-empty, boat None) and emits the count=0
-    # removal packet (rsprot count-trim drops all tracked entities).
-    session.sailing_boat = None
-
-    # Ride/guard flags off BEFORE any telejump the caller does next —
-    # the build area processor resumes normal transitions and the
-    # movement guard cannot re-enter.
-    session.worldentity_ride = None
-    session.we_exit_cleanup = None
-
-    # The instance region is NOT freed here — it belongs to the
-    # moored boat's record now (server-side collision for the moored
-    # deck stays valid; freed at boat switch or owner logout by
-    # _despawn_moored_boat).
-    session.sailing_region = None
+    # The tracker sees the missing sailing_boat and emits the captured
+    # count-trim. The registered moored deck keeps its allocated region.
+    detach_deck(session)
 
 
 def _restore_shore_ui(session):
@@ -983,7 +892,7 @@ class SailingPersistence(PersistenceSegment):
     key = "sailing"
 
     def save(self, session):
-        from content.skills.sailing.sailing_static_ships import leave
+        from api.sailing.static_ships import leave
         leave(session, saving=True)
         if getattr(session, "sailing_guest_boat", None) is not None:
             destination = session.sailing_return_coords
@@ -1221,29 +1130,13 @@ def _logout_free_region(session):
     if getattr(session, "sailing_guest_boat", None) is not None:
         _leave_guest(session)
         return
-    # Moored-boat cleanup (v1: a moored WE is session-scoped and dies
-    # with its owner — cross-session mooring is api/ migration work).
-    moored_idx = getattr(session, "sailing_moored_index", None)
-    if moored_idx is not None:
-        _rec = get_live_boat(moored_idx)
-        if _rec is not None:
-            _despawn_moored_boat(session, _rec)
-    region = getattr(session, "sailing_region", None)
-    if region is None:
-        return
-    # SL6a: the boat dies with the rider's session — observers get
-    # the op-0 del from their next selection pass.
-    _we_ride = getattr(session, "worldentity_ride", None)
-    if _we_ride is not None:
-        if record := get_live_boat(_we_ride[0]):
+    despawn_moored_boat(session)
+    ride = getattr(session, "worldentity_ride", None)
+    if ride is not None and (record := get_live_boat(ride[0])) is not None:
+        if record.rider_session is session:
             _return_guests(record)
-        unregister_live_boat(_we_ride[0])
-    mgr = get_region_manager()
-    if mgr is not None:
-        mgr.free(region)
-        logger.info(f"[{session.username}] Instance freed at logout: "
-                    f"base=({region.base_x},{region.base_z})")
-    session.sailing_region = None
+            dispose_boat(record)
+            detach_deck(session)
 
 
 # ═══════════════════════════════════════════════════════════════════

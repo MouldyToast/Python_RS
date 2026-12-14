@@ -509,21 +509,10 @@ def _shipyard_teleport(session, server):
     # stale index stays in tracker.order; next tick's select_boats
     # queues a pending_removal whose count-trim kills the shipyard
     # entity along with the stale entry.
-    moored_idx = getattr(session, "sailing_moored_index", None)
-    if moored_idx is not None:
-        from api.sailing.boat_manager import get_live_boat
-        from content.skills.sailing.sailing_gangplank import (
-            _despawn_moored_boat,
-        )
-        _rec = get_live_boat(moored_idx)
-        if _rec is not None:
-            _despawn_moored_boat(session, _rec)
-        else:
-            session.sailing_moored_index = None
-            session.sailing_moored_slot = None
-    tracker = getattr(session, "we_tracker", None)
-    if tracker is not None:
-        tracker.reset()
+    from api.sailing.boarding import despawn_moored_boat
+    despawn_moored_boat(session)
+    from net.worldentity_info import reset_tracker
+    reset_tracker(session)
 
     # ── D2. World entity (non-fatal — fade still clears if this fails)
     try:

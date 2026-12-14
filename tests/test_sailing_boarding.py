@@ -1,5 +1,6 @@
 import json
 import unittest
+from contextlib import ExitStack
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -14,6 +15,7 @@ from content.social.social import get_social, is_visible_to
 from net.client_encoders import resume_namedialog
 from net.interface_codecs import decode_string_dialog
 from net.protocol_defs_r243 import ClientProt
+from net.worldentity_info import WorldEntityTracker
 from api.sailing.boat_manager import BoatRecord
 
 
@@ -76,8 +78,7 @@ class SailingBoardingTests(unittest.TestCase):
         }.get)
         gangplank._remember_dock(session, self.dock)
         persistence = gangplank.SailingPersistence()
-        with patch("content.skills.sailing.sailing_static_ships.leave"):
-            saved = json.loads(json.dumps(persistence.save(session)))
+        saved = json.loads(json.dumps(persistence.save(session)))
         restored = SimpleNamespace(varps=session.varps, cur_x=session.cur_x,
                                    cur_z=session.cur_z, cur_level=session.cur_level)
         persistence.load(restored, saved)
@@ -112,8 +113,7 @@ class SailingBoardingTests(unittest.TestCase):
         self.assertEqual(state.boats[2].location, BoatLocation("at_sea", self.dock.name, (1200, 2200, 123)))
 
         # Logging out again before deferred embark preserves both boats.
-        with patch("content.skills.sailing.sailing_static_ships.leave"):
-            saved = json.loads(json.dumps(persistence.save(session)))
+        saved = json.loads(json.dumps(persistence.save(session)))
         restored = SimpleNamespace()
         persistence.load(restored, saved)
         self.assertEqual(get_sailing_state(restored), state)
@@ -138,3 +138,51 @@ class SailingBoardingTests(unittest.TestCase):
             shipyard._shipyard_boat_selected(session, self.dock, 2, Mock())
         self.assertIs(session._shipyard_boat_type, SKIFF_TYPE)
         queue.assert_called_once()
+
+
+    def test_board_tick_reuses_live_moored_deck_or_stages_fresh_embark(self):
+        owner = self.owner
+        owner.varps = Mock()
+        owner.sailing_data_slot = 1
+        owner.sailing_moored_slot = 1
+        owner.sailing_moored_boat = self.record
+        self.record.rider_session = None
+        self.record.region = SimpleNamespace(base_x=6200, base_z=40)
+        owner.we_tracker = tracker = WorldEntityTracker()
+        tracker.last[1024] = (self.record.state.fine_x, self.record.state.fine_z, 0, 123)
+        tracker.allocations[1024] = self.record.allocation
+        live = {1024: self.record}
+        self.enterContext(patch("api.sailing.boat_manager._live_boats", live))
+
+        with ExitStack() as stack:
+            for name in ("mes", "_set_aboard_varbits", "_flush_varps", "_remember_dock",
+                         "telejump", "_synth_sound", "open_sidepanel", "run_client_script",
+                         "_play_music", "queue_action"):
+                stack.enter_context(patch.object(gangplank, name))
+            stack.enter_context(patch.object(gangplank, "_instance_coord", return_value=(6201, 41)))
+            alloc = stack.enter_context(patch.object(gangplank, "_alloc_boat_instance"))
+            alloc.return_value = SimpleNamespace(base_x=6300, base_z=40)
+            embark = stack.enter_context(patch.object(gangplank, "_prepare_worldentity_embark"))
+            stack.enter_context(patch.object(gangplank, "_next_we_index", return_value=1026))
+            server = SimpleNamespace(world_id=387)
+
+            gangplank._board_tick1(owner, server)
+            self.assertIs(owner.sailing_region, self.record.region)
+            self.assertEqual(tracker.own_index, 1024)
+            alloc.assert_not_called()
+            embark.assert_not_called()
+
+            # The remembered allocation is gone even though its numerical index is tracked.
+            replacement = BoatRecord(1024, self.record.state, None, self.record.region, 0,
+                                     1, 1, b"", None, lambda _: ())
+            live[1024] = replacement
+            tracker.own_index = None
+            tracker.allocations[1024] = replacement.allocation
+            owner.sailing_moored_boat = self.record
+            owner.sailing_moored_slot = 1
+            gangplank._board_tick1(owner, server)
+            self.assertIs(live[1024], replacement)
+            self.assertIsNone(tracker.own_index)
+            self.assertEqual(owner.worldentity_ride[0], 1026)
+            alloc.assert_called_once_with(RAFT_TYPE)
+            embark.assert_called_once_with(owner, alloc.return_value, RAFT_TYPE, self.dock, pose=None)
