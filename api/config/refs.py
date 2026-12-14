@@ -1061,6 +1061,7 @@ class varps:
     prayer0 = 83
     prayer1 = 84
     sailing_boat_cargohold_inv = 5204
+    sailing_boat_cargohold_side_whitelist = 5205
     sailing_boat_customisation_boat = 5190
     sailing_boat_selection_current_dock = 5005
     sailing_sidepanel_boat_armour = 5148
@@ -1278,6 +1279,7 @@ class varbits:
     hnt_hint_step = 10308
     ironman = 1777
     kr_knightwaves_state = 3909
+    lost_schematic_eternal_brazier = 19546
     magic_imbue_active = 5438
     minimap_state = 6719
     mm_potion_storage_unlocked = 11295
@@ -1315,6 +1317,7 @@ class varbits:
     sailing_boat_1_name_3 = 19265
     sailing_boat_1_owned = 19258
     sailing_boat_1_port = 19260
+    sailing_boat_1_sail_pattern = 13313
     sailing_boat_1_stored_hp = 19458
     sailing_boat_cargohold_warning_dismissed = 19123
     sailing_boat_customisation_boat_slot = 19525
@@ -1347,13 +1350,19 @@ class varbits:
     sailing_sidepanel_boat_hp = 19181
     sailing_sidepanel_boat_hp_max = 19177
     sailing_sidepanel_boat_move_mode = 19175
+    sailing_sidepanel_boat_rapidresistance = 19249
+    sailing_sidepanel_boat_icyseas_resistant = 19255
     sailing_sidepanel_boat_speedboost_duration = 19256
     sailing_sidepanel_boat_speedcap = 19251
     sailing_sidepanel_boat_stats_needs_update = 19237
     sailing_sidepanel_facility_helm = 19155
     sailing_sidepanel_facility_hotspot0 = 19156
     sailing_sidepanel_facility_hotspot6 = 19162
+    sailing_sidepanel_facility_keel = 19167
     sailing_sidepanel_facility_hull = 19168
+    sailing_sidepanel_facility_flag = 19169
+    sailing_sidepanel_facility_brazier = 19170
+    sailing_sidepanel_facility_trim = 19172
     sailing_sidepanel_facility_sail = 19154
     sailing_sidepanel_helm_status = 19176
     sailing_sidepanel_player_at_helm = 19205

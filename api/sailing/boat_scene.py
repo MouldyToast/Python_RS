@@ -21,8 +21,7 @@ importing them from helm.
 
 Layering debt (same class as boat_lifecycle's sailing_defs imports):
 some pieces still live contentside and are lazy-imported here —
-sailing_defs (BOAT_WE_INDEX), sailing_boat (BoatState). Pulling those across is future-slice work; there is
-no import cycle because every content import in this module is lazy.
+sailing_defs (BOAT_WE_INDEX). Content imports in this module are lazy.
 """
 
 from collections import defaultdict
@@ -33,6 +32,7 @@ import logging
 from net.session_codecs import root_world, set_active_world
 from api.player_output.ui_api import _send_now
 from api.instances.instance_region import get_region_manager
+from api.sailing.boat import BoatState
 from api.sailing.boat_manager import BoatRecord, get_live_boat, register_live_boat
 
 logger = logging.getLogger("rsprox.sailing.scene")
@@ -162,11 +162,12 @@ def make_zone_lookup(boat_type, region=None):
 
 
 def dock_pose(dock, boat_type):
-    """Root-world boat pose for a dock, offset per boat type.
-    Capture: raft centre (3053.5, 3193.5), skiff (3054.5, 3193.5) at
-    Port Sarim — the skiff moors one tile further out along the dock
-    axis. Raw fine offset for now; rotate by dock.angle when a
-    non-east dock lands."""
+    """Return the raft or larger hull's initial pose at this dock."""
+    if dock.large_boat is not None:
+        x, z = dock.boat if boat_type.key == "raft" else dock.large_boat
+        return x * 128 + 64, z * 128 + 64, dock.angle
+
+    # Port Sarim and The Pandemonium use the captured base pose and hull offsets.
     dx = boat_type.stats.get("dock_fine_dx", 0)
     dz = boat_type.stats.get("dock_fine_dz", 0)
     return (dock.boat_fine_x + dx, dock.boat_fine_z + dz, dock.angle)
@@ -176,10 +177,9 @@ def dock_pose(dock, boat_type):
 # LOC placement — deck locs via LOC_ADD_CHANGE_V3 / V3
 # ═══════════════════════════════════════════════════════════════════
 
-def _place_deck_locs(session, region, boat_type, boat_slot):
+def _place_deck_locs(session, region, boat_type, boat_slot, facility_definitions):
     """Build the instance's loc list and stamp facility collision once at embark."""
     from content.skills.sailing.sailing_defs import DeckLoc, hotspot_varbit
-    from content.skills.sailing.sailing_facility_defs import get_facility
     from content.skills.sailing.sailing_shipyard import _facility_rotation
 
     locs = {}
@@ -191,7 +191,7 @@ def _place_deck_locs(session, region, boat_type, boat_slot):
         value = session.varps.get_varbit(hotspot_varbit(boat_slot, hotspot.index))
         if value <= 0:
             continue
-        facility = get_facility(boat_type.key, hotspot.index, value - 1)
+        facility = facility_definitions.get_facility(boat_type.key, hotspot.index, value - 1)
         if facility is None:
             continue
         x, z = instance_coord(boat_type, region, hotspot.x, hotspot.z)
@@ -349,8 +349,7 @@ def play_sail_anims(session, region, boat_type=None):
 # WORLDENTITY — prepared at embark, sent by build_tick_packets
 # ═══════════════════════════════════════════════════════════════════
 
-def prepare_worldentity_embark(session, region, boat_type, dock,
-                               pose=None):
+def prepare_worldentity_embark(session, region, boat_type, dock, facility_definitions, *, acceleration, base_speed, pose=None):
     """Prepare WorldEntityInfo + Rebuild payloads for the tick builder.
 
     Does NOT send packets directly — stores them on session so
@@ -397,7 +396,7 @@ def prepare_worldentity_embark(session, region, boat_type, dock,
 
     # Deck locs ride the same tick's ENTITY context section
     boat_slot = getattr(session, "sailing_data_slot", 1)
-    deck_locs = _place_deck_locs(session, region, boat_type, boat_slot)
+    deck_locs = _place_deck_locs(session, region, boat_type, boat_slot, facility_definitions)
     deck_snapshot = partial(build_deck_loc_packets, region, boat_type.sail, deck_locs)
     we_zone_packets = deck_snapshot(None)
 
@@ -409,16 +408,14 @@ def prepare_worldentity_embark(session, region, boat_type, dock,
     # SL1 movement: seed the per-observer tracker and create the
     # live kinematic boat the game cycle integrates.
     from net.worldentity_info import seed_tracker
-    from content.skills.sailing.sailing_boat import BoatState
-    stats = boat_type.stats
     seed_tracker(session, we_index, pose_fx, pose_fz,
                  dock.level, pose_ang)
     session.sailing_boat = BoatState(
         we_index=we_index,
         fine_x=pose_fx, fine_z=pose_fz,
         level=dock.level, angle=pose_ang,
-        max_speed=stats["basespeed"],
-        acceleration=stats["acceleration"],
+        max_speed=base_speed,
+        acceleration=acceleration,
         hull=boat_type.hull,
     )
 

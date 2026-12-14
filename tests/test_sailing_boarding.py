@@ -1,19 +1,25 @@
 import json
 import unittest
+from contextlib import ExitStack
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+from api.sailing.boat_definitions import SailingBoatDefinition
+from api.sailing.boat_part_definitions import SailingBoatParts, SailingPartDefinition
 from api.sailing.boarding import guest_refusal
+from api.sailing.hull_keel_definitions import FittedHullKeel, SailingHullDefinition, SailingHullKeelDefinitions
+from api.sailing.mast_definitions import SailingMastDefinition, fit_sail_model
 from api.sailing.sailing_state import BoatLocation, get_sailing_state
 from content.skills.sailing import sailing_gangplank as gangplank, sailing_shipyard as shipyard
 from content.skills.sailing.sailing_defs import (
-    DOCK_BY_NAME, RAFT_TYPE, SKIFF_TYPE, VB_LAST_PERSONAL_BOAT, VB_SIDEPANEL_HOTSPOT0,
-    _SLOT_FACILITIES_UNALT, _SLOT_OWNED, boat_slot_varbit, hotspot_varbit,
+    DOCK_BY_NAME, RAFT_TYPE, SKIFF_TYPE, SLOOP_TYPE, VB_LAST_PERSONAL_BOAT, VB_SIDEPANEL_HOTSPOT0,
+    _SLOT_FACILITIES_UNALT, _SLOT_OWNED, _SLOT_SAIL, boat_slot_varbit, hotspot_varbit,
 )
 from content.social.social import get_social, is_visible_to
 from net.client_encoders import resume_namedialog
 from net.interface_codecs import decode_string_dialog
 from net.protocol_defs_r243 import ClientProt
+from net.worldentity_info import WorldEntityTracker
 from api.sailing.boat_manager import BoatRecord
 
 
@@ -25,20 +31,52 @@ class SailingBoardingTests(unittest.TestCase):
                                fine_z=self.dock.ret[1] << 7, level=0, angle=123)
         self.owner = SimpleNamespace(username="Owner", sailing_boat=boat,
                                      sailing_dock=self.dock, sailing_boat_type=RAFT_TYPE)
+        self.boats = {
+            0: SailingBoatDefinition(8110, 0, "Raft", 1, 2, 250),
+            1: SailingBoatDefinition(8111, 1, "Skiff", 15, 5, 3750),
+            2: SailingBoatDefinition(8112, 2, "Sloop", 50, 10, 50000),
+        }
         self.record = BoatRecord(1024, boat, self.owner, None, 1, 1, 1, b"", None, lambda _: ())
         self.enterContext(patch("api.sailing.boat_manager._live_boats", {1024: self.record}))
 
     def test_guest_access_checks_capacity_dock_and_owner(self):
-        self.assertEqual(guest_refusal(self.guest, self.owner, self.dock), (None, self.record))
+        self.assertEqual(guest_refusal(self.guest, self.owner, self.dock, self.boats), (None, self.record))
         self.record.guests.add(object())
-        self.assertEqual(guest_refusal(self.guest, self.owner, self.dock)[0], "full")
+        self.assertEqual(guest_refusal(self.guest, self.owner, self.dock, self.boats)[0], "full")
         self.record.guests.clear()
         self.owner.sailing_boat.fine_x += 16 << 7
-        self.assertEqual(guest_refusal(self.guest, self.owner, self.dock)[0], "not-here")
+        self.assertEqual(guest_refusal(self.guest, self.owner, self.dock, self.boats)[0], "not-here")
         self.record.rider_session = None
-        self.assertEqual(guest_refusal(self.guest, self.owner, self.dock)[0], "not-aboard")
+        self.assertEqual(guest_refusal(self.guest, self.owner, self.dock, self.boats)[0], "not-aboard")
         self.guest.worldentity_ride = (1024, 0, 0, 0)
-        self.assertEqual(guest_refusal(self.guest, self.owner, self.dock)[0], "aboard")
+        self.assertEqual(guest_refusal(self.guest, self.owner, self.dock, self.boats)[0], "aboard")
+
+    def test_board_friend_rechecks_each_boat_capacity_after_fade(self):
+        self.guest.cur_x, self.guest.cur_z = self.dock.ret
+        self.guest.cur_level = self.dock.level
+        self.owner.logged_in = True
+        self.owner.fully_ready = True
+        server = SimpleNamespace(_players={1: self.owner}, sailing_boat_definitions=self.boats)
+        for model, capacity in ((RAFT_TYPE, 2), (SKIFF_TYPE, 5), (SLOOP_TYPE, 10)):
+            with (
+                self.subTest(boat=model.key),
+                patch.object(gangplank, "_fade_to_black"),
+                patch.object(gangplank, "_fade_from_black"),
+                patch.object(gangplank, "delay"),
+                patch.object(gangplank, "queue_action") as queue,
+                patch.object(gangplank, "_enter_guest_deck") as enter,
+                patch("api.player_output.dialogs.mesbox") as message,
+            ):
+                self.owner.sailing_boat_type = model
+                self.record.guests = {object() for _ in range(capacity - 2)}
+                gangplank._board_boat_of(self.guest, self.dock, server, "Owner")
+                _, _, board = queue.call_args.args
+                board(self.guest)
+                enter.assert_called_once_with(self.guest, self.owner, self.record, self.dock, server)
+                self.record.guests.add(object())
+                board(self.guest)
+                message.assert_called_once_with(self.guest, gangplank._GUEST_REFUSALS["full"], None)
+                enter.assert_called_once()
 
     def test_name_prompt_enforces_private_chat_and_round_trips_native_string(self):
         social = get_social(self.owner)
@@ -59,7 +97,9 @@ class SailingBoardingTests(unittest.TestCase):
         session = SimpleNamespace(varps=SimpleNamespace(get_varbit=lambda key: values.get(key, 0)))
         with (patch.object(gangplank, "_set_varbit", side_effect=lambda _, key, value: values.update({key: value})),
               patch.object(gangplank, "_set_varp")):
-            gangplank._set_aboard_varbits(session, 387, RAFT_TYPE, self.dock, data_slot=slot)
+            gangplank._set_aboard_varbits(
+                session, 387, RAFT_TYPE, self.dock, data_slot=slot, hull_keel=FittedHullKeel(0, 0, 20, 0, 192, 320),
+            )
 
         self.assertEqual(values[hotspot_varbit(slot, 0)], 16)
         self.assertEqual(values[VB_SIDEPANEL_HOTSPOT0], 16)
@@ -76,8 +116,7 @@ class SailingBoardingTests(unittest.TestCase):
         }.get)
         gangplank._remember_dock(session, self.dock)
         persistence = gangplank.SailingPersistence()
-        with patch("content.skills.sailing.sailing_static_ships.leave"):
-            saved = json.loads(json.dumps(persistence.save(session)))
+        saved = json.loads(json.dumps(persistence.save(session)))
         restored = SimpleNamespace(varps=session.varps, cur_x=session.cur_x,
                                    cur_z=session.cur_z, cur_level=session.cur_level)
         persistence.load(restored, saved)
@@ -112,8 +151,7 @@ class SailingBoardingTests(unittest.TestCase):
         self.assertEqual(state.boats[2].location, BoatLocation("at_sea", self.dock.name, (1200, 2200, 123)))
 
         # Logging out again before deferred embark preserves both boats.
-        with patch("content.skills.sailing.sailing_static_ships.leave"):
-            saved = json.loads(json.dumps(persistence.save(session)))
+        saved = json.loads(json.dumps(persistence.save(session)))
         restored = SimpleNamespace()
         persistence.load(restored, saved)
         self.assertEqual(get_sailing_state(restored), state)
@@ -138,3 +176,81 @@ class SailingBoardingTests(unittest.TestCase):
             shipyard._shipyard_boat_selected(session, self.dock, 2, Mock())
         self.assertIs(session._shipyard_boat_type, SKIFF_TYPE)
         queue.assert_called_once()
+
+
+    def test_board_tick_reuses_live_moored_deck_or_stages_fresh_embark(self):
+        owner = self.owner
+        owner.varps = Mock()
+        owner.sailing_data_slot = 1
+        owner.sailing_moored_slot = 1
+        owner.sailing_moored_boat = self.record
+        self.record.rider_session = None
+        self.record.region = SimpleNamespace(base_x=6200, base_z=40)
+        owner.we_tracker = tracker = WorldEntityTracker()
+        tracker.last[1024] = (self.record.state.fine_x, self.record.state.fine_z, 0, 123)
+        tracker.allocations[1024] = self.record.allocation
+        live = {1024: self.record}
+        self.enterContext(patch("api.sailing.boat_manager._live_boats", live))
+
+        with ExitStack() as stack:
+            for name in ("mes", "_set_aboard_varbits", "_flush_varps", "_remember_dock",
+                         "telejump", "_synth_sound", "open_sidepanel", "run_client_script",
+                         "_play_music", "queue_action"):
+                stack.enter_context(patch.object(gangplank, name))
+            stack.enter_context(patch.object(gangplank, "_instance_coord", return_value=(6201, 41)))
+            alloc = stack.enter_context(patch.object(gangplank, "_alloc_boat_instance"))
+            alloc.return_value = SimpleNamespace(base_x=6300, base_z=40)
+            embark = stack.enter_context(patch.object(gangplank, "_prepare_worldentity_embark"))
+            stack.enter_context(patch.object(gangplank, "_next_we_index", return_value=1026))
+            wooden = SailingMastDefinition(8299, "Wooden mast", 1, 1, 0, 64, 20, 10.5, (), 59530, 29506, 20)
+            camphor = SailingMastDefinition(8303, "Camphor mast", 68, 60, 2, 128, 30, 64, (), 59534, 29507, 85)
+            owner.varps.get_varbit.return_value = 0
+            hulls = {0: (SailingHullDefinition(8264, 20, 256, 320),)}
+            helm = SailingPartDefinition(8320, 1, 1, (), 76, loc_id=59554)
+            hull = SailingPartDefinition(8264, 1, 1, (), 19)
+            parts = SailingBoatParts({"hull": (hull,), "keel": (), "steering": (helm,)}, ())
+            server = SimpleNamespace(world_id=387, sailing_facility_definitions=object(), sailing_boat_parts={0: parts},
+                                     sailing_mast_definitions={0: (wooden,) * 4 + (camphor,)},
+                                     sailing_hull_keel_definitions=SailingHullKeelDefinitions(hulls, {0: ()}))
+
+            owner.varps.get_varbit.side_effect = lambda key: 4 if key == boat_slot_varbit(1, _SLOT_SAIL) else 0
+            gangplank._board_tick1(owner, server)
+            self.assertEqual(self.record.state.acceleration, 128)
+            self.assertEqual(self.record.state.max_speed, 256)
+            self.assertEqual(gangplank._set_aboard_varbits.call_args.kwargs["sail_tier"], 4)
+            self.assertIs(owner.sailing_region, self.record.region)
+            self.assertEqual(tracker.own_index, 1024)
+            alloc.assert_not_called()
+            embark.assert_not_called()
+
+            # The remembered allocation is gone even though its numerical index is tracked.
+            replacement = BoatRecord(1024, self.record.state, None, self.record.region, 0,
+                                     1, 1, b"", None, lambda _: ())
+            live[1024] = replacement
+            tracker.own_index = None
+            tracker.allocations[1024] = replacement.allocation
+            owner.sailing_moored_boat = self.record
+            owner.sailing_moored_slot = 1
+            gangplank._board_tick1(owner, server)
+            self.assertIs(live[1024], replacement)
+            self.assertIsNone(tracker.own_index)
+            self.assertEqual(owner.worldentity_ride[0], 1026)
+            fitted = fit_sail_model(RAFT_TYPE, camphor)
+            self.assertEqual(owner.sailing_boat_type.sail.linen_loc_id, 29507)
+            alloc.assert_called_once_with(fitted)
+            embark.assert_called_once_with(
+                owner, alloc.return_value, fitted, self.dock, server.sailing_facility_definitions,
+                acceleration=128, base_speed=256, pose=None,
+            )
+
+            rimmington = DOCK_BY_NAME["Rimmington"]
+            owner.sailing_dock = rimmington
+            saved = get_sailing_state(owner)
+            saved.record(1, "raft", BoatLocation("docked", rimmington.name, (2927 * 128, 3175 * 128, 0)))
+            gangplank._board_tick1(owner, server)
+            self.assertIsNone(embark.call_args.kwargs["pose"])
+
+            nearby_pose = (2902 * 128, 3225 * 128, 512)
+            saved.record(1, "raft", BoatLocation("docked", rimmington.name, nearby_pose))
+            gangplank._board_tick1(owner, server)
+            self.assertEqual(embark.call_args.kwargs["pose"], nearby_pose)

@@ -3,13 +3,13 @@
 from functools import partial
 from struct import pack
 from types import SimpleNamespace
-from unittest import TestCase
-from unittest.mock import Mock, patch
+from unittest import IsolatedAsyncioTestCase, TestCase
+from unittest.mock import AsyncMock, Mock, patch
 
 from api.sailing.boat_collision import BoatHull, hull_tiles
-from api.sailing.boat_manager import is_sailable
+from api.sailing.boat import BoatState
+from api.sailing.boat_manager import BoatRecord, integrate_boats, is_sailable
 from api.sailing.boat_movement import angle_to_fine_delta, tick_boat
-from content.skills.sailing.sailing_boat import BoatState, integrate_boats
 from content.skills.sailing.sailing_defs import RAFT_TYPE, SKIFF_TYPE, SLOOP_TYPE
 from engine.map.map_loader import GameMapLoader
 from engine.routefinder.collision_flags import LOC
@@ -95,10 +95,9 @@ class SailingMovementTests(TestCase):
             sailing_boat=skiff, worldentity_ride=(1, 3108, 3186, 0),
             build_center_x=3108, build_center_z=3186, varps=Mock(), username="Skiff",
         )
-        with (patch("content.skills.sailing.sailing_boat._map_loader", loader),
-              patch("content.skills.sailing.sailing_boat._flush_varps")):
+        with patch("api.sailing.boat_manager._flush_varps"):
             for tick in range(1, 6):
-                integrate_boats([rider], tick)
+                integrate_boats([rider], tick, map_loader=loader)
                 self.assertEqual((skiff.fine_x, skiff.fine_z), (start[0], start[1] + tick * 122))
                 self.assertEqual(skiff.speed, 320)
         self.assertEqual(rider.worldentity_ride, (1, 3108, 3191, 0))
@@ -129,3 +128,64 @@ class SailingMovementTests(TestCase):
         self.assertEqual(SLOOP_TYPE.hull, BoatHull(384, 1280, offset_z=-256))
         self.assertEqual(angle_to_fine_delta(1408, 320), (296, 122))
         self.assertEqual(angle_to_fine_delta(1664, 192), (177, -73))
+
+
+class SailingCycleTests(IsolatedAsyncioTestCase):
+    async def test_boat_update_runs_between_player_main_and_logout(self):
+        from game_server import GameServer
+
+        boat = boat_at(3039, 3200, 1536, speed=128)
+        boat.speed = boat.target_speed = 0
+        boat.at_helm = True
+        boat.helm_ticks = 9
+        rider = SimpleNamespace(
+            username="rider", logged_in=True, fully_ready=True, sailing_boat=boat,
+            worldentity_ride=(1, 3039, 3200, 0), build_center_x=3008,
+            build_center_z=3200, varps=Mock(),
+        )
+        guest = Mock(spec=["username", "logged_in", "fully_ready", "worldentity_ride",
+                           "build_center_x", "build_center_z"])
+        guest.configure_mock(username="guest", logged_in=True, fully_ready=True,
+                             worldentity_ride=rider.worldentity_ride,
+                             build_center_x=3008, build_center_z=3200)
+        record = BoatRecord(1, boat, rider, None, 0, 1, 1, b"", b"", Mock())
+        record.guests.add(guest)
+
+        async def player_main(session, tick):
+            if session is rider:
+                boat.target_speed = 128
+                boat.acceleration = 128
+                record.events_pending.append("deck change")
+
+        def logout():
+            self.assertEqual(rider.worldentity_ride, (1, 3040, 3200, 0))
+            self.assertEqual(guest.worldentity_ride, rider.worldentity_ride)
+            self.assertEqual(record.events_ready, ["deck change"])
+            self.assertEqual(record.events_pending, ["helm animation"])
+
+        map_loader = Mock(is_water=Mock(return_value=True))
+        map_loader.collision.get.return_value = 0
+        server = SimpleNamespace(
+            game_cycle=None, map_loader=map_loader, npc_world=Mock(), loc_world=Mock(),
+            logout_process=Mock(process=logout), input_process=Mock(),
+            main_process=Mock(process=player_main), post_tick_process=Mock(process=AsyncMock()),
+            _players={1: rider, 2: guest}, login_process=None, bus=None, combat_system=None,
+        )
+
+        with (patch("engine.game_cycle.GameCycle.start", new_callable=AsyncMock),
+              patch("api.sailing.boat_manager._live_boats", {1: record}),
+              patch("api.sailing.boat_manager._flush_varps") as flush,
+              patch("content.skills.sailing.sailing_helm._helm_keepalive",
+                    side_effect=lambda _: record.events_pending.append("helm animation")),
+              patch("content.skills.sailing.sailing_trim.trim_tick") as trim):
+            await GameServer.start_tick_loop(server)
+            await server.game_cycle.run_cycle()
+
+        self.assertEqual(rider.pending_root_rebuild, (3040, 3200))
+        self.assertEqual(guest.pending_root_rebuild, rider.pending_root_rebuild)
+        self.assertEqual(map_loader.load_area.call_count, 2)
+        self.assertEqual(boat.helm_ticks, 0)
+        flush.assert_called_once_with(rider)
+        trim.assert_called_once_with(rider)
+        server.post_tick_process.process.assert_awaited_once_with(
+            [rider, guest], 1, server.npc_world.prepare_updates.return_value)

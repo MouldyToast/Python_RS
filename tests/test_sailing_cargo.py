@@ -1,0 +1,188 @@
+import unittest
+from types import SimpleNamespace
+from unittest.mock import DEFAULT, Mock, call, patch
+
+from api.account.character.character_data import parse_invs
+from api.sailing.cargo import cargo_inventory_id
+from api.sailing.cargo_whitelist import COURIER_CARGO_CATEGORY, SALVAGE_CATEGORY, SailingCargoWhitelist
+from api.sailing.facility_definitions import SailingFacilityDefinition, SailingFacilityDefinitions
+from content.skills.sailing import sailing_cargo_hold as hold, sailing_shipyard as shipyard, sailing_tasks as tasks
+from content.skills.sailing.sailing_defs import RAFT_TYPE, hotspot_varbit
+from api.player_output.interfaces import pack_combined
+from engine.events.event_bus import EventBus
+from engine.game.inv import INV_INVENTORY, get_inv
+from engine.game.obj_type_decoder import ObjTypeData
+
+
+class SailingCargoTests(unittest.TestCase):
+    def setUp(self):
+        self.session = SimpleNamespace(username="rider", invs={}, varps=Mock(), player_info_state=Mock())
+        self.values = {hotspot_varbit(2, 0): 2}
+        self.session.varps.get_varbit.side_effect = lambda key: self.values.get(key, 0)
+        self.session.sailing_boat_type = RAFT_TYPE
+        self.legacy = get_inv(self.session, cargo_inventory_id(self.session))
+        self.legacy[239] = (995, 11)
+        self.session.sailing_data_slot = 2
+        self.session.sailing_boat = object()
+        self.hold = get_inv(self.session, cargo_inventory_id(self.session))
+        definitions = SailingFacilityDefinitions({0: ((8462, 8463),)}, {
+            8462: SailingFacilityDefinition(8462, (60245,), (), 1, 1, "Cargo hold", 2, 20),
+            8463: SailingFacilityDefinition(8463, (60247,), (), 11, 18, "Oak cargo hold", 2, 30),
+        })
+        whitelist = SailingCargoWhitelist(frozenset({377}), frozenset({1176, COURIER_CARGO_CATEGORY, SALVAGE_CATEGORY}))
+        self.server = SimpleNamespace(sailing_facility_definitions=definitions, sailing_cargo_whitelist=whitelist,
+                                      obj_types={2: ObjTypeData(2, category=1176), 377: ObjTypeData(377),
+                                                 995: ObjTypeData(995), 32435: ObjTypeData(32435, category=2294),
+                                                 32847: ObjTypeData(32847, category=2296)})
+        self.enterContext(patch.object(hold, "_flush_varps"))
+
+    def test_open_binds_slot_two_before_sending_its_inventory(self):
+        backpack = get_inv(self.session, INV_INVENTORY)
+        backpack[0], backpack[2], backpack[27] = (377, 1), (995, 20), (32847, 1)
+        with patch.multiple(hold, inv_send=DEFAULT, _synth_sound=DEFAULT,
+                           if_open_main_side_pair=DEFAULT, if_set_events=DEFAULT,
+                            if_set_text=DEFAULT, run_client_script=DEFAULT) as mocks:
+            hold.open_cargo_hold(self.session, self.server)
+        self.assertEqual(self.session.varps.set_varp.call_args_list, [
+            call(hold.VARP_CARGOHOLD_INV, 964), call(hold.VARP_SIDE_WHITELIST, 1 | (1 << 27)),
+        ])
+        mocks["inv_send"].assert_called_once_with(self.session, self.hold, force_full=True, other=True)
+        self.assertEqual(self.hold.size, 240)
+        mocks["if_set_text"].assert_called_once_with(self.session, hold.COMP_CAPACITY, "30")
+        saved = parse_invs({"invs": [
+            {"type": 963, "objs": [{"slot": 239, "obj": 995, "count": 11}]},
+            {"type": 964, "objs": [{"slot": 239, "obj": 995, "count": 5}]},
+        ]})
+        self.assertEqual([(inv.inv_id, inv.rows[0].count) for inv in saved], [(963, 11), (964, 5)])
+
+    def test_withdraw_x_reply_after_boat_switch_does_not_touch_either_hold(self):
+        self.hold[0] = (995, 8)
+        self.legacy[0] = (995, 20)
+        with patch.object(hold, "count_dialog") as dialog:
+            hold._on_main_withdraw(self.session, self.server, op=5, sub=0)
+        self.session.sailing_data_slot = 1
+        dialog.call_args.args[2](5)
+        self.assertEqual(self.hold[0], (995, 8))
+        self.assertEqual(self.legacy[0], (995, 20))
+        self.assertTrue(get_inv(self.session, INV_INVENTORY).is_empty())
+
+    def test_carried_crate_is_stored_before_its_delayed_message(self):
+        crate_id = min(tasks.ALL_CARGO_OBJ_IDS)
+        worn = get_inv(self.session, tasks.INV_WORN)
+        worn[tasks.CARGO_WORN_SLOT] = (crate_id, 1)
+        with (
+            patch("api.player_output.output._flush_varps"),
+            patch("engine.game.inv.inv_send"),
+            patch("engine.game.player_queue.queue_action") as queue,
+            patch.object(tasks, "_refresh_appearance"),
+        ):
+            tasks.deposit_carried_cargo(self.session, self.server)
+        queue.assert_called_once()
+        self.assertEqual(self.hold[0], (crate_id, 1))
+        self.assertIsNone(worn[tasks.CARGO_WORN_SLOT])
+        self.assertEqual(self.legacy[239], (995, 11))
+
+    def test_courier_crate_withdraw_uses_the_clicked_slot_on_the_active_boat(self):
+        crate_id = min(tasks.ALL_CARGO_OBJ_IDS)
+        self.legacy[1] = (crate_id, 1)
+        self.hold[0], self.hold[1] = (crate_id, 1), (crate_id, 1)
+        with (
+            patch("api.player_output.output._flush_varps"),
+            patch("api.player_output.output._synth_sound"),
+            patch("api.player_output.ui_api._close_sub"),
+            patch("engine.game.inv.inv_send"),
+            patch.object(tasks, "_refresh_appearance"),
+        ):
+            hold._on_main_withdraw(self.session, self.server, op=1, sub=1)
+        self.assertEqual(self.legacy[1], (crate_id, 1))
+        self.assertEqual(self.hold[0], (crate_id, 1))
+        self.assertIsNone(self.hold[1])
+        worn = get_inv(self.session, tasks.INV_WORN)
+        self.assertEqual(worn[tasks.CARGO_WORN_SLOT], (crate_id, 1))
+
+    def test_deposits_respect_fitted_slots_and_merge_existing_stacks(self):
+        backpack = get_inv(self.session, INV_INVENTORY)
+        backpack[0], backpack[1] = (2, 50), (377, 2)
+        self.hold[0] = (2, 10)
+        for index in range(1, 29):
+            self.hold[index] = (377, 1)
+
+        with (
+            patch("engine.game.inv._stackable_ids", return_value={2}),
+            patch.object(hold, "inv_send"),
+            patch.object(hold, "mes"),
+        ):
+            hold._on_deposit_all_inventory(self.session, self.server)
+            hold._do_deposit(self.session, self.server, 1, 377, 1)
+        self.assertEqual(self.hold[0], (2, 60))
+        self.assertEqual(self.hold[29], (377, 1))
+        self.assertIsNone(self.hold[30])
+        self.assertEqual(backpack[1], (377, 1))
+
+    def test_deposit_held_keeps_the_crate_in_hand_when_fitted_hold_is_full(self):
+        crate_id = min(tasks.ALL_CARGO_OBJ_IDS)
+        worn = get_inv(self.session, tasks.INV_WORN)
+        worn[tasks.CARGO_WORN_SLOT] = (crate_id, 1)
+        self.values[hotspot_varbit(2, 0)] = 1
+        self.hold[:20] = [(1511, 1)] * 20
+        with (
+            patch("api.player_output.ui_api.mes") as message,
+            patch("engine.game.player_queue.queue_action") as queue,
+        ):
+            tasks.deposit_carried_cargo(self.session, self.server)
+        message.assert_called_once()
+        queue.assert_not_called()
+        self.assertIsNone(self.hold[20])
+        self.assertEqual(worn[tasks.CARGO_WORN_SLOT], (crate_id, 1))
+
+    def test_shipyard_refuses_to_remove_a_loaded_hold_and_repacks_on_downgrade(self):
+        self.session._shipyard_region = object()
+        self.hold[29] = (995, 40)
+        with (
+            patch.object(shipyard, "mes") as message,
+            patch.object(shipyard, "_set_varbit"),
+            patch.object(shipyard, "_flush_varps"),
+        ):
+            shipyard._facility_remove_commit(self.session, RAFT_TYPE, 2, 0, self.server)
+        message.assert_called_once_with(self.session, "You'll need to empty your cargo hold first.")
+        self.assertEqual(self.hold[29], (995, 40))
+        self.assertTrue(shipyard._fit_cargo_after_facility_change(self.session, self.server, RAFT_TYPE, 2, 0, 1))
+        self.assertEqual(self.hold[0], (995, 40))
+        self.assertIsNone(self.hold[29])
+        self.assertEqual(self.legacy[239], (995, 11))
+
+    def test_non_whitelisted_backpack_item_cannot_be_deposited(self):
+        backpack = get_inv(self.session, INV_INVENTORY)
+        backpack[0] = (995, 50)
+        with (
+            patch.object(hold, "mes") as message,
+            patch.object(hold, "count_dialog") as dialog,
+        ):
+            hold._on_side_deposit(self.session, self.server, op=2, sub=0)
+            hold._on_side_deposit(self.session, self.server, op=5, sub=0)
+        self.assertEqual(message.call_args_list, [
+            call(self.session, "The cargo hold cannot store that item."),
+            call(self.session, "The cargo hold cannot store that item."),
+        ])
+        dialog.assert_not_called()
+        self.assertEqual(backpack[0], (995, 50))
+        self.assertTrue(self.hold.is_empty())
+
+    def test_deposit_all_buttons_filter_by_cache_category(self):
+        backpack = get_inv(self.session, INV_INVENTORY)
+        backpack[0:4] = [(995, 50), (32847, 1), (32435, 1), (377, 1)]
+        bus = EventBus()
+        hold.register_cargo_hold(bus, self.server)
+        with (
+            patch.object(hold, "inv_send"),
+            patch("engine.game.inv._stackable_ids", return_value=set()),
+        ):
+            self.assertTrue(bus.publish("if_button", pack_combined(*hold.COMP_DEPOSITALL_SALVAGE), session=self.session))
+            self.assertEqual(backpack[0:4], [(995, 50), None, (32435, 1), (377, 1)])
+            self.session.varps.set_varp.assert_called_with(hold.VARP_SIDE_WHITELIST, (1 << 2) | (1 << 3))
+            self.assertTrue(bus.publish("if_button", pack_combined(*hold.COMP_DEPOSITALL_CARGO), session=self.session))
+            self.assertEqual(backpack[0:4], [(995, 50), None, None, (377, 1)])
+            self.assertTrue(bus.publish("if_button", pack_combined(*hold.COMP_DEPOSITALL_INVENTORY), session=self.session))
+        self.assertEqual(backpack[0:4], [(995, 50), None, None, None])
+        self.assertEqual(self.hold[0:3], [(32847, 1), (32435, 1), (377, 1)])
+        self.session.varps.set_varp.assert_called_with(hold.VARP_SIDE_WHITELIST, 0)

@@ -2,9 +2,9 @@
 content/skills/sailing/sailing_cargo_hold.py — Cargo hold interface.
 
 Opens the two-panel cargo hold UI when the player clicks the cargo hold
-loc on the boat deck.  The cargo hold is a 240-slot container (inv 963,
-``sailing_boat_1_cargohold``) whose usable capacity is gated by the
-boat type (raft = 20 displayed).  The side panel (interface 944) mirrors
+loc on the boat deck. Each player boat slot has a 240-slot container
+(inventories 963–967) whose usable capacity is gated by the
+fitted hold (basic raft = 20 displayed).  The side panel (interface 944) mirrors
 the player's backpack so items can be clicked across.
 
 Wire protocol from packet capture (``Open_cargo_hold_and_buttons.txt``):
@@ -66,16 +66,18 @@ import logging
 
 from api.config import refs
 from api.player_output.interfaces import IfEvent, pack_combined
-from api.player_output.output import _synth_sound
+from api.player_output.output import _flush_varps, _synth_sound
 from api.player_output.ui_api import (
     if_open_main_side_pair, if_set_events, if_set_text,
     mes, run_client_script, count_dialog,
 )
+from api.sailing.cargo import active_cargo_capacity, cargo_inventory_id
+from api.sailing.cargo_whitelist import COURIER_CARGO_CATEGORY, SALVAGE_CATEGORY
 from engine.game.inv import (
-    INV_INVENTORY, get_inv, _get_inv, inv_add, inv_remove,
+    get_inv, _get_inv, inv_add,
     inv_send,
 )
-from engine.game.item import item_meta
+from engine.game.item import item_meta, item_stack
 
 logger = logging.getLogger("rsprox.sailing.cargo_hold")
 
@@ -103,6 +105,18 @@ COMP_DEPOSITALL_CARGO     = refs.components.sailing_boat_cargohold_depositall_ca
 COMP_DEPOSITALL_SALVAGE   = refs.components.sailing_boat_cargohold_depositall_salvage
 COMP_DEPOSITALL_INVENTORY = refs.components.sailing_boat_cargohold_depositall_inventory
 
+_DEPOSIT_ALL_BUTTONS = {
+    COMP_DEPOSITALL_INVENTORY[1]: None,
+    COMP_DEPOSITALL_SALVAGE[1]: SALVAGE_CATEGORY,
+    COMP_DEPOSITALL_CARGO[1]: COURIER_CARGO_CATEGORY,
+}
+_NOTHING_TO_DEPOSIT = {
+    None: "You have nothing suitable to deposit.",
+    SALVAGE_CATEGORY: "You have no salvage to deposit.",
+    COURIER_CARGO_CATEGORY: "You have no cargo to deposit.",
+}
+
+
 # Quantity buttons — child → depositbox_mode value
 #   capture: child 20 "1"→0, 21 "5"→1, 22 "10"→4, 23 "x"→3, 24 "all"→2
 QUANTITY_BUTTONS = {
@@ -116,9 +130,6 @@ QUANTITY_BUTTONS = {
 # ── Side panel (944:child) ────────────────────────────────────────
 COMP_SIDE_ITEMS = refs.components.sailing_boat_cargohold_side_items       # cargohold_side:items — backpack
 
-# ── Inventory ─────────────────────────────────────────────────────
-INV_CARGOHOLD = 963              # sailing_boat_1_cargohold (size=240)
-
 # ── Varbits ───────────────────────────────────────────────────────
 VARBIT_DEPOSITBOX_MODE    = refs.varbits.depositbox_mode   # depositbox_mode (shared with bank)
 VARBIT_DRAW_STACKED       = refs.varbits.cargo_hold_draw_stacked  # cargo_hold_draw_stacked
@@ -129,8 +140,10 @@ VARBIT_WARNING_DISMISSED  = refs.varbits.sailing_boat_cargohold_warning_dismisse
 
 # ── Varps ─────────────────────────────────────────────────────────
 VARP_CARGOHOLD_INV = refs.varps.sailing_boat_cargohold_inv          # sailing_boat_cargohold_inv — client
-                                   # reads this to bind inv 963 to the
+                                   # reads this to bind the boat slot inventory to the
                                    # cargo hold interface (943:10).
+
+VARP_SIDE_WHITELIST = refs.varps.sailing_boat_cargohold_side_whitelist
 
 # ── Sounds ────────────────────────────────────────────────────────
 SYNTH_OPEN         = 10907         # cargo hold open
@@ -147,13 +160,6 @@ CS2_STEELBORDER  = refs.client_scripts.steelborder             # steelborder(com
 _MODE_COUNTS = {0: 1, 1: 5, 4: 10}
 MODE_X   = 3
 MODE_ALL = 2
-
-# ── Cargo capacity per boat type ──────────────────────────────────
-#   Raft capture shows capacity "20".  Keyed by boat_type.key.
-CARGO_CAPACITIES = {
-    "raft": 20,
-}
-_DEFAULT_CAPACITY = 20
 
 # ── Cargo hold loc IDs (resolved multiloc variants) ───────────────
 #   The base locs (60245, 60247, ...) use multivar=sailing_carrying_cargo
@@ -241,18 +247,6 @@ def _ops(*nums):
     return mask
 
 
-def _cargo_capacity(session):
-    """Usable capacity for this session's boat type."""
-    bt = getattr(session, "sailing_boat_type", None)
-    key = bt.key if bt is not None else "raft"
-    return CARGO_CAPACITIES.get(key, _DEFAULT_CAPACITY)
-
-
-def _cargo_occupied(cargo):
-    """Count occupied slots in the cargo hold."""
-    return sum(1 for slot in cargo if slot is not None)
-
-
 def _resolve_count(session, op, available):
     """Resolve the deposit/withdraw count for the given mode.
     Returns (count, needs_prompt). If needs_prompt is True, the caller
@@ -272,11 +266,17 @@ def _resolve_count(session, op, available):
 # OPEN
 # ═══════════════════════════════════════════════════════════════════
 
+def _refresh_side_whitelist(session, server, backpack):
+    mask = server.sailing_cargo_whitelist.side_mask(backpack, server.obj_types)
+    session.varps.set_varp(VARP_SIDE_WHITELIST, mask)
+    _flush_varps(session)
+
+
 def open_cargo_hold(session, server):
     """Open the cargo hold main+side pair.
 
     Wire order from capture (tick 867):
-      1. update_inv_full for inv 963
+      1. update_inv_full for the selected boat slot
       2. synth_sound 10907
       3. runclientscript 917 [-1, -1]  (via if_open_main_side_pair)
       4. if_opensub 943 → mainmodal
@@ -287,16 +287,15 @@ def open_cargo_hold(session, server):
       9. if_settext   943:5 → capacity
      10. runclientscript 227 (steelborder) [943:1, title]
     """
-    cargo = get_inv(session, INV_CARGOHOLD)
+    cargo = get_inv(session, cargo_inventory_id(session))
     backpack = _get_inv(session)
 
     # 0. bind the cargo hold inv to the interface — CS2 scripts for
     #    943 read varp 5204 to know which container to display.
     #    Capture: varp_large sailing_boat_cargohold_inv 5204 → 963
     #    arrives BEFORE the update_inv_full.
-    from api.player_output.output import _flush_varps
-    session.varps.set_varp(VARP_CARGOHOLD_INV, INV_CARGOHOLD)
-    _flush_varps(session)
+    session.varps.set_varp(VARP_CARGOHOLD_INV, cargo.inv_id)
+    _refresh_side_whitelist(session, server, backpack)
 
     # 1. transmit cargo hold contents (other=True routes to invother
     #    cache — the cargo hold CS2 reads via invother_getobj)
@@ -328,7 +327,7 @@ def open_cargo_hold(session, server):
     if_set_events(session, COMP_SIDE_DISMISS, 0, 0, _ops(1))
 
     # 9. capacity text
-    cap = _cargo_capacity(session)
+    cap = active_cargo_capacity(session, server)
     if_set_text(session, COMP_CAPACITY, str(cap))
 
     # 10. steelborder title — CS2 227(component, string)
@@ -339,7 +338,7 @@ def open_cargo_hold(session, server):
                       pack_combined(*COMP_FRAME), title)
 
     logger.info(f"[{session.username}] cargo hold opened "
-                f"({_cargo_occupied(cargo)}/{cap})")
+                f"({cargo.occupied_space()}/{cap})")
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -364,12 +363,11 @@ def _on_quantity_button(session, child, **_):
 # DEPOSIT-ALL BUTTONS
 # ═══════════════════════════════════════════════════════════════════
 
-def _on_deposit_all_inventory(session, server, **_):
-    """943:15 depositall_inventory — deposit everything from the
-    backpack into the cargo hold."""
+def _on_deposit_all_inventory(session, server, *, category=None):
+    """Deposit all eligible backpack items, optionally limited to one category."""
     backpack = _get_inv(session)
-    cargo = get_inv(session, INV_CARGOHOLD)
-    cap = _cargo_capacity(session)
+    cargo = get_inv(session, cargo_inventory_id(session))
+    cap = active_cargo_capacity(session, server)
 
     deposited = 0
     for slot_idx in range(backpack.size):
@@ -377,37 +375,25 @@ def _on_deposit_all_inventory(session, server, **_):
         if entry is None:
             continue
         obj_id, count = entry
-        if _cargo_occupied(cargo) >= cap:
-            break
-        added = inv_add(cargo, server, obj_id, count)
+        if not server.sailing_cargo_whitelist.allows(obj_id, server.obj_types, category=category):
+            continue
+        meta = item_meta(entry)
+        added = inv_add(cargo, server, obj_id, count, meta=meta, slot_limit=cap)
         if added > 0:
-            inv_remove(backpack, obj_id, added)
+            backpack[slot_idx] = item_stack(obj_id, count - added, meta) if added < count else None
             deposited += added
 
     if deposited == 0:
-        mes(session, "You have nothing suitable to deposit.")
+        mes(session, _NOTHING_TO_DEPOSIT[category])
         _synth_sound(session, SYNTH_DEPOSIT_FAIL)
     else:
         inv_send(session, backpack)
         inv_send(session, cargo, other=True)
-        _ping_ammo_update(session)
+        _refresh_side_whitelist(session, server, backpack)
+    _ping_ammo_update(session)
 
     logger.debug(f"[{session.username}] deposit-all inventory: "
                  f"{deposited} items")
-
-
-def _on_deposit_all_salvage(session, **_):
-    """943:14 depositall_salvage — stub (no salvage system yet)."""
-    mes(session, "You have no salvage to deposit.")
-    _synth_sound(session, SYNTH_DEPOSIT_FAIL)
-    _ping_ammo_update(session)
-
-
-def _on_deposit_all_cargo(session, **_):
-    """943:13 depositall_cargo — stub (no cargo categories yet)."""
-    mes(session, "You have no cargo to deposit.")
-    _synth_sound(session, SYNTH_DEPOSIT_FAIL)
-    _ping_ammo_update(session)
 
 
 def _ping_ammo_update(session):
@@ -446,7 +432,6 @@ def _on_dismiss_warning(session):
     Persisted — the warning never shows again for this player.
     """
     session.varps.set_varbit(VARBIT_WARNING_DISMISSED, 1)
-    from api.player_output.output import _flush_varps
     _flush_varps(session)
 
 
@@ -481,6 +466,7 @@ def _on_tool_op(session, server, sub=-1, **_):
 
     mes(session, message)
     inv_send(session, backpack)
+    _refresh_side_whitelist(session, server, backpack)
     _synth_sound(session, SYNTH_TOOL_COLLECT)
 
     logger.debug(f"[{session.username}] tool collected: sub={sub} "
@@ -501,8 +487,7 @@ def _on_side_deposit(session, server, op=1, sub=-1, **_):
       op 2-6, 10: fixed quantities (same layout as deposit box)
     """
     backpack = _get_inv(session)
-    cargo = get_inv(session, INV_CARGOHOLD)
-    cap = _cargo_capacity(session)
+    cargo = get_inv(session, cargo_inventory_id(session))
 
     if sub < 0 or sub >= backpack.size:
         return
@@ -517,23 +502,18 @@ def _on_side_deposit(session, server, op=1, sub=-1, **_):
         mes(session, (item.raw.get("desc") if item else None) or "It's an item.")
         return
 
-    # Task system: cargo crate items go to worn slot 3, not backpack.
-    # This mirrors the live behavior where clicking a cargo crate in
-    # the hold equips it and closes the UI immediately.
-    from content.skills.sailing.sailing_tasks import (
-        ALL_CARGO_OBJ_IDS, withdraw_cargo_to_worn,
-    )
-    if obj_id in ALL_CARGO_OBJ_IDS:
-        withdraw_cargo_to_worn(session, server, sub, obj_id)
-        return
-
     count, needs_prompt = _resolve_count(session, op, held)
 
     if needs_prompt:
-        def _x_callback(amount, _s=session, _sv=server, _sl=sub,
-                        _o=obj_id):
-            if amount > 0:
-                _do_deposit(_s, _sv, _sl, _o, amount)
+        if not server.sailing_cargo_whitelist.allows(obj_id, server.obj_types):
+            mes(session, "The cargo hold cannot store that item.")
+            return
+        boat = getattr(session, "sailing_boat", None)
+
+        def _x_callback(amount):
+            if (amount > 0 and cargo_inventory_id(session) == cargo.inv_id
+                    and getattr(session, "sailing_boat", None) is boat):
+                _do_deposit(session, server, sub, obj_id, amount)
         count_dialog(session, "How many would you like to deposit?",
                      _x_callback)
         return
@@ -546,28 +526,27 @@ def _do_deposit(session, server, slot, obj_id, count):
     """Transfer ``count`` of ``obj_id`` from backpack ``slot`` into
     the cargo hold, respecting capacity."""
     backpack = _get_inv(session)
-    cargo = get_inv(session, INV_CARGOHOLD)
-    cap = _cargo_capacity(session)
+    cargo = get_inv(session, cargo_inventory_id(session))
+    cap = active_cargo_capacity(session, server)
 
     entry = backpack[slot]
     if entry is None or entry[0] != obj_id:
         inv_send(session, backpack)
         return
+    if not server.sailing_cargo_whitelist.allows(obj_id, server.obj_types):
+        mes(session, "The cargo hold cannot store that item.")
+        return
     available = entry[1]
     to_move = min(count, available)
 
-    # Capacity check — count occupied + how many we want to add
-    space = cap - _cargo_occupied(cargo)
-    if space <= 0:
+    added = inv_add(cargo, server, obj_id, to_move, meta=item_meta(entry), slot_limit=cap)
+    if not added:
         mes(session, "Your cargo hold is full.")
         return
-    to_move = min(to_move, space)
-
-    added = inv_add(cargo, server, obj_id, to_move, meta=item_meta(entry))
-    if added > 0:
-        backpack[slot] = (obj_id, available - added) if added < available else None
-        inv_send(session, backpack)
-        inv_send(session, cargo, other=True)
+    backpack[slot] = item_stack(obj_id, available - added, item_meta(entry)) if added < available else None
+    inv_send(session, backpack)
+    inv_send(session, cargo, other=True)
+    _refresh_side_whitelist(session, server, backpack)
 
     logger.debug(f"[{session.username}] deposit {added}x obj {obj_id} "
                  f"slot {slot}")
@@ -580,7 +559,7 @@ def _do_deposit(session, server, slot, obj_id, count):
 def _on_main_withdraw(session, server, op=1, sub=-1, **_):
     """IF_BUTTON on 943:10 (cargohold:items) — withdraw from cargo
     hold into the backpack."""
-    cargo = get_inv(session, INV_CARGOHOLD)
+    cargo = get_inv(session, cargo_inventory_id(session))
     backpack = _get_inv(session)
 
     if sub < 0 or sub >= cargo.size:
@@ -609,10 +588,12 @@ def _on_main_withdraw(session, server, op=1, sub=-1, **_):
     count, needs_prompt = _resolve_count(session, op, held)
 
     if needs_prompt:
-        def _x_callback(amount, _s=session, _sv=server, _sl=sub,
-                        _o=obj_id):
-            if amount > 0:
-                _do_withdraw(_s, _sv, _sl, _o, amount)
+        boat = getattr(session, "sailing_boat", None)
+
+        def _x_callback(amount):
+            if (amount > 0 and cargo_inventory_id(session) == cargo.inv_id
+                    and getattr(session, "sailing_boat", None) is boat):
+                _do_withdraw(session, server, sub, obj_id, amount)
         count_dialog(session, "How many would you like to withdraw?",
                      _x_callback)
         return
@@ -624,7 +605,7 @@ def _on_main_withdraw(session, server, op=1, sub=-1, **_):
 def _do_withdraw(session, server, slot, obj_id, count):
     """Transfer ``count`` of ``obj_id`` from cargo hold ``slot`` into
     the backpack."""
-    cargo = get_inv(session, INV_CARGOHOLD)
+    cargo = get_inv(session, cargo_inventory_id(session))
     backpack = _get_inv(session)
 
     entry = cargo[slot]
@@ -639,6 +620,7 @@ def _do_withdraw(session, server, slot, obj_id, count):
         cargo[slot] = (obj_id, available - added) if added < available else None
         inv_send(session, cargo, other=True)
         inv_send(session, backpack)
+        _refresh_side_whitelist(session, server, backpack)
     else:
         mes(session, "You don't have enough inventory space.")
 
@@ -708,15 +690,10 @@ def register_cargo_hold(bus, server):
                 _on_quantity_button(session, _c))
 
     # Deposit-all buttons
-    on_if_button_id(bus, IF_CARGOHOLD, COMP_DEPOSITALL_INVENTORY[1],
-        lambda session, _s=server, **kw:
-            _on_deposit_all_inventory(session, _s))
-    on_if_button_id(bus, IF_CARGOHOLD, COMP_DEPOSITALL_SALVAGE[1],
-        lambda session, **kw:
-            _on_deposit_all_salvage(session))
-    on_if_button_id(bus, IF_CARGOHOLD, COMP_DEPOSITALL_CARGO[1],
-        lambda session, **kw:
-            _on_deposit_all_cargo(session))
+    for child, category in _DEPOSIT_ALL_BUTTONS.items():
+        on_if_button_id(bus, IF_CARGOHOLD, child,
+            lambda session, _category=category, **kw:
+                _on_deposit_all_inventory(session, server, category=_category))
 
     # Toggle stacks
     on_if_button_id(bus, IF_CARGOHOLD, COMP_TOGGLE_STACKS[1],

@@ -514,6 +514,27 @@ class GameServer:
     def __init__(self, cache: CacheStore, revision: int = CURRENT_REVISION, xtea_store=None):
         require_current_revision(revision)
         self.cache = cache
+        from api.cache.db_repository import DbRepository
+        from api.sailing.boat_definitions import load_sailing_boat_definitions
+        from api.sailing.boat_part_definitions import load_sailing_boat_parts
+        from api.sailing.cargo_whitelist import load_sailing_cargo_whitelist
+        from api.sailing.dock_definitions import load_sailing_dock_definitions
+        from api.sailing.facility_definitions import load_sailing_facility_definitions
+        from api.sailing.hull_keel_definitions import load_sailing_hull_keel_definitions
+        from api.sailing.mast_definitions import load_sailing_mast_definitions
+        sailing_db = DbRepository(cache)
+        self.sailing_boat_definitions = load_sailing_boat_definitions(sailing_db)
+        self.sailing_dock_definitions = load_sailing_dock_definitions(sailing_db)
+        self.sailing_facility_definitions = load_sailing_facility_definitions(
+            sailing_db, self.sailing_boat_definitions,
+        )
+        self.sailing_cargo_whitelist = load_sailing_cargo_whitelist(sailing_db)
+        self.sailing_mast_definitions = load_sailing_mast_definitions(sailing_db, self.sailing_boat_definitions)
+        self.sailing_hull_keel_definitions = load_sailing_hull_keel_definitions(
+            sailing_db, self.sailing_boat_definitions,
+        )
+        self.sailing_boat_parts = load_sailing_boat_parts(sailing_db, self.sailing_boat_definitions)
+        del sailing_db
         self.revision = revision
         self.xtea_store = xtea_store
         self._players: dict[int, PlayerSession] = {}
@@ -1082,6 +1103,10 @@ class GameServer:
     async def start_tick_loop(self):
         """Start the 600ms game tick loop (delegates to GameCycle)."""
         if self.game_cycle is None:
+            from functools import partial
+            from api.sailing.boat_manager import integrate_boats
+            from content.skills.sailing.sailing_helm import tick_helm
+
             self.game_cycle = GameCycle(
                 npc_world=self.npc_world,
                 loc_world=self.loc_world,
@@ -1093,6 +1118,8 @@ class GameServer:
                 login_process=self.login_process,
                 bus=self.bus,
                 combat_system=self.combat_system,
+                boat_tick=partial(integrate_boats, map_loader=self.map_loader,
+                                  after_move=tick_helm),
             )
         await self.game_cycle.start()
 

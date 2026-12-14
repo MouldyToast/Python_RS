@@ -16,11 +16,12 @@ class GameCycle:
 
     def __init__(self, npc_world, loc_world, logout_process,
                  input_process, main_process, post_tick_process,
-                 players, login_process=None, bus=None, combat_system=None):
+                 players, login_process=None, bus=None, combat_system=None, *, boat_tick=None):
         self.npc_world = npc_world
         self.world_post_tick_process = WorldPostTickProcess(npc_world, loc_world)
         self.bus = bus
         self.combat_system = combat_system
+        self.boat_tick = boat_tick
         self.logout_process = logout_process
         self.login_process = login_process
         self.input_process = input_process
@@ -71,8 +72,6 @@ class GameCycle:
             self.bus.publish_unbound("end_cycle", tick=self.tick)
 
     async def _pre_tick(self):
-        from content.skills.sailing.sailing_boat import integrate_boats
-
         active = [
             session for session in self._players.values()
             if session.logged_in and session.fully_ready
@@ -106,7 +105,8 @@ class GameCycle:
 
         active = [session for session in active if session.logged_in]
         # Encode using each boat's post-movement pose.
-        integrate_boats(active, self.tick)
+        if self.boat_tick is not None:
+            self.boat_tick(active, self.tick)
         # Remove logged-out players from the registry before observer updates.
         self.logout_process.process()
         if self.login_process is not None:

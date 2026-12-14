@@ -43,6 +43,7 @@ __all__ = [
 import logging
 from pathlib import Path
 
+from api.sailing.cargo import INV_CARGO_HOLD
 from engine.game.item import item_meta, item_stack
 
 logger = logging.getLogger("rsprox.inv")
@@ -83,7 +84,7 @@ INV_CAPACITY = 28         # legacy alias for INV_SIZES[INV_INVENTORY]
 INV_SIZES = {INV_INVENTORY: 28, INV_WORN: 14, INV_BANK: 1410,
              INV_GROUP_STORAGE: 200, INV_PLAYER_TEMP: 28,
              INV_LOOTING_BAG: 28,
-             963: 240,              # sailing_boat_1_cargohold (dump.inv)
+             **dict.fromkeys(INV_CARGO_HOLD.values(), 240),  # sailing boat holds (dump.inv)
              207: 42,                 # trail_puzzlehintinv (loadout preview)
              # Revision 243 InvType capacity. GE payouts use slots 0 and 1.
              518: 3, 519: 3, 520: 3, 521: 3,   # tradingpost_sell_0..3
@@ -229,10 +230,10 @@ class Inv:
     def has_free_space(self):
         return any(s is None for s in self.slots)
 
-    def first_free(self):
+    def first_free(self, slot_limit=None):
         """Lowest empty slot index, or None if full."""
         try:
-            return self.slots.index(None)
+            return self.slots.index(None, 0, self.size if slot_limit is None else slot_limit)
         except ValueError:
             return None
 
@@ -353,10 +354,11 @@ def _stackable_ids(server):
 # it today will silently get "normal" behaviour.
 # ───────────────────────────────────────────────────────────────
 
-def inv_add(inv, server, obj_id, count=1, *, meta=None):
+def inv_add(inv, server, obj_id, count=1, *, meta=None, slot_limit=None):
     """Add item(s) to a container. Stackables merge into an existing
     stack (or claim one free slot); non-stackables take one slot each.
     Returns the number actually added (0 if full).
+    slot_limit bounds the usable prefix of a fixed-size inventory.
     Does NOT send — call inv_send() after a batch of changes.
 
     A container with stack == "always" merges everything regardless of
@@ -364,25 +366,29 @@ def inv_add(inv, server, obj_id, count=1, *, meta=None):
     InvStackType.Always, and Inventory.count() reads
     `singleStack = type.stack == Always || objType.isStackable`.
     Inert until INV_STACK has an entry."""
+    limit = inv.size if slot_limit is None else min(inv.size, slot_limit)
+    if limit <= 0:
+        return 0
     if meta:
-        free = inv.first_free()
+        free = inv.first_free(limit)
         if free is None or count != 1:
             return 0
         inv[free] = item_stack(obj_id, count, meta)
         return count
     if inv.stack == "always" or obj_id in _stackable_ids(server):
-        for i, slot in enumerate(inv):
+        for i in range(limit):
+            slot = inv[i]
             if slot is not None and slot[0] == obj_id and not item_meta(slot):
                 inv[i] = (obj_id, slot[1] + count)
                 return count
-        free = inv.first_free()
+        free = inv.first_free(limit)
         if free is None:
             return 0
         inv[free] = (obj_id, count)
         return count
     placed = 0
     for _ in range(count):
-        free = inv.first_free()
+        free = inv.first_free(limit)
         if free is None:
             break
         inv[free] = (obj_id, 1)

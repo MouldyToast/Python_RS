@@ -1,11 +1,18 @@
-"""Live boat and deck registry, following TSPS BoatManager.ts (02c180b)."""
+"""Live boat and deck registry, following TSPS BoatManager.ts (affd3aa)."""
 
+from functools import partial
 import logging
 
-from api.instances.instance_region import in_instance_area
+from api.config import refs
+from api.instances.instance_region import get_region_manager, in_instance_area
+from api.player_output.output import _flush_varps
+from api.sailing.boat_movement import tick_boat
 from engine.routefinder.collision_flags import BLOCK_WALK, LOC
 
 logger = logging.getLogger("rsprox.sailing.boat_manager")
+
+POSE_MIRROR_PERIOD = 5
+REBUILD_ZONE_DELTA = 4
 
 
 class BoatRecord:
@@ -25,7 +32,7 @@ class BoatRecord:
                  rebuild_payload, npc_payload, encode_deck_locs, *, visibility_owner=None):
         self.allocation = object()
         self.we_index = we_index
-        self.state = state                # content BoatState (live pose)
+        self.state = state
         self.rider_session = rider_session
         self.visibility_owner = visibility_owner
         self.region = region              # InstanceRegion (contains())
@@ -73,6 +80,16 @@ def unregister_live_boat(we_index):
                     f"index={we_index}")
 
 
+def dispose_boat(record):
+    """Free the deck belonging to this allocation, even if its index can be reused."""
+    if get_live_boat(record.we_index) is not record:
+        return
+    unregister_live_boat(record.we_index)
+    manager = get_region_manager()
+    if manager is not None and record.region is not None:
+        manager.free(record.region)
+
+
 def get_live_boat(we_index):
     """BoatRecord for a live boat index, or None."""
     return _live_boats.get(we_index)
@@ -97,3 +114,52 @@ def is_sailable(map_loader, x, z, level):
     """A hull needs ground-plane water free of solid locs and blocked tiles."""
     return (level == 0 and map_loader.is_water(x, z, level)
             and not map_loader.collision.get(x, z, level) & (LOC | BLOCK_WALK))
+
+
+def _update_rider_root(session, boat, map_loader):
+    ride = getattr(session, "worldentity_ride", None)
+    if ride is None:
+        return
+    x, z = boat.fine_x >> 7, boat.fine_z >> 7
+    session.worldentity_ride = (ride[0], x, z, ride[3])
+    if (abs((x >> 3) - (session.build_center_x >> 3)) >= REBUILD_ZONE_DELTA
+            or abs((z >> 3) - (session.build_center_z >> 3)) >= REBUILD_ZONE_DELTA):
+        session.build_center_x = x
+        session.build_center_z = z
+        session.pending_root_rebuild = (x, z)
+        if map_loader is not None:
+            map_loader.load_area(x, z, radius=80)
+
+def integrate_boats(active, tick, *, map_loader=None, after_move=None):
+    """Advance live boats after player main and before observer encoding."""
+    tile_check = partial(is_sailable, map_loader) if map_loader is not None else None
+    for session in active:
+        boat = getattr(session, "sailing_boat", None)
+        if boat is None:
+            continue
+        try:
+            # Publish player-main events now. Events queued by after_move
+            # stay pending until the next tick.
+            record = get_live_boat(boat.we_index)
+            if record is not None:
+                record.events_ready = record.events_pending
+                record.events_pending = []
+
+            tick_boat(boat, tile_check)
+            _update_rider_root(session, boat, map_loader)
+            if record is not None:
+                for guest in record.guests:
+                    _update_rider_root(guest, boat, map_loader)
+
+            # Mirror the post-movement pose every fifth tick (r243).
+            if tick % POSE_MIRROR_PERIOD == 0:
+                varps = session.varps
+                varps.set_varbit(refs.varbits.sailing_boat_spawned_angle, boat.angle)
+                varps.set_varbit(refs.varbits.sailing_boat_spawned_finex, boat.fine_x & 127)
+                varps.set_varbit(refs.varbits.sailing_boat_spawned_finez, boat.fine_z & 127)
+                _flush_varps(session)
+
+            if after_move is not None:
+                after_move(session, boat)
+        except Exception:
+            logger.exception("[%s] boat integrate error", session.username)

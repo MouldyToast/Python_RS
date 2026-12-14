@@ -12,16 +12,11 @@ Install: content/skills/sailing/sailing_defs.py
 """
 
 from dataclasses import dataclass
-from typing import Dict, List, Tuple
+from typing import Dict, Tuple
 
 from api.config import refs
 from api.sailing.boat_collision import BoatHull
-
-ANGLE_FULL = 2048
-
-# ── kinematics (SL1 — derived from sailing_moving/stop captures) ──
-POSE_MIRROR_PERIOD = 5
-REBUILD_ZONE_DELTA = 4
+from api.sailing.dock_definitions import DOCK_LIST, DockDef
 
 # ── stat ──────────────────────────────────────────────────────────
 STAT_SAILING = 23
@@ -83,6 +78,7 @@ VB_SIDEPANEL_STATS_UPDATE   = refs.varbits.sailing_sidepanel_boat_stats_needs_up
 # Sidepanel boat stats (set tick after board)
 VB_SIDEPANEL_BASESPEED      = refs.varbits.sailing_sidepanel_boat_basespeed
 VB_SIDEPANEL_SPEEDCAP       = refs.varbits.sailing_sidepanel_boat_speedcap
+VB_SIDEPANEL_RAPID_RESISTANCE = refs.varbits.sailing_sidepanel_boat_rapidresistance
 VB_SIDEPANEL_BOOST_DURATION = refs.varbits.sailing_sidepanel_boat_speedboost_duration
 VB_SIDEPANEL_ACCELERATION   = refs.varbits.sailing_sidepanel_boat_acceleration
 
@@ -128,6 +124,7 @@ VB_SIDEPANEL_HOTSPOT6       = refs.varbits.sailing_sidepanel_facility_hotspot6
 # installed-tier indexes into sail_option/steering_option/hull_option.
 VB_SIDEPANEL_FACILITY_SAIL  = refs.varbits.sailing_sidepanel_facility_sail
 VB_SIDEPANEL_FACILITY_HELM  = refs.varbits.sailing_sidepanel_facility_helm
+VB_SIDEPANEL_FACILITY_KEEL  = refs.varbits.sailing_sidepanel_facility_keel
 VB_SIDEPANEL_FACILITY_HULL  = refs.varbits.sailing_sidepanel_facility_hull
 VB_SIDEPANEL_HOTSPOTS_ALL   = tuple(range(19156, 19167)) + (20185, 20186)
 
@@ -251,10 +248,6 @@ TILE_HELM             = (3843, 6460)  # helm loc tile (template coords)
 TRIM_COOLDOWN_TICKS   = 50           # ~30 seconds between gusts
 TRIM_GUST_WINDOW      = 15           # ticks the Trim op stays available
 
-# Mast tier table — all 7 tiers from the wiki.
-# boost_ticks varies by boat size (mahogany raft=26, skiff/sloop=27).
-MAST_TIERS: List['MastTierDef'] = []  # populated after MastTierDef defined
-
 FACILITY_LOCKEDIN_NAVIGATING = 3
 
 # SET/RESET_INTERACTION_MODE fields
@@ -332,14 +325,6 @@ CS2_BOAT_SELECTION_INIT     = refs.client_scripts.sailing_boat_selection_init   
 CS2_CHAT_RESTORE_INPUT      = refs.client_scripts.chatdefault_restoreinput    # chatdefault_restoreinput
 SLOT_MAINMODAL              = (161, 16)
 
-# Cargo hold inventory IDs (per data slot)
-INV_CARGO_HOLD = {
-    1: 963,   # sailing_boat_1_cargohold
-    2: 964,   # sailing_boat_2_cargohold
-    3: 965,   # sailing_boat_3_cargohold
-    4: 966,   # sailing_boat_4_cargohold
-    5: 967,   # sailing_boat_5_cargohold
-}
 INV_BANK_ID = 95
 
 # ═══════════════════════════════════════════════════════════════════
@@ -360,7 +345,25 @@ _SLOT_FACILITIES_UNALT   = 4
 _SLOT_NAME_1             = 5
 _SLOT_NAME_2             = 6
 _SLOT_NAME_3             = 7
+_SLOT_KEEL               = 8
+_SLOT_HULL               = 9
+_SLOT_SAIL               = 10
+_SLOT_STEERING           = 11
+_SLOT_FLAG               = 13
+_SLOT_BRAZIER            = 14
+_SLOT_TRIM               = 26
 _SLOT_HOTSPOT_0          = 15
+
+
+def sail_pattern_varbit(slot: int) -> int:
+    """The five saved sail patterns use their own contiguous varbit family."""
+    assert 1 <= slot <= 5
+    return refs.varbits.sailing_boat_1_sail_pattern + slot - 1
+
+
+def stored_boat_hp_varbit(slot: int) -> int:
+    """Stored current HP for a player boat slot, in the separate HP varbit family."""
+    return VB_BOAT_1_STORED_HP + slot - 1
 
 
 def boat_slot_varbit(slot: int, offset: int) -> int:
@@ -434,12 +437,6 @@ PRELOAD_ANIMS = [
 # ═══════════════════════════════════════════════════════════════════
 RAFT_STATS = {
     "boat_type": 8110,
-    "hp": 20,
-    "hp_max": 20,
-    "basespeed": 192,
-    "speedcap": 320,
-    "boost_duration": 20,
-    "acceleration": 64,
     "stab_def": 24,
     "slash_def": 11,
     "crush_def": 6,
@@ -538,29 +535,6 @@ class SailConfig:
 
 
 @dataclass(frozen=True)
-class MastTierDef:
-    """Per-mast-tier stats (XP, boost duration, acceleration, storm).
-
-    boost_ticks is a dict keyed by boat type key because mahogany
-    raft=26 while skiff/sloop=27 — the only cross-axis difference.
-    All other values are shared across boat sizes.
-
-    The active MastTierDef is stored on session.sailing_mast_tier
-    at board time.  When the shipyard system lands, it writes the
-    correct tier based on what's built — zero behavior code changes.
-
-    Wiki source: https://oldschool.runescape.wiki/w/Mast_and_sails
-    """
-    key: str                            # "wooden", "oak", "teak", ...
-    sailing_level: int                  # min sailing level to install
-    construction_level: int             # min construction level
-    boost_ticks: Dict[str, int]         # {"raft": 20, "skiff": 20, "sloop": 20}
-    acceleration: float                 # 0.5 or 1.0
-    trim_xp: float                      # sailing XP per trim
-    storm_resistance: int               # 0=none, 1=partial, 2=full
-
-
-@dataclass(frozen=True)
 class HelmConfig:
     """Helm animation config for one boat type."""
     loc_inactive: int                   # helm loc at rest
@@ -606,50 +580,6 @@ class BoatTypeDef:
     # desyncing the rigged sail pair.
     helm_tile: Tuple[int, int] = None
     hotspots: tuple = ()            # Tuple[HotspotDef, ...] — per-type hotspot positions
-
-
-@dataclass(frozen=True)
-class DockDef:
-    """One dock location.  Core fields (name, ret, loc, boat) are
-    capture-confirmed.  Plugin fields (dbrow, gangplank_loc_id,
-    noticeboard_loc_id, ledger_loc_id, sailing_level, nav) are from
-    the RuneLite port-tasks plugin and verified against osrs-dumps."""
-    name: str                           # "Port Sarim" — disembark message
-    ret: Tuple[int, int]                # (x, z) disembark tile
-    loc: Tuple[int, int]                # (x, z) gangplank loc tile
-    boat: Tuple[int, int]               # (x, z) boat world tile
-    # — plugin-extracted fields —
-    dbrow: int = 0                      # DB table row ID (task system key)
-    gangplank_loc_id: int = 0           # loc ID of the gangplank object
-    noticeboard_loc_id: int = -1        # loc ID of notice board (-1 = none)
-    ledger_loc_id: int = 0              # loc ID of the ledger object
-    sailing_level: int = 1              # sailing level required
-    nav: Tuple[int, int] = (0, 0)      # navigation reference point (world)
-    # — existing optional fields —
-    angle: int = 0                      # boat spawn angle 0..2047
-    level: int = 0                      # plane (0 for all ocean docks)
-    boat_type_key: str = "raft"         # key into BOAT_TYPES
-    confirmed: bool = False             # True = capture-verified coords
-
-    @property
-    def is_mooring_point(self) -> bool:
-        return 59867 <= self.gangplank_loc_id <= 59893
-
-    @property
-    def return_coords(self) -> Tuple[int, int, int]:
-        return (*self.ret, self.level)
-
-    @property
-    def boat_fine_x(self) -> int:
-        return self.boat[0] * 128 + 64
-
-    @property
-    def boat_fine_z(self) -> int:
-        return self.boat[1] * 128 + 64
-
-    @property
-    def disembark_message(self) -> str:
-        return f"You disembark at {self.name}."
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -708,20 +638,6 @@ RAFT_HELM = HelmConfig(
     keepalive_ticks=HELM_KEEPALIVE_TICKS,  # 10
 )
 
-# ── Mast tier table (wiki-sourced, all 7 tiers) ─────────────────
-MAST_TIERS.clear()
-MAST_TIERS.extend([
-    MastTierDef("wooden",    1,  1, {"raft": 20, "skiff": 20, "sloop": 20}, 0.5,  10.5, 0),
-    MastTierDef("oak",      24, 11, {"raft": 22, "skiff": 22, "sloop": 22}, 0.5,  19.5, 1),
-    MastTierDef("teak",     36, 26, {"raft": 24, "skiff": 24, "sloop": 24}, 0.5,  30.0, 1),
-    MastTierDef("mahogany", 52, 45, {"raft": 26, "skiff": 27, "sloop": 27}, 0.5,  48.0, 1),
-    MastTierDef("camphor",  68, 60, {"raft": 30, "skiff": 30, "sloop": 30}, 1.0,  64.0, 2),
-    MastTierDef("ironwood", 83, 77, {"raft": 33, "skiff": 33, "sloop": 33}, 1.0,  80.0, 2),
-    MastTierDef("rosewood", 94, 85, {"raft": 36, "skiff": 36, "sloop": 36}, 1.0, 125.0, 2),
-])
-
-MAST_TIER_BY_KEY: Dict[str, 'MastTierDef'] = {t.key: t for t in MAST_TIERS}
-
 RAFT_TYPE = BoatTypeDef(
     key="raft",
     stats=RAFT_STATS,
@@ -773,14 +689,7 @@ SKIFF_DECK_LOCS = [
 
 SKIFF_STATS = {
     "boat_type": 8111,          # dbrow sailing_boat_skiff
-    "hp": 80,
-    "hp_max": 80,
-    "basespeed": 192,
-    "speedcap": 384,
-    "boost_duration": 20,
-    "acceleration": 64,
     "defence": 10,
-    "armour": 100,
     "stab_def": 26,
     "slash_def": 19,
     "crush_def": 13,
@@ -906,14 +815,7 @@ SLOOP_DECK_LOCS = [
 
 SLOOP_STATS = {
     "boat_type": 8112,          # dbrow sailing_boat_sloop
-    "hp": 110,                  # hull_large(40) + bronze_keel_large(70)
-    "hp_max": 110,
-    "basespeed": 192,           # hull_large dbrow 8175
-    "speedcap": 448,            # hull_large dbrow 8175
-    "boost_duration": 20,       # mast_large dbrow 8196
-    "acceleration": 64,
     "defence": 15,
-    "armour": 100,              # keel_large dbrow 8231
     "stab_def": 28,
     "slash_def": 27,
     "crush_def": 20,
@@ -1001,270 +903,6 @@ SLOOP_TYPE = BoatTypeDef(
     helm_tile=(3843, 6443),     # capture-confirmed: 59610 at (3883,6443,1)
     hotspots=SLOOP_HOTSPOTS,
 )
-
-
-# ═══════════════════════════════════════════════════════════════════
-# DOCK LIST — 32 gangplank ports + 27 mooring points (59 total)
-#
-# Capture-confirmed docks have confirmed=True and exact ret/loc/boat.
-# Plugin-sourced docks have confirmed=False; ret/loc/boat are
-# approximations from nav coords — each needs a capture pass.
-#
-# Sorted by sailing level, then alphabetically.
-# ═══════════════════════════════════════════════════════════════════
-
-# ── Boat facing directions ───────────────────────────────────
-#   angle=0     South
-#   angle=256   South-West
-#   angle=512   West
-#   angle=768   North-West
-#   angle=1024  North
-#   angle=1280  North-East
-#   angle=1536  East
-#   angle=1792  South-East
-
-DOCK_LIST: List[DockDef] = [
-    # ── Level 1 ──────────────────────────────────────────────────
-    DockDef("Port Sarim",       (3050, 3193), (3051, 3194), (3053, 3193),
-            dbrow=8587, gangplank_loc_id=59835, noticeboard_loc_id=60287,
-            ledger_loc_id=60322, sailing_level=1, nav=(3056, 3194),
-            confirmed=True),
-    DockDef("The Pandemonium",  (3069, 2987), (3070, 2987), (3072, 2987),
-            dbrow=8588, gangplank_loc_id=59836, noticeboard_loc_id=60288,
-            ledger_loc_id=60324, sailing_level=1, nav=(3078, 2987),
-            confirmed=True),
-    # ── Level 5 ──────────────────────────────────────────────────
-    DockDef("Land's End",       (1506, 3403), (1507, 3403), (1509, 3403),
-            dbrow=8589, gangplank_loc_id=59837, noticeboard_loc_id=60295,
-            ledger_loc_id=60335, sailing_level=5, nav=(1509, 3403)),
-    DockDef("Hosidius",         (1726, 3453), (1726, 3452), (1726, 3450),
-            dbrow=8591, gangplank_loc_id=59839, noticeboard_loc_id=-1,
-            ledger_loc_id=60336, sailing_level=5, nav=(1726, 3450),
-            angle=512),
-    # ── Level 10 ─────────────────────────────────────────────────
-    DockDef("Musa Point",       (2960, 3146), (2961, 3146), (2963, 3146),
-            dbrow=8590, gangplank_loc_id=59838, noticeboard_loc_id=60296,
-            ledger_loc_id=60323, sailing_level=10, nav=(2963, 3146),
-            angle=1024),
-    # ── Level 15 ─────────────────────────────────────────────────
-    DockDef("Port Piscarilius", (1845, 3688), (1845, 3687), (1845, 3684),
-            dbrow=8594, gangplank_loc_id=59842, noticeboard_loc_id=60293,
-            ledger_loc_id=60332, sailing_level=15, nav=(1845, 3684)),
-    # ── Level 18 ─────────────────────────────────────────────────
-    DockDef("Rimmington",       (2924, 3175), (2925, 3175), (2927, 3175),
-            dbrow=8592, gangplank_loc_id=59840,
-            sailing_level=18),
-    # ── Level 20 ─────────────────────────────────────────────────
-    DockDef("Catherby",         (2793, 3408), (2794, 3408), (2796, 3408),
-            dbrow=8593, gangplank_loc_id=59841, noticeboard_loc_id=60289,
-            ledger_loc_id=60325, sailing_level=20, nav=(2796, 3408)),
-    # ── Level 25 ─────────────────────────────────────────────────
-    DockDef("Brimhaven",        (2751, 3231), (2752, 3231), (2754, 3231),
-            dbrow=8595, gangplank_loc_id=59843, noticeboard_loc_id=60298,
-            ledger_loc_id=60328, sailing_level=25, nav=(2754, 3231)),
-    # ── Level 28 ─────────────────────────────────────────────────
-    DockDef("Ardougne",         (2667, 3259), (2668, 3259), (2670, 3259),
-            dbrow=8596, gangplank_loc_id=59844, noticeboard_loc_id=60297,
-            ledger_loc_id=60327, sailing_level=28, nav=(2670, 3259)),
-    # ── Level 30 ─────────────────────────────────────────────────
-    DockDef("Port Khazard",     (2685, 3162), (2686, 3162), (2688, 3162),
-            dbrow=8597, gangplank_loc_id=59845, noticeboard_loc_id=60290,
-            ledger_loc_id=60329, sailing_level=30, nav=(2688, 3162)),
-    # ── Level 34 ─────────────────────────────────────────────────
-    DockDef("Witchaven",        (2726, 3286), (2727, 3286), (2729, 3286),
-            dbrow=8598, gangplank_loc_id=59846,
-            sailing_level=34),
-    # ── Level 36 ─────────────────────────────────────────────────
-    DockDef("Entrana",          (2880, 3336), (2881, 3336), (2883, 3336),
-            dbrow=8599, gangplank_loc_id=59847, noticeboard_loc_id=-1,
-            ledger_loc_id=60326, sailing_level=36, nav=(2883, 3336)),
-    # ── Level 38 ─────────────────────────────────────────────────
-    DockDef("Civitas illa Fortis", (1766, 3144), (1767, 3144), (1769, 3144),
-            dbrow=8600, gangplank_loc_id=59848, noticeboard_loc_id=60294,
-            ledger_loc_id=60333, sailing_level=38, nav=(1769, 3144)),
-    # ── Level 40 ─────────────────────────────────────────────────
-    DockDef("Corsair Cove",     (2583, 2844), (2584, 2844), (2586, 2844),
-            dbrow=8601, gangplank_loc_id=59849, noticeboard_loc_id=60299,
-            ledger_loc_id=60330, sailing_level=40, nav=(2586, 2844)),
-    # ── Level 42 ─────────────────────────────────────────────────
-    DockDef("Cairn Isle",       (2742, 2952), (2743, 2952), (2745, 2952),
-            dbrow=8602, gangplank_loc_id=59850, noticeboard_loc_id=-1,
-            ledger_loc_id=60337, sailing_level=42, nav=(2745, 2952)),
-    # ── Level 44 ─────────────────────────────────────────────────
-    DockDef("Sunset Coast",     (1513, 2974), (1512, 2974), (1510, 2974),
-            dbrow=8603, gangplank_loc_id=59851, noticeboard_loc_id=-1,
-            ledger_loc_id=60338, sailing_level=44, nav=(1510, 2974)),
-    # ── Level 45 ─────────────────────────────────────────────────
-    DockDef("The Summer Shore", (3174, 2368), (3172, 2367), (3174, 2364),
-            dbrow=8604, gangplank_loc_id=59852, noticeboard_loc_id=60300,
-            ledger_loc_id=60339, sailing_level=45, nav=(3174, 2364)),
-    # ── Level 46 ─────────────────────────────────────────────────
-    DockDef("Aldarin",          (1452, 2969), (1452, 2970), (1452, 2973),
-            dbrow=8605, gangplank_loc_id=59853, noticeboard_loc_id=60301,
-            ledger_loc_id=60340, sailing_level=46, nav=(1452, 2973),
-            angle=1024),
-    # ── Level 48 ─────────────────────────────────────────────────
-    DockDef("Ruins of Unkah",   (3145, 2825), (3141, 2824), (3143, 2824),
-            dbrow=8606, gangplank_loc_id=59854, noticeboard_loc_id=60291,
-            ledger_loc_id=60331, sailing_level=48, nav=(3143, 2824)),
-    # ── Level 50 ─────────────────────────────────────────────────
-    DockDef("Void Knights' Outpost", (2648, 2683), (2649, 2683), (2651, 2683),
-            dbrow=8607, gangplank_loc_id=59855, noticeboard_loc_id=60302,
-            ledger_loc_id=60341, sailing_level=50, nav=(2651, 2683)),
-    DockDef("Port Roberts",     (1855, 3307), (1856, 3307), (1858, 3307),
-            dbrow=8608, gangplank_loc_id=59856, noticeboard_loc_id=60303,
-            ledger_loc_id=60342, sailing_level=50, nav=(1858, 3307)),
-    # ── Level ?? (Red Rock — level not confirmed) ────────────────
-    DockDef("Red Rock",         (2811, 2510), (2812, 2510), (2814, 2510),
-            dbrow=8609, gangplank_loc_id=59857, noticeboard_loc_id=60304,
-            ledger_loc_id=60343, sailing_level=50, nav=(2814, 2510)),
-    # ── Level 62 ─────────────────────────────────────────────────
-    DockDef("Rellekka",         (2627, 3709), (2628, 3709), (2630, 3709),
-            dbrow=8610, gangplank_loc_id=59858, noticeboard_loc_id=60292,
-            ledger_loc_id=60334, sailing_level=62, nav=(2630, 3709)),
-    # ── Level 65 ─────────────────────────────────────────────────
-    DockDef("Etceteria",        (2609, 3836), (2610, 3836), (2612, 3836),
-            dbrow=8611, gangplank_loc_id=59859, noticeboard_loc_id=60305,
-            ledger_loc_id=60344, sailing_level=65, nav=(2612, 3836)),
-    # ── Level 66 ─────────────────────────────────────────────────
-    DockDef("Port Tyras",       (2138, 3115), (2139, 3115), (2141, 3115),
-            dbrow=8612, gangplank_loc_id=59860, noticeboard_loc_id=60306,
-            ledger_loc_id=60347, sailing_level=66, nav=(2141, 3115)),
-    # ── Level 67 ─────────────────────────────────────────────────
-    DockDef("Deepfin Point",    (1920, 2752), (1921, 2752), (1923, 2752),
-            dbrow=8613, gangplank_loc_id=59861, noticeboard_loc_id=60307,
-            ledger_loc_id=60348, sailing_level=67, nav=(1923, 2752)),
-    # ── Level 68 ─────────────────────────────────────────────────
-    DockDef("Jatizso",          (2409, 3776), (2410, 3776), (2412, 3776),
-            dbrow=8614, gangplank_loc_id=59862, noticeboard_loc_id=-1,
-            ledger_loc_id=60346, sailing_level=68, nav=(2412, 3776)),
-    DockDef("Neitiznot",        (2299, 3782), (2300, 3782), (2302, 3782),
-            dbrow=8615, gangplank_loc_id=59863, noticeboard_loc_id=-1,
-            ledger_loc_id=60345, sailing_level=68, nav=(2302, 3782)),
-    # ── Level 70 ─────────────────────────────────────────────────
-    DockDef("Prifddinas",       (2155, 3319), (2156, 3319), (2158, 3319),
-            dbrow=8616, gangplank_loc_id=59864, noticeboard_loc_id=60308,
-            ledger_loc_id=60349, sailing_level=70, nav=(2158, 3319)),
-    # ── Level 75 ─────────────────────────────────────────────────
-    DockDef("Piscatoris",       (2297, 3689), (2298, 3689), (2300, 3689),
-            dbrow=8617, gangplank_loc_id=59865, noticeboard_loc_id=-1,
-            ledger_loc_id=60350, sailing_level=75, nav=(2300, 3689)),
-    # ── Level 76 ─────────────────────────────────────────────────
-    DockDef("Lunar Isle",       (2154, 3881), (2155, 3881), (2157, 3881),
-            dbrow=8618, gangplank_loc_id=59866, noticeboard_loc_id=60309,
-            ledger_loc_id=60351, sailing_level=76, nav=(2157, 3881)),
-    # ── Mooring points (islands — loc 59867–59893) ────────────────
-    # Coords approximated from charting task positions on each island.
-    # confirmed=False — needs rsprox capture verification.
-    # Sorted by sailing level, then alphabetically.
-    # ── Level 40 ─────────────────────────────────────────────────
-    DockDef("Dognose Island",   (3049, 2656), (3050, 2656), (3052, 2656),
-            dbrow=8622, gangplank_loc_id=59870,
-            sailing_level=40),
-    # ── Level 42 ─────────────────────────────────────────────────
-    DockDef("Chinchompa Island",(1886, 3424), (1887, 3424), (1889, 3424),
-            dbrow=8639, gangplank_loc_id=59887,
-            sailing_level=42),
-    # ── Level 45 ─────────────────────────────────────────────────
-    DockDef("Remote Island",    (2946, 2584), (2947, 2584), (2949, 2584),
-            dbrow=8623, gangplank_loc_id=59871,
-            sailing_level=45),
-    DockDef("The Little Pearl", (3336, 2179), (3337, 2179), (3339, 2179),
-            dbrow=8624, gangplank_loc_id=59872,
-            sailing_level=45),
-    # ── Level 46 ─────────────────────────────────────────────────
-    DockDef("Vatrachos Island", (1895, 2994), (1896, 2994), (1898, 2994),
-            dbrow=8628, gangplank_loc_id=59876,
-            sailing_level=46),
-    # ── Level 47 ─────────────────────────────────────────────────
-    DockDef("The Onyx Crest",   (2962, 2264), (2963, 2264), (2965, 2264),
-            dbrow=8625, gangplank_loc_id=59873,
-            sailing_level=47),
-    # ── Level 49 ─────────────────────────────────────────────────
-    DockDef("Shimmering Atoll", (1592, 2755), (1593, 2755), (1595, 2755),
-            dbrow=8637, gangplank_loc_id=59885,
-            sailing_level=49),
-    # ── Level 51 ─────────────────────────────────────────────────
-    DockDef("Anglers' Retreat", (2475, 2707), (2476, 2707), (2478, 2707),
-            dbrow=8629, gangplank_loc_id=59877,
-            sailing_level=51),
-    # ── Level 52 ─────────────────────────────────────────────────
-    DockDef("Last Light",       (2839, 2300), (2840, 2300), (2842, 2300),
-            dbrow=8626, gangplank_loc_id=59874,
-            sailing_level=52),
-    # ── Level 54 ─────────────────────────────────────────────────
-    DockDef("Minotaurs' Rest",  (1977, 3106), (1978, 3106), (1980, 3106),
-            dbrow=8630, gangplank_loc_id=59878,
-            sailing_level=54),
-    # ── Level 55 ─────────────────────────────────────────────────
-    DockDef("Isle of Souls",    (2127, 2983), (2128, 2983), (2130, 2983),
-            dbrow=8619, gangplank_loc_id=59867,
-            sailing_level=55),
-    # ── Level 56 ─────────────────────────────────────────────────
-    DockDef("Isle of Bones",    (2487, 2530), (2488, 2530), (2490, 2530),
-            dbrow=8631, gangplank_loc_id=59879,
-            sailing_level=56),
-    # ── Level 58 ─────────────────────────────────────────────────
-    DockDef("Laguna Aurorae",   (1769, 2588), (1770, 2588), (1772, 2588),
-            dbrow=8638, gangplank_loc_id=59886,
-            sailing_level=58),
-    # ── Level 60 ─────────────────────────────────────────────────
-    DockDef("Charred Island",   (2633, 2392), (2634, 2392), (2636, 2392),
-            dbrow=8627, gangplank_loc_id=59875,
-            sailing_level=60),
-    # ── Level 61 ─────────────────────────────────────────────────
-    DockDef("Tear of the Soul", (2341, 2768), (2342, 2768), (2344, 2768),
-            dbrow=8632, gangplank_loc_id=59880,
-            sailing_level=61),
-    # ── Level 63 ─────────────────────────────────────────────────
-    DockDef("Wintumber Island", (2065, 2608), (2066, 2608), (2068, 2608),
-            dbrow=8633, gangplank_loc_id=59881,
-            sailing_level=63),
-    # ── Level 64 ─────────────────────────────────────────────────
-    DockDef("The Crown Jewel",  (1769, 2663), (1770, 2663), (1772, 2663),
-            dbrow=8634, gangplank_loc_id=59882,
-            sailing_level=64),
-    # ── Level 66 ─────────────────────────────────────────────────
-    DockDef("Lledrith Island",  (2093, 3172), (2094, 3172), (2096, 3172),
-            dbrow=8640, gangplank_loc_id=59888,
-            sailing_level=66),
-    # ── Level 69 ─────────────────────────────────────────────────
-    DockDef("Rainbow's End",    (2335, 2267), (2336, 2267), (2338, 2267),
-            dbrow=8635, gangplank_loc_id=59883,
-            sailing_level=69),
-    # ── Level 72 ─────────────────────────────────────────────────
-    DockDef("Sunbleak Island",  (2204, 2303), (2205, 2303), (2207, 2303),
-            dbrow=8636, gangplank_loc_id=59884,
-            sailing_level=72),
-    # ── Level 73 ─────────────────────────────────────────────────
-    DockDef("Ynysdail",         (2205, 3484), (2206, 3484), (2208, 3484),
-            dbrow=8641, gangplank_loc_id=59889,
-            sailing_level=73),
-    # ── Level 74 ─────────────────────────────────────────────────
-    DockDef("Waterbirth Island",(2544, 3759), (2545, 3759), (2547, 3759),
-            dbrow=8620, gangplank_loc_id=59868,
-            sailing_level=74),
-    # ── Level 76 ─────────────────────────────────────────────────
-    DockDef("Buccaneers' Haven",(2068, 3675), (2069, 3675), (2071, 3675),
-            dbrow=8642, gangplank_loc_id=59890,
-            sailing_level=76),
-    # ── Level 79 ─────────────────────────────────────────────────
-    DockDef("Drumstick Isle",   (2132, 3589), (2133, 3589), (2135, 3589),
-            dbrow=8643, gangplank_loc_id=59891,
-            sailing_level=79),
-    # ── Level 80 ─────────────────────────────────────────────────
-    DockDef("Weiss",            (2844, 3940), (2845, 3940), (2847, 3940),
-            dbrow=8621, gangplank_loc_id=59869,
-            sailing_level=80),
-    # ── Level 81 ─────────────────────────────────────────────────
-    DockDef("Brittle Isle",     (1897, 4069), (1898, 4069), (1900, 4069),
-            dbrow=8644, gangplank_loc_id=59892,
-            sailing_level=81),
-    # ── Level 87 ─────────────────────────────────────────────────
-    DockDef("Grimstone",        (2878, 4078), (2879, 4078), (2881, 4078),
-            dbrow=8645, gangplank_loc_id=59893,
-            sailing_level=87),
-]
 
 
 # ═══════════════════════════════════════════════════════════════════

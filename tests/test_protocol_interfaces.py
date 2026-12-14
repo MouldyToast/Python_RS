@@ -12,7 +12,9 @@ from api.player_output.dialogs import PAUSEBUTTON_HANDLERS
 from engine.events.event_bus import EventBus
 from net import client_encoders, interface_codecs, interface_output
 from content.interfaces import welcome_screen
-from content.skills.sailing.sailing_cargo_hold import INV_CARGOHOLD, _on_main_withdraw
+from api.sailing.cargo import INV_CARGO_HOLD
+from api.sailing.cargo_whitelist import SailingCargoWhitelist
+from content.skills.sailing.sailing_cargo_hold import _on_main_withdraw
 from engine.game.inv import INV_INVENTORY, Inv
 from engine.process.player_login_process import send_login_packets
 from net.browser_server import relay_input, relay_ticks
@@ -167,22 +169,30 @@ class InterfacePackets(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(row["entries"][-1], (62, 4452))
 
     def test_cargo_withdraw_uses_the_clicked_slot_and_updates_the_other_inventory(self):
-        cargo = Inv(INV_CARGOHOLD, 240)
+        self.session.sailing_data_slot = 2
+        cargo_id = INV_CARGO_HOLD[2]
+        legacy = Inv(INV_CARGO_HOLD[1], 240)
+        legacy[1] = (995, 90)
+        cargo = Inv(cargo_id, 240)
         cargo[0], cargo[1] = (995, 8), (995, 17)
         cargo.clear_modified()
         backpack = Inv(INV_INVENTORY, 28, stack="always")
-        self.session.invs = {INV_CARGOHOLD: cargo, INV_INVENTORY: backpack}
-        self.session.inv_transmitted = {INV_CARGOHOLD}
-        self.session.varps = SimpleNamespace(get_varbit=lambda _: 0)
+        self.session.invs = {legacy.inv_id: legacy, cargo_id: cargo, INV_INVENTORY: backpack}
+        self.session.inv_transmitted = {cargo_id}
+        self.session.varps = SimpleNamespace(get_varbit=lambda _: 0, set_varp=Mock())
         self.session.username = "rider"
-        _on_main_withdraw(self.session, SimpleNamespace(), op=3, sub=1)
+        whitelist = SailingCargoWhitelist(frozenset(), frozenset())
+        server = SimpleNamespace(sailing_cargo_whitelist=whitelist, obj_types={})
+        with patch("content.skills.sailing.sailing_cargo_hold._flush_varps"):
+            _on_main_withdraw(self.session, server, op=3, sub=1)
+        self.assertEqual(legacy[1], (995, 90))
         self.assertEqual(cargo[0], (995, 8))
         self.assertEqual(cargo[1], (995, 12))
         self.assertEqual(backpack[0], (995, 5))
         packet, payload = self.packets[0]
         self.assertEqual(packet[0], ServerProt.UPDATE_INV_PARTIAL[0])
         self.assertLess(int.from_bytes(payload[:4], "big", signed=True), -70000)
-        self.assertEqual(int.from_bytes(payload[4:6], "big"), INV_CARGOHOLD)
+        self.assertEqual(int.from_bytes(payload[4:6], "big"), cargo_id)
 
     async def test_immediate_send_and_browser(self):
         target = (0x2345, 0x189)

@@ -38,7 +38,7 @@ import logging
 from net.protocol import encode_if_open_sub
 from api.config import refs
 from engine.events.event_bus import PluginScript
-from api.script.script_dsl import on_op_npc, on_if_button_id, on_if_close_id
+from api.script.script_dsl import on_op_npc, on_op_held, on_if_button_id, on_if_close_id
 from api.player_output.ui_api import (
     run_client_script, _send_now, if_open_main_modal,
     if_open_main_side_pair, mes,
@@ -76,7 +76,10 @@ from content.skills.sailing.sailing_defs import (
     VB_PLAYER_IS_ON_PLAYER_BOAT,
     VP_SIDEPANEL_BOAT_ARMOUR,
     VB_SIDEPANEL_BASESPEED, VB_SIDEPANEL_SPEEDCAP,
-    VB_SIDEPANEL_BOOST_DURATION, VB_SIDEPANEL_ACCELERATION,
+    VB_SIDEPANEL_BOOST_DURATION, VB_SIDEPANEL_ACCELERATION, VB_SIDEPANEL_FACILITY_SAIL,
+    VB_SIDEPANEL_FACILITY_HULL, VB_SIDEPANEL_FACILITY_KEEL, stored_boat_hp_varbit,
+    VB_SIDEPANEL_FACILITY_HELM, VB_SIDEPANEL_RAPID_RESISTANCE, sail_pattern_varbit,
+    _SLOT_BRAZIER, _SLOT_FLAG, _SLOT_HULL, _SLOT_KEEL, _SLOT_SAIL, _SLOT_STEERING, _SLOT_TRIM, boat_slot_varbit,
     VB_MINIMAP_STATE, VB_BUSY,
     VB_BOARDED_BOAT_NAME_2, VB_BOARDED_BOAT_NAME_3,
     VP_SIDEPANEL_BOAT_TYPE, VP_SIDEPANEL_BOAT_DEFENCE,
@@ -98,6 +101,13 @@ from content.skills.sailing.sailing_defs import (
 )
 
 from api.player_output.output import _flush_varps
+from api.sailing.cargo import INV_CARGO_HOLD, cargo_capacity_of, fit_cargo_into
+from api.sailing.hull_keel_definitions import fitted_hull_keel
+from api.sailing.boat_definitions import BOAT_TYPE_IDS
+from api.sailing.boat_part_definitions import (
+    clear_cosmetic_sidepanel, fit_boat_part_models, fitted_part, sync_cosmetic_sidepanel,
+)
+from api.sailing.mast_definitions import fit_configured_sails, fitted_mast
 from api.sailing.sailing_ui_helpers import (
     _pkt, _set_varbit, _set_varp, _if_sethide, _if_settext,
     _minimap_toggle, _play_music, _if_setevents,
@@ -154,6 +164,10 @@ OPFLAGS_SHIPYARD_HELM       = 0b10000      # op5 only
 OPFLAGS_SHIPYARD_CARGO      = 0b10000      # op5 only
 OPFLAGS_SHIPYARD_SAIL       = 0b0          # no ops
 
+SYNTH_PART_SWAP = 2104
+SYNTH_PART_SWAP_AFTER = 2103
+SYNTH_PART_SWAP_AFTER_DELAY = 15
+
 # -- Shipyard area (root world, from capture) --
 SHIPYARD_PLAYER_X           = 2084
 SHIPYARD_PLAYER_Z           = 2730
@@ -168,9 +182,6 @@ NPC_SHIPWRIGHT_PORT_SARIM   = 15363
 
 # Loc IDs for helm/sail/cargo — used to identify which opflag override
 # to apply.  These are the functional deck locs (shape=10).
-LOC_HELM_STEERING           = 59554
-LOC_SAIL_WOOD               = 59530
-LOC_SAIL_LINEN              = 29506
 LOC_CARGO_HOLD              = 60245
 
 # -- Schematics table (customisation interface trigger) --
@@ -211,7 +222,6 @@ SHOP_STOCK = [
 
 # Repair
 REPAIR_COST                 = 500
-VB_BOAT_1_STORED_HP         = refs.varbits.sailing_boat_1_stored_hp        # persisted boat HP
 VP_TRACKING_COINS_LOST      = refs.varps.tracking_coins_lost
 SYNTH_REPAIR_1              = 2104
 SYNTH_REPAIR_2              = 2103
@@ -273,6 +283,8 @@ _BOAT_STOCK = [
 ]
 
 OBJ_COINS                   = 995
+OBJ_ETERNAL_BRAZIER_SCHEMATIC = 32403
+SYNTH_READ_SCHEMATIC         = 2655
 STAT_SAILING                = 23
 
 SYNTH_BUILD                 = 938
@@ -289,18 +301,6 @@ def _build_placeholder_lookup():
         for hs in table:
             _PLACEHOLDER_TO_HOTSPOT[hs.loc_id] = hs.index
 _build_placeholder_lookup()
-
-# All unique facility loc IDs — used to register OPLOC5 "Modify"
-_FACILITY_LOC_IDS = set()
-def _build_facility_loc_set():
-    from content.skills.sailing.sailing_facility_defs import (
-        FACILITY_OPTIONS_BY_BOAT,
-    )
-    for _opts in FACILITY_OPTIONS_BY_BOAT.values():
-        for _hs_opts in _opts:
-            for _fac in _hs_opts:
-                _FACILITY_LOC_IDS.add(_fac.loc_id)
-_build_facility_loc_set()
 
 # Max boats per sailing level bracket
 def _max_boats(level):
@@ -446,8 +446,12 @@ def _shipyard_teleport(session, server):
 
     _set_varbit(session, VB_BOARDED_BOAT_NAME_2, name_2)
     _set_varbit(session, VB_BOARDED_BOAT_NAME_3, name_3)
-    _set_varbit(session, VB_SIDEPANEL_HP_MAX, stats["hp_max"])
-    _set_varbit(session, VB_SIDEPANEL_HP, stats["hp"])
+    hull_keel = fitted_hull_keel(server.sailing_hull_keel_definitions, session.varps, boat_type.key, boat_slot)
+    _set_varbit(session, VB_SIDEPANEL_FACILITY_HULL, hull_keel.hull_tier)
+    _set_varbit(session, VB_SIDEPANEL_FACILITY_KEEL, hull_keel.keel_tier)
+    _set_varbit(session, VB_SIDEPANEL_HP_MAX, hull_keel.hitpoints)
+    _set_varbit(session, VB_SIDEPANEL_HP, hull_keel.hitpoints)
+    _set_varp(session, VP_SIDEPANEL_BOAT_ARMOUR, hull_keel.armour)
     _set_varbit(session, VB_SIDEPANEL_HELM_STATUS, 1)
     _set_varbit(session, VB_SIDEPANEL_REPAIRKITS, stats["repairkits"])
     _set_varbit(session, VB_SIDEPANEL_STATS_UPDATE, 0)
@@ -463,12 +467,20 @@ def _shipyard_teleport(session, server):
     _set_varp(session, VP_SIDEPANEL_MAGIC_DEF, stats["magic_def"])
 
     # Speed stats
-    _set_varbit(session, VB_SIDEPANEL_BASESPEED, stats["basespeed"])
-    _set_varbit(session, VB_SIDEPANEL_SPEEDCAP, stats["speedcap"])
-    _set_varbit(session, VB_SIDEPANEL_BOOST_DURATION,
-                stats["boost_duration"])
-    _set_varbit(session, VB_SIDEPANEL_ACCELERATION,
-                stats["acceleration"])
+    _set_varbit(session, VB_SIDEPANEL_BASESPEED, hull_keel.base_speed)
+    _set_varbit(session, VB_SIDEPANEL_SPEEDCAP, hull_keel.speed_cap)
+    sail_tier, mast = fitted_mast(server.sailing_mast_definitions, session.varps, boat_type.key, boat_slot)
+    parts = server.sailing_boat_parts[BOAT_TYPE_IDS[boat_type.key]]
+    boat_type = fit_configured_sails(boat_type, mast, parts, session.varps, boat_slot)
+    boat_type = fit_boat_part_models(boat_type, parts, session.varps, boat_slot)
+    steering_tier, steering = fitted_part(parts, session.varps, boat_slot, "steering")
+    _set_varbit(session, VB_SIDEPANEL_FACILITY_HELM, steering_tier)
+    _set_varbit(session, VB_SIDEPANEL_RAPID_RESISTANCE, steering.rapid_resistance)
+    session._shipyard_boat_type = boat_type
+    sync_cosmetic_sidepanel(session.varps, parts, boat_slot)
+    _set_varbit(session, VB_SIDEPANEL_FACILITY_SAIL, sail_tier)
+    _set_varbit(session, VB_SIDEPANEL_BOOST_DURATION, mast.boost_ticks)
+    _set_varbit(session, VB_SIDEPANEL_ACCELERATION, mast.acceleration)
 
     # Shipyard-specific display state
     _set_varbit(session, VB_SIDEPANEL_VISIBLE, 1)
@@ -509,25 +521,14 @@ def _shipyard_teleport(session, server):
     # stale index stays in tracker.order; next tick's select_boats
     # queues a pending_removal whose count-trim kills the shipyard
     # entity along with the stale entry.
-    moored_idx = getattr(session, "sailing_moored_index", None)
-    if moored_idx is not None:
-        from api.sailing.boat_manager import get_live_boat
-        from content.skills.sailing.sailing_gangplank import (
-            _despawn_moored_boat,
-        )
-        _rec = get_live_boat(moored_idx)
-        if _rec is not None:
-            _despawn_moored_boat(session, _rec)
-        else:
-            session.sailing_moored_index = None
-            session.sailing_moored_slot = None
-    tracker = getattr(session, "we_tracker", None)
-    if tracker is not None:
-        tracker.reset()
+    from api.sailing.boarding import despawn_moored_boat
+    despawn_moored_boat(session)
+    from net.worldentity_info import reset_tracker
+    reset_tracker(session)
 
     # ── D2. World entity (non-fatal — fade still clears if this fails)
     try:
-        _prepare_shipyard_entity(session, boat_type)
+        _prepare_shipyard_entity(session, boat_type, server.sailing_facility_definitions)
     except Exception:
         logger.exception(f"[{session.username}] SHIPYARD: WE prep failed")
 
@@ -546,7 +547,7 @@ def _shipyard_teleport(session, server):
 # WORLD ENTITY — static display boat at shipyard
 # ═══════════════════════════════════════════════════════════════════
 
-def _prepare_shipyard_entity(session, boat_type):
+def _prepare_shipyard_entity(session, boat_type, facility_definitions):
     """Prepare the world entity for the shipyard display.
     Same template zone as boarding but NO BoatState / kinematics."""
     from api.sailing.boat_scene import (
@@ -599,8 +600,7 @@ def _prepare_shipyard_entity(session, boat_type):
 
     # Deck locs with SHIPYARD opflags + sound replacements
     boat_slot = getattr(session, "_shipyard_boat_slot", 1)
-    we_zone_packets = _build_shipyard_deck_locs(region, boat_type,
-                                                 session, boat_slot)
+    we_zone_packets = _build_shipyard_deck_locs(region, boat_type, session, boat_slot, facility_definitions)
 
     # Store on player_info_state for the tick builder
     session.player_info_state._we_pending = (we_info, we_rebuild,
@@ -617,7 +617,7 @@ def _prepare_shipyard_entity(session, boat_type):
                 f"region base=({region.base_x},{region.base_z})")
 
 
-def _build_shipyard_deck_locs(region, boat_type, session, boat_slot):
+def _build_shipyard_deck_locs(region, boat_type, session, boat_slot, facility_definitions):
     """Build deck loc packets with shipyard opflag overrides and
     dock-ambient sound loc replacements.
 
@@ -632,7 +632,6 @@ def _build_shipyard_deck_locs(region, boat_type, session, boat_slot):
     from net.zone_codecs import full_header, build_loc_add_change
     from api.sailing.boat_scene import instance_coord as _instance_coord
     from content.skills.sailing.sailing_defs import hotspot_varbit
-    from content.skills.sailing.sailing_facility_defs import get_facility
 
     base_x, base_z = region.base_x, region.base_z
     packets = []
@@ -657,7 +656,7 @@ def _build_shipyard_deck_locs(region, boat_type, session, boat_slot):
             # Facility built — look up its loc_id, render with op5 only.
             # Rotation is per-facility: outboard for cannons/hooks,
             # inboard for everything else.
-            fac = get_facility(boat_type.key, hs.index, facility_value - 1)
+            fac = facility_definitions.get_facility(boat_type.key, hs.index, facility_value - 1)
             if fac is not None:
                 fac_rot = _facility_rotation(hs, fac)
                 built_loc = DeckLoc(fac.loc_id, hs.x, hs.z, hs.level,
@@ -700,9 +699,9 @@ def _build_shipyard_deck_locs(region, boat_type, session, boat_slot):
                 flags = dl.op_flags
 
                 # Shipyard opflag overrides
-                if loc_id == LOC_HELM_STEERING:
+                if (dl.x, dl.z) == boat_type.helm_tile and dl.level == 1 and dl.shape == 10:
                     flags = OPFLAGS_SHIPYARD_HELM
-                elif loc_id == LOC_SAIL_WOOD or loc_id == LOC_SAIL_LINEN:
+                elif (dl.x, dl.z) in (boat_type.sail.wood_tile, boat_type.sail.linen_tile) and dl.shape == 10:
                     flags = OPFLAGS_SHIPYARD_SAIL
                 elif loc_id == LOC_CARGO_HOLD:
                     flags = OPFLAGS_SHIPYARD_CARGO
@@ -786,7 +785,7 @@ def _shipyard_arrive(session):
 # CUSTOMISATION INTERFACE — schematics table (loc 59718)
 # ═══════════════════════════════════════════════════════════════════
 
-def _open_customisation(session, boat_type, boat_slot, hotspot, cust_type):
+def _open_customisation(session, boat_type, boat_slot, hotspot, cust_type, facility_definitions):
     """Open IF 939 with context varbits, events, and double CS2 init.
 
     cust_type: 0 = schematics (full boat), 1 = hotspot (single slot).
@@ -794,9 +793,6 @@ def _open_customisation(session, boat_type, boat_slot, hotspot, cust_type):
     route through here.
     """
     from api.player_output.interfaces import IfEvent
-    from content.skills.sailing.sailing_facility_defs import (
-        FACILITY_OPTIONS_BY_BOAT,
-    )
 
     stats = boat_type.stats
     _set_varbit(session, VB_CUST_HOTSPOT_ID, hotspot)
@@ -809,11 +805,11 @@ def _open_customisation(session, boat_type, boat_slot, hotspot, cust_type):
     run_client_script(session, CS2_CUSTOMISATION_INIT)
 
     trigger = getattr(IfEvent, "IfScriptTrigger", 1 << 23)
-    _fac_opts = FACILITY_OPTIONS_BY_BOAT.get(boat_type.key, ())
-    if cust_type == 1 and hotspot < len(_fac_opts):
-        end = len(_fac_opts[hotspot]) - 1
-    elif _fac_opts:
-        end = max(len(hs) for hs in _fac_opts) - 1
+    options = facility_definitions.options_for(boat_type.key)
+    if cust_type == 1 and hotspot < len(options):
+        end = len(options[hotspot]) - 1
+    elif options:
+        end = max(len(hs) for hs in options) - 1
     else:
         end = 25
     _if_setevents(session, *COMP_CUST_FACILITY_CLICKS, 0, end,
@@ -843,7 +839,7 @@ def _handle_placeholder_click(session, info, server):
                        f"click on unknown loc {loc_id}")
         return
 
-    _open_customisation(session, boat_type, boat_slot, hotspot, 1)
+    _open_customisation(session, boat_type, boat_slot, hotspot, 1, server.sailing_facility_definitions)
 
     def _set_busy(s):
         _set_varbit(s, VB_BUSY, 1)
@@ -865,7 +861,7 @@ def _handle_schematics_open(session, info, server):
     if boat_type is None:
         return
 
-    _open_customisation(session, boat_type, boat_slot, 0, 0)
+    _open_customisation(session, boat_type, boat_slot, 0, 0, server.sailing_facility_definitions)
 
     def _set_busy(s):
         _set_varbit(s, VB_BUSY, 1)
@@ -874,6 +870,31 @@ def _handle_schematics_open(session, info, server):
 
     logger.info(f"[{session.username}] SHIPYARD: customisation "
                 f"interface opened (boat slot {boat_slot})")
+
+
+def _read_brazier_schematic(session, slot, **_):
+    from api.player_output.dialogs import item_statement
+    from api.player_output.output import _synth_sound
+
+    backpack = get_inv(session, INV_INVENTORY)
+    if session.varps.get_varbit(VB_BUSY) or not 0 <= slot < len(backpack):
+        return
+    obj = backpack[slot]
+    if obj is None or obj[0] != OBJ_ETERNAL_BRAZIER_SCHEMATIC:
+        return
+    learned = refs.varbits.lost_schematic_eternal_brazier
+    if session.varps.get_varbit(learned):
+        mes(session, "You already know everything this schematic can teach you.")
+        return
+
+    backpack[slot] = (obj[0], obj[1] - 1) if obj[1] > 1 else None
+    _set_varbit(session, learned, 1)
+    _flush_varps(session)
+    inv_send(session, backpack)
+    _synth_sound(session, SYNTH_READ_SCHEMATIC)
+    item_statement(session, obj[0], "You read the schematic. It details how to build "
+                   "<col=000080>eternal braziers<col=000000> on boats. You take in everything "
+                   "the schematic covers and then discard it.", announce=False)
 
 
 def _handle_customisation_close(session):
@@ -895,7 +916,7 @@ def _handle_customisation_close(session):
 # FACILITY BUILD — IF_SCRIPT_TRIGGER from 939:17
 # ═══════════════════════════════════════════════════════════════════
 
-def _handle_facility_build_trigger(session, info, players):
+def _handle_facility_build_trigger(session, info, server):
     """Revision 243 IF_SCRIPT_TRIGGER packet handler.
     Routes 939:17 triggers to the facility build flow.
     Trigger args are (dbrow_id, flag) encoded as gVarInt2s."""
@@ -922,11 +943,12 @@ def _handle_facility_build_trigger(session, info, players):
                        f"with no trigger args")
         return
     dbrow_id = trigger_args[0]
+    if (session.varps.get_varbit(VB_CUST_TYPE) == 0
+            and IF_CUSTOMISATION in getattr(session, "open_modal_ifaces", ())
+            and _try_build_part(session, boat_type, boat_slot, dbrow_id, server)):
+        return
 
-    from content.skills.sailing.sailing_facility_defs import (
-        get_facility_by_dbrow,
-    )
-    facility, option_index = get_facility_by_dbrow(
+    facility, option_index = server.sailing_facility_definitions.get_facility_by_dbrow(
         boat_type.key, hotspot, dbrow_id)
     if facility is None:
         logger.warning(f"[{session.username}] SHIPYARD: build trigger "
@@ -953,7 +975,224 @@ def _handle_facility_build_trigger(session, info, players):
     queue_action(session, 1,
                  lambda s: _facility_build_commit(
                      s, boat_type, boat_slot, hotspot,
-                     option_index, facility))
+                     option_index, facility, server))
+
+
+_PART_SLOTS = {
+    "sails": _SLOT_SAIL, "hull": _SLOT_HULL, "keel": _SLOT_KEEL, "steering": _SLOT_STEERING,
+    "flag": _SLOT_FLAG, "brazier": _SLOT_BRAZIER, "trim": _SLOT_TRIM,
+}
+_PART_NAMES = {
+    "sails": "mast and sails on", "sail_pattern": "sail pattern on",
+    "hull": "hull of", "keel": "keel of", "steering": "helm on",
+    "flag": "flag on", "brazier": "brazier on", "trim": "trim on",
+}
+
+
+def _try_build_part(session, boat_type, boat_slot, row_id, server):
+    type_id = BOAT_TYPE_IDS[boat_type.key]
+    parts = server.sailing_boat_parts[type_id]
+    options = {"sails": server.sailing_mast_definitions[type_id], **parts.upgrades}
+    for part, tiers in options.items():
+        for tier, option in enumerate(tiers):
+            if option.row_id == row_id:
+                if part in ("flag", "brazier"):
+                    tier = option.value
+                elif part == "trim" and tier < len(parts.unpainted_trim_locs):
+                    tier, _ = fitted_part(parts, session.varps, boat_slot, "hull")
+                _build_part(session, boat_type, boat_slot, part, tier, option, parts, server)
+                return True
+    return False
+
+
+def _build_part(session, boat_type, boat_slot, part, tier, option, parts, server):
+    from api.player_output.dialogs import mesbox
+    from api.player_output.output import _synth_sound
+    from api.player_output.ui_api import close_modals
+    from api.sailing.sailing_ui_helpers import _fade_from_black, _fade_to_black
+    from api.skills.skill_xp import stat_advance
+    from api.stats.stats import STAT_CONSTRUCTION
+
+    region = getattr(session, "_shipyard_region", None)
+    if region is None or not owns_slot(session, boat_slot):
+        return
+
+    tier_varbit = (sail_pattern_varbit(boat_slot) if part == "sail_pattern"
+                   else boat_slot_varbit(boat_slot, _PART_SLOTS[part]))
+    backpack = get_inv(session, INV_INVENTORY)
+    current = (fitted_part(parts, session.varps, boat_slot, "trim")[0]
+               if part == "trim" else session.varps.get_varbit(tier_varbit))
+    refusal = None
+    if current == tier:
+        refusal = "Your boat already has that."
+    elif part == "brazier" and not session.varps.get_varbit(refs.varbits.lost_schematic_eternal_brazier):
+        refusal = "You need to find and read the relevant schematic before you can build that."
+    elif (session.stats[STAT_SAILING][0] < option.sailing_requirement
+          or session.stats[STAT_CONSTRUCTION][0] < option.construction_requirement):
+        refusal = (f"You need a Sailing level of {option.sailing_requirement} and a "
+                   f"Construction level of {option.construction_requirement} to build that.")
+    elif any(inv_count(backpack, obj_id) < count for obj_id, count in option.materials):
+        refusal = "You don't have the materials needed to build that."
+    if refusal:
+        mes(session, refusal)
+        run_client_script(session, CS2_CUSTOMISATION_INIT)
+        return
+
+    if part in ("sails", "sail_pattern"):
+        mast_tier, mast = fitted_mast(server.sailing_mast_definitions, session.varps, boat_type.key, boat_slot)
+        if part == "sails":
+            mast_tier, mast = tier, option
+        fitted = fit_configured_sails(boat_type, mast, parts, session.varps, boat_slot,
+                                      pattern_tier=tier if part == "sail_pattern" else None)
+    else:
+        fitted = fit_boat_part_models(boat_type, parts, session.varps, boat_slot, (part, tier))
+
+    hull_preview = None
+    if part == "hull":
+        hull_preview = _stage_hull_preview(session, fitted, boat_slot, server.sailing_facility_definitions)
+        if hull_preview is None:
+            run_client_script(session, CS2_CUSTOMISATION_INIT)
+            return
+
+    for obj_id, count in option.materials:
+        if obj_id not in getattr(option, "kept_materials", ()):
+            inv_remove(backpack, obj_id, count)
+    _set_varbit(session, tier_varbit, tier)
+    if part == "hull" and parts.unpainted_trim_locs:
+        trim_varbit = boat_slot_varbit(boat_slot, _SLOT_TRIM)
+        if session.varps.get_varbit(trim_varbit) < len(parts.unpainted_trim_locs):
+            _set_varbit(session, trim_varbit, tier)
+    session._shipyard_boat_type = fitted
+    inv_send(session, backpack)
+    if option.construction_xp:
+        stat_advance(session, STAT_CONSTRUCTION, option.construction_xp)
+    close_modals(session)
+    session.open_modal_ifaces = []
+    _handle_customisation_close(session)
+    _fade_to_black(session)
+    if hull_preview is not None:
+        region = _replace_hull_preview(session, region, hull_preview)
+
+    def update_preview(rider):
+        if (getattr(rider, "_shipyard_region", None) is not region
+                or getattr(rider, "_shipyard_boat_type", None) is not fitted):
+            return
+        if part in ("sails", "sail_pattern"):
+            _refresh_mast_preview(rider, region, fitted, mast_tier, mast)
+        else:
+            if part != "hull":
+                _send_fitted_deck_changes(rider, region, boat_type, fitted)
+            _refresh_hull_keel_steering(rider, fitted, boat_slot, parts, server)
+        _synth_sound(rider, SYNTH_PART_SWAP)
+        _synth_sound(rider, SYNTH_PART_SWAP_AFTER, delay=SYNTH_PART_SWAP_AFTER_DELAY)
+
+    def reveal(rider):
+        if getattr(rider, "_shipyard_region", None) is not region:
+            return
+        _fade_from_black(rider)
+        mesbox(rider, f"With the help of some workers, you swap out the {_PART_NAMES[part]} your boat.", None)
+
+    queue_action(session, 1, update_preview)
+    queue_action(session, 4, reveal)
+
+
+def _stage_hull_preview(session, boat_type, boat_slot, facility_definitions):
+    from api.instances.instance_region import get_region_manager
+    from api.sailing.boat_scene import alloc_boat_instance, make_zone_lookup
+    from net.npc_codecs import encode_npc_info_we_add
+    from net.rebuild import rebuild_world_entity_scene, world_entity_payload
+
+    try:
+        region = alloc_boat_instance(boat_type)
+    except RuntimeError as error:
+        if str(error) != "Instance working area exhausted":
+            raise
+        mes(session, "There isn't room to rebuild your boat right now.")
+        return None
+
+    try:
+        rebuild = world_entity_payload(region.base_x, region.base_z, *boat_type.subscene_size,
+                                       zone_lookup=make_zone_lookup(boat_type, region))
+        hp_x, hp_z, _ = boat_type.hp_npc_pos
+        npc = encode_npc_info_we_add(boat_type.hp_npc_index, boat_type.hp_npc_id, hp_x, hp_z)
+        packets = rebuild_world_entity_scene(rebuild, npc)
+        packets.extend(_build_shipyard_deck_locs(region, boat_type, session, boat_slot, facility_definitions))
+        return region, packets
+    except Exception:
+        get_region_manager().free(region)
+        raise
+
+
+def _replace_hull_preview(session, previous, preview):
+    from api.instances.instance_region import get_region_manager
+    from api.sailing.boat_scene import send_we_zone_block
+
+    region, packets = preview
+    session._shipyard_region = region
+    if previous.contains(session.cur_x, session.cur_z):
+        telejump(session, region.base_x + session.cur_x - previous.base_x,
+                 region.base_z + session.cur_z - previous.base_z, session.cur_level)
+    get_region_manager().free(previous)
+    send_we_zone_block(session, packets)
+    return region
+
+
+def _send_fitted_deck_changes(session, region, previous, fitted):
+    from api.sailing.boat_scene import instance_coord, send_we_zone_block
+    from net.zone_codecs import build_loc_add_change, loc_del, partial_header
+
+    before = {(loc.x, loc.z, loc.level, loc.shape): loc for loc in previous.deck_locs}
+    after = {(loc.x, loc.z, loc.level, loc.shape): loc for loc in fitted.deck_locs}
+    packets = []
+    for key in dict.fromkeys((*before, *after)):
+        old, new = before.get(key), after.get(key)
+        if old == new:
+            continue
+        loc = new if new is not None else old
+        x, z = instance_coord(fitted, region, loc.x, loc.z)
+        flags = OPFLAGS_SHIPYARD_HELM if (loc.x, loc.z) == fitted.helm_tile and loc.level == 1 else loc.op_flags
+        packets.append((*partial_header(region.base_x, region.base_z, x, z, loc.level), "WE_ZONE_HDR(part swap)"))
+        if new is None:
+            packets.append((*loc_del(x, z, loc.shape, loc.rotation), f"WE_LOC_DEL({loc.loc_id}@{x},{z})"))
+        else:
+            packets.append((*build_loc_add_change(loc.loc_id, x, z, loc.shape, loc.rotation, op_flags=flags),
+                            f"WE_LOC_ADD({loc.loc_id}@{x},{z})"))
+    if packets:
+        send_we_zone_block(session, packets)
+
+
+def _refresh_hull_keel_steering(session, fitted, slot, parts, server):
+    stats = fitted_hull_keel(server.sailing_hull_keel_definitions, session.varps, fitted.key, slot)
+    steering_tier, steering = fitted_part(parts, session.varps, slot, "steering")
+    _set_varbit(session, VB_SIDEPANEL_FACILITY_HULL, stats.hull_tier)
+    _set_varbit(session, VB_SIDEPANEL_FACILITY_KEEL, stats.keel_tier)
+    _set_varbit(session, VB_SIDEPANEL_FACILITY_HELM, steering_tier)
+    _set_varbit(session, VB_SIDEPANEL_RAPID_RESISTANCE, steering.rapid_resistance)
+    _set_varbit(session, VB_SIDEPANEL_HP_MAX, stats.hitpoints)
+    _set_varbit(session, VB_SIDEPANEL_HP, stats.hitpoints)
+    _set_varbit(session, VB_SIDEPANEL_BASESPEED, stats.base_speed)
+    _set_varbit(session, VB_SIDEPANEL_SPEEDCAP, stats.speed_cap)
+    _set_varp(session, VP_SIDEPANEL_BOAT_ARMOUR, stats.armour)
+    sync_cosmetic_sidepanel(session.varps, parts, slot)
+    _flush_varps(session)
+
+
+def _refresh_mast_preview(session, region, boat_type, tier, mast):
+    from api.sailing.boat_scene import instance_coord, send_we_zone_block
+    from net.zone_codecs import build_loc_add_change, partial_header
+
+    sail = boat_type.sail
+    packets = []
+    for tile, loc_id in ((sail.wood_tile, mast.mast_loc_id), (sail.linen_tile, sail.linen_loc_id)):
+        x, z = instance_coord(boat_type, region, *tile)
+        packets.append((*partial_header(region.base_x, region.base_z, x, z, 1), "WE_ZONE_HDR(sail swap)"))
+        packets.append((*build_loc_add_change(loc_id, x, z, 10, 0, op_flags=OPFLAGS_SHIPYARD_SAIL),
+                        f"WE_LOC_ADD({loc_id}@{x},{z})"))
+    send_we_zone_block(session, packets)
+    _set_varbit(session, VB_SIDEPANEL_FACILITY_SAIL, tier)
+    _set_varbit(session, VB_SIDEPANEL_BOOST_DURATION, mast.boost_ticks)
+    _set_varbit(session, VB_SIDEPANEL_ACCELERATION, mast.acceleration)
+    _flush_varps(session)
 
 
 def _facility_build_close(session):
@@ -1006,8 +1245,24 @@ def _facility_rotation(hs_def, facility):
     return (4 - hs_def.facing) % 4
 
 
+def _fit_cargo_after_facility_change(session, server, boat_type, boat_slot, hotspot, option_value):
+    definitions = server.sailing_facility_definitions
+    before = cargo_capacity_of(definitions, session.varps, boat_type.key, boat_slot)
+    after = cargo_capacity_of(definitions, session.varps, boat_type.key, boat_slot,
+                              replacement=(hotspot, option_value))
+    if after >= before:
+        return True
+    cargo = get_inv(session, INV_CARGO_HOLD[boat_slot])
+    if fit_cargo_into(cargo, after):
+        return True
+    mes(session, "You'll need to empty your cargo hold first.")
+    _set_varbit(session, VB_BUSY, 0)
+    _flush_varps(session)
+    return False
+
+
 def _facility_build_commit(session, boat_type, boat_slot, hotspot,
-                           option_index, facility):
+                           option_index, facility, server):
     """T+1: consume materials, set facility state, WE zone update,
     sidepanel refresh, clear busy.
     Capture: build_hook_location.txt tick 491."""
@@ -1025,19 +1280,24 @@ def _facility_build_commit(session, boat_type, boat_slot, hotspot,
         return
 
     inv = get_inv(session, INV_INVENTORY)
+    facility_value = option_index + 1
+    if any(inv_count(inv, obj_id) < count for obj_id, count in facility.materials):
+        mes(session, "You don't have the required materials.")
+        _set_varbit(session, VB_BUSY, 0)
+        _flush_varps(session)
+        return
+    if not _fit_cargo_after_facility_change(session, server, boat_type, boat_slot, hotspot, facility_value):
+        return
     for obj_id, count in facility.materials:
         inv_remove(inv, obj_id, count)
     inv_send(session, inv)
-
-    facility_value = option_index + 1
 
     vb_state = hotspot_varbit(boat_slot, hotspot)
 
     # Clear old facility collision if replacing
     old_fv = session.varps.get_varbit(vb_state)
     if old_fv > 0:
-        from content.skills.sailing.sailing_facility_defs import get_facility
-        old_fac = get_facility(boat_type.key, hotspot, old_fv - 1)
+        old_fac = server.sailing_facility_definitions.get_facility(boat_type.key, hotspot, old_fv - 1)
         if old_fac is not None:
             old_hs = None
             for h in boat_type.hotspots:
@@ -1161,7 +1421,6 @@ def _handle_facility_op5(session, info, server):
     # Identify which hotspot was clicked by matching the loc_id against
     # what the facility varbits say is built at each hotspot.
     from content.skills.sailing.sailing_defs import hotspot_varbit
-    from content.skills.sailing.sailing_facility_defs import get_facility
 
     loc_id = info.get("id") if isinstance(info, dict) else getattr(info, "id", None)
 
@@ -1170,7 +1429,7 @@ def _handle_facility_op5(session, info, server):
         vb_state = hotspot_varbit(boat_slot, hs.index)
         fv = session.varps.get_varbit(vb_state)
         if fv > 0:
-            fac = get_facility(boat_type.key, hs.index, fv - 1)
+            fac = server.sailing_facility_definitions.get_facility(boat_type.key, hs.index, fv - 1)
             if fac is not None and fac.loc_id == loc_id:
                 clicked_hotspot = hs.index
                 break
@@ -1187,7 +1446,8 @@ def _handle_facility_op5(session, info, server):
                             server)
         elif pick == 2:
             # "Replace it" — open IF 939 focused on this hotspot
-            _open_replace(session, boat_type, boat_slot, clicked_hotspot)
+            _open_customisation(session, boat_type, boat_slot, clicked_hotspot, 1,
+                                server.sailing_facility_definitions)
         # pick == 3 "Do nothing" — just dismiss
 
     choice_dialog(session,
@@ -1199,12 +1459,6 @@ def _handle_facility_op5(session, info, server):
         _set_varbit(s, VB_BUSY, 1)
         _flush_varps(s)
     queue_action(session, 1, _set_busy)
-
-
-def _open_replace(session, boat_type, boat_slot, hotspot):
-    """'Replace it' — sets context varbits and opens IF 939 focused on
-    the clicked hotspot.  Capture: options_replace_it.txt tick 627."""
-    _open_customisation(session, boat_type, boat_slot, hotspot, 1)
 
 
 def _confirm_remove(session, boat_type, boat_slot, hotspot, server):
@@ -1237,10 +1491,10 @@ def _do_remove(session, boat_type, boat_slot, hotspot, server):
     # T+1: commit the removal
     queue_action(session, 1,
                  lambda s: _facility_remove_commit(
-                     s, boat_type, boat_slot, hotspot))
+                     s, boat_type, boat_slot, hotspot, server))
 
 
-def _facility_remove_commit(session, boat_type, boat_slot, hotspot):
+def _facility_remove_commit(session, boat_type, boat_slot, hotspot, server):
     """T+1: clear varbit, zone update to restore placeholder, sidepanel
     refresh, busy clear.  Capture: options_remove_it.txt tick 699."""
     from content.skills.sailing.sailing_defs import hotspot_varbit
@@ -1254,12 +1508,14 @@ def _facility_remove_commit(session, boat_type, boat_slot, hotspot):
     if region is None:
         return
 
+    if not _fit_cargo_after_facility_change(session, server, boat_type, boat_slot, hotspot, 0):
+        return
+
     # Clear old facility collision before clearing state
     vb_state = hotspot_varbit(boat_slot, hotspot)
     old_fv = session.varps.get_varbit(vb_state)
     if old_fv > 0:
-        from content.skills.sailing.sailing_facility_defs import get_facility
-        old_fac = get_facility(boat_type.key, hotspot, old_fv - 1)
+        old_fac = server.sailing_facility_definitions.get_facility(boat_type.key, hotspot, old_fv - 1)
         if old_fac is not None:
             old_hs = None
             for h in boat_type.hotspots:
@@ -1646,9 +1902,10 @@ def _handle_manager_repair(session, info, server):
 
     from api.player_output.ui_api import mes
 
-    stats = boat_type.stats
-    current_hp = session.varps.get_varbit(VB_BOAT_1_STORED_HP)
-    max_hp = stats["hp_max"]
+    boat_slot = getattr(session, "_shipyard_boat_slot", 1)
+    current_hp = session.varps.get_varbit(stored_boat_hp_varbit(boat_slot))
+    max_hp = fitted_hull_keel(server.sailing_hull_keel_definitions, session.varps,
+                              boat_type.key, boat_slot).hitpoints
 
     # Already full HP?
     if current_hp >= max_hp:
@@ -1660,17 +1917,27 @@ def _handle_manager_repair(session, info, server):
     choice_dialog(session,
                   "Have your boat repaired for 500 coins?",
                   ["Yes.", "Yes, and don't ask again.", "No."],
-                  lambda choice: _repair_callback(session, choice,
-                                                  max_hp))
+                  lambda choice: _repair_callback(session, choice, boat_type, boat_slot, server))
 
 
-def _repair_callback(session, choice, max_hp):
+def _repair_callback(session, choice, boat_type, boat_slot, server):
     """Dialog callback for the repair choice."""
     if choice == 3:  # No
         return
 
     from api.player_output.ui_api import mes, _open_sub, SUB_OVERLAY
     from api.player_output.output import _synth_sound
+
+    if (getattr(session, "_shipyard_boat_type", None) is not boat_type
+            or getattr(session, "_shipyard_boat_slot", 1) != boat_slot):
+        return
+
+    hp_varbit = stored_boat_hp_varbit(boat_slot)
+    max_hp = fitted_hull_keel(server.sailing_hull_keel_definitions, session.varps,
+                              boat_type.key, boat_slot).hitpoints
+    if session.varps.get_varbit(hp_varbit) >= max_hp:
+        mes(session, "Your boat doesn't need repairs.")
+        return
 
     # Check coins
     backpack = get_inv(session, INV_INVENTORY)
@@ -1687,7 +1954,7 @@ def _repair_callback(session, choice, max_hp):
     _set_varp(session, VP_TRACKING_COINS_LOST, old_lost + REPAIR_COST)
 
     # Restore boat HP
-    _set_varbit(session, VB_BOAT_1_STORED_HP, max_hp)
+    _set_varbit(session, hp_varbit, max_hp)
     _set_varbit(session, VB_SIDEPANEL_HP, max_hp)
     _flush_varps(session)
 
@@ -1763,7 +2030,7 @@ def _shipyard_board_tick0(session, server):
                        f"no boat_type/region — ignoring board")
         return
     from api.sailing.boat_scene import instance_coord as _instance_coord
-    from content.skills.sailing.sailing_gangplank import _TYPE_KEY_TO_ID
+    from api.sailing.boat_definitions import BOAT_TYPE_IDS
 
     # 1. Boarding varbits — capture tick 162 shows EXACTLY these
     #    seven change. NOT _set_aboard_varbits: that would flip
@@ -1773,7 +2040,7 @@ def _shipyard_board_tick0(session, server):
     world = getattr(server, "world_id", 387)
     _set_varbit(session, VB_BOARDED_BOAT, 1)
     _set_varbit(session, VB_BOARDED_BOAT_TYPE,
-                _TYPE_KEY_TO_ID.get(boat_type.key, 0))
+                BOAT_TYPE_IDS.get(boat_type.key, 0))
     _set_varbit(session, VB_BOARDED_BOAT_WORLD, world)
     _set_varbit(session, VB_PLAYER_IS_ON_PLAYER_BOAT, 1)
     _set_varbit(session, VB_SIDEPANEL_PLAYERS_TOTAL, 1)
@@ -1966,6 +2233,12 @@ def _exit_shipyard_tick1(session, server):
     _set_varbit(session, VB_SIDEPANEL_STATS_UPDATE, 1)
     _set_varp(session, VP_SIDEPANEL_BOAT_TYPE, -1)
     _set_varbit(session, VB_SIDEPANEL_HOTSPOT6, 0)
+    _set_varbit(session, VB_SIDEPANEL_FACILITY_SAIL, 0)
+    _set_varbit(session, VB_SIDEPANEL_FACILITY_HULL, 0)
+    _set_varbit(session, VB_SIDEPANEL_FACILITY_KEEL, 0)
+    _set_varbit(session, VB_SIDEPANEL_FACILITY_HELM, 0)
+    _set_varbit(session, VB_SIDEPANEL_RAPID_RESISTANCE, 0)
+    clear_cosmetic_sidepanel(session.varps)
     _set_varbit(session, VB_SIDEPANEL_HELM_STATUS, 0)
     _set_varbit(session, VB_SIDEPANEL_HP_MAX, 0)
     _set_varp(session, VP_SIDEPANEL_BOAT_DEFENCE, 0)
@@ -2086,6 +2359,7 @@ class SailingShipyardScript(PluginScript):
 
     def startup(self, bus, server):
         self.server = server
+        on_op_held(bus, 1, OBJ_ETERNAL_BRAZIER_SCHEMATIC, _read_brazier_schematic)
 
         # Register OPNPC4 for each known shipwright NPC
         for npc_id in _SHIPWRIGHT_DOCK:
@@ -2112,7 +2386,8 @@ class SailingShipyardScript(PluginScript):
                     _handle_placeholder_click(session, info or kw, _s))
 
         # OPLOC5 on built facility locs — "Modify" menu
-        for _fac_loc in _FACILITY_LOC_IDS:
+        facility_locs = {facility.loc_id for facility in server.sailing_facility_definitions.facilities.values()}
+        for _fac_loc in sorted(facility_locs):
             on_op_loc(bus, 5, _fac_loc,
                 lambda session, dispatcher=None, info=None, _s=server, **kw:
                     _handle_facility_op5(session, info or kw, _s))
@@ -2142,8 +2417,10 @@ class SailingShipyardScript(PluginScript):
 
         # IF_SCRIPT_TRIGGER — facility build from 939:17
         from net.protocol import register_interface_handler
-        register_interface_handler(server.packet_registry, "IF_SCRIPT_TRIGGER",
-                                   _handle_facility_build_trigger)
+        register_interface_handler(
+            server.packet_registry, "IF_SCRIPT_TRIGGER",
+            lambda session, info, _players: _handle_facility_build_trigger(session, info, server),
+        )
 
         # Shipyard manager — OPNPC3 (shop) + OPNPC4 (repair)
         on_op_npc(bus, 3, NPC_SHIPYARD_MANAGER,

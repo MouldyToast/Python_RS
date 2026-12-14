@@ -25,6 +25,15 @@ def rebuild_world_entity(payload):
     return ServerProt.REBUILD_WORLDENTITY_V2, payload
 
 
+def rebuild_world_entity_scene(payload, npc_payload):
+    """Refresh an existing entity view's template and entity-local NPCs."""
+    return [
+        (ServerProt.SET_NPC_UPDATE_ORIGIN, b"\x00\x00", "NPC_ORIGIN_ENTITY"),
+        (*rebuild_world_entity(payload), "REBUILD_WORLDENTITY"),
+        (ServerProt.NPC_INFO_LARGE_V6, npc_payload, "BOAT_HP_NPC"),
+    ]
+
+
 npc_build_base = codec.npc_build_base
 
 

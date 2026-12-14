@@ -1,0 +1,597 @@
+import json
+import os
+import unittest
+from hashlib import sha256
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+from api.cache.cache_store import ArchiveIndex, CacheStore, container_size, read_group_files
+from api.cache.db_repository import DbColumn, DbRepository, load_db_row, load_db_table
+from api.config import refs
+from api.sailing.boat_definitions import load_sailing_boat_definitions
+from api.sailing.boat_part_definitions import fit_boat_part_models, load_sailing_boat_parts
+from api.sailing.cargo import INV_CARGO_HOLD, cargo_capacity_of
+from api.sailing.cargo_whitelist import load_sailing_cargo_whitelist
+from api.sailing.boat_scene import dock_pose
+from api.sailing.dock_definitions import DOCK_LIST, load_sailing_dock_definitions
+from api.sailing.facility_definitions import load_sailing_facility_definitions
+from api.sailing.hull_keel_definitions import fitted_hull_keel, load_sailing_hull_keel_definitions
+from api.sailing.mast_definitions import fit_configured_sails, fit_sail_model, fitted_mast, load_sailing_mast_definitions
+from content.skills.sailing.sailing_defs import (
+    DOCK_BY_NAME, RAFT_TYPE, SKIFF_TYPE, SLOOP_TYPE, STAT_SAILING, VB_SIDEPANEL_HP,
+    _SLOT_BRAZIER, _SLOT_FLAG, _SLOT_HULL, _SLOT_KEEL, _SLOT_OWNED, _SLOT_SAIL, _SLOT_STEERING, _SLOT_TRIM,
+    boat_slot_varbit, hotspot_varbit, sail_pattern_varbit, stored_boat_hp_varbit,
+)
+from content.skills.sailing import sailing_gangplank as gangplank, sailing_shipyard as shipyard, sailing_trim as trim
+from engine.game.inv import INV_INVENTORY, INV_SIZES, get_inv
+from engine.game.obj_type_decoder import decode_all_objs
+from api.stats.stats import STAT_CONSTRUCTION, xp_for_level
+from engine.map.map_loader import decode_locs
+
+
+class DbDecoderTests(unittest.TestCase):
+    def test_row_preserves_signed_references_and_ordered_tuples(self):
+        row = load_db_row(8112, bytes.fromhex(
+            "04 a601"  # packed table 166
+            " 03 40"
+            " 05 01 00 01 00000000"  # explicit zero
+            " 20 04 16 00 00 4a 02"  # two (coord, int, int, dbrow) tuples
+            " 10000004 00000001 00000002 ffffffff"
+            " 10000005 00000002 00000001 00001fb0"
+            " 21 01 8024 00"  # two-byte smart carrying type 36, empty column
+            " ff 00"
+        ))
+        self.assertEqual((row.id, row.table_id), (8112, 166))
+        self.assertEqual(row.columns[5], DbColumn((0,), ((0,),)))
+        self.assertEqual(row.columns[32], DbColumn(
+            (22, 0, 0, 74), ((0x10000004, 1, 2, -1), (0x10000005, 2, 1, 8112)),
+        ))
+        self.assertEqual(row.columns[33], DbColumn((36,), ()))
+        self.assertNotIn(4, row.columns)
+
+    def test_table_preserves_schema_and_defaults(self):
+        table = load_db_table(166, bytes.fromhex(
+            "01 06 01 01 24 84 01 00 01 00000001 85 01 24 01 5261667400 ff 00",
+        ))
+        self.assertEqual(table[1], DbColumn((36,), ()))
+        self.assertEqual(table[4], DbColumn((0,), ((1,),)))
+        self.assertEqual(table[5], DbColumn((36,), (("Raft",),)))
+
+    def test_malformed_files_report_their_file_id_and_byte_offset(self):
+        with self.assertRaisesRegex(ValueError, "DB row 8110 at byte 0: unknown opcode 7"):
+            load_db_row(8110, b"\x07\x00")
+        with self.assertRaisesRegex(ValueError, "DB table 166 at byte 4: unknown script variable type 127"):
+            load_db_table(166, bytes.fromhex("01 01 00 01 7f"))
+        with self.assertRaisesRegex(ValueError, "DB row 8110 at byte 1: invalid packed table ID"):
+            load_db_row(8110, bytes.fromhex("04 ffffffff10 00"))
+
+
+@unittest.skipUnless(os.environ.get("OSRS_CACHE_2796"), "Set OSRS_CACHE_2796 to the extracted disk cache")
+class SailingPackedCacheTests(unittest.TestCase):
+    def test_dock_definitions_and_shore_gangplanks_match_revision_243(self):
+        cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
+        self.addCleanup(cache.close)
+        db = DbRepository(cache)
+        definitions = load_sailing_dock_definitions(db)
+        self.assertEqual(len(definitions), 62)
+        self.assertEqual(set(definitions) - {dock.dbrow for dock in DOCK_LIST}, {17362})
+        self.assertEqual(definitions[8609].level_required, 52)  # Red Rock's old inline value was 50.
+        self.assertEqual(definitions[17362].name, "The Graveyard")
+        self.assertEqual(set(db.tables[194]), {0, 1, 2, 4, 5, 13})  # Geometry is server-side.
+        index = ArchiveIndex.parse(cache, 5)
+        locations = {}
+        for dock in DOCK_LIST:
+            with self.subTest(dock=dock.name):
+                self.assertEqual(definitions[dock.dbrow].name, dock.name)
+                x, z = dock.loc
+                square = (x >> 6) << 8 | (z >> 6)
+                if square not in locations:
+                    loc_file = read_group_files(cache, 5, index, square)[1]
+                    locations[square] = {(loc, lx, lz) for loc, lx, lz, _, _, _ in decode_locs(loc_file)}
+                self.assertIn((dock.gangplank_loc_id, x & 63, z & 63), locations[square])
+                self.assertIs(gangplank._clicked_dock({"x": x, "z": z, "level": dock.level}), dock)
+
+        catherby = DOCK_BY_NAME["Catherby"]
+        self.assertEqual(catherby.return_coords, (2796, 3413, 0))
+        self.assertEqual(dock_pose(catherby, RAFT_TYPE), (357952, 436288, 512))
+        for boat in (SKIFF_TYPE, SLOOP_TYPE):
+            self.assertEqual(dock_pose(catherby, boat), (357952, 436160, 512))
+        self.assertEqual(dock_pose(DOCK_BY_NAME["Port Sarim"], RAFT_TYPE), (390848, 408768, 0))
+        cavern = gangplank._clicked_dock({"base_id": 62398, "x": 2582, "z": 8606, "level": 0})
+        self.assertEqual(cavern.return_coords, (2583, 8605, 0))
+
+    def test_guest_disembarking_uses_packed_mooring_requirement(self):
+        cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
+        self.addCleanup(cache.close)
+        server = SimpleNamespace(sailing_dock_definitions=load_sailing_dock_definitions(DbRepository(cache)))
+        dock = DOCK_BY_NAME["Buccaneers' Haven"]
+        xp = xp_for_level(76) * 100
+        guest = SimpleNamespace(stats={STAT_SAILING: (99, xp - 1)})
+        fine_x, fine_z, _ = dock_pose(dock, RAFT_TYPE)
+        record = SimpleNamespace(
+            state=SimpleNamespace(fine_x=fine_x, fine_z=fine_z, level=dock.level),
+            rider_session=SimpleNamespace(sailing_dock=dock),
+        )
+        guest.sailing_guest_boat = record
+        with (
+            patch("api.player_output.dialogs.mesbox") as message,
+            patch.object(gangplank, "_fade_to_black"),
+            patch.object(gangplank, "_leave_guest"),
+            patch.object(gangplank, "queue_action") as queue,
+            patch.object(gangplank, "telejump") as move,
+            patch.object(gangplank, "_synth_sound"),
+            patch.object(gangplank, "mes"),
+        ):
+            gangplank._disembark_guest(guest, record, dock, server)
+            message.assert_called_once_with(guest, "You need a Sailing level of 76 to disembark here.", None)
+            queue.assert_not_called()
+
+            guest.stats[STAT_SAILING] = (1, xp)
+            gangplank._disembark_guest(guest, record, dock, server)
+            queue.call_args.args[2](guest)
+            move.assert_called_once_with(guest, 2081, 3689, 0)
+
+    def test_cargo_inventory_sizes_match_the_packed_inv_types(self):
+        cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
+        self.addCleanup(cache.close)
+        files = read_group_files(cache, 2, ArchiveIndex.parse(cache, 2), 5)
+        self.assertEqual(tuple(INV_CARGO_HOLD.values()), (963, 964, 965, 966, 967))
+        for inv_id in INV_CARGO_HOLD.values():
+            self.assertEqual(files[inv_id], b"\x02" + INV_SIZES[inv_id].to_bytes(2, "big") + b"\x00")
+
+    def test_revision_243_boat_definitions(self):
+        cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
+        self.addCleanup(cache.close)
+        raw = cache.read_group(255, 2)
+        self.assertEqual(
+            sha256(raw[:container_size(raw)]).hexdigest(),
+            "e60bc58e0824bcba3fa217eeb7c25dafbb5e6470ab7a3708a0b151a1c6cc90b4",
+        )
+        db = DbRepository(cache)
+        rows = db.get_rows(166)
+        self.assertEqual([row.id for row in rows], [8110, 8111, 8112, 8113, 17348])
+        self.assertNotIn(3, rows[0].columns)
+        self.assertEqual(db.get_column(rows[0], 3).values, (("",),))
+
+        definitions = load_sailing_boat_definitions(db)
+        self.assertEqual(
+            [(boat.row_id, boat.name, boat.level_required, boat.player_capacity, boat.retrieval_cost)
+             for boat in (definitions[0], definitions[1], definitions[2])],
+            [(8110, "Raft", 1, 2, 250), (8111, "Skiff", 15, 5, 3750),
+             (8112, "Sloop", 50, 10, 50000)],
+        )
+
+    def test_fitted_holds_use_cache_stats_and_keep_saved_hotspot_option_order(self):
+        cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
+        self.addCleanup(cache.close)
+        db = DbRepository(cache)
+        definitions = load_sailing_facility_definitions(db, load_sailing_boat_definitions(db))
+        self.assertEqual(len(definitions.facilities), 95)
+        self.assertEqual(sum(facility.cargo_capacity is not None for facility in definitions.facilities.values()), 21)
+
+        for type_id, boat, basic_size, rosewood_size in (
+            (0, RAFT_TYPE, 20, 120), (1, SKIFF_TYPE, 30, 180), (2, SLOOP_TYPE, 40, 240),
+        ):
+            with self.subTest(boat=boat.key):
+                current_options = definitions.hotspot_options[type_id]
+                values = {}
+                varps = SimpleNamespace(get_varbit=lambda key: values.get(key, 0))
+                self.assertEqual(cargo_capacity_of(definitions, varps, boat.key, 2), 0)
+                for hotspot, options in enumerate(current_options):
+                    for index, row_id in enumerate(options, 1):
+                        item = definitions.facilities[row_id]
+                        if item.name in ("Cargo hold", "Rosewood cargo hold"):
+                            values[hotspot_varbit(2, hotspot)] = index
+                            expected = basic_size if item.name == "Cargo hold" else rosewood_size
+                            self.assertEqual(cargo_capacity_of(definitions, varps, boat.key, 2), expected)
+                            self.assertEqual(cargo_capacity_of(definitions, varps, boat.key, 1), 0)
+
+    def test_cache_facilities_match_the_retired_revision_243_tables(self):
+        cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
+        self.addCleanup(cache.close)
+        db = DbRepository(cache)
+        definitions = load_sailing_facility_definitions(db, load_sailing_boat_definitions(db))
+        records = {}
+        for type_id, hotspots in definitions.hotspot_options.items():
+            records[type_id] = []
+            for options in hotspots:
+                facilities = [definitions.facilities[row_id] for row_id in options]
+                records[type_id].append([
+                    (facility.dbrow_id, facility.loc_id, facility.materials, facility.con_req,
+                     facility.sail_req, facility.name, facility.subtype)
+                    for facility in facilities
+                ])
+        # Digest of the old ordered tuples from rev243_testing at 8731d2e0.
+        actual = sha256(json.dumps(records, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        self.assertEqual(actual, "140eacc5541e63bc39a0138b4e5187d2c48de799d6a01c32aea84b9978499c0b")
+
+    def test_shipyard_build_and_remove_resolve_the_cache_facility(self):
+        cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
+        self.addCleanup(cache.close)
+        db = DbRepository(cache)
+        definitions = load_sailing_facility_definitions(db, load_sailing_boat_definitions(db))
+        server = SimpleNamespace(sailing_facility_definitions=definitions)
+        values = {shipyard.VB_CUST_HOTSPOT_ID: 0, hotspot_varbit(1, 0): 15}
+        session = SimpleNamespace(
+            username="Owner", invs={}, player_info_state=Mock(), _shipyard_active=True,
+            _shipyard_boat_type=RAFT_TYPE, _shipyard_boat_slot=2,
+            _shipyard_region=SimpleNamespace(base_x=6432, base_z=32),
+            varps=SimpleNamespace(get_varbit=lambda key: values.get(key, 0),
+                                  set_varbit=values.__setitem__),
+        )
+        backpack = get_inv(session, INV_INVENTORY)
+        for slot, entry in enumerate(((960, 4), (4819, 16), (2349, 6), (954, 1))):
+            backpack[slot] = entry
+        trigger = {"interface_id": 939, "component_id": 17, "trigger_args": [8434, 0]}
+        with (
+            patch.object(shipyard, "_facility_build_close"),
+            patch.object(shipyard, "_flush_varps"),
+            patch.object(shipyard, "_if_setevents"),
+            patch.object(shipyard, "inv_send"),
+            patch.object(shipyard, "queue_action") as queue,
+            patch("api.player_output.ui_api.run_client_script"),
+            patch("api.player_output.ui_api.if_set_text"),
+            patch("api.player_output.output._synth_sound"),
+            patch("api.player_output.dialogs.choice_dialog") as choice,
+            patch("api.sailing.boat_scene.send_we_zone_block") as zones,
+            patch("api.sailing.boat_scene.toggle_facility_collision") as collision,
+        ):
+            shipyard._handle_facility_build_trigger(session, trigger, server)
+            queue.call_args.args[2](session)
+            self.assertTrue(backpack.is_empty())
+            self.assertEqual(values[hotspot_varbit(2, 0)], 8)
+            self.assertEqual(values[hotspot_varbit(1, 0)], 15)
+            self.assertEqual(collision.call_args.args[1], 60483)
+            self.assertIn("WE_LOC_ADD(60483", zones.call_args.args[1][-1][2])
+
+            shipyard._handle_facility_op5(session, {"id": 60483}, server)
+            choice.call_args.args[3](1)
+            choice.call_args.args[3](1)
+            queue.call_args.args[2](session)
+            self.assertEqual(values[hotspot_varbit(2, 0)], 0)
+            self.assertEqual(values[hotspot_varbit(1, 0)], 15)
+            self.assertEqual(collision.call_args.args[1], 60483)
+            self.assertFalse(collision.call_args.kwargs["add"])
+            self.assertIn("WE_LOC_ADD(59663", zones.call_args.args[1][-1][2])
+
+    def test_cargo_whitelist_matches_packed_items_and_category_members(self):
+        cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
+        self.addCleanup(cache.close)
+        whitelist = load_sailing_cargo_whitelist(DbRepository(cache))
+        self.assertEqual(len(whitelist.item_ids), 78)
+        self.assertEqual(whitelist.categories, {1176, 2280, 2294, 2295, 2296})
+        objects = decode_all_objs(cache)
+        for obj_id in (377, 31918, 31932, 31964, 32435, 32822, 32847):
+            self.assertTrue(whitelist.allows(obj_id, objects), obj_id)
+        for obj_id in (378, 995, 1511):
+            self.assertFalse(whitelist.allows(obj_id, objects), obj_id)
+        self.assertTrue(whitelist.allows(32847, objects, category=2296))
+        self.assertFalse(whitelist.allows(32435, objects, category=2296))
+
+    def test_fitted_mast_resolves_packed_stats_and_trim_uses_the_active_boat_slot(self):
+        cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
+        self.addCleanup(cache.close)
+        db = DbRepository(cache)
+        masts = load_sailing_mast_definitions(db, load_sailing_boat_definitions(db))
+        self.assertEqual([len(masts[type_id]) for type_id in range(3)], [7, 7, 7])
+        self.assertEqual([masts[type_id][3].boost_ticks for type_id in range(3)], [26, 27, 27])
+        self.assertEqual([mast.acceleration for mast in masts[0]], [64, 64, 64, 64, 128, 128, 128])
+        self.assertEqual([mast.storm_resistance for mast in masts[0]], [0, 1, 1, 1, 2, 2, 2])
+
+        values = {boat_slot_varbit(1, _SLOT_SAIL): 3, boat_slot_varbit(2, _SLOT_SAIL): 4}
+        varps = SimpleNamespace(get_varbit=lambda key: values.get(key, 0))
+        self.assertEqual(fitted_mast(masts, varps, "sloop", 2), (4, masts[2][4]))
+        self.assertEqual(fitted_mast(masts, varps, "sloop", 3), (0, masts[2][0]))
+        values[boat_slot_varbit(3, _SLOT_SAIL)] = 15
+        self.assertEqual(fitted_mast(masts, varps, "sloop", 3), (0, masts[2][0]))
+
+        session = SimpleNamespace(
+            username="Owner", sailing_boat=SimpleNamespace(at_helm=True), sailing_boat_type=SLOOP_TYPE,
+            sailing_region=SimpleNamespace(base_x=6432, base_z=32), sailing_data_slot=2, varps=varps,
+            player_info_state=Mock(), _trim_gust_active=True,
+        )
+        server = SimpleNamespace(sailing_mast_definitions=masts)
+        with (
+            patch("api.player_output.output._send"),
+            patch("api.skills.skill_xp.stat_advance") as advance,
+            patch.object(trim, "_we_sail_block"),
+            patch.object(trim, "_synth_sound"),
+            patch.object(trim, "queue_action"),
+        ):
+            trim.handle_trim(session, {}, server)
+        self.assertEqual(session._trim_boost_duration, 30)
+        advance.assert_called_once_with(session, STAT_SAILING, 64)
+
+    def test_hull_keel_stats_follow_the_saved_boat_slot(self):
+        cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
+        self.addCleanup(cache.close)
+        db = DbRepository(cache)
+        definitions = load_sailing_hull_keel_definitions(db, load_sailing_boat_definitions(db))
+        self.assertEqual([len(definitions.hulls[type_id]) for type_id in range(3)], [7, 7, 7])
+        self.assertEqual([len(definitions.keels[type_id]) for type_id in range(3)], [0, 7, 7])
+        values = {boat_slot_varbit(2, _SLOT_HULL): 6, boat_slot_varbit(2, _SLOT_KEEL): 6}
+        varps = SimpleNamespace(get_varbit=lambda key: values.get(key, 0))
+        for boat, hp, armour, cap in (("raft", 20, 0, 320), ("skiff", 80, 100, 384), ("sloop", 110, 100, 448)):
+            fitted = fitted_hull_keel(definitions, varps, boat, 1)
+            self.assertEqual((fitted.hitpoints, fitted.armour, fitted.base_speed, fitted.speed_cap),
+                             (hp, armour, 192, cap))
+        upgraded = fitted_hull_keel(definitions, varps, "sloop", 2)
+        self.assertEqual((upgraded.hull_tier, upgraded.keel_tier), (6, 6))
+        self.assertEqual((upgraded.hitpoints, upgraded.armour, upgraded.base_speed, upgraded.speed_cap),
+                         (360, 1000, 384, 448))
+        raft = fitted_hull_keel(definitions, varps, "raft", 2)
+        self.assertEqual((raft.keel_tier, raft.hitpoints, raft.armour), (0, 120, 0))
+        values[boat_slot_varbit(2, _SLOT_HULL)] = 15
+        values[boat_slot_varbit(2, _SLOT_KEEL)] = 15
+        self.assertEqual(fitted_hull_keel(definitions, varps, "sloop", 2),
+                         fitted_hull_keel(definitions, varps, "sloop", 1))
+
+    def test_shipyard_repairs_only_the_selected_boat_to_its_fitted_maximum(self):
+        cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
+        self.addCleanup(cache.close)
+        db = DbRepository(cache)
+        definitions = load_sailing_hull_keel_definitions(db, load_sailing_boat_definitions(db))
+        server = SimpleNamespace(sailing_hull_keel_definitions=definitions)
+        values = {stored_boat_hp_varbit(1): 20, stored_boat_hp_varbit(2): 45,
+                  boat_slot_varbit(2, _SLOT_HULL): 6, boat_slot_varbit(2, _SLOT_KEEL): 6}
+        session = SimpleNamespace(
+            username="Owner", invs={}, _shipyard_boat_type=SLOOP_TYPE, _shipyard_boat_slot=2,
+            varps=SimpleNamespace(get_varbit=lambda key: values.get(key, 0),
+                                  set_varbit=values.__setitem__, get_varp=lambda _: 0, set_varp=Mock()),
+        )
+        backpack = get_inv(session, INV_INVENTORY)
+        backpack[0] = (995, 1000)
+        with (
+            patch("api.player_output.dialogs.choice_dialog") as choice,
+            patch("api.player_output.ui_api.mes"),
+            patch("api.player_output.ui_api._open_sub"),
+            patch("api.player_output.output._synth_sound"),
+            patch.object(shipyard, "inv_send"),
+            patch.object(shipyard, "_flush_varps"),
+            patch.object(shipyard, "_if_settext"),
+            patch.object(shipyard, "_if_sethide"),
+            patch.object(shipyard, "run_client_script"),
+            patch.object(shipyard, "queue_action"),
+        ):
+            shipyard._handle_manager_repair(session, {}, server)
+            confirm = choice.call_args.args[3]
+            confirm(1)
+            confirm(1)
+        self.assertEqual(backpack[0], (995, 500))
+        self.assertEqual(values[stored_boat_hp_varbit(1)], 20)
+        self.assertEqual(values[stored_boat_hp_varbit(2)], 360)
+        self.assertEqual(values[VB_SIDEPANEL_HP], 360)
+
+    def test_shipyard_sail_build_spends_cache_materials_and_updates_only_the_selected_boat(self):
+        cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
+        self.addCleanup(cache.close)
+        db = DbRepository(cache)
+        boats = load_sailing_boat_definitions(db)
+        masts = load_sailing_mast_definitions(db, boats)
+        facilities = load_sailing_facility_definitions(db, boats)
+        mast = masts[0][2]
+        self.assertEqual((mast.row_id, mast.mast_loc_id, mast.cloth_loc_id), (8301, 59532, 29507))
+        self.assertEqual(mast.materials, ((6333, 5), (1539, 20), (31475, 5)))
+        server = SimpleNamespace(sailing_mast_definitions=masts, sailing_facility_definitions=facilities,
+                                 sailing_boat_parts=load_sailing_boat_parts(db, boats))
+        values = {boat_slot_varbit(1, _SLOT_SAIL): 1, boat_slot_varbit(2, _SLOT_OWNED): 1}
+        session = SimpleNamespace(
+            username="Owner", invs={}, _shipyard_active=True, _shipyard_boat_type=RAFT_TYPE,
+            _shipyard_boat_slot=2, _shipyard_region=SimpleNamespace(base_x=6432, base_z=32),
+            stats={STAT_SAILING: [35, 0], STAT_CONSTRUCTION: [26, 0]},
+            open_modal_ifaces=[939], varps=SimpleNamespace(
+                get_varbit=lambda key: values.get(key, 0), set_varbit=values.__setitem__, set_varp=Mock(),
+            ),
+        )
+        backpack = get_inv(session, INV_INVENTORY)
+        for index, entry in enumerate(mast.materials):
+            backpack[index] = entry
+        trigger = {"interface_id": 939, "component_id": 17, "trigger_args": [8301, 0]}
+        with (
+            patch.object(shipyard, "mes"),
+            patch.object(shipyard, "run_client_script"),
+            patch.object(shipyard, "inv_send"),
+            patch.object(shipyard, "_flush_varps"),
+            patch.object(shipyard, "queue_action") as queue,
+            patch("api.player_output.ui_api.close_modals"),
+            patch("api.player_output.output._synth_sound"),
+            patch("api.sailing.sailing_ui_helpers._fade_to_black"),
+            patch("api.skills.skill_xp.stat_advance") as xp,
+            patch("api.sailing.boat_scene.send_we_zone_block") as zone,
+        ):
+            shipyard._handle_facility_build_trigger(session, trigger, server)
+            self.assertEqual(backpack[0], mast.materials[0])
+            queue.assert_not_called()
+
+            session.stats[STAT_SAILING][0] = 36
+            shipyard._handle_facility_build_trigger(session, trigger, server)
+            self.assertEqual(values[boat_slot_varbit(2, _SLOT_SAIL)], 2)
+            self.assertEqual(values[boat_slot_varbit(1, _SLOT_SAIL)], 1)
+            self.assertTrue(backpack.is_empty())
+            xp.assert_called_once_with(session, STAT_CONSTRUCTION, 41)
+            queue.call_args_list[0].args[2](session)
+            self.assertEqual(values[shipyard.VB_SIDEPANEL_BOOST_DURATION], 24)
+            self.assertIn("WE_LOC_ADD(59532", zone.call_args.args[1][1][2])
+            self.assertIn("WE_LOC_ADD(29507", zone.call_args.args[1][3][2])
+
+            self.assertEqual(session.open_modal_ifaces, [])
+            session.open_modal_ifaces = [939]
+            shipyard._handle_facility_build_trigger(session, trigger, server)
+            xp.assert_called_once()
+
+        for boat_type, options in zip((RAFT_TYPE, SKIFF_TYPE, SLOOP_TYPE), masts.values(), strict=True):
+            for option in options:
+                fitted = fit_sail_model(boat_type, option)
+                ids = {loc.loc_id for loc in fitted.deck_locs}
+                self.assertTrue({option.mast_loc_id, option.cloth_loc_id} <= ids)
+                self.assertEqual(fitted.sail.linen_loc_id, option.cloth_loc_id)
+
+    def test_shipyard_installs_hull_keel_and_steering_on_the_selected_boat(self):
+        cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
+        self.addCleanup(cache.close)
+        db = DbRepository(cache)
+        boats = load_sailing_boat_definitions(db)
+        parts = load_sailing_boat_parts(db, boats)
+        server = SimpleNamespace(
+            sailing_boat_parts=parts, sailing_mast_definitions=load_sailing_mast_definitions(db, boats),
+            sailing_facility_definitions=load_sailing_facility_definitions(db, boats),
+            sailing_hull_keel_definitions=load_sailing_hull_keel_definitions(db, boats),
+        )
+        values = {boat_slot_varbit(2, _SLOT_OWNED): 1}
+        old = SimpleNamespace(base_x=6432, base_z=32, contains=lambda x, z: True)
+        new = SimpleNamespace(base_x=6688, base_z=32)
+        session = SimpleNamespace(
+            username="Owner", invs={}, _shipyard_active=True, _shipyard_boat_type=SKIFF_TYPE,
+            _shipyard_boat_slot=2, _shipyard_region=old, cur_x=6436, cur_z=36, cur_level=1,
+            stats={STAT_SAILING: [99, 0], STAT_CONSTRUCTION: [99, 0]},
+            varps=SimpleNamespace(get_varbit=lambda key: values.get(key, 0),
+                                  set_varbit=values.__setitem__, set_varp=Mock()),
+        )
+        backpack = get_inv(session, INV_INVENTORY)
+        with (
+            patch.object(shipyard, "inv_send"),
+            patch.object(shipyard, "mes"),
+            patch.object(shipyard, "run_client_script"),
+            patch.object(shipyard, "_flush_varps"),
+            patch.object(shipyard, "queue_action") as queue,
+            patch.object(shipyard, "telejump") as move,
+            patch("api.player_output.ui_api.close_modals"),
+            patch("api.player_output.output._synth_sound"),
+            patch("api.sailing.sailing_ui_helpers._fade_to_black"),
+            patch("api.skills.skill_xp.stat_advance") as xp,
+            patch("api.sailing.boat_scene.alloc_boat_instance", return_value=new) as allocate,
+            patch("api.sailing.boat_scene.send_we_zone_block") as zone,
+            patch("api.instances.instance_region.get_region_manager") as manager,
+        ):
+            for part, offset in (("hull", _SLOT_HULL), ("keel", _SLOT_KEEL), ("steering", _SLOT_STEERING)):
+                option = parts[1].upgrades[part][1]
+                for index, entry in enumerate(option.materials):
+                    backpack[index] = entry
+                session.open_modal_ifaces = [939]
+                queue.reset_mock()
+                zone.reset_mock()
+                trigger = {"interface_id": 939, "component_id": 17, "trigger_args": [option.row_id, 0]}
+                if part == "hull":
+                    allocate.side_effect = RuntimeError("Instance working area exhausted")
+                    shipyard._handle_facility_build_trigger(session, trigger, server)
+                    self.assertEqual(backpack[0], option.materials[0])
+                    self.assertNotIn(boat_slot_varbit(2, offset), values)
+                    self.assertIs(session._shipyard_region, old)
+                    xp.assert_not_called()
+                    allocate.side_effect = None
+                shipyard._handle_facility_build_trigger(session, trigger, server)
+                self.assertTrue(backpack.is_empty())
+                self.assertEqual(values[boat_slot_varbit(2, offset)], 1)
+                self.assertNotIn(boat_slot_varbit(1, offset), values)
+                queue.call_args_list[0].args[2](session)
+                xp.assert_called_with(session, STAT_CONSTRUCTION, option.construction_xp)
+                if option.loc_id is not None:
+                    contexts = [packet[2] for packet in zone.call_args.args[1]]
+                    self.assertTrue(any(ctx.startswith(f"WE_LOC_ADD({option.loc_id}@") for ctx in contexts))
+                else:
+                    self.assertEqual(zone.call_args.args[1][1][2], "REBUILD_WORLDENTITY")
+
+        self.assertEqual(allocate.call_args.args[0].template_zone, (481, 806))
+        manager.return_value.free.assert_called_once_with(old)
+        move.assert_called_once_with(session, 6692, 36, 1)
+        self.assertIs(session._shipyard_region, new)
+        self.assertEqual(values[shipyard.VB_SIDEPANEL_FACILITY_HELM], 1)
+        self.assertEqual(values[shipyard.VB_SIDEPANEL_RAPID_RESISTANCE],
+                         parts[1].upgrades["steering"][1].rapid_resistance)
+
+    def test_shipyard_persists_cosmetics_and_preserves_the_fitted_mast(self):
+        cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
+        self.addCleanup(cache.close)
+        db = DbRepository(cache)
+        boats = load_sailing_boat_definitions(db)
+        parts = load_sailing_boat_parts(db, boats)
+        masts = load_sailing_mast_definitions(db, boats)
+        server = SimpleNamespace(
+            sailing_boat_parts=parts, sailing_mast_definitions=masts,
+            sailing_facility_definitions=load_sailing_facility_definitions(db, boats),
+            sailing_hull_keel_definitions=load_sailing_hull_keel_definitions(db, boats),
+        )
+        self.assertEqual([len(parts[i].upgrades["sail_pattern"]) for i in range(3)], [10, 10, 10])
+        values = {boat_slot_varbit(2, _SLOT_OWNED): 1, sail_pattern_varbit(1): 3}
+        session = SimpleNamespace(
+            username="Owner", invs={}, _shipyard_active=True, _shipyard_boat_type=SKIFF_TYPE,
+            _shipyard_boat_slot=2, _shipyard_region=SimpleNamespace(base_x=6432, base_z=32),
+            stats={STAT_SAILING: [99, 0], STAT_CONSTRUCTION: [99, 0]},
+            varps=SimpleNamespace(get_varbit=lambda key: values.get(key, 0),
+                                  set_varbit=values.__setitem__, set_varp=Mock()),
+        )
+        backpack = get_inv(session, INV_INVENTORY)
+        skiff_parts = parts[1]
+        paint = skiff_parts.upgrades["sail_pattern"][1]
+        self.assertEqual((paint.row_id, paint.loc_id, paint.materials), (16292, 29519, ((4622, 10),)))
+
+        def submit(option):
+            session.open_modal_ifaces = [939]
+            shipyard._handle_facility_build_trigger(
+                session, {"interface_id": 939, "component_id": 17, "trigger_args": [option.row_id, 0]}, server,
+            )
+
+        with (
+            patch.object(shipyard, "inv_send"),
+            patch.object(shipyard, "mes") as message,
+            patch.object(shipyard, "run_client_script"),
+            patch.object(shipyard, "_flush_varps"),
+            patch.object(shipyard, "queue_action") as queue,
+            patch("api.player_output.ui_api.close_modals"),
+            patch("api.player_output.output._synth_sound") as sound,
+            patch("api.player_output.dialogs.item_statement") as statement,
+            patch("api.sailing.sailing_ui_helpers._fade_to_black"),
+            patch("api.skills.skill_xp.stat_advance") as xp,
+            patch("api.sailing.boat_scene.send_we_zone_block") as zone,
+        ):
+            mast = masts[1][2]
+            for option, loc_id in ((paint, paint.loc_id), (mast, paint.loc_id),
+                                   (skiff_parts.upgrades["sail_pattern"][0], mast.cloth_loc_id)):
+                backpack[:] = [*option.materials, *([None] * (len(backpack) - len(option.materials)))]
+                queue.reset_mock()
+                submit(option)
+                self.assertTrue(backpack.is_empty())
+                queue.call_args_list[0].args[2](session)
+                self.assertEqual(session._shipyard_boat_type.sail.linen_loc_id, loc_id)
+                self.assertIn(f"WE_LOC_ADD({loc_id}@", zone.call_args.args[1][-1][2])
+            xp.assert_called_once_with(session, STAT_CONSTRUCTION, mast.construction_xp)
+            self.assertEqual(values[sail_pattern_varbit(1)], 3)
+            self.assertEqual(values[sail_pattern_varbit(2)], 0)
+            self.assertEqual(values[boat_slot_varbit(2, _SLOT_SAIL)], 2)
+
+            for part, tier, offset, sidepanel in (
+                ("trim", 7, _SLOT_TRIM, refs.varbits.sailing_sidepanel_facility_trim),
+                ("flag", 1, _SLOT_FLAG, refs.varbits.sailing_sidepanel_facility_flag),
+                ("brazier", 0, _SLOT_BRAZIER, refs.varbits.sailing_sidepanel_facility_brazier),
+            ):
+                option = skiff_parts.upgrades[part][tier]
+                backpack[:] = [*option.materials, *([None] * (len(backpack) - len(option.materials)))]
+                queue.reset_mock()
+                if part == "brazier":
+                    submit(option)
+                    queue.assert_not_called()
+                    self.assertIn("read the relevant schematic", message.call_args.args[1])
+                    self.assertEqual(backpack[0], option.materials[0])
+                    backpack[-1] = (32403, 1)
+                    shipyard._read_brazier_schematic(session, len(backpack) - 1)
+                    self.assertIsNone(backpack[-1])
+                    self.assertEqual(values[refs.varbits.lost_schematic_eternal_brazier], 1)
+                    sound.assert_called_with(session, 2655)
+                    self.assertEqual(statement.call_args.args[1], 32403)
+                submit(option)
+                self.assertEqual([item for item in backpack if item],
+                                 [item for item in option.materials if item[0] in option.kept_materials])
+                queue.call_args_list[0].args[2](session)
+                expected = tier if option.value is None else option.value
+                self.assertEqual(values[boat_slot_varbit(2, offset)], expected)
+                self.assertNotIn(boat_slot_varbit(1, offset), values)
+                self.assertEqual(values[sidepanel], expected)
+                self.assertTrue(any(packet[2].startswith(f"WE_LOC_ADD({option.loc_id}@")
+                                    for packet in zone.call_args.args[1]))
+
+        self.assertEqual(values[refs.varbits.sailing_sidepanel_boat_icyseas_resistant], 1)
+        restored = fit_configured_sails(SKIFF_TYPE, mast, skiff_parts, session.varps, 2)
+        restored = fit_boat_part_models(restored, skiff_parts, session.varps, 2)
+        self.assertEqual(restored.deck_locs, session._shipyard_boat_type.deck_locs)
+        self.assertTrue({59632, 59489, 59708} <= {loc.loc_id for loc in restored.deck_locs})
