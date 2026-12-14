@@ -3,8 +3,9 @@
 from dataclasses import asdict, dataclass, field
 from typing import Literal
 
+from api.sailing.boat_movement import ANGLE_UNITS
 from content.skills.sailing.sailing_defs import (
-    ANGLE_FULL, BOAT_TYPES, DOCK_BY_NAME, DOCK_LIST, VB_LAST_PERSONAL_BOAT,
+    BOAT_TYPES, DOCK_BY_NAME, DOCK_LIST, VB_LAST_PERSONAL_BOAT,
     _SLOT_OWNED, _SLOT_TYPE, boat_slot_varbit,
 )
 
@@ -84,7 +85,7 @@ def _read_pose(pose):
     if pose is None:
         return None
     x, z, angle = map(int, pose)
-    return x, z, angle & (ANGLE_FULL - 1)
+    return x, z, angle & (ANGLE_UNITS - 1)
 
 
 def get_sailing_state(session):

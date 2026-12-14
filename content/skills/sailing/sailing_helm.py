@@ -25,7 +25,7 @@ from content.skills.sailing.sailing_defs import (
     # Speed system move modes
     MOVE_MODE_STOPPED, MOVE_MODE_HALF, MOVE_MODE_FULL,
     MOVE_MODE_REVERSE, MOVE_MODE_HELM_IDLE,
-    REVERSE_SPEED,
+    REVERSE_SPEED, HELM_KEEPALIVE_TICKS,
     MSG_ALREADY_MAX_SPEED, MSG_ALREADY_REVERSING,
 )
 
@@ -73,13 +73,26 @@ def _helm_loc_anim(session, seq_id):
 
 def _helm_keepalive(session):
     """10-tick helm loop resend while navigating (capture cadence
-    T427→T437→T447; T603): player loop anim + helm loc loop anim.
-    Called by integrate_boats."""
+    T427→T437→T447; T603): player loop anim + helm loc loop anim."""
     if getattr(session, "_trim_boosting", False):
         return
     helm = session.sailing_boat_type.helm
     session.player_info_state.set_sequence(helm.player_loop)
     _helm_loc_anim(session, helm.loc_loop)
+
+
+def tick_helm(session, boat):
+    """Reassert helm animations and update trim after the movement step."""
+    if not boat.at_helm:
+        return
+
+    boat.helm_ticks += 1
+    if boat.helm_ticks >= HELM_KEEPALIVE_TICKS:
+        boat.helm_ticks = 0
+        _helm_keepalive(session)
+
+    from content.skills.sailing.sailing_trim import trim_tick
+    trim_tick(session)
 
 
 # ═══════════════════════════════════════════════════════════════════

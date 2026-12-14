@@ -6,7 +6,8 @@ from unittest.mock import Mock, patch
 
 from api.sailing.boat_movement import tick_boat
 from content.skills.sailing import sailing_helm as helm
-from content.skills.sailing.sailing_boat import BoatState, handle_set_heading
+from api.sailing.boat import BoatState
+from content.skills.sailing.sailing_boat import handle_set_heading
 from content.skills.sailing.sailing_defs import (
     FACILITY_LOCKEDIN_NAVIGATING, MOVE_MODE_FULL, MOVE_MODE_HALF,
     MOVE_MODE_HELM_IDLE, MOVE_MODE_REVERSE, MOVE_MODE_STOPPED, SLOOP_TYPE,

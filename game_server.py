@@ -1082,6 +1082,10 @@ class GameServer:
     async def start_tick_loop(self):
         """Start the 600ms game tick loop (delegates to GameCycle)."""
         if self.game_cycle is None:
+            from functools import partial
+            from api.sailing.boat_manager import integrate_boats
+            from content.skills.sailing.sailing_helm import tick_helm
+
             self.game_cycle = GameCycle(
                 npc_world=self.npc_world,
                 loc_world=self.loc_world,
@@ -1093,6 +1097,8 @@ class GameServer:
                 login_process=self.login_process,
                 bus=self.bus,
                 combat_system=self.combat_system,
+                boat_tick=partial(integrate_boats, map_loader=self.map_loader,
+                                  after_move=tick_helm),
             )
         await self.game_cycle.start()
 

@@ -1389,12 +1389,6 @@ class SailingGangplankScript(PluginScript):
         register_ocean_charting_locs(server.loc_world,
                                      xtea_store=server.xtea_store)
 
-        # SL4: hand the map loader to the boat integrator — mid-sail
-        # rebuilds load the ocean mapsquares around the new centre
-        # (already-loaded squares are skipped by the loader's dedupe).
-        from content.skills.sailing import sailing_boat as _sailing_boat
-        _sailing_boat.set_map_loader(server.map_loader)
-
         # S2: persistence + login-aboard restore + logout region free
         server.persistence_registry.register(SailingPersistence())
         on_player_login(

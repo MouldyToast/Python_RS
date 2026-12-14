@@ -21,8 +21,7 @@ importing them from helm.
 
 Layering debt (same class as boat_lifecycle's sailing_defs imports):
 some pieces still live contentside and are lazy-imported here —
-sailing_defs (BOAT_WE_INDEX), sailing_boat (BoatState). Pulling those across is future-slice work; there is
-no import cycle because every content import in this module is lazy.
+sailing_defs (BOAT_WE_INDEX). Content imports in this module are lazy.
 """
 
 from collections import defaultdict
@@ -33,6 +32,7 @@ import logging
 from net.session_codecs import root_world, set_active_world
 from api.player_output.ui_api import _send_now
 from api.instances.instance_region import get_region_manager
+from api.sailing.boat import BoatState
 from api.sailing.boat_manager import BoatRecord, get_live_boat, register_live_boat
 
 logger = logging.getLogger("rsprox.sailing.scene")
@@ -409,7 +409,6 @@ def prepare_worldentity_embark(session, region, boat_type, dock,
     # SL1 movement: seed the per-observer tracker and create the
     # live kinematic boat the game cycle integrates.
     from net.worldentity_info import seed_tracker
-    from content.skills.sailing.sailing_boat import BoatState
     stats = boat_type.stats
     seed_tracker(session, we_index, pose_fx, pose_fz,
                  dock.level, pose_ang)

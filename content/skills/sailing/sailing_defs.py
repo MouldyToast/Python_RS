@@ -17,12 +17,6 @@ from typing import Dict, List, Tuple
 from api.config import refs
 from api.sailing.boat_collision import BoatHull
 
-ANGLE_FULL = 2048
-
-# ── kinematics (SL1 — derived from sailing_moving/stop captures) ──
-POSE_MIRROR_PERIOD = 5
-REBUILD_ZONE_DELTA = 4
-
 # ── stat ──────────────────────────────────────────────────────────
 STAT_SAILING = 23
 
