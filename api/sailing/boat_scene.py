@@ -411,8 +411,7 @@ def prepare_worldentity_embark(session, region, boat_type, dock,
         level=dock.level, angle=pose_ang,
         max_speed=stats["basespeed"],
         acceleration=stats["acceleration"],
-        coll_fore=stats["coll_fore"],
-        coll_beam=stats["coll_beam"],
+        hull=boat_type.hull,
     )
 
     # SL6a: publish the live boat to the observer registry.

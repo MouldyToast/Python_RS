@@ -12,6 +12,7 @@ from api.cache.cache_store import (
     ArchiveIndex, decompress, split_group_files,
     read_short_smart, read_incr_short_smart, decompress_xtea,
 )
+from engine.map.terrain_water import is_water_overlay_id
 from engine.routefinder.collision_flags import (
     TILE_BLOCK_MAP_SQUARE, TILE_LINK_BELOW, TILE_REMOVE_ROOFS, TILE_COLOURED,
     BLOCK_WALK, ROOF,
@@ -29,7 +30,7 @@ logger = logging.getLogger("rsprox.maploader")
 # Terrain tile decoder — ported from rsmod MapTileDecoder.kt
 # ============================================================================
 
-def decode_terrain(data):
+def decode_terrain(data, *, water_tiles=None):
     """
     Decode an m{rx}_{rz} terrain file.
     Returns a bytearray of size LEVEL_COUNT * 64 * 64 with tile flags.
@@ -37,13 +38,14 @@ def decode_terrain(data):
 
     Opcodes are 2-byte unsigned shorts (confirmed by raw cache data:
     0081=underlay, 0001=height, etc.). Overlay IDs are also 2-byte shorts.
-    Matches rsmod MapTileDecoder.decode(InlineByteBuf).
+    If supplied, water_tiles receives the ground-plane water bitset.
     """
     tiles = bytearray(LEVEL_COUNT * MAP_SQUARE_SIZE * MAP_SQUARE_SIZE)
     pos = 0
     for level in range(LEVEL_COUNT):
         for x in range(MAP_SQUARE_SIZE):
             for z in range(MAP_SQUARE_SIZE):
+                overlay_id = 0
                 while pos + 1 < len(data):
                     opcode = struct.unpack_from(">H", data, pos)[0]
                     pos += 2
@@ -72,6 +74,9 @@ def decode_terrain(data):
                         # underlay: id = opcode - 81 (always > 0)
                         idx = (z & 0x3F) | ((x & 0x3F) << 6) | ((level & 0x3) << 12)
                         tiles[idx] |= TILE_COLOURED
+                if level == 0 and water_tiles is not None and is_water_overlay_id(overlay_id):
+                    idx = (x << 6) | z
+                    water_tiles[idx >> 3] |= 1 << (idx & 7)
     return tiles
 
 
@@ -332,6 +337,7 @@ class GameMapLoader:
         self._loc_types = None  # lazy load
         self._scenery_selectors = set(), set()
         self._loaded_squares = set()
+        self._water_tiles = {}
         self.collision = CollisionFlagMap()
         # Static loc index: (abs_x, abs_z, level) → {id, shape, angle}
         # Used by LocWorld to look up door shape/angle on first click.
@@ -408,7 +414,10 @@ class GameMapLoader:
         tiles = None
         terrain_data = files.get(0)
         if terrain_data and len(terrain_data) > 0:
-            tiles = decode_terrain(terrain_data)
+            water_tiles = bytearray(MAP_SQUARE_SIZE * MAP_SQUARE_SIZE // 8)
+            tiles = decode_terrain(terrain_data, water_tiles=water_tiles)
+            if any(water_tiles):
+                self._water_tiles[key] = water_tiles
             n = self._apply_terrain(base_x, base_z, tiles)
             logger.debug(f"Terrain ({mx},{mz}): {len(terrain_data)}B, {n} tiles applied")
 
@@ -421,6 +430,15 @@ class GameMapLoader:
 
         # (File 2 intentionally ignored — it is not NPC spawn data.
         #  Spawns load from npc_spawns.json; see extract_rsmod_spawns.py.)
+
+    def is_water(self, x, z, level):
+        if level != 0:
+            return False
+        water_tiles = self._water_tiles.get((x >> 6, z >> 6))
+        if water_tiles is None:
+            return False
+        idx = ((x & 63) << 6) | (z & 63)
+        return bool(water_tiles[idx >> 3] & (1 << (idx & 7)))
 
     def _apply_terrain(self, base_x, base_z, tiles):
         """Apply terrain flags to collision map. Matches rsmod putMaps()."""

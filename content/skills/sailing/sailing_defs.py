@@ -15,17 +15,13 @@ from dataclasses import dataclass
 from typing import Dict, List, Tuple
 
 from api.config import refs
+from api.sailing.boat_collision import BoatHull
 
 ANGLE_FULL = 2048
 
 # ── kinematics (SL1 — derived from sailing_moving/stop captures) ──
-TURN_RATE_PER_TICK = 128
-VELOCITY_QUANTUM   = 32
 POSE_MIRROR_PERIOD = 5
 REBUILD_ZONE_DELTA = 4
-
-# SL7: boat collision mask
-BOAT_BLOCK_MASK = 0x100 | 0x200000   # LOC | BLOCK_WALK
 
 # ── stat ──────────────────────────────────────────────────────────
 STAT_SAILING = 23
@@ -450,8 +446,6 @@ RAFT_STATS = {
     "std_ranged_def": 13,
     "light_ranged_def": 26,
     "repairkits": 10,
-    "coll_fore": 1,
-    "coll_beam": 0,
     "hotspot_vb": 19156,       # VB_SIDEPANEL_HOTSPOT0
     "hotspot_val": 15,
     "slot_hotspot0": 15,       # per-slot hotspot_0 value
@@ -587,7 +581,8 @@ class BoatTypeDef:
     Stored on session as session.sailing_boat_type after boarding.
     Persisted by key so the login-aboard restore can reconstruct."""
     key: str                            # lookup key ("raft", "sloop", …)
-    stats: dict                         # hp, speed, defences, collision
+    stats: dict                         # hp, speed, defences
+    hull: BoatHull                      # cache worldentity bounds in fine units
     deck_locs: list                     # List[DeckLoc]
     template_zone: Tuple[int, int]      # (zone_x, zone_z) for instance copy
     subscene_base: Tuple[int, int]      # (base_x, base_z) template origin
@@ -729,6 +724,7 @@ MAST_TIER_BY_KEY: Dict[str, 'MastTierDef'] = {t.key: t for t in MAST_TIERS}
 RAFT_TYPE = BoatTypeDef(
     key="raft",
     stats=RAFT_STATS,
+    hull=BoatHull(128, 384),
     deck_locs=RAFT_DECK_LOCS,
     template_zone=(SOURCE_ZONE_X, SOURCE_ZONE_Z),       # (480, 807)
     subscene_base=(SUBSCENE_BASE_X, SUBSCENE_BASE_Z),    # (3840, 6456)
@@ -792,8 +788,6 @@ SKIFF_STATS = {
     "std_ranged_def": 17,
     "light_ranged_def": 28,
     "repairkits": 10,
-    "coll_fore": 2,
-    "coll_beam": 1,
     "hotspot_vb": 19162,       # VB_SIDEPANEL_HOTSPOT6
     "hotspot_val": 1,
     "slot_hotspot0": 0,
@@ -852,6 +846,7 @@ SKIFF_HELM = HelmConfig(
 SKIFF_TYPE = BoatTypeDef(
     key="skiff",
     stats=SKIFF_STATS,
+    hull=BoatHull(256, 640),
     deck_locs=SKIFF_DECK_LOCS,
     template_zone=(480, 806),                            # zone (3840, 6448)
     subscene_base=(3840, 6448),
@@ -926,8 +921,6 @@ SLOOP_STATS = {
     "std_ranged_def": 21,
     "light_ranged_def": 30,
     "repairkits": 10,
-    "coll_fore": 3,             # 3 tiles wide
-    "coll_beam": 2,
     "hotspot_vb": 19166,        # VB_SIDEPANEL_HOTSPOT10 (cargo hold)
     "hotspot_val": 1,           # option 0 = regular cargo hold
     "slot_hotspot0": 0,
@@ -989,6 +982,7 @@ SLOOP_HELM = HelmConfig(
 SLOOP_TYPE = BoatTypeDef(
     key="sloop",
     stats=SLOOP_STATS,
+    hull=BoatHull(384, 1280, offset_z=-256),
     deck_locs=SLOOP_DECK_LOCS,
     template_zone=(480, 804),                            # zone (3840, 6432)
     subscene_base=(3840, 6432),

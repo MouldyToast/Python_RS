@@ -3,6 +3,7 @@
 import logging
 
 from api.instances.instance_region import in_instance_area
+from engine.routefinder.collision_flags import BLOCK_WALK, LOC
 
 logger = logging.getLogger("rsprox.sailing.boat_manager")
 
@@ -90,3 +91,9 @@ def boat_at(x, z):
         if rec.region is not None and rec.region.contains(x, z):
             return rec
     return None
+
+
+def is_sailable(map_loader, x, z, level):
+    """A hull needs ground-plane water free of solid locs and blocked tiles."""
+    return (level == 0 and map_loader.is_water(x, z, level)
+            and not map_loader.collision.get(x, z, level) & (LOC | BLOCK_WALK))
