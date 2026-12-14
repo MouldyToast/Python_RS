@@ -13,18 +13,21 @@ from api.sailing.boat_definitions import load_sailing_boat_definitions
 from api.sailing.boat_part_definitions import fit_boat_part_models, load_sailing_boat_parts
 from api.sailing.cargo import INV_CARGO_HOLD, cargo_capacity_of
 from api.sailing.cargo_whitelist import load_sailing_cargo_whitelist
+from api.sailing.boat_scene import dock_pose
+from api.sailing.dock_definitions import DOCK_LIST, load_sailing_dock_definitions
 from api.sailing.facility_definitions import load_sailing_facility_definitions
 from api.sailing.hull_keel_definitions import fitted_hull_keel, load_sailing_hull_keel_definitions
 from api.sailing.mast_definitions import fit_configured_sails, fit_sail_model, fitted_mast, load_sailing_mast_definitions
 from content.skills.sailing.sailing_defs import (
-    RAFT_TYPE, SKIFF_TYPE, SLOOP_TYPE, STAT_SAILING, VB_SIDEPANEL_HP,
+    DOCK_BY_NAME, RAFT_TYPE, SKIFF_TYPE, SLOOP_TYPE, STAT_SAILING, VB_SIDEPANEL_HP,
     _SLOT_BRAZIER, _SLOT_FLAG, _SLOT_HULL, _SLOT_KEEL, _SLOT_OWNED, _SLOT_SAIL, _SLOT_STEERING, _SLOT_TRIM,
     boat_slot_varbit, hotspot_varbit, sail_pattern_varbit, stored_boat_hp_varbit,
 )
-from content.skills.sailing import sailing_shipyard as shipyard, sailing_trim as trim
+from content.skills.sailing import sailing_gangplank as gangplank, sailing_shipyard as shipyard, sailing_trim as trim
 from engine.game.inv import INV_INVENTORY, INV_SIZES, get_inv
 from engine.game.obj_type_decoder import decode_all_objs
-from api.stats.stats import STAT_CONSTRUCTION
+from api.stats.stats import STAT_CONSTRUCTION, xp_for_level
+from engine.map.map_loader import decode_locs
 
 
 class DbDecoderTests(unittest.TestCase):
@@ -66,6 +69,69 @@ class DbDecoderTests(unittest.TestCase):
 
 @unittest.skipUnless(os.environ.get("OSRS_CACHE_2796"), "Set OSRS_CACHE_2796 to the extracted disk cache")
 class SailingPackedCacheTests(unittest.TestCase):
+    def test_dock_definitions_and_shore_gangplanks_match_revision_243(self):
+        cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
+        self.addCleanup(cache.close)
+        db = DbRepository(cache)
+        definitions = load_sailing_dock_definitions(db)
+        self.assertEqual(len(definitions), 62)
+        self.assertEqual(set(definitions) - {dock.dbrow for dock in DOCK_LIST}, {17362})
+        self.assertEqual(definitions[8609].level_required, 52)  # Red Rock's old inline value was 50.
+        self.assertEqual(definitions[17362].name, "The Graveyard")
+        self.assertEqual(set(db.tables[194]), {0, 1, 2, 4, 5, 13})  # Geometry is server-side.
+        index = ArchiveIndex.parse(cache, 5)
+        locations = {}
+        for dock in DOCK_LIST:
+            with self.subTest(dock=dock.name):
+                self.assertEqual(definitions[dock.dbrow].name, dock.name)
+                x, z = dock.loc
+                square = (x >> 6) << 8 | (z >> 6)
+                if square not in locations:
+                    loc_file = read_group_files(cache, 5, index, square)[1]
+                    locations[square] = {(loc, lx, lz) for loc, lx, lz, _, _, _ in decode_locs(loc_file)}
+                self.assertIn((dock.gangplank_loc_id, x & 63, z & 63), locations[square])
+                self.assertIs(gangplank._clicked_dock({"x": x, "z": z, "level": dock.level}), dock)
+
+        catherby = DOCK_BY_NAME["Catherby"]
+        self.assertEqual(catherby.return_coords, (2796, 3413, 0))
+        self.assertEqual(dock_pose(catherby, RAFT_TYPE), (357952, 436288, 512))
+        for boat in (SKIFF_TYPE, SLOOP_TYPE):
+            self.assertEqual(dock_pose(catherby, boat), (357952, 436160, 512))
+        self.assertEqual(dock_pose(DOCK_BY_NAME["Port Sarim"], RAFT_TYPE), (390848, 408768, 0))
+        cavern = gangplank._clicked_dock({"base_id": 62398, "x": 2582, "z": 8606, "level": 0})
+        self.assertEqual(cavern.return_coords, (2583, 8605, 0))
+
+    def test_guest_disembarking_uses_packed_mooring_requirement(self):
+        cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
+        self.addCleanup(cache.close)
+        server = SimpleNamespace(sailing_dock_definitions=load_sailing_dock_definitions(DbRepository(cache)))
+        dock = DOCK_BY_NAME["Buccaneers' Haven"]
+        xp = xp_for_level(76) * 100
+        guest = SimpleNamespace(stats={STAT_SAILING: (99, xp - 1)})
+        fine_x, fine_z, _ = dock_pose(dock, RAFT_TYPE)
+        record = SimpleNamespace(
+            state=SimpleNamespace(fine_x=fine_x, fine_z=fine_z, level=dock.level),
+            rider_session=SimpleNamespace(sailing_dock=dock),
+        )
+        guest.sailing_guest_boat = record
+        with (
+            patch("api.player_output.dialogs.mesbox") as message,
+            patch.object(gangplank, "_fade_to_black"),
+            patch.object(gangplank, "_leave_guest"),
+            patch.object(gangplank, "queue_action") as queue,
+            patch.object(gangplank, "telejump") as move,
+            patch.object(gangplank, "_synth_sound"),
+            patch.object(gangplank, "mes"),
+        ):
+            gangplank._disembark_guest(guest, record, dock, server)
+            message.assert_called_once_with(guest, "You need a Sailing level of 76 to disembark here.", None)
+            queue.assert_not_called()
+
+            guest.stats[STAT_SAILING] = (1, xp)
+            gangplank._disembark_guest(guest, record, dock, server)
+            queue.call_args.args[2](guest)
+            move.assert_called_once_with(guest, 2081, 3689, 0)
+
     def test_cargo_inventory_sizes_match_the_packed_inv_types(self):
         cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
         self.addCleanup(cache.close)

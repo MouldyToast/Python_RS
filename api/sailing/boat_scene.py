@@ -162,11 +162,12 @@ def make_zone_lookup(boat_type, region=None):
 
 
 def dock_pose(dock, boat_type):
-    """Root-world boat pose for a dock, offset per boat type.
-    Capture: raft centre (3053.5, 3193.5), skiff (3054.5, 3193.5) at
-    Port Sarim — the skiff moors one tile further out along the dock
-    axis. Raw fine offset for now; rotate by dock.angle when a
-    non-east dock lands."""
+    """Return the raft or larger hull's initial pose at this dock."""
+    if dock.large_boat is not None:
+        x, z = dock.boat if boat_type.key == "raft" else dock.large_boat
+        return x * 128 + 64, z * 128 + 64, dock.angle
+
+    # Port Sarim and The Pandemonium use the captured base pose and hull offsets.
     dx = boat_type.stats.get("dock_fine_dx", 0)
     dz = boat_type.stats.get("dock_fine_dz", 0)
     return (dock.boat_fine_x + dx, dock.boat_fine_z + dz, dock.angle)

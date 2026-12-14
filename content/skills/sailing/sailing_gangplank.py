@@ -57,7 +57,7 @@ from api.sailing.mast_definitions import fit_configured_sails, fitted_mast
 from api.sailing.boat_definitions import BOAT_TYPE_IDS
 from api.sailing.boarding import (
     attach_deck, boat_at_dock, despawn_moored_boat, detach_deck, guest_refusal,
-    moor_boat, reattach_moored_boat,
+    moor_boat, pose_at_dock, reattach_moored_boat,
 )
 from api.sailing.sailing_state import (
     BoatLocation, SailingState, boat_type_for_slot, get_sailing_state, owns_slot,
@@ -383,7 +383,7 @@ def _return_guests(record, dock=None):
         mes(guest, "You find yourself back on shore.")
 
 
-def _disembark_guest(session, record, dock):
+def _disembark_guest(session, record, dock, server):
     from api.player_output.dialogs import mesbox
     if (not dock or record.rider_session is None
             or dock != record.rider_session.sailing_dock or not boat_at_dock(record, dock)):
@@ -392,9 +392,10 @@ def _disembark_guest(session, record, dock):
 
     if dock.is_mooring_point:
         from api.stats.stats import STAT_SAILING, xp_for_level
+        requirement = server.sailing_dock_definitions[dock.dbrow].level_required
         _, xp = session.stats.get(STAT_SAILING, (1, 0))
-        if xp < xp_for_level(dock.sailing_level) * 100:
-            mesbox(session, f"You need a Sailing level of {dock.sailing_level} to disembark here.", None)
+        if xp < xp_for_level(requirement) * 100:
+            mesbox(session, f"You need a Sailing level of {requirement} to disembark here.", None)
             return
 
     def leave(guest):
@@ -519,7 +520,9 @@ def _board_tick1(session, server):
     saved = get_sailing_state(session).boats.get(data_slot)
     pose = None
     if saved is not None and saved.location.docked_at(dock):
-        pose = saved.location.pose
+        saved_pose = saved.location.pose
+        if saved_pose is not None and pose_at_dock(dock, saved_pose[0], saved_pose[1], dock.level):
+            pose = saved_pose
 
     # 3. Instance + world entity. Same-slot moored boat → reuse (the
     #    skiff capture's board tick has NO WE packets: the client
@@ -678,7 +681,7 @@ def _board_tick2(session, mast, hull_keel):
 # DISEMBARK — reverse the boarding
 # ═══════════════════════════════════════════════════════════════════
 
-def _disembark(session, info):
+def _disembark(session, info, server):
     """Disembark tick 0: start fade, schedule the actual disembark."""
     # Resolve dock from the gangplank that was clicked — the base_id
     # (pre-multiloc) is the dock-specific gangplank (59835–59866),
@@ -688,7 +691,7 @@ def _disembark(session, info):
     base_id = info.get("base_id", info.get("id", 0))
     clicked_dock = DOCK_BY_GANGPLANK_ID.get(base_id) or _clicked_dock(info)
     if record := getattr(session, "sailing_guest_boat", None):
-        _disembark_guest(session, record, clicked_dock)
+        _disembark_guest(session, record, clicked_dock, server)
         return
     from api.player_output.dialogs import mesbox
 
@@ -1206,7 +1209,7 @@ class SailingGangplankScript(PluginScript):
         on_op_loc_generic(bus, 3, "Board-friend", board_friend)
         on_op_loc_generic(bus, 1, "Disembark",
             lambda session, dispatcher, info, **_:
-                _disembark(session, info))
+                _disembark(session, info, self.server))
 
         # Boat selection (IF 934) — single owner is
         # api.sailing.boat_lifecycle; register the boarding purpose

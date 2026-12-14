@@ -242,3 +242,15 @@ class SailingBoardingTests(unittest.TestCase):
                 owner, alloc.return_value, fitted, self.dock, server.sailing_facility_definitions,
                 acceleration=128, base_speed=256, pose=None,
             )
+
+            rimmington = DOCK_BY_NAME["Rimmington"]
+            owner.sailing_dock = rimmington
+            saved = get_sailing_state(owner)
+            saved.record(1, "raft", BoatLocation("docked", rimmington.name, (2927 * 128, 3175 * 128, 0)))
+            gangplank._board_tick1(owner, server)
+            self.assertIsNone(embark.call_args.kwargs["pose"])
+
+            nearby_pose = (2902 * 128, 3225 * 128, 512)
+            saved.record(1, "raft", BoatLocation("docked", rimmington.name, nearby_pose))
+            gangplank._board_tick1(owner, server)
+            self.assertEqual(embark.call_args.kwargs["pose"], nearby_pose)

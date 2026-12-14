@@ -9,10 +9,13 @@ MOORED_RANGE = 15
 
 def boat_at_dock(record, dock):
     boat = record.state
+    return pose_at_dock(dock, boat.fine_x, boat.fine_z, boat.level)
+
+
+def pose_at_dock(dock, fine_x, fine_z, level):
     # TSPS measures from the gangplank for mooring points and the landing for ports.
     x, z = dock.loc if dock.is_mooring_point else dock.ret
-    return (boat.level == dock.level
-            and max(abs((boat.fine_x >> 7) - x), abs((boat.fine_z >> 7) - z)) <= MOORED_RANGE)
+    return level == dock.level and max(abs((fine_x >> 7) - x), abs((fine_z >> 7) - z)) <= MOORED_RANGE
 
 
 def guest_refusal(guest, owner, dock, boat_definitions):

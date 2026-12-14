@@ -518,11 +518,13 @@ class GameServer:
         from api.sailing.boat_definitions import load_sailing_boat_definitions
         from api.sailing.boat_part_definitions import load_sailing_boat_parts
         from api.sailing.cargo_whitelist import load_sailing_cargo_whitelist
+        from api.sailing.dock_definitions import load_sailing_dock_definitions
         from api.sailing.facility_definitions import load_sailing_facility_definitions
         from api.sailing.hull_keel_definitions import load_sailing_hull_keel_definitions
         from api.sailing.mast_definitions import load_sailing_mast_definitions
         sailing_db = DbRepository(cache)
         self.sailing_boat_definitions = load_sailing_boat_definitions(sailing_db)
+        self.sailing_dock_definitions = load_sailing_dock_definitions(sailing_db)
         self.sailing_facility_definitions = load_sailing_facility_definitions(
             sailing_db, self.sailing_boat_definitions,
         )
